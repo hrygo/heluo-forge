@@ -2,15 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { windowBounds } from './iam-window-size.mjs';
 import { isLegacyIamAuthorization, isLoopbackLiteral, parseWebTarget, permissionAllowed } from './navigation.mjs';
-import { themeBackgroundColor } from './window-chrome.mjs';
+import { DARK_BACKGROUND, LIGHT_BACKGROUND, themeBackgroundColor } from './window-chrome.mjs';
 
 const TITLE = '企业账号登录';
 const TOOLBAR_HEIGHT = 52;
-// The desktop layout target for the sign-in page: a view this wide keeps the
-// page at its browser width, narrower viewports zoom out to the floor. Both
-// numbers are P0 candidates (PLAN-037 §3.3) and change only with that evidence.
-// The page keeps its own responsive layout: the viewport follows the window,
-// centres above this width, and is only scaled below the desktop floor.
+// The sign-in page keeps its own responsive layout: the viewport follows the
+// window up to this width, is centred beyond it, and only shrinks (with a
+// proportional zoom) below the floor. Both numbers are P0 candidates
+// (PLAN-037 §3.3) and change only with that evidence.
 const VIEWPORT_MAX_WIDTH = 1440;
 const VIEWPORT_FLOOR_WIDTH = 1024;
 const MIN_ZOOM = 0.8;
@@ -65,7 +64,7 @@ const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doct
 <style>
 :root {
   color-scheme: light dark;
-  --bg: #F4F8FC;
+  --bg: ${LIGHT_BACKGROUND};
   --ink: #0E2A52;
   --muted: #48607E;
   --border: #D7E3F0;
@@ -81,7 +80,7 @@ const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doct
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #090E1A;
+    --bg: ${DARK_BACKGROUND};
     --ink: #F1F5F9;
     --muted: #94A3B8;
     --border: rgba(148, 163, 184, 0.18);
@@ -360,6 +359,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     let lastNormalSize = null;
     let shown = false;
     let toolbarReady = Promise.resolve();
+    let detachTheme = null;
     const platformName = typeof displayName === 'string' && displayName.trim() !== '' ? displayName.trim() : DEFAULT_DISPLAY_NAME;
     const workspaceSession = workspace.session;
 
@@ -419,6 +419,14 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     function finish(outcome, message = REASONS[outcome], diagnostic = null) {
       if (reason !== undefined) return;
       reason = outcome;
+      if (detachTheme !== null) {
+        try {
+          detachTheme();
+        } catch {
+          // Cleanup must never break the sign-in.
+        }
+        detachTheme = null;
+      }
       onEvent({ type: 'finish', reason: outcome });
       notice = message;
       persistSize();
@@ -497,11 +505,13 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         autoHideMenuBar: true, webPreferences: WEB_PREFERENCES,
       });
       attempt.modal = modal;
-      electron.nativeTheme?.on?.('updated', () => {
+      const onThemeUpdated = () => {
         if (!modal.isDestroyed() && reason === undefined) {
           modal.setBackgroundColor?.(themeBackgroundColor({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
         }
-      });
+      };
+      electron.nativeTheme?.on?.('updated', onThemeUpdated);
+      detachTheme = () => electron.nativeTheme?.removeListener?.('updated', onThemeUpdated);
       modal.removeMenu?.();
       modal.on('closed', () => finish('cancelled'));
       modal.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -514,8 +524,6 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       contents = view.webContents;
       modal.contentView.addChildView(view);
       contents.setZoomMode?.('isolated');
-      // The page keeps its desktop layout: a view at the target width is shown
-      // as is, a narrower one is centred and scaled down to the readable floor.
       let lastZoom = null;
       const layout = () => {
         if (!modal || modal.isDestroyed()) return;

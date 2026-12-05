@@ -342,6 +342,11 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     on: (event, handler) => {
       if (event === 'updated') nativeThemeListeners.push(handler);
     },
+    removeListener: (event, handler) => {
+      if (event !== 'updated') return;
+      const index = nativeThemeListeners.indexOf(handler);
+      if (index >= 0) nativeThemeListeners.splice(index, 1);
+    },
   };
   const electron = {
     nativeTheme,
@@ -419,6 +424,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       nativeTheme.shouldUseDarkColors = dark;
       for (const listener of nativeThemeListeners) listener();
     },
+    themeListenerCount: () => nativeThemeListeners.length,
     answerNext: (...values) => { answers = values; },
   };
 }
@@ -1008,6 +1014,21 @@ test('the authentication window syncs theme backgroundColor, waits for toolbar l
   assert.match(modal.webContents.probes.at(-1), /关闭窗口/u);
   modal.close();
   await tick();
+});
+
+test('the authentication window removes its theme listener when it closes', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  const before = fx.themeListenerCount();
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const modal = fx.windows[1];
+  assert.equal(fx.themeListenerCount(), before + 1, 'the open window follows the system appearance');
+  modal.close();
+  await tick();
+  assert.equal(fx.themeListenerCount(), before, 'a closed window leaves no listener behind');
 });
 
 test('desktop IAM leaves the Host callback failure page visible until dismissal', async (t) => {
