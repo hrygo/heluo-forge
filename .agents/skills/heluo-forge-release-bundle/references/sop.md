@@ -43,6 +43,7 @@ HELUO_IAM_CLIENT_SECRET_REF=<nonsecret ref>
 HELUO_IAM_DISCOVERY_URL=<discovery url>
 # HELUO_IAM_ISSUER=<issuer>  # 仅显式端点模式；不要与 Discovery URL 同时启用
 HELUO_IAM_CLIENT_ID=<client_id>
+# 以下 scopes 示例适用于已确认的企业 IAM 6.0.3
 HELUO_IAM_SCOPES=openid profile
 HELUO_IAM_REVOCATION_ENDPOINT=<D1 revocation endpoint>
 HELUO_IAM_CALLBACK_PORT=<0 或固定端口>
@@ -53,7 +54,9 @@ HELUO_IAM_DEFAULT_PROVIDER=<provider id>
 HELUO_IAM_ALLOW_INSECURE_HTTP=<true 仅内网 http 且已确认>
 ```
 
-`HELUO_IAM_SCOPES` 显式写 `openid profile`：私版未设置该键时不写 scopes，插件默认值含 `offline_access`，而 6.0.3 换票直接返回刷新令牌、不要求该范围，多带只会扩大授权面。不要填写 `HELUO_IAM_GATEWAY_RESOURCE`：6.0.3 不支持 `resource` 参数，留空即不写该键。`HELUO_IAM_PROFILE_FIELDS` 只在 IAM 书面确认字段名后填写，未确认时删除该行，账户面板不显示姓名而登录不受影响。写成 `键=claim` 逗号分隔对，键只能是 `workNo`/`name`，claim 名只接受 token；键重复、缺 `=` 或 claim 非法时制包直接报 `CONFIG_INVALID`，不会静默丢弃映射。
+`HELUO_IAM_SCOPES` 按目标客户端登记显式设置，至少含 `openid`。本项目的 IAM 6.0.3 书面反馈将 `offline_access` 视为可选，模板采用 `openid profile`。更换 IAM 版本或客户端登记策略时，按目标 IAM 确认的范围配置，并实测授权码换票与首轮正常计划续期。未设置该键时，插件使用含 `offline_access` 的默认值。 [IAM 6.0.3 反馈](https://github.com/hrygo/heluo-forge/blob/0c3d62a9150322032dcadf7c869222bfe34e5c93/docs/collaboration/iam-review-feedback.md)
+
+IAM 6.0.3 配置将 `HELUO_IAM_GATEWAY_RESOURCE` 留空。`HELUO_IAM_PROFILE_FIELDS` 仅在 IAM 书面确认字段名后填写。该项缺省时，员工可正常登录，账户面板省略姓名。用逗号分隔 `键=claim`，键限 `workNo` 或 `name`，claim 名使用 token 格式。重复键、缺少 `=` 或非法 claim 名会报 `CONFIG_INVALID`。
 
 `HELUO_IAM_DEFAULT_PROVIDER` 使用企业网关的模型路由标识；不确定时向打包人员确认，不要编造。`HELUO_GITEE_HOST` 仅支持有 Gitee 行的历史组合包。当前底座制包不填写；将实际主机名配置在目标 profile 的研发套件或单独 Gitee 行。使用 Discovery URL 时 issuer 由文档提供，私版不写入 `issuer`；未配置 Discovery 时，须同时提供 `HELUO_IAM_ISSUER`、`HELUO_IAM_AUTHORIZATION_ENDPOINT`、`HELUO_IAM_TOKEN_ENDPOINT` 和 `HELUO_IAM_JWKS_URI`。授权码换票和刷新使用同一个 `tokenEndpoint` 及登记的同一种认证方法；实际端点和方法须联调确认。仅兼容部署可用 `HELUO_IAM_AUTH_MODE=public`（或省略），方法省略或填 `none`，省略 `HELUO_IAM_CLIENT_SECRET_REF`。机密模式下，显式 `HELUO_IAM_ALLOW_INSECURE_HTTP=true` 同时写入 Host 策略 `allowInsecureClientAuthHttp: true`。
 
@@ -162,7 +165,7 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 
 - 官方 DSH 宿主原样使用；不重签、不公证、不修改官方载荷。
 - 工具仅写入声明的配置位置，使用本次指定的仓库外输出目录。必填配置缺失、摘要不符、输出目录非空或未确认时停止。
-- 内嵌 IAM 客户端密钥须显式选择 `release-delivery --embed-client-secret`，交付物按获准的受限渠道分发。标准交付由终端管理员单独预置，配置文件使用非秘密引用。
+- 内嵌 IAM 客户端密钥须显式选择 `release-delivery --embed-client-secret`。交付前核对归档内 `enterprise-plugin/iam-client-secret.txt` 的权限为 `0600`，并经获准的受限渠道分发。标准交付由终端管理员单独预置，配置文件使用非秘密引用。
 - 回调端口默认 `0`（系统分配），这是生产形态；固定端口只是 IAM 要求精确登记时的兼容选项，不是交付前提。
 - 本交付只供企业内部使用，不对外分发。
 - 真实 IAM 登录、PKCE、回调、个人 Key、运行期挂载、六平台与企业网络属于企业实测项，本地工具通过不代表企业联调完成。

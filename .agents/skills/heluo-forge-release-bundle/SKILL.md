@@ -118,7 +118,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 - 统一构建从 `release-bundle` 环境的 Secrets 和仓库变量取得输入。授权的 IAM 与网关配置写入插件的 `cordis.patch.yml`，交付对象可读。个人 Key、令牌、终端凭据库和 keyring 留在各自的受控环境。
 - 日志和共享验收记录使用状态、字段名与脱敏后的受限错误码。配置通过工具声明的位置注入。
-- IAM 客户端密钥通常由终端管理员预置。获准内嵌时，密钥通过独立的 `iam-client-secret.txt` 交付，制品仅走受限渠道。安装器在写入目标机凭据库后删除该文件。下载站部署使用已核验为无内嵌密钥的制品。
+- IAM 客户端密钥通常由终端管理员预置。获准内嵌时，制包工具以 `0600` 权限写入独立的 `iam-client-secret.txt`。交付人员核对归档条目的权限，经受限渠道分发制品。安装器在写入目标机凭据库后删除该文件。下载站部署使用已核验为无内嵌密钥的制品。
 - 官方 DSH 宿主原样使用：交付包不重签、不公证、不修改官方载荷，只安装企业插件。
 - 企业地址默认只接受 HTTPS。确需内网 HTTP 时，先说明客户端密钥、令牌与个人 Key 的明文传输风险，取得打包人员明确确认后才写 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。
 - 桌面更新源默认也只接受 HTTPS，且与 IAM 的开关相互独立：内网 `http://` 更新源要先说明安装包明文传输且没有来源证明的风险（能改写更新站或同网段流量的人可向全员推送任意安装包），取得明确确认后才写 `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true`（只有字面量 `true` 算开启）；不验签时 `HELUO_DESKTOP_UPDATE_PUBLIC_KEY` 留空。2026-12-02 负责人已裁决企业内网采用 `http://` 且不验签，适用范围仅为企业内网更新源。
