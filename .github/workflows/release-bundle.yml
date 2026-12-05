@@ -140,7 +140,7 @@ jobs:
             const siteEligibility = clientSecretEmbedded ? "restricted-draft-only" : "download-site-eligible";
             appendFileSync(process.env.GITHUB_OUTPUT, "site_eligibility=" + siteEligibility + "\n");
             if (clientSecretEmbedded) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a client secret. This run attaches artifacts to the draft only and skips the download site.\n");
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a client secret. All artifacts, including the site package, are restricted to this draft and ineligible for download-site deployment.\n");
             }
           ' "$RUNNER_TEMP/employee-package.json"
           unzip -v "$RUNNER_TEMP/employee/heluo-forge-employee-assets.zip" '*/installer/cli/*/heluo-forge*'

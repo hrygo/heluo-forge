@@ -24,7 +24,7 @@ Web 端建议使用支持 `AbortSignal.any()` 的新版 Chrome 或 Chromium；Ch
 | 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与开机自启（或 web deb 兜底） | 双架构已有 CI 草稿；目标机安装与首启待验 |
 | 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise` 与凭据入库 | 已随统一构建产出 |
 | 升级与回退语义 | 异版本先卸载再安装并保留用户数据 | 见下文参数与配置；实机未验 |
-| 下载站点包（`heluo-forge-site-<tag>.zip`） | 解压到内网下载站根目录即为站点：更新源、该版本资产、下载页与校验清单 | `site` 作业已接入统一构建；尚未产出，未实机验证 |
+| 下载站点包（`heluo-forge-site-<tag>.zip`） | 更新源、该版本资产、下载页与校验清单随 ZIP 交付 | `v0.1.34` 已生成并通过草稿终检；目标内网部署待验 |
 | 下载站 nginx 示例配置（[download-site.nginx.conf](<download-site.nginx.conf>)） | 内网下载站的静态文件服务 | 代拟；已过 nginx 1.28.0 的 `nginx -t` 与本机实测，未在目标 nginx 上验证 |
 
 ## Windows NSIS 静默安装与升级参数
@@ -60,7 +60,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ## 内网下载站
 
-统一构建的 `site` 作业在其余作业全部完成后运行，把该 tag 草稿 Release 上的产物组成一个站点包 `heluo-forge-site-<tag>.zip`，与回执 `heluo-forge-site-<tag>.receipt.json` 一起挂回同一草稿。站点包的根目录就是站点：解压到下载站根目录后，每个路径都是桌面应用更新器与浏览器请求的位置。
+统一构建的 `site` 作业在其余作业全部完成后运行，把该 tag 草稿 Release 上的产物组成一个站点包 `heluo-forge-site-<tag>.zip`，与回执 `heluo-forge-site-<tag>.receipt.json` 一起挂回同一草稿。符合部署准入的站点包解压后，每个路径都是桌面应用更新器与浏览器请求的位置。
 
 | 路径 | 内容 | 谁用 |
 |---|---|---|
@@ -78,7 +78,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 示例配置 [download-site.nginx.conf](<download-site.nginx.conf>) 监听 `443 ssl`（与桌面壳默认的 `https://` `feedUrl` 一致）且默认全站 `deny all;`（403）。部署前替换 `server_name`、`root`、`ssl_certificate` / `ssl_certificate_key` 占位，并在 `deny all;` 之前显式添加授权内网网段的 `allow <内网CIDR>;` 后放进 nginx 的 `conf.d`，`nginx -t` 通过后 `nginx -s reload`（若构建时在 `desktop-update.json` 内置了 `http://` 协议的 `feedUrl`，站点配置须同步增加 `listen 80;` 匹配该协议，不可只监听 443）。
 
-1. 从草稿 Release 取站点包与回执，核对 zip 的 SHA-256 与回执里的 `archive.sha256` 一致。
+1. 以同一运行的员工包来源回执为准，按[草稿终检步骤](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#核对草稿与资产)回读固定 Release ID。站点回执及全部桌面回执的 `employeeSource` 须与本次员工 ZIP 的 `releaseId`、`sourceAssetId` 和 `archiveSha256` 一致。取件后再次核对站点回执和 ZIP 的资产 ID 与终检快照一致，并验证本地 ZIP 的大小和 SHA-256 与该站点回执一致。同一来源的员工清单及全部桌面回执明确为 `clientSecretEmbedded: false` 后进入部署。
 2. 每次部署（含同一 tag 以更高 `-corp.N` 重建）都新建独立目录解压并校验，不复用也不覆盖正在服务的目录：`RELEASE_DIR=$(mktemp -d /srv/heluo-releases/<tag>-XXXXXX) && chmod 0755 "$RELEASE_DIR" && unzip heluo-forge-site-<tag>.zip -d "$RELEASE_DIR"`，再进入 `"$RELEASE_DIR"` 执行 `sha256sum -c SHA256SUMS`，全部通过后再原子切换站点根目录软链：`ln -sfn "$RELEASE_DIR" /srv/heluo-download`（包内文件为 0644、目录为 0755；上级目录需让 nginx 工作进程可进入，示例配置未启用 `disable_symlinks`，支持站点根目录为软链）。
 3. 验证：按员工包 `desktop-update.json` 内置的实际 `feedUrl` 协议与地址验证——`curl -I <feedUrl>/<通道>/latest.yml` 返回 200 并带 `Cache-Control: no-cache`；装着旧版本的桌面应用启动时从内置 `feedUrl` 发现新版本。
 
@@ -89,7 +89,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 ### 已知边界
 
 - 更新源协议与真实性边界：示例配置默认使用客户端信任的 HTTPS（`443 ssl`），与桌面壳默认的 `https://` `feedUrl` 一致；若按 2026-12-02 项目负责人裁决在构建时显式配置内网 `http://` 更新源（`allowInsecureHttp: true`），站点配置须同步增加 `listen 80;` 与随包 `feedUrl` 协议一致，且未验签时能改写下载站或同网段流量的人可推送任意安装包，下载站须限制写权限、网段须受控（或启用 `publicKey` 验签，此时 `build-site-package.mjs` 需先支持 `.sig` 产出）。见[打包计划 §4.2](<../../docs/plans/2026-11-19-desktop-bundle-packaging.md>)。
-- 员工包与站点访问控制边界：按 `scripts/build-employee-package.mjs` 的 `employee-manifest.json`，当 `clientSecretEmbedded: true` 时员工包（及随包嵌入 `enterprise-assets/` 的桌面安装包）包含首启入库的客户端密钥文件；当 `clientSecretEmbedded: false` 时仅携带非秘密配置（密钥由终端管理员预置，见下文「IAM 安装准入」）。`scripts/build-site-package.mjs` 检测到 `clientSecretEmbedded: true` 时会以 `CLIENT_SECRET_EMBEDDED` 拒绝组装无鉴权静态站点包；`download-site.nginx.conf` 对 `heluo-forge-employee-assets.zip` 默认 `deny all;` 拒绝匿名 HTTP 下载（管理员取用或员工包分发须改走受鉴权 HTTPS 路径），其余路径也应在生产部署时启用网段限制 / 身份鉴权。
+- 员工包与站点访问控制边界：按 `scripts/build-employee-package.mjs` 的 `employee-manifest.json`，当 `clientSecretEmbedded: true` 时员工包（及随包嵌入 `enterprise-assets/` 的桌面安装包）包含首启入库的客户端密钥文件；当 `clientSecretEmbedded: false` 时仅携带非秘密配置（密钥由终端管理员预置，见下文「IAM 安装准入」）。站点生成器对内嵌密钥默认报 `CLIENT_SECRET_EMBEDDED`。统一构建为受限草稿显式允许生成站点包，站点包经已批准的受限渠道交付。`download-site.nginx.conf` 对 `heluo-forge-employee-assets.zip` 默认 `deny all;` 拒绝匿名 HTTP 下载（管理员取用或员工包分发须改走受鉴权 HTTPS 路径），其余路径也应在生产部署时启用网段限制 / 身份鉴权。
 - 站点构建不支持带公钥的更新配置：`scripts/build-site-package.mjs` 不产出 `.sig` 清单签名，若员工包的 `desktop-update.json` 配置了 `publicKey` 会以 `UPDATE_SIGNATURE_UNSUPPORTED` 拒绝组装（防止客户端因取不到 `.sig` 而无法检查更新）。
 - 同一 tag 以更高的 `-corp.N` 重建时应用版本不变，已安装的桌面应用不会把它当作新版本，这类变更要员工手动重新下载安装。
 - 运行旧版壳（Linux 清单按架构分列之前）且已配置更新源的 Linux 桌面应用读不了新的 `latest-linux.json`，以 `UPDATE_MANIFEST_INVALID` 拒绝、不安装任何包，需要手动安装一次；清单不提供指向单一架构的顶层回退，那会让另一架构的旧客户端去装错的包。此前发出的员工包不带更新配置（`v0.1.24` 草稿已核对），当前没有受影响的客户端。

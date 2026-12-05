@@ -1,6 +1,6 @@
 ---
 name: heluo-forge-release-bundle
-description: 供打包人员规划和制作企业 DSH 私版与员工包。公开仓 release-bundle 统一构建由 v* tag 产出员工包及桌面端草稿包（macOS arm64 dmg、Windows x64 NSIS exe）并挂草稿 Release（经 release-bundle 环境审批，配置取自该环境的 Secrets）；回退路径的两段式流程使用本机未跟踪的 .env、现有制包脚本及终端 SQLite 凭据预置。
+description: 供打包人员规划和制作企业 DSH 私版与员工包。公开仓 release-bundle 统一构建由 v* tag 产出员工包、四端桌面包与站点包并挂草稿 Release（经 release-bundle 环境审批，配置取自该环境的 Secrets）；回退路径的两段式流程使用本机未跟踪的 .env、现有制包脚本及终端 SQLite 凭据预置。
 ---
 # 企业 DSH 交付包制作
 
@@ -10,34 +10,54 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 
 现有 `release-delivery` 脚本负责预览、配置注入、校验和组装员工 zip。下文的本机步骤用于两段式私版制作（已核验的公版制品加本机 `.env`）及排查，是统一构建的回退路径。
 
-推送 `v*` tag 或在该 tag 上手动触发公开源码仓库的 `release-bundle` 工作流后，经 `release-bundle` 环境审批，`employee` 作业从源码构建企业插件、注入配置并组装一次员工包。员工 ZIP 附到草稿 Release 后，`employee` 作业上传同运行的校验回执，内容限于 ZIP 构建摘要、草稿 Release ID 和资产 ID，保留 7 天。插件作业和四个桌面作业按回执精确读取草稿，验证员工 ZIP 的资产 ID 与 SHA-256 后展开。桌面作业据此构建 macOS arm64 DMG、Windows x64 安装包及解压即用的 ZIP、Linux amd64 / arm64 DEB。插件与桌面作业在挂载产物前复核源 Release ID 和员工包资产 ID。产物不入库、不公开，工作流不发布 Release。企业底座插件 tgz 另作为独立资产单独挂出（资产名即包内 tgz 文件名，字节取自员工包本身，摘要与草稿说明列出的一致），终端只装插件时不必下载并解包整个员工包；员工包含研发扩展时其中性 tgz 一并挂出。独立发布的单元边界是企业底座 `@heluo/forge-enterprise`：`@heluo/forge-iam` 没有自己的补丁层，单独挂载会绕开企业底座停用的七行官方入口与值级加密凭据。打包人员的准备是把配置清单逐键存为该环境的 Environment Secrets（键名与注入位置见 [CORP-DSH-PLAN-026](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md) §4.0），并设置仓库变量 `HELUO_PUBLIC_LICENSE` 与 `HELUO_WITH_ENGINEERING`。应用内更新由同一环境的四个 `HELUO_DESKTOP_UPDATE_*` Secret 配置（更新源地址、通道、验签公钥、内网 HTTP 开关），地址留空即不启用；这些键只属于统一构建，本机 `.env` 回退路径不读取它们。该工作流已从 `v0.1.1` 起完成远端草稿创建、Secrets 注入与桌面端产物上传验证，员工包回执交接的实际 tag 构建与重跑待取证；独立插件资产作业已由 `v0.1.23` 远端实测（企业与研发两个 tgz 均挂出，摘要与员工包内副本一致），Windows 与目标终端实际安装、登录与并发验收仍待实机取证。
+推送 `v*` tag 或在该 tag 上手动触发公开源码仓库的 `release-bundle` 工作流后，经 `release-bundle` 环境审批，`employee` 作业从源码构建企业插件、注入配置并组装一次员工包。员工 ZIP 附到草稿 Release 后，`employee` 作业上传同运行的校验回执，内容限于 ZIP 构建摘要、草稿 Release ID 和资产 ID，保留 7 天。插件作业和四个桌面作业按回执精确读取草稿，验证员工 ZIP 的资产 ID 与 SHA-256 后展开。桌面作业据此构建 macOS arm64 DMG、Windows x64 安装包及解压即用的 ZIP、Linux amd64 / arm64 DEB。插件与桌面作业在挂载产物前复核源 Release ID 和员工包资产 ID。产物不入库、不公开，工作流不发布 Release。企业底座插件 tgz 另作为独立资产单独挂出（资产名即包内 tgz 文件名，字节取自员工包本身，摘要与草稿说明列出的一致），终端只装插件时不必下载并解包整个员工包；员工包含研发扩展时其中性 tgz 一并挂出。独立发布的单元边界是企业底座 `@heluo/forge-enterprise`：`@heluo/forge-iam` 没有自己的补丁层，单独挂载会绕开企业底座停用的七行官方入口与值级加密凭据。打包人员的准备是把配置清单逐键存为该环境的 Environment Secrets（键名与注入位置见 [CORP-DSH-PLAN-026](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md) §4.0），并设置仓库变量 `HELUO_PUBLIC_LICENSE` 与 `HELUO_WITH_ENGINEERING`。应用内更新由同一环境的四个 `HELUO_DESKTOP_UPDATE_*` Secret 配置（更新源地址、通道、验签公钥、内网 HTTP 开关），地址留空即不启用；这些键只属于统一构建，本机 `.env` 回退路径不读取它们。该工作流已从 `v0.1.1` 起完成远端草稿创建、Secrets 注入与桌面端产物上传验证，员工包回执交接已由 `v0.1.34` 的四端构建和草稿终检验证；独立插件资产作业已由 `v0.1.23` 远端实测（企业与研发两个 tgz 均挂出，摘要与员工包内副本一致），Windows 与目标终端实际安装、登录与并发验收仍待实机取证。
 
-同一 tag 重建时，工作流仅按精确资产名从该 tag 草稿撤下上一轮的 `heluo-forge-site-<tag>.zip` 和 `heluo-forge-site-<tag>.receipt.json`。其余作业完成后，`site` 仅在 `employee` 的 `site_eligibility` 明确为 `download-site-eligible` 时运行，生成站点 ZIP 与回执并挂回该草稿。站点包的根目录就是内网下载站：解压到站点根目录即完成部署，更新清单、安装包、员工包与插件包、下载页和 `SHA256SUMS` 各在其位，布局、部署步骤与 nginx 示例见[双端客户端分发](../../../deploy/clients/README.md#内网下载站)。更新清单只在员工包配置了更新源时产出，通道目录名取自配置的通道；员工包内嵌客户端密钥或状态未知时不生成站点。确认内嵌密钥时，`employee` 输出 `restricted-draft-only`，GitHub Actions 作业摘要记录跳过站点。站点作业不读配置 Secret，生成器独立拒绝包含内嵌密钥的制品。生成、跳过与重建撤下旧站点资产均待实际 tag 构建取证。
+同一 tag 重建时，工作流仅按精确资产名从该 tag 草稿撤下上一轮的 `heluo-forge-site-<tag>.zip` 和 `heluo-forge-site-<tag>.receipt.json`。员工包、插件与四端桌面作业成功后，`site` 生成站点 ZIP 和回执并挂回同一草稿。`download-site-eligible` 表示员工包确认无内嵌客户端密钥，属于可核验的内网部署输入。`restricted-draft-only` 表示员工包内嵌客户端密钥，工作流为受限草稿显式允许生成站点包，站点包与同批资产仅经已批准的受限渠道交付。密钥状态缺失或员工清单与桌面回执不一致时构建失败。站点作业无需配置 Secret，站点生成器默认拒绝含内嵌客户端密钥的制品。获准部署时，站点 ZIP 解压到站点根目录即就绪，更新清单只在配置了更新源时生成。布局、部署步骤与 nginx 示例见[双端客户端分发](../../../deploy/clients/README.md#内网下载站)。
 
 ## 统一构建验收与恢复
 
-### 核对工作流
+### 推送 tag 前核对
 
-在已批准的 `v*` tag 上触发 `release-bundle`。记录仓库、tag、tag 指向的提交、运行 ID 与运行次数。先把 `headSha` 与远端 tag 的提交 SHA 比对。按批准记录和运行明细核对 `employee`、`plugin`、四个桌面作业与 `verify-draft` 均成功，`site` 的结果与站点准入一致。仅凭 `employee` 成功、单个平台成功或 `site` 显示 `skipped`，不能判断资产已经齐备。CI 必需检查另按 [工程开发与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)核对。
+1. 确认仓库、发版授权与版本号。刷新远端 `main`，记录此次发版的完整提交 SHA。核对该提交的合并证据和 `repository checks` 在 `main` 上的成功运行，保留对应链接。签名校验针对引入变更的 PR 提交范围，远端 `main` 与发版目标相同时使用该提交的合并证据。
+2. 确认远端 tag 是否已存在。新 tag 指向已核对的提交，按批准的版本号打附注 tag 并推送完整 refspec。已有 tag 则核对实际提交，按批准的重建流程执行。附注 tag 取远端 `^{}` 行中的提交 SHA。
 
 ```sh
-gh run view "$run_id" --repo "$repo" --json workflowName,headSha,attempt,status,conclusion,jobs
+git fetch origin refs/heads/main:refs/remotes/origin/main
+commit="$(git rev-parse 'refs/remotes/origin/main^{commit}')"
+gh run list --repo "$repo" --workflow check.yml --event push --branch main --commit "$commit" \
+  --json databaseId,headSha,status,conclusion,url
+git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}"
+# 仅在核对通过且获准创建新 tag 时执行
+git tag -a "$tag" "$commit" -m "$tag"
+git push origin "refs/tags/${tag}:refs/tags/${tag}"
+git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}"
+```
+
+### 核对工作流
+
+记录 `repository checks` 与 `release-bundle` 的运行 ID、次数和结论。用实际 tag 与完整提交 SHA 定位 `check.yml` 的 `push` 运行。两条运行的 `headBranch` 均须为该 tag，`headSha` 均须等于远端 tag 解析后的提交，`status` 为 `completed` 且 `conclusion` 为 `success`。全量检查的 `event` 为 `push`，统一构建的 `event` 为 `push` 或该 tag 上获准的 `workflow_dispatch`。全量检查成功后，按批准记录和运行明细核对 `employee`、`plugin`、四个桌面作业、`site` 及 `verify-draft`。草稿取件和内网部署按各自的交付准入执行。CI 必需检查见[工程开发与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)。
+
+```sh
+gh run list --repo "$repo" --workflow check.yml --branch "$tag" --commit "$commit" \
+  --event push --json databaseId,headBranch,headSha,event,status,conclusion
+gh run view "$checks_run_id" --repo "$repo" --json workflowName,headBranch,headSha,event,attempt,status,conclusion,jobs
+gh run view "$run_id" --repo "$repo" --json workflowName,headBranch,headSha,event,attempt,status,conclusion,jobs
 ```
 
 桌面作业先下载 `employee-source-receipt` 并核验草稿与员工 ZIP，再安装构建依赖、获取锁定的运行时。若回执下载失败或出现身份、SHA-256 不匹配，停在取件步骤，按下文恢复。不要把摘要改写为从待验 ZIP 即时算出的值，也不要改用跨作业输出传递 ZIP 摘要。构建摘要或其子串可能与 GitHub Actions 的脱敏规则重合，导致输出被丢弃。
 
 ### 核对草稿与资产
 
-草稿终检以本次 `employee-source-receipt` 的 Release ID、员工 ZIP 资产 ID 和构建 SHA-256 为准，核对 Release 绑定本次 tag 且仍为草稿，并核对员工包清单的 `source.commit`。插件 tgz 的名称和 SHA-256 取自员工包清单。桌面资产应包含 arm64 DMG、Windows x64 NSIS EXE、其 blockmap、Windows x64 ZIP、Linux amd64 DEB 和 Linux arm64 DEB。五件安装包和便携包各配一份 `<资产文件名>.receipt.json`，按回执核对资产名、大小、SHA-256 及客户端密钥状态。Windows EXE 回执另记录并绑定同一安装包的 blockmap 文件名、大小与 SHA-256。桌面回执和站点回执的 `employeeSource` 都须与本次员工包来源回执一致。站点符合准入且 `site` 成功时，站点 ZIP 与回执均须在同一草稿并经核对。受限草稿的 `site` 应为跳过，且两件站点资产均应缺席。终检在报告成功前按固定 Release ID 再读一次，确认草稿身份及每件必需资产的 ID、上传状态、大小与 SHA-256 均与已核验快照一致。遇缺件、来源不符、校验失败或核验期间资产变化时停止取件和交付，按运行明细定位并补齐。
+草稿终检以本次 `employee-source-receipt` 的 Release ID、员工 ZIP 资产 ID 和构建 SHA-256 为准，核对 Release 绑定本次 tag 且仍为草稿，并核对员工包清单的 `source.commit`。插件 tgz 的名称和 SHA-256 取自员工包清单。桌面资产应包含 arm64 DMG、Windows x64 NSIS EXE、其 blockmap、Windows x64 ZIP、Linux amd64 DEB 和 Linux arm64 DEB。五件安装包和便携包各配一份 `<资产文件名>.receipt.json`，按回执核对资产名、大小、SHA-256 及客户端密钥状态。Windows EXE 回执另记录并绑定同一安装包的 blockmap 文件名、大小与 SHA-256。桌面回执和站点回执的 `employeeSource` 都须与本次员工包来源回执一致。站点 ZIP 与回执均须在同一草稿并经核对，含内嵌客户端密钥的草稿也适用。终检在报告成功前按固定 Release ID 再读一次，确认草稿身份及每件必需资产的 ID、上传状态、大小与 SHA-256 均与已核验快照一致。遇缺件、来源不符、校验失败或核验期间资产变化时停止取件和交付，按运行明细定位并补齐。
 
-草稿在终检之后可能被修改。从同一运行下载元数据回执，按经过核验的 tag 提交检出代码，在有草稿读取权限的终端复跑检查。`commit` 为远端 tag 解析得到且与运行 `headSha` 一致的完整提交 SHA，`site_result` 取作业实际结论 `success` 或 `skipped`。令牌只经 `GH_TOKEN` 提供给验证器。
+草稿在终检之后可能被修改。从同一运行下载元数据回执，按经过核验的 tag 提交检出代码，在有草稿读取权限的终端复跑检查。`commit` 为远端 tag 解析得到且与运行 `headSha` 一致的完整提交 SHA，确认 `site` 的实际结论为 `success` 后复跑终检。令牌只经 `GH_TOKEN` 提供给验证器。
 
 ```sh
 gh run download "$run_id" --repo "$repo" --name employee-source-receipt --dir "$evidence_dir"
 GH_TOKEN="$(gh auth token)" node scripts/verify-draft-release.mjs \
   --tag "$tag" --commit "$commit" --repo "$repo" \
   --source-receipt "$evidence_dir/employee-source-receipt.json" \
-  --site-result "$site_result"
+  --site-result success
 ```
 
 人工修改草稿标题或说明前，先按固定 Release ID 保存资产快照，并核对 `id`、`tag_name`、`draft: true` 和 `published_at: null`。`tag` 与 `release_id` 分别取自本次运行与回执，`repo` 为本次仓库。获准执行修改时，请求显式携带 `tag_name` 与 `draft: true`，保留原说明中的源提交与制品摘要。仅改文本的请求曾使草稿丢失 tag 关联。改完马上以同一 Release ID 回读，与修改前快照比较，并重新解析远端 tag 提交。
@@ -60,10 +80,24 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 1. 在 Apple Silicon 测试机上，经获准渠道从该草稿取实际 DMG 和对应回执。记录 tag、提交、构建号、Release ID、DMG 资产 ID、文件名、SHA-256、测试机 macOS 版本和来源。以 `shasum -a 256 "$dmg"` 核对回执中的 `sha256`，核对文件名与大小后，按员工安装路径挂载 DMG、将应用拖到「应用程序」，弹出磁盘映像，再从「应用程序」或 Dock 启动安装后的应用。
 2. 单独记录 Gatekeeper 首开的提示、是否经该终端获准放行及操作结果。被终端策略拦截时记为 `BLOCKED` 并停止，保持系统全局安全设置。放行后继续验证首启。
-3. 在全新测试用户或隔离的测试数据目录观察首启初始化，直至打开工作区并能浏览工作区目录。按目标环境核对企业插件实际挂载；真实 IAM 登录另行留证。只打开首启页时仅记录安装和启动已通过。若停在 `IAM_DISCOVERY_FAILED`，记录 `BLOCKED` 和脱敏错误码，确认测试机有企业网络访问条件后，在应用内重试企业配置。其他首启错误按状态页与 `logs/first-run.log` 定位，保留现场和脱敏证据。用既有用户数据、预写首启标记、模拟 IAM 或 `--dir` 构建跑出的结果按各自范围记录。验收证据归 [#123](https://github.com/hrygo/heluo-forge/issues/123)，版本实测状态见 [CORP-DSH-PLAN-026 §4.0](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
+3. 在全新测试用户或隔离的测试数据目录观察首启初始化，直至打开工作区并能浏览工作区目录。按目标环境核对企业插件实际挂载；真实 IAM 登录另行留证。只打开首启页时仅记录安装和启动已通过。若显示「安装完成，等待企业网络」，记录 `BLOCKED` 和脱敏诊断，确认测试机已连接企业网络后，在应用内重试企业配置。若显示 `FIRST_RUN_FAILED`，按安装器的原因与处理办法定位，例如证书、Discovery 地址和回退结论，保留现场和脱敏证据。用既有用户数据、预写首启标记、模拟 IAM 或 `--dir` 构建跑出的结果按各自范围记录。验收证据归 [#123](https://github.com/hrygo/heluo-forge/issues/123)，版本实测状态见 [CORP-DSH-PLAN-026 §4.0](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
+
+### 核对覆盖换版与旧版清理
+
+1. 记录旧版、目标版和验收 profile。完全退出旧 App 及其 Host，停止本次验收所属的保活任务，确认工作台端口已释放。需要重启 mock 时，确认占用对应端口的进程属于本次验收后再停止。复用网关时核对正在监听的服务与本次验收配置。
+2. 覆盖前对照旧 profile 的安装回执与 `file:` 依赖，确认底座及已装研发套件有可核验的回滚归档。旧归档在 App 内时，按[安装、首启与更新](../../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)确认原路径会保留，或在新版安装器支持 `--prepare-desktop-rollback` 时先准备归档并确认返回 `desktop-rollback-prepared`。覆盖仍会移除唯一可用的归档时停止。保留旧安装物、回执和 profile。
+3. 用已核验的新制品替换。按下一节准备验收环境，由目标员工启动新版并完成初始化，在首次 IAM 登录前完成所需的凭据预置。核对工作台、已有账号、设置及用户数据，完成该轮 IAM 与模型验收后再清理可弃用的旧 App 和本次暂存。
+4. 出现 `ROLLBACK_UNAVAILABLE` 时保留现场，由管理员恢复受信旧 App 或可核验的旧归档后重试。安装失败且报告回退已核验时，按原安装方式恢复旧 App，复核工作台和用户数据。回退未确认时保持目标 Host 停止并保留回执、日志和维护锁。
+
+### 核对 IAM 登录与 AI 服务
+
+1. 取件前确定是真实企业配置还是隔离 mock，核对随包 IAM 与网关地址。系统只读安装选用未内嵌 IAM 客户端密钥的制品。由目标员工操作系统用户启动应用并完成初始化。首次 IAM 登录前，管理员以该操作系统用户和应用实际采用的凭据目录进入 `$DSH_HOME/profiles/heluo-desktop`（未设置 `DSH_HOME` 时使用该用户的 `.dsh`），用桌面制品随包的 Node 运行 `node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set`。按凭据指南传入实际绑定参数，经标准输入提供密钥，并核对命令退出成功。[管理员预置与轮换](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。使用 mock 时，在启动新版前按[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)启动所需服务并核验 Discovery、JWKS 和回调准备，使用合成身份和测试凭证。企业端使用获授权的企业账号与目标网关。
+2. 从普通员工入口完成授权回调，在工作台核对当前账号已登录。个人访问凭证在应用安全输入框录入。保存后核对目标网关返回的模型目录、选择受准入的模型，发送一条测试消息并确认收到有效回复。
+3. 分别记录工作台、IAM 登录、模型目录和首条回复的结果，附 tag、构建号、平台、测试环境和脱敏错误码。未带凭证的 `/v1/models` 返回 401 记为网关可达，目录和对话另以应用实际结果判定。隔离 mock 与真实企业结果分别留证。
 
 ### 恢复失败运行
 
+- `repository checks` 失败时先定位具体作业与原因。可恢复的运行故障使用同一运行 ID 重跑失败作业，核对重跑仍绑定原 tag 提交并记录首次失败、重跑次数和最终结论。需要修改源码时按下文发修正版本。
 - `employee` 已成功、同运行回执仍在 7 天保留期内且草稿仍匹配时，优先按运行 ID 重跑失败作业（`gh run rerun "$run_id" --repo "$repo" --failed`）。复用原员工 ZIP 字节、原 tag 提交、其检出声明的工具链和运行时锁，并再次完成草稿终检。部分作业补跑成功时仍按完整资产验收。获准手工补件时，只使用由原回执绑定的员工 ZIP 产生的制品和配套回执。核对草稿 ID、员工 ZIP 资产 ID 和 SHA-256 均一致，现存回执的 `employeeSource` 须指向同一份来源。Windows EXE 和 blockmap 成对核验，上传后按完整资产验收。
 - 回执过期、源 ZIP 已更换或草稿状态变化时，先停止重跑并确认当前草稿及资产。只有原回执、原始字节与草稿身份能一并核验时，才能沿用同一员工包。需重新生成员工包且字节可能变化时，在同一 tag 上以更高的 `private_build` 触发完整工作流（`gh workflow run release-bundle.yml --repo "$repo" --ref "$tag" -f private_build="$next_build"`），经环境审批重新生成同运行回执。构建号只升不降。工作流或源码需修正时，为修正提交准备新的版本 tag，由负责人批准后触发。保留失败运行证据，不移动既有 tag。
 
