@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-006 |
 | 文档名称 | 品牌与外观详细设计 |
-| 版本 | V0.7.16 |
+| 版本 | V0.7.17 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -34,7 +34,7 @@
 **目标**
 
 - 一处配置换掉产品名、Logo 与主色，双端表现一致。
-- 侧栏品牌名、页面标题和 Web 安装名显示「小原办公」。侧栏与首页徽章共用手持清单的小原形象，浏览器标签页与安装入口共用产品主图标。
+- 侧栏品牌名、页面标题和 Web 安装名显示「小原办公」。首页徽章、浏览器标签页与安装入口共用瓷白底产品主图标。
 - 深浅色模式下对比度不下降，不影响可读性。
 - 品牌信息缺失时回退上游默认，不出现空 Logo 或空名称；品牌位声明缺失或注册冲突时保留宿主或上游回退，页面身份不受影响。
 
@@ -99,14 +99,14 @@ brand:
 | 包内路径 | 品牌源 | 用途 |
 |---|---|---|
 | `icon.svg` | `primary/symbol-color.svg` | 苍螭插件列表图标与首页游动路径 |
-| `client.js` 页面主图标 | `sizes/app-icon-192.png` | 小原办公应用主图标，供 Favicon、Apple 主屏图标与 Web 应用清单离线显示 |
-| `client.js` 侧栏与首页徽章 | `primary/hero-mark-ai.png` | 144×144 原版原色手持清单的小原（不做变色滤镜），用于展开/收起侧栏（30 px / 24 px）、首页品牌锁标与小原驭龙起落交接 |
+| `client.js` 产品主图标 | `sizes/app-icon-192.png` | 瓷白底小原办公主图标，用于首页徽章、Favicon、Apple 主屏图标与 Web 应用清单 |
+| `client.js` 侧栏与起落角色 | `primary/hero-mark-ai.png` | 144×144 原版原色手持清单的小原（不做变色滤镜），用于展开/收起侧栏（30 px / 24 px）与小原驭龙起落交接 |
 | `client.js` 骑乘头盔 | `primary/sidebar-mark.png` | 84×84 透明原画，双角、眨眼和笑口随弧面面罩转向 |
 | `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 小原办公字标（`logoPath` 默认指向，浅/深自适应） |
 | `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 小原办公浅色模式字标 |
 | `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 小原办公暗色模式字标 |
 
-小原办公静态主图标基于 2K 全画幅母版 `小原Work_2K_full.png` 派生，保留角色原色与待办卡片构图，随公开包分发。侧栏与首页徽章共用原版原色透明角色图，不做变色滤镜；骑乘时，弧面头盔使用登记的面部原画，蓝釉护甲的胸前有一枚清单形搭扣。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
+小原办公静态主图标基于 2K 全画幅母版 `小原Work_2K_full.png` 派生，保留角色原色与待办卡片构图，随公开包分发。首页徽章复用瓷白底主图标。侧栏与驭龙起落沿用原色透明角色图。骑乘时，弧面头盔使用登记的面部原画，蓝釉护甲的胸前有一枚清单形搭扣。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
 
 挂载接缝：`apply(ctx, config)` 归一后经 `ctx.provide('forge-brand')` 暴露 `{ brand, logoBytes }`，供同组合的成员只读取用；上游宿主不读取该服务（记录 `HOST_SEAM_UNAVAILABLE` 并保持装载），Logo 字节不进入渲染。
 
@@ -116,7 +116,7 @@ Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声�
 |---|---|---|---|
 | `sidebar.brand.mark` | `dsh-client-ui-sidebar` | `{ size }` | 显示原版原色小原（`primary/hero-mark-ai.png`，浅深主题均不做变色滤镜），装饰图片使用 `aria-hidden` |
 | `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 展开时采用极简原生风格（透明底、承接宿主 `--dsw-alias-*` 令牌），按「小原办公 ✦AI」连贯行楷 + 右上角精雕智核上标布局：墨金大师行楷「小原」（`viewBox="0 0 543 304"`，浅深双主题高对比度渐变）+ 紧接行楷「办公」（`viewBox="0 0 416 219"`，承接 `currentColor`）+ 右上角 34×15 px 矢量微雕「✦AI」超椭圆琉璃上标（钴蓝→天青渐变、1px 顶部高光丝、暖金四角星芒 ✦ 与微倾 5° 定制矢量 AI），配套 4.6 秒克制「智芒呼吸」与琉璃斜扫微光动效，无障碍名称为「小原办公」 |
-| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 右侧整体 Brand 锁标：底座化河洛蓝青玻璃态方圆徽章（底部贴合原色小原消除悬空截断感）+ 数字四角光框 + 竖向光丝分隔 + 双层「原启新境 · 智能工作台 / 小原办公 ✦AI · XIAOYUAN WORK」，并用纯 CSS `:has()` 隐去宿主相邻原文案，沿用宿主类名以保留几何与悬停动效 |
+| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 右侧整体 Brand 锁标：底座化河洛蓝青玻璃态方圆徽章（使用瓷白底主图标）+ 数字四角光框 + 竖向光丝分隔 + 双层「原启新境 · 智能工作台 / 小原办公 · XIAOYUAN WORK」，并用纯 CSS `:has()` 隐去宿主相邻原文案，沿用宿主类名以保留几何与悬停动效 |
 | `conversation.hero.frame` | `dsh-client-ui-conversation` | `{ hero, children }` | 首页空白态渲染背景光场与河洛苍螭画布。红金实体龙的肩鳞呈现票版细纹，蓝光沿鳞缘分岔、汇合。点击中央小原后，独立的透明画布承接徽章与龙肩之间的起落。首页与对话态共享 `display: contents` 容器，宿主 `children` 保持同一位置，对话态移除首页装饰与触发交互。 |
 
 占位规则：

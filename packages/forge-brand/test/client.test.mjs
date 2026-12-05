@@ -484,13 +484,18 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
     /@media\s*\(prefers-reduced-motion:\s*reduce\)/u,
     '侧栏品牌的智芒呼吸、琉璃扫光与悬停微动效常开，样式不再按系统减动效关闭',
   );
+  assert.doesNotMatch(css, /translateY\(10%\)/u, '瓷白主图标应居于徽章正中，不再沿用透明切底立绘的 10% 下移偏移');
+  assert.doesNotMatch(css, /calc\(10%\s*\+/u, '小原姿态容器不应叠加 10% 下移偏移，避免瓷白主图标底部被裁切');
+  assert.match(css, /\.heluo-hero-mark-img\s*\{[^}]*transform:\s*scale\(1\.055\)/u, '瓷白主图标应微幅放大铺满超椭圆边框，消除白蓝边缘接缝');
+  assert.match(css, /--heluo-hero-badge-dot:/u, '工作台徽章指示点应使用双主题 CSS 变量');
+  assert.match(css, /@media\s*\(max-width:\s*480px\)[\s\S]*\.heluo-hero-headline\s*\{[^}]*clamp\(/u, '窄屏下主标题应通过 clamp 自适应缩放');
 
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
   assert.equal(hero.type, 'span');
   assert.equal(hero.props['data-heluo-hero-brand'], '1');
   assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-emblem').length, 1, '右侧小原应置于底座化方圆徽章内，消除悬空截断感');
   assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-divider').length, 1, '右侧整体品牌锁标应包含竖向分隔光丝');
-  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-ai-sup').length, 1, '首页副品牌应配齐与侧栏同源的精雕 ✦AI 上标');
+  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-ai-sup').length, 0, '首页副品牌文案只显示中英文品牌名');
   const heroImgs = findNodes(hero, (n) => n.type === 'img');
   assert.equal(heroImgs.length, 1);
   assert.equal(heroImgs[0].props.width, 34);
@@ -1827,10 +1832,7 @@ test('专区图标、浏览器图标与 Web 清单分别与登记品牌资产逐
   assert.equal(sidebarBuf.readUInt32BE(16), 144);
   assert.equal(sidebarBuf.readUInt32BE(20), 144);
 
-  const heroBuf = decodePng(heroImg.props.src);
-  assert.ok(heroBuf.equals(heroAsset));
-  assert.equal(heroBuf.readUInt32BE(16), 144);
-  assert.equal(heroBuf.readUInt32BE(20), 144);
+  assert.ok(decodePng(heroImg.props.src).equals(productBuf), '首页徽章使用瓷白底产品主图标');
 });
 
 // ── 页面身份 ──────────────────────────────────────────────────────────────────
