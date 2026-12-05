@@ -240,7 +240,7 @@ async function main() {
           signal.throwIfAborted();
           const { verifyInstalledFoundation } = await import('./init-enterprise-plugin.mjs');
           signal.throwIfAborted();
-          await verifyInstalledFoundation(input);
+          return verifyInstalledFoundation(input);
         },
       });
     },

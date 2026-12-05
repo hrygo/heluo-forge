@@ -296,8 +296,8 @@ export async function verifyProfileForWorkspace({ profileDir, verifyInstalled, p
       if (error?.code !== 'ENOENT') throw error;
     }
     const allowLegacy = !Object.hasOwn(root, 'forgeEnterprise') && receipt?.forgeEnterprise === undefined;
-    await verifyInstalled({ profile, dsh, env, exec, allowLegacy, ...(allowLegacy ? {} : { runtimePatch }) });
-    return { foundation: !allowLegacy };
+    const verified = await verifyInstalled({ profile, dsh, env, exec, allowLegacy, ...(allowLegacy ? {} : { runtimePatch }) });
+    return { foundation: !allowLegacy, ...(verified?.credentialStoreUsesDefaults === true ? { credentialStoreUsesDefaults: true } : {}) };
   } catch {
     // Do not send raw dump/config/error details into the desktop logs.
     fail('WORKSPACE_FOUNDATION_UNVERIFIED', 'the installed enterprise profile did not pass the pinned Foundation check; verify the selected packages, installation evidence, and effective configuration');
@@ -351,7 +351,7 @@ export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion
 }
 
 /** Delete a re-extracted copy of the delivery plaintext already consumed by this profile. */
-export async function discardRestoredDeliverySecret({ candidates, markerPath, profile, profileDir, scriptExec, signal }) {
+export async function discardRestoredDeliverySecret({ candidates, markerPath, profile, profileDir, credentialStoreUsesDefaults, scriptExec, signal }) {
   const marker = readFirstRunMarker(markerPath);
   if (marker?.profile !== profile || !SHA256.test(marker.secretDeliveryDigest ?? '')) return;
   const candidate = identifyEmployeePackage({ candidates });
@@ -362,11 +362,17 @@ export async function discardRestoredDeliverySecret({ candidates, markerPath, pr
   if (assets.manifestDigest !== marker.manifestDigest || assets.secretDeliveryDigest !== marker.secretDeliveryDigest) {
     fail('IAM_SECRET_DELIVERY_CHANGED', 'the re-extracted IAM delivery differs from the verified delivery already consumed by this profile');
   }
-  if (typeof profileDir !== 'string' || typeof scriptExec !== 'function' || !SHA256.test(marker.clientSecretScopeDigest ?? '')) return false;
+  if (credentialStoreUsesDefaults !== true || typeof profileDir !== 'string' || typeof scriptExec !== 'function'
+    || !SHA256.test(marker.clientSecretScopeDigest ?? '')) return false;
   const { clientSecretRef } = JSON.parse(readFileSync(join(assets.directory, CLIENT_SECRET_BINDING_PATH), 'utf8'));
   if (typeof clientSecretRef !== 'string') return false;
   const cli = join(profileDir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
-  const proof = await scriptExec([cli, '--verify-delivery-client-secret', clientSecretRef, marker.clientSecretScopeDigest], { timeout: 5_000 });
+  // The verified Host row uses platform defaults. Keep the child on that
+  // store, even when the desktop was launched from an overridden CLI setup.
+  const proof = await scriptExec([cli, '--verify-delivery-client-secret', clientSecretRef, marker.clientSecretScopeDigest], {
+    timeout: 5_000,
+    env: { HELUO_FORGE_STORE_DIRECTORY: '', HELUO_FORGE_KEYCHAIN_SERVICE: 'heluo-forge', HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX: 'iam' },
+  });
   signal.throwIfAborted();
   if (proof?.code !== 0) return false;
   try {

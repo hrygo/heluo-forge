@@ -1193,11 +1193,18 @@ test('reinstalling the same desktop delivery removes its consumed plaintext with
   const profileDir = join(root, 'profiles', 'heluo-desktop');
   mkdirSync(profileDir, { recursive: true });
   let credentialPresent = false;
+  let credentialStoreUsesDefaults = true;
   const scopeDigest = 'a'.repeat(64);
-  const options = { assets: pkg.directory, markerPath, profile: 'heluo-desktop', profileDir, scriptExec: async (args) => {
-    assert.deepEqual(args.slice(1), ['--verify-delivery-client-secret', 'fixture-secret', scopeDigest]);
-    return { code: credentialPresent ? 0 : 4 };
-  } };
+  const options = {
+    assets: pkg.directory, markerPath, profile: 'heluo-desktop', profileDir,
+    verifyWorkspace: async () => ({ foundation: true, credentialStoreUsesDefaults }),
+    scriptExec: async (args, input) => {
+      assert.deepEqual(args.slice(1), ['--verify-delivery-client-secret', 'fixture-secret', scopeDigest]);
+      return { code: credentialPresent && input.env?.HELUO_FORGE_STORE_DIRECTORY === ''
+        && input.env?.HELUO_FORGE_KEYCHAIN_SERVICE === 'heluo-forge'
+        && input.env?.HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX === 'iam' ? 0 : 4 };
+    },
+  };
   const first = world(t, { ...options, installer: async () => {
     pkg.consumeSecret();
     return { code: 0, result: { ok: true, status: 'installed', clientSecret: 'provisioned', clientSecretScopeDigest: scopeDigest } };
@@ -1211,6 +1218,12 @@ test('reinstalling the same desktop delivery removes its consumed plaintext with
   assert.deepEqual(readFileSync(secretPath), original, 'retain the delivered key while the stored binding is unknown');
 
   credentialPresent = true;
+  credentialStoreUsesDefaults = false;
+  const custom = world(t, { ...options, scriptExec: () => assert.fail('do not check the user default for a custom Host store') });
+  assert.equal((await custom.shell.outcome).started, true);
+  assert.deepEqual(readFileSync(secretPath), original);
+
+  credentialStoreUsesDefaults = true;
   const reinstalled = world(t, { ...options, loadInstaller: () => assert.fail('no provisioning replay') });
   assert.equal((await reinstalled.shell.outcome).started, true);
   assert.equal(existsSync(secretPath), false);

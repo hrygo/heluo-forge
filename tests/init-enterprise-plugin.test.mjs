@@ -2388,6 +2388,16 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
   };
 }
 
+test('Foundation only attests a default credential store when the effective row has no override', () => {
+  const dump = foundationDump();
+  const credentialRow = "  name: '@heluo/forge-credentials-keychain'";
+  const verified = (text) => verifyFoundationDump(text, { version: '0.2.0' }).credentialStoreUsesDefaults;
+  assert.equal(verified(dump), true);
+  assert.equal(verified(dump.replace(credentialRow, credentialRow + '\n  config: {}')), true);
+  assert.equal(verified(dump.replace(credentialRow, credentialRow + '\n  config:\n    storeDirectory: /synthetic/store')), false);
+  assert.equal(verified(dump.replace(credentialRow, credentialRow + '\n  config: { accountPrefix: fixture }')), false);
+});
+
 test('foundation v1 verifies effective rows and actual Host before attesting; installed is not mounted', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
@@ -2592,6 +2602,9 @@ test('desktop archive keeps only the tarball through an IAM failure, retry and s
   discoveryDown = false;
   const retry = await runWithDesktopArchive(fx, release);
   assert.equal(retry.result.clientSecret, 'provisioned', JSON.stringify(retry.result));
+  const { binding } = readEmbeddedClientSecret(release.dir);
+  const scope = ['https://iam.corp.example/oidc', binding.clientId, binding.clientAuthMethod, binding.clientSecretRef];
+  assert.equal(retry.result.clientSecretScopeDigest, createHash('sha256').update(JSON.stringify(scope)).digest('hex'));
   assert.equal(existsSync(secret), false);
   assert.equal((await runWithDesktopArchive(fx, release)).result.clientSecret, 'already-removed');
   assert.equal(writes, 1);

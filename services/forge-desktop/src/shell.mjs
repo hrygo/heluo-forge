@@ -655,7 +655,8 @@ export function startShell(electron, options) {
         const verified = await verifyWorkspace?.(signal);
         signal.throwIfAborted();
         const discarded = await discardRestoredDeliverySecret({
-          candidates: assetsCandidates, markerPath, profile, profileDir: resolvedProfileDir(), scriptExec: options.scriptExec, signal,
+          candidates: assetsCandidates, markerPath, profile, profileDir: resolvedProfileDir(),
+          credentialStoreUsesDefaults: verified?.credentialStoreUsesDefaults, scriptExec: options.scriptExec, signal,
         });
         if (discarded === false) record('覆盖安装的 IAM 交付文件已保留。请管理员核查当前凭据及交付绑定。');
         return verified;

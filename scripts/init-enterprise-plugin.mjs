@@ -1595,6 +1595,7 @@ function dumpRows(text) {
       let configEnd = -1;
       let field;
       let ambiguous = false;
+      let hasCustomConfig = false;
       do {
         const rowLine = lines[index];
         const key = /^(\S+?):(?: (.*))?$/u.exec(rowLine.slice(indent + 2));
@@ -1611,7 +1612,10 @@ function dumpRows(text) {
             }
             fields.set(field, dumpScalar(value));
           }
-          if (field === 'config' && key[2] === undefined) configStart = index + 1;
+          if (field === 'config') {
+            hasCustomConfig ||= key[2] !== '{}';
+            if (key[2] === undefined) configStart = index + 1;
+          }
           if (field === 'inject' && key[2] !== undefined) field = undefined;
         } else if (field === 'inject' && rowLine[indent + 4] !== ' ') {
           const text = rowLine.slice(indent + 4);
@@ -1621,7 +1625,7 @@ function dumpRows(text) {
         index += 1;
       } while (index < end && lines[index].startsWith(`${pad}  `));
       if (field === 'config') configEnd = index;
-      rows.push({ fields, required, ambiguous, children: fields.get('group') === true && configStart >= 0
+      rows.push({ fields, required, ambiguous, hasCustomConfig, children: fields.get('group') === true && configStart >= 0
         ? parseRows(configStart, configEnd, indent + 4) : [] });
     }
     return rows;
@@ -1702,6 +1706,8 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
   gate('heluo-engineering-gate', 'heluo-engineering-ui', ENGINEERING_PACKAGE, engineering);
   gate('heluo-devops-gate', 'forge-devops', DEVOPS_PACKAGE, engineering || standalone.includes(DEVOPS_PACKAGE));
   gate('heluo-gitee-gate', 'heluo-gitee', GITEE_PACKAGE, engineering || standalone.includes(GITEE_PACKAGE));
+  const credentials = roots.find((row) => rowId(row) === 'heluo-credentials-keychain');
+  return { credentialStoreUsesDefaults: credentials?.hasCustomConfig === false };
 }
 
 function suiteModulesOf(profile) {
@@ -1720,6 +1726,7 @@ function suiteModulesOf(profile) {
 async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], foundation = null, version, standalone, env, runtimePatch }) {
   const args = ['--profile', profile.name, ...(runtimePatch === undefined ? [] : ['--patch', runtimePatch]), '--dump-config'];
   const result = await runStep(exec, launch, args, VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
+  let credentialStoreUsesDefaults = false;
   if (result.code !== 0) {
     throw new InitError(
       'VERIFY_FAILED',
@@ -1732,7 +1739,9 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
     if (engineering && /name mismatch for\s+["']?(?:forge-devops|heluo-gitee)\b/u.test(result.stderr)) {
       throw verifyFailure('旧覆盖层对研发套件 DOP/Gitee 使用了不匹配的 name 守卫；保留该覆盖，请管理员校对');
     }
-    verifyFoundationDump(result.stdout, { version, engineering, standalone, suiteModules: engineering ? suiteModulesOf(profile) : undefined, webGate: runtimePatch !== undefined });
+    ({ credentialStoreUsesDefaults } = verifyFoundationDump(result.stdout, {
+      version, engineering, standalone, suiteModules: engineering ? suiteModulesOf(profile) : undefined, webGate: runtimePatch !== undefined,
+    }));
   }
   for (const packageName of packages) {
     if (foundation === null && !result.stdout.includes(packageName)) {
@@ -1754,7 +1763,10 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
   lines.push(foundation === null
     ? `核验：L1 退出码 0；L2 --dump-config 含 ${packages.join('、')}，dependencies 与 dsh.profile.bundles 已对齐`
     : '核验：L2 底座、O3 字面停用、扩展门禁与 profile 选择均通过；这是有效配置证据，不是运行挂载证据');
-  return { verified: { exitCode: 0, dumpConfig: true, profileAligned: true, ...(foundation === null ? {} : { foundation: true }) } };
+  return {
+    verified: { exitCode: 0, dumpConfig: true, profileAligned: true, ...(foundation === null ? {} : { foundation: true }) },
+    credentialStoreUsesDefaults,
+  };
 }
 
 /**
@@ -2049,7 +2061,7 @@ export async function verifyInstalledFoundation({ profile, dsh, env = process.en
   }
   if (runtimePatch !== undefined && (typeof runtimePatch !== 'string' || !isAbsolute(runtimePatch))) throw verifyFailure('桌面运行门禁补丁路径无效');
   await verifyFoundationHost(cli, launch, env, foundation);
-  await verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, env, runtimePatch });
+  return verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, env, runtimePatch });
 }
 
 function archivePathFor(profile, spec) {
@@ -2876,6 +2888,7 @@ export async function runInit(input = {}) {
           clientSecret: installed.secret.status,
           ...registration,
           artifact: { ...artifact, identity: installed.identities.get(ENTRY_PACKAGE).identity },
+          ...(installed.secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: installed.secret.scopeDigest }),
           ...engineeringResultOf(installed.identities.get(ENGINEERING_PACKAGE)?.identity),
         },
       };
