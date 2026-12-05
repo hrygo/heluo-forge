@@ -655,6 +655,14 @@ Windows 11 ARM64 来宾机使用 x64 仿真和包内 Node `24.21.0`，运行 13 
 
 在 macOS arm64、Node `24.21.0` 和隔离用户目录上，从正式 Unix 安装归档解出离线运行时，复用上游现有用例验证内嵌的同版 `dsh-mail` 适配器。4 项通过，覆盖等待挂载时切换会话、证明到期、撤权后拒绝旧工具及在途 HTTP，以及另一 profile 继续可用。Forge 的 `tests/coremail-installation.test.mjs` 在同版 Node 上 5 项通过，确认 Host 传入取消信号和有效性判据。适配器用例使用回环服务和合成会话，正式员工包的原生宿主验收继续按 S2–S3 执行。
 
+### 首批目标签发原件审计
+
+2026-12-05，通过上游 `coremail-forge-release.js lock`、`stage` 和 `audit` 核验正式 Latest `v1.24.3`。按同一 Release ID 暂存 8 件原件，使用既有试装交付的独立公钥验证 Unix 和 Windows 的 `development` 索引。两端审计读到完整离线运行时、`coremail-managed-v2` 和同版 `dsh-mail`。输入仅含上游 Release 原件，目标审计列出 Node、Chromium、原生依赖清单、分发授权证据与平台回执五类缺项。
+
+另按 Forge 运行时锁回读两端官方 Node `24.21.0` 归档，来源摘要与官方校验表一致，原始许可证均可读。macOS arm64 从归档解出的 Node 在独立目录中运行 SQLite `3.53.4`，通过内存写入和读回。Windows `node.exe` 的 PE 机器类型为 x64，Windows 原生 SQLite 仍待目标回执。两端的归档与可执行文件摘要已交接上游。 [Forge 运行时锁](../../../services/forge-desktop/primary-runtime-lock.json)
+
+现用 macOS arm64 Chromium 缓存的严格代码签名校验报告缺少签名资源。读取同版 Chrome for Testing `148.0.7778.96` 官方 macOS arm64 ZIP 的中央目录，主应用路径也缺少 `Contents/_CodeSignature/CodeResources`。目标签发需要满足严验的匹配 Chromium 归档及许可依据。
+
 ### Windows 重定向的 npm 启动器目录
 
 2026-12-03，签验后的开发渠道运行时代码以合成 Windows 路径回读 npm 启动器位置。`APPDATA` 存在时使用重定向目录，缺失时使用用户默认的 Roaming 目录。随包安装器、离线准备器和工作区 Host 的三处现有用例分别核对子进程环境。修复前均复现 `APPDATA` 丢失，修复后两个相关套件共 90 项通过，覆盖核心安装、验证后执行、冷准备复用和会话撤回。Windows 11 ARM64 来宾使用 x64 Node `24.21.0` 执行同一源码的合成回归，9 项通过，用时约 14.6 秒。原生 Windows x64 接管已有安装及自动启用继续按联合验收取证。
