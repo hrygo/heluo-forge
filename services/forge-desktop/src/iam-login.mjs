@@ -66,30 +66,37 @@ const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doct
 :root {
   color-scheme: light dark;
   --bg: #F4F8FC;
-  --fg: #0E2A52;
-  --muted: rgba(14, 42, 82, 0.62);
-  --border: rgba(14, 42, 82, 0.12);
-  --btn-bg: rgba(14, 42, 82, 0.05);
-  --btn-hover: rgba(14, 42, 82, 0.10);
-  --btn-active: rgba(14, 42, 82, 0.15);
+  --ink: #0E2A52;
+  --muted: #48607E;
+  --border: #D7E3F0;
+  --pill-bg: #EFF5FB;
+  --pill-border: #C0D6EC;
+  --btn-bg: #F8FAFC;
+  --btn-hover: #EEF4FA;
+  --btn-active: #E2ECF6;
   --accent: #2563EB;
+  --cyan: #00D2FE;
   --warn: #D97706;
-  font: 13px/1.4 system-ui, -apple-system, sans-serif;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #090E1A;
-    --fg: #F1F5F9;
-    --muted: rgba(241, 245, 249, 0.62);
-    --border: rgba(241, 245, 249, 0.14);
-    --btn-bg: rgba(241, 245, 249, 0.08);
-    --btn-hover: rgba(241, 245, 249, 0.14);
-    --btn-active: rgba(241, 245, 249, 0.20);
-    --accent: #60A5FA;
+    --ink: #F1F5F9;
+    --muted: #94A3B8;
+    --border: rgba(148, 163, 184, 0.18);
+    --pill-bg: rgba(37, 99, 235, 0.14);
+    --pill-border: rgba(56, 189, 248, 0.28);
+    --btn-bg: rgba(30, 41, 59, 0.72);
+    --btn-hover: rgba(51, 65, 85, 0.85);
+    --btn-active: rgba(51, 65, 85, 1);
+    --accent: #2563EB;
+    --cyan: #38BDF8;
     --warn: #FBBF24;
   }
 }
 body {
+  position: relative;
   box-sizing: border-box;
   margin: 0;
   padding: 0 16px;
@@ -99,7 +106,7 @@ body {
   gap: 12px;
   height: ${TOOLBAR_HEIGHT}px;
   background: var(--bg);
-  color: var(--fg);
+  color: var(--ink);
   border-bottom: 1px solid var(--border);
   user-select: none;
 }
@@ -121,7 +128,8 @@ body {
   color: var(--accent);
 }
 body[data-state="preparing"] .lock-icon { display: none; }
-body:not([data-state="preparing"]) .pulse-dot { display: none; }
+body:not([data-state="preparing"]) .pulse-dot,
+body:not([data-state="preparing"]) .shimmer-track { display: none; }
 body[data-state="callback"] .indicator { color: var(--warn); }
 .pulse-dot {
   width: 8px;
@@ -140,30 +148,57 @@ body[data-state="callback"] .indicator { color: var(--warn); }
 }
 .site {
   font-size: 12px;
+  line-height: 1.3;
   color: var(--muted);
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  border-radius: 999px;
+  padding: 2px 9px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.site:not(:empty)::before { content: '· '; }
+.site:empty { display: none; }
 button {
   flex-shrink: 0;
   white-space: nowrap;
   font: inherit;
-  color: var(--fg);
+  font-weight: 500;
+  color: var(--ink);
   background: var(--btn-bg);
   padding: 5px 12px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 button:hover { background: var(--btn-hover); }
 button:active { background: var(--btn-active); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shimmer-track {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  overflow: hidden;
+}
+.shimmer-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 36%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--cyan), transparent);
+  animation: heluoShimmer 1.5s ease-in-out infinite;
+}
+@keyframes heluoShimmer {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(380%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot, .shimmer-bar { animation: none; }
+}
 </style>
 <body data-state="preparing">
-  <div class="status">
+  <div class="status" role="status" aria-live="polite">
     <span class="indicator" aria-hidden="true">
       <span class="pulse-dot"></span>
       <svg class="lock-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
@@ -173,7 +208,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     <span class="label" id="label">正在准备企业登录</span>
     <span class="site" id="site"></span>
   </div>
-  <button id="cancel" type="button">取消登录</button>
+  <button id="cancel" type="button" aria-keyshortcuts="Escape">取消登录</button>
+  <div class="shimmer-track" aria-hidden="true"><div class="shimmer-bar"></div></div>
   <script>${CANCEL_SCRIPT}</script>
 </body>
 </html>`);
