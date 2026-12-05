@@ -141,6 +141,12 @@ jobs:
     steps:
       - *checkout
       - *node
+      - &cli_go
+        name: Set up Go for the CLI launcher
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.27.4'
+          cache: false
       # Build verification for the migrated TypeScript plugin uses locked development dependencies.
       - &install_dev
         name: Install locked workspace development dependencies
@@ -159,6 +165,7 @@ jobs:
     steps:
       - *checkout
       - *node
+      - *cli_go
       - *install_dev
       # Keep the static checks with the shorter test shard.
       - name: Check documents, repository and build
@@ -178,12 +185,7 @@ jobs:
     steps:
       - *checkout
       - *node
-      - &cli_go
-        name: Set up Go for the CLI launcher
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version: '1.27.4'
-          cache: false
+      - *cli_go
       - &cli_go_test
         name: Test the CLI launcher
         working-directory: services/forge-cli-launcher
