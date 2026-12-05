@@ -5,7 +5,7 @@
 ## 1. 开始前
 
 - 公版 `.tgz` 已下载；SHA-256 来自发布页或另一条可信渠道，不采用制品同目录的 `SHA256SUMS`。
-- 从与公版匹配的仓库版本或获准发布渠道取得工具链，进入含 `scripts/release-delivery.mjs` 的根目录并使用该版本锁定的 Node.js。制包环境须支持 POSIX 文件权限。工具核对其 IAM 校验模块与公版内的运行时，只允许 LF / CRLF 换行差异。
+- 从与公版匹配的仓库版本或获准发布渠道取得工具链。进入含 `scripts/release-delivery.mjs` 的目录，按同目录的 `.node-version` 选择 Node.js。制包环境须支持 POSIX 文件权限。工具核对其 IAM 校验模块与公版内的运行时，只允许 LF / CRLF 换行差异。
 - 打包人员能提供：企业 IAM Discovery URL（优先），或显式 issuer 与授权/token/JWKS 端点、client_id、访问令牌撤销端点、网关 baseURL 和 provider、回调地址（端口默认随机）、交付版本号。
 - 输出目录在仓库之外，且不存在或为空；磁盘空间足够。
 - 企业目标部署显式使用机密客户端与 PKCE S256。打包人员须知道 IAM 登记的 token 认证方法及非秘密引用，终端管理员另行预置密钥。标准预置流程使用非秘密配置和凭据引用。
@@ -132,7 +132,6 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 
 ## 6. 允许的输出与证据
 
-- Linux DEB 的默认目录首启与交互回归按 [IAM 静态 hosts 验收 SOP](../../../../packages/forge-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收) 取证，单列真实企业 IAM 实机验收状态。
 - 脱敏报告可以出现配置键名、profile 名、版本号、摘要前缀、成功/失败结论、文件清单。
 - 脱敏报告不得包含配置值、密钥、令牌、完整 `.env`、本机绝对路径或未脱敏的原始错误；原始制作输出仍可能包含路径，不能直接作为脱敏报告。
 - 应保留：公版文件名/摘要/来源、配置的键名与权限检查、确认摘要前缀、私版与 zip 摘要、员工安装回显与设置页确认结果。

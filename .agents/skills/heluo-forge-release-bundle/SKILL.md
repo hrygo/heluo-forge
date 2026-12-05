@@ -40,9 +40,10 @@ git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}"
 
 `employee`、插件、四个桌面、站点与终检作业都进入 `release-bundle` 环境。配置人工审批时，按运行明细核对等待部署批准的作业。
 
-记录 `repository checks` 与 `release-bundle` 的运行 ID、次数和结论。用实际 tag 与完整提交 SHA 定位 `check.yml` 的 `push` 运行。两条运行的 `headBranch` 均须为该 tag，`headSha` 均须等于远端 tag 解析后的提交，`status` 为 `completed` 且 `conclusion` 为 `success`。全量检查的 `event` 为 `push`，统一构建的 `event` 为 `push` 或该 tag 上获准的 `workflow_dispatch`。全量检查成功后，按批准记录和运行明细核对 `employee`、`plugin`、四个桌面作业、`site` 及 `verify-draft`。草稿取件和内网部署按各自的交付准入执行。CI 必需检查见[工程开发与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)。
+记录 `repository checks` 与 `release-bundle` 的运行 ID、次数和结论。用实际 tag 与完整提交 SHA 定位 `check.yml` 的 `push` 运行。同一 tag 手动完成全量重验时，核对对应 `workflow_dispatch` 运行。两条运行的 `headBranch` 均须为该 tag，`headSha` 均须等于远端 tag 解析后的提交，`status` 为 `completed` 且 `conclusion` 为 `success`。统一构建的 `event` 为 `push` 或该 tag 上获准的 `workflow_dispatch`。全量检查成功后，按批准记录和运行明细核对 `employee`、`plugin`、四个桌面作业、`site` 及 `verify-draft`。草稿取件和内网部署按各自的交付准入执行。CI 必需检查见[工程开发与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)。
 
 ```sh
+# 同一 tag 手动全量重验时，列表查询的 --event 使用 workflow_dispatch
 gh run list --repo "$repo" --workflow check.yml --branch "$tag" --commit "$commit" \
   --event push --json databaseId,headBranch,headSha,event,status,conclusion
 gh run view "$checks_run_id" --repo "$repo" --json workflowName,headBranch,headSha,event,attempt,status,conclusion,jobs
@@ -104,7 +105,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 - `repository checks` 失败时先定位具体作业与原因。可恢复的运行故障使用同一运行 ID 重跑失败作业，核对重跑仍绑定原 tag 提交并记录首次失败、重跑次数和最终结论。需要修改源码时按下文发修正版本。
 - `employee` 已成功、同运行回执仍在 7 天保留期内且草稿仍匹配时，优先按运行 ID 重跑失败作业（`gh run rerun "$run_id" --repo "$repo" --failed`）。复用原员工 ZIP 字节、原 tag 提交、其检出声明的工具链和运行时锁，并再次完成草稿终检。部分作业补跑成功时仍按完整资产验收。获准手工补件时，只使用由原回执绑定的员工 ZIP 产生的制品和配套回执。核对草稿 ID、员工 ZIP 资产 ID 和 SHA-256 均一致，现存回执的 `employeeSource` 须指向同一份来源。Windows EXE 和 blockmap 成对核验，上传后按完整资产验收。
-- 回执过期、源 ZIP 已更换或草稿状态变化时，先停止重跑并确认当前草稿及资产。只有原回执、原始字节与草稿身份能一并核验时，才能沿用同一员工包。需重新生成员工包且字节可能变化时，在同一 tag 上以更高的 `private_build` 触发完整工作流（`gh workflow run release-bundle.yml --repo "$repo" --ref "$tag" -f private_build="$next_build"`），经环境审批重新生成同运行回执。构建号只升不降。工作流或源码需修正时，为修正提交准备新的版本 tag，由负责人批准后触发。保留失败运行证据，不移动既有 tag。
+- 回执过期、源 ZIP 已更换或草稿状态变化时，先停止重跑并确认当前草稿及资产。只有原回执、原始字节与草稿身份能一并核验时，才能沿用同一员工包。需重新生成员工包且字节可能变化时，在同一 tag 上以更高的 `private_build` 触发完整工作流（`gh workflow run release-bundle.yml --repo "$repo" --ref "$tag" -f private_build="$next_build"`）。按 `release-bundle` 环境的实际保护规则等待或批准运行，并核对新的同运行回执。构建号只升不降。工作流或源码需修正时，为修正提交准备新的版本 tag，由负责人批准后触发。保留失败运行证据，不移动既有 tag。
 
 ## 角色
 
