@@ -3,14 +3,14 @@
 ## 1. 开始前
 
 - 公版 `.tgz` 已下载；SHA-256 来自发布页或另一条可信渠道，不采用制品同目录的 `SHA256SUMS`。
-- 使用与公版配套的制作工具链；工具检查其 IAM 校验模块与公版内的运行时一致，只允许 LF / CRLF 换行差异。
+- 从与公版匹配的仓库版本或获准发布渠道取得工具链，进入含 `scripts/release-delivery.mjs` 的根目录并使用该版本锁定的 Node.js。制包环境须支持 POSIX 文件权限。工具核对其 IAM 校验模块与公版内的运行时，只允许 LF / CRLF 换行差异。
 - 打包人员能提供：企业 IAM Discovery URL（优先），或显式 issuer 与授权/token/JWKS 端点、client_id、访问令牌撤销端点、网关 baseURL 和 provider、回调地址（端口默认随机）、交付版本号。
 - 输出目录在仓库之外，且不存在或为空；磁盘空间足够。
 - 企业目标部署显式使用机密客户端与 PKCE S256。打包人员须知道 IAM 登记的 token 认证方法及非秘密引用，终端管理员另行预置密钥。标准预置流程使用非秘密配置和凭据引用。
 
 ## 2. 问答（逐项确认）
 
-复用与当前公版、交付版本及目标环境匹配的已核验配置。请打包人员逐项确认缺失或变更的输入。
+获准的打包人员从团队受控渠道取得与当前公版、交付版本及目标环境匹配的配置，逐项确认缺失或变更的输入。
 
 1. 公版制品路径与 SHA-256：核对文件名、大小与摘要；摘要不一致立即停止。
 2. IAM issuer：只在不用 Discovery、改用显式端点时必填；`https://` 绝对地址，不带 query/fragment，企业内网只有 http 时先说明明文风险并取得明确确认后才允许 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。配置 Discovery URL 时不要提供 issuer：issuer 以文档声明为准，制作器拒绝两者并存。
@@ -25,15 +25,14 @@
 11. IAM 撤销：显式提供访问令牌 D1 撤销端点 `HELUO_IAM_REVOCATION_ENDPOINT`，地址不含查询参数，并核对 GET 回执。标准私版使用默认 `access_token_query`，退出和符合清理条件的失败回调均通过 GET 撤销访问令牌。D1 回执只证明该访问令牌的撤销结果，刷新令牌的撤销仍待核验。制作器的 Discovery 预检只校验地址，运行时仅在存在显式或发现的撤销端点时发出远端请求。
 12. IAM 刷新：插件用同一 token 端点及登记认证方法完成授权码换票与刷新。核对企业端点是否接受所选方法和两种 grant；若刷新使用独立端点，须另行适配和联调。
 
-答案保存在仓库根目录的专用 `.env`，确认被 Git 忽略且未跟踪，权限为 `600`；该文件可复用，已有文件不得自动覆盖或删除。不要在可提交的 `.env.example` 中填写企业配置。内网 HTTP 的开关按第 2 项确认。可用以下权限检查和配置模板。
+将本次制包的专用配置保存在仓库外的受控目录。把该文件的实际路径赋给当前 shell 的 `forge_release_config`，运行前由文件所有者核对权限为 `600`。模板仅保留字段和占位值。内网 HTTP 的开关按第 2 项确认。
 
 ```sh
 umask 077
-config="<仓库根目录>/.env"
-git -C "<仓库根目录>" check-ignore -q -- .env && chmod 600 "$config"
+test -f "$forge_release_config" && chmod 600 "$forge_release_config"
 ```
 
-忽略检查失败时停止。独立工具链使用仓库外权限为 `600` 的专用配置。制作器按 `KEY=VALUE` 读取允许的配置，支持的注入位置由公版 `package.json` 的 `dsh.bundle.patch` 指定。当前底座写入 `cordis.patch.yml`，独立研发套件保持配置中性。密钥处理和受限制品说明见[制包边界](../SKILL.md#不可让步的边界)。
+文件不可读或权限不满足时修正配置入口后再运行。制作器按 `KEY=VALUE` 读取允许的配置，支持的注入位置由公版 `package.json` 的 `dsh.bundle.patch` 指定。当前底座写入 `cordis.patch.yml`，独立研发套件保持配置中性。 [制包边界](../SKILL.md#不可让步的边界)
 
 ```dotenv
 HELUO_IAM_AUTH_MODE=confidential
@@ -69,7 +68,7 @@ HELUO_IAM_ALLOW_INSECURE_HTTP=<true 仅内网 http 且已确认>
 
 ```sh
 node scripts/release-delivery.mjs --public "$forge_public_tgz" \
-  --public-sha256 "$forge_public_sha256" --config "$config" \
+  --public-sha256 "$forge_public_sha256" --config "$forge_release_config" \
   --version "$forge_private_version" --output "$forge_output_dir" --dry-run
 ```
 
@@ -77,7 +76,7 @@ node scripts/release-delivery.mjs --public "$forge_public_tgz" \
 
 ```sh
 node scripts/release-delivery.mjs --public "$forge_public_tgz" \
-  --public-sha256 "$forge_public_sha256" --config "$config" \
+  --public-sha256 "$forge_public_sha256" --config "$forge_release_config" \
   --version "$forge_private_version" --output "$forge_output_dir" --confirm "$forge_confirm_prefix"
 ```
 
@@ -171,7 +170,7 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 
 本节描述独立私有发布仓库的代拟方案。接入输入为指定的私有发布仓库、获准的制品交付位置和终端密钥分发入口。
 
-1. **准备本机配置。** 将企业发布输入维护在仓库外的专用 `.env`，以文件权限限制读取。非秘密配置使用本 SOP §2 的键名。发布工具按 `KEY=VALUE` 解析，并按明确的键清单同步到私有发布仓库的 Actions Secrets。若由 GitHub 管理真实 `client_secret`，独立使用仅向终端预置任务开放的凭据环境。
+1. **准备发布输入。** 打包人员从团队授权渠道取得企业配置。非秘密配置使用本 SOP §2 的键名，按明确的键清单同步到私有发布仓库的 Actions Secrets。若由 GitHub 管理真实 `client_secret`，独立使用仅向终端预置任务开放的凭据环境。
 2. **在 GitHub 制作私版。** 从发布仓库的受控 ref 手动触发私版工作流，指定公版版本、可信 SHA-256 和企业版本。工作流使用与公版配套的工具链，把制包允许的配置键写入受限临时配置文件，复用 `release-delivery` 的预览、摘要校验及制作。私版配置包含企业端点、客户端认证方法和 `HELUO_IAM_CLIENT_SECRET_REF` 等运行参数。运行记录只保留校验状态、版本及公私版摘要。成品 zip 和校验和交付到获准的私有 Release 或企业制品库。
 3. **在目标终端写入 SQLite。** 企业部署工具在首次登录前，以 DSH 的本机用户身份启动随包的 `client-secret set`，从获准的密钥分发入口把原始 UTF-8 字节送入命令的标准输入。命令通过现有凭据接口在 Host 使用的 SQLite 写入 `iam-client-secret/<ref>` 记录。命令用终端本机的 `keyring` 加密写入。凭据数据库与 `keyring` 留在目标 Host，禁止将它们装入员工制品、发布包或构建附件。
 4. **由 DSH 读取并验证。** Host 通过 `clientSecretRef` 读取同一凭据库，并核对 issuer、客户端 ID 和认证方法。Windows 与麒麟使用实际交付物验证预置、新登录和首次计划续期，观察 `refresh-committed` 与会话 `ready`。已有凭据库通过同一个记录 API 更新，员工的会话及个人网关凭据由各自的运行时流程管理。

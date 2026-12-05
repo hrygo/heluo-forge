@@ -96,6 +96,38 @@ test('a valid minimal skill passes, including an existing reference, an anchor a
   assert.equal(counts.skills, 1);
 });
 
+test('shared agent instructions reject personal paths and machine-only file links', (t) => {
+  const root = tempRoot(t);
+  put(root, 'AGENTS.md', '# 项目约定\n\n[手册](file:///tmp/personal-guide.md)\n');
+  writeSkill(root, {
+    directory: 'team-skill',
+    body: '# 团队技能\n\n见 [手册](references/guide.md)。\n',
+  });
+  put(root, '.agents/skills/team-skill/references/guide.md', '# 手册\n\n见 [私有资料](/tmp/personal-guide.md)。\n');
+  put(root, '.agents/skills/team-skill/agents/openai.yaml', 'interface:\n  default_prompt: "先读 ~/.codex/skills/user-only/SKILL.md"\n');
+  const { errors } = checkSkills(root);
+  assert.deepEqual(errors, [
+    'AGENTS.md: file links must use repository-relative paths',
+    '.agents/skills/team-skill/agents/openai.yaml: personal environment path in shared instructions',
+    '.agents/skills/team-skill/references/guide.md: file links must use repository-relative paths',
+  ]);
+});
+
+test('shared skills resolve links inside the repository on a fresh checkout', (t) => {
+  const parent = tempRoot(t);
+  const root = join(parent, 'repo');
+  put(parent, 'external.md', '# External\n');
+  put(root, 'docs/shared.md', '# 项目手册\n');
+  writeSkill(root, {
+    directory: 'team-skill',
+    body: '# 团队技能\n\n[项目手册](../../../docs/shared.md)\n\n`$DSH_HOME/profiles/web`\n',
+  });
+  assert.deepEqual(checkSkills(root).errors, []);
+
+  put(root, 'AGENTS.md', '# 项目约定\n\n[仓库外资料](../external.md)\n');
+  assert.deepEqual(checkSkills(root).errors, ['AGENTS.md: file link points outside the repository']);
+});
+
 test('an anchor that matches no heading in the referenced document fails', (t) => {
   const root = tempRoot(t);
   writeSkill(root, {
