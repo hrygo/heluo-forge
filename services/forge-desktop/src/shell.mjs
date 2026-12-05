@@ -19,6 +19,7 @@ import {
   writeFirstRunMarker,
 } from './first-run.mjs';
 import { createDesktopIamLogin } from './iam-login.mjs';
+import { createIamWindowSizeStore } from './iam-window-size.mjs';
 import { probeIam as defaultProbeIam, readDiagnosisTarget } from './iam-probe.mjs';
 import { closeAction } from './lifecycle.mjs';
 import { assertBindHost } from './loopback.mjs';
@@ -133,7 +134,7 @@ const originOf = (target) => {
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
- *   probeIam?: Function, allowMockIam?: boolean, log?: object, appVersion?: string}} options
+ *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
  */
@@ -149,9 +150,21 @@ export function startShell(electron, options) {
     return typeof options.diagnosticLog === 'string' && options.diagnosticLog !== '' ? appendDiagnostic(options.diagnosticLog, text) : false;
   }
 
+  // The window's last user-chosen size: a missing or unreadable record is no
+  // preference, and a write that fails is reported once and changes nothing
+  // about the sign-in.
+  const iamWindowSize = typeof options.iamWindowSizePath === 'string' && options.iamWindowSizePath !== ''
+    ? createIamWindowSizeStore({
+      path: options.iamWindowSizePath,
+      onError: (code) => log.warn('iam.windowSize', { code }),
+    })
+    : null;
   const iamLogin = createDesktopIamLogin(electron, {
     allowMockIam: options.allowMockIam,
-    // How a sign-in ended is for the log; the addresses it went through are never told.
+    platform,
+    windowSize: iamWindowSize,
+    // How a sign-in ended is for the log; of the addresses it went through,
+    // only a verified target's origin is told.
     onEvent: ({ type, ...detail }) => log.info('iam.login', { event: type, ...detail }),
     getAllowedHttpOrigin: () => context.allowedHttpOrigin,
     onDiagnostic: (entry) => record(iamLoginRecord({ at: now(), ...entry })),

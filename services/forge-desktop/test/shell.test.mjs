@@ -141,6 +141,14 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     setWindowOpenHandler(handler) {
       this.open = handler;
     }
+    setZoomFactor(factor) {
+      this.zoomFactors ??= [];
+      this.zoomFactors.push(factor);
+      this.zoom = factor;
+    }
+    setZoomMode(mode) {
+      this.zoomMode = mode;
+    }
     insertCSS(css) {
       this.insertedCss ??= [];
       this.insertedCss.push(css);
@@ -152,6 +160,9 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       const pending = typeof workspaceLoad === 'function' ? workspaceLoad() : workspaceLoad;
       if (pending) return pending;
       this.currentUrl = url;
+      // A committed document drops the page override: a zoom applied before the
+      // commit is gone, and only a listener after the commit keeps it.
+      this.zoom = 1;
       this.emit('did-navigate', {}, url, workspaceStatus());
       this.emit('did-finish-load');
       return Promise.resolve();
@@ -216,6 +227,12 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       return event;
     }
     getContentSize() {
+      return this.size;
+    }
+    getBounds() {
+      return { x: this.options.x ?? 0, y: this.options.y ?? 0, width: this.size[0], height: this.size[1] };
+    }
+    getSize() {
       return this.size;
     }
     setWindowButtonVisibility(visible) {
@@ -328,7 +345,10 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   };
   const electron = {
     nativeTheme,
-    screen: { getPrimaryDisplay: () => ({ workAreaSize }) },
+    screen: {
+      getPrimaryDisplay: () => ({ workAreaSize, workArea: workAreaSize ?? { width: 1920, height: 1080 } }),
+      getDisplayMatching: () => ({ workArea: workAreaSize ?? { width: 1920, height: 1080 } }),
+    },
     app: {
       requestSingleInstanceLock: () => lock,
       whenReady: () => {
@@ -502,7 +522,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -515,6 +535,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     platform: electron.platform ?? 'linux',
     assetsCandidates: candidates ?? [pkg.directory],
     markerPath: markerPath ?? join(root, 'userData', 'first-run.json'),
+    iamWindowSizePath,
     profile,
     ...(profileDir === undefined ? {} : { profileDir }),
     ...(resolveProfileDir === undefined ? {} : { resolveProfileDir }),
@@ -632,7 +653,12 @@ test('desktop IAM sign-in passes only the workspace session to Host and accepts 
 
   const [owner, modal] = fx.windows;
   assert.equal(modal.options.parent, owner);
-  assert.equal(modal.options.modal, true);
+  assert.equal(modal.options.modal, false);
+  assert.equal(modal.options.resizable, true);
+  assert.deepEqual(
+    { width: modal.options.width, height: modal.options.height, minWidth: modal.options.minWidth, minHeight: modal.options.minHeight },
+    { width: 1180, height: 840, minWidth: 880, minHeight: 640 },
+  );
   const login = modal.page.webContents;
   assert.deepEqual(login.loads, [iamAuthorizationUrl()]);
   const [partition] = fx.sessions;
@@ -739,6 +765,156 @@ test('desktop IAM trusts the Host result when a completed callback arrives after
       else assert.deepEqual(fx.messages, [], 'the Host already completed this sign-in');
     });
   }
+});
+
+test('the authentication window is not a sheet and takes its size from the work area', async (t) => {
+  const iam = iamFetchFixture();
+  const workAreaSize = { width: 1440, height: 900 };
+  const fx = world(t, { electron: { iamFetch: iam.fetch, platform: 'darwin', workAreaSize } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const modal = fx.windows[1];
+  assert.equal(modal.options.modal, false, 'a modal window would become a sheet on macOS');
+  assert.equal(modal.options.resizable, true);
+  assert.deepEqual(
+    { width: modal.options.width, height: modal.options.height, minWidth: modal.options.minWidth, minHeight: modal.options.minHeight },
+    { width: 1180, height: 820, minWidth: 880, minHeight: 640 },
+  );
+  assert.deepEqual({ x: modal.options.x, y: modal.options.y }, { x: 130, y: 40 });
+  assert.equal(modal.focused, true, 'the first window takes focus as a normal window');
+});
+
+test('linux leaves the authentication window placement to the window manager', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch, workAreaSize: { width: 1440, height: 900 } } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const modal = fx.windows[1];
+  assert.equal(Object.hasOwn(modal.options, 'x'), false);
+  assert.equal(Object.hasOwn(modal.options, 'y'), false);
+  assert.equal(modal.options.width, 1180);
+});
+
+test('the sign-in view keeps its desktop width, centres, and stops at the readable floor', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const modal = fx.windows[1];
+  const view = modal.page;
+  assert.equal(view.webContents.zoomMode, 'isolated');
+  assert.deepEqual(view.bounds, { x: 0, y: 52, width: 1180, height: 788 });
+  assert.ok(Math.abs(view.webContents.zoom - 1180 / 1280) < 1e-9);
+  assert.equal(modal.webContents.zoomFactors, undefined, 'the shell toolbar keeps 100%');
+
+  // A wider work area: the view stops at 1280 and is centred.
+  modal.size = [1400, 900];
+  modal.own.resize?.();
+  assert.deepEqual(view.bounds, { x: 60, y: 52, width: 1280, height: 848 });
+  assert.equal(view.webContents.zoom, 1);
+
+  // A narrow work area: the view follows the window and the zoom stops at 0.7.
+  modal.size = [880, 640];
+  modal.own.resize?.();
+  assert.deepEqual(view.bounds, { x: 0, y: 52, width: 880, height: 588 });
+  assert.equal(view.webContents.zoom, 0.7, 'the floor survives the re-layout');
+});
+
+test('the toolbar shows only the verified origin and the sign-in page is never scripted', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const modal = fx.windows[1];
+  const status = modal.webContents.probes ?? [];
+  assert.equal(status.length, 1, 'the target is announced once, before the page loads');
+  assert.ok(status[0].includes('https://iam.corp.example'));
+  assert.equal(status[0].includes('/authorize'), false);
+  assert.equal(status[0].includes(iamState), false);
+  assert.equal(modal.page.webContents.probes, undefined, 'the sign-in page is not injected into');
+  assert.deepEqual(modal.page.webContents.loads, [iamAuthorizationUrl()]);
+});
+
+test('a toolbar update that finishes after the window closes is discarded', async (t) => {
+  const begin = Promise.withResolvers();
+  const iam = iamFetchFixture({ begin: begin.promise });
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  // Hold the status write, then close the window while it is still pending.
+  const modal = fx.windows[1];
+  const pending = [];
+  modal.webContents.executeJavaScript = () => new Promise((resolve) => pending.push(resolve));
+  begin.resolve(Response.json({
+    view: { loginPresentation: 'desktop' },
+    authorizationUrl: iamAuthorizationUrl(),
+    attemptExpiresAt: Date.now() + 300_000,
+  }));
+  await tick();
+  modal.close();
+  await tick();
+  for (const release of pending) release(true);
+  await tick();
+
+  assert.deepEqual(modal.page.webContents.loads, [], 'no page is loaded after the window is gone');
+  assert.equal(iam.requests.at(-1).url, `${ORIGIN}/api/forge-iam/cancel`);
+  assert.equal(fx.messages.length, 0, 'a cancelled attempt stays quiet');
+});
+
+test('the last user-chosen size is remembered and restored on the next sign-in', async (t) => {
+  const path = join(temp(t), 'iam-window-size.json');
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch }, iamWindowSizePath: path });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const modal = fx.windows[1];
+  modal.own.show?.();
+  modal.size = [1024, 720];
+  modal.own.resize?.();
+  modal.close();
+  await tick();
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { schema: 1, width: 1024, height: 720 });
+
+  const again = iamFetchFixture();
+  const next = world(t, { electron: { iamFetch: again.fetch }, iamWindowSizePath: path });
+  await next.shell.outcome;
+  iamNavigation(next.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  const restored = next.windows[1];
+  assert.deepEqual([restored.options.width, restored.options.height], [1024, 720]);
+});
+
+test('a size record that cannot be written is reported once and never blocks the sign-in', async (t) => {
+  const directory = temp(t);
+  const blocker = join(directory, 'occupied');
+  writeFileSync(blocker, 'not a directory');
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch }, iamWindowSizePath: join(blocker, 'iam-window-size.json') });
+  assert.equal((await fx.shell.outcome).started, true);
+
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  const modal = fx.windows[1];
+  modal.own.show?.();
+  modal.size = [900, 700];
+  modal.own.resize?.();
+  modal.close();
+  await tick();
+
+  assert.deepEqual(toldOf(fx, 'iam.windowSize'), ['warn iam.windowSize {"code":"IAM_WINDOW_SIZE_UNWRITABLE"}']);
+  assert.equal(iam.requests.filter(({ url }) => url.endsWith('/sign-in')).length, 1, 'the sign-in itself was unaffected');
 });
 
 test('desktop IAM leaves the Host callback failure page visible until dismissal', async (t) => {
@@ -2387,7 +2563,7 @@ test('with a real log the same events are lines of the day\'s file, with the que
   assert.equal(fx.trays[0].menu.some(({ label }) => label === '打开日志文件夹'), true);
 });
 
-test('an enterprise sign-in is logged by how it ended, never by where it went', async (t) => {
+test('an enterprise sign-in is logged by how it ended and by a verified target origin', async (t) => {
   const iam = iamFetchFixture();
   const fx = world(t, { electron: { iamFetch: iam.fetch } });
   await fx.shell.outcome;
@@ -2397,6 +2573,7 @@ test('an enterprise sign-in is logged by how it ended, never by where it went', 
   await tick();
   assert.deepEqual(toldOf(fx, 'iam.login'), [
     'info iam.login {"event":"open"}',
+    'info iam.login {"event":"target-ready","origin":"https://iam.corp.example"}',
     'info iam.login {"event":"finish","reason":"success"}',
   ]);
 
@@ -2422,11 +2599,13 @@ test('an enterprise sign-in is logged by how it ended, never by where it went', 
   await tick();
   assert.deepEqual(toldOf(again, 'iam.login'), [
     'info iam.login {"event":"open"}',
+    'info iam.login {"event":"target-ready","origin":"https://iam.corp.example"}',
     'info iam.login {"event":"finish","reason":"cancelled"}',
   ]);
   for (const world_ of [fx, other, again]) {
     const text = JSON.stringify(world_.entries);
-    assert.equal(text.includes('iam.corp.example'), false, 'the authorization address is not told');
+    assert.equal(text.includes(`${'https://iam.corp.example'}/authorize`), false, 'the authorization address is not told');
+    assert.equal(text.includes('client_id'), false, 'nor its query');
     assert.equal(text.includes(iamState), false, 'nor the state of the attempt');
     assert.equal(text.includes('synthetic local detail'), false, 'nor what the Host said');
   }

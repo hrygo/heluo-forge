@@ -1,9 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 
+import { windowBounds } from './iam-window-size.mjs';
 import { isLegacyIamAuthorization, isLoopbackLiteral, parseWebTarget, permissionAllowed } from './navigation.mjs';
 
 const TITLE = '企业账号登录';
 const TOOLBAR_HEIGHT = 52;
+// The desktop layout target for the sign-in page: a view this wide keeps the
+// page at its browser width, narrower viewports zoom out to the floor. Both
+// numbers are P0 candidates (PLAN-037 §3.3) and change only with that evidence.
+const VIEWPORT_WIDTH = 1280;
+const MIN_ZOOM = 0.7;
 const HOST_TIMEOUT_MS = 30_000;
 const CANCEL_TIMEOUT_MS = 5_000;
 const API_PREFIX = '/api/forge-iam';
@@ -54,11 +60,24 @@ const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doct
 :root { color-scheme: light dark; font: 14px system-ui, sans-serif }
 body { box-sizing: border-box; margin: 0; padding: 0 16px; display: flex; align-items: center;
   justify-content: space-between; height: ${TOOLBAR_HEIGHT}px; border-bottom: 1px solid GrayText }
+.site { margin-left: 10px; font-size: 12px; color: GrayText; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 button { font: inherit; color: ButtonText; background: ButtonFace; padding: 6px 10px; border: 1px solid GrayText; border-radius: 6px }
 </style>
-<body><span>${TITLE}</span><button id="cancel" type="button">取消登录</button>
+<body><span><span id="label">正在准备企业登录</span><span class="site" id="site"></span></span><button id="cancel" type="button">取消登录</button>
 <script>${CANCEL_SCRIPT}</script></body>
 </html>`);
+
+/** Writes the toolbar's read-only status slots; everything else in that page stays as loaded. */
+function statusScript(label, site) {
+  return `(() => {
+  const label = document.getElementById('label');
+  const site = document.getElementById('site');
+  if (label === null || site === null) return false;
+  label.textContent = ${JSON.stringify(label)};
+  site.textContent = ${JSON.stringify(site)};
+  return true;
+})();`;
+}
 
 function oneParameter(url, name) {
   const values = url.searchParams.getAll(name);
@@ -144,12 +163,15 @@ async function cancelHost({ session, origin }) {
 
 /**
  * The enterprise sign-in of the shell. `onEvent` is told what came of an
- * attempt and nothing of where it went: `{ type: 'open' }` when the window is
+ * attempt and little of where it went: `{ type: 'open' }` when the window is
  * made, `{ type: 'host-error', code }` when the Host refused the sign-in with
- * its own code, and `{ type: 'finish', reason }` once, with the reason the
- * user is told. The authorization address never reaches it.
+ * its own code, `{ type: 'target-ready', origin }` once a checked target is
+ * about to load, and `{ type: 'finish', reason }` once, with the reason the
+ * user is told. The authorization address, its query and a state never reach
+ * it. `windowSize` is `{ load(), save({ width, height }) }` or null; a failed
+ * save there never changes the attempt.
  */
-export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, onEvent = () => {}, onDiagnostic = null } = {}) {
+export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, onEvent = () => {}, onDiagnostic = null, platform = process.platform, windowSize = null } = {}) {
   let active = null;
   let unconfirmedCancellation = null;
 
@@ -176,13 +198,68 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     let reason;
     let notice;
     let requested = false;
+    let lastNormalSize = null;
+    let shown = false;
     const workspaceSession = workspace.session;
+
+    /** The display the owner is on, or the primary one where the platform keeps windows there. */
+    function workAreaFor(owner) {
+      try {
+        if (platform !== 'linux' && typeof electron.screen?.getDisplayMatching === 'function') {
+          const display = electron.screen.getDisplayMatching(owner.getBounds?.() ?? {});
+          if (display?.workArea) return display.workArea;
+        }
+        return electron.screen?.getPrimaryDisplay?.().workArea ?? null;
+      } catch {
+        return null;
+      }
+    }
+
+    function rememberedSize() {
+      try {
+        return windowSize?.load?.() ?? null;
+      } catch {
+        return null;
+      }
+    }
+
+    /** Keeps the last size the user chose; geometry from maximizing or full screen is not one. */
+    function rememberSize() {
+      const modal = attempt.modal;
+      if (!modal || modal.isDestroyed() || !shown) return;
+      if (modal.isMaximized?.() || modal.isMinimized?.() || modal.isFullScreen?.()) return;
+      const size = modal.getSize();
+      if (size[0] > 0 && size[1] > 0) lastNormalSize = { width: size[0], height: size[1] };
+    }
+
+    /** Writes the size the user last chose; a store failure is reported there and never blocks the sign-in. */
+    function persistSize() {
+      if (lastNormalSize === null) return;
+      const size = lastNormalSize;
+      lastNormalSize = null;
+      try {
+        windowSize?.save?.(size);
+      } catch {
+        // The store reports its own failures.
+      }
+    }
+
+    /** Updates only the toolbar's read-only status slots; the sign-in page is never touched. */
+    async function setStatus(label, site = '') {
+      const modal = attempt.modal;
+      if (!modal || modal.isDestroyed()) throw new Error('WINDOW_GONE');
+      const updated = await modal.webContents.executeJavaScript(statusScript(label, site));
+      // The loaded toolbar always has both slots; a missing one means the page
+      // is not the toolbar and the attempt cannot present itself truthfully.
+      if (updated === false) throw new Error('TOOLBAR_SLOTS_MISSING');
+    }
 
     function finish(outcome, message = REASONS[outcome], diagnostic = null) {
       if (reason !== undefined) return;
       reason = outcome;
       onEvent({ type: 'finish', reason: outcome });
       notice = message;
+      persistSize();
       clearTimeout(timer);
       if (diagnostic !== null && typeof onDiagnostic === 'function') {
         try {
@@ -238,10 +315,21 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         reply({ cancel: Boolean(local && webUrl.origin !== target?.authorization.origin) });
       });
 
-      const [width, height] = owner.getContentSize();
+      const area = workAreaFor(owner) ?? (() => {
+        const [width, height] = owner.getContentSize();
+        return { x: 0, y: 0, width: Math.max(width, 640), height: Math.max(height, 480) };
+      })();
+      const bounds = windowBounds({ workArea: area, saved: rememberedSize() });
       const modal = new electron.BrowserWindow({
-        title: TITLE, parent: owner, modal: true, show: false,
-        width: Math.min(760, width), height: Math.min(700, height),
+        title: TITLE, parent: owner, modal: false, resizable: true, show: false,
+        ...(bounds === null ? {} : {
+          width: bounds.width,
+          height: bounds.height,
+          minWidth: bounds.minWidth,
+          minHeight: bounds.minHeight,
+          // Linux leaves placement to the window manager; the other platforms centre on the owner's display.
+          ...(platform === 'linux' ? {} : { x: bounds.x, y: bounds.y }),
+        }),
         autoHideMenuBar: true, webPreferences: WEB_PREFERENCES,
       });
       attempt.modal = modal;
@@ -256,11 +344,25 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       const view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: authSession } });
       contents = view.webContents;
       modal.contentView.addChildView(view);
+      contents.setZoomMode?.('isolated');
+      // The page keeps its desktop layout: a view at the target width is shown
+      // as is, a narrower one is centred and scaled down to the readable floor.
       const layout = () => {
+        if (!modal || modal.isDestroyed()) return;
         const [width, height] = modal.getContentSize();
-        view.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width, height: Math.max(0, height - TOOLBAR_HEIGHT) });
+        if (!(width > 0) || !(height > 0)) return;
+        const viewWidth = Math.min(width, VIEWPORT_WIDTH);
+        const viewHeight = Math.max(0, height - TOOLBAR_HEIGHT);
+        view.setBounds({ x: Math.floor((width - viewWidth) / 2), y: TOOLBAR_HEIGHT, width: viewWidth, height: viewHeight });
+        if (viewWidth > 0 && viewHeight > 0) {
+          contents.setZoomFactor?.(Math.max(MIN_ZOOM, viewWidth / VIEWPORT_WIDTH));
+        }
       };
-      modal.on('resize', layout);
+      modal.on('show', () => { shown = true; });
+      modal.on('resize', () => {
+        rememberSize();
+        layout();
+      });
       layout();
       contents.on('will-frame-navigate', guardNavigation);
       contents.on('will-redirect', guardNavigation);
@@ -281,6 +383,8 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         }
       });
       contents.on('did-navigate', (_event, url, status) => {
+        // The committed page may have reset the view's zoom; lay it out again.
+        layout();
         // IAM can use HTTP errors to render retryable login and MFA forms.
         const loaded = parseWebTarget(url);
         if (!target || !loaded || !callbackMatches(loaded, target)) return;
@@ -290,6 +394,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
           // The Host page can contain instructions for recovering, such as
           // correcting the device clock. Keep it visible until dismissal.
           clearTimeout(timer);
+          void setStatus('本机回调').catch(() => {});
         } else {
           const statusCode = `CALLBACK_HTTP_${status}`;
           finish('failed', `登录回调返回异常状态（${statusCode}），请重试，如仍失败请联系管理员。`, {
@@ -303,8 +408,12 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'WINDOW_OPEN_BLOCKED' });
         return { action: 'deny' };
       });
+      contents.on('did-finish-load', layout);
       void modal.webContents.loadURL(TOOLBAR_URL).then(() => {
-        if (reason === undefined) modal.show();
+        if (reason === undefined) {
+          modal.show();
+          modal.focus?.();
+        }
       }, (error) => finish('failed', '企业登录窗口初始化失败，请重试，如仍失败请联系管理员。', {
         stage: 'toolbar-load',
         code: typeof error?.code === 'string' ? error.code : 'TOOLBAR_LOAD_FAILED',
@@ -375,6 +484,18 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         }
         timer = setTimeout(() => finish('timeout'), remainingMs);
         timer.unref?.();
+        // The target is shown before its page loads; only its origin is told, never the address.
+        try {
+          await setStatus('认证站点', target.authorization.origin);
+        } catch {
+          finish('failed', '企业登录窗口初始化失败，请重试，如仍失败请联系管理员。', {
+            stage: 'toolbar-load',
+            code: 'TOOLBAR_STATUS_FAILED',
+          });
+          return;
+        }
+        if (reason !== undefined) return;
+        onEvent({ type: 'target-ready', origin: target.authorization.origin });
         void contents.loadURL(target.authorization.href).catch((error) => {
           if (error?.code === 'ERR_ABORTED') return;
           const loadCode = typeof error?.code === 'string' && error.code !== '' ? error.code : 'PAGE_LOAD_REJECTED';

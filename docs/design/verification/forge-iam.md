@@ -60,6 +60,8 @@
 
 macOS arm64 安装包 `0.1.0-iam.uat.2`（源码 `5aa8280b1215b3a70ff01f5856b4eea97844c62c`，DMG SHA-256 `c9f66d37478fe28cdbc37e04683f31e3f5f2b7e8d3b32c1697e57ac232b27f8a`）从挂载镜像复制后首启。向导在壳内完成取消、重登、MFA 和回调，独立 Chrome 测试配置的业务标签页前后相同。相同合成身份的业务浏览器退出并回到登录页后约 44 秒，同一 Host 和 `renewalId` 记录 `renewal-fired` 与 `refresh-committed`，随后工作台新请求获模拟网关 HTTP 200 和回复。包内 Node 启动的 IAM CLI 读回同一隔离凭据库的桌面身份。企业页面与 MFA 兼容性、普通业务系统 IAM 单点退出的影响范围和真实续期待 [联调交接 issue #651](https://github.com/hrygo/heluo-forge/issues/651) 取证。
 
+**壳内认证呈现（P1）**（2026-12-05，macOS arm64，Node.js 24.21.0、Electron 44.7.0，合成页面）。认证窗口改为非模态、可调整大小的独立窗口，按主窗口所在工作区计算初始尺寸与位置，并记忆用户调整后的正常尺寸；跨屏夹取、记录损坏或版本不符、目录不可写和关窗后迟到的工具栏更新各有正反用例。工具栏状态槽只显示阶段与授权站点 origin，认证页面不被注入。合成页面探针在 3024×1964 Retina 屏确认：`modal: false` 的窗口 `isModal()` 为假；外框 1180×840 时客户区宽 1180，扣除 52 DIP 工具栏后视图为 1180×756；倍率 0.921875 下 `innerWidth` 为 1280，客户区 896 时倍率为 0.7 且 `innerWidth` 仍为 1280，客户区 880 时为 1257，客户区 1400 时视图 1280、倍率 1；0.7 倍率下再次导航后倍率与 1280 视口保持不变。首次设置倍率后约一帧内 `innerWidth` 仍是旧值，页面随后按新倍率重排，提交与尺寸变化后的重新应用覆盖这段滞后。`pnpm check` 与 `pnpm --filter @heluo/forge-desktop test` 通过。整包启动后的尺寸读回、P0 定参、P1 的拒绝与取消、精确回调整包回归，以及 P4 目标部署取证仍待执行，按 [PLAN-037](../../plans/2026-12-05-desktop-iam-presentation.md) 的门禁生效。 [装配用例](../../../services/forge-desktop/test/shell.test.mjs) · [尺寸用例](../../../services/forge-desktop/test/iam-window-size.test.mjs)
+
 ## 多端与网关证据
 
 [issue #303](https://github.com/hrygo/heluo-forge/issues/303) 汇总插件已在 Windows、麒麟、UOS 与 macOS 多机真测；权限、重启、用户隔离和恢复等专项及其版本与证据仍待逐项整理，不能由多机汇总推定专项通过。网关地址、SSE 与错误处理的后续验证由 [issue #304](https://github.com/hrygo/heluo-forge/issues/304) 跟踪。
