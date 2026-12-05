@@ -11,7 +11,7 @@ import {
 } from '../scripts/pr-agent-providers.mjs';
 
 const env = (overrides = {}) => ({ ...overrides });
-const goEnv = env({ OPENCODE_API_KEY: 'go-key' });
+const goEnv = env({ OPENCODE_GO_API_KEY: 'go-key' });
 const openaiEnv = env({ OPENAI_API_KEY: 'oa-key' });
 
 function settingsFor(id, overrides = {}) {
@@ -45,7 +45,7 @@ test('both providers healthy keeps the configured order and exposes a fallback',
   const routes = JSON.parse(outputs.routes);
   assert.equal(routes['openai/glm-5.3-flash'].model, 'openai/glm-5.3-flash');
   assert.equal(routes['openai/glm-5.3-flash'].api_base, 'https://opencode.ai/inference/go/openai/v1');
-  assert.equal(routes['openai/glm-5.3-flash'].key_env, 'OPENCODE_API_KEY');
+  assert.equal(routes['openai/glm-5.3-flash'].key_env, 'OPENCODE_GO_API_KEY');
   assert.equal(routes['openai/glm-5.3-flash'].headers['x-opencode-session'], 'pr-agent');
   assert.equal(routes['openai/gpt-6.2-sol'].api_base, undefined);
   assert.equal(routes['openai/gpt-6.2-sol'].key_env, 'OPENAI_API_KEY');

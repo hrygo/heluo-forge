@@ -27,7 +27,7 @@ export const PROVIDERS = [
     baseEnv: 'PR_AGENT_OPENCODE_BASE',
     defaultBase: 'https://opencode.ai/inference/go/openai/v1',
     alternativeBases: ['https://opencode.ai/zen/go/v1'],
-    keyEnv: 'OPENCODE_API_KEY',
+    keyEnv: 'OPENCODE_GO_API_KEY',
     // The Go gateway rejects requests without a session header.
     sessionHeader: 'x-opencode-session',
   },

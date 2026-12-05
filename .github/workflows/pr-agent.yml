@@ -9,7 +9,7 @@ run-name: >-
 # consumes no artifacts or caches from the signal that wakes it.
 #
 # Set PR_AGENT_ENABLED=true to enable. Configure at least one provider secret:
-# OPENAI_API_KEY (native OpenAI) and/or OPENCODE_API_KEY (OpenCode Go, an
+# OPENAI_API_KEY (native OpenAI) and/or OPENCODE_GO_API_KEY (OpenCode Go, an
 # OpenAI-compatible subscription gateway). Both are probed before review and
 # only a healthy provider is used; the other one becomes the in-run fallback.
 # PR_AGENT_PROVIDER_ORDER (for example `openai,opencode_go`) chooses which
@@ -139,7 +139,7 @@ jobs:
         id: providers
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
           PR_AGENT_PROVIDER_ORDER: ${{ vars.PR_AGENT_PROVIDER_ORDER }}
           PR_AGENT_OPENCODE_MODEL: ${{ vars.PR_AGENT_OPENCODE_MODEL }}
           PR_AGENT_OPENCODE_BASE: ${{ vars.PR_AGENT_OPENCODE_BASE }}
@@ -160,7 +160,7 @@ jobs:
         env: &pr_agent_summary_env
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
           PR_AGENT_MODEL_ROUTES: ${{ steps.providers.outputs.routes }}
           CONFIG__MODEL: ${{ steps.providers.outputs.model }}
           CONFIG__FALLBACK_MODELS: ${{ steps.providers.outputs.fallback_models }}
@@ -189,7 +189,7 @@ jobs:
         env: &pr_agent_env
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
           PR_AGENT_MODEL_ROUTES: ${{ steps.providers.outputs.routes }}
           CONFIG__MODEL: ${{ steps.providers.outputs.model }}
           CONFIG__FALLBACK_MODELS: ${{ steps.providers.outputs.fallback_models }}

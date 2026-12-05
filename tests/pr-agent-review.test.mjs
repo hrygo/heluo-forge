@@ -1626,7 +1626,7 @@ test('the pinned runner reviews with the probed provider and keeps the other as 
   const selection = stepDefinition('Select review provider');
   assert.match(selection, /^ {8}id: providers$/mu);
   assert.match(selection, /run: node scripts\/pr-agent-providers\.mjs/u);
-  assert.match(selection, /OPENCODE_API_KEY: \$\{\{ secrets\.OPENCODE_API_KEY \}\}/u);
+  assert.match(selection, /OPENCODE_GO_API_KEY: \$\{\{ secrets\.OPENCODE_GO_API_KEY \}\}/u);
   assert.match(selection, /PR_AGENT_PROVIDER_ORDER: \$\{\{ vars\.PR_AGENT_PROVIDER_ORDER \}\}/u);
   for (const name of ['Run PR-Agent summary', 'Run PR-Agent']) {
     const step = stepDefinition(name);
