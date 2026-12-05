@@ -214,6 +214,12 @@ async function main() {
     // The whole installer module, not just its entry: the first run reads from
     // it what the installer is able to accept before handing anything over.
     loadInstaller,
+    preflightDesktopDelivery: (installer, directory) => {
+      if (typeof installer.preflightDesktopDelivery !== 'function') {
+        fail('INSTALLER_CAPABILITY_MISSING', 'the employee package cannot prepare persistent plugin archives; use the employee package built with this application');
+      }
+      installer.preflightDesktopDelivery(directory);
+    },
     // The store the bundled pnpm resolves for the shell's profile, asked of
     // that pnpm once per first-run attempt in the setting the package
     // operations will see. A store it cannot name is simply not handed over:

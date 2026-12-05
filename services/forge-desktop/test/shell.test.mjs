@@ -47,6 +47,7 @@ function employeePackage(directory, { version = '1.2.3', cli = false, cliHelper 
   };
   put('installer/init-enterprise-plugin.mjs', 'export async function runInit() {}\n');
   put('enterprise-plugin/private-release.json', '{"schema":"heluo-private-release/1"}\n');
+  put('enterprise-plugin/client-secret.json', '{"schema":"heluo-client-secret/1"}\n');
   put(SECRET, 'synthetic-client-secret-value');
   put(TARBALL, 'tarball bytes');
   const launcher = cli ? {
@@ -494,7 +495,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -523,6 +524,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     }))),
     ...(pnpmStore === undefined ? {} : { pnpmStore }),
     verifyWorkspace,
+    preflightDesktopDelivery,
     createRuntime: makeRuntime,
     spawnProfile: spawnProfile ?? (() => {
       const process = webProfile();
@@ -1179,6 +1181,59 @@ test('a package whose first run is done is not installed again; a changed one is
   const third = world(t, { version: '1.2.4', markerPath: join(first.root, 'userData', 'first-run.json') });
   assert.equal((await third.shell.outcome).started, true);
   assert.equal(third.installs.length, 1, 'another package is installed');
+});
+
+test('reinstalling the same desktop delivery removes its consumed plaintext without replaying provisioning', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'));
+  const markerPath = join(root, 'first-run.json');
+  const secretPath = join(pkg.directory, SECRET);
+  const original = readFileSync(secretPath);
+  const options = { assets: pkg.directory, markerPath, profile: 'heluo-desktop' };
+  const first = world(t, { ...options, installer: async () => {
+    pkg.consumeSecret();
+    return { code: 0, result: { ok: true, status: 'installed', clientSecret: 'provisioned' } };
+  } });
+  assert.equal((await first.shell.outcome).started, true);
+  const proof = readFirstRunMarker(markerPath);
+
+  writeFileSync(secretPath, original);
+  const reinstalled = world(t, { ...options, loadInstaller: () => assert.fail('no provisioning replay') });
+  assert.equal((await reinstalled.shell.outcome).started, true);
+  assert.equal(existsSync(secretPath), false);
+  assert.deepEqual(readFirstRunMarker(markerPath), proof);
+
+  writeFirstRunMarker(markerPath, { manifestDigest: proof.manifestDigest, profile: proof.profile });
+  writeFileSync(secretPath, original);
+  const legacy = world(t, { ...options, loadInstaller: () => assert.fail('no provisioning replay for a legacy marker') });
+  assert.equal((await legacy.shell.outcome).started, true);
+  assert.deepEqual(readFileSync(secretPath), original, 'no deletion without consumption evidence');
+});
+
+test('desktop delivery preflight fails before an embedded runtime upgrade archives the old profile', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'));
+  const markerPath = join(root, 'first-run.json');
+  const profile = 'heluo-desktop';
+  const profileDir = join(root, 'profiles', profile);
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'settings.json'), 'original settings');
+  const marker = writeFirstRunMarker(markerPath, {
+    manifestDigest: sha256Of(readFileSync(join(pkg.directory, 'employee-manifest.json'))), profile, dshVersion: '0.2.1',
+  });
+  const fx = world(t, {
+    assets: pkg.directory, markerPath, profile, profileDir, dshVersion: '0.2.2',
+    preflightDesktopDelivery: (installer, directory) => installer.preflightDesktopDelivery(directory),
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      preflightDesktopDelivery: () => { throw new ShellError('IAM_SECRET_DELIVERY_NOT_WRITABLE', 'delivery is read-only'); },
+      runInit: () => assert.fail('no profile write'),
+    }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'IAM_SECRET_DELIVERY_NOT_WRITABLE', retryable: true });
+  assert.equal(readFileSync(join(profileDir, 'settings.json'), 'utf8'), 'original settings');
+  assert.deepEqual(readFirstRunMarker(markerPath), marker);
+  assert.deepEqual(readdirSync(dirname(profileDir)), [profile]);
 });
 
 test('desktop CLI first-run failure preserves startup and the next launch repairs only registration', async (t) => {

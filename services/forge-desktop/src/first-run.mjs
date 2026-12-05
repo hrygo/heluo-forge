@@ -14,6 +14,7 @@ export const SUMS_FILE = 'SHA256SUMS';
 export const INSTALLER_PATH = 'installer/init-enterprise-plugin.mjs';
 /** The one file of the package that may be gone: the installer removes it once the secret is in the store. */
 export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
+const CLIENT_SECRET_BINDING_PATH = 'enterprise-plugin/client-secret.json';
 export const DESKTOP_IAM_CONFIG_FILE = 'desktop-iam.json';
 export const DESKTOP_IAM_CONFIG_SCHEMA = 'heluo-desktop-iam/1';
 const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
@@ -190,10 +191,15 @@ export function inspectEmployeePackage(directory) {
     } else if (digestOf(readFileSync(join(root, relative))) !== digest) problems.push(`${relative} does not match its digest`);
   }
   if (problems.length > 0) return { ok: false, problems };
+  const secretDeliveryDigest = manifest.clientSecretEmbedded === true
+    && listed.has(CLIENT_SECRET_PATH) && listed.has(CLIENT_SECRET_BINDING_PATH)
+    ? digestOf(`${listed.get(CLIENT_SECRET_PATH)}\n${listed.get(CLIENT_SECRET_BINDING_PATH)}`)
+    : null;
   return {
     ok: true,
     manifest,
     manifestDigest: digestOf(manifestBytes),
+    secretDeliveryDigest,
     installerPath: join(root, INSTALLER_PATH),
     ...(listed.has(CLI_HELPER_PATH) ? { cliRegistrationPath: join(root, CLI_HELPER_PATH) } : {}),
     pluginDirectory: join(root, 'enterprise-plugin'),
@@ -344,13 +350,33 @@ export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion
   return false;
 }
 
+/** Delete a re-extracted copy of the delivery plaintext already consumed by this profile. */
+export function discardRestoredDeliverySecret({ candidates, markerPath, profile }) {
+  const marker = readFirstRunMarker(markerPath);
+  if (marker?.profile !== profile || !SHA256.test(marker.secretDeliveryDigest ?? '')) return;
+  const candidate = identifyEmployeePackage({ candidates });
+  if (candidate?.manifestDigest !== marker.manifestDigest) return;
+  const path = join(candidate.directory, CLIENT_SECRET_PATH);
+  if (absent(path)) return;
+  const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+  if (assets.manifestDigest !== marker.manifestDigest || assets.secretDeliveryDigest !== marker.secretDeliveryDigest) {
+    fail('IAM_SECRET_DELIVERY_CHANGED', 'the re-extracted IAM delivery differs from the verified delivery already consumed by this profile');
+  }
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    fail('IAM_SECRET_DELIVERY_NOT_WRITABLE', 'the re-extracted IAM delivery file could not be removed');
+  }
+}
+
 /** Write the record of a completed first run and read it back; null if it did not land. */
-export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion = null }) {
+export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion = null, secretDeliveryDigest = null }) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const payload = {
     schema: MARKER_SCHEMA,
     manifestDigest,
     profile,
+    ...(SHA256.test(secretDeliveryDigest ?? '') ? { secretDeliveryDigest } : {}),
     ...(typeof dshVersion === 'string' && dshVersion !== '' ? { dshVersion } : {}),
   };
   writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });

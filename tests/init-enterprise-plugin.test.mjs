@@ -2598,6 +2598,39 @@ test('desktop archive keeps only the tarball through an IAM failure, retry and s
   assert.deepEqual(readdirSync(dirname(archive)), [basename(archive)]);
 });
 
+test('desktop archive removes only the verified legacy secret copy after successful provisioning', async (t) => {
+  let firstAttempt = true;
+  const fx = foundationFixture(t, {
+    fetchImpl: async () => {
+      if (firstAttempt) throw Object.assign(new Error('synthetic network outage'), { code: 'ECONNRESET' });
+      return discoveryFixture();
+    },
+    scriptExec: async () => ({ code: 0, stdout: '', stderr: '' }),
+  });
+  const release = { ...writeFoundationRelease(fx.root), desktopArchiveDigest: 'c'.repeat(64) };
+  const secret = addFoundationSecret(release);
+  const archive = desktopArchive(fx, release.desktopArchiveDigest, 'enterprise-plugin', release);
+  mkdirSync(dirname(archive), { recursive: true });
+  const legacyCopy = join(dirname(archive), basename(secret));
+  const neighbor = join(dirname(archive), 'unrelated-file.txt');
+  copyFileSync(secret, legacyCopy);
+  writeFileSync(neighbor, 'unrelated fixture');
+  fx.deliveries.set(archive, release);
+
+  const failed = await runWithDesktopArchive(fx, release);
+  assert.equal(failed.result.error?.code, 'IAM_DISCOVERY_FAILED');
+  assert.equal(existsSync(secret), true);
+  assert.equal(existsSync(legacyCopy), true);
+
+  firstAttempt = false;
+  const recovered = await runWithDesktopArchive(fx, release);
+  assert.equal(recovered.result.clientSecret, 'provisioned', JSON.stringify(recovered.result));
+  assert.equal(existsSync(secret), false);
+  assert.equal(existsSync(legacyCopy), false);
+  assert.equal(readFileSync(neighbor, 'utf8'), 'unrelated fixture');
+  assert.equal(sha256File(archive), release.metadata.tarball.sha256);
+});
+
 test('desktop archive refuses a linked cache directory before package operations', async (t) => {
   const fx = foundationFixture(t);
   const release = { ...writeFoundationRelease(fx.root), desktopArchiveDigest: 'a'.repeat(64) };

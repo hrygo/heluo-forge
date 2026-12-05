@@ -1177,6 +1177,7 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
     }
   }
   rmSync(secret.path, { force: true });
+  if (release.desktopArchiveStaged === true) removeLegacyDesktopSecret(release, lines);
   lines.push(`IAM 客户端密钥：已写入本机凭据库（issuer ${issuer}，引用 ${secret.binding.clientSecretRef}），交付目录内密钥文件已删除`);
   return reboundFrom === undefined ? { status: 'provisioned' } : { status: 'provisioned', reboundFrom };
   return { status: 'provisioned' };
@@ -2073,7 +2074,9 @@ function pathAbsent(path) {
 function checkDesktopSecretSource(secret) {
   if (secret?.path == null) return;
   try {
+    if (!lstatSync(secret.path).isFile()) throw new Error();
     accessSync(dirname(secret.path), constants.W_OK);
+    if (process.platform === 'win32') accessSync(secret.path, constants.W_OK);
   } catch {
     throw new InitError(
       'IAM_SECRET_DELIVERY_NOT_WRITABLE',
@@ -2081,6 +2084,10 @@ function checkDesktopSecretSource(secret) {
       '检查可写交付目录的权限后重试。系统只读安装请使用未内嵌 IAM 客户端密钥的制品，由管理员单独预置。',
     );
   }
+}
+
+export function preflightDesktopDelivery(directory) {
+  checkDesktopSecretSource(readPrivateRelease(directory).secret);
 }
 
 // The persistent store is a rollback source for pnpm file: references.
@@ -2118,6 +2125,24 @@ function stageDesktopArchive(dshHome, digest, component, bundle) {
       '请检查应用数据目录是否可写，且交付和暂存归档均为普通文件，然后重试企业配置。',
     );
   }
+}
+
+function removeLegacyDesktopSecret(release, lines) {
+  const { binding, path } = release.secret;
+  const copy = join(dirname(release.tarballPath), basename(path));
+  if (resolve(copy) === resolve(path)) return;
+  try {
+    const info = lstatSync(copy, { throwIfNoEntry: false });
+    if (info === undefined) return;
+    if (info.isFile() && sha256File(copy) === binding.sha256) {
+      unlinkSync(copy);
+      return;
+    }
+  } catch {
+    // The credential is already verified. An orphan in the old cache cannot
+    // be recovered by rolling back the package installation.
+  }
+  lines.push('IAM 客户端密钥：已预置；请管理员核查本次交付对应的历史暂存副本。');
 }
 
 function installationAbsent(profile, selection, name) {
@@ -2389,13 +2414,16 @@ export async function repairCli({ assetsRoot, node, session, profileDir, env = p
  *   （应用二进制以 Node 运行该脚本），终端形态缺省时等价于用 `exec` 运行 `process.execPath`。
  *   `desktopArchiveDigest` 来自桌面壳已核对的员工清单。仅暂存回滚所需的插件归档。
  */
-export async function runInit({ argv = [], env = process.env, home = homedir(), exec = null, scriptExec, fetchImpl = fetch, cli: cliSettings, desktopArchiveDigest } = {}) {
+export async function runInit(input = {}) {
+  const { argv = [], env = process.env, home = homedir(), fetchImpl = fetch, cli: cliSettings } = input;
+  let { exec = null, scriptExec } = input;
   const lines = [];
   const warnings = [];
   const requestedJson = argv.includes('--json');
   let releaseLock;
   let retainRecoveryLock = false;
   let releaseCliLease;
+  const { desktopArchiveDigest } = input;
   try {
     if (scriptExec !== undefined && typeof scriptExec !== 'function') {
       throw new InitError(
@@ -2525,6 +2553,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     if (!options.dryRun && foundation !== null) await verifyFoundationPnpm(cli, launch, env, profile, foundation, lines);
     if (desktopArchiveDigest !== undefined && !options.dryRun) {
       release.tarballPath = stageDesktopArchive(dshHome, desktopArchiveDigest, 'enterprise-plugin', release);
+      release.desktopArchiveStaged = true;
       if (engineering !== null) {
         engineering.tarballPath = stageDesktopArchive(dshHome, desktopArchiveDigest, 'engineering-plugin', engineering);
       }

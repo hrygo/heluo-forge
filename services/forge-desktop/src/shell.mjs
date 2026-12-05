@@ -6,6 +6,7 @@ import { fail } from './errors.mjs';
 import {
   archiveProfileForRebuild,
   confirmProfileBackup,
+  discardRestoredDeliverySecret,
   employeePackageHasCli,
   firstRunNeeded,
   identifyEmployeePackage,
@@ -90,7 +91,9 @@ const GUIDANCE = Object.freeze({
   STOPPED: '本机服务在就绪前被停止。请重新启动应用。',
   STOPPING: '本机服务正在停止。请等它结束后重新启动应用。',
   EMBEDDED_RUNTIME_MISSING: '找不到内嵌运行时。请重新安装应用。',
-  INSTALLER_CAPABILITY_MISSING: '员工包内的安装器不认识本应用交给它的参数。请换用与本应用同一次构建的员工包，然后从托盘菜单重试。',
+  INSTALLER_CAPABILITY_MISSING: '请换用与本应用同一次构建的员工包，然后从托盘菜单重试。',
+  IAM_SECRET_DELIVERY_NOT_WRITABLE: '请核对交付文件的删除权限。系统只读安装请使用未内嵌 IAM 客户端密钥的同批制品，由管理员为员工单独预置。',
+  IAM_SECRET_DELIVERY_CHANGED: '请取得此应用同次构建的员工包，由管理员核对密钥绑定和交付清单。',
   IAM_CLI_REGISTRATION_BUSY: '桌面命令行工具正在写入或维护。请等当前操作完成后从托盘菜单重试。',
   IAM_CLI_TARGET_INCOMPATIBLE: '命令行工具与当前桌面安装不匹配。请检查应用版本并从托盘菜单修复。',
   UPDATE_NOTICE_STATE_FAILED: '无法保存更新状态。请检查应用数据目录是否可写。',
@@ -123,7 +126,7 @@ const originOf = (target) => {
  * @param {{app: object, BrowserWindow: Function, WebContentsView: Function, ipcMain: object, Tray?: Function,
  *   Menu: object, nativeImage: object, screen?: object, session: object, shell: object, dialog: object}} electron
  * @param {{platform: string, assetsCandidates: string[], markerPath: string, profile: string, bindHost: string,
- *   embeddedCommand: string, env?: object, resolveEnv?: Function, exec: Function, loadInstaller: Function,
+ *   embeddedCommand: string, env?: object, resolveEnv?: Function, exec: Function, loadInstaller: Function, preflightDesktopDelivery?: Function,
  *   createRuntime: Function, spawnProfile: Function, verifyWorkspace?: (signal?: AbortSignal) => Promise<{foundation: boolean}>,
  *   runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
@@ -366,8 +369,9 @@ export function startShell(electron, options) {
     // it, or the profile initializer receives a Promise instead of a module.
     const installer = await loadInstaller(assets.installerPath);
     if (context.quitting) return;
+    options.preflightDesktopDelivery?.(installer, assets.pluginDirectory);
     // Resolve pnpm before archiving so quit during that probe leaves the old
-    // profile in place. The installer checks its own capabilities separately.
+    // profile in place.
     const pnpmStore = typeof options.pnpmStore === 'function' ? await options.pnpmStore() : undefined;
     if (context.quitting) return;
     const profileDir = resolvedProfileDir();
@@ -392,7 +396,8 @@ export function startShell(electron, options) {
       // Recheck the installed profile before recording setup. Quit waits for this
       // check together with the installer, rather than leaving an independent child.
       await verifyWorkspace?.();
-      if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion }) === null) {
+      const secretDeliveryDigest = outcome.result.clientSecret === 'provisioned' ? assets.secretDeliveryDigest : null;
+      if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, secretDeliveryDigest }) === null) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }
       record(firstRunDone({ at: now(), outcome }));
@@ -643,7 +648,12 @@ export function startShell(electron, options) {
     context.runtimeStopAttempted = null;
     context.runtime = createRuntime({
       ...options.runtimeOptions,
-      ...(verifyWorkspace === undefined ? {} : { beforeStart: verifyWorkspace }),
+      beforeStart: async (signal) => {
+        const verified = await verifyWorkspace?.(signal);
+        signal.throwIfAborted();
+        discardRestoredDeliverySecret({ candidates: assetsCandidates, markerPath, profile });
+        return verified;
+      },
       spawn: spawnProfile,
       // What the runtime saw, in the order it saw it; the launch address is not among it.
       onEvent: (event) => {
@@ -689,7 +699,7 @@ export function startShell(electron, options) {
     const marker = readFirstRunMarker(markerPath);
     if (marker === null || (typeof marker.dshVersion === 'string' && marker.dshVersion !== '')) return;
     try {
-      writeFirstRunMarker(markerPath, { manifestDigest: marker.manifestDigest, profile: marker.profile, dshVersion: options.dshVersion });
+      writeFirstRunMarker(markerPath, { ...marker, dshVersion: options.dshVersion });
     } catch {
       // A legacy compatible marker can be backfilled on a subsequent startup.
     }
@@ -1085,6 +1095,11 @@ export function startShell(electron, options) {
       // Verify rebuild assets are intact before moving the existing profile or marker.
       const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
       const env = await ensureEnv();
+      if (options.preflightDesktopDelivery !== undefined) {
+        const installer = await loadInstaller(assets.installerPath);
+        if (context.quitting) return;
+        options.preflightDesktopDelivery(installer, assets.pluginDirectory);
+      }
       await archiveProfileForRebuild({
         assets, env, profileDir: resolvedProfileDir(), markerPath, now, canArchive: () => !context.quitting,
       });
