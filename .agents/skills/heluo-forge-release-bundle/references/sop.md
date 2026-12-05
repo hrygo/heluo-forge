@@ -92,6 +92,7 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 
 ## 6. 允许的输出与证据
 
+- Linux DEB 的默认目录首启与交互回归按 [IAM 静态 hosts 验收 SOP](../../../../packages/forge-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收) 取证，单列真实企业 IAM 实机验收状态。
 - 脱敏报告可以出现配置键名、profile 名、版本号、摘要前缀、成功/失败结论、文件清单。
 - 脱敏报告不得包含配置值、密钥、令牌、完整 `.env`、本机绝对路径或未脱敏的原始错误；原始制作输出仍可能包含路径，不能直接作为脱敏报告。
 - 应保留：公版文件名/摘要/来源、配置的键名与权限检查、确认摘要前缀、私版与 zip 摘要、员工安装回显与设置页确认结果。
