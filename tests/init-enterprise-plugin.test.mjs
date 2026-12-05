@@ -2877,8 +2877,16 @@ test('legacy desktop verifies the Windows installer backup when the referenced o
 
   writeFileSync(backup, originalBytes);
   fx.deliveries.set(backup, fx.deliveries.get(old.tarballPath));
+  fx.rejectNext.add(next.tarballPath);
+  const restored = await fx.run(next, '--maintenance');
+  assert.equal(restored.result.error?.code, 'INSTALL_FAILED', JSON.stringify(restored.result));
+  assert.deepEqual(restored.result.rollback, { status: 'restored' });
+  assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [[next.tarballPath], [backup]]);
+  assert.deepEqual(readFileSync(record), before);
+
   assert.equal((await fx.prepare()).result.status, 'desktop-rollback-prepared');
   assert.deepEqual(readFileSync(record), before);
+  fx.packageCalls.length = 0;
   const installed = await fx.run(next, '--maintenance');
   assert.equal(installed.result.status, 'installed', JSON.stringify(installed.result));
   assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [[next.tarballPath]]);
