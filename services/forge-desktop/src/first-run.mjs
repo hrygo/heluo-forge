@@ -668,7 +668,7 @@ export function stageEnterpriseAssets({ assets, archiveRoot }) {
   };
 }
 
-export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, markerPath }) {
+export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
   }
@@ -694,7 +694,6 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   if (requestEngineering) flags.push('--engineering', assets.engineeringDirectory);
   if (preserveEngineering) flags.push('--preserve-engineering-state');
   const cli = desktopCliOptions({ assets, installer, cliNode });
-  if (markerPath !== undefined) invalidatePreviousFirstRunMarker(markerPath, assets.manifestDigest);
   const outcome = await installer.runInit({
     ...(profile === 'heluo-desktop' && capabilities.has('defer-iam-discovery') ? { deferIamDiscovery: true } : {}),
     argv: ['--release', assets.pluginDirectory, '--profile', profile, '--dsh', dsh, ...flags, '--json'],

@@ -10,6 +10,7 @@ import {
   firstRunNeeded,
   identifyEmployeePackage,
   initializeProfile,
+  invalidatePreviousFirstRunMarker,
   locateEnterpriseAssets,
   readDesktopIamPolicy,
   readFirstRunMarker,
@@ -373,14 +374,12 @@ export function startShell(electron, options) {
     const pnpmStore = typeof options.pnpmStore === 'function' ? await options.pnpmStore() : undefined;
     if (context.quitting) return;
     const profileDir = resolvedProfileDir();
-    if (typeof profileDir === 'string' && profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '') {
-      const existingMarker = readFirstRunMarker(markerPath);
-      if (
-        existingMarker !== null
-        && typeof existingMarker.dshVersion === 'string'
-        && existingMarker.dshVersion !== ''
-        && existingMarker.dshVersion !== options.dshVersion
-      ) {
+    const recordedDshVersion = readFirstRunMarker(markerPath)?.dshVersion;
+    const canRebuild = typeof profileDir === 'string' && profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '';
+    const needsRebuild = canRebuild && typeof recordedDshVersion === 'string' && recordedDshVersion !== '' && recordedDshVersion !== options.dshVersion;
+    if (!needsRebuild) invalidatePreviousFirstRunMarker(markerPath, assets.manifestDigest);
+    if (canRebuild) {
+      if (needsRebuild) {
         await archiveProfileForRebuild({
           assets, env: resolvedEnv, profileDir, markerPath, now, canArchive: () => !context.quitting,
         });
@@ -396,7 +395,7 @@ export function startShell(electron, options) {
       : stageEnterpriseAssets({ assets, archiveRoot: join(dshHome, 'enterprise-archives') });
     const finishing = initializeProfile({
       assets: installAssets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
-      cliNode: options.cliNode, markerPath,
+      cliNode: options.cliNode,
     }).then(async (outcome) => {
       if (outcome.result.clientSecret === 'pending-discovery') {
         await verifyWorkspace?.();
