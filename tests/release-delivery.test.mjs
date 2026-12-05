@@ -34,10 +34,11 @@ function temp(t, prefix = 'forge-delivery-test-') {
   return root;
 }
 
-function neutralPatch() {
+function neutralPatch({ managedActivation = false } = {}) {
   return [
     '# fixture composition',
     '- insert:',
+    ...(managedActivation ? ['    - id: heluo-enterprise-base', "      name: '@heluo/forge-enterprise'"] : []),
     '    - id: heluo-iam',
     "      name: '@heluo/forge-iam'",
     '    - id: heluo-gitee',
@@ -59,7 +60,7 @@ function publicTarball({ managedActivation = false } = {}) {
       path: 'package.json',
       body: `${JSON.stringify({ name: '@heluo/forge-enterprise', version: '0.1.0', license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }, null, 2)}\n`,
     },
-    { path: 'cordis.patch.yml', body: neutralPatch() },
+    { path: 'cordis.patch.yml', body: neutralPatch({ managedActivation }) },
     { path: 'README.md', body: '# fixture\n' },
     ...(managedActivation ? [{ path: 'src/managed-activation.mjs', body: 'export function runManagedActivation() {}\n' }] : []),
     { path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
@@ -159,10 +160,11 @@ test('Coremail confirmation binds the approved inputs recorded in the written pr
   assert.deepEqual(preview.plan.coremail, coremail);
   const { name, exports, dsh } = JSON.parse(entries.find(({ path }) => path === 'package.json').content);
   const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
-  assert.match(patch, new RegExp(`- id: heluo-coremail\\n +name: '${name}'\\n`, 'u'));
+  assert.match(patch, new RegExp(`- id: heluo-enterprise-base\\n +name: '${name}'\\n`, 'u'));
+  assert.equal([...patch.matchAll(new RegExp(`^ +name: '${name}'$`, 'gmu'))].length, 1);
   assert.equal(dsh.client.platform, 'web');
   const entry = entries.find(({ path }) => path === exports['.'].slice(2));
-  assert.match(entry.content.toString('utf8'), /export \{ apply, inject \} from '\.\/coremail\.mjs'/u);
+  assert.match(entry.content.toString('utf8'), /mountEnterpriseBase\(ctx\);\s*ctx\.plugin\(\{ \.\.\.coremail, inject: \['forgeEnterpriseBase', \.\.\.coremail\.inject\] \}\);/u);
   const host = entries.find(({ path }) => path === exports['./coremail'].slice(2));
   assert.match(host.content.toString('utf8'), /from '\.\.\/heluo-private-release\.json' with \{ type: 'json' \}/u);
   assert.deepEqual(JSON.parse(entries.find(({ path }) => path === 'heluo-private-release.json').content).coremail, coremail);

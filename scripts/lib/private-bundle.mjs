@@ -715,20 +715,6 @@ function insertBlockRows({ lines }, block) {
   }
 }
 
-function insertCoremailRow(text) {
-  const parsed = parsePatchBlocks(text);
-  for (const block of parsed.blocks) {
-    const iam = insertBlockRows(parsed, block)?.blocks.find((row) => row.id === 'heluo-iam');
-    if (iam === undefined) continue;
-    const index = block.start + 1 + iam.start;
-    const cr = parsed.lines[index].endsWith('\r') ? '\r' : '';
-    const indent = ' '.repeat(iam.indent);
-    parsed.lines.splice(index, 0, `${indent}- id: ${COREMAIL_ROW.id}${cr}`, `${indent}  name: '${COREMAIL_ROW.name}'${cr}`);
-    return parsed.lines.join('\n');
-  }
-  fail('PUBLIC_TARBALL_INVALID', 'the IAM patch layer has no insert block for the Coremail row');
-}
-
 export function skillsPatchEntry(entries) {
   const matches = [];
   for (const entry of declaredPatchEntriesOf(entries)) {
@@ -962,7 +948,6 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     let patch = original;
     if (entry === iamOwner) {
       patch = injectPatchConfig(patch, 'heluo-iam', runtimeIam);
-      if (coremailRelease) patch = insertCoremailRow(patch);
     }
     if (giteeOwner !== undefined && entry === giteeOwner && hasGiteeConfig) {
       patch = injectPatchConfig(patch, 'heluo-gitee', config.gitee);
@@ -1004,9 +989,16 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     [PRIVATE_METADATA_FILE, Buffer.from(stableJson(metadata), 'utf8')],
   ]);
   if (coremailRelease) {
-    replaced.set(COREMAIL_ENTRY.slice(2), Buffer.from(
-      "export * from './index.mjs';\nexport { apply, inject } from './coremail.mjs';\n",
-    ));
+    replaced.set(COREMAIL_ENTRY.slice(2), Buffer.from(`import { apply as mountEnterpriseBase } from './index.mjs';
+import * as coremail from './coremail.mjs';
+
+export * from './index.mjs';
+
+export function apply(ctx) {
+  mountEnterpriseBase(ctx);
+  ctx.plugin({ ...coremail, inject: ['forgeEnterpriseBase', ...coremail.inject] });
+}
+`));
     for (const [path, source] of Object.entries(COREMAIL_MODULE_FILES)) {
       replaced.set(path, readFileSync(new URL(source, import.meta.url)));
     }
