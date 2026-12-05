@@ -68,6 +68,7 @@
 
 - **首页和品牌**。首页事实对照[模块实测记录](docs/design/README.md#22-实现与验证入口)，保留已有导航锚点。视觉资产按[品牌设计](docs/design/plugins/forge-brand.md)、[品牌全景](docs/assets/branding/cyber-long/index.html)与[生图规范](docs/assets/branding/prompts.md)执行。内置图标与源文件保持逐字节一致，由 `package-shape` 测试验证。
 - **市场与索引**。按[市场设计](docs/design/plugins/forge-market.md)与[索引契约](docs/design/services/market-index.md)核对 AIHUB、市场面板和私有制品源职责。索引校验走 `services/market-index` 测试，新增服务或写入口按需求基线核对范围。 [issue #12](https://github.com/hrygo/heluo-forge/issues/12)
+- **SQLite 存储**。变更凭据或业务存储时，核对存储所有权、敏感数据边界及适用的验证要求。 [SQLite 存储扩展与使用规范](docs/engineering/sqlite-storage-conventions.md)
 - **检查器与 CI**。规则变更配正反向用例，遵循离线闭环、最小权限和固定 Action SHA。 [工程检查约定](docs/engineering/development-conventions.md#6-检查与-ci)
 - **文档与部署**。按[文档编写约定](docs/README.md#6-编写约定)和[文档清单](docs/DOCUMENT-REGISTER.md)归档，移动用 `git mv` 并更新引用。部署、试点与外部依赖查[部署说明](deploy/README.md)、[运维索引](docs/operations/README.md)、[推广方案](docs/plans/rollout-plan.md)及[问询函](docs/collaboration/team-confirmation-letters.md)。运行手册记录已实测的步骤，外部回函作为依赖证据，批准按实际授权记录。
 
