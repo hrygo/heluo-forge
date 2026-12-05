@@ -10,7 +10,6 @@ import {
   firstRunNeeded,
   identifyEmployeePackage,
   initializeProfile,
-  invalidatePreviousFirstRunMarker,
   locateEnterpriseAssets,
   readDesktopIamPolicy,
   readFirstRunMarker,
@@ -395,10 +394,9 @@ export function startShell(electron, options) {
     const installAssets = dshHome === null
       ? assets
       : stageEnterpriseAssets({ assets, archiveRoot: join(dshHome, 'enterprise-archives') });
-    invalidatePreviousFirstRunMarker(markerPath, assets.manifestDigest);
     const finishing = initializeProfile({
       assets: installAssets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
-      cliNode: options.cliNode,
+      cliNode: options.cliNode, markerPath,
     }).then(async (outcome) => {
       if (outcome.result.clientSecret === 'pending-discovery') {
         await verifyWorkspace?.();
