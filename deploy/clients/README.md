@@ -78,7 +78,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 示例配置 [download-site.nginx.conf](<download-site.nginx.conf>) 监听 `443 ssl`（与桌面壳默认的 `https://` `feedUrl` 一致）且默认全站 `deny all;`（403）。部署前替换 `server_name`、`root`、`ssl_certificate` / `ssl_certificate_key` 占位，并在 `deny all;` 之前显式添加授权内网网段的 `allow <内网CIDR>;` 后放进 nginx 的 `conf.d`，`nginx -t` 通过后 `nginx -s reload`（若构建时在 `desktop-update.json` 内置了 `http://` 协议的 `feedUrl`，站点配置须同步增加 `listen 80;` 匹配该协议，不可只监听 443）。
 
-1. 从同一草稿取站点包、回执及员工包清单，核对 ZIP 的 SHA-256 与回执里的 `archive.sha256` 一致。核对员工包清单和桌面回执均明确为 `clientSecretEmbedded: false` 后进入部署。
+1. 以同一运行的员工包来源回执为准，按[草稿终检步骤](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#核对草稿与资产)回读固定 Release ID。站点回执及全部桌面回执的 `employeeSource` 须与本次员工 ZIP 的 `releaseId`、`sourceAssetId` 和 `archiveSha256` 一致。取件后再次核对站点回执和 ZIP 的资产 ID 与终检快照一致，并验证本地 ZIP 的大小和 SHA-256 与该站点回执一致。同一来源的员工清单及全部桌面回执明确为 `clientSecretEmbedded: false` 后进入部署。
 2. 每次部署（含同一 tag 以更高 `-corp.N` 重建）都新建独立目录解压并校验，不复用也不覆盖正在服务的目录：`RELEASE_DIR=$(mktemp -d /srv/heluo-releases/<tag>-XXXXXX) && chmod 0755 "$RELEASE_DIR" && unzip heluo-forge-site-<tag>.zip -d "$RELEASE_DIR"`，再进入 `"$RELEASE_DIR"` 执行 `sha256sum -c SHA256SUMS`，全部通过后再原子切换站点根目录软链：`ln -sfn "$RELEASE_DIR" /srv/heluo-download`（包内文件为 0644、目录为 0755；上级目录需让 nginx 工作进程可进入，示例配置未启用 `disable_symlinks`，支持站点根目录为软链）。
 3. 验证：按员工包 `desktop-update.json` 内置的实际 `feedUrl` 协议与地址验证——`curl -I <feedUrl>/<通道>/latest.yml` 返回 200 并带 `Cache-Control: no-cache`；装着旧版本的桌面应用启动时从内置 `feedUrl` 发现新版本。
 
