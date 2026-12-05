@@ -486,7 +486,10 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   );
   assert.doesNotMatch(css, /translateY\(10%\)/u, '瓷白主图标应居于徽章正中，不再沿用透明切底立绘的 10% 下移偏移');
   assert.doesNotMatch(css, /calc\(10%\s*\+/u, '小原姿态容器不应叠加 10% 下移偏移，避免瓷白主图标底部被裁切');
-  assert.match(css, /\.heluo-hero-mark-img\s*\{[^}]*transform:\s*scale\(1\.055\)/u, '瓷白主图标应微幅放大铺满超椭圆边框，消除白蓝边缘接缝');
+  assert.match(css, /\.heluo-hero-emblem\s*\{[^}]*width:\s*calc\(var\(--heluo-hero-mark-size\)\s*\+\s*10px\)[^}]*background:\s*transparent/u, '小原图标应放大且下方不留深蓝色底块');
+  assert.doesNotMatch(css, /\[data-heluo-mascot='away'\]\s+\.heluo-hero-emblem/u, '小原驭龙离位后原地只保留外面光框，不显示底块或星芒');
+  assert.match(css, /\[data-heluo-mascot='away'\]\s+\.heluo-hero-frame-svg/u, '小原驭龙离位后外面光框应呈现虚席以待微呼吸');
+  assert.match(css, /\.heluo-hero-mark-img\s*\{[^}]*transform:\s*scale\(1\.055\)/u, '瓷白主图标应微幅放大铺满超椭圆边框，消除边缘接缝');
   assert.match(css, /--heluo-hero-badge-dot:/u, '工作台徽章指示点应使用双主题 CSS 变量');
   assert.match(css, /@media\s*\(max-width:\s*480px\)[\s\S]*\.heluo-hero-headline\s*\{[^}]*clamp\(/u, '窄屏下主标题应通过 clamp 自适应缩放');
 
