@@ -398,10 +398,8 @@ export function startShell(electron, options) {
       assets: installAssets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode,
     }).then(async (outcome) => {
-      // Recheck the installed profile before recording setup. Quit waits for this
-      // check together with the installer, rather than leaving an independent child.
-      await verifyWorkspace?.();
       if (outcome.result.clientSecret === 'pending-discovery') {
+        await verifyWorkspace?.();
         const verdict = installerVerdict(outcome.result.iamDiscovery);
         context.pendingRetry = true;
         record(firstRunDone({ at: now(), outcome }));
@@ -411,6 +409,9 @@ export function startShell(electron, options) {
         showStatus(query, readDiagnosisTarget({ reason: verdict.reason }));
         return false;
       }
+      // Recheck the installed profile before recording setup. Quit waits for this
+      // check together with the installer, rather than leaving an independent child.
+      await verifyWorkspace?.();
       if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion }) === null) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }

@@ -2347,6 +2347,17 @@ export async function repairCli({ assetsRoot, node, session, profileDir, env = p
   return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, expectedTarballSha256: release.sha256 });
 }
 
+/**
+ * 执行一次初始化。
+ *
+ * 返回 `{ code, lines, warnings, result }`：`lines` 是要打到 stdout 的逐行回显，`result`
+ * 是 `--json` 的结构化版本（与回显同一结论）。`code` 0 = 安装/已安装/演练完成，1 = 任何
+ * fail-closed 或核验失败。
+ *
+ * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function, cli?: object}} [input]
+ *   `scriptExec` 是运行已安装插件自带 CLI 的执行器（`args[0]` 为脚本路径）：桌面壳传入
+ *   （应用二进制以 Node 运行该脚本），终端形态缺省时等价于用 `exec` 运行 `process.execPath`。
+ */
 export async function runInit(input = {}) {
   const { argv = [], env = process.env, home = homedir(), fetchImpl = fetch, cli: cliSettings } = input;
   let { exec = null, scriptExec } = input;
