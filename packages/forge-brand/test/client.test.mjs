@@ -488,8 +488,9 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
   assert.equal(hero.type, 'span');
   assert.equal(hero.props['data-heluo-hero-brand'], '1');
-  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-emblem').length, 1, '主图标为驭龙起落提供锚点');
-  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-ai-sup').length, 0, '首页由智能工作台说明用途');
+  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-emblem').length, 1, '右侧小原应置于底座化方圆徽章内，消除悬空截断感');
+  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-divider').length, 1, '右侧整体品牌锁标应包含竖向分隔光丝');
+  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-ai-sup').length, 0, '首页副品牌文案只显示中英文品牌名');
   const heroImgs = findNodes(hero, (n) => n.type === 'img');
   assert.equal(heroImgs.length, 1);
   assert.equal(heroImgs[0].props.width, 34);
@@ -1826,7 +1827,7 @@ test('专区图标、浏览器图标与 Web 清单分别与登记品牌资产逐
   assert.equal(sidebarBuf.readUInt32BE(16), 144);
   assert.equal(sidebarBuf.readUInt32BE(20), 144);
 
-  assert.ok(decodePng(heroImg.props.src).equals(productBuf), '首页中央使用瓷白底产品主图标');
+  assert.ok(decodePng(heroImg.props.src).equals(productBuf), '首页徽章使用瓷白底产品主图标');
 });
 
 // ── 页面身份 ──────────────────────────────────────────────────────────────────
