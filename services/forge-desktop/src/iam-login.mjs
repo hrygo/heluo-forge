@@ -8,8 +8,11 @@ const TOOLBAR_HEIGHT = 52;
 // The desktop layout target for the sign-in page: a view this wide keeps the
 // page at its browser width, narrower viewports zoom out to the floor. Both
 // numbers are P0 candidates (PLAN-037 §3.3) and change only with that evidence.
-const VIEWPORT_WIDTH = 1280;
-const MIN_ZOOM = 0.7;
+// The page keeps its own responsive layout: the viewport follows the window,
+// centres above this width, and is only scaled below the desktop floor.
+const VIEWPORT_MAX_WIDTH = 1440;
+const VIEWPORT_FLOOR_WIDTH = 1024;
+const MIN_ZOOM = 0.8;
 // What the toolbar calls the identity platform when the package names no other.
 const DEFAULT_DISPLAY_NAME = '统一身份认证平台';
 const HOST_TIMEOUT_MS = 30_000;
@@ -364,11 +367,13 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         if (!modal || modal.isDestroyed()) return;
         const [width, height] = modal.getContentSize();
         if (!(width > 0) || !(height > 0)) return;
-        const viewWidth = Math.min(width, VIEWPORT_WIDTH);
+        const viewWidth = Math.min(width, VIEWPORT_MAX_WIDTH);
         const viewHeight = Math.max(0, height - TOOLBAR_HEIGHT);
         view.setBounds({ x: Math.floor((width - viewWidth) / 2), y: TOOLBAR_HEIGHT, width: viewWidth, height: viewHeight });
         if (viewWidth > 0 && viewHeight > 0) {
-          contents.setZoomFactor?.(Math.max(MIN_ZOOM, viewWidth / VIEWPORT_WIDTH));
+          // No scaling while the window can still show the IAM's desktop layout;
+          // below it the whole page shrinks, never past the readable floor.
+          contents.setZoomFactor?.(viewWidth >= VIEWPORT_FLOOR_WIDTH ? 1 : Math.max(MIN_ZOOM, viewWidth / VIEWPORT_FLOOR_WIDTH));
         }
       };
       modal.on('show', () => { shown = true; });

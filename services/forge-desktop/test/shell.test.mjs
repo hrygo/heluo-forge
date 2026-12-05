@@ -662,7 +662,7 @@ test('desktop IAM sign-in passes only the workspace session to Host and accepts 
   assert.equal(modal.options.resizable, true);
   assert.deepEqual(
     { width: modal.options.width, height: modal.options.height, minWidth: modal.options.minWidth, minHeight: modal.options.minHeight },
-    { width: 1180, height: 840, minWidth: 880, minHeight: 640 },
+    { width: 1180, height: 840, minWidth: 1024, minHeight: 640 },
   );
   const login = modal.page.webContents;
   assert.deepEqual(login.loads, [iamAuthorizationUrl()]);
@@ -785,7 +785,7 @@ test('the authentication window is not a sheet and takes its size from the work 
   assert.equal(modal.options.resizable, true);
   assert.deepEqual(
     { width: modal.options.width, height: modal.options.height, minWidth: modal.options.minWidth, minHeight: modal.options.minHeight },
-    { width: 1180, height: 820, minWidth: 880, minHeight: 640 },
+    { width: 1180, height: 820, minWidth: 1024, minHeight: 640 },
   );
   assert.deepEqual({ x: modal.options.x, y: modal.options.y }, { x: 130, y: 40 });
   assert.equal(modal.focused, true, 'the first window takes focus as a normal window');
@@ -804,7 +804,7 @@ test('linux leaves the authentication window placement to the window manager', a
   assert.equal(modal.options.width, 1180);
 });
 
-test('the sign-in view keeps its desktop width, centres, and stops at the readable floor', async (t) => {
+test('the sign-in view follows the window and is only scaled below the desktop floor', async (t) => {
   const iam = iamFetchFixture();
   const fx = world(t, { electron: { iamFetch: iam.fetch } });
   await fx.shell.outcome;
@@ -814,21 +814,34 @@ test('the sign-in view keeps its desktop width, centres, and stops at the readab
   const modal = fx.windows[1];
   const view = modal.page;
   assert.equal(view.webContents.zoomMode, 'isolated');
+  // The window opens at 1180: the page shows its own layout at 100%.
   assert.deepEqual(view.bounds, { x: 0, y: 52, width: 1180, height: 788 });
-  assert.ok(Math.abs(view.webContents.zoom - 1180 / 1280) < 1e-9);
+  assert.equal(view.webContents.zoom, 1);
   assert.equal(modal.webContents.zoomFactors, undefined, 'the shell toolbar keeps 100%');
 
-  // A wider work area: the view stops at 1280 and is centred.
-  modal.size = [1400, 900];
+  // A wider work area: the viewport follows up to 1440 and is centred.
+  modal.size = [1600, 900];
   modal.own.resize?.();
-  assert.deepEqual(view.bounds, { x: 60, y: 52, width: 1280, height: 848 });
+  assert.deepEqual(view.bounds, { x: 80, y: 52, width: 1440, height: 848 });
   assert.equal(view.webContents.zoom, 1);
 
-  // A narrow work area: the view follows the window and the zoom stops at 0.7.
+  // Between the floor and 1024 the page shrinks just enough to keep its layout.
+  modal.size = [960, 640];
+  modal.own.resize?.();
+  assert.deepEqual(view.bounds, { x: 0, y: 52, width: 960, height: 588 });
+  assert.ok(Math.abs(view.webContents.zoom - 960 / 1024) < 1e-9);
+
+  // Narrower than the floor: the page shrinks with the window.
   modal.size = [880, 640];
   modal.own.resize?.();
   assert.deepEqual(view.bounds, { x: 0, y: 52, width: 880, height: 588 });
-  assert.equal(view.webContents.zoom, 0.7, 'the floor survives the re-layout');
+  assert.ok(Math.abs(view.webContents.zoom - 880 / 1024) < 1e-9);
+
+  // A very narrow window: the zoom stops at 0.8.
+  modal.size = [780, 600];
+  modal.own.resize?.();
+  assert.deepEqual(view.bounds, { x: 0, y: 52, width: 780, height: 548 });
+  assert.ok(Math.abs(view.webContents.zoom - 0.8) < 1e-9, 'the floor survives the re-layout');
 });
 
 test('the toolbar shows only the verified origin and the sign-in page is never scripted', async (t) => {
