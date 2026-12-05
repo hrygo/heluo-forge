@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-006 |
 | 文档名称 | 公版插件、企业私有包与官方 DSH 集成方案 |
-| 版本 | V0.10.4 |
+| 版本 | V0.10.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -14,7 +14,7 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-06 |
-| 门禁 | 轻量集成方案待用户确认；问答式交付打包与员工启动器已本地验证；企业接口与目标平台待实测 |
+| 门禁 | 轻量集成方案待用户确认。正式员工包统一构建与草稿终检已通过。两段式回退与员工启动器已本地验证。企业接口与目标平台待实测 |
 | 交付门禁 | 受管底座和扩展的精确配对、实际挂载、管理保护、替换／回退分别验收；企业 IAM 与目标端待实测 |
 
 > 编制依据：官方宿主集成、IAM 客户端认证和单向底座依赖依据[总体架构 ADR-26、ADR-31、ADR-34](<platform-architecture.md#14-架构决策记录>)。现有实现与验证见[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)；安装回执、本机隔离探针、目标端与企业接口证据分别记账。
@@ -23,7 +23,9 @@
 
 ## 1. 目标与范围
 
-GitHub Actions 使用公开源码生成包含目标平台组件的公版 DSH 插件 `.tgz`，公版及公开附属物不包含企业私有地址、企业凭据或个人信息。制包人员在获准的 macOS 制包环境下载并核验公版，以团队受控渠道提供的企业配置和版本配套的项目级 Skill、手册及脚本制作跨平台企业私有插件包；官方 DSH 宿主与企业插件通过简便步骤集成，员工无需输入企业统一配置。
+正式员工包及配套制品由 GitHub Actions 的 `release-bundle` 工作流生成。工作流从已批准的 tag 构建企业插件、员工 ZIP、桌面安装包和下载站包，并核验同一草稿 Release 中的产物。企业配置来自 `release-bundle` 环境的 Secrets 和仓库变量，员工安装时直接使用随包配置。 [统一构建与草稿验收](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复) · [v0.1.38 构建记录](https://github.com/hrygo/heluo-forge/actions/runs/47514251836)
+
+独立公版 DSH 插件 `.tgz` 与制作工具使用公开源码构建，保持配置中性。公版与配套工具链供获准的两段式回退使用。 [两段式回退 SOP](../../.agents/skills/heluo-forge-release-bundle/references/sop.md)
 
 | 事项 | 已确认目标 |
 |---|---|
@@ -34,21 +36,20 @@ GitHub Actions 使用公开源码生成包含目标平台组件的公版 DSH 插
 | 签名与公证 | 不重新签名或公证官方宿主；上游载荷来源、实际签名状态及系统信任分别核验，不预设全部平台可用 |
 | 企业 IAM | 目标企业部署显式使用 `authMode=confidential`，预注册授权码与刷新权限，两个 grant 共用 IAM 登记的客户端认证方法，授权码使用 PKCE S256。私版只携带对交付对象可见的非秘密认证元数据 |
 | 个人 Key | 员工首次登录后录入，不进入企业配置或私版；与 issuer / 网关地址绑定的增强另由 [issue #226](<https://github.com/hrygo/heluo-forge/issues/226>) 跟踪 |
-| 制包机与 Skill | 本地制作在 macOS 执行；制作端与员工端既有研发 Skill 按 Agent Skills 标准整理 |
+| 制包入口与 Skill | 正式制品统一使用 GitHub Actions。两段式回退按工具链的适用平台和权限执行。制作端与员工端既有研发 Skill 按 Agent Skills 标准整理 |
 | 目标平台 | Windows x64 / ARM64、麒麟 x86_64 / ARM64、Apple Silicon macOS（见[需求基线](<../requirements/requirements-baseline.md#21-一期范围>) S9）；目标环境验收由 [issue #123](<https://github.com/hrygo/heluo-forge/issues/123>) 跟踪 |
 
 麒麟采用 Web 形态，Windows ARM64 允许 Web 形态。原样内部分发官方宿主取决于对应发行物及第三方组件的许可、可获取性和企业策略；通过官方渠道取得宿主不代表所有目标架构均已有官方预编译发行物。员工终端与制包机职责不同，企业服务仍须可达。
 
 ```mermaid
 flowchart LR
-  A[公开源码] --> B[公版插件与制作工具]
-  B --> C[macOS 本地制作]
-  D[不提交的企业配置] --> C
-  C --> E[企业私版插件]
-  F[官方原样 DSH 宿主] --> G[轻量集成]
-  E --> G
-  G --> H[企业终端]
-  E --> I[企业私服或内部文件]
+  A[获准的源码 tag] --> B[GitHub Actions release-bundle]
+  C[发布环境配置] --> B
+  B --> D[草稿 Release 与终检]
+  D --> E[企业交付]
+  A --> F[中性公版插件与配套工具]
+  F --> G[获准的两段式回退]
+  G --> E
 ```
 
 ## 2. 角色、制品与信任边界
@@ -56,7 +57,7 @@ flowchart LR
 | 角色或制品 | 责任与边界 |
 |---|---|
 | 公版构建 | 公开源码构建闭包并核验目标组件；不读取企业配置 |
-| 制包人员 | 下载公版及工具、校验来源和摘要，在 macOS 生成私版；官方宿主按所选路径取得 |
+| 制包人员 | 核对发布输入、源提交及授权，触发统一构建并验收草稿。执行获准回退时，核验公版与配套工具链 |
 | 员工 / 管理员 | 通过选定的简便步骤完成宿主与企业插件集成，员工只输入个人 Key 等个人信息 |
 | 公版 `.tgz` | 中性可定制基础制品；缺少企业配置时不伪装为已接入企业环境 |
 | 私版 `.tgz` | 注入允许的非个人配置，保留平台组件和依赖闭包；仅经企业渠道交付 |
@@ -71,6 +72,8 @@ flowchart LR
 
 ## 3. 配置分类与交互
 
+统一构建的发布输入按工作流配置清单提供。两段式回退的公版摘要、输出目录及本地配置文件按配套 SOP 核对。 [统一构建配置清单](../plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)
+
 | 输入类别 | 内容与映射 | 缺失处理 |
 |---|---|---|
 | 基础制品 | 公版来源、版本及可核对摘要；选定路径所需官方宿主及目标架构 | 文件、来源、架构或版本不匹配时停止 |
@@ -80,18 +83,18 @@ flowchart LR
 | 其他企业配置 | 企业统一且与个人无关的已启用能力配置 | 按能力检查，未启用能力不强加字段 |
 | 个人数据 | 个人 Key、账号、token、密码 | 不作为企业配置或私版输入 |
 
-制包人员从团队受控渠道取得企业配置，写入仓库外受控目录中权限为 `600` 的专用文件。已有配置按制品及环境核对后复用。制作器以 `--config` 读取专用文件并按数据解析，不使用 shell `source`、`eval` 或将完整文件打入插件；允许的企业配置转写到私版 `cordis.patch.yml`，因此对交付对象可见。IAM 客户端密钥仅在显式选择独立文件交付时接受，不进入插件补丁。个人凭据与访问令牌不作为配置输入。制作器复用 IAM 运行时配置校验，并核对配套工具链与公版内校验模块；不匹配时拒绝制作。Discovery 预检的结果与错误不回显企业地址；预览和回执仍包含本地路径，分享前须脱敏。静态校验不证明企业登录、网关或撤销协议可用。
+两段式回退时，制包人员从团队受控渠道取得企业配置，写入仓库外受控目录中权限为 `600` 的专用文件。已有配置按制品及环境核对后复用。制作器以 `--config` 读取专用文件并按数据解析，不使用 shell `source`、`eval` 或将完整文件打入插件；允许的企业配置转写到私版 `cordis.patch.yml`，因此对交付对象可见。IAM 客户端密钥仅在显式选择独立文件交付时接受，不进入插件补丁。个人凭据与访问令牌不作为配置输入。制作器复用 IAM 运行时配置校验，并核对配套工具链与公版内校验模块；不匹配时拒绝制作。Discovery 预检的结果与错误不回显企业地址；预览和回执仍包含本地路径，分享前须脱敏。静态校验不证明企业登录、网关或撤销协议可用。
 
 使用 OIDC Discovery 时私版不固定 `issuer`：运行时采用 Discovery 文档声明的 `issuer`，并以 ID Token 的 `iss` 与其精确比对；制作器校验文档包含合法 issuer 及授权、token、JWKS 端点。显式端点模式不使用 Discovery，必须在私版中提供 `issuer`。同一份配置同时给出 `discoveryUrl` 与 `issuer` 会被制作器拒绝：企业环境已验证，两者不一致时固定 issuer 会使登录无法跳转，Discovery 已是该模式的唯一 issuer 来源。运行时在冷启动恢复已保存会话前解析该文档；文档不可达或声明的 issuer 与记录不一致时不恢复身份并保留记录，需重新启动或重新登录后重试。生产回调的路径、端口与 IPv4 / IPv6 策略按企业注册规则核验。企业 IAM 登记、S256 和回调行为均须在企业环境验证。
 
 
-Skill 引导助手收集公版摘要、企业版本、IAM 登录和撤销端点、client_id、客户端认证模式、方法和非秘密引用、网关地址与 provider、回调信息和输出位置。当次企业底座不设置 Gitee host；通过目标 profile 的研发套件或独立 Gitee 行配置，历史组合包的旧制包键不用于新底座。`release-delivery` 从 `--config` 指定的仓库外专用文件读取允许的配置。交付物仅携带经允许的配置字段。IAM 客户端密钥沿用显式选择的独立文件预置流程。用户核对配置与预览摘要后才生成；取消或校验失败不输出被标为成功的包，也不覆盖已有文件。制作器默认只接受 HTTPS；确需内网 HTTP 时由打包人员显式确认明文传输风险，再设置 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。机密模式下该设置写入 Host 的 `allowInsecureClientAuthHttp: true`。Host 默认要求携带客户端密钥的 POST 使用 HTTPS，并按运行时选中的端点逐次检查。员工端初始化脚本按 `--release` 与 `--profile` 执行；交付 zip 内的 macOS/Linux/Windows 启动器以 `--profile auto --install-host` 运行：终端需准备 Node.js（含 npm）和锁定 pnpm；缺少官方 dsh 时由脚本以 npm 全局安装锁定版本。已有 profile 复用，仅在目标目录不存在时调用官方 web 模板创建。受管 profile 的安装、选择、同版本核验及异版本替换按 [§4.3](#43-安装首启与更新) 执行。官方 Desktop 应用独占 desktop profile，且锁定版公开 CLI 无条件拒绝管理该 profile；启动器因此在只检测到 desktop profile 时报 `DESKTOP_PROFILE_UNSUPPORTED`，提示改用 Web 或使用独立的企业桌面发行，不会误改 Electron 的 profile。员工不需要手工填写任何企业字段，也不需要预装 DSH。Windows 同时兼容原生 `dsh.exe` 与 npm 全局安装的 `dsh.cmd`/`dsh.bat`：启动器与初始化脚本解析 shim 中的 JS 入口后直接用 node 执行，不要求员工机存在 `dsh.exe`，也不通过 shell 拼接命令。包含企业配置的暂存文件与私版插件置于仓库外，按平台使用受限制的文件权限；失败时只清理本次运行可确认归属的暂存，不清理用户已有数据。
+两段式回退 SOP 逐项确认公版摘要、企业版本、IAM 登录和撤销端点、client_id、客户端认证模式、方法和非秘密引用、网关地址与 provider、回调信息和输出位置。当次企业底座不设置 Gitee host；通过目标 profile 的研发套件或独立 Gitee 行配置，历史组合包的旧制包键不用于新底座。`release-delivery` 从 `--config` 指定的仓库外专用文件读取允许的配置。交付物仅携带经允许的配置字段。IAM 客户端密钥沿用显式选择的独立文件预置流程。用户核对配置与预览摘要后才生成；取消或校验失败不输出被标为成功的包，也不覆盖已有文件。制作器默认只接受 HTTPS；确需内网 HTTP 时由打包人员显式确认明文传输风险，再设置 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。机密模式下该设置写入 Host 的 `allowInsecureClientAuthHttp: true`。Host 默认要求携带客户端密钥的 POST 使用 HTTPS，并按运行时选中的端点逐次检查。员工端初始化脚本按 `--release` 与 `--profile` 执行；交付 zip 内的 macOS/Linux/Windows 启动器以 `--profile auto --install-host` 运行：终端需准备 Node.js（含 npm）和锁定 pnpm；缺少官方 dsh 时由脚本以 npm 全局安装锁定版本。已有 profile 复用，仅在目标目录不存在时调用官方 web 模板创建。受管 profile 的安装、选择、同版本核验及异版本替换按 [§4.3](#43-安装首启与更新) 执行。官方 Desktop 应用独占 desktop profile，且锁定版公开 CLI 无条件拒绝管理该 profile；启动器因此在只检测到 desktop profile 时报 `DESKTOP_PROFILE_UNSUPPORTED`，提示改用 Web 或使用独立的企业桌面发行，不会误改 Electron 的 profile。员工不需要手工填写任何企业字段，也不需要预装 DSH。Windows 同时兼容原生 `dsh.exe` 与 npm 全局安装的 `dsh.cmd`/`dsh.bat`：启动器与初始化脚本解析 shim 中的 JS 入口后直接用 node 执行，不要求员工机存在 `dsh.exe`，也不通过 shell 拼接命令。包含企业配置的暂存文件与私版插件置于仓库外，按平台使用受限制的文件权限；失败时只清理本次运行可确认归属的暂存，不清理用户已有数据。
 
 ## 4. 公版构建与本地二次制作
 
 ### 4.1 公版与企业插件包
 
-公版构建复用现有企业组合包的依赖闭包与原生组件核验，增加明确的中性配置入口和公版检查。公开 Release 除一个插件 `.tgz` 外，须提供版本匹配、可独立取得的 Skill／脚本／SOP 与公版摘要；这些资源不属于员工安装单元。制作流程须在没有源码工作区时验证 Skill 的发现和脚本调用。Release 生成的源码归档与插件 `.tgz` 分别检查。
+独立公版及二次制作工具服务于过渡回退。公版构建复用现有企业组合包的依赖闭包与原生组件核验，增加明确的中性配置入口和公版检查。公开 Release 除一个插件 `.tgz` 外，须提供版本匹配、可独立取得的 Skill／脚本／SOP 与公版摘要；这些资源不属于员工安装单元。制作流程须在没有源码工作区时验证 Skill 的发现和脚本调用。Release 生成的源码归档与插件 `.tgz` 分别检查。
 
 制作资源展开后保留 `.agents/skills/heluo-forge-release-bundle/` 及其相对脚本、手册路径；SOP 说明如何从该工作目录加载 Skill，并说明不同助手的发现方式可能有差异。真实 `.env` 与私版不放进制作资源归档；验收须检查隐藏的 `.agents` 目录确已随资源交付。
 
@@ -107,7 +110,7 @@ Skill 引导助手收集公版摘要、企业版本、IAM 登录和撤销端点�
 
 官方 DSH 由可核验渠道获取，记录版本、来源、目标架构和摘要。企业插件包继续通过私有 npm / AIHUB 或内部文件交付；公开 Release 不代为提供官方宿主。
 
-企业交付物由四部分组成：私版 `.tgz`、`private-release.json`、`scripts/init-enterprise-plugin.mjs` 与面向员工的按平台启动器。制作端由 `scripts/release-delivery.mjs` 一次完成制作、独立核验、目录组织、启动器生成与 zip 打包，打包人员无需手工拼接目录；Skill 收集企业字段并引导脱敏确认。配置 Discovery 时制作器检查 HTTP 200、文档声明的合法 `issuer`以及 `authorization_endpoint`/`token_endpoint`/`jwks_uri`，未显式指定时也校验发现的撤销、登出和用户信息端点格式；只提供显式端点或使用 `--skip-discovery-check` 时，Discovery 未核验。预检不请求撤销端点，也不验证其协议兼容性。来源记录沿用 `heluo-private-release/1` 模式，至少包含入口包名与版本、公版基线版本与摘要、制品文件名、大小与 SHA-256，如实声明是否预置凭据及其类别；安装器只接受受支持的凭据声明，兼容无秘密的旧版回执。初始化脚本单文件自包含，只依赖 Node 内置模块，不 import 仓库内模块，可在没有源码工作区的员工机上直接运行。
+两段式回退的员工 ZIP 包含私版 `.tgz`、`private-release.json`、`scripts/init-enterprise-plugin.mjs` 与面向员工的按平台启动器。回退工具 `scripts/release-delivery.mjs` 统一完成制作、独立核验、目录组织、启动器生成与 ZIP 打包。回退 SOP 指导企业字段核对和脱敏确认。配置 Discovery 时制作器检查 HTTP 200、文档声明的合法 `issuer`以及 `authorization_endpoint`/`token_endpoint`/`jwks_uri`，未显式指定时也校验发现的撤销、登出和用户信息端点格式；只提供显式端点或使用 `--skip-discovery-check` 时，Discovery 未核验。预检不请求撤销端点，也不验证其协议兼容性。来源记录沿用 `heluo-private-release/1` 模式，至少包含入口包名与版本、公版基线版本与摘要、制品文件名、大小与 SHA-256，如实声明是否预置凭据及其类别；安装器只接受受支持的凭据声明，兼容无秘密的旧版回执。初始化脚本单文件自包含，只依赖 Node 内置模块，不 import 仓库内模块，可在没有源码工作区的员工机上直接运行。
 
 miniceM 对比并选择以下两条候选：
 
@@ -170,7 +173,7 @@ Skill 不依赖 Codex 专有接口、工具名或路径；由具备读取技能�
 
 | Skill | 实施范围 | 兼容性要求 |
 |---|---|---|
-| `.agents/skills/heluo-forge-release-bundle/` | 以问答方式向打包人员收集企业字段，调用 `release-delivery` 生成含私版插件、启动器、安装说明与校验和的员工 zip；提供制作脚本、初始化脚本及按需手册；不装配宿主安装包，不面向安装用户询问企业配置 | 不依赖 Codex 专有工具；制作脚本在 macOS 验证，并随公开 Release 取得；普通 SOP 支持不通过 Agent 手工运行 |
+| `.agents/skills/heluo-forge-release-bundle/` | 引导获准的 GitHub Actions 构建、草稿验收和失败恢复。配套 SOP 提供获准的两段式回退与终端交付步骤 | 兼容能读取项目技能和相对引用的宿主。离线工具链的回退步骤可由打包人员直接执行 |
 | `packages/forge-engineering/skills/issue-delivery/` | 维护已有研发 Skill 的标准 frontmatter 与引用资源 | `name` 与 `issue-delivery` 目录一致；DSH 以 `enterprise-issue-delivery` 入口注册，保持按需加载（指令显式点名时模型可加载，交接执行前需用户确认）、卸载清理和原有 Teamflow 职责 |
 
 现有 DSH provider 从 `clauses.json` 提供发现摘要并读取包内 Skill 正文。标准元数据与宿主摘要须有一致性约束，避免形成互相矛盾的维护入口；实际注册名称是宿主的命名空间映射，不要求改名或迁移已有 DSH 入口。元数据变更后须验证候选、正文及相对 `references/` 在真实目标宿主仍可读取，不能只凭标准文件校验宣称 DSH 已兼容。
@@ -205,7 +208,7 @@ public / none 是兼容默认值，仅适用于已验证授权码换票与刷新
 | 目标环境 | §1 所列目标的安装、升级、回退及安全检查由 [#123](<https://github.com/hrygo/heluo-forge/issues/123>) 独立验收；缺环境标 BLOCKED，未运行标 NOT RUN |
 | 网关地址绑定 | 由 [#226](<https://github.com/hrygo/heluo-forge/issues/226>) 独立设计、实现和验收，不作为本方案实施 issue 的关闭条件 |
 
-公版构建、私版制作和员工初始化具备本地验证基础；公开 Release、目标终端及真实企业联调须分别核验，验证状态以[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)为准。
+正式员工包构建与草稿资产通过 Actions 终检。公版构建、两段式回退和员工初始化具备本地验证基础。目标终端及真实企业联调继续按目标环境实测，验证状态以[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)为准。
 
 ## 9. 实施顺序
 
