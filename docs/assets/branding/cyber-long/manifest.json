@@ -1185,43 +1185,43 @@
     },
     {
       "path": "primary/lockup-horizontal-dark.png",
-      "bytes": 76308,
-      "sha256": "6a7d9e555f15f3a515c26e01bd6b0a22cd266cb577f83e2b9d325fcc923490cc"
+      "bytes": 74107,
+      "sha256": "2a9e1de05a968d6d1d909995072a5ee65fe0f2ab43b23a600804bc94aa82a54c"
     },
     {
       "path": "primary/lockup-horizontal-dark.svg",
-      "bytes": 251230,
-      "sha256": "04ac131dca9fdc9bd3481a6afa2c98059db1f0a7cb201900bddb43052803c15c"
+      "bytes": 250606,
+      "sha256": "3ede81dee8a64de8991accac23ebfe78edeb84d907b3919fa803eb7ed63b925f"
     },
     {
       "path": "primary/lockup-horizontal-light.png",
-      "bytes": 76632,
-      "sha256": "1db95624ac0afbf04cfbeb52a9459d117c123940b402bb337aa202ec0e45e0bf"
+      "bytes": 74583,
+      "sha256": "023de73a3d63feccf465d506dfafbc7bb1097e7ca0465061237b6f62cc6f6074"
     },
     {
       "path": "primary/lockup-horizontal-light.svg",
-      "bytes": 251230,
-      "sha256": "fee992cc8f715fc73b41b09d32bfc61da97ddecce313163e03cc254179cb12d5"
+      "bytes": 250606,
+      "sha256": "cb0660ab5754f46880de74f7d8a87e991386faa8a25e3ee3cebb0aa7727b5c59"
     },
     {
       "path": "primary/lockup-horizontal.png",
-      "bytes": 76632,
-      "sha256": "1db95624ac0afbf04cfbeb52a9459d117c123940b402bb337aa202ec0e45e0bf"
+      "bytes": 74583,
+      "sha256": "023de73a3d63feccf465d506dfafbc7bb1097e7ca0465061237b6f62cc6f6074"
     },
     {
       "path": "primary/lockup-horizontal.svg",
-      "bytes": 252058,
-      "sha256": "60e1b054cb048768ca86484dd5291cec91505625c028e476c0c3698809369cb0"
+      "bytes": 251407,
+      "sha256": "16e727c63dc327618186c1d68941e38feee92ddbd4a8483ccf4462e255020ea5"
     },
     {
       "path": "primary/lockup-vertical.png",
-      "bytes": 112409,
-      "sha256": "82511ae83702799674481715041dfc9d02992ab36944ce746b6ef6d082dee998"
+      "bytes": 109761,
+      "sha256": "f61c711106ff347d4d901a92e0f034dd8ef129dec122970339b6b3446e734436"
     },
     {
       "path": "primary/lockup-vertical.svg",
-      "bytes": 251156,
-      "sha256": "3b190ad9d3909759a625a1b64b9edd084a9ec35b21191f181158182167373cfc"
+      "bytes": 250531,
+      "sha256": "329f3a90a6132ca702421321f4a728334b58a2e0b333a4da7cf419d636681098"
     },
     {
       "path": "primary/sidebar-mark.png",
@@ -1280,43 +1280,43 @@
     },
     {
       "path": "primary/wordmark-color.png",
-      "bytes": 24327,
-      "sha256": "bf82847e89bb9fccbff574c30dfcfc146cbcfa71a12b20d2b6d795369c85459d"
+      "bytes": 22453,
+      "sha256": "bfc2d0788a0cfdc177573d5ce88b9cc5854e3fc8d1e4acfd3e7b981eebe31b1e"
     },
     {
       "path": "primary/wordmark-color.svg",
-      "bytes": 8947,
-      "sha256": "4c2dccb370691cf5c88aad276473ceb2100b1280eeae9b6784dc18f0c8ec7ff9"
+      "bytes": 8293,
+      "sha256": "976c6c2475da8cc36dc6f0211a1d9cb8721a3b64763112db80140596b3114c65"
     },
     {
       "path": "primary/wordmark-dark.png",
-      "bytes": 23874,
-      "sha256": "a9b99c4bbca12b7461669636e1eaeb8d7ba7f46f144c9a3306e1c5b44c259d2f"
+      "bytes": 22192,
+      "sha256": "363d2e842b1ef0ad14163be01932f3942cdd9178b342f317a74899c662ea7c36"
     },
     {
       "path": "primary/wordmark-dark.svg",
-      "bytes": 8119,
-      "sha256": "907e3f0ea5dc752eb2d68db9332dfeb24d948473fdb77e3640996f3240d81022"
+      "bytes": 7492,
+      "sha256": "c5e2ae3b5bd27863d25950090bd2941e99f5dd845cbd2d5b3d26250cf184160f"
     },
     {
       "path": "primary/wordmark-light.png",
-      "bytes": 24327,
-      "sha256": "bf82847e89bb9fccbff574c30dfcfc146cbcfa71a12b20d2b6d795369c85459d"
+      "bytes": 22453,
+      "sha256": "bfc2d0788a0cfdc177573d5ce88b9cc5854e3fc8d1e4acfd3e7b981eebe31b1e"
     },
     {
       "path": "primary/wordmark-light.svg",
-      "bytes": 8119,
-      "sha256": "1bbf948105aa60576fa6d9084b0c4af75ee8f3926016f2d18e866055c433711b"
+      "bytes": 7492,
+      "sha256": "717f6b61ba02f5712441d401ca4bdcef99fc56d8f502d66a8181652067f59716"
     },
     {
       "path": "primary/wordmark-mono.png",
-      "bytes": 23114,
-      "sha256": "1532d56625c66ffec2f42185579eade34bbbfac5b88fe0a386716393fac5a717"
+      "bytes": 18702,
+      "sha256": "59949d31ade5cb337113b1c551e2f7242711626558c8a966c738ac0c028fc7bd"
     },
     {
       "path": "primary/wordmark-mono.svg",
-      "bytes": 8113,
-      "sha256": "5d960a8cc7043668fd459cd1f8e76833c1b8b6d2236f896cc62b1a4bb37fe2ab"
+      "bytes": 6759,
+      "sha256": "7e023335ec37fd16f1f55459a8b7db3d73e85a2076cde3c6a990e340cdc20798"
     },
     {
       "path": "reference/concept-01-iam-v2.png",

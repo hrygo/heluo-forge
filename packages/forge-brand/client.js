@@ -281,13 +281,14 @@ window.__ModuleLoader__.load({
         --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(15, 23, 42, 0.05));
         --heluo-sidebar-hero-start: #0d1b2a;
         --heluo-sidebar-hero-end: #5c3d0e;
-        --heluo-sidebar-seal: #be241d;
-        --heluo-sidebar-seal-deep: #87130e;
-        --heluo-sidebar-seal-ink: #fffcf5;
-        --heluo-sidebar-seal-spark: #fff2c2;
-        --heluo-sidebar-seal-glow: rgba(190, 36, 29, 0.34);
+        --heluo-sidebar-ai-start: #1d4ed8;
+        --heluo-sidebar-ai-end: #0284c7;
+        --heluo-sidebar-ai-stroke: rgba(255, 255, 255, 0.42);
+        --heluo-sidebar-ai-star: #fde68a;
+        --heluo-sidebar-ai-glow: rgba(29, 78, 216, 0.24);
+        --heluo-sidebar-ai-hover-glow: rgba(29, 78, 216, 0.38);
         --heluo-sidebar-mark-filter: none;
-        --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 6px rgba(45, 96, 120, 0.30));
+        --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 6px rgba(37, 99, 235, 0.22));
         --heluo-sidebar-wordmark-hover-filter: brightness(1.06) drop-shadow(0 1px 2px rgba(92, 61, 14, 0.14));
         --heluo-hero-emblem-bg: linear-gradient(155deg, #38bdf8 0%, #2563eb 52%, #1d4ed8 100%);
         --heluo-hero-emblem-shadow: 0 10px 24px rgba(37, 99, 235, 0.26), 0 2px 6px rgba(14, 165, 233, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(15, 23, 42, 0.16);
@@ -318,13 +319,14 @@ window.__ModuleLoader__.load({
           --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(255, 255, 255, 0.07));
           --heluo-sidebar-hero-start: #fffdf7;
           --heluo-sidebar-hero-end: #efc25c;
-          --heluo-sidebar-seal: #dc3d32;
-          --heluo-sidebar-seal-deep: #ad1c16;
-          --heluo-sidebar-seal-ink: #fffcf5;
-          --heluo-sidebar-seal-spark: #ffe799;
-          --heluo-sidebar-seal-glow: rgba(235, 78, 66, 0.56);
-          --heluo-sidebar-mark-filter: brightness(1.06) contrast(1.03) drop-shadow(0 0 4px rgba(125, 176, 196, 0.22));
-          --heluo-sidebar-mark-hover-filter: brightness(1.11) contrast(1.05) drop-shadow(0 2px 8px rgba(135, 192, 214, 0.38));
+          --heluo-sidebar-ai-start: #2563eb;
+          --heluo-sidebar-ai-end: #06b6d4;
+          --heluo-sidebar-ai-stroke: rgba(186, 230, 253, 0.45);
+          --heluo-sidebar-ai-star: #fef08a;
+          --heluo-sidebar-ai-glow: rgba(6, 182, 212, 0.36);
+          --heluo-sidebar-ai-hover-glow: rgba(34, 211, 238, 0.52);
+          --heluo-sidebar-mark-filter: none;
+          --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.30));
           --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 6px rgba(239, 194, 92, 0.28));
           --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
           --heluo-hero-emblem-shadow: 0 10px 28px rgba(0, 210, 254, 0.28), 0 0 0 1px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
@@ -355,13 +357,14 @@ window.__ModuleLoader__.load({
         --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(255, 255, 255, 0.07));
         --heluo-sidebar-hero-start: #fffdf7;
         --heluo-sidebar-hero-end: #efc25c;
-        --heluo-sidebar-seal: #dc3d32;
-        --heluo-sidebar-seal-deep: #ad1c16;
-        --heluo-sidebar-seal-ink: #fffcf5;
-        --heluo-sidebar-seal-spark: #ffe799;
-        --heluo-sidebar-seal-glow: rgba(235, 78, 66, 0.56);
-        --heluo-sidebar-mark-filter: brightness(1.06) contrast(1.03) drop-shadow(0 0 4px rgba(125, 176, 196, 0.22));
-        --heluo-sidebar-mark-hover-filter: brightness(1.11) contrast(1.05) drop-shadow(0 2px 8px rgba(135, 192, 214, 0.38));
+        --heluo-sidebar-ai-start: #2563eb;
+        --heluo-sidebar-ai-end: #06b6d4;
+        --heluo-sidebar-ai-stroke: rgba(186, 230, 253, 0.45);
+        --heluo-sidebar-ai-star: #fef08a;
+        --heluo-sidebar-ai-glow: rgba(6, 182, 212, 0.36);
+        --heluo-sidebar-ai-hover-glow: rgba(34, 211, 238, 0.52);
+        --heluo-sidebar-mark-filter: none;
+        --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.30));
         --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 6px rgba(239, 194, 92, 0.28));
         --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
         --heluo-hero-emblem-shadow: 0 10px 28px rgba(0, 210, 254, 0.28), 0 0 0 1px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
@@ -432,7 +435,7 @@ window.__ModuleLoader__.load({
         flex: 1 1 auto;
         display: inline-flex;
         align-items: center;
-        gap: 4px;
+        gap: 2px;
         box-sizing: border-box;
         inline-size: 100%;
         min-inline-size: 0;
@@ -445,7 +448,7 @@ window.__ModuleLoader__.load({
       .heluo-brand-hero {
         flex: 0 1 auto;
         display: block;
-        block-size: 27px;
+        block-size: 26.5px;
         inline-size: auto;
         aspect-ratio: 543 / 304;
         transition: filter 220ms ease;
@@ -455,7 +458,7 @@ window.__ModuleLoader__.load({
         display: block;
         block-size: 22px;
         inline-size: auto;
-        margin-block-start: 1px;
+        margin-block-start: 1.5px;
         aspect-ratio: 416 / 219;
         color: var(--heluo-sidebar-text);
         transition: filter 220ms ease;
@@ -464,89 +467,58 @@ window.__ModuleLoader__.load({
       button:has(.heluo-brand-name):hover .heluo-brand-sub {
         filter: var(--heluo-sidebar-wordmark-hover-filter);
       }
-      @keyframes heluo-heart-beat {
-        0%, 66%, 100% {
-          transform: rotate(-2.5deg) scale(1);
-          filter: drop-shadow(0 1px 1.5px rgba(135, 19, 14, 0.16));
+      @keyframes heluo-ai-star-breathe {
+        0%, 72%, 100% {
+          transform: scale(1) rotate(0deg);
+          opacity: 0.92;
         }
-        72% {
-          transform: rotate(-2.5deg) scale(1.075);
-          filter: drop-shadow(0 1.5px 4px var(--heluo-sidebar-seal-glow));
+        82% {
+          transform: scale(1.18) rotate(12deg);
+          opacity: 1;
+        }
+        90% {
+          transform: scale(1.04) rotate(0deg);
+          opacity: 0.96;
+        }
+      }
+      @keyframes heluo-ai-sheen-sweep {
+        0%, 74% {
+          transform: translateX(-46px);
+          opacity: 0;
         }
         78% {
-          transform: rotate(-2.5deg) scale(1.01);
-          filter: drop-shadow(0 1px 2px rgba(135, 19, 14, 0.18));
+          opacity: 0.55;
         }
-        84% {
-          transform: rotate(-2.5deg) scale(1.045);
-          filter: drop-shadow(0 1.5px 3.5px var(--heluo-sidebar-seal-glow));
-        }
-      }
-      @keyframes heluo-heart-hover-pulse {
-        0%, 100% {
-          transform: scale(1.13) rotate(1.5deg);
-          filter: drop-shadow(0 2px 6px var(--heluo-sidebar-seal-glow));
-        }
-        50% {
-          transform: scale(1.2) rotate(3deg);
-          filter: drop-shadow(0 2px 10px var(--heluo-sidebar-seal-glow));
+        92%, 100% {
+          transform: translateX(76px);
+          opacity: 0;
         }
       }
-      @keyframes heluo-spark-glint {
-        0%, 64%, 100% {
-          opacity: 0.88;
-          transform: scale(0.96);
-        }
-        72% {
-          opacity: 1;
-          transform: scale(1.16);
-        }
-        79% {
-          opacity: 0.92;
-          transform: scale(1.0);
-        }
-        85% {
-          opacity: 1;
-          transform: scale(1.1);
-        }
-      }
-      @keyframes heluo-spark-hover {
-        0%, 100% {
-          opacity: 0.95;
-          transform: scale(1.06) rotate(0deg);
-        }
-        50% {
-          opacity: 1;
-          transform: scale(1.2) rotate(18deg);
-        }
-      }
-      .heluo-brand-seal {
+      .heluo-brand-ai-sup {
         flex: 0 0 auto;
         display: block;
-        inline-size: 20px;
-        block-size: 19px;
-        margin-block-start: 1px;
-        opacity: 0.96;
-        transform-origin: center;
-        will-change: transform, filter;
-        animation: heluo-heart-beat 3.8s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
-        transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, filter 220ms ease;
+        inline-size: 34px;
+        block-size: 15px;
+        margin-inline-start: 2.5px;
+        margin-block-start: -12px;
+        overflow: visible;
+        filter: drop-shadow(0 1.5px 4px var(--heluo-sidebar-ai-glow));
+        transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), filter 240ms ease;
       }
-      .heluo-seal-spark {
+      .heluo-ai-star {
         transform-box: fill-box;
         transform-origin: center;
-        animation: heluo-spark-glint 3.8s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
+        animation: heluo-ai-star-breathe 4.6s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
       }
-      button:has(.heluo-brand-name):hover .heluo-brand-seal {
-        opacity: 1;
-        animation: heluo-heart-hover-pulse 1.5s ease-in-out infinite;
+      .heluo-ai-sheen {
+        animation: heluo-ai-sheen-sweep 4.6s ease-in-out infinite;
       }
-      button:has(.heluo-brand-name):hover .heluo-seal-spark {
-        animation: heluo-spark-hover 1.5s ease-in-out infinite;
+      button:has(.heluo-brand-name):hover .heluo-brand-ai-sup {
+        transform: translateY(-0.8px) scale(1.06);
+        filter: drop-shadow(0 2.5px 8px var(--heluo-sidebar-ai-hover-glow));
       }
-      button:has(.heluo-brand-name):active .heluo-brand-seal {
-        animation: none;
-        transform: scale(0.92) rotate(-1deg);
+      button:has(.heluo-brand-name):active .heluo-brand-ai-sup {
+        transform: scale(0.95);
       }
 
       /* 2 处：纯 CSS 相邻兄弟隐去宿主「探索未至之境 预览版」，不改写宿主节点 */
@@ -794,6 +766,15 @@ window.__ModuleLoader__.load({
         color: var(--heluo-hero-subbrand);
         letter-spacing: 0.04em;
         white-space: nowrap;
+      }
+      .heluo-hero-ai-sup {
+        flex: 0 0 auto;
+        display: block;
+        inline-size: 26px;
+        block-size: 11.5px;
+        margin-inline-start: -3px;
+        margin-block-start: -5px;
+        filter: drop-shadow(0 1px 3px var(--heluo-sidebar-ai-glow));
       }
       .heluo-hero-subbrand-zh {
         font-weight: 600;
@@ -3650,10 +3631,10 @@ window.__ModuleLoader__.load({
       };
     }
 
-    /** `sidebar.brand.mark`：宿主传 `{ size }`，呈现墨韵鎏金配色的原版小原。 */
+    /** `sidebar.brand.mark`：宿主传 `{ size }`，呈现主标原色小原（不做变色滤镜）。 */
     function SidebarBrandMark({ size = 24 } = {}) {
       return h('img', {
-        src: SIDEBAR_MARK_ICON.src,
+        src: HERO_MARK_ICON.src,
         alt: '',
         'aria-hidden': 'true',
         width: size,
@@ -3664,11 +3645,80 @@ window.__ModuleLoader__.load({
       });
     }
 
-    /** `sidebar.brand.name`：「小原 ❤️(AI) 办公」居中红心锁标（谐音「小原爱办公」，蕴含智能办公意蕴）。 */
+    /** 右上角精雕矢量微雕「✦AI」智核上标（复用于侧栏与首页副品牌锁标）。 */
+    function AiSupBadge({ className = 'heluo-brand-ai-sup', width = 34, height = 15, animated = true } = {}) {
+      const uid = String(React.useId?.() ?? 'heluo-ai').replace(/[^a-zA-Z0-9_-]/g, '');
+      const bgGradId = `heluo-ai-sup-bg-${uid}`;
+      const sheenGradId = `heluo-ai-sup-sheen-${uid}`;
+      const clipId = `heluo-ai-sup-clip-${uid}`;
+      return h(
+        'svg',
+        {
+          className,
+          width,
+          height,
+          viewBox: '0 0 68 30',
+          fill: 'none',
+          'aria-hidden': 'true',
+        },
+        h(
+          'defs',
+          null,
+          h(
+            'linearGradient',
+            { id: bgGradId, x1: '0%', y1: '0%', x2: '100%', y2: '100%' },
+            h('stop', { offset: '0%', stopColor: 'var(--heluo-sidebar-ai-start)' }),
+            h('stop', { offset: '100%', stopColor: 'var(--heluo-sidebar-ai-end)' }),
+          ),
+          animated
+            ? h(
+              'linearGradient',
+              { id: sheenGradId, x1: '0%', y1: '0%', x2: '100%', y2: '0%' },
+              h('stop', { offset: '0%', stopColor: '#ffffff', stopOpacity: '0' }),
+              h('stop', { offset: '50%', stopColor: '#ffffff', stopOpacity: '0.65' }),
+              h('stop', { offset: '100%', stopColor: '#ffffff', stopOpacity: '0' }),
+            )
+            : null,
+          animated
+            ? h(
+              'clipPath',
+              { id: clipId },
+              h('rect', { x: 0.75, y: 0.75, width: 66.5, height: 28.5, rx: 14.25 }),
+            )
+            : null,
+        ),
+        // 超椭圆琉璃底 + 1px 顶部琉璃内高光丝
+        h('rect', { x: 0.75, y: 0.75, width: 66.5, height: 28.5, rx: 14.25, fill: `url(#${bgGradId})` }),
+        h('rect', { x: 1.25, y: 1.25, width: 65.5, height: 27.5, rx: 13.75, stroke: 'var(--heluo-sidebar-ai-stroke)', strokeWidth: '1' }),
+        animated
+          ? h(
+            'g',
+            { clipPath: `url(#${clipId})` },
+            h('polygon', { className: 'heluo-ai-sheen', points: '0,0 18,0 6,30 -12,30', fill: `url(#${sheenGradId})` }),
+          )
+          : null,
+        // 暖金四角星芒 ✦（衔接墨金行楷与蓝青科技色）
+        h('path', {
+          className: animated ? 'heluo-ai-star' : undefined,
+          d: 'M16.5 6.8 L18.1 12.6 L23.9 14.2 L18.1 15.8 L16.5 21.6 L14.9 15.8 L9.1 14.2 L14.9 12.6 Z',
+          fill: 'var(--heluo-sidebar-ai-star)',
+        }),
+        // 定制微倾 5° 矢量字形 A + I（针对极小尺寸防糊优化）
+        h('path', {
+          d: 'M27.6 22.2 L34.2 7.6 L38.2 7.6 L43.4 22.2 L39.5 22.2 L38.3 18.7 L32.2 18.7 L30.7 22.2 Z M33.4 15.8 L37.3 15.8 L35.6 10.9 Z',
+          fill: '#ffffff',
+        }),
+        h('path', {
+          d: 'M47.9 7.6 L51.6 7.6 L50.1 22.2 L46.4 22.2 Z',
+          fill: '#ffffff',
+        }),
+      );
+    }
+
+    /** `sidebar.brand.name`：「小原办公 ✦AI」连贯墨金行楷 + 右上角精雕矢量微雕智核上标。 */
     function SidebarBrandName() {
       const uid = String(React.useId?.() ?? 'heluo-sb').replace(/[^a-zA-Z0-9_-]/g, '');
       const heroGradId = `heluo-sidebar-hero-grad-${uid}`;
-      const sealGradId = `heluo-sidebar-seal-grad-${uid}`;
       return h(
         'span',
         {
@@ -3704,61 +3754,6 @@ window.__ModuleLoader__.load({
         h(
           'svg',
           {
-            className: 'heluo-brand-seal',
-            width: 20,
-            height: 19,
-            viewBox: '0 0 40 38',
-            fill: 'none',
-            'aria-hidden': 'true',
-          },
-          h(
-            'defs',
-            null,
-            h(
-              'linearGradient',
-              { id: sealGradId, x1: '14%', y1: '4%', x2: '86%', y2: '96%' },
-              h('stop', { offset: '0%', stopColor: 'var(--heluo-sidebar-seal)' }),
-              h('stop', { offset: '100%', stopColor: 'var(--heluo-sidebar-seal-deep)' }),
-            ),
-          ),
-          // 手工石刻残边心形朱砂印底（智心肖形闲章，居中串联「小原 ❤️(AI) 办公」）
-          h('path', {
-            d: 'M20 8.6 C16.8 2.3 8.0 1.5 3.9 6.7 L4.6 7.5 L2.9 8.4 C0.3 13.0 1.7 19.8 7.4 25.1 L8.5 26.1 L9.4 25.6 L10.3 27.7 C14.1 31.2 17.7 34.0 20 36.1 C22.5 33.8 26.8 30.4 31.6 25.9 C34.5 23.1 36.6 20.2 37.6 17.4 L36.6 16.6 L38.0 15.7 C38.8 12.7 38.2 9.8 36.6 7.7 C32.7 1.8 23.2 2.2 20 8.6 Z',
-            fill: `url(#${sealGradId})`,
-          }),
-          // 金石电路残栏与底部神经汇流纹（左/右心瓣残栏 + 汇入心尖的 V 形智核总线）
-          h('path', {
-            d: 'M16.8 8.6 C13.6 4.9 8.2 5.2 5.8 9.6 C4.1 12.8 4.8 17.2 8.0 21.2 M32.0 21.2 C35.2 17.2 35.9 12.8 34.2 9.6 C31.8 5.2 26.4 4.9 23.2 8.6 M12.2 25.0 L16.4 28.8 L20.0 31.8 L23.6 28.8 L27.8 25.0 M20.0 25.6 V31.8',
-            stroke: 'var(--heluo-sidebar-seal-ink)',
-            strokeWidth: '1.15',
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
-            opacity: '0.84',
-          }),
-          // 有机借形阴刻篆意「AI」主体（左室 A 顺心弧成形，右室 I 柱擎起智芒）
-          h('path', {
-            d: 'M10.4 22.4 L14.5 11.4 L18.6 22.4 M11.8 18.4 H17.2 M25.8 16.0 V22.4 M23.6 22.4 H28.0',
-            stroke: 'var(--heluo-sidebar-seal-ink)',
-            strokeWidth: '2.45',
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
-          }),
-          // AI 智核星芒 ✦（落右心瓣冠 I 为顶）与心尖神经节点（同步心搏闪耀）
-          h(
-            'g',
-            { className: 'heluo-seal-spark' },
-            h('path', {
-              d: 'M25.8 6.3 L26.75 9.65 L30.1 10.6 L26.75 11.55 L25.8 14.9 L24.85 11.55 L21.5 10.6 L24.85 9.65 Z',
-              fill: 'var(--heluo-sidebar-seal-spark)',
-            }),
-            h('circle', { cx: 20, cy: 25.2, r: 1.55, fill: 'var(--heluo-sidebar-seal-spark)' }),
-            h('circle', { cx: 8.0, cy: 21.2, r: 1.0, fill: 'var(--heluo-sidebar-seal-ink)', opacity: '0.85' }),
-            h('circle', { cx: 32.0, cy: 21.2, r: 1.0, fill: 'var(--heluo-sidebar-seal-ink)', opacity: '0.85' }),
-          ),
-        ),
-        h(
-          'svg',
-          {
             className: 'heluo-brand-sub',
             viewBox: '0 0 416 219',
             fill: 'none',
@@ -3770,6 +3765,7 @@ window.__ModuleLoader__.load({
             h('path', { d: SIDEBAR_WORDMARK_SUB_PATH, fill: 'currentColor' }),
           ),
         ),
+        h(AiSupBadge, { className: 'heluo-brand-ai-sup', width: 34, height: 15, animated: true }),
       );
     }
 
@@ -3897,6 +3893,7 @@ window.__ModuleLoader__.load({
             'span',
             { className: 'heluo-hero-subbrand' },
             h('span', { className: 'heluo-hero-subbrand-zh' }, PRODUCT_NAME),
+            h(AiSupBadge, { className: 'heluo-hero-ai-sup', width: 26, height: 11.5, animated: false }),
             h('span', { className: 'heluo-hero-subbrand-sep', 'aria-hidden': 'true' }, '·'),
             h('span', { className: 'heluo-hero-subbrand-en' }, PRODUCT_NAME_EN),
           ),
