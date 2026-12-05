@@ -1,0 +1,3 @@
+interface:
+  display_name: "Heluo Forge 需求与设计"
+  short_description: "梳理 Heluo Forge 研发 Issue、设计影响和可验收的完成条件"
