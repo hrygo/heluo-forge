@@ -5,10 +5,10 @@
 | 项 | 内容 |
 |---|---|
 | 形态 | 配置 bundle + Web client 品牌位占位与页面身份接管（`client.js`，`immediately: true`，`inject: ['slots']`） |
-| 职责 | 产品名、Logo、主色、默认主题、页脚与支持链接六字段的品牌令牌：校验、归一与安全回退；Web 侧栏品牌名、页面标题、Web 清单与安装名使用「小原办公」；展开侧栏采用极简原生样式与宿主融为一体（30px 原色小原主标 + 「小原办公 ✦AI」连贯行楷与右上角 34×15px 矢量微雕琉璃上标，配套 4.6s 暖金智芒呼吸与琉璃扫光微动效），收起侧栏使用同一原色小原主标，首页副品牌配齐同源 `✦AI` 上标，浏览器标签页与安装入口使用产品主图标，插件列表使用苍螭图形 |
+| 职责 | 产品名、Logo、主色、默认主题、页脚与支持链接六字段的品牌令牌：校验、归一与安全回退；Web 侧栏品牌名、页面标题、Web 清单与安装名使用「小原办公」；展开侧栏采用极简原生样式与宿主融为一体（30px 原色小原主标 + 「小原办公 ✦AI」连贯行楷与右上角 34×15px 矢量微雕琉璃上标，配套 4.6s 暖金智芒呼吸与琉璃扫光微动效），收起侧栏使用同一原色小原主标，首页中央以瓷白底主图标配合「原启新境」「智能工作台」和中英文品牌名，浏览器标签页与安装入口共用主图标，插件列表使用苍螭图形 |
 | 身份默认 | 产品名「小原办公」（英文 XiaoYuan Work）、主色 `#2563eb`（双底 ≥3:1）、主题 `system`、页脚「小原办公 · 企业专属安全工作空间」，Logo 令牌指向随包的双模式自适应产品字标 |
 | 挂载 | `apply(ctx, config)` 校验归一后经 `ctx.provide('forge-brand')` 暴露令牌与 Logo 字节（当前无宿主消费方；缺接缝时记录 `HOST_SEAM_UNAVAILABLE`，不失败装载）；Web 客户端经 `ctx.slots` 以 `priority: -10` 占据 `sidebar.brand.mark`、`sidebar.brand.name` 与 `conversation.hero.brand.mark`，等宿主声明后注册，冲突时该位保留原占位并告警 |
-| 随包资产 | `icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致并经品牌 manifest SHA-256 交叉校验（package-shape 测试）；Web 产品主图标内联于 `client.js`，页面主图标、侧栏与首页手持清单的原色小原分别取自登记的 `sizes/app-icon-192.png` 与 `primary/hero-mark-ai.png`，骑姿头盔使用登记的 `primary/sidebar-mark.png` 面部原画 |
+| 随包资产 | `icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致并经品牌 manifest SHA-256 交叉校验（package-shape 测试）；Web 产品主图标内联于 `client.js`，首页中央和页面身份使用登记的 `sizes/app-icon-192.png`，侧栏及驭龙起落使用原色透明图 `primary/hero-mark-ai.png`，骑姿头盔使用登记的 `primary/sidebar-mark.png` 面部原画 |
 | 不负责 | 不隐含白标客户端发行授权，不修改核心界面结构，不隐藏安全提示、审批与审计入口 |
 | 衔接点 | `slots` 服务的三个品牌位；页面 `<head>` 的标题、图标链接与 manifest；`forge-brand` 令牌（供同组合成员读取） |
 | 详细设计 | [详细设计](../../docs/design/plugins/forge-brand.md)（状态见[设计索引](../../docs/design/README.md)） |
