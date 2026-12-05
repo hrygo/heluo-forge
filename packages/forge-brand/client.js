@@ -291,12 +291,14 @@ window.__ModuleLoader__.load({
         --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 6px rgba(37, 99, 235, 0.22));
         --heluo-sidebar-wordmark-hover-filter: brightness(1.06) drop-shadow(0 1px 2px rgba(92, 61, 14, 0.14));
         --heluo-hero-emblem-bg: linear-gradient(155deg, #38bdf8 0%, #2563eb 52%, #1d4ed8 100%);
-        --heluo-hero-emblem-shadow: 0 10px 24px rgba(37, 99, 235, 0.26), 0 2px 6px rgba(14, 165, 233, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(15, 23, 42, 0.16);
+        --heluo-hero-emblem-shadow: 0 8px 20px rgba(37, 99, 235, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.65);
         --heluo-hero-divider: linear-gradient(180deg, rgba(37, 99, 235, 0) 0%, rgba(37, 99, 235, 0.26) 50%, rgba(0, 210, 254, 0) 100%);
         --heluo-hero-headline-grad: linear-gradient(135deg, #091833 0%, #0f2b5b 56%, #1d4ed8 100%);
         --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(0, 210, 254, 0.11));
         --heluo-hero-badge-border: rgba(37, 99, 235, 0.22);
         --heluo-hero-badge-text: #1d4ed8;
+        --heluo-hero-badge-dot: #0ea5e9;
+        --heluo-hero-badge-dot-glow: rgba(14, 165, 233, 0.52);
         --heluo-hero-subbrand: #475569;
         --heluo-hero-subbrand-en: #1d4ed8;
         --heluo-hero-ambient-1: rgba(37, 99, 235, 0.065);
@@ -329,12 +331,14 @@ window.__ModuleLoader__.load({
           --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.30));
           --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 6px rgba(239, 194, 92, 0.28));
           --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
-          --heluo-hero-emblem-shadow: 0 10px 28px rgba(0, 210, 254, 0.28), 0 0 0 1px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+          --heluo-hero-emblem-shadow: 0 8px 24px rgba(0, 210, 254, 0.18), 0 0 0 1px rgba(125, 211, 252, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.36);
           --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
           --heluo-hero-headline-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 58%, #7dd3fc 100%);
           --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.22), rgba(0, 210, 254, 0.16));
           --heluo-hero-badge-border: rgba(125, 211, 252, 0.32);
           --heluo-hero-badge-text: #7dd3fc;
+          --heluo-hero-badge-dot: #00d2fe;
+          --heluo-hero-badge-dot-glow: rgba(0, 210, 254, 0.78);
           --heluo-hero-subbrand: #94a3b8;
           --heluo-hero-subbrand-en: #38bdf8;
           --heluo-hero-ambient-1: rgba(37, 99, 235, 0.2);
@@ -367,12 +371,14 @@ window.__ModuleLoader__.load({
         --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.30));
         --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 6px rgba(239, 194, 92, 0.28));
         --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
-        --heluo-hero-emblem-shadow: 0 10px 28px rgba(0, 210, 254, 0.28), 0 0 0 1px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+        --heluo-hero-emblem-shadow: 0 8px 24px rgba(0, 210, 254, 0.18), 0 0 0 1px rgba(125, 211, 252, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.36);
         --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
         --heluo-hero-headline-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 58%, #7dd3fc 100%);
         --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.22), rgba(0, 210, 254, 0.16));
         --heluo-hero-badge-border: rgba(125, 211, 252, 0.32);
         --heluo-hero-badge-text: #7dd3fc;
+        --heluo-hero-badge-dot: #00d2fe;
+        --heluo-hero-badge-dot-glow: rgba(0, 210, 254, 0.78);
         --heluo-hero-subbrand: #94a3b8;
         --heluo-hero-subbrand-en: #38bdf8;
         --heluo-hero-ambient-1: rgba(37, 99, 235, 0.2);
@@ -585,7 +591,7 @@ window.__ModuleLoader__.load({
       .heluo-hero-emblem {
         position: relative;
         display: inline-flex;
-        align-items: flex-end;
+        align-items: center;
         justify-content: center;
         width: var(--heluo-hero-mark-size);
         height: var(--heluo-hero-mark-size);
@@ -598,16 +604,20 @@ window.__ModuleLoader__.load({
         content: '';
         position: absolute;
         inset: 0;
+        opacity: 0;
         background: radial-gradient(48px 34px at 26% 14%, rgba(255, 255, 255, 0.34) 0%, transparent 70%);
+        transition: opacity 220ms ease;
         pointer-events: none;
       }
       .heluo-hero-emblem-grid {
         position: absolute;
         inset: 0;
+        opacity: 0;
         background-image: radial-gradient(rgba(255, 255, 255, 0.24) 0.85px, transparent 0.85px);
         background-size: 6px 6px;
         mask-image: linear-gradient(215deg, rgba(0, 0, 0, 0.72) 0%, transparent 64%);
         -webkit-mask-image: linear-gradient(215deg, rgba(0, 0, 0, 0.72) 0%, transparent 64%);
+        transition: opacity 220ms ease;
         pointer-events: none;
       }
       .heluo-hero-mark-btn:hover .heluo-hero-emblem {
@@ -620,18 +630,18 @@ window.__ModuleLoader__.load({
         width: var(--heluo-hero-mark-size);
         height: var(--heluo-hero-mark-size);
         object-fit: contain;
-        transform: translateY(10%);
-        filter: drop-shadow(0 3px 6px rgba(9, 25, 56, 0.24));
+        transform: scale(1.055);
+        filter: drop-shadow(0 2px 4px rgba(9, 25, 56, 0.12));
       }
       .heluo-hero-figure {
         position: relative;
         width: var(--heluo-hero-mark-size);
         height: var(--heluo-hero-mark-size);
-        transform: translate(var(--mascot-x, 0px), calc(10% + var(--mascot-y, 0px))) rotate(var(--mascot-tilt, 0deg));
+        transform: translate(var(--mascot-x, 0px), var(--mascot-y, 0px)) rotate(var(--mascot-tilt, 0deg));
         transform-origin: 50% 64%;
         transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
       }
-      .heluo-hero-figure .heluo-hero-mark-img { transform: none; }
+      .heluo-hero-figure .heluo-hero-mark-img { transform: scale(1.055); }
       .heluo-checklist-spark, .heluo-hero-emblem::after {
         position: absolute;
         z-index: 2;
@@ -657,11 +667,13 @@ window.__ModuleLoader__.load({
       }
       [data-heluo-mascot='notice'] .heluo-hero-figure { transition: none; }
       [data-heluo-mascot='away'] .heluo-hero-figure { opacity: 0; }
+      [data-heluo-mascot='away'] .heluo-hero-emblem::before,
+      [data-heluo-mascot='away'] .heluo-hero-emblem-grid { opacity: 1; }
       [data-heluo-mascot='away'] .heluo-hero-emblem::after { opacity: .76; }
       .heluo-cangchi-canvas.heluo-rider-flight { z-index: 1; }
       .heluo-hero-divider {
         width: 1px;
-        height: 36px;
+        height: 40px;
         background: var(--heluo-hero-divider);
         flex-shrink: 0;
       }
@@ -754,15 +766,15 @@ window.__ModuleLoader__.load({
         width: 6px;
         height: 6px;
         border-radius: 999px;
-        background: #00d2fe;
-        box-shadow: 0 0 8px rgba(0, 210, 254, 0.78);
+        background: var(--heluo-hero-badge-dot);
+        box-shadow: 0 0 8px var(--heluo-hero-badge-dot-glow);
       }
       .heluo-hero-subbrand {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        font-size: 11.5px;
-        line-height: 16px;
+        font-size: 12px;
+        line-height: 17px;
         color: var(--heluo-hero-subbrand);
         letter-spacing: 0.04em;
         white-space: nowrap;
@@ -775,9 +787,9 @@ window.__ModuleLoader__.load({
       }
       .heluo-hero-subbrand-en {
         font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
-        font-size: 10px;
+        font-size: 10.5px;
         font-weight: 600;
-        letter-spacing: 0.14em;
+        letter-spacing: 0.12em;
         color: var(--heluo-hero-subbrand-en);
         opacity: 0.88;
       }
@@ -838,6 +850,10 @@ window.__ModuleLoader__.load({
         }
         .heluo-hero-title-row {
           justify-content: center;
+        }
+        .heluo-hero-headline {
+          font-size: clamp(22px, 5.8vw, 26px);
+          line-height: 1.2;
         }
       }
     `;
@@ -1459,9 +1475,14 @@ window.__ModuleLoader__.load({
         ctx.strokeStyle=color;ctx.lineWidth=width;ctx.globalAlpha=fade*alpha;ctx.stroke();
       }
       function movingTint(points,index,at,rgb,lead,heavy=false) {
+        const width=lead?.21:heavy?1.35:.51;
+        if (lod > 0) {
+          const phase=(at-index-.25)*(fromTail?-1:1);
+          const distance=(phase-(lead?0:heavy?1.1:.29))/width;
+          return 'rgba('+rgb+','+waveAlpha(distance).toFixed(3)+')';
+        }
         const a=points[0],b=points[mesh.count];
         const gradient=ctx.createLinearGradient(a[0],a[1],b[0],b[1]);
-        const width=lead?.21:heavy?1.35:.51;
         for(let k=0;k<=4;k++) {
           const t=k/4;
           const phase=(at-index-.5*t)*(fromTail?-1:1);
@@ -2163,7 +2184,7 @@ window.__ModuleLoader__.load({
         const bounds = canvas.getBoundingClientRect();
         badgeOrigin = {
           x: emblem.left - bounds.left + emblem.width * badgeAnchor.x,
-          y: emblem.top - bounds.top + emblem.height * (badgeAnchor.y + .10),
+          y: emblem.top - bounds.top + emblem.height * badgeAnchor.y,
           size: emblem.width,
         };
       }
@@ -3576,6 +3597,7 @@ window.__ModuleLoader__.load({
         });
       }
       const layoutObserver = typeof MutationObserver === 'function' ? new MutationObserver((records) => {
+        if (disposed || doc.hidden) return;
         const composer = frame.querySelector('[data-composer-card]');
         if (records.some(({ target }) => !composer?.contains(target))) scheduleResize();
       }) : null;
