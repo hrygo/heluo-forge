@@ -262,6 +262,13 @@ export function checkReleaseBundleWorkflow(lines) {
   const problems = [];
   const label = RELEASE_BUNDLE_WORKFLOW.slice(RELEASE_BUNDLE_WORKFLOW.lastIndexOf('/') + 1);
 
+  const envBlock = lines.findIndex((line) => /^env:\s*$/u.test(line));
+  const modes = lines.filter((line) => /^[ \t]*HELUO_COREMAIL_BUILD_MODE[ \t]*:/u.test(line));
+  if (envBlock === -1 || modes.length !== 1 ||
+      !directChildren(lines, envBlock).some(({ line }) => line === 'HELUO_COREMAIL_BUILD_MODE: rehearsal')) {
+    problems.push(`${label} must use the top-level public rehearsal mode without overrides`);
+  }
+
   // Only a pushed v* tag or a human dispatch may start a write-privileged run:
   // a PR or branch trigger would let any pushed commit reach the grant.
   const triggerBlock = lines.findIndex((line) => /^on:\s*$/u.test(line));
@@ -401,6 +408,9 @@ export function checkRepo(root) {
     counts.workflows += 1;
     const name = posix(relative(root, file));
     const text = readFileSync(file, 'utf8');
+    if (/\bHELUO_COREMAIL_(?:PROBE_URL|REPOSITORY_URL)\b/iu.test(text)) {
+      errors.push(`repo: ${name} must not reference a controlled Coremail variable`);
+    }
     if (text.includes('pull_request_target') && name !== sensitiveAttestationWorkflow) {
       errors.push(`repo: ${name} must not use pull_request_target`);
     }

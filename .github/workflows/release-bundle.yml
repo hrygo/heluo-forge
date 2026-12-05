@@ -42,6 +42,9 @@ on:
 permissions:
   contents: write
 
+env:
+  HELUO_COREMAIL_BUILD_MODE: rehearsal
+
 concurrency:
   group: release-bundle-${{ github.ref }}
   cancel-in-progress: false

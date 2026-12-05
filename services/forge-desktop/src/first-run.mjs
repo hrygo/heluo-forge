@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -26,13 +27,18 @@ const MARKER_SCHEMA = 'heluo-first-run/1';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
 const ENTRY_PACKAGE = '@heluo/forge-enterprise';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
+const COREMAIL_PAYLOAD_PREFIX = 'components/coremail/';
+const COREMAIL_MANIFEST = `${COREMAIL_PAYLOAD_PREFIX}manifest.json`;
+const VERIFIED_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+const FILE_ACCESS_FAILURES = new Set(['EACCES', 'EPERM', 'EIO', 'EMFILE', 'ENFILE']);
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
-// Inside the package only: no absolute path, no `..` segment, no empty segment.
-const WITHIN_PACKAGE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*\/\/)[^\\\0\r\n]+$/u;
+// ZIP member paths use forward slashes and canonical relative file names.
+const WITHIN_PACKAGE = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\/\/)(?!.*\/$)[^\\:\0\r\n]+$/u;
 
 const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const inCoremailSubtree = (relative) => relative.toLowerCase().startsWith(COREMAIL_PAYLOAD_PREFIX);
 
 /** True when nothing, not even a link, sits at `path`. */
 function absent(path) {
@@ -94,14 +100,151 @@ export function employeePackageHasCli(directory) {
   }
 }
 
+function parsePackageSums(content, problems) {
+  const listed = new Map();
+  for (const line of content.split('\n')) {
+    if (line.trim() === '') continue;
+    const match = SUM_LINE.exec(line);
+    if (match === null) {
+      problems.push(`${SUMS_FILE} has a malformed line`);
+      continue;
+    }
+    if (!WITHIN_PACKAGE.test(match[2]) || isAbsolute(match[2])) {
+      problems.push(`${SUMS_FILE} names a path outside the package`);
+      continue;
+    }
+    if (listed.has(match[2])) problems.push(`${match[2]} is listed twice in ${SUMS_FILE}`);
+    listed.set(match[2], match[1]);
+  }
+  return listed;
+}
+
+async function readEntry(path, signal) {
+  signal?.throwIfAborted();
+  const entry = await lstat(path, { bigint: true });
+  signal?.throwIfAborted();
+  return entry;
+}
+
+const sameIdentity = (a, b) => a.dev === b.dev && a.ino === b.ino;
+
+async function readVerifiedFile(root, relative, signal, read) {
+  const segments = relative.split('/');
+  const name = segments.pop();
+  const ancestors = [root];
+  let directory = root.path;
+  for (const segment of segments) {
+    directory = join(directory, segment);
+    const entry = await readEntry(directory, signal);
+    if (!entry.isDirectory()) throw new Error('invalid package directory');
+    ancestors.push({ path: directory, entry });
+  }
+  const path = join(directory, name);
+  const entry = await readEntry(path, signal);
+  if (!entry.isFile()) throw new Error('invalid package file');
+  signal?.throwIfAborted();
+  const handle = await open(path, VERIFIED_READ_FLAGS);
+  try {
+    const opened = await handle.stat({ bigint: true });
+    signal?.throwIfAborted();
+    if (!opened.isFile() || !sameIdentity(opened, entry)) {
+      throw new Error('replaced package file');
+    }
+    // Path lookups are separate. Recheck observed identities before reading the handle.
+    for (const ancestor of ancestors) {
+      const current = await readEntry(ancestor.path, signal);
+      if (!current.isDirectory() || !sameIdentity(current, ancestor.entry)) {
+        throw new Error('replaced package directory');
+      }
+    }
+    const current = await readEntry(path, signal);
+    if (!current.isFile() || !sameIdentity(current, opened)) {
+      throw new Error('replaced package file');
+    }
+    signal?.throwIfAborted();
+    return await read(handle);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** An unreadable or malformed checksum list cannot establish package integrity. */
+async function readPackageSums(root, signal) {
+  try {
+    const content = await readVerifiedFile(root, SUMS_FILE, signal, (handle) =>
+      handle.readFile({ encoding: 'utf8', signal }));
+    const problems = [];
+    const listed = parsePackageSums(content, problems);
+    return problems.length === 0 ? listed : null;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (FILE_ACCESS_FAILURES.has(error?.code)) throw error;
+    return null;
+  }
+}
+
+async function coremailDirectoryExists(root, signal) {
+  const components = join(root, 'components');
+  try {
+    for (const path of [components, join(components, 'coremail')]) {
+      if (!(await readEntry(path, signal)).isDirectory()) throw new Error('invalid component directory');
+    }
+    return true;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    return false;
+  }
+}
+
+async function componentDigest(root, relative, signal) {
+  return readVerifiedFile(root, relative, signal, async (handle) => {
+    const hash = createHash('sha256');
+    for await (const chunk of handle.createReadStream({ autoClose: false, signal })) hash.update(chunk);
+    return hash.digest('hex');
+  });
+}
+
+/** Verify the installer and component bytes before preparation. Cancellation returns null. */
+export async function verifyCoremailPayload(directory, { signal } = {}) {
+  const failure = (reason) => ({ status: 'failed', reason });
+  try {
+    const path = resolve(directory);
+    const root = { path, entry: await readEntry(path, signal) };
+    if (!root.entry.isDirectory()) return failure('COMPONENT_LAYOUT_INVALID');
+    const listed = await readPackageSums(root, signal);
+    signal?.throwIfAborted();
+    if (listed === null) return failure('COMPONENT_CHECKSUM_INVALID');
+
+    const members = [...listed].filter(([relative]) => inCoremailSubtree(relative));
+    const exists = await coremailDirectoryExists(root.path, signal);
+    signal?.throwIfAborted();
+    if (!exists) return members.length === 0 ? { status: 'absent' } : failure('COMPONENT_LAYOUT_INVALID');
+    if (members.some(([relative]) => !relative.startsWith(COREMAIL_PAYLOAD_PREFIX))) return failure('COMPONENT_LAYOUT_INVALID');
+    const installerDigest = listed.get(INSTALLER_PATH);
+    if (installerDigest === undefined || !listed.has(COREMAIL_MANIFEST)) {
+      return failure('COMPONENT_CHECKSUM_INVALID');
+    }
+
+    for (const [relative, expected] of [[INSTALLER_PATH, installerDigest], ...members]) {
+      const digest = await componentDigest(root, relative, signal);
+      signal?.throwIfAborted();
+      if (digest !== expected) return failure('COMPONENT_DIGEST_MISMATCH');
+    }
+    return { status: 'passed' };
+  } catch (error) {
+    if (signal?.aborted) return null;
+    return failure(FILE_ACCESS_FAILURES.has(error?.code) ? 'COMPONENT_READ_FAILED' : 'COMPONENT_LAYOUT_INVALID');
+  }
+}
+
 /**
- * Read an employee package and prove it is intact: the manifest names the
- * enterprise plugin, the digest list covers every file the shell will rely on,
- * and every listed file is a regular file of the package with its digest. Any
- * doubt is reported; the caller refuses the directory.
+ * Validate the employee manifest and digest list. Full verification checks the
+ * path, file type and digest of each listed asset. Deferred verification covers
+ * core assets and the structure of the entire digest list. The Coremail
+ * preparation step owns the checks for deferred assets before using them.
  *
- * Trust model: the digests prove the package is as it was written, nothing
- * more. The manifest and the digest list carry no signature, so whoever can
+ * Trust model: the digests establish byte equality for the assets verified in
+ * this call. The manifest and the digest list carry no signature, so whoever can
  * rewrite the package can rewrite both; the shell's own code sits in the same
  * install directory and relies on the same protection. Integrity here is
  * guarded by the distribution channel and the install location, not by this
@@ -110,7 +253,7 @@ export function employeePackageHasCli(directory) {
  * @returns {{ok: true, manifest: object, manifestDigest: string, installerPath: string,
  *   pluginDirectory: string} | {ok: false, problems: string[]}}
  */
-export function inspectEmployeePackage(directory) {
+export function inspectEmployeePackage(directory, { deferCoremail = false } = {}) {
   const root = resolve(directory);
   const problems = [];
   const required = [MANIFEST_FILE, SUMS_FILE, INSTALLER_PATH, RELEASE_SIDECAR];
@@ -132,26 +275,15 @@ export function inspectEmployeePackage(directory) {
   if (enterprise === undefined || typeof enterprise.file !== 'string' || !SHA256.test(enterprise.sha256 ?? '')) {
     return { ok: false, problems: [`${MANIFEST_FILE} names no enterprise plugin`] };
   }
+  if (inCoremailSubtree(enterprise.file)) {
+    return { ok: false, problems: [`${MANIFEST_FILE} places the enterprise plugin in the reserved Coremail subtree`] };
+  }
   const engineering = Array.isArray(manifest.packages) ? manifest.packages.find((pkg) => pkg?.role === 'engineering') : undefined;
-  if (engineering !== undefined && (typeof engineering.file !== 'string' || !SHA256.test(engineering.sha256 ?? ''))) {
+  if (engineering !== undefined && (typeof engineering.file !== 'string' || engineering.file.startsWith(COREMAIL_PAYLOAD_PREFIX) || !SHA256.test(engineering.sha256 ?? ''))) {
     return { ok: false, problems: [`${MANIFEST_FILE} names an invalid engineering plugin`] };
   }
 
-  const listed = new Map();
-  for (const line of readFileSync(join(root, SUMS_FILE), 'utf8').split('\n')) {
-    if (line.trim() === '') continue;
-    const match = SUM_LINE.exec(line);
-    if (match === null) {
-      problems.push(`${SUMS_FILE} has a malformed line`);
-      continue;
-    }
-    if (!WITHIN_PACKAGE.test(match[2]) || isAbsolute(match[2])) {
-      problems.push(`${SUMS_FILE} names a path outside the package`);
-      continue;
-    }
-    if (listed.has(match[2])) problems.push(`${match[2]} is listed twice in ${SUMS_FILE}`);
-    listed.set(match[2], match[1]);
-  }
+  const listed = parsePackageSums(readFileSync(join(root, SUMS_FILE), 'utf8'), problems);
   // The digest list cannot list itself; everything else the shell relies on must be in it.
   const requiredCovered = [...required, enterprise.file];
   if (Object.hasOwn(manifest, 'cli')) {
@@ -183,6 +315,10 @@ export function inspectEmployeePackage(directory) {
     if (relative !== SUMS_FILE && !listed.has(relative)) problems.push(`${relative} is not covered by ${SUMS_FILE}`);
   }
   for (const [relative, digest] of listed) {
+    // Core startup defers path and digest checks for this subtree. The F3
+    // preparation work in issue #565 owns checking path and file type before
+    // reading, then verifying the digest before handing files to the runtime.
+    if (deferCoremail && inCoremailSubtree(relative)) continue;
     if (!regularFileWithin(root, relative)) {
       // The client secret is gone once the installer has stored it. Anything
       // else must be a regular file of the package: missing is not accepted,
@@ -268,14 +404,13 @@ export function identifyEmployeePackage({ candidates = [] } = {}) {
 }
 
 /**
- * The identified package, verified whole. Without a package there is nothing
- * to initialize the profile from (`ASSETS_NOT_FOUND`); a package that is not
- * intact is refused (`ASSETS_INVALID`).
+ * The identified package, verified with the scope required by the caller.
+ * A missing package gives `ASSETS_NOT_FOUND`. Failed verification gives `ASSETS_INVALID`.
  */
-export function locateEnterpriseAssets({ candidates = [] } = {}) {
+export function locateEnterpriseAssets({ candidates = [], deferCoremail = false } = {}) {
   const identified = identifyEmployeePackage({ candidates });
   if (identified === null) fail('ASSETS_NOT_FOUND', 'no employee package was found');
-  const inspected = inspectEmployeePackage(identified.directory);
+  const inspected = inspectEmployeePackage(identified.directory, { deferCoremail });
   if (!inspected.ok) fail('ASSETS_INVALID', 'the employee package is not intact', { problems: inspected.problems });
   return { ...identified, ...inspected };
 }
@@ -389,7 +524,7 @@ export async function discardRestoredDeliverySecret({ candidates, markerPath, pr
   if (candidate?.manifestDigest !== marker.manifestDigest) return;
   const path = join(candidate.directory, CLIENT_SECRET_PATH);
   if (absent(path)) return;
-  const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+  const assets = locateEnterpriseAssets({ candidates: [candidate.directory], deferCoremail: true });
   if (assets.manifestDigest !== marker.manifestDigest || assets.secretDeliveryDigest !== marker.secretDeliveryDigest) {
     fail('IAM_SECRET_DELIVERY_CHANGED', 'the re-extracted IAM delivery differs from the verified delivery already consumed by this profile');
   }

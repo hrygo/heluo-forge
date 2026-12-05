@@ -17,10 +17,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
+import { runCoremailRuntimePreflight } from './coremail-runtime.mjs';
 import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
-import { isManagedDebSecretSource, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
+import { INSTALLER_PATH, isManagedDebSecretSource, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { probeIam } from './iam-probe.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
@@ -29,7 +30,7 @@ import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
-import { childEnvironment, readLoginEnvironment } from './shell-env.mjs';
+import { childEnvironment, coremailPreparationEnvironment, readLoginEnvironment } from './shell-env.mjs';
 import { createUpdater, detectWindowsInstallKind, readUpdateConfig } from './updater.mjs';
 
 /**
@@ -83,6 +84,12 @@ captureProcessFailures(SHELL_LOG);
 /** The directory of the profile the shell installs into. The rule is the installer's own for `$DSH_HOME` (dshHomeOf): the two must change together. */
 function profileDirectory(env) {
   return resolve(env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'profiles', PROFILE);
+}
+
+async function prepareCoremail(directory, env, signal) {
+  const installer = await import(pathToFileURL(join(directory, INSTALLER_PATH)).href);
+  return installer.preparePackagedCoremail?.({ directory, dshHome: dirname(dirname(profileDirectory(env))), profile: PROFILE,
+    env: coremailPreparationEnvironment(env), node: RUNTIME_NODE, signal });
 }
 
 /**
@@ -226,6 +233,8 @@ async function main() {
         },
       });
     },
+    preflightCoremail: ({ signal }) => runCoremailRuntimePreflight({ nodeEntry: RUNTIME_NODE, signal }),
+    prepareCoremail: (directory, { signal }) => prepareCoremail(directory, requireResolvedEnv(), signal),
     createRuntime,
     spawnProfile: (foundation) => spawnProfile(requireResolvedEnv())(foundation),
     trayIcon: TRAY_ICON,

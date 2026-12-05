@@ -5,7 +5,9 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -19,12 +21,14 @@ import {
   identifyEmployeePackage,
   initializeProfile,
   inspectEmployeePackage,
+  INSTALLER_PATH,
   isManagedDebSecretSource,
   locateEnterpriseAssets,
   pruneManagedBackups,
   readEmbeddedDshVersion,
   readDesktopIamPolicy,
   readFirstRunMarker,
+  verifyCoremailPayload,
   verifyProfileForWorkspace,
   writeFirstRunMarker,
 } from '../src/first-run.mjs';
@@ -176,6 +180,258 @@ test('the first candidate that carries a manifest is the package; a broken one i
   refusedCode(() => locateEnterpriseAssets({ candidates: [join(temp(t), 'absent')] }), 'ASSETS_NOT_FOUND');
   refusedCode(() => locateEnterpriseAssets({ candidates: [] }), 'ASSETS_NOT_FOUND');
 });
+
+test('deferring Coremail still validates the digest list and files outside the reserved root', (t) => {
+  const options = (directory) => ({ candidates: [directory], deferCoremail: true });
+  const path = 'components/coremail/runtime.bin';
+  const aliased = 'Components/Coremail/browser.bin';
+  const sibling = 'components/coremail-help/runtime.bin';
+  const dir = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
+    put(path, 'synthetic payload');
+    put(aliased, 'another synthetic payload');
+    put(sibling, 'other bytes');
+    writeSums(entries().map(([digest, relative]) => [
+      digest, relative.toLowerCase() === aliased.toLowerCase() ? aliased : relative,
+    ]));
+  } });
+  rmSync(join(dir, path));
+  rmSync(join(dir, aliased));
+  assert.equal(locateEnterpriseAssets(options(dir)).ok, true);
+  writeFileSync(join(dir, sibling), 'tampered bytes');
+  const rejected = refusedCode(() => locateEnterpriseAssets(options(dir)), 'ASSETS_INVALID');
+  assert.deepEqual(rejected.details.problems, [`${sibling} does not match its digest`]);
+
+  for (const relative of ['components/coremail/../runtime.bin', 'components/coremail/./runtime.bin', 'components/coremail/runtime\\browser.bin']) {
+    const malformed = employeePackage(t, { beforeSums: ({ entries, writeSums }) => writeSums([...entries(), ['a'.repeat(64), relative]]) });
+    const problem = refusedCode(() => locateEnterpriseAssets(options(malformed)), 'ASSETS_INVALID');
+    assert.match(problem.details.problems.join('\n'), /names a path outside the package/u);
+  }
+
+  const duplicate = employeePackage(t, { beforeSums: ({ entries, writeSums }) => writeSums([
+    ...entries(), ['a'.repeat(64), path], ['b'.repeat(64), path],
+  ]) });
+  const problem = refusedCode(() => locateEnterpriseAssets(options(duplicate)), 'ASSETS_INVALID');
+  assert.deepEqual(problem.details.problems, [`${path} is listed twice in SHA256SUMS`]);
+});
+
+test('the employee manifest must name the enterprise plugin outside the Coremail payload', (t) => {
+  const content = 'synthetic tarball';
+  for (const file of ['components/coremail/enterprise.tgz', 'Components/Coremail/enterprise.tgz']) {
+    const dir = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
+      put(file, content);
+      put('employee-manifest.json', JSON.stringify({
+        schema: EMPLOYEE_PACKAGE_SCHEMA,
+        packages: [{ role: 'enterprise', file, sha256: sha256Of(content) }],
+      }));
+      writeSums(entries());
+    } });
+    const error = refusedCode(() => locateEnterpriseAssets({ candidates: [dir], deferCoremail: true }), 'ASSETS_INVALID');
+    assert.deepEqual(error.details.problems, [
+      'employee-manifest.json places the enterprise plugin in the reserved Coremail subtree',
+    ]);
+  }
+});
+
+const COREMAIL_MANIFEST = 'components/coremail/manifest.json';
+const COREMAIL_PAYLOAD = 'components/coremail/runtime/浏览器 文件.bin';
+const VERIFIED_BYTES = Buffer.alloc(160 * 1024, 0x6c);
+
+function coremailPackage(t) {
+  return employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
+    put(COREMAIL_MANIFEST, 'synthetic component marker\n');
+    put(COREMAIL_PAYLOAD, VERIFIED_BYTES);
+    writeSums(entries());
+  } });
+}
+
+test('Coremail background verification checks all listed bytes and reports tampering separately', async (t) => {
+  const dir = coremailPackage(t);
+  assert.deepEqual(await verifyCoremailPayload(dir), { status: 'passed' });
+
+  const changed = Buffer.from(VERIFIED_BYTES);
+  changed[changed.length - 1] ^= 1;
+  writeFileSync(join(dir, COREMAIL_PAYLOAD), changed);
+  assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_DIGEST_MISMATCH' });
+  assert.equal(inspectEmployeePackage(dir, { deferCoremail: true }).ok, true);
+});
+
+test('Coremail background verification distinguishes legacy packages from undeclared components', async (t) => {
+  const old = employeePackage(t);
+  assert.deepEqual(await verifyCoremailPayload(old), { status: 'absent' });
+
+  const undeclared = employeePackage(t, { beforeSums: ({ put }) => put(COREMAIL_MANIFEST, '{}') });
+  assert.deepEqual(await verifyCoremailPayload(undeclared), { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' });
+});
+
+test('Coremail background verification covers the installer it will import', async (t) => {
+  const dir = coremailPackage(t);
+  const installer = join(dir, INSTALLER_PATH);
+  const original = readFileSync(installer);
+  writeFileSync(installer, 'export async function runInit() { return null; }\n');
+  assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_DIGEST_MISMATCH' });
+  writeFileSync(installer, original);
+
+  const sums = join(dir, 'SHA256SUMS');
+  const rows = readFileSync(sums, 'utf8').split('\n');
+  writeFileSync(sums, rows.filter((row) => !row.endsWith(`  ${INSTALLER_PATH}`)).join('\n'));
+  assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' });
+});
+
+test('Coremail background verification rejects wrong file types and missing component files', async (t) => {
+  const failure = { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
+  const dir = coremailPackage(t);
+  rmSync(join(dir, COREMAIL_PAYLOAD));
+  assert.deepEqual(await verifyCoremailPayload(dir), failure);
+  mkdirSync(join(dir, COREMAIL_PAYLOAD));
+  assert.deepEqual(await verifyCoremailPayload(dir), failure);
+  rmSync(join(dir, 'components'), { recursive: true });
+  assert.deepEqual(await verifyCoremailPayload(dir), failure);
+  assert.equal(inspectEmployeePackage(dir, { deferCoremail: true }).ok, true);
+});
+
+test('Coremail background verification reports unreadable files separately from an invalid layout', async (t) => {
+  const dir = coremailPackage(t);
+  const { open } = fs;
+  for (const relative of ['SHA256SUMS', COREMAIL_PAYLOAD]) {
+    const blocked = join(dir, relative);
+    const failOpen = t.mock.method(fs, 'open', async (path, ...args) => {
+      if (path === blocked) throw Object.assign(new Error('synthetic filesystem error'), { code: 'EACCES' });
+      return open(path, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_READ_FAILED' });
+    } finally {
+      failOpen.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
+});
+
+test('Coremail background verification rejects linked parents even when the payload digest matches', async (t) => {
+  const dir = coremailPackage(t);
+  const outside = temp(t);
+  writeFileSync(join(outside, '浏览器 文件.bin'), VERIFIED_BYTES);
+  const runtime = dirname(join(dir, COREMAIL_PAYLOAD));
+  rmSync(runtime, { recursive: true });
+  symlinkSync(outside, runtime, process.platform === 'win32' ? 'junction' : 'dir');
+
+  assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' });
+});
+
+test('Coremail background verification rejects malformed or duplicate checksum declarations', async (t) => {
+  const failure = { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
+  const dir = coremailPackage(t);
+  const sums = join(dir, 'SHA256SUMS');
+  const original = readFileSync(sums, 'utf8');
+  for (const member of [COREMAIL_PAYLOAD, 'components/coremail/../runtime.bin']) {
+    writeFileSync(sums, `${original}${'a'.repeat(64)}  ${member}\n`);
+    assert.deepEqual(await verifyCoremailPayload(dir), failure);
+  }
+  writeFileSync(sums, original.split('\n').filter((line) => !line.endsWith(`  ${COREMAIL_MANIFEST}`)).join('\n'));
+  assert.deepEqual(await verifyCoremailPayload(dir), failure);
+});
+
+test('Coremail background verification classifies noncanonical component paths as invalid layout', async (t) => {
+  const dir = coremailPackage(t);
+  const sums = join(dir, 'SHA256SUMS');
+  const original = readFileSync(sums, 'utf8');
+  writeFileSync(sums, `${original}${'a'.repeat(64)}  components/Coremail/runtime.bin\n`);
+  assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' });
+});
+
+test('Coremail background verification closes an opened checksum file whose identity differs', async (t) => {
+  const dir = coremailPackage(t);
+  const sums = join(dir, 'SHA256SUMS');
+  const info = lstatSync(sums, { bigint: true });
+  const original = readFileSync(sums, 'utf8');
+  const open = fs.open;
+  let reads = 0;
+  let closes = 0;
+  const mockedOpen = t.mock.method(fs, 'open', async (path, ...args) => {
+    if (path !== sums) return open(path, ...args);
+    return {
+      stat: async () => ({ isFile: () => true, dev: info.dev, ino: info.ino + 1n }),
+      readFile: async () => {
+        reads += 1;
+        return original;
+      },
+      close: async () => { closes += 1; },
+    };
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' });
+    assert.deepEqual({ reads, closes }, { reads: 0, closes: 1 });
+  } finally {
+    mockedOpen.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('Coremail background verification stops when cancelled before or during filesystem work', async (t) => {
+  const dir = coremailPackage(t);
+  const controller = new AbortController();
+  const result = verifyCoremailPayload(dir, { signal: controller.signal });
+  controller.abort();
+  assert.equal(await result, null);
+  assert.equal(await verifyCoremailPayload(join(dir, 'missing'), { signal: controller.signal }), null);
+});
+
+for (const [label, file, changedEntry, reason] of [
+  ['the package root during checksum opening', 'SHA256SUMS', '.', 'COMPONENT_CHECKSUM_INVALID'],
+  ['a payload ancestor during payload opening', COREMAIL_PAYLOAD, dirname(COREMAIL_PAYLOAD), 'COMPONENT_LAYOUT_INVALID'],
+  ['the payload entry during payload opening', COREMAIL_PAYLOAD, COREMAIL_PAYLOAD, 'COMPONENT_LAYOUT_INVALID'],
+]) {
+  test(`Coremail background verification closes without reading when ${label} changes identity`, async (t) => {
+    const dir = coremailPackage(t);
+    const target = join(dir, file);
+    const changedPath = join(dir, changedEntry);
+    const { lstat, open } = fs;
+    let opened = false;
+    let reads = 0;
+    let closes = 0;
+    const mockedLstat = t.mock.method(fs, 'lstat', async (path, options) => {
+      const info = await lstat(path, options);
+      if (!opened || path !== changedPath) return info;
+      return {
+        isDirectory: () => info.isDirectory(),
+        isFile: () => info.isFile(),
+        dev: info.dev,
+        ino: typeof info.ino === 'bigint' ? info.ino + 1n : info.ino + 1,
+      };
+    });
+    const mockedOpen = t.mock.method(fs, 'open', async (path, ...args) => {
+      const handle = await open(path, ...args);
+      if (path !== target) return handle;
+      opened = true;
+      return {
+        stat: (...args) => handle.stat(...args),
+        readFile: (...args) => {
+          reads += 1;
+          return handle.readFile(...args);
+        },
+        createReadStream: (...args) => {
+          reads += 1;
+          return handle.createReadStream(...args);
+        },
+        close: async () => {
+          closes += 1;
+          await handle.close();
+        },
+      };
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason });
+      assert.deepEqual({ reads, closes }, { reads: 0, closes: 1 });
+    } finally {
+      mockedOpen.mock.restore();
+      mockedLstat.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+}
 
 test('a listed path that is, or goes through, a symbolic link is refused even when its bytes match', (t) => {
   const link = (target, path, type) => {

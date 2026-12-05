@@ -1,7 +1,8 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
+import { isCoremailRuntimeReady } from './coremail-runtime.mjs';
+import { appendDiagnostic, coremailIntegrityRecord, coremailPreparationRecord, coremailRuntimeRecord, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
   archiveProfileForRebuild,
@@ -16,6 +17,7 @@ import {
   readDesktopIamPolicy,
   readFirstRunMarker,
   repairProfileCli,
+  verifyCoremailPayload,
   writeFirstRunMarker,
 } from './first-run.mjs';
 import { createDesktopIamLogin } from './iam-login.mjs';
@@ -132,7 +134,8 @@ const originOf = (target) => {
  *   runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
- *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
+ *   pnpmStore?: Function, verifyCoremailPayload?: Function, preflightCoremail?: Function, prepareCoremail?: Function,
+ *   profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, log?: object, appVersion?: string}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
@@ -167,6 +170,7 @@ export function startShell(electron, options) {
     cliOutcome: null,
     cliRepair: null,
     runtimeStopAttempted: null,
+    coremailTask: null,
     quitting: false,
     retrying: false,
     retryingUpdate: false,
@@ -292,10 +296,10 @@ export function startShell(electron, options) {
     return typeof directory === 'string' && directory !== '' ? resolve(directory) : directory;
   }
 
-  function requiresFirstRun() {
+  function requiresFirstRun(current = identifyEmployeePackage({ candidates: assetsCandidates })) {
     return firstRunNeeded({
       markerPath,
-      manifestDigest: identifyEmployeePackage({ candidates: assetsCandidates })?.manifestDigest ?? null,
+      manifestDigest: current?.manifestDigest ?? null,
       profile,
       dshVersion: options.dshVersion,
       profileDir: resolvedProfileDir(),
@@ -354,7 +358,7 @@ export function startShell(electron, options) {
     const repair = Promise.resolve().then(async () => {
       const env = await ensureEnv();
       const profileDir = resolvedProfileDir();
-      const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+      const assets = locateEnterpriseAssets({ candidates: [candidate.directory], deferCoremail: true });
       if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
         fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
       }
@@ -376,12 +380,15 @@ export function startShell(electron, options) {
   }
 
   /** The installer-driven part: verify the package, install, record the run. */
-  async function performFirstRun() {
+  async function performFirstRun(current = identifyEmployeePackage({ candidates: assetsCandidates })) {
     const resolvedEnv = await ensureEnv();
     if (context.quitting) return false;
     updateStatusStep(1);
-    if (!requiresFirstRun()) return true;
-    const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+    // Inspect the entire core package only before installation. The installer may
+    // have consumed assets when a successful marker already exists.
+    if (!requiresFirstRun(current)) return current;
+    // F3 in issue #565 tracks Coremail preparation and its separate validation.
+    const assets = locateEnterpriseAssets({ candidates: assetsCandidates, deferCoremail: true });
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.allowedHttpOrigin === null) {
       context.allowedHttpOrigin = readDesktopIamPolicy(assets.directory).allowedHttpOrigin;
@@ -444,10 +451,52 @@ export function startShell(electron, options) {
     });
     context.firstRunInstall = finishing;
     try {
-      return await finishing;
+      const ready = await finishing;
+      return ready ? assets : false;
     } finally {
       context.firstRunInstall = null;
     }
+  }
+
+  function startCoremailTask(directory) {
+    if (!directory || context.quitting || context.coremailTask !== null || typeof options.preflightCoremail !== 'function') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let failedStageRecord = coremailIntegrityRecord;
+    const running = Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      const verify = options.verifyCoremailPayload ?? verifyCoremailPayload;
+      const integrity = await verify(directory, { signal });
+      if (signal.aborted || integrity === null || integrity?.status === 'absent') return;
+      record(coremailIntegrityRecord(integrity));
+      if (integrity?.status !== 'passed') return;
+
+      failedStageRecord = coremailRuntimeRecord;
+      const runtime = await options.preflightCoremail({ signal });
+      if (signal.aborted || runtime === null) return;
+      record(coremailRuntimeRecord(runtime));
+      if (profile !== 'heluo-desktop' || !isCoremailRuntimeReady(runtime) || typeof options.prepareCoremail !== 'function') return;
+
+      failedStageRecord = coremailPreparationRecord;
+      const preparation = await options.prepareCoremail(directory, { signal });
+      if (!signal.aborted) record(coremailPreparationRecord(preparation));
+    }).catch(() => {
+      if (signal.aborted) return;
+      try {
+        record(failedStageRecord());
+      } catch {
+        // A diagnostic failure must also leave the task settled for shutdown.
+      }
+    });
+    // Keep the task after it settles so Coremail starts only once per process.
+    context.coremailTask = { controller, running };
+  }
+
+  function stopCoremailTask() {
+    const task = context.coremailTask;
+    if (task === null) return null;
+    task.controller.abort();
+    return task.running;
   }
 
   /** Keep hidden, minimized and background windows in place when a page loads. */
@@ -654,13 +703,15 @@ export function startShell(electron, options) {
   }
 
   /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
-  async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
+  async function startWorkspace({
+    advanceStep = false, checkedUpdate, assets = identifyEmployeePackage({ candidates: assetsCandidates }),
+  } = {}) {
     await ensureEnv();
     if (context.quitting) return { started: false, code: 'STOPPED' };
     if (context.allowedHttpOrigin === null || (context.updater === null && typeof options.resolveUpdater === 'function')) {
       // Optional asset policy discovery must never block an already-initialized workspace if assets are absent or invalid.
       try {
-        const verifiedAssets = locateEnterpriseAssets({ candidates: assetsCandidates });
+        const verifiedAssets = locateEnterpriseAssets({ candidates: assetsCandidates, deferCoremail: true });
         if (context.allowedHttpOrigin === null) {
           context.allowedHttpOrigin = readDesktopIamPolicy(verifiedAssets.directory).allowedHttpOrigin;
         }
@@ -736,6 +787,7 @@ export function startShell(electron, options) {
       confirmProfileStart();
       context.workspaceLoaded = true;
       updatePresentation();
+      startCoremailTask(assets?.directory);
       if (checked?.status === 'available') void stageDownloadedUpdate();
     });
     return launch;
@@ -1084,6 +1136,9 @@ export function startShell(electron, options) {
       log.info('update.apply', { version });
       context.updateFeedback = { phase: 'installing' };
       updatePresentation({ allowAutomatic: false });
+      const stoppingCoremail = stopCoremailTask();
+      if (stoppingCoremail !== null) await stoppingCoremail;
+      if (context.quitting) return;
       const result = await context.updater.applyUpdate({
         stopRuntime: async () => {
           await iamLogin.cancel();
@@ -1172,9 +1227,9 @@ export function startShell(electron, options) {
     try {
       await ensureEnv();
       if (context.quitting) return;
-      const ready = await performFirstRun();
-      if (!ready || context.quitting) return;
-      await startWorkspace({ advanceStep: true });
+      const assets = await performFirstRun();
+      if (assets === false || context.quitting) return;
+      await startWorkspace({ advanceStep: true, assets });
     } catch (error) {
       if (context.quitting) return;
       if (context.runtime !== null) {
@@ -1227,19 +1282,21 @@ export function startShell(electron, options) {
     try {
       await ensureEnv();
       if (context.quitting) return { started: false, code: 'STOPPED' };
-      const resolvedNeeded = requiresFirstRun();
+      const current = identifyEmployeePackage({ candidates: assetsCandidates });
+      const resolvedNeeded = requiresFirstRun(current);
       if (resolvedNeeded !== needed) {
         needed = resolvedNeeded;
         showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
+      let assets = current;
       if (needed) {
-        const ready = await performFirstRun();
-        if (!ready && !context.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
+        assets = await performFirstRun(current);
+        if (assets === false && !context.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
       } else {
         await repairCli();
       }
       if (context.quitting) return { started: false, code: 'STOPPED' };
-      const launch = await startWorkspace({ advanceStep: needed });
+      const launch = await startWorkspace({ advanceStep: needed, assets });
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       if (launch.started === false) return launch;
       return { started: true, origin: launch.origin };
@@ -1262,6 +1319,8 @@ export function startShell(electron, options) {
     log.error('app.fatal', { code, ...(error?.message === undefined ? {} : { message: error.message }) });
     context.quitting = true;
     await iamLogin.cancel();
+    const stoppingCoremail = stopCoremailTask();
+    if (stoppingCoremail !== null) await stoppingCoremail;
     // The service was asked to leave already, or it has left. The user is not
     // kept waiting on it: after `failureStopWaitMs` the failure is shown anyway.
     if (context.runtime !== null && context.runtimeStopAttempted !== context.runtime) {
@@ -1634,6 +1693,8 @@ export function startShell(electron, options) {
         showFailure(error);
       }
     }
+    const stoppingCoremail = stopCoremailTask();
+    if (stoppingCoremail !== null) await stoppingCoremail;
     if (cliRepairing !== null) await cliRepairing;
     // The app leaves only once the web profile has. A stop that never completes keeps the app alive.
     if (context.runtime !== null) await context.runtime.stop();

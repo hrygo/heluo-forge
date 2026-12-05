@@ -50,6 +50,7 @@ import {
   shimEntryOf,
   storePreflight,
 } from '../scripts/init-enterprise-plugin.mjs';
+import { stageCoremailLauncher } from '../scripts/build-employee-package.mjs';
 import { readDshVersion } from '../scripts/lib/dsh-version.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { OFFICIAL_ROWS } from '../packages/forge-enterprise/src/reflow.mjs';
@@ -1525,6 +1526,508 @@ test('CLI：--help 退出 0；无参 --json 退出 1 且可解析', () => {
   const parsed = JSON.parse(failed.stdout.trim());
   assert.equal(parsed.ok, false);
   assert.equal(parsed.error.code, 'BAD_ARGUMENT');
+});
+
+function writeEmployeeCliFixture(t, { installCode } = {}) {
+  const root = tempRoot(t);
+  const employee = join(root, '员工包 with spaces');
+  const release = writeRelease(employee, { directory: 'enterprise-plugin' });
+  const installer = join(employee, 'installer', 'init-enterprise-plugin.mjs');
+  const component = join(employee, 'components', 'coremail');
+  mkdirSync(dirname(installer));
+  copyFileSync(SCRIPT, installer);
+  writeFileSync(join(employee, 'employee-manifest.json'), '{}');
+
+  const dsh = join(root, process.platform === 'win32' ? 'dsh.cmd' : 'dsh');
+  writeFileSync(join(root, 'fake-dsh.js'), `
+    const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+    const { join } = require('node:path');
+    const args = process.argv.slice(2);
+    const entry = ${JSON.stringify(ENTRY_PACKAGE)};
+    const version = ${JSON.stringify(release.metadata.entry.version)};
+    const installCode = ${installCode};
+    if (args[0] === '--profile' && args[1] && args[2] === '--dump-config' && args.length === 3) {
+      const profile = join(process.env.DSH_HOME, 'profiles', args[1]);
+      const manifestPath = join(profile, 'package.json');
+      if (installCode !== undefined && !existsSync(manifestPath)) {
+        mkdirSync(profile, { recursive: true });
+        writeFileSync(manifestPath, JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: [] } } }));
+      }
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      console.log(JSON.stringify({ plugins: Object.keys(manifest.dependencies).map((name) => ({ name })) }));
+    } else if (installCode !== undefined && args[0] === 'plugin' && args[1] === '--profile' &&
+      args[2] === 'web' && args[3] === 'add' && args[4] === ${JSON.stringify(release.tarballPath)} && args.length === 5) {
+      if (installCode !== 0) {
+        console.error('synthetic plugin add failure');
+        process.exit(installCode);
+      }
+      const profile = join(process.env.DSH_HOME, 'profiles', 'web');
+      const manifestPath = join(profile, 'package.json');
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      manifest.dependencies[entry] = 'file:' + args[4];
+      manifest.dsh.profile.bundles.push(entry);
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      const installed = join(profile, 'node_modules', ...entry.split('/'));
+      mkdirSync(installed, { recursive: true });
+      writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: entry, version }));
+    } else {
+      process.exit(9);
+    }
+  `);
+  if (process.platform === 'win32') {
+    writeFileSync(dsh, '@echo off\r\n"%FORGE_TEST_NODE%" "%~dp0\\fake-dsh.js" %*\r\n');
+  } else {
+    writeFileSync(dsh, `#!/bin/sh
+exec "$FORGE_TEST_NODE" "\${0%/*}/fake-dsh.js" "$@"
+`, { mode: 0o755 });
+  }
+  const pnpm = installCode === undefined ? undefined : writePnpm(root);
+  return { root, release, installer, component, dsh, pnpm };
+}
+
+function spawnEmployeeCli(fixture, {
+  profile = 'web',
+  selected = profile,
+  installed = true,
+  installer = fixture.installer,
+  release = fixture.release,
+  nodeArgs = [],
+  args = [],
+  json = true,
+  appData,
+} = {}) {
+  const home = join(fixture.root, 'home');
+  if (fixture.pnpm === undefined) {
+    writeProfile(fixture.root, {
+      profile,
+      ...(installed ? {
+        installedVersion: release.metadata.entry.version,
+        dependencies: { [ENTRY_PACKAGE]: `file:${release.tarballPath}` },
+        bundles: [ENTRY_PACKAGE],
+      } : {}),
+    });
+  }
+  const run = spawnSync(process.execPath, [
+    ...nodeArgs, installer, '--release', release.dir, '--profile', selected, '--dsh', fixture.dsh, ...(json ? ['--json'] : []), ...args,
+  ], {
+    env: {
+      DSH_HOME: join(home, '.dsh'),
+      FORGE_TEST_NODE: process.execPath,
+      SystemRoot: process.env.SystemRoot,
+      APPDATA: appData,
+      ...(fixture.pnpm === undefined ? {} : { PATH: fixture.pnpm }),
+    },
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  assert.ifError(run.error);
+  return run;
+}
+
+function runEmployeeCli(fixture, options = {}) {
+  const run = spawnEmployeeCli(fixture, options);
+  assert.equal(run.status, 0, run.stdout || run.stderr);
+  const result = JSON.parse(run.stdout);
+  assert.equal(result.ok, true);
+  assert.equal(result.profile, options.profile ?? 'web');
+  return result;
+}
+
+function writeEmployeeCoremail(fixture) {
+  mkdirSync(fixture.component, { recursive: true });
+  const manifest = join(fixture.component, 'manifest.json');
+  const asset = join(fixture.component, '组件 fixture.bin');
+  const bytes = 'original';
+  writeFileSync(manifest, '{}');
+  writeFileSync(asset, bytes);
+  const sums = join(dirname(dirname(fixture.component)), 'SHA256SUMS');
+  const entry = (content, name) => createHash('sha256').update(content).digest('hex') + '  components/coremail/' + name;
+  const sumTable = [entry('{}', 'manifest.json'), entry(bytes, '组件 fixture.bin')].join('\n') + '\n';
+  writeFileSync(sums, sumTable);
+  return { asset, bytes, sums, sumTable };
+}
+
+function writeEmployeePreparationDriver(fixture, outcome = 'staged') {
+  const driver = join(fixture.root, 'install-with-preparation.mjs');
+  writeFileSync(driver, `
+    import { writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    import { main } from ${JSON.stringify(pathToFileURL(fixture.installer).href)};
+
+    process.exitCode = await main(process.argv.slice(2), process.env, {
+      prepareCoremail: async ({ directory, profile, profileDirectory, artifact }) => {
+        writeFileSync(${JSON.stringify(join(fixture.root, 'preparation-attempt.json'))},
+          JSON.stringify({ directory, profile, profileDirectory, artifact }));
+        const status = ${JSON.stringify(outcome)};
+        if (status === 'throw') throw new Error('private fixture detail');
+        if (status === 'staged') {
+          writeFileSync(join(profileDirectory, 'fixture-coremail-receipt.json'), JSON.stringify({ status, profile }));
+        }
+        return { status, reason: 'private fixture detail', receipt: 'private fixture detail' };
+      },
+    });
+  `);
+  return driver;
+}
+
+test('包内员工 CLI 在 Web 冷装及同版复用后调用 Coremail 准备器并单独报告结果', (t) => {
+  const fixture = writeEmployeeCliFixture(t, { installCode: 0 });
+  writeEmployeeCoremail(fixture);
+  const installer = writeEmployeePreparationDriver(fixture);
+  const profileDirectory = join(fixture.root, 'home', '.dsh', 'profiles', 'web');
+  const attempt = join(fixture.root, 'preparation-attempt.json');
+  const receipt = join(profileDirectory, 'fixture-coremail-receipt.json');
+
+  for (const expected of ['installed', 'already-installed']) {
+    const run = spawnEmployeeCli(fixture, { installer, selected: 'auto', args: ['--install-host'] });
+    assert.equal(run.status, 0, run.stdout || run.stderr);
+    assert.doesNotMatch(run.stdout + run.stderr, /private fixture detail/u);
+    const result = JSON.parse(run.stdout);
+    assert.equal(result.status, expected);
+    assert.equal(result.artifact.identity, 'confirmed');
+    assert.equal(result.coremailRuntime.status, 'passed');
+    assert.deepEqual(result.coremailPreparation, { status: 'staged' });
+    assert.deepEqual(JSON.parse(readFileSync(attempt, 'utf8')), {
+      directory: realpathSync(dirname(fixture.release.dir)),
+      profile: 'web',
+      profileDirectory,
+      artifact: {
+        version: fixture.release.metadata.entry.version,
+        sha256: fixture.release.metadata.tarball.sha256,
+      },
+    });
+    assert.deepEqual(JSON.parse(readFileSync(receipt, 'utf8')), { status: 'staged', profile: 'web' });
+    rmSync(attempt);
+  }
+
+  const publicRun = runEmployeeCli(fixture, { selected: 'auto' });
+  assert.equal(publicRun.coremailRuntime.status, 'passed');
+  assert.equal(Object.hasOwn(publicRun, 'coremailPreparation'), false);
+  assert.equal(existsSync(attempt), false);
+});
+
+test('包内员工 CLI 仅执行原装安装器固定的 Coremail 准备文件', (t) => {
+  const fixture = writeEmployeeCliFixture(t, { installCode: 0 });
+  const { sums, sumTable } = writeEmployeeCoremail(fixture);
+  const installer = dirname(fixture.installer);
+  const attempt = join(fixture.root, 'package-preparation-attempt');
+  const appData = join(fixture.root, 'Windows Roaming AppData');
+  const run = () => runEmployeeCli(fixture, { appData });
+  const approval = { enterpriseProfileSha256: 'a'.repeat(64), recipientPolicySha256: 'b'.repeat(64), closureSha256: 'c'.repeat(64) };
+  const sources = new Map([
+    ['prepare-coremail.mjs', `import { writeFileSync } from 'node:fs';
+      import assert from 'node:assert/strict';
+      import { fileURLToPath } from 'node:url';
+      import './lib/bundle-archive.mjs';
+      import './lib/coremail-trust.mjs';
+      assert.deepEqual(process.argv.slice(5), ${JSON.stringify(Object.values(approval))});
+      assert.equal(process.env.APPDATA, ${JSON.stringify(appData)});
+      writeFileSync(${JSON.stringify(attempt)}, fileURLToPath(import.meta.url));
+      console.log('staged');`],
+    ['lib/bundle-archive.mjs', 'export {};'],
+    ['lib/coremail-trust.mjs', 'export {};'],
+  ]);
+  const launcherSource = join(fixture.root, 'launcher-source');
+  mkdirSync(join(launcherSource, 'lib'), { recursive: true });
+  for (const [member, source] of sources) writeFileSync(join(launcherSource, member), source);
+  stageCoremailLauncher(dirname(installer), launcherSource, approval);
+  const writeChecksums = () => writeFileSync(sums, sumTable + [...sources.keys()].map((member) => {
+    const digest = createHash('sha256').update(readFileSync(join(installer, member))).digest('hex');
+    return `${digest}  installer/${member}\n`;
+  }).join(''));
+  writeChecksums();
+  const clean = run();
+  assert.deepEqual(clean.coremailPreparation, { status: 'staged' });
+  const executed = readFileSync(attempt, 'utf8');
+  assert.notEqual(executed, realpathSync(join(installer, 'prepare-coremail.mjs')));
+  assert.equal(existsSync(executed), false);
+  rmSync(attempt);
+
+  function assertPreparationRejected(member) {
+    const rejected = run();
+    assert.equal(rejected.status, 'already-installed');
+    assert.equal(rejected.artifact.identity, 'confirmed');
+    assert.equal(rejected.coremailRuntime.status, 'passed');
+    assert.deepEqual(rejected.coremailPreparation, { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' });
+    assert.equal(existsSync(attempt), false, member);
+  }
+
+  for (const [member, source] of sources) {
+    const path = join(installer, member);
+    writeFileSync(path, `${source.slice(0, -1)} `);
+    assertPreparationRejected(member);
+    writeChecksums();
+    assertPreparationRejected(member);
+    writeFileSync(path, source);
+    writeChecksums();
+  }
+});
+
+test('包内员工 CLI 保留核心成功并脱敏报告 Coremail 准备失败，重跑可恢复', (t) => {
+  const fixture = writeEmployeeCliFixture(t, { installCode: 0 });
+  writeEmployeeCoremail(fixture);
+  const profile = join(fixture.root, 'home', '.dsh', 'profiles', 'web');
+  const record = join(profile, '.heluo-enterprise-install.json');
+  const receipt = join(profile, 'fixture-coremail-receipt.json');
+
+  for (const outcome of ['throw', 'unknown']) {
+    const installer = writeEmployeePreparationDriver(fixture, outcome);
+    const run = spawnEmployeeCli(fixture, { installer });
+    assert.equal(run.status, 0, run.stdout || run.stderr);
+    assert.doesNotMatch(run.stdout + run.stderr, /private fixture detail/u);
+    const result = JSON.parse(run.stdout);
+    assert.equal(result.coremailRuntime.status, 'passed');
+    assert.deepEqual(result.coremailPreparation, { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' });
+    assert.equal(existsSync(receipt), false);
+  }
+  const failedText = spawnEmployeeCli(fixture, { installer: writeEmployeePreparationDriver(fixture, 'throw'), json: false });
+  assert.equal(failedText.status, 0, failedText.stdout || failedText.stderr);
+  assert.match(failedText.stdout, /Coremail 离线准备失败（COMPONENT_PREPARATION_FAILED）/u);
+  assert.doesNotMatch(failedText.stdout + failedText.stderr, /private fixture detail/u);
+  const core = readFileSync(record, 'utf8');
+  const installer = writeEmployeePreparationDriver(fixture);
+  const recovered = runEmployeeCli(fixture, { installer });
+  assert.equal(recovered.status, 'already-installed');
+  assert.deepEqual(recovered.coremailPreparation, { status: 'staged' });
+  assert.equal(readFileSync(record, 'utf8'), core);
+  assert.ok(existsSync(receipt));
+});
+
+test('包内员工 CLI 只为通过预检且制品一致的已安装 Web 执行 Coremail 准备', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  const installer = writeEmployeePreparationDriver(fixture);
+  const attempt = join(fixture.root, 'preparation-attempt.json');
+
+  function assertSkipped(run) {
+    assert.equal(run.status, 0, run.stdout || run.stderr);
+    const result = JSON.parse(run.stdout);
+    assert.equal(Object.hasOwn(result, 'coremailPreparation'), false);
+    assert.equal(existsSync(attempt), false);
+    return result;
+  }
+
+  assert.equal(Object.hasOwn(assertSkipped(spawnEmployeeCli(fixture, { installer })), 'coremailRuntime'), false);
+  writeEmployeeCoremail(fixture);
+  const unconfirmed = assertSkipped(spawnEmployeeCli(fixture, { installer }));
+  assert.equal(unconfirmed.artifact.identity, 'unconfirmed');
+  assert.equal(unconfirmed.coremailRuntime.status, 'passed');
+  assert.equal(assertSkipped(spawnEmployeeCli(fixture, { installer, profile: 'uat' })).profile, 'uat');
+  assert.equal(assertSkipped(spawnEmployeeCli(fixture, { installer, args: ['--dry-run'] })).status, 'dry-run');
+
+  const confirmed = writeEmployeeCliFixture(t, { installCode: 0 });
+  const { asset } = writeEmployeeCoremail(confirmed);
+  assert.equal(runEmployeeCli(confirmed).artifact.identity, 'confirmed');
+  const confirmedInstaller = writeEmployeePreparationDriver(confirmed);
+  const runtimeFailure = spawnEmployeeCli(confirmed, { installer: confirmedInstaller, nodeArgs: ['--no-experimental-sqlite'] });
+  assert.equal(runtimeFailure.status, 0, runtimeFailure.stdout || runtimeFailure.stderr);
+  assert.deepEqual(JSON.parse(runtimeFailure.stdout).coremailRuntime, { status: 'failed', reason: 'SQLITE_UNAVAILABLE' });
+  assert.equal(Object.hasOwn(JSON.parse(runtimeFailure.stdout), 'coremailPreparation'), false);
+  writeFileSync(asset, 'modified');
+  const integrityFailure = spawnEmployeeCli(confirmed, { installer: confirmedInstaller });
+  assert.equal(integrityFailure.status, 0, integrityFailure.stdout || integrityFailure.stderr);
+  assert.deepEqual(JSON.parse(integrityFailure.stdout).coremailRuntime, { status: 'failed', reason: 'COMPONENT_DIGEST_MISMATCH' });
+  assert.equal(Object.hasOwn(JSON.parse(integrityFailure.stdout), 'coremailPreparation'), false);
+  assert.equal(existsSync(join(confirmed.root, 'preparation-attempt.json')), false);
+
+  const failed = writeEmployeeCliFixture(t, { installCode: 17 });
+  writeEmployeeCoremail(failed);
+  const coreFailure = spawnEmployeeCli(failed, { installer: writeEmployeePreparationDriver(failed) });
+  assert.equal(coreFailure.status, 1, coreFailure.stdout || coreFailure.stderr);
+  const result = JSON.parse(coreFailure.stdout);
+  assert.equal(result.error.code, 'INSTALL_FAILED');
+  assert.equal(Object.hasOwn(result, 'coremailPreparation'), false);
+  assert.equal(existsSync(join(failed.root, 'preparation-attempt.json')), false);
+});
+
+test('包内员工 CLI 打开载荷后发现父目录身份改变时跳过 Coremail 准备', (t) => {
+  const fixture = writeEmployeeCliFixture(t, { installCode: 0 });
+  const { asset } = writeEmployeeCoremail(fixture);
+  const canonicalAsset = realpathSync(asset);
+  const preload = join(fixture.root, 'observe-directory-change.mjs');
+  writeFileSync(preload, `
+    import fs from 'node:fs/promises';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { lstat, open } = fs;
+    let opened = false;
+    fs.open = async (path, ...args) => {
+      const handle = await open(path, ...args);
+      if (path === ${JSON.stringify(canonicalAsset)}) opened = true;
+      return handle;
+    };
+    fs.lstat = async (path, ...args) => {
+      const info = await lstat(path, ...args);
+      if (!opened || path !== ${JSON.stringify(dirname(canonicalAsset))}) return info;
+      return { isDirectory: () => true, dev: info.dev, ino: info.ino + (typeof info.ino === 'bigint' ? 1n : 1) };
+    };
+    syncBuiltinESMExports();
+  `);
+
+  const result = runEmployeeCli(fixture, {
+    installer: writeEmployeePreparationDriver(fixture),
+    nodeArgs: ['--import', pathToFileURL(preload).href],
+  });
+  assert.deepEqual(result.coremailRuntime, { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' });
+  assert.equal(Object.hasOwn(result, 'coremailPreparation'), false);
+  assert.equal(existsSync(join(fixture.root, 'preparation-attempt.json')), false);
+});
+
+test('包内员工 CLI 冷装 web 成功并完成 Coremail 运行时预检', (t) => {
+  const fixture = writeEmployeeCliFixture(t, { installCode: 0 });
+  writeEmployeeCoremail(fixture);
+
+  const result = runEmployeeCli(fixture, { selected: 'auto', args: ['--install-host'] });
+
+  assert.equal(result.status, 'installed');
+  assert.deepEqual(result.verified, { exitCode: 0, dumpConfig: true, profileAligned: true });
+  assert.deepEqual(result.coremailRuntime, {
+    status: 'passed', node: process.versions.node, sqlite: process.versions.sqlite,
+  });
+  const profile = join(fixture.root, 'home', '.dsh', 'profiles', 'web');
+  assert.ok(existsSync(join(profile, '.heluo-enterprise-install.json')));
+});
+
+test('包内员工 CLI 冷装核心失败时保留失败结果并跳过 Coremail', (t) => {
+  const fixture = writeEmployeeCliFixture(t, { installCode: 17 });
+  writeEmployeeCoremail(fixture);
+
+  const run = spawnEmployeeCli(fixture, { selected: 'auto', args: ['--install-host'] });
+
+  assert.equal(run.status, 1, run.stdout || run.stderr);
+  const result = JSON.parse(run.stdout);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'INSTALL_FAILED');
+  assert.match(result.error.message, /17.*synthetic plugin add failure/u);
+  assert.equal(Object.hasOwn(result, 'coremailRuntime'), false);
+  const profile = join(fixture.root, 'home', '.dsh', 'profiles', 'web');
+  const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'));
+  assert.deepEqual(manifest.dependencies, {});
+  assert.equal(existsSync(join(profile, '.heluo-enterprise-install.json')), false);
+});
+
+test('包内员工 CLI 对已安装 web profile 实测 Node 24 LTS 与 SQLite', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  writeEmployeeCoremail(fixture);
+
+  const result = runEmployeeCli(fixture, { selected: 'auto' });
+  assert.equal(result.status, 'already-installed');
+  assert.deepEqual(result.coremailRuntime, {
+    status: 'passed',
+    node: process.versions.node,
+    sqlite: process.versions.sqlite,
+  });
+});
+
+test('包内员工 CLI 的 Node 禁用 SQLite 时保留核心安装结果', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  writeEmployeeCoremail(fixture);
+
+  const result = runEmployeeCli(fixture, { nodeArgs: ['--no-experimental-sqlite'] });
+  assert.equal(result.status, 'already-installed');
+  assert.deepEqual(result.coremailRuntime, { status: 'failed', reason: 'SQLITE_UNAVAILABLE' });
+});
+
+test('员工 Web 先核验包内组件摘要，失败保留核心安装，恢复后可重试', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  const { asset, bytes, sums, sumTable } = writeEmployeeCoremail(fixture);
+  const checkFailure = (reason) => {
+    const result = runEmployeeCli(fixture, { nodeArgs: ['--no-experimental-sqlite'] });
+    assert.equal(result.status, 'already-installed');
+    assert.deepEqual(result.coremailRuntime, { status: 'failed', reason });
+  };
+  writeFileSync(asset, 'tampered');
+  checkFailure('COMPONENT_DIGEST_MISMATCH');
+  writeFileSync(asset, bytes);
+
+  writeFileSync(sums, sumTable + sumTable);
+  checkFailure('COMPONENT_CHECKSUM_INVALID');
+  rmSync(sums);
+  checkFailure('COMPONENT_CHECKSUM_INVALID');
+  writeFileSync(sums, sumTable);
+
+  const outside = join(fixture.root, 'outside runtime');
+  const linked = join(fixture.component, 'runtime');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'asset.bin'), bytes);
+  symlinkSync(outside, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  writeFileSync(sums, sumTable + digest + '  components/coremail/runtime/asset.bin\n');
+  checkFailure('COMPONENT_LAYOUT_INVALID');
+  rmSync(linked);
+  writeFileSync(sums, sumTable);
+
+  rmSync(asset);
+  checkFailure('COMPONENT_LAYOUT_INVALID');
+  rmSync(fixture.component, { recursive: true });
+  checkFailure('COMPONENT_LAYOUT_INVALID');
+
+  writeEmployeeCoremail(fixture);
+  const repaired = runEmployeeCli(fixture);
+  assert.equal(repaired.status, 'already-installed');
+  assert.equal(repaired.coremailRuntime.status, 'passed');
+});
+
+test('包内员工 CLI 拒绝组件目录链接和非普通清单文件', async (t) => {
+  await t.test('链接指向包外的普通组件目录', (t) => {
+    const fixture = writeEmployeeCliFixture(t);
+    const outside = join(fixture.root, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'manifest.json'), '{}');
+    mkdirSync(dirname(fixture.component));
+    symlinkSync(outside, fixture.component, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const result = runEmployeeCli(fixture, { nodeArgs: ['--no-experimental-sqlite'] });
+    assert.equal(result.status, 'already-installed');
+    assert.deepEqual(result.coremailRuntime, { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' });
+  });
+
+  await t.test('组件清单被目录占用', (t) => {
+    const fixture = writeEmployeeCliFixture(t);
+    mkdirSync(join(fixture.component, 'manifest.json'), { recursive: true });
+
+    const result = runEmployeeCli(fixture, { nodeArgs: ['--no-experimental-sqlite'] });
+    assert.equal(result.status, 'already-installed');
+    assert.deepEqual(result.coremailRuntime, { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' });
+  });
+});
+
+test('包内员工 CLI 对旧包、自定义 profile 和演练保留既有结果', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  const legacy = runEmployeeCli(fixture);
+  assert.equal(legacy.status, 'already-installed');
+  assert.equal(Object.hasOwn(legacy, 'coremailRuntime'), false);
+
+  mkdirSync(fixture.component, { recursive: true });
+  writeFileSync(join(fixture.component, 'manifest.json'), '{}');
+  const custom = runEmployeeCli(fixture, { profile: 'uat' });
+  assert.equal(custom.status, 'already-installed');
+  assert.equal(Object.hasOwn(custom, 'coremailRuntime'), false);
+
+  const existingDryRun = runEmployeeCli(fixture, { args: ['--dry-run'] });
+  assert.equal(existingDryRun.status, 'dry-run');
+  assert.equal(Object.hasOwn(existingDryRun, 'coremailRuntime'), false);
+
+  // An empty profile must be isolated from the fixture's installed web version.
+  const fresh = writeEmployeeCliFixture(t);
+  mkdirSync(fresh.component, { recursive: true });
+  writeFileSync(join(fresh.component, 'manifest.json'), '{}');
+  const freshDryRun = runEmployeeCli(fresh, { installed: false, args: ['--dry-run'] });
+  assert.equal(freshDryRun.status, 'dry-run');
+  assert.equal(Object.hasOwn(freshDryRun, 'coremailRuntime'), false);
+});
+
+test('员工 CLI 不将独立脚本或另一份 release 视为当前员工包', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  mkdirSync(fixture.component, { recursive: true });
+  writeFileSync(join(fixture.component, 'manifest.json'), '{}');
+
+  const standalone = runEmployeeCli(fixture, { installer: SCRIPT });
+  assert.equal(standalone.status, 'already-installed');
+  assert.equal(Object.hasOwn(standalone, 'coremailRuntime'), false);
+
+  const separateRelease = writeRelease(fixture.root, { directory: 'other-release' });
+  const mismatched = runEmployeeCli(fixture, { release: separateRelease });
+  assert.equal(mismatched.status, 'already-installed');
+  assert.equal(Object.hasOwn(mismatched, 'coremailRuntime'), false);
 });
 
 function writeSecretBundle(dir, { secret = Buffer.from('corp-secret-value\n'), overrides = {}, skipSecret = false } = {}) {
