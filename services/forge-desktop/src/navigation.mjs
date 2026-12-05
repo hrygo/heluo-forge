@@ -41,7 +41,10 @@ export function classifyTarget(target, { origin } = {}) {
   return url.origin === origin ? 'load' : 'external';
 }
 
-/** No permission request is granted: camera, microphone, notifications and every other kind. */
-export function permissionAllowed() {
-  return false;
+/** Only clipboard writes from a trusted main-frame document are eligible. */
+export function permissionAllowed(permission, details, isTrustedPage) {
+  return permission === 'clipboard-sanitized-write'
+    && details?.isMainFrame === true
+    && typeof details.requestingUrl === 'string'
+    && isTrustedPage?.(details.requestingUrl) === true;
 }

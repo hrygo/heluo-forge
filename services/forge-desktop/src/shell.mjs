@@ -1443,8 +1443,17 @@ export function startShell(electron, options) {
       guard(url);
       return { action: 'deny' };
     });
-    electron.session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permissionAllowed(permission)));
-    electron.session.defaultSession.setPermissionCheckHandler(() => permissionAllowed());
+    const isTrustedClipboardPage = (url) => context.onStatusPage
+      ? parseShellPageUrl(url, options.statusPage) !== null
+      : context.workspaceLoaded && classifyTarget(url, { origin: context.trustedOrigin }) === 'load';
+    const allowsPermission = (contents, permission, details) => contents === workspace
+      && !context.quitting && permissionAllowed(permission, details, isTrustedClipboardPage);
+    electron.session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+      callback(allowsPermission(contents, permission, details));
+    });
+    electron.session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
+      return allowsPermission(contents, permission, details);
+    });
     window.on('close', (event) => {
       void iamLogin.cancel();
       const action = closeAction({ platform, trayAttached: context.tray !== null });

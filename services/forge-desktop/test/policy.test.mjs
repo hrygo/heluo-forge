@@ -82,8 +82,8 @@ test('the window loads only the local service; other web addresses go out; every
   }
 });
 
-test('no permission is ever granted', () => {
-  for (const kind of ['media', 'geolocation', 'notifications', 'fullscreen', 'clipboard-read', 'pointerLock', 'openExternal', 'unknown']) {
+test('the default policy denies every permission without a trusted page', () => {
+  for (const kind of ['media', 'geolocation', 'notifications', 'fullscreen', 'clipboard-read', 'clipboard-sanitized-write', 'pointerLock', 'openExternal', 'unknown']) {
     assert.equal(permissionAllowed(kind), false);
   }
 });
