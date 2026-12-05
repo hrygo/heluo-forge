@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.12.5 |
+| 版本 | V0.12.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -163,6 +163,7 @@
 |---|---|---|
 | `HELUO_IAM_AUTH_MODE` | `authMode` | 认证模式 |
 | `HELUO_IAM_ISSUER` | 不注入 | 不配置该键：签发方由 Discovery 文档提供；与 `discoveryUrl` 并存时 IAM 插件拒绝 |
+| `HELUO_IAM_DISPLAY_NAME` | 员工包 `desktop-presentation.json` 的 `iamDisplayName`（不入 patch 层） | 登录工具条显示的平台名；缺省为「统一身份认证平台」，最长 40 字符，不得含控制字符；值非法时构建失败 |
 | `HELUO_IAM_DISCOVERY_URL` | `discoveryUrl` | Discovery 文档提供 issuer |
 | `HELUO_IAM_REVOCATION_ENDPOINT` | `revocationEndpoint` | 完整端点地址，不带查询参数；由 IAM 方提供 |
 | `HELUO_IAM_CLIENT_ID` | `clientId` | IAM 登记的客户端标识 |

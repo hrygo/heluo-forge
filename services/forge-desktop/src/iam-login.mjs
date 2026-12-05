@@ -10,6 +10,8 @@ const TOOLBAR_HEIGHT = 52;
 // numbers are P0 candidates (PLAN-037 §3.3) and change only with that evidence.
 const VIEWPORT_WIDTH = 1280;
 const MIN_ZOOM = 0.7;
+// What the toolbar calls the identity platform when the package names no other.
+const DEFAULT_DISPLAY_NAME = '统一身份认证平台';
 const HOST_TIMEOUT_MS = 30_000;
 const CANCEL_TIMEOUT_MS = 5_000;
 const API_PREFIX = '/api/forge-iam';
@@ -60,7 +62,8 @@ const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doct
 :root { color-scheme: light dark; font: 14px system-ui, sans-serif }
 body { box-sizing: border-box; margin: 0; padding: 0 16px; display: flex; align-items: center;
   justify-content: space-between; height: ${TOOLBAR_HEIGHT}px; border-bottom: 1px solid GrayText }
-.site { margin-left: 10px; font-size: 12px; color: GrayText; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.site { margin-left: 4px; font-size: 12px; color: GrayText; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.site:not(:empty)::before { content: ' · ' }
 button { font: inherit; color: ButtonText; background: ButtonFace; padding: 6px 10px; border: 1px solid GrayText; border-radius: 6px }
 </style>
 <body><span><span id="label">正在准备企业登录</span><span class="site" id="site"></span></span><button id="cancel" type="button">取消登录</button>
@@ -77,6 +80,15 @@ function statusScript(label, site) {
   site.textContent = ${JSON.stringify(site)};
   return true;
 })();`;
+}
+
+/** The site the user is about to sign in at, without the scheme or any path. */
+function hostOf(origin) {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return '';
+  }
 }
 
 function oneParameter(url, name) {
@@ -182,7 +194,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     return true;
   }
 
-  function open({ owner, workspace, origin }) {
+  function open({ owner, workspace, origin, displayName }) {
     if (active !== null) {
       focus();
       return;
@@ -200,6 +212,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     let requested = false;
     let lastNormalSize = null;
     let shown = false;
+    const platformName = typeof displayName === 'string' && displayName.trim() !== '' ? displayName.trim() : DEFAULT_DISPLAY_NAME;
     const workspaceSession = workspace.session;
 
     /** The display the owner is on, or the primary one where the platform keeps windows there. */
@@ -484,9 +497,10 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         }
         timer = setTimeout(() => finish('timeout'), remainingMs);
         timer.unref?.();
-        // The target is shown before its page loads; only its origin is told, never the address.
+        // The platform and its site are shown before the page loads; only the
+        // origin's host is shown, never the address or its query.
         try {
-          await setStatus('认证站点', target.authorization.origin);
+          await setStatus(platformName, hostOf(target.authorization.origin));
         } catch {
           finish('failed', '企业登录窗口初始化失败，请重试，如仍失败请联系管理员。', {
             stage: 'toolbar-load',

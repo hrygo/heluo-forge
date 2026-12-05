@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
@@ -522,12 +522,17 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
   // `assets` reuses a package that already exists (typically one a first run consumed).
   const pkg = assets === undefined ? employeePackage(join(root, 'assets'), { version }) : { directory: assets, consumeSecret() {} };
+  if (iamDisplayName !== undefined) {
+    const content = JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName });
+    writeFileSync(join(pkg.directory, 'desktop-presentation.json'), content);
+    appendFileSync(join(pkg.directory, 'SHA256SUMS'), `${sha256Of(content)}  desktop-presentation.json\n`);
+  }
   const processes = [];
   const installs = [];
   const exec = () => {};
@@ -836,7 +841,9 @@ test('the toolbar shows only the verified origin and the sign-in page is never s
   const modal = fx.windows[1];
   const status = modal.webContents.probes ?? [];
   assert.equal(status.length, 1, 'the target is announced once, before the page loads');
-  assert.ok(status[0].includes('https://iam.corp.example'));
+  assert.ok(status[0].includes('统一身份认证平台'), 'the toolbar names the platform');
+  assert.ok(status[0].includes('iam.corp.example'), 'and the site, without the scheme');
+  assert.equal(status[0].includes('https://'), false);
   assert.equal(status[0].includes('/authorize'), false);
   assert.equal(status[0].includes(iamState), false);
   assert.equal(modal.page.webContents.probes, undefined, 'the sign-in page is not injected into');
@@ -869,6 +876,30 @@ test('a toolbar update that finishes after the window closes is discarded', asyn
   assert.deepEqual(modal.page.webContents.loads, [], 'no page is loaded after the window is gone');
   assert.equal(iam.requests.at(-1).url, `${ORIGIN}/api/forge-iam/cancel`);
   assert.equal(fx.messages.length, 0, 'a cancelled attempt stays quiet');
+});
+
+test('the package can name the sign-in platform without touching the IAM plugin', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch }, iamDisplayName: '集团统一认证' });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const status = fx.windows[1].webContents.probes ?? [];
+  assert.ok(status[0].includes('集团统一认证'));
+  assert.equal(status[0].includes('统一身份认证平台'), false, 'the package name replaces the default');
+  assert.ok(status[0].includes('iam.corp.example'));
+});
+
+test('a broken presentation record falls back to the product default', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch }, iamDisplayName: '' });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const status = fx.windows[1].webContents.probes ?? [];
+  assert.ok(status[0].includes('统一身份认证平台'));
 });
 
 test('the last user-chosen size is remembered and restored on the next sign-in', async (t) => {

@@ -18,6 +18,12 @@ export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
 const CLIENT_SECRET_BINDING_PATH = 'enterprise-plugin/client-secret.json';
 export const DESKTOP_IAM_CONFIG_FILE = 'desktop-iam.json';
 export const DESKTOP_IAM_CONFIG_SCHEMA = 'heluo-desktop-iam/1';
+export const DESKTOP_PRESENTATION_FILE = 'desktop-presentation.json';
+export const DESKTOP_PRESENTATION_SCHEMA = 'heluo-desktop-presentation/1';
+/** Long enough for a real platform name, short enough for the sign-in toolbar. */
+export const DISPLAY_NAME_MAX_LENGTH = 40;
+// eslint-disable-next-line no-control-regex
+const DISPLAY_NAME_CONTROL_CHARS = /[\u0000-\u001f\u007f]/u;
 const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
 const ENGINEERING_MANIFEST = 'engineering-plugin/bundle-manifest.json';
 const CLI_HELPER_PATH = 'installer/cli-registration.mjs';
@@ -179,6 +185,12 @@ export function inspectEmployeePackage(directory) {
       problems.push(`${DESKTOP_IAM_CONFIG_FILE} is not a regular file of the package`);
     }
   }
+  if (!absent(join(root, DESKTOP_PRESENTATION_FILE))) {
+    requiredCovered.push(DESKTOP_PRESENTATION_FILE);
+    if (!regularFileWithin(root, DESKTOP_PRESENTATION_FILE)) {
+      problems.push(`${DESKTOP_PRESENTATION_FILE} is not a regular file of the package`);
+    }
+  }
   for (const relative of requiredCovered) {
     if (relative !== SUMS_FILE && !listed.has(relative)) problems.push(`${relative} is not covered by ${SUMS_FILE}`);
   }
@@ -232,6 +244,28 @@ export function readDesktopIamPolicy(directory) {
     return { allowedHttpOrigin: parsed.origin };
   } catch {
     return { allowedHttpOrigin: null };
+  }
+}
+
+/**
+ * Read optional `desktop-presentation.json` from a verified employee package
+ * directory. Returns `{ iamDisplayName: null }` when absent or invalid, so the
+ * shell falls back to the product default rather than showing a name it cannot
+ * trust.
+ */
+export function readDesktopPresentation(directory) {
+  if (typeof directory !== 'string' || directory === '') return { iamDisplayName: null };
+  try {
+    const raw = JSON.parse(readFileSync(join(resolve(directory), DESKTOP_PRESENTATION_FILE), 'utf8'));
+    if (raw?.schema !== DESKTOP_PRESENTATION_SCHEMA || typeof raw?.iamDisplayName !== 'string') {
+      return { iamDisplayName: null };
+    }
+    const iamDisplayName = raw.iamDisplayName.trim();
+    if (iamDisplayName === '' || iamDisplayName.length > DISPLAY_NAME_MAX_LENGTH) return { iamDisplayName: null };
+    if (DISPLAY_NAME_CONTROL_CHARS.test(iamDisplayName)) return { iamDisplayName: null };
+    return { iamDisplayName };
+  } catch {
+    return { iamDisplayName: null };
   }
 }
 

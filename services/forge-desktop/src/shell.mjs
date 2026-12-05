@@ -14,6 +14,7 @@ import {
   invalidatePreviousFirstRunMarker,
   locateEnterpriseAssets,
   readDesktopIamPolicy,
+  readDesktopPresentation,
   readFirstRunMarker,
   repairProfileCli,
   writeFirstRunMarker,
@@ -206,6 +207,8 @@ export function startShell(electron, options) {
     workspaceLoaded: false,
     trustedOrigin: null,
     allowedHttpOrigin: options.allowedHttpOrigin ?? null,
+    // The sign-in toolbar's platform name; null means the product default.
+    iamDisplayName: null,
     onStatusPage: false,
     statusAction: null,
     statusLoad: null,
@@ -670,6 +673,15 @@ export function startShell(electron, options) {
   async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
     await ensureEnv();
     if (context.quitting) return { started: false, code: 'STOPPED' };
+    if (context.iamDisplayName === null) {
+      // What the sign-in toolbar calls the identity platform; an unreadable
+      // package keeps the built-in default rather than showing a guess.
+      try {
+        context.iamDisplayName = readDesktopPresentation(locateEnterpriseAssets({ candidates: assetsCandidates }).directory).iamDisplayName;
+      } catch {
+        context.iamDisplayName = null;
+      }
+    }
     if (context.allowedHttpOrigin === null || (context.updater === null && typeof options.resolveUpdater === 'function')) {
       // Optional asset policy discovery must never block an already-initialized workspace if assets are absent or invalid.
       try {
@@ -1420,7 +1432,7 @@ export function startShell(electron, options) {
           || event.url !== `${origin}${DESKTOP_IAM_SIGN_IN_PATH}` || event.isMainFrame !== true
           || !event.frame || event.frame !== workspace.mainFrame || event.initiator !== event.frame
           || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
-      iamLogin.open({ owner: window, workspace, origin });
+      iamLogin.open({ owner: window, workspace, origin, displayName: context.iamDisplayName ?? undefined });
     });
     workspace.on('destroyed', () => void iamLogin.cancel());
     // The local web profile loads in this view. Ordinary external web links

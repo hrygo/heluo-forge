@@ -99,6 +99,7 @@ jobs:
           PRIVATE_BUILD: ${{ inputs.private_build || '1' }}
           HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
           HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
+          HELUO_IAM_DISPLAY_NAME: ${{ secrets.HELUO_IAM_DISPLAY_NAME }}
           HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
           HELUO_IAM_REVOCATION_ENDPOINT: ${{ secrets.HELUO_IAM_REVOCATION_ENDPOINT }}
           HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_CLIENT_ID }}
