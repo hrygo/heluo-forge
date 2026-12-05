@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { fail } from './errors.mjs';
+import { ASSETS_DIR } from './layout.mjs';
 
 // Same names as the unified build writes (`scripts/build-employee-package.mjs`
 // and `scripts/release-delivery.mjs`). The contract test beside the repository
@@ -12,7 +13,7 @@ export const EMPLOYEE_PACKAGE_SCHEMA = 'heluo-employee-package/1';
 export const MANIFEST_FILE = 'employee-manifest.json';
 export const SUMS_FILE = 'SHA256SUMS';
 export const INSTALLER_PATH = 'installer/init-enterprise-plugin.mjs';
-/** The one file of the package that may be gone: the installer removes it once the secret is in the store. */
+/** Writable deliveries may remove this file after the secret is in the store. */
 export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
 const CLIENT_SECRET_BINDING_PATH = 'enterprise-plugin/client-secret.json';
 export const DESKTOP_IAM_CONFIG_FILE = 'desktop-iam.json';
@@ -279,6 +280,27 @@ export function locateEnterpriseAssets({ candidates = [] } = {}) {
   return { ...identified, ...inspected };
 }
 
+/** The installed Linux package owns its embedded source across employee profiles. */
+export function isManagedDebSecretSource(directory, {
+  platform = process.platform, resourcesPath = process.resourcesPath, stat = lstatSync,
+} = {}) {
+  if (platform !== 'linux' || typeof resourcesPath !== 'string' || !isAbsolute(resourcesPath) || typeof directory !== 'string') return false;
+  const source = resolve(directory);
+  if (source !== join(resourcesPath, ASSETS_DIR, 'enterprise-plugin')) return false;
+  try {
+    const file = stat(join(source, basename(CLIENT_SECRET_PATH)));
+    if (!file.isFile() || file.uid !== 0 || (file.mode & 0o022) !== 0) return false;
+    // Every ancestor must resist replacement by an unprivileged user.
+    for (let path = source; path !== dirname(path); path = dirname(path)) {
+      const entry = stat(path);
+      if (!entry.isDirectory() || entry.uid !== 0 || (entry.mode & 0o022) !== 0) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // A first-run marker is not a credential or proof of today's configuration.
 // Re-read the selected profile through the verifier paired with the app; the
 // employee installer is only used to initialize, never to decide later readiness.
@@ -371,6 +393,7 @@ export async function discardRestoredDeliverySecret({ candidates, markerPath, pr
   if (assets.manifestDigest !== marker.manifestDigest || assets.secretDeliveryDigest !== marker.secretDeliveryDigest) {
     fail('IAM_SECRET_DELIVERY_CHANGED', 'the re-extracted IAM delivery differs from the verified delivery already consumed by this profile');
   }
+  if (isManagedDebSecretSource(assets.pluginDirectory)) return;
   if (credentialStoreUsesDefaults !== true || typeof profileDir !== 'string' || typeof scriptExec !== 'function'
     || !SHA256.test(marker.clientSecretScopeDigest ?? '')) return false;
   const { clientSecretRef } = JSON.parse(readFileSync(join(assets.directory, CLIENT_SECRET_BINDING_PATH), 'utf8'));
@@ -674,6 +697,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     ...(scriptExec === undefined ? {} : { scriptExec }),
     ...(cli === null ? {} : { cli }),
     ...(assets.manifestDigest === undefined ? {} : { desktopArchiveDigest: assets.manifestDigest }),
+    ...(isManagedDebSecretSource(assets.pluginDirectory) ? { retainSecretSource: true } : {}),
   });
   const failure = outcome?.result?.error;
   const code = typeof failure?.code === 'string' ? failure.code : 'UNKNOWN';

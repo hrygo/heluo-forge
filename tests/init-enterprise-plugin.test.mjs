@@ -33,6 +33,7 @@ import {
   credentialStoreDirectory,
   ensureStoreDirectory,
   pnpmErrorCode,
+  preflightDesktopDelivery,
   probeStoreDirectory,
   provisionClientSecret,
   readEmbeddedClientSecret,
@@ -2698,6 +2699,55 @@ test('desktop archive refuses a read-only embedded secret source before changing
   assert.deepEqual(readFileSync(fx.manifestPath), before);
   assert.equal(existsSync(secret), true);
   assert.equal(existsSync(archive), false);
+});
+
+test('system DEB desktop setup provisions its read-only IAM source without changing package files', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, async (t) => {
+  const writes = [];
+  const fx = foundationFixture(t, {
+    profileName: 'heluo-desktop',
+    fetchImpl: discoveryFixture,
+    scriptExec: async (args, options) => {
+      writes.push({ args, input: Buffer.from(options.input) });
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  const release = { ...writeFoundationRelease(fx.root), desktopArchiveDigest: 'a'.repeat(64) };
+  const secret = addFoundationSecret(release);
+  const bytes = readFileSync(secret);
+  const archive = desktopArchive(fx, release.desktopArchiveDigest, 'enterprise-plugin', release);
+  fx.deliveries.set(archive, release);
+  fx.useInstaller((input) => runInit({
+    ...input, desktopArchiveDigest: release.desktopArchiveDigest, retainSecretSource: true,
+  }));
+  chmodSync(release.dir, 0o555);
+  try {
+    assert.throws(() => preflightDesktopDelivery(release.dir), { code: 'IAM_SECRET_DELIVERY_NOT_WRITABLE' });
+    preflightDesktopDelivery(release.dir, { retainSecretSource: true });
+    const outcome = await fx.run(release);
+    assert.equal(outcome.result.status, 'installed', JSON.stringify(outcome.result));
+    assert.equal(outcome.result.clientSecret, 'provisioned');
+    assert.equal(outcome.result.clientSecretScopeDigest, undefined, 'the desktop must not schedule deletion on restart');
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].args.slice(1, 3), ['client-secret', 'set']);
+    assert.deepEqual(writes[0].input, bytes);
+    assert.deepEqual(readFileSync(secret), bytes);
+    assert.deepEqual(readdirSync(dirname(archive)), [basename(archive)]);
+  } finally {
+    chmodSync(release.dir, 0o700);
+  }
+});
+
+test('terminal profile cannot request retention of the system delivery IAM source', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const source = addFoundationSecret(release);
+  fx.useInstaller((input) => runInit({ ...input, desktopArchiveDigest: 'a'.repeat(64), retainSecretSource: true }));
+  const outcome = await fx.run(release);
+  assert.equal(outcome.result.error?.code, 'BAD_ARGUMENT');
+  assert.equal(existsSync(source), true);
+  assert.deepEqual(fx.packageCalls, []);
 });
 
 test('desktop archive installs from a read-only delivery without an embedded IAM secret', {

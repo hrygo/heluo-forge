@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { ShellError } from '../src/errors.mjs';
@@ -19,6 +19,7 @@ import {
   identifyEmployeePackage,
   initializeProfile,
   inspectEmployeePackage,
+  isManagedDebSecretSource,
   locateEnterpriseAssets,
   pruneManagedBackups,
   readEmbeddedDshVersion,
@@ -32,6 +33,29 @@ const TARBALL = 'enterprise-plugin/heluo-forge-enterprise-1.2.3-corp.1.tgz';
 const ENGINEERING_TARBALL = 'engineering-plugin/heluo-forge-engineering-1.2.3.tgz';
 const SECRET = CLIENT_SECRET_PATH;
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+test('only the embedded, system-owned Linux delivery retains its IAM source', () => {
+  const resourcesPath = resolve('opt', 'Heluo Forge Enterprise', 'resources');
+  const source = join(resourcesPath, 'enterprise-assets', 'enterprise-plugin');
+  const secret = join(resourcesPath, 'enterprise-assets', CLIENT_SECRET_PATH);
+  const stat = (path) => ({
+    uid: 0, mode: path === secret ? 0o644 : 0o755,
+    isFile: () => path === secret, isDirectory: () => path !== secret,
+  });
+  const options = { platform: 'linux', resourcesPath, stat };
+  assert.equal(isManagedDebSecretSource(source, options), true);
+  assert.equal(isManagedDebSecretSource(resolve('opt', 'sidecar', 'enterprise-plugin'), options), false);
+  assert.equal(isManagedDebSecretSource(source, { ...options, platform: 'darwin' }), false);
+  for (const overrides of [{ uid: 1000 }, { mode: 0o775 }, { isDirectory: () => false }]) {
+    assert.equal(isManagedDebSecretSource(source, {
+      ...options,
+      stat: (path) => path === resourcesPath ? { ...stat(path), ...overrides } : stat(path),
+    }), false);
+  }
+  assert.equal(isManagedDebSecretSource(source, {
+    ...options, stat: (path) => path === secret ? { ...stat(path), mode: 0o664 } : stat(path),
+  }), false);
+});
 
 function temp(t) {
   const root = mkdtempSync(join(tmpdir(), 'forge-desktop-test-'));
