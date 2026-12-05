@@ -471,6 +471,59 @@ function installedPackage(dir, manifest) {
   return dir;
 }
 
+function linuxArm64BootFixture(t, machine) {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const boot = '@deepseek-ai/dsh-app-boot';
+  const loader = 'node-addon-require-builtin';
+  const binding = 'node-addon-require-builtin-linux-arm64-gnu';
+  const args = { ...stageArgs(root, artifact), target: 'linux-arm64' };
+  writeFileSync(args.lockPath, JSON.stringify(ledger(artifact)));
+  args.installer = (tgz, destination, npmArgs) => {
+    fakeInstaller()(tgz, destination);
+    args.installOptions = npmArgs;
+    const modules = join(destination, 'node_modules');
+    installedPackage(join(modules, '@deepseek-ai', 'dsh'), {
+      name: '@deepseek-ai/dsh', version: '0.0.0-test', dependencies: { [boot]: '0.0.0-test' },
+    });
+    installedPackage(join(modules, boot), {
+      name: boot, version: '0.0.0-test', dependencies: { [loader]: '0.1.10' },
+    });
+    installedPackage(join(modules, loader), {
+      name: loader, version: '0.1.10', optionalDependencies: { [binding]: '0.1.10' },
+    });
+    if (machine === null) return;
+    const native = installedPackage(join(modules, binding), { name: binding, version: '0.1.10' });
+    const binary = 'prebuilt/linux-arm64-gnu-napi-v9.node';
+    writeFileSync(join(native, 'prebuilds.json'), JSON.stringify({
+      platform: 'linux-arm64-gnu', binaries: [{ path: binary }],
+    }));
+    mkdirSync(join(native, 'prebuilt'));
+    const elf = Buffer.alloc(64);
+    elf.writeUInt32BE(0x7f454c46, 0);
+    elf.set([2, 1, 1], 4);
+    elf.writeUInt16LE(machine, 18);
+    writeFileSync(join(native, binary), elf);
+  };
+  return args;
+}
+
+test('Linux arm64 staging selects target npm binaries and accepts the declared ARM64 DSH startup binding', (t) => {
+  const args = linuxArm64BootFixture(t, 183);
+  stagePayload(args);
+  assert.deepEqual(args.installOptions, ['--os=linux', '--cpu=arm64', '--libc=glibc', '--ignore-scripts']);
+});
+
+test('Linux arm64 staging refuses a missing or x64 DSH startup binding', async (t) => {
+  for (const [name, machine] of [['missing package', null], ['x64 binary', 62]]) {
+    await t.test(name, (t) => {
+      const args = linuxArm64BootFixture(t, machine);
+      assert.throws(() => stagePayload(args), refused('STAGE_DSH_NATIVE_BINDING_INVALID'));
+      assert.equal(existsSync(args.output), false);
+    });
+  }
+});
+
 /** The Office kit as the registry publishes it: every engine an optional dependency, the WASM one for targets with no native engine. */
 const OFFICE_KIT = {
   name: '@deepseek-ai/libreoffice-kit',
