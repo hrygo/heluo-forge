@@ -524,7 +524,7 @@ export async function discardRestoredDeliverySecret({ candidates, markerPath, pr
   if (candidate?.manifestDigest !== marker.manifestDigest) return;
   const path = join(candidate.directory, CLIENT_SECRET_PATH);
   if (absent(path)) return;
-  const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+  const assets = locateEnterpriseAssets({ candidates: [candidate.directory], deferCoremail: true });
   if (assets.manifestDigest !== marker.manifestDigest || assets.secretDeliveryDigest !== marker.secretDeliveryDigest) {
     fail('IAM_SECRET_DELIVERY_CHANGED', 'the re-extracted IAM delivery differs from the verified delivery already consumed by this profile');
   }

@@ -115,11 +115,12 @@ test('arguments demand a tag, an output and exactly one configuration source', (
 
 test('the employee CLI rejects an unknown build mode and preserves the ordinary build', (t) => {
   const { root } = sourceRepo(t);
-  const snapshot = execFileSync('git', ['-C', TOOL_ROOT, 'archive', 'HEAD', 'package.json', 'packages'], { maxBuffer: 32 * 1024 * 1024 });
+  const sources = ['package.json', 'packages', 'services/forge-cli-launcher'];
+  const snapshot = execFileSync('git', ['-C', TOOL_ROOT, 'archive', 'HEAD', ...sources], { maxBuffer: 32 * 1024 * 1024 });
   execFileSync('tar', ['-xf', '-'], { cwd: root, input: snapshot });
   const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=Forge Test', '-c', 'user.email=forge-test', ...args],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  git('add', '--', 'package.json', 'packages');
+  git('add', '--', ...sources);
   git('commit', '--quiet', '--no-gpg-sign', '-m', 'Add release fixture package sources');
   git('tag', TAG);
   const commit = git('rev-parse', 'HEAD');

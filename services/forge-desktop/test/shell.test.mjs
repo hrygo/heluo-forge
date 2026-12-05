@@ -1355,7 +1355,8 @@ test('a package whose first run is done is not installed again; a changed one is
 
 test('reinstalling the same desktop delivery removes its consumed plaintext without replaying provisioning', async (t) => {
   const root = temp(t);
-  const pkg = employeePackage(join(root, 'assets'));
+  const payload = 'components/coremail/manifest.json';
+  const pkg = employeePackage(join(root, 'assets'), { extraFiles: { [payload]: '{}\n' } });
   const markerPath = join(root, 'first-run.json');
   const secretPath = join(pkg.directory, SECRET);
   const original = readFileSync(secretPath);
@@ -1381,6 +1382,7 @@ test('reinstalling the same desktop delivery removes its consumed plaintext with
   assert.equal((await first.shell.outcome).started, true);
   const proof = readFirstRunMarker(markerPath);
 
+  writeFileSync(join(pkg.directory, payload), 'tampered Coremail payload');
   writeFileSync(secretPath, original);
   const noCredential = world(t, { ...options, loadInstaller: () => assert.fail('no implicit provisioning') });
   assert.equal((await noCredential.shell.outcome).started, true);
@@ -1521,7 +1523,8 @@ test('desktop CLI with a manual path stays quiet until the user requests and cop
 
 test('desktop CLI failures stay quiet during startup and manual repair still reports its result', async (t) => {
   const root = temp(t);
-  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const payload = 'components/coremail/manifest.json';
+  const pkg = employeePackage(join(root, 'assets'), { cli: true, extraFiles: { [payload]: '{}\n' } });
   const markerPath = join(root, 'first-run.json');
   const profileDir = join(root, 'profiles', 'heluo-desktop');
   const cliNode = join(root, 'app', 'resources', 'node');
@@ -1552,6 +1555,7 @@ test('desktop CLI failures stay quiet during startup and manual repair still rep
   assert.equal(readFirstRunMarker(markerPath).profile, 'heluo-desktop');
   assert.equal(existsSync(join(pkg.directory, SECRET)), false);
 
+  writeFileSync(join(pkg.directory, payload), 'tampered Coremail payload');
   failRepair = true;
   const relativeHome = relative(process.cwd(), root);
   const repairEnv = { PATH: '/usr/bin', DSH_HOME: relativeHome };
@@ -1715,7 +1719,7 @@ test('unusable Coremail files do not stop the desktop workspace, update discover
   }
 });
 
-test('Coremail integrity starts once after presenting the workspace and gates runtime preflight', { timeout: 5_000 }, async (t) => {
+test('Coremail integrity starts once after loading the workspace and gates runtime preflight', { timeout: 5_000 }, async (t) => {
   const root = temp(t);
   const markerPath = join(root, 'userData', 'first-run.json');
   const pkg = employeePackage(join(root, '员工 制品'), {
@@ -1761,15 +1765,16 @@ test('Coremail integrity starts once after presenting the workspace and gates ru
   await tick();
 
   assert.deepEqual(outcome, { started: true, origin: ORIGIN });
-  assert.equal(fx.windows[0].visible, true);
+  assert.equal(fx.windows[0].visible, false);
   assert.equal(attempts.length, 1);
   assert.equal(attempts[0].directory, pkg.directory);
-  assert.equal(attempts[0].visible, true);
+  assert.equal(attempts[0].visible, false);
   assert.deepEqual(attempts[0].loads, [LAUNCH]);
   assert.equal(attempts[0].signal.aborted, false);
   fx.handlers['second-instance'][0]();
   fx.trays[0].menu.find((item) => item.label === '显示窗口').click();
   await tick();
+  assert.equal(fx.windows[0].visible, true);
   assert.equal(attempts.length, 1);
   assert.equal(runtimeCalls, 0);
   integrity.resolve({ status: 'passed' });
@@ -1949,7 +1954,7 @@ for (const reason of ['COMPONENT_CHECKSUM_INVALID', 'COMPONENT_READ_FAILED']) {
 
 const availableCoremailRuntime = { status: 'passed', node: '24.21.0', sqlite: '3.53.4' };
 
-test('Coremail preparation waits for a visible workspace, starts once, and keeps staged bytes after payload removal', { timeout: 5_000 }, async (t) => {
+test('Coremail preparation waits for the workspace to load, starts once, and keeps staged bytes after payload removal', { timeout: 5_000 }, async (t) => {
   const root = temp(t);
   const markerPath = join(root, 'userData', 'first-run.json');
   const diagnosticLog = join(root, 'first-run.log');
@@ -1993,7 +1998,7 @@ test('Coremail preparation waits for a visible workspace, starts once, and keeps
   await waitForObservation(() => calls.length === 1);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].directory, pkg.directory);
-  assert.equal(calls[0].visible, true);
+  assert.equal(calls[0].visible, false);
   assert.ok(runtimeSignal instanceof AbortSignal);
   assert.strictEqual(calls[0].signal, runtimeSignal);
   assert.equal(runtimeSignal.aborted, false);

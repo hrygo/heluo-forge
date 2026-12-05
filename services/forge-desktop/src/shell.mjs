@@ -358,7 +358,7 @@ export function startShell(electron, options) {
     const repair = Promise.resolve().then(async () => {
       const env = await ensureEnv();
       const profileDir = resolvedProfileDir();
-      const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+      const assets = locateEnterpriseAssets({ candidates: [candidate.directory], deferCoremail: true });
       if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
         fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
       }
