@@ -286,6 +286,8 @@
 
 `c4608dd5` 的统一构建已生成 Linux arm64 与 amd64 两份 DEB。员工 ZIP 的来源提交和 SHA-256 已核对，DEB 回执与同运行的员工 ZIP 回执一致。Debian 12 arm64 与 x64 隔离环境中，普通用户从默认目录通过首启、再次启动、同源链接、图片和文本复制、文本和截图粘贴，IAM 使用模拟服务。 [统一构建](https://github.com/hrygo/heluo-forge/actions/runs/47514251836) · [隔离验收](https://github.com/hrygo/heluo-forge/issues/701)
 
+**静态 hosts 模拟复测（2026-12-05）**。Debian 12 arm64 与 x64 隔离环境使用原始 v0.1.38 DEB，分别核对制品 SHA-256。制品声明的 Discovery 域名在配置静态映射前无法解析，映射到回环地址后，匿名探测及正式安装器的 Discovery 请求均收到 HTTP 200。Discovery 夹具仅返回元数据，交互测试使用另一路合成账号和模拟网关。UID 1000 从默认目录完成首启、再次启动、同源链接、账号菜单和对话复制、图片复制、文本和截图粘贴。安装目录的文件内容、属主和权限前后比对一致，`dpkg -V` 通过。 [复测记录](https://github.com/hrygo/heluo-forge/issues/701)
+
 **2026-12-05 内网实机验收为 BLOCKED。** 当前验收端尚无可操作的内网 Linux 目标机。按制品配置从当前执行端直连企业 Discovery，连接在返回 HTTP 响应前关闭。真实企业 IAM 与下列场景均待在目标机实测。 [验收记录](https://github.com/hrygo/heluo-forge/issues/701)
 
 | 场景 | 目标实机判据 |
