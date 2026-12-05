@@ -55,11 +55,13 @@ test('the client registers the settings sections, icons, launcher, signed-out ba
 
 test('the client distinguishes an unconfigured model credential from sign-out', async () => {
   const client = await read('client.js');
-  assert.match(client, /尚未保存个人访问凭证。/);
-  assert.doesNotMatch(client, /UAG/, 'user-facing client copy should use a familiar credential name');
-  assert.match(client, /gatewayCredential/);
+  // 内嵌头像 PNG 按 104 字符一段拼成 base64 字符串，先剔除这些段落，避免正文断言被字节里的偶然字母串误伤。
+  const prose = client.replace(/'[A-Za-z0-9+/]{80,}={0,2}'/g, "''");
+  assert.match(prose, /尚未保存个人访问凭证。/);
+  assert.doesNotMatch(prose, /UAG/, 'user-facing client copy should use a familiar credential name');
+  assert.match(prose, /gatewayCredential/);
   // The credential value is submitted once and never rendered back.
-  assert.match(client, /type: 'password'/);
+  assert.match(prose, /type: 'password'/);
 });
 
 test('the client does not render tokens or set authorization headers', async () => {
