@@ -92,6 +92,12 @@ jobs:
           if [[ "$HELUO_COREMAIL_BUILD_MODE" == private ]]; then
             printf '\nSupply the approved digest as \x60approved_lock_sha256\x60 to build the employee package and installers.\n' >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Set up Go for the employee CLI launchers
+        if: ${{ inputs.mode == 'private-test' || inputs.approved_lock_sha256 != '' }}
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.27.4'
+          cache: false
       - name: Make and verify the employee ZIP
         if: ${{ inputs.mode == 'private-test' || inputs.approved_lock_sha256 != '' }}
         id: package

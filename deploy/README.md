@@ -11,7 +11,7 @@
 
 ## Coremail 员工包私有构建
 
-[员工包工作流模板](clients/coremail-employee.workflow.yml)供指定私有制品仓使用。将文件放入该仓的 `.github/workflows/`，在受控 ref 上手动运行，选择交付环境和目标，填入已批准的 Forge 完整提交与版本标签。作业要求标签为 `forge-release` 的 Linux runner，使用该提交的 Node 版本和 runner 上的 `jq`、`zip`、`unzip`、`sha256sum`。
+[员工包工作流模板](clients/coremail-employee.workflow.yml)供指定私有制品仓使用。将文件放入该仓的 `.github/workflows/`，在受控 ref 上手动运行，选择交付环境和目标，填入已批准的 Forge 完整提交与版本标签。作业要求标签为 `forge-release` 的 Linux runner，使用该提交的 Node 版本和 runner 上的 `jq`、`zip`、`unzip`、`sha256sum`。生成员工 ZIP 前，工作流安装与统一制包相同的固定 Go 版本，用于编译随包的 `heluo-forge` 启动器。
 
 - 环境 Variables 配置 `HELUO_COREMAIL_REPOSITORY_URL`、`HELUO_COREMAIL_PROBE_URL` 和 `HELUO_PUBLIC_LICENSE`。选版和制包分别在进程内读取各自地址。
 - 环境 Secrets 提供 `HELUO_COREMAIL_ACTIONS_READ_TOKEN` 与独立的上游 `HELUO_COREMAIL_RELEASE_READ_TOKEN`。前者只读交付仓环境变量，后者只读上游 Release。
