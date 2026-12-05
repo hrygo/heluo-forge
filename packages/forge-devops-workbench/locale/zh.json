@@ -1,16 +1,16 @@
 {
   "meta": {
     "title": "DOP 工作台",
-    "description": "接入企业 DOP 研发协同工作台，一站式汇聚待办与进展看板，覆盖需求、项目、研发、测试与效能全流程，在对话中随时协同推进交付。",
+    "description": "覆盖需求、项目、研发、测试与效能的待办和进展看板。",
     "detail": "docs/DETAIL.zh.md"
   },
   "plugin": {
     "name": "DOP 工作台",
-    "description": "接入企业 DOP 研发协同工作台，一站式汇聚待办与进展看板，覆盖需求、项目、研发、测试与效能全流程，在对话中随时协同推进交付。"
+    "description": "覆盖需求、项目、研发、测试与效能的待办和进展看板。"
   },
   "entry": {
     "buttonLabel": "DOP 工作台",
-    "buttonTooltip": "打开 DOP 工作台（右侧多页签）",
+    "buttonTooltip": "在右侧打开 DOP 工作台",
     "tabTitle": "DOP 工作台"
   },
   "banner": {

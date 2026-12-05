@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Enterprise DevOps",
-    "description": "Connects with enterprise DevOps (dop) for change queries, controlled updates, and environment settings.",
+    "title": "DevOps Changes",
+    "description": "Query and advance DOP change and release flows.",
     "detail": "docs/DETAIL.md"
   }
 }

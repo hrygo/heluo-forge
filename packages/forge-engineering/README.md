@@ -1,6 +1,6 @@
 # @heluo/forge-engineering
 
-`heluo-forge` 企业研发工具套件预装包（[详细设计](../../docs/design/plugins/forge-engineering.md)）。
+`heluo-forge` 研发套件预装包（[详细设计](../../docs/design/plugins/forge-engineering.md)）。
 
 | 项 | 值 |
 |---|---|

@@ -38,7 +38,7 @@ test('package shape exports icon, bilingual locale metadata, and clean detail do
 test('bundled icon.svg is byte-identical to official forge-devops-symbol branding asset', () => {
   const actual = readFileSync(join(PKG_ROOT, 'icon.svg'));
   const canonical = readFileSync(
-    join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-devops-symbol.svg'),
+    join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-devops-symbol-on-light.svg'),
   );
   assert.equal(Buffer.compare(actual, canonical), 0);
 });

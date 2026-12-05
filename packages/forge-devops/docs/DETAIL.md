@@ -1,4 +1,4 @@
-# Enterprise DevOps
+# DevOps Changes
 
 Integrates enterprise DevOps (`dop`) change queries and collaboration into chat.
 

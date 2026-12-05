@@ -1,4 +1,4 @@
-# Enterprise Policy Engine
+# Action Gate
 
 Provides unified access control and audit protection before enterprise tools or commands run.
 

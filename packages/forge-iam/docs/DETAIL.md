@@ -1,4 +1,4 @@
-# Enterprise IAM Sign-in
+# Enterprise Account
 
 Sign in with your enterprise account, manage your AI gateway key, and enable enterprise models.
 

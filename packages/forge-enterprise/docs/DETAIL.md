@@ -1,4 +1,4 @@
-# Enterprise Account & Models
+# Enterprise Foundation
 
 All-in-one enterprise sign-in and AI model suite with built-in credential encryption and security policies.
 

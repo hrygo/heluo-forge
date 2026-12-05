@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Enterprise account & models",
-    "description": "Universal enterprise identity, AI gateway connectivity, authorized model catalog, and encrypted credential foundation for Heluo Forge. Sign in and configure your gateway key in Settings -> Enterprise Account, enable or tune models in Settings -> Enterprise Models, and disable unmanaged public account, model, and plaintext credential paths.",
+    "title": "Enterprise Foundation",
+    "description": "Shared foundation for enterprise sign-in, models and security policy.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -136,7 +136,7 @@ fail closed 语义不变，但文案改成人话：只读工具仍以 `NO_READER
 新会话编辑框上方的工具栏行依次是「工作区 → 模式（Agent 预设） → 变更」。本包在宿主选项槽 `conversation.hero.options` 注册 `devops.change-picker`（order -10），并按工具栏行几何把触发器贴到模式选择器之后（该槽容器右对齐，靠 `position:relative` 平移，不改动宿主节点）；箭头与工作区/模式选择器用同一条 chevron 图标。点开才读一次当前登录人的变更清单（`GET /api/forge-devops/changes`，只读、不缓存），条目显示「变更号 + 概要」；选中后按当前模板**整体替换**当前草稿（连选多次不叠加，只留最后一次），**不提交、不发送**：
 
 ```text
-读取devops 平台变更号为{code}的变更内容，分析需求及验收标准，创建关联 issue。使用 issue-delivery（企业问题交付规范）处理issue，在当前工作区做一份可信的待验收交付。完成创建 pr 关联任务 issue。
+读取devops 平台变更号为{code}的变更内容，分析需求及验收标准，创建关联 issue。使用 issue-delivery（Issue 交付）处理issue，在当前工作区做一份可信的待验收交付。完成创建 pr 关联任务 issue。
 ```
 
 `{code}` 只替换为所选变更号；模板不随界面语言切换。清单最多 100 条，超出显示「仅显示前 N 条」；读取失败只提示类别（未就绪 / 不可达 / 失败），面板头部可「刷新」。插入失败（编辑器正在发送或装配已卸载）就地报错，**不回写** `setDraft` 覆盖用户草稿。
@@ -160,12 +160,14 @@ fail closed 语义不变，但文案改成人话：只读工具仍以 `NO_READER
 默认模板（未配置时生效，`{code}` 为变更号占位符）：
 
 ```text
-变更 {code}：先做只读核查，用 forge_devops_change_context 读取变更详情，并用 forge_gitee_issue_read 在当前仓库检索关联 Issue、唯一仓库与需求版本（标明平台修订号或内容版本）；
-平台无结构化关联时，在当前仓库用 search={code} 依次只读检索 state=created 与 state=processing 的存量 Issue，合并去重并按标题核对 {code} 及逐条查详情：恰好命中 1 条直接复用开干（标明「标题匹配，非平台结构化关联」）；全量命中 0 条直接新建 Issue（标题含 {code}，正文含需求摘要、验收标准、影响范围）并回读需求版本；仅在命中多条、清单未查全、仓库冲突、权限失败、缺验收标准或需求版本不可核对时停止（0 次企业写入，0 次启动 Teamflow），列出具体缺口、询问我怎么处理并给出推荐，不要编造。
+变更 {code}：用 forge_devops_change_context 读取详情，提炼需求与验收标准；
+变更单缺少验收标准时，列出缺口问我，不要编造。
 
-1) 核实就绪后，用 issue-delivery 处理该 Issue：先 git status --short 查工作区，脏则问我；
-   分别传递「需求版本」与「代码版本」（后者由 forge_gitee_delivery_snapshot 给出，服务于测试与验收），按既有规则交接原生 Teamflow，只改变更范围内代码，补齐测试并跑 pnpm check。
-2) 待本地验证与独立审查就绪后，如需建 PR 关联该 Issue：标题含 {code}，描述附交付报告（改动概览/需求版本与代码版本/验证命令与结果/未验证项/回滚方式）。
+1) 在仓库建 issue：标题含 {code}，正文含需求摘要、验收标准、影响范围；
+   已有同编号 open issue 则复用，不重复创建。
+2) 用 issue-delivery 处理该 issue：先 git status --short 查工作区，脏则问我；
+   按 feat/{code} 分支交付，只改变更范围内代码，补齐测试并跑 pnpm check。
+3) 建 PR 关联该 issue：标题含 {code}，描述附交付报告（改动概览/验证命令与结果/未验证项/回滚方式）。
 约束：提交说明不以 # 开头；不伪造验证结果。
 ```
 

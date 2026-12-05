@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Enterprise Encrypted Credential Store",
-    "description": "Secures enterprise credentials and tokens with local encryption instead of plaintext files.",
+    "title": "Credential Vault",
+    "description": "Keeps credentials encrypted, never as plaintext on disk.",
     "detail": "docs/DETAIL.md"
   }
 }

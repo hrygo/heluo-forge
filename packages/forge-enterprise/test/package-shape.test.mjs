@@ -34,10 +34,10 @@ test('package shape exports icon, bilingual locale metadata, and clean detail do
   assert.doesNotMatch(combined, /devops|gitee|teamflow|\bissue\b|研发/i);
 });
 
-test('bundled icon.svg is byte-identical to official forge-enterprise-app-icon branding asset', () => {
+test('bundled icon.svg is byte-identical to official forge-enterprise-symbol branding asset', () => {
   const actual = readFileSync(join(PKG_ROOT, 'icon.svg'));
   const canonical = readFileSync(
-    join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-enterprise-app-icon.svg'),
+    join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-enterprise-symbol-on-light.svg'),
   );
   assert.equal(Buffer.compare(actual, canonical), 0);
 });

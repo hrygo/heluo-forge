@@ -4,8 +4,8 @@
     <linearGradient id="cyberLongGrad" x1="15%" y1="90%" x2="85%" y2="10%">
       <stop offset="0%" stop-color="#1D4ED8" />
       <stop offset="35%" stop-color="#2563EB" />
-      <stop offset="70%" stop-color="#00D2FE" />
-      <stop offset="100%" stop-color="#00F5FF" />
+      <stop offset="70%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#0891B2" />
     </linearGradient>
     <radialGradient id="squircleBg" cx="50%" cy="30%" r="80%">
       <stop offset="0%" stop-color="#141F38" />
@@ -13,7 +13,7 @@
       <stop offset="100%" stop-color="#050811" />
     </radialGradient>
     <radialGradient id="ambientGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#00F5FF" stop-opacity="0.28" />
+      <stop offset="0%" stop-color="#0891B2" stop-opacity="0.28" />
       <stop offset="100%" stop-color="#1D4ED8" stop-opacity="0.0" />
     </radialGradient>
   </defs>

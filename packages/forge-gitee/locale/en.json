@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Enterprise Gitee Integration",
-    "description": "Connects Heluo Forge with enterprise Gitee CLI and local Git workflows for queries, controlled writes, delivery checks, and settings.",
+    "title": "Gitee Hosting",
+    "description": "Query repos, issues and pull requests; post comments under control.",
     "detail": "docs/DETAIL.md"
   }
 }

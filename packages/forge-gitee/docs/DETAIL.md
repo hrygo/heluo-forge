@@ -1,4 +1,4 @@
-# Enterprise Gitee
+# Gitee Hosting
 
 Integrates enterprise Gitee (`gh`) repository, issue, and pull request workflows with local Git checks.
 

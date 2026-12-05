@@ -1,12 +1,13 @@
 {
   "meta": {
     "title": "Expert Agents",
-    "description": "Browse authorized cloud expert agents and manage personal @-mention candidates in Heluo Forge."
+    "description": "Browse authorized cloud experts and manage who you can @ in chat.",
+    "detail": "docs/DETAIL.md"
   },
   "ui": {
     "sectionTitle": "Expert Agents",
     "tabDirectory": "Directory",
-    "tabCallable": "Callable",
+    "tabCallable": "My Experts",
     "searchPlaceholder": "Search expert name or responsibility...",
     "enable": "Enable",
     "disable": "Disable",

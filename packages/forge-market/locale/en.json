@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Plugin Market",
+    "description": "Reference implementation for the legacy plugin catalog and archive installation.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Enterprise Policy Gate",
-    "description": "Provides unified access control, sensitive action confirmation, and audit logging for enterprise tools and commands.",
+    "title": "Action Gate",
+    "description": "Confirm high-risk actions before they run, and keep an audit trail.",
     "detail": "docs/DETAIL.md"
   }
 }

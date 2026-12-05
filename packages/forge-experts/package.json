@@ -25,7 +25,8 @@
     "locale",
     "icon.svg",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "docs"
   ],
   "peerDependencies": {
     "@heluo/forge-enterprise": "workspace:*",

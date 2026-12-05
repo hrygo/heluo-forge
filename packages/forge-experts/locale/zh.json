@@ -1,12 +1,13 @@
 {
   "meta": {
     "title": "专家智能体",
-    "description": "浏览获准查看的云端专家智能体，并在设置页手动管理个人在对话中可 @ 的专家候选。"
+    "description": "浏览获准的云端专家，管理可在对话中 @ 的候选。",
+    "detail": "docs/DETAIL.zh.md"
   },
   "ui": {
     "sectionTitle": "专家智能体",
     "tabDirectory": "专家目录",
-    "tabCallable": "可调用",
+    "tabCallable": "我的专家",
     "searchPlaceholder": "搜索专家名称或职责…",
     "enable": "启用",
     "disable": "停用",

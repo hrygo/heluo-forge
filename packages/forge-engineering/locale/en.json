@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Enterprise engineering suite",
-    "description": "Optional DevOps (DOP), Gitee, and Issue Delivery tools for Web and desktop. Enable the matching Enterprise Account & Models version in the same profile before enabling this suite in Settings → Plugins.",
+    "title": "Engineering Suite",
+    "description": "DevOps, Gitee and Issue delivery in one install.",
     "detail": "docs/DETAIL.md"
   }
 }

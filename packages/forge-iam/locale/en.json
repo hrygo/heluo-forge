@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Enterprise IAM Sign-in",
-    "description": "Provides enterprise single sign-on, AI gateway credential management, and enterprise model catalog setup.",
+    "title": "Enterprise Account",
+    "description": "Sign in with your enterprise account to unlock models and gateway credentials.",
     "detail": "docs/DETAIL.md"
   }
 }
