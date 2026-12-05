@@ -80,7 +80,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 1. 在 Apple Silicon 测试机上，经获准渠道从该草稿取实际 DMG 和对应回执。记录 tag、提交、构建号、Release ID、DMG 资产 ID、文件名、SHA-256、测试机 macOS 版本和来源。以 `shasum -a 256 "$dmg"` 核对回执中的 `sha256`，核对文件名与大小后，按员工安装路径挂载 DMG、将应用拖到「应用程序」，弹出磁盘映像，再从「应用程序」或 Dock 启动安装后的应用。
 2. 单独记录 Gatekeeper 首开的提示、是否经该终端获准放行及操作结果。被终端策略拦截时记为 `BLOCKED` 并停止，保持系统全局安全设置。放行后继续验证首启。
-3. 在全新测试用户或隔离的测试数据目录观察首启初始化，直至打开工作区并能浏览工作区目录。按目标环境核对企业插件实际挂载；真实 IAM 登录另行留证。只打开首启页时仅记录安装和启动已通过。若停在 `IAM_DISCOVERY_FAILED`，记录 `BLOCKED` 和脱敏错误码，确认测试机有企业网络访问条件后，在应用内重试企业配置。其他首启错误按状态页与 `logs/first-run.log` 定位，保留现场和脱敏证据。用既有用户数据、预写首启标记、模拟 IAM 或 `--dir` 构建跑出的结果按各自范围记录。验收证据归 [#123](https://github.com/hrygo/heluo-forge/issues/123)，版本实测状态见 [CORP-DSH-PLAN-026 §4.0](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
+3. 在全新测试用户或隔离的测试数据目录观察首启初始化，直至打开工作区并能浏览工作区目录。按目标环境核对企业插件实际挂载；真实 IAM 登录另行留证。只打开首启页时仅记录安装和启动已通过。若显示「安装完成，等待企业网络」，记录 `BLOCKED` 和脱敏诊断，确认测试机已连接企业网络后，在应用内重试企业配置。若显示 `FIRST_RUN_FAILED`，按安装器的原因与处理办法定位，例如证书、Discovery 地址和回退结论，保留现场和脱敏证据。用既有用户数据、预写首启标记、模拟 IAM 或 `--dir` 构建跑出的结果按各自范围记录。验收证据归 [#123](https://github.com/hrygo/heluo-forge/issues/123)，版本实测状态见 [CORP-DSH-PLAN-026 §4.0](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
 
 ### 核对覆盖换版与旧版清理
 
