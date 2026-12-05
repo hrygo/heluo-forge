@@ -1177,8 +1177,16 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
     }
   }
   rmSync(secret.path, { force: true });
+  if (release.desktopArchiveStaged === true) removeLegacyDesktopSecret(release, lines);
   lines.push(`IAM 客户端密钥：已写入本机凭据库（issuer ${issuer}，引用 ${secret.binding.clientSecretRef}），交付目录内密钥文件已删除`);
-  return reboundFrom === undefined ? { status: 'provisioned' } : { status: 'provisioned', reboundFrom };
+  const scope = [issuer, secret.binding.clientId, secret.binding.clientAuthMethod, secret.binding.clientSecretRef];
+  return {
+    status: 'provisioned',
+    ...(reboundFrom === undefined ? {} : { reboundFrom }),
+    ...(release.desktopArchiveStaged === true ? {
+      scopeDigest: createHash('sha256').update(JSON.stringify(scope)).digest('hex'),
+    } : {}),
+  };
   return { status: 'provisioned' };
 }
 
@@ -1587,6 +1595,7 @@ function dumpRows(text) {
       let configEnd = -1;
       let field;
       let ambiguous = false;
+      let hasCustomConfig = false;
       do {
         const rowLine = lines[index];
         const key = /^(\S+?):(?: (.*))?$/u.exec(rowLine.slice(indent + 2));
@@ -1603,7 +1612,10 @@ function dumpRows(text) {
             }
             fields.set(field, dumpScalar(value));
           }
-          if (field === 'config' && key[2] === undefined) configStart = index + 1;
+          if (field === 'config') {
+            hasCustomConfig ||= key[2] !== '{}';
+            if (key[2] === undefined) configStart = index + 1;
+          }
           if (field === 'inject' && key[2] !== undefined) field = undefined;
         } else if (field === 'inject' && rowLine[indent + 4] !== ' ') {
           const text = rowLine.slice(indent + 4);
@@ -1613,7 +1625,7 @@ function dumpRows(text) {
         index += 1;
       } while (index < end && lines[index].startsWith(`${pad}  `));
       if (field === 'config') configEnd = index;
-      rows.push({ fields, required, ambiguous, children: fields.get('group') === true && configStart >= 0
+      rows.push({ fields, required, ambiguous, hasCustomConfig, children: fields.get('group') === true && configStart >= 0
         ? parseRows(configStart, configEnd, indent + 4) : [] });
     }
     return rows;
@@ -1694,6 +1706,8 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
   gate('heluo-engineering-gate', 'heluo-engineering-ui', ENGINEERING_PACKAGE, engineering);
   gate('heluo-devops-gate', 'forge-devops', DEVOPS_PACKAGE, engineering || standalone.includes(DEVOPS_PACKAGE));
   gate('heluo-gitee-gate', 'heluo-gitee', GITEE_PACKAGE, engineering || standalone.includes(GITEE_PACKAGE));
+  const credentials = roots.find((row) => rowId(row) === 'heluo-credentials-keychain');
+  return { credentialStoreUsesDefaults: credentials?.hasCustomConfig === false };
 }
 
 function suiteModulesOf(profile) {
@@ -1712,6 +1726,7 @@ function suiteModulesOf(profile) {
 async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], foundation = null, version, standalone, env, runtimePatch }) {
   const args = ['--profile', profile.name, ...(runtimePatch === undefined ? [] : ['--patch', runtimePatch]), '--dump-config'];
   const result = await runStep(exec, launch, args, VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
+  let credentialStoreUsesDefaults = false;
   if (result.code !== 0) {
     throw new InitError(
       'VERIFY_FAILED',
@@ -1724,7 +1739,9 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
     if (engineering && /name mismatch for\s+["']?(?:forge-devops|heluo-gitee)\b/u.test(result.stderr)) {
       throw verifyFailure('旧覆盖层对研发套件 DOP/Gitee 使用了不匹配的 name 守卫；保留该覆盖，请管理员校对');
     }
-    verifyFoundationDump(result.stdout, { version, engineering, standalone, suiteModules: engineering ? suiteModulesOf(profile) : undefined, webGate: runtimePatch !== undefined });
+    ({ credentialStoreUsesDefaults } = verifyFoundationDump(result.stdout, {
+      version, engineering, standalone, suiteModules: engineering ? suiteModulesOf(profile) : undefined, webGate: runtimePatch !== undefined,
+    }));
   }
   for (const packageName of packages) {
     if (foundation === null && !result.stdout.includes(packageName)) {
@@ -1746,7 +1763,10 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
   lines.push(foundation === null
     ? `核验：L1 退出码 0；L2 --dump-config 含 ${packages.join('、')}，dependencies 与 dsh.profile.bundles 已对齐`
     : '核验：L2 底座、O3 字面停用、扩展门禁与 profile 选择均通过；这是有效配置证据，不是运行挂载证据');
-  return { verified: { exitCode: 0, dumpConfig: true, profileAligned: true, ...(foundation === null ? {} : { foundation: true }) } };
+  return {
+    verified: { exitCode: 0, dumpConfig: true, profileAligned: true, ...(foundation === null ? {} : { foundation: true }) },
+    credentialStoreUsesDefaults,
+  };
 }
 
 /**
@@ -2041,7 +2061,7 @@ export async function verifyInstalledFoundation({ profile, dsh, env = process.en
   }
   if (runtimePatch !== undefined && (typeof runtimePatch !== 'string' || !isAbsolute(runtimePatch))) throw verifyFailure('桌面运行门禁补丁路径无效');
   await verifyFoundationHost(cli, launch, env, foundation);
-  await verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, env, runtimePatch });
+  return verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, env, runtimePatch });
 }
 
 function archivePathFor(profile, spec) {
@@ -2068,6 +2088,87 @@ function pathAbsent(path) {
     if (error?.code === 'ENOENT') return true;
     throw error;
   }
+}
+
+function checkDesktopSecretSource(secret) {
+  if (secret?.path == null) return;
+  try {
+    if (!lstatSync(secret.path).isFile()) throw new Error();
+    accessSync(dirname(secret.path), constants.W_OK);
+    if (process.platform === 'win32') {
+      accessSync(secret.path, constants.W_OK);
+      // fs.access cannot test Windows ACLs. Exercise create and delete in the
+      // ordinary inherited ACL before any profile or credential write.
+      const probe = join(dirname(secret.path), `.heluo-write-probe-${randomUUID()}`);
+      writeFileSync(probe, '', { flag: 'wx', mode: 0o600 });
+      unlinkSync(probe);
+    }
+  } catch {
+    throw new InitError(
+      'IAM_SECRET_DELIVERY_NOT_WRITABLE',
+      'init: IAM 客户端密钥所在交付目录不可写，预置后无法删除原文件。',
+      '检查可写交付目录的权限后重试。系统只读安装请使用未内嵌 IAM 客户端密钥的制品，由管理员单独预置。',
+    );
+  }
+}
+
+export function preflightDesktopDelivery(directory) {
+  checkDesktopSecretSource(readPrivateRelease(directory).secret);
+}
+
+// The persistent store is a rollback source for pnpm file: references.
+// Keep the release metadata and IAM secret in the original delivery directory.
+function stageDesktopArchive(dshHome, digest, component, bundle) {
+  try {
+    if (!bundle.tarballName.endsWith('.tgz') || !lstatSync(bundle.tarballPath).isFile()) throw new Error();
+    let directory = dshHome;
+    for (const segment of ['enterprise-archives', digest.slice(0, 12), component]) {
+      directory = join(directory, segment);
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      if (!lstatSync(directory).isDirectory()) throw new Error();
+    }
+
+    const target = join(directory, bundle.tarballName);
+    if (!pathAbsent(target)) {
+      const info = lstatSync(target);
+      if (!info.isFile()) throw new Error();
+      if (info.size === bundle.bytes && sha256File(target) === bundle.sha256) return target;
+    }
+    const bytes = readFileSync(bundle.tarballPath);
+    if (createHash('sha256').update(bytes).digest('hex') !== bundle.sha256) throw new Error();
+    const temp = `${target}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx' });
+      renameSync(temp, target);
+    } finally {
+      if (existsSync(temp)) unlinkSync(temp);
+    }
+    return target;
+  } catch {
+    throw new InitError(
+      'ASSETS_ARCHIVE_INVALID',
+      `init: 无法安全暂存企业插件归档 ${bundle.tarballName}`,
+      '请检查应用数据目录是否可写，且交付和暂存归档均为普通文件，然后重试企业配置。',
+    );
+  }
+}
+
+function removeLegacyDesktopSecret(release, lines) {
+  const { binding, path } = release.secret;
+  const copy = join(dirname(release.tarballPath), basename(path));
+  if (resolve(copy) === resolve(path)) return;
+  try {
+    const info = lstatSync(copy, { throwIfNoEntry: false });
+    if (info === undefined) return;
+    if (info.isFile() && sha256File(copy) === binding.sha256) {
+      unlinkSync(copy);
+      return;
+    }
+  } catch {
+    // The credential is already verified. An orphan in the old cache cannot
+    // be recovered by rolling back the package installation.
+  }
+  lines.push('IAM 客户端密钥：已预置；请管理员核查本次交付对应的历史暂存副本。');
 }
 
 function installationAbsent(profile, selection, name) {
@@ -2273,17 +2374,6 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
   }
 }
 
-/**
- * 执行一次初始化。
- *
- * 返回 `{ code, lines, warnings, result }`：`lines` 是要打到 stdout 的逐行回显，`result`
- * 是 `--json` 的结构化版本（与回显同一结论）。`code` 0 = 安装/已安装/演练完成，1 = 任何
- * fail-closed 或核验失败。
- *
- * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function}} [input]
- *   `scriptExec` 是运行已安装插件自带 CLI 的执行器（`args[0]` 为脚本路径）：桌面壳传入
- *   （应用二进制以 Node 运行该脚本），终端形态缺省时等价于用 `exec` 运行 `process.execPath`。
- */
 function employeeCliRoot() {
   return dirname(dirname(fileURLToPath(import.meta.url)));
 }
@@ -2338,13 +2428,28 @@ export async function repairCli({ assetsRoot, node, session, profileDir, env = p
   return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, expectedTarballSha256: release.sha256 });
 }
 
-export async function runInit({ argv = [], env = process.env, home = homedir(), exec = null, scriptExec, fetchImpl = fetch, cli: cliSettings } = {}) {
+/**
+ * 执行一次初始化。
+ *
+ * 返回 `{ code, lines, warnings, result }`：`lines` 是要打到 stdout 的逐行回显，`result`
+ * 是 `--json` 的结构化版本（与回显同一结论）。`code` 0 = 安装/已安装/演练完成，1 = 任何
+ * fail-closed 或核验失败。
+ *
+ * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function, cli?: object}} [input]
+ *   `scriptExec` 是运行已安装插件自带 CLI 的执行器（`args[0]` 为脚本路径）：桌面壳传入
+ *   （应用二进制以 Node 运行该脚本），终端形态缺省时等价于用 `exec` 运行 `process.execPath`。
+ */
+export async function runInit(input = {}) {
+  const { argv = [], env = process.env, home = homedir(), fetchImpl = fetch, cli: cliSettings } = input;
+  let { exec = null, scriptExec } = input;
   const lines = [];
   const warnings = [];
   const requestedJson = argv.includes('--json');
   let releaseLock;
   let retainRecoveryLock = false;
   let releaseCliLease;
+  // Archive only the plugin artifacts described by the verified employee manifest.
+  const { desktopArchiveDigest } = input;
   try {
     if (scriptExec !== undefined && typeof scriptExec !== 'function') {
       throw new InitError(
@@ -2352,6 +2457,9 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         'init: scriptExec 须为 (args, options) => Promise 的函数',
         '终端使用不需要它；桌面壳传入运行插件 CLI 的执行器。',
       );
+    }
+    if (desktopArchiveDigest !== undefined && (typeof desktopArchiveDigest !== 'string' || !SHA256.test(desktopArchiveDigest))) {
+      throw new InitError('BAD_ARGUMENT', 'init: desktopArchiveDigest 须为员工交付清单的 SHA-256 摘要');
     }
     const options = parseArgs(argv);
     if (options.help) {
@@ -2379,6 +2487,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       exec = (file, args, options) => run(file, args, { ...options, env: { ...env, ...options?.env, DSH_HOME: root } });
     }
     const release = readPrivateRelease(options.release);
+    if (desktopArchiveDigest !== undefined && !options.dryRun) checkDesktopSecretSource(release.secret);
     const engineering = options.engineering === undefined ? null : readEngineeringBundle(options.engineering);
     const digestSource = options.sha256 === undefined ? 'sidecar' : '--sha256';
     if (options.sha256 !== undefined && options.sha256 !== release.sha256) {
@@ -2468,6 +2577,13 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       }
     }
     if (!options.dryRun && foundation !== null) await verifyFoundationPnpm(cli, launch, env, profile, foundation, lines);
+    if (desktopArchiveDigest !== undefined && !options.dryRun) {
+      release.tarballPath = stageDesktopArchive(dshHome, desktopArchiveDigest, 'enterprise-plugin', release);
+      release.desktopArchiveStaged = true;
+      if (engineering !== null) {
+        engineering.tarballPath = stageDesktopArchive(dshHome, desktopArchiveDigest, 'engineering-plugin', engineering);
+      }
+    }
     const artifact = { name: release.tarballName, sha256: release.sha256, source: digestSource };
     const base = {
       ok: true,
@@ -2667,6 +2783,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           clientSecret: secret.status,
           ...registration,
           artifact: { ...artifact, identity: enterprisePlan.identity.identity },
+          ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
           ...engineeringResultOf(engineeringPlan?.identity?.identity),
         },
       };
@@ -2771,6 +2888,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           clientSecret: installed.secret.status,
           ...registration,
           artifact: { ...artifact, identity: installed.identities.get(ENTRY_PACKAGE).identity },
+          ...(installed.secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: installed.secret.scopeDigest }),
           ...engineeringResultOf(installed.identities.get(ENGINEERING_PACKAGE)?.identity),
         },
       };
@@ -2904,6 +3022,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         clientSecret: secret.status,
         ...registration,
         artifact: { ...artifact, identity: identity.identity, detail: identity.detail },
+        ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
         ...engineeringResultOf(identities.get(ENGINEERING_PACKAGE)?.identity),
       },
     };

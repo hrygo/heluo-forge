@@ -181,6 +181,13 @@ async function tokenFromHost(reader, baseUrl, bridgeRef) {
 async function main(argv) {
   const managedInvocation = argv[2] === MANAGED_SECRET_ARG;
   const args = argv.slice(managedInvocation ? 3 : 2);
+  if (!managedInvocation && args[0] === '--verify-delivery-client-secret' && args.length === 3) {
+    const { reader } = await openReader();
+    if (reader === undefined) return EXIT.UNAVAILABLE;
+    try {
+      return (await reader.matchesDeliveryClientSecret(args[1], args[2])) ? EXIT.OK : EXIT.UNAVAILABLE;
+    } finally { await reader.close(); }
+  }
   if (args[0] === 'client-secret' && ['set', 'replace'].includes(args[1])) {
     const code = await provisionClientSecret(args[1], args.slice(2), managedInvocation);
     return managedInvocation && code === EXIT.USAGE ? MANAGED_USAGE_EXIT : code;

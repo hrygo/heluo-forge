@@ -63,6 +63,28 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 const grant = { kind: 'grant', payload: { version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), clientId: 'fixture', scope: 'openid', obtainedAt: '2026-01-01T00:00:00.000Z', subject: 'E1001', issuer: 'https://iam.corp.example',
   refreshToken: 'placeholder-refresh', accessToken: 'placeholder-access', accessExpiresAt: '2099-01-01T00:00:00.000Z' } };
 
+test('desktop delivery verification is silent, read-only and matches the current bound credential', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'forge-cli-delivery-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = join(root, 'store');
+  const scope = { issuer: 'https://iam.corp.example', clientId: 'fixture', method: 'client_secret_post', ref: 'fixture-desktop' };
+  const digest = (issuer) => createHash('sha256').update(JSON.stringify([issuer, scope.clientId, scope.method, scope.ref])).digest('hex');
+  const verify = (expected) => run(process.execPath, [bin, '--verify-delivery-client-secret', scope.ref, expected], {
+    env: { HELUO_FORGE_STORE_DIRECTORY: directory, NODE_NO_WARNINGS: '1' },
+  });
+  const denied = { code: 4, stdout: '', stderr: '' };
+  await assert.rejects(verify(digest(scope.issuer)), { code: 4, stdout: '' });
+  await assert.rejects(lstat(directory), { code: 'ENOENT' });
+  await setIamClientSecret(scope, 'synthetic-first-value', { directory });
+  const files = await readFile(join(directory, 'credentials.sqlite'));
+  const verified = await verify(digest(scope.issuer));
+  assert.deepEqual(verified, { stdout: '', stderr: '' });
+  assert.deepEqual(await readFile(join(directory, 'credentials.sqlite')), files);
+  await setIamClientSecret(scope, 'synthetic-rotated-value', { directory });
+  assert.deepEqual(await verify(digest(scope.issuer)), { stdout: '', stderr: '' });
+  await assert.rejects(verify(digest('https://other-iam.corp.example')), denied);
+});
+
 test('confidential CLI rechecks the session after its SQLite read retries', async (t) => {
   const marker = Buffer.alloc(32, 5).toString('base64url');
   for (const [name, change, bridge, expected] of [

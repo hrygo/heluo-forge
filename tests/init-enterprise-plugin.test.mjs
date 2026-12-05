@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
@@ -2388,6 +2388,16 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
   };
 }
 
+test('Foundation only attests a default credential store when the effective row has no override', () => {
+  const dump = foundationDump();
+  const credentialRow = "  name: '@heluo/forge-credentials-keychain'";
+  const verified = (text) => verifyFoundationDump(text, { version: '0.2.0' }).credentialStoreUsesDefaults;
+  assert.equal(verified(dump), true);
+  assert.equal(verified(dump.replace(credentialRow, credentialRow + '\n  config: {}')), true);
+  assert.equal(verified(dump.replace(credentialRow, credentialRow + '\n  config:\n    storeDirectory: /synthetic/store')), false);
+  assert.equal(verified(dump.replace(credentialRow, credentialRow + '\n  config: { accountPrefix: fixture }')), false);
+});
+
 test('foundation v1 verifies effective rows and actual Host before attesting; installed is not mounted', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
@@ -2549,6 +2559,193 @@ function addFoundationSecret(release) {
   writeFileSync(join(release.dir, METADATA_FILE), JSON.stringify(release.metadata));
   return join(release.dir, secret.file);
 }
+
+function runWithDesktopArchive(fx, release, ...flags) {
+  fx.useInstaller((input) => runInit({ ...input, desktopArchiveDigest: release.desktopArchiveDigest }));
+  return fx.run(release, ...flags);
+}
+
+function desktopArchive(fx, digest, component, release) {
+  return join(fx.home, '.dsh', 'enterprise-archives', digest.slice(0, 12), component, basename(release.tarballPath));
+}
+
+test('desktop archive keeps only the tarball through an IAM failure, retry and secret consumption', async (t) => {
+  let discoveryDown = true;
+  let writes = 0;
+  const fx = foundationFixture(t, {
+    fetchImpl: async () => {
+      if (discoveryDown) throw Object.assign(new Error('synthetic DNS failure'), { code: 'ENOTFOUND' });
+      return discoveryFixture();
+    },
+    scriptExec: async (args) => {
+      assert.deepEqual(args.slice(1, 3), ['client-secret', 'set']);
+      writes += 1;
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  const release = { ...writeFoundationRelease(fx.root), desktopArchiveDigest: 'a'.repeat(64) };
+  const secret = addFoundationSecret(release);
+  const archive = desktopArchive(fx, release.desktopArchiveDigest, 'enterprise-plugin', release);
+  fx.deliveries.set(archive, release);
+
+  const dryRun = await runWithDesktopArchive(fx, release, '--dry-run');
+  assert.equal(dryRun.result.status, 'dry-run');
+  assert.equal(existsSync(dirname(archive)), false);
+  const failure = await runWithDesktopArchive(fx, release);
+  assert.equal(failure.result.error?.code, 'IAM_DISCOVERY_FAILED');
+  assert.equal(existsSync(secret), true);
+  assert.equal(writes, 0);
+  assert.deepEqual(readdirSync(dirname(archive)), [basename(archive)]);
+  assert.equal(sha256File(archive), release.metadata.tarball.sha256);
+  if (process.platform !== 'win32') assert.equal(statSync(archive).mode & 0o777, 0o600);
+
+  discoveryDown = false;
+  const retry = await runWithDesktopArchive(fx, release);
+  assert.equal(retry.result.clientSecret, 'provisioned', JSON.stringify(retry.result));
+  const { binding } = readEmbeddedClientSecret(release.dir);
+  const scope = ['https://iam.corp.example/oidc', binding.clientId, binding.clientAuthMethod, binding.clientSecretRef];
+  assert.equal(retry.result.clientSecretScopeDigest, createHash('sha256').update(JSON.stringify(scope)).digest('hex'));
+  assert.equal(existsSync(secret), false);
+  assert.equal((await runWithDesktopArchive(fx, release)).result.clientSecret, 'already-removed');
+  assert.equal(writes, 1);
+  assert.deepEqual(readdirSync(dirname(archive)), [basename(archive)]);
+});
+
+test('desktop archive removes only the verified legacy secret copy after successful provisioning', async (t) => {
+  let firstAttempt = true;
+  const fx = foundationFixture(t, {
+    fetchImpl: async () => {
+      if (firstAttempt) throw Object.assign(new Error('synthetic network outage'), { code: 'ECONNRESET' });
+      return discoveryFixture();
+    },
+    scriptExec: async () => ({ code: 0, stdout: '', stderr: '' }),
+  });
+  const release = { ...writeFoundationRelease(fx.root), desktopArchiveDigest: 'c'.repeat(64) };
+  const secret = addFoundationSecret(release);
+  const archive = desktopArchive(fx, release.desktopArchiveDigest, 'enterprise-plugin', release);
+  mkdirSync(dirname(archive), { recursive: true });
+  const legacyCopy = join(dirname(archive), basename(secret));
+  const neighbor = join(dirname(archive), 'unrelated-file.txt');
+  copyFileSync(secret, legacyCopy);
+  writeFileSync(neighbor, 'unrelated fixture');
+  fx.deliveries.set(archive, release);
+
+  const failed = await runWithDesktopArchive(fx, release);
+  assert.equal(failed.result.error?.code, 'IAM_DISCOVERY_FAILED');
+  assert.equal(existsSync(secret), true);
+  assert.equal(existsSync(legacyCopy), true);
+
+  firstAttempt = false;
+  const recovered = await runWithDesktopArchive(fx, release);
+  assert.equal(recovered.result.clientSecret, 'provisioned', JSON.stringify(recovered.result));
+  assert.equal(existsSync(secret), false);
+  assert.equal(existsSync(legacyCopy), false);
+  assert.equal(readFileSync(neighbor, 'utf8'), 'unrelated fixture');
+  assert.equal(sha256File(archive), release.metadata.tarball.sha256);
+});
+
+test('desktop archive refuses a linked cache directory before package operations', async (t) => {
+  const fx = foundationFixture(t);
+  const release = { ...writeFoundationRelease(fx.root), desktopArchiveDigest: 'a'.repeat(64) };
+  const outside = join(fx.root, 'outside');
+  mkdirSync(outside);
+  const cache = join(fx.home, '.dsh', 'enterprise-archives');
+  symlinkSync(outside, cache, process.platform === 'win32' ? 'junction' : 'dir');
+
+  const outcome = await runWithDesktopArchive(fx, release);
+  assert.equal(outcome.result.error?.code, 'ASSETS_ARCHIVE_INVALID');
+  assert.deepEqual(fx.packageCalls, []);
+  assert.deepEqual(readdirSync(outside), []);
+});
+
+test('desktop archive refuses a read-only embedded secret source before changing the profile', {
+  skip: process.getuid?.() === 0,
+}, async (t) => {
+  let credentialWrites = 0;
+  const fx = foundationFixture(t, {
+    fetchImpl: discoveryFixture,
+    scriptExec: async () => {
+      credentialWrites += 1;
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  const old = writeFoundationRelease(join(fx.root, 'old'));
+  assert.equal((await fx.run(old)).code, 0);
+  const before = readFileSync(fx.manifestPath);
+  const next = { ...writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' }), desktopArchiveDigest: 'b'.repeat(64) };
+  const secret = addFoundationSecret(next);
+  const archive = desktopArchive(fx, next.desktopArchiveDigest, 'enterprise-plugin', next);
+  fx.deliveries.set(archive, next);
+  fx.packageCalls.length = 0;
+
+  // Windows chmod changes the file's read-only attribute, not directory ACLs.
+  const readOnlyPath = process.platform === 'win32' ? secret : next.dir;
+  chmodSync(readOnlyPath, 0o500);
+  let outcome;
+  try {
+    outcome = await runWithDesktopArchive(fx, next, '--maintenance');
+  } finally {
+    chmodSync(readOnlyPath, 0o700);
+  }
+  assert.equal(outcome.result.error?.code, 'IAM_SECRET_DELIVERY_NOT_WRITABLE', JSON.stringify(outcome.result));
+  assert.deepEqual(fx.packageCalls, []);
+  assert.equal(credentialWrites, 0);
+  assert.deepEqual(readFileSync(fx.manifestPath), before);
+  assert.equal(existsSync(secret), true);
+  assert.equal(existsSync(archive), false);
+});
+
+test('desktop archive installs from a read-only delivery without an embedded IAM secret', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, async (t) => {
+  const fx = foundationFixture(t);
+  const release = { ...writeFoundationRelease(fx.root), desktopArchiveDigest: 'a'.repeat(64) };
+  const archive = desktopArchive(fx, release.desktopArchiveDigest, 'enterprise-plugin', release);
+  fx.deliveries.set(archive, release);
+  chmodSync(release.dir, 0o500);
+  try {
+    const outcome = await runWithDesktopArchive(fx, release);
+    assert.equal(outcome.result.status, 'installed', JSON.stringify(outcome.result));
+    assert.equal(outcome.result.clientSecret, 'absent');
+    assert.deepEqual(fx.packageCalls[0].slice(4), [archive]);
+  } finally {
+    chmodSync(release.dir, 0o700);
+  }
+});
+
+test('desktop upgrade rollback uses staged Foundation and Engineering after the old delivery is removed', async (t) => {
+  const fx = foundationFixture(t);
+  const oldRoot = join(fx.root, 'old');
+  const old = { ...writeFoundationRelease(oldRoot), desktopArchiveDigest: 'a'.repeat(64) };
+  const oldSuite = writeFoundationSuite(fx, oldRoot);
+  const oldBaseArchive = desktopArchive(fx, old.desktopArchiveDigest, 'enterprise-plugin', old);
+  const oldSuiteArchive = desktopArchive(fx, old.desktopArchiveDigest, 'engineering-plugin', oldSuite);
+  fx.deliveries.set(oldBaseArchive, old);
+  fx.deliveries.set(oldSuiteArchive, fx.deliveries.get(oldSuite.tarballPath));
+  fx.dump(nestedFoundationDump(fx));
+
+  const initial = await runWithDesktopArchive(fx, old, '--engineering', oldSuite.dir);
+  assert.equal(initial.code, 0, JSON.stringify(initial.result));
+  assert.deepEqual(fx.packageCalls[0].slice(4), [oldBaseArchive, oldSuiteArchive]);
+  assert.deepEqual(readdirSync(dirname(oldSuiteArchive)), [basename(oldSuiteArchive)]);
+  const oldProfile = readFileSync(fx.manifestPath);
+  rmSync(oldRoot, { recursive: true });
+  assert.equal(existsSync(old.tarballPath), false);
+  assert.equal(existsSync(oldSuite.tarballPath), false);
+
+  const newRoot = join(fx.root, 'new');
+  const version = '0.2.1';
+  const next = { ...writeFoundationRelease(newRoot, { version }), desktopArchiveDigest: 'b'.repeat(64) };
+  const nextSuite = writeFoundationSuite(fx, newRoot, version);
+  const rejected = desktopArchive(fx, next.desktopArchiveDigest, 'enterprise-plugin', next);
+  fx.rejectNext.add(rejected);
+  fx.packageCalls.length = 0;
+  const outcome = await runWithDesktopArchive(fx, next, '--engineering', nextSuite.dir, '--maintenance');
+  assert.equal(outcome.result.error?.code, 'INSTALL_FAILED');
+  assert.deepEqual(outcome.result.rollback, { status: 'restored' });
+  assert.ok(fx.packageCalls.some((args) => args[3] === 'add' && args.slice(4).includes(oldBaseArchive) && args.slice(4).includes(oldSuiteArchive)));
+  assert.deepEqual(readFileSync(fx.manifestPath), oldProfile);
+});
 
 for (const operation of ['first install', 'same version']) {
   test(`foundation recovery: ${operation} holds the lock only after credential set is dispatched`, async (t) => {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { decodeRecord as decodeCredentialRecord } from './provider.mjs';
 import { assertCredentialValue, IAM_CLIENT_SECRET_RECORD_SCOPE } from './text.mjs';
 
@@ -21,8 +22,7 @@ function decodeRecord(value) {
   }
 }
 
-function boundSecretValue(pinned, scope) {
-  const record = decodeRecord(pinned.value);
+function boundSecretValue(record, scope) {
   const payload = record?.payload;
   if (record?.kind !== 'grant' || !matches(payload, scope) || Object.keys(payload).length !== 4
     || typeof payload.value !== 'string' || !payload.value.length) return undefined;
@@ -39,9 +39,22 @@ export function readIamSession(records, recordPrefix, selectBinding, desktop) {
     if (!validBinding(binding)) return { record, clientSecretCurrent: false };
     const pinned = readPin(recordKey(recordPrefix, binding.ref));
     const clientSecretCurrent = pinned !== undefined && pinned.revision === binding.revision
-      && boundSecretValue(pinned, binding) !== undefined;
+      && boundSecretValue(decodeRecord(pinned.value), binding) !== undefined;
     return { record, clientSecretCurrent };
   });
+}
+
+/** Internal install verification. Confirm only the bound record's presence. */
+export async function matchesDeliveryClientSecret(records, recordPrefix, ref, digest) {
+  if (typeof ref !== 'string' || !REF.test(ref) || !/^[0-9a-f]{64}$/u.test(digest ?? '')) return false;
+  const pinned = await records.pin(recordKey(recordPrefix, ref));
+  if (pinned === undefined) return false;
+  const record = decodeRecord(pinned.value);
+  const { issuer, clientId, method } = record?.payload ?? {};
+  const scope = { issuer, clientId, method, ref };
+  if (!validBinding(scope) || boundSecretValue(record, scope) === undefined) return false;
+  const actual = createHash('sha256').update(JSON.stringify([issuer, clientId, method, ref])).digest('hex');
+  return actual === digest && pinned.isCurrent() === true;
 }
 
 export function createIamClientSecretSource(records, { recordPrefix }) {
@@ -51,7 +64,7 @@ export function createIamClientSecretSource(records, { recordPrefix }) {
       if (!validBinding(scope)) return undefined;
       const pinned = await records.pin(recordKey(recordPrefix, scope.ref));
       if (!pinned) return undefined;
-      const value = boundSecretValue(pinned, scope);
+      const value = boundSecretValue(decodeRecord(pinned.value), scope);
       if (value === undefined) return undefined;
       const snapshot = Object.freeze({
         issuer: scope.issuer, clientId: scope.clientId, ref: scope.ref, revision: pinned.revision, value,

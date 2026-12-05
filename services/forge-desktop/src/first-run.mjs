@@ -14,6 +14,7 @@ export const SUMS_FILE = 'SHA256SUMS';
 export const INSTALLER_PATH = 'installer/init-enterprise-plugin.mjs';
 /** The one file of the package that may be gone: the installer removes it once the secret is in the store. */
 export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
+const CLIENT_SECRET_BINDING_PATH = 'enterprise-plugin/client-secret.json';
 export const DESKTOP_IAM_CONFIG_FILE = 'desktop-iam.json';
 export const DESKTOP_IAM_CONFIG_SCHEMA = 'heluo-desktop-iam/1';
 const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
@@ -190,10 +191,15 @@ export function inspectEmployeePackage(directory) {
     } else if (digestOf(readFileSync(join(root, relative))) !== digest) problems.push(`${relative} does not match its digest`);
   }
   if (problems.length > 0) return { ok: false, problems };
+  const secretDeliveryDigest = manifest.clientSecretEmbedded === true
+    && listed.has(CLIENT_SECRET_PATH) && listed.has(CLIENT_SECRET_BINDING_PATH)
+    ? digestOf(`${listed.get(CLIENT_SECRET_PATH)}\n${listed.get(CLIENT_SECRET_BINDING_PATH)}`)
+    : null;
   return {
     ok: true,
     manifest,
     manifestDigest: digestOf(manifestBytes),
+    secretDeliveryDigest,
     installerPath: join(root, INSTALLER_PATH),
     ...(listed.has(CLI_HELPER_PATH) ? { cliRegistrationPath: join(root, CLI_HELPER_PATH) } : {}),
     pluginDirectory: join(root, 'enterprise-plugin'),
@@ -290,8 +296,8 @@ export async function verifyProfileForWorkspace({ profileDir, verifyInstalled, p
       if (error?.code !== 'ENOENT') throw error;
     }
     const allowLegacy = !Object.hasOwn(root, 'forgeEnterprise') && receipt?.forgeEnterprise === undefined;
-    await verifyInstalled({ profile, dsh, env, exec, allowLegacy, ...(allowLegacy ? {} : { runtimePatch }) });
-    return { foundation: !allowLegacy };
+    const verified = await verifyInstalled({ profile, dsh, env, exec, allowLegacy, ...(allowLegacy ? {} : { runtimePatch }) });
+    return { foundation: !allowLegacy, ...(verified?.credentialStoreUsesDefaults === true ? { credentialStoreUsesDefaults: true } : {}) };
   } catch {
     // Do not send raw dump/config/error details into the desktop logs.
     fail('WORKSPACE_FOUNDATION_UNVERIFIED', 'the installed enterprise profile did not pass the pinned Foundation check; verify the selected packages, installation evidence, and effective configuration');
@@ -344,13 +350,48 @@ export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion
   return false;
 }
 
+/** Delete a re-extracted copy of the delivery plaintext already consumed by this profile. */
+export async function discardRestoredDeliverySecret({ candidates, markerPath, profile, profileDir, credentialStoreUsesDefaults, scriptExec, signal }) {
+  const marker = readFirstRunMarker(markerPath);
+  if (marker?.profile !== profile || !SHA256.test(marker.secretDeliveryDigest ?? '')) return;
+  const candidate = identifyEmployeePackage({ candidates });
+  if (candidate?.manifestDigest !== marker.manifestDigest) return;
+  const path = join(candidate.directory, CLIENT_SECRET_PATH);
+  if (absent(path)) return;
+  const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+  if (assets.manifestDigest !== marker.manifestDigest || assets.secretDeliveryDigest !== marker.secretDeliveryDigest) {
+    fail('IAM_SECRET_DELIVERY_CHANGED', 'the re-extracted IAM delivery differs from the verified delivery already consumed by this profile');
+  }
+  if (credentialStoreUsesDefaults !== true || typeof profileDir !== 'string' || typeof scriptExec !== 'function'
+    || !SHA256.test(marker.clientSecretScopeDigest ?? '')) return false;
+  const { clientSecretRef } = JSON.parse(readFileSync(join(assets.directory, CLIENT_SECRET_BINDING_PATH), 'utf8'));
+  if (typeof clientSecretRef !== 'string') return false;
+  const cli = join(profileDir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  // The verified Host row uses platform defaults. Keep the child on that
+  // store, even when the desktop was launched from an overridden CLI setup.
+  const proof = await scriptExec([cli, '--verify-delivery-client-secret', clientSecretRef, marker.clientSecretScopeDigest], {
+    timeout: 5_000,
+    env: { HELUO_FORGE_STORE_DIRECTORY: '', HELUO_FORGE_KEYCHAIN_SERVICE: 'heluo-forge', HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX: 'iam' },
+  });
+  signal.throwIfAborted();
+  if (proof?.code !== 0) return false;
+  try {
+    rmSync(path, { force: true });
+    return true;
+  } catch {
+    fail('IAM_SECRET_DELIVERY_NOT_WRITABLE', 'the re-extracted IAM delivery file could not be removed');
+  }
+}
+
 /** Write the record of a completed first run and read it back; null if it did not land. */
-export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion = null }) {
+export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion = null, secretDeliveryDigest = null, clientSecretScopeDigest = null }) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const payload = {
     schema: MARKER_SCHEMA,
     manifestDigest,
     profile,
+    ...(SHA256.test(secretDeliveryDigest ?? '') && SHA256.test(clientSecretScopeDigest ?? '')
+      ? { secretDeliveryDigest, clientSecretScopeDigest } : {}),
     ...(typeof dshVersion === 'string' && dshVersion !== '' ? { dshVersion } : {}),
   };
   writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
@@ -568,6 +609,10 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  * the store the profile's `node_modules` records and acts before any package
  * operation, not after pnpm's refusal.
  *
+ * `desktopArchiveDigest` asks the installer to keep verified tarballs for rollback.
+ * The release and engineering arguments point to the original delivery.
+ * Older installers ignore this optional runInit field.
+ *
  * The installer's whole account travels with a failure (`details`: its code,
  * its reason and remedy, and what it printed), so the shell can show which of
  * several causes stopped the run instead of one text for all of them.
@@ -583,82 +628,6 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  *   `exec` starts it.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
-/**
- * Copy regular files from a verified delivery subdirectory into a persistent
- * directory under `$DSH_HOME/enterprise-archives`, rejecting symbolic links.
- * Existing files whose bytes already match are kept untouched so retries and
- * existing `file:` references stay intact.
- */
-function copyVerifiedDirectory(sourceDir, targetDir) {
-  const sourceRoot = resolve(sourceDir);
-  const targetRoot = resolve(targetDir);
-  const sourceInfo = lstatSync(sourceRoot);
-  if (sourceInfo.isSymbolicLink() || !sourceInfo.isDirectory()) {
-    fail('ASSETS_ARCHIVE_INVALID', 'enterprise asset directory is missing or a symbolic link');
-  }
-  mkdirSync(targetRoot, { recursive: true });
-  const walk = (src, dst) => {
-    for (const entry of readdirSync(src, { withFileTypes: true })) {
-      const srcPath = join(src, entry.name);
-      const dstPath = join(dst, entry.name);
-      const info = lstatSync(srcPath);
-      if (info.isSymbolicLink()) {
-        fail('ASSETS_ARCHIVE_INVALID', `refusing symbolic link in enterprise assets: ${entry.name}`);
-      }
-      if (info.isDirectory()) {
-        mkdirSync(dstPath, { recursive: true });
-        walk(srcPath, dstPath);
-        continue;
-      }
-      if (!info.isFile()) continue;
-      const bytes = readFileSync(srcPath);
-      if (!absent(dstPath)) {
-        const dstInfo = lstatSync(dstPath);
-        if (dstInfo.isSymbolicLink() || !dstInfo.isFile()) {
-          fail('ASSETS_ARCHIVE_INVALID', `refusing non-regular target in enterprise archive: ${entry.name}`);
-        }
-        if (dstInfo.size === bytes.length && digestOf(readFileSync(dstPath)) === digestOf(bytes)) continue;
-      }
-      const temp = `${dstPath}.${randomUUID()}.tmp`;
-      try {
-        writeFileSync(temp, bytes);
-        renameSync(temp, dstPath);
-      } finally {
-        if (existsSync(temp)) rmSync(temp, { force: true });
-      }
-    }
-  };
-  walk(sourceRoot, targetRoot);
-  return targetRoot;
-}
-
-/**
- * Persist verified enterprise and engineering plugin directories outside the
- * application install directory so future in-place desktop upgrades still find
- * the previous `.tgz` archive at the `file:` location recorded in the profile.
- *
- * @param {{assets: {pluginDirectory: string, engineeringDirectory?: string|null, manifestDigest?: string}, archiveRoot: string}} input
- * @returns {object} assets copy pointing to the staged directories
- */
-export function stageEnterpriseAssets({ assets, archiveRoot }) {
-  if (typeof assets?.pluginDirectory !== 'string' || assets.pluginDirectory === ''
-    || typeof archiveRoot !== 'string' || archiveRoot === '') {
-    fail('BAD_ARGUMENT', 'staging enterprise assets requires pluginDirectory and archiveRoot');
-  }
-  const key = SHA256.test(assets.manifestDigest ?? '') ? assets.manifestDigest.slice(0, 12) : 'default';
-  const versionRoot = join(resolve(archiveRoot), key);
-  const pluginDirectory = copyVerifiedDirectory(assets.pluginDirectory, join(versionRoot, 'enterprise-plugin'));
-  const hasEngineering = typeof assets.engineeringDirectory === 'string' && assets.engineeringDirectory !== '';
-  const engineeringDirectory = hasEngineering
-    ? copyVerifiedDirectory(assets.engineeringDirectory, join(versionRoot, 'engineering-plugin'))
-    : assets.engineeringDirectory ?? null;
-  return {
-    ...assets,
-    pluginDirectory,
-    ...(assets.engineeringDirectory === undefined ? {} : { engineeringDirectory }),
-  };
-}
-
 export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
@@ -691,6 +660,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     exec,
     ...(scriptExec === undefined ? {} : { scriptExec }),
     ...(cli === null ? {} : { cli }),
+    ...(assets.manifestDigest === undefined ? {} : { desktopArchiveDigest: assets.manifestDigest }),
   });
   const failure = outcome?.result?.error;
   const code = typeof failure?.code === 'string' ? failure.code : 'UNKNOWN';
