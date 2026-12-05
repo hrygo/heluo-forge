@@ -5,7 +5,7 @@ import {
   accessSync, chmodSync, constants, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync,
   renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -19,8 +19,8 @@ const SHA256 = /^[0-9a-f]{64}$/u;
 const DIRECTORY_ID = /^\d+:\d+$/u;
 const MARK_START = '# >>> Heluo Forge CLI >>>';
 const MARK_END = '# <<< Heluo Forge CLI <<<';
-const PATH_FRAGMENT = `${MARK_START}\ncase ":$PATH:" in\n  *":$HOME/.local/bin:"*) ;;\n  *) export PATH="$PATH:$HOME/.local/bin" ;;\nesac\n${MARK_END}\n`;
-const PATH_FRAGMENT_BLOCK = `\n${PATH_FRAGMENT}`;
+const PATH_FRAGMENT_BLOCK = `\n${MARK_START}\ncase ":\${PATH-}:" in\n  *":$HOME/.local/bin:"*) ;;\n  *) export PATH="\${PATH:+$PATH:}$HOME/.local/bin" ;;\nesac\n${MARK_END}\n`;
+const LEGACY_PATH_FRAGMENT_BLOCK = `\n${MARK_START}\ncase ":$PATH:" in\n  *":$HOME/.local/bin:"*) ;;\n  *) export PATH="$PATH:$HOME/.local/bin" ;;\nesac\n${MARK_END}\n`;
 const ZSH_STARTUP = ['.zprofile', '.zshrc'];
 const BASH_LOGIN = ['.bash_profile', '.bash_login', '.profile'];
 const STARTUP_FILES = new Set([...ZSH_STARTUP, ...BASH_LOGIN, '.bashrc']);
@@ -70,14 +70,24 @@ function publish(path, contents, mode = 0o600, expected = undefined) {
   }
 }
 
+function windowsEnv(env, name) {
+  // Match Node's ordering when passing a plain object to a Windows child process.
+  const key = Object.keys(env).sort().find((key) => key.toUpperCase() === name);
+  return key === undefined ? '' : env[key] ?? '';
+}
+
+const isFullyQualifiedWindowsPath = (path) => win32.isAbsolute(path) && win32.parse(path).root.length > 1;
+
 export function cliLayout(env, home, platform = process.platform) {
   if (platform === 'win32') {
-    if (!win32.isAbsolute(env.LOCALAPPDATA ?? '')) fail('IAM_CLI_TARGET_UNAVAILABLE');
-    const root = win32.join(env.LOCALAPPDATA, 'HeluoForge', 'cli');
+    const localAppData = windowsEnv(env, 'LOCALAPPDATA');
+    if (!isFullyQualifiedWindowsPath(localAppData)) fail('IAM_CLI_TARGET_UNAVAILABLE');
+    const root = win32.join(localAppData, 'HeluoForge', 'cli');
     // Keep the executable outside the policy-protected default credential root.
-    const bin = win32.join(env.LOCALAPPDATA, 'HeluoForge-CLI', 'bin');
+    const bin = win32.join(localAppData, 'HeluoForge-CLI', 'bin');
     return { root, bin, commandPath: win32.join(bin, 'heluo-forge.exe') };
   }
+  if (!isAbsolute(home)) fail('IAM_CLI_TARGET_UNAVAILABLE');
   let root;
   if (platform === 'darwin') root = join(home, 'Library', 'Application Support', 'HeluoForge', 'cli');
   else if (platform === 'linux') root = join(home, '.local', 'share', 'heluo-forge', 'cli');
@@ -231,7 +241,10 @@ function cliAsset({ assetsRoot, expectedTarballSha256 }) {
   const manifestBytes = read(join(assetsRoot, 'employee-manifest.json'));
   const manifest = objectOf(manifestBytes);
   const sums = read(join(assetsRoot, 'SHA256SUMS'))?.toString('utf8').split(/\r?\n/u) ?? [];
-  const target = `${process.platform}-${process.arch}`;
+  // Windows 11 on Arm runs the employee package's x64 launcher under emulation.
+  // The staged executable is tested before publishing either registration copy.
+  const arch = process.platform === 'win32' && process.arch === 'arm64' ? 'x64' : process.arch;
+  const target = `${process.platform}-${arch}`;
   const file = `installer/cli/${target}/${process.platform === 'win32' ? 'heluo-forge.exe' : 'heluo-forge'}`;
   const matches = Array.isArray(manifest?.cli?.binaries) ? manifest.cli.binaries.filter((binary) => binary?.target === target) : [];
   const [asset] = matches;
@@ -303,19 +316,19 @@ function fileID(path) {
   return ino === 0n ? null : `${dev}:${ino}`;
 }
 
-function pathState(env, bin, commandPath) {
-  const path = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? '';
-  for (const directory of path.split(delimiter).filter(Boolean)) {
-    if (equalPath(directory, bin)) return 'managed';
-    const names = process.platform === 'win32'
-      ? ['heluo-forge.exe', 'heluo-forge.com', 'heluo-forge.cmd', 'heluo-forge.bat'] : [basename(commandPath)];
-    if (names.some((name) => canExecute(join(directory, name)))) return 'conflict';
+function hasPosixPathConflict(env, bin, commandPath) {
+  const command = basename(commandPath);
+  for (const directory of (env.PATH ?? '').split(delimiter).filter(Boolean)) {
+    if (equalPath(directory, bin)) return false;
+    if (canExecute(join(directory, command))) return true;
   }
-  return 'missing';
+  return false;
 }
 
 function shellFiles(env, home) {
-  switch (basename(env.SHELL ?? '')) {
+  // A graphical launch can omit SHELL. Read the account's login shell without running it.
+  const shell = env.SHELL?.trim() || userInfo().shell;
+  switch (basename(shell ?? '')) {
     case 'zsh': {
       // .zshenv can redirect startup files; .zlogin can override the PATH
       // after both files we manage. Do not source or edit either to verify it.
@@ -340,9 +353,11 @@ function editShellFile(path, remove, recordOwnership) {
   // Leave symlinked, encoded, and edited fragments under their existing owner.
   if (original !== null && !original.equals(Buffer.from(contents))) return false;
   const mode = stat === null ? 0o600 : stat.mode & 0o777;
-  if (contents.includes(PATH_FRAGMENT_BLOCK)) {
-    if (remove) publish(path, contents.replace(PATH_FRAGMENT_BLOCK, ''), mode, original);
-    else recordOwnership();
+  const installedBlock = [PATH_FRAGMENT_BLOCK, LEGACY_PATH_FRAGMENT_BLOCK].find((block) => contents.includes(block));
+  if (installedBlock !== undefined) {
+    if (!remove) recordOwnership();
+    const updated = contents.replace(installedBlock, remove ? '' : PATH_FRAGMENT_BLOCK);
+    if (updated !== contents) publish(path, updated, mode, original);
     return true;
   }
   if (remove || contents.includes(MARK_START) || contents.includes(MARK_END)) return false;
@@ -365,8 +380,23 @@ try {
   $parts = @()
   if ($present) { $parts = @(([string]$raw).Split(';')) }
   $bin = $env:HELUO_CLI_PATH_BIN
-  $exact = $parts -contains $bin
-  $effective = @($parts | Where-Object { [Environment]::ExpandEnvironmentVariables($_.Trim('"')).TrimEnd('\\') -ieq $bin.TrimEnd('\\') }).Length -gt 0
+  $exact = $parts -ccontains $bin
+  $effective = $false
+  if ($env:HELUO_CLI_PATH_OPERATION -ne 'remove') {
+    # A fresh Windows session combines machine Path before user Path. An
+    # installer launched from an older session may inherit a different order.
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [string]$raw
+    if ($kind -eq 'ExpandString') { $userPath = [Environment]::ExpandEnvironmentVariables($userPath) }
+    foreach ($part in ("$machinePath;$userPath").Split(';')) {
+      $directory = $part.Trim('"').Replace('/', '\\')
+      if ($directory.TrimEnd('\\') -ieq $bin.TrimEnd('\\')) { $effective = $true; break }
+      if ($directory -notmatch '^(?:[a-z]:\\\\|\\\\\\\\)') { continue }
+      foreach ($suffix in @('.exe', '.com', '.cmd', '.bat')) {
+        if ([IO.File]::Exists($directory.TrimEnd('\\') + '\\heluo-forge' + $suffix)) { Write-Output 'conflict'; exit }
+      }
+    }
+  }
   if ($env:HELUO_CLI_PATH_OPERATION -eq 'probe') {
     if ($exact) { Write-Output 'exact' }
     elseif ($effective) { Write-Output 'present' }
@@ -398,8 +428,9 @@ public static class HeluoCliEnvironment {
 `;
 
 function editWindowsPath(bin, env, operation) {
-  if (!isAbsolute(env.SystemRoot ?? '')) return null;
-  const powershell = join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const systemRoot = windowsEnv(env, 'SYSTEMROOT');
+  if (!isFullyQualifiedWindowsPath(systemRoot)) return null;
+  const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(WINDOWS_PATH, 'utf16le').toString('base64')], {
     env: { ...env, HELUO_CLI_PATH_BIN: bin, HELUO_CLI_PATH_OPERATION: operation },
     windowsHide: true, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
@@ -407,8 +438,6 @@ function editWindowsPath(bin, env, operation) {
 }
 
 function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath }) {
-  const current = pathState(env, bin, commandPath);
-  if (current === 'conflict') return false;
   if (process.platform === 'win32') {
     // A raw Path value cannot round-trip a segment with separators or expansion.
     if (/[;"%\x00-\x1f]/u.test(bin)) return false;
@@ -428,6 +457,7 @@ function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath
       return result === 'changed' || result === 'present';
     } catch { return false; } // Managed registry policy or a missing PowerShell.
   }
+  if (hasPosixPathConflict(env, bin, commandPath)) return false;
   // An inherited PATH can be local to the installer process.
   let files;
   try { files = shellFiles(env, home); } catch { return false; }
@@ -448,6 +478,24 @@ function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath
 
 function isPlainWindowsBin(bin) {
   return [dirname(bin), bin].every((path) => statIfPresent(path)?.isDirectory() ?? true);
+}
+
+function removeOwnedLauncher(commandPath, bin, owner, windows) {
+  const waits = windows ? [50, 100, 200, 400, 800, undefined] : [undefined];
+  for (const wait of waits) {
+    if ((windows && !isPlainWindowsBin(bin)) || !statIfPresent(commandPath)?.isFile()) return;
+    const bytes = read(commandPath);
+    if (bytes === null || ![owner.sha256, owner.pending?.sha256].includes(digest(bytes))) return;
+    try {
+      rmSync(commandPath);
+      return;
+    } catch (error) {
+      if (error?.code === 'ENOENT') return;
+      if (wait === undefined || !['EACCES', 'EBUSY', 'EPERM'].includes(error?.code)) throw error;
+      // Windows can retain an executable briefly after checking its version.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+    }
+  }
 }
 
 function checkedNode(node) {
@@ -585,10 +633,7 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
       const owner = objectOf(read(ownerPath));
       if (owner?.schema === 1 && SHA256.test(owner.sha256) && Array.isArray(owner.shellFiles)) {
         const windows = process.platform === 'win32';
-        if ((!windows || isPlainWindowsBin(bin)) && statIfPresent(commandPath)?.isFile()) {
-          const bytes = read(commandPath);
-          if (bytes !== null && [owner.sha256, owner.pending?.sha256].includes(digest(bytes))) rmSync(commandPath);
-        }
+        removeOwnedLauncher(commandPath, bin, owner, windows);
         if (windows && owner.windowsPathBin === bin && (owner.windowsPathOwned || owner.windowsPathPending)
             && editPath(bin, env, 'remove') === null) fail('IAM_CLI_PATH_UPDATE_FAILED');
         for (const file of owner.shellFiles) {

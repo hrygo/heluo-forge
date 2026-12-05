@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs, { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareCliBinding } from '../packages/forge-credentials-keychain/src/cli-binding.mjs';
@@ -23,7 +23,7 @@ function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-fo
   const win = process.platform === 'win32';
   const env = win ? { LOCALAPPDATA: home, DSH_HOME: join(home, '.dsh') }
     : { PATH: '/usr/bin:/bin', SHELL: '/bin/bash', DSH_HOME: join(home, '.dsh'), XDG_DATA_HOME: join(home, 'data') };
-  const target = `${process.platform}-${process.arch}`;
+  const target = win ? 'win32-x64' : `${process.platform}-${process.arch}`;
   const file = `installer/cli/${target}/heluo-forge${win ? '.exe' : ''}`;
   const entry = '// synthetic IAM CLI entry\n';
   const assetsRoot = join(home, 'employee assets');
@@ -31,7 +31,9 @@ function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-fo
   mkdirSync(dirname(binary), { recursive: true });
   if (win) {
     const launcher = fileURLToPath(new URL('../services/forge-cli-launcher', import.meta.url));
-    execFileSync('go', ['build', '-trimpath', '-o', binary, '.'], { cwd: launcher, timeout: 120_000 });
+    execFileSync('go', ['build', '-trimpath', '-o', binary, '.'], {
+      cwd: launcher, env: { ...process.env, GOARCH: 'amd64', CGO_ENABLED: '0' }, timeout: 120_000,
+    });
   } else {
     writeFileSync(binary, `#!/bin/sh\n# ${build}\nprintf '${cliVersion}\\n'\n`);
   }
@@ -177,6 +179,14 @@ test('Linux launcher ownership does not split when the two installers have diffe
   assert.equal(existsSync(commandPath), false);
 });
 
+test('a blank or relative Unix home cannot register CLI files under the working directory', () => {
+  for (const platform of ['darwin', 'linux']) {
+    for (const home of ['', 'relative-home']) {
+      assert.throws(() => cliLayout({}, home, platform), { code: 'IAM_CLI_TARGET_UNAVAILABLE' });
+    }
+  }
+});
+
 test('a process-only PATH entry is persisted for fresh bash and zsh terminals', { skip: !posix }, async (t) => {
   for (const [shell, startup] of [['bash', ['.profile', '.bashrc']], ['zsh', ['.zprofile', '.zshrc']]]) {
     const executable = `/bin/${shell}`;
@@ -198,6 +208,76 @@ test('a process-only PATH entry is persisted for fresh bash and zsh terminals', 
       }
       unregisterCli(web);
       for (const file of startup) assert.equal(read(join(f.home, file)), '');
+    });
+  }
+});
+
+test('desktop CLI registration uses the account shell when SHELL is missing', { skip: !posix }, async (t) => {
+  for (const [shell, files] of [['bash', ['.profile', '.bashrc']], ['zsh', ['.zprofile', '.zshrc']]]) {
+    const executable = `/bin/${shell}`;
+    await t.test(shell, { skip: !existsSync(executable) }, (t) => {
+      const f = fixture(t);
+      const desktop = f.profile('desktop');
+      const env = { HOME: f.home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', DSH_HOME: desktop.env.DSH_HOME };
+      const info = t.mock.method(os, 'userInfo', () => ({ shell: executable }));
+      syncBuiltinESMExports();
+      let outcome;
+      try {
+        outcome = registerCli({ ...desktop, env });
+      } finally {
+        info.mock.restore();
+        syncBuiltinESMExports();
+      }
+
+      assert.equal(outcome.status, 'registered');
+      const startup = files.map((file) => join(f.home, file));
+      const owner = JSON.parse(read(join(f.registry, 'launcher.json')));
+      assert.deepEqual(owner.shellFiles, startup);
+      const options = shell === 'bash' ? ['--noprofile', '--norc'] : ['-f'];
+      for (const file of startup) {
+        const found = execFileSync(executable, [...options, '-c', '. "$1"; command -v heluo-forge; heluo-forge --version', 'fixture', file], {
+          env, encoding: 'utf8',
+        });
+        assert.equal(found.trim(), `${outcome.commandPath}\nheluo-forge cli/1`);
+      }
+      unregisterCli({ ...desktop, env });
+      assert.equal(existsSync(outcome.commandPath), false);
+      for (const file of startup) assert.equal(read(file), '');
+    });
+  }
+});
+
+test('empty startup PATH never searches the current directory and old managed fragments can be repaired and removed', { skip: !posix }, async (t) => {
+  const previousFragment = '\n# >>> Heluo Forge CLI >>>\ncase ":$PATH:" in\n  *":$HOME/.local/bin:"*) ;;\n  *) export PATH="$PATH:$HOME/.local/bin" ;;\nesac\n# <<< Heluo Forge CLI <<<\n';
+  for (const [shell, startup] of [['bash', '.bashrc'], ['zsh', '.zshrc']]) {
+    const executable = `/bin/${shell}`;
+    await t.test(shell, { skip: !existsSync(executable) }, (t) => {
+      const f = fixture(t);
+      const web = f.profile('web');
+      const file = join(f.home, startup);
+      const env = { ...web.env, HOME: f.home, ZDOTDIR: f.home, SHELL: executable };
+      const shellArgs = shell === 'bash' ? ['--noprofile', '--norc'] : ['-f'];
+      const before = '# personal settings\n';
+      const cwd = join(f.home, 'working directory');
+      mkdirSync(cwd);
+      writeFileSync(join(cwd, 'heluo-forge'), '#!/bin/sh\nprintf "wrong tool\\n"\n', { mode: 0o755 });
+
+      const { commandPath } = registerCli({ ...web, env });
+      // Simulate an existing installation before it upgrades or repairs.
+      writeFileSync(file, before + previousFragment);
+      assert.equal(registerCli({ ...web, env }).status, 'registered');
+      for (const init of ['PATH=', 'set -u; unset PATH']) {
+        const found = execFileSync(executable, [...shellArgs, '-c', `${init}; . "$1"; command -v heluo-forge; heluo-forge --version`, 'fixture', file], {
+          cwd, env, encoding: 'utf8',
+        });
+        assert.equal(found.trim(), `${commandPath}\nheluo-forge cli/1`);
+      }
+      assert.equal((read(file).match(/>>> Heluo Forge CLI >>>/gu) ?? []).length, 1);
+      // Last uninstall must also recognize the old block without a preceding repair.
+      writeFileSync(file, before + previousFragment);
+      unregisterCli({ ...web, env });
+      assert.equal(read(file), before);
+      assert.equal(existsSync(commandPath), false);
     });
   }
 });
@@ -775,11 +855,16 @@ test('unregister rejects custom profiles and options belonging to installation',
 
 test('Windows launcher and Path use a sibling of the default credential root', () => {
   const localAppData = 'C:\\Fixture Home\\AppData\\Local';
-  assert.deepEqual(cliLayout({ LOCALAPPDATA: localAppData }, '', 'win32'), {
+  const expected = {
     root: `${localAppData}\\HeluoForge\\cli`,
     bin: `${localAppData}\\HeluoForge-CLI\\bin`,
     commandPath: `${localAppData}\\HeluoForge-CLI\\bin\\heluo-forge.exe`,
-  });
+  };
+  for (const key of ['LOCALAPPDATA', 'LocalAppData', 'localappdata']) {
+    assert.deepEqual(cliLayout({ [key]: localAppData }, '', 'win32'), expected);
+  }
+  assert.deepEqual(cliLayout({ localappdata: 'D:\\other', LOCALAPPDATA: localAppData }, '', 'win32'), expected);
+  assert.throws(() => cliLayout({ localappdata: '\\not-fully-qualified' }, '', 'win32'), { code: 'IAM_CLI_TARGET_UNAVAILABLE' });
 });
 
 test('Windows CI registers and restores the actual user Path', {
@@ -788,24 +873,75 @@ test('Windows CI registers and restores the actual user Path', {
   const f = fixture(t);
   // This CI-only test exercises the real OS adapter (including Add-Type).
   // Keep the runner's Windows environment; only product data homes are isolated.
-  const web = { ...f.profile('web'), env: { ...process.env, ...f.env } };
-  const shell = join(web.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const userPath = () => execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command',
-    "$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); if ($null -ne $key) { $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') }"],
-  { encoding: 'utf8', windowsHide: true, timeout: 15000 }).replace(/\r?\n$/u, '');
-  const before = userPath();
+  const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !['LOCALAPPDATA', 'SYSTEMROOT'].includes(name.toUpperCase())));
+  const web = { ...f.profile('web'), env: { ...env, localappdata: f.home, systemroot: process.env.SystemRoot } };
+  const runPowerShell = (script, extraEnv) => {
+    const utf8 = '[Console]::OutputEncoding = [Text.Encoding]::UTF8\n';
+    const encoded = Buffer.from(utf8 + script, 'utf16le').toString('base64');
+    return execFileSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+      env: { ...process.env, ...extraEnv }, encoding: 'utf8', windowsHide: true, timeout: 15000,
+    }).trim();
+  };
+  const userPath = () => JSON.parse(runPowerShell(`
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+    if ($null -eq $key) { Write-Output '{}'; exit }
+    try {
+      $value = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+      if ($null -eq $value) { Write-Output '{}'; exit }
+      @{ value = $value; kind = $key.GetValueKind('Path').ToString() } | ConvertTo-Json -Compress
+    } finally { $key.Dispose() }
+  `));
+  const setUserPath = ({ value, kind }) => runPowerShell(`
+    $ErrorActionPreference = 'Stop'
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try {
+      if ($env:FORGE_CLI_TEST_PATH_KIND) { $key.SetValue('Path', [string]$env:FORGE_CLI_TEST_PATH, $env:FORGE_CLI_TEST_PATH_KIND) }
+      else { $key.DeleteValue('Path', $false) }
+    } finally { $key.Dispose() }
+  `, { FORGE_CLI_TEST_PATH: value ?? '', FORGE_CLI_TEST_PATH_KIND: kind ?? '' });
+  const freshEnv = () => {
+    const Path = runPowerShell(`
+      $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+      $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+      try { "$machine;$($key.GetValue('Path', ''))" } finally { $key.Dispose() }
+    `);
+    return { ...Object.fromEntries(Object.entries(web.env).filter(([name]) => name.toUpperCase() !== 'PATH')), Path };
+  };
+  const original = userPath();
+  const before = original.value ?? '';
   try {
     const result = registerCli(web);
     assert.equal(result.status, 'registered');
-    const after = userPath();
+    const after = userPath().value;
     assert.equal(after.split(';').at(-1), join(f.home, 'HeluoForge-CLI', 'bin'));
     assert.equal(after.split(';').slice(0, -1).join(';'), before, 'existing user entries and order are preserved');
+    assert.equal(execFileSync('heluo-forge', ['--version'], { env: freshEnv(), encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
     registerCli(web);
-    assert.equal(userPath(), after, 'retry does not duplicate the new directory');
-  } finally {
+    assert.equal(userPath().value, after, 'retry does not duplicate the new directory');
     unregisterCli(web);
+    assert.equal(userPath().value ?? '', before);
+    assert.equal(spawnSync('heluo-forge', ['--version'], { env: freshEnv() }).error?.code, 'ENOENT');
+
+    // The installer may inherit PATH from an older process, but a fresh terminal
+    // will see a conflicting command in the persisted user Path.
+    const other = join(f.home, 'third-party tools');
+    mkdirSync(other);
+    writeFileSync(join(other, 'heluo-forge.cmd'), '@echo other tool\r\n');
+    const shadowedPath = [before, other].filter(Boolean).join(';');
+    setUserPath({ value: shadowedPath, kind: original.kind ?? 'ExpandString' });
+    assert.equal(execFileSync(process.env.ComSpec, ['/d', '/c', 'heluo-forge'], { cwd: f.home, env: freshEnv(), encoding: 'utf8' }).trim(), 'other tool');
+    assert.equal(registerCli(web).status, 'path-manual');
+    assert.equal(userPath().value, shadowedPath, 'a conflicting path must be preserved byte for byte');
+    assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
+    const oldEnv = freshEnv();
+    setUserPath(original);
+    assert.equal(registerCli({ ...web, env: oldEnv }).status, 'registered', 'the removed conflict can only affect older terminals');
+    unregisterCli(web);
+    assert.equal(userPath().value ?? '', before);
+  } finally {
+    try { unregisterCli(web); } finally { setUserPath(original); }
   }
-  assert.equal(userPath(), before);
 });
 
 test('Windows guarded uninstall cleans a Desktop registration interrupted during Path publication', {
@@ -852,6 +988,32 @@ test('Windows guarded uninstall cleans a Desktop registration interrupted during
   assert.equal(existsSync(join(f.registry, 'launcher.json')), false);
   assert.equal(existsSync(join(f.registry, 'desktop.json')), false);
   assert.equal(existsSync(join(desktop.profileDir, '.heluo-iam-cli-target.json')), false);
+});
+
+test('Windows last uninstall retries a temporary file lock on its launcher', {
+  skip: process.platform !== 'win32',
+}, (t) => {
+  const f = fixture(t);
+  const desktop = { ...f.profile('desktop'), editPath: () => 'present' };
+  const { commandPath } = registerCli(desktop);
+  const remove = fs.rmSync;
+  let attempts = 0;
+  const transientLock = t.mock.method(fs, 'rmSync', (file, ...args) => {
+    if (file === commandPath && ++attempts === 1) {
+      throw Object.assign(new Error('temporary sharing violation'), { code: 'EPERM' });
+    }
+    return remove(file, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(unregisterCli(desktop), true);
+    assert.ok(attempts >= 2);
+    assert.equal(existsSync(commandPath), false);
+    assert.equal(existsSync(join(f.registry, 'desktop.json')), false);
+  } finally {
+    transientLock.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('Windows launcher owns only its recorded Path segment and recovers an interrupted update', {

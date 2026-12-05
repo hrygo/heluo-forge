@@ -6,6 +6,10 @@
 
 **验证结果与限制**：本机合成测试不证明目标平台耐久提交、企业 IAM/UAG、真实授权或工具入口；未知 provider 不获写入信任，退出及远端撤销未知不报告成功。墓碑不等于物理删除；Client 走 interim route。
 
+**桌面启动缺少 `SHELL` 时的命令登记**（2026-12-05，macOS arm64、Node 24.21.0）。将 v0.1.36 模拟安装中的随包安装器、启动器和已安装插件制品复制到隔离目录，通过桌面壳的 `repairProfileCli` 核对。旧助手返回 `path-manual`，新开的 zsh 找不到命令。更新随包助手及摘要后，修复返回 `registered`，新开的 zsh 按名称执行 `heluo-forge --version`，返回 `heluo-forge cli/1`。重复修复保留原登记和单份 PATH 片段。缺少 Host 回执时，显式桌面身份查询退出 4，stdout 为空。员工安装器撤销该端后，新 zsh 再次找不到命令。本次核验使用既有安装的隔离副本，成品首装和目标端验收按方案执行。 [注册用例](../../../tests/iam-cli-registration.test.mjs) · [方案验收](../../plans/2026-12-04-iam-cli-distribution.md#7-产品验收)
+
+**跨平台命令发现与撤销**（2026-12-05，Node 24.21.0、Go 1.27.4）。macOS arm64 和 Debian 12 Linux ARM64/x64 容器运行 bash、zsh 及原生启动器回归。旧启动片段在空 PATH 时优先执行了当前目录的同名程序。修复后解析到产品入口，能升级或撤销旧片段。在两个 Linux 架构的隔离账号中，以缺少 `SHELL` 和 `HOME` 的环境登记实际 Go 启动器。旧启动器找不到登记，新启动器找到对应的桌面 profile 并按缺少 Host 回执拒绝身份查询。新 bash 按名称查到版本，重复修复保留登记，撤销最后一端后命令消失。Windows 11 ARM64 虚拟机用原生 ARM64 和仿真的 x64 Node 运行登记用例，注册表重定向至隔离测试键。x64 启动器通过按名称直调、旧环境下同名冲突检测、重复修复和撤销。旧代码在 ARM64 Node 下拒绝包内 x64 启动器，并在继承旧 PATH 时误报已登记。另复现了短暂文件占用中断 Windows 卸载，修复后重试通过。Windows 原生 x64 机器、NSIS 图形卸载和本次变更的成品首装仍按方案验收。[登记回归](../../../tests/iam-cli-registration.test.mjs) · [启动器回归](../../../services/forge-cli-launcher/main_test.go) · [Windows ARM64 检查](../../../.github/workflows/check-windows-arm64.yml)
+
 **用户级 CLI 分发**（2026-12-04，方案 V1.3 的选择规则，macOS arm64 隔离环境）。用 Node 24.21.0、DSH 0.2.2-rc.5、Go 1.27.4 制作并解包合成员工 ZIP。Web 使用包内安装脚本，桌面 profile 使用桌面安装入口，两个真实 DSH Host 均生成凭据绑定回执。Host 正常退出后，新开的 zsh 登录环境按名称解析 `heluo-forge`，默认 Web、显式桌面和覆盖桌面环境的显式 Web 均读回预期的登录状态、issuer 和 subject。初次挂载前及离线修改 Web 配置后，Web 查询退出 4 且 stdout 为空，后者不影响桌面查询。Node 直接调用桌面取票，返回预期的合成字节。删除共享命令后可恢复，撤销一端保留另一端，撤销最后一端移除产品入口。
 
 四端启动器完成交叉构建。提交 `e6591f4a` 的 Windows x64 托管 runner 用 Node `execFile()` 从含空格的 PATH 目录直接调用原生启动器，并核验当前用户 Path 的登记、修复与撤销。Linux x64、ARM64 托管 runner 的启动器测试通过。图形安装包、Windows NSIS 实机卸载、Linux 目标机安装和企业 IAM 仍按平台验收。[托管检查](https://github.com/hrygo/heluo-forge/actions/runs/47260596445) · [方案与平台验收表](../../plans/2026-12-04-iam-cli-distribution.md#7-产品验收)

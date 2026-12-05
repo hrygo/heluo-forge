@@ -104,6 +104,11 @@ test('native jobs run the selected platform suites and reuse the Windows IAM run
     const selected = steps.find((step) => stepField(step, 'run') === `node scripts/run-ci-platform.mjs --suite ${suite}`);
     assert.ok(selected && unconditionalStep(selected), id);
   }
+  for (const id of ['native-linux-arm64', 'native-win32-x64-iam']) {
+    const steps = stepBlocks(stepsOf(workflow, jobs.get(id)));
+    const registration = steps.find((step) => stepField(step, 'run') === 'node --test tests/iam-cli-registration.test.mjs');
+    assert.ok(registration && unconditionalStep(registration), id);
+  }
   const iam = stepBlocks(stepsOf(workflow, jobs.get('native-win32-x64-iam')));
   const windowsGit = iam.find((step) => stepField(step, 'run') === 'node scripts/run-ci-platform.mjs --suite windows-git');
   assert.equal(stepField(windowsGit, 'continue-on-error'), 'true');
@@ -141,6 +146,8 @@ test('openKylin and Windows ARM64 accept only manual requests on the selected ar
   const windows = jobsOf(windowsArmWorkflow).get('native-win32-arm64');
   assert.equal(field(windows, 'runs-on'), 'windows-11-arm');
   assert.match(windows, /run: node scripts\/run-ci-platform\.mjs --suite windows-arm64/u);
+  assert.match(windows, /working-directory: services\/forge-cli-launcher\n\s+env:\n\s+GOARCH: amd64\n\s+CGO_ENABLED: '0'\n\s+run: go test -v \.\/\.\.\./u);
+  assert.match(windows, /run: node --test tests\/iam-cli-registration\.test\.mjs/u);
   assert.equal(jobsOf(kylinWorkflow).size, 2);
   for (const architecture of ['x64', 'arm64']) {
     const id = `kylin-linux-${architecture}`;

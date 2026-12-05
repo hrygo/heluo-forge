@@ -244,6 +244,8 @@ jobs:
       - *cli_go_test
       - name: Test linux-arm64 compatibility
         run: node scripts/run-ci-platform.mjs --suite linux-arm64
+      - name: Test user CLI PATH registration
+        run: node --test tests/iam-cli-registration.test.mjs
 
   native-win32-x64:
     name: SQLite and IAM (win32-x64, windows-2025)

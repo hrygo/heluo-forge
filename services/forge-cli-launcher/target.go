@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -65,13 +66,23 @@ func registryDirectory() (string, bool) {
 	case "windows":
 		base := os.Getenv("LOCALAPPDATA")
 		return filepath.Join(base, "HeluoForge", "cli"), filepath.IsAbs(base)
-	case "darwin":
-		home, err := os.UserHomeDir()
-		return filepath.Join(home, "Library", "Application Support", "HeluoForge", "cli"), err == nil && filepath.IsAbs(home)
-	case "linux":
-		// The registry and shared bin must have the same user scope in every shell.
-		home, err := os.UserHomeDir()
-		return filepath.Join(home, ".local", "share", "heluo-forge", "cli"), err == nil && filepath.IsAbs(home)
+	case "darwin", "linux":
+		// Match Node's home directory lookup when the caller supplies no HOME.
+		home, present := os.LookupEnv("HOME")
+		if !present {
+			account, err := user.Current()
+			if err != nil {
+				return "", false
+			}
+			home = account.HomeDir
+		}
+		if !filepath.IsAbs(home) {
+			return "", false
+		}
+		if runtime.GOOS == "darwin" {
+			return filepath.Join(home, "Library", "Application Support", "HeluoForge", "cli"), true
+		}
+		return filepath.Join(home, ".local", "share", "heluo-forge", "cli"), true
 	default:
 		return "", false
 	}

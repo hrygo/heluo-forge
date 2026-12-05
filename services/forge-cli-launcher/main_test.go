@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -211,6 +212,30 @@ func TestUsesPlatformRegistrationDirectory(t *testing.T) {
 	newTarget(t, registry, "web")
 	code, stdout, stderr := invoke("auth", "whoami", "--json")
 	decodeChildResponse(t, code, stdout, stderr)
+}
+
+func TestMissingHomeUsesAccountRegistrationDirectory(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("only macOS and Linux use HOME for the registry")
+	}
+	unsetEnv(t, "HOME")
+	account, err := user.Current()
+	if err != nil || !filepath.IsAbs(account.HomeDir) {
+		t.Skip("the test account does not have an absolute OS home directory")
+	}
+	want := filepath.Join(account.HomeDir, ".local", "share", "heluo-forge", "cli")
+	if runtime.GOOS == "darwin" {
+		want = filepath.Join(account.HomeDir, "Library", "Application Support", "HeluoForge", "cli")
+	}
+	if dir, ok := registryDirectory(); !ok || dir != want {
+		t.Fatal("missing HOME did not resolve to the current account's registry")
+	}
+	for _, home := range []string{"", "relative-home"} {
+		t.Setenv("HOME", home)
+		if _, ok := registryDirectory(); ok {
+			t.Fatal("an explicitly invalid HOME must fail without consulting the account directory")
+		}
+	}
 }
 
 func TestExplicitDSHHomeCanUseSymlinkToRegisteredRoot(t *testing.T) {
