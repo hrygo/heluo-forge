@@ -39,7 +39,8 @@
  *     [--employee-assets <dir>] [--lock <runtime-lock.json>] [--max-dsh-bytes <n>] [--max-dsh-files <n>] [--json]
  */
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -630,6 +631,36 @@ function verifyDshIdentity(rootNodeModules, expectedVersion) {
   }
 }
 
+function verifyLinuxStartupBinding(rootNodeModules, target) {
+  const dshDir = join(rootNodeModules, ...DSH_PACKAGE_NAME.split('/'));
+  const bootName = '@deepseek-ai/dsh-app-boot';
+  if (readPackageManifest(dshDir)?.dependencies?.[bootName] === undefined) return;
+
+  const loaderName = 'node-addon-require-builtin';
+  const platform = `${target}-gnu`;
+  const bindingName = `${loaderName}-${platform}`;
+  try {
+    // Follow the installed bootstrap chain without loading target code on the build host.
+    const modules = realpathSync(rootNodeModules);
+    const boot = createRequire(join(dshDir, 'package.json')).resolve(bootName);
+    const loader = createRequire(boot).resolve(loaderName);
+    const binding = createRequire(loader).resolve(bindingName);
+    if ([boot, loader, binding].every((entry) => realpathSync(entry).startsWith(modules + sep))) {
+      const bindingDir = dirname(realpathSync(binding));
+      const manifest = JSON.parse(readFileSync(join(bindingDir, 'prebuilds.json'), 'utf8'));
+      if (manifest.platform === platform && Array.isArray(manifest.binaries) && manifest.binaries.length > 0
+          && manifest.binaries.every((binary) => {
+            if (typeof binary?.path !== 'string' || !binary.path.endsWith('.node')) return false;
+            const path = realpathSync(resolve(bindingDir, binary.path));
+            return path.startsWith(bindingDir + sep) && cliLauncherTarget(readFileSync(path)) === target;
+          })) return;
+    }
+  } catch {
+    // Missing, unreadable or invalid entries fail staging with the same target-specific error.
+  }
+  fail('STAGE_DSH_NATIVE_BINDING_INVALID', `staged DSH requires a usable ${bindingName} prebuild for ${target}`);
+}
+
 function verifyDshClosureLock(closure, lock) {
   const closureLock = lock?.dshClosure;
   if (closureLock === undefined || closureLock === null) return;
@@ -682,16 +713,22 @@ function verifiedArtifact(tgz, entry, label) {
  */
 function installDshClosure(tgz, destination, { installer, deduper, target } = {}) {
   mkdirSync(destination, { recursive: true });
-  const install = installer ?? ((tgzPath, dest) => {
-    execNpm(['install', '--no-save', '--omit=dev', '--no-audit', '--no-fund', '--loglevel', 'error', tgzPath, '--prefix', dest], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const linux = PREBUILD_RULES[target]?.os === 'linux';
+  // DEB targets use glibc prebuilds; lifecycle scripts can rebuild for the build host.
+  const platformArgs = linux
+    ? ['--os=linux', `--cpu=${target.slice('linux-'.length)}`, '--libc=glibc', '--ignore-scripts']
+    : [];
+  const install = installer ?? ((tgzPath, dest, npmArgs) => {
+    execNpm(['install', '--no-save', '--omit=dev', '--no-audit', '--no-fund', '--loglevel', 'error', ...npmArgs, tgzPath, '--prefix', dest], { stdio: ['ignore', 'ignore', 'pipe'] });
   });
-  install(tgz, destination);
+  install(tgz, destination, platformArgs);
   const rootModules = join(destination, 'node_modules');
   const prunedPrebuilds = pruneForeignPrebuilds(rootModules, target);
   const prunedOfficeEngine = pruneRedundantOfficeEngine(rootModules, target);
   const prunedOfficeData = pruneOfficeEngineData(rootModules, target);
   const runDedupe = deduper ?? dedupeDshClosure;
   const deduped = runDedupe(rootModules) ?? { removedPackages: 0, hoistedPackages: 0 };
+  if (linux) verifyLinuxStartupBinding(rootModules, target);
   const prunedLicences = pruneLicenceDocuments(destination);
   return {
     ...deduped,
