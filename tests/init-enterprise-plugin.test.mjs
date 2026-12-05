@@ -2312,6 +2312,10 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
   }
   const dshPath = writeDsh(root);
   const env = { DSH_HOME: join(profile.home, '.dsh'), LOCALAPPDATA: join(profile.home, 'appdata'), SHELL: '/bin/bash' };
+  const prepare = () => runInit({
+    argv: ['--prepare-desktop-rollback', '--profile', profileName, '--maintenance', '--json'],
+    env, home: profile.home, exec: async () => assert.fail('rollback preparation must not start the host'),
+  });
   const registry = process.platform === 'win32' ? join(env.LOCALAPPDATA, 'HeluoForge', 'cli') : process.platform === 'darwin'
     ? join(profile.home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(profile.home, '.local', 'share', 'heluo-forge', 'cli');
   const packageCalls = [];
@@ -2381,10 +2385,6 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
     return installer({ argv: ['--release', release.dir, '--profile', profileName, '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl, scriptExec });
   };
   const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
-  const prepare = () => runInit({
-    argv: ['--prepare-desktop-rollback', '--profile', profileName, '--maintenance', '--json'],
-    env, home: profile.home, exec: async () => assert.fail('rollback preparation must not start the host'),
-  });
   return {
     root, ...profile, deliveries, rejectNext, packageCalls, cliRecordsAtWrite, cliRecords, run, verify, prepare,
     useInstaller: (value) => { installer = value; },

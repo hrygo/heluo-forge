@@ -52,14 +52,14 @@ ELECTRON_RUN_AS_NODE=1 "$FORGE_CANDIDATE_APP/Contents/MacOS/heluo-forge-enterpri
   --prepare-desktop-rollback --profile heluo-desktop --maintenance --json
 ```
 
-在 Windows 上，将同次构建的新版 `heluo-forge-enterprise-<version>-win-x64.zip` 解压到独立目录。在原 profile 所属用户的 PowerShell 中，将项目目录赋给 `$ForgeCandidate`，再执行以下命令。原应用和旧交付目录保留在原位。
+在 Windows 上，将同次构建的新版 `heluo-forge-enterprise-<version>-win-x64.zip` 解压到独立目录。在原 profile 所属用户的 PowerShell 中，将解压所得的应用目录赋给 `$ForgeCandidate`，再执行以下命令。原应用和旧交付目录保留在原位。
 
 ```powershell
 $PreviousElectronRunAsNode = $env:ELECTRON_RUN_AS_NODE
 try {
     $env:ELECTRON_RUN_AS_NODE = '1'
     $ForgeCandidateInstaller = Join-Path $ForgeCandidate 'resources\enterprise-assets\installer\init-enterprise-plugin.mjs'
-    & (Join-Path $ForgeCandidate 'heluo-forge-enterprise.exe') $ForgeCandidateInstaller --prepare-desktop-rollback --profile heluo-desktop --maintenance --json
+    & (Join-Path $ForgeCandidate 'heluo-forge-enterprise.exe') $ForgeCandidateInstaller --prepare-desktop-rollback --profile heluo-desktop --maintenance --json | Out-Host
     if ($LASTEXITCODE -ne 0) { throw '旧交付归档准备失败，停止覆盖安装。' }
 } finally {
     $env:ELECTRON_RUN_AS_NODE = $PreviousElectronRunAsNode
