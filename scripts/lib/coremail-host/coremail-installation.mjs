@@ -1,6 +1,7 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { lstat, readFile, readdir, realpath, open } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const HASH = /^[a-f0-9]{64}$/u;
 const VERSION = /^\d+\.\d+\.\d+$/u;
@@ -52,28 +53,57 @@ async function verifyFile(path, expected, signal) {
 
 export async function verifyCoremailTree(installation, root, signal) {
   const { files } = installation;
-  for (const [path, expected] of files) await verifyFile(join(root, path), expected, signal);
-  // The prepared tree stays strict. Only the separate shared installation may contain npm artifacts.
   const standard = installation.protocol === 'coremail-managed-v2' && relative(installation.root, root) !== '';
+  const offlineDefaults = ['product-profile', 'recipient-policy'].map((name) => `${installation.app}/policies/${name}.json`);
+  const missingDefaults = new Set();
+  for (const [path, expected] of files) {
+    try {
+      await verifyFile(join(root, path), expected, signal);
+    } catch (error) {
+      if (!standard || error?.code !== 'ENOENT' || !offlineDefaults.includes(path)) throw error;
+      missingDefaults.add(path);
+    }
+  }
+  // The standard install verifies the active policy separately and can omit the offline pair.
+  if (missingDefaults.size && missingDefaults.size !== offlineDefaults.length) invalid();
   const bins = 'node_modules/.bin';
   const allowBins = standard && !files.has(bins) && ![...files.keys()].some((path) => path.startsWith(`${bins}/`));
+  const npmBinVerifier = `${installation.app}/scripts/lib/coremail-forge-npm-bins.js`;
+  const allowWindowsLaunchers = process.platform === 'win32' && files.has(npmBinVerifier);
+  let windowsLaunchers = false;
   const paths = await readdir(join(root, 'node_modules'), { recursive: true, withFileTypes: true });
   for (const item of paths) {
     signal.throwIfAborted();
     const fullPath = join(item.parentPath, item.name);
     const path = relative(root, fullPath).split(sep).join('/');
+    if (missingDefaults.has(path)) invalid();
     const optionalMetadata = standard && path === 'node_modules/.package-lock.json' && !files.has(path);
     if (optionalMetadata || (allowBins && path === bins)) {
       const info = await lstat(fullPath);
       if (optionalMetadata ? !info.isFile() : !info.isDirectory()) invalid();
       if (process.platform !== 'win32' && (info.uid !== process.getuid() || (info.mode & 0o022) !== 0)) invalid();
     } else if (allowBins && path.startsWith(`${bins}/`)) {
-      // npm adds launch links around executables already covered by the signed manifest.
-      if (!item.isSymbolicLink() || path.slice(bins.length + 1).includes('/')) invalid();
+      if (path.slice(bins.length + 1).includes('/')) invalid();
+      if (allowWindowsLaunchers && item.isFile()) {
+        windowsLaunchers = true;
+        continue;
+      }
+      if (!item.isSymbolicLink()) invalid();
       const target = relative(root, await realpath(fullPath)).split(sep).join('/');
       if (!files.has(target)) invalid();
     } else if (!item.isDirectory() && (!item.isFile() || !files.has(path))) {
       invalid();
+    }
+  }
+  if (windowsLaunchers) {
+    // Load the verifier after checking the signed files and the rest of the runtime tree.
+    signal.throwIfAborted();
+    const { verifyWindowsNpmBins } = await import(pathToFileURL(join(root, npmBinVerifier)).href);
+    try {
+      await verifyWindowsNpmBins(root, join(root, bins), files, signal);
+    } catch (error) {
+      if (error?.code === 'MANAGED_INSTALLED_RUNTIME_CHANGED') invalid();
+      throw error;
     }
   }
 }

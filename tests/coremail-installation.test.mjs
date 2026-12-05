@@ -43,6 +43,55 @@ test('verification cancels after stat before opening the file stream', async (t)
   assert.equal(createStream.mock.callCount(), 0);
 });
 
+test('a Windows shared install validates npm launchers with the signed runtime verifier', async (t) => {
+  t.mock.property(process, 'platform', 'win32');
+  using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-windows-bins-'));
+  const root = realpathSync(scratch.path);
+  const app = 'node_modules/coremail';
+  const verifier = `${app}/scripts/lib/coremail-forge-npm-bins.js`;
+  const launcher = join(root, 'node_modules', '.bin', 'mail.cmd');
+  const source = `
+    import { readFile } from 'node:fs/promises';
+    import { join } from 'node:path';
+    export async function verifyWindowsNpmBins(root, bin, files, signal) {
+      signal.throwIfAborted();
+      if (bin !== join(root, 'node_modules', '.bin') || !files.has(${JSON.stringify(verifier)}) ||
+          await readFile(join(bin, 'mail.cmd'), 'utf8') !== 'npm launcher') {
+        throw Object.assign(new Error('invalid launcher'), { code: 'MANAGED_INSTALLED_RUNTIME_CHANGED' });
+      }
+    }
+  `;
+  mkdirSync(dirname(join(root, verifier)), { recursive: true });
+  mkdirSync(dirname(launcher), { recursive: true });
+  writeFileSync(join(root, app, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(root, verifier), source);
+  const files = new Map(['package.json', 'scripts/lib/coremail-forge-npm-bins.js'].map((path) => {
+    const bytes = readFileSync(join(root, app, path));
+    return [`${app}/${path}`, { bytes: bytes.length, sha256: sha256(bytes) }];
+  }));
+  const defaults = ['product-profile', 'recipient-policy'].map((name) => `${app}/policies/${name}.json`);
+  for (const path of defaults) files.set(path, { bytes: 2, sha256: sha256('{}') });
+  const installation = { protocol: 'coremail-managed-v2', app, files, root: join(root, 'prepared') };
+  const signal = new AbortController().signal;
+  writeFileSync(launcher, 'npm launcher');
+  await verifyCoremailTree(installation, root, signal);
+  await assert.rejects(verifyCoremailTree({ ...installation, root }, root, signal), { code: 'ENOENT' });
+
+  mkdirSync(dirname(join(root, defaults[0])), { recursive: true });
+  writeFileSync(join(root, defaults[0]), '{}');
+  await assert.rejects(verifyCoremailTree(installation, root, signal), /COREMAIL_INSTALL_UNVERIFIED/);
+  writeFileSync(join(root, defaults[1]), '{}');
+  await verifyCoremailTree(installation, root, signal);
+  await assert.rejects(verifyCoremailTree({ ...installation, root }, root, signal), /COREMAIL_INSTALL_UNVERIFIED/);
+  writeFileSync(launcher, 'changed');
+  await assert.rejects(verifyCoremailTree(installation, root, new AbortController().signal),
+    /COREMAIL_INSTALL_UNVERIFIED/);
+  writeFileSync(launcher, 'npm launcher');
+  writeFileSync(join(root, verifier), source.replace('npm launcher', 'bad launcher'));
+  await assert.rejects(verifyCoremailTree(installation, root, new AbortController().signal),
+    /COREMAIL_INSTALL_UNVERIFIED/);
+});
+
 test('the bundled Host preserves the Windows install directory and revokes each Agent mount independently', { timeout: 5_000 }, async (t) => {
   using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-holder-'));
   const previousHome = process.env.DSH_HOME;
