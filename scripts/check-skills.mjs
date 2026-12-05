@@ -11,13 +11,14 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { slugify, unfenced } from './lib/doc-rules.mjs';
+import { collectHeadingSlugs } from './lib/doc-rules.mjs';
 
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/u;
 const SKILL_NAME_MAX = 64;
 const SKILL_DESCRIPTION_MAX = 1024;
 const SKIP_DIRECTORIES = new Set(['node_modules', '.git']);
 // Match filesystem tokens in prose and examples without matching URL paths.
+// DSH_HOME is a portable product setting for the target host's profile path.
 const PERSONAL_PATH = /(?:^|[\s"'(<=>`])(?:\/(?:Users|home)\/|[A-Za-z]:[\\/][Uu]sers[\\/]|(?:~|\$(?:HOME|\{HOME\}))\/\.(?:agents|codex)\/|\$(?:CODEX_HOME|\{CODEX_HOME\})\/)/u;
 
 /**
@@ -200,27 +201,6 @@ function isLocalOnlyLink(path) {
 }
 
 /**
- * Collect the heading anchors a document declares. The slug rule is shared with
- * the documentation checker so both agree on what an anchor resolves to.
- *
- * @param {string} file absolute path
- * @returns {Set<string>}
- */
-function headingSlugs(file) {
-  const slugs = new Set();
-  const counts = new Map();
-  for (const line of unfenced(readFileSync(file, 'utf8'))) {
-    const heading = /^#{1,6}\s+(.+?)\s*$/u.exec(line);
-    if (heading === null) continue;
-    const base = slugify(heading[1]);
-    const seen = counts.get(base) ?? 0;
-    counts.set(base, seen + 1);
-    slugs.add(seen === 0 ? base : `${base}-${seen}`);
-  }
-  return slugs;
-}
-
-/**
  * List instructions and interface metadata that belong to a skill.
  *
  * @param {string} directory skill directory
@@ -266,7 +246,7 @@ function checkInstructionReferences(root, document, text, errors) {
       errors.push(`${label}: fragment "#${fragment}" on a non-Markdown target "${path}"`);
       continue;
     }
-    if (!headingSlugs(target).has(fragment)) {
+    if (!collectHeadingSlugs(target).has(fragment)) {
       const targetLabel = targetPath.split(sep).join('/');
       errors.push(`${label}: fragment "#${fragment}" matches no heading in "${targetLabel}"`);
     }
