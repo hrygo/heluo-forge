@@ -6,16 +6,18 @@
 # .github/workflows/pr-agent.yml.
 
 [config]
-model = "openai/gpt-6.2-sol"
-fallback_models = []
-# Supply the model's documented input limit for the pinned runtime. The
-# smaller per-request budget reserves space for generated and reasoning tokens.
-custom_model_max_tokens = 922000
-additional_reasoning_effort_models = ["gpt-6.2-sol"]
-no_temperature_models = ["gpt-6.2-sol"]
-reasoning_effort = "medium"
+# The workflow selects a provider before model work and overrides these values
+# per run. OpenCode Go is preferred, with OpenAI as the configured fallback.
+model = "openai/deepseek-v4.1-flash"
+fallback_models = ["openai/gpt-6.2-sol"]
+# Supply the documented input limit for the pinned runtime. The smaller
+# per-request budget reserves space for generated and reasoning tokens.
+custom_model_max_tokens = 200000
+additional_reasoning_effort_models = ["gpt-6.2-sol", "deepseek-v4.1-flash"]
+no_temperature_models = ["gpt-6.2-sol", "deepseek-v4.1-flash"]
+reasoning_effort = "low"
 max_model_tokens = 64000
-max_output_tokens = 12000
+max_output_tokens = 32000
 max_commits_tokens = 200
 ai_timeout = 180
 retry_same_model_on_timeout = false

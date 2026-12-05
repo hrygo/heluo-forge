@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import runpy
 import sys
 import tempfile
@@ -667,6 +668,137 @@ class ReviewerRevisionGuard(unittest.TestCase):
         mismatch = coverage["RevisionMismatch"](["head", "incremental"])
         self.assertEqual(mismatch.conditions, ("head", "incremental"))
         self.assertIsInstance(mismatch, RuntimeError)
+
+
+class ModelRouting(unittest.TestCase):
+    def setUp(self):
+        self.routes = {"openai/glm-5.3-flash": {
+            "model": "openai/glm-5.3-flash",
+            "api_base": "https://opencode.example/v1",
+            "key_env": "OPENCODE_API_KEY",
+            "headers": {"x-opencode-session": "pr-684"},
+        }}
+        self.env = {"OPENCODE_API_KEY": "go-key"}
+
+    def test_route_points_the_request_at_the_selected_endpoint(self):
+        routed = coverage["route_request"](
+            {"model": "openai/glm-5.3-flash", "messages": [{"role": "user", "content": "ping"}]},
+            self.routes, self.env)
+        self.assertEqual(routed["model"], "openai/glm-5.3-flash")
+        self.assertEqual(routed["api_base"], "https://opencode.example/v1")
+        self.assertEqual(routed["api_key"], "go-key")
+        self.assertEqual(routed["extra_headers"], {"x-opencode-session": "pr-684"})
+
+    def test_an_unrouted_model_keeps_its_original_request(self):
+        request = {"model": "gpt-6.2-sol", "messages": []}
+        self.assertIs(coverage["route_request"](request, self.routes, self.env), request)
+
+    def test_selected_route_replaces_upstream_credentials_and_gateway_session(self):
+        routed = coverage["route_request"](
+            {"model": "openai/glm-5.3-flash", "api_key": "request-key", "api_base": "https://request.example/v1",
+             "extra_headers": {"x-opencode-session": "request-session", "x-trace": "kept"}},
+            self.routes, self.env)
+        self.assertEqual(routed["api_key"], "go-key")
+        self.assertEqual(routed["api_base"], "https://opencode.example/v1")
+        self.assertEqual(routed["extra_headers"]["x-opencode-session"], "pr-684")
+        self.assertEqual(routed["extra_headers"]["x-trace"], "kept")
+
+    def test_missing_selected_key_fails_even_when_the_upstream_request_has_a_key(self):
+        with self.assertRaisesRegex(ValueError, "OPENCODE_API_KEY"):
+            coverage["route_request"](
+                {"model": "openai/glm-5.3-flash", "api_key": "native-key"}, self.routes, {})
+
+    def test_native_review_keeps_medium_effort_and_summary_keeps_low_effort(self):
+        native = "openai/gpt-6.2-sol"
+        routes = {native: {"key_env": "OPENAI_API_KEY", "review_reasoning_effort": "medium"}}
+        request = {"model": native, "reasoning_effort": "low"}
+        env = {"OPENAI_API_KEY": "test-native-key"}
+        self.assertEqual(coverage["route_request"](request, routes, env)["reasoning_effort"], "low")
+        self.assertEqual(coverage["route_request"](
+            request, routes, {**env, "PR_AGENT_COVERAGE_PATH": "test-coverage.json"})["reasoning_effort"], "medium")
+
+    def test_the_table_is_read_from_the_environment_and_validated(self):
+        self.assertEqual(coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": ""}), {})
+        with self.assertRaises(ValueError):
+            coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": "{"})
+        with self.assertRaises(ValueError):
+            coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": "[]"})
+        parsed = coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": json.dumps(self.routes)})
+        self.assertEqual(parsed["openai/glm-5.3-flash"]["key_env"], "OPENCODE_API_KEY")
+
+
+@unittest.skipUnless(find_spec("pr_agent"), "Run with the pinned PR-Agent image")
+class PinnedPublisherRouting(unittest.TestCase):
+    def test_publisher_workflow_has_no_duplicate_environment_keys(self):
+        import yaml
+
+        def child(mapping, name):
+            return next(value for key, value in mapping.value if key.value == name)
+
+        path = Path(__file__).resolve().parents[1] / ".github/workflows/pr-agent.yml"
+        workflow = yaml.compose(path.read_text())
+        review_env = child(child(child(workflow, "jobs"), "review"), "env")
+        names = [key.value for key, _ in review_env.value]
+        self.assertEqual(len(names), len(set(names)), names)
+
+    def test_summary_entrypoint_routes_both_models_on_in_run_fallback(self):
+        from httpx import Request, Response
+        from litellm import ModelResponse
+        from openai import RateLimitError
+        from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
+        from pr_agent.algo.pr_processing import retry_with_fallback_models
+        from pr_agent.config_loader import get_settings
+        from pr_agent.servers import github_action_runner
+
+        go = "openai/deepseek-v4.1-flash"
+        native = "openai/gpt-6.2-sol"
+        routes = {
+            go: {"model": go, "api_base": "https://go.example/v1", "key_env": "OPENCODE_GO_API_KEY",
+                 "headers": {"x-opencode-session": "test-session"}},
+            native: {"model": native, "api_base": "https://api.openai.com/v1", "key_env": "OPENAI_API_KEY",
+                     "max_output_tokens": 12000, "review_reasoning_effort": "medium"},
+        }
+        env = {"OPENAI_API_KEY": "test-native-key", "OPENCODE_GO_API_KEY": "test-go-key",
+               "PR_AGENT_MODEL_ROUTES": json.dumps(routes), "PR_AGENT_COVERAGE_PATH": "",
+               "PR_AGENT_REVIEW_CONTEXT_PATH": ""}
+
+        for primary, fallback in [(go, native), (native, go)]:
+            with self.subTest(primary=primary):
+                requests = []
+                reserves = {}
+
+                async def complete(_handler, **request):
+                    requests.append(request)
+                    if request["model"] == primary:
+                        reply = Response(429, request=Request("POST", "https://provider.example/v1/chat/completions"))
+                        raise RateLimitError("test quota exhaustion", response=reply, body=None)
+                    return "test response", "stop", ModelResponse(model=fallback)
+
+                def run():
+                    handler = LiteLLMAIHandler()
+                    reserves.update((model, handler.get_output_token_reserve(model, 1000)) for model in routes)
+
+                    async def predict(model):
+                        return await handler.chat_completion(model=model, temperature=0, system="system", user="user")
+
+                    asyncio.run(retry_with_fallback_models(predict))
+
+                with patch.dict(os.environ, env), patch.object(github_action_runner, "main", run), \
+                        patch.dict(get_settings().config, {"model": primary, "fallback_models": [fallback],
+                                                           "num_retries": 1, "max_output_tokens": 32000}), \
+                        patch.object(LiteLLMAIHandler, "_get_completion", complete):
+                    coverage["main"]()
+                    self.assertIs(LiteLLMAIHandler._get_completion, complete)
+                self.assertEqual([request["model"] for request in requests], [primary, primary, fallback])
+                self.assertEqual(reserves, {go: 32000, native: 12000})
+                for request in requests:
+                    route = routes[request["model"]]
+                    self.assertEqual(request["api_base"], route["api_base"])
+                    self.assertEqual(request["api_key"], env[route["key_env"]])
+                    self.assertEqual(request.get("extra_headers", {}).get("x-opencode-session"),
+                                     (route.get("headers") or {}).get("x-opencode-session"))
+                    self.assertEqual(request.get("max_completion_tokens", request.get("max_tokens")),
+                                     reserves[request["model"]])
 
 
 if __name__ == "__main__":

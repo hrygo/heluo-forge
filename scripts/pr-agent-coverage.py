@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -276,6 +276,82 @@ def diff_in_messages(diff, request, review_context="", file_metadata=""):
         return False
     return (isinstance(content[0], str) and content[0].count(f"{DIFF_LABEL}{diff}{REVIEW_END}") == 1
             and review_context in content[0] and (not file_metadata or content[0].count(file_metadata) == 1))
+
+
+MODEL_ROUTES_ENV = "PR_AGENT_MODEL_ROUTES"
+
+
+def model_routes(env=os.environ):
+    """Read the per-model routing table the workflow selected for this run.
+
+    The marker decides which endpoint serves a model, so a review can fall back
+    to the other provider without PR-Agent learning a second provider prefix.
+    A malformed table is a configuration error, not a reason to guess silently.
+    """
+    raw = (env.get(MODEL_ROUTES_ENV) or "").strip()
+    if not raw:
+        return {}
+    try:
+        routes = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Invalid {MODEL_ROUTES_ENV}: {error}") from error
+    if not isinstance(routes, dict):
+        raise ValueError(f"Invalid {MODEL_ROUTES_ENV}: expected an object")
+    return routes
+
+
+def route_request(request, routes, env=os.environ):
+    """Point one completion request at the endpoint and key the workflow chose."""
+    route = routes.get(request.get("model")) if isinstance(routes, dict) else None
+    if not isinstance(route, dict):
+        return request
+    routed = dict(request)
+    routed["model"] = route.get("model") or request.get("model")
+    if route.get("api_base"):
+        routed["api_base"] = route["api_base"]
+    key_env = route.get("key_env")
+    key = (env.get(key_env) or "").strip() if key_env else ""
+    if not key:
+        raise ValueError(f"Missing review provider key: {key_env or 'key_env'}")
+    routed["api_key"] = key
+    effort = route.get("review_reasoning_effort")
+    if effort and env.get("PR_AGENT_COVERAGE_PATH") and routed.get("reasoning_effort") == "low":
+        routed["reasoning_effort"] = effort
+    headers = {**(routed.get("extra_headers") or {}), **(route.get("headers") or {})}
+    if headers:
+        routed["extra_headers"] = headers
+    return routed
+
+
+@contextmanager
+def model_route_scope(handler_type):
+    """Route completions for both summary and review, independently of coverage."""
+    routes = model_routes()
+    if not routes:
+        yield
+        return
+    complete = handler_type._get_completion
+    output_limit = handler_type._resolve_output_token_limit
+
+    async def routed_completion(handler, **request):
+        return await complete(handler, **route_request(request, routes))
+
+    def routed_output_limit(handler, model, openrouter_model):
+        configured = output_limit(handler, model, openrouter_model)
+        provider_cap = routes.get(model, {}).get("max_output_tokens")
+        if type(provider_cap) is not int or provider_cap <= 0:
+            return configured
+        # The pinned handler uses this resolver for both input headroom and the
+        # output limit on the wire. A smaller summary budget still takes priority.
+        return min(configured, provider_cap) if configured else provider_cap
+
+    handler_type._get_completion = routed_completion
+    handler_type._resolve_output_token_limit = routed_output_limit
+    try:
+        yield
+    finally:
+        handler_type._get_completion = complete
+        handler_type._resolve_output_token_limit = output_limit
 
 
 @dataclass
@@ -790,11 +866,12 @@ def main():
             run()
 
     try:
-        if context is None:
-            observe()
-        else:
-            run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing,
-                                    Path(path) if path else None, invocation)
+        with model_route_scope(LiteLLMAIHandler):
+            if context is None:
+                observe()
+            else:
+                run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing,
+                                        Path(path) if path else None, invocation)
     except RevisionMismatch as mismatch:
         # The guard already recorded the reason; repeat it here in case an
         # upstream layer swallowed the exception before it reached this frame.
