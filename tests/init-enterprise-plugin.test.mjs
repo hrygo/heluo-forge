@@ -856,7 +856,8 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.throws(() => parseArgs([...base, '--pnpm-store']), (error) => error.code === 'BAD_ARGUMENT' && /需要一个值/.test(error.message));
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
-  const flags = CAPABILITIES.filter((capability) => capability !== 'iam-cli-registration');
+  const desktopOptions = new Set(['iam-cli-registration', 'defer-iam-discovery', 'separate-archive-storage']);
+  const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
   assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
   for (const capability of flags) {
@@ -2298,9 +2299,10 @@ function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   ].join('\n');
 }
 
-function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {} } = {}) {
+function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, deferIamDiscovery, archiveDirectories, fileSpec = (path) => `file:${path}`, afterAdd = () => {} } = {}) {
   const root = tempRoot(t);
-  const profile = writeProfile(root, { profile: 'web', ...manifestOptions });
+  const profileName = manifestOptions.profile ?? 'web';
+  const profile = writeProfile(root, { ...manifestOptions, profile: profileName });
   if (scriptExec !== undefined) {
     const key = 'HELUO_FORGE_STORE_DIRECTORY';
     const previous = process.env[key];
@@ -2316,7 +2318,7 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
     ? join(profile.home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(profile.home, '.local', 'share', 'heluo-forge', 'cli');
   const packageCalls = [];
   const cliRecordsAtWrite = [];
-  const cliRecords = [join(registry, 'web.json'), join(profile.profileDir, '.heluo-iam-cli-target.json')];
+  const cliRecords = [join(registry, `${profileName === 'heluo-desktop' ? 'desktop' : profileName}.json`), join(profile.profileDir, '.heluo-iam-cli-target.json')];
   const deliveries = new Map();
   const rejectNext = new Set();
   let configured = dump;
@@ -2378,9 +2380,9 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
   let installer = runInit;
   const run = (release, ...flags) => {
     deliveries.set(release.tarballPath, release);
-    return installer({ argv: ['--release', release.dir, '--profile', 'web', '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl, scriptExec });
+    return installer({ argv: ['--release', release.dir, '--profile', profileName, '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl, scriptExec, deferIamDiscovery, archiveDirectories });
   };
-  const verify = () => verifyInstalledFoundation({ profile: 'web', dsh: dshPath, env, exec });
+  const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
   return {
     root, ...profile, deliveries, rejectNext, packageCalls, cliRecordsAtWrite, cliRecords, run, verify,
     useInstaller: (value) => { installer = value; },
@@ -2633,6 +2635,137 @@ for (const operation of ['first install', 'upgrade', 'same version']) {
     assert.equal(existsSync(secret), false);
   });
 }
+
+for (const operation of ['first install', 'same version', 'upgrade']) {
+  test(`desktop foundation deferred Discovery: ${operation} preserves installation and retries provisioning`, async (t) => {
+    let discoveryDown = true;
+    let discoveryCalls = 0;
+    let credentialCalls = 0;
+    const fx = foundationFixture(t, {
+      manifestOptions: { profile: OWNED_PROFILE },
+      deferIamDiscovery: true,
+      fetchImpl: async () => {
+        discoveryCalls += 1;
+        if (discoveryDown) {
+          throw new TypeError('fetch failed', {
+            cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
+          });
+        }
+        return discoveryFixture();
+      },
+      scriptExec: async (args) => {
+        credentialCalls += 1;
+        assert.deepEqual(args.slice(1, 3), ['client-secret', 'set']);
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+    const old = writeFoundationRelease(join(fx.root, 'old'));
+    if (operation !== 'first install') assert.equal((await fx.run(old)).code, 0);
+    const receiptPath = join(fx.profileDir, '.heluo-enterprise-install.json');
+    const previousReceipt = operation === 'same version' ? readFileSync(receiptPath) : null;
+    const release = operation === 'upgrade' ? writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' }) : old;
+    const secret = addFoundationSecret(release);
+    fx.packageCalls.length = 0;
+
+    const pending = await fx.run(release, ...(operation === 'upgrade' ? ['--maintenance'] : []));
+    assert.equal(pending.code, 0, JSON.stringify(pending.result));
+    assert.equal(pending.result.status, operation === 'same version' ? 'already-installed' : 'installed');
+    assert.equal(pending.result.clientSecret, 'pending-discovery');
+    assert.equal(pending.result.iamDiscovery?.code, 'IAM_DISCOVERY_FAILED');
+    assert.match(pending.result.iamDiscovery.reason, /UND_ERR_SOCKET/u);
+    assert.ok(pending.result.iamDiscovery.next);
+    assert.equal(pending.result.artifact.identity, 'confirmed');
+    assert.equal(discoveryCalls, 1);
+    assert.equal(credentialCalls, 0);
+    assert.equal(existsSync(secret), true);
+    assert.deepEqual(fx.packageCalls.map((args) => args.slice(3)), operation === 'same version' ? [] : [['add', release.tarballPath]]);
+
+    const receipt = readFileSync(receiptPath);
+    const recorded = JSON.parse(receipt);
+    assert.equal(recorded.version, release.metadata.entry.version);
+    assert.equal(recorded.tarballSha256, release.metadata.tarball.sha256);
+    assert.deepEqual(recorded.forgeEnterprise, foundationMetadata);
+    if (previousReceipt !== null) assert.deepEqual(receipt, previousReceipt);
+    fx.packageCalls.length = 0;
+
+    const repeat = await fx.run(release);
+    assert.equal(repeat.code, 0, JSON.stringify(repeat.result));
+    assert.equal(repeat.result.status, 'already-installed');
+    assert.equal(repeat.result.clientSecret, 'pending-discovery');
+    assert.equal(discoveryCalls, 2);
+    assert.equal(credentialCalls, 0);
+    assert.equal(existsSync(secret), true);
+
+    discoveryDown = false;
+    const recovered = await fx.run(release);
+    assert.equal(recovered.code, 0, JSON.stringify(recovered.result));
+    assert.equal(recovered.result.status, 'already-installed');
+    assert.equal(recovered.result.clientSecret, 'provisioned');
+    assert.equal(recovered.result.iamDiscovery, undefined);
+    assert.equal(existsSync(secret), false);
+    assert.equal((await fx.run(release)).result.status, 'already-installed');
+    assert.equal(discoveryCalls, 3);
+    assert.equal(credentialCalls, 1);
+    assert.deepEqual(fx.packageCalls, []);
+    assert.deepEqual(readFileSync(receiptPath), receipt);
+  });
+}
+
+test('desktop uses the staged tarball and removes the single delivery secret after provisioning', async (t) => {
+  const archiveDir = tempRoot(t);
+  let credentialWrites = 0;
+  const fx = foundationFixture(t, {
+    manifestOptions: { profile: OWNED_PROFILE },
+    archiveDirectories: { enterprise: archiveDir },
+    fetchImpl: discoveryFixture,
+    scriptExec: async (args) => {
+      assert.deepEqual(args.slice(1, 3), ['client-secret', 'set']);
+      credentialWrites += 1;
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  const release = writeFoundationRelease(fx.root);
+  const secret = addFoundationSecret(release);
+  const archivedTarball = join(archiveDir, release.metadata.tarball.name);
+  copyFileSync(release.tarballPath, archivedTarball);
+  fx.deliveries.set(archivedTarball, release);
+  const outcome = await fx.run(release);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.clientSecret, 'provisioned');
+  assert.equal(existsSync(secret), false);
+  assert.equal(credentialWrites, 1);
+  assert.deepEqual(fx.packageCalls.map((args) => args.slice(3)), [['add', archivedTarball]]);
+  assert.equal((await fx.run(release)).result.clientSecret, 'already-removed');
+  assert.equal(credentialWrites, 1);
+  assert.equal(fx.packageCalls.length, 1);
+});
+
+test('desktop foundation deferred Discovery: a certificate failure still rolls back the first install', async (t) => {
+  let credentialCalls = 0;
+  const fx = foundationFixture(t, {
+    manifestOptions: { profile: OWNED_PROFILE },
+    deferIamDiscovery: true,
+    fetchImpl: async () => {
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('certificate has expired'), { code: 'CERT_HAS_EXPIRED' }),
+      });
+    },
+    scriptExec: async () => { credentialCalls += 1; },
+  });
+  const release = writeFoundationRelease(fx.root);
+  const secret = addFoundationSecret(release);
+  const before = readFileSync(fx.manifestPath);
+
+  const failure = await fx.run(release);
+  assert.equal(failure.code, 1);
+  assert.equal(failure.result.error?.code, 'IAM_DISCOVERY_FAILED');
+  assert.match(failure.result.error.message, /CERT_HAS_EXPIRED/u);
+  assert.deepEqual(failure.result.rollback, { status: 'restored' });
+  assert.deepEqual(readFileSync(fx.manifestPath), before);
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-enterprise-install.json')), false);
+  assert.equal(existsSync(secret), true);
+  assert.equal(credentialCalls, 0);
+});
 
 test('foundation reuse: same bytes from a new delivery directory need no original archive for a no-write reuse', async (t) => {
   const fx = foundationFixture(t);

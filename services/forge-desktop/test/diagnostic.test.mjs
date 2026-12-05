@@ -350,6 +350,16 @@ function renderFailedStatus(params, clipboard) {
   return { elements, clicks, window };
 }
 
+test('等待 IAM 时状态页显示安装完成，并提供重试和连通性诊断', () => {
+  const { elements, clicks } = renderFailedStatus({
+    state: 'waiting-iam', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', diagnose: '1',
+  });
+  assert.equal(elements.get('title').textContent, '安装完成，等待企业网络');
+  assert.equal(elements.get('retry-btn').textContent, '重试企业配置');
+  assert.equal(elements.get('diagnose-btn').hidden, false);
+  assert.equal(clicks.has('diagnose-btn'), true);
+});
+
 test('失败页首屏指引匹配可用操作', () => {
   const cases = [
     { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'install', updatePhase: 'ready' }, button: '安装更新', summary: '请完成更新后继续使用。' },

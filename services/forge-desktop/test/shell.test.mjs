@@ -1163,6 +1163,57 @@ test('the tray retry finishes the setup later and moves the window onto the work
   assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), true);
 });
 
+test('a verified desktop install awaiting IAM offers setup retry without claiming a workspace', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'first-run.json');
+  const diagnosticLog = join(root, 'first-run.log');
+  const inputs = [];
+  let credentialPending = true;
+  const fx = world(t, {
+    profile: 'heluo-desktop', markerPath, diagnosticLog,
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host', 'defer-iam-discovery'],
+      FOUNDATION_CONTRACT_VERSION: 1,
+      DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+      async runInit(input) {
+        inputs.push(input);
+        return { code: 0, lines: [], warnings: [], result: {
+          ok: true, profile: 'heluo-desktop', status: inputs.length === 1 ? 'installed' : 'already-installed',
+          artifact: { identity: 'confirmed' }, verified: { foundation: true, dumpConfig: true, profileAligned: true },
+          forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' },
+          ...(credentialPending ? { clientSecret: 'pending-discovery', iamDiscovery: {
+            code: 'IAM_DISCOVERY_FAILED', reason: 'init: 读取 IAM Discovery 失败（UND_ERR_SOCKET）：https://iam.corp.example/.well-known/openid-configuration',
+            next: '连接企业网络后重试。',
+          } } : { clientSecret: 'provisioned' }),
+        } };
+      },
+    }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true });
+  assert.equal(inputs[0].deferIamDiscovery, true);
+  const page = fx.windows[0].page.webContents;
+  assert.equal(page.fileLoads.at(-1).query.state, 'waiting-iam');
+  assert.equal(page.fileLoads.at(-1).query.diagnose, '1');
+  assert.equal(fx.processes.length, 0);
+  assert.equal(existsSync(markerPath), false);
+  assert.match(readFileSync(diagnosticLog, 'utf8'), /企业配置初始化：等待 IAM/u);
+  assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /企业配置初始化：失败/u);
+
+  const retry = () => fx.trays[0].menu.find((item) => item.label === '重试企业配置').click();
+  retry();
+  await tick();
+  assert.equal(page.fileLoads.at(-1).query.state, 'waiting-iam');
+  assert.equal(fx.processes.length, 0);
+  assert.equal(existsSync(markerPath), false);
+  credentialPending = false;
+  retry();
+  await tick();
+  assert.equal(inputs.length, 3);
+  assert.equal(fx.processes.length, 1);
+  assert.equal(existsSync(markerPath), true);
+  assert.equal(page.loads.length, 1);
+});
+
 test('a package whose first run is done is not installed again; a changed one is', async (t) => {
   const first = world(t);
   assert.equal((await first.shell.outcome).started, true);

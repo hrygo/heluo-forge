@@ -589,16 +589,20 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  * Existing files whose bytes already match are kept untouched so retries and
  * existing `file:` references stay intact.
  */
-function copyVerifiedDirectory(sourceDir, targetDir) {
+function copyVerifiedDirectory(sourceDir, targetDir, archiveName) {
   const sourceRoot = resolve(sourceDir);
   const targetRoot = resolve(targetDir);
   const sourceInfo = lstatSync(sourceRoot);
   if (sourceInfo.isSymbolicLink() || !sourceInfo.isDirectory()) {
     fail('ASSETS_ARCHIVE_INVALID', 'enterprise asset directory is missing or a symbolic link');
   }
+  if (archiveName !== undefined && !regularFileWithin(sourceRoot, archiveName)) {
+    fail('ASSETS_ARCHIVE_INVALID', 'the declared enterprise archive is missing or not a regular file');
+  }
   mkdirSync(targetRoot, { recursive: true });
   const walk = (src, dst) => {
     for (const entry of readdirSync(src, { withFileTypes: true })) {
+      if (archiveName !== undefined && entry.name !== archiveName) continue;
       const srcPath = join(src, entry.name);
       const dstPath = join(dst, entry.name);
       const info = lstatSync(srcPath);
@@ -637,16 +641,27 @@ function copyVerifiedDirectory(sourceDir, targetDir) {
  * application install directory so future in-place desktop upgrades still find
  * the previous `.tgz` archive at the `file:` location recorded in the profile.
  *
- * @param {{assets: {pluginDirectory: string, engineeringDirectory?: string|null, manifestDigest?: string}, archiveRoot: string}} input
- * @returns {object} assets copy pointing to the staged directories
+ * @param {{assets: object, archiveRoot: string, archivesOnly?: boolean}} input
+ * @returns {object} assets with staged archive paths, or staged asset directories for older installers
  */
-export function stageEnterpriseAssets({ assets, archiveRoot }) {
+export function stageEnterpriseAssets({ assets, archiveRoot, archivesOnly = false }) {
   if (typeof assets?.pluginDirectory !== 'string' || assets.pluginDirectory === ''
     || typeof archiveRoot !== 'string' || archiveRoot === '') {
     fail('BAD_ARGUMENT', 'staging enterprise assets requires pluginDirectory and archiveRoot');
   }
   const key = SHA256.test(assets.manifestDigest ?? '') ? assets.manifestDigest.slice(0, 12) : 'default';
   const versionRoot = join(resolve(archiveRoot), key);
+  if (archivesOnly) {
+    const archiveDirectories = {};
+    for (const [role, directory] of [['enterprise', assets.pluginDirectory], ['engineering', assets.engineeringDirectory]]) {
+      if (!directory) continue;
+      const named = assets.manifest.packages.find((pkg) => pkg?.role === role)?.file;
+      const name = typeof named === 'string' && named.startsWith(`${role}-plugin/`) ? named.slice(`${role}-plugin/`.length) : '';
+      if (name !== basename(name) || !name.endsWith('.tgz')) fail('ASSETS_ARCHIVE_INVALID', 'invalid declared archive path');
+      archiveDirectories[role] = copyVerifiedDirectory(directory, join(versionRoot, `${role}-plugin`), name);
+    }
+    return { ...assets, archiveDirectories };
+  }
   const pluginDirectory = copyVerifiedDirectory(assets.pluginDirectory, join(versionRoot, 'enterprise-plugin'));
   const hasEngineering = typeof assets.engineeringDirectory === 'string' && assets.engineeringDirectory !== '';
   const engineeringDirectory = hasEngineering
@@ -691,6 +706,8 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     exec,
     ...(scriptExec === undefined ? {} : { scriptExec }),
     ...(cli === null ? {} : { cli }),
+    ...(assets.archiveDirectories === undefined ? {} : { archiveDirectories: assets.archiveDirectories }),
+    ...(profile === 'heluo-desktop' && capabilities.has('defer-iam-discovery') ? { deferIamDiscovery: true } : {}),
   });
   const failure = outcome?.result?.error;
   const code = typeof failure?.code === 'string' ? failure.code : 'UNKNOWN';
@@ -713,7 +730,10 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const validPreservation = preserved && managed && preserveEngineering && suite.artifact === undefined
     && (suite.status === 'preserved-uninstalled' ? suite.selected === false
       : result.status === 'already-installed' && typeof suite.selected === 'boolean');
-  if ((preserved && !validPreservation) || (managed
+  const pendingDiscovery = result.clientSecret === 'pending-discovery';
+  const validPending = managed && profile === 'heluo-desktop' && capabilities.has('defer-iam-discovery')
+    && result.iamDiscovery?.code === 'IAM_DISCOVERY_FAILED';
+  if ((pendingDiscovery && !validPending) || (preserved && !validPreservation) || (managed
     && (result.profile !== profile || !['installed', 'already-installed'].includes(result.status)
       || result.artifact?.identity !== 'confirmed' || result.verified?.foundation !== true
       || result.verified?.dumpConfig !== true || result.verified?.profileAligned !== true

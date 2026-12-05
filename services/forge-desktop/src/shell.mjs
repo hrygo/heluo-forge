@@ -10,6 +10,7 @@ import {
   firstRunNeeded,
   identifyEmployeePackage,
   initializeProfile,
+  installerCapabilities,
   locateEnterpriseAssets,
   readDesktopIamPolicy,
   readFirstRunMarker,
@@ -355,9 +356,9 @@ export function startShell(electron, options) {
   /** The installer-driven part: verify the package, install, record the run. */
   async function performFirstRun() {
     const resolvedEnv = await ensureEnv();
-    if (context.quitting) return;
+    if (context.quitting) return false;
     updateStatusStep(1);
-    if (!requiresFirstRun()) return;
+    if (!requiresFirstRun()) return true;
     const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.allowedHttpOrigin === null) {
@@ -393,7 +394,10 @@ export function startShell(electron, options) {
       : (configuredHome ? resolve(configuredHome) : null);
     const installAssets = dshHome === null
       ? assets
-      : stageEnterpriseAssets({ assets, archiveRoot: join(dshHome, 'enterprise-archives') });
+      : stageEnterpriseAssets({
+        assets, archiveRoot: join(dshHome, 'enterprise-archives'),
+        archivesOnly: installerCapabilities(installer).has('separate-archive-storage'),
+      });
     const finishing = initializeProfile({
       assets: installAssets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode,
@@ -401,6 +405,16 @@ export function startShell(electron, options) {
       // Recheck the installed profile before recording setup. Quit waits for this
       // check together with the installer, rather than leaving an independent child.
       await verifyWorkspace?.();
+      if (outcome.result.clientSecret === 'pending-discovery') {
+        const verdict = installerVerdict(outcome.result.iamDiscovery);
+        context.pendingRetry = true;
+        record(firstRunDone({ at: now(), outcome }));
+        log.info('first-run.waiting-iam', { code: verdict.code });
+        refreshTray();
+        const query = statusQuery({ state: 'waiting-iam', verdict, log: options.diagnosticLog, action: 'retry-setup' });
+        showStatus(query, readDiagnosisTarget({ reason: verdict.reason }));
+        return false;
+      }
       if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion }) === null) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }
@@ -411,10 +425,11 @@ export function startShell(electron, options) {
         const cli = outcome.result.cli;
         reportCliOutcome(cli, { notify: cli?.status !== 'registered' });
       }
+      return true;
     });
     context.firstRunInstall = finishing;
     try {
-      await finishing;
+      return await finishing;
     } finally {
       context.firstRunInstall = null;
     }
@@ -1118,8 +1133,8 @@ export function startShell(electron, options) {
     try {
       await ensureEnv();
       if (context.quitting) return;
-      await performFirstRun();
-      if (context.quitting) return;
+      const ready = await performFirstRun();
+      if (!ready || context.quitting) return;
       await startWorkspace({ advanceStep: true });
     } catch (error) {
       if (context.quitting) return;
@@ -1179,7 +1194,8 @@ export function startShell(electron, options) {
         showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
       if (needed) {
-        await performFirstRun();
+        const ready = await performFirstRun();
+        if (!ready && !context.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
       } else {
         await repairCli();
       }

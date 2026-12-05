@@ -261,7 +261,7 @@ test('every installer capability has a matching argument or desktop entry point'
     maintenance: [...base, '--maintenance'],
     'preserve-engineering-state': [...base, '--engineering', '/engineering', '--preserve-engineering-state'],
   };
-  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration']);
+  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'defer-iam-discovery', 'separate-archive-storage']);
   assert.equal(typeof repairCli, 'function', 'desktop CLI registration provides a repair entry point');
   for (const [capability, argv] of Object.entries(forms)) {
     const parsed = installerArgs(argv);

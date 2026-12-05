@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { ShellError } from '../src/errors.mjs';
@@ -625,6 +625,26 @@ test('desktop accepts preserved Engineering states only with a matching managed 
   await assert.rejects(run({ ...native, selected: 'true' }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
   await assert.rejects(run({ status: 'installed', selected: true }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
   await run({ status: 'installed', selected: true, artifact: { identity: 'confirmed' } }).outcome;
+});
+
+test('desktop archive staging copies only the declared tarballs and keeps the original credential source', (t) => {
+  const packageDir = employeePackage(t, { secret: true, engineering: true });
+  const assets = inspectEmployeePackage(packageDir);
+  assert.equal(assets.ok, true);
+  const archiveRoot = join(mkdtempSync(join(tmpdir(), 'forge-tarballs-')), 'enterprise-archives');
+  t.after(() => rmSync(dirname(archiveRoot), { recursive: true, force: true }));
+
+  const staged = stageEnterpriseAssets({ assets, archiveRoot, archivesOnly: true });
+  assert.equal(staged.pluginDirectory, assets.pluginDirectory);
+  assert.equal(staged.engineeringDirectory, assets.engineeringDirectory);
+  const versionRoot = join(archiveRoot, assets.manifestDigest.slice(0, 12));
+  assert.deepEqual(staged.archiveDirectories, {
+    enterprise: join(versionRoot, 'enterprise-plugin'),
+    engineering: join(versionRoot, 'engineering-plugin'),
+  });
+  assert.deepEqual(readdirSync(staged.archiveDirectories.enterprise), [basename(TARBALL)]);
+  assert.deepEqual(readdirSync(staged.archiveDirectories.engineering), [basename(ENGINEERING_TARBALL)]);
+  assert.equal(statSync(join(packageDir, CLIENT_SECRET_PATH)).isFile(), true);
 });
 
 test('stageEnterpriseAssets persists archives outside the install dir and survives install directory replacement', (t) => {
