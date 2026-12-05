@@ -20,7 +20,7 @@ import * as electron from 'electron';
 import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
-import { readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
+import { isManagedDebSecretSource, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { probeIam } from './iam-probe.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
@@ -200,7 +200,7 @@ async function main() {
       if (typeof installer.preflightDesktopDelivery !== 'function') {
         fail('INSTALLER_CAPABILITY_MISSING', 'the employee package cannot prepare persistent plugin archives; use the employee package built with this application');
       }
-      installer.preflightDesktopDelivery(directory);
+      installer.preflightDesktopDelivery(directory, { retainSecretSource: isManagedDebSecretSource(directory) });
     },
     // The store the bundled pnpm resolves for the shell's profile, asked of
     // that pnpm once per first-run attempt in the setting the package

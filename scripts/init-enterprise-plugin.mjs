@@ -1108,7 +1108,7 @@ async function rebindClientSecret({ scriptExec, cli, store, secret, issuer, line
  * @param {{scriptExec?: Function, exec?: Function, profile: object, release: object, lines: string[], fetchImpl?: Function, storeDirectory?: string, onCredentialWrite?: () => void}} input
  * @returns {Promise<{status: 'provisioned'|'already-removed'|'absent'}>}
  */
-export async function provisionClientSecret({ scriptExec, exec, profile, release, lines, fetchImpl = fetch, storeDirectory, onCredentialWrite }) {
+export async function provisionClientSecret({ scriptExec, exec, profile, release, lines, fetchImpl = fetch, storeDirectory, onCredentialWrite, retainSecretSource = false }) {
   if (scriptExec !== undefined && typeof scriptExec !== 'function') {
     throw new InitError(
       'BAD_ARGUMENT',
@@ -1200,18 +1200,18 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
       );
     }
   }
-  rmSync(secret.path, { force: true });
+  if (!retainSecretSource) rmSync(secret.path, { force: true });
   if (release.desktopArchiveStaged === true) removeLegacyDesktopSecret(release, lines);
-  lines.push(`IAM 客户端密钥：已写入本机凭据库（issuer ${issuer}，引用 ${secret.binding.clientSecretRef}），交付目录内密钥文件已删除`);
+  const disposition = retainSecretSource ? '系统包继续管理原交付文件' : '交付目录内密钥文件已删除';
+  lines.push(`IAM 客户端密钥：已写入本机凭据库（issuer ${issuer}，引用 ${secret.binding.clientSecretRef}），${disposition}`);
   const scope = [issuer, secret.binding.clientId, secret.binding.clientAuthMethod, secret.binding.clientSecretRef];
   return {
     status: 'provisioned',
     ...(reboundFrom === undefined ? {} : { reboundFrom }),
-    ...(release.desktopArchiveStaged === true ? {
+    ...(release.desktopArchiveStaged === true && !retainSecretSource ? {
       scopeDigest: createHash('sha256').update(JSON.stringify(scope)).digest('hex'),
     } : {}),
   };
-  return { status: 'provisioned' };
 }
 
 export function inspectProfile({ profile, env = {}, home = homedir() }) {
@@ -2114,10 +2114,11 @@ function pathAbsent(path) {
   }
 }
 
-function checkDesktopSecretSource(secret) {
+function checkDesktopSecretSource(secret, retainSecretSource) {
   if (secret?.path == null) return;
   try {
     if (!lstatSync(secret.path).isFile()) throw new Error();
+    if (retainSecretSource) return;
     accessSync(dirname(secret.path), constants.W_OK);
     if (process.platform === 'win32') {
       accessSync(secret.path, constants.W_OK);
@@ -2136,8 +2137,8 @@ function checkDesktopSecretSource(secret) {
   }
 }
 
-export function preflightDesktopDelivery(directory) {
-  checkDesktopSecretSource(readPrivateRelease(directory).secret);
+export function preflightDesktopDelivery(directory, { retainSecretSource = false } = {}) {
+  checkDesktopSecretSource(readPrivateRelease(directory).secret, retainSecretSource === true);
 }
 
 // The persistent store is a rollback source for pnpm file: references.
@@ -2595,6 +2596,7 @@ export async function runInit(input = {}) {
   let releaseCliLease;
   // Archive only the plugin artifacts described by the verified employee manifest.
   const { desktopArchiveDigest } = input;
+  const retainSecretSource = input.retainSecretSource === true;
   try {
     if (scriptExec !== undefined && typeof scriptExec !== 'function') {
       throw new InitError(
@@ -2607,6 +2609,9 @@ export async function runInit(input = {}) {
       throw new InitError('BAD_ARGUMENT', 'init: desktopArchiveDigest 须为员工交付清单的 SHA-256 摘要');
     }
     const options = parseArgs(argv);
+    if (retainSecretSource && (desktopArchiveDigest === undefined || options.profile !== 'heluo-desktop')) {
+      throw new InitError('BAD_ARGUMENT', 'init: 仅桌面壳核验的系统安装包可保留 IAM 密钥交付文件');
+    }
     if (options.help) {
       return { code: 0, lines: [USAGE], warnings, result: { ok: true, status: 'help', usage: USAGE } };
     }
@@ -2640,7 +2645,7 @@ export async function runInit(input = {}) {
       exec = (file, args, options) => run(file, args, { ...options, env: { ...env, ...options?.env, DSH_HOME: root } });
     }
     const release = readPrivateRelease(options.release);
-    if (desktopArchiveDigest !== undefined && !options.dryRun) checkDesktopSecretSource(release.secret);
+    if (desktopArchiveDigest !== undefined && !options.dryRun) checkDesktopSecretSource(release.secret, retainSecretSource);
     const engineering = options.engineering === undefined ? null : readEngineeringBundle(options.engineering);
     const digestSource = options.sha256 === undefined ? 'sidecar' : '--sha256';
     if (options.sha256 !== undefined && options.sha256 !== release.sha256) {
@@ -2809,7 +2814,7 @@ export async function runInit(input = {}) {
     const mayWaitForIam = input.deferIamDiscovery === true && profile.name === 'heluo-desktop' && foundation !== null;
     const provision = async (onCredentialWrite) => {
       try {
-        return await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, onCredentialWrite });
+        return await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, onCredentialWrite, retainSecretSource });
       } catch (error) {
         if (!mayWaitForIam || !(error instanceof InitError) || error.discoveryUnavailable !== true) throw error;
         lines.push('插件已安装并核验。连接企业网络后续跑 IAM 客户端密钥预置。');
