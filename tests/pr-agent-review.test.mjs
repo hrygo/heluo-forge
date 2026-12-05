@@ -1636,12 +1636,14 @@ test('the pinned runner reviews with the probed provider and keeps the other as 
   }
   assert.doesNotMatch(workflow, /^ {6}CONFIG__MODEL:/mu);
   assert.doesNotMatch(workflow, /OPENAI__KEY|OPENAI__API_BASE/u);
-  assert.match(workflow, /^ {6}CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: "gpt-6\.2-sol"$/mu);
-  assert.match(workflow, /^ {6}CONFIG__NO_TEMPERATURE_MODELS: "gpt-6\.2-sol,glm-5\.3-flash"$/mu);
-  assert.match(settings, /^model = "openai\/glm-5\.3-flash"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: "gpt-6\.2-sol,deepseek-v4\.1-flash"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__REASONING_EFFORT: "low"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__MAX_OUTPUT_TOKENS: "32000"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__NO_TEMPERATURE_MODELS: "gpt-6\.2-sol,deepseek-v4\.1-flash"$/mu);
+  assert.match(settings, /^model = "openai\/deepseek-v4\.1-flash"$/mu);
   assert.match(settings, /^fallback_models = \["openai\/gpt-6\.2-sol"\]$/mu);
   assert.match(settings, /^additional_reasoning_effort_models = \["gpt-6\.2-sol"\]$/mu);
-  assert.match(settings, /^no_temperature_models = \["gpt-6\.2-sol", "glm-5\.3-flash"\]$/mu);
+  assert.match(settings, /^no_temperature_models = \["gpt-6\.2-sol", "deepseek-v4\.1-flash"\]$/mu);
 });
 
 test('reviews use medium effort and cap input and generated tokens', async () => {

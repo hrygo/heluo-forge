@@ -94,8 +94,10 @@ jobs:
       # The model and fallback come from the "Select review provider" outputs;
       # the limits below cover model ids that v0.50.0's bundled table lacks.
       CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"
-      CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: "gpt-6.2-sol"
-      CONFIG__NO_TEMPERATURE_MODELS: "gpt-6.2-sol,glm-5.3-flash"
+      CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: "gpt-6.2-sol,deepseek-v4.1-flash"
+      CONFIG__REASONING_EFFORT: "low"
+      CONFIG__MAX_OUTPUT_TOKENS: "32000"
+      CONFIG__NO_TEMPERATURE_MODELS: "gpt-6.2-sol,deepseek-v4.1-flash"
       CONFIG__REASONING_EFFORT: "medium"
       CONFIG__MAX_MODEL_TOKENS: "64000"
       CONFIG__MAX_OUTPUT_TOKENS: "12000"

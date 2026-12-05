@@ -40,13 +40,13 @@ test('both providers healthy keeps the configured order and exposes a fallback',
 
   const settings = { opencode_go: settingsFor('opencode_go'), openai: settingsFor('openai') };
   const outputs = buildOutputs({ selected, settings });
-  assert.equal(outputs.model, 'openai/glm-5.3-flash');
+  assert.equal(outputs.model, 'openai/deepseek-v4.1-flash');
   assert.deepEqual(JSON.parse(outputs.fallback_models), ['openai/gpt-6.2-sol']);
   const routes = JSON.parse(outputs.routes);
-  assert.equal(routes['openai/glm-5.3-flash'].model, 'openai/glm-5.3-flash');
-  assert.equal(routes['openai/glm-5.3-flash'].api_base, 'https://opencode.ai/inference/go/openai/v1');
-  assert.equal(routes['openai/glm-5.3-flash'].key_env, 'OPENCODE_GO_API_KEY');
-  assert.equal(routes['openai/glm-5.3-flash'].headers['x-opencode-session'], 'pr-agent');
+  assert.equal(routes['openai/deepseek-v4.1-flash'].model, 'openai/deepseek-v4.1-flash');
+  assert.equal(routes['openai/deepseek-v4.1-flash'].api_base, 'https://opencode.ai/inference/go/openai/v1');
+  assert.equal(routes['openai/deepseek-v4.1-flash'].key_env, 'OPENCODE_GO_API_KEY');
+  assert.equal(routes['openai/deepseek-v4.1-flash'].headers['x-opencode-session'], 'pr-agent');
   assert.equal(routes['openai/gpt-6.2-sol'].api_base, undefined);
   assert.equal(routes['openai/gpt-6.2-sol'].key_env, 'OPENAI_API_KEY');
 });
@@ -58,7 +58,7 @@ test('an exhausted OpenAI account leaves Go primary with no fallback', () => {
   assert.equal(selected.fallback, '');
   const outputs = buildOutputs({ selected, settings: { opencode_go: settingsFor('opencode_go'), openai: settingsFor('openai') } });
   assert.deepEqual(JSON.parse(outputs.fallback_models), []);
-  assert.deepEqual(Object.keys(JSON.parse(outputs.routes)), ['openai/glm-5.3-flash']);
+  assert.deepEqual(Object.keys(JSON.parse(outputs.routes)), ['openai/deepseek-v4.1-flash']);
 });
 
 test('provider order decides which healthy provider is primary', () => {
@@ -129,7 +129,7 @@ test('main writes the workflow outputs and fails when every provider is down', a
     log: () => {},
     write: (key, value) => { written[key] = value; },
   });
-  assert.equal(written.model, 'openai/glm-5.3-flash');
+  assert.equal(written.model, 'openai/deepseek-v4.1-flash');
   assert.equal(written.primary, 'opencode_go');
   assert.ok('routes' in written);
   assert.equal(outputs.fallback, 'openai');

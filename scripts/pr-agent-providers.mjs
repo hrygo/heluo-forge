@@ -23,7 +23,7 @@ export const PROVIDERS = [
     id: 'opencode_go',
     label: 'OpenCode Go',
     modelEnv: 'PR_AGENT_OPENCODE_MODEL',
-    model: 'glm-5.3-flash',
+    model: 'deepseek-v4.1-flash',
     baseEnv: 'PR_AGENT_OPENCODE_BASE',
     defaultBase: 'https://opencode.ai/inference/go/openai/v1',
     alternativeBases: ['https://opencode.ai/zen/go/v1'],
