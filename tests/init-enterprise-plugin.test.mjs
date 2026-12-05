@@ -2856,6 +2856,34 @@ test('legacy desktop overwrite refuses corrupted preserved bytes before package 
   assert.deepEqual(readFileSync(fx.manifestPath), previous);
 });
 
+test('legacy desktop verifies the Windows installer backup when the referenced original is gone', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const oldApp = join(fx.root, 'old-windows-application');
+  const old = writeFoundationRelease(join(oldApp, 'resources', 'enterprise-assets'), { directory: 'enterprise-plugin' });
+  assert.equal((await fx.run(old)).code, 0);
+  const backup = join(oldApp + '.heluo-archives', 'enterprise-plugin', basename(old.tarballPath));
+  const originalBytes = readFileSync(old.tarballPath);
+  const record = join(fx.profileDir, '.heluo-enterprise-install.json');
+  const before = readFileSync(record);
+  rmSync(oldApp, { recursive: true });
+  mkdirSync(dirname(backup), { recursive: true });
+  writeFileSync(backup, 'corrupt fixture');
+  const next = writeFoundationRelease(join(fx.root, 'new-windows-application'), { version: '0.2.1' });
+  fx.packageCalls.length = 0;
+  const rejected = await fx.run(next, '--maintenance');
+  assert.equal(rejected.result.error?.code, 'ROLLBACK_UNAVAILABLE', JSON.stringify(rejected.result));
+  assert.deepEqual(fx.packageCalls, []);
+  assert.deepEqual(readFileSync(record), before);
+
+  writeFileSync(backup, originalBytes);
+  fx.deliveries.set(backup, fx.deliveries.get(old.tarballPath));
+  assert.equal((await fx.prepare()).result.status, 'desktop-rollback-prepared');
+  assert.deepEqual(readFileSync(record), before);
+  const installed = await fx.run(next, '--maintenance');
+  assert.equal(installed.result.status, 'installed', JSON.stringify(installed.result));
+  assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [[next.tarballPath]]);
+});
+
 test('desktop maintenance moves a retained Foundation reference when adding Engineering', async (t) => {
   const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
   const old = writeFoundationRelease(join(fx.root, 'old.app'));

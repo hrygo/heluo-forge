@@ -2142,17 +2142,43 @@ function desktopRollbackPath(profile, record, { create = false } = {}) {
   return join(directory, tarballName);
 }
 
+function windowsSetupRollbackPath(path, packageName, record) {
+  const role = packageName === ENTRY_PACKAGE ? 'enterprise-plugin' : 'engineering-plugin';
+  const assets = dirname(dirname(path));
+  if (basename(dirname(path)) !== role || basename(assets) !== 'enterprise-assets'
+    || basename(path) !== record.tarballName) return null;
+  const parent = dirname(assets);
+  const bundled = basename(parent) === 'resources';
+  const app = bundled ? dirname(parent) : parent;
+  const stash = `${app}.heluo-archives`;
+  const root = bundled ? stash : join(stash, 'adjacent');
+  const directory = join(root, role);
+  if (![stash, root, directory].every((part) => lstatSync(part, { throwIfNoEntry: false })?.isDirectory())) return null;
+  return join(directory, record.tarballName);
+}
+
 function recoveryArchive(profile, path, packageName, record) {
   try {
     archiveManifest(path, packageName, record.version, record.tarballSha256);
     return { path, fromBackup: false };
   } catch (error) {
     if (profile.name !== 'heluo-desktop') throw error;
-    const backup = desktopRollbackPath(profile, record);
-    if (!lstatSync(backup).isFile()) throw recoveryUnavailable(packageName, profile);
-    archiveManifest(backup, packageName, record.version, record.tarballSha256);
-    return { path: backup, fromBackup: true };
   }
+  const locations = [
+    () => desktopRollbackPath(profile, record),
+    () => windowsSetupRollbackPath(path, packageName, record),
+  ];
+  for (const locate of locations) {
+    try {
+      const backup = locate();
+      if (backup === null || !lstatSync(backup).isFile()) continue;
+      archiveManifest(backup, packageName, record.version, record.tarballSha256);
+      return { path: backup, fromBackup: true };
+    } catch {
+      // A different candidate must independently satisfy the same receipt.
+    }
+  }
+  throw recoveryUnavailable(packageName, profile);
 }
 
 function prepareRecovery(profile, plans, selection) {

@@ -52,9 +52,31 @@ ELECTRON_RUN_AS_NODE=1 "$FORGE_CANDIDATE_APP/Contents/MacOS/heluo-forge-enterpri
   --prepare-desktop-rollback --profile heluo-desktop --maintenance --json
 ```
 
-`desktop-rollback-prepared` 表示已依据安装回执核对原归档和安装树，并将底座及已安装研发套件的归档保存在 `$DSH_HOME/enterprise-archives/desktop-rollback/`。确认该结果后按原安装方式覆盖并启动新版。
+在 Windows 上，将同次构建的新版 `heluo-forge-enterprise-<version>-win-x64.zip` 解压到独立目录。在原 profile 所属用户的 PowerShell 中，将项目目录赋给 `$ForgeCandidate`，再执行以下命令。原应用和旧交付目录保留在原位。
 
-新版维护优先核对旧 `file:` 来源，必要时复核保留归档的包名、版本和 SHA-256。包替换失败时通过宿主恢复旧包，核对安装树、选择、有效配置及安装回执。使用保留归档恢复的插件由宿主生成持久 `file:` 引用。遇 `ROLLBACK_UNAVAILABLE` 按[安装与回退要求](../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)保留现场并恢复受信旧交付。
+```powershell
+$PreviousElectronRunAsNode = $env:ELECTRON_RUN_AS_NODE
+try {
+    $env:ELECTRON_RUN_AS_NODE = '1'
+    $ForgeCandidateInstaller = Join-Path $ForgeCandidate 'resources\enterprise-assets\installer\init-enterprise-plugin.mjs'
+    & (Join-Path $ForgeCandidate 'heluo-forge-enterprise.exe') $ForgeCandidateInstaller --prepare-desktop-rollback --profile heluo-desktop --maintenance --json
+    if ($LASTEXITCODE -ne 0) { throw '旧交付归档准备失败，停止覆盖安装。' }
+} finally {
+    $env:ELECTRON_RUN_AS_NODE = $PreviousElectronRunAsNode
+}
+```
+
+在 Linux 上，可将新版 deb 用 `dpkg-deb -x` 解到独立目录，定位解压产物中的实际应用二进制文件，将其绝对路径赋给 `FORGE_CANDIDATE_BIN`。以原 profile 所属用户执行。
+
+```sh
+ELECTRON_RUN_AS_NODE=1 "$FORGE_CANDIDATE_BIN" \
+  "$(dirname "$FORGE_CANDIDATE_BIN")/resources/enterprise-assets/installer/init-enterprise-plugin.mjs" \
+  --prepare-desktop-rollback --profile heluo-desktop --maintenance --json
+```
+
+以 `desktop-rollback-prepared` 为通过判据。安装器依据安装回执核对原归档和安装树，并将底座及已安装研发套件的归档保存在 `$DSH_HOME/enterprise-archives/desktop-rollback/`。取得通过结果后按原安装方式覆盖并启动新版。
+
+新版维护优先核对旧 `file:` 来源，必要时复核保留归档的包名、版本和 SHA-256。对于直接引用 Windows 应用员工包内归档的旧 profile，也核对 NSIS 以同一旧安装路径保留的 `.heluo-archives` 副本。包替换失败时通过宿主恢复旧包，核对安装树、选择、有效配置及安装回执。使用保留归档恢复的插件由宿主生成持久 `file:` 引用。遇 `ROLLBACK_UNAVAILABLE` 按[安装与回退要求](../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)保留现场并恢复受信旧交付。
 
 ## 边界
 
