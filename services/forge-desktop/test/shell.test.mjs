@@ -961,6 +961,55 @@ test('a size record that cannot be written is reported once and never blocks the
   assert.equal(iam.requests.filter(({ url }) => url.endsWith('/sign-in')).length, 1, 'the sign-in itself was unaffected');
 });
 
+test('the authentication window syncs theme backgroundColor, waits for toolbar load, focuses the page, and avoids redundant zoom calls', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+
+  // Delay toolbar loadURL until after Host sign-in resolves to verify race protection.
+  const originalBrowserWindow = fx.electron.BrowserWindow;
+  let releaseToolbar;
+  fx.electron.BrowserWindow = class DelayedToolbarWindow extends originalBrowserWindow {
+    constructor(options) {
+      super(options);
+      const originalLoad = this.webContents.loadURL.bind(this.webContents);
+      this.webContents.loadURL = (url) => new Promise((resolve) => {
+        releaseToolbar = () => originalLoad(url).then(resolve);
+      });
+    }
+  };
+
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  const modal = fx.windows[1];
+  assert.equal(modal.options.backgroundColor, LIGHT_BACKGROUND);
+  assert.equal(modal.page.webContents.loads.length, 0, 'sign-in page waits for toolbar load');
+
+  await releaseToolbar();
+  await tick();
+  assert.deepEqual(modal.page.webContents.loads, [iamAuthorizationUrl()]);
+  assert.equal(modal.page.webContents.focusCount, 1, 'sign-in page receives focus after loading');
+
+  fx.emitThemeUpdated(true);
+  assert.equal(modal.backgroundColors?.at(-1), DARK_BACKGROUND);
+
+  // Resizing within >= 1024 keeps zoom at 1 without redundant setZoomFactor calls.
+  const zoomCallsBefore = modal.page.webContents.zoomFactors.length;
+  modal.size = [1300, 860];
+  modal.own.resize?.();
+  modal.size = [1500, 880];
+  modal.own.resize?.();
+  assert.equal(modal.page.webContents.zoomFactors.length, zoomCallsBefore);
+
+  // Callback error switches toolbar button text to 关闭窗口.
+  assert.equal(iamNavigation(modal.page.webContents, 'will-redirect', iamCallbackWithCode), false);
+  modal.page.webContents.emit('did-navigate', {}, iamCallbackWithCode, 401);
+  await tick();
+  assert.match(modal.webContents.probes.at(-1), /关闭窗口/u);
+  modal.close();
+  await tick();
+});
+
 test('desktop IAM leaves the Host callback failure page visible until dismissal', async (t) => {
   const iam = iamFetchFixture();
   const fx = world(t, { electron: { iamFetch: iam.fetch } });
