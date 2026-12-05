@@ -2,6 +2,6 @@
   "meta": {
     "title": "Skills Manager",
     "description": "Load and manage local Agent Skills.",
-    "detail": "README.md"
+    "detail": "docs/DETAIL.md"
   }
 }

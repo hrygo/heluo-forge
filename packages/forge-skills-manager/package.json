@@ -19,6 +19,7 @@
   "files": [
     "lib",
     "locale",
+    "docs/DETAIL.md",
     "assets",
     "cordis.patch.yml",
     "README.md"
