@@ -347,7 +347,7 @@ node scripts/probe/run-primary-runtime-probe.mjs --app <staged 以外打出来�
 ## `run-desktop-shell-chrome-probe.mjs`（桌面壳：窗口、退出与事件日志）
 
 以壳钉版的 Electron 运行真实的 `services/forge-desktop/src/shell.mjs`，核对从系统看到的事实：
-窗口组成、原生窗口控制按钮的位置避让、关窗与托盘退出的语义，以及事件日志的落盘。
+首启准备页和窗口可见性、原生窗口控制按钮的位置避让、关窗与托盘退出，以及事件日志的落盘。
 不需要员工包与 dsh：合成员工包由壳自己的规则校验，安装器是替身，web profile 是本进程派生的
 一个回环页面。用户数据、profile 与员工包都在一个临时目录里，全部成立时移除。
 
@@ -361,6 +361,7 @@ services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shel
 
 | 事实 | 含义 |
 |---|---|
+| `setup-status-is-visible`、`setup-does-not-bring-window-back` | 首启先显示准备页。隐藏窗口后，准备完成并加载工作台时不会唤回窗口。 |
 | `content-is-the-window`、`no-system-title-bar` | 内容视图铺满客户区；macOS 与 Windows 上窗口外框与内容尺寸一致，没有系统标题栏。Linux 上 `system-frame-kept` |
 | `no-menu-of-the-shell`、`the-window-loads-nothing-itself` | 壳不设置应用菜单（菜单栏只有 Electron 的默认项），窗口自身不加载任何页面 |
 | `top-of-page-drags` | 注入样式生效：顶栏是拖拽区，其中的按钮不是 |

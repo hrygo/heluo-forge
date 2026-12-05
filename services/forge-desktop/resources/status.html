@@ -198,7 +198,7 @@
     </div>
     <ol class="progress" id="progress" aria-label="启动进度">
       <li class="progress-step is-active" data-step="1" aria-current="step">检查安装文件</li>
-      <li class="progress-step" data-step="2">应用企业配置</li>
+      <li class="progress-step" data-step="2">设置办公环境</li>
       <li class="progress-step" data-step="3">打开工作台</li>
     </ol>
     <div class="actions" id="actions" hidden>
@@ -308,8 +308,8 @@
   if (state === 'finishing-setup') {
     progress.hidden = true;
     shimmer.hidden = false;
-    title.textContent = '正在完成配置';
-    detail.textContent = '配置完成后，小原办公会自动退出。';
+    title.textContent = '正在退出小原办公';
+    detail.textContent = '首次准备还在进行，完成后会自动关闭。';
   } else if (state === 'starting') {
     progress.hidden = true;
     shimmer.hidden = false;
@@ -340,9 +340,21 @@
     const updatePackageVersion = versionLabel('updatePackageVersion');
     const canDiagnose = query.get('diagnose') === '1';
 
-    const setupSummary = waitingForIam
-      ? '连接企业网络或 VPN 后，重试企业配置以完成启用。'
-      : '企业配置未完成。请展开详情，按原因和处理办法操作。';
+    const retrySummary = '请点「重试」。如果还是打不开，请把诊断信息发给管理员。';
+    const setupProblem = waitingForIam
+      ? ['安装完成，等待企业网络', '连上公司网络或 VPN 后点「重试」。']
+      : new Map([
+        ['IAM_DISCOVERY_FAILED', ['连不上公司的登录服务', retrySummary]],
+        ['ASSETS_ARCHIVE_INVALID', ['没能保存安装文件', '请把诊断信息发给管理员，修好后再点「重试」。']],
+        ['IAM_SECRET_DELIVERY_NOT_WRITABLE', ['没能完成安装设置', '请联系管理员检查安装文件的权限，处理后点「重试」。']],
+        ['IAM_SECRET_DELIVERY_CHANGED', ['安装文件有变化', '请联系管理员核对安装文件，处理后点「重试」。']],
+      ]).get(installer || code);
+    const packageProblem = [
+      'ASSETS_NOT_FOUND', 'ASSETS_INVALID', 'FIRST_RUN_FOUNDATION_UNVERIFIED', 'INSTALLER_CAPABILITY_MISSING', 'PNPM_REQUIRED',
+    ].includes(installer || code);
+    const [setupTitle, setupSummary] = setupProblem ?? (packageProblem
+      ? ['这份安装包有问题', '请向管理员获取新的小原办公安装包，安装后再打开。']
+      : ['小原办公还没准备好', retrySummary]);
     const updateLabel = new Map([
       ['install', '安装更新'], ['open-dmg', '打开安装包'], ['open-deb', '打开系统安装器'],
       ['locate-nsis', '查看安装包'],
@@ -352,9 +364,9 @@
       ['exit', '退出小原办公'],
     ]).get(updatePrimary);
     const readySummary = new Map([
-      ['locate-nsis', '退出小原办公后，请在安装器中核对原作用域和安装目录。'],
-      ['locate-managed', '此更新需要管理员维护。请先保留旧版交付归档，不要自行覆盖安装目录。'],
-      ['locate-zip', '退出小原办公后，请将 ZIP 解压到独立目录。'],
+      ['locate-nsis', '退出小原办公后，打开安装包。安装时请选择和上次相同的安装方式和文件夹。'],
+      ['locate-managed', '请联系管理员安装这次更新，并保留旧版安装包。'],
+      ['locate-zip', '退出小原办公后，把 ZIP 解压到新的文件夹。'],
     ]).get(updatePrimary) ?? '请完成更新后继续使用。';
     const updateSummary = new Map([
       ['ready', readySummary],
@@ -370,18 +382,25 @@
       ['start', '无法启动安装程序，请稍后重试。'],
     ]).get(query.get('updateProblem'));
     const primaryAction = new Map([
-      ['retry-setup', { label: '重试企业配置', summary: setupSummary }],
-      ['retry-workspace', { label: '重新检查并启动', summary: '本机服务没有启动成功，可直接重试。' }],
+      ['retry-setup', { label: packageProblem ? undefined : '重试', title: setupTitle, summary: setupSummary }],
+      ['retry-workspace', {
+        label: '重试',
+        title: '工作台没能打开',
+        summary: code === 'WORKSPACE_FOUNDATION_UNVERIFIED'
+          ? '请把诊断信息发给管理员。管理员修好后，再点「重试」。'
+          : retrySummary,
+      }],
       ['retry-update', {
         label: '重试下载更新',
         summary: query.get('updateNeedsPackage') === '1' ? '安装包需要重新下载。' : '请检查网络连接后重试下载更新。',
       }],
       ['apply-update', { label: updateLabel, summary: installProblem ?? updateSummary ?? '更新安装未完成。' }],
     ]).get(action);
-    const fallbackSummary = code === 'UPDATE_REQUIRED'
-      ? '正在检查或下载强制更新，请稍候。'
-      : '如需协助，请复制诊断信息给管理员。';
-    title.textContent = waitingForIam ? '安装完成，等待企业网络' : '小原办公暂未就绪';
+    const [fallbackTitle, fallbackSummary] = new Map([
+      ['PROFILE_INCOMPATIBLE', ['旧设置与当前版本不兼容', '请在小原办公的托盘菜单选择「重置桌面配置并重试」。']],
+      ['UPDATE_REQUIRED', ['小原办公暂未就绪', '正在检查或下载强制更新，请稍候。']],
+    ]).get(code) ?? ['小原办公暂未就绪', '如需协助，请复制诊断信息给管理员。'];
+    title.textContent = primaryAction?.title ?? fallbackTitle;
     detail.textContent = primaryAction?.summary ?? fallbackSummary;
 
     let hasDetails = false;
