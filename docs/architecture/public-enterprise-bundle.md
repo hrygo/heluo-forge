@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-006 |
 | 文档名称 | 公版插件、企业私有包与官方 DSH 集成方案 |
-| 版本 | V0.10.2 |
+| 版本 | V0.10.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -161,6 +161,8 @@ Windows、麒麟和 macOS 的运行时、系统库、浏览器、Secret Service�
 ## 5. Agent Skills 与项目技能
 
 项目级制作 Skill 保存在 `.agents/skills/heluo-forge-release-bundle/`。其 `SKILL.md` 使用符合 [Agent Skills 规范](<https://agentskills.io/specification>)的 YAML frontmatter、`name` 和 `description`，目录名与 `name` 一致；操作步骤、脚本、示例及手册按 `scripts/`、`references/`、`assets/` 的需要组织。规范不规定助手如何扫描目录或允许运行脚本，因此标准格式、实际发现、交互能力和脚本执行能力分别验证。规范核验日期为 2026-11-10。
+
+仓库内的项目级技能统一放在 `.agents/skills/<name>/`。随公开发布工具链交付的只有 `heluo-forge-release-bundle`，其余为贡献者侧的研发技能，不进入公开发布资源。部分技能附带 `agents/openai.yaml`，该文件只承载宿主界面的显示名与简短描述，不承载技能语义；技能正文与引用资源仍是唯一事实来源。
 
 Skill 不依赖 Codex 专有接口、工具名或路径；由具备读取技能资源和运行脚本能力的兼容助手执行。脚本及普通 SOP 应可由制包人员直接调用，Agent 不代替确定性配置校验或归档处理。跨助手能力取决于各宿主的发现、权限与交互实现，不能仅凭文件格式宣称所有助手均已验证。
 
