@@ -995,7 +995,7 @@ test('图形升级沿用原安装目录，只替换同作用域的旧版，首�
   assert.match(readFileSync(assisted, 'utf8'), /Function instFilesPre\n\s*\$\{IfNot\} \$\{isUpdated\}\n\s*\$\{StrContains\}[\s\S]+StrCpy \$INSTDIR[^\n]+\n\s*\$\{endIf\}\n\s*\$\{EndIf\}\n\s*FunctionEnd/u);
   const section = readFileSync(join(directory, 'installSection.nsh'), 'utf8');
   assert.match(section, /!insertmacro uninstallOldVersion SHELL_CONTEXT/u);
-  assert.match(section, /\$\{if\} \$installMode == "all"\n\$\{AndIfNot\} \$\{isUpdated\}\n  !insertmacro uninstallOldVersion HKEY_CURRENT_USER/u);
+  assert.doesNotMatch(section, /!insertmacro uninstallOldVersion HKEY_CURRENT_USER/u);
 });
 
 test('覆盖安装先暂存旧交付归档，解压新版后恢复原引用路径', (t) => {
@@ -1011,6 +1011,14 @@ test('覆盖安装先暂存旧交付归档，解压新版后恢复原引用路�
   const restore = section.indexOf('!insertmacro heluoCarryArchives restore');
   assert.ok(readLocation >= 0 && readLocation < preserve && preserve < uninstall);
   assert.ok(uninstall < extract && extract < restore);
+  const savedLocation = section.indexOf('WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}.heluo-archives" InstallLocation');
+  const readSavedLocation = section.indexOf('ReadRegStr $heluoPreviousInstallDir SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}.heluo-archives" InstallLocation');
+  const clearSavedLocation = section.indexOf('DeleteRegValue SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}.heluo-archives" InstallLocation');
+  assert.ok(readSavedLocation > readLocation && readSavedLocation < preserve);
+  assert.ok(savedLocation > readSavedLocation && savedLocation < preserve);
+  assert.ok(clearSavedLocation > restore);
+  assert.ok(section.includes('!insertmacro heluoCarryArchives copy "$heluoPreviousInstallDir\\enterprise-assets" "$heluoPreviousInstallDir.heluo-archives\\adjacent" enterprise'));
+  assert.ok(section.includes('!insertmacro heluoCarryArchives restore "$heluoPreviousInstallDir.heluo-archives\\adjacent" "$heluoPreviousInstallDir\\enterprise-assets" engineering'));
   const helpers = readFileSync(join(directory, 'installer.nsh'), 'utf8');
   assert.ok(helpers.includes('heluo-forge-${ROLE}-*.tgz'));
   assert.match(helpers, /CopyFileW[^\n]*\$R9\.copying[^\n]*i 1/u);

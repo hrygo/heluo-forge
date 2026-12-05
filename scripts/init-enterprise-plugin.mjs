@@ -127,7 +127,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'iam-cli-registration', 'defer-iam-discovery', 'separate-archive-storage']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'iam-cli-registration', 'defer-iam-discovery']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
@@ -629,7 +629,7 @@ async function ensurePnpm({ exec, env, platform, lines }) {
  * @returns {{dir: string, metadataPath: string, metadata: object, version: string,
  *   tarballName: string, tarballPath: string, sha256: string, bytes: number}}
  */
-export function readPrivateRelease(directory, { archiveDirectory = directory } = {}) {
+export function readPrivateRelease(directory) {
   const dir = resolve(directory);
   let stats;
   try {
@@ -686,7 +686,7 @@ export function readPrivateRelease(directory, { archiveDirectory = directory } =
   if (typeof tarball?.bytes !== 'number' || !Number.isSafeInteger(tarball.bytes)) {
     throw new InitError('SIDECAR_INVALID', 'init: sidecar 的 tarball.bytes 不是整数', '重新取得完整私版交付目录。');
   }
-  const tarballPath = resolve(archiveDirectory, tarball.name);
+  const tarballPath = join(dir, tarball.name);
   if (!existsSync(tarballPath)) {
     throw new InitError('TARBALL_MISSING', `init: 交付目录缺少 ${tarball.name}`, '重新取得完整私版交付目录；不要移动或改名 tgz。');
   }
@@ -705,7 +705,7 @@ export function readPrivateRelease(directory, { archiveDirectory = directory } =
  * 读取研发扩展目录（`bundle-manifest.json` + `.tgz`）并校验制品完整性。
  * 研发扩展不携带 IAM 配置或密钥，只校验清单格式、包名、版本、大小与 SHA-256。
  */
-export function readEngineeringBundle(directory, { archiveDirectory = directory } = {}) {
+export function readEngineeringBundle(directory) {
   const dir = resolve(directory);
   let stats;
   try {
@@ -743,7 +743,7 @@ export function readEngineeringBundle(directory, { archiveDirectory = directory 
   if (typeof tarball?.bytes !== 'number' || !Number.isSafeInteger(tarball.bytes)) {
     throw new InitError('ENGINEERING_MANIFEST_INVALID', 'init: 研发扩展清单的 tarball.bytes 不是整数', '重新取得完整员工交付包。');
   }
-  const tarballPath = resolve(archiveDirectory, tarball.name);
+  const tarballPath = join(dir, tarball.name);
   if (!existsSync(tarballPath)) {
     throw new InitError('ENGINEERING_TARBALL_MISSING', `init: 研发扩展目录缺少 ${tarball.name}`, '重新取得完整员工交付包；不要移动或改名 tgz。');
   }
@@ -881,6 +881,17 @@ function discoveryFailure(error) {
   return { kind, detail: oneBoundedLine(parts.join('；'), DISCOVERY_DETAIL_LIMIT) };
 }
 
+function discoveryRequestFailure(binding, error) {
+  const { kind, detail } = discoveryFailure(error);
+  const failure = new InitError(
+    'IAM_DISCOVERY_FAILED',
+    `init: 读取 IAM Discovery 失败（${detail}）：${binding.discoveryUrl}`,
+    DISCOVERY_REMEDIES[kind] + DISCOVERY_SECRET_KEPT,
+  );
+  failure.discoveryUnavailable = ['dns', 'connect', 'timeout'].includes(kind);
+  return failure;
+}
+
 /** 从 Discovery 文档取 issuer，并核对 IAM 登记的 token 端点认证方式。 */
 async function resolveSecretIssuer(binding, fetchImpl) {
   if (typeof binding.discoveryUrl !== 'string' || binding.discoveryUrl === '') {
@@ -890,14 +901,7 @@ async function resolveSecretIssuer(binding, fetchImpl) {
   try {
     response = await fetchImpl(binding.discoveryUrl, { signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS), redirect: 'follow' });
   } catch (error) {
-    const { kind, detail } = discoveryFailure(error);
-    const failure = new InitError(
-      'IAM_DISCOVERY_FAILED',
-      `init: 读取 IAM Discovery 失败（${detail}）：${binding.discoveryUrl}`,
-      DISCOVERY_REMEDIES[kind] + DISCOVERY_SECRET_KEPT,
-    );
-    failure.discoveryUnavailable = ['dns', 'connect', 'timeout'].includes(kind);
-    throw failure;
+    throw discoveryRequestFailure(binding, error);
   }
   if (!response.ok) {
     const failure = new InitError(
@@ -911,7 +915,9 @@ async function resolveSecretIssuer(binding, fetchImpl) {
   let document;
   try {
     document = await response.json();
-  } catch {
+  } catch (error) {
+    const failure = discoveryRequestFailure(binding, error);
+    if (failure.discoveryUnavailable) throw failure;
     throw new InitError('IAM_DISCOVERY_INVALID', 'init: IAM Discovery 不是合法 JSON', '确认 Discovery 地址指向 openid-configuration 文档。');
   }
   const issuer = document?.issuer;
@@ -2341,7 +2347,9 @@ export async function repairCli({ assetsRoot, node, session, profileDir, env = p
   return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, expectedTarballSha256: release.sha256 });
 }
 
-export async function runInit({ argv = [], env = process.env, home = homedir(), exec = null, scriptExec, fetchImpl = fetch, cli: cliSettings, deferIamDiscovery = false, archiveDirectories } = {}) {
+export async function runInit(input = {}) {
+  const { argv = [], env = process.env, home = homedir(), fetchImpl = fetch, cli: cliSettings } = input;
+  let { exec = null, scriptExec } = input;
   const lines = [];
   const warnings = [];
   const requestedJson = argv.includes('--json');
@@ -2381,10 +2389,8 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       const root = dshHomeOf(env, home);
       exec = (file, args, options) => run(file, args, { ...options, env: { ...env, ...options?.env, DSH_HOME: root } });
     }
-    const desktopArchives = options.profile === 'heluo-desktop' ? archiveDirectories : undefined;
-    const release = readPrivateRelease(options.release, { archiveDirectory: desktopArchives?.enterprise });
-    const engineering = options.engineering === undefined ? null
-      : readEngineeringBundle(options.engineering, { archiveDirectory: desktopArchives?.engineering });
+    const release = readPrivateRelease(options.release);
+    const engineering = options.engineering === undefined ? null : readEngineeringBundle(options.engineering);
     const digestSource = options.sha256 === undefined ? 'sidecar' : '--sha256';
     if (options.sha256 !== undefined && options.sha256 !== release.sha256) {
       throw new InitError(
@@ -2541,7 +2547,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       exec: cli, launch, profile, lines, packages: verifiedPackages, foundation, version: release.version, standalone,
       ...(foundation === null ? {} : { env }),
     });
-    const mayWaitForIam = deferIamDiscovery === true && profile.name === 'heluo-desktop' && foundation !== null;
+    const mayWaitForIam = input.deferIamDiscovery === true && profile.name === 'heluo-desktop' && foundation !== null;
     const provision = async (onCredentialWrite) => {
       try {
         return await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, onCredentialWrite });

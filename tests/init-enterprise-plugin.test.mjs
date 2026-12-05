@@ -2299,10 +2299,9 @@ function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   ].join('\n');
 }
 
-function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, deferIamDiscovery, archiveDirectories, fileSpec = (path) => `file:${path}`, afterAdd = () => {} } = {}) {
+function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {} } = {}) {
   const root = tempRoot(t);
-  const profileName = manifestOptions.profile ?? 'web';
-  const profile = writeProfile(root, { ...manifestOptions, profile: profileName });
+  const profile = writeProfile(root, { profile: profileName, ...manifestOptions });
   if (scriptExec !== undefined) {
     const key = 'HELUO_FORGE_STORE_DIRECTORY';
     const previous = process.env[key];
@@ -2380,7 +2379,7 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
   let installer = runInit;
   const run = (release, ...flags) => {
     deliveries.set(release.tarballPath, release);
-    return installer({ argv: ['--release', release.dir, '--profile', profileName, '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl, scriptExec, deferIamDiscovery, archiveDirectories });
+    return installer({ argv: ['--release', release.dir, '--profile', profileName, '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl, scriptExec });
   };
   const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
   return {
@@ -2642,8 +2641,7 @@ for (const operation of ['first install', 'same version', 'upgrade']) {
     let discoveryCalls = 0;
     let credentialCalls = 0;
     const fx = foundationFixture(t, {
-      manifestOptions: { profile: OWNED_PROFILE },
-      deferIamDiscovery: true,
+      profileName: OWNED_PROFILE,
       fetchImpl: async () => {
         discoveryCalls += 1;
         if (discoveryDown) {
@@ -2659,6 +2657,7 @@ for (const operation of ['first install', 'same version', 'upgrade']) {
         return { code: 0, stdout: '', stderr: '' };
       },
     });
+    fx.useInstaller((input) => runInit({ ...input, deferIamDiscovery: true }));
     const old = writeFoundationRelease(join(fx.root, 'old'));
     if (operation !== 'first install') assert.equal((await fx.run(old)).code, 0);
     const receiptPath = join(fx.profileDir, '.heluo-enterprise-install.json');
@@ -2711,40 +2710,70 @@ for (const operation of ['first install', 'same version', 'upgrade']) {
   });
 }
 
-test('desktop uses the staged tarball and removes the single delivery secret after provisioning', async (t) => {
-  const archiveDir = tempRoot(t);
-  let credentialWrites = 0;
+test('desktop defers provisioning when a successful Discovery response breaks during its body', async (t) => {
+  const { createServer } = await import('node:http');
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '100' });
+    response.write('{"issuer":');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  let credentialCalls = 0;
   const fx = foundationFixture(t, {
-    manifestOptions: { profile: OWNED_PROFILE },
-    archiveDirectories: { enterprise: archiveDir },
-    fetchImpl: discoveryFixture,
-    scriptExec: async (args) => {
-      assert.deepEqual(args.slice(1, 3), ['client-secret', 'set']);
-      credentialWrites += 1;
+    profileName: OWNED_PROFILE,
+    fetchImpl: async (_url, options) => {
+      const response = await fetch('http://127.0.0.1:' + server.address().port, options);
+      assert.equal(response.status, 200);
+      server.closeAllConnections();
+      return response;
+    },
+    scriptExec: async () => {
+      credentialCalls += 1;
       return { code: 0, stdout: '', stderr: '' };
     },
   });
   const release = writeFoundationRelease(fx.root);
   const secret = addFoundationSecret(release);
-  const archivedTarball = join(archiveDir, release.metadata.tarball.name);
-  copyFileSync(release.tarballPath, archivedTarball);
-  fx.deliveries.set(archivedTarball, release);
-  const outcome = await fx.run(release);
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.equal(outcome.result.clientSecret, 'provisioned');
-  assert.equal(existsSync(secret), false);
-  assert.equal(credentialWrites, 1);
-  assert.deepEqual(fx.packageCalls.map((args) => args.slice(3)), [['add', archivedTarball]]);
-  assert.equal((await fx.run(release)).result.clientSecret, 'already-removed');
-  assert.equal(credentialWrites, 1);
-  assert.equal(fx.packageCalls.length, 1);
+  fx.useInstaller((input) => runInit({ ...input, deferIamDiscovery: true }));
+  const pending = await fx.run(release);
+  assert.equal(pending.code, 0, JSON.stringify(pending.result));
+  assert.equal(pending.result.clientSecret, 'pending-discovery');
+  assert.equal(pending.result.iamDiscovery?.code, 'IAM_DISCOVERY_FAILED');
+  assert.equal(credentialCalls, 0);
+  assert.equal(existsSync(secret), true);
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-enterprise-install.json')), true);
+});
+
+test('desktop deferred Discovery keeps its verified receipt if the retry receives invalid JSON', async (t) => {
+  let interrupted = true;
+  const fx = foundationFixture(t, {
+    profileName: OWNED_PROFILE,
+    fetchImpl: async () => {
+      if (interrupted) throw Object.assign(new Error('synthetic timeout'), { code: 'ETIMEDOUT' });
+      return new Response('{', { status: 200 });
+    },
+    scriptExec: () => assert.fail('invalid Discovery cannot write credentials'),
+  });
+  fx.useInstaller((input) => runInit({ ...input, deferIamDiscovery: true }));
+  const release = writeFoundationRelease(fx.root);
+  const secret = addFoundationSecret(release);
+  assert.equal((await fx.run(release)).result.clientSecret, 'pending-discovery');
+  const receiptPath = join(fx.profileDir, '.heluo-enterprise-install.json');
+  const receipt = readFileSync(receiptPath);
+
+  interrupted = false;
+  fx.packageCalls.length = 0;
+  const failure = await fx.run(release);
+  assert.equal(failure.result.error?.code, 'IAM_DISCOVERY_INVALID');
+  assert.deepEqual(readFileSync(receiptPath), receipt);
+  assert.equal(existsSync(secret), true);
+  assert.deepEqual(fx.packageCalls, []);
 });
 
 test('desktop foundation deferred Discovery: a certificate failure still rolls back the first install', async (t) => {
   let credentialCalls = 0;
   const fx = foundationFixture(t, {
-    manifestOptions: { profile: OWNED_PROFILE },
-    deferIamDiscovery: true,
+    profileName: OWNED_PROFILE,
     fetchImpl: async () => {
       throw new TypeError('fetch failed', {
         cause: Object.assign(new Error('certificate has expired'), { code: 'CERT_HAS_EXPIRED' }),
@@ -2756,6 +2785,7 @@ test('desktop foundation deferred Discovery: a certificate failure still rolls b
   const secret = addFoundationSecret(release);
   const before = readFileSync(fx.manifestPath);
 
+  fx.useInstaller((input) => runInit({ ...input, deferIamDiscovery: true }));
   const failure = await fx.run(release);
   assert.equal(failure.code, 1);
   assert.equal(failure.result.error?.code, 'IAM_DISCOVERY_FAILED');

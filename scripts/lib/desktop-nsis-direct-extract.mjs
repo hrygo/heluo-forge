@@ -215,29 +215,48 @@ export function adaptInstallSection(section, { helpersInclude } = {}) {
   const include = '!include installer.nsh\n';
   const targetInclude = helpersInclude === undefined ? include : `!include "${helpersInclude}"\n`;
   const withExtraction = replaceOnce(section, include, `${targetInclude}${directExtractMacro()}\n`, 'installSection.nsh');
-  const [condition, ...uninstall] = SECONDARY_SCOPE_UNINSTALL.split('\n');
   const sameScope = replaceOnce(withExtraction, SECONDARY_SCOPE_UNINSTALL,
-    [condition, '${AndIfNot} ${isUpdated}', ...uninstall].join('\n'), 'installSection.nsh');
+    '; Leave installations in another scope in place.', 'installSection.nsh');
+  const recoveryKey = '${INSTALL_REGISTRY_KEY}.heluo-archives';
   const originalAssets = '$heluoPreviousInstallDir\\resources\\enterprise-assets';
+  const adjacentAssets = '$heluoPreviousInstallDir\\enterprise-assets';
   const saved = '$heluoPreviousInstallDir.heluo-archives';
+  const savedAdjacent = saved + '\\adjacent';
   const retain = (mode, from, to) => ['enterprise', 'engineering']
     .map((role) => `!insertmacro heluoCarryArchives ${mode} "${from}" "${to}" ${role}`);
   const beforeUninstall = [
     'Var /GLOBAL heluoPreviousInstallDir',
     'ReadRegStr $heluoPreviousInstallDir SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation',
     '${If} $heluoPreviousInstallDir == ""',
-    '  StrCpy $heluoPreviousInstallDir "$INSTDIR"',
+    '  ReadRegStr $heluoPreviousInstallDir SHELL_CONTEXT "' + recoveryKey + '" InstallLocation',
+    '  ${If} $heluoPreviousInstallDir == ""',
+    '    StrCpy $heluoPreviousInstallDir "$INSTDIR"',
+    '  ${EndIf}',
+    '${Else}',
+    '  ClearErrors',
+    '  WriteRegStr SHELL_CONTEXT "' + recoveryKey + '" InstallLocation "$heluoPreviousInstallDir"',
+    '  ${If} ${Errors}',
+    '    !insertmacro heluoCopyArchiveFailed',
+    '  ${EndIf}',
     '${EndIf}',
+    'ClearErrors',
     ...retain('copy', originalAssets, saved),
+    ...retain('copy', adjacentAssets, savedAdjacent),
     PRIMARY_SCOPE_UNINSTALL,
   ].join('\n');
   const withBackup = replaceOnce(sameScope, PRIMARY_SCOPE_UNINSTALL, beforeUninstall, 'installSection.nsh');
   const afterExtract = [
     INSTALL_APPLICATION_FILES,
     ...retain('restore', saved, originalAssets),
+    ...retain('restore', savedAdjacent, adjacentAssets),
+    'RMDir "' + savedAdjacent + '\\enterprise-plugin"',
+    'RMDir "' + savedAdjacent + '\\engineering-plugin"',
+    'RMDir "' + savedAdjacent + '"',
     `RMDir "${saved}\\enterprise-plugin"`,
     `RMDir "${saved}\\engineering-plugin"`,
     `RMDir "${saved}"`,
+    'DeleteRegValue SHELL_CONTEXT "' + recoveryKey + '" InstallLocation',
+    'DeleteRegKey /ifempty SHELL_CONTEXT "' + recoveryKey + '"',
     'ClearErrors',
   ].join('\n');
   return replaceOnce(withBackup, INSTALL_APPLICATION_FILES, afterExtract, 'installSection.nsh');

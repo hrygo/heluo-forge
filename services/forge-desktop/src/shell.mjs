@@ -10,7 +10,6 @@ import {
   firstRunNeeded,
   identifyEmployeePackage,
   initializeProfile,
-  installerCapabilities,
   locateEnterpriseAssets,
   readDesktopIamPolicy,
   readFirstRunMarker,
@@ -394,10 +393,7 @@ export function startShell(electron, options) {
       : (configuredHome ? resolve(configuredHome) : null);
     const installAssets = dshHome === null
       ? assets
-      : stageEnterpriseAssets({
-        assets, archiveRoot: join(dshHome, 'enterprise-archives'),
-        archivesOnly: installerCapabilities(installer).has('separate-archive-storage'),
-      });
+      : stageEnterpriseAssets({ assets, archiveRoot: join(dshHome, 'enterprise-archives') });
     const finishing = initializeProfile({
       assets: installAssets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode,
@@ -411,7 +407,7 @@ export function startShell(electron, options) {
         record(firstRunDone({ at: now(), outcome }));
         log.info('first-run.waiting-iam', { code: verdict.code });
         refreshTray();
-        const query = statusQuery({ state: 'waiting-iam', verdict, log: options.diagnosticLog, action: 'retry-setup' });
+        const query = statusQuery({ state: 'waiting-iam', code: verdict.code, verdict, log: options.diagnosticLog, action: 'retry-setup' });
         showStatus(query, readDiagnosisTarget({ reason: verdict.reason }));
         return false;
       }
