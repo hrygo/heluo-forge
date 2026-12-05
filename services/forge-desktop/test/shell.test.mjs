@@ -7,11 +7,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 import { ShellError } from '../src/errors.mjs';
 import { verifyInstalledFoundation } from '../../../scripts/init-enterprise-plugin.mjs';
@@ -668,7 +670,7 @@ test('desktop IAM sign-in passes only the workspace session to Host and accepts 
   assert.equal(modal.options.resizable, true);
   assert.deepEqual(
     { width: modal.options.width, height: modal.options.height, minWidth: modal.options.minWidth, minHeight: modal.options.minHeight },
-    { width: 1180, height: 840, minWidth: 1024, minHeight: 640 },
+    { width: 1180, height: 840, minWidth: 880, minHeight: 640 },
   );
   const login = modal.page.webContents;
   assert.deepEqual(login.loads, [iamAuthorizationUrl()]);
@@ -719,6 +721,64 @@ test('desktop IAM sign-in passes only the workspace session to Host and accepts 
   assert.equal(partition.connectionsClosed, true);
   assert.equal(iam.requests.length, 1, 'a successful login must not cancel the Host attempt');
   assert.deepEqual(fx.externals, []);
+});
+
+test('the main window regains focus while an IAM attempt is open', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch, platform: 'darwin' } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const [owner] = fx.windows;
+  const workspace = owner.page.webContents;
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin), true);
+  await tick();
+  const authWindow = fx.windows[1];
+  authWindow.focused = false;
+
+  const before = workspace.focusCount;
+  owner.own.focus();
+  assert.equal(workspace.focusCount, before + 1);
+  assert.equal(authWindow.focused, false, 'the main window focus event leaves IAM in the background');
+
+  fx.handlers['second-instance'][0]();
+  assert.equal(workspace.focusCount, before + 2);
+  assert.equal(authWindow.focused, false, 'launching the app again keeps the IAM window in the background');
+
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin), true);
+  assert.equal(authWindow.focused, true, 'the trusted login action raises the existing attempt');
+  assert.equal(fx.windows.length, 2);
+  assert.equal(iam.requests.length, 1, 'the existing Host attempt is reused');
+});
+
+test('Escape cancels desktop IAM from the focused authentication page or toolbar', async (t) => {
+  for (const surface of ['authentication page', 'toolbar']) {
+    await t.test(surface, async (t) => {
+      const iam = iamFetchFixture();
+      const fx = world(t, { electron: { iamFetch: iam.fetch } });
+      assert.equal((await fx.shell.outcome).started, true);
+      iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+      await tick();
+      const [, authWindow] = fx.windows;
+      const contents = surface === 'toolbar' ? authWindow.webContents : authWindow.page.webContents;
+      const sendKey = (changes) => {
+        const event = { prevented: false, preventDefault() { this.prevented = true; } };
+        contents.emit('before-input-event', event, { type: 'keyDown', key: 'Escape', ...changes });
+        return event.prevented;
+      };
+
+      for (const changes of [{ type: 'keyUp' }, { key: 'Enter' }, { isAutoRepeat: true }, { isComposing: true }, { shift: true }]) {
+        assert.equal(sendKey(changes), false);
+      }
+      assert.equal(authWindow.destroyed, false);
+      assert.equal(sendKey({}), true);
+      await tick();
+
+      assert.equal(authWindow.destroyed, true);
+      assert.equal(fx.sessions[0].storageCleared, true);
+      assert.deepEqual(iam.requests.map(({ url }) => new URL(url).pathname), [
+        '/api/forge-iam/sign-in', '/api/forge-iam/cancel',
+      ]);
+    });
+  }
 });
 
 test('desktop IAM keeps the Host deadline after authorization preparation', async (t) => {
@@ -791,7 +851,7 @@ test('the authentication window is not a sheet and takes its size from the work 
   assert.equal(modal.options.resizable, true);
   assert.deepEqual(
     { width: modal.options.width, height: modal.options.height, minWidth: modal.options.minWidth, minHeight: modal.options.minHeight },
-    { width: 1180, height: 820, minWidth: 1024, minHeight: 640 },
+    { width: 1180, height: 820, minWidth: 880, minHeight: 640 },
   );
   assert.deepEqual({ x: modal.options.x, y: modal.options.y }, { x: 130, y: 40 });
   assert.equal(modal.focused, true, 'the first window takes focus as a normal window');
@@ -850,23 +910,36 @@ test('the sign-in view follows the window and is only scaled below the desktop f
   assert.ok(Math.abs(view.webContents.zoom - 0.8) < 1e-9, 'the floor survives the re-layout');
 });
 
-test('the toolbar shows only the verified origin and the sign-in page is never scripted', async (t) => {
-  const iam = iamFetchFixture();
-  const fx = world(t, { electron: { iamFetch: iam.fetch } });
-  await fx.shell.outcome;
-  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
-  await tick();
+test('the toolbar shows the verified origin and distinguishes HTTPS from allowed HTTP', async (t) => {
+  for (const { origin, state } of [
+    { origin: 'https://iam.corp.example', state: 'https' },
+    { origin: 'http://iam.corp.example:8080', state: 'http' },
+  ]) {
+    await t.test(state, async (t) => {
+      const authorizationUrl = iamAuthorizationUrl(origin);
+      const iam = iamFetchFixture({ authorizationUrl });
+      const fx = world(t, {
+        electron: { iamFetch: iam.fetch },
+        ...(state === 'http' ? { allowedHttpOrigin: origin } : {}),
+      });
+      assert.equal((await fx.shell.outcome).started, true);
+      iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+      await tick();
 
-  const modal = fx.windows[1];
-  const status = modal.webContents.probes ?? [];
-  assert.equal(status.length, 1, 'the target is announced once, before the page loads');
-  assert.ok(status[0].includes('统一身份认证平台'), 'the toolbar names the platform');
-  assert.ok(status[0].includes('iam.corp.example'), 'and the site, without the scheme');
-  assert.equal(status[0].includes('https://'), false);
-  assert.equal(status[0].includes('/authorize'), false);
-  assert.equal(status[0].includes(iamState), false);
-  assert.equal(modal.page.webContents.probes, undefined, 'the sign-in page is not injected into');
-  assert.deepEqual(modal.page.webContents.loads, [iamAuthorizationUrl()]);
+      const authWindow = fx.windows[1];
+      const status = authWindow.webContents.probes ?? [];
+      assert.equal(status.length, 1, 'the target is announced once, before the page loads');
+      const slots = { label: {}, site: {} };
+      const body = { dataset: {} };
+      assert.equal(runInNewContext(status[0], { document: { body, getElementById: (id) => slots[id] } }), true);
+      assert.equal(slots.label.textContent, '统一身份认证平台');
+      assert.equal(slots.site.textContent, origin);
+      assert.equal(slots.site.title, origin);
+      assert.equal(body.dataset.state, state);
+      assert.equal(authWindow.page.webContents.probes, undefined, 'the sign-in page is not injected into');
+      assert.deepEqual(authWindow.page.webContents.loads, [authorizationUrl]);
+    });
+  }
 });
 
 test('a toolbar update that finishes after the window closes is discarded', async (t) => {
@@ -930,12 +1003,12 @@ test('the last user-chosen size is remembered and restored on the next sign-in',
   await tick();
 
   const modal = fx.windows[1];
-  modal.own.show?.();
-  modal.size = [1024, 720];
+  assert.equal(modal.isVisible(), true);
+  modal.size = [920, 720];
   modal.own.resize?.();
   modal.close();
   await tick();
-  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { schema: 1, width: 1024, height: 720 });
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { schema: 1, width: 920, height: 720 });
 
   const again = iamFetchFixture();
   const next = world(t, { electron: { iamFetch: again.fetch }, iamWindowSizePath: path });
@@ -943,7 +1016,7 @@ test('the last user-chosen size is remembered and restored on the next sign-in',
   iamNavigation(next.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
   await tick();
   const restored = next.windows[1];
-  assert.deepEqual([restored.options.width, restored.options.height], [1024, 720]);
+  assert.deepEqual([restored.options.width, restored.options.height], [920, 720]);
 });
 
 test('a size record that cannot be written is reported once and never blocks the sign-in', async (t) => {
@@ -957,7 +1030,6 @@ test('a size record that cannot be written is reported once and never blocks the
   iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
   await tick();
   const modal = fx.windows[1];
-  modal.own.show?.();
   modal.size = [900, 700];
   modal.own.resize?.();
   modal.close();
@@ -1627,6 +1699,29 @@ test('a package whose first run is done is not installed again; a changed one is
   const third = world(t, { version: '1.2.4', markerPath: join(first.root, 'userData', 'first-run.json') });
   assert.equal((await third.shell.outcome).started, true);
   assert.equal(third.installs.length, 1, 'another package is installed');
+});
+
+test('an initialized workspace verifies the package once for presentation and transport policy', async (t) => {
+  const first = world(t, { iamDisplayName: '示例认证平台' });
+  assert.equal((await first.shell.outcome).started, true);
+  const tarball = join(first.pkg.directory, TARBALL);
+  const originalRead = readFileSync;
+  let tarballReads = 0;
+  const read = t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === tarball) tarballReads++;
+    return originalRead(file, ...args);
+  });
+  syncBuiltinESMExports();
+
+  try {
+    const restored = world(t, { assets: first.pkg.directory, markerPath: join(first.root, 'userData', 'first-run.json') });
+    assert.equal((await restored.shell.outcome).started, true);
+    assert.equal(restored.installs.length, 0);
+    assert.equal(tarballReads, 1, 'the declared archive is hashed once during policy discovery');
+  } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('reinstalling the same desktop delivery removes its consumed plaintext without replaying provisioning', async (t) => {

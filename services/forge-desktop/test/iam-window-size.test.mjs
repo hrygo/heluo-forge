@@ -21,14 +21,17 @@ function temporary(t) {
 
 test('a display with room gets the preferred window, centred and capped', () => {
   assert.deepEqual(windowBounds({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }), {
-    width: 1180, height: 840, x: 370, y: 120, minWidth: 1024, minHeight: 640,
+    width: 1180, height: 840, x: 370, y: 120, minWidth: 880, minHeight: 640,
   });
   assert.deepEqual(windowBounds({ workArea: { x: 0, y: 0, width: 1366, height: 768 } }), {
-    width: 1180, height: 688, x: 93, y: 40, minWidth: 1024, minHeight: 640,
+    width: 1180, height: 688, x: 93, y: 40, minWidth: 880, minHeight: 640,
   });
 });
 
 test('a work area smaller than the preferred window wins over the margin and the minimum', () => {
+  assert.deepEqual(windowBounds({ workArea: { x: 0, y: 0, width: 960, height: 800 } }), {
+    width: 880, height: 720, x: 40, y: 40, minWidth: 880, minHeight: 640,
+  });
   assert.deepEqual(windowBounds({ workArea: { x: 0, y: 0, width: 860, height: 570 } }), {
     width: 860, height: 570, x: 0, y: 0, minWidth: 860, minHeight: 570,
   });
@@ -40,19 +43,19 @@ test('a work area smaller than the preferred window wins over the margin and the
 
 test('a remembered size is used while it fits and clamped when it does not', () => {
   assert.deepEqual(windowBounds({ workArea: { x: 0, y: 0, width: 1920, height: 1080 }, saved: { width: 1280, height: 780 } }), {
-    width: 1280, height: 780, x: 320, y: 150, minWidth: 1024, minHeight: 640,
+    width: 1280, height: 780, x: 320, y: 150, minWidth: 880, minHeight: 640,
   });
   assert.deepEqual(windowBounds({ workArea: { x: 0, y: 0, width: 1920, height: 1080 }, saved: { width: 4000, height: 3000 } }), {
-    width: 1920, height: 1080, x: 0, y: 0, minWidth: 1024, minHeight: 640,
+    width: 1920, height: 1080, x: 0, y: 0, minWidth: 880, minHeight: 640,
   });
   assert.deepEqual(windowBounds({ workArea: { x: 0, y: 0, width: 1920, height: 1080 }, saved: { width: 600, height: 400 } }), {
-    width: IAM_WINDOW_MIN.width, height: IAM_WINDOW_MIN.height, x: 448, y: 220, minWidth: 1024, minHeight: 640,
+    width: IAM_WINDOW_MIN.width, height: IAM_WINDOW_MIN.height, x: 520, y: 220, minWidth: 880, minHeight: 640,
   });
 });
 
 test('a display left of the primary one keeps its own coordinates', () => {
   assert.deepEqual(windowBounds({ workArea: { x: -1920, y: 0, width: 1920, height: 1080 } }), {
-    width: IAM_WINDOW_PREFERRED.width, height: IAM_WINDOW_PREFERRED.height, x: -1550, y: 120, minWidth: 1024, minHeight: 640,
+    width: IAM_WINDOW_PREFERRED.width, height: IAM_WINDOW_PREFERRED.height, x: -1550, y: 120, minWidth: 880, minHeight: 640,
   });
 });
 

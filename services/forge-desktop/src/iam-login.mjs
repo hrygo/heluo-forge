@@ -54,7 +54,7 @@ const WEB_PREFERENCES = Object.freeze({
 
 // Chromium blocks anchor navigation from a data document. The app-owned
 // toolbar sends its one action as a same-document history event.
-const CANCEL_SCRIPT = "const c=()=>history.pushState(null,'','#cancel');document.getElementById('cancel').onclick=c;window.onkeydown=(e)=>{if(e.key==='Escape')c();};";
+const CANCEL_SCRIPT = "const c=()=>history.pushState(null,'','#cancel');document.getElementById('cancel').onclick=c;";
 const CANCEL_SCRIPT_HASH = createHash('sha256').update(CANCEL_SCRIPT).digest('base64');
 const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html>
 <html lang="zh-CN">
@@ -75,7 +75,7 @@ const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doct
   --btn-active: #E2ECF6;
   --accent: #2563EB;
   --cyan: #00D2FE;
-  --warn: #D97706;
+  --warn: #92400E;
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -119,17 +119,25 @@ body {
 }
 .indicator {
   flex-shrink: 0;
-  display: inline-flex;
+  display: none;
   align-items: center;
   justify-content: center;
   width: 14px;
   height: 14px;
   color: var(--accent);
 }
-body[data-state="preparing"] .lock-icon { display: none; }
+body[data-state="preparing"] .indicator,
+body[data-state="https"] .indicator { display: inline-flex; }
+body:not([data-state="https"]) .lock-icon { display: none; }
 body:not([data-state="preparing"]) .pulse-dot,
 body:not([data-state="preparing"]) .shimmer-track { display: none; }
-body[data-state="callback"] .indicator { color: var(--warn); }
+.transport {
+  display: none;
+  flex-shrink: 0;
+  color: var(--warn);
+  font-weight: 500;
+}
+body[data-state="http"] .transport { display: inline; }
 .pulse-dot {
   width: 8px;
   height: 8px;
@@ -142,10 +150,14 @@ body[data-state="callback"] .indicator { color: var(--warn); }
   50% { opacity: 1; transform: scale(1.1); }
 }
 .label {
-  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
 }
 .site {
+  min-width: 0;
   font-size: 12px;
   line-height: 1.3;
   color: var(--muted);
@@ -204,6 +216,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         <path d="M4.5 7V5a3.5 3.5 0 1 1 7 0v2M3.5 7h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
       </svg>
     </span>
+    <span class="transport">未加密</span>
     <span class="label" id="label">正在准备企业登录</span>
     <span class="site" id="site"></span>
   </div>
@@ -214,7 +227,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </html>`);
 
 /** Writes the toolbar's read-only status slots; everything else in that page stays as loaded. */
-function statusScript(label, site, { state = 'ready', cancelText = null } = {}) {
+function statusScript(label, site, { state, cancelText = null }) {
   return `(() => {
   const label = document.getElementById('label');
   const site = document.getElementById('site');
@@ -226,15 +239,6 @@ function statusScript(label, site, { state = 'ready', cancelText = null } = {}) 
   ${cancelText === null ? '' : `const cancel = document.getElementById('cancel'); if (cancel) cancel.textContent = ${JSON.stringify(cancelText)};`}
   return true;
 })();`;
-}
-
-/** The site the user is about to sign in at, without the scheme or any path. */
-function hostOf(origin) {
-  try {
-    return new URL(origin).host;
-  } catch {
-    return '';
-  }
 }
 
 function oneParameter(url, name) {
@@ -333,16 +337,10 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
   let active = null;
   let unconfirmedCancellation = null;
 
-  function focus() {
-    const modal = active?.modal;
-    if (!modal || modal.isDestroyed()) return false;
-    modal.focus();
-    return true;
-  }
-
   function open({ owner, workspace, origin, displayName }) {
     if (active !== null) {
-      focus();
+      const modal = active.modal;
+      if (modal && !modal.isDestroyed()) modal.focus();
       return;
     }
 
@@ -406,7 +404,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     }
 
     /** Updates only the toolbar's read-only status slots; the sign-in page is never touched. */
-    async function setStatus(label, site = '', options = {}) {
+    async function setStatus(label, site, options) {
       await toolbarReady;
       const modal = attempt.modal;
       if (!modal || modal.isDestroyed()) throw new Error('WINDOW_GONE');
@@ -441,6 +439,13 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       finished.resolve();
       if (contents && !contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
       if (attempt.modal && !attempt.modal.isDestroyed()) attempt.modal.destroy();
+    }
+
+    function cancelOnEscape(event, input) {
+      if (input.type !== 'keyDown' || input.key !== 'Escape' || input.isAutoRepeat || input.isComposing
+          || input.alt || input.control || input.meta || input.shift) return;
+      event.preventDefault();
+      finish('cancelled');
     }
 
     function allowNavigation(rawUrl, mainFrame, method = 'GET') {
@@ -514,6 +519,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       detachTheme = () => electron.nativeTheme?.removeListener?.('updated', onThemeUpdated);
       modal.removeMenu?.();
       modal.on('closed', () => finish('cancelled'));
+      modal.webContents.on('before-input-event', cancelOnEscape);
       modal.webContents.on('will-navigate', (event) => event.preventDefault());
       modal.webContents.on('will-redirect', (event) => event.preventDefault());
       modal.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -522,6 +528,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       });
       const view = new electron.WebContentsView({ webPreferences: { ...WEB_PREFERENCES, session: authSession } });
       contents = view.webContents;
+      contents.on('before-input-event', cancelOnEscape);
       modal.contentView.addChildView(view);
       contents.setZoomMode?.('isolated');
       let lastZoom = null;
@@ -542,7 +549,6 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
           }
         }
       };
-      modal.on('show', () => { shown = true; });
       modal.on('resize', () => {
         rememberSize();
         layout();
@@ -601,6 +607,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       toolbarReady = modal.webContents.loadURL(TOOLBAR_URL).then(() => {
         if (reason === undefined) {
           modal.show();
+          shown = true;
           modal.focus?.();
         }
       }, (error) => finish('failed', '企业登录窗口初始化失败，请重试，如仍失败请联系管理员。', {
@@ -673,10 +680,10 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         }
         timer = setTimeout(() => finish('timeout'), remainingMs);
         timer.unref?.();
-        // The platform and its site are shown before the page loads; only the
-        // origin's host is shown, never the address or its query.
+        // Show the validated origin and transport before loading the page.
+        const transport = target.authorization.protocol === 'https:' ? 'https' : 'http';
         try {
-          await setStatus(platformName, hostOf(target.authorization.origin));
+          await setStatus(platformName, target.authorization.origin, { state: transport });
         } catch {
           finish('failed', '企业登录窗口初始化失败，请重试，如仍失败请联系管理员。', {
             stage: 'toolbar-load',
@@ -745,5 +752,5 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     return active?.done;
   }
 
-  return { open, cancel, focus };
+  return { open, cancel };
 }

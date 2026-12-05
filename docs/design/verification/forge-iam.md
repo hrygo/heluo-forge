@@ -60,7 +60,11 @@
 
 macOS arm64 安装包 `0.1.0-iam.uat.2`（源码 `5aa8280b1215b3a70ff01f5856b4eea97844c62c`，DMG SHA-256 `c9f66d37478fe28cdbc37e04683f31e3f5f2b7e8d3b32c1697e57ac232b27f8a`）从挂载镜像复制后首启。向导在壳内完成取消、重登、MFA 和回调，独立 Chrome 测试配置的业务标签页前后相同。相同合成身份的业务浏览器退出并回到登录页后约 44 秒，同一 Host 和 `renewalId` 记录 `renewal-fired` 与 `refresh-committed`，随后工作台新请求获模拟网关 HTTP 200 和回复。包内 Node 启动的 IAM CLI 读回同一隔离凭据库的桌面身份。企业页面与 MFA 兼容性、普通业务系统 IAM 单点退出的影响范围和真实续期待 [联调交接 issue #651](https://github.com/hrygo/heluo-forge/issues/651) 取证。
 
-**壳内认证呈现（P1）**（2026-12-05，macOS arm64，Node.js 24.21.0、Electron 44.7.0，合成页面）。认证窗口改为非模态、可调整大小的独立窗口，按主窗口所在工作区计算初始尺寸与位置，并记忆用户调整后的正常尺寸；跨屏夹取、记录损坏或版本不符、目录不可写和关窗后迟到的工具栏更新各有正反用例。工具栏状态槽只显示阶段、平台名与授权站点主机名（不含协议、路径与查询串），认证页面不被注入。平台名默认「统一身份认证平台」，可由员工包 `desktop-presentation.json` 的 `iamDisplayName` 覆盖，缺失、损坏或值非法时回落默认；该文件由构建期 `HELUO_IAM_DISPLAY_NAME` 写入，不进 IAM 配置层。视口适配采用响应式优先：视口宽度随客户区、上限 1440 DIP 居中，客户区不窄于 1024 时不缩放，窄于 1024 时整页等比缩小、倍率下限 0.8；装配用例在 1180、1600、960、780 四个客户区宽度分别断言不缩放、居中留白、部分缩放与 0.8 下限，并在导航后复查倍率与视口。本机 Electron 渲染进程在当前宿主环境无法启动（共享内存与端口被拒），新参数的实机 `innerWidth` 与 `devicePixelRatio` 复测待执行；上一版 1280/0.7 策略的探针数字不再代表当前实现。`pnpm check` 与 `pnpm --filter @heluo/forge-desktop test` 通过。整包启动后的尺寸读回、P0 定参、P1 的拒绝与取消、精确回调整包回归，以及 P4 目标部署取证仍待执行，按 [PLAN-037](../../plans/2026-12-05-desktop-iam-presentation.md) 的门禁生效。 [装配用例](../../../services/forge-desktop/test/shell.test.mjs) · [尺寸用例](../../../services/forge-desktop/test/iam-window-size.test.mjs)
+**壳内认证呈现（P1）**（2026-12-06，macOS arm64，Node.js 24.21.0、Electron 44.7.0）。[PR #696](https://github.com/hrygo/heluo-forge/pull/696) 的装配回归以 `c729e9d9` 为修复前基线。相同的用户入口用例观察到工作台聚焦被登录窗抢回、认证工具栏省略协议、键盘事件无法通过壳取消、正常工作区最小窗宽为 1024 DIP、工作台启动对同一归档读取两次。当前用例验证了工作台与重复登录入口各自聚焦、完整 `origin`、两处 Escape 取消、880 DIP 最小窗宽、920 DIP 宽度重开读回，以及每次启动的一次员工包校验。尺寸保存还覆盖窗口显示但没有原生 `show` 事件的场景。 [装配用例](../../../services/forge-desktop/test/shell.test.mjs) · [尺寸用例](../../../services/forge-desktop/test/iam-window-size.test.mjs)
+
+**Electron 合成工作台。** 真实窗口与渲染进程连接隔离的回环模拟 Host 和 IAM。从工作台登录链接发起时，HTTP 站点显示完整源和「未加密」，回环 HTTP 401 页显示「本机回调」。驱动主窗口聚焦事件时，基线多发一次认证窗口聚焦请求，修复后为零。认证视图和工具栏各自收到模拟的 Escape 事件后关闭，工具栏按钮也能关闭，每次尝试各发一次 Host 取消。窗口调到 920 DIP 后关窗重开，宽度读回 920 DIP。系统级焦点切换和物理按键仍待目标图形会话复验。
+
+**视口与交付门禁。** 920 DIP 的程序化调宽后，主进程倍率读值为 0.8984375，该次探针的页面 `innerWidth` 为 920 CSS px，未达到候选公式预期的约 1024 CSS px。P0 仍需在目标系统前台复测连续调宽、首屏和导航后的实际 CSS 布局，并用获准 IAM 样本核对表单、MFA 和二维码的可用宽度。整包首启、关闭与回调、目标平台及企业 IAM 取证按 [PLAN-037](../../plans/2026-12-05-desktop-iam-presentation.md) 的门禁执行。
 
 ## 多端与网关证据
 

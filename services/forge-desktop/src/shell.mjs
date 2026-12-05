@@ -476,7 +476,7 @@ export function startShell(electron, options) {
     } else if (!window.isVisible() || window.isMinimized() || !window.isFocused()) {
       return;
     }
-    if (!iamLogin.focus()) context.content?.webContents.focus();
+    context.content?.webContents.focus();
   }
 
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
@@ -673,27 +673,15 @@ export function startShell(electron, options) {
   async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
     await ensureEnv();
     if (context.quitting) return { started: false, code: 'STOPPED' };
-    if (context.iamDisplayName === null) {
-      // What the sign-in toolbar calls the identity platform; an unreadable
-      // package keeps the built-in default rather than showing a guess.
+    const needsUpdater = context.updater === null && typeof options.resolveUpdater === 'function';
+    if (context.iamDisplayName === null || context.allowedHttpOrigin === null || needsUpdater) {
       try {
-        context.iamDisplayName = readDesktopPresentation(locateEnterpriseAssets({ candidates: assetsCandidates }).directory).iamDisplayName;
+        const { directory } = locateEnterpriseAssets({ candidates: assetsCandidates });
+        context.iamDisplayName ??= readDesktopPresentation(directory).iamDisplayName;
+        context.allowedHttpOrigin ??= readDesktopIamPolicy(directory).allowedHttpOrigin;
+        if (needsUpdater) context.updater = await options.resolveUpdater(directory);
       } catch {
-        context.iamDisplayName = null;
-      }
-    }
-    if (context.allowedHttpOrigin === null || (context.updater === null && typeof options.resolveUpdater === 'function')) {
-      // Optional asset policy discovery must never block an already-initialized workspace if assets are absent or invalid.
-      try {
-        const verifiedAssets = locateEnterpriseAssets({ candidates: assetsCandidates });
-        if (context.allowedHttpOrigin === null) {
-          context.allowedHttpOrigin = readDesktopIamPolicy(verifiedAssets.directory).allowedHttpOrigin;
-        }
-        if (context.updater === null && typeof options.resolveUpdater === 'function') {
-          context.updater = await options.resolveUpdater(verifiedAssets.directory);
-        }
-      } catch {
-        if (context.updater === null && typeof options.resolveUpdater === 'function') context.updater = null;
+        // Optional package settings do not block an already-initialized workspace.
       }
       if (context.quitting) return { started: false, code: 'STOPPED' };
     }
@@ -1500,7 +1488,6 @@ export function startShell(electron, options) {
     });
     window.on('resize', layoutContent);
     window.on('focus', () => {
-      if (iamLogin.focus()) return;
       content.webContents.focus();
       if (context.updateForce && context.updateRequiredPhase === 'pending' && updateModel()?.phase !== 'pending') {
         updatePresentation();

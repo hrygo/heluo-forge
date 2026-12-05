@@ -6,9 +6,8 @@ import { dirname } from 'node:path';
 export const IAM_WINDOW_SIZE_SCHEMA = 1;
 /** Total gap kept between the window and the work area when there is room for it. */
 export const IAM_WINDOW_MARGIN = 80;
-// The IAM's PC layout floor: a narrower window would force the page into its
-// small-screen layout, which the desktop flow does not rely on.
-export const IAM_WINDOW_MIN = Object.freeze({ width: 1024, height: 640 });
+// The window minimum is independent of the CSS layout target in iam-login.mjs.
+export const IAM_WINDOW_MIN = Object.freeze({ width: 880, height: 640 });
 export const IAM_WINDOW_PREFERRED = Object.freeze({ width: 1180, height: 840 });
 
 function positive(value) {
