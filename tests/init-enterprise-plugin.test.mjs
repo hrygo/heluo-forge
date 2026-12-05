@@ -2646,7 +2646,7 @@ test('desktop archive refuses a linked cache directory before package operations
 });
 
 test('desktop archive refuses a read-only embedded secret source before changing the profile', {
-  skip: process.platform === 'win32' || process.getuid?.() === 0,
+  skip: process.getuid?.() === 0,
 }, async (t) => {
   let credentialWrites = 0;
   const fx = foundationFixture(t, {
@@ -2665,12 +2665,14 @@ test('desktop archive refuses a read-only embedded secret source before changing
   fx.deliveries.set(archive, next);
   fx.packageCalls.length = 0;
 
-  chmodSync(next.dir, 0o500);
+  // Windows chmod changes the file's read-only attribute, not directory ACLs.
+  const readOnlyPath = process.platform === 'win32' ? secret : next.dir;
+  chmodSync(readOnlyPath, 0o500);
   let outcome;
   try {
     outcome = await runWithDesktopArchive(fx, next, '--maintenance');
   } finally {
-    chmodSync(next.dir, 0o700);
+    chmodSync(readOnlyPath, 0o700);
   }
   assert.equal(outcome.result.error?.code, 'IAM_SECRET_DELIVERY_NOT_WRITABLE', JSON.stringify(outcome.result));
   assert.deepEqual(fx.packageCalls, []);
