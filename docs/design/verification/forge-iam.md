@@ -64,7 +64,22 @@ macOS arm64 安装包 `0.1.0-iam.uat.2`（源码 `5aa8280b1215b3a70ff01f5856b4ee
 
 **Electron 合成工作台。** 真实窗口与渲染进程连接隔离的回环模拟 Host 和 IAM。从工作台登录链接发起时，HTTP 站点显示完整源和「未加密」，回环 HTTP 401 页显示「本机回调」。驱动主窗口聚焦事件时，基线多发一次认证窗口聚焦请求，修复后为零。认证视图和工具栏各自收到模拟的 Escape 事件后关闭，工具栏按钮也能关闭，每次尝试各发一次 Host 取消。窗口调到 920 DIP 后关窗重开，宽度读回 920 DIP。系统级焦点切换和物理按键仍待目标图形会话复验。
 
-**视口与交付门禁。** 920 DIP 的程序化调宽后，主进程倍率读值为 0.8984375，该次探针的页面 `innerWidth` 为 920 CSS px，未达到候选公式预期的约 1024 CSS px。P0 仍需在目标系统前台复测连续调宽、首屏和导航后的实际 CSS 布局，并用获准 IAM 样本核对表单、MFA 和二维码的可用宽度。整包首启、关闭与回调、目标平台及企业 IAM 取证按 [PLAN-037](../../plans/2026-12-05-desktop-iam-presentation.md) 的门禁执行。
+## 认证视口与缩放（P0）
+
+2026-12-06 使用 Electron 44.7.0、Chromium 152.0.7977.130，从桌面工作台登录入口加载合成回环 Host 和 IAM。修复前基线为 `cb2991d3`。认证页在 1024 CSS px 设置桌面断点，逐帧记录 `innerWidth`、`scrollWidth`、设备像素比（DPR）、断点和表单控件可达性。测试覆盖 macOS 27.0.1 arm64 前台（工作区 1447×949 DIP，屏幕倍率 2）和隔离的 Linux arm64 X11/Openbox（1800×1080 DIP，屏幕倍率 1）。
+
+`getZoomFactor()` 读取主进程登记的倍率。Chromium 另行同步视图几何和倍率，渲染进程可能还在用先前的值。历史探针在后台记录了 920 DIP、倍率读值 0.8984375、`innerWidth=920`。原版前台探针复跑时静置后得到 1024 CSS px。主动隐藏 macOS 认证窗再调回 920 DIP 时，主进程仍读到 0.8984375，页面曾读到 1001 CSS px，重新显示后恢复到 1024。X11 快速缩窄复现了一个瞬时状态，`innerWidth=920`、`scrollWidth=1024`、DPR 为 1，页面在该帧仍按 100% 缩放。原版先更新边界，后设缩小倍率，两个值可以分帧生效。现按倍率变化方向选更新顺序。 [Electron 缩放读值](https://github.com/electron/electron/blob/v44.7.0/shell/browser/web_contents_zoom_controller.cc#L102-L140) · [Chromium 视图同步](https://chromium.googlesource.com/chromium/src/+/refs/tags/152.0.7977.130/content/browser/renderer_host/render_widget_host_impl.cc#1270)
+
+| 操作 | 实测结果 |
+|---|---|
+| 首次可见的授权页 | 在隔离配置保存 920 DIP 宽度，从工作台发起登录。首帧 `innerWidth=scrollWidth=1024` CSS px，倍率 0.8984375，表单可达，工具栏保持 100%。macOS DPR 为 1.796875 |
+| macOS 连续调宽 | 对真实窗口每约 8 ms 调整 5 DIP，920→1100→920。原版三轮分别有 21/94、20/95、21/93 帧触发紧凑布局或横向溢出，最窄 1018 CSS px。修复后三轮 95、94、97 帧均达到桌面断点，无横向溢出 |
+| X11 窗口管理器拖动 | 用自动化指针拖动真实窗口 920→1180→920 DIP。连续拖动三轮，旧版缩窄时最多 11/48 帧进入紧凑布局或横向溢出，修复后三轮 48、49、49 帧均无异常。快速拉回 920 DIP 的对照为原版 1/37 帧宽 920 CSS px，修复后 38 帧均达到桌面断点 |
+| 同源 MFA 和回环 HTTP 401 | 在 920 DIP 下点击测试页链接完成两次主框架导航。两页首个可见帧和稳定布局均为 1024 CSS px，无横向溢出，控件可达。回环页保留「本机回调」工具栏状态 |
+
+离线复跑命令为 `node --test --test-name-pattern='IAM resize keeps the desktop breakpoint' services/forge-desktop/test/shell.test.mjs`。用例记录每次视图边界或倍率修改后的有效宽度，基线首次缩到 1020 DIP 即失败，修复版覆盖 880–1180 DIP 的缩窄和放宽。 [装配回归](../../../services/forge-desktop/test/shell.test.mjs)
+
+P0 定参仍需用获准 IAM 样本核对表单、MFA 和二维码的可用宽度。整包首启、关闭与回调、目标平台及企业 IAM 取证按计划门禁执行。 [样本 issue #705](https://github.com/hrygo/heluo-forge/issues/705) · [PLAN-037](../../plans/2026-12-05-desktop-iam-presentation.md#42-实施与验证出口)
 
 ## 多端与网关证据
 

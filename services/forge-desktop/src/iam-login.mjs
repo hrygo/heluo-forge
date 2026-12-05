@@ -538,16 +538,16 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         if (!(width > 0) || !(height > 0)) return;
         const viewWidth = Math.min(width, VIEWPORT_MAX_WIDTH);
         const viewHeight = Math.max(0, height - TOOLBAR_HEIGHT);
-        view.setBounds({ x: Math.floor((width - viewWidth) / 2), y: TOOLBAR_HEIGHT, width: viewWidth, height: viewHeight });
-        if (viewWidth > 0 && viewHeight > 0) {
-          // No scaling while the window can still show the IAM's desktop layout;
-          // below it the whole page shrinks, never past the readable floor.
-          const targetZoom = viewWidth >= VIEWPORT_FLOOR_WIDTH ? 1 : Math.max(MIN_ZOOM, viewWidth / VIEWPORT_FLOOR_WIDTH);
-          if (lastZoom === null || Math.abs(targetZoom - lastZoom) > 1e-6) {
-            contents.setZoomFactor?.(targetZoom);
-            lastZoom = targetZoom;
-          }
-        }
+        const bounds = { x: Math.floor((width - viewWidth) / 2), y: TOOLBAR_HEIGHT, width: viewWidth, height: viewHeight };
+        const targetZoom = Math.min(1, Math.max(MIN_ZOOM, viewWidth / VIEWPORT_FLOOR_WIDTH));
+        const needsZoom = viewHeight > 0 && (lastZoom === null || Math.abs(targetZoom - lastZoom) > 1e-6);
+        const zoomOut = targetZoom < (lastZoom ?? contents.getZoomFactor?.() ?? 1);
+        // Bounds and zoom can reach different frames. Keep the intermediate
+        // viewport wide enough by zooming out first and zooming in last.
+        if (needsZoom && zoomOut) contents.setZoomFactor?.(targetZoom);
+        view.setBounds(bounds);
+        if (needsZoom && !zoomOut) contents.setZoomFactor?.(targetZoom);
+        if (needsZoom) lastZoom = targetZoom;
       };
       modal.on('resize', () => {
         rememberSize();

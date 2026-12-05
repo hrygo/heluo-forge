@@ -910,6 +910,42 @@ test('the sign-in view follows the window and is only scaled below the desktop f
   assert.ok(Math.abs(view.webContents.zoom - 0.8) < 1e-9, 'the floor survives the re-layout');
 });
 
+test('IAM resize keeps the desktop breakpoint between bounds and zoom updates', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  assert.equal((await fx.shell.outcome).started, true);
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+
+  const modal = fx.windows[1];
+  const view = modal.page;
+  const contents = view.webContents;
+  const rendererWidths = [];
+  const sample = () => rendererWidths.push(view.bounds.width / contents.zoom);
+  const setBounds = view.setBounds.bind(view);
+  const setZoom = contents.setZoomFactor.bind(contents);
+  view.setBounds = (bounds) => {
+    setBounds(bounds);
+    sample();
+  };
+  contents.setZoomFactor = (zoom) => {
+    setZoom(zoom);
+    sample();
+  };
+
+  // The two native updates can reach different renderer frames during a drag.
+  for (const width of [1020, 960, 880, 920, 1020, 1024, 1180]) {
+    rendererWidths.length = 0;
+    modal.size = [width, 700];
+    modal.own.resize();
+    assert.ok(rendererWidths.length > 0);
+    for (const viewport of rendererWidths) {
+      assert.ok(viewport >= 1024, 'viewport fell below the desktop breakpoint while resizing to ' + width + ': ' + viewport);
+    }
+    assert.equal(rendererWidths.at(-1), Math.max(width, 1024));
+  }
+});
+
 test('the toolbar shows the verified origin and distinguishes HTTPS from allowed HTTP', async (t) => {
   for (const { origin, state } of [
     { origin: 'https://iam.corp.example', state: 'https' },
