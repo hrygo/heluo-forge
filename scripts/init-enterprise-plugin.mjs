@@ -2769,9 +2769,9 @@ export async function runInit(input = {}) {
           verified: verification.verified,
           ...(foundation === null ? {} : { forgeEnterprise: foundation }),
           clientSecret: secret.status,
-          ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
           ...registration,
           artifact: { ...artifact, identity: enterprisePlan.identity.identity },
+          ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
           ...engineeringResultOf(engineeringPlan?.identity?.identity),
         },
       };
@@ -3007,9 +3007,9 @@ export async function runInit(input = {}) {
         ...(replacing === null ? {} : { previousVersion: replacing }),
         verified: verification.verified,
         clientSecret: secret.status,
-        ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
         ...registration,
         artifact: { ...artifact, identity: identity.identity, detail: identity.detail },
+        ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
         ...engineeringResultOf(identities.get(ENGINEERING_PACKAGE)?.identity),
       },
     };
