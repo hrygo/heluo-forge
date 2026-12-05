@@ -134,6 +134,7 @@ export const USAGE = [
   '        [--engineering <目录>] [--sha256 <hex>] [--dsh <path>] [--install-host] [--host-version <ver>]',
   '        [--dry-run] [--json]',
   '        或 --unregister-cli --profile <web|heluo-desktop> [--json]',
+  '        或 --prepare-desktop-rollback --profile heluo-desktop --maintenance [--json]',
   '',
   '  --release <目录>   私版交付目录（须含 private-release.json 与同名 tgz）',
   '  --engineering <目录>',
@@ -154,6 +155,8 @@ export const USAGE = [
   '                     记录的 store 比对：不一致且已获修复授权时先清空 node_modules，未获授权时',
   '                     以 PROFILE_STORE_MISMATCH 停止且不改动 profile；未提供时保持失败后修复',
   '  --maintenance      管理员确认目标 DSH profile 已停止；替换受管底座或研发套件时必须提供',
+  '  --prepare-desktop-rollback',
+  '                     覆盖桌面应用前，按已有安装回执保留可核验的旧插件归档。',
   '  --preserve-engineering-state',
   '                     仅适用于同时指定 --engineering 的受管交付：保留已卸载状态；',
   '                     不写包时保留匹配的原生套件，不生成受管安装证据。',
@@ -258,6 +261,7 @@ export function parseArgs(argv) {
     dsh: undefined,
     installHost: false,
     unregisterCli: false,
+    prepareDesktopRollback: false,
     registrationNode: undefined,
     hostVersion: DEFAULT_HOST_VERSION,
     pnpmFromHost: false,
@@ -297,6 +301,10 @@ export function parseArgs(argv) {
       options.installHost = true;
       continue;
     }
+    if (arg === '--prepare-desktop-rollback') {
+      options.prepareDesktopRollback = true;
+      continue;
+    }
     if (arg === '--unregister-cli') {
       options.unregisterCli = true;
       continue;
@@ -333,6 +341,13 @@ export function parseArgs(argv) {
     throw new InitError('BAD_ARGUMENT', `init: 未知参数「${arg}」`, '可用参数见 --help。');
   }
   if (options.help) return options;
+  if (options.prepareDesktopRollback) {
+    const allowed = new Set(['--prepare-desktop-rollback', '--profile', '--profile=heluo-desktop', 'heluo-desktop', '--maintenance', '--json']);
+    if (options.profile !== 'heluo-desktop' || !options.maintenance || argv.some((arg) => !allowed.has(arg))) {
+      throw new InitError('BAD_ARGUMENT', 'init: --prepare-desktop-rollback 只接受 --profile heluo-desktop --maintenance 与可选的 --json', '完全退出目标桌面应用后重试。');
+    }
+    return options;
+  }
   if (options.unregisterCli) {
     const allowed = new Set(['--json', '--unregister-cli', '--profile', `--profile=${options.profile}`, options.profile]);
     if (options.registrationNode !== undefined && options.profile === 'heluo-desktop' && isAbsolute(options.registrationNode)) {
@@ -2190,8 +2205,11 @@ function validHistoricalEngineeringReceipt(bytes) {
   }
 }
 
-function recoveryUnavailable(name) {
-  return new InitError('ROLLBACK_UNAVAILABLE', `init: ${name} 缺少可核验的旧安装证据或旧制品归档`, '保留目标 profile，准备安装时记录的旧交付归档并恢复到 profile file: 所指位置后重试；不能先卸载再尝试。');
+function recoveryUnavailable(name, profile) {
+  const next = profile.name === 'heluo-desktop'
+    ? '保留桌面 profile 并核对安装回执。若原归档随旧 App 被覆盖，在原位置恢复受信旧 App，再用新版安装器执行 --prepare-desktop-rollback。'
+    : '保留目标 profile，准备安装时记录的旧交付归档并恢复到 profile file: 所指位置后重试；不能先卸载再尝试。';
+  return new InitError('ROLLBACK_UNAVAILABLE', `init: ${name} 缺少可核验的旧安装证据或旧制品归档`, next);
 }
 
 function preservesUninstalledEngineering(profile) {
@@ -2205,7 +2223,63 @@ function preservesUninstalledEngineering(profile) {
   } catch (error) {
     if (error instanceof InitError) throw error;
   }
-  throw recoveryUnavailable(ENGINEERING_PACKAGE);
+  throw recoveryUnavailable(ENGINEERING_PACKAGE, profile);
+}
+
+// The original file: reference can disappear when Finder replaces an older
+// application. Only the desktop profile can use this explicit pre-update cache.
+function desktopRollbackPath(profile, record, { create = false } = {}) {
+  const { tarballName, tarballSha256 } = record;
+  if (typeof tarballSha256 !== 'string' || !SHA256.test(tarballSha256)
+    || typeof tarballName !== 'string' || !/^[a-z\d][a-z\d._-]*\.tgz$/iu.test(tarballName)) {
+    throw recoveryUnavailable(record.package, profile);
+  }
+  let directory = profile.dshHome;
+  for (const segment of ['enterprise-archives', 'desktop-rollback', tarballSha256]) {
+    directory = join(directory, segment);
+    if (create) mkdirSync(directory, { recursive: true, mode: 0o700 });
+    if (!lstatSync(directory).isDirectory()) throw recoveryUnavailable(record.package, profile);
+  }
+  return join(directory, tarballName);
+}
+
+function windowsSetupRollbackPath(path, packageName, record) {
+  const role = packageName === ENTRY_PACKAGE ? 'enterprise-plugin' : 'engineering-plugin';
+  const assets = dirname(dirname(path));
+  if (basename(dirname(path)) !== role || basename(assets) !== 'enterprise-assets'
+    || basename(path) !== record.tarballName) return null;
+  const parent = dirname(assets);
+  const bundled = basename(parent) === 'resources';
+  const app = bundled ? dirname(parent) : parent;
+  const stash = `${app}.heluo-archives`;
+  const root = bundled ? stash : join(stash, 'adjacent');
+  const directory = join(root, role);
+  if (![stash, root, directory].every((part) => lstatSync(part, { throwIfNoEntry: false })?.isDirectory())) return null;
+  return join(directory, record.tarballName);
+}
+
+function recoveryArchive(profile, path, packageName, record) {
+  try {
+    archiveManifest(path, packageName, record.version, record.tarballSha256);
+    return { path, fromBackup: false };
+  } catch (error) {
+    if (profile.name !== 'heluo-desktop') throw error;
+  }
+  const locations = [
+    () => desktopRollbackPath(profile, record),
+    () => windowsSetupRollbackPath(path, packageName, record),
+  ];
+  for (const locate of locations) {
+    try {
+      const backup = locate();
+      if (backup === null || !lstatSync(backup).isFile()) continue;
+      archiveManifest(backup, packageName, record.version, record.tarballSha256);
+      return { path: backup, fromBackup: true };
+    } catch {
+      // A different candidate must independently satisfy the same receipt.
+    }
+  }
+  throw recoveryUnavailable(packageName, profile);
 }
 
 function prepareRecovery(profile, plans, selection) {
@@ -2223,16 +2297,15 @@ function prepareRecovery(profile, plans, selection) {
         || record.version !== plan.replacing || !SHA256.test(record.tarballSha256)
         || path === null || selection.bundles.includes(plan.packageName) !== (plan.selected !== false)
         || artifactIdentityOf(profile, { version: plan.replacing, sha256: record.tarballSha256 }, plan.packageName, plan.recordFile).identity !== 'confirmed') throw new Error();
-      archiveManifest(path, plan.packageName, record.version, record.tarballSha256);
-      return { plan, path, record, receiptBytes: previousReceipt };
+      const archive = recoveryArchive(profile, path, plan.packageName, record);
+      return { plan, ...archive, record, receiptBytes: previousReceipt };
     } catch {
-      throw recoveryUnavailable(plan.packageName);
+      throw recoveryUnavailable(plan.packageName, profile);
     }
   });
 }
 
-function recordAtomic(profile, plan, contents) {
-  const target = installRecordPath(profile, plan.recordFile);
+function writeAtomicContents(target, contents) {
   const temp = `${target}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temp, contents, { mode: 0o600, flag: 'wx' });
@@ -2240,6 +2313,69 @@ function recordAtomic(profile, plan, contents) {
   } finally {
     if (existsSync(temp)) unlinkSync(temp);
   }
+}
+
+function recordAtomic(profile, plan, contents) {
+  writeAtomicContents(installRecordPath(profile, plan.recordFile), contents);
+}
+
+function prepareDesktopRollback(profile) {
+  const selection = profileSelection(profile);
+  const version = installedVersionOf(profile);
+  if (version === null || foundationOf(installedManifestOf(profile)) === null || !selection.bundles.includes(ENTRY_PACKAGE)) {
+    throw recoveryUnavailable(ENTRY_PACKAGE, profile);
+  }
+  checkFoundationSelection(profile, { version });
+  const packages = [[ENTRY_PACKAGE, INSTALL_RECORD_FILE], [ENGINEERING_PACKAGE, ENGINEERING_INSTALL_RECORD_FILE]];
+  const plans = packages.filter(([name]) => Object.hasOwn(selection.dependencies, name)).map(([packageName, recordFile]) => ({
+    packageName,
+    recordFile,
+    needsWrite: true,
+    replacing: installedVersionOf(profile, packageName),
+    selected: selection.bundles.includes(packageName),
+  }));
+  return prepareRecovery(profile, plans, selection).map(({ path, record }) => {
+    try {
+      const backup = desktopRollbackPath(profile, record, { create: true });
+      if (path !== backup) {
+        if (!pathAbsent(backup) && !lstatSync(backup).isFile()) throw recoveryUnavailable(record.package, profile);
+        const contents = readFileSync(path);
+        if (createHash('sha256').update(contents).digest('hex') !== record.tarballSha256) throw recoveryUnavailable(record.package, profile);
+        if (pathAbsent(backup) || sha256File(backup) !== record.tarballSha256) writeAtomicContents(backup, contents);
+      }
+      return { package: record.package, version: record.version, sha256: record.tarballSha256 };
+    } catch {
+      throw recoveryUnavailable(record.package, profile);
+    }
+  });
+}
+
+// If one member is changing, pnpm needs every retained file: source as well.
+// Re-add only a retained desktop member whose recorded source has disappeared
+// and whose current delivery and saved rollback archive both match its receipt.
+function relocateRetainedDesktopArchives(profile, plans) {
+  if (profile.name !== 'heluo-desktop' || !plans.some((plan) => plan.needsWrite)) return;
+  const selection = profileSelection(profile);
+  for (const plan of plans) {
+    if (plan.needsWrite || plan.identity?.identity !== 'confirmed') continue;
+    const [previous] = prepareRecovery(profile, [{ ...plan, needsWrite: true, replacing: plan.installed }], selection);
+    if (previous.fromBackup) {
+      plan.needsWrite = true;
+      plan.replacing = plan.installed;
+    }
+  }
+}
+
+function restoredSelectionMatches(profile, before, current, recovery) {
+  const dependencies = { ...before.dependencies };
+  for (const { plan, path, fromBackup } of recovery) {
+    if (!fromBackup) continue;
+    const spec = current.dependencies[plan.packageName];
+    const restored = archivePathFor(profile, spec);
+    if (restored === null || realpathSync(restored) !== realpathSync(path)) return false;
+    dependencies[plan.packageName] = spec;
+  }
+  return isDeepStrictEqual(current, { dependencies, bundles: before.bundles });
 }
 
 function verifiedInstalledPackage(profile, plan, current) {
@@ -2271,7 +2407,7 @@ function verifyRetainedPackage(profile, plan, selection, foundation, { requireAr
     try {
       archiveManifest(archivePathFor(profile, selection.dependencies[plan.packageName]), plan.packageName, plan.bundle.version, record.tarballSha256);
     } catch {
-      throw recoveryUnavailable(plan.packageName);
+      throw recoveryUnavailable(plan.packageName, profile);
     }
   }
 }
@@ -2355,7 +2491,7 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
     }
     try {
       const current = profileSelection(profile);
-      if (!isDeepStrictEqual(current, before) || await readDump() !== oldDump
+      if (!restoredSelectionMatches(profile, before, current, recovery) || await readDump() !== oldDump
         || recovery.some(({ plan, receiptBytes }) => !isDeepStrictEqual(originalReceipt(profile, plan), receiptBytes))) restored = false;
       for (const plan of activePlans) {
         if (!plan.needsWrite) verifyRetainedPackage(profile, plan, current, foundation, { requireArchive: true });
@@ -2464,6 +2600,14 @@ export async function runInit(input = {}) {
     const options = parseArgs(argv);
     if (options.help) {
       return { code: 0, lines: [USAGE], warnings, result: { ok: true, status: 'help', usage: USAGE } };
+    }
+    if (options.prepareDesktopRollback) {
+      const dir = join(dshHomeOf(env, home), 'profiles', options.profile);
+      releaseLock = acquireFoundationLock({ name: options.profile, dir });
+      const profile = inspectProfile({ profile: options.profile, env, home });
+      const archives = prepareDesktopRollback(profile);
+      lines.push(`已核验并保留 ${archives.length} 个桌面回滚归档。`);
+      return { code: 0, lines, warnings, result: { ok: true, status: 'desktop-rollback-prepared', profile: profile.name, archives } };
     }
     if (options.unregisterCli) {
       const session = options.profile === 'web' ? 'web' : 'desktop';
@@ -2633,6 +2777,7 @@ export async function runInit(input = {}) {
     }
     const engineeringPlan = preserveNative ? null : suitePlan;
     const activePlans = engineeringPlan === null ? [enterprisePlan] : [enterprisePlan, engineeringPlan];
+    if (foundation !== null && options.maintenance && !options.dryRun) relocateRetainedDesktopArchives(profile, activePlans);
     const writes = activePlans.filter((plan) => plan.needsWrite);
     const command = foundation === null || writes.length === 0 ? enterprisePlan.command
       : ['plugin', '--profile', profile.name, 'add', ...writes.map((plan) => plan.bundle.tarballPath)];
