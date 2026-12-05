@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-037 |
 | 文档名称 | 小原办公壳内 IAM 登录呈现与窗口适配方案 |
-| 版本 | V0.1.0 |
+| 版本 | V0.2.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -15,141 +15,144 @@
 | 批准 | 待定 |
 | 确认人 | 项目负责人 |
 | 确认日期 | 2026-12-05 |
-| 确认事项 | 内嵌呈现为默认形态；壳统一外框与状态，凭据页归 IAM；窗口尺寸按显示器工作区计算 |
-| 适用范围 | `services/forge-desktop` 的认证窗口与视口；`@heluo/forge-iam` 的呈现选择；相关设计与 ADR 的后续回写 |
+| 确认事项 | 内嵌呈现为产品方向，壳统一外框与状态，凭据页归 IAM，窗口尺寸按显示器工作区计算 |
+| 适用范围 | issue #695 的桌面首启向导、账号页和认证窗口 |
 | 最后更新 | 2026-12-05 |
-| 门禁 | P0 用真实登录页快照定视口宽度；P1 的尺寸与缩放用例须能失败；企业实机验收不以模拟结果替代 |
+| 门禁 | P0 定参，P1 通过离线与合成实机回归，P4 按目标部署逐项取证。企业启用还须确认技术偏离及剩余风险 |
 
-> **实施顺序：** P0 定参 → P1 壳改造 → P2 文档与 ADR → P3 条件项 → P4 实机。每个阶段有独立出口，前一阶段未收口不进入下一阶段。
+## 1. 目标、现状与范围
 
-**目标：** 让企业 IAM 登录页在壳内以桌面浏览器等价布局呈现，窗口尺寸不再被父窗口锁死，并把登录呈现收敛为一层可替换的适配器。
+员工从首启向导或账号页发起企业身份认证（IAM）。认证窗口可按屏幕调整并记住尺寸，常用屏幕呈现 IAM 页面在桌面浏览器中的登录布局，紧凑屏幕也能完成登录或取消。这里的桌面布局以表单排布、控件可达性和页面级横向滚动判定。
 
-**技术：** Electron 44.7.0、`WebContentsView`、`setZoomFactor`、`screen.getDisplayMatching`、`node:test`，不改 DSH 内核。
+**编制依据。** 2026-12-05 静态核对 PR #696 初稿及 `main` 的 `d084d8a7`，并在 macOS arm64 用 [Electron 44.7.0](https://github.com/electron/electron/blob/v44.7.0/docs/api/web-contents.md#contentssetzoomfactordouble) 探测合成页面的视口和缩放行为。企业页面、目标系统窗口管理和真实多因素认证（MFA）待 P0、P4 取证。 [需求 issue #695](https://github.com/hrygo/heluo-forge/issues/695)
 
-**编制依据：** 2026-12-05 核对 `origin/main` 提交 `38934576`；桌面壳 `services/forge-desktop/src/iam-login.mjs` 与 `services/forge-desktop/test/shell.test.mjs`；[Electron BrowserWindow](https://www.electronjs.org/docs/latest/api/browser-window)（macOS 下 modal 窗口呈现为 sheet）与 [Electron WebContents](https://www.electronjs.org/docs/latest/api/web-contents)（`setZoomFactor`、`enableDeviceEmulation`）；[RFC 8252 §8.12](https://www.rfc-editor.org/rfc/rfc8252.html#section-8.12)；[OWASP MASTG 认证与会话管理](https://github.com/OWASP/mastg/blob/master/Document/0x04e-Testing-Authentication-and-Session-Management.md)；[Google OAuth 原生应用](https://developers.google.com/identity/protocols/oauth2/native-app)（`disallowed_useragent`）。
+- **窗口现状。** `createDesktopIamLogin` 以主窗口客户区限制初始宽高为 `min(760, width) × min(700, height)`，且设 `modal: true`。macOS 将其显示为附着于父窗口的 sheet。 [壳源码](../../services/forge-desktop/src/iam-login.mjs) · [Electron 44.7.0 窗口平台说明](https://github.com/electron/electron/blob/v44.7.0/docs/api/browser-window.md#platform-notices)
+- **呈现现状。** 壳启动本机 DSH Host 时设置 `HELUO_IAM_DESKTOP=1`，Host 返回 `loginPresentation: 'desktop'`，壳通过已认证工作区会话与 `x-forge-iam-desktop: 1` 获取授权地址。壳拒绝非 `desktop` 响应，普通外链也拦截 OIDC（OpenID Connect）授权链接。DSH Web 有独立的浏览器流程和授权记录。 [壳启动入口](../../services/forge-desktop/src/main.mjs) · [IAM 回调与浏览器交互](../design/plugins/forge-iam.md#45-回调与浏览器交互规范)
+- **实施范围。** P1 改桌面窗口、壳工具栏、视口、窗口尺寸偏好和相应回归。#663 的故障修复和 #651 的企业联调各走原入口。部署级系统浏览器呈现和按次切换在 §3.5 单列。
 
-## 1. 现状
+## 2. 认证边界
 
-认证窗口由主窗口拥有，尺寸取 `min(760, 主窗口宽) × min(700, 主窗口高)`，并设 `modal: true`（`iam-login.mjs:241-246`）。测试断言 `modal === true`（`shell.test.mjs:624`）。
+1. Host 独占授权码消费、换票和令牌存储。壳只校验本次回环回调的来源、路径、方法、状态及参数形状，授权码与令牌禁止进入工具栏、诊断和尺寸偏好。
+2. 凭据表单与认证步骤由身份提供方（IdP）控制，壳管理窗口、进度、取消和结果呈现。认证视图采用每次尝试独立的内存分区和沙箱，禁止在该视图注入脚本、样式或壳接口，禁止代理改写页面。
+3. 沿用现有授权目标与导航守卫。同源授权页及同源 MFA 可在同一窗口继续。回环仅放行精确匹配的主框架回调。跨源认证导航、额外窗口、下载和外部协议触发拒绝与清理。HTTPS 使用 Electron 默认 TLS（传输层安全）验证。现有 HTTP 兼容仅限显式开启的字面回环模拟，或已核验员工包的 `desktop-iam.json` 所指定的精确 origin。目标环境若要求额外域、弹窗或权限，按 P4 记录具体需求后另行评估。
 
-由此产生三个问题：
+## 3. 窗口与认证页呈现
 
-1. **宽度被父窗口锁死。** macOS 的 modal 窗口是贴在父窗口上的 sheet，用户不能调整，宽度上限即父窗口宽。
-2. **页面按桌面宽度设计。** 企业 IAM 登录页通常按 1200–1280 布局，760 下会触发响应式折叠或横向滚动。
-3. **形态与协议耦合。** 窗口实现细节写在登录流程里，换形态要改主流程。
+### 3.1 方案取舍
 
-## 2. 四条不变量
-
-任何阶段、任何形态都不得违反：
-
-1. 授权码与换票只在 Host；壳不读 code、不存 token。
-2. 认证页是外来页面：不注入脚本、不自绘表单、不代理改写、不读 `scrollHeight` 自动改窗口。
-3. 步骤与校验由 IdP 决定；壳只决定窗口、进度、取消与终态。
-4. 形态不可用时拒绝登录，不降级成无认证。
-
-## 3. 方案
-
-### 3.1 窗口：脱离 sheet，按显示器工作区定尺寸
-
-`iam-login.mjs` 的窗口参数改为：
-
-| 项 | 取值 |
+| 候选 | 适用条件与取舍 |
 |---|---|
-| `parent` | 保留主窗口 |
-| `modal` | `false` |
-| `resizable` | `true` |
-| 默认尺寸 | `min(1180, 工作区宽 - 80) × min(840, 工作区高 - 80)` |
-| 最小尺寸 | `880 × 640` |
-| 记忆 | 上次尺寸写入应用数据，下次复用作初值 |
+| 非模态窗口，100% 缩放 | 改动最少，依赖 IdP 自身响应式布局。在 P0 作为对照，检查常用工作区是否适合未经缩放的页面 |
+| 非模态窗口，限定视口并缩放 | 在足够宽的客户区保留 P0 选定的桌面布局，视图可随用户调整。需要验证文字可读性、首次导航和缩放后的实际视口。本计划优先验证此路径 |
+| 模拟设备视口或改写页面 | 改变页面的设备和渲染条件，难以代表真实桌面布局。页面改写还会越过 §2 的凭据页边界 |
+| 系统浏览器 | 提供浏览器的地址栏和独立会话，适用于要求外部用户代理的部署。桌面接入须完成 §3.5 的契约和验证 |
 
-工作区取 `electron.screen.getDisplayMatching(owner.getBounds()).workArea`。主窗口关闭或应用退出时取消在途尝试。
+### 3.2 窗口尺寸与记忆
 
-### 3.2 视口：固定 CSS 宽度，物理尺寸用缩放收回
+窗口继续归属于主窗口，`modal: false`、`resizable: true`。工作区、窗口外框、客户区和视图边界统一用设备无关像素（DIP）。macOS 与 Windows 通过 `screen.getDisplayMatching(owner.getBounds()).workArea` 选主窗口所在显示器，窗口初次打开时在该工作区内居中。Linux 首版以主屏工作区计算初始尺寸，窗口位置交给窗口管理器。Wayland 的全局坐标与程序化调整受限，验收以实际视图尺寸和用户拖动后的表现为准。 [Electron 44.7.0 显示器接口](https://github.com/electron/electron/blob/v44.7.0/docs/api/screen.md#screengetdisplaymatchingrect) · [Wayland 窗口边界](https://github.com/electron/electron/blob/v44.7.0/docs/api/browser-window.md#wingetbounds)
 
-认证视图维持独立 `WebContentsView`，工具栏仍是独立 `webContents`，不参与缩放。
-
-```
-VIEWPORT_W = 1280            // P0 实测后可改为 1200
-factor     = clamp(availWidth / VIEWPORT_W, 0.7, 1)
-contents.setZoomFactor(factor)
+```text
+minW = min(880, workArea.width)
+minH = min(640, workArea.height)
+width  = clamp(saved?.width  ?? min(1180, workArea.width  - 80), minW, workArea.width)
+height = clamp(saved?.height ?? min(840, workArea.height - 80), minH, workArea.height)
 ```
 
-缩放须在创建后、`resize`、`did-finish-load`、`did-navigate` 各算一次。Chromium 的缩放按 origin 记录，MFA 步骤常换域名，跨 origin 后可能回落。
+80 DIP 是默认尺寸的总留边量，工作区能容纳窗口优先于留边和理想最小尺寸。尺寸上限用于初始化和恢复。跨屏后按窗口实际报告的客户区布局，下次重开时按所选工作区重新约束记忆值。
 
-宽度够时不缩放：1180 宽的窗口配 1280 视口，factor 约 0.92；只有窄屏才退到 0.7 下限。
+主进程从应用 `userData` 读取 `iam-window-size.json`，格式为 `{ "schema": 1, "width": 1180, "height": 840 }`。仅接受正的安全整数宽高，文件缺失、损坏或版本未知时用默认值。认证窗口显示后记录正常窗口的尺寸变化，关闭或结束尝试前保存最后一组正常尺寸。初始化时的夹取与最大化、最小化、全屏几何不写入偏好。写入沿用同目录临时文件加原子替换，失败时只记受控错误码，登录结果照常返回。 [壳内本地状态写入范例](../../services/forge-desktop/src/update-notice-state.mjs)
 
-### 3.3 外框：补回信任锚
+### 3.3 认证视口与缩放
 
-工具栏显示 `new URL(authorizationUrl).origin`，只留 origin，不含路径、查询串与 state；日志同样只记 origin（现有日志规则已按此过滤）。
+固定视口是足够宽时的布局目标。工具栏使用独立的壳 `webContents`，保持 100%。认证视图从 `getContentSize()` 取实际客户区，扣除工具栏的 52 DIP 高度。设 `V` 为 P0 选定的 CSS 宽度（1200 或 1280），`F` 为 P0 选定的最低可读倍率（初始候选 0.7）。
 
-### 3.4 呈现选择：部署级配置，不做按次切换
+```text
+viewW = min(contentWidth, V)
+viewX = floor((contentWidth - viewW) / 2)
+zoom  = max(F, viewW / V)
+预期 CSS 宽度 ≈ viewW / zoom
+```
 
-`@heluo/forge-iam` 按 `loginPresentation` 分叉，壳已能处理非 desktop 分支。部署级二选一：
+客户区大于 `V` 时，认证视图居中并保持 `V` CSS px。客户区低于 `ceil(V × F)` 时，倍率停在 `F`，视口随可用宽度缩窄，由 IAM 页面负责响应式布局和内滚动。窄屏仍须能完成表单与取消。零尺寸或窗口销毁后的事件跳过布局。
 
-| 形态 | 适用 | 说明 |
-|---|---|---|
-| `embedded`（默认） | 企业内网、封闭生态 | 壳内窗口，独立内存分区 |
-| `browser` | 合规要求外部 UA | 系统浏览器 + 回环回调 |
+候选实现对认证视图调用 `setZoomMode('isolated')` 与 `setZoomFactor()`，在实际客户区变化和经守卫放行的主框架首次提交、后续导航后更新。模式持续与渲染结果分别验收。合成探针中，首次提交前设置的倍率曾回到 1，部分 resize 还出现倍率读值已更新而页面仍使用旧布局。P0 必须用连续缩放、导航后的实际 CSS 宽度及布局复验候选，验收范围同时包含回环错误页。 [Electron 44.7.0 缩放模式](https://github.com/electron/electron/blob/v44.7.0/docs/api/web-contents.md#contentssetzoommodemode)
 
-不做按次切换：那需要 Host 新增 `presentation` 参数与「cancel 后重发」的原子语义，两条路径会抢同一个回环回调。列为 P3 条件项。
+### 3.4 工具栏、日志与窗口交互
 
-## 4. 参数与验收
-
-| 场景 | 窗口 | 期望 |
-|---|---|---|
-| 1920×1080 | 1180×840 | zoom≈0.92，无横向滚动 |
-| 1366×768 | 1180×688 | 页面内滚动，工具条常驻 |
-| 主窗口 1024 宽 | 认证窗口仍 1180 | 非 sheet，可超出父窗口 |
-| 重启 | 保留上次尺寸 | 不回到 760 |
-| 日志与工具栏 | 只有 origin | 无路径、无查询串、无 state |
-
-## 5. 测试
-
-按仓库「判据必须会失败」的要求，把判定抽成纯函数并配变异：
-
-| 目标 | 用例 |
+| 状态 | 壳工具栏 |
 |---|---|
-| `authWindowBounds(workArea, saved)` | 小屏取工作区减边距；大屏封顶 1180×840；记忆值在合法区间内生效 |
-| `authZoomFactor(width, viewport)` | 1180/1280 得 0.92；800/1280 触底 0.7；1280 及以上得 1 |
-| `authIssuer(url)` | 只返回 origin；含路径、查询、片段时仍只留 origin |
+| 等待 Host | 「正在准备企业登录」，可取消 |
+| 授权目标校验通过 | 「认证站点」显示 `diagnoseLoginTarget` 验证后的 `authorization.origin`，即 scheme、主机与可选端口。随后加载远程页面，同源 MFA 沿用该标签 |
+| 保留回环错误页 | 「本机回调」，可关闭并查看 Host 指引 |
 
-装配层断言改为 `modal === false`、`resizable === true`、认证视图调用 `setZoomFactor`、工具栏文本不含查询串。测试替身补 `screen.getDisplayMatching`。
+显示值来自授权端点。P0 对照目标环境的 OIDC issuer 与授权端点，确认两者的 origin 是否一致。两者异源时，由项目负责人在 P1 前确认 issue #695 的显示口径，或另行评估由 Host 提供 issuer 的展示元数据。工具栏提供来源提示，RFC 8252 的外部用户代理要求见 §3.5。
 
-## 6. 阶段与出口
+主进程仅更新固定本地工具栏中只读状态槽的 `textContent`，等待原工具栏加载完成并保留其内容安全策略和 `#cancel` 动作校验。状态槽更新成功且尝试仍活跃后才加载认证页，更新失败复用工具栏加载失败和取消路径。窗口关闭或尝试过期后的异步结果丢弃。
 
-| 阶段 | 内容 | 出口 |
+通过校验后，本机 `iam.login` 的目标就绪事件仅以 `origin` 字段记录授权站点地址。IAM 失败诊断仍只含受控阶段、错误码、可选 HTTP 状态和耗时。用合成数据校验工具栏和日志的地址字段，确保路径、查询串、片段、`state` 和授权码均被排除。 [现有诊断格式](../../services/forge-desktop/src/diagnostic.mjs)
+
+首次打开认证窗口时按正常窗口规则聚焦。普通主窗口 `focus` 事件和 `shell.mjs` 的 `present()` 都将焦点交给工作台，同时处理应显示的更新提示。再次从受信登录入口点击时请求聚焦现有认证窗口，并受窗口管理器规则约束。一条尝试持有 `active` 直到收尾。关闭认证窗口、主窗口关闭转隐藏、工作区销毁、停机或退出继续走同一取消路径。取消尚待 Host 确认时沿用当前提示和确认逻辑，确认前不发下一次授权。
+
+### 3.5 部署边界与 RFC 8252
+
+本期使用现有 `desktop` 呈现契约。部署级 `browser` 是独立候选，需定义受信配置来源、系统浏览器启动入口、单次尝试与回环的归属、桌面授权记录和退出行为，经过独立评审与实机验收后方可交付。按次切换只有在出现明确按次需求时再评估，其退出与重发须先证明前一次尝试确已终止。如果企业策略要求外部用户代理，当前桌面版本的目标部署暂停启用壳内认证，等待经核验的外部呈现方案。
+
+[RFC 8252 §8.12](https://www.rfc-editor.org/rfc/rfc8252.html#section-8.12) 明确禁止原生应用用内嵌用户代理发起 OAuth 授权。同一方控制客户端和 IdP 仍有最小权限风险。沙箱、内存分区、导航守卫和来源显示限制应用内的运行边界，主进程同权代码仍有访问认证页面和会话的能力。企业使用前在 ADR 记录偏离理由、适用部署、项目负责人对剩余风险的明确决定，以及 IdP 和目标环境对当前呈现的可验证约束。
+
+## 4. 验收与阶段
+
+### 4.1 尺寸及视口判据
+
+示例输入为实际工作区 DIP，初始外框按 §3.2 计算。缩放示例采用候选 `V=1280, F=0.7`，从实际认证客户区另取视图宽度。P0 选定不同参数后同步更新数值用例。
+
+| 输入 | 可观察结果 |
+|---|---|
+| 工作区 1920×1080、1366×768，无尺寸偏好 | 初始外框分别为 1180×840、1180×688 DIP。父窗口宽 1024 DIP 时同样可取上述初值 |
+| 工作区 860×570，无尺寸偏好 | 初始外框和配置的最小尺寸均为 860×570 DIP，取消按钮和表单操作可达 |
+| 客户区宽 880、896、1180、1400 DIP | 认证视图宽分别为 880、896、1180、1280 DIP。预期倍率分别约为 0.7、0.7、0.921875、1，合成页 `innerWidth` 的预期值分别为 1257、1280、1280、1280 CSS px（容差 1 CSS px） |
+| 在支持的工作区保存 1280×780 后退出并重启 | 同工作区恢复 1280×780，换入较小工作区按 §3.2 夹取。损坏记录和写入失败均可继续登录 |
+
+### 4.2 实施与验证出口
+
+| 阶段 | 工作及出口 |
+|---|---|
+| **P0 定参** | 用锁定版 Electron 从合成页实测首次可见布局、连续拖动及同源和回环错误页提交后的 CSS 宽度、横向溢出和控件可达性。用获准测试页或脱敏代表样本比较 1180、1200、1280、1366 CSS px，以及 100% 基线与候选最低倍率下的紧凑屏幕。两项取证均满足对应目标后确定 `V/F`、最小工作区及布局路径。获准样本不足或两条路径都未达到目标时保留 P0 待定。仅 100% 路径可用时，变更固定视口目标须由项目负责人确认并同步 issue #695 |
+| **P1 实施与回归** | 修改 `services/forge-desktop/src/{main,shell,iam-login}.mjs` 与 `services/forge-desktop/test/shell.test.mjs`，新增 `services/forge-desktop/src/iam-window-size.mjs` 与对应 `test/iam-window-size.test.mjs`。运行 `pnpm --filter @heluo/forge-desktop test` 和 `pnpm check`。用合成账号从首启、账号页走实际 Electron 44.7.0，验证 macOS 非 sheet、缩放与工具栏、重启读回、拒绝与取消、精确回调和终态。macOS 包可用 [隔离 UAT 入口](../../scripts/probe/run-desktop-iam-uat.sh) |
+| **P2 文档同步** | 记录 P1 同一提交中已确定的壳行为与证据。按 §5 核对相邻文档和 ADR 状态并执行 `pnpm check:docs`，准备企业取证条件 |
+| **P3 条件项** | 部署级外部用户代理或按次切换须分别有明确需求与范围确认。P4 的壳内验收从 P2 进入，P3 可以独立推进 |
+| **P4 目标部署取证** | 用拟交付版本逐项完成下表。企业启用须同时满足适用组合的 P4、§3.5 的决定，以及原有 IAM 联调门禁（含真实会话注销）。 [联调 issue #651](https://github.com/hrygo/heluo-forge/issues/651) |
+
+P0、P1 证据按 §5 保存。每组布局记录工作区、客户区、`V/F`、实际 CSS 视口和所走认证步骤，合成页记录 `innerWidth` 与 `scrollWidth`，代表样本附脱敏结果。
+
+P1 回归既断言参数，也断言可观察结果。纯函数与装配用例覆盖空偏好、记忆值跨屏、损坏与不可写、窄屏下限、宽屏居中和工具栏隔离。用过大最小尺寸、去掉提交后的倍率应用、原样显示授权 URL 等合成变异证明相应断言会失败。沿用正常入口用例校验同源 MFA、精确回环、重复点击、关闭或超时取消、取消未确认和工作区恢复。另测工具栏异步更新期间关窗或过期，以及普通聚焦后强制更新提示仍能显示。更新 `shell.test.mjs` 的 `iam.login` 断言，仅目标就绪事件允许源字段，失败诊断与未校验目标保持原有脱敏断言。
+
+| P4 验证项 | 操作与通过条件 |
+|---|---|
+| macOS、Windows、银河麒麟的拟交付制品 | 从首启向导和账号页进入。可调整认证窗口、切回主窗口、重复登录聚焦当前尝试，关闭转隐藏及退出均完成清理。复测紧凑工作区、多屏与 Windows 缩放，记录实际 DIP 和页面表现 |
+| 目标 Wayland 会话 | 用系统正常拖动调整窗口与重开验证视图和记忆。记录窗口管理器、实际工作区和聚焦表现，用户可完成登录或取消 |
+| 企业 IAM 页面和实际 MFA | 用获准账号验证标准与紧凑窗口中的密码、扫码、推送或证书等该部署所要求的步骤。关键输入与提交可达，预期布局下没有页面级横向滚动。同源流程按预期成功，超出 §2 的认证依赖记为部署阻塞 |
+| 传输与回调 | HTTPS 组合验证目标 Electron 接受企业正式证书链并拒绝合成失效证书。显式 HTTP 兼容组合单独核对部署允许条件和精确 origin，要求 HTTPS 的组合以证书链验收为准。成功回调后 Host 报 `ready`，回调错误页可见并可关闭，取消后可重新发起 |
+| 脱敏与隔离 | 工具栏来源与页面阶段匹配，日志符合 §3.4，认证分区与工作区及外部业务浏览器隔离。实测记录仅保留脱敏证据 |
+
+## 5. 关联文档
+
+| 入口 | 记录内容 |
+|---|---|
+| [桌面壳详细设计](../design/services/desktop-shell.md#壳内企业认证) | P1 验收后回写窗口、尺寸记忆、认证视口、工具栏与日志契约 |
+| [forge-iam 详细设计](../design/plugins/forge-iam.md#45-回调与浏览器交互规范) | 引用壳呈现设计。涉及 Host 契约的变化在 P3 的独立方案确认后回写 |
+| [IAM 问询函](../collaboration/iam-confirmation-letter.md) | CONF-IAM-02 保留原问询和回函，补记目标部署的实际支持与限制证据 |
+| [平台总体架构](../architecture/platform-architecture.md#14-架构决策记录) | 按 §3.5 准备 ADR 草案，项目负责人明确决定后登记适用范围和证据 |
+| [forge-iam 验证记录](../design/verification/forge-iam.md) | 追加 P0、P1 与 P4 证据，标记提交、制品、平台、缩放参数、验证环境及仍待验项。企业截图使用获准位置的脱敏证据编号 |
+
+### 5.1 待确认事项
+
+| 待确认事项 | 回答责任 | 截止门禁 |
 |---|---|---|
-| P0 | 真实登录页快照在 1180、1280、1366 三个视口截图对比，定 `VIEWPORT_W` 与缩放下限 | 三张截图与结论入验证记录 |
-| P1 | 窗口、缩放、issuer、尺寸记忆、生命周期 | 新增用例通过，`pnpm check` 绿 |
-| P2 | 文档与 ADR 回写 | `pnpm check:docs` 绿 |
-| P3 | 条件项：Host 按次 presentation | 仅在合规要求外部 UA 时启动 |
-| P4 | 实机 | Windows、麒麟、扫码与推送类 MFA、企业 CA 证书链 |
+| 实际模板、最宽认证步骤、可用 `V/F` 和支持的最小工作区 | 项目负责人，依据 P0 对照和获准页面证据 | P1 进入前 |
+| 目标环境 issuer 与授权端点是否同源，异源时 issue #695 采用的展示口径 | P0 核对，异源时由项目负责人决定 | P1 进入前 |
+| 所用 IAM 版本的内嵌支持、MFA 资源边界与企业证书链 | IAM 提供方提供事实，实施者在目标制品核验 | P4 与企业启用前 |
+| 剩余风险及偏离的适用部署，是否有外部用户代理要求 | 项目负责人依据目标环境约束决定 | 企业启用前。需外部呈现时启动 P3 独立方案 |
 
-## 7. 文档回写
+## 6. 回退
 
-| 文档 | 改动 |
-|---|---|
-| `docs/design/services/desktop-shell.md` | §壳内企业认证 增补窗口尺寸规则、视口与缩放、issuer 展示、非模态理由与能力边界 |
-| `docs/design/plugins/forge-iam.md` | §4.5 增补 presentation 契约与部署级选择 |
-| `docs/collaboration/iam-confirmation-letter.md` | CONF-IAM-02 口径改为「默认壳内呈现，可配置系统浏览器」 |
-| `docs/architecture/platform-architecture.md` | 新增 ADR-35：桌面登录呈现形态，登记 RFC 8252 §8.12 的偏离与理由 |
-
-ADR-35 需写明：本部署为内网、封闭生态、IdP 与客户端同属一方；偏离的外部依据、补偿控制（会话隔离、导航白名单、超时与取消、令牌不落壳）以及能力边界（壳具备读取认证页内容的能力，作为已接受项登记）。
-
-## 8. 风险与回退
-
-| 风险 | 处理 |
-|---|---|
-| 缩放后文字过小 | 缩放下限 0.7；低于下限时优先加宽窗口，不继续缩小 |
-| 跨 origin 缩放回落 | 每次 `did-navigate` 重算 |
-| 非模态后重复发起 | 沿用 `active` 单例；补主窗口关闭时取消 |
-| Wayland 不能程序化 resize | 创建时定尺寸；resize 监听在该平台的表现列为未验证 |
-| 真实登录页比 1280 更宽 | P0 实测后调整 `VIEWPORT_W`，不改窗口结构 |
-| 回退 | 关掉缩放与尺寸记忆，窗口退回固定尺寸；形态可整体切到 `browser` |
-
-## 9. 关联文档
-
-- [桌面壳详细设计](../design/services/desktop-shell.md#壳内企业认证)
-- [forge-iam 详细设计](../design/plugins/forge-iam.md)
-- [IAM 统一登录与权限接入问询函](../collaboration/iam-confirmation-letter.md)
-- [平台总体架构](../architecture/platform-architecture.md)
+尺寸偏好故障按 §3.2 使用默认值。若 P1 出现窗口、缩放或焦点回归，回退 P1 改动并复验原壳内登录、取消和回调。拟交付组合继续使用原版本须以实际制品兼容性为准。企业页面或策略与内嵌形态不兼容时，登记具体阻塞并暂停该组合的启用。
