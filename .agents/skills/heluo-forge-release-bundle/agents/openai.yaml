@@ -1,3 +1,3 @@
 interface:
   display_name: "企业 DSH 交付包制作"
-  short_description: "制作与核对 Heluo Forge 员工包、桌面安装包和站点草稿资产"
+  short_description: "通过 GitHub Actions 制作与核对员工包、桌面安装包和站点草稿资产"
