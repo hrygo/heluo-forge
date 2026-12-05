@@ -69,37 +69,37 @@ const WORKSPACE_CONNECTION_FAILURES = new Set([
   'ERR_CONNECTION_TIMED_OUT',
 ]);
 
-// What the user can do about each failure. The code is always shown with it,
-// and every code the modules can raise has an entry (asserted by the tests).
+// Recovery guidance for the status page and fatal startup dialog.
 const GUIDANCE = Object.freeze({
-  ASSETS_NOT_FOUND: '未找到企业资产包。请确认员工包已随应用放置，然后从托盘菜单重试。',
-  ASSETS_INVALID: '企业资产包不完整或已被改动。请重新放置完整的员工包，然后从托盘菜单重试。',
-  FIRST_RUN_FAILED: '企业插件初始化失败。回到企业网络后从托盘菜单「重试企业配置」续跑；仍然失败时请联系管理员并提供错误码。',
-  FIRST_RUN_FOUNDATION_UNVERIFIED: '首次配置未能验证企业底座、选中的插件和内嵌宿主版本。请使用同批员工包并联系管理员。',
-  FIRST_RUN_MARKER: '无法记录初始化结果。请检查应用数据目录是否可写后重新启动。',
-  BAD_ARGUMENT: '应用的启动参数不完整。请重新安装应用。',
-  BIND_HOST_REJECTED: '配置的监听地址不被允许。',
-  SPAWN_FAILED: '无法启动内嵌运行时。请重新安装应用。',
-  START_TIMEOUT: '本机服务没有在限定时间内就绪。请重新启动应用。',
-  PORT_CONFLICT: '本机服务需要的端口被占用。关闭占用该端口的程序后重新启动。',
-  EXITED_BEFORE_READY: '本机服务在就绪前退出。请重新启动应用。',
-  PROFILE_INCOMPATIBLE: '本机桌面配置与当前应用内置引擎不兼容。请从托盘菜单点击「重置桌面配置并重试」，然后等待初始化完成。',
-  EXITED: '本机服务已经退出。重新启动应用可以再次进入工作区。',
-  LAUNCH_URL_INVALID: '本机服务宣告的地址无法识别。请重新安装应用。',
-  LAUNCH_URL_REJECTED: '本机服务宣告的地址不在允许的范围内。请重新安装应用。',
-  WORKSPACE_HTTP_ERROR: '本机工作台页面暂时不可用。请点击「重新检查并启动」重试。',
-  WORKSPACE_FOUNDATION_UNVERIFIED: '企业底座的选择、安装证据或实际配置未通过核验。请由管理员检查企业配置；修复后点击「重新检查并启动」。',
-  STOPPED: '本机服务在就绪前被停止。请重新启动应用。',
-  STOPPING: '本机服务正在停止。请等它结束后重新启动应用。',
-  EMBEDDED_RUNTIME_MISSING: '找不到内嵌运行时。请重新安装应用。',
-  INSTALLER_CAPABILITY_MISSING: '请换用与本应用同一次构建的员工包，然后从托盘菜单重试。',
-  IAM_SECRET_DELIVERY_NOT_WRITABLE: '请核对交付文件的删除权限。系统只读安装请使用未内嵌 IAM 客户端密钥的同批制品，由管理员为员工单独预置。',
-  IAM_SECRET_DELIVERY_CHANGED: '请取得此应用同次构建的员工包，由管理员核对密钥绑定和交付清单。',
-  IAM_CLI_REGISTRATION_BUSY: '桌面命令行工具正在写入或维护。请等当前操作完成后从托盘菜单重试。',
-  IAM_CLI_TARGET_INCOMPATIBLE: '命令行工具与当前桌面安装不匹配。请检查应用版本并从托盘菜单修复。',
+  ASSETS_NOT_FOUND: '缺少安装文件。请向管理员获取完整的小原办公安装包。',
+  ASSETS_INVALID: '安装文件不完整或已被改动。请向管理员获取新的小原办公安装包。',
+  ASSETS_ARCHIVE_INVALID: '没能保存安装文件。请把诊断信息发给管理员。',
+  FIRST_RUN_FAILED: '首次准备没有完成。请重试，如果仍然失败，请联系管理员。',
+  FIRST_RUN_FOUNDATION_UNVERIFIED: '无法确认安装文件齐全且版本匹配。请向管理员获取新的小原办公安装包。',
+  FIRST_RUN_MARKER: '没能保存首次使用的设置。重试后如果仍然失败，请联系管理员。',
+  BAD_ARGUMENT: '请用完整的小原办公安装包重新安装。',
+  BIND_HOST_REJECTED: '启动设置有问题。请联系管理员。',
+  SPAWN_FAILED: '请重新打开小原办公。如果还是打不开，请联系管理员。',
+  START_TIMEOUT: '启动时间太长。请重新打开小原办公。',
+  PORT_CONFLICT: '另一个程序正在占用小原办公需要的网络端口。请联系管理员。',
+  EXITED_BEFORE_READY: '启动中断了。请重新打开小原办公。',
+  PROFILE_INCOMPATIBLE: '旧设置与当前版本不兼容。请重置桌面配置后重试。',
+  EXITED: '请重新打开小原办公。如果还是打不开，请联系管理员。',
+  LAUNCH_URL_INVALID: '工作台地址有问题。请联系管理员。',
+  LAUNCH_URL_REJECTED: '工作台地址有问题。请联系管理员。',
+  WORKSPACE_HTTP_ERROR: '工作台页面暂时打不开。请重新打开小原办公。',
+  WORKSPACE_FOUNDATION_UNVERIFIED: '请联系管理员检查安装，修好后重新打开小原办公。',
+  STOPPED: '请重新打开小原办公。',
+  STOPPING: '小原办公还在退出。请稍后再打开。',
+  EMBEDDED_RUNTIME_MISSING: '请用完整的小原办公安装包重新安装。',
+  INSTALLER_CAPABILITY_MISSING: '安装文件与当前版本不匹配。请向管理员获取新的小原办公安装包。',
+  IAM_SECRET_DELIVERY_NOT_WRITABLE: '请联系管理员检查安装文件的权限，处理后重试。',
+  IAM_SECRET_DELIVERY_CHANGED: '请联系管理员核对安装文件，处理后重试。',
+  IAM_CLI_REGISTRATION_BUSY: '命令行工具正在安装或修复。请稍后再试。',
+  IAM_CLI_TARGET_INCOMPATIBLE: '命令行工具与当前版本不匹配。请在小原办公的托盘菜单选择「修复命令行工具」。',
   UPDATE_NOTICE_STATE_FAILED: '无法保存更新状态。请检查应用数据目录是否可写。',
   UPDATE_STOP_FAILED: '工作台暂未退出。请完成当前任务后重试。',
-  UNKNOWN: '应用无法启动。请重新启动应用；仍然失败时请联系管理员并提供错误码。',
+  UNKNOWN: '请重新打开小原办公。如果还是打不开，请联系管理员。',
 });
 
 /** The guidance shown for a failure code; null when there is none. */
@@ -158,8 +158,10 @@ export function startShell(electron, options) {
   });
   const context = {
     window: null,
+    windowPresented: false,
     content: null,
     tray: null,
+    fallbackMenu: null,
     runtime: null,
     firstRunInstall: null,
     cliOutcome: null,
@@ -301,26 +303,43 @@ export function startShell(electron, options) {
   }
 
   function reportCliOutcome(outcome, { notify = false } = {}) {
-    let code;
-    if (outcome?.status === 'registered' || outcome?.status === 'path-manual') {
-      context.cliOutcome = outcome;
+    const status = outcome?.status === 'registered' && platform !== 'win32' && options.loginPathVerified?.() === false
+      ? 'path-manual' : outcome?.status;
+    if (status === 'registered'
+      || (status === 'path-manual' && typeof outcome.commandPath === 'string' && outcome.commandPath !== '')) {
+      context.cliOutcome = { ...outcome, status };
     } else {
-      code = typeof outcome?.code === 'string' && /^(?:IAM_CLI_[A-Z0-9_]{1,60}|ASSETS_INVALID)$/u.test(outcome.code)
+      const code = typeof outcome?.code === 'string' && /^(?:IAM_CLI_[A-Z0-9_]{1,60}|ASSETS_INVALID)$/u.test(outcome.code)
         ? outcome.code : 'IAM_CLI_TARGET_INCOMPATIBLE';
       context.cliOutcome = { status: 'unavailable', code };
       record(`=== ${now().toISOString()} 命令行工具未启用 (${code}) ===`);
     }
     refreshTray();
     if (context.quitting || !notify) return;
-    const { status, commandPath } = context.cliOutcome;
+    const { status: reportedStatus, commandPath } = context.cliOutcome;
+    const windows = platform === 'win32';
+    const terminal = windows ? 'PowerShell' : '终端';
+    const canCopy = reportedStatus === 'path-manual';
     const messages = {
-      registered: ['命令行工具已启用', '请在新开的终端运行 heluo-forge --session desktop auth whoami --json。如提示绑定不可用，请重启小原办公后重试。'],
-      'path-manual': ['请在终端使用命令行工具的完整路径', `${commandPath}\n\n加上 --session desktop 可指定桌面会话。可从托盘菜单重新修复命令行工具。`],
-      unavailable: ['应用可用，命令行工具未启用', `请从托盘菜单选择「修复命令行工具」，或重启小原办公重试。\n错误码：${code}`],
+      registered: ['命令行工具可以用了', `请打开新的${terminal}，输入 heluo-forge --version 检查。`],
+      'path-manual': ['命令行工具已安装', `请点「复制命令」，再打开${terminal}粘贴运行。`],
+      unavailable: ['这次没能修好命令行工具', '小原办公可以照常使用。稍后可再试，如果仍然失败，请联系管理员。'],
     };
-    const [message, detail] = messages[status];
+    const [message, detail] = messages[reportedStatus];
     void electron.dialog.showMessageBox({
-      type: status === 'registered' ? 'info' : 'warning', title: TITLE, message, detail, buttons: ['好'],
+      type: 'info',
+      title: TITLE,
+      message,
+      detail,
+      buttons: canCopy ? ['复制命令', '关闭'] : ['关闭'],
+      cancelId: canCopy ? 1 : 0,
+    }).then(({ response }) => {
+      if (!canCopy || response !== 0) return;
+      // PowerShell treats typographic single quotes as delimiters too.
+      const command = windows
+        ? `& '${commandPath.replace(/['\u2018-\u201b]/gu, (quote) => quote.repeat(2))}'`
+        : `'${commandPath.replaceAll("'", "'\\''")}'`;
+      electron.clipboard.writeText(`${command} --version`);
     }).catch(() => {});
   }
 
@@ -341,10 +360,12 @@ export function startShell(electron, options) {
       }
       const installer = await loadInstaller(assets.installerPath);
       if (context.quitting) return;
-      const outcome = await repairProfileCli({ assets, installer, env, profileDir, cliNode: options.cliNode });
+      const outcome = await repairProfileCli({
+        assets, installer, env, profileDir, cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
+      });
       reportCliOutcome(outcome, { notify });
     }).catch((error) => {
-      reportCliOutcome({ code: error?.code }, { notify: true });
+      reportCliOutcome({ code: error?.code }, { notify });
     }).finally(() => {
       context.cliRepair = null;
       refreshTray();
@@ -390,7 +411,7 @@ export function startShell(electron, options) {
     }
     const finishing = initializeProfile({
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
-      cliNode: options.cliNode,
+      cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
     }).then(async (outcome) => {
       if (outcome.result.clientSecret === 'pending-discovery') {
         await verifyWorkspace?.();
@@ -417,8 +438,7 @@ export function startShell(electron, options) {
       // The installer's own account is the first-run log's; here is only how it ended.
       log.info('first-run.done', { code: outcome?.code, status: outcome?.result?.status ?? 'UNKNOWN' });
       if (assets.manifest.cli !== undefined) {
-        const cli = outcome.result.cli;
-        reportCliOutcome(cli, { notify: cli?.status !== 'registered' });
+        reportCliOutcome(outcome.result.cli);
       }
       return true;
     });
@@ -430,10 +450,16 @@ export function startShell(electron, options) {
     }
   }
 
-  /** The window in front, with the keyboard in the content where the work is, not in the title bar. */
-  function present() {
-    if ((context.quitting && context.firstRunInstall === null) || context.window === null || context.window.isDestroyed?.()) return;
-    context.window.show();
+  /** Keep hidden, minimized and background windows in place when a page loads. */
+  function present({ requested = false } = {}) {
+    const { window } = context;
+    if ((context.quitting && context.firstRunInstall === null) || window === null || window.isDestroyed()) return;
+    if (requested || !context.windowPresented) {
+      context.windowPresented = true;
+      window.show();
+    } else if (!window.isVisible() || window.isMinimized() || !window.isFocused()) {
+      return;
+    }
     if (!iamLogin.focus()) context.content?.webContents.focus();
   }
 
@@ -453,7 +479,11 @@ export function startShell(electron, options) {
     if (platform === 'win32') {
       context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
     }
-    const nextQuery = { platform, ...query, ...(diagnosisTarget !== null ? { diagnose: '1' } : {}) };
+    const nextQuery = {
+      platform, ...query,
+      ...(context.tray === null && ['failed', 'waiting-iam'].includes(query.state) ? { tray: '0' } : {}),
+      ...(diagnosisTarget !== null ? { diagnose: '1' } : {}),
+    };
     const load = context.content.webContents.loadFile(options.statusPage, { query: nextQuery });
     context.statusLoad = load;
     // A later status page or the workspace may cancel this navigation.
@@ -497,7 +527,7 @@ export function startShell(electron, options) {
       ...(error?.message === undefined ? {} : { message: error.message }),
     });
     const fallback = code === 'EXITED' && action === 'retry-workspace'
-      ? '本机服务连接已断开。请点击「重新检查并启动」重试。'
+      ? '工作台连接已断开。请点「重试」。'
       : guidanceFor(code);
     // Only the installer that ran after package validation may identify the probe target.
     const diagnosisTarget = action === 'retry-setup' && verdict?.code === 'IAM_DISCOVERY_FAILED'
@@ -1238,11 +1268,15 @@ export function startShell(electron, options) {
       await stopRuntimeBounded();
     }
     try {
-      await electron.dialog.showMessageBox({
+      const { response } = await electron.dialog.showMessageBox({
         type: 'error',
         title: TITLE,
-        message: `${guidanceFor(code) ?? guidanceFor('UNKNOWN')}\n错误码：${code}`,
+        message: '小原办公没能打开',
+        detail: guidanceFor(code) ?? guidanceFor('UNKNOWN'),
+        buttons: hasLogDirectory() ? ['关闭', '打开日志文件夹'] : ['关闭'],
+        cancelId: 0,
       });
+      if (response === 1 && hasLogDirectory()) await openLogDirectory();
     } catch {
       // Nothing can be shown (no display, a dialog that fails): the app still leaves.
     }
@@ -1277,6 +1311,7 @@ export function startShell(electron, options) {
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true },
     });
     context.window = window;
+    context.windowPresented = false;
     // Everything the user works in — the status page, the workspace — is this
     // view. It gets nothing from the shell: no Node, no preload, an isolated context.
     const content = new electron.WebContentsView({ webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } });
@@ -1447,9 +1482,24 @@ export function startShell(electron, options) {
   }
 
   function cliRepairLabel() {
-    if (context.cliOutcome?.status === 'unavailable') return '修复命令行工具（未启用）';
-    if (context.cliOutcome?.status === 'path-manual') return '修复命令行工具（需要设置 PATH）';
+    if (context.cliOutcome?.status === 'unavailable') return '修复命令行工具（暂不可用）';
+    if (context.cliOutcome?.status === 'path-manual') return '修复命令行工具（需用完整命令）';
     return '修复命令行工具';
+  }
+
+  /** Keep recovery reachable on desktops that cannot create a tray icon. */
+  function syncFallbackMenu(actions) {
+    const previous = context.fallbackMenu;
+    const key = JSON.stringify(actions.map(({ label, enabled }) => [label, enabled]));
+    if (previous?.key === key || (previous === null && actions.length === 0)) return;
+    const original = previous === null ? electron.Menu.getApplicationMenu?.() ?? null : previous.original;
+    const help = { label: '帮助', submenu: actions };
+    const menu = actions.length === 0 ? original : electron.Menu.buildFromTemplate(platform === 'darwin'
+      ? [{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }, help]
+      : [help]);
+    if (platform === 'darwin') electron.Menu.setApplicationMenu(menu);
+    else context.window?.setMenu(menu);
+    context.fallbackMenu = actions.length === 0 ? null : { key, original };
   }
 
   /** Keep the tray in sync with update and recovery availability. */
@@ -1471,20 +1521,23 @@ export function startShell(electron, options) {
           if (current?.version === model.version && current?.primary === action) void handleUpdateAction('primary');
         },
       } : null);
+    const profileReset = context.pendingProfileReset
+      ? [{ label: '重置桌面配置并重试', click: () => void resetAndRetryProfile() }] : [];
+    const cliRepair = context.cliOutcome === null ? [] : [{
+      label: cliRepairLabel(),
+      enabled: context.cliRepair === null && context.firstRunInstall === null && !context.quitting,
+      click: () => void repairCli({ notify: true }),
+    }];
     const actions = [
-      ...(context.pendingProfileReset ? [{ label: '重置桌面配置并重试', click: () => void resetAndRetryProfile() }] : []),
+      ...profileReset,
       ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
       ...(context.pendingWorkspaceRetry ? [{ label: '重新启动工作台', click: () => void retryWorkspaceStart() }] : []),
-      ...(context.cliOutcome === null ? [] : [{
-        label: cliRepairLabel(),
-        enabled: context.cliRepair === null && context.firstRunInstall === null && !context.quitting,
-        click: () => void repairCli({ notify: true }),
-      }]),
+      ...cliRepair,
       ...(trayUpdate === null ? [] : [trayUpdate]),
     ];
     const divider = { type: 'separator' };
     // Where the logs are, when there are any: whoever is asked for them can be told "the tray".
-    const logs = typeof log.directory === 'string' && log.directory !== '' ? [{ label: '打开日志文件夹', click: openLogDirectory }] : [];
+    const logs = hasLogDirectory() ? [{ label: '打开日志文件夹', click: openLogDirectory }] : [];
     const template = [
       { label: '显示窗口', click: reveal },
       ...(actions.length > 0 ? [divider] : []),
@@ -1499,29 +1552,31 @@ export function startShell(electron, options) {
       context.tray.setContextMenu(menu);
       return;
     }
-    if (typeof electron.Tray !== 'function' || options.trayIcon === undefined) return;
-    try {
-      const tray = new electron.Tray(electron.nativeImage.createFromPath(options.trayIcon));
-      tray.setToolTip(TITLE);
-      tray.setContextMenu(menu);
-      tray.on('click', reveal);
-      context.tray = tray;
-    } catch {
-      // No tray on this desktop: closing the window then quits (see closeAction).
-      context.tray = null;
+    if (typeof electron.Tray === 'function' && options.trayIcon !== undefined) {
+      try {
+        const tray = new electron.Tray(electron.nativeImage.createFromPath(options.trayIcon));
+        tray.setToolTip(TITLE);
+        tray.setContextMenu(menu);
+        tray.on('click', reveal);
+        context.tray = tray;
+      } catch {
+        // The window's Help menu remains available when a desktop has no tray.
+      }
     }
+    syncFallbackMenu(context.tray === null ? [...profileReset, ...cliRepair] : []);
   }
 
-  function openLogDirectory() {
-    if (typeof log.directory !== 'string' || log.directory === '') return;
-    const failed = (error) => log.warn('log.open-failed', { message: typeof error === 'string' ? error : error?.message });
+  function hasLogDirectory() {
+    return typeof log.directory === 'string' && log.directory !== '';
+  }
+
+  async function openLogDirectory() {
+    if (!hasLogDirectory()) return;
     try {
-      // Electron answers with the error message when the folder could not be opened, and with nothing when it was.
-      void Promise.resolve(electron.shell.openPath(log.directory)).then((message) => {
-        if (message) failed(message);
-      }, failed);
+      const message = await electron.shell.openPath(log.directory);
+      if (message) log.warn('log.open-failed', { message });
     } catch (error) {
-      failed(error);
+      log.warn('log.open-failed', { message: error?.message ?? String(error) });
     }
   }
 
@@ -1530,7 +1585,7 @@ export function startShell(electron, options) {
     const minimized = context.window.isMinimized();
     if (minimized) context.window.restore();
     log.debug('window.reveal', { minimized });
-    present();
+    present({ requested: true });
     context.window.focus();
   }
 

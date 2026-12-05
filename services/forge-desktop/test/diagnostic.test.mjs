@@ -309,7 +309,7 @@ test('状态页约束：读取明细并只以文本显示，无外链、无脚�
     [page.replace("query.get('diagnose')", "query.get('probe')"), /must read "diagnose"/],
     [page.replace('<details id="more"', '<details id="more" open'), /collapsed by default/],
     [page.replace("document.getElementById(textId).textContent = text;", "document.getElementById(textId).innerHTML = text;"), /must show text only/],
-    [page.replace('</footer>', '<a href="https://corp.example/help">帮助</a></footer>'), /must stay local/],
+    [page.replace('</main>', '<a href="https://corp.example/help">帮助</a></main>'), /must stay local/],
     [page.replace('<script>', '<script src="./status.js">'), /must stay local/],
   ];
   for (const [variant, pattern] of variants) {
@@ -327,7 +327,7 @@ function renderFailedStatus(params, clipboard) {
   function createElement(id) {
     return {
       dataset: {},
-      hidden: ['actions', 'retry-btn', 'diagnose-btn', 'copy-text'].includes(id),
+      hidden: ['actions', 'retry-btn', 'diagnose-btn', 'copy-text', 'tray-hint'].includes(id),
       addEventListener(event, listener) {
         if (event === 'click') clicks.set(id, listener);
       },
@@ -352,10 +352,13 @@ function renderFailedStatus(params, clipboard) {
 
 test('等待 IAM 时状态页显示安装完成，并提供重试和连通性诊断', () => {
   const { elements, clicks } = renderFailedStatus({
-    state: 'waiting-iam', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', diagnose: '1',
+    state: 'waiting-iam', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', diagnose: '1', tray: '0',
   });
   assert.equal(elements.get('title').textContent, '安装完成，等待企业网络');
-  assert.equal(elements.get('retry-btn').textContent, '重试企业配置');
+  assert.equal(elements.get('detail').textContent, '连上公司网络或 VPN 后点「重试」。');
+  assert.equal(elements.get('retry-btn').textContent, '重试');
+  assert.equal(clicks.has('retry-btn'), true);
+  assert.equal(elements.get('tray-hint').hidden, true);
   assert.equal(elements.get('diagnose-btn').hidden, false);
   assert.equal(clicks.has('diagnose-btn'), true);
 });
@@ -365,23 +368,34 @@ test('失败页首屏指引匹配可用操作', () => {
     { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'install', updatePhase: 'ready' }, button: '安装更新', summary: '请完成更新后继续使用。' },
     { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'open-deb', updatePhase: 'ready' }, button: '打开系统安装器', summary: '请完成更新后继续使用。' },
     { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'exit', updatePhase: 'opened' }, button: '退出小原办公', summary: '已打开安装包。退出小原办公后，按系统提示安装，再打开新版。' },
-    { params: { code: 'PROFILE_INCOMPATIBLE' }, button: null, summary: '如需协助，请复制诊断信息给管理员。' },
+    { params: { code: 'PROFILE_INCOMPATIBLE' }, title: '旧设置与当前版本不兼容', button: null, summary: '请在小原办公的托盘菜单选择「重置桌面配置并重试」。' },
     { params: { code: 'UPDATE_REQUIRED' }, button: null, summary: '正在检查或下载强制更新，请稍候。' },
     { params: { code: 'UPDATE_REQUIRED', action: 'retry-update' }, button: '重试下载更新', summary: '请检查网络连接后重试下载更新。' },
-    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', reason: 'CERT_HAS_EXPIRED' }, button: '重试企业配置', summary: '企业配置未完成。请展开详情，按原因和处理办法操作。' },
-    { params: { code: 'START_TIMEOUT', action: 'retry-workspace' }, button: '重新检查并启动', summary: '本机服务没有启动成功，可直接重试。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', reason: 'CERT_HAS_EXPIRED' }, title: '连不上公司的登录服务', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
+    { params: { code: 'IAM_SECRET_DELIVERY_NOT_WRITABLE', action: 'retry-setup' }, title: '没能完成安装设置', button: '重试', summary: '请联系管理员检查安装文件的权限，处理后点「重试」。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'PNPM_REQUIRED' }, title: '这份安装包有问题', button: '重试', summary: '请让管理员补齐或换好安装文件，再点「重试」。' },
+    { params: { code: 'ASSETS_INVALID', action: 'retry-setup', reason: 'UNVERIFIED artifact', remedy: '/tmp/delivery' }, title: '这份安装包有问题', button: '重试', summary: '请让管理员补齐或换好安装文件，再点「重试」。' },
+    { params: { code: 'ASSETS_NOT_FOUND', action: 'retry-setup', tray: '0' }, title: '这份安装包有问题', button: '重试', summary: '请让管理员补齐或换好安装文件，再点「重试」。' },
+    { params: { code: 'PROFILE_INCOMPATIBLE', tray: '0' }, title: '旧设置与当前版本不兼容', button: null, summary: '请在「帮助」菜单选择「重置桌面配置并重试」。' },
+    { params: { code: 'FIRST_RUN_MARKER', action: 'retry-setup' }, title: '小原办公还没准备好', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
+    { params: { code: 'START_TIMEOUT', action: 'retry-workspace' }, title: '工作台没能打开', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
   ];
   const rendered = cases.map(({ params }) => {
     const { elements, clicks } = renderFailedStatus(params);
     const primary = elements.get('retry-btn');
     return {
       params,
+      title: elements.get('title').textContent,
       button: primary.hidden ? null : primary.textContent,
       summary: elements.get('detail').textContent,
       clickable: clicks.has('retry-btn'),
     };
   });
-  assert.deepEqual(rendered, cases.map((view) => ({ ...view, clickable: view.button !== null })));
+  assert.deepEqual(rendered, cases.map((view) => ({
+    title: '小原办公暂未就绪',
+    ...view,
+    clickable: view.button !== null,
+  })));
 });
 
 test('状态页开始新诊断后只复制当次结论，等待和超时期间只复制错误上下文', async (t) => {

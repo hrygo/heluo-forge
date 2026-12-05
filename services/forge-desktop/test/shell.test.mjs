@@ -94,6 +94,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   const trays = [];
   const applicationMenus = [];
   const messages = [];
+  const copies = [];
   const externals = [];
   const opened = [];
   const ipc = {};
@@ -185,6 +186,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     show() {
       this.visible = true;
+      this.shows = (this.shows ?? 0) + 1;
     }
     destroy() {
       this.visible = false;
@@ -218,6 +220,9 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     setWindowButtonVisibility(visible) {
       this.systemButtons = visible;
+    }
+    setMenu(menu) {
+      this.menu = menu;
     }
     setBackgroundColor(color) {
       this.backgroundColors ??= [];
@@ -373,6 +378,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
         return { response: answers.length === 0 ? 1 : answers.shift() };
       },
     },
+    clipboard: { writeText: (text) => copies.push(text) },
   };
   return {
     electron,
@@ -383,6 +389,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     trays,
     applicationMenus,
     messages,
+    copies,
     externals,
     opened,
     session,
@@ -495,7 +502,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -515,6 +522,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     bindHost,
     embeddedCommand: '/apps/electron',
     cliNode,
+    loginPathVerified,
     ...(resolveEnv === undefined ? { env: { PATH: '/usr/bin' } } : { resolveEnv }),
     exec,
     scriptExec,
@@ -1245,6 +1253,27 @@ test('a deferred upgrade invalidates the old first-run marker before changing pa
   assert.equal(restored.installs.length, 1, 'the old delivery must reconcile the installed profile again');
 });
 
+test('a desktop without a tray can finish setup in the original window after delivery files arrive', async (t) => {
+  const assets = join(temp(t), 'adjacent-package');
+  const fx = world(t, { candidates: [assets], electron: { tray: false } });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'ASSETS_NOT_FOUND', retryable: true });
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  assert.equal(query.action, 'retry-setup');
+  assert.equal(query.tray, '0');
+  employeePackage(assets);
+  const url = pathToFileURL(path);
+  url.search = new URLSearchParams(query).toString();
+  url.hash = '#heluo-retry';
+  page.own['did-navigate-in-page']({}, url.href, true);
+  await tick();
+  assert.deepEqual(fx.windows, [window]);
+  assert.deepEqual(page.loads, [LAUNCH]);
+  assert.equal(fx.installs.length, 1);
+  assert.deepEqual(fx.messages, []);
+});
+
 test('a package whose first run is done is not installed again; a changed one is', async (t) => {
   const first = world(t);
   assert.equal((await first.shell.outcome).started, true);
@@ -1341,7 +1370,95 @@ test('desktop delivery preflight fails before an embedded runtime upgrade archiv
   assert.deepEqual(readdirSync(dirname(profileDir)), [profile]);
 });
 
-test('desktop CLI first-run failure preserves startup and the next launch repairs only registration', async (t) => {
+test('first-run completion and retryable failure respect a window left in the background', async (t) => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    for (const state of ['closed', 'minimized', 'background']) {
+      const began = Promise.withResolvers();
+      const finish = Promise.withResolvers();
+      const fx = world(t, {
+        electron: { platform },
+        installer: () => {
+          began.resolve();
+          return finish.promise;
+        },
+      });
+      await began.promise;
+      await tick();
+      const [window] = fx.windows;
+      const page = window.page.webContents;
+      assert.equal(window.visible, true, platform);
+      assert.equal(window.shows, 1);
+      if (state === 'closed') assert.equal(window.close().prevented, true);
+      if (state === 'minimized') window.minimize();
+      window.focused = false;
+      const focusCount = page.focusCount;
+      const blocked = state === 'background';
+      finish.resolve(blocked
+        ? { code: 1, result: { ok: false, error: { code: 'IAM_DISCOVERY_FAILED', message: 'offline' } } }
+        : { code: 0, result: { ok: true, status: 'installed' } });
+      assert.equal((await fx.shell.outcome).started, !blocked);
+      await tick();
+      assert.equal(window.shows, 1, platform + ' ' + state);
+      assert.equal(page.focusCount, focusCount);
+      assert.equal(window.visible, state !== 'closed');
+      assert.equal(window.isMinimized(), state === 'minimized');
+      assert.deepEqual(fx.messages, []);
+      if (blocked) assert.equal(page.fileLoads.at(-1).query.action, 'retry-setup');
+      else assert.deepEqual(page.loads, [LAUNCH]);
+
+      fx.trays[0].menu.find(({ label }) => label === '显示窗口').click();
+      assert.equal(window.visible, true);
+      assert.equal(window.isMinimized(), false);
+      assert.equal(window.isFocused(), true);
+    }
+  }
+});
+
+test('desktop CLI with a manual path stays quiet until the user requests and copies a command', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const paths = [
+    ['darwin', "/fixture/mac/team's bin/heluo-forge", "'/fixture/mac/team'\\''s bin/heluo-forge' --version", '终端'],
+    ['linux', "/fixture/linux/team's bin/heluo-forge", "'/fixture/linux/team'\\''s bin/heluo-forge' --version", '终端'],
+    ['win32', "C:\\Program Files\\team's 小原’s bin\\heluo-forge.cmd", "& 'C:\\Program Files\\team''s 小原’’s bin\\heluo-forge.cmd' --version", 'PowerShell'],
+  ];
+  for (const [platform, commandPath, command, terminal] of paths) {
+    const cli = { status: 'path-manual', session: 'desktop', commandPath };
+    const fx = world(t, {
+      electron: { platform },
+      assets: pkg.directory,
+      profile: 'heluo-desktop',
+      profileDir,
+      cliNode: join(root, 'app', 'resources', 'node'),
+      loadInstaller: async () => ({
+        CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+        runInit: async () => ({ code: 0, result: { ok: true, status: 'installed', cli } }),
+        repairCli: async () => cli,
+      }),
+    });
+
+    assert.equal((await fx.shell.outcome).started, true);
+    assert.deepEqual(fx.messages, []);
+    assert.deepEqual(fx.copies, []);
+    const action = fx.trays[0].menu.find(({ label }) => label === '修复命令行工具（需用完整命令）');
+    assert.equal(action?.enabled, true);
+    fx.answerNext(1, 0);
+    action.click();
+    await tick();
+    assert.deepEqual(fx.copies, [], 'closing the dialog leaves the clipboard alone');
+    assert.deepEqual(fx.messages[0].buttons, ['复制命令', '关闭']);
+    assert.equal(fx.messages[0].detail, '请点「复制命令」，再打开' + terminal + '粘贴运行。');
+    assert.equal(fx.messages[0].detail.includes(commandPath), false);
+
+    action.click();
+    await tick();
+    assert.deepEqual(fx.copies, [command]);
+  }
+});
+
+test('desktop CLI failures stay quiet during startup and manual repair still reports its result', async (t) => {
   const root = temp(t);
   const pkg = employeePackage(join(root, 'assets'), { cli: true });
   const markerPath = join(root, 'first-run.json');
@@ -1373,8 +1490,6 @@ test('desktop CLI first-run failure preserves startup and the next launch repair
   assert.equal(calls[0].input.desktopArchiveDigest, sha256Of(readFileSync(join(pkg.directory, 'employee-manifest.json'))));
   assert.equal(readFirstRunMarker(markerPath).profile, 'heluo-desktop');
   assert.equal(existsSync(join(pkg.directory, SECRET)), false);
-  assert.match(first.messages[0].message, /命令行工具未启用/);
-  assert.match(first.messages[0].detail, /IAM_CLI_TARGET_UNAVAILABLE/);
 
   failRepair = true;
   const relativeHome = relative(process.cwd(), root);
@@ -1388,26 +1503,73 @@ test('desktop CLI first-run failure preserves startup and the next launch repair
   assert.equal((await second.shell.outcome).started, true);
   assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair']);
   assert.deepEqual(calls[1].input, { ...cli, profileDir, env: repairEnv });
-  assert.match(second.messages[0].message, /命令行工具未启用/);
-  assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /do not echo the underlying value/);
-  const action = second.trays[0].menu.find(({ label }) => label === '修复命令行工具（未启用）');
-  assert.ok(action);
-  assert.equal(action.enabled, true);
-
-  failRepair = false;
+  assert.deepEqual({ firstLaunch: first.messages.length, nextLaunch: second.messages.length }, { firstLaunch: 0, nextLaunch: 0 });
+  const diagnostic = readFileSync(diagnosticLog, 'utf8');
+  assert.match(diagnostic, /IAM_CLI_TARGET_UNAVAILABLE/);
+  assert.doesNotMatch(diagnostic, /do not echo the underlying value/);
+  const action = second.trays[0].menu.find(({ label }) => label === '修复命令行工具（暂不可用）');
+  assert.equal(action?.enabled, true);
   action.click();
   await tick();
+  assert.equal(second.messages.length, 1);
+  assert.equal(second.messages[0].message, '这次没能修好命令行工具');
+  assert.match(second.messages[0].detail, /小原办公可以照常使用/);
+  assert.doesNotMatch(second.messages[0].detail, /IAM_CLI_TARGET_UNAVAILABLE/);
+
+  failRepair = false;
+  second.trays[0].menu.find(({ label }) => label === action.label).click();
+  await tick();
   assert.equal(second.messages.length, 2);
-  assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair', 'repair']);
-  assert.match(second.messages[1].message, /命令行工具已启用/);
+  assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair', 'repair', 'repair']);
+  assert.equal(second.messages[1].message, '命令行工具可以用了');
+  assert.match(second.messages[1].detail, /heluo-forge --version/);
   assert.ok(second.trays[0].menu.some(({ label }) => label === '修复命令行工具'));
   assert.equal(second.processes.length, 1);
 
   writeFileSync(join(pkg.directory, 'installer', 'cli-registration.mjs'), 'tampered helper');
   const tampered = world(t, { ...options, loadInstaller: async () => assert.fail('tampered installer assets must not be loaded') });
   assert.equal((await tampered.shell.outcome).started, true);
-  assert.match(tampered.messages[0].detail, /ASSETS_INVALID/);
-  assert.equal(calls.length, 3);
+  assert.equal(tampered.messages.length, 0);
+  assert.match(readFileSync(diagnosticLog, 'utf8'), /ASSETS_INVALID/);
+  assert.equal(calls.length, 4);
+});
+
+test('a desktop without a tray can repair and copy the CLI command from Help without a startup dialog', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(root, 'tools', 'heluo-forge') };
+  const fx = world(t, {
+    electron: { tray: false },
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    profileDir,
+    cliNode: join(root, 'resources', 'node'),
+    loginPathVerified: () => false,
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      // An older bundled installer may return registered despite the failed login probe.
+      runInit: async (input) => {
+        assert.equal(input.cli.loginPathVerified, false);
+        return { code: 0, result: { ok: true, status: 'installed', cli } };
+      },
+      repairCli: async (input) => {
+        assert.equal(input.loginPathVerified, false);
+        return cli;
+      },
+    }),
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.deepEqual(fx.messages, []);
+  assert.deepEqual(fx.trays, []);
+  const help = fx.windows[0].menu?.find(({ label }) => label === '帮助');
+  const repair = help?.submenu.find(({ label }) => label === '修复命令行工具（需用完整命令）');
+  assert.equal(repair?.enabled, true);
+  fx.answerNext(0);
+  repair.click();
+  await tick();
+  assert.deepEqual(fx.copies, ["'" + cli.commandPath + "' --version"]);
 });
 
 test('a failed first run keeps the window on the status page with a tray retry, and no dialog', async (t) => {
@@ -1693,7 +1855,9 @@ test('a missing embedded runtime is said before anything is touched', async (t) 
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'EMBEDDED_RUNTIME_MISSING' });
   assert.equal(fx.installs.length, 0);
   assert.equal(fx.processes.length, 0);
-  assert.match(fx.messages[0].message, /找不到内嵌运行时/);
+  assert.equal(fx.messages[0].message, '小原办公没能打开');
+  assert.equal(fx.messages[0].detail, '请用完整的小原办公安装包重新安装。');
+  assert.deepEqual(fx.messages[0].buttons, ['关闭']);
 });
 
 test('a failure whose code has no guidance is still shown, and the app still leaves', async (t) => {
@@ -1703,8 +1867,25 @@ test('a failure whose code has no guidance is still shown, and the app still lea
     },
   });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'SOMETHING_UNEXPECTED' });
-  assert.match(fx.messages[0].message, /应用无法启动/);
-  assert.match(fx.messages[0].message, /SOMETHING_UNEXPECTED/);
+  assert.equal(fx.messages[0].message, '小原办公没能打开');
+  assert.match(fx.messages[0].detail, /重新打开小原办公/);
+  assert.doesNotMatch(JSON.stringify(fx.messages[0]), /SOMETHING_UNEXPECTED/);
+  assert.match(toldOf(fx, 'app.fatal').join('\n'), /SOMETHING_UNEXPECTED/);
+  assert.equal(fx.log.at(-1), 'quit');
+});
+
+test('fatal startup offers the existing log folder even before a window or tray exists', async (t) => {
+  const directory = temp(t);
+  const fx = world(t, {
+    log: recordingLog({ directory }),
+    preflight: () => { throw new ShellError('EMBEDDED_RUNTIME_MISSING', 'synthetic prerequisite failure'); },
+  });
+  fx.answerNext(1);
+  assert.equal((await fx.shell.outcome).started, false);
+  assert.deepEqual(fx.windows, []);
+  assert.deepEqual(fx.trays, []);
+  assert.deepEqual(fx.messages[0].buttons, ['关闭', '打开日志文件夹']);
+  assert.deepEqual(fx.opened, [directory]);
   assert.equal(fx.log.at(-1), 'quit');
 });
 
@@ -1714,7 +1895,9 @@ test('a service that will not stop does not keep a failure from being shown', as
   // The page could not be loaded: a failure of the service, reported like one.
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(fx.messages.length, 1);
-  assert.match(fx.messages[0].message, /EXITED/);
+  assert.equal(fx.messages[0].message, '小原办公没能打开');
+  assert.match(fx.messages[0].detail, /重新打开小原办公/);
+  assert.match(toldOf(fx, 'app.fatal').join('\n'), /EXITED/);
   assert.equal(fx.windows[0].page.webContents.fileLoads.some(({ query }) => query.action === 'retry-workspace'), false);
   assert.equal(fx.trays[0].menu.some((item) => item.label === '重新启动工作台'), false);
   // The service was asked to leave, never answered, and was not waited for beyond the limit.
@@ -1890,7 +2073,8 @@ test('an unconfirmed stop on initial or daily workspace startup only waits once 
     await tick();
     assert.equal(stops, 1, 'the error report does not ask the same runtime to stop again');
     assert.equal(fx.messages.length, 1, 'the first stop deadline reaches the failure dialog');
-    assert.match(fx.messages[0].message, /START_TIMEOUT/);
+    assert.equal(fx.messages[0].message, '小原办公没能打开');
+    assert.match(fx.messages[0].detail, /重新打开小原办公/);
     assert.deepEqual(await fx.shell.outcome, { started: false, code: 'START_TIMEOUT' });
     assert.equal(fx.log.at(-1), 'quit');
     assert.equal(fx.trays[0].menu.some((item) => /重试企业配置|重新启动工作台/.test(item.label)), false);

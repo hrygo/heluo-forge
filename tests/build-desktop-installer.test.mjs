@@ -97,9 +97,10 @@ test('Windows 卸载使用随应用交付的 CLI 清理助手，清理失败时�
   for (const file of maintenance.filter) assert.equal(statSync(join(maintenance.from, file)).isFile(), true);
   const include = readFileSync(config.nsis.include, 'utf8');
   assert.doesNotMatch(include, /\$\{FileExists\}/u, 'missing cleanup files must take the failure path');
-  assert.match(include, /ClearErrors\s+ExecWait[^\n]+resources\\cli-maintenance\\desktop-cli-unregister\.mjs[^\n]+\$R0/u);
-  const failure = include.match(/\$\{If\} \$\{Errors\}\s+\$\{OrIf\} \$R0 != 0([^]*?)\$\{EndIf\}/u);
+  assert.match(include, /nsExec::Exec '[^\n]+resources\\cli-maintenance\\desktop-cli-unregister\.mjs[^\n]+'\s+Pop \$R0/u);
+  const failure = include.match(/\$\{If\} \$R0 != "0"([^]*?)\$\{EndIf\}/u);
   assert.ok(failure, 'both launch failure and a nonzero child status suspend uninstall');
+  assert.match(failure[1], /卸载没能完成。请关闭正在使用命令行工具的终端，再试一次。/u);
   assert.match(failure[1], /MessageBox[^\n]+\/SD IDOK/u);
   assert.match(failure[1], /SetErrorLevel 2\s+Quit/u);
   const pkg = appBuilderPackage();

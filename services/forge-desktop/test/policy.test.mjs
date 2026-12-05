@@ -10,7 +10,7 @@ import { addressInUse, findLaunchUrl } from '../src/launch-url.mjs';
 import { closeAction } from '../src/lifecycle.mjs';
 import { LOOPBACK_HOST, loopbackUrl } from '../src/loopback.mjs';
 import { classifyTarget, permissionAllowed } from '../src/navigation.mjs';
-import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv } from '../src/shell-env.mjs';
+import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv, readLoginEnvironment } from '../src/shell-env.mjs';
 
 // A process token in an announcement. Its absence from every refusal is asserted.
 const TOKEN = 'process-token-7f3a9c';
@@ -126,6 +126,24 @@ test('NUL-separated entries keep a value its newlines and skip what is not a var
   assert.deepEqual(parseNulEnv(printed), { HOME: '/profiles/someone', MOTD: 'first line\nsecond line' });
   assert.deepEqual(parseNulEnv(''), {});
   assert.deepEqual(parseNulEnv(undefined), {});
+});
+
+test('a GUI without SHELL asks the account shell for the terminal PATH', { skip: process.platform === 'win32' }, async () => {
+  const calls = [];
+  const account = () => ({ shell: '/bin/bash' });
+  const env = { PATH: '/usr/bin:/bin' };
+  const stdout = 'PATH=/opt/other-tools/bin:/usr/bin:/bin\0';
+  const login = await readLoginEnvironment({
+    env, account, platform: 'linux',
+    ask: async (args) => { calls.push(args); return { code: 0, stdout }; },
+  });
+  assert.deepEqual(calls, [['/bin/bash', '-ilc', 'env -0']]);
+  assert.equal(childEnvironment(env, login).PATH, '/opt/other-tools/bin:/usr/bin:/bin');
+  const failed = await readLoginEnvironment({
+    env, account, platform: 'linux',
+    ask: async () => ({ code: 1, stdout: 'PATH=/opt/incomplete/bin' }),
+  });
+  assert.equal(Object.hasOwn(failed, 'PATH'), false);
 });
 
 test('a child gets the login shell variables over the GUI ones, a longer PATH and none of the shell knobs', () => {

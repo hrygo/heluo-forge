@@ -291,7 +291,8 @@ const MEASURE = `(() => {
 })()`;
 
 async function run() {
-  const shellOutcome = await startShell(electronInterface(), {
+  const preparation = Promise.withResolvers();
+  const { outcome } = startShell(electronInterface(), {
     platform,
     assetsCandidates: [employeePackage()],
     markerPath: join(userData, 'first-run.json'),
@@ -307,7 +308,10 @@ async function run() {
     env: { PATH: process.env.PATH ?? '' },
     exec: () => {},
     loadInstaller: async () => ({
-      runInit: async () => ({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } }),
+      runInit: async () => {
+        await preparation.promise;
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
       PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供',
       REINSTALL_LINE: '修复：清空后重试',
     }),
@@ -317,14 +321,27 @@ async function run() {
     statusPage: shell('resources/status.html'),
     updatePage: shell('resources/update.html'),
     updateStatePath: join(userData, 'updates', 'notice.json'),
-  }).outcome;
-  check('shell-started', shellOutcome.started, shellOutcome);
+  });
 
+  const statusVisible = await until(() => windows[0]?.isVisible(), 10_000);
+  if (!statusVisible) {
+    leave(2, 'the setup status page never became visible');
+    return;
+  }
   const [window] = windows;
   const [content] = views;
   const workspace = content.webContents;
+  const setupTitle = await workspace.executeJavaScript('document.getElementById("title").textContent');
+  check('setup-status-is-visible', setupTitle === '正在准备小原办公', setupTitle);
+  window.hide();
+  preparation.resolve();
+  const shellOutcome = await outcome;
+  check('shell-started', shellOutcome.started, shellOutcome);
+
   const loaded = await until(() => logHas('INFO  workspace.loaded'), 15_000);
   check('workspace-loaded', loaded === true);
+  check('setup-does-not-bring-window-back', loaded === true && !window.isVisible());
+  (trayMenus.at(-1) ?? []).find((item) => item.label === '显示窗口').click();
 
   // ---- The window is its content: no title bar above it, and no page of the shell's own. ----
   const outer = window.getBounds();
