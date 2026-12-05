@@ -1,12 +1,12 @@
 ---
 name: heluo-forge-release-bundle
-description: 供打包人员规划和制作企业 DSH 私版与员工包。公开仓 release-bundle 统一构建由 v* tag 产出员工包、四端桌面包与站点包并挂草稿 Release（经 release-bundle 环境审批，配置取自该环境的 Secrets）；回退路径的两段式流程使用本机未跟踪的 .env、现有制包脚本及终端 SQLite 凭据预置。
+description: 制作或核对 Heluo Forge 企业员工包、桌面安装包及站点草稿资产。用于 release-bundle 的 tag 构建、草稿资产核对或本机两段式制包。
 ---
 # 企业 DSH 交付包制作
 
 ## 何时使用
 
-打包人员要求在 GitHub 制作企业 DSH 私版时，读取 [GitHub Actions 私版制作方案](references/sop.md#9-github-actions-私版制作方案)。方案接通后，从指定的私有发布仓库触发制包，使用已核验的公版插件制品和配套工具链。
+通过公开源码仓库的 tag 制作员工包或核对草稿资产时，使用本技能的[统一构建验收与恢复](#统一构建验收与恢复)。设计独立私有发布仓库的制包流程时，查阅代拟的 [GitHub Actions 私版制作方案](references/sop.md#9-github-actions-私版制作方案)。
 
 现有 `release-delivery` 脚本负责预览、配置注入、校验和组装员工 zip。下文的本机步骤用于两段式私版制作（已核验的公版制品加本机 `.env`）及排查，是统一构建的回退路径。
 

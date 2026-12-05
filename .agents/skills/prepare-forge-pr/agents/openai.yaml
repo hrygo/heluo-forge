@@ -1,0 +1,3 @@
+interface:
+  display_name: "Heluo Forge PR 与 CI 交付"
+  short_description: "准备用于 Heluo Forge 合并的 PR，核对签名、CI 和评审证据"
