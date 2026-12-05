@@ -2,12 +2,9 @@
 // Selects the PR-Agent review provider for one workflow run and emits the
 // settings the pinned v0.50.0 image consumes.
 //
-// Two providers are configured. Each is probed with a minimal Chat Completions
-// request before the review starts, because a missing key, an exhausted quota
-// and a retired model all look identical inside PR-Agent's own failure output.
-// The first healthy provider in `PR_AGENT_PROVIDER_ORDER` becomes the primary
-// model; the other healthy provider becomes the fallback, so a mid-run quota
-// rejection can still complete the review on the remaining provider.
+// A minimal Chat Completions request verifies the primary provider before review.
+// With Go first, a healthy Go gateway leaves paid OpenAI calls to PR-Agent's
+// in-run fallback. With OpenAI first, also probe Go to resolve its gateway URL.
 //
 // Outputs written to GITHUB_OUTPUT:
 //   model            primary model id, prefixed for PR-Agent
@@ -36,13 +33,15 @@ export const PROVIDERS = [
     label: 'OpenAI',
     modelEnv: 'PR_AGENT_OPENAI_MODEL',
     model: 'gpt-6.2-sol',
+    defaultBase: 'https://api.openai.com/v1',
     keyEnv: 'OPENAI_API_KEY',
+    maxOutputTokens: 12000,
+    reviewReasoningEffort: 'medium',
   },
 ];
 
 const DEFAULT_ORDER = 'opencode_go,openai';
-const PROBE_TIMEOUT_MS = 15000;
-const PROBE_ATTEMPTS = 2;
+const PROBE_TIMEOUT_MS = 8000;
 
 export function providerOrder(env = process.env) {
   const raw = (env.PR_AGENT_PROVIDER_ORDER || DEFAULT_ORDER).trim();
@@ -57,19 +56,20 @@ export function providerOrder(env = process.env) {
 }
 
 export function providerSettings(provider, env = process.env) {
-  const model = (env[provider.modelEnv] || provider.model).trim();
-  const base = provider.defaultBase ? (env[provider.baseEnv] || provider.defaultBase).trim() : '';
+  const model = env[provider.modelEnv]?.trim() || provider.model;
+  const configuredBase = provider.baseEnv ? env[provider.baseEnv]?.trim() : '';
   return {
     ...provider,
     model,
-    base,
+    base: configuredBase || provider.defaultBase,
     key: (env[provider.keyEnv] || '').trim(),
-    session: (env.PR_AGENT_SESSION || 'pr-agent').trim(),
+    session: env.PR_AGENT_SESSION?.trim() || 'pr-agent',
   };
 }
 
-function message(provider, model) {
-  return { model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1, stream: false };
+function message({ id, model }) {
+  const budget = id === 'openai' ? { max_completion_tokens: 1 } : { max_tokens: 1 };
+  return { model, messages: [{ role: 'user', content: 'ping' }], ...budget, stream: false };
 }
 
 function classify(status, body) {
@@ -91,69 +91,88 @@ export async function probeProvider(settings, { fetchImpl = fetch, timeoutMs = P
   if (!settings.key) {
     return { ok: false, provider: settings.id, reason: 'no_key', detail: `${settings.keyEnv} is not configured` };
   }
-  const bases = settings.base ? [settings.base, ...(settings.alternativeBases || [])] : [''];
+  const bases = new Set([settings.base, ...(settings.alternativeBases || [])].map((base) => base.replace(/\/+$/u, '')));
   let last = { ok: false, provider: settings.id, reason: 'unreachable', detail: 'no endpoint attempted' };
   for (const base of bases) {
-    for (let attempt = 0; attempt < PROBE_ATTEMPTS; attempt += 1) {
-      const round = await probeOnce(settings, base, fetchImpl, timeoutMs);
-      if (round.ok) {
-        return { ...round, base, latencyMs: Date.now() - started };
-      }
-      last = { ...round, provider: settings.id };
-      // Only an endpoint mismatch is worth retrying on another base.
-      if (round.reason !== 'model' && round.reason !== 'unreachable') break;
+    const round = await probeOnce(settings, base, fetchImpl, timeoutMs);
+    if (round.ok) {
+      return { ...round, base, latencyMs: Date.now() - started };
     }
-    if (last.reason !== 'model' && last.reason !== 'unreachable') break;
+    last = round;
+    // Authentication and quota errors apply to the provider, not the URL.
+    if (!['model', 'unreachable', 'response'].includes(round.reason)) break;
   }
   return { ...last, latencyMs: Date.now() - started };
 }
 
+function isCompletion(body) {
+  try {
+    const { choices } = JSON.parse(body);
+    // A one-token reasoning probe can end with length and no visible text.
+    return Array.isArray(choices) && choices[0]?.message?.role === 'assistant';
+  } catch {
+    return false;
+  }
+}
+
 async function probeOnce(settings, base, fetchImpl, timeoutMs) {
-  const url = `${base ? base.replace(/\/+$/u, '') : 'https://api.openai.com/v1'}/chat/completions`;
+  const url = `${base}/chat/completions`;
   const headers = { 'content-type': 'application/json', authorization: `Bearer ${settings.key}` };
   if (settings.sessionHeader) headers[settings.sessionHeader] = settings.session;
+  const signal = AbortSignal.timeout(timeoutMs);
   let response;
+  let body;
   try {
     response = await fetchImpl(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(message(settings, settings.model)),
-      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify(message(settings)),
+      signal,
     });
-  } catch (error) {
-    return { ok: false, provider: settings.id, reason: 'unreachable', detail: error?.name === 'TimeoutError' ? 'probe timed out' : String(error?.message || error) };
+    body = await response.text();
+  } catch {
+    const reason = response && classify(response.status, '');
+    return {
+      ok: false,
+      provider: settings.id,
+      status: response?.status,
+      reason: reason || 'unreachable',
+      detail: signal.aborted ? 'probe timed out' : 'probe request or response body could not be read',
+    };
   }
-  if (response.ok) {
-    // Drain the body so the socket is released before the next probe.
-    await response.text().catch(() => '');
+  if (response.ok && isCompletion(body)) {
     return { ok: true, provider: settings.id, status: response.status, detail: 'ok' };
   }
-  const body = await response.text().catch(() => '');
   return {
     ok: false,
     provider: settings.id,
     status: response.status,
-    reason: classify(response.status, body) || 'request',
-    detail: body.slice(0, 200),
+    reason: response.ok ? 'response' : classify(response.status, body) || 'request',
+    detail: response.ok ? 'Invalid Chat Completions response' : `HTTP ${response.status}`,
   };
 }
 
 export function selectProviders(results, order) {
   const byId = new Map(results.map((result) => [result.provider, result]));
-  const healthy = order.filter((id) => byId.get(id)?.ok);
-  return { primary: healthy[0] || '', fallback: healthy[1] || '', healthy, byId };
+  const [primary = '', healthyBackup] = order.filter((id) => byId.get(id)?.ok);
+  const deferredBackup = primary && order.find((id) => byId.get(id)?.reason === 'deferred');
+  return { primary, fallback: healthyBackup || deferredBackup || '', byId };
 }
 
 export function buildOutputs({ selected, settings }) {
   const primarySettings = selected.primary ? settings[selected.primary] : null;
   const routes = {};
-  for (const id of selected.healthy) {
+  for (const id of [selected.primary, selected.fallback].filter(Boolean)) {
     const entry = settings[id];
     routes[modelId(entry)] = {
       model: modelId(entry),
       key_env: entry.keyEnv,
-      ...(entry.base ? { api_base: entry.base } : {}),
+      api_base: selected.byId.get(id)?.base ?? entry.base,
       ...(entry.sessionHeader ? { headers: { [entry.sessionHeader]: entry.session } } : {}),
+      ...(entry.maxOutputTokens ? {
+        max_output_tokens: entry.maxOutputTokens,
+        review_reasoning_effort: entry.reviewReasoningEffort,
+      } : {}),
     };
   }
   const fallbacks = selected.fallback ? [modelId(settings[selected.fallback])] : [];
@@ -178,16 +197,33 @@ export function modelId(settings) {
   return `openai/${settings.model}`;
 }
 
+async function probeProviders(order, settings, fetchImpl) {
+  const [preferred, backup] = order;
+  const probe = (id) => probeProvider(settings[id], { fetchImpl });
+  if (preferred === 'openai') return Promise.all(order.map(probe));
+  const result = await probe(preferred);
+  const fallback = result.ok && settings[backup].key
+    ? { ok: false, provider: backup, reason: 'deferred' }
+    : await probe(backup);
+  return [result, fallback];
+}
+
 export async function main({ env = process.env, fetchImpl = fetch, log = console.log, write = writeOutput } = {}) {
   const order = providerOrder(env);
   const settings = Object.fromEntries(PROVIDERS.map((provider) => [provider.id, providerSettings(provider, env)]));
-  const results = await Promise.all(order.map((id) => probeProvider(settings[id], { fetchImpl })));
+  const modelIds = Object.values(settings).filter(({ key }) => key).map(modelId);
+  if (new Set(modelIds).size !== modelIds.length) {
+    throw new Error('PR_AGENT_OPENCODE_MODEL must differ from the native OpenAI model when both providers are configured');
+  }
+  const results = await probeProviders(order, settings, fetchImpl);
   const selected = selectProviders(results, order);
   const outputs = buildOutputs({ selected, settings });
   for (const [key, value] of Object.entries(outputs)) write(key, value);
   log(`review providers: ${outputs.summary}`);
   for (const result of results) {
-    if (!result.ok) log(`::warning::${result.provider} unavailable (${result.reason}): ${result.detail}`);
+    if (!result.ok && result.reason !== 'deferred') {
+      log(`::warning::${result.provider} unavailable (${result.reason}): ${result.detail}`);
+    }
   }
   if (!selected.primary) {
     const detail = results.map((result) => `${result.provider}: ${result.reason} (${result.detail})`).join('; ');

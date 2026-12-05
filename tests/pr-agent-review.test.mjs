@@ -566,7 +566,8 @@ test('the approval credential is available only in the trusted, protected approv
   assert.match(approvalStep, /PR_AGENT_APPROVAL_TOKEN: \$\{\{ steps\.approval_app\.outputs\.token \}\}/u);
   assert.match(approvalStep, /PR_AGENT_APPROVAL_APP_SLUG: \$\{\{ steps\.approval_app\.outputs\.app-slug \}\}/u);
   assert.match(approvalStep, /PR_AGENT_APPROVAL_EXPECTED_APP_SLUG: \$\{\{ vars\.PR_AGENT_APPROVAL_EXPECTED_APP_SLUG \}\}/u);
-  assert.match(stepDefinition('Run PR-Agent'), /args: \/github\/workspace\/scripts\/pr-agent-coverage\.py/u);
+  assert.match(stepDefinition('Run PR-Agent summary'), /args: \/github\/workspace\/scripts\/pr-agent-coverage\.py/u);
+  assert.match(stepDefinition('Run PR-Agent'), /with: \*pr_agent_entrypoint/u);
   assert.match(stepDefinition('Run PR-Agent'), /PR_AGENT_COVERAGE_PATH: [^\n]+\.pr-agent-coverage-/u);
   assert.match(stepDefinition('Validate PR-Agent review'), /PR_AGENT_COVERAGE_PATH: [^\n]+-initial\.json/u);
   assert.match(stepDefinition('Validate refreshed PR-Agent review'), /PR_AGENT_COVERAGE_PATH: [^\n]+-retry\.json/u);
@@ -1642,20 +1643,34 @@ test('the pinned runner reviews with the probed provider and keeps the other as 
   assert.match(workflow, /^ {6}CONFIG__NO_TEMPERATURE_MODELS: "gpt-6\.2-sol,deepseek-v4\.1-flash"$/mu);
   assert.match(settings, /^model = "openai\/deepseek-v4\.1-flash"$/mu);
   assert.match(settings, /^fallback_models = \["openai\/gpt-6\.2-sol"\]$/mu);
-  assert.match(settings, /^additional_reasoning_effort_models = \["gpt-6\.2-sol"\]$/mu);
+  assert.match(settings, /^additional_reasoning_effort_models = \["gpt-6\.2-sol", "deepseek-v4\.1-flash"\]$/mu);
   assert.match(settings, /^no_temperature_models = \["gpt-6\.2-sol", "deepseek-v4\.1-flash"\]$/mu);
 });
 
-test('reviews use medium effort and cap input and generated tokens', async () => {
+test('reviews use one job environment mapping with low effort and bounded tokens', async () => {
   const settings = await readFile(new URL('../.pr_agent.toml', import.meta.url), 'utf8');
+  const jobEnv = workflow.split('\njobs:\n  review:\n')[1]?.split('\n    env:\n')[1]?.split('\n    steps:')[0] ?? '';
+  const keys = [...jobEnv.matchAll(/^ {6}([A-Z_][A-Z_0-9]*):/gmu)].map(([, key]) => key);
+  assert.ok(keys.length > 0, 'missing review job environment');
+  assert.deepEqual(keys.filter((key, index) => keys.indexOf(key) !== index), []);
   assert.match(workflow, /^ {6}CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"$/mu);
   assert.match(workflow, /^ {6}CONFIG__MAX_MODEL_TOKENS: "64000"$/mu);
-  assert.match(workflow, /^ {6}CONFIG__MAX_OUTPUT_TOKENS: "12000"$/mu);
-  assert.match(workflow, /^ {6}CONFIG__REASONING_EFFORT: "medium"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__MAX_OUTPUT_TOKENS: "32000"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__REASONING_EFFORT: "low"$/mu);
   assert.match(settings, /^custom_model_max_tokens = 200000$/mu);
   assert.match(settings, /^max_model_tokens = 64000$/mu);
-  assert.match(settings, /^max_output_tokens = 12000$/mu);
-  assert.match(settings, /^reasoning_effort = "medium"$/mu);
+  assert.match(settings, /^max_output_tokens = 32000$/mu);
+  assert.match(settings, /^reasoning_effort = "low"$/mu);
+});
+
+test('capture can execute model-free commands before any probe and model steps require selection', () => {
+  assert.ok(workflow.indexOf('- name: Capture PR revision\n') < workflow.indexOf('- name: Select review provider\n'));
+  assert.doesNotMatch(stepDefinition('Capture PR revision'), /^ {8}if:.*providers/mu);
+  assert.match(stepDefinition('Select review provider'), /^ {8}if: \$\{\{ steps\.revision\.outputs\.head != '' \}\}$/mu);
+  for (const name of ['Run PR-Agent summary', 'Run PR-Agent', 'Retry PR-Agent summary', 'Retry PR-Agent',
+    'Validate PR-Agent review', 'Validate refreshed PR-Agent review']) {
+    assert.match(stepDefinition(name), /^ {8}if:.*steps\.providers\.outcome == 'success'/mu, name);
+  }
 });
 
 test('repository reviews publish findings inline by default', async () => {
@@ -1710,7 +1725,7 @@ test('manual describe commands select only the summary action', async () => {
       const eventEnv = event === 'issue_comment' ? await commentEvent(env, body) : { ...env, EVENT_HEAD: head };
       const revision = await capture(eventEnv);
       const github = { event_name: event, event: { comment: { body } } };
-      const steps = { revision: { outcome: 'success', outputs: revision } };
+      const steps = { providers: { outcome: 'success' }, revision: { outcome: 'success', outputs: revision } };
       assert.deepEqual(canRun.map((matches) => matches(github, steps, () => false)), expected, body.slice(0, 60) || event);
     }
   });
@@ -1789,15 +1804,23 @@ test('a failing automatic summary still allows review and keeps the attempt fail
     assert.match(condition ?? '', /!cancelled\(\)/u);
     const canReview = new Function('cancelled', 'steps', `return (${condition});`);
     assert.equal(canReview(() => false, {
+      providers: { outcome: 'success' },
       [revision]: { outcome: 'success', outputs: { head } },
     }), true);
     assert.equal(canReview(() => false, {
+      providers: { outcome: 'failure' },
+      [revision]: { outcome: 'success', outputs: { head } },
+    }), false);
+    assert.equal(canReview(() => false, {
+      providers: { outcome: 'success' },
       [revision]: { outcome: 'failure', outputs: { head } },
     }), false);
     assert.equal(canReview(() => false, {
+      providers: { outcome: 'success' },
       [revision]: { outcome: 'success', outputs: { head: '' } },
     }), false);
     assert.equal(canReview(() => true, {
+      providers: { outcome: 'success' },
       [revision]: { outcome: 'success', outputs: { head } },
     }), false);
   }
@@ -1913,7 +1936,7 @@ test('the untrusted author route only consumes standalone pause commands and nev
       assert.deepEqual(result, {});
       const github = { event_name: 'issue_comment' };
       const revision = { outcome: 'success', outputs: { head: '', manual_summary: '', ...result } };
-      const steps = { revision, retry_revision: { outcome: 'skipped', outputs: { head: '' } } };
+      const steps = { providers: { outcome: 'skipped' }, revision, retry_revision: { outcome: 'skipped', outputs: { head: '' } } };
       assert.deepEqual(canRunModel.map((canRun) => canRun(github, steps, () => false)), [false, false, false, false]);
     };
 
@@ -2144,7 +2167,7 @@ test('automatic reviews and authorized review or RC comments share a queue', () 
 
 test('the workflow validates empty output and only marks a verified revision complete', () => {
   const validator = stepDefinition('Validate PR-Agent review');
-  assert.match(validator, /if: \$\{\{ !cancelled\(\) && steps\.revision\.outputs\.head != '' \}\}/u);
+  assert.match(validator, /if: \$\{\{ !cancelled\(\) && steps\.providers\.outcome == 'success' && steps\.revision\.outputs\.head != '' \}\}/u);
   assert.match(validator, /REVIEW_RESULT: \$\{\{ steps\.pr_agent\.outputs\.review \}\}/u);
   assert.match(workflow, /GITHUB_ACTION_CONFIG__ENABLE_OUTPUT: "true"/u);
   const completion = workflow.split('      - name: Confirm completed automatic review ')[1];
@@ -2265,6 +2288,9 @@ test('the workflow retries both tools once with the same pinned image and valida
   assert.equal(uses.exec(summary)?.[1], image);
   assert.equal(uses.exec(retrySummary)?.[1], image);
   assert.equal(uses.exec(retry)?.[1], image);
+  assert.match(summary, /with: &pr_agent_entrypoint\n {10}entrypoint: \/app\/\.venv\/bin\/python/u);
+  assert.match(retrySummary, /with: \*pr_agent_entrypoint/u);
+  assert.match(retry, /with: \*pr_agent_entrypoint/u);
   assert.match(retrySummary, /env: \*pr_agent_summary_env/u);
   assert.match(retry, /env: \*pr_agent_env/u);
   const recheck = stepDefinition('Validate refreshed PR-Agent review');

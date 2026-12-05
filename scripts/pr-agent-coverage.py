@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -308,14 +308,50 @@ def route_request(request, routes, env=os.environ):
     routed = dict(request)
     routed["model"] = route.get("model") or request.get("model")
     if route.get("api_base"):
-        routed.setdefault("api_base", route["api_base"])
+        routed["api_base"] = route["api_base"]
     key_env = route.get("key_env")
-    if key_env and not routed.get("api_key"):
-        routed["api_key"] = env.get(key_env, "")
+    key = (env.get(key_env) or "").strip() if key_env else ""
+    if not key:
+        raise ValueError(f"Missing review provider key: {key_env or 'key_env'}")
+    routed["api_key"] = key
+    effort = route.get("review_reasoning_effort")
+    if effort and env.get("PR_AGENT_COVERAGE_PATH") and routed.get("reasoning_effort") == "low":
+        routed["reasoning_effort"] = effort
     headers = {**(routed.get("extra_headers") or {}), **(route.get("headers") or {})}
     if headers:
         routed["extra_headers"] = headers
     return routed
+
+
+@contextmanager
+def model_route_scope(handler_type):
+    """Route completions for both summary and review, independently of coverage."""
+    routes = model_routes()
+    if not routes:
+        yield
+        return
+    complete = handler_type._get_completion
+    output_limit = handler_type._resolve_output_token_limit
+
+    async def routed_completion(handler, **request):
+        return await complete(handler, **route_request(request, routes))
+
+    def routed_output_limit(handler, model, openrouter_model):
+        configured = output_limit(handler, model, openrouter_model)
+        provider_cap = routes.get(model, {}).get("max_output_tokens")
+        if type(provider_cap) is not int or provider_cap <= 0:
+            return configured
+        # The pinned handler uses this resolver for both input headroom and the
+        # output limit on the wire. A smaller summary budget still takes priority.
+        return min(configured, provider_cap) if configured else provider_cap
+
+    handler_type._get_completion = routed_completion
+    handler_type._resolve_output_token_limit = routed_output_limit
+    try:
+        yield
+    finally:
+        handler_type._get_completion = complete
+        handler_type._resolve_output_token_limit = output_limit
 
 
 @dataclass
@@ -341,7 +377,6 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
     prepare = reviewer_type._prepare_pr_review
     delta = context if context and context["mode"] == "incremental" else None
     prompt_context = review_context_text(delta) if delta else ""
-    routes = model_routes()
 
     async def observe_prediction(reviewer, model, patches_diff=None):
         diff = reviewer.patches_diff if patches_diff is None else patches_diff
@@ -362,7 +397,7 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
         attempt = current.get()
         if attempt is not None:
             attempt.calls += 1
-        result = await complete(handler, **route_request(request, routes))
+        result = await complete(handler, **request)
         if attempt is not None and attempt.reviewer.ai_handler is handler and result[1] == "stop":
             try:
                 if attempt.file_metadata is not None and diff_in_messages(
@@ -831,11 +866,12 @@ def main():
             run()
 
     try:
-        if context is None:
-            observe()
-        else:
-            run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing,
-                                    Path(path) if path else None, invocation)
+        with model_route_scope(LiteLLMAIHandler):
+            if context is None:
+                observe()
+            else:
+                run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing,
+                                        Path(path) if path else None, invocation)
     except RevisionMismatch as mismatch:
         # The guard already recorded the reason; repeat it here in case an
         # upstream layer swallowed the exception before it reached this frame.

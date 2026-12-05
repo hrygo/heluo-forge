@@ -10,8 +10,8 @@ run-name: >-
 #
 # Set PR_AGENT_ENABLED=true to enable. Configure at least one provider secret:
 # OPENAI_API_KEY (native OpenAI) and/or OPENCODE_GO_API_KEY (OpenCode Go, an
-# OpenAI-compatible subscription gateway). Both are probed before review and
-# only a healthy provider is used; the other one becomes the in-run fallback.
+# OpenAI-compatible subscription gateway). With Go first and healthy, OpenAI
+# is reserved for in-run fallback and skips the paid startup probe.
 # PR_AGENT_PROVIDER_ORDER (for example `openai,opencode_go`) chooses which
 # healthy provider is tried first.
 # GitHub compares strings ignoring case. A skipped job still appears as a
@@ -98,9 +98,7 @@ jobs:
       CONFIG__REASONING_EFFORT: "low"
       CONFIG__MAX_OUTPUT_TOKENS: "32000"
       CONFIG__NO_TEMPERATURE_MODELS: "gpt-6.2-sol,deepseek-v4.1-flash"
-      CONFIG__REASONING_EFFORT: "medium"
       CONFIG__MAX_MODEL_TOKENS: "64000"
-      CONFIG__MAX_OUTPUT_TOKENS: "12000"
       CONFIG__MAX_COMMITS_TOKENS: "200"
       CONFIG__AI_TIMEOUT: "180"
       CONFIG__NUM_RETRIES: "1"
@@ -137,8 +135,17 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
 
+      - name: Capture PR revision
+        id: revision
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_AGENT_COVERAGE_INVOCATION: initial
+          PR_AGENT_REVIEW_CONTEXT_PATH: .pr-agent-review-context-${{ github.run_id }}-${{ github.run_attempt }}-initial.json
+        run: &capture_revision node scripts/pr-agent-workflow.mjs capture
+
       - name: Select review provider
         id: providers
+        if: ${{ steps.revision.outputs.head != '' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
@@ -148,17 +155,12 @@ jobs:
           PR_AGENT_SESSION: ${{ format('pr-{0}', github.event.workflow_run.pull_requests[0].number || github.event.issue.number || github.run_id) }}
         run: node scripts/pr-agent-providers.mjs
 
-      - name: Capture PR revision
-        id: revision
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_AGENT_COVERAGE_INVOCATION: initial
-          PR_AGENT_REVIEW_CONTEXT_PATH: .pr-agent-review-context-${{ github.run_id }}-${{ github.run_attempt }}-initial.json
-        run: &capture_revision node scripts/pr-agent-workflow.mjs capture
-
       - name: Run PR-Agent summary
-        if: ${{ steps.revision.outputs.head != '' && (github.event_name == 'workflow_run' || steps.revision.outputs.manual_summary == 'true') }}
+        if: ${{ steps.providers.outcome == 'success' && steps.revision.outputs.head != '' && (github.event_name == 'workflow_run' || steps.revision.outputs.manual_summary == 'true') }}
         uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe # 0.50.0-github_action
+        with: &pr_agent_entrypoint
+          entrypoint: /app/.venv/bin/python
+          args: /github/workspace/scripts/pr-agent-coverage.py
         env: &pr_agent_summary_env
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -177,17 +179,15 @@ jobs:
           GITHUB_ACTION_CONFIG__PUSH_COMMANDS: "/describe"
 
       - name: Begin native review
-        if: ${{ !cancelled() && steps.revision.outputs.review_context != '' }}
+        if: ${{ !cancelled() && steps.providers.outcome == 'success' && steps.revision.outputs.review_context != '' }}
         run: echo 'Native PR review started.'
 
       # The summary step can fail the job without preventing review of the PR.
       - name: Run PR-Agent
         id: pr_agent
-        if: ${{ !cancelled() && steps.revision.outcome == 'success' && steps.revision.outputs.head != '' && steps.revision.outputs.manual_summary != 'true' }}
+        if: ${{ !cancelled() && steps.providers.outcome == 'success' && steps.revision.outcome == 'success' && steps.revision.outputs.head != '' && steps.revision.outputs.manual_summary != 'true' }}
         uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe # 0.50.0-github_action
-        with: &pr_agent_entrypoint
-          entrypoint: /app/.venv/bin/python
-          args: /github/workspace/scripts/pr-agent-coverage.py
+        with: *pr_agent_entrypoint
         env: &pr_agent_env
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -218,7 +218,7 @@ jobs:
 
       - name: Validate PR-Agent review
         id: validation
-        if: ${{ !cancelled() && steps.revision.outputs.head != '' }}
+        if: ${{ !cancelled() && steps.providers.outcome == 'success' && steps.revision.outputs.head != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_TITLE: ${{ github.event.issue.title }}
@@ -247,20 +247,21 @@ jobs:
         run: *capture_revision
 
       - name: Retry PR-Agent summary
-        if: ${{ !cancelled() && github.event_name == 'workflow_run' && steps.retry_revision.outputs.head != '' }}
+        if: ${{ !cancelled() && steps.providers.outcome == 'success' && github.event_name == 'workflow_run' && steps.retry_revision.outputs.head != '' }}
         uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe # 0.50.0-github_action
+        with: *pr_agent_entrypoint
         env: *pr_agent_summary_env
 
       - name: Retry PR-Agent
         id: pr_agent_retry
-        if: ${{ !cancelled() && steps.retry_revision.outcome == 'success' && steps.retry_revision.outputs.head != '' }}
+        if: ${{ !cancelled() && steps.providers.outcome == 'success' && steps.retry_revision.outcome == 'success' && steps.retry_revision.outputs.head != '' }}
         uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe # 0.50.0-github_action
         with: *pr_agent_entrypoint
         env: *pr_agent_env
 
       - name: Validate refreshed PR-Agent review
         id: retry_validation
-        if: ${{ !cancelled() && steps.validation.outputs.retry == 'true' && steps.retry_revision.outputs.head != '' }}
+        if: ${{ !cancelled() && steps.validation.outputs.retry == 'true' && steps.retry_revision.outputs.head != '' && steps.providers.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REVIEW_RESULT: ${{ steps.pr_agent_retry.outputs.review }}
