@@ -171,6 +171,17 @@ MOCK_IAM_INTERACTIVE=1 MOCK_IAM_ACCESS_TTL_SECONDS=90 node scripts/probe/mock-ia
 3. 同一台机器的普通浏览器打开 `http://127.0.0.1:5599/mock/business`，用相同账号与验证码登录。确认页面显示相同主体，再选择“退出业务会话”，应回到浏览器登录表单。记录退出时间。端口以本次联调包配置为准。
 4. 保持桌面应用开启，等待退出后首次计划续期。使用默认刷新配置时，90 秒有效期的后台续期约每 45 秒触发一次。从 `DSH_HOME` 下的 `logs/forge-iam-session-renewal.jsonl` 核对同一 `renewalId` 的 `renewal-fired` 和 `refresh-committed`，确认触发时间晚于业务退出时间。确认桌面保持已登录，再从工作台发起一条新请求并取得模拟回复。
 
+### Linux DEB 静态 hosts 验收
+
+在仅有回环网络的 Linux 测试环境中，用全新的普通用户目录验证 DEB 首启与桌面交互。静态映射写在该环境的 `/etc/hosts`。记录发行版、架构和桌面启动方式。
+
+1. 从同一发布运行核对 DEB 的版本、架构、SHA-256 和员工包来源回执。用包管理器安装到默认目录 `/opt/Heluo Forge Enterprise`。记录目录与随包交付文件的属主和权限，以及 `dpkg -V heluo-forge-enterprise` 的初始结果。
+2. 按[静态 hosts 示例](#使用静态-hosts-域名)配置回环映射。用 `getent hosts iam.forge.test` 检查示例域名，也用 `getent hosts` 核对待验 Discovery 域名映射前后的结果。
+3. 测试包按[模拟服务步骤](#启动模拟服务)启动。复测正式 DEB 时，隔离环境内的 Discovery 夹具按随包配置监听对应回环端口，只响应 Discovery 路径的匿名 GET，并返回公开 OIDC 元数据及与包内绑定匹配的客户端认证方式。先做匿名探测，再核对正式安装器自身的 Discovery 请求收到 HTTP 200。交互使用独立的模拟 IAM、合成账号和测试网关。
+4. 从桌面入口以普通用户启动。观察首启安装完成和内置 DSH 工作台就绪，退出后再启动并核对会话复用。复查安装目录与交付文件的属主、权限和 `dpkg -V` 结果。
+5. 在工作台点击以新窗口方式打开的同源链接，核对当前视图、查询参数和片段。复制账号菜单诊断、对话文本和合成 PNG，从系统剪贴板读回。将系统剪贴板的文本和截图分别粘贴到对话输入框，核对文本和图片附件预览。
+6. 记录制品来源、解析结果、Discovery 状态、首启与交互结论，按下节清理测试环境。真实企业 IAM 按[打包计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#v0138-linux-deb-验收)在目标机单独取证。
+
 ### 停止与清理
 
 在模拟器终端按 `Ctrl+C`，删除本次添加的静态 hosts 条目。在本次 Windows PowerShell 中执行 `Remove-Item Env:MOCK_IAM_HOSTNAME` 可恢复该会话的默认配置。测试交付包产生的本地数据按隔离 profile 管理。
