@@ -368,7 +368,7 @@ test('失败页首屏指引匹配可用操作', () => {
     { params: { code: 'PROFILE_INCOMPATIBLE' }, button: null, summary: '如需协助，请复制诊断信息给管理员。' },
     { params: { code: 'UPDATE_REQUIRED' }, button: null, summary: '正在检查或下载强制更新，请稍候。' },
     { params: { code: 'UPDATE_REQUIRED', action: 'retry-update' }, button: '重试下载更新', summary: '请检查网络连接后重试下载更新。' },
-    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED' }, button: '重试企业配置', summary: '小原暂时连不上企业身份服务（IAM），请确认已连接企业网络或 VPN。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', reason: 'CERT_HAS_EXPIRED' }, button: '重试企业配置', summary: '企业配置未完成。请展开详情，按原因和处理办法操作。' },
     { params: { code: 'START_TIMEOUT', action: 'retry-workspace' }, button: '重新检查并启动', summary: '本机服务没有启动成功，可直接重试。' },
   ];
   const rendered = cases.map(({ params }) => {

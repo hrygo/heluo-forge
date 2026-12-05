@@ -1014,6 +1014,9 @@ test('覆盖安装先暂存旧交付归档，解压新版后恢复原引用路�
   const savedLocation = section.indexOf('WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}.heluo-archives" InstallLocation');
   const readSavedLocation = section.indexOf('ReadRegStr $heluoPreviousInstallDir SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}.heluo-archives" InstallLocation');
   const clearSavedLocation = section.indexOf('DeleteRegValue SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}.heluo-archives" InstallLocation');
+  const uninstallString = section.indexOf('ReadRegStr $R7 SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" UninstallString');
+  assert.ok(uninstallString > readLocation && uninstallString < readSavedLocation);
+  assert.match(section.slice(uninstallString, readSavedLocation), /Call GetFileParent\n\s*Pop \$heluoPreviousInstallDir/u);
   assert.ok(readSavedLocation > readLocation && readSavedLocation < preserve);
   assert.ok(savedLocation > readSavedLocation && savedLocation < preserve);
   assert.ok(clearSavedLocation > restore);

@@ -309,6 +309,15 @@ export function readEmbeddedDshVersion(lockPath) {
   }
 }
 
+/** A replacement must not leave earlier setup evidence valid after it begins. */
+export function invalidatePreviousFirstRunMarker(path, manifestDigest) {
+  const marker = readFirstRunMarker(path);
+  if (marker !== null && marker.manifestDigest !== manifestDigest) {
+    try { rmSync(path, { force: true }); }
+    catch { fail('FIRST_RUN_MARKER', 'the previous first-run record could not be cleared before replacement'); }
+  }
+}
+
 /** The record of a completed first run, or null when there is none that can be trusted. */
 export function readFirstRunMarker(path) {
   try {

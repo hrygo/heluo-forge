@@ -1214,6 +1214,34 @@ test('a verified desktop install awaiting IAM offers setup retry without claimin
   assert.equal(page.loads.length, 1);
 });
 
+test('a deferred upgrade invalidates the old first-run marker before changing packages', async (t) => {
+  const markerPath = join(temp(t), 'first-run.json');
+  const profile = 'heluo-desktop';
+  const old = world(t, { profile, markerPath });
+  assert.equal((await old.shell.outcome).started, true);
+  const newer = world(t, {
+    profile, markerPath, version: '1.2.4',
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host', 'defer-iam-discovery'],
+      FOUNDATION_CONTRACT_VERSION: 1,
+      DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+      async runInit() {
+        assert.equal(existsSync(markerPath), false, 'an interrupted replacement cannot reuse the old completion marker');
+        return { code: 0, result: {
+          ok: true, profile, status: 'installed', clientSecret: 'pending-discovery',
+          iamDiscovery: { code: 'IAM_DISCOVERY_FAILED' },
+          artifact: { identity: 'confirmed' }, verified: { foundation: true, dumpConfig: true, profileAligned: true },
+          forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' },
+        } };
+      },
+    }),
+  });
+  assert.deepEqual(await newer.shell.outcome, { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true });
+  const restored = world(t, { profile, markerPath, assets: old.pkg.directory });
+  assert.equal((await restored.shell.outcome).started, true);
+  assert.equal(restored.installs.length, 1, 'the old delivery must reconcile the installed profile again');
+});
+
 test('a package whose first run is done is not installed again; a changed one is', async (t) => {
   const first = world(t);
   assert.equal((await first.shell.outcome).started, true);
