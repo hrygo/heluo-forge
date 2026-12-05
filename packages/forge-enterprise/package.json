@@ -27,7 +27,9 @@
   "exports": {
     ".": "./src/index.mjs",
     "./compaction-defaults": "./src/compaction-defaults.mjs",
+    "./compaction-defaults/icon": "./icon.svg",
     "./managed-plugins": "./src/managed-plugins.mjs",
+    "./managed-plugins/icon": "./icon.svg",
     "./package.json": "./package.json",
     "./reflow": "./src/reflow.mjs",
     "./locale/*.json": "./locale/*.json",
