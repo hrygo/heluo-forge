@@ -1179,7 +1179,14 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
   rmSync(secret.path, { force: true });
   if (release.desktopArchiveStaged === true) removeLegacyDesktopSecret(release, lines);
   lines.push(`IAM 客户端密钥：已写入本机凭据库（issuer ${issuer}，引用 ${secret.binding.clientSecretRef}），交付目录内密钥文件已删除`);
-  return reboundFrom === undefined ? { status: 'provisioned' } : { status: 'provisioned', reboundFrom };
+  const scope = [issuer, secret.binding.clientId, secret.binding.clientAuthMethod, secret.binding.clientSecretRef];
+  return {
+    status: 'provisioned',
+    ...(reboundFrom === undefined ? {} : { reboundFrom }),
+    ...(release.desktopArchiveStaged === true ? {
+      scopeDigest: createHash('sha256').update(JSON.stringify(scope)).digest('hex'),
+    } : {}),
+  };
   return { status: 'provisioned' };
 }
 
@@ -2076,7 +2083,14 @@ function checkDesktopSecretSource(secret) {
   try {
     if (!lstatSync(secret.path).isFile()) throw new Error();
     accessSync(dirname(secret.path), constants.W_OK);
-    if (process.platform === 'win32') accessSync(secret.path, constants.W_OK);
+    if (process.platform === 'win32') {
+      accessSync(secret.path, constants.W_OK);
+      // fs.access cannot test Windows ACLs. Exercise create and delete in the
+      // ordinary inherited ACL before any profile or credential write.
+      const probe = join(dirname(secret.path), `.heluo-write-probe-${randomUUID()}`);
+      writeFileSync(probe, '', { flag: 'wx', mode: 0o600 });
+      unlinkSync(probe);
+    }
   } catch {
     throw new InitError(
       'IAM_SECRET_DELIVERY_NOT_WRITABLE',
@@ -2755,6 +2769,7 @@ export async function runInit(input = {}) {
           verified: verification.verified,
           ...(foundation === null ? {} : { forgeEnterprise: foundation }),
           clientSecret: secret.status,
+          ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
           ...registration,
           artifact: { ...artifact, identity: enterprisePlan.identity.identity },
           ...engineeringResultOf(engineeringPlan?.identity?.identity),
@@ -2992,6 +3007,7 @@ export async function runInit(input = {}) {
         ...(replacing === null ? {} : { previousVersion: replacing }),
         verified: verification.verified,
         clientSecret: secret.status,
+        ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
         ...registration,
         artifact: { ...artifact, identity: identity.identity, detail: identity.detail },
         ...engineeringResultOf(identities.get(ENGINEERING_PACKAGE)?.identity),

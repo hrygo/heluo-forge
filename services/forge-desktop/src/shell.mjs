@@ -397,7 +397,10 @@ export function startShell(electron, options) {
       // check together with the installer, rather than leaving an independent child.
       await verifyWorkspace?.();
       const secretDeliveryDigest = outcome.result.clientSecret === 'provisioned' ? assets.secretDeliveryDigest : null;
-      if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, secretDeliveryDigest }) === null) {
+      if (writeFirstRunMarker(markerPath, {
+        manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, secretDeliveryDigest,
+        clientSecretScopeDigest: outcome.result.clientSecretScopeDigest,
+      }) === null) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }
       record(firstRunDone({ at: now(), outcome }));
@@ -651,7 +654,10 @@ export function startShell(electron, options) {
       beforeStart: async (signal) => {
         const verified = await verifyWorkspace?.(signal);
         signal.throwIfAborted();
-        discardRestoredDeliverySecret({ candidates: assetsCandidates, markerPath, profile });
+        const discarded = await discardRestoredDeliverySecret({
+          candidates: assetsCandidates, markerPath, profile, profileDir: resolvedProfileDir(), scriptExec: options.scriptExec, signal,
+        });
+        if (discarded === false) record('覆盖安装的 IAM 交付文件已保留。请管理员核查当前凭据及交付绑定。');
         return verified;
       },
       spawn: spawnProfile,

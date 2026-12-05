@@ -47,7 +47,7 @@ function employeePackage(directory, { version = '1.2.3', cli = false, cliHelper 
   };
   put('installer/init-enterprise-plugin.mjs', 'export async function runInit() {}\n');
   put('enterprise-plugin/private-release.json', '{"schema":"heluo-private-release/1"}\n');
-  put('enterprise-plugin/client-secret.json', '{"schema":"heluo-client-secret/1"}\n');
+  put('enterprise-plugin/client-secret.json', '{"schema":"heluo-client-secret/1","clientSecretRef":"fixture-secret"}\n');
   put(SECRET, 'synthetic-client-secret-value');
   put(TARBALL, 'tarball bytes');
   const launcher = cli ? {
@@ -495,7 +495,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -517,6 +517,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     cliNode,
     ...(resolveEnv === undefined ? { env: { PATH: '/usr/bin' } } : { resolveEnv }),
     exec,
+    scriptExec,
     loadInstaller: loadInstaller ?? (() => asInstallerModule(installer ?? (async (input) => {
       installs.push(input);
       pkg.consumeSecret();
@@ -1189,15 +1190,27 @@ test('reinstalling the same desktop delivery removes its consumed plaintext with
   const markerPath = join(root, 'first-run.json');
   const secretPath = join(pkg.directory, SECRET);
   const original = readFileSync(secretPath);
-  const options = { assets: pkg.directory, markerPath, profile: 'heluo-desktop' };
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  let credentialPresent = false;
+  const scopeDigest = 'a'.repeat(64);
+  const options = { assets: pkg.directory, markerPath, profile: 'heluo-desktop', profileDir, scriptExec: async (args) => {
+    assert.deepEqual(args.slice(1), ['--verify-delivery-client-secret', 'fixture-secret', scopeDigest]);
+    return { code: credentialPresent ? 0 : 4 };
+  } };
   const first = world(t, { ...options, installer: async () => {
     pkg.consumeSecret();
-    return { code: 0, result: { ok: true, status: 'installed', clientSecret: 'provisioned' } };
+    return { code: 0, result: { ok: true, status: 'installed', clientSecret: 'provisioned', clientSecretScopeDigest: scopeDigest } };
   } });
   assert.equal((await first.shell.outcome).started, true);
   const proof = readFirstRunMarker(markerPath);
 
   writeFileSync(secretPath, original);
+  const noCredential = world(t, { ...options, loadInstaller: () => assert.fail('no implicit provisioning') });
+  assert.equal((await noCredential.shell.outcome).started, true);
+  assert.deepEqual(readFileSync(secretPath), original, 'retain the delivered key while the stored binding is unknown');
+
+  credentialPresent = true;
   const reinstalled = world(t, { ...options, loadInstaller: () => assert.fail('no provisioning replay') });
   assert.equal((await reinstalled.shell.outcome).started, true);
   assert.equal(existsSync(secretPath), false);

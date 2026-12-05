@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { createDefaultBackend } from './backend-registry.mjs';
 import { createKeychainProvider, KeychainProviderError, namespacePrefixes } from './provider.mjs';
 import { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
-import { createIamClientSecretSource, readIamSession, storeIamClientSecret } from './iam-client-secret.mjs';
+import { createIamClientSecretSource, matchesDeliveryClientSecret, readIamSession, storeIamClientSecret } from './iam-client-secret.mjs';
 import { selectDefaultStoreDirectory } from './default-store-directory.mjs';
 import { activeCliPolicyDirectory, cliSessionForProfile, hasReadyCliIam, prepareCliBinding, withCliManagement } from './cli-binding.mjs';
 import { prepareCliStore } from './cli-store-binding.mjs';
@@ -217,6 +217,10 @@ export async function openCredentialReader({ directory, service, accountPrefix }
     async readIamSession(selectBinding, { desktop = false } = {}) {
       if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');
       return readIamSession(iamClientSecretRecords, recordPrefix, selectBinding, desktop);
+    },
+    async matchesDeliveryClientSecret(ref, digest) {
+      if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');
+      return matchesDeliveryClientSecret(iamClientSecretRecords, recordPrefix, ref, digest);
     },
     close: () => provider.close(),
   });

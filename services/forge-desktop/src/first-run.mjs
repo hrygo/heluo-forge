@@ -351,7 +351,7 @@ export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion
 }
 
 /** Delete a re-extracted copy of the delivery plaintext already consumed by this profile. */
-export function discardRestoredDeliverySecret({ candidates, markerPath, profile }) {
+export async function discardRestoredDeliverySecret({ candidates, markerPath, profile, profileDir, scriptExec, signal }) {
   const marker = readFirstRunMarker(markerPath);
   if (marker?.profile !== profile || !SHA256.test(marker.secretDeliveryDigest ?? '')) return;
   const candidate = identifyEmployeePackage({ candidates });
@@ -362,21 +362,30 @@ export function discardRestoredDeliverySecret({ candidates, markerPath, profile 
   if (assets.manifestDigest !== marker.manifestDigest || assets.secretDeliveryDigest !== marker.secretDeliveryDigest) {
     fail('IAM_SECRET_DELIVERY_CHANGED', 'the re-extracted IAM delivery differs from the verified delivery already consumed by this profile');
   }
+  if (typeof profileDir !== 'string' || typeof scriptExec !== 'function' || !SHA256.test(marker.clientSecretScopeDigest ?? '')) return false;
+  const { clientSecretRef } = JSON.parse(readFileSync(join(assets.directory, CLIENT_SECRET_BINDING_PATH), 'utf8'));
+  if (typeof clientSecretRef !== 'string') return false;
+  const cli = join(profileDir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const proof = await scriptExec([cli, '--verify-delivery-client-secret', clientSecretRef, marker.clientSecretScopeDigest], { timeout: 5_000 });
+  signal.throwIfAborted();
+  if (proof?.code !== 0) return false;
   try {
     rmSync(path, { force: true });
+    return true;
   } catch {
     fail('IAM_SECRET_DELIVERY_NOT_WRITABLE', 'the re-extracted IAM delivery file could not be removed');
   }
 }
 
 /** Write the record of a completed first run and read it back; null if it did not land. */
-export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion = null, secretDeliveryDigest = null }) {
+export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion = null, secretDeliveryDigest = null, clientSecretScopeDigest = null }) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const payload = {
     schema: MARKER_SCHEMA,
     manifestDigest,
     profile,
-    ...(SHA256.test(secretDeliveryDigest ?? '') ? { secretDeliveryDigest } : {}),
+    ...(SHA256.test(secretDeliveryDigest ?? '') && SHA256.test(clientSecretScopeDigest ?? '')
+      ? { secretDeliveryDigest, clientSecretScopeDigest } : {}),
     ...(typeof dshVersion === 'string' && dshVersion !== '' ? { dshVersion } : {}),
   };
   writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
