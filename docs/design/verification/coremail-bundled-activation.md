@@ -655,6 +655,10 @@ Windows 11 ARM64 来宾机使用 x64 仿真和包内 Node `24.21.0`，运行 13 
 
 在 macOS arm64、Node `24.21.0` 和隔离用户目录上，从正式 Unix 安装归档解出离线运行时，复用上游现有用例验证内嵌的同版 `dsh-mail` 适配器。4 项通过，覆盖等待挂载时切换会话、证明到期、撤权后拒绝旧工具及在途 HTTP，以及另一 profile 继续可用。Forge 的 `tests/coremail-installation.test.mjs` 在同版 Node 上 5 项通过，确认 Host 传入取消信号和有效性判据。适配器用例使用回环服务和合成会话，正式员工包的原生宿主验收继续按 S2–S3 执行。
 
+同日使用原生 macOS arm64 DSH `0.2.2-rc.5`、Node `24.21.0` 和 Chromium 复跑上游 `test/coremail-shared-first-run.test.js` 的首次安装用例，约 23 秒通过。隔离签名闭包驱动实际 Coremail Worker。离线准备保持服务未启动，合成账号完成本机连接后，Web 和 Desktop 读取同一实例。撤回 Web 后，旧工具被拒绝、HTTP 入口返回 404，Desktop 仍返回 200。Web 重挂载后，旧页面返回 403，新页面可用。两端释放后实例退出。网络只放行回环，测试未访问真实邮箱。
+
+使用独立开发公钥回读正式 `v1.24.3` 的签名归档，将离线运行时内的受管模块、CLI 入口及邮件 Client 共 25 件与原生用例的输入逐字节对照，全部一致。原生用例使用本机隔离签名闭包，目标员工包的生产签发与安装验收仍按 S2–S3 执行。
+
 ### 首批目标签发原件审计
 
 2026-12-05，通过上游 `coremail-forge-release.js lock`、`stage` 和 `audit` 核验正式 Latest `v1.24.3`。按同一 Release ID 暂存 8 件原件，使用既有试装交付的独立公钥验证 Unix 和 Windows 的 `development` 索引。两端审计读到完整离线运行时、`coremail-managed-v2` 和同版 `dsh-mail`。输入仅含上游 Release 原件，目标审计列出 Node、Chromium、原生依赖清单、分发授权证据与平台回执五类缺项。
