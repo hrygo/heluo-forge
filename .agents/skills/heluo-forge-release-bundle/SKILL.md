@@ -1,6 +1,6 @@
 ---
 name: heluo-forge-release-bundle
-description: 制作或核对 Heluo Forge 企业员工包、桌面安装包及站点草稿资产。用于 release-bundle 的 tag 构建、草稿资产核对或本机两段式制包。
+description: 制作或核对 Heluo Forge 企业员工包、桌面安装包及站点草稿资产。用于 release-bundle 的 tag 构建、草稿资产核对或本机两段式制包；不用于用户场景回归、缺陷修复与运行恢复。
 ---
 # 企业 DSH 交付包制作
 

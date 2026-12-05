@@ -84,16 +84,48 @@ test('a missing referenced path fails', (t) => {
   assert.match(errors[0], /references\/missing\.md/u);
 });
 
-test('a valid minimal skill passes, including an existing reference and a non-checked URL', (t) => {
+test('a valid minimal skill passes, including an existing reference, an anchor and a non-checked URL', (t) => {
   const root = tempRoot(t);
   writeSkill(root, {
     directory: 'valid-skill',
-    body: '# 有效技能\n\n见 [参考](references/guide.md) 与 [发布页](https://example.invalid/release) 以及 [锚点](#用途)。\n',
+    body: '# 有效技能\n\n见 [参考](references/guide.md#用法) 与 [发布页](https://example.invalid/release) 以及 [锚点](#有效技能)。\n',
   });
-  put(root, '.agents/skills/valid-skill/references/guide.md', '# 参考\n');
+  put(root, '.agents/skills/valid-skill/references/guide.md', '# 参考\n\n## 用法\n');
   const { errors, counts } = checkSkills(root);
   assert.deepEqual(errors, []);
   assert.equal(counts.skills, 1);
+});
+
+test('an anchor that matches no heading in the referenced document fails', (t) => {
+  const root = tempRoot(t);
+  writeSkill(root, {
+    directory: 'anchored-skill',
+    body: '# 锚点技能\n\n见 [参考](references/guide.md#缺失)。\n',
+  });
+  put(root, '.agents/skills/anchored-skill/references/guide.md', '# 参考\n');
+  const { errors } = checkSkills(root);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /fragment "#缺失" matches no heading/u);
+});
+
+test('a self anchor that matches no heading of the same document fails', (t) => {
+  const root = tempRoot(t);
+  writeSkill(root, {
+    directory: 'self-anchor-skill',
+    body: '# 锚点技能\n\n见 [锚点](#用途)。\n',
+  });
+  const { errors } = checkSkills(root);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /fragment "#用途" matches no heading/u);
+});
+
+test('a broken link inside a reference document fails', (t) => {
+  const root = tempRoot(t);
+  writeSkill(root, { directory: 'reference-skill', body: '# 参考技能\n' });
+  put(root, '.agents/skills/reference-skill/references/guide.md', '# 参考\n\n见 [手册](../missing.md)。\n');
+  const { errors } = checkSkills(root);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /\.\.\/missing\.md/u);
 });
 
 test('quoted frontmatter scalars are read like the clause loader', (t) => {
