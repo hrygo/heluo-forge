@@ -84,7 +84,8 @@
   }
   [hidden] { display: none !important; }
   .progress {
-    margin: 22px auto 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    margin: 22px auto 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+    list-style: none;
     max-width: 480px; text-align: center;
   }
   .progress-step {
@@ -95,14 +96,10 @@
   .progress-step.is-done {
     border-color: var(--done-border); background: var(--done-bg); color: var(--ink);
   }
+  .progress-step.is-done::before { content: "✓ "; color: var(--navy); }
   .progress-step.is-active {
     border-color: var(--accent); background: var(--pill-bg); color: var(--ink); font-weight: 600;
     box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.12);
-  }
-  .progress-step.is-active strong { animation: heluoPulse 1.8s ease-in-out infinite; }
-  @keyframes heluoPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
-  .progress-step strong {
-    display: block; font-size: 11px; letter-spacing: 0.06em; color: var(--navy); margin-bottom: 2px;
   }
   .actions {
     margin: 20px auto 0; max-width: 480px; display: flex; flex-wrap: wrap;
@@ -185,7 +182,6 @@
     border: 1px solid var(--card-border); border-radius: 10px;
     background: var(--bg); color: var(--ink); font: 12px/1.6 ui-monospace, monospace;
   }
-  footer { margin-top: 24px; font-size: 12px; color: var(--subtle); letter-spacing: 0.04em; }
 </style>
 </head>
 <body>
@@ -196,15 +192,15 @@
       <img id="mascot" class="mascot" src="./xiaoyuan.png" alt="">
     </div>
     <h1 id="title">正在准备小原办公</h1>
-    <p id="detail">正在同步企业能力与安全环境，片刻即好。</p>
+    <p id="detail">准备好后会自动打开工作台。</p>
     <div class="shimmer-track" id="shimmer" role="progressbar" aria-label="正在启动小原办公" hidden>
       <div class="shimmer-bar"></div>
     </div>
-    <div class="progress" id="progress">
-      <div class="progress-step is-active" data-step="1" data-num="01"><strong>01</strong>准备本地环境</div>
-      <div class="progress-step" data-step="2" data-num="02"><strong>02</strong>装配企业能力</div>
-      <div class="progress-step" data-step="3" data-num="03"><strong>03</strong>启动小原办公</div>
-    </div>
+    <ol class="progress" id="progress" aria-label="启动进度">
+      <li class="progress-step is-active" data-step="1" aria-current="step">检查安装文件</li>
+      <li class="progress-step" data-step="2">应用企业配置</li>
+      <li class="progress-step" data-step="3">打开工作台</li>
+    </ol>
     <div class="actions" id="actions" hidden>
       <button id="retry-btn" class="btn btn-primary" type="button" hidden></button>
       <button id="locate-update" class="btn" type="button" hidden>查看安装包</button>
@@ -234,7 +230,6 @@
       </div>
     </details>
   </div>
-  <footer id="footer">原启新境 · 智能工作台 · 小原办公</footer>
 </main>
 <script>
   const query = new URLSearchParams(location.search);
@@ -258,7 +253,6 @@
   const diagHint = document.getElementById('diag-hint');
   const more = document.getElementById('more');
   const trayHint = document.getElementById('tray-hint');
-  const footer = document.getElementById('footer');
 
   mascot.addEventListener('error', () => {
     if (mascot.dataset.fallback === 'tray') {
@@ -278,8 +272,8 @@
       const isActive = idx === current;
       el.classList.toggle('is-done', isDone);
       el.classList.toggle('is-active', isActive);
-      const badge = el.querySelector('strong');
-      if (badge) badge.textContent = isDone ? '✓' : (el.dataset.num ?? String(idx));
+      if (isActive) el.setAttribute('aria-current', 'step');
+      else el.removeAttribute('aria-current');
     }
   }
   window.__heluoSetStep = applyStep;
@@ -314,13 +308,13 @@
   if (state === 'finishing-setup') {
     progress.hidden = true;
     shimmer.hidden = false;
-    title.textContent = '配置正在收尾';
-    detail.textContent = '企业配置结束后会自动退出。';
+    title.textContent = '正在完成配置';
+    detail.textContent = '配置完成后，小原办公会自动退出。';
   } else if (state === 'starting') {
     progress.hidden = true;
     shimmer.hidden = false;
     title.textContent = '正在启动小原办公';
-    detail.textContent = '正在进入安全工作空间，片刻即好。';
+    detail.hidden = true;
   } else if (state === 'failed' || state === 'waiting-iam') {
     const waitingForIam = state === 'waiting-iam';
     if (!waitingForIam) {
@@ -329,7 +323,6 @@
     }
     progress.hidden = true;
     shimmer.hidden = true;
-    footer.hidden = true;
 
     const code = query.get('code') ?? '';
     const installer = query.get('installer') ?? '';

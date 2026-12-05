@@ -315,7 +315,7 @@ export function startShell(electron, options) {
     const { status, commandPath } = context.cliOutcome;
     const messages = {
       registered: ['命令行工具已启用', '请在新开的终端运行 heluo-forge --session desktop auth whoami --json。如提示绑定不可用，请重启小原办公后重试。'],
-      'path-manual': ['请在终端使用命令行工具的完整路径', `${commandPath}\n\n加上 --session desktop 可指定桌面会话。可从托盘菜单重新修复命令行工具。`],
+      'path-manual': ['终端需要用完整路径运行命令', `命令行工具已安装在以下位置。\n\n${commandPath}\n\n使用 --session desktop 可选择小原办公的会话。`],
       unavailable: ['应用可用，命令行工具未启用', `请从托盘菜单选择「修复命令行工具」，或重启小原办公重试。\n错误码：${code}`],
     };
     const [message, detail] = messages[status];
@@ -344,7 +344,7 @@ export function startShell(electron, options) {
       const outcome = await repairProfileCli({ assets, installer, env, profileDir, cliNode: options.cliNode });
       reportCliOutcome(outcome, { notify });
     }).catch((error) => {
-      reportCliOutcome({ code: error?.code }, { notify: true });
+      reportCliOutcome({ code: error?.code }, { notify });
     }).finally(() => {
       context.cliRepair = null;
       refreshTray();
@@ -417,8 +417,7 @@ export function startShell(electron, options) {
       // The installer's own account is the first-run log's; here is only how it ended.
       log.info('first-run.done', { code: outcome?.code, status: outcome?.result?.status ?? 'UNKNOWN' });
       if (assets.manifest.cli !== undefined) {
-        const cli = outcome.result.cli;
-        reportCliOutcome(cli, { notify: cli?.status !== 'registered' });
+        reportCliOutcome(outcome.result.cli);
       }
       return true;
     });

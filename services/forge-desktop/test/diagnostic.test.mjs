@@ -309,7 +309,7 @@ test('状态页约束：读取明细并只以文本显示，无外链、无脚�
     [page.replace("query.get('diagnose')", "query.get('probe')"), /must read "diagnose"/],
     [page.replace('<details id="more"', '<details id="more" open'), /collapsed by default/],
     [page.replace("document.getElementById(textId).textContent = text;", "document.getElementById(textId).innerHTML = text;"), /must show text only/],
-    [page.replace('</footer>', '<a href="https://corp.example/help">帮助</a></footer>'), /must stay local/],
+    [page.replace('</main>', '<a href="https://corp.example/help">帮助</a></main>'), /must stay local/],
     [page.replace('<script>', '<script src="./status.js">'), /must stay local/],
   ];
   for (const [variant, pattern] of variants) {

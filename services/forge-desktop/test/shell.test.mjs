@@ -1341,7 +1341,36 @@ test('desktop delivery preflight fails before an embedded runtime upgrade archiv
   assert.deepEqual(readdirSync(dirname(profileDir)), [profile]);
 });
 
-test('desktop CLI first-run failure preserves startup and the next launch repairs only registration', async (t) => {
+test('desktop CLI needing PATH setup stays quiet on first launch and shows the path after manual repair', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const cli = { status: 'path-manual', session: 'desktop', commandPath: join(root, 'test home', 'bin', 'heluo-forge') };
+  const fx = world(t, {
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    profileDir,
+    cliNode: join(root, 'app', 'resources', 'node'),
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      runInit: async () => ({ code: 0, result: { ok: true, status: 'installed', cli } }),
+      repairCli: async () => cli,
+    }),
+  });
+
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(fx.messages.length, 0, 'first launch does not show terminal instructions');
+  const action = fx.trays[0].menu.find(({ label }) => label === '修复命令行工具（需要设置 PATH）');
+  assert.equal(action?.enabled, true);
+  action.click();
+  await tick();
+  assert.equal(fx.messages.length, 1);
+  assert.ok(fx.messages[0].detail.includes(cli.commandPath));
+  assert.match(fx.messages[0].detail, /--session desktop/);
+});
+
+test('desktop CLI failures stay quiet during startup and manual repair still reports its result', async (t) => {
   const root = temp(t);
   const pkg = employeePackage(join(root, 'assets'), { cli: true });
   const markerPath = join(root, 'first-run.json');
@@ -1373,8 +1402,6 @@ test('desktop CLI first-run failure preserves startup and the next launch repair
   assert.equal(calls[0].input.desktopArchiveDigest, sha256Of(readFileSync(join(pkg.directory, 'employee-manifest.json'))));
   assert.equal(readFirstRunMarker(markerPath).profile, 'heluo-desktop');
   assert.equal(existsSync(join(pkg.directory, SECRET)), false);
-  assert.match(first.messages[0].message, /命令行工具未启用/);
-  assert.match(first.messages[0].detail, /IAM_CLI_TARGET_UNAVAILABLE/);
 
   failRepair = true;
   const relativeHome = relative(process.cwd(), root);
@@ -1388,17 +1415,23 @@ test('desktop CLI first-run failure preserves startup and the next launch repair
   assert.equal((await second.shell.outcome).started, true);
   assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair']);
   assert.deepEqual(calls[1].input, { ...cli, profileDir, env: repairEnv });
-  assert.match(second.messages[0].message, /命令行工具未启用/);
-  assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /do not echo the underlying value/);
+  assert.deepEqual({ firstLaunch: first.messages.length, nextLaunch: second.messages.length }, { firstLaunch: 0, nextLaunch: 0 });
+  const diagnostic = readFileSync(diagnosticLog, 'utf8');
+  assert.match(diagnostic, /IAM_CLI_TARGET_UNAVAILABLE/);
+  assert.doesNotMatch(diagnostic, /do not echo the underlying value/);
   const action = second.trays[0].menu.find(({ label }) => label === '修复命令行工具（未启用）');
-  assert.ok(action);
-  assert.equal(action.enabled, true);
-
-  failRepair = false;
+  assert.equal(action?.enabled, true);
   action.click();
   await tick();
+  assert.equal(second.messages.length, 1);
+  assert.match(second.messages[0].message, /命令行工具未启用/);
+  assert.match(second.messages[0].detail, /IAM_CLI_TARGET_UNAVAILABLE/);
+
+  failRepair = false;
+  second.trays[0].menu.find(({ label }) => label === action.label).click();
+  await tick();
   assert.equal(second.messages.length, 2);
-  assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair', 'repair']);
+  assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair', 'repair', 'repair']);
   assert.match(second.messages[1].message, /命令行工具已启用/);
   assert.ok(second.trays[0].menu.some(({ label }) => label === '修复命令行工具'));
   assert.equal(second.processes.length, 1);
@@ -1406,8 +1439,9 @@ test('desktop CLI first-run failure preserves startup and the next launch repair
   writeFileSync(join(pkg.directory, 'installer', 'cli-registration.mjs'), 'tampered helper');
   const tampered = world(t, { ...options, loadInstaller: async () => assert.fail('tampered installer assets must not be loaded') });
   assert.equal((await tampered.shell.outcome).started, true);
-  assert.match(tampered.messages[0].detail, /ASSETS_INVALID/);
-  assert.equal(calls.length, 3);
+  assert.equal(tampered.messages.length, 0);
+  assert.match(readFileSync(diagnosticLog, 'utf8'), /ASSETS_INVALID/);
+  assert.equal(calls.length, 4);
 });
 
 test('a failed first run keeps the window on the status page with a tray retry, and no dialog', async (t) => {
