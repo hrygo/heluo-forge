@@ -2487,6 +2487,42 @@ test('a link handed to the system browser is logged by its origin, and its failu
   assert.deepEqual(toldOf(fx, 'external.open-failed'), ['warn external.open-failed {"origin":"https://docs.corp.example","code":"ENOENT"}']);
 });
 
+test('a same-origin link requested in a new window opens inside the ready workbench', async (t) => {
+  const fx = world(t);
+  assert.equal((await fx.shell.outcome).started, true);
+  const page = fx.windows[0].page.webContents;
+  const url = `${ORIGIN}/session/1?tab=files#report`;
+
+  assert.deepEqual(page.open({ url }), { action: 'deny' });
+
+  assert.deepEqual(page.loads, [LAUNCH, url]);
+  assert.equal(page.getURL(), url);
+  assert.deepEqual(fx.externals, []);
+  assert.equal(fx.windows.length, 1);
+});
+
+test('a window request cannot load an IAM entry or turn a form submission into a link', async (t) => {
+  const fx = world(t);
+  assert.equal((await fx.shell.outcome).started, true);
+  const page = fx.windows[0].page.webContents;
+  assert.deepEqual(page.open({ url: `${ORIGIN}/__heluo_desktop_iam__/sign-in` }), { action: 'deny' });
+  assert.deepEqual(page.open({ url: `${ORIGIN}/form`, postBody: { data: [] } }), { action: 'deny' });
+  assert.deepEqual(page.loads, [LAUNCH]);
+  assert.deepEqual(fx.externals, []);
+});
+
+test('a workbench link load failure records the code without the link address', async (t) => {
+  const fx = world(t);
+  assert.equal((await fx.shell.outcome).started, true);
+  const page = fx.windows[0].page.webContents;
+  page.failLoads = 'ERR_CONNECTION_REFUSED';
+  page.open({ url: `${ORIGIN}/session/1?token=synthetic-one-time-code` });
+  await tick();
+
+  assert.deepEqual(toldOf(fx, 'workspace.link-open-failed'), ['warn workspace.link-open-failed {"code":"ERR_CONNECTION_REFUSED"}']);
+  assert.equal(JSON.stringify(fx.entries).includes('synthetic-one-time-code'), false);
+});
+
 test('the update check and its download are logged by their result', async (t) => {
   const fx = world(t, { updater: readyUpdate('open-dmg'), updatePage: '/brand/update.html' });
   assert.equal((await fx.shell.outcome).started, true);

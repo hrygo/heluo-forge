@@ -1439,8 +1439,17 @@ export function startShell(electron, options) {
     content.webContents.on('will-redirect', (event, url) => {
       if (classifyTarget(url, { origin: context.trustedOrigin ?? undefined }) !== 'load') event.preventDefault();
     });
-    content.webContents.setWindowOpenHandler(({ url }) => {
-      guard(url);
+    workspace.setWindowOpenHandler(({ url, postBody }) => {
+      const action = guard(url);
+      if (action === 'load' && postBody == null && context.workspaceLoaded && !context.onStatusPage
+          && !context.quitting && context.updateFeedback?.phase !== 'installing' && !context.updateStopPending) {
+        // Reuse the workbench view and its session for same-origin links.
+        void workspace.loadURL(url).catch((error) => {
+          if (error?.code !== 'ERR_ABORTED') {
+            log.warn('workspace.link-open-failed', { ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
+          }
+        });
+      }
       return { action: 'deny' };
     });
     const isTrustedClipboardPage = (url) => context.onStatusPage
