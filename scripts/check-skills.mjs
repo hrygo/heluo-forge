@@ -4,7 +4,7 @@
  *
  * 只做离线静态检查：发现 `.agents/skills/*` 与 `packages/*\/skills/*` 下的每个
  * `SKILL.md`，核对 frontmatter、命名、描述与单一 H1，并校验技能目录内全部
- * Markdown 的相对链接和标题锚点，以及项目级共享指令的环境依赖。检查器只读且离线，
+ * Markdown 的内联文件链接和标题锚点，并筛查项目级共享指令中的常见个人路径。检查器只读且离线，
  * 发现错误时以非零退出码交给调用方。
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
