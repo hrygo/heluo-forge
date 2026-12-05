@@ -3,12 +3,15 @@
  * Agent Skills 标准检查器（issue #222 工作项 ⑧）。
  *
  * 只做离线静态检查：发现 `.agents/skills/*` 与 `packages/*\/skills/*` 下的每个
- * `SKILL.md`，核对 frontmatter、命名、描述、单一 H1 与正文相对链接。不执行技能、
- * 不联网、不写文件；任何发现都以非零退出码交给调用方，不自动修复。
+ * `SKILL.md`，核对 frontmatter、命名、描述与单一 H1，并校验技能目录内全部
+ * Markdown 的相对链接和标题锚点。不执行技能、不联网、不写文件；任何发现都以
+ * 非零退出码交给调用方，不自动修复。
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { slugify, unfenced } from './lib/doc-rules.mjs';
 
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/u;
 const SKILL_NAME_MAX = 64;
@@ -138,13 +141,15 @@ function countH1(body) {
 }
 
 /**
- * Resolve a markdown link target to a relative file path, skipping URLs,
- * anchors, absolute paths and mail links.
+ * Resolve a markdown link target into a relative path plus its heading anchor,
+ * skipping URLs, absolute paths and mail links. A target that carries only an
+ * anchor resolves against the document it appears in.
  *
  * @param {string} target raw link target
- * @returns {string | undefined} relative path, or undefined when not checked
+ * @returns {{path: string, fragment: string} | undefined} relative path (empty
+ * for a self anchor) and decoded anchor, or undefined when not checked
  */
-function relativeTarget(target) {
+function relativeLink(target) {
   let value = target.trim();
   if (value.startsWith('<')) {
     const end = value.indexOf('>');
@@ -153,31 +158,83 @@ function relativeTarget(target) {
   } else {
     value = value.split(/\s+/u)[0];
   }
+  const hash = value.indexOf('#');
+  const raw = hash === -1 ? '' : value.slice(hash + 1);
+  let fragment = raw;
+  try {
+    fragment = decodeURIComponent(raw);
+  } catch {
+    // Keep the raw anchor so a malformed escape is still reported.
+  }
   value = value.split('#')[0].split('?')[0].trim();
-  if (value.length === 0) return undefined;
+  if (value.length === 0) return fragment.length === 0 ? undefined : { path: '', fragment };
   if (value.startsWith('/') || value.startsWith('\\')) return undefined;
   if (value.startsWith('//')) return undefined;
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(value)) return undefined;
+  let path = value;
   try {
-    return decodeURIComponent(value);
+    path = decodeURIComponent(value);
   } catch {
-    return value;
+    path = value;
   }
+  return { path, fragment };
 }
 
 /**
- * List relative link targets in the body.
+ * List relative link targets in a document.
  *
- * @param {string} body
- * @returns {string[]}
+ * @param {string} text
+ * @returns {{path: string, fragment: string}[]}
  */
-function relativeLinks(body) {
+function relativeLinks(text) {
   const links = [];
-  for (const match of body.matchAll(/!?\[[^\]\n]*\]\(([^)\n]+)\)/gu)) {
-    const target = relativeTarget(match[1]);
-    if (target !== undefined) links.push(target);
+  for (const match of text.matchAll(/!?\[[^\]\n]*\]\(([^)\n]+)\)/gu)) {
+    const link = relativeLink(match[1]);
+    if (link !== undefined) links.push(link);
   }
   return links;
+}
+
+/**
+ * Collect the heading anchors a document declares. The slug rule is shared with
+ * the documentation checker so both agree on what an anchor resolves to.
+ *
+ * @param {string} file absolute path
+ * @returns {Set<string>}
+ */
+function headingSlugs(file) {
+  const slugs = new Set();
+  const counts = new Map();
+  for (const line of unfenced(readFileSync(file, 'utf8'))) {
+    const heading = /^#{1,6}\s+(.+?)\s*$/u.exec(line);
+    if (heading === null) continue;
+    const base = slugify(heading[1]);
+    const seen = counts.get(base) ?? 0;
+    counts.set(base, seen + 1);
+    slugs.add(seen === 0 ? base : `${base}-${seen}`);
+  }
+  return slugs;
+}
+
+/**
+ * List every Markdown document that belongs to a skill, so reference material
+ * is checked together with its `SKILL.md`.
+ *
+ * @param {string} directory skill directory
+ * @returns {string[]}
+ */
+function documentFiles(directory) {
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile() && entry.name.endsWith('.md')) found.push(path);
+    }
+  };
+  walk(directory);
+  return found.sort();
 }
 
 /**
@@ -224,9 +281,25 @@ export function checkSkills(root) {
     }
     const headings = countH1(parsed.body);
     if (headings !== 1) errors.push(`${label}: expected exactly one H1 heading in the body, found ${headings}`);
-    for (const target of relativeLinks(parsed.body)) {
-      if (!existsSync(resolve(skillDirectory, target))) {
-        errors.push(`${label}: referenced path "${target}" does not exist`);
+    for (const document of documentFiles(skillDirectory)) {
+      const documentLabel = relative(repositoryRoot, document).split(sep).join('/');
+      // Frontmatter is flat metadata, so only the body of SKILL.md is prose.
+      const text = document === file ? parsed.body : readFileSync(document, 'utf8');
+      for (const { path, fragment } of relativeLinks(text)) {
+        const target = path.length === 0 ? document : resolve(dirname(document), path);
+        if (path.length > 0 && !existsSync(target)) {
+          errors.push(`${documentLabel}: referenced path "${path}" does not exist`);
+          continue;
+        }
+        if (fragment.length === 0) continue;
+        if (!target.endsWith('.md')) {
+          errors.push(`${documentLabel}: fragment "#${fragment}" on a non-Markdown target "${path}"`);
+          continue;
+        }
+        if (!headingSlugs(target).has(fragment)) {
+          const targetLabel = relative(repositoryRoot, target).split(sep).join('/');
+          errors.push(`${documentLabel}: fragment "#${fragment}" matches no heading in "${targetLabel}"`);
+        }
       }
     }
   }

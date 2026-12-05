@@ -1,16 +1,23 @@
 ---
 name: implement-forge-integration
-description: 实现 Heluo Forge 的 DSH 插件或桌面宿主集成。用于变更扩展包、企业底座装配、员工身份门禁或随包运行时。
+description: 实现 Heluo Forge 的 DSH 插件或桌面宿主集成。用于变更扩展包、企业底座装配、员工身份门禁或随包运行时；不用于缺陷回归取证、制包与发版。
 ---
 
 # Heluo Forge 插件与宿主实施
 
 ## 选定改动落点
 
-- 新模块先核对设计准入。修改 `@heluo/forge-*` 插件时先读插件规范与对应模块设计。桌面入口的问题先沿桌面壳、`heluo-desktop` profile 和内置 DSH 的启动链定位第一处行为偏差。 [新增模块](../../../CONTRIBUTING.md#6-新增模块) · [插件规范](../../../docs/engineering/dsh-plugin-conventions.md) · [桌面壳设计](../../../docs/design/services/desktop-shell.md)
-- 变更 Host 状态时定位唯一写入模块和直接调用方，沿现有端口传递状态。涉及持久化迁移时，在既有 profile 中验证数据保留、迁移中断后的恢复和重试。凭据和 SQLite 变更沿既有接口与存储所有权处理。 [宿主结构约定](../../../docs/engineering/development-conventions.md#41-结构约定宿主按轴客户端按段) · [员工身份与凭据](../../../packages/forge-iam/docs/credential-access.md) · [SQLite 扩展与恢复](../../../docs/engineering/sqlite-storage-conventions.md#5-格式升级与恢复)
+- 新模块先核对设计准入，确认已在设计索引登记。 [新增模块](../../../CONTRIBUTING.md#6-新增模块)
+- 修改 `@heluo/forge-*` 插件时先读插件规范与对应模块设计。 [插件规范](../../../docs/engineering/dsh-plugin-conventions.md)
+- 桌面入口的问题先沿桌面壳、`heluo-desktop` profile 和内置 DSH 的启动链定位第一处行为偏差。 [桌面壳设计](../../../docs/design/services/desktop-shell.md)
+- 变更 Host 状态时定位唯一写入模块和直接调用方，沿现有端口传递状态。 [宿主结构约定](../../../docs/engineering/development-conventions.md#41-结构约定宿主按轴客户端按段)
+- 涉及持久化迁移时，在既有 profile 中验证数据保留、迁移中断后的恢复和重试。
+- 凭据和 SQLite 变更沿既有接口与存储所有权处理。 [员工身份与凭据](../../../packages/forge-iam/docs/credential-access.md) · [SQLite 扩展与恢复](../../../docs/engineering/sqlite-storage-conventions.md#5-格式升级与恢复)
 
 ## 验证实际依赖
 
-- 涉及底座或扩展依赖时，核验清单、补丁层和发布归档中的精确版本，再用隔离 Host 观察同 profile 的装载和就绪。员工入口使用底座提供的当前 IAM 会话，验证底座或会话不可用时入口拒绝且下游工具没有执行。 [包体闭包检查](../../../docs/engineering/development-conventions.md#51-包体闭包检查) · [隔离 Host 回归](../../../tests/forge-enterprise-host.test.mjs)
-- 复用能观察用户动作的既有测试。变更权限、共享持久化或跨包契约时按仓库要求运行 `pnpm check`。涉及随包运行时、首启或系统交互时，补充对应架构的成品实测。 [缺陷修复与防回归](../../../AGENTS.md#41-缺陷修复与防回归) · [检查命令](../../../CONTRIBUTING.md#7-检查命令)
+- 涉及底座或扩展依赖时，核验清单、补丁层和发布归档中的精确版本。 [包体闭包检查](../../../docs/engineering/development-conventions.md#51-包体闭包检查)
+- 用隔离 Host 观察同一 profile 的装载和就绪。 [隔离 Host 回归](../../../tests/forge-enterprise-host.test.mjs)
+- 员工入口使用底座提供的当前 IAM 会话；验证底座或会话不可用时入口拒绝，且下游工具没有执行。
+- 复用能观察用户动作的既有测试；变更权限、共享持久化或跨包契约时按仓库要求运行 `pnpm check`。 [缺陷修复与防回归](../../../AGENTS.md#41-缺陷修复与防回归) · [检查命令](../../../CONTRIBUTING.md#7-检查命令)
+- 涉及随包运行时、首启或系统交互时，补充对应架构的成品实测。
