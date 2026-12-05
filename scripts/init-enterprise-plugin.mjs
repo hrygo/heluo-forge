@@ -2409,10 +2409,9 @@ export async function repairCli({ assetsRoot, node, session, profileDir, env = p
  * 是 `--json` 的结构化版本（与回显同一结论）。`code` 0 = 安装/已安装/演练完成，1 = 任何
  * fail-closed 或核验失败。
  *
- * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function, cli?: object, desktopArchiveDigest?: string}} [input]
+ * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function, cli?: object}} [input]
  *   `scriptExec` 是运行已安装插件自带 CLI 的执行器（`args[0]` 为脚本路径）：桌面壳传入
  *   （应用二进制以 Node 运行该脚本），终端形态缺省时等价于用 `exec` 运行 `process.execPath`。
- *   `desktopArchiveDigest` 来自桌面壳已核对的员工清单。仅暂存回滚所需的插件归档。
  */
 export async function runInit(input = {}) {
   const { argv = [], env = process.env, home = homedir(), fetchImpl = fetch, cli: cliSettings } = input;
@@ -2423,6 +2422,7 @@ export async function runInit(input = {}) {
   let releaseLock;
   let retainRecoveryLock = false;
   let releaseCliLease;
+  // Archive only the plugin artifacts described by the verified employee manifest.
   const { desktopArchiveDigest } = input;
   try {
     if (scriptExec !== undefined && typeof scriptExec !== 'function') {
