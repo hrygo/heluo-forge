@@ -6,13 +6,16 @@
 # .github/workflows/pr-agent.yml.
 
 [config]
-model = "openai/gpt-6.2-sol"
-fallback_models = []
-# Supply the model's documented input limit for the pinned runtime. The
-# smaller per-request budget reserves space for generated and reasoning tokens.
-custom_model_max_tokens = 922000
+# The workflow probes both providers and overrides these values per run. The
+# static defaults describe the healthy-both case: OpenCode Go first, native
+# OpenAI as the in-run fallback.
+model = "openai/glm-5.3-flash"
+fallback_models = ["openai/gpt-6.2-sol"]
+# Supply the documented input limit for the pinned runtime. The smaller
+# per-request budget reserves space for generated and reasoning tokens.
+custom_model_max_tokens = 200000
 additional_reasoning_effort_models = ["gpt-6.2-sol"]
-no_temperature_models = ["gpt-6.2-sol"]
+no_temperature_models = ["gpt-6.2-sol", "glm-5.3-flash"]
 reasoning_effort = "medium"
 max_model_tokens = 64000
 max_output_tokens = 12000

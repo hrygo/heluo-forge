@@ -8,7 +8,12 @@ run-name: >-
 # The publisher runs from the default branch. It makes no PR checkout and
 # consumes no artifacts or caches from the signal that wakes it.
 #
-# Set the OPENAI_API_KEY Actions secret and PR_AGENT_ENABLED=true to enable.
+# Set PR_AGENT_ENABLED=true to enable. Configure at least one provider secret:
+# OPENAI_API_KEY (native OpenAI) and/or OPENCODE_API_KEY (OpenCode Go, an
+# OpenAI-compatible subscription gateway). Both are probed before review and
+# only a healthy provider is used; the other one becomes the in-run fallback.
+# PR_AGENT_PROVIDER_ORDER (for example `openai,opencode_go`) chooses which
+# healthy provider is tried first.
 # GitHub compares strings ignoring case. A skipped job still appears as a
 # check with status `skipped`. This workflow is optional for merging.
 # Re-enable with `gh variable set PR_AGENT_ENABLED --body true`, or
@@ -86,14 +91,11 @@ jobs:
       PR_AGENT_PAUSE_COMMANDS: ${{ vars.PR_AGENT_PAUSE_COMMANDS == 'true' }}
       PR_AGENT_EVIDENCE_REPLIES: ${{ vars.PR_AGENT_EVIDENCE_REPLIES == 'true' }}
       PR_AGENT_APPROVAL_CONFIGURED: ${{ vars.PR_AGENT_APPROVAL_APP_CLIENT_ID != '' }}
-      # Native OpenAI endpoint with the runner's API key preflight.
-      # Mirror the model and budget so runs also work with older base settings.
-      # v0.50.0's bundled model table predates GPT-6.2.
-      CONFIG__MODEL: "openai/gpt-6.2-sol"
-      CONFIG__FALLBACK_MODELS: '[]'
-      CONFIG__CUSTOM_MODEL_MAX_TOKENS: "922000"
+      # The model and fallback come from the "Select review provider" outputs;
+      # the limits below cover model ids that v0.50.0's bundled table lacks.
+      CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"
       CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: "gpt-6.2-sol"
-      CONFIG__NO_TEMPERATURE_MODELS: "gpt-6.2-sol"
+      CONFIG__NO_TEMPERATURE_MODELS: "gpt-6.2-sol,glm-5.3-flash"
       CONFIG__REASONING_EFFORT: "medium"
       CONFIG__MAX_MODEL_TOKENS: "64000"
       CONFIG__MAX_OUTPUT_TOKENS: "12000"
@@ -133,6 +135,17 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
 
+      - name: Select review provider
+        id: providers
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          PR_AGENT_PROVIDER_ORDER: ${{ vars.PR_AGENT_PROVIDER_ORDER }}
+          PR_AGENT_OPENCODE_MODEL: ${{ vars.PR_AGENT_OPENCODE_MODEL }}
+          PR_AGENT_OPENCODE_BASE: ${{ vars.PR_AGENT_OPENCODE_BASE }}
+          PR_AGENT_SESSION: ${{ format('pr-{0}', github.event.workflow_run.pull_requests[0].number || github.event.issue.number || github.run_id) }}
+        run: node scripts/pr-agent-providers.mjs
+
       - name: Capture PR revision
         id: revision
         env:
@@ -146,7 +159,11 @@ jobs:
         uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe # 0.50.0-github_action
         env: &pr_agent_summary_env
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENAI__KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          PR_AGENT_MODEL_ROUTES: ${{ steps.providers.outputs.routes }}
+          CONFIG__MODEL: ${{ steps.providers.outputs.model }}
+          CONFIG__FALLBACK_MODELS: ${{ steps.providers.outputs.fallback_models }}
           # The summary uses the diff and PR description. Review gets the repository policy.
           CONFIG__REASONING_EFFORT: "low"
           CONFIG__MAX_MODEL_TOKENS: "32000"
@@ -171,7 +188,11 @@ jobs:
           args: /github/workspace/scripts/pr-agent-coverage.py
         env: &pr_agent_env
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENAI__KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          PR_AGENT_MODEL_ROUTES: ${{ steps.providers.outputs.routes }}
+          CONFIG__MODEL: ${{ steps.providers.outputs.model }}
+          CONFIG__FALLBACK_MODELS: ${{ steps.providers.outputs.fallback_models }}
           GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: "false"
           GITHUB_ACTION_CONFIG__AUTO_REVIEW: "true"
           GITHUB_ACTION_CONFIG__PUSH_COMMANDS: "/review"

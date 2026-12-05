@@ -669,5 +669,48 @@ class ReviewerRevisionGuard(unittest.TestCase):
         self.assertIsInstance(mismatch, RuntimeError)
 
 
+class ModelRouting(unittest.TestCase):
+    def setUp(self):
+        self.routes = {"openai/glm-5.3-flash": {
+            "model": "openai/glm-5.3-flash",
+            "api_base": "https://opencode.example/v1",
+            "key_env": "OPENCODE_API_KEY",
+            "headers": {"x-opencode-session": "pr-684"},
+        }}
+        self.env = {"OPENCODE_API_KEY": "go-key"}
+
+    def test_route_points_the_request_at_the_selected_endpoint(self):
+        routed = coverage["route_request"](
+            {"model": "openai/glm-5.3-flash", "messages": [{"role": "user", "content": "ping"}]},
+            self.routes, self.env)
+        self.assertEqual(routed["model"], "openai/glm-5.3-flash")
+        self.assertEqual(routed["api_base"], "https://opencode.example/v1")
+        self.assertEqual(routed["api_key"], "go-key")
+        self.assertEqual(routed["extra_headers"], {"x-opencode-session": "pr-684"})
+
+    def test_an_unrouted_model_keeps_its_original_request(self):
+        request = {"model": "gpt-6.2-sol", "messages": []}
+        self.assertIs(coverage["route_request"](request, self.routes, self.env), request)
+
+    def test_explicit_request_values_win_but_the_gateway_session_is_authoritative(self):
+        routed = coverage["route_request"](
+            {"model": "openai/glm-5.3-flash", "api_key": "request-key", "api_base": "https://request.example/v1",
+             "extra_headers": {"x-opencode-session": "request-session", "x-trace": "kept"}},
+            self.routes, self.env)
+        self.assertEqual(routed["api_key"], "request-key")
+        self.assertEqual(routed["api_base"], "https://request.example/v1")
+        self.assertEqual(routed["extra_headers"]["x-opencode-session"], "pr-684")
+        self.assertEqual(routed["extra_headers"]["x-trace"], "kept")
+
+    def test_the_table_is_read_from_the_environment_and_validated(self):
+        self.assertEqual(coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": ""}), {})
+        with self.assertRaises(ValueError):
+            coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": "{"})
+        with self.assertRaises(ValueError):
+            coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": "[]"})
+        parsed = coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": json.dumps(self.routes)})
+        self.assertEqual(parsed["openai/glm-5.3-flash"]["key_env"], "OPENCODE_API_KEY")
+
+
 if __name__ == "__main__":
     unittest.main()

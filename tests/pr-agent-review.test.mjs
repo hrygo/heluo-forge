@@ -1621,29 +1621,36 @@ test('pushes refresh the summary and review, including bot and merge commits', a
   assert.match(settings, /push_trigger_ignore_merge_commits = false/u);
 });
 
-test('the pinned runner uses GPT-6.2 Sol directly with no model fallback', async () => {
+test('the pinned runner reviews with the probed provider and keeps the other as fallback', async () => {
   const settings = await readFile(new URL('../.pr_agent.toml', import.meta.url), 'utf8');
-  assert.match(workflow, /^ {6}CONFIG__MODEL: "openai\/gpt-6\.2-sol"$/mu);
-  assert.match(workflow, /^ {6}CONFIG__FALLBACK_MODELS: '\[\]'$/mu);
-  assert.match(workflow, /^ {6}CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: "gpt-6\.2-sol"$/mu);
-  assert.match(workflow, /^ {6}CONFIG__NO_TEMPERATURE_MODELS: "gpt-6\.2-sol"$/mu);
+  const selection = stepDefinition('Select review provider');
+  assert.match(selection, /^ {8}id: providers$/mu);
+  assert.match(selection, /run: node scripts\/pr-agent-providers\.mjs/u);
+  assert.match(selection, /OPENCODE_API_KEY: \$\{\{ secrets\.OPENCODE_API_KEY \}\}/u);
+  assert.match(selection, /PR_AGENT_PROVIDER_ORDER: \$\{\{ vars\.PR_AGENT_PROVIDER_ORDER \}\}/u);
   for (const name of ['Run PR-Agent summary', 'Run PR-Agent']) {
-    assert.match(stepDefinition(name), /^ {10}OPENAI__KEY: \$\{\{ secrets\.OPENAI_API_KEY \}\}$/mu);
+    const step = stepDefinition(name);
+    assert.match(step, /^ {10}CONFIG__MODEL: \$\{\{ steps\.providers\.outputs\.model \}\}$/mu);
+    assert.match(step, /^ {10}CONFIG__FALLBACK_MODELS: \$\{\{ steps\.providers\.outputs\.fallback_models \}\}$/mu);
+    assert.match(step, /^ {10}PR_AGENT_MODEL_ROUTES: \$\{\{ steps\.providers\.outputs\.routes \}\}$/mu);
   }
-  assert.doesNotMatch(workflow, /OPENAI__API_BASE|OPENCODE_GO_API_KEY|x-opencode-session/u);
-  assert.match(settings, /^model = "openai\/gpt-6\.2-sol"$/mu);
-  assert.match(settings, /^fallback_models = \[\]$/mu);
+  assert.doesNotMatch(workflow, /^ {6}CONFIG__MODEL:/mu);
+  assert.doesNotMatch(workflow, /OPENAI__KEY|OPENAI__API_BASE/u);
+  assert.match(workflow, /^ {6}CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: "gpt-6\.2-sol"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__NO_TEMPERATURE_MODELS: "gpt-6\.2-sol,glm-5\.3-flash"$/mu);
+  assert.match(settings, /^model = "openai\/glm-5\.3-flash"$/mu);
+  assert.match(settings, /^fallback_models = \["openai\/gpt-6\.2-sol"\]$/mu);
   assert.match(settings, /^additional_reasoning_effort_models = \["gpt-6\.2-sol"\]$/mu);
-  assert.match(settings, /^no_temperature_models = \["gpt-6\.2-sol"\]$/mu);
+  assert.match(settings, /^no_temperature_models = \["gpt-6\.2-sol", "glm-5\.3-flash"\]$/mu);
 });
 
 test('reviews use medium effort and cap input and generated tokens', async () => {
   const settings = await readFile(new URL('../.pr_agent.toml', import.meta.url), 'utf8');
-  assert.match(workflow, /^ {6}CONFIG__CUSTOM_MODEL_MAX_TOKENS: "922000"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"$/mu);
   assert.match(workflow, /^ {6}CONFIG__MAX_MODEL_TOKENS: "64000"$/mu);
   assert.match(workflow, /^ {6}CONFIG__MAX_OUTPUT_TOKENS: "12000"$/mu);
   assert.match(workflow, /^ {6}CONFIG__REASONING_EFFORT: "medium"$/mu);
-  assert.match(settings, /^custom_model_max_tokens = 922000$/mu);
+  assert.match(settings, /^custom_model_max_tokens = 200000$/mu);
   assert.match(settings, /^max_model_tokens = 64000$/mu);
   assert.match(settings, /^max_output_tokens = 12000$/mu);
   assert.match(settings, /^reasoning_effort = "medium"$/mu);

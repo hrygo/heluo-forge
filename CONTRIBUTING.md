@@ -138,11 +138,11 @@ OCR 和洛神由 `OCR_ENABLED`、`PR_AGENT_ENABLED` 分别控制。显式请求 
 
 ### 9.2 洛神 PR 自动评审
 
-[洛神工作流](.github/workflows/pr-agent.yml)通过 OpenAI Chat Completions 调用 `gpt-6.2-sol`。启用前在仓库 Actions Secrets 配置有该模型及 Chat Completions 调用权限的 OpenAI 项目密钥 `OPENAI_API_KEY`，再设置仓库变量 `PR_AGENT_ENABLED=true`。[OpenAI API 模型与价格](https://developers.openai.com/api/docs/models/gpt-6.2-sol)
+[洛神工作流](.github/workflows/pr-agent.yml)通过 Chat Completions 协议调用模型，可用提供方为原生 OpenAI 的 `gpt-6.2-sol` 与 OpenCode Go 订阅网关（OpenAI 兼容端点，默认模型 `glm-5.3-flash`）。启用前至少配置一个密钥：`OPENAI_API_KEY`，或用于 OpenCode Go 的 `OPENCODE_API_KEY`；再设置仓库变量 `PR_AGENT_ENABLED=true`。每次运行先以最小请求探测各提供方，按仓库变量 `PR_AGENT_PROVIDER_ORDER`（默认 `opencode_go,openai`）选定首个可用者为主模型，另一个可用者作为同一轮的兜底模型。密钥缺失、额度耗尽、鉴权失败或模型下线在探测阶段识别并以告警记录原因；全部提供方不可用时作业以明确错误结束，不进入模型调用。`PR_AGENT_OPENCODE_MODEL` 与 `PR_AGENT_OPENCODE_BASE` 覆盖 OpenCode Go 的模型与端点。[OpenAI API 模型与价格](https://developers.openai.com/api/docs/models/gpt-6.2-sol) · [OpenCode Go](https://opencode.ai/docs/console/go/)
 
 同仓非草稿 PR 的有效事件启动只读信号，默认分支上的发布工作流刷新持久摘要和审查评论。工作流从 GitHub API 核对 PR 版本，只检出默认分支发布代码。手动调用通过斜杠命令发起，固定版支持截图引用中的 `/ask`，普通讨论在启动容器前跳过。审查使用 `medium`，每次请求的上下文预算为 64,000 token（含输出预留）、生成上限为 12,000 token，超长审查最多处理五个分块并显示覆盖缺口。手动摘要接受无参数的 `/describe` 或 `/describe_pr`。自动和手动摘要均使用 `low`，上下文预算为 32,000 token、生成上限为 6,000 token，最多两次模型调用。遇到可重试的提供方错误时，每次请求最多重试一次，超时直接失败。
 
-[仓库审查配置](.pr_agent.toml)由固定的 PR-Agent v0.50.0 镜像从默认分支加载，合并后对后续运行生效。审查给出按风险排序的可操作发现和人工审查优先文件，合入建议供维护者参考。跨文件发现以可见调用或契约为依据。评论折叠区展示实际返回的 token 数与调用次数，账单以 OpenAI 项目用量为准。以 2026-11-26 的标准价估算，累计消耗 20,000 个未缓存输入 token 和 2,000 个输出 token（含推理）约为 US$0.06。[OpenAI API 定价](https://developers.openai.com/api/docs/pricing)
+[仓库审查配置](.pr_agent.toml)由固定的 PR-Agent v0.50.0 镜像从默认分支加载，合并后对后续运行生效。审查给出按风险排序的可操作发现和人工审查优先文件，合入建议供维护者参考。跨文件发现以可见调用或契约为依据。评论折叠区展示实际返回的 token 数与调用次数，账单按实际提供方计入 OpenAI 项目用量或 OpenCode Go 订阅额度。以 2026-11-26 的原生 OpenAI 标准价估算，累计消耗 20,000 个未缓存输入 token 和 2,000 个输出 token（含推理）约为 US$0.06。[OpenAI API 定价](https://developers.openai.com/api/docs/pricing)
 
 首次自动评审及无参数 `/review` 使用完整 PR 差异。首次审查逐文件核对变更范围，每个变更文件至少判断一次。提示词要求穷尽有直接证据的 P0/P1，P2 每轮最多 4 条，只列影响明确且证据直接者。分块结果按严重级别合并，全部发现共用 10 条硬上限。合并后的结果或任一分块达到上限时，PR 审查摘要提示发现可能未列全，需人工复核。后续自动评审从最新持久评审摘要所属的成功运行尝试选择基线。目标分支须相同，且基线 head 须是当前 head 的祖先。核对完整差异后，模型接收两次 head 之间的变更和未决 P0/P1。未决 P0/P1 附带最多 1000 字符的原发现正文，供判断是否已覆盖完整触发路径；已解决线程只提供位置、等级及状态。目标分支推进时，仍可用经验证的增量发布普通评审，摘要披露变更，新的批准覆盖由全量评审建立。改投、旧 head 不可达、后续原生评审失败或无法核对历史和差异时使用全量。重跑与后续推送按运行 ID 和尝试编号复核工作流，较新尝试跳过或仍在排队时继续核对较早尝试。目标分支在 PR 更新后继续推进不视为失配：观察器以 PR 的合并基为准，并把捕获的目标基准写入证明。
 

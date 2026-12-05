@@ -278,6 +278,46 @@ def diff_in_messages(diff, request, review_context="", file_metadata=""):
             and review_context in content[0] and (not file_metadata or content[0].count(file_metadata) == 1))
 
 
+MODEL_ROUTES_ENV = "PR_AGENT_MODEL_ROUTES"
+
+
+def model_routes(env=os.environ):
+    """Read the per-model routing table the workflow selected for this run.
+
+    The marker decides which endpoint serves a model, so a review can fall back
+    to the other provider without PR-Agent learning a second provider prefix.
+    A malformed table is a configuration error, not a reason to guess silently.
+    """
+    raw = (env.get(MODEL_ROUTES_ENV) or "").strip()
+    if not raw:
+        return {}
+    try:
+        routes = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Invalid {MODEL_ROUTES_ENV}: {error}") from error
+    if not isinstance(routes, dict):
+        raise ValueError(f"Invalid {MODEL_ROUTES_ENV}: expected an object")
+    return routes
+
+
+def route_request(request, routes, env=os.environ):
+    """Point one completion request at the endpoint and key the workflow chose."""
+    route = routes.get(request.get("model")) if isinstance(routes, dict) else None
+    if not isinstance(route, dict):
+        return request
+    routed = dict(request)
+    routed["model"] = route.get("model") or request.get("model")
+    if route.get("api_base"):
+        routed.setdefault("api_base", route["api_base"])
+    key_env = route.get("key_env")
+    if key_env and not routed.get("api_key"):
+        routed["api_key"] = env.get(key_env, "")
+    headers = {**(routed.get("extra_headers") or {}), **(route.get("headers") or {})}
+    if headers:
+        routed["extra_headers"] = headers
+    return routed
+
+
 @dataclass
 class ReviewAttempt:
     reviewer: object
@@ -301,6 +341,7 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
     prepare = reviewer_type._prepare_pr_review
     delta = context if context and context["mode"] == "incremental" else None
     prompt_context = review_context_text(delta) if delta else ""
+    routes = model_routes()
 
     async def observe_prediction(reviewer, model, patches_diff=None):
         diff = reviewer.patches_diff if patches_diff is None else patches_diff
@@ -321,7 +362,7 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
         attempt = current.get()
         if attempt is not None:
             attempt.calls += 1
-        result = await complete(handler, **request)
+        result = await complete(handler, **route_request(request, routes))
         if attempt is not None and attempt.reviewer.ai_handler is handler and result[1] == "stop":
             try:
                 if attempt.file_metadata is not None and diff_in_messages(
