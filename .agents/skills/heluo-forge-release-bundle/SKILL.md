@@ -1,13 +1,13 @@
 ---
 name: heluo-forge-release-bundle
-description: 制作或核对 Heluo Forge 企业员工包、桌面安装包及站点草稿资产。用于 release-bundle 的 tag 构建、草稿资产核对或本机两段式制包；不用于用户场景回归、缺陷修复与运行恢复。
+description: 制作或核对 Heluo Forge 企业员工包、桌面安装包及站点草稿资产。用于 release-bundle 的 tag 构建、草稿资产核对或使用配套工具链两段式制包；不用于用户场景回归、缺陷修复与运行恢复。
 ---
 # 企业 DSH 交付包制作
 
 ## 何时使用
 
 - 从公开源码仓库的 `v*` tag 制作员工包、桌面制品或核对草稿时，按[统一构建验收与恢复](#统一构建验收与恢复)执行。
-- 在本机用已核验的公版与专用配置制作私版员工 ZIP 时，按[本机制包 SOP](references/sop.md#1-开始前)执行。SOP 包含[配置问答](references/sop.md#2-问答逐项确认)、[预览与确认](references/sop.md#3-预览与确认)、[员工安装](references/sop.md#5-员工安装)及[失败处理](references/sop.md#7-失败处理)。
+- 获准的打包人员可在满足工具链要求的制包环境，用已核验的公版与通过团队受控渠道取得的输入制作私版员工 ZIP。 [两段式制包 SOP](references/sop.md#1-开始前) · [预览与确认](references/sop.md#3-预览与确认) · [员工安装](references/sop.md#5-员工安装) · [失败处理](references/sop.md#7-失败处理)
 - 设计独立私有发布仓库时，查阅代拟的 [GitHub Actions 私版制作方案](references/sop.md#9-github-actions-私版制作方案)。
 
 统一构建由 `employee` 作业组装员工 ZIP。插件、四个桌面作业及草稿终检使用同次运行的来源回执，回执保留 7 天。独立插件取员工包中的企业底座 `@heluo/forge-enterprise` 和选配的中性研发包，IAM 随底座交付。工作流将产物挂到草稿 Release。变量、环境 Secrets、应用内更新和当前实测版本详见[交付计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
@@ -117,13 +117,13 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 ## 不可让步的边界
 
-- 本机制包使用受 Git 忽略的专用 `.env` 文件（`umask 077`，权限 600）；可供后续打包复用，不提交、不自动删除或覆盖。独立工具链的配置保存在不受版本管理的位置。GitHub Actions 方案的本机源文件与临时制包配置见 SOP §9。
+- 两段式制包通过 `--config` 显式读取仓库外受控目录中的专用配置文件（权限 `600`）。打包人员按制品版本从团队授权渠道取得输入。既有配置由所有者管理。 [配置准备](references/sop.md#2-问答逐项确认) · [Actions 私版方案](references/sop.md#9-github-actions-私版制作方案)
 - 允许的 IAM 与网关地址会写入私版插件的 `cordis.patch.yml`，交付对象可读。完整 `.env`、个人 Key、令牌及终端凭据数据库和 keyring 留在各自受控环境。配置值经专用配置文件或环境 Secrets 输入。
 - Discovery 预检结果与错误只显示状态、字段名和受限错误码，不回显 issuer、端点或网络异常原文。预览与交付回执仍包含本地路径；分享报告前人工脱敏。
 - 公版摘要必须来自发布页或另一条可信渠道，不信任制品旁边的 `SHA256SUMS`。
 - 制作器核对工具链与公版中的 IAM 配置校验模块；不一致时使用该公版配套的工具链，不能跳过检查。
 - 禁止全局文本替换；只允许工具声明的配置注入位置。
-- 令牌不属于本交付；`client_secret` 默认也不属于。未显式要求内嵌时，原始 `HELUO_IAM_CLIENT_SECRET` 和 `HELUO_IAM_CLIENT_SECRET_FILE` 键会报 `BUNDLE_SECRET_EMBED_UNSUPPORTED`，未知键会被拒绝。仅 `release-delivery --embed-client-secret` 与统一构建会把客户端密钥写进交付目录（`iam-client-secret.txt`，权限 0600），安装后写入目标机凭据库并删除该文件；能取得该交付包的人都能读到密钥，轮换密钥需重新制作并分发。手工交付仅将已确认无内嵌客户端密钥的制品部署到企业内网下载站。含内嵌密钥的草稿制品留在受限草稿 Release，经已批准的受限渠道交付。本机制作的含密钥制品同样只能走已批准的受限渠道。
+- 令牌不属于本交付；`client_secret` 默认也不属于。未显式要求内嵌时，原始 `HELUO_IAM_CLIENT_SECRET` 和 `HELUO_IAM_CLIENT_SECRET_FILE` 键会报 `BUNDLE_SECRET_EMBED_UNSUPPORTED`，未知键会被拒绝。仅 `release-delivery --embed-client-secret` 与统一构建会把客户端密钥写进交付目录（`iam-client-secret.txt`，权限 0600），安装后写入目标机凭据库并删除该文件；能取得该交付包的人都能读到密钥，轮换密钥需重新制作并分发。手工交付仅将已确认无内嵌客户端密钥的制品部署到企业内网下载站。含内嵌密钥的草稿制品留在受限草稿 Release。所有内嵌密钥的制品均经已批准的受限渠道交付。
 - 输出目录必须在仓库外；缺字段、摘要不符、目录已存在或用户取消时安全失败，不覆盖、不留半成品。
 - 官方 DSH 宿主原样使用：交付包不重签、不公证、不修改官方载荷，只安装企业插件。
 - 企业地址默认只接受 HTTPS。确需内网 HTTP 时，先说明客户端密钥、令牌与个人 Key 的明文传输风险，取得打包人员明确确认后才写 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。
