@@ -63,12 +63,16 @@ export function installerVerdict(details) {
   };
 }
 
-/** A first run that completed: the installer's conclusion and what it printed. */
+/** A verified local installation, with IAM complete or waiting for Discovery. */
 export function firstRunDone({ at, outcome }) {
   const status = typeof outcome?.result?.status === 'string' ? outcome.result.status : 'UNKNOWN';
+  const waiting = outcome?.result?.clientSecret === 'pending-discovery';
+  const iam = waiting ? installerVerdict(outcome.result.iamDiscovery) : null;
   return [
-    `=== ${stamp(at)} 企业配置初始化：完成 ===`,
+    `=== ${stamp(at)} 企业配置初始化：${waiting ? '等待 IAM' : '完成'} ===`,
     `安装器结论：${status}（退出码 ${typeof outcome?.code === 'number' ? outcome.code : 'UNKNOWN'}）`,
+    iam?.reason ? `原因：${iam.reason}` : '',
+    iam?.remedy ? `处理：${iam.remedy}` : '',
     section('回显', strings(outcome?.lines)),
     section('警告', strings(outcome?.warnings)),
   ].filter(Boolean).join('\n');

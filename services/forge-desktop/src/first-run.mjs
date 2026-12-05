@@ -315,6 +315,15 @@ export function readEmbeddedDshVersion(lockPath) {
   }
 }
 
+/** A replacement must not leave earlier setup evidence valid after it begins. */
+export function invalidatePreviousFirstRunMarker(path, manifestDigest) {
+  const marker = readFirstRunMarker(path);
+  if (marker !== null && marker.manifestDigest !== manifestDigest) {
+    try { rmSync(path, { force: true }); }
+    catch { fail('FIRST_RUN_MARKER', 'the previous first-run record could not be cleared before replacement'); }
+  }
+}
+
 /** The record of a completed first run, or null when there is none that can be trusted. */
 export function readFirstRunMarker(path) {
   try {
@@ -655,6 +664,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   if (preserveEngineering) flags.push('--preserve-engineering-state');
   const cli = desktopCliOptions({ assets, installer, cliNode });
   const outcome = await installer.runInit({
+    ...(profile === 'heluo-desktop' && capabilities.has('defer-iam-discovery') ? { deferIamDiscovery: true } : {}),
     argv: ['--release', assets.pluginDirectory, '--profile', profile, '--dsh', dsh, ...flags, '--json'],
     env,
     exec,
@@ -683,7 +693,10 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const validPreservation = preserved && managed && preserveEngineering && suite.artifact === undefined
     && (suite.status === 'preserved-uninstalled' ? suite.selected === false
       : result.status === 'already-installed' && typeof suite.selected === 'boolean');
-  if ((preserved && !validPreservation) || (managed
+  const pendingDiscovery = result.clientSecret === 'pending-discovery';
+  const validPending = managed && profile === 'heluo-desktop' && capabilities.has('defer-iam-discovery')
+    && result.iamDiscovery?.code === 'IAM_DISCOVERY_FAILED';
+  if ((pendingDiscovery && !validPending) || (preserved && !validPreservation) || (managed
     && (result.profile !== profile || !['installed', 'already-installed'].includes(result.status)
       || result.artifact?.identity !== 'confirmed' || result.verified?.foundation !== true
       || result.verified?.dumpConfig !== true || result.verified?.profileAligned !== true

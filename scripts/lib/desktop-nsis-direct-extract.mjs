@@ -45,6 +45,8 @@ const DIRECTORY_CALLBACK = [
   '      ${endIf}',
   '    FunctionEnd',
 ].join('\n');
+const PRIMARY_SCOPE_UNINSTALL = '!insertmacro uninstallOldVersion SHELL_CONTEXT';
+const INSTALL_APPLICATION_FILES = '!insertmacro installApplicationFiles';
 const SECONDARY_SCOPE_UNINSTALL = [
   '${if} $installMode == "all"',
   '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER',
@@ -135,6 +137,53 @@ export function directExtractMacro() {
   ].join('\n');
 }
 
+/** Stage the old tgz files outside the directory that the previous uninstaller removes. */
+function carryArchivesMacros() {
+  return [
+    '!macro heluoCopyArchiveFailed',
+    '  MessageBox MB_OK|MB_ICONEXCLAMATION "Could not preserve the previous enterprise plugin archives. Check available space and permissions before retrying." /SD IDOK',
+    '  SetErrorLevel 2',
+    '  Quit',
+    '!macroend',
+    '!macro heluoCarryArchives MODE FROM TO ROLE',
+    '  ${If} ${FileExists} "${FROM}\\${ROLE}-plugin\\heluo-forge-${ROLE}-*.tgz"',
+    '    ClearErrors',
+    '    CreateDirectory "${TO}\\${ROLE}-plugin"',
+    '    ${If} ${Errors}',
+    '      !insertmacro heluoCopyArchiveFailed',
+    '    ${EndIf}',
+    '    FindFirst $R8 $R9 "${FROM}\\${ROLE}-plugin\\heluo-forge-${ROLE}-*.tgz"',
+    '    ${Do}',
+    '      ${If} ${Errors}',
+    '        ${ExitDo}',
+    '      ${EndIf}',
+    '      ${IfNot} ${FileExists} "${TO}\\${ROLE}-plugin\\$R9"',
+    '        !if "${MODE}" == "copy"',
+    '          Delete "${TO}\\${ROLE}-plugin\\$R9.copying"',
+    '          ClearErrors',
+    '          System::Call \'kernel32::CopyFileW(w "${FROM}\\${ROLE}-plugin\\$R9", w "${TO}\\${ROLE}-plugin\\$R9.copying", i 1) i.r0\'',
+    '          ${If} $0 == 0',
+    '            SetErrors',
+    '          ${Else}',
+    '            Rename "${TO}\\${ROLE}-plugin\\$R9.copying" "${TO}\\${ROLE}-plugin\\$R9"',
+    '          ${EndIf}',
+    '        !else',
+    '          Rename "${FROM}\\${ROLE}-plugin\\$R9" "${TO}\\${ROLE}-plugin\\$R9"',
+    '        !endif',
+    '        ${If} ${Errors}',
+    '          FindClose $R8',
+    '          !insertmacro heluoCopyArchiveFailed',
+    '        ${EndIf}',
+    '      ${EndIf}',
+    '      FindNext $R8 $R9',
+    '    ${Loop}',
+    '    FindClose $R8',
+    '    ClearErrors',
+    '  ${EndIf}',
+    '!macroend',
+  ].join('\n');
+}
+
 /**
  * The stock `include/installer.nsh` without copying the 200+ MB setup
  * executable into `$LOCALAPPDATA` (no update feed is shipped).
@@ -144,12 +193,13 @@ export function directExtractMacro() {
  * @throws {TemplateChangedError} when the self-copy line is missing or repeated
  */
 export function adaptInstallerHelpers(helpers) {
-  return replaceOnce(
+  const withoutSelfCopy = replaceOnce(
     helpers,
     SELF_COPY_LINE,
     '      ; Skipped: this installer ships no update feed, so do not copy itself into $LOCALAPPDATA.',
     'include/installer.nsh',
   );
+  return `${withoutSelfCopy}\n${carryArchivesMacros()}\n`;
 }
 
 /**
@@ -165,9 +215,65 @@ export function adaptInstallSection(section, { helpersInclude } = {}) {
   const include = '!include installer.nsh\n';
   const targetInclude = helpersInclude === undefined ? include : `!include "${helpersInclude}"\n`;
   const withExtraction = replaceOnce(section, include, `${targetInclude}${directExtractMacro()}\n`, 'installSection.nsh');
-  const [condition, ...uninstall] = SECONDARY_SCOPE_UNINSTALL.split('\n');
-  return replaceOnce(withExtraction, SECONDARY_SCOPE_UNINSTALL,
-    [condition, '${AndIfNot} ${isUpdated}', ...uninstall].join('\n'), 'installSection.nsh');
+  const sameScope = replaceOnce(withExtraction, SECONDARY_SCOPE_UNINSTALL,
+    '; Leave installations in another scope in place.', 'installSection.nsh');
+  const recoveryKey = '${INSTALL_REGISTRY_KEY}.heluo-archives';
+  const originalAssets = '$heluoPreviousInstallDir\\resources\\enterprise-assets';
+  const adjacentAssets = '$heluoPreviousInstallDir\\enterprise-assets';
+  const saved = '$heluoPreviousInstallDir.heluo-archives';
+  const savedAdjacent = saved + '\\adjacent';
+  const retain = (mode, from, to) => ['enterprise', 'engineering']
+    .map((role) => `!insertmacro heluoCarryArchives ${mode} "${from}" "${to}" ${role}`);
+  const beforeUninstall = [
+    'Var /GLOBAL heluoPreviousInstallDir',
+    'ReadRegStr $heluoPreviousInstallDir SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation',
+    '${If} $heluoPreviousInstallDir == ""',
+    '  ReadRegStr $R7 SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" UninstallString',
+    '  !ifdef UNINSTALL_REGISTRY_KEY_2',
+    '    ${If} $R7 == ""',
+    '      ReadRegStr $R7 SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY_2}" UninstallString',
+    '    ${EndIf}',
+    '  !endif',
+    '  !insertmacro GetInQuotes $R6 "$R7"',
+    '  ${If} $R6 != ""',
+    '    Push $R6',
+    '    Call GetFileParent',
+    '    Pop $heluoPreviousInstallDir',
+    '  ${EndIf}',
+    '${EndIf}',
+    '${If} $heluoPreviousInstallDir == ""',
+    '  ReadRegStr $heluoPreviousInstallDir SHELL_CONTEXT "' + recoveryKey + '" InstallLocation',
+    '  ${If} $heluoPreviousInstallDir == ""',
+    '    StrCpy $heluoPreviousInstallDir "$INSTDIR"',
+    '  ${EndIf}',
+    '${Else}',
+    '  ClearErrors',
+    '  WriteRegStr SHELL_CONTEXT "' + recoveryKey + '" InstallLocation "$heluoPreviousInstallDir"',
+    '  ${If} ${Errors}',
+    '    !insertmacro heluoCopyArchiveFailed',
+    '  ${EndIf}',
+    '${EndIf}',
+    'ClearErrors',
+    ...retain('copy', originalAssets, saved),
+    ...retain('copy', adjacentAssets, savedAdjacent),
+    PRIMARY_SCOPE_UNINSTALL,
+  ].join('\n');
+  const withBackup = replaceOnce(sameScope, PRIMARY_SCOPE_UNINSTALL, beforeUninstall, 'installSection.nsh');
+  const afterExtract = [
+    INSTALL_APPLICATION_FILES,
+    ...retain('restore', saved, originalAssets),
+    ...retain('restore', savedAdjacent, adjacentAssets),
+    'RMDir "' + savedAdjacent + '\\enterprise-plugin"',
+    'RMDir "' + savedAdjacent + '\\engineering-plugin"',
+    'RMDir "' + savedAdjacent + '"',
+    `RMDir "${saved}\\enterprise-plugin"`,
+    `RMDir "${saved}\\engineering-plugin"`,
+    `RMDir "${saved}"`,
+    'DeleteRegValue SHELL_CONTEXT "' + recoveryKey + '" InstallLocation',
+    'DeleteRegKey /ifempty SHELL_CONTEXT "' + recoveryKey + '"',
+    'ClearErrors',
+  ].join('\n');
+  return replaceOnce(withBackup, INSTALL_APPLICATION_FILES, afterExtract, 'installSection.nsh');
 }
 
 function adaptAssistedInstaller(assisted) {
@@ -209,7 +315,8 @@ export function readStockTemplates(templates) {
  */
 export function checkStockTemplates(stock) {
   replaceOnce(stock.section, '!include installer.nsh\n', '', 'installSection.nsh');
-  replaceOnce(stock.section, '!insertmacro installApplicationFiles', '', 'installSection.nsh');
+  replaceOnce(stock.section, INSTALL_APPLICATION_FILES, '', 'installSection.nsh');
+  replaceOnce(stock.section, PRIMARY_SCOPE_UNINSTALL, '', 'installSection.nsh');
   replaceOnce(stock.section, SECONDARY_SCOPE_UNINSTALL, '', 'installSection.nsh');
   replaceOnce(stock.assisted, DIRECTORY_CALLBACK, '', 'assistedInstaller.nsh');
   replaceOnce(stock.helpers, '!include "extractAppPackage.nsh"', '', 'include/installer.nsh');

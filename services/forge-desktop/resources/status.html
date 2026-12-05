@@ -321,9 +321,12 @@
     shimmer.hidden = false;
     title.textContent = '正在启动小原办公';
     detail.textContent = '正在进入安全工作空间，片刻即好。';
-  } else if (state === 'failed') {
-    delete mascot.dataset.fallback;
-    mascot.src = './xiaoyuan-failed.png';
+  } else if (state === 'failed' || state === 'waiting-iam') {
+    const waitingForIam = state === 'waiting-iam';
+    if (!waitingForIam) {
+      delete mascot.dataset.fallback;
+      mascot.src = './xiaoyuan-failed.png';
+    }
     progress.hidden = true;
     shimmer.hidden = true;
     footer.hidden = true;
@@ -344,9 +347,9 @@
     const updatePackageVersion = versionLabel('updatePackageVersion');
     const canDiagnose = query.get('diagnose') === '1';
 
-    const setupSummary = installer === 'IAM_DISCOVERY_FAILED'
-      ? '小原暂时连不上企业身份服务（IAM），请确认已连接企业网络或 VPN。'
-      : '企业配置未完成。重试后仍有问题，请复制诊断信息给管理员。';
+    const setupSummary = waitingForIam
+      ? '连接企业网络或 VPN 后，重试企业配置以完成启用。'
+      : '企业配置未完成。请展开详情，按原因和处理办法操作。';
     const updateLabel = new Map([
       ['install', '安装更新'], ['open-dmg', '打开安装包'], ['open-deb', '打开系统安装器'],
       ['locate-nsis', '查看安装包'],
@@ -385,7 +388,7 @@
     const fallbackSummary = code === 'UPDATE_REQUIRED'
       ? '正在检查或下载强制更新，请稍候。'
       : '如需协助，请复制诊断信息给管理员。';
-    title.textContent = '小原办公暂未就绪';
+    title.textContent = waitingForIam ? '安装完成，等待企业网络' : '小原办公暂未就绪';
     detail.textContent = primaryAction?.summary ?? fallbackSummary;
 
     let hasDetails = false;

@@ -928,6 +928,7 @@ test('失效保护：模板里的每一处锚点缺失或重复都点名是哪�
   const anchors = [
     ['section', '!include installer.nsh\n'],
     ['section', '!insertmacro installApplicationFiles'],
+    ['section', '!insertmacro uninstallOldVersion SHELL_CONTEXT'],
     ['section', '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER'],
     ['assisted', '      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR'],
     ['helpers', '!include "extractAppPackage.nsh"'],
@@ -994,7 +995,38 @@ test('图形升级沿用原安装目录，只替换同作用域的旧版，首�
   assert.match(readFileSync(assisted, 'utf8'), /Function instFilesPre\n\s*\$\{IfNot\} \$\{isUpdated\}\n\s*\$\{StrContains\}[\s\S]+StrCpy \$INSTDIR[^\n]+\n\s*\$\{endIf\}\n\s*\$\{EndIf\}\n\s*FunctionEnd/u);
   const section = readFileSync(join(directory, 'installSection.nsh'), 'utf8');
   assert.match(section, /!insertmacro uninstallOldVersion SHELL_CONTEXT/u);
-  assert.match(section, /\$\{if\} \$installMode == "all"\n\$\{AndIfNot\} \$\{isUpdated\}\n  !insertmacro uninstallOldVersion HKEY_CURRENT_USER/u);
+  assert.doesNotMatch(section, /!insertmacro uninstallOldVersion HKEY_CURRENT_USER/u);
+});
+
+test('覆盖安装先暂存旧交付归档，解压新版后恢复原引用路径', (t) => {
+  const directory = join(temp(t), 'adapted');
+  withDirectExtraction(stockTemplates().installer, {
+    directory, templates: stockTemplateDir(t), sevenZipPath: 'C:/tools/7za.exe',
+  });
+  const section = readFileSync(join(directory, 'installSection.nsh'), 'utf8');
+  const readLocation = section.indexOf('ReadRegStr $heluoPreviousInstallDir SHELL_CONTEXT');
+  const preserve = section.indexOf('!insertmacro heluoCarryArchives copy');
+  const uninstall = section.indexOf('!insertmacro uninstallOldVersion SHELL_CONTEXT');
+  const extract = section.indexOf('!insertmacro installApplicationFiles');
+  const restore = section.indexOf('!insertmacro heluoCarryArchives restore');
+  assert.ok(readLocation >= 0 && readLocation < preserve && preserve < uninstall);
+  assert.ok(uninstall < extract && extract < restore);
+  const savedLocation = section.indexOf('WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}.heluo-archives" InstallLocation');
+  const readSavedLocation = section.indexOf('ReadRegStr $heluoPreviousInstallDir SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}.heluo-archives" InstallLocation');
+  const clearSavedLocation = section.indexOf('DeleteRegValue SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}.heluo-archives" InstallLocation');
+  const uninstallString = section.indexOf('ReadRegStr $R7 SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" UninstallString');
+  assert.ok(uninstallString > readLocation && uninstallString < readSavedLocation);
+  assert.match(section.slice(uninstallString, readSavedLocation), /Call GetFileParent\n\s*Pop \$heluoPreviousInstallDir/u);
+  assert.ok(readSavedLocation > readLocation && readSavedLocation < preserve);
+  assert.ok(savedLocation > readSavedLocation && savedLocation < preserve);
+  assert.ok(clearSavedLocation > restore);
+  assert.ok(section.includes('!insertmacro heluoCarryArchives copy "$heluoPreviousInstallDir\\enterprise-assets" "$heluoPreviousInstallDir.heluo-archives\\adjacent" enterprise'));
+  assert.ok(section.includes('!insertmacro heluoCarryArchives restore "$heluoPreviousInstallDir.heluo-archives\\adjacent" "$heluoPreviousInstallDir\\enterprise-assets" engineering'));
+  const helpers = readFileSync(join(directory, 'installer.nsh'), 'utf8');
+  assert.ok(helpers.includes('heluo-forge-${ROLE}-*.tgz'));
+  assert.match(helpers, /CopyFileW[^\n]*\$R9\.copying[^\n]*i 1/u);
+  assert.ok(helpers.includes('Rename "${TO}\\${ROLE}-plugin\\$R9.copying" "${TO}\\${ROLE}-plugin\\$R9"'));
+  assert.ok(helpers.includes('heluoCopyArchiveFailed'));
 });
 
 test('启动方式：只有 Windows 目标预加载改写模块、钉住 BCJ 过滤器并指定回执路径，其他目标原样启动，传入的环境不被修改', () => {

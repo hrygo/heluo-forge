@@ -11,6 +11,7 @@ import {
   firstRunNeeded,
   identifyEmployeePackage,
   initializeProfile,
+  invalidatePreviousFirstRunMarker,
   locateEnterpriseAssets,
   readDesktopIamPolicy,
   readFirstRunMarker,
@@ -356,9 +357,9 @@ export function startShell(electron, options) {
   /** The installer-driven part: verify the package, install, record the run. */
   async function performFirstRun() {
     const resolvedEnv = await ensureEnv();
-    if (context.quitting) return;
+    if (context.quitting) return false;
     updateStatusStep(1);
-    if (!requiresFirstRun()) return;
+    if (!requiresFirstRun()) return true;
     const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.allowedHttpOrigin === null) {
@@ -375,14 +376,12 @@ export function startShell(electron, options) {
     const pnpmStore = typeof options.pnpmStore === 'function' ? await options.pnpmStore() : undefined;
     if (context.quitting) return;
     const profileDir = resolvedProfileDir();
-    if (typeof profileDir === 'string' && profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '') {
-      const existingMarker = readFirstRunMarker(markerPath);
-      if (
-        existingMarker !== null
-        && typeof existingMarker.dshVersion === 'string'
-        && existingMarker.dshVersion !== ''
-        && existingMarker.dshVersion !== options.dshVersion
-      ) {
+    const recordedDshVersion = readFirstRunMarker(markerPath)?.dshVersion;
+    const canRebuild = typeof profileDir === 'string' && profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '';
+    const needsRebuild = canRebuild && typeof recordedDshVersion === 'string' && recordedDshVersion !== '' && recordedDshVersion !== options.dshVersion;
+    if (!needsRebuild) invalidatePreviousFirstRunMarker(markerPath, assets.manifestDigest);
+    if (canRebuild) {
+      if (needsRebuild) {
         await archiveProfileForRebuild({
           assets, env: resolvedEnv, profileDir, markerPath, now, canArchive: () => !context.quitting,
         });
@@ -393,6 +392,17 @@ export function startShell(electron, options) {
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode,
     }).then(async (outcome) => {
+      if (outcome.result.clientSecret === 'pending-discovery') {
+        await verifyWorkspace?.();
+        const verdict = installerVerdict(outcome.result.iamDiscovery);
+        context.pendingRetry = true;
+        record(firstRunDone({ at: now(), outcome }));
+        log.info('first-run.waiting-iam', { code: verdict.code });
+        refreshTray();
+        const query = statusQuery({ state: 'waiting-iam', code: verdict.code, verdict, log: options.diagnosticLog, action: 'retry-setup' });
+        showStatus(query, readDiagnosisTarget({ reason: verdict.reason }));
+        return false;
+      }
       // Recheck the installed profile before recording setup. Quit waits for this
       // check together with the installer, rather than leaving an independent child.
       await verifyWorkspace?.();
@@ -410,10 +420,11 @@ export function startShell(electron, options) {
         const cli = outcome.result.cli;
         reportCliOutcome(cli, { notify: cli?.status !== 'registered' });
       }
+      return true;
     });
     context.firstRunInstall = finishing;
     try {
-      await finishing;
+      return await finishing;
     } finally {
       context.firstRunInstall = null;
     }
@@ -1131,8 +1142,8 @@ export function startShell(electron, options) {
     try {
       await ensureEnv();
       if (context.quitting) return;
-      await performFirstRun();
-      if (context.quitting) return;
+      const ready = await performFirstRun();
+      if (!ready || context.quitting) return;
       await startWorkspace({ advanceStep: true });
     } catch (error) {
       if (context.quitting) return;
@@ -1192,7 +1203,8 @@ export function startShell(electron, options) {
         showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
       if (needed) {
-        await performFirstRun();
+        const ready = await performFirstRun();
+        if (!ready && !context.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
       } else {
         await repairCli();
       }
