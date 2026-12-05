@@ -24,6 +24,7 @@ import {
   pruneManagedBackups,
   readEmbeddedDshVersion,
   readDesktopIamPolicy,
+  readDesktopPresentation,
   readFirstRunMarker,
   verifyProfileForWorkspace,
   writeFirstRunMarker,
@@ -544,6 +545,28 @@ test('readDesktopIamPolicy accepts only an explicit http origin and rejects path
     writeFileSync(join(dir, 'desktop-iam.json'), JSON.stringify(bad));
     assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
   }
+});
+
+test('readDesktopPresentation keeps only a short, plain platform name and falls back otherwise', (t) => {
+  const dir = temp(t);
+  assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: null });
+
+  writeFileSync(join(dir, 'desktop-presentation.json'), JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: '  集团统一认证  ' }));
+  assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: '集团统一认证' });
+
+  const tooLong = '一'.repeat(41);
+  for (const bad of [
+    '{not json',
+    JSON.stringify({ schema: 'wrong/1', iamDisplayName: '集团统一认证' }),
+    JSON.stringify({ schema: 'heluo-desktop-presentation/1' }),
+    JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: '   ' }),
+    JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: tooLong }),
+    JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: '企业\u0007认证' }),
+  ]) {
+    writeFileSync(join(dir, 'desktop-presentation.json'), bad);
+    assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: null });
+  }
+  assert.deepEqual(readDesktopPresentation(''), { iamDisplayName: null });
 });
 
 test('a managed installer cannot complete desktop first run without structural Foundation evidence', async (t) => {

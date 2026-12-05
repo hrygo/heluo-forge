@@ -14,11 +14,13 @@ import {
   invalidatePreviousFirstRunMarker,
   locateEnterpriseAssets,
   readDesktopIamPolicy,
+  readDesktopPresentation,
   readFirstRunMarker,
   repairProfileCli,
   writeFirstRunMarker,
 } from './first-run.mjs';
 import { createDesktopIamLogin } from './iam-login.mjs';
+import { createIamWindowSizeStore } from './iam-window-size.mjs';
 import { probeIam as defaultProbeIam, readDiagnosisTarget } from './iam-probe.mjs';
 import { closeAction } from './lifecycle.mjs';
 import { assertBindHost } from './loopback.mjs';
@@ -133,7 +135,7 @@ const originOf = (target) => {
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
- *   probeIam?: Function, allowMockIam?: boolean, log?: object, appVersion?: string}} options
+ *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
  */
@@ -149,9 +151,21 @@ export function startShell(electron, options) {
     return typeof options.diagnosticLog === 'string' && options.diagnosticLog !== '' ? appendDiagnostic(options.diagnosticLog, text) : false;
   }
 
+  // The window's last user-chosen size: a missing or unreadable record is no
+  // preference, and a write that fails is reported once and changes nothing
+  // about the sign-in.
+  const iamWindowSize = typeof options.iamWindowSizePath === 'string' && options.iamWindowSizePath !== ''
+    ? createIamWindowSizeStore({
+      path: options.iamWindowSizePath,
+      onError: (code) => log.warn('iam.windowSize', { code }),
+    })
+    : null;
   const iamLogin = createDesktopIamLogin(electron, {
     allowMockIam: options.allowMockIam,
-    // How a sign-in ended is for the log; the addresses it went through are never told.
+    platform,
+    windowSize: iamWindowSize,
+    // How a sign-in ended is for the log; of the addresses it went through,
+    // only a verified target's origin is told.
     onEvent: ({ type, ...detail }) => log.info('iam.login', { event: type, ...detail }),
     getAllowedHttpOrigin: () => context.allowedHttpOrigin,
     onDiagnostic: (entry) => record(iamLoginRecord({ at: now(), ...entry })),
@@ -193,6 +207,8 @@ export function startShell(electron, options) {
     workspaceLoaded: false,
     trustedOrigin: null,
     allowedHttpOrigin: options.allowedHttpOrigin ?? null,
+    // The sign-in toolbar's platform name; null means the product default.
+    iamDisplayName: null,
     onStatusPage: false,
     statusAction: null,
     statusLoad: null,
@@ -460,7 +476,7 @@ export function startShell(electron, options) {
     } else if (!window.isVisible() || window.isMinimized() || !window.isFocused()) {
       return;
     }
-    if (!iamLogin.focus()) context.content?.webContents.focus();
+    context.content?.webContents.focus();
   }
 
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
@@ -657,18 +673,15 @@ export function startShell(electron, options) {
   async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
     await ensureEnv();
     if (context.quitting) return { started: false, code: 'STOPPED' };
-    if (context.allowedHttpOrigin === null || (context.updater === null && typeof options.resolveUpdater === 'function')) {
-      // Optional asset policy discovery must never block an already-initialized workspace if assets are absent or invalid.
+    const needsUpdater = context.updater === null && typeof options.resolveUpdater === 'function';
+    if (context.iamDisplayName === null || context.allowedHttpOrigin === null || needsUpdater) {
       try {
-        const verifiedAssets = locateEnterpriseAssets({ candidates: assetsCandidates });
-        if (context.allowedHttpOrigin === null) {
-          context.allowedHttpOrigin = readDesktopIamPolicy(verifiedAssets.directory).allowedHttpOrigin;
-        }
-        if (context.updater === null && typeof options.resolveUpdater === 'function') {
-          context.updater = await options.resolveUpdater(verifiedAssets.directory);
-        }
+        const { directory } = locateEnterpriseAssets({ candidates: assetsCandidates });
+        context.iamDisplayName ??= readDesktopPresentation(directory).iamDisplayName;
+        context.allowedHttpOrigin ??= readDesktopIamPolicy(directory).allowedHttpOrigin;
+        if (needsUpdater) context.updater = await options.resolveUpdater(directory);
       } catch {
-        if (context.updater === null && typeof options.resolveUpdater === 'function') context.updater = null;
+        // Optional package settings do not block an already-initialized workspace.
       }
       if (context.quitting) return { started: false, code: 'STOPPED' };
     }
@@ -1407,7 +1420,7 @@ export function startShell(electron, options) {
           || event.url !== `${origin}${DESKTOP_IAM_SIGN_IN_PATH}` || event.isMainFrame !== true
           || !event.frame || event.frame !== workspace.mainFrame || event.initiator !== event.frame
           || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
-      iamLogin.open({ owner: window, workspace, origin });
+      iamLogin.open({ owner: window, workspace, origin, displayName: context.iamDisplayName ?? undefined });
     });
     workspace.on('destroyed', () => void iamLogin.cancel());
     // The local web profile loads in this view. Ordinary external web links
@@ -1475,7 +1488,6 @@ export function startShell(electron, options) {
     });
     window.on('resize', layoutContent);
     window.on('focus', () => {
-      if (iamLogin.focus()) return;
       content.webContents.focus();
       if (context.updateForce && context.updateRequiredPhase === 'pending' && updateModel()?.phase !== 'pending') {
         updatePresentation();

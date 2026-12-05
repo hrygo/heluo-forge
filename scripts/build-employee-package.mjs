@@ -66,7 +66,7 @@ import {
   resolveBundleConfig,
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
-import { configTextFromEnv, desktopUpdateConfigFromEnv } from './lib/release-config.mjs';
+import { configTextFromEnv, desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv } from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
 
@@ -373,6 +373,12 @@ export function buildEmployeePackage(input) {
     const desktopIam = desktopIamConfigFromConfig(config);
     if (desktopIam !== null) {
       writeFileSync(join(content, 'desktop-iam.json'), stableJson(desktopIam));
+    }
+    // The sign-in toolbar's platform name, beside the IAM patch layer: the
+    // shell reads it, the IAM plugin never does.
+    const desktopPresentation = input.env === undefined ? null : desktopPresentationConfigFromEnv(input.env);
+    if (desktopPresentation !== null) {
+      writeFileSync(join(content, 'desktop-presentation.json'), stableJson(desktopPresentation));
     }
 
     const cli = assembleCliAssets({

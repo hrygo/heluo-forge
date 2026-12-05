@@ -22,7 +22,7 @@ import {
 } from '../scripts/build-employee-package.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { buildConfig, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
-import { desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
+import { desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
@@ -577,6 +577,35 @@ test('desktop update configuration validates URL scheme, channel and strips trai
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: ['https://', 'corp-user', '@update.corp.example/feed'].join('') }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed?x=1' }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed', HELUO_DESKTOP_UPDATE_CHANNEL: '../bad' }), (e) => e.code === 'CONFIG_INVALID');
+});
+
+test('sign-in 平台名默认缺省，值受长度与控制字符约束，并作为发布配置键被接受', () => {
+  assert.equal(desktopPresentationConfigFromEnv({}), null);
+  assert.equal(desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: '   ' }), null);
+  assert.deepEqual(desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: ' 集团统一认证 ' }), {
+    schema: 'heluo-desktop-presentation/1',
+    iamDisplayName: '集团统一认证',
+  });
+  assert.throws(() => desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: '一'.repeat(41) }), (e) => e.code === 'CONFIG_INVALID');
+  assert.throws(() => desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: 'a\u0007b' }), (e) => e.code === 'CONFIG_INVALID');
+  assert.equal(isReleaseSecret('HELUO_IAM_DISPLAY_NAME'), true);
+});
+
+test('平台名写进员工包，并且不改动 IAM 插件配置', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-out-');
+  const result = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'package'),
+    env: { ...VALUES, HELUO_IAM_DISPLAY_NAME: '集团统一认证' },
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  assert.deepEqual(JSON.parse(readFileSync(join(result.output, 'desktop-presentation.json'), 'utf8')), {
+    schema: 'heluo-desktop-presentation/1',
+    iamDisplayName: '集团统一认证',
+  });
+  assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes('  desktop-presentation.json'));
+  // The IAM patch layer is not the carrier: this configuration has no desktop-iam.json.
+  assert.equal(existsSync(join(result.output, 'desktop-iam.json')), false);
 });
 
 test('内网 http 更新源要有桌面更新自己的显式开关，并把这一决定写进包内更新配置', () => {

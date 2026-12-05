@@ -50,6 +50,17 @@ export const DESKTOP_UPDATE_CONFIG_KEYS = Object.freeze([
   'HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP',
 ]);
 
+/**
+ * Desktop sign-in presentation keys (not part of the IAM plugin patch layer).
+ *
+ * The toolbar names the sign-in site: the product default is the built-in
+ * name, and an enterprise that runs a differently branded identity platform can
+ * rename it here without a code change. The value travels in the packaged
+ * `desktop-presentation.json`; the shell reads that file and the IAM plugin
+ * never sees the key.
+ */
+export const DESKTOP_PRESENTATION_CONFIG_KEYS = Object.freeze(['HELUO_IAM_DISPLAY_NAME']);
+
 /** The runner token: the only secret the workflow may map that is not configuration. */
 export const RELEASE_TOKEN_SECRET = 'GITHUB_TOKEN';
 
@@ -57,11 +68,38 @@ export function isReleaseSecret(name) {
   return (
     name === RELEASE_TOKEN_SECRET ||
     RELEASE_CONFIG_KEYS.includes(name) ||
-    DESKTOP_UPDATE_CONFIG_KEYS.includes(name)
+    DESKTOP_UPDATE_CONFIG_KEYS.includes(name) ||
+    DESKTOP_PRESENTATION_CONFIG_KEYS.includes(name)
   );
 }
 
 const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;
+/** Long enough for a real platform name, short enough for the toolbar. */
+export const DISPLAY_NAME_MAX_LENGTH = 40;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/u;
+
+/**
+ * The desktop sign-in toolbar's name for the identity platform, or null when
+ * the packager left the built-in default. A name that would break the toolbar
+ * is a configuration error, not something to trim silently.
+ */
+export function desktopPresentationConfigFromEnv(env = {}) {
+  const raw = env.HELUO_IAM_DISPLAY_NAME;
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  const iamDisplayName = raw.trim();
+  if (iamDisplayName.length > DISPLAY_NAME_MAX_LENGTH) {
+    const error = new Error(`HELUO_IAM_DISPLAY_NAME must be at most ${DISPLAY_NAME_MAX_LENGTH} characters`);
+    error.code = 'CONFIG_INVALID';
+    throw error;
+  }
+  if (CONTROL_CHARS.test(iamDisplayName)) {
+    const error = new Error('HELUO_IAM_DISPLAY_NAME must not contain control characters');
+    error.code = 'CONFIG_INVALID';
+    throw error;
+  }
+  return { schema: 'heluo-desktop-presentation/1', iamDisplayName };
+}
 
 /**
  * Extract validated desktop update configuration from environment variables.
