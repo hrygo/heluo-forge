@@ -1,6 +1,6 @@
 # AGENTS.md — Heluo Forge agent 工作约定
 
-> 适用范围：仓库根目录及全部子目录。版本：V1.31。最后更新：2026-12-04。
+> 适用范围：仓库根目录及全部子目录。版本：V1.32。最后更新：2026-12-06。
 >
 > 职责：面向智能编程代理（AI Agent）的任务路由、授权边界、技术纪律、修改约束与验收交付规范（职责边界见[文档总览 §2.1](docs/README.md#21-仓库入口职责)）。项目状态、契约字段、文档元数据规范与命令细节留在各自正文，本文件只保留约束 Agent 行为的核心准则与入口。系统、开发者与当前用户指令优先；与公共约定重叠处从其规定，本文件只写差异。
 
@@ -39,7 +39,8 @@
 ### 2.3 决策授权与审批边界
 - **用户为最终裁决人**：本项目由当前用户一人主导并负责，用户对所有业务需求与技术取舍作最终决策；Agent 提供独立开发者建议、技术核验与代码实施。**不得虚构**外部平台组、安全委员会或 PMO 审批来推诿阻断任务。
 - **任务范围内直接执行**。用户要求在本仓库实施、修复或验收时，交付所需的常规 Git 和 CI 操作随任务授权。按需建立同仓任务或隔离分支，提交并验签后推送至任务专用的非保护分支，创建或更新任务草稿 PR，为指定 PR 或 ref 运行和复测 CI，验收完成后关闭本任务自建的临时验收草稿。遵守用户对分支、PR、检查入口和草稿状态的具体要求，无需逐项确认。
-- **高影响操作按明确范围执行**。合并 PR、将草稿转为待审、关闭其他 PR、写入受保护分支、修改 GitHub 保护规则或权限、改写他人或共享分支历史、删除远端分支或标签、推送发版标签、发布 Release、变更发版或部署环境配置，须有覆盖该动作和目标的明确授权。直接发送或触发工作流发送对外通知、PR 评论和审查回复同样需要明确授权。
+- **高影响操作按明确范围执行**。合并 PR、将草稿转为待审、关闭其他 PR、写入受保护分支、修改 GitHub 保护规则或权限、改写他人或共享分支历史、删除远端分支或标签、推送发版标签、发布 Release、变更发版或部署环境配置，须有覆盖该动作和目标的明确授权。
+- **对外通知与评审按明确授权执行**。发送通知、提交评论、回复或解决审查线程，以及触发外部模型评审或自动发布评论，均适用同一授权要求。更新同仓待审 PR 前核对仓库是否启用洛神及本次操作的触发条件。按需兼容性检查按常规 CI 授权执行。 [评审与触发条件](CONTRIBUTING.md#9-评审)
 - **物理权限真实性**：企业外部系统（企业 IAM、AI 网关、私有制品源、研发系统）的服务端权限、物理接口与企业强制规则仍须实机核验，不可绕过，亦不可用“用户已确认需求”伪造外部技术联调已通过。
 - **文档代拟标记**：Agent 起草的受控文档一律标注“代拟”；未实际发生的审核与批准保持“待定”。用户明确确认后，记录确认人、日期、事项与适用范围。
 
@@ -52,24 +53,21 @@
 
 ## 3. 任务驱动的路由矩阵
 
-写入前先定位目标路径的现有改动；只加载当前任务所需材料，严禁无差别全库预读。各任务的先读文档、写入约束与验收要求严格遵循下表：
+先定位任务路径和现有变更，按当前阶段加载相关技能和正文。本文件规定仓库约束，技能提供执行步骤和验收入口。
 
-| 任务类型 | 先读正文 | 写入约束与行为红线 | 验收与同步项 |
-|---|---|---|---|
-| **产品宣介与首页** | [根 README](README.md)、[设计索引 §2.2](docs/design/README.md#22-实现与验证入口) | 坚守产品宣传定位，清晰传达终态愿景与当前阶段；**严禁写成开发手册**，不堆叠底层测试命令与排障流水账；遵循「仅 README 称小芳办公」约定，专用物料放 `docs/assets/readme-xiaofang/`，不动小原原物料 | 确保锚点兼容；本地执行 `pnpm check:docs` 零断链 |
-| **业务范围与指标** | [需求基线](docs/requirements/requirements-baseline.md) | 范围唯一真源在此修改；不增减未经批准的核心补丁或分发边界 | 同步受影响的架构、实施计划与测试验收标准 |
-| **跨域架构与 ADR** | [总体架构](docs/architecture/platform-architecture.md)、对应需求基线 | 决策与 ADR 写架构，字段细节留契约；L1 架构不复制外部字段表 | 更新架构图与 ADR 状态，核查依赖方一致性 |
-| **外部契约与接口** | [文档清单](docs/DOCUMENT-REGISTER.md)、对应契约文档 | 字段定义、错误语义与交互示例维护在 `docs/contracts/`；未验项显式标注待确认 | 验证数据类型与错误码覆盖，不假定服务端全字段可用 |
-| **缺陷修复** | 对应设计、契约、既有用例及相关修复记录 | 从正常使用入口复现，核实根因与影响范围 | 按 [§4.1](#41-缺陷修复与防回归) 验证原缺陷与受影响的既有行为 |
-| **新增或修改扩展包** | [设计索引](docs/design/README.md)、对应包 README、[开发约定](docs/engineering/development-conventions.md) | 严守“设计先行 -> 准入核验 -> 建清单与测试 -> 编码”；不预建空壳包 | 满足 `pnpm check:repo` 与包体闭包断言；补充正反向单元测试 |
-| **凭据存取与本地 UAT** | [凭据接入指南](packages/forge-iam/docs/credential-access.md) | 按运行环境选用指南中的身份、令牌及插件凭据接口 | 按指南使用隔离目录与合成数据验证，区分本地 mock 与实际环境证据 |
-| **SQLite 存储** | [SQLite 存储扩展与使用规范](docs/engineering/sqlite-storage-conventions.md) | 按规范区分现有凭据接口与业务数据扩展，复核存储所有权及敏感数据边界 | 按规范验证存取、并发、迁移与恢复；区分目标环境证据 |
-| **品牌与视觉资产** | [品牌设计](docs/design/plugins/forge-brand.md)、[品牌全景](docs/assets/branding/cyber-long/index.html)、[生图规范](docs/assets/branding/prompts.md) | 遵循河洛苍螭视觉标准与 manifest 清单校验；内置图标与源文件保持**逐字节一致** | 运行 `package-shape` 测试确保矢量图一致 |
-| **轻量市场与索引契约** | [市场设计](docs/design/plugins/forge-market.md)、[索引契约](docs/design/services/market-index.md)、[issue #12](https://github.com/hrygo/heluo-forge/issues/12) | 严格区分 AIHUB 索引、原生市场面板与私有 npm 制品源职责；不自建独立索引服务或写前授权 | 运行 `services/market-index` 校验器测试 |
-| **排期计划与跨团队** | [推广方案](docs/plans/rollout-plan.md)、[确认询问函](docs/collaboration/team-confirmation-letters.md) | 实施计划客观记录依赖、门禁与风险；外部团队回函不代替正式批准 | 同步询问函台账与生命周期状态 |
-| **部署与运维说明** | [部署说明](deploy/README.md)、[运维索引](docs/operations/README.md) | `deploy/` 存放资产说明；运行手册只写经过实机验证的步骤 | 区分规划与可执行资产，不伪造生产配置 |
-| **工程检查器与 CI** | [开发约定](docs/engineering/development-conventions.md)、对应脚本与测试 | 规则变更必须配套正反向用例；保持离线闭环、最小权限与固定 Action SHA | 运行 `pnpm check` 验证规则有效性 |
-| **文档入口与元数据** | [文档总览 §6](docs/README.md#6-编写约定)、[文档清单入口](docs/DOCUMENT-REGISTER.md) | 版本和状态只改正文；普通新增、升版不改公共入口。移动用 `git mv` 并更新实质引用 | 执行 `pnpm check:docs` 验证编号、链接与锚点 |
+| 当前任务 | 项目技能 |
+|---|---|
+| 界定需求、Issue、架构或契约变更 | [plan-forge-change](.agents/skills/plan-forge-change/SKILL.md) |
+| 新增扩展包、修改现有插件或桌面宿主集成 | [implement-forge-integration](.agents/skills/implement-forge-integration/SKILL.md) |
+| 复测缺陷、员工包首启或交付场景 | [verify-app-regressions](.agents/skills/verify-app-regressions/SKILL.md) |
+| 提交、验签、PR 与必需检查 | [prepare-forge-pr](.agents/skills/prepare-forge-pr/SKILL.md) |
+| 制作员工包、核对草稿与产物来源 | [heluo-forge-release-bundle](.agents/skills/heluo-forge-release-bundle/SKILL.md) |
+| 试点上线、扩量及在服实例恢复 | [operate-forge-rollout](.agents/skills/operate-forge-rollout/SKILL.md) |
+
+- **首页和品牌**。首页事实对照[模块实测记录](docs/design/README.md#22-实现与验证入口)，保留已有导航锚点。视觉资产按[品牌设计](docs/design/plugins/forge-brand.md)、[品牌全景](docs/assets/branding/cyber-long/index.html)与[生图规范](docs/assets/branding/prompts.md)执行。内置图标与源文件保持逐字节一致，由 `package-shape` 测试验证。
+- **市场与索引**。按[市场设计](docs/design/plugins/forge-market.md)与[索引契约](docs/design/services/market-index.md)核对 AIHUB、市场面板和私有制品源职责。索引校验走 `services/market-index` 测试，新增服务或写入口按需求基线核对范围。 [issue #12](https://github.com/hrygo/heluo-forge/issues/12)
+- **检查器与 CI**。规则变更配正反向用例，遵循离线闭环、最小权限和固定 Action SHA。 [工程检查约定](docs/engineering/development-conventions.md#6-检查与-ci)
+- **文档与部署**。按[文档编写约定](docs/README.md#6-编写约定)和[文档清单](docs/DOCUMENT-REGISTER.md)归档，移动用 `git mv` 并更新引用。部署、试点与外部依赖查[部署说明](deploy/README.md)、[运维索引](docs/operations/README.md)、[推广方案](docs/plans/rollout-plan.md)及[问询函](docs/collaboration/team-confirmation-letters.md)。运行手册记录已实测的步骤，外部回函作为依赖证据，批准按实际授权记录。
 
 ---
 
@@ -99,46 +97,22 @@
 1. **复现并界定影响**。依据有效契约或已确认的预期行为，从正常使用入口记录触发条件和实际结果，定位根因。反复出现的缺陷须核对既有修复和回归用例，找出遗漏场景。沿调用链识别受影响的共用状态、接口和直接调用方，据此控制修复范围。
 2. **证明回归用例有效**。可在受控环境复现的缺陷必须保留自动化回归用例，优先复用或扩展既有测试。从足以观察缺陷的测试层级断言行为和相关副作用，确认同一用例在未修版本因原缺陷失败、修复后通过。修复已写入时，在隔离副本验证未修版本。保留保护有效契约的既有断言，获准调整预期行为时记录依据。
 3. **验证受影响的既有行为**。覆盖共用接口或状态的受影响入口，复测正常路径及相关的失败与恢复。按影响范围验证状态迁移前后的结果，以及多个操作交错时的行为。涉及时间、并发或瞬时故障时，优先用可控时钟、显式同步和隔离故障注入复现。
-4. **按证据验收**。运行原缺陷、受影响模块及直接调用方的相关用例。涉及跨包契约、共享持久化或权限门禁时运行 `pnpm check`。成因涉及实际装配、跨进程或目标宿主时，补充相应集成或实机验证。环境受限时完成可隔离的验证，留下可复跑的实机步骤和判据。必要验证缺失或失败时，验收保持待定并记录所缺条件，见 [§7.2](#72-交付报告规范)。
+4. **按证据验收**。运行原缺陷、受影响模块及直接调用方的相关用例。涉及跨包契约、共享持久化或权限门禁时，验收需包含 [§7.1](#71-阶梯式验证流程) 的全量检查。成因涉及实际装配、跨进程或目标宿主时，补充相应集成或实机验证。环境受限时完成可隔离的验证，留下可复跑的实机步骤和判据。必要验证缺失或失败时，验收保持待定并记录所缺条件，见 [§7.2](#72-交付报告规范)。
 
 ---
 
 ## 5. DSH 插件高阶规范
 
-跨包硬性要求见 [DSH 插件高阶规范](docs/engineering/dsh-plugin-conventions.md)（CORP-DSH-ENG-003）。**新增或修改任何 `@heluo/forge-*` 插件之前先读该文**；本文只保留入口与最常被违反的几条，规则全文、反例与判据在正文中；摘要与正文冲突时以正文为准。
-
-- **装载形态先定**：浏览器侧一个包只加载一个 bundle，`client.js` 不 `import src/*.mjs`；边界用固定锚点表达，由**按符号归属**的守卫强制，不用行号区间。
-- **Host 分轴**：一份状态只有一个可写所有者，装配点只装配；轴模块之间不互相 import，跨轴只经端口注入。
-- **准入先于能力**：未就绪一律 fail closed，拒绝时不给可绕过的替代目标；依赖缺失拒绝而非降级。
-- **自证不是证据**：provider 自报的能力标记不算证据；同权 JS 能绕过进程内门禁，安全声明必须写明防不了什么。
-- **错误码是契约**：错误体只有一个读取口，禁止把真实异常映射成业务码。
-- **状态机显式**：迁移可画可测，并发写串行化；不确定就保持 pending，不重发、不返回旧值、不显示成功。
-- **单一真源**：宿主持久化为准，客户端缓存与草稿不得反向回写。
-- **安全边界不因"可禁用"而放宽**：开关只能收紧权限；敏感值不进日志、视图与错误体。
-- **判据必须会失败**：每条结构要求配一条测试，并用变异证明它会失败；行数不是判据。
+**新增或修改任何 `@heluo/forge-*` 插件前先读 [DSH 插件高阶规范](docs/engineering/dsh-plugin-conventions.md)**（CORP-DSH-ENG-003）。按该文的适用规则和复核清单验证装配、状态所有权、准入、错误语义和结构判据。新增包另须满足 [§4](#4-工程实现与代码修改约定) 的设计登记与准入。
 
 ---
 
 ## 6. 敏感扫描与 Git 提交纪律
 
-- **提交说明禁止 `#` 起头**：
-  - 本工程配置了 `sensitive-scan` 钩子，底层会使用 `git stripspace --strip-comments` 规整提交信息；
-  - **以 `#` 开头的内容会被整段当成注释静默删除**，导致提交说明正文严重残缺；
-  - 引用 Issue 时统一采用内联语法，如 `issue #12` 或 `ref: issue #37`。
-- **分支与 PR 来源**：
-  - GitHub 保护 `main`。变更经同仓 PR 合并进入 `main`，遵守 GitHub 的保护规则与必需检查。推送任务分支前执行[敏感扫描 Attestation 校验](#71-阶梯式验证流程)。
-  - PR 一律来自本仓库内分支：在 `origin` 上建立短分支并推送（`git push origin <branch>`），**不使用 fork 分支**；`verify (ubuntu-x64)` 在检出代码前拒绝 head 仓库不是本仓库的 PR；
-  - 创建 PR 时，正文须单独一行填写 `Closes #编号` 或 `Part of #编号` 关联本仓库已有 Issue（由 `scripts/check-pr-issue.mjs` 强制校验）；无对应 Issue 时先确认新建还是 `Part of` 既有 Issue，再发起 PR；
-  - 迁移既有 fork PR 时把同一分支推到 `origin`，从仓库内分支重开 PR 并保留原关联 Issue（`Closes` / `Part of`），原 PR 关闭并注明替代关系；
-  - 更新 PR 分支只用本地 `git rebase --force-rebase origin/main` 后 `git push --force-with-lease origin <branch>`，不用网页 Update branch（服务端重写提交会让验签失效）。
-- **提交签名与历史改写**：
-  - 提交签名（Attestation）强绑定提交信息、树哈希（Tree SHA）与父提交树（Parent-Tree SHA）；
-  - 已安装的 `post-rewrite` 钩子在 `git commit --amend`、`git rebase` 后按真实父树自动重扫重签，整条链签名完成后才移动分支；`git reset` 不触发重签，`git cherry-pick` 不触发任何钩子，两者仍需人工确认或补救；
-  - 严禁在另一个并行会话中改写当前分支的父提交。并行改写会让自动重签基于过期父链，PR 远端验签出现 `parent-tree does not match` 致命红灯；
-  - 网页 squash / merge 生成的服务端提交不被签名，其内容凭据仅为 tree 与已验证 PR head 一致，提交信息格式须按仓库约定维护。
-- **PR Review 与 Bot 审查处理**：
-  - 处理 PR review 时，对 bot 提交的 review 信息先甄别其真实性与价值，确认有效后执行修复；
-  - 修复完成后在 PR 上进行修复总结并回复相关反馈；对于正式的 review comment，须逐条 resolve。
+- **同仓 PR 与 Issue**。从 `origin` 的任务分支发起 PR，按受保护 `main` 的规则合入。PR 正文独立一行用 `Closes #编号` 或 `Part of #编号` 关联本仓库已有 Issue。迁移 fork PR 时保留该关联，关闭原 PR 或发评论按 [§2.3](#23-决策授权与审批边界) 执行。
+- **提交信息**。引用 Issue 时使用内联写法，例如 `关联 issue #12`。钩子使用 `git stripspace --strip-comments`，会去除以 `#` 开头的行。
+- **验签与更新基线**。签名绑定提交说明、树及父树。推送前按 [§7.1](#71-阶梯式验证流程) 验签。更新基线或修复签名时核实分支归属及并发情况，按本地重放、钩子重签和复验流程执行。网页更新基线会破坏签名。服务端 squash 或 merge 的树应与已验签的 PR head 一致。 [验签与分支重签 SOP](scripts/sensitive-scan/README.md#updating-a-pull-request-branch)
+- **处理评审**。先对照当前差异和可复跑证据核实意见。发布总结、回复或解决审查线程按 [§2.3](#23-决策授权与审批边界) 执行。
 
 ---
 
@@ -148,51 +122,14 @@
 
 ### 7.1 阶梯式验证流程
 
-```sh
-# 1. 结构与元数据快速自检（秒级）
-pnpm check:docs
-pnpm check:repo
-pnpm check:version
-
-# 2. 自动化测试闭环（完整或分模块执行）
-pnpm test:unit
-
-# 3. 敏感扫描 Attestation 校验（推送前必跑）
-node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD
-```
-
-> [!TIP]
-> - `pnpm check` 会串行执行上述全量离线检查器与自动发现的单元测试。若需缩小测试范围或排查具体模块，请参阅 [CONTRIBUTING.md §7](CONTRIBUTING.md#7-检查命令)。
-> - 本地通过不等于远端 CI、企业真实联调或双端实机取证已完成；实测限制必须如实披露。
-
-**按需 CI 与复测**
-
-| 入口 | 触发与验证范围 |
-|---|---|
-| `ci:macos` | 在同仓 PR 上添加标签，验证贴标事件的 PR 合并提交。后续推送默认跳过 macOS。新提交要复测时移除后重新添加标签，或手动运行 |
-| `macOS compatibility checks` | 在 Actions 选 **Run workflow** 和目标分支或 tag。运行绑定发起时的提交，结果独立于合并门禁。测试失败时查看作业摘要中的告警及失败步骤 |
-| `ocr:review` | 在同仓非草稿 PR 上添加标签，请求核对当时的 head。需要复测时对最新提交重新贴标 |
-| Windows ARM64 | 工作流在默认分支登记后，从 Actions 手动选择目标 ref |
-| openKylin | 从 Actions 手动选择目标 ref，`architecture` 选 `x64` 或 `arm64` |
-| PR 审查标签同步 | 从默认分支手动运行 `pr-review-labels.yml`。日常审查以 GitHub 原生状态为准 |
-
-```sh
-gh pr edit "$FORGE_CI_PR" --add-label ci:macos
-gh workflow run check-macos.yml --ref "$FORGE_CI_REF"
-```
-
-合并时用 `gh pr checks "$FORGE_CI_PR" --required` 核对待合并提交的五项必需检查。日常 macOS 兼容性默认为跳过。推送 `v*` tag 时，全量仓库检查与四端构建在同一 tag 提交上运行，macOS 冒烟是 DMG 构建门禁。交付前核对两条运行的提交，以及全量检查与草稿终检结果。 [CI 入口与命令](CONTRIBUTING.md#71-github-actions)
-
-**目标机 IAM 模拟**
-
-在待验收交付包所在的 macOS 或 Linux 上，从仓库根目录执行 `./scripts/probe/mock-iam-gateway.mjs`。Windows PowerShell 执行 `node .\scripts\probe\mock-iam-gateway.mjs`。模拟 IAM 默认使用 `http://127.0.0.1:5599`，网关使用 `http://127.0.0.1:5600/v1`。
-
-需要模拟域名时，将测试机的 `iam.forge.test` 静态映射到 `127.0.0.1`，启动前设置 `MOCK_IAM_HOSTNAME=iam.forge.test`。先验证 Discovery 和 JWKS，再用隔离测试配置做正向验收。仅使用合成身份与测试 Key，在交付记录中区分模拟结果与企业实机证据。 [三端启动、配置与清理步骤](packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)
+1. **迭代自检**。先运行覆盖改动的检查器和用例。文档改动优先检查编号、链接和锚点，缺陷修复按 [§4.1](#41-缺陷修复与防回归) 做行为回归。 [检查命令](CONTRIBUTING.md#7-检查命令)
+2. **提交前全量验收**。运行 `pnpm check`，它包含静态检查与自动发现的单元测试。已有同一变更的有效结果可复用。 [变更流程](CONTRIBUTING.md#3-变更流程)
+3. **推送前单独验签**。用 `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD` 校验待推送提交。
+4. **托管检查**。按当前保护规则核对确切 PR head、适用基线与 `gh pr checks <PR号> --required` 的结果。额外平台取证按需选用 `ci:macos` 或对应手动工作流。 `ocr:review` 及其他外部评审触发依 [§2.3](#23-决策授权与审批边界) 执行。 [GitHub Actions 入口](CONTRIBUTING.md#71-github-actions)
+5. **制品与实机**。发版核对同一 tag 提交的全量检查和统一构建终检。用实际制品和普通用户入口验收。目标机模拟 IAM Discovery 时按三端 SOP 使用静态 `hosts` 和合成身份，记录 Discovery、JWKS 及清理结果。真实企业 IAM 在实际服务和网络完成验证后更新状态。 [统一构建](.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复) · [目标机 IAM 模拟 SOP](packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)
 
 ### 7.2 交付报告规范
-任务结束前，必须运行 `git diff --check` 与 `git status --short` 审阅最终变更，并向用户提供清晰的结构化交付说明：
-1. **修改概览**：明确列出修改的文件、修改的具体核心内容与修改动因；
-2. **场景边界符合性**：核对是否符合受众分工（如 README 保持产品宣传向，未混入开发手册）；
-3. **实测命令与结果**。完整记录本地验证命令、结果与耗时。缺陷修复同时记录原缺陷用例的修复前后结果，以及受影响既有行为的回归验证范围。
-4. **未验证项与风险提示**：坦诚披露未覆盖的外部企业环境、需用户明确裁决的事项与已知局限；
-5. **版本与状态一致性**：明确区分工作区已修改、本地已提交与远端推送状态，**严禁把未提交的修改虚报为已提交**。
+
+交付改动前对实际交付差异运行 `git diff --check`，按状态指定 `--cached` 或基线与交付提交，并用 `git status --short` 复核工作区。报告修改路径、动因、适用场景，以及已提交、已推送和远端检查状态。
+
+记录验证命令、耗时和实际结果。缺陷修复报告修复前后对照及回归范围。只读审查交付发现、依据和建议。必要证据缺失时写明待测场景或所需裁决。
