@@ -221,7 +221,7 @@ func TestMissingHomeUsesAccountRegistrationDirectory(t *testing.T) {
 	unsetEnv(t, "HOME")
 	account, err := user.Current()
 	if err != nil || !filepath.IsAbs(account.HomeDir) {
-		t.Skip("the test account does not have an absolute OS home directory")
+		t.Fatal("the test account does not have an absolute OS home directory")
 	}
 	want := filepath.Join(account.HomeDir, ".local", "share", "heluo-forge", "cli")
 	if runtime.GOOS == "darwin" {
@@ -234,6 +234,22 @@ func TestMissingHomeUsesAccountRegistrationDirectory(t *testing.T) {
 		t.Setenv("HOME", home)
 		if _, ok := registryDirectory(); ok {
 			t.Fatal("an explicitly invalid HOME must fail without consulting the account directory")
+		}
+	}
+}
+
+func TestPasswdHomeAcceptsOnlyTheRequestedAccount(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("getent is the Linux account lookup")
+	}
+	home := "/var/lib/example-accounts/alex"
+	record := "alex:x:12001:12001:Alex:" + home + ":/bin/bash\n"
+	if got := passwdHome(record, "12001"); got != home {
+		t.Fatalf("unexpected account home %q", got)
+	}
+	for _, output := range []string{record + record, "alex:x:12001:12001:Alex:relative:/bin/bash\n", "alex:x:12002:12002:Alex:" + home + ":/bin/bash\n"} {
+		if got := passwdHome(output, "12001"); got != "" {
+			t.Fatalf("accepted an invalid account record: %q", got)
 		}
 	}
 }

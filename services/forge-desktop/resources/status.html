@@ -339,6 +339,7 @@
     const updateVersion = versionLabel('updateVersion');
     const updatePackageVersion = versionLabel('updatePackageVersion');
     const canDiagnose = query.get('diagnose') === '1';
+    const hasTray = query.get('tray') !== '0';
 
     const retrySummary = '请点「重试」。如果还是打不开，请把诊断信息发给管理员。';
     const setupProblem = waitingForIam
@@ -353,7 +354,7 @@
       'ASSETS_NOT_FOUND', 'ASSETS_INVALID', 'FIRST_RUN_FOUNDATION_UNVERIFIED', 'INSTALLER_CAPABILITY_MISSING', 'PNPM_REQUIRED',
     ].includes(installer || code);
     const [setupTitle, setupSummary] = setupProblem ?? (packageProblem
-      ? ['这份安装包有问题', '请向管理员获取新的小原办公安装包，安装后再打开。']
+      ? ['这份安装包有问题', '请让管理员补齐或换好安装文件，再点「重试」。']
       : ['小原办公还没准备好', retrySummary]);
     const updateLabel = new Map([
       ['install', '安装更新'], ['open-dmg', '打开安装包'], ['open-deb', '打开系统安装器'],
@@ -382,7 +383,7 @@
       ['start', '无法启动安装程序，请稍后重试。'],
     ]).get(query.get('updateProblem'));
     const primaryAction = new Map([
-      ['retry-setup', { label: packageProblem ? undefined : '重试', title: setupTitle, summary: setupSummary }],
+      ['retry-setup', { label: '重试', title: setupTitle, summary: setupSummary }],
       ['retry-workspace', {
         label: '重试',
         title: '工作台没能打开',
@@ -397,7 +398,9 @@
       ['apply-update', { label: updateLabel, summary: installProblem ?? updateSummary ?? '更新安装未完成。' }],
     ]).get(action);
     const [fallbackTitle, fallbackSummary] = new Map([
-      ['PROFILE_INCOMPATIBLE', ['旧设置与当前版本不兼容', '请在小原办公的托盘菜单选择「重置桌面配置并重试」。']],
+      ['PROFILE_INCOMPATIBLE', ['旧设置与当前版本不兼容', hasTray
+        ? '请在小原办公的托盘菜单选择「重置桌面配置并重试」。'
+        : '请在「帮助」菜单选择「重置桌面配置并重试」。']],
       ['UPDATE_REQUIRED', ['小原办公暂未就绪', '正在检查或下载强制更新，请稍候。']],
     ]).get(code) ?? ['小原办公暂未就绪', '如需协助，请复制诊断信息给管理员。'];
     title.textContent = primaryAction?.title ?? fallbackTitle;
@@ -429,7 +432,7 @@
       locateUpdate.addEventListener('click', () => triggerShellSignal(reopenUpdate ? '#heluo-reopen-update' : '#heluo-locate-update'));
     }
     const canRetryHere = action === 'retry-setup' || action === 'retry-workspace';
-    if (canRetryHere) {
+    if (canRetryHere && hasTray) {
       trayHint.textContent = trayLocationHint(platform);
       trayHint.hidden = false;
       hasDetails = true;

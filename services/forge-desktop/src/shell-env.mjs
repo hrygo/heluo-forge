@@ -1,4 +1,5 @@
-import { delimiter as pathDelimiter } from 'node:path';
+import { userInfo } from 'node:os';
+import { delimiter as pathDelimiter, isAbsolute } from 'node:path';
 
 import { PRIMARY_RUNTIME_VARIABLE } from './layout.mjs';
 
@@ -30,6 +31,27 @@ export function loginShellArgs({ platform = process.platform, shell = '' } = {})
 export function loginShellFallbackArgs({ platform = process.platform, shell = '' } = {}) {
   if (platform === 'win32' || shell === '') return null;
   return [shell, '-ilc', 'printenv'];
+}
+
+/** Finder and some Linux desktop launchers omit SHELL. */
+export async function readLoginEnvironment({ env, platform = process.platform, ask, account = userInfo, onFailure = () => {} }) {
+  if (platform === 'win32') return {};
+  let shell = env.SHELL?.trim() ?? '';
+  if (shell === '') {
+    try { shell = account().shell ?? ''; } catch { /* An unresolved account leaves the GUI environment in place. */ }
+  }
+  if (!isAbsolute(shell)) {
+    onFailure({ step: 'none', detail: 'login shell unavailable' });
+    return {};
+  }
+  const options = { platform, shell };
+  const asked = await ask(loginShellArgs(options));
+  if (asked.code === 0) return parseNulEnv(asked.stdout);
+  onFailure({ step: 'primary', exit: asked.code, detail: asked.stderr });
+  const retried = await ask(loginShellFallbackArgs(options));
+  if (retried.code === 0) return parseShellEnv(retried.stdout);
+  onFailure({ step: 'fallback', exit: retried.code, detail: retried.stderr });
+  return {};
 }
 
 /** NUL-separated `KEY=VALUE` entries, as `env -0` prints them. A value keeps its newlines. */

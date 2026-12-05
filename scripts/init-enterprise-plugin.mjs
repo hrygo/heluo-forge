@@ -2564,13 +2564,13 @@ function cliErrorCode(error) {
 }
 
 /** Reconcile the launcher without installing packages, using the same artifact evidence as init. */
-export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false }) {
+export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true }) {
   const release = readPrivateRelease(join(assetsRoot, 'enterprise-plugin'));
   if (artifactIdentityOf({ dir: profileDir }, release).identity !== 'confirmed') {
     throw Object.assign(new Error('installed artifact does not match the employee package'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
   }
   const { registerCli } = await loadCliTools(assetsRoot);
-  return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, expectedTarballSha256: release.sha256 });
+  return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, loginPathVerified, expectedTarballSha256: release.sha256 });
 }
 
 /**
@@ -2885,7 +2885,7 @@ export async function runInit(input = {}) {
         const registered = await repairCli({ ...cliOptions, profileDir: profile.dir, env, home, leaseHeld: releaseCliLease !== undefined });
         if (registered.status === 'path-manual') warnings.push(registered.session === 'web'
           ? `命令行工具需手动加入 PATH，或使用绝对路径：${registered.commandPath}`
-          : '命令行工具需手动加入 PATH，请从托盘菜单选择「修复命令行工具」查看完整路径。');
+          : '命令行工具可能需要用完整路径运行。可在托盘或「帮助」菜单选择「修复命令行工具」。');
         else lines.push('命令行工具已登记。首次启动对应产品后，新终端可查询登录状态。');
         return { cli: registered };
       } catch (error) { return { cli: unavailableCli(error) }; }

@@ -221,6 +221,9 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     setWindowButtonVisibility(visible) {
       this.systemButtons = visible;
     }
+    setMenu(menu) {
+      this.menu = menu;
+    }
     setBackgroundColor(color) {
       this.backgroundColors ??= [];
       this.backgroundColors.push(color);
@@ -499,7 +502,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -519,6 +522,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     bindHost,
     embeddedCommand: '/apps/electron',
     cliNode,
+    loginPathVerified,
     ...(resolveEnv === undefined ? { env: { PATH: '/usr/bin' } } : { resolveEnv }),
     exec,
     scriptExec,
@@ -1249,6 +1253,27 @@ test('a deferred upgrade invalidates the old first-run marker before changing pa
   assert.equal(restored.installs.length, 1, 'the old delivery must reconcile the installed profile again');
 });
 
+test('a desktop without a tray can finish setup in the original window after delivery files arrive', async (t) => {
+  const assets = join(temp(t), 'adjacent-package');
+  const fx = world(t, { candidates: [assets], electron: { tray: false } });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'ASSETS_NOT_FOUND', retryable: true });
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  assert.equal(query.action, 'retry-setup');
+  assert.equal(query.tray, '0');
+  employeePackage(assets);
+  const url = pathToFileURL(path);
+  url.search = new URLSearchParams(query).toString();
+  url.hash = '#heluo-retry';
+  page.own['did-navigate-in-page']({}, url.href, true);
+  await tick();
+  assert.deepEqual(fx.windows, [window]);
+  assert.deepEqual(page.loads, [LAUNCH]);
+  assert.equal(fx.installs.length, 1);
+  assert.deepEqual(fx.messages, []);
+});
+
 test('a package whose first run is done is not installed again; a changed one is', async (t) => {
   const first = world(t);
   assert.equal((await first.shell.outcome).started, true);
@@ -1507,6 +1532,44 @@ test('desktop CLI failures stay quiet during startup and manual repair still rep
   assert.equal(tampered.messages.length, 0);
   assert.match(readFileSync(diagnosticLog, 'utf8'), /ASSETS_INVALID/);
   assert.equal(calls.length, 4);
+});
+
+test('a desktop without a tray can repair and copy the CLI command from Help without a startup dialog', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(root, 'tools', 'heluo-forge') };
+  const fx = world(t, {
+    electron: { tray: false },
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    profileDir,
+    cliNode: join(root, 'resources', 'node'),
+    loginPathVerified: () => false,
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      // An older bundled installer may return registered despite the failed login probe.
+      runInit: async (input) => {
+        assert.equal(input.cli.loginPathVerified, false);
+        return { code: 0, result: { ok: true, status: 'installed', cli } };
+      },
+      repairCli: async (input) => {
+        assert.equal(input.loginPathVerified, false);
+        return cli;
+      },
+    }),
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.deepEqual(fx.messages, []);
+  assert.deepEqual(fx.trays, []);
+  const help = fx.windows[0].menu?.find(({ label }) => label === '帮助');
+  const repair = help?.submenu.find(({ label }) => label === '修复命令行工具（需用完整命令）');
+  assert.equal(repair?.enabled, true);
+  fx.answerNext(0);
+  repair.click();
+  await tick();
+  assert.deepEqual(fx.copies, ["'" + cli.commandPath + "' --version"]);
 });
 
 test('a failed first run keeps the window on the status page with a tray retry, and no dialog', async (t) => {
@@ -1808,6 +1871,21 @@ test('a failure whose code has no guidance is still shown, and the app still lea
   assert.match(fx.messages[0].detail, /重新打开小原办公/);
   assert.doesNotMatch(JSON.stringify(fx.messages[0]), /SOMETHING_UNEXPECTED/);
   assert.match(toldOf(fx, 'app.fatal').join('\n'), /SOMETHING_UNEXPECTED/);
+  assert.equal(fx.log.at(-1), 'quit');
+});
+
+test('fatal startup offers the existing log folder even before a window or tray exists', async (t) => {
+  const directory = temp(t);
+  const fx = world(t, {
+    log: recordingLog({ directory }),
+    preflight: () => { throw new ShellError('EMBEDDED_RUNTIME_MISSING', 'synthetic prerequisite failure'); },
+  });
+  fx.answerNext(1);
+  assert.equal((await fx.shell.outcome).started, false);
+  assert.deepEqual(fx.windows, []);
+  assert.deepEqual(fx.trays, []);
+  assert.deepEqual(fx.messages[0].buttons, ['关闭', '打开日志文件夹']);
+  assert.deepEqual(fx.opened, [directory]);
   assert.equal(fx.log.at(-1), 'quit');
 });
 

@@ -83,7 +83,7 @@ const GUIDANCE = Object.freeze({
   START_TIMEOUT: '启动时间太长。请重新打开小原办公。',
   PORT_CONFLICT: '另一个程序正在占用小原办公需要的网络端口。请联系管理员。',
   EXITED_BEFORE_READY: '启动中断了。请重新打开小原办公。',
-  PROFILE_INCOMPATIBLE: '旧设置与当前版本不兼容。请在小原办公的托盘菜单选择「重置桌面配置并重试」。',
+  PROFILE_INCOMPATIBLE: '旧设置与当前版本不兼容。请重置桌面配置后重试。',
   EXITED: '请重新打开小原办公。如果还是打不开，请联系管理员。',
   LAUNCH_URL_INVALID: '工作台地址有问题。请联系管理员。',
   LAUNCH_URL_REJECTED: '工作台地址有问题。请联系管理员。',
@@ -161,6 +161,7 @@ export function startShell(electron, options) {
     windowPresented: false,
     content: null,
     tray: null,
+    fallbackMenu: null,
     runtime: null,
     firstRunInstall: null,
     cliOutcome: null,
@@ -302,9 +303,11 @@ export function startShell(electron, options) {
   }
 
   function reportCliOutcome(outcome, { notify = false } = {}) {
-    if (outcome?.status === 'registered'
-      || (outcome?.status === 'path-manual' && typeof outcome.commandPath === 'string' && outcome.commandPath !== '')) {
-      context.cliOutcome = outcome;
+    const status = outcome?.status === 'registered' && platform !== 'win32' && options.loginPathVerified?.() === false
+      ? 'path-manual' : outcome?.status;
+    if (status === 'registered'
+      || (status === 'path-manual' && typeof outcome.commandPath === 'string' && outcome.commandPath !== '')) {
+      context.cliOutcome = { ...outcome, status };
     } else {
       const code = typeof outcome?.code === 'string' && /^(?:IAM_CLI_[A-Z0-9_]{1,60}|ASSETS_INVALID)$/u.test(outcome.code)
         ? outcome.code : 'IAM_CLI_TARGET_INCOMPATIBLE';
@@ -313,16 +316,16 @@ export function startShell(electron, options) {
     }
     refreshTray();
     if (context.quitting || !notify) return;
-    const { status, commandPath } = context.cliOutcome;
+    const { status: reportedStatus, commandPath } = context.cliOutcome;
     const windows = platform === 'win32';
     const terminal = windows ? 'PowerShell' : '终端';
-    const canCopy = status === 'path-manual';
+    const canCopy = reportedStatus === 'path-manual';
     const messages = {
       registered: ['命令行工具可以用了', `请打开新的${terminal}，输入 heluo-forge --version 检查。`],
       'path-manual': ['命令行工具已安装', `请点「复制命令」，再打开${terminal}粘贴运行。`],
       unavailable: ['这次没能修好命令行工具', '小原办公可以照常使用。稍后可再试，如果仍然失败，请联系管理员。'],
     };
-    const [message, detail] = messages[status];
+    const [message, detail] = messages[reportedStatus];
     void electron.dialog.showMessageBox({
       type: 'info',
       title: TITLE,
@@ -357,7 +360,9 @@ export function startShell(electron, options) {
       }
       const installer = await loadInstaller(assets.installerPath);
       if (context.quitting) return;
-      const outcome = await repairProfileCli({ assets, installer, env, profileDir, cliNode: options.cliNode });
+      const outcome = await repairProfileCli({
+        assets, installer, env, profileDir, cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
+      });
       reportCliOutcome(outcome, { notify });
     }).catch((error) => {
       reportCliOutcome({ code: error?.code }, { notify });
@@ -406,7 +411,7 @@ export function startShell(electron, options) {
     }
     const finishing = initializeProfile({
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
-      cliNode: options.cliNode,
+      cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
     }).then(async (outcome) => {
       if (outcome.result.clientSecret === 'pending-discovery') {
         await verifyWorkspace?.();
@@ -474,7 +479,11 @@ export function startShell(electron, options) {
     if (platform === 'win32') {
       context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
     }
-    const nextQuery = { platform, ...query, ...(diagnosisTarget !== null ? { diagnose: '1' } : {}) };
+    const nextQuery = {
+      platform, ...query,
+      ...(context.tray === null && ['failed', 'waiting-iam'].includes(query.state) ? { tray: '0' } : {}),
+      ...(diagnosisTarget !== null ? { diagnose: '1' } : {}),
+    };
     const load = context.content.webContents.loadFile(options.statusPage, { query: nextQuery });
     context.statusLoad = load;
     // A later status page or the workspace may cancel this navigation.
@@ -1259,13 +1268,15 @@ export function startShell(electron, options) {
       await stopRuntimeBounded();
     }
     try {
-      await electron.dialog.showMessageBox({
+      const { response } = await electron.dialog.showMessageBox({
         type: 'error',
         title: TITLE,
         message: '小原办公没能打开',
         detail: guidanceFor(code) ?? guidanceFor('UNKNOWN'),
-        buttons: ['关闭'],
+        buttons: hasLogDirectory() ? ['关闭', '打开日志文件夹'] : ['关闭'],
+        cancelId: 0,
       });
+      if (response === 1 && hasLogDirectory()) await openLogDirectory();
     } catch {
       // Nothing can be shown (no display, a dialog that fails): the app still leaves.
     }
@@ -1476,6 +1487,21 @@ export function startShell(electron, options) {
     return '修复命令行工具';
   }
 
+  /** Keep recovery reachable on desktops that cannot create a tray icon. */
+  function syncFallbackMenu(actions) {
+    const previous = context.fallbackMenu;
+    const key = JSON.stringify(actions.map(({ label, enabled }) => [label, enabled]));
+    if (previous?.key === key || (previous === null && actions.length === 0)) return;
+    const original = previous === null ? electron.Menu.getApplicationMenu?.() ?? null : previous.original;
+    const help = { label: '帮助', submenu: actions };
+    const menu = actions.length === 0 ? original : electron.Menu.buildFromTemplate(platform === 'darwin'
+      ? [{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }, help]
+      : [help]);
+    if (platform === 'darwin') electron.Menu.setApplicationMenu(menu);
+    else context.window?.setMenu(menu);
+    context.fallbackMenu = actions.length === 0 ? null : { key, original };
+  }
+
   /** Keep the tray in sync with update and recovery availability. */
   function refreshTray() {
     const model = updateModel();
@@ -1495,20 +1521,23 @@ export function startShell(electron, options) {
           if (current?.version === model.version && current?.primary === action) void handleUpdateAction('primary');
         },
       } : null);
+    const profileReset = context.pendingProfileReset
+      ? [{ label: '重置桌面配置并重试', click: () => void resetAndRetryProfile() }] : [];
+    const cliRepair = context.cliOutcome === null ? [] : [{
+      label: cliRepairLabel(),
+      enabled: context.cliRepair === null && context.firstRunInstall === null && !context.quitting,
+      click: () => void repairCli({ notify: true }),
+    }];
     const actions = [
-      ...(context.pendingProfileReset ? [{ label: '重置桌面配置并重试', click: () => void resetAndRetryProfile() }] : []),
+      ...profileReset,
       ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
       ...(context.pendingWorkspaceRetry ? [{ label: '重新启动工作台', click: () => void retryWorkspaceStart() }] : []),
-      ...(context.cliOutcome === null ? [] : [{
-        label: cliRepairLabel(),
-        enabled: context.cliRepair === null && context.firstRunInstall === null && !context.quitting,
-        click: () => void repairCli({ notify: true }),
-      }]),
+      ...cliRepair,
       ...(trayUpdate === null ? [] : [trayUpdate]),
     ];
     const divider = { type: 'separator' };
     // Where the logs are, when there are any: whoever is asked for them can be told "the tray".
-    const logs = typeof log.directory === 'string' && log.directory !== '' ? [{ label: '打开日志文件夹', click: openLogDirectory }] : [];
+    const logs = hasLogDirectory() ? [{ label: '打开日志文件夹', click: openLogDirectory }] : [];
     const template = [
       { label: '显示窗口', click: reveal },
       ...(actions.length > 0 ? [divider] : []),
@@ -1523,29 +1552,31 @@ export function startShell(electron, options) {
       context.tray.setContextMenu(menu);
       return;
     }
-    if (typeof electron.Tray !== 'function' || options.trayIcon === undefined) return;
-    try {
-      const tray = new electron.Tray(electron.nativeImage.createFromPath(options.trayIcon));
-      tray.setToolTip(TITLE);
-      tray.setContextMenu(menu);
-      tray.on('click', reveal);
-      context.tray = tray;
-    } catch {
-      // No tray on this desktop: closing the window then quits (see closeAction).
-      context.tray = null;
+    if (typeof electron.Tray === 'function' && options.trayIcon !== undefined) {
+      try {
+        const tray = new electron.Tray(electron.nativeImage.createFromPath(options.trayIcon));
+        tray.setToolTip(TITLE);
+        tray.setContextMenu(menu);
+        tray.on('click', reveal);
+        context.tray = tray;
+      } catch {
+        // The window's Help menu remains available when a desktop has no tray.
+      }
     }
+    syncFallbackMenu(context.tray === null ? [...profileReset, ...cliRepair] : []);
   }
 
-  function openLogDirectory() {
-    if (typeof log.directory !== 'string' || log.directory === '') return;
-    const failed = (error) => log.warn('log.open-failed', { message: typeof error === 'string' ? error : error?.message });
+  function hasLogDirectory() {
+    return typeof log.directory === 'string' && log.directory !== '';
+  }
+
+  async function openLogDirectory() {
+    if (!hasLogDirectory()) return;
     try {
-      // Electron answers with the error message when the folder could not be opened, and with nothing when it was.
-      void Promise.resolve(electron.shell.openPath(log.directory)).then((message) => {
-        if (message) failed(message);
-      }, failed);
+      const message = await electron.shell.openPath(log.directory);
+      if (message) log.warn('log.open-failed', { message });
     } catch (error) {
-      failed(error);
+      log.warn('log.open-failed', { message: error?.message ?? String(error) });
     }
   }
 

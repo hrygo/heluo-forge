@@ -6,6 +6,8 @@
 
 **验证结果与限制**：本机合成测试不证明目标平台耐久提交、企业 IAM/UAG、真实授权或工具入口；未知 provider 不获写入信任，退出及远端撤销未知不报告成功。墓碑不等于物理删除；Client 走 interim route。
 
+**命令登记的环境变化与同版本修复**（2026-12-05）。隔离回归确认同版本修复会替换旧启动器。Windows 11 ARM64 虚拟机用 Node 24.21.0 和仿真 x64 启动器核验用户登记。旧版在进程变量过期时漏报新终端的同名命令，并在卸载读取入口遇到短暂占用时失败。修复后正确提示用完整命令，读取和删除时遇到短暂占用都能重试。Debian 12 ARM64 容器运行以 `CGO_ENABLED=0` 构建的启动器，移除进程的 `HOME`，并通过 `libnss-extrausers` 提供测试账号。新版找到该账号的登记并拒绝故意损坏的登记文件，旧版找不到目标。成品安装与卸载仍按方案验收。 [登记回归](../../../tests/iam-cli-registration.test.mjs) · [启动器回归](../../../services/forge-cli-launcher/main_test.go) · [产品验收](../../plans/2026-12-04-iam-cli-distribution.md#7-产品验收)
+
 **Windows 静默卸载的清理助手**（2026-12-05，Windows 11 ARM64 虚拟机，Node 24.21.0，NSIS 3.04）。用实际卸载宏编译合成卸载程序并以 `/S` 运行。助手无法启动或退出非零时，卸载进程以 2 退出并保留测试安装文件。助手退出 0 时进入后续步骤。Windows PowerShell 5.1 实测含空格、中文、英文单引号和弯单引号路径的 `--version` 检查命令。图形卸载与成品安装包按[产品验收](../../plans/2026-12-04-iam-cli-distribution.md#7-产品验收)执行。[卸载宏回归](../../../tests/build-desktop-installer.test.mjs)
 
 **桌面启动缺少 `SHELL` 时的命令登记**（2026-12-05，macOS arm64、Node 24.21.0）。将 v0.1.36 模拟安装中的随包安装器、启动器和已安装插件制品复制到隔离目录，通过桌面壳的 `repairProfileCli` 核对。旧助手返回 `path-manual`，新开的 zsh 找不到命令。更新随包助手及摘要后，修复返回 `registered`，新开的 zsh 按名称执行 `heluo-forge --version`，返回 `heluo-forge cli/1`。重复修复保留原登记和单份 PATH 片段。缺少 Host 回执时，显式桌面身份查询退出 4，stdout 为空。员工安装器撤销该端后，新 zsh 再次找不到命令。本次核验使用既有安装的隔离副本，成品首装和目标端验收按方案执行。 [注册用例](../../../tests/iam-cli-registration.test.mjs) · [方案验收](../../plans/2026-12-04-iam-cli-distribution.md#7-产品验收)

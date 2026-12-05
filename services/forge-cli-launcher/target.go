@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,11 +12,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const maxMetadataSize = 256 << 10
@@ -70,11 +74,7 @@ func registryDirectory() (string, bool) {
 		// Match Node's home directory lookup when the caller supplies no HOME.
 		home, present := os.LookupEnv("HOME")
 		if !present {
-			account, err := user.Current()
-			if err != nil {
-				return "", false
-			}
-			home = account.HomeDir
+			home = systemAccountHome()
 		}
 		if !filepath.IsAbs(home) {
 			return "", false
@@ -86,6 +86,35 @@ func registryDirectory() (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func systemAccountHome() string {
+	// With CGO disabled, Go only reads /etc/passwd on Linux. getent also resolves
+	// accounts supplied by NSS, as the installer's system account lookup does.
+	if runtime.GOOS == "linux" {
+		uid := strconv.Itoa(os.Geteuid())
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		query := exec.CommandContext(ctx, "/usr/bin/getent", "passwd", uid)
+		query.Env = []string{"LC_ALL=C"}
+		if output, err := query.Output(); err == nil {
+			return passwdHome(string(output), uid)
+		}
+	}
+	account, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return account.HomeDir
+}
+
+func passwdHome(output, uid string) string {
+	record := strings.TrimSuffix(output, "\n")
+	fields := strings.Split(record, ":")
+	if strings.Contains(record, "\n") || len(fields) != 7 || fields[2] != uid || !filepath.IsAbs(fields[5]) {
+		return ""
+	}
+	return fields[5]
 }
 
 func loadTarget(directory, session string) (launchTarget, *diagnostic) {

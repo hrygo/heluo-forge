@@ -152,6 +152,38 @@ test('repair replaces a launcher with older binding, registration or management 
   }
 });
 
+test('same-version repair upgrades the launcher account lookup and restores its ownership evidence', { skip: !posix }, (t) => {
+  const initial = fixture(t);
+  const rebuilt = fixture(t, '0.1.0', 'system account lookup');
+  const web = initial.profile('web');
+  const { commandPath } = registerCli(web);
+  const ownerPath = join(initial.registry, 'launcher.json');
+  const owner = JSON.parse(read(ownerPath));
+  delete owner.accountHomeRevision;
+  writeFileSync(ownerPath, json(owner));
+
+  assert.equal(registerCli({ ...web, assetsRoot: rebuilt.assetsRoot }).status, 'registered');
+  assert.deepEqual(readFileSync(commandPath), rebuilt.cli);
+  assert.equal(JSON.parse(read(ownerPath)).accountHomeRevision, 1);
+
+  // Releases before this field also rewrote the owner record on repair.
+  const oldOwner = JSON.parse(read(ownerPath));
+  delete oldOwner.accountHomeRevision;
+  writeFileSync(ownerPath, json(oldOwner));
+  assert.equal(registerCli({ ...web, assetsRoot: rebuilt.assetsRoot }).status, 'registered');
+  assert.deepEqual(readFileSync(commandPath), rebuilt.cli);
+});
+
+test('unverified desktop login PATH still installs a working absolute command without claiming discovery', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop');
+  const result = registerCli({ ...desktop, loginPathVerified: false });
+  assert.equal(result.status, 'path-manual');
+  assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
+  assert.match(read(join(f.home, '.bashrc')), /Heluo Forge CLI/u);
+  assert.equal(registerCli(desktop).status, 'registered');
+});
+
 test('a replacement failing the version check leaves the other target and launcher usable', { skip: !posix }, (t) => {
   const first = fixture(t);
   const bad = fixture(t, '0.2.0', 'wrong protocol', 'incompatible cli/0');
@@ -910,6 +942,8 @@ test('Windows CI registers and restores the actual user Path', {
   };
   const original = userPath();
   const before = original.value ?? '';
+  const variable = 'HELUO_CLI_TEST_TOOLS_DIRECTORY';
+  const oldVariable = runPowerShell(`[Environment]::GetEnvironmentVariable('${variable}', 'User')`);
   try {
     const result = registerCli(web);
     assert.equal(result.status, 'registered');
@@ -934,13 +968,25 @@ test('Windows CI registers and restores the actual user Path', {
     assert.equal(registerCli(web).status, 'path-manual');
     assert.equal(userPath().value, shadowedPath, 'a conflicting path must be preserved byte for byte');
     assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
+    runPowerShell(`[Environment]::SetEnvironmentVariable('${variable}', $env:FORGE_CLI_TEST_DIRECTORY, 'User')`,
+      { FORGE_CLI_TEST_DIRECTORY: other });
+    const expandedConflict = [before, `%${variable}%`].filter(Boolean).join(';');
+    setUserPath({ value: expandedConflict, kind: 'ExpandString' });
+    const staleEnv = { ...web.env, [variable]: join(f.home, 'old location') };
+    assert.equal(registerCli({ ...web, env: staleEnv }).status, 'path-manual');
+    assert.equal(userPath().value, expandedConflict, 'the current registry variable must take priority over the old process value');
     const oldEnv = freshEnv();
     setUserPath(original);
     assert.equal(registerCli({ ...web, env: oldEnv }).status, 'registered', 'the removed conflict can only affect older terminals');
     unregisterCli(web);
     assert.equal(userPath().value ?? '', before);
   } finally {
-    try { unregisterCli(web); } finally { setUserPath(original); }
+    try { unregisterCli(web); } finally {
+      try { setUserPath(original); } finally {
+        runPowerShell(`[Environment]::SetEnvironmentVariable('${variable}', $env:FORGE_CLI_TEST_DIRECTORY, 'User')`,
+          { FORGE_CLI_TEST_DIRECTORY: oldVariable || '' });
+      }
+    }
   }
 });
 
@@ -992,28 +1038,30 @@ test('Windows guarded uninstall cleans a Desktop registration interrupted during
 
 test('Windows last uninstall retries a temporary file lock on its launcher', {
   skip: process.platform !== 'win32',
-}, (t) => {
-  const f = fixture(t);
-  const desktop = { ...f.profile('desktop'), editPath: () => 'present' };
-  const { commandPath } = registerCli(desktop);
-  const remove = fs.rmSync;
-  let attempts = 0;
-  const transientLock = t.mock.method(fs, 'rmSync', (file, ...args) => {
-    if (file === commandPath && ++attempts === 1) {
-      throw Object.assign(new Error('temporary sharing violation'), { code: 'EPERM' });
-    }
-    return remove(file, ...args);
-  });
-  syncBuiltinESMExports();
-  try {
-    assert.equal(unregisterCli(desktop), true);
-    assert.ok(attempts >= 2);
-    assert.equal(existsSync(commandPath), false);
-    assert.equal(existsSync(join(f.registry, 'desktop.json')), false);
-  } finally {
-    transientLock.mock.restore();
+}, async (t) => {
+  for (const operation of ['readFileSync', 'rmSync']) await t.test(operation, (t) => {
+    const f = fixture(t);
+    const desktop = { ...f.profile('desktop'), editPath: () => 'present' };
+    const { commandPath } = registerCli(desktop);
+    const original = fs[operation];
+    let attempts = 0;
+    const transientLock = t.mock.method(fs, operation, (file, ...args) => {
+      if (file === commandPath && ++attempts === 1) {
+        throw Object.assign(new Error('temporary sharing violation'), { code: 'EPERM' });
+      }
+      return original(file, ...args);
+    });
     syncBuiltinESMExports();
-  }
+    try {
+      assert.equal(unregisterCli(desktop), true);
+      assert.ok(attempts >= 2);
+      assert.equal(existsSync(commandPath), false);
+      assert.equal(existsSync(join(f.registry, 'desktop.json')), false);
+    } finally {
+      transientLock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
 });
 
 test('Windows launcher owns only its recorded Path segment and recovers an interrupted update', {

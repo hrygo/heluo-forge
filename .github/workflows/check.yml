@@ -187,6 +187,8 @@ jobs:
       - &cli_go_test
         name: Test the CLI launcher
         working-directory: services/forge-cli-launcher
+        env:
+          CGO_ENABLED: '0'
         run: go test -v ./...
       - name: Link workspace packages
         run: node scripts/link-workspace.mjs

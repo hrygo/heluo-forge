@@ -327,7 +327,7 @@ function renderFailedStatus(params, clipboard) {
   function createElement(id) {
     return {
       dataset: {},
-      hidden: ['actions', 'retry-btn', 'diagnose-btn', 'copy-text'].includes(id),
+      hidden: ['actions', 'retry-btn', 'diagnose-btn', 'copy-text', 'tray-hint'].includes(id),
       addEventListener(event, listener) {
         if (event === 'click') clicks.set(id, listener);
       },
@@ -352,12 +352,13 @@ function renderFailedStatus(params, clipboard) {
 
 test('等待 IAM 时状态页显示安装完成，并提供重试和连通性诊断', () => {
   const { elements, clicks } = renderFailedStatus({
-    state: 'waiting-iam', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', diagnose: '1',
+    state: 'waiting-iam', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', diagnose: '1', tray: '0',
   });
   assert.equal(elements.get('title').textContent, '安装完成，等待企业网络');
   assert.equal(elements.get('detail').textContent, '连上公司网络或 VPN 后点「重试」。');
   assert.equal(elements.get('retry-btn').textContent, '重试');
   assert.equal(clicks.has('retry-btn'), true);
+  assert.equal(elements.get('tray-hint').hidden, true);
   assert.equal(elements.get('diagnose-btn').hidden, false);
   assert.equal(clicks.has('diagnose-btn'), true);
 });
@@ -371,8 +372,11 @@ test('失败页首屏指引匹配可用操作', () => {
     { params: { code: 'UPDATE_REQUIRED' }, button: null, summary: '正在检查或下载强制更新，请稍候。' },
     { params: { code: 'UPDATE_REQUIRED', action: 'retry-update' }, button: '重试下载更新', summary: '请检查网络连接后重试下载更新。' },
     { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', reason: 'CERT_HAS_EXPIRED' }, title: '连不上公司的登录服务', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
-    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'PNPM_REQUIRED' }, title: '这份安装包有问题', button: null, summary: '请向管理员获取新的小原办公安装包，安装后再打开。' },
-    { params: { code: 'ASSETS_INVALID', action: 'retry-setup', reason: 'UNVERIFIED artifact', remedy: '/tmp/delivery' }, title: '这份安装包有问题', button: null, summary: '请向管理员获取新的小原办公安装包，安装后再打开。' },
+    { params: { code: 'IAM_SECRET_DELIVERY_NOT_WRITABLE', action: 'retry-setup' }, title: '没能完成安装设置', button: '重试', summary: '请联系管理员检查安装文件的权限，处理后点「重试」。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'PNPM_REQUIRED' }, title: '这份安装包有问题', button: '重试', summary: '请让管理员补齐或换好安装文件，再点「重试」。' },
+    { params: { code: 'ASSETS_INVALID', action: 'retry-setup', reason: 'UNVERIFIED artifact', remedy: '/tmp/delivery' }, title: '这份安装包有问题', button: '重试', summary: '请让管理员补齐或换好安装文件，再点「重试」。' },
+    { params: { code: 'ASSETS_NOT_FOUND', action: 'retry-setup', tray: '0' }, title: '这份安装包有问题', button: '重试', summary: '请让管理员补齐或换好安装文件，再点「重试」。' },
+    { params: { code: 'PROFILE_INCOMPATIBLE', tray: '0' }, title: '旧设置与当前版本不兼容', button: null, summary: '请在「帮助」菜单选择「重置桌面配置并重试」。' },
     { params: { code: 'FIRST_RUN_MARKER', action: 'retry-setup' }, title: '小原办公还没准备好', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
     { params: { code: 'START_TIMEOUT', action: 'retry-workspace' }, title: '工作台没能打开', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
   ];

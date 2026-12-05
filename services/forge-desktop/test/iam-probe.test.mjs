@@ -258,6 +258,6 @@ test('probeIam: all three checks passing returns verdict ok and retry hint', asy
       { id: 'http', label: 'IAM 服务响应', status: 'ok', detail: 'HTTP 200' },
     ],
     verdict: 'ok',
-    hint: '现在可以访问 IAM，点击「重试企业配置」继续。',
+    hint: '现在可以连接公司的登录服务。请点「重试」继续。',
   });
 });

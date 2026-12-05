@@ -231,6 +231,6 @@ export async function probeIam(
     target,
     checks,
     verdict: 'ok',
-    hint: '现在可以访问 IAM，点击「重试企业配置」继续。',
+    hint: '现在可以连接公司的登录服务。请点「重试」继续。',
   };
 }

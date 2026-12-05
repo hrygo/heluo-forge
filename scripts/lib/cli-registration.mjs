@@ -15,6 +15,7 @@ const ENTRY = ['node_modules', '@heluo', 'forge-enterprise', 'node_modules', '@h
 const PROFILE_NAMES = Object.freeze({ web: 'web', desktop: 'heluo-desktop' });
 const REGISTRATION_SCHEMA = 2;
 const MANAGED_CLIENT_SECRET_PROTOCOL = 1;
+const ACCOUNT_HOME_REVISION = 1;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const DIRECTORY_ID = /^\d+:\d+$/u;
 const MARK_START = '# >>> Heluo Forge CLI >>>';
@@ -381,38 +382,61 @@ try {
   if ($present) { $parts = @(([string]$raw).Split(';')) }
   $bin = $env:HELUO_CLI_PATH_BIN
   $exact = $parts -ccontains $bin
+  if ($env:HELUO_CLI_PATH_OPERATION -eq 'remove' -and -not $exact) { Write-Output 'absent'; exit }
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+public static class HeluoCliEnvironment {
+  [DllImport("userenv.dll", SetLastError = true)]
+  private static extern bool CreateEnvironmentBlock(out IntPtr block, IntPtr token, bool inherit);
+  [DllImport("userenv.dll")]
+  private static extern bool DestroyEnvironmentBlock(IntPtr block);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr w, string text, uint flags, uint timeout, out UIntPtr result);
+
+  public static string ReadUserPath() {
+    using (var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query | TokenAccessLevels.Duplicate)) {
+      IntPtr block;
+      if (!CreateEnvironmentBlock(out block, identity.Token, false)) {
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+      }
+      try {
+        for (var entry = block; ; ) {
+          var variable = Marshal.PtrToStringUni(entry);
+          if (String.IsNullOrEmpty(variable)) return "";
+          if (variable.StartsWith("Path=", StringComparison.OrdinalIgnoreCase)) return variable.Substring(5);
+          entry = IntPtr.Add(entry, (variable.Length + 1) * sizeof(char));
+        }
+      } finally {
+        DestroyEnvironmentBlock(block);
+      }
+    }
+  }
+}
+'@
   $effective = $false
   if ($env:HELUO_CLI_PATH_OPERATION -ne 'remove') {
-    # A fresh Windows session combines machine Path before user Path. An
-    # installer launched from an older session may inherit a different order.
-    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    $userPath = [string]$raw
-    if ($kind -eq 'ExpandString') { $userPath = [Environment]::ExpandEnvironmentVariables($userPath) }
-    foreach ($part in ("$machinePath;$userPath").Split(';')) {
+    # Use Windows' new-user environment so Path variable expansion also
+    # reflects persisted changes made after the installer process started.
+    foreach ($part in [HeluoCliEnvironment]::ReadUserPath().Split(';')) {
       $directory = $part.Trim('"').Replace('/', '\\')
       if ($directory.TrimEnd('\\') -ieq $bin.TrimEnd('\\')) { $effective = $true; break }
       if ($directory -notmatch '^(?:[a-z]:\\\\|\\\\\\\\)') { continue }
-      foreach ($suffix in @('.exe', '.com', '.cmd', '.bat')) {
+      foreach ($suffix in @('.exe', '.com', '.cmd', '.bat', '.ps1')) {
         if ([IO.File]::Exists($directory.TrimEnd('\\') + '\\heluo-forge' + $suffix)) { Write-Output 'conflict'; exit }
       }
     }
   }
   if ($env:HELUO_CLI_PATH_OPERATION -eq 'probe') {
-    if ($exact) { Write-Output 'exact' }
+    if ($exact -and $effective) { Write-Output 'exact' }
+    elseif ($exact) { Write-Output 'unavailable' }
     elseif ($effective) { Write-Output 'present' }
     else { Write-Output 'missing' }
     exit
   }
   if ($env:HELUO_CLI_PATH_OPERATION -eq 'add' -and $effective) { Write-Output 'present'; exit }
-  if ($env:HELUO_CLI_PATH_OPERATION -eq 'remove' -and -not $exact) { Write-Output 'absent'; exit }
-  Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class HeluoCliEnvironment {
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-  public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr w, string text, uint flags, uint timeout, out UIntPtr result);
-}
-'@
   if ($env:HELUO_CLI_PATH_OPERATION -eq 'add') { $parts += $bin }
   else {
     $index = $parts.Length - 1
@@ -483,10 +507,10 @@ function isPlainWindowsBin(bin) {
 function removeOwnedLauncher(commandPath, bin, owner, windows) {
   const waits = windows ? [50, 100, 200, 400, 800, undefined] : [undefined];
   for (const wait of waits) {
-    if ((windows && !isPlainWindowsBin(bin)) || !statIfPresent(commandPath)?.isFile()) return;
-    const bytes = read(commandPath);
-    if (bytes === null || ![owner.sha256, owner.pending?.sha256].includes(digest(bytes))) return;
     try {
+      if ((windows && !isPlainWindowsBin(bin)) || !statIfPresent(commandPath)?.isFile()) return;
+      const bytes = read(commandPath);
+      if (bytes === null || ![owner.sha256, owner.pending?.sha256].includes(digest(bytes))) return;
       rmSync(commandPath);
       return;
     } catch (error) {
@@ -529,7 +553,7 @@ function publishRegistration(root, profile, evidence) {
 }
 
 /** Publish a target only after the employee manifest and installed entry match the install record. */
-export function registerCli({ assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir(), leaseHeld = false, editPath = editWindowsPath }) {
+export function registerCli({ assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir(), leaseHeld = false, loginPathVerified = true, editPath = editWindowsPath }) {
   assertSession({ session, profileDir });
   const { root, bin, commandPath } = cliLayout(env, home);
   const release = leaseHeld ? () => {} : acquire(root, session);
@@ -572,7 +596,8 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
         fail('IAM_CLI_TARGET_CONFLICT');
       }
       if (order < 0 && installedHash !== null && installedHash !== previous.sha256) fail('IAM_CLI_TARGET_INCOMPATIBLE');
-      const retained = installedHash === previous?.sha256 && order <= 0;
+      const retained = installedHash === previous?.sha256 && (order < 0
+        || (order === 0 && previous.accountHomeRevision >= ACCOUNT_HOME_REVISION));
       const staged = !retained && installedHash !== asset.sha256 ? stageLauncher(commandPath, asset.bytes) : null;
       try {
         if (staged === null) verifyLauncher(commandPath);
@@ -586,6 +611,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
           bindingSchema: 2,
           managedClientSecret: MANAGED_CLIENT_SECRET_PROTOCOL,
           registrationSchema: REGISTRATION_SCHEMA,
+          accountHomeRevision: retained ? previous.accountHomeRevision : ACCOUNT_HOME_REVISION,
           fileID: fileID(staged ?? commandPath),
         };
         const sameBin = windows && previous?.windowsPathBin === bin;
@@ -603,7 +629,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
         saveOwner();
         const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath });
         saveOwner();
-        return { status: onPath ? 'registered' : 'path-manual', session, commandPath };
+        return { status: onPath && (windows || loginPathVerified) ? 'registered' : 'path-manual', session, commandPath };
       } finally {
         if (staged !== null) rmSync(staged, { force: true });
       }

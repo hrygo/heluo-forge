@@ -29,7 +29,7 @@ import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
-import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv } from './shell-env.mjs';
+import { childEnvironment, readLoginEnvironment } from './shell-env.mjs';
 import { createUpdater, detectWindowsInstallKind, readUpdateConfig } from './updater.mjs';
 
 /**
@@ -80,38 +80,6 @@ const SHELL_LOG = createShellLog({
 });
 captureProcessFailures(SHELL_LOG);
 
-/** The user's login shell, asked for its environment the way a terminal has it. */
-async function environmentForChildren() {
-  const options = { shell: process.env.SHELL ?? '' };
-  const ask = (args) => runCommand(args[0], args.slice(1), { timeout: 15_000 });
-  const primary = loginShellArgs(options);
-  const fallback = loginShellFallbackArgs(options);
-  // `env -0` keeps a value's newlines. Where the shell's `env` has no `-0` the
-  // line form is used; a login shell that fails or prints nothing leaves the
-  // GUI environment in place.
-  let loginEnv = {};
-  if (primary !== null) {
-    const asked = await ask(primary);
-    if (asked.code === 0) {
-      loginEnv = parseNulEnv(asked.stdout);
-    } else {
-      // What the children then get is the GUI's environment alone; the log says why.
-      SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', step: 'primary', exit: asked.code, detail: asked.stderr });
-      const retried = await ask(fallback);
-      if (retried.code !== 0) SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', step: 'fallback', exit: retried.code, detail: retried.stderr });
-      loginEnv = parseShellEnv(retried.stdout);
-    }
-  } else {
-    SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', step: 'none', detail: 'SHELL is not set' });
-  }
-  // The shell's own variables never reach a child; ELECTRON_RUN_AS_NODE is set per child.
-  return {
-    ...childEnvironment(process.env, loginEnv, { prepend: [join(process.resourcesPath, BIN_DIR)] }),
-    // The bundled runtime is the app's own: named after everything inherited was merged, so nothing inherited names it.
-    ...primaryRuntimeVariable(process.resourcesPath),
-  };
-}
-
 /** The directory of the profile the shell installs into. The rule is the installer's own for `$DSH_HOME` (dshHomeOf): the two must change together. */
 function profileDirectory(env) {
   return resolve(env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'profiles', PROFILE);
@@ -159,6 +127,19 @@ async function resolveUpdater(trustedPackageDir) {
 
 async function main() {
   let resolvedEnv = null;
+  let loginPathVerified = false;
+  async function environmentForChildren() {
+    const loginEnv = await readLoginEnvironment({
+      env: process.env,
+      ask: ([shell, ...args]) => runCommand(shell, args, { timeout: 15_000 }),
+      onFailure: (failure) => SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', ...failure }),
+    });
+    loginPathVerified = process.platform === 'win32' || Object.hasOwn(loginEnv, 'PATH');
+    return {
+      ...childEnvironment(process.env, loginEnv, { prepend: [join(process.resourcesPath, BIN_DIR)] }),
+      ...primaryRuntimeVariable(process.resourcesPath),
+    };
+  }
   const requireResolvedEnv = () => {
     if (resolvedEnv === null) fail('BAD_ARGUMENT', 'child environment was not resolved before use');
     return resolvedEnv;
@@ -198,6 +179,7 @@ async function main() {
     },
     embeddedCommand: process.execPath,
     cliNode: RUNTIME_NODE,
+    loginPathVerified: () => loginPathVerified,
     resolveEnv: async () => {
       resolvedEnv = await environmentForChildren();
       return resolvedEnv;
