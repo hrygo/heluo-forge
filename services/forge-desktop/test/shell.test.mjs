@@ -642,6 +642,8 @@ test('desktop IAM sign-in passes only the workspace session to Host and accepts 
     session: partition, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: false,
   });
   assert.equal(partition.check({}, 'camera'), false);
+  assertPermission(partition, login, 'clipboard-sanitized-write',
+    { requestingUrl: login.getURL(), isMainFrame: true }, false, 'isolated IAM sign-in');
   assert.equal(iam.requests.length, 1);
   assert.equal(iam.requests[0].url, `${ORIGIN}/api/forge-iam/sign-in`);
   assert.equal(iam.requests[0].init.credentials, 'include');
@@ -1019,7 +1021,7 @@ test('the first run installs the package, then a window shows the local service 
   assert.deepEqual(window.page.webContents.open({ url: 'https://example.corp.example/doc' }), { action: 'deny' });
   assert.deepEqual(window.page.webContents.open({ url: 'file:///etc/passwd' }), { action: 'deny' });
   assert.equal(fx.externals.includes('file:///etc/passwd'), false);
-  // No permission request and no permission check is ever granted.
+  // Permissions outside the clipboard write policy are denied by both handlers.
   const granted = [];
   fx.session.defaultSession.request({}, 'media', (allowed) => granted.push(allowed));
   fx.session.defaultSession.request({}, 'geolocation', (allowed) => granted.push(allowed));
@@ -1029,6 +1031,51 @@ test('the first run installs the package, then a window shows the local service 
   assert.equal(window.page.webContents.loads[0].includes(TOKEN), true);
   assert.equal(shownAndOpened(fx).includes(TOKEN), false);
   assert.deepEqual(fx.processes[0].kills, []);
+});
+
+function assertPermission(session, contents, permission, details, allowed, scenario) {
+  const requests = [];
+  session.request(contents, permission, (value) => requests.push(value), details);
+  assert.deepEqual(requests, [allowed], `request: ${scenario}`);
+  const origin = URL.parse(details?.requestingUrl ?? '')?.origin ?? '';
+  assert.equal(session.check(contents, permission, origin, details), allowed, `check: ${scenario}`);
+}
+
+test('the ready workspace main frame can write to the clipboard', async (t) => {
+  const load = Promise.withResolvers();
+  const fx = world(t, { electron: { workspaceLoad: load.promise } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const [window] = fx.windows;
+  const contents = window.page.webContents;
+  const session = fx.session.defaultSession;
+  const permission = 'clipboard-sanitized-write';
+
+  contents.currentUrl = LAUNCH;
+  contents.emit('did-navigate', {}, LAUNCH, 200);
+  const mainFrame = { requestingUrl: LAUNCH, isMainFrame: true };
+  assertPermission(session, contents, permission, mainFrame, false, 'before the workspace finishes loading');
+
+  contents.emit('did-finish-load');
+  load.resolve();
+  assertPermission(session, contents, permission, mainFrame, true, 'workbench launch page');
+  contents.currentUrl = `${ORIGIN}/session/1`;
+  const conversation = { ...mainFrame, requestingUrl: contents.getURL() };
+  assertPermission(session, contents, permission, conversation, true, 'same-origin conversation');
+
+  assertPermission(session, window.webContents, permission, mainFrame, false, 'another view sharing the default session');
+  assertPermission(session, null, permission, mainFrame, false, 'no WebContents');
+  assertPermission(session, contents, permission, undefined, false, 'no frame details');
+  assertPermission(session, contents, permission, { ...mainFrame, isMainFrame: false }, false, 'same-origin subframe');
+  for (const url of ['https://example.corp.example/', 'http://127.0.0.1:9999/', 'file:///brand/status.html', 'about:blank']) {
+    assertPermission(session, contents, permission, { ...mainFrame, requestingUrl: url }, false, url);
+  }
+  for (const kind of ['clipboard-read', 'deprecated-sync-clipboard-read', 'media']) {
+    assertPermission(session, contents, kind, conversation, false, kind);
+  }
+
+  t.after(() => fx.processes[0].exit());
+  fx.handlers['before-quit'][0]({ preventDefault() {} });
+  assertPermission(session, contents, permission, conversation, false, 'during shutdown');
 });
 
 function workspaceVerifierFixture(t, contract = 'legacy') {
@@ -1583,6 +1630,14 @@ test('a failed first run keeps the window on the status page with a tray retry, 
   assert.equal(window.page.webContents.loads.length, 0, 'no workspace address without a completed setup');
   assert.ok(window.page.webContents.fileLoads.length >= 2, 'initializing, then the failure state');
   assert.equal(window.page.webContents.fileLoads[0].query.state, 'initializing');
+  const contents = window.page.webContents;
+  const session = fx.session.defaultSession;
+  const permission = 'clipboard-sanitized-write';
+  const mainFrame = { requestingUrl: contents.getURL(), isMainFrame: true };
+  assertPermission(session, contents, permission, mainFrame, true, 'shell status page with query');
+  assertPermission(session, contents, permission, { ...mainFrame, requestingUrl: pathToFileURL(resolve('/brand/update.html')).href }, false, 'different local file');
+  assertPermission(session, contents, permission, { ...mainFrame, requestingUrl: LAUNCH }, false, 'workbench while on status');
+  assertPermission(session, contents, 'clipboard-read', mainFrame, false, 'read from status page');
   // The page names the installer's code and repeats its reason: one text for every cause said nothing about which one stopped the run.
   assert.deepEqual({ ...window.page.webContents.fileLoads.at(-1).query }, {
     platform: 'linux',
