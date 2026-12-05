@@ -140,6 +140,27 @@ test('an anchor that matches no heading in the referenced document fails', (t) =
   assert.match(errors[0], /fragment "#缺失" matches no heading/u);
 });
 
+test('heading anchors skip suffixes already used by other headings', (t) => {
+  const root = tempRoot(t);
+  put(root, 'docs/headings.md', '# Foo\n\n## Foo\n\n## Foo 1\n\n## Foo 3\n\n## Foo\n\n## Foo\n');
+
+  const links = [
+    '[原始](docs/headings.md#foo)',
+    '[重复](docs/headings.md#foo-1)',
+    '[数字后缀](docs/headings.md#foo-1-1)',
+    '[已占用后缀](docs/headings.md#foo-3)',
+    '[再次重复](docs/headings.md#foo-2)',
+    '[跳过已占用后缀](docs/headings.md#foo-4)',
+  ].join('\n\n');
+  put(root, 'AGENTS.md', `# 项目约定\n\n${links}\n`);
+  assert.deepEqual(checkSkills(root).errors, []);
+
+  put(root, 'AGENTS.md', '# 项目约定\n\n[不存在](docs/headings.md#foo-5)\n');
+  assert.deepEqual(checkSkills(root).errors, [
+    'AGENTS.md: fragment "#foo-5" matches no heading in "docs/headings.md"',
+  ]);
+});
+
 test('a self anchor that matches no heading of the same document fails', (t) => {
   const root = tempRoot(t);
   writeSkill(root, {
