@@ -86,12 +86,12 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 1. 记录旧版、目标版和验收 profile。完全退出旧 App 及其 Host，停止本次验收所属的保活任务，确认工作台端口已释放。需要重启 mock 时，确认占用对应端口的进程属于本次验收后再停止。复用网关时核对正在监听的服务与本次验收配置。
 2. 覆盖前对照旧 profile 的安装回执与 `file:` 依赖，确认底座及已装研发套件有可核验的回滚归档。旧归档在 App 内时，按[安装、首启与更新](../../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)确认原路径会保留，或在新版安装器支持 `--prepare-desktop-rollback` 时先准备归档并确认返回 `desktop-rollback-prepared`。覆盖仍会移除唯一可用的归档时停止。保留旧安装物、回执和 profile。
-3. 用已核验的新制品替换。按下一节准备 IAM 与网关，再启动新版。核对工作台、已有账号、设置及用户数据，完成该轮 IAM 与模型验收后再清理可弃用的旧 App 和本次暂存。
+3. 用已核验的新制品替换。按下一节准备验收环境，由目标员工启动新版并完成初始化，在首次 IAM 登录前完成所需的凭据预置。核对工作台、已有账号、设置及用户数据，完成该轮 IAM 与模型验收后再清理可弃用的旧 App 和本次暂存。
 4. 出现 `ROLLBACK_UNAVAILABLE` 时保留现场，由管理员恢复受信旧 App 或可核验的旧归档后重试。安装失败且报告回退已核验时，按原安装方式恢复旧 App，复核工作台和用户数据。回退未确认时保持目标 Host 停止并保留回执、日志和维护锁。
 
 ### 核对 IAM 登录与 AI 服务
 
-1. 取件前确定是真实企业配置还是隔离 mock，核对随包 IAM 与网关地址。系统只读安装选用未内嵌 IAM 客户端密钥的制品。由目标员工操作系统用户完成初始化并确认桌面 CLI 已登记；管理员在首次 IAM 登录前，以该操作系统用户和实际凭据目录执行 `heluo-forge --session desktop client-secret set …` 并核对退出结果。可信终端已有目标 profile 时，也可使用该 profile 的随包凭据运维入口。[管理员预置与轮换](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。使用 mock 时，在启动新版前按[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)启动所需服务并核验 Discovery、JWKS 和回调准备，使用合成身份和测试凭证。企业端使用获授权的企业账号与目标网关。
+1. 取件前确定是真实企业配置还是隔离 mock，核对随包 IAM 与网关地址。系统只读安装选用未内嵌 IAM 客户端密钥的制品。由目标员工操作系统用户启动应用并完成初始化。首次 IAM 登录前，管理员以该操作系统用户和应用实际采用的凭据目录进入 `$DSH_HOME/profiles/heluo-desktop`（未设置 `DSH_HOME` 时使用该用户的 `.dsh`），用桌面制品随包的 Node 运行 `node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set`。按凭据指南传入实际绑定参数，经标准输入提供密钥，并核对命令退出成功。[管理员预置与轮换](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。使用 mock 时，在启动新版前按[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)启动所需服务并核验 Discovery、JWKS 和回调准备，使用合成身份和测试凭证。企业端使用获授权的企业账号与目标网关。
 2. 从普通员工入口完成授权回调，在工作台核对当前账号已登录。个人访问凭证在应用安全输入框录入。保存后核对目标网关返回的模型目录、选择受准入的模型，发送一条测试消息并确认收到有效回复。
 3. 分别记录工作台、IAM 登录、模型目录和首条回复的结果，附 tag、构建号、平台、测试环境和脱敏错误码。未带凭证的 `/v1/models` 返回 401 记为网关可达，目录和对话另以应用实际结果判定。隔离 mock 与真实企业结果分别留证。
 
