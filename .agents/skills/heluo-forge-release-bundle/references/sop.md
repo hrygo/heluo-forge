@@ -123,7 +123,7 @@ heluo-forge client-secret set --issuer https://iam.corp.example \
   --client-id forge-console --method client_secret_post --ref enterprise-oidc
 ```
 
-直接使用 profile 内的脚本时，先以目标员工身份进入装有企业插件的 profile 根目录。桌面 profile 路径为 `$DSH_HOME/profiles/heluo-desktop`，Web 为 `$DSH_HOME/profiles/web`。未设置 `DSH_HOME` 时以当前用户的 `.dsh` 目录为根。桌面端将示例中的 `node` 替换为该应用随包 Node 的绝对路径。 [Linux DEB 随包 Node 路径](../../../../packages/forge-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收)
+直接使用 profile 内的脚本时，先以目标员工身份进入装有企业插件的 profile 根目录。桌面 profile 路径为 `$DSH_HOME/profiles/heluo-desktop`，Web 为 `$DSH_HOME/profiles/web`。未设置 `DSH_HOME` 时以当前用户的 `.dsh` 目录为根。桌面端将示例中的 `node` 替换为该应用随包 Node 的绝对路径。Linux DEB 默认路径为 `"/opt/Heluo Forge Enterprise/resources/primary-runtime/dependencies/node/bin/node"`。
 
 ```sh
 node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set --issuer https://iam.corp.example --client-id forge-console --method client_secret_post --ref enterprise-oidc
