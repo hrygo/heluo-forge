@@ -165,7 +165,7 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 
 - 官方 DSH 宿主原样使用；不重签、不公证、不修改官方载荷。
 - 工具仅写入声明的配置位置，使用本次指定的仓库外输出目录。必填配置缺失、摘要不符、输出目录非空或未确认时停止。
-- 内嵌 IAM 客户端密钥须显式选择 `release-delivery --embed-client-secret`。交付前核对归档内 `enterprise-plugin/iam-client-secret.txt` 的权限为 `0600`，并经获准的受限渠道分发。标准交付由终端管理员单独预置，配置文件使用非秘密引用。
+- 内嵌 IAM 客户端密钥须显式选择 `release-delivery --embed-client-secret`。交付前核对归档内 `enterprise-plugin/iam-client-secret.txt` 的权限为 `0600`。能读取归档的人可提取明文，含密钥制品仅经获准且按收件人授权的渠道分发。轮换后如需继续内嵌分发，用新密钥重新制包。标准交付由终端管理员单独预置，配置文件使用非秘密引用。
 - 回调端口默认 `0`（系统分配），这是生产形态；固定端口只是 IAM 要求精确登记时的兼容选项，不是交付前提。
 - 本交付只供企业内部使用，不对外分发。
 - 真实 IAM 登录、PKCE、回调、个人 Key、运行期挂载、六平台与企业网络属于企业实测项，本地工具通过不代表企业联调完成。

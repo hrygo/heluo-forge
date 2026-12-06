@@ -145,7 +145,7 @@ miniceM 对比并选择以下两条候选：
 
 集成使用目标 DSH 版本支持的插件管理和 profile 机制，不以插件文件存在代替实际挂载。官方原生 `desktop` profile 由 Electron 管理，员工安装器不将其作为受管入口。历史的 [Desktop 官方文档](<https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.3/apps/desktop/README.md>)给出了 CLI 安装流程，但 2026-11-11 的独立 npm 版 `0.2.1-rc.5` 实测中，针对原生 `desktop` 的 `--dump-config` 与 `plugin add` 均被拒绝。启动器只检测到该 profile 时以 `DESKTOP_PROFILE_UNSUPPORTED` 停止；受管部署使用 Web 或企业桌面发行，不把原生应用内手工安装作为等价路径。现有用户 profile、对话、工作区、非企业设置和个人凭据均须保留；覆盖层使企业必需配置失效时，保留原文件、报告冲突并使受保护能力 fail closed。
 
-**受管企业安装**以员工包初始化器为入口，桌面壳用内嵌 CLI 对独占的 `heluo-desktop` profile 执行同一契约；原生 `desktop` profile 不是这一入口。先核验并选择私版底座，再按 `--engineering` 选择匹配套件。员工包内套件保持配置中性；其非可选 peer 与版本化装配门均固定为**当次私版**底座的精确版本。受管安装不接受同套件与单装 DevOps/Gitee 同时选中。其他扩展按需交付，不写入底座闭包。套件维护保留已停用的选择。安装器核验实际 DSH 与目标 profile 使用的 pnpm 双版本；终端管理员准备锁定 pnpm 并用于后续启动，桌面壳复用随包载荷。支持归档暂存的桌面安装器将已核验的底座及研发套件 `.tgz` 暂存到 `$DSH_HOME/enterprise-archives/`，以其中的路径安装并支撑后续回退。IAM 客户端密钥只从原交付目录预置，入库成功后删除原明文文件。内嵌密钥的交付目录须可写，无法删除原文件时安装器在写包前停止。系统只读安装使用未内嵌密钥的制品，由管理员单独预置。
+**受管企业安装**以员工包初始化器为入口，桌面壳用内嵌 CLI 对独占的 `heluo-desktop` profile 执行同一契约；原生 `desktop` profile 不是这一入口。先核验并选择私版底座，再按 `--engineering` 选择匹配套件。员工包内套件保持配置中性；其非可选 peer 与版本化装配门均固定为**当次私版**底座的精确版本。受管安装不接受同套件与单装 DevOps/Gitee 同时选中。其他扩展按需交付，不写入底座闭包。套件维护保留已停用的选择。安装器核验实际 DSH 与目标 profile 使用的 pnpm 双版本；终端管理员准备锁定 pnpm 并用于后续启动，桌面壳复用随包载荷。支持归档暂存的桌面安装器将已核验的底座及研发套件 `.tgz` 暂存到 `$DSH_HOME/enterprise-archives/`，以其中的路径安装并支撑后续回退。内嵌 IAM 客户端密钥从原交付目录入库。桌面壳仅对 Linux 内置员工包中由 root 管理且组和其他用户均不可写的文件与目录启用保留，密钥源随系统包管理。从其他桌面交付目录入库时，安装器在写包前确认可以删除源文件，并在入库成功后删除。只读交付无法满足系统包判据时，使用由管理员单独预置密钥的制品。
 
 完整公版发布器的入口限于企业底座与研发套件。制作其他配置中性的扩展时，通过 `node scripts/build-enterprise-bundle.mjs --entry <forge-package> --version <private-base-version> <output-dir>` 与目标私版底座配对。制品清单和组门同步钉住版本，不复制 IAM 配置。技能管理器私版制作使用 [独立入口的 `--enterprise-version`](../../packages/forge-skills-manager/docs/packaging.md#2-构建并核验) 指定底座版本；公版扩展与公版对应底座配对。
 
@@ -182,7 +182,7 @@ Skill 不依赖 Codex 专有接口、工具名或路径；由具备读取技能�
 
 ## 6. IAM、个人 Key 与升级
 
-目标企业部署使用预注册的机密客户端，授权码采用 PKCE S256 与回环回调。小原办公桌面版在独立浏览会话中承载认证，DSH Web 在浏览器内交互。管理员通过受控运维流程在目标终端预置密钥，使用 `heluo-forge client-secret set --issuer ... --client-id ... --method ... --ref ...` 从标准输入将原始密钥写入现有加密 SQLite 凭据库。Host 通过独立受信来源读取。插件包内 IAM 字段限于企业地址与非秘密元数据。管理员显式选择 `--embed-client-secret` 时，交付目录以独立密钥文件和摘要绑定描述携带客户端密钥；安装器按绑定信息写入目标凭据库，成功后删除密钥文件。未选择该方式时由管理员独立预置。两种流程均须在首登前完成；运行时只从受信凭据库读取。见[桌面壳详细设计](../design/services/desktop-shell.md#壳内企业认证)。
+目标企业部署使用预注册的机密客户端，授权码采用 PKCE S256 与回环回调。小原办公桌面版在独立浏览会话中承载认证，DSH Web 在浏览器内交互。管理员通过受控运维流程在目标终端预置密钥，使用 `heluo-forge client-secret set --issuer ... --client-id ... --method ... --ref ...` 从标准输入将原始密钥写入现有加密 SQLite 凭据库。Host 通过独立受信来源读取。插件包内 IAM 字段限于企业地址与非秘密元数据。管理员显式选择 `--embed-client-secret` 时，交付目录以独立密钥文件和摘要绑定描述携带客户端密钥；安装器按绑定信息写入目标凭据库，源文件按 [§4.3](#43-安装首启与更新) 的交付条件处置。未选择该方式时由管理员独立预置。两种流程均须在首登前完成；运行时只从受信凭据库读取。见[桌面壳详细设计](../design/services/desktop-shell.md#壳内企业认证)。
 
 public / none 是兼容默认值，仅适用于已验证授权码换票与刷新均允许免客户端认证的部署。机密授权使用 V2，公共授权使用 V1。模式、认证方法或密钥修订变化后重新登录，旧授权禁止迁移或重放。企业登记、实际方法、回调与首次计划续期由 [#408](https://github.com/hrygo/heluo-forge/issues/408) 和平台验收 [#123](https://github.com/hrygo/heluo-forge/issues/123) 取证。
 
