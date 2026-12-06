@@ -97,7 +97,9 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 ### 核对 IAM 登录与 AI 服务
 
-1. 取件前确定是真实企业配置还是隔离 mock，核对随包 IAM 与网关地址。系统只读安装选用未内嵌 IAM 客户端密钥的制品。由目标员工操作系统用户启动应用并完成初始化。首次 IAM 登录前，管理员以该操作系统用户和应用实际采用的凭据目录进入 `$DSH_HOME/profiles/heluo-desktop`（未设置 `DSH_HOME` 时使用该用户的 `.dsh`），用桌面制品随包的 Node 运行 `node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set`。按凭据指南传入实际绑定参数，经标准输入提供密钥，并核对命令退出成功。[管理员预置与轮换](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。使用 mock 时，在启动新版前按[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)启动所需服务并核验 Discovery、JWKS 和回调准备，使用合成身份和测试凭证。企业端使用获授权的企业账号与目标网关。
+1. 取件前核对随包 IAM 与网关配置。使用 mock 时，按[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)准备 Discovery、JWKS 和回调，使用合成身份与测试凭证。企业验收使用获授权的企业账号与目标网关。由普通员工账号在默认安装目录启动应用并完成初始化。
+   - 制品内嵌密钥时，核对首启是否将密钥写入该用户的凭据库。符合系统包判据的 Linux DEB 由包管理器保留原文件。使用模拟环境核对安装目录未被改写，步骤见 [Linux DEB 静态 hosts 验收](../../../packages/forge-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收)。
+   - 机密客户端未随包携带密钥时，由管理员在首次 IAM 登录前按目标用户和 Host 的实际凭据目录执行预置。使用随包 Node 在实际的 `heluo-desktop` profile 运行 `node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set`，经标准输入提供密钥并核对命令成功。 [管理员预置与轮换](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)
 2. 从普通员工入口完成授权回调，在工作台核对当前账号已登录。个人访问凭证在应用安全输入框录入。保存后核对目标网关返回的模型目录、选择受准入的模型，发送一条测试消息并确认收到有效回复。
 3. 分别记录工作台、IAM 登录、模型目录和首条回复的结果，附 tag、构建号、平台、测试环境和脱敏错误码。未带凭证的 `/v1/models` 返回 401 记为网关可达，目录和对话另以应用实际结果判定。隔离 mock 与真实企业结果分别留证。
 
@@ -118,7 +120,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 - 统一构建从 `release-bundle` 环境的 Secrets 和仓库变量取得输入。授权的 IAM 与网关配置写入插件的 `cordis.patch.yml`，交付对象可读。个人 Key、令牌、终端凭据库和 keyring 留在各自的受控环境。
 - 日志和共享验收记录使用状态、字段名与脱敏后的受限错误码。配置通过工具声明的位置注入。
-- IAM 客户端密钥通常由终端管理员预置。获准内嵌时，制包工具以 `0600` 权限写入独立的 `iam-client-secret.txt`。交付人员核对归档条目的权限，经受限渠道分发制品。安装器在写入目标机凭据库后删除该文件。下载站部署使用已核验为无内嵌密钥的制品。
+- IAM 客户端密钥通常由终端管理员预置。获准内嵌时，制包工具以 `0600` 权限写入独立的 `iam-client-secret.txt`。交付前核对归档条目的权限。能读取归档的人可提取明文，含密钥制品仅经获准且按收件人授权的渠道分发。轮换后如需继续内嵌分发，用新密钥重新制包。可写交付目录中的原文件在入库成功后删除。符合系统包判据的 Linux DEB 由包管理器保留原文件。下载站部署使用已核验为无内嵌密钥的制品。
 - 官方 DSH 宿主原样使用：交付包不重签、不公证、不修改官方载荷，只安装企业插件。
 - 企业地址默认只接受 HTTPS。确需内网 HTTP 时，先说明客户端密钥、令牌与个人 Key 的明文传输风险，取得打包人员明确确认后才写 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。
 - 桌面更新源默认也只接受 HTTPS，且与 IAM 的开关相互独立：内网 `http://` 更新源要先说明安装包明文传输且没有来源证明的风险（能改写更新站或同网段流量的人可向全员推送任意安装包），取得明确确认后才写 `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true`（只有字面量 `true` 算开启）；不验签时 `HELUO_DESKTOP_UPDATE_PUBLIC_KEY` 留空。2026-12-02 负责人已裁决企业内网采用 `http://` 且不验签，适用范围仅为企业内网更新源。
