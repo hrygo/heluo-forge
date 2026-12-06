@@ -84,16 +84,101 @@ test('a missing referenced path fails', (t) => {
   assert.match(errors[0], /references\/missing\.md/u);
 });
 
-test('a valid minimal skill passes, including an existing reference and a non-checked URL', (t) => {
+test('a valid minimal skill passes, including an existing reference, an anchor and a non-checked URL', (t) => {
   const root = tempRoot(t);
   writeSkill(root, {
     directory: 'valid-skill',
-    body: '# 有效技能\n\n见 [参考](references/guide.md) 与 [发布页](https://example.invalid/release) 以及 [锚点](#用途)。\n',
+    body: '# 有效技能\n\n见 [参考](references/guide.md#用法) 与 [发布页](https://example.invalid/release) 以及 [锚点](#有效技能)。\n',
   });
-  put(root, '.agents/skills/valid-skill/references/guide.md', '# 参考\n');
+  put(root, '.agents/skills/valid-skill/references/guide.md', '# 参考\n\n## 用法\n');
   const { errors, counts } = checkSkills(root);
   assert.deepEqual(errors, []);
   assert.equal(counts.skills, 1);
+});
+
+test('shared agent instructions reject personal paths and machine-only file links', (t) => {
+  const root = tempRoot(t);
+  put(root, 'AGENTS.md', '# 项目约定\n\n[手册](file:///tmp/personal-guide.md)\n');
+  writeSkill(root, {
+    directory: 'team-skill',
+    body: '# 团队技能\n\n见 [手册](references/guide.md)。\n',
+  });
+  put(root, '.agents/skills/team-skill/references/guide.md', '# 手册\n\n见 [私有资料](/tmp/personal-guide.md)。\n');
+  put(root, '.agents/skills/team-skill/agents/openai.yaml', 'interface:\n  default_prompt: "先读 ~/.codex/skills/user-only/SKILL.md"\n');
+  const { errors } = checkSkills(root);
+  assert.deepEqual(errors, [
+    'AGENTS.md: file links must use repository-relative paths',
+    '.agents/skills/team-skill/agents/openai.yaml: personal environment path in shared instructions',
+    '.agents/skills/team-skill/references/guide.md: file links must use repository-relative paths',
+  ]);
+});
+
+test('shared skills resolve links inside the repository on a fresh checkout', (t) => {
+  const parent = tempRoot(t);
+  const root = join(parent, 'repo');
+  put(parent, 'external.md', '# External\n');
+  put(root, 'docs/shared.md', '# 项目手册\n');
+  writeSkill(root, {
+    directory: 'team-skill',
+    body: '# 团队技能\n\n[项目手册](../../../docs/shared.md)\n\n`$DSH_HOME/profiles/web`\n',
+  });
+  assert.deepEqual(checkSkills(root).errors, []);
+
+  put(root, 'AGENTS.md', '# 项目约定\n\n[仓库外资料](../external.md)\n');
+  assert.deepEqual(checkSkills(root).errors, ['AGENTS.md: file link points outside the repository']);
+});
+
+test('an anchor that matches no heading in the referenced document fails', (t) => {
+  const root = tempRoot(t);
+  writeSkill(root, {
+    directory: 'anchored-skill',
+    body: '# 锚点技能\n\n见 [参考](references/guide.md#缺失)。\n',
+  });
+  put(root, '.agents/skills/anchored-skill/references/guide.md', '# 参考\n');
+  const { errors } = checkSkills(root);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /fragment "#缺失" matches no heading/u);
+});
+
+test('heading anchors skip suffixes already used by other headings', (t) => {
+  const root = tempRoot(t);
+  put(root, 'docs/headings.md', '# Foo\n\n## Foo\n\n## Foo 1\n\n## Foo 3\n\n## Foo\n\n## Foo\n');
+
+  const links = [
+    '[原始](docs/headings.md#foo)',
+    '[重复](docs/headings.md#foo-1)',
+    '[数字后缀](docs/headings.md#foo-1-1)',
+    '[已占用后缀](docs/headings.md#foo-3)',
+    '[再次重复](docs/headings.md#foo-2)',
+    '[跳过已占用后缀](docs/headings.md#foo-4)',
+  ].join('\n\n');
+  put(root, 'AGENTS.md', `# 项目约定\n\n${links}\n`);
+  assert.deepEqual(checkSkills(root).errors, []);
+
+  put(root, 'AGENTS.md', '# 项目约定\n\n[不存在](docs/headings.md#foo-5)\n');
+  assert.deepEqual(checkSkills(root).errors, [
+    'AGENTS.md: fragment "#foo-5" matches no heading in "docs/headings.md"',
+  ]);
+});
+
+test('a self anchor that matches no heading of the same document fails', (t) => {
+  const root = tempRoot(t);
+  writeSkill(root, {
+    directory: 'self-anchor-skill',
+    body: '# 锚点技能\n\n见 [锚点](#用途)。\n',
+  });
+  const { errors } = checkSkills(root);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /fragment "#用途" matches no heading/u);
+});
+
+test('a broken link inside a reference document fails', (t) => {
+  const root = tempRoot(t);
+  writeSkill(root, { directory: 'reference-skill', body: '# 参考技能\n' });
+  put(root, '.agents/skills/reference-skill/references/guide.md', '# 参考\n\n见 [手册](../missing.md)。\n');
+  const { errors } = checkSkills(root);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /\.\.\/missing\.md/u);
 });
 
 test('quoted frontmatter scalars are read like the clause loader', (t) => {

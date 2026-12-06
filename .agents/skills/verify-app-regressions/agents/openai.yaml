@@ -1,0 +1,3 @@
+interface:
+  display_name: "Heluo Forge 回归与交付验收"
+  short_description: "验证 Heluo Forge 缺陷修复、员工包首启与企业 IAM 联调"

@@ -3,17 +3,23 @@
  * Agent Skills 标准检查器（issue #222 工作项 ⑧）。
  *
  * 只做离线静态检查：发现 `.agents/skills/*` 与 `packages/*\/skills/*` 下的每个
- * `SKILL.md`，核对 frontmatter、命名、描述、单一 H1 与正文相对链接。不执行技能、
- * 不联网、不写文件；任何发现都以非零退出码交给调用方，不自动修复。
+ * `SKILL.md`，核对 frontmatter、命名、描述与单一 H1，并校验技能目录内全部
+ * Markdown 的内联文件链接和标题锚点，并筛查项目级共享指令中的常见个人路径。检查器只读且离线，
+ * 发现错误时以非零退出码交给调用方。
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { collectHeadingSlugs } from './lib/doc-rules.mjs';
 
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/u;
 const SKILL_NAME_MAX = 64;
 const SKILL_DESCRIPTION_MAX = 1024;
 const SKIP_DIRECTORIES = new Set(['node_modules', '.git']);
+// Match filesystem tokens in prose and examples without matching URL paths.
+// DSH_HOME is a portable product setting for the target host's profile path.
+const PERSONAL_PATH = /(?:^|[\s"'(<=>`])(?:\/(?:Users|home)\/|[A-Za-z]:[\\/][Uu]sers[\\/]|(?:~|\$(?:HOME|\{HOME\}))\/\.(?:agents|codex)\/|\$(?:CODEX_HOME|\{CODEX_HOME\})\/)/u;
 
 /**
  * 判断目录是否落在检查器应当忽略的位置。`tests/fixtures` 只用于测试负例，
@@ -138,13 +144,15 @@ function countH1(body) {
 }
 
 /**
- * Resolve a markdown link target to a relative file path, skipping URLs,
- * anchors, absolute paths and mail links.
+ * Resolve a Markdown file link target into a path plus its heading anchor,
+ * skipping web and mail links. A target that carries only an
+ * anchor resolves against the document it appears in.
  *
  * @param {string} target raw link target
- * @returns {string | undefined} relative path, or undefined when not checked
+ * @returns {{path: string, fragment: string} | undefined} file path (empty
+ * for a self anchor) and decoded anchor, or undefined when not checked
  */
-function relativeTarget(target) {
+function fileLink(target) {
   let value = target.trim();
   if (value.startsWith('<')) {
     const end = value.indexOf('>');
@@ -153,31 +161,96 @@ function relativeTarget(target) {
   } else {
     value = value.split(/\s+/u)[0];
   }
-  value = value.split('#')[0].split('?')[0].trim();
-  if (value.length === 0) return undefined;
-  if (value.startsWith('/') || value.startsWith('\\')) return undefined;
-  if (value.startsWith('//')) return undefined;
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(value)) return undefined;
+  const hash = value.indexOf('#');
+  const raw = hash === -1 ? '' : value.slice(hash + 1);
+  let fragment = raw;
   try {
-    return decodeURIComponent(value);
+    fragment = decodeURIComponent(raw);
   } catch {
-    return value;
+    // Keep the raw anchor so a malformed escape is still reported.
   }
+  value = value.split('#')[0].split('?')[0].trim();
+  if (value.length === 0) return fragment.length === 0 ? undefined : { path: '', fragment };
+  if (!isLocalOnlyLink(value) && /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(value)) return undefined;
+  let path = value;
+  try {
+    path = decodeURIComponent(value);
+  } catch {
+    path = value;
+  }
+  return { path, fragment };
 }
 
 /**
- * List relative link targets in the body.
+ * List file link targets in a document.
  *
- * @param {string} body
- * @returns {string[]}
+ * @param {string} text
+ * @returns {{path: string, fragment: string}[]}
  */
-function relativeLinks(body) {
+function fileLinks(text) {
   const links = [];
-  for (const match of body.matchAll(/!?\[[^\]\n]*\]\(([^)\n]+)\)/gu)) {
-    const target = relativeTarget(match[1]);
-    if (target !== undefined) links.push(target);
+  for (const match of text.matchAll(/!?\[[^\]\n]*\]\(([^)\n]+)\)/gu)) {
+    const link = fileLink(match[1]);
+    if (link !== undefined) links.push(link);
   }
   return links;
+}
+
+function isLocalOnlyLink(path) {
+  return win32.isAbsolute(path) || /^(?:file:|[a-z]:|~[\\/])/iu.test(path);
+}
+
+/**
+ * List instructions and interface metadata that belong to a skill.
+ *
+ * @param {string} directory skill directory
+ * @returns {string[]}
+ */
+function documentFiles(directory) {
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile() && (entry.name.endsWith('.md') || entry.name === 'openai.yaml')) found.push(path);
+    }
+  };
+  walk(directory);
+  return found.sort();
+}
+
+function checkInstructionReferences(root, document, text, errors) {
+  const label = relative(root, document).split(sep).join('/');
+  const shared = label === 'AGENTS.md' || label.startsWith('.agents/skills/');
+  if (shared && PERSONAL_PATH.test(text)) errors.push(`${label}: personal environment path in shared instructions`);
+  if (!document.endsWith('.md')) return;
+
+  for (const { path, fragment } of fileLinks(text)) {
+    if (isLocalOnlyLink(path)) {
+      if (shared) errors.push(`${label}: file links must use repository-relative paths`);
+      continue;
+    }
+    const target = path.length === 0 ? document : resolve(dirname(document), path);
+    const targetPath = relative(root, target);
+    if (shared && (targetPath === '..' || targetPath.startsWith(`..${sep}`) || win32.isAbsolute(targetPath))) {
+      errors.push(`${label}: file link points outside the repository`);
+      continue;
+    }
+    if (path.length > 0 && !existsSync(target)) {
+      errors.push(`${label}: referenced path "${path}" does not exist`);
+      continue;
+    }
+    if (fragment.length === 0) continue;
+    if (!target.endsWith('.md')) {
+      errors.push(`${label}: fragment "#${fragment}" on a non-Markdown target "${path}"`);
+      continue;
+    }
+    if (!collectHeadingSlugs(target).has(fragment)) {
+      const targetLabel = targetPath.split(sep).join('/');
+      errors.push(`${label}: fragment "#${fragment}" matches no heading in "${targetLabel}"`);
+    }
+  }
 }
 
 /**
@@ -191,11 +264,16 @@ export function checkSkills(root) {
   const files = discoverSkills(repositoryRoot);
   const errors = [];
   const names = new Map();
+  const rootInstructions = join(repositoryRoot, 'AGENTS.md');
+  if (existsSync(rootInstructions)) {
+    checkInstructionReferences(repositoryRoot, rootInstructions, readFileSync(rootInstructions, 'utf8'), errors);
+  }
   for (const file of files) {
     const label = relative(repositoryRoot, file).split(sep).join('/');
     const skillDirectory = dirname(file);
     const directoryName = basename(skillDirectory);
-    const parsed = parseFrontmatter(readFileSync(file, 'utf8'));
+    const skillText = readFileSync(file, 'utf8');
+    const parsed = parseFrontmatter(skillText);
     if (parsed.error !== undefined) {
       errors.push(`${label}: ${parsed.error}`);
       continue;
@@ -224,10 +302,9 @@ export function checkSkills(root) {
     }
     const headings = countH1(parsed.body);
     if (headings !== 1) errors.push(`${label}: expected exactly one H1 heading in the body, found ${headings}`);
-    for (const target of relativeLinks(parsed.body)) {
-      if (!existsSync(resolve(skillDirectory, target))) {
-        errors.push(`${label}: referenced path "${target}" does not exist`);
-      }
+    for (const document of documentFiles(skillDirectory)) {
+      const text = document === file ? skillText : readFileSync(document, 'utf8');
+      checkInstructionReferences(repositoryRoot, document, text, errors);
     }
   }
   return { errors, counts: { skills: files.length } };

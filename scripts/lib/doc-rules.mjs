@@ -68,16 +68,22 @@ export function slugify(heading) {
     .replace(/\s+/g, '-');
 }
 
-function collectSlugs(file) {
+/** Heading anchors for the ATX headings used by repository documentation. */
+export function collectHeadingSlugs(file) {
   const slugs = new Set();
-  const counts = new Map();
+  const suffixes = new Map();
   for (const line of unfenced(readFileSync(file, 'utf8'))) {
     const heading = /^#{1,6}\s+(.+?)\s*$/.exec(line);
     if (!heading) continue;
     const base = slugify(heading[1]);
-    const seen = counts.get(base) ?? 0;
-    counts.set(base, seen + 1);
-    slugs.add(seen === 0 ? base : `${base}-${seen}`);
+    let slug = base;
+    let suffix = suffixes.get(base) ?? 0;
+    while (slugs.has(slug)) {
+      suffix += 1;
+      slug = `${base}-${suffix}`;
+    }
+    slugs.add(slug);
+    suffixes.set(base, suffix);
   }
   return slugs;
 }
@@ -129,7 +135,7 @@ function checkFragment(file, fragment, errors, label, counts) {
     }
     return;
   }
-  if (!collectSlugs(file).has(decodeURIComponent(fragment))) {
+  if (!collectHeadingSlugs(file).has(decodeURIComponent(fragment))) {
     errors.push(`${label}: fragment #${fragment} matches no heading`);
   }
 }

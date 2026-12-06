@@ -7,7 +7,7 @@
  * from the public repository. That stays a CI-only claim.
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -143,13 +143,16 @@ const TOOL_TOKEN = ['ghp', 'syntheticreleasefixturetoken1234'].join('_');
 const IAM_VALIDATOR_FILES = ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']
   .map((name) => `packages/forge-iam/src/${name}`);
 const TOOL_TREE_FILES = [
+  '.node-version',
   '.agents/skills/heluo-forge-release-bundle/SKILL.md',
+  '.agents/skills/heluo-forge-release-bundle/references/sop.md',
   ...IAM_VALIDATOR_FILES,
   'packages/forge-skills-manager/lib/nacos.js',
   'packages/forge-skills-manager/docs/packaging.md',
   'scripts/lib/nacos-release.mjs',
   'scripts/build-enterprise-bundle.mjs',
   'scripts/build-public-release.mjs',
+  'scripts/derive-brand-icons.mjs',
   'scripts/init-enterprise-plugin.mjs',
   'scripts/lib/private-bundle.mjs',
   'scripts/make-private-bundle.mjs',
@@ -165,7 +168,7 @@ function toolTree(t, { omit } = {}) {
     mkdirSync(dirname(full), { recursive: true });
     // The IAM validator closure is byte-compared against the bundle, so a tool tree
     // fixture must carry the real modules; every other file only needs to exist.
-    if (path.startsWith('packages/forge-iam/src/')) writeFileSync(full, readFileSync(join(TOOL_ROOT, path)));
+    if (path === '.node-version' || path.startsWith('packages/forge-iam/src/')) writeFileSync(full, readFileSync(join(TOOL_ROOT, path)));
     else writeFileSync(full, path.endsWith('.json') ? '{}\n' : '// fixture toolchain\n');
   }
   return root;
@@ -286,6 +289,11 @@ test('builds a configuration-neutral public release from a tagged checkout', (t)
   }
   const readme = tools.find(entry => entry.path === 'toolchain/README.md').content.toString();
   assert.match(readme, /packages\/forge-skills-manager\/docs\/packaging\.md/);
+  const sop = '.agents/skills/heluo-forge-release-bundle/references/sop.md';
+  assert.ok(readme.includes(`](${sop})`));
+  for (const path of ['.node-version', sop]) {
+    assert.deepEqual(tools.find(entry => entry.path === `toolchain/${path}`)?.content, readFileSync(join(TOOL_ROOT, path)));
+  }
   const extracted = temp(t, 'forge-standalone-toolchain-');
   for (const entry of tools) {
     const path = join(extracted, entry.path);
@@ -294,6 +302,38 @@ test('builds a configuration-neutral public release from a tagged checkout', (t)
   }
   const maker = join(extracted, 'toolchain/scripts/lib/private-bundle.mjs');
   execFileSync(process.execPath, ['--input-type=module', '-e', 'import { pathToFileURL } from "node:url"; const maker = await import(pathToFileURL(process.argv[1])); maker.inspectPublicTarball(process.argv[2]);', maker, release.tarball], { encoding: 'utf8' });
+  const configPath = join(extracted, 'enterprise.env');
+  writeFileSync(configPath, [
+    'HELUO_IAM_AUTH_MODE=public',
+    'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
+    'HELUO_IAM_CLIENT_ID=forge-test',
+    'HELUO_IAM_MANAGED_MODELS_BASE_URL=https://gateway.corp.example/v1',
+    'HELUO_IAM_DEFAULT_PROVIDER=route-1',
+    '',
+  ].join('\n'), { mode: 0o600 });
+  const delivery = join(extracted, 'delivery');
+  const deliveryArgs = [
+    'scripts/release-delivery.mjs',
+    '--public', release.tarball,
+    '--public-sha256', manifest.artifact.sha256,
+    '--config', configPath,
+    '--version', `${VERSION}-corp.1`,
+    '--output', delivery,
+    '--skip-discovery-check', '--json',
+  ];
+  const cmdOptions = { cwd: join(extracted, 'toolchain'), encoding: 'utf8' };
+  const preview = spawnSync(process.execPath, [...deliveryArgs, '--dry-run'], cmdOptions);
+  assert.equal(preview.status, 1, preview.stderr);
+  const confirmation = /\nCONFIRM_REQUIRED: rerun with --confirm ([a-f0-9]{16})/u.exec(preview.stderr);
+  assert.ok(confirmation, preview.stderr);
+  const plan = JSON.parse(preview.stderr.slice(0, confirmation.index));
+  assert.equal(plan.loginReady, true);
+  assert.equal(plan.gatewayConfigured, true);
+  assert.equal(existsSync(delivery), false);
+  assert.equal(existsSync(`${delivery}.zip`), false);
+  execFileSync(process.execPath, [...deliveryArgs, '--confirm', confirmation[1]], cmdOptions);
+  assert.ok(existsSync(join(delivery, 'INSTALL.md')));
+  assert.ok(existsSync(`${delivery}.zip`));
   assert.equal(
     tools.some((entry) => entry.path === 'toolchain/scripts/init-enterprise-plugin.mjs'),
     true,
@@ -528,9 +568,19 @@ test('refuses a tool tree with no release scripts', (t) => {
   assert.equal(existsSync(destination), false, 'a refused build must not leave release assets behind');
 });
 
-test('refuses a tool tree missing one required script or the skill entry', (t) => {
+test('refuses a tool tree missing a required script, tool version, skill or SOP', (t) => {
   const tree = taggedTree(t);
-  for (const missing of ['scripts/release-delivery.mjs', '.agents/skills/heluo-forge-release-bundle/SKILL.md', 'packages/forge-iam/src/config.mjs', 'packages/forge-skills-manager/lib/nacos.js', 'packages/forge-skills-manager/docs/packaging.md', 'scripts/lib/nacos-release.mjs']) {
+  for (const missing of [
+    '.node-version',
+    '.agents/skills/heluo-forge-release-bundle/SKILL.md',
+    '.agents/skills/heluo-forge-release-bundle/references/sop.md',
+    'scripts/release-delivery.mjs',
+    'scripts/derive-brand-icons.mjs',
+    'packages/forge-iam/src/config.mjs',
+    'packages/forge-skills-manager/docs/packaging.md',
+    'packages/forge-skills-manager/lib/nacos.js',
+    'scripts/lib/nacos-release.mjs',
+  ]) {
     const destination = output(t);
     assert.throws(
       () => buildPublicRelease({ root: tree.root, toolRoot: toolTree(t, { omit: missing }), output: destination, tag: `v${VERSION}`, license: 'Apache-2.0' }),
