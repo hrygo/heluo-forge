@@ -41,6 +41,11 @@ export function desktopReceiptName(fileName) {
   return `${requireSafeName(fileName, 'fileName')}.receipt.json`;
 }
 
+/** Linux packages omit the IAM secret even when their source employee ZIP embeds it. */
+export function desktopArtifactEmbedsClientSecret(fileName, employeeClientSecretEmbedded) {
+  return !fileName.endsWith('.deb') && employeeClientSecretEmbedded;
+}
+
 /** The installers an update downloads, and the Windows blockmap it diffs against. */
 export const INSTALLER_ROLES = Object.freeze(['exe', 'blockmap', 'dmg', 'deb-amd64', 'deb-arm64']);
 /** The assets that are not update artifacts: they live in the version directory of the release. */

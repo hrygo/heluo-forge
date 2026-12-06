@@ -15,6 +15,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
+import { readPrivateRelease } from '../scripts/init-enterprise-plugin.mjs';
 import { pngSize } from '../scripts/derive-brand-icons.mjs';
 import { dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
@@ -239,7 +241,7 @@ test('员工资产目录按 ASSETS_DIR 暂存', (t) => {
   const assets = join(root, 'employee');
   mkdirSync(assets, { recursive: true });
   writeFileSync(join(assets, 'employee-manifest.json'), '{}\n');
-  const args = { ...stageArgs(root, artifact), employeeAssets: assets };
+  const args = { ...stageArgs(root, artifact), employeeAssets: assets, target: 'win-x64' };
   writeFileSync(args.lockPath, `${JSON.stringify(ledger(artifact))}\n`);
   const record = stagePayload(args);
   assert.equal(existsSync(join(root, 'out', 'resources', ASSETS_DIR, 'employee-manifest.json')), true);
@@ -260,12 +262,18 @@ test('四种桌面载荷都带有对应 CLI，保留员工包完整校验清单'
   for (const { file, sha256: digest } of binaries) covered.set(file, digest);
   const tarball = 'enterprise-plugin/forge-enterprise.tgz';
   put(tarball, 'enterprise fixture');
-  put('enterprise-plugin/private-release.json', '{}');
+  put('enterprise-plugin/private-release.json', JSON.stringify({
+    schema: 'heluo-private-release/1',
+    entry: { name: '@heluo/forge-enterprise', version: '0.1.0-corp.1' },
+    tarball: { name: 'forge-enterprise.tgz', sha256: covered.get(tarball), bytes: Buffer.byteLength('enterprise fixture') },
+    config: { secretEmbedded: false, clientSecretEmbedded: false },
+  }));
   put('installer/init-enterprise-plugin.mjs', 'export {}\n');
   put('installer/cli-registration.mjs', 'export {}\n');
   const publishManifestAndSums = () => {
     put('employee-manifest.json', JSON.stringify({
       schema: 'heluo-employee-package/1',
+      clientSecretEmbedded: false,
       packages: [{ role: 'enterprise', file: tarball, sha256: covered.get(tarball) }],
       cli: { protocol: 1, entrySha256: sha256('IAM entry'), binaries },
     }));
@@ -300,6 +308,76 @@ test('四种桌面载荷都带有对应 CLI，保留员工包完整校验清单'
   publishManifestAndSums();
   rmSync(join(assets, binaries[0].file));
   assert.throws(() => stagePayload({ ...args, target: 'mac-arm64' }), refused('ASSETS_INVALID'));
+});
+
+test('Linux DEB 暂存排除 IAM 密钥及其绑定，保留普通账户首启需要的资产', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const assets = join(root, 'employee');
+  const tarball = 'enterprise-plugin/forge-enterprise.tgz';
+  const sidecar = 'enterprise-plugin/private-release.json';
+  const innerSums = 'enterprise-plugin/SHA256SUMS';
+  const manifest = 'employee-manifest.json';
+  const plaintext = 'enterprise-plugin/iam-client-secret.txt';
+  const binding = 'enterprise-plugin/client-secret.json';
+  const payload = 'enterprise fixture';
+  const synthetic = 'synthetic client secret for staging';
+  const sumLine = (file, body) => `${sha256(body)}  ${file}\n`;
+  const nacosKeys = ['nacos.serverUrl', 'nacos.namespaceId', 'nacos.username', 'nacos.password'];
+  const entries = new Map([
+    [tarball, payload],
+    [plaintext, synthetic],
+    [binding, JSON.stringify({
+      schema: 'heluo-client-secret/1', file: 'iam-client-secret.txt', sha256: sha256(synthetic), bytes: Buffer.byteLength(synthetic),
+      issuer: 'https://iam.corp.example', clientId: 'fixture', clientAuthMethod: 'client_secret_post', clientSecretRef: 'fixture',
+    })],
+    ['installer/init-enterprise-plugin.mjs', 'export {}\n'],
+    ['INSTALL.md', 'employee ZIP guide for automatic credential import'],
+    [manifest, JSON.stringify({
+      schema: 'heluo-employee-package/1', clientSecretEmbedded: true,
+      packages: [{ role: 'enterprise', file: tarball, sha256: sha256(payload) }],
+    })],
+    [sidecar, JSON.stringify({
+      schema: 'heluo-private-release/1',
+      entry: { name: '@heluo/forge-enterprise', version: '0.1.0-corp.1' },
+      tarball: { name: 'forge-enterprise.tgz', sha256: sha256(payload), bytes: Buffer.byteLength(payload) },
+      config: { keys: nacosKeys, secretEmbedded: true, clientSecretEmbedded: true, embeddedSecrets: ['nacos.password'] },
+    })],
+  ]);
+  entries.set(innerSums, sumLine('forge-enterprise.tgz', payload) + sumLine('private-release.json', entries.get(sidecar)));
+  for (const [file, body] of entries) {
+    mkdirSync(dirname(join(assets, file)), { recursive: true });
+    writeFileSync(join(assets, file), body);
+  }
+  const sourceSums = [...entries].map(([file, body]) => sumLine(file, body)).join('');
+  writeFileSync(join(assets, 'SHA256SUMS'), sourceSums);
+  const args = { ...stageArgs(root, artifact), employeeAssets: assets };
+  writeFileSync(args.lockPath, JSON.stringify(ledger(artifact)));
+  const staged = join(args.output, 'resources', ASSETS_DIR);
+  for (const target of ['linux-x64', 'linux-arm64']) {
+    stagePayload({ ...args, target });
+    assert.equal(existsSync(join(staged, plaintext)), false);
+    assert.equal(existsSync(join(staged, binding)), false);
+    const inspected = inspectEmployeePackage(staged);
+    assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+    assert.equal(inspected.manifest.clientSecretEmbedded, false);
+    assert.equal(inspected.secretDeliveryDigest, null);
+    assert.equal(readPrivateRelease(inspected.pluginDirectory).secret, null);
+    assert.deepEqual(JSON.parse(readFileSync(join(staged, sidecar))).config, {
+      keys: nacosKeys, secretEmbedded: true, clientSecretEmbedded: false, embeddedSecrets: ['nacos.password'],
+    });
+    assert.equal(readFileSync(join(staged, tarball), 'utf8'), payload);
+    const sums = readFileSync(join(staged, 'SHA256SUMS'), 'utf8');
+    assert.equal(sums.includes(sha256(synthetic)) || sums.includes(plaintext) || sums.includes(binding), false);
+    const privateSums = readFileSync(join(staged, innerSums), 'utf8');
+    assert.equal(privateSums, sumLine('forge-enterprise.tgz', payload) + sumLine('private-release.json', readFileSync(join(staged, sidecar))));
+    assert.equal(existsSync(join(staged, 'INSTALL.md')), false);
+  }
+  stagePayload({ ...args, target: 'win-x64' });
+  assert.equal(readFileSync(join(staged, plaintext), 'utf8'), synthetic);
+  assert.equal(readFileSync(join(staged, 'SHA256SUMS'), 'utf8'), sourceSums);
+  assert.equal(readFileSync(join(assets, plaintext), 'utf8'), synthetic);
+  assert.equal(readFileSync(join(assets, 'SHA256SUMS'), 'utf8'), sourceSums);
 });
 
 test('反向：dsh 的摘要、字节数与台账不符即拒绝，且不动已有输出（fail-closed）', (t) => {
@@ -899,6 +977,9 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       }
       if (job.debArch !== null) {
         assert.match(block, new RegExp(`dpkg-deb -f "\\$DEB_FILE" Architecture[\\s\\S]*\\$ARCH" != '${job.debArch}'`, 'u'), `${job.id} deb Architecture check`);
+        const receipts = commands(block, 'write-desktop-receipt');
+        assert.equal(receipts.length, 1, `${job.id} must verify and write the DEB receipt`);
+        assert.ok(receipts[0].includes('--employee-manifest "$STAGED_DIR/resources/enterprise-assets/employee-manifest.json"'), job.id);
       }
       assert.match(block, job.artifactPattern, `${job.id} artifact glob`);
       const uploads = commands(block, 'upload-draft-release');

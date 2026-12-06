@@ -15,7 +15,7 @@ export const SUMS_FILE = 'SHA256SUMS';
 export const INSTALLER_PATH = 'installer/init-enterprise-plugin.mjs';
 /** Writable deliveries may remove this file after the secret is in the store. */
 export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
-const CLIENT_SECRET_BINDING_PATH = 'enterprise-plugin/client-secret.json';
+export const CLIENT_SECRET_BINDING_PATH = 'enterprise-plugin/client-secret.json';
 export const DESKTOP_IAM_CONFIG_FILE = 'desktop-iam.json';
 export const DESKTOP_IAM_CONFIG_SCHEMA = 'heluo-desktop-iam/1';
 export const DESKTOP_PRESENTATION_FILE = 'desktop-presentation.json';

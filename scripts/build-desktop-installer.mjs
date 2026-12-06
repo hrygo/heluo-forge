@@ -38,7 +38,7 @@
  *     [--target dir|mac|win|win-dir|linux] [--arch x64|arm64|universal] [--config-only] [--json]
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -48,7 +48,8 @@ import { FOUNDATION_VERIFIER_SOURCE } from './lib/desktop-archive.mjs';
 import { readManifest, readProductIcons } from './derive-brand-icons.mjs';
 import { readInstallerReceipt } from './lib/desktop-nsis-direct-extract.mjs';
 import { packDirectory, resolveSevenZip, WINDOWS_UNPACKED_DIR, zipArtifactName } from './lib/desktop-directory-zip.mjs';
-import { CLI_MAINTENANCE_DIR } from '../services/forge-desktop/src/layout.mjs';
+import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH } from '../services/forge-desktop/src/first-run.mjs';
+import { ASSETS_DIR, CLI_MAINTENANCE_DIR } from '../services/forge-desktop/src/layout.mjs';
 
 const WIN_ICON = 'app-icon.ico';
 const MAC_ICON = 'app-icon.icns';
@@ -384,6 +385,11 @@ async function main() {
   const brandDir = resolve(options.brandDir ?? join(repoRoot, DEFAULT_BRAND_DIR));
   // Refused here, before anything is packed, when the staged tree is not where electron-builder can match it.
   const { appDir, resourcesDir } = stagedInsideAppDir(resolve(options.appDir ?? join(repoRoot, DEFAULT_APP_DIR)), options.resources);
+  if (options.target === 'linux' && [CLIENT_SECRET_PATH, CLIENT_SECRET_BINDING_PATH].some(
+    (file) => lstatSync(join(resourcesDir, ASSETS_DIR, file), { throwIfNoEntry: false }) !== undefined,
+  )) {
+    fail('CLIENT_SECRET_EMBEDDED', 'stage employee assets for the Linux target before building a DEB');
+  }
   const outputDir = resolve(options.output);
   const version = normalizeVersion(options.version);
   const iconsDir = stageProductIcons(brandDir, outputDir);

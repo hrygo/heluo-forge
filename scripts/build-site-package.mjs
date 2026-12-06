@@ -63,6 +63,7 @@ import {
   DESKTOP_RECEIPT_SCHEMA,
   EMPLOYEE_PACKAGE_ZIP,
   INSTALLER_ROLES,
+  desktopArtifactEmbedsClientSecret,
   desktopReceiptName,
   installerName,
   manifestNameFor,
@@ -512,8 +513,8 @@ export async function buildSitePackage(input) {
       if (!allowEmbeddedClientSecret && receipt.clientSecretEmbedded === true) {
         fail('CLIENT_SECRET_EMBEDDED', `${asset.name} embeds a client secret (clientSecretEmbedded: true) and cannot be published to an unauthenticated HTTP site`);
       }
-      if (receipt.clientSecretEmbedded !== manifest.clientSecretEmbedded) {
-        fail('ASSET_MISMATCH', `${receiptName} clientSecretEmbedded does not match ${EMPLOYEE_PACKAGE_ZIP}`);
+      if (receipt.clientSecretEmbedded !== desktopArtifactEmbedsClientSecret(asset.name, manifest.clientSecretEmbedded)) {
+        fail('ASSET_MISMATCH', `${receiptName} clientSecretEmbedded does not match the delivery policy for ${asset.name}`);
       }
       if (employeeSource !== undefined) {
         const stagedSource = receipt.employeeSource;

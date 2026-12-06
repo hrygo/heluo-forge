@@ -10,7 +10,7 @@ description: 通过 GitHub Actions 的 release-bundle 工作流制作或核对 H
 
 统一构建由 `employee` 作业组装员工 ZIP。插件、四个桌面作业及草稿终检使用同次运行的来源回执，回执保留 7 天。独立插件取员工包中的企业底座 `@heluo/forge-enterprise` 和选配的中性研发包，IAM 随底座交付。工作流将产物挂到草稿 Release。变量、环境 Secrets、应用内更新和当前实测版本详见[交付计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
 
-同一 tag 重建时，工作流按资产名撤下上一轮的站点 ZIP 和回执。员工包、插件与四端作业成功后，`site` 将本次站点 ZIP 和回执挂回草稿。状态 `download-site-eligible` 可进入内网部署核验。状态 `restricted-draft-only` 含内嵌客户端密钥，站点包和同批资产按受限草稿交付。缺少密钥状态或回执与员工清单不一致时终检失败。 [内网下载站布局和部署](../../../deploy/clients/README.md#内网下载站)
+同一 tag 重建时，工作流按资产名撤下上一轮的站点 ZIP 和回执。员工包、插件与四端作业成功后，`site` 将本次站点 ZIP 和回执挂回草稿。状态 `download-site-eligible` 可进入内网部署核验。状态 `restricted-draft-only` 含内嵌客户端密钥，站点包和同批资产按受限草稿交付。终检要求 Linux DEB 回执固定声明 `clientSecretEmbedded: false`，其余桌面回执继承员工 ZIP 的声明。 [内网下载站布局和部署](../../../deploy/clients/README.md#内网下载站)
 
 ## 统一构建验收与恢复
 
@@ -98,7 +98,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 ### 核对 IAM 登录与 AI 服务
 
 1. 取件前核对随包 IAM 与网关配置。使用 mock 时，按[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)准备 Discovery、JWKS 和回调，使用合成身份与测试凭证。企业验收使用获授权的企业账号与目标网关。由普通员工账号在默认安装目录启动应用并完成初始化。
-   - 制品内嵌密钥时，核对首启是否将密钥写入该用户的凭据库。符合系统包判据的 Linux DEB 由包管理器保留原文件。使用模拟环境核对安装目录未被改写，步骤见 [Linux DEB 静态 hosts 验收](../../../packages/forge-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收)。
+   - Linux DEB 取件时用 `dpkg-deb --contents "$deb"` 确认成品省略 `iam-client-secret.txt` 与 `client-secret.json`，并核对回执的 `clientSecretEmbedded: false`。用默认安装目录与普通账号完成首启。其他获准内嵌密钥的制品须核对入库与源文件删除。 [Linux DEB 静态 hosts 验收](../../../packages/forge-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收)
    - 机密客户端未随包携带密钥时，由管理员在首次 IAM 登录前按目标用户和 Host 的实际凭据目录执行预置。使用随包 Node 在实际的 `heluo-desktop` profile 运行 `node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set`，经标准输入提供密钥并核对命令成功。 [管理员预置与轮换](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)
 2. 从普通员工入口完成授权回调，在工作台核对当前账号已登录。个人访问凭证在应用安全输入框录入。保存后核对目标网关返回的模型目录、选择受准入的模型，发送一条测试消息并确认收到有效回复。
 3. 分别记录工作台、IAM 登录、模型目录和首条回复的结果，附 tag、构建号、平台、测试环境和脱敏错误码。未带凭证的 `/v1/models` 返回 401 记为网关可达，目录和对话另以应用实际结果判定。隔离 mock 与真实企业结果分别留证。
@@ -120,7 +120,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 - 统一构建从 `release-bundle` 环境的 Secrets 和仓库变量取得输入。授权的 IAM 与网关配置写入插件的 `cordis.patch.yml`，交付对象可读。个人 Key、令牌、终端凭据库和 keyring 留在各自的受控环境。
 - 日志和共享验收记录使用状态、字段名与脱敏后的受限错误码。配置通过工具声明的位置注入。
-- IAM 客户端密钥通常由终端管理员预置。获准内嵌时，制包工具以 `0600` 权限写入独立的 `iam-client-secret.txt`。交付前核对归档条目的权限。能读取归档的人可提取明文，含密钥制品仅经获准且按收件人授权的渠道分发。轮换后如需继续内嵌分发，用新密钥重新制包。可写交付目录中的原文件在入库成功后删除。符合系统包判据的 Linux DEB 由包管理器保留原文件。本机可读取源文件的账号都须在该密钥的交付授权内。共享终端要求限制本机读取时，使用未内嵌密钥的制品并由管理员预置。 [Linux DEB 密钥边界](../../../docs/design/services/desktop-shell.md#6-权限凭据与数据)
+- Linux DEB 和系统只读安装使用无内嵌 IAM 客户端密钥的制品。获准在可写交付目录内嵌时，制包工具以 `0600` 权限写入独立的 `iam-client-secret.txt`，入库成功后删除。能读取归档的人可提取明文，含密钥制品仅经获准且按收件人授权的渠道分发。轮换后如需继续内嵌分发，用新密钥重新制包。 [Linux DEB 密钥边界](../../../docs/design/services/desktop-shell.md#6-权限凭据与数据)
 - 下载站部署使用已核验为无内嵌密钥的制品。
 - 官方 DSH 宿主原样使用：交付包不重签、不公证、不修改官方载荷，只安装企业插件。
 - 企业地址默认只接受 HTTPS。确需内网 HTTP 时，先说明客户端密钥、令牌与个人 Key 的明文传输风险，取得打包人员明确确认后才写 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。

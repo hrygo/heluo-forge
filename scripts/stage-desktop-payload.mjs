@@ -48,7 +48,9 @@ import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
 import { cliLauncherTarget } from './lib/cli-launcher-architecture.mjs';
 import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
-import { employeePackageHasCli, inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
+import { stableJson } from './lib/release-support.mjs';
+import { readPrivateRelease } from './init-enterprise-plugin.mjs';
+import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH, MANIFEST_FILE, SUMS_FILE, employeePackageHasCli, inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
 import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
 
@@ -89,6 +91,67 @@ export class StageError extends Error {
 const fail = (code, message) => {
   throw new StageError(code, message);
 };
+
+function rewriteAssetSums(path, replacements) {
+  const lines = readFileSync(path, 'utf8').trimEnd().split('\n').flatMap((line) => {
+    const file = line.slice(66);
+    if (!replacements.has(file)) return [line];
+    const content = replacements.get(file);
+    return content === null ? [] : [`${sha256Hex(content)}  ${file}`];
+  });
+  writeFileSync(path, `${lines.join('\n')}\n`);
+}
+
+function stageLinuxEmployeeAssets(source, destination) {
+  const original = inspectEmployeePackage(source);
+  if (!original.ok) fail('ASSETS_INVALID', original.problems.join('; '));
+  let release;
+  try {
+    release = readPrivateRelease(original.pluginDirectory);
+  } catch (error) {
+    fail('ASSETS_INVALID', `cannot verify employee release metadata (${error.code ?? 'UNKNOWN'})`);
+  }
+  const embedded = original.manifest.clientSecretEmbedded;
+  const iamFiles = [CLIENT_SECRET_PATH, CLIENT_SECRET_BINDING_PATH];
+  if (embedded !== (release.secret !== null)
+    || (embedded && (original.secretDeliveryDigest === null || release.secret.binding.file !== basename(CLIENT_SECRET_PATH)))
+    || (!embedded && iamFiles.some((file) => lstatSync(join(source, file), { throwIfNoEntry: false }) !== undefined))) {
+    fail('ASSETS_INVALID', 'employee manifest and IAM client secret delivery do not agree');
+  }
+  if (!embedded) {
+    cpSync(source, destination, { recursive: true });
+    return original;
+  }
+
+  // An ordinary account cannot both read a root-protected secret and remove it
+  // from the installed DEB. Keep the original employee ZIP intact and never
+  // copy its IAM delivery files to the packaged resources.
+  const omitted = new Set([...iamFiles, 'INSTALL.md']);
+  cpSync(source, destination, {
+    recursive: true,
+    filter: (path) => !omitted.has(relative(source, path).split(sep).join('/')),
+  });
+  const sidecarFile = relative(source, release.metadataPath).split(sep).join('/');
+  const sidecar = release.metadata;
+  sidecar.config.clientSecretEmbedded = false;
+  sidecar.config.secretEmbedded = sidecar.config.embeddedSecrets?.includes('nacos.password') === true;
+  const sidecarText = stableJson(sidecar);
+  const manifestText = stableJson({ ...original.manifest, clientSecretEmbedded: false });
+  writeFileSync(join(destination, sidecarFile), sidecarText);
+  writeFileSync(join(destination, MANIFEST_FILE), manifestText);
+  const innerSumsFile = 'enterprise-plugin/SHA256SUMS';
+  const innerSums = join(destination, innerSumsFile);
+  rewriteAssetSums(innerSums, new Map([[basename(sidecarFile), sidecarText]]));
+  rewriteAssetSums(join(destination, SUMS_FILE), new Map([
+    ...Array.from(omitted, (file) => [file, null]),
+    [sidecarFile, sidecarText],
+    [MANIFEST_FILE, manifestText],
+    [innerSumsFile, readFileSync(innerSums)],
+  ]));
+  const inspected = inspectEmployeePackage(destination);
+  if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
+  return inspected;
+}
 
 function parsePositiveInt(raw, flag) {
   if (!/^\d+$/u.test(String(raw))) fail('BAD_ARGUMENT', `${flag} must be a positive integer`);
@@ -842,14 +905,15 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
     let assets = null;
     if (employeeAssets !== undefined) {
       const source = resolve(employeeAssets);
-      if (!existsSync(join(source, 'employee-manifest.json'))) fail('ASSETS_INVALID', 'employee assets directory carries no employee-manifest.json');
+      if (!existsSync(join(source, MANIFEST_FILE))) fail('ASSETS_INVALID', 'employee assets directory carries no employee-manifest.json');
       const destination = join(resources, ASSETS_DIR);
-      // Keep the original digest list and all files it covers for desktop first run.
-      cpSync(source, destination, { recursive: true });
+      const rule = PREBUILD_RULES[resolvedTarget];
+      let linuxAssets;
+      if (rule?.os === 'linux') linuxAssets = stageLinuxEmployeeAssets(source, destination);
+      else cpSync(source, destination, { recursive: true });
       if (employeePackageHasCli(destination)) {
-        const inspected = inspectEmployeePackage(destination);
+        const inspected = linuxAssets ?? inspectEmployeePackage(destination);
         if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
-        const rule = PREBUILD_RULES[resolvedTarget];
         const cliTarget = rule === undefined ? null : `${rule.os}-${resolvedTarget.split('-').at(-1)}`;
         if (!inspected.manifest.cli.binaries.some(({ target }) => target === cliTarget)) {
           fail('ASSETS_INVALID', 'employee assets carry no CLI launcher for the desktop target');

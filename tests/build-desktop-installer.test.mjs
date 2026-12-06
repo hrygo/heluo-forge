@@ -795,6 +795,29 @@ test('构建配置引用由已登记 PNG 生成的平台图标，品牌目录无
   assert.equal(config.nsis.guid, APP_IDENTITY.upgradeGuid);
 });
 
+test('Linux 制包入口拒绝携带 IAM 密钥或绑定文件的暂存资源', (t) => {
+  const root = temp(t);
+  const appDir = join(root, 'app');
+  const resources = join(appDir, 'resources');
+  const enterprise = join(resources, 'enterprise-assets', 'enterprise-plugin');
+  const output = join(root, 'out');
+  mkdirSync(enterprise, { recursive: true });
+  const args = [
+    join(REPO_ROOT, 'scripts', 'build-desktop-installer.mjs'), '--config-only',
+    '--app-dir', appDir, '--resources', resources, '--output', output,
+    '--identity', identityFile(root), '--version', '1.2.3', '--target', 'linux', '--arch', 'x64',
+  ];
+  for (const name of ['iam-client-secret.txt', 'client-secret.json']) {
+    const file = join(enterprise, name);
+    writeFileSync(file, 'synthetic fixture');
+    const run = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /^CLIENT_SECRET_EMBEDDED/u);
+    assert.equal(existsSync(output), false);
+    rmSync(file);
+  }
+});
+
 test('参数解析限定目标', () => {
   assert.deepEqual(parseArguments(['--identity', 'i', '--resources', 'r', '--version', 'v', '--output', 'o']), {
     identity: 'i',
