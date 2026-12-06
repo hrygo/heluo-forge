@@ -22,10 +22,9 @@ name: release-bundle
 #     environment. Downstream jobs read the authenticated draft's assets.
 #
 # The configuration lives in Environment secrets of the `release-bundle`
-# environment rather than in repository secrets: only a job that enters the
-# environment can read them, and entering it waits for an approval. Repository
-# settings to apply once (repository administrator):
-#   - environment `release-bundle`: add the required reviewers;
+# environment rather than in repository secrets: only the job that receives
+# the mapped inputs can read them. GitHub waits for deployment approval when
+# required reviewers are configured. Repository settings:
 #   - its deployment branches and tags: restrict to the tag pattern `v*`;
 #   - variables: `HELUO_PUBLIC_LICENSE` (the declared license of the build),
 #     `HELUO_WITH_ENGINEERING` (`true` to add the engineering extension).
