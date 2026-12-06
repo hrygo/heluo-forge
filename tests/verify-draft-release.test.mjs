@@ -71,7 +71,7 @@ function fakeDraft({ restricted = false, engineering = true, site = !restricted 
     const asset = add(name, `installer ${name}`);
     add(`${name}.receipt.json`, {
       schema: 'heluo-desktop-artifact-receipt/1', fileName: name, bytes: asset.size, sha256: asset.digest.slice(7),
-      clientSecretEmbedded: restricted, employeeSource: sourceReceipt,
+      clientSecretEmbedded: restricted && !name.endsWith('.deb'), employeeSource: sourceReceipt,
       ...(name === DESKTOP[0] ? { blockmap: { fileName: blockmap.name, bytes: blockmap.size, sha256: blockmap.digest.slice(7) } } : {}),
     });
   }
@@ -128,6 +128,9 @@ test('final gate reads the exact draft and verifies every active asset without d
 test('restricted draft without optional assets passes when the site job succeeded', async () => {
   const fixture = fakeDraft({ restricted: true, engineering: false, site: true });
   assert.equal((await fixture.run({ siteResult: 'success' })).assetCount, 15);
+  const embeddedDeb = fakeDraft({ restricted: true });
+  embeddedDeb.updateReceipt(`${DESKTOP.find((name) => name.endsWith('.deb'))}.receipt.json`, (receipt) => ({ ...receipt, clientSecretEmbedded: true }));
+  await assert.rejects(embeddedDeb.run({ siteResult: 'success' }), { code: 'ASSET_MISMATCH' });
   await assert.rejects(fixture.run({ siteResult: 'skipped' }), { code: 'SITE_RESULT_MISMATCH' });
   await assert.rejects(fakeDraft({ restricted: true, engineering: false, site: false }).run({ siteResult: 'success' }), { code: 'ASSET_MISSING' });
   await assert.rejects(fixture.run({ siteResult: 'failure' }), { code: 'BAD_ARGUMENT' });

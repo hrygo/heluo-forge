@@ -9,6 +9,7 @@
  * installer independently. A bound build records its precise employee ZIP
  * in each receipt and covers the Windows update blockmap in the EXE receipt.
  */
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -54,8 +55,37 @@ function assetMetadata(directory, fileName) {
   return { fileName, bytes: file.size, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') };
 }
 
+function verifyDebWithoutClientSecret(path, manifest, manifestBytes) {
+  if (manifest.clientSecretEmbedded) fail('CLIENT_SECRET_EMBEDDED', 'DEB employee assets must omit the IAM client secret');
+  const listing = spawnSync('dpkg-deb', ['--contents', path], {
+    encoding: 'utf8',
+    env: { ...process.env, LC_ALL: 'C' },
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (listing.status !== 0 || listing.error !== undefined) {
+    fail('INSTALLER_UNVERIFIED', 'dpkg-deb could not list the final installer');
+  }
+  if (/\/(?:iam-client-secret\.txt|client-secret\.json)(?:[\s/]|$)/mu.test(listing.stdout)) {
+    fail('CLIENT_SECRET_EMBEDDED', 'the final DEB carries an IAM client secret delivery file');
+  }
+  const manifests = [...listing.stdout.matchAll(/^-\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+(.+\/resources\/enterprise-assets\/employee-manifest\.json)$/gmu)];
+  if (manifests.length !== 1) {
+    fail('INSTALLER_UNVERIFIED', 'the final DEB must carry one regular employee assets manifest');
+  }
+  // Stream the package through tar so only the manifest is returned. pipefail
+  // also rejects an incomplete data archive even if tar found the manifest.
+  const unpacked = spawnSync('bash', [
+    '-o', 'pipefail', '-c', 'dpkg-deb --fsys-tarfile "$1" | tar -xOf - -- "$2"',
+    'verify-deb', path, manifests[0][1],
+  ]);
+  if (unpacked.status !== 0 || unpacked.error !== undefined || !unpacked.stdout.equals(manifestBytes)) {
+    fail('INSTALLER_UNVERIFIED', 'the manifest inside the final DEB does not match the staged employee assets');
+  }
+}
+
 export function writeDesktopReceipts({ employeeManifest, uploadDir, employeeSource }) {
-  const manifest = JSON.parse(readFileSync(resolve(employeeManifest), 'utf8'));
+  const manifestBytes = readFileSync(resolve(employeeManifest));
+  const manifest = JSON.parse(manifestBytes);
   if (typeof manifest?.clientSecretEmbedded !== 'boolean') {
     fail('PACKAGE_INCOMPLETE', `${employeeManifest} must declare boolean clientSecretEmbedded`);
   }
@@ -66,6 +96,7 @@ export function writeDesktopReceipts({ employeeManifest, uploadDir, employeeSour
   }
   if (employeeSource !== undefined) validateEmployeeSourceReceipt(employeeSource);
   const receipts = targets.map((fileName) => {
+    if (fileName.endsWith('.deb')) verifyDebWithoutClientSecret(join(dir, fileName), manifest, manifestBytes);
     const receipt = {
       schema: DESKTOP_RECEIPT_SCHEMA,
       ...assetMetadata(dir, fileName),

@@ -1,14 +1,18 @@
-# 打包人员问答与企业 DSH 交付 SOP
+# 两段式制包回退与终端交付 SOP
+
+正式员工包由 GitHub Actions 的 `release-bundle` 工作流生成。日常制包、草稿验收和失败恢复按[统一构建验收与恢复](../SKILL.md#统一构建验收与恢复)执行。下文的公版核验、配置文件和 `release-delivery` 步骤适用于获准的路线 B 回退，以及与公版配套的离线工具链。
 
 ## 1. 开始前
 
 - 公版 `.tgz` 已下载；SHA-256 来自发布页或另一条可信渠道，不采用制品同目录的 `SHA256SUMS`。
-- 使用与公版配套的制作工具链；工具检查其 IAM 校验模块与公版内的运行时一致，只允许 LF / CRLF 换行差异。
+- 从与公版匹配的仓库版本或获准发布渠道取得工具链。进入含 `scripts/release-delivery.mjs` 的目录，按同目录的 `.node-version` 选择 Node.js。制包环境须支持 POSIX 文件权限。工具核对其 IAM 校验模块与公版内的运行时，只允许 LF / CRLF 换行差异。
 - 打包人员能提供：企业 IAM Discovery URL（优先），或显式 issuer 与授权/token/JWKS 端点、client_id、访问令牌撤销端点、网关 baseURL 和 provider、回调地址（端口默认随机）、交付版本号。
 - 输出目录在仓库之外，且不存在或为空；磁盘空间足够。
-- 企业目标部署显式使用机密客户端与 PKCE S256。打包人员须知道 IAM 登记的 token 认证方法及非秘密引用，终端管理员另行预置密钥。制作器只接收非秘密配置。
+- 企业目标部署显式使用机密客户端与 PKCE S256。打包人员须知道 IAM 登记的 token 认证方法及非秘密引用，终端管理员另行预置密钥。标准预置流程使用非秘密配置和凭据引用。
 
 ## 2. 问答（逐项确认）
+
+获准的打包人员从团队受控渠道取得与当前公版、交付版本及目标环境匹配的配置，逐项确认缺失或变更的输入。
 
 1. 公版制品路径与 SHA-256：核对文件名、大小与摘要；摘要不一致立即停止。
 2. IAM issuer：只在不用 Discovery、改用显式端点时必填；`https://` 绝对地址，不带 query/fragment，企业内网只有 http 时先说明明文风险并取得明确确认后才允许 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。配置 Discovery URL 时不要提供 issuer：issuer 以文档声明为准，制作器拒绝两者并存。
@@ -23,15 +27,38 @@
 11. IAM 撤销：显式提供访问令牌 D1 撤销端点 `HELUO_IAM_REVOCATION_ENDPOINT`，地址不含查询参数，并核对 GET 回执。标准私版使用默认 `access_token_query`，退出和符合清理条件的失败回调均通过 GET 撤销访问令牌。D1 回执只证明该访问令牌的撤销结果，刷新令牌的撤销仍待核验。制作器的 Discovery 预检只校验地址，运行时仅在存在显式或发现的撤销端点时发出远端请求。
 12. IAM 刷新：插件用同一 token 端点及登记认证方法完成授权码换票与刷新。核对企业端点是否接受所选方法和两种 grant；若刷新使用独立端点，须另行适配和联调。
 
-答案保存在仓库根目录的专用 `.env`，确认被 Git 忽略且未跟踪，权限为 `600`；该文件可复用，已有文件不得自动覆盖或删除。不要在可提交的 `.env.example` 中填写企业配置。配置行见 [Skill 入口](../SKILL.md#问答协议)；内网 http 经明确确认后追加 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`：
+将本次制包的专用配置保存在仓库外的受控目录。把该文件的实际路径赋给当前 shell 的 `forge_release_config`，运行前由文件所有者核对权限为 `600`。模板仅保留字段和占位值。内网 HTTP 的开关按第 2 项确认。
 
 ```sh
 umask 077
-config="<仓库根目录>/.env"
-git -C "<仓库根目录>" check-ignore -q -- .env && chmod 600 "$config"
+test -f "$forge_release_config" && chmod 600 "$forge_release_config"
 ```
 
-忽略检查失败时停止。独立工具链没有 Git 仓库时，将 `config` 指向不受版本管理的专用文件并设置权限为 `600`。脚本只将文件按 `KEY=VALUE` 数据解析，不执行 `source` 或变量展开。允许的企业配置会写入私版中声明行所在的那一层补丁（当前底座为 `cordis.patch.yml`；研发套件独立交付并保留配置中性）；公版包必须随包发出 `package.json` 的 `dsh.bundle.patch` 所指默认层，缺层或缺行都会在打包前置检查里被拒绝；完整 `.env`、个人 Key、令牌和 `client_secret` 不进入交付包。配置值不要放入命令行参数、提交到仓库或写入报告。
+文件不可读或权限不满足时修正配置入口后再运行。制作器按 `KEY=VALUE` 读取允许的配置，支持的注入位置由公版 `package.json` 的 `dsh.bundle.patch` 指定。当前底座写入 `cordis.patch.yml`，独立研发套件保持配置中性。 [制包边界](../SKILL.md#不可让步的边界)
+
+```dotenv
+HELUO_IAM_AUTH_MODE=confidential
+HELUO_IAM_CLIENT_AUTH_METHOD=<registered token_endpoint_auth_method>
+HELUO_IAM_CLIENT_SECRET_REF=<nonsecret ref>
+HELUO_IAM_DISCOVERY_URL=<discovery url>
+# HELUO_IAM_ISSUER=<issuer>  # 仅显式端点模式；不要与 Discovery URL 同时启用
+HELUO_IAM_CLIENT_ID=<client_id>
+# 确认目标 IAM 6.0.3 客户端登记与续期要求后再启用此示例
+# HELUO_IAM_SCOPES=openid profile
+HELUO_IAM_REVOCATION_ENDPOINT=<D1 revocation endpoint>
+HELUO_IAM_CALLBACK_PORT=<0 或固定端口>
+HELUO_IAM_CALLBACK_ADDRESS=<address>
+HELUO_IAM_MANAGED_MODELS_BASE_URL=<gateway baseURL>
+HELUO_IAM_DEFAULT_PROVIDER=<provider id>
+# HELUO_IAM_PROFILE_FIELDS=name=<claim>,workNo=<claim>  # 仅字段口径确认后填写
+HELUO_IAM_ALLOW_INSECURE_HTTP=<true 仅内网 http 且已确认>
+```
+
+`HELUO_IAM_SCOPES` 按目标客户端登记显式设置，至少含 `openid`。本项目的 IAM 6.0.3 书面反馈将 `offline_access` 视为可选，模板采用 `openid profile`。更换 IAM 版本或客户端登记策略时，按目标 IAM 确认的范围配置，并实测授权码换票与首轮正常计划续期。未设置该键时，插件使用含 `offline_access` 的默认值。 [IAM 6.0.3 反馈](https://github.com/hrygo/heluo-forge/blob/0c3d62a9150322032dcadf7c869222bfe34e5c93/docs/collaboration/iam-review-feedback.md)
+
+IAM 6.0.3 配置将 `HELUO_IAM_GATEWAY_RESOURCE` 留空。`HELUO_IAM_PROFILE_FIELDS` 仅在 IAM 书面确认字段名后填写。该项缺省时，员工可正常登录，账户面板省略姓名。用逗号分隔 `键=claim`，键限 `workNo` 或 `name`，claim 名使用 token 格式。重复键、缺少 `=` 或非法 claim 名会报 `CONFIG_INVALID`。
+
+`HELUO_IAM_DEFAULT_PROVIDER` 使用企业网关的模型路由标识；不确定时向打包人员确认，不要编造。`HELUO_GITEE_HOST` 仅支持有 Gitee 行的历史组合包。当前底座制包不填写；将实际主机名配置在目标 profile 的研发套件或单独 Gitee 行。使用 Discovery URL 时 issuer 由文档提供，私版不写入 `issuer`；未配置 Discovery 时，须同时提供 `HELUO_IAM_ISSUER`、`HELUO_IAM_AUTHORIZATION_ENDPOINT`、`HELUO_IAM_TOKEN_ENDPOINT` 和 `HELUO_IAM_JWKS_URI`。授权码换票和刷新使用同一个 `tokenEndpoint` 及登记的同一种认证方法；实际端点和方法须联调确认。仅兼容部署可用 `HELUO_IAM_AUTH_MODE=public`（或省略），方法省略或填 `none`，省略 `HELUO_IAM_CLIENT_SECRET_REF`。机密模式下，显式 `HELUO_IAM_ALLOW_INSECURE_HTTP=true` 同时写入 Host 策略 `allowInsecureClientAuthHttp: true`。
 
 插件的 `refreshSkewSeconds`、`httpTimeoutMs` 和 `logoutMode` 使用运行时默认值 `60`、`10000` 和 `local`。制作器仅接受白名单内的 `.env` 配置。后台续期以较早的已知令牌到期点为准，目标提前量为 10 分钟，上限为排程时剩余时间的一半。`refreshSkewSeconds` 用于前台预刷新和剩余时间短于 4 分钟的后台续期。
 
@@ -40,7 +67,23 @@ git -C "<仓库根目录>" check-ignore -q -- .env && chmod 600 "$config"
 1. 运行 `release-delivery --dry-run`，确认 `loginReady` 和 `gatewayConfigured` 均为 `true`；配置 Discovery 且未主动跳过检查时确认 `discovery.checked` 为 `true`。`revocationConfigured` 标识显式配置；Discovery 成功时 `discovery.revocationEndpoint` 为 `configured`、`discovered` 或 `missing`。只提供显式端点或主动跳过检查时 `discovery.checked` 为 `false`，须另行核验并记录。静态校验不验证网关连通或 D1 协议兼容。
 2. Discovery 输出和错误不回显企业地址；预览及交付回执仍含本地路径，制作输出按企业敏感信息保护，对外报告先人工脱敏。把键名、版本、摘要前缀交给打包人员核对，并在配置文件或企业受控渠道确认地址。
 3. 用回显的摘要前缀（至少 8 位）重跑并带 `--confirm`；换制品、配置或版本必须重新预览。
-4. 保留专用配置供后续复用，是否处置由文件所有者决定。
+4. 核对生成的私版清单、员工 ZIP、`SHA256SUMS` 和交付回执。保留专用配置供后续复用，是否处置由文件所有者决定。
+
+将已核对的公版路径、可信摘要、私版版本和输出目录分别赋给 `forge_public_tgz`、`forge_public_sha256`、`forge_private_version` 和 `forge_output_dir`。先预览本次制作。
+
+```sh
+node scripts/release-delivery.mjs --public "$forge_public_tgz" \
+  --public-sha256 "$forge_public_sha256" --config "$forge_release_config" \
+  --version "$forge_private_version" --output "$forge_output_dir" --dry-run
+```
+
+将确认的摘要前缀赋给 `forge_confirm_prefix`，使用同一组输入制作。
+
+```sh
+node scripts/release-delivery.mjs --public "$forge_public_tgz" \
+  --public-sha256 "$forge_public_sha256" --config "$forge_release_config" \
+  --version "$forge_private_version" --output "$forge_output_dir" --confirm "$forge_confirm_prefix"
+```
 
 ## 4. 交付物结构
 
@@ -80,7 +123,7 @@ heluo-forge client-secret set --issuer https://iam.corp.example \
   --client-id forge-console --method client_secret_post --ref enterprise-oidc
 ```
 
-使用 profile 内的标准安装时，从安装企业插件的 profile 目录运行随包 Node 入口。安装器写入的 Web profile 路径为 `$DSH_HOME/profiles/web`，未设置 `DSH_HOME` 时从当前用户的 `.dsh` 目录定位。
+直接使用 profile 内的脚本时，先以目标员工身份进入装有企业插件的 profile 根目录。桌面 profile 路径为 `$DSH_HOME/profiles/heluo-desktop`，Web 为 `$DSH_HOME/profiles/web`。未设置 `DSH_HOME` 时以当前用户的 `.dsh` 目录为根。桌面端将示例中的 `node` 替换为该应用随包 Node 的绝对路径。Linux DEB 默认路径为 `"/opt/Heluo Forge Enterprise/resources/primary-runtime/dependencies/node/bin/node"`。
 
 ```sh
 node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set --issuer https://iam.corp.example --client-id forge-console --method client_secret_post --ref enterprise-oidc
@@ -92,7 +135,6 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 
 ## 6. 允许的输出与证据
 
-- Linux DEB 的默认目录首启与交互回归按 [IAM 静态 hosts 验收 SOP](../../../../packages/forge-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收) 取证，单列真实企业 IAM 实机验收状态。
 - 脱敏报告可以出现配置键名、profile 名、版本号、摘要前缀、成功/失败结论、文件清单。
 - 脱敏报告不得包含配置值、密钥、令牌、完整 `.env`、本机绝对路径或未脱敏的原始错误；原始制作输出仍可能包含路径，不能直接作为脱敏报告。
 - 应保留：公版文件名/摘要/来源、配置的键名与权限检查、确认摘要前缀、私版与 zip 摘要、员工安装回显与设置页确认结果。
@@ -106,17 +148,24 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 | `CONFIRM_REQUIRED` / `CONFIRM_MISMATCH` | 重新预览，重新确认；不复用旧摘要 |
 | `PUBLIC_MISSING` / `PUBLIC_DIGEST_MISMATCH` | 停止，重新获取公版与可信摘要 |
 | `PUBLIC_UNSAFE` | 公版含敏感样本或非中性补丁，拒绝继续并报告类别 |
+| `PUBLIC_INCOMPLETE` | 重新取得通过包体闭包检查的公版制品。缺原生绑定、夹带测试文件等问题按公版构建排查 |
 | `CONFIG_INVALID` / `CONFIG_UNKNOWN_KEY` | 按字段修正；未知键不写入 |
 | `CONFIG_PERMISSIONS` | `chmod 600` 后重试 |
 | `CONFIG_UNREADABLE` | 检查配置文件是否存在及可读，不在共享报告中复制文件路径 |
 | `IAM_VALIDATOR_MISMATCH` | 换用与公版配套的工具链，重新核对来源与摘要 |
+| `DISCOVERY_*` | 核对打包机网络、文档 issuer 与必需端点。只有需离线制包时用 `--skip-discovery-check` 并记录待验项 |
+| 凭据存储不可用 | 核对目标机 SQLite、目录权限、磁盘空间和配套 keyring |
+| `IAM_CLIENT_AUTH_UNVERIFIED` | 核对实际 Host 的凭据目录、命名空间及目标绑定，按 §5.1 补预置 |
+| `IAM_CLIENT_AUTH_CHANGED` / `IAM_CLIENT_AUTH_CONTEXT_INVALID` | 核对配置和密钥版本，再用新会话登录 |
 | `BUNDLE_SECRET_EMBED_UNSUPPORTED` | 不使用含 secret 的配置；修正专用 `.env` 后重新预览 |
 | `OUTPUT_INSIDE_REPO` / `OUTPUT_EXISTS` | 换仓库外的新目录；不删除或覆盖已有文件 |
-| `VERIFY_FAILED` | 保留现场，报告错误行；不手工改清单或重新打包绕过 |
+| `VERIFY_FAILED` / `ARTIFACT_VERIFY_FAILED` | 保留现场和脱敏错误，按制作或独立核验阶段定位清单与制品不一致的原因 |
 
 ## 8. 边界
 
 - 官方 DSH 宿主原样使用；不重签、不公证、不修改官方载荷。
+- 工具仅写入声明的配置位置，使用本次指定的仓库外输出目录。必填配置缺失、摘要不符、输出目录非空或未确认时停止。
+- 内嵌 IAM 客户端密钥须显式选择 `release-delivery --embed-client-secret`。交付前核对归档内 `enterprise-plugin/iam-client-secret.txt` 的权限为 `0600`。能读取归档的人可提取明文，含密钥制品仅经获准且按收件人授权的渠道分发。轮换后如需继续内嵌分发，用新密钥重新制包。标准交付由终端管理员单独预置，配置文件使用非秘密引用。
 - 回调端口默认 `0`（系统分配），这是生产形态；固定端口只是 IAM 要求精确登记时的兼容选项，不是交付前提。
 - 本交付只供企业内部使用，不对外分发。
 - 真实 IAM 登录、PKCE、回调、个人 Key、运行期挂载、六平台与企业网络属于企业实测项，本地工具通过不代表企业联调完成。
@@ -125,11 +174,11 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 
 公开源码仓的 tag 预检、全量与草稿终检、本机换版和 IAM 验收步骤见[统一构建验收与恢复](../SKILL.md#统一构建验收与恢复)。
 
-方案状态为代拟。当前工作流生成公版。私版工作流的接入输入为指定的私有发布仓库、获准的制品交付位置和终端密钥分发入口。 [release-bundle 工作流](https://github.com/hrygo/heluo-forge/blob/main/.github/workflows/release-bundle.yml)
+本节描述独立私有发布仓库的代拟方案。接入输入为指定的私有发布仓库、获准的制品交付位置和终端密钥分发入口。
 
-1. **准备本机配置。** 将企业发布输入维护在仓库外的专用 `.env`，以文件权限限制读取。非秘密配置使用本 SOP §2 的键名。发布工具按 `KEY=VALUE` 解析，并按明确的键清单同步到私有发布仓库的 Actions Secrets。若由 GitHub 管理真实 `client_secret`，独立使用仅向终端预置任务开放的凭据环境。
+1. **准备发布输入。** 打包人员从团队授权渠道取得企业配置。非秘密配置使用本 SOP §2 的键名，按明确的键清单同步到私有发布仓库的 Actions Secrets。若由 GitHub 管理真实 `client_secret`，独立使用仅向终端预置任务开放的凭据环境。
 2. **在 GitHub 制作私版。** 从发布仓库的受控 ref 手动触发私版工作流，指定公版版本、可信 SHA-256 和企业版本。工作流使用与公版配套的工具链，把制包允许的配置键写入受限临时配置文件，复用 `release-delivery` 的预览、摘要校验及制作。私版配置包含企业端点、客户端认证方法和 `HELUO_IAM_CLIENT_SECRET_REF` 等运行参数。运行记录只保留校验状态、版本及公私版摘要。成品 zip 和校验和交付到获准的私有 Release 或企业制品库。
-3. **在目标终端写入 SQLite。** 企业部署工具在首次登录前，以 DSH 的本机用户身份启动随包的 `client-secret set`，从获准的密钥分发入口把原始 UTF-8 字节送入命令的标准输入。命令通过现有凭据接口在 Host 使用的 SQLite 写入 `iam-client-secret/<ref>` 记录。当前 SQLite 密文与对应 `keyring` 配对，随包交付两者即可解密记录。终端使用本机 `keyring` 加密写入。
+3. **在目标终端写入 SQLite。** 企业部署工具在首次登录前，以 DSH 的本机用户身份启动随包的 `client-secret set`，从获准的密钥分发入口把原始 UTF-8 字节送入命令的标准输入。命令通过现有凭据接口在 Host 使用的 SQLite 写入 `iam-client-secret/<ref>` 记录。命令用终端本机的 `keyring` 加密写入。凭据数据库与 `keyring` 留在目标 Host，禁止将它们装入员工制品、发布包或构建附件。
 4. **由 DSH 读取并验证。** Host 通过 `clientSecretRef` 读取同一凭据库，并核对 issuer、客户端 ID 和认证方法。Windows 与麒麟使用实际交付物验证预置、新登录和首次计划续期，观察 `refresh-committed` 与会话 `ready`。已有凭据库通过同一个记录 API 更新，员工的会话及个人网关凭据由各自的运行时流程管理。
 
 GitHub 的 Release 与 Actions 制品均按来源仓库的读权限提供下载。私版的发布目标须具有与员工交付范围相符的读权限。 [GitHub Release 说明](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) · [Actions 制品下载说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)

@@ -123,9 +123,11 @@ function listFiles(root, relativeDirectory, filter = () => true) {
 // from the public toolchain, so the manifest follows the real tree: a pinned list
 // naming a removed file makes every release die with TOOLS_INCOMPLETE.
 const RELEASE_TOOL_FILES = Object.freeze([
+  '.node-version',
   'scripts/build-enterprise-bundle.mjs',
   'scripts/verify-enterprise-bundle.mjs',
   'scripts/build-public-release.mjs',
+  'scripts/derive-brand-icons.mjs',
   'scripts/make-private-bundle.mjs',
   'scripts/init-enterprise-plugin.mjs',
   'scripts/release-delivery.mjs',
@@ -135,6 +137,7 @@ const RELEASE_TOOL_FILES = Object.freeze([
 ]);
 const TOOL_SKILL_DIRECTORY = '.agents/skills/heluo-forge-release-bundle';
 const TOOL_SKILL_ENTRY = `${TOOL_SKILL_DIRECTORY}/SKILL.md`;
+const TOOL_SKILL_SOP = `${TOOL_SKILL_DIRECTORY}/references/sop.md`;
 // The maker runs the same IAM config validator as the IAM runtime, so the released
 // toolchain must carry its complete local import closure (issue #253).
 const RELEASE_IAM_FILES = Object.freeze(IAM_VALIDATOR_MODULES.map((name) => `packages/forge-iam/src/${name}`));
@@ -142,7 +145,7 @@ const RELEASE_IAM_FILES = Object.freeze(IAM_VALIDATOR_MODULES.map((name) => `pac
 /**
  * Resolve the toolchain file list, failing closed on an incomplete tool tree.
  *
- * Every required script, the IAM validator closure and the skill entry must be
+ * Required scripts, the IAM validator closure and the skill and SOP must be
  * verified *before* any walk filters absent paths: the old
  * `roots.filter(existsSync)` turned `--tool-root` pointing at an empty directory
  * into a successful build whose tool archive held only the generated README
@@ -150,7 +153,8 @@ const RELEASE_IAM_FILES = Object.freeze(IAM_VALIDATOR_MODULES.map((name) => `pac
  * `listFiles()` for the same reason.
  */
 export function releaseToolFiles(root) {
-  const missing = [...RELEASE_TOOL_FILES, ...RELEASE_IAM_FILES, TOOL_SKILL_ENTRY].filter((path) => !existsSync(join(root, path)));
+  const missing = [...RELEASE_TOOL_FILES, ...RELEASE_IAM_FILES, TOOL_SKILL_ENTRY, TOOL_SKILL_SOP]
+    .filter((path) => !existsSync(join(root, path)));
   if (missing.length > 0) {
     fail('TOOLS_INCOMPLETE', `release toolchain is missing:\n- ${missing.join('\n- ')}`);
   }
@@ -315,10 +319,11 @@ export function buildPublicRelease(input) {
             [
               `# ${TOOL_NAME} ${TOOL_VERSION}`,
               '',
-              '离线发布工具链。解压后按 `toolchain/.agents/skills/heluo-forge-release-bundle/SKILL.md` 的步骤执行；',
-              '企业配置从不提交的 `.env` 读取；放在仓库内时须受 Git 忽略规则保护。',
+              '解压后进入 `toolchain/`，使用 `.node-version` 锁定的 Node.js 版本。',
+              `按[两段式制包回退 SOP](${TOOL_SKILL_SOP})核验公版、预览和制作员工 ZIP。`,
+              '企业配置保存在仓库外权限为 `600` 的专用文件中，通过 `--config` 指定。',
               '包含技能管理器时，同时阅读 [技能管理器打包说明](packages/forge-skills-manager/docs/packaging.md)，补齐 Nacos 四项配置后再预检。',
-              '说明包含配置字段、命令、预检和凭据边界；公共 Skill 及 SOP 保持原样。IAM client secret、个人 Key 和令牌仍禁止交付。',
+              '终端凭据预置和受限交付条件见 SOP。个人 Key 和令牌由员工在目标终端使用。',
               '',
               `source commit: ${gitState.commit ?? 'not-a-git-checkout'}`,
               `plugin tarball: ${tarballName}`,

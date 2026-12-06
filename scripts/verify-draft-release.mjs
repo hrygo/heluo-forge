@@ -14,7 +14,7 @@ import { EMPLOYEE_MANIFEST_FILE } from './build-employee-package.mjs';
 import { SITE_PACKAGE_SCHEMA } from './build-site-package.mjs';
 import { declaredPluginTarballs, downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, readEmployeeZip } from './extract-plugin-assets.mjs';
 import {
-  DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, desktopReceiptName, installerName, siteArchiveName, versionOfTag,
+  DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, desktopArtifactEmbedsClientSecret, desktopReceiptName, installerName, siteArchiveName, versionOfTag,
 } from './lib/desktop-update-feed.mjs';
 import { GITHUB_API, MANAGED_TARBALL, managedTarballName } from './upload-draft-release.mjs';
 
@@ -219,7 +219,8 @@ export async function verifyDraftRelease(input) {
     const file = assets.require(installerName(role, { version }));
     const receiptAsset = assets.require(desktopReceiptName(file.name));
     const receipt = await readAssetReceipt(input, receiptAsset);
-    if (receipt?.schema !== DESKTOP_RECEIPT_SCHEMA || receipt.clientSecretEmbedded !== manifest.clientSecretEmbedded
+    if (receipt?.schema !== DESKTOP_RECEIPT_SCHEMA
+      || receipt.clientSecretEmbedded !== desktopArtifactEmbedsClientSecret(file.name, manifest.clientSecretEmbedded)
       || !matchesEmployeeSource(receipt.employeeSource, input.sourceReceipt)
       || !matchesMetadata(file, receipt.fileName, receipt.bytes, receipt.sha256)) {
       fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the installer and employee source`);

@@ -409,7 +409,7 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
       fileName,
       sha256: sha256(embeddedAllowed.files[fileName]),
       bytes: embeddedAllowed.files[fileName].length,
-      clientSecretEmbedded: true,
+      clientSecretEmbedded: !fileName.endsWith('.deb'),
     }));
   }
   const allowedReceipt = await buildSitePackage({
@@ -421,6 +421,14 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   });
   assert.equal(allowedReceipt.archive.name, `heluo-forge-site-${TAG}.zip`);
   assert.equal(existsSync(join(embeddedAllowed.root, 'site-allowed', `heluo-forge-site-${TAG}.zip`)), true);
+
+  const debReceiptPath = join(embeddedAllowed.dir, desktopReceiptName(embeddedAllowed.name('deb-amd64')));
+  const debReceipt = JSON.parse(readFileSync(debReceiptPath, 'utf8'));
+  writeFileSync(debReceiptPath, JSON.stringify({ ...debReceipt, clientSecretEmbedded: true }));
+  await rejects(buildSitePackage({
+    tag: TAG, assetsDir: embeddedAllowed.dir, output: join(embeddedAllowed.root, 'site-bad-deb'),
+    releaseDate: RELEASE_DATE, allowEmbeddedClientSecret: true,
+  }), 'ASSET_MISMATCH', /clientSecretEmbedded/u);
 
   // A desktop receipt whose digest does not match the installer on the release is rejected.
   const staleReceipt = fakeRelease(t);
@@ -928,4 +936,55 @@ test('writeDesktopReceipts binds installer digests, the employee source and the 
   assert.deepEqual(boundExe.employeeSource, employeeSource);
   assert.deepEqual(boundExe.blockmap, { fileName: blockmapName, bytes: blockmapBytes.length, sha256: sha256(blockmapBytes) });
   assert.equal(boundDmg.blockmap, undefined);
+});
+
+test('DEB 回执检查两种架构的成品目录，拒绝 IAM 源文件及绑定', { skip: process.platform !== 'linux' }, (t) => {
+  const root = directory(t);
+  const uploadDir = join(root, 'upload');
+  const packageDir = join(root, 'deb-root');
+  const controlDir = join(packageDir, 'DEBIAN');
+  const assets = join(packageDir, 'opt', 'fixture', 'resources', 'enterprise-assets');
+  const pluginDir = join(assets, 'enterprise-plugin');
+  const installedManifest = join(assets, EMPLOYEE_MANIFEST_FILE);
+  const manifest = join(root, EMPLOYEE_MANIFEST_FILE);
+  mkdirSync(controlDir, { recursive: true });
+  mkdirSync(pluginDir, { recursive: true });
+  mkdirSync(uploadDir);
+  const manifestBytes = JSON.stringify({ clientSecretEmbedded: false });
+  writeFileSync(manifest, manifestBytes);
+  writeFileSync(installedManifest, manifestBytes);
+  const writeReceipts = () => writeDesktopReceipts({ employeeManifest: manifest, uploadDir });
+  for (const architecture of ['amd64', 'arm64']) {
+    writeFileSync(join(controlDir, 'control'), [
+      'Package: forge-deb-fixture', 'Version: 1.2.3', `Architecture: ${architecture}`,
+      ['Maintainer: Fixture <test', 'corp.example>'].join('@'), 'Description: synthetic DEB fixture', '',
+    ].join('\n'));
+    const fileName = installerName(`deb-${architecture}`, { version: VERSION });
+    const deb = join(uploadDir, fileName);
+    const receipt = join(uploadDir, desktopReceiptName(fileName));
+    const pack = () => {
+      const run = spawnSync('dpkg-deb', ['--root-owner-group', '-b', packageDir, deb], { encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr);
+    };
+    pack();
+    assert.equal(writeReceipts()[0].clientSecretEmbedded, false);
+    rmSync(receipt);
+    writeFileSync(installedManifest, JSON.stringify({ clientSecretEmbedded: true }));
+    pack();
+    assert.throws(writeReceipts, { code: 'INSTALLER_UNVERIFIED' });
+    assert.equal(existsSync(receipt), false);
+    writeFileSync(installedManifest, manifestBytes);
+    for (const name of ['iam-client-secret.txt', 'client-secret.json']) {
+      const file = join(pluginDir, name);
+      writeFileSync(file, 'synthetic fixture', { mode: 0o600 });
+      pack();
+      assert.throws(writeReceipts, { code: 'CLIENT_SECRET_EMBEDDED' });
+      assert.equal(existsSync(receipt), false);
+      rmSync(file);
+    }
+    writeFileSync(deb, 'invalid DEB fixture');
+    assert.throws(writeReceipts, { code: 'INSTALLER_UNVERIFIED' });
+    assert.equal(existsSync(receipt), false);
+    rmSync(deb);
+  }
 });
