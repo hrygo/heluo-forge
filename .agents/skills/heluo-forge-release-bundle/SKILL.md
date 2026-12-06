@@ -99,7 +99,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 1. 取件前核对随包 IAM 与网关配置。使用 mock 时，按[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)准备 Discovery、JWKS 和回调，使用合成身份与测试凭证。企业验收使用获授权的企业账号与目标网关。由普通员工账号在默认安装目录启动应用并完成初始化。
    - Linux DEB 取件时用 `dpkg-deb --contents "$deb"` 确认成品省略 `iam-client-secret.txt` 与 `client-secret.json`，并核对回执的 `clientSecretEmbedded: false`。用默认安装目录与普通账号完成首启。其他获准内嵌密钥的制品须核对入库与源文件删除。 [Linux DEB 静态 hosts 验收](../../../packages/forge-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收)
-   - 机密客户端未随包携带密钥时，由管理员在首次 IAM 登录前按目标用户和 Host 的实际凭据目录执行预置。使用随包 Node 在实际的 `heluo-desktop` profile 运行 `node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set`，经标准输入提供密钥并核对命令成功。 [管理员预置与轮换](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)
+   - 机密客户端未随包携带密钥时，由管理员在首次 IAM 登录前按目标用户和 Host 的实际凭据目录执行预置。从实际 `heluo-desktop` profile 根目录使用随包 Node 的绝对路径运行预置命令，经标准输入提供密钥并核对命令成功。 [终端预置命令](references/sop.md#51-终端管理员预置与轮换)
 2. 从普通员工入口完成授权回调，在工作台核对当前账号已登录。个人访问凭证在应用安全输入框录入。保存后核对目标网关返回的模型目录、选择受准入的模型，发送一条测试消息并确认收到有效回复。
 3. 分别记录工作台、IAM 登录、模型目录和首条回复的结果，附 tag、构建号、平台、测试环境和脱敏错误码。未带凭证的 `/v1/models` 返回 401 记为网关可达，目录和对话另以应用实际结果判定。隔离 mock 与真实企业结果分别留证。
 

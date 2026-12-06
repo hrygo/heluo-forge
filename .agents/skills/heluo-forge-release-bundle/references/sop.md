@@ -43,8 +43,8 @@ HELUO_IAM_CLIENT_SECRET_REF=<nonsecret ref>
 HELUO_IAM_DISCOVERY_URL=<discovery url>
 # HELUO_IAM_ISSUER=<issuer>  # 仅显式端点模式；不要与 Discovery URL 同时启用
 HELUO_IAM_CLIENT_ID=<client_id>
-# 以下 scopes 示例适用于已确认的企业 IAM 6.0.3
-HELUO_IAM_SCOPES=openid profile
+# 确认目标 IAM 6.0.3 客户端登记与续期要求后再启用此示例
+# HELUO_IAM_SCOPES=openid profile
 HELUO_IAM_REVOCATION_ENDPOINT=<D1 revocation endpoint>
 HELUO_IAM_CALLBACK_PORT=<0 或固定端口>
 HELUO_IAM_CALLBACK_ADDRESS=<address>
@@ -123,7 +123,7 @@ heluo-forge client-secret set --issuer https://iam.corp.example \
   --client-id forge-console --method client_secret_post --ref enterprise-oidc
 ```
 
-使用 profile 内的标准安装时，从安装企业插件的 profile 目录运行随包 Node 入口。安装器写入的 Web profile 路径为 `$DSH_HOME/profiles/web`，未设置 `DSH_HOME` 时从当前用户的 `.dsh` 目录定位。
+直接使用 profile 内的脚本时，先以目标员工身份进入装有企业插件的 profile 根目录。桌面 profile 路径为 `$DSH_HOME/profiles/heluo-desktop`，Web 为 `$DSH_HOME/profiles/web`。未设置 `DSH_HOME` 时以当前用户的 `.dsh` 目录为根。桌面端将示例中的 `node` 替换为该应用随包 Node 的绝对路径。 [Linux DEB 随包 Node 路径](../../../../packages/forge-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收)
 
 ```sh
 node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set --issuer https://iam.corp.example --client-id forge-console --method client_secret_post --ref enterprise-oidc
