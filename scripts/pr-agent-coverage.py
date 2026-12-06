@@ -1,5 +1,6 @@
 """Attest the exact changed rows sent by the pinned PR-Agent v0.50.0 review."""
 
+import asyncio
 import json
 import os
 import re
@@ -330,11 +331,30 @@ def model_route_scope(handler_type):
     if not routes:
         yield
         return
+    from openai import APIError, APITimeoutError
+
     complete = handler_type._get_completion
     output_limit = handler_type._resolve_output_token_limit
 
     async def routed_completion(handler, **request):
-        return await complete(handler, **route_request(request, routes))
+        routed = route_request(request, routes)
+        try:
+            return await complete(handler, **routed)
+        except APITimeoutError as timed_out:
+            retry_seconds = routes.get(request.get("model"), {}).get("review_timeout_retry_seconds")
+            if not os.getenv("PR_AGENT_COVERAGE_PATH") or type(retry_seconds) is not int or retry_seconds <= 0:
+                raise
+            timeout = min(routed["timeout"], retry_seconds)
+            print(f"::warning::Review model request timed out. Retrying the same request once ({timeout}s).",
+                  flush=True)
+            try:
+                async with asyncio.timeout(timeout):
+                    return await complete(handler, **{**routed, "timeout": timeout})
+            except (APIError, TimeoutError) as retry_error:
+                # End this model attempt even if the retry returned a retryable HTTP error.
+                # The pinned handler hands timeouts to the next model with its timeout retry disabled.
+                print(f"::warning::Review model timeout recovery failed ({type(retry_error).__name__}).", flush=True)
+                raise timed_out from retry_error
 
     def routed_output_limit(handler, model, openrouter_model):
         configured = output_limit(handler, model, openrouter_model)
@@ -859,19 +879,23 @@ def main():
                          or any(context.get(key) != value for key, value in invocation.items())):
         raise ValueError("Invalid captured review context")
 
-    def observe():
-        if path and phase in {"initial", "retry"} and run_id.isdecimal() and run_attempt.isdecimal():
-            run_with_coverage(run, pr_reviewer.PRReviewer, LiteLLMAIHandler, Path(path), invocation, context)
-        else:
+    def run_routed():
+        with model_route_scope(LiteLLMAIHandler):
             run()
 
+    def observe():
+        if path and phase in {"initial", "retry"} and run_id.isdecimal() and run_attempt.isdecimal():
+            # The transport observer sees each request, including a provider retry.
+            run_with_coverage(run_routed, pr_reviewer.PRReviewer, LiteLLMAIHandler, Path(path), invocation, context)
+        else:
+            run_routed()
+
     try:
-        with model_route_scope(LiteLLMAIHandler):
-            if context is None:
-                observe()
-            else:
-                run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing,
-                                        Path(path) if path else None, invocation)
+        if context is None:
+            observe()
+        else:
+            run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing,
+                                    Path(path) if path else None, invocation)
     except RevisionMismatch as mismatch:
         # The guard already recorded the reason; repeat it here in case an
         # upstream layer swallowed the exception before it reached this frame.

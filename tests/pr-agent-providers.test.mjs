@@ -50,7 +50,9 @@ test('both providers healthy keeps the configured order and exposes a fallback',
   assert.equal(routes['openai/deepseek-v4.1-flash'].api_base, 'https://opencode.ai/inference/go/openai/v1');
   assert.equal(routes['openai/deepseek-v4.1-flash'].key_env, 'OPENCODE_GO_API_KEY');
   assert.equal(routes['openai/deepseek-v4.1-flash'].headers['x-opencode-session'], 'pr-agent');
+  assert.equal(routes['openai/deepseek-v4.1-flash'].review_timeout_retry_seconds, 120);
   assert.equal(routes['openai/gpt-6.2-sol'].api_base, 'https://api.openai.com/v1');
+  assert.equal(routes['openai/gpt-6.2-sol'].review_timeout_retry_seconds, undefined);
   assert.equal(routes['openai/gpt-6.2-sol'].key_env, 'OPENAI_API_KEY');
   assert.equal(routes['openai/gpt-6.2-sol'].max_output_tokens, 12000);
   assert.equal(routes['openai/gpt-6.2-sol'].review_reasoning_effort, 'medium');

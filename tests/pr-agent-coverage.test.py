@@ -135,7 +135,7 @@ class StubReviewer:
     async def _get_prediction(self, model, patches_diff=None):
         messages = [{"role": "user", "content": f"{getattr(self, 'sent_context', '')}\n"
                      f"The PR code diff:\n======\n{self.sent}\n======\n"}]
-        response, _, _ = await self.ai_handler._get_completion(model=model, messages=messages)
+        response, _, _ = await self.ai_handler._get_completion(model=model, messages=messages, timeout=180)
         return response
 
     def _validate_review_schema(self, _data):
@@ -729,6 +729,131 @@ class ModelRouting(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("pr_agent"), "Run with the pinned PR-Agent image")
 class PinnedPublisherRouting(unittest.TestCase):
+    def test_review_recovers_one_timed_out_chunk_and_leaves_summary_and_native_fallback_bounded(self):
+        from httpx import Request, Response
+        from litellm import ModelResponse
+        from openai import APITimeoutError, RateLimitError
+        from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
+        from pr_agent.algo.pr_processing import retry_with_fallback_models
+        from pr_agent.config_loader import get_settings
+        from pr_agent.servers import github_action_runner
+
+        go = "openai/deepseek-v4.1-flash"
+        native = "openai/gpt-6.2-sol"
+        routes = {
+            go: {"api_base": "https://go.example/v1", "key_env": "OPENCODE_GO_API_KEY",
+                 "review_timeout_retry_seconds": 120, "headers": {"x-opencode-session": "test-session"}},
+            native: {"api_base": "https://api.example/v1", "key_env": "OPENAI_API_KEY"},
+        }
+        cases = (
+            ("transient review timeout", True, None, [(go, 180), (go, 120)]),
+            ("persistent review timeout", True, "timeout", [(go, 180), (go, 120), (native, 180)]),
+            ("recovery hits quota", True, "quota", [(go, 180), (go, 120), (native, 180)]),
+            ("recovery never completes", True, "stall", [(go, 0.01), (go, 0.01), (native, 0.01)]),
+            ("summary timeout", False, None, [(go, 180), (native, 180)]),
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            for name, review, retry_failure, expected in cases:
+                with self.subTest(name=name):
+                    requests = []
+                    initial_timeout = expected[0][1]
+                    settings = {"model": go, "fallback_models": [native], "ai_timeout": initial_timeout,
+                                "num_retries": 1, "retry_same_model_on_timeout": False}
+                    env = {"OPENAI_API_KEY": "test-native-key", "OPENCODE_GO_API_KEY": "test-go-key",
+                           "PR_AGENT_MODEL_ROUTES": json.dumps(routes), "PR_AGENT_REVIEW_CONTEXT_PATH": "",
+                           "PR_AGENT_COVERAGE_PATH": str(Path(temp) / "coverage.json") if review else "",
+                           "PR_AGENT_COVERAGE_INVOCATION": "initial", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1"}
+
+                    async def complete(_handler, **request):
+                        model = request["model"]
+                        chunk = request["messages"][-1]["content"]
+                        requests.append((chunk, model, request["timeout"]))
+                        http_request = Request("POST", request["api_base"] + "/chat/completions")
+                        slow_go = model == go and chunk == "slow"
+                        first_slow_go = sum(item[:2] == ("slow", go) for item in requests) == 1
+                        if slow_go and (first_slow_go or retry_failure == "timeout"):
+                            raise APITimeoutError(http_request)
+                        if slow_go and retry_failure == "stall":
+                            await asyncio.Event().wait()
+                        if (model == native and review and retry_failure is None) or (slow_go and retry_failure == "quota"):
+                            reply = Response(429, request=http_request)
+                            raise RateLimitError("test quota exhaustion", response=reply, body=None)
+                        return ModelResponse(model=model, choices=[{
+                            "message": {"role": "assistant", "content": chunk}, "finish_reason": "stop",
+                        }])
+
+                    def run():
+                        handler = LiteLLMAIHandler()
+                        results = {}
+
+                        async def predict(model):
+                            async def request_chunk(chunk):
+                                response, finish = await handler.chat_completion(
+                                    model=model, temperature=0, system="system", user=chunk)
+                                self.assertEqual(finish, "stop")
+                                results[chunk] = response
+
+                            replies = await asyncio.gather(
+                                *(request_chunk(chunk) for chunk in ("fast", "slow") if chunk not in results),
+                                return_exceptions=True)
+                            for reply in replies:
+                                if isinstance(reply, Exception):
+                                    raise reply
+
+                        asyncio.run(asyncio.wait_for(retry_with_fallback_models(predict), timeout=5))
+                        self.assertEqual(results, {"fast": "fast", "slow": "slow"})
+
+                    with patch.dict(os.environ, env), patch.dict(get_settings().config, settings), \
+                            patch.object(github_action_runner, "main", run), \
+                            patch.object(LiteLLMAIHandler, "_acompletion", complete):
+                        original_completion = LiteLLMAIHandler._get_completion
+                        coverage["main"]()
+                        self.assertIs(LiteLLMAIHandler._get_completion, original_completion)
+
+                    self.assertEqual([(model, timeout) for chunk, model, timeout in requests if chunk == "fast"],
+                                     [(go, initial_timeout)])
+                    self.assertEqual([(model, timeout) for chunk, model, timeout in requests if chunk == "slow"],
+                                     expected)
+
+    def test_recovered_single_chunk_is_publishable_without_single_request_coverage(self):
+        from httpx import Request
+        from openai import APITimeoutError
+        from pr_agent.algo.ai_handlers import litellm_ai_handler
+        from pr_agent.servers import github_action_runner
+        from pr_agent.tools import pr_reviewer
+
+        model = "openai/deepseek-v4.1-flash"
+        route = {"api_base": "https://go.example/v1", "key_env": "OPENCODE_GO_API_KEY",
+                 "review_timeout_retry_seconds": 120}
+        async def complete(_handler, **request):
+            requests.append(request["timeout"])
+            if time_out_first and len(requests) == 1:
+                raise APITimeoutError(Request("POST", request["api_base"] + "/chat/completions"))
+            return "valid review", "stop", None
+
+        async def review():
+            reviewer = StubReviewer("stop", RENDERED)
+            reviewer.schema_valid = True
+            reviewer.prediction = await reviewer._get_prediction(model)
+            self.assertEqual(reviewer.prediction, "valid review")
+            self.assertEqual(reviewer._prepare_pr_review(), "published ordinary review")
+
+        for time_out_first in (False, True):
+            with self.subTest(time_out_first=time_out_first), tempfile.TemporaryDirectory() as temp:
+                requests = []
+                path = Path(temp) / "review.json"
+                env = {"OPENCODE_GO_API_KEY": "test-go-key", "PR_AGENT_MODEL_ROUTES": json.dumps({model: route}),
+                       "PR_AGENT_COVERAGE_PATH": str(path), "PR_AGENT_REVIEW_CONTEXT_PATH": "",
+                       "PR_AGENT_COVERAGE_INVOCATION": "initial", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1"}
+                with patch.dict(os.environ, env), patch.object(github_action_runner, "main", lambda: asyncio.run(review())), \
+                        patch.object(pr_reviewer, "PRReviewer", StubReviewer), \
+                        patch.object(litellm_ai_handler, "LiteLLMAIHandler", StubHandler), \
+                        patch.object(StubHandler, "_resolve_output_token_limit", create=True), \
+                        patch.object(StubHandler, "_get_completion", complete):
+                    coverage["main"]()
+                self.assertEqual(requests, [180, 120] if time_out_first else [180])
+                self.assertEqual(path.exists(), not time_out_first)
+
     def test_publisher_workflow_has_no_duplicate_environment_keys(self):
         import yaml
 
