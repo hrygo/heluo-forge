@@ -39,7 +39,8 @@ export { guidanceFor } from './shell/messages.mjs';
  *   runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
- *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
+ *   pnpmStore?: Function, verifyCoremailPayload?: Function, preflightCoremail?: Function, prepareCoremail?: Function,
+ *   profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string,
  *   locateEnterpriseAssetsAsync?: Function}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
@@ -236,12 +237,13 @@ export function startShell(electron, options) {
         needed = resolvedNeeded;
         bridge.showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
+      let assets = null;
       let cliRepairPromise = null;
       if (needed) {
         const firstRunStart = performance.now();
-        const ready = await bridge.performFirstRun();
+        assets = await bridge.performFirstRun();
         timing.stage('firstRunMs', firstRunStart);
-        if (!ready && !context.lifecycle.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
+        if (!assets && !context.lifecycle.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
         // A launcher the first run left for later is registered while the workspace starts.
         cliRepairPromise = bridge.reconcileDeferredCli();
       } else {
@@ -249,7 +251,7 @@ export function startShell(electron, options) {
         cliRepairPromise = bridge.repairCli();
       }
       if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
-      const launch = await bridge.startWorkspace({ advanceStep: needed });
+      const launch = await bridge.startWorkspace({ advanceStep: needed, assets: assets ?? undefined });
       if (cliRepairPromise !== null) await cliRepairPromise;
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       if (launch.started === false) return launch;

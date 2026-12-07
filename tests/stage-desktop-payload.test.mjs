@@ -52,13 +52,47 @@ function archive(source, root, tgz) {
 }
 
 /** A minimal dsh tarball: the registry layout `package/` with `lib/bin.js`. */
-function fixtureTgz(root) {
+function fixtureTgz(root, extra = {}) {
   const source = join(root, 'dsh-artifact');
   mkdirSync(join(source, 'lib'), { recursive: true });
-  writeFileSync(join(source, 'package.json'), `${JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.0.0-test' })}\n`);
+  writeFileSync(join(source, 'package.json'), `${JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.0.0-test', ...extra })}\n`);
   writeFileSync(join(source, 'lib', 'bin.js'), 'void 0;\n');
   return archive(source, 'package', join(root, 'dsh-test.tgz'));
 }
+
+test('the staging CLI selects npm optional packages and closure locks for the requested Linux architecture', (t) => {
+  const root = temp(t);
+  const arch = process.platform === 'linux' && process.arch === 'arm64' ? 'x64' : 'arm64';
+  const otherArch = arch === 'arm64' ? 'x64' : 'arm64';
+  const optionalDependencies = {};
+  for (const cpu of [arch, otherArch]) {
+    const name = 'forge-stage-native-' + cpu;
+    const pkg = installedPackage(join(root, name), {
+      name, version: '1.0.0', os: ['linux'], cpu: [cpu], scripts: { install: 'node -e "process.exit(19)"' },
+    });
+    optionalDependencies[name] = 'file:' + archive(pkg, 'package', join(root, name + '.tgz')).tgz;
+  }
+  const dsh = fixtureTgz(root, { optionalDependencies });
+  const lock = ledger(dsh);
+  const lockFile = join(root, 'runtime-lock.json');
+  const output = join(root, 'stage');
+  const stage = () => JSON.parse(execFileSync(process.execPath, [
+    join(REPO_ROOT, 'scripts', 'stage-desktop-payload.mjs'),
+    '--output', output, '--dsh-tgz', dsh.tgz, '--lock', lockFile, '--target', 'linux-' + arch, '--json',
+  ], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, npm_config_offline: 'true', npm_config_cache: join(root, 'npm-cache') },
+  }));
+  writeFileSync(lockFile, JSON.stringify(lock));
+  const result = stage();
+  const modules = join(output, 'resources', 'dsh', 'node_modules');
+  assert.equal(existsSync(join(modules, 'forge-stage-native-' + arch, 'package.json')), true);
+  assert.equal(existsSync(join(modules, 'forge-stage-native-' + otherArch, 'package.json')), false);
+  lock.dshClosure = { ['linux-' + arch]: { digest: '0'.repeat(64), packages: result.dshClosure.packages } };
+  writeFileSync(lockFile, JSON.stringify(lock));
+  assert.throws(stage, (error) => /^STAGE_CLOSURE_MISMATCH:/u.test(error.stderr));
+  assert.equal(JSON.parse(readFileSync(join(output, 'staging-manifest.json'))).dshClosure.digest, result.dshClosure.digest);
+});
 
 let fixtures = 0;
 
@@ -290,6 +324,10 @@ test('员工资产目录按 ASSETS_DIR 暂存', (t) => {
   const record = stagePayload(args);
   assert.equal(existsSync(join(root, 'out', 'resources', ASSETS_DIR, 'employee-manifest.json')), true);
   assert.equal(record.assets, ASSETS_DIR);
+
+  writeFileSync(join(assets, 'employee-manifest.json'), JSON.stringify({ coremail: { target: 'macos-arm64' } }));
+  assert.throws(() => stagePayload(args), refused('COREMAIL_TARGET_INVALID'));
+  assert.equal(readFileSync(join(root, 'out', 'resources', ASSETS_DIR, 'employee-manifest.json'), 'utf8'), '{}\n');
 });
 
 /**
@@ -1524,6 +1562,55 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   assert.throws(() => checkDesktopJobs(missingUpload), /desktop-linux-x64 must attach its artifact/u);
   const wrongRunner = workflow.replace('  desktop-linux-x64:\n    name: desktop installer (linux-x64, deb)\n    needs: employee\n    runs-on: ubuntu-24.04\n', '  desktop-linux-x64:\n    name: desktop installer (linux-x64, deb)\n    needs: employee\n    runs-on: ubuntu-24.04-arm\n');
   assert.throws(() => checkDesktopJobs(wrongRunner), /desktop-linux-x64 runner/u);
+});
+
+test('private desktop packaging accepts an approved test commit and checks the uploaded ZIP', { skip: !POSIX }, (t) => {
+  const workflow = readFileSync(join(REPO_ROOT, 'deploy', 'clients', 'coremail-employee.workflow.yml'), 'utf8');
+  const root = temp(t);
+  const git = (...args) => execFileSync('git', [
+    '-c', 'user.name=Forge Test', '-c', 'user.email=forge-test', '-c', 'commit.gpgsign=false', ...args,
+  ], { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  git('init', '-q');
+  git('commit', '--allow-empty', '-m', 'Approved commit');
+  const commit = git('rev-parse', 'HEAD');
+  const run = (name, env) => {
+    const block = workflow.split(`      - name: ${name}\n`)[1];
+    const script = /^        run: \|\n((?:^ {10}.*\n)+)/mu.exec(block)?.[1];
+    assert.ok(script, name);
+    execFileSync('bash', ['-eo', 'pipefail', '-c', script], { cwd: root, env: { ...process.env, RUNNER_TEMP: root, ...env }, encoding: 'utf8', stdio: 'pipe' });
+  };
+  const identity = (mode, tag, sourceCommit = commit, approvedCommit = commit) => run('Check source identity', {
+    HELUO_COREMAIL_BUILD_MODE: mode, FORGE_TAG: tag, FORGE_SOURCE_COMMIT: sourceCommit,
+    APPROVED_TEST_COMMIT: approvedCommit,
+  });
+  const testTag = 'v1.2.3-test.1';
+  assert.throws(() => identity('private-test', testTag, commit, ''), { status: 1 });
+  assert.throws(() => identity('private-test', testTag, commit, 'f'.repeat(40)), { status: 1 });
+  assert.throws(() => identity('private', testTag), { status: 1 });
+  assert.throws(() => identity('private-test', 'v1.2.3'), { status: 1 });
+  assert.doesNotThrow(() => identity('private-test', testTag));
+  assert.equal(git('rev-parse', `refs/tags/${testTag}^{commit}`), commit);
+  assert.throws(() => identity('private', testTag), { status: 1 });
+  git('tag', 'v1.2.3', commit);
+  assert.doesNotThrow(() => identity('private', 'v1.2.3'));
+  git('commit', '--allow-empty', '-m', 'Different commit');
+  assert.throws(() => identity('private-test', testTag, git('rev-parse', 'HEAD')), { status: 1 });
+
+  const digest = sha256('employee ZIP');
+  const make = (lock) => run('Make and verify the employee ZIP', {
+    HELUO_COREMAIL_RELEASE_LOCK_SHA256: lock, HELUO_PUBLIC_LICENSE: '', HELUO_EMPLOYEE_CONFIG_FILE: '',
+  });
+  assert.throws(() => make('invalid'), { status: 1, stderr: /Coremail lock SHA-256 is invalid/u });
+  assert.throws(() => make(digest), { status: 1, stderr: /Employee license or configuration file is unavailable/u });
+  const upload = (uploaded) => run('Verify the uploaded employee ZIP', { EMPLOYEE_SHA256: digest, UPLOADED_SHA256: uploaded });
+  assert.doesNotThrow(() => upload(digest));
+  assert.throws(() => upload(sha256('wrong employee ZIP')), { status: 1 });
+  assert.throws(() => upload(''), { status: 1 });
+  assert.doesNotMatch(workflow, /needs\.employee\.outputs\.archive_sha256/u);
+  assert.match(workflow, /artifact-ids: \$\{\{ needs\.employee\.outputs\.archive_id \}\}\n +path: [^\n]+\n +skip-decompress: true\n +digest-mismatch: error/u);
+  const runners = /^    runs-on: >-\n((?: {6}.*\n)+)/mu.exec(workflow)?.[1];
+  assert.match(runners ?? '', /\|\| 'ubuntu-24\.04' \}\}/u);
+  assert.doesNotMatch(runners ?? '', /'ubuntu-24\.04-arm'/u, 'ARM64 DEBs use the x64 runner for bundled fpm');
 });
 
 /** Kept pure so the mutation below proves the agreement check fails. */

@@ -18,10 +18,10 @@ import { TITLE } from './messages.mjs';
 export function createFirstRunController({ electron, options, context, log, now, record, environment, verifiedAssets, bridge }) {
   const { platform, assetsCandidates, markerPath, profile, embeddedCommand, exec, loadInstaller } = options;
 
-  function requiresFirstRun() {
+  function requiresFirstRun(current = identifyEmployeePackage({ candidates: assetsCandidates })) {
     return firstRunNeeded({
       markerPath,
-      manifestDigest: identifyEmployeePackage({ candidates: assetsCandidates })?.manifestDigest ?? null,
+      manifestDigest: current?.manifestDigest ?? null,
       profile,
       dshVersion: options.dshVersion,
       profileDir: environment.resolvedProfileDir(),
@@ -191,7 +191,8 @@ export function createFirstRunController({ electron, options, context, log, now,
     });
     context.firstRun.firstRunInstall = finishing;
     try {
-      return await finishing;
+      const ready = await finishing;
+      return ready ? assets : false;
     } finally {
       context.firstRun.firstRunInstall = null;
     }
@@ -261,11 +262,11 @@ export function createFirstRunController({ electron, options, context, log, now,
     try {
       await environment.ensureEnv();
       if (context.lifecycle.quitting) return;
-      const ready = await performFirstRun();
-      if (!ready || context.lifecycle.quitting) return;
+      const assets = await performFirstRun();
+      if (!assets || context.lifecycle.quitting) return;
       // A launcher left for later is registered while the workspace starts, as after a first run at boot.
       const repair = reconcileDeferredCli();
-      await bridge.startWorkspace({ advanceStep: true });
+      await bridge.startWorkspace({ advanceStep: true, assets });
       if (repair !== null) await repair;
     } catch (error) {
       if (context.lifecycle.quitting) return;

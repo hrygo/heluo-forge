@@ -15,6 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { EMPLOYEE_PACKAGE_SCHEMA } from '../../src/first-run.mjs';
+import { UPDATE_CONFIG_FILE } from '../../src/updater.mjs';
 // `shell.mjs` loads the sign-in when it is first asked for. Existing cases start from it
 // already loaded, so that a click opens its window within a turn; an ask that finds it
 // missing is covered by the cases that hold its loading back.
@@ -51,7 +52,7 @@ export function temp(t) {
 }
 
 /** An employee package as the unified build leaves it, client secret included. */
-export function employeePackage(directory, { version = '1.2.3', cli = false, cliHelper = 'export {}\n' } = {}) {
+export function employeePackage(directory, { version = '1.2.3', cli = false, cliHelper = 'export {}\n', extraFiles = {} } = {}) {
   mkdirSync(directory, { recursive: true });
   const put = (relative, content) => {
     mkdirSync(dirname(join(directory, relative)), { recursive: true });
@@ -72,11 +73,12 @@ export function employeePackage(directory, { version = '1.2.3', cli = false, cli
     }),
   } : null;
   if (launcher !== null) put('installer/cli-registration.mjs', cliHelper);
+  for (const [relative, content] of Object.entries(extraFiles)) put(relative, content);
   put('employee-manifest.json', `${JSON.stringify({
     schema: EMPLOYEE_PACKAGE_SCHEMA,
     version,
     packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${version}-corp.1`, file: TARBALL, sha256: sha256Of('tarball bytes') }],
-    configKeys: ['iam.clientId'],
+    configKeys: Object.hasOwn(extraFiles, UPDATE_CONFIG_FILE) ? ['iam.clientId', 'desktopUpdate'] : ['iam.clientId'],
     clientSecretEmbedded: true,
     ...(launcher === null ? {} : { cli: launcher }),
   }, null, 2)}\n`);
@@ -555,7 +557,18 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime } = {}) {
+export function world(t, {
+  electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile,
+  assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore,
+  runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs,
+  verifyCoremailPayload, preflightCoremail, prepareCoremail,
+  probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow,
+  resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, scriptExec, probeIam,
+  updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName,
+  appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim,
+  locateEnterpriseAssetsAsync,
+  makeRuntime = createRuntime,
+} = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -619,6 +632,9 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
     ...(resolveUpdater === undefined ? {} : { resolveUpdater }),
     ...(spawnInstaller === undefined ? {} : { spawnInstaller }),
     ...(preflight === undefined ? {} : { preflight }),
+    ...(verifyCoremailPayload === undefined ? {} : { verifyCoremailPayload }),
+    ...(preflightCoremail === undefined ? {} : { preflightCoremail }),
+    ...(prepareCoremail === undefined ? {} : { prepareCoremail }),
     failureStopWaitMs,
     ...(diagnosticLog === undefined ? {} : { diagnosticLog }),
     ...(now === undefined ? {} : { now }),

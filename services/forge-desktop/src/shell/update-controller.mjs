@@ -646,6 +646,10 @@ export function createUpdateController({ electron, options, context, log, now, r
       log.info('update.apply', { version });
       context.update.updateFeedback = { phase: 'installing' };
       updatePresentation({ allowAutomatic: false });
+      // The Coremail check reads package bytes the installer may replace: let it settle first.
+      const stoppingCoremail = bridge.stopCoremailTask();
+      if (stoppingCoremail !== null) await stoppingCoremail;
+      if (context.lifecycle.quitting) return;
       const result = await context.update.updater.applyUpdate({
         stopRuntime: async () => {
           await iamLogin.cancel();
