@@ -414,9 +414,24 @@ window.__ModuleLoader__.load({
       const vw = Number.isFinite(viewport.width) && viewport.width > 0 ? viewport.width : 1024;
       const vh = Number.isFinite(viewport.height) && viewport.height > 0 ? viewport.height : 768;
       const top = Number.isFinite(triggerRect.top) ? triggerRect.top : vh - 60;
+      const triggerBottom = Number.isFinite(triggerRect.bottom) ? triggerRect.bottom : top + 32;
       const leftRaw = Number.isFinite(triggerRect.left) ? triggerRect.left : 12;
       const clampedWidth = Math.min(menuWidth, Math.max(220, vw - 24));
       const left = Math.max(12, Math.min(leftRaw, vw - clampedWidth - 12));
+      const spaceAbove = top - 16;
+      const spaceBelow = vh - triggerBottom - 16;
+      if (spaceAbove < 180 && spaceBelow > spaceAbove) {
+        const topPos = Math.max(12, Math.min(triggerBottom + 6, vh - 172));
+        const maxHeight = Math.max(160, Math.min(340, spaceBelow - 6));
+        return {
+          position: 'fixed',
+          left: `${Math.round(left)}px`,
+          top: `${Math.round(topPos)}px`,
+          width: `${Math.round(clampedWidth)}px`,
+          maxHeight: `${Math.round(maxHeight)}px`,
+          zIndex: 9999,
+        };
+      }
       const bottom = Math.max(12, vh - top + 6);
       const maxHeight = Math.max(160, Math.min(340, top - 24));
       return {
@@ -1786,10 +1801,14 @@ window.__ModuleLoader__.load({
         };
       }, [picker.phase]);
 
-      // Auto-focus search input when expert list exceeds 6 entries (§3.7.1).
+      // Move focus into the menu unconditionally on open so keyboard navigation & aria-activedescendant
+      // work for any candidate count (<= 6 focuses menu container; > 6 focuses search input, §3.7.1 / #246).
       React.useEffect(() => {
-        if (picker.phase === PICKER_STATES.MENU_OPEN && candidates.length > 6) {
+        if (picker.phase !== PICKER_STATES.MENU_OPEN) return;
+        if (candidates.length > 6) {
           searchInputRef.current?.focus?.();
+        } else {
+          menuRef.current?.focus?.();
         }
       }, [picker.phase, candidates.length]);
 
@@ -2133,6 +2152,7 @@ window.__ModuleLoader__.load({
           ref: menuRef,
           className: 'fexp-picker-menu',
           role: 'menu',
+          tabIndex: -1,
           'aria-activedescendant': activeDescendantId,
           style: menuStyle ?? undefined,
           'data-testid': 'fexp-picker-menu',
@@ -2144,6 +2164,7 @@ window.__ModuleLoader__.load({
             value: query,
             placeholder: '搜索专家名称或职责…',
             'aria-label': '搜索会话专家',
+            'aria-activedescendant': activeDescendantId,
             'data-testid': 'fexp-picker-search',
             onChange: (e) => {
               setQuery(e?.target?.value ?? '');
@@ -2210,11 +2231,13 @@ window.__ModuleLoader__.load({
           disabled: isLocked,
           'aria-haspopup': 'menu',
           'aria-expanded': picker.phase === PICKER_STATES.MENU_OPEN,
+          'aria-activedescendant': picker.phase === PICKER_STATES.MENU_OPEN ? activeDescendantId : undefined,
           'data-testid': 'fexp-picker-trigger',
           title: picker.phase === PICKER_STATES.LOCKED_BOUND
             ? '新建会话可更换专家'
             : (isSelected ? triggerLabel : PICKER_DEFAULT_OPTION.description),
           onClick: handleToggleMenu,
+          onKeyDown: picker.phase === PICKER_STATES.MENU_OPEN ? handleMenuKeyDown : undefined,
         }, triggerLabel),
         isSelected && !isLocked
           ? h('button', {

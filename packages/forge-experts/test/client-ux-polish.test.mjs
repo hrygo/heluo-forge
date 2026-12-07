@@ -135,6 +135,13 @@ test('computePortalMenuPosition clamps anchored portal coordinates within viewpo
   assert.equal(narrowScreen.left, '12px');
   assert.equal(narrowScreen.width, '296px');
   assert.equal(narrowScreen.maxHeight, '216px');
+
+  const highAnchor = mod.computePortalMenuPosition({ top: 100, bottom: 132, left: 24 }, { width: 1280, height: 800 }, 340);
+  assert.equal(highAnchor.position, 'fixed');
+  assert.equal(highAnchor.top, '138px');
+  assert.equal(highAnchor.bottom, undefined);
+  assert.equal(highAnchor.left, '24px');
+  assert.equal(highAnchor.maxHeight, '340px');
 });
 
 test('deriveTaskStageProgress distinguishes accepted/queued from completed and flags pending_delivery', () => {
@@ -180,7 +187,7 @@ test('ExpertSessionPicker supports keyboard navigation without duplicate input h
   let tree = ReactMock._render(mod.ExpertSessionPicker, props);
   ReactMock._flushEffects();
 
-  // Open menu and load candidates
+  // Open menu and load <= 6 candidates
   const trigger = findByTestId(tree, 'fexp-picker-trigger');
   let triggerFocusCount = 0;
   trigger.props.ref.current = { focus() { triggerFocusCount += 1; } };
@@ -190,11 +197,29 @@ test('ExpertSessionPicker supports keyboard navigation without duplicate input h
 
   const menu = findByTestId(tree, 'fexp-picker-menu');
   assert.ok(menu, 'menu should be open');
+  assert.equal(menu.props.tabIndex, -1, 'menu container must be programmatically focusable');
   assert.equal(menu.props['aria-activedescendant'], 'fexp-picker-opt-local');
+
+  // For <= 6 candidates, opening menu must still move focus into menu container
+  let menuFocusCount = 0;
+  menu.props.ref.current = { focus() { menuFocusCount += 1; } };
+  ReactMock._flushEffects();
+  assert.equal(menuFocusCount, 1, 'menu container must receive focus when candidates <= 6');
+
+  // Trigger also forwards navigation keys while menu is open (fallback if focus remains on trigger)
+  const openTrigger = findByTestId(tree, 'fexp-picker-trigger');
+  assert.equal(typeof openTrigger.props.onKeyDown, 'function');
+  openTrigger.props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
+  tree = ReactMock._render(mod.ExpertSessionPicker, props);
+  assert.equal(findByTestId(tree, 'fexp-picker-menu').props['aria-activedescendant'], 'fexp-picker-opt-exp-1');
+  findByTestId(tree, 'fexp-picker-trigger').props.onKeyDown({ key: 'Home', preventDefault() {} });
+  tree = ReactMock._render(mod.ExpertSessionPicker, props);
+  assert.equal(findByTestId(tree, 'fexp-picker-menu').props['aria-activedescendant'], 'fexp-picker-opt-local');
 
   // Search input must not attach a duplicate onKeyDown (DOM bubbling already reaches menu)
   const searchInput = findByTestId(tree, 'fexp-picker-search');
   assert.equal(searchInput.props.onKeyDown, undefined);
+  assert.equal(searchInput.props['aria-activedescendant'], 'fexp-picker-opt-local');
 
   // End jumps to last option, ArrowUp moves to exp-1, Home returns to local
   menu.props.onKeyDown({ key: 'End', preventDefault() {} });
