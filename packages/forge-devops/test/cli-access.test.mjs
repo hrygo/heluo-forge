@@ -466,3 +466,33 @@ test('快照覆盖四个字段且不含悬空键：字段表与 CLI_FIELDS 同�
     assert.equal(typeof snapshot.entries[field].origin, 'string', `${field} 必须给出 origin`);
   }
 });
+
+test('profile 工具链：PATH 优先，PATH 没有可用 dop 时才用 profile 兜底', () => {
+  const profileDir = 'C:\\dsh\\profiles\\web\\node_modules';
+  const profileBin = `${profileDir}\\.bin\\dop.exe`;
+  const fs = makeFs({
+    dirs: { [TOOLS]: ['dop.exe'], [`${profileDir}\\.bin`]: ['dop.exe'] },
+    files: { [DOP]: {}, [DOP_CONF]: {}, [profileBin]: {} },
+  });
+
+  const discovered = makeAccess({ fs, profileBin }).snapshot();
+  assert.equal(discovered.ready, true);
+  assert.equal(discovered.entries.dopBin.origin, 'discovered');
+  assert.equal(discovered.entries.dopBin.path, DOP, 'PATH 命中时不得被 profile 副本抢走');
+
+  const fallback = makeAccess({
+    fs: makeFs({ dirs: {}, files: { [profileBin]: {} } }),
+    env: { Path: '' },
+    profileBin,
+  }).snapshot();
+  assert.equal(fallback.entries.dopBin.origin, 'discovered');
+  assert.equal(fallback.entries.dopBin.path, profileBin, 'PATH 没有时才回落到 profile');
+
+  const configured = makeAccess({ fs, profileBin, config: { dopBin: DOP_CONF } }).snapshot();
+  assert.equal(configured.entries.dopBin.origin, 'config');
+  assert.equal(configured.entries.dopBin.path, DOP_CONF, '页面/覆盖层显式配置优先');
+
+  const fromEnv = makeAccess({ fs, profileBin, env: { Path: TOOLS, [ENV_KEYS.dopBin]: DOP_CONF } }).snapshot();
+  assert.equal(fromEnv.entries.dopBin.origin, 'env');
+  assert.equal(fromEnv.entries.dopBin.path, DOP_CONF, '环境变量优先于 profile 工具链');
+});

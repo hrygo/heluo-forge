@@ -42,6 +42,9 @@
  * | `adapter()` / `guard()` / `session()` / `git()` | 只给同包内工具定义用的装配件（幂等台账是进程内 Map，不落盘） |
  * | `git()` | 本地 git 命令面（`commit` 是本地动作、`push` 走受控动作 `gitee.git.push`）；工具层只拿端口，不持 runner |
  */
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { ENTRY_FS, GITEE_CONFIG_KEYS, GITEE_ENTRY_ID, GITEE_ORIGINS, GITEE_PAGE_HINT, GITEE_REBUILD_REASON, createGiteeAccess } from './config-access.mjs';
 import { runtimeBinOf } from './cli-entry.mjs';
 import { GITEE_API_PREFIX, GITEE_CONFIG_ROUTE, createGiteeApi, toNodeRoute } from './http.mjs';
@@ -240,7 +243,37 @@ function runtimeConfigOf(snapshot) {
  * 稳定对象、不能换，所以 service 一律经 `current()` 取值——**不许**在 `apply` 顶部解构这五个
  * 变量：解构出来的引用会永远指向装配那一刻的旧配置，AC-9 的"保存后立刻生效"就是这样失效的。
  */
-function buildFaces({ policy, resolved, ctx = null, access = null }) {
+/**
+ * profile 工具链里的 `gh` 入口：安装器把 `@cli-tools/gh` 装进 profile 的普通依赖，
+ * pnpm 在 `node_modules/.bin` 留壳/链接，交给 `resolveCliEntry` 的 shim 解析拿原生程序。
+ * 显式 `cliPath`（页面/覆盖层）优先；这里只在没有显式值时作为默认值的候选。
+ */
+function profileGiteeBin(ctx) {
+  const profileContext = typeof ctx?.get === 'function' ? ctx.get('profileContext') : undefined;
+  const dir = profileContext?.profile?.dir;
+  if (typeof dir !== 'string' || dir === '') return null;
+  const names = process.platform === 'win32' ? ['gh.cmd', 'gh.exe', 'gh'] : ['gh'];
+  for (const name of names) {
+    const candidate = join(dir, 'node_modules', '.bin', name);
+    try {
+      const stat = statSync(candidate);
+      if (stat.isFile() || stat.isSymbolicLink()) return candidate;
+    } catch { /* 没有这个候选就继续 */ }
+  }
+  return null;
+}
+
+/**
+ * 是否显式指定了 `cliPath`：看快照里这一项的来源层，`default` 说明只是默认命令名，
+ * 不该压过 profile 工具链；`config`/`env` 才是用户或环境变量的明确选择。
+ */
+function hasExplicitCliPath(snapshot, config) {
+  const origin = snapshot !== null && typeof snapshot === 'object' ? snapshot.entries?.cliPath?.origin : undefined;
+  if (typeof origin === 'string') return origin !== 'default';
+  return config !== null && typeof config === 'object' && typeof config.cliPath === 'string' && config.cliPath.trim() !== '';
+}
+
+function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = null }) {
   const resolveChildEnv = ctx === null
     ? null
     : async () => {
@@ -276,8 +309,22 @@ function buildFaces({ policy, resolved, ctx = null, access = null }) {
   // 包内 `bin\gh.exe`）。`execFile` 不经 shell，shim 起不来；这里换成**真正可启动的 bin**。
   // 解析失败**不阻断**装配：保留原值（维持既有行为，运行期归因仍由 `SPAWN_FAILED` 兜底），
   // 结论已由配置快照的 `entries.cliPath.reason` / `guidance` 带给用户。
+  // 单版本单路径：PATH（或显式配置）能解析出可启动入口时就沿用它；profile 工具链只在
+  // PATH 上没有可用 `gh` 时才兜底。这样用户自己更新 PATH 里的 CLI 后，Forge 不会继续
+  // 指着 profile 里的旧副本。
+  let cliPath = resolved.cliPath;
+  if (profileBin !== null) {
+    const pathFacts = runtimeBinOf({
+      cliPath: resolved.cliPath,
+      platform: process.platform,
+      env: process.env,
+      fs: ENTRY_FS,
+      tool: 'gh',
+    });
+    if (pathFacts.entry?.ok !== true) cliPath = profileBin;
+  }
   const entryFacts = runtimeBinOf({
-    cliPath: resolved.cliPath,
+    cliPath,
     platform: process.platform,
     env: process.env,
     fs: ENTRY_FS,
@@ -287,6 +334,8 @@ function buildFaces({ policy, resolved, ctx = null, access = null }) {
   // 页面与调用共用同一份入口事实（r18 评审 R4）：装配期解析出来的这条就是快照里显示的那条，
   // 直到显式刷新/重建再重新解析。否则两次重建之间安装面变化时，页面会指着另一个程序。
   if (access !== null && typeof access.adoptEntryFacts === 'function') {
+    // 快照按“用户配的值”缓存入口事实（`path` 仍是配置值，`bin` 才是运行期程序）；
+    // profile 兜底时 `cliPath` 与配置值不同，必须用 `resolved.cliPath` 作键才能命中。
     access.adoptEntryFacts(resolved.cliPath, entryFacts.entry);
   }
   const adapter = createGiteeAdapter({
@@ -484,20 +533,26 @@ export function apply(ctx, rawConfig = {}) {
    * `configEditor` 里。只读 `config` 会让"页面上明明配了路径"在运行期仍走默认值（AC-9）。
    */
   // 生效层非法时这里就抛出 `GITEE_CONFIG_INVALID`：装上了却用默认值跑，是更坏的失败。
-  const initialConfig = runtimeConfigOf(access.snapshot()) ?? config;
+  const initialSnapshot = access.snapshot();
+  const initialConfig = runtimeConfigOf(initialSnapshot) ?? config;
   let faces = buildFaces({
     policy,
     resolved: initialConfig === config ? resolved : resolveGiteeConfig({ config: initialConfig, env: process.env }),
     ctx,
     access,
+    profileBin: hasExplicitCliPath(initialSnapshot, initialConfig) ? null : profileGiteeBin(ctx),
   });
 
   /** 重建读面：`refresh` 让 access 重读磁盘并重新合并，再重建 runner / 两个适配器 / 门禁。 */
   function rebuildFaces() {
-    const merged = runtimeConfigOf(access.snapshot({ refresh: true }));
+    const refreshed = access.snapshot({ refresh: true });
+    const merged = runtimeConfigOf(refreshed);
     const next = resolveGiteeConfig({ config: merged ?? {}, env: process.env });
     const previous = faces;
-    faces = buildFaces({ policy, resolved: next, ctx, access });
+    faces = buildFaces({
+      policy, resolved: next, ctx, access,
+      profileBin: hasExplicitCliPath(refreshed, merged) ? null : profileGiteeBin(ctx),
+    });
     return previous;
   }
 

@@ -76,7 +76,7 @@
 
 IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[客户端认证契约](contracts/iam-client-auth-isolated.md)和[消费隔离契约](contracts/iam-consumer-isolated.md)。终端凭据预置与计划续期的验证范围见[IAM 验证记录](design/verification/forge-iam.md)。历史离线验收见[机密客户端实施记录](plans/2026-11-02-iam-confidential-isolated.md)及[消费隔离实施记录](plans/2026-11-02-iam-consumer-isolated.md)。
 
-企业研发跨模块草案：[全流程能力设计](design/plugins/forge-devops-lifecycle.md)、[工具动作契约](contracts/engineering-tools.md)、[观察事件契约](contracts/metrics-events.md)。覆盖已确认受控写目标与待审批项，不改变上述十项团队交付物的负责关系，也不代表接口已核验。
+企业研发跨模块草案：[全流程能力设计](design/plugins/forge-devops-lifecycle.md)、[工具动作契约](contracts/engineering-tools.md)、[CLI 工具链契约](contracts/engineering-cli-toolchain.md)、[观察事件契约](contracts/metrics-events.md)。覆盖已确认受控写目标与待审批项，不改变上述十项团队交付物的负责关系，也不代表接口已核验。
 
 ## 4. 协作与工程入口
 

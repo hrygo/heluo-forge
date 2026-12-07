@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-019 |
 | 文档名称 | 企业研发工具套件详细设计 |
-| 版本 | V1.2.0 |
+| 版本 | V1.3.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-07 |
 | 门禁 | G2：包体与锁定版隔离 Host 装配已验证；真实企业 CLI、系统凭据、双端 GUI 待联调 |
 | 模块状态 | 可用（研发设置、Issue 交付 Skill、DevOps 与 Gitee；须在同一 profile 先选择精确匹配的企业底座；验证见 §7） |
 
@@ -128,5 +128,7 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号
 ## 准入核对要点
 
 **设计与接入边界**：套件只依赖同一 profile 已选择且实际挂载的匹配底座；受管安装只选择套件或对应单装之一，不禁用官方行。
+
+**CLI 工具链**：套件运行所需的 `@cli-tools/iam`、`@cli-tools/dop`、`@cli-tools/gh` 由员工包安装器在安装/更新套件时准备，坚持单版本、单路径：先看显式环境变量与 PATH，已有可用入口就复用（识别为 npm 全局安装且落后时原地更新），只有缺失的工具才以 `dsh plugin add --allow-build` 装入目标 profile（每次取 registry 最新版）；PATH 后来出现时移除安装器装过的 profile 副本。不写入套件 `dependencies`/`bundledDependencies`，不进入 `dsh.profile.bundles`。运行期按「显式配置 > PATH > profile `node_modules/.bin`」定位入口；工具链缺失或安装失败只降级为工具不可用，不阻断套件安装。契约见[研发套件 CLI 工具链契约](../../contracts/engineering-cli-toolchain.md)。
 
 **准入关注点**：双端、真实 DevOps/Gitee CLI 与企业 OSS 凭据库、`ai-publish`/`human-review` 业务行、角色 preset 粒度。

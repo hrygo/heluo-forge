@@ -107,6 +107,8 @@ function sameLayer(left, right) {
  * @param {() => number} [options.now] 时钟（发现预算用；用例注入假时钟）
  * @param {object|null} [options.configEditor] 宿主 `ctx.get('configEditor')`；缺失即只读
  * @param {string} [options.entryId] 本插件在 profile 补丁里的条目 id
+ * @param {string|null} [options.profileBin] profile 工具链里的 `@cli-tools/dop` 入口（`node_modules/.bin` 壳或原生路径）；
+ *   仅在显式配置与环境变量都没有 `dopBin` 时作为 PATH 之后的兜底，优先级：显式配置 > PATH > profile
  * @returns {{
  *   entryId: string,
  *   revision: () => string|null,
@@ -124,6 +126,7 @@ export function createCliAccess(options = {}) {
     now = Date.now,
     configEditor = null,
     entryId = DEFAULT_ENTRY_ID,
+    profileBin = null,
   } = options ?? {};
 
   const resolvedPlatform = typeof platform === 'string' && platform !== '' ? platform : process.platform;
@@ -141,14 +144,37 @@ export function createCliAccess(options = {}) {
   /** 合并结果（含路径，主机内）。 */
   let access = merge();
 
+  /** 显式配置或环境变量是否已经指定了 dop 入口；指定了就不让 profile 工具链插队。 */
+  function hasExplicitBin() {
+    const layer = isPlainObject(configLayer) && configLayer.ok === true ? configLayer.value : configLayer;
+    const raw = isPlainObject(layer) ? layer.dopBin : undefined;
+    if (typeof raw === 'string' && raw.trim() !== '') return true;
+    const fromEnv = resolvedEnv.FORGE_DEVOPS_DOP_BIN;
+    return typeof fromEnv === 'string' && fromEnv.trim() !== '';
+  }
+
   function discoverOnce() {
     try {
-      return discoverCli({
+      const result = discoverCli({
         platform: resolvedPlatform,
         env: resolvedEnv,
         fs: resolvedFs,
         now: clock,
       });
+      // 员工包安装器只在 PATH 上没有可用 `dop` 时才把 `@cli-tools/dop` 装进 profile。
+      // 因此 profile 入口只作为 PATH 的兜底，追加在发现结果末尾；PATH 命中时绝不插队，
+      // 避免同一台机器上两个版本、两条路径同时生效。解析失败（shim 读不出来、缺原生程序）
+      // 就不把不可启动的壳当成命中。
+      if (profileBin !== null && isPlainObject(result) && isPlainObject(result.dop) && !hasExplicitBin()) {
+        const resolved = resolveEntry({ tool: 'dop', value: profileBin });
+        if (resolved.ok === true) {
+          result.dop.found = [
+            ...(Array.isArray(result.dop.found) ? result.dop.found : []),
+            { path: resolved.path, tier: 'candidate-dir', resolvedFrom: profileBin, form: resolved.form },
+          ];
+        }
+      }
+      return result;
     } catch {
       // 发现是"尽力而为"：注入的 fs 不可用只该让结果退化成配置/环境变量，不该让 apply 崩掉。
       return null;
