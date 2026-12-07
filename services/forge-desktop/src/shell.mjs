@@ -39,6 +39,7 @@ import {
 } from './window-chrome.mjs';
 
 const TITLE = '小原办公';
+const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const PACKAGE_ACTIONS = {
   'install-nsis': ['install', '安装更新'],
   'install-zip': ['install', '安装更新'],
@@ -100,6 +101,7 @@ const GUIDANCE = Object.freeze({
   IAM_CLI_REGISTRATION_BUSY: '命令行工具正在安装或修复。请稍后再试。',
   IAM_CLI_TARGET_INCOMPATIBLE: '命令行工具与当前版本不匹配。请在小原办公的托盘菜单选择「修复命令行工具」。',
   UPDATE_NOTICE_STATE_FAILED: '无法保存更新状态。请检查应用数据目录是否可写。',
+  UPDATE_ROLLBACK_PREPARE_FAILED: '无法保留旧版回滚归档。请确认磁盘空间与目录权限后重试。',
   UPDATE_STOP_FAILED: '工作台暂未退出。请完成当前任务后重试。',
   UNKNOWN: '请重新打开小原办公。如果还是打不开，请联系管理员。',
 });
@@ -184,6 +186,8 @@ export function startShell(electron, options) {
     quitting: false,
     retrying: false,
     retryingUpdate: false,
+    checkingUpdate: false,
+    updateCheckTimer: null,
     pendingRetry: false,
     pendingProfileReset: false,
     pendingWorkspaceRetry: false,
@@ -749,6 +753,7 @@ export function startShell(electron, options) {
       confirmProfileStart();
       context.workspaceLoaded = true;
       updatePresentation();
+      schedulePeriodicUpdateCheck();
       if (checked?.status === 'available') void stageDownloadedUpdate();
     });
     return launch;
@@ -816,6 +821,77 @@ export function startShell(electron, options) {
     updatePreference((preferences) => preferences.observeOffer(context.updateVersion));
     context.updateFeedback = null;
     updatePresentation();
+  }
+
+  const updateCheckIntervalMs = options.updateCheckIntervalMs === undefined
+    ? DEFAULT_UPDATE_CHECK_INTERVAL_MS
+    : options.updateCheckIntervalMs;
+
+  function stopPeriodicUpdateCheck() {
+    if (context.updateCheckTimer !== null) {
+      clearInterval(context.updateCheckTimer);
+      context.updateCheckTimer = null;
+    }
+  }
+
+  function schedulePeriodicUpdateCheck() {
+    if (!context.updater || context.quitting || context.updateCheckTimer !== null) return;
+    if (!Number.isFinite(updateCheckIntervalMs) || updateCheckIntervalMs <= 0) return;
+    const timer = setInterval(() => {
+      void runUpdateCheck({ manual: false });
+    }, updateCheckIntervalMs);
+    timer.unref?.();
+    context.updateCheckTimer = timer;
+  }
+
+  async function runUpdateCheck({ manual = false } = {}) {
+    if (!context.updater || context.quitting || context.checkingUpdate || context.retryingUpdate || context.updateOperation) {
+      return null;
+    }
+    context.checkingUpdate = true;
+    if (manual) refreshTray();
+    try {
+      const checked = await context.updater.checkForUpdates();
+      log.info('update.check', {
+        status: checked?.status ?? null,
+        ...(checked?.available?.version === undefined ? {} : { version: checked.available.version }),
+        ...(checked?.error == null ? {} : { code: checked.error.code ?? null }),
+        ...(manual ? { trigger: 'manual' } : { trigger: 'periodic' }),
+      });
+      if (context.quitting) return checked;
+      if (checked?.status === 'available') {
+        if (checked.available.version !== context.updateVersion) context.updateExpanded = false;
+        if (checked.available.force === true && !context.updateOfferRequired) context.updateShownVersion = null;
+        context.updateOfferRequired = checked.available.force === true;
+        context.updateVersion = checked.available.version;
+        await stageDownloadedUpdate();
+        if (manual && context.updateReady) revealUpdateNotice();
+      } else if (checked?.status === 'idle') {
+        context.updateFeedback = null;
+        updatePresentation();
+        if (manual && context.window) {
+          await electron.dialog.showMessageBox(context.window, {
+            type: 'info',
+            title: TITLE,
+            message: '当前已是最新版本',
+            ...(options.appVersion ? { detail: `当前版本：v${options.appVersion}` } : {}),
+          });
+        }
+      } else {
+        updateDownloadFailed(checked?.error?.code ?? 'UPDATE_CHECK_FAILED');
+        if (manual) revealUpdateNotice();
+      }
+      return checked;
+    } catch (error) {
+      if (!context.quitting) {
+        updateDownloadFailed(error?.code ?? 'UPDATE_CHECK_FAILED');
+        if (manual) revealUpdateNotice();
+      }
+      return null;
+    } finally {
+      context.checkingUpdate = false;
+      if (!context.quitting) refreshTray();
+    }
   }
 
   function updatePreference(operation) {
@@ -1102,6 +1178,7 @@ export function startShell(electron, options) {
           await iamLogin.cancel();
           stopped = await stopRuntimeBounded((completion) => { lateStop = completion; });
           if (!stopped) fail('UPDATE_STOP_FAILED', 'the workspace is still running');
+          if (options.prepareDesktopRollback !== undefined) await options.prepareDesktopRollback();
         },
         spawnInstaller: options.spawnInstaller && ((...args) => {
           beginInstall();
@@ -1111,6 +1188,7 @@ export function startShell(electron, options) {
       });
       if (result.processId !== undefined) updatePreference((preferences) => preferences.setInstallerPid(result.processId));
       context.quitting = true;
+      stopPeriodicUpdateCheck();
       log.info('app.quit', { reason: 'update', version });
       app.quit();
     } catch (error) {
@@ -1126,7 +1204,8 @@ export function startShell(electron, options) {
         updatePresentation({ focus: true, allowAutomatic: false });
       } else {
         const problem = new Map([
-          ['UPDATE_STOP_FAILED', 'stop'], ['UPDATE_NOTICE_STATE_FAILED', 'record'], ['EACCES', 'permission'],
+          ['UPDATE_STOP_FAILED', 'stop'], ['UPDATE_NOTICE_STATE_FAILED', 'record'],
+          ['UPDATE_ROLLBACK_PREPARE_FAILED', 'rollback'], ['EACCES', 'permission'],
         ]).get(error?.code) ?? 'start';
         context.updateFeedback = { phase: 'apply-error', problem };
         record(failureRecord({ at: now(), code: error?.code ?? 'UPDATE_APPLY_FAILED' }));
@@ -1274,6 +1353,7 @@ export function startShell(electron, options) {
     record(failureRecord({ at: now(), code, message: error?.message, service: context.runtime?.snapshot() }));
     log.error('app.fatal', { code, ...(error?.message === undefined ? {} : { message: error.message }) });
     context.quitting = true;
+    stopPeriodicUpdateCheck();
     await iamLogin.cancel();
     // The service was asked to leave already, or it has left. The user is not
     // kept waiting on it: after `failureStopWaitMs` the failure is shown anyway.
@@ -1567,11 +1647,17 @@ export function startShell(electron, options) {
       enabled: context.cliRepair === null && context.firstRunInstall === null && !context.quitting,
       click: () => void repairCli({ notify: true }),
     }];
+    const checkUpdate = context.updater ? [{
+      label: context.checkingUpdate ? '正在检查更新…' : '检查更新',
+      enabled: !context.checkingUpdate && !context.updateOperation && !context.retryingUpdate && !context.quitting,
+      click: () => void runUpdateCheck({ manual: true }),
+    }] : [];
     const actions = [
       ...profileReset,
       ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
       ...(context.pendingWorkspaceRetry ? [{ label: '重新启动工作台', click: () => void retryWorkspaceStart() }] : []),
       ...cliRepair,
+      ...checkUpdate,
       ...(trayUpdate === null ? [] : [trayUpdate]),
     ];
     const divider = { type: 'separator' };
@@ -1647,6 +1733,7 @@ export function startShell(electron, options) {
     log.info('app.quit', { reason, firstRun: finishing !== null, runtime: context.runtime !== null });
     if (finishing !== null) showStatus({ state: 'finishing-setup' });
     context.quitting = true;
+    stopPeriodicUpdateCheck();
     await iamLogin.cancel();
     if (finishing !== null) {
       try {

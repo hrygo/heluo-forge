@@ -10,17 +10,17 @@
  */
 import { spawn } from 'node:child_process';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
 import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
-import { isManagedDebSecretSource, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
+import { isManagedDebSecretSource, locateEnterpriseAssets, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { probeIam } from './iam-probe.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
@@ -30,7 +30,7 @@ import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
 import { childEnvironment, readLoginEnvironment } from './shell-env.mjs';
-import { createUpdater, detectWindowsInstallKind, readUpdateConfig } from './updater.mjs';
+import { applyWindowsZipUpdate, createUpdater, detectWindowsInstallKind, isDedicatedAppDir, readUpdateConfig, readWindowsInstallScope } from './updater.mjs';
 
 /**
  * The one profile the shell owns, under `$DSH_HOME/profiles/`. Not `web`: that
@@ -116,7 +116,11 @@ async function resolveUpdater(trustedPackageDir) {
     currentVersion: electron.app.getVersion(),
     platform: process.platform,
     installKind,
-    windowsFoundationMaintenance: true,
+    resolveNsisScope: async () => {
+      const metadata = JSON.parse(readFileSync(join(electron.app.getAppPath(), 'package.json'), 'utf8'));
+      return readWindowsInstallScope({ guid: metadata.heluoUpgradeGuid, execPath: process.execPath });
+    },
+    isDedicatedDir: () => isDedicatedAppDir(dirname(process.execPath), basename(process.execPath)),
     feedUrl: config.feedUrl,
     channel: config.channel,
     publicKey: config.publicKey ?? null,
@@ -237,6 +241,28 @@ async function main() {
     allowMockIam: process.env.HELUO_DESKTOP_IAM_MOCK === '1',
     probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
     resolveUpdater,
+    prepareDesktopRollback: async () => {
+      const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+      const installer = await loadInstaller(assets.installerPath);
+      if (typeof installer.runInit !== 'function') return;
+      const env = resolvedEnv ?? await environmentForChildren();
+      const outcome = await installer.runInit({
+        argv: ['--prepare-desktop-rollback', '--profile', PROFILE, '--maintenance', '--json'],
+        env,
+      });
+      if (outcome?.code !== 0 || outcome?.result?.status !== 'desktop-rollback-prepared') {
+        fail('UPDATE_ROLLBACK_PREPARE_FAILED', outcome?.result?.reason || 'failed to prepare desktop rollback archives');
+      }
+    },
+    applyZipUpdate: (zipPath, { beforeHandoff }) => applyWindowsZipUpdate({ zipPath, beforeHandoff }),
+    spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
+      const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve(child.pid);
+      });
+    }),
   }).outcome;
 }
 

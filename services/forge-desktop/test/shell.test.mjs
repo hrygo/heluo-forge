@@ -530,7 +530,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, prepareDesktopRollback, updateCheckIntervalMs, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -592,6 +592,10 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     ...(now === undefined ? {} : { now }),
     ...(probeIam === undefined ? {} : { probeIam }),
     allowMockIam,
+    ...(spawnInstaller === undefined ? {} : { spawnInstaller }),
+    ...(applyZipUpdate === undefined ? {} : { applyZipUpdate }),
+    ...(prepareDesktopRollback === undefined ? {} : { prepareDesktopRollback }),
+    ...(updateCheckIntervalMs === undefined ? {} : { updateCheckIntervalMs }),
     ...(allowedHttpOrigin === undefined ? {} : { allowedHttpOrigin }),
   });
   return { ...fx, root, pkg, processes, installs, exec, shell, entries: shellLog.entries };
@@ -4823,4 +4827,100 @@ test('first run passes the original delivery to the installer so provisioning co
   assert.equal(installs.length, 1);
   assert.equal(existsSync(join(pkg.directory, SECRET)), false, 'the original delivery secret must be consumed');
   assert.equal(installs[0].desktopArchiveDigest, sha256Of(readFileSync(join(pkg.directory, 'employee-manifest.json'))));
+});
+
+test('applyPendingUpdate prepares desktop rollback after stopping runtime and recovers if rollback prep fails', async (t) => {
+  const events = [];
+  let shouldFailRollback = true;
+  const fx = world(t, {
+    updatePage: '/brand/update.html',
+    updateStatePath: join(temp(t), 'updates', 'notice.json'),
+    updater: readyUpdate('install-nsis', {
+      target: '0.3.0',
+      apply: async ({ stopRuntime, spawnInstaller }) => {
+        await stopRuntime();
+        events.push('apply');
+        await spawnInstaller('C:\\updates\\setup.exe', ['--updated', '/currentuser']);
+        return { action: 'nsis-install', path: 'C:\\updates\\setup.exe', processId: 42 };
+      },
+    }),
+    spawnInstaller: async () => {
+      events.push('spawn');
+      return 42;
+    },
+    prepareDesktopRollback: async () => {
+      events.push('rollback-prep');
+      if (shouldFailRollback) throw Object.assign(new Error('cannot stage rollback archive'), { code: 'UPDATE_ROLLBACK_PREPARE_FAILED' });
+    },
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  await tick();
+
+  // First attempt fails rollback prep: workspace restarts and notice shows rollback guidance.
+  fx.answerNext(0);
+  signalUpdate(fx, 'primary');
+  await tick();
+  fx.processes[0].exit();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(events, ['rollback-prep']);
+  assert.equal(fx.processes.length, 2, 'workspace must restart when rollback preparation fails');
+  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.phase, 'apply-error');
+  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.problem, 'rollback');
+
+  // Second attempt succeeds: rollback prep runs before spawnInstaller and quits cleanly.
+  shouldFailRollback = false;
+  events.length = 0;
+  fx.answerNext(0);
+  signalUpdate(fx, 'primary');
+  await tick();
+  fx.processes[1].exit();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(events, ['rollback-prep', 'apply', 'spawn']);
+  assert.equal(fx.log.at(-1), 'quit');
+});
+
+test('periodic background check and tray manual check detect updates and report when up to date', async (t) => {
+  let checks = 0;
+  let available = false;
+  const updater = {
+    getState: () => ({ status: available ? 'ready' : 'idle', currentVersion: '0.2.0', downloadedPath: available ? '/tmp/setup.exe' : null }),
+    getAction: () => (available ? 'install-nsis' : null),
+    getScopeKey: () => 'https://update.corp.example|stable',
+    checkForUpdates: async () => {
+      checks += 1;
+      if (!available) return { status: 'idle' };
+      return { status: 'available', available: { version: '0.3.0', force: false } };
+    },
+    downloadUpdate: async () => ({ status: 'ready', available: { version: '0.3.0', force: false }, downloadedPath: '/tmp/setup.exe' }),
+    openUpdatePackage: async () => ({ action: 'reveal-nsis', path: '/tmp/setup.exe' }),
+    applyUpdate: async () => ({ action: 'nsis-install', path: '/tmp/setup.exe', processId: 1 }),
+  };
+
+  // Manual tray check when up to date shows info dialog; periodic check later picks up available update.
+  const fx = world(t, {
+    appVersion: '0.2.0',
+    updatePage: '/brand/update.html',
+    updateStatePath: join(temp(t), 'updates', 'notice.json'),
+    updateCheckIntervalMs: 30,
+    updater,
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  await tick();
+  assert.equal(checks, 1);
+
+  const checkItem = () => fx.trays[0].menu.find((item) => item.label === '检查更新');
+  assert.ok(checkItem(), 'tray exposes manual check item when updater is active');
+  fx.answerNext(0);
+  checkItem().click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(checks, 2);
+  assert.equal(fx.messages.at(-1).message, '当前已是最新版本');
+
+  available = true;
+  await new Promise((r) => setTimeout(r, 60));
+  assert.ok(checks >= 3, 'periodic timer checks for updates in background');
+  const notice = fx.views[1].webContents;
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'ready');
+  assert.equal(notice.fileLoads.at(-1).query.version, '0.3.0');
+  assert.equal(notice.fileLoads.at(-1).query.primary, 'install');
 });
