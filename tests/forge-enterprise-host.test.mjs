@@ -483,16 +483,18 @@ test('real offline suite lifecycle: native uninstall is preserved by an automati
   await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
 });
 
-for (const { name, profile, overlay, disabledIam = false, obstruct = false, busy = false, bound, verifyLocation = false } of [
+for (const { name, profile, overlay, installed = [], allowTelemetry = false, disabledIam = false, obstruct = false, busy = false, bound, verifyLocation = false } of [
   { name: 'Web before sign-in', profile: 'web', bound: true, verifyLocation: process.platform !== 'win32' },
   { name: 'Web with IAM disabled', profile: 'web', disabledIam: true, bound: false },
   { name: 'managed desktop', profile: 'heluo-desktop', overlay: 'foundation', bound: true },
+  { name: 'managed desktop with optional extension bundles and runtime home writes', profile: 'heluo-desktop', overlay: 'foundation', installed: ['forge-engineering', 'forge-experts'], allowTelemetry: true, bound: true },
   { name: 'desktop with an unrelated overlay', profile: 'heluo-desktop', overlay: 'other', bound: false },
   { name: 'Web with an unusable generation path and custom store', profile: 'web', obstruct: true, bound: false, verifyLocation: process.platform !== 'win32' },
   { name: 'Web retries after a busy first activation', profile: 'web', busy: true, bound: true },
 ]) {
   test(`real Host CLI binding: ${name}`, options, (t) => {
-    const fixture = setup(t, { managed: true, installed: [], profile, disabledIam });
+    const fixture = setup(t, { managed: true, installed, profile, disabledIam });
+    if (allowTelemetry) delete fixture.env.DSH_TELEMETRY_MODE;
     const dir = realpathSync(fixture.dir);
     const desktop = profile === 'heluo-desktop';
     const installId = 'synthetic-host-install';
@@ -554,6 +556,13 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, busy
         assert.equal(proof.installId, installId);
         assert.equal(proof.bindingId, bindingId);
         assert.equal(proof.inputs[pipeline], hash(pipeline));
+        if (installed.includes('forge-experts')) {
+          const expertsDir = join(dir, 'node_modules', '@heluo', 'forge-experts');
+          assert.equal(proof.inputs[join(expertsDir, 'package.json')], hash(join(expertsDir, 'package.json')));
+          assert.equal(proof.inputs[join(expertsDir, 'cordis.patch.yml')], hash(join(expertsDir, 'cordis.patch.yml')));
+          assert.equal(proof.inputs[join(dirname(dirname(dir)), 'cordis.patch.yml')], null);
+          assert.ok(existsSync(join(fixture.root, 'home', '.anonymous-user-id')));
+        }
         if (verifyLocation) assert.equal(proof.directory, directory, 'the CLI receipt continues to validate the configured alias');
       }
     }
