@@ -31,6 +31,8 @@ export const RELEASE_CONFIG_KEYS = Object.freeze([
   'HELUO_IAM_CLIENT_SECRET',
 ]);
 
+export const DESKTOP_UPDATE_CONFIG_FILE = 'desktop-update.json';
+
 /**
  * Desktop shell update feed keys (not part of the IAM plugin patch layer).
  *

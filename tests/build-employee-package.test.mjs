@@ -8,12 +8,14 @@
  * patch layer for non-secret settings, a 0600 file for the client secret).
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import {
   addDesktopExtensions,
+  buildCoremailEmployeePackage,
   buildEmployeePackage,
   EMPLOYEE_MANIFEST_FILE,
   employeeVersionOf,
@@ -28,6 +30,7 @@ import { buildConfig, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, SECRET_EN
 import { desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, isReleaseSecret, networkZonesConfigFromEnv, NETWORK_ZONE_CONFIG_KEYS, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
 import { readNetworkZoneRules } from '../scripts/init-enterprise-plugin.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
+import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
 import { fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
@@ -278,6 +281,45 @@ test('arguments demand a tag, an output and exactly one configuration source', (
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', '9007199254740993']), 'CORP_INVALID');
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', '99999999999999999999']), 'CORP_INVALID');
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp']), 'BAD_ARGUMENT', /--corp requires a value/);
+});
+
+test('the employee CLI rejects an unknown build mode and preserves the ordinary build', (t) => {
+  const { root } = sourceRepo(t);
+  const sources = ['package.json', 'packages', 'services/forge-cli-launcher'];
+  const snapshot = execFileSync('git', ['-C', TOOL_ROOT, 'archive', 'HEAD', ...sources], { maxBuffer: 32 * 1024 * 1024 });
+  execFileSync('tar', ['-xf', '-'], { cwd: root, input: snapshot });
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=Forge Test', '-c', 'user.email=forge-test', ...args],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('add', '--', ...sources);
+  git('commit', '--quiet', '--no-gpg-sign', '-m', 'Add release fixture package sources');
+  git('tag', TAG);
+  const commit = git('rev-parse', 'HEAD');
+
+  const scratch = temp(t, 'forge-employee-cli-');
+  const output = join(scratch, 'employee');
+  const config = join(scratch, 'fixture.env');
+  const keys = RELEASE_CONFIG_KEYS.filter((key) => Object.hasOwn(VALUES, key));
+  writeFileSync(config, keys.map((key) => `${key}=${JSON.stringify(VALUES[key])}`).join('\n'), { mode: 0o600 });
+  const args = [join(TOOL_ROOT, 'scripts', 'build-employee-package.mjs'),
+    '--repo-root', root, '--tag', TAG, '--output', output, '--config', config,
+    '--license', 'Apache-2.0', '--corp', '7', '--json'];
+  assert.throws(() => execFileSync(process.execPath, args, {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, HELUO_COREMAIL_BUILD_MODE: 'privtae' },
+  }), (error) => error.status === 1 && /^COREMAIL_BUILD_CONFIG:/u.test(error.stderr));
+  assert.equal(existsSync(`${output}.zip`), false);
+  const stdout = execFileSync(process.execPath, args, { encoding: 'utf8' });
+  const result = JSON.parse(stdout);
+  const files = new Map(readZipEntries(result.archive, { withContent: true }).map(({ path, content }) => [path, content]));
+  const manifest = JSON.parse(files.get(`employee/${EMPLOYEE_MANIFEST_FILE}`));
+  const enterprise = manifest.packages.find(({ role }) => role === 'enterprise');
+  assert.equal(manifest.tag, TAG);
+  assert.equal(manifest.version, '1.2.3');
+  assert.deepEqual(manifest.source, { commit, dirty: false });
+  assert.equal(enterprise.version, '1.2.3-corp.7');
+  assert.equal(result.packages[0].version, enterprise.version);
+  const plugin = readBundleEntries(files.get(`employee/${enterprise.file}`), { withContent: true });
+  assert.equal(JSON.parse(plugin.find(({ path }) => path === 'package.json').content).version, enterprise.version);
 });
 
 test('the configuration list is part of the maker schema', () => {
@@ -660,6 +702,17 @@ test('a configuration file is read only when it is private to the packager', (t)
   assert.equal(resolveEmployeeConfig({ configPath }).iam.clientId, VALUES.HELUO_IAM_CLIENT_ID);
   chmodSync(configPath, 0o644);
   expectCode(() => resolveEmployeeConfig({ configPath }), 'CONFIG_PERMISSIONS', /chmod 600/);
+});
+
+test('the controlled maker rejects a build from a different tooling commit', async (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-out-');
+  const release = { batch: { tag: TAG, sourceCommit: commit }, targets: ['linux-arm64'], trust: { evidence: 'native' } };
+  await assert.rejects(buildCoremailEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'package') }, {
+    release, target: 'linux-arm64', profile: {}, policy: Buffer.from('{}'), verifyProfile: () => assert.fail('unexpected profile verification'),
+    env: { HELUO_COREMAIL_BUILD_MODE: 'private', HELUO_COREMAIL_PROBE_URL: 'https://mail.corp.example/' },
+  }), { code: 'COREMAIL_BUILD_MISMATCH', message: /tooling checkout/u });
+  assert.deepEqual(readdirSync(out), []);
 });
 
 test('an occupied destination is never replaced', (t) => {

@@ -59,7 +59,7 @@ export function createUpdateController({ electron, options, context, log, now, r
         const needsUpdater = context.update.updater === null && typeof options.resolveUpdater === 'function';
         if (context.ui.iamDisplayName === null || context.ui.allowedHttpOrigin === null || needsUpdater) {
           try {
-            const { directory } = locateEnterpriseAssets({ candidates: assetsCandidates });
+            const { directory } = locateEnterpriseAssets({ candidates: assetsCandidates, deferCoremail: true });
             bridge.setIamDisplayName(readDesktopPresentation(directory).iamDisplayName);
             bridge.allowHttpOrigin(readDesktopIamPolicy(directory).allowedHttpOrigin);
             if (needsUpdater) context.update.updater = await options.resolveUpdater(directory);
@@ -646,6 +646,10 @@ export function createUpdateController({ electron, options, context, log, now, r
       log.info('update.apply', { version });
       context.update.updateFeedback = { phase: 'installing' };
       updatePresentation({ allowAutomatic: false });
+      // The Coremail check reads package bytes the installer may replace: let it settle first.
+      const stoppingCoremail = bridge.stopCoremailTask();
+      if (stoppingCoremail !== null) await stoppingCoremail;
+      if (context.lifecycle.quitting) return;
       const result = await context.update.updater.applyUpdate({
         stopRuntime: async () => {
           await iamLogin.cancel();
