@@ -139,7 +139,7 @@ test('白名单保留代理与 CA 变量，剥离无关密钥', async () => {
   assert.equal(calls[0].AWS_SECRET_ACCESS_KEY, undefined);
 });
 
-test('git 命令面同样拿得到托管令牌，并保持非交互', async () => {
+test('只有 git push 拿得到托管令牌，本地 git 读取一律不注入', async () => {
   const calls = [];
   const execFile = (_bin, _args, options, callback) => {
     calls.push(options.env);
@@ -156,10 +156,17 @@ test('git 命令面同样拿得到托管令牌，并保持非交互', async () =
     readFile: () => null,
     resolveChildEnv: createGiteeResolveChildEnv({ broker, processEnv: { GITEE_TOKEN: 'legacy-env-token' } }),
   });
-  await runner.runGit({ args: ['status', '--short'] });
+  // 本地读取：不带任何凭据。
+  await runner.runGit({ args: ['status', '--short'], purpose: 'git.push-content' });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].GITEE_TOKEN, 'hosted-git-token', '托管令牌必须压过基线环境');
+  assert.equal(calls[0].GITEE_TOKEN, undefined, '本地 git 读取不得收到凭据');
   assert.equal(calls[0].GIT_TERMINAL_PROMPT, '0', 'git 不得在管道里等输入');
+
+  // 远端写：托管令牌压过基线环境，push 才能认证。
+  await runner.runGit({ args: ['push', 'origin', 'main'], purpose: 'git.push' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].GITEE_TOKEN, 'hosted-git-token', 'push 必须拿到托管令牌');
+  assert.equal(calls[1].GIT_TERMINAL_PROMPT, '0');
 });
 
 test('IAM broker 晚于本插件装载时，经 ctx.inject 补注册而不是永久退回 standalone', () => {

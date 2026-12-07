@@ -20,6 +20,13 @@ import { assertCommitMessage, CommitMessageError } from './git-message.mjs';
 /** 子进程二进制名。argv 由本模块固定拼装，不接受外部传入。 */
 export const GIT_BIN = 'git';
 
+/**
+ * Total bytes one pre-write read may pull from Git. The whole range has to be
+ * scanned (a partial scan is not evidence), so the limit is a budget rather
+ * than a truncation: exceeding it fails closed and says so.
+ */
+export const GIT_READ_BUDGET_BYTES = 8 * 1024 * 1024;
+
 /** 支持的动词（顺序即对外描述顺序）。 */
 export const GIT_VERBS = Object.freeze(['commit', 'head', 'branch', 'push']);
 
@@ -420,7 +427,13 @@ export function createGiteeGitAdapter({ runner, cwd = process.cwd(), now = Date.
    *   正文一起交给内容闸（D86），由策略按同一套规则判定。类别不在词表里或无法分类时，
    *   仍按"正文读不到"拒绝——宁可拦住，也不把来源不明的正文当作无风险。
    */
-  async function readRange({ remote = 'origin', branch: branchName, cwd } = {}) {
+  async function readRange({ remote = 'origin', branch: branchName, cwd, budgetBytes = GIT_READ_BUDGET_BYTES } = {}) {
+    if (!Number.isSafeInteger(budgetBytes) || budgetBytes <= 0) {
+      throw new GiteeGitError('budgetBytes 必须是正整数（字节）', {
+        reason: GIT_REASONS.INVALID_ARGUMENT,
+        detail: { argument: 'budgetBytes' },
+      });
+    }
     const remoteName = assertRemote(remote);
     const targetBranch = assertBranch(branchName);
     const dir = typeof cwd === 'string' && cwd.trim() !== '' ? cwd : root;
@@ -428,13 +441,26 @@ export function createGiteeGitAdapter({ runner, cwd = process.cwd(), now = Date.
     // 显式引用而非短名：短名会按 refs/heads → refs/tags → … 的顺序解析，
     // 与 `git push <remote> <branch>` 实际推送的 refs/heads/<branch> 不一定一致。
     const localRef = `refs/heads/${targetBranch}`;
+    let bytesRead = 0;
+    const budget = Number.isSafeInteger(budgetBytes) && budgetBytes > 0 ? budgetBytes : GIT_READ_BUDGET_BYTES;
+    const spend = (stdout) => {
+      bytesRead += typeof stdout === 'string' ? Buffer.byteLength(stdout, 'utf8') : 0;
+      if (bytesRead > budget) {
+        throw new GiteeGitError(`写前读取超过总预算 ${budget} 字节，证据不完整`, {
+          reason: GIT_REASONS.READBACK_UNAVAILABLE,
+          detail: { mayHaveSideEffect: false, budgetExhausted: true, bytesRead, budgetBytes: budget },
+        });
+      }
+    };
     const collect = async (args) => {
       const outcome = await runner.runGit({ args, purpose: 'git.push-content', cwd: dir });
       if (outcome === null || typeof outcome !== 'object' || outcome.exitCode !== 0) return undefined;
       // 截断的输出会让"读到的内容"少于"要推出去的内容"：提交列表被截断就会漏掉部分提交，
       // 这里一律按读不到处理，由调用方拒绝，绝不把残缺结果当作完整证据。
       if (outcome.truncated === true) return undefined;
-      return typeof outcome.stdout === 'string' ? outcome.stdout : '';
+      const stdout = typeof outcome.stdout === 'string' ? outcome.stdout : '';
+      spend(stdout);
+      return stdout;
     };
     const unreadable = (message) => new GiteeGitError(message, {
       reason: GIT_REASONS.READBACK_UNAVAILABLE,
@@ -455,7 +481,11 @@ export function createGiteeGitAdapter({ runner, cwd = process.cwd(), now = Date.
     }
     // 远端一个可比基线都没有（全新仓库/空远端）时，这次推送的内容就是该分支的全部历史。
     // 它可能很长，但仍然是**完整**集合：不做"最近 N 条"的截断，读不全照样拒绝。
-    const range = base === undefined ? localRef : `${base}..${localRef}`;
+    // Freeze the target before listing: the range, the per-commit reads and the
+    // object handed to `push` must all describe this one commit even if the
+    // branch moves while we read (issue #405).
+    const frozen = resolved.trim();
+    const range = base === undefined ? frozen : `${base}..${frozen}`;
     const listed = await collect(['rev-list', '--reverse', range]);
     if (listed === undefined) {
       throw unreadable(`无法列出 ${targetBranch} 将要推送的提交（范围 ${range} 不可用）`);
@@ -464,22 +494,64 @@ export function createGiteeGitAdapter({ runner, cwd = process.cwd(), now = Date.
     const commits = [];
     const redactions = [];
     for (const sha of shas) {
-      const outcome = await runner.runGit({
-        args: ['show', '--no-color', '--unified=0', '--format=%B%x00', sha],
-        purpose: 'git.push-content',
-        cwd: dir,
-      });
-      if (outcome === null || typeof outcome !== 'object' || outcome.exitCode !== 0
-        || typeof outcome.stdout !== 'string') {
-        throw unreadable(`无法读取待推送提交 ${sha.slice(0, 12)} 的正文`);
+      // A merge shows no useful patch by default; read its parents explicitly so
+      // the evidence covers every side that came in (issue #405).
+      const parentLine = await collect(['rev-list', '--parents', '-n', '1', sha]);
+      if (typeof parentLine !== 'string') {
+        throw unreadable(`无法读取待推送提交 ${sha.slice(0, 12)} 的父提交列表`);
       }
-      if (outcome.truncated === true) {
-        throw unreadable(`待推送提交 ${sha.slice(0, 12)} 的正文超过读取上限，无法完整扫描`);
+      const parentFields = parentLine.trim().split(/\s+/u).filter((part) => part !== '');
+      // 第一列必须是这个提交本身，其余列必须都是完整 sha：格式不对说明读到的不是我们要的东西，
+      // 按"没有父提交"处理会让后续普通 show 在合并提交上读出空差异，却仍标记证据完整。
+      if (parentFields[0] !== sha || parentFields.slice(1).some((parent) => !/^[0-9a-f]{40}$/u.test(parent))) {
+        throw unreadable(`待推送提交 ${sha.slice(0, 12)} 的父提交列表格式无效`);
+      }
+      const parents = parentFields.slice(1);
+      const readOne = async (args, label) => {
+        const outcome = await runner.runGit({ args, purpose: 'git.push-content', cwd: dir });
+        if (outcome === null || typeof outcome !== 'object' || outcome.exitCode !== 0
+          || typeof outcome.stdout !== 'string') {
+          throw unreadable(`无法读取待推送提交 ${sha.slice(0, 12)} 的${label}`);
+        }
+        if (outcome.truncated === true) {
+          throw unreadable(`待推送提交 ${sha.slice(0, 12)} 的${label}超过读取上限，无法完整扫描`);
+        }
+        spend(outcome.stdout);
+        return outcome;
+      };
+      let message;
+      let patch;
+      const outcomes = [];
+      if (parents.length > 1) {
+        // Merge: the message once, then one diff per parent so both sides are
+        // covered (a plain `show` on a merge prints no patch).
+        const head = await readOne(['show', '--no-color', '-s', '--format=%B', sha], '正文');
+        outcomes.push(head);
+        message = head.stdout.trim();
+        const patches = [];
+        for (const parent of parents) {
+          // 外部 diff / textconv 会把输出换成任意程序的结果；写前证据只认 Git 内建差异。
+          const diff = await readOne([
+            'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', parent, sha,
+          ], '逐父差异');
+          outcomes.push(diff);
+          patches.push(diff.stdout.replace(/^\n+/u, ''));
+        }
+        patch = patches.join('\n');
+      } else {
+        const outcome = await readOne([
+          'show', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', '--format=%B%x00', sha,
+        ], '正文');
+        outcomes.push(outcome);
+        const separator = outcome.stdout.indexOf('\u0000');
+        message = (separator === -1 ? outcome.stdout : outcome.stdout.slice(0, separator)).trim();
+        patch = separator === -1 ? '' : outcome.stdout.slice(separator + 1);
       }
       // 出口脱敏把命中的令牌换成占位符后，扫描到的就不再是真实正文。能分类的（令牌、连接串）
       // 按类别记下来，策略据此走确认/拒绝；分类缺失或不在词表里说明来源不明，仍按读不到拒绝。
       const field = `commits[${commits.length}]`;
-      if (outcome.redacted === true) {
+      for (const outcome of outcomes) {
+        if (outcome.redacted !== true) continue;
         const kinds = Array.isArray(outcome.redactionKinds) ? outcome.redactionKinds : [];
         const classified = kinds.length > 0 && kinds.every((kind) => kind === 'token' || kind === 'credential-url');
         if (!classified) {
@@ -487,17 +559,43 @@ export function createGiteeGitAdapter({ runner, cwd = process.cwd(), now = Date.
         }
         for (const kind of kinds) redactions.push(Object.freeze({ sha, field, kind }));
       }
-      const separator = outcome.stdout.indexOf('\u0000');
-      const message = separator === -1 ? outcome.stdout : outcome.stdout.slice(0, separator);
-      const patch = separator === -1 ? '' : outcome.stdout.slice(separator + 1);
       commits.push(Object.freeze({
         sha,
-        message: message.trim(),
+        message,
         diff: patch.replace(/^\n+/u, ''),
+        parents: Object.freeze(parents),
+        diffCoverage: parents.length > 1 ? 'per-parent' : 'single',
       }));
     }
+    // The branch may have moved while we read; what we scanned is `frozen`, so a
+    // moved ref means the push target and the evidence no longer agree.
+    const after = await collect(['rev-parse', '--verify', '--quiet', localRef]);
+    if (after === undefined) {
+      throw new GiteeGitError('写入前无法复核分支引用，证据归属不可确认', {
+        reason: GIT_REASONS.READBACK_UNAVAILABLE,
+        detail: { mayHaveSideEffect: false, incomplete: true, check: 'unreadable', frozen },
+      });
+    }
+    if (after.trim() !== frozen) {
+      throw new GiteeGitError('读取期间分支已移动，写前证据与待推送对象不再一致', {
+        reason: GIT_REASONS.READBACK_UNAVAILABLE,
+        detail: { mayHaveSideEffect: false, incomplete: true, check: 'moved', frozen, observed: after.trim() },
+      });
+    }
     // 返回被检查的那个提交：调用方必须把它带到 push 上，检查过的与发出去的才是同一个。
-    return Object.freeze({ sha: resolved.trim(), commits: Object.freeze(commits), redactions: Object.freeze(redactions) });
+    return Object.freeze({
+      sha: frozen,
+      commits: Object.freeze(commits),
+      redactions: Object.freeze(redactions),
+      // Explicit evidence state: a first push has no comparable baseline, the
+      // scan is complete, and this is what the budget allowed. `complete` covers
+      // the read window only — the ref was still `frozen` when the scan ended;
+      // the push that follows is a separate step and can still race (issue #405).
+      baseline: base === undefined ? 'none' : 'remote',
+      complete: true,
+      bytesRead,
+      budgetBytes: budget,
+    });
   }
 
   async function resolveCommit(commit, cwd) {

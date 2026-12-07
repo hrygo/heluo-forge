@@ -103,7 +103,7 @@ test('环境白名单：只放行运行态变量与点名凭据，无关机密�
     authEnv: ['GH_TOKEN'],
     env: {
       GH_TOKEN: TOKEN_VALUE,
-      CORP_PASSWORD: ['l', 'e', 'a', 'k'].join(''),
+      SYNTHETIC_PASSWORD: ['l', 'e', 'a', 'k'].join(''),
       AWS_SECRET_ACCESS_KEY: ['l', 'e', 'a', 'k'].join(''),
       SLACK_BOT_SECRET: ['l', 'e', 'a', 'k'].join(''),
     },
@@ -116,7 +116,7 @@ test('环境白名单：只放行运行态变量与点名凭据，无关机密�
     assert.ok(allowed.has(key), `子进程环境出现白名单外变量：${key}`);
   }
   assert.equal(childEnv.GH_TOKEN, TOKEN_VALUE, '点名的凭据变量必须注入');
-  assert.equal(childEnv.CORP_PASSWORD, undefined);
+  assert.equal(childEnv.SYNTHETIC_PASSWORD, undefined);
   assert.equal(childEnv.AWS_SECRET_ACCESS_KEY, undefined);
   assert.equal(childEnv.SLACK_BOT_SECRET, undefined);
   assert.equal(calls[0].args.includes(TOKEN_VALUE), false, '凭据绝不进 argv');
@@ -677,4 +677,40 @@ test('源码不写死 GitHub 凭据语义：唯一的 gh 标识是配置目录�
   assert.doesNotMatch(text, /\bGITHUB_[A-Z]/);
   assert.doesNotMatch(text, /\bTOKEN\b/);
   assert.doesNotMatch(text, /mergedAt|statusCheckRollup/);
+});
+
+test('本地 git 读取的子进程环境不含凭据变量（issue #405）', async () => {
+  const { execFile, calls } = fakeExecFile(() => ({ stdout: '' }));
+  const runner = createGiteeRunner({
+    execFile,
+    env: { GH_TOKEN: 'synthetic-cli-token', GITEE_TOKEN: 'synthetic-git-token', PATH: '/synthetic/bin' },
+    authEnv: ['GH_TOKEN', 'GITEE_TOKEN'],
+  });
+  await runner.run({ bin: 'gh', args: ['version'], purpose: 'selfcheck' });
+  await runner.runGit({ args: ['rev-parse', 'HEAD'], purpose: 'git.push-content' });
+  const [cli, git] = calls;
+  // 业务/自检调用面：点名的凭据变量按装配注入。
+  assert.equal(cli.options.env.GH_TOKEN, 'synthetic-cli-token');
+  assert.equal(cli.options.env.GITEE_TOKEN, 'synthetic-git-token');
+  // 本地 git 读取面：同一份白名单，但不带任何凭据变量。
+  assert.equal(git.options.env.GH_TOKEN, undefined);
+  assert.equal(git.options.env.GITEE_TOKEN, undefined);
+  assert.equal(git.options.env.PATH, '/synthetic/bin');
+  assert.equal(git.options.env.GIT_TERMINAL_PROMPT, '0');
+});
+
+test('托管注入返回的凭据只进业务调用，不进本地 git（issue #405 评审）', async () => {
+  const { execFile, calls } = fakeExecFile(() => ({ stdout: '' }));
+  const runner = createGiteeRunner({
+    execFile,
+    env: {},
+    authEnv: ['GITEE_TOKEN'],
+    resolveChildEnv: async () => ({ GITEE_TOKEN: 'synthetic-hosted-token', PATH: '/synthetic/bin' }),
+  });
+  await runner.run({ bin: 'gh', args: ['version'], purpose: 'selfcheck' });
+  await runner.runGit({ args: ['rev-parse', 'HEAD'], purpose: 'git.push-content' });
+  const [cli, git] = calls;
+  assert.equal(cli.options.env.GITEE_TOKEN, 'synthetic-hosted-token', '业务调用应收到托管令牌');
+  assert.equal(git.options.env.GITEE_TOKEN, undefined, '本地 git 读取不得收到任何凭据');
+  assert.equal(git.options.env.PATH, '/synthetic/bin');
 });
