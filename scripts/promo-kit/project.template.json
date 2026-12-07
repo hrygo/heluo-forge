@@ -1,0 +1,56 @@
+{
+  "project_name": "小原办公 · 新子品牌宣传片模板",
+  "cover_lead_sec": 0.40,
+  "cover_clip": "E00_cover_1080p.mp4",
+  "cover_png": "cover-16x9.png",
+  "clips_dir": "clips",
+  "assets_dir": "assets",
+  "source_vo": "raw_voiceover.wav",
+  "synced_vo": "assets/vo_synced.wav",
+  "synced_sfx": "assets/sfx_synced.wav",
+  "srt_file": "subtitles-zh.srt",
+  "bgm": "../video.mp4",
+  "bgm_volume": 0.20,
+  "bgm_fade_out_sec": 3.5,
+  "sfx_volume": 0.85,
+  "outputs": {
+    "clean_mp4": "promo-16x9-clean-1080p.mp4",
+    "zh_mp4": "promo-16x9-zh-1080p.mp4"
+  },
+  "scenes": [
+    {
+      "id": "S01",
+      "clip": "S01_opening_1080p.mp4",
+      "duration": 10.0,
+      "vo": {
+        "src_start": 0.00,
+        "src_end": 9.50,
+        "offset": 0.20,
+        "atempo": 1.00
+      },
+      "subtitles": [
+        [0.00, 0.48, "第一句核心痛点旁白，控制在 24 字以内，"],
+        [0.50, 1.00, "第二句顺势引出破局方案。"]
+      ]
+    },
+    {
+      "id": "S02",
+      "clip": "S02_outro_1080p.mp4",
+      "duration": 9.0,
+      "vo": {
+        "src_start": 10.10,
+        "src_end": 17.50,
+        "offset": 0.30,
+        "atempo": 1.00
+      },
+      "subtitles": [
+        [0.00, 0.40, "端云协同，安全可控。"],
+        [0.42, 1.00, "原启新境，小原办公，让企业级智能触手可及。"]
+      ]
+    }
+  ],
+  "sfx_cues": [
+    { "type": "whoosh", "t": 0.0, "dur": 0.85, "f0": 220, "f1": 1200, "gain": 0.20 },
+    { "type": "chime", "t": 10.6, "dur": 2.2, "freqs": [523.25, 659.25, 783.99, 1046.5, 1567.98], "gain": 0.22 }
+  ]
+}
