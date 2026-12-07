@@ -5,12 +5,12 @@ description: 端到端制作小原办公系列 16:9 电影级宣传片。覆盖�
 
 # 小原办公系列宣传片端到端制作
 
-本技能将《小原办公》系列宣传片制作标准化为 6 个阶段：除 **Google Vids 电影级空镜由人工按提示词生成并放回目录** 外，其余脚本创作、配音生成、音画锁死、本地精绘、混音压制与抽帧验收均由代理与本机 `scripts/promo-kit/` 工具包自动完成。完整工程规范与底层 API 见 [宣传片标准 SOP](../../../scripts/promo-kit/SOP.md)。
+本技能将《小原办公》系列宣传片制作标准化为 6 个阶段：除 **Google Vids 电影级空镜由人工按提示词生成并放回目录** 外，其余脚本创作、配音生成、音画锁死、本地精绘、混音压制与抽帧验收均由代理与仓库内 `scripts/promo-kit/` 工具包自动完成。完整工程规范与底层 API 见 [宣传片标准 SOP](../../../scripts/promo-kit/SOP.md)。
 
 ## 品牌与母带硬性红线
 
 - **主品牌唯一名称**：**小原办公（XiaoYuan Work）**；子品牌按官方规范命名（如「小原智囊 · XiaoYuan Crew」）。严禁出现 `小原爱办公`、`小芳办公` 或未授权行业词。
-- **官方无损资产**：主标固定使用 `docs/assets/branding/cyber-long/primary/lockup-horizontal-light.png`，子品牌与组件图标取自 `docs/assets/branding/cyber-long/`；系列尾板底图（默认 `output/S11-outro-family-16x9.png`）与系列 BGM（默认 `output/video.mp4`，*Blueprints of Ambition*）为本地共享构建资产（未纳入 Git 版本控制，可通过 `project.json` 覆盖路径，`build_master.sh` 会自动做前置存在性校验；长期复用建议将尾板模板归档至 `docs/assets/branding/`）。严禁重绘畸变或给透明图标硬加廉价纯色圆底。
+- **官方无损资产**：主标固定使用 `docs/assets/branding/cyber-long/primary/lockup-horizontal-light.png`，子品牌与组件图标取自 `docs/assets/branding/cyber-long/`；系列尾板底图 `scripts/promo-kit/assets/outro-family-16x9.png` 随仓库交付；系列 BGM（`scripts/promo-kit/assets/blueprints-of-ambition.m4a`，*Blueprints of Ambition*）不入库，首次使用运行 `bash scripts/promo-kit/fetch_assets.sh` 从分享链接获取（链接与校验值见 `scripts/promo-kit/assets/README.md`）。`project.json` 用 `@kit/assets/<文件名>` 引用，Python 渲染脚本用 `promo_kit.assets` 常量；`build_master.sh` 会自动做前置存在性校验。严禁重绘畸变或给透明图标硬加廉价纯色圆底。
 - **母带技术标准**：`1920×1080`（16:9）、`30fps`、`BT.709`、`48kHz Stereo`、综合响度 `-16 LUFS`（`TP -1.5 dBTP`）、`+faststart`；固定交付字幕母带（`*-zh-1080p.mp4`）与无字幕净版（`*-clean-1080p.mp4`），并通过 `E00` 0.40s 首帧封面 + MP4 `attached_pic` 双保险确保微信/企微封面正确显示。
 
 ## 阶段 1：选题拆解与分镜脚本创作
@@ -51,18 +51,18 @@ python3 scripts/promo-kit/sync_audio_srt.py output/<slug>/project.json
 
 ## 阶段 4：封面与 Apple Keynote 级本地场景精绘
 
-在 `output/<slug>/scripts/render_scenes.py` 中直接复用 `scripts/promo-kit/promo_kit/`（`engine.py`、`ui.py`、`sfx.py`），严格遵守以下 6 条视觉铁律：
+在 `output/<slug>/scripts/render_scenes.py` 中直接复用 `scripts/promo-kit/promo_kit/`（`engine.py`、`ui.py`、`sfx.py`、`assets.py`），共享物料路径从 `promo_kit.assets` 读取，严格遵守以下 6 条视觉铁律：
 
 - **原生字体与零豆腐块**：只用 `f_bold` / `f_med` / `f_reg`（原生 macOS PingFang SC）与 `f_mono`（Menlo）；禁用 Unicode 符号，统一用 `draw_check` / `draw_warn_tri` / `draw_chevron_*` 或官方无损 PNG。
 - **零抖动**：所有推拉缩放用 `subpixel_zoom()`，所有 Vids 变速用 `smooth_retime_frames()`。
 - **真毛玻璃**：所有半透明浮层用 `draw_frosted_card()`（真实高斯模糊底层像素 + `Image.alpha_composite`），严禁直接在 RGBA 画布上覆写半透明填充。
 - **数学精准居中**：所有胶囊、按钮、标签、CTA 文字必须用 `draw_centered_text()` / `draw_centered_v_text()`。
-- **尾板旧元素预擦除**：复用 `S11-outro-family-16x9.png` 时，必须在缩放前先擦除原图底部旧按钮，再将新的 `draw_gradient_pill()` 直接烘焙到底图上从第 0 帧同步缩放，严禁延迟淡入导致切镜闪现旧文字。
+- **尾板旧元素预擦除**：复用 `scripts/promo-kit/assets/outro-family-16x9.png` 时，必须在缩放前先擦除原图底部旧按钮，再将新的 `draw_gradient_pill()` 直接烘焙到底图上从第 0 帧同步缩放，严禁延迟淡入导致切镜闪现旧文字。
 - **微信首帧封面**：调用 `render_cover_leadin()` 生成 `E00_cover_1080p.mp4`（0.40s = 7 帧静止封面 + 5 帧溶入首镜）。
 
 ## 阶段 5：GPU 加速渲染与双母带合成
 
-待 `output/<slug>/vids_raw/` 素材齐全后，依次渲染全部分镜并运行通用母带合成脚本：
+待 `output/<slug>/vids_raw/` 素材齐全后，依次渲染全部分镜并运行通用母带合成脚本（首次先运行 `bash scripts/promo-kit/fetch_assets.sh` 获取共享 BGM）：
 
 ```bash
 python3 output/<slug>/scripts/render_scenes.py

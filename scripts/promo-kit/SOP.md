@@ -13,8 +13,9 @@
   - 主品牌横版主标：`docs/assets/branding/cyber-long/primary/lockup-horizontal-light.png`
   - 子品牌资产：`docs/assets/branding/cyber-long/sub-brands/<subbrand>/{lockup-horizontal-light.png,app-icon.png}`
   - 组件图标：`docs/assets/branding/cyber-long/components/*.png`
-  - 系列统一尾板底图：`output/S11-outro-family-16x9.png`（本地共享构建资产，未入 Git，建议后续归档至 `docs/assets/branding/`）
-  - 系列统一 BGM：`output/video.mp4`（*Blueprints of Ambition*，本地共享音频资产，可在 `project.json` 中覆盖路径；音量 `0.20` ≈ `-14 dB`，循环衔接 + 1.2s 淡入 + 3.5s 淡出，两遍线性 `loudnorm` 混音至 `-16 LUFS`）
+  - 系列统一尾板底图：`scripts/promo-kit/assets/outro-family-16x9.png`（`1920×1080` PNG，随仓库交付）
+  - 系列统一 BGM：`scripts/promo-kit/assets/blueprints-of-ambition.m4a`（*Blueprints of Ambition*，AAC `128 kbps` / `48 kHz`；音频不入库，首次使用运行 `bash scripts/promo-kit/fetch_assets.sh` 从 Google Drive 分享链接获取。`project.json` 用 `@kit/assets/...` 引用或按项目目录覆盖路径；音量 `0.20` ≈ `-14 dB`，循环衔接 + 1.2s 淡入 + 3.5s 淡出，两遍线性 `loudnorm` 混音至 `-16 LUFS`）
+  - 共享物料的分享链接、规格、再生成命令与 SHA-256 校验值见 `scripts/promo-kit/assets/README.md`
 
 ### 2. 母带技术规格标准
 | 项目 | 标准规格 |
@@ -46,14 +47,14 @@
 
 1. 生成配音母带（推荐双声线：`Charon` 沉稳男声旁白 + `Zephyr` 小原女声登场/收尾）保存至 `output/<slug>/raw_voiceover.wav`。
 2. 检测静音边界，记录每句配音在原始音频中的精确起止秒数 `src_start` / `src_end`。
-3. 复制 `scripts/promo-kit/project.template.json` 为 `output/<slug>/project.json`，填写每镜 `duration`（需满足 `offset + (src_end - src_start) / atempo <= duration`，且 `atempo` 严格控制在 `0.95 ~ 1.06` 保持自然语速）。
+3. 复制 `scripts/promo-kit/project.template.json` 为 `output/<slug>/project.json`，填写每镜 `duration`（需满足 `offset + (src_end - src_start) / atempo <= duration`，且 `atempo` 严格控制在 `0.95 ~ 1.06` 保持自然语速）。`bgm` 等共享物料字段默认用 `@kit/assets/...` 指向仓库资产。
 4. 运行音画与字幕锁死脚本（内置溢出断言、尾淡出与防削波限幅）：
    ```bash
    python3 scripts/promo-kit/sync_audio_srt.py output/<slug>/project.json
    ```
 
 ### Phase 4：Apple Keynote / VisionOS 级本地场景精绘（6 条防坑铁律）
-编写项目专属 `output/<slug>/scripts/render_scenes.py` 时，直接 `from promo_kit import ...`，严格遵守以下 6 条血泪规范：
+编写项目专属 `output/<slug>/scripts/render_scenes.py` 时，直接 `from promo_kit import ...`，共享物料从 `promo_kit.assets` 读取（如 `OUTRO_FAMILY_PNG`、`BGM_TRACK`），严格遵守以下 6 条血泪规范：
 
 1. **原生 PingFang SC + 零豆腐块**：
    - 统一使用 `f_bold`（Semibold）、`f_med`（Medium）、`f_reg`（Regular）、`f_mono`（Menlo），回退字体自动切 `index=0`。
@@ -66,7 +67,7 @@
 4. **数学级精准居中**：
    - 严禁肉眼手算 `y + 12` 偏移；所有胶囊、按钮、Tab、徽章文字必须使用 `draw_centered_text()` / `draw_centered_v_text()`（基于 `textbbox` 精确几何中心）。
 5. **复用底图旧元素预擦除铁律（`01:35–01:37` 复盘）**：
-   - 复用系列尾板（如 `S11-outro-family-16x9.png`）时，**必须在缩放前先用纯色彻底擦除旧宣传片烘焙的按钮区域**，并将新渐变胶囊 `draw_gradient_pill()` 直接烘焙在干净底图上随第 0 帧同步缩放，严禁延迟淡入覆盖导致切镜闪现旧文字。
+   - 复用系列尾板（`scripts/promo-kit/assets/outro-family-16x9.png`）时，**必须在缩放前先用纯色彻底擦除旧宣传片烘焙的按钮区域**，并将新渐变胶囊 `draw_gradient_pill()` 直接烘焙在干净底图上随第 0 帧同步缩放，严禁延迟淡入覆盖导致切镜闪现旧文字。
 6. **微信首帧封面与电影级字幕带**：
    - 调用 `render_cover_leadin()`（单帧解码 + `finish_encoder()` 退出码校验）生成 `E00_cover_1080p.mp4`。
    - 淘汰 `libass` 生硬灰框，统一通过 `scripts/promo-kit/burn_subtitles.py` 压制圆角午夜蓝胶囊（`PingFang SC Medium 28pt` + 1px 微亮描边 + 柔阴影 + `0.10s` 淡入淡出 + 超宽自动缩字），固定底部安全区 `y=988..1044`，纯中文无英文杂音。
@@ -76,8 +77,9 @@
 - **本机 macOS 终端运行**：自动启用 **PyTorch MPS GPU**（`float16` 帧间混合）+ **VideoToolbox 硬件媒体引擎**（`h264_videotoolbox -q:v 78 -profile:v high -allow_sw 0`），画质无损、速度提升 3–5 倍。
 - **沙盒 / 无 GPU 环境运行**：自动无损回退 NumPy + `libx264 -crf 14/15`。
 
-一键完成前置 `ffprobe` 校验、拼接、两遍线性 `-16 LUFS` 混音、封装双母带与全分镜 QA 抽帧：
+一键完成前置 `ffprobe` 校验、拼接、两遍线性 `-16 LUFS` 混音、封装双母带与全分镜 QA 抽帧（首次先获取共享 BGM）：
 ```bash
+bash scripts/promo-kit/fetch_assets.sh
 python3 output/<slug>/scripts/render_scenes.py
 bash scripts/promo-kit/build_master.sh output/<slug>/project.json
 ```

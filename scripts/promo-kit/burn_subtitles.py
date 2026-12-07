@@ -110,7 +110,7 @@ def main() -> None:
     rendered = [(t0, t1, render_pill_overlay(txt)) for (t0, t1, txt) in cues]
 
     vcodec_args = (
-        ["-c:v:0", "h264_videotoolbox", "-q:v", "78", "-profile:v", "high", "-allow_sw", "0"]
+        ["-c:v:0", "h264_videotoolbox", "-q:v:0", "78", "-profile:v:0", "high", "-allow_sw:v:0", "0"]
         if HAS_VT
         else ["-c:v:0", "libx264", "-preset", "medium", "-crf", "15"]
     )
