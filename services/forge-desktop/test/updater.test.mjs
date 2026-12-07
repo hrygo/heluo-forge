@@ -19,6 +19,7 @@ import {
   planBlockmapDownload,
   readUpdateConfig,
   readWindowsInstallScope,
+  windowsInstallerSpawnOptions,
   UPDATE_CONFIG_FILE,
   UPDATE_CONFIG_SCHEMA,
 } from '../src/updater.mjs';
@@ -473,7 +474,7 @@ test('automatic NSIS upgrade matches the running installation directory even whe
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: null, machine: directory }) }), '/allusers');
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory.toLowerCase(), machine: 'C:\\Other' }) }), '/currentuser');
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: 'C:\\Other', machine: directory }) }), '/allusers');
-  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory, machine: directory }) }), '/currentuser');
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory, machine: directory }) }), null);
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: null, machine: 'D:\\小原办公' }) }), null);
   assert.equal(await readWindowsInstallScope({ ...options, guid: 'anything else', readLocations: async () => assert.fail('incorrect GUID must not query the registry') }), null);
 });
@@ -1166,4 +1167,52 @@ test('NSIS applyUpdate passes /D=<nsisInstallDir> and cache pruning removes old 
   assert.equal(idleCheck.status, 'idle');
   assert.equal(existsSync(join(cacheDir, 'extra-stale.exe')), false);
   assert.equal(existsSync(downloadedPath), true, 'baseline installer referenced by baseline.json is retained');
+});
+
+test('windowsInstallerSpawnOptions keeps trailing /D= unquoted with windowsVerbatimArguments on win32', () => {
+  const spacedInstaller = 'D:\\Update Cache\\Alice Smith\\setup.exe';
+  const spacedDir = 'C:\\Program Files\\小原办公';
+  const winOpts = windowsInstallerSpawnOptions(spacedInstaller, ['--updated', '/allusers', `/D=${spacedDir}`], 'win32');
+  assert.deepEqual(winOpts, {
+    args: ['--updated', '/allusers', `/D=${spacedDir}`],
+    options: {
+      argv0: `"${spacedInstaller}"`,
+      windowsVerbatimArguments: true,
+    },
+  });
+  assert.deepEqual(
+    windowsInstallerSpawnOptions('/tmp/setup.AppImage', ['--updated', '/allusers', `/D=${spacedDir}`], 'linux'),
+    { args: ['--updated', '/allusers', `/D=${spacedDir}`], options: {} },
+  );
+  assert.deepEqual(
+    windowsInstallerSpawnOptions(spacedInstaller, ['--updated', '/currentuser'], 'win32'),
+    { args: ['--updated', '/currentuser'], options: {} },
+  );
+});
+
+test('createUpdater rejects download with UPDATE_DISK_SPACE_LOW when statfs reports insufficient space', async (t) => {
+  const cacheDir = tempDir(t);
+  let downloaded = false;
+  const payload = Buffer.from('installer-bytes');
+  const updater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir,
+    fetchText: async () => [
+      'version: 0.2.0',
+      'files:',
+      '  - url: setup-0.2.0.exe',
+      `    sha512: ${sha512Base64(payload)}`,
+      '    size: 1048576',
+    ].join('\n'),
+    checkDiskSpace: async () => ({ bavail: 100, bsize: 512 }),
+    downloadFile: async () => { downloaded = true; },
+  });
+  const checked = await updater.checkForUpdates();
+  assert.equal(checked.status, 'available');
+  const result = await updater.downloadUpdate();
+  assert.equal(result.status, 'error');
+  assert.equal(result.error?.code, 'UPDATE_DISK_SPACE_LOW');
+  assert.equal(downloaded, false);
 });

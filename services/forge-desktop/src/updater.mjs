@@ -3,7 +3,7 @@ import { createHash, verify as cryptoVerify } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, lstatSync, readdirSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, statfs, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, sep, win32 } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
@@ -301,8 +301,13 @@ export async function readWindowsInstallScope({ guid, execPath, readLocations = 
   if (!locations) return null;
   const matchesRunningDir = async (location) =>
     typeof location === 'string' && location !== '' && await normalize(location).catch(() => null) === runningDir;
-  if (await matchesRunningDir(locations.user)) return '/currentuser';
-  if (await matchesRunningDir(locations.machine)) return '/allusers';
+  const [userMatch, machineMatch] = await Promise.all([
+    matchesRunningDir(locations.user),
+    matchesRunningDir(locations.machine),
+  ]);
+  if (userMatch && machineMatch) return null;
+  if (userMatch) return '/currentuser';
+  if (machineMatch) return '/allusers';
   return null;
 }
 
@@ -606,7 +611,7 @@ async function readBaseline(cacheDir) {
 async function writeBaseline(cacheDir, installerPath, blockmapBuffer) {
   if (!cacheDir || !blockmapBuffer) return;
   try {
-    const inCacheDir = dirname(installerPath) === cacheDir;
+    const inCacheDir = resolve(dirname(installerPath)) === resolve(cacheDir);
     const baseInstaller = inCacheDir ? installerPath : join(cacheDir, 'baseline-installer.bin');
     const baseBlockmap = join(cacheDir, 'baseline-installer.blockmap');
     if (!inCacheDir) await copyFile(installerPath, baseInstaller);
@@ -697,6 +702,7 @@ export function createUpdater({
   fetchText = defaultFetchText,
   fetchBuffer = defaultFetchBuffer,
   downloadFile = defaultDownloadFile,
+  checkDiskSpace = statfs,
   onStateChange = () => {},
 } = {}) {
   // Neither a verified download nor a force-update policy proves that the
@@ -879,7 +885,7 @@ export function createUpdater({
         });
       }
       if (state.available.size > 0) {
-        const stats = await statfs(cacheDir).catch(() => null);
+        const stats = await checkDiskSpace(cacheDir).catch(() => null);
         if (stats && BigInt(stats.bavail) * BigInt(stats.bsize) < BigInt(state.available.size)) {
           throw updaterError('UPDATE_DISK_SPACE_LOW', 'insufficient disk space for update download');
         }
@@ -1039,6 +1045,32 @@ export function createUpdater({
     downloadUpdate,
     openUpdatePackage,
     applyUpdate,
+  };
+}
+
+function quoteWindowsArg(arg) {
+  const value = String(arg);
+  if (value !== '' && !/[\s"]/u.test(value)) return value;
+  return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1')}"`;
+}
+
+/**
+ * NSIS requires a trailing `/D=<dir>` argument to remain unquoted even when
+ * the path contains spaces, so Windows launches use `windowsVerbatimArguments`.
+ */
+export function windowsInstallerSpawnOptions(installerPath, args, platform = process.platform) {
+  if (platform !== 'win32') return { args, options: {} };
+  const lastArg = args.at(-1);
+  if (typeof lastArg !== 'string' || !lastArg.startsWith('/D=')) {
+    return { args, options: {} };
+  }
+  const verbatimArgs = [...args.slice(0, -1).map(quoteWindowsArg), lastArg];
+  return {
+    args: verbatimArgs,
+    options: {
+      argv0: quoteWindowsArg(installerPath),
+      windowsVerbatimArguments: true,
+    },
   };
 }
 

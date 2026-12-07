@@ -803,6 +803,7 @@ export function startShell(electron, options) {
     const updater = context.updater;
     if (!updater || context.quitting) return;
     context.updateDownloading = true;
+    updatePresentation({ allowAutomatic: false });
     let ready;
     try {
       ready = await updater.downloadUpdate();
@@ -826,6 +827,7 @@ export function startShell(electron, options) {
     context.updateVersion = ready.available?.version ?? context.updateVersion;
     updatePreference((preferences) => preferences.observeOffer(context.updateVersion));
     context.updateFeedback = null;
+    context.updateShownVersion = null;
     updatePresentation();
   }
 
@@ -1089,6 +1091,8 @@ export function startShell(electron, options) {
           if (checked.available.force === true && !context.updateOfferRequired) context.updateShownVersion = null;
           context.updateOfferRequired = checked.available.force === true;
           context.updateVersion = checked.available.version;
+          context.updateAvailable = checked.available.force !== true;
+          context.updateFeedback = null;
           await stageDownloadedUpdate();
         } else if (checked?.status === 'idle') {
           context.updateAvailable = false;
@@ -1680,7 +1684,8 @@ export function startShell(electron, options) {
     switch (model.phase) {
       case 'available': return `发现新版本${version}`;
       case 'downloading': return `正在下载更新${version}…`;
-      case 'ready': return `更新待安装${version}`;
+      case 'ready':
+      case 'opened': return `更新待安装${version}`;
       case 'installing':
       case 'pending': return `等待安装${version} 完成`;
       case 'download-error':

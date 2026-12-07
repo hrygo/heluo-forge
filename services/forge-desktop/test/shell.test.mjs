@@ -5009,3 +5009,70 @@ test('forced update hides tray manual check and status page renders rollback pro
   const statusHtml = readFileSync(resolve('services/forge-desktop/resources/status.html'), 'utf8');
   assert.ok(statusHtml.includes("['rollback', '无法保留旧版回滚归档，请确认磁盘空间与目录权限后重试。']"));
 });
+
+test('collapsing notice during download still auto-expands on ready, retry switches to downloading, and opened updates tray label', async (t) => {
+  let resolveDownload;
+  let failDownload = true;
+  let checkCount = 0;
+  const updater = {
+    getState: () => ({ status: 'idle', currentVersion: '0.2.0', downloadedPath: null }),
+    getAction: () => (checkCount >= 2 ? 'open-dmg' : null),
+    getScopeKey: () => 'https://update.corp.example|stable',
+    checkForUpdates: async () => {
+      checkCount += 1;
+      if (checkCount === 1) return { status: 'idle' };
+      return { status: 'available', available: { version: '0.3.0', force: false } };
+    },
+    downloadUpdate: () => new Promise((resolve) => {
+      if (failDownload) {
+        resolve({ status: 'error', error: { code: 'UPDATE_DOWNLOAD_FAILED' } });
+        return;
+      }
+      resolveDownload = resolve;
+    }),
+    openUpdatePackage: async () => ({ action: 'open-dmg', path: '/tmp/app.dmg' }),
+  };
+
+  const fx = world(t, {
+    platform: 'darwin',
+    appVersion: '0.2.0',
+    updatePage: '/brand/update.html',
+    updateStatePath: join(temp(t), 'updates', 'notice.json'),
+    updateCheckIntervalMs: 0,
+    updater,
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  await tick();
+
+  // Trigger manual check -> available.
+  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  await new Promise((r) => setTimeout(r, 20));
+  const notice = fx.views[1].webContents;
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
+
+  // First download fails -> download-error.
+  signalUpdate(fx, 'primary');
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'download-error');
+
+  // Retry download -> immediately switches to downloading, then user collapses notice.
+  failDownload = false;
+  signalUpdate(fx, 'primary');
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'downloading');
+  signalUpdate(fx, 'toggle');
+  await tick();
+  assert.equal(fx.views[1].visible, false);
+
+  // Download completes -> auto-expands ready notice even though collapsed during download.
+  resolveDownload({ status: 'ready', available: { version: '0.3.0', force: false }, downloadedPath: '/tmp/app.dmg' });
+  await tick();
+  assert.equal(fx.views[1].visible, true);
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'ready');
+
+  // Opening dmg transitions to opened and keeps tray label as 更新待安装 v0.3.0.
+  signalUpdate(fx, 'primary');
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'opened');
+  assert.ok(fx.trays[0].menu.some(({ label }) => label === '更新待安装 v0.3.0'));
+});
