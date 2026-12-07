@@ -13,7 +13,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -838,6 +838,10 @@ test('工具：push 把将要推送的提交内容以惰性通道交给策略，
     if (args[0] === 'rev-parse' || args[0] === 'merge-base') {
       return { exitCode: 0, stdout: SHA, stderr: '', durationMs: 1, timedOut: false, truncated: false };
     }
+    if (args[0] === 'rev-list' && args.includes('--parents')) {
+      // 父列表查询：普通提交只有一个字段（没有父提交）。
+      return { exitCode: 0, stdout: `${args[args.length - 1]}\n`, stderr: '', durationMs: 1, timedOut: false, truncated: false };
+    }
     if (args[0] === 'rev-list') {
       return { exitCode: 0, stdout: `${ONE}\n${TWO}\n`, stderr: '', durationMs: 1, timedOut: false, truncated: false };
     }
@@ -956,6 +960,9 @@ test('适配器：逐条提交读补丁，中间提交引入又删除的凭据�
   const runner = fakeRunner(({ args }) => {
     if (args[0] === 'merge-base' || args[0] === 'rev-parse') {
       return { exitCode: 0, stdout: SHA, stderr: '', durationMs: 1, timedOut: false, truncated: false };
+    }
+    if (args[0] === 'rev-list' && args.includes('--parents')) {
+      return { exitCode: 0, stdout: `${args[args.length - 1]}\n`, stderr: '', durationMs: 1, timedOut: false, truncated: false };
     }
     if (args[0] === 'rev-list') {
       return { exitCode: 0, stdout: `${ADDS}\n${REMOVES}\n`, stderr: '', durationMs: 1, timedOut: false, truncated: false };
@@ -1186,4 +1193,98 @@ test('适配器：没有可比基线时显式标注 baseline=none（issue #405�
   assert.equal(range.baseline, 'none');
   assert.equal(range.complete, true);
   assert.equal(range.sha, SHA3);
+});
+
+test('适配器：父列表命令失败时拒绝，不把合并提交当普通提交读（issue #405 评审）', async () => {
+  const ONE = 'a'.repeat(40);
+  const runner = fakeRunner(({ args }) => {
+    const ok = (stdout) => ({ exitCode: 0, stdout, stderr: '', durationMs: 1, timedOut: false, truncated: false });
+    if (args[0] === 'rev-parse' || args[0] === 'merge-base') return ok(`${SHA}\n`);
+    if (args[0] === 'rev-list' && args.includes('--parents')) {
+      return { exitCode: 1, stdout: '', stderr: 'fatal', durationMs: 1, timedOut: false, truncated: false };
+    }
+    if (args[0] === 'rev-list') return ok(`${ONE}\n`);
+    if (args[0] === 'show') return ok('msg\n\u0000+diff\n');
+    return ok('');
+  });
+  const adapter = createGiteeGitAdapter({ runner, cwd: '/tmp/offline-repo' });
+  await assert.rejects(
+    () => adapter.readRange({ remote: 'origin', branch: 'feat/x' }),
+    (error) => error.reason === GIT_REASONS.READBACK_UNAVAILABLE,
+  );
+});
+
+test('适配器：父列表截断或格式无效时拒绝（issue #405 评审）', async () => {
+  const ONE = 'a'.repeat(40);
+  const make = (mode) => fakeRunner(({ args }) => {
+    const ok = (stdout) => ({ exitCode: 0, stdout, stderr: '', durationMs: 1, timedOut: false, truncated: false });
+    if (args[0] === 'rev-parse' || args[0] === 'merge-base') return ok(`${SHA}\n`);
+    if (args[0] === 'rev-list' && args.includes('--parents')) {
+      if (mode === 'truncated') return { exitCode: 0, stdout: '', stderr: '', durationMs: 1, timedOut: false, truncated: true };
+      return ok(`deadbeef\n`);
+    }
+    if (args[0] === 'rev-list') return ok(`${ONE}\n`);
+    if (args[0] === 'show') return ok('msg\n\u0000+diff\n');
+    return ok('');
+  });
+  for (const mode of ['truncated', 'invalid']) {
+    const adapter = createGiteeGitAdapter({ runner: make(mode), cwd: '/tmp/offline-repo' });
+    await assert.rejects(
+      () => adapter.readRange({ remote: 'origin', branch: 'feat/x' }),
+      (error) => error.reason === GIT_REASONS.READBACK_UNAVAILABLE,
+      mode,
+    );
+  }
+});
+
+test('适配器：逐父差异禁用外部 diff 与文本转换（issue #405 评审）', async () => {
+  const MERGE = 'c'.repeat(40);
+  const P1 = 'd'.repeat(40);
+  const P2 = 'e'.repeat(40);
+  const runner = fakeRunner(({ args }) => {
+    const ok = (stdout) => ({ exitCode: 0, stdout, stderr: '', durationMs: 1, timedOut: false, truncated: false });
+    if (args[0] === 'rev-parse') return ok(`${MERGE}\n`);
+    if (args[0] === 'merge-base') return ok(`${P1}\n`);
+    if (args[0] === 'rev-list' && args.includes('--parents')) return ok(`${MERGE} ${P1} ${P2}\n`);
+    if (args[0] === 'rev-list') return ok(`${MERGE}\n`);
+    if (args[0] === 'show') return ok('merge\n');
+    if (args[0] === 'diff') return ok('+diff\n');
+    return ok('');
+  });
+  const adapter = createGiteeGitAdapter({ runner, cwd: '/tmp/offline-repo' });
+  await adapter.readRange({ remote: 'origin', branch: 'feat/merge' });
+  const diffs = runner.calls.filter((call) => call.args[0] === 'diff').map((call) => call.args);
+  assert.equal(diffs.length, 2);
+  for (const args of diffs) {
+    assert.ok(args.includes('--no-ext-diff'), '必须禁用外部 diff');
+    assert.ok(args.includes('--no-textconv'), '必须禁用文本转换');
+  }
+});
+
+test('真 git：配置了 diff.external 时 --no-ext-diff 仍输出内建差异（issue #405 评审）', { skip: !GIT_AVAILABLE }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-gitee-extdiff-'));
+  const run = (...args) => execFileSync(GIT_BIN, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    run('init', '-q', root);
+    run('-C', root, 'config', 'user.name', '离线用例');
+    run('-C', root, 'config', 'user.email', ['offline', 'example.invalid'].join('@'));
+    writeFileSync(join(root, 'a.txt'), 'base\n');
+    run('-C', root, 'add', 'a.txt');
+    run('-C', root, 'commit', '-qm', 'base');
+    const base = run('-C', root, 'rev-parse', 'HEAD').trim();
+    run('-C', root, 'checkout', '-qb', 'feature');
+    writeFileSync(join(root, 'a.txt'), 'feature\n');
+    run('-C', root, 'commit', '-qam', 'feature');
+    const head = run('-C', root, 'rev-parse', 'HEAD').trim();
+    const marker = join(root, 'external-called.txt');
+    const external = join(root, 'external.sh');
+    writeFileSync(external, `#!/bin/sh\nprintf 'EXTERNAL-DIFF\\n' > "${marker}"\nprintf 'EXTERNAL\\n'\n`, { mode: 0o755 });
+    run('-C', root, 'config', 'diff.external', external);
+    const diff = run('-C', root, 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', base, head);
+    assert.match(diff, /\+feature/u, '应读到内建差异');
+    assert.doesNotMatch(diff, /EXTERNAL/u, '不得采用外部 diff 的输出');
+    assert.equal(existsSync(marker), false, '不得调用外部 diff 程序');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

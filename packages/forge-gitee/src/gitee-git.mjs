@@ -491,9 +491,16 @@ export function createGiteeGitAdapter({ runner, cwd = process.cwd(), now = Date.
       // A merge shows no useful patch by default; read its parents explicitly so
       // the evidence covers every side that came in (issue #405).
       const parentLine = await collect(['rev-list', '--parents', '-n', '1', sha]);
-      const parents = typeof parentLine === 'string'
-        ? parentLine.trim().split(/\s+/u).filter((part) => part !== '').slice(1)
-        : [];
+      if (typeof parentLine !== 'string') {
+        throw unreadable(`无法读取待推送提交 ${sha.slice(0, 12)} 的父提交列表`);
+      }
+      const parentFields = parentLine.trim().split(/\s+/u).filter((part) => part !== '');
+      // 第一列必须是这个提交本身，其余列必须都是完整 sha：格式不对说明读到的不是我们要的东西，
+      // 按"没有父提交"处理会让后续普通 show 在合并提交上读出空差异，却仍标记证据完整。
+      if (parentFields[0] !== sha || parentFields.slice(1).some((parent) => !/^[0-9a-f]{40}$/u.test(parent))) {
+        throw unreadable(`待推送提交 ${sha.slice(0, 12)} 的父提交列表格式无效`);
+      }
+      const parents = parentFields.slice(1);
       const readOne = async (args, label) => {
         const outcome = await runner.runGit({ args, purpose: 'git.push-content', cwd: dir });
         if (outcome === null || typeof outcome !== 'object' || outcome.exitCode !== 0
@@ -517,13 +524,18 @@ export function createGiteeGitAdapter({ runner, cwd = process.cwd(), now = Date.
         message = head.stdout.trim();
         const patches = [];
         for (const parent of parents) {
-          const diff = await readOne(['diff', '--no-color', '--unified=0', parent, sha], '逐父差异');
+          // 外部 diff / textconv 会把输出换成任意程序的结果；写前证据只认 Git 内建差异。
+          const diff = await readOne([
+            'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', parent, sha,
+          ], '逐父差异');
           outcomes.push(diff);
           patches.push(diff.stdout.replace(/^\n+/u, ''));
         }
         patch = patches.join('\n');
       } else {
-        const outcome = await readOne(['show', '--no-color', '--unified=0', '--format=%B%x00', sha], '正文');
+        const outcome = await readOne([
+          'show', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0', '--format=%B%x00', sha,
+        ], '正文');
         outcomes.push(outcome);
         const separator = outcome.stdout.indexOf('\u0000');
         message = (separator === -1 ? outcome.stdout : outcome.stdout.slice(0, separator)).trim();

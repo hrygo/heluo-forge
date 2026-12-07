@@ -698,3 +698,19 @@ test('本地 git 读取的子进程环境不含凭据变量（issue #405）', as
   assert.equal(git.options.env.PATH, '/synthetic/bin');
   assert.equal(git.options.env.GIT_TERMINAL_PROMPT, '0');
 });
+
+test('托管注入返回的凭据只进业务调用，不进本地 git（issue #405 评审）', async () => {
+  const { execFile, calls } = fakeExecFile(() => ({ stdout: '' }));
+  const runner = createGiteeRunner({
+    execFile,
+    env: {},
+    authEnv: ['GITEE_TOKEN'],
+    resolveChildEnv: async () => ({ GITEE_TOKEN: 'synthetic-hosted-token', PATH: '/synthetic/bin' }),
+  });
+  await runner.run({ bin: 'gh', args: ['version'], purpose: 'selfcheck' });
+  await runner.runGit({ args: ['rev-parse', 'HEAD'], purpose: 'git.push-content' });
+  const [cli, git] = calls;
+  assert.equal(cli.options.env.GITEE_TOKEN, 'synthetic-hosted-token', '业务调用应收到托管令牌');
+  assert.equal(git.options.env.GITEE_TOKEN, undefined, '本地 git 读取不得收到任何凭据');
+  assert.equal(git.options.env.PATH, '/synthetic/bin');
+});

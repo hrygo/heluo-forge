@@ -720,6 +720,12 @@ export function createGiteeRunner({
       // 将来把调用点覆盖接进来时，这个次序保证它不会静默盖掉 hosted 值。
       ...resolvedEnv,
     };
+    if (!withAuth) {
+      // 生成器可能返回白名单里的凭据键（GITEE_TOKEN 本身就在白名单里）：本地 git 读取不需要
+      // 凭据，合并完所有来源后再剔一次，否则解析器会把令牌重新注入（issue #405 review）。
+      for (const name of authNames) delete effectiveEnv[name];
+      delete effectiveEnv.GITEE_TOKEN;
+    }
     const options = {
       env: effectiveEnv,
       encoding: 'utf8',
@@ -778,9 +784,12 @@ export function createGiteeRunner({
    *   durationMs: number, timedOut: boolean, truncated: boolean}>}
    */
   async function runGit(invocation) {
-    const { args, cwd } = normalizeGitInvocation(invocation);
+    const { args, cwd, purpose } = normalizeGitInvocation(invocation);
     assertCredentialsOpen();
-    return execute(gitBin, args, { cwd: cwd ?? workdir, extraEnv: GIT_ENV_OVERRIDES, withAuth: false });
+    // 凭据按调用面分配：只有远端写（push）需要认证；本地读取（写前正文、提交解析、快照）
+    // 一律不注入（issue #405 review）。
+    const withAuth = purpose === 'git.push';
+    return execute(gitBin, args, { cwd: cwd ?? workdir, extraEnv: GIT_ENV_OVERRIDES, withAuth });
   }
 
   function describe() {
