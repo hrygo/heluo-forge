@@ -87,6 +87,165 @@ window.__ModuleLoader__.load({
       description: '不使用专家智能体，由本地主会话直接处理',
     });
 
+    const FORGE_EXPERTS_STYLE_ID = 'forge-experts-dsw-styles';
+    const FORGE_EXPERTS_CSS = `
+.fexp-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+}
+.fexp-picker > button[data-testid="fexp-picker-trigger"] {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-border-default, #cfd6e3);
+  background: var(--dsw-bg-subtle, #f1f4f9);
+  color: var(--dsw-text-secondary, #4f596b);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fexp-picker[data-picker-phase="SELECTED_EXPERT"] > button[data-testid="fexp-picker-trigger"] {
+  background: var(--dsw-accent-soft, #eff6ff);
+  border-color: var(--dsw-accent-border, #bfdbfe);
+  color: var(--dsw-accent, #2563eb);
+  font-weight: 600;
+}
+.fexp-picker[data-picker-phase="SELECTION_STALE"] > button[data-testid="fexp-picker-trigger"] {
+  background: var(--dsw-warning-soft, #fffbeb);
+  border-color: var(--dsw-warning-border, #fde68a);
+  color: var(--dsw-warning, #d97706);
+  font-weight: 600;
+}
+.fexp-picker[data-picker-phase="LOCKED_BOUND"] > button[data-testid="fexp-picker-trigger"] {
+  background: var(--dsw-success-soft, #ecfdf5);
+  border-color: var(--dsw-success-border, #a7f3d0);
+  color: var(--dsw-success, #059669);
+}
+.fexp-picker-stale-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fexp-picker-stale-actions > button {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-warning-border, #fde68a);
+  background: var(--dsw-bg-surface, #ffffff);
+  color: var(--dsw-text-primary, #1e293b);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fexp-picker-menu {
+  background: var(--dsw-bg-surface, #ffffff);
+  border: 1px solid var(--dsw-border-default, #cfd6e3);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-y: auto;
+}
+.fexp-picker-menu > input[type="search"] {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-border-default, #cfd6e3);
+  background: var(--dsw-bg-subtle, #f1f4f9);
+  color: var(--dsw-text-primary, #1e293b);
+  font-size: 12.5px;
+}
+.fexp-picker-menu > button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-text-primary, #1e293b);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.fexp-picker-menu [data-active-option="true"] {
+  background: var(--dsw-accent-soft, #eff6ff);
+  outline: 1px solid var(--dsw-accent-border, #bfdbfe);
+}
+.fexp-task-card {
+  border: 1px solid var(--dsw-border-default, #cfd6e3);
+  border-radius: 10px;
+  background: var(--dsw-bg-surface, #ffffff);
+  overflow: hidden;
+}
+.fexp-task-card[data-task-status="accepted"],
+.fexp-task-card[data-task-status="queued"],
+.fexp-task-card[data-task-status="running"] {
+  border-top: 3px solid var(--dsw-accent, #2563eb);
+}
+.fexp-task-card[data-task-status="waiting_user"] {
+  border-top: 3px solid var(--dsw-warning, #d97706);
+}
+.fexp-task-card[data-task-status="pending_delivery"],
+.fexp-task-card[data-task-status="unknown"] {
+  border-top: 3px solid var(--dsw-warning, #ea580c);
+}
+.fexp-task-card[data-task-status="completed"],
+.fexp-task-card[data-task-status="succeeded"] {
+  border-top: 3px solid var(--dsw-success, #059669);
+}
+.fexp-task-card[data-task-status="failed"],
+.fexp-task-card[data-task-status="cancelled"],
+.fexp-task-card[data-task-status="not_found"] {
+  border-top: 3px solid var(--dsw-danger, #dc2626);
+}
+.fexp-task-stages {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 6px 0;
+}
+.fexp-task-stage {
+  font-size: 11px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  text-align: center;
+  background: var(--dsw-bg-subtle, #f1f4f9);
+  color: var(--dsw-text-muted, #7f8a9e);
+}
+.fexp-task-stage[data-stage-state="done"] {
+  background: var(--dsw-success-soft, #ecfdf5);
+  color: var(--dsw-success, #059669);
+}
+.fexp-task-stage[data-stage-state="active"] {
+  background: var(--dsw-accent-soft, #eff6ff);
+  color: var(--dsw-accent, #2563eb);
+  font-weight: 600;
+}
+.fexp-task-stage[data-stage-state="warn"] {
+  background: var(--dsw-warning-soft, #fffbeb);
+  color: var(--dsw-warning, #d97706);
+  font-weight: 600;
+}
+@media (max-width: 780px) {
+  .fexp-picker > button[data-testid="fexp-picker-trigger"] {
+    max-width: 96px;
+    padding: 0 8px;
+  }
+}
+`;
+
     // §2 唯一错误码解包（P5：全文件唯一读取口）
     function resultCode(result) {
       return result?.body?.error?.code ?? 'EXPERT_REQUEST_FAILED';
@@ -240,6 +399,95 @@ window.__ModuleLoader__.load({
     }
 
     // §4 状态派生
+    function ensureForgeExpertsStyles() {
+      if (typeof document === 'undefined' || !document.head || typeof document.createElement !== 'function') return;
+      if (typeof document.getElementById === 'function' && document.getElementById(FORGE_EXPERTS_STYLE_ID)) return;
+      const styleEl = document.createElement('style');
+      styleEl.id = FORGE_EXPERTS_STYLE_ID;
+      styleEl.setAttribute?.('data-forge-experts-style', '1');
+      styleEl.textContent = FORGE_EXPERTS_CSS;
+      document.head.appendChild?.(styleEl);
+    }
+
+    function computePortalMenuPosition(triggerRect, viewport, menuWidth = 340) {
+      if (!triggerRect || !viewport) return null;
+      const vw = Number.isFinite(viewport.width) && viewport.width > 0 ? viewport.width : 1024;
+      const vh = Number.isFinite(viewport.height) && viewport.height > 0 ? viewport.height : 768;
+      const top = Number.isFinite(triggerRect.top) ? triggerRect.top : vh - 60;
+      const triggerBottom = Number.isFinite(triggerRect.bottom) ? triggerRect.bottom : top + 32;
+      const leftRaw = Number.isFinite(triggerRect.left) ? triggerRect.left : 12;
+      const clampedWidth = Math.min(menuWidth, Math.max(220, vw - 24));
+      const left = Math.max(12, Math.min(leftRaw, vw - clampedWidth - 12));
+      const spaceAbove = top - 16;
+      const spaceBelow = vh - triggerBottom - 16;
+      if (spaceAbove < 180 && spaceBelow > spaceAbove) {
+        const topPos = Math.max(12, Math.min(triggerBottom + 6, vh - 172));
+        const maxHeight = Math.max(160, Math.min(340, spaceBelow - 6));
+        return {
+          position: 'fixed',
+          left: `${Math.round(left)}px`,
+          top: `${Math.round(topPos)}px`,
+          width: `${Math.round(clampedWidth)}px`,
+          maxHeight: `${Math.round(maxHeight)}px`,
+          zIndex: 9999,
+        };
+      }
+      const bottom = Math.max(12, vh - top + 6);
+      const maxHeight = Math.max(160, Math.min(340, top - 24));
+      return {
+        position: 'fixed',
+        left: `${Math.round(left)}px`,
+        bottom: `${Math.round(bottom)}px`,
+        width: `${Math.round(clampedWidth)}px`,
+        maxHeight: `${Math.round(maxHeight)}px`,
+        zIndex: 9999,
+      };
+    }
+
+    function deriveTaskStageProgress(status) {
+      const s = typeof status === 'string' ? status : 'unknown';
+      if (s === 'completed' || s === 'succeeded') {
+        return [
+          { key: 'accepted', label: '1. 云端受理', state: 'done' },
+          { key: 'executing', label: '2. 沙箱执行', state: 'done' },
+          { key: 'completed', label: '3. 结果回传', state: 'done' },
+        ];
+      }
+      if (s === 'waiting_user') {
+        return [
+          { key: 'accepted', label: '1. 云端受理', state: 'done' },
+          { key: 'executing', label: '2. 等待补充输入', state: 'warn' },
+          { key: 'completed', label: '3. 结果回传', state: 'pending' },
+        ];
+      }
+      if (s === 'running') {
+        return [
+          { key: 'accepted', label: '1. 云端受理', state: 'done' },
+          { key: 'executing', label: '2. 沙箱执行', state: 'active' },
+          { key: 'completed', label: '3. 结果回传', state: 'pending' },
+        ];
+      }
+      if (s === 'accepted' || s === 'queued') {
+        return [
+          { key: 'accepted', label: '1. 云端受理', state: 'done' },
+          { key: 'executing', label: '2. 排队待执行', state: 'active' },
+          { key: 'completed', label: '3. 结果回传', state: 'pending' },
+        ];
+      }
+      if (s === 'pending_delivery' || s === 'unknown') {
+        return [
+          { key: 'accepted', label: '1. 受理未知（请对账）', state: 'warn' },
+          { key: 'executing', label: '2. 沙箱执行', state: 'pending' },
+          { key: 'completed', label: '3. 结果回传', state: 'pending' },
+        ];
+      }
+      return [
+        { key: 'accepted', label: '1. 云端受理', state: s === 'not_found' ? 'warn' : 'done' },
+        { key: 'executing', label: '2. 沙箱执行', state: 'warn' },
+        { key: 'completed', label: '3. 已终止', state: 'warn' },
+      ];
+    }
+
     function deriveRowStatus(item) {
       const pref = item?.preference;
       const accepting = item?.availability?.acceptingTasks ?? 'unknown';
@@ -751,6 +999,7 @@ window.__ModuleLoader__.load({
         && !sameCardTask(initialRef.current, initial)
         && !sameCardTask(taskRef.current, initial);
       const model = deriveTaskCardModel(switchedTask ? initial : task);
+      const stages = deriveTaskStageProgress(model.status);
       const activeRequestId = model.requestId;
       const showRetainedDraft = !switchedTask && model.status === 'not_found'
         && pendingFollowupRef.current?.requestId === activeRequestId;
@@ -830,6 +1079,7 @@ window.__ModuleLoader__.load({
       }
 
       React.useEffect(() => {
+        ensureForgeExpertsStyles();
         const invalidateCard = () => {
           scopeInvalidatedRef.current = true;
           operationRef.current = null;
@@ -1067,6 +1317,14 @@ window.__ModuleLoader__.load({
           model.taskId ? h('span', null, `任务号：${model.taskId}`) : null,
           model.requestId ? h('span', null, `请求号：${model.requestId}`) : null,
           model.runGeneration !== null ? h('span', null, `代次：g${model.runGeneration}`) : null,
+        ),
+        h('div', { className: 'fexp-task-stages', 'data-testid': 'fexp-task-stages' },
+          ...stages.map((stage) => h('span', {
+            key: stage.key,
+            className: 'fexp-task-stage',
+            'data-stage-key': stage.key,
+            'data-stage-state': stage.state,
+          }, stage.label)),
         ),
         model.summary ? h('div', { 'data-testid': 'fexp-task-summary' }, model.summary) : null,
         model.waitingNotice ? h('div', { role: 'status', 'data-testid': 'fexp-task-waiting-notice' }, model.waitingNotice) : null,
@@ -1313,6 +1571,8 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = React.useState('');
       const [loading, setLoading] = React.useState(false);
       const [loadError, setLoadError] = React.useState(null);
+      const [activeIndex, setActiveIndex] = React.useState(0);
+      const [menuStyle, setMenuStyle] = React.useState(null);
       const pickerRef = React.useRef(picker);
       const sessionRef = React.useRef(cleanSessionId);
       const dispatchEnabledRef = React.useRef(props.dispatchEnabled === true);
@@ -1323,6 +1583,8 @@ window.__ModuleLoader__.load({
       const fetchSeqRef = React.useRef(0);
       const submitSeqRef = React.useRef(0);
       const rootRef = React.useRef(null);
+      const triggerRef = React.useRef(null);
+      const searchInputRef = React.useRef(null);
       const menuRef = React.useRef(null);
 
       const checkStreamReady = () => (typeof isStreamReadyRef.current === 'function' ? isStreamReadyRef.current() : pickerStreamReady);
@@ -1376,6 +1638,7 @@ window.__ModuleLoader__.load({
 
       // Mark unmounted and invalidate any in-flight fetch/submission sequence so late responses cannot deliver tokens.
       React.useEffect(() => {
+        ensureForgeExpertsStyles();
         mountedRef.current = true;
         return () => {
           mountedRef.current = false;
@@ -1404,6 +1667,7 @@ window.__ModuleLoader__.load({
         setPicker(reset);
         setCandidates([]);
         setQuery('');
+        setActiveIndex(0);
         setLoadError(null);
         setLoading(false);
       }, [cleanSessionId]);
@@ -1489,37 +1753,77 @@ window.__ModuleLoader__.load({
         };
       }, []);
 
-      // Dismiss menu on Escape or outside pointerdown (§3.7.2).
+      // Dismiss menu on Escape or outside pointerdown, and keep Portal anchored within viewport (§3.7.2 / §3.7.3).
       React.useEffect(() => {
-        if (picker.phase !== PICKER_STATES.MENU_OPEN || typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+        if (picker.phase !== PICKER_STATES.MENU_OPEN) {
+          setMenuStyle(null);
           return undefined;
         }
+        setActiveIndex(0);
+        const updateMenuPosition = () => {
+          const anchor = triggerRef.current ?? rootRef.current;
+          if (!anchor || typeof anchor.getBoundingClientRect !== 'function' || typeof window === 'undefined') return;
+          const nextStyle = computePortalMenuPosition(anchor.getBoundingClientRect(), {
+            width: window.innerWidth,
+            height: window.innerHeight,
+          });
+          if (nextStyle) setMenuStyle(nextStyle);
+        };
+        updateMenuPosition();
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('resize', updateMenuPosition);
+          window.addEventListener('scroll', updateMenuPosition, true);
+        }
         const onKeyDown = (event) => {
-          if (event?.key === 'Escape') dispatchPicker({ type: 'CLOSE_MENU' });
+          if (event?.key === 'Escape') {
+            dispatchPicker({ type: 'CLOSE_MENU' });
+            triggerRef.current?.focus?.();
+          }
         };
         const onPointerDown = (event) => {
           const target = event?.target;
           if (rootRef.current?.contains?.(target) || menuRef.current?.contains?.(target)) return;
           dispatchPicker({ type: 'CLOSE_MENU' });
         };
-        document.addEventListener('keydown', onKeyDown);
-        document.addEventListener('pointerdown', onPointerDown);
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('keydown', onKeyDown);
+          document.addEventListener('pointerdown', onPointerDown);
+        }
         return () => {
-          document.removeEventListener('keydown', onKeyDown);
-          document.removeEventListener('pointerdown', onPointerDown);
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('resize', updateMenuPosition);
+            window.removeEventListener('scroll', updateMenuPosition, true);
+          }
+          if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('keydown', onKeyDown);
+            document.removeEventListener('pointerdown', onPointerDown);
+          }
         };
       }, [picker.phase]);
+
+      // Move focus into the menu unconditionally on open so keyboard navigation & aria-activedescendant
+      // work for any candidate count (<= 6 focuses menu container; > 6 focuses search input, §3.7.1 / #246).
+      React.useEffect(() => {
+        if (picker.phase !== PICKER_STATES.MENU_OPEN) return;
+        if (candidates.length > 6) {
+          searchInputRef.current?.focus?.();
+        } else {
+          menuRef.current?.focus?.();
+        }
+      }, [picker.phase, candidates.length]);
 
       const handleToggleMenu = () => {
         if (props.locked === true || bindingStatusRef.current === 'loading') return;
         const cur = pickerRef.current;
         if (cur.phase === PICKER_STATES.MENU_OPEN) {
           dispatchPicker({ type: 'CLOSE_MENU' });
+          triggerRef.current?.focus?.();
           return;
         }
         const next = dispatchPicker({ type: 'OPEN_MENU' });
         if (next.phase === PICKER_STATES.MENU_OPEN) {
           setQuery('');
+          setActiveIndex(0);
           loadCandidates();
         }
       };
@@ -1786,6 +2090,55 @@ window.__ModuleLoader__.load({
       }, [cleanSessionId, props.controllerRef]);
 
       const filteredOptions = useMemo(() => filterAndRankExperts(candidates, query), [candidates, query]);
+      const optionCount = filteredOptions.length + 1;
+      const boundedActiveIndex = activeIndex >= 0 && activeIndex < optionCount ? activeIndex : 0;
+      const activeDescendantId = boundedActiveIndex === 0
+        ? 'fexp-picker-opt-local'
+        : `fexp-picker-opt-${filteredOptions[boundedActiveIndex - 1]?.expertId ?? 'local'}`;
+
+      const handleMenuKeyDown = (event) => {
+        if (event?.isComposing || event?.keyCode === 229) return;
+        const key = event?.key;
+        if (!key) return;
+        if (key === 'Escape') {
+          event.preventDefault?.();
+          event.stopPropagation?.();
+          dispatchPicker({ type: 'CLOSE_MENU' });
+          triggerRef.current?.focus?.();
+          return;
+        }
+        if (key === 'ArrowDown') {
+          event.preventDefault?.();
+          setActiveIndex((prev) => ((prev >= 0 && prev < optionCount ? prev : 0) + 1) % optionCount);
+          return;
+        }
+        if (key === 'ArrowUp') {
+          event.preventDefault?.();
+          setActiveIndex((prev) => ((prev >= 0 && prev < optionCount ? prev : 0) - 1 + optionCount) % optionCount);
+          return;
+        }
+        if (key === 'Home') {
+          if (searchInputRef.current && event?.target === searchInputRef.current && query.length > 0) return;
+          event.preventDefault?.();
+          setActiveIndex(0);
+          return;
+        }
+        if (key === 'End') {
+          if (searchInputRef.current && event?.target === searchInputRef.current && query.length > 0) return;
+          event.preventDefault?.();
+          setActiveIndex(optionCount - 1);
+          return;
+        }
+        if (key === 'Enter') {
+          event.preventDefault?.();
+          if (boundedActiveIndex === 0) {
+            handleSelectLocal();
+          } else {
+            const target = filteredOptions[boundedActiveIndex - 1];
+            if (target) handleSelectExpert(target);
+          }
+        }
+      };
 
       if (picker.phase === PICKER_STATES.UNBOUND) return null;
 
@@ -1799,22 +2152,33 @@ window.__ModuleLoader__.load({
           ref: menuRef,
           className: 'fexp-picker-menu',
           role: 'menu',
+          tabIndex: -1,
+          'aria-activedescendant': activeDescendantId,
+          style: menuStyle ?? undefined,
           'data-testid': 'fexp-picker-menu',
-          onKeyDown: (e) => { if (e?.key === 'Escape') dispatchPicker({ type: 'CLOSE_MENU' }); },
+          onKeyDown: handleMenuKeyDown,
         },
           h('input', {
+            ref: searchInputRef,
             type: 'search',
             value: query,
             placeholder: '搜索专家名称或职责…',
             'aria-label': '搜索会话专家',
+            'aria-activedescendant': activeDescendantId,
             'data-testid': 'fexp-picker-search',
-            onChange: (e) => setQuery(e?.target?.value ?? ''),
+            onChange: (e) => {
+              setQuery(e?.target?.value ?? '');
+              setActiveIndex(0);
+            },
           }),
           h('button', {
+            id: 'fexp-picker-opt-local',
             type: 'button',
             role: 'menuitemradio',
             'aria-checked': !isSelected,
+            'data-active-option': boundedActiveIndex === 0 ? 'true' : 'false',
             'data-testid': 'fexp-picker-option-local',
+            onMouseEnter: () => setActiveIndex(0),
             onClick: handleSelectLocal,
           }, `${PICKER_DEFAULT_OPTION.label} (${PICKER_DEFAULT_OPTION.sublabel})`),
           loading ? h('div', { 'data-testid': 'fexp-picker-loading' }, '正在加载可用专家…') : null,
@@ -1822,18 +2186,24 @@ window.__ModuleLoader__.load({
           !loading && !loadError && filteredOptions.length === 0
             ? h('div', { 'data-testid': 'fexp-picker-empty' }, '当前会话暂无可选专家')
             : null,
-          ...filteredOptions.map((option) => h('button', {
-            key: option.expertId,
-            type: 'button',
-            role: 'menuitemradio',
-            'aria-checked': picker.selected?.expertId === option.expertId,
-            'data-testid': 'fexp-picker-option',
-            'data-expert-id': option.expertId,
-            onClick: () => handleSelectExpert(option),
-          },
-            h('span', { className: 'fexp-picker-option-label' }, option.label),
-            option.description ? h('span', { className: 'fexp-picker-option-desc', 'data-testid': 'fexp-picker-option-desc' }, option.description) : null,
-          )),
+          ...filteredOptions.map((option, idx) => {
+            const optionIndex = idx + 1;
+            return h('button', {
+              key: option.expertId,
+              id: `fexp-picker-opt-${option.expertId}`,
+              type: 'button',
+              role: 'menuitemradio',
+              'aria-checked': picker.selected?.expertId === option.expertId,
+              'data-active-option': boundedActiveIndex === optionIndex ? 'true' : 'false',
+              'data-testid': 'fexp-picker-option',
+              'data-expert-id': option.expertId,
+              onMouseEnter: () => setActiveIndex(optionIndex),
+              onClick: () => handleSelectExpert(option),
+            },
+              h('span', { className: 'fexp-picker-option-label' }, option.label),
+              option.description ? h('span', { className: 'fexp-picker-option-desc', 'data-testid': 'fexp-picker-option-desc' }, option.description) : null,
+            );
+          }),
           // onOpenSettings is optional and supplied by host shells exposing settings navigation.
           typeof props.onOpenSettings === 'function'
             ? h('button', {
@@ -1856,15 +2226,18 @@ window.__ModuleLoader__.load({
         'data-expert-id': picker.selected?.expertId ?? 'local',
       },
         h('button', {
+          ref: triggerRef,
           type: 'button',
           disabled: isLocked,
           'aria-haspopup': 'menu',
           'aria-expanded': picker.phase === PICKER_STATES.MENU_OPEN,
+          'aria-activedescendant': picker.phase === PICKER_STATES.MENU_OPEN ? activeDescendantId : undefined,
           'data-testid': 'fexp-picker-trigger',
           title: picker.phase === PICKER_STATES.LOCKED_BOUND
             ? '新建会话可更换专家'
             : (isSelected ? triggerLabel : PICKER_DEFAULT_OPTION.description),
           onClick: handleToggleMenu,
+          onKeyDown: picker.phase === PICKER_STATES.MENU_OPEN ? handleMenuKeyDown : undefined,
         }, triggerLabel),
         isSelected && !isLocked
           ? h('button', {
@@ -1876,6 +2249,20 @@ window.__ModuleLoader__.load({
           : null,
         isStale && picker.notice
           ? h('span', { role: 'status', 'data-testid': 'fexp-picker-notice' }, picker.notice)
+          : null,
+        isStale && !isLocked
+          ? h('div', { className: 'fexp-picker-stale-actions', 'data-testid': 'fexp-picker-stale-actions' },
+            h('button', {
+              type: 'button',
+              'data-testid': 'fexp-picker-reselect',
+              onClick: handleToggleMenu,
+            }, '重新选择'),
+            h('button', {
+              type: 'button',
+              'data-testid': 'fexp-picker-reset-local',
+              onClick: handleSelectLocal,
+            }, '切回默认助手'),
+          )
           : null,
         menuNode,
       );
@@ -2369,6 +2756,8 @@ window.__ModuleLoader__.load({
       deriveTaskCardModel,
       // Compatibility alias retained for existing callers and tests.
       deriveTaskCardState: deriveTaskCardModel,
+      deriveTaskStageProgress,
+      computePortalMenuPosition,
       ExpertTaskStatusCard,
       PICKER_STATES,
       createPickerInitialState,
