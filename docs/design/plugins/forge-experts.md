@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-023 |
 | 文档名称 | Forge 专家智能体管理插件详细设计 |
-| 版本 | V0.8.0 |
+| 版本 | V0.9.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 作者 | hrygo |
@@ -17,14 +17,14 @@
 | 确认日期 | 2026-11-20 |
 | 确认事项 | 在管理页通过按钮手动启用希望在 DSH 中 `@` 的专家。V0.5.0 第 1 至 5 节作为独立设计评审依据 |
 | 适用范围 | 首次使用与新增调用权限的个人启用规则、本模块目标、责任边界、技术方案、取舍及实施验收计划 |
-| §3.7 确认状态 | 代拟（新建会话非阻塞专家选择器，待项目负责人确认，未纳入 2026-11-20 V0.5.0 评审范围） |
-| 最后更新 | 2026-12-04 |
+| §3.7 确认状态 | 代拟（新建会话非阻塞专家选择器与 2026-12-07 架构/旅程/UX 增强项，待项目负责人确认，未纳入 2026-11-20 V0.5.0 评审范围） |
+| 最后更新 | 2026-12-07 |
 | 门禁 | 管理页按范围、专家目录与目标宿主取证准入。生产 `@` 点选与真实委派共用可信提交和受限受理门禁 |
 | 模块状态 | 规划 |
 
 > 编制依据包括项目负责人确认的个人启停规则、独立 Goldfish 评审及 2026-11-20 的固定版本源码核验。已核对 DSH `dsh-v0.2.1-rc.3` 的设置分区和输入候选扩展点，以及 Delegra `deploy/v2026.1106.0-r2` 的目录和指派授权。目标宿主装配、按员工授权提供的专家目录和真实提交链路待实测。 [概念简报](../../engineering/reviews/2026-11-20-forge-expert-manager-concepts-brief.md) · [独立设计评审](../../engineering/reviews/2026-11-20-forge-expert-manager-design-review/consolidated_review_report.md)
 >
-> 关联文档包括[专家 PRD](../../requirements/delegra-experts-prd.md)、[专家接入方案](../../plans/2026-11-18-forge-experts-integration-proposal.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)及 [Issue #246](https://github.com/hrygo/heluo-forge/issues/246)。
+> 关联文档包括[专家 PRD](../../requirements/delegra-experts-prd.md)、[专家接入方案](../../plans/2026-11-18-forge-experts-integration-proposal.md)、[架构/旅程/UX 综合优化实施方案（PLAN-038）](../../plans/2026-12-07-forge-experts-architecture-journey-ux-plan.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)及 [Issue #246](https://github.com/hrygo/heluo-forge/issues/246)。
 
 ## 1. 结论
 
@@ -109,6 +109,8 @@ flowchart LR
 
 各 Host 模块通过装配入口注入所需 getter 或回调。Client 只消费 Host 确认的投影。候选根据当前会话上下文、授权目录和个人偏好派生，生命周期由同一 Host 控制。
 
+Client 侧在保持 P1 单 bundle（`client.js`）交付形态的前提下，按 `ctx` 维度隔离运行时状态（`ClientRuntimeStore`），避免多 `ctx` 实例共享模块级全局集合导致状态串扰；管理页、会话选择器、任务卡与 `@` 候选源共享同一条引用计数复用的 `/api/forge-experts/events` SSE 连接（`EventStreamHub`），并按 `sessionId` 精准路由会话级失效事件；所有注册至 DSH 插槽的视图入口须包裹本地 React Error Boundary，防止未捕获渲染异常触发宿主槽位退位（abdication）。
+
 ### 3.3 员工授权与目录
 
 Host 以 Forge IAM 的 `getSession()` 取得当前员工身份快照。专用凭据必须经目标 Delegra 服务验证，并按员工契约绑定本次请求的实例、组织与员工。Host 在凭据取得后、查询出站及发布结果前复验请求仍属于当前作用域。绑定不明或匹配失败时拒绝请求，响应不包含受限字段。浏览器只接收最小展示字段和非凭据的范围标识。 [IAM 凭据接入指南 §3.3](../../../packages/forge-iam/docs/credential-access.md#33-dsh-host-插件宿主服务) · [接入方案 §4](../../plans/2026-11-18-forge-experts-integration-proposal.md#4-delegra-权限隔离与数据)
@@ -143,7 +145,7 @@ Delegra 确认员工失去该专家在组织内的全部调用资格后，Host �
 | `GET /api/forge-experts/catalog` | `view=directory` 或 `view=callable`，可选 `query`、`cursor` | 当前范围、目录页和下一页游标或结束状态。每行含 `expertId`、名称、获准披露的职责、能力、可访问资源或动作、调用资格及原因与接单状态。可管理行带确认的 `enabled`、`revision` 和 `editToken`，未定时只给出偏好 `pending` |
 | `GET /api/forge-experts/preferences/{expertId}` | 当前授权的专家 ID，可选待结算的 `editToken` | 当前已确认偏好及可用的编辑标记。带原标记时附自动可判定的已保存、未执行或待确认结算结果。偏好未定时返回 `202` 及 `pending`，无可操作的旧值 |
 | `PUT /api/forge-experts/preferences/{expertId}` | `enabled` 布尔值、`editToken` | 确认保存后返回单项当前偏好和修订。重复提交仍在进行时返回 `202` 及 `pending`。范围、授权或修订变化返回冲突 |
-| `GET /api/forge-experts/mentions` | 当前编辑器对应的 `sessionId`，由 Host 核对归属及实际委派范围 | 当前会话范围、`viewVersion`、授权有效期和候选。待确认的专家不进入集合 |
+| `GET /api/forge-experts/mentions` | 当前编辑器对应的 `sessionId`，由 Host 核对归属及实际委派范围 | 当前会话范围、`viewVersion`、授权有效期、候选及冷启动计数 `eligibleButDisabledCount`（仅统计当前作用域已授权但尚未启用的可调用专家数，不泄露未授权条目）。待确认的专家不进入集合 |
 | `GET /api/forge-experts/events` | 已认证的同源连接 | 执行实时 IAM 复核后按当前作用域代次建立事件流。订阅就绪事件包含 `hostInstanceId` 与 `scopeEpoch`，后续事件通知目录、偏好或会话投影失效。作用域变化时通知并关闭旧事件流，Client 重连后回读当前状态 |
 | `GET /api/forge-experts/turns/finalized` | 已认证的同源连接 | 仅返回当前已核验作用域代次的近期轮次结算元数据，响应和列表项包含 `scopeEpoch` |
 
@@ -178,10 +180,11 @@ Host 在实际发送入口将外发动作、目标及内容交给配置的 `eval
 | 阶段 | 用户行为 | 界面与系统行为 | 阻塞性 |
 | --- | --- | --- | --- |
 | 新建会话（Blank / Hero） | 点击新建会话并选定工作区，直接输入并回车 | 输入框自动聚焦；选择器静默保持默认态（文案建议显示 `默认助手` 或 `本地 (main)`，低对比中性胶囊），不弹出模态拦截，不触发 `/api/forge-experts/selections` | 零阻塞，直发本地主会话 |
-| 首轮发送前点选专家 | 点击模型选择器左侧的专家胶囊 | Portal 展开非阻塞下拉列表：首项固定为 `默认助手 (local / main)`，下方为当前会话范围内**已启用、有调用资格且可接单**的专家（与 §3.6 交集一致），每行展示名称、同名区分标识（`disambiguation`）、一行职责摘要与接单状态点；专家数大于 6 时顶部提供即时搜索框，底部提供「管理专家…」入口直达 `settings.section` | 非阻塞，切换保留当前草稿与附件 |
+| 首轮发送前点选专家 | 点击模型选择器左侧的专家胶囊 | Portal 展开非阻塞下拉列表：首项固定为 `默认助手 (local / main)`，下方为当前会话范围内**已启用、有调用资格且可接单**的专家（与 §3.6 交集一致），每行展示名称、同名区分标识（`disambiguation`）、一行职责摘要与接单状态点；当列表为空且 `eligibleButDisabledCount > 0` 时展示「有 N 位可用专家尚未启用」与「前往启用」主引导；专家数大于 6 时自动聚焦搜索框，底部提供「管理专家…」入口直达 `settings.section` | 非阻塞，切换保留当前草稿与附件 |
 | 首轮发送前撤销 | 点击高亮胶囊上的 `×` 或在菜单切回 `默认助手` | 选中态即时回退为 `local`，草稿与附件完整保留 | 非阻塞 |
-| 首轮提交绑定 | 选定专家后点击发送或按 Enter | 复用 §3.6 可信提交链路调用 `POST /api/forge-experts/selections` 换取单次 `selectionToken`；验权通过并完成原生提交后，会话级专家绑定锁定为只读状态标签（Tooltip 提示「新建会话可更换专家」；单轮临时委派仍由 `@` 触发），避免会话中途静默切换角色导致上下文语义漂移 | 仅在验权失败时阻断并保留草稿 |
-| 发送前状态失效 | 选中专家在提交前被停用、暂停接单、撤权或 SSE 断开 | 立即作废过期候选与待用选中态；**严禁静默切回 `local` 直接发往本地模型**；保留草稿并经 `resultNotice` 提示重选或由用户显式切回默认助手 | Fail-closed（默认拒绝） |
+| 双入口协同（Picker 与 `@`） | 同时在 Picker 选定专家 A 且在输入框 `@` 专家 B | 首轮以显式 `@` 为准，Picker 胶囊自动显示「本轮由 `@专家B` 覆盖」从属态，消除视觉与真实委派目标分裂；会话进入 `LOCKED_BOUND` 后，`@` 仅作为单轮临时委派提示 | 非阻塞，目标唯一清晰 |
+| 首轮提交绑定与 HITL 确认 | 选定专家后点击发送或按 Enter | 复用 §3.6 可信提交链路调用 `POST /api/forge-experts/selections` 换取单次 `selectionToken`；若策略返回 `EXPERT_POLICY_CONFIRMATION_REQUIRED`，展示内联/弹层 HITL 确认卡（目标专家、外发摘要、策略原因），用户确认后携带一次性 `confirmationToken` 重试，取消则保留草稿；验权通过并完成原生提交后，会话级专家绑定锁定为只读状态标签 | 仅在验权或人工确认未通过时阻断并保留草稿 |
+| 发送前状态失效 | 选中专家在提交前被停用、暂停接单、撤权或 SSE 断开 | 立即作废过期候选与待用选中态；**严禁静默切回 `local` 直接发往本地模型**；保留草稿并通过触发器上方悬浮提示条（避免窄屏挤压输入栏）提供一键「重新选择」或「切回默认助手」 | Fail-closed（默认拒绝） |
 
 #### 3.7.2 前端状态机（SM-Picker）
 
@@ -191,19 +194,19 @@ Host 在实际发送入口将外发动作、目标及内容交给配置的 `eval
 | --- | --- | --- | --- |
 | `UNBOUND` | 空白首页尚未选定工作区（无有效 `sessionId`） | 选定工作区创建空白 Session → `IDLE_LOCAL` | `session` 作用域插槽未挂载，不渲染 |
 | `IDLE_LOCAL` | 默认态（`selectedExpertId = null`，走 `main` / `local`） | 点击胶囊 → `MENU_OPEN`；直接发送 → 走原生本地提交流程（状态保持） | 低对比中性胶囊（`默认助手`），不抢占焦点 |
-| `MENU_OPEN` | 候选面板通过 Portal 展开 | 选回 `local` → `IDLE_LOCAL`；选专家 `E` → `SELECTED_EXPERT(E)`；点外部 / Esc → 回退至打开前状态；收到 SSE 失效事件 → 撤下旧快照并重查 | 默认项 + 即时过滤框 + 当前范围可接单已启用列表 + 管理入口 |
+| `MENU_OPEN` | 候选面板通过 Portal 展开 | 选回 `local` → `IDLE_LOCAL`；选专家 `E` → `SELECTED_EXPERT(E)`；点外部 / Esc → 回退至打开前状态并归还焦点；收到匹配会话的 SSE 失效事件 → 撤下旧快照并重查 | 默认项 + 即时过滤框 + 当前范围可接单已启用列表（含冷启动引导）+ 管理入口 |
 | `SELECTED_EXPERT` | 已暂存专家 `{ expertId, scopeEpoch, viewVersion }` | 点击 `×` 或选回 `local` → `IDLE_LOCAL`；提交发送 → `PREPARING_SUBMIT`；收到 `scope-changed` / `preference-updated` / `mentions-invalidated` / SSE 断开 → `SELECTION_STALE` | 主色高亮胶囊（专家名 + `×` 重置按钮） |
-| `SELECTION_STALE` | 已选专家在发送前失效、作用域变更或 SSE 断开 | 用户重选有效专家 → `SELECTED_EXPERT`；用户显式切回 `local` → `IDLE_LOCAL`；若仅因瞬态 SSE 断开且同作用域重连 `ready` → 恢复 `SELECTED_EXPERT`；用户尝试发送 → 阻断并保留草稿 | 警示态胶囊 + 非侵入式提示（来自 `resultNotice`），禁止静默发送 |
-| `PREPARING_SUBMIT` | 串行申请单次 `selectionToken` 并等待原生提交受理（按提交代次隔离） | Host 返回 token 后仅在原生提交显式受理（`NATIVE_ACCEPTED`）时 → `LOCKED_BOUND`；原生提交拒绝（`NATIVE_REJECTED`）→ 释放锁并回退 `SELECTED_EXPERT`（或 `SELECTION_STALE`）保留草稿；Host 拒绝或网络异常 → `SELECTION_STALE`（保留草稿） | 控件禁用，忽略重复触发（防并发双发与跨会话迟到回包） |
-| `LOCKED_BOUND` | 会话首轮已由原生提交确认绑定该专家 | 后续轮次正常继续发送（`mode: 'bound'`）；切换会话 → 按目标 `sessionId` 恢复或重置各自状态 | 只读状态标签，禁止会话中途静默改绑 |
+| `SELECTION_STALE` | 已选专家在发送前失效、作用域变更或 SSE 断开 | 用户重选有效专家 → `SELECTED_EXPERT`；用户显式切回 `local` → `IDLE_LOCAL`；若仅因瞬态 SSE 断开且同作用域重连 `ready` → 恢复 `SELECTED_EXPERT`；用户尝试发送 → 阻断并保留草稿 | 警示态胶囊 + 悬浮提示条（含 `resultNotice` 与「重新选择 / 切回默认助手」一键闭环），禁止静默发送 |
+| `PREPARING_SUBMIT` | 串行申请单次 `selectionToken` 并等待原生提交或 HITL 确认受理（按提交代次隔离） | Host 返回 token 后仅在原生提交显式受理（`NATIVE_ACCEPTED`）时 → `LOCKED_BOUND`；策略要求人工确认时保持草稿并等待确认后携 `confirmationToken` 重试；原生提交拒绝（`NATIVE_REJECTED`）→ 释放锁并回退 `SELECTED_EXPERT`（或 `SELECTION_STALE`）保留草稿；Host 拒绝或网络异常 → `SELECTION_STALE`（保留草稿） | 控件禁用，忽略重复触发（防并发双发与跨会话迟到回包） |
+| `LOCKED_BOUND` | 会话首轮已由原生提交确认绑定该专家 | 后续轮次正常继续发送（`mode: 'bound'`）；切换会话 → 按目标 `sessionId` 恢复或重置各自状态 | 只读状态标签（附锁定图标与无障碍说明），禁止会话中途静默改绑 |
 
 #### 3.7.3 DSH 插槽方案与工程约束
 
 1. **插槽选型与布局位序**：注册至 DSH `ui-conversation` 声明的 `conversation.input.right`（`kind: 'list'`、`scope: 'session'`），通过 `order`（如 `order: 10`）排在 `conversation.input.model` 紧左侧。不覆写 `conversation.input.model`（`single` 槽，且官方模型弹窗内部无扩展子槽），不抢占 `conversation.hero.agentPreset`（`single` 槽，避免与官方 Agent Preset 冲突）。
 2. **依赖延迟挂接与生命周期回收**：在 `packages/forge-experts/client.js` 中通过 `ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'forge-experts-picker', order: 10 }, ExpertPicker))` 注册，避免依赖插件加载顺序；返回的 disposer 纳入既有 `ctx.effect` 清理链统一释放。
-3. **浮层 Portal 与响应式收敛**：DSH docked composer 拥有独立合成层（`will-change: transform`），会成为 `position: fixed` 后代的包含块，下拉面板与 Tooltip **必须**经 `Menu` / `MenuSurface` 的 portal 或 `createPortal(..., document.body)` 渲染。触发器高度与输入栏 `32px` 中心线对齐，样式仅消费 `--dsw-*` 语义变量；窄屏宽度受限时折叠为「图标 + 选中态指示点」，与模型选择器的 `--dsh-composer-model-text-display` 收缩行为保持一致。
-4. **列表过滤排序与隔离边界**：面板内即时搜索遵循 DSH 统一列表过滤顺序（忽略大小写与全半角：名称前缀 → 名称子串 → 词首模糊子序列 → 职责摘要子串）。视图组件严禁直接访问 Cordis `ctx`，仅消费注入的派生 Props；代码合入 `client.js` 既有 `// §5` 与 `// §6` 锚点段（P1），所有错误统一经 `resultCode` / `resultNotice` 解包（P5），并做渲染期防御性判空与本地错误边界兜底，防止未捕获异常触发 DSH 槽位退位（abdication）。
-5. **开放门禁**：遵循 §5 的阶段开放规则，`dispatchEnabled` 关闭时仅在隔离配置验证插槽渲染、候选投影与失效；生产委派未通过 #245 可信绑定验收前不开放生产提交。
+3. **浮层 Portal、自动翻转与全量 `--dsw-*` 语义样式**：DSH docked composer 拥有独立合成层（`will-change: transform`），会成为 `position: fixed` 后代的包含块，下拉面板、失效提示条与 Tooltip **必须**经 `Menu` / `MenuSurface` 的 portal 或 `createPortal(..., document.body)` 渲染；默认向上展开，当上方空间不足 `180px` 且下方空间更大时自动向下翻转。幂等样式表 `ensureForgeExpertsStyles()` 覆盖管理页（分页/能力详情抽屉）、选择器与任务卡（3 阶段进度条、非终态退避轮询与运行态微动效，遵守 `prefers-reduced-motion`）全量控件，仅消费 `--dsw-*` 语义变量；触发器与输入栏 `32px` 中心线对齐，窄屏宽度受限时触发器收缩并将失效操作收敛至上方浮层。
+4. **键盘导航、过滤排序与隔离边界**：菜单支持 `ArrowDown` / `ArrowUp` / `Home` / `End` / `Enter` / `Escape`、`aria-activedescendant` 与活跃项可视滚动（`scrollIntoView({ block: 'nearest' })`）；仅在菜单容器单点监听 `onKeyDown`（避免输入框与菜单冒泡双触发），兼容中文 IME 组合输入（`isComposing` / `keyCode === 229`）并支持搜索框内 `Home`/`End` 光标移动。面板内即时搜索遵循 DSH 统一列表过滤顺序（忽略大小写与全半角：名称前缀 → 名称子串 → 词首模糊子序列 → 职责摘要子串）。视图组件严禁直接访问 Cordis `ctx`，仅消费注入的派生 Props；代码合入 `client.js` 既有 `// §5` 与 `// §6` 锚点段（P1），所有错误统一经 `resultCode` / `resultNotice` 解包（P5），并做渲染期防御性判空与本地错误边界兜底，防止未捕获异常触发 DSH 槽位退位（abdication）。
+5. **开放门禁**：遵循 §5 的阶段开放规则，`dispatchEnabled` 关闭时仅在隔离配置验证插槽渲染、候选投影与失效；生产委派未通过 #245 可信绑定验收前不开放生产提交。详细分阶段改造清单见 [CORP-DSH-PLAN-038](../../plans/2026-12-07-forge-experts-architecture-journey-ux-plan.md)。
 
 ### 3.8 失败、隔离与诊断
 
