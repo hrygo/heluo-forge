@@ -103,6 +103,51 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 	}
 }
 
+func TestEnvironmentSessionSelection(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	web := newTarget(t, registry, "web")
+	desktop := newTarget(t, registry, "desktop")
+	t.Setenv("DSH_HOME", web.root)
+
+	t.Run("environment selector beats ambient desktop", func(t *testing.T) {
+		t.Setenv("HELUO_IAM_DESKTOP", "1")
+		t.Setenv(envSession, "web")
+		t.Setenv("HELUO_FORGE_STORE_DIRECTORY", web.binding.Directory)
+		code, stdout, stderr := invoke("auth", "whoami", "--json")
+		value := decodeChildResponse(t, code, stdout, stderr)
+		want := []string{"--session", "web", "auth", "whoami", "--json"}
+		if !reflect.DeepEqual(value.Args, want) || value.Desktop != "0" {
+			t.Fatalf("child = %+v, want args %v and desktop 0", value, want)
+		}
+	})
+
+	t.Run("environment selector selects desktop", func(t *testing.T) {
+		t.Setenv("HELUO_IAM_DESKTOP", "0")
+		t.Setenv(envSession, "desktop")
+		t.Setenv("HELUO_FORGE_STORE_DIRECTORY", desktop.binding.Directory)
+		code, stdout, stderr := invoke("auth", "whoami", "--json")
+		value := decodeChildResponse(t, code, stdout, stderr)
+		if value.Desktop != "1" || value.Directory != desktop.binding.DataDirectory.Path {
+			t.Fatalf("child = %+v, want desktop target", value)
+		}
+	})
+
+	t.Run("environment selector does not fall back", func(t *testing.T) {
+		removeFixtureFile(t, desktop.registration)
+		t.Setenv(envSession, "desktop")
+		code, stdout, stderr := invoke("auth", "whoami", "--json")
+		expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
+	})
+
+	t.Run("unknown environment value is a usage error", func(t *testing.T) {
+		t.Setenv(envSession, "dev")
+		code, stdout, stderr := invoke("auth", "whoami", "--json")
+		if code != exitUsage || stdout != "" || !strings.Contains(stderr, "heluo-forge") {
+			t.Fatalf("usage = %d, %q, %q", code, stdout, stderr)
+		}
+	})
+}
+
 func TestDesktopOnlyUsesDesktopByDefault(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	desktop := newTarget(t, registry, "desktop")
@@ -688,7 +733,7 @@ func isolateLauncherEnv(t *testing.T) string {
 	t.Setenv("LOCALAPPDATA", base)
 	t.Setenv("XDG_DATA_HOME", base)
 	t.Setenv("FORGE_LAUNCHER_TEST_CHILD", "1")
-	unsetEnv(t, "DSH_HOME", "HELUO_IAM_DESKTOP", "HELUO_FORGE_STORE_DIRECTORY",
+	unsetEnv(t, "DSH_HOME", "HELUO_IAM_DESKTOP", "HELUO_FORGE_SESSION", "HELUO_FORGE_STORE_DIRECTORY",
 		"HELUO_FORGE_KEYCHAIN_SERVICE", "HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX", "NODE_OPTIONS",
 		"NODE_PATH", "ELECTRON_RUN_AS_NODE", "FORGE_LAUNCHER_TEST_STARTED", "FORGE_LAUNCHER_TEST_CHANGE",
 		"FORGE_LAUNCHER_TEST_RESPONSE", envManagement)

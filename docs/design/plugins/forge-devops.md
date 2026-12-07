@@ -324,6 +324,6 @@ flowchart TD
 
 ## 准入核对要点
 
-**设计与接入边界**：容器在场时 `devops` 配置面板挂入 `heluo.engineering.tab`/order 10（页首不再叠就绪总览），独立回退保留 `devops-readiness`/29 与 `devops`/60；凭据卡片内置于 DevOps 面板，`cli-runner.mjs` 使用 `ENV_ALLOWLIST` 与托管优先链；真实 `dop` 系统凭据库未联调。
+**设计与接入边界**：容器在场时 `devops` 配置面板挂入 `heluo.engineering.tab`/order 10（页首不再叠就绪总览），独立回退保留 `devops-readiness`/29 与 `devops`/60；凭据卡片内置于 DevOps 面板，`cli-runner.mjs` 使用 `ENV_ALLOWLIST` 与托管优先链；装配时额外注入 `HELUO_FORGE_SESSION`（当前宿主形态）与已核验的 `HELUO_FORGE_BIN`，并把其目录前置到子进程 `PATH`，供 `dop auth` 按名字调用 `heluo-forge`；定位失败只在装配期告警，不阻塞流程，也不回显本机路径；真实 `dop` 系统凭据库未联调。
 
 **准入关注点**：系统变更/独立验收映射、aarch64 产物、凭据/输出；受控写范围、C3 分类与回查待批待验；真实 `dop` 凭据库未联调。

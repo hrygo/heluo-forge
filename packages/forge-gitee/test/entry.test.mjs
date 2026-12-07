@@ -359,3 +359,24 @@ test('D-4: 蓝图 API 点名的 gitee 侧成员可从模块 import（文档与�
   assert.equal(typeof failureEnvelope, 'function');
   assert.equal(typeof isReadEnvelope, 'function');
 });
+
+test('装配期：定位不到 heluo-forge 时告警，且不阻塞挂载', () => {
+  const saved = { PATH: process.env.PATH, HOME: process.env.HOME, BIN: process.env.HELUO_FORGE_BIN };
+  process.env.PATH = '/nonexistent-heluo-forge-path';
+  process.env.HOME = '/nonexistent-heluo-forge-home';
+  delete process.env.HELUO_FORGE_BIN;
+  const warnings = [];
+  try {
+    const host = createFakeHost({ catalog: [], logger: { warn: (message) => warnings.push(String(message)) } });
+    assert.doesNotThrow(() => apply(host.ctx, {}));
+    assert.equal(
+      warnings.some((message) => /^forge-gitee: heluo-forge not found/u.test(message)),
+      true,
+    );
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

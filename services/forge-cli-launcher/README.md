@@ -38,13 +38,14 @@ heluo-forge --version
 ```
 
 - `client-secret set|replace` 从标准输入读取原始 UTF-8 字节。
-- **会话选择规则**：显式 `--session` 优先；省略时若 `HELUO_IAM_DESKTOP=1` 固定选桌面版；否则自动优先选择通过安装与凭据绑定校验的桌面版，不满足时再检查 Web 版。**一旦选定会话，绝不因未登录、环境冲突、调用失败或在途证据变化切换到另一端。**
+- **会话选择规则**：显式 `--session` 优先；省略时 `HELUO_FORGE_SESSION=web|desktop` 固定宿主形态（插件拉起 `dop`/`gh` 时注入），未设置时若 `HELUO_IAM_DESKTOP=1` 固定选桌面版；否则自动优先选择通过安装与凭据绑定校验的桌面版，不满足时再检查 Web 版。**一旦选定会话，绝不因未登录、环境冲突、调用失败或在途证据变化切换到另一端。**
 
 ### 环境变量与退出码
 
 | 项 | 说明 |
 |---|---|
-| `HELUO_IAM_DESKTOP` | 设为 `1` 时在未传 `--session` 情况下固定选择桌面版 |
+| `HELUO_IAM_DESKTOP` | 设为 `1` 时在未传 `--session` 且未设置 `HELUO_FORGE_SESSION` 的情况下固定选择桌面版 |
+| `HELUO_FORGE_SESSION` | `web`/`desktop`，在未传 `--session` 时固定宿主形态；插件拉起 `dop`/`gh` 时注入；非法值退出 64 且不回落 |
 | `HELUO_FORGE_STORE_DIRECTORY` | 指定凭据存储目录（透传校验） |
 | `HELUO_FORGE_KEYCHAIN_SERVICE` / `HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX` | 凭据服务名与账号前缀配置 |
 | `HELUO_FORGE_CLI_MANAGEMENT` | 受管维护模式开关（配合内部维护参数使用） |

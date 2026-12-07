@@ -714,3 +714,18 @@ test('托管注入返回的凭据只进业务调用，不进本地 git（issue #
   assert.equal(git.options.env.GITEE_TOKEN, undefined, '本地 git 读取不得收到任何凭据');
   assert.equal(git.options.env.PATH, '/synthetic/bin');
 });
+
+test('envFixups：heluo-forge 定位结果透传到子进程，不被环境白名单过滤', async () => {
+  const { execFile, calls } = fakeExecFile(() => ({ stdout: '' }));
+  const runner = createGiteeRunner({
+    execFile,
+    env: {},
+    envFixups: {
+      HELUO_FORGE_SESSION: 'desktop',
+      HELUO_FORGE_BIN: ['', 'opt', 'forge', 'bin', 'heluo-forge'].join('/'),
+    },
+  });
+  await runner.run({ bin: 'gh', args: ['auth', 'status'] });
+  assert.equal(calls[0].options.env.HELUO_FORGE_SESSION, 'desktop');
+  assert.equal(calls[0].options.env.HELUO_FORGE_BIN, ['', 'opt', 'forge', 'bin', 'heluo-forge'].join('/'));
+});

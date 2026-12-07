@@ -260,6 +260,7 @@ export function createFakeHost(options = {}) {
       // `@heluo/forge-policy` 用它注册 tools/pre-execute 等监听器；本夹具不用宿主派发，
       // 只保证 seam 存在且卸载时可摘。
       on: () => () => {},
+      ...(options.logger === undefined ? {} : { logger: options.logger }),
       // 策略服务要求 ctx.tools.guard 存在（硬门禁 seam）；这里收下即可。
       tools: {
         guard: () => () => {},

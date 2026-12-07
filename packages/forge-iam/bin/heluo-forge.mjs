@@ -194,16 +194,26 @@ async function main(argv) {
   }
   const explicitSession = args[0] === '--session';
   const session = explicitSession ? args[1] : undefined;
+  // 显式 --session 优先；只有它缺席时才读取环境选端，避免无关的坏变量否决显式选择。
+  const envSession = !explicitSession && typeof process.env.HELUO_FORGE_SESSION === 'string'
+    && process.env.HELUO_FORGE_SESSION !== ''
+    ? process.env.HELUO_FORGE_SESSION
+    : undefined;
+  const envSessionValid = envSession === undefined || envSession === 'web' || envSession === 'desktop';
   const authArgs = explicitSession ? args.slice(2) : args;
   const [command, action, format] = authArgs;
-  if (managedInvocation || (explicitSession && session !== 'web' && session !== 'desktop')
+  if (managedInvocation || !envSessionValid
+    || (explicitSession && session !== 'web' && session !== 'desktop')
     || command !== 'auth' || (action !== 'whoami' && action !== 'token')
     || authArgs.length > 3 || (format !== undefined && format !== '--json')) {
     process.stderr.write(USAGE);
     return EXIT.USAGE;
   }
   const json = format === '--json';
-  const desktop = explicitSession ? session === 'desktop' : process.env.HELUO_IAM_DESKTOP === '1';
+  const selectedSession = explicitSession ? session : envSession;
+  const desktop = selectedSession !== undefined
+    ? selectedSession === 'desktop'
+    : process.env.HELUO_IAM_DESKTOP === '1';
 
   const opened = await openReader();
   if (opened.error) {

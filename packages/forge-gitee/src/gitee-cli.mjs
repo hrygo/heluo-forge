@@ -604,6 +604,7 @@ function baseName(bin) {
  * @param {object} [options]
  * @param {Function} [options.execFile] 注入点；默认 `node:child_process.execFile`
  * @param {Record<string, string | undefined>} [options.env] 显式环境（覆盖进程环境）
+ * @param {Record<string, string | undefined>} [options.envFixups] 装配期注入的固定变量（不参与白名单过滤；如 heluo-forge 定位结果）
  * @param {number} [options.timeoutMs] 单次调用上限（默认与配置层同源）
  * @param {number} [options.maxOutputBytes] 单流输出上限
  * @param {() => number} [options.now] 可注入时钟（时长统计）
@@ -619,6 +620,7 @@ export function createGiteeRunner({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES,
   now = Date.now,
+  envFixups = undefined,
   authEnv = DEFAULT_AUTH_ENV,
   readFile = defaultReadFile,
   gitBin = DEFAULT_GIT_BIN,
@@ -639,8 +641,9 @@ export function createGiteeRunner({
   const policy = assertPolicy(persistentTokenPolicy);
 
   const overrides = normalizeEnv(env);
+  const injected = normalizeEnv(envFixups);
   const source = { ...process.env, ...overrides };
-  const childEnv = buildChildEnv(source, authNames);
+  const childEnv = { ...buildChildEnv(source, authNames), ...injected };
   // 本地 git 读取不跟远端说话，也就不需要凭据：只给运行态白名单，凭据变量一律不进
   // 它的子进程环境（issue #405：按调用面定义各自必需的执行环境）。
   const gitChildEnv = buildChildEnv(source, []);

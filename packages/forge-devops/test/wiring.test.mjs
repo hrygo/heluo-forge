@@ -39,7 +39,7 @@ function admitAllPolicy() {
 }
 
 /** 最小宿主替身：`policy` 必给；其余服务按用例决定在不在，`inject` 只记下来由用例手动点火。 */
-function host({ policy = admitAllPolicy(), webServer = null, configEditor = null, withTools = true } = {}) {
+function host({ policy = admitAllPolicy(), webServer = null, configEditor = null, withTools = true, logger = null } = {}) {
   const provided = new Map();
   const toolNames = [];
   const injections = [];
@@ -59,6 +59,7 @@ function host({ policy = admitAllPolicy(), webServer = null, configEditor = null
       injections.push({ deps, callback });
       return () => {};
     },
+    ...(logger === null ? {} : { logger }),
   };
   if (withTools) {
     ctx.tools = {
@@ -105,10 +106,12 @@ function tempDir(files = []) {
 
 /** 进程环境的可控替换：用例结束后原样还原（PATH 两个拼法都改，Windows 上两种都见过）。 */
 function withEnv(overrides, run) {
-  const names = [...Object.values(ENV_KEYS), 'PATH', 'Path'];
+  const names = [...Object.values(ENV_KEYS), 'PATH', 'Path', 'HELUO_FORGE_BIN', 'HELUO_FORGE_SESSION'];
   const saved = new Map(names.map((name) => [name, process.env[name]]));
   try {
     for (const name of Object.values(ENV_KEYS)) delete process.env[name];
+    delete process.env.HELUO_FORGE_BIN;
+    delete process.env.HELUO_FORGE_SESSION;
     for (const [name, value] of Object.entries(overrides)) process.env[name] = value;
     return run();
   } finally {
@@ -375,4 +378,24 @@ test('Config：导出的是 runtime-config 的 standard schema，非法值给 is
   assert.ok(Array.isArray(bad.issues) && bad.issues.length >= 2);
   assert.ok(bad.issues.some((issue) => issue.path?.[0] === 'timeoutMs'));
   assert.ok(bad.issues.some((issue) => issue.path?.[0] === 'nope'));
+});
+
+test('装配期：定位不到 heluo-forge 时告警，且不阻塞流程', async () => {
+  const dir = tempDir([EXE]);
+  try {
+    await withEnv({ PATH: dir, Path: dir, HELUO_FORGE_BIN: '/nonexistent/heluo-forge' }, async () => {
+      const warnings = [];
+      const { service } = mount({
+        config: { dopBin: path.join(dir, EXE) },
+        logger: { warn: (message) => warnings.push(String(message)) },
+      });
+      assert.equal(service.status(), 'ready');
+      assert.equal(
+        warnings.some((message) => /^forge-devops: heluo-forge not found/u.test(message)),
+        true,
+      );
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

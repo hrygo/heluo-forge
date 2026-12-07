@@ -51,6 +51,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
     HELUO_FORGE_KEYCHAIN_SERVICE: 'fixture-service', HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX: 'fixture-prefix' };
   delete env.HELUO_FORGE_IAM_URL;
   delete env.HELUO_IAM_DESKTOP;
+  delete env.HELUO_FORGE_SESSION;
   Object.assign(env, options);
   // `--import` takes a specifier, not a shell argument: an absolute Windows path
   // is read as a `c:` URL and the child dies with ERR_UNSUPPORTED_ESM_URL_SCHEME
@@ -375,6 +376,30 @@ test('the product CLI reads only the IAM grant for the selected presentation', a
   assert.equal((await whoami('1', '--session', 'web')).principal.subject, grant.payload.subject);
   assert.equal((await invoke('0', '--session', 'desktop', 'auth', 'token', '--json')).stdout, 'synthetic-desktop-access\n');
   assert.equal((await invoke('1', '--session', 'web', 'auth', 'token')).stdout, 'placeholder-access\n');
+
+  const invokeSession = (session, extra, ...args) => run(process.execPath, [bin, ...args], {
+    env: { HELUO_FORGE_STORE_DIRECTORY: directory, NODE_NO_WARNINGS: '1', HELUO_FORGE_SESSION: session, ...extra },
+  });
+  assert.equal(
+    JSON.parse((await invokeSession('desktop', {}, 'auth', 'whoami', '--json')).stdout).principal.subject,
+    'desktop-fixture',
+  );
+  assert.equal(
+    JSON.parse((await invokeSession('web', { HELUO_IAM_DESKTOP: '1' }, 'auth', 'whoami', '--json')).stdout)
+      .principal.subject,
+    grant.payload.subject,
+  );
+  await assert.rejects(invokeSession('mobile', {}, 'auth', 'whoami'), (error) => {
+    assert.equal(error.code, 64);
+    assert.match(error.stderr, /用法/u);
+    return true;
+  });
+  // 显式 --session 优先：一个无关的坏环境变量不应否决调用方明确的选择。
+  assert.equal(
+    JSON.parse((await invokeSession('mobile', {}, '--session', 'web', 'auth', 'whoami', '--json')).stdout)
+      .principal.subject,
+    grant.payload.subject,
+  );
 });
 
 test('invalid auth syntax fails with usage before opening the credential reader', async (t) => {

@@ -15,7 +15,10 @@
  *
  * `ctx` 提供清单查询的员工会话与业务凭据。策略准入仍由装配层负责，本模块不复制策略。
  */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+
 import { createCliRunner } from './cli-runner.mjs';
+import { formatHeluoForgeWarning, hostSessionOf, resolveHeluoForgeTarget, withHeluoForgeEnv } from './heluo-forge-target.mjs';
 import { createDevopsResolveChildEnv, getOptionalBroker } from './credential-descriptor.mjs';
 import { createDopAdapter } from './dop-adapter.mjs';
 import { describeRuntimeConfig, ENV_KEYS, resolveRuntimeConfig } from './runtime-config.mjs';
@@ -28,6 +31,18 @@ import {
 import { createDevopsReader, DevopsReadError, READ_REASONS } from './read.mjs';
 import { requireEmployeeSession } from './employee-session.mjs';
 import { parseChangeId } from './entry.mjs';
+
+/** 装配期诊断：定位不到 heluo-forge 时告警，不阻塞装配，也不输出本机绝对路径。 */
+export function warnMissingHeluoForge(ctx) {
+  const target = resolveHeluoForgeTarget({
+    env: process.env,
+    platform: process.platform,
+    fs: { statSync, readdirSync, readFileSync },
+  });
+  const warning = formatHeluoForgeWarning(target, { product: 'forge-devops', consumer: 'dop' });
+  if (warning === null) return;
+  try { ctx?.logger?.warn?.(warning); } catch { /* optional diagnostic */ }
+}
 
 /** 流程面自己的拒绝原因；平台动作四状态之外的值只用于"没走到平台"的早退。 */
 export const FLOW_REASONS = Object.freeze({
@@ -81,13 +96,16 @@ function normalizeResolution(config, env) {
  *
  * 不再有 `gh` 端口——仓库 / Issue / PR 的读写在 `@heluo/forge-gitee`，这里连 import 都不该出现。
  */
-export function createPorts({ ctx, runtime, execFile, now, resolveChildEnv = null, processEnv = undefined }) {
+export function createPorts({
+  ctx, runtime, execFile, now, resolveChildEnv = null, processEnv = undefined, env = undefined,
+}) {
   // 注入环境必须同时是子进程基线环境：只把它喂给托管解析会让 standalone 的
   // `DEVOPS_API_KEY`（以及 `env` 里的代理/CA）到不了子进程。
   const runner = createCliRunner({
     execFile,
     timeoutMs: runtime.timeoutMs,
     resolveChildEnv,
+    ...(env === undefined ? {} : { env }),
     ...(processEnv === undefined ? {} : { processEnv }),
   });
   return {
@@ -122,6 +140,8 @@ export function createDevopsFlow({
   unavailable = null,
   execFile,
   now = () => new Date().toISOString(),
+  platform = process.platform,
+  fs = { statSync, readdirSync, readFileSync },
 } = {}) {
   // 保持装配签名；策略准入由调用方执行。
   void policy;
@@ -142,9 +162,16 @@ export function createDevopsFlow({
     getBroker: () => getOptionalBroker(ctx),
     processEnv: baseEnv,
   });
+  const cliTarget = resolveHeluoForgeTarget({ env: baseEnv, platform, fs });
+  const cliTargetEnv = withHeluoForgeEnv({
+    env: baseEnv,
+    platform,
+    target: cliTarget,
+    session: hostSessionOf(baseEnv, platform),
+  });
   const ports = runtime === null
     ? null
-    : createPorts({ ctx, runtime, execFile, now, resolveChildEnv, processEnv: baseEnv });
+    : createPorts({ ctx, runtime, execFile, now, resolveChildEnv, processEnv: baseEnv, env: cliTargetEnv });
   const reader = createDevopsReader({
     ports,
     reason: unavailableReason ?? FLOW_REASONS.CONFIG_MISSING,

@@ -487,7 +487,7 @@ export interface IamView {
 
 #### 5.5.2 CLI 访问规范与退出码
 
-- **会话选择**。`heluo-forge [--session web|desktop] auth whoami|token [--json]`。前置选项优先；省略时，`HELUO_IAM_DESKTOP=1` 固定选桌面，其余先校验桌面安装与绑定，未通过才检查 Web。选定后，账号状态、令牌与错误只来自该端；未登录、调用环境冲突或在途绑定失效也不换端。额外参数或非法选项在打开凭据库前返回 64。`whoami` 始终读取本地记录，取票可按配置使用所选端的 Host 桥接。
+- **会话选择**。`heluo-forge [--session web|desktop] auth whoami|token [--json]`。前置选项优先；其次是 `HELUO_FORGE_SESSION=web|desktop`（插件拉起 `dop`、`gh` 时按宿主形态注入，非法值退出 64，不回落另一端）；再次 `HELUO_IAM_DESKTOP=1` 固定选桌面，其余先校验桌面安装与绑定，未通过才检查 Web。选定后，账号状态、令牌与错误只来自该端；未登录、调用环境冲突或在途绑定失效也不换端。额外参数或非法选项在打开凭据库前返回 64。`whoami` 始终读取本地记录，取票可按配置使用所选端的 Host 桥接。
 - **用户级安装**。命令调用所选安装登记的 Node 和 IAM 脚本。Host 按物理 profile 核对登记，激活时先使旧代号失效。同一 profile 的企业底座和 IAM 就绪且生效策略通过核验后发布回执。Host 正常退出后，有效回执仍可供离线读取。启动器核对安装、配置、策略和数据及密钥目录的物理标识，向子进程传递规范凭据路径。所选端不可用或绑定与调用环境冲突时退出 4，stdout 为空。读取完成后再次校验，采用结果前在登记锁内复核安装、绑定代号和物理目录。[分发与会话选择方案](../../plans/2026-12-04-iam-cli-distribution.md)
 - **管理写入**。用户级 `client-secret set/replace` 在读取 stdin 前确认当前凭据包提供受管写入接口。读取后持所选端的安装维护锁及 Host 绑定锁，并在写事务内复核安装回执、IAM 入口、所选绑定与物理目录。入口不兼容、接口缺失、提交证据变化或维护锁忙时退出 4，原记录保留。受管入口识别后的语法错误退出 64。
 - **绑定代号更新失败**。无旧代号或能证明旧绑定已不可用时，Host 凭据服务继续挂载，存档守卫继续保护实际数据与密钥目录。旧绑定仍可被采纳时，须持绑定锁撤销由安装器写入的 profile 登记。无法证明旧绑定已停用时，凭据插件以 `KEYCHAIN_CLI_BINDING_REVOKE_FAILED` 中断挂载。受影响的 CLI 退出 4，恢复时修复所选端的登记并重启 Host。修复撤销或不完整的登记时分配新的安装代号，旧回执不再可用。[模块验证](../verification/forge-iam.md) · [凭据插件实现](../../../packages/forge-credentials-keychain/src/cli-binding.mjs)

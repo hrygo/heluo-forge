@@ -37,6 +37,7 @@ const usage = `用法：
 
 const (
 	envDesktop       = "HELUO_IAM_DESKTOP"
+	envSession       = "HELUO_FORGE_SESSION"
 	envStore         = "HELUO_FORGE_STORE_DIRECTORY"
 	envService       = "HELUO_FORGE_KEYCHAIN_SERVICE"
 	envAccountPrefix = "HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX"
@@ -50,13 +51,12 @@ type invocation struct {
 	args       []string
 	json       bool
 	management bool
+	explicit   bool // True when the caller selected a session with --session.
 }
 
 func parseInvocation(args []string) (invocation, bool) {
 	var session string
-	if os.Getenv(envDesktop) == "1" {
-		session = "desktop"
-	}
+	explicit := false
 	if len(args) > 1 && args[0] == "client-secret" && (args[1] == "set" || args[1] == "replace") {
 		for _, arg := range args[2:] {
 			if arg == "--session" || strings.HasPrefix(arg, "--session=") {
@@ -64,12 +64,17 @@ func parseInvocation(args []string) (invocation, bool) {
 			}
 		}
 		if session == "" {
-			session = "web"
+			if os.Getenv(envDesktop) == "1" {
+				session = "desktop"
+			} else {
+				session = "web"
+			}
 		}
 		return invocation{session: session, args: args, management: true}, true
 	}
 	if len(args) > 1 && args[0] == "--session" && (args[1] == "web" || args[1] == "desktop") {
 		session = args[1]
+		explicit = true
 		args = args[2:]
 	}
 	if len(args) < 2 || len(args) > 3 || args[0] != "auth" || (args[1] != "whoami" && args[1] != "token") {
@@ -79,7 +84,7 @@ func parseInvocation(args []string) (invocation, bool) {
 	if jsonOutput && args[2] != "--json" {
 		return invocation{}, false
 	}
-	return invocation{session: session, args: args, json: jsonOutput}, true
+	return invocation{session: session, args: args, json: jsonOutput, explicit: explicit}, true
 }
 
 type diagnostic struct {
@@ -126,11 +131,24 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return report(stderr, call.json, &targetUnavailable)
 	}
 	session := call.session
+	pinned := call.explicit
+	if !call.management && !pinned {
+		if value, set := os.LookupEnv(envSession); set && value != "" {
+			if value != "web" && value != "desktop" {
+				fmt.Fprint(stderr, usage)
+				return exitUsage
+			}
+			session, pinned = value, true
+		}
+	}
+	if !call.management && !pinned && os.Getenv(envDesktop) == "1" {
+		session, pinned = "desktop", true
+	}
 	if session == "" {
 		session = "desktop"
 	}
 	target, failure := loadTarget(registryDir, session)
-	if failure != nil && call.session == "" {
+	if failure != nil && !pinned && !call.management {
 		web, webFailure := loadTarget(registryDir, "web")
 		// Only automatic selection may try Web, and only before invoking IAM.
 		// Keep the desktop diagnostic when there is no Web registration.
@@ -227,7 +245,7 @@ func resolvedEnvironment(session string, binding bindingReceipt) ([]string, bool
 			continue
 		}
 		switch key {
-		case envDesktop, envStore, envService, envAccountPrefix, envManagement,
+		case envDesktop, envSession, envStore, envService, envAccountPrefix, envManagement,
 			"NODE_OPTIONS", "NODE_PATH", "NODE_DEBUG", "NODE_DEBUG_NATIVE", "NODE_COMPILE_CACHE",
 			"NODE_V8_COVERAGE", "NODE_REDIRECT_WARNINGS", "NODE_USE_ENV_PROXY",
 			"ELECTRON_RUN_AS_NODE", "ELECTRON_NO_ASAR", "LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH":

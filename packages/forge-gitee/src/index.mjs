@@ -50,6 +50,7 @@ import { runtimeBinOf } from './cli-entry.mjs';
 import { GITEE_API_PREFIX, GITEE_CONFIG_ROUTE, createGiteeApi, toNodeRoute } from './http.mjs';
 import { createGiteeAdapter } from './gitee-adapter.mjs';
 import { createGiteeRunner, detectPersistentToken } from './gitee-cli.mjs';
+import { formatHeluoForgeWarning, hostSessionOf, resolveHeluoForgeTarget, withHeluoForgeEnv } from './heluo-forge-target.mjs';
 import {
   GITEE_CREDENTIAL_DESCRIPTOR,
   createGiteeResolveChildEnv,
@@ -273,7 +274,7 @@ function hasExplicitCliPath(snapshot, config) {
   return config !== null && typeof config === 'object' && typeof config.cliPath === 'string' && config.cliPath.trim() !== '';
 }
 
-function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = null }) {
+function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = null, cliTarget = undefined }) {
   const resolveChildEnv = ctx === null
     ? null
     : async () => {
@@ -283,8 +284,18 @@ function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = 
         });
         return resolver ? resolver() : {};
       };
+  const target = cliTarget === undefined
+    ? resolveHeluoForgeTarget({ env: process.env, platform: process.platform, fs: ENTRY_FS })
+    : cliTarget;
+  const cliTargetEnv = withHeluoForgeEnv({
+    env: process.env,
+    platform: process.platform,
+    target,
+    session: hostSessionOf(process.env, process.platform),
+  });
   const runner = createGiteeRunner({
     env: process.env,
+    envFixups: cliTargetEnv,
     timeoutMs: resolved.timeoutMs,
     // 用配置里的凭据变量名做脱敏（不是默认那一个）：换了 authEnv 也照样抹掉输出里的令牌。
     authEnv: resolved.authEnv,
@@ -535,12 +546,18 @@ export function apply(ctx, rawConfig = {}) {
   // 生效层非法时这里就抛出 `GITEE_CONFIG_INVALID`：装上了却用默认值跑，是更坏的失败。
   const initialSnapshot = access.snapshot();
   const initialConfig = runtimeConfigOf(initialSnapshot) ?? config;
+  const cliTarget = resolveHeluoForgeTarget({ env: process.env, platform: process.platform, fs: ENTRY_FS });
+  const cliWarning = formatHeluoForgeWarning(cliTarget, { product: 'forge-gitee', consumer: 'gh' });
+  if (cliWarning !== null) {
+    try { ctx.logger?.warn?.(cliWarning); } catch { /* optional diagnostic */ }
+  }
   let faces = buildFaces({
     policy,
     resolved: initialConfig === config ? resolved : resolveGiteeConfig({ config: initialConfig, env: process.env }),
     ctx,
     access,
     profileBin: hasExplicitCliPath(initialSnapshot, initialConfig) ? null : profileGiteeBin(ctx),
+    cliTarget,
   });
 
   /** 重建读面：`refresh` 让 access 重读磁盘并重新合并，再重建 runner / 两个适配器 / 门禁。 */
@@ -552,6 +569,7 @@ export function apply(ctx, rawConfig = {}) {
     faces = buildFaces({
       policy, resolved: next, ctx, access,
       profileBin: hasExplicitCliPath(refreshed, merged) ? null : profileGiteeBin(ctx),
+      cliTarget,
     });
     return previous;
   }

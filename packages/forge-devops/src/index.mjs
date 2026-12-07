@@ -35,7 +35,7 @@ import { buildDevopsTools, DEVOPS_TOOLS, FLOW_ACTIONS } from './tools.mjs';
 import { writeArtifact } from './artifacts.mjs';
 import { CONTEXT_REASONS, cardReadyFor, displayableChange, normalizeChangeRecord } from './change-context.mjs';
 import { commandFaceStatus, registerEntry } from './entry.mjs';
-import { createDevopsFlow, requestedTargetOf } from './flow.mjs';
+import { createDevopsFlow, requestedTargetOf, warnMissingHeluoForge } from './flow.mjs';
 import { requireEmployeeSession } from './employee-session.mjs';
 import { createPolicyGuard } from './policy-guard.mjs';
 import { CLI_FIELDS, CLI_ORIGINS, CLI_PAGE_HINT, CLI_REASONS, deriveSourceType } from './cli-config.mjs';
@@ -396,6 +396,7 @@ export function apply(ctx, rawConfig = {}) {
     return access.snapshot();
   };
   syncFaces();
+  if (ownedFlow && cliConfig !== null) warnMissingHeluoForge(ctx);
 
   /**
    * 就绪视图单点（r16 / D-4）：所有对外快照都经这里加一份 `readiness`。

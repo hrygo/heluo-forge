@@ -80,6 +80,7 @@
   - 读信封含 `{ provider: 'gitee', action, status, source_revision, observed_at, target, result_refs, missing_fields, detail }`；对象事实版本取 Issue `created_at`、PR `updated_at`、仓库 `last_activity_at`，清单读 `source_revision` 恒为 `null`。
   - 写动作返回四态 `done`/`failed`/`denied`/`unknown`（仅退出码 0 判 `unknown`，须回读一致才 `done`），带 6 小时进程内幂等台账与固定枚举 `next_action`；404/未找到语义归类 `ITEM_NOT_FOUND`（`mayHaveSideEffect: false`）。
 - **Windows + DSH 沙箱 `git push` 传输故障**：沙箱禁用命名管道导致 `sh -c` credential helper 失败时，仅当命中 MSYS/sh/管道崩溃特征才归类为 `AUTH_TRANSPORT_UNAVAILABLE`（`next_action: use-native-http-credential`）；普通 401/403 或孤立 `could not read Username` 仍按 `COMMAND_FAILED` 处理。严禁将 Token 嵌入远端 URL。
+- **子进程环境**：装配 runner 时按当前宿主形态注入 `HELUO_FORGE_SESSION` 与已核验的 `HELUO_FORGE_BIN`，并前置其目录到子进程 `PATH`，使 `gh auth` 能按名字调用 `heluo-forge`，不改宿主全局 `PATH`；定位失败只在装配期告警，不阻塞挂载，也不回显本机路径。
 - **策略门禁**：`policy` 为硬依赖，缺失抛 `GITEE_POLICY_UNAVAILABLE`；底座 `heluo-policy` 预置六条写动作目录（含本包 5 条写动作与 `change.clarification.write`），审计默认 `memory`（联调级），生产应改 `file`。
 
 ## 回滚
