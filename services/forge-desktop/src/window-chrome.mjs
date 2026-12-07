@@ -127,39 +127,7 @@ export function chromeInjectionCss({ platform } = {}) {
     '}',
   ];
   if (platform === 'win32') {
-    return [
-      ...noDragRule,
-      // Windows 10 omits the top 1px DWM frame border under titleBarStyle: 'hidden';
-      // draw a subtle top hairline + inner highlight so the top edge stays visible even over pure white.
-      'html[data-windows-titlebar]:not([data-fullscreen]):not([data-maximized])::before {',
-      '  content: "";',
-      '  position: fixed;',
-      '  inset: 0 0 auto 0;',
-      '  height: 1px;',
-      '  background: rgba(14, 42, 82, 0.28);',
-      '  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.72);',
-      '  pointer-events: none;',
-      '  z-index: 2147483647;',
-      '}',
-      'html[data-windows-titlebar][data-window-focused="false"]:not([data-fullscreen]):not([data-maximized])::before {',
-      '  background: rgba(14, 42, 82, 0.16);',
-      '}',
-      '@media (prefers-color-scheme: dark) {',
-      '  html[data-windows-titlebar]:not([data-fullscreen]):not([data-maximized])::before {',
-      '    background: rgba(255, 255, 255, 0.18);',
-      '    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);',
-      '  }',
-      '  html[data-windows-titlebar][data-window-focused="false"]:not([data-fullscreen]):not([data-maximized])::before {',
-      '    background: rgba(255, 255, 255, 0.10);',
-      '  }',
-      '}',
-      '@media (forced-colors: active) {',
-      '  html[data-windows-titlebar]:not([data-fullscreen]):not([data-maximized])::before {',
-      '    background: ActiveBorder;',
-      '    box-shadow: none;',
-      '  }',
-      '}',
-    ].join('\n');
+    return noDragRule.join('\n');
   }
   const rules = [
     'header, [class*="topbar" i], [class*="titlebar" i], .dcu-sb-root > :first-child, .dcu-sidebar-nav-root > :first-child {',
@@ -184,17 +152,14 @@ export function chromeInjectionCss({ platform } = {}) {
 /**
  * Script injected into the content WebContentsView on Windows so DSH's
  * built-in `[data-windows-titlebar]` layout reserves the top caption strip
- * across all columns and syncs fullscreen, maximized, and focus state, without
- * needing a preload.
+ * across all columns and clears it in fullscreen, without needing a preload.
  *
- * @param {{platform?: string, fullscreen?: boolean, maximized?: boolean, focused?: boolean}} [options]
+ * @param {{platform?: string, fullscreen?: boolean}} [options]
  * @returns {string | null}
  */
-export function chromeInjectionScript({ platform, fullscreen = false, maximized = false, focused = true } = {}) {
+export function chromeInjectionScript({ platform, fullscreen = false } = {}) {
   if (platform !== 'win32') return null;
   const isFullscreen = Boolean(fullscreen);
-  const isMaximized = Boolean(maximized);
-  const isFocused = Boolean(focused);
   return [
     '(() => {',
     '  const root = document.documentElement;',
@@ -202,8 +167,6 @@ export function chromeInjectionScript({ platform, fullscreen = false, maximized 
     "  root.dataset.windowsTitlebar = '';",
     `  root.style.setProperty('--dsh-windows-titlebar-height', '${OVERLAY_HEIGHT}px');`,
     `  root.toggleAttribute('data-fullscreen', ${isFullscreen});`,
-    `  root.toggleAttribute('data-maximized', ${isMaximized});`,
-    `  root.dataset.windowFocused = '${isFocused}';`,
     '})();',
   ].join('\n');
 }

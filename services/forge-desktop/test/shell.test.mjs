@@ -3145,22 +3145,10 @@ for (const platform of ['darwin', 'win32']) {
       window.own['enter-full-screen']();
       window.fullscreen = false;
       window.own['leave-full-screen']();
-      window.maximized = true;
-      window.own.maximize();
-      window.maximized = false;
-      window.own.unmaximize();
-      window.focused = false;
-      window.own.blur();
-      window.focused = true;
-      window.own.focus();
       assert.deepEqual(chromeScripts(), [
         chromeInjectionScript({ platform, fullscreen: false }),
         chromeInjectionScript({ platform, fullscreen: true }),
         chromeInjectionScript({ platform, fullscreen: false }),
-        chromeInjectionScript({ platform, fullscreen: false, maximized: true }),
-        chromeInjectionScript({ platform, fullscreen: false, maximized: false }),
-        chromeInjectionScript({ platform, fullscreen: false, maximized: false, focused: false }),
-        chromeInjectionScript({ platform, fullscreen: false, maximized: false, focused: true }),
       ]);
     }
     assert.deepEqual(content.bounds, { x: 0, y: 0, width: 1280, height: 800 });
@@ -3168,7 +3156,7 @@ for (const platform of ['darwin', 'win32']) {
     window.own.resize();
     assert.deepEqual(content.bounds, { x: 0, y: 0, width: 900, height: 600 });
     assert.equal(window.visible, true);
-    assert.equal(content.webContents.focusCount, platform === 'darwin' ? 2 : 3);
+    assert.equal(content.webContents.focusCount, 2);
   });
 }
 

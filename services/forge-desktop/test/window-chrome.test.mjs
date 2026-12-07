@@ -113,30 +113,22 @@ test('chromeInjectionCss sets drag region on macOS headers and clears the traffi
   assert.doesNotMatch(macCss, /padding-right/u);
 });
 
-test('on Windows injected CSS keeps interactive controls no-drag and draws a high-contrast top 1px border when windowed', () => {
+test('on Windows injected CSS only keeps interactive controls no-drag without squeezing headers or dragging sidebar rows', () => {
   const winCss = chromeInjectionCss({ platform: 'win32' });
   assert.match(winCss, /-webkit-app-region:\s*no-drag/u);
   assert.doesNotMatch(winCss, /-webkit-app-region:\s*drag/u);
   assert.doesNotMatch(winCss, /padding-right/u);
   assert.doesNotMatch(winCss, /padding-top:\s*38px/u);
-  assert.match(winCss, /html\[data-windows-titlebar\]:not\(\[data-fullscreen\]\):not\(\[data-maximized\]\)::before/u);
-  assert.match(winCss, /data-window-focused="false"/u);
-  assert.match(winCss, /prefers-color-scheme:\s*dark/u);
-  assert.match(winCss, /forced-colors:\s*active/u);
 });
 
-test('chromeInjectionScript enables DSH Windows titlebar layout, fullscreen, maximized and focus state only on win32', () => {
+test('chromeInjectionScript enables DSH Windows titlebar layout and fullscreen state only on win32', () => {
   const winNormal = chromeInjectionScript({ platform: 'win32', fullscreen: false });
   assert.match(winNormal, /dataset\.windowsTitlebar\s*=\s*''/u);
   assert.match(winNormal, new RegExp(`--dsh-windows-titlebar-height',\\s*'${OVERLAY_HEIGHT}px'`, 'u'));
   assert.match(winNormal, /toggleAttribute\('data-fullscreen',\s*false\)/u);
-  assert.match(winNormal, /toggleAttribute\('data-maximized',\s*false\)/u);
-  assert.match(winNormal, /dataset\.windowFocused\s*=\s*'true'/u);
 
-  const winState = chromeInjectionScript({ platform: 'win32', fullscreen: true, maximized: true, focused: false });
-  assert.match(winState, /toggleAttribute\('data-fullscreen',\s*true\)/u);
-  assert.match(winState, /toggleAttribute\('data-maximized',\s*true\)/u);
-  assert.match(winState, /dataset\.windowFocused\s*=\s*'false'/u);
+  const winFull = chromeInjectionScript({ platform: 'win32', fullscreen: true });
+  assert.match(winFull, /toggleAttribute\('data-fullscreen',\s*true\)/u);
 
   for (const platform of ['darwin', 'linux', 'freebsd', '', undefined]) {
     assert.equal(chromeInjectionScript({ platform }), null);
