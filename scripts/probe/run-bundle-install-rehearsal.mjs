@@ -315,6 +315,12 @@ async function activateInstalled(label, host) {
       return entry?.options.name === packageName && entry.moduleNamespace === await import(expected);
     }));
     record(`${label}-suite-members-mount-from-own-tarball`, anchored.every(Boolean), { ids: suiteMembers.map(([id]) => id), anchored });
+    // Plugin-page identity: a path-shaped row name is rewritten to an absolute
+    // file URL and loses package metadata, so the page falls back to that path.
+    const suiteMeta = suiteMembers.map(([, packageName]) => [packageName,
+      ctx.get('pluginPackages').metaOf(packageName, pathToFileURL(join(engineeringInstalledPath, 'package.json')).href)]);
+    record(`${label}-suite-members-expose-package-meta`,
+      suiteMeta.every(([, meta]) => meta?.title !== undefined), { meta: suiteMeta.map(([name, meta]) => ({ name, title: meta?.title })) });
     const baseStatus = ctx.get('forgeEnterpriseBase');
     record(`${label}-real-loader-instantiates-members`, mounted && phases.every((entry) => entry.phase === 2 /* FiberState.ACTIVE */),
       { resolved, phases, fixture: 'isolated credential store with synthetic data; no enterprise identity or network' });
