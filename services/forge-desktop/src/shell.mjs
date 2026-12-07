@@ -848,6 +848,9 @@ export function startShell(electron, options) {
     if (!context.updater || context.quitting || context.checkingUpdate || context.retryingUpdate || context.updateOperation) {
       return null;
     }
+    if (!manual && (context.updateReady || context.updateForce || context.updateFeedback !== null)) {
+      return null;
+    }
     context.checkingUpdate = true;
     if (manual) refreshTray();
     try {
@@ -867,6 +870,7 @@ export function startShell(electron, options) {
         await stageDownloadedUpdate();
         if (manual && context.updateReady) revealUpdateNotice();
       } else if (checked?.status === 'idle') {
+        context.updateReady = false;
         context.updateFeedback = null;
         updatePresentation();
         if (manual && context.window) {
@@ -878,14 +882,26 @@ export function startShell(electron, options) {
           });
         }
       } else {
-        updateDownloadFailed(checked?.error?.code ?? 'UPDATE_CHECK_FAILED');
-        if (manual) revealUpdateNotice();
+        const code = checked?.error?.code ?? 'UPDATE_CHECK_FAILED';
+        context.updateReady = false;
+        if (manual) {
+          updateDownloadFailed(code);
+          revealUpdateNotice();
+        } else {
+          log.warn('update.check-failed', { code, trigger: 'periodic' });
+        }
       }
       return checked;
     } catch (error) {
       if (!context.quitting) {
-        updateDownloadFailed(error?.code ?? 'UPDATE_CHECK_FAILED');
-        if (manual) revealUpdateNotice();
+        const code = error?.code ?? 'UPDATE_CHECK_FAILED';
+        context.updateReady = false;
+        if (manual) {
+          updateDownloadFailed(code);
+          revealUpdateNotice();
+        } else {
+          log.warn('update.check-failed', { code, trigger: 'periodic' });
+        }
       }
       return null;
     } finally {
@@ -1647,7 +1663,7 @@ export function startShell(electron, options) {
       enabled: context.cliRepair === null && context.firstRunInstall === null && !context.quitting,
       click: () => void repairCli({ notify: true }),
     }];
-    const checkUpdate = context.updater ? [{
+    const checkUpdate = context.updater && !context.updateForce ? [{
       label: context.checkingUpdate ? '正在检查更新…' : '检查更新',
       enabled: !context.checkingUpdate && !context.updateOperation && !context.retryingUpdate && !context.quitting,
       click: () => void runUpdateCheck({ manual: true }),

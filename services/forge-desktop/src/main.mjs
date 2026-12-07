@@ -20,7 +20,7 @@ import * as electron from 'electron';
 import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
-import { isManagedDebSecretSource, locateEnterpriseAssets, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
+import { isManagedDebSecretSource, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { probeIam } from './iam-probe.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
@@ -157,6 +157,7 @@ async function main() {
     log: SHELL_LOG.path(),
   });
   const loadInstaller = (path) => import(pathToFileURL(path).href);
+  const loadBundledInstaller = async () => await import('./init-enterprise-plugin.mjs');
   const exec = (...args) => {
     const env = requireResolvedEnv();
     return embeddedExec({ command: process.execPath, entry: EMBEDDED_ENTRY, env })(...args);
@@ -226,7 +227,7 @@ async function main() {
         exec: (bin, args, options) => exec(bin, args, { ...options, signal }),
         verifyInstalled: async (input) => {
           signal.throwIfAborted();
-          const { verifyInstalledFoundation } = await import('./init-enterprise-plugin.mjs');
+          const { verifyInstalledFoundation } = await loadBundledInstaller();
           signal.throwIfAborted();
           return verifyInstalledFoundation(input);
         },
@@ -242,16 +243,34 @@ async function main() {
     probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
     resolveUpdater,
     prepareDesktopRollback: async () => {
-      const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
-      const installer = await loadInstaller(assets.installerPath);
-      if (typeof installer.runInit !== 'function') return;
-      const env = resolvedEnv ?? await environmentForChildren();
-      const outcome = await installer.runInit({
-        argv: ['--prepare-desktop-rollback', '--profile', PROFILE, '--maintenance', '--json'],
-        env,
-      });
-      if (outcome?.code !== 0 || outcome?.result?.status !== 'desktop-rollback-prepared') {
-        fail('UPDATE_ROLLBACK_PREPARE_FAILED', outcome?.result?.reason || 'failed to prepare desktop rollback archives');
+      try {
+        const { runInit } = await loadBundledInstaller();
+        const env = resolvedEnv ?? await environmentForChildren();
+        const outcome = await runInit({
+          argv: ['--prepare-desktop-rollback', '--profile', PROFILE, '--maintenance', '--json'],
+          env,
+        });
+        if (outcome?.code !== 0 || outcome?.result?.status !== 'desktop-rollback-prepared') {
+          const innerCode = outcome?.result?.error?.code;
+          const innerMessage = outcome?.result?.error?.message || 'failed to prepare desktop rollback archives';
+          if (innerCode === 'ROLLBACK_UNAVAILABLE') {
+            SHELL_LOG.warn('update.rollback-prep-skipped', { code: innerCode, message: innerMessage });
+            return;
+          }
+          SHELL_LOG.warn('update.rollback-prep-failed', { ...(innerCode ? { code: innerCode } : {}), message: innerMessage });
+          fail('UPDATE_ROLLBACK_PREPARE_FAILED', innerMessage);
+        }
+      } catch (error) {
+        if (error?.code === 'UPDATE_ROLLBACK_PREPARE_FAILED') throw error;
+        if (error?.code === 'ROLLBACK_UNAVAILABLE') {
+          SHELL_LOG.warn('update.rollback-prep-skipped', { code: error.code, message: error.message });
+          return;
+        }
+        SHELL_LOG.warn('update.rollback-prep-failed', {
+          ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+          message: error?.message ?? String(error),
+        });
+        fail('UPDATE_ROLLBACK_PREPARE_FAILED', error?.message ?? 'failed to prepare desktop rollback archives');
       }
     },
     applyZipUpdate: (zipPath, { beforeHandoff }) => applyWindowsZipUpdate({ zipPath, beforeHandoff }),

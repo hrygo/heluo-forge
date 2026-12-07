@@ -592,8 +592,6 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     ...(now === undefined ? {} : { now }),
     ...(probeIam === undefined ? {} : { probeIam }),
     allowMockIam,
-    ...(spawnInstaller === undefined ? {} : { spawnInstaller }),
-    ...(applyZipUpdate === undefined ? {} : { applyZipUpdate }),
     ...(prepareDesktopRollback === undefined ? {} : { prepareDesktopRollback }),
     ...(updateCheckIntervalMs === undefined ? {} : { updateCheckIntervalMs }),
     ...(allowedHttpOrigin === undefined ? {} : { allowedHttpOrigin }),
@@ -4923,4 +4921,80 @@ test('periodic background check and tray manual check detect updates and report 
   assert.equal(notice.fileLoads.at(-1).query.phase, 'ready');
   assert.equal(notice.fileLoads.at(-1).query.version, '0.3.0');
   assert.equal(notice.fileLoads.at(-1).query.primary, 'install');
+});
+
+test('periodic check skips when update is already ready and does not show download-error on network failure', async (t) => {
+  let checks = 0;
+  let shouldFail = true;
+  let state = { status: 'idle', currentVersion: '0.2.0', downloadedPath: null };
+  const updater = {
+    getState: () => state,
+    getAction: () => (state.status === 'ready' ? 'install-nsis' : null),
+    getScopeKey: () => 'https://update.corp.example|stable',
+    checkForUpdates: async () => {
+      checks += 1;
+      if (checks === 1) return { status: 'idle' };
+      if (shouldFail) {
+        state = { status: 'error', currentVersion: '0.2.0', downloadedPath: null, error: { code: 'UPDATE_HTTP_ERROR' } };
+        return state;
+      }
+      return { status: 'available', available: { version: '0.3.0', force: false } };
+    },
+    downloadUpdate: async () => {
+      state = { status: 'ready', currentVersion: '0.2.0', downloadedPath: '/tmp/setup.exe', available: { version: '0.3.0', force: false } };
+      return state;
+    },
+    openUpdatePackage: async () => ({ action: 'reveal-nsis', path: '/tmp/setup.exe' }),
+    applyUpdate: async () => ({ action: 'nsis-install', path: '/tmp/setup.exe', processId: 1 }),
+  };
+
+  const fx = world(t, {
+    appVersion: '0.2.0',
+    updatePage: '/brand/update.html',
+    updateStatePath: join(temp(t), 'updates', 'notice.json'),
+    updateCheckIntervalMs: 25,
+    updater,
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.ok(checks >= 2, 'periodic check ran at least once');
+  assert.equal(fx.views[1], undefined, 'periodic check failure must not surface download-error notice');
+
+  // Once an available update is staged (updateReady === true), further periodic ticks skip checkForUpdates.
+  shouldFail = false;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.phase, 'ready');
+  const checksWhenReady = checks;
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(checks, checksWhenReady, 'periodic check must skip when updateReady is already true');
+});
+
+test('forced update hides tray manual check and status page renders rollback problem on prep failure', async (t) => {
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  const fx = world(t, {
+    updater: readyUpdate('install-nsis', {
+      target: '0.5.0',
+      force: true,
+      apply: async ({ stopRuntime }) => {
+        await stopRuntime();
+        return { action: 'nsis-install', path: '/tmp/setup.exe', processId: 1 };
+      },
+    }),
+    prepareDesktopRollback: async () => {
+      throw Object.assign(new Error('cannot stage rollback archive'), { code: 'UPDATE_ROLLBACK_PREPARE_FAILED' });
+    },
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  await tick();
+  assert.equal(fx.trays[0].menu.find((item) => item.label === '检查更新'), undefined, 'forced update gate must hide manual check');
+
+  fx.answerNext(0);
+  const page = fx.windows[0].page.webContents;
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-apply-update`, true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(page.fileLoads.at(-1).query.updatePhase, 'apply-error');
+  assert.equal(page.fileLoads.at(-1).query.updateProblem, 'rollback');
+
+  const statusHtml = readFileSync(resolve('services/forge-desktop/resources/status.html'), 'utf8');
+  assert.ok(statusHtml.includes("['rollback', '无法保留旧版回滚归档，请确认磁盘空间与目录权限后重试。']"));
 });
