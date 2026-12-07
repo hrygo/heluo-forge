@@ -1,0 +1,83 @@
+---
+name: produce-promo-video
+description: 端到端制作小原办公系列 16:9 电影级宣传片。覆盖选题与分镜脚本创作、Google Vids 电影级空镜提示词生成（人工交接点）、双声线配音与毫秒级音画字幕对齐、Apple Keynote 级本地 UI 精绘、Apple Silicon GPU 加速压制与双母带 QA 验收；不用于纯文字文案润色或非视频类设计任务。
+---
+
+# 小原办公系列宣传片端到端制作
+
+本技能将《小原办公》系列宣传片制作标准化为 6 个阶段：除 **Google Vids 电影级空镜由人工按提示词生成并放回目录** 外，其余脚本创作、配音生成、音画锁死、本地精绘、混音压制与抽帧验收均由代理与本机 `scripts/promo-kit/` 工具包自动完成。完整工程规范与底层 API 见 [宣传片标准 SOP](../../../scripts/promo-kit/SOP.md)。
+
+## 品牌与母带硬性红线
+
+- **主品牌唯一名称**：**小原办公（XiaoYuan Work）**；子品牌按官方规范命名（如「小原智囊 · XiaoYuan Crew」）。严禁出现 `小原爱办公`、`小芳办公` 或未授权行业词。
+- **官方无损资产**：主标固定使用 `docs/assets/branding/cyber-long/primary/lockup-horizontal-light.png`，子品牌与组件图标取自 `docs/assets/branding/cyber-long/`；系列尾板底图（默认 `output/S11-outro-family-16x9.png`）与系列 BGM（默认 `output/video.mp4`，*Blueprints of Ambition*）为本地共享构建资产（未纳入 Git 版本控制，可通过 `project.json` 覆盖路径，`build_master.sh` 会自动做前置存在性校验；长期复用建议将尾板模板归档至 `docs/assets/branding/`）。严禁重绘畸变或给透明图标硬加廉价纯色圆底。
+- **母带技术标准**：`1920×1080`（16:9）、`30fps`、`BT.709`、`48kHz Stereo`、综合响度 `-16 LUFS`（`TP -1.5 dBTP`）、`+faststart`；固定交付字幕母带（`*-zh-1080p.mp4`）与无字幕净版（`*-clean-1080p.mp4`），并通过 `E00` 0.40s 首帧封面 + MP4 `attached_pic` 双保险确保微信/企微封面正确显示。
+
+## 阶段 1：选题拆解与分镜脚本创作
+
+1. 读取目标子品牌或功能模块的产品文档、架构设计与原型（优先核对 `docs/` 权威真源），提炼 3–5 个可验证的核心价值点与关键指标。
+2. 按**弹性叙事骨架**起草《编导分镜与配音脚本》（保存至 `output/<slug>/edit-sheet.md`），依据片长（30s–60s 轻快体验片 / 60s–110s 旗舰发布片）与产品属性自由拼装：
+   - **必选核心三幕**：
+     - **场景痛点引入**：真实业务摩擦、高频工作场景或待解决的核心矛盾。
+     - **产品亮相与核心体验实演**：子品牌/功能登场，演示客户端真实可感知的交互流与结果交付。
+     - **家族收尾与行动号召**：系列统一尾板高亮点亮当前子品牌 + 渐变 CTA 胶囊。
+   - **预留可选分镜模块（按卖点按需选配，不强制全选）**：
+     - **定位破局与边界澄清镜**：厘清与既有能力的分工边界（适合新形态产品，如小原智囊、小原工坊）。
+     - **效率对比与量化实测镜**：新旧流程耗时、操作步数或质量指标同屏对比（适合提效/办公体验类产品）。
+     - **多角色/多场景快切镜**：展示不同岗位（研发、测试、运营、管理等）的一句话高频用法（适合通用协同类产品）。
+     - **跨模块生态联动镜**：展示与小原代码、邮件、聊天、记忆、工坊等兄弟能力的数据与流程接续。
+     - **工程底座与安全治理镜**：底层架构、隔离机制、性能压测与零信任合规底线（适合平台级/安全类产品，如小原智囊、小原守护）。
+     - **实战案例与试点成效镜**：真实业务闭环、试点团队反馈或关键落地成果（适合推广宣贯与里程碑发布片）。
+3. 严格划分画面制作分工：
+   - **Google Vids（Omni）负责**：人物实拍感办公场景、3D 空间/晶格/光流/安全护盾等电影级宏观空镜。
+   - **本机 `promo_kit` 负责**：所有中文 UI 界面、桌面交互动效、毛玻璃信息卡、数据对比条、官方 Logo 徽章与尾板。
+4. 编写配音台词：纯中文、口语化有节奏、每条字幕切片严格控制在 26 字以内；默认采用双声线（`Charon` 沉稳男声主旁白 + `Zephyr` 小原女声品牌亮相与收尾）。
+
+## 阶段 2：Google Vids 电影级空镜方案（唯一人工交接点）
+
+1. 为每个需要 Vids 生成的镜头输出即拷即用的英文 Prompt（明确 `16:9 1080p`、统一瓷白/冷灰/科技蓝美术基调、主体构图、慢推/平移运镜，并显式约束 **no text, no subtitles, no UI overlays, no watermarks**，避免 AI 生成乱码汉字）。
+2. 向用户交付 Prompt 清单与目标存放路径 `output/<slug>/vids_raw/V01.mp4 ...`，请用户手工在 Google Vids 中生成并导出至该目录。
+3. **并行推进不空等**：在用户生成 Vids 素材期间，立即并行完成阶段 3 的配音生成与阶段 4 的封面设计、本地 UI 精绘脚本编写。
+
+## 阶段 3：配音生成与毫秒级音画锁死
+
+1. 调用语音合成能力生成完整配音母带并保存至 `output/<slug>/raw_voiceover.wav`。
+2. 检测配音静音边界，记录每镜台词的精确起止时间 `src_start` / `src_end`。**严禁把超长配音硬塞进固定时长视频**——必须以自然语速反推每镜 `duration`，将 `atempo` 严格控制在 `0.95 ~ 1.06`。
+3. 复制 [项目配置模板](../../../scripts/promo-kit/project.template.json) 为 `output/<slug>/project.json`，填入每镜时长、配音切片、字幕占比权重与 SFX 节点，执行对齐脚本（内置溢出断言）：
+
+```bash
+python3 scripts/promo-kit/sync_audio_srt.py output/<slug>/project.json
+```
+
+## 阶段 4：封面与 Apple Keynote 级本地场景精绘
+
+在 `output/<slug>/scripts/render_scenes.py` 中直接复用 `scripts/promo-kit/promo_kit/`（`engine.py`、`ui.py`、`sfx.py`），严格遵守以下 6 条视觉铁律：
+
+- **原生字体与零豆腐块**：只用 `f_bold` / `f_med` / `f_reg`（原生 macOS PingFang SC）与 `f_mono`（Menlo）；禁用 Unicode 符号，统一用 `draw_check` / `draw_warn_tri` / `draw_chevron_*` 或官方无损 PNG。
+- **零抖动**：所有推拉缩放用 `subpixel_zoom()`，所有 Vids 变速用 `smooth_retime_frames()`。
+- **真毛玻璃**：所有半透明浮层用 `draw_frosted_card()`（真实高斯模糊底层像素 + `Image.alpha_composite`），严禁直接在 RGBA 画布上覆写半透明填充。
+- **数学精准居中**：所有胶囊、按钮、标签、CTA 文字必须用 `draw_centered_text()` / `draw_centered_v_text()`。
+- **尾板旧元素预擦除**：复用 `S11-outro-family-16x9.png` 时，必须在缩放前先擦除原图底部旧按钮，再将新的 `draw_gradient_pill()` 直接烘焙到底图上从第 0 帧同步缩放，严禁延迟淡入导致切镜闪现旧文字。
+- **微信首帧封面**：调用 `render_cover_leadin()` 生成 `E00_cover_1080p.mp4`（0.40s = 7 帧静止封面 + 5 帧溶入首镜）。
+
+## 阶段 5：GPU 加速渲染与双母带合成
+
+待 `output/<slug>/vids_raw/` 素材齐全后，依次渲染全部分镜并运行通用母带合成脚本：
+
+```bash
+python3 output/<slug>/scripts/render_scenes.py
+bash scripts/promo-kit/build_master.sh output/<slug>/project.json
+```
+
+- 在本机 macOS 终端运行时自动启用 **PyTorch MPS GPU** 与 **Apple Silicon `h264_videotoolbox`** 硬件编码；在沙盒或无 GPU 环境下自动无损回退 `libx264 -crf 14/15`。
+- 字幕统一由 `scripts/promo-kit/burn_subtitles.py` 压制为圆角午夜蓝 PingFang SC Medium 胶囊（底部安全区 `y=988..1044`，0.10s 淡入淡出，纯中文）。
+
+## 阶段 6：自动化 QA 抽帧验收与交付
+
+`build_master.sh` 会自动执行 `ffprobe` 校验并在 `output/<slug>/assets/qa_frames/` 抽取封面帧及每镜 `+0.2s` 切入帧与中点帧。交付前必须逐项目检确认：
+
+1. `qa_00_cover.png` 为完整品牌封面，且 `ffprobe` 确认存在 `png` `attached_pic` 流。
+2. 所有 `qa_*_entry_*.png` 切镜瞬间无旧底图闪现、无文字重影。
+3. 所有主标/子品牌图标无误用、无畸变、无禁用词。
+4. 所有中文锐利无豆腐块，按钮/胶囊/CTA 严格居中，毛玻璃质感干净通透。
+5. 字幕位于底部安全区不遮挡主内容，音画与字幕毫秒级同步，双母带时长与技术规格完全一致。
