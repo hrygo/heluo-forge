@@ -33,6 +33,9 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
     await iamLogin.cancel();
+    // The Coremail check reads the package; it is ended before the app leaves.
+    const stoppingCoremail = bridge.stopCoremailTask();
+    if (stoppingCoremail !== null) await stoppingCoremail;
     // The service was asked to leave already, or it has left. The user is not
     // kept waiting on it: after `failureStopWaitMs` the failure is shown anyway.
     if (context.workspace.runtime !== null && context.workspace.runtimeStopAttempted !== context.workspace.runtime) {
@@ -91,6 +94,8 @@ export function createLifecycleController({ electron, options, context, log, now
       await Promise.race([droppedVerification, wait]);
       clearTimeout(timer);
     }
+    const stoppingCoremail = bridge.stopCoremailTask();
+    if (stoppingCoremail !== null) await stoppingCoremail;
     if (cliRepairing !== null) await cliRepairing;
     // The app leaves only once the web profile has. A stop that never completes keeps the app alive.
     if (context.workspace.runtime !== null) await context.workspace.runtime.stop();

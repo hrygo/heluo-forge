@@ -34,19 +34,25 @@
  *     (--config <file> | --config-from-env) [--repo-root <dir>] [--license <SPDX>] \
  *     [--with-engineering] [--desktop-plugins-config <file> | --xiaoyuan-config-from-env] \
  *     [--notes <file>] [--previous-issuer <issuer>]... \
- *     [--allow-dirty] [--json]
+ *     [--allow-dirty] [--json] [--coremail-build <trusted-private-recipe.mjs>]
+ *   Controlled modes read HELUO_COREMAIL_BUILD_INPUT unless a trusted recipe is supplied.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
+  constants,
   copyFileSync,
+  cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -54,7 +60,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   ENVIRONMENTS,
@@ -70,6 +76,10 @@ import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { writeBundleTarball } from './lib/bundle-write.mjs';
+import { COREMAIL_LAUNCHER_FILES } from './init-enterprise-plugin.mjs';
+import { canonicalJson } from './lib/coremail-host/coremail-installation.mjs';
+import { verifyCoremailReleaseLock } from './lib/coremail-release.mjs';
+import { coremailActionsInput } from './lib/coremail-actions-input.mjs';
 import { readDshVersion } from './lib/dsh-version.mjs';
 import {
   buildConfig,
@@ -79,8 +89,8 @@ import {
   resolveBundleConfig,
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
-import { configTextFromEnv, desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv } from './lib/release-config.mjs';
-import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
+import { configTextFromEnv, DESKTOP_UPDATE_CONFIG_FILE, desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv } from './lib/release-config.mjs';
+import { assertOutsideDirectory, sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
 
 export const EMPLOYEE_PACKAGE_SCHEMA = 'heluo-employee-package/1';
@@ -174,6 +184,7 @@ export function parseArguments(argv) {
     ['--repo-root', 'repoRoot'],
     ['--license', 'license'],
     ['--notes', 'notes'],
+    ['--coremail-build', 'coremailBuild'],
   ]);
   const FLAGS = {
     '--config-from-env': 'configFromEnv',
@@ -383,6 +394,17 @@ function isDirty(root) {
   }
 }
 
+function isCleanCheckoutAt(root, commit) {
+  try {
+    const head = execFileSync('git', ['-C', root, 'rev-parse', '--verify', 'HEAD'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return head === commit && !isDirty(root);
+  } catch {
+    return false;
+  }
+}
+
 function hostVersion(root) {
   try {
     return readDshVersion(root);
@@ -406,7 +428,7 @@ function filesOf(root) {
 }
 
 function sumsOf(root, files) {
-  return `${files.map((file) => `${sha256(readFileSync(join(root, file)))}  ${file}`).join('\n')}\n`;
+  return `${files.map((file) => `${sha256OfFile(join(root, file))}  ${file}`).join('\n')}\n`;
 }
 
 /** Hash a file in bounded memory: the archive can be hundreds of megabytes. */
@@ -436,11 +458,15 @@ function assertDestinationFree(output, archive) {
  *
  * @param {{tag: string, output: string, config?: object, configPath?: string, env?: object,
  *   repoRoot?: string, license?: string, withEngineering?: boolean, desktopPluginsConfig?: string, xiaoyuanEnv?: object, previousIssuers?: string[],
- *   allowDirty?: boolean, zipCommand?: string,
+ *   allowDirty?: boolean, privateBuild?: number, zipCommand?: string,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function, buildCliLaunchersImpl?: Function}} input
  *   The `*Impl` options are injection points for tests.
  */
 export function buildEmployeePackage(input) {
+  return assembleEmployeePackage(input);
+}
+
+function assembleEmployeePackage(input, coremail) {
   const root = resolve(input.repoRoot ?? repo);
   const buildPublic = input.buildPublicReleaseImpl ?? buildPublicRelease;
   const buildDeliveryOf = input.buildDeliveryImpl ?? buildDelivery;
@@ -468,6 +494,11 @@ export function buildEmployeePackage(input) {
     const release = readReleaseManifest(built.manifest);
     if (release.tag !== input.tag) fail('TAG_MISMATCH', `the plugin release was built for ${release.tag}, not ${input.tag}`);
     if (release.entry.name !== ENTERPRISE_ENTRY) fail('SOURCE_INVALID', `the plugin release is ${release.entry.name}, not ${ENTERPRISE_ENTRY}`);
+    if (coremail && (coremail.batch.tag !== release.tag || coremail.batch.sourceCommit !== release.commit
+        || coremail.batch.privateBuild !== (input.privateBuild ?? 1) || isDirty(root))) {
+      fail('COREMAIL_BUILD_MISMATCH', 'the approved component belongs to a different employee build');
+    }
+    const coremailRelease = coremail?.release;
 
     const delivery = buildDeliveryOf({
       publicPath: built.tarball,
@@ -477,7 +508,11 @@ export function buildEmployeePackage(input) {
       requireVersionChange: false,
       output: content,
       toolRoot: repo,
-      confirm: planDigest({ publicSha256: release.artifact.sha256, version: pluginVersion, config, platforms: SUPPORTED_PLATFORMS }),
+      confirm: planDigest({
+        publicSha256: release.artifact.sha256, version: pluginVersion, config,
+        platforms: SUPPORTED_PLATFORMS, coremail: coremailRelease,
+      }),
+      coremail: coremailRelease,
       embedClientSecret: true,
       withCliGuide: true,
       previousIssuers,
@@ -521,7 +556,7 @@ export function buildEmployeePackage(input) {
 
     const desktopUpdate = input.env !== undefined ? desktopUpdateConfigFromEnv(input.env) : null;
     if (desktopUpdate !== null) {
-      writeFileSync(join(content, 'desktop-update.json'), stableJson(desktopUpdate));
+      writeFileSync(join(content, DESKTOP_UPDATE_CONFIG_FILE), stableJson(desktopUpdate));
     }
     const desktopIam = desktopIamConfigFromConfig(config);
     if (desktopIam !== null) {
@@ -532,6 +567,12 @@ export function buildEmployeePackage(input) {
     const desktopPresentation = input.env === undefined ? null : desktopPresentationConfigFromEnv(input.env);
     if (desktopPresentation !== null) {
       writeFileSync(join(content, 'desktop-presentation.json'), stableJson(desktopPresentation));
+    }
+    if (coremail) {
+      const components = join(content, 'components');
+      mkdirSync(components);
+      cpSync(coremail.directory, join(components, 'coremail'), { recursive: true, errorOnExist: true, force: false });
+      stageCoremailLauncher(content, join(repo, 'scripts'), coremailRelease);
     }
 
     const cli = assembleCliAssets({
@@ -553,6 +594,7 @@ export function buildEmployeePackage(input) {
       configKeys: desktopUpdate !== null ? [...delivery.configKeys, 'desktopUpdate'] : delivery.configKeys,
       clientSecretEmbedded: delivery.clientSecretEmbedded,
       discovery: DISCOVERY_NOT_RUN,
+      ...(coremailRelease ? { coremail: coremailRelease } : {}),
     };
     writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), stableJson(result));
 
@@ -583,6 +625,142 @@ export function buildEmployeePackage(input) {
     return { ...result, output, archive, archiveSha256 };
   } finally {
     rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+export function stageCoremailLauncher(content, sourceDirectory, { enterpriseProfileSha256, recipientPolicySha256, closureSha256 }) {
+  const config = { enterpriseProfileSha256, recipientPolicySha256, closureSha256 };
+  if (Object.values(config).some((digest) => !/^[a-f0-9]{64}$/u.test(digest ?? ''))) coremailBuildInvalid();
+  const installer = join(content, 'installer');
+  mkdirSync(join(installer, 'lib'));
+  const pins = Object.fromEntries(COREMAIL_LAUNCHER_FILES.map((member) => {
+    const destination = join(content, member);
+    copyFileSync(join(sourceDirectory, relative('installer', member)), destination, constants.COPYFILE_EXCL);
+    const bytes = readFileSync(destination);
+    return [member, { bytes: bytes.length, sha256: sha256(bytes) }];
+  }));
+  const entry = join(installer, 'init-enterprise-plugin.mjs');
+  const source = readFileSync(entry, 'utf8');
+  const marker = 'const COREMAIL_LAUNCHER_PINS = null;';
+  const at = source.indexOf(marker);
+  if (at < 0 || at !== source.lastIndexOf(marker)) {
+    fail('COREMAIL_BUILD_INVALID', 'the employee installer cannot bind the Coremail launcher');
+  }
+  writeFileSync(entry, source.replace(marker, `const COREMAIL_LAUNCHER_PINS = ${JSON.stringify({ files: pins, config })};`));
+}
+
+function coremailBuildInvalid() {
+  fail('COREMAIL_BUILD_INVALID', 'the approved target files or Coremail profile are invalid');
+}
+
+function copyCoremailMaterial(directory, target, { name, bytes, sha256: checksum }, purpose) {
+  if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name)
+      || !Number.isSafeInteger(bytes) || bytes <= 0 || !/^[a-f0-9]{64}$/u.test(checksum ?? '')) coremailBuildInvalid();
+  const source = join(directory, name);
+  const destination = join(target, name);
+  if (!lstatSync(source, { throwIfNoEntry: false })?.isFile()) coremailBuildInvalid();
+  copyFileSync(source, destination, constants.COPYFILE_EXCL);
+  if (statSync(destination).size !== bytes || sha256OfFile(destination) !== checksum) coremailBuildInvalid();
+  return { file: name, bytes, sha256: checksum, purpose };
+}
+
+function stageCoremailTarget(destination, verifiedInput, proof, profileBytes, policyBytes) {
+  const { lock, target, directory } = verifiedInput;
+  const { envelope, result } = proof;
+  const spec = envelope?.payload?.spec;
+  if (envelope?.key_id !== proof.keyId || spec?.target !== target || result?.evidence !== 'native'
+      || result.runtime?.dsh_mail?.version !== lock.version || !result.runtime?.managed?.protocol) coremailBuildInvalid();
+  const { platform, application, signed_index: index, dsh_market: plugin } = result.runtime.assets ?? {};
+  const sums = lock.assets.find(({ name }) => name === 'SHA256SUMS');
+  const { managed, node, chromium, native } = result.materials ?? {};
+  const products = { platform, application, index, plugin, sums, node: node?.artifact, chromium: chromium?.artifact,
+    native: native?.artifact, distribution: spec.distribution, targetReceipt: spec.target_receipt };
+  if (managed != null) products.managed = managed.artifact;
+  const copied = new Map();
+  function addMaterial(purpose, asset) {
+    if (!asset) coremailBuildInvalid();
+    const name = asset.name ?? asset.file;
+    const id = name?.toLowerCase();
+    const previous = copied.get(id);
+    if (previous) {
+      if (previous.file !== name || previous.bytes !== asset.bytes || previous.sha256 !== asset.sha256) coremailBuildInvalid();
+      return;
+    }
+    copied.set(id, copyCoremailMaterial(directory, destination, { ...asset, name }, purpose));
+  }
+  for (const [purpose, asset] of Object.entries(products)) addMaterial(purpose, asset);
+  for (const { notice } of Object.values(envelope.payload.checked.distribution)) addMaterial('licence', notice);
+  const inventory = JSON.parse(readFileSync(join(destination, native.artifact.file), 'utf8'));
+  for (const { delivery, artifact } of inventory.dependencies) {
+    if (delivery === 'bundled') addMaterial('nativeDependency', artifact);
+  }
+  const files = [...copied.values()];
+  for (const [file, bytes] of Object.entries({
+    'release.lock.json': stableJson(lock), 'forge-closure.json': stableJson(envelope),
+    'enterprise-profile.json': profileBytes, 'recipient-policy.json': policyBytes,
+  })) {
+    writeFileSync(join(destination, file), bytes, { flag: 'wx' });
+    files.push({ file, bytes: Buffer.byteLength(bytes), sha256: sha256(bytes), purpose: 'verification' });
+  }
+  return {
+    schema: 'heluo-coremail-component/1', version: lock.version, protocol: result.runtime.managed.protocol,
+    closureSha256: result.closure_sha256,
+    indexChannel: result.runtime.official_index.channel, files,
+  };
+}
+
+/** The controlled maker supplies its pinned native verifier and independently approved profile. */
+export async function buildCoremailEmployeePackage(input, { release, target, profile, policy, verifyProfile, env = process.env }) {
+  const mode = env.HELUO_COREMAIL_BUILD_MODE;
+  const channel = release?.trust?.officialIndexChannel ?? 'production';
+  if (env.HELUO_COREMAIL_BUILD_MODE === 'rehearsal' || process.env.HELUO_COREMAIL_BUILD_MODE === 'rehearsal'
+      || release?.trust?.evidence !== 'native' || !release.targets?.includes(target)
+      || channel !== (mode === 'private-test' ? 'development' : 'production')) coremailBuildInvalid();
+  if (resolve(input.repoRoot ?? repo) !== resolve(repo) && !isCleanCheckoutAt(repo, release.batch?.sourceCommit)) {
+    fail('COREMAIL_BUILD_MISMATCH', 'the tooling checkout must be clean and match the approved Forge commit');
+  }
+  let directory;
+  let profileBytes;
+  let policyBytes;
+  try {
+    if (!Buffer.isBuffer(policy)) coremailBuildInvalid();
+    profileBytes = Buffer.from(Buffer.isBuffer(profile) ? profile : stableJson(profile));
+    policyBytes = Buffer.from(policy);
+    const configured = new URL(env.HELUO_COREMAIL_PROBE_URL);
+    const approved = await verifyProfile(JSON.parse(profileBytes.toString('utf8')), Buffer.from(policyBytes));
+    if (configured.protocol !== 'https:' || configured.href !== approved.probe.href) {
+      coremailBuildInvalid();
+    }
+    const parent = assertOutsideDirectory(realpathSync(release.materialsParent), repo, 'component materials');
+    directory = mkdtempSync(join(parent, 'forge-coremail-component-'));
+  } catch {
+    coremailBuildInvalid();
+  }
+  try {
+    let component;
+    const checked = await verifyCoremailReleaseLock({
+      ...release,
+      async verifyClosure(verifiedInput) {
+        const proof = await release.verifyClosure(verifiedInput);
+        if (verifiedInput.target === target) {
+          component = stageCoremailTarget(directory, verifiedInput, proof, profileBytes, policyBytes);
+        }
+        return proof;
+      },
+    });
+    if (component === undefined) coremailBuildInvalid();
+    const coremail = {
+      releaseLockSha256: checked.digest,
+      target,
+      closureSha256: component.closureSha256,
+      enterpriseProfileSha256: sha256(profileBytes),
+      enterpriseProfileContentSha256: sha256(canonicalJson(JSON.parse(profileBytes.toString('utf8')))),
+      recipientPolicySha256: sha256(policyBytes),
+    };
+    writeFileSync(join(directory, 'manifest.json'), stableJson({ ...component, ...coremail }), { flag: 'wx' });
+    return assembleEmployeePackage(input, { batch: checked.lock.batch, directory, release: coremail });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -618,21 +796,47 @@ export function releaseNotesOf(result) {
   ].join('\n');
 }
 
-function main() {
+async function main() {
   const options = parseArguments(process.argv.slice(2));
-  const result = buildEmployeePackage({
+  const input = {
     repoRoot: options.repoRoot,
     tag: options.tag,
     output: options.output,
     configPath: options.config,
     env: options.configFromEnv ? process.env : undefined,
     license: options.license ?? process.env.HELUO_PUBLIC_LICENSE,
+    privateBuild: options.privateBuild,
     withEngineering: options.withEngineering,
     desktopPluginsConfig: options.desktopPluginsConfig,
     xiaoyuanEnv: options.xiaoyuanConfigFromEnv ? process.env : undefined,
     previousIssuers: options.previousIssuers,
     allowDirty: options.allowDirty,
-  });
+  };
+  let result;
+  const coremailMode = process.env.HELUO_COREMAIL_BUILD_MODE ?? 'rehearsal';
+  if (!['rehearsal', 'private', 'private-test'].includes(coremailMode)) {
+    fail('COREMAIL_BUILD_CONFIG', 'HELUO_COREMAIL_BUILD_MODE must be rehearsal, private or private-test');
+  }
+  const controlledBuild = coremailMode === 'private' || coremailMode === 'private-test';
+  if (!controlledBuild && options.coremailBuild !== undefined) coremailBuildInvalid();
+  if (controlledBuild) {
+    const env = { ...process.env, HELUO_COREMAIL_PROBE_URL: await coremailActionsInput('HELUO_COREMAIL_PROBE_URL') };
+    if (options.coremailBuild === undefined) {
+      const { coremailEmployeeContext } = await import('./lib/coremail-build-context.mjs');
+      result = await buildCoremailEmployeePackage(input, await coremailEmployeeContext(input, env));
+    } else {
+      let recipe;
+      try {
+        ({ default: recipe } = await import(pathToFileURL(resolve(options.coremailBuild))));
+        if (typeof recipe !== 'object' || recipe === null) coremailBuildInvalid();
+      } catch {
+        coremailBuildInvalid();
+      }
+      result = await buildCoremailEmployeePackage(input, { ...recipe, env });
+    }
+  } else {
+    result = buildEmployeePackage(input);
+  }
   if (options.notes !== undefined) {
     mkdirSync(dirname(resolve(options.notes)), { recursive: true });
     writeFileSync(resolve(options.notes), releaseNotesOf(result));
@@ -648,6 +852,8 @@ function main() {
     cli: result.cli,
     configKeys: result.configKeys,
     clientSecretEmbedded: result.clientSecretEmbedded,
+    ...(result.coremail ? { coremail: result.coremail } : {}),
+    ...(coremailMode === 'private-test' ? { coremailIndexChannel: 'development' } : {}),
   };
   if (options.json) {
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
@@ -657,11 +863,9 @@ function main() {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try {
-    main();
-  } catch (error) {
+  main().catch((error) => {
     const code = typeof error?.code === 'string' ? error.code : 'FAILED';
     process.stderr.write(`${code}: ${error?.message ?? error}\n`);
     process.exitCode = 1;
-  }
+  });
 }

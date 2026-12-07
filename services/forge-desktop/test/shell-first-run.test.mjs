@@ -309,7 +309,8 @@ test('an initialized workspace verifies the package once for presentation and tr
 
 test('reinstalling the same desktop delivery removes its consumed plaintext without replaying provisioning', async (t) => {
   const root = temp(t);
-  const pkg = employeePackage(join(root, 'assets'));
+  const payload = 'components/coremail/manifest.json';
+  const pkg = employeePackage(join(root, 'assets'), { extraFiles: { [payload]: '{}\n' } });
   const markerPath = join(root, 'first-run.json');
   const secretPath = join(pkg.directory, SECRET);
   const original = readFileSync(secretPath);
@@ -335,6 +336,7 @@ test('reinstalling the same desktop delivery removes its consumed plaintext with
   assert.equal((await first.shell.outcome).started, true);
   const proof = readFirstRunMarker(markerPath);
 
+  writeFileSync(join(pkg.directory, payload), 'tampered Coremail payload');
   writeFileSync(secretPath, original);
   const noCredential = world(t, { ...options, loadInstaller: () => assert.fail('no implicit provisioning') });
   assert.equal((await noCredential.shell.outcome).started, true);
@@ -405,7 +407,8 @@ test('desktop CLI with a manual path stays quiet until the user requests and cop
 
 test('desktop CLI failures stay quiet during startup and manual repair still reports its result', async (t) => {
   const root = temp(t);
-  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const payload = 'components/coremail/manifest.json';
+  const pkg = employeePackage(join(root, 'assets'), { cli: true, extraFiles: { [payload]: '{}\n' } });
   const markerPath = join(root, 'first-run.json');
   const profileDir = join(root, 'profiles', 'heluo-desktop');
   const cliNode = join(root, 'app', 'resources', 'node');
@@ -436,6 +439,7 @@ test('desktop CLI failures stay quiet during startup and manual repair still rep
   assert.equal(readFirstRunMarker(markerPath).profile, 'heluo-desktop');
   assert.equal(existsSync(join(pkg.directory, SECRET)), false);
 
+  writeFileSync(join(pkg.directory, payload), 'tampered Coremail payload');
   failRepair = true;
   const relativeHome = relative(process.cwd(), root);
   const repairEnv = { PATH: '/usr/bin', DSH_HOME: relativeHome };
