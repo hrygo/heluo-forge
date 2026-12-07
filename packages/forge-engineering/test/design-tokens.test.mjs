@@ -56,7 +56,7 @@ function flattenText(node) {
   return Array.isArray(node.children) ? node.children.map(flattenText).join('') : '';
 }
 
-test('container section renders IAM-aligned style tokens and 3-step journey bar', () => {
+test('container section renders IAM-aligned style tokens and a title-only header', () => {
   const { sectionComp, dict } = loadContainer();
   assert.ok(sectionComp, 'settings.section component should be registered');
 
@@ -66,12 +66,12 @@ test('container section renders IAM-aligned style tokens and 3-step journey bar'
   });
 
   const styleNodes = [];
-  const steps = [];
+  const stepNodes = [];
   let hasSlotWrapper = false;
   walk(tree, (node) => {
     if (node.type === 'style') styleNodes.push(flattenText(node));
     const cls = String(node.props?.className ?? '');
-    if (cls.split(/\s+/u).includes('heluo-engineering-step')) steps.push(node);
+    if (cls.split(/\s+/u).includes('heluo-engineering-step')) stepNodes.push(node);
     if (cls.split(/\s+/u).includes('heluo-engineering-slot')) hasSlotWrapper = true;
   });
 
@@ -95,7 +95,8 @@ test('container section renders IAM-aligned style tokens and 3-step journey bar'
   }
 
   assert.doesNotMatch(css, /--dsw-static-|--dsw-alias-brand-primary|#[0-9a-fA-F]{3,8}/u, 'no static or hex colors allowed');
-  assert.equal(steps.length, 3, 'journey bar must present 3 steps');
+  assert.equal(stepNodes.length, 0, 'page header must not carry a step-by-step bar');
+  assert.doesNotMatch(css, /heluo-engineering-(journey|arrow|step)/u, 'journey bar styles must be gone');
   assert.ok(hasSlotWrapper, 'child slot should be wrapped in .heluo-engineering-slot');
 });
 
@@ -104,4 +105,9 @@ test('user-facing zh/en container copy avoids exposing internal technical jargon
   const zhText = Object.values(dict.zh).join('\n');
   const enText = Object.values(dict.en).join('\n');
   assert.doesNotMatch(`${zhText}\n${enText}`, /\bDOP\b|\bCLI\b|技术详情|独立令牌/u);
+  // 页首只描述本机配置，不再以「就绪状态」引导用户逐项核对。
+  assert.doesNotMatch(dict.zh.subtitle, /就绪/u, 'zh subtitle must not promise readiness checks');
+  assert.doesNotMatch(dict.en.subtitle, /readiness/iu, 'en subtitle must not promise readiness checks');
+  assert.match(dict.zh.subtitle, /凭据/u);
+  assert.match(dict.en.subtitle, /credentials/u);
 });

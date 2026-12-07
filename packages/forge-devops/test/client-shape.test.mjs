@@ -282,15 +282,16 @@ test('装配注册双语字典与样式，且 effect 可整体回收', () => {
  * 离线 Node 无 document 走 `return null` 合法分支，所以旧单测全绿也看不出来；
  * 本用例补上「有 document」的浏览器分支：伪造 document 首挂载，逐条校验 effect 返回值。
  */
-test('容器条目：就绪面板以 embedded 形态渲染，不重复容器标题', () => {
+test('容器条目：只渲染 DevOps 配置面板，页首不再叠跨工具就绪总览', () => {
   const { DevopsEngineeringTab, ReadinessSection, DevopsSection } = CLIENT.module;
   assert.equal(typeof DevopsEngineeringTab, 'function');
-  const tree = DevopsEngineeringTab({ t: (key) => key, navigate: () => {} });
-  assert.equal(tree.type, 'Fragment', '顶层是 Fragment（键见 fake React 的 Fragment 标记）');
-  const [first, second] = tree.children;
-  assert.equal(first.type, ReadinessSection, '容器条目先渲染跨工具就绪总览');
-  assert.equal(first.props.embedded, true, '嵌入形态才能压掉重复标题与页脚');
-  assert.equal(second.type, DevopsSection, '容器条目后渲染 DevOps 配置面板');
+  const t = (key) => key;
+  const navigate = () => {};
+  const tree = DevopsEngineeringTab({ t, navigate });
+  assert.equal(tree.type, DevopsSection, '容器条目直接渲染 DevOps 配置面板');
+  assert.equal(tree.props.t, t, '容器注入的 props 原样转交配置面板');
+  assert.equal(tree.props.navigate, navigate);
+  assert.notEqual(tree.type, ReadinessSection, '就绪总览只留给容器缺席时的独立分区 devops-readiness');
 });
 
 test('浏览器分支：有 document 时样式 effect 返回 disposer，不抛 Invalid effect（boot 回归）', () => {

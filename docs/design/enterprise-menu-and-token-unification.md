@@ -170,7 +170,8 @@ flowchart TB
 
 ### 6.3 `企业研发工具`（`id: 'forge-engineering'`, `order: 30`，由 `@heluo/forge-engineering` 提供）
 
-- **子槽位条目（`heluo.engineering.tab`）**：`DevOps (dop)`（`order: 10`）与 `Gitee (gh)`（`order: 20`），只呈现与定位本地工具直接相关的「就绪检查 + 可执行文件路径 + 超时 + 主机提示 + 内置扩展 Token 设置卡（`DEVOPS_API_KEY` / `GITEE_TOKEN`）」。DevOps 条目内部先渲染跨工具就绪总览、再渲染配置面板与内置 Token 卡片；就绪面板以嵌入形态渲染（不重复容器标题与页脚）。内置 Token 卡提供「跟随本机登录 / 单独指定 Token / 明文风险提示 / 账号切换引导（如有）」完整闭环。研发套件在同一 profile 的精确匹配底座就绪后才装配，当前员工会话和下游 CLI 凭据分别核验。容器级「一行工具就绪态 + 全局刷新」状态条属后续项，尚未实现。宿主只向容器组件暴露 `renderSlot(key, owner)` 而不暴露条目枚举（`SlotCore` 没有列接口），因此容器按 `order` 纵向渲染条目、不自绘 Tab 条；条目自身的标题与可视层级由条目提供。
+- **页首与信息层级**：分区页首只有标题与一句本机配置说明（执行路径、超时时间与访问凭据），不设步进引导条，也不跨工具复述就绪状态——工具状态在各自面板内出现一次。
+- **子槽位条目（`heluo.engineering.tab`）**：`DevOps (dop)`（`order: 10`）与 `Gitee (gh)`（`order: 20`），只呈现与定位本地工具直接相关的「可执行文件路径 + 超时 + 主机提示 + 内置扩展 Token 设置卡（`DEVOPS_API_KEY` / `GITEE_TOKEN`）」。DevOps 条目直接进入配置面板与内置 Token 卡。内置 Token 卡提供「跟随本机登录 / 单独指定 Token / 明文风险提示 / 账号切换引导（如有）」完整闭环。研发套件在同一 profile 的精确匹配底座就绪后才装配，当前员工会话和下游 CLI 凭据分别核验。宿主只向容器组件暴露 `renderSlot(key, owner)` 而不暴露条目枚举（`SlotCore` 没有列接口），因此容器按 `order` 纵向渲染条目、不自绘 Tab 条；条目自身的标题与可视层级由条目提供。
 - **底部折叠「环境诊断（技术详情）」**（默认严格收起）：容器仅展示折叠占位说明；DevOps 四层探测明细、命中环境变量**名**及扩展 Token 排障信息分别位于工具就绪详情及各自内置凭据卡片折叠区内，跨工具容器级统一汇总与「复制脱敏诊断报告」属后续项。
 
 ## 7. 状态机、失败模式与安全边界
@@ -196,7 +197,7 @@ flowchart TB
 | `@heluo/forge-credentials-keychain` | 复用 `readRecord` / `modifyRecord` / `deleteRecord`；校验各扩展注册的 `storageRef` 符合 `^[A-Za-z_][A-Za-z0-9_]*$` | **不**改变既有 `ENTERPRISE_STATIC_KEY`；**不**向工具包开放原始 Vault 句柄 |
 | `@heluo/forge-iam` | **已实施（离线闭环）**：通用扩展凭据服务与 Broker；`GET /api/forge-iam/ext-credentials`、`PUT/DELETE /api/forge-iam/ext-credentials/<id>`；手动模型 `POST /api/forge-iam/models/manual`；三步通用引导及 `forge-iam`（`-10`）、`forge-models`（`10`）界面。账号面板不声明研发凭据子槽位；真实企业网关与工具侧系统凭据库联动的专项证据待补充 | **严禁在 `forge-iam` 源码或默认文案中硬编码 `DevOps`/`Gitee`/`dop`/`gh`**，且不得向第三方研发工具提供入口；遵守 `client-structure.test.mjs` 单点读取与参数预算 |
 | `@heluo/forge-enterprise` / `@heluo/forge-engineering` | 底座装配凭据、唯一策略、IAM、品牌及官方七行禁用；匹配的套件提供研发容器、Issue Skill、DevOps 与 Gitee | 套件消费底座策略，不复制目录；底座无研发依赖 |
-| `@heluo/forge-devops` | **已实施（离线闭环，外部未联调）**：`cli-runner.mjs` 收敛至 `ENV_ALLOWLIST`、扩展描述符 `HEL_EXT_DEVOPS_TOKEN` 与可选 Broker 接入、`client.js` 实现 `heluo.engineering.tab`（`order: 10`，就绪检查与配置面板合并为一个条目、四层明细收拢在工具就绪详情折叠区）与独立回退（保留既有 `devops` 60 + `devops-readiness` 29，不注册分区图标），内置 `DevopsCredentialItem`（`DEVOPS_API_KEY`），不向 `企业账号` 注槽；DOP「我的变更」须有当前 IAM 员工会话；**未联调**：真实 `dop` 账号映射、OS 凭据库与双端界面 | 同 profile 依赖底座；无套件时保留独立分区及 `?refresh=1` 契约 |
+| `@heluo/forge-devops` | **已实施（离线闭环，外部未联调）**：`cli-runner.mjs` 收敛至 `ENV_ALLOWLIST`、扩展描述符 `HEL_EXT_DEVOPS_TOKEN` 与可选 Broker 接入、`client.js` 实现 `heluo.engineering.tab`（`order: 10`，容器条目只渲染 DevOps 配置面板与内置 Token 卡，跨工具就绪总览不进容器页首）与独立回退（容器缺席时保留既有 `devops` 60 + `devops-readiness` 29，不注册分区图标；四层明细收拢在就绪分区的详情折叠区），内置 `DevopsCredentialItem`（`DEVOPS_API_KEY`），不向 `企业账号` 注槽；DOP「我的变更」须有当前 IAM 员工会话；**未联调**：真实 `dop` 账号映射、OS 凭据库与双端界面 | 同 profile 依赖底座；无套件时保留独立分区及 `?refresh=1` 契约 |
 | `@heluo/forge-gitee` | **已实施**：保留 `runtime-config.mjs` 中 `authEnv`/`persistentToken` 后端契约与检测、扩展描述符 `HEL_EXT_GITEE_TOKEN` 与可选 Broker 接入、`client.js` 实现 `heluo.engineering.tab`（`order: 20`）与独立回退（保留 `gitee` 50，不注册分区图标），彻底移除「高级」用户表单，并将 `GiteeCredentialItem`（`GITEE_TOKEN` + 条件式明文风险提示）直接内置渲染在 `GiteeSection` 底部，不向 `企业账号` 注槽 | 禁止绕过 `detectPersistentToken` 或改动用户本地 `~/.gitee-cli/config.json` |
 | 全仓门禁与文档 | `tests/ui-contract.test.mjs` 分别覆盖 **「通用助理 2 菜单（`企业账号` 零研发渗漏）」** 与 **「研发增强 3 菜单（含子 Tab 与内置 Token 卡）」** 两组契约；同步插件设计文档与 README | 不放松 P1–P9、补丁一致性与脱敏扫描测试 |
 | DSH 宿主系统 | **零修改（严禁任何源码或接口改动）** | 不修改 `SettingsRoot` 与 `SettingsSectionOwnerProps` |

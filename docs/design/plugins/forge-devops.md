@@ -135,15 +135,16 @@ Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请
 
 ### 5.2 设置页（r15）
 
-本包在设置页按场景承载以下入口，都由包内 `client.js` 提供（`dsh.client = {platform:'web', immediately:true, inject:['slots','locale']}`）；当研发套件 `@heluo/forge-engineering` 在场时，`devops` 与 `devops-readiness` 合并挂载到容器子槽位 `heluo.engineering.tab`（`order: 10`，上就绪摘要下配置表单与内置访问凭证卡片），在已挂载底座但无套件容器时保留独立分区。面板内置 `DevopsCredentialItem`，通过底座 IAM 的 `/api/forge-iam/ext-credentials` 提供加密托管：
+本包在设置页按场景承载以下入口，都由包内 `client.js` 提供（`dsh.client = {platform:'web', immediately:true, inject:['slots','locale']}`）；当研发套件 `@heluo/forge-engineering` 在场时，`devops` 配置表单与内置访问凭证卡片挂到容器子槽位 `heluo.engineering.tab`（`order: 10`），页首不再叠跨工具就绪总览；已挂载底座但无套件容器时（ADR-0012 单装）保留两个独立分区。面板内置 `DevopsCredentialItem`，通过底座 IAM 的 `/api/forge-iam/ext-credentials` 提供加密托管：
 
 | 分区 / 槽位 | id | order | 职责 |
 |---|---|---|---|
-| `settings.section` / `heluo.engineering.tab` | `devops-readiness`（容器缺席 29）/ `devops`（容器缺席 60，容器内合并 10） | 29 / 60 / tab 10 | 汇总六行本机可见性（四层明细收拢于诊断详情）、DevOps CLI 配置字段（`dopBin`/`timeoutMs`）、页脚来源行、三行互不覆盖的回执以及内置扩展访问凭证（`DEVOPS_API_KEY`）卡片；`?refresh=1` 只由显式检查触发 |
+| `settings.section` / `heluo.engineering.tab` | `devops`（容器内 tab 10，容器缺席分区 60） | 10 / 60 | DevOps CLI 配置字段（`dopBin`/`timeoutMs`）、页脚来源行、三行互不覆盖的回执与内置扩展访问凭证（`DEVOPS_API_KEY`）卡片；`?refresh=1` 只由显式检查触发 |
+| `settings.section`（仅容器缺席） | `devops-readiness` | 29 | 汇总六行本机可见性（四层明细收拢于诊断详情）与「检查 DevOps / 检查 Gitee」入口 |
 
 三条边界：
 
-- **只汇总、不授权**：分区顶部固定声明「本页只汇总本机可见性，不代表业务授权」；六行里没有一行能推出另一行（四组反例由 `tests/ui-contract.test.mjs` 与包内用例逐组断言另一行不变）。本机配置行只列键名，不列值。
+- **只汇总、不授权**：就绪分区顶部固定声明「本页只汇总本机可见性，不代表业务授权」；六行里没有一行能推出另一行（四组反例由 `tests/ui-contract.test.mjs` 与包内用例逐组断言另一行不变）。本机配置行只列键名，不列值。
 - **只有 DevOps 行能检查**：`GET /api/forge-devops/cli?refresh=1` 是唯一会重新扫描的动作，且只由「检查 DevOps」触发（`refreshUrl()` 一处拼出，`?refresh=1` 在客户端只出现一次）。检查态六种：未检查/检查中/通过/失败/未知/已过期，子原因 `NO_CLI`→未配置、`ENTRY_NOT_EXECUTABLE`→不可执行、`ENDPOINT_UNREACHABLE`→目标不可达、`POLICY_DENIED`→策略拒绝。Gitee 行恒「未执行」并写明"本页不主动发起网络请求探测"。
 - **三态互不覆盖**：保存回执三行（保存 / 应用 / 检查）各自独立；`applied` 来自 POST 成功体的 `applied` 字段，缺失即「未知」，不由前端推断。r16 起 `applied` 表达四种可判定的结论，不再拿「合并态相等」冒充应用：`{ok:true}`＝本层正在使用且新值确实进了运行时；`{ok:true, active:false}`＝最后一个 CLI 入口被正常清除（无 CLI 是合法状态，不报失败）；`{ok:false, reason:'CLI_APPLY_UNVERIFIED'}`＝运行面归属宿主注入的 flow/reader，写成功但本层无法证明新值被采用；`{ok:false, reason:'CLI_REBUILD_FAILED'}`＝重建抛错或读面立不起来（`degradeFaces()`）。页脚来源行读快照里的 `plugin`（服务端从 `package.json` 投影）与 `readAt`，浏览器半不读 `package.json`；本机覆盖只看快照投影的 `layers.override`，不拿合并后的 `config` 反推（`layers` 不可用时显示「未提供」）。
 
@@ -323,6 +324,6 @@ flowchart TD
 
 ## 准入核对要点
 
-**设计与接入边界**：容器在场时挂入 `heluo.engineering.tab`/order 10，独立回退保留 `devops-readiness`/29 与 `devops`/60；凭据卡片内置于 DevOps 面板，`cli-runner.mjs` 使用 `ENV_ALLOWLIST` 与托管优先链；真实 `dop` 系统凭据库未联调。
+**设计与接入边界**：容器在场时 `devops` 配置面板挂入 `heluo.engineering.tab`/order 10（页首不再叠就绪总览），独立回退保留 `devops-readiness`/29 与 `devops`/60；凭据卡片内置于 DevOps 面板，`cli-runner.mjs` 使用 `ENV_ALLOWLIST` 与托管优先链；真实 `dop` 系统凭据库未联调。
 
 **准入关注点**：系统变更/独立验收映射、aarch64 产物、凭据/输出；受控写范围、C3 分类与回查待批待验；真实 `dop` 凭据库未联调。
