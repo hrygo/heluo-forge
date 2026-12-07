@@ -994,5 +994,41 @@ class PinnedPublisherRouting(unittest.TestCase):
                 # A summary keeps the configured budget on both native prefixes.
                 self.assertEqual(reserves, {go: 32000, native: 32000})
 
+    def test_single_openai_preflight_passes_with_opencode_go_repo_default(self):
+        from pr_agent.config_loader import get_settings
+        from pr_agent.doctor import missing_provider_key_env_vars
+
+        settings = get_settings()
+        original_model = settings.config.model
+        original_fallbacks = list(settings.config.get("fallback_models") or [])
+        self.addCleanup(settings.set, "CONFIG.MODEL", original_model)
+        self.addCleanup(settings.set, "CONFIG.FALLBACK_MODELS", original_fallbacks)
+        settings.set("CONFIG.MODEL", "openai/gpt-6.2-sol")
+        settings.set("CONFIG.FALLBACK_MODELS", [])
+        env = {"OPENAI_API_KEY": "test-native-key", "OPENCODE_GO_API_KEY": "", "OPENCODE_GO_API_BASE": ""}
+        with patch.dict(os.environ, env):
+            self.assertIsNone(missing_provider_key_env_vars())
+
+    def test_go_review_recovers_builtin_timeout_once(self):
+        from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
+
+        calls = []
+
+        async def complete(_handler, **request):
+            calls.append((request["model"], request.get("timeout")))
+            if len(calls) == 1:
+                raise TimeoutError("timed out")
+            return "ok", "stop", None
+
+        with patch.object(LiteLLMAIHandler, "_get_completion", complete), \
+                coverage["native_budget_scope"](LiteLLMAIHandler, review=True):
+            handler = LiteLLMAIHandler()
+            result = asyncio.run(handler._get_completion(model="opencode_go/deepseek-v4.1-flash", timeout=180))
+        self.assertEqual(result[0], "ok")
+        self.assertEqual(calls, [
+            ("opencode_go/deepseek-v4.1-flash", 180),
+            ("opencode_go/deepseek-v4.1-flash", 120),
+        ])
+
 if __name__ == "__main__":
     unittest.main()

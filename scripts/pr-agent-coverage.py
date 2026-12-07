@@ -304,7 +304,7 @@ def native_budget_scope(handler_type, review):
         if review and model.startswith(GO_MODEL_PREFIX):
             try:
                 return await complete(handler, **request)
-            except APITimeoutError as timed_out:
+            except (APITimeoutError, TimeoutError) as timed_out:
                 # One bounded recovery on the same provider; a second failure
                 # hands the request to the fallback model upstream.
                 timeout = min(request.get("timeout") or GO_REVIEW_RETRY_SECONDS, GO_REVIEW_RETRY_SECONDS)
