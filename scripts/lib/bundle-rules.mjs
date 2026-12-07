@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { ENTERPRISE_BASE, forgeDependencyErrors, forgePackageRole } from './forge-dependency-rules.mjs';
+import { ENTERPRISE_BASE, forgeDependencyErrors, patchMemberName, forgePackageRole } from './forge-dependency-rules.mjs';
 
 const LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepare'];
 
@@ -292,7 +292,7 @@ function checkPatchLayer(label, base, pkg, known, errors) {
       const selfSubpath = typeof pkg.name === 'string'
         && entry.name.startsWith(`${pkg.name}/`)
         && Object.prototype.hasOwnProperty.call(pkg.exports ?? {}, `./${entry.name.slice(pkg.name.length + 1)}`);
-      const name = entry.name;
+      const name = patchMemberName(pkg.name, entry.name);
       if (!known.has(name) && !selfSubpath) {
         errors.push(`bundle: ${label}/${layer} inserts ${entry.name}, which is not a workspace package`);
       }
@@ -475,7 +475,7 @@ export function auditReleaseClosure(base, { allowInstalledBinLinks = false, plat
         const selfSubpath = typeof row.name === 'string'
           && row.name.startsWith(`${pkg.name}/`)
           && Object.prototype.hasOwnProperty.call(pkg.exports ?? {}, `./${row.name.slice(pkg.name.length + 1)}`);
-        if (row.name !== 'cordis:group' && row.name !== pkg.name && !selfSubpath && pkg.dependencies?.[row.name] === undefined) {
+        if (row.name !== 'cordis:group' && row.name !== pkg.name && !selfSubpath && pkg.dependencies?.[patchMemberName(pkg.name, row.name)] === undefined) {
           errors.push(`bundle: release patch inserts undeclared member ${row.name}`);
         }
       }

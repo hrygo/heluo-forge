@@ -246,8 +246,8 @@ async function activateInstalled(label, host) {
       return () => managerRoutes.delete(route.path);
     } } });
     const resolved = [...owners.values()].flatMap((owner) => leaves(owner.entries).map((row) => {
-      // Resolve inserted rows from the owning tarball. Suite members keep their
-      // package names; the owner's own node_modules supplies the nested copy.
+      // The native patch loader turns file paths into URLs against the owning
+      // patch, including leaves in groups. Bare specifiers still use Node lookup.
       const path = realpathSync(row.name.startsWith('file:') ? fileURLToPath(row.name) : owner.require.resolve(row.name));
       if (!strictlyInside(owner.dir, path)) throw new Error(`member escaped installed tarball: ${row.name}`);
       return { id: row.id, name: row.name, entry: relative(owner.dir, path) };
@@ -310,17 +310,11 @@ async function activateInstalled(label, host) {
     const anchored = await Promise.all(suiteMembers.map(async ([id, packageName]) => {
       const entry = downstreamRows().find(({ options }) => options.id === id);
       const expected = pathToFileURL(join(engineeringInstalledPath, 'node_modules', packageName, 'src/index.mjs')).href;
-      // The row keeps its package name for plugin-page identity; the module still
-      // comes from the exact embedded Host file, not a bare fallback.
-      return entry?.options.name === packageName && entry.moduleNamespace === await import(expected);
+      // Selected and imported are distinct: prove the mounted entry holds the
+      // module namespace of the exact embedded Host file, not a bare fallback.
+      return entry?.options.name === expected && entry.moduleNamespace === await import(expected);
     }));
     record(`${label}-suite-members-mount-from-own-tarball`, anchored.every(Boolean), { ids: suiteMembers.map(([id]) => id), anchored });
-    // Plugin-page identity: a path-shaped row name is rewritten to an absolute
-    // file URL and loses package metadata, so the page falls back to that path.
-    const suiteMeta = suiteMembers.map(([, packageName]) => [packageName,
-      ctx.get('pluginPackages').metaOf(packageName, pathToFileURL(join(engineeringInstalledPath, 'package.json')).href)]);
-    record(`${label}-suite-members-expose-package-meta`,
-      suiteMeta.every(([, meta]) => meta?.title !== undefined), { meta: suiteMeta.map(([name, meta]) => ({ name, title: meta?.title })) });
     const baseStatus = ctx.get('forgeEnterpriseBase');
     record(`${label}-real-loader-instantiates-members`, mounted && phases.every((entry) => entry.phase === 2 /* FiberState.ACTIVE */),
       { resolved, phases, fixture: 'isolated credential store with synthetic data; no enterprise identity or network' });

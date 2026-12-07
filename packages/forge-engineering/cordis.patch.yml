@@ -1,5 +1,5 @@
 # 本层由已选中的企业底座约束，底座服务不可用时不加载子行。
-# 与独立包共用稳定 ID；成员统一使用 npm 包名，由 profile 运行时解析到套件自带的嵌套副本。
+# 与独立包共用稳定 ID。明确定位套件内的成员，不由解析器挑选同名直装包。
 - insert:
     - id: heluo-engineering-gate
       name: cordis:group
@@ -16,7 +16,7 @@
       inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }
       config:
         - id: forge-devops
-          name: '@heluo/forge-devops'
+          name: './node_modules/@heluo/forge-devops/src/index.mjs'
           config: {}
     - id: heluo-gitee-gate
       name: cordis:group
@@ -24,5 +24,5 @@
       inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }
       config:
         - id: heluo-gitee
-          name: '@heluo/forge-gitee'
+          name: './node_modules/@heluo/forge-gitee/src/index.mjs'
           config: {}

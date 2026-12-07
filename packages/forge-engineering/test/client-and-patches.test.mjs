@@ -100,8 +100,8 @@ test('engineering UI, skill, DevOps and Gitee are nested under matching base gat
       ['heluo-engineering-ui', '@heluo/forge-engineering'],
       ['heluo-issue-delivery-skill', '@heluo/forge-engineering/issue-delivery-skill'],
     ]],
-    ['heluo-devops-gate', [['forge-devops', '@heluo/forge-devops']]],
-    ['heluo-gitee-gate', [['heluo-gitee', '@heluo/forge-gitee']]],
+    ['heluo-devops-gate', [['forge-devops', './node_modules/@heluo/forge-devops/src/index.mjs']]],
+    ['heluo-gitee-gate', [['heluo-gitee', './node_modules/@heluo/forge-gitee/src/index.mjs']]],
   ]);
   assert.deepEqual([...patch.matchAll(/^ {4}- id: (\S+)$/gmu)].map(([, id]) => id), [...expected.keys()]);
   const baseVersion = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'forge-enterprise', 'package.json'), 'utf8')).version;
@@ -121,13 +121,15 @@ test('every inserted package exists, is private, and resolves within the repo', 
   const names = [...patch.matchAll(/^\s*name:\s*'([^']+)'$/gmu)].map((m) => m[1]);
   assert.equal(names.length, 4);
   for (const name of names) {
-    const segments = name.split('/');
+    const embedded = /^\.\/node_modules\/(.+)\/src\/index\.mjs$/u.exec(name);
+    const segments = (embedded?.[1] ?? name).split('/');
     const packageName = segments.slice(0, 2).join('/');
     const dir = join(REPO_ROOT, 'packages', segments[1]);
     const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
     assert.equal(manifest.name, packageName);
     assert.equal(manifest.private, true);
     assert.ok(manifest.engines?.dsh);
+    if (embedded) assert.equal(manifest.main, './src/index.mjs');
     if (segments.length > 2) {
       const subpath = `./${segments.slice(2).join('/')}`;
       assert.equal(typeof manifest.exports?.[subpath], 'string');
@@ -135,14 +137,14 @@ test('every inserted package exists, is private, and resolves within the repo', 
   }
 });
 
-test('suite and standalone share IDs, pins, and member entries; only the base assembles policy', () => {
+test('suite and standalone share IDs and pins but preserve member origin; only the base assembles policy', () => {
   const suite = read('cordis.patch.yml');
   const devops = packagePatch('forge-devops');
   const gitee = packagePatch('forge-gitee');
-  for (const [id, patch] of [['heluo-devops-gate', devops], ['heluo-gitee-gate', gitee]]) {
+  for (const [id, patch, name] of [['heluo-devops-gate', devops, '@heluo/forge-devops'], ['heluo-gitee-gate', gitee, '@heluo/forge-gitee']]) {
     const standalone = groupsIn(patch).get(id);
     assert.ok(standalone, id);
-    assert.equal(groupsIn(suite).get(id), standalone, id);
+    assert.equal(groupsIn(suite).get(id), standalone.replace(`'${name}'`, `'./node_modules/${name}/src/index.mjs'`), `${id} only differs in origin`);
   }
   for (const patch of [suite, devops, gitee]) assert.doesNotMatch(patch, /heluo-policy|@heluo\/forge-policy|^\s*catalog:/mu);
   const enterprise = packagePatch('forge-enterprise');

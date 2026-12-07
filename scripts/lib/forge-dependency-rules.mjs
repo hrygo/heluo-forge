@@ -9,11 +9,15 @@ export const INTERNAL_MEMBERS = Object.freeze([
 ]);
 export const ENGINEERING_SUITE = '@heluo/forge-engineering';
 const suiteMembers = new Set(['@heluo/forge-devops', '@heluo/forge-gitee']);
-// Suite members are declared by package name; the release tarball must additionally
-// carry each member's Host entry at this path so it loads from the suite's own copy.
+// DSH resolves these from the owning bundle patch. Check only the two known paths;
+// arbitrary relative rows are not workspace or release dependencies.
 export const embeddedSuiteEntries = Object.freeze(Object.fromEntries([...suiteMembers].map(name => [
   name, `./node_modules/${name}/src/index.mjs`,
 ])));
+export function patchMemberName(owner, name) {
+  if (owner !== ENGINEERING_SUITE) return name;
+  return Object.keys(embeddedSuiteEntries).find(key => embeddedSuiteEntries[key] === name) ?? name;
+}
 const existingConsumers = new Set([...suiteMembers, ENGINEERING_SUITE, '@heluo/forge-devops-workbench', '@heluo/forge-experts', '@heluo/forge-skills-manager']);
 const exact = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 
