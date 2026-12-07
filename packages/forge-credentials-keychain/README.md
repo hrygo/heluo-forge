@@ -1,64 +1,59 @@
 # 凭据存储提供器
 
-状态：可用（开发实现，非生产就绪）。`@heluo/forge-credentials-keychain` 为 DSH `ctx.credentials` 提供本机 SQLite 存储，并向 IAM 注入独立的联合原子存储服务。Node 24 本机离线测试不能代替 Windows、麒麟、Electron 宿主及企业环境取证。
+状态：可用（开发实现，非生产就绪）。`@heluo/forge-credentials-keychain` 为 DSH `ctx.credentials` 提供本机 SQLite 值级加密存储，并向 IAM 注入独立的联合原子存储服务。Node 24 本机离线测试不能代替 Windows、麒麟、Electron 宿主及企业环境实机取证，验证边界见[凭据存储实测边界](../../docs/design/verification/forge-credentials-keychain.md)。
+
+## 目录结构与核心导出
+
+| 路径 | 职责 |
+|---|---|
+| `src/index.mjs` | Host 入口与公开导出（`apply`、`validateConfig`、`defaultStoreDirectory`、`createCredentialStore`、`createJointStore`、`openCredentialReader`、`setIamClientSecret`、`setManagedIamClientSecret`、`createMemoryBackend`） |
+| `src/sqlite-backend.mjs` / `src/provider.mjs` / `src/credential-store.mjs` | SQLite 存储后端、数据库级异步逻辑锁、崩溃恢复标记与 `ctx.credentials` 适配 |
+| `src/cipher.mjs` / `src/keyring.mjs` / `src/key-auth.mjs` / `src/key-paths.mjs` | AES-256-GCM 值级加密（绑定种类、键名、属主与 `kid`）、`D.keys/keyring.json` 管理与密钥绑定校验 |
+| `src/joint-store.mjs` / `src/iam-client-secret.mjs` / `src/backend-registry.mjs` | 面向 IAM 的原子存储信任绑定（`iam-atomic-store`）、网关联合存储与机密客户端密钥保留域（`iam-client-secret-source`） |
+| `src/cli-binding.mjs` / `src/cli-store-binding.mjs` / `src/default-store-directory.mjs` | 受管 Host 的用户级 CLI 回执（`schema: 2`）、`credentials-store-location` 发布与跨平台默认存储目录解析 |
 
 ## 存储与安全边界
 
-每个 `ref` 和 `record` 的值先使用 AES-256-GCM 单独加密，再写入 `credentials.sqlite`。每次写入使用随机 IV；认证数据绑定种类、完整存储键、属主和 `kid`。数据库中的存储键、类型、属主、密钥版本、修订号和更新时间以明文保存。记录 `payload` 中可用的字符串 `subject` 或 `ownerSubject` 会作为属主保存，这些字段不得放置令牌等秘密。属主或密文被篡改时返回 `CRED_DECRYPT_FAILED`；缺少对应密钥时返回 `CRED_KEY_UNAVAILABLE`。
-
-以所选存储目录为 `D`，新建存储的数据库为 `D/credentials.sqlite`，密钥文件为同级目录中的 `D.keys/keyring.json`。发现旧位置 `D/keyring.json` 或缺少密钥绑定的旧数据库时拒绝使用，保留原物，不读取、迁移、覆盖或删除；两个位置的 keyring 同时存在时同样拒绝使用。keyring 中的 Base64 是编码，密钥本身没有再加密。在支持 POSIX 权限的平台，新布局的两个目录必须为 `0700`，数据库和密钥文件必须为 `0600` 且属于当前用户；权限不符时拒绝使用。代码不检查扩展 ACL；Windows 的 mode 位也不能证明 NTFS ACL，实际隔离依赖文件系统和目标机权限配置，尚未实机验证。同账户进程可以读取密钥及凭据，也可以修改、删除或回滚存储；分目录不提供按应用隔离。加密认证不能阻止文件删除或回滚。没有对应密钥或其备份时，密文不可恢复。
-
-仅支持同机、同 PID namespace 的本地文件系统。所有写操作共用数据库级逻辑锁；短数据库事务负责锁定和提交，异步回调不占用 SQLite 写事务。凭据提交与逻辑锁释放在同一事务中完成；读写遇到 SQLite 竞争时有界等待，不重放写回调。等待上界按初始化、获取、提交和释放等阶段分别计算，一次操作的总耗时可能超过单阶段上界。操作已结束但释放受阻时，会发布绑定进程与随机锁令牌的私有完成标记；后续写入在事务外验证标记，并在事务内确认锁记录未变后才可回收该锁。标记无法发布时返回 `CRED_LOCK_RECOVERY_FAILED` 并保持关闭。进程确实不存在时也可回收；锁损坏、操作仍活跃或完成状态不明时超时拒绝。数据库 `meta.active` 是活动密钥真源；轮换先落盘新密钥与 keyring 活动标记，再切换数据库中的 `kid`，两者暂时不一致时以数据库为准。旧密钥继续用于读取，读取不会触发重封或写库。
-
-首次建库由初始化标记协调并发写入；初始化中断且完整性无法确认时保留文件并拒绝写入，需人工核查。已完成的数据库和活动密钥通过校验后，遗留标记不阻止写入。初始化尚未完成时只读打开可能暂时失败。支持 POSIX 的平台在切换活动密钥前同步密钥文件及目录，同步失败会拒绝切换；Windows 的目录持久性行为尚待实证。
-
-旧 `credentials.json` 和 `credentials.key` 与 SQLite 存储共存：不读取、迁移、修改或删除，也不阻止新存储初始化或已有 SQLite 存储正常使用。旧版凭据不会自动进入 SQLite，用户需重新登录或录入；已有且完整的 SQLite 存储沿用原数据库、密钥和凭据，不因应用更新重新初始化。旧 `D/keyring.json`、已有数据库缺少 keyring 或密钥绑定时拒绝访问，不重建密钥或首次自动绑定。
+- **值级加密与明文元数据**：每个 `ref` 与 `record` 的值以随机 IV 经 AES-256-GCM 单独加密后写入 `credentials.sqlite`，AAD 绑定种类、完整键名、属主与 `kid`；存储键、类型、属主、密钥版本、修订号与更新时间明文存储。`payload` 中的字符串 `subject` / `ownerSubject` 会作为属主字段保存，**不得存放令牌等秘密**。篡改返回 `CRED_DECRYPT_FAILED`，缺密钥返回 `CRED_KEY_UNAVAILABLE`。
+- **目录布局与权限**：选定存储目录为 `D` 时，数据库位于 `D/credentials.sqlite`，密钥位于同级 `D.keys/keyring.json`。发现旧布局 `D/keyring.json`、两处 keyring 共存或缺密钥绑定的旧库时一律拒绝使用并保留原物。POSIX 下目录须为 `0700`、文件须为 `0600` 且属当前用户；代码不检扩展 ACL，Windows NTFS ACL 隔离尚未实机验证。keyring 中的 Base64 为编码而非二次加密，同账户进程仍可读取、改写或回滚文件。
+- **并发锁与原子提交**：仅支持同机、同 PID namespace 的本地文件系统。写操作共用数据库级短事务逻辑锁，异步回调不占用 SQLite 写事务，凭据提交与释放锁在同一事务内完成。释放受阻时发布私有完成标记供后续安全回收（失败报 `CRED_LOCK_RECOVERY_FAILED` 并关闭）。`meta.active` 是活动密钥真源，切换前先落盘 keyring 并同步目录（Windows 目录持久性待实证）。
+- **初始化与旧存储共存**：首次建库由初始化标记协调并发，中断且完整性不明时保留文件并拒绝写入。旧 `credentials.json` / `credentials.key` 与新库共存且绝不自动读取、迁移或删除，旧版用户须重新登录或录入；已有完整 SQLite 库升级后继续沿用。
 
 ## 密钥生命周期与备份
 
-首次写入新存储时随机生成 `k1`；重启后继续使用已有密钥，不按时间自动轮换。存储层提供显式 `rotate(kid)`：新密钥先写入 keyring，再切换数据库活动密钥，旧密钥保留以读取旧值。旧值只有在下次写入时才使用当前密钥重封；当前没有用户命令、定时轮换、批量重封或安全移除旧密钥的功能，不应手工删除旧密钥；即使当前库已无引用，历史数据库备份仍可能需要对应密钥。
-
-备份前须关闭使用该存储的 Host、CLI 和其他进程。同时备份整个 `D` 与整个 `D.keys` 到受保护的位置。备份包含未加密密钥，应按密钥保护。恢复到新位置前确认新 `D` 与同级 `D.keys` 均不存在；两份副本分别放在新 `D` 与其同级 `D.keys`，不得覆盖已有存储，并在恢复后核对目录和文件权限。恢复的令牌仍受服务端过期或撤销状态约束，必要时重新登录。
-
-数据库保存密钥绑定校验，错配密钥时拒绝写入；缺少密钥绑定的旧库拒绝访问，不自动建立绑定。该校验不能替代配对备份，也不防同账户恶意进程。
-
-旧版本遗留的 `.keyring.json.*.tmp` 也可能包含密钥，应保留并按敏感文件保护，不自动删除。没有内置备份、恢复或迁移命令，目标机的备份恢复及平台权限仍须实测。
+- **密钥生成与轮换**：首次写入新库时随机生成 `k1`，重启复用且不按时间自动轮换。存储层提供显式 `rotate(kid)`（先落盘新密钥再切换数据库活动 `kid`，保留旧密钥以读取旧值；旧值在下次写入时按新密钥重封）。当前无用户命令、定时轮换、批量重封或安全删除旧密钥功能，**切勿手工删除旧密钥**。
+- **备份与恢复**：
+  1. 备份前关闭所有使用该存储的 Host、CLI 与相关进程；
+  2. 将整个 `D` 与同级 `D.keys` 成对备份到受保护位置（备份含未加密密钥，须按密钥等级保护）；
+  3. 恢复至新位置前确认目标 `D` 与 `D.keys` 均不存在，不得覆盖已有存储，恢复后核对权限；令牌仍受服务端过期与撤销状态约束。
+- **防错配与遗留文件**：数据库保存密钥绑定校验，错配密钥即拒绝写入；旧版遗留的 `.keyring.json.*.tmp` 可能含密钥，应按敏感文件保护且不自动删除。目标机备份恢复与平台权限仍待实测。
 
 ## 装配与读取
 
-凭据更新事件的监听器或分发失败时，提供器日志只记录事件类别，不记录引用名、记录键或异常内容。监听器自身不得记录凭据、令牌或包含秘密的异常。
-
-企业组合先挂载本包并禁用官方 `dsh-credentials-local`，再挂载 `@heluo/forge-iam`。内置 SQLite 后端由组合根绑定到当前 provider，单记录和网关联合写入分别受 IAM 门禁约束；其他注入对象不能通过自报方法获得信任。同权 JavaScript 代码仍可绕过进程内门禁，这不是进程隔离。
-
-内置组合还注册独立的 `iam-client-secret-source`。来源验证绑定对应的凭据实例，只读 `iam-client-secret/<ref>` 保留域中的加密记录，并核对 issuer、客户端 ID、认证方法及 revision。通用读写、离线记录读取和联合操作拒绝访问该域，通用枚举略过。已有记录沿用原存储格式。管理员通过专用命令预置及轮换，见[凭据访问说明](../forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。
-
-`storeDirectory` 可指定隔离存储目录 `D`，必须在 Git 工作区外；新布局的 `D.keys` 由此路径确定，无需单独配置。省略时使用平台用户目录：macOS 为 `~/Library/Application Support/HeluoForge`，Windows 为 `%LOCALAPPDATA%/HeluoForge`，Linux 为 `$XDG_DATA_HOME/HeluoForge`，未设置或无效时为 `~/.local/share/HeluoForge`。Windows 的 `LOCALAPPDATA` 为空或不是绝对路径时使用用户目录下的 `AppData/Local/HeluoForge`。
-
-Linux 默认使用当前 XDG 目录，不回退或自动迁移旧默认目录。CLI 与 Host 必须使用同一目录和命名空间。CLI 可通过 `HELUO_FORGE_STORE_DIRECTORY` 指定目录。`openCredentialReader` 以只读方式打开存储，提供通用记录读取、引用解析和关闭。机密客户端记录的专用校验只返回绑定与 revision 是否匹配。Host 桥接的鉴权规则见[凭据访问说明](../forge-iam/docs/credential-access.md)。
-
-测试注入的内存后端需 `allowEphemeral: true`；数据仅存在当前进程内，不获得 IAM 可信声明，也不作为生产后备。没有明文文件或系统钥匙串回退。
+- **组合顺序与隔离门禁**：企业组合须先挂载本包并禁用官方 `dsh-credentials-local`，再挂载 `@heluo/forge-iam`。组合根将内置 SQLite 后端绑定到当前 provider 并注册独立 `iam-client-secret-source`（只读 `iam-client-secret/<ref>` 保留域，通用读写与枚举不可访问；管理员预置与轮换见[凭据访问说明](../forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)）。事件监听失败日志不记录键名或秘密。
+- **目录解析与环境变量**：`storeDirectory` 须位于 Git 工作区外，省略时采用平台用户目录：
+  - macOS：`~/Library/Application Support/HeluoForge`
+  - Windows：`%LOCALAPPDATA%/HeluoForge`（`LOCALAPPDATA` 缺失或非绝对路径时退至用户目录 `AppData/Local/HeluoForge`）
+  - Linux：`$XDG_DATA_HOME/HeluoForge`（无效时 `~/.local/share/HeluoForge`，不自动迁移旧默认目录）
+- **CLI 与只读接口**：CLI 与 Host 必须共用同一目录与命名空间；CLI 支持 `HELUO_FORGE_STORE_DIRECTORY`。`openCredentialReader` 提供只读记录/引用读取，Host 桥接鉴权规则见[凭据访问说明](../forge-iam/docs/credential-access.md)。
+- **测试内存后端**：注入内存后端须显式 `allowEphemeral: true`，不获得 IAM 可信声明，也不作为生产后备；无明文文件或系统钥匙串回退。
 
 ### 用户级 CLI 回执
 
-受管 Web 和桌面 Host 启动时切换本端的 CLI 绑定代号。代号无法更新时，若该位置缺失或被目录占用，保留安装登记以便修复；否则必须确认本端的 profile 登记已撤销，避免较早的 Host 迟到发布旧回执。只有确认启动器不能再采用旧绑定，Host 凭据才能继续挂载；无法确认时拒绝挂载。登记被撤销后须修复对应端的命令行登记，再启动 Host。等价的 `DSH_HOME` 路径可用于启动 Host，回执输入键仍使用安装登记中的路径。
+- **绑定切换**：受管 Web / 桌面 Host 启动时切换本端 CLI 绑定代号；更新失败且非目录缺失/占用时，须确认本端 profile 登记已撤销后方可继续挂载，否则拒绝挂载并要求修复命令行登记。
+- **准入与策略摘要**：CLI 仅接受锁定 DSH 安装依赖及对应 profile 的企业底座/研发组合。Host 在底座与 IAM 服务就绪时发布 `schema: 2` 回执（不要求用户已登录），记录规范化的数据与密钥目录路径、文件系统标识及生效策略摘要，并通过 `credentials-store-location`（`pinned: true`）向策略层固定保护路径。
+- **安全边界**：移动、重建或重指存储目录后须重启对应 Host 重建回执；该门禁不提供同账户进程隔离，也不验证 DSH 安装本体的供应链完整性。
 
-CLI 只接受锁定 DSH 的安装依赖和所选 profile 的企业底座、研发组合。Host 仅在该 profile 的企业底座和 IAM 服务就绪时发布回执，不要求用户已登录。Host 用实际 Loader 条目与解析入口核对生效策略，并记录清单、本地策略源码及组织信封输入的摘要；如使用另一份允许的策略副本，其源码和策略输入须与底座所带字节一致。应用未公开启动覆盖层的来源文件；桌面只额外接受精确匹配的两条 Web 就绪依赖声明，额外行或字段不予确认。该门禁不证明同账户进程的隔离，也不验证 DSH 安装本体的供应链完整性。
+## macOS 与开发试点边界
 
-回执格式 `schema: 2` 记录数据目录及密钥目录的规范路径和文件系统标识。受管 Host 挂载时选定实际存储路径，准备发布回执时可预留空目录。数据库与密钥按需初始化。`credentials-store-location` 发布实际数据与密钥目录供策略保护，`pinned: true` 表示这些路径已由受管 Host 固定。即使本次挂载无有效 CLI 回执，仍保护实际路径。用户级 CLI 验证配置路径仍指向相同目录后用规范路径打开存储。移动、重建或重新指向任一目录后，启动对应 Host 生成有效回执。用户级客户端密钥管理在读取 stdin 前确认受管写入接口，读取后与安装维护及 Host 绑定切换互斥，并在写事务内复核安装和绑定证据。
-
-## macOS 存储边界
-
-默认目录在用户的 Application Support 目录下；未签名宿主不依赖系统钥匙串的应用签名 ACL。文件权限可限制其他账户访问，但不隔离同账户进程，也不等于系统钥匙串的按应用隔离。
-
-## 开发/试点覆盖层（非生产）
-
-隔离测试可为凭据插件设置 `storeDirectory`，使用临时目录和合成凭据。此设置不能建立企业生产准入或证明目标机行为。不要在仓库、日志、命令参数或报告中保存真实 Key 与令牌。
+- **macOS 边界**：默认存储位于用户 `Application Support` 目录，未签名宿主不依赖系统钥匙串应用签名 ACL；文件权限仅隔离其他 OS 账户，不隔离同账户进程。
+- **开发/试点覆盖层（非生产）**：隔离测试可通过 `storeDirectory` 指向临时目录配合合成凭据；严禁在仓库、日志、命令参数或报告中保存真实 Key 与令牌，测试配置不构成生产准入证据。
 
 ## 验证
 
 ```sh
-node --test packages/forge-credentials-keychain/test/*.test.mjs
+pnpm --filter @heluo/forge-credentials-keychain test
 pnpm check
 ```
 
-单元与集成检查覆盖信封认证、密钥轮换、双键条件提交、异步锁、崩溃后的拒绝与恢复，以及 SQLite 文件中合成标记的明文扫描。Node、操作系统、Electron 和企业链路需分别实测；具体已验项以[设计索引](../../docs/design/README.md#22-实现与验证入口)为准。
+单元与集成用例覆盖信封认证、密钥轮换、双键条件提交、异步锁、崩溃拒绝与恢复及 SQLite 明文扫描。Node、操作系统、Electron 与企业链路需分别实测，最新状态见[设计索引 §2.2](../../docs/design/README.md#22-实现与验证入口)。

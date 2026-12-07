@@ -647,3 +647,51 @@ test('both approvals annotated as pending need no confirmation facts', () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('subdirectory READMEs outside docs are checked for links, anchors, tables and trailing whitespace without requiring controlled metadata', () => {
+  const root = fixture();
+  try {
+    write(
+      root,
+      'packages/demo-pkg/README.md',
+      '# @heluo/demo-pkg\n\n## 概览\n\n| 项 | 值 |\n|---|---|\n| 入口 | [架构](../../docs/architecture/platform-architecture.md#71-身份与令牌) |\n\n见[概览](#概览)。\n',
+    );
+    write(root, 'services/demo-svc/README.md', '# Demo Service\n\n## 用法\n\n说明。\n');
+    write(root, 'deploy/demo/README.md', '# Demo Deploy\n\n见 [服务](../../services/demo-svc/README.md#用法)。\n');
+    write(root, 'scripts/demo/README.md', '# Demo Scripts\n\n说明。\n');
+    write(root, 'demos/demo-app/README.md', '# Demo App\n\n说明。\n');
+    write(root, 'packages/demo-pkg/node_modules/ignored/README.md', '# Ignored\n\n[broken](./missing.md)\n');
+
+    const { errors, catalog } = checkDocs(root);
+    assert.deepEqual(errors, []);
+    assert.ok(!catalog.some((entry) => entry.path?.startsWith('packages/')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('subdirectory READMEs outside docs report broken links, unknown anchors, ragged tables and trailing whitespace', () => {
+  const root = fixture();
+  try {
+    write(
+      root,
+      'packages/demo-pkg/README.md',
+      '# @heluo/demo-pkg\n\n## 概览\n\n[坏链接](./missing.md) 与 [坏锚点](#不存在) 与 [跨文件坏锚点](../../docs/contracts/gateway-contract.md#99-无)\n',
+    );
+    write(
+      root,
+      'services/demo-svc/README.md',
+      '# Demo Service\n\n| 列一 | 列二 |\n|---|---|\n| 少一列 |\n',
+    );
+    write(root, 'deploy/demo/README.md', '# Demo Deploy\n\n带尾空格   \n');
+
+    const { errors } = checkDocs(root);
+    assert.ok(errors.some((e) => e.includes('packages/demo-pkg/README.md: link ./missing.md: target does not exist')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('packages/demo-pkg/README.md: link #不存在: fragment #不存在 matches no heading')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('packages/demo-pkg/README.md: link ../../docs/contracts/gateway-contract.md#99-无: fragment #99-无 matches no heading')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('services/demo-svc/README.md:') && e.includes('columns')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('deploy/demo/README.md:') && e.includes('trailing whitespace')), errors.join('\n'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

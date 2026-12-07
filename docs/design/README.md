@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.54.0 |
+| 版本 | V0.54.1 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-02 |
+| 最后更新 | 2026-12-07 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -27,6 +27,7 @@
 | 包 | 形态 | 设计文档 |
 |---|---|---|
 | `@heluo/forge-iam` | Host + Client 插件 | [plugins/forge-iam.md](plugins/forge-iam.md) |
+| `@heluo/forge-credentials-keychain` | Host 凭据存储插件（SQLite 值级加密） | [credential-modes.md](credential-modes.md) · [多端凭据方案](../plans/2026-11-03-credential-multiplatform.md) |
 | `@heluo/forge-policy` | Host 插件 | [plugins/forge-policy.md](plugins/forge-policy.md) |
 | `@heluo/forge-skills-manager` | Host + Client 插件 | [plugins/forge-skills-manager.md](plugins/forge-skills-manager.md) |
 | `@heluo/forge-enterprise` | umbrella bundle（通用底座：企业账号与模型） | [plugins/forge-enterprise.md](plugins/forge-enterprise.md) |
@@ -37,7 +38,7 @@
 | `@heluo/forge-devops` | CLI 接入（工具面 + 设置页 + 新会话变更选择器） | [plugins/forge-devops.md](plugins/forge-devops.md) |
 | `@heluo/forge-devops-workbench` | Host + Client 插件 | [plugins/forge-devops-workbench.md](plugins/forge-devops-workbench.md) |
 | `@heluo/forge-gitee` | CLI 接入（工具面 + 设置页） | [plugins/forge-gitee.md](plugins/forge-gitee.md) |
-| `@heluo/forge-experts` | Host + Client 插件（规划） | [专家智能体管理插件详细设计](plugins/forge-experts.md) |
+| `@heluo/forge-experts` | Host + Client 插件 | [专家智能体管理插件详细设计](plugins/forge-experts.md) |
 | `@heluo/forge-sdd` | 已退役（包与 CLI 已删除；非 Host） | [plugins/forge-sdd.md](plugins/forge-sdd.md) |
 | 原生插件市场 | DSH 内置 + AIHUB 索引 | [plugins/forge-market.md](plugins/forge-market.md) |
 
@@ -50,7 +51,6 @@
 [IAM 机密客户端认证设计](iam-confidential-isolated.md)覆盖 Host 受信来源、终端密钥预置和授权隔离；[机密认证契约](../contracts/iam-client-auth-isolated.md)定义配置与接口，[官方宿主集成方案](../architecture/public-enterprise-bundle.md#6-iam个人-key-与升级)定义私版配置边界。目标企业部署使用机密认证，实际登记、计划续期与目标终端安装仍须分别验收。
 
 网关凭据设计横跨身份插件与网关配置，不属于单个包，单独成文：[网关凭据双模式支持设计](credential-modes.md)（CORP-DSH-DESIGN-001；采用路线 B 双因子协同，与应用凭据构成两类运行态，非运行时二选一回落；适配层 V1 由 `forge-iam` 受控模型运行时承载，`forge-gateway` 保留配置与抽离目标；上游规范未冻结）。
-
 
 策略判定横跨策略引擎、内容规则与组织策略分发，单独成文：[策略判定模型设计](policy-model.md)（CORP-DSH-DESIGN-020；动作分类 + 内容规则 + 流程规则 + 身份与证据五轴，目录只登记六条写动作、读动作出闸，内容/流程/路径/确认各由独立开关控制且默认全关，`gitee.git.push` 与 DOP 状态流转在开关开启后经问答卡片确认，`gitee.review.record` 不由 Agent 发起；内容规则 ≤30 条正则、不做语义分析；流程事实源不可用时跳过并记 `unevaluated`）。组织策略以包内 `policy/` 数据目录的签名信封随包下发（[策略与审计详细设计 §5.1.4](plugins/forge-policy.md#514-组织策略数据目录2026-11-16)）：ed25519 验签、不设有效期、随补丁版本更新，不单独成数据包（签发权与发版权同在平台组，拆包的生命周期成本高于收益）。需求基线口径已按本文同步修订（V3.3.0，2026-11-20）：写动作按分类默认开放，拦截由八条独立开关逐条开启；范围票据已取消，确认走宿主问答卡片。
 [DSH 客户端标识（UA）方案设计](client-identification.md)（CORP-DSH-DESIGN-015）定义 Heluo 发行版本头与宿主默认 UA 的装配，字段清单见 [AI 网关请求头契约](../contracts/gateway-request-headers.md)。

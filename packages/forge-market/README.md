@@ -84,6 +84,7 @@ export HELUO_MARKET_TOKEN='<由运行环境注入>'
 ## 目录结构
 
 ```text
+src/cache.mjs         本地检索结果缓存读写与 TTL 过期判定
 src/policy.mjs        安装策略：范围、固定版本、脚本拦截、engines
 src/validate.mjs      包格式与 cordis.patch.yml 内容安全
 src/catalog.mjs       条目归一化、排序、过滤

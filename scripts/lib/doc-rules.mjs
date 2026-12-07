@@ -41,14 +41,17 @@ function toPosix(path) {
   return path.split(sep).join('/');
 }
 
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.next', '.turbo']);
+const SUBDIR_README_AREAS = ['packages', 'services', 'deploy', 'scripts', 'demos'];
+
 function listFiles(root) {
   const result = [];
-  const walk = (dir) => {
+  const walk = (dir, filter = () => true) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      if (SKIP_DIRS.has(entry.name)) continue;
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile()) result.push(full);
+      if (entry.isDirectory()) walk(full, filter);
+      else if (entry.isFile() && filter(entry.name)) result.push(full);
     }
   };
   for (const name of ['README.md', 'AGENTS.md']) {
@@ -56,8 +59,12 @@ function listFiles(root) {
     if (existsSync(full)) result.push(full);
   }
   const docs = join(root, 'docs');
-  if (existsSync(docs)) walk(docs);
-  return result.filter((file) => file.endsWith('.md')).sort();
+  if (existsSync(docs)) walk(docs, (name) => name.endsWith('.md'));
+  for (const area of SUBDIR_README_AREAS) {
+    const dir = join(root, area);
+    if (existsSync(dir)) walk(dir, (name) => name === 'README.md');
+  }
+  return result.sort();
 }
 
 export function slugify(heading) {

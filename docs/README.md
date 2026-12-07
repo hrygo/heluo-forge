@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-001 |
 | 文档名称 | 文档总览 |
-| 版本 | V1.50.3 |
+| 版本 | V1.50.4 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-02 |
+| 最后更新 | 2026-12-07 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -53,6 +53,7 @@
 | `collaboration/` | 跨团队询问与回函协作 | [跨团队确认询问函](<collaboration/team-confirmation-letters.md>) | 发函人、各接入团队 |
 | `engineering/` | 仓库结构、开发测试与发布约定、插件跨包规范 | [工程结构设计](<engineering/repository-structure-design.md>)；[SQLite 存储扩展与使用规范](<engineering/sqlite-storage-conventions.md>) | 工程负责人、维护者 |
 | `templates/` | 受控文档与模块设计模板 | [_template.md](<templates/_template.md>) | 全体撰写人 |
+| `teamflow/` | 历史迭代波次的任务交付、审查与验收留档 | 按波次目录（`YYYYMMDD-rN-*`）归档，不替代终态受控文档 | 维护者、审计回溯 |
 | `assets/` | 可离线打开的 HTML 图解与品牌资产 | [认证流程图解](<assets/enterprise-authentication-flow.html>)；品牌见[品牌全景](<assets/branding/cyber-long/index.html>)与[生图规范](<assets/branding/prompts.md>) | 评审与对接人员 |
 
 完整目录从正文和保留编号派生，查询方式见[文档清单](<DOCUMENT-REGISTER.md>)。
@@ -70,7 +71,7 @@
 | Gitee CLI 接入 | CLI/双端产物、查询清单、JSON/凭据；常规研发/评审写范围、C3 分类、可信来源及回查待批待验 |
 | 策略与审计 | 规则、`$DSH_HOME` 硬拒绝、客户数据外发确认（C3）、决策 schema、保留期 |
 | 分发与市场 | registry、index、通道、回滚 |
-| 终端打包 | MSI 自助安装/MDM、deb/apt/`systemd --user` 与 `dsh-web-open` 启动脚本 |
+| 终端打包 | Windows NSIS 安装包 / 绿色 ZIP、macOS DMG、麒麟 deb/`systemd --user` 与启动脚本 |
 | 试点推广 | 分批计划、指标采集、支持渠道、退出条件，人数与范围见[需求基线](requirements/requirements-baseline.md#2-范围边界唯一真源) |
 
 IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[客户端认证契约](contracts/iam-client-auth-isolated.md)和[消费隔离契约](contracts/iam-consumer-isolated.md)。终端凭据预置与计划续期的验证范围见[IAM 验证记录](design/verification/forge-iam.md)。历史离线验收见[机密客户端实施记录](plans/2026-11-02-iam-confidential-isolated.md)及[消费隔离实施记录](plans/2026-11-02-iam-consumer-isolated.md)。
@@ -95,7 +96,7 @@ IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[
 | 仓库结构 | [工程仓库结构与长期迭代设计](<engineering/repository-structure-design.md>) | 目录、模块边界、迁移与私有市场分层；已批准实施，业务能力仍按门禁验证 |
 | 开发约定 | [工程开发与发布约定](<engineering/development-conventions.md>) | 分支、提交、测试分层、版本与发布边界 |
 | 插件规范 | [DSH 插件高阶规范](<engineering/dsh-plugin-conventions.md>) | 插件装载形态、分轴与单写者、准入与失败模型、错误码契约、状态机与单一真源 |
-| 逐模块设计 | [设计索引](<design/README.md>) | 各扩展包与两个独立服务的详细设计状态与路径（含实现与验证入口） |
+| 逐模块设计 | [设计索引](<design/README.md>) | 各扩展包与独立服务的详细设计状态与路径（含实现与验证入口） |
 | Issue 交付调整方案 | [Issue 交付单元与研发职责调整方案](requirements/issue-delivery-adjustment-proposal.md) | 2026-11-03 用户已最终确认交付模型与四项取舍；基线为唯一范围真源，本文记录决定、落实顺序与 Agent 验证事项；SDD 已于 2026-11-03 全量退役 |
 | 企业协作聊天方案 | [Agent 增强的企业聊天产品方案](requirements/enterprise-collaboration-chat-proposal.md) | 草案；单聊与群聊优先互通企业 IM，个人 Agent 提供私有总结；范围入基线与企业接口待确认 |
 | 云端专家智能体 PRD | [Forge 专家智能体产品需求文档](requirements/delegra-experts-prd.md) | 草案；在 DSH 中发现并 `@` 委派 Delegra 专家；范围、权限与接入待确认 |

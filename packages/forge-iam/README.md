@@ -55,7 +55,13 @@
 | `src/service-signin.mjs` | 登录 attempt 及其计时器 | `startSignIn`、回调、取消，含 verifier/nonce 的归属 |
 | `src/service-signout.mjs` | 退出单飞、`signingOut` 标志 | `signOut`、清理、桥接凭据 |
 | `src/service-helpers.mjs` | 无 | 纯函数与共享常量（时间、错误码映射） |
+| `src/service-ext-tokens.mjs` | 扩展托管令牌存储与凭据代理状态 | 管理受控扩展的加密托管令牌（如 DevOps/Gitee）与凭据 broker |
+| `src/service-token-exchange.mjs` | 内存不透明句柄表（≤256、TTL ≤300s） | Host 内部 RFC 8693 Token Exchange：将活跃 IAM 令牌换为受众绑定下游凭据句柄，不向业务插件/浏览器暴露原始令牌 |
 | `src/session-identity.mjs` | 无 | Host 与 CLI 共用的会话身份和刷新记录绑定纯逻辑 |
+
+### CLI 入口（`bin/heluo-forge.mjs`）
+
+包清单在 `bin.heluo-forge` 导出 `bin/heluo-forge.mjs`，提供只读身份查询（`auth whoami`）、令牌读取/回环桥请求（`auth token`）及管理员客户端密钥预置（`client-secret set|replace`）。终端默认经 `services/forge-cli-launcher` 解析选定安装后调用，用法见[凭据接入指南](docs/credential-access.md)。
 
 各轴的修改落在所属模块；`service.mjs` 负责装配，不持有其他模块的业务状态。
 
@@ -67,20 +73,20 @@
 
 | 段 | 锚点 | 允许依赖 |
 |---|---|---|
-| 纯函数与常量 | §1–§3、§4 状态标签、§9 错误文案 | 无 |
+| 纯函数与常量 | §1–§3、§4（含 §4.1–§4.2 状态派生）、§9 错误文案 | 无 |
 | IO 边界 | §5 HTTP 封装、§8 本地存储 | 纯函数段 |
-| 状态所有权 | §7 登录窗口、§10 诊断快照、§11 会话轮询、§13 模型缓存 | 上两段 |
-| 视图与出口 | §6 网关状态、§12 卡片、§12.1–§12.4、§13.1、§14 面板、§15 启动器、§16 横幅与引导、§17 出口 | 以上各段 |
+| 状态所有权 | §7 登录窗口、§10 诊断快照、§11 会话轮询、§13.1 模型缓存 | 上两段 |
+| 视图与出口 | §6（含 §6.1 网关凭据派生）、§12 卡片（含 §12.1–§12.5）、§13 模型卡、§14 面板（含 §14.1–§14.4）、§15 启动器、§16 横幅与引导（§16.2–§16.3）、§17 出口 | 以上各段 |
 
 结构守卫按符号归属而非行号判断：状态字面量属于 `deriveSessionUi` / `deriveModelUi`，`localStorage` 属于 `createClientStore`，错误码解包属于 `resultNotice` / `resultCode`；`render*` 的解构键不超过 4 个，且只取自 `{h, ui, model, actions}`。这些基线只能收紧。
 
 | 要改的东西 | 落点 |
 |---|---|
-| 登录态、徽章、旅程条口径 | `client.js` §4 状态标签、§6 网关状态与徽章、§9 错误文案 |
+| 登录态、徽章、旅程条口径 | `client.js` §4（§4.1–§4.2）、§6（§6.1）、§9 错误文案 |
 | 请求、本地存储 | `client.js` §5 HTTP 封装、§8 本地存储 |
-| 账户卡、网关卡 | `client.js` §12、§12.1 |
-| 模型条目、模型卡、模型缓存 | `client.js` §12.2、§13、§13.1 |
-| 面板装配、轮询 | `client.js` §14，轮询 §11 |
+| 账户卡、网关卡、旅程条、帮助提示 | `client.js` §12、§12.1、§12.3–§12.5 |
+| 模型条目、模型卡、模型缓存 | `client.js` §12.2、§13 模型卡、§13.1 模型缓存 |
+| 面板装配、子视图、轮询 | `client.js` §14（§14.1–§14.4），轮询 §11 |
 | 设置页启动器 | `client.js` §15 |
 | 未登录横幅、3 步引导 | `client.js` §16、§16.2、§16.3 |
 | 宿主：配置、状态机、凭据记录 | `src/config.mjs`、`src/state.mjs`、`src/record.mjs`、`src/store.mjs` |
@@ -230,7 +236,8 @@ git diff --check
 
 ## 关联
 
-- 实施 issue：`#13`
+- 实施 issue：[issue #13](https://github.com/hrygo/heluo-forge/issues/13)
 - 详细设计：`docs/design/plugins/forge-iam.md`
 - 官方行禁用：`docs/design/plugins/forge-enterprise.md`
 - IAM 询问函：`docs/collaboration/team-confirmation-letters.md` §4.2
+- 实测边界：`docs/design/verification/forge-iam.md`
