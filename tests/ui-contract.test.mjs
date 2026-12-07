@@ -88,6 +88,61 @@ test('Coremail retries the current session announcement and releases a supersede
   assert.equal(registered, undefined);
 });
 
+test('Coremail clears pending action and recovers on next poll when action POST fails', { timeout: 2_000 }, async () => {
+  let nextPoll = Promise.withResolvers();
+  let postCount = 0;
+  let slotComponent;
+  const React = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children };
+    },
+    useSyncExternalStore(_subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  };
+  let applied;
+  runInNewContext(read('scripts/lib/coremail-host/client.js'), {
+    window: { __ModuleLoader__: { load({ factory }) { applied = factory((name) => (name === 'react' ? React : {})); } } },
+    AbortController, AbortSignal, URLSearchParams, document: { createElement: () => ({}), head: {}, implementation: { createHTMLDocument: () => ({}) } },
+    setTimeout(callback) { nextPoll.resolve(callback); return 1; },
+    clearTimeout() {},
+    fetch(_url, { method }) {
+      if (method === 'POST') {
+        postCount += 1;
+        // 1st POST: session announcement (204); 2nd POST: action submit (503 failure).
+        return Promise.resolve(new Response(null, { status: postCount === 1 ? 204 : 503 }));
+      }
+      return Promise.resolve(Response.json({ setup: true, kind: 'ready' }));
+    },
+  });
+  let dispose;
+  applied.apply({
+    uiSession: { adapter: { current: { getSnapshot: () => ({ key: 's1' }), subscribe: () => () => {} } } },
+    slots: {
+      inject(_name, factory) { factory(); return () => {}; },
+      register(_meta, component) { slotComponent = component; return () => {}; },
+    },
+    modules: { manifest: { modules: [] }, invalidate() {} },
+    logger: { warn: assert.fail },
+    locale: { getLocale: () => ({ active: 'zh-CN' }), subscribe: () => () => {} },
+    effect(callback) { dispose = callback(); },
+  });
+  await nextPoll.promise;
+  nextPoll = Promise.withResolvers();
+  const connectButton = slotComponent({ sessionId: 's1' });
+  assert.equal(connectButton.type, 'button');
+  connectButton.props.onClick();
+  const poll = await nextPoll.promise;
+  nextPoll = Promise.withResolvers();
+  // Next poll runs refresh (GET -> ready), no longer stuck in pending.
+  poll();
+  await nextPoll.promise;
+  const recovered = slotComponent({ sessionId: 's1' });
+  assert.equal(recovered.type, 'button');
+  await dispose();
+});
+
 const EXPECTED_SECTIONS = [
   { id: 'devops-readiness', order: 29 },
   { id: 'gitee', order: 50 },

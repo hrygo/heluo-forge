@@ -224,7 +224,12 @@ window.__ModuleLoader__.load({
                 if (!current.announced) {
                   // Let the prior announcement settle before writing a newer selection.
                   const reply = await request(current.id, 'POST');
-                  if (selection !== current || !reply?.ok) return;
+                  if (selection !== current) return;
+                  if (!reply?.ok) {
+                    if (action) current.action = undefined;
+                    publishSetup(current, null);
+                    return;
+                  }
                   current.announced = true;
                 }
                 if (action) {
