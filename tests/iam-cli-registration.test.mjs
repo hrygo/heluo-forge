@@ -903,19 +903,22 @@ test('Windows CI registers and restores the actual user Path', {
   skip: process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true',
 }, (t) => {
   const f = fixture(t);
-  // This CI-only test exercises the real OS adapter (including Add-Type).
-  // Keep the runner's Windows environment; only product data homes are isolated.
-  const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  // Use the runner's PowerShell 7 for the fixture's registry snapshots and cleanup.
+  // Registration exercises the Windows adapter, including Add-Type.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !['LOCALAPPDATA', 'SYSTEMROOT'].includes(name.toUpperCase())));
   const web = { ...f.profile('web'), env: { ...env, localappdata: f.home, systemroot: process.env.SystemRoot } };
-  const runPowerShell = (script, extraEnv) => {
-    const utf8 = '[Console]::OutputEncoding = [Text.Encoding]::UTF8\n';
-    const encoded = Buffer.from(utf8 + script, 'utf16le').toString('base64');
-    return execFileSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-      env: { ...process.env, ...extraEnv }, encoding: 'utf8', windowsHide: true, timeout: 15000,
+  const runRegistryScript = (script, extraEnv) => {
+    const prelude = "$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n";
+    const encoded = Buffer.from(prelude + script, 'utf16le').toString('base64');
+    return execFileSync('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+      env: { ...process.env, ...extraEnv },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      timeout: 60_000,
     }).trim();
   };
-  const userPath = () => JSON.parse(runPowerShell(`
+  const userPath = () => JSON.parse(runRegistryScript(`
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
     if ($null -eq $key) { Write-Output '{}'; exit }
     try {
@@ -924,8 +927,7 @@ test('Windows CI registers and restores the actual user Path', {
       @{ value = $value; kind = $key.GetValueKind('Path').ToString() } | ConvertTo-Json -Compress
     } finally { $key.Dispose() }
   `));
-  const setUserPath = ({ value, kind }) => runPowerShell(`
-    $ErrorActionPreference = 'Stop'
+  const setUserPath = ({ value, kind }) => runRegistryScript(`
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
     try {
       if ($env:FORGE_CLI_TEST_PATH_KIND) { $key.SetValue('Path', [string]$env:FORGE_CLI_TEST_PATH, $env:FORGE_CLI_TEST_PATH_KIND) }
@@ -933,7 +935,7 @@ test('Windows CI registers and restores the actual user Path', {
     } finally { $key.Dispose() }
   `, { FORGE_CLI_TEST_PATH: value ?? '', FORGE_CLI_TEST_PATH_KIND: kind ?? '' });
   const freshEnv = () => {
-    const Path = runPowerShell(`
+    const Path = runRegistryScript(`
       $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
       $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
       try { "$machine;$($key.GetValue('Path', ''))" } finally { $key.Dispose() }
@@ -943,7 +945,7 @@ test('Windows CI registers and restores the actual user Path', {
   const original = userPath();
   const before = original.value ?? '';
   const variable = 'HELUO_CLI_TEST_TOOLS_DIRECTORY';
-  const oldVariable = runPowerShell(`[Environment]::GetEnvironmentVariable('${variable}', 'User')`);
+  const oldVariable = runRegistryScript(`[Environment]::GetEnvironmentVariable('${variable}', 'User')`);
   try {
     const result = registerCli(web);
     assert.equal(result.status, 'registered');
@@ -968,7 +970,7 @@ test('Windows CI registers and restores the actual user Path', {
     assert.equal(registerCli(web).status, 'path-manual');
     assert.equal(userPath().value, shadowedPath, 'a conflicting path must be preserved byte for byte');
     assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
-    runPowerShell(`[Environment]::SetEnvironmentVariable('${variable}', $env:FORGE_CLI_TEST_DIRECTORY, 'User')`,
+    runRegistryScript(`[Environment]::SetEnvironmentVariable('${variable}', $env:FORGE_CLI_TEST_DIRECTORY, 'User')`,
       { FORGE_CLI_TEST_DIRECTORY: other });
     const expandedConflict = [before, `%${variable}%`].filter(Boolean).join(';');
     setUserPath({ value: expandedConflict, kind: 'ExpandString' });
@@ -983,11 +985,12 @@ test('Windows CI registers and restores the actual user Path', {
   } finally {
     try { unregisterCli(web); } finally {
       try { setUserPath(original); } finally {
-        runPowerShell(`[Environment]::SetEnvironmentVariable('${variable}', $env:FORGE_CLI_TEST_DIRECTORY, 'User')`,
+        runRegistryScript(`[Environment]::SetEnvironmentVariable('${variable}', $env:FORGE_CLI_TEST_DIRECTORY, 'User')`,
           { FORGE_CLI_TEST_DIRECTORY: oldVariable || '' });
       }
     }
   }
+  assert.deepEqual(userPath(), original, 'cleanup restores the raw user Path value and registry kind');
 });
 
 test('Windows guarded uninstall cleans a Desktop registration interrupted during Path publication', {
