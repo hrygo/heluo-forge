@@ -69,7 +69,7 @@ jobs:
           fi
           [[ "$(git rev-parse --verify "refs/tags/${FORGE_TAG}^{commit}")" == "$FORGE_SOURCE_COMMIT" ]] || exit 1
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: forge/.node-version
           package-manager-cache: false
@@ -94,7 +94,7 @@ jobs:
           fi
       - name: Set up Go for the employee CLI launchers
         if: ${{ inputs.mode == 'private-test' || inputs.approved_lock_sha256 != '' }}
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.4'
           cache: false
@@ -183,7 +183,7 @@ jobs:
           persist-credentials: false
           path: forge
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: forge/.node-version
           package-manager-cache: false
