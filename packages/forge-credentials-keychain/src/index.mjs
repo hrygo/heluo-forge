@@ -273,10 +273,13 @@ export function apply(ctx, rawConfig = {}) {
 
   const profile = ctx.get('profileContext');
   const publishCliBinding = prepareCliBinding(profile, {
+    context: ctx,
     resolution: ctx.get('pluginPackages')?.resolution,
     onUnavailable: (reason) => {
-      const repair = reason === 'registration-withdrawn' ? '请修复命令行登记并重新启动对应 Host。' : '请检查绑定文件位置并重新启动对应 Host。';
-      try { ctx.logger?.warn?.(`CLI 绑定未启用，Host 凭据服务继续运行。${repair}`); } catch { /* Reporting must not prevent Host startup. */ }
+      const repair = reason === 'registration-withdrawn' ? '请修复命令行登记并重新启动对应 Host。'
+        : reason === 'activation-unavailable' ? '请检查绑定文件位置并重新启动对应 Host。'
+          : '请检查 Host 配置、扩展包补丁或重启对应 Host。';
+      try { ctx.logger?.warn?.(`CLI 绑定未启用（${reason}），Host 凭据服务继续运行。${repair}`); } catch { /* Reporting must not prevent Host startup. */ }
     },
   });
   const result = validateConfig(rawConfig);
@@ -410,14 +413,26 @@ export function apply(ctx, rawConfig = {}) {
           disposers.push(ready.onReady(() => {
             if (closed) return;
             let published = false;
+            let reason = 'store-unavailable';
             try {
-              if (cliStore !== undefined && hasReadyCliIam(ctx, profile.name)) {
-                const policyDirectory = activeCliPolicyDirectory(ctx);
-                published = publishCliBinding({ directory: resolvedDirectory, ...namespace, policyDirectory, store: cliStore });
+              if (cliStore !== undefined) {
+                if (!hasReadyCliIam(ctx, profile.name)) {
+                  reason = 'iam-not-ready';
+                } else {
+                  const policyDirectory = activeCliPolicyDirectory(ctx);
+                  if (policyDirectory === undefined) {
+                    reason = 'policy-unverified';
+                  } else {
+                    published = publishCliBinding({ directory: resolvedDirectory, ...namespace, policyDirectory, store: cliStore });
+                    if (!published) reason = 'receipt-publish-failed';
+                  }
+                }
               }
-            } catch { /* An unavailable Host service or resolution cannot establish CLI readiness. */ }
+            } catch {
+              reason = 'receipt-publish-failed';
+            }
             if (!published) {
-              try { ctx.logger?.warn?.('CLI 绑定未确认。请核对对应 Host 的企业底座、IAM 服务与组合策略后重启。'); } catch { /* Reporting is optional. */ }
+              try { ctx.logger?.warn?.(`CLI 绑定未确认（${reason}）。请核对对应 Host 的企业底座、IAM 服务与组合策略后重启。`); } catch { /* Reporting is optional. */ }
             }
           }));
         }
