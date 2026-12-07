@@ -102,6 +102,24 @@ export const VERIFY_TIMEOUT_MS = 120_000;
 /** npm 全局安装宿主可能拉取整棵依赖树，给更长的超时。 */
 export const HOST_INSTALL_TIMEOUT_MS = 600_000;
 
+/**
+ * 研发套件运行所需的企业 CLI 工具链。安装器把它们作为 profile 的**普通依赖**安装，
+ * 不写进 `@heluo/forge-engineering` 的 bundle 依赖：插件的 tarball 自包含（dependencies
+ * 必须 bundled 且精确版本），而这些包是独立原生进程，需要 postinstall 与 latest 升级。
+ *
+ * 名称与契约 `docs/contracts/engineering-cli-toolchain.md` 同源。
+ */
+export const CLI_TOOLCHAIN = Object.freeze([
+  Object.freeze({ packageName: '@cli-tools/iam', tool: 'iam', envKey: null }),
+  Object.freeze({ packageName: '@cli-tools/dop', tool: 'dop', envKey: 'FORGE_DEVOPS_DOP_BIN' }),
+  Object.freeze({ packageName: '@cli-tools/gh', tool: 'gh', envKey: null }),
+]);
+
+/** 工具链安装证据：写在 profile 目录，与插件安装回执分离，避免改动既有回执字节。 */
+export const CLI_TOOLCHAIN_RECORD_FILE = '.heluo-cli-toolchain.json';
+/** 原生 CLI 的 `--version` 探测超时：只证明能启动，不做业务调用。 */
+export const CLI_PROBE_TIMEOUT_MS = 10_000;
+
 const SHA256 = /^[0-9a-f]{64}$/u;
 const HOST_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/u;
 
@@ -2520,6 +2538,331 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
   }
 }
 
+/** 工具链安装证据的落盘位置（profile 根）。 */
+const toolchainRecordPath = (profile) => join(profile.dir, CLI_TOOLCHAIN_RECORD_FILE);
+
+/** 只读 JSON；缺失或损坏一律当作没有记录（下一次安装会重写）。 */
+function readJsonFileIfPresent(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 从 profile 的普通依赖里定位某个 CLI 的原生入口。
+ *
+ * 只读取包内 `package.json` 的 `bin`：npm 在 Windows 上留下的 `.cmd`/`.ps1` 包装脚本
+ * 不能以 `shell:false` 启动，因此这种情况把 `entry` 留空，由探测结果如实报未就绪。
+ */
+function toolchainEntryOf(profile, packageName, tool) {
+  const packageDir = installedPackageDir(profile, packageName);
+  const manifest = readJsonFileIfPresent(join(packageDir, 'package.json'));
+  if (manifest === null || typeof manifest.version !== 'string') return null;
+  const bin = manifest.bin;
+  const relative = typeof bin === 'string'
+    ? bin
+    : bin !== null && typeof bin === 'object' && !Array.isArray(bin)
+      ? (typeof bin[tool] === 'string' ? bin[tool] : Object.values(bin).find((value) => typeof value === 'string'))
+      : null;
+  if (typeof relative !== 'string' || relative === '') return { version: manifest.version, entry: null };
+  const entry = join(packageDir, relative);
+  const nativeOf = (candidate) => {
+    try {
+      return statSync(candidate).isFile() ? candidate : null;
+    } catch {
+      return null;
+    }
+  };
+  // npm 包经常把 `bin` 指向 Node 外壳（如 `bin/run.js`），真正能 `shell:false` 启动的
+  // 原生程序在同目录的 `bin/<tool>` / `bin/<tool>.exe`。外壳不能当可用入口。
+  if (/\.(?:c|m)?js$/iu.test(entry)) {
+    const sibling = [
+      join(packageDir, 'bin', `${tool}.exe`),
+      join(packageDir, 'bin', tool),
+      join(packageDir, tool),
+      join(packageDir, `${tool}.exe`),
+    ].map(nativeOf).find((candidate) => candidate !== null);
+    return { version: manifest.version, entry: sibling ?? null };
+  }
+  if (nativeOf(entry) === null) return { version: manifest.version, entry: null };
+  if (process.platform === 'win32' && /\.(?:cmd|ps1|bat)$/iu.test(entry)) return { version: manifest.version, entry: null };
+  return { version: manifest.version, entry };
+}
+
+/** 探测原生入口能启动：固定 `--version`、短超时、不经 shell；失败只记录，不抛。 */
+async function probeToolchainEntry(exec, entry, env) {
+  if (entry === null) return { ok: false, code: 'NOT_INSTALLED', output: '' };
+  try {
+    const result = await exec(entry, ['--version'], { timeout: CLI_PROBE_TIMEOUT_MS, shell: false, env });
+    const output = String(result?.stdout ?? '').trim().split(/\r?\n/u)[0].slice(0, 160);
+    return { ok: result?.code === 0, code: typeof result?.code === 'number' ? result.code : 1, output };
+  } catch (error) {
+    return { ok: false, code: typeof error?.code === 'string' ? error.code : 'SPAWN_FAILED', output: '' };
+  }
+}
+
+/** 工具链安装命令：只装 PATH 上缺失的包，并显式允许它们的 postinstall 下载原生程序。 */
+export function cliToolchainCommand(profile, entries = CLI_TOOLCHAIN) {
+  return [
+    'plugin', '--profile', profile.name, 'add',
+    ...entries.map(({ packageName }) => `--allow-build=${packageName}`),
+    ...entries.map(({ packageName }) => packageName),
+  ];
+}
+
+/** PATH 中某个工具的可能文件名；Windows 先认可执行体，再认 npm 包装脚本。 */
+function executableNamesOf(tool) {
+  return process.platform === 'win32'
+    ? [`${tool}.exe`, `${tool}.cmd`, `${tool}.ps1`, `${tool}.bat`, tool]
+    : [tool];
+}
+
+function fileEntryIfFile(candidate) {
+  try {
+    return statSync(candidate).isFile() ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 把 PATH 命中的包装脚本解析到能 `shell:false` 启动的入口。
+ *
+ * Windows 的 npm 安装留下 `.cmd`/`.ps1`，直接 spawn 会 EINVAL；沿脚本里的
+ * `node_modules\@cli-tools\<tool>\...` 找包内原生程序。POSIX 的 bin 通常是带
+ * shebang 的 Node 脚本，可直接启动。
+ */
+function shimNativeEntryOf(file, tool) {
+  if (!/\.(?:cmd|ps1|bat)$/iu.test(file)) return file;
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+  const match = /node_modules[\\/](@cli-tools[\\/][^\\/"'\s]+)[\\/]/u.exec(text);
+  if (match === null) return null;
+  const packageSegment = match[1].split(/[\\/]/u).join(sep);
+  return [join(dirname(file), 'node_modules', packageSegment, 'bin', `${tool}.exe`), join(dirname(file), 'node_modules', packageSegment, 'bin', tool)]
+    .map(fileEntryIfFile)
+    .find((candidate) => candidate !== null) ?? null;
+}
+
+/** 按 PATH 顺序找工具；命中目录里先找原生可执行体，再找包装脚本。 */
+function findPathEntry(tool, env) {
+  const searchPath = env.PATH ?? env.Path ?? '';
+  for (const dir of searchPath.split(delimiter)) {
+    if (dir === '') continue;
+    for (const name of executableNamesOf(tool)) {
+      const candidate = fileEntryIfFile(join(dir, name));
+      if (candidate === null) continue;
+      const entry = shimNativeEntryOf(candidate, tool);
+      if (entry !== null) return { entry, found: candidate };
+    }
+  }
+  return null;
+}
+
+function envEntryOf(entry, env) {
+  const value = entry.envKey === null ? undefined : env[entry.envKey];
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/** 干跑用：只按显式环境变量与 PATH 判断哪些工具还缺，不探测、不安装。 */
+function pendingToolchain(env) {
+  return CLI_TOOLCHAIN.filter((entry) => envEntryOf(entry, env) === null && findPathEntry(entry.tool, env) === null);
+}
+
+/** 入口是否属于 npm 全局安装的 @cli-tools/<tool>：只有这种来源才允许自动更新。 */
+function npmGlobalOf(entry, packageName) {
+  try {
+    return realpathSync(entry).includes(`${sep}node_modules${sep}${packageName.split('/').join(sep)}${sep}`);
+  } catch {
+    try {
+      const text = readFileSync(entry, 'utf8');
+      return text.includes(packageName.split('/').join('\\')) || text.includes(packageName);
+    } catch {
+      return false;
+    }
+  }
+}
+
+function versionFromOutput(output) {
+  const match = /\d+\.\d+\.\d+/u.exec(output ?? '');
+  return match === null ? null : match[0];
+}
+
+function newerThan(latest, current) {
+  if (current === null) return true;
+  const left = String(latest).replace(/^v/u, '').split(/[.+-]/u).slice(0, 3).map(Number);
+  const right = String(current).replace(/^v/u, '').split(/[.+-]/u).slice(0, 3).map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    const a = Number.isFinite(left[index]) ? left[index] : 0;
+    const b = Number.isFinite(right[index]) ? right[index] : 0;
+    if (a !== b) return a > b;
+  }
+  return false;
+}
+
+/** Windows 的 npm 是 .cmd，不能直接 execFile；经 ComSpec 执行固定 argv。 */
+function npmInvocation(env, args) {
+  if (process.platform !== 'win32') return { bin: 'npm', args };
+  const comspec = env.ComSpec ?? env.COMSPEC ?? 'cmd.exe';
+  return { bin: comspec, args: ['/d', '/s', '/c', ['npm', ...args].join(' ')] };
+}
+
+/** 查 npm 上最新版本；失败（离线、未配置源、无 npm）返回 null，不影响复用现有入口。 */
+async function npmLatestVersion(exec, packageName, env) {
+  const invocation = npmInvocation(env, ['view', packageName, 'version', '--json']);
+  try {
+    const result = await exec(invocation.bin, invocation.args, { timeout: 60_000, shell: false, env });
+    if (result?.code !== 0) return null;
+    const parsed = JSON.parse(String(result.stdout ?? '').trim() || 'null');
+    return typeof parsed === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 只更新可识别的 npm 全局安装；失败保留原入口，不制造第二份。 */
+async function updateNpmGlobal(exec, packageName, env) {
+  const invocation = npmInvocation(env, ['install', '-g', `${packageName}@latest`]);
+  try {
+    const result = await exec(invocation.bin, invocation.args, { timeout: 180_000, shell: false, env });
+    return result?.code === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 安装/更新员工机上的企业 CLI 工具链（单版本、单路径）。
+ *
+ * 决策顺序：显式环境变量 → PATH 上已有入口 → 才在 profile 装缺失的包。
+ * 已有入口优先复用；只有识别为 npm 全局安装且版本落后时才原地更新。
+ * 上一版安装器装进 profile、如今 PATH 已能提供的副本会被移除，避免两份并存。
+ */
+async function installCliToolchain({ exec, launch, env, profile, lines, warnings }) {
+  const recordPath = toolchainRecordPath(profile);
+  const previous = readJsonFileIfPresent(recordPath);
+  const previousPackages = previous !== null && typeof previous.packages === 'object' && previous.packages !== null
+    ? previous.packages
+    : {};
+  const packages = [];
+  const missing = [];
+  const removable = [];
+  let command = null;
+  let failure = null;
+  let updated = false;
+
+  for (const entry of CLI_TOOLCHAIN) {
+    const { packageName, tool } = entry;
+    const explicit = envEntryOf(entry, env);
+    const onPath = explicit === null ? findPathEntry(tool, env) : null;
+    const found = explicit !== null ? { entry: explicit, found: explicit } : onPath;
+    if (found === null) {
+      missing.push(entry);
+      continue;
+    }
+    let probe = await probeToolchainEntry(exec, found.entry, env);
+    let version = versionFromOutput(probe.output);
+    const source = explicit !== null ? 'env' : 'path';
+    if (probe.ok === true && source === 'path' && npmGlobalOf(found.entry, packageName)) {
+      const latest = await npmLatestVersion(exec, packageName, env);
+      if (latest !== null && newerThan(latest, version)) {
+        lines.push(`工具链：更新 PATH 中的 ${packageName}（${version ?? '未知'} → ${latest}）`);
+        if (await updateNpmGlobal(exec, packageName, env)) {
+          const refreshed = findPathEntry(tool, env);
+          if (refreshed !== null) {
+            probe = await probeToolchainEntry(exec, refreshed.entry, env);
+            version = versionFromOutput(probe.output) ?? latest;
+            found.entry = refreshed.entry;
+            updated = true;
+          }
+        } else {
+          warnings.push(`warn: ${packageName} 自动更新失败；继续使用 PATH 中的 ${version ?? '现有版本'}。`);
+        }
+      }
+    }
+    if (probe.ok === true && previousPackages[packageName] !== undefined
+        && (previousPackages[packageName].source ?? 'profile') === 'profile') {
+      removable.push(packageName);
+    }
+    packages.push({ name: packageName, version, probe, source, entry: found.entry });
+    if (probe.ok !== true) {
+      warnings.push(`warn: PATH 上的 ${packageName} 不能以 --version 启动（${probe.code ?? 'UNUSABLE'}）；按单版本原则不再另装，先修复或移除该入口。`);
+    }
+  }
+
+  if (missing.length > 0) {
+    command = cliToolchainCommand(profile, missing);
+    lines.push(`工具链：dsh ${command.join(' ')}`);
+    try {
+      const result = await runStep(exec, launch, command, INSTALL_TIMEOUT_MS, 'CLI_TOOLCHAIN_INSTALL_FAILED', { env });
+      if (result.code !== 0) {
+        failure = { code: 'CLI_TOOLCHAIN_INSTALL_FAILED', message: reasonTail(result) || `exit ${result.code}` };
+      }
+    } catch (error) {
+      failure = { code: typeof error?.code === 'string' ? error.code : 'CLI_TOOLCHAIN_INSTALL_FAILED', message: error?.message ?? 'unknown' };
+    }
+    for (const { packageName, tool } of missing) {
+      const found = toolchainEntryOf(profile, packageName, tool);
+      const probe = found === null
+        ? { ok: false, code: 'NOT_INSTALLED', output: '' }
+        : await probeToolchainEntry(exec, found.entry, env);
+      packages.push({ name: packageName, version: found?.version ?? null, probe, source: 'profile', entry: found?.entry ?? null });
+      if (probe.ok !== true) {
+        warnings.push(`warn: ${packageName} 未就绪（${probe.code ?? 'NOT_INSTALLED'}）；研发套件仍会安装，但 DOP/Gitee 工具在补齐前不可用。修复：dsh plugin --profile ${profile.name} add ${packageName}`);
+      }
+    }
+  }
+
+  if (removable.length > 0) {
+    const removeCommand = ['plugin', '--profile', profile.name, 'remove', ...removable];
+    lines.push(`工具链：PATH 已提供 ${removable.join('、')}，移除 profile 中由安装器装过的副本`);
+    try {
+      const result = await runStep(exec, launch, removeCommand, INSTALL_TIMEOUT_MS, 'CLI_TOOLCHAIN_REMOVE_FAILED', { env });
+      if (result.code !== 0) {
+        warnings.push(`warn: 移除 profile 副本失败（${reasonTail(result) || `exit ${result.code}`}）；运行期仍优先 PATH，但磁盘上可能有两份。`);
+      }
+    } catch (error) {
+      warnings.push(`warn: 移除 profile 副本失败（${error?.code ?? 'UNKNOWN'}）；运行期仍优先 PATH。`);
+    }
+  }
+
+  const allReady = failure === null && packages.every(({ probe }) => probe.ok === true);
+  const installedChanged = missing.some(({ packageName }) => {
+    const installed = packages.find(({ name }) => name === packageName);
+    return (previousPackages[packageName]?.version ?? null) !== (installed?.version ?? null);
+  });
+  const changed = updated || removable.length > 0 || installedChanged;
+  const status = allReady ? (changed ? 'installed' : 'unchanged') : 'degraded';
+  if (failure !== null) {
+    warnings.push(`warn: 企业 CLI 工具链安装失败（${failure.code}）；研发套件仍会安装，DOP/Gitee 工具在补齐前不可用。`);
+  }
+  const record = {
+    schema: 1,
+    status,
+    packages: Object.fromEntries(packages.map(({ name, version, probe, source, entry }) => [name, { version, source, entry, probe }])),
+    updatedAt: new Date().toISOString(),
+    ...(command === null ? {} : { command }),
+    ...(failure === null ? {} : { error: failure }),
+  };
+  try {
+    writeAtomicContents(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+  } catch (error) {
+    warnings.push(`warn: 工具链安装证据无法写入（${error?.code ?? 'UNKNOWN'}）。`);
+  }
+  return {
+    status,
+    command,
+    packages: packages.map(({ name, version, probe, source, entry }) => ({ name, version, source, entry, probe })),
+    ...(failure === null ? {} : { error: failure }),
+  };
+}
+
 function employeeCliRoot() {
   return dirname(dirname(fileURLToPath(import.meta.url)));
 }
@@ -2594,6 +2937,8 @@ export async function runInit(input = {}) {
   let releaseLock;
   let retainRecoveryLock = false;
   let releaseCliLease;
+  /** 工具链结果：失败时也要带进错误回执，因此在 try 外声明。 */
+  let toolchain = null;
   // Archive only the plugin artifacts described by the verified employee manifest.
   const { desktopArchiveDigest } = input;
   const retainSecretSource = input.retainSecretSource === true;
@@ -2850,6 +3195,20 @@ export async function runInit(input = {}) {
     }
 
     const anyWrite = activePlans.some((plan) => plan.needsWrite);
+    // 工具链是研发套件的**运行前置**：与插件依赖/bundle 选择无关，缺失只让 DOP/Gitee
+    // 工具不可用，不阻断套件安装。desktop profile 由 Electron 独占，安装器不碰它。
+    const toolchainWanted = engineering !== null && !preserveUninstalled && profile.name !== 'desktop';
+    const toolchainPending = toolchainWanted ? pendingToolchain(env) : [];
+    const toolchainCommand = toolchainPending.length === 0 ? null : cliToolchainCommand(profile, toolchainPending);
+    const dryRunToolchain = toolchainWanted
+      ? {
+        toolchain: {
+          status: toolchainCommand === null ? 'reused' : 'dry-run',
+          command: toolchainCommand,
+          packages: toolchainPending.map(({ packageName }) => ({ name: packageName })),
+        },
+      }
+      : {};
     const preservedEngineeringResult = preserveUninstalled || preserveNative ? {
       engineering: {
         entry: { name: ENGINEERING_PACKAGE, version: engineering.version },
@@ -2919,12 +3278,15 @@ export async function runInit(input = {}) {
           code: 0,
           lines,
           warnings,
-          result: { ...base, status: 'dry-run', command, verified: null, ...dryRunEngineering },
+          result: { ...base, status: 'dry-run', command, verified: null, ...dryRunEngineering, ...dryRunToolchain },
         };
       }
       if (foundation !== null) {
         const current = profileSelection(profile);
         for (const plan of activePlans) verifyRetainedPackage(profile, plan, current, foundation);
+      }
+      if (toolchainWanted) {
+        toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
       }
       const verification = await verify();
       let secret;
@@ -2958,6 +3320,7 @@ export async function runInit(input = {}) {
           artifact: { ...artifact, identity: enterprisePlan.identity.identity },
           ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
           ...engineeringResultOf(engineeringPlan?.identity?.identity),
+          ...(toolchain === null ? {} : { toolchain }),
         },
       };
     }
@@ -3013,6 +3376,7 @@ export async function runInit(input = {}) {
           ...(replacing === null ? {} : { previousVersion: replacing }),
           verified: null,
           ...dryRunEngineering,
+          ...dryRunToolchain,
         },
       };
     }
@@ -3046,6 +3410,10 @@ export async function runInit(input = {}) {
       const installed = await installFoundation({
         activePlans, recovery, packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
       });
+      // 工具链放在插件安装成功之后：插件失败回滚时不留工具链半成品；成功后再保证工具就绪。
+      if (toolchainWanted) {
+        toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
+      }
       const waitingForIam = installed.secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
@@ -3065,6 +3433,7 @@ export async function runInit(input = {}) {
           artifact: { ...artifact, identity: installed.identities.get(ENTRY_PACKAGE).identity },
           ...(installed.secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: installed.secret.scopeDigest }),
           ...engineeringResultOf(installed.identities.get(ENGINEERING_PACKAGE)?.identity),
+          ...(toolchain === null ? {} : { toolchain }),
         },
       };
     }
@@ -3178,6 +3547,9 @@ export async function runInit(input = {}) {
       }
       identities.set(plan.packageName, identity);
     }
+    if (toolchainWanted) {
+      toolchain = await installCliToolchain({ exec, launch, env: pnpm.env, profile, lines, warnings });
+    }
     const identity = identities.get(ENTRY_PACKAGE);
     const verification = await verifyInstall({ exec: cli, launch, profile, lines, packages: verifiedPackages });
     const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl });
@@ -3199,6 +3571,7 @@ export async function runInit(input = {}) {
         artifact: { ...artifact, identity: identity.identity, detail: identity.detail },
         ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
         ...engineeringResultOf(identities.get(ENGINEERING_PACKAGE)?.identity),
+        ...(toolchain === null ? {} : { toolchain }),
       },
     };
   } catch (error) {
@@ -3211,7 +3584,8 @@ export async function runInit(input = {}) {
       );
     retainRecoveryLock = known.rollback?.status === 'unconfirmed';
     const failure = { ok: false, error: { code: known.code, message: known.message, next: known.next },
-      ...(known.rollback === undefined ? {} : { rollback: known.rollback }) };
+      ...(known.rollback === undefined ? {} : { rollback: known.rollback }),
+      ...(toolchain === null ? {} : { toolchain }) };
     // 走到失败为止的回显，按顺序留给读结论的调用方（桌面壳据此写日志）；终端模式下照旧不打印它们。
     const progress = [...lines];
     if (requestedJson) {

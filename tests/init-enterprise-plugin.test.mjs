@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
@@ -2189,6 +2189,11 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   const calls = [];
   const exec = async (_file, args) => {
     calls.push(args);
+    if (_file.includes('@cli-tools') && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
+    if (args[0] === 'plugin' && args.includes('@cli-tools/iam')) {
+      writeToolchain(profileDir);
+      return { code: 0, stdout: '', stderr: '' };
+    }
     if (args[0] === 'plugin' && args[3] === 'add') {
       const tarball = args[4];
       const pkgName = tarball.includes('engineering') ? ENGINEERING_PACKAGE : ENTRY_PACKAGE;
@@ -2230,7 +2235,8 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   assert.equal(first.result.engineering.status, 'installed');
   assert.equal(first.result.engineering.artifact.identity, 'confirmed');
   assert.equal(existsSync(join(profileDir, ENGINEERING_INSTALL_RECORD_FILE)), true);
-  assert.equal(calls.filter((a) => a[0] === 'plugin' && a[3] === 'add').length, 2);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && a[3] === 'add' && !a.includes('@cli-tools/iam')).length, 2);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && a.includes('@cli-tools/iam')).length, 1);
 
   calls.length = 0;
   const second = await runInit({
@@ -2243,13 +2249,48 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   assert.equal(second.result.status, 'already-installed');
   assert.equal(second.result.engineering.status, 'already-installed');
   assert.equal(second.result.engineering.artifact.identity, 'confirmed');
-  assert.equal(calls.filter((a) => a[0] === 'plugin').length, 0);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && !a.includes('@cli-tools/iam')).length, 0);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && a.includes('@cli-tools/iam')).length, 1);
 });
 
 const pinnedPnpm = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).packageManager.split('@')[1].split('+')[0];
 const foundationMetadata = { contractVersion: 1, verifiedDsh: DEFAULT_HOST_VERSION, verifiedPnpm: pinnedPnpm };
 
 const bundledCliEntry = 'node_modules/@heluo/forge-iam/bin/heluo-forge.mjs';
+
+/** 工具链包名与探测用 bin 名；与安装器 CLI_TOOLCHAIN 同源。 */
+const TOOLCHAIN_FIXTURE = [['@cli-tools/iam', 'iam'], ['@cli-tools/dop', 'dop'], ['@cli-tools/gh', 'gh']];
+
+/** 在 profile 里伪造三个企业 CLI 包（普通依赖，不进 bundle 选择）。 */
+function writeToolchain(profileDir, { version = '1.0.0' } = {}) {
+  const manifestPath = join(profileDir, 'package.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  for (const [name, tool] of TOOLCHAIN_FIXTURE) {
+    const dir = join(profileDir, 'node_modules', ...name.split('/'));
+    mkdirSync(join(dir, 'bin'), { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version, bin: { [tool]: `bin/${tool}` } }));
+    const entry = join(dir, 'bin', tool);
+    writeFileSync(entry, '#!/bin/sh\nexit 0\n');
+    chmodSync(entry, 0o755);
+    manifest.dependencies[name] = version;
+  }
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+}
+
+
+/** 在 PATH 上伪造一套可执行的企业 CLI，用于验证“已有就复用”。 */
+function writePathToolchain(root) {
+  const dirs = [];
+  for (const [name, tool] of TOOLCHAIN_FIXTURE) {
+    const bin = join(root, 'toolchain-path', 'node_modules', ...name.split('/'), 'bin');
+    mkdirSync(bin, { recursive: true });
+    const entry = join(bin, tool);
+    writeFileSync(entry, '#!/bin/sh\nexit 0\n');
+    chmodSync(entry, 0o755);
+    dirs.push(bin);
+  }
+  return dirs.join(delimiter);
+}
 
 function writeFoundationRelease(root, { version = '0.2.0', metadata = foundationMetadata, cliEntry, directory } = {}) {
   const manifest = { name: ENTRY_PACKAGE, version, dsh: { bundle: { patch: './cordis.patch.yml' } }, forgeEnterprise: metadata };
@@ -2321,15 +2362,33 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
   const registry = process.platform === 'win32' ? join(env.LOCALAPPDATA, 'HeluoForge', 'cli') : process.platform === 'darwin'
     ? join(profile.home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(profile.home, '.local', 'share', 'heluo-forge', 'cli');
   const packageCalls = [];
+  const toolchainCalls = [];
+  const npmCalls = [];
+  const npmLatest = {};
   const cliRecordsAtWrite = [];
   const cliRecords = [join(registry, `${profileName === 'heluo-desktop' ? 'desktop' : profileName}.json`), join(profile.profileDir, '.heluo-iam-cli-target.json')];
   const deliveries = new Map();
   const rejectNext = new Set();
   let configured = dump;
   const exec = async (bin, args, options) => {
+    if (bin === 'npm' && args[0] === 'view') {
+      npmCalls.push(args);
+      return { code: 0, stdout: `"${npmLatest[args[1]] ?? '1.0.0'}"\n`, stderr: '' };
+    }
+    if (bin === 'npm' && args[0] === 'install') {
+      npmCalls.push(args);
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (bin.includes('@cli-tools') && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
     if (args[0] === '--version') return { code: 0, stdout: `${hostVersion}\n`, stderr: '' };
     if (args[0] === 'plugin') {
       if (args[3] === '--version') return { code: 0, stdout: `${pnpmVersion}\n`, stderr: '' };
+      if (args[3] === 'add' && args.includes('@cli-tools/iam')) {
+        toolchainCalls.push(args);
+        if (rejectNext.delete('toolchain')) return { code: 1, stdout: '', stderr: 'simulated toolchain refusal' };
+        writeToolchain(profile.profileDir);
+        return { code: 0, stdout: '', stderr: '' };
+      }
       packageCalls.push(args);
       cliRecordsAtWrite.push(cliRecords.map(existsSync));
       if (rejectNext.delete(args[4])) return { code: 1, stdout: '', stderr: 'simulated add refusal' };
@@ -2366,6 +2425,11 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
       assert.equal(args[3], 'remove');
       const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
       for (const name of args.slice(4)) {
+        if (name.startsWith('@cli-tools/')) {
+          rmSync(join(profile.profileDir, 'node_modules', ...name.split('/')), { recursive: true, force: true });
+          delete manifest.dependencies[name];
+          continue;
+        }
         assert.ok([ENTRY_PACKAGE, ENGINEERING_PACKAGE].includes(name));
         const parent = join(realpathSync(profile.profileDir), 'node_modules', '@heluo');
         const path = join(parent, name.split('/')[1]);
@@ -2388,7 +2452,7 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
   };
   const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
   return {
-    root, ...profile, deliveries, rejectNext, packageCalls, cliRecordsAtWrite, cliRecords, run, verify, prepare,
+    root, ...profile, env, deliveries, rejectNext, packageCalls, toolchainCalls, npmCalls, npmLatest, cliRecordsAtWrite, cliRecords, run, verify, prepare,
     useInstaller: (value) => { installer = value; },
     dump: (text) => { configured = text; },
   };
@@ -3235,7 +3299,12 @@ test('legacy desktop 0.1.34 first overwrite can roll back both plugins and then 
     [next.tarballPath, nextSuite.tarballPath], [oldCache, suiteCache],
   ]);
   const rolledBack = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-  assert.deepEqual(rolledBack.dependencies, { [ENTRY_PACKAGE]: `file:${oldCache}`, [ENGINEERING_PACKAGE]: `file:${suiteCache}` });
+  const forgeDependencies = Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@heluo/')));
+  assert.deepEqual(forgeDependencies, { [ENTRY_PACKAGE]: `file:${oldCache}`, [ENGINEERING_PACKAGE]: `file:${suiteCache}` });
+  // 工具链与插件回滚解耦：插件失败不卸载已经装好的 CLI，避免把“升级失败”扩大成“工具不可用”。
+  assert.deepEqual(Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@cli-tools/'))), {
+    '@cli-tools/iam': '1.0.0', '@cli-tools/dop': '1.0.0', '@cli-tools/gh': '1.0.0',
+  });
   assert.deepEqual(rolledBack.dsh, JSON.parse(oldProfile).dsh);
   assert.deepEqual(receipts.map((path) => readFileSync(path)), oldReceipts);
   assert.equal(readFileSync(patch, 'utf8'), '# employee-owned patch');
@@ -3490,4 +3559,126 @@ test('foundation v1 refuses duplicate standalone DOP/Gitee while selecting engin
     assert.equal(outcome.result.error?.code, 'ENGINEERING_SELECTION_CONFLICT');
     assert.deepEqual(fx.packageCalls, []);
   }
+});
+
+test('toolchain: engineering install brings the three enterprise CLIs as plain dependencies', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'toolchain-suite'));
+  fx.dump(nestedFoundationDump(fx, '0.2.0'));
+  const first = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  assert.equal(first.result.toolchain.status, 'installed');
+  assert.deepEqual(fx.toolchainCalls.map((args) => args.slice(3)), [[
+    'add',
+    '--allow-build=@cli-tools/iam',
+    '--allow-build=@cli-tools/dop',
+    '--allow-build=@cli-tools/gh',
+    '@cli-tools/iam',
+    '@cli-tools/dop',
+    '@cli-tools/gh',
+  ]]);
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  assert.equal(record.schema, 1);
+  assert.equal(record.status, 'installed');
+  assert.equal(record.packages['@cli-tools/iam'].version, '1.0.0');
+  assert.deepEqual(record.packages['@cli-tools/gh'].probe, { ok: true, code: 0, output: '1.0.0' });
+  assert.equal(first.result.engineering.status, 'installed');
+
+  const second = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(second.code, 0, JSON.stringify(second.result));
+  assert.equal(second.result.status, 'already-installed');
+  assert.equal(second.result.toolchain.status, 'unchanged', '每次重跑仍拉取 latest，但版本未变时报告 unchanged');
+  assert.equal(fx.toolchainCalls.length, 2);
+});
+
+test('toolchain: dry-run reports the command without touching the profile', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'dry-run-suite'));
+  const dry = await fx.run(release, '--engineering', suite.dir, '--dry-run');
+  assert.equal(dry.result.status, 'dry-run');
+  assert.equal(dry.result.toolchain.status, 'dry-run');
+  assert.deepEqual(dry.result.toolchain.command, [
+    'plugin', '--profile', 'web', 'add',
+    '--allow-build=@cli-tools/iam', '--allow-build=@cli-tools/dop', '--allow-build=@cli-tools/gh',
+    '@cli-tools/iam', '@cli-tools/dop', '@cli-tools/gh',
+  ]);
+  assert.deepEqual(fx.toolchainCalls, []);
+});
+
+test('toolchain: a failed CLI install leaves the engineering suite usable and records degraded', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'degraded-suite'));
+  fx.dump(nestedFoundationDump(fx, '0.2.0'));
+  fx.rejectNext.add('toolchain');
+  const outcome = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.engineering.status, 'installed', '工具链失败不得回滚研发套件');
+  assert.equal(outcome.result.toolchain.status, 'degraded');
+  assert.equal(outcome.result.toolchain.error.code, 'CLI_TOOLCHAIN_INSTALL_FAILED');
+  assert.match(outcome.warnings.join('\n'), /工具链/u);
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  assert.equal(record.status, 'degraded');
+  assert.equal(existsSync(join(fx.profileDir, ENGINEERING_INSTALL_RECORD_FILE)), true);
+});
+
+test('toolchain: PATH 已有可用 CLI 时复用，不在 profile 再装一份', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'path-suite'));
+  fx.dump(nestedFoundationDump(fx, '0.2.0'));
+  fx.env.PATH = writePathToolchain(fx.root);
+
+  const outcome = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.deepEqual(fx.toolchainCalls, [], 'PATH 已提供时不得再写 profile');
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  for (const [name] of TOOLCHAIN_FIXTURE) assert.equal(manifest.dependencies[name], undefined);
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  assert.equal(record.status, 'unchanged');
+  for (const [name] of TOOLCHAIN_FIXTURE) {
+    assert.equal(record.packages[name].source, 'path');
+    assert.equal(record.packages[name].probe.ok, true);
+  }
+});
+
+test('toolchain: PATH 后来出现时移除安装器装过的 profile 副本', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'cleanup-suite'));
+  fx.dump(nestedFoundationDump(fx, '0.2.0'));
+
+  const first = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  assert.equal(first.result.toolchain.status, 'installed');
+  assert.equal(fx.toolchainCalls.length, 1);
+
+  fx.env.PATH = writePathToolchain(fx.root);
+  const second = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(second.code, 0, JSON.stringify(second.result));
+  assert.equal(fx.toolchainCalls.filter((args) => args[3] === 'add').length, 1, 'PATH 命中后不再安装');
+  assert.ok(fx.packageCalls.some((args) => args[3] === 'remove' && args.includes('@cli-tools/dop')), '应移除 profile 副本');
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  for (const [name] of TOOLCHAIN_FIXTURE) assert.equal(manifest.dependencies[name], undefined);
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  for (const [name] of TOOLCHAIN_FIXTURE) assert.equal(record.packages[name].source, 'path');
+});
+
+test('toolchain: PATH 上的 npm 全局安装落后时原地更新，不另装 profile', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'update-suite'));
+  fx.dump(nestedFoundationDump(fx, '0.2.0'));
+  fx.env.PATH = writePathToolchain(fx.root);
+  fx.npmLatest['@cli-tools/dop'] = '2.0.0';
+
+  const outcome = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.deepEqual(fx.toolchainCalls, []);
+  assert.ok(fx.npmCalls.some((args) => args[0] === 'install' && args[1] === '-g' && args[2] === '@cli-tools/dop@latest'), '应原地更新 npm 全局安装');
+  assert.equal(outcome.result.toolchain.status, 'installed');
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(manifest.dependencies['@cli-tools/dop'], undefined, '不得在 profile 再装一份');
 });

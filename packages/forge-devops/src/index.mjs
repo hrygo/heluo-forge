@@ -23,6 +23,7 @@
  * - 未命中时只读面仍以 `NO_READER` 失败（原因码不加码），细因与页面指引放 `detail`。
  */
 import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   assertReadRequest,
   DevopsReadError,
@@ -227,6 +228,26 @@ function assertPolicyReadActions(policy) {
  * @param {{ get?: Function, provide?: Function, effect?: Function, tools?: object, commands?: object }} ctx
  * @param {object} rawConfig
  */
+/**
+ * profile 工具链里的 CLI 入口（installer 以普通依赖装入 `node_modules/@cli-tools/*`）。
+ * 只读 `node_modules/.bin`：pnpm 在这里留壳/链接，交给 `entry-resolve` 的 shim 解析比手写包内布局可靠。
+ * 宿主没有 `profileContext`（隔离测试）时返回 null，不猜目录。
+ */
+function profileCliBinOf(ctx, tool) {
+  const profileContext = typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined;
+  const dir = profileContext?.profile?.dir;
+  if (typeof dir !== 'string' || dir === '') return null;
+  const names = process.platform === 'win32' ? [`${tool}.cmd`, `${tool}.exe`, tool] : [tool];
+  for (const name of names) {
+    const candidate = join(dir, 'node_modules', '.bin', name);
+    try {
+      const stat = statSync(candidate);
+      if (stat.isFile() || stat.isSymbolicLink()) return candidate;
+    } catch { /* 没有这个候选就继续 */ }
+  }
+  return null;
+}
+
 export function apply(ctx, rawConfig = {}) {
   const config = validateConfig(rawConfig);
   // 硬依赖：策略服务不在就拒绝挂载（不降级为"只读模式"）。
@@ -242,6 +263,7 @@ export function apply(ctx, rawConfig = {}) {
   const access = createCliAccess({
     config,
     configEditor: isEditorLike(configEditor) ? configEditor : null,
+    profileBin: profileCliBinOf(ctx, 'dop'),
   });
   // 合并结果只以**显式 config** 的形式交给流程（`normalizeResolution` 的"显式优先"语义不变）：
   // 解析不到就显式给空环境，流程侧不得再自己读一次进程环境（单一真源，避免两处各合并一次）。
