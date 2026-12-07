@@ -10,10 +10,10 @@
  */
 import { spawn } from 'node:child_process';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
@@ -30,7 +30,7 @@ import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
 import { childEnvironment, readLoginEnvironment } from './shell-env.mjs';
-import { createUpdater, detectWindowsInstallKind, readUpdateConfig } from './updater.mjs';
+import { applyWindowsZipUpdate, createUpdater, detectWindowsInstallKind, isDedicatedAppDir, readUpdateConfig, readWindowsInstallScope } from './updater.mjs';
 
 /**
  * The one profile the shell owns, under `$DSH_HOME/profiles/`. Not `web`: that
@@ -116,7 +116,11 @@ async function resolveUpdater(trustedPackageDir) {
     currentVersion: electron.app.getVersion(),
     platform: process.platform,
     installKind,
-    windowsFoundationMaintenance: true,
+    resolveNsisScope: async () => {
+      const metadata = JSON.parse(readFileSync(join(electron.app.getAppPath(), 'package.json'), 'utf8'));
+      return readWindowsInstallScope({ guid: metadata.heluoUpgradeGuid, execPath: process.execPath });
+    },
+    isDedicatedDir: () => isDedicatedAppDir(dirname(process.execPath), basename(process.execPath)),
     feedUrl: config.feedUrl,
     channel: config.channel,
     publicKey: config.publicKey ?? null,
@@ -153,6 +157,7 @@ async function main() {
     log: SHELL_LOG.path(),
   });
   const loadInstaller = (path) => import(pathToFileURL(path).href);
+  const loadBundledInstaller = async () => await import('./init-enterprise-plugin.mjs');
   const exec = (...args) => {
     const env = requireResolvedEnv();
     return embeddedExec({ command: process.execPath, entry: EMBEDDED_ENTRY, env })(...args);
@@ -222,7 +227,7 @@ async function main() {
         exec: (bin, args, options) => exec(bin, args, { ...options, signal }),
         verifyInstalled: async (input) => {
           signal.throwIfAborted();
-          const { verifyInstalledFoundation } = await import('./init-enterprise-plugin.mjs');
+          const { verifyInstalledFoundation } = await loadBundledInstaller();
           signal.throwIfAborted();
           return verifyInstalledFoundation(input);
         },
@@ -237,6 +242,46 @@ async function main() {
     allowMockIam: process.env.HELUO_DESKTOP_IAM_MOCK === '1',
     probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
     resolveUpdater,
+    prepareDesktopRollback: async () => {
+      try {
+        const { runInit } = await loadBundledInstaller();
+        const env = resolvedEnv ?? await environmentForChildren();
+        const outcome = await runInit({
+          argv: ['--prepare-desktop-rollback', '--profile', PROFILE, '--maintenance', '--json'],
+          env,
+        });
+        if (outcome?.code !== 0 || outcome?.result?.status !== 'desktop-rollback-prepared') {
+          const innerCode = outcome?.result?.error?.code;
+          const innerMessage = outcome?.result?.error?.message || 'failed to prepare desktop rollback archives';
+          if (innerCode === 'ROLLBACK_UNAVAILABLE') {
+            SHELL_LOG.warn('update.rollback-prep-skipped', { code: innerCode, message: innerMessage });
+            return;
+          }
+          SHELL_LOG.warn('update.rollback-prep-failed', { ...(innerCode ? { code: innerCode } : {}), message: innerMessage });
+          fail('UPDATE_ROLLBACK_PREPARE_FAILED', innerMessage);
+        }
+      } catch (error) {
+        if (error?.code === 'UPDATE_ROLLBACK_PREPARE_FAILED') throw error;
+        if (error?.code === 'ROLLBACK_UNAVAILABLE') {
+          SHELL_LOG.warn('update.rollback-prep-skipped', { code: error.code, message: error.message });
+          return;
+        }
+        SHELL_LOG.warn('update.rollback-prep-failed', {
+          ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+          message: error?.message ?? String(error),
+        });
+        fail('UPDATE_ROLLBACK_PREPARE_FAILED', error?.message ?? 'failed to prepare desktop rollback archives');
+      }
+    },
+    applyZipUpdate: (zipPath, { beforeHandoff }) => applyWindowsZipUpdate({ zipPath, beforeHandoff }),
+    spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
+      const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve(child.pid);
+      });
+    }),
   }).outcome;
 }
 
