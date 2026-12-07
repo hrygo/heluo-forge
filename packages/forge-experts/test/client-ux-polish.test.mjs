@@ -8,6 +8,17 @@ const clientSrc = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 function loadClientModule({ react, fetchImpl, eventSourceImpl, documentImpl } = {}) {
   let loaded = null;
   const ReactMock = react ?? createMinimalReact();
+  const windowListeners = new Map();
+  const addWindowListener = (type, fn, capture = false) => {
+    if (!windowListeners.has(type)) windowListeners.set(type, []);
+    windowListeners.get(type).push({ fn, capture: Boolean(capture) });
+  };
+  const removeWindowListener = (type, fn, capture = false) => {
+    const list = windowListeners.get(type);
+    if (!list) return;
+    const idx = list.findIndex((entry) => entry.fn === fn && entry.capture === Boolean(capture));
+    if (idx >= 0) list.splice(idx, 1);
+  };
   const sandbox = {
     window: {
       __ModuleLoader__: {
@@ -21,6 +32,8 @@ function loadClientModule({ react, fetchImpl, eventSourceImpl, documentImpl } = 
       EventSource: eventSourceImpl,
       innerWidth: 1280,
       innerHeight: 800,
+      addEventListener: addWindowListener,
+      removeEventListener: removeWindowListener,
     },
     ...(documentImpl ? { document: documentImpl } : {}),
     fetch: fetchImpl ?? (async () => ({ ok: true, status: 200, json: async () => ({}) })),
@@ -43,13 +56,14 @@ function loadClientModule({ react, fetchImpl, eventSourceImpl, documentImpl } = 
     encodeURIComponent,
   };
   vm.runInNewContext(clientSrc, sandbox);
-  return { mod: loaded, ReactMock };
+  return { mod: loaded, ReactMock, windowListeners };
 }
 
 function createMinimalReact() {
   let states = [];
   let refs = [];
   let effects = [];
+  let prevCleanups = [];
   let stateCursor = 0;
   let refCursor = 0;
   let rerenderCb = null;
@@ -84,6 +98,7 @@ function createMinimalReact() {
       return fn();
     },
     _reset() {
+      for (const cleanup of prevCleanups.splice(0)) cleanup();
       states = [];
       refs = [];
       effects = [];
@@ -98,12 +113,12 @@ function createMinimalReact() {
       return Component(props);
     },
     _flushEffects() {
-      const cleanups = [];
+      for (const cleanup of prevCleanups.splice(0)) cleanup();
       for (const fn of effects.splice(0)) {
         const res = fn();
-        if (typeof res === 'function') cleanups.push(res);
+        if (typeof res === 'function') prevCleanups.push(res);
       }
-      return cleanups;
+      return prevCleanups;
     },
     _onRerender(cb) {
       rerenderCb = cb;
@@ -120,6 +135,99 @@ function findByTestId(node, testId) {
     if (found) return found;
   }
   return null;
+}
+
+/**
+ * Minimal DOM focus & event-bubbling harness for commit-phase ref attachment,
+ * activeElement tracking, and ancestor keydown bubbling without bypassing focus.
+ */
+function createDomHarness() {
+  const byTestId = new Map();
+  const focusCounts = new Map();
+  let activeElement = null;
+
+  function makeElement(node, parent) {
+    const testId = node.props?.['data-testid'] ?? null;
+    const existing = testId ? byTestId.get(testId) : null;
+    const el = existing ?? {
+      testId,
+      node,
+      parent,
+      focus() {
+        activeElement = el;
+        if (testId) focusCounts.set(testId, (focusCounts.get(testId) ?? 0) + 1);
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === el) return true;
+          cur = cur.parent;
+        }
+        return false;
+      },
+      getBoundingClientRect() {
+        return { top: 720, bottom: 752, left: 100, right: 240, width: 140, height: 32 };
+      },
+    };
+    el.node = node;
+    el.parent = parent;
+    if (testId) byTestId.set(testId, el);
+    return el;
+  }
+
+  function commit(tree) {
+    const seen = new Set();
+    function walk(node, parent) {
+      if (!node || typeof node !== 'object') return;
+      const el = makeElement(node, parent);
+      if (el.testId) seen.add(el.testId);
+      if (node.props?.ref && typeof node.props.ref === 'object') {
+        node.props.ref.current = el;
+      }
+      for (const child of node.children ?? []) {
+        walk(child, el);
+      }
+    }
+    walk(tree, null);
+    for (const key of [...byTestId.keys()]) {
+      if (!seen.has(key)) {
+        const removed = byTestId.get(key);
+        if (removed?.node?.props?.ref && removed.node.props.ref.current === removed) {
+          removed.node.props.ref.current = null;
+        }
+        if (activeElement === removed) activeElement = null;
+        byTestId.delete(key);
+      }
+    }
+  }
+
+  function dispatchKeyDown(init) {
+    assert.ok(activeElement, 'keydown requires an activeElement');
+    let stopped = false;
+    let prevented = false;
+    const event = {
+      ...init,
+      target: activeElement,
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+    };
+    let cur = activeElement;
+    while (cur && !stopped) {
+      if (typeof cur.node?.props?.onKeyDown === 'function') {
+        cur.node.props.onKeyDown(event);
+      }
+      cur = cur.parent;
+    }
+    return { stopped, prevented };
+  }
+
+  return {
+    commit,
+    dispatchKeyDown,
+    get activeElement() { return activeElement; },
+    getFocusCount(testId) { return focusCounts.get(testId) ?? 0; },
+    getElement(testId) { return byTestId.get(testId) ?? null; },
+  };
 }
 
 test('computePortalMenuPosition clamps anchored portal coordinates within viewport bounds', () => {
@@ -173,88 +281,86 @@ test('ExpertTaskStatusCard renders 3-stage progress track alongside existing tas
   assert.equal(stagesNode.children[2].props['data-stage-state'], 'pending');
 });
 
-test('ExpertSessionPicker supports keyboard navigation without duplicate input handler, respects IME composition, and closes on Escape', async () => {
+test('ExpertSessionPicker routes focus & keydown bubbling for <= 6 candidates, respects IME, and cleans up window listeners', async () => {
   const candidates = [
     { expertId: 'exp-1', displayName: '研发验收专家', responsibility: '核验代码', scopeEpoch: 2, viewVersion: 1 },
     { expertId: 'exp-2', displayName: '邮件整理专家', responsibility: '提取待办', scopeEpoch: 2, viewVersion: 1 },
   ];
-  const { mod, ReactMock } = loadClientModule({
+  const { mod, ReactMock, windowListeners } = loadClientModule({
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ candidates }) }),
   });
-
+  const dom = createDomHarness();
   const controllerRef = { current: null };
   const props = { sessionId: 'sess-kbd-1', dispatchEnabled: true, isStreamReady: () => true, controllerRef };
-  let tree = ReactMock._render(mod.ExpertSessionPicker, props);
-  ReactMock._flushEffects();
+  const renderAndCommit = ({ flush = false } = {}) => {
+    const nextTree = ReactMock._render(mod.ExpertSessionPicker, props);
+    dom.commit(nextTree);
+    if (flush) ReactMock._flushEffects();
+    return nextTree;
+  };
+
+  let tree = renderAndCommit({ flush: true });
+  // Simulate user focusing trigger before opening menu
+  dom.getElement('fexp-picker-trigger').focus();
+  assert.equal(dom.activeElement?.testId, 'fexp-picker-trigger');
 
   // Open menu and load <= 6 candidates
-  const trigger = findByTestId(tree, 'fexp-picker-trigger');
-  let triggerFocusCount = 0;
-  trigger.props.ref.current = { focus() { triggerFocusCount += 1; } };
-  trigger.props.onClick();
+  findByTestId(tree, 'fexp-picker-trigger').props.onClick();
   await new Promise((r) => setTimeout(r, 10));
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
+  tree = renderAndCommit({ flush: true });
 
   const menu = findByTestId(tree, 'fexp-picker-menu');
   assert.ok(menu, 'menu should be open');
   assert.equal(menu.props.tabIndex, -1, 'menu container must be programmatically focusable');
   assert.equal(menu.props['aria-activedescendant'], 'fexp-picker-opt-local');
+  assert.equal(dom.activeElement?.testId, 'fexp-picker-menu', 'focus must move to menu container when candidates <= 6');
+  assert.equal(windowListeners.get('resize')?.length, 1, 'resize listener must register when menu opens');
+  assert.equal(windowListeners.get('scroll')?.length, 1, 'scroll listener must register when menu opens');
 
-  // For <= 6 candidates, opening menu must still move focus into menu container
-  let menuFocusCount = 0;
-  menu.props.ref.current = { focus() { menuFocusCount += 1; } };
-  ReactMock._flushEffects();
-  assert.equal(menuFocusCount, 1, 'menu container must receive focus when candidates <= 6');
-
-  // Trigger also forwards navigation keys while menu is open (fallback if focus remains on trigger)
-  const openTrigger = findByTestId(tree, 'fexp-picker-trigger');
-  assert.equal(typeof openTrigger.props.onKeyDown, 'function');
-  openTrigger.props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
-  assert.equal(findByTestId(tree, 'fexp-picker-menu').props['aria-activedescendant'], 'fexp-picker-opt-exp-1');
-  findByTestId(tree, 'fexp-picker-trigger').props.onKeyDown({ key: 'Home', preventDefault() {} });
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
-  assert.equal(findByTestId(tree, 'fexp-picker-menu').props['aria-activedescendant'], 'fexp-picker-opt-local');
-
-  // Search input must not attach a duplicate onKeyDown (DOM bubbling already reaches menu)
+  // Search input must not attach a duplicate onKeyDown (DOM bubbling reaches menu)
   const searchInput = findByTestId(tree, 'fexp-picker-search');
   assert.equal(searchInput.props.onKeyDown, undefined);
   assert.equal(searchInput.props['aria-activedescendant'], 'fexp-picker-opt-local');
 
-  // End jumps to last option, ArrowUp moves to exp-1, Home returns to local
-  menu.props.onKeyDown({ key: 'End', preventDefault() {} });
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
+  // Dispatch keydown to activeElement (menu) via DOM bubbling: End -> exp-2, ArrowUp -> exp-1
+  dom.dispatchKeyDown({ key: 'End' });
+  tree = renderAndCommit();
   assert.equal(findByTestId(tree, 'fexp-picker-menu').props['aria-activedescendant'], 'fexp-picker-opt-exp-2');
 
-  findByTestId(tree, 'fexp-picker-menu').props.onKeyDown({ key: 'ArrowUp', preventDefault() {} });
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
+  dom.dispatchKeyDown({ key: 'ArrowUp' });
+  tree = renderAndCommit();
   assert.equal(findByTestId(tree, 'fexp-picker-menu').props['aria-activedescendant'], 'fexp-picker-opt-exp-1');
 
-  // IME composing Enter must be ignored so CJK input does not prematurely select
-  findByTestId(tree, 'fexp-picker-menu').props.onKeyDown({ key: 'Enter', isComposing: true, preventDefault() {} });
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
+  // Even if focus stays on trigger while menu is open, trigger forwards navigation keys
+  dom.getElement('fexp-picker-trigger').focus();
+  dom.dispatchKeyDown({ key: 'Home' });
+  tree = renderAndCommit();
+  assert.equal(findByTestId(tree, 'fexp-picker-menu').props['aria-activedescendant'], 'fexp-picker-opt-local');
+
+  // Move focus back into search input and verify IME composing Enter bubbles to menu and is ignored
+  dom.getElement('fexp-picker-search').focus();
+  dom.dispatchKeyDown({ key: 'Enter', isComposing: true });
+  tree = renderAndCommit();
   assert.equal(tree.props['data-picker-phase'], mod.PICKER_STATES.MENU_OPEN);
 
-  // Escape closes menu and returns focus to trigger
-  let stopped = false;
-  findByTestId(tree, 'fexp-picker-menu').props.onKeyDown({
-    key: 'Escape',
-    preventDefault() {},
-    stopPropagation() { stopped = true; },
-  });
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
+  // Escape bubbles from search input to menu, closes menu, restores focus to trigger, and cleans up window listeners
+  const escResult = dom.dispatchKeyDown({ key: 'Escape' });
+  tree = renderAndCommit({ flush: true });
   assert.equal(tree.props['data-picker-phase'], mod.PICKER_STATES.IDLE_LOCAL);
-  assert.equal(stopped, true);
-  assert.equal(triggerFocusCount, 1);
+  assert.equal(escResult.stopped, true);
+  assert.equal(dom.activeElement?.testId, 'fexp-picker-trigger', 'Escape must return focus to trigger');
+  assert.equal(windowListeners.get('resize')?.length ?? 0, 0, 'resize listener must clean up on close');
+  assert.equal(windowListeners.get('scroll')?.length ?? 0, 0, 'scroll listener must clean up on close');
 
-  // Reopen, ArrowDown -> exp-1, Enter selects it
+  // Reopen -> activeElement moves to menu -> ArrowDown -> Enter selects exp-1
   findByTestId(tree, 'fexp-picker-trigger').props.onClick();
   await new Promise((r) => setTimeout(r, 10));
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
-  findByTestId(tree, 'fexp-picker-menu').props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
-  findByTestId(tree, 'fexp-picker-menu').props.onKeyDown({ key: 'Enter', preventDefault() {} });
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
+  tree = renderAndCommit({ flush: true });
+  assert.equal(dom.activeElement?.testId, 'fexp-picker-menu');
+  dom.dispatchKeyDown({ key: 'ArrowDown' });
+  tree = renderAndCommit();
+  dom.dispatchKeyDown({ key: 'Enter' });
+  tree = renderAndCommit({ flush: true });
   assert.equal(tree.props['data-picker-phase'], mod.PICKER_STATES.SELECTED_EXPERT);
   assert.equal(tree.props['data-expert-id'], 'exp-1');
 });
@@ -317,7 +423,7 @@ test('ExpertSessionPicker renders SELECTION_STALE one-click recovery actions and
   assert.equal(findByTestId(tree, 'fexp-picker-stale-actions'), null);
 });
 
-test('ExpertSessionPicker injects --dsw-* style sheet idempotently and auto-focuses search when candidates > 6', async () => {
+test('ExpertSessionPicker injects --dsw-* styles idempotently and bubbles keydown from auto-focused search when candidates > 6', async () => {
   const appended = [];
   const documentImpl = {
     head: { appendChild(el) { appended.push(el); } },
@@ -337,22 +443,34 @@ test('ExpertSessionPicker injects --dsw-* style sheet idempotently and auto-focu
     documentImpl,
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ candidates }) }),
   });
-
+  const dom = createDomHarness();
   const props = { sessionId: 'sess-focus-1', dispatchEnabled: true, isStreamReady: () => true };
-  let tree = ReactMock._render(mod.ExpertSessionPicker, props);
-  ReactMock._flushEffects();
+  const renderAndCommit = ({ flush = false } = {}) => {
+    const nextTree = ReactMock._render(mod.ExpertSessionPicker, props);
+    dom.commit(nextTree);
+    if (flush) ReactMock._flushEffects();
+    return nextTree;
+  };
+
+  let tree = renderAndCommit({ flush: true });
   assert.equal(appended.length, 1, 'style sheet should be injected once');
   assert.ok(appended[0].textContent.includes('--dsw-border-default'));
 
-  // Open menu and verify search input auto-focus when > 6 candidates
+  // Open menu and verify search input auto-focus + keydown bubbling when > 6 candidates
   findByTestId(tree, 'fexp-picker-trigger').props.onClick();
   await new Promise((r) => setTimeout(r, 10));
-  tree = ReactMock._render(mod.ExpertSessionPicker, props);
-  const searchInput = findByTestId(tree, 'fexp-picker-search');
-  let searchFocusCount = 0;
-  searchInput.props.ref.current = { focus() { searchFocusCount += 1; } };
-  ReactMock._flushEffects();
-  assert.equal(searchFocusCount, 1, 'search input should auto-focus when candidates.length > 6');
+  tree = renderAndCommit({ flush: true });
+  assert.equal(dom.activeElement?.testId, 'fexp-picker-search', 'search input must auto-focus when candidates.length > 6');
+  assert.equal(findByTestId(tree, 'fexp-picker-search').props.onKeyDown, undefined);
+
+  // Dispatch ArrowDown & Enter to activeElement (search input) -> bubbles to menu -> selects exp-1
+  dom.dispatchKeyDown({ key: 'ArrowDown' });
+  tree = renderAndCommit();
+  assert.equal(findByTestId(tree, 'fexp-picker-menu').props['aria-activedescendant'], 'fexp-picker-opt-exp-1');
+  dom.dispatchKeyDown({ key: 'Enter' });
+  tree = renderAndCommit({ flush: true });
+  assert.equal(tree.props['data-picker-phase'], mod.PICKER_STATES.SELECTED_EXPERT);
+  assert.equal(tree.props['data-expert-id'], 'exp-1');
 
   // Mounting another component must not duplicate the style sheet
   ReactMock._reset();
