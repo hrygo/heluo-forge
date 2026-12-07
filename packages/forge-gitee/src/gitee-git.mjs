@@ -428,6 +428,12 @@ export function createGiteeGitAdapter({ runner, cwd = process.cwd(), now = Date.
    *   仍按"正文读不到"拒绝——宁可拦住，也不把来源不明的正文当作无风险。
    */
   async function readRange({ remote = 'origin', branch: branchName, cwd, budgetBytes = GIT_READ_BUDGET_BYTES } = {}) {
+    if (!Number.isSafeInteger(budgetBytes) || budgetBytes <= 0) {
+      throw new GiteeGitError('budgetBytes 必须是正整数（字节）', {
+        reason: GIT_REASONS.INVALID_ARGUMENT,
+        detail: { argument: 'budgetBytes' },
+      });
+    }
     const remoteName = assertRemote(remote);
     const targetBranch = assertBranch(branchName);
     const dir = typeof cwd === 'string' && cwd.trim() !== '' ? cwd : root;
@@ -564,10 +570,16 @@ export function createGiteeGitAdapter({ runner, cwd = process.cwd(), now = Date.
     // The branch may have moved while we read; what we scanned is `frozen`, so a
     // moved ref means the push target and the evidence no longer agree.
     const after = await collect(['rev-parse', '--verify', '--quiet', localRef]);
-    if (after === undefined || after.trim() !== frozen) {
+    if (after === undefined) {
+      throw new GiteeGitError('写入前无法复核分支引用，证据归属不可确认', {
+        reason: GIT_REASONS.READBACK_UNAVAILABLE,
+        detail: { mayHaveSideEffect: false, incomplete: true, check: 'unreadable', frozen },
+      });
+    }
+    if (after.trim() !== frozen) {
       throw new GiteeGitError('读取期间分支已移动，写前证据与待推送对象不再一致', {
         reason: GIT_REASONS.READBACK_UNAVAILABLE,
-        detail: { mayHaveSideEffect: false, incomplete: true },
+        detail: { mayHaveSideEffect: false, incomplete: true, check: 'moved', frozen, observed: after.trim() },
       });
     }
     // 返回被检查的那个提交：调用方必须把它带到 push 上，检查过的与发出去的才是同一个。
@@ -576,7 +588,9 @@ export function createGiteeGitAdapter({ runner, cwd = process.cwd(), now = Date.
       commits: Object.freeze(commits),
       redactions: Object.freeze(redactions),
       // Explicit evidence state: a first push has no comparable baseline, the
-      // scan is complete, and this is what the budget allowed.
+      // scan is complete, and this is what the budget allowed. `complete` covers
+      // the read window only — the ref was still `frozen` when the scan ended;
+      // the push that follows is a separate step and can still race (issue #405).
       baseline: base === undefined ? 'none' : 'remote',
       complete: true,
       bytesRead,

@@ -1288,3 +1288,46 @@ test('真 git：配置了 diff.external 时 --no-ext-diff 仍输出内建差异�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('适配器：budgetBytes 非法时拒绝，不静默回落默认值（issue #405 评审）', async () => {
+  const adapter = createGiteeGitAdapter({ runner: fakeRunner(), cwd: '/tmp/offline-repo' });
+  for (const budgetBytes of [0, -1, 1.5, Number.NaN]) {
+    await assert.rejects(
+      () => adapter.readRange({ remote: 'origin', branch: 'feat/x', budgetBytes }),
+      (error) => error.reason === GIT_REASONS.INVALID_ARGUMENT && error.detail?.argument === 'budgetBytes',
+      String(budgetBytes),
+    );
+  }
+});
+
+test('适配器：读后复核区分“引用读不到”与“引用移动”，并带上两侧值（issue #405 评审）', async () => {
+  const ONE = 'a'.repeat(40);
+  const MOVED = 'b'.repeat(40);
+  let lookups = 0;
+  const make = (mode) => fakeRunner(({ args }) => {
+    const ok = (stdout) => ({ exitCode: 0, stdout, stderr: '', durationMs: 1, timedOut: false, truncated: false });
+    if (args[0] === 'rev-parse') {
+      lookups += 1;
+      if (lookups > 1 && mode === 'unreadable') {
+        return { exitCode: 1, stdout: '', stderr: 'fatal', durationMs: 1, timedOut: false, truncated: false };
+      }
+      return ok(`${lookups === 1 ? ONE : MOVED}\n`);
+    }
+    if (args[0] === 'merge-base') return ok(`${ONE}\n`);
+    if (args[0] === 'rev-list' && args.includes('--parents')) return ok(`${ONE}\n`);
+    if (args[0] === 'rev-list') return ok(`${ONE}\n`);
+    if (args[0] === 'show' || args[0] === 'diff') return ok('msg\n\u0000+diff\n');
+    return ok('');
+  });
+  await assert.rejects(
+    () => createGiteeGitAdapter({ runner: make('unreadable'), cwd: '/tmp/offline-repo' })
+      .readRange({ remote: 'origin', branch: 'feat/x' }),
+    (error) => error.detail?.check === 'unreadable' && error.detail?.frozen === ONE,
+  );
+  lookups = 0;
+  await assert.rejects(
+    () => createGiteeGitAdapter({ runner: make('moved'), cwd: '/tmp/offline-repo' })
+      .readRange({ remote: 'origin', branch: 'feat/x' }),
+    (error) => error.detail?.check === 'moved' && error.detail?.frozen === ONE && error.detail?.observed === MOVED,
+  );
+});

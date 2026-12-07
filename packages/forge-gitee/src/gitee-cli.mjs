@@ -35,6 +35,7 @@
 import { execFile as nodeExecFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
+import { GITEE_CREDENTIAL_DESCRIPTOR } from './credential-descriptor.mjs';
 import {
   DEFAULT_AUTH_ENV,
   DEFAULT_PERSISTENT_TOKEN_POLICY,
@@ -643,9 +644,16 @@ export function createGiteeRunner({
   // 本地 git 读取不跟远端说话，也就不需要凭据：只给运行态白名单，凭据变量一律不进
   // 它的子进程环境（issue #405：按调用面定义各自必需的执行环境）。
   const gitChildEnv = buildChildEnv(source, []);
-  // `GITEE_TOKEN` 也在运行态白名单里（gitee CLI 需要它），所以本地 git 还要把点名的
-  // 凭据变量显式剔掉，不能只靠"不追加 authEnv"。
-  for (const name of authNames) delete gitChildEnv[name];
+  // 运行态白名单里本身就有凭据键（gitee CLI 需要它们），所以本地 git 还要把凭据名集合
+  // 显式剔掉，不能只靠"不追加 authEnv"；这个集合来自 credential-descriptor，白名单新增
+  // 凭据键时会自动跟随。
+  // 白名单里属于凭据的键（来源见 credential-descriptor）：在工厂内读取，避免与
+  // credential-descriptor → gitee-cli 的环形依赖在模块初始化期互相取用。
+  const credentialNames = new Set([
+    ...authNames,
+    ...(GITEE_CREDENTIAL_DESCRIPTOR.allowlistedEnvNames ?? []),
+  ]);
+  for (const name of credentialNames) delete gitChildEnv[name];
   const tokens = authNames.map((name) => asText(source[name])).filter((value) => value !== null);
   const detectEnv = env === null || env === undefined ? { ...process.env } : overrides;
 
@@ -721,10 +729,9 @@ export function createGiteeRunner({
       ...resolvedEnv,
     };
     if (!withAuth) {
-      // 生成器可能返回白名单里的凭据键（GITEE_TOKEN 本身就在白名单里）：本地 git 读取不需要
-      // 凭据，合并完所有来源后再剔一次，否则解析器会把令牌重新注入（issue #405 review）。
-      for (const name of authNames) delete effectiveEnv[name];
-      delete effectiveEnv.GITEE_TOKEN;
+      // 生成器可能返回白名单里的凭据键：本地 git 读取不需要凭据，合并完所有来源后再剔一次，
+      // 否则解析器会把令牌重新注入（issue #405 review）。集合同上，自动跟随白名单变化。
+      for (const name of credentialNames) delete effectiveEnv[name];
     }
     const options = {
       env: effectiveEnv,
