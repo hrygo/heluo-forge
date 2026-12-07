@@ -67,7 +67,8 @@ test('the released suite and its DOP/Gitee members bind the same base without bu
     })), ...extras]));
     return verifyBundle(target).errors.join('\n');
   };
-  assert.match(archivedCopy('wrong-suite-member.tgz', patch.replace('./node_modules/@heluo/forge-devops/src/index.mjs', '@heluo/forge-devops')), /suite member must resolve from its own bundled copy/u);
+  assert.match(archivedCopy('wrong-suite-member.tgz', patch.replace("name: '@heluo/forge-devops'", "name: './node_modules/@heluo/forge-devops/src/index.mjs'")), /suite member rows must use the bare package name/u);
+  assert.match(archivedCopy('missing-suite-member.tgz', patch.replace("name: '@heluo/forge-devops'", "name: '@heluo/forge-other'")), /missing suite member entry/u);
   assert.match(archivedCopy('extra-layer.tgz', patch, [{ path: 'cordis.patch.extra.yml', body: '- insert: []' }]), /must not ship extra patch layers/u);
 
 });

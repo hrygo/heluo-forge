@@ -9,6 +9,32 @@ const manifestPath = fileURLToPath(new URL('../package.json', import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export const hasDirectPrivateMember = (profile) => PRIVATE_MEMBERS.some(name => existsSync(join(profile.dir, 'node_modules', name, 'package.json')));
 
+const SUITE_PACKAGE = '@heluo/forge-engineering';
+const SUITE_MEMBERS = Object.freeze(['@heluo/forge-devops', '@heluo/forge-gitee']);
+
+/**
+ * The suite's patch rows name its members by package. The installer pins those names to the
+ * copies shipped inside the suite with link dependencies, so a selected suite whose member
+ * resolves anywhere else (a direct install, a replaced link, a removed archive) must not
+ * report the base ready: the rows would then run a copy the suite never shipped.
+ */
+export const hasUnpinnedSuiteMembers = (profile) => {
+  try {
+    const selected = readJson(join(profile.dir, 'package.json'));
+    const names = selected.dsh?.profile?.bundles;
+    if (!Array.isArray(names) || !names.includes(SUITE_PACKAGE)) return false;
+    const suite = join(profile.dir, 'node_modules', SUITE_PACKAGE);
+    const { version } = readJson(join(suite, 'package.json'));
+    return SUITE_MEMBERS.some((name) => {
+      const embedded = realpathSync(join(suite, 'node_modules', name));
+      if (realpathSync(join(profile.dir, 'node_modules', name)) !== embedded) return true;
+      return readJson(join(embedded, 'package.json')).version !== version;
+    });
+  } catch {
+    return true;
+  }
+};
+
 
 /** Validate the active profile's own package and selection, not the boot-time bundle snapshot. */
 export function selectedEnterpriseBase(profile, ownManifest = manifestPath) {
@@ -30,7 +56,8 @@ export function selectedEnterpriseBase(profile, ownManifest = manifestPath) {
 
 export function mountEnterpriseBase(ctx) {
   const status = selectedEnterpriseBase(ctx.profileContext);
-  if (status === null || hasDirectPrivateMember(ctx.profileContext) || ctx['iam-atomic-store'].verify(ctx.credentials) !== true) return;
+  if (status === null || hasDirectPrivateMember(ctx.profileContext) || hasUnpinnedSuiteMembers(ctx.profileContext)
+    || ctx['iam-atomic-store'].verify(ctx.credentials) !== true) return;
   // Cordis owns both services: losing a required provider revokes both, which
   // disposes the dependent groups (and with them the Host and Client entries).
   ctx.provide(BASE_SERVICE, status);

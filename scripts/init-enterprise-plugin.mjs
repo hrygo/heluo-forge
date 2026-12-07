@@ -39,7 +39,13 @@ export const ENGINEERING_PACKAGE = '@heluo/forge-engineering';
 const DEVOPS_PACKAGE = '@heluo/forge-devops';
 const GITEE_PACKAGE = '@heluo/forge-gitee';
 const ENGINEERING_MEMBERS = [DEVOPS_PACKAGE, GITEE_PACKAGE];
-const suiteMemberPath = (profile, member) => join(installedPackageDir(profile, ENGINEERING_PACKAGE), 'node_modules', ...member.split('/'), 'src', 'index.mjs');
+/**
+ * 成员包在 profile 依赖里的写法：链接到套件归档自带的同名副本。裸包名由解析器解析，
+ * link 依赖让该解析固定落在套件副本上；成员因此既能按包身份装载，又不会被他处的同名
+ * 直装包顶替。套件被卸载后链接悬空，由就绪门禁拒绝而不是悄悄改用别的副本。
+ */
+export const SUITE_MEMBER_LINKS = Object.freeze(Object.fromEntries(ENGINEERING_MEMBERS
+  .map((member) => [member, `link:./node_modules/${ENGINEERING_PACKAGE}/node_modules/${member}`])));
 const PRIVATE_FOUNDATION_MEMBERS = ['@heluo/forge-iam', '@heluo/forge-policy', '@heluo/forge-credentials-keychain', '@heluo/forge-brand'];
 export const FOUNDATION_CONTRACT_VERSION = 1;
 const FOUNDATION_ROWS = new Map([
@@ -1698,7 +1704,7 @@ function verifyFailure(detail) {
   return new InitError('VERIFY_FAILED', `init: 安装后核验失败：${detail}`, '核对目标 profile 的有效配置、底座/扩展选择与旧覆盖层；安装器不会改写用户补丁。');
 }
 
-export function verifyFoundationDump(text, { version, engineering = false, standalone = [], suiteModules = new Map(), legacy = false, webGate = false } = {}) {
+export function verifyFoundationDump(text, { version, engineering = false, standalone = [], legacy = false, webGate = false } = {}) {
   const roots = dumpRows(text);
   const rows = allRows(roots);
   const assertRow = (id, name, pool = roots, validState = rowEnabled) => {
@@ -1730,9 +1736,10 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
       }
     }
   }
+  // 成员行按包名声明；解析固定到套件副本由安装时的 link 依赖与 suiteMemberPinErrors 保证，
+  // 因此这里只核对身份，不再接受指向归档副本的文件 URL（那会重新退回路径形态）。
   const gate = (id, childId, packageName, selected) => {
-    const childName = suiteModules.get(packageName) ?? packageName;
-    const matchesSource = (row) => rowName(row) === packageName || sameModule(rowName(row), childName);
+    const matchesSource = (row) => rowName(row) === packageName;
     if (!selected) {
       if (rows.some((row) => rowId(row) === id || rowId(row) === childId || matchesSource(row))) {
         throw verifyFailure(`未选中的扩展在有效配置仍有 ${id}/${childId}（可能有旧覆盖层）`);
@@ -1742,7 +1749,7 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
     const parent = assertRow(id, 'cordis:group', roots, rowToggleable);
     if (parent.fields.get('group') !== true || !parent.required.includes('forgeEnterpriseBase')
       || !parent.required.includes(`forgeEnterpriseBase@${version}`)) throw verifyFailure(`扩展门禁 ${id} 未依赖此版本的底座`);
-    const child = assertRow(childId, childName, parent.children, rowToggleable);
+    const child = assertRow(childId, packageName, parent.children, rowToggleable);
     if (rows.some((row) => row !== child && matchesSource(row))) throw verifyFailure(`扩展 ${packageName} 重复装配`);
   };
   gate('heluo-engineering-gate', 'heluo-engineering-ui', ENGINEERING_PACKAGE, engineering);
@@ -1752,17 +1759,93 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
   return { credentialStoreUsesDefaults: credentials?.hasCustomConfig === false };
 }
 
-function suiteModulesOf(profile) {
+/** 成员必须解析到的真实目录：套件归档自带的同名副本。 */
+function suiteMemberTargets(profile) {
+  const suite = realpathSync(installedPackageDir(profile, ENGINEERING_PACKAGE));
+  return new Map(ENGINEERING_MEMBERS.map((member) => [member, realpathSync(join(suite, 'node_modules', ...member.split('/')))]));
+}
+
+/**
+ * 只读核对：两个成员的解析目录是否仍是套件副本、副本版本是否与套件一致。
+ * 空数组表示已钉定。裸包名在补丁层只提供包身份，固定靠这里成立的解析结果。
+ */
+export function suiteMemberPinErrors(profile) {
+  let targets;
+  let suiteVersion;
   try {
-    const root = realpathSync(installedPackageDir(profile, ENGINEERING_PACKAGE));
-    return new Map(ENGINEERING_MEMBERS.map((member) => {
-      const path = realpathSync(suiteMemberPath(profile, member));
-      if (!path.startsWith(root + sep) || !statSync(path).isFile()) throw new Error();
-      return [member, pathToFileURL(path).href];
-    }));
+    ({ version: suiteVersion } = JSON.parse(readFileSync(join(realpathSync(installedPackageDir(profile, ENGINEERING_PACKAGE)), 'package.json'), 'utf8')));
+    targets = suiteMemberTargets(profile);
   } catch {
-    throw verifyFailure('研发套件未提供自身归档内的 DOP/Gitee 入口');
+    return [`${ENGINEERING_PACKAGE} 未提供归档内的 DOP/Gitee 副本`];
   }
+  const errors = [];
+  for (const [member, target] of targets) {
+    let resolved;
+    try {
+      resolved = realpathSync(join(profile.dir, 'node_modules', ...member.split('/')));
+    } catch {
+      errors.push(`${member} 未安装`);
+      continue;
+    }
+    if (resolved !== target) {
+      errors.push(`${member} 解析到 ${resolved}，不是套件副本 ${target}`);
+      continue;
+    }
+    try {
+      const { version } = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'));
+      if (version !== suiteVersion) errors.push(`${member} 副本版本 ${version} 与套件 ${suiteVersion} 不一致`);
+    } catch {
+      errors.push(`${member} 副本缺少可读的 package.json`);
+    }
+    try {
+      if (!statSync(join(target, 'src', 'index.mjs')).isFile()) throw new Error();
+    } catch {
+      errors.push(`${member} 归档内的 DOP/Gitee 入口文件缺失`);
+    }
+  }
+  return errors;
+}
+
+function writeProfileDependencies(profile, dependencies) {
+  const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  writeFileSync(profile.manifestPath, `${JSON.stringify({ ...manifest, dependencies }, null, 2)}\n`);
+}
+
+/**
+ * 把成员依赖改成指向套件副本的 link，并让 pnpm 按新清单重排 node_modules。
+ * 先装底座与套件、再写链接：成员只随套件归档，不从制品源另取。
+ */
+async function pinSuiteMembers({ packageStep, profile, lines }) {
+  const { dependencies = {} } = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  const missing = ENGINEERING_MEMBERS.filter((member) => dependencies[member] !== SUITE_MEMBER_LINKS[member]);
+  if (missing.length === 0) return;
+  const pinned = { ...dependencies };
+  for (const member of missing) pinned[member] = SUITE_MEMBER_LINKS[member];
+  writeProfileDependencies(profile, pinned);
+  const result = await packageStep(['plugin', '--profile', profile.name, 'install', '--ignore-scripts'], 'INSTALL_FAILED');
+  if (result.code !== 0) {
+    throw new InitError('INSTALL_FAILED', `init: 钉定研发套件成员失败（退出码 ${result.code}）`, '确认目标 profile 未被占用后重跑；必要时 dsh plugin --profile ' + profile.name + ' install 手工重试。');
+  }
+  lines.push('安装：研发套件成员已链接到套件自带副本（link 依赖）');
+}
+
+/** 回滚用：只撤回本脚本写入的 link 依赖，用户自有的成员依赖原样保留。 */
+function dropSuiteMemberLinks(profile) {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  } catch {
+    return;
+  }
+  const dependencies = { ...manifest.dependencies };
+  let changed = false;
+  for (const member of ENGINEERING_MEMBERS) {
+    if (dependencies[member] === SUITE_MEMBER_LINKS[member]) {
+      delete dependencies[member];
+      changed = true;
+    }
+  }
+  if (changed) writeProfileDependencies(profile, dependencies);
 }
 
 async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], foundation = null, version, standalone, env, runtimePatch }) {
@@ -1782,7 +1865,7 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
       throw verifyFailure('旧覆盖层对研发套件 DOP/Gitee 使用了不匹配的 name 守卫；保留该覆盖，请管理员校对');
     }
     ({ credentialStoreUsesDefaults } = verifyFoundationDump(result.stdout, {
-      version, engineering, standalone, suiteModules: engineering ? suiteModulesOf(profile) : undefined, webGate: runtimePatch !== undefined,
+      version, engineering, standalone, webGate: runtimePatch !== undefined,
     }));
   }
   for (const packageName of packages) {
@@ -1801,6 +1884,10 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
         '不要在脚本外手工改 profile；先 remove 再重装，或检查 profile 是否被其它进程改写。',
       );
     }
+  }
+  if (packages.includes(ENGINEERING_PACKAGE)) {
+    const pinErrors = suiteMemberPinErrors(profile);
+    if (pinErrors.length > 0) throw verifyFailure(`研发套件成员未钉在套件自带副本（${pinErrors.join('；')}）`);
   }
   lines.push(foundation === null
     ? `核验：L1 退出码 0；L2 --dump-config 含 ${packages.join('、')}，dependencies 与 dsh.profile.bundles 已对齐`
@@ -2441,6 +2528,8 @@ function verifyRetainedPackage(profile, plan, selection, foundation, { requireAr
 }
 
 async function installFoundation({ activePlans, recovery, packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines }) {
+  // 回滚要把清单还原成进入本次安装时的字节：成员 link 的重建会重排键序与缩进。
+  const manifestAtEntry = readFileSync(profile.manifestPath);
   const identities = new Map();
   const published = [];
   let credentialStateUnknown = false;
@@ -2459,6 +2548,10 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
     if (!isDeepStrictEqual(unchangedDependencies(current), unchangedDependencies(before))
       || !isDeepStrictEqual(current.bundles.filter((name) => !newlyInstalled.has(name)), before.bundles)) {
       throw verifyFailure('宿主包操作改变了不属于本次维护的依赖或选择');
+    }
+    // 成员固定只能发生在底座与套件就位之后：此时套件自带副本已存在，link 才能指过去。
+    if (recovery.some(({ plan }) => plan.packageName === ENGINEERING_PACKAGE)) {
+      await pinSuiteMembers({ packageStep, profile, lines });
     }
     for (const plan of activePlans) {
       if (plan.needsWrite) verifiedInstalledPackage(profile, plan, current);
@@ -2486,7 +2579,11 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
     return { verification, secret, identities };
   } catch (error) {
     let restored = true;
+    // 升级前若已有成员 link，回滚后要按原样恢复，否则选择快照永远对不上。
+    const wantedLinks = ENGINEERING_MEMBERS.filter((member) => before?.dependencies?.[member] === SUITE_MEMBER_LINKS[member]);
     try {
+      // 先撤回本次写入的成员 link，再按包回滚；否则套件被移除后链接悬空。
+      dropSuiteMemberLinks(profile);
       // Remove only newly added packages, then reinstall any previous members
       // as one native operation so neither generation has mismatched peers.
       const newlyAdded = recovery.filter(({ path }) => path === null);
@@ -2497,6 +2594,10 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
       if (remove.length > 0 && (await packageStep(['plugin', '--profile', profile.name, 'remove', ...remove], 'ROLLBACK_FAILED')).code !== 0) restored = false;
       for (const { plan, path, record } of previous) archiveManifest(path, plan.packageName, record.version, record.tarballSha256);
       if (previous.length > 0 && (await packageStep([...add, ...previous.map(({ path }) => path)], 'ROLLBACK_FAILED')).code !== 0) restored = false;
+      // 恢复先前一代的成员固定：套件副本已回到原处，link 才能重新指向它。
+      if (wantedLinks.length > 0 && Object.hasOwn(profileSelection(profile).dependencies, ENGINEERING_PACKAGE)) {
+        await pinSuiteMembers({ packageStep, profile, lines: [] });
+      }
       for (const { plan, record } of previous) {
         if (installedVersionOf(profile, plan.packageName) !== record.version
           || installedTreeSha256(installedPackageDir(profile, plan.packageName)) !== record.installedTreeSha256) restored = false;
@@ -2526,6 +2627,17 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
       }
     } catch {
       restored = false;
+    }
+    // 语义回到入口状态时按原字节回填：清单格式也是回滚结果的一部分。
+    if (restored) {
+      try {
+        const currentBytes = readFileSync(profile.manifestPath);
+        if (!currentBytes.equals(manifestAtEntry) && isDeepStrictEqual(JSON.parse(currentBytes), JSON.parse(manifestAtEntry))) {
+          writeFileSync(profile.manifestPath, manifestAtEntry);
+        }
+      } catch {
+        restored = false;
+      }
     }
     const known = error instanceof InitError ? error : new InitError('INSTALL_EVIDENCE_FAILED', 'init: 无法留存本次安装验证证据');
     restored &&= !credentialStateUnknown;
@@ -3551,6 +3663,12 @@ export async function runInit(input = {}) {
       toolchain = await installCliToolchain({ exec, launch, env: pnpm.env, profile, lines, warnings });
     }
     const identity = identities.get(ENTRY_PACKAGE);
+    if (verifiedPackages.includes(ENGINEERING_PACKAGE)) {
+      await pinSuiteMembers({ packageStep, profile, lines });
+    } else if (!options.dryRun && !Object.hasOwn(profileSelection(profile).dependencies, ENGINEERING_PACKAGE)) {
+      // 套件已被移除时，成员链接指向不存在的目录；留着会让 profile 的后续安装失败。
+      dropSuiteMemberLinks(profile);
+    }
     const verification = await verifyInstall({ exec: cli, launch, profile, lines, packages: verifiedPackages });
     const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl });
     const registration = await completeCli();
