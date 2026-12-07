@@ -128,7 +128,7 @@ git diff --check
 
 | 项 | 状态（2026-12-07） |
 |---|---|
-| 实现 PR | [#738](https://github.com/hrygo/heluo-forge/pull/738)（草稿，基于 `origin/main` `3fd4e5a0`） |
+| 实现 PR | [#738](https://github.com/hrygo/heluo-forge/pull/738)（待审，基于 `origin/main` `d241f61a`） |
 | W1 固定版复现 | 离线部分完成。固定 0.51.0 镜像复现 `pr_agent.tools` 导入失败与删除行在打包阶段被移出提示词；修复后镜像用例通过。真实 `workflow_run` 事件级的 Action 入口合成未执行。 |
 | W2 证据与发布 | 已落地 §3.2。v3 证明绑定本次运行写出的 `review=`、单次传输与确认发布；缺证时写 `.withheld.json` 有界原因。镜像与 Node 用例覆盖正常、超时恢复、多块、发布缺失与未确认路径。 |
 | W3 镜像与路由 | 已完成。四个步骤固定 `94c7134d…`；原生前缀替代路由表，探活确认的地址才注入；摘要、评审预算、超时恢复与备用回归通过。 |

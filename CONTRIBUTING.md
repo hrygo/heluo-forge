@@ -152,13 +152,15 @@ pnpm check
 
 ### 9.2 洛神 PR 自动评审
 
-[洛神工作流](.github/workflows/pr-agent.yml)基于固定的 PR-Agent v0.50.0 镜像加载默认分支的 [仓库审查配置](.pr_agent.toml)，在同仓非草稿 PR 上运行自动评审。
+[洛神工作流](.github/workflows/pr-agent.yml)基于固定的 PR-Agent v0.51.0 镜像加载默认分支的 [仓库审查配置](.pr_agent.toml)，在同仓非草稿 PR 上运行自动评审。评审按原生提供方前缀路由：`opencode_go/<model>` 使用 `OPENCODE_GO_API_KEY` 与探活确认的 `OPENCODE_GO_API_BASE`，`openai/<model>` 使用 `OPENAI_API_KEY`。两家都完成探活后择一为主、另一家为同轮备用，只有健康且已配置的提供方能进入运行。
 
-- **启用与开关**：在 Actions Secrets 配置 `OPENAI_API_KEY`，并在 Actions Variables 按需配置（除 `PR_AGENT_ENABLED` 外默认均关闭）：
+- **启用与开关**：在 Actions Secrets 配置 `OPENAI_API_KEY` 和/或 `OPENCODE_GO_API_KEY`，并在 Actions Variables 按需配置（除 `PR_AGENT_ENABLED` 外默认均关闭）：
 
   | Actions Variable | 作用 |
   |---|---|
   | `PR_AGENT_ENABLED` | 设为 `true` 启用同仓非草稿 PR 自动评审与斜杠命令 |
+  | `PR_AGENT_PROVIDER_ORDER` | `opencode_go,openai`（默认）或 `openai,opencode_go`，决定健康提供方的主备顺序 |
+  | `PR_AGENT_OPENCODE_MODEL` / `PR_AGENT_OPENCODE_BASE` | 覆盖 OpenCode Go 模型或网关地址；仅在配置了该提供方的密钥时生效 |
   | `PR_AGENT_AUTO_APPROVE` | 设为 `true` 允许专用 GitHub App 对符合全量门禁的 PR 提交 `APPROVE` |
   | `PR_AGENT_EXPANDED_APPROVAL` | 设为 `true` 扩展批准范围至经核验的增量、少于 4 条 P2 及常规删改/资源 |
   | `PR_AGENT_EVIDENCE_REPLIES` | 设为 `true` 允许在确认增量基线后对未决 P0/P1 线程回复修复证据 |
@@ -170,6 +172,7 @@ pnpm check
   - `/request-changes P1 <head SHA> <base SHA> <target branch>`：维护者确认 P0/P1 后代发 GitHub `Request changes`（无需模型调用）。
 - **评审与人审门禁**：
   - 发现按 P0/P1/P2/P3 分级（单轮合并上限 10 条），P0/P1 锚定差异行发布并按标记去重；模型返回后工作流会二次校验 PR 头提交与目标分支（状态机与重试细节见 [pr-agent.yml](.github/workflows/pr-agent.yml) 与[优化方案](docs/plans/2026-12-01-luoshen-pr-agent-optimization-plan.md)）。
+  - 覆盖证明由同一次运行的结构化输出（`review`）和持久评论绑定：Python 入口只解析本次新增的输出行，确认评论发布成功且评审版本未变化后才写出 v3 证明；缺证、输出不一致或发布未确认时只记录有界原因且不产生批准依据。自动批准仅消费该证明与 `validate` 的复核结果，上游确定性合入建议不作为批准凭据。
   - 专用 App 的 `APPROVE` 仅供辅助参考，合入 `main` 仍强制要求 `.github/CODEOWNERS`（单条全路径 `*` 规则）中的代码所有者人工批准；工作流、CODEOWNERS、评审配置、验签脚本、锁文件、Git 属性与凭据等敏感路径一律交真人评审。当主分支推进或保护规则变更时，清理任务会自动复核并撤回不再满足条件的 App 批准。
 
 #### 自动批准配置与验收

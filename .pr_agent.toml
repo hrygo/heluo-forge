@@ -8,7 +8,7 @@
 [config]
 # The workflow selects a provider before model work and overrides these values
 # per run. OpenCode Go is preferred, with OpenAI as the configured fallback.
-model = "openai/deepseek-v4.1-flash"
+model = "opencode_go/deepseek-v4.1-flash"
 fallback_models = ["openai/gpt-6.2-sol"]
 # Supply the documented input limit for the pinned runtime. The smaller
 # per-request budget reserves space for generated and reasoning tokens.
@@ -21,11 +21,16 @@ max_output_tokens = 32000
 max_commits_tokens = 200
 ai_timeout = 180
 retry_same_model_on_timeout = false
+# A response truncated at the output cap moves straight to the fallback model.
+retry_same_model_on_length = false
 # Include model, token usage and call count from the runner's response metadata.
 output_run_details = true
 # Surface exhausted model attempts even when some chunks produced useful reviews.
-# The workflow runs summary and review separately so one tool cannot block the other.
-propagate_tool_errors = true
+# The workflow runs summary and review separately so one command cannot block the other.
+propagate_command_errors = true
+# This repository's validate and approve jobs are the only approval gates.
+enable_auto_approval = false
+skip_unchanged_diff = false
 # Project documents and PR discussion are written in Chinese.
 response_language = "zh-CN"
 # Use the default branch's agent conventions as shared context across commands.

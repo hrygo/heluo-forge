@@ -23,8 +23,8 @@ function settingsFor(id, overrides = {}) {
   return providerSettings(provider, { ...source, ...overrides });
 }
 
-function ok(provider) {
-  return { ok: true, provider, status: 200, detail: 'ok' };
+function ok(provider, base = 'https://provider.example/v1') {
+  return { ok: true, provider, status: 200, detail: 'ok', base };
 }
 
 function down(provider, reason) {
@@ -43,19 +43,27 @@ test('both providers healthy keeps the configured order and exposes a fallback',
 
   const settings = { opencode_go: settingsFor('opencode_go'), openai: settingsFor('openai') };
   const outputs = buildOutputs({ selected, settings });
-  assert.equal(outputs.model, 'openai/deepseek-v4.1-flash');
+  assert.equal(outputs.model, 'opencode_go/deepseek-v4.1-flash');
   assert.deepEqual(JSON.parse(outputs.fallback_models), ['openai/gpt-6.2-sol']);
-  const routes = JSON.parse(outputs.routes);
-  assert.equal(routes['openai/deepseek-v4.1-flash'].model, 'openai/deepseek-v4.1-flash');
-  assert.equal(routes['openai/deepseek-v4.1-flash'].api_base, 'https://opencode.ai/inference/go/openai/v1');
-  assert.equal(routes['openai/deepseek-v4.1-flash'].key_env, 'OPENCODE_GO_API_KEY');
-  assert.equal(routes['openai/deepseek-v4.1-flash'].headers['x-opencode-session'], 'pr-agent');
-  assert.equal(routes['openai/deepseek-v4.1-flash'].review_timeout_retry_seconds, 120);
-  assert.equal(routes['openai/gpt-6.2-sol'].api_base, 'https://api.openai.com/v1');
-  assert.equal(routes['openai/gpt-6.2-sol'].review_timeout_retry_seconds, undefined);
-  assert.equal(routes['openai/gpt-6.2-sol'].key_env, 'OPENAI_API_KEY');
-  assert.equal(routes['openai/gpt-6.2-sol'].max_output_tokens, 12000);
-  assert.equal(routes['openai/gpt-6.2-sol'].review_reasoning_effort, 'medium');
+  assert.equal(outputs.opencode_go_api_base, 'https://provider.example/v1');
+});
+
+test('an OpenAI-only run passes no untested Go endpoint to the container', () => {
+  const selected = selectProviders([down('opencode_go', 'quota'), ok('openai', 'https://api.example/v1')],
+    ['opencode_go', 'openai']);
+  const outputs = buildOutputs({ selected, settings: { opencode_go: settingsFor('opencode_go'), openai: settingsFor('openai') } });
+  assert.equal(outputs.model, 'openai/gpt-6.2-sol');
+  assert.deepEqual(JSON.parse(outputs.fallback_models), []);
+  assert.equal(outputs.opencode_go_api_base, '');
+});
+
+test('a deferred Go fallback never publishes an unprobed endpoint', () => {
+  const selected = selectProviders([ok('openai', 'https://api.example/v1'), { ok: false, provider: 'opencode_go', reason: 'deferred' }],
+    ['openai', 'opencode_go']);
+  const outputs = buildOutputs({ selected, settings: { opencode_go: settingsFor('opencode_go'), openai: settingsFor('openai') } });
+  assert.equal(outputs.primary, 'openai');
+  assert.equal(outputs.fallback, 'opencode_go');
+  assert.equal(outputs.opencode_go_api_base, '');
 });
 
 test('an exhausted OpenAI account leaves Go primary with no fallback', () => {
@@ -65,26 +73,12 @@ test('an exhausted OpenAI account leaves Go primary with no fallback', () => {
   assert.equal(selected.fallback, '');
   const outputs = buildOutputs({ selected, settings: { opencode_go: settingsFor('opencode_go'), openai: settingsFor('openai') } });
   assert.deepEqual(JSON.parse(outputs.fallback_models), []);
-  assert.deepEqual(Object.keys(JSON.parse(outputs.routes)), ['openai/deepseek-v4.1-flash']);
+  assert.equal(outputs.model, 'opencode_go/deepseek-v4.1-flash');
 });
 
 test('provider order decides which healthy provider is primary', () => {
   const results = [ok('opencode_go'), ok('openai')];
   assert.equal(selectProviders(results, ['openai', 'opencode_go']).primary, 'openai');
-});
-
-test('a duplicate model ID cannot overwrite the preferred provider route', async () => {
-  let requests = 0;
-  await assert.rejects(main({
-    env: { ...goEnv, ...openaiEnv, PR_AGENT_OPENCODE_MODEL: 'gpt-6.2-sol' },
-    fetchImpl: async () => {
-      requests += 1;
-      return fetchReply(200, completion)();
-    },
-    log: () => {},
-    write: () => {},
-  }), /PR_AGENT_OPENCODE_MODEL must differ/u);
-  assert.equal(requests, 0);
 });
 
 test('unknown or duplicated provider order is rejected', () => {
@@ -133,7 +127,7 @@ test('an alternative Go endpoint is used when the default base reports a missing
   });
   assert.equal(outputs.primary, 'openai');
   assert.equal(outputs.fallback, 'opencode_go');
-  assert.equal(JSON.parse(outputs.routes)['openai/deepseek-v4.1-flash'].api_base, 'https://opencode.ai/zen/go/v1');
+  assert.equal(outputs.opencode_go_api_base, 'https://opencode.ai/zen/go/v1');
   assert.equal(seen.length, 3);
   assert.equal(new Set(seen).size, 3);
 });
@@ -170,7 +164,7 @@ test('an exhausted Go account probes OpenAI once without probing a second Go end
   assert.equal(requests[1].body.max_tokens, undefined);
   assert.equal(outputs.primary, 'openai');
   assert.equal(outputs.fallback, '');
-  assert.deepEqual(Object.keys(JSON.parse(outputs.routes)), ['openai/gpt-6.2-sol']);
+  assert.equal(outputs.opencode_go_api_base, '');
 });
 
 test('a network failure is reported as unreachable without throwing', async () => {
@@ -193,13 +187,12 @@ test('main writes the workflow outputs and fails when every provider is down', a
     log: () => {},
     write: (key, value) => { written[key] = value; },
   });
-  assert.equal(written.model, 'openai/deepseek-v4.1-flash');
+  assert.equal(written.model, 'opencode_go/deepseek-v4.1-flash');
   assert.equal(written.primary, 'opencode_go');
-  assert.ok('routes' in written);
+  assert.equal(written.opencode_go_api_base, 'https://opencode.ai/inference/go/openai/v1');
   assert.equal(outputs.fallback, 'openai');
   assert.equal(outputs.summary, 'OpenCode Go=ok OpenAI=deferred');
   assert.deepEqual(urls, ['https://opencode.ai/inference/go/openai/v1/chat/completions']);
-  assert.equal(JSON.parse(written.routes)['openai/gpt-6.2-sol'].key_env, 'OPENAI_API_KEY');
 
   await assert.rejects(main({
     env: {},
