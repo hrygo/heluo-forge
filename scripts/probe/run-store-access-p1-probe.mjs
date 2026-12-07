@@ -65,7 +65,7 @@ if (bootstrap.status !== 0 || !existsSync(join(home, 'profiles', profile))) {
 // 补丁层按包名插入 `@heluo/*`；把本仓库的包链进 profile 的 node_modules。
 const scope = join(home, 'profiles', profile, 'node_modules', '@heluo');
 mkdirSync(scope, { recursive: true });
-for (const pkg of ['forge-policy', 'forge-credentials-keychain', 'forge-iam', 'forge-engineering', 'forge-devops', 'forge-gitee', 'forge-market', 'forge-brand']) {
+for (const pkg of ['forge-core-policy', 'forge-core-credentials-keychain', 'forge-core-iam', 'forge-engineering-bundle', 'forge-plugin-devops', 'forge-plugin-gitee', 'forge-plugin-market', 'forge-core-brand']) {
   const source = join(repo, 'packages', pkg);
   if (existsSync(source)) cpSync(source, join(scope, pkg), { recursive: true, dereference: false });
 }

@@ -14,7 +14,7 @@ import { ENGINEERING_INSTALL_RECORD_FILE, INSTALL_RECORD_FILE, SUITE_MEMBER_LINK
 import { createRuntime } from '../services/forge-desktop/src/runtime.mjs';
 
 const base = '@heluo/forge-enterprise-bundle';
-const consumers = ['forge-engineering', 'forge-devops', 'forge-gitee', 'forge-devops-workbench', 'forge-skills-manager', 'forge-experts'];
+const consumers = ['forge-engineering-bundle', 'forge-plugin-devops', 'forge-plugin-gitee', 'forge-plugin-devops-workbench', 'forge-plugin-skills-manager', 'forge-plugin-experts'];
 const dsh = process.env.DSH_BIN ?? locateDsh(process.env) ?? 'dsh';
 const requiredVersion = readFileSync(new URL('../.dsh-version', import.meta.url), 'utf8').trim();
 const hostVersion = spawnSync(dsh, ['--version'], { encoding: 'utf8', timeout: 5000 });
@@ -34,7 +34,7 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   bundles ??= (() => {
     const output = mkdtempSync(join(tmpdir(), 'forge-host-artifacts-'));
     process.on('exit', () => rmSync(output, { recursive: true, force: true }));
-    return Object.fromEntries([...consumers, 'forge-enterprise', 'older-enterprise', 'older-engineering', 'older-devops', 'older-gitee'].map((name) => [name, buildBundle({
+    return Object.fromEntries([...consumers, 'forge-enterprise-bundle', 'older-enterprise', 'older-engineering', 'older-devops', 'older-gitee'].map((name) => [name, buildBundle({
       entry: `@heluo/${name.replace(/^older-/u, 'forge-')}`, destination: join(output, name),
       ...(name.startsWith('older-') ? { version: '0.0.9' } : {}),
     })]));
@@ -53,7 +53,7 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
     pnpm_config_registry: 'http://127.0.0.1:9', pnpm_config_store_dir: join(root, 'store'),
     pnpm_config_userconfig: npmrc, pnpm_config_offline: 'true', pnpm_config_ignore_scripts: 'true',
     FORGE_HOST_RESULT: join(root, 'result.json'),
-    FORGE_EXPECT_VERSION: bundles['forge-enterprise'].manifest.version,
+    FORGE_EXPECT_VERSION: bundles['forge-enterprise-bundle'].manifest.version,
   };
   function run(...args) {
     const result = spawnSync(dsh, args, { env, cwd: root, encoding: 'utf8', timeout: 40_000 });
@@ -63,7 +63,7 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   run('--profile', profile, ...(profile === 'web' ? [] : ['--from-default-profile', 'web']), '--dump-config');
   const path = join(dir, 'package.json');
   const original = JSON.parse(readFileSync(path, 'utf8'));
-  const withBase = installedBase ? [bundles[oldBase ? 'older-enterprise' : 'forge-enterprise'].tarball] : [];
+  const withBase = installedBase ? [bundles[oldBase ? 'older-enterprise' : 'forge-enterprise-bundle'].tarball] : [];
   const initial = [...withBase, ...installed.map((name) => bundles[name].tarball)];
   if (initial.length > 0) run('plugin', '--profile', profile, 'add', ...initial, '--offline', '--ignore-scripts');
   // 成员行按包名解析；安装器用 link 依赖把解析钉在套件自带副本上，这里照做，
@@ -98,7 +98,7 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
     const original = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
     // The fixture models a previous direct dependency with the same Host
     // surface, not a broken provider that would independently fail injection.
-    writeFileSync(standalone, writeBundleTarball(readBundleEntries(bundles['forge-enterprise'].tarball, { withContent: true })
+    writeFileSync(standalone, writeBundleTarball(readBundleEntries(bundles['forge-enterprise-bundle'].tarball, { withContent: true })
       .filter(({ path }) => path.startsWith(`node_modules/${name}/`))
       .map(({ path, content, mode }) => ({ path: path.slice(`node_modules/${name}/`.length), body: content, mode: Number.parseInt(mode, 8) }))));
     run('plugin', '--profile', profile, 'add', standalone, '--offline', '--ignore-scripts');
@@ -116,7 +116,7 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   writeFileSync(join(dir, 'cordis.patch.yml'), patch || '[]\n');
   if (hostProbe) writeFileSync(join(dir, 'probe-foundation.mjs'), readFileSync(new URL('./support/forge-enterprise-host.mjs', import.meta.url)));
   if (managed) {
-    const { manifest: pkg, tarball } = bundles['forge-enterprise'];
+    const { manifest: pkg, tarball } = bundles['forge-enterprise-bundle'];
     writeFileSync(join(dir, '.heluo-enterprise-install.json'), JSON.stringify({
       schema: 1, package: base, version: pkg.version,
       tarballSha256: createHash('sha256').update(readFileSync(tarball)).digest('hex'),
@@ -204,12 +204,12 @@ test('one current base gates every downstream, deduplicates suite members, and w
 
 
 test('a verified managed base blocks native disable, removal and replacement, not optional enable/disable', options, (t) => {
-  const fixture = setup(t, { managed: true, installed: ['forge-engineering'], selected: [], existingHooks: true });
+  const fixture = setup(t, { managed: true, installed: ['forge-engineering-bundle'], selected: [], existingHooks: true });
   const privateMember = join(fixture.root, 'private-member.tgz');
   writeFileSync(privateMember, writeBundleTarball([{ path: 'package.json', body: JSON.stringify({ name: '@heluo/forge-core-iam', version: '0.0.9' }) }]));
   const { before, manager: observed } = fixture.boot({ manage: true, replacement: fixture.bundles['older-enterprise'].tarball, privateMember, editEngineering: true });
   assert.equal(before.protection?.state, 'active', JSON.stringify({protection: before.protection, observed}));
-  assert.equal(before.base?.version, fixture.bundles['forge-enterprise'].manifest.version);
+  assert.equal(before.base?.version, fixture.bundles['forge-enterprise-bundle'].manifest.version);
   assert.equal(observed.reason, 'management-required');
   assert.equal(observed.disable, 'management-required');
   assert.equal(observed.remove, 'not-removable');
@@ -262,14 +262,14 @@ test('old receipts cannot enable native management protection', options, (t) => 
 });
 
 test('pinned suite members resolve to the bundled copies, not a same-name direct install', options, (t) => {
-  const fixture = setup(t, { installed: ['forge-engineering'] });
+  const fixture = setup(t, { installed: ['forge-engineering-bundle'] });
   const { before } = fixture.boot();
   assert.ok(before.base);
   assert.ok(before.clients.includes('@heluo/forge-engineering-bundle'));
-  const { version } = fixture.bundles['forge-engineering'].manifest;
+  const { version } = fixture.bundles['forge-engineering-bundle'].manifest;
   assert.equal(before.rows.find(({ id }) => id === 'forge-devops')?.version, version);
   const dependencies = JSON.parse(readFileSync(join(fixture.dir, 'package.json'), 'utf8')).dependencies;
-  for (const [name, path] of [['forge-devops', before.devopsClient], ['forge-gitee', before.giteeClient]]) {
+  for (const [name, path] of [['forge-plugin-devops', before.devopsClient], ['forge-plugin-gitee', before.giteeClient]]) {
     assert.equal(dependencies[`@heluo/${name}`], SUITE_MEMBER_LINKS[`@heluo/${name}`], name);
     assert.notEqual(path, null);
     const embedded = realpathSync(join(fixture.dir, 'node_modules', '@heluo', 'forge-engineering-bundle', 'node_modules', '@heluo', name));
@@ -278,13 +278,13 @@ test('pinned suite members resolve to the bundled copies, not a same-name direct
 });
 
 test('a legacy profile whose members resolve to direct installs makes the suite fail closed', options, (t) => {
-  const fixture = setup(t, { installed: ['forge-engineering'], shadowed: true });
+  const fixture = setup(t, { installed: ['forge-engineering-bundle'], shadowed: true });
   const { before } = fixture.boot();
   assert.equal(before.base, null);
   assert.deepEqual(before.clients, []);
   assert.deepEqual(before.rows.filter(({ id }) => ['forge-devops', 'heluo-gitee'].includes(id)), []);
   const dependencies = JSON.parse(readFileSync(join(fixture.dir, 'package.json'), 'utf8')).dependencies;
-  assert.notEqual(dependencies['@heluo/forge-devops'], SUITE_MEMBER_LINKS['@heluo/forge-devops']);
+  assert.notEqual(dependencies['@heluo/forge-plugin-devops'], SUITE_MEMBER_LINKS['@heluo/forge-plugin-devops']);
 });
 
 test('an unavailable pnpm guard does not drop native row and removal protection', options, (t) => {
@@ -296,7 +296,7 @@ test('an unavailable pnpm guard does not drop native row and removal protection'
 });
 
 test('base readiness refuses an independently installed private member', options, (t) => {
-  const { before } = setup(t, { installed: ['forge-engineering'], directInternal: true }).boot();
+  const { before } = setup(t, { installed: ['forge-engineering-bundle'], directInternal: true }).boot();
   assert.equal(before.base, null);
   assert.deepEqual(before.clients, []);
 });
@@ -359,8 +359,8 @@ test('real offline desktop upgrades and restores a legacy profile after its App 
   const assets = join(root, 'installed.app', 'Contents', 'Resources', 'enterprise-assets');
   const oldBase = materializeDelivery(fixture, 'older-enterprise', false, join(assets, 'enterprise-plugin'));
   const oldSuite = materializeDelivery(fixture, 'older-engineering', true, join(assets, 'engineering-plugin'));
-  const newestBase = materializeDelivery(fixture, 'forge-enterprise');
-  const newestSuite = materializeDelivery(fixture, 'forge-engineering', true);
+  const newestBase = materializeDelivery(fixture, 'forge-enterprise-bundle');
+  const newestSuite = materializeDelivery(fixture, 'forge-engineering-bundle', true);
   let failVerification = false;
   let pendingFailure = false;
   const exec = async (bin, args, commandOptions) => {
@@ -407,12 +407,12 @@ test('real offline desktop upgrades and restores a legacy profile after its App 
 
 test('real offline suite lifecycle: a native suite add stays unmanaged and the next installer run pins its members', options, async (t) => {
   const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [], hostProbe: false });
-  const release = materializeDelivery(fixture, 'forge-enterprise');
+  const release = materializeDelivery(fixture, 'forge-enterprise-bundle');
   const receipt = join(fixture.dir, ENGINEERING_INSTALL_RECORD_FILE);
   const name = '@heluo/forge-engineering-bundle';
   const initial = await runEmployeeInit(fixture, release);
   assert.equal(initial.code, 0, JSON.stringify(initial.result));
-  fixture.plugin('add', fixture.bundles['forge-engineering'].tarball);
+  fixture.plugin('add', fixture.bundles['forge-engineering-bundle'].tarball);
   assert.equal(existsSync(receipt), false);
   assert.ok(JSON.parse(readFileSync(join(fixture.dir, 'package.json'))).dsh.profile.bundles.includes(name));
   // 裸成员名没有链接就解析不到套件副本，底座按设计拒绝就绪；安装器重跑只补链接，不补回执。
@@ -425,11 +425,11 @@ test('real offline suite lifecycle: a native suite add stays unmanaged and the n
   assert.equal(existsSync(receipt), false);
   await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
   // A changed employee manifest reruns setup with the optional suite assets too.
-  const suite = materializeDelivery(fixture, 'forge-engineering', true);
+  const suite = materializeDelivery(fixture, 'forge-engineering-bundle', true);
   const repeatedSetup = await runEmployeeInit(fixture, release, '--engineering', suite, '--preserve-engineering-state');
   assert.equal(repeatedSetup.result.status, 'already-installed', JSON.stringify(repeatedSetup.result));
   assert.deepEqual(repeatedSetup.result.engineering, {
-    entry: { name, version: fixture.bundles['forge-engineering'].manifest.version },
+    entry: { name, version: fixture.bundles['forge-engineering-bundle'].manifest.version },
     status: 'preserved-native', selected: true,
   });
   const after = JSON.parse(readFileSync(join(fixture.dir, 'package.json')));
@@ -443,9 +443,9 @@ test('real offline suite lifecycle: a native suite add stays unmanaged and the n
 test('real offline suite lifecycle: native uninstall is preserved by an automatic paired upgrade', options, async (t) => {
   const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [], hostProbe: false });
   const older = materializeDelivery(fixture, 'older-enterprise');
-  const newer = materializeDelivery(fixture, 'forge-enterprise');
+  const newer = materializeDelivery(fixture, 'forge-enterprise-bundle');
   const oldSuite = materializeDelivery(fixture, 'older-engineering', true);
-  const newSuite = materializeDelivery(fixture, 'forge-engineering', true);
+  const newSuite = materializeDelivery(fixture, 'forge-engineering-bundle', true);
   const name = '@heluo/forge-engineering-bundle';
   const receipt = join(fixture.dir, ENGINEERING_INSTALL_RECORD_FILE);
   const selected = () => JSON.parse(readFileSync(join(fixture.dir, 'package.json')));
@@ -458,7 +458,7 @@ test('real offline suite lifecycle: native uninstall is preserved by an automati
   assert.deepEqual(readFileSync(receipt), historical);
 
   const expected = {
-    entry: { name, version: fixture.bundles['forge-engineering'].manifest.version }, status: 'preserved-uninstalled', selected: false,
+    entry: { name, version: fixture.bundles['forge-engineering-bundle'].manifest.version }, status: 'preserved-uninstalled', selected: false,
   };
   const preserve = ['--engineering', newSuite, '--preserve-engineering-state'];
   const upgraded = await runEmployeeInit(fixture, newer, '--maintenance', ...preserve);
@@ -650,9 +650,9 @@ test('real offline v1 installer preserves optional suite state and a named polic
   const launcher = process.env.DSH_BIN ?? dsh;
   const materialize = (name, suite) => materializeDelivery(fixture, name, suite);
   const older = materialize('older-enterprise');
-  const newer = materialize('forge-enterprise');
+  const newer = materialize('forge-enterprise-bundle');
   const oldSuite = materialize('older-engineering', true);
-  const newSuite = materialize('forge-engineering', true);
+  const newSuite = materialize('forge-engineering-bundle', true);
   let refuseNextDump = false;
   let injectAfterWrite = false;
   const exec = async (bin, args, options) => {
