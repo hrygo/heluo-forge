@@ -23,13 +23,13 @@ export function enterpriseGroupErrors(label, text, version, packageName = label)
       if (!children.length || children.some(({ indent, name, id }) => indent !== 8 || typeof name !== 'string' || typeof id !== 'string')) return fail('group has no valid child rows');
       ids.add(group.id);
       for (const { id, name } of children) {
-        if (packageName === ENGINEERING_SUITE && Object.hasOwn(embeddedSuiteEntries, name)) return fail('suite member must resolve from its own bundled copy');
+        if (packageName === ENGINEERING_SUITE && name.startsWith('./node_modules/')) return fail('suite member must be declared by package name');
         embedded.add(name);
         if (ids.has(id)) return fail('duplicate row id');
         ids.add(id);
       }
     }
   }
-  if (packageName === ENGINEERING_SUITE && Object.values(embeddedSuiteEntries).some((name) => !embedded.has(name))) return fail('missing suite member entry');
+  if (packageName === ENGINEERING_SUITE && Object.keys(embeddedSuiteEntries).some((name) => !embedded.has(name))) return fail('missing suite member entry');
   return [];
 }

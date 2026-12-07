@@ -357,13 +357,12 @@ test('AC-7/AC-1: 全仓只有底座插入共享策略，所有 Gitee 行在底�
   assert.deepEqual(policyRow.audit, { sink: 'memory', buffer: '1000', keepDays: '7' });
 
   const standaloneEntry = '@heluo/forge-gitee';
-  const suiteEntry = './node_modules/@heluo/forge-gitee/src/index.mjs';
   const inserting = [];
   for (const { package: packageName, rows } of layers) {
-    for (const giteeRow of rows.filter(row => row.id === 'heluo-gitee' || [standaloneEntry, suiteEntry].includes(row.name))) {
+    for (const giteeRow of rows.filter(row => row.id === 'heluo-gitee' || row.name === standaloneEntry)) {
       inserting.push(packageName);
       assert.equal(giteeRow.id, 'heluo-gitee');
-      assert.equal(giteeRow.name, packageName === 'forge-engineering' ? suiteEntry : standaloneEntry);
+      assert.equal(giteeRow.name, standaloneEntry);
       const gate = rows.find(row => row.id === giteeRow.parentId);
       assert.equal(gate?.id, 'heluo-gitee-gate', packageName);
       assert.equal(gate.name, 'cordis:group', packageName);

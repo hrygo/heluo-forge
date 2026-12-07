@@ -246,8 +246,8 @@ async function activateInstalled(label, host) {
       return () => managerRoutes.delete(route.path);
     } } });
     const resolved = [...owners.values()].flatMap((owner) => leaves(owner.entries).map((row) => {
-      // The native patch loader turns file paths into URLs against the owning
-      // patch, including leaves in groups. Bare specifiers still use Node lookup.
+      // Resolve inserted rows from the owning tarball. Suite members keep their
+      // package names; the owner's own node_modules supplies the nested copy.
       const path = realpathSync(row.name.startsWith('file:') ? fileURLToPath(row.name) : owner.require.resolve(row.name));
       if (!strictlyInside(owner.dir, path)) throw new Error(`member escaped installed tarball: ${row.name}`);
       return { id: row.id, name: row.name, entry: relative(owner.dir, path) };
@@ -310,9 +310,9 @@ async function activateInstalled(label, host) {
     const anchored = await Promise.all(suiteMembers.map(async ([id, packageName]) => {
       const entry = downstreamRows().find(({ options }) => options.id === id);
       const expected = pathToFileURL(join(engineeringInstalledPath, 'node_modules', packageName, 'src/index.mjs')).href;
-      // Selected and imported are distinct: prove the mounted entry holds the
-      // module namespace of the exact embedded Host file, not a bare fallback.
-      return entry?.options.name === expected && entry.moduleNamespace === await import(expected);
+      // The row keeps its package name for plugin-page identity; the module still
+      // comes from the exact embedded Host file, not a bare fallback.
+      return entry?.options.name === packageName && entry.moduleNamespace === await import(expected);
     }));
     record(`${label}-suite-members-mount-from-own-tarball`, anchored.every(Boolean), { ids: suiteMembers.map(([id]) => id), anchored });
     const baseStatus = ctx.get('forgeEnterpriseBase');
