@@ -1332,14 +1332,22 @@ export function startShell(electron, options) {
     context.content = content;
     window.contentView.addChildView(content);
     layoutContent();
+    function syncWindowsChromeState(overrides = {}) {
+      const script = chromeInjectionScript({
+        platform,
+        fullscreen: overrides.fullscreen ?? window.isFullScreen(),
+        maximized: overrides.maximized ?? (window.isMaximized?.() ?? false),
+        focused: overrides.focused ?? (window.isFocused?.() ?? true),
+      });
+      if (script !== null) {
+        void Promise.resolve(content.webContents.executeJavaScript?.(script)).catch(() => {});
+      }
+    }
     if (chrome.frameless) {
       const css = chromeInjectionCss({ platform });
       content.webContents.on('did-finish-load', () => {
         void Promise.resolve(content.webContents.insertCSS?.(css)).catch(() => {});
-        const script = chromeInjectionScript({ platform, fullscreen: window.isFullScreen() });
-        if (script !== null) {
-          void Promise.resolve(content.webContents.executeJavaScript?.(script)).catch(() => {});
-        }
+        syncWindowsChromeState();
       });
     }
     if (typeof electron.nativeTheme?.on === 'function') {
@@ -1488,6 +1496,7 @@ export function startShell(electron, options) {
     });
     window.on('resize', layoutContent);
     window.on('focus', () => {
+      syncWindowsChromeState({ focused: true });
       content.webContents.focus();
       if (context.updateForce && context.updateRequiredPhase === 'pending' && updateModel()?.phase !== 'pending') {
         updatePresentation();
@@ -1495,19 +1504,19 @@ export function startShell(electron, options) {
       }
       refreshUpdateNotice({ allowAutomatic: true });
     });
+    window.on('blur', () => syncWindowsChromeState({ focused: false }));
     window.on('hide', () => context.updateNotice?.hide());
     window.on('closed', () => context.updateNotice?.close());
     const fullScreenChanged = () => {
       const fullscreen = window.isFullScreen();
       log.debug('window.fullscreen', { on: fullscreen });
       layoutContent();
-      const script = chromeInjectionScript({ platform, fullscreen });
-      if (script !== null) {
-        void Promise.resolve(content.webContents.executeJavaScript?.(script)).catch(() => {});
-      }
+      syncWindowsChromeState({ fullscreen });
     };
     window.on('enter-full-screen', fullScreenChanged);
     window.on('leave-full-screen', fullScreenChanged);
+    window.on('maximize', () => syncWindowsChromeState({ maximized: true }));
+    window.on('unmaximize', () => syncWindowsChromeState({ maximized: false }));
     return window;
   }
 
