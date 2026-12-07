@@ -15,6 +15,7 @@ import numpy as np
 import soundfile as sf
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from promo_kit.assets import resolve as resolve_asset
 from promo_kit.engine import FFMPEG
 from promo_kit.sfx import SfxMixer
 
@@ -33,7 +34,8 @@ def fmt_srt_time(sec: float) -> str:
 
 
 def resolve_path(base_dir: str, rel_or_abs: str) -> str:
-    return rel_or_abs if os.path.isabs(rel_or_abs) else os.path.join(base_dir, rel_or_abs)
+    """Resolve project paths; ``@kit/...`` points at the repo-tracked promo assets."""
+    return resolve_asset(rel_or_abs, base_dir)
 
 
 def ensure_parent(path: str) -> None:

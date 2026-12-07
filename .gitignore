@@ -128,3 +128,10 @@ playwright-report/
 
 # Staged native addons: produced by scripts/fetch-native-keyring.mjs, never committed
 packages/forge-credentials-keychain/vendor/*/
+
+# Python bytecode (scripts/promo-kit)
+__pycache__/
+*.pyc
+
+# Shared promo BGM is distributed by link, not versioned
+scripts/promo-kit/assets/*.m4a

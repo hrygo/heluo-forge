@@ -9,7 +9,7 @@
   "synced_vo": "assets/vo_synced.wav",
   "synced_sfx": "assets/sfx_synced.wav",
   "srt_file": "subtitles-zh.srt",
-  "bgm": "../video.mp4",
+  "bgm": "@kit/assets/blueprints-of-ambition.m4a",
   "bgm_volume": 0.20,
   "bgm_fade_out_sec": 3.5,
   "sfx_volume": 0.85,

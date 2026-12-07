@@ -8,3 +8,6 @@
 *.icns binary
 *.woff2 binary
 *.pdf binary
+*.m4a binary
+*.mp3 binary
+*.wav binary

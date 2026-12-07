@@ -6,6 +6,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PROMO_KIT_DIR="$KIT_DIR"
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: bash scripts/promo-kit/build_master.sh <path/to/project.json>"
@@ -13,12 +14,16 @@ if [[ $# -lt 1 ]]; then
 fi
 
 CFG_PATH="$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$1")"
-eval "$(python3 - "$CFG_PATH" <<'PY'
+CFG_ENV="$(python3 - "$CFG_PATH" <<'PY'
 import json, os, shlex, subprocess, sys
+
+sys.path.insert(0, os.environ["PROMO_KIT_DIR"])
+from promo_kit.assets import BGM_TRACK, resolve
+
 cfg_path = sys.argv[1]
 base = os.path.dirname(cfg_path)
 cfg = json.load(open(cfg_path, encoding="utf-8"))
-def rp(p): return p if os.path.isabs(p) else os.path.join(base, p)
+def rp(p): return resolve(p, base)
 
 cover_lead = float(cfg.get("cover_lead_sec", 0.40))
 total_dur = round(cover_lead + sum(float(s["duration"]) for s in cfg["scenes"]), 2)
@@ -31,7 +36,7 @@ clips_dir = rp(cfg.get("clips_dir", "clips"))
 vo_path = rp(cfg["synced_vo"]) if "synced_vo" in cfg else os.path.join(assets, "vo_synced.wav")
 sfx_path = rp(cfg["synced_sfx"]) if "synced_sfx" in cfg else os.path.join(assets, "sfx_synced.wav")
 srt_path = rp(cfg.get("srt_file", "subtitles-zh.srt"))
-bgm_path = rp(cfg["bgm"])
+bgm_path = rp(cfg["bgm"]) if cfg.get("bgm") else str(BGM_TRACK)
 cover_path = rp(cfg["cover_png"])
 clean_out = rp(cfg["outputs"]["clean_mp4"])
 zh_out = rp(cfg["outputs"]["zh_mp4"])
@@ -48,7 +53,15 @@ required = [
 ]
 missing = [f"{label}: {p}" for label, p in required if not os.path.exists(p)]
 if missing:
-    raise SystemExit("Preflight failed — missing required assets:\n  - " + "\n  - ".join(missing))
+    hint = ""
+    if not os.path.exists(bgm_path):
+        hint = (
+            "\n\nFetch the shared BGM first: "
+            f"bash {os.path.join(os.environ['PROMO_KIT_DIR'], 'fetch_assets.sh')}"
+        )
+    raise SystemExit(
+        "Preflight failed — missing required assets:\n  - " + "\n  - ".join(missing) + hint
+    )
 
 # Preflight ffprobe check on E00 + all scene clips (existence, 1920x1080, 30fps, duration tolerance ±0.08s)
 clip_specs = [("E00", os.path.join(clips_dir, cfg.get("cover_clip", "E00_cover_1080p.mp4")), cover_lead)]
@@ -99,7 +112,8 @@ out_vars = {
 for k, v in out_vars.items():
     print(f"{k}={shlex.quote(v)}")
 PY
-)"
+)" || exit 1
+eval "$CFG_ENV"
 
 VIDEO_ONLY="$ASSETS_DIR/video_silent.mp4"
 RAW_MIX="$ASSETS_DIR/master_mix_raw_48k.wav"
