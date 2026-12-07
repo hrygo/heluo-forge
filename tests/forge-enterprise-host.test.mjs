@@ -9,7 +9,7 @@ import test from 'node:test';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { buildBundle } from '../scripts/build-enterprise-bundle.mjs';
-import { ENGINEERING_INSTALL_RECORD_FILE, INSTALL_RECORD_FILE, locateDsh, runInit, verifyInstalledFoundation } from '../scripts/init-enterprise-plugin.mjs';
+import { ENGINEERING_INSTALL_RECORD_FILE, INSTALL_RECORD_FILE, SUITE_MEMBER_LINKS, locateDsh, runInit, verifyInstalledFoundation } from '../scripts/init-enterprise-plugin.mjs';
 import { createRuntime } from '../services/forge-desktop/src/runtime.mjs';
 
 const base = '@heluo/forge-enterprise';
@@ -65,7 +65,31 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   const withBase = installedBase ? [bundles[oldBase ? 'older-enterprise' : 'forge-enterprise'].tarball] : [];
   const initial = [...withBase, ...installed.map((name) => bundles[name].tarball)];
   if (initial.length > 0) run('plugin', '--profile', profile, 'add', ...initial, '--offline', '--ignore-scripts');
-  if (shadowed) run('plugin', '--profile', profile, 'add', bundles['older-devops'].tarball, bundles['older-gitee'].tarball, '--offline', '--ignore-scripts');
+  // 成员行按包名解析；安装器用 link 依赖把解析钉在套件自带副本上，这里照做，
+  // 否则裸名会落到 profile 根下的直装副本（或根本没有），底座按设计拒绝就绪。
+  function pinMembers() {
+    const current = JSON.parse(readFileSync(path, 'utf8'));
+    Object.assign(current.dependencies, SUITE_MEMBER_LINKS);
+    writeFileSync(path, JSON.stringify(current));
+    run('plugin', '--profile', profile, 'install', '--offline', '--ignore-scripts');
+  }
+  if (installed.includes('forge-engineering') && selected.includes('forge-engineering')
+    && existsSync(join(dir, 'node_modules', '@heluo', 'forge-engineering', 'node_modules', '@heluo', 'forge-devops'))) {
+    pinMembers();
+  }
+  // 旧 profile 的形态：成员是 profile 根下的直装副本（0.0.9），没有 link 钉定。
+  // 单纯对同名 tarball 执行 plugin add 在 pnpm 的 hoisted 布局下会保留既有 link 解析
+  // （锁文件仍写 link，node_modules 也不改），所以这里按旧 profile 重建：依赖写成
+  // file: 旧成员、清掉 node_modules 与锁文件后重新解析。
+  if (shadowed) {
+    const current = JSON.parse(readFileSync(path, 'utf8'));
+    current.dependencies['@heluo/forge-devops'] = `file:${bundles['older-devops'].tarball}`;
+    current.dependencies['@heluo/forge-gitee'] = `file:${bundles['older-gitee'].tarball}`;
+    writeFileSync(path, JSON.stringify(current));
+    rmSync(join(dir, 'node_modules'), { recursive: true, force: true });
+    rmSync(join(dir, 'pnpm-lock.yaml'), { force: true });
+    run('plugin', '--profile', profile, 'install', '--offline', '--ignore-scripts');
+  }
   if (directInternal) {
     const name = '@heluo/forge-brand';
     const source = join(dir, 'node_modules', '@heluo', 'forge-enterprise', 'node_modules', name);
@@ -236,20 +260,30 @@ test('old receipts cannot enable native management protection', options, (t) => 
   assert.equal(before.base?.contractVersion, 1, 'management is not the base service owner');
 });
 
-test('exact-pinned suite cannot run mismatched unselected direct members', options, (t) => {
-  const fixture = setup(t, { installed: ['forge-engineering'], shadowed: true });
+test('pinned suite members resolve to the bundled copies, not a same-name direct install', options, (t) => {
+  const fixture = setup(t, { installed: ['forge-engineering'] });
   const { before } = fixture.boot();
   assert.ok(before.base);
   assert.ok(before.clients.includes('@heluo/forge-engineering'));
   const { version } = fixture.bundles['forge-engineering'].manifest;
   assert.equal(before.rows.find(({ id }) => id === 'forge-devops')?.version, version);
+  const dependencies = JSON.parse(readFileSync(join(fixture.dir, 'package.json'), 'utf8')).dependencies;
   for (const [name, path] of [['forge-devops', before.devopsClient], ['forge-gitee', before.giteeClient]]) {
-    const direct = JSON.parse(readFileSync(join(fixture.dir, 'node_modules', '@heluo', name, 'package.json'), 'utf8'));
-    assert.equal(direct.version, '0.0.9');
+    assert.equal(dependencies[`@heluo/${name}`], SUITE_MEMBER_LINKS[`@heluo/${name}`], name);
     assert.notEqual(path, null);
     const embedded = realpathSync(join(fixture.dir, 'node_modules', '@heluo', 'forge-engineering', 'node_modules', '@heluo', name));
     assert.ok(realpathSync(path).startsWith(`${embedded}${sep}`), path);
   }
+});
+
+test('a legacy profile whose members resolve to direct installs makes the suite fail closed', options, (t) => {
+  const fixture = setup(t, { installed: ['forge-engineering'], shadowed: true });
+  const { before } = fixture.boot();
+  assert.equal(before.base, null);
+  assert.deepEqual(before.clients, []);
+  assert.deepEqual(before.rows.filter(({ id }) => ['forge-devops', 'heluo-gitee'].includes(id)), []);
+  const dependencies = JSON.parse(readFileSync(join(fixture.dir, 'package.json'), 'utf8')).dependencies;
+  assert.notEqual(dependencies['@heluo/forge-devops'], SUITE_MEMBER_LINKS['@heluo/forge-devops']);
 });
 
 test('an unavailable pnpm guard does not drop native row and removal protection', options, (t) => {
@@ -370,28 +404,38 @@ test('real offline desktop upgrades and restores a legacy profile after its App 
   await verifyInstalledFoundation({ profile, dsh, env, exec });
 });
 
-test('real offline suite lifecycle: native add of a matching selection needs no managed suite receipt to boot or reuse the base', options, async (t) => {
+test('real offline suite lifecycle: a native suite add stays unmanaged and the next installer run pins its members', options, async (t) => {
   const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [], hostProbe: false });
   const release = materializeDelivery(fixture, 'forge-enterprise');
   const receipt = join(fixture.dir, ENGINEERING_INSTALL_RECORD_FILE);
+  const name = '@heluo/forge-engineering';
   const initial = await runEmployeeInit(fixture, release);
   assert.equal(initial.code, 0, JSON.stringify(initial.result));
   fixture.plugin('add', fixture.bundles['forge-engineering'].tarball);
   assert.equal(existsSync(receipt), false);
-  const before = readFileSync(join(fixture.dir, 'package.json'));
-  assert.ok(JSON.parse(before).dsh.profile.bundles.includes('@heluo/forge-engineering'));
-  await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
+  assert.ok(JSON.parse(readFileSync(join(fixture.dir, 'package.json'))).dsh.profile.bundles.includes(name));
+  // 裸成员名没有链接就解析不到套件副本，底座按设计拒绝就绪；安装器重跑只补链接，不补回执。
+  await assert.rejects(
+    verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch }),
+    /研发套件成员未钉在套件自带副本/u,
+  );
   const reused = await runEmployeeInit(fixture, release);
   assert.equal(reused.result.status, 'already-installed', JSON.stringify(reused.result));
+  assert.equal(existsSync(receipt), false);
+  await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
   // A changed employee manifest reruns setup with the optional suite assets too.
   const suite = materializeDelivery(fixture, 'forge-engineering', true);
   const repeatedSetup = await runEmployeeInit(fixture, release, '--engineering', suite, '--preserve-engineering-state');
   assert.equal(repeatedSetup.result.status, 'already-installed', JSON.stringify(repeatedSetup.result));
   assert.deepEqual(repeatedSetup.result.engineering, {
-    entry: { name: '@heluo/forge-engineering', version: fixture.bundles['forge-engineering'].manifest.version },
+    entry: { name, version: fixture.bundles['forge-engineering'].manifest.version },
     status: 'preserved-native', selected: true,
   });
-  assert.deepEqual(readFileSync(join(fixture.dir, 'package.json')), before);
+  const after = JSON.parse(readFileSync(join(fixture.dir, 'package.json')));
+  assert.ok(after.dsh.profile.bundles.includes(name));
+  for (const member of ['@heluo/forge-devops', '@heluo/forge-gitee']) {
+    assert.equal(after.dependencies[member], SUITE_MEMBER_LINKS[member], member);
+  }
   assert.equal(existsSync(receipt), false, 'the native suite must not be attested as a managed install');
 });
 
@@ -558,7 +602,8 @@ test('real offline v1 installer preserves optional suite state and a named polic
   await assertReady();
 
   const localFile = join(dir, 'cordis.patch.yml');
-  const oldGuard = '- id: heluo-gitee\n  name: "@heluo/forge-gitee"\n  config:\n    host: gitee.corp.example\n';
+  // 旧覆盖层用文件路径写成员名；这条 name 守卫与实际成员行不匹配，宿主会跳过并告警。
+  const oldGuard = '- id: heluo-gitee\n  name: "./node_modules/@heluo/forge-gitee/src/index.mjs"\n  config:\n    host: gitee.corp.example\n';
   writeFileSync(localFile, oldGuard);
   const guarded = await run(newer, newSuite, '--maintenance');
   assert.equal(guarded.result.error?.code, 'VERIFY_FAILED', JSON.stringify(guarded.result));

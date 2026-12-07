@@ -49,6 +49,7 @@ import {
   sha256File,
   shimEntryOf,
   storePreflight,
+  SUITE_MEMBER_LINKS,
 } from '../scripts/init-enterprise-plugin.mjs';
 import { readDshVersion } from '../scripts/lib/dsh-version.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
@@ -2201,10 +2202,30 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
       const modDir = join(profileDir, 'node_modules', ...pkgName.split('/'));
       mkdirSync(modDir, { recursive: true });
       writeFileSync(join(modDir, 'package.json'), JSON.stringify({ name: pkgName, version }));
+      if (pkgName === ENGINEERING_PACKAGE) {
+        for (const member of ['devops', 'gitee']) {
+          const target = join(modDir, 'node_modules', '@heluo', `forge-${member}`);
+          mkdirSync(join(target, 'src'), { recursive: true });
+          writeFileSync(join(target, 'src', 'index.mjs'), '');
+          writeFileSync(join(target, 'package.json'), JSON.stringify({ name: `@heluo/forge-${member}`, version }));
+        }
+      }
       const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
       manifest.dependencies[pkgName] = `file:${tarball}`;
       manifest.dsh.profile.bundles.push(pkgName);
       writeFileSync(join(profileDir, 'package.json'), JSON.stringify(manifest));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'install') {
+      const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
+      for (const spec of Object.values(manifest.dependencies)) {
+        const match = /^link:\.\/node_modules\/@heluo\/forge-engineering\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
+        if (match === null) continue;
+        const link = join(profileDir, 'node_modules', ...match[1].split('/'));
+        if (existsSync(link)) continue;
+        mkdirSync(dirname(link), { recursive: true });
+        symlinkSync(join(profileDir, 'node_modules', '@heluo', 'forge-engineering', 'node_modules', ...match[1].split('/')), link, 'dir');
+      }
       return { code: 0, stdout: '', stderr: '' };
     }
     if (args[2] === '--dump-config') {
@@ -2413,13 +2434,29 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
             writeFileSync(cli, '// credential CLI fixture; the test supplies its executor');
           }
           for (const member of delivery.members ?? []) {
-            const entry = join(installed, 'node_modules', '@heluo', `forge-${member}`, 'src', 'index.mjs');
-            mkdirSync(dirname(entry), { recursive: true });
-            writeFileSync(entry, 'export function apply() {}');
+            const copy = join(installed, 'node_modules', '@heluo', `forge-${member}`);
+            mkdirSync(join(copy, 'src'), { recursive: true });
+            writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
+            // The suite pins members to these copies and compares their version with its own.
+            writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-${member}`, version: packageManifest.version }));
           }
         }
         writeFileSync(profile.manifestPath, JSON.stringify(manifest));
         afterAdd(profile);
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      if (args[3] === 'install') {
+        const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+        for (const [name, spec] of Object.entries(manifest.dependencies)) {
+          const linked = /^link:\.\/node_modules\/@heluo\/forge-engineering\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
+          if (linked === null) continue;
+          const suite = join(profile.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+          const target = join(suite, 'node_modules', ...linked[1].split('/'));
+          const link = join(profile.profileDir, 'node_modules', ...name.split('/'));
+          mkdirSync(dirname(link), { recursive: true });
+          rmSync(link, { recursive: true, force: true });
+          symlinkSync(target, link, 'dir');
+        }
         return { code: 0, stdout: '', stderr: '' };
       }
       assert.equal(args[3], 'remove');
@@ -2439,6 +2476,13 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
         }
         delete manifest.dependencies[name];
         manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((selected) => selected !== name);
+      }
+      // Removing the suite also prunes the member links that pointed into it.
+      const scope = join(profile.profileDir, 'node_modules', '@heluo');
+      for (const entry of existsSync(scope) ? readdirSync(scope) : []) {
+        const path = join(scope, entry);
+        if (!lstatSync(path).isSymbolicLink()) continue;
+        try { realpathSync(path); } catch { rmSync(path, { force: true }); }
       }
       writeFileSync(profile.manifestPath, JSON.stringify(manifest));
       return { code: 0, stdout: '', stderr: '' };
@@ -2841,7 +2885,7 @@ test('desktop upgrade rollback uses staged Foundation and Engineering after the 
   const oldSuiteArchive = desktopArchive(fx, old.desktopArchiveDigest, 'engineering-plugin', oldSuite);
   fx.deliveries.set(oldBaseArchive, old);
   fx.deliveries.set(oldSuiteArchive, fx.deliveries.get(oldSuite.tarballPath));
-  fx.dump(nestedFoundationDump(fx));
+  fx.dump(suiteFoundationDump());
 
   const initial = await runWithDesktopArchive(fx, old, '--engineering', oldSuite.dir);
   assert.equal(initial.code, 0, JSON.stringify(initial.result));
@@ -3170,16 +3214,18 @@ test('foundation install source: a new write must record the current delivery, n
   assert.equal(existsSync(join(fx.profileDir, '.heluo-enterprise-install.json')), false);
 });
 
-test('foundation v1 accepts folded member URLs and independent literal off switches; legacy still checks O3', () => {
-  const suite = new Map(['devops', 'gitee'].map((member) => [
-    `@heluo/forge-${member}`, `file:///profile/node_modules/${'long-component/'.repeat(7)}forge-${member}/src/index.mjs`,
-  ]));
+test('foundation v1 requires bare member names and independent literal off switches; legacy still checks O3', () => {
   let dump = foundationDump({ engineering: true });
-  for (const [name, url] of suite) dump = dump.replace(`name: '${name}'`, `name: >-\n        ${url}\n      disabled: true`);
-  assert.doesNotThrow(() => verifyFoundationDump(dump, { version: '0.2.0', engineering: true, suiteModules: suite }));
+  for (const member of ['forge-devops', 'forge-gitee']) {
+    dump = dump.replace(`name: '@heluo/${member}'`, `name: >-\n        @heluo/${member}\n      disabled: true`);
+  }
+  assert.doesNotThrow(() => verifyFoundationDump(dump, { version: '0.2.0', engineering: true }));
   assert.throws(() => verifyFoundationDump(dump.replace('disabled: true\n- id: heluo-gitee-gate', 'disabled: !!js true\n- id: heluo-gitee-gate'), {
-    version: '0.2.0', engineering: true, suiteModules: suite,
+    version: '0.2.0', engineering: true,
   }), { code: 'VERIFY_FAILED' });
+  const pathForm = foundationDump({ engineering: true })
+    .replace("name: '@heluo/forge-devops'", "name: './node_modules/@heluo/forge-devops/src/index.mjs'");
+  assert.throws(() => verifyFoundationDump(pathForm, { version: '0.2.0', engineering: true }), { code: 'VERIFY_FAILED' });
   const legacy = foundationDump().replace(`- id: heluo-enterprise-base\n  name: '${ENTRY_PACKAGE}'\n`, '');
   assert.doesNotThrow(() => verifyFoundationDump(legacy, { legacy: true }));
   assert.throws(() => verifyFoundationDump(legacy.replace('id: credentials\n  disabled: true', 'id: credentials\n  disabled: false'), { legacy: true }), { code: 'VERIFY_FAILED' });
@@ -3238,11 +3284,11 @@ function writeFoundationSuite(fx, root, version = '0.2.0') {
   return { ...suite, manifest };
 }
 
-function nestedFoundationDump(fx, version = '0.2.0') {
+// 成员行按包名声明；折行只用来覆盖 YAML 解析，不再模拟文件 URL 形态。
+function suiteFoundationDump(version = '0.2.0') {
   let dump = foundationDump({ engineering: true, version });
-  for (const member of ['devops', 'gitee']) {
-    const path = join(realpathSync(fx.profileDir), 'node_modules', ...ENGINEERING_PACKAGE.split('/'), 'node_modules', '@heluo', `forge-${member}`, 'src', 'index.mjs');
-    dump = dump.replace(`'@heluo/forge-${member}'`, `>-\n        ${pathToFileURL(path).href}`);
+  for (const member of ['forge-devops', 'forge-gitee']) {
+    dump = dump.replace(`name: '@heluo/${member}'`, `name: >-\n        @heluo/${member}`);
   }
   return dump;
 }
@@ -3260,7 +3306,7 @@ test('legacy desktop 0.1.34 first overwrite can roll back both plugins and then 
   const newVersion = '0.1.35-corp.1';
   const old = writeFoundationRelease(live, { version: oldVersion });
   const oldSuite = writeFoundationSuite(fx, live, oldVersion);
-  fx.dump(nestedFoundationDump(fx, oldVersion));
+  fx.dump(suiteFoundationDump(oldVersion));
   assert.equal((await fx.run(old, '--engineering', oldSuite.dir)).code, 0);
 
   const oldProfile = readFileSync(fx.manifestPath);
@@ -3288,19 +3334,21 @@ test('legacy desktop 0.1.34 first overwrite can roll back both plugins and then 
   let failNewVerification = true;
   fx.dump(() => {
     const { version } = JSON.parse(readFileSync(currentBase, 'utf8'));
-    const dump = nestedFoundationDump(fx, version);
+    const dump = suiteFoundationDump(version);
     return version === newVersion && failNewVerification ? dump.replace('id: heluo-iam', 'id: invalid-fixture') : dump;
   });
   const upgrade = () => fx.run(next, '--engineering', nextSuite.dir, '--maintenance');
   const stopped = await upgrade();
   assert.equal(stopped.result.error?.code, 'VERIFY_FAILED', JSON.stringify(stopped.result));
   assert.deepEqual(stopped.result.rollback, { status: 'restored' });
-  assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [
+  assert.deepEqual(fx.packageCalls.filter((args) => args[3] !== 'install').map((args) => args.slice(4)), [
     [next.tarballPath, nextSuite.tarballPath], [oldCache, suiteCache],
   ]);
   const rolledBack = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   const forgeDependencies = Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@heluo/')));
-  assert.deepEqual(forgeDependencies, { [ENTRY_PACKAGE]: `file:${oldCache}`, [ENGINEERING_PACKAGE]: `file:${suiteCache}` });
+  assert.deepEqual(forgeDependencies, {
+    [ENTRY_PACKAGE]: `file:${oldCache}`, [ENGINEERING_PACKAGE]: `file:${suiteCache}`, ...SUITE_MEMBER_LINKS,
+  });
   // 工具链与插件回滚解耦：插件失败不卸载已经装好的 CLI，避免把“升级失败”扩大成“工具不可用”。
   assert.deepEqual(Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@cli-tools/'))), {
     '@cli-tools/iam': '1.0.0', '@cli-tools/dop': '1.0.0', '@cli-tools/gh': '1.0.0',
@@ -3381,11 +3429,11 @@ test('desktop maintenance moves a retained Foundation reference when adding Engi
   const nextRoot = join(fx.root, 'new.app');
   const retained = writeFoundationRelease(nextRoot);
   const newSuite = writeFoundationSuite(fx, nextRoot);
-  fx.dump(nestedFoundationDump(fx));
+  fx.dump(suiteFoundationDump());
   fx.packageCalls.length = 0;
   const changed = await fx.run(retained, '--engineering', newSuite.dir, '--maintenance');
   assert.equal(changed.code, 0, JSON.stringify(changed.result));
-  assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [[retained.tarballPath, newSuite.tarballPath]]);
+  assert.deepEqual(fx.packageCalls.filter((args) => args[3] !== 'install').map((args) => args.slice(4)), [[retained.tarballPath, newSuite.tarballPath]]);
   await fx.verify();
 });
 
@@ -3407,7 +3455,7 @@ test('foundation suite: matching selected native suite needs no asset for a same
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, fx.root);
-  fx.dump(nestedFoundationDump(fx));
+  fx.dump(suiteFoundationDump());
   assert.equal((await fx.run(release, '--engineering', suite.dir)).code, 0);
   const receipt = join(fx.profileDir, ENGINEERING_INSTALL_RECORD_FILE);
   assert.equal(dirname(realpathSync(receipt)), realpathSync(fx.profileDir));
@@ -3418,14 +3466,14 @@ test('foundation suite: matching selected native suite needs no asset for a same
   assert.equal(existsSync(receipt), false);
   const upgraded = await fx.run(writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' }), '--maintenance');
   assert.equal(upgraded.result.error?.code, 'ENGINEERING_RELEASE_REQUIRED');
-  assert.equal(fx.packageCalls.length, 1);
+  assert.equal(fx.packageCalls.filter((args) => args[3] === 'add').length, 1);
 });
 
 test('foundation suite boot still verifies the base receipt, exact mandatory peer, real member file and group gates', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, fx.root);
-  const dump = nestedFoundationDump(fx);
+  const dump = suiteFoundationDump();
   fx.dump(dump);
   assert.equal((await fx.run(release, '--engineering', suite.dir)).code, 0);
   const baseReceipt = join(fx.profileDir, '.heluo-enterprise-install.json');
@@ -3486,7 +3534,7 @@ test('foundation suite: explicit reinstall after native uninstall restores the h
   });
   writeFileSync(receipt, historical);
   assert.equal((await fx.run(release)).code, 0);
-  fx.dump(() => existsSync(suiteDir) ? nestedFoundationDump(fx) : foundationDump());
+  fx.dump(() => existsSync(suiteDir) ? suiteFoundationDump() : foundationDump());
   addFoundationSecret(release);
   const refused = await fx.run(release, '--engineering', suite.dir);
   assert.equal(refused.result.error?.code, 'IAM_DISCOVERY_FAILED', JSON.stringify(refused.result));
@@ -3494,7 +3542,8 @@ test('foundation suite: explicit reinstall after native uninstall restores the h
   assert.deepEqual(refused.result.rollback, { status: 'restored' });
   assert.equal(readFileSync(receipt, 'utf8'), historical);
   assert.equal(existsSync(suiteDir), false);
-  assert.equal(fx.packageCalls.length, 3);
+  // 首次 add、成员钉定的 install 与回滚的撤除各计一次。
+  assert.equal(fx.packageCalls.length, 4);
 
   failDiscovery = false;
   const installed = await fx.run(release, '--engineering', suite.dir);
@@ -3529,7 +3578,7 @@ test('foundation upgrades a disabled engineering suite with its pair without re-
   const oldSuite = writeFoundationSuite(fx, join(fx.root, 'old'));
   const newSuite = writeFoundationSuite(fx, join(fx.root, 'new'), '0.2.1');
   const installed = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
-  fx.dump(nestedFoundationDump(fx));
+  fx.dump(suiteFoundationDump());
   const first = await fx.run(old, '--engineering', oldSuite.dir, '--preserve-engineering-state');
   assert.equal(first.code, 0, JSON.stringify(first.result));
   assert.equal(first.result.engineering.status, 'installed', 'no historical uninstall on first install');
@@ -3565,7 +3614,7 @@ test('toolchain: engineering install brings the three enterprise CLIs as plain d
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, join(fx.root, 'toolchain-suite'));
-  fx.dump(nestedFoundationDump(fx, '0.2.0'));
+  fx.dump(suiteFoundationDump('0.2.0'));
   const first = await fx.run(release, '--engineering', suite.dir);
   assert.equal(first.code, 0, JSON.stringify(first.result));
   assert.equal(first.result.toolchain.status, 'installed');
@@ -3611,7 +3660,7 @@ test('toolchain: a failed CLI install leaves the engineering suite usable and re
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, join(fx.root, 'degraded-suite'));
-  fx.dump(nestedFoundationDump(fx, '0.2.0'));
+  fx.dump(suiteFoundationDump('0.2.0'));
   fx.rejectNext.add('toolchain');
   const outcome = await fx.run(release, '--engineering', suite.dir);
   assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
@@ -3628,7 +3677,7 @@ test('toolchain: PATH 已有可用 CLI 时复用，不在 profile 再装一份',
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, join(fx.root, 'path-suite'));
-  fx.dump(nestedFoundationDump(fx, '0.2.0'));
+  fx.dump(suiteFoundationDump('0.2.0'));
   fx.env.PATH = writePathToolchain(fx.root);
 
   const outcome = await fx.run(release, '--engineering', suite.dir);
@@ -3648,7 +3697,7 @@ test('toolchain: PATH 后来出现时移除安装器装过的 profile 副本', a
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, join(fx.root, 'cleanup-suite'));
-  fx.dump(nestedFoundationDump(fx, '0.2.0'));
+  fx.dump(suiteFoundationDump('0.2.0'));
 
   const first = await fx.run(release, '--engineering', suite.dir);
   assert.equal(first.code, 0, JSON.stringify(first.result));
@@ -3670,7 +3719,7 @@ test('toolchain: PATH 上的 npm 全局安装落后时原地更新，不另装 p
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const suite = writeFoundationSuite(fx, join(fx.root, 'update-suite'));
-  fx.dump(nestedFoundationDump(fx, '0.2.0'));
+  fx.dump(suiteFoundationDump('0.2.0'));
   fx.env.PATH = writePathToolchain(fx.root);
   fx.npmLatest['@cli-tools/dop'] = '2.0.0';
 

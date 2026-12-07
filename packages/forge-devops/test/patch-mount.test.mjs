@@ -203,8 +203,8 @@ const goodReader = () => ({
 });
 
 const DEVOPS_ENTRY = '@heluo/forge-devops';
-const SUITE_DEVOPS_ENTRY = './node_modules/@heluo/forge-devops/src/index.mjs';
-const isDevopsRow = ({ id, name }) => id === 'forge-devops' || [DEVOPS_ENTRY, SUITE_DEVOPS_ENTRY].includes(name);
+// 套件成员行按包名声明；固定到套件自带副本由安装器的 link 依赖与就绪门禁负责。
+const isDevopsRow = ({ id, name }) => id === 'forge-devops' || name === DEVOPS_ENTRY;
 
 function assertDevopsGate(patch, label, expectedEntry = DEVOPS_ENTRY) {
   const rows = patch.filter(isDevopsRow);
@@ -333,7 +333,7 @@ test('全仓扫描：所有 DevOps 行在底座门内，且 config 可校验', a
   }
   assert.deepEqual(mounting.map(({ dir }) => dir).sort(), ['forge-devops', 'forge-engineering']);
   for (const { dir, patch } of mounting) {
-    const row = assertDevopsGate(patch, `packages/${dir}/cordis.patch.yml`, dir === 'forge-engineering' ? SUITE_DEVOPS_ENTRY : DEVOPS_ENTRY);
+    const row = assertDevopsGate(patch, `packages/${dir}/cordis.patch.yml`, DEVOPS_ENTRY);
     // D-1：任何装配入口都不能依赖宿主替它补齐 config。
     assert.deepEqual(row.config, {}, `${dir} 的 DevOps 子行必须显式声明空配置`);
     const result = ConfigStandard['~standard'].validate(row.config);

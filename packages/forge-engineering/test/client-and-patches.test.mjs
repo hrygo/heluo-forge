@@ -100,8 +100,8 @@ test('engineering UI, skill, DevOps and Gitee are nested under matching base gat
       ['heluo-engineering-ui', '@heluo/forge-engineering'],
       ['heluo-issue-delivery-skill', '@heluo/forge-engineering/issue-delivery-skill'],
     ]],
-    ['heluo-devops-gate', [['forge-devops', './node_modules/@heluo/forge-devops/src/index.mjs']]],
-    ['heluo-gitee-gate', [['heluo-gitee', './node_modules/@heluo/forge-gitee/src/index.mjs']]],
+    ['heluo-devops-gate', [['forge-devops', '@heluo/forge-devops']]],
+    ['heluo-gitee-gate', [['heluo-gitee', '@heluo/forge-gitee']]],
   ]);
   assert.deepEqual([...patch.matchAll(/^ {4}- id: (\S+)$/gmu)].map(([, id]) => id), [...expected.keys()]);
   const baseVersion = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'forge-enterprise', 'package.json'), 'utf8')).version;
@@ -137,14 +137,15 @@ test('every inserted package exists, is private, and resolves within the repo', 
   }
 });
 
-test('suite and standalone share IDs and pins but preserve member origin; only the base assembles policy', () => {
+test('suite and standalone share IDs, bare member names and pins; only the base assembles policy', () => {
   const suite = read('cordis.patch.yml');
   const devops = packagePatch('forge-devops');
   const gitee = packagePatch('forge-gitee');
-  for (const [id, patch, name] of [['heluo-devops-gate', devops, '@heluo/forge-devops'], ['heluo-gitee-gate', gitee, '@heluo/forge-gitee']]) {
+  // 成员固定不写在补丁层：套件与独立包装配同一行，安装器用 link 依赖把解析钉在套件副本上。
+  for (const [id, patch] of [['heluo-devops-gate', devops], ['heluo-gitee-gate', gitee]]) {
     const standalone = groupsIn(patch).get(id);
     assert.ok(standalone, id);
-    assert.equal(groupsIn(suite).get(id), standalone.replace(`'${name}'`, `'./node_modules/${name}/src/index.mjs'`), `${id} only differs in origin`);
+    assert.equal(groupsIn(suite).get(id), standalone, `${id} 与独立包同一形态`);
   }
   for (const patch of [suite, devops, gitee]) assert.doesNotMatch(patch, /heluo-policy|@heluo\/forge-policy|^\s*catalog:/mu);
   const enterprise = packagePatch('forge-enterprise');
