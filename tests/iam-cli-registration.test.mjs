@@ -918,22 +918,30 @@ test('Windows CI registers and restores the actual user Path', {
       timeout: 60_000,
     }).trim();
   };
-  const userPath = () => JSON.parse(runRegistryScript(`
+  const readUserEnvironment = (name) => JSON.parse(runRegistryScript(`
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
     if ($null -eq $key) { Write-Output '{}'; exit }
     try {
-      $value = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+      $name = $env:FORGE_CLI_TEST_ENV_NAME
+      $value = $key.GetValue($name, $null, 'DoNotExpandEnvironmentNames')
       if ($null -eq $value) { Write-Output '{}'; exit }
-      @{ value = $value; kind = $key.GetValueKind('Path').ToString() } | ConvertTo-Json -Compress
+      @{ value = $value; kind = $key.GetValueKind($name).ToString() } | ConvertTo-Json -Compress
     } finally { $key.Dispose() }
-  `));
-  const setUserPath = ({ value, kind }) => runRegistryScript(`
+  `, { FORGE_CLI_TEST_ENV_NAME: name }));
+  const writeUserEnvironment = (name, { value, kind }) => runRegistryScript(`
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
     try {
-      if ($env:FORGE_CLI_TEST_PATH_KIND) { $key.SetValue('Path', [string]$env:FORGE_CLI_TEST_PATH, $env:FORGE_CLI_TEST_PATH_KIND) }
-      else { $key.DeleteValue('Path', $false) }
+      $name = $env:FORGE_CLI_TEST_ENV_NAME
+      if ($env:FORGE_CLI_TEST_ENV_KIND) { $key.SetValue($name, [string]$env:FORGE_CLI_TEST_ENV_VALUE, $env:FORGE_CLI_TEST_ENV_KIND) }
+      else { $key.DeleteValue($name, $false) }
     } finally { $key.Dispose() }
-  `, { FORGE_CLI_TEST_PATH: value ?? '', FORGE_CLI_TEST_PATH_KIND: kind ?? '' });
+  `, {
+    FORGE_CLI_TEST_ENV_NAME: name,
+    FORGE_CLI_TEST_ENV_VALUE: value ?? '',
+    FORGE_CLI_TEST_ENV_KIND: kind ?? '',
+  });
+  const userPath = () => readUserEnvironment('Path');
+  const setUserPath = (entry) => writeUserEnvironment('Path', entry);
   const freshEnv = () => {
     const Path = runRegistryScript(`
       $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
@@ -945,7 +953,7 @@ test('Windows CI registers and restores the actual user Path', {
   const original = userPath();
   const before = original.value ?? '';
   const variable = 'HELUO_CLI_TEST_TOOLS_DIRECTORY';
-  const oldVariable = runRegistryScript(`[Environment]::GetEnvironmentVariable('${variable}', 'User')`);
+  const oldVariable = readUserEnvironment(variable);
   try {
     const result = registerCli(web);
     assert.equal(result.status, 'registered');
@@ -970,8 +978,7 @@ test('Windows CI registers and restores the actual user Path', {
     assert.equal(registerCli(web).status, 'path-manual');
     assert.equal(userPath().value, shadowedPath, 'a conflicting path must be preserved byte for byte');
     assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
-    runRegistryScript(`[Environment]::SetEnvironmentVariable('${variable}', $env:FORGE_CLI_TEST_DIRECTORY, 'User')`,
-      { FORGE_CLI_TEST_DIRECTORY: other });
+    writeUserEnvironment(variable, { value: other, kind: 'String' });
     const expandedConflict = [before, `%${variable}%`].filter(Boolean).join(';');
     setUserPath({ value: expandedConflict, kind: 'ExpandString' });
     const staleEnv = { ...web.env, [variable]: join(f.home, 'old location') };
@@ -985,12 +992,12 @@ test('Windows CI registers and restores the actual user Path', {
   } finally {
     try { unregisterCli(web); } finally {
       try { setUserPath(original); } finally {
-        runRegistryScript(`[Environment]::SetEnvironmentVariable('${variable}', $env:FORGE_CLI_TEST_DIRECTORY, 'User')`,
-          { FORGE_CLI_TEST_DIRECTORY: oldVariable || '' });
+        writeUserEnvironment(variable, oldVariable);
       }
     }
   }
   assert.deepEqual(userPath(), original, 'cleanup restores the raw user Path value and registry kind');
+  assert.deepEqual(readUserEnvironment(variable), oldVariable, 'cleanup restores the fixture variable');
 });
 
 test('Windows guarded uninstall cleans a Desktop registration interrupted during Path publication', {
