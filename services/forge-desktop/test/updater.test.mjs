@@ -462,7 +462,7 @@ test('NSIS refuses duplicate or manual handoff and omits a missing process ID', 
   assert.deepEqual(await handoff, { action: 'nsis-install', path: downloadedPath });
 });
 
-test('automatic NSIS upgrade requires one registered copy matching the running installation', async () => {
+test('automatic NSIS upgrade matches the running installation directory even when another scope has a stale entry', async () => {
   const directory = 'C:\\Apps\\小原办公';
   const options = {
     guid: '3fa730a8-e95c-45dc-9724-c525f3654136',
@@ -471,9 +471,9 @@ test('automatic NSIS upgrade requires one registered copy matching the running i
   };
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory.toLowerCase(), machine: null }) }), '/currentuser');
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: null, machine: directory }) }), '/allusers');
-  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory.toLowerCase(), machine: 'C:\\Other' }) }), null);
-  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: 'C:\\Other', machine: directory }) }), null);
-  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory, machine: directory }) }), null);
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory.toLowerCase(), machine: 'C:\\Other' }) }), '/currentuser');
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: 'C:\\Other', machine: directory }) }), '/allusers');
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory, machine: directory }) }), '/currentuser');
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: null, machine: 'D:\\小原办公' }) }), null);
   assert.equal(await readWindowsInstallScope({ ...options, guid: 'anything else', readLocations: async () => assert.fail('incorrect GUID must not query the registry') }), null);
 });
@@ -1120,4 +1120,50 @@ test('an unwritable ZIP staging parent only allows locating the verified package
   } finally {
     chmodSync(parent, 0o700);
   }
+});
+
+test('NSIS applyUpdate passes /D=<nsisInstallDir> and cache pruning removes old installers without duplicating baseline', async (t) => {
+  const cacheDir = tempDir(t);
+  writeFileSync(join(cacheDir, 'old-0.1.0.exe'), 'old');
+  writeFileSync(join(cacheDir, 'baseline-installer.bin'), 'stale-baseline');
+  writeFileSync(join(cacheDir, 'notice.json'), '{"keep":true}');
+
+  const payload = Buffer.from('new installer v0.2.0');
+  const updater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    nsisInstallDir: 'D:\\Apps\\小原办公',
+    resolveNsisScope: async () => '/currentuser',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir,
+    fetchText: async () => `version: 0.2.0\npath: setup-0.2.0.exe\nsha512: ${sha512Base64(payload)}\n`,
+    fetchBuffer: async () => Buffer.from('blockmap-bytes'),
+    downloadFile: async (_url, dest) => writeFileSync(dest, payload),
+  });
+  await updater.checkForUpdates();
+  const { downloadedPath } = await updater.downloadUpdate();
+  assert.equal(existsSync(join(cacheDir, 'old-0.1.0.exe')), false);
+  assert.equal(existsSync(join(cacheDir, 'baseline-installer.bin')), false);
+  assert.equal(existsSync(join(cacheDir, 'notice.json')), true);
+  assert.equal(existsSync(downloadedPath), true);
+
+  let spawnedArgs = null;
+  await updater.applyUpdate({
+    stopRuntime: async () => {},
+    spawnInstaller: async (_path, args) => { spawnedArgs = args; return 42; },
+  });
+  assert.deepEqual(spawnedArgs, ['--updated', '/currentuser', '/D=D:\\Apps\\小原办公']);
+
+  const upToDateUpdater = createUpdater({
+    currentVersion: '0.2.0',
+    platform: 'win32',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir,
+    fetchText: async () => `version: 0.2.0\npath: setup-0.2.0.exe\nsha512: ${sha512Base64(payload)}\n`,
+  });
+  writeFileSync(join(cacheDir, 'extra-stale.exe'), 'stale');
+  const idleCheck = await upToDateUpdater.checkForUpdates();
+  assert.equal(idleCheck.status, 'idle');
+  assert.equal(existsSync(join(cacheDir, 'extra-stale.exe')), false);
+  assert.equal(existsSync(downloadedPath), true, 'baseline installer referenced by baseline.json is retained');
 });

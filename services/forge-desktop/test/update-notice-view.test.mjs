@@ -159,3 +159,21 @@ test('locate and snooze are independently gated and Escape requires focus in the
   collapsed.elements.get('notice').keydown(escape);
   assert.deepEqual(collapsed.signals, []);
 });
+
+test('available, downloading, disk problem and locate-nsis render clear user guidance', () => {
+  const available = renderNotice({ expanded: '1', phase: 'available', version: '1.2.3', primary: 'download', canSnooze: '1' });
+  assert.equal(available.elements.get('update-title').textContent, '发现新版本 v1.2.3');
+  assert.equal(available.elements.get('primary').textContent, '下载更新');
+  assert.equal(available.elements.get('snooze').hidden, false);
+
+  const downloading = renderNotice({ expanded: '1', phase: 'downloading', version: '1.2.3', primary: 'none' });
+  assert.equal(downloading.elements.get('update-title').textContent, '正在下载 v1.2.3');
+  assert.equal(downloading.elements.get('primary').hidden, true);
+
+  const locateNsis = renderNotice({ expanded: '1', phase: 'ready', version: '1.2.3', primary: 'locate-nsis' });
+  assert.equal(locateNsis.elements.get('primary').textContent, '打开安装包所在文件夹');
+  assert.match(locateNsis.elements.get('update-detail').textContent, /覆盖当前安装目录/u);
+
+  const diskError = renderNotice({ expanded: '1', phase: 'download-error', primary: 'retry-download', problem: 'disk' });
+  assert.match(diskError.elements.get('update-detail').textContent, /磁盘空间不足/u);
+});

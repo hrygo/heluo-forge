@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, verify as cryptoVerify } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, lstatSync, readdirSync } from 'node:fs';
-import { copyFile, lstat, mkdir, mkdtemp, open, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, statfs, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep, win32 } from 'node:path';
 import { Readable } from 'node:stream';
@@ -299,13 +299,11 @@ export async function readWindowsInstallScope({ guid, execPath, readLocations = 
   if (runningDir === null) return null;
   const locations = await readLocations(guid).catch(() => null);
   if (!locations) return null;
-  const [hasUser, hasMachine] = [locations.user, locations.machine].map((location) =>
-    location !== null && location !== undefined && location !== '');
-  // The stock installer closes processes by executable name, shared by both scopes.
-  if (hasUser === hasMachine) return null;
-  const location = hasUser ? locations.user : locations.machine;
-  if (typeof location !== 'string' || await normalize(location).catch(() => null) !== runningDir) return null;
-  return hasUser ? '/currentuser' : '/allusers';
+  const matchesRunningDir = async (location) =>
+    typeof location === 'string' && location !== '' && await normalize(location).catch(() => null) === runningDir;
+  if (await matchesRunningDir(locations.user)) return '/currentuser';
+  if (await matchesRunningDir(locations.machine)) return '/allusers';
+  return null;
 }
 
 const KNOWN_ELECTRON_FILES = new Set([
@@ -608,13 +606,31 @@ async function readBaseline(cacheDir) {
 async function writeBaseline(cacheDir, installerPath, blockmapBuffer) {
   if (!cacheDir || !blockmapBuffer) return;
   try {
-    const baseInstaller = join(cacheDir, 'baseline-installer.bin');
+    const inCacheDir = dirname(installerPath) === cacheDir;
+    const baseInstaller = inCacheDir ? installerPath : join(cacheDir, 'baseline-installer.bin');
     const baseBlockmap = join(cacheDir, 'baseline-installer.blockmap');
-    await copyFile(installerPath, baseInstaller);
+    if (!inCacheDir) await copyFile(installerPath, baseInstaller);
     await writeFile(baseBlockmap, blockmapBuffer);
     await writeFile(join(cacheDir, BASELINE_FILE), JSON.stringify({ installerPath: baseInstaller, blockmapPath: baseBlockmap }));
   } catch {
     // Baseline caching is best-effort.
+  }
+}
+
+async function pruneCacheDir(cacheDir, keepNames = []) {
+  if (!cacheDir) return;
+  const keep = new Set(keepNames.filter(Boolean));
+  let entries;
+  try {
+    entries = await readdir(cacheDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || keep.has(entry.name)) continue;
+    if (/\.(?:exe|zip|dmg|deb|bin|blockmap)$/iu.test(entry.name)) {
+      await unlink(join(cacheDir, entry.name)).catch(() => {});
+    }
   }
 }
 
@@ -668,6 +684,7 @@ export function createUpdater({
   installKind = 'nsis',
   windowsFoundationMaintenance = false,
   resolveNsisScope = async () => null,
+  nsisInstallDir = null,
   isDedicatedDir = () => false,
   feedUrl,
   channel = 'stable',
@@ -755,6 +772,11 @@ export function createUpdater({
       }
 
       if (!hasNewer) {
+        const storedBaseline = await readBaseline(cacheDir);
+        await pruneCacheDir(cacheDir, [
+          storedBaseline?.installerPath ? basename(storedBaseline.installerPath) : null,
+          'baseline-installer.blockmap',
+        ]);
         return setState({ status: 'idle', available: null });
       }
       return setState({
@@ -856,6 +878,12 @@ export function createUpdater({
           if (error?.code !== 'ENOENT') throw error;
         });
       }
+      if (state.available.size > 0) {
+        const stats = await statfs(cacheDir).catch(() => null);
+        if (stats && BigInt(stats.bavail) * BigInt(stats.bsize) < BigInt(state.available.size)) {
+          throw updaterError('UPDATE_DISK_SPACE_LOW', 'insufficient disk space for update download');
+        }
+      }
       const storedBaseline = (!previousInstallerPath || !previousBlockmapPath) ? await readBaseline(cacheDir) : null;
       const oldInstaller = previousInstallerPath ?? storedBaseline?.installerPath ?? null;
       const oldBlockmap = previousBlockmapPath ?? storedBaseline?.blockmapPath ?? null;
@@ -885,6 +913,7 @@ export function createUpdater({
       }
 
       await writeBaseline(cacheDir, targetPath, cachedBlockmap);
+      await pruneCacheDir(cacheDir, [basename(targetPath), cachedBlockmap ? 'baseline-installer.blockmap' : null]);
       return packageReady(targetPath, incremental);
     } catch (error) {
       await unlink(targetPath).catch(() => {});
@@ -988,7 +1017,8 @@ export function createUpdater({
       await confirmInstallLocation(isZip);
       let processId;
       try {
-        processId = await (isZip ? applyZipUpdate(path) : spawnInstaller(path, ['--updated', nsisScope]));
+        const nsisArgs = nsisInstallDir ? ['--updated', nsisScope, `/D=${nsisInstallDir}`] : ['--updated', nsisScope];
+        processId = await (isZip ? applyZipUpdate(path) : spawnInstaller(path, nsisArgs));
       } catch (error) {
         if (isZip && error?.code === 'UPDATE_MANUAL_INSTALL_REQUIRED') zipCanReplace = false;
         throw error;

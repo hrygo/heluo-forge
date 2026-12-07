@@ -116,6 +116,7 @@ async function resolveUpdater(trustedPackageDir) {
     currentVersion: electron.app.getVersion(),
     platform: process.platform,
     installKind,
+    nsisInstallDir: process.platform === 'win32' && installKind === 'nsis' ? dirname(process.execPath) : null,
     resolveNsisScope: async () => {
       const metadata = JSON.parse(readFileSync(join(electron.app.getAppPath(), 'package.json'), 'utf8'));
       return readWindowsInstallScope({ guid: metadata.heluoUpgradeGuid, execPath: process.execPath });

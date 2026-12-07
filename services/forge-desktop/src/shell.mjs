@@ -43,7 +43,7 @@ const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const PACKAGE_ACTIONS = {
   'install-nsis': ['install', '安装更新'],
   'install-zip': ['install', '安装更新'],
-  'reveal-nsis': ['locate-nsis', '查看安装包'],
+  'reveal-nsis': ['locate-nsis', '打开安装包所在文件夹'],
   'reveal-managed': ['locate-managed', '查看安装包'],
   'open-dmg': ['open-dmg', '打开安装包'],
   'open-deb': ['open-deb', '打开系统安装器'],
@@ -192,6 +192,8 @@ export function startShell(electron, options) {
     pendingProfileReset: false,
     pendingWorkspaceRetry: false,
     updater: options.updater ?? null,
+    updateAvailable: false,
+    updateDownloading: false,
     updateReady: false,
     updateVersion: null,
     updateForce: false,
@@ -800,11 +802,14 @@ export function startShell(electron, options) {
   async function stageDownloadedUpdate() {
     const updater = context.updater;
     if (!updater || context.quitting) return;
+    context.updateDownloading = true;
     let ready;
     try {
       ready = await updater.downloadUpdate();
     } catch (error) {
       ready = { status: 'error', error };
+    } finally {
+      context.updateDownloading = false;
     }
     if (context.quitting) return;
     log.info('update.download', {
@@ -817,6 +822,7 @@ export function startShell(electron, options) {
       updateDownloadFailed(ready.error?.code ?? 'UPDATE_DOWNLOAD_FAILED');
       return;
     }
+    context.updateAvailable = false;
     context.updateVersion = ready.available?.version ?? context.updateVersion;
     updatePreference((preferences) => preferences.observeOffer(context.updateVersion));
     context.updateFeedback = null;
@@ -848,7 +854,7 @@ export function startShell(electron, options) {
     if (!context.updater || context.quitting || context.checkingUpdate || context.retryingUpdate || context.updateOperation) {
       return null;
     }
-    if (!manual && (context.updateReady || context.updateForce || context.updateFeedback !== null)) {
+    if (!manual && (context.updateReady || context.updateAvailable || context.updateDownloading || context.updateForce || context.updateFeedback !== null)) {
       return null;
     }
     context.checkingUpdate = true;
@@ -867,9 +873,19 @@ export function startShell(electron, options) {
         if (checked.available.force === true && !context.updateOfferRequired) context.updateShownVersion = null;
         context.updateOfferRequired = checked.available.force === true;
         context.updateVersion = checked.available.version;
-        await stageDownloadedUpdate();
-        if (manual && context.updateReady) revealUpdateNotice();
+        if (checked.available.force === true) {
+          context.updateAvailable = false;
+          await stageDownloadedUpdate();
+          if (manual && context.updateReady) revealUpdateNotice();
+        } else {
+          context.updateAvailable = true;
+          context.updateReady = false;
+          context.updateFeedback = null;
+          updatePresentation();
+          if (manual) revealUpdateNotice();
+        }
       } else if (checked?.status === 'idle') {
+        context.updateAvailable = false;
         context.updateReady = false;
         context.updateFeedback = null;
         updatePresentation();
@@ -883,6 +899,7 @@ export function startShell(electron, options) {
         }
       } else {
         const code = checked?.error?.code ?? 'UPDATE_CHECK_FAILED';
+        context.updateAvailable = false;
         context.updateReady = false;
         if (manual) {
           updateDownloadFailed(code);
@@ -934,16 +951,20 @@ export function startShell(electron, options) {
     const [primary = 'none'] = PACKAGE_ACTIONS[action] ?? [];
     const feedback = context.updateFeedback ?? (stored?.phase === 'failed' && action !== null ? { phase: 'apply-error' } : null);
     if (feedback?.phase === 'installing') return { phase: 'installing', version, primary: 'none' };
+    if (context.updateDownloading && context.updateAvailable && !context.updateReady) return { phase: 'downloading', version, primary: 'none' };
     if (stored?.phase === 'pending' && feedback?.phase !== 'download-error') {
       return { ...stored, primary: action === null ? 'none' : 'locate-package', packageVersion: action === null ? null : version };
     }
     if (feedback !== null) {
       const { phase, problem = '', needsPackage = false } = feedback;
-      if (phase === 'download-error') return { phase, version, primary: 'retry-download', needsPackage };
+      if (phase === 'download-error') return { phase, version, primary: 'retry-download', needsPackage, problem };
       if (phase === 'opened') return { phase, version, primary: 'exit', canReopen: action === 'open-dmg' || action === 'open-deb' };
       if (phase === 'open-error') return { phase, version, primary: 'retry-open', canLocate: action === 'open-dmg' || action === 'open-deb' };
       if (context.updateStopPending) return { phase, version, primary: 'none', problem };
       return { phase, version, primary: primary === 'install' ? 'retry-install' : primary, problem };
+    }
+    if (context.updateAvailable && !context.updateReady) {
+      return { phase: 'available', version, primary: 'download', canSnooze: !context.updateOfferRequired };
     }
     return action === null ? null : { phase: 'ready', version, primary, canSnooze: !context.updateOfferRequired };
   }
@@ -963,12 +984,16 @@ export function startShell(electron, options) {
     }
     if (!context.window.isFocused() && context.updateNotice === null) return;
     if (allowAutomatic && !context.updateOperation && context.window.isFocused()
-      && (model.phase === 'ready' || model.phase === 'updated')
+      && (model.phase === 'available' || model.phase === 'ready' || model.phase === 'updated')
       && context.updateShownVersion !== model.version
       && (model.phase === 'updated' || context.updateOfferRequired
         || !updatePreference((preferences) => preferences.isDeferred(model.version)))) {
       context.updateExpanded = true;
       context.updateShownVersion = model.version;
+    }
+    if (!context.updateExpanded) {
+      context.updateNotice?.hide();
+      return;
     }
     context.updateNotice ??= createUpdateNoticeView({
       electron,
@@ -1034,7 +1059,11 @@ export function startShell(electron, options) {
   }
 
   function updateDownloadFailed(code) {
-    context.updateFeedback = { phase: 'download-error', needsPackage: code === 'UPDATE_PACKAGE_CHANGED' };
+    context.updateFeedback = {
+      phase: 'download-error',
+      needsPackage: code === 'UPDATE_PACKAGE_CHANGED',
+      problem: code === 'UPDATE_DISK_SPACE_LOW' ? 'disk' : '',
+    };
     record(failureRecord({ at: now(), code }));
     log.warn('update.download-failed', { code });
     updatePresentation({ allowAutomatic: false });
@@ -1062,6 +1091,7 @@ export function startShell(electron, options) {
           context.updateVersion = checked.available.version;
           await stageDownloadedUpdate();
         } else if (checked?.status === 'idle') {
+          context.updateAvailable = false;
           context.updateFeedback = null;
           updatePresentation();
         } else {
@@ -1125,6 +1155,14 @@ export function startShell(electron, options) {
     const primary = action === 'locate' ? 'locate-package' : action === 'reopen' ? 'retry-open' : model.primary;
     if (primary === 'none') return;
     log.info('update.action', { action: primary, version: model.version });
+    if (primary === 'download') {
+      context.updateDownloading = true;
+      context.updateFeedback = null;
+      updatePresentation({ focus: fromNotice, allowAutomatic: false });
+      await stageDownloadedUpdate();
+      refreshTray();
+      return;
+    }
     if (primary === 'retry-download') {
       await retryUpdateCheckAndDownload();
       return;
@@ -1637,19 +1675,35 @@ export function startShell(electron, options) {
     context.fallbackMenu = actions.length === 0 ? null : { key, original };
   }
 
+  function trayNoticeLabel(model) {
+    const version = model.version ? ` v${String(model.version).replace(/^v/u, '')}` : '';
+    switch (model.phase) {
+      case 'available': return `发现新版本${version}`;
+      case 'downloading': return `正在下载更新${version}…`;
+      case 'ready': return `更新待安装${version}`;
+      case 'installing':
+      case 'pending': return `等待安装${version} 完成`;
+      case 'download-error':
+      case 'apply-error':
+      case 'open-error': return '更新未完成，点击处理';
+      default: return '检查更新';
+    }
+  }
+
   /** Keep the tray in sync with update and recovery availability. */
   function refreshTray() {
     const model = updateModel();
-    const hasNotice = canShowUpdateNotice() && model !== null;
+    const hasActiveUpdate = model !== null && model.phase !== 'updated';
+    const hasNotice = canShowUpdateNotice() && hasActiveUpdate;
 
     const action = model?.primary;
     const label = {
-      'retry-install': '重试安装', 'retry-open': '重试打开', exit: '退出小原办公',
+      download: '下载更新', 'retry-install': '重试安装', 'retry-open': '重试打开', exit: '退出小原办公',
       'retry-download': '重试下载更新', 'locate-package': '查看安装包',
     }[action] ?? PACKAGE_ACTIONS[packageAction()]?.[1];
     const trayUpdate = hasNotice
-      ? { label: '版本与更新', accelerator: 'CommandOrControl+Alt+U', click: revealUpdateNotice }
-      : (action && action !== 'none' && label && (action !== 'retry-download' || canRetryUpdate()) ? {
+      ? { label: trayNoticeLabel(model), accelerator: 'CommandOrControl+Alt+U', click: revealUpdateNotice }
+      : (hasActiveUpdate && action && action !== 'none' && label && (action !== 'retry-download' || canRetryUpdate()) ? {
         label: action === 'install' ? `${label} ${model.version}`.trim() : label,
         click: () => {
           const current = updateModel();
@@ -1663,9 +1717,9 @@ export function startShell(electron, options) {
       enabled: context.cliRepair === null && context.firstRunInstall === null && !context.quitting,
       click: () => void repairCli({ notify: true }),
     }];
-    const checkUpdate = context.updater && !context.updateForce ? [{
+    const checkUpdate = context.updater && !context.updateForce && trayUpdate === null ? [{
       label: context.checkingUpdate ? '正在检查更新…' : '检查更新',
-      enabled: !context.checkingUpdate && !context.updateOperation && !context.retryingUpdate && !context.quitting,
+      enabled: !context.checkingUpdate && !context.updateDownloading && !context.updateOperation && !context.retryingUpdate && !context.quitting,
       click: () => void runUpdateCheck({ manual: true }),
     }] : [];
     const actions = [
