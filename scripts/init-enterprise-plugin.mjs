@@ -3400,6 +3400,12 @@ export async function runInit(input = {}) {
       if (toolchainWanted) {
         toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
       }
+      if (foundation !== null && verifiedPackages.includes(ENGINEERING_PACKAGE)) {
+        // 套件可能是此前用 dsh plugin add 原生装入的，没有成员链接；不补钉定，
+        // 下面的核验会按设计拒绝就绪。这里只补链接，不补回执。
+        const pinStep = async (args, failureCode) => runStep(cli, launch, args, INSTALL_TIMEOUT_MS, failureCode, { env });
+        await pinSuiteMembers({ packageStep: pinStep, profile, lines });
+      }
       const verification = await verify();
       let secret;
       let credentialWriteStarted = false;

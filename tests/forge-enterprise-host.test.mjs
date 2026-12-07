@@ -77,7 +77,19 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
     && existsSync(join(dir, 'node_modules', '@heluo', 'forge-engineering', 'node_modules', '@heluo', 'forge-devops'))) {
     pinMembers();
   }
-  if (shadowed) run('plugin', '--profile', profile, 'add', bundles['older-devops'].tarball, bundles['older-gitee'].tarball, '--offline', '--ignore-scripts');
+  // 旧 profile 的形态：成员是 profile 根下的直装副本（0.0.9），没有 link 钉定。
+  // 单纯对同名 tarball 执行 plugin add 在 pnpm 的 hoisted 布局下会保留既有 link 解析
+  // （锁文件仍写 link，node_modules 也不改），所以这里按旧 profile 重建：依赖写成
+  // file: 旧成员、清掉 node_modules 与锁文件后重新解析。
+  if (shadowed) {
+    const current = JSON.parse(readFileSync(path, 'utf8'));
+    current.dependencies['@heluo/forge-devops'] = `file:${bundles['older-devops'].tarball}`;
+    current.dependencies['@heluo/forge-gitee'] = `file:${bundles['older-gitee'].tarball}`;
+    writeFileSync(path, JSON.stringify(current));
+    rmSync(join(dir, 'node_modules'), { recursive: true, force: true });
+    rmSync(join(dir, 'pnpm-lock.yaml'), { force: true });
+    run('plugin', '--profile', profile, 'install', '--offline', '--ignore-scripts');
+  }
   if (directInternal) {
     const name = '@heluo/forge-brand';
     const source = join(dir, 'node_modules', '@heluo', 'forge-enterprise', 'node_modules', name);
@@ -264,7 +276,7 @@ test('pinned suite members resolve to the bundled copies, not a same-name direct
   }
 });
 
-test('a direct install that overwrites a pinned member makes the suite fail closed', options, (t) => {
+test('a legacy profile whose members resolve to direct installs makes the suite fail closed', options, (t) => {
   const fixture = setup(t, { installed: ['forge-engineering'], shadowed: true });
   const { before } = fixture.boot();
   assert.equal(before.base, null);
@@ -590,7 +602,8 @@ test('real offline v1 installer preserves optional suite state and a named polic
   await assertReady();
 
   const localFile = join(dir, 'cordis.patch.yml');
-  const oldGuard = '- id: heluo-gitee\n  name: "@heluo/forge-gitee"\n  config:\n    host: gitee.corp.example\n';
+  // 旧覆盖层用文件路径写成员名；这条 name 守卫与实际成员行不匹配，宿主会跳过并告警。
+  const oldGuard = '- id: heluo-gitee\n  name: "./node_modules/@heluo/forge-gitee/src/index.mjs"\n  config:\n    host: gitee.corp.example\n';
   writeFileSync(localFile, oldGuard);
   const guarded = await run(newer, newSuite, '--maintenance');
   assert.equal(guarded.result.error?.code, 'VERIFY_FAILED', JSON.stringify(guarded.result));
