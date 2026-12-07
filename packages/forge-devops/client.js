@@ -1484,12 +1484,11 @@ window.__ModuleLoader__.load({
      *   3. `?refresh=1` 只由「检查 DevOps」触发，且只打 DevOps 端点；
      *   4. 固定声明「本页只汇总本机可见性，不代表业务授权」恒在场；
      *   5. 迟到的旧回包整包丢弃（readSeq / checkSeq 双令牌），不让旧绿灯复活。
+     *
+     * 挂载形态：只作为独立分区 `devops-readiness`（order 29）出现，容器子槽位不再嵌入本组件。
      */
     function ReadinessSection(props) {
       const t = props.t;
-      // 嵌在容器条目里时不再画自己的标题与页脚：容器已经给了「企业研发工具」标题，
-      // 再出现一个「企业研发」h2 就是三层同名标题（§6.3 的信息层级）。
-      const embedded = props.embedded === true;
       const navigate = typeof props.navigate === 'function' ? props.navigate : null;
       const [reading, setReading] = React.useState({ mode: 'loading', sources: null, reason: null });
       const [check, setCheck] = React.useState({
@@ -1985,7 +1984,7 @@ window.__ModuleLoader__.load({
         return h(
           'div',
           { className: 'fdv-root' },
-          embedded ? null : h('h2', { className: 'fdv-page-title' }, t('readiness.title')),
+          h('h2', { className: 'fdv-page-title' }, t('readiness.title')),
           h(
             'div',
             { className: 'fdv-surface' },
@@ -2022,7 +2021,7 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'fdv-root', 'aria-busy': reading.mode === 'refreshing' ? 'true' : undefined },
-        embedded ? null : h('h2', { className: 'fdv-page-title' }, t('readiness.title')),
+        h('h2', { className: 'fdv-page-title' }, t('readiness.title')),
         h(
           'div',
           { className: 'fdv-surface' },
@@ -2042,7 +2041,7 @@ window.__ModuleLoader__.load({
             ? h('p', { className: 'fdv-note fdv-note-error', role: 'status' }, t('readiness.failed', { reason: t(`readiness.state.${reading.reason}`) }))
             : null,
         ),
-        embedded ? null : h('p', { className: 'fdv-footer fdv-disclaimer', key: 'footer' }, t('readiness.footer')),
+        h('p', { className: 'fdv-footer fdv-disclaimer', key: 'footer' }, t('readiness.footer')),
       );
     }
 
@@ -2972,16 +2971,11 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** 容器子槽位只放一个 DevOps 条目：就绪检查在上，配置面板在下（设计 §6.3）。 */
+    /** 容器子槽位条目：只渲染 DevOps 配置面板（设计 §6.3）。 */
     function DevopsEngineeringTab(props) {
-      // 顺序：先跨工具就绪总览，再 DevOps 配置；就绪面板在容器里以 embedded 形态渲染，
-      // 不重复画容器已给出的标题与页脚（§6.3）。
-      return React.createElement(
-        React.Fragment,
-        null,
-        React.createElement(ReadinessSection, { ...props, embedded: true }),
-        React.createElement(DevopsSection, props),
-      );
+      // 页首不再叠跨工具就绪总览：工具状态在各自面板里各出现一次，容器首屏直接进入配置。
+      // `ReadinessSection` 仍保留给容器缺席时的独立回退分区 `devops-readiness`（ADR-0012）。
+      return React.createElement(DevopsSection, props);
     }
 
 
@@ -3425,8 +3419,9 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ensureStyle(), 'forge-devops: styles');
       // `settings.section` 由父条目声明，冷启动最坏时序下会**晚于**本插件 apply；
       // 直接 `register` 会抛 `slot "settings.section" is not declared ...` 并让分区消失（QA D-2）。
-      // 研发组合装了容器时，DevOps 与就绪检查合并成一个容器条目（order 10，设计 §6.3），
-      // 不再各占侧栏分区；单独安装单包（ADR-0012）时容器缺席，两个独立分区保持原样。
+      // 研发组合装了容器时，DevOps 配置以容器条目（order 10，设计 §6.3）出现，页首不再叠
+      // 跨工具就绪总览；单独安装单包（ADR-0012）时容器缺席，devops 与 devops-readiness
+      // 两个独立分区保持原样。
       //
       // 两个槽位的声明先后不定（容器可能晚于 apply 声明，也可能运行期被禁用而塌陷），
       // 所以用声明标志 + `reconcile()` 收敛：任一标志变化都按当前状态重建挂载，

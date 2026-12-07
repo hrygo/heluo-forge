@@ -90,7 +90,7 @@
    - `id: 'forge-engineering'`、`order: 30`、`label: () => t('section.label')`（导航「企业研发工具」 / `Enterprise Engineering`）；
    - `children: { 'heluo.engineering.tab': { kind: 'list', scope: 'root' } }`。
 2. `settings.section.icon`：匹配 `id: 'forge-engineering'` 的 SVG 终端锐角标识。
-3. 顶部说明：明确声明「统一管理 DevOps 与 Gitee 工具就绪状态、本地命令行路径及访问凭证」；未安装任何研发子插件或子槽位为空时，容器内呈现明确占位引导而非静默空白。
+3. 页首说明：只有标题与一句「调整本机研发平台与代码托管工具的执行路径、超时时间与访问凭据」，不设步进引导条，也不复述各工具的就绪状态；未安装任何研发子插件或子槽位为空时，容器内呈现明确占位引导而非静默空白。
 
 ### 4.2 工具面板与访问凭证
 

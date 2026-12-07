@@ -73,7 +73,7 @@ test('forge-devops CSS adopts IAM card/button/input/state tokens without legacy 
 test('ReadinessSection renders card surface, icon avatar, and bordered secondary action buttons', async () => {
   const ok = (body) => ({ ok: true, status: 200, body });
   const mounted = await mountReadiness({
-    props: { embedded: true, navigate: () => {} },
+    props: { navigate: () => {} },
     responses: [
       ok({ state: 'signed-in', gatewayCredential: { state: 'configured', matchesAccount: true }, modelAccess: { state: 'ready' } }),
       ok({ revision: 'rev-1', ready: true, entries: {}, layers: { inherited: [], override: [], missing: [] } }),
@@ -90,7 +90,7 @@ test('ReadinessSection renders card surface, icon avatar, and bordered secondary
     });
     assert.ok(classes.has('fdv-surface'), 'ReadinessSection should render inside .fdv-surface card');
     assert.ok(classes.has('fdv-avatar'), 'ReadinessSection header should include .fdv-avatar');
-    assert.ok(!classes.has('fdv-page-title'), 'embedded ReadinessSection should not duplicate page title');
+    assert.ok(classes.has('fdv-page-title'), 'standalone ReadinessSection keeps its own page title');
     assert.ok(buttonClasses.length >= 2 && buttonClasses.every((c) => c.split(/\s+/u).includes('fdv-btn')), 'action buttons should use bordered .fdv-btn');
   } finally {
     mounted.unmount();
