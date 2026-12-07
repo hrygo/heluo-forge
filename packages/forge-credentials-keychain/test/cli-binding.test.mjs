@@ -58,11 +58,15 @@ function fixture(t, name = 'web') {
   writeFileSync(join(bootDir, 'package.json'), JSON.stringify({ name: bootName, version: dshVersion, main: 'index.cjs' }));
   writeFileSync(join(bootDir, 'index.cjs'), `
     const { join, dirname } = require('node:path');
-    const { existsSync } = require('node:fs');
+    const { existsSync, readFileSync } = require('node:fs');
     const { createRequire } = require('node:module');
     exports.resolveBundleDir = (label, name, anchor, profileDir) => [dirname(anchor), profileDir]
       .map(root => join(root, 'node_modules', name)).find(dir => existsSync(join(dir, 'package.json')));
     exports.bundlePatchPaths = (dir, bundle) => [bundle.patch].flat().map(file => join(dir, file));
+    exports.loadOverlayPatches = (label, file) => JSON.parse(
+      readFileSync(file, 'utf8').split('\\n').filter(line => !line.trimStart().startsWith('#')).join('\\n'),
+    );
+    exports.prepareProfilePatches = (ctx, patches) => patches;
     exports.resolvePluginResource = (name, source) => createRequire(source).resolve(name);
   `);
   writeBundle(baseDir, baseName);
@@ -93,8 +97,11 @@ function fixture(t, name = 'web') {
   const profile = { name, dir, home, patchPath, installAnchor, overlays: [], startedBundles: bundles };
   const binding = { directory: join(home, 'store'), service: 'fixture-service', accountPrefix: 'fixture-prefix', policyDirectory: writePolicy(enterprise) };
   binding.store = prepareCliStore(binding.directory);
-  const options = { entry, desktop: false, bootTime: Date.now() + 1000, resolution };
-  return { home, profile, entry, hasReceipt, receiptPath, target, activation, registration, binding, writeManifest, options, resolution };
+  const mountedInclude = { id: 'include', name: 'cordis:include', config: { path: pathToFileURL(join(dir, 'cordis.yml')).href } };
+  const loader = { resolve: (id) => id === 'include' ? { options: mountedInclude } : undefined };
+  const context = { get: (key) => key === 'loader' ? loader : undefined };
+  const options = { entry, desktop: false, bootTime: Date.now() + 1000, resolution, context };
+  return { home, profile, entry, hasReceipt, receiptPath, target, activation, registration, binding, writeManifest, options, resolution, mountedInclude };
 }
 
 test('managed Host receipt captures the mounted namespace and tracks missing and present inputs', (t) => {
@@ -535,9 +542,6 @@ test('profile-installed non-official bundles are fingerprinted and reject unsafe
   const expertsDir = addBundle(expertsName, `./${patch}`);
   const mailDir = addBundle(mailName, `./${patch}`);
   const multiDir = addBundle(multiName, ['./patch-a.yml', './nested/patch-b.yml']);
-  mkdirSync(join(multiDir, 'nested'), { recursive: true });
-  writeFileSync(join(multiDir, 'patch-a.yml'), '[]\n');
-  writeFileSync(join(multiDir, 'nested', 'patch-b.yml'), '[]\n');
   f.writeManifest();
 
   const overlays = [
@@ -562,8 +566,8 @@ test('profile-installed non-official bundles are fingerprinted and reject unsafe
     assert.equal(inputs[file], hash(readFileSync(file)), file);
   }
 
-  writeFileSync(join(expertsDir, patch), 'config: !!js function () {}\n');
-  assert.equal(prepare(), null, 'dynamic YAML tags in non-enterprise bundles must be rejected');
+  writeFileSync(join(expertsDir, patch), JSON.stringify([{ id: 'fixture-presentation', config: { note: { __jsExpr: '' } } }]));
+  assert.equal(prepare(), null, 'parsed expressions in non-enterprise bundles must be rejected');
   assert.equal(f.hasReceipt(), false);
   writeFileSync(join(expertsDir, patch), '[]\n');
 
@@ -595,9 +599,36 @@ test('runtime writes to DSH_HOME during startup do not fail binding when home co
   assert.equal(f.hasReceipt(), false);
 });
 
-test('rejected preparation logs a sanitized CLI binding diagnostic warning', async (t) => {
+test('an absent home patch requires matching mounted composition after startup writes', (t) => {
   const f = fixture(t);
-  writeFileSync(f.profile.patchPath, 'config: !!js function () {}\n');
+  const afterBoot = new Date(f.options.bootTime + 500);
+  utimesSync(f.home, afterBoot, afterBoot);
+  f.mountedInclude.config.patches = [{ id: 'fixture-presentation', config: { theme: 'light' } }];
+
+  const publish = prepareCliBinding(f.profile, f.options);
+  assert.equal(publish(f.binding), false);
+  assert.equal(f.hasReceipt(), false);
+});
+
+test('editable patches allow literal text describing YAML expressions', (t) => {
+  const f = fixture(t);
+  const note = 'The manual documents !!js syntax.';
+  writeFileSync(f.profile.patchPath, JSON.stringify([{ id: 'fixture-presentation', config: { note } }]));
+  const publish = prepareCliBinding(f.profile, f.options);
+  assert.equal(typeof publish, 'function');
+  assert.equal(publish(f.binding), true);
+});
+
+test('editable patches reject parsed expression nodes', (t) => {
+  const f = fixture(t);
+  writeFileSync(f.profile.patchPath, JSON.stringify([{ id: 'fixture-presentation', config: { note: { __jsExpr: '' } } }]));
+  assert.equal(prepareCliBinding(f.profile, f.options), null);
+  assert.equal(f.hasReceipt(), false);
+});
+
+test('an unsupported overlay logs a sanitized CLI binding diagnostic warning', async (t) => {
+  const f = fixture(t);
+  f.profile.overlays.push({ id: 'extra-fixture', config: { path: f.profile.patchPath } });
   const { ctx, services, warnings } = hostContext(f.profile);
   const close = apply(ctx, memoryConfig());
   try {
@@ -605,7 +636,7 @@ test('rejected preparation logs a sanitized CLI binding diagnostic warning', asy
     assert.equal(f.hasReceipt(), false);
     const warning = warnings.find((message) => message.includes('CLI 绑定未启用'));
     assert.ok(warning, `expected sanitized warning, got: ${JSON.stringify(warnings)}`);
-    assert.match(warning, /inputs-unverified/u);
+    assert.match(warning, /session-or-overlay-mismatch/u);
     assert.equal(warning.includes(f.profile.patchPath), false);
     assert.equal(warning.includes(f.home), false);
   } finally {

@@ -49,7 +49,10 @@ const windowsCredentials = [
     'overlays and stale files revoke the offline binding without selecting a different store',
     'policy attribution requires the live Loader entry to resolve the enrolled policy entry module',
     'profile-installed non-official bundles are fingerprinted and reject unsafe patches',
-    'runtime writes to DSH_HOME during startup do not fail binding when home cordis.patch.yml is absent'),
+    'runtime writes to DSH_HOME during startup do not fail binding when home cordis.patch.yml is absent',
+    'an absent home patch requires matching mounted composition after startup writes',
+    'editable patches allow literal text describing YAML expressions',
+    'editable patches reject parsed expression nodes'),
 ];
 
 const windowsIam = [

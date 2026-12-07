@@ -273,6 +273,7 @@ export function apply(ctx, rawConfig = {}) {
 
   const profile = ctx.get('profileContext');
   const publishCliBinding = prepareCliBinding(profile, {
+    context: ctx,
     resolution: ctx.get('pluginPackages')?.resolution,
     onUnavailable: (reason) => {
       const repair = reason === 'registration-withdrawn' ? '请修复命令行登记并重新启动对应 Host。'

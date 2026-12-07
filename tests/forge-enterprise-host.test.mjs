@@ -4,10 +4,11 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
+import { cliLayout } from '../scripts/lib/cli-registration.mjs';
 import { buildBundle } from '../scripts/build-enterprise-bundle.mjs';
 import { ENGINEERING_INSTALL_RECORD_FILE, INSTALL_RECORD_FILE, SUITE_MEMBER_LINKS, locateDsh, runInit, verifyInstalledFoundation } from '../scripts/init-enterprise-plugin.mjs';
 import { createRuntime } from '../services/forge-desktop/src/runtime.mjs';
@@ -483,6 +484,53 @@ test('real offline suite lifecycle: native uninstall is preserved by an automati
   await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
 });
 
+async function verifyNativeDesktopIdentity(fixture, dir, registration, receipt) {
+  const env = { ...fixture.env, LOCALAPPDATA: join(fixture.root, 'local-app-data') };
+  delete env.HELUO_IAM_DESKTOP;
+  delete env.HELUO_FORGE_STORE_DIRECTORY;
+  const layout = cliLayout(env, env.HOME);
+  mkdirSync(layout.bin, { recursive: true });
+  mkdirSync(layout.root, { recursive: true });
+  writeFileSync(join(layout.root, 'desktop.json'), registration);
+  const build = spawnSync('go', ['build', '-trimpath', '-o', layout.commandPath, '.'], {
+    cwd: fileURLToPath(new URL('../services/forge-cli-launcher', import.meta.url)),
+    env: { ...process.env, CGO_ENABLED: '0' }, encoding: 'utf8', timeout: 60_000,
+  });
+  assert.ifError(build.error);
+  assert.equal(build.status, 0, build.stderr);
+
+  const modules = join(dir, 'node_modules', base, 'node_modules', '@heluo');
+  const { createCredentialStore, createKeychainProvider } = await import(pathToFileURL(join(modules, 'forge-credentials-keychain', 'src', 'index.mjs')));
+  const { DESKTOP_GRANT_KEY } = await import(pathToFileURL(join(modules, 'forge-iam', 'src', 'store.mjs')));
+  const { directory, service, accountPrefix } = JSON.parse(readFileSync(receipt));
+  const credentials = createKeychainProvider(createCredentialStore({ directory }), { service, accountPrefix });
+  const subject = 'synthetic-desktop-user';
+  const issuer = 'https://iam.corp.example';
+  try {
+    await credentials.modifyRecord(DESKTOP_GRANT_KEY, () => ({ kind: 'grant', payload: {
+      version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'),
+      issuer, subject, clientId: 'fixture', scope: 'openid',
+      accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh',
+      obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    } }));
+  } finally {
+    await credentials.close();
+  }
+  const whoami = (args, cliEnv) => {
+    const result = spawnSync(layout.commandPath, [...args, 'auth', 'whoami', '--json'], {
+      env: cliEnv, cwd: fixture.root, encoding: 'utf8', timeout: 10_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const session = JSON.parse(result.stdout);
+    assert.equal(session.status, 'ready');
+    assert.equal(session.signedIn, true);
+    assert.deepEqual(session.principal, { issuer, subject });
+  };
+  whoami(['--session', 'desktop'], env);
+  whoami([], { ...env, HELUO_IAM_DESKTOP: '1', HELUO_FORGE_STORE_DIRECTORY: directory });
+}
+
 for (const { name, profile, overlay, installed = [], allowTelemetry = false, disabledIam = false, obstruct = false, busy = false, bound, verifyLocation = false } of [
   { name: 'Web before sign-in', profile: 'web', bound: true, verifyLocation: process.platform !== 'win32' },
   { name: 'Web with IAM disabled', profile: 'web', disabledIam: true, bound: false },
@@ -492,10 +540,23 @@ for (const { name, profile, overlay, installed = [], allowTelemetry = false, dis
   { name: 'Web with an unusable generation path and custom store', profile: 'web', obstruct: true, bound: false, verifyLocation: process.platform !== 'win32' },
   { name: 'Web retries after a busy first activation', profile: 'web', busy: true, bound: true },
 ]) {
-  test(`real Host CLI binding: ${name}`, options, (t) => {
+  test(`real Host CLI binding: ${name}`, options, async (t) => {
     const fixture = setup(t, { managed: true, installed, profile, disabledIam });
-    if (allowTelemetry) delete fixture.env.DSH_TELEMETRY_MODE;
     const dir = realpathSync(fixture.dir);
+    if (allowTelemetry) {
+      delete fixture.env.DSH_TELEMETRY_MODE;
+      writeFileSync(join(dir, 'anonymous.mjs'), 'export function apply() {}\n');
+      appendFileSync(join(dir, 'cordis.patch.yml'), [
+        '- insert:',
+        '    - name: ./anonymous.mjs',
+        '    - id: fixture-group',
+        '      name: cordis:group',
+        '      group: true',
+        '      config:',
+        '        - name: ./anonymous.mjs',
+        '',
+      ].join('\n'));
+    }
     const desktop = profile === 'heluo-desktop';
     const installId = 'synthetic-host-install';
     fixture.env.HELUO_IAM_DESKTOP = desktop ? '1' : '0';
@@ -503,11 +564,14 @@ for (const { name, profile, overlay, installed = [], allowTelemetry = false, dis
     const activation = join(dir, '.heluo-iam-cli-binding.json');
     const hash = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
     const { dev, ino } = lstatSync(dirname(dirname(dir)), { bigint: true });
-    writeFileSync(marker, JSON.stringify({
+    const registration = JSON.stringify({
       schema: 2, session: desktop ? 'desktop' : 'web', profileDir: dir, installId,
       profileRootIdentity: `${BigInt.asUintN(64, dev)}:${BigInt.asUintN(64, ino)}`,
       installRecordSha256: hash(join(dir, INSTALL_RECORD_FILE)),
-    }));
+      node: process.execPath,
+      entrySha256: hash(join(dir, 'node_modules', base, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs')),
+    });
+    writeFileSync(marker, registration);
     if (obstruct) mkdirSync(activation);
     if (busy) {
       const lock = join(dir, '.heluo-iam-cli-write.lock');
@@ -562,6 +626,12 @@ for (const { name, profile, overlay, installed = [], allowTelemetry = false, dis
           assert.equal(proof.inputs[join(expertsDir, 'cordis.patch.yml')], hash(join(expertsDir, 'cordis.patch.yml')));
           assert.equal(proof.inputs[join(dirname(dirname(dir)), 'cordis.patch.yml')], null);
           assert.ok(existsSync(join(fixture.root, 'home', '.anonymous-user-id')));
+          const go = spawnSync('go', ['version'], { timeout: 5000 });
+          const skipCli = process.env.DSH_HOST_PROBE_REQUIRED !== '1' && go.error?.code === 'ENOENT'
+            ? 'Go is unavailable for the native CLI probe' : false;
+          await t.test('native CLI reads the persisted synthetic desktop identity', { skip: skipCli }, async () => {
+            await verifyNativeDesktopIdentity(fixture, dir, registration, receipt);
+          });
         }
         if (verifyLocation) assert.equal(proof.directory, directory, 'the CLI receipt continues to validate the configured alias');
       }

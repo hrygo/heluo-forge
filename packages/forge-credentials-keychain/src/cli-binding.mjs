@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFi
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { directoryIdentity, matchesCliStore } from './cli-store-binding.mjs';
 
@@ -11,6 +11,7 @@ const TARGET = '.heluo-iam-cli-target.json';
 const REGISTRATION_SCHEMA = 2;
 const ACTIVATION = '.heluo-iam-cli-binding.json';
 const PATCH = 'cordis.patch.yml';
+const ROOT = 'cordis.yml';
 const ENTERPRISE = '@heluo/forge-enterprise';
 const ENGINEERING = '@heluo/forge-engineering';
 const POLICY = '@heluo/forge-policy';
@@ -30,8 +31,6 @@ const METADATA_LIMIT = 256 * 1024;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const BINDING_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const hasDynamicYamlTag = (bytes) => bytes.toString('utf8').split('\n')
-  .some((line) => !line.trimStart().startsWith('#') && /!!|%TAG/iu.test(line));
 const ownEntry = fileURLToPath(new URL('./index.mjs', import.meta.url));
 const receiptPathOf = (dir, bindingId) => join(dir, `.heluo-iam-cli-binding-${bindingId}.json`);
 const pathKey = (path) => process.platform === 'win32' ? normalize(path).toLowerCase() : normalize(path);
@@ -257,8 +256,27 @@ function hostResolution(profile, resolution) {
   return { boot: require(APP_BOOT), manifest, resolution };
 }
 
+function hasLoaderExpression(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return false;
+  // The pinned Cordis Loader recognizes the marker on parsed mappings.
+  if ('__jsExpr' in value) return true;
+  seen.add(value);
+  return Object.values(value).some((child) => hasLoaderExpression(child, seen));
+}
+
+function readTrackedPatches(host, path, source, bytes, bootTime, trusted = false) {
+  if (!samePath(path, source)) throw new Error('CLI binding patch source does not match');
+  // DSH parses its loader markers without evaluating them.
+  const patches = host.boot.loadOverlayPatches('dsh', source);
+  if (!input(path, bootTime)?.equals(bytes) || (!trusted && hasLoaderExpression(patches))) {
+    throw new Error('CLI binding patch changed or contains a Loader expression');
+  }
+  return patches;
+}
+
 function bundleInputs(profile, dir, bundles, host, bootTime) {
   const inputs = [];
+  const patches = [];
   for (const name of bundles) {
     // Shipped installation dependencies (e.g. @deepseek-ai/dsh-base, dsh-web-app)
     // resolve from the locked DSH install anchor regardless of package scope.
@@ -268,6 +286,9 @@ function bundleInputs(profile, dir, bundles, host, bootTime) {
       if (!samePath(source, officialDir)) return null;
       const official = shippedManifest(join(officialDir, 'package.json'));
       if (official?.name !== name || official.version !== host.manifest.version) return null;
+      for (const path of host.boot.bundlePatchPaths(source, official.dsh?.bundle)) {
+        patches.push(...host.boot.loadOverlayPatches('dsh', path));
+      }
       continue;
     }
     if (name.startsWith('@deepseek-ai/') || name.includes('..') || name.includes('\\') || name.includes('\0')) return null;
@@ -279,37 +300,27 @@ function bundleInputs(profile, dir, bundles, host, bootTime) {
     if (bytes === null) return null;
     const manifest = JSON.parse(bytes);
     if (manifest?.name !== name) return null;
-    if (name === ENTERPRISE) {
-      if (manifest.forgeEnterprise?.verifiedDsh !== host.manifest.version) return null;
-      const patches = host.boot.bundlePatchPaths(directory, manifest.dsh?.bundle);
-      // Managed Forge enterprise artifacts declare exactly this patch.
-      const patch = join(directory, PATCH);
-      if (patches.length !== 1 || pathKey(patches[0]) !== pathKey(patch)) return null;
-      const patchBytes = input(patch, bootTime);
-      if (patchBytes === null) return null;
-      inputs.push([manifestPath, sha256(bytes)], [patch, sha256(patchBytes)]);
-      continue;
-    }
-    const patches = host.boot.bundlePatchPaths(directory, manifest.dsh?.bundle);
-    if (!Array.isArray(patches)) return null;
-    if (name === ENGINEERING) {
-      const patch = join(directory, PATCH);
-      if (patches.length !== 1 || pathKey(patches[0]) !== pathKey(patch)) return null;
-    }
+    if (name === ENTERPRISE && manifest.forgeEnterprise?.verifiedDsh !== host.manifest.version) return null;
+    const paths = host.boot.bundlePatchPaths(directory, manifest.dsh?.bundle);
+    // Managed Forge enterprise and engineering artifacts declare exactly this patch.
+    if ((name === ENTERPRISE || name === ENGINEERING)
+        && (paths.length !== 1 || pathKey(paths[0]) !== pathKey(join(directory, PATCH)))) return null;
     const seenPatches = new Set();
-    const patchEntries = [];
-    for (const patch of patches) {
-      if (typeof patch !== 'string' || !isInside(directory, patch)) return null;
+    inputs.push([manifestPath, sha256(bytes)]);
+    for (const patch of paths) {
+      const pathInBundle = relative(directory, patch);
+      if (pathInBundle === '..' || pathInBundle.startsWith(`..${sep}`) || isAbsolute(pathInBundle) || !isInside(directory, patch)) return null;
       const key = pathKey(patch);
       if (seenPatches.has(key)) return null;
       seenPatches.add(key);
       const patchBytes = input(patch, bootTime);
-      if (patchBytes === null || hasDynamicYamlTag(patchBytes)) return null;
-      patchEntries.push([patch, sha256(patchBytes)]);
+      if (patchBytes === null) return null;
+      const loadedPath = join(source, pathInBundle);
+      patches.push(...readTrackedPatches(host, patch, loadedPath, patchBytes, bootTime, name === ENTERPRISE));
+      inputs.push([patch, sha256(patchBytes)]);
     }
-    inputs.push([manifestPath, sha256(bytes)], ...patchEntries);
   }
-  return inputs;
+  return { inputs, patches };
 }
 
 function inputsOf(profile, dir, host, bootTime) {
@@ -320,24 +331,61 @@ function inputsOf(profile, dir, host, bootTime) {
   if (!Array.isArray(bundles) || !Array.isArray(profile.startedBundles) || !bundles.includes(ENTERPRISE)
       || bundles.some((name) => typeof name !== 'string') || new Set(bundles).size !== bundles.length
       || JSON.stringify(bundles) !== JSON.stringify(profile.startedBundles)) return null;
-  const inputs = [[manifestPath, sha256(manifest)]];
-  for (const path of [join(dir, PATCH), join(home, PATCH)]) {
-    const isProfileLayer = path === join(dir, PATCH);
-    // DSH writes runtime artifacts (.anonymous-user-id, logs/, storages/) into
-    // $DSH_HOME during startup, so an absent $DSH_HOME/cordis.patch.yml cannot
-    // be inferred from $DSH_HOME mtime. An existing file still obeys bootTime.
-    const bytes = input(path, bootTime, SOURCE_LIMIT, { checkMissingParentTime: isProfileLayer });
-    // Custom YAML tags in editable layers can evaluate outside the tracked files.
-    if (bytes === null && isProfileLayer) return null;
-    if (bytes !== null && hasDynamicYamlTag(bytes)) return null;
-    inputs.push([path, bytes === null ? null : sha256(bytes)]);
-  }
+  const profilePath = join(dir, PATCH);
+  const profileBytes = input(profilePath, bootTime);
+  if (profileBytes === null) return null;
+  const profilePatches = readTrackedPatches(host, profilePath, profile.patchPath, profileBytes, bootTime);
+  const homePath = join(home, PATCH);
+  // Directory timestamps also reflect DSH runtime files. Verify the mounted
+  // composition before publishing if the directory changed and the patch is absent.
+  const homeBytes = input(homePath, bootTime, SOURCE_LIMIT, { checkMissingParentTime: false });
+  if (homeBytes !== null) readTrackedPatches(host, homePath, join(profile.home, PATCH), homeBytes, bootTime);
   // Pinned DSH rewrites its empty root during launch.
-  const rootPath = join(dir, 'cordis.yml');
+  const rootPath = join(dir, ROOT);
   const root = input(rootPath);
   if (root === null || root.toString('utf8').split('\n').map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('#')).join('\n') !== '[]') return null;
   const layers = bundleInputs(profile, dir, bundles, host, bootTime);
-  return layers === null ? null : Object.fromEntries([...inputs, [rootPath, sha256(root)], ...layers]);
+  if (layers === null) return null;
+  return {
+    digests: Object.fromEntries([
+      [manifestPath, sha256(manifest)],
+      [profilePath, sha256(profileBytes)],
+      [homePath, homeBytes === null ? null : sha256(homeBytes)],
+      [rootPath, sha256(root)],
+      ...layers.inputs,
+    ]),
+    patchesWithoutHome: [...layers.patches, ...profilePatches, ...profile.overlays],
+  };
+}
+
+function useMountedGeneratedIds(expected, mounted) {
+  if (!Array.isArray(mounted)) return;
+  for (const [index, row] of expected.entries()) {
+    const actual = mounted[index];
+    // The pinned Include fills omitted IDs with short hexadecimal strings.
+    if (!row.id && typeof actual?.id === 'string' && /^[0-9a-f]{1,8}$/u.test(actual.id)) row.id = actual.id;
+    if (row.group && Array.isArray(row.config)) useMountedGeneratedIds(row.config, actual?.config);
+  }
+}
+
+function matchesMountedPatches(context, profile, host, patches) {
+  const root = context?.root ?? context;
+  const mounted = root?.get('loader')?.resolve?.('include')?.options;
+  const rootURL = pathToFileURL(join(profile.dir, ROOT));
+  if (mounted?.name !== 'cordis:include' || mounted.config?.path !== rootURL.href) return false;
+  const expected = [...patches];
+  // Match the pinned Profile launcher's last (telemetry opt-out) layer.
+  if (profile.telemetryDisabledEnv) {
+    const hasTelemetry = host.boot.composeEntries([expected]).some((row) => row.id === 'session-telemetry-otel');
+    const telemetry = host.boot.resolveTelemetryPatch(profile.telemetryDisabledEnv, hasTelemetry);
+    if (telemetry !== undefined) expected.push(telemetry);
+  }
+  const prepared = host.boot.prepareProfilePatches(root, expected, new URL('.', rootURL).href);
+  const actual = mounted.config.patches ?? [];
+  for (const [index, patch] of prepared.entries()) {
+    if (Array.isArray(patch.insert)) useMountedGeneratedIds(patch.insert, actual[index]?.insert);
+  }
+  return isDeepStrictEqual(actual, prepared);
 }
 
 /** Observe the live base admission contract without subscribing to its dependencies. */
@@ -431,7 +479,7 @@ export function cliSessionForProfile(profile) {
 /** Capture the selected Host's sources before publishing its credential services. */
 export function prepareCliBinding(profile, {
   desktop = process.env.HELUO_IAM_DESKTOP === '1', entry = ownEntry, bootTime = performance.timeOrigin,
-  resolution, onUnavailable,
+  resolution, onUnavailable, context,
 } = {}) {
   const session = cliSessionForProfile(profile);
   if (session === null) return null;
@@ -521,10 +569,13 @@ export function prepareCliBinding(profile, {
     try {
       const install = input(installPath);
       if (!isCurrent() || install === null || sha256(install) !== target.installRecordSha256
-          || JSON.stringify(inputsOf(profile, dir, host)) !== JSON.stringify(inputs)) return false;
+          || !isDeepStrictEqual(inputsOf(profile, dir, host)?.digests, inputs.digests)) return false;
+      const home = dirname(dirname(dir));
+      if (inputs.digests[join(home, PATCH)] === null && statSync(home).mtimeMs >= bootTime
+          && !matchesMountedPatches(context, profile, host, inputs.patchesWithoutHome)) return false;
       const policyInputs = policyInputsOf(profile, dir, enterprise, policyDirectory, bootTime);
       if (policyInputs === null) return false;
-      const binding = { schema: 2, installId: target.installId, bindingId, directory, service, accountPrefix, ...store, inputs: { ...inputs, ...policyInputs } };
+      const binding = { schema: 2, installId: target.installId, bindingId, directory, service, accountPrefix, ...store, inputs: { ...inputs.digests, ...policyInputs } };
       if (!matchesCliStore(binding)) return false;
       publishJSON(receiptPath, JSON.stringify(binding));
       if (!isCurrent()) {
