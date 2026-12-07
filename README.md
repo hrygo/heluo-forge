@@ -1,12 +1,5 @@
 # 小芳办公（XiaoFang Work）
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-xiaofang/lockup-horizontal-dark.svg">
-    <img src="docs/assets/readme-xiaofang/lockup-horizontal-light.svg" width="320" alt="小芳办公字标">
-  </picture>
-</p>
-
 **给每位员工的企业 AI 工作台。** 从一封邮件、一项待办或一条研发 Issue 出发，在同一个工作台找齐资料、整理下一步并核对结果。复用企业身份与模型服务，按岗位接入团队技能和业务工具。
 
 [快速开始](#快速开始) · [当前进展](#当前进展) · [产品手册](docs/product-manual.md)
@@ -58,25 +51,11 @@
 
 **把团队经验沉淀为可复用的技能和工具。** 用 Skill 承载团队规范，通过公开扩展机制连接业务工具，让模型或桌面升级后仍可复用这些能力。[架构与价值取向](docs/architecture/platform-architecture.md#31-能力价值的时效性)
 
-<details>
-<summary>展开价值主张矩阵</summary>
-
-![小芳办公价值主张矩阵](docs/assets/readme-xiaofang/value-proposition-matrix.svg)
-
-</details>
-
 ## 产品路线图
 
 - **首期试点。** 在 Windows 和银河麒麟 ARM 上重点验证自助安装、企业登录、模型调用和首项真实研发任务。macOS 纳入平台验证，统信 UOS 等终端按目标环境取证。[推广实施方案](docs/plans/rollout-plan.md)
 - **个人记忆与办公协同。** 规划支持员工自主管理个人记忆与使用权限。企业聊天、从 IM 向本人工作台交办任务和授权内 OA 信息处理分别推进。[个人记忆](docs/requirements/employee-assistant-memory-proposal.md) · [企业聊天](docs/requirements/enterprise-collaboration-chat-proposal.md) · [远程交办](https://github.com/hrygo/heluo-forge/issues/240) · [OA 接入](https://github.com/hrygo/heluo-forge/issues/241)
 - **企业能力获取。** 企业能力目录由 AIHUB 汇集，Nacos 负责 MCP 服务与技能的注册和发现，原生市场提供扩展获取入口。实际开放范围按企业接入结果确定。[能力分发设计](docs/design/plugins/forge-market.md)
-
-<details>
-<summary>展开产品全景蓝图</summary>
-
-![小芳办公产品全景蓝图，展示目标体验与企业接入关系](docs/assets/readme-xiaofang/product-blueprint.svg)
-
-</details>
 
 ## 了解更多
 
