@@ -92,7 +92,7 @@ jobs:
       PR_AGENT_EVIDENCE_REPLIES: ${{ vars.PR_AGENT_EVIDENCE_REPLIES == 'true' }}
       PR_AGENT_APPROVAL_CONFIGURED: ${{ vars.PR_AGENT_APPROVAL_APP_CLIENT_ID != '' }}
       # The model and fallback come from the "Select review provider" outputs;
-      # the limits below cover model ids that v0.50.0's bundled table lacks.
+      # the limits below cover model ids that v0.51.0's bundled table lacks.
       CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"
       CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: "gpt-6.2-sol,deepseek-v4.1-flash"
       CONFIG__REASONING_EFFORT: "low"
@@ -104,18 +104,27 @@ jobs:
       CONFIG__NUM_RETRIES: "1"
       CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
       CONFIG__OUTPUT_RUN_DETAILS: "true"
-      # A partial review can publish successful chunks before propagating exhaustion.
-      CONFIG__PROPAGATE_TOOL_ERRORS: "true"
-      GITHUB_ACTION_CONFIG__FAIL_ON_TOOL_ERRORS: "true"
+      # v0.51 propagates command errors; a recorded failure fails this Action.
+      CONFIG__PROPAGATE_COMMAND_ERRORS: "true"
+      GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS: "true"
+      CONFIG__RETRY_SAME_MODEL_ON_LENGTH: "false"
+      # Approval and publication stay in this repository's own gates and steps.
+      CONFIG__ENABLE_AUTO_APPROVAL: "false"
+      CONFIG__SKIP_UNCHANGED_DIFF: "false"
+      PR_REVIEWER__PUBLISH_MERGE_RECOMMENDATION_STATUS: "false"
+      PUSH_OUTPUTS__ENABLE: "false"
+      # Derive the gateway session header from the per-PR LiteLLM session.
+      LITELLM__ADD_SESSION_ID_TO_REQUESTS: "true"
       GITHUB_ACTION_CONFIG__ENABLE_OUTPUT: "true"
       # Refresh on eligible pushes. Each tool step selects its own push command.
       GITHUB_ACTION_CONFIG__HANDLE_PUSH_TRIGGER: "true"
       GITHUB_ACTION_CONFIG__PUSH_TRIGGER_IGNORE_BOT_COMMITS: "false"
       GITHUB_ACTION_CONFIG__PUSH_TRIGGER_IGNORE_MERGE_COMMITS: "false"
       GITHUB_ACTION_CONFIG__AUTO_IMPROVE: "false"
-      # The signal outcome and its files are not review evidence.
+      # The signal outcome and its files are not review evidence, and no
+      # command prompt receives injected artifact content.
       ARTIFACTS__ENABLE: "false"
-      ARTIFACTS__TARGET_TOOLS: '[]'
+      ARTIFACTS__TARGET_COMMANDS: '[]'
       # Keep both automatic and explicit /describe results in a persistent comment.
       PR_DESCRIPTION__PUBLISH_DESCRIPTION_AS_COMMENT: "true"
       PR_DESCRIPTION__PUBLISH_DESCRIPTION_AS_COMMENT_PERSISTENT: "true"
@@ -157,7 +166,7 @@ jobs:
 
       - name: Run PR-Agent summary
         if: ${{ steps.providers.outcome == 'success' && steps.revision.outputs.head != '' && (github.event_name == 'workflow_run' || steps.revision.outputs.manual_summary == 'true') }}
-        uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe # 0.50.0-github_action
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd # 0.51.0-github_action
         with: &pr_agent_entrypoint
           entrypoint: /app/.venv/bin/python
           args: /github/workspace/scripts/pr-agent-coverage.py
@@ -165,7 +174,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
-          PR_AGENT_MODEL_ROUTES: ${{ steps.providers.outputs.routes }}
+          OPENCODE_GO_API_BASE: ${{ steps.providers.outputs.opencode_go_api_base }}
           CONFIG__MODEL: ${{ steps.providers.outputs.model }}
           CONFIG__FALLBACK_MODELS: ${{ steps.providers.outputs.fallback_models }}
           # The summary uses the diff and PR description. Review gets the repository policy.
@@ -186,13 +195,13 @@ jobs:
       - name: Run PR-Agent
         id: pr_agent
         if: ${{ !cancelled() && steps.providers.outcome == 'success' && steps.revision.outcome == 'success' && steps.revision.outputs.head != '' && steps.revision.outputs.manual_summary != 'true' }}
-        uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe # 0.50.0-github_action
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd # 0.51.0-github_action
         with: *pr_agent_entrypoint
         env: &pr_agent_env
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
-          PR_AGENT_MODEL_ROUTES: ${{ steps.providers.outputs.routes }}
+          OPENCODE_GO_API_BASE: ${{ steps.providers.outputs.opencode_go_api_base }}
           CONFIG__MODEL: ${{ steps.providers.outputs.model }}
           CONFIG__FALLBACK_MODELS: ${{ steps.providers.outputs.fallback_models }}
           GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: "false"
@@ -248,14 +257,14 @@ jobs:
 
       - name: Retry PR-Agent summary
         if: ${{ !cancelled() && steps.providers.outcome == 'success' && github.event_name == 'workflow_run' && steps.retry_revision.outputs.head != '' }}
-        uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe # 0.50.0-github_action
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd # 0.51.0-github_action
         with: *pr_agent_entrypoint
         env: *pr_agent_summary_env
 
       - name: Retry PR-Agent
         id: pr_agent_retry
         if: ${{ !cancelled() && steps.providers.outcome == 'success' && steps.retry_revision.outcome == 'success' && steps.retry_revision.outputs.head != '' }}
-        uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe # 0.50.0-github_action
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd # 0.51.0-github_action
         with: *pr_agent_entrypoint
         env: *pr_agent_env
 

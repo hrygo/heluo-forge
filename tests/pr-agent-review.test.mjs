@@ -27,7 +27,7 @@ test('the automatic trigger has read-only permissions and the publisher uses the
   assert.doesNotMatch(workflow, /^  pull_request:/mu);
   assert.match(workflow, /ref: \$\{\{ github\.sha \}\}\n\s+persist-credentials: false/u);
   assert.match(workflow, /^ {6}ARTIFACTS__ENABLE: "false"$/mu);
-  assert.match(workflow, /^ {6}ARTIFACTS__TARGET_TOOLS: '\[\]'$/mu);
+  assert.match(workflow, /^ {6}ARTIFACTS__TARGET_COMMANDS: '\[\]'$/mu);
   const signal = await readFile(new URL('../.github/workflows/pr-agent-signal.yml', import.meta.url), 'utf8');
   assert.match(signal, /^  pull_request:/mu);
   assert.match(signal, /^permissions:\n  contents: read$/mu);
@@ -1633,7 +1633,8 @@ test('the pinned runner reviews with the probed provider and keeps the other as 
     const step = stepDefinition(name);
     assert.match(step, /^ {10}CONFIG__MODEL: \$\{\{ steps\.providers\.outputs\.model \}\}$/mu);
     assert.match(step, /^ {10}CONFIG__FALLBACK_MODELS: \$\{\{ steps\.providers\.outputs\.fallback_models \}\}$/mu);
-    assert.match(step, /^ {10}PR_AGENT_MODEL_ROUTES: \$\{\{ steps\.providers\.outputs\.routes \}\}$/mu);
+    assert.match(step, /^ {10}OPENCODE_GO_API_BASE: \$\{\{ steps\.providers\.outputs\.opencode_go_api_base \}\}$/mu);
+    assert.doesNotMatch(step, /PR_AGENT_MODEL_ROUTES/u);
   }
   assert.doesNotMatch(workflow, /^ {6}CONFIG__MODEL:/mu);
   assert.doesNotMatch(workflow, /OPENAI__KEY|OPENAI__API_BASE/u);
@@ -1641,7 +1642,7 @@ test('the pinned runner reviews with the probed provider and keeps the other as 
   assert.match(workflow, /^ {6}CONFIG__REASONING_EFFORT: "low"$/mu);
   assert.match(workflow, /^ {6}CONFIG__MAX_OUTPUT_TOKENS: "32000"$/mu);
   assert.match(workflow, /^ {6}CONFIG__NO_TEMPERATURE_MODELS: "gpt-6\.2-sol,deepseek-v4\.1-flash"$/mu);
-  assert.match(settings, /^model = "openai\/deepseek-v4\.1-flash"$/mu);
+  assert.match(settings, /^model = "opencode_go\/deepseek-v4\.1-flash"$/mu);
   assert.match(settings, /^fallback_models = \["openai\/gpt-6\.2-sol"\]$/mu);
   assert.match(settings, /^additional_reasoning_effort_models = \["gpt-6\.2-sol", "deepseek-v4\.1-flash"\]$/mu);
   assert.match(settings, /^no_temperature_models = \["gpt-6\.2-sol", "deepseek-v4\.1-flash"\]$/mu);
@@ -1782,11 +1783,17 @@ test('provider retries are bounded and exhausted attempts fail the action', asyn
   assert.match(workflow, /^ {6}CONFIG__AI_TIMEOUT: "180"$/mu);
   assert.match(workflow, /^ {6}CONFIG__NUM_RETRIES: "1"$/mu);
   assert.match(workflow, /^ {6}CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"$/mu);
-  assert.match(workflow, /^ {6}CONFIG__PROPAGATE_TOOL_ERRORS: "true"$/mu);
-  assert.match(workflow, /^ {6}GITHUB_ACTION_CONFIG__FAIL_ON_TOOL_ERRORS: "true"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__PROPAGATE_COMMAND_ERRORS: "true"$/mu);
+  assert.match(workflow, /^ {6}GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS: "true"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__RETRY_SAME_MODEL_ON_LENGTH: "false"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__ENABLE_AUTO_APPROVAL: "false"$/mu);
+  assert.match(workflow, /^ {6}CONFIG__SKIP_UNCHANGED_DIFF: "false"$/mu);
   assert.match(settings, /^ai_timeout = 180$/mu);
   assert.match(settings, /^retry_same_model_on_timeout = false$/mu);
-  assert.match(settings, /^propagate_tool_errors = true$/mu);
+  assert.match(settings, /^retry_same_model_on_length = false$/mu);
+  assert.match(settings, /^propagate_command_errors = true$/mu);
+  assert.match(settings, /^enable_auto_approval = false$/mu);
+  assert.match(settings, /^skip_unchanged_diff = false$/mu);
 });
 
 test('a failing automatic summary still allows review and keeps the attempt failed', () => {

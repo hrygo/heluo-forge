@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 // Selects the PR-Agent review provider for one workflow run and emits the
-// settings the pinned v0.50.0 image consumes.
+// settings the pinned v0.51.0 image consumes.
 //
 // A minimal Chat Completions request verifies the primary provider before review.
 // With Go first, a healthy Go gateway leaves paid OpenAI calls to PR-Agent's
 // in-run fallback. With OpenAI first, also probe Go to resolve its gateway URL.
 //
 // Outputs written to GITHUB_OUTPUT:
-//   model            primary model id, prefixed for PR-Agent
-//   fallback_models  JSON array of fallback model ids, empty when none
-//   routes           JSON map consumed by scripts/pr-agent-coverage.py
-//   primary          primary provider id
-//   fallback         fallback provider id, empty when none
-//   summary          one-line human summary for the job log
+//   model                primary model id, prefixed for PR-Agent
+//   fallback_models      JSON array of fallback model ids, empty when none
+//   opencode_go_api_base probe-confirmed Go endpoint, empty unless Go is selected
+//   primary              primary provider id
+//   fallback             fallback provider id, empty when none
+//   summary              one-line human summary for the job log
 import { appendFileSync } from 'node:fs';
 
 export const PROVIDERS = [
@@ -162,22 +162,12 @@ export function selectProviders(results, order) {
 
 export function buildOutputs({ selected, settings }) {
   const primarySettings = selected.primary ? settings[selected.primary] : null;
-  const routes = {};
-  for (const id of [selected.primary, selected.fallback].filter(Boolean)) {
-    const entry = settings[id];
-    routes[modelId(entry)] = {
-      model: modelId(entry),
-      key_env: entry.keyEnv,
-      api_base: selected.byId.get(id)?.base ?? entry.base,
-      ...(entry.sessionHeader ? { headers: { [entry.sessionHeader]: entry.session } } : {}),
-      ...(entry.reviewTimeoutRetrySeconds ? { review_timeout_retry_seconds: entry.reviewTimeoutRetrySeconds } : {}),
-      ...(entry.maxOutputTokens ? {
-        max_output_tokens: entry.maxOutputTokens,
-        review_reasoning_effort: entry.reviewReasoningEffort,
-      } : {}),
-    };
-  }
   const fallbacks = selected.fallback ? [modelId(settings[selected.fallback])] : [];
+  // Only a probed Go endpoint may reach the container. A deferred Go fallback
+  // is not probed, and a Go-less run must not inherit an untested address.
+  const goResult = selected.byId.get('opencode_go');
+  const goSelected = selected.primary === 'opencode_go' || selected.fallback === 'opencode_go';
+  const opencodeGoApiBase = goSelected && goResult?.ok && typeof goResult.base === 'string' ? goResult.base : '';
   const summary = PROVIDERS.map(({ id, label }) => {
     const result = selected.byId.get(id);
     return `${label}=${result?.ok ? 'ok' : result?.reason || 'skipped'}`;
@@ -185,7 +175,7 @@ export function buildOutputs({ selected, settings }) {
   return {
     model: primarySettings ? modelId(primarySettings) : '',
     fallback_models: JSON.stringify(fallbacks),
-    routes: JSON.stringify(routes),
+    opencode_go_api_base: opencodeGoApiBase,
     primary: selected.primary,
     fallback: selected.fallback,
     summary,
@@ -193,10 +183,10 @@ export function buildOutputs({ selected, settings }) {
 }
 
 export function modelId(settings) {
-  // Both providers speak the OpenAI Chat Completions protocol. The prefix keeps
-  // PR-Agent's own provider checks resolvable; the base URL and key are routed
-  // per model by scripts/pr-agent-coverage.py.
-  return `openai/${settings.model}`;
+  // The native prefix selects the provider: OpenCode Go reads OPENCODE_GO_API_KEY
+  // and OPENCODE_GO_API_BASE; OpenAI reads its own configuration. Both speak the
+  // OpenAI Chat Completions protocol.
+  return settings.id === 'opencode_go' ? `opencode_go/${settings.model}` : `openai/${settings.model}`;
 }
 
 async function probeProviders(order, settings, fetchImpl) {
@@ -213,10 +203,6 @@ async function probeProviders(order, settings, fetchImpl) {
 export async function main({ env = process.env, fetchImpl = fetch, log = console.log, write = writeOutput } = {}) {
   const order = providerOrder(env);
   const settings = Object.fromEntries(PROVIDERS.map((provider) => [provider.id, providerSettings(provider, env)]));
-  const modelIds = Object.values(settings).filter(({ key }) => key).map(modelId);
-  if (new Set(modelIds).size !== modelIds.length) {
-    throw new Error('PR_AGENT_OPENCODE_MODEL must differ from the native OpenAI model when both providers are configured');
-  }
   const results = await probeProviders(order, settings, fetchImpl);
   const selected = selectProviders(results, order);
   const outputs = buildOutputs({ selected, settings });

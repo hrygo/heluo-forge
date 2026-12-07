@@ -1,9 +1,10 @@
-"""Attest the exact changed rows sent by the pinned PR-Agent v0.50.0 review."""
+"""Attest the exact changed rows sent by the pinned PR-Agent v0.51.0 review."""
 
 import asyncio
 import json
 import os
 import re
+import sys
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -279,99 +280,112 @@ def diff_in_messages(diff, request, review_context="", file_metadata=""):
             and review_context in content[0] and (not file_metadata or content[0].count(file_metadata) == 1))
 
 
-MODEL_ROUTES_ENV = "PR_AGENT_MODEL_ROUTES"
-
-
-def model_routes(env=os.environ):
-    """Read the per-model routing table the workflow selected for this run.
-
-    The marker decides which endpoint serves a model, so a review can fall back
-    to the other provider without PR-Agent learning a second provider prefix.
-    A malformed table is a configuration error, not a reason to guess silently.
-    """
-    raw = (env.get(MODEL_ROUTES_ENV) or "").strip()
-    if not raw:
-        return {}
-    try:
-        routes = json.loads(raw)
-    except json.JSONDecodeError as error:
-        raise ValueError(f"Invalid {MODEL_ROUTES_ENV}: {error}") from error
-    if not isinstance(routes, dict):
-        raise ValueError(f"Invalid {MODEL_ROUTES_ENV}: expected an object")
-    return routes
-
-
-def route_request(request, routes, env=os.environ):
-    """Point one completion request at the endpoint and key the workflow chose."""
-    route = routes.get(request.get("model")) if isinstance(routes, dict) else None
-    if not isinstance(route, dict):
-        return request
-    routed = dict(request)
-    routed["model"] = route.get("model") or request.get("model")
-    if route.get("api_base"):
-        routed["api_base"] = route["api_base"]
-    key_env = route.get("key_env")
-    key = (env.get(key_env) or "").strip() if key_env else ""
-    if not key:
-        raise ValueError(f"Missing review provider key: {key_env or 'key_env'}")
-    routed["api_key"] = key
-    effort = route.get("review_reasoning_effort")
-    if effort and env.get("PR_AGENT_COVERAGE_PATH") and routed.get("reasoning_effort") == "low":
-        routed["reasoning_effort"] = effort
-    headers = {**(routed.get("extra_headers") or {}), **(route.get("headers") or {})}
-    if headers:
-        routed["extra_headers"] = headers
-    return routed
+GO_MODEL_PREFIX = "opencode_go/"
+NATIVE_MODEL_PREFIX = "openai/"
+GO_REVIEW_RETRY_SECONDS = 120
+NATIVE_REVIEW_MAX_OUTPUT_TOKENS = 12000
+NATIVE_REVIEW_REASONING_EFFORT = "medium"
 
 
 @contextmanager
-def model_route_scope(handler_type):
-    """Route completions for both summary and review, independently of coverage."""
-    routes = model_routes()
-    if not routes:
-        yield
-        return
+def native_budget_scope(handler_type, review):
+    """Apply this repository's review budgets by native model prefix.
+
+    Authentication, endpoints and session headers stay upstream: OpenCode Go
+    reads its own base and key, and LiteLLM derives the gateway session.
+    """
     from openai import APIError, APITimeoutError
 
     complete = handler_type._get_completion
     output_limit = handler_type._resolve_output_token_limit
 
-    async def routed_completion(handler, **request):
-        routed = route_request(request, routes)
-        try:
-            return await complete(handler, **routed)
-        except APITimeoutError as timed_out:
-            retry_seconds = routes.get(request.get("model"), {}).get("review_timeout_retry_seconds")
-            if not os.getenv("PR_AGENT_COVERAGE_PATH") or type(retry_seconds) is not int or retry_seconds <= 0:
-                raise
-            timeout = min(routed["timeout"], retry_seconds)
-            print(f"::warning::Review model request timed out. Retrying the same request once ({timeout}s).",
-                  flush=True)
+    async def scoped_completion(handler, **request):
+        model = str(request.get("model") or "")
+        if review and model.startswith(GO_MODEL_PREFIX):
             try:
-                async with asyncio.timeout(timeout):
-                    return await complete(handler, **{**routed, "timeout": timeout})
-            except (APIError, TimeoutError) as retry_error:
-                # End this model attempt even if the retry returned a retryable HTTP error.
-                # The pinned handler hands timeouts to the next model with its timeout retry disabled.
-                print(f"::warning::Review model timeout recovery failed ({type(retry_error).__name__}).", flush=True)
-                raise timed_out from retry_error
+                return await complete(handler, **request)
+            except APITimeoutError as timed_out:
+                # One bounded recovery on the same provider; a second failure
+                # hands the request to the fallback model upstream.
+                timeout = min(request.get("timeout") or GO_REVIEW_RETRY_SECONDS, GO_REVIEW_RETRY_SECONDS)
+                print(f"::warning::Review model request timed out. Retrying the same request once ({timeout}s).",
+                      flush=True)
+                try:
+                    async with asyncio.timeout(timeout):
+                        return await complete(handler, **{**request, "timeout": timeout})
+                except (APIError, TimeoutError) as retry_error:
+                    print(f"::warning::Review model timeout recovery failed ({type(retry_error).__name__}).",
+                          flush=True)
+                    raise timed_out from retry_error
+        if review and model.startswith(NATIVE_MODEL_PREFIX) and "reasoning_effort" in request:
+            request = {**request, "reasoning_effort": NATIVE_REVIEW_REASONING_EFFORT}
+        return await complete(handler, **request)
 
-    def routed_output_limit(handler, model, openrouter_model):
+    def scoped_output_limit(handler, model, openrouter_model):
         configured = output_limit(handler, model, openrouter_model)
-        provider_cap = routes.get(model, {}).get("max_output_tokens")
-        if type(provider_cap) is not int or provider_cap <= 0:
-            return configured
-        # The pinned handler uses this resolver for both input headroom and the
-        # output limit on the wire. A smaller summary budget still takes priority.
-        return min(configured, provider_cap) if configured else provider_cap
+        if review and str(model).startswith(NATIVE_MODEL_PREFIX):
+            # The pinned handler uses this resolver for both input headroom and
+            # the output limit on the wire; the summary budget still wins.
+            return min(configured, NATIVE_REVIEW_MAX_OUTPUT_TOKENS) if configured > 0 else NATIVE_REVIEW_MAX_OUTPUT_TOKENS
+        return configured
 
-    handler_type._get_completion = routed_completion
-    handler_type._resolve_output_token_limit = routed_output_limit
+    handler_type._get_completion = scoped_completion
+    handler_type._resolve_output_token_limit = scoped_output_limit
     try:
         yield
     finally:
         handler_type._get_completion = complete
         handler_type._resolve_output_token_limit = output_limit
+
+
+def strict_json(text):
+    """Parse JSON without accepting NaN or Infinity, which the consumer cannot read back."""
+    def reject(constant):
+        raise ValueError(f"Non-finite JSON constant: {constant}")
+
+    return json.loads(text, parse_constant=reject)
+
+
+def canonical_json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+
+def output_offset(path):
+    try:
+        return Path(path).stat().st_size
+    except FileNotFoundError:
+        # The Action appends with open("a"), which creates the file on first write.
+        return 0
+    except (OSError, TypeError):
+        return None
+
+
+def read_output_segment(path, offset):
+    """Read only the bytes one github_action_output call appended."""
+    if path is None or offset is None:
+        return None
+    try:
+        with Path(path).open("rb") as handle:
+            handle.seek(offset)
+            return handle.read().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def parse_action_output(segment, key="review"):
+    """Return the single JSON object one github_action_output call wrote for `key`."""
+    if not isinstance(segment, str) or not segment.endswith("\n"):
+        raise ValueError("output segment is not one complete record")
+    lines = segment.splitlines()
+    if len(lines) != 1 or not lines[0].startswith(f"{key}="):
+        raise ValueError("output segment does not carry exactly one record")
+    try:
+        value = strict_json(lines[0][len(key) + 1:])
+    except ValueError as error:
+        raise ValueError(f"output record is not valid JSON: {error}") from error
+    if not isinstance(value, dict):
+        raise ValueError("output record is not a JSON object")
+    return value
 
 
 @dataclass
@@ -384,13 +398,23 @@ class ReviewAttempt:
     response: str | None = None
 
 
-def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocation, context=None):
-    """Run the original action with request-local evidence from its selected review."""
+def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocation, context=None,
+                      publication=None, module=None):
+    """Run the original action and bind its v3 proof to the review it delivered."""
     current = ContextVar("review_attempt", default=None)
+    preparing = ContextVar("preparing_review", default=None)
     attempts = []
     evidence = []
     multi_chunk = False
     schema_results = {}
+    validated = {}
+    output = {"review": None, "error": "output_missing"}
+    # The workflow passes a holder; direct callers may opt out of the publish gate.
+    publication_required = publication is not None
+    publication = publication if isinstance(publication, dict) else {}
+    module = module or sys.modules.get(getattr(reviewer_type, "__module__", ""))
+    action_output = getattr(module, "github_action_output", None)
+    output_path = os.getenv("GITHUB_OUTPUT")
     validate_schema = reviewer_type._validate_review_schema
     predict = reviewer_type._get_prediction
     complete = handler_type._get_completion
@@ -431,42 +455,107 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
     def observe_schema(reviewer, data):
         valid = validate_schema(reviewer, data)
         schema_results[id(reviewer)] = valid is True
+        validated[id(reviewer)] = True
         return valid
+
+    def observe_action_output(data, key="review"):
+        """Freeze the review the Action wrote, then prove it wrote exactly that."""
+        if key != "review" or action_output is None:
+            return action_output(data, key)
+        reviewer = preparing.get()
+        model_fields = getattr(reviewer, "_approval_model_fields", None) if reviewer is not None else None
+        review = data.get("review") if isinstance(data, dict) else None
+        if isinstance(review, dict) and isinstance(model_fields, tuple) and isinstance(model_fields[0], str):
+            # This repository's gates decide approval; the model's own recommendation is
+            # what the reviewer reported, not a verdict that assumes CI has finished.
+            review["merge_recommendation"] = model_fields[0]
+        if not isinstance(review, dict):
+            output["error"] = "output_missing"
+            return action_output(data, key)
+        try:
+            frozen = strict_json(json.dumps(review, ensure_ascii=False, allow_nan=False))
+        except (TypeError, ValueError):
+            output["error"] = "output_invalid"
+            return action_output(data, key)
+        offset = output_offset(output_path)
+        result = action_output(data, key)
+        try:
+            written = parse_action_output(read_output_segment(output_path, offset), key)
+            if canonical_json(written) != canonical_json(frozen):
+                raise ValueError("output record does not match the frozen review")
+        except ValueError:
+            output["review"] = None
+            output["error"] = "output_unverified"
+            return result
+        output["review"] = frozen
+        output["error"] = None
+        return result
 
     def observe_review(reviewer):
         nonlocal multi_chunk
-        if type(getattr(reviewer, 'review_chunk_count', None)) is int and reviewer.review_chunk_count > 1:
-            multi_chunk = True
-        schema_results.pop(id(reviewer), None)
-        markdown = prepare(reviewer)
-        if len(attempts) != 1 or not markdown or not schema_results.get(id(reviewer)):
+        token = preparing.set(reviewer)
+        try:
+            if type(getattr(reviewer, 'review_chunk_count', None)) is int and reviewer.review_chunk_count > 1:
+                multi_chunk = True
+            schema_results.pop(id(reviewer), None)
+            validated.pop(id(reviewer), None)
+            markdown = prepare(reviewer)
+        finally:
+            preparing.reset(token)
+        if len(attempts) != 1:
             return markdown
         attempt = attempts[0]
+        withholds = []
+        if not markdown:
+            withholds.append("empty_review")
+        if validated.get(id(reviewer)) is None:
+            withholds.append("schema_unverified")
+        elif not schema_results.get(id(reviewer)):
+            withholds.append("schema_invalid")
+        if attempt.reviewer is not reviewer:
+            withholds.append("attempt_reviewer")
+        if attempt.calls != 1:
+            withholds.append(f"calls={attempt.calls}")
+        if not attempt.response:
+            withholds.append("no_response")
+        if reviewer.prediction is not attempt.response:
+            withholds.append("prediction_replaced")
+        if reviewer.prediction_data is not None:
+            withholds.append("prediction_data")
+        if reviewer.review_chunk_count != 1:
+            withholds.append(f"chunks={reviewer.review_chunk_count}")
+        if reviewer.review_failed_chunk_count:
+            withholds.append(f"failed_chunks={reviewer.review_failed_chunk_count}")
+        if reviewer.remaining_files_list or reviewer.partial_files_list:
+            withholds.append("partial_files")
+        if getattr(reviewer.incremental, "is_incremental", None) is not False or getattr(reviewer, "is_answer", False):
+            withholds.append("unsupported_review_kind")
         try:
-            if (
-                attempt.reviewer is not reviewer or attempt.calls != 1 or not attempt.response
-                or reviewer.prediction is not attempt.response or reviewer.prediction_data is not None
-                or reviewer.review_chunk_count != 1 or reviewer.review_failed_chunk_count
-                or reviewer.remaining_files_list or reviewer.partial_files_list
-                or reviewer.incremental.is_incremental or reviewer.is_answer
-            ):
-                return markdown
             pr = revision(reviewer)
-            if attempt.revision != pr or pr["provider"] != "github":
-                return markdown
+        except Exception:
+            pr = None
+        if not pr or attempt.revision != pr or pr["provider"] != "github":
+            withholds.append("revision")
+        if withholds:
+            note_withhold(evidence_path, invocation, withholds)
+            return markdown
+        try:
             pr = bound_revision(pr, context.get("base") if isinstance(context, dict) else None)
-            kind, review, _ = reviewer._pending_sink_output
-            if kind != "review" or not isinstance(review, dict):
+            review = output["review"]
+            if not isinstance(review, dict):
+                note_withhold(evidence_path, invocation, [output.get("error") or "output_unverified"])
                 return markdown
             # JSON's number type would make model output such as 11.0 equal to an integer ID.
             rechecks = review.get("history_recheck")
             if delta and isinstance(rechecks, list) and any(
                     not isinstance(item, dict) or type(item.get("thread_id")) is not int for item in rechecks):
+                note_withhold(evidence_path, invocation, ["history_thread_id"])
                 return markdown
             provider = reviewer.git_provider
             file_count = len(delta["files"]) if delta else provider.pr.changed_files
             source = provider.get_diff_files()
             if file_metadata_text(source) != attempt.file_metadata:
+                note_withhold(evidence_path, invocation, ["file_metadata"])
                 return markdown
             excluded = provider.get_filtered_diff_file_names()
             files = diff_files(attempt.diff, source, file_count, excluded)
@@ -483,13 +572,15 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
         except Exception:
             # This observer is outside the ordinary review path. Any unknown
             # upstream shape or inability to confirm coverage withholds proof.
-            pass
+            note_withhold(evidence_path, invocation, ["unexpected_upstream_shape"])
         return markdown
 
     reviewer_type._validate_review_schema = observe_schema
     reviewer_type._get_prediction = observe_prediction
     handler_type._get_completion = observe_completion
     reviewer_type._prepare_pr_review = observe_review
+    if module is not None and action_output is not None:
+        module.github_action_output = observe_action_output
     finished = False
     try:
         run()
@@ -499,10 +590,44 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
         reviewer_type._get_prediction = predict
         handler_type._get_completion = complete
         reviewer_type._prepare_pr_review = prepare
+        if module is not None and action_output is not None:
+            module.github_action_output = action_output
+        published = publication.get("review") == "published" or not publication_required
         if multi_chunk:
             write_coverage_record(evidence_path, {"version": 3, **invocation, "diagnostic": "multi_chunk_pr"})
-        elif finished and len(attempts) == 1 and len(evidence) == 1:
+        elif (finished and len(attempts) == 1 and len(evidence) == 1
+              and output.get("review") is not None and published):
             write_coverage_record(evidence_path, evidence[0])
+        elif evidence_path is not None:
+            reasons = []
+            if output.get("review") is None:
+                reasons.append(output.get("error") or "output_unverified")
+            if not published:
+                reasons.append("publish_unconfirmed" if "review" in publication else "publish_missing")
+            if not finished:
+                reasons.append("command_failed")
+            if finished and not reasons:
+                reasons.append("coverage_unverified")
+            note_withhold(evidence_path, invocation, reasons)
+
+
+def note_withhold(evidence_path, invocation, reasons):
+    """Record why an otherwise finished review produced no coverage proof.
+
+    The record is proof-inert: the verifier only accepts version 3 proofs whose
+    invocation fields match and that carry no diagnostic. Keep it bounded to
+    reason codes; prompts, model text and credentials stay out of it.
+    """
+    if evidence_path is None or not reasons:
+        return
+    if not isinstance(invocation, dict) or invocation.get("invocation") not in {"initial", "retry"}:
+        return
+    try:
+        with Path(evidence_path).with_suffix(".withheld.json").open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps({"version": 1, **invocation, "reasons": list(dict.fromkeys(reasons))},
+                                    ensure_ascii=False, allow_nan=False) + "\n")
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 def record_mismatch(evidence_path, invocation, conditions):
@@ -706,8 +831,9 @@ def metadata_only_diff(result, source):
 
 
 def run_with_review_context(run, module, context, patch_type, edit_type, diff_processing=None,
-                            evidence_path=None, invocation=None):
+                            evidence_path=None, invocation=None, publication=None):
     """Limit the pinned native review to the captured input and scope its publication."""
+    publication = publication if isinstance(publication, dict) else {}
     reviewer_type = module.PRReviewer
     initialize = reviewer_type.__init__
     prepare = reviewer_type._prepare_pr_review
@@ -725,7 +851,22 @@ def run_with_review_context(run, module, context, patch_type, edit_type, diff_pr
             native_render = diff_processing.decouple_and_convert_to_hunks_with_lines_numbers
 
             def scoped_diff(provider, *args, **kwargs):
-                result = native_diff(provider, *args, **kwargs)
+                # v0.51 drops deleted source from a line-numbered diff before rendering.
+                # Present those rows as modified for this packing pass so the model still
+                # reviews deletions; the provider's real statuses stay authoritative.
+                source = provider.get_diff_files()
+                deleted = [file for file in source or () if file.edit_type == edit_type.DELETED]
+                if not deleted:
+                    return metadata_only_diff(native_diff(provider, *args, **kwargs), provider.get_diff_files())
+                native_files = provider.get_diff_files
+                provider.get_diff_files = lambda: [
+                    replace(file, edit_type=edit_type.MODIFIED) if file.edit_type == edit_type.DELETED else file
+                    for file in native_files()
+                ]
+                try:
+                    result = native_diff(provider, *args, **kwargs)
+                finally:
+                    provider.get_diff_files = native_files
                 return metadata_only_diff(result, provider.get_diff_files())
 
             def render_with_deleted_rows(patch, file):
@@ -748,7 +889,8 @@ def run_with_review_context(run, module, context, patch_type, edit_type, diff_pr
             # the merge base, while the capture records the tip it reviewed against.
             conditions = revision_mismatch(
                 expected, revision(reviewer), fields=("provider", "repo", "number", "head", "baseRef"),
-                incremental=bool(reviewer.incremental.is_incremental), answer=bool(reviewer.is_answer))
+                incremental=bool(reviewer.incremental.is_incremental),
+                answer=bool(getattr(reviewer, "is_answer", False)))
             if conditions:
                 # Record at the guard: a diagnostics file is proof-inert, so no
                 # approval follows, and the workflow can still refresh the capture.
@@ -776,10 +918,18 @@ def run_with_review_context(run, module, context, patch_type, edit_type, diff_pr
 
             def publish_current(markdown, *publish_args, **publish_kwargs):
                 if not is_current_revision(provider, context):
+                    publication["review"] = "revision_changed"
                     return None
                 publish_kwargs.update(require_agent_authorship=True, fallback_on_error=False)
                 body = f"{markdown.rstrip()}\n\n{context['receipt']}"
-                return publish(body, *publish_args, **publish_kwargs)
+                try:
+                    result = publish(body, *publish_args, **publish_kwargs)
+                except Exception:
+                    publication["review"] = "error"
+                    raise
+                # Upstream may ignore this return value; the proof must not.
+                publication["review"] = "published" if result is not None and result is not False else "unconfirmed"
+                return result
 
             override(provider, "publish_persistent_comment_full", publish_current)
 
@@ -865,8 +1015,8 @@ def main():
     from pr_agent.algo import pr_processing
     from pr_agent.algo.types import EDIT_TYPE, FilePatchInfo
     from pr_agent.algo.ai_handlers.litellm_ai_handler import LiteLLMAIHandler
+    from pr_agent.commands import pr_reviewer
     from pr_agent.servers.github_action_runner import main as run
-    from pr_agent.tools import pr_reviewer
 
     path = os.getenv("PR_AGENT_COVERAGE_PATH")
     phase = os.getenv("PR_AGENT_COVERAGE_INVOCATION")
@@ -878,24 +1028,27 @@ def main():
     if context_path and (context.get("version") != 1 or context.get("repository") != os.getenv("GITHUB_REPOSITORY")
                          or any(context.get(key) != value for key, value in invocation.items())):
         raise ValueError("Invalid captured review context")
+    review_run = bool(path) and phase in {"initial", "retry"} and run_id.isdecimal() and run_attempt.isdecimal()
+    publication = {}
 
-    def run_routed():
-        with model_route_scope(LiteLLMAIHandler):
+    def run_native():
+        with native_budget_scope(LiteLLMAIHandler, review=review_run):
             run()
 
     def observe():
-        if path and phase in {"initial", "retry"} and run_id.isdecimal() and run_attempt.isdecimal():
+        if review_run:
             # The transport observer sees each request, including a provider retry.
-            run_with_coverage(run_routed, pr_reviewer.PRReviewer, LiteLLMAIHandler, Path(path), invocation, context)
+            run_with_coverage(run_native, pr_reviewer.PRReviewer, LiteLLMAIHandler, Path(path), invocation,
+                              context, publication, pr_reviewer)
         else:
-            run_routed()
+            run_native()
 
     try:
         if context is None:
             observe()
         else:
             run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing,
-                                    Path(path) if path else None, invocation)
+                                    Path(path) if path else None, invocation, publication)
     except RevisionMismatch as mismatch:
         # The guard already recorded the reason; repeat it here in case an
         # upstream layer swallowed the exception before it reached this frame.

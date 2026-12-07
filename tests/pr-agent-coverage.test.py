@@ -104,6 +104,15 @@ class DiffCoverage(unittest.TestCase):
                 diff_files(corrupted, [source_file("src/example.py", 1, 1)], 1)
 
 
+def github_action_output(data, key="review"):
+    """Mirror the pinned writer for tests that run without pr_agent."""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as handle:
+        print(f"{key}={json.dumps(data.get(key, {}), ensure_ascii=False)}", file=handle)
+
+
 class StubHandler:
     async def _get_completion(self, **_request):
         return "stubbed model response", self.finish, None
@@ -143,14 +152,17 @@ class StubReviewer:
 
     def _prepare_pr_review(self):
         self._validate_review_schema({})
-        self._pending_sink_output = ("review", {"merge_recommendation": "no_concerns_found"}, "")
+        review = {"merge_recommendation": "no_concerns_found"}
+        self._pending_sink_output = ("review", review, "")
+        github_action_output({"review": review})
         return "published ordinary review"
 
 
 class SelectedReview(unittest.TestCase):
     def run_review(self, finish="stop", sent=RENDERED, replace_result=False, second_attempt=False,
                    action_failed=False, missing_observer_state=False, context=None, include_context=True,
-                   chunk_count=1, source=None, extra_context="", schema_valid=True, reviewer=None):
+                   chunk_count=1, source=None, extra_context="", schema_valid=True, reviewer=None,
+                   publication=None):
         reviewer = (reviewer or StubReviewer)(finish, sent)
         reviewer.schema_valid = schema_valid
         reviewer.review_chunk_count = chunk_count
@@ -176,18 +188,21 @@ class SelectedReview(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             evidence_path = Path(temp) / "review.json"
+            withheld_path = evidence_path.with_suffix(".withheld.json")
 
             def run():
                 coverage["run_with_coverage"](
                     lambda: asyncio.run(action()), StubReviewer, StubHandler, evidence_path,
-                    {"runId": "7", "runAttempt": "2", "invocation": "retry"}, context,
+                    {"runId": "7", "runAttempt": "2", "invocation": "retry"}, context, publication,
                 )
 
-            if action_failed:
-                with self.assertRaises(SystemExit):
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(Path(temp) / "action-output")}):
+                if action_failed:
+                    with self.assertRaises(SystemExit):
+                        run()
+                else:
                     run()
-            else:
-                run()
+            self.withheld = json.loads(withheld_path.read_text()) if withheld_path.exists() else None
             return evidence_path.read_text() if evidence_path.exists() else None
 
     def test_single_selected_request_binds_revision_result_and_rows(self):
@@ -243,6 +258,19 @@ class SelectedReview(unittest.TestCase):
 
     def test_missing_observer_state_keeps_the_ordinary_review(self):
         self.assertIsNone(self.run_review(missing_observer_state=True))
+    def test_confirmed_publication_is_required_when_the_workflow_tracks_it(self):
+        self.assertIsNotNone(self.run_review(publication={"review": "published"}))
+        self.assertIsNone(self.run_review(publication={}))
+        self.assertEqual(self.withheld["reasons"], ["publish_missing"])
+        self.assertIsNone(self.run_review(publication={"review": "unconfirmed"}))
+        self.assertEqual(self.withheld["reasons"], ["publish_unconfirmed"])
+
+    def test_withheld_record_names_bounded_reasons_only(self):
+        self.assertIsNone(self.run_review(schema_valid=False))
+        self.assertEqual(self.withheld, {
+            "version": 1, "runId": "7", "runAttempt": "2", "invocation": "retry", "reasons": ["schema_invalid"],
+        })
+
 
     def test_delta_evidence_requires_the_actual_request_to_contain_captured_history(self):
         context = {"mode": "incremental", "head": "a" * 40, "previousHead": "c" * 40,
@@ -466,7 +494,7 @@ class PinnedReviewRenderer(unittest.TestCase):
     def test_actual_yaml_and_schema_bound_the_coverage_record_in_both_modes(self):
         from pr_agent.algo import pr_processing
         from pr_agent.algo.types import EDIT_TYPE, FilePatchInfo
-        from pr_agent.tools import pr_reviewer
+        from pr_agent.commands import pr_reviewer
 
         path = "src/example.py"
         base = SimpleNamespace(sha="b" * 40, ref="main")
@@ -475,6 +503,7 @@ class PinnedReviewRenderer(unittest.TestCase):
         config_path = Path(__file__).resolve().parents[1] / ".pr_agent.toml"
         review_config = tomllib.loads(config_path.read_text(encoding="utf-8"))["pr_reviewer"]
         overrides = {"CONFIG.ENABLE_CUSTOM_LABELS": False, "CONFIG.REPO_CONTEXT_FILES": [],
+                     "GITHUB_ACTION_CONFIG.ENABLE_OUTPUT": True,
                      "PR_REVIEWER.REQUIRE_MERGE_RECOMMENDATION": True, "PR_REVIEWER.REQUIRE_SECURITY_REVIEW": True,
                      "PR_REVIEWER.REQUIRE_PRIORITY_FILES": True,
                      "PR_REVIEWER.EXTRA_INSTRUCTIONS": review_config["extra_instructions"]}
@@ -546,7 +575,7 @@ class PinnedReviewRenderer(unittest.TestCase):
                         return response, reason
 
                 async def review():
-                    reviewer = pr_reviewer.PRReviewer("https://github.com/corp/example/pull/42", is_auto=True,
+                    reviewer = pr_reviewer.PRReviewer("https://github.com/corp/example/pull/42",
                                                       ai_handler=LocalModelTransport)
                     await reviewer._prepare_prediction("gpt-4o")
                     markdown = reviewer._prepare_pr_review()
@@ -562,7 +591,8 @@ class PinnedReviewRenderer(unittest.TestCase):
                     coverage["run_with_coverage"](lambda: asyncio.run(review()), pr_reviewer.PRReviewer,
                                                   LocalModelTransport, evidence, invocation, context)
 
-                with patch.object(pr_reviewer, "get_git_provider_with_context", return_value=provider):
+                with patch.object(pr_reviewer, "get_git_provider_with_context", return_value=provider), \
+                        patch.dict(os.environ, {"GITHUB_OUTPUT": str(Path(temp) / "action-output")}):
                     coverage["run_with_review_context"](run, pr_reviewer, context,
                                                         FilePatchInfo, EDIT_TYPE, pr_processing)
                 self.assertEqual(len(requests), 1)
@@ -576,12 +606,18 @@ class PinnedReviewRenderer(unittest.TestCase):
                     self.assertEqual((proof["version"], proof["mode"]), (3, mode))
                     self.assertEqual(proof["files"][0]["status"], status)
                     self.assertEqual(proof["review"]["security_concerns"].strip(), "No")
+                    # The proof is bound to the exact Action output line this run wrote.
+                    lines = (line for line in (Path(temp) / "action-output").read_text().splitlines()
+                             if line.startswith("review="))
+                    self.assertEqual(len(list(lines)), 1)
+                    record = (Path(temp) / "action-output").read_text()
+                    self.assertEqual(json.loads(record.split("review=", 1)[1]), proof["review"])
 
     def test_actual_prompt_accounts_for_deletions_eof_renames_and_filtered_files(self):
         from jinja2 import Environment
         from pr_agent.algo import pr_processing
         from pr_agent.algo.types import EDIT_TYPE, FilePatchInfo
-        from pr_agent.tools import pr_reviewer
+        from pr_agent.commands import pr_reviewer
 
         context = {"mode": "full", "repository": "corp/example", "prNumber": 42, "head": "a" * 40,
                    "base": "b" * 40, "baseRef": "main", "checks": None, "threads": [],
@@ -670,61 +706,101 @@ class ReviewerRevisionGuard(unittest.TestCase):
         self.assertIsInstance(mismatch, RuntimeError)
 
 
-class ModelRouting(unittest.TestCase):
-    def setUp(self):
-        self.routes = {"openai/glm-5.3-flash": {
-            "model": "openai/glm-5.3-flash",
-            "api_base": "https://opencode.example/v1",
-            "key_env": "OPENCODE_API_KEY",
-            "headers": {"x-opencode-session": "pr-684"},
-        }}
-        self.env = {"OPENCODE_API_KEY": "go-key"}
+@unittest.skipUnless(find_spec("pr_agent"), "Run with the pinned PR-Agent image")
+class NativeBudgetScope(unittest.TestCase):
+    GO = "opencode_go/deepseek-v4.1-flash"
+    NATIVE = "openai/gpt-6.2-sol"
 
-    def test_route_points_the_request_at_the_selected_endpoint(self):
-        routed = coverage["route_request"](
-            {"model": "openai/glm-5.3-flash", "messages": [{"role": "user", "content": "ping"}]},
-            self.routes, self.env)
-        self.assertEqual(routed["model"], "openai/glm-5.3-flash")
-        self.assertEqual(routed["api_base"], "https://opencode.example/v1")
-        self.assertEqual(routed["api_key"], "go-key")
-        self.assertEqual(routed["extra_headers"], {"x-opencode-session": "pr-684"})
+    def test_go_review_recovers_one_bounded_timeout(self):
+        from openai import APITimeoutError
 
-    def test_an_unrouted_model_keeps_its_original_request(self):
-        request = {"model": "gpt-6.2-sol", "messages": []}
-        self.assertIs(coverage["route_request"](request, self.routes, self.env), request)
+        calls = []
 
-    def test_selected_route_replaces_upstream_credentials_and_gateway_session(self):
-        routed = coverage["route_request"](
-            {"model": "openai/glm-5.3-flash", "api_key": "request-key", "api_base": "https://request.example/v1",
-             "extra_headers": {"x-opencode-session": "request-session", "x-trace": "kept"}},
-            self.routes, self.env)
-        self.assertEqual(routed["api_key"], "go-key")
-        self.assertEqual(routed["api_base"], "https://opencode.example/v1")
-        self.assertEqual(routed["extra_headers"]["x-opencode-session"], "pr-684")
-        self.assertEqual(routed["extra_headers"]["x-trace"], "kept")
+        class Handler:
+            async def _get_completion(self, **request):
+                calls.append(request["timeout"])
+                if len(calls) == 1:
+                    raise APITimeoutError(request=None)
+                return "ok", "stop", None
 
-    def test_missing_selected_key_fails_even_when_the_upstream_request_has_a_key(self):
-        with self.assertRaisesRegex(ValueError, "OPENCODE_API_KEY"):
-            coverage["route_request"](
-                {"model": "openai/glm-5.3-flash", "api_key": "native-key"}, self.routes, {})
+            def _resolve_output_token_limit(self, model, openrouter_model):
+                return 32000
 
-    def test_native_review_keeps_medium_effort_and_summary_keeps_low_effort(self):
-        native = "openai/gpt-6.2-sol"
-        routes = {native: {"key_env": "OPENAI_API_KEY", "review_reasoning_effort": "medium"}}
-        request = {"model": native, "reasoning_effort": "low"}
-        env = {"OPENAI_API_KEY": "test-native-key"}
-        self.assertEqual(coverage["route_request"](request, routes, env)["reasoning_effort"], "low")
-        self.assertEqual(coverage["route_request"](
-            request, routes, {**env, "PR_AGENT_COVERAGE_PATH": "test-coverage.json"})["reasoning_effort"], "medium")
+        with coverage["native_budget_scope"](Handler, True):
+            result = asyncio.run(Handler()._get_completion(model=self.GO, timeout=180))
+        self.assertEqual(calls, [180, 120])
+        self.assertEqual(result, ("ok", "stop", None))
 
-    def test_the_table_is_read_from_the_environment_and_validated(self):
-        self.assertEqual(coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": ""}), {})
-        with self.assertRaises(ValueError):
-            coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": "{"})
-        with self.assertRaises(ValueError):
-            coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": "[]"})
-        parsed = coverage["model_routes"]({"PR_AGENT_MODEL_ROUTES": json.dumps(self.routes)})
-        self.assertEqual(parsed["openai/glm-5.3-flash"]["key_env"], "OPENCODE_API_KEY")
+    def test_go_summary_keeps_the_upstream_single_attempt(self):
+        from openai import APITimeoutError
+
+        calls = []
+
+        class Handler:
+            async def _get_completion(self, **request):
+                calls.append(request["timeout"])
+                raise APITimeoutError(request=None)
+
+            def _resolve_output_token_limit(self, model, openrouter_model):
+                return 6000
+
+        with coverage["native_budget_scope"](Handler, False):
+            with self.assertRaises(APITimeoutError):
+                asyncio.run(Handler()._get_completion(model=self.GO, timeout=180))
+        self.assertEqual(calls, [180])
+
+    def test_native_review_gets_medium_effort_and_a_bounded_output_cap(self):
+        seen = []
+
+        class Handler:
+            async def _get_completion(self, **request):
+                seen.append(request)
+                return "ok", "stop", None
+
+            def _resolve_output_token_limit(self, model, openrouter_model):
+                return 32000
+
+        with coverage["native_budget_scope"](Handler, True):
+            self.assertEqual(Handler()._resolve_output_token_limit(self.NATIVE, None), 12000)
+            asyncio.run(Handler()._get_completion(model=self.NATIVE, timeout=180, reasoning_effort="low"))
+        self.assertEqual(seen[0]["reasoning_effort"], "medium")
+
+    def test_native_summary_keeps_low_effort_and_the_configured_cap(self):
+        seen = []
+
+        class Handler:
+            async def _get_completion(self, **request):
+                seen.append(request)
+                return "ok", "stop", None
+
+            def _resolve_output_token_limit(self, model, openrouter_model):
+                return 6000
+
+        with coverage["native_budget_scope"](Handler, False):
+            self.assertEqual(Handler()._resolve_output_token_limit(self.NATIVE, None), 6000)
+            asyncio.run(Handler()._get_completion(model=self.NATIVE, timeout=180, reasoning_effort="low"))
+        self.assertEqual(seen[0]["reasoning_effort"], "low")
+
+
+class ActionOutputCapture(unittest.TestCase):
+    def test_one_record_is_required(self):
+        parse = coverage["parse_action_output"]
+        self.assertEqual(parse('review={"merge_recommendation":"no_concerns_found"}\n'),
+                         {"merge_recommendation": "no_concerns_found"})
+        for segment in ('review={}\nreview={}\n', '', 'other={}\n', 'review=\n'):
+            with self.subTest(segment=segment), self.assertRaises(ValueError):
+                parse(segment)
+
+    def test_non_finite_or_non_object_records_are_rejected(self):
+        parse = coverage["parse_action_output"]
+        for segment in ('review={"a":NaN}\n', 'review={"a":Infinity}\n', 'review=[]\n', 'review=null\n'):
+            with self.subTest(segment=segment), self.assertRaises(ValueError):
+                parse(segment)
+
+    def test_canonical_json_distinguishes_integers_from_floats(self):
+        canonical = coverage["canonical_json"]
+        self.assertNotEqual(canonical({"thread_id": 11}), canonical({"thread_id": 11.0}))
+        self.assertEqual(canonical({"b": 1, "a": 2}), canonical({"a": 2, "b": 1}))
 
 
 @unittest.skipUnless(find_spec("pr_agent"), "Run with the pinned PR-Agent image")
@@ -738,13 +814,8 @@ class PinnedPublisherRouting(unittest.TestCase):
         from pr_agent.config_loader import get_settings
         from pr_agent.servers import github_action_runner
 
-        go = "openai/deepseek-v4.1-flash"
+        go = "opencode_go/deepseek-v4.1-flash"
         native = "openai/gpt-6.2-sol"
-        routes = {
-            go: {"api_base": "https://go.example/v1", "key_env": "OPENCODE_GO_API_KEY",
-                 "review_timeout_retry_seconds": 120, "headers": {"x-opencode-session": "test-session"}},
-            native: {"api_base": "https://api.example/v1", "key_env": "OPENAI_API_KEY"},
-        }
         cases = (
             ("transient review timeout", True, None, [(go, 180), (go, 120)]),
             ("persistent review timeout", True, "timeout", [(go, 180), (go, 120), (native, 180)]),
@@ -760,7 +831,7 @@ class PinnedPublisherRouting(unittest.TestCase):
                     settings = {"model": go, "fallback_models": [native], "ai_timeout": initial_timeout,
                                 "num_retries": 1, "retry_same_model_on_timeout": False}
                     env = {"OPENAI_API_KEY": "test-native-key", "OPENCODE_GO_API_KEY": "test-go-key",
-                           "PR_AGENT_MODEL_ROUTES": json.dumps(routes), "PR_AGENT_REVIEW_CONTEXT_PATH": "",
+                           "OPENCODE_GO_API_BASE": "https://go.example/v1", "PR_AGENT_REVIEW_CONTEXT_PATH": "",
                            "PR_AGENT_COVERAGE_PATH": str(Path(temp) / "coverage.json") if review else "",
                            "PR_AGENT_COVERAGE_INVOCATION": "initial", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1"}
 
@@ -768,7 +839,7 @@ class PinnedPublisherRouting(unittest.TestCase):
                         model = request["model"]
                         chunk = request["messages"][-1]["content"]
                         requests.append((chunk, model, request["timeout"]))
-                        http_request = Request("POST", request["api_base"] + "/chat/completions")
+                        http_request = Request("POST", "https://provider.example/v1/chat/completions")
                         slow_go = model == go and chunk == "slow"
                         first_slow_go = sum(item[:2] == ("slow", go) for item in requests) == 1
                         if slow_go and (first_slow_go or retry_failure == "timeout"):
@@ -815,44 +886,55 @@ class PinnedPublisherRouting(unittest.TestCase):
                     self.assertEqual([(model, timeout) for chunk, model, timeout in requests if chunk == "slow"],
                                      expected)
 
-    def test_recovered_single_chunk_is_publishable_without_single_request_coverage(self):
+    def test_recovered_single_chunk_binds_transport_and_withholds_without_publication(self):
         from httpx import Request
         from openai import APITimeoutError
         from pr_agent.algo.ai_handlers import litellm_ai_handler
         from pr_agent.servers import github_action_runner
-        from pr_agent.tools import pr_reviewer
+        from pr_agent.commands import pr_reviewer
 
-        model = "openai/deepseek-v4.1-flash"
-        route = {"api_base": "https://go.example/v1", "key_env": "OPENCODE_GO_API_KEY",
-                 "review_timeout_retry_seconds": 120}
+        model = "opencode_go/deepseek-v4.1-flash"
+
+        class PinnedReviewer(StubReviewer):
+            def _prepare_pr_review(self):
+                self._validate_review_schema({})
+                review = {"merge_recommendation": "no_concerns_found"}
+                self._pending_sink_output = ("review", review, "")
+                pr_reviewer.github_action_output({"review": review})
+                return "published ordinary review"
+
         async def complete(_handler, **request):
             requests.append(request["timeout"])
             if time_out_first and len(requests) == 1:
-                raise APITimeoutError(Request("POST", request["api_base"] + "/chat/completions"))
+                raise APITimeoutError(Request("POST", "https://go.example/v1/chat/completions"))
             return "valid review", "stop", None
 
         async def review():
-            reviewer = StubReviewer("stop", RENDERED)
+            reviewer = PinnedReviewer("stop", RENDERED)
             reviewer.schema_valid = True
             reviewer.prediction = await reviewer._get_prediction(model)
             self.assertEqual(reviewer.prediction, "valid review")
             self.assertEqual(reviewer._prepare_pr_review(), "published ordinary review")
 
-        for time_out_first in (False, True):
+        for time_out_first, reasons in ((False, ["publish_missing"]), (True, ["calls=2"])):
             with self.subTest(time_out_first=time_out_first), tempfile.TemporaryDirectory() as temp:
                 requests = []
                 path = Path(temp) / "review.json"
-                env = {"OPENCODE_GO_API_KEY": "test-go-key", "PR_AGENT_MODEL_ROUTES": json.dumps({model: route}),
+                env = {"OPENCODE_GO_API_KEY": "test-go-key", "OPENCODE_GO_API_BASE": "https://go.example/v1",
                        "PR_AGENT_COVERAGE_PATH": str(path), "PR_AGENT_REVIEW_CONTEXT_PATH": "",
-                       "PR_AGENT_COVERAGE_INVOCATION": "initial", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1"}
-                with patch.dict(os.environ, env), patch.object(github_action_runner, "main", lambda: asyncio.run(review())), \
-                        patch.object(pr_reviewer, "PRReviewer", StubReviewer), \
+                       "PR_AGENT_COVERAGE_INVOCATION": "initial", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
+                       "GITHUB_OUTPUT": str(Path(temp) / "action-output")}
+                with patch.dict(os.environ, env), \
+                        patch.object(github_action_runner, "main", lambda: asyncio.run(review())), \
+                        patch.object(pr_reviewer, "PRReviewer", PinnedReviewer), \
+                        patch.object(pr_reviewer, "github_action_output", github_action_output), \
                         patch.object(litellm_ai_handler, "LiteLLMAIHandler", StubHandler), \
                         patch.object(StubHandler, "_resolve_output_token_limit", create=True), \
                         patch.object(StubHandler, "_get_completion", complete):
                     coverage["main"]()
                 self.assertEqual(requests, [180, 120] if time_out_first else [180])
-                self.assertEqual(path.exists(), not time_out_first)
+                self.assertFalse(path.exists())
+                self.assertEqual(json.loads(path.with_suffix(".withheld.json").read_text())["reasons"], reasons)
 
     def test_publisher_workflow_has_no_duplicate_environment_keys(self):
         import yaml
@@ -866,7 +948,7 @@ class PinnedPublisherRouting(unittest.TestCase):
         names = [key.value for key, _ in review_env.value]
         self.assertEqual(len(names), len(set(names)), names)
 
-    def test_summary_entrypoint_routes_both_models_on_in_run_fallback(self):
+    def test_summary_entrypoint_uses_native_prefixes_on_in_run_fallback(self):
         from httpx import Request, Response
         from litellm import ModelResponse
         from openai import RateLimitError
@@ -875,19 +957,13 @@ class PinnedPublisherRouting(unittest.TestCase):
         from pr_agent.config_loader import get_settings
         from pr_agent.servers import github_action_runner
 
-        go = "openai/deepseek-v4.1-flash"
+        go = "opencode_go/deepseek-v4.1-flash"
         native = "openai/gpt-6.2-sol"
-        routes = {
-            go: {"model": go, "api_base": "https://go.example/v1", "key_env": "OPENCODE_GO_API_KEY",
-                 "headers": {"x-opencode-session": "test-session"}},
-            native: {"model": native, "api_base": "https://api.openai.com/v1", "key_env": "OPENAI_API_KEY",
-                     "max_output_tokens": 12000, "review_reasoning_effort": "medium"},
-        }
         env = {"OPENAI_API_KEY": "test-native-key", "OPENCODE_GO_API_KEY": "test-go-key",
-               "PR_AGENT_MODEL_ROUTES": json.dumps(routes), "PR_AGENT_COVERAGE_PATH": "",
+               "OPENCODE_GO_API_BASE": "https://go.example/v1", "PR_AGENT_COVERAGE_PATH": "",
                "PR_AGENT_REVIEW_CONTEXT_PATH": ""}
 
-        for primary, fallback in [(go, native), (native, go)]:
+        for primary, fallback in ((go, native), (native, go)):
             with self.subTest(primary=primary):
                 requests = []
                 reserves = {}
@@ -901,7 +977,7 @@ class PinnedPublisherRouting(unittest.TestCase):
 
                 def run():
                     handler = LiteLLMAIHandler()
-                    reserves.update((model, handler.get_output_token_reserve(model, 1000)) for model in routes)
+                    reserves.update((model, handler.get_output_token_reserve(model, 1000)) for model in (go, native))
 
                     async def predict(model):
                         return await handler.chat_completion(model=model, temperature=0, system="system", user="user")
@@ -915,16 +991,8 @@ class PinnedPublisherRouting(unittest.TestCase):
                     coverage["main"]()
                     self.assertIs(LiteLLMAIHandler._get_completion, complete)
                 self.assertEqual([request["model"] for request in requests], [primary, primary, fallback])
-                self.assertEqual(reserves, {go: 32000, native: 12000})
-                for request in requests:
-                    route = routes[request["model"]]
-                    self.assertEqual(request["api_base"], route["api_base"])
-                    self.assertEqual(request["api_key"], env[route["key_env"]])
-                    self.assertEqual(request.get("extra_headers", {}).get("x-opencode-session"),
-                                     (route.get("headers") or {}).get("x-opencode-session"))
-                    self.assertEqual(request.get("max_completion_tokens", request.get("max_tokens")),
-                                     reserves[request["model"]])
-
+                # A summary keeps the configured budget on both native prefixes.
+                self.assertEqual(reserves, {go: 32000, native: 32000})
 
 if __name__ == "__main__":
     unittest.main()
