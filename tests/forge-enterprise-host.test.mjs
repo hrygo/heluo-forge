@@ -34,9 +34,17 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   bundles ??= (() => {
     const output = mkdtempSync(join(tmpdir(), 'forge-host-artifacts-'));
     process.on('exit', () => rmSync(output, { recursive: true, force: true }));
-    return Object.fromEntries([...consumers, 'forge-enterprise-bundle', 'older-enterprise', 'older-engineering', 'older-devops', 'older-gitee'].map((name) => [name, buildBundle({
-      entry: `@heluo/${name.replace(/^older-/u, 'forge-')}`, destination: join(output, name),
-      ...(name.startsWith('older-') ? { version: '0.0.9' } : {}),
+    // older-* 用当前名 + 0.0.9 版本模拟「同一组件的旧版本安装」；改名后旧 npm 名
+    // 会被宿主视为无关包，无法再表达版本错配场景。
+    const legacyEntries = {
+      'older-enterprise': 'forge-enterprise-bundle',
+      'older-engineering': 'forge-engineering-bundle',
+      'older-devops': 'forge-plugin-devops',
+      'older-gitee': 'forge-plugin-gitee',
+    };
+    return Object.fromEntries([...consumers, 'forge-enterprise-bundle', ...Object.keys(legacyEntries)].map((name) => [name, buildBundle({
+      entry: `@heluo/${legacyEntries[name] ?? name}`, destination: join(output, name),
+      ...(legacyEntries[name] !== undefined ? { version: '0.0.9' } : {}),
     })]));
   })();
   const root = mkdtempSync(join(tmpdir(), 'forge-foundation-host-'));
