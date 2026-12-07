@@ -188,8 +188,9 @@
   if (query.get('dark') === '1') document.documentElement.dataset.theme = 'dark';
 
   const actions = new Map([
+    ['download', ['下载更新', '发现新版本，点击即可开始下载安装包。']],
     ['install', ['安装更新', '安装时会退出应用。请先完成当前任务。']],
-    ['locate-nsis', ['查看安装包', '退出应用后，请在安装器中确认原安装范围和位置。']],
+    ['locate-nsis', ['打开安装包所在文件夹', '无法自动完成安装，请先退出小原办公，再运行安装包覆盖当前安装目录。']],
     ['locate-managed', ['查看安装包', '此更新需要管理员维护。请先保留旧版交付归档，不要自行覆盖安装目录。']],
     ['locate-package', [packageVersion ? `查看${packageVersion} 安装包` : '查看安装包']],
     ['open-dmg', ['打开安装包', '打开安装包后，按系统提示安装。']],
@@ -207,11 +208,14 @@
     ['permission', '系统未授予安装权限。重试时请按系统提示授权。'],
     ['record', '暂时无法保存更新状态。请稍后重试。'],
     ['rollback', '无法保留旧版回滚归档。请确认磁盘空间与目录权限后重试。'],
+    ['disk', '磁盘空间不足，请清理空间后重试。'],
   ]);
   const problemDetail = problemDetails.get(query.get('problem'));
   const phases = new Map([
+    ['available', [expanded ? '发现新版本' : '有可用更新', `发现新版本${version}`, readyDetail]],
+    ['downloading', ['正在下载更新', `正在下载${version}`, '下载完成后将提醒您安装。']],
     ['ready', [expanded ? '有可用更新' : '更新待安装', `小原办公${version} 已下载`, readyDetail]],
-    ['download-error', ['更新下载失败', query.get('needsPackage') === '1' ? '安装包需要重新下载' : '更新下载失败', '请检查网络连接后重试下载。']],
+    ['download-error', ['更新下载失败', query.get('needsPackage') === '1' ? '安装包需要重新下载' : '更新下载失败', problemDetail ?? '请检查网络连接后重试下载。']],
     ['open-error', ['更新待安装', '无法打开安装包', problemDetail ?? (canLocate ? '也可在文件管理器中查看安装包。' : '稍后可从这里重试打开。')]],
     ['opened', ['更新待安装', '已打开安装包', '先完成当前任务，退出后按系统提示安装。']],
     ['apply-error', ['更新安装未完成', '更新安装未完成', problemDetail ?? '请完成当前任务后重新处理更新。']],

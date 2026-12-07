@@ -3266,15 +3266,16 @@ test('the update notice opens from the tray and from its shortcut, each only onc
   };
   // Still downloading: there is nothing to open, from the tray or from the keyboard.
   assert.equal(press({ alt: true, meta: true, key: 'u' }), false);
-  assert.equal(fx.trays[0].menu.some(({ label }) => label === '版本与更新'), false);
+  assert.equal(fx.trays[0].menu.some(({ accelerator }) => accelerator === 'CommandOrControl+Alt+U'), false);
   assert.equal(fx.views.length, 1);
   pending.resolve({ status: 'ready', available: { version: '0.3.0', force: false } });
   await tick();
-  assert.equal(fx.trays[0].menu.find(({ label }) => label === '版本与更新').accelerator, 'CommandOrControl+Alt+U');
+  assert.equal(fx.trays[0].menu.find(({ label }) => label === '更新待安装 v0.3.0').accelerator, 'CommandOrControl+Alt+U');
+  assert.equal(fx.trays[0].menu.some(({ label }) => label === '检查更新'), false);
 
   // From the tray: a closed window comes back with the notice expanded and focused.
   window.close();
-  fx.trays[0].menu.find(({ label }) => label === '版本与更新').click();
+  fx.trays[0].menu.find(({ label }) => label === '更新待安装 v0.3.0').click();
   await tick();
   assert.equal(window.visible, true);
   assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.expanded, '1');
@@ -3297,7 +3298,7 @@ test('the update notice opens from the tray and from its shortcut, each only onc
   fx.emitThemeUpdated(true);
   await tick();
   await tick();
-  assert.equal(fx.trays[0].menu.some(({ label }) => label === '版本与更新'), false);
+  assert.equal(fx.trays[0].menu.some(({ accelerator }) => accelerator === 'CommandOrControl+Alt+U'), false);
   window.close();
   assert.equal(press({ alt: true, meta: true, key: 'u' }), false);
   assert.equal(fx.views[1].visible, false);
@@ -3323,15 +3324,16 @@ test('a ready update appears in the foreground without stealing focus and defers
   assert.equal(fx.windows[0].page.webContents.getURL(), LAUNCH);
   signalUpdate(fx, 'snooze');
   await tick();
-  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.expanded, '0');
+  assert.equal(fx.views[1].visible, false);
 
   const reopened = world(t, { updatePage, updateStatePath, updater, now });
   await reopened.shell.outcome;
   await tick();
-  assert.equal(reopened.views[1]?.webContents.fileLoads.at(-1).query.expanded, '0');
+  assert.notEqual(reopened.views[1]?.visible, true);
   time += 24 * 60 * 60 * 1_000;
   reopened.windows[0].own.focus();
   await tick();
+  assert.equal(reopened.views[1].visible, true);
   assert.equal(reopened.views[1].webContents.fileLoads.at(-1).query.expanded, '1');
 });
 
@@ -3413,7 +3415,7 @@ test('a theme change during keyboard opening preserves the pending notice focus 
     const loaded = loadFile(path, options);
     return options.query.dark === '0' && options.query.expanded === '1' ? opened.promise : loaded;
   };
-  const focusCount = notice.focusCount;
+  const focusCount = notice.focusCount ?? 0;
   // Ctrl+Alt+U: this world runs on Linux.
   fx.windows[0].page.webContents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', alt: true, control: true, key: 'u' });
   fx.emitThemeUpdated(true);
@@ -3465,11 +3467,11 @@ test('a download retry rechecks the offer, reflects a new required policy, and k
   const fx = world(t, { updatePage: '/brand/update.html', updater });
   await fx.shell.outcome;
   await tick();
-  const view = fx.views[1].webContents;
-  assert.equal(view.fileLoads.at(-1).query.expanded, '0');
-  assert.equal(view.fileLoads.at(-1).query.phase, 'download-error');
-  signalUpdate(fx, 'toggle');
+  assert.notEqual(fx.views[1]?.visible, true);
+  fx.trays[0].menu.find(({ label }) => label === '更新未完成，点击处理').click();
   await tick();
+  const view = fx.views[1].webContents;
+  assert.equal(view.fileLoads.at(-1).query.phase, 'download-error');
   version = '0.4.0';
   signalUpdate(fx, 'primary');
   await tick();
@@ -4918,9 +4920,18 @@ test('periodic background check and tray manual check detect updates and report 
   await new Promise((r) => setTimeout(r, 60));
   assert.ok(checks >= 3, 'periodic timer checks for updates in background');
   const notice = fx.views[1].webContents;
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
+  assert.equal(notice.fileLoads.at(-1).query.version, '0.3.0');
+  assert.equal(notice.fileLoads.at(-1).query.primary, 'download');
+  assert.equal(fx.trays[0].menu.filter(({ label }) => label === '检查更新' || label?.startsWith('发现新版本')).length, 1);
+  assert.ok(fx.trays[0].menu.some(({ label }) => label === '发现新版本 v0.3.0'));
+
+  signalUpdate(fx, 'primary');
+  await tick();
   assert.equal(notice.fileLoads.at(-1).query.phase, 'ready');
   assert.equal(notice.fileLoads.at(-1).query.version, '0.3.0');
   assert.equal(notice.fileLoads.at(-1).query.primary, 'install');
+  assert.ok(fx.trays[0].menu.some(({ label }) => label === '更新待安装 v0.3.0'));
 });
 
 test('periodic check skips when update is already ready and does not show download-error on network failure', async (t) => {
@@ -4960,13 +4971,13 @@ test('periodic check skips when update is already ready and does not show downlo
   assert.ok(checks >= 2, 'periodic check ran at least once');
   assert.equal(fx.views[1], undefined, 'periodic check failure must not surface download-error notice');
 
-  // Once an available update is staged (updateReady === true), further periodic ticks skip checkForUpdates.
+  // Once an available update is offered (updateAvailable === true), further periodic ticks skip checkForUpdates.
   shouldFail = false;
   await new Promise((r) => setTimeout(r, 50));
-  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.phase, 'ready');
-  const checksWhenReady = checks;
+  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.phase, 'available');
+  const checksWhenAvailable = checks;
   await new Promise((r) => setTimeout(r, 60));
-  assert.equal(checks, checksWhenReady, 'periodic check must skip when updateReady is already true');
+  assert.equal(checks, checksWhenAvailable, 'periodic check must skip when updateAvailable is already true');
 });
 
 test('forced update hides tray manual check and status page renders rollback problem on prep failure', async (t) => {
@@ -4997,4 +5008,71 @@ test('forced update hides tray manual check and status page renders rollback pro
 
   const statusHtml = readFileSync(resolve('services/forge-desktop/resources/status.html'), 'utf8');
   assert.ok(statusHtml.includes("['rollback', '无法保留旧版回滚归档，请确认磁盘空间与目录权限后重试。']"));
+});
+
+test('collapsing notice during download still auto-expands on ready, retry switches to downloading, and opened updates tray label', async (t) => {
+  let resolveDownload;
+  let failDownload = true;
+  let checkCount = 0;
+  const updater = {
+    getState: () => ({ status: 'idle', currentVersion: '0.2.0', downloadedPath: null }),
+    getAction: () => (checkCount >= 2 ? 'open-dmg' : null),
+    getScopeKey: () => 'https://update.corp.example|stable',
+    checkForUpdates: async () => {
+      checkCount += 1;
+      if (checkCount === 1) return { status: 'idle' };
+      return { status: 'available', available: { version: '0.3.0', force: false } };
+    },
+    downloadUpdate: () => new Promise((resolve) => {
+      if (failDownload) {
+        resolve({ status: 'error', error: { code: 'UPDATE_DOWNLOAD_FAILED' } });
+        return;
+      }
+      resolveDownload = resolve;
+    }),
+    openUpdatePackage: async () => ({ action: 'open-dmg', path: '/tmp/app.dmg' }),
+  };
+
+  const fx = world(t, {
+    platform: 'darwin',
+    appVersion: '0.2.0',
+    updatePage: '/brand/update.html',
+    updateStatePath: join(temp(t), 'updates', 'notice.json'),
+    updateCheckIntervalMs: 0,
+    updater,
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  await tick();
+
+  // Trigger manual check -> available.
+  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  await new Promise((r) => setTimeout(r, 20));
+  const notice = fx.views[1].webContents;
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
+
+  // First download fails -> download-error.
+  signalUpdate(fx, 'primary');
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'download-error');
+
+  // Retry download -> immediately switches to downloading, then user collapses notice.
+  failDownload = false;
+  signalUpdate(fx, 'primary');
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'downloading');
+  signalUpdate(fx, 'toggle');
+  await tick();
+  assert.equal(fx.views[1].visible, false);
+
+  // Download completes -> auto-expands ready notice even though collapsed during download.
+  resolveDownload({ status: 'ready', available: { version: '0.3.0', force: false }, downloadedPath: '/tmp/app.dmg' });
+  await tick();
+  assert.equal(fx.views[1].visible, true);
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'ready');
+
+  // Opening dmg transitions to opened and keeps tray label as 更新待安装 v0.3.0.
+  signalUpdate(fx, 'primary');
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'opened');
+  assert.ok(fx.trays[0].menu.some(({ label }) => label === '更新待安装 v0.3.0'));
 });

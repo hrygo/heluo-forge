@@ -30,7 +30,7 @@ import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
 import { childEnvironment, readLoginEnvironment } from './shell-env.mjs';
-import { applyWindowsZipUpdate, createUpdater, detectWindowsInstallKind, isDedicatedAppDir, readUpdateConfig, readWindowsInstallScope } from './updater.mjs';
+import { applyWindowsZipUpdate, createUpdater, detectWindowsInstallKind, isDedicatedAppDir, readUpdateConfig, readWindowsInstallScope, windowsInstallerSpawnOptions } from './updater.mjs';
 
 /**
  * The one profile the shell owns, under `$DSH_HOME/profiles/`. Not `web`: that
@@ -116,6 +116,7 @@ async function resolveUpdater(trustedPackageDir) {
     currentVersion: electron.app.getVersion(),
     platform: process.platform,
     installKind,
+    nsisInstallDir: process.platform === 'win32' && installKind === 'nsis' ? dirname(process.execPath) : null,
     resolveNsisScope: async () => {
       const metadata = JSON.parse(readFileSync(join(electron.app.getAppPath(), 'package.json'), 'utf8'));
       return readWindowsInstallScope({ guid: metadata.heluoUpgradeGuid, execPath: process.execPath });
@@ -275,7 +276,8 @@ async function main() {
     },
     applyZipUpdate: (zipPath, { beforeHandoff }) => applyWindowsZipUpdate({ zipPath, beforeHandoff }),
     spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
-      const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
+      const { args: spawnArgs, options: spawnOpts } = windowsInstallerSpawnOptions(installerPath, args);
+      const child = spawn(installerPath, spawnArgs, { detached: true, stdio: 'ignore', ...spawnOpts });
       child.once('error', reject);
       child.once('spawn', () => {
         child.unref();
