@@ -61,7 +61,7 @@
 
 ### CLI 入口（`bin/heluo-forge.mjs`）
 
-包清单在 `bin.heluo-forge` 导出 `bin/heluo-forge.mjs`，提供只读身份查询（`auth whoami`）、令牌读取/回环桥请求（`auth token`）及管理员客户端密钥预置（`client-secret set|replace`）。终端默认经 [`services/forge-cli-launcher`](../../services/forge-cli-launcher/README.md) 解析选定安装后调用，用法见[凭据接入指南](docs/credential-access.md)。
+包清单在 `bin.heluo-forge` 导出 `bin/heluo-forge.mjs`，提供只读身份查询（`auth whoami`）、令牌读取/回环桥请求（`auth token`）及管理员客户端密钥预置（`client-secret set|replace`）。终端默认经 `services/forge-cli-launcher` 解析选定安装后调用，用法见[凭据接入指南](docs/credential-access.md)。
 
 各轴的修改落在所属模块；`service.mjs` 负责装配，不持有其他模块的业务状态。
 
@@ -237,7 +237,7 @@ git diff --check
 ## 关联
 
 - 实施 issue：[issue #13](https://github.com/hrygo/heluo-forge/issues/13)
-- 详细设计：[IAM 详细设计](../../docs/design/plugins/forge-iam.md)
-- 官方行禁用：[企业通用底座设计](../../docs/design/plugins/forge-enterprise.md)
-- IAM 询问函：[跨团队确认询问函 §4.2](../../docs/collaboration/team-confirmation-letters.md#42-iam-团队询问函)
-- 实测边界：[IAM 实现与验证记录](../../docs/design/verification/forge-iam.md)
+- 详细设计：`docs/design/plugins/forge-iam.md`
+- 官方行禁用：`docs/design/plugins/forge-enterprise.md`
+- IAM 询问函：`docs/collaboration/team-confirmation-letters.md` §4.2
+- 实测边界：`docs/design/verification/forge-iam.md`

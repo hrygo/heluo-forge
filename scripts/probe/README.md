@@ -109,7 +109,9 @@ DSH_BIN=/path/to/dsh FORGE_EXPERTS_TARGET=web node scripts/probe/run-forge-exper
 
 在临时工作区生成 `@heluo/forge-experts` 夹具、走真实构建器打包并离线安装至隔离 `DSH_HOME`，依次验证包体闭包、浏览器单 bundle 契约、目标 profile 补丁装配（`webServer`/`connection`/`storageDomain`/`ui-settings`/`ui-input-trigger`）及真实 `storageDomain` 跨重启偏好回读。
 
-- 退出码：`0` 全 PASS、`1` 存在 FAIL、`2` 存在 `BLOCKED`/`NOT RUN`（如宿主版本与 `.dsh-version` 不一致时 `target-version-pin` 记 `NOT RUN`，或 `FORGE_EXPERTS_TARGET=desktop` 记 `BLOCKED`）。结果写入 `$TMPDIR/forge-experts-host-preflight-<pid>-<ts>.json` 并在退出时校验工作区未变更。
+- **版本纪律**：宿主接缝与独立 profile 的行为**不锁定宿主版本**——`--version` 与 `.dsh-version` 不一致时仍继续取证，并把目标版本一致性单列为 `target-version-pin`（不符记 `NOT RUN`）；其它版本的 `PASS` 只证明同构接缝，不冒充目标版本证据。`FORGE_EXPERTS_TARGET=desktop` 目前只校验 `DSH_APP` 存在性并记 `BLOCKED`。
+- **证据边界**：`storageDomain` 由宿主自带的 `@deepseek-ai/dsh-storage`、`dsh-storage-json`、`dsh-storage-domain` 原样装配，`DomainSpec` 校验、`Domain.table`／`KvTable` 语义与重启回读都走真实实现；夹具只按真实签名 `provide` `webServer` 与 `connection` 两项**替身**，因此路由、SSE 与卸载项证明的是夹具在真实 Cordis 下的装配、鉴权与清理，不替代目标宿主自带 webserver/connection 的端到端验收。宿主未提供 `storageDomain` 时，`host-storage-domain-restart-readback` 记 `NOT RUN` 并注明 `storageKind`。
+- 退出码：`0` 全 PASS、`1` 存在 FAIL、`2` 存在 `BLOCKED`/`NOT RUN`。结果写入 `$TMPDIR/forge-experts-host-preflight-<pid>-<ts>.json`，临时工作区在退出时删除，并在 `finally` 中核对工作区未变更。
 
 ---
 

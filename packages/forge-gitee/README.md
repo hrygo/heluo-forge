@@ -1,6 +1,6 @@
 # @heluo/forge-gitee
 
-状态：可用（本地实现与离线用例全绿；只读字段投影与 argv 形状已按实测规格 [docs/contracts/gh-cli-spec.md](../../docs/contracts/gh-cli-spec.md) 对齐；真实企业凭据、写命令与双端宿主实机验收见[边界与未验范围](#边界与未验范围)及[实现与验证记录](../../docs/design/plugins/forge-gitee.md#实现与验证记录)）。
+状态：可用（本地实现与离线用例全绿；只读字段投影与 argv 形状已按实测规格 [docs/contracts/gh-cli-spec.md](../../docs/contracts/gh-cli-spec.md) 对齐；真实企业凭据、写命令与双端宿主实机验收见[未验（NOT RUN）](#未验not-run)及[实现与验证记录](../../docs/design/plugins/forge-gitee.md#实现与验证记录)）。
 
 > 河洛（Heluo Forge）Gitee 代码托管与研发交付扩展：作为仓库、Issue、PR 事实的唯一来源，向宿主提供 11 个固定枚举工具（3 读 + 1 只读判定 + 1 版本快照 + 4 受控写 + 2 本地/远端 git）与 Web 设置页。
 
@@ -102,7 +102,25 @@ node --test tests/bundle-gitee.test.mjs tests/plugin-patch-layers.test.mjs tests
 
 - 关键测试文件涵盖 `entry.test.mjs`、`config.test.mjs`、`config-access.test.mjs`、`http.test.mjs`、`faces-rebuild.test.mjs`、`client-shape.test.mjs`、`cli.test.mjs`、`adapter.test.mjs`、`read.test.mjs`、`actions.test.mjs`、`git.test.mjs`、`session.test.mjs`、`review.test.mjs`、`delivery.test.mjs`、`snapshot.test.mjs`、`coexistence.test.mjs`、`patch-mount.test.mjs`、`host-contract.test.mjs` 等。
 
-## 边界与未验范围
+## 证据表
 
-- **已知规格差异（待企业复测）**：`issue view --json` 与 `repo list --json` 存在个别字段与实测规格差异（如 `issue view` 无 `updated_at`/`web_url` 时会按保守语义降级 `unknown`），后续按企业实测仅收敛 `src/gitee-adapter.mjs` 投影表。
-- **未验范围**：企业真实写命令（argv、鉴权与权限模型）、Windows 与银河麒麟 aarch64 真机行为、真实 Web 外壳设置页渲染与真实 profile 装入/重启/回滚闭环，以及持久审计与组织信封联调，均以[实现与验证记录](../../docs/design/plugins/forge-gitee.md#实现与验证记录)为准。
+来源类型沿用 `buildEvidence()` 的词表：`none` 表示未调用任何 CLI（纯离线），`policy-only` 表示只经策略门禁、未触达远端。目标对象为本仓库离线工程，不含企业实例。
+
+| # | 命令 | 时间 | 宿主版本 | 目标对象 | 来源类型 | 结论 |
+|---|---|---|---|---|---|---|
+| 1 | `pnpm check`（文档 + 仓库 + `node --test` 全量） | 2026-10-29 | 0.2.1-rc.2 | 本仓库离线 | none | 通过（1391 例，0 失败、0 跳过；`docs`、`repo` 检查在链内） |
+| 2 | `node --test "packages/forge-gitee/test/*.test.mjs"` | 2026-10-29 | 0.2.1-rc.2 | 本仓库离线 | policy-only | 171 例通过，无跳过 |
+| 3 | `node scripts/check-docs.mjs` / `node scripts/check-repo.mjs` | 2026-10-29 | — | 本仓库 | none | 通过 |
+| 4 | `buildBundle({ entry: '@heluo/forge-gitee' })` | 2026-10-29 | — | 构建产物 | none | 26 个打包条目，依赖闭包为真实版本 |
+| 5 | `node --test "tests/bundle-gitee.test.mjs"` | 2026-10-29 | — | 安装单元 | none | 通过（闭包 / 白名单 / 入口逐字节一致 / 登记） |
+| 6 | `dsh --profile web --patch packages/forge-gitee/cordis.patch.yml --dump-config` | 2026-10-29 | 0.2.1-rc.2 | 本机 profile | none | 装配可见；写入面执行归主流程（见下方 NOT RUN） |
+
+## 未验（NOT RUN）
+
+- **企业 CLI 联调**：`issue view --json` 与 `repo list --json` 的个别字段仍与实测规格有差异（如 `issue view` 取不到 `updated_at`/`web_url` 时按保守语义降级 `unknown`）；真实企业凭据、写命令的 argv、鉴权与权限模型、CLI 版本未在本机实机跑过。后续按企业实测仅收敛 `src/gitee-adapter.mjs` 的投影表与剥壳。
+- **Windows 与银河麒麟 aarch64 真机**：包装脚本拒绝、路径与主机校验由离线用例（注入平台与假环境）覆盖，不是实机证据。
+- **真实 profile 装入/重启与回滚执行（AC-8 / AC-10）**：`dsh plugin add` 之后的重启、`--dump-config` 复核、装后工具面在真实会话可见，均未执行；回滚步骤已在[回滚](#回滚)一节写明，装配证据见 `test/patch-mount.test.mjs`。
+- **真实凭据、持久审计与组织信封**：审计默认内存 sink，属联调级证据；持久 sink 与组织信封签发属企业环境验证。
+- **设置页真实外壳渲染**：`client.js` 装载、分区注册与三层读面由 `test/client-shape.test.mjs`、`scripts/check-client-module.mjs` 与 `tests/ui-contract.test.mjs` 离线覆盖，未在真实 Web 外壳中打开验证。
+
+以上范围的取证状态以[实现与验证记录](../../docs/design/plugins/forge-gitee.md#实现与验证记录)为准。
