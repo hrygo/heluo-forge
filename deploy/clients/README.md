@@ -66,17 +66,16 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ## 内网下载站
 
-统一构建的 `site` 作业将草稿 Release 产物组装为 `heluo-forge-site-<tag>.zip` 及回执 `heluo-forge-site-<tag>.receipt.json`。站点包解压后的目录布局如下：
+统一构建的 `site` 作业在 `employee` 与 `desktop-windows` 完成后，将草稿 Release 上的 Windows EXE 产物组装为 `heluo-forge-site-<tag>.zip` 及回执 `heluo-forge-site-<tag>.receipt.json`（其余端安装包、Windows zip、员工包及插件 TGZ 暂不打包进站点归档）。站点包解压后的目录布局如下：
 
 | 路径 | 内容 | 消费方 |
 |---|---|---|
-| `<通道>/latest.yml`、`latest-mac.yml`、`latest-linux.json` | 更新清单（版本、文件名、SHA-512、大小；Linux 按 `amd64`/`arm64` 分列） | 桌面应用启动检查更新 |
-| `<通道>/<安装包>` 及 `.exe.blockmap` | 清单指向的安装包与 Windows 差分更新块映射 | 桌面应用下载更新 |
-| `v<版本>/` | 员工包、企业底座与研发扩展 TGZ、Windows zip | 人工下载 / 仅装插件终端 |
+| `<通道>/latest.yml` | Windows 更新清单（版本、文件名、SHA-512、大小） | 桌面应用启动检查更新 |
+| `<通道>/<安装包>.exe` 及 `.exe.blockmap` | 清单指向的 Windows NSIS 安装包与差分更新块映射 | 桌面应用下载更新 |
 | `index.html` | 本版本人工下载页 | 员工浏览器 |
 | `SHA256SUMS` | 包内全部文件的 SHA-256 校验清单 | 部署与下载核验 |
 
-- 通道名取自员工包更新配置（缺省 `stable`）；无更新源配置时不建通道目录，安装包归入 `v<版本>/`。有通道时安装包仅存一份（避免重复占位超过 Release 单资产 2 GiB 上限）。
+- 通道名取自员工包更新配置（缺省 `stable`）；无更新源配置时不建通道目录，Windows EXE 安装包与 `.blockmap` 归入 `v<版本>/`。
 - 更新清单由站点构建脚本对最终文件计算 SHA-512 生成；Windows `.blockmap` 随 NSIS 安装包产出，缺失即构建失败。
 
 ### 部署与回退步骤（未实机验证）

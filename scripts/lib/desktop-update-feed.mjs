@@ -7,14 +7,14 @@
  *
  *   <root>/<channel>/            the feed: what the updater fetches
  *     latest.yml                 Windows: installer name, SHA-512, size
- *     latest-mac.yml             macOS
- *     latest-linux.json          Linux, one deb per Debian architecture
- *     <installer>…               the installers the manifests name
+ *     <installer>.exe            the Windows installer the manifest names
  *     <installer>.exe.blockmap   what a Windows terminal diffs against
- *   <root>/v<version>/           this release's other assets: the employee
- *                               package, the plugin tarballs, the Windows zip
  *   <root>/index.html            the page a person downloads from
  *   <root>/SHA256SUMS            every file of the package, `sha256sum -c` format
+ *
+ * Currently the site package carries only the Windows exe installer (and its
+ * blockmap and `latest.yml` manifest when a feed channel is configured); other
+ * platforms, the employee archive and plugin tarballs are omitted for now.
  *
  * The installers exist once. The updater can only fetch a plain file name from
  * its channel directory, so that is where they live whenever the release has a
@@ -48,6 +48,8 @@ export function desktopArtifactEmbedsClientSecret(fileName, employeeClientSecret
 
 /** The installers an update downloads, and the Windows blockmap it diffs against. */
 export const INSTALLER_ROLES = Object.freeze(['exe', 'blockmap', 'dmg', 'deb-amd64', 'deb-arm64']);
+/** The installer roles currently packaged into the download site archive. */
+export const SITE_INSTALLER_ROLES = Object.freeze(['exe', 'blockmap']);
 /** The assets that are not update artifacts: they live in the version directory of the release. */
 export const ARCHIVE_ROLES = Object.freeze(['employee', 'enterprise-plugin', 'win-zip', 'engineering-plugin']);
 /** Present only when the release carries them: the Windows zip is optional in the matrix, the engineering extension is optional in the package. */
@@ -172,7 +174,7 @@ export function planSite({ version, channel = null }) {
   requireVersion(version);
   const archiveDir = `v${version}`;
   if (channel === null || channel === undefined) {
-    return { archiveDir, feedDir: null, installersDir: archiveDir, feed: [], archive: [...ARCHIVE_ROLES], manifests: [] };
+    return { archiveDir, feedDir: null, installersDir: archiveDir, feed: [], archive: [], manifests: [] };
   }
   if (typeof channel !== 'string' || !CHANNEL_RE.test(channel)) {
     throw new Error(`channel must match ${CHANNEL_RE}, got ${JSON.stringify(channel)}`);
@@ -181,9 +183,9 @@ export function planSite({ version, channel = null }) {
     archiveDir,
     feedDir: channel,
     installersDir: channel,
-    feed: [...INSTALLER_ROLES, 'win-zip'],
-    archive: [...ARCHIVE_ROLES],
-    manifests: ['win32', 'darwin', 'linux'].map((platform) => `${channel}/${manifestNameFor(platform)}`),
+    feed: [...SITE_INSTALLER_ROLES],
+    archive: [],
+    manifests: [`${channel}/${manifestNameFor('win32')}`],
   };
 }
 

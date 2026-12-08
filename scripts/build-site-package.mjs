@@ -18,7 +18,7 @@
  *
  *   - The tag names an existing draft; this step never creates a Release and
  *     never touches a published one (`RELEASE_MISSING`, `RELEASE_PUBLISHED`).
- *   - Every installer of the matrix and the install unit must be on that draft
+ *   - The Windows exe installer and its blockmap must be on that draft
  *     (`ASSET_MISSING`); a plugin tarball nobody declared is refused
  *     (`ASSET_UNEXPECTED`).
  *   - The employee package names the same tag and declares the tarballs that
@@ -62,13 +62,12 @@ import {
   CHANNEL_RE,
   DESKTOP_RECEIPT_SCHEMA,
   EMPLOYEE_PACKAGE_ZIP,
-  INSTALLER_ROLES,
+  SITE_INSTALLER_ROLES,
   desktopArtifactEmbedsClientSecret,
   desktopReceiptName,
   installerName,
   manifestNameFor,
   planSite,
-  renderLinuxManifest,
   renderSiteIndex,
   renderSums,
   renderYamlManifest,
@@ -486,18 +485,14 @@ export async function buildSitePackage(input) {
     }
     const plan = planSite({ version, channel });
 
-    // What the site holds: the employee package, every installer of the matrix,
-    // the declared tarballs, and the Windows zip when the release has one.
-    const roles = new Map([['employee', EMPLOYEE_PACKAGE_ZIP]]);
-    for (const role of INSTALLER_ROLES) roles.set(role, installerName(role, { version }));
-    for (const [role, item] of declared) roles.set(`${role}-plugin`, item.fileName);
-    const windowsZip = installerName('win-zip', { version });
-    if (source.lookup(windowsZip) !== undefined) roles.set('win-zip', windowsZip);
+    // Currently the site holds only the Windows exe installer (and its blockmap).
+    const roles = new Map();
+    for (const role of SITE_INSTALLER_ROLES) roles.set(role, installerName(role, { version }));
     const assets = new Map();
     for (const [role, fileName] of roles) assets.set(role, await take(fileName));
-    // Every desktop lane stages the verified employee package and attaches a receipt binding
-    // `clientSecretEmbedded` to each final installer's SHA-256 and byte length.
-    for (const role of [...INSTALLER_ROLES.filter((item) => item !== 'blockmap'), ...(assets.has('win-zip') ? ['win-zip'] : [])]) {
+    // The Windows desktop lane stages the verified employee package and attaches a receipt binding
+    // `clientSecretEmbedded` to the installer's SHA-256 and byte length.
+    for (const role of SITE_INSTALLER_ROLES.filter((item) => item !== 'blockmap')) {
       const asset = assets.get(role);
       const receiptName = desktopReceiptName(asset.name);
       const receiptAsset = await take(receiptName);
@@ -540,12 +535,6 @@ export async function buildSitePackage(input) {
         }
       }
     }
-    // A terminal that installs only the plugin takes the tarball from the release, not from the package: it must be
-    // the very tarball the package holds, never a rebuild of the same version (the same version, other bytes).
-    for (const [role, item] of declared) {
-      if (assets.get(`${role}-plugin`).sha256 !== item.sha256) fail('ASSET_MISMATCH', `the release's ${item.fileName} is not the tarball ${EMPLOYEE_PACKAGE_ZIP} holds`);
-    }
-
     // The site: a hard link is a second name for the same bytes, never another copy.
     const site = join(staging, 'site');
     const placed = [];
@@ -557,27 +546,15 @@ export async function buildSitePackage(input) {
       placed.push({ role, path: `${directory}/${asset.name}`, bytes: asset.bytes, sha256: asset.sha256 });
     };
     // Installers live in the feed directory when there is one, and with their version otherwise.
-    for (const role of INSTALLER_ROLES) place(role);
-    for (const role of plan.archive) if (assets.has(role)) place(role);
+    for (const role of SITE_INSTALLER_ROLES) place(role);
 
     if (plan.feedDir !== null) {
-      const of = (role) => assets.get(role);
-      const texts = {
-        win32: renderYamlManifest({ version, fileName: of('exe').name, sha512: of('exe').sha512, size: of('exe').bytes, releaseDate }),
-        ...(assets.has('win-zip')
-          ? { 'win32-zip': renderYamlManifest({ version, fileName: of('win-zip').name, sha512: of('win-zip').sha512, size: of('win-zip').bytes, releaseDate }) }
-          : {}),
-        darwin: renderYamlManifest({ version, fileName: of('dmg').name, sha512: of('dmg').sha512, size: of('dmg').bytes, releaseDate }),
-        linux: renderLinuxManifest({
-          version,
-          releaseDate,
-          files: {
-            amd64: { fileName: of('deb-amd64').name, sha512: of('deb-amd64').sha512, size: of('deb-amd64').bytes },
-            arm64: { fileName: of('deb-arm64').name, sha512: of('deb-arm64').sha512, size: of('deb-arm64').bytes },
-          },
-        }),
-      };
-      for (const platform of Object.keys(texts)) writeFileSync(join(site, plan.feedDir, manifestNameFor(platform)), texts[platform], { mode: 0o644 });
+      const exe = assets.get('exe');
+      writeFileSync(
+        join(site, plan.feedDir, manifestNameFor('win32')),
+        renderYamlManifest({ version, fileName: exe.name, sha512: exe.sha512, size: exe.bytes, releaseDate }),
+        { mode: 0o644 },
+      );
     }
     // The blockmap is the updater's, not a person's: the page lists what someone downloads.
     writeFileSync(join(site, 'index.html'), renderSiteIndex({ version, files: placed.filter((item) => item.role !== 'blockmap'), feed: plan.feedDir !== null }), { mode: 0o644 });
