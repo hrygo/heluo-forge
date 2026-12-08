@@ -98,6 +98,36 @@ test('the managed command supports both installation orders and unregisters one 
   });
 });
 
+test('a login shell that already exports the command directory registers without editing startup files', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  // zsh whose .zshenv may redirect startup files: this installer manages no fragment there.
+  writeFileSync(join(f.home, '.zshenv'), 'export ZDOTDIR="$HOME"\n');
+  const env = { ...web.env, SHELL: '/bin/zsh', PATH: '/usr/bin:/bin' };
+  assert.equal(registerCli({ ...web, env }).status, 'path-manual');
+  assert.equal(existsSync(join(f.home, '.zshrc')), false, 'no startup file is written for a shell it cannot verify');
+  const bin = join(f.home, '.local', 'bin');
+  assert.equal(registerCli({ ...web, env, loginPath: `/usr/local/bin:${bin}` }).status, 'registered');
+  assert.equal(registerCli({ ...web, env, loginPath: '/usr/local/bin:/opt/homebrew/bin' }).status, 'path-manual');
+  // A login PATH is evidence only for the directory this layout owns, not for a lookalike.
+  assert.equal(registerCli({ ...web, env, loginPath: `/usr/local/bin:${join(f.home, 'elsewhere')}` }).status, 'path-manual');
+});
+
+test('the environment the installer runs in counts only when the host verified it', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  // zsh + .zshenv: no startup file is managed, so only PATH evidence decides.
+  writeFileSync(join(f.home, '.zshenv'), 'export ZDOTDIR="$HOME"\n');
+  const bin = join(f.home, '.local', 'bin');
+  // A desktop host hands over the resolved login environment; a terminal install is its own.
+  const env = { ...web.env, SHELL: '/bin/zsh', PATH: `${bin}:/usr/bin:/bin` };
+  assert.equal(registerCli({ ...web, env }).status, 'registered');
+  // A host that could not verify the login shell leaves the GUI environment in place.
+  assert.equal(registerCli({ ...web, env, loginPathVerified: false }).status, 'path-manual');
+  // A named login PATH outranks whatever this process inherited.
+  assert.equal(registerCli({ ...web, env, loginPath: '/usr/local/bin' }).status, 'path-manual');
+});
+
 test('registration repairs a missing or damaged owned entry and preserves a replacement file', { skip: !posix }, (t) => {
   const f = fixture(t);
   const web = f.profile('web');
@@ -903,37 +933,47 @@ test('Windows CI registers and restores the actual user Path', {
   skip: process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true',
 }, (t) => {
   const f = fixture(t);
-  // This CI-only test exercises the real OS adapter (including Add-Type).
-  // Keep the runner's Windows environment; only product data homes are isolated.
-  const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  // Use the runner's PowerShell 7 for the fixture's registry snapshots and cleanup.
+  // Registration exercises the Windows adapter, including Add-Type.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !['LOCALAPPDATA', 'SYSTEMROOT'].includes(name.toUpperCase())));
   const web = { ...f.profile('web'), env: { ...env, localappdata: f.home, systemroot: process.env.SystemRoot } };
-  const runPowerShell = (script, extraEnv) => {
-    const utf8 = '[Console]::OutputEncoding = [Text.Encoding]::UTF8\n';
-    const encoded = Buffer.from(utf8 + script, 'utf16le').toString('base64');
-    return execFileSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-      env: { ...process.env, ...extraEnv }, encoding: 'utf8', windowsHide: true, timeout: 15000,
+  const runRegistryScript = (script, extraEnv) => {
+    const prelude = "$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n";
+    const encoded = Buffer.from(prelude + script, 'utf16le').toString('base64');
+    return execFileSync('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+      env: { ...process.env, ...extraEnv },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      timeout: 60_000,
     }).trim();
   };
-  const userPath = () => JSON.parse(runPowerShell(`
+  const readUserEnvironment = (name) => JSON.parse(runRegistryScript(`
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
     if ($null -eq $key) { Write-Output '{}'; exit }
     try {
-      $value = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+      $name = $env:FORGE_CLI_TEST_ENV_NAME
+      $value = $key.GetValue($name, $null, 'DoNotExpandEnvironmentNames')
       if ($null -eq $value) { Write-Output '{}'; exit }
-      @{ value = $value; kind = $key.GetValueKind('Path').ToString() } | ConvertTo-Json -Compress
+      @{ value = $value; kind = $key.GetValueKind($name).ToString() } | ConvertTo-Json -Compress
     } finally { $key.Dispose() }
-  `));
-  const setUserPath = ({ value, kind }) => runPowerShell(`
-    $ErrorActionPreference = 'Stop'
+  `, { FORGE_CLI_TEST_ENV_NAME: name }));
+  const writeUserEnvironment = (name, { value, kind }) => runRegistryScript(`
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
     try {
-      if ($env:FORGE_CLI_TEST_PATH_KIND) { $key.SetValue('Path', [string]$env:FORGE_CLI_TEST_PATH, $env:FORGE_CLI_TEST_PATH_KIND) }
-      else { $key.DeleteValue('Path', $false) }
+      $name = $env:FORGE_CLI_TEST_ENV_NAME
+      if ($env:FORGE_CLI_TEST_ENV_KIND) { $key.SetValue($name, [string]$env:FORGE_CLI_TEST_ENV_VALUE, $env:FORGE_CLI_TEST_ENV_KIND) }
+      else { $key.DeleteValue($name, $false) }
     } finally { $key.Dispose() }
-  `, { FORGE_CLI_TEST_PATH: value ?? '', FORGE_CLI_TEST_PATH_KIND: kind ?? '' });
+  `, {
+    FORGE_CLI_TEST_ENV_NAME: name,
+    FORGE_CLI_TEST_ENV_VALUE: value ?? '',
+    FORGE_CLI_TEST_ENV_KIND: kind ?? '',
+  });
+  const userPath = () => readUserEnvironment('Path');
+  const setUserPath = (entry) => writeUserEnvironment('Path', entry);
   const freshEnv = () => {
-    const Path = runPowerShell(`
+    const Path = runRegistryScript(`
       $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
       $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
       try { "$machine;$($key.GetValue('Path', ''))" } finally { $key.Dispose() }
@@ -943,7 +983,7 @@ test('Windows CI registers and restores the actual user Path', {
   const original = userPath();
   const before = original.value ?? '';
   const variable = 'HELUO_CLI_TEST_TOOLS_DIRECTORY';
-  const oldVariable = runPowerShell(`[Environment]::GetEnvironmentVariable('${variable}', 'User')`);
+  const oldVariable = readUserEnvironment(variable);
   try {
     const result = registerCli(web);
     assert.equal(result.status, 'registered');
@@ -968,8 +1008,7 @@ test('Windows CI registers and restores the actual user Path', {
     assert.equal(registerCli(web).status, 'path-manual');
     assert.equal(userPath().value, shadowedPath, 'a conflicting path must be preserved byte for byte');
     assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
-    runPowerShell(`[Environment]::SetEnvironmentVariable('${variable}', $env:FORGE_CLI_TEST_DIRECTORY, 'User')`,
-      { FORGE_CLI_TEST_DIRECTORY: other });
+    writeUserEnvironment(variable, { value: other, kind: 'String' });
     const expandedConflict = [before, `%${variable}%`].filter(Boolean).join(';');
     setUserPath({ value: expandedConflict, kind: 'ExpandString' });
     const staleEnv = { ...web.env, [variable]: join(f.home, 'old location') };
@@ -983,11 +1022,12 @@ test('Windows CI registers and restores the actual user Path', {
   } finally {
     try { unregisterCli(web); } finally {
       try { setUserPath(original); } finally {
-        runPowerShell(`[Environment]::SetEnvironmentVariable('${variable}', $env:FORGE_CLI_TEST_DIRECTORY, 'User')`,
-          { FORGE_CLI_TEST_DIRECTORY: oldVariable || '' });
+        writeUserEnvironment(variable, oldVariable);
       }
     }
   }
+  assert.deepEqual(userPath(), original, 'cleanup restores the raw user Path value and registry kind');
+  assert.deepEqual(readUserEnvironment(variable), oldVariable, 'cleanup restores the fixture variable');
 });
 
 test('Windows guarded uninstall cleans a Desktop registration interrupted during Path publication', {

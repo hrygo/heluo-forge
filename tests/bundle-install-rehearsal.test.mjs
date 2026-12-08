@@ -12,7 +12,7 @@ const script = join(here, '..', 'scripts', 'probe', 'run-bundle-install-rehearsa
 const dsh = process.env.DSH_BIN ?? 'dsh';
 const dshReady = spawnSync(dsh, ['--version'], { encoding: 'utf8' }).status === 0;
 const enabled = process.env.DSH_INSTALL_REHEARSAL !== '0';
-const skip = dshReady && enabled ? false : `needs ${dsh} on PATH and npm (or DSH_INSTALL_REHEARSAL=0)`;
+const skip = dshReady && enabled ? false : `needs ${dsh} on PATH with its package manager and npm (or DSH_INSTALL_REHEARSAL=0)`;
 // Installation layout (desktop ASAR or Node CLI) and runtime profile are
 // independent. Exercise both built-in profiles for whichever host was selected.
 const profiles = process.env.DSH_HOST_PROBE_PROFILE ? [process.env.DSH_HOST_PROBE_PROFILE] : ['sdk', 'web'];
@@ -76,7 +76,7 @@ for (const profile of profiles) {
     // 七个底座行 + 四个研发叶行 + 一个独立 Skill Manager 叶行；分组门不算业务行。
     assert.match(output, /install-patch-mounts-base-and-overlay/);
     for (const phase of ['install', 'upgrade', 'rollback']) {
-      for (const proof of ['downstreams-pin-selected-base', 'downstreams-wait-without-mounted-base', 'base-is-ready-without-managed-receipt', 'suite-members-mount-from-own-tarball', 'loss-of-iam-unmounts-downstreams']) {
+      for (const proof of ['suite-members-pinned-to-archive', 'downstreams-pin-selected-base', 'downstreams-wait-without-mounted-base', 'base-is-ready-without-managed-receipt', 'suite-members-mount-from-own-tarball', 'loss-of-iam-unmounts-downstreams']) {
         assert.match(output, new RegExp(`^ok +${phase}-${proof}$`, 'mu'));
       }
     }
