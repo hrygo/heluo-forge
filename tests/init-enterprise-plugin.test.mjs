@@ -3731,3 +3731,27 @@ test('toolchain: PATH 上的 npm 全局安装落后时原地更新，不另装 p
   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   assert.equal(manifest.dependencies['@cli-tools/dop'], undefined, '不得在 profile 再装一份');
 });
+
+test('foundation lock reclaims stale crashed owner but preserves unconfirmed recovery lock', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const lock = join(dirname(fx.profileDir), '.web.heluo-foundation-lock');
+  mkdirSync(lock);
+  writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: 99999999, startedAt: new Date().toISOString() }));
+  const reclaimed = await fx.run(release);
+  assert.equal(reclaimed.code, 0, JSON.stringify(reclaimed.result));
+  assert.equal(existsSync(lock), false);
+
+  const failingFx = foundationFixture(t, {
+    fetchImpl: discoveryFixture,
+    scriptExec: async () => ({ code: 4, stdout: '', stderr: 'IAM_CLIENT_SECRET_PROVISION_FAILED: 无法预置密钥（SQLITE_5）' }),
+  });
+  const failingRelease = writeFoundationRelease(failingFx.root);
+  addFoundationSecret(failingRelease);
+  const failed = await failingFx.run(failingRelease);
+  assert.equal(failed.result.error?.code, 'IAM_CLIENT_SECRET_PROVISION_FAILED');
+  const retainedLock = join(dirname(failingFx.profileDir), '.web.heluo-foundation-lock');
+  assert.equal(existsSync(join(retainedLock, 'recovery.json')), true);
+  assert.equal(existsSync(join(retainedLock, 'owner.json')), false);
+  assert.equal((await failingFx.run(failingRelease)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
+});

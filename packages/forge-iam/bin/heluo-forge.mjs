@@ -41,6 +41,13 @@ const CLIENT_SECRET_CHANGED_MESSAGE = 'IAM 客户端密钥缺失或已变化，�
 const MANAGED_SECRET_ARG = '--managed-client-secret';
 const MANAGED_USAGE_EXIT = 65; // The launcher reserves 64 for unrecognized child entry points.
 
+function safeUnderlyingCode(error) {
+  const code = typeof error?.code === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(error.code) ? error.code : undefined;
+  if (code) return code;
+  if (Number.isInteger(error?.errcode)) return `SQLITE_${error.errcode}`;
+  return undefined;
+}
+
 function fail(code, message, json) {
   if (json) process.stderr.write(`${JSON.stringify({ error: { code, message } })}\n`);
   else process.stderr.write(`${code}: ${message}\n`);
@@ -124,7 +131,12 @@ async function provisionClientSecret(operation, args, managedInvocation) {
     } else if (error.code === 'IAM_CLIENT_SECRET_BINDING_MISMATCH') {
       fail(error.code, replacing ? '未找到与旧绑定一致的 IAM 客户端密钥记录' : '该凭据引用已绑定其他 IAM 客户端配置', false);
     } else {
-      fail('IAM_CLIENT_SECRET_PROVISION_FAILED', '无法预置密钥，请核对输入、客户端登记与凭据存储', false);
+      const detail = safeUnderlyingCode(error);
+      fail(
+        'IAM_CLIENT_SECRET_PROVISION_FAILED',
+        detail ? `无法预置密钥，请核对输入、客户端登记与凭据存储（${detail}）` : '无法预置密钥，请核对输入、客户端登记与凭据存储',
+        false,
+      );
     }
     return EXIT.UNAVAILABLE;
   }

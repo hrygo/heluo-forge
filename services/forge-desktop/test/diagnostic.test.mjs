@@ -378,6 +378,8 @@ test('失败页首屏指引匹配可用操作', () => {
     { params: { code: 'ASSETS_NOT_FOUND', action: 'retry-setup', tray: '0' }, title: '这份安装包有问题', button: '重试', summary: '请让管理员补齐或换好安装文件，再点「重试」。' },
     { params: { code: 'PROFILE_INCOMPATIBLE', tray: '0' }, title: '旧设置与当前版本不兼容', button: null, summary: '请在「帮助」菜单选择「重置桌面配置并重试」。' },
     { params: { code: 'FIRST_RUN_MARKER', action: 'retry-setup' }, title: '小原办公还没准备好', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'FOUNDATION_TRANSACTION_LOCKED' }, title: '小原办公正在安装或被占用', button: '重试', summary: '请等待其他安装完成，或先关闭所有小原办公窗口后再点「重试」。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'reset-setup', installer: 'FOUNDATION_TRANSACTION_LOCKED' }, title: '上次初始化未完成，需要清理后重装', button: '重置并重试', summary: '点击「重置并重试」将自动备份旧配置并重新准备运行环境，不会删除你的个人文档和云端数据。' },
     { params: { code: 'START_TIMEOUT', action: 'retry-workspace' }, title: '工作台没能打开', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
   ];
   const rendered = cases.map(({ params }) => {

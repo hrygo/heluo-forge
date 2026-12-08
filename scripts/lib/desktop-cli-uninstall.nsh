@@ -1,3 +1,13 @@
+; Prevent multiple Windows NSIS installer instances from running concurrently.
+!macro customInit
+  System::Call 'kernel32::CreateMutex(p 0, i 0, t "Local\HeluoForgeSetup-${APP_GUID}") p .r0 ?e'
+  Pop $R0
+  ${If} $R0 == 183
+    MessageBox MB_OK|MB_ICONEXCLAMATION "小原办公安装程序已在运行中，请先完成或关闭当前安装窗口。" /SD IDOK
+    Quit
+  ${EndIf}
+!macroend
+
 ; electron-builder invokes this while the resources still exist.
 !macro customUnInstall
   ${IfNot} ${isUpdated}
