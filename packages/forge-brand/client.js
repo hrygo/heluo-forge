@@ -20,7 +20,6 @@ window.__ModuleLoader__.load({
     const BRANDED_ATTR = 'data-heluo-branded';
     const PRODUCT_NAME = '小原 Work';
     const HERO_HEADLINE = '原启新境';
-    const HERO_BADGE = '智能工作台';
     const HERO_TAGLINE = '全场景企业智能工作平台';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
 
@@ -747,25 +746,15 @@ window.__ModuleLoader__.load({
         background: var(--heluo-hero-badge-dot);
         box-shadow: 0 0 8px var(--heluo-hero-badge-dot-glow);
       }
-      .heluo-hero-subbrand {
-        display: inline-flex;
-        align-items: center;
-        gap: 7px;
-        font-size: 12.5px;
-        line-height: 18px;
-        color: var(--heluo-hero-subbrand);
-        letter-spacing: 0.02em;
-        white-space: nowrap;
-      }
-      .heluo-hero-subbrand-zh {
+      .heluo-hero-badge-brand {
         display: inline-flex;
         align-items: baseline;
-        gap: 3.5px;
+        gap: 3px;
         font-weight: 700;
         color: var(--heluo-sidebar-text);
         letter-spacing: 0.01em;
       }
-      .heluo-hero-subbrand-work {
+      .heluo-hero-badge-work {
         font-weight: 700;
         letter-spacing: -0.01em;
         background: linear-gradient(135deg, var(--heluo-sidebar-hero-start) 0%, var(--heluo-sidebar-hero-end) 100%);
@@ -773,18 +762,15 @@ window.__ModuleLoader__.load({
         background-clip: text;
         color: transparent;
       }
-      .heluo-hero-subbrand-sep {
-        width: 1px;
-        height: 10px;
-        background: var(--heluo-hero-divider);
-        opacity: 0.85;
-        flex-shrink: 0;
-      }
-      .heluo-hero-subbrand-tagline {
-        font-size: 11.5px;
+      .heluo-hero-subbrand {
+        display: inline-flex;
+        align-items: center;
+        font-size: 12px;
+        line-height: 18px;
         font-weight: 500;
-        letter-spacing: 0.03em;
         color: var(--heluo-hero-subbrand);
+        letter-spacing: 0.06em;
+        white-space: nowrap;
       }
 
       /* 2 处底层帧：空间轻光场 + 苍螭蛇形数字游动画布 */
@@ -3945,21 +3931,15 @@ window.__ModuleLoader__.load({
               'span',
               { className: 'heluo-hero-badge' },
               h('span', { className: 'heluo-hero-badge-dot', 'aria-hidden': 'true' }),
-              h('span', null, HERO_BADGE),
+              h(
+                'span',
+                { className: 'heluo-hero-badge-brand' },
+                '小原',
+                h('span', { className: 'heluo-hero-badge-work' }, 'Work'),
+              ),
             ),
           ),
-          h(
-            'span',
-            { className: 'heluo-hero-subbrand' },
-            h(
-              'span',
-              { className: 'heluo-hero-subbrand-zh' },
-              '小原',
-              h('span', { className: 'heluo-hero-subbrand-work' }, 'Work'),
-            ),
-            h('span', { className: 'heluo-hero-subbrand-sep', 'aria-hidden': 'true' }),
-            h('span', { className: 'heluo-hero-subbrand-tagline' }, HERO_TAGLINE),
-          ),
+          h('span', { className: 'heluo-hero-subbrand' }, HERO_TAGLINE),
         ),
       );
     }
