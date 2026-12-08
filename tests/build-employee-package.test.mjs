@@ -84,7 +84,20 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   const plugin = staged.manifest.packages.find((entry) => entry.role === 'xiaoyuan');
   assert.equal(plugin.version, sourceInspection.manifest.packages.find(({ role }) => role === 'enterprise').version);
   const entries = readBundleEntries(join(desktopAssets, plugin.file), { withContent: true });
-  assert.equal(JSON.parse(entries.find(({ path }) => path === 'package.json').content).peerDependencies['@heluo/forge-enterprise'], plugin.version);
+  const pluginManifest = JSON.parse(entries.find(({ path }) => path === 'package.json').content);
+  assert.equal(pluginManifest.peerDependencies['@heluo/forge-enterprise'], plugin.version);
+  assert.equal(pluginManifest.exports['./package.json'], './package.json');
+  assert.equal(pluginManifest.exports['./locale/*.json'], './locale/*.json');
+  for (const [language, title] of [['zh', '小原AI助手'], ['en', 'XiaoYuan AI Assistant']]) {
+    const locale = entries.find(({ path }) => path === `locale/${language}.json`);
+    assert.ok(locale, `Missing plugin display metadata for ${language}`);
+    const { meta } = JSON.parse(locale.content);
+    assert.equal(meta.title, title);
+    assert.match(meta.description, /\S/u);
+    const detail = entries.find(({ path }) => path === meta.detail);
+    assert.ok(detail, `Missing plugin details for ${language}`);
+    assert.equal(detail.content.toString('utf8').split('\n', 1)[0], `# ${title}`);
+  }
   const seed = entries.find(({ path }) => path === 'private-environments.json');
   assert.equal(parseInt(seed.mode, 8), 0o600);
   assert.deepEqual(JSON.parse(seed.content.toString('utf8')), { DEV, OA });

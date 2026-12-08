@@ -8,8 +8,13 @@
   "engines": { "dsh": ">=0.2.2-rc.5" },
   "scripts": { "test": "node --test" },
   "main": "./src/index.mjs",
-  "exports": { ".": "./src/index.mjs", "./client": "./client.js" },
-  "files": ["src", "icon.svg", "client.js", "cordis.patch.yml", "README.md"],
+  "exports": {
+    ".": "./src/index.mjs",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": ["src", "locale", "docs", "icon.svg", "client.js", "cordis.patch.yml", "README.md"],
   "peerDependencies": { "@heluo/forge-enterprise": "workspace:*", "react": ">=18" },
   "peerDependenciesMeta": { "react": { "optional": true } },
   "dsh": {

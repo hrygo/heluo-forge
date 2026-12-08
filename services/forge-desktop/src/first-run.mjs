@@ -233,7 +233,9 @@ export function inspectEmployeePackage(directory) {
     ...(listed.has(CLI_HELPER_PATH) ? { cliRegistrationPath: join(root, CLI_HELPER_PATH) } : {}),
     pluginDirectory: join(root, 'enterprise-plugin'),
     engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
-    extensions: packages.filter((pkg) => !['enterprise', 'engineering'].includes(pkg.role)).map((pkg) => join(root, pkg.file)),
+    extensions: packages
+      .filter(({ role, name }) => !['enterprise', 'engineering'].includes(role) && name !== '@heluo/forge-xiaoyuan')
+      .map(({ file }) => join(root, file)),
   };
 }
 

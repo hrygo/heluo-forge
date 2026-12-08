@@ -269,13 +269,18 @@ test('the profile is initialized again only when it never was, or the package ch
 /** An installer module in the current form: an entry and the capabilities it lists. */
 const capableInstaller = (runInit) => ({ runInit, CAPABILITIES: ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store'] });
 
-test('verified desktop extensions are installed offline after the enterprise plugin', async (t) => {
-  const file = 'xiaoyuan-plugin/xiaoyuan.tgz';
+test('first run installs the skills manager offline and leaves Xiaoyuan for manual installation', async (t) => {
+  const xiaoyuanFile = 'xiaoyuan-plugin/xiaoyuan.tgz';
+  const skillsFile = 'skills-manager-plugin/skills-manager.tgz';
   const dir = employeePackage(t, {
     beforeSums: ({ dir: root, put, writeSums, entries }) => {
       const manifest = JSON.parse(readFileSync(join(root, 'employee-manifest.json'), 'utf8'));
-      manifest.packages.push({ role: 'xiaoyuan', name: '@heluo/forge-xiaoyuan', file, sha256: sha256Of('extension bytes') });
-      put(file, 'extension bytes');
+      manifest.packages.push(
+        { role: 'xiaoyuan', name: '@heluo/forge-xiaoyuan', file: xiaoyuanFile, sha256: sha256Of('xiaoyuan bytes') },
+        { role: 'skills-manager', name: '@heluo/forge-skills-manager', file: skillsFile, sha256: sha256Of('skills bytes') },
+      );
+      put(xiaoyuanFile, 'xiaoyuan bytes');
+      put(skillsFile, 'skills bytes');
       put('employee-manifest.json', JSON.stringify(manifest));
       writeSums(entries());
     },
@@ -295,12 +300,12 @@ test('verified desktop extensions are installed offline after the enterprise plu
     ...input,
     exec: async (bin, args) => { calls.push([bin, ...args]); return { code: 0 }; },
   });
-  assert.deepEqual(calls, ['enterprise', ['/apps/electron', 'plugin', '--profile', 'heluo-desktop', 'add', join(dir, file), '--offline']]);
+  assert.deepEqual(calls, ['enterprise', ['/apps/electron', 'plugin', '--profile', 'heluo-desktop', 'add', join(dir, skillsFile), '--offline']]);
   assert.match(done.lines.at(-1), /1 个/u);
   await assert.rejects(initializeProfile({ ...input, exec: async () => ({ code: 1 }) }), {
     code: 'FIRST_RUN_FAILED', details: { code: 'DESKTOP_PLUGIN_INSTALL_FAILED', reason: '附带插件安装失败。', lines: result.lines, warnings: [] },
   });
-  rmSync(join(dir, file));
+  rmSync(join(dir, xiaoyuanFile));
   assert.equal(inspectEmployeePackage(dir).ok, false);
 });
 
