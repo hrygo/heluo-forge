@@ -3,8 +3,8 @@
  *
  * 做两件事：
  *   1. 品牌位：按区域定制侧栏品牌锁标、首页右侧整体品牌锁标（底座化小原徽章 + 「原启新境 · 智能工作台」
- *      + 「小原办公 · XIAOYUAN WORK」）与首页帧层（河洛苍螭蛇形游动双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
- *   2. 页面身份：把文档标题、图标链接与 Web 应用清单接到小原办公身份上，卸载时原样还原。
+ *      + 「小原 Work」）与首页帧层（河洛苍螭蛇形游动双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
+ *   2. 页面身份：把文档标题、图标链接与 Web 应用清单接到小原 Work 身份上，卸载时原样还原。
  *
  * 严格约束：单文件、零相对 ESM import/export、无构建步骤，只 `require('react')` 取宿主 React。
  */
@@ -18,13 +18,12 @@ window.__ModuleLoader__.load({
     const PLUGIN_ID = '@heluo/forge-brand';
     const STYLE_ID = 'heluo-forge-brand-style';
     const BRANDED_ATTR = 'data-heluo-branded';
-    const PRODUCT_NAME = '小原办公';
-    const PRODUCT_NAME_EN = 'XIAOYUAN WORK';
+    const PRODUCT_NAME = '小原 Work';
     const HERO_HEADLINE = '原启新境';
     const HERO_BADGE = '智能工作台';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
 
-    // 小原办公应用主图标：取自 sizes/app-icon-192.png（用于标签页 Favicon、Apple 主屏与 Web 清单）。
+    // 小原 Work 应用主图标：取自 sizes/app-icon-192.png（用于标签页 Favicon、Apple 主屏与 Web 清单）。
     const PRODUCT_ICON = Object.freeze({
       type: 'image/png',
       sizes: '192x192',
@@ -268,11 +267,9 @@ window.__ModuleLoader__.load({
       ty: 23.5,
     });
     const CYBER_LONG_EYE_PATH = 'M 198 94 C 204 90 215 93 222 98 C 215 103 204 100 198 94 Z';
-    // 侧栏「小原 办公」大师行楷横匾主副题款内联矢量路径（945×308 统一坐标：墨金主字「小原」+ 题款「办公」）。
+    // 侧栏「小原」大师行楷横匾主字内联矢量路径（945×308 统一坐标：墨金主字「小原」），题款 Work 由无衬线正文渲染。
     const SIDEBAR_WORDMARK_HERO_PATH =
       'M4594 2920 c-18 -4 -65 -25 -105 -47 -230 -125 -633 -194 -890 -152 -74 13 -109 0 -109 -41 0 -76 129 -212 258 -273 l83 -39 -18 -26 c-100 -151 -233 -401 -383 -722 -212 -455 -384 -779 -482 -911 -114 -154 -138 -219 -118 -327 14 -78 48 -183 65 -201 56 -57 190 165 405 668 124 290 331 693 385 750 22 22 61 -71 96 -227 17 -75 39 -157 49 -182 10 -25 21 -76 23 -113 8 -121 34 -129 216 -67 135 46 160 48 189 17 33 -35 69 -137 48 -137 -3 0 -127 -25 -277 -56 l-272 -56 -35 42 c-57 68 -112 76 -112 16 0 -38 -29 -102 -72 -163 -28 -38 -33 -53 -31 -97 3 -90 78 -318 108 -330 24 -9 57 27 139 152 46 70 99 144 117 166 l34 38 52 -68 c32 -40 96 -102 160 -153 86 -69 120 -103 166 -171 84 -124 116 -117 193 45 45 93 52 139 63 387 6 116 13 213 16 217 4 3 59 6 123 6 140 0 175 -13 272 -105 75 -70 72 -90 -11 -90 -63 0 -62 -8 12 -88 34 -37 89 -112 124 -167 73 -117 94 -128 140 -73 97 114 120 283 57 410 -40 81 -59 98 -165 140 l-82 32 -236 4 -236 4 5 47 c2 27 -1 72 -7 101 -6 29 -9 55 -6 59 3 3 68 8 144 11 167 6 187 16 177 88 -5 40 -1 50 89 197 124 203 147 249 147 300 1 57 -42 133 -122 216 -82 85 -114 93 -305 81 -71 -5 -132 -7 -134 -6 -2 2 11 20 28 41 73 88 12 214 -128 261 -45 16 -180 15 -211 -1 -38 -19 -35 -42 10 -95 66 -79 65 -111 -2 -175 -75 -71 -394 -247 -428 -235 -5 2 27 59 71 128 277 426 483 570 895 624 58 8 112 20 120 27 34 28 -2 106 -99 215 -79 88 -140 119 -203 104z m167 -1030 c24 -14 26 -82 3 -180 l-15 -69 -31 34 c-52 59 -149 70 -311 35 -150 -34 -225 -59 -344 -115 -62 -30 -115 -50 -117 -47 -12 21 -15 94 -6 142 18 92 33 101 202 117 79 7 224 29 323 48 261 50 266 51 296 35z m-851 -106 c0 -20 -54 -154 -60 -147 -10 11 -40 91 -40 106 0 7 19 20 43 29 49 18 57 20 57 12z m770 -300 c0 -8 -70 -96 -85 -106 -19 -15 -256 -88 -302 -95 -70 -9 -52 12 73 84 152 88 314 148 314 117z m-663 -54 c28 -25 43 -30 83 -30 43 0 160 20 215 37 39 11 -13 -33 -111 -97 -100 -65 -163 -95 -219 -106 l-35 -6 0 63 c0 35 -3 88 -6 117 -6 49 -6 52 16 52 12 0 38 -13 57 -30z m301 -733 c-5 -112 -13 -127 -72 -127 -94 0 -296 49 -296 71 0 38 336 185 364 159 5 -5 7 -51 4 -103z M1106 2667 c-14 -21 -15 -34 -6 -93 17 -109 38 -160 96 -231 61 -74 78 -120 93 -253 15 -134 33 -409 28 -424 -3 -7 -40 -25 -84 -40 -160 -57 -484 -212 -659 -317 -45 -27 -84 -49 -86 -49 -3 0 -8 35 -11 78 -8 106 -55 242 -84 242 -18 0 -40 -54 -116 -275 -60 -177 -71 -196 -128 -236 -22 -15 -24 -24 -23 -90 3 -239 160 -480 273 -419 10 5 36 53 57 107 60 151 228 433 289 483 12 10 16 9 21 -6 20 -60 81 -168 123 -220 64 -79 562 -452 615 -461 30 -5 40 0 81 38 109 101 149 285 118 544 -32 265 -46 584 -38 915 13 528 15 473 -24 514 -45 46 -142 96 -304 157 -169 64 -209 70 -231 36z m232 -1248 c5 -227 -6 -367 -30 -391 -56 -56 -282 26 -437 159 l-34 29 76 68 c133 119 384 291 412 282 6 -1 11 -62 13 -147z M2150 1789 c-30 -5 -81 -11 -113 -15 -72 -9 -63 -29 17 -37 71 -7 120 -34 182 -99 88 -91 103 -128 66 -161 -22 -20 -61 -21 -149 -6 -128 22 -142 -4 -55 -107 60 -72 128 -127 251 -204 48 -30 90 -67 124 -110 46 -57 57 -65 91 -68 36 -3 43 1 96 55 104 108 136 211 106 345 -43 191 -153 336 -291 382 -42 13 -227 38 -260 34 -5 0 -35 -4 -65 -9z';
-    const SIDEBAR_WORDMARK_SUB_PATH =
-      'M958 2044 c-27 -14 -88 -95 -122 -161 -36 -71 -6 -112 43 -59 32 34 82 56 125 56 44 0 59 -39 45 -115 -22 -118 -24 -121 -108 -150 -42 -15 -115 -47 -163 -70 -121 -61 -178 -76 -279 -76 -92 1 -127 -16 -113 -53 9 -23 133 -119 191 -147 99 -49 202 -31 326 58 27 19 51 32 55 29 16 -17 -56 -273 -114 -405 -26 -59 -34 -59 -54 3 -12 39 -12 40 21 67 19 15 31 30 28 33 -8 8 -127 -26 -236 -68 -89 -34 -265 -86 -290 -86 -7 0 -17 18 -23 40 -13 49 -44 67 -87 53 -24 -9 -28 -14 -25 -45 1 -21 -9 -65 -28 -111 -34 -85 -36 -115 -15 -205 34 -143 57 -155 142 -70 39 39 66 59 72 53 17 -19 52 -161 72 -299 22 -151 29 -173 62 -185 59 -22 191 109 347 344 29 44 56 84 60 88 4 5 36 -31 71 -80 192 -269 262 -353 290 -353 19 0 131 115 176 181 72 104 114 214 168 439 15 63 29 117 31 119 2 2 66 -25 142 -62 199 -96 333 -124 351 -75 19 52 -33 171 -104 237 -58 53 -129 86 -237 110 l-83 18 3 84 c2 54 12 113 28 165 31 98 25 134 -33 205 -92 112 -180 152 -331 153 -95 0 -102 1 -96 19 3 10 6 53 7 95 1 162 -77 243 -233 242 -30 -1 -67 -7 -82 -16z m454 -559 c62 -10 70 -46 43 -196 -27 -155 -41 -189 -78 -190 -62 -1 -77 -15 -29 -28 31 -9 42 -17 42 -32 0 -40 -60 -297 -106 -451 -11 -37 -31 -47 -71 -36 -61 17 -165 73 -211 114 l-43 39 46 110 c42 101 143 394 196 573 13 46 28 76 41 83 24 13 98 28 118 24 8 -2 32 -6 52 -10z m-647 -614 l19 -64 -72 -142 c-74 -147 -146 -256 -181 -274 -16 -9 -24 -7 -40 10 -16 18 -72 156 -95 234 -5 16 8 34 52 77 102 101 286 248 293 235 3 -7 14 -41 24 -76z M2677 1864 c-3 -4 0 -22 8 -41 22 -52 19 -78 -20 -157 -80 -164 -328 -427 -429 -454 -35 -10 -36 -24 -2 -41 102 -49 194 -10 496 210 91 67 183 130 205 141 49 25 55 33 55 79 0 72 -97 180 -213 237 -64 32 -88 38 -100 26z M3490 1840 c0 -6 33 -43 74 -81 84 -78 104 -117 78 -148 -19 -22 -284 -185 -415 -256 -102 -55 -134 -92 -167 -189 -42 -127 -163 -299 -322 -457 -163 -163 -170 -207 -59 -350 75 -97 130 -111 215 -55 110 72 391 161 546 172 l75 6 29 -66 c32 -73 101 -152 142 -162 85 -21 138 211 76 331 -40 77 -164 176 -320 254 -81 41 -86 29 -37 -81 20 -46 39 -89 42 -95 4 -9 -6 -13 -33 -13 -22 0 -136 -14 -254 -30 -118 -16 -217 -27 -219 -25 -8 9 71 95 179 195 151 140 160 182 76 336 -83 152 -47 195 230 275 326 94 411 106 493 69 93 -43 126 -15 119 101 -9 147 -76 210 -267 249 -126 26 -281 37 -281 20z';
 
     const brandCss = `
       :root,
@@ -300,7 +297,6 @@ window.__ModuleLoader__.load({
         --heluo-hero-badge-dot: #0ea5e9;
         --heluo-hero-badge-dot-glow: rgba(14, 165, 233, 0.52);
         --heluo-hero-subbrand: #475569;
-        --heluo-hero-subbrand-en: #1d4ed8;
         --heluo-hero-ambient-1: rgba(37, 99, 235, 0.065);
         --heluo-hero-ambient-2: rgba(0, 210, 254, 0.055);
         --heluo-hero-grid-dot: rgba(37, 99, 235, 0.09);
@@ -340,7 +336,6 @@ window.__ModuleLoader__.load({
           --heluo-hero-badge-dot: #00d2fe;
           --heluo-hero-badge-dot-glow: rgba(0, 210, 254, 0.78);
           --heluo-hero-subbrand: #94a3b8;
-          --heluo-hero-subbrand-en: #38bdf8;
           --heluo-hero-ambient-1: rgba(37, 99, 235, 0.2);
           --heluo-hero-ambient-2: rgba(0, 210, 254, 0.14);
           --heluo-hero-grid-dot: rgba(56, 189, 248, 0.15);
@@ -380,7 +375,6 @@ window.__ModuleLoader__.load({
         --heluo-hero-badge-dot: #00d2fe;
         --heluo-hero-badge-dot-glow: rgba(0, 210, 254, 0.78);
         --heluo-hero-subbrand: #94a3b8;
-        --heluo-hero-subbrand-en: #38bdf8;
         --heluo-hero-ambient-1: rgba(37, 99, 235, 0.2);
         --heluo-hero-ambient-2: rgba(0, 210, 254, 0.14);
         --heluo-hero-grid-dot: rgba(56, 189, 248, 0.15);
@@ -462,10 +456,14 @@ window.__ModuleLoader__.load({
       .heluo-brand-sub {
         flex: 0 1 auto;
         display: block;
-        block-size: 22px;
-        inline-size: auto;
-        margin-block-start: 1.5px;
-        aspect-ratio: 416 / 219;
+        align-self: center;
+        margin-block-start: 4px;
+        margin-inline-start: 3px;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', 'Helvetica Neue', sans-serif;
+        font-size: 17px;
+        font-weight: 600;
+        line-height: 1;
+        letter-spacing: 0.01em;
         color: var(--heluo-sidebar-text);
         transition: filter 220ms ease;
       }
@@ -771,17 +769,6 @@ window.__ModuleLoader__.load({
       .heluo-hero-subbrand-zh {
         font-weight: 600;
       }
-      .heluo-hero-subbrand-sep {
-        opacity: 0.55;
-      }
-      .heluo-hero-subbrand-en {
-        font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
-        font-size: 10.5px;
-        font-weight: 600;
-        letter-spacing: 0.12em;
-        color: var(--heluo-hero-subbrand-en);
-        opacity: 0.88;
-      }
 
       /* 2 处底层帧：空间轻光场 + 苍螭蛇形数字游动画布 */
       .heluo-hero-frame {
@@ -848,7 +835,7 @@ window.__ModuleLoader__.load({
     `;
 
     /**
-     * 小原办公清单。`start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：浏览器只能按绝对地址
+     * 小原 Work 清单。`start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：浏览器只能按绝对地址
      * 解析 data: 清单里的相对引用，解析成绝对地址后，从任何路由安装都从应用根启动，与宿主清单一致；
      * 拿不到应用根时省略这两项，浏览器取当前页面。
      */
@@ -918,7 +905,7 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    /** 一类链接接成什么：图标类接小原办公主图标，manifest 接小原办公清单。 */
+    /** 一类链接接成什么：图标类接小原 Work 主图标，manifest 接小原 Work 清单。 */
     function linkTakeover(kind, appRoot = null) {
       if (kind === 'manifest') return { href: manifestDataUri(appRoot) };
       return { href: PRODUCT_ICON.src, type: PRODUCT_ICON.type };
@@ -928,7 +915,7 @@ window.__ModuleLoader__.load({
     const appRootByDocument = new WeakMap();
 
     /**
-     * 宿主清单链接相对文档解析后所在的目录。应用根跟着宿主清单的地址走：链接已被接管（指向小原办公清单的
+     * 宿主清单链接相对文档解析后所在的目录。应用根跟着宿主清单的地址走：链接已被接管（指向小原 Work 清单的
      * `data:` 地址）时沿用接管那一刻算出的值，链接换成别的地址时重算，地址失效时作废。
      * 文档没有地址或链接地址无法解析时为 null。
      */
@@ -950,7 +937,7 @@ window.__ModuleLoader__.load({
       return root;
     }
 
-    /** 承载安装身份的 `meta`：iOS 主屏标题与应用名，接成「小原办公」。 */
+    /** 承载安装身份的 `meta`：iOS 主屏标题与应用名，接成「小原 Work」。 */
     const APP_TITLE_METAS = Object.freeze(['apple-mobile-web-app-title', 'application-name']);
     const metaTakeover = (name) => (APP_TITLE_METAS.includes(String(name ?? '').toLowerCase()) ? PRODUCT_NAME : null);
 
@@ -998,7 +985,7 @@ window.__ModuleLoader__.load({
       for (const link of [...head.querySelectorAll('link')]) {
         const kind = linkKind(link.getAttribute?.('rel'));
         if (kind === null) continue;
-        // 应用根要在改写链接之前读：改写之后链接指向的已是小原办公清单。
+        // 应用根要在改写链接之前读：改写之后链接指向的已是小原 Work 清单。
         const takeover = linkTakeover(kind, kind === 'manifest' ? appRootOf(doc, link) : null);
         if (kind === 'icon') iconTaken = true;
         // 宿主动了已接管链接的任一属性（href 或图标的 type）都要重新同步。
@@ -1714,7 +1701,7 @@ window.__ModuleLoader__.load({
       'Attention(Q,K,V)',
       'agent.orchestrate()',
       'risk.eval(VaR)',
-      '小原办公',
+      '小原 Work',
       '原启新境',
     ]);
     const CANGCHI_SYMBOLS = Object.freeze([
@@ -3779,7 +3766,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** `sidebar.brand.name`：「小原办公 ✦AI」连贯墨金行楷 + 右上角精雕矢量微雕智核上标。 */
+    /** `sidebar.brand.name`：「小原 Work ✦AI」连贯墨金行楷 + 右上角精雕矢量微雕智核上标。 */
     function SidebarBrandName() {
       const uid = String(React.useId?.() ?? 'heluo-sb').replace(/[^a-zA-Z0-9_-]/g, '');
       const heroGradId = `heluo-sidebar-hero-grad-${uid}`;
@@ -3815,20 +3802,7 @@ window.__ModuleLoader__.load({
             h('path', { d: SIDEBAR_WORDMARK_HERO_PATH, fill: `url(#${heroGradId})` }),
           ),
         ),
-        h(
-          'svg',
-          {
-            className: 'heluo-brand-sub',
-            viewBox: '0 0 416 219',
-            fill: 'none',
-            'aria-hidden': 'true',
-          },
-          h(
-            'g',
-            { transform: 'translate(0,219) scale(0.1,-0.1)' },
-            h('path', { d: SIDEBAR_WORDMARK_SUB_PATH, fill: 'currentColor' }),
-          ),
-        ),
+        h('span', { className: 'heluo-brand-sub', 'aria-hidden': 'true' }, 'Work'),
         h(AiSupBadge, { className: 'heluo-brand-ai-sup', width: 34, height: 15, animated: true }),
       );
     }
@@ -3863,7 +3837,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境 智能工作台」 + 「小原办公 · XIAOYUAN WORK」），维持宿主类名。 */
+    /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境 智能工作台」 + 「小原 Work」），维持宿主类名。 */
     function HeroBrandMark({ size = 34, className } = {}) {
       const imgClass = className ? `${className} heluo-hero-mark-img` : 'heluo-hero-mark-img';
       const seat = CangchiContext ? React.useContext(CangchiContext) : null;
@@ -3957,8 +3931,6 @@ window.__ModuleLoader__.load({
             'span',
             { className: 'heluo-hero-subbrand' },
             h('span', { className: 'heluo-hero-subbrand-zh' }, PRODUCT_NAME),
-            h('span', { className: 'heluo-hero-subbrand-sep', 'aria-hidden': 'true' }, '·'),
-            h('span', { className: 'heluo-hero-subbrand-en' }, PRODUCT_NAME_EN),
           ),
         ),
       );
@@ -4032,7 +4004,7 @@ window.__ModuleLoader__.load({
 
     /**
      * 每个位都经 `slots.inject` 等宿主声明该槽之后再注册。侧栏两个位成对注册：生成器效果是事务安装，
-     * 一个占不上就两个都不占，侧栏不会出现一半小原办公一半上游。某一位冲突只影响它自己。
+     * 一个占不上就两个都不占，侧栏不会出现一半小原 Work 一半上游。某一位冲突只影响它自己。
      */
     function registerBrandSeats(slots) {
       const seats = [

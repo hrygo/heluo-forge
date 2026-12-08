@@ -67,7 +67,7 @@ test('locale 使用中英文正式产品名且指向存在的明细文档', asyn
   const en = JSON.parse(await readFile(join(PKG_ROOT, 'locale', 'en.json'), 'utf8'));
   const zh = JSON.parse(await readFile(join(PKG_ROOT, 'locale', 'zh.json'), 'utf8'));
   assert.equal(en.meta.title, 'XiaoYuan Work Appearance');
-  assert.equal(zh.meta.title, '小原办公外观');
+  assert.equal(zh.meta.title, '小原 Work 外观');
   for (const meta of [en.meta, zh.meta]) {
     assert.ok(meta.description.trim().length > 0);
     await access(join(PKG_ROOT, meta.detail));
@@ -76,7 +76,7 @@ test('locale 使用中英文正式产品名且指向存在的明细文档', asyn
 
 test('默认主色通过双底对比度门槛（品牌令牌自洽）', async () => {
   const { BRAND_DEFAULTS, passesAccentContrast } = await import(join(PKG_ROOT, 'src', 'index.mjs'));
-  assert.equal(BRAND_DEFAULTS.productName, '小原办公');
+  assert.equal(BRAND_DEFAULTS.productName, '小原 Work');
   assert.equal(passesAccentContrast(BRAND_DEFAULTS.accent), true);
   assert.equal(passesAccentContrast('#1D4ED8'), false);
 });

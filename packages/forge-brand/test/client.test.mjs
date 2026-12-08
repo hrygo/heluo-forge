@@ -157,7 +157,7 @@ function createSlotsFacade(core, ctx = null) {
     injected,
     registered,
     delayedFailures,
-    /** 宿主一侧的声明：进真实 SlotCore，不计入小原办公占位。 */
+    /** 宿主一侧的声明：进真实 SlotCore，不计入小原 Work 占位。 */
     declare(options, component) {
       const dispose = core.register(options, component);
       runWaiting();
@@ -350,7 +350,7 @@ test('单文件内的边界锚点齐全，段序单向依赖', () => {
 
 // ── 品牌位注册 ────────────────────────────────────────────────────────────────
 
-test('品牌位：等品牌与首页帧槽声明后注册小原办公占位，优先级低于上游默认值', () => {
+test('品牌位：等品牌与首页帧槽声明后注册小原 Work 占位，优先级低于上游默认值', () => {
   const { facade } = applyWithUpstream();
   assert.deepEqual(facade.injected, Object.keys(UPSTREAM_SEATS), '每个品牌位都经 slots.inject 等待声明，不在声明前注册');
   assert.deepEqual(
@@ -377,7 +377,7 @@ test('声明未到时不注册，声明落地后补齐', () => {
   );
 });
 
-test('遮蔽：上游官方占位仍在时，小原办公占位胜出而不抛错，卸载后原样交还', () => {
+test('遮蔽：上游官方占位仍在时，小原 Work 占位胜出而不抛错，卸载后原样交还', () => {
   const { core, facade } = applyWithUpstream();
   const singleSeats = [
     ['sidebar.brand.mark', OfficialWhale],
@@ -386,8 +386,8 @@ test('遮蔽：上游官方占位仍在时，小原办公占位胜出而不抛�
   ];
   for (const [name, upstream] of singleSeats) {
     const heluo = seatRecord(facade, name).component;
-    assert.deepEqual(core.entries(name).map((entry) => entry.component), [heluo, upstream], `${name}：小原办公优先级在前`);
-    assert.deepEqual(core.entriesOfSlot(name).map((entry) => entry.component), [heluo], `${name}：single 槽只有一个 cell，渲染的是小原办公占位`);
+    assert.deepEqual(core.entries(name).map((entry) => entry.component), [heluo, upstream], `${name}：小原 Work 优先级在前`);
+    assert.deepEqual(core.entriesOfSlot(name).map((entry) => entry.component), [heluo], `${name}：single 槽只有一个 cell，渲染的是小原 Work 占位`);
   }
   const frameLayer = seatRecord(facade, 'conversation.hero.frame').component;
   assert.deepEqual(core.entriesOfSlot('conversation.hero.frame').map((entry) => entry.component), [frameLayer, OfficialWhale]);
@@ -421,7 +421,7 @@ test('插槽注册失败不拖垮其余品牌位与页面身份，并把错误�
   const core = new SlotCore();
   declareUpstreamSeats(core);
   core.register({ name: 'sidebar.brand.mark' }, OfficialWhale);
-  // 品牌名位已被同优先级占住：小原办公在这一位的注册必然冲突。
+  // 品牌名位已被同优先级占住：小原 Work 在这一位的注册必然冲突。
   core.register({ name: 'sidebar.brand.name', priority: -10 }, OfficialWordmark);
   core.register({ name: 'conversation.hero.brand.mark' }, OfficialWhale);
   const doc = makeDocument();
@@ -431,7 +431,7 @@ test('插槽注册失败不拖垮其余品牌位与页面身份，并把错误�
   assert.equal(core.entriesOfSlot('sidebar.brand.mark')[0].component, OfficialWhale, '成对的侧栏占位事务安装：品牌名失败时品牌标一并撤回，不留半套品牌');
   assert.equal(core.entriesOfSlot('sidebar.brand.name')[0].component, OfficialWordmark);
   assert.equal(core.entriesOfSlot('conversation.hero.brand.mark')[0].component, seatRecord(ctx.slots, 'conversation.hero.brand.mark').component, '首页品牌位独立注册，不受侧栏冲突影响');
-  assert.equal(doc.title, '小原办公', '页面身份不因插槽冲突丢失');
+  assert.equal(doc.title, '小原 Work', '页面身份不因插槽冲突丢失');
   assert.equal(warnings.length, 1);
   assert.match(String(warnings[0].at(-1)?.message ?? warnings[0].at(-1)), /already has a registration/u, '冲突原因必须可见');
 });
@@ -504,25 +504,26 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.equal(heroImgs[0].props.width, 34);
   assert.equal(heroImgs[0].props.height, 34);
   assert.equal(heroImgs[0].props.className, 'host-hero-mark heluo-hero-mark-img', '首页品牌位必须保留宿主类名，几何与悬停动效由它维持');
-  assert.equal(textOf(hero), '原启新境智能工作台小原办公·XIAOYUAN WORK');
+  assert.equal(textOf(hero), '原启新境智能工作台小原 Work', '首页副品牌只保留单行品牌名，不再重复英文名');
+  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-subbrand-en').length, 0, '首页不得出现 小原 Work · XIAOYUAN WORK 叠词');
 
   const name = render(seatRecord(facade, 'sidebar.brand.name').component({}))[0];
   assert.equal(name.type, 'span');
-  assert.equal(name.props.title, '小原办公');
+  assert.equal(name.props.title, '小原 Work');
   assert.equal(name.props.role, 'img', '按图形字标向读屏呈现完整名称');
-  assert.equal(name.props['aria-label'], '小原办公');
-  assert.equal(name.children.length, 3, '侧栏字标按「小原办公 ✦AI」连贯行楷 + 右上角精雕智核上标组成');
+  assert.equal(name.props['aria-label'], '小原 Work');
+  assert.equal(name.children.length, 3, '侧栏字标按「小原 Work ✦AI」连贯行楷 + 右上角精雕智核上标组成');
   assert.equal(name.children[0].type, 'svg');
   assert.equal(name.children[0].props.className, 'heluo-brand-hero');
   assert.equal(name.children[0].props.viewBox, '0 0 543 304');
   assert.equal(name.children[0].props['aria-hidden'], 'true');
   assert.equal(findNodes(name.children[0], (n) => n.type === 'linearGradient').length, 1, '主字标「小原」应使用墨金线性渐变');
   assert.equal(findNodes(name.children[0], (n) => n.type === 'path' && n.props?.d?.length > 1000).length, 1, '大师行楷「小原」应内联完整矢量路径');
-  assert.equal(name.children[1].type, 'svg');
+  assert.equal(name.children[1].type, 'span');
   assert.equal(name.children[1].props.className, 'heluo-brand-sub');
-  assert.equal(name.children[1].props.viewBox, '0 0 416 219');
   assert.equal(name.children[1].props['aria-hidden'], 'true');
-  assert.equal(findNodes(name.children[1], (n) => n.type === 'path' && n.props?.d?.length > 1000).length, 1, '行楷「办公」应内联完整矢量路径');
+  assert.deepEqual(name.children[1].children, ['Work'], '题款 Work 以现代无衬线正文渲染，不再内联「办公」行楷路径');
+  assert.match(css, /\.heluo-brand-sub\s*\{[^}]*font-weight:\s*600/u, '题款 Work 使用与主字标匹配的无衬线字重');
   assert.equal(name.children[2].type, 'svg');
   assert.equal(name.children[2].props.className, 'heluo-brand-ai-sup');
   assert.equal(name.children[2].props.width, 34);
@@ -1756,7 +1757,7 @@ test('声明稍后才到时某一席冲突：其余席位照常注册，页面�
     '首页品牌标冲突不拦住侧栏两位与首页帧层',
   );
   assert.equal(core.entriesOfSlot('conversation.hero.brand.mark')[0].component, OfficialWhale, '冲突的席位保留原占位');
-  assert.equal(doc.title, '小原办公', '页面身份不受影响');
+  assert.equal(doc.title, '小原 Work', '页面身份不受影响');
   assert.equal(warnings.length, 1, '注册发生在最初那次调用返回之后，也要报告一次');
   assert.match(String(warnings[0][0]), /brand seat not taken.*already has a registration/u);
   assert.equal(facade.delayedFailures.length, 1, '错误照常抛回给宿主，由它终结这一席的等待');
@@ -1780,7 +1781,7 @@ test('声明稍后才到时侧栏品牌名冲突：成对的侧栏两位一起�
     seatRecord(facade, 'conversation.hero.brand.mark').component,
     '首页席位独立注册',
   );
-  assert.equal(doc.title, '小原办公');
+  assert.equal(doc.title, '小原 Work');
   assert.equal(warnings.length, 1);
   assert.match(String(warnings[0][0]), /brand seat not taken.*already has a registration/u);
   assert.equal(facade.delayedFailures.length, 1);
@@ -1840,7 +1841,7 @@ test('专区图标、浏览器图标与 Web 清单分别与登记品牌资产逐
 
 // ── 页面身份 ──────────────────────────────────────────────────────────────────
 
-test('页面身份：标题、图标链接、Web 清单与安装名接到小原办公，卸载时还原', () => {
+test('页面身份：标题、图标链接、Web 清单与安装名接到小原 Work，卸载时还原', () => {
   const { plugin } = loadBrandClient();
   const doc = makeDocument();
   const [manifest] = linksOf(doc.head, 'manifest');
@@ -1852,7 +1853,7 @@ test('页面身份：标题、图标链接、Web 清单与安装名接到小原�
   const restorers = new Map();
   plugin.__test__.applyBranding(doc, restorers);
 
-  assert.equal(doc.title, '小原办公');
+  assert.equal(doc.title, '小原 Work');
   for (const link of [touch, dark, light]) {
     assert.match(link.getAttribute('href'), /^data:image\/png;base64,/u);
     assert.equal(link.getAttribute('type'), 'image/png');
@@ -1861,12 +1862,12 @@ test('页面身份：标题、图标链接、Web 清单与安装名接到小原�
   assert.equal(dark.getAttribute('media'), '(prefers-color-scheme: dark)', '只换身份，不动宿主的深浅色选择');
   assert.match(manifest.getAttribute('href'), /^data:application\/manifest\+json,/u);
   const webApp = manifestOf(plugin, doc);
-  assert.equal(webApp.name, '小原办公');
-  assert.equal(webApp.short_name, '小原办公');
+  assert.equal(webApp.name, '小原 Work');
+  assert.equal(webApp.short_name, '小原 Work');
   assert.equal(webApp.start_url, 'http://app.corp.example/', '启动入口取宿主清单所在的应用根');
   assert.equal(webApp.scope, 'http://app.corp.example/');
   assert.doesNotMatch(JSON.stringify(webApp), /deepseek|harness|\bdsh\b/iu, '清单里不得残留上游名称或图标');
-  assert.equal(appleTitle.getAttribute('content'), '小原办公', 'iOS 添加到主屏时的名称');
+  assert.equal(appleTitle.getAttribute('content'), '小原 Work', 'iOS 添加到主屏时的名称');
   assert.equal(capable.getAttribute('content'), 'yes', '能力声明类 meta 不碰');
 
   plugin.__test__.applyBranding(doc, restorers);
@@ -1924,12 +1925,12 @@ test('链接与 meta 的分类按词元和名称：图标类、清单与安装�
   });
   assert.match(linkTakeover('icon').href, /^data:image\/png;base64,/u);
   assert.match(linkTakeover('manifest').href, /^data:application\/manifest\+json,/u);
-  // meta 按名称精确匹配：只有承载安装名的两项接成「小原办公」，能力声明、主题色等一律不碰。
+  // meta 按名称精确匹配：只有承载安装名的两项接成「小原 Work」，能力声明、主题色等一律不碰。
   assert.deepEqual(
     ['apple-mobile-web-app-title', 'Application-Name', 'theme-color', 'mobile-web-app-capable', '', null].map((name) =>
       metaTakeover(name),
     ),
-    ['小原办公', '小原办公', null, null, null, null],
+    ['小原 Work', '小原 Work', null, null, null, null],
   );
 });
 
@@ -1961,12 +1962,12 @@ test('清单保留宿主的启动入口：start_url 与 scope 取宿主清单所
     const webApp = manifestAfter({ baseURI });
     assert.equal(webApp.start_url, undefined, label);
     assert.equal(webApp.scope, undefined, label);
-    assert.equal(webApp.name, '小原办公', label);
+    assert.equal(webApp.name, '小原 Work', label);
   }
   // 清单链接本身不是合法地址：同样省略，而不是让页面身份接管整体失败。
   const broken = manifestAfter({ baseURI: 'http://app.corp.example/', href: 'http://[not-a-host/' });
   assert.equal(broken.start_url, undefined);
-  assert.equal(broken.name, '小原办公');
+  assert.equal(broken.name, '小原 Work');
   // 清单链接先没有地址、随后宿主补上：第一次同步拿不到应用根，之后的同步补齐启动入口。
   const head = upstreamHead();
   const link = linksOf(head, 'manifest')[0];
@@ -1981,7 +1982,7 @@ test('清单保留宿主的启动入口：start_url 与 scope 取宿主清单所
   link.setAttribute('href', './ui/manifest.webmanifest');
   plugin.__test__.applyBranding(doc, new Map());
   assert.equal(manifestOf(plugin, doc).start_url, 'http://app.corp.example/ui/');
-  // 链接已是小原办公清单（data: 地址）时沿用接管那一刻算出的应用根。
+  // 链接已是小原 Work 清单（data: 地址）时沿用接管那一刻算出的应用根。
   plugin.__test__.applyBranding(doc, new Map());
   assert.equal(manifestOf(plugin, doc).start_url, 'http://app.corp.example/ui/');
   // 清单地址由合法变为无法解析：本轮省略启动入口，过期的应用根也不会在本插件自己触发的下一轮被写回。
@@ -2028,7 +2029,7 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   plugin.apply(ctx);
 
   assert.equal(ctx.slots.registered.length, 4);
-  assert.equal(doc.title, '小原办公');
+  assert.equal(doc.title, '小原 Work');
   assert.equal(observed.length, 1, '只装一个观察器');
   assert.equal(observed[0].target, doc.head, '对话正文每帧都在变，品牌客户端不观察它');
   assert.equal(
@@ -2044,7 +2045,7 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   );
   assert.ok(doc.getElementById('heluo-forge-brand-style'), '品牌样式随插件注入');
 
-  // 宿主复用同一个 meta 节点、只改 content；图标链接只改了 type：观察器通知后下一帧同步回小原办公。
+  // 宿主复用同一个 meta 节点、只改 content；图标链接只改了 type：观察器通知后下一帧同步回小原 Work。
   const appleTitle = metaOf(doc.head, 'apple-mobile-web-app-title');
   const favicon = linksOf(doc.head, 'icon')[0];
   const brandedHref = favicon.getAttribute('href');
@@ -2053,7 +2054,7 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   observed[0].observer.callback();
   assert.equal(frames.length, 1, '通知合并成一帧');
   frames.shift()();
-  assert.equal(appleTitle.getAttribute('content'), '小原办公');
+  assert.equal(appleTitle.getAttribute('content'), '小原 Work');
   assert.equal(favicon.getAttribute('href'), brandedHref);
   assert.equal(favicon.getAttribute('type'), 'image/png', '只改 type 也会重新同步');
   // 同步本身就是属性写入：再通知一轮不会再次写入，不会成环。
@@ -2065,8 +2066,8 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   };
   observed[0].observer.callback();
   frames.shift()();
-  assert.equal(writes, 0, '已是小原办公的值不再写入');
-  assert.equal(appleTitle.getAttribute('content'), '小原办公');
+  assert.equal(writes, 0, '已是小原 Work 的值不再写入');
+  assert.equal(appleTitle.getAttribute('content'), '小原 Work');
 
   // 只经插件卸载入口：席位注册随 inject 的控制器撤回，页面身份随效果还原。
   // 卸载写回的是宿主最近一次设置的值，而不是首次接管时的旧值。
@@ -2096,7 +2097,7 @@ test('宿主改写后、下一帧还没跑就卸载：保留宿主刚写入的�
   plugin.apply(ctx);
   const appleTitle = metaOf(doc.head, 'apple-mobile-web-app-title');
   const favicon = linksOf(doc.head, 'icon')[0];
-  assert.equal(appleTitle.getAttribute('content'), '小原办公');
+  assert.equal(appleTitle.getAttribute('content'), '小原 Work');
   appleTitle.setAttribute('content', '上游刚写的名字');
   favicon.setAttribute('href', './favicon-latest.svg');
   for (const dispose of ctx.disposers.reverse()) dispose();

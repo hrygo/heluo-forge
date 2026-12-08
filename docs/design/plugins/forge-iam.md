@@ -667,7 +667,7 @@ sequenceDiagram
   autonumber
   actor User as 用户
   participant Client as DSH Client (client.js)
-  participant Shell as 小原办公桌面壳
+  participant Shell as 小原 Work 桌面壳
   participant Transport as 传输与安全门禁 (routes.mjs)
   participant Host as IAM Host 服务 (service.mjs)
   participant Browser as IAM 认证视图
@@ -676,7 +676,7 @@ sequenceDiagram
 
   Note over User, Store: 阶段一：发起 OIDC 授权码登录 (PKCE S256)
   User->>Client: 点击“登录” (首启向导或账号设置面板)
-  alt 小原办公桌面版
+  alt 小原 Work 桌面版
     Client->>Shell: 固定同源登录动作
     Shell->>Transport: POST /api/forge-iam/sign-in（工作台会话与桌面标头）
     Transport->>Host: 身份守卫通过并发起 startSignIn()

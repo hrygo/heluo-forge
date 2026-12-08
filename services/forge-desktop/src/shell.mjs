@@ -39,7 +39,7 @@ import {
   windowChrome,
 } from './window-chrome.mjs';
 
-const TITLE = '小原办公';
+const TITLE = '小原 Work';
 const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 /**
  * How old the answer of the update check that began at boot may be when a
@@ -82,36 +82,36 @@ const WORKSPACE_CONNECTION_FAILURES = new Set([
 
 // Recovery guidance for the status page and fatal startup dialog.
 const GUIDANCE = Object.freeze({
-  ASSETS_NOT_FOUND: '缺少安装文件。请向管理员获取完整的小原办公安装包。',
-  ASSETS_INVALID: '安装文件不完整或已被改动。请向管理员获取新的小原办公安装包。',
+  ASSETS_NOT_FOUND: '缺少安装文件。请向管理员获取完整的小原 Work 安装包。',
+  ASSETS_INVALID: '安装文件不完整或已被改动。请向管理员获取新的小原 Work 安装包。',
   ASSETS_ARCHIVE_INVALID: '没能保存安装文件。请把诊断信息发给管理员。',
   FIRST_RUN_FAILED: '首次准备没有完成。请重试，如果仍然失败，请联系管理员。',
-  FIRST_RUN_FOUNDATION_UNVERIFIED: '无法确认安装文件齐全且版本匹配。请向管理员获取新的小原办公安装包。',
+  FIRST_RUN_FOUNDATION_UNVERIFIED: '无法确认安装文件齐全且版本匹配。请向管理员获取新的小原 Work 安装包。',
   FIRST_RUN_MARKER: '没能保存首次使用的设置。重试后如果仍然失败，请联系管理员。',
-  BAD_ARGUMENT: '请用完整的小原办公安装包重新安装。',
+  BAD_ARGUMENT: '请用完整的小原 Work 安装包重新安装。',
   BIND_HOST_REJECTED: '启动设置有问题。请联系管理员。',
-  SPAWN_FAILED: '请重新打开小原办公。如果还是打不开，请联系管理员。',
-  START_TIMEOUT: '启动时间太长。请重新打开小原办公。',
-  PORT_CONFLICT: '另一个程序正在占用小原办公需要的网络端口。请联系管理员。',
-  EXITED_BEFORE_READY: '启动中断了。请重新打开小原办公。',
+  SPAWN_FAILED: '请重新打开小原 Work。如果还是打不开，请联系管理员。',
+  START_TIMEOUT: '启动时间太长。请重新打开小原 Work。',
+  PORT_CONFLICT: '另一个程序正在占用小原 Work 需要的网络端口。请联系管理员。',
+  EXITED_BEFORE_READY: '启动中断了。请重新打开小原 Work。',
   PROFILE_INCOMPATIBLE: '旧设置与当前版本不兼容。请重置桌面配置后重试。',
-  EXITED: '请重新打开小原办公。如果还是打不开，请联系管理员。',
+  EXITED: '请重新打开小原 Work。如果还是打不开，请联系管理员。',
   LAUNCH_URL_INVALID: '工作台地址有问题。请联系管理员。',
   LAUNCH_URL_REJECTED: '工作台地址有问题。请联系管理员。',
-  WORKSPACE_HTTP_ERROR: '工作台页面暂时打不开。请重新打开小原办公。',
-  WORKSPACE_FOUNDATION_UNVERIFIED: '请联系管理员检查安装，修好后重新打开小原办公。',
-  STOPPED: '请重新打开小原办公。',
-  STOPPING: '小原办公还在退出。请稍后再打开。',
-  EMBEDDED_RUNTIME_MISSING: '请用完整的小原办公安装包重新安装。',
-  INSTALLER_CAPABILITY_MISSING: '安装文件与当前版本不匹配。请向管理员获取新的小原办公安装包。',
+  WORKSPACE_HTTP_ERROR: '工作台页面暂时打不开。请重新打开小原 Work。',
+  WORKSPACE_FOUNDATION_UNVERIFIED: '请联系管理员检查安装，修好后重新打开小原 Work。',
+  STOPPED: '请重新打开小原 Work。',
+  STOPPING: '小原 Work 还在退出。请稍后再打开。',
+  EMBEDDED_RUNTIME_MISSING: '请用完整的小原 Work 安装包重新安装。',
+  INSTALLER_CAPABILITY_MISSING: '安装文件与当前版本不匹配。请向管理员获取新的小原 Work 安装包。',
   IAM_SECRET_DELIVERY_NOT_WRITABLE: '请联系管理员检查安装文件的权限，处理后重试。',
   IAM_SECRET_DELIVERY_CHANGED: '请联系管理员核对安装文件，处理后重试。',
   IAM_CLI_REGISTRATION_BUSY: '命令行工具正在安装或修复。请稍后再试。',
-  IAM_CLI_TARGET_INCOMPATIBLE: '命令行工具与当前版本不匹配。请在小原办公的托盘菜单选择「修复命令行工具」。',
+  IAM_CLI_TARGET_INCOMPATIBLE: '命令行工具与当前版本不匹配。请在小原 Work 的托盘菜单选择「修复命令行工具」。',
   UPDATE_NOTICE_STATE_FAILED: '无法保存更新状态。请检查应用数据目录是否可写。',
   UPDATE_ROLLBACK_PREPARE_FAILED: '无法保留旧版回滚归档。请确认磁盘空间与目录权限后重试。',
   UPDATE_STOP_FAILED: '工作台暂未退出。请完成当前任务后重试。',
-  UNKNOWN: '请重新打开小原办公。如果还是打不开，请联系管理员。',
+  UNKNOWN: '请重新打开小原 Work。如果还是打不开，请联系管理员。',
 });
 
 /** The guidance shown for a failure code; null when there is none. */
@@ -487,7 +487,7 @@ export function startShell(electron, options) {
     const messages = {
       registered: ['命令行工具可以用了', `请打开新的${terminal}，输入 heluo-forge --version 检查。`],
       'path-manual': ['命令行工具已安装', `请点「复制命令」，再打开${terminal}粘贴运行。`],
-      unavailable: ['这次没能修好命令行工具', '小原办公可以照常使用。稍后可再试，如果仍然失败，请联系管理员。'],
+      unavailable: ['这次没能修好命令行工具', '小原 Work 可以照常使用。稍后可再试，如果仍然失败，请联系管理员。'],
     };
     const [message, detail] = messages[reportedStatus];
     void electron.dialog.showMessageBox({
@@ -1412,7 +1412,7 @@ export function startShell(electron, options) {
       const { response } = await electron.dialog.showMessageBox(context.window, {
         type: 'question',
         title: TITLE,
-        message: `安装 ${version?.startsWith('v') ? version : `v${version}`} 需要退出小原办公。进行中的任务可能中断。`,
+        message: `安装 ${version?.startsWith('v') ? version : `v${version}`} 需要退出小原 Work。进行中的任务可能中断。`,
         buttons: ['退出并安装', '继续工作'],
         defaultId: 1,
         cancelId: 1,
@@ -1652,7 +1652,7 @@ export function startShell(electron, options) {
       const { response } = await electron.dialog.showMessageBox({
         type: 'error',
         title: TITLE,
-        message: '小原办公没能打开',
+        message: '小原 Work 没能打开',
         detail: guidanceFor(code) ?? guidanceFor('UNKNOWN'),
         buttons: hasLogDirectory() ? ['关闭', '打开日志文件夹'] : ['关闭'],
         cancelId: 0,
@@ -1935,7 +1935,7 @@ export function startShell(electron, options) {
 
     const action = model?.primary;
     const label = {
-      download: '下载更新', 'retry-install': '重试安装', 'retry-open': '重试打开', exit: '退出小原办公',
+      download: '下载更新', 'retry-install': '重试安装', 'retry-open': '重试打开', exit: '退出小原 Work',
       'retry-download': '重试下载更新', 'locate-package': '查看安装包',
     }[action] ?? PACKAGE_ACTIONS[packageAction()]?.[1];
     const trayUpdate = hasNotice

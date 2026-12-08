@@ -1254,7 +1254,7 @@ const WIN_ZIP_SWAP_PS1 = [
   '    }',
   '    try {',
   '      Add-Type -AssemblyName System.Windows.Forms',
-  '      [void][System.Windows.Forms.MessageBox]::Show($RecoveryText, "小原办公更新未完成")',
+  '      [void][System.Windows.Forms.MessageBox]::Show($RecoveryText, "小原 Work 更新未完成")',
   '    } catch { }',
   '  }',
   '  throw $SwapError',

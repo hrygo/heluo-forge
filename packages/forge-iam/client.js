@@ -2070,7 +2070,7 @@ window.__ModuleLoader__.load({
     }
 
     const CREDENTIAL_SAVE_TIMEOUT_MS = 60000;
-    const CREDENTIAL_SAVE_UNKNOWN_NOTICE = '保存结果未确认，服务端可能已处理完成。请勿重复操作，关闭并重启小原办公后核查当前状态。';
+    const CREDENTIAL_SAVE_UNKNOWN_NOTICE = '保存结果未确认，服务端可能已处理完成。请勿重复操作，关闭并重启小原 Work 后核查当前状态。';
     // A single in-page barrier covers both entry points. An unknown outcome has
     // no safe local resolution; a view refresh cannot attribute a write.
     const credentialWrite = { state: 'idle', listeners: new Set() };
@@ -2412,7 +2412,7 @@ window.__ModuleLoader__.load({
     const ERROR_NOTICE = Object.freeze(Object.assign(Object.create(null), {
       // 会话与登录
       IAM_REQUEST_HEADER_REQUIRED: '操作未完成，请刷新页面后重试。',
-      IAM_DESKTOP_PRESENTATION_REQUIRED: '请在小原办公内完成企业登录。',
+      IAM_DESKTOP_PRESENTATION_REQUIRED: '请在小原 Work 内完成企业登录。',
       IAM_UNCONFIGURED: '企业登录尚未设置完成，请联系管理员。',
       IAM_CREDENTIALS_UNAVAILABLE: '凭据存储不可用，暂时无法登录。',
       IAM_CREDENTIALS_CLEAR_FAILED: '无法清除本设备的登录信息，请联系管理员。',
@@ -2968,7 +2968,7 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
             h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 10 } },
               h('div', { className: 'fiam-spinner', style: { width: 16, height: 16 } }),
-              h('span', null, view.loginPresentation === 'desktop' ? '请在小原办公内完成企业登录。'
+              h('span', null, view.loginPresentation === 'desktop' ? '请在小原 Work 内完成企业登录。'
                 : (state.authorizationUrl ? '已唤起浏览器授权页，请在浏览器中完成企业登录。' : '请在浏览器中完成登录；如果无法继续，请取消后重试。')),
             ),
             loginLink,
@@ -5843,7 +5843,7 @@ window.__ModuleLoader__.load({
               h('path', { d: 'M8 1.5s5 2 5 5.8c0 3.8-2.9 6.3-5 7.7-2.1-1.4-5-3.9-5-7.7 0-3.8 5-5.8 5-5.8Z' }),
               h('path', { d: 'm6 8.2 1.5 1.5 3-3' })
             ),
-            h('span', null, '企业 IAM 验证你的身份。小原办公使用授权结果建立会话。'),
+            h('span', null, '企业 IAM 验证你的身份。小原 Work 使用授权结果建立会话。'),
           ),
           deriveSessionUi(state.view).authenticating
             ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
@@ -6687,7 +6687,7 @@ window.__ModuleLoader__.load({
         {
           title: completionTitle,
           body: completionBody,
-          primary: onboardingComplete ? '开始使用小原办公' : canSetupModel ? null : '完成',
+          primary: onboardingComplete ? '开始使用小原 Work' : canSetupModel ? null : '完成',
           onPrimary: onboardingComplete ? finish : () => close('skipped'),
         },
       ];

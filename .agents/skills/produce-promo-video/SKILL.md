@@ -1,15 +1,15 @@
 ---
 name: produce-promo-video
-description: 端到端制作小原办公系列 16:9 电影级宣传片。覆盖选题与分镜脚本创作、防呆板叙事与去 AI 味质感打磨、Google Vids 电影级空镜提示词生成（人工交接点）、双声线配音与毫秒级音画字幕对齐、Apple Keynote 级本地 UI 精绘、Apple Silicon GPU 加速压制与双母带 QA 验收；不用于纯文字文案润色或非视频类设计任务。
+description: 端到端制作小原 Work 系列 16:9 电影级宣传片。覆盖选题与分镜脚本创作、防呆板叙事与去 AI 味质感打磨、Google Vids 电影级空镜提示词生成（人工交接点）、双声线配音与毫秒级音画字幕对齐、Apple Keynote 级本地 UI 精绘、Apple Silicon GPU 加速压制与双母带 QA 验收；不用于纯文字文案润色或非视频类设计任务。
 ---
 
-# 小原办公系列宣传片端到端制作
+# 小原 Work 系列宣传片端到端制作
 
-本技能将《小原办公》系列宣传片制作标准化为 6 个阶段：除 **Google Vids 电影级空镜由人工按提示词生成并放回目录** 外，其余脚本创作、配音生成、音画锁死、本地精绘、混音压制与抽帧验收均由代理与仓库内 `scripts/promo-kit/` 工具包自动完成。完整工程规范与底层 API 见 [宣传片标准 SOP](../../../scripts/promo-kit/SOP.md)。
+本技能将《小原 Work》系列宣传片制作标准化为 6 个阶段：除 **Google Vids 电影级空镜由人工按提示词生成并放回目录** 外，其余脚本创作、配音生成、音画锁死、本地精绘、混音压制与抽帧验收均由代理与仓库内 `scripts/promo-kit/` 工具包自动完成。完整工程规范与底层 API 见 [宣传片标准 SOP](../../../scripts/promo-kit/SOP.md)。
 
 ## 品牌与母带硬性红线
 
-- **主品牌唯一名称**：**小原办公（XiaoYuan Work）**；子品牌按官方规范命名（如「小原智囊 · XiaoYuan Crew」「小原 Code」）。严禁出现 `小原爱办公`、`小芳办公` 或未授权行业词。
+- **主品牌唯一名称**：**小原 Work（XiaoYuan Work）**；子品牌按官方规范命名（如「小原智囊 · XiaoYuan Crew」「小原 Code」）。严禁出现 `小原办公`、`小原work`、`小原Work`、`小芳办公` 或未授权行业词。
 - **官方无损资产**：主标固定使用 `docs/assets/branding/cyber-long/primary/lockup-horizontal-light.png`，子品牌与组件图标取自 `docs/assets/branding/cyber-long/`；系列尾板底图 `scripts/promo-kit/assets/outro-family-16x9.png` 随仓库交付；系列 BGM（`scripts/promo-kit/assets/blueprints-of-ambition.m4a`，*Blueprints of Ambition*）不入库，首次使用运行 `bash scripts/promo-kit/fetch_assets.sh` 从分享链接获取（链接与校验值见 `scripts/promo-kit/assets/README.md`）。`project.json` 用 `@kit/assets/<文件名>` 引用，Python 渲染脚本用 `promo_kit.assets` 常量；`build_master.sh` 会自动做前置存在性校验。严禁重绘畸变或给透明图标硬加廉价纯色圆底。
 - **母带技术标准**：`1920×1080`（16:9）、`30fps`、`BT.709`、`48kHz Stereo`、综合响度 `-16 LUFS`（`TP -1.5 dBTP`）、`+faststart`；固定交付字幕母带（`*-zh-1080p.mp4`）与无字幕净版（`*-clean-1080p.mp4`），并通过 `E00` 0.40s 首帧封面 + MP4 `attached_pic` 双保险确保微信/企微封面正确显示。
 

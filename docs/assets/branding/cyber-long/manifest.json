@@ -1,9 +1,9 @@
 {
-  "brand": "小原办公",
+  "brand": "小原 Work",
   "brandEn": "XiaoYuan Work",
   "theme": "河洛苍螭 / 潜龙出渊 (Cyber Long Unified Family)",
-  "version": "V2.9.0",
-  "date": "2026-12-05",
+  "version": "V2.10.0",
+  "date": "2026-12-08",
   "status": "已确认选型（方案 B · 螭龙变体族谱）",
   "palette": {
     "primaryDark": "#090E1A",
@@ -1150,8 +1150,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 51391,
-      "sha256": "e3ab8e3ae4f607a3552e60ba1ad19ac0ce899983164c7e5bc097f449e0aeaa51"
+      "bytes": 51373,
+      "sha256": "feb4384eb25d488c249d02fcb1d930f37727d2a6ff61718c6c31ae9b6208f025"
     },
     {
       "path": "primary/app-icon-white.png",
@@ -1185,43 +1185,43 @@
     },
     {
       "path": "primary/lockup-horizontal-dark.png",
-      "bytes": 74107,
-      "sha256": "2a9e1de05a968d6d1d909995072a5ee65fe0f2ab43b23a600804bc94aa82a54c"
+      "bytes": 71643,
+      "sha256": "13700cb950246d10475274a4c9035cfd13da28ebb90d83bfde5310fb0c680bbe"
     },
     {
       "path": "primary/lockup-horizontal-dark.svg",
-      "bytes": 250606,
-      "sha256": "3ede81dee8a64de8991accac23ebfe78edeb84d907b3919fa803eb7ed63b925f"
+      "bytes": 248457,
+      "sha256": "86fb896796773ffb2713541e437bacc80eae868650ade6cbc85b14ad7bcdadb2"
     },
     {
       "path": "primary/lockup-horizontal-light.png",
-      "bytes": 74583,
-      "sha256": "023de73a3d63feccf465d506dfafbc7bb1097e7ca0465061237b6f62cc6f6074"
+      "bytes": 71930,
+      "sha256": "31dc5d6eca1618725fabd031907b17f27e8b96702dbb3a07b87a25969f8562a5"
     },
     {
       "path": "primary/lockup-horizontal-light.svg",
-      "bytes": 250606,
-      "sha256": "cb0660ab5754f46880de74f7d8a87e991386faa8a25e3ee3cebb0aa7727b5c59"
+      "bytes": 248457,
+      "sha256": "6c7c21815c74ff9901f956ddee191303437f0bc9dfc3d919de69139e6ba86c16"
     },
     {
       "path": "primary/lockup-horizontal.png",
-      "bytes": 74583,
-      "sha256": "023de73a3d63feccf465d506dfafbc7bb1097e7ca0465061237b6f62cc6f6074"
+      "bytes": 71930,
+      "sha256": "31dc5d6eca1618725fabd031907b17f27e8b96702dbb3a07b87a25969f8562a5"
     },
     {
       "path": "primary/lockup-horizontal.svg",
-      "bytes": 251407,
-      "sha256": "16e727c63dc327618186c1d68941e38feee92ddbd4a8483ccf4462e255020ea5"
+      "bytes": 249258,
+      "sha256": "7c7caa49664782e026566ab8b1e076ecaca5e9537bbd5f11bf4fb5f4f01fdd65"
     },
     {
       "path": "primary/lockup-vertical.png",
-      "bytes": 109761,
-      "sha256": "f61c711106ff347d4d901a92e0f034dd8ef129dec122970339b6b3446e734436"
+      "bytes": 107884,
+      "sha256": "ac3e065fa7b68a4010c0bf3fb797393e4902e648be3da056b83d999b1525e449"
     },
     {
       "path": "primary/lockup-vertical.svg",
-      "bytes": 250531,
-      "sha256": "329f3a90a6132ca702421321f4a728334b58a2e0b333a4da7cf419d636681098"
+      "bytes": 248388,
+      "sha256": "91d496d8f18f7d4ed1a64e379bec2e483272d367cb40ea4184debc7eecc24775"
     },
     {
       "path": "primary/sidebar-mark.png",
@@ -1280,43 +1280,43 @@
     },
     {
       "path": "primary/wordmark-color.png",
-      "bytes": 22453,
-      "sha256": "bfc2d0788a0cfdc177573d5ce88b9cc5854e3fc8d1e4acfd3e7b981eebe31b1e"
+      "bytes": 20406,
+      "sha256": "e3d47d734a087f7531f16a00b5f92fa14713706d7f9655921abb349554fe7b50"
     },
     {
       "path": "primary/wordmark-color.svg",
-      "bytes": 8293,
-      "sha256": "976c6c2475da8cc36dc6f0211a1d9cb8721a3b64763112db80140596b3114c65"
+      "bytes": 6151,
+      "sha256": "e8c850b3dfcad0290ccc9ac59e8adede482d835411f0bec4f0e133303f450cc4"
     },
     {
       "path": "primary/wordmark-dark.png",
-      "bytes": 22192,
-      "sha256": "363d2e842b1ef0ad14163be01932f3942cdd9178b342f317a74899c662ea7c36"
+      "bytes": 20160,
+      "sha256": "e510d23f121b5d77dbcf404b81334fcfca28216c9020f0e94825689795900358"
     },
     {
       "path": "primary/wordmark-dark.svg",
-      "bytes": 7492,
-      "sha256": "c5e2ae3b5bd27863d25950090bd2941e99f5dd845cbd2d5b3d26250cf184160f"
+      "bytes": 5350,
+      "sha256": "b72f3db382dbb11185a7ca7ad40d730d11daf596d76da10ed2042241018bb10e"
     },
     {
       "path": "primary/wordmark-light.png",
-      "bytes": 22453,
-      "sha256": "bfc2d0788a0cfdc177573d5ce88b9cc5854e3fc8d1e4acfd3e7b981eebe31b1e"
+      "bytes": 20406,
+      "sha256": "e3d47d734a087f7531f16a00b5f92fa14713706d7f9655921abb349554fe7b50"
     },
     {
       "path": "primary/wordmark-light.svg",
-      "bytes": 7492,
-      "sha256": "717f6b61ba02f5712441d401ca4bdcef99fc56d8f502d66a8181652067f59716"
+      "bytes": 5350,
+      "sha256": "77b739056967a8d926b4f4d5c5cc00f84bdca5c76eb96b2fa8a2101e5d5e8ff5"
     },
     {
       "path": "primary/wordmark-mono.png",
-      "bytes": 18702,
-      "sha256": "59949d31ade5cb337113b1c551e2f7242711626558c8a966c738ac0c028fc7bd"
+      "bytes": 16534,
+      "sha256": "38db28f5427cf380b9717b594fe5fff4633e9d69e2e978da78664b1e5f9fa031"
     },
     {
       "path": "primary/wordmark-mono.svg",
-      "bytes": 6759,
-      "sha256": "7e023335ec37fd16f1f55459a8b7db3d73e85a2076cde3c6a990e340cdc20798"
+      "bytes": 4617,
+      "sha256": "4d4b9ef04f86326d48b6eea49f3e9841cd86ca02f9bae3d45a9be3285a4dc1ab"
     },
     {
       "path": "reference/concept-01-iam-v2.png",
@@ -2495,8 +2495,8 @@
     },
     {
       "path": "usage.txt",
-      "bytes": 4474,
-      "sha256": "576c1444bcefcf1286ddb8c28b4742debcfd04a43c7ac1ca2f75563f2d46b67b"
+      "bytes": 4478,
+      "sha256": "c37476bb7ba1bf08336a759c7202f64d6218e0d439e0ec100c9db3dbae614714"
     }
   ],
   "componentRules": {
@@ -2520,7 +2520,7 @@
   },
   "productIcon": {
     "asset": "primary/app-icon.svg",
-    "delivery": "小原办公主图标定稿（2K 全画幅母版）",
+    "delivery": "小原 Work 主图标定稿（2K 全画幅母版）",
     "source": "小原Work_2K_full.png",
     "sourceSha256": "5c8946149213bba142901c6fffc017cd870032a4c70a228d9072ecd14196ad7c",
     "packaging": "从清单核验后的标准 PNG 生成 ICO 和 ICNS",
@@ -2670,5 +2670,5 @@
       "from": "sizes/app-icon-1024.png"
     }
   ],
-  "updated": "2026-12-05"
+  "updated": "2026-12-08"
 }

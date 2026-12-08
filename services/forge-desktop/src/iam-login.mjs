@@ -22,7 +22,7 @@ const REASONS = {
   timeout: '企业账号登录已超时，请重试。',
   blocked: '认证页面请求了当前应用未允许的地址或窗口。请重试，如仍失败请联系管理员。',
   failed: '企业账号登录未完成。请重试，如仍失败请联系管理员。',
-  cancelUnconfirmed: '暂时无法确认上次登录已取消。请重试，如仍失败请重新打开小原办公。',
+  cancelUnconfirmed: '暂时无法确认上次登录已取消。请重试，如仍失败请重新打开小原 Work。',
 };
 const CLOCK_NOTICE = '身份令牌的时间校验未通过。请先校准系统时间与时区，再重新登录。';
 const HOST_LOGIN_NOTICES = new Map([
@@ -33,7 +33,7 @@ const HOST_LOGIN_NOTICES = new Map([
   ['IAM_UNCONFIGURED', '企业登录尚未配置，请联系管理员。'],
   ['IAM_DISCOVERY_FAILED', '无法获取企业登录服务配置（Discovery 失败），请检查网络连接或联系管理员。'],
   ['IAM_CREDENTIALS_UNAVAILABLE', '本机凭据存储不可用，暂时无法完成登录，请检查磁盘权限或联系管理员。'],
-  ['IAM_DESKTOP_PRESENTATION_REQUIRED', '当前运行模式不支持桌面端内嵌登录，请重新打开小原办公。'],
+  ['IAM_DESKTOP_PRESENTATION_REQUIRED', '当前运行模式不支持桌面端内嵌登录，请重新打开小原 Work。'],
   ['IAM_EXCLUSIVE_CONFLICT', '检测到另一个服务实例正在使用同一企业登录配置，请关闭冲突进程后重试。'],
   ['IAM_ATTEMPT_CANCELLED', '本次登录已取消，请重试。'],
   ['IAM_CLIENT_AUTH_UNVERIFIED', '无法验证本机的企业登录凭据，请联系管理员核对本机预置的客户端密钥。'],

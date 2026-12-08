@@ -6,35 +6,35 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-006 |
 | 文档名称 | 品牌与外观详细设计 |
-| 版本 | V0.7.17 |
+| 版本 | V0.7.18 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-05 |
+| 最后更新 | 2026-12-08 |
 | 门禁 | G2 |
-| 模块状态 | 可用（品牌位、小原办公静态主图标、页面身份与恢复语义有离线用例。隔离 Web 首屏已有本机实测；桌面壳、Windows 端及浏览器安装待验见 §12） |
+| 模块状态 | 可用（品牌位、小原 Work 静态主图标、页面身份与恢复语义有离线用例。隔离 Web 首屏已有本机实测；桌面壳、Windows 端及浏览器安装待验见 §12） |
 
-> 编制依据：[产品品牌与员工体验规范](../../architecture/product-brand-and-employee-experience.md)规定员工入口统一称「小原办公」。2026-12-01 核对上游 DSH `0.2.2-rc.5` 的 Web 客户端组合——侧栏品牌标、品牌名与首页品牌位由 `dsh-client-ui-sidebar` 与 `dsh-client-ui-conversation` 声明为三个 single 槽，官方占位来自独立插件 `@deepseek-ai/dsh-client-ui-brand-official`；注册与遮蔽语义由 `@deepseek-ai/dsh-client-ui-slots` 的 SlotCore 定义（single 槽按 `priority` 升序渲染第一个，同优先级重复注册抛错）；页面外壳（标题、图标链接、Web 清单）由 `dsh-web-frontend` 的静态 `index.html` 给出。**未核验**：桌面壳（Electron 封装）内与 Windows 端的渲染、浏览器对 `data:` 形式 Web 清单的安装行为、深浅色主题下主题 token 的覆盖粒度。
+> 编制依据：[产品品牌与员工体验规范](../../architecture/product-brand-and-employee-experience.md)规定员工入口统一称「小原 Work」。2026-12-01 核对上游 DSH `0.2.2-rc.5` 的 Web 客户端组合——侧栏品牌标、品牌名与首页品牌位由 `dsh-client-ui-sidebar` 与 `dsh-client-ui-conversation` 声明为三个 single 槽，官方占位来自独立插件 `@deepseek-ai/dsh-client-ui-brand-official`；注册与遮蔽语义由 `@deepseek-ai/dsh-client-ui-slots` 的 SlotCore 定义（single 槽按 `priority` 升序渲染第一个，同优先级重复注册抛错）；页面外壳（标题、图标链接、Web 清单）由 `dsh-web-frontend` 的静态 `index.html` 给出。**未核验**：桌面壳（Electron 封装）内与 Windows 端的渲染、浏览器对 `data:` 形式 Web 清单的安装行为、深浅色主题下主题 token 的覆盖粒度。
 >
 > 关联文档：[总体架构 §2](../../architecture/platform-architecture.md)、[需求基线 §2](../../requirements/requirements-baseline.md)、[设计索引](../README.md)、[品牌升级实施方案](../../plans/2026-12-01-brand-influence-and-adoption-upgrade.md)。
 
 ## 1. 结论
 
-本包提供小原办公（XiaoYuan Work）的品牌令牌、随包字标与 Web 显示身份。「河洛 · Heluo Forge」用于立项、架构和工程交付。
+本包提供小原 Work（XiaoYuan Work）的品牌令牌、随包字标与 Web 显示身份。「河洛 · Heluo Forge」用于立项、架构和工程交付。
 
 本包覆盖名称、Logo、主色调、默认主题与页脚。首次欢迎语「你好，我是小原，你的 AI 助手。」由应用内 IAM 向导负责。安全提示、审批与审计入口保持原样。白标对外发行不在范围内。
 
-`packages/forge-brand` 按本设计实现：Host 侧的令牌校验、回退语义与随包资产的一致性校验；Web 客户端经宿主正式插槽占据应用内的三个品牌位，并把页面标题、图标链接与 Web 应用清单接到「小原办公」身份上。品牌位的遮蔽语义在上游 SlotCore 上有用例。macOS 隔离 Web 宿主已验证品牌位渲染与页面身份接管；「小原办公」首屏动效的本机验证范围见实现与验证记录。
+`packages/forge-brand` 按本设计实现：Host 侧的令牌校验、回退语义与随包资产的一致性校验；Web 客户端经宿主正式插槽占据应用内的三个品牌位，并把页面标题、图标链接与 Web 应用清单接到「小原 Work」身份上。品牌位的遮蔽语义在上游 SlotCore 上有用例。macOS 隔离 Web 宿主已验证品牌位渲染与页面身份接管；首屏动效的本机验证范围见实现与验证记录。
 
 ## 2. 目标与非目标
 
 **目标**
 
 - 一处配置换掉产品名、Logo 与主色，双端表现一致。
-- 侧栏品牌名、页面标题和 Web 安装名显示「小原办公」。首页徽章、浏览器标签页与安装入口共用瓷白底产品主图标。
+- 侧栏品牌名、页面标题和 Web 安装名显示「小原 Work」。首页徽章、浏览器标签页与安装入口共用瓷白底产品主图标。
 - 深浅色模式下对比度不下降，不影响可读性。
 - 品牌信息缺失时回退上游默认，不出现空 Logo 或空名称；品牌位声明缺失或注册冲突时保留宿主或上游回退，页面身份不受影响。
 
@@ -50,7 +50,7 @@
 |---|---|---|
 | REQ 统一入口与形态 | 支撑 | 用户看到企业品牌 |
 | 验收 A2 安装后可用 | 支撑 | 品牌缺失不影响启动 |
-| [品牌规范 §2](../../architecture/product-brand-and-employee-experience.md#2-命名与文案) | 支撑 | 员工从 Web 侧栏、页面标题、浏览器标签页和安装名识别「小原办公」 |
+| [品牌规范 §2](../../architecture/product-brand-and-employee-experience.md#2-命名与文案) | 支撑 | 员工从 Web 侧栏、页面标题、浏览器标签页和安装名识别「小原 Work」 |
 
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
 |---|---|---|---|
@@ -74,24 +74,24 @@
 
 ## 5. 接口与配置
 
-字段缺省即取包内品牌默认（缺省输入等价于完整「小原办公」身份）；字段存在但非法时回退品牌默认并记录回执。
+字段缺省即取包内品牌默认（缺省输入等价于完整「小原 Work」身份）；字段存在但非法时回退品牌默认并记录回执。
 
 | 配置项 | 类型 | 包内默认 | 必填 | 说明 |
 |---|---|---|---|---|
-| `brand.productName` | string | `小原办公` | 否 | Host 品牌令牌中的产品名，超 32 字符截断加省略号 |
+| `brand.productName` | string | `小原 Work` | 否 | Host 品牌令牌中的产品名，超 32 字符截断加省略号 |
 | `brand.logoPath` | string | `./assets/wordmark-color.svg` | 否 | 包内相对路径（内置浅/深双模式自适应，随包另提供静态 `wordmark-light.svg` / `wordmark-dark.svg`）；外链（含协议、协议相对 `//`）与越界 `..` 一律拒绝并回退上游 |
 | `brand.accent` | string | `#2563eb` | 否 | 主色；须在品牌浅底 `#FFFFFF` 与深底 `#090E1A` 上同时保持 ≥3:1 非文本对比度，不足即回退默认 |
 | `brand.theme` | `light` \| `dark` \| `system` | `system` | 否 | 默认主题 |
-| `brand.footerText` | string | `小原办公 · 企业专属安全工作空间` | 否 | 页脚补充说明 |
+| `brand.footerText` | string | `小原 Work · 企业专属安全工作空间` | 否 | 页脚补充说明 |
 | `brand.supportLink` | string | 空 | 否 | 支持入口，仅接受 `http(s)` URL；格式非法即丢弃（内网约束由企业配置侧保证） |
 
 ```yaml title="品牌配置（缺省即本套默认，无需补丁层下发）"
 brand:
-  productName: 小原办公
+  productName: 小原 Work
   logoPath: ./assets/wordmark-color.svg
   accent: '#2563eb'
   theme: system
-  footerText: 小原办公 · 企业专属安全工作空间
+  footerText: 小原 Work · 企业专属安全工作空间
 ```
 
 随包资产清单（与品牌源文件逐字节一致，经 `docs/assets/branding/cyber-long/manifest.json` SHA-256 交叉校验）：
@@ -99,14 +99,14 @@ brand:
 | 包内路径 | 品牌源 | 用途 |
 |---|---|---|
 | `icon.svg` | `primary/symbol-color.svg` | 苍螭插件列表图标与首页游动路径 |
-| `client.js` 产品主图标 | `sizes/app-icon-192.png` | 瓷白底小原办公主图标，用于首页徽章、Favicon、Apple 主屏图标与 Web 应用清单 |
+| `client.js` 产品主图标 | `sizes/app-icon-192.png` | 瓷白底小原 Work 主图标，用于首页徽章、Favicon、Apple 主屏图标与 Web 应用清单 |
 | `client.js` 侧栏与起落角色 | `primary/hero-mark-ai.png` | 144×144 原版原色手持清单的小原（不做变色滤镜），用于展开/收起侧栏（30 px / 24 px）与小原驭龙起落交接 |
 | `client.js` 骑乘头盔 | `primary/sidebar-mark.png` | 84×84 透明原画，双角、眨眼和笑口随弧面面罩转向 |
-| `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 小原办公字标（`logoPath` 默认指向，浅/深自适应） |
-| `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 小原办公浅色模式字标 |
-| `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 小原办公暗色模式字标 |
+| `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 小原 Work 字标（`logoPath` 默认指向，浅/深自适应） |
+| `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 小原 Work 浅色模式字标 |
+| `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 小原 Work 暗色模式字标 |
 
-小原办公静态主图标基于 2K 全画幅母版 `小原Work_2K_full.png` 派生，保留角色原色与待办卡片构图，随公开包分发。首页徽章复用瓷白底主图标。侧栏与驭龙起落沿用原色透明角色图。骑乘时，弧面头盔使用登记的面部原画，蓝釉护甲的胸前有一枚清单形搭扣。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
+小原 Work 静态主图标基于 2K 全画幅母版 `小原Work_2K_full.png` 派生，保留角色原色与待办卡片构图，随公开包分发。首页徽章复用瓷白底主图标。侧栏与驭龙起落沿用原色透明角色图。骑乘时，弧面头盔使用登记的面部原画，蓝釉护甲的胸前有一枚清单形搭扣。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
 
 挂载接缝：`apply(ctx, config)` 归一后经 `ctx.provide('forge-brand')` 暴露 `{ brand, logoBytes }`，供同组合的成员只读取用；上游宿主不读取该服务（记录 `HOST_SEAM_UNAVAILABLE` 并保持装载），Logo 字节不进入渲染。
 
@@ -115,8 +115,8 @@ Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声�
 | 槽 | 声明方 | 宿主传入 | 占位组件 |
 |---|---|---|---|
 | `sidebar.brand.mark` | `dsh-client-ui-sidebar` | `{ size }` | 显示原版原色小原（`primary/hero-mark-ai.png`，浅深主题均不做变色滤镜），装饰图片使用 `aria-hidden` |
-| `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 展开时采用极简原生风格（透明底、承接宿主 `--dsw-alias-*` 令牌），按「小原办公 ✦AI」连贯行楷 + 右上角精雕智核上标布局：墨金大师行楷「小原」（`viewBox="0 0 543 304"`，浅深双主题高对比度渐变）+ 紧接行楷「办公」（`viewBox="0 0 416 219"`，承接 `currentColor`）+ 右上角 34×15 px 矢量微雕「✦AI」超椭圆琉璃上标（钴蓝→天青渐变、1px 顶部高光丝、暖金四角星芒 ✦ 与微倾 5° 定制矢量 AI），配套 4.6 秒克制「智芒呼吸」与琉璃斜扫微光动效，无障碍名称为「小原办公」 |
-| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 右侧整体 Brand 锁标：底座化河洛蓝青玻璃态方圆徽章（使用瓷白底主图标）+ 数字四角光框 + 竖向光丝分隔 + 双层「原启新境 · 智能工作台 / 小原办公 · XIAOYUAN WORK」，并用纯 CSS `:has()` 隐去宿主相邻原文案，沿用宿主类名以保留几何与悬停动效 |
+| `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 展开时采用极简原生风格（透明底、承接宿主 `--dsw-alias-*` 令牌），按「小原 Work ✦AI」连贯行楷 + 右上角精雕智核上标布局：墨金大师行楷「小原」（`viewBox="0 0 543 304"`，浅深双主题高对比度渐变）+ 同基线无衬线 `Work` 题款（17 px、600 字重，承接 `currentColor`）+ 右上角 34×15 px 矢量微雕「✦AI」超椭圆琉璃上标（钴蓝→天青渐变、1px 顶部高光丝、暖金四角星芒 ✦ 与微倾 5° 定制矢量 AI），配套 4.6 秒克制「智芒呼吸」与琉璃斜扫微光动效，无障碍名称为「小原 Work」 |
+| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 右侧整体 Brand 锁标：底座化河洛蓝青玻璃态方圆徽章（使用瓷白底主图标）+ 数字四角光框 + 竖向光丝分隔 + 「原启新境 · 智能工作台」与单行「小原 Work」副品牌，并用纯 CSS `:has()` 隐去宿主相邻原文案，沿用宿主类名以保留几何与悬停动效 |
 | `conversation.hero.frame` | `dsh-client-ui-conversation` | `{ hero, children }` | 首页空白态渲染背景光场与河洛苍螭画布。红金实体龙的肩鳞呈现票版细纹，蓝光沿鳞缘分岔、汇合。点击中央小原后，独立的透明画布承接徽章与龙肩之间的起落。首页与对话态共享 `display: contents` 容器，宿主 `children` 保持同一位置，对话态移除首页装饰与触发交互。 |
 
 占位规则：
@@ -124,17 +124,17 @@ Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声�
 - 每个位经 `slots.inject` 等宿主声明该槽之后再注册；声明未到时不注册。
 - `priority` 取 `-10`，小于缺省的 `0`。single 槽按优先级升序渲染第一个，同优先级重复注册抛错；`conversation.hero.frame` 作为 hoc 槽使用固定标识 `heluo-cangchi-frame`。上游官方占位仍在组合里时，single 槽被遮蔽而不让本插件激活失败；停用 `ui-brand-official` 行可避免像素鲸鱼框层并存。
 - 侧栏两位在一个生成器效果里成对注册，事务安装：一位冲突则两位都不占。某一位注册失败只影响该位，原因写入浏览器控制台，页面身份照常生效；声明稍后才到时注册发生在最初那次调用返回之后，报告放在回调内部，同样可见。
-- 侧栏展开时，品牌按钮透明融入宿主侧栏并随可用宽度伸缩（上限 248 CSS px、高 36 CSS px、悬停轻底色），左侧为 30 px 原色小原主标，右侧按「小原办公 ✦AI」连贯行楷 + 智核上标排布：26.5 px 高墨金行楷「小原」、22 px 高行楷「办公」与右上角 34×15 px 矢量微雕「✦AI」琉璃上标（浅深双主题独立色板），配套 4.6 秒智芒呼吸、琉璃扫光与悬停微浮起反馈（不受减动效规则关闭）。侧栏收起时，宿主只渲染 24 px 原色小原图标。首页徽章与图标共用宿主传入的 `size`。
+- 侧栏展开时，品牌按钮透明融入宿主侧栏并随可用宽度伸缩（上限 248 CSS px、高 36 CSS px、悬停轻底色），左侧为 30 px 原色小原主标，右侧按「小原 Work ✦AI」连贯行楷 + 智核上标排布：26.5 px 高墨金行楷「小原」、17 px 无衬线 `Work` 题款与右上角 34×15 px 矢量微雕「✦AI」琉璃上标（浅深双主题独立色板），配套 4.6 秒智芒呼吸、琉璃扫光与悬停微浮起反馈（不受减动效规则关闭）。侧栏收起时，宿主只渲染 24 px 原色小原图标。首页徽章与图标共用宿主传入的 `size`。
 - 首页苍螭默认静止。标签页可见、本帧品牌锁标与徽章尺寸有效且画布空间充足时，激活标题中的「原」触发红金实体龙，激活「新」触发数字龙。双击空白区域从实体龙开始交替触发两种独游。双击命中实际文字选区时保留选词行为。系统启用减动效时仍可手动触发苍螭独游和小原驭龙。苍螭以 48 节脊柱蛇形游动，从左上十点位顺时针环游，约 5.6 秒后返回起点并回望徽章。小原朝龙头轻轻侧身，手中清单随之发光。宽画面环绕品牌和输入区，窄画面在品牌上方可用空间内绕行。键入或开始组字时停止动效。独游时隐藏标签页或将画布折叠至零尺寸会暂停，重新可见且布局有效时继续。骑乘发生同样的中断时，小原回到徽章。宿主根节点主题标记变化时更新画布色板。
 - 首页徽章在画布可播放时提供「小原驭龙」按钮，支持点击、触屏和键盘激活。小原用 0.58 秒跃上龙肩，随龙环游 5.6 秒，再用 0.56 秒回到徽章。跃起时先呈现手持清单的全身像，再对齐面罩换成屈膝骑姿。头盔和扶鳞的手随龙头转向，远侧的手脚从龙肩后方露出，近侧的靴子压在鳞前，鞍位投影落在肩鳞上。首次点击骑实体金龙，蓝甲边缘、手套和清单搭扣映出暖金色。第二次点击骑数字龙，同一身蓝甲映出青光。此后两种形态交替。徽章或面部原画未就绪时，激活徽章播放独游，保留下次骑乘的形态。缺少帧层或可用空间不足时显示静态徽章。
 - 徽章光点和标题指示点在进入首页时各播放两次脉冲，4.8 秒后停在静态帧。首页的光点脉冲、徽章与标题的悬停位移、小原的姿态过渡均独立于系统动画设置。侧栏「✦AI」字标的智芒呼吸、扫光与悬停按压反馈也独立于系统动画设置。
 
 页面身份：
 
-- `<title>` 中的宿主名换为 `小原办公`。
-- `rel` 含 `icon` 或 `apple-touch-icon` 的链接指向小原办公主图标（PNG data URI），宿主原有的深浅色 `media` 保持不变；没有图标链接时补一条。
-- `rel="manifest"` 的链接指向小原办公清单（`name` 与 `short_name` 为「小原办公」，图标为同一份 PNG，声明尺寸 `192x192`）。清单的 `start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：`data:` 清单里的相对引用只能按绝对地址解析，解析后从任何路由安装都从应用根启动，与宿主清单一致；文档没有地址或链接地址无法解析时省略这两项，浏览器取当前页面。应用根跟着宿主清单的地址走：链接已被接管时沿用接管那一刻算出的值，宿主换了清单地址就重算，地址失效时作废；解析失败不缓存，链接就绪后的下一次同步补齐。
-- `name` 为 `apple-mobile-web-app-title` 或 `application-name` 的 `meta`，内容改为「小原办公」（iOS 添加到主屏时的名称）；其余 `meta` 不碰。
+- `<title>` 中的宿主名换为 `小原 Work`。
+- `rel` 含 `icon` 或 `apple-touch-icon` 的链接指向小原 Work 主图标（PNG data URI），宿主原有的深浅色 `media` 保持不变；没有图标链接时补一条。
+- `rel="manifest"` 的链接指向小原 Work 清单（`name` 与 `short_name` 为「小原 Work」，图标为同一份 PNG，声明尺寸 `192x192`）。清单的 `start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：`data:` 清单里的相对引用只能按绝对地址解析，解析后从任何路由安装都从应用根启动，与宿主清单一致；文档没有地址或链接地址无法解析时省略这两项，浏览器取当前页面。应用根跟着宿主清单的地址走：链接已被接管时沿用接管那一刻算出的值，宿主换了清单地址就重算，地址失效时作废；解析失败不缓存，链接就绪后的下一次同步补齐。
+- `name` 为 `apple-mobile-web-app-title` 或 `application-name` 的 `meta`，内容改为「小原 Work」（iOS 添加到主屏时的名称）；其余 `meta` 不碰。
 - 客户端只观察 `<head>`：节点增删、标题文本，以及链接与 `meta` 的 `href`、`content`、`rel`、`type` 属性；宿主复用节点只改属性时也会重新同步，写入前先比对原值（图标的 `type` 一并比对），不会自激成环。卸载时标题、各链接与各 `meta` 写回宿主最近一次设置的值；最后一次同步之后宿主又改过的属性，保留宿主的值。
 
 ## 6. 权限、凭据与数据
@@ -176,7 +176,7 @@ flowchart TD
 | 资源路径为外链 | 拒绝加载 | 保持默认 | 改用本地资源 |
 | 品牌位尚未声明 | 不注册，等待声明 | 该位显示宿主自身回退 | 声明落地后自动注册 |
 | 品牌位注册冲突 | 该位保留原占位并告警 | 该位显示上游或宿主标识，其余位与页面身份不受影响 | 修正后重载 |
-| 宿主没有图标链接 | 补一条指向小原办公主图标 | 标签页显示小原办公主图标 | — |
+| 宿主没有图标链接 | 补一条指向小原 Work 主图标 | 标签页显示小原 Work 主图标 | — |
 
 ## 9. 可观测性
 
@@ -208,7 +208,7 @@ flowchart TD
 
 | 问题 | 需要谁回答 | 影响 |
 |---|---|---|
-| 「小原办公」在目标部署 Web 环境、桌面壳（Electron 封装）和 Windows 端的品牌位、页面身份与深浅色主题渲染取证；隔离 Web 首屏本机证据见下 | 平台组（实测） | 上线前验收 |
+| 「小原 Work」在目标部署 Web 环境、桌面壳（Electron 封装）和 Windows 端的品牌位、页面身份与深浅色主题渲染取证；隔离 Web 首屏本机证据见下 | 平台组（实测） | 上线前验收 |
 | 浏览器对 `data:` 形式 Web 清单的解析与安装行为 | 平台组（实测） | 浏览器直接访问时的安装身份 |
 | 反向代理设置 CSP 时，`img-src` 须允许图标的 `data:` URI，`manifest-src` 须允许清单的 `data:` URI。上游宿主自身不下发 CSP（`0.2.2-rc.5` 核对） | 平台组（按目标部署核对） | 反向代理加 CSP 的部署 |
 | iOS 添加到主屏时对 `apple-touch-icon` 的 PNG data URI 的处理 | 平台组（实测） | iOS 主屏图标 |

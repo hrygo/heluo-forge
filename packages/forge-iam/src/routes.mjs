@@ -55,7 +55,7 @@ const LOGIN_WINDOW_NAME = 'dsh-iam-login';
  * reaches the page.
  */
 const CLOCK_ERROR_CODES = new Set(['IAM_ID_TOKEN_EXPIRED', 'IAM_ID_TOKEN_ISSUED_AT', 'IAM_ID_TOKEN_NOT_BEFORE']);
-const CLOCK_NEXT_STEP = '身份令牌的时间校验未通过。常见原因是本机系统时间与企业认证服务器偏差过大，请先校准系统时间与时区，再回到小原办公重新登录。如仍失败，请联系管理员。';
+const CLOCK_NEXT_STEP = '身份令牌的时间校验未通过。常见原因是本机系统时间与企业认证服务器偏差过大，请先校准系统时间与时区，再回到小原 Work 重新登录。如仍失败，请联系管理员。';
 
 function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
   res.statusCode = status;
@@ -76,7 +76,7 @@ function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
     ? '<path d="m5 12 4.5 4.5L19 7"/>'
     : '<path d="M12 7v6m0 4h.01"/>';
   const badgeText = success ? '企业统一认证已完成' : '企业统一认证未完成';
-  const instruction = next ?? (success ? '身份已核验，请关闭此页面，返回小原办公继续工作。' : '回到小原办公后重新尝试登录。');
+  const instruction = next ?? (success ? '身份已核验，请关闭此页面，返回小原 Work 继续工作。' : '回到小原 Work 后重新尝试登录。');
   // Only a dedicated login window may close itself. The same page can also be
   // the tab the person is working in (the popup fallback navigates this tab),
   // so closing is opt-in by name, and a blocked close always leaves the manual
@@ -113,7 +113,7 @@ function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>小原办公 · ${title}</title>
+  <title>小原 Work · ${title}</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -160,7 +160,7 @@ function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
       padding-bottom: 18px; margin-bottom: 20px; border-bottom: 1px solid var(--dsw-alias-border-l2);
     }
     .brand-name { font-size: 18px; font-weight: 750; color: var(--dsw-alias-label-primary); white-space: nowrap; }
-    .brand-name small { font-size: .65em; color: var(--dsw-alias-label-secondary); margin-inline-start: .2em; }
+    .brand-name small { font-size: .65em; color: var(--dsw-alias-label-secondary); }
     .top {
       display: flex; align-items: center; gap: 12px;
     }
@@ -197,13 +197,13 @@ function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
 </head>
 <body>
   <main>
-    <div class="brand-bar"><span class="brand-name">小原<small>办公</small></span><span class="pill">${badgeText}</span></div>
+    <div class="brand-bar"><span class="brand-name">小原 <small>Work</small></span><span class="pill">${badgeText}</span></div>
     <div class="top">
       <div class="status${success ? '' : ' error'}" aria-hidden="true"><svg viewBox="0 0 24 24">${symbol}</svg></div>
       <h1>${title}</h1>
     </div>
     <p>${body}</p>
-    <div class="next"><strong>返回小原办公</strong><p>${instruction}</p>${closeMarkup}</div>
+    <div class="next"><strong>返回小原 Work</strong><p>${instruction}</p>${closeMarkup}</div>
   </main>${closeScript}
 </body>
 </html>`);

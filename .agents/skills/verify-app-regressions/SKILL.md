@@ -1,6 +1,6 @@
 ---
 name: verify-app-regressions
-description: 验证 Heluo Forge 缺陷修复的实际用户场景。适用于小原办公桌面端、DSH 插件和员工包涉及装配、普通用户权限、系统交互或企业 IAM 的回归与交付验收；不用于制包、发版资产核对或已投放实例的运行恢复。
+description: 验证 Heluo Forge 缺陷修复的实际用户场景。适用于小原 Work 桌面端、DSH 插件和员工包涉及装配、普通用户权限、系统交互或企业 IAM 的回归与交付验收；不用于制包、发版资产核对或已投放实例的运行恢复。
 ---
 
 # Heluo Forge 回归与交付验收

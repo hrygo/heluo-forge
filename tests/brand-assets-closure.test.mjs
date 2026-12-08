@@ -144,18 +144,18 @@ test('全仓扩展包图标闭环：所有声明 icon 的现役包均逐字节�
   assert.throws(() => verifyPackageIconsAgainstManifest(mutated), /逐字节一致/);
 });
 
-test('公开品牌清单、双语字标与锁标使用小原办公', () => {
+test('公开品牌清单、双语字标与锁标使用小原 Work', () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
-  assert.equal(manifest.brand, '小原办公');
+  assert.equal(manifest.brand, '小原 Work');
   assert.equal(manifest.brandEn, 'XiaoYuan Work');
 
   const marks = manifest.assets.filter(({ path }) => /^primary\/(?:wordmark-|lockup-).*\.svg$/u.test(path));
   assert.equal(marks.length, 8);
   for (const { path } of marks) {
     const svg = readFileSync(join(BRAND_DIR, path), 'utf8');
-    assert.match(svg, /aria-label="小原办公 \/ XiaoYuan Work ·/u, path);
+    assert.match(svg, /aria-label="小原 Work \/ XiaoYuan Work ·/u, path);
     const main = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>小原<\/text>/u);
-    const secondary = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>办公<\/text>/u);
+    const secondary = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>Work<\/text>/u);
     assert.ok(main && secondary && Number(main[1]) > Number(secondary[1]), path);
     assert.match(svg, /<text\b[^>]*xml:lang="en"[^>]*>XiaoYuan Work<\/text>/u, path);
     assert.doesNotMatch(svg, /HELUO FORGE|河洛/u, path);

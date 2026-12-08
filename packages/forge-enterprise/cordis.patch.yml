@@ -37,7 +37,7 @@
   disabled: true
 
 # 上游官方品牌占位（DeepSeek Harness 的侧栏鲸鱼标、字标与首页鲸鱼框层）停用：应用内品牌由下方
-# `@heluo/forge-brand` 经正式插槽显示「小原办公」与助手小原图标。该品牌行不参与账号、模型或凭据回灌判定
+# `@heluo/forge-brand` 经正式插槽显示「小原 Work」与助手小原图标。该品牌行不参与账号、模型或凭据回灌判定
 # （reflow.mjs 的 OFFICIAL_ROWS）。带 name 守卫：上游更换实现包时补丁警告跳过，而不是命中一个恰好同 id
 # 的别的行；此时 forge-brand 的占位仍以更小的遮蔽优先级盖过官方占位，不会与它同优先级冲突。
 - id: ui-brand-official
@@ -101,7 +101,7 @@
           keepDays: 7
     - id: heluo-iam
       name: '@heluo/forge-iam'
-    # 品牌令牌 bundle：行不带 config（公版中性），「小原办公」是包内默认显示名。Host 侧经 ctx.provide('forge-brand')
+    # 品牌令牌 bundle：行不带 config（公版中性），「小原 Work」是包内默认显示名。Host 侧经 ctx.provide('forge-brand')
     # 暴露令牌；Web 客户端经正式插槽占住侧栏与首页品牌位，并接管页面标题、图标链接与 Web 清单
     # （CORP-DSH-DESIGN-006 §5）。
     - id: heluo-brand

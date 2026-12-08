@@ -57,7 +57,7 @@ heluo-forge --version
 cd services/forge-cli-launcher && go test ./...
 ```
 
-- 统一员工包与小原办公桌面版分发同一协议的四个目标平台制品；运行阶段仅依赖所选目标安装自带的 Node 与 IAM 插件。
+- 统一员工包与小原 Work 桌面版分发同一协议的四个目标平台制品；运行阶段仅依赖所选目标安装自带的 Node 与 IAM 插件。
 
 ## 边界与未验范围
 

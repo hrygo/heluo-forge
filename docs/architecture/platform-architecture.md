@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-001 |
 | 文档名称 | 河洛企业级智能研发平台总体架构设计 |
-| 版本 | V3.12.1 |
+| 版本 | V3.12.2 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-05 |
+| 最后更新 | 2026-12-08 |
 | 门禁 | G0 |
 | 文档层级 | L1 总体架构；字段级契约与运行手册由子文档承担（见 §12） |
 
@@ -29,7 +29,7 @@
 
 ## 1. 背景与目标
 
-河洛 · Heluo Forge 是工程项目。面向员工的产品为「小原办公（XiaoYuan Work）」，应用内 AI 助手名为「小原」。跨端命名和员工体验见[产品品牌与员工体验规范](product-brand-and-employee-experience.md)。
+河洛 · Heluo Forge 是工程项目。面向员工的产品为「小原 Work（XiaoYuan Work）」，应用内 AI 助手名为「小原」。跨端命名和员工体验见[产品品牌与员工体验规范](product-brand-and-employee-experience.md)。
 
 企业研发体系由五个域组成，本方案回答的是“每个域用什么插件形态承接、边界在哪、失败时怎么办”。一期面向 3 个部门共 800 名研发人员（Windows 与银河麒麟 aarch64 各占 50%），采用“每人一套 DSH”形态落地。
 
@@ -283,7 +283,7 @@ flowchart LR
 
 ### 7.1 身份与令牌
 
-**登录基线**。企业 IAM 独占登录。小原办公桌面版在独立浏览会话中承载 IAM 页面、MFA 和回调，DSH Web 使用浏览器交互。两种入口均经授权码、PKCE S256 和回环回调，校验 state、nonce、issuer、audience 及适用签名与时效。企业 IAM 对内嵌页面和桌面会话的支持以实机结果为准。目标企业部署预注册机密客户端，开通授权码与刷新权限，显式选择与 IAM 登记一致的客户端认证方法，两个 grant 使用同一方法。载荷的 IAM 配置只包含非秘密字段，客户端密钥在终端加密 SQLite 凭据库预置，Host 通过受信来源读取。public 是兼容默认值，仅用于已验证允许两个 grant 均免客户端认证的部署。企业实际登记、登录、回调、首次计划续期和目标 Access Token 待验证。ID Token 用于登录，模型 API 使用按目标授权的 Access Token。见[桌面壳详细设计](../design/services/desktop-shell.md#壳内企业认证)与[机密认证契约](../contracts/iam-client-auth-isolated.md)。
+**登录基线**。企业 IAM 独占登录。小原 Work 桌面版在独立浏览会话中承载 IAM 页面、MFA 和回调，DSH Web 使用浏览器交互。两种入口均经授权码、PKCE S256 和回环回调，校验 state、nonce、issuer、audience 及适用签名与时效。企业 IAM 对内嵌页面和桌面会话的支持以实机结果为准。目标企业部署预注册机密客户端，开通授权码与刷新权限，显式选择与 IAM 登记一致的客户端认证方法，两个 grant 使用同一方法。载荷的 IAM 配置只包含非秘密字段，客户端密钥在终端加密 SQLite 凭据库预置，Host 通过受信来源读取。public 是兼容默认值，仅用于已验证允许两个 grant 均免客户端认证的部署。企业实际登记、登录、回调、首次计划续期和目标 Access Token 待验证。ID Token 用于登录，模型 API 使用按目标授权的 Access Token。见[桌面壳详细设计](../design/services/desktop-shell.md#壳内企业认证)与[机密认证契约](../contracts/iam-client-auth-isolated.md)。
 
 **人员与授权**：IAM 给出可信稳定人员及目标授权。网关执行用途、模型、预算和网络策略。跨客户端 subject 不预设相等，账号重建/改名的映射由 IAM 与网关明确。客户端识别使用 Heluo 发行版本与宿主 UA。人员身份、凭据归属和撤权由网关独立校验。可选诊断标识不参与授权，不要求硬件指纹、内置通用秘密或新增设备密码学体系，详见 ADR-18。
 
@@ -646,8 +646,8 @@ heluo-forge/
 | 术语 | 全称 / 说明 |
 |---|---|
 | 河洛 · Heluo Forge | 河洛企业级智能研发平台，工程标识 `heluo-forge`，基于 DSH 与企业插件体系构建 |
-| 小原办公（XiaoYuan Work） | 员工产品品牌与应用入口名，适用触点见[产品品牌与员工体验规范](product-brand-and-employee-experience.md) |
-| 小原 | 小原办公中的 AI 助手与角色形象 |
+| 小原 Work（XiaoYuan Work） | 员工产品品牌与应用入口名，适用触点见[产品品牌与员工体验规范](product-brand-and-employee-experience.md) |
+| 小原 | 小原 Work 中的 AI 助手与角色形象 |
 | DSH | DeepSeek Harness，本方案的宿主运行时 |
 | IAM | 企业统一身份认证系统 |
 | PKCE | Proof Key for Code Exchange（RFC 7636） |
