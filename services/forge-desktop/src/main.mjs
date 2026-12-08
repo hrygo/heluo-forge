@@ -29,7 +29,7 @@ import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
-import { childEnvironment, readLoginEnvironment } from './shell-env.mjs';
+import { bundledPulsarEnvironment, childEnvironment, readLoginEnvironment } from './shell-env.mjs';
 import { applyWindowsZipUpdate, createUpdater, detectWindowsInstallKind, isDedicatedAppDir, readUpdateConfig, readWindowsInstallScope, windowsInstallerSpawnOptions } from './updater.mjs';
 
 /**
@@ -148,6 +148,7 @@ async function main() {
     return {
       ...childEnvironment(process.env, loginEnv, { prepend: [join(process.resourcesPath, BIN_DIR)] }),
       ...primaryRuntimeVariable(process.resourcesPath),
+      ...bundledPulsarEnvironment(process.resourcesPath),
     };
   }
   const requireResolvedEnv = () => {

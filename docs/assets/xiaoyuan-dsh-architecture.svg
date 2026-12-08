@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="610" viewBox="0 0 960 610" role="img" aria-labelledby="title description">
+  <title id="title">小原AI助手和 DSH 通道插件的系统组件与消息流</title>
+  <desc id="description">用户在小原AI助手小程序发送聊天消息，原聊天通过已有消息机制接收回复。普通对话由小原AI助手内置的 Agent 处理。真人提及 DSH 机器人时，服务端鉴权并按 botId 投递到 Pulsar 输入 Topic。在唯一的 DSH 实例内，插件 @heluo/forge-xiaoyuan 的 Host 接收任务，管理队列并适配会话，将任务交给插件外的 DSH 原生运行时在任务接收时选定的工作区执行。Host 经输出 Topic 上报开始处理、思考中和工具调用三个阶段，待本轮结束后回传一次完整结果，服务端以原机器人的身份回复对应任务。插件 Client 与 Host 本地交互，用于在同一绑定页扫码配对、选择或切换工作区。</desc>
+  <defs>
+    <marker id="task-tip" markerWidth="11" markerHeight="11" refX="10" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse" viewBox="0 0 11 11">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#245981" />
+    </marker>
+    <marker id="reply-tip" markerWidth="11" markerHeight="11" refX="10" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse" viewBox="0 0 11 11">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#286A60" />
+    </marker>
+    <marker id="local-tip" markerWidth="11" markerHeight="11" refX="10" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse" viewBox="0 0 11 11">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#4D6373" />
+    </marker>
+  </defs>
+  <g id="systems">
+    <rect x="0" y="0" width="960" height="610" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.8" />
+    <rect x="17" y="13" width="926" height="157" rx="13" fill="#F3F6F7" stroke="#9DAFB9" stroke-width="1.8" />
+    <rect x="17" y="354" width="926" height="240" rx="13" fill="#F5F7F8" stroke="#96A9B5" stroke-width="1.8" />
+    <rect x="37" y="392" width="597" height="183" rx="11" fill="#E8F1FA" stroke="#39709A" stroke-width="2.5" />
+  </g>
+  <g id="native-connectors">
+    <line x1="216" y1="96" x2="370" y2="96" stroke="#245981" fill="none" stroke-width="3.1" marker-end="url(#task-tip)" />
+    <line x1="370" y1="124" x2="216" y2="124" stroke="#286A60" fill="none" stroke-width="3.1" marker-end="url(#reply-tip)" stroke-dasharray="6 4" />
+    <line x1="581" y1="96" x2="740" y2="96" stroke="#245981" fill="none" stroke-width="3.1" marker-end="url(#task-tip)" />
+    <line x1="740" y1="124" x2="581" y2="124" stroke="#286A60" fill="none" stroke-width="3.1" marker-end="url(#reply-tip)" stroke-dasharray="6 4" />
+    <line x1="425" y1="152" x2="425" y2="234" stroke="#245981" fill="none" stroke-width="3.1" marker-end="url(#task-tip)" />
+    <line x1="533" y1="234" x2="533" y2="152" stroke="#286A60" fill="none" stroke-width="3.1" marker-end="url(#reply-tip)" stroke-dasharray="6 4" />
+    <line x1="425" y1="318" x2="425" y2="474" stroke="#245981" fill="none" stroke-width="3.1" marker-end="url(#task-tip)" />
+    <line x1="533" y1="474" x2="533" y2="318" stroke="#286A60" fill="none" stroke-width="3.1" marker-end="url(#reply-tip)" stroke-dasharray="6 4" />
+    <line x1="257" y1="520" x2="370" y2="520" stroke="#4D6373" fill="none" stroke-width="3.1" marker-end="url(#local-tip)" marker-start="url(#local-tip)" />
+    <line x1="588" y1="504" x2="747" y2="504" stroke="#245981" fill="none" stroke-width="3.1" marker-end="url(#task-tip)" />
+    <line x1="747" y1="532" x2="588" y2="532" stroke="#286A60" fill="none" stroke-width="3.1" marker-end="url(#reply-tip)" stroke-dasharray="6 4" />
+  </g>
+  <g id="xiaoyuan">
+    <text x="38" y="49" fill="#172F43" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="29" font-weight="700" text-anchor="start">小原AI助手</text>
+    <rect x="39" y="68" width="175" height="82" rx="8" fill="#FFFFFF" stroke="#9CAEB9" stroke-width="1.8" />
+    <text x="126.5" y="102" fill="#172F43" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="23" font-weight="700" text-anchor="middle">小程序</text>
+    <text x="126.5" y="131" fill="#405766" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="400" text-anchor="middle">原聊天窗口</text>
+    <rect x="372" y="68" width="207" height="82" rx="8" fill="#FFFFFF" stroke="#7996A8" stroke-width="1.8" />
+    <text x="475.5" y="102" fill="#172F43" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="23" font-weight="700" text-anchor="middle">服务端</text>
+    <text x="475.5" y="131" fill="#405766" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="400" text-anchor="middle">鉴权与消息路由</text>
+    <rect x="742" y="68" width="179" height="82" rx="8" fill="#FFFFFF" stroke="#9CAEB9" stroke-width="1.8" />
+    <text x="831.5" y="102" fill="#172F43" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="23" font-weight="700" text-anchor="middle">内置 Agent</text>
+    <text x="831.5" y="131" fill="#405766" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="400" text-anchor="middle">处理普通对话</text>
+    <text x="293" y="87" fill="#245981" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500" text-anchor="middle">发送消息</text>
+    <text x="293" y="148" fill="#286A60" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500" text-anchor="middle">原聊天收取回复</text>
+    <text x="660" y="87" fill="#245981" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500" text-anchor="middle">普通对话</text>
+    <text x="660" y="148" fill="#286A60" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500" text-anchor="middle">回复</text>
+  </g>
+  <g id="dsh-route">
+    <text x="405" y="198" fill="#245981" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="550" text-anchor="end">真人 @ DSH 机器人</text>
+    <text x="405" y="222" fill="#245981" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="450" text-anchor="end">按 botId 下发任务</text>
+    <text x="554" y="198" fill="#286A60" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="550" text-anchor="start">状态与结果</text>
+    <text x="554" y="222" fill="#286A60" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="450" text-anchor="start">以原机器人身份回复</text>
+    <rect x="326" y="236" width="302" height="80" rx="10" fill="#E5F1EE" stroke="#80A99E" stroke-width="2" />
+    <text x="477" y="264" fill="#205A50" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" font-weight="700" text-anchor="middle">Pulsar · DSH 机器人通道</text>
+    <line x1="341" y1="275" x2="613" y2="275" stroke="#A1C0B7" fill="none" stroke-width="1.2" />
+    <text x="425" y="302" fill="#172F43" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="550" text-anchor="middle">输入 Topic</text>
+    <text x="533" y="302" fill="#172F43" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="550" text-anchor="middle">输出 Topic</text>
+    <text x="405" y="344" fill="#245981" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500" text-anchor="end">订阅输入 Topic</text>
+    <text x="554" y="344" fill="#286A60" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500" text-anchor="start">写入输出 Topic</text>
+  </g>
+  <g id="dsh-instance">
+    <text x="38" y="382" fill="#172F43" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="27" font-weight="700" text-anchor="start">DSH 实例</text>
+    <text x="55" y="425" fill="#214F74" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="27" font-weight="700" text-anchor="start">DSH 通道插件</text>
+    <text x="55" y="453" fill="#295676" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="550" text-anchor="start">@heluo/forge-xiaoyuan</text>
+    <rect x="55" y="476" width="200" height="84" rx="8" fill="#FFFFFF" stroke="#81A2BF" stroke-width="1.8" />
+    <text x="155.0" y="503" fill="#214F74" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="23" font-weight="700" text-anchor="middle">Client</text>
+    <text x="155.0" y="528" fill="#405766" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="450" text-anchor="middle">桌面绑定页</text>
+    <text x="155.0" y="552" fill="#405766" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="450" text-anchor="middle">扫码配对、切换工作区</text>
+    <rect x="372" y="476" width="214" height="84" rx="8" fill="#FFFFFF" stroke="#5C83A2" stroke-width="1.8" />
+    <text x="479.0" y="503" fill="#214F74" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="23" font-weight="700" text-anchor="middle">Host</text>
+    <text x="479.0" y="528" fill="#405766" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="450" text-anchor="middle">通道收发</text>
+    <text x="479.0" y="552" fill="#405766" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="450" text-anchor="middle">队列与会话适配</text>
+    <text x="313" y="507" fill="#4D6373" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500" text-anchor="middle">本地交互</text>
+    <rect x="749" y="476" width="173" height="84" rx="8" fill="#FFFFFF" stroke="#98ADB9" stroke-width="1.8" />
+    <text x="835.5" y="510" fill="#172F43" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="23" font-weight="700" text-anchor="middle">DSH 原生运行时</text>
+    <text x="835.5" y="539" fill="#405766" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="400" text-anchor="middle">在选定工作区执行</text>
+    <text x="687" y="495" fill="#245981" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500" text-anchor="middle">执行任务</text>
+    <text x="687" y="555" fill="#286A60" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="500" text-anchor="middle">阶段与结果</text>
+  </g>
+</svg>

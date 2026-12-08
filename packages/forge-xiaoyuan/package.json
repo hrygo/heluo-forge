@@ -1,0 +1,24 @@
+{
+  "name": "@heluo/forge-xiaoyuan",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "icon": "./icon.svg",
+  "description": "DSH channel plugin for XiaoYuan AI Assistant",
+  "engines": { "dsh": ">=0.2.2-rc.5" },
+  "scripts": { "test": "node --test" },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": ["src", "locale", "docs", "icon.svg", "client.js", "cordis.patch.yml", "README.md"],
+  "peerDependencies": { "@heluo/forge-enterprise": "workspace:*", "react": ">=18" },
+  "peerDependenciesMeta": { "react": { "optional": true } },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "immediately": true, "inject": ["slots", "locale"] }
+  }
+}

@@ -113,6 +113,34 @@ function stageWith(root, dsh, { dsh: variedDsh = {}, target } = {}) {
   return stagePayload(args);
 }
 
+test('Windows x64 暂存要求 Pulsar 原生库匹配已锁定的摘要', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const sdk = join(root, 'sdk');
+  const module = join(sdk, 'node_modules', 'pulsar-client');
+  const binding = join(module, 'lib', 'binding');
+  mkdirSync(binding, { recursive: true });
+  writeFileSync(join(module, 'package.json'), JSON.stringify({ name: 'pulsar-client', version: '1.18.0' }));
+  const bytes = Buffer.alloc(80);
+  bytes.writeUInt16LE(0x5a4d, 0);
+  bytes.writeUInt32LE(64, 60);
+  bytes.writeUInt32LE(0x4550, 64);
+  bytes.writeUInt16LE(0x8664, 68);
+  const file = join(binding, 'pulsar.node');
+  writeFileSync(file, bytes);
+  const args = { ...stageArgs(root, artifact), target: 'win-x64', pulsarSdk: sdk };
+  const lock = { ...ledger(artifact), pulsar: { version: '1.18.0', winX64: { nativeSha256: sha256(bytes) } } };
+  writeFileSync(args.lockPath, JSON.stringify(lock));
+  stagePayload(args);
+  assert.deepEqual(readFileSync(join(args.output, 'resources', 'pulsar-sdk', 'node_modules',
+    'pulsar-client', 'lib', 'binding', 'pulsar.node')), bytes);
+
+  bytes[79] = 1;
+  writeFileSync(file, bytes);
+  assert.throws(() => stagePayload({ ...args, output: join(root, 'wrong-sdk') }),
+    { code: 'PULSAR_SDK_INVALID', message: /addon digest/u });
+});
+
 test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 main.mjs 读取的路径，pnpm 只随内置运行时一份', (t) => {
   const root = temp(t);
   const artifact = fixtureTgz(root);
@@ -935,7 +963,17 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       checkDraftSource(block, employeeStages[0], job.id);
       const toolchain = block.indexOf('      - name: Install the pinned build toolchain');
       assert.ok(toolchain > block.indexOf(employeeStages[0]), `${job.id} verifies the employee source before toolchain setup`);
-      assert.doesNotMatch(block, /secrets\.HELUO_|build-employee-package\.mjs/u);
+      assert.doesNotMatch(block, /build-employee-package\.mjs/u);
+      const privateKeys = [...block.matchAll(/secrets\.(HELUO_[A-Z_]+)/gu)].map((entry) => entry[1]);
+      if (job.id === 'desktop-windows') {
+        const xiaoyuanKeys = ['HELUO_XIAOYUAN_DEV_CONFIG', 'HELUO_XIAOYUAN_OA_CONFIG'];
+        assert.deepEqual(privateKeys, xiaoyuanKeys);
+        const stage = block.split('      - name: Stage the desktop payload\n')[1].split('      - name:')[0];
+        for (const key of xiaoyuanKeys) assert.ok(stage.includes('secrets.' + key));
+        assert.match(stage, /--xiaoyuan-config-from-env/u);
+      } else {
+        assert.deepEqual(privateKeys, []);
+      }
       const jobStagings = commands(block, 'stage-desktop-payload');
       assert.equal(jobStagings.length, 1, `${job.id} must have one payload staging`);
       assert.match(jobStagings[0], new RegExp(`--target ${job.target}\\b`, 'u'), `${job.id} payload target`);

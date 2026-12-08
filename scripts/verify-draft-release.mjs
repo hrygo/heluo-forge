@@ -185,10 +185,6 @@ export async function verifyDraftRelease(input) {
   }
   const { release, source, archive } = await downloadDraftEmployeePackage({ ...input, sourceAsset: EMPLOYEE_PACKAGE_ZIP });
   const manifest = employeeManifest(archive, { tag: input.tag, version, commit: input.commit });
-  const siteExpected = 'success';
-  if (input.siteResult !== siteExpected) {
-    fail('SITE_RESULT_MISMATCH', `the release workflow requires the site job to finish with ${siteExpected}`);
-  }
 
   const assets = requiredAssets(release);
   if (assets.require(source.name).digest !== `sha256:${input.sourceReceipt.archiveSha256}`) {
@@ -211,10 +207,8 @@ export async function verifyDraftRelease(input) {
 
   const siteName = siteArchiveName(input.tag);
   const siteReceiptName = siteName.replace(/\.zip$/u, '.receipt.json');
-  const forbiddenSiteNames = siteExpected === 'skipped' ? [siteName, siteReceiptName] : [];
-  refuseUnexpectedAssets(assets.names, pluginNames, forbiddenSiteNames);
-
   const blockmap = assets.require(installerName('blockmap', { version }));
+  const windowsDelivery = new Set();
   for (const role of [...INSTALLER_ROLES.filter((role) => role !== 'blockmap'), 'win-zip']) {
     const file = assets.require(installerName(role, { version }));
     const receiptAsset = assets.require(desktopReceiptName(file.name));
@@ -225,6 +219,12 @@ export async function verifyDraftRelease(input) {
       || !matchesMetadata(file, receipt.fileName, receipt.bytes, receipt.sha256)) {
       fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the installer and employee source`);
     }
+    const windows = role === 'exe' || role === 'win-zip';
+    const xiaoyuanConfigEmbedded = receipt.xiaoyuanConfigEmbedded;
+    if (xiaoyuanConfigEmbedded !== undefined && (!windows || typeof xiaoyuanConfigEmbedded !== 'boolean')) {
+      fail('ASSET_MISMATCH', `${receiptAsset.name} has invalid Xiaoyuan delivery metadata`);
+    }
+    if (windows) windowsDelivery.add(xiaoyuanConfigEmbedded === true);
     if (role === 'exe') {
       if (!matchesMetadata(blockmap, receipt.blockmap?.fileName, receipt.blockmap?.bytes, receipt.blockmap?.sha256)) {
         fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the Windows blockmap`);
@@ -233,6 +233,13 @@ export async function verifyDraftRelease(input) {
     }
   }
 
+  if (windowsDelivery.size !== 1) fail('ASSET_MISMATCH', 'the Windows installers disagree on Xiaoyuan delivery');
+  const siteExpected = windowsDelivery.has(true) ? 'skipped' : 'success';
+  if (input.siteResult !== siteExpected) {
+    fail('SITE_RESULT_MISMATCH', `the release workflow requires the site job to finish with ${siteExpected}`);
+  }
+  const forbiddenSiteNames = siteExpected === 'skipped' ? [siteName, siteReceiptName] : [];
+  refuseUnexpectedAssets(assets.names, pluginNames, forbiddenSiteNames);
   if (siteExpected === 'success') {
     const file = assets.require(siteName);
     const receipt = await readAssetReceipt(input, assets.require(siteReceiptName));

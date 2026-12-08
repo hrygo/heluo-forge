@@ -89,6 +89,8 @@ export function writeDesktopReceipts({ employeeManifest, uploadDir, employeeSour
   if (typeof manifest?.clientSecretEmbedded !== 'boolean') {
     fail('PACKAGE_INCOMPLETE', `${employeeManifest} must declare boolean clientSecretEmbedded`);
   }
+  const xiaoyuanConfigEmbedded = Array.isArray(manifest.packages)
+    && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-xiaoyuan');
   const dir = resolve(uploadDir);
   const targets = readdirSync(dir).filter((name) => INSTALLER_FILE_RE.test(name)).sort();
   if (targets.length === 0) {
@@ -96,11 +98,15 @@ export function writeDesktopReceipts({ employeeManifest, uploadDir, employeeSour
   }
   if (employeeSource !== undefined) validateEmployeeSourceReceipt(employeeSource);
   const receipts = targets.map((fileName) => {
+    if (xiaoyuanConfigEmbedded && !/\.(?:exe|zip)$/u.test(fileName)) {
+      fail('PACKAGE_INCOMPLETE', 'the Xiaoyuan private configuration is scoped to Windows installers');
+    }
     if (fileName.endsWith('.deb')) verifyDebWithoutClientSecret(join(dir, fileName), manifest, manifestBytes);
     const receipt = {
       schema: DESKTOP_RECEIPT_SCHEMA,
       ...assetMetadata(dir, fileName),
       clientSecretEmbedded: manifest.clientSecretEmbedded,
+      ...(xiaoyuanConfigEmbedded && { xiaoyuanConfigEmbedded }),
     };
     if (employeeSource !== undefined) {
       receipt.employeeSource = employeeSource;

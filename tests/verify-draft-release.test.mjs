@@ -28,7 +28,7 @@ const DESKTOP = [
   'heluo-forge-enterprise-1.2.3-win-x64.zip',
 ];
 
-function fakeDraft({ restricted = false, engineering = true, site = !restricted } = {}) {
+function fakeDraft({ restricted = false, engineering = true, site = !restricted, xiaoyuan = false } = {}) {
   const release = { id: 7, tag_name: TAG, draft: true, assets: [] };
   const calls = [];
   const releaseRequests = [];
@@ -72,6 +72,7 @@ function fakeDraft({ restricted = false, engineering = true, site = !restricted 
     add(`${name}.receipt.json`, {
       schema: 'heluo-desktop-artifact-receipt/1', fileName: name, bytes: asset.size, sha256: asset.digest.slice(7),
       clientSecretEmbedded: restricted && !name.endsWith('.deb'), employeeSource: sourceReceipt,
+      ...(xiaoyuan && /\.(?:exe|zip)$/u.test(name) && { xiaoyuanConfigEmbedded: true }),
       ...(name === DESKTOP[0] ? { blockmap: { fileName: blockmap.name, bytes: blockmap.size, sha256: blockmap.digest.slice(7) } } : {}),
     });
   }
@@ -137,6 +138,17 @@ test('restricted draft without optional assets passes when the site job succeede
   const extraEngineering = fakeDraft({ engineering: false });
   extraEngineering.add(ENGINEERING, 'stale engineering fixture');
   await assert.rejects(extraEngineering.run(), { code: 'ASSET_UNEXPECTED' });
+});
+
+test('Windows installers containing private Xiaoyuan settings stay on the draft', async () => {
+  const internal = fakeDraft({ xiaoyuan: true, site: false });
+  assert.equal((await internal.run()).siteResult, 'skipped');
+  const stale = fakeDraft({ xiaoyuan: true, site: true });
+  await assert.rejects(stale.run({ siteResult: 'skipped' }), { code: 'ASSET_UNEXPECTED' });
+  await assert.rejects(stale.run(), { code: 'SITE_RESULT_MISMATCH' });
+  internal.updateReceipt(`${DESKTOP.find((name) => name.endsWith('.zip'))}.receipt.json`,
+    (receipt) => ({ ...receipt, xiaoyuanConfigEmbedded: false }));
+  await assert.rejects(internal.run(), { code: 'ASSET_MISMATCH' });
 });
 
 test('each required release asset and sidecar is independently required', async () => {

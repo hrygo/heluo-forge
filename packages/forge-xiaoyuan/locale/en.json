@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "XiaoYuan AI Assistant",
+    "description": "Scan a QR code to connect your phone, send tasks to DSH, and see their progress and results.",
+    "detail": "docs/DETAIL.md"
+  }
+}

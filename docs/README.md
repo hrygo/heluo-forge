@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-001 |
 | 文档名称 | 文档总览 |
-| 版本 | V1.50.4 |
+| 版本 | V1.60.1 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
@@ -99,6 +99,7 @@ IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[
 | 逐模块设计 | [设计索引](<design/README.md>) | 各扩展包与独立服务的详细设计状态与路径（含实现与验证入口） |
 | Issue 交付调整方案 | [Issue 交付单元与研发职责调整方案](requirements/issue-delivery-adjustment-proposal.md) | 2026-11-03 用户已最终确认交付模型与四项取舍；基线为唯一范围真源，本文记录决定、落实顺序与 Agent 验证事项；SDD 已于 2026-11-03 全量退役 |
 | 企业协作聊天方案 | [Agent 增强的企业聊天产品方案](requirements/enterprise-collaboration-chat-proposal.md) | 草案；单聊与群聊优先互通企业 IM，个人 Agent 提供私有总结；范围入基线与企业接口待确认 |
+| 小原AI助手远程协作契约 | [小原AI助手与 DSH 远程协作方案及接口契约](contracts/yxim-dsh-channel.md) | DSH 插件与小原AI助手的绑定、交办和消息协议 |
 | 云端专家智能体 PRD | [Forge 专家智能体产品需求文档](requirements/delegra-experts-prd.md) | 草案；在 DSH 中发现并 `@` 委派 Delegra 专家；范围、权限与接入待确认 |
 | 云端专家智能体接入 | [Forge 专家智能体接入方案](plans/2026-11-18-forge-experts-integration-proposal.md) | 草案，暂缓实施。建议通过 DSH 插件与 Delegra 受限员工 API 接入，范围及企业契约待确认 |
 | 员工个人记忆方案 | [员工智能助理个人记忆产品方案](requirements/employee-assistant-memory-proposal.md) | 草案；DSH 员工个人 bank、采集配置与管理员可见性；范围与接入待评审 |

@@ -36,7 +36,8 @@
  * 用法：
  *   node scripts/stage-desktop-payload.mjs --output <dir> --dsh-tgz <path.tgz> \
  *     [--target <mac-arm64|mac-x64|win-x64|linux-x64|linux-arm64>] [--brand-dir <dir>] \
- *     [--employee-assets <dir>] [--lock <runtime-lock.json>] [--max-dsh-bytes <n>] [--max-dsh-files <n>] [--json]
+ *     [--employee-assets <dir>] [--with-desktop-extensions] [--pulsar-sdk <dir>] [--lock <runtime-lock.json>]
+ *     [--max-dsh-bytes <n>] [--max-dsh-files <n>] [--json]
  */
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -44,6 +45,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { addWindowsDesktopExtensions } from './build-employee-package.mjs';
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
 import { cliLauncherTarget } from './lib/cli-launcher-architecture.mjs';
@@ -51,7 +53,7 @@ import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
 import { stableJson } from './lib/release-support.mjs';
 import { readPrivateRelease } from './init-enterprise-plugin.mjs';
 import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH, MANIFEST_FILE, SUMS_FILE, employeePackageHasCli, inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
-import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, PULSAR_SDK_DIR, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
 
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
@@ -178,6 +180,7 @@ export function parseArguments(argv) {
     ['--target', 'target'],
     ['--brand-dir', 'brandDir'],
     ['--employee-assets', 'employeeAssets'],
+    ['--pulsar-sdk', 'pulsarSdk'],
     ['--lock', 'lock'],
     ['--max-dsh-bytes', 'maxDshBytes'],
     ['--max-dsh-files', 'maxDshFiles'],
@@ -196,6 +199,8 @@ export function parseArguments(argv) {
       index += 1;
       continue;
     }
+    if (argument === '--xiaoyuan-config-from-env') { options.xiaoyuanConfigFromEnv = true; continue; }
+    if (argument === '--with-desktop-extensions') { options.withDesktopExtensions = true; continue; }
     if (argument === '--json') {
       options.json = true;
       continue;
@@ -844,8 +849,34 @@ function stageStatusMark(brand, byPath, source, destination) {
   return stageSizedPng(brand, byPath, source, 256, destination, 'BRAND_MARK_SIZE_MISMATCH');
 }
 
-export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
+function stagePulsarSdk(source, resources, target, lock) {
+  const module = join(source, 'node_modules', 'pulsar-client');
+  const manifest = join(module, 'package.json');
+  const addon = join(module, 'lib', 'binding', 'pulsar.node');
+  if (!existsSync(manifest) || !existsSync(addon) || JSON.parse(readFileSync(manifest, 'utf8')).version !== (lock?.version ?? '1.18.0')) {
+    fail('PULSAR_SDK_INVALID', 'expected the locked Pulsar binary distribution');
+  }
+  if (target === 'win-x64') {
+    const bytes = readFileSync(addon);
+    const offset = bytes.length >= 64 && bytes.readUInt16LE(0) === 0x5a4d ? bytes.readUInt32LE(60) : 0;
+    if (offset < 64 || offset + 6 > bytes.length || bytes.readUInt32LE(offset) !== 0x4550 || bytes.readUInt16LE(offset + 4) !== 0x8664) {
+      fail('PULSAR_SDK_INVALID', 'the Pulsar addon is not Windows x64');
+    }
+    if (sha256Hex(bytes) !== lock?.winX64?.nativeSha256) {
+      fail('PULSAR_SDK_INVALID', 'the Windows x64 Pulsar addon digest does not match runtime-lock.json');
+    }
+  }
+  cpSync(source, join(resources, PULSAR_SDK_DIR), { recursive: true });
+}
+
+export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, pulsarSdk, xiaoyuanEnv, withDesktopExtensions, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
   const resolvedTarget = target ?? defaultStagingTarget();
+  if (withDesktopExtensions && (resolvedTarget !== 'win-x64' || !employeeAssets)) {
+    fail('ASSETS_INVALID', 'desktop extension staging requires Windows x64 employee assets');
+  }
+  if (xiaoyuanEnv !== undefined && (resolvedTarget !== 'win-x64' || !employeeAssets || !pulsarSdk)) {
+    fail('PULSAR_SDK_INVALID', 'Xiaoyuan staging requires Windows x64, employee assets and the Pulsar SDK');
+  }
   const outputDir = resolve(output);
   const lock = JSON.parse(readFileSync(resolve(lockPath), 'utf8'));
   // dsh first: an incomplete handover is reported one artifact at a time, in the order the layout lists them.
@@ -911,6 +942,20 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       let linuxAssets;
       if (rule?.os === 'linux') linuxAssets = stageLinuxEmployeeAssets(source, destination);
       else cpSync(source, destination, { recursive: true });
+      const { packages } = JSON.parse(readFileSync(join(destination, MANIFEST_FILE), 'utf8'));
+      const carriesXiaoyuan = Array.isArray(packages) && packages.some((pkg) => pkg?.name === '@heluo/forge-xiaoyuan');
+      if (carriesXiaoyuan && pulsarSdk === undefined) fail('PULSAR_SDK_INVALID', 'the Xiaoyuan plugin requires --pulsar-sdk');
+      if (xiaoyuanEnv !== undefined || withDesktopExtensions) {
+        const inspected = inspectEmployeePackage(destination);
+        if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
+        if (carriesXiaoyuan && xiaoyuanEnv !== undefined) fail('ASSETS_INVALID', 'select one source for the Xiaoyuan plugin');
+        const buildDir = join(stagingDir, 'windows-extensions');
+        addWindowsDesktopExtensions({ root: repoRoot, content: destination, staging: buildDir,
+          manifest: inspected.manifest, xiaoyuanEnv, withDesktopExtensions });
+        rmSync(buildDir, { recursive: true, force: true });
+        const updated = inspectEmployeePackage(destination);
+        if (!updated.ok) fail('ASSETS_INVALID', updated.problems.join('; '));
+      }
       if (employeePackageHasCli(destination)) {
         const inspected = linuxAssets ?? inspectEmployeePackage(destination);
         if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
@@ -926,6 +971,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       }
       assets = ASSETS_DIR;
     }
+    if (pulsarSdk !== undefined) stagePulsarSdk(resolve(pulsarSdk), resources, resolvedTarget, lock.pulsar);
 
     // The engine's sources were left out: the package says where they are published instead.
     let sourceNotice = null;
@@ -990,6 +1036,9 @@ async function main() {
     target: options.target,
     brandDir: options.brandDir,
     employeeAssets: options.employeeAssets,
+    xiaoyuanEnv: options.xiaoyuanConfigFromEnv ? process.env : undefined,
+    pulsarSdk: options.pulsarSdk,
+    withDesktopExtensions: options.withDesktopExtensions,
     lockPath: options.lock ?? join(repoRoot, DEFAULT_LOCK),
     repoRoot,
     maxDshBytes: options.maxDshBytes,

@@ -1,16 +1,25 @@
+import { existsSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { delimiter as pathDelimiter, isAbsolute } from 'node:path';
+import { delimiter as pathDelimiter, isAbsolute, join } from 'node:path';
 
-import { PRIMARY_RUNTIME_VARIABLE } from './layout.mjs';
+import { PRIMARY_RUNTIME_VARIABLE, PULSAR_SDK_DIR } from './layout.mjs';
 
 // Node and Electron knobs are set by the shell for its own children, and so is
 // the location of the bundled runtime. They are dropped from everything
 // inherited, so a value in the user's shell profile cannot add loaders to, or
 // change the mode of, the embedded runtime, nor point the web profile at a
 // payload the app did not ship.
-const SHELL_OWNED = new Set(['NODE_OPTIONS', 'NODE_PATH', 'ELECTRON_RUN_AS_NODE', PRIMARY_RUNTIME_VARIABLE]);
+const PULSAR_SDK_VARIABLE = 'HELUO_XIAOYUAN_SDK_DIRECTORY';
+const SHELL_OWNED = new Set(['NODE_OPTIONS', 'NODE_PATH', 'ELECTRON_RUN_AS_NODE', PRIMARY_RUNTIME_VARIABLE, PULSAR_SDK_VARIABLE]);
 const VARIABLE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/u;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
+export function bundledPulsarEnvironment(resources) {
+  const sdk = join(resources, PULSAR_SDK_DIR);
+  return existsSync(join(sdk, 'node_modules', 'pulsar-client', 'package.json'))
+    ? { [PULSAR_SDK_VARIABLE]: sdk }
+    : {};
+}
 
 /**
  * Arguments that ask the user's login shell for its environment, the way a

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.6.2 |
+| 版本 | V0.6.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -50,7 +50,7 @@
 
 - 不修改 DSH 源码或官方 `apps/desktop`，不重打包官方客户端。
 - 不签名、不公证。
-- 不实现自己的插件安装与凭据写入：这些由仓库安装器完成，壳只调用。
+- 企业底座、研发套件与 IAM 凭据由仓库安装器装配。底座核验成功后，壳使用内嵌 DSH 离线安装需在首启装配的附带插件，全部成功后写入首启标记。小原AI助手归档随包校验，供用户按需安装。
 - 不向 `heluo-desktop` profile 写入 `cordis.patch.yml` 或企业 npm 源 / 索引 preset。是否需要，待计划 P0 第 6 项结论后确定（见 §12）。
 - 不安装、不改动终端的 `web` profile：终端形态的企业插件由员工包内的启动器安装，壳的首启只作用于 `heluo-desktop`。
 
@@ -67,7 +67,7 @@
 | Electron | 运行时 | 精确 `44.7.0`：dsh 原生加载器带 Electron 指纹白名单，浮动解析会被拒绝启动 | 壳不启动；版本断言是包体检查的一部分 |
 | `@deepseek-ai/dsh` | 内嵌运行时 | [.dsh-version](../../../.dsh-version) 锁定版，npm 制品字节原样并校验 SHA-256 | 缺失或摘要不符时拒绝启动 |
 | pnpm | 载荷内工具 | 内置运行时载荷里的 pnpm，与根 `package.json` 的 `packageManager` 同版（现 `11.28.5`）；npm 制品按 `runtime-lock.json` 核验字节与 SHA-256 后随载荷解包到 `primary-runtime/dependencies/pnpm/`，壳不再另解包一份 `resources/pnpm` | 暂存拒绝；运行时缺失则壳拒绝启动 |
-| 员工包企业资产 | 随包目录 | `enterprise-plugin/`（私版 tgz、`private-release.json`、可选的客户端密钥文件）与 `installer/` | 首启失败，不进入工作区 |
+| 员工包企业资产 | 随包目录 | `enterprise-plugin/`（私版 tgz、`private-release.json`、可选的客户端密钥文件）、员工清单登记的附带插件、`installer/` | 首启失败，不进入工作区 |
 | 安装器 `scripts/init-enterprise-plugin.mjs` | 随包脚本 | 员工包 `installer/` 内的那一份，经摘要清单校验；须声明壳探测的能力（`CAPABILITIES` 导出，或旧版安装器的回显行常量） | 首启失败（`INSTALLER_CAPABILITY_MISSING`） |
 | 内置运行时 | 随包载荷 | 上游为同一 dsh 版本锁定的 primary runtime，钉在 `primary-runtime-lock.json`：Node.js 与 `.node-version` 同版（现 `24.21.0`）、CPython 3.12.14、pnpm 与 `runtime-lock.json` 的同一制品，每个归档核对 SHA-256；Windows 目标不带解释器的 Tcl/Tk、tkinter、IDLE、turtle 演示、lib2to3、头文件与导入库 | 缺失、清单不可读或不是为本机构建时壳拒绝启动 |
 | 企业 npm 源 / 索引 preset、profile 级补丁层 | 企业资产 | 尚未定义 | 不写入；见 §12 |

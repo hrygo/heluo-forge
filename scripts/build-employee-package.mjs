@@ -32,7 +32,8 @@
  * 用法：
  *   node scripts/build-employee-package.mjs --tag <v-semver> --output <dir> \
  *     (--config <file> | --config-from-env) [--repo-root <dir>] [--license <SPDX>] \
- *     [--with-engineering] [--notes <file>] [--previous-issuer <issuer>]... \
+ *     [--with-engineering] [--desktop-plugins-config <file> | --xiaoyuan-config-from-env] \
+ *     [--notes <file>] [--previous-issuer <issuer>]... \
  *     [--allow-dirty] [--json]
  */
 import { execFileSync } from 'node:child_process';
@@ -55,12 +56,24 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  ENVIRONMENTS,
+  ENVIRONMENT_REFS,
+  parseEnvironmentConfig,
+  PRIVATE_ENVIRONMENTS_FILE,
+  validateConfig as validateXiaoyuanConfig,
+} from '../packages/forge-xiaoyuan/src/config.mjs';
+import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
 import { buildDelivery } from './release-delivery.mjs';
 import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
+import { verifyBundle } from './verify-enterprise-bundle.mjs';
+import { readBundleEntries } from './lib/bundle-archive.mjs';
+import { writeBundleTarball } from './lib/bundle-write.mjs';
 import { readDshVersion } from './lib/dsh-version.mjs';
 import {
   buildConfig,
+  injectPatchConfig,
   parseEnvConfig,
   planDigest,
   resolveBundleConfig,
@@ -76,6 +89,7 @@ export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
 const COMMIT = /^[0-9a-f]{40}$/u;
+const DESKTOP_EXTENSIONS = ['skills-manager', 'experts'];
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -129,12 +143,14 @@ export function parseArguments(argv) {
     ['--tag', 'tag'],
     ['--output', 'output'],
     ['--config', 'config'],
+    ['--desktop-plugins-config', 'desktopPluginsConfig'],
     ['--repo-root', 'repoRoot'],
     ['--license', 'license'],
     ['--notes', 'notes'],
   ]);
   const FLAGS = {
     '--config-from-env': 'configFromEnv',
+    '--xiaoyuan-config-from-env': 'xiaoyuanConfigFromEnv',
     '--with-engineering': 'withEngineering',
     '--allow-dirty': 'allowDirty',
     '--json': 'json',
@@ -204,6 +220,108 @@ function desktopIamConfigFromConfig(config) {
     }
   }
   return null;
+}
+
+function readXiaoyuanDeployment(path, env, output) {
+  if (path !== undefined && env !== undefined) {
+    fail('DESKTOP_CONFIG_INVALID', 'use one Xiaoyuan configuration source');
+  }
+  if (path === undefined && env === undefined) return undefined;
+  let input;
+  try {
+    input = env === undefined ? JSON.parse(readFileSync(path, 'utf8')) : Object.fromEntries(
+      ENVIRONMENTS.map((id) => [id, JSON.parse(env[ENVIRONMENT_REFS[id]])]),
+    );
+  } catch {
+    fail('DESKTOP_CONFIG_INVALID', 'provide valid Xiaoyuan configuration JSON for both environments');
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    fail('DESKTOP_CONFIG_INVALID', 'the desktop plugin config must be a JSON object');
+  }
+  if (ENVIRONMENTS.some((id) => Object.hasOwn(input, id))) {
+    const fields = [...ENVIRONMENTS, 'defaultEnvironment', 'botName'];
+    const environments = Object.fromEntries(ENVIRONMENTS.map((id) => [id, parseEnvironmentConfig(input[id])]));
+    if (Object.keys(input).some((key) => !fields.includes(key)) || ENVIRONMENTS.some((id) => !environments[id])) {
+      fail('DESKTOP_CONFIG_INVALID', 'provide a binding URL, Pulsar URL, namespace and token for DEV and OA');
+    }
+    const config = {
+      enabled: true, botName: input.botName ?? '河洛 Forge', defaultEnvironment: input.defaultEnvironment ?? 'OA',
+    };
+    if (validateXiaoyuanConfig(config, output).issues) fail('DESKTOP_CONFIG_INVALID', 'invalid Xiaoyuan deployment defaults');
+    return { config, environments };
+  }
+  // Accept the retired upload address in old build inputs. validateXiaoyuanConfig strips it from the patch.
+  const fields = ['apiBaseUrl', 'brokerUrl', 'pulsarNamespace', 'botName', 'channel', 'fileUploadBaseUrl', 'pulsarTokenRef'];
+  if (Object.keys(input).some((key) => !fields.includes(key))
+    || !['apiBaseUrl', 'brokerUrl', 'pulsarNamespace'].every((key) => typeof input[key] === 'string' && input[key].length > 0)
+    || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(input.pulsarNamespace)) {
+    fail('DESKTOP_CONFIG_INVALID', 'provide apiBaseUrl, brokerUrl and a tenant/namespace in pulsarNamespace');
+  }
+  const { pulsarNamespace, ...settings } = input;
+  const checked = validateXiaoyuanConfig({
+    enabled: true,
+    botName: '河洛 Forge',
+    ...settings,
+    responseTopic: `persistent://${pulsarNamespace}/aim-yai-bot-response`,
+  }, output);
+  if (checked.issues) {
+    fail('DESKTOP_CONFIG_INVALID', `invalid Xiaoyuan settings: ${checked.issues.map(({ path: keys }) => keys?.join('.') ?? 'config').join(', ')}`);
+  }
+  const { sdkDirectory, ...deployment } = checked.value;
+  return { config: deployment };
+}
+
+function buildDesktopExtension({ root, content, staging, version, role, xiaoyuan }) {
+  const name = `@heluo/forge-${role}`;
+  const built = buildBundle({ root, entry: name, destination: join(staging, role), version, enterpriseBaseVersion: version });
+  const directory = join(content, `${role}-plugin`);
+  const file = join(directory, basename(built.tarball));
+  mkdirSync(directory);
+  if (role === 'xiaoyuan') {
+    const entries = readBundleEntries(built.tarball, { withContent: true });
+    const files = entries.map((entry) => ({
+      path: entry.path,
+      mode: Number.parseInt(entry.mode, 8),
+      body: entry.path === 'cordis.patch.yml'
+        ? injectPatchConfig(entry.content.toString('utf8'), 'heluo-xiaoyuan', xiaoyuan.config)
+        : entry.content,
+    }));
+    if (xiaoyuan.environments) {
+      const manifest = files.find((entry) => entry.path === 'package.json');
+      const parsed = JSON.parse(manifest.body.toString('utf8'));
+      parsed.files.push(PRIVATE_ENVIRONMENTS_FILE);
+      manifest.body = stableJson(parsed);
+      files.push({ path: PRIVATE_ENVIRONMENTS_FILE, body: stableJson(xiaoyuan.environments), mode: 0o600 });
+    }
+    writeFileSync(file, writeBundleTarball(files), { mode: 0o600 });
+  } else {
+    copyFileSync(built.tarball, file);
+  }
+  const verification = verifyBundle(file);
+  if (!verification.ok) fail('DESKTOP_PLUGIN_INVALID', `${name} failed bundle verification`);
+  return { role, name, version, file: relative(content, file).split(sep).join('/'), sha256: sha256OfFile(file) };
+}
+
+/** Extend the verified copy of the employee assets for a Windows installer. */
+export function addWindowsDesktopExtensions({ root, content, staging, manifest, xiaoyuanEnv, withDesktopExtensions }) {
+  const xiaoyuan = readXiaoyuanDeployment(undefined, xiaoyuanEnv, content);
+  const roles = withDesktopExtensions
+    ? DESKTOP_EXTENSIONS.filter((role) => !manifest.packages.some(({ role: installed }) => installed === role))
+    : [];
+  if (xiaoyuan) roles.push('xiaoyuan');
+  if (roles.length === 0) return;
+  const version = manifest.packages.find(({ role }) => role === 'enterprise').version;
+  if (typeof version !== 'string' || version === '') fail('DESKTOP_CONFIG_INVALID', 'the employee package must declare its enterprise base version');
+  const extensions = roles.map((role) => buildDesktopExtension({ root, content, staging, version, role, xiaoyuan }));
+  const updated = { ...manifest, packages: [...manifest.packages, ...extensions] };
+  const body = stableJson(updated);
+  writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), body);
+
+  const sums = join(content, 'SHA256SUMS');
+  const lines = readFileSync(sums, 'utf8').trimEnd().split('\n').map((line) =>
+    line.slice(66) === EMPLOYEE_MANIFEST_FILE ? `${sha256(body)}  ${EMPLOYEE_MANIFEST_FILE}` : line);
+  lines.push(...extensions.map(({ file, sha256: digest }) => `${digest}  ${file}`));
+  writeFileSync(sums, lines.join('\n') + '\n');
 }
 
 function readReleaseManifest(path) {
@@ -287,7 +405,7 @@ function assertDestinationFree(output, archive) {
  * Build the employee package of a tag.
  *
  * @param {{tag: string, output: string, config?: object, configPath?: string, env?: object,
- *   repoRoot?: string, license?: string, withEngineering?: boolean, previousIssuers?: string[],
+ *   repoRoot?: string, license?: string, withEngineering?: boolean, desktopPluginsConfig?: string, xiaoyuanEnv?: object, previousIssuers?: string[],
  *   allowDirty?: boolean, zipCommand?: string,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function, buildCliLaunchersImpl?: Function}} input
  *   The `*Impl` options are injection points for tests.
@@ -301,6 +419,7 @@ export function buildEmployeePackage(input) {
   const { packageVersion, pluginVersion } = employeeVersionOf(input.tag, input.privateBuild ?? 1);
   // Validated before the first build runs: a bad key must not cost a build.
   const config = resolveEmployeeConfig({ config: input.config, configPath: input.configPath, env: input.env });
+  const xiaoyuan = readXiaoyuanDeployment(input.desktopPluginsConfig, input.xiaoyuanEnv, output);
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
   assertDestinationFree(output, archive);
 
@@ -364,6 +483,9 @@ export function buildEmployeePackage(input) {
         file: `engineering-plugin/${tarballName}`,
         sha256: engineeringRelease.artifact.sha256,
       });
+    }
+    if (xiaoyuan !== undefined) {
+      packages.push(buildDesktopExtension({ root, content, staging, version: delivery.privateVersion, role: 'xiaoyuan', xiaoyuan }));
     }
 
     const desktopUpdate = input.env !== undefined ? desktopUpdateConfigFromEnv(input.env) : null;
@@ -475,6 +597,8 @@ function main() {
     env: options.configFromEnv ? process.env : undefined,
     license: options.license ?? process.env.HELUO_PUBLIC_LICENSE,
     withEngineering: options.withEngineering,
+    desktopPluginsConfig: options.desktopPluginsConfig,
+    xiaoyuanEnv: options.xiaoyuanConfigFromEnv ? process.env : undefined,
     previousIssuers: options.previousIssuers,
     allowDirty: options.allowDirty,
   });

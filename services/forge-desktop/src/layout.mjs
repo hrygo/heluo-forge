@@ -71,6 +71,9 @@ export const ASSETS_DIR = 'enterprise-assets';
 /** Windows desktop CLI cleanup code, resources-relative. */
 export const CLI_MAINTENANCE_DIR = 'cli-maintenance';
 
+/** Where the Xiaoyuan Host finds the bundled Pulsar SDK. */
+export const PULSAR_SDK_DIR = 'pulsar-sdk';
+
 /** The shell's own setup page, resources-relative: no preload, no links, no values. */
 export const STATUS_PAGE_PARTS = ['brand', 'status.html'];
 export const UPDATE_PAGE_PARTS = ['brand', 'update.html'];

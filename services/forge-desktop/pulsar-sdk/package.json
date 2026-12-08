@@ -1,0 +1,8 @@
+{
+  "name": "heluo-desktop-pulsar-sdk",
+  "private": true,
+  "dependencies": {
+    "pulsar-client": "1.18.0"
+  },
+  "version": "1.0.0"
+}

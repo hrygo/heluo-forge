@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "小原AI助手",
+    "description": "扫码连接小原AI助手，在手机上向 DSH 交办任务并查看进度和结果。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

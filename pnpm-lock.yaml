@@ -148,6 +148,15 @@ importers:
         specifier: 3.4.0
         version: 3.4.0
 
+  packages/forge-xiaoyuan:
+    dependencies:
+      '@heluo/forge-enterprise':
+        specifier: workspace:*
+        version: link:../forge-enterprise
+      react:
+        specifier: '>=18'
+        version: 18.3.1
+
   services/forge-cli-launcher: {}
 
   services/forge-desktop:

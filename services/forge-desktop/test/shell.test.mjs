@@ -1388,7 +1388,7 @@ test('the first run installs the package, then a window shows the local service 
   assert.deepEqual(fx.installs[0].argv, ['--release', join(fx.pkg.directory, 'enterprise-plugin'), '--profile', 'web', '--dsh', '/apps/electron', '--pnpm-from-host', '--reinstall-on-store-mismatch', '--json']);
   assert.equal(fx.installs[0].exec, fx.exec);
   assert.deepEqual(JSON.parse(readFileSync(join(fx.root, 'userData', 'first-run.json'), 'utf8')), {
-    schema: 'heluo-first-run/1',
+    schema: 'heluo-first-run/2',
     manifestDigest: sha256Of(readFileSync(join(fx.pkg.directory, 'employee-manifest.json'))),
     profile: 'web',
   });
