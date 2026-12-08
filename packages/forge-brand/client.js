@@ -534,7 +534,7 @@ window.__ModuleLoader__.load({
         display: none;
       }
 
-      /* 2 处右侧整体 Brand 锁标：底座化小原方圆徽章 + 竖向分隔光丝 + 双层主副品牌字标 */
+      /* 2 处右侧整体 Brand 锁标：底座化小原方圆徽章 + 竖向分隔光丝 + 单行主副品牌字标 */
       .heluo-hero-brand {
         display: inline-flex;
         flex-wrap: wrap;
@@ -3766,7 +3766,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** `sidebar.brand.name`：「小原 Work ✦AI」连贯墨金行楷 + 右上角精雕矢量微雕智核上标。 */
+    /** `sidebar.brand.name`：「小原 Work ✦AI」墨金行楷主字 + 无衬线题款 + 右上角精雕矢量微雕智核上标。 */
     function SidebarBrandName() {
       const uid = String(React.useId?.() ?? 'heluo-sb').replace(/[^a-zA-Z0-9_-]/g, '');
       const heroGradId = `heluo-sidebar-hero-grad-${uid}`;

@@ -512,7 +512,7 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.equal(name.props.title, '小原 Work');
   assert.equal(name.props.role, 'img', '按图形字标向读屏呈现完整名称');
   assert.equal(name.props['aria-label'], '小原 Work');
-  assert.equal(name.children.length, 3, '侧栏字标按「小原 Work ✦AI」连贯行楷 + 右上角精雕智核上标组成');
+  assert.equal(name.children.length, 3, '侧栏字标按「小原 Work ✦AI」行楷主字 + 无衬线题款 + 右上角精雕智核上标组成');
   assert.equal(name.children[0].type, 'svg');
   assert.equal(name.children[0].props.className, 'heluo-brand-hero');
   assert.equal(name.children[0].props.viewBox, '0 0 543 304');

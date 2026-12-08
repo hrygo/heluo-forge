@@ -6,6 +6,7 @@
  *   2. Active user-facing packages' bundled icons <-> registered brand assets
  *   3. cyber-long/index.html links/cards <-> manifest.json & active/retired status
  *   4. docs/assets/branding/prompts.md <-> active/reserved/retired component specs
+ *   5. docs product manual embedded blueprint <-> docs/assets/product-blueprint.svg
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -144,6 +145,16 @@ test('全仓扩展包图标闭环：所有声明 icon 的现役包均逐字节�
   assert.throws(() => verifyPackageIconsAgainstManifest(mutated), /逐字节一致/);
 });
 
+test('产品手册内嵌的产品全景蓝图与源文件一致', () => {
+  const html = readFileSync(join(REPO_ROOT, 'docs', '产品手册-让每位员工拥有自己的智能助理.html'), 'utf8');
+  const embedded = html.match(/data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)/u);
+  assert.ok(embedded, '产品手册应内嵌产品全景蓝图');
+  assert.equal(
+    Buffer.from(embedded[1], 'base64').toString('utf8'),
+    readFileSync(join(REPO_ROOT, 'docs', 'assets', 'product-blueprint.svg'), 'utf8'),
+  );
+});
+
 test('公开品牌清单、双语字标与锁标使用小原 Work', () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
   assert.equal(manifest.brand, '小原 Work');
@@ -158,6 +169,8 @@ test('公开品牌清单、双语字标与锁标使用小原 Work', () => {
     const secondary = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>Work<\/text>/u);
     assert.ok(main && secondary && Number(main[1]) > Number(secondary[1]), path);
     assert.match(svg, /<text\b[^>]*xml:lang="en"[^>]*>XiaoYuan Work<\/text>/u, path);
+    assert.doesNotMatch(svg, />办公<\/text>/u, path);
+    assert.doesNotMatch(svg, /小原办公/u, path);
     assert.doesNotMatch(svg, /HELUO FORGE|河洛/u, path);
   }
 });
