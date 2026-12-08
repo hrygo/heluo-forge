@@ -18,7 +18,7 @@
 
 规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范）。本文记录差距、裁定、批次状态、切换与验收。
 
-> 编制依据：2026-12-09 对发布工作流、制包脚本、守卫规则与相关用例的核验，基准为提交 `250885b8`；批次 1、2、5 的验证见 §8。未实际触发发布工作流。GitHub 的 Secret 与 Variable 只按名称核对，取值不可读。
+> 编制依据：2026-12-09 对发布工作流、制包脚本、守卫规则与相关用例的核验，基准为 `main` 的提交 `c56a1ca9`；批次 1、2、5 的验证见 §8。未实际触发发布工作流。GitHub 的 Secret 与 Variable 只按名称核对，取值不可读。
 >
 > 关联文档：[开发约定](../engineering/development-conventions.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[Nacos 技能契约](../contracts/nacos-skills.md)、[桌面打包计划](2026-11-19-desktop-bundle-packaging.md)、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)、[部署说明](../../deploy/README.md)。
 
@@ -44,7 +44,7 @@
 
 基线的证据与它对实施的约束：
 
-| 证据（基准 `250885b8`） | 对实施的约束 |
+| 证据（基准为 `main` 的 `c56a1ca9`） | 对实施的约束 |
 |---|---|
 | 工作流映射 21 个 Secret 与 2 个 Variable，其中 IAM 只有 14 个键能经 CI 传入 | 开放 IAM 的 13 个键 |
 | IAM 显式端点模式要求 `HELUO_IAM_AUTHORIZATION_ENDPOINT`、`HELUO_IAM_TOKEN_ENDPOINT`、`HELUO_IAM_JWKS_URI`，三者都不在 CI 名单 | 这三个键必须开放，否则 CI 只能出 Discovery 模式 |
@@ -83,7 +83,7 @@
 
 | 事项 | 实施时的处理 | 依据与状态 |
 |---|---|---|
-| 开工顺序 | 叠加在包名重构 [#670](https://github.com/hrygo/heluo-forge/pull/670) 的分支之上实施，PR 先以该分支为基线，合入后改投 `main` | 原建议是等 #670 合入后从 `main` 开工；为满足直接实施的要求改为叠加，没有等待裁定 |
+| 开工顺序 | 独立 PR，直接基于 `main` 实施 | 原建议是等包名重构 [#670](https://github.com/hrygo/heluo-forge/pull/670) 合入后从 `main` 开工；2026-12-09 任务提出人裁定不与 #670 叠加。两支改动同一批文件，后合入的一方需要对齐 |
 | 规范的审核 | 规范以草案随实现一同提交，审核与批准待定 | 原建议是批次 1 开工前完成审核；没有等待 |
 | IAM 的 13 个键是否开放给 CI | 全部开放为可选键，均为私有配置 | 采用原建议 |
 | Gitee 的 5 个键是否开放给 CI | 不开放；声明为不进 CI 并写明原因，员工包构建从两个入口都不读取 | 基线核验的更正：这些键只用于历史组合包，开放后 CI 也用不上 |
@@ -139,6 +139,7 @@
 - [ ] 安装器对清单中的每条记录写入系统凭据库并删除文件。
 - [ ] 密钥标志贯通站点资格、Linux 打包、桌面回执与草稿终检。
 - [ ] 制包自检：密钥取值的字节不出现在补丁与 tarball 中，tarball 内没有密钥文件。
+- [ ] Nacos 的 5 个键归入技能管理器的声明，取代 `NACOS_ENV_MAP`；账号密码的交付方式与 [Nacos 技能契约](../contracts/nacos-skills.md)已确认的预置要求一并核对。
 
 验证：`pnpm check`；按 `verify-app-regressions` 技能复测员工包首启与首次企业登录，结果与批次前一致。
 
@@ -198,7 +199,7 @@
 | Secret 的取值不可读 | 已保存的取值是否有效不知道 | 出包前由管理员对照 `report` 的输出盘点名称 |
 | 认证模式改为必填 | 依赖缺省值的现有配置文件会失败 | 属于预期；模板、SOP 与用例同步，报错点名该键 |
 | 开放更多映射键 | 每个映射把一个 Secret 交给构建步骤 | 只开放 IAM 的 13 个键，均为私有配置，不含密钥 |
-| 叠加在 #670 之上 | #670 改动同一批文件，它更新后本分支需要重放并重新验签 | #670 合入前保持草稿；合入后改投 `main` 并复跑 `pnpm check` |
+| 与 #670 改动同一批文件 | #670 给包和目录改名。本项后合入时，三个声明文件要随改名落到新路径，`scripts/lib/release-config.mjs` 的导入路径同步；#670 后合入时由它带上这部分 | 合入顺序确定后，后合入的一方复跑 `pnpm check` |
 | 规范未经审核 | 实现与草案同时变动 | 规范保持草案，审核与批准待定；评审时一并核对 §10 的两个待确认项 |
 | 宿主合并多层补丁的顺序未在上游源码核对 | 规范 §6.1 的三层遮盖顺序依据仓库内文档与用例 | 实机验证时补充证据 |
 
@@ -206,8 +207,8 @@
 
 | 验证 | 命令与范围 | 结果 |
 |---|---|---|
-| 基线 | `pnpm check`，提交 `250885b8` | 7334 通过、39 跳过、0 失败，87 秒 |
-| 改动后全量 | `pnpm check`，任务分支的最终内容，共两轮 | 每轮 7390 条用例：7351 通过、39 跳过、0 失败；86 秒与 87 秒；静态检查全部通过 |
+| 基线 | `pnpm check`，`main` 的提交 `c56a1ca9` | 7373 条用例：7334 通过、39 跳过、0 失败，88 秒 |
+| 改动后全量 | `pnpm check`，基于 `main` 的任务分支 | 7390 条用例：7351 通过、39 跳过、0 失败，87 秒；静态检查全部通过 |
 | 守卫的变异验证 | 逐个改动真实的 `release-bundle.yml` 与配置文件模板，运行 `node scripts/check-repo.mjs` 与 `node scripts/env-contract.mjs check-template`，随后逐字节还原 | 六种变异全部报错并点名键名 |
 | 清单 | `node scripts/env-contract.mjs report` | 已声明 40 个键，工具侧名单 7 个，CI Secret 34 个，CI Variable 2 个 |
 | GitHub 配置 | `gh secret list --env release-bundle`、`gh secret list`、`gh variable list`，只读名称 | 环境里保存了映射清单中的 15 个 Secret，含 `HELUO_IAM_AUTH_MODE`；两个 Variable 在仓库级 |
