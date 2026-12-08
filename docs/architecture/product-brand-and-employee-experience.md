@@ -22,7 +22,7 @@
 
 ## 1. 适用范围
 
-产品官方品牌名为「小原 Work」（纯英文环境使用「XiaoYuan Work」），子品牌具备完整中文名称（「小原代码 / 邮件 / 聊天 / 记忆 / 智囊 / 工坊 / 守护」），英文名统一采用「XiaoYuan xxx」。产品宣介与应用入口采用正式产品名。「小原」是 AI 助手和角色形象的名称。办公和研发通过各自的任务示例与授权能力体现。
+产品官方品牌名为「小原 Work」（纯英文环境使用「XiaoYuan Work」），子品牌具备完整中文名称（「小原 Code / 邮件 / 聊天 / 记忆 / 智囊 / 工坊 / 守护」），英文名统一采用「XiaoYuan xxx」。产品宣介与应用入口采用正式产品名。「小原」是 AI 助手和角色形象的名称。办公和研发通过各自的任务示例与授权能力体现。
 
 本规范适用于项目宣介、员工安装指引、桌面端、本机 Web、企业认证页面和已接通的企业消息入口。分发形态、平台范围、准入与指标由[需求基线](../requirements/requirements-baseline.md#2-范围边界唯一真源)和[推广实施方案](../plans/rollout-plan.md)定义。银河麒麟一期采用本机 Web，原生桌面属于按目标平台验证的条件演进。
 
@@ -73,7 +73,7 @@
 
 | 子品牌中文 | 英文标识 | 归属能力 / 模块 | 视觉道具焦点 |
 |---|---|---|---|
-| **小原代码** | `XiaoYuan Code` | 研发全链路（`forge-engineering` / `devops` / `gitee` / `cli` / `Teamflow`） | `</>` 终端代码卡 + 极光青星芒 |
+| **小原 Code** | `XiaoYuan Code` | 研发全链路（`forge-engineering` / `devops` / `gitee` / `cli` / `Teamflow`） | `</>` 终端代码卡 + 极光青星芒 |
 | **小原邮件** | `XiaoYuan Mail` | 智能邮件（`dsh-mail` / Coremail） | 琥珀金信封摘要 + 确认勾选角标 |
 | **小原聊天** | `XiaoYuan Chat` | 企业 IM 沟通、总结与远程交办 | 白与薄荷青双层对话气泡 |
 | **小原记忆** | `XiaoYuan Memory` | 个人长期记忆（`Hindsight` / `forge-hindsight`） | 靛紫发光三节点记忆书签与星座连接 |

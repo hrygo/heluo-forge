@@ -274,7 +274,11 @@ test('小原家族 7 个产品子品牌资产完整、内联母图一致且在�
       assert.deepEqual(extractPng(lockRel), basePng, `${lockRel} 内嵌母图应与 app-icon.svg 一致`);
     }
 
-    assert.match(sub.name, /^小原[\u4e00-\u9fa5]{2,}$/u, `子品牌 ${slug} 必须具备完整中文名称「小原xx」`);
+    if (slug === 'code') {
+      assert.equal(sub.name, '小原 Code', '子品牌 code 保持「小原 Code」不变');
+    } else {
+      assert.match(sub.name, /^小原[\u4e00-\u9fa5]{2,}$/u, `子品牌 ${slug} 必须具备完整中文名称「小原xx」`);
+    }
     assert.match(sub.nameEn, /^XiaoYuan [A-Z][a-zA-Z]+$/u, `子品牌 ${slug} 英文名必须遵循「XiaoYuan xxx」规范`);
 
     for (const markRel of [
