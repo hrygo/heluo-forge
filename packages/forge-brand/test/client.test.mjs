@@ -7,6 +7,7 @@
  * 不是一份照着实现写出来的模型。
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -19,6 +20,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = join(here, '..');
 const REPO_ROOT = join(PKG_ROOT, '..', '..');
 const PRIMARY_BRAND_ASSETS = join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'primary');
+const WUYUAN_PHYSICAL_BYTES = readFileSync(join(PRIMARY_BRAND_ASSETS, 'sun-wuyuan-physical-sprite.png'));
+const WUYUAN_DIGITAL_BYTES = readFileSync(join(PRIMARY_BRAND_ASSETS, 'sun-wuyuan-digital-sprite.png'));
 const CLIENT_ID = '@heluo/forge-brand';
 const source = await readFile(join(PKG_ROOT, 'client.js'), 'utf8');
 
@@ -592,7 +595,8 @@ function mountCangchiFrame({
   reducedMotion = false,
   titleReady = true,
   badgeReady = true,
-  faceReady = true,
+  physicalRiderReady = true,
+  digitalRiderReady = true,
   selectedTextRects,
 } = {}) {
   const rafQueue = new Map();
@@ -607,7 +611,7 @@ function mountCangchiFrame({
   const drawCalls = {
     clear: 0, fill: 0, measureText: 0, emblem: 0, mainMask: 0, texts: new Set(),
     codeColors: new Set(), codeTexts: new Set(),
-    bounds: null, paints: [],
+    bounds: null, paints: [], flightPaints: [],
   };
   const mascotDraws = { main: [], flight: [] };
   const gloveMaterials = new Map([['#ffe2a2', 'pixels'], ['#84efff', 'code']]);
@@ -657,6 +661,9 @@ function mountCangchiFrame({
 
     // 记录裁剪前的绘图范围，让遮挡用例也能发现被裁掉的龙身。
     function paint(ctx, points, style, width = 0) {
+      if (layer === 'flight' && ctx.globalAlpha >= 0.02 && points.length) {
+        drawCalls.flightPaints.push({ colors: style?.stops ?? [style], points });
+      }
       if (!isMain || ctx.globalAlpha < 0.02 || !points.length) return;
       const margin = width * Math.hypot(matrix[0], matrix[1]) / 2;
       const minX = Math.min(...points.map(([x]) => x)) - margin;
@@ -684,6 +691,7 @@ function mountCangchiFrame({
       },
       clearRect() {
         if (layer) mascotDraws[layer].length = 0;
+        if (layer === 'flight') drawCalls.flightPaints.length = 0;
         if (isMain) {
           drawCalls.clear += 1;
           drawCalls.bounds = null;
@@ -772,9 +780,11 @@ function mountCangchiFrame({
           const [sx, sy, sw, sh] = cropped ? coords.slice(0, 4) : [0, 0, image.naturalWidth, image.naturalHeight];
           const [x, y, width = sw, height = sh] = cropped ? coords.slice(4) : coords;
           const draw = { src: image.src, center: point(x + width / 2, y + height / 2) };
-          // The middle of the faceplate in the registered 84 px portrait.
+          // The middle of the faceplate in the registered 84 px portrait or 192 px Sun Wuyuan master sprite.
           if (image.naturalWidth === 84 && sx <= 42 && sx + sw > 42 && sy <= 50 && sy + sh > 50) {
             draw.visor = point(x + width * (42 - sx) / sw, y + height * (50 - sy) / sh);
+          } else if (image.naturalWidth === 192) {
+            draw.visor = point(x + width * 0.71, y + height * 0.43);
           }
           mascotDraws[layer].push(draw);
         }
@@ -841,7 +851,10 @@ function mountCangchiFrame({
     get src() { return this.uri; }
     get naturalWidth() {
       const width = this.bitmap?.readUInt32BE(16) ?? 0;
-      return (width === 84 ? faceReady : badgeReady) ? width : 0;
+      if (!width) return 0;
+      if (this.bitmap.equals(WUYUAN_PHYSICAL_BYTES)) return physicalRiderReady ? width : 0;
+      if (this.bitmap.equals(WUYUAN_DIGITAL_BYTES)) return digitalRiderReady ? width : 0;
+      return badgeReady ? width : 0;
     }
     get naturalHeight() { return this.naturalWidth ? this.bitmap.readUInt32BE(20) : 0; }
     get complete() { return this.naturalWidth > 0; }
@@ -1015,7 +1028,7 @@ function mountCangchiFrame({
     layoutReads: () => layoutReads,
     pendingFrames: () => rafQueue.size,
     observedElements: () => resizeObservers.reduce((total, observer) => total + observer.targets.size, 0),
-    finishImages() { badgeReady = true; faceReady = true; },
+    finishImages() { badgeReady = true; physicalRiderReady = true; digitalRiderReady = true; },
     attachTitle,
     step(ms) {
       nowMs += ms;
@@ -1619,21 +1632,24 @@ test('第一次点击徽章骑实体金龙，空白处的独游重播不消耗�
   }
 });
 
-test('跃出徽章后沿用品牌脸部原画，护甲随金龙和数字龙换色，归位时恢复徽章', async (t) => {
+test('跃出徽章后变身孙悟原双模母版，随金龙和数字龙换色，归位时恢复徽章', async (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   const { main, flight } = frame.mascotDraws;
   const badge = await readFile(join(PRIMARY_BRAND_ASSETS, 'hero-mark-ai.png'));
-  const portrait = await readFile(join(PRIMARY_BRAND_ASSETS, 'sidebar-mark.png'));
+  const wuyuanSprites = {
+    pixels: await readFile(join(PRIMARY_BRAND_ASSETS, 'sun-wuyuan-physical-sprite.png')),
+    code: await readFile(join(PRIMARY_BRAND_ASSETS, 'sun-wuyuan-digital-sprite.png')),
+  };
   function assertBadge(draws) {
     assert.equal(draws.length, 1, '起落交接只绘制一个徽章形象');
     assert.ok(decodePng(draws[0].src).equals(badge));
   }
   function assertRider(draws, mode) {
     const images = draws.filter((draw) => draw.src);
-    assert.ok(images.some((draw) => draw.visor), '真正绘制已登记原画中的面罩');
-    assert.ok(images.every((draw) => decodePng(draw.src).equals(portrait)), '骑姿沿用官方双角和笑脸');
-    assert.ok(draws.some((draw) => draw.part === 'hand' && draw.mode === mode), '扶鳞的手背接到对应形态的反光');
+    assert.ok(images.some((draw) => draw.visor), '真正绘制孙悟原母版中的面罩');
+    assert.ok(images.every((draw) => decodePng(draw.src).equals(wuyuanSprites[mode])), '骑姿按双龙形态切换对应的孙悟原母版精灵图');
+    assert.ok(draws.some((draw) => draw.part === 'hand' && draw.mode === mode), '前拳灵光接到对应形态的反光');
   }
   for (const mode of ['pixels', 'code']) {
     frame.activateBadge();
@@ -1697,8 +1713,8 @@ test('骑手转向时两种材质的手都伸向真实龙头', (t) => {
   }
 });
 
-test('徽章或脸部原画未就绪时保留单龙，解码后仍可首次骑金龙', (t) => {
-  for (const image of ['badgeReady', 'faceReady']) {
+test('徽章或孙悟原母版未就绪时保留单龙，解码后仍可首次骑金龙', (t) => {
+  for (const image of ['badgeReady', 'physicalRiderReady', 'digitalRiderReady']) {
     const frame = mountCangchiFrame({ [image]: false });
     t.after(frame.dispose);
     frame.activateBadge();
@@ -2183,19 +2199,27 @@ test('鳞片合批显著压低单帧绘制指令数，数字模式仅在脉冲�
   assert.ok(codeCalmPaints < 60, `code 非波峰帧应避免静态鳞片堆叠，实际 ${codeCalmPaints}`);
 });
 
-test('小原驭龙精雕：双模领巾、双层清单板与四角星光随形态换色', (t) => {
+test('孙悟原驭龙精雕：双模御风披风拖尾、双翎流光、筋斗云变身与死资产清理', (t) => {
+  assert.equal(source.includes('RIDER_FACE_ICON'), false, 'client.js 不再内嵌废弃的 84px 骑手面部纹理');
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
-  for (const [mode, scarfColor, cardBack, starColor] of [
-    ['pixels', '#c83424', '#f2b857', '#ffe694'],
-    ['code', '#1e63d6', '#67a6f8', '#b8f7ff'],
+  for (const [mode, capeColor, featherColor, starColor, cloudColor, haloGold] of [
+    ['pixels', '#c83424', '#d93829', '#ffe694', '#fff7dc', '#f5bd41'],
+    ['code', '#1e63d6', '#38bdf8', '#b8f7ff', '#e0faff', '#f7d07a'],
   ]) {
     frame.activateBadge();
-    frame.step(1400);
+    frame.step(170);
+    assert.equal(frame.mascotDraws.main.length, 0, '跃出变身瞬间骑手仅在飞行层绘制');
+    const burstColors = new Set(frame.drawCalls.flightPaints.flatMap(({ colors }) => colors));
+    assert.ok(burstColors.has(cloudColor), `${mode} 变身临界点应绘制筋斗云祥云团`);
+    assert.ok(burstColors.has(haloGold), `${mode} 变身临界点应绘制神光与云底金边`);
+    assert.ok(burstColors.has(starColor), `${mode} 变身临界点应绘制星芒`);
+
+    frame.step(1230);
     assert.equal(frame.mode(), mode);
     const colors = new Set(frame.drawCalls.paints.flatMap(({ colors }) => colors));
-    assert.ok(colors.has(scarfColor), `${mode} 驭龙态应绘制对应色系的驭风领巾`);
-    assert.ok(colors.has(cardBack), `${mode} 驭龙态应绘制双层清单板的背卡`);
+    assert.ok(colors.has(capeColor), `${mode} 驭龙态应绘制对应色系的御风披风拖尾`);
+    assert.ok(colors.has(featherColor), `${mode} 驭龙态应绘制对应色系的双翎流光尾迹`);
     assert.ok(colors.has(starColor), `${mode} 驭龙态应绘制标志性四角星光`);
     frame.step(6000);
   }
