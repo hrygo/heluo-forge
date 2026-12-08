@@ -93,6 +93,9 @@ HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
 | `MOCK_IAM_HOSTNAME` | `127.0.0.1` | Discovery 端点和 ID Token issuer 使用的主机名。填 ASCII 主机名，端口单独配置 |
 | `MOCK_IAM_PORT` | `5599` | IAM 监听及发布端口 |
 | `MOCK_GATEWAY_PORT` | `5600` | 模拟网关端口，默认 base URL 为 `http://127.0.0.1:5600/v1` |
+| `MOCK_GATEWAY_HOSTNAME` | `127.0.0.1` | 发布给交付包的网关主机名；监听仍在回环地址，需要域名时配套静态 hosts |
+| `MOCK_GATEWAY_PREFIX` | `/v1` | 网关模型目录与对话的路径前缀，例如 `/gateway/v1` |
+| `MOCK_GATEWAY_MODELS` | `mock-chat-1` | 逗号分隔的模拟模型清单，首个作为 `HELUO_IAM_DEFAULT_MODEL` |
 | `MOCK_CLIENT_ID` | `heluo-local-uat` | 测试客户端 ID |
 | `MOCK_SUBJECT` | `E1001` | 模拟用户主体 |
 | `MOCK_IAM_INTERACTIVE` | 未设置 | 设为 `1` 时启用登录和 MFA 表单及独立业务浏览器入口 |
@@ -161,7 +164,7 @@ HELUO_IAM_DISCOVERY_URL=http://iam.forge.test:5599/.well-known/openid-configurat
 HELUO_IAM_ALLOW_INSECURE_HTTP=true
 ```
 
-如果测试包需要预置模拟网关，设置 `HELUO_IAM_MANAGED_MODELS_BASE_URL=http://127.0.0.1:5600/v1`、`HELUO_IAM_DEFAULT_PROVIDER=enterprise` 和 `HELUO_IAM_DEFAULT_MODEL=mock-chat-1`。改用其他网关端口时，同步修改 base URL。
+如果测试包需要预置模拟网关，设置 `HELUO_IAM_MANAGED_MODELS_BASE_URL`、`HELUO_IAM_DEFAULT_PROVIDER=enterprise` 和 `HELUO_IAM_DEFAULT_MODEL`。网关的发布地址由 `MOCK_GATEWAY_HOSTNAME`、`MOCK_GATEWAY_PORT` 和 `MOCK_GATEWAY_PREFIX` 决定，`--print-config` 输出的 base URL 已包含三者；使用主机名时按上一节加入静态 hosts 映射，监听仍在回环地址。模型清单由 `MOCK_GATEWAY_MODELS` 提供，`/models` 返回全部条目，对话请求的 `model` 原样回显，默认模型取清单首项。
 
 1. 运行测试交付包的启动器安装插件，启动 DSH 并打开测试入口。
 2. 在向导中发起模拟登录。浏览器从模拟 IdP 返回配置的回调地址后，向导应显示登录完成。回调端口为 `0` 时由系统分配。
