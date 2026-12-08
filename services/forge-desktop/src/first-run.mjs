@@ -632,17 +632,21 @@ export function installerCapabilities(installer) {
   return capabilities;
 }
 
-function desktopCliOptions({ assets, installer, cliNode, loginPathVerified }) {
-  if (assets.manifest?.cli === undefined || !installerCapabilities(installer).has('iam-cli-registration')
+function desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath }) {
+  const capabilities = installerCapabilities(installer);
+  if (assets.manifest?.cli === undefined || !capabilities.has('iam-cli-registration')
     || typeof cliNode !== 'string' || !isAbsolute(cliNode)) return null;
   return {
     assetsRoot: assets.directory, node: cliNode, session: 'desktop',
     ...(loginPathVerified === false ? { loginPathVerified } : {}),
+    // Only an installer that advertises the field is asked for the verdict it enables;
+    // an older one keeps deciding from the startup fragments it can manage.
+    ...(capabilities.has('login-path') && typeof loginPath === 'string' && loginPath !== '' ? { loginPath } : {}),
   };
 }
 
-export async function repairProfileCli({ assets, installer, env, cliNode, profileDir, loginPathVerified }) {
-  const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified });
+export async function repairProfileCli({ assets, installer, env, cliNode, profileDir, loginPathVerified, loginPath }) {
+  const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
   if (cli === null || typeof installer.repairCli !== 'function') {
     fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the employee package cannot repair its desktop CLI registration');
   }
@@ -697,7 +701,7 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  *   `exec` starts it.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
-export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified }) {
+export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
   }
@@ -722,7 +726,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const preserveEngineering = requestEngineering && capabilities.has('preserve-engineering-state');
   if (requestEngineering) flags.push('--engineering', assets.engineeringDirectory);
   if (preserveEngineering) flags.push('--preserve-engineering-state');
-  const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified });
+  const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
   const outcome = await installer.runInit({
     ...(profile === 'heluo-desktop' && capabilities.has('defer-iam-discovery') ? { deferIamDiscovery: true } : {}),
     argv: ['--release', assets.pluginDirectory, '--profile', profile, '--dsh', dsh, ...flags, '--json'],

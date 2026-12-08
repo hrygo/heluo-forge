@@ -384,6 +384,7 @@ export function startShell(electron, options) {
       if (context.quitting) return;
       const outcome = await repairProfileCli({
         assets, installer, env, profileDir, cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
+        loginPath: options.loginPath?.(),
       });
       reportCliOutcome(outcome, { notify });
     }).catch((error) => {
@@ -434,6 +435,7 @@ export function startShell(electron, options) {
     const finishing = initializeProfile({
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
+      loginPath: options.loginPath?.(),
     }).then(async (outcome) => {
       if (outcome.result.clientSecret === 'pending-discovery') {
         await verifyWorkspace?.();

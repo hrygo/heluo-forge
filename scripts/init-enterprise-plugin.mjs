@@ -151,7 +151,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'iam-cli-registration', 'defer-iam-discovery']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'iam-cli-registration', 'login-path', 'defer-iam-discovery']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
@@ -3020,13 +3020,13 @@ function cliErrorCode(error) {
 }
 
 /** Reconcile the launcher without installing packages, using the same artifact evidence as init. */
-export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true }) {
+export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null }) {
   const release = readPrivateRelease(join(assetsRoot, 'enterprise-plugin'));
   if (artifactIdentityOf({ dir: profileDir }, release).identity !== 'confirmed') {
     throw Object.assign(new Error('installed artifact does not match the employee package'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
   }
   const { registerCli } = await loadCliTools(assetsRoot);
-  return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, loginPathVerified, expectedTarballSha256: release.sha256 });
+  return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, loginPathVerified, loginPath, expectedTarballSha256: release.sha256 });
 }
 
 /**

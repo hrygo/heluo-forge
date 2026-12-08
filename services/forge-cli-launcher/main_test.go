@@ -595,6 +595,48 @@ func TestDiscardsAuthResultWhileInstallerHoldsRegistry(t *testing.T) {
 	}
 }
 
+func TestServesValidatedResultWhenTheRegistryCannotBeLocked(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses the directory permission this test relies on")
+	}
+	registry := isolateLauncherEnv(t)
+	newTarget(t, registry, "web")
+	newTarget(t, registry, "desktop")
+	// A denied write stands in for an execution environment, such as an agent
+	// sandbox, that lets the caller read the registry but not create the lock.
+	if err := os.Chmod(registry, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := invoke("auth", "whoami", "--json")
+	if err := os.Chmod(registry, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	decodeChildResponse(t, code, stdout, stderr)
+	if _, err := os.Lstat(filepath.Join(registry, ".registry.lock")); !os.IsNotExist(err) {
+		t.Fatalf("no lock may be left behind: %v", err)
+	}
+}
+
+func TestDiscardsWithoutWriteAccessWhenEvidenceChangesDuringCall(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses the directory permission this test relies on")
+	}
+	registry := isolateLauncherEnv(t)
+	newTarget(t, registry, "web")
+	fixture := newTarget(t, registry, "desktop")
+	if err := os.Chmod(registry, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	// The change lands in the profile, which stays writable, while the registry
+	// that the launcher can only read holds the evidence it must revalidate.
+	t.Setenv("FORGE_LAUNCHER_TEST_CHANGE", filepath.Join(fixture.profile, "cordis.patch.yml"))
+	code, stdout, stderr := invoke("auth", "token", "--json")
+	if err := os.Chmod(registry, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
+}
+
 func TestPreservesExistingChildErrorAndExitCode(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	newTarget(t, registry, "web")

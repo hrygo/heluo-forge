@@ -98,6 +98,36 @@ test('the managed command supports both installation orders and unregisters one 
   });
 });
 
+test('a login shell that already exports the command directory registers without editing startup files', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  // zsh whose .zshenv may redirect startup files: this installer manages no fragment there.
+  writeFileSync(join(f.home, '.zshenv'), 'export ZDOTDIR="$HOME"\n');
+  const env = { ...web.env, SHELL: '/bin/zsh', PATH: '/usr/bin:/bin' };
+  assert.equal(registerCli({ ...web, env }).status, 'path-manual');
+  assert.equal(existsSync(join(f.home, '.zshrc')), false, 'no startup file is written for a shell it cannot verify');
+  const bin = join(f.home, '.local', 'bin');
+  assert.equal(registerCli({ ...web, env, loginPath: `/usr/local/bin:${bin}` }).status, 'registered');
+  assert.equal(registerCli({ ...web, env, loginPath: '/usr/local/bin:/opt/homebrew/bin' }).status, 'path-manual');
+  // A login PATH is evidence only for the directory this layout owns, not for a lookalike.
+  assert.equal(registerCli({ ...web, env, loginPath: `/usr/local/bin:${join(f.home, 'elsewhere')}` }).status, 'path-manual');
+});
+
+test('the environment the installer runs in counts only when the host verified it', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  // zsh + .zshenv: no startup file is managed, so only PATH evidence decides.
+  writeFileSync(join(f.home, '.zshenv'), 'export ZDOTDIR="$HOME"\n');
+  const bin = join(f.home, '.local', 'bin');
+  // A desktop host hands over the resolved login environment; a terminal install is its own.
+  const env = { ...web.env, SHELL: '/bin/zsh', PATH: `${bin}:/usr/bin:/bin` };
+  assert.equal(registerCli({ ...web, env }).status, 'registered');
+  // A host that could not verify the login shell leaves the GUI environment in place.
+  assert.equal(registerCli({ ...web, env, loginPathVerified: false }).status, 'path-manual');
+  // A named login PATH outranks whatever this process inherited.
+  assert.equal(registerCli({ ...web, env, loginPath: '/usr/local/bin' }).status, 'path-manual');
+});
+
 test('registration repairs a missing or damaged owned entry and preserves a replacement file', { skip: !posix }, (t) => {
   const f = fixture(t);
   const web = f.profile('web');
