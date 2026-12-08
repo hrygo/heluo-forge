@@ -432,6 +432,9 @@ export async function buildSitePackage(input) {
     if (typeof manifest.clientSecretEmbedded !== 'boolean') {
       fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_MANIFEST_FILE} must declare boolean clientSecretEmbedded`);
     }
+    if (Array.isArray(manifest.packages) && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-xiaoyuan')) {
+      fail('PRIVATE_XIAOYUAN_CONFIG_EMBEDDED', 'employee assets with private Xiaoyuan configuration are draft-only');
+    }
     if (!allowEmbeddedClientSecret && manifest.clientSecretEmbedded !== false) {
       fail('CLIENT_SECRET_EMBEDDED', `${EMPLOYEE_PACKAGE_ZIP} embeds a client secret (clientSecretEmbedded: true) and cannot be published to an unauthenticated HTTP site`);
     }
@@ -509,6 +512,12 @@ export async function buildSitePackage(input) {
       }
       if (receipt.sha256 !== asset.sha256 || receipt.bytes !== asset.bytes) {
         fail('ASSET_MISMATCH', `${receiptName} does not match ${asset.name} on the release`);
+      }
+      if (receipt.xiaoyuanConfigEmbedded !== undefined && typeof receipt.xiaoyuanConfigEmbedded !== 'boolean') {
+        fail('PACKAGE_INCOMPLETE', `${receiptName} has invalid Xiaoyuan delivery metadata`);
+      }
+      if (receipt.xiaoyuanConfigEmbedded === true) {
+        fail('PRIVATE_XIAOYUAN_CONFIG_EMBEDDED', 'Windows installers with private Xiaoyuan configuration are draft-only');
       }
       if (!allowEmbeddedClientSecret && receipt.clientSecretEmbedded === true) {
         fail('CLIENT_SECRET_EMBEDDED', `${asset.name} embeds a client secret (clientSecretEmbedded: true) and cannot be published to an unauthenticated HTTP site`);

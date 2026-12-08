@@ -1,10 +1,9 @@
 /**
  * Enterprise configuration keys of the unified build (CORP-DSH-PLAN-026 §4.0).
  *
- * One list serves both consumers: `check:repo` admits exactly these names as
- * `secrets.*` references in the release-bundle workflow, and the employee
- * package builder turns the mapped environment variables into maker entries.
- * A key missing here can be neither read by the workflow nor injected.
+ * The IAM list is shared by `check:repo` and the enterprise configuration
+ * maker. The Xiaoyuan keys are scoped to the separate desktop build input
+ * and only participate in the workflow secret allowlist here.
  *
  * `HELUO_IAM_ISSUER` is listed so that setting it is *refused* by name: the
  * issuer comes from the Discovery document, and the maker rejects both keys
@@ -63,13 +62,15 @@ export const DESKTOP_PRESENTATION_CONFIG_KEYS = Object.freeze(['HELUO_IAM_DISPLA
 
 /** The runner token: the only secret the workflow may map that is not configuration. */
 export const RELEASE_TOKEN_SECRET = 'GITHUB_TOKEN';
+export const XIAOYUAN_RELEASE_CONFIG_KEYS = Object.freeze(['HELUO_XIAOYUAN_DEV_CONFIG', 'HELUO_XIAOYUAN_OA_CONFIG']);
 
 export function isReleaseSecret(name) {
   return (
     name === RELEASE_TOKEN_SECRET ||
     RELEASE_CONFIG_KEYS.includes(name) ||
     DESKTOP_UPDATE_CONFIG_KEYS.includes(name) ||
-    DESKTOP_PRESENTATION_CONFIG_KEYS.includes(name)
+    DESKTOP_PRESENTATION_CONFIG_KEYS.includes(name) ||
+    XIAOYUAN_RELEASE_CONFIG_KEYS.includes(name)
   );
 }
 

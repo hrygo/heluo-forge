@@ -8,11 +8,12 @@
  * patch layer for non-secret settings, a 0600 file for the client secret).
  */
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  addWindowsDesktopExtensions,
   buildEmployeePackage,
   EMPLOYEE_MANIFEST_FILE,
   employeeVersionOf,
@@ -28,6 +29,82 @@ import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
 import { fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
+import { inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
+
+test('Windows private package keeps Xiaoyuan environment credentials private and drops the retired upload settings', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-private-xiaoyuan-');
+  const DEV = {
+    apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://dev.corp.example:6650',
+    pulsarNamespace: 'fixture/dev-only', pulsarToken: 'synthetic-dev-credential',
+  };
+  const OA = {
+    apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://oa.corp.example:6651',
+    pulsarNamespace: 'fixture/oa-only', pulsarToken: 'synthetic-oa-credential',
+  };
+  const options = {
+    repoRoot: root, tag: 'v1.2.3', output: join(out, 'employee'), env: VALUES,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+  };
+  expectCode(() => buildEmployeePackage({
+    ...options, xiaoyuanEnv: { HELUO_XIAOYUAN_DEV_CONFIG: JSON.stringify(DEV) },
+  }), 'DESKTOP_CONFIG_INVALID');
+  mkdirSync(join(root, 'packages', 'forge-enterprise'), { recursive: true });
+  cpSync(join(TOOL_ROOT, 'packages', 'forge-enterprise', 'package.json'),
+    join(root, 'packages', 'forge-enterprise', 'package.json'));
+  for (const slug of ['forge-skills-manager', 'forge-experts', 'forge-xiaoyuan']) {
+    const source = join(TOOL_ROOT, 'packages', slug);
+    const destination = join(root, 'packages', slug);
+    const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
+    mkdirSync(destination, { recursive: true });
+    for (const name of [...manifest.files, 'package.json']) {
+      cpSync(join(source, name), join(destination, name), { recursive: true });
+    }
+  }
+  const source = buildEmployeePackage(options);
+  const manifestFile = join(source.output, EMPLOYEE_MANIFEST_FILE);
+  const originalManifest = readFileSync(manifestFile);
+  const originalSums = readFileSync(join(source.output, 'SHA256SUMS'));
+  const desktopAssets = join(out, 'desktop-assets');
+  cpSync(source.output, desktopAssets, { recursive: true });
+  const sourceInspection = inspectEmployeePackage(desktopAssets);
+  assert.equal(sourceInspection.ok, true);
+  addWindowsDesktopExtensions({
+    root, content: desktopAssets, staging: join(out, 'extensions'), manifest: sourceInspection.manifest,
+    xiaoyuanEnv: {
+      HELUO_XIAOYUAN_DEV_CONFIG: JSON.stringify(DEV),
+      HELUO_XIAOYUAN_OA_CONFIG: JSON.stringify(OA),
+    },
+  });
+  const staged = inspectEmployeePackage(desktopAssets);
+  assert.equal(staged.ok, true, staged.problems?.join('，'));
+  assert.deepEqual(readFileSync(manifestFile), originalManifest);
+  assert.deepEqual(readFileSync(join(source.output, 'SHA256SUMS')), originalSums);
+  const plugin = staged.manifest.packages.find((entry) => entry.role === 'xiaoyuan');
+  assert.equal(plugin.version, sourceInspection.manifest.packages.find(({ role }) => role === 'enterprise').version);
+  const entries = readBundleEntries(join(desktopAssets, plugin.file), { withContent: true });
+  assert.equal(JSON.parse(entries.find(({ path }) => path === 'package.json').content).peerDependencies['@heluo/forge-enterprise'], plugin.version);
+  const seed = entries.find(({ path }) => path === 'private-environments.json');
+  assert.equal(parseInt(seed.mode, 8), 0o600);
+  assert.deepEqual(JSON.parse(seed.content.toString('utf8')), { DEV, OA });
+  const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
+  const publicMetadata = patch + readFileSync(join(desktopAssets, EMPLOYEE_MANIFEST_FILE), 'utf8') + releaseNotesOf(source);
+  assert.match(patch, /defaultEnvironment: "OA"/u);
+  for (const secret of [...Object.values(DEV), ...Object.values(OA)]) assert.ok(!publicMetadata.includes(secret));
+
+  const legacyConfig = join(out, 'legacy-xiaoyuan.json');
+  writeFileSync(legacyConfig, JSON.stringify({
+    apiBaseUrl: DEV.apiBaseUrl, brokerUrl: DEV.brokerUrl, pulsarNamespace: DEV.pulsarNamespace,
+    fileUploadBaseUrl: 'https://legacy-files.corp.example',
+  }));
+  const legacy = buildEmployeePackage({ ...options, output: join(out, 'legacy'), desktopPluginsConfig: legacyConfig });
+  const legacyPlugin = legacy.packages.find(({ role }) => role === 'xiaoyuan');
+  const legacyEntries = readBundleEntries(join(legacy.output, legacyPlugin.file), { withContent: true });
+  const legacyPatch = legacyEntries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
+  assert.match(legacyPatch, /responseTopic: "persistent:\/\/fixture\/dev-only\/aim-yai-bot-response"/u);
+  assert.doesNotMatch(legacyPatch, /fileDeliveryTarget|fileUploadBaseUrl|legacy-files\.corp\.example/u);
+});
 
 const TAG = 'v1.2.3';
 const ENTRY = '@heluo/forge-enterprise';

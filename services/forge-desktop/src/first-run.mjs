@@ -28,15 +28,16 @@ const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
 const ENGINEERING_MANIFEST = 'engineering-plugin/bundle-manifest.json';
 const CLI_HELPER_PATH = 'installer/cli-registration.mjs';
 const CLI_TARGETS = new Set(['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64']);
-const MARKER_SCHEMA = 'heluo-first-run/1';
+const MARKER_SCHEMA = 'heluo-first-run/2';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
 const ENTRY_PACKAGE = '@heluo/forge-enterprise';
+const LEGACY_PACKAGE_NAMES = new Map([['enterprise', ENTRY_PACKAGE], ['engineering', '@heluo/forge-engineering']]);
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
 // Inside the package only: no absolute path, no `..` segment, no empty segment.
-const WITHIN_PACKAGE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*\/\/)[^\\\0\r\n]+$/u;
+const WITHIN_PACKAGE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*\/\/)[^\\:\0\r\n]+$/u;
 
 const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -114,7 +115,7 @@ export function employeePackageHasCli(directory) {
  * check (design §6).
  *
  * @returns {{ok: true, manifest: object, manifestDigest: string, installerPath: string,
- *   pluginDirectory: string} | {ok: false, problems: string[]}}
+ *   pluginDirectory: string, extensions: string[]} | {ok: false, problems: string[]}}
  */
 export function inspectEmployeePackage(directory) {
   const root = resolve(directory);
@@ -134,13 +135,25 @@ export function inspectEmployeePackage(directory) {
     return { ok: false, problems: [`${MANIFEST_FILE} is not valid JSON`] };
   }
   if (manifest?.schema !== EMPLOYEE_PACKAGE_SCHEMA) return { ok: false, problems: [`${MANIFEST_FILE} is not an employee package manifest`] };
-  const enterprise = Array.isArray(manifest.packages) ? manifest.packages.find((pkg) => pkg?.role === 'enterprise') : undefined;
-  if (enterprise === undefined || typeof enterprise.file !== 'string' || !SHA256.test(enterprise.sha256 ?? '')) {
+  const packages = Array.isArray(manifest.packages) ? manifest.packages : [];
+  if (packages.filter((pkg) => pkg?.role === 'enterprise').length !== 1) {
     return { ok: false, problems: [`${MANIFEST_FILE} names no enterprise plugin`] };
   }
-  const engineering = Array.isArray(manifest.packages) ? manifest.packages.find((pkg) => pkg?.role === 'engineering') : undefined;
+  const engineering = packages.find((pkg) => pkg?.role === 'engineering');
   if (engineering !== undefined && (typeof engineering.file !== 'string' || !SHA256.test(engineering.sha256 ?? ''))) {
     return { ok: false, problems: [`${MANIFEST_FILE} names an invalid engineering plugin`] };
+  }
+  const paths = new Set();
+  const names = new Set();
+  for (const pkg of packages) {
+    const name = pkg?.name ?? LEGACY_PACKAGE_NAMES.get(pkg?.role);
+    if (typeof pkg?.file !== 'string' || !WITHIN_PACKAGE.test(pkg.file) || !pkg.file.endsWith('.tgz')
+      || typeof name !== 'string' || !/^@heluo\/forge-[a-z][a-z0-9-]*$/u.test(name)
+      || !SHA256.test(pkg.sha256 ?? '') || paths.has(pkg.file) || names.has(name)) {
+      return { ok: false, problems: [`${MANIFEST_FILE} has an invalid plugin entry`] };
+    }
+    paths.add(pkg.file);
+    names.add(name);
   }
 
   const listed = new Map();
@@ -159,7 +172,7 @@ export function inspectEmployeePackage(directory) {
     listed.set(match[2], match[1]);
   }
   // The digest list cannot list itself; everything else the shell relies on must be in it.
-  const requiredCovered = [...required, enterprise.file];
+  const requiredCovered = [...required];
   if (Object.hasOwn(manifest, 'cli')) {
     const binaries = cliBinaries(manifest);
     if (binaries === null) return { ok: false, problems: [`${MANIFEST_FILE} has invalid CLI launcher metadata`] };
@@ -194,6 +207,9 @@ export function inspectEmployeePackage(directory) {
   for (const relative of requiredCovered) {
     if (relative !== SUMS_FILE && !listed.has(relative)) problems.push(`${relative} is not covered by ${SUMS_FILE}`);
   }
+  for (const pkg of packages) {
+    if (listed.get(pkg.file) !== pkg.sha256) problems.push(`${pkg.file} is not covered by ${SUMS_FILE} with its manifest digest`);
+  }
   for (const [relative, digest] of listed) {
     if (!regularFileWithin(root, relative)) {
       // The client secret is gone once the installer has stored it. Anything
@@ -217,6 +233,7 @@ export function inspectEmployeePackage(directory) {
     ...(listed.has(CLI_HELPER_PATH) ? { cliRegistrationPath: join(root, CLI_HELPER_PATH) } : {}),
     pluginDirectory: join(root, 'enterprise-plugin'),
     engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
+    extensions: packages.filter((pkg) => !['enterprise', 'engineering'].includes(pkg.role)).map((pkg) => join(root, pkg.file)),
   };
 }
 
@@ -384,7 +401,8 @@ export function invalidatePreviousFirstRunMarker(path, manifestDigest) {
 export function readFirstRunMarker(path) {
   try {
     const marker = JSON.parse(readFileSync(path, 'utf8'));
-    if (marker?.schema === MARKER_SCHEMA && typeof marker.manifestDigest === 'string' && typeof marker.profile === 'string') return marker;
+    const knownSchema = marker?.schema === MARKER_SCHEMA || marker?.schema === 'heluo-first-run/1';
+    if (knownSchema && typeof marker.manifestDigest === 'string' && typeof marker.profile === 'string') return marker;
   } catch {
     // No marker, or not a file: the first run has not happened.
   }
@@ -655,7 +673,7 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
 
 /**
  * Initialize the profile from the employee package, through the installer that
- * ships inside it. The installer owns every write: the plugin install, the
+ * ships inside it. The installer owns the enterprise plugin install, the
  * client secret, the artifact record. The shell only decides that it runs, and
  * refuses to continue unless its verdict is success.
  *
@@ -770,5 +788,18 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
       || (hasEngineering && !preserved && suite?.artifact?.identity !== 'confirmed')))) {
     fail('FIRST_RUN_FOUNDATION_UNVERIFIED', 'the installer did not verify the selected Foundation, its artifact, and the pinned host; the first run is incomplete');
   }
-  return outcome;
+  if (!assets.extensions?.length) return outcome;
+  const extensions = await exec(dsh, ['plugin', '--profile', profile, 'add', ...assets.extensions, '--offline'], {
+    env,
+    timeout: 180_000,
+  });
+  if (extensions?.code !== 0) {
+    fail('FIRST_RUN_FAILED', 'the desktop plugins could not be installed (DESKTOP_PLUGIN_INSTALL_FAILED)', {
+      code: 'DESKTOP_PLUGIN_INSTALL_FAILED',
+      reason: '附带插件安装失败。',
+      lines: outcome.lines ?? [],
+      warnings: outcome.warnings ?? [],
+    });
+  }
+  return { ...outcome, lines: [...(outcome.lines ?? []), `已安装附带插件（${assets.extensions.length} 个）。`] };
 }

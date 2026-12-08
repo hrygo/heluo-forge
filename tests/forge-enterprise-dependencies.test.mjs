@@ -43,6 +43,7 @@ test('every active downstream bundle declares a required profile-supplied base a
   }
   assert.deepEqual(active.sort(), [
     'forge-devops', 'forge-devops-workbench', 'forge-engineering', 'forge-experts', 'forge-gitee', 'forge-skills-manager',
+    'forge-xiaoyuan',
   ]);
   for (const name of internal) assert.equal(manifestOf(name).dsh?.bundle, undefined, name);
   assert.deepEqual(Object.keys(manifestOf('forge-enterprise').dependencies).sort(), internal.map((name) => `@heluo/${name}`).sort());

@@ -254,11 +254,13 @@ test('the profile is initialized again only when it never was, or the package ch
   const digest = 'd'.repeat(64);
   assert.equal(firstRunNeeded({ markerPath, manifestDigest: digest, profile: 'web' }), true);
   assert.equal(readFirstRunMarker(markerPath), null);
-  assert.deepEqual(writeFirstRunMarker(markerPath, { manifestDigest: digest, profile: 'web' }), { schema: 'heluo-first-run/1', manifestDigest: digest, profile: 'web' });
+  assert.deepEqual(writeFirstRunMarker(markerPath, { manifestDigest: digest, profile: 'web' }), { schema: 'heluo-first-run/2', manifestDigest: digest, profile: 'web' });
   assert.equal(statSync(markerPath).mode & 0o777, 0o600);
   assert.equal(firstRunNeeded({ markerPath, manifestDigest: digest, profile: 'web' }), false);
   assert.equal(firstRunNeeded({ markerPath, manifestDigest: 'e'.repeat(64), profile: 'web' }), true);
   assert.equal(firstRunNeeded({ markerPath, manifestDigest: digest, profile: 'desktop' }), true);
+  writeFileSync(markerPath, JSON.stringify({ schema: 'heluo-first-run/1', manifestDigest: digest, profile: 'web' }));
+  assert.equal(firstRunNeeded({ markerPath, manifestDigest: digest, profile: 'web' }), false);
   writeFileSync(markerPath, '{truncated');
   assert.equal(readFirstRunMarker(markerPath), null);
   assert.equal(firstRunNeeded({ markerPath, manifestDigest: digest, profile: 'web' }), true);
@@ -266,6 +268,41 @@ test('the profile is initialized again only when it never was, or the package ch
 
 /** An installer module in the current form: an entry and the capabilities it lists. */
 const capableInstaller = (runInit) => ({ runInit, CAPABILITIES: ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store'] });
+
+test('verified desktop extensions are installed offline after the enterprise plugin', async (t) => {
+  const file = 'xiaoyuan-plugin/xiaoyuan.tgz';
+  const dir = employeePackage(t, {
+    beforeSums: ({ dir: root, put, writeSums, entries }) => {
+      const manifest = JSON.parse(readFileSync(join(root, 'employee-manifest.json'), 'utf8'));
+      manifest.packages.push({ role: 'xiaoyuan', name: '@heluo/forge-xiaoyuan', file, sha256: sha256Of('extension bytes') });
+      put(file, 'extension bytes');
+      put('employee-manifest.json', JSON.stringify(manifest));
+      writeSums(entries());
+    },
+  });
+  const assets = inspectEmployeePackage(dir);
+  assert.equal(assets.ok, true);
+  const calls = [];
+  const result = { code: 0, result: { ok: true }, lines: ['installed enterprise'], warnings: [] };
+  const input = {
+    assets,
+    installer: capableInstaller(async () => { calls.push('enterprise'); return result; }),
+    dsh: '/apps/electron',
+    profile: 'heluo-desktop',
+    env: {},
+  };
+  const done = await initializeProfile({
+    ...input,
+    exec: async (bin, args) => { calls.push([bin, ...args]); return { code: 0 }; },
+  });
+  assert.deepEqual(calls, ['enterprise', ['/apps/electron', 'plugin', '--profile', 'heluo-desktop', 'add', join(dir, file), '--offline']]);
+  assert.match(done.lines.at(-1), /1 个/u);
+  await assert.rejects(initializeProfile({ ...input, exec: async () => ({ code: 1 }) }), {
+    code: 'FIRST_RUN_FAILED', details: { code: 'DESKTOP_PLUGIN_INSTALL_FAILED', reason: '附带插件安装失败。', lines: result.lines, warnings: [] },
+  });
+  rmSync(join(dir, file));
+  assert.equal(inspectEmployeePackage(dir).ok, false);
+});
 
 test('the installer is handed the package, the profile and the embedded runtime, and its verdict is final', async (t) => {
   const assets = inspectEmployeePackage(employeePackage(t));

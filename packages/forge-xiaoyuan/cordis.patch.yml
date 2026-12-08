@@ -1,0 +1,10 @@
+- insert:
+    - id: heluo-xiaoyuan-gate
+      name: cordis:group
+      group: true
+      inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }
+      config:
+        - id: heluo-xiaoyuan
+          name: '@heluo/forge-xiaoyuan'
+          config:
+            enabled: false

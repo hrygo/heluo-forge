@@ -935,7 +935,17 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       checkDraftSource(block, employeeStages[0], job.id);
       const toolchain = block.indexOf('      - name: Install the pinned build toolchain');
       assert.ok(toolchain > block.indexOf(employeeStages[0]), `${job.id} verifies the employee source before toolchain setup`);
-      assert.doesNotMatch(block, /secrets\.HELUO_|build-employee-package\.mjs/u);
+      assert.doesNotMatch(block, /build-employee-package\.mjs/u);
+      const privateKeys = [...block.matchAll(/secrets\.(HELUO_[A-Z_]+)/gu)].map((entry) => entry[1]);
+      if (job.id === 'desktop-windows') {
+        const xiaoyuanKeys = ['HELUO_XIAOYUAN_DEV_CONFIG', 'HELUO_XIAOYUAN_OA_CONFIG'];
+        assert.deepEqual(privateKeys, xiaoyuanKeys);
+        const stage = block.split('      - name: Stage the desktop payload\n')[1].split('      - name:')[0];
+        for (const key of xiaoyuanKeys) assert.ok(stage.includes('secrets.' + key));
+        assert.match(stage, /--xiaoyuan-config-from-env/u);
+      } else {
+        assert.deepEqual(privateKeys, []);
+      }
       const jobStagings = commands(block, 'stage-desktop-payload');
       assert.equal(jobStagings.length, 1, `${job.id} must have one payload staging`);
       assert.match(jobStagings[0], new RegExp(`--target ${job.target}\\b`, 'u'), `${job.id} payload target`);

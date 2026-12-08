@@ -329,6 +329,8 @@ jobs:
         env:
           HELUO_IAM_CLIENT_ID: \${{ secrets.HELUO_IAM_CLIENT_ID }}
           HELUO_IAM_CLIENT_SECRET: \${{ secrets.HELUO_IAM_CLIENT_SECRET }}
+          HELUO_XIAOYUAN_DEV_CONFIG: \${{ secrets.HELUO_XIAOYUAN_DEV_CONFIG }}
+          HELUO_XIAOYUAN_OA_CONFIG: \${{ secrets.HELUO_XIAOYUAN_OA_CONFIG }}
         run: node scripts/build-employee-package.mjs
       - name: Attach to the draft Release
         env:
@@ -377,6 +379,10 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
       '        run: echo ${{ secrets.HELUO_IAM_CLIENT_SECRET }} | node scripts/build-employee-package.mjs',
     );
     rejected(inline, /expands a secret inline/);
+    rejected(RELEASE_BUNDLE.replace(
+      '        run: node scripts/build-employee-package.mjs',
+      '        run: echo ${{ secrets.HELUO_XIAOYUAN_DEV_CONFIG }}',
+    ), /expands a secret inline/);
     // Script text that merely looks like an env block is still script text.
     const script = RELEASE_BUNDLE.replace(
       '        run: node scripts/upload-draft-release.mjs',

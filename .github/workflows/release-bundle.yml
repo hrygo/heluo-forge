@@ -379,6 +379,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     environment: release-bundle
+    outputs:
+      site_eligibility: ${{ steps.stage.outputs.site_eligibility }}
     steps:
       - name: Checkout the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -439,13 +441,33 @@ jobs:
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
+        id: stage
         shell: bash
+        env:
+          HELUO_XIAOYUAN_DEV_CONFIG: ${{ secrets.HELUO_XIAOYUAN_DEV_CONFIG }}
+          HELUO_XIAOYUAN_OA_CONFIG: ${{ secrets.HELUO_XIAOYUAN_OA_CONFIG }}
         run: |
+          options=()
+          site_eligibility=download-site-eligible
+          if [[ -n "$HELUO_XIAOYUAN_DEV_CONFIG" || -n "$HELUO_XIAOYUAN_OA_CONFIG" ]]; then
+            sdk="$RUNNER_TEMP/xiaoyuan-pulsar-sdk"
+            (
+              unset HELUO_XIAOYUAN_DEV_CONFIG HELUO_XIAOYUAN_OA_CONFIG
+              npm install --prefix "$sdk" --ignore-scripts --no-audit --no-fund pulsar-client@1.18.0
+              cd "$sdk/node_modules/pulsar-client"
+              node ../@mapbox/node-pre-gyp/bin/node-pre-gyp install --fallback-to-build=false
+              node GenCertFile.js
+            )
+            options+=(--pulsar-sdk "$sdk" --xiaoyuan-config-from-env)
+            site_eligibility=restricted-draft-only
+          fi
           node scripts/stage-desktop-payload.mjs \
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target win-x64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            "${options[@]}"
+          printf 'site_eligibility=%s\n' "$site_eligibility" >> "$GITHUB_OUTPUT"
       - name: Stage the bundled runtime
         shell: bash
         run: |
@@ -748,6 +770,7 @@ jobs:
   site:
     name: download site package (ubuntu-x64)
     needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]
+    if: ${{ needs.desktop-windows.outputs.site_eligibility == 'download-site-eligible' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: release-bundle
@@ -836,7 +859,7 @@ jobs:
             needs.desktop-windows.result != 'success' ||
             needs.desktop-linux-x64.result != 'success' ||
             needs.desktop-linux-arm64.result != 'success' ||
-            needs.site.result != 'success'
+            (needs.site.result != 'success' && needs.site.result != 'skipped')
           }}
         run: |
           echo 'A required release job did not succeed. Review the producer jobs before distributing this draft.' >&2
