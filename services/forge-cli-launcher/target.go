@@ -222,6 +222,13 @@ func commitAuthResult(directory, session string, target launchTarget) *diagnosti
 	// outside this lock. Re-read the generations after acquiring it.
 	release, err := lockRegistry(directory)
 	if err != nil {
+		// A lock another installer holds is a live write on this registry, not an
+		// environment that refuses writes: the caller must not skip the lock.
+		// Windows reports the collision as a permission error, so the source of
+		// the failure has to be told apart from a denied write here.
+		if errors.Is(err, errLockHeld) {
+			return &targetUnavailable
+		}
 		// A denied write means this caller executes where the registry cannot be
 		// locked, such as an agent sandbox that allows reads outside its
 		// workspace. No installer running there can withdraw or republish either,
@@ -287,6 +294,12 @@ func lockRegistry(directory string) (func() error, error) {
 		return nil, errors.Join(err, cleanup())
 	}
 	if err := os.Rename(stage, lock); err != nil {
+		// A published lock is what the rename collided with: another installer
+		// owns this registry right now. Say so, because Windows reports the
+		// collision as a permission error, which read-only callers also get.
+		if _, statErr := os.Lstat(lock); statErr == nil {
+			return nil, errors.Join(errLockHeld, cleanup())
+		}
 		return nil, errors.Join(err, cleanup())
 	}
 	return func() error {
@@ -449,6 +462,11 @@ func validDigest(value string) bool {
 }
 
 var errInvalidMetadata = errors.New("invalid installation evidence")
+
+// errLockHeld separates a registry another process is writing from an
+// environment that refuses writes: callers may serve a validated result
+// only in the second case.
+var errLockHeld = errors.New("registry lock held")
 
 func openRegularFile(path string) (*os.File, error) {
 	info, err := os.Stat(path)
