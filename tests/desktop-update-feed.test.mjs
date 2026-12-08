@@ -24,6 +24,7 @@ import {
   renderSiteIndex,
   renderSums,
   renderYamlManifest,
+  SITE_INSTALLER_ROLES,
   siteArchiveName,
   versionOfTag,
 } from '../scripts/lib/desktop-update-feed.mjs';
@@ -145,17 +146,16 @@ test('renderLinuxManifest：壳按本机架构读回对应的 deb，两个架构
   assert.throws(() => renderLinuxManifest({ version: VERSION, releaseDate: 'not a date', files: { amd64: { fileName: 'a.deb', sha512: 'a==', size: 1 }, arm64: { fileName: 'b.deb', sha512: 'b==', size: 1 } } }), /releaseDate/u);
 });
 
-test('planSite：更新源目录放更新器要取的安装包，版本目录放其余资产，安装包只存一份；未启用更新时没有更新源目录', () => {
+test('planSite：更新源目录只放 Windows exe 与 blockmap，未启用更新时没有更新源目录', () => {
   const withFeed = planSite({ version: VERSION, channel: 'stable' });
   assert.equal(withFeed.archiveDir, 'v0.1.25');
   assert.equal(withFeed.feedDir, 'stable');
   assert.equal(withFeed.installersDir, 'stable');
-  assert.deepEqual(withFeed.manifests, ['stable/latest.yml', 'stable/latest-mac.yml', 'stable/latest-linux.json']);
-  for (const role of INSTALLER_ROLES) assert.equal(withFeed.feed.includes(role), true, `${role} is served from the feed directory`);
-  for (const role of ARCHIVE_ROLES) assert.equal(withFeed.archive.includes(role), true, `${role} is kept with its version`);
+  assert.deepEqual(withFeed.manifests, ['stable/latest.yml']);
+  assert.deepEqual(withFeed.feed, [...SITE_INSTALLER_ROLES]);
+  assert.deepEqual(withFeed.archive, []);
   assert.equal(withFeed.feed.includes('employee'), false, 'the employee package is not an update artifact');
-  // 安装包只存一份：更新器只能从通道目录按纯文件名取，所以有更新源时它们不在版本目录再放一遍（否则站点包超过 2 GiB 的资产上限）。
-  for (const role of INSTALLER_ROLES) assert.equal(withFeed.archive.includes(role), false, `${role} is not stored twice`);
+  for (const role of SITE_INSTALLER_ROLES) assert.equal(withFeed.archive.includes(role), false, `${role} is not stored twice`);
 
   const withoutFeed = planSite({ version: VERSION, channel: null });
   assert.equal(withoutFeed.feedDir, null);

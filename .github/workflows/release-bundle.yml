@@ -774,7 +774,7 @@ jobs:
   # employee package, which already carries the enterprise configuration.
   site:
     name: download site package (ubuntu-x64)
-    needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]
+    needs: [employee, desktop-windows]
     if: ${{ needs.desktop-windows.outputs.site_eligibility == 'download-site-eligible' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
