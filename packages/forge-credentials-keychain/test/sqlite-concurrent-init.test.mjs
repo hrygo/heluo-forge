@@ -392,3 +392,115 @@ test('persistent SQLite contention times out without changing committed credenti
     await closeStore();
   }
 });
+
+test('fresh store creation retries transient errors before keyProvider.initialize and does not retry initialize errors', async (t) => {
+  const fs = (await import('node:fs')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { createSqliteBackend } = await import('../src/sqlite-backend.mjs');
+  const { createFileKeyProvider } = await import('../src/keyring.mjs');
+  const { createKeyPaths } = await import('../src/key-paths.mjs');
+
+  await t.test('retries transient pre-initialize error and succeeds', async (t) => {
+    const { directory, own } = await setup(t);
+    const keyPaths = createKeyPaths(directory);
+    const keyProvider = createFileKeyProvider({ path: join(`${directory}.keys`, 'keyring.json') });
+    let prepareCalls = 0;
+    const wrappedPaths = {
+      ...keyPaths,
+      prepareNew() {
+        prepareCalls += 1;
+        if (prepareCalls === 1) throw Object.assign(new Error('AV scan lock'), { code: 'EBUSY' });
+        return keyPaths.prepareNew();
+      },
+    };
+    const backend = createSqliteBackend({ directory, readOnly: false, keyProvider, lockTimeoutMs: 1000, keyPaths: wrappedPaths });
+    own(backend);
+    await backend.withLock(() => backend.set({ id: 'k1', kind: 'secret', owner: '', envelope: Buffer.from('v1'), kid: 'k1' }));
+    assert.equal(prepareCalls, 2);
+  });
+
+  await t.test('retries when unlinkSync fails transiently without surfacing CRED_KEY_UNAVAILABLE', async (t) => {
+    const { directory, own } = await setup(t);
+    const realUnlink = fs.unlinkSync;
+    let unlinkFailures = 0;
+    fs.unlinkSync = (target) => {
+      if (String(target).endsWith('credentials.sqlite') && unlinkFailures < 2) {
+        unlinkFailures += 1;
+        throw Object.assign(new Error('AV handle held'), { code: 'EBUSY' });
+      }
+      return realUnlink(target);
+    };
+    syncBuiltinESMExports();
+    t.after(() => {
+      fs.unlinkSync = realUnlink;
+      syncBuiltinESMExports();
+    });
+    const keyPaths = createKeyPaths(directory);
+    const keyProvider = createFileKeyProvider({ path: join(`${directory}.keys`, 'keyring.json') });
+    let prepareCalls = 0;
+    const wrappedPaths = {
+      ...keyPaths,
+      prepareNew() {
+        prepareCalls += 1;
+        if (prepareCalls === 1) throw Object.assign(new Error('AV scan lock'), { code: 'EBUSY' });
+        return keyPaths.prepareNew();
+      },
+    };
+    const backend = createSqliteBackend({ directory, readOnly: false, keyProvider, lockTimeoutMs: 1000, keyPaths: wrappedPaths });
+    own(backend);
+    await backend.withLock(() => backend.set({ id: 'k1', kind: 'secret', owner: '', envelope: Buffer.from('v1'), kid: 'k1' }));
+    assert.equal(unlinkFailures, 2);
+    assert.equal(prepareCalls, 2);
+  });
+
+  await t.test('does not retry when keyProvider.initialize throws', async (t) => {
+    const { directory, own } = await setup(t);
+    const keyPaths = createKeyPaths(directory);
+    const baseProvider = createFileKeyProvider({ path: join(`${directory}.keys`, 'keyring.json') });
+    let initCalls = 0;
+    const keyProvider = {
+      ...baseProvider,
+      initialize(kid) {
+        initCalls += 1;
+        throw Object.assign(new Error('transient-looking init error'), { code: 'EBUSY' });
+      },
+    };
+    const backend = createSqliteBackend({ directory, readOnly: false, keyProvider, lockTimeoutMs: 1000, keyPaths });
+    own(backend);
+    await assert.rejects(
+      backend.withLock(() => backend.set({ id: 'k1', kind: 'secret', owner: '', envelope: Buffer.from('v1'), kid: 'k1' })),
+      { code: 'EBUSY' },
+    );
+    assert.equal(initCalls, 1);
+  });
+
+  await t.test('times out at 500ms without masking persistent unlink failure as CRED_KEY_UNAVAILABLE', async (t) => {
+    const { directory, own } = await setup(t);
+    const realUnlink = fs.unlinkSync;
+    fs.unlinkSync = (target) => {
+      if (String(target).endsWith('credentials.sqlite')) throw Object.assign(new Error('persistent AV handle'), { code: 'EBUSY' });
+      return realUnlink(target);
+    };
+    syncBuiltinESMExports();
+    t.after(() => {
+      fs.unlinkSync = realUnlink;
+      syncBuiltinESMExports();
+    });
+    const keyPaths = createKeyPaths(directory);
+    const keyProvider = createFileKeyProvider({ path: join(`${directory}.keys`, 'keyring.json') });
+    const wrappedPaths = {
+      ...keyPaths,
+      prepareNew() {
+        throw Object.assign(new Error('persistent AV lock'), { code: 'EBUSY' });
+      },
+    };
+    const backend = createSqliteBackend({ directory, readOnly: false, keyProvider, lockTimeoutMs: 5000, keyPaths: wrappedPaths });
+    own(backend);
+    const started = Date.now();
+    await assert.rejects(
+      backend.withLock(() => backend.set({ id: 'k1', kind: 'secret', owner: '', envelope: Buffer.from('v1'), kid: 'k1' })),
+      { code: 'EBUSY' },
+    );
+    assert.ok(Date.now() - started < 2000, 'should stop at ~500ms createDeadline rather than lockTimeoutMs');
+  });
+});

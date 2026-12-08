@@ -2079,17 +2079,69 @@ function planPackageInstall(profile, { packageName, recordFile, bundle }) {
 
 const foundationLockPath = (profile) => join(dirname(profile.dir), `.${profile.name}.heluo-foundation-lock`);
 
+function isProcessAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+function readJsonFile(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function tryReclaimStaleFoundationLock(path) {
+  if (existsSync(join(path, 'recovery.json'))) return false;
+  const owner = readJsonFile(join(path, 'owner.json'));
+  const pid = owner?.pid;
+  if (!Number.isSafeInteger(pid) || pid <= 0 || isProcessAlive(pid)) return false;
+  try {
+    rmSync(join(path, 'owner.json'), { force: true });
+    rmdirSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function acquireFoundationLock(profile) {
   const path = foundationLockPath(profile);
+  const ownerFile = join(path, 'owner.json');
+  const recoveryFile = join(path, 'recovery.json');
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   try {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     mkdirSync(path, { mode: 0o700 });
-  } catch {
-    throw new InitError('FOUNDATION_TRANSACTION_LOCKED', 'init: 目标 profile 的底座维护锁不可取得', '确认另一安装器已退出；若中断留下维护锁，管理员停宿主并核对安装状态后处理。');
+  } catch (error) {
+    if (error?.code !== 'EEXIST' || !tryReclaimStaleFoundationLock(path)) {
+      throw new InitError('FOUNDATION_TRANSACTION_LOCKED', 'init: 目标 profile 的底座维护锁不可取得', '确认另一安装器已退出；若中断留下维护锁，管理员停宿主并核对安装状态后处理。');
+    }
+    try {
+      mkdirSync(path, { mode: 0o700 });
+    } catch {
+      throw new InitError('FOUNDATION_TRANSACTION_LOCKED', 'init: 目标 profile 的底座维护锁不可取得', '确认另一安装器已退出；若中断留下维护锁，管理员停宿主并核对安装状态后处理。');
+    }
   }
+  try {
+    writeFileSync(ownerFile, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), { mode: 0o600 });
+  } catch { /* Lock directory ownership is already established; metadata is best-effort. */ }
   // The native package lock only spans one CLI call. This lock serializes
   // Forge installers through verification and rollback, not external callers.
-  return () => {
+  return ({ retainRecovery = false, code = null } = {}) => {
+    if (retainRecovery) {
+      try {
+        writeFileSync(recoveryFile, JSON.stringify({ status: 'unconfirmed', code, at: new Date().toISOString() }), { mode: 0o600 });
+      } catch {}
+      try { rmSync(ownerFile, { force: true }); } catch {}
+      return;
+    }
+    try { rmSync(ownerFile, { force: true }); } catch {}
+    try { rmSync(recoveryFile, { force: true }); } catch {}
     try { rmdirSync(path); } catch { /* Retain an unremovable lock; do not assume it is safe to reuse. */ }
   };
 }
@@ -3048,6 +3100,7 @@ export async function runInit(input = {}) {
   const requestedJson = argv.includes('--json');
   let releaseLock;
   let retainRecoveryLock = false;
+  let failureCode = null;
   let releaseCliLease;
   /** 工具链结果：失败时也要带进错误回执，因此在 try 外声明。 */
   let toolchain = null;
@@ -3707,6 +3760,7 @@ export async function runInit(input = {}) {
         '检查上述原因后重跑；需要时用 --dry-run 查看将执行的命令。',
       );
     retainRecoveryLock = known.rollback?.status === 'unconfirmed';
+    failureCode = known.code;
     const failure = { ok: false, error: { code: known.code, message: known.message, next: known.next },
       ...(known.rollback === undefined ? {} : { rollback: known.rollback }),
       ...(toolchain === null ? {} : { toolchain }) };
@@ -3718,7 +3772,7 @@ export async function runInit(input = {}) {
     return { code: 1, lines: [`失败：${known.code}`, known.message, `下一步：${known.next}`], warnings: [], result: failure, progress };
   } finally {
     try { releaseCliLease?.(); } finally {
-      if (!retainRecoveryLock) releaseLock?.();
+      releaseLock?.({ retainRecovery: retainRecoveryLock, code: failureCode });
     }
   }
 }

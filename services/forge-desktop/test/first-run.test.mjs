@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -714,4 +714,52 @@ test('desktop accepts preserved Engineering states only with a matching managed 
   await assert.rejects(run({ ...native, selected: 'true' }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
   await assert.rejects(run({ status: 'installed', selected: true }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
   await run({ status: 'installed', selected: true, artifact: { identity: 'confirmed' } }).outcome;
+});
+
+test('inspectFoundationLock classifies unconfirmed recovery and stale owner locks for safe reset', async (t) => {
+  const { inspectFoundationLock, archiveIncompatibleProfile } = await import('../src/first-run.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'heluo-desktop-lock-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const profileDir = join(root, 'heluo-desktop');
+  const lockDir = join(root, '.heluo-desktop.heluo-foundation-lock');
+  const markerPath = join(root, 'first-run.json');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(markerPath, '{}');
+
+  assert.deepEqual(inspectFoundationLock(profileDir), { locked: false, recoverable: false, lockDir });
+
+  // Empty/external lock is not recoverable and must not be cleared.
+  mkdirSync(lockDir, { recursive: true });
+  assert.equal(inspectFoundationLock(profileDir).recoverable, false);
+  archiveIncompatibleProfile({ profileDir, markerPath, clearRecoveryLock: true });
+  assert.equal(existsSync(lockDir), true);
+
+  // Recreate profile + recovery.json lock and verify clearRecoveryLock removes it.
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(lockDir, 'recovery.json'), JSON.stringify({ status: 'unconfirmed', code: 'IAM_CLIENT_SECRET_PROVISION_FAILED' }));
+  assert.deepEqual(inspectFoundationLock(profileDir), { locked: true, recoverable: true, reason: 'unconfirmed-rollback', lockDir });
+  const cleared = archiveIncompatibleProfile({ profileDir, markerPath, clearRecoveryLock: true });
+  assert.equal(cleared.lockCleared, true);
+  assert.equal(existsSync(lockDir), false);
+});
+
+test('archiveIncompatibleProfile fails closed and rolls back if clearing a recoverable lock fails', { skip: process.platform === 'win32' }, async (t) => {
+  const { chmodSync } = await import('node:fs');
+  const { archiveIncompatibleProfile } = await import('../src/first-run.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'heluo-desktop-lock-fail-'));
+  t.after(() => {
+    try { chmodSync(join(root, '.heluo-desktop.heluo-foundation-lock'), 0o700); } catch {}
+    rmSync(root, { recursive: true, force: true });
+  });
+  const profileDir = join(root, 'heluo-desktop');
+  const lockDir = join(root, '.heluo-desktop.heluo-foundation-lock');
+  const markerPath = join(root, 'first-run.json');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'keep.txt'), 'original');
+  mkdirSync(lockDir, { recursive: true });
+  writeFileSync(join(lockDir, 'recovery.json'), JSON.stringify({ status: 'unconfirmed' }));
+  chmodSync(lockDir, 0o500);
+
+  assert.throws(() => archiveIncompatibleProfile({ profileDir, markerPath, clearRecoveryLock: true }), { code: 'FIRST_RUN_MARKER' });
+  assert.equal(existsSync(join(profileDir, 'keep.txt')), true);
 });

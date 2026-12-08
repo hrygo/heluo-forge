@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -525,7 +525,56 @@ function writeBackupRecord(profileDir, { archive, startupConfirmed }) {
  * or marker removal cannot complete. Older shell-managed backups are rotated
  * separately only after the rebuilt profile has started successfully.
  */
-export function archiveIncompatibleProfile({ profileDir, markerPath, now = () => new Date(), rename = renameSync, remove = rmSync }) {
+function foundationLockDir(profileDir) {
+  if (typeof profileDir !== 'string' || profileDir === '') return null;
+  const resolved = resolve(profileDir);
+  return join(dirname(resolved), `.${basename(resolved)}.heluo-foundation-lock`);
+}
+
+function isProcessAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+/**
+ * Inspect whether a retained foundation lock belongs to an unconfirmed rollback
+ * or a crashed installer, rather than an active process or external caller.
+ */
+export function inspectFoundationLock(profileDir) {
+  const lockDir = foundationLockDir(profileDir);
+  if (lockDir === null || !existsSync(lockDir)) return { locked: false, recoverable: false, lockDir };
+  const recoveryFile = join(lockDir, 'recovery.json');
+  if (existsSync(recoveryFile)) return { locked: true, recoverable: true, reason: 'unconfirmed-rollback', lockDir };
+  const ownerFile = join(lockDir, 'owner.json');
+  try {
+    const owner = JSON.parse(readFileSync(ownerFile, 'utf8'));
+    if (Number.isSafeInteger(owner?.pid) && owner.pid > 0 && !isProcessAlive(owner.pid)) {
+      return { locked: true, recoverable: true, reason: 'stale-owner', lockDir };
+    }
+  } catch {}
+  return { locked: true, recoverable: false, reason: 'active-or-external', lockDir };
+}
+
+function clearFoundationRecoveryLock(profileDir) {
+  const status = inspectFoundationLock(profileDir);
+  if (!status.locked || !status.recoverable || status.lockDir === null) return false;
+  try {
+    rmSync(join(status.lockDir, 'recovery.json'), { force: true });
+    rmSync(join(status.lockDir, 'owner.json'), { force: true });
+    rmdirSync(status.lockDir);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function archiveIncompatibleProfile({
+  profileDir, markerPath, clearRecoveryLock = false, now = () => new Date(), rename = renameSync, remove = rmSync,
+}) {
   let archivedTo = null;
   if (typeof profileDir === 'string' && profileDir !== '' && existsSync(profileDir)) {
     const stamp = String(now().getTime());
@@ -565,10 +614,27 @@ export function archiveIncompatibleProfile({ profileDir, markerPath, now = () =>
       fail('FIRST_RUN_MARKER', 'could not remove the first-run record before resetting the profile');
     }
   }
-  return { archivedTo, markerRemoved };
+  let lockCleared = false;
+  if (clearRecoveryLock) {
+    const lockStatus = inspectFoundationLock(profileDir);
+    if (lockStatus.locked && lockStatus.recoverable) {
+      lockCleared = clearFoundationRecoveryLock(profileDir);
+      if (!lockCleared) {
+        if (archivedTo !== null) {
+          try {
+            rename(archivedTo, profileDir);
+          } catch {
+            // Best-effort rollback if restoring the original profile fails.
+          }
+        }
+        fail('FIRST_RUN_MARKER', 'could not clear the foundation recovery lock before resetting the profile');
+      }
+    }
+  }
+  return { archivedTo, markerRemoved, lockCleared };
 }
 
-export async function archiveProfileForRebuild({ assets, env, profileDir, markerPath, now, canArchive }) {
+export async function archiveProfileForRebuild({ assets, env, profileDir, markerPath, clearRecoveryLock = false, now, canArchive }) {
   let beginCliUpdate;
   if (typeof profileDir === 'string' && profileDir !== '' && lstatSync(profileDir, { throwIfNoEntry: false }) !== undefined) {
     if (assets.cliRegistrationPath !== undefined) {
@@ -582,7 +648,7 @@ export async function archiveProfileForRebuild({ assets, env, profileDir, marker
   // Withdraw under the same lease as a managed secret write, before the
   // profile and its binding lock can move. The installer takes its own lease.
   const release = beginCliUpdate?.({ session: 'desktop', profileDir, env });
-  try { archiveIncompatibleProfile({ profileDir, markerPath, now }); }
+  try { archiveIncompatibleProfile({ profileDir, markerPath, clearRecoveryLock, now }); }
   finally { release?.(); }
 }
 

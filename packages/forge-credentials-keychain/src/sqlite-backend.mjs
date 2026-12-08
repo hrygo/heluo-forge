@@ -38,6 +38,7 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
   let closing = false;
   let closePromise;
   let pendingInitialization;
+  const nonRetryableCreateErrors = new WeakSet();
   const operations = new Set();
   const activeTokens = new Set();
   const committed = new Set();
@@ -112,7 +113,13 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
         const token = randomBytes(16).toString('hex');
         transaction(() => putMeta('lock', JSON.stringify({ pid: process.pid, token: fingerprint(token) })), true);
         if (legacyPaths) legacyPaths.prepareNew();
-        const initialized = keyProvider.initialize('k1');
+        let initialized;
+        try {
+          initialized = keyProvider.initialize('k1');
+        } catch (initError) {
+          if (initError && typeof initError === 'object') nonRetryableCreateErrors.add(initError);
+          throw initError;
+        }
         if (initialized && typeof initialized.then === 'function') {
           Promise.resolve(initialized).catch(() => {});
           throw error('CRED_KEY_INVALID', 'credential key initialization must be synchronous');
@@ -255,12 +262,28 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
       // safe only for an already existing database: an interrupted creation
       // must remain untouched and fail closed.
       const existing = existsSync(path);
+      const transientCreate = (e) => e?.errcode === 5 || e?.errcode === 6 || e?.code === 'EBUSY' || e?.code === 'EACCES' || e?.code === 'EPERM';
+      const createDeadline = Math.min(deadline, Date.now() + 500);
       while (true) {
         try { open(true); break; }
         catch (e) {
-          if (!existing || (e.errcode !== 5 && e.errcode !== 6)) throw e;
-          if (Date.now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
-          await sleep(10);
+          if (existing && (e.errcode === 5 || e.errcode === 6)) {
+            if (Date.now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
+            await sleep(10);
+            continue;
+          }
+          // Windows AV/EDR may briefly scan a newly created empty file before SQLite opens it.
+          if (!existing && !nonRetryableCreateErrors.has(e) && transientCreate(e) && !keyExists() && Date.now() < createDeadline) {
+            while (existsSync(path) && Date.now() < createDeadline) {
+              try { unlinkSync(path); } catch {}
+              if (existsSync(path)) await sleep(25);
+            }
+            if (!existsSync(path) && Date.now() < createDeadline) {
+              await sleep(25);
+              continue;
+            }
+          }
+          throw e;
         }
       }
       if (pendingInitialization) {

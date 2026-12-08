@@ -11,6 +11,7 @@ import {
   firstRunNeeded,
   identifyEmployeePackage,
   initializeProfile,
+  inspectFoundationLock,
   invalidatePreviousFirstRunMarker,
   locateEnterpriseAssets,
   readDesktopIamPolicy,
@@ -191,6 +192,7 @@ export function startShell(electron, options) {
     pendingRetry: false,
     pendingProfileReset: false,
     pendingWorkspaceRetry: false,
+    resetRetryCount: 0,
     updater: options.updater ?? null,
     updateAvailable: false,
     updateDownloading: false,
@@ -764,6 +766,7 @@ export function startShell(electron, options) {
   }
 
   function confirmProfileStart() {
+    context.resetRetryCount = 0;
     confirmProfileBackup(resolvedProfileDir());
     if (typeof options.dshVersion !== 'string' || options.dshVersion === '') return;
     const marker = readFirstRunMarker(markerPath);
@@ -1287,10 +1290,18 @@ export function startShell(electron, options) {
     }
   }
 
+  function firstRunFailureAction(error) {
+    if (error?.code !== 'FIRST_RUN_FAILED') return 'retry-setup';
+    if (installerVerdict(error?.details)?.code !== 'FOUNDATION_TRANSACTION_LOCKED') return 'retry-setup';
+    if (context.resetRetryCount >= 2) return 'retry-setup';
+    return inspectFoundationLock(resolvedProfileDir()).recoverable ? 'reset-setup' : 'retry-setup';
+  }
+
   /** Tray-driven reset when the local profile has plugins incompatible with the embedded dsh runtime. */
   async function resetAndRetryProfile() {
     if (!context.pendingProfileReset || context.retrying || context.quitting || context.runtime !== null) return;
     context.pendingProfileReset = false;
+    context.resetRetryCount += 1;
     try {
       // Verify rebuild assets are intact before moving the existing profile or marker.
       const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
@@ -1301,7 +1312,7 @@ export function startShell(electron, options) {
         options.preflightDesktopDelivery(installer, assets.pluginDirectory);
       }
       await archiveProfileForRebuild({
-        assets, env, profileDir: resolvedProfileDir(), markerPath, now, canArchive: () => !context.quitting,
+        assets, env, profileDir: resolvedProfileDir(), markerPath, clearRecoveryLock: true, now, canArchive: () => !context.quitting,
       });
       if (context.quitting) return;
     } catch (error) {
@@ -1333,9 +1344,11 @@ export function startShell(electron, options) {
         await report(error);
         return;
       }
-      context.pendingRetry = true;
+      const action = firstRunFailureAction(error);
+      context.pendingProfileReset = action === 'reset-setup';
+      context.pendingRetry = action !== 'reset-setup';
       refreshTray();
-      showFailure(error, 'retry-setup');
+      showFailure(error, action);
     } finally {
       context.retrying = false;
     }
@@ -1400,9 +1413,11 @@ export function startShell(electron, options) {
       if (!needed || context.runtime !== null) throw error;
       // The enterprise setup is incomplete, not broken: the window stays on the
       // status page and the tray offers an idempotent retry.
-      context.pendingRetry = true;
+      const action = firstRunFailureAction(error);
+      context.pendingProfileReset = action === 'reset-setup';
+      context.pendingRetry = action !== 'reset-setup';
       refreshTray();
-      const code = showFailure(error, 'retry-setup');
+      const code = showFailure(error, action);
       return { started: false, code, retryable: true };
     }
   }
@@ -1520,6 +1535,8 @@ export function startShell(electron, options) {
         } else if (context.statusAction === 'retry-workspace' && context.pendingWorkspaceRetry) {
           void retryWorkspaceStart();
         }
+      } else if (parsed.hash === '#heluo-reset-retry' && context.statusAction === 'reset-setup' && context.pendingProfileReset) {
+        void resetAndRetryProfile();
       } else if (parsed.hash === '#heluo-apply-update' && context.statusAction === 'apply-update' && currentUpdatePage
         && context.updateRequiredPhase !== 'opened') {
         void handleUpdateAction('primary', { expectedPrimary: context.updateRequiredPrimary });

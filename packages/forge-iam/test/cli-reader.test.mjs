@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, fork } from 'node:child_process';
+import { execFile, fork, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -738,4 +738,70 @@ test('identified V1 refresh bridge checks pending rotation and the session ident
     await assert.rejects(f.cli('token'), (error) => error.code !== 0 && error.stdout === '');
     assert.equal(requests, beforeRequests);
   });
+});
+
+test('client-secret set surfaces sanitized underlying error code without leaking paths', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'heluo-iam-provision-err-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const repoDir = join(root, 'repo');
+  await mkdir(join(repoDir, '.git'), { recursive: true });
+  const storeDir = join(repoDir, 'store');
+  const cli = fileURLToPath(new URL('../bin/heluo-forge.mjs', import.meta.url));
+  const result = await new Promise((resolveRun) => {
+    const child = spawn(process.execPath, [
+      cli, 'client-secret', 'set',
+      '--issuer', 'https://iam.corp.example',
+      '--client-id', 'probe-client',
+      '--method', 'client_secret_post',
+      '--ref', 'probe-ref',
+    ], {
+      env: { ...process.env, HELUO_FORGE_STORE_DIRECTORY: storeDir },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('close', (code) => resolveRun({ code, stderr }));
+    child.stdin.end('synthetic-secret');
+  });
+  assert.equal(result.code, 4);
+  assert.match(result.stderr, /IAM_CLIENT_SECRET_PROVISION_FAILED: .*KEYCHAIN_FILE_INSIDE_REPOSITORY/u);
+  assert.doesNotMatch(result.stderr, /heluo-iam-provision-err/u);
+});
+
+test('client-secret set surfaces SQLITE_<errcode> instead of ERR_SQLITE_ERROR for node:sqlite failures', async (t) => {
+  const storeDir = await mkdtemp(join(tmpdir(), 'heluo-iam-sqlite-err-'));
+  const services = new Map();
+  const close = applyCredentials({
+    get: (name) => services.get(name),
+    provide(name, service) { services.set(name, service); return () => services.delete(name); },
+    effect: (activate) => activate(),
+  }, { storeDirectory: storeDir });
+  t.after(async () => {
+    try { await close(); }
+    finally { await rm(storeDir, { recursive: true, force: true }); }
+  });
+  await services.get('credentials').modifyRecord(SESSION_RECORD_KEY, () => grant);
+  await close();
+  await writeFile(join(storeDir, 'credentials.sqlite'), 'not-a-sqlite-db');
+
+  const cli = fileURLToPath(new URL('../bin/heluo-forge.mjs', import.meta.url));
+  const result = await new Promise((resolveRun) => {
+    const child = spawn(process.execPath, [
+      cli, 'client-secret', 'set',
+      '--issuer', 'https://iam.corp.example',
+      '--client-id', 'probe-client',
+      '--method', 'client_secret_post',
+      '--ref', 'probe-ref',
+    ], {
+      env: { ...process.env, HELUO_FORGE_STORE_DIRECTORY: storeDir },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('close', (code) => resolveRun({ code, stderr }));
+    child.stdin.end('synthetic-secret');
+  });
+  assert.equal(result.code, 4);
+  assert.match(result.stderr, /IAM_CLIENT_SECRET_PROVISION_FAILED: .*SQLITE_26/u);
+  assert.doesNotMatch(result.stderr, /ERR_SQLITE_ERROR/u);
 });
