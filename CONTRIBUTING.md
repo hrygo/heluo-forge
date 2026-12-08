@@ -123,6 +123,7 @@ pnpm check
 | `node --test services/market-index/test/*.test.mjs` | 单独验证市场索引校验器 |
 | `node scripts/run-ci-platform.mjs --suite macos-arm64` | 在 Apple Silicon（macOS）开发机上按锁定 Node 版本验证凭据、IAM 回调与离线安装 |
 | `node scripts/sensitive-scan/verify.mjs --base <rev> --head <rev>` | 使用团队公钥验证敏感扫描 attestation（私钥与真实规则不上远端） |
+| `node scripts/env-contract.mjs report` | 列出各包声明的发布配置键与工作流应映射的 Secret、Variable（只列名称）；`check-template` 校验配置文件模板，规则见[CI 环境变量规范](docs/engineering/env-and-private-config-conventions.md) |
 
 > [!TIP]
 > 修改检查器自身规则时，需同时补充正反向测试用例，避免规则失效。

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-003 |
 | 文档名称 | DSH 插件高阶规范 |
-| 版本 | V0.3.0 |
+| 版本 | V0.3.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -16,9 +16,9 @@
 | 最后更新 | 2026-12-10 |
 | 门禁 | 每个新插件准入时对照复核 |
 
-> 编制依据：2026-11-06 核对 `packages/forge-core-iam` 的 `client.js`、`src/service.mjs` 与各轴模块、`model-gate.mjs`、`managed-models.mjs`、`README.md`、设计文档 §7.6/§13.1，以及 `test/client-structure.test.mjs`、`test/service-state-structure.test.mjs` 的守卫实现。规则由单一参照实现提炼，未在第二个插件上验证；未实机运行，也未执行远端 CI。
+> 编制依据：2026-11-06 核对 `packages/forge-core-iam` 的 `client.js`、`src/service.mjs` 与各轴模块、`model-gate.mjs`、`managed-models.mjs`、`README.md`、设计文档 §7.6/§13.1，以及 `test/client-structure.test.mjs`、`test/service-state-structure.test.mjs` 的守卫实现。规则由单一参照实现提炼，未在第二个插件上验证；未实机运行，也未执行远端 CI。2026-12-09 依据 [CI 环境变量与私有配置规范](env-and-private-config-conventions.md)增补复核清单第 11 项。
 >
-> 关联文档：[工程开发与发布约定](<development-conventions.md>)、[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[文档总览](../README.md)、[项目协作规范](../../AGENTS.md)。
+> 关联文档：[工程开发与发布约定](<development-conventions.md>)、[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[文档总览](../README.md)、[项目协作规范](../../AGENTS.md)、[CI 环境变量与私有配置规范](env-and-private-config-conventions.md)。
 
 ## 1. 定位与效力
 
@@ -206,6 +206,7 @@
 8. 可禁用开关没有放宽门禁。
 9. 结构约束有会失败的守卫，未依赖行号。
 10. 插件中英文详情页独立随包、结构简洁面向用户，无内部实现描述、开发命令或越界链接。
+11. 接收发布配置键的插件在 `src/private-config.mjs` 声明键名，运行时没有从进程环境读取这些键。
 
 ## 5. 待验证
 
@@ -222,3 +223,4 @@
 - [IAM 包入口说明](../../packages/forge-core-iam/README.md)：参照实现的当前边界与未验证项。
 - [企业底座中文详情页](../../packages/forge-enterprise-bundle/docs/DETAIL.zh.md) / [英文详情页](../../packages/forge-enterprise-bundle/docs/DETAIL.md)：P10 面向用户详情页的参照样例。
 - [插件展示元数据守卫](../../tests/plugin-display-metadata.test.mjs)：`locale` 标题与详情页随包校验。
+- [CI 环境变量与私有配置规范](env-and-private-config-conventions.md)：发布配置键的声明、出包入口与守卫。
