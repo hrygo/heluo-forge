@@ -1532,7 +1532,7 @@ window.__ModuleLoader__.load({
     }
 
     const CANGCHI_SEGMENTS = 48;
-    const CANGCHI_DURATION_MS = 5600;
+    const CANGCHI_DURATION_MS = 9000;
     const CANGCHI_FRAME_MS = 1000 / 60;
     const LIMB_SPECS = Object.freeze([
       Object.freeze({ idx: 10, reach: 2.35, sweep: 1.65 }),
@@ -1613,12 +1613,12 @@ window.__ModuleLoader__.load({
     /** 蓄力→发力前冲→滑翔的严格单调游进曲线，同时返回瞬时发力强度 [0, 1]。 */
     function swimProgression(progress) {
       const p = Math.max(0, Math.min(1, progress));
-      // 3.5 次有力摆尾脉冲，导数恒正（min >= 0.38），保证前行自然流畅又有劲道
+      // 3.5 次舒缓有力的摆尾脉冲，导数恒正（min >= 0.56），兼顾人眼观感与游弋发力韵律
       const a7 = p * Math.PI * 7;
       const a14 = a7 * 2;
-      const s = p + 0.018 * Math.sin(a7) - 0.005 * Math.sin(a14);
-      const velocity = 1 + 0.018 * Math.PI * 7 * Math.cos(a7) - 0.005 * Math.PI * 14 * Math.cos(a14);
-      const thrust = Math.max(0, Math.min(1, (velocity - 0.55) / 0.95));
+      const s = p + 0.013 * Math.sin(a7) - 0.0035 * Math.sin(a14);
+      const velocity = 1 + 0.013 * Math.PI * 7 * Math.cos(a7) - 0.0035 * Math.PI * 14 * Math.cos(a14);
+      const thrust = Math.max(0, Math.min(1, (velocity - 0.66) / 0.62));
       return { s, thrust };
     }
 
@@ -2027,8 +2027,8 @@ window.__ModuleLoader__.load({
       const wuyuanDigital = doc.createElement('img');
       wuyuanDigital.src = SUN_WUYUAN_DIGITAL.src;
 
-      const launchMs = 580;
-      const landMs = 560;
+      const launchMs = 760;
+      const landMs = 740;
       const badgeAnchor = { x: .5, y: .755 };
       let riding = false;
       let mascotMark = null;
@@ -2203,7 +2203,7 @@ window.__ModuleLoader__.load({
         const uy = wLen > .15 ? Math.max(-.68, Math.min(.68, windY / wLen)) : 0;
         const px = -uy;
         const py = ux;
-        const phase = (progress * 4.2) % 1;
+        const phase = (progress * 5.2) % 1;
         ctx.save();
         const baseAlpha = ctx.globalAlpha;
         for (let i = 0; i < 2; i++) {
@@ -2215,7 +2215,7 @@ window.__ModuleLoader__.load({
           const seg = 4.6 + thrust * 2.4;
           const pts = sampleWaveSpine(
             sx, sy, ux, uy, seg, 6,
-            progress * Math.PI * 12, i * 1.4, 2.4, .22, .35,
+            progress * Math.PI * 16, i * 1.4, 2.4, .22, .35,
             (s) => { const w = Math.sin(s * Math.PI) * .22; return [w, w]; },
           );
           const end = pts[pts.length - 1];
@@ -2239,7 +2239,7 @@ window.__ModuleLoader__.load({
         const dNorm = Math.hypot(ux, uy) || 1;
         const dx = ux / dNorm;
         const dy = uy / dNorm;
-        const flutter = progress * Math.PI * 20;
+        const flutter = progress * Math.PI * 24;
         const amp = .72 + thrust * 1.08;
         const baseLen = 9.2 + thrust * 3.8;
         const steps = lod > 0 ? 6 : 12;
@@ -2370,7 +2370,7 @@ window.__ModuleLoader__.load({
 
       function paintPlumeTrail(ctx, pigment, progress, thrust) {
         // 紧贴母版凤翅紫金冠双翎真实切线的 C1 连续变宽雉鸡翎羽片 + 渐细羽轴
-        const flutter = progress * Math.PI * 24;
+        const flutter = progress * Math.PI * 28;
         const amp = .48 + thrust * .78;
         ctx.save();
         const baseAlpha = ctx.globalAlpha;
@@ -2459,7 +2459,7 @@ window.__ModuleLoader__.load({
         }
 
         if (lod === 0) {
-          const twinkle = .72 + .28 * Math.sin(progress * Math.PI * 16);
+          const twinkle = .72 + .28 * Math.sin(progress * Math.PI * 20);
           const starY = -17.4 - .45 * Math.sin(progress * Math.PI * 12) - .3 * (thrust - .5);
           paintFourStar(ctx, 11.4, starY, 1.55 * twinkle, pigment.star, .94, pigment.starGlow, pigment.starFade);
         }
