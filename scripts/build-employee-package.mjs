@@ -79,7 +79,7 @@ import {
   resolveBundleConfig,
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
-import { configTextFromEnv, desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv } from './lib/release-config.mjs';
+import { configTextFromEnv, desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, networkZonesConfigFromEnv } from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
 
@@ -533,6 +533,13 @@ export function buildEmployeePackage(input) {
     if (desktopPresentation !== null) {
       writeFileSync(join(content, 'desktop-presentation.json'), stableJson(desktopPresentation));
     }
+    // The DOP entries of both networks (issue #776): the installer probes them
+    // once at install time and records the zone. The installer checks the file
+    // against SHA256SUMS before using it.
+    const networkZones = input.env === undefined ? null : networkZonesConfigFromEnv(input.env);
+    if (networkZones !== null) {
+      writeFileSync(join(content, 'network-zones.json'), stableJson(networkZones));
+    }
 
     const cli = assembleCliAssets({
       repoRoot: root,
@@ -541,6 +548,7 @@ export function buildEmployeePackage(input) {
       buildCliLaunchersImpl: input.buildCliLaunchersImpl,
     });
     // Key names only: `config` is never read below this point.
+    const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones'])];
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,
       tag: input.tag,
@@ -550,7 +558,7 @@ export function buildEmployeePackage(input) {
       packages,
       cli,
       branding: delivery.branding,
-      configKeys: desktopUpdate !== null ? [...delivery.configKeys, 'desktopUpdate'] : delivery.configKeys,
+      configKeys,
       clientSecretEmbedded: delivery.clientSecretEmbedded,
       discovery: DISCOVERY_NOT_RUN,
     };

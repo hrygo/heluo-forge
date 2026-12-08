@@ -18,6 +18,9 @@ export const name = 'forge-devops-workbench';
 export const inject = [];
 export { Config, validateConfig };
 
+/** 企业底座的装配服务；它的快照里带着安装器判定的网络区域（issue #776）。 */
+const BASE_SERVICE = 'forgeEnterpriseBase';
+
 function pickService(ctx, serviceName, warnLog = null) {
   if (!ctx) return null;
   if (typeof ctx.get === 'function') {
@@ -72,6 +75,7 @@ export function apply(ctx, rawConfig = {}) {
   let devopsRef = pickService(ctx, 'devops', warnEvent);
   let giteeRef = pickService(ctx, 'gitee', warnEvent);
   let connectionRef = pickService(ctx, 'connection', warnEvent);
+  let networkRef = pickService(ctx, BASE_SERVICE, warnEvent)?.network ?? null;
 
   const preferencesStore = createPreferencesStore();
   const runtimeConfigStore = createRuntimeConfigStore();
@@ -84,6 +88,7 @@ export function apply(ctx, rawConfig = {}) {
     getIam: () => iamRef ?? pickService(ctx, 'iam'),
     getDevops: () => devopsRef ?? pickService(ctx, 'devops'),
     getGitee: () => giteeRef ?? pickService(ctx, 'gitee'),
+    getNetwork: () => networkRef ?? pickService(ctx, BASE_SERVICE)?.network ?? null,
     preferencesStore,
     logger: logEvent,
   });
@@ -163,6 +168,16 @@ export function apply(ctx, rawConfig = {}) {
       connectionRef = scope.connection;
       return () => {
         if (connectionRef === scope.connection) connectionRef = null;
+      };
+    });
+    // 底座晚于工作台就绪（或被撤回）时，用它公布网络区域的那一刻重算生效地址；区域入口没变则不动。
+    ctx.inject([BASE_SERVICE], (scope) => {
+      const next = scope.forgeEnterpriseBase?.network ?? null;
+      networkRef = next;
+      service.refreshNetworkZone();
+      return () => {
+        if (networkRef === next) networkRef = null;
+        service.refreshNetworkZone();
       };
     });
     ctx.inject(['webServer'], (scope) => {

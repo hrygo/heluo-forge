@@ -263,7 +263,8 @@ test('every installer capability has a matching argument or desktop entry point'
     'reinstall-without-rollback': [...base, '--maintenance', '--reinstall-without-rollback'],
   };
   // Desktop entry points also cover deferred IAM, CLI registration, timings, optional Xiaoyuan, and extensions.
-  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan', 'extensions']);
+  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone']);
+  assert.equal(installerArgs([...base, '--network-zone', 'office']).networkZone, 'office');
   assert.equal(typeof repairCli, 'function', 'desktop CLI registration provides a repair entry point');
   for (const [capability, argv] of Object.entries(forms)) {
     const parsed = installerArgs(argv);

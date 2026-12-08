@@ -54,6 +54,8 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       retrying: false,
       pendingRetry: false,
       pendingProfileReset: false,
+      pendingNetworkZone: false,
+      selectedNetworkZone: null,
       pendingWorkspaceRetry: false,
       resetRetryCount: 0,
       // The launcher a first run left for the time the workspace starts.

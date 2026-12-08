@@ -230,6 +230,8 @@
       <li class="progress-step" data-step="3">打开工作台</li>
     </ol>
     <div class="actions" id="actions" hidden>
+      <button id="zone-office-btn" class="btn btn-primary" type="button" hidden>我在办公网</button>
+      <button id="zone-dev-btn" class="btn btn-secondary" type="button" hidden>我在开发测试网</button>
       <button id="retry-btn" class="btn btn-primary" type="button" hidden></button>
       <button id="locate-update" class="btn" type="button" hidden>查看安装包</button>
       <button id="diagnose-btn" class="btn btn-secondary" type="button" hidden>一键诊断</button>
@@ -378,6 +380,8 @@
         ['IAM_SECRET_DELIVERY_NOT_WRITABLE', ['没能完成安装设置', '请联系管理员检查安装文件的权限，处理后点「重试」。']],
         ['IAM_SECRET_DELIVERY_CHANGED', ['安装文件有变化', '请联系管理员核对安装文件，处理后点「重试」。']],
         ['FOUNDATION_TRANSACTION_LOCKED', ['小原 Work 正在安装或被占用', '请等待其他安装完成，或先关闭所有小原 Work 窗口后再点「重试」。']],
+        ['NETWORK_ZONE_UNDETERMINED', ['无法自动识别当前网络环境', '请选择你当前所在的网络环境以继续安装；若暂未联网，请先连接网络后点「重新自动检测」。']],
+        ['NETWORK_ZONE_RULES_INVALID', ['安装包网络规则校验失败', '请让管理员重新提供完整的安装包，再点「重试」。']],
       ]).get(installer || code);
     const packageProblem = [
       'ASSETS_NOT_FOUND', 'ASSETS_INVALID', 'FIRST_RUN_FOUNDATION_UNVERIFIED', 'INSTALLER_CAPABILITY_MISSING', 'PNPM_REQUIRED',
@@ -413,6 +417,7 @@
     ]).get(query.get('updateProblem'));
     const primaryAction = new Map([
       ['retry-setup', { label: '重试', title: setupTitle, summary: setupSummary }],
+      ['select-network-zone', { label: '重新自动检测', title: setupTitle, summary: setupSummary }],
       ['reset-setup', {
         label: '重置并重试',
         title: '上次初始化未完成，需要清理后重装',
@@ -491,6 +496,15 @@
     if (fact('remedy-fact', 'remedy', remedy)) hasDetails = true;
     if (fact('log-fact', 'log', logPath)) hasDetails = true;
 
+    if (action === 'select-network-zone') {
+      const officeBtn = document.getElementById('zone-office-btn');
+      const devBtn = document.getElementById('zone-dev-btn');
+      officeBtn.hidden = false;
+      devBtn.hidden = false;
+      retryBtn.className = 'btn btn-secondary';
+      officeBtn.addEventListener('click', () => triggerShellSignal('#heluo-network-zone-office'));
+      devBtn.addEventListener('click', () => triggerShellSignal('#heluo-network-zone-dev'));
+    }
     if (primaryAction?.label) {
       retryBtn.textContent = primaryAction.label;
       retryBtn.hidden = false;
@@ -506,7 +520,7 @@
       locateUpdate.textContent = reopenUpdate ? '重新打开安装包' : '查看安装包';
       locateUpdate.addEventListener('click', () => triggerShellSignal(reopenUpdate ? '#heluo-reopen-update' : '#heluo-locate-update'));
     }
-    const canRetryHere = action === 'retry-setup' || action === 'retry-workspace';
+    const canRetryHere = action === 'retry-setup' || action === 'select-network-zone' || action === 'retry-workspace';
     if (canRetryHere && hasTray) {
       trayHint.textContent = trayLocationHint(platform);
       trayHint.hidden = false;

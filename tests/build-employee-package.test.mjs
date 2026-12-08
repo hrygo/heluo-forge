@@ -25,7 +25,8 @@ import {
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { readEmbeddedClientSecret } from '../scripts/init-enterprise-plugin.mjs';
 import { buildConfig, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
-import { desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
+import { desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, isReleaseSecret, networkZonesConfigFromEnv, NETWORK_ZONE_CONFIG_KEYS, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
+import { readNetworkZoneRules } from '../scripts/init-enterprise-plugin.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
@@ -736,6 +737,50 @@ test('平台名写进员工包，并且不改动 IAM 插件配置', (t) => {
   assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes('  desktop-presentation.json'));
   // The IAM patch layer is not the carrier: this configuration has no desktop-iam.json.
   assert.equal(existsSync(join(result.output, 'desktop-iam.json')), false);
+  // 没给网络区域键的包不带规则文件，安装器因此不做网络判定。
+  assert.equal(existsSync(join(result.output, 'network-zones.json')), false);
+  assert.equal(result.configKeys.includes('networkZones'), false);
+});
+
+test('网络区域规则：两个入口同时给出才生效，只接受 origin，写进员工包后能被安装器核对使用', (t) => {
+  const dev = 'http://devops.corp.example/';
+  const office = 'http://devopsbg.corp.example';
+  const rules = {
+    schema: 'heluo-network-zones/1',
+    zones: [{ id: 'dev', dop: 'http://devops.corp.example' }, { id: 'office', dop: 'http://devopsbg.corp.example' }],
+  };
+  assert.equal(networkZonesConfigFromEnv({}), null);
+  assert.equal(networkZonesConfigFromEnv({ HELUO_NETWORK_ZONE_DEV_DOP: '  ', HELUO_NETWORK_ZONE_OFFICE_DOP: '' }), null);
+  assert.deepEqual(networkZonesConfigFromEnv({ HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: office }), rules);
+  // 只给一个入口时区域永远判不出来，按配置错误拒绝而不是出一个判不定的包。
+  // 内嵌凭据的地址用拼接构造：扫描器会把 `scheme://user:pass@host` 字面量当凭据。
+  const withCredentials = ['http://', ['svc-user', 'svc-pass'].join(':'), '@devopsbg.corp.example'].join('');
+  for (const env of [
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev },
+    { HELUO_NETWORK_ZONE_OFFICE_DOP: office },
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: 'http://devopsbg.corp.example/dop' },
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: 'ftp://devopsbg.corp.example' },
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: withCredentials },
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: 'http://devopsbg.corp.example?x=1' },
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: 'http://devops.corp.example' },
+    { HELUO_NETWORK_ZONE_DEV_DOP: 'devops.corp.example', HELUO_NETWORK_ZONE_OFFICE_DOP: office },
+  ]) {
+    assert.throws(() => networkZonesConfigFromEnv(env), (e) => e.code === 'CONFIG_INVALID', JSON.stringify(env));
+  }
+  for (const key of NETWORK_ZONE_CONFIG_KEYS) assert.equal(isReleaseSecret(key), true, key);
+
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-out-');
+  const result = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'package'),
+    env: { ...VALUES, HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: office },
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  assert.deepEqual(JSON.parse(readFileSync(join(result.output, 'network-zones.json'), 'utf8')), rules);
+  assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes('  network-zones.json'));
+  assert.equal(result.configKeys.at(-1), 'networkZones');
+  // 制包写出的文件与安装器的读取规则一致：摘要核对通过，两个入口原样可得。
+  assert.deepEqual(readNetworkZoneRules(result.output), { entries: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' } });
 });
 
 test('内网 http 更新源要有桌面更新自己的显式开关，并把这一决定写进包内更新配置', () => {

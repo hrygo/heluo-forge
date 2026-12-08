@@ -115,6 +115,42 @@ export function hasConfigValue(value) {
   return scalarText(value) !== null;
 }
 
+/**
+ * 网络区域入口（issue #776）。安装器在安装时探测办公网与开发测试网的 DOP 入口，把应答的区域
+ * 和两个入口写进 profile，企业底座把这条结论公布在 `forgeEnterpriseBase.network`。
+ * 区域未判定、记录不可信或入口不是 http(s) origin 时返回 null，不猜、不补默认值。
+ *
+ * @param {object|null} [network] 底座快照里的 `network`
+ * @returns {string|null} 当前区域的 DOP 入口
+ */
+export function networkZoneDopEndpoint(network) {
+  const zone = network?.zone;
+  if (zone !== 'dev' && zone !== 'office') return null;
+  const entries = network?.entries;
+  if (entries === null || typeof entries !== 'object' || !Object.hasOwn(entries, zone)) return null;
+  const value = entries[zone];
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin === value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 流程显式配置里的 endpoint 缺席时才取当前区域的入口：配置或环境变量已经给出的地址原样保留
+ * （挡板、回环等自定义地址不受区域影响）。返回值只进流程的显式 config，不打印、不落盘。
+ *
+ * @param {object|null} runtime `resolveRuntimeConfig` 认可的字段对象；`null` 表示没有可用配置
+ * @param {object|null} [network]
+ */
+export function withNetworkZoneEndpoint(runtime, network) {
+  if (runtime === null || typeof runtime !== 'object' || hasConfigValue(runtime.dopEndpoint)) return runtime;
+  const dopEndpoint = networkZoneDopEndpoint(network);
+  return dopEndpoint === null ? runtime : Object.freeze({ ...runtime, dopEndpoint });
+}
+
 /** 只做「有没有值」的判定（去空白后为空 = 未配置）；引号归一化归 `validateConfigField`。 */
 function readText(env, key) {
   const raw = env === null || env === undefined ? undefined : env[key];

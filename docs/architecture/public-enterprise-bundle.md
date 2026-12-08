@@ -14,7 +14,7 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-08 |
-| 门禁 | 轻量集成方案待用户确认。正式员工包统一构建与草稿终检已通过。两段式回退与员工启动器已本地验证。企业接口与目标平台待实测 |
+| 门禁 | 轻量集成方案待用户确认。正式员工包统一构建与草稿终检已通过。两段式回退与员工启动器已本地验证。安装期网络区域判定已过离线用例。企业接口与目标平台待实测 |
 | 交付门禁 | 受管底座和扩展的精确配对、实际挂载、管理保护、替换／回退分别验收；企业 IAM 与目标端待实测 |
 
 > 编制依据：官方宿主集成、IAM 客户端认证和单向底座依赖依据[总体架构 ADR-26、ADR-31、ADR-34](<platform-architecture.md#14-架构决策记录>)。现有实现与验证见[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)；安装回执、本机隔离探针、目标端与企业接口证据分别记账。
@@ -146,6 +146,16 @@ miniceM 对比并选择以下两条候选：
 集成使用目标 DSH 版本支持的插件管理和 profile 机制，不以插件文件存在代替实际挂载。官方原生 `desktop` profile 由 Electron 管理，员工安装器不将其作为受管入口。历史的 [Desktop 官方文档](<https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.3/apps/desktop/README.md>)给出了 CLI 安装流程，但 2026-11-11 的独立 npm 版 `0.2.1-rc.5` 实测中，针对原生 `desktop` 的 `--dump-config` 与 `plugin add` 均被拒绝。启动器只检测到该 profile 时以 `DESKTOP_PROFILE_UNSUPPORTED` 停止；受管部署使用 Web 或企业桌面发行，不把原生应用内手工安装作为等价路径。现有用户 profile、对话、工作区、非企业设置和个人凭据均须保留；覆盖层使企业必需配置失效时，保留原文件、报告冲突并使受保护能力 fail closed。
 
 **受管企业安装**以员工包初始化器为入口，桌面壳用内嵌 CLI 对独占的 `heluo-desktop` profile 执行同一契约；原生 `desktop` profile 不是这一入口。先核验并选择私版底座，再按 `--engineering` 选择匹配套件。员工包内套件保持配置中性；其非可选 peer 与版本化装配门均固定为**当次私版**底座的精确版本。受管安装不接受同套件与单装 DevOps/Gitee 同时选中。套件补丁层的两条成员行以包名声明；安装器装入套件后把成员名写成指向套件内嵌副本的 `link:` 依赖并重跑一次 profile 安装，使裸名固定在该副本；链接登记在 profile 的 `optionalDependencies`，宿主插件清单只把 `dependencies` 当作已安装插件，成员因此不会重复列为独立插件。底座就绪前复核两条成员名的解析路径与版本，偏离（直装同名包、副本缺失、版本不符）即整组不装入。其他扩展按需交付，不写入底座闭包。套件维护保留已停用的选择。安装器核验实际 DSH 与目标 profile 使用的 pnpm 双版本；终端管理员准备锁定 pnpm 并用于后续启动，桌面壳复用随包载荷。支持归档暂存的桌面安装器将已核验的底座及研发套件 `.tgz` 暂存到 `$DSH_HOME/enterprise-archives/`，以其中的路径安装并支撑后续回退。Linux DEB 与系统只读交付使用未内嵌 IAM 客户端密钥的制品。普通用户可从默认安装目录首启，部署采用保密客户端时由管理员通过凭据接口在首次 IAM 登录前预置。获准在可写交付目录内嵌密钥时，桌面壳在变更 profile 前核对源文件是否可清理，预检失败以 `IAM_SECRET_DELIVERY_NOT_WRITABLE` 停止。安装器入库成功后删除源文件，清理出错时本次安装报告失败。 [Linux DEB 密钥边界](../design/services/desktop-shell.md#6-权限凭据与数据)
+
+**安装期网络区域判定**：员工终端安装后保持同一网络，办公网与开发测试网访问各自的 DOP 入口，安装器据此在安装时判定一次终端所在的网络区域（[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>)）。
+
+- **规则来源**：员工包可携带 `network-zones.json`（`schema: heluo-network-zones/1`，`zones` 为 `dev` 与 `office` 各一个 `dop` 入口）。统一构建按 `HELUO_NETWORK_ZONE_DEV_DOP` 与 `HELUO_NETWORK_ZONE_OFFICE_DOP` 两个键写出该文件并列入 `SHA256SUMS`；两个键须同时给出且互不相同，只给一个或取值不是 http(s) origin 时构建失败，都不给则不写该文件。安装器先按 `SHA256SUMS` 核对该文件，摘要不符、读不出或内容不合规时以 `NETWORK_ZONE_RULES_INVALID` 阻断安装（`--dry-run` 仅告警）。
+- **探测与兜底**：对两个入口各发一次无认证的 `GET /`，不跟随跳转、不携带凭据，两路并行，总时长 4 秒。恰好一个入口返回 HTTP 200 时取该区域；两个都可达，或都不可达（超时、解析失败、连接被拒、非 200 应答）时自动判定失败：在任何插件安装动作开始之前由用户选择运行环境（`office` 或 `dev`）兜底（CLI 交互提示、`--network-zone <dev|office>` 参数或桌面壳首启选择页），非交互且未指定或取消时以 `NETWORK_ZONE_UNDETERMINED` 阻断安装，不修改 profile。只有环境确定后才开始安装后续插件。
+- **记录**：结论写入 profile 根的 `.heluo-network-zone.json`（`schema: 1`、`zone`、两个 `entries` 与 `detectedAt`）。只有安装的成功路径写记录：`--dry-run` 只回报、不阻断；已有记录的两个入口与包内规则一致（且未通过 `--network-zone` 指定不同区域）时直接沿用、不再探测；规则变化或显式切换时重新确定并覆盖。安装失败不留下记录。
+- **消费**：企业底座读取同一文件并公布在 `forgeEnterpriseBase.network`（[企业账号与模型组合包详细设计 §5.1.8](../design/plugins/forge-enterprise.md#518-安装期网络区域记录)）。`@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 在没有配置地址时取当前区域的入口，插件配置、环境变量或本机覆写给出的地址原样优先；区域为 `unknown` 时两者行为与从前一致。
+- **边界**：入口只来自员工包，运行期不派生、不对多个地址竞速；员工凭据只发往记录内的入口。终端更换网络后须重跑安装器重新判定。桌面壳只在执行安装器的启动路径上获得记录，不执行安装器的启动不补判，记录缺失时按 `unknown` 处理。
+
+未验：真实办公网与开发测试网上的探测结果、两个入口的实际应答形态，以及三平台安装路径上的落盘。
 
 完整公版发布器的入口限于企业底座与研发套件。制作其他配置中性的扩展时，通过 `node scripts/build-enterprise-bundle.mjs --entry <forge-package> --version <private-base-version> <output-dir>` 与目标私版底座配对。制品清单和组门同步钉住版本，不复制 IAM 配置。技能管理器私版制作使用 [独立入口的 `--enterprise-version`](../../packages/forge-plugin-skills-manager/docs/packaging.md#2-构建并核验) 指定底座版本；公版扩展与公版对应底座配对。
 

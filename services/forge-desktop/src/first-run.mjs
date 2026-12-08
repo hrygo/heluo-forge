@@ -835,7 +835,7 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  *   when maintaining the desktop profile.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
-export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, platform = process.platform }) {
+export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, platform = process.platform }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
   }
@@ -863,6 +863,9 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const preserveEngineering = requestEngineering && capabilities.has('preserve-engineering-state');
   if (requestEngineering) flags.push('--engineering', assets.engineeringDirectory);
   if (preserveEngineering) flags.push('--preserve-engineering-state');
+  if (capabilities.has('network-zone') && (networkZone === 'dev' || networkZone === 'office')) {
+    flags.push('--network-zone', networkZone);
+  }
   const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
   const manageXiaoyuan = platform === 'win32' && profile === 'heluo-desktop'
     && typeof assets.manifestDigest === 'string' && capabilities.has('desktop-xiaoyuan') && capabilities.has('maintenance');
