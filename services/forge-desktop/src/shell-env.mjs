@@ -22,17 +22,11 @@ export function bundledPulsarEnvironment(resources) {
 }
 
 /**
- * Non-interactive login shell probe: loads profile environment (e.g. ~/.zprofile,
- * /etc/profile) without running interactive rc plugins, prompts or completions.
- */
-export function loginShellFastArgs({ platform = process.platform, shell = '' } = {}) {
-  if (platform === 'win32' || shell === '') return null;
-  return [shell, '-lc', 'env -0'];
-}
-
-/**
  * Arguments that ask the user's login shell for its environment, the way a
- * terminal would have it (version managers, package managers, proxies).
+ * terminal would have it (version managers, package managers, proxies). The
+ * shell is interactive on purpose: what a terminal has is what the workspace's
+ * children get, and most version managers put that on PATH in the rc files
+ * only an interactive shell reads.
  * `env -0` separates entries with NUL, so a value may contain newlines.
  * Windows has no login shell: a GUI process there already carries the user's
  * PATH.
@@ -52,7 +46,7 @@ export function loginShellFallbackArgs({ platform = process.platform, shell = ''
 }
 
 /** Finder and some Linux desktop launchers omit SHELL. */
-export async function readLoginEnvironment({ env, platform = process.platform, ask, account = userInfo, onFailure = () => {}, preferFast = false }) {
+export async function readLoginEnvironment({ env, platform = process.platform, ask, account = userInfo, onFailure = () => {} }) {
   if (platform === 'win32') return {};
   let shell = env.SHELL?.trim() ?? '';
   if (shell === '') {
@@ -63,11 +57,6 @@ export async function readLoginEnvironment({ env, platform = process.platform, a
     return {};
   }
   const options = { platform, shell };
-  if (preferFast) {
-    const fast = await ask(loginShellFastArgs(options));
-    if (fast.code === 0) return parseNulEnv(fast.stdout);
-    onFailure({ step: 'fast', exit: fast.code, detail: fast.stderr });
-  }
   const asked = await ask(loginShellArgs(options));
   if (asked.code === 0) return parseNulEnv(asked.stdout);
   onFailure({ step: 'primary', exit: asked.code, detail: asked.stderr });

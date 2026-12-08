@@ -138,10 +138,12 @@ async function main() {
   // never guesses this from its own inherited environment.
   let loginPath = null;
   async function environmentForChildren() {
+    // The window is already up while the login shell runs. Each attempt is
+    // bounded, so a shell profile that hangs, or waits on the network, holds
+    // the first child back for seconds rather than for as long as it takes.
     const loginEnv = await readLoginEnvironment({
       env: process.env,
       ask: ([shell, ...args]) => runCommand(shell, args, { timeout: 5_000 }),
-      preferFast: true,
       onFailure: (failure) => SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', ...failure }),
     });
     loginPathVerified = process.platform === 'win32' || Object.hasOwn(loginEnv, 'PATH');

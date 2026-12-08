@@ -108,6 +108,7 @@
 
 - **独占 profile 与固定回环端口**：仅监听 `127.0.0.1:30810` 并独占 `heluo-desktop` profile（与终端 `dsh web` 默认 `3080` 可并行，不共用官方 `desktop` profile），窗口 origin 跨启动不变以保留 `localStorage` 草稿与布局；仅与终端共享 `$DSH_HOME` 顶层会话，企业凭据库按 OS 用户目录独立存放。
 - **窗口先行与安全隔离**：首启或初始化失败时先展示本地 `resources/status.html`（无 preload、无外链），托盘支持「重试企业配置」幂等续跑，不在企业补丁装配前暴露未打补丁的默认界面。所有内容视图与认证视图均启用 `contextIsolation` + `sandbox`、禁用 `nodeIntegration` 与 preload，权限请求一律拒绝。
+- **启动链路**：窗口与托盘先出现；更新检查随窗口发起、工作台启动前读取结论（命中强制更新不启动工作台；开窗时的答案超过 30 秒即重新请求）；profile 核对与更新检查并行，同一次启动只做一次并保留到工作台门禁；命令行登记与工作台启动并行。每次启动在工作台页面加载或失败后记一行 `startup.timing`（各阶段耗时），安装器的分步耗时写入首启日志。登录 shell 按交互式登录读取（与终端一致），每次尝试至多 5 秒。
 - **原生无边框与托盘行为**：macOS 与 Windows 隐藏系统标题栏且不设壳自绘标题栏，内容视图铺满窗口，原生窗口控制按钮叠在内容上并由壳注入拖拽区与避让样式（macOS 侧栏上内边距 38px，Windows 顶栏按 `env(titlebar-area-x)` 留空且不小于 144px）；Linux 沿用系统框架。关窗仅隐藏窗口，托盘「退出」直接停服务后退出。
 - **载荷 pnpm 与 store 自愈**：包操作统一经载荷 Node 运行载荷 `bin/pnpm.mjs`；壳先核对安装器 `CAPABILITIES`（缺少 `--pnpm-from-host` 或持久归档能力报 `INSTALLER_CAPABILITY_MISSING`），并通过 `--pnpm-store` 预检 + `--reinstall-on-store-mismatch` 授权清空恢复 store 错配。
 - **密钥入库与明文清理**：安装器经 `embeddedScriptExec` 直接运行 `@heluo/forge-iam/bin/heluo-forge.mjs` 写入凭据库并清除匹配摘要的明文密钥；无法核验凭据绑定或旧标记缺消费证据时保留文件并在首启日志提示管理员核对。
@@ -122,6 +123,7 @@
 - **内置运行时跨平台与 Office 瘦身**：Windows 标准库 `python312.zip` 导入与虚拟环境、Windows 原地载荷升级文件占用、Office 引擎裁剪 9 个 GUI 目录后的 docx/xlsx/pptx 逐项转换比对、签名构建下的 Mach-O 处理。
 - **企业环境与合规收口**：真实企业 IAM 与网关联调、带正式品牌配置的员工包验证、同会话在壳与终端 `dsh web` 并行打开行为、固定端口 `30810` 被遗留子进程占用时的 `PORT_CONFLICT` 现场恢复，以及第三方再分发许可书面结论。
 - **桌面壳实机探针补齐**：macOS 上真实工作台页面（非合成页）的红绿灯避让、浅色外观与窗口拖动；状态页「一键诊断」在真实 Electron 壳与企业 IAM 不可达场景的实机取证。
+- **启动耗时的真机对照**：启动链路并行化后首启与日常启动在目标终端的实际耗时（成品包、三平台、企业内网更新源与 IAM）尚无改动前后的对照，目前只有离线用例；取证读事件日志的 `startup.timing` 与首启日志的分步耗时。
 
 ## 验证
 

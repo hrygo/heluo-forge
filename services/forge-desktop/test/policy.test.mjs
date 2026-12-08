@@ -10,7 +10,7 @@ import { addressInUse, findLaunchUrl } from '../src/launch-url.mjs';
 import { closeAction } from '../src/lifecycle.mjs';
 import { LOOPBACK_HOST, loopbackUrl } from '../src/loopback.mjs';
 import { classifyTarget, permissionAllowed } from '../src/navigation.mjs';
-import { childEnvironment, loginShellArgs, loginShellFallbackArgs, loginShellFastArgs, parseNulEnv, parseShellEnv, readLoginEnvironment } from '../src/shell-env.mjs';
+import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv, readLoginEnvironment } from '../src/shell-env.mjs';
 
 // A process token in an announcement. Its absence from every refusal is asserted.
 const TOKEN = 'process-token-7f3a9c';
@@ -173,40 +173,4 @@ test('closing the window hides it where the app stays reachable and quits elsewh
   assert.equal(closeAction({ platform: 'win32', trayAttached: true }), 'hide');
   // Closing never quits where the window can be brought back: with a tray, always on macOS.
   assert.equal(closeAction({ platform: 'darwin', trayAttached: true }), 'hide');
-});
-
-test('preferFast probes non-interactive login shell first and falls back to interactive on failure', { skip: process.platform === 'win32' }, async () => {
-  assert.deepEqual(loginShellFastArgs({ platform: 'darwin', shell: '/bin/zsh' }), ['/bin/zsh', '-lc', 'env -0']);
-  assert.equal(loginShellFastArgs({ platform: 'win32', shell: '/bin/zsh' }), null);
-
-  const fastCalls = [];
-  const fastResult = await readLoginEnvironment({
-    env: { SHELL: '/bin/zsh' },
-    platform: 'darwin',
-    preferFast: true,
-    ask: async (args) => { fastCalls.push(args); return { code: 0, stdout: 'PATH=/opt/fast/bin:/usr/bin\0' }; },
-  });
-  assert.deepEqual(fastCalls, [['/bin/zsh', '-lc', 'env -0']]);
-  assert.equal(fastResult.PATH, '/opt/fast/bin:/usr/bin');
-
-  const fallbackCalls = [];
-  const failures = [];
-  const fallbackResult = await readLoginEnvironment({
-    env: { SHELL: '/bin/zsh' },
-    platform: 'darwin',
-    preferFast: true,
-    onFailure: (f) => failures.push(f),
-    ask: async (args) => {
-      fallbackCalls.push(args);
-      if (args[1] === '-lc') return { code: 1, stderr: 'fast-failed' };
-      return { code: 0, stdout: 'PATH=/opt/interactive/bin:/usr/bin\0' };
-    },
-  });
-  assert.deepEqual(fallbackCalls, [
-    ['/bin/zsh', '-lc', 'env -0'],
-    ['/bin/zsh', '-ilc', 'env -0'],
-  ]);
-  assert.equal(failures.length, 1);
-  assert.equal(failures[0].step, 'fast');
-  assert.equal(fallbackResult.PATH, '/opt/interactive/bin:/usr/bin');
 });

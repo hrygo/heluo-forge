@@ -174,6 +174,19 @@ test('the log entry of a completed first run carries the installer\'s conclusion
   assert.equal(firstRunDone({ at: AT, outcome: undefined }), '=== 2026-11-25T12:00:00.000Z 企业配置初始化：完成 ===\n安装器结论：UNKNOWN（退出码 UNKNOWN）');
 });
 
+test('the first-run log says how long the installer\'s finished steps took, on success and on failure', () => {
+  const timings = { host: 12, install: 345, provision: 20 };
+  const done = firstRunDone({ at: AT, outcome: { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed', timings } } });
+  assert.equal(done.endsWith('\n分步耗时（毫秒）：host=12 install=345 provision=20'), true);
+  const stopped = firstRunStopped({ at: AT, code: 'FIRST_RUN_FAILED', verdict: installerVerdict({ code: 'INSTALL_FAILED', reason: 'x', timings: { host: 5, install: 300000 } }) });
+  assert.equal(stopped.endsWith('\n分步耗时（毫秒）：host=5 install=300000'), true);
+  // A name or a time that is not the installer's own is not repeated, and nothing measured leaves no line.
+  const odd = installerVerdict({ code: 'INSTALL_FAILED', timings: { 'synthetic-secret-value': 1, install: '300000 ms', verify: -1, host: 3.5, toolchain: '7', ['a'.repeat(25)]: 1 } });
+  assert.deepEqual(odd.timings, undefined);
+  assert.equal(JSON.stringify(odd).includes('synthetic-secret-value'), false);
+  assert.equal(firstRunDone({ at: AT, outcome: { code: 0, result: { status: 'installed', timings: { host: 1.5 } } } }).includes('分步耗时'), false);
+});
+
 test('反向：只有安装器说过的话进日志；结论之外的任何字段都不被重复', () => {
   const verdict = installerVerdict({ ...DETAILS, env: { HELUO_IAM_CLIENT_SECRET: 'synthetic-secret-value' }, secret: 'synthetic-secret-value', token: 'synthetic-token-value' });
   const text = [firstRunStopped({ at: AT, code: 'FIRST_RUN_FAILED', verdict }), firstRunDone({ at: AT, outcome: { ...verdict, result: { status: 'installed', secret: 'synthetic-secret-value' } } })].join('\n');

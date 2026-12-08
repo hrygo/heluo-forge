@@ -858,7 +858,8 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.throws(() => parseArgs([...base, '--pnpm-store']), (error) => error.code === 'BAD_ARGUMENT' && /需要一个值/.test(error.message));
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
-  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage']);
+  // 桌面专用项不是命令行参数：CLI 登记、登录 PATH 判定、等待 IAM 的首启、延后登记与分步计时。
+  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'timings']);
   const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
   assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
@@ -2362,7 +2363,7 @@ function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   ].join('\n');
 }
 
-function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {} } = {}) {
+function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {} } = {}) {
   const root = tempRoot(t);
   const profile = writeProfile(root, { profile: profileName, ...manifestOptions });
   if (scriptExec !== undefined) {
@@ -2460,6 +2461,7 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
         return { code: 0, stdout: '', stderr: '' };
       }
       assert.equal(args[3], 'remove');
+      beforeRemove(profile);
       const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
       for (const name of args.slice(4)) {
         if (name.startsWith('@cli-tools/')) {
@@ -2655,6 +2657,42 @@ test('the unified installer registers the CLI after a successful managed first i
   assert.deepEqual(fx.cliRecordsAtWrite, [[false, false]], 'no registration yet at the package write');
   assert.equal(outcome.result.cli?.status, 'registered');
   assert.equal(outcome.result.cli.session, 'web');
+  assert.deepEqual(readFileSync(fx.cliRecords[0]), readFileSync(fx.cliRecords[1]));
+  const record = JSON.parse(readFileSync(fx.cliRecords[0], 'utf8'));
+  const { dev, ino } = lstatSync(dirname(dirname(fx.profileDir)), { bigint: true });
+  assert.equal(record.schema, 2);
+  assert.equal(record.profileRootIdentity, `${BigInt.asUintN(64, dev)}:${BigInt.asUintN(64, ino)}`);
+  assert.equal(record.installRecordSha256, sha256File(join(fx.profileDir, '.heluo-enterprise-install.json')));
+});
+
+test('a launcher the first run leaves for the shell is registered by the repair as if the installer had done it', { skip: process.platform === 'win32' }, async (t) => {
+  const fx = foundationFixture(t);
+  const assetsRoot = join(fx.root, 'employee-assets');
+  await copyEmployeeInstaller(assetsRoot);
+  const installer = await import(pathToFileURL(join(assetsRoot, 'installer', 'init-enterprise-plugin.mjs')));
+  fx.useInstaller((input) => installer.runInit({ ...input, deferCli: true }));
+  const cliEntry = '// synthetic IAM entry\n';
+  const release = writeFoundationRelease(assetsRoot, { cliEntry, directory: 'enterprise-plugin' });
+  const target = `${process.platform}-${process.arch}`;
+  const launcherFile = `installer/cli/${target}/heluo-forge`;
+  const launcher = join(assetsRoot, launcherFile);
+  const manifestPath = join(assetsRoot, 'employee-manifest.json');
+  const sumsPath = join(assetsRoot, 'SHA256SUMS');
+  mkdirSync(dirname(launcher), { recursive: true });
+  writeFileSync(launcher, '#!/bin/sh\nprintf "heluo-forge cli/1\\n"\n');
+  writeFileSync(manifestPath, JSON.stringify({ schema: 'heluo-employee-package/1', version: '0.2.0',
+    packages: [{ role: 'enterprise', sha256: release.metadata.tarball.sha256 }], cli: {
+      protocol: 1, entrySha256: createHash('sha256').update(cliEntry).digest('hex'),
+      binaries: [{ target, file: launcherFile, sha256: sha256File(launcher) }],
+    } }));
+  writeFileSync(sumsPath, `${readFileSync(sumsPath, 'utf8')}${sha256File(manifestPath)}  employee-manifest.json\n${sha256File(launcher)}  ${launcherFile}\n`);
+  const deferred = await fx.run(release);
+  assert.equal(deferred.code, 0, JSON.stringify(deferred.result));
+  assert.deepEqual(deferred.result.cli, { status: 'deferred' });
+  assert.deepEqual(fx.cliRecords.map(existsSync), [false, false], 'the installer itself registered nothing');
+  // What the shell does while the workspace starts: the installer's own repair, on the evidence the run left.
+  const registered = await installer.repairCli({ assetsRoot, node: process.execPath, session: 'web', profileDir: fx.profileDir, env: fx.env, home: fx.home });
+  assert.equal(registered.status, 'registered');
   assert.deepEqual(readFileSync(fx.cliRecords[0]), readFileSync(fx.cliRecords[1]));
   const record = JSON.parse(readFileSync(fx.cliRecords[0], 'utf8'));
   const { dev, ino } = lstatSync(dirname(dirname(fx.profileDir)), { bigint: true });
@@ -3515,12 +3553,15 @@ test('foundation suite boot still verifies the base receipt, exact mandatory pee
 
 test('foundation suite: explicit reinstall after native uninstall restores the historical receipt on rollback', async (t) => {
   let failDiscovery = true;
-  let receiptDuringProvision;
+  let receiptBeforeRollback;
   const fx = foundationFixture(t, {
     fetchImpl: async () => {
-      receiptDuringProvision = JSON.parse(readFileSync(receipt));
       if (failDiscovery) throw new Error('synthetic Discovery failure');
       return discoveryFixture();
+    },
+    beforeRemove: () => {
+      // Discovery 会在写包期间并行发起；在回滚真正撤包前校验新回执已经落盘，随后由回滚按原字节还原。
+      receiptBeforeRollback = JSON.parse(readFileSync(receipt));
     },
     scriptExec: async () => ({ code: 0, stdout: '', stderr: '' }),
   });
@@ -3538,7 +3579,7 @@ test('foundation suite: explicit reinstall after native uninstall restores the h
   addFoundationSecret(release);
   const refused = await fx.run(release, '--engineering', suite.dir);
   assert.equal(refused.result.error?.code, 'IAM_DISCOVERY_FAILED', JSON.stringify(refused.result));
-  assert.equal(receiptDuringProvision.version, suite.manifest.version, 'the new receipt existed before rollback');
+  assert.equal(receiptBeforeRollback.version, suite.manifest.version, 'the new receipt existed before rollback');
   assert.deepEqual(refused.result.rollback, { status: 'restored' });
   assert.equal(readFileSync(receipt, 'utf8'), historical);
   assert.equal(existsSync(suiteDir), false);
@@ -3754,4 +3795,141 @@ test('foundation lock reclaims stale crashed owner but preserves unconfirmed rec
   assert.equal(existsSync(join(retainedLock, 'recovery.json')), true);
   assert.equal(existsSync(join(retainedLock, 'owner.json')), false);
   assert.equal((await failingFx.run(failingRelease)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
+});
+
+test('deferCli: 桌面首启声明延后时跳过登记并回 deferred，未声明时仍正常登记', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const assetsRoot = join(fx.root, 'employee-assets');
+  const release = writeFoundationRelease(assetsRoot, { directory: 'enterprise-plugin' });
+  fx.useInstaller((input) => runInit({
+    ...input,
+    cli: { assetsRoot, session: 'desktop', node: process.execPath },
+    deferCli: true,
+  }));
+  const deferred = await fx.run(release);
+  assert.equal(deferred.code, 0, JSON.stringify(deferred.result));
+  assert.deepEqual(deferred.result.cli, { status: 'deferred' });
+  assert.deepEqual(fx.cliRecords.map(existsSync), [false, false], '延后登记时不写入任何 CLI 登记文件');
+});
+
+test('timings: 声明时回传各步整数耗时，失败时也带回已完成步骤，缺省不附带', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const plain = await fx.run(release);
+  assert.equal(plain.code, 0, JSON.stringify(plain.result));
+  assert.equal(plain.result.timings, undefined, '缺省不附带 timings');
+
+  const fx2 = foundationFixture(t);
+  const release2 = writeFoundationRelease(fx2.root);
+  fx2.useInstaller((input) => runInit({ ...input, timings: true }));
+  const timed = await fx2.run(release2);
+  assert.equal(timed.code, 0, JSON.stringify(timed.result));
+  for (const step of ['host', 'profile', 'before', 'install', 'verify', 'provision', 'cli']) {
+    assert.equal(Number.isInteger(timed.result.timings?.[step]), true, `应记录 ${step} 耗时`);
+    assert.ok(timed.result.timings[step] >= 0);
+  }
+
+  const fx3 = foundationFixture(t, { hostVersion: '0.2.3-alpha.1' });
+  const release3 = writeFoundationRelease(fx3.root);
+  fx3.useInstaller((input) => runInit({ ...input, timings: true }));
+  const failed = await fx3.run(release3);
+  assert.equal(failed.code, 1);
+  assert.equal(failed.result.error.code, 'HOST_VERSION_UNVERIFIED');
+  assert.equal(typeof failed.result.timings, 'object');
+});
+
+test('Discovery 预取：在写包期间并行发出且只请求一次；演练与预检拒绝不访问网络；失败在预置阶段同口径处理', async (t) => {
+  let fetches = 0;
+  let fetchSeenDuringAdd = false;
+  const fx = foundationFixture(t, {
+    fetchImpl: async () => {
+      fetches += 1;
+      return discoveryFixture();
+    },
+    afterAdd: () => {
+      fetchSeenDuringAdd = fetches === 1;
+    },
+    scriptExec: async () => ({ code: 0, stdout: '', stderr: '' }),
+  });
+  const release = writeFoundationRelease(fx.root);
+  addFoundationSecret(release);
+
+  const dry = await fx.run(release, '--dry-run');
+  assert.equal(dry.code, 0);
+  assert.equal(fetches, 0, '演练不访问网络');
+
+  const ok = await fx.run(release);
+  assert.equal(ok.code, 0, JSON.stringify(ok.result));
+  assert.equal(fetchSeenDuringAdd, true, 'Discovery 在 dsh plugin add 期间已经发出');
+  assert.equal(fetches, 1, '一次安装只请求一次 Discovery');
+
+  let preflightFetches = 0;
+  const badHost = foundationFixture(t, {
+    hostVersion: '0.2.3-alpha.1',
+    fetchImpl: async () => { preflightFetches += 1; return discoveryFixture(); },
+    scriptExec: async () => ({ code: 0, stdout: '', stderr: '' }),
+  });
+  const release2 = writeFoundationRelease(badHost.root);
+  addFoundationSecret(release2);
+  const rejected = await badHost.run(release2);
+  assert.equal(rejected.result.error?.code, 'HOST_VERSION_UNVERIFIED');
+  assert.equal(preflightFetches, 0, '预检拒绝时不访问网络');
+
+  let deferredFetches = 0;
+  const offline = foundationFixture(t, {
+    profileName: 'heluo-desktop',
+    fetchImpl: async () => { deferredFetches += 1; throw Object.assign(new Error('network down'), { code: 'ENETUNREACH' }); },
+    scriptExec: async () => ({ code: 0, stdout: '', stderr: '' }),
+  });
+  const release3 = writeFoundationRelease(offline.root);
+  addFoundationSecret(release3);
+  offline.useInstaller((input) => runInit({ ...input, deferIamDiscovery: true }));
+  const pending = await offline.run(release3);
+  assert.equal(pending.code, 0, JSON.stringify(pending.result));
+  assert.equal(pending.result.clientSecret, 'pending-discovery');
+  assert.equal(deferredFetches, 1);
+});
+
+test('verifyInstalledFoundation 并行执行宿主版本与有效配置检查，两边均落定后再按宿主优先裁定', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  assert.equal((await fx.run(release)).code, 0);
+
+  const versionGate = Promise.withResolvers();
+  const dumpGate = Promise.withResolvers();
+  const seen = [];
+  let dumpSettled = false;
+  const pending = verifyInstalledFoundation({
+    profile: 'web',
+    dsh: writeDsh(fx.root),
+    env: fx.env,
+    exec: async (_bin, args) => {
+      if (args[0] === '--version') {
+        seen.push('version');
+        return versionGate.promise;
+      }
+      if (args.includes('--dump-config')) {
+        seen.push('dump');
+        const result = await dumpGate.promise;
+        dumpSettled = true;
+        return result;
+      }
+      assert.fail(`unexpected args: ${args.join(' ')}`);
+    },
+  });
+
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(seen.toSorted(), ['dump', 'version'], '两条只读检查应并行发出');
+
+  // 即使 dump 先失败，verifyInstalledFoundation 也要等 version 落定，且两者都失败时以 HOST_VERSION_UNVERIFIED 为先。
+  dumpGate.resolve({ code: 1, stdout: '', stderr: 'dump failed' });
+  await new Promise((r) => setTimeout(r, 10));
+  let rejectedEarly = false;
+  pending.catch(() => { rejectedEarly = true; });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(rejectedEarly, false, '另一条命令尚未结束前不得提前拒绝');
+
+  versionGate.resolve({ code: 0, stdout: '0.2.3-alpha.1\n', stderr: '' });
+  await assert.rejects(pending, { code: 'HOST_VERSION_UNVERIFIED' });
+  assert.equal(dumpSettled, true);
 });
