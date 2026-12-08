@@ -291,13 +291,14 @@ window.__ModuleLoader__.load({
         --heluo-sidebar-ai-hover-glow: rgba(29, 78, 216, 0.38);
         --heluo-sidebar-mark-filter: none;
         --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 6px rgba(37, 99, 235, 0.22));
-        --heluo-sidebar-wordmark-hover-filter: brightness(1.06) drop-shadow(0 1px 2px rgba(92, 61, 14, 0.14));
+        --heluo-sidebar-wordmark-hover-filter: brightness(1.06) drop-shadow(0 1px 4px rgba(37, 99, 235, 0.20));
         --heluo-hero-emblem-bg: linear-gradient(155deg, #38bdf8 0%, #2563eb 52%, #1d4ed8 100%);
         --heluo-hero-emblem-shadow: 0 8px 20px rgba(37, 99, 235, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.65);
         --heluo-hero-divider: linear-gradient(180deg, rgba(37, 99, 235, 0) 0%, rgba(37, 99, 235, 0.26) 50%, rgba(0, 210, 254, 0) 100%);
         --heluo-hero-headline-grad: linear-gradient(135deg, #091833 0%, #0f2b5b 56%, #1d4ed8 100%);
-        --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(0, 210, 254, 0.11));
-        --heluo-hero-badge-border: rgba(37, 99, 235, 0.22);
+        --heluo-hero-badge-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.86) 0%, rgba(239, 246, 255, 0.90) 100%);
+        --heluo-hero-badge-border: rgba(37, 99, 235, 0.18);
+        --heluo-hero-badge-shadow: 0 2px 8px rgba(37, 99, 235, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.92);
         --heluo-hero-badge-text: #1d4ed8;
         --heluo-hero-badge-dot: #0ea5e9;
         --heluo-hero-badge-dot-glow: rgba(14, 165, 233, 0.52);
@@ -330,13 +331,14 @@ window.__ModuleLoader__.load({
           --heluo-sidebar-ai-hover-glow: rgba(34, 211, 238, 0.52);
           --heluo-sidebar-mark-filter: none;
           --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.30));
-          --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 6px rgba(239, 194, 92, 0.28));
+          --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 8px rgba(56, 189, 248, 0.34));
           --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
           --heluo-hero-emblem-shadow: 0 8px 24px rgba(0, 210, 254, 0.18), 0 0 0 1px rgba(125, 211, 252, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.36);
           --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
           --heluo-hero-headline-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 58%, #7dd3fc 100%);
-          --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.22), rgba(0, 210, 254, 0.16));
-          --heluo-hero-badge-border: rgba(125, 211, 252, 0.32);
+          --heluo-hero-badge-bg: linear-gradient(135deg, rgba(30, 58, 138, 0.36) 0%, rgba(14, 116, 144, 0.24) 100%);
+          --heluo-hero-badge-border: rgba(125, 211, 252, 0.28);
+          --heluo-hero-badge-shadow: 0 2px 12px rgba(0, 210, 254, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.14);
           --heluo-hero-badge-text: #7dd3fc;
           --heluo-hero-badge-dot: #00d2fe;
           --heluo-hero-badge-dot-glow: rgba(0, 210, 254, 0.78);
@@ -369,13 +371,14 @@ window.__ModuleLoader__.load({
         --heluo-sidebar-ai-hover-glow: rgba(34, 211, 238, 0.52);
         --heluo-sidebar-mark-filter: none;
         --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.30));
-        --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 6px rgba(239, 194, 92, 0.28));
+        --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 8px rgba(56, 189, 248, 0.34));
         --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
         --heluo-hero-emblem-shadow: 0 8px 24px rgba(0, 210, 254, 0.18), 0 0 0 1px rgba(125, 211, 252, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.36);
         --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
         --heluo-hero-headline-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 58%, #7dd3fc 100%);
-        --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.22), rgba(0, 210, 254, 0.16));
-        --heluo-hero-badge-border: rgba(125, 211, 252, 0.32);
+        --heluo-hero-badge-bg: linear-gradient(135deg, rgba(30, 58, 138, 0.36) 0%, rgba(14, 116, 144, 0.24) 100%);
+        --heluo-hero-badge-border: rgba(125, 211, 252, 0.28);
+        --heluo-hero-badge-shadow: 0 2px 12px rgba(0, 210, 254, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.14);
         --heluo-hero-badge-text: #7dd3fc;
         --heluo-hero-badge-dot: #00d2fe;
         --heluo-hero-badge-dot-glow: rgba(0, 210, 254, 0.78);
@@ -650,8 +653,8 @@ window.__ModuleLoader__.load({
       .heluo-cangchi-canvas.heluo-rider-flight { z-index: 1; }
       .heluo-hero-divider {
         width: 1px;
-        height: 42px;
-        background: linear-gradient(180deg, transparent 0%, var(--heluo-hero-divider) 22%, var(--heluo-hero-divider) 78%, transparent 100%);
+        height: 44px;
+        background: var(--heluo-hero-divider);
         flex-shrink: 0;
       }
       .heluo-hero-copy {
@@ -659,21 +662,21 @@ window.__ModuleLoader__.load({
         flex-direction: column;
         align-items: flex-start;
         justify-content: center;
-        gap: 4px;
+        gap: 5px;
         min-width: 0;
       }
       .heluo-hero-title-row {
         display: inline-flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 9px;
+        gap: 11px;
         min-width: 0;
       }
       .heluo-hero-headline {
-        font-size: 26px;
-        line-height: 31px;
-        font-weight: 700;
-        letter-spacing: -0.015em;
+        font-size: 27px;
+        line-height: 32px;
+        font-weight: 750;
+        letter-spacing: 0.02em;
         background: var(--heluo-hero-headline-grad);
         -webkit-background-clip: text;
         background-clip: text;
@@ -729,22 +732,30 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        padding: 2.5px 9px;
+        padding: 3.5px 11px 3.5px 9px;
         border-radius: 999px;
-        font-size: 11.5px;
-        line-height: 16px;
-        font-weight: 600;
+        font-size: 12px;
+        line-height: 17px;
+        font-weight: 650;
         color: var(--heluo-hero-badge-text);
         background: var(--heluo-hero-badge-bg);
-        border: 0.5px solid var(--heluo-hero-badge-border);
+        border: 0.75px solid var(--heluo-hero-badge-border);
+        box-shadow: var(--heluo-hero-badge-shadow);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
         white-space: nowrap;
+        transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, box-shadow 220ms ease;
       }
-      .heluo-hero-badge-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 999px;
-        background: var(--heluo-hero-badge-dot);
-        box-shadow: 0 0 8px var(--heluo-hero-badge-dot-glow);
+      .heluo-hero-badge:hover {
+        transform: translateY(-0.5px);
+      }
+      .heluo-hero-badge-spark {
+        width: 11px;
+        height: 11px;
+        flex-shrink: 0;
+        color: var(--heluo-hero-badge-dot);
+        filter: drop-shadow(0 0 4px var(--heluo-hero-badge-dot-glow));
+        animation: heluo-ai-star-breathe 5.6s ease-in-out infinite;
       }
       .heluo-hero-badge-brand {
         display: inline-flex;
@@ -752,7 +763,7 @@ window.__ModuleLoader__.load({
         gap: 3px;
         font-weight: 700;
         color: var(--heluo-sidebar-text);
-        letter-spacing: 0.01em;
+        letter-spacing: 0.015em;
       }
       .heluo-hero-badge-work {
         font-weight: 700;
@@ -767,9 +778,9 @@ window.__ModuleLoader__.load({
         align-items: center;
         font-size: 12px;
         line-height: 18px;
-        font-weight: 500;
+        font-weight: 450;
         color: var(--heluo-hero-subbrand);
-        letter-spacing: 0.06em;
+        letter-spacing: 0.08em;
         white-space: nowrap;
       }
 
@@ -3930,7 +3941,11 @@ window.__ModuleLoader__.load({
             h(
               'span',
               { className: 'heluo-hero-badge' },
-              h('span', { className: 'heluo-hero-badge-dot', 'aria-hidden': 'true' }),
+              h(
+                'svg',
+                { className: 'heluo-hero-badge-spark', viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': 'true' },
+                h('path', { d: 'M8 1.2 C8.7 5.6 10.4 7.3 14.8 8 C10.4 8.7 8.7 10.4 8 14.8 C7.3 10.4 5.6 8.7 1.2 8 C5.6 7.3 7.3 5.6 8 1.2 Z' }),
+              ),
               h(
                 'span',
                 { className: 'heluo-hero-badge-brand' },
