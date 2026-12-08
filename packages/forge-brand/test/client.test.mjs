@@ -504,7 +504,7 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.equal(heroImgs[0].props.width, 34);
   assert.equal(heroImgs[0].props.height, 34);
   assert.equal(heroImgs[0].props.className, 'host-hero-mark heluo-hero-mark-img', '首页品牌位必须保留宿主类名，几何与悬停动效由它维持');
-  assert.equal(textOf(hero), '原启新境智能工作台小原 Work', '首页副品牌只保留单行品牌名，不再重复英文名');
+  assert.equal(textOf(hero), '原启新境智能工作台小原Work全场景企业智能工作平台', '首页品牌签名行展示「小原 Work」与平台定位语，不再重复英文名');
   assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-subbrand-en').length, 0, '首页不得出现 小原 Work · XIAOYUAN WORK 叠词');
 
   const name = render(seatRecord(facade, 'sidebar.brand.name').component({}))[0];

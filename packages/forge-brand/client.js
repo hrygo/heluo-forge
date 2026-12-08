@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
     const PRODUCT_NAME = '小原 Work';
     const HERO_HEADLINE = '原启新境';
     const HERO_BADGE = '智能工作台';
+    const HERO_TAGLINE = '全场景企业智能工作平台';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
 
     // 小原 Work 应用主图标：取自 sizes/app-icon-192.png（用于标签页 Favicon、Apple 主屏与 Web 清单）。
@@ -267,7 +268,7 @@ window.__ModuleLoader__.load({
       ty: 23.5,
     });
     const CYBER_LONG_EYE_PATH = 'M 198 94 C 204 90 215 93 222 98 C 215 103 204 100 198 94 Z';
-    // 侧栏「小原」大师行楷横匾主字内联矢量路径（945×308 统一坐标：墨金主字「小原」），题款 Work 由无衬线正文渲染。
+    // 侧栏「小原 Work」一体化转曲矢量路径（PingFang SC Semibold + SF Pro Semibold 光学等高校准，零活体字体依赖）。
     const SIDEBAR_WORDMARK_VIEWBOX = '0 0 471 95';
     const SIDEBAR_WORDMARK_SHIFT_Y = 83.06;
     const SIDEBAR_WORDMARK_WORK_OFFSET = [224.45, 4.66];
@@ -650,8 +651,8 @@ window.__ModuleLoader__.load({
       .heluo-cangchi-canvas.heluo-rider-flight { z-index: 1; }
       .heluo-hero-divider {
         width: 1px;
-        height: 40px;
-        background: var(--heluo-hero-divider);
+        height: 42px;
+        background: linear-gradient(180deg, transparent 0%, var(--heluo-hero-divider) 22%, var(--heluo-hero-divider) 78%, transparent 100%);
         flex-shrink: 0;
       }
       .heluo-hero-copy {
@@ -659,7 +660,7 @@ window.__ModuleLoader__.load({
         flex-direction: column;
         align-items: flex-start;
         justify-content: center;
-        gap: 3px;
+        gap: 4px;
         min-width: 0;
       }
       .heluo-hero-title-row {
@@ -749,15 +750,41 @@ window.__ModuleLoader__.load({
       .heluo-hero-subbrand {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        font-size: 12px;
-        line-height: 17px;
+        gap: 7px;
+        font-size: 12.5px;
+        line-height: 18px;
         color: var(--heluo-hero-subbrand);
-        letter-spacing: 0.04em;
+        letter-spacing: 0.02em;
         white-space: nowrap;
       }
       .heluo-hero-subbrand-zh {
-        font-weight: 600;
+        display: inline-flex;
+        align-items: baseline;
+        gap: 3.5px;
+        font-weight: 700;
+        color: var(--heluo-sidebar-text);
+        letter-spacing: 0.01em;
+      }
+      .heluo-hero-subbrand-work {
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        background: linear-gradient(135deg, var(--heluo-sidebar-hero-start) 0%, var(--heluo-sidebar-hero-end) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .heluo-hero-subbrand-sep {
+        width: 1px;
+        height: 10px;
+        background: var(--heluo-hero-divider);
+        opacity: 0.85;
+        flex-shrink: 0;
+      }
+      .heluo-hero-subbrand-tagline {
+        font-size: 11.5px;
+        font-weight: 500;
+        letter-spacing: 0.03em;
+        color: var(--heluo-hero-subbrand);
       }
 
       /* 2 处底层帧：空间轻光场 + 苍螭蛇形数字游动画布 */
@@ -3924,7 +3951,14 @@ window.__ModuleLoader__.load({
           h(
             'span',
             { className: 'heluo-hero-subbrand' },
-            h('span', { className: 'heluo-hero-subbrand-zh' }, PRODUCT_NAME),
+            h(
+              'span',
+              { className: 'heluo-hero-subbrand-zh' },
+              '小原',
+              h('span', { className: 'heluo-hero-subbrand-work' }, 'Work'),
+            ),
+            h('span', { className: 'heluo-hero-subbrand-sep', 'aria-hidden': 'true' }),
+            h('span', { className: 'heluo-hero-subbrand-tagline' }, HERO_TAGLINE),
           ),
         ),
       );
