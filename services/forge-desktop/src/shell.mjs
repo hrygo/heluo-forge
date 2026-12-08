@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
+import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerTimings, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
   archiveProfileForRebuild,
@@ -363,8 +363,11 @@ export function startShell(electron, options) {
 
   /** End a check nobody will read and forget it, so that the next start checks again. */
   function dropWorkspaceVerification() {
-    context.workspaceVerify?.controller.abort();
+    const verification = context.workspaceVerify;
+    if (verification === null) return null;
+    verification.controller.abort();
     context.workspaceVerify = null;
+    return verification.promise;
   }
 
   /** Wait for the profile check and refuse on its refusal: a first run is recorded only after it. */
@@ -609,10 +612,11 @@ export function startShell(electron, options) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }
       record(firstRunDone({ at: now(), outcome }));
+      const timings = installerTimings(outcome?.result?.timings);
       // The installer's own account is the first-run log's; here is only how it ended and how long its steps took.
       log.info('first-run.done', {
         code: outcome?.code, status: outcome?.result?.status ?? 'UNKNOWN',
-        ...(outcome?.result?.timings === undefined ? {} : { timings: outcome.result.timings }),
+        ...(timings === undefined ? {} : { timings }),
       });
       if (assets.manifest.cli !== undefined) {
         // A launcher the installer left for later is registered while the workspace starts.
@@ -705,7 +709,7 @@ export function startShell(electron, options) {
       stage: context.runtime === null ? 'first-run' : 'workspace',
       ...(verdict === null ? {} : { installer: verdict.code }),
       ...(error?.message === undefined ? {} : { message: error.message }),
-      ...(error?.details?.timings === undefined ? {} : { timings: error.details.timings }),
+      ...(verdict?.timings === undefined ? {} : { timings: verdict.timings }),
     });
     tellTimings(code);
     const fallback = code === 'EXITED' && action === 'retry-workspace'
@@ -880,7 +884,8 @@ export function startShell(electron, options) {
       beforeStart: async (signal) => {
         // The runtime's stop still ends the check, as it did when the runtime ran the check itself.
         const abort = () => check?.controller.abort();
-        signal.addEventListener('abort', abort, { once: true });
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
         let outcome;
         try {
           outcome = check === null ? undefined : await check.promise;
@@ -2038,7 +2043,7 @@ export function startShell(electron, options) {
     context.quitting = true;
     // A profile check that no workspace start will read is ended now. The one a
     // first run is still waiting for is not: that run finishes with its answer.
-    if (finishing === null) dropWorkspaceVerification();
+    const droppedVerification = finishing === null ? dropWorkspaceVerification() : null;
     stopPeriodicUpdateCheck();
     await iamLogin.cancel();
     if (finishing !== null) {
@@ -2047,6 +2052,14 @@ export function startShell(electron, options) {
       } catch (error) {
         showFailure(error);
       }
+    }
+    if (droppedVerification !== null) {
+      let timer = null;
+      const wait = new Promise((resolveWait) => {
+        timer = setTimeout(resolveWait, options.failureStopWaitMs ?? 5_000);
+      });
+      await Promise.race([droppedVerification, wait]);
+      clearTimeout(timer);
     }
     if (cliRepairing !== null) await cliRepairing;
     // The app leaves only once the web profile has. A stop that never completes keeps the app alive.

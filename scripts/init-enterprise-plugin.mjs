@@ -3132,6 +3132,7 @@ export async function runInit(input = {}) {
   };
   /** 这一步成功返回后记下它的用时；抛出时不记，它的用时也不算到下一步头上。 */
   const timed = (step, run) => async (...args) => {
+    if (steps !== null) steps.at = performance.now();
     try {
       const result = await run(...args);
       mark(step);
@@ -3525,7 +3526,7 @@ export async function runInit(input = {}) {
       }
       const waitingForIam = secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
-      mark('cli');
+      if (!waitingForIam && !deferCli) mark('cli');
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       if (!waitingForIam) lines.push(nextStepLine(profile.name));
       return {
@@ -3645,7 +3646,7 @@ export async function runInit(input = {}) {
       }
       const waitingForIam = installed.secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
-      mark('cli');
+      if (!waitingForIam && !deferCli) mark('cli');
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       if (!waitingForIam) lines.push(nextStepLine(profile.name));
       return {
@@ -3795,7 +3796,7 @@ export async function runInit(input = {}) {
     const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, issuer: discovery });
     mark('provision');
     const registration = await completeCli();
-    mark('cli');
+    if (!deferCli) mark('cli');
     lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
     lines.push(nextStepLine(profile.name));
     return {

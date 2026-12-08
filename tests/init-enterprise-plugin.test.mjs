@@ -3836,6 +3836,13 @@ test('timings: 声明时回传各步整数耗时，失败时也带回已完成�
   assert.equal(failed.code, 1);
   assert.equal(failed.result.error.code, 'HOST_VERSION_UNVERIFIED');
   assert.equal(typeof failed.result.timings, 'object');
+
+  const fx4 = foundationFixture(t);
+  const release4 = writeFoundationRelease(fx4.root);
+  fx4.useInstaller((input) => runInit({ ...input, deferCli: true, timings: true }));
+  const deferredTimed = await fx4.run(release4);
+  assert.equal(deferredTimed.code, 0, JSON.stringify(deferredTimed.result));
+  assert.equal(deferredTimed.result.timings?.cli, undefined, '延后命令行登记时不记录 cli 耗时');
 });
 
 test('Discovery 预取：在写包期间并行发出且只请求一次；演练与预检拒绝不访问网络；失败在预置阶段同口径处理', async (t) => {

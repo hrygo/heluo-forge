@@ -5387,7 +5387,10 @@ test('leaving while the profile check is under way ends the check instead of wai
 
 test('the installer\'s step timings travel with its conclusion, and with its failure, into the event log', async (t) => {
   const done = world(t, {
-    loadInstaller: async () => asInstallerModule(async () => ({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed', timings: { host: 12, install: 345, provision: 20 } } })),
+    loadInstaller: async () => asInstallerModule(async () => ({
+      code: 0, lines: [], warnings: [],
+      result: { ok: true, status: 'installed', timings: { host: 12, install: 345, provision: 20, 'synthetic-secret-value': 1, bad: -1 } },
+    })),
   });
   assert.equal((await done.shell.outcome).started, true);
   assert.deepEqual(toldOf(done, 'first-run.done'), ['info first-run.done {"code":0,"status":"installed","timings":{"host":12,"install":345,"provision":20}}']);
@@ -5395,9 +5398,87 @@ test('the installer\'s step timings travel with its conclusion, and with its fai
   const stopped = world(t, {
     loadInstaller: async () => asInstallerModule(async () => ({
       code: 1, progress: ['企业插件初始化'], warnings: [],
-      result: { ok: false, error: { code: 'INSTALL_FAILED', message: 'init: dsh plugin add 失败' }, timings: { host: 5, install: 300000 } },
+      result: { ok: false, error: { code: 'INSTALL_FAILED', message: 'init: dsh plugin add 失败' }, timings: { host: 5, install: 300000, 'synthetic-secret-value': 1, bad: '300000 ms' } },
     })),
   });
   assert.equal((await stopped.shell.outcome).retryable, true);
   assert.equal(toldOf(stopped, 'shell.failure')[0].includes('"timings":{"host":5,"install":300000}'), true);
+  assert.equal(toldOf(stopped, 'shell.failure')[0].includes('synthetic-secret-value'), false);
+  // When no valid step timings remain, the event omits timings altogether.
+  const emptyTimings = world(t, {
+    loadInstaller: async () => asInstallerModule(async () => ({
+      code: 0, lines: [], warnings: [],
+      result: { ok: true, status: 'installed', timings: { 'synthetic-secret-value': 1, host: 1.5 } },
+    })),
+  });
+  assert.equal((await emptyTimings.shell.outcome).started, true);
+  assert.deepEqual(toldOf(emptyTimings, 'first-run.done'), ['info first-run.done {"code":0,"status":"installed"}']);
+});
+
+test('quit waits for an in-flight profile check started before the runtime exists, bounded by failureStopWaitMs', async (t) => {
+  const setup = await initializedDesktop(t);
+  const updateGate = Promise.withResolvers();
+  const verifyGate = Promise.withResolvers();
+  let signal = null;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    failureStopWaitMs: 40,
+    updater: idleUpdater(() => updateGate.promise),
+    verifyWorkspace: (given) => {
+      signal = given;
+      return verifyGate.promise;
+    },
+  });
+  await tick();
+  assert.ok(signal instanceof AbortSignal);
+  assert.equal(signal.aborted, false);
+  fx.handlers['before-quit'][0]({ preventDefault() {} });
+  await tick();
+  assert.equal(signal.aborted, true, 'the stop reached the profile check');
+  assert.equal(fx.log.includes('quit'), false, 'quit waits for the aborted profile check to close');
+  verifyGate.resolve({ foundation: true });
+  await tick();
+  await tick();
+  assert.equal(fx.log.includes('quit'), true, 'quit proceeds once the profile check closes');
+  updateGate.resolve({ status: 'idle', available: null });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+
+  // A hung verifier does not block quit indefinitely.
+  const hungUpdate = Promise.withResolvers();
+  const hung = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    failureStopWaitMs: 30,
+    updater: idleUpdater(() => hungUpdate.promise),
+    verifyWorkspace: () => new Promise(() => {}),
+  });
+  await tick();
+  hung.handlers['before-quit'][0]({ preventDefault() {} });
+  await new Promise((resolveWait) => setTimeout(resolveWait, 60));
+  assert.equal(hung.log.includes('quit'), true, 'quit proceeds after the bounded wait');
+  hungUpdate.resolve({ status: 'idle', available: null });
+  assert.deepEqual(await hung.shell.outcome, { started: false, code: 'STOPPED' });
+});
+
+test('beforeStart aborts an in-flight profile check when the runtime passes an already-aborted signal', async (t) => {
+  const setup = await initializedDesktop(t);
+  let verifySignal = null;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    verifyWorkspace: (given) => new Promise((resolveWait) => {
+      verifySignal = given;
+      given.addEventListener('abort', () => resolveWait({ foundation: true }), { once: true });
+    }),
+    makeRuntime: (opts) => ({
+      start: async () => {
+        const controller = new AbortController();
+        controller.abort();
+        await opts.beforeStart(controller.signal);
+        return { origin: 'http://127.0.0.1:0' };
+      },
+      stop: async () => {},
+      snapshot: () => ({}),
+    }),
+  });
+  await fx.shell.outcome;
+  assert.equal(verifySignal?.aborted, true);
 });

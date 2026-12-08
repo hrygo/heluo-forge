@@ -23,6 +23,7 @@ import {
   firstRunDone,
   firstRunStopped,
   iamLoginRecord,
+  installerTimings,
   installerVerdict,
   statusQuery,
 } from '../src/diagnostic.mjs';
@@ -185,6 +186,8 @@ test('the first-run log says how long the installer\'s finished steps took, on s
   assert.deepEqual(odd.timings, undefined);
   assert.equal(JSON.stringify(odd).includes('synthetic-secret-value'), false);
   assert.equal(firstRunDone({ at: AT, outcome: { code: 0, result: { status: 'installed', timings: { host: 1.5 } } } }).includes('分步耗时'), false);
+  assert.deepEqual(installerTimings({ host: 12, bad: -1, 'synthetic-secret-value': 1 }), { host: 12 });
+  assert.equal(installerTimings({ bad: 'x', host: 1.5 }), undefined);
 });
 
 test('反向：只有安装器说过的话进日志；结论之外的任何字段都不被重复', () => {

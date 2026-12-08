@@ -52,6 +52,15 @@ const steps = (timings) => (timings === null || typeof timings !== 'object'
   ? {}
   : Object.fromEntries(Object.entries(timings).filter(([step, ms]) => STEP.test(step) && Number.isInteger(ms) && ms >= 0)));
 
+/**
+ * Only the valid step timings from an installer result, or `undefined` when
+ * none remain; shared between the first-run log and the event log.
+ */
+export function installerTimings(timings) {
+  const cleaned = steps(timings);
+  return Object.keys(cleaned).length === 0 ? undefined : cleaned;
+}
+
 const stepTimings = (timings) => {
   const entries = Object.entries(steps(timings));
   return entries.length === 0 ? '' : `分步耗时（毫秒）：${entries.map(([step, ms]) => `${step}=${ms}`).join(' ')}`;
@@ -70,14 +79,14 @@ const section = (title, items) => (items.length === 0 ? '' : [`${title}：`, ...
  *   What the shell's error about the first run carries.
  */
 export function installerVerdict(details) {
-  const timings = steps(details?.timings);
+  const timings = installerTimings(details?.timings);
   return {
     code: typeof details?.code === 'string' && details.code !== '' ? details.code : 'UNKNOWN',
     reason: oneLine(details?.reason),
     remedy: oneLine(details?.next),
     lines: strings(details?.lines),
     warnings: strings(details?.warnings),
-    ...(Object.keys(timings).length === 0 ? {} : { timings }),
+    ...(timings === undefined ? {} : { timings }),
   };
 }
 
