@@ -2,7 +2,8 @@
  * #37: final self-contained tarball -> clean offline install -> real isolated
  * Cordis/Loader activation -> upgrade/rollback/unload/uninstall. No user profile.
  * DSH_BIN selects an existing CLI; DSH_NODE_MODULES may explicitly select its
- * already installed SDK modules. No downloads, symlinks, servers or OS keychain.
+ * already installed SDK modules. The isolated profile uses the native DSH
+ * package manager and the installer's suite links, with an offline store.
  * The measured macOS desktop launcher uses its installed Electron runtime to
  * read app.asar; ordinary CLI installations keep their original Node runtime.
  * A built-in credential backend in a new temporary directory contains only synthetic
@@ -10,23 +11,29 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildBundle, buildEnterpriseBundle } from '../build-enterprise-bundle.mjs';
+import { SUITE_MEMBER_LINKS, suiteMemberPinErrors } from '../init-enterprise-plugin.mjs';
 import { auditReleaseClosure, execNpm } from '../lib/bundle-rules.mjs';
 import { resolveDshProbeHost } from '../lib/dsh-probe-runtime.mjs';
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const script = fileURLToPath(import.meta.url);
+const repo = resolve(dirname(script), '../..');
+const [mode, activationPhase, activationDir, activationAnchor] = process.argv.slice(2);
+const activationOnly = mode === '--activate-only';
 const dshInput = process.env.DSH_BIN ?? 'dsh';
 const dsh = /[/\\]/u.test(dshInput) ? resolve(dshInput) : dshInput;
-const hostLocation = resolveDshProbeHost({ dsh, modules: process.env.DSH_NODE_MODULES });
+const hostLocation = activationOnly
+  ? { anchor: activationAnchor, runtime: null }
+  : resolveDshProbeHost({ dsh, modules: process.env.DSH_NODE_MODULES });
 // Vanilla Node cannot import modules inside ASAR. Re-enter once using this
 // installation's own Electron, preserving argv, exit status and the Node/npm PATH.
 if (hostLocation.runtime !== null && realpathSync(process.execPath) !== hostLocation.runtime) {
-  const child = spawnSync(hostLocation.runtime, ['--expose-internals', fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
+  const child = spawnSync(hostLocation.runtime, ['--expose-internals', script, ...process.argv.slice(2)], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     stdio: 'inherit',
   });
@@ -34,14 +41,16 @@ if (hostLocation.runtime !== null && realpathSync(process.execPath) !== hostLoca
   process.exit(child.status ?? 1);
 }
 const profile = process.env.DSH_HOST_PROBE_PROFILE ?? 'sdk';
-const { OFFICIAL_ROWS: officialRows } = await import('../../packages/forge-enterprise/src/reflow.mjs');
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'forge-install-rehearsal-')));
-const project = join(dir, 'project');
+const dir = activationOnly ? activationDir : realpathSync(mkdtempSync(join(tmpdir(), 'forge-install-rehearsal-')));
+const rehearsalProfile = 'forgebundlerehearsal';
+const dshHome = join(dir, 'dsh-home');
+const project = join(dshHome, 'profiles', rehearsalProfile);
+const manifestPath = join(project, 'package.json');
 const evidence = { probe: 'forge-bundle-install-rehearsal', startedAt: new Date().toISOString(), scope: 'local final-tarball composition, NOT enterprise IAM/keychain/registry acceptance', env: { profile, platform: `${process.platform}-${process.arch}`, node: process.version, operatorRole: 'authorized local sol_worker; synthetic credential fixture' }, steps: [], ok: true };
 const record = (id, ok, detail = {}) => {
   evidence.steps.push({ id, ok, detail });
   if (!ok) evidence.ok = false;
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${id}${ok ? '' : ` ${JSON.stringify(detail)}`}`);
+  if (!activationOnly) console.log(`${ok ? 'ok  ' : 'FAIL'} ${id}${ok ? '' : ` ${JSON.stringify(detail)}`}`);
 };
 const isolatedHome = join(dir, 'home');
 const isolatedEnv = {
@@ -50,8 +59,10 @@ const isolatedEnv = {
   HOME: isolatedHome, USERPROFILE: isolatedHome, XDG_CONFIG_HOME: join(dir, 'config'), XDG_DATA_HOME: join(dir, 'data'),
   XDG_CACHE_HOME: join(dir, 'cache'), LOCALAPPDATA: join(dir, 'local-appdata'),
   TEMP: dir, TMP: dir, TMPDIR: dir,
-  DSH_HOME: join(dir, 'dsh-home'), DSH_TELEMETRY_DISABLED: '1',
+  DSH_HOME: dshHome, DSH_TELEMETRY_DISABLED: '1',
   npm_config_cache: join(dir, 'npm-cache'), npm_config_userconfig: join(dir, 'empty-npmrc'), npm_config_registry: 'http://127.0.0.1:9',
+  pnpm_config_store_dir: join(dir, 'pnpm-store'), pnpm_config_userconfig: join(dir, 'empty-npmrc'),
+  pnpm_config_registry: 'http://127.0.0.1:9', pnpm_config_offline: 'true', pnpm_config_ignore_scripts: 'true',
 };
 // The probe command owns this process. In-process SDK plugins use process.env
 // as well as the data we inject, so isolate their credential and CLI defaults too.
@@ -60,27 +71,72 @@ for (const [key, value] of Object.entries(isolatedEnv)) if (value !== undefined)
 const basePackage = '@heluo/forge-enterprise';
 const engineeringPackage = '@heluo/forge-engineering';
 const skillsManagerPackage = '@heluo/forge-skills-manager';
+const linkedSuiteMembers = Object.keys(SUITE_MEMBER_LINKS);
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const readManifest = (dir) => readJson(join(dir, 'package.json'));
 // Keep real groups on the Loader input; flatten only for ownership/count evidence.
 const leaves = (rows) => rows.flatMap((row) => row.group === true && Array.isArray(row.config) ? leaves(row.config) : [row]);
-const npm = (args) => execNpm(['--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', ...args], { cwd: project, env: isolatedEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const plugin = (...args) => execFileSync(dsh, ['plugin', '--profile', rehearsalProfile, ...args], {
+  cwd: project, env: isolatedEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+});
 const enterpriseDir = join(project, 'node_modules', '@heluo', 'forge-enterprise');
 const engineeringDir = join(project, 'node_modules', '@heluo', 'forge-engineering');
 const skillsManagerDir = join(project, 'node_modules', '@heluo', 'forge-skills-manager');
 const intact = () => readFileSync(join(project, 'user-file.txt'), 'utf8') === 'user-workspace-marker\n' && readFileSync(join(project, 'user-notes', 'notes.md'), 'utf8') === '# 用户笔记\n';
-const statusAtStart = execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' });
 const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+const activationReportPath = (label) => join(dir, `${label}-activation.json`);
 
-/** Move the exact peer set together without asking npm to ignore stale peers. */
+function pinInstalledSuite(label) {
+  const manifest = readJson(manifestPath);
+  manifest.dependencies = { ...manifest.dependencies, ...SUITE_MEMBER_LINKS };
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  plugin('install', '--offline', '--ignore-scripts');
+  const { dependencies = {} } = readJson(manifestPath);
+  const errors = suiteMemberPinErrors({ dir: project });
+  for (const name of linkedSuiteMembers) {
+    if (dependencies[name] !== SUITE_MEMBER_LINKS[name]) errors.push(`${name} is missing its archive link dependency`);
+  }
+  record(`${label}-suite-members-pinned-to-archive`, errors.length === 0, { errors });
+}
+
+function suiteLinksRemoved() {
+  const { dependencies = {} } = readJson(manifestPath);
+  return linkedSuiteMembers.every((name) => !Object.hasOwn(dependencies, name)
+    && lstatSync(join(project, 'node_modules', name), { throwIfNoEntry: false }) === undefined);
+}
+
+/** Withdraw consumers and their links before changing the exact base version. */
 function replaceBundleSet(label, base, engineering, skillsManager) {
-  npm(['uninstall', engineeringPackage, skillsManagerPackage]);
+  plugin('remove', engineeringPackage, skillsManagerPackage, ...linkedSuiteMembers);
   record(`${label}-withdraws-consumers-before-replacing-base`, existsSync(enterpriseDir)
-    && !existsSync(engineeringDir) && !existsSync(skillsManagerDir) && intact());
-  npm(['install', base.tarball]);
+    && !existsSync(engineeringDir) && !existsSync(skillsManagerDir) && suiteLinksRemoved() && intact());
+  plugin('add', base.tarball, '--offline', '--ignore-scripts');
   record(`${label}-installs-base-before-consumers`, readManifest(enterpriseDir).version === base.manifest.version
     && !existsSync(engineeringDir) && !existsSync(skillsManagerDir) && intact());
-  npm(['install', engineering.tarball, skillsManager.tarball]);
+  plugin('add', engineering.tarball, skillsManager.tarball, '--offline', '--ignore-scripts');
+  pinInstalledSuite(label);
+}
+
+function activateInFreshProcess(label) {
+  // The profile's pnpm links change targets at upgrade/rollback. A host restart
+  // gives each phase a fresh module resolver and loads the version on disk.
+  const desktop = hostLocation.runtime !== null;
+  const args = desktop ? ['--expose-internals'] : [];
+  const child = spawnSync(process.execPath, [...args, script, '--activate-only', label, dir, hostLocation.anchor], {
+    cwd: project,
+    env: { ...isolatedEnv, DSH_HOST_PROBE_PROFILE: profile, ...(desktop ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
+    encoding: 'utf8', timeout: 60_000,
+  });
+  const report = activationReportPath(label);
+  const hasReport = existsSync(report);
+  if (hasReport) {
+    for (const { id, ok, detail } of readJson(report)) record(id, ok, detail);
+  }
+  if (child.status !== 0) {
+    const reason = child.error?.message || child.stderr?.trim() || child.signal || `exit ${child.status}`;
+    throw new Error(`${label} activation failed: ${reason}`);
+  }
+  if (!hasReport) throw new Error(`${label} activation did not produce a report`);
 }
 
 async function loaderYaml(host) {
@@ -176,13 +232,16 @@ async function activateInstalled(label, host) {
   ]);
   const { PluginPackages, composeEntries, createRuntimeResolution, loadProfileDirectory } = boot;
   const installAnchor = host.resolve('@deepseek-ai/dsh/package.json');
-  const profileInfo = loadProfileDirectory('dsh', project, installAnchor);
+  const profileInfo = loadProfileDirectory(rehearsalProfile, project, installAnchor);
   if (profileInfo.skippedBundles.length > 0) throw new Error(`${label}: native profile skipped installed bundles`);
-  const owners = new Map(profileInfo.layers.map((layer) => [layer.packageName, {
-    dir: realpathSync(layer.packageDir),
-    entries: composeEntries([layer.patches]),
-    require: createRequire(join(layer.packageDir, 'package.json')),
-  }]));
+  const owners = new Map(profileInfo.layers.map((layer) => {
+    const packageDir = realpathSync(layer.packageDir);
+    return [layer.packageName, {
+      dir: packageDir,
+      entries: composeEntries([layer.patches]),
+      require: createRequire(join(packageDir, 'package.json')),
+    }];
+  }));
   const enterprise = owners.get(basePackage);
   const engineering = owners.get(engineeringPackage);
   const skillsManager = owners.get(skillsManagerPackage);
@@ -312,7 +371,7 @@ async function activateInstalled(label, host) {
       const expected = pathToFileURL(join(engineeringInstalledPath, 'node_modules', packageName, 'src/index.mjs')).href;
       // Selected and imported are distinct: prove the mounted entry holds the
       // module namespace of the exact embedded Host file, not a bare fallback.
-      return entry?.options.name === expected && entry.moduleNamespace === await import(expected);
+      return entry?.options.name === packageName && entry.moduleNamespace === await import(expected);
     }));
     record(`${label}-suite-members-mount-from-own-tarball`, anchored.every(Boolean), { ids: suiteMembers.map(([id]) => id), anchored });
     const baseStatus = ctx.get('forgeEnterpriseBase');
@@ -427,10 +486,20 @@ function dump(patches) {
   return spawnSync(dsh, args, { cwd: project, env: isolatedEnv, encoding: 'utf8' });
 }
 
+if (activationOnly) {
+  try {
+    await activateInstalled(activationPhase, createRequire(pathToFileURL(hostLocation.anchor)));
+  } finally {
+    writeFileSync(activationReportPath(activationPhase), `${JSON.stringify(evidence.steps, null, 2)}\n`);
+  }
+  process.exit(0);
+}
+
+const statusAtStart = execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' });
 mkdirSync(isolatedHome);
 mkdirSync(join(project, 'user-notes'), { recursive: true });
-writeFileSync(join(project, 'package.json'), `${JSON.stringify({
-  name: 'rehearsal-project', private: true, dsh: { profile: { bundles: [basePackage, engineeringPackage, skillsManagerPackage] } },
+writeFileSync(manifestPath, `${JSON.stringify({
+  name: 'rehearsal-project', private: true, dsh: { profile: { bundles: [] } },
 })}\n`);
 writeFileSync(join(project, 'user-file.txt'), 'user-workspace-marker\n');
 writeFileSync(join(project, 'user-notes', 'notes.md'), '# 用户笔记\n');
@@ -473,7 +542,7 @@ try {
     },
     storage: 'synthetic fixture; production storage not verified',
   };
-  npm(['install', first.tarball, engineeringFirst.tarball, skillsManagerFirst.tarball]);
+  plugin('add', first.tarball, engineeringFirst.tarball, skillsManagerFirst.tarball, '--offline', '--ignore-scripts');
   const installed = JSON.parse(readFileSync(join(enterpriseDir, 'package.json'), 'utf8'));
   const installedEngineering = JSON.parse(readFileSync(join(engineeringDir, 'package.json'), 'utf8'));
   const installedSkillsManager = JSON.parse(readFileSync(join(skillsManagerDir, 'package.json'), 'utf8'));
@@ -483,7 +552,8 @@ try {
     ...auditReleaseClosure(engineeringDir, { allowInstalledBinLinks: true }),
     ...auditReleaseClosure(skillsManagerDir, { allowInstalledBinLinks: true }),
   ];
-  record('installed-final-tarball-closure', closure.length === 0, { errors: closure, isolatedEmptyCache: true, registryUnreachable: true });
+  record('installed-final-tarball-closure', closure.length === 0, { errors: closure, isolatedEmptyStore: true, registryUnreachable: true });
+  pinInstalledSuite('install');
   const installedIamCli = join(enterpriseDir, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
   const provision = spawnSync('node', [
     installedIamCli, 'client-secret', 'set', '--issuer', 'https://iam.corp.example',
@@ -506,6 +576,7 @@ try {
   const baselineRows = new Map(parseRows(base.stdout ?? '').map((row) => [row.id, row]));
   const patchedRows = parseRows(patched.stdout ?? '');
   const patchedById = new Map(patchedRows.map((row) => [row.id, row]));
+  const { OFFICIAL_ROWS: officialRows } = await import('../../packages/forge-enterprise/src/reflow.mjs');
   const present = officialRows.filter((id) => baselineRows.has(id));
   record('installed-patch-disables-official-rows', base.status === 0 && patched.status === 0 && present.length > 0
     && present.every((id) => patchedById.get(id)?.disabled === true && baselineRows.get(id).disabled !== true),
@@ -538,20 +609,21 @@ try {
     { sections: sections.length, policyRows: policyRows.map((rows) => rows.length), actions, managerRows: ownerCounts('heluo-skills-manager') },
   );
   await probeCompactionDefaults(host, patchedRows);
-  await activateInstalled('install', host);
+  activateInFreshProcess('install');
   const upgraded = buildEnterpriseBundle({ destination: join(dir, 'pack-v2'), version: '0.1.1' });
   const engineeringUpgraded = buildBundle({ entry: '@heluo/forge-engineering', destination: join(dir, 'pack-v2-engineering'), version: '0.1.1' });
   const skillsManagerUpgraded = buildBundle({ entry: '@heluo/forge-skills-manager', destination: join(dir, 'pack-v2-skills-manager'), version: '0.1.1' });
   replaceBundleSet('upgrade', upgraded, engineeringUpgraded, skillsManagerUpgraded);
-  await activateInstalled('upgrade', host);
+  activateInFreshProcess('upgrade');
   record('upgrade-to-0.1.1-keeps-composition-and-workspace', JSON.parse(readFileSync(join(enterpriseDir, 'package.json'), 'utf8')).version === '0.1.1' && JSON.parse(readFileSync(join(engineeringDir, 'package.json'), 'utf8')).version === '0.1.1' && JSON.parse(readFileSync(join(skillsManagerDir, 'package.json'), 'utf8')).version === '0.1.1' && intact());
   replaceBundleSet('rollback', first, engineeringFirst, skillsManagerFirst);
-  await activateInstalled('rollback', host);
+  activateInFreshProcess('rollback');
   record('rollback-to-0.1.0-keeps-composition-and-workspace', JSON.parse(readFileSync(join(enterpriseDir, 'package.json'), 'utf8')).version === first.manifest.version && JSON.parse(readFileSync(join(engineeringDir, 'package.json'), 'utf8')).version === engineeringFirst.manifest.version && JSON.parse(readFileSync(join(skillsManagerDir, 'package.json'), 'utf8')).version === skillsManagerFirst.manifest.version && intact());
-  npm(['uninstall', '@heluo/forge-enterprise', '@heluo/forge-engineering', '@heluo/forge-skills-manager']);
+  plugin('remove', basePackage, engineeringPackage, skillsManagerPackage, ...linkedSuiteMembers);
   // SDD 退役后 bin 链接也应消失；路径按安装位置就地计算，不依赖已删除的变量。
   const retiredBin = join(project, 'node_modules', '.bin', process.platform === 'win32' ? 'forge-sdd.cmd' : 'forge-sdd');
-  record('uninstall-removes-packages-and-keeps-workspace', !existsSync(enterpriseDir) && !existsSync(engineeringDir) && !existsSync(skillsManagerDir) && !existsSync(retiredBin) && intact());
+  record('uninstall-removes-packages-and-keeps-workspace', !existsSync(enterpriseDir) && !existsSync(engineeringDir)
+    && !existsSync(skillsManagerDir) && !existsSync(retiredBin) && suiteLinksRemoved() && intact());
   record('repository-working-tree-untouched', execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }) === statusAtStart, { note: 'concurrent edits in shared worktree may invalidate this snapshot' });
 } catch (error) {
   record('rehearsal-exception', false, { error: error.message });
