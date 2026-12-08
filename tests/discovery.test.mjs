@@ -76,6 +76,7 @@ test('configured endpoints that match are reported by name only', async () => {
 
 test('a discovery URL alone is enough to package and reports login-ready', () => {
   const entries = parseEnvConfig([
+    'HELUO_IAM_AUTH_MODE=public',
     'HELUO_IAM_DISCOVERY_URL=https://iam.example.test/.well-known/openid-configuration',
     'HELUO_IAM_CLIENT_ID=DSH',
     'HELUO_IAM_SCOPES=openid profile',

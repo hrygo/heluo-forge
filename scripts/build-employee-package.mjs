@@ -82,15 +82,26 @@ import {
 import { readDshVersion } from './lib/dsh-version.mjs';
 import {
   buildConfig,
+  GITEE_ENV_MAP,
   injectPatchConfig,
+  NACOS_ENV_MAP,
   parseEnvConfig,
   planDigest,
+  readConfigFile,
   resolveBundleConfig,
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
 import { findPreviousReleaseTag, listGitCommits } from './changelog.mjs';
 import { extractReleaseNotes, renderReleaseChangelogSection } from './lib/changelog.mjs';
-import { configTextFromEnv, desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, networkZonesConfigFromEnv } from './lib/release-config.mjs';
+import {
+  configTextFromEnv,
+  desktopPresentationConfigFromEnv,
+  desktopUpdateConfigFromEnv,
+  DESKTOP_RELEASE_KEYS,
+  NETWORK_ZONE_CONFIG_KEYS,
+  networkZonesConfigFromEnv,
+  unknownReleaseEnvKeys,
+} from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
 
@@ -278,11 +289,44 @@ function validateCompanionSources({ withEngineering, companionsFrom, companionsN
  * The validated configuration, from a snapshot, a mode-600 file or the mapped
  * environment. Validation is the maker's: a value the plugins would refuse at
  * load time is refused here, by key name, before anything is built.
+ *
+ * The file and the environment accept the same keys, and both refuse a key no
+ * declaration knows. Four groups stay out of the maker's configuration: the
+ * desktop keys and the network zone keys, which `sidecarInputsOf` reads for the
+ * package's sidecars; the Nacos keys, which belong to the standalone Skill
+ * Manager package; and the Gitee keys, which only a bundle with a Gitee row can
+ * carry while the employee package ships the engineering suite
+ * configuration-neutral. The last two groups are not read by this build from
+ * either source.
  */
 export function resolveEmployeeConfig({ config, configPath, env } = {}) {
   if (config !== undefined) return resolveBundleConfig({ config, allowSecret: true });
-  if (env !== undefined) return buildConfig(parseEnvConfig(configTextFromEnv(env), { allowSecret: true }));
-  return resolveBundleConfig({ configPath, allowSecret: true });
+  if (env !== undefined) {
+    // The environment used to be filtered by list, so a mistyped key was dropped
+    // without a word while the file parser refused it.
+    const unknown = unknownReleaseEnvKeys(env);
+    if (unknown.length > 0) {
+      fail('CONFIG_UNKNOWN_KEY', `unknown configuration key in the environment: ${unknown.join(', ')} (refusing to guess where it belongs)`);
+    }
+    return buildConfig(parseEnvConfig(configTextFromEnv(env), { allowSecret: true }));
+  }
+  const entries = parseEnvConfig(readConfigFile(resolve(configPath)), { allowSecret: true });
+  return buildConfig(entries.filter(({ key }) => !DESKTOP_RELEASE_KEYS.includes(key) && !NETWORK_ZONE_CONFIG_KEYS.includes(key)
+    && !Object.hasOwn(NACOS_ENV_MAP, key) && !Object.hasOwn(GITEE_ENV_MAP, key)));
+}
+
+/**
+ * The release keys of the file or the environment, for the package's sidecars:
+ * the files the desktop shell reads and the network zone rules the installer
+ * reads. A configuration snapshot carries none: it is already plugin
+ * configuration. With neither source the package gets no such file.
+ */
+function sidecarInputsOf({ configPath, env }) {
+  if (env !== undefined) return env;
+  if (configPath === undefined) return {};
+  return Object.fromEntries(
+    parseEnvConfig(readConfigFile(resolve(configPath)), { allowSecret: true }).map(({ key, value }) => [key, value]),
+  );
 }
 
 function desktopIamConfigFromConfig(config) {
@@ -655,6 +699,12 @@ export function buildEmployeePackage(input) {
   const { packageVersion, pluginVersion } = employeeVersionOf(input.tag, input.privateBuild ?? 1);
   // Validated before the first build runs: a bad key must not cost a build.
   const config = resolveEmployeeConfig({ config: input.config, configPath: input.configPath, env: input.env });
+  // All three come from the same file or environment as the plugin configuration,
+  // and a bad value is refused here, before the first build runs.
+  const sidecarInputs = sidecarInputsOf({ configPath: input.configPath, env: input.env });
+  const desktopUpdate = desktopUpdateConfigFromEnv(sidecarInputs);
+  const desktopPresentation = desktopPresentationConfigFromEnv(sidecarInputs);
+  const networkZones = networkZonesConfigFromEnv(sidecarInputs);
   const xiaoyuan = readXiaoyuanDeployment(input.desktopPluginsConfig, input.xiaoyuanEnv, output);
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
   const companionsFrom = input.companionsFrom;
@@ -745,7 +795,6 @@ export function buildEmployeePackage(input) {
       packages.push(buildDesktopExtension({ root, content, staging, version: delivery.privateVersion, role: 'xiaoyuan', xiaoyuan }));
     }
 
-    const desktopUpdate = input.env !== undefined ? desktopUpdateConfigFromEnv(input.env) : null;
     if (desktopUpdate !== null) {
       writeFileSync(join(content, 'desktop-update.json'), stableJson(desktopUpdate));
     }
@@ -755,14 +804,12 @@ export function buildEmployeePackage(input) {
     }
     // The sign-in toolbar's platform name, beside the IAM patch layer: the
     // shell reads it, the IAM plugin never does.
-    const desktopPresentation = input.env === undefined ? null : desktopPresentationConfigFromEnv(input.env);
     if (desktopPresentation !== null) {
       writeFileSync(join(content, 'desktop-presentation.json'), stableJson(desktopPresentation));
     }
     // The DOP entries of both networks (issue #776): the installer probes them
     // once at install time and records the zone. The installer checks the file
     // against SHA256SUMS before using it.
-    const networkZones = input.env === undefined ? null : networkZonesConfigFromEnv(input.env);
     if (networkZones !== null) {
       writeFileSync(join(content, 'network-zones.json'), stableJson(networkZones));
     }

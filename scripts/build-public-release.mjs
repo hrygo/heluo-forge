@@ -23,7 +23,7 @@ import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { ARCHIVE_LIMITS, readBundleEntries } from './lib/bundle-archive.mjs';
 import { ENTERPRISE_BASE, ENGINEERING_SUITE } from './lib/forge-dependency-rules.mjs';
 import { writeBundleTarball } from './lib/bundle-write.mjs';
-import { IAM_VALIDATOR_MODULES, NACOS_RUNTIME_FILE, TOOL_NAME, TOOL_VERSION, assertIamValidatorMatches, assertNeutralPatch, patchEntriesOf, patchLayerProblems, requiredRowsForEntry } from './lib/private-bundle.mjs';
+import { NACOS_RUNTIME_FILE, TOOL_NAME, TOOL_VERSION, assertIamValidatorMatches, assertNeutralPatch, patchEntriesOf, patchLayerProblems, requiredRowsForEntry, RELEASE_SUPPORT_FILES } from './lib/private-bundle.mjs';
 import { NACOS_PACKAGING_GUIDE } from './lib/nacos-release.mjs';
 import { baseNameOf, scanReleaseFiles, sha256, stableJson, versionFromTag } from './lib/release-support.mjs';
 
@@ -138,14 +138,14 @@ const RELEASE_TOOL_FILES = Object.freeze([
 const TOOL_SKILL_DIRECTORY = '.agents/skills/heluo-forge-release-bundle';
 const TOOL_SKILL_ENTRY = `${TOOL_SKILL_DIRECTORY}/SKILL.md`;
 const TOOL_SKILL_SOP = `${TOOL_SKILL_DIRECTORY}/references/sop.md`;
-// The maker runs the same IAM config validator as the IAM runtime, so the released
-// toolchain must carry its complete local import closure (issue #253).
-const RELEASE_IAM_FILES = Object.freeze(IAM_VALIDATOR_MODULES.map((name) => `packages/forge-core-iam/src/${name}`));
+// The maker runs the plugins' own config validators and reads each package's key
+// declaration, so the released toolchain must carry their complete local import
+// closure (issue #253). The list lives with the maker, next to the imports it serves.
 
 /**
  * Resolve the toolchain file list, failing closed on an incomplete tool tree.
  *
- * Required scripts, the IAM validator closure and the skill and SOP must be
+ * Required scripts, the validator and declaration closure and the skill and SOP must be
  * verified *before* any walk filters absent paths: the old
  * `roots.filter(existsSync)` turned `--tool-root` pointing at an empty directory
  * into a successful build whose tool archive held only the generated README
@@ -153,14 +153,14 @@ const RELEASE_IAM_FILES = Object.freeze(IAM_VALIDATOR_MODULES.map((name) => `pac
  * `listFiles()` for the same reason.
  */
 export function releaseToolFiles(root) {
-  const missing = [...RELEASE_TOOL_FILES, ...RELEASE_IAM_FILES, TOOL_SKILL_ENTRY, TOOL_SKILL_SOP]
+  const missing = [...RELEASE_TOOL_FILES, ...RELEASE_SUPPORT_FILES, TOOL_SKILL_ENTRY, TOOL_SKILL_SOP]
     .filter((path) => !existsSync(join(root, path)));
   if (missing.length > 0) {
     fail('TOOLS_INCOMPLETE', `release toolchain is missing:\n- ${missing.join('\n- ')}`);
   }
   const libraries = listFiles(root, 'scripts/lib', (path) => path.endsWith('.mjs'));
   if (libraries.length === 0) fail('TOOLS_INCOMPLETE', 'release toolchain has no scripts/lib modules');
-  return [...new Set([...RELEASE_TOOL_FILES, ...RELEASE_IAM_FILES, ...libraries, ...listFiles(root, TOOL_SKILL_DIRECTORY)])].sort();
+  return [...new Set([...RELEASE_TOOL_FILES, ...RELEASE_SUPPORT_FILES, ...libraries, ...listFiles(root, TOOL_SKILL_DIRECTORY)])].sort();
 }
 
 function sourceGate(root, tracked) {

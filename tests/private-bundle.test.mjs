@@ -27,6 +27,7 @@ import {
   patchEntriesOf,
   buildConfig,
   buildPrivateTarball,
+  GITEE_VALIDATOR_MODULES,
   inspectPublicTarball,
   makePrivateBundle,
   parseEnvConfig,
@@ -130,6 +131,10 @@ function publicTarball({ patch, patches, declaredPatches, validatorOverride, omi
       path: `node_modules/@heluo/forge-core-iam/src/${name}`,
       body: name === 'config.mjs' && validatorOverride !== undefined ? validatorOverride : readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url)),
     })),
+    ...GITEE_VALIDATOR_MODULES.map((name) => ({
+      path: `node_modules/@heluo/forge-plugin-gitee/src/${name}`,
+      body: readFileSync(new URL(`../packages/forge-plugin-gitee/src/${name}`, import.meta.url)),
+    })),
   ];
   return writeBundleTarball(files);
 }
@@ -186,6 +191,7 @@ function writeConfig(root, lines) {
 }
 
 const IAM_ENV = [
+  'HELUO_IAM_AUTH_MODE=public',
   'HELUO_IAM_ISSUER=https://iam.corp.example',
   'HELUO_IAM_CLIENT_ID=forge-console',
   'HELUO_IAM_AUTHORIZATION_ENDPOINT=https://iam.corp.example/authorize',
@@ -197,6 +203,8 @@ const IAM_ENV = [
   'HELUO_GITEE_HOST=gitee.corp.example',
   'HELUO_GITEE_TIMEOUT_MS=15000',
 ];
+// The base states public; a test that needs another mode replaces the line instead of adding a second one.
+const WITHOUT_MODE = (lines) => lines.filter((line) => !line.startsWith('HELUO_IAM_AUTH_MODE='));
 
 const NACOS_ENV = [
   'HELUO_NACOS_SERVER_URL=http://nacos.corp.example/nacos',
@@ -580,7 +588,7 @@ test('a confidential private bundle carries only the declared IAM method and ref
   const publicPath = join(root, 'public.tgz');
   writeFileSync(publicPath, publicTarball());
   const configPath = writeConfig(root, [
-    ...ENV,
+    ...WITHOUT_MODE(ENV),
     'HELUO_IAM_AUTH_MODE=confidential',
     'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
     'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
@@ -607,7 +615,7 @@ test('a confidential private bundle carries only the declared IAM method and ref
 });
 
 test('a confidential configuration requires an explicit supported method and record selector', () => {
-  const mode = [...ENV, 'HELUO_IAM_AUTH_MODE=confidential'];
+  const mode = [...WITHOUT_MODE(ENV), 'HELUO_IAM_AUTH_MODE=confidential'];
   const method = 'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_basic';
   const ref = 'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc';
   for (const additions of [[method], [ref], [method, 'HELUO_IAM_CLIENT_SECRET_REF=file:iam-secret']]) {
@@ -667,7 +675,7 @@ test('private patches carry enterprise stream recovery settings as numbers', () 
 
 test('confidential private patches carry the explicit HTTP opt-in for either Discovery protocol', () => {
   const env = [
-    ...ENV.filter((line) => !line.startsWith('HELUO_IAM_ISSUER=')),
+    ...WITHOUT_MODE(ENV).filter((line) => !line.startsWith('HELUO_IAM_ISSUER=')),
     'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
     'HELUO_IAM_AUTH_MODE=confidential',
     'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
@@ -1033,7 +1041,7 @@ test('private metadata distinguishes Nacos and IAM client secrets in every combi
   for (const withNacos of [false, true]) {
     for (const withClientSecret of [false, true]) {
       const config = buildConfig(parseEnvConfig([
-        ...IAM_ENV,
+        ...WITHOUT_MODE(IAM_ENV),
         ...(withNacos ? NACOS_ENV : []),
         'HELUO_IAM_AUTH_MODE=confidential',
         'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { APP_IDENTITY, buildDelivery, parseArguments, writeBrandingAssets } from '../scripts/release-delivery.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
-import { buildConfig, parseEnvConfig, PrivateBundleError } from '../scripts/lib/private-bundle.mjs';
+import { buildConfig, GITEE_VALIDATOR_MODULES, parseEnvConfig, PrivateBundleError } from '../scripts/lib/private-bundle.mjs';
 import { zipDirectory } from '../scripts/lib/release-support.mjs';
 import { readEmbeddedClientSecret } from '../scripts/init-enterprise-plugin.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
@@ -67,6 +67,10 @@ function publicTarball() {
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((name) => ({
       path: `node_modules/@heluo/forge-core-iam/src/${name}`,
       body: readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url)),
+    })),
+    ...GITEE_VALIDATOR_MODULES.map((name) => ({
+      path: `node_modules/@heluo/forge-plugin-gitee/src/${name}`,
+      body: readFileSync(new URL(`../packages/forge-plugin-gitee/src/${name}`, import.meta.url)),
     })),
   ]);
 }
@@ -292,6 +296,7 @@ test('both packaging CLIs redact discovery on success and failure', async (t) =>
   const issuer = `${base}/${marker}`;
   document = { issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks`, revocation_endpoint: `${issuer}/revoke` };
   writeFileSync(configPath, [
+    'HELUO_IAM_AUTH_MODE=public',
     `HELUO_IAM_DISCOVERY_URL=${base}/private-discovery-marker`,
     'HELUO_IAM_CLIENT_ID=client-marker',
     `HELUO_IAM_MANAGED_MODELS_BASE_URL=${base}/private-gateway-marker`,

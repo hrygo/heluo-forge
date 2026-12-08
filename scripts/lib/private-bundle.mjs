@@ -20,9 +20,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isConfigured, validateConfig } from '../../packages/forge-core-iam/src/config.mjs';
+import { PRIVATE_CONFIG as IAM_PRIVATE_CONFIG } from '../../packages/forge-core-iam/src/private-config.mjs';
+import { PRIVATE_CONFIG as GITEE_PRIVATE_CONFIG } from '../../packages/forge-plugin-gitee/src/private-config.mjs';
+import { validateGiteeConfig } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
 import { NACOS_ENV_MAP, parseNacosConfig, checkNacosRelease, assertNacosReleaseConfig as assertNacosConfig } from './nacos-release.mjs';
+import { DESKTOP_RELEASE_KEYS, NETWORK_ZONE_CONFIG_KEYS } from './release-config.mjs';
 import { readBundleEntries } from './bundle-archive.mjs';
 import { createBundleManifest, serializeBundleManifest, serializeSha256Sums } from './bundle-manifest.mjs';
 import { writeBundleTarball } from './bundle-write.mjs';
@@ -35,6 +39,19 @@ export const TOOL_NAME = 'heluo-forge-release-tools';
 export const TOOL_VERSION = '1.0.0';
 export const SUPPORTED_PLATFORMS = Object.freeze(['windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64']);
 export const IAM_VALIDATOR_MODULES = Object.freeze(['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']);
+export const GITEE_VALIDATOR_MODULES = Object.freeze(['runtime-config.mjs', 'entry-form.mjs']);
+/**
+ * Source files the maker loads from outside `scripts/`: the validators it runs and
+ * the declarations it reads. The standalone release toolchain must carry all of them,
+ * and the public artifacts pair their bundled validators with these copies.
+ */
+export const RELEASE_SUPPORT_FILES = Object.freeze([
+  ...IAM_VALIDATOR_MODULES.map((name) => `packages/forge-core-iam/src/${name}`),
+  'packages/forge-core-iam/src/private-config.mjs',
+  ...GITEE_VALIDATOR_MODULES.map((name) => `packages/forge-plugin-gitee/src/${name}`),
+  'packages/forge-plugin-gitee/src/private-config.mjs',
+  'services/forge-desktop/src/private-config.mjs',
+]);
 export { NACOS_ENV_MAP, NACOS_RUNTIME_FILE } from './nacos-release.mjs';
 
 export class PrivateBundleError extends Error {
@@ -50,56 +67,36 @@ const fail = (code, message, details) => {
   throw new PrivateBundleError(code, message, details);
 };
 
+const fieldMapOf = (declarations) => Object.freeze(Object.fromEntries(
+  Object.entries(declarations).filter(([, entry]) => entry.field !== undefined).map(([key, entry]) => [key, entry.field]),
+));
+
 /**
- * Enterprise `.env` keys -> IAM patch config keys.
+ * Enterprise `.env` keys -> IAM patch config keys, derived from the package's own
+ * declaration (`packages/forge-core-iam/src/private-config.mjs`).
  *
  * The table is the schema: an unknown `HELUO_` key is an error, not something
  * silently ignored, because a typo would otherwise ship a bundle that looks
  * configured but runs with public-auth defaults.
  */
-export const IAM_ENV_MAP = Object.freeze({
-  HELUO_IAM_AUTH_MODE: 'authMode',
-  HELUO_IAM_ISSUER: 'issuer',
-  HELUO_IAM_DISCOVERY_URL: 'discoveryUrl',
-  HELUO_IAM_AUTHORIZATION_ENDPOINT: 'authorizationEndpoint',
-  HELUO_IAM_TOKEN_ENDPOINT: 'tokenEndpoint',
-  HELUO_IAM_JWKS_URI: 'jwksUri',
-  HELUO_IAM_REVOCATION_ENDPOINT: 'revocationEndpoint',
-  HELUO_IAM_END_SESSION_ENDPOINT: 'endSessionEndpoint',
-  HELUO_IAM_USERINFO_ENDPOINT: 'userInfoEndpoint',
-  HELUO_IAM_CLIENT_ID: 'clientId',
-  HELUO_IAM_CLIENT_AUTH_METHOD: 'clientAuthMethod',
-  HELUO_IAM_CLIENT_SECRET_REF: 'clientSecretRef',
-  HELUO_IAM_SCOPES: 'scopes',
-  HELUO_IAM_PROFILE_FIELDS: 'profileFields',
-  HELUO_IAM_REDIRECT_PATH: 'redirectPath',
-  HELUO_IAM_CALLBACK_PORT: 'callbackPort',
-  HELUO_IAM_CALLBACK_ADDRESS: 'callbackAddress',
-  HELUO_IAM_POST_LOGOUT_REDIRECT_URI: 'postLogoutRedirectUri',
-  HELUO_IAM_GATEWAY_RESOURCE: 'gatewayResource',
-  HELUO_IAM_GATEWAY_CONSOLE_URL: 'gatewayConsoleUrl',
-  HELUO_IAM_DEFAULT_PROVIDER: 'defaultProvider',
-  HELUO_IAM_DEFAULT_MODEL: 'defaultModel',
-  HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS: 'modelStreamIdleTimeoutMs',
-  HELUO_IAM_MODEL_STREAM_MAX_RETRIES: 'modelStreamMaxRetries',
-  HELUO_IAM_MANAGED_MODELS_BASE_URL: 'managedModels.baseURL',
-  HELUO_IAM_ALLOW_INSECURE_HTTP: 'allowInsecureHttp',
-});
+export const IAM_ENV_MAP = fieldMapOf(IAM_PRIVATE_CONFIG);
 
-export const GITEE_ENV_MAP = Object.freeze({
-  HELUO_GITEE_CLI_PATH: 'cliPath',
-  HELUO_GITEE_HOST: 'host',
-  HELUO_GITEE_TIMEOUT_MS: 'timeoutMs',
-  HELUO_GITEE_AUTH_ENV: 'authEnv',
-  HELUO_GITEE_PERSISTENT_TOKEN: 'persistentToken',
-});
+export const GITEE_ENV_MAP = fieldMapOf(GITEE_PRIVATE_CONFIG);
 
 /** Secret-bearing names are recognized so the maker can refuse them explicitly. */
-export const SECRET_ENV_KEYS = Object.freeze(['HELUO_IAM_CLIENT_SECRET', 'HELUO_IAM_CLIENT_SECRET_FILE']);
+export const SECRET_ENV_KEYS = Object.freeze(Object.keys(IAM_PRIVATE_CONFIG).filter((key) => IAM_PRIVATE_CONFIG[key].sensitivity === 'secret'));
 
-const ALL_KEYS = new Set([...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS]);
-const INTEGER_KEYS = new Set(['HELUO_IAM_CALLBACK_PORT', 'HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS', 'HELUO_IAM_MODEL_STREAM_MAX_RETRIES', 'HELUO_GITEE_TIMEOUT_MS']);
-const BOOLEAN_KEYS = new Set(['HELUO_IAM_ALLOW_INSECURE_HTTP']);
+const ALL_KEYS = new Set([
+  ...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS,
+  // Read from the same configuration file by the employee build, for the package's sidecars.
+  ...DESKTOP_RELEASE_KEYS, ...NETWORK_ZONE_CONFIG_KEYS,
+]);
+// A key the file parser accepts but this maker writes nowhere belongs to another build step.
+const MAKER_KEYS = new Set([...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS]);
+const INTEGER_KEYS = new Set(
+  [IAM_PRIVATE_CONFIG, GITEE_PRIVATE_CONFIG].flatMap((declarations) => Object.keys(declarations).filter((key) => declarations[key].kind === 'integer')),
+);
+const BOOLEAN_KEYS = new Set(Object.keys(IAM_PRIVATE_CONFIG).filter((key) => IAM_PRIVATE_CONFIG[key].kind === 'boolean'));
 const PROFILE_FIELD_KEYS = new Set(['workNo', 'name', 'email']);
 const validatedConfigs = new WeakSet();
 // Mirror the plugin's callbackAddress enum. `auto` tries 127.0.0.1 first and
@@ -107,19 +104,6 @@ const validatedConfigs = new WeakSet();
 // verbatim. `localhost` is not a host the IAM prefix covers, and the bracketed
 // `[::1]` form only appears inside a redirect URI, never as the bind address.
 const CALLBACK_ADDRESSES = new Set(['auto', '127.0.0.1', '::1']);
-
-// Mirrors of packages/forge-plugin-gitee/src/runtime-config.mjs. The maker bakes these
-// values into `cordis.patch.yml`, so a value the plugin refuses at load time has
-// to be refused here: otherwise the release "succeeds" and the Gitee capability
-// silently never loads on the employee's machine.
-const GITEE_HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::[0-9]{1,5})?$/u;
-const GITEE_HOST_MAX_LENGTH = 253;
-const GITEE_MAX_AUTH_ENV = 8;
-const GITEE_CLI_PATH_MAX_LENGTH = 4096;
-const GITEE_SCHEME_LIKE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u;
-const GITEE_WRAPPER_SUFFIXES = Object.freeze(['.cmd', '.bat', '.ps1', '.com', '.vbs']);
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS = /[\u0000-\u001f\u007f]/u;
 
 /**
  * Mirror of `isConfigured` in packages/forge-core-iam/src/config.mjs. The plugin's
@@ -391,48 +375,24 @@ export function buildConfig(entries) {
     }
     put(iam, field, raw);
   }
+  // The Gitee plugin's own validator decides: a value it refuses at load time is
+  // refused here, under the key's name, with the plugin's reason. The maker bakes
+  // these values into `cordis.patch.yml`, and it used to keep a mirror of the
+  // rules that could disagree with the plugin.
+  const giteeCandidate = {};
   for (const [envKey, field] of Object.entries(GITEE_ENV_MAP)) {
     const raw = byKey.get(envKey);
     if (raw === undefined) continue;
-    if (envKey === 'HELUO_GITEE_TIMEOUT_MS') {
-      if (!/^\d+$/u.test(raw) || Number(raw) < 1000 || Number(raw) > 600000) problems.push(`${envKey} must be an integer between 1000 and 600000`);
-      else gitee[field] = Number(raw);
-      continue;
+    giteeCandidate[field] = GITEE_PRIVATE_CONFIG[envKey].kind === 'list' ? raw.split(/[,\s]+/u).filter(Boolean) : raw;
+  }
+  const verifiedGitee = validateGiteeConfig(giteeCandidate);
+  if (verifiedGitee.issues) {
+    for (const { message, path } of verifiedGitee.issues) {
+      const envKey = Object.keys(GITEE_ENV_MAP).find((key) => GITEE_ENV_MAP[key] === path?.[0]);
+      problems.push(`${envKey ?? 'HELUO_GITEE configuration'} is rejected by the Gitee plugin: ${message}`);
     }
-    if (envKey === 'HELUO_GITEE_AUTH_ENV') {
-      const names = raw.split(/[,\s]+/u).filter(Boolean);
-      if (names.length > GITEE_MAX_AUTH_ENV) problems.push(`HELUO_GITEE_AUTH_ENV must name at most ${GITEE_MAX_AUTH_ENV} environment variables`);
-      else if (names.some((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name))) problems.push('HELUO_GITEE_AUTH_ENV must be comma-separated environment variable names');
-      else gitee[field] = [...new Set(names)];
-      continue;
-    }
-    if (envKey === 'HELUO_GITEE_PERSISTENT_TOKEN') {
-      if (!['warn', 'block'].includes(raw)) problems.push('HELUO_GITEE_PERSISTENT_TOKEN must be warn or block');
-      else gitee[field] = raw;
-      continue;
-    }
-    if (envKey === 'HELUO_GITEE_HOST') {
-      // Hostname only, optional port. The plugin lowercases and refuses a scheme,
-      // a path or credentials, so `https://gitee.corp.example` is a release that
-      // cannot load (issue #254 item 7).
-      const host = raw.toLowerCase();
-      if (host.length > GITEE_HOST_MAX_LENGTH || !GITEE_HOST.test(host)) {
-        problems.push('HELUO_GITEE_HOST must be a bare hostname with an optional port (for example gitee.corp.example); no scheme, path or credentials');
-      } else gitee[field] = host;
-      continue;
-    }
-    if (envKey === 'HELUO_GITEE_CLI_PATH') {
-      const lower = raw.toLowerCase();
-      const wrapper = GITEE_WRAPPER_SUFFIXES.find((suffix) => lower.endsWith(suffix));
-      if (raw.length > GITEE_CLI_PATH_MAX_LENGTH) problems.push(`HELUO_GITEE_CLI_PATH must be at most ${GITEE_CLI_PATH_MAX_LENGTH} characters`);
-      else if (CONTROL_CHARS.test(raw)) problems.push('HELUO_GITEE_CLI_PATH must not contain control characters');
-      else if (raw.startsWith('-')) problems.push('HELUO_GITEE_CLI_PATH must not start with a hyphen (it would be read as a flag)');
-      else if (GITEE_SCHEME_LIKE.test(raw)) problems.push('HELUO_GITEE_CLI_PATH must be an executable name or path, not a URL');
-      else if (wrapper !== undefined) problems.push(`HELUO_GITEE_CLI_PATH must not be a ${wrapper} wrapper script`);
-      else gitee[field] = raw;
-      continue;
-    }
-    put(gitee, field, raw);
+  } else {
+    Object.assign(gitee, verifiedGitee.value);
   }
 
   Object.assign(nacos, parseNacosConfig(byKey, problems));
@@ -455,12 +415,18 @@ export function buildConfig(entries) {
     else clientSecret = value;
   }
 
-  const mode = iam.authMode ?? 'public';
-  if (!['public', 'confidential'].includes(mode)) problems.push('HELUO_IAM_AUTH_MODE must be public or confidential');
+  // No default on purpose: a missing mode used to build a public-auth bundle in silence.
+  const mode = iam.authMode;
+  if (mode === undefined) problems.push('HELUO_IAM_AUTH_MODE is required: public or confidential');
+  else if (!['public', 'confidential'].includes(mode)) problems.push('HELUO_IAM_AUTH_MODE must be public or confidential');
+  // A public deployment now states its mode explicitly. The patch carries no
+  // authMode line for it, exactly as before the key became required: public is
+  // the plugin's own default.
+  if (mode === 'public') delete iam.authMode;
   if (mode === 'public') {
     if (iam.clientAuthMethod !== undefined && iam.clientAuthMethod !== 'none') problems.push('public authentication only permits clientAuthMethod=none');
     if (iam.clientSecretRef !== undefined) problems.push('public authentication must not contain HELUO_IAM_CLIENT_SECRET_REF');
-  } else {
+  } else if (mode === 'confidential') {
     if (!['client_secret_basic', 'client_secret_post'].includes(iam.clientAuthMethod)) problems.push('confidential authentication requires HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_basic|client_secret_post');
     if (iam.clientSecretRef === undefined) problems.push('confidential authentication requires HELUO_IAM_CLIENT_SECRET_REF');
   }
@@ -470,7 +436,9 @@ export function buildConfig(entries) {
   for (const field of ['issuer', 'discoveryUrl', 'authorizationEndpoint', 'tokenEndpoint', 'jwksUri', 'revocationEndpoint', 'endSessionEndpoint', 'userInfoEndpoint', 'gatewayConsoleUrl']) {
     const value = iam[field];
     if (value === undefined) continue;
-    if (!isHttpUrl(value, { allowInsecureHttp })) problems.push(`HELUO_IAM_${field.replace(/[A-Z]/gu, (letter) => `_${letter}`).toUpperCase()} must be an https URL (or http with HELUO_IAM_ALLOW_INSECURE_HTTP=true) without userinfo/query/hash`);
+    // The declaration names the key; deriving it from the field spelled userInfoEndpoint wrong.
+    const envKey = Object.keys(IAM_ENV_MAP).find((key) => IAM_ENV_MAP[key] === field);
+    if (!isHttpUrl(value, { allowInsecureHttp })) problems.push(`${envKey} must be an https URL (or http with HELUO_IAM_ALLOW_INSECURE_HTTP=true) without userinfo/query/hash`);
   }
   if (iam.gatewayResource !== undefined && (typeof iam.gatewayResource !== 'string' || iam.gatewayResource.trim() === '')) problems.push('HELUO_IAM_GATEWAY_RESOURCE must be a non-empty string');
   if (iam.redirectPath !== undefined) {
@@ -502,10 +470,22 @@ export function buildConfig(entries) {
   // Run the actual IAM schema shipped with this toolchain; do not mirror its
   // evolving scopes, callback and managed-model constraints in a second schema.
   // Report only known field names, never issue messages that may contain values.
+  // A key declared as required has no default: a blank or missing value is refused
+  // by name instead of producing a bundle that quietly runs without it.
+  for (const declarations of [IAM_PRIVATE_CONFIG, GITEE_PRIVATE_CONFIG]) {
+    for (const [key, entry] of Object.entries(declarations)) {
+      if (entry.required === true && byKey.get(key) === undefined) problems.push(`${key} is required`);
+    }
+  }
   const runtime = validateConfig(iam);
   if (runtime.issues) {
     const fields = new Set(runtime.issues.map((item) => item.path?.[0]).filter((field) => Object.values(IAM_ENV_MAP).includes(field)));
     problems.push(`IAM runtime validation rejected ${fields.size > 0 ? [...fields].sort().join(', ') : 'configuration'}`);
+  }
+  // The file parser also accepts the desktop keys, which only the employee build
+  // reads. Here they would be dropped without a word, so they are refused by name.
+  for (const entry of entries) {
+    if (!MAKER_KEYS.has(entry.key)) problems.push(`${entry.key} is not written by this build step; only the employee package build reads it`);
   }
   if (problems.length > 0) fail('CONFIG_INVALID', `configuration is invalid:\n- ${problems.join('\n- ')}`);
   if (!isLoginConfigured(iam)) {
@@ -825,24 +805,42 @@ function normalizeValidatorNewlines(content) {
   return Buffer.from(content.toString('latin1').replace(/\r\n/gu, '\n'), 'latin1');
 }
 
-/** Bind the maker's validation code to the runtime inside the public artifact. */
-export function assertIamValidatorMatches(entries, { toolRoot } = {}) {
-  for (const name of IAM_VALIDATOR_MODULES) {
-    const entry = entries.find((item) => item.path === `node_modules/@heluo/forge-core-iam/src/${name}`);
+/**
+ * Bind the maker's validation code to the runtime inside the public artifact: the
+ * maker refuses what the shipped plugin would refuse at load time, so the two must
+ * be the same bytes.
+ */
+function assertValidatorMatches(entries, { toolRoot, packageName, modules, code, label }) {
+  for (const name of modules) {
+    const entry = entries.find((item) => item.path === `node_modules/@heluo/${packageName}/src/${name}`);
     const path = toolRoot === undefined
-      ? new URL(`../../packages/forge-core-iam/src/${name}`, import.meta.url)
-      : join(toolRoot, 'packages/forge-core-iam/src', name);
+      ? new URL(`../../packages/${packageName}/src/${name}`, import.meta.url)
+      : join(toolRoot, 'packages', packageName, 'src', name);
     let expected;
     try {
       expected = readFileSync(path);
     } catch {
-      fail('IAM_VALIDATOR_MISMATCH', `IAM runtime validator ${name} is unavailable; use the toolchain paired with the public release`);
+      fail(code, `${label} ${name} is unavailable; use the toolchain paired with the public release`);
     }
     if (!entry?.content || (!expected.equals(entry.content)
       && !normalizeValidatorNewlines(expected).equals(normalizeValidatorNewlines(entry.content)))) {
-      fail('IAM_VALIDATOR_MISMATCH', `IAM runtime validator ${name} differs from the public bundle; use the toolchain paired with the public release`);
+      fail(code, `${label} ${name} differs from the public bundle; use the toolchain paired with the public release`);
     }
   }
+}
+
+/** Bind the maker's IAM validation code to the runtime inside the public artifact. */
+export function assertIamValidatorMatches(entries, { toolRoot } = {}) {
+  assertValidatorMatches(entries, {
+    toolRoot, packageName: 'forge-core-iam', modules: IAM_VALIDATOR_MODULES, code: 'IAM_VALIDATOR_MISMATCH', label: 'IAM runtime validator',
+  });
+}
+
+/** The same binding for the Gitee validator the maker runs directly. */
+export function assertGiteeValidatorMatches(entries, { toolRoot } = {}) {
+  assertValidatorMatches(entries, {
+    toolRoot, packageName: 'forge-plugin-gitee', modules: GITEE_VALIDATOR_MODULES, code: 'GITEE_VALIDATOR_MISMATCH', label: 'Gitee runtime validator',
+  });
 }
 
 /**
@@ -884,6 +882,8 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   const giteeOwner = ownerOf('heluo-gitee');
   const skillsOwner = skillsPatchEntry(entries);
   const hasGiteeConfig = Object.keys(config.gitee ?? {}).length > 0;
+  // Gitee values were validated with this toolchain's copy of the plugin validator.
+  if (hasGiteeConfig) assertGiteeValidatorMatches(entries);
   const hasNacosConfig = Object.keys(config.nacos ?? {}).length > 0;
   const nacosRelease = preflightNacosRelease(entries, config);
   if (iamOwner === undefined || (hasGiteeConfig && giteeOwner === undefined)) {
