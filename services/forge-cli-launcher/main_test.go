@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -592,6 +593,23 @@ func TestDiscardsAuthResultWhileInstallerHoldsRegistry(t *testing.T) {
 	decodeChildResponse(t, code, stdout, stderr)
 	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
 		t.Fatalf("commit lock was not released: %v", err)
+	}
+}
+
+// A published lock is a live write, not a denied one: the commit path must not
+// skip the lock for it. Windows reports the collision as a permission error, so
+// the classification is asserted at the source instead of through the platform.
+func TestAHeldRegistryLockIsNotADeniedWrite(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	newTarget(t, registry, "web")
+	lock := filepath.Join(registry, ".registry.lock")
+	writeFixtureFile(t, filepath.Join(lock, fmt.Sprintf("%d-abcdef", os.Getpid())), []byte{})
+	_, err := lockRegistry(registry)
+	if !errors.Is(err, errLockHeld) {
+		t.Fatalf("a held lock must be reported as held, got %v", err)
+	}
+	if writeDenied(err) {
+		t.Fatalf("a held lock must not read as a denied write: %v", err)
 	}
 }
 
