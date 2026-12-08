@@ -521,7 +521,7 @@ test('浏览器为单 bundle，唯一请求入口和客端状态所有权守卫�
   assert.throws(() => assertClientBundle(code + '\nlocalStorage.setItem("draft", "old");'));
   assert.throws(() => assertClientBundle(code + '\nfetch("/unexpected");'));
   const entry = loadClientEntry(code);
-  assert.equal(entry.id, '@heluo/forge-xiaoyuan');
+  assert.equal(entry.id, '@heluo/forge-plugin-xiaoyuan');
   const required = [];
   const { apply } = entry.factory((id) => { required.push(id); return {}; });
   let section;

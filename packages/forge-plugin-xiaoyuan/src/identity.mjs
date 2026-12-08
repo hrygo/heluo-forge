@@ -5,7 +5,7 @@ import { ChannelError } from './errors.mjs';
 import { populated } from './protocol.mjs';
 
 const BOT_ID = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/u;
-const ENTERPRISE_PACKAGES = ['@heluo/forge-iam', '@heluo/forge-enterprise'];
+const ENTERPRISE_PACKAGES = ['@heluo/forge-core-iam', '@heluo/forge-enterprise-bundle'];
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 function readBotId(filename) {

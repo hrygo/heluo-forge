@@ -2205,10 +2205,10 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
       writeFileSync(join(modDir, 'package.json'), JSON.stringify({ name: pkgName, version }));
       if (pkgName === ENGINEERING_PACKAGE) {
         for (const member of ['devops', 'gitee']) {
-          const target = join(modDir, 'node_modules', '@heluo', `forge-${member}`);
+          const target = join(modDir, 'node_modules', '@heluo', `forge-plugin-${member}`);
           mkdirSync(join(target, 'src'), { recursive: true });
           writeFileSync(join(target, 'src', 'index.mjs'), '');
-          writeFileSync(join(target, 'package.json'), JSON.stringify({ name: `@heluo/forge-${member}`, version }));
+          writeFileSync(join(target, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version }));
         }
       }
       const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
@@ -2220,12 +2220,12 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
     if (args[0] === 'plugin' && args[3] === 'install') {
       const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
       for (const spec of Object.values(manifest.dependencies)) {
-        const match = /^link:\.\/node_modules\/@heluo\/forge-engineering\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
+        const match = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
         if (match === null) continue;
         const link = join(profileDir, 'node_modules', ...match[1].split('/'));
         if (existsSync(link)) continue;
         mkdirSync(dirname(link), { recursive: true });
-        symlinkSync(join(profileDir, 'node_modules', '@heluo', 'forge-engineering', 'node_modules', ...match[1].split('/')), link, 'dir');
+        symlinkSync(join(profileDir, 'node_modules', '@heluo', 'forge-engineering-bundle', 'node_modules', ...match[1].split('/')), link, 'dir');
       }
       return { code: 0, stdout: '', stderr: '' };
     }

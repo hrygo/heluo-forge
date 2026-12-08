@@ -50,10 +50,10 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   expectCode(() => buildEmployeePackage({
     ...options, xiaoyuanEnv: { HELUO_XIAOYUAN_DEV_CONFIG: JSON.stringify(DEV) },
   }), 'DESKTOP_CONFIG_INVALID');
-  mkdirSync(join(root, 'packages', 'forge-enterprise'), { recursive: true });
-  cpSync(join(TOOL_ROOT, 'packages', 'forge-enterprise', 'package.json'),
-    join(root, 'packages', 'forge-enterprise', 'package.json'));
-  for (const slug of ['forge-skills-manager', 'forge-experts', 'forge-xiaoyuan']) {
+  mkdirSync(join(root, 'packages', 'forge-enterprise-bundle'), { recursive: true });
+  cpSync(join(TOOL_ROOT, 'packages', 'forge-enterprise-bundle', 'package.json'),
+    join(root, 'packages', 'forge-enterprise-bundle', 'package.json'));
+  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan']) {
     const source = join(TOOL_ROOT, 'packages', slug);
     const destination = join(root, 'packages', slug);
     const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
@@ -86,7 +86,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   assert.equal(plugin.version, sourceInspection.manifest.packages.find(({ role }) => role === 'enterprise').version);
   const entries = readBundleEntries(join(desktopAssets, plugin.file), { withContent: true });
   const pluginManifest = JSON.parse(entries.find(({ path }) => path === 'package.json').content);
-  assert.equal(pluginManifest.peerDependencies['@heluo/forge-enterprise'], plugin.version);
+  assert.equal(pluginManifest.peerDependencies['@heluo/forge-enterprise-bundle'], plugin.version);
   assert.equal(pluginManifest.exports['./package.json'], './package.json');
   assert.equal(pluginManifest.exports['./locale/*.json'], './locale/*.json');
   for (const [language, title] of [['zh', '小原AI助手'], ['en', 'XiaoYuan AI Assistant']]) {

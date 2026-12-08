@@ -90,7 +90,7 @@ export function writeDesktopReceipts({ employeeManifest, uploadDir, employeeSour
     fail('PACKAGE_INCOMPLETE', `${employeeManifest} must declare boolean clientSecretEmbedded`);
   }
   const xiaoyuanConfigEmbedded = Array.isArray(manifest.packages)
-    && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-xiaoyuan');
+    && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-plugin-xiaoyuan');
   const dir = resolve(uploadDir);
   const targets = readdirSync(dir).filter((name) => INSTALLER_FILE_RE.test(name)).sort();
   if (targets.length === 0) {

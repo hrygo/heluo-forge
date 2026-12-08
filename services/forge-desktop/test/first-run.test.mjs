@@ -276,8 +276,8 @@ test('first run installs the skills manager offline and leaves Xiaoyuan for manu
     beforeSums: ({ dir: root, put, writeSums, entries }) => {
       const manifest = JSON.parse(readFileSync(join(root, 'employee-manifest.json'), 'utf8'));
       manifest.packages.push(
-        { role: 'xiaoyuan', name: '@heluo/forge-xiaoyuan', file: xiaoyuanFile, sha256: sha256Of('xiaoyuan bytes') },
-        { role: 'skills-manager', name: '@heluo/forge-skills-manager', file: skillsFile, sha256: sha256Of('skills bytes') },
+        { role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', file: xiaoyuanFile, sha256: sha256Of('xiaoyuan bytes') },
+        { role: 'skills-manager', name: '@heluo/forge-plugin-skills-manager', file: skillsFile, sha256: sha256Of('skills bytes') },
       );
       put(xiaoyuanFile, 'xiaoyuan bytes');
       put(skillsFile, 'skills bytes');

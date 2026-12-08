@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@heluo/forge-xiaoyuan',
+  id: '@heluo/forge-plugin-xiaoyuan',
   factory(require) {
     // §1 Constants and presentation
     const { createElement: h, useEffect, useRef, useState } = require('react');

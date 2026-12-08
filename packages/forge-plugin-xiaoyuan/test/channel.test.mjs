@@ -118,7 +118,7 @@ function interactionGateway() {
 async function fixture(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'xiaoyuan-test-'));
   const profile = { home: directory, dir: join(directory, 'profile') };
-  if (options.enterpriseBundle) profile.startedBundles = ['@heluo/forge-enterprise'];
+  if (options.enterpriseBundle) profile.startedBundles = ['@heluo/forge-enterprise-bundle'];
   await mkdir(profile.dir);
   const rawConfig = {
     enabled: true, apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://127.0.0.1:6650',
@@ -309,7 +309,7 @@ async function fixture(t, options = {}) {
       if (name === 'typertGateway') return interactions?.gateway;
       if (name === 'iam') return options.withoutIam ? undefined : iam;
       if (name === 'loader') return {
-        entries: () => options.enterpriseEntry ? [{ options: { name: '@heluo/forge-iam', disabled: true } }] : [],
+        entries: () => options.enterpriseEntry ? [{ options: { name: '@heluo/forge-core-iam', disabled: true } }] : [],
       };
       if (name === 'profileContext') return profile;
       if (name === 'forgeCloudDocs') return options.cloudDocs;

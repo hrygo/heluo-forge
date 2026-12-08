@@ -9,8 +9,8 @@ const manifestPath = fileURLToPath(new URL('../package.json', import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export const hasDirectPrivateMember = (profile) => PRIVATE_MEMBERS.some(name => existsSync(join(profile.dir, 'node_modules', name, 'package.json')));
 
-const SUITE_PACKAGE = '@heluo/forge-engineering';
-const SUITE_MEMBERS = Object.freeze(['@heluo/forge-devops', '@heluo/forge-gitee']);
+const SUITE_PACKAGE = '@heluo/forge-engineering-bundle';
+const SUITE_MEMBERS = Object.freeze(['@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee']);
 
 /**
  * The suite's patch rows name its members by package. The installer pins those names to the

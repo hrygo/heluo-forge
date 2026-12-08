@@ -431,7 +431,7 @@ export async function buildSitePackage(input) {
     if (typeof manifest.clientSecretEmbedded !== 'boolean') {
       fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_MANIFEST_FILE} must declare boolean clientSecretEmbedded`);
     }
-    if (Array.isArray(manifest.packages) && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-xiaoyuan')) {
+    if (Array.isArray(manifest.packages) && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-plugin-xiaoyuan')) {
       fail('PRIVATE_XIAOYUAN_CONFIG_EMBEDDED', 'employee assets with private Xiaoyuan configuration are draft-only');
     }
     if (!allowEmbeddedClientSecret && manifest.clientSecretEmbedded !== false) {

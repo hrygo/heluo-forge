@@ -62,7 +62,7 @@ import {
   parseEnvironmentConfig,
   PRIVATE_ENVIRONMENTS_FILE,
   validateConfig as validateXiaoyuanConfig,
-} from '../packages/forge-xiaoyuan/src/config.mjs';
+} from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
 import { buildDelivery } from './release-delivery.mjs';
@@ -272,7 +272,8 @@ function readXiaoyuanDeployment(path, env, output) {
 }
 
 function buildDesktopExtension({ root, content, staging, version, role, xiaoyuan }) {
-  const name = `@heluo/forge-${role}`;
+  // 单体插件层（skills-manager / experts / xiaoyuan）使用 forge-plugin- 前缀；enterprise 角色复用企业底座入口。
+  const name = role === 'enterprise' ? '@heluo/forge-enterprise-bundle' : `@heluo/forge-plugin-${role}`;
   const built = buildBundle({ root, entry: name, destination: join(staging, role), version, enterpriseBaseVersion: version });
   const directory = join(content, `${role}-plugin`);
   const file = join(directory, basename(built.tarball));

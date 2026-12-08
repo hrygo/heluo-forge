@@ -530,7 +530,7 @@ test('managed Desktop accepts only the fixed parsed readiness overlay', (t) => {
 
 test('profile-installed non-official bundles are fingerprinted and reject unsafe patches', (t) => {
   const f = fixture(t, 'heluo-desktop');
-  const expertsName = '@heluo/forge-experts';
+  const expertsName = '@heluo/forge-plugin-experts';
   const mailName = 'dsh-coremail';
   const multiName = 'corp-multi-patch';
   const addBundle = (name, patches) => {

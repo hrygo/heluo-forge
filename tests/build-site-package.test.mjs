@@ -923,7 +923,7 @@ test('writeDesktopReceipts binds installer digests, the employee source and the 
   assert.deepEqual(boundExe.blockmap, { fileName: blockmapName, bytes: blockmapBytes.length, sha256: sha256(blockmapBytes) });
   assert.equal(boundDmg.blockmap, undefined);
 
-  writeFileSync(manifestPath, JSON.stringify({ clientSecretEmbedded: false, packages: [{ name: '@heluo/forge-xiaoyuan' }] }));
+  writeFileSync(manifestPath, JSON.stringify({ clientSecretEmbedded: false, packages: [{ name: '@heluo/forge-plugin-xiaoyuan' }] }));
   assert.throws(() => writeDesktopReceipts({ employeeManifest: manifestPath, uploadDir: boundUploadDir, employeeSource }),
     { code: 'PACKAGE_INCOMPLETE' });
   rmSync(join(boundUploadDir, dmgName));

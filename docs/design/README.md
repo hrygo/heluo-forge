@@ -32,7 +32,7 @@
 | `@heluo/forge-plugin-skills-manager` | Host + Client 插件 | [plugins/forge-skills-manager.md](plugins/forge-skills-manager.md) |
 | `@heluo/forge-enterprise-bundle` | umbrella bundle（通用底座：企业账号与模型） | [plugins/forge-enterprise.md](plugins/forge-enterprise.md) |
 | `@heluo/forge-engineering-bundle` | umbrella bundle（企业研发工具套件） | [plugins/forge-engineering.md](plugins/forge-engineering.md) |
-| `@heluo/forge-xiaoyuan` | Host + Client 插件（小原AI助手通道） | [plugins/forge-xiaoyuan.md](plugins/forge-xiaoyuan.md) |
+| `@heluo/forge-plugin-xiaoyuan` | Host + Client 插件（小原AI助手通道） | [plugins/forge-xiaoyuan.md](plugins/forge-xiaoyuan.md) |
 | `@heluo/forge-gateway` | 配置 bundle | [plugins/forge-gateway.md](plugins/forge-gateway.md) |
 | `@heluo/forge-hindsight` | Host + Client 插件 | [plugins/forge-hindsight.md](plugins/forge-hindsight.md) |
 | `@heluo/forge-core-brand` | 配置 bundle | [plugins/forge-brand.md](plugins/forge-brand.md) |

@@ -82,8 +82,8 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
     writeFileSync(path, JSON.stringify(current));
     run('plugin', '--profile', profile, 'install', '--offline', '--ignore-scripts');
   }
-  if (installed.includes('forge-engineering') && selected.includes('forge-engineering')
-    && existsSync(join(dir, 'node_modules', '@heluo', 'forge-engineering', 'node_modules', '@heluo', 'forge-devops'))) {
+  if (installed.includes('forge-engineering-bundle') && selected.includes('forge-engineering-bundle')
+    && existsSync(join(dir, 'node_modules', '@heluo', 'forge-engineering-bundle', 'node_modules', '@heluo', 'forge-plugin-devops'))) {
     pinMembers();
   }
   // 旧 profile 的形态：成员是 profile 根下的直装副本（0.0.9），没有 link 钉定。
@@ -92,8 +92,8 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   // file: 旧成员、清掉 node_modules 与锁文件后重新解析。
   if (shadowed) {
     const current = JSON.parse(readFileSync(path, 'utf8'));
-    current.dependencies['@heluo/forge-devops'] = `file:${bundles['older-devops'].tarball}`;
-    current.dependencies['@heluo/forge-gitee'] = `file:${bundles['older-gitee'].tarball}`;
+    current.dependencies['@heluo/forge-plugin-devops'] = `file:${bundles['older-devops'].tarball}`;
+    current.dependencies['@heluo/forge-plugin-gitee'] = `file:${bundles['older-gitee'].tarball}`;
     writeFileSync(path, JSON.stringify(current));
     rmSync(join(dir, 'node_modules'), { recursive: true, force: true });
     rmSync(join(dir, 'pnpm-lock.yaml'), { force: true });
@@ -508,8 +508,8 @@ async function verifyNativeDesktopIdentity(fixture, dir, registration, receipt) 
   assert.equal(build.status, 0, build.stderr);
 
   const modules = join(dir, 'node_modules', base, 'node_modules', '@heluo');
-  const { createCredentialStore, createKeychainProvider } = await import(pathToFileURL(join(modules, 'forge-credentials-keychain', 'src', 'index.mjs')));
-  const { DESKTOP_GRANT_KEY } = await import(pathToFileURL(join(modules, 'forge-iam', 'src', 'store.mjs')));
+  const { createCredentialStore, createKeychainProvider } = await import(pathToFileURL(join(modules, 'forge-core-credentials-keychain', 'src', 'index.mjs')));
+  const { DESKTOP_GRANT_KEY } = await import(pathToFileURL(join(modules, 'forge-core-iam', 'src', 'store.mjs')));
   const { directory, service, accountPrefix } = JSON.parse(readFileSync(receipt));
   const credentials = createKeychainProvider(createCredentialStore({ directory }), { service, accountPrefix });
   const subject = 'synthetic-desktop-user';
@@ -543,7 +543,7 @@ for (const { name, profile, overlay, installed = [], allowTelemetry = false, dis
   { name: 'Web before sign-in', profile: 'web', bound: true, verifyLocation: process.platform !== 'win32' },
   { name: 'Web with IAM disabled', profile: 'web', disabledIam: true, bound: false },
   { name: 'managed desktop', profile: 'heluo-desktop', overlay: 'foundation', bound: true },
-  { name: 'managed desktop with optional extension bundles and runtime home writes', profile: 'heluo-desktop', overlay: 'foundation', installed: ['forge-engineering', 'forge-experts'], allowTelemetry: true, bound: true },
+  { name: 'managed desktop with optional extension bundles and runtime home writes', profile: 'heluo-desktop', overlay: 'foundation', installed: ['forge-engineering-bundle', 'forge-plugin-experts'], allowTelemetry: true, bound: true },
   { name: 'desktop with an unrelated overlay', profile: 'heluo-desktop', overlay: 'other', bound: false },
   { name: 'Web with an unusable generation path and custom store', profile: 'web', obstruct: true, bound: false, verifyLocation: process.platform !== 'win32' },
   { name: 'Web retries after a busy first activation', profile: 'web', busy: true, bound: true },
@@ -577,7 +577,7 @@ for (const { name, profile, overlay, installed = [], allowTelemetry = false, dis
       profileRootIdentity: `${BigInt.asUintN(64, dev)}:${BigInt.asUintN(64, ino)}`,
       installRecordSha256: hash(join(dir, INSTALL_RECORD_FILE)),
       node: process.execPath,
-      entrySha256: hash(join(dir, 'node_modules', base, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs')),
+      entrySha256: hash(join(dir, 'node_modules', base, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs')),
     });
     writeFileSync(marker, registration);
     if (obstruct) mkdirSync(activation);
@@ -628,8 +628,8 @@ for (const { name, profile, overlay, installed = [], allowTelemetry = false, dis
         assert.equal(proof.installId, installId);
         assert.equal(proof.bindingId, bindingId);
         assert.equal(proof.inputs[pipeline], hash(pipeline));
-        if (installed.includes('forge-experts')) {
-          const expertsDir = join(dir, 'node_modules', '@heluo', 'forge-experts');
+        if (installed.includes('forge-plugin-experts')) {
+          const expertsDir = join(dir, 'node_modules', '@heluo', 'forge-plugin-experts');
           assert.equal(proof.inputs[join(expertsDir, 'package.json')], hash(join(expertsDir, 'package.json')));
           assert.equal(proof.inputs[join(expertsDir, 'cordis.patch.yml')], hash(join(expertsDir, 'cordis.patch.yml')));
           assert.equal(proof.inputs[join(dirname(dirname(dir)), 'cordis.patch.yml')], null);

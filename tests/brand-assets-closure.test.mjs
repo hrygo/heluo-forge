@@ -133,7 +133,7 @@ test('全仓扩展包图标闭环：所有声明 icon 的现役包均逐字节�
     '@heluo/forge-plugin-gitee',
     '@heluo/forge-plugin-market',
     '@heluo/forge-plugin-skills-manager',
-    '@heluo/forge-xiaoyuan',
+    '@heluo/forge-plugin-xiaoyuan',
   ]);
 
   // 变异反证：任意源资产变动 1 字节，逐字节闭环判据必须失败

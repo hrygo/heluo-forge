@@ -234,7 +234,7 @@ export function inspectEmployeePackage(directory) {
     pluginDirectory: join(root, 'enterprise-plugin'),
     engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
     extensions: packages
-      .filter(({ role, name }) => !['enterprise', 'engineering'].includes(role) && name !== '@heluo/forge-xiaoyuan')
+      .filter(({ role, name }) => !['enterprise', 'engineering'].includes(role) && name !== '@heluo/forge-plugin-xiaoyuan')
       .map(({ file }) => join(root, file)),
   };
 }

@@ -62,7 +62,7 @@ Host 在实例数据目录生成并保存 `botId`，重启时复用。企业登�
 从仓库根目录运行以下命令。测试使用合成身份、消息和工作区。
 
 ```sh
-pnpm --filter @heluo/forge-xiaoyuan test
+pnpm --filter @heluo/forge-plugin-xiaoyuan test
 pnpm check
 ```
 

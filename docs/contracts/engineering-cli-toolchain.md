@@ -22,7 +22,7 @@
 
 ## 1. 目的与边界
 
-研发套件（`@heluo/forge-engineering`）在员工机上依赖三个企业 CLI：
+研发套件（`@heluo/forge-engineering-bundle`）在员工机上依赖三个企业 CLI：
 
 | 包名 | CLI | 作用 |
 |---|---|---|
@@ -30,7 +30,7 @@
 | `@cli-tools/dop` | `dop` | 变更流程 |
 | `@cli-tools/gh` | `gh` | Gitee 代码托管 |
 
-本契约只规定**安装与定位**，并坚持**单版本、单路径**：员工机上一个 CLI 只保留一处生效入口，不为同一工具同时维护 profile 副本与 PATH 副本。三个包不是 DSH 插件模块，不写入 `@heluo/forge-engineering` 的 `dependencies`/`bundledDependencies`，也不进入 `dsh.profile.bundles`。
+本契约只规定**安装与定位**，并坚持**单版本、单路径**：员工机上一个 CLI 只保留一处生效入口，不为同一工具同时维护 profile 副本与 PATH 副本。三个包不是 DSH 插件模块，不写入 `@heluo/forge-engineering-bundle` 的 `dependencies`/`bundledDependencies`，也不进入 `dsh.profile.bundles`。
 
 不在本契约内：三个 CLI 的业务命令、凭据存储格式、离线资产、插件自身的 `forge-iam` 身份门禁。
 
@@ -38,7 +38,7 @@
 
 ### 2.1 触发条件
 
-- 安装/更新 `@heluo/forge-engineering`（含已有安装的每次重跑）时执行；
+- 安装/更新 `@heluo/forge-engineering-bundle`（含已有安装的每次重跑）时执行；
 - 仅当目标 profile 不是 Electron 独占的 `desktop`；`web`、`heluo-desktop` 与普通自管 profile 均适用；
 - `--dry-run`、`--preserve-engineering-state`、`--preserve-native-engineering` 不执行安装，只在结论里给出将执行的命令或“复用”结论。
 

@@ -110,7 +110,7 @@ export const HOST_INSTALL_TIMEOUT_MS = 600_000;
 
 /**
  * 研发套件运行所需的企业 CLI 工具链。安装器把它们作为 profile 的**普通依赖**安装，
- * 不写进 `@heluo/forge-engineering` 的 bundle 依赖：插件的 tarball 自包含（dependencies
+ * 不写进 `@heluo/forge-engineering-bundle` 的 bundle 依赖：插件的 tarball 自包含（dependencies
  * 必须 bundled 且精确版本），而这些包是独立原生进程，需要 postinstall 与 latest 升级。
  *
  * 名称与契约 `docs/contracts/engineering-cli-toolchain.md` 同源。

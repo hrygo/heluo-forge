@@ -8,7 +8,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 包名 / 形态 | `@heluo/forge-policy` · Host 插件（提供 `policy` 服务，不附带独立 Client） |
+| 包名 / 形态 | `@heluo/forge-core-policy` · Host 插件（提供 `policy` 服务，不附带独立 Client） |
 | 职责 | 受控写动作的身份校验与前置审计、一次性收据与执行前复验、确认卡片与决策复用、内容闸、流程闸、凭据存档访问拦截（`store-protection`）、组织信封上限、受保护路径查询、语义开关与 `/policy-audit` 命令 |
 | 不负责 | 不替代服务端鉴权；不拦截未登记的只读工具；不对读动作做统计或审计（`denyUnknownAction` 只拦未登记写）；不维护独立 hook 引擎 |
 | 衔接点 | `tools/pre-execute`、`tools.guard`、`tools/result`、宿主 `userQuestions`、`ctx.commands`、`credentials-store-location`、`policy` 服务 |
@@ -53,7 +53,7 @@
 ## 验证
 
 ```sh
-pnpm --filter @heluo/forge-policy test
+pnpm --filter @heluo/forge-core-policy test
 ```
 
 ## 边界
