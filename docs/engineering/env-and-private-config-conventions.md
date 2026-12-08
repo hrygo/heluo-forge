@@ -97,7 +97,7 @@
 | 小原 | `HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG` | 2 | JSON，内含令牌 | 是 | 是 | 插件包内的 `private-environments.json` |
 | 统一构建 | `HELUO_PUBLIC_LICENSE`、`HELUO_WITH_ENGINEERING` | 2 | 普通配置 | 否 | 是 | 命令行参数 |
 
-Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。这组键只供含 Gitee 行的历史组合包在发布机上出包时使用：员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上。统一构建的两个输入在两个入口都经命令行参数给出，不写入配置文件。
+Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。这组键只供含 Gitee 行的历史组合包在发布机上出包时使用：员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上。Nacos 的账号密码按 [Nacos 技能契约](../contracts/nacos-skills.md)已确认的要求随技能管理器独立包预置，是本文之前已有的例外，不随本文改动。统一构建的两个输入在两个入口都经命令行参数给出，不写入配置文件。
 
 ### 2.3 差距
 
@@ -124,7 +124,7 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 ### 3.2 键名规则
 
 - 格式为 `HELUO_<模块>_<键>`，全部大写，下划线分隔。
-- `<模块>` 取包名去掉作用域、`forge-` 前缀与 `plugin-`、`core-` 层级词后的部分，如 `@heluo/forge-plugin-gitee` 对应 `GITEE`，`@heluo/forge-plugin-devops-workbench` 对应 `DEVOPS_WORKBENCH`。现有键的模块段保持不变。
+- `<模块>` 取包名去掉作用域、`forge-` 前缀与 `plugin-`、`core-` 层级词后的部分，如 `@heluo/forge-plugin-gitee` 对应 `GITEE`，`@heluo/forge-plugin-devops-workbench` 对应 `DEVOPS_WORKBENCH`。层级词不进键名，现有键的模块段保持不变。
 - `<键>` 对应配置字段，字段名转为大写下划线，如 `callbackPort` 对应 `CALLBACK_PORT`。
 - 一个键只对应一个标量取值，不使用 JSON 或其他结构化取值。
 - 键名一经发布保持不变。Secret 的取值读不回，改名等于让管理员重新录入。退役的键列入退役名单，用于对旧配置给出明确报错。
