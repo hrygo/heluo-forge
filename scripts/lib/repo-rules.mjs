@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, dirname, sep } from 'node:path';
 
 import { checkBundleClosure } from './bundle-rules.mjs';
-import { isReleaseSecret } from './release-config.mjs';
+import { CI_SECRET_KEYS, CI_VARIABLE_KEYS, configTemplateProblems, isReleaseSecret, runtimeReadsOfReleaseKeys } from './release-config.mjs';
 import { HOST_PATH, SECRETS } from './sensitive-patterns.mjs';
 
 const REQUIRED = [
@@ -167,6 +167,7 @@ const RELEASE_TRIGGERS = ['push:', "tags: ['v*']", 'workflow_dispatch:'];
 const SECRET_REFERENCE = /\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}/gu;
 // A whole line that is one `NAME: ${{ secrets.NAME }}` mapping and nothing else.
 const SECRET_MAPPING = /^\s*[A-Za-z_][A-Za-z0-9_]*:\s*\$\{\{\s*secrets\.[A-Za-z0-9_]+\s*\}\}\s*$/u;
+const VARIABLE_REFERENCE = /\bvars\.([A-Za-z0-9_]+)/gu;
 
 const indentOf = (line) => line.length - line.trimStart().length;
 const isComment = (line) => line.trim().startsWith('#');
@@ -299,7 +300,10 @@ export function checkReleaseBundleWorkflow(lines) {
   // Configuration reaches a step as an environment variable under `env:`, in
   // the configuration list, and nothing more: an expression expanded anywhere
   // else lands in the script text, the command line or the logs.
+  const mappedSecrets = new Set();
+  const referencedVariables = new Set();
   for (const [index, line] of lines.entries()) {
+    for (const match of line.matchAll(VARIABLE_REFERENCE)) referencedVariables.add(match[1]);
     const names = [...line.matchAll(SECRET_REFERENCE)];
     if (names.length === 0) continue;
     if (SECRET_MAPPING.test(line) === false) {
@@ -310,10 +314,23 @@ export function checkReleaseBundleWorkflow(lines) {
       problems.push(`${label} line ${index + 1} references a secret outside the configuration list`);
       continue;
     }
+    for (const match of names) mappedSecrets.add(match[1]);
     const ancestors = ancestorsOf(lines, index);
     if (ancestors[0] !== 'env' || ancestors.includes('run') || ancestors.includes('with')) {
       problems.push(`${label} line ${index + 1} must map secrets through an env: block`);
     }
+  }
+  // The mapped set and the declared set are one set. A declared key without a
+  // mapping could only be set from a release machine, and a mapping without a
+  // declaration has no documented landing place (refused above).
+  for (const name of CI_SECRET_KEYS) {
+    if (!mappedSecrets.has(name)) problems.push(`${label} does not map the declared configuration secret ${name}`);
+  }
+  for (const name of referencedVariables) {
+    if (!CI_VARIABLE_KEYS.includes(name)) problems.push(`${label} references a variable outside the configuration list: ${name}`);
+  }
+  for (const name of CI_VARIABLE_KEYS) {
+    if (!referencedVariables.has(name)) problems.push(`${label} does not read the declared configuration variable ${name}`);
   }
   return problems;
 }
@@ -462,6 +479,11 @@ export function checkRepo(root) {
     if (size > 5 * 1024 * 1024) errors.push(`repo: ${path} exceeds 5 MiB`);
     if (!TEXT_EXTENSIONS.test(path)) continue;
     const text = readFileSync(full, 'utf8');
+    if (/^(?:packages|services)\/[^/]+\/src\/[^/]+\.(?:mjs|js|ts|go)$/u.test(path)) {
+      for (const key of runtimeReadsOfReleaseKeys(text)) {
+        errors.push(`repo: ${path} reads the release configuration key ${key} at run time; only the build tools read it`);
+      }
+    }
     text.split('\n').forEach((line, index) => {
       if (line.includes(ALLOW_MARKER)) return;
       if (HOST_PATH.test(line)) {
@@ -473,6 +495,12 @@ export function checkRepo(root) {
         }
       }
     });
+  }
+
+  // The configuration file template is the human view of the same declarations.
+  const configTemplate = join(root, 'deploy/private-bundle.env.example');
+  if (existsSync(configTemplate)) {
+    errors.push(...configTemplateProblems(readFileSync(configTemplate, 'utf8')).map((problem) => `repo: ${problem}`));
   }
 
   checkBundleClosure(root, errors);

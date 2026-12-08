@@ -24,7 +24,10 @@ name: release-bundle
 # The configuration lives in Environment secrets of the `release-bundle`
 # environment rather than in repository secrets: only the job that receives
 # the mapped inputs can read them. GitHub waits for deployment approval when
-# required reviewers are configured. Repository settings:
+# required reviewers are configured. The mapped set equals the keys the
+# packages declare for CI (`src/private-config.mjs`); `node scripts
+# env-contract.mjs report` lists them and `check:repo` refuses a drift in
+# either direction. Repository settings:
 #   - its deployment branches and tags: restrict to the tag pattern `v*`;
 #   - variables: `HELUO_PUBLIC_LICENSE` (the declared license of the build),
 #     `HELUO_WITH_ENGINEERING` (`true` to add the engineering extension),
@@ -106,6 +109,20 @@ jobs:
           HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
           HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
           HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
+          # Optional IAM keys. A secret that is not set arrives empty and is skipped.
+          HELUO_IAM_AUTHORIZATION_ENDPOINT: ${{ secrets.HELUO_IAM_AUTHORIZATION_ENDPOINT }}
+          HELUO_IAM_TOKEN_ENDPOINT: ${{ secrets.HELUO_IAM_TOKEN_ENDPOINT }}
+          HELUO_IAM_JWKS_URI: ${{ secrets.HELUO_IAM_JWKS_URI }}
+          HELUO_IAM_USERINFO_ENDPOINT: ${{ secrets.HELUO_IAM_USERINFO_ENDPOINT }}
+          HELUO_IAM_END_SESSION_ENDPOINT: ${{ secrets.HELUO_IAM_END_SESSION_ENDPOINT }}
+          HELUO_IAM_PROFILE_FIELDS: ${{ secrets.HELUO_IAM_PROFILE_FIELDS }}
+          HELUO_IAM_REDIRECT_PATH: ${{ secrets.HELUO_IAM_REDIRECT_PATH }}
+          HELUO_IAM_POST_LOGOUT_REDIRECT_URI: ${{ secrets.HELUO_IAM_POST_LOGOUT_REDIRECT_URI }}
+          HELUO_IAM_GATEWAY_RESOURCE: ${{ secrets.HELUO_IAM_GATEWAY_RESOURCE }}
+          HELUO_IAM_GATEWAY_CONSOLE_URL: ${{ secrets.HELUO_IAM_GATEWAY_CONSOLE_URL }}
+          HELUO_IAM_DEFAULT_MODEL: ${{ secrets.HELUO_IAM_DEFAULT_MODEL }}
+          HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS: ${{ secrets.HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS }}
+          HELUO_IAM_MODEL_STREAM_MAX_RETRIES: ${{ secrets.HELUO_IAM_MODEL_STREAM_MAX_RETRIES }}
           HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
           HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
           HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}

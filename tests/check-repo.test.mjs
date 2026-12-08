@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { checkRepo } from '../scripts/lib/repo-rules.mjs';
+import { CI_SECRET_KEYS } from '../scripts/lib/release-config.mjs';
 
 const WORKFLOW = `name: check
 on:
@@ -307,8 +308,10 @@ test('workflow without read-only permissions is rejected', () => {
 });
 
 // The unified build is the one workflow that may write to the repository. The
-// fixture is its admitted shape; every case below changes exactly one thing.
-const RELEASE_BUNDLE = `name: release-bundle
+// fixture is its admitted shape, assembled from the live declarations so that a key
+// added to a declaration is mapped here without editing this file; every case below
+// changes exactly one thing.
+const releaseBundleWorkflow = () => `name: release-bundle
 on:
   push:
     tags: ['v*']
@@ -327,16 +330,16 @@ jobs:
           persist-credentials: false
       - name: Build the employee package
         env:
-          HELUO_IAM_CLIENT_ID: \${{ secrets.HELUO_IAM_CLIENT_ID }}
-          HELUO_IAM_CLIENT_SECRET: \${{ secrets.HELUO_IAM_CLIENT_SECRET }}
-          HELUO_XIAOYUAN_DEV_CONFIG: \${{ secrets.HELUO_XIAOYUAN_DEV_CONFIG }}
-          HELUO_XIAOYUAN_OA_CONFIG: \${{ secrets.HELUO_XIAOYUAN_OA_CONFIG }}
+          HELUO_PUBLIC_LICENSE: \${{ vars.HELUO_PUBLIC_LICENSE }}
+          WITH_ENGINEERING: \${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
+${CI_SECRET_KEYS.map((key) => `          ${key}: \${{ secrets.${key} }}`).join('\n')}
         run: node scripts/build-employee-package.mjs
       - name: Attach to the draft Release
         env:
           GH_TOKEN: \${{ github.token }}
         run: node scripts/upload-draft-release.mjs
 `;
+const RELEASE_BUNDLE = releaseBundleWorkflow();
 
 test('release-bundle is admitted under its narrow conditions and nothing else', () => {
   const root = fixture();
@@ -390,14 +393,25 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     );
     rejected(script, /through an env: block/);
     // `with:` inputs are expression expansion, not environment variables.
-    rejected(RELEASE_BUNDLE.replace('        env:\n          HELUO_IAM_CLIENT_ID', '        with:\n          HELUO_IAM_CLIENT_ID'), /through an env: block/);
+    rejected(RELEASE_BUNDLE.replace('        env:\n          HELUO_PUBLIC_LICENSE', '        with:\n          HELUO_PUBLIC_LICENSE'), /through an env: block/);
     // A secret outside the configuration list has no documented injection target.
-    rejected(RELEASE_BUNDLE.replace('secrets.HELUO_IAM_CLIENT_SECRET }}', 'secrets.HELUO_GITEE_HOST }}'), /outside the configuration list/);
+    rejected(RELEASE_BUNDLE.replace('secrets.HELUO_IAM_CLIENT_SECRET }}', 'secrets.HELUO_NOT_DECLARED }}'), /outside the configuration list/);
     // Skill Manager has its own package configuration, outside employee jobs.
     for (const key of ['SERVER_URL', 'NAMESPACE_ID', 'USERNAME', 'PASSWORD', 'TIMEOUT_MS']) {
       rejected(RELEASE_BUNDLE.replace('HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}',
         `HELUO_NACOS_${key}: \${{ secrets.HELUO_NACOS_${key} }}`), /outside the configuration list/);
     }
+    // The other direction: a declared key without a mapping could only be set from a
+    // release machine, which is what left the explicit-endpoint login mode unbuildable from CI.
+    const dropped = CI_SECRET_KEYS.at(-1);
+    const droppedLine = '          ' + dropped + ': ${{ secrets.' + dropped + ' }}\n';
+    rejected(releaseBundleWorkflow().replace(droppedLine, ''), new RegExp(`does not map the declared configuration secret ${dropped}`));
+    // The same holds for a key a later change mapped: its declaration is what admits it.
+    const zoneLine = '          HELUO_NETWORK_ZONE_DEV_DOP: ${{ secrets.HELUO_NETWORK_ZONE_DEV_DOP }}\n';
+    rejected(releaseBundleWorkflow().replace(zoneLine, ''), /does not map the declared configuration secret HELUO_NETWORK_ZONE_DEV_DOP/);
+    // Variables are declared the same way, whichever expression reads them.
+    rejected(RELEASE_BUNDLE.replace('vars.HELUO_WITH_ENGINEERING', 'vars.WITH_ENGINEERING'), /references a variable outside the configuration list: WITH_ENGINEERING/);
+    rejected(RELEASE_BUNDLE.replace("WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}", 'WITH_ENGINEERING: false'), /does not read the declared configuration variable HELUO_WITH_ENGINEERING/);
     // The exception is bound to the one file: the same text under another name is not admitted.
     rmSync(join(root, path));
     write(root, '.github/workflows/other-release.yml', RELEASE_BUNDLE);

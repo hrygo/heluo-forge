@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
+import { GITEE_VALIDATOR_MODULES } from '../../scripts/lib/private-bundle.mjs';
 
 export const TOOL_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -115,6 +116,10 @@ export function publicTarball(name = '@heluo/forge-enterprise-bundle', { skills 
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((module) => ({
       path: `node_modules/@heluo/forge-core-iam/src/${module}`,
       body: readFileSync(join(TOOL_ROOT, 'packages/forge-core-iam/src', module)),
+    })),
+    ...GITEE_VALIDATOR_MODULES.map((module) => ({
+      path: `node_modules/@heluo/forge-plugin-gitee/src/${module}`,
+      body: readFileSync(join(TOOL_ROOT, 'packages/forge-plugin-gitee/src', module)),
     })),
   ]);
 }
