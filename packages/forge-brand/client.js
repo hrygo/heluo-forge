@@ -2,8 +2,8 @@
  * `@heluo/forge-brand` — Browser 单文件客户端插件（CORP-DSH-DESIGN-006）。
  *
  * 做两件事：
- *   1. 品牌位：按区域定制侧栏品牌锁标、首页右侧整体品牌锁标（底座化小原徽章 + 「原启新境 · 智能工作台」
- *      + 「小原 Work」）与首页帧层（河洛苍螭蛇形游动双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
+ *   1. 品牌位：按区域定制侧栏品牌锁标、首页右侧整体品牌锁标（底座化小原徽章 + 「原启新境」
+ *      + 玻璃拟态「✦ 小原 Work」胶囊 + 「全场景企业智能工作平台」）与首页帧层（河洛苍螭蛇形游动双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
  *   2. 页面身份：把文档标题、图标链接与 Web 应用清单接到小原 Work 身份上，卸载时原样还原。
  *
  * 严格约束：单文件、零相对 ESM import/export、无构建步骤，只 `require('react')` 取宿主 React。
@@ -3948,7 +3948,7 @@ window.__ModuleLoader__.load({
               ),
               h(
                 'span',
-                { className: 'heluo-hero-badge-brand' },
+                { className: 'heluo-hero-badge-brand', 'aria-label': PRODUCT_NAME },
                 '小原',
                 h('span', { className: 'heluo-hero-badge-work' }, 'Work'),
               ),
