@@ -42,6 +42,8 @@ async function startMock(t, overrides = {}) {
   delete env.MOCK_IAM_INTERACTIVE;
   delete env.MOCK_IAM_ACCESS_TTL_SECONDS;
   delete env.MOCK_IAM_CLIENT_SECRET;
+  delete env.MOCK_IAM_LOG;
+  delete env.MOCK_IAM_PRINT_CONFIG;
   const child = spawn(process.execPath, [SCRIPT], {
     env: {
       ...env,
@@ -54,10 +56,61 @@ async function startMock(t, overrides = {}) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   t.after(() => child.kill('SIGKILL'));
-  return { iamPort, gatewayPort };
+  return { iamPort, gatewayPort, child };
 }
 
 const b64 = (value) => Buffer.from(value).toString('base64url');
+
+test('模拟 IAM 在带路径前缀的 well-known 地址发布同一 Discovery', { timeout: 15_000 }, async (t) => {
+  const { iamPort } = await startMock(t);
+  const issuer = `http://127.0.0.1:${iamPort}`;
+  const discovery = await (await waitFor(`${issuer}/esc-sso/oidc/.well-known/openid-configuration`)).json();
+  assert.equal(discovery.issuer, issuer);
+  assert.equal(discovery.token_endpoint, `${issuer}/token`);
+  assert.equal(discovery.jwks_uri, `${issuer}/jwks`);
+});
+
+test('MOCK_IAM_PRINT_CONFIG 输出制作期配置块且不启动监听', { timeout: 10_000 }, () => {
+  const result = spawnSync(process.execPath, [SCRIPT], {
+    env: {
+      ...process.env,
+      MOCK_IAM_PRINT_CONFIG: '1',
+      MOCK_IAM_HOSTNAME: 'iam.forge.test',
+      MOCK_IAM_PORT: '19599',
+      MOCK_GATEWAY_PORT: '19600',
+      MOCK_IAM_CLIENT_SECRET: 'mock-local-secret',
+    },
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /HELUO_IAM_AUTH_MODE=confidential/u);
+  assert.match(result.stdout, /HELUO_IAM_DISCOVERY_URL=http:\/\/iam\.forge\.test:19599\/\.well-known\/openid-configuration/u);
+  assert.match(result.stdout, /HELUO_IAM_MANAGED_MODELS_BASE_URL=http:\/\/127\.0\.0\.1:19600\/v1/u);
+  assert.match(result.stdout, /已打包交付包：包内显式值优先于运行时环境变量/u);
+  assert.doesNotMatch(result.stdout, /mock IAM\s+http/u);
+});
+
+test('MOCK_IAM_LOG 按请求输出单行证据', { timeout: 15_000 }, async (t) => {
+  const { iamPort, child } = await startMock(t, { MOCK_IAM_LOG: '1' });
+  const lines = [];
+  child.stdout.on('data', (chunk) => {
+    lines.push(...String(chunk).split(/\r?\n/u).filter(Boolean));
+  });
+  const issuer = `http://127.0.0.1:${iamPort}`;
+  await waitFor(`${issuer}/.well-known/openid-configuration`);
+  await waitFor(`${issuer}/jwks`);
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && !lines.some((line) => /^iam GET \/jwks 200 \d+ms$/u.test(line))) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.ok(
+    lines.some((line) => /^iam GET \/\.well-known\/openid-configuration 200 \d+ms$/u.test(line)),
+    `未收到 Discovery 请求日志：${lines.join(' | ')}`,
+  );
+  assert.ok(lines.some((line) => /^iam GET \/jwks 200 \d+ms$/u.test(line)), '未收到 JWKS 请求日志');
+  assert.ok(!lines.some((line) => /at-|rt-/u.test(line)), '日志不应包含令牌');
+});
 
 test('模拟 IAM 通过静态 hosts 域名发布 Discovery', { timeout: 15_000 }, async (t) => {
   const { iamPort } = await startMock(t, { MOCK_IAM_HOSTNAME: 'iam.forge.test' });

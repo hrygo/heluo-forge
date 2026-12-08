@@ -98,6 +98,27 @@ HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
 | `MOCK_IAM_INTERACTIVE` | 未设置 | 设为 `1` 时启用登录和 MFA 表单及独立业务浏览器入口 |
 | `MOCK_IAM_ACCESS_TTL_SECONDS` | `3600` | 模拟访问令牌有效期，单位为秒 |
 | `MOCK_IAM_CLIENT_SECRET` | 未设置 | 机密客户端测试用的合成值，支持 `client_secret_basic` 和 `client_secret_post` |
+| `MOCK_IAM_LOG` | 未设置 | 设为 `1` 时按请求输出单行日志（方法、路径、状态、耗时），不含查询凭据与请求体 |
+| `MOCK_IAM_PRINT_CONFIG` | 未设置 | 设为 `1` 或传 `--print-config` 时只输出制作期配置块，不监听端口 |
+
+Discovery 也接受任意以 `/.well-known/openid-configuration` 结尾的路径，例如交付包中带前缀的 `/esc-sso/oidc/.well-known/openid-configuration`。无论请求路径如何，文档里的授权、换票与 JWKS 端点都指向发布 issuer 的根路径。
+
+端口、客户端 ID 与认证模式确定后，用 `MOCK_IAM_PRINT_CONFIG=1` 或 `--print-config` 让脚本输出对应的配置块，避免手工改写端口时不同步：
+
+```sh
+node scripts/probe/mock-iam-gateway.mjs --print-config
+```
+
+### 配置来源与运行期覆盖
+
+`HELUO_IAM_*` 是**制作期**输入：私有包制作脚本把它们烘焙进交付包的 `cordis.patch.yml`。已打包交付包中这些显式值优先于运行期环境变量，只改进程环境（例如 Windows 的 `setx` 或当前 PowerShell 会话）不会让应用改指向模拟服务，登录会直接以 `IAM_UNREACHABLE` 失败。
+
+让已打包交付包指向模拟服务有两种做法。
+
+- **制作期**：按下面给出的配置块重新制包，随包资产与安装器的预置逻辑会一并带上模拟地址。
+- **运行期**：在目标 profile 的用户补丁层 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml` 增加 `- id: heluo-iam` 条目，字段与交付包中的同名条目保持一致，只把 `discoveryUrl` 和 `managedModels.baseURL` 改为模拟服务地址；写入前备份原文件，改完重启应用。该覆盖只影响模拟验收，不改变交付包内的资产。
+
+切换 `public` 与 `confidential` 模式后，旧的授权记录会因客户端认证上下文不匹配而报 `IAM_CLIENT_AUTH_CONTEXT_INVALID`，重新登录一次即可；登录完成前执行 `client-secret set` 会被绑定门禁以 `IAM_CLI_BINDING_MISMATCH` 拒绝，机密模式的合成密钥须随包预置或由安装器预置，不能在登录前用 CLI 补写。
 
 ### 使用静态 hosts 域名
 
@@ -131,7 +152,7 @@ curl --fail --include http://iam.forge.test:5599/jwks
 
 两个请求应返回 HTTP 200。Discovery 的 `issuer` 和各 IAM 端点应使用启动时发布的主机名与端口，JWKS 应包含 RS256 公钥。
 
-用以下键生成独立测试配置文件，字段说明见[私版打包配置模板](../../../deploy/private-bundle.env.example)。Discovery 提供 issuer 和 IAM 端点，`public` 模式使用无密钥换票。默认回环模式或改用其他端口时，同步修改 Discovery URL。
+下面是制作期配置块，字段说明见[私版打包配置模板](../../../deploy/private-bundle.env.example)；也可由 `--print-config` 按当前端口生成。Discovery 提供 issuer 和 IAM 端点，`public` 模式使用无密钥换票。默认回环模式或改用其他端口时，同步修改 Discovery URL 与网关地址。
 
 ```dotenv
 HELUO_IAM_AUTH_MODE=public

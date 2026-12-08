@@ -97,7 +97,7 @@ node scripts/probe/check-teamflow-journal-roots.mjs --journal <journal.json> --r
 ## 4. SSE 心跳与模拟 IAM / 网关
 
 - **SSE 心跳看门狗**：`node scripts/probe/sse-heartbeat-probe.mjs --heartbeat-ms 15000 --first-token-ms 70000`（可用 `--pi-ai` / `PI_AI_DIR` 指定宿主 `@earendil-works/pi-ai`），用于验证 `: ping` 注释行不产生解析事件、不会重置 `streamIdleTimeoutMs`。
-- **模拟 IAM 与模型网关**：`mock-iam-gateway.mjs` 跨平台提供回环模拟 IdP 与模型网关；macOS Apple Silicon 可运行 `bash scripts/probe/run-desktop-iam-uat.sh <dmg>`。完整参数与验收步骤见[IAM 本地模拟验收指南](../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)与[桌面内登录指南](../../packages/forge-iam/docs/local-mock-testing.md#桌面内登录与业务浏览器会话)。
+- **模拟 IAM 与模型网关**：`mock-iam-gateway.mjs` 跨平台提供回环模拟 IdP 与模型网关；macOS Apple Silicon 可运行 `bash scripts/probe/run-desktop-iam-uat.sh <dmg>`。`MOCK_IAM_LOG=1` 输出逐请求日志、`--print-config` 输出制作期配置块、Discovery 兼容带路径前缀的 well-known 地址；完整参数与验收步骤见[IAM 本地模拟验收指南](../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)与[桌面内登录指南](../../packages/forge-iam/docs/local-mock-testing.md#桌面内登录与业务浏览器会话)。
 
 ---
 

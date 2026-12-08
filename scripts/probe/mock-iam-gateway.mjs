@@ -17,9 +17,12 @@
  *   MOCK_IAM_INTERACTIVE        设为 1 时显示合成登录及 MFA 表单
  *   MOCK_IAM_ACCESS_TTL_SECONDS 默认 3600
  *   MOCK_IAM_CLIENT_SECRET      可选合成客户端凭据（Basic / POST）
+ *   MOCK_IAM_LOG                设为 1 时按请求输出单行日志（方法、路径、状态、耗时）
+ *   MOCK_IAM_PRINT_CONFIG       设为 1 或传 --print-config 时只输出配置块，不监听端口
  *
  * 能力：Discovery、授权码 + PKCE S256、RS256 ID Token 与 JWKS、刷新轮换、撤销
  * （POST 表单与 D1 的 GET ?access_token= 两种），以及 /v1/models、流式对话。
+ * Discovery 也接受带路径前缀的 well-known 地址，便于复现交付包里的发现地址形态。
  */
 
 import { createServer } from 'node:http';
@@ -44,7 +47,38 @@ if (IAM_HOSTNAME.length > 253 || !hostnamePattern.test(IAM_HOSTNAME) || !URL.can
   throw new Error('MOCK_IAM_HOSTNAME 必须是 ASCII 主机名，端口由 MOCK_IAM_PORT 配置');
 }
 const ISSUER = `http://${IAM_HOSTNAME}:${IAM_PORT}`;
+const WELL_KNOWN = '/.well-known/openid-configuration';
+const LOG_REQUESTS = process.env.MOCK_IAM_LOG === '1';
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
+
+// 制作期输入，供私有包烘焙进 cordis.patch.yml。已打包交付包里的显式值优先于运行时环境变量，
+// 所以这里同时提示运行期改指向的实际做法，避免把这段配置当成运行时开关。
+if (process.env.MOCK_IAM_PRINT_CONFIG === '1' || process.argv.includes('--print-config')) {
+  const authMode = CLIENT_SECRET ? 'confidential' : 'public';
+  process.stdout.write([
+    '# 单机模拟配置（制作期输入，随包烘焙进 cordis.patch.yml）。',
+    '# 已打包交付包：包内显式值优先于运行时环境变量，改指向见《IAM 本地模拟验收指南》。',
+    `HELUO_IAM_AUTH_MODE=${authMode}`,
+    `HELUO_IAM_CLIENT_ID=${CLIENT_ID}`,
+    `HELUO_IAM_DISCOVERY_URL=${ISSUER}${WELL_KNOWN}`,
+    'HELUO_IAM_ALLOW_INSECURE_HTTP=true',
+    `HELUO_IAM_MANAGED_MODELS_BASE_URL=http://127.0.0.1:${GW_PORT}/v1`,
+    'HELUO_IAM_DEFAULT_PROVIDER=enterprise',
+    'HELUO_IAM_DEFAULT_MODEL=mock-chat-1',
+    '',
+  ].join('\n'));
+  process.exit(0);
+}
+
+// 目标机取证用：按请求输出一行（侧别、方法、路径、状态、耗时），不记录查询凭据与请求体。
+const logRequests = (side, server) => server.on('request', (req, res) => {
+  if (!LOG_REQUESTS) return;
+  const started = Date.now();
+  res.on('finish', () => {
+    const path = new URL(req.url ?? '/', ISSUER).pathname;
+    console.log(`${side} ${req.method} ${path} ${res.statusCode} ${Date.now() - started}ms`);
+  });
+});
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'mock-key-1', use: 'sig', alg: 'RS256' };
@@ -192,7 +226,7 @@ function clearBrowserSession(req, res) {
 
 const iam = createServer(async (req, res) => {
   const url = new URL(req.url, ISSUER);
-  if (url.pathname === '/.well-known/openid-configuration') {
+  if (url.pathname.endsWith(WELL_KNOWN)) {
     return send(res, 200, {
       issuer: ISSUER,
       authorization_endpoint: `${ISSUER}/authorize`,
@@ -324,6 +358,8 @@ const gateway = createServer(async (req, res) => {
   send(res, 404, { error: 'not_found' });
 });
 
+logRequests('iam', iam);
+logRequests('gw', gateway);
 iam.listen(IAM_PORT, '127.0.0.1', () => console.log(`mock IAM      ${ISSUER}`));
 gateway.listen(GW_PORT, '127.0.0.1', () => console.log(`mock gateway  http://127.0.0.1:${GW_PORT}/v1`));
 
