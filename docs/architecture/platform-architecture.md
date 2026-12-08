@@ -29,7 +29,7 @@
 
 ## 1. 背景与目标
 
-河洛 · Heluo Forge 是工程项目。面向员工的产品为「小原 Work（XiaoYuan Work）」，应用内 AI 助手名为「小原」。跨端命名和员工体验见[产品品牌与员工体验规范](product-brand-and-employee-experience.md)。
+河洛 · Heluo Forge 是工程项目。面向员工的产品为「小原 Work」，应用内 AI 助手名为「小原」。跨端命名和员工体验见[产品品牌与员工体验规范](product-brand-and-employee-experience.md)。
 
 企业研发体系由五个域组成，本方案回答的是“每个域用什么插件形态承接、边界在哪、失败时怎么办”。一期面向 3 个部门共 800 名研发人员（Windows 与银河麒麟 aarch64 各占 50%），采用“每人一套 DSH”形态落地。
 
@@ -646,7 +646,7 @@ heluo-forge/
 | 术语 | 全称 / 说明 |
 |---|---|
 | 河洛 · Heluo Forge | 河洛企业级智能研发平台，工程标识 `heluo-forge`，基于 DSH 与企业插件体系构建 |
-| 小原 Work（XiaoYuan Work） | 员工产品品牌与应用入口名，适用触点见[产品品牌与员工体验规范](product-brand-and-employee-experience.md) |
+| 小原 Work | 员工产品品牌与应用入口名，适用触点见[产品品牌与员工体验规范](product-brand-and-employee-experience.md) |
 | 小原 | 小原 Work 中的 AI 助手与角色形象 |
 | DSH | DeepSeek Harness，本方案的宿主运行时 |
 | IAM | 企业统一身份认证系统 |

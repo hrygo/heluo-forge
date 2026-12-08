@@ -9,7 +9,7 @@ description: 端到端制作小原 Work 系列 16:9 电影级宣传片。覆盖�
 
 ## 品牌与母带硬性红线
 
-- **主品牌唯一名称**：**小原 Work（XiaoYuan Work）**；子品牌按官方规范命名（如「小原智囊 · XiaoYuan Crew」「小原 Code」）。严禁出现 `小原办公`、`小原work`、`小原Work`、`小芳办公` 或未授权行业词。
+- **主品牌唯一名称**：**小原 Work**；子品牌按官方规范命名（如「小原 Crew · XiaoYuan Crew」「小原 Code」）。严禁出现 `小原办公`、`小原work`、`小原Work`、`小芳办公` 或未授权行业词。
 - **官方无损资产**：主标固定使用 `docs/assets/branding/cyber-long/primary/lockup-horizontal-light.png`，子品牌与组件图标取自 `docs/assets/branding/cyber-long/`；系列尾板底图 `scripts/promo-kit/assets/outro-family-16x9.png` 随仓库交付；系列 BGM（`scripts/promo-kit/assets/blueprints-of-ambition.m4a`，*Blueprints of Ambition*）不入库，首次使用运行 `bash scripts/promo-kit/fetch_assets.sh` 从分享链接获取（链接与校验值见 `scripts/promo-kit/assets/README.md`）。`project.json` 用 `@kit/assets/<文件名>` 引用，Python 渲染脚本用 `promo_kit.assets` 常量；`build_master.sh` 会自动做前置存在性校验。严禁重绘畸变或给透明图标硬加廉价纯色圆底。
 - **母带技术标准**：`1920×1080`（16:9）、`30fps`、`BT.709`、`48kHz Stereo`、综合响度 `-16 LUFS`（`TP -1.5 dBTP`）、`+faststart`；固定交付字幕母带（`*-zh-1080p.mp4`）与无字幕净版（`*-clean-1080p.mp4`），并通过 `E00` 0.40s 首帧封面 + MP4 `attached_pic` 双保险确保微信/企微封面正确显示。
 

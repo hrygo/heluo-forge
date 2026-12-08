@@ -1,6 +1,6 @@
 # 小原 Work 外观
 
-提供小原 Work（XiaoYuan Work）的显示名称、Logo、主色、默认主题、页脚及支持链接。「河洛 · Heluo Forge」是工程项目名。
+提供小原 Work的显示名称、Logo、主色、默认主题、页脚及支持链接。「河洛 · Heluo Forge」是工程项目名。
 
 ## 主要能力
 

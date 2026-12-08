@@ -160,7 +160,8 @@ function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
       padding-bottom: 18px; margin-bottom: 20px; border-bottom: 1px solid var(--dsw-alias-border-l2);
     }
     .brand-name { font-size: 18px; font-weight: 750; color: var(--dsw-alias-label-primary); white-space: nowrap; }
-    .brand-name small { font-size: .65em; color: var(--dsw-alias-label-secondary); }
+    .brand-name .brand-work { font-weight: 700; color: #1D4ED8; letter-spacing: -.01em; }
+    @media (prefers-color-scheme: dark) { .brand-name .brand-work { color: #60A5FA; } }
     .top {
       display: flex; align-items: center; gap: 12px;
     }
@@ -197,7 +198,7 @@ function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
 </head>
 <body>
   <main>
-    <div class="brand-bar"><span class="brand-name">小原 <small>Work</small></span><span class="pill">${badgeText}</span></div>
+    <div class="brand-bar"><span class="brand-name">小原 <span class="brand-work">Work</span></span><span class="pill">${badgeText}</span></div>
     <div class="top">
       <div class="status${success ? '' : ' error'}" aria-hidden="true"><svg viewBox="0 0 24 24">${symbol}</svg></div>
       <h1>${title}</h1>

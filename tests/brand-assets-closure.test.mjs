@@ -155,7 +155,7 @@ test('产品手册内嵌的产品全景蓝图与源文件一致', () => {
   );
 });
 
-test('公开品牌清单、双语字标与锁标使用小原 Work', () => {
+test('公开品牌清单、主字标与锁标使用小原 Work 且全部转曲无活体字体依赖', () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
   assert.equal(manifest.brand, '小原 Work');
   assert.equal(manifest.brandEn, 'XiaoYuan Work');
@@ -164,12 +164,12 @@ test('公开品牌清单、双语字标与锁标使用小原 Work', () => {
   assert.equal(marks.length, 8);
   for (const { path } of marks) {
     const svg = readFileSync(join(BRAND_DIR, path), 'utf8');
-    assert.match(svg, /aria-label="小原 Work \/ XiaoYuan Work ·/u, path);
-    const main = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>小原<\/text>/u);
-    const secondary = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>Work<\/text>/u);
-    assert.ok(main && secondary && Number(main[1]) > Number(secondary[1]), path);
-    assert.match(svg, /<text\b[^>]*xml:lang="en"[^>]*>XiaoYuan Work<\/text>/u, path);
-    assert.doesNotMatch(svg, />办公<\/text>/u, path);
+    assert.match(svg, /aria-label="小原 Work ·/u, path);
+    assert.match(svg, /data-brand="小原 Work"/u, path);
+    assert.match(svg, /data-brand-en="XiaoYuan Work"/u, path);
+    assert.match(svg, /<title>小原 Work<\/title>/u, path);
+    assert.match(svg, /<path\b[^>]*\bd="M/u, `${path} 必须包含转曲矢量路径`);
+    assert.doesNotMatch(svg, /<text\b/u, `${path} 不应包含跨平台漂移风险的活体 <text> 节点`);
     assert.doesNotMatch(svg, /小原办公/u, path);
     assert.doesNotMatch(svg, /HELUO FORGE|河洛/u, path);
   }
@@ -274,6 +274,10 @@ test('小原家族 7 个产品子品牌资产完整、内联母图一致且在�
       assert.deepEqual(extractPng(lockRel), basePng, `${lockRel} 内嵌母图应与 app-icon.svg 一致`);
     }
 
+    assert.match(sub.name, /^小原 [A-Z][a-zA-Z]+$/u, `子品牌 ${slug} 中文名必须遵循「小原 xxx」规范`);
+    assert.match(sub.nameEn, /^XiaoYuan [A-Z][a-zA-Z]+$/u, `子品牌 ${slug} 英文名必须遵循「XiaoYuan xxx」规范`);
+    assert.equal(sub.name.slice(3), sub.nameEn.slice(9), `子品牌 ${slug} 中英文后缀必须一致`);
+
     for (const markRel of [
       `sub-brands/${slug}/lockup-horizontal-light.svg`,
       `sub-brands/${slug}/lockup-horizontal-dark.svg`,
@@ -282,9 +286,10 @@ test('小原家族 7 个产品子品牌资产完整、内联母图一致且在�
       `sub-brands/${slug}/wordmark-dark.svg`,
     ]) {
       const svg = readFileSync(join(BRAND_DIR, markRel), 'utf8');
-      const main = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>小原<\/text>/u);
-      const sec = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>([^<]+)<\/text>/gu);
-      assert.ok(main && sec && sec.length >= 2, `${markRel} 缺少中文字标层次`);
+      assert.match(svg, new RegExp(`data-brand="${sub.name}"`, 'u'), `${markRel} 缺少 data-brand`);
+      assert.match(svg, new RegExp(`data-brand-en="${sub.nameEn}"`, 'u'), `${markRel} 缺少 data-brand-en`);
+      assert.match(svg, /<path\b[^>]*\bd="M/u, `${markRel} 必须包含转曲矢量路径`);
+      assert.doesNotMatch(svg, /<text\b/u, `${markRel} 不应包含活体 <text> 节点`);
     }
 
     assert.equal(html.includes(`sub-brands/${slug}/app-icon.svg`), true, `index.html 缺少子品牌展示：${slug}`);

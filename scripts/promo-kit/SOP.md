@@ -1,13 +1,13 @@
 # 小原 Work 系列宣传片 · 电影级制作标准作业程序（SOP v1.2）
 
-本 SOP 提炼自《小原智囊》与《小原 Code》16:9 宣传片的实战与多轮精修复盘，与项目级技能 `.agents/skills/produce-promo-video/SKILL.md` 及 `scripts/promo-kit/` 工具包严格对齐，确保后续小原系列（小原代码、小原邮件、小原聊天、小原记忆、小原工坊、小原守护等）宣传片可 **高质量、不套壳、零返工复用**。
+本 SOP 提炼自《小原 Crew》与《小原 Code》16:9 宣传片的实战与多轮精修复盘，与项目级技能 `.agents/skills/produce-promo-video/SKILL.md` 及 `scripts/promo-kit/` 工具包严格对齐，确保后续小原系列（小原 Code、小原 Mail、小原 Chat、小原 Memory、小原 Hub、小原 Guard等）宣传片可 **高质量、不套壳、零返工复用**。
 
 ---
 
 ## 一、品牌与母带硬性红线（Phase 0）
 
 ### 1. 品牌命名与视觉资产红线
-- **主品牌唯一全称**：**小原 Work（XiaoYuan Work）**
+- **主品牌唯一全称**：**小原 Work**
 - **禁用词清单**：严禁出现 `小原办公`、`小原work`、`小原Work`、`小芳办公` 或未授权垂直行业词。
 - **官方无损视觉资产**（严禁重绘畸变、严禁给透明图标硬加廉价蓝圆底）：
   - 主品牌横版主标：`docs/assets/branding/cyber-long/primary/lockup-horizontal-light.png`
@@ -100,7 +100,7 @@ bash scripts/promo-kit/build_master.sh output/<slug>/project.json
 `build_master.sh` 会在 `assets/qa_frames/` 严格抽取 **封面帧 + 每个分镜切入点（`+0.2s`）+ 中点帧**，交付前必须逐项确认：
 1. **微信封面**：`qa_00_cover.png` 是否为完整清晰的品牌封面，且 `ffprobe` 确认存在 `attached_pic` 封面流、全轨零错解码。
 2. **切镜无闪字**：所有 `qa_*_entry_*.png` 切入瞬间无旧底图残留、无重影、无半成品 UI。
-3. **品牌与术语合规**：侧边栏/欢迎页使用官方主标 `小原 Work（XiaoYuan Work）`，无禁用词、无畸变图标、旁白与字幕无内部平台简称残留。
+3. **品牌与术语合规**：侧边栏/欢迎页使用官方主标 `小原 Work`，无禁用词、无畸变图标、旁白与字幕无内部平台简称残留。
 4. **字体与居中**：所有中文锐利无锯齿，无豆腐块，所有胶囊/按钮/CTA 文字上下左右严格居中。
 5. **质感与安全区**：卡片为真毛玻璃或高质感圆角卡片，无粗糙纯色大蓝条；字幕位于底部安全区且不遮挡主内容。
 6. **零抖动**：推拉镜头与 Vids 变速画面肉眼顺滑无微抖。

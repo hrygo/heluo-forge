@@ -309,7 +309,7 @@ test('callback success and failure are HTML and do not expose details', async ()
   assert.match(success.text(), /企业统一认证已完成/u);
   assert.match(success.text(), /返回小原 Work/);
   assert.doesNotMatch(success.text(), /DeepSeek Harness/i);
-  assert.match(success.text(), /class="brand-name">小原 <small>Work<\/small>/u);
+  assert.match(success.text(), /class="brand-name">小原 <span class="brand-work">Work<\/span>/u);
   assert.match(success.text(), /@media \(prefers-color-scheme: dark\)/);
   assert.match(success.text(), /--dsw-alias-bg-layer-1/);
   // The success page ships exactly one nonce-guarded script: it can close a
@@ -336,7 +336,7 @@ test('callback success and failure are HTML and do not expose details', async ()
   assert.match(failed.text(), /企业统一认证未完成/u);
   assert.match(failed.text(), /返回小原 Work/);
   assert.doesNotMatch(failed.text(), /DeepSeek Harness/i);
-  assert.match(failed.text(), /class="brand-name">小原 <small>Work<\/small>/u);
+  assert.match(failed.text(), /class="brand-name">小原 <span class="brand-work">Work<\/span>/u);
   assert.doesNotMatch(failed.text(), /登录成功|登录已完成/);
   assert.doesNotMatch(failed.text(), /state mismatch|IAM_STATE_MISMATCH/i);
   // A failed attempt never auto-closes or pretends to be done: no script, and
