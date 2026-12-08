@@ -332,7 +332,7 @@ async function run() {
   const [content] = views;
   const workspace = content.webContents;
   const setupTitle = await workspace.executeJavaScript('document.getElementById("title").textContent');
-  check('setup-status-is-visible', setupTitle === '正在准备小原办公', setupTitle);
+  check('setup-status-is-visible', setupTitle === '正在准备小原 Work', setupTitle);
   window.hide();
   preparation.resolve();
   const shellOutcome = await outcome;
@@ -355,7 +355,7 @@ async function run() {
   }
   const menu = electron.Menu.getApplicationMenu();
   const labels = (menu?.items ?? []).map((item) => item.label);
-  check('no-menu-of-the-shell', !labels.some((label) => ['小原办公', '文件', '编辑', '显示', '查看', '工具', '窗口', '帮助'].includes(label)), labels);
+  check('no-menu-of-the-shell', !labels.some((label) => ['小原 Work', '文件', '编辑', '显示', '查看', '工具', '窗口', '帮助'].includes(label)), labels);
   check('the-window-loads-nothing-itself', window.webContents.getURL() === '', window.webContents.getURL());
 
   // ---- The injected CSS: the top drags, what is in it still clicks, and the controls keep their corner. ----

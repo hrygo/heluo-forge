@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.12.0 |
+| 版本 | V1.12.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-08 |
 | 门禁 | G2 |
 | 模块状态 | 可用（唯一企业底座；提供共享内件、版本化装配门和受管保护。已在锁定 DSH 隔离 Host 验证挂载和原生管理；真实企业系统与目标终端待验） |
 
@@ -210,7 +210,7 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 
 #### 5.1.5 上游官方品牌占位停用
 
-通用底座以 `disabled: true` 覆写上游 web 组合里的 `ui-brand-official` 行（`@deepseek-ai/dsh-client-ui-brand-official`）。该插件给侧栏品牌标、品牌名与首页品牌位提供 DeepSeek Harness 的官方占位；停用后，应用内品牌由 `@heluo/forge-brand` 经正式插槽展示助手小原图标与「小原办公」（占位规则见[品牌与外观详细设计 §5](forge-brand.md)）。
+通用底座以 `disabled: true` 覆写上游 web 组合里的 `ui-brand-official` 行（`@deepseek-ai/dsh-client-ui-brand-official`）。该插件给侧栏品牌标、品牌名与首页品牌位提供 DeepSeek Harness 的官方占位；停用后，应用内品牌由 `@heluo/forge-brand` 经正式插槽展示助手小原图标与「小原 Work」（占位规则见[品牌与外观详细设计 §5](forge-brand.md)）。
 
 这一行与七个官方行的性质不同：它管的是应用内品牌，不是账号、模型或凭据旁路，因此不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定。行带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过，而不是命中一个恰好同 id 的别的行；此时 `@heluo/forge-brand` 的占位以更小的遮蔽优先级盖过官方占位，不与它同优先级冲突。补丁层的形态由 `packages/forge-enterprise/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明。
 

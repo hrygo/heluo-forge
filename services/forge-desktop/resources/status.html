@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>小原办公</title>
+<title>小原 Work</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -191,14 +191,14 @@
     <div class="brand-head">
       <img id="mascot" class="mascot" src="./xiaoyuan.png" alt="">
     </div>
-    <h1 id="title">正在准备小原办公</h1>
+    <h1 id="title">正在准备小原 Work</h1>
     <p id="detail">准备好后会自动打开工作台。</p>
-    <div class="shimmer-track" id="shimmer" role="progressbar" aria-label="正在启动小原办公" hidden>
+    <div class="shimmer-track" id="shimmer" role="progressbar" aria-label="正在启动小原 Work" hidden>
       <div class="shimmer-bar"></div>
     </div>
     <ol class="progress" id="progress" aria-label="启动进度">
       <li class="progress-step is-active" data-step="1" aria-current="step">检查安装文件</li>
-      <li class="progress-step" data-step="2">设置办公环境</li>
+      <li class="progress-step" data-step="2">设置工作环境</li>
       <li class="progress-step" data-step="3">打开工作台</li>
     </ol>
     <div class="actions" id="actions" hidden>
@@ -282,9 +282,9 @@
   if (activeStep) applyStep(activeStep);
 
   function trayLocationHint(p) {
-    if (p === 'darwin') return '也可点击屏幕右上角菜单栏中的小原办公图标选择重试';
-    if (p === 'win32') return '也可点击屏幕右下角系统托盘（若被隐藏请先展开 ^ 箭头）中的小原办公图标选择重试';
-    return '也可点击系统托盘中的小原办公图标选择重试';
+    if (p === 'darwin') return '也可点击屏幕右上角菜单栏中的小原 Work 图标选择重试';
+    if (p === 'win32') return '也可点击屏幕右下角系统托盘（若被隐藏请先展开 ^ 箭头）中的小原 Work 图标选择重试';
+    return '也可点击系统托盘中的小原 Work 图标选择重试';
   }
 
   // One line of the account: shown only when the shell sent it, and only ever as text.
@@ -308,12 +308,12 @@
   if (state === 'finishing-setup') {
     progress.hidden = true;
     shimmer.hidden = false;
-    title.textContent = '正在退出小原办公';
+    title.textContent = '正在退出小原 Work';
     detail.textContent = '首次准备还在进行，完成后会自动关闭。';
   } else if (state === 'starting') {
     progress.hidden = true;
     shimmer.hidden = false;
-    title.textContent = '正在启动小原办公';
+    title.textContent = '正在启动小原 Work';
     detail.hidden = true;
   } else if (state === 'failed' || state === 'waiting-iam') {
     const waitingForIam = state === 'waiting-iam';
@@ -349,32 +349,32 @@
         ['ASSETS_ARCHIVE_INVALID', ['没能保存安装文件', '请把诊断信息发给管理员，修好后再点「重试」。']],
         ['IAM_SECRET_DELIVERY_NOT_WRITABLE', ['没能完成安装设置', '请联系管理员检查安装文件的权限，处理后点「重试」。']],
         ['IAM_SECRET_DELIVERY_CHANGED', ['安装文件有变化', '请联系管理员核对安装文件，处理后点「重试」。']],
-        ['FOUNDATION_TRANSACTION_LOCKED', ['小原办公正在安装或被占用', '请等待其他安装完成，或先关闭所有小原办公窗口后再点「重试」。']],
+        ['FOUNDATION_TRANSACTION_LOCKED', ['小原 Work 正在安装或被占用', '请等待其他安装完成，或先关闭所有小原 Work 窗口后再点「重试」。']],
       ]).get(installer || code);
     const packageProblem = [
       'ASSETS_NOT_FOUND', 'ASSETS_INVALID', 'FIRST_RUN_FOUNDATION_UNVERIFIED', 'INSTALLER_CAPABILITY_MISSING', 'PNPM_REQUIRED',
     ].includes(installer || code);
     const [setupTitle, setupSummary] = setupProblem ?? (packageProblem
       ? ['这份安装包有问题', '请让管理员补齐或换好安装文件，再点「重试」。']
-      : ['小原办公还没准备好', retrySummary]);
+      : ['小原 Work 还没准备好', retrySummary]);
     const updateLabel = new Map([
       ['install', '安装更新'], ['open-dmg', '打开安装包'], ['open-deb', '打开系统安装器'],
       ['locate-nsis', '查看安装包'],
       ['locate-managed', '查看安装包'],
       ['locate-package', updatePackageVersion ? `查看 ${updatePackageVersion} 安装包` : '查看安装包'],
       ['locate-zip', '查看 ZIP'], ['retry-install', '重试安装'], ['retry-open', '重试打开'],
-      ['exit', '退出小原办公'],
+      ['exit', '退出小原 Work'],
     ]).get(updatePrimary);
     const readySummary = new Map([
-      ['locate-nsis', '退出小原办公后，打开安装包。安装时请选择和上次相同的安装方式和文件夹。'],
+      ['locate-nsis', '退出小原 Work 后，打开安装包。安装时请选择和上次相同的安装方式和文件夹。'],
       ['locate-managed', '请联系管理员安装这次更新，并保留旧版安装包。'],
-      ['locate-zip', '退出小原办公后，把 ZIP 解压到新的文件夹。'],
+      ['locate-zip', '退出小原 Work 后，把 ZIP 解压到新的文件夹。'],
     ]).get(updatePrimary) ?? '请完成更新后继续使用。';
     const updateSummary = new Map([
       ['ready', readySummary],
-      ['opened', '已打开安装包。退出小原办公后，按系统提示安装，再打开新版。'],
+      ['opened', '已打开安装包。退出小原 Work 后，按系统提示安装，再打开新版。'],
       ['open-error', '无法打开安装包。请重试，或在文件管理器中查看安装包。'],
-      ['pending', `请确认${updateVersion ? ` ${updateVersion} ` : '上次'}安装已结束，完成更新后重新打开小原办公。`],
+      ['pending', `请确认${updateVersion ? ` ${updateVersion} ` : '上次'}安装已结束，完成更新后重新打开小原 Work。`],
       ['installing', '正在准备安装更新，请稍候。'],
     ]).get(updatePhase);
     const installProblem = new Map([
@@ -406,10 +406,10 @@
     ]).get(action);
     const [fallbackTitle, fallbackSummary] = new Map([
       ['PROFILE_INCOMPATIBLE', ['旧设置与当前版本不兼容', hasTray
-        ? '请在小原办公的托盘菜单选择「重置桌面配置并重试」。'
+        ? '请在小原 Work 的托盘菜单选择「重置桌面配置并重试」。'
         : '请在「帮助」菜单选择「重置桌面配置并重试」。']],
-      ['UPDATE_REQUIRED', ['小原办公暂未就绪', '正在检查或下载强制更新，请稍候。']],
-    ]).get(code) ?? ['小原办公暂未就绪', '如需协助，请复制诊断信息给管理员。'];
+      ['UPDATE_REQUIRED', ['小原 Work 暂未就绪', '正在检查或下载强制更新，请稍候。']],
+    ]).get(code) ?? ['小原 Work 暂未就绪', '如需协助，请复制诊断信息给管理员。'];
     title.textContent = primaryAction?.title ?? fallbackTitle;
     detail.textContent = primaryAction?.summary ?? fallbackSummary;
 
@@ -539,7 +539,7 @@
           lines.push('建议：' + lastDiagnosis.hint.trim());
         }
       }
-      return lines.join('\n') || '小原办公诊断信息';
+      return lines.join('\n') || '小原 Work 诊断信息';
     }
 
     let resetTimer = null;

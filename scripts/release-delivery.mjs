@@ -232,7 +232,7 @@ export const APP_IDENTITY = Object.freeze({
   upgradeGuid: '3fa730a8-e95c-45dc-9724-c525f3654136',
   productName: 'Heluo Forge Enterprise',
   executableName: 'heluo-forge-enterprise',
-  displayName: '小原办公',
+  displayName: '小原 Work',
   displayNameEn: 'XiaoYuan Work',
 });
 
@@ -315,7 +315,7 @@ for %%I in ("%HERE%..") do set "ROOT=%%~fI"
 set "LOG=%TEMP%\\heluo-enterprise-install.log"
 if not defined DSH_HOME set "DSH_HOME=%USERPROFILE%\\.dsh"
 if not defined HELUO_PROFILE set "HELUO_PROFILE=auto"
-echo [heluo] ${APP_IDENTITY.displayName}企业插件安装程序
+echo [heluo] ${APP_IDENTITY.displayName} 企业插件安装程序
 echo [heluo] DSH_HOME=%DSH_HOME%
 where node >nul 2>nul
 if errorlevel 1 if exist "%ProgramFiles%\\nodejs\\node.exe" set "PATH=%ProgramFiles%\\nodejs;%PATH%"
@@ -360,23 +360,23 @@ const EMPLOYEE_CLI_ROLLBACK = `回到不带 CLI 登记的旧版本时，先在�
 
     node installer/init-enterprise-plugin.mjs --unregister-cli --profile web
 
-小原办公桌面版使用 --profile heluo-desktop。再由管理员使用匹配的旧交付和 --maintenance 按上面的受管步骤回退。目标版本支持 CLI 登记时，也按同样的受管步骤回退，由安装器更新登记。
-撤销 CLI 登记不卸载受管底座；仅需撤销命令行入口或手工移除小原办公桌面版后，同样可以从当前员工包执行撤销。
+小原 Work 桌面版使用 --profile heluo-desktop。再由管理员使用匹配的旧交付和 --maintenance 按上面的受管步骤回退。目标版本支持 CLI 登记时，也按同样的受管步骤回退，由安装器更新登记。
+撤销 CLI 登记不卸载受管底座；仅需撤销命令行入口或手工移除小原 Work 桌面版后，同样可以从当前员工包执行撤销。
 使用自定义 DSH_HOME 安装时，撤销登记须使用同一个 DSH_HOME。撤销登记保留另一端和凭据资料。`;
 
-const employeeGuide = (withCliGuide) => `# ${APP_IDENTITY.displayName}安装说明
+const employeeGuide = (withCliGuide) => `# ${APP_IDENTITY.displayName} 安装说明
 
 整个目录是「${APP_IDENTITY.displayName}」交付包，不需要再向管理员索取配置。
 
 ## 安装前
 
 终端安装需要 **Node.js LTS**（自带 npm）和交付指定的 **pnpm**。启动脚本发现缺少官方 DSH 时，会用 npm 安装锁定版本。
-受管底座安装器会用目标 DSH 检查实际 pnpm；终端请按安装器要求准备精确版本，后续也用它运行同一 profile。受管安装不会自动补装其他 pnpm；小原办公桌面应用使用随包 pnpm，不要求系统另装。
+受管底座安装器会用目标 DSH 检查实际 pnpm；终端请按安装器要求准备精确版本，后续也用它运行同一 profile。受管安装不会自动补装其他 pnpm；小原 Work 桌面应用使用随包 pnpm，不要求系统另装。
 
 > 官方 Desktop 应用由 Electron 独占 desktop profile，命令行无法管理它
 > （锁定基线版实测：profile "desktop" is managed exclusively by the Electron application）。
 > 本启动器默认把插件装进 web profile；Desktop 用户按下文「Desktop 用户」单独安装。
-> ${APP_IDENTITY.displayName}桌面应用（Windows / macOS 安装包）使用自己的 heluo-desktop profile，
+> ${APP_IDENTITY.displayName} 桌面应用（Windows / macOS 安装包）使用自己的 heluo-desktop profile，
 > 由应用首次启动时自行安装企业插件，不需要运行本启动器。
 
 ## 安装（任选当前系统）
@@ -421,13 +421,13 @@ node installer/init-enterprise-plugin.mjs --release enterprise-plugin --profile 
 3. **按需启用团队技能**：打开「技能管理」，浏览已安装的本地或企业公共技能库，开启团队常用规范。
 
 **不要用「打开 Desktop」代替第 1 步**：Desktop 使用自己的 desktop profile，看不到本次
-装进 web profile 的插件。${APP_IDENTITY.displayName}桌面应用同理：它使用 heluo-desktop profile，
+装进 web profile 的插件。${APP_IDENTITY.displayName} 桌面应用同理：它使用 heluo-desktop profile，
 与 web profile 各自安装、各自升级，在本启动器装好插件后仍需单独打开应用完成它自己的安装。
 
 ## Desktop 用户
 
 Desktop 的 desktop profile 由应用独占，本启动器不会写入它（只检测到 Desktop profile
-时会直接拒绝）。受管员工交付使用小原办公桌面应用或本启动器管理的自定义 Web profile。官方 Desktop 中自行安装制品不取得受管安装回执，也不是本交付的验证路径。
+时会直接拒绝）。受管员工交付使用小原 Work 桌面应用或本启动器管理的自定义 Web profile。官方 Desktop 中自行安装制品不取得受管安装回执，也不是本交付的验证路径。
 
 ## 换版本与回滚
 
@@ -465,7 +465,7 @@ const EMPLOYEE_CLI_GUIDE = `
 
     heluo-forge --session web auth whoami --json
 
-在小原办公桌面版完成首次初始化并登录后，查询桌面账号：
+在小原 Work 桌面版完成首次初始化并登录后，查询桌面账号：
 
     heluo-forge --session desktop auth whoami --json
 

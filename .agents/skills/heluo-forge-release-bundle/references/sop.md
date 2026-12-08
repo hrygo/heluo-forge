@@ -112,7 +112,7 @@ zip 与目录同名；zip 的 SHA-256 作为交付摘要。启动器把同一份
 3. 安装器核对归档、工具链、目标 profile、已登记依赖与有效配置。组合替换时保留旧归档原路径和两份回执，停目标宿主并用 `--maintenance`；未确认回退或凭据状态时保留维护现场。
 4. 用相同工具与 profile 运行 `dsh web`（默认 profile）或 `dsh --profile <p>`，在「设置 → 插件」确认底座实际挂载及受管行限制，再登录并录入个人网关 Key。`mounted=unknown` 不等于已挂载。
 
-小原办公桌面应用用随包工具与独立 `heluo-desktop`，由首启动作自行安装。官方 Desktop 的 `desktop` profile 由原生应用独占，不是受管员工安装入口；仅检测到官方 Desktop profile 时启动器返回 `DESKTOP_PROFILE_UNSUPPORTED`。
+小原 Work 桌面应用用随包工具与独立 `heluo-desktop`，由首启动作自行安装。官方 Desktop 的 `desktop` profile 由原生应用独占，不是受管员工安装入口；仅检测到官方 Desktop profile 时启动器返回 `DESKTOP_PROFILE_UNSUPPORTED`。
 
 ### 5.1 终端管理员预置与轮换
 

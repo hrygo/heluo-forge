@@ -1,9 +1,9 @@
 {
-  "brand": "小原办公",
+  "brand": "小原 Work",
   "brandEn": "XiaoYuan Work",
   "theme": "河洛苍螭 / 潜龙出渊 (Cyber Long Unified Family)",
-  "version": "V2.9.0",
-  "date": "2026-12-05",
+  "version": "V2.11.0",
+  "date": "2026-12-08",
   "status": "已确认选型（方案 B · 螭龙变体族谱）",
   "palette": {
     "primaryDark": "#090E1A",
@@ -1150,8 +1150,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 51391,
-      "sha256": "e3ab8e3ae4f607a3552e60ba1ad19ac0ce899983164c7e5bc097f449e0aeaa51"
+      "bytes": 51696,
+      "sha256": "542ab3e9f3e0676fc380188e3949261d5ec6858bf303ab53c411d366aae6cc49"
     },
     {
       "path": "primary/app-icon-white.png",
@@ -1185,43 +1185,43 @@
     },
     {
       "path": "primary/lockup-horizontal-dark.png",
-      "bytes": 74107,
-      "sha256": "2a9e1de05a968d6d1d909995072a5ee65fe0f2ab43b23a600804bc94aa82a54c"
+      "bytes": 62675,
+      "sha256": "f5a65cfb8cd553d476772d8214111ae67f0f87f96266590e9c55247a37d9bc24"
     },
     {
       "path": "primary/lockup-horizontal-dark.svg",
-      "bytes": 250606,
-      "sha256": "3ede81dee8a64de8991accac23ebfe78edeb84d907b3919fa803eb7ed63b925f"
+      "bytes": 249071,
+      "sha256": "bb21802fe4ca794b0755fa17550417a9ac531232f3f941aaf57ccc4b21bf3703"
     },
     {
       "path": "primary/lockup-horizontal-light.png",
-      "bytes": 74583,
-      "sha256": "023de73a3d63feccf465d506dfafbc7bb1097e7ca0465061237b6f62cc6f6074"
+      "bytes": 62429,
+      "sha256": "13f9033e8095dcedb15cee6d8e5ff6bae90ba318a230ea6f33f91acfa6bbee87"
     },
     {
       "path": "primary/lockup-horizontal-light.svg",
-      "bytes": 250606,
-      "sha256": "cb0660ab5754f46880de74f7d8a87e991386faa8a25e3ee3cebb0aa7727b5c59"
+      "bytes": 249071,
+      "sha256": "d147c6c24d6f8dd90d61c3a42f9d88659fff33feae2f239d223d8567e10d4f6b"
     },
     {
       "path": "primary/lockup-horizontal.png",
-      "bytes": 74583,
-      "sha256": "023de73a3d63feccf465d506dfafbc7bb1097e7ca0465061237b6f62cc6f6074"
+      "bytes": 62429,
+      "sha256": "13f9033e8095dcedb15cee6d8e5ff6bae90ba318a230ea6f33f91acfa6bbee87"
     },
     {
       "path": "primary/lockup-horizontal.svg",
-      "bytes": 251407,
-      "sha256": "16e727c63dc327618186c1d68941e38feee92ddbd4a8483ccf4462e255020ea5"
+      "bytes": 249803,
+      "sha256": "aec61171fd06c4721cfe356c3a3623b29cd0fd608ebc8e9072344ffa2d75f51b"
     },
     {
       "path": "primary/lockup-vertical.png",
-      "bytes": 109761,
-      "sha256": "f61c711106ff347d4d901a92e0f034dd8ef129dec122970339b6b3446e734436"
+      "bytes": 102467,
+      "sha256": "4c6b008812115443e676c323ffb62c8cb2dc9237838e85bbaca227a71c11d74a"
     },
     {
       "path": "primary/lockup-vertical.svg",
-      "bytes": 250531,
-      "sha256": "329f3a90a6132ca702421321f4a728334b58a2e0b333a4da7cf419d636681098"
+      "bytes": 249040,
+      "sha256": "51ffc5884085c08156e80fbc071a5a6b5a7ed943415da0b34ba1aeff8c99dda4"
     },
     {
       "path": "primary/sidebar-mark.png",
@@ -1280,43 +1280,43 @@
     },
     {
       "path": "primary/wordmark-color.png",
-      "bytes": 22453,
-      "sha256": "bfc2d0788a0cfdc177573d5ce88b9cc5854e3fc8d1e4acfd3e7b981eebe31b1e"
+      "bytes": 16002,
+      "sha256": "c7973e1f863f2287cdfb6a166bcb9b7092abf091d904e76fc11a5fd49801f5cd"
     },
     {
       "path": "primary/wordmark-color.svg",
-      "bytes": 8293,
-      "sha256": "976c6c2475da8cc36dc6f0211a1d9cb8721a3b64763112db80140596b3114c65"
+      "bytes": 6735,
+      "sha256": "ee630475194cef48166fa7bf6a8cd444fcad3a0453d3db2788b7cd932fa13013"
     },
     {
       "path": "primary/wordmark-dark.png",
-      "bytes": 22192,
-      "sha256": "363d2e842b1ef0ad14163be01932f3942cdd9178b342f317a74899c662ea7c36"
+      "bytes": 16166,
+      "sha256": "11e206aa1154f245956edce328a56f4f95f11695d23072b9c4653bd91d342257"
     },
     {
       "path": "primary/wordmark-dark.svg",
-      "bytes": 7492,
-      "sha256": "c5e2ae3b5bd27863d25950090bd2941e99f5dd845cbd2d5b3d26250cf184160f"
+      "bytes": 6003,
+      "sha256": "d36cd311123d9f2bd93dea1335e40946b2b4bb88f3a24f58cfda597f37c28e11"
     },
     {
       "path": "primary/wordmark-light.png",
-      "bytes": 22453,
-      "sha256": "bfc2d0788a0cfdc177573d5ce88b9cc5854e3fc8d1e4acfd3e7b981eebe31b1e"
+      "bytes": 16002,
+      "sha256": "c7973e1f863f2287cdfb6a166bcb9b7092abf091d904e76fc11a5fd49801f5cd"
     },
     {
       "path": "primary/wordmark-light.svg",
-      "bytes": 7492,
-      "sha256": "717f6b61ba02f5712441d401ca4bdcef99fc56d8f502d66a8181652067f59716"
+      "bytes": 6003,
+      "sha256": "58859c765a45ac65cb1ba1520e1ef4bcd36be9cbc1e0897761e50b0a02d7704d"
     },
     {
       "path": "primary/wordmark-mono.png",
-      "bytes": 18702,
-      "sha256": "59949d31ade5cb337113b1c551e2f7242711626558c8a966c738ac0c028fc7bd"
+      "bytes": 12503,
+      "sha256": "c1eda97f21a60caf9cb70e8f8777e62ab000d98a72f20e03d2f7059fb189a414"
     },
     {
       "path": "primary/wordmark-mono.svg",
-      "bytes": 6759,
-      "sha256": "7e023335ec37fd16f1f55459a8b7db3d73e85a2076cde3c6a990e340cdc20798"
+      "bytes": 5408,
+      "sha256": "9216b5be8b3e870aaa535c645283fdea38c050b29d5dbe05dda6458ee55c5755"
     },
     {
       "path": "reference/concept-01-iam-v2.png",
@@ -1930,58 +1930,58 @@
     },
     {
       "path": "sub-brands/chat/app-icon.svg",
-      "bytes": 266311,
-      "sha256": "90c0d9ca9bf7bd239c44b23826dd61ee5a7d9c98959751044e707bf2dc259a32"
+      "bytes": 266334,
+      "sha256": "b7ab74716c3bd0c72d54de6d623a2a727fda3bd40408f4c445f2821cfee09f6f"
     },
     {
       "path": "sub-brands/chat/lockup-horizontal-dark.png",
-      "bytes": 64772,
-      "sha256": "0dc8550fd1fd016e291891eddb32fda2632eaf9db79d9eb94901eaa9934a9554"
+      "bytes": 60887,
+      "sha256": "192c418807f446f04014219f086b731d4e4055d2c7fcf56bbfb4811fb934f00b"
     },
     {
       "path": "sub-brands/chat/lockup-horizontal-dark.svg",
-      "bytes": 267785,
-      "sha256": "2d8ff31b8b5ee54cb388e15c0f41c3da5308fa38efcf6759abf5c61dd4891a0e"
+      "bytes": 273164,
+      "sha256": "7af97541c7d43cfd0a6457da6bb2dca92803d09a67e6ba22f6cdb84126bc9ed7"
     },
     {
       "path": "sub-brands/chat/lockup-horizontal-light.png",
-      "bytes": 66283,
-      "sha256": "64d11661966693c803ef3ebf63b52b83f1aa981421fbab54c1001eab19856941"
+      "bytes": 60857,
+      "sha256": "7c73df3f07362432f25af6766d00d8c94bbc1ed8def38c5a0839299b06abd227"
     },
     {
       "path": "sub-brands/chat/lockup-horizontal-light.svg",
-      "bytes": 267785,
-      "sha256": "7679351395ca93b91c4781f567ec562b699e7a39b3995fa3d494e7698aa6341c"
+      "bytes": 273164,
+      "sha256": "57e081fe75189889c33c5be03464b75abd5bcfb417081a6bc89d77067fb30e37"
     },
     {
       "path": "sub-brands/chat/lockup-vertical.png",
-      "bytes": 81794,
-      "sha256": "1b9a02e7aef697233e44ccfb00720533b69aa3fcc531044466520258e6890824"
+      "bytes": 103891,
+      "sha256": "94d60b46df72c44790b1ce71b6a508dba68384594f29dd4b4ce748193f5b6f86"
     },
     {
       "path": "sub-brands/chat/lockup-vertical.svg",
-      "bytes": 267740,
-      "sha256": "033ead7f1a5f1cbeb3c7245315875e8768884bf4da56c218cd211a61a5759bcf"
+      "bytes": 273134,
+      "sha256": "81f1aa5bca4b3d4bc80d6835592afbc1ff3596bd17c4e509e2c17e001308a248"
     },
     {
       "path": "sub-brands/chat/wordmark-dark.png",
-      "bytes": 9119,
-      "sha256": "2e1c9dd3571f19a1d04cb1eafbaafe259e2a4aedbae99eb9d5d6f6ee03f50833"
+      "bytes": 11871,
+      "sha256": "dbbbd8513b1f52b9183414daee3ce3259c3bc251a8e2ef57875ad92dee7c96b7"
     },
     {
       "path": "sub-brands/chat/wordmark-dark.svg",
-      "bytes": 1183,
-      "sha256": "880f3f5b8777caa3c7525a787a903c4314157d1ab21e7e68c85c44e5d14ed65c"
+      "bytes": 6729,
+      "sha256": "93e9a09a81163421e589698f55d87e5cc730fca5f23f206823af693cc25c338a"
     },
     {
       "path": "sub-brands/chat/wordmark-light.png",
-      "bytes": 10337,
-      "sha256": "ec74beb2b716959ada05aa736aa40c5324bbd08c45446415f1fd39663fbf6539"
+      "bytes": 11706,
+      "sha256": "a9c723a96256267991b98ef4be275334b48f05908ff70459bfd5bb00c02316a9"
     },
     {
       "path": "sub-brands/chat/wordmark-light.svg",
-      "bytes": 1183,
-      "sha256": "93a3b1e3761b71a51daa660ab16fdae5895b4d6e65f2e403b1c9354b0e4ca9f0"
+      "bytes": 6729,
+      "sha256": "d683615352255a651984bfc555e39a926fd53937bdbb71d3afe018e67d08611e"
     },
     {
       "path": "sub-brands/code/app-icon-128.png",
@@ -2015,58 +2015,58 @@
     },
     {
       "path": "sub-brands/code/app-icon.svg",
-      "bytes": 241835,
-      "sha256": "d359c8835e92580cad40632915fe64410d1691d86ea4ee06d668000cc8953a71"
+      "bytes": 241857,
+      "sha256": "633fd7ae05951c1c167272bf16e992f467d41f7e7ca7c37b85e78eb318cbbb64"
     },
     {
       "path": "sub-brands/code/lockup-horizontal-dark.png",
-      "bytes": 64227,
-      "sha256": "fee190a122c1f6836d962ca6ed02072baa5290a66b36877e921b35dc87f8e0e7"
+      "bytes": 60194,
+      "sha256": "c43be936f364af58bfda9dd6df4e6ee52decc65519aac4007e1f9355637c368f"
     },
     {
       "path": "sub-brands/code/lockup-horizontal-dark.svg",
-      "bytes": 243309,
-      "sha256": "ebaaf1198115444b449246d4d1c3c3ec6ab4dd04792e6812376fe30307e9c2d4"
+      "bytes": 248802,
+      "sha256": "e8b24a86a178612623afae2280118a9740646cd701496f21b95761bbf86ceb11"
     },
     {
       "path": "sub-brands/code/lockup-horizontal-light.png",
-      "bytes": 65882,
-      "sha256": "ab196fae756daf904f770df9e52a836a2efefeedf090b8ba8b3949127c2117e9"
+      "bytes": 60770,
+      "sha256": "b134ecb160c3307b41754fd1029dc4c4bf86f6b0c8f4e4093125888b1360006e"
     },
     {
       "path": "sub-brands/code/lockup-horizontal-light.svg",
-      "bytes": 243309,
-      "sha256": "f0729adbba7a4f818820fee875a1144284cd2afac32d5332a51113c6f4c08290"
+      "bytes": 248802,
+      "sha256": "761898302f938c70feb66545b81dde372f53cb94071281ab1fb609bb6b972be0"
     },
     {
       "path": "sub-brands/code/lockup-vertical.png",
-      "bytes": 80520,
-      "sha256": "37acc65e00c9b84ac8bd3f79edd0900893f7a2e8b89782e7a25ec223ad562ed7"
+      "bytes": 101466,
+      "sha256": "99ae5ae72e4be951a6f3b38407cbdf4eee30f08661ce18c21b369311589de934"
     },
     {
       "path": "sub-brands/code/lockup-vertical.svg",
-      "bytes": 243264,
-      "sha256": "bc950d2d5afa7d08c21c7debb350cbc0c9ba39ab97ed61ec0f20bb0f8145222f"
+      "bytes": 248772,
+      "sha256": "e76e9e7615021e55b0d7bd21f80f909dc43f54f27e33b4a1a9d4c673e7cbb795"
     },
     {
       "path": "sub-brands/code/wordmark-dark.png",
-      "bytes": 10430,
-      "sha256": "2dd7ee00b3435d94359a698ae5e00e320b8113ea5969973ac49655cd25ed957d"
+      "bytes": 12730,
+      "sha256": "7d9afbbd6c76c739258fdc9f685bc2a3a73daeb3b933daad95217f0f479d27f9"
     },
     {
       "path": "sub-brands/code/wordmark-dark.svg",
-      "bytes": 1183,
-      "sha256": "0e72aff4b470a16895f48734b3f98c4475f043390ce716be97b00cd45c50647b"
+      "bytes": 6843,
+      "sha256": "8c8aaa98373d99cccdb60982ac0463b82bc3c9a944158dc7e69f140d5e1e6dfc"
     },
     {
       "path": "sub-brands/code/wordmark-light.png",
-      "bytes": 11542,
-      "sha256": "97626955c1374ef3b27963fab6a3a1df940fa5398be5d306b59a581a75005ecd"
+      "bytes": 13651,
+      "sha256": "f4f2a39c8aed6f86f36bb86c761dbb905867b1d795410ac389d14320ee674d37"
     },
     {
       "path": "sub-brands/code/wordmark-light.svg",
-      "bytes": 1183,
-      "sha256": "dd461f3c06c47ed353797e6b71d74132c79398af512c14f0fe6a6a97414620f0"
+      "bytes": 6843,
+      "sha256": "f89cf70919a90ecf087f08bd6fe8615be79096a2be0ed9e66cc88acc9d8e51a4"
     },
     {
       "path": "sub-brands/crew/app-icon-128.png",
@@ -2100,58 +2100,58 @@
     },
     {
       "path": "sub-brands/crew/app-icon.svg",
-      "bytes": 273839,
-      "sha256": "60a541ad3724f32576b6f19969dd3691436d42d1d9f5cff87cc93115abdfd255"
+      "bytes": 273862,
+      "sha256": "d7a8dcf79c808fa7b4939b0f122c6168247210260d8c1d280a5d17aa82aa7387"
     },
     {
       "path": "sub-brands/crew/lockup-horizontal-dark.png",
-      "bytes": 66642,
-      "sha256": "a0b710648de9058898915d0c183047e8aa73d72e83eee5d1635965bde1efe377"
+      "bytes": 62642,
+      "sha256": "5c9cc95900e0729313586184326ddc1325b96d019d2c08895a3318cd47d1acdd"
     },
     {
       "path": "sub-brands/crew/lockup-horizontal-dark.svg",
-      "bytes": 275313,
-      "sha256": "7d2434443acd5f90dc9aeab0bedd83be50bca43d7b882eecfdc472c90650da6a"
+      "bytes": 285217,
+      "sha256": "c419716438e5332373401f5149788ae2484d40323f28584c9ab4794bd4b0a828"
     },
     {
       "path": "sub-brands/crew/lockup-horizontal-light.png",
-      "bytes": 68310,
-      "sha256": "4aa6bc68db7f08c8923045979599c60fa8a3561b39a96dbf5011014932ee23c4"
+      "bytes": 62377,
+      "sha256": "86c283ff6284c5f7237b382c2eff370b22150b4c2e8d1fc151c332f9c2c4bd8a"
     },
     {
       "path": "sub-brands/crew/lockup-horizontal-light.svg",
-      "bytes": 275313,
-      "sha256": "a9d74e600f9bce3d2841dc73292a2010ac1593e61d136004e4cd1c0bba79638d"
+      "bytes": 285217,
+      "sha256": "3d98667321bea52a5bb93e3ca6fc4280ac5d4d38e92f933733632f4752d52c00"
     },
     {
       "path": "sub-brands/crew/lockup-vertical.png",
-      "bytes": 84768,
-      "sha256": "f0b6f02cc8acc7d425f1e1caf49c6d4da1afa83fad9edda916ac7c47741e5394"
+      "bytes": 106675,
+      "sha256": "1c9eae85b87c9b81d503f790b1eb3092f1e166a549ebd3d3c1b9c45a253a16aa"
     },
     {
       "path": "sub-brands/crew/lockup-vertical.svg",
-      "bytes": 275268,
-      "sha256": "dcb99588de6f20d25327578afe03aad8fbd43e8ad5d9f88f14ce6c2dab0fa812"
+      "bytes": 285187,
+      "sha256": "2eb72c58546719e80d8650bb40e534b2bf073d91c2ab60a8719bc49640fdd31a"
     },
     {
       "path": "sub-brands/crew/wordmark-dark.png",
-      "bytes": 9840,
-      "sha256": "e9da005f076a6747fb74bb314c5c7f92843f743247b72ab2c59575bc82f50439"
+      "bytes": 12270,
+      "sha256": "985a1c3c4cf1a656d4c5211329bf10d2c48e0cc34bdf1312e1d6939331c85019"
     },
     {
       "path": "sub-brands/crew/wordmark-dark.svg",
-      "bytes": 1183,
-      "sha256": "adb882cf000b27d2fb794f2501cad40f361bd5dd2d4ce28a166fc45b593599fc"
+      "bytes": 11254,
+      "sha256": "49c789215f312172f8990f217aabad68a18109c6e2980bb432a2067bff3a4b3d"
     },
     {
       "path": "sub-brands/crew/wordmark-light.png",
-      "bytes": 11209,
-      "sha256": "b64db6668d3964e4c353ef9aafe1686b08a176cb50fa54db5e850beaf29117d8"
+      "bytes": 11732,
+      "sha256": "03e8c2871aa05f4bfa19302eab476c92dd0a52f9f1925d31a3904a2005e6a8ca"
     },
     {
       "path": "sub-brands/crew/wordmark-light.svg",
-      "bytes": 1183,
-      "sha256": "938405651efc178ae28a944cabc9e34cad74c60d782440293d4e220b9b19c88e"
+      "bytes": 11254,
+      "sha256": "f65d6ebf9c4827d574f6ad11b6747e905d8f3dcd2b2b4f889a4812b4bf3b051e"
     },
     {
       "path": "sub-brands/guard/app-icon-128.png",
@@ -2185,58 +2185,58 @@
     },
     {
       "path": "sub-brands/guard/app-icon.svg",
-      "bytes": 272195,
-      "sha256": "52a1cb2735c7c6e6a2e2779fb89bb26d8fbb7d4ecab6cba4351ae181d90345b5"
+      "bytes": 272219,
+      "sha256": "48926ec388d5c737b3fd249b7a20c6f0cd9873046b20f4bd64627d69f82f1d6c"
     },
     {
       "path": "sub-brands/guard/lockup-horizontal-dark.png",
-      "bytes": 65290,
-      "sha256": "eaae3c09bbb26d044e7fb62d1cdcbe1693a2b75f8317139a9fb70be07ab8a1f6"
+      "bytes": 59478,
+      "sha256": "cb904e5cd25835fe253708c11d734e222cc1509df34ccc6703940f999a14d97b"
     },
     {
       "path": "sub-brands/guard/lockup-horizontal-dark.svg",
-      "bytes": 273671,
-      "sha256": "68e1e3bfbe256fd49079480a273b6df25d46066bb5af0f7b13e72ae1fcc01beb"
+      "bytes": 278733,
+      "sha256": "530250622239d27944d31ebf6cb0f2e731e0d9ff9a90b158f325446a45979105"
     },
     {
       "path": "sub-brands/guard/lockup-horizontal-light.png",
-      "bytes": 66608,
-      "sha256": "6d0acae787e8b89a9185f3a99b33bcd69b1aed876677de78c4be266dd2a316c6"
+      "bytes": 60745,
+      "sha256": "8410e128583bee78d526204ea093dc046c4397be66f0d8a09ea5aa2b38dffbee"
     },
     {
       "path": "sub-brands/guard/lockup-horizontal-light.svg",
-      "bytes": 273671,
-      "sha256": "63b599f85e4d5fddfcbcb64384d1678854b465d79566c12b3f52d3f4d794bb0f"
+      "bytes": 278733,
+      "sha256": "2b0d97b13a9da0736a286250bcf2a8c24d6f76eb5080c062b1b2399841247144"
     },
     {
       "path": "sub-brands/guard/lockup-vertical.png",
-      "bytes": 83509,
-      "sha256": "f3b8de001553b241bdfc739b6ed1a54400a7149bac4c08c40e2eee99580db412"
+      "bytes": 104902,
+      "sha256": "b120e583cab5d5ab0a7c3c44232d845c7e1eab7f5b78923d0999917ba91acb4e"
     },
     {
       "path": "sub-brands/guard/lockup-vertical.svg",
-      "bytes": 273626,
-      "sha256": "1a8654e0a4b04d38817710d8f4d300d1056847f3dd2800e624dd42261d8254e8"
+      "bytes": 278703,
+      "sha256": "e8635e68b75bc4263f7d6028f7d9bec849bf6d51ad7992c256f872e9e771997e"
     },
     {
       "path": "sub-brands/guard/wordmark-dark.png",
-      "bytes": 9187,
-      "sha256": "2fb78c8d89ab6a415cb2f1bba2113846568ed028c159d63f5a35b9ab3d627713"
+      "bytes": 9165,
+      "sha256": "8236ce74b5459c1036adc322905ff73fe9632c7b3aca1892c365fe6f98079476"
     },
     {
       "path": "sub-brands/guard/wordmark-dark.svg",
-      "bytes": 1185,
-      "sha256": "c45b3e7277961f94bc2d1c284d3da444c5b0587a675420d39bebc9c50119774b"
+      "bytes": 6414,
+      "sha256": "dfd1450fb10a444f73d9a9fb19406fd54875aea66be1b9239d4ee09fdee27a2d"
     },
     {
       "path": "sub-brands/guard/wordmark-light.png",
-      "bytes": 10397,
-      "sha256": "2b194328649c19895908d23d8ecd0e348f0ea5f4524d903b1cdfa883876ac48e"
+      "bytes": 10592,
+      "sha256": "57712ac164c79ef3b2c0dd0f8fbd062b266758d65bb7c9a7f872faa761989df9"
     },
     {
       "path": "sub-brands/guard/wordmark-light.svg",
-      "bytes": 1185,
-      "sha256": "867293709fc611455947f1b163bd2021d77c2a39b5eed6a823731923a113b57e"
+      "bytes": 6414,
+      "sha256": "70b432969e4d768ed8df2a6d54d181bc35d82be6387f0b116c6db2d378779b78"
     },
     {
       "path": "sub-brands/hub/app-icon-128.png",
@@ -2270,58 +2270,58 @@
     },
     {
       "path": "sub-brands/hub/app-icon.svg",
-      "bytes": 274115,
-      "sha256": "09411e9dc55a9914cca976425467176faec038bb7df54766ffebf06269607c57"
+      "bytes": 274137,
+      "sha256": "3a80099c586f8712788929247b96127dd270b919c66f467e2ddce92c4cbc17b5"
     },
     {
       "path": "sub-brands/hub/lockup-horizontal-dark.png",
-      "bytes": 64557,
-      "sha256": "07ad50ba40c2bcaad044b7500deb05a4f480231eb3c78151b4579f50a0c5dff9"
+      "bytes": 59662,
+      "sha256": "957ae3800c60dea89ab6f26335001642140e2c41ec17b8812d81a2c65ad02f42"
     },
     {
       "path": "sub-brands/hub/lockup-horizontal-dark.svg",
-      "bytes": 275587,
-      "sha256": "6ce51203da15ed47d5b2924fba45db7332fdc2fff7ca5e61161a0dc68a1a3493"
+      "bytes": 280055,
+      "sha256": "fa333fa12d063b91a069ed711745a159b3a0d154ff07e8cb1a8d77b90a0d2339"
     },
     {
       "path": "sub-brands/hub/lockup-horizontal-light.png",
-      "bytes": 66135,
-      "sha256": "5211f0a1359527f534d3a516928f71e44982f967002070178b6307bf449d4863"
+      "bytes": 60037,
+      "sha256": "cdc20f6a9b711a93989006a02b6178e13fec7aa46a7d8f4c25be9656f2edc77d"
     },
     {
       "path": "sub-brands/hub/lockup-horizontal-light.svg",
-      "bytes": 275587,
-      "sha256": "911aba1017901b3430806289cae4a8188e0055b4c32d549f29eb7a84bf180d2e"
+      "bytes": 280055,
+      "sha256": "97de63b70c70e66ee46f24fbd439fccd284e4458ffeaa0781a2db78c5a492342"
     },
     {
       "path": "sub-brands/hub/lockup-vertical.png",
-      "bytes": 83111,
-      "sha256": "2b287b39fdf96f01ef6f48dddd549acd6126b9e8c4cc0d3098db3964be5a9e56"
+      "bytes": 104985,
+      "sha256": "6b2ae755f4b2e80003747ecf053968015450e83c0566c15e1578c081d3b2b931"
     },
     {
       "path": "sub-brands/hub/lockup-vertical.svg",
-      "bytes": 275542,
-      "sha256": "43a182bbe865922369b952965e99cf4e921d7d5a3f3fb61e5127b749f3de98b4"
+      "bytes": 280025,
+      "sha256": "9580f35b8e8c3233cd801af41ddc5380ff01f5d5a29a4ef5a4835d7e78c35db1"
     },
     {
       "path": "sub-brands/hub/wordmark-dark.png",
-      "bytes": 8184,
-      "sha256": "307a83d3423a4d50017b8ef9a45222e635d786e37b206493c9460310a677f46f"
+      "bytes": 9045,
+      "sha256": "13392ee2307a3fe61afcc9c9f2565ed34e94db08b6deda20c09a11b078035d87"
     },
     {
       "path": "sub-brands/hub/wordmark-dark.svg",
-      "bytes": 1181,
-      "sha256": "8465b7e2fb60d399543b6dc1f76e6adb3a46f3413c8c9cdc26cf9a84685013b4"
+      "bytes": 5816,
+      "sha256": "9e1afa1c84a67a94d607246ae1de0e5f36951229b2b5d7032a3fbfae0dd20000"
     },
     {
       "path": "sub-brands/hub/wordmark-light.png",
-      "bytes": 9440,
-      "sha256": "588c85c3bbc580a9fba9bd8947254694663a1511842a66722f4af31d76543f35"
+      "bytes": 9599,
+      "sha256": "5275364528b02c10ba62e51956be68c551973eec5fc621f8fb63bbca3381e137"
     },
     {
       "path": "sub-brands/hub/wordmark-light.svg",
-      "bytes": 1181,
-      "sha256": "bf10b087a73e6683d486b4fc797fec977baebf607f1bf90afe8af4f8676fe87c"
+      "bytes": 5816,
+      "sha256": "921208da25fca7bb3e0c67a2fcc9b37557b4cbb18297e17214456041850ec75d"
     },
     {
       "path": "sub-brands/mail/app-icon-128.png",
@@ -2355,58 +2355,58 @@
     },
     {
       "path": "sub-brands/mail/app-icon.svg",
-      "bytes": 256143,
-      "sha256": "693a03d6356147b9f74375af1646ea24d33198ddd1cc2cd56d76a827a61da533"
+      "bytes": 256166,
+      "sha256": "7382defd627dc97c2c14796528d0c83d3bc4b06a98ce9990f794867dda92bd99"
     },
     {
       "path": "sub-brands/mail/lockup-horizontal-dark.png",
-      "bytes": 62060,
-      "sha256": "3d86895f1198a76ba439d4f2016b8bf862eb637d43ed60be031298fd3628f7a7"
+      "bytes": 58489,
+      "sha256": "d7e373fb3fa862f3e3cd8bf8e524dead651be82fe7e0c378dadee1aa5931909f"
     },
     {
       "path": "sub-brands/mail/lockup-horizontal-dark.svg",
-      "bytes": 257617,
-      "sha256": "7feb5f1f1eca9ccf37d6697a7e00ab37f73c2a1bba72bfa008a0b5f8ae718d3f"
+      "bytes": 262930,
+      "sha256": "68c5f0f6a4da1c7e2a02449b512d8464317fc05f11cc087da912d1d88c8fdcac"
     },
     {
       "path": "sub-brands/mail/lockup-horizontal-light.png",
-      "bytes": 63914,
-      "sha256": "b2fb51c0ca9a494e593028793daef438ac7343e2a26be6d30082acad527d3049"
+      "bytes": 58207,
+      "sha256": "16d250af8ff81fc58f2ca041d9c14fd36b5092a398d6877f659f3abb909f5d89"
     },
     {
       "path": "sub-brands/mail/lockup-horizontal-light.svg",
-      "bytes": 257617,
-      "sha256": "4e5bfc39d6a3a621c47562e5ca46eac6bd40bd16b3c6624d83c5d13edf6a3d8f"
+      "bytes": 262930,
+      "sha256": "7fedddb7561642de6c17072ba0605189ebb8ec9e24d11131cd0c30a383b3e1a6"
     },
     {
       "path": "sub-brands/mail/lockup-vertical.png",
-      "bytes": 79136,
-      "sha256": "464fa5d61a4c5abccff5857ca5821db2d6137f9340af5fccdcd8d4d4a4e4cbea"
+      "bytes": 100219,
+      "sha256": "0bb7d54aea5683406d43868dd0333ed58d33e896c8c6369ca5223c71248f98a3"
     },
     {
       "path": "sub-brands/mail/lockup-vertical.svg",
-      "bytes": 257572,
-      "sha256": "c3c3f51ce51ed24b5a4d45a098b0f5961bc8ea438d28bd4fbb1eef88f8417d6f"
+      "bytes": 262900,
+      "sha256": "97cd59c5aed4114904d039cf9493a5044f1a8745653aaad7f4f872e172a51f69"
     },
     {
       "path": "sub-brands/mail/wordmark-dark.png",
-      "bytes": 8417,
-      "sha256": "aae7f1d7751d3c69e381200ababd2b0f041c07ddb78f645280d80d6183ccfa89"
+      "bytes": 10920,
+      "sha256": "3d0c461f1feb806b6731076cb4eea7bd2f9d346e2a660c74b324ca8467a4c189"
     },
     {
       "path": "sub-brands/mail/wordmark-dark.svg",
-      "bytes": 1183,
-      "sha256": "8a3e588723dab6eb53497a70ef8ef82acad4b84debecfd36382187668ef3a4aa"
+      "bytes": 6663,
+      "sha256": "ce8aed1f4029e837a341be6b7414f4dfc66503031a33177533f5bc4a803e7253"
     },
     {
       "path": "sub-brands/mail/wordmark-light.png",
-      "bytes": 9684,
-      "sha256": "1f301042e8fe1949b08cf2635bb33a5370399e7b150453fea6cbfd5704aa9ad9"
+      "bytes": 10604,
+      "sha256": "1ed17853d89f53b51061f717f0424ffcd98a932976e4594b7373110648188841"
     },
     {
       "path": "sub-brands/mail/wordmark-light.svg",
-      "bytes": 1183,
-      "sha256": "30e8e06fe604369ad91b72cc7a3f40805435eb5afafb0a6a147b8b922453df28"
+      "bytes": 6663,
+      "sha256": "334657db5d39aa22df5e73729b2475f971b3e3c57e4b0438fa250823a60aec8d"
     },
     {
       "path": "sub-brands/memory/app-icon-128.png",
@@ -2440,63 +2440,63 @@
     },
     {
       "path": "sub-brands/memory/app-icon.svg",
-      "bytes": 239399,
-      "sha256": "0457aa8441b5616642ae0b98eeabcc31fb666e8ad426756ed17be923ad0af5b5"
+      "bytes": 239424,
+      "sha256": "65a8504239592f4c5f9e25bdd6b448f876609dbe3030538006d12f8945915eb1"
     },
     {
       "path": "sub-brands/memory/lockup-horizontal-dark.png",
-      "bytes": 63193,
-      "sha256": "a367ab2338a441accb975dcbd60f45e917d6361be54062935124b132c96d7abd"
+      "bytes": 58025,
+      "sha256": "6647a02c53471ec9ce8e677fe8a9a6419f68ebe87b4c8d9833c4d00e39bfe7e6"
     },
     {
       "path": "sub-brands/memory/lockup-horizontal-dark.svg",
-      "bytes": 240877,
-      "sha256": "dcc4d46f440881cc0de00bacfd90781b057f7555f5758701974b84f106f5a68f"
+      "bytes": 245856,
+      "sha256": "23597fb9b8612452b2d5011a4450f61a9e0c5cd7e4b0662b2bfc8fb4bb5e57fe"
     },
     {
       "path": "sub-brands/memory/lockup-horizontal-light.png",
-      "bytes": 64864,
-      "sha256": "3337f2f93751b1cc8d645fefbe812d55d8089bdc25b65a6d02483e09dfa0bf9a"
+      "bytes": 58165,
+      "sha256": "962d8285840de7c84848b32a326eed77e9948c25aa38250bb1e989f88128d872"
     },
     {
       "path": "sub-brands/memory/lockup-horizontal-light.svg",
-      "bytes": 240877,
-      "sha256": "3e253e8af8a380dfa05f5d0248f34955cdc495e8882f9df4c5042861a23a395e"
+      "bytes": 245856,
+      "sha256": "b28448378ec1a4c02c4a1f730233bb8f2d903157aebc4423d1276aa38f1f8bc3"
     },
     {
       "path": "sub-brands/memory/lockup-vertical.png",
-      "bytes": 79402,
-      "sha256": "61b2534f2195f0b053bc7e607d250347ffbbf75084af3d87120fd53f5e0c8428"
+      "bytes": 99221,
+      "sha256": "750ed02fcaf71409cfe283583c274a3b47b8d3e25a76a149d7b536aa2770f7ee"
     },
     {
       "path": "sub-brands/memory/lockup-vertical.svg",
-      "bytes": 240832,
-      "sha256": "3e5558907833709604e85baee9d57448c8cc22d2ee239155fec842c1d2735be9"
+      "bytes": 245826,
+      "sha256": "d99e9b0e12f535bf0807fe781ce8c6bc5d9f050391c664752a6b59bda3eced99"
     },
     {
       "path": "sub-brands/memory/wordmark-dark.png",
-      "bytes": 9855,
-      "sha256": "2246640d19c425737cc7ef987d1cf2ec9735fb6204a0cf139ebb2d1f0ea5d499"
+      "bytes": 10968,
+      "sha256": "d4e1495c8c8e5613db705640b7d4db36722f43e00e429f12c5b78da9c40d714d"
     },
     {
       "path": "sub-brands/memory/wordmark-dark.svg",
-      "bytes": 1187,
-      "sha256": "6902593754d89ca4e705844514e4ae9ff0b773097060dcff794b12fe67c987f3"
+      "bytes": 6333,
+      "sha256": "4cf663e70a03f7192b26f18e01c97c5aa48d240bb80d84d1eed1e0fefd09e64c"
     },
     {
       "path": "sub-brands/memory/wordmark-light.png",
-      "bytes": 11090,
-      "sha256": "f147aaeb4914ef69c4e9a331209cb3419e1e1e4f9162140662642e2b10abf735"
+      "bytes": 11048,
+      "sha256": "18e84029aca38af71bce66047a35e8f2ac449de9f264a585dd48e1abd98a7ec0"
     },
     {
       "path": "sub-brands/memory/wordmark-light.svg",
-      "bytes": 1187,
-      "sha256": "1aa7ce3cfa20b938f62cd4c218a0a47e39cda0c68b47a2c25309733bfb64937a"
+      "bytes": 6333,
+      "sha256": "635e159367ba8875c713ce55a3f5a37f9f97af5297c369bc8bf6eac3dd8cc718"
     },
     {
       "path": "usage.txt",
-      "bytes": 4474,
-      "sha256": "576c1444bcefcf1286ddb8c28b4742debcfd04a43c7ac1ca2f75563f2d46b67b"
+      "bytes": 4491,
+      "sha256": "7cf9ac26b0b5d90613b7519934212032dc0f2acff2964bfee249d4516018a752"
     }
   ],
   "componentRules": {
@@ -2520,7 +2520,7 @@
   },
   "productIcon": {
     "asset": "primary/app-icon.svg",
-    "delivery": "小原办公主图标定稿（2K 全画幅母版）",
+    "delivery": "小原 Work 主图标定稿（2K 全画幅母版）",
     "source": "小原Work_2K_full.png",
     "sourceSha256": "5c8946149213bba142901c6fffc017cd870032a4c70a228d9072ecd14196ad7c",
     "packaging": "从清单核验后的标准 PNG 生成 ICO 和 ICNS",
@@ -2529,7 +2529,7 @@
   "subBrands": [
     {
       "slug": "code",
-      "name": "小原代码",
+      "name": "小原 Code",
       "nameEn": "XiaoYuan Code",
       "accent": "#0284C7",
       "modules": [
@@ -2670,5 +2670,5 @@
       "from": "sizes/app-icon-1024.png"
     }
   ],
-  "updated": "2026-12-05"
+  "updated": "2026-12-08"
 }

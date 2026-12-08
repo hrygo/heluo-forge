@@ -191,7 +191,7 @@ MOCK_IAM_INTERACTIVE=1 MOCK_IAM_ACCESS_TTL_SECONDS=90 node scripts/probe/mock-ia
 如测试包使用机密模式，在启动命令中加上 `MOCK_IAM_CLIENT_SECRET=mock-local-secret`，并通过 IAM 客户端凭据入口为隔离测试实例预置同一个合成值。
 
 1. 设置 `HELUO_DESKTOP_IAM_MOCK=1`，使用独立的 DSH 数据、凭据和桌面用户数据目录启动模拟交付包。若联调包附带 `run-iam-uat.sh`，使用该脚本准备隔离环境并启动 App。
-2. 在小原办公桌面端打开登录，在应用内依次输入账号 `mock-user`、密码 `mock-password` 和 MFA 验证码 `123456`。有效回调后认证窗口自动关闭，桌面账号显示已登录，默认模拟主体为 `E1001`。
+2. 在小原 Work 桌面端打开登录，在应用内依次输入账号 `mock-user`、密码 `mock-password` 和 MFA 验证码 `123456`。有效回调后认证窗口自动关闭，桌面账号显示已登录，默认模拟主体为 `E1001`。
 3. 同一台机器的普通浏览器打开 `http://127.0.0.1:5599/mock/business`，用相同账号与验证码登录。确认页面显示相同主体，再选择“退出业务会话”，应回到浏览器登录表单。记录退出时间。端口以本次联调包配置为准。
 4. 保持桌面应用开启，等待退出后首次计划续期。使用默认刷新配置时，90 秒有效期的后台续期约每 45 秒触发一次。从 `DSH_HOME` 下的 `logs/forge-iam-session-renewal.jsonl` 核对同一 `renewalId` 的 `renewal-fired` 和 `refresh-committed`，确认触发时间晚于业务退出时间。确认桌面保持已登录，再从工作台发起一条新请求并取得模拟回复。
 

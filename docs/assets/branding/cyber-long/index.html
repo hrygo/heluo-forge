@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>小原办公品牌视觉手册</title>
+  <title>小原 Work 品牌视觉手册</title>
   <link rel="icon" type="image/png" sizes="32x32" href="sizes/app-icon-32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="sizes/app-icon-16.png">
   <link rel="apple-touch-icon" sizes="192x192" href="sizes/app-icon-192.png">
@@ -32,6 +32,7 @@
       --shadow: 0 12px 32px -12px rgba(14, 42, 82, 0.10), 0 2px 8px rgba(14, 42, 82, 0.04);
       --stage-art: radial-gradient(circle at center, rgba(215, 227, 240, 0.45) 0%, #FFFFFF 72%);
       --stage-art-dark: radial-gradient(circle at center, rgba(30, 58, 138, 0.35) 0%, #090E1A 75%);
+      --brand-work: #1D4ED8;
     }
     html[data-theme="dark"] {
       --bg: #090E1A;
@@ -54,6 +55,7 @@
       --btn-text: #F1F5F9;
       --shadow: 0 20px 48px -14px rgba(0, 0, 0, 0.55);
       --stage-art: radial-gradient(circle at center, rgba(30, 58, 138, 0.35) 0%, #090E1A 75%);
+      --brand-work: #60A5FA;
     }
     @media (prefers-color-scheme: dark) {
       html:not([data-theme="light"]) {
@@ -77,6 +79,7 @@
         --btn-text: #F1F5F9;
         --shadow: 0 20px 48px -14px rgba(0, 0, 0, 0.55);
         --stage-art: radial-gradient(circle at center, rgba(30, 58, 138, 0.35) 0%, #090E1A 75%);
+        --brand-work: #60A5FA;
       }
     }
 
@@ -144,8 +147,7 @@
       line-height: 1.15; margin-bottom: 14px; color: var(--text);
     }
     .brand-name { white-space: nowrap; }
-    .brand-name small { font-size: .62em; font-weight: 700; color: var(--text-muted); margin-inline-start: .18em; }
-    .brand-english { display: block; font-size: 17px; font-weight: 650; color: var(--text-muted); margin-bottom: 16px; }
+    .brand-work { font-weight: 750; letter-spacing: -0.01em; color: var(--brand-work); }
     .lead { color: var(--text-muted); font-size: 15.5px; line-height: 1.75; margin-bottom: 24px; }
     .stats-row {
       display: flex; gap: 28px; flex-wrap: wrap; padding-top: 20px;
@@ -283,14 +285,14 @@
 <body>
   <header>
     <div class="wrap nav-inner">
-      <a href="#" class="brand-logo" aria-label="小原办公品牌视觉手册">
+      <a href="#" class="brand-logo" aria-label="小原 Work 品牌视觉手册">
         <span class="brand-icon-wrap">
           <img class="brand-logo-icon" src="sizes/app-icon-32.png" width="22" height="22" alt="">
         </span>
-        <span class="brand-title brand-name">小原<small>办公</small></span>
+        <span class="brand-title brand-name">小原 <span class="brand-work">Work</span></span>
         <span class="brand-sep">·</span>
         <span class="brand-subtitle">品牌视觉手册</span>
-        <span class="brand-tag">V2.8.0</span>
+        <span class="brand-tag">V2.11.0</span>
       </a>
       <nav>
         <a href="#lockups">双模式锁标</a>
@@ -310,8 +312,7 @@
   <main class="wrap">
     <div class="hero">
       <div>
-        <h1 class="brand-name" aria-label="小原办公">小原<small>办公</small></h1>
-        <p class="brand-english" lang="en">XiaoYuan Work</p>
+        <h1 class="brand-name">小原 <span class="brand-work">Work</span></h1>
         <p class="lead">
           主图标采用小原眨眼托举金星待办清单卡片的全画幅圆角方标。网页和桌面界面统一采用<strong>瓷白藏蓝（浅色）与深石板（暗色）</strong>两种外观。
         </p>
@@ -322,9 +323,9 @@
         </div>
       </div>
       <div class="hero-stage">
-        <img id="hero-icon" src="primary/app-icon-white.svg" alt="小原办公主图标">
+        <img id="hero-icon" src="primary/app-icon-white.svg" alt="小原 Work 主图标">
         <div class="hero-stage-caption">
-          <h3>小原办公主图标</h3>
+          <h3>小原 Work 主图标</h3>
           <p>2K 全画幅渐变圆角方标定稿</p>
         </div>
       </div>
@@ -334,7 +335,7 @@
     <section id="lockups">
       <div class="section-head">
         <h2>双模式主字标与横向锁标</h2>
-        <p>中文将「小原」作为主字、「办公」作为同基线小字。双语物料在下方显示 XiaoYuan Work，按背景选择浅底或深底锁标。</p>
+        <p>字标采用统一现代无衬线体（中英文光学等高对齐）并全部矢量转曲，按背景选择浅底或深底锁标；纯英文场景单独使用 <code lang="en">XiaoYuan Work</code>。</p>
       </div>
       <div class="grid-2">
         <article class="card">
@@ -343,7 +344,7 @@
           </div>
           <div class="card-body">
             <h3>浅色模式横向锁标（Light Lockup）</h3>
-            <p>瓷白、文档、PPT 首页与浅色网页首选。深海墨蓝主字 <code>#0E2A52</code> 配灰蓝副标 <code>#48607E</code>。</p>
+            <p>瓷白、文档、PPT 首页与浅色网页首选。深海墨蓝「小原」<code>#0A1F44</code> 配蓝青渐变「Work」与「✦AI」上标。</p>
             <div class="card-links">
               <a href="primary/lockup-horizontal-light.svg" download class="btn">SVG</a>
               <a href="primary/lockup-horizontal-light.png" download class="btn">PNG</a>
@@ -357,7 +358,7 @@
           </div>
           <div class="card-body">
             <h3>暗色模式横向锁标（Dark Lockup）</h3>
-            <p>深渊石板底 <code>#090E1A</code> 专用。柔白主字配浅灰蓝副标 <code>#94A3B8</code>；另有自适应 <code>lockup-horizontal.svg</code>。</p>
+            <p>深渊石板底 <code>#090E1A</code> 专用。柔白「小原」<code>#F8FAFC</code> 配冰蓝渐变「Work」与「✦AI」上标；另有自适应 <code>lockup-horizontal.svg</code>。</p>
             <div class="card-links">
               <a href="primary/lockup-horizontal-dark.svg" download class="btn">SVG</a>
               <a href="primary/lockup-horizontal-dark.png" download class="btn">PNG</a>
@@ -373,7 +374,7 @@
     <section id="primary">
       <div class="section-head">
         <h2>产品图标与工程图形</h2>
-        <p>网页、桌面和安装制品使用小原办公主图标。苍螭图形用于工程组件与技术物料。</p>
+        <p>网页、桌面和安装制品使用小原 Work 主图标。苍螭图形用于工程组件与技术物料。</p>
       </div>
       <div class="grid-3">
         <article class="card">
@@ -399,9 +400,9 @@
           </div>
         </article>
         <article class="card">
-          <div class="card-art dark-surface"><img src="primary/app-icon.svg" alt="小原办公应用图标"></div>
+          <div class="card-art dark-surface"><img src="primary/app-icon.svg" alt="小原 Work 应用图标"></div>
           <div class="card-body">
-            <h3>小原办公应用图标</h3>
+            <h3>小原 Work 应用图标</h3>
             <p>天青至钴蓝渐变全画幅圆角方标，用于浏览器、桌面和安装制品。</p>
             <div class="card-links">
               <a href="primary/app-icon.svg" download class="btn">SVG</a>
@@ -544,7 +545,7 @@
         <div class="rule-card do">
           <h3>推荐做法（Do）</h3>
           <ul>
-            <li>产品宣介、应用入口和安装制品使用「<strong>小原办公</strong>」，英文使用「<strong lang="en">XiaoYuan Work</strong>」。对话内的助手称「<strong>小原</strong>」。</li>
+            <li>产品宣介、应用入口和安装制品使用「<strong>小原 Work</strong>」，子品牌具备完整中文名称（<strong>小原 Code / 小原邮件 / 小原聊天 / 小原记忆 / 小原智囊 / 小原工坊 / 小原守护</strong>），纯英文场景统一使用「<strong lang="en">XiaoYuan Work</strong> / <strong lang="en">XiaoYuan xxx</strong>」，界面展示不同时并列中英文以免重复。对话内的助手称「<strong>小原</strong>」。</li>
             <li>浅色背景配 <code>*-light.svg</code>（深海墨字），暗色背景配 <code>*-dark.svg</code>（柔白配天青）。</li>
             <li>语气坚持“克制自信、以你为主语、透明有界、报错即指引”，把权限与人工确认表达为“站在员工一边的护栏”。</li>
             <li>所有对外与对内材料如实区分 <code>● 本地可体验</code>、<code>◐ 联调推进中</code> 与 <code>○ 蓝图规划</code>。</li>
@@ -554,6 +555,7 @@
           <h3>禁止做法（Don't）</h3>
           <ul>
             <li>禁止在面向终端用户的界面、弹窗、回调页与页脚中使用内部工程代号或底层宿主名称。</li>
+            <li>禁止写成「小原work」「小原Work」「小原办公」或「小原 Work 工作台」等中英叠词，也不得把「小芳办公」用于正式物料。</li>
             <li>禁止将亮荧光青 <code>#00F5FF</code> 直接用于白底/浅底文字，或对主标施加过重霓虹外发光与大面积阴影。</li>
             <li>禁止在企业内部材料中把本地预览或模拟环境描述为“已全面生产可用”。</li>
             <li>禁止隐藏、弱化安全提示、高风险动作人工确认（C3）或审计入口，也不得私自裁剪变形苍螭曲率。</li>
@@ -571,14 +573,14 @@
       <div class="grid-2">
         <article class="subbrand-card">
           <div class="subbrand-head">
-            <div class="subbrand-icon"><img src="sub-brands/code/app-icon.svg" alt="小原代码主图标"></div>
+            <div class="subbrand-icon"><img src="sub-brands/code/app-icon.svg" alt="小原 Code 主图标"></div>
             <div class="subbrand-meta">
-              <h3>小原代码 · XiaoYuan Code</h3>
+              <h3>小原 Code</h3>
               <small>研发工程协同、代码仓库与流水线</small>
               <span class="subbrand-mods"><code>forge-engineering</code> · <code>devops-workbench</code> · <code>gitee</code> · <code>cli</code></span>
             </div>
           </div>
-          <div class="subbrand-lockup"><img src="sub-brands/code/lockup-horizontal-light.svg" alt="小原代码横向锁标"></div>
+          <div class="subbrand-lockup"><img src="sub-brands/code/lockup-horizontal-light.svg" alt="小原 Code 横向锁标"></div>
           <div class="card-links">
             <a href="sub-brands/code/app-icon.svg" download class="btn">Icon SVG</a>
             <a href="sub-brands/code/app-icon.png" download class="btn">Icon PNG</a>
@@ -591,7 +593,7 @@
           <div class="subbrand-head">
             <div class="subbrand-icon"><img src="sub-brands/mail/app-icon.svg" alt="小原邮件主图标"></div>
             <div class="subbrand-meta">
-              <h3>小原邮件 · XiaoYuan Mail</h3>
+              <h3>小原邮件</h3>
               <small>企业邮箱检索、待办摘要与批准发送</small>
               <span class="subbrand-mods"><code>dsh-mail</code> · <code>Coremail</code></span>
             </div>
@@ -609,7 +611,7 @@
           <div class="subbrand-head">
             <div class="subbrand-icon"><img src="sub-brands/chat/app-icon.svg" alt="小原聊天主图标"></div>
             <div class="subbrand-meta">
-              <h3>小原聊天 · XiaoYuan Chat</h3>
+              <h3>小原聊天</h3>
               <small>企业 IM 互通、自选摘要与远程交办</small>
               <span class="subbrand-mods"><code>企业 IM</code> · <code>远程桌面交办</code></span>
             </div>
@@ -627,7 +629,7 @@
           <div class="subbrand-head">
             <div class="subbrand-icon"><img src="sub-brands/memory/app-icon.svg" alt="小原记忆主图标"></div>
             <div class="subbrand-meta">
-              <h3>小原记忆 · XiaoYuan Memory</h3>
+              <h3>小原记忆</h3>
               <small>个人长期记忆采集、管理与跨会话回溯</small>
               <span class="subbrand-mods"><code>Hindsight</code> · <code>forge-hindsight</code>（预留）</span>
             </div>
@@ -645,7 +647,7 @@
           <div class="subbrand-head">
             <div class="subbrand-icon"><img src="sub-brands/crew/app-icon.svg" alt="小原智囊主图标"></div>
             <div class="subbrand-meta">
-              <h3>小原智囊 · XiaoYuan Crew</h3>
+              <h3>小原智囊</h3>
               <small>领域专家智能体路由分发与多角色协同</small>
               <span class="subbrand-mods"><code>forge-experts</code> · <code>Delegra</code></span>
             </div>
@@ -663,7 +665,7 @@
           <div class="subbrand-head">
             <div class="subbrand-icon"><img src="sub-brands/hub/app-icon.svg" alt="小原工坊主图标"></div>
             <div class="subbrand-meta">
-              <h3>小原工坊 · XiaoYuan Hub</h3>
+              <h3>小原工坊</h3>
               <small>企业 Skills、MCP 与原生插件发现安装</small>
               <span class="subbrand-mods"><code>AIHUB</code> · <code>forge-skills-manager</code> · <code>forge-market</code></span>
             </div>
@@ -681,7 +683,7 @@
           <div class="subbrand-head">
             <div class="subbrand-icon"><img src="sub-brands/guard/app-icon.svg" alt="小原守护主图标"></div>
             <div class="subbrand-meta">
-              <h3>小原守护 · XiaoYuan Guard</h3>
+              <h3>小原守护</h3>
               <small>企业统一认证、零明文凭据托管与合规门禁</small>
               <span class="subbrand-mods"><code>forge-iam</code> · <code>forge-policy</code> · <code>forge-credentials-keychain</code></span>
             </div>
@@ -701,8 +703,8 @@
     <!-- Component Family -->
     <section id="components">
       <div class="section-head">
-        <h2>工程子组件家族体系（小原办公 · 苍螭）</h2>
-        <p>小原苍螭统一曲率基因：现役组件按功能语义衍生变体，15 个现役组件锁标（<code>*-lockup</code>）已随 V2.8.0 升级；<code>forge-brand</code> 复用平台主标，<code>forge-desktop</code> 承载小原办公端侧入口，<code>forge-credentials-keychain</code> 归入身份安全底层。</p>
+        <h2>工程子组件家族体系（小原 Work · 苍螭）</h2>
+        <p>小原苍螭统一曲率基因：现役组件按功能语义衍生变体，15 个现役组件锁标（<code>*-lockup</code>）已随 V2.8.0 升级；<code>forge-brand</code> 复用平台主标，<code>forge-desktop</code> 承载小原 Work 端侧入口，<code>forge-credentials-keychain</code> 归入身份安全底层。</p>
       </div>
       <div class="grid-2">
         <div class="comp-card">
@@ -856,7 +858,7 @@
     <section id="sizes">
       <div class="section-head">
         <h2>多分辨率缩放测试（Multi-Size Bench）</h2>
-        <p>小原办公主图标在 Favicon、工具栏、桌面与大图上的显示尺寸。</p>
+        <p>小原 Work 主图标在 Favicon、工具栏、桌面与大图上的显示尺寸。</p>
       </div>
       <div class="bench-box">
         <div class="bench-row">
@@ -873,7 +875,7 @@
 
   <footer>
     <div class="wrap">
-      <p>小原办公品牌视觉手册</p>
+      <p>小原 Work 品牌视觉手册</p>
       <p style="margin-top: 4px; font-size: 12px;">100% 离线自包含资产库 · SHA-256 完整性受控</p>
     </div>
   </footer>

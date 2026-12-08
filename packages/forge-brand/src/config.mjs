@@ -22,10 +22,10 @@ export const PRODUCT_NAME_MAX = 32;
 
 /** The shipped XiaoYuan Work identity (accent passes both backgrounds). */
 export const BRAND_DEFAULTS = Object.freeze({
-  productName: '小原办公',
+  productName: '小原 Work',
   accent: '#2563eb',
   theme: 'system',
-  footerText: '小原办公 · 企业专属安全工作空间',
+  footerText: '小原 Work · 企业专属安全工作空间',
   supportLink: '',
   logoPath: './assets/wordmark-color.svg',
 });

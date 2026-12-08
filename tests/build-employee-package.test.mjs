@@ -406,7 +406,7 @@ test('the package is complete, self-verifying and carries the configuration wher
         upgradeGuid: '3fa730a8-e95c-45dc-9724-c525f3654136',
         productName: 'Heluo Forge Enterprise',
         executableName: 'heluo-forge-enterprise',
-        displayName: '小原办公',
+        displayName: '小原 Work',
         displayNameEn: 'XiaoYuan Work',
       },
       files: [

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>小原办公更新</title>
+<title>小原 Work 更新</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -150,7 +150,7 @@
 </style>
 </head>
 <body>
-<main id="notice" aria-label="小原办公更新">
+<main id="notice" aria-label="小原 Work 更新">
   <button type="button" id="update-toggle" aria-expanded="false" aria-controls="card">
     <span class="update-mark" aria-hidden="true"></span>
     <span id="toggle-label">更新待安装</span>
@@ -190,16 +190,16 @@
   const actions = new Map([
     ['download', ['下载更新', '发现新版本，点击即可开始下载安装包。']],
     ['install', ['安装更新', '安装时会退出应用。请先完成当前任务。']],
-    ['locate-nsis', ['打开安装包所在文件夹', '无法自动完成安装，请先退出小原办公，再运行安装包覆盖当前安装目录。']],
+    ['locate-nsis', ['打开安装包所在文件夹', '无法自动完成安装，请先退出小原 Work，再运行安装包覆盖当前安装目录。']],
     ['locate-managed', ['查看安装包', '此更新需要管理员维护。请先保留旧版交付归档，不要自行覆盖安装目录。']],
     ['locate-package', [packageVersion ? `查看${packageVersion} 安装包` : '查看安装包']],
     ['open-dmg', ['打开安装包', '打开安装包后，按系统提示安装。']],
     ['open-deb', ['打开系统安装器', '打开系统安装器后，按系统提示安装。']],
-    ['locate-zip', ['查看 ZIP', '退出小原办公后，将 ZIP 解压到独立目录，再启动新版。']],
+    ['locate-zip', ['查看 ZIP', '退出小原 Work 后，将 ZIP 解压到独立目录，再启动新版。']],
     ['retry-download', ['重试下载']],
     ['retry-install', ['重试安装']],
     ['retry-open', ['重试打开']],
-    ['exit', ['退出小原办公']],
+    ['exit', ['退出小原 Work']],
   ]);
   const [primaryLabel, readyDetail = '请完成当前任务后安装更新。'] = actions.get(query.get('primary')) ?? [];
   const problemDetails = new Map([
@@ -214,14 +214,14 @@
   const phases = new Map([
     ['available', [expanded ? '发现新版本' : '有可用更新', `发现新版本${version}`, readyDetail]],
     ['downloading', ['正在下载更新', `正在下载${version}`, '下载完成后将提醒您安装。']],
-    ['ready', [expanded ? '有可用更新' : '更新待安装', `小原办公${version} 已下载`, readyDetail]],
+    ['ready', [expanded ? '有可用更新' : '更新待安装', `小原 Work${version} 已下载`, readyDetail]],
     ['download-error', ['更新下载失败', query.get('needsPackage') === '1' ? '安装包需要重新下载' : '更新下载失败', problemDetail ?? '请检查网络连接后重试下载。']],
     ['open-error', ['更新待安装', '无法打开安装包', problemDetail ?? (canLocate ? '也可在文件管理器中查看安装包。' : '稍后可从这里重试打开。')]],
     ['opened', ['更新待安装', '已打开安装包', '先完成当前任务，退出后按系统提示安装。']],
     ['apply-error', ['更新安装未完成', '更新安装未完成', problemDetail ?? '请完成当前任务后重新处理更新。']],
     ['installing', ['正在准备安装', '正在准备安装更新', '请稍候。']],
-    ['pending', ['等待安装完成', version ? `等待${version} 安装完成` : '等待安装完成', '请确认上次安装已结束，完成更新后重新打开小原办公。']],
-    ['updated', ['已更新', version ? `已更新至${version}` : '小原办公已更新', '']],
+    ['pending', ['等待安装完成', version ? `等待${version} 安装完成` : '等待安装完成', '请确认上次安装已结束，完成更新后重新打开小原 Work。']],
+    ['updated', ['已更新', version ? `已更新至${version}` : '小原 Work 已更新', '']],
   ]);
   const [entryLabel, title, detail] = phases.get(query.get('phase')) ?? phases.get('ready');
 

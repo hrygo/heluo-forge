@@ -34,7 +34,7 @@ heluo-forge auth token           # 访问令牌（stdout 只有令牌一行）
 heluo-forge --session web auth whoami --json
 ```
 
-支持 CLI 分发的统一员工包会为 Web 安装登记命令。小原办公桌面版在首次初始化时登记桌面目标。先启动对应产品，使 Host 确认凭据绑定，再从新终端调用。命令未找到时可使用安装器给出的绝对路径，或从桌面托盘选择「修复命令行工具」。包装配和平台验收状态见[分发方案](../../../docs/plans/2026-12-04-iam-cli-distribution.md)。
+支持 CLI 分发的统一员工包会为 Web 安装登记命令。小原 Work 桌面版在首次初始化时登记桌面目标。先启动对应产品，使 Host 确认凭据绑定，再从新终端调用。命令未找到时可使用安装器给出的绝对路径，或从桌面托盘选择「修复命令行工具」。包装配和平台验收状态见[分发方案](../../../docs/plans/2026-12-04-iam-cli-distribution.md)。
 
 在独立终端中，普通 `auth` 调用优先选通过安装和绑定校验的桌面版；桌面未通过校验才检查 Web。`HELUO_IAM_DESKTOP=1` 固定选桌面，显式 `--session desktop` 或 `--session web` 优先于环境变量。依赖固定账号的业务调用应显式选端。选定后，即使未登录、取票失败或绑定在调用中失效，也不会切换到另一端。使用桥接时，`HELUO_FORGE_IAM_URL` 须指向所选形态的 Host，不参与选端。
 

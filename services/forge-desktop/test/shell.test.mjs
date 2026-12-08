@@ -1987,7 +1987,7 @@ test('desktop CLI failures stay quiet during startup and manual repair still rep
   await tick();
   assert.equal(second.messages.length, 1);
   assert.equal(second.messages[0].message, '这次没能修好命令行工具');
-  assert.match(second.messages[0].detail, /小原办公可以照常使用/);
+  assert.match(second.messages[0].detail, /小原 Work 可以照常使用/);
   assert.doesNotMatch(second.messages[0].detail, /IAM_CLI_TARGET_UNAVAILABLE/);
 
   failRepair = false;
@@ -2367,8 +2367,8 @@ test('a missing embedded runtime is said before anything is touched', async (t) 
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'EMBEDDED_RUNTIME_MISSING' });
   assert.equal(fx.installs.length, 0);
   assert.equal(fx.processes.length, 0);
-  assert.equal(fx.messages[0].message, '小原办公没能打开');
-  assert.equal(fx.messages[0].detail, '请用完整的小原办公安装包重新安装。');
+  assert.equal(fx.messages[0].message, '小原 Work 没能打开');
+  assert.equal(fx.messages[0].detail, '请用完整的小原 Work 安装包重新安装。');
   assert.deepEqual(fx.messages[0].buttons, ['关闭']);
 });
 
@@ -2379,8 +2379,8 @@ test('a failure whose code has no guidance is still shown, and the app still lea
     },
   });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'SOMETHING_UNEXPECTED' });
-  assert.equal(fx.messages[0].message, '小原办公没能打开');
-  assert.match(fx.messages[0].detail, /重新打开小原办公/);
+  assert.equal(fx.messages[0].message, '小原 Work 没能打开');
+  assert.match(fx.messages[0].detail, /重新打开小原 Work/);
   assert.doesNotMatch(JSON.stringify(fx.messages[0]), /SOMETHING_UNEXPECTED/);
   assert.match(toldOf(fx, 'app.fatal').join('\n'), /SOMETHING_UNEXPECTED/);
   assert.equal(fx.log.at(-1), 'quit');
@@ -2407,8 +2407,8 @@ test('a service that will not stop does not keep a failure from being shown', as
   // The page could not be loaded: a failure of the service, reported like one.
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(fx.messages.length, 1);
-  assert.equal(fx.messages[0].message, '小原办公没能打开');
-  assert.match(fx.messages[0].detail, /重新打开小原办公/);
+  assert.equal(fx.messages[0].message, '小原 Work 没能打开');
+  assert.match(fx.messages[0].detail, /重新打开小原 Work/);
   assert.match(toldOf(fx, 'app.fatal').join('\n'), /EXITED/);
   assert.equal(fx.windows[0].page.webContents.fileLoads.some(({ query }) => query.action === 'retry-workspace'), false);
   assert.equal(fx.trays[0].menu.some((item) => item.label === '重新启动工作台'), false);
@@ -2585,8 +2585,8 @@ test('an unconfirmed stop on initial or daily workspace startup only waits once 
     await tick();
     assert.equal(stops, 1, 'the error report does not ask the same runtime to stop again');
     assert.equal(fx.messages.length, 1, 'the first stop deadline reaches the failure dialog');
-    assert.equal(fx.messages[0].message, '小原办公没能打开');
-    assert.match(fx.messages[0].detail, /重新打开小原办公/);
+    assert.equal(fx.messages[0].message, '小原 Work 没能打开');
+    assert.match(fx.messages[0].detail, /重新打开小原 Work/);
     assert.deepEqual(await fx.shell.outcome, { started: false, code: 'START_TIMEOUT' });
     assert.equal(fx.log.at(-1), 'quit');
     assert.equal(fx.trays[0].menu.some((item) => /重试企业配置|重新启动工作台/.test(item.label)), false);
@@ -4306,8 +4306,8 @@ test('window opens immediately with status.html before resolveEnv finishes; dail
   await tick();
   await tick();
   assert.equal(first.windows.length, 1, 'window must open before resolveEnv settles');
-  assert.equal(first.windows[0].options.title, '小原办公');
-  assert.equal(first.trays[0].toolTip, '小原办公');
+  assert.equal(first.windows[0].options.title, '小原 Work');
+  assert.equal(first.trays[0].toolTip, '小原 Work');
   assert.equal(first.windows[0].page.webContents.fileLoads[0].query.state, 'initializing');
   assert.equal(first.windows[0].page.webContents.fileLoads[0].query.step, '1');
   releaseEnv({ PATH: '/usr/bin' });
@@ -4432,17 +4432,17 @@ test('profile upgrade keeps fallback copies through connection and HTTP errors u
 
 test('the packaged startup and recovery page uses the employee product name', () => {
   const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
-  assert.match(page, /<title>小原办公<\/title>/u);
-  assert.match(page, /正在启动小原办公/u);
-  assert.match(page, /小原办公图标/u);
-  assert.match(page, /小原办公诊断信息/u);
+  assert.match(page, /<title>小原 Work<\/title>/u);
+  assert.match(page, /正在启动小原 Work/u);
+  assert.match(page, /小原 Work 图标/u);
+  assert.match(page, /小原 Work 诊断信息/u);
   assert.doesNotMatch(page, /河洛/u);
 });
 
 test('the status page renders the dedicated XiaoYuan mascot, failed variant, collapsed details, and diagnose action', () => {
   const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
   assert.match(page, /<img id="mascot" class="mascot" src="\.\/xiaoyuan\.png" alt="">/u);
-  assert.doesNotMatch(page, /<div class="mark">小原办公<\/div>/u);
+  assert.doesNotMatch(page, /<div class="mark">小原 Work<\/div>/u);
   assert.match(page, /mascot\.src\s*=\s*'\.\/xiaoyuan-failed\.png'/u);
   assert.match(page, /mascot\.src\s*=\s*'\.\/tray\.png'/u);
   assert.doesNotMatch(page, /<svg\b/u);

@@ -3434,7 +3434,7 @@ export async function runInit(input = {}) {
     let cliFailure;
     const unavailableCli = (error) => {
       const code = cliErrorCode(error);
-      warnings.push(`命令行工具未启用（${code}）。请重跑员工安装器，或从小原办公的托盘菜单选择「修复命令行工具」。`);
+      warnings.push(`命令行工具未启用（${code}）。请重跑员工安装器，或从小原 Work 的托盘菜单选择「修复命令行工具」。`);
       return { status: 'unavailable', code };
     };
     const withdrawCliForUpdate = async () => {

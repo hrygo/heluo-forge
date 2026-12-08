@@ -18146,7 +18146,7 @@ var DICT = {
     "error.source.symlink": "\u4E0D\u652F\u6301\u5305\u542B\u7B26\u53F7\u94FE\u63A5\u7684 skill \u6765\u6E90: {path}",
     "error.source.unrecognized": "\u65E0\u6CD5\u8BC6\u522B\u7684 skill \u6765\u6E90: {path}",
     "error.source.tooDeep": "skill \u6765\u6E90\u76EE\u5F55\u5C42\u7EA7\u8D85\u8FC7 {depth} \u5C42: {path}",
-    "error.import.overlap": "\u5BFC\u5165\u6765\u6E90\u4E0D\u80FD\u4E0E\u5C0F\u539F\u529E\u516C\u6280\u80FD\u76EE\u5F55\u76F8\u540C\u3001\u5305\u542B\u6216\u4F4D\u4E8E\u5176\u4E2D",
+    "error.import.overlap": "\u5BFC\u5165\u6765\u6E90\u4E0D\u80FD\u4E0E\u5C0F\u539F Work \u6280\u80FD\u76EE\u5F55\u76F8\u540C\u3001\u5305\u542B\u6216\u4F4D\u4E8E\u5176\u4E2D",
     "error.import.emptySource": "\u76EE\u5F55\u4E0B\u672A\u627E\u5230\u4EFB\u4F55 skill \u6761\u76EE: {path}",
     "error.import.invalidName": "\u65E0\u6CD5\u751F\u6210\u5408\u6CD5 kebab-case \u540D\u79F0\uFF08\u539F\u59CB\u540D: {name}\uFF09",
     "error.import.duplicateName": "\u6279\u91CF\u6765\u6E90\u4E2D\u5B58\u5728\u591A\u4E2A\u540C\u540D\u6280\u80FD: {name}",
@@ -18194,7 +18194,7 @@ var DICT = {
     "scope.project": "\u9879\u76EE\u6280\u80FD",
     "scope.trash": "\u56DE\u6536\u7AD9",
     "scope.label": "\u6280\u80FD\u7BA1\u7406\u89C6\u56FE",
-    "scope.userHint": "\u8DE8\u9879\u76EE\u53EF\u7528\u3002\u542F\u505C\u4EC5\u5F71\u54CD\u5C0F\u539F\u529E\u516C\u4E2D\u7684\u8C03\u7528\u3002",
+    "scope.userHint": "\u8DE8\u9879\u76EE\u53EF\u7528\u3002\u542F\u505C\u4EC5\u5F71\u54CD\u5C0F\u539F Work \u4E2D\u7684\u8C03\u7528\u3002",
     "scope.projectHint": "\u6309\u5DE5\u4F5C\u533A\u67E5\u770B\u9879\u76EE\u6280\u80FD\u3002\u542F\u505C\u4E0D\u4FEE\u6539\u5176\u4ED6 Agent \u7684\u6E90\u6587\u4EF6\u3002",
     "project.empty": "\u8FD8\u6CA1\u6709\u5DF2\u767B\u8BB0\u7684\u5DE5\u4F5C\u533A\u3002\u8BF7\u5148\u5728\u4FA7\u680F\u6DFB\u52A0\u5DE5\u4F5C\u533A\u3002",
     "workspace.unavailable": "\u76EE\u5F55\u4E0D\u53EF\u7528",
@@ -18215,10 +18215,10 @@ var DICT = {
     "category.selectSkills": "\u6DFB\u52A0\u6280\u80FD\u5230\u201C{name}\u201D",
     "category.noAvailableSkills": "\u6CA1\u6709\u53EF\u6DFB\u52A0\u7684\u6280\u80FD",
     "category.addSkills": "\u6DFB\u52A0\u6280\u80FD",
-    "root.dsh": "\u5C0F\u539F\u529E\u516C",
+    "root.dsh": "\u5C0F\u539F Work",
     "root.agents": "\u516C\u5171 Agent",
     "root.ccswitch": "CC Switch",
-    "root.projectDsh": "\u5C0F\u539F\u529E\u516C",
+    "root.projectDsh": "\u5C0F\u539F Work",
     "root.projectAgents": "\u9879\u76EE Agent",
     "root.codex": "Codex",
     "root.claude": "Claude Code",
@@ -18983,7 +18983,7 @@ function getRootBrandIcon(key) {
     );
   }
   if (k.includes("dsh")) {
-    return h4("img", { src: DSH_ICON_B64, width: 16, height: 16, alt: "\u5C0F\u539F\u529E\u516C", style: { width: 16, height: 16, objectFit: "contain", borderRadius: 3, display: "block" } });
+    return h4("img", { src: DSH_ICON_B64, width: 16, height: 16, alt: "\u5C0F\u539F Work", style: { width: 16, height: 16, objectFit: "contain", borderRadius: 3, display: "block" } });
   }
   if (k.includes("workbuddy")) {
     return h4("img", { src: WB_ICON_B64, width: 16, height: 16, alt: "WorkBuddy", style: { width: 16, height: 16, objectFit: "contain", borderRadius: 3, display: "block" } });

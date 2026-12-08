@@ -464,7 +464,7 @@ test('NSIS refuses duplicate or manual handoff and omits a missing process ID', 
 });
 
 test('automatic NSIS upgrade matches the running installation directory even when another scope has a stale entry', async () => {
-  const directory = 'C:\\Apps\\小原办公';
+  const directory = 'C:\\Apps\\小原 Work';
   const options = {
     guid: '3fa730a8-e95c-45dc-9724-c525f3654136',
     execPath: `${directory}\\heluo-forge-enterprise.exe`,
@@ -475,7 +475,7 @@ test('automatic NSIS upgrade matches the running installation directory even whe
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory.toLowerCase(), machine: 'C:\\Other' }) }), '/currentuser');
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: 'C:\\Other', machine: directory }) }), '/allusers');
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory, machine: directory }) }), null);
-  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: null, machine: 'D:\\小原办公' }) }), null);
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: null, machine: 'D:\\小原 Work' }) }), null);
   assert.equal(await readWindowsInstallScope({ ...options, guid: 'anything else', readLocations: async () => assert.fail('incorrect GUID must not query the registry') }), null);
 });
 
@@ -1133,7 +1133,7 @@ test('NSIS applyUpdate passes /D=<nsisInstallDir> and cache pruning removes old 
   const updater = createUpdater({
     currentVersion: '0.1.0',
     platform: 'win32',
-    nsisInstallDir: 'D:\\Apps\\小原办公',
+    nsisInstallDir: 'D:\\Apps\\小原 Work',
     resolveNsisScope: async () => '/currentuser',
     feedUrl: 'https://update.corp.example/desktop',
     cacheDir,
@@ -1153,7 +1153,7 @@ test('NSIS applyUpdate passes /D=<nsisInstallDir> and cache pruning removes old 
     stopRuntime: async () => {},
     spawnInstaller: async (_path, args) => { spawnedArgs = args; return 42; },
   });
-  assert.deepEqual(spawnedArgs, ['--updated', '/currentuser', '/D=D:\\Apps\\小原办公']);
+  assert.deepEqual(spawnedArgs, ['--updated', '/currentuser', '/D=D:\\Apps\\小原 Work']);
 
   const upToDateUpdater = createUpdater({
     currentVersion: '0.2.0',
@@ -1171,7 +1171,7 @@ test('NSIS applyUpdate passes /D=<nsisInstallDir> and cache pruning removes old 
 
 test('windowsInstallerSpawnOptions keeps trailing /D= unquoted with windowsVerbatimArguments on win32', () => {
   const spacedInstaller = 'D:\\Update Cache\\Alice Smith\\setup.exe';
-  const spacedDir = 'C:\\Program Files\\小原办公';
+  const spacedDir = 'C:\\Program Files\\小原 Work';
   const winOpts = windowsInstallerSpawnOptions(spacedInstaller, ['--updated', '/allusers', `/D=${spacedDir}`], 'win32');
   assert.deepEqual(winOpts, {
     args: ['--updated', '/allusers', `/D=${spacedDir}`],

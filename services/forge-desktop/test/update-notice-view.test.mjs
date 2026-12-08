@@ -61,7 +61,7 @@ test('the expanded notice presents each allowed primary action and emits fixed s
   const actions = [
     ['install', '安装更新'], ['open-dmg', '打开安装包'], ['open-deb', '打开系统安装器'],
     ['locate-zip', '查看 ZIP'], ['locate-managed', '查看安装包'], ['retry-download', '重试下载'], ['retry-install', '重试安装'],
-    ['retry-open', '重试打开'], ['exit', '退出小原办公'],
+    ['retry-open', '重试打开'], ['exit', '退出小原 Work'],
   ];
   for (const [primary, label] of actions) {
     const { elements, location, signals } = renderNotice({ expanded: '1', primary });
@@ -83,7 +83,7 @@ test('the Windows employee notice instructs administrators to retain the old del
 
 test('phase text stays specific and all dynamic labels render as plain text', () => {
   const cases = [
-    ['ready', '小原办公 v1.2.3 已下载'], ['download-error', '更新下载失败'],
+    ['ready', '小原 Work v1.2.3 已下载'], ['download-error', '更新下载失败'],
     ['open-error', '无法打开安装包'], ['opened', '已打开安装包'],
     ['apply-error', '更新安装未完成'], ['installing', '正在准备安装更新'], ['pending', '等待 v1.2.3 安装完成'], ['updated', '已更新至 v1.2.3'],
   ];
@@ -96,8 +96,8 @@ test('phase text stays specific and all dynamic labels render as plain text', ()
   const { document, elements, signals } = renderNotice({
     expanded: '1', phase: 'ready', version, primary: 'constructor', canLocate: 'true', canSnooze: 'true', dark: '1',
   });
-  assert.equal(elements.get('update-title').textContent, `小原办公 v${version} 已下载`);
-  assert.equal(elements.get('announcement').textContent, `小原办公 v${version} 已下载`);
+  assert.equal(elements.get('update-title').textContent, `小原 Work v${version} 已下载`);
+  assert.equal(elements.get('announcement').textContent, `小原 Work v${version} 已下载`);
   assert.equal(document.documentElement.dataset.theme, 'dark');
   for (const action of ['primary', 'locate', 'snooze']) assert.equal(elements.get(action).hidden, true);
   assert.deepEqual(signals, []);
@@ -105,7 +105,7 @@ test('phase text stays specific and all dynamic labels render as plain text', ()
 
 test('an opened package can be reopened, and a pending handoff names the separate package target', () => {
   const opened = renderNotice({ expanded: '1', phase: 'opened', primary: 'exit', canReopen: '1' });
-  assert.equal(opened.elements.get('primary').textContent, '退出小原办公');
+  assert.equal(opened.elements.get('primary').textContent, '退出小原 Work');
   assert.equal(opened.elements.get('reopen').hidden, false);
   opened.elements.get('reopen').click();
   assert.deepEqual(opened.signals, ['#heluo-update-reopen']);

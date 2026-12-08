@@ -383,8 +383,8 @@ test('失败页首屏指引匹配可用操作', () => {
   const cases = [
     { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'install', updatePhase: 'ready' }, button: '安装更新', summary: '请完成更新后继续使用。' },
     { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'open-deb', updatePhase: 'ready' }, button: '打开系统安装器', summary: '请完成更新后继续使用。' },
-    { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'exit', updatePhase: 'opened' }, button: '退出小原办公', summary: '已打开安装包。退出小原办公后，按系统提示安装，再打开新版。' },
-    { params: { code: 'PROFILE_INCOMPATIBLE' }, title: '旧设置与当前版本不兼容', button: null, summary: '请在小原办公的托盘菜单选择「重置桌面配置并重试」。' },
+    { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'exit', updatePhase: 'opened' }, button: '退出小原 Work', summary: '已打开安装包。退出小原 Work 后，按系统提示安装，再打开新版。' },
+    { params: { code: 'PROFILE_INCOMPATIBLE' }, title: '旧设置与当前版本不兼容', button: null, summary: '请在小原 Work 的托盘菜单选择「重置桌面配置并重试」。' },
     { params: { code: 'UPDATE_REQUIRED' }, button: null, summary: '正在检查或下载强制更新，请稍候。' },
     { params: { code: 'UPDATE_REQUIRED', action: 'retry-update' }, button: '重试下载更新', summary: '请检查网络连接后重试下载更新。' },
     { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED', reason: 'CERT_HAS_EXPIRED' }, title: '连不上公司的登录服务', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
@@ -393,8 +393,8 @@ test('失败页首屏指引匹配可用操作', () => {
     { params: { code: 'ASSETS_INVALID', action: 'retry-setup', reason: 'UNVERIFIED artifact', remedy: '/tmp/delivery' }, title: '这份安装包有问题', button: '重试', summary: '请让管理员补齐或换好安装文件，再点「重试」。' },
     { params: { code: 'ASSETS_NOT_FOUND', action: 'retry-setup', tray: '0' }, title: '这份安装包有问题', button: '重试', summary: '请让管理员补齐或换好安装文件，再点「重试」。' },
     { params: { code: 'PROFILE_INCOMPATIBLE', tray: '0' }, title: '旧设置与当前版本不兼容', button: null, summary: '请在「帮助」菜单选择「重置桌面配置并重试」。' },
-    { params: { code: 'FIRST_RUN_MARKER', action: 'retry-setup' }, title: '小原办公还没准备好', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
-    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'FOUNDATION_TRANSACTION_LOCKED' }, title: '小原办公正在安装或被占用', button: '重试', summary: '请等待其他安装完成，或先关闭所有小原办公窗口后再点「重试」。' },
+    { params: { code: 'FIRST_RUN_MARKER', action: 'retry-setup' }, title: '小原 Work 还没准备好', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'FOUNDATION_TRANSACTION_LOCKED' }, title: '小原 Work 正在安装或被占用', button: '重试', summary: '请等待其他安装完成，或先关闭所有小原 Work 窗口后再点「重试」。' },
     { params: { code: 'FIRST_RUN_FAILED', action: 'reset-setup', installer: 'FOUNDATION_TRANSACTION_LOCKED' }, title: '上次初始化未完成，需要清理后重装', button: '重置并重试', summary: '点击「重置并重试」将自动备份旧配置并重新准备运行环境，不会删除你的个人文档和云端数据。' },
     { params: { code: 'START_TIMEOUT', action: 'retry-workspace' }, title: '工作台没能打开', button: '重试', summary: '请点「重试」。如果还是打不开，请把诊断信息发给管理员。' },
   ];
@@ -410,7 +410,7 @@ test('失败页首屏指引匹配可用操作', () => {
     };
   });
   assert.deepEqual(rendered, cases.map((view) => ({
-    title: '小原办公暂未就绪',
+    title: '小原 Work 暂未就绪',
     ...view,
     clickable: view.button !== null,
   })));

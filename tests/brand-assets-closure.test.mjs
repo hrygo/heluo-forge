@@ -6,6 +6,7 @@
  *   2. Active user-facing packages' bundled icons <-> registered brand assets
  *   3. cyber-long/index.html links/cards <-> manifest.json & active/retired status
  *   4. docs/assets/branding/prompts.md <-> active/reserved/retired component specs
+ *   5. docs product manual embedded blueprint <-> docs/assets/product-blueprint.svg
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -144,20 +145,35 @@ test('全仓扩展包图标闭环：所有声明 icon 的现役包均逐字节�
   assert.throws(() => verifyPackageIconsAgainstManifest(mutated), /逐字节一致/);
 });
 
-test('公开品牌清单、双语字标与锁标使用小原办公', () => {
+test('产品手册内嵌的产品全景蓝图与源文件一致', () => {
+  const html = readFileSync(join(REPO_ROOT, 'docs', '产品手册-让每位员工拥有自己的智能助理.html'), 'utf8');
+  const embedded = html.match(/data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)/u);
+  assert.ok(embedded, '产品手册应内嵌产品全景蓝图');
+  assert.equal(
+    Buffer.from(embedded[1], 'base64').toString('utf8'),
+    readFileSync(join(REPO_ROOT, 'docs', 'assets', 'product-blueprint.svg'), 'utf8'),
+  );
+  assert.match(html, /<strong>小原 <span class="brand-work">Work<\/span><\/strong>/u, '产品手册页头应使用 .brand-work 样式类而非内联 style');
+  assert.match(html, /\.brand-text\s*>\s*span\s*\{/u, '产品手册页头副标题 CSS 应使用直接子代选择器，避免误伤 .brand-work');
+  assert.doesNotMatch(html, /\.brand-text\s+span\s*\{/u, '产品手册禁止使用后代选择器 .brand-text span');
+});
+
+test('公开品牌清单、主字标与锁标使用小原 Work 且全部转曲无活体字体依赖', () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
-  assert.equal(manifest.brand, '小原办公');
+  assert.equal(manifest.brand, '小原 Work');
   assert.equal(manifest.brandEn, 'XiaoYuan Work');
 
   const marks = manifest.assets.filter(({ path }) => /^primary\/(?:wordmark-|lockup-).*\.svg$/u.test(path));
   assert.equal(marks.length, 8);
   for (const { path } of marks) {
     const svg = readFileSync(join(BRAND_DIR, path), 'utf8');
-    assert.match(svg, /aria-label="小原办公 \/ XiaoYuan Work ·/u, path);
-    const main = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>小原<\/text>/u);
-    const secondary = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>办公<\/text>/u);
-    assert.ok(main && secondary && Number(main[1]) > Number(secondary[1]), path);
-    assert.match(svg, /<text\b[^>]*xml:lang="en"[^>]*>XiaoYuan Work<\/text>/u, path);
+    assert.match(svg, /aria-label="小原 Work ·/u, path);
+    assert.match(svg, /data-brand="小原 Work"/u, path);
+    assert.match(svg, /data-brand-en="XiaoYuan Work"/u, path);
+    assert.match(svg, /<title>小原 Work<\/title>/u, path);
+    assert.match(svg, /<path\b[^>]*\bd="M/u, `${path} 必须包含转曲矢量路径`);
+    assert.doesNotMatch(svg, /<text\b/u, `${path} 不应包含跨平台漂移风险的活体 <text> 节点`);
+    assert.doesNotMatch(svg, /小原办公/u, path);
     assert.doesNotMatch(svg, /HELUO FORGE|河洛/u, path);
   }
 });
@@ -206,6 +222,20 @@ test('设计语言手册 index.html 零断链且完整展示新现役组件与�
     assert.equal(html.includes(`<code>${activePkg}</code>`), true, `index.html 现役展柜缺少 ${activePkg}`);
   }
   assert.match(html, /class="comp-card retired"[\s\S]*已退役归档[\s\S]*@heluo\/forge-sdd/u);
+
+  const tagMatch = html.match(/<span class="brand-tag">([^<]+)<\/span>/u);
+  assert.ok(tagMatch, 'index.html 缺少品牌版本徽标 .brand-tag');
+  assert.equal(tagMatch[1].trim(), manifest.version, 'index.html 展示版本必须与 manifest.json 一致');
+
+  const usageTxt = readFileSync(join(BRAND_DIR, 'usage.txt'), 'utf8');
+  const usageVer = usageTxt.match(/资产版本：(V[0-9.]+)/u);
+  assert.ok(usageVer, 'usage.txt 缺少资产版本号');
+  assert.equal(usageVer[1], manifest.version, 'usage.txt 资产版本必须与 manifest.json 一致');
+
+  const brandArch = readFileSync(join(REPO_ROOT, 'docs', 'architecture', 'product-brand-and-employee-experience.md'), 'utf8');
+  const archVer = brandArch.match(/登记的\s+(V[0-9.]+)\s+资源/u);
+  assert.ok(archVer, '品牌架构规范缺少登记资产版本号');
+  assert.equal(archVer[1], manifest.version, '品牌架构规范登记资产版本必须与 manifest.json 一致');
 });
 
 test('小原家族 7 个产品子品牌资产完整、内联母图一致且在手册零断链', () => {
@@ -261,6 +291,13 @@ test('小原家族 7 个产品子品牌资产完整、内联母图一致且在�
       assert.deepEqual(extractPng(lockRel), basePng, `${lockRel} 内嵌母图应与 app-icon.svg 一致`);
     }
 
+    if (slug === 'code') {
+      assert.equal(sub.name, '小原 Code', '子品牌 code 保持「小原 Code」不变');
+    } else {
+      assert.match(sub.name, /^小原[\u4e00-\u9fa5]{2,}$/u, `子品牌 ${slug} 必须具备完整中文名称「小原xx」`);
+    }
+    assert.match(sub.nameEn, /^XiaoYuan [A-Z][a-zA-Z]+$/u, `子品牌 ${slug} 英文名必须遵循「XiaoYuan xxx」规范`);
+
     for (const markRel of [
       `sub-brands/${slug}/lockup-horizontal-light.svg`,
       `sub-brands/${slug}/lockup-horizontal-dark.svg`,
@@ -269,9 +306,10 @@ test('小原家族 7 个产品子品牌资产完整、内联母图一致且在�
       `sub-brands/${slug}/wordmark-dark.svg`,
     ]) {
       const svg = readFileSync(join(BRAND_DIR, markRel), 'utf8');
-      const main = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>小原<\/text>/u);
-      const sec = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>([^<]+)<\/text>/gu);
-      assert.ok(main && sec && sec.length >= 2, `${markRel} 缺少中文字标层次`);
+      assert.match(svg, new RegExp(`data-brand="${sub.name}"`, 'u'), `${markRel} 缺少 data-brand`);
+      assert.match(svg, new RegExp(`data-brand-en="${sub.nameEn}"`, 'u'), `${markRel} 缺少 data-brand-en`);
+      assert.match(svg, /<path\b[^>]*\bd="M/u, `${markRel} 必须包含转曲矢量路径`);
+      assert.doesNotMatch(svg, /<text\b/u, `${markRel} 不应包含活体 <text> 节点`);
     }
 
     assert.equal(html.includes(`sub-brands/${slug}/app-icon.svg`), true, `index.html 缺少子品牌展示：${slug}`);

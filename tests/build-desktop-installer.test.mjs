@@ -67,12 +67,12 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   assert.equal(config.productName, 'Heluo Forge Enterprise');
   assert.equal(config.executableName, 'heluo-forge-enterprise');
   assert.equal(config.nsis.guid, '3fa730a8-e95c-45dc-9724-c525f3654136');
-  assert.equal(config.nsis.uninstallDisplayName, '小原办公 ${version}');
-  assert.equal(config.nsis.shortcutName, '小原办公');
-  assert.equal(config.extraMetadata.heluoDisplayName, '小原办公');
+  assert.equal(config.nsis.uninstallDisplayName, '小原 Work ${version}');
+  assert.equal(config.nsis.shortcutName, '小原 Work');
+  assert.equal(config.extraMetadata.heluoDisplayName, '小原 Work');
   assert.equal(config.extraMetadata.heluoDisplayNameEn, 'XiaoYuan Work');
   assert.equal(config.extraMetadata.heluoUpgradeGuid, config.nsis.guid);
-  assert.deepEqual(config.linux.desktop.entry, { Name: '小原办公' });
+  assert.deepEqual(config.linux.desktop.entry, { Name: '小原 Work' });
   assert.equal(config.nsis.oneClick, false);
   assert.equal(config.nsis.allowToChangeInstallationDirectory, true);
   assert.equal(config.nsis.perMachine, false);
@@ -613,7 +613,7 @@ test('afterPack：每个平台先核对归档里的运行时与暂存逐字节�
 });
 
 test('afterPack：macOS 本地化 Finder 名取自发布身份，基础名称与实际 bundle 同名', async (t) => {
-  const mac = packedApp(t, 'darwin', { displayName: '小原办公 & <研发>', productFilename: 'custom-exe' });
+  const mac = packedApp(t, 'darwin', { displayName: '小原 Work & <研发>', productFilename: 'custom-exe' });
   const plist = join(mac.appBundle, 'Contents', 'Info.plist');
   for (const _run of [1, 2]) {
     await afterPack(mac.context);
@@ -623,8 +623,8 @@ test('afterPack：macOS 本地化 Finder 名取自发布身份，基础名称与
     assert.match(base, /<key>CFBundleIdentifier<\/key><string>com\.heluo\.forge\.enterprise<\/string>/u);
     for (const [locale, name] of [
       ['en.lproj', 'XiaoYuan Work'],
-      ['zh_CN.lproj', '小原办公 &amp; &lt;研发&gt;'],
-      ['zh_TW.lproj', '小原办公 &amp; &lt;研发&gt;'],
+      ['zh_CN.lproj', '小原 Work &amp; &lt;研发&gt;'],
+      ['zh_TW.lproj', '小原 Work &amp; &lt;研发&gt;'],
     ]) {
       const localization = readFileSync(join(resourcesOf(mac, 'darwin'), locale, 'InfoPlist.strings'), 'utf8');
       for (const key of ['CFBundleDisplayName', 'CFBundleName']) {

@@ -2,9 +2,9 @@
  * `@heluo/forge-brand` — Browser 单文件客户端插件（CORP-DSH-DESIGN-006）。
  *
  * 做两件事：
- *   1. 品牌位：按区域定制侧栏品牌锁标、首页右侧整体品牌锁标（底座化小原徽章 + 「原启新境 · 智能工作台」
- *      + 「小原办公 · XIAOYUAN WORK」）与首页帧层（河洛苍螭蛇形游动双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
- *   2. 页面身份：把文档标题、图标链接与 Web 应用清单接到小原办公身份上，卸载时原样还原。
+ *   1. 品牌位：按区域定制侧栏品牌锁标、首页右侧整体品牌锁标（底座化小原徽章 + 「原启新境」
+ *      + 玻璃拟态「✦ 小原 Work」胶囊 + 「全场景企业智能工作平台」）与首页帧层（河洛苍螭蛇形游动双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
+ *   2. 页面身份：把文档标题、图标链接与 Web 应用清单接到小原 Work 身份上，卸载时原样还原。
  *
  * 严格约束：单文件、零相对 ESM import/export、无构建步骤，只 `require('react')` 取宿主 React。
  */
@@ -18,13 +18,12 @@ window.__ModuleLoader__.load({
     const PLUGIN_ID = '@heluo/forge-brand';
     const STYLE_ID = 'heluo-forge-brand-style';
     const BRANDED_ATTR = 'data-heluo-branded';
-    const PRODUCT_NAME = '小原办公';
-    const PRODUCT_NAME_EN = 'XIAOYUAN WORK';
+    const PRODUCT_NAME = '小原 Work';
     const HERO_HEADLINE = '原启新境';
-    const HERO_BADGE = '智能工作台';
+    const HERO_TAGLINE = '全场景企业智能工作平台';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
 
-    // 小原办公应用主图标：取自 sizes/app-icon-192.png（用于标签页 Favicon、Apple 主屏与 Web 清单）。
+    // 小原 Work 应用主图标：取自 sizes/app-icon-192.png（用于标签页 Favicon、Apple 主屏与 Web 清单）。
     const PRODUCT_ICON = Object.freeze({
       type: 'image/png',
       sizes: '192x192',
@@ -268,19 +267,22 @@ window.__ModuleLoader__.load({
       ty: 23.5,
     });
     const CYBER_LONG_EYE_PATH = 'M 198 94 C 204 90 215 93 222 98 C 215 103 204 100 198 94 Z';
-    // 侧栏「小原 办公」大师行楷横匾主副题款内联矢量路径（945×308 统一坐标：墨金主字「小原」+ 题款「办公」）。
-    const SIDEBAR_WORDMARK_HERO_PATH =
-      'M4594 2920 c-18 -4 -65 -25 -105 -47 -230 -125 -633 -194 -890 -152 -74 13 -109 0 -109 -41 0 -76 129 -212 258 -273 l83 -39 -18 -26 c-100 -151 -233 -401 -383 -722 -212 -455 -384 -779 -482 -911 -114 -154 -138 -219 -118 -327 14 -78 48 -183 65 -201 56 -57 190 165 405 668 124 290 331 693 385 750 22 22 61 -71 96 -227 17 -75 39 -157 49 -182 10 -25 21 -76 23 -113 8 -121 34 -129 216 -67 135 46 160 48 189 17 33 -35 69 -137 48 -137 -3 0 -127 -25 -277 -56 l-272 -56 -35 42 c-57 68 -112 76 -112 16 0 -38 -29 -102 -72 -163 -28 -38 -33 -53 -31 -97 3 -90 78 -318 108 -330 24 -9 57 27 139 152 46 70 99 144 117 166 l34 38 52 -68 c32 -40 96 -102 160 -153 86 -69 120 -103 166 -171 84 -124 116 -117 193 45 45 93 52 139 63 387 6 116 13 213 16 217 4 3 59 6 123 6 140 0 175 -13 272 -105 75 -70 72 -90 -11 -90 -63 0 -62 -8 12 -88 34 -37 89 -112 124 -167 73 -117 94 -128 140 -73 97 114 120 283 57 410 -40 81 -59 98 -165 140 l-82 32 -236 4 -236 4 5 47 c2 27 -1 72 -7 101 -6 29 -9 55 -6 59 3 3 68 8 144 11 167 6 187 16 177 88 -5 40 -1 50 89 197 124 203 147 249 147 300 1 57 -42 133 -122 216 -82 85 -114 93 -305 81 -71 -5 -132 -7 -134 -6 -2 2 11 20 28 41 73 88 12 214 -128 261 -45 16 -180 15 -211 -1 -38 -19 -35 -42 10 -95 66 -79 65 -111 -2 -175 -75 -71 -394 -247 -428 -235 -5 2 27 59 71 128 277 426 483 570 895 624 58 8 112 20 120 27 34 28 -2 106 -99 215 -79 88 -140 119 -203 104z m167 -1030 c24 -14 26 -82 3 -180 l-15 -69 -31 34 c-52 59 -149 70 -311 35 -150 -34 -225 -59 -344 -115 -62 -30 -115 -50 -117 -47 -12 21 -15 94 -6 142 18 92 33 101 202 117 79 7 224 29 323 48 261 50 266 51 296 35z m-851 -106 c0 -20 -54 -154 -60 -147 -10 11 -40 91 -40 106 0 7 19 20 43 29 49 18 57 20 57 12z m770 -300 c0 -8 -70 -96 -85 -106 -19 -15 -256 -88 -302 -95 -70 -9 -52 12 73 84 152 88 314 148 314 117z m-663 -54 c28 -25 43 -30 83 -30 43 0 160 20 215 37 39 11 -13 -33 -111 -97 -100 -65 -163 -95 -219 -106 l-35 -6 0 63 c0 35 -3 88 -6 117 -6 49 -6 52 16 52 12 0 38 -13 57 -30z m301 -733 c-5 -112 -13 -127 -72 -127 -94 0 -296 49 -296 71 0 38 336 185 364 159 5 -5 7 -51 4 -103z M1106 2667 c-14 -21 -15 -34 -6 -93 17 -109 38 -160 96 -231 61 -74 78 -120 93 -253 15 -134 33 -409 28 -424 -3 -7 -40 -25 -84 -40 -160 -57 -484 -212 -659 -317 -45 -27 -84 -49 -86 -49 -3 0 -8 35 -11 78 -8 106 -55 242 -84 242 -18 0 -40 -54 -116 -275 -60 -177 -71 -196 -128 -236 -22 -15 -24 -24 -23 -90 3 -239 160 -480 273 -419 10 5 36 53 57 107 60 151 228 433 289 483 12 10 16 9 21 -6 20 -60 81 -168 123 -220 64 -79 562 -452 615 -461 30 -5 40 0 81 38 109 101 149 285 118 544 -32 265 -46 584 -38 915 13 528 15 473 -24 514 -45 46 -142 96 -304 157 -169 64 -209 70 -231 36z m232 -1248 c5 -227 -6 -367 -30 -391 -56 -56 -282 26 -437 159 l-34 29 76 68 c133 119 384 291 412 282 6 -1 11 -62 13 -147z M2150 1789 c-30 -5 -81 -11 -113 -15 -72 -9 -63 -29 17 -37 71 -7 120 -34 182 -99 88 -91 103 -128 66 -161 -22 -20 -61 -21 -149 -6 -128 22 -142 -4 -55 -107 60 -72 128 -127 251 -204 48 -30 90 -67 124 -110 46 -57 57 -65 91 -68 36 -3 43 1 96 55 104 108 136 211 106 345 -43 191 -153 336 -291 382 -42 13 -227 38 -260 34 -5 0 -35 -4 -65 -9z';
-    const SIDEBAR_WORDMARK_SUB_PATH =
-      'M958 2044 c-27 -14 -88 -95 -122 -161 -36 -71 -6 -112 43 -59 32 34 82 56 125 56 44 0 59 -39 45 -115 -22 -118 -24 -121 -108 -150 -42 -15 -115 -47 -163 -70 -121 -61 -178 -76 -279 -76 -92 1 -127 -16 -113 -53 9 -23 133 -119 191 -147 99 -49 202 -31 326 58 27 19 51 32 55 29 16 -17 -56 -273 -114 -405 -26 -59 -34 -59 -54 3 -12 39 -12 40 21 67 19 15 31 30 28 33 -8 8 -127 -26 -236 -68 -89 -34 -265 -86 -290 -86 -7 0 -17 18 -23 40 -13 49 -44 67 -87 53 -24 -9 -28 -14 -25 -45 1 -21 -9 -65 -28 -111 -34 -85 -36 -115 -15 -205 34 -143 57 -155 142 -70 39 39 66 59 72 53 17 -19 52 -161 72 -299 22 -151 29 -173 62 -185 59 -22 191 109 347 344 29 44 56 84 60 88 4 5 36 -31 71 -80 192 -269 262 -353 290 -353 19 0 131 115 176 181 72 104 114 214 168 439 15 63 29 117 31 119 2 2 66 -25 142 -62 199 -96 333 -124 351 -75 19 52 -33 171 -104 237 -58 53 -129 86 -237 110 l-83 18 3 84 c2 54 12 113 28 165 31 98 25 134 -33 205 -92 112 -180 152 -331 153 -95 0 -102 1 -96 19 3 10 6 53 7 95 1 162 -77 243 -233 242 -30 -1 -67 -7 -82 -16z m454 -559 c62 -10 70 -46 43 -196 -27 -155 -41 -189 -78 -190 -62 -1 -77 -15 -29 -28 31 -9 42 -17 42 -32 0 -40 -60 -297 -106 -451 -11 -37 -31 -47 -71 -36 -61 17 -165 73 -211 114 l-43 39 46 110 c42 101 143 394 196 573 13 46 28 76 41 83 24 13 98 28 118 24 8 -2 32 -6 52 -10z m-647 -614 l19 -64 -72 -142 c-74 -147 -146 -256 -181 -274 -16 -9 -24 -7 -40 10 -16 18 -72 156 -95 234 -5 16 8 34 52 77 102 101 286 248 293 235 3 -7 14 -41 24 -76z M2677 1864 c-3 -4 0 -22 8 -41 22 -52 19 -78 -20 -157 -80 -164 -328 -427 -429 -454 -35 -10 -36 -24 -2 -41 102 -49 194 -10 496 210 91 67 183 130 205 141 49 25 55 33 55 79 0 72 -97 180 -213 237 -64 32 -88 38 -100 26z M3490 1840 c0 -6 33 -43 74 -81 84 -78 104 -117 78 -148 -19 -22 -284 -185 -415 -256 -102 -55 -134 -92 -167 -189 -42 -127 -163 -299 -322 -457 -163 -163 -170 -207 -59 -350 75 -97 130 -111 215 -55 110 72 391 161 546 172 l75 6 29 -66 c32 -73 101 -152 142 -162 85 -21 138 211 76 331 -40 77 -164 176 -320 254 -81 41 -86 29 -37 -81 20 -46 39 -89 42 -95 4 -9 -6 -13 -33 -13 -22 0 -136 -14 -254 -30 -118 -16 -217 -27 -219 -25 -8 9 71 95 179 195 151 140 160 182 76 336 -83 152 -47 195 230 275 326 94 411 106 493 69 93 -43 126 -15 119 101 -9 147 -76 210 -267 249 -126 26 -281 37 -281 20z';
+    // 侧栏「小原 Work」一体化转曲矢量路径（PingFang SC Semibold + SF Pro Semibold 光学等高校准，零活体字体依赖）。
+    const SIDEBAR_WORDMARK_VIEWBOX = '0 0 471 95';
+    const SIDEBAR_WORDMARK_SHIFT_Y = 83.06;
+    const SIDEBAR_WORDMARK_WORK_OFFSET = [224.45, 4.66];
+    const SIDEBAR_WORDMARK_CJK_PATH =
+      'M67.47 -54.01 Q67.47 -54.01 77.42 -60.15 Q81.35 -50.84 86.09 -38.04 Q90.00 -27.48 94.05 -14.08 Q94.05 -14.08 84.29 -7.37 Q80.06 -20.95 76.10 -31.78 Q71.68 -43.89 67.47 -54.01 Z M9.26 -7.92 Q9.26 -7.92 0.00 -16.08 Q6.27 -24.90 10.44 -35.61 Q14.56 -46.19 16.90 -57.65 Q16.90 -57.65 27.79 -53.29 Q25.06 -41.01 20.59 -29.43 Q15.83 -17.10 9.26 -7.92 Z M54.53 -3.96 Q54.53 2.54 51.38 5.81 Q48.26 9.04 41.53 9.04 Q34.25 9.04 26.52 9.04 Q26.52 9.04 23.97 -2.16 Q30.62 -1.63 36.72 -1.48 Q40.19 -1.40 41.63 -2.79 Q43.12 -4.24 43.12 -7.02 Q43.12 -7.02 43.12 -81.06 Q43.12 -81.06 54.53 -81.06 Q54.53 -81.06 54.53 -3.96 Z M181.07 -30.91 Q181.07 -30.91 181.07 -21.21 Q181.07 -21.21 134.14 -21.21 Q134.14 -21.21 134.14 -30.91 Q134.14 -30.91 181.07 -30.91 Z M128.72 -61.89 Q128.72 -61.89 129.98 -61.89 Q129.98 -61.89 139.57 -61.89 Q139.57 -51.72 139.57 -41.56 Q139.57 -31.38 139.57 -21.21 Q139.57 -21.21 128.72 -21.21 Q128.72 -31.38 128.72 -41.56 Q128.72 -51.72 128.72 -61.89 Z M175.64 -61.89 Q175.64 -61.89 184.77 -61.89 Q184.77 -61.89 186.49 -61.89 Q186.49 -51.72 186.49 -41.55 Q186.49 -31.38 186.49 -21.21 Q186.49 -21.21 175.64 -21.21 Q175.64 -31.38 175.64 -41.55 Q175.64 -51.72 175.64 -61.89 Z M181.07 -61.89 Q181.07 -61.89 181.07 -52.18 Q181.07 -52.18 134.14 -52.18 Q134.14 -52.18 134.14 -61.89 Q134.14 -61.89 181.07 -61.89 Z M181.07 -46.02 Q181.07 -46.02 181.07 -37.31 Q181.07 -37.31 134.14 -37.31 Q134.14 -37.31 134.14 -46.02 Q134.14 -46.02 181.07 -46.02 Z M164.26 -0.20 Q164.27 5.12 162.08 7.39 Q159.45 10.12 153.90 10.25 Q149.23 10.36 143.96 10.12 Q143.96 10.12 141.55 -0.49 Q146.08 -0.00 149.30 0.02 Q152.09 0.04 152.61 -0.64 Q153.12 -1.32 153.13 -3.51 Q153.13 -3.51 153.13 -26.06 Q153.13 -26.06 164.26 -26.06 Q164.26 -26.06 164.26 -0.20 Z M170.37 -13.84 Q170.37 -13.84 179.35 -19.29 Q183.15 -14.72 187.46 -8.62 Q191.04 -3.55 194.45 2.21 Q194.45 2.21 185.34 8.27 Q181.76 2.00 178.18 -3.21 Q174.18 -9.05 170.37 -13.84 Z M128.85 7.94 Q128.85 7.94 120.02 1.29 Q125.11 -3.87 128.78 -9.02 Q132.54 -14.27 135.12 -19.22 Q135.12 -19.22 144.49 -14.12 Q141.65 -8.63 138.02 -3.21 Q134.17 2.53 128.85 7.94 Z M150.06 -66.24 Q151.07 -70.47 151.27 -73.97 Q151.27 -73.97 162.45 -73.97 Q162.09 -70.49 161.02 -66.24 Q159.95 -61.98 158.25 -57.04 Q158.25 -57.04 147.23 -57.04 Q149.05 -61.98 150.06 -66.24 Z M193.09 -79.32 Q193.09 -79.32 193.09 -68.62 Q193.09 -68.62 115.03 -68.62 Q115.03 -68.62 115.03 -79.32 Q115.03 -79.32 193.09 -79.32 Z M111.06 10.19 Q111.06 10.19 102.46 3.06 Q109.45 -14.43 109.45 -43.11 Q109.45 -57.92 109.45 -66.23 Q109.45 -79.32 109.45 -79.32 Q109.45 -79.32 110.21 -79.32 Q110.21 -79.32 120.61 -79.32 Q120.61 -79.32 120.61 -66.23 Q120.61 -57.49 120.61 -44.26 Q120.61 -10.42 111.06 10.19 Z';
+    const SIDEBAR_WORDMARK_WORK_PATH =
+      'M20.37 0.00 L0.00 -76.10 L14.09 -76.10 L27.35 -18.65 L27.62 -18.65 L42.83 -76.10 L55.20 -76.10 L70.41 -18.65 L70.69 -18.65 L83.94 -76.10 L98.03 -76.10 L77.66 0.00 L64.52 0.00 L49.16 -54.63 L48.88 -54.63 L33.51 0.00 Z M123.09 1.12 Q114.88 1.12 108.80 -2.38 Q102.72 -5.89 99.38 -12.41 Q96.04 -18.94 96.04 -27.94 L96.04 -28.04 Q96.04 -37.03 99.41 -43.53 Q102.79 -50.03 108.87 -53.53 Q114.95 -57.03 123.06 -57.03 Q131.22 -57.03 137.30 -53.54 Q143.38 -50.04 146.76 -43.55 Q150.13 -37.07 150.13 -28.04 L150.13 -27.94 Q150.13 -18.88 146.78 -12.38 Q143.43 -5.87 137.37 -2.38 Q131.31 1.12 123.09 1.12 Z M123.15 -9.50 Q127.31 -9.50 130.36 -11.67 Q133.41 -13.84 135.09 -17.96 Q136.77 -22.09 136.77 -27.94 L136.77 -28.04 Q136.77 -33.88 135.07 -37.99 Q133.38 -42.10 130.30 -44.25 Q127.21 -46.41 123.06 -46.41 Q118.98 -46.41 115.89 -44.23 Q112.81 -42.06 111.10 -37.97 Q109.40 -33.88 109.40 -28.04 L109.40 -27.94 Q109.40 -22.09 111.10 -17.96 Q112.79 -13.84 115.88 -11.67 Q118.96 -9.50 123.15 -9.50 Z M157.34 0.00 L157.34 -55.91 L170.46 -55.91 L170.46 -46.26 L170.73 -46.26 Q172.02 -51.31 175.37 -54.17 Q178.72 -57.03 183.55 -57.03 Q184.81 -57.03 185.89 -56.88 Q186.98 -56.72 187.72 -56.51 L187.72 -44.66 Q186.93 -44.99 185.50 -45.20 Q184.07 -45.41 182.38 -45.41 Q178.68 -45.41 175.99 -43.89 Q173.31 -42.38 171.88 -39.48 Q170.46 -36.59 170.46 -32.45 L170.46 0.00 Z M193.81 0.00 L193.81 -76.10 L206.93 -76.10 L206.93 0.00 Z M229.04 0.00 L210.33 -25.42 L218.73 -35.10 L244.19 0.00 Z M204.99 -17.40 L204.99 -32.71 L207.20 -32.71 L228.11 -55.91 L243.25 -55.91 L217.20 -27.60 L214.76 -27.60 Z';
 
     const brandCss = `
       :root,
       [data-ds-theme-source='light'] {
         --heluo-sidebar-text: var(--dsw-alias-label-primary, #1e3347);
         --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(15, 23, 42, 0.05));
-        --heluo-sidebar-hero-start: #0d1b2a;
-        --heluo-sidebar-hero-end: #5c3d0e;
+        --heluo-sidebar-hero-start: #1d4ed8;
+        --heluo-sidebar-hero-end: #0284c7;
         --heluo-sidebar-ai-start: #1d4ed8;
         --heluo-sidebar-ai-end: #0284c7;
         --heluo-sidebar-ai-stroke: rgba(255, 255, 255, 0.42);
@@ -289,18 +291,18 @@ window.__ModuleLoader__.load({
         --heluo-sidebar-ai-hover-glow: rgba(29, 78, 216, 0.38);
         --heluo-sidebar-mark-filter: none;
         --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 6px rgba(37, 99, 235, 0.22));
-        --heluo-sidebar-wordmark-hover-filter: brightness(1.06) drop-shadow(0 1px 2px rgba(92, 61, 14, 0.14));
+        --heluo-sidebar-wordmark-hover-filter: brightness(1.06) drop-shadow(0 1px 4px rgba(37, 99, 235, 0.20));
         --heluo-hero-emblem-bg: linear-gradient(155deg, #38bdf8 0%, #2563eb 52%, #1d4ed8 100%);
         --heluo-hero-emblem-shadow: 0 8px 20px rgba(37, 99, 235, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.65);
         --heluo-hero-divider: linear-gradient(180deg, rgba(37, 99, 235, 0) 0%, rgba(37, 99, 235, 0.26) 50%, rgba(0, 210, 254, 0) 100%);
         --heluo-hero-headline-grad: linear-gradient(135deg, #091833 0%, #0f2b5b 56%, #1d4ed8 100%);
-        --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(0, 210, 254, 0.11));
-        --heluo-hero-badge-border: rgba(37, 99, 235, 0.22);
+        --heluo-hero-badge-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.86) 0%, rgba(239, 246, 255, 0.90) 100%);
+        --heluo-hero-badge-border: rgba(37, 99, 235, 0.18);
+        --heluo-hero-badge-shadow: 0 2px 8px rgba(37, 99, 235, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.92);
         --heluo-hero-badge-text: #1d4ed8;
         --heluo-hero-badge-dot: #0ea5e9;
         --heluo-hero-badge-dot-glow: rgba(14, 165, 233, 0.52);
         --heluo-hero-subbrand: #475569;
-        --heluo-hero-subbrand-en: #1d4ed8;
         --heluo-hero-ambient-1: rgba(37, 99, 235, 0.065);
         --heluo-hero-ambient-2: rgba(0, 210, 254, 0.055);
         --heluo-hero-grid-dot: rgba(37, 99, 235, 0.09);
@@ -319,8 +321,8 @@ window.__ModuleLoader__.load({
         :root:not([data-ds-theme-source='light']) {
           --heluo-sidebar-text: var(--dsw-alias-label-primary, #e6eef5);
           --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(255, 255, 255, 0.07));
-          --heluo-sidebar-hero-start: #fffdf7;
-          --heluo-sidebar-hero-end: #efc25c;
+          --heluo-sidebar-hero-start: #60a5fa;
+          --heluo-sidebar-hero-end: #22d3ee;
           --heluo-sidebar-ai-start: #2563eb;
           --heluo-sidebar-ai-end: #06b6d4;
           --heluo-sidebar-ai-stroke: rgba(186, 230, 253, 0.45);
@@ -329,18 +331,18 @@ window.__ModuleLoader__.load({
           --heluo-sidebar-ai-hover-glow: rgba(34, 211, 238, 0.52);
           --heluo-sidebar-mark-filter: none;
           --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.30));
-          --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 6px rgba(239, 194, 92, 0.28));
+          --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 8px rgba(56, 189, 248, 0.34));
           --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
           --heluo-hero-emblem-shadow: 0 8px 24px rgba(0, 210, 254, 0.18), 0 0 0 1px rgba(125, 211, 252, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.36);
           --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
           --heluo-hero-headline-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 58%, #7dd3fc 100%);
-          --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.22), rgba(0, 210, 254, 0.16));
-          --heluo-hero-badge-border: rgba(125, 211, 252, 0.32);
+          --heluo-hero-badge-bg: linear-gradient(135deg, rgba(30, 58, 138, 0.36) 0%, rgba(14, 116, 144, 0.24) 100%);
+          --heluo-hero-badge-border: rgba(125, 211, 252, 0.28);
+          --heluo-hero-badge-shadow: 0 2px 12px rgba(0, 210, 254, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.14);
           --heluo-hero-badge-text: #7dd3fc;
           --heluo-hero-badge-dot: #00d2fe;
           --heluo-hero-badge-dot-glow: rgba(0, 210, 254, 0.78);
           --heluo-hero-subbrand: #94a3b8;
-          --heluo-hero-subbrand-en: #38bdf8;
           --heluo-hero-ambient-1: rgba(37, 99, 235, 0.2);
           --heluo-hero-ambient-2: rgba(0, 210, 254, 0.14);
           --heluo-hero-grid-dot: rgba(56, 189, 248, 0.15);
@@ -359,8 +361,8 @@ window.__ModuleLoader__.load({
       [data-ds-dark-theme] {
         --heluo-sidebar-text: var(--dsw-alias-label-primary, #e6eef5);
         --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(255, 255, 255, 0.07));
-        --heluo-sidebar-hero-start: #fffdf7;
-        --heluo-sidebar-hero-end: #efc25c;
+        --heluo-sidebar-hero-start: #60a5fa;
+        --heluo-sidebar-hero-end: #22d3ee;
         --heluo-sidebar-ai-start: #2563eb;
         --heluo-sidebar-ai-end: #06b6d4;
         --heluo-sidebar-ai-stroke: rgba(186, 230, 253, 0.45);
@@ -369,18 +371,18 @@ window.__ModuleLoader__.load({
         --heluo-sidebar-ai-hover-glow: rgba(34, 211, 238, 0.52);
         --heluo-sidebar-mark-filter: none;
         --heluo-sidebar-mark-hover-filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.30));
-        --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 6px rgba(239, 194, 92, 0.28));
+        --heluo-sidebar-wordmark-hover-filter: brightness(1.08) drop-shadow(0 0 8px rgba(56, 189, 248, 0.34));
         --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
         --heluo-hero-emblem-shadow: 0 8px 24px rgba(0, 210, 254, 0.18), 0 0 0 1px rgba(125, 211, 252, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.36);
         --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
         --heluo-hero-headline-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 58%, #7dd3fc 100%);
-        --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.22), rgba(0, 210, 254, 0.16));
-        --heluo-hero-badge-border: rgba(125, 211, 252, 0.32);
+        --heluo-hero-badge-bg: linear-gradient(135deg, rgba(30, 58, 138, 0.36) 0%, rgba(14, 116, 144, 0.24) 100%);
+        --heluo-hero-badge-border: rgba(125, 211, 252, 0.28);
+        --heluo-hero-badge-shadow: 0 2px 12px rgba(0, 210, 254, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.14);
         --heluo-hero-badge-text: #7dd3fc;
         --heluo-hero-badge-dot: #00d2fe;
         --heluo-hero-badge-dot-glow: rgba(0, 210, 254, 0.78);
         --heluo-hero-subbrand: #94a3b8;
-        --heluo-hero-subbrand-en: #38bdf8;
         --heluo-hero-ambient-1: rgba(37, 99, 235, 0.2);
         --heluo-hero-ambient-2: rgba(0, 210, 254, 0.14);
         --heluo-hero-grid-dot: rgba(56, 189, 248, 0.15);
@@ -454,23 +456,12 @@ window.__ModuleLoader__.load({
       .heluo-brand-hero {
         flex: 0 1 auto;
         display: block;
-        block-size: 26.5px;
+        block-size: 19.5px;
         inline-size: auto;
-        aspect-ratio: 543 / 304;
+        aspect-ratio: 471 / 95;
         transition: filter 220ms ease;
       }
-      .heluo-brand-sub {
-        flex: 0 1 auto;
-        display: block;
-        block-size: 22px;
-        inline-size: auto;
-        margin-block-start: 1.5px;
-        aspect-ratio: 416 / 219;
-        color: var(--heluo-sidebar-text);
-        transition: filter 220ms ease;
-      }
-      button:has(.heluo-brand-name):hover .heluo-brand-hero,
-      button:has(.heluo-brand-name):hover .heluo-brand-sub {
+      button:has(.heluo-brand-name):hover .heluo-brand-hero {
         filter: var(--heluo-sidebar-wordmark-hover-filter);
       }
       @keyframes heluo-ai-star-breathe {
@@ -536,7 +527,7 @@ window.__ModuleLoader__.load({
         display: none;
       }
 
-      /* 2 处右侧整体 Brand 锁标：底座化小原方圆徽章 + 竖向分隔光丝 + 双层主副品牌字标 */
+      /* 2 处右侧整体 Brand 锁标：底座化小原方圆徽章 + 竖向分隔光丝 + 主标题胶囊与定位副标 */
       .heluo-hero-brand {
         display: inline-flex;
         flex-wrap: wrap;
@@ -662,7 +653,7 @@ window.__ModuleLoader__.load({
       .heluo-cangchi-canvas.heluo-rider-flight { z-index: 1; }
       .heluo-hero-divider {
         width: 1px;
-        height: 40px;
+        height: 44px;
         background: var(--heluo-hero-divider);
         flex-shrink: 0;
       }
@@ -671,21 +662,21 @@ window.__ModuleLoader__.load({
         flex-direction: column;
         align-items: flex-start;
         justify-content: center;
-        gap: 3px;
+        gap: 5px;
         min-width: 0;
       }
       .heluo-hero-title-row {
         display: inline-flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 9px;
+        gap: 11px;
         min-width: 0;
       }
       .heluo-hero-headline {
-        font-size: 26px;
-        line-height: 31px;
-        font-weight: 700;
-        letter-spacing: -0.015em;
+        font-size: 27px;
+        line-height: 32px;
+        font-weight: 750;
+        letter-spacing: 0.02em;
         background: var(--heluo-hero-headline-grad);
         -webkit-background-clip: text;
         background-clip: text;
@@ -741,46 +732,55 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        padding: 2.5px 9px;
+        padding: 3.5px 11px 3.5px 9px;
         border-radius: 999px;
-        font-size: 11.5px;
-        line-height: 16px;
-        font-weight: 600;
+        font-size: 12px;
+        line-height: 17px;
+        font-weight: 650;
         color: var(--heluo-hero-badge-text);
         background: var(--heluo-hero-badge-bg);
-        border: 0.5px solid var(--heluo-hero-badge-border);
+        border: 0.75px solid var(--heluo-hero-badge-border);
+        box-shadow: var(--heluo-hero-badge-shadow);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
         white-space: nowrap;
+        transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, box-shadow 220ms ease;
       }
-      .heluo-hero-badge-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 999px;
-        background: var(--heluo-hero-badge-dot);
-        box-shadow: 0 0 8px var(--heluo-hero-badge-dot-glow);
+      .heluo-hero-badge:hover {
+        transform: translateY(-0.5px);
+      }
+      .heluo-hero-badge-spark {
+        width: 11px;
+        height: 11px;
+        flex-shrink: 0;
+        color: var(--heluo-hero-badge-dot);
+        filter: drop-shadow(0 0 4px var(--heluo-hero-badge-dot-glow));
+        animation: heluo-ai-star-breathe 5.6s ease-in-out infinite;
+      }
+      .heluo-hero-badge-brand {
+        display: inline;
+        font-weight: 700;
+        color: var(--heluo-sidebar-text);
+        letter-spacing: 0.015em;
+      }
+      .heluo-hero-badge-work {
+        display: inline-block;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        background: linear-gradient(135deg, var(--heluo-sidebar-hero-start) 0%, var(--heluo-sidebar-hero-end) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
       }
       .heluo-hero-subbrand {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
         font-size: 12px;
-        line-height: 17px;
+        line-height: 18px;
+        font-weight: 450;
         color: var(--heluo-hero-subbrand);
-        letter-spacing: 0.04em;
+        letter-spacing: 0.08em;
         white-space: nowrap;
-      }
-      .heluo-hero-subbrand-zh {
-        font-weight: 600;
-      }
-      .heluo-hero-subbrand-sep {
-        opacity: 0.55;
-      }
-      .heluo-hero-subbrand-en {
-        font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
-        font-size: 10.5px;
-        font-weight: 600;
-        letter-spacing: 0.12em;
-        color: var(--heluo-hero-subbrand-en);
-        opacity: 0.88;
       }
 
       /* 2 处底层帧：空间轻光场 + 苍螭蛇形数字游动画布 */
@@ -818,8 +818,7 @@ window.__ModuleLoader__.load({
         font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
       }
 
-      .heluo-hero-frame-node,
-      .heluo-hero-badge-dot {
+      .heluo-hero-frame-node {
         animation: heluo-ai-pulse 2.4s ease-in-out 2 forwards;
       }
       @keyframes heluo-ai-pulse {
@@ -848,7 +847,7 @@ window.__ModuleLoader__.load({
     `;
 
     /**
-     * 小原办公清单。`start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：浏览器只能按绝对地址
+     * 小原 Work 清单。`start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：浏览器只能按绝对地址
      * 解析 data: 清单里的相对引用，解析成绝对地址后，从任何路由安装都从应用根启动，与宿主清单一致；
      * 拿不到应用根时省略这两项，浏览器取当前页面。
      */
@@ -918,7 +917,7 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    /** 一类链接接成什么：图标类接小原办公主图标，manifest 接小原办公清单。 */
+    /** 一类链接接成什么：图标类接小原 Work 主图标，manifest 接小原 Work 清单。 */
     function linkTakeover(kind, appRoot = null) {
       if (kind === 'manifest') return { href: manifestDataUri(appRoot) };
       return { href: PRODUCT_ICON.src, type: PRODUCT_ICON.type };
@@ -928,7 +927,7 @@ window.__ModuleLoader__.load({
     const appRootByDocument = new WeakMap();
 
     /**
-     * 宿主清单链接相对文档解析后所在的目录。应用根跟着宿主清单的地址走：链接已被接管（指向小原办公清单的
+     * 宿主清单链接相对文档解析后所在的目录。应用根跟着宿主清单的地址走：链接已被接管（指向小原 Work 清单的
      * `data:` 地址）时沿用接管那一刻算出的值，链接换成别的地址时重算，地址失效时作废。
      * 文档没有地址或链接地址无法解析时为 null。
      */
@@ -950,7 +949,7 @@ window.__ModuleLoader__.load({
       return root;
     }
 
-    /** 承载安装身份的 `meta`：iOS 主屏标题与应用名，接成「小原办公」。 */
+    /** 承载安装身份的 `meta`：iOS 主屏标题与应用名，接成「小原 Work」。 */
     const APP_TITLE_METAS = Object.freeze(['apple-mobile-web-app-title', 'application-name']);
     const metaTakeover = (name) => (APP_TITLE_METAS.includes(String(name ?? '').toLowerCase()) ? PRODUCT_NAME : null);
 
@@ -998,7 +997,7 @@ window.__ModuleLoader__.load({
       for (const link of [...head.querySelectorAll('link')]) {
         const kind = linkKind(link.getAttribute?.('rel'));
         if (kind === null) continue;
-        // 应用根要在改写链接之前读：改写之后链接指向的已是小原办公清单。
+        // 应用根要在改写链接之前读：改写之后链接指向的已是小原 Work 清单。
         const takeover = linkTakeover(kind, kind === 'manifest' ? appRootOf(doc, link) : null);
         if (kind === 'icon') iconTaken = true;
         // 宿主动了已接管链接的任一属性（href 或图标的 type）都要重新同步。
@@ -1714,7 +1713,7 @@ window.__ModuleLoader__.load({
       'Attention(Q,K,V)',
       'agent.orchestrate()',
       'risk.eval(VaR)',
-      '小原办公',
+      '小原 Work',
       '原启新境',
     ]);
     const CANGCHI_SYMBOLS = Object.freeze([
@@ -3761,7 +3760,7 @@ window.__ModuleLoader__.load({
             h('polygon', { className: 'heluo-ai-sheen', points: '0,0 18,0 6,30 -12,30', fill: `url(#${sheenGradId})` }),
           )
           : null,
-        // 暖金四角星芒 ✦（衔接墨金行楷与蓝青科技色）
+        // 暖金四角星芒 ✦（点缀蓝青智核上标）
         h('path', {
           className: animated ? 'heluo-ai-star' : undefined,
           d: 'M16.5 6.8 L18.1 12.6 L23.9 14.2 L18.1 15.8 L16.5 21.6 L14.9 15.8 L9.1 14.2 L14.9 12.6 Z',
@@ -3779,7 +3778,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** `sidebar.brand.name`：「小原办公 ✦AI」连贯墨金行楷 + 右上角精雕矢量微雕智核上标。 */
+    /** `sidebar.brand.name`：「小原 Work ✦AI」一体化转曲无衬线字标 + 右上角精雕矢量微雕智核上标。 */
     function SidebarBrandName() {
       const uid = String(React.useId?.() ?? 'heluo-sb').replace(/[^a-zA-Z0-9_-]/g, '');
       const heroGradId = `heluo-sidebar-hero-grad-${uid}`;
@@ -3795,7 +3794,7 @@ window.__ModuleLoader__.load({
           'svg',
           {
             className: 'heluo-brand-hero',
-            viewBox: '0 0 543 304',
+            viewBox: SIDEBAR_WORDMARK_VIEWBOX,
             fill: 'none',
             'aria-hidden': 'true',
           },
@@ -3804,29 +3803,20 @@ window.__ModuleLoader__.load({
             null,
             h(
               'linearGradient',
-              { id: heroGradId, x1: '0%', y1: '10%', x2: '100%', y2: '90%' },
+              { id: heroGradId, x1: '0%', y1: '0%', x2: '100%', y2: '100%' },
               h('stop', { offset: '0%', stopColor: 'var(--heluo-sidebar-hero-start)' }),
               h('stop', { offset: '100%', stopColor: 'var(--heluo-sidebar-hero-end)' }),
             ),
           ),
           h(
             'g',
-            { transform: 'translate(0,304) scale(0.1,-0.1)' },
-            h('path', { d: SIDEBAR_WORDMARK_HERO_PATH, fill: `url(#${heroGradId})` }),
-          ),
-        ),
-        h(
-          'svg',
-          {
-            className: 'heluo-brand-sub',
-            viewBox: '0 0 416 219',
-            fill: 'none',
-            'aria-hidden': 'true',
-          },
-          h(
-            'g',
-            { transform: 'translate(0,219) scale(0.1,-0.1)' },
-            h('path', { d: SIDEBAR_WORDMARK_SUB_PATH, fill: 'currentColor' }),
+            { transform: `translate(0, ${SIDEBAR_WORDMARK_SHIFT_Y})` },
+            h('path', { d: SIDEBAR_WORDMARK_CJK_PATH, fill: 'currentColor' }),
+            h(
+              'g',
+              { transform: `translate(${SIDEBAR_WORDMARK_WORK_OFFSET[0]}, ${SIDEBAR_WORDMARK_WORK_OFFSET[1]})` },
+              h('path', { d: SIDEBAR_WORDMARK_WORK_PATH, fill: `url(#${heroGradId})` }),
+            ),
           ),
         ),
         h(AiSupBadge, { className: 'heluo-brand-ai-sup', width: 34, height: 15, animated: true }),
@@ -3863,7 +3853,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境 智能工作台」 + 「小原办公 · XIAOYUAN WORK」），维持宿主类名。 */
+    /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境」 + 玻璃拟态「✦ 小原 Work」胶囊 + 「全场景企业智能工作平台」），维持宿主类名。 */
     function HeroBrandMark({ size = 34, className } = {}) {
       const imgClass = className ? `${className} heluo-hero-mark-img` : 'heluo-hero-mark-img';
       const seat = CangchiContext ? React.useContext(CangchiContext) : null;
@@ -3949,17 +3939,20 @@ window.__ModuleLoader__.load({
             h(
               'span',
               { className: 'heluo-hero-badge' },
-              h('span', { className: 'heluo-hero-badge-dot', 'aria-hidden': 'true' }),
-              h('span', null, HERO_BADGE),
+              h(
+                'svg',
+                { className: 'heluo-hero-badge-spark', viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': 'true' },
+                h('path', { d: 'M8 1.2 C8.7 5.6 10.4 7.3 14.8 8 C10.4 8.7 8.7 10.4 8 14.8 C7.3 10.4 5.6 8.7 1.2 8 C5.6 7.3 7.3 5.6 8 1.2 Z' }),
+              ),
+              h(
+                'span',
+                { className: 'heluo-hero-badge-brand' },
+                '小原 ',
+                h('span', { className: 'heluo-hero-badge-work' }, 'Work'),
+              ),
             ),
           ),
-          h(
-            'span',
-            { className: 'heluo-hero-subbrand' },
-            h('span', { className: 'heluo-hero-subbrand-zh' }, PRODUCT_NAME),
-            h('span', { className: 'heluo-hero-subbrand-sep', 'aria-hidden': 'true' }, '·'),
-            h('span', { className: 'heluo-hero-subbrand-en' }, PRODUCT_NAME_EN),
-          ),
+          h('span', { className: 'heluo-hero-subbrand' }, HERO_TAGLINE),
         ),
       );
     }
@@ -4032,7 +4025,7 @@ window.__ModuleLoader__.load({
 
     /**
      * 每个位都经 `slots.inject` 等宿主声明该槽之后再注册。侧栏两个位成对注册：生成器效果是事务安装，
-     * 一个占不上就两个都不占，侧栏不会出现一半小原办公一半上游。某一位冲突只影响它自己。
+     * 一个占不上就两个都不占，侧栏不会出现一半小原 Work 一半上游。某一位冲突只影响它自己。
      */
     function registerBrandSeats(slots) {
       const seats = [

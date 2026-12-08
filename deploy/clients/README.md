@@ -50,7 +50,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ## Windows zip（解压即用）
 
-与安装包同一次构建、同一份暂存产出的绿色形态：`heluo-forge-enterprise-<version>-win-x64.zip`。解压后得到单个应用目录 `heluo-forge-enterprise\`，运行其中 `heluo-forge-enterprise.exe` 即可启动小原办公。打包后逐项校验相对路径与大小并经 7-Zip 整包解码校验，不符即丢弃。
+与安装包同一次构建、同一份暂存产出的绿色形态：`heluo-forge-enterprise-<version>-win-x64.zip`。解压后得到单个应用目录 `heluo-forge-enterprise\`，运行其中 `heluo-forge-enterprise.exe` 即可启动小原 Work。打包后逐项校验相对路径与大小并经 7-Zip 整包解码校验，不符即丢弃。
 
 | 项 | 说明 |
 |---|---|
