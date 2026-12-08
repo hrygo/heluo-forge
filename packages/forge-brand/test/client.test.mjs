@@ -2199,27 +2199,30 @@ test('鳞片合批显著压低单帧绘制指令数，数字模式仅在脉冲�
   assert.ok(codeCalmPaints < 60, `code 非波峰帧应避免静态鳞片堆叠，实际 ${codeCalmPaints}`);
 });
 
-test('孙悟原驭龙精雕：双模御风披风拖尾、双翎流光、筋斗云变身与死资产清理', (t) => {
+test('孙悟原驭龙精雕：双模立体丝绸披风、C1 连续双翎、体积筋斗云与死资产清理', (t) => {
   assert.equal(source.includes('RIDER_FACE_ICON'), false, 'client.js 不再内嵌废弃的 84px 骑手面部纹理');
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
-  for (const [mode, capeColor, featherColor, starColor, cloudColor, haloGold] of [
-    ['pixels', '#c83424', '#d93829', '#ffe694', '#fff7dc', '#f5bd41'],
-    ['code', '#1e63d6', '#38bdf8', '#b8f7ff', '#e0faff', '#f7d07a'],
+  for (const [mode, capeColor, capeDeep, featherColor, featherRoot, featherTip, starColor, cloudColor, cloudShade, haloGold] of [
+    ['pixels', '#c83424', '#4e1615', '#d93829', '#8c2b22', '#f3c16a', '#ffe694', '#fff7dc', '#ead6ad', '#f5bd41'],
+    ['code', '#1e63d6', '#102350', '#38bdf8', '#5da4cc', '#d6f8ff', '#b8f7ff', '#e0faff', '#9cc7e4', '#f7d07a'],
   ]) {
     frame.activateBadge();
     frame.step(170);
     assert.equal(frame.mascotDraws.main.length, 0, '跃出变身瞬间骑手仅在飞行层绘制');
     const burstColors = new Set(frame.drawCalls.flightPaints.flatMap(({ colors }) => colors));
     assert.ok(burstColors.has(cloudColor), `${mode} 变身临界点应绘制筋斗云祥云团`);
+    assert.ok(burstColors.has(cloudShade), `${mode} 变身临界点应绘制体积筋斗云暗部阴影`);
     assert.ok(burstColors.has(haloGold), `${mode} 变身临界点应绘制神光与云底金边`);
     assert.ok(burstColors.has(starColor), `${mode} 变身临界点应绘制星芒`);
 
     frame.step(1230);
     assert.equal(frame.mode(), mode);
     const colors = new Set(frame.drawCalls.paints.flatMap(({ colors }) => colors));
-    assert.ok(colors.has(capeColor), `${mode} 驭龙态应绘制对应色系的御风披风拖尾`);
-    assert.ok(colors.has(featherColor), `${mode} 驭龙态应绘制对应色系的双翎流光尾迹`);
+    assert.ok(colors.has(capeColor), `${mode} 驭龙态应绘制对应色系的御风披风主绸`);
+    assert.ok(colors.has(capeDeep), `${mode} 驭龙态应绘制披风深层暗褶阴影`);
+    assert.ok(colors.has(featherColor), `${mode} 驭龙态应绘制对应色系的双翎流光`);
+    assert.ok(colors.has(featherRoot) && colors.has(featherTip), `${mode} 驭龙态应绘制双翎根梢渐变层次`);
     assert.ok(colors.has(starColor), `${mode} 驭龙态应绘制标志性四角星光`);
     frame.step(6000);
   }

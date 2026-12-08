@@ -58,22 +58,32 @@ window.__ModuleLoader__.load({
     });
 
     const RIDER_PHYSICAL = Object.freeze({
-      grip: '#ffe2a2',
-      scarf: '#c83424', capeLight: '#e84835', capeFade: 'rgba(232, 72, 53, 0)',
-      scarfTrim: '#f7d07a', trimFade: 'rgba(247, 208, 122, 0)',
-      star: '#ffe694', spec: 'rgba(255, 250, 232, 0.42)',
+      grip: '#ffe2a2', gripGlow: 'rgba(255, 224, 152, 0.42)', gripFade: 'rgba(255, 198, 92, 0)',
+      scarf: '#c83424',
+      capeDeep: '#4e1615', capeMid: '#8a221d', capeLight: '#c43e2e',
+      capeSheen: 'rgba(255, 224, 178, 0.34)', capeFade: 'rgba(138, 34, 29, 0)',
+      scarfTrim: '#f7d07a', trimMid: '#d89b48', trimFade: 'rgba(216, 155, 72, 0)',
+      star: '#ffe694', starGlow: 'rgba(255, 214, 102, 0.38)', starFade: 'rgba(255, 214, 102, 0)',
+      spec: 'rgba(255, 246, 222, 0.48)', specFade: 'rgba(255, 246, 222, 0)',
       gold: '#f5bd41', goldBright: '#fff1a8',
-      feather: '#d93829', cloud: '#fff7dc',
-      haloCore: 'rgba(255, 236, 153, 0.46)', haloMid: 'rgba(245, 158, 11, 0.18)', haloFade: 'rgba(245, 158, 11, 0)',
+      feather: '#d93829', featherRoot: '#8c2b22', featherMid: '#c44632',
+      featherTip: '#f3c16a', featherFade: 'rgba(217, 72, 46, 0)',
+      cloud: '#fff7dc', cloudShade: '#ead6ad',
+      haloCore: 'rgba(255, 236, 153, 0.48)', haloMid: 'rgba(245, 158, 11, 0.18)', haloFade: 'rgba(245, 158, 11, 0)',
     });
     const RIDER_DIGITAL = Object.freeze({
-      grip: '#84efff',
-      scarf: '#1e63d6', capeLight: '#3b82f6', capeFade: 'rgba(59, 130, 246, 0)',
-      scarfTrim: '#84efff', trimFade: 'rgba(132, 239, 255, 0)',
-      star: '#b8f7ff', spec: 'rgba(224, 252, 255, 0.44)',
+      grip: '#84efff', gripGlow: 'rgba(132, 239, 255, 0.44)', gripFade: 'rgba(56, 189, 248, 0)',
+      scarf: '#1e63d6',
+      capeDeep: '#102350', capeMid: '#25447a', capeLight: '#386cb0',
+      capeSheen: 'rgba(196, 244, 255, 0.36)', capeFade: 'rgba(37, 68, 122, 0)',
+      scarfTrim: '#84efff', trimMid: '#68a9dc', trimFade: 'rgba(104, 169, 220, 0)',
+      star: '#b8f7ff', starGlow: 'rgba(56, 210, 255, 0.38)', starFade: 'rgba(56, 210, 255, 0)',
+      spec: 'rgba(216, 250, 255, 0.48)', specFade: 'rgba(216, 250, 255, 0)',
       gold: '#f7d07a', goldBright: '#e0faff',
-      feather: '#38bdf8', cloud: '#e0faff',
-      haloCore: 'rgba(165, 243, 252, 0.42)', haloMid: 'rgba(56, 189, 248, 0.16)', haloFade: 'rgba(56, 189, 248, 0)',
+      feather: '#38bdf8', featherRoot: '#5da4cc', featherMid: '#8ed2ea',
+      featherTip: '#d6f8ff', featherFade: 'rgba(56, 189, 248, 0)',
+      cloud: '#e0faff', cloudShade: '#9cc7e4',
+      haloCore: 'rgba(165, 243, 252, 0.44)', haloMid: 'rgba(56, 189, 248, 0.16)', haloFade: 'rgba(56, 189, 248, 0)',
     });
 
     // 历史版本河洛苍螭运动形象：路径、变换与眼隙取自随包 icon.svg（primary/symbol-color.svg）。
@@ -2110,18 +2120,77 @@ window.__ModuleLoader__.load({
         };
       }
 
-      function paintFourStar(ctx, cx, cy, r, color, alpha = 1) {
-        const inner = r * .34;
+      function sampleWaveSpine(ax, ay, dx, dy, len, steps, flutter, phase, waveFreq, amp, bendY, widthFn) {
+        const px = -dy;
+        const py = dx;
+        const pts = [];
+        for (let i = 0; i <= steps; i++) {
+          const s = i / steps;
+          // s^1.65 包络保证衔接根部 s=0 一阶导数连续，消除切线折角
+          const env = Math.pow(s, 1.65);
+          const wave = Math.sin(flutter - phase - s * waveFreq) * amp * env;
+          const arch = bendY * s * s;
+          pts.push({
+            x: ax + dx * (len * s) + px * (wave + arch),
+            y: ay + dy * (len * s) + py * (wave + arch),
+            s,
+          });
+        }
+        for (let i = 0; i <= steps; i++) {
+          const prev = pts[Math.max(0, i - 1)];
+          const next = pts[Math.min(steps, i + 1)];
+          const tx = next.x - prev.x;
+          const ty = next.y - prev.y;
+          const tl = Math.hypot(tx, ty) || 1;
+          const [wTop, wBot] = widthFn(pts[i].s);
+          pts[i].nx = ty / tl;
+          pts[i].ny = -tx / tl;
+          pts[i].wTop = wTop;
+          pts[i].wBot = wBot;
+        }
+        return pts;
+      }
+
+      function traceRibbon(ctx, pts) {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x + pts[0].nx * pts[0].wTop, pts[0].y + pts[0].ny * pts[0].wTop);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x + pts[i].nx * pts[i].wTop, pts[i].y + pts[i].ny * pts[i].wTop);
+        }
+        for (let i = pts.length - 1; i >= 0; i--) {
+          ctx.lineTo(pts[i].x - pts[i].nx * pts[i].wBot, pts[i].y - pts[i].ny * pts[i].wBot);
+        }
+        ctx.closePath();
+      }
+
+      function paintFourStar(ctx, cx, cy, r, color, alpha = 1, glowColor = null, glowFade = null) {
+        const inner = r * .28;
         ctx.save();
-        ctx.globalAlpha *= alpha;
+        const baseAlpha = ctx.globalAlpha;
+        if (glowColor && glowFade) {
+          const g = ctx.createRadialGradient(cx, cy, r * .1, cx, cy, r * 2.1);
+          g.addColorStop(0, glowColor);
+          g.addColorStop(1, glowFade);
+          ctx.globalAlpha = baseAlpha * alpha;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * 2.1, 0, Math.PI * 2);
+          ctx.fillStyle = g;
+          ctx.fill();
+        }
+        ctx.globalAlpha = baseAlpha * alpha;
         ctx.fillStyle = color;
         ctx.beginPath();
         ctx.moveTo(cx, cy - r);
-        ctx.quadraticCurveTo(cx + inner * .4, cy - inner * .4, cx + r, cy);
-        ctx.quadraticCurveTo(cx + inner * .4, cy + inner * .4, cx, cy + r);
-        ctx.quadraticCurveTo(cx - inner * .4, cy + inner * .4, cx - r, cy);
-        ctx.quadraticCurveTo(cx - inner * .4, cy - inner * .4, cx, cy - r);
+        ctx.quadraticCurveTo(cx + inner * .35, cy - inner * .35, cx + r, cy);
+        ctx.quadraticCurveTo(cx + inner * .35, cy + inner * .35, cx, cy + r);
+        ctx.quadraticCurveTo(cx - inner * .35, cy + inner * .35, cx - r, cy);
+        ctx.quadraticCurveTo(cx - inner * .35, cy - inner * .35, cx, cy - r);
         ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = baseAlpha * alpha * .92;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(.22, r * .22), 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -2137,8 +2206,6 @@ window.__ModuleLoader__.load({
         const phase = (progress * 4.2) % 1;
         ctx.save();
         const baseAlpha = ctx.globalAlpha;
-        ctx.strokeStyle = pigment.spec;
-        ctx.lineWidth = .44;
         for (let i = 0; i < 2; i++) {
           const p = (phase + i * .5) % 1;
           const env = Math.sin(p * Math.PI) * strength;
@@ -2146,91 +2213,209 @@ window.__ModuleLoader__.load({
           const sx = (i === 0 ? 4.2 * facing : 1.5 * facing) + ux * (p * 3.8 - 1.2) + px * (i === 0 ? -1.4 : 1.6);
           const sy = (i === 0 ? -22.2 : -11.4) + uy * (p * 3.8 - 1.2) + py * (i === 0 ? -1.4 : 1.6);
           const seg = 4.6 + thrust * 2.4;
-          const ex = sx + ux * seg;
-          const ey = sy + uy * seg;
-          ctx.globalAlpha = baseAlpha * env * .68;
-          ctx.beginPath();
-          ctx.moveTo(sx, sy);
-          ctx.quadraticCurveTo((sx + ex) * .5 + px * .55, (sy + ey) * .5 + py * .55, ex, ey);
-          ctx.stroke();
+          const pts = sampleWaveSpine(
+            sx, sy, ux, uy, seg, 6,
+            progress * Math.PI * 12, i * 1.4, 2.4, .22, .35,
+            (s) => { const w = Math.sin(s * Math.PI) * .22; return [w, w]; },
+          );
+          const end = pts[pts.length - 1];
+          const sg = ctx.createLinearGradient(sx, sy, end.x, end.y);
+          sg.addColorStop(0, pigment.specFade);
+          sg.addColorStop(.5, pigment.spec);
+          sg.addColorStop(1, pigment.specFade);
+          ctx.globalAlpha = baseAlpha * env * .76;
+          traceRibbon(ctx, pts);
+          ctx.fillStyle = sg;
+          ctx.fill();
         }
         ctx.restore();
       }
 
-      function paintWuyuanCapeTail(ctx, pigment, progress, thrust, localWindX, localWindY) {
-        // 无缝衔接在母版大圣披风后摆的 60fps 程序化御风丝绸拖尾
+      function paintWuyuanCapeTail(ctx, pigment, progress, thrust, localWindX, localWindY, lod = 0) {
+        // 多层 3D 丝绸大圣披风：深层内摆暗褶 + 受光丝绸波浪层 + 下腹折影 + 丝缎高光 + 渐细金/星光滚边 + 游离丝气
         const wLen = Math.hypot(localWindX, localWindY);
-        const ux = wLen > .15 ? Math.min(-.55, localWindX / wLen) : -.96;
-        const uy = wLen > .15 ? Math.max(-.45, Math.min(.55, localWindY / wLen)) : .18;
+        const ux = wLen > .15 ? Math.min(-.68, localWindX / wLen) : -.96;
+        const uy = wLen > .15 ? Math.max(-.32, Math.min(.42, localWindY / wLen)) : .14;
         const dNorm = Math.hypot(ux, uy) || 1;
         const dx = ux / dNorm;
         const dy = uy / dNorm;
-        const px = -dy;
-        const py = dx;
-        const anchorX = -14.8;
-        const anchorY = -6.8;
-        const flutter = progress * Math.PI * 22;
-        const amp = .85 + thrust * 1.15;
-        const tailLen = 8.8 + thrust * 4.2;
+        const flutter = progress * Math.PI * 20;
+        const amp = .72 + thrust * 1.08;
+        const baseLen = 9.2 + thrust * 3.8;
+        const steps = lod > 0 ? 6 : 12;
 
-        const w1 = Math.sin(flutter) * amp;
-        const w2 = Math.sin(flutter - 1.55) * amp * 1.38;
-        const midX = anchorX + dx * (tailLen * .5) + px * w1;
-        const midY = anchorY + dy * (tailLen * .5) + py * w1;
-        const tipX = anchorX + dx * tailLen + px * w2;
-        const tipY = anchorY + dy * tailLen + py * w2;
-
-        // 柔和渐隐的御风丝绸尾迹（与 3D 母版披风自然融接，高速奔腾时拖出流光残影）
-        const silk = ctx.createLinearGradient(anchorX, anchorY, tipX, tipY);
-        silk.addColorStop(0, pigment.scarf);
-        silk.addColorStop(.48, pigment.capeLight);
-        silk.addColorStop(1, pigment.capeFade);
         ctx.save();
         const baseAlpha = ctx.globalAlpha;
-        ctx.globalAlpha = baseAlpha * .56;
-        ctx.beginPath();
-        ctx.moveTo(anchorX - px * 2.1, anchorY - py * 2.1);
-        ctx.quadraticCurveTo(midX - px * 1.9, midY - py * 1.9, tipX - px * .4, tipY - py * .4);
-        ctx.quadraticCurveTo(tipX + px * .6, tipY + py * .6, tipX + px * 1.2, tipY + py * 1.2);
-        ctx.quadraticCurveTo(midX + px * 2.5, midY + py * 2.5, anchorX + px * 2.6, anchorY + py * 2.6);
-        ctx.closePath();
-        ctx.fillStyle = silk;
+
+        // 1. 深层内摆暗褶（咬合在母版披风下腹阴影区，呈现双层织物立体前后景深）
+        const underPts = sampleWaveSpine(
+          -11.6, -4.5, dx, dy * .85 + .14, baseLen * .96, lod > 0 ? 6 : 10,
+          flutter, 1.05, 3.6, amp * 1.08, .65,
+          (s) => {
+            const taper = Math.pow(1 - s, 0.72) * (1 - 0.12 * Math.sin(s * Math.PI));
+            return [1.65 * taper, 2.35 * taper];
+          },
+        );
+        const uEnd = underPts[underPts.length - 1];
+        const underGrad = ctx.createLinearGradient(underPts[0].x, underPts[0].y, uEnd.x, uEnd.y);
+        underGrad.addColorStop(0, pigment.capeDeep);
+        underGrad.addColorStop(.52, pigment.capeMid);
+        underGrad.addColorStop(.82, pigment.scarf);
+        underGrad.addColorStop(1, pigment.capeFade);
+        ctx.globalAlpha = baseAlpha * .92;
+        traceRibbon(ctx, underPts);
+        ctx.fillStyle = underGrad;
         ctx.fill();
 
-        // 披风金/青流光边丝（渐隐收尖）
-        const trimGrad = ctx.createLinearGradient(anchorX, anchorY, tipX, tipY);
-        trimGrad.addColorStop(0, pigment.scarfTrim);
-        trimGrad.addColorStop(.72, pigment.scarfTrim);
-        trimGrad.addColorStop(1, pigment.trimFade);
-        ctx.globalAlpha = baseAlpha * .72;
-        ctx.beginPath();
-        ctx.moveTo(anchorX - px * 1.85, anchorY - py * 1.85);
-        ctx.quadraticCurveTo(midX - px * 1.75, midY - py * 1.75, tipX - px * .35, tipY - py * .35);
-        ctx.moveTo(anchorX + px * 2.15, anchorY + py * 2.15);
-        ctx.quadraticCurveTo(midX + px * 2.15, midY + py * 2.15, tipX + px * .85, tipY + py * .85);
-        stroke(ctx, trimGrad, .52);
+        if (lod === 0) {
+          ctx.globalAlpha = baseAlpha * .46;
+          const underTrim = ctx.createLinearGradient(underPts[0].x, underPts[0].y, uEnd.x, uEnd.y);
+          underTrim.addColorStop(0, pigment.trimMid);
+          underTrim.addColorStop(.68, pigment.scarfTrim);
+          underTrim.addColorStop(1, pigment.trimFade);
+          ctx.beginPath();
+          ctx.moveTo(underPts[0].x - underPts[0].nx * underPts[0].wBot * .92, underPts[0].y - underPts[0].ny * underPts[0].wBot * .92);
+          for (let i = 1; i < underPts.length; i++) {
+            ctx.lineTo(underPts[i].x - underPts[i].nx * underPts[i].wBot * .92, underPts[i].y - underPts[i].ny * underPts[i].wBot * .92);
+          }
+          stroke(ctx, underTrim, .34);
+        }
+
+        // 2. 主披风受光丝绸波浪层（严密承接母版卷边并顺滑收尖）
+        const mainPts = sampleWaveSpine(
+          -13.6, -7.2, dx, dy * .9 + .04, baseLen * 1.06, steps,
+          flutter, 0, 4.1, amp, -.35,
+          (s) => {
+            const swell = 1 + 0.14 * Math.sin(s * Math.PI * 1.15);
+            const taper = Math.pow(1 - s, 0.88) * swell;
+            return [1.85 * taper, 1.95 * taper];
+          },
+        );
+        const mEnd = mainPts[mainPts.length - 1];
+        const silkGrad = ctx.createLinearGradient(mainPts[0].x, mainPts[0].y, mEnd.x, mEnd.y);
+        silkGrad.addColorStop(0, pigment.capeMid);
+        silkGrad.addColorStop(.32, pigment.scarf);
+        silkGrad.addColorStop(.64, pigment.capeLight);
+        silkGrad.addColorStop(.88, pigment.capeMid);
+        silkGrad.addColorStop(1, pigment.capeFade);
+        ctx.globalAlpha = baseAlpha * .95;
+        traceRibbon(ctx, mainPts);
+        ctx.fillStyle = silkGrad;
+        ctx.fill();
+
+        // 2b. 下腹立体暗折
+        const shadowPts = mainPts.map((p) => ({ ...p, wTop: -p.wBot * .05, wBot: p.wBot * .96 }));
+        const foldShadow = ctx.createLinearGradient(mainPts[0].x, mainPts[0].y, mEnd.x, mEnd.y);
+        foldShadow.addColorStop(0, pigment.capeDeep);
+        foldShadow.addColorStop(.62, pigment.capeDeep);
+        foldShadow.addColorStop(1, pigment.capeFade);
+        ctx.globalAlpha = baseAlpha * .42;
+        traceRibbon(ctx, shadowPts);
+        ctx.fillStyle = foldShadow;
+        ctx.fill();
+
+        // 2c. 绸脊丝缎高光带
+        if (lod === 0) {
+          const sheenPts = mainPts.map((p) => ({ ...p, wTop: p.wTop * .72, wBot: -p.wTop * .12 }));
+          const sheenGrad = ctx.createLinearGradient(mainPts[0].x, mainPts[0].y, mEnd.x, mEnd.y);
+          sheenGrad.addColorStop(0, 'rgba(255,255,255,0)');
+          sheenGrad.addColorStop(.28, pigment.capeSheen);
+          sheenGrad.addColorStop(.68, pigment.capeSheen);
+          sheenGrad.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.globalAlpha = baseAlpha * .85;
+          traceRibbon(ctx, sheenPts);
+          ctx.fillStyle = sheenGrad;
+          ctx.fill();
+        }
+
+        // 2d. 渐细金/星光云纹滚边（沿上缘变宽收尖）
+        const trimPts = mainPts.map((p) => {
+          const tw = Math.max(.05, .44 * Math.pow(1 - p.s, 0.85));
+          return {
+            x: p.x + p.nx * (p.wTop - tw * .4),
+            y: p.y + p.ny * (p.wTop - tw * .4),
+            nx: p.nx, ny: p.ny, wTop: tw * .55, wBot: tw * .45,
+          };
+        });
+        const topTrim = ctx.createLinearGradient(mainPts[0].x, mainPts[0].y, mEnd.x, mEnd.y);
+        topTrim.addColorStop(0, pigment.trimMid);
+        topTrim.addColorStop(.38, pigment.scarfTrim);
+        topTrim.addColorStop(.72, pigment.goldBright);
+        topTrim.addColorStop(1, pigment.trimFade);
+        ctx.globalAlpha = baseAlpha * .92;
+        traceRibbon(ctx, trimPts);
+        ctx.fillStyle = topTrim;
+        ctx.fill();
+
+        // 3. 尾梢游离流风丝气（高速御风时拖出细腻收尖残影，保持在窄画布安全包络内）
+        if (lod === 0 && thrust > .25) {
+          const wisp = sampleWaveSpine(
+            mEnd.x - dx * 3.8, mEnd.y - dy * 3.8, dx, dy, 3.6 + thrust * 1.2, 7,
+            flutter, .4, 3.2, amp * .6, -.2,
+            (s) => { const w = Math.sin(s * Math.PI) * .20; return [w, w]; },
+          );
+          const wEnd = wisp[wisp.length - 1];
+          const wg = ctx.createLinearGradient(wisp[0].x, wisp[0].y, wEnd.x, wEnd.y);
+          wg.addColorStop(0, pigment.trimFade);
+          wg.addColorStop(.45, pigment.scarfTrim);
+          wg.addColorStop(1, pigment.trimFade);
+          ctx.globalAlpha = baseAlpha * .55 * smoothStep(.25, .85, thrust);
+          traceRibbon(ctx, wisp);
+          ctx.fillStyle = wg;
+          ctx.fill();
+        }
+
         ctx.restore();
       }
 
       function paintPlumeTrail(ctx, pigment, progress, thrust) {
-        // 紧接母版双翎雉鸡尾尖端的流光风丝（60fps 轻颤）
-        const flutter = progress * Math.PI * 26;
-        const amp = .65 + thrust * .95;
-        const len = 5.0 + thrust * 2.5;
+        // 紧贴母版凤翅紫金冠双翎真实切线的 C1 连续变宽雉鸡翎羽片 + 渐细羽轴
+        const flutter = progress * Math.PI * 24;
+        const amp = .48 + thrust * .78;
         ctx.save();
         const baseAlpha = ctx.globalAlpha;
-        for (const [ax, ay, phase, alpha] of [[-13.0, -26.1, 0, .74], [-4.9, -25.7, 1.15, .58]]) {
-          const w1 = Math.sin(flutter - phase) * amp;
-          const w2 = Math.sin(flutter - phase - 1.7) * amp * 1.35;
+        const plumes = [
+          [-12.4, -25.75, -.94, -.34, 5.6 + thrust * 2.2, .34, 0, .55, .94],
+          [-4.8, -25.25, -.95, -.31, 3.2 + thrust * 1.2, .20, 1.35, .32, .78],
+        ];
+        for (const [ax, ay, tx, ty, len, rw, phase, bendY, alpha] of plumes) {
+          const pts = sampleWaveSpine(
+            ax, ay, tx, ty, len, 10,
+            flutter, phase, 4.4, amp * (rw / .34), bendY,
+            (s) => {
+              const blade = Math.pow(1 - s, 1.15) * (1 + .22 * Math.sin(s * Math.PI));
+              return [rw * blade * 1.05, rw * blade * .95];
+            },
+          );
+          const end = pts[pts.length - 1];
+          const fg = ctx.createLinearGradient(ax, ay, end.x, end.y);
+          fg.addColorStop(0, pigment.featherRoot);
+          fg.addColorStop(.32, pigment.featherMid);
+          fg.addColorStop(.68, pigment.feather);
+          fg.addColorStop(.88, pigment.featherTip);
+          fg.addColorStop(1, pigment.featherFade);
           ctx.globalAlpha = baseAlpha * alpha;
-          ctx.beginPath();
-          ctx.moveTo(ax, ay);
-          ctx.quadraticCurveTo(ax - len * .5, ay - .8 + w1, ax - len, ay + .6 + w2);
-          stroke(ctx, pigment.feather, .72);
-          ctx.beginPath();
-          ctx.moveTo(ax - len * .35, ay - .4 + w1 * .6);
-          ctx.quadraticCurveTo(ax - len * .72, ay + w1 * .85, ax - len, ay + .6 + w2);
-          stroke(ctx, pigment.goldBright, .38);
+          traceRibbon(ctx, pts);
+          ctx.fillStyle = fg;
+          ctx.fill();
+
+          const rachisPts = pts.map((p) => {
+            const w = Math.max(.025, rw * .34 * Math.pow(1 - p.s, 1.05));
+            return {
+              x: p.x + p.nx * (p.wTop * .22),
+              y: p.y + p.ny * (p.wTop * .22),
+              nx: p.nx, ny: p.ny, wTop: w, wBot: w,
+            };
+          });
+          const rg = ctx.createLinearGradient(ax, ay, end.x, end.y);
+          rg.addColorStop(0, pigment.featherFade);
+          rg.addColorStop(.25, pigment.goldBright);
+          rg.addColorStop(.78, pigment.featherTip);
+          rg.addColorStop(1, pigment.featherFade);
+          ctx.globalAlpha = baseAlpha * alpha * .86;
+          traceRibbon(ctx, rachisPts);
+          ctx.fillStyle = rg;
+          ctx.fill();
         }
         ctx.restore();
       }
@@ -2262,12 +2447,12 @@ window.__ModuleLoader__.load({
         const localWindX = windX * dir;
         const localWindY = windY;
 
-        // 1. 孙悟原双模 3D 精绘母版 + 同步随动的御风披风拖尾与双翎流光
+        // 1. 孙悟原双模 3D 精绘母版 + 同步随动的立体御风披风与 C1 连续双翎
         ctx.save();
         ctx.translate(0, bob);
         ctx.rotate(lean);
         ctx.scale(stretchX, stretchY);
-        paintWuyuanCapeTail(ctx, pigment, progress, thrust, localWindX, localWindY);
+        paintWuyuanCapeTail(ctx, pigment, progress, thrust, localWindX, localWindY, lod);
         if (lod === 0) paintPlumeTrail(ctx, pigment, progress, thrust);
         if (sprite && sprite.complete && sprite.naturalWidth > 0) {
           ctx.drawImage(sprite, dx, dy, spriteSize, spriteSize);
@@ -2276,17 +2461,26 @@ window.__ModuleLoader__.load({
         if (lod === 0) {
           const twinkle = .72 + .28 * Math.sin(progress * Math.PI * 16);
           const starY = -17.4 - .45 * Math.sin(progress * Math.PI * 12) - .3 * (thrust - .5);
-          paintFourStar(ctx, 11.4, starY, 1.55 * twinkle, pigment.star, .94);
+          paintFourStar(ctx, 11.4, starY, 1.55 * twinkle, pigment.star, .94, pigment.starGlow, pigment.starFade);
         }
         ctx.restore();
 
-        // 2. 母版前层：前拳御龙灵光（随龙首俯仰与转向实时指向龙头）+ 高速气流线
+        // 2. 母版前层：前拳御龙灵光（柔光气晕 + 内核灵点）+ 渐隐气流线
         const reachX = 11.4 * facing;
         const reachY = 5.4 * forwardY - 1.2;
         const gripX = (Math.cos(bank) * reachX + Math.sin(bank) * reachY) / (dir * projection);
         const gripY = -Math.sin(bank) * reachX + Math.cos(bank) * reachY;
         ctx.save();
-        ctx.globalAlpha *= .34;
+        const baseAlpha = ctx.globalAlpha;
+        const aura = ctx.createRadialGradient(gripX, gripY, .18, gripX, gripY, 1.9);
+        aura.addColorStop(0, pigment.gripGlow);
+        aura.addColorStop(1, pigment.gripFade);
+        ctx.globalAlpha = baseAlpha * .55;
+        ctx.beginPath();
+        ctx.arc(gripX, gripY, 1.9, 0, Math.PI * 2);
+        ctx.fillStyle = aura;
+        ctx.fill();
+        ctx.globalAlpha = baseAlpha * .52;
         ctx.beginPath();
         ctx.ellipse(gripX, gripY, .72, .46, 0, 0, Math.PI * 2);
         ctx.fillStyle = pigment.grip;
@@ -2323,8 +2517,37 @@ window.__ModuleLoader__.load({
         ctx.restore();
       }
 
+      function paintCloudPuff(ctx, cx, cy, r, pigment, alpha = 1) {
+        if (r <= .8) return;
+        ctx.save();
+        const baseAlpha = ctx.globalAlpha;
+        ctx.globalAlpha = baseAlpha * alpha;
+        const g = ctx.createLinearGradient(cx, cy - r * 1.1, cx, cy + r * 1.15);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(.58, pigment.cloud);
+        g.addColorStop(1, pigment.cloudShade);
+        ctx.beginPath();
+        ctx.arc(cx - r * .78, cy + r * .22, r * .68, 0, Math.PI * 2);
+        ctx.arc(cx - r * .24, cy - r * .10, r * .92, 0, Math.PI * 2);
+        ctx.arc(cx + r * .36, cy - r * .04, r * .80, 0, Math.PI * 2);
+        ctx.arc(cx + r * .84, cy + r * .24, r * .58, 0, Math.PI * 2);
+        ctx.fillStyle = g;
+        ctx.fill();
+        // 云腹内微卷祥云纹 + 云底柔和金/青暖映边
+        ctx.globalAlpha = baseAlpha * alpha * .42;
+        ctx.beginPath();
+        ctx.arc(cx - r * .16, cy + r * .28, r * .26, Math.PI * .15, Math.PI * 1.35);
+        stroke(ctx, pigment.goldBright, Math.max(.45, r * .09));
+        ctx.globalAlpha = baseAlpha * alpha * .55;
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 1.15, cy + r * .74);
+        ctx.quadraticCurveTo(cx, cy + r * 1.04, cx + r * 1.12, cy + r * .72);
+        stroke(ctx, pigment.gold, Math.max(.55, r * .11));
+        ctx.restore();
+      }
+
       function paintTransformBurst(ctx, cx, cy, radius, p, code) {
-        // 七十二变金光筋斗云变身特效：柔光神晕 + 蓬松祥云团 + 四角星芒
+        // 七十二变金光筋斗云变身特效：柔光神晕 + 立体卷云 + 星芒爆闪
         const pigment = code ? RIDER_DIGITAL : RIDER_PHYSICAL;
         const env = Math.sin(p * Math.PI);
         if (env <= .02) return;
@@ -2350,27 +2573,13 @@ window.__ModuleLoader__.load({
         ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
         stroke(ctx, pigment.goldBright, Math.max(1.0, radius * .055 * (1 - p * .5)));
 
-        // 4 簇蓬松筋斗云祥云团（每簇三瓣叠云，轻盈自然散开）
+        // 4 簇体积感筋斗云祥云团
         const puffDist = radius * (.48 + p * .82);
         for (let i = 0; i < 4; i++) {
           const ang = -Math.PI * .78 + i * (Math.PI * .5) + p * .35;
           const px = cx + Math.cos(ang) * puffDist;
           const py = cy + Math.sin(ang) * puffDist * .76;
-          const r = radius * (.18 - p * .05);
-          if (r <= .8) continue;
-          ctx.globalAlpha = baseAlpha * env * .88;
-          ctx.beginPath();
-          ctx.arc(px - r * .72, py + r * .18, r * .76, 0, Math.PI * 2);
-          ctx.arc(px, py - r * .12, r, 0, Math.PI * 2);
-          ctx.arc(px + r * .74, py + r * .18, r * .72, 0, Math.PI * 2);
-          ctx.fillStyle = pigment.cloud;
-          ctx.fill();
-          // 云底柔和金/青暖边
-          ctx.globalAlpha = baseAlpha * env * .52;
-          ctx.beginPath();
-          ctx.moveTo(px - r * 1.15, py + r * .68);
-          ctx.quadraticCurveTo(px, py + r * 1.05, px + r * 1.15, py + r * .65);
-          stroke(ctx, pigment.gold, Math.max(.7, r * .14));
+          paintCloudPuff(ctx, px, py, radius * (.18 - p * .05), pigment, env * .90);
         }
 
         // 4 枚闪烁变身星芒
@@ -2379,7 +2588,10 @@ window.__ModuleLoader__.load({
           const ang = Math.PI * .22 + i * (Math.PI * .5) - p * .52;
           const sx = cx + Math.cos(ang) * starDist;
           const sy = cy + Math.sin(ang) * starDist;
-          paintFourStar(ctx, sx, sy, Math.max(1.8, radius * .20 * env), pigment.star, baseAlpha * env * .96);
+          paintFourStar(
+            ctx, sx, sy, Math.max(1.8, radius * .20 * env), pigment.star,
+            baseAlpha * env * .96, pigment.starGlow, pigment.starFade,
+          );
         }
         ctx.restore();
       }
@@ -2405,31 +2617,23 @@ window.__ModuleLoader__.load({
         const changePoseAt = .27;
         const pigment = code ? RIDER_DIGITAL : RIDER_PHYSICAL;
 
-        // 起跳与归位弧线尾随四角星芒微粒 + 筋斗云轻云团，增强大圣腾云动势。
+        // 起跳与归位弧线尾随四角星芒微粒 + 立体筋斗云团，增强大圣腾云动势。
         if (lodLevel === 0 && t > .08 && t < .96) {
-          const starColor = code ? '#a5f3fc' : '#ffe694';
           for (let i = 1; i <= 3; i++) {
             const u = t - i * .055;
             if (u <= .02) continue;
             const [sx, sy] = bezierPt(u);
             const r = Math.max(1.8, zoom * (.11 - i * .022));
-            paintFourStar(flightCtx, sx, sy, r, starColor, (1 - i * .26) * .78);
+            paintFourStar(flightCtx, sx, sy, r, pigment.star, (1 - i * .26) * .78, pigment.starGlow, pigment.starFade);
           }
           if (t > .20) {
-            flightCtx.save();
             for (let i = 1; i <= 2; i++) {
               const u = t - i * .078;
               if (u <= .06) continue;
               const [cx, cy] = bezierPt(u);
               const cr = Math.max(2.2, zoom * (.15 - i * .035));
-              flightCtx.globalAlpha = (1 - i * .32) * .68;
-              flightCtx.beginPath();
-              flightCtx.arc(cx, cy + cr * .32, cr, 0, Math.PI * 2);
-              flightCtx.fillStyle = pigment.cloud;
-              flightCtx.fill();
-              stroke(flightCtx, pigment.gold, .65);
+              paintCloudPuff(flightCtx, cx, cy + cr * .26, cr, pigment, (1 - i * .32) * .76);
             }
-            flightCtx.restore();
           }
         }
 
