@@ -594,8 +594,24 @@ export function archiveIncompatibleProfile({
       fail('FIRST_RUN_MARKER', 'could not remove the first-run record before resetting the profile');
     }
   }
-  if (clearRecoveryLock) clearFoundationRecoveryLock(profileDir);
-  return { archivedTo, markerRemoved };
+  let lockCleared = false;
+  if (clearRecoveryLock) {
+    const lockStatus = inspectFoundationLock(profileDir);
+    if (lockStatus.locked && lockStatus.recoverable) {
+      lockCleared = clearFoundationRecoveryLock(profileDir);
+      if (!lockCleared) {
+        if (archivedTo !== null) {
+          try {
+            rename(archivedTo, profileDir);
+          } catch {
+            // Best-effort rollback if restoring the original profile fails.
+          }
+        }
+        fail('FIRST_RUN_MARKER', 'could not clear the foundation recovery lock before resetting the profile');
+      }
+    }
+  }
+  return { archivedTo, markerRemoved, lockCleared };
 }
 
 export async function archiveProfileForRebuild({ assets, env, profileDir, markerPath, clearRecoveryLock = false, now, canArchive }) {

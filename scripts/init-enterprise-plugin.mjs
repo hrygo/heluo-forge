@@ -2133,13 +2133,14 @@ function acquireFoundationLock(profile) {
   // The native package lock only spans one CLI call. This lock serializes
   // Forge installers through verification and rollback, not external callers.
   return ({ retainRecovery = false, code = null } = {}) => {
-    try { rmSync(ownerFile, { force: true }); } catch {}
     if (retainRecovery) {
       try {
         writeFileSync(recoveryFile, JSON.stringify({ status: 'unconfirmed', code, at: new Date().toISOString() }), { mode: 0o600 });
       } catch {}
+      try { rmSync(ownerFile, { force: true }); } catch {}
       return;
     }
+    try { rmSync(ownerFile, { force: true }); } catch {}
     try { rmSync(recoveryFile, { force: true }); } catch {}
     try { rmdirSync(path); } catch { /* Retain an unremovable lock; do not assume it is safe to reuse. */ }
   };

@@ -5076,3 +5076,47 @@ test('collapsing notice during download still auto-expands on ready, retry switc
   assert.equal(notice.fileLoads.at(-1).query.phase, 'opened');
   assert.ok(fx.trays[0].menu.some(({ label }) => label === '更新待安装 v0.3.0'));
 });
+
+test('recoverable FOUNDATION_TRANSACTION_LOCKED offers reset-setup and trips circuit breaker after 2 consecutive resets', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const lockDir = join(root, '.dsh', 'profiles', '.heluo-desktop.heluo-foundation-lock');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+  mkdirSync(profileDir, { recursive: true });
+
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        mkdirSync(lockDir, { recursive: true });
+        writeFileSync(join(lockDir, 'recovery.json'), JSON.stringify({ status: 'unconfirmed', code: 'IAM_CLIENT_SECRET_PROVISION_FAILED' }));
+        return {
+          code: 1,
+          lines: [JSON.stringify({ ok: false, error: { code: 'FOUNDATION_TRANSACTION_LOCKED', message: 'locked' } })],
+          warnings: [],
+          result: { ok: false, error: { code: 'FOUNDATION_TRANSACTION_LOCKED', message: 'locked' } },
+        };
+      },
+    }),
+  });
+
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'reset-setup');
+
+  // 1st reset via tray menu -> resetRetryCount = 1, still offers reset-setup on failure.
+  fx.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'reset-setup');
+
+  // 2nd reset via tray menu -> resetRetryCount = 2, 3rd failure trips circuit breaker to retry-setup.
+  fx.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'retry-setup');
+  assert.equal(fx.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), false);
+});

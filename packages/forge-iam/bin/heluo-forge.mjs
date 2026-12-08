@@ -42,10 +42,10 @@ const MANAGED_SECRET_ARG = '--managed-client-secret';
 const MANAGED_USAGE_EXIT = 65; // The launcher reserves 64 for unrecognized child entry points.
 
 function safeUnderlyingCode(error) {
-  const code = typeof error?.code === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(error.code) ? error.code : undefined;
-  if (code) return code;
-  if (Number.isInteger(error?.errcode)) return `SQLITE_${error.errcode}`;
-  return undefined;
+  if (Number.isInteger(error?.errcode) && (error?.code === undefined || error.code === 'ERR_SQLITE_ERROR')) {
+    return `SQLITE_${error.errcode}`;
+  }
+  return typeof error?.code === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(error.code) ? error.code : undefined;
 }
 
 function fail(code, message, json) {

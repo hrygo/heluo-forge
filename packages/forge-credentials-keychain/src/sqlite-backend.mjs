@@ -274,9 +274,14 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
           }
           // Windows AV/EDR may briefly scan a newly created empty file before SQLite opens it.
           if (!existing && !nonRetryableCreateErrors.has(e) && transientCreate(e) && !keyExists() && Date.now() < createDeadline) {
-            try { if (existsSync(path)) unlinkSync(path); } catch {}
-            await sleep(25);
-            continue;
+            while (existsSync(path) && Date.now() < createDeadline) {
+              try { unlinkSync(path); } catch {}
+              if (existsSync(path)) await sleep(25);
+            }
+            if (!existsSync(path) && Date.now() < createDeadline) {
+              await sleep(25);
+              continue;
+            }
           }
           throw e;
         }

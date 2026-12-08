@@ -4,6 +4,7 @@
   Pop $R0
   ${If} $R0 == 183
     MessageBox MB_OK|MB_ICONEXCLAMATION "小原办公安装程序已在运行中，请先完成或关闭当前安装窗口。" /SD IDOK
+    SetErrorLevel 2
     Quit
   ${EndIf}
 !macroend

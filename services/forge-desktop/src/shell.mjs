@@ -1299,6 +1299,7 @@ export function startShell(electron, options) {
   async function resetAndRetryProfile() {
     if (!context.pendingProfileReset || context.retrying || context.quitting || context.runtime !== null) return;
     context.pendingProfileReset = false;
+    context.resetRetryCount += 1;
     try {
       // Verify rebuild assets are intact before moving the existing profile or marker.
       const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
@@ -1533,7 +1534,6 @@ export function startShell(electron, options) {
           void retryWorkspaceStart();
         }
       } else if (parsed.hash === '#heluo-reset-retry' && context.statusAction === 'reset-setup' && context.pendingProfileReset) {
-        context.resetRetryCount += 1;
         void resetAndRetryProfile();
       } else if (parsed.hash === '#heluo-apply-update' && context.statusAction === 'apply-update' && currentUpdatePage
         && context.updateRequiredPhase !== 'opened') {
