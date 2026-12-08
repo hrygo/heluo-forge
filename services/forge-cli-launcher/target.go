@@ -222,13 +222,28 @@ func commitAuthResult(directory, session string, target launchTarget) *diagnosti
 	// outside this lock. Re-read the generations after acquiring it.
 	release, err := lockRegistry(directory)
 	if err != nil {
-		return &targetUnavailable
+		// A denied write means this caller executes where the registry cannot be
+		// locked, such as an agent sandbox that allows reads outside its
+		// workspace. No installer running there can withdraw or republish either,
+		// so revalidate the same generations without the lock instead of failing
+		// a self-check that has already passed. Any other failure keeps the
+		// target unavailable.
+		if !writeDenied(err) {
+			return &targetUnavailable
+		}
+		return recheckGenerations(directory, session, target)
 	}
 	failure = recheckGenerations(directory, session, target)
 	if err := release(); err != nil && failure == nil {
 		return &targetUnavailable
 	}
 	return failure
+}
+
+// writeDenied reports whether a registry write failed because the execution
+// environment forbids it rather than because the registry is contended.
+func writeDenied(err error) bool {
+	return errors.Is(err, fs.ErrPermission)
 }
 
 func recheckGenerations(directory, session string, target launchTarget) *diagnostic {

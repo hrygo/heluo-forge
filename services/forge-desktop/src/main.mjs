@@ -133,6 +133,10 @@ async function resolveUpdater(trustedPackageDir) {
 async function main() {
   let resolvedEnv = null;
   let loginPathVerified = false;
+  // The PATH a new terminal inherits, when the login shell could report one. It is the
+  // only evidence that a directory already on it needs no startup edit; the installer
+  // never guesses this from its own inherited environment.
+  let loginPath = null;
   async function environmentForChildren() {
     const loginEnv = await readLoginEnvironment({
       env: process.env,
@@ -140,6 +144,7 @@ async function main() {
       onFailure: (failure) => SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', ...failure }),
     });
     loginPathVerified = process.platform === 'win32' || Object.hasOwn(loginEnv, 'PATH');
+    loginPath = process.platform !== 'win32' && loginPathVerified && typeof loginEnv.PATH === 'string' ? loginEnv.PATH : null;
     return {
       ...childEnvironment(process.env, loginEnv, { prepend: [join(process.resourcesPath, BIN_DIR)] }),
       ...primaryRuntimeVariable(process.resourcesPath),
@@ -188,6 +193,7 @@ async function main() {
     embeddedCommand: process.execPath,
     cliNode: RUNTIME_NODE,
     loginPathVerified: () => loginPathVerified,
+    loginPath: () => loginPath,
     resolveEnv: async () => {
       resolvedEnv = await environmentForChildren();
       return resolvedEnv;

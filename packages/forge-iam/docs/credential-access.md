@@ -9,7 +9,7 @@
 | 适用读者 | 开发 DSH Host 插件、同源页面或需要用户身份的 DevOps、Gitee 等命令行工具的开发者 |
 | 可读取的信息 | 发行者、用户标识、登录状态、访问令牌与过期时间 |
 | IAM 的职责 | 登录、会话保存、令牌刷新和退出 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-08 |
 
 先按代码的运行位置选择入口；身份接口返回的快照不含访问令牌。
 
@@ -137,7 +137,7 @@ export async function currentToken() {
 
 用户级命令采用所选 Host 的凭据目录与命名空间，并核对数据目录和密钥目录是否仍指向回执确认的物理目录。调用方已有的 `HELUO_FORGE_STORE_DIRECTORY`、`HELUO_FORGE_KEYCHAIN_SERVICE` 或 `HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX` 若与回执冲突，命令退出 4。更新产品后，以及目录被移动、重建或重新指向时，启动对应 Host 重新确认。直接运行 profile 内脚本的调用方负责传入与 Host 一致的值。Linux 默认使用当前 XDG 目录。
 
-`IAM_CLI_TARGET_UNAVAILABLE` 表示所选安装或运行时不可用，`IAM_CLI_TARGET_INCOMPATIBLE` 表示安装证据与目标不一致，`IAM_CLI_BINDING_MISMATCH` 表示 Host 回执缺失、变化或不匹配。上述错误均退出 4。首次挂载、配置变更或更新同一 profile 的企业底座与研发组合后，启动对应产品以确认绑定。并存时，生效的取票门禁须与当前企业底座随包版本一致。`--json` 时错误以 `error.code` 和 `error.message` 写入 stderr。
+`IAM_CLI_TARGET_UNAVAILABLE` 表示所选安装或运行时不可用，`IAM_CLI_TARGET_INCOMPATIBLE` 表示安装证据与目标不一致，`IAM_CLI_BINDING_MISMATCH` 表示 Host 回执缺失、变化或不匹配。上述错误均退出 4。命令只读取凭据库，不写产品数据；执行环境禁止写登记目录（例如 Agent 沙箱只放行工作区内写入）时，启动器不创建登记锁，改按同一组登记、绑定与物理目录证据复核后返回，证据在调用期间变化时仍退出 4。首次挂载、配置变更或更新同一 profile 的企业底座与研发组合后，启动对应产品以确认绑定。并存时，生效的取票门禁须与当前企业底座随包版本一致。`--json` 时错误以 `error.code` 和 `error.message` 写入 stderr。
 
 `auth token` 失败时 stdout 为空、错误输出到 stderr；调用方应检查退出码。
 

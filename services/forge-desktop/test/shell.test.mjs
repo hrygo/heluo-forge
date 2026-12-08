@@ -530,7 +530,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, prepareDesktopRollback, updateCheckIntervalMs, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, prepareDesktopRollback, updateCheckIntervalMs, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -557,6 +557,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     embeddedCommand: '/apps/electron',
     cliNode,
     loginPathVerified,
+    loginPath,
     ...(resolveEnv === undefined ? { env: { PATH: '/usr/bin' } } : { resolveEnv }),
     exec,
     scriptExec,
@@ -2040,6 +2041,36 @@ test('a desktop without a tray can repair and copy the CLI command from Help wit
   repair.click();
   await tick();
   assert.deepEqual(fx.copies, ["'" + cli.commandPath + "' --version"]);
+});
+
+test('the verified login PATH reaches only an installer that advertises the field', async (t) => {
+  const loginPath = '/opt/homebrew/bin:/usr/local/bin';
+  for (const advertised of [true, false]) await t.test(advertised ? 'advertised' : 'not advertised', async (t) => {
+    const root = temp(t);
+    const pkg = employeePackage(join(root, 'assets'), { cli: true });
+    const profileDir = join(root, 'profiles', 'heluo-desktop');
+    mkdirSync(profileDir, { recursive: true });
+    const cli = { status: 'registered', session: 'desktop', commandPath: join(root, 'tools', 'heluo-forge') };
+    const seen = [];
+    const fx = world(t, {
+      assets: pkg.directory,
+      profile: 'heluo-desktop',
+      profileDir,
+      cliNode: join(root, 'resources', 'node'),
+      loginPathVerified: () => true,
+      loginPath: () => loginPath,
+      loadInstaller: async () => ({
+        CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', ...(advertised ? ['login-path'] : [])],
+        runInit: async (input) => {
+          seen.push(input.cli);
+          return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed', cli } };
+        },
+      }),
+    });
+    assert.equal((await fx.shell.outcome).started, true);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].loginPath, advertised ? loginPath : undefined);
+  });
 });
 
 test('a failed first run keeps the window on the status page with a tray retry, and no dialog', async (t) => {

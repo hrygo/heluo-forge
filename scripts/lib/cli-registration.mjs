@@ -461,7 +461,7 @@ function editWindowsPath(bin, env, operation) {
   }).trim();
 }
 
-function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath }) {
+function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath, loginPath }) {
   if (process.platform === 'win32') {
     // A raw Path value cannot round-trip a segment with separators or expansion.
     if (/[;"%\x00-\x1f]/u.test(bin)) return false;
@@ -497,7 +497,7 @@ function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath
       });
     } catch { return false; } // Unwritable or managed startup files need manual PATH setup.
   });
-  return changed.length > 0 && changed.every(Boolean);
+  return (changed.length > 0 && changed.every(Boolean)) || loginPathExposes(loginPath, bin);
 }
 
 function isPlainWindowsBin(bin) {
@@ -552,8 +552,35 @@ function publishRegistration(root, profile, evidence) {
   });
 }
 
+/**
+ * The login shell's PATH, read by the desktop host before it hands this installer the
+ * environment. A directory that PATH already exports needs no startup edit, and the
+ * fragments this installer adds are the only other evidence that a new terminal sees
+ * the command; without this, a zsh whose `.zshenv` may redirect startup files is
+ * reported as needing the full path even when `heluo-forge` resolves by name.
+ */
+function loginPathExposes(loginPath, bin) {
+  if (typeof loginPath !== 'string' || loginPath === '') return false;
+  try {
+    return loginPath.split(delimiter).filter(Boolean).some((directory) => equalPath(directory, bin));
+  } catch { return false; }
+}
+
+/**
+ * The PATH to judge exposure by: the one the caller named, else the environment
+ * the installer runs in when the host verified it. A desktop host hands over the
+ * resolved login environment, and a terminal install IS its own terminal
+ * environment, so either way the directory is what the command runs with.
+ */
+function judgedLoginPath({ loginPath, env, loginPathVerified }) {
+  if (typeof loginPath === 'string' && loginPath !== '') return loginPath;
+  if (loginPathVerified === false) return null;
+  const value = env?.PATH ?? env?.Path;
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
 /** Publish a target only after the employee manifest and installed entry match the install record. */
-export function registerCli({ assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir(), leaseHeld = false, loginPathVerified = true, editPath = editWindowsPath }) {
+export function registerCli({ assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, editPath = editWindowsPath }) {
   assertSession({ session, profileDir });
   const { root, bin, commandPath } = cliLayout(env, home);
   const release = leaseHeld ? () => {} : acquire(root, session);
@@ -627,7 +654,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
           renameSync(staged, commandPath);
         }
         saveOwner();
-        const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath });
+        const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath, loginPath: judgedLoginPath({ loginPath, env, loginPathVerified }) });
         saveOwner();
         return { status: onPath && (windows || loginPathVerified) ? 'registered' : 'path-manual', session, commandPath };
       } finally {
