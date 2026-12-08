@@ -138,6 +138,10 @@ Remote/watch 和 tokenFor 的目标接口、凭据探测及企业授权路线仍
 
 2026-11-20 在 macOS 使用 DSH `0.2.2-rc.5` 自带的 Cordis 运行时、临时加密存储和本机模拟 IAM，以 `client_secret_post` 完成一次换票和一次正常排程刷新，收到 `refresh-committed` 后会话保持 `ready`。Node `24.21.0` 下的 [安装回归](../../../tests/bundle-install-rehearsal.test.mjs)从已安装制品直接调用管理员 CLI，验证合成密钥可写入隔离存储。
 
+2026-12-08 在 Windows 11 ARM64 目标机用 [模拟 IAM 与模型网关](../../../scripts/probe/mock-iam-gateway.mjs) 配合已打包交付包完成一轮目标机验收：交付包内 `cordis.patch.yml` 的显式 `discoveryUrl` 优先于运行期环境变量，运行期改指向须在目标 profile 的 `cordis.patch.yml` 覆盖 `heluo-iam`（字段与包内条目一致，仅改 `discoveryUrl` 与 `managedModels.baseURL`）；覆盖后登录经模拟 IdP 完成，桌面会话 `state=ready`，`heluo-forge --session desktop auth whoami --json` 返回 `status=ready` 与模拟主体。同一轮实测了脚本的三项取证能力：`--print-config` 按端口与认证模式输出配置块、带前缀的 `/esc-sso/oidc/.well-known/openid-configuration` 返回同一 Discovery、`MOCK_IAM_LOG=1` 输出逐请求日志。另确认两条边界：切换认证模式后旧授权记录触发 `IAM_CLIENT_AUTH_CONTEXT_INVALID`，需重新登录；登录前 `client-secret set` 被绑定门禁以 `IAM_CLI_BINDING_MISMATCH` 拒绝，机密模式密钥须随包预置。模拟验收不替代真实企业 IAM 与网关的联调证据。
+
+同一轮在 Windows 11 ARM64 上用 `MOCK_GATEWAY_HOSTNAME=gw.forge.test`、`MOCK_GATEWAY_PREFIX=/gateway/v1`、`MOCK_GATEWAY_MODELS=mock-chat-1,mock-chat-pro` 复跑模拟网关：模型目录返回两项、原 `/v1` 路径 404、第二条模型完成一次非流式对话，启动横幅与请求日志均使用 `/gateway/v1`；`--print-config` 输出的网关基址与默认模型随配置变化，非法网关前缀在启动前以退出码 1 拒绝。
+
 2026-11-02 的剩余边界盘点将“能够模拟”与“协议已经决定”分开：
 
 | 事项 | 当前证据与下一最小动作 |

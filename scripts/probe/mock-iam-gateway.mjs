@@ -11,15 +11,22 @@
  * 环境变量：
  *   MOCK_IAM_HOSTNAME 默认 127.0.0.1，只改变发布的 issuer 和 IAM 端点
  *   MOCK_IAM_PORT     默认 5599
- *   MOCK_GATEWAY_PORT 默认 5600（网关根路径 /v1）
+ *   MOCK_GATEWAY_HOSTNAME 默认 127.0.0.1，只改变发布的网关地址
+ *   MOCK_GATEWAY_PORT 默认 5600
+ *   MOCK_GATEWAY_PREFIX 默认 /v1，网关模型目录与对话的路径前缀
+ *   MOCK_GATEWAY_MODELS 默认 mock-chat-1，逗号分隔的模型清单，首个为默认模型
  *   MOCK_CLIENT_ID    默认 heluo-local-uat
  *   MOCK_SUBJECT      默认 E1001
  *   MOCK_IAM_INTERACTIVE        设为 1 时显示合成登录及 MFA 表单
  *   MOCK_IAM_ACCESS_TTL_SECONDS 默认 3600
  *   MOCK_IAM_CLIENT_SECRET      可选合成客户端凭据（Basic / POST）
+ *   MOCK_IAM_LOG                设为 1 时按请求输出单行日志（方法、路径、状态、耗时）
+ *   MOCK_IAM_PRINT_CONFIG       设为 1 或传 --print-config 时只输出配置块，不监听端口
  *
  * 能力：Discovery、授权码 + PKCE S256、RS256 ID Token 与 JWKS、刷新轮换、撤销
- * （POST 表单与 D1 的 GET ?access_token= 两种），以及 /v1/models、流式对话。
+ * （POST 表单与 D1 的 GET ?access_token= 两种），以及模型目录、流式对话。
+ * Discovery 也接受带路径前缀的 well-known 地址，网关的地址、路径前缀和模型清单
+ * 可按交付包的实际形态配置，便于复现不同的发现地址与网关形态。
  */
 
 import { createServer } from 'node:http';
@@ -28,6 +35,9 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 const IAM_PORT = Number(process.env.MOCK_IAM_PORT ?? 5599);
 const GW_PORT = Number(process.env.MOCK_GATEWAY_PORT ?? 5600);
 const IAM_HOSTNAME = (process.env.MOCK_IAM_HOSTNAME ?? '127.0.0.1').toLowerCase();
+const GW_HOSTNAME = (process.env.MOCK_GATEWAY_HOSTNAME ?? '127.0.0.1').toLowerCase();
+const GW_PREFIX = process.env.MOCK_GATEWAY_PREFIX ?? '/v1';
+const GW_MODELS = [...new Set((process.env.MOCK_GATEWAY_MODELS ?? 'mock-chat-1').split(',').map(value => value.trim()).filter(Boolean))];
 const CLIENT_ID = process.env.MOCK_CLIENT_ID ?? 'heluo-local-uat';
 const SUBJECT = process.env.MOCK_SUBJECT ?? 'E1001';
 const INTERACTIVE = process.env.MOCK_IAM_INTERACTIVE === '1';
@@ -40,11 +50,53 @@ if (!Number.isInteger(ACCESS_TTL_SECONDS) || ACCESS_TTL_SECONDS < 1) {
   throw new Error('MOCK_IAM_ACCESS_TTL_SECONDS 必须是正整数');
 }
 const hostnamePattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-if (IAM_HOSTNAME.length > 253 || !hostnamePattern.test(IAM_HOSTNAME) || !URL.canParse(`http://${IAM_HOSTNAME}`)) {
-  throw new Error('MOCK_IAM_HOSTNAME 必须是 ASCII 主机名，端口由 MOCK_IAM_PORT 配置');
+function assertHostname(value, name, portName) {
+  if (value.length > 253 || !hostnamePattern.test(value) || !URL.canParse(`http://${value}`)) {
+    throw new Error(`${name} 必须是 ASCII 主机名，端口由 ${portName} 配置`);
+  }
+}
+assertHostname(IAM_HOSTNAME, 'MOCK_IAM_HOSTNAME', 'MOCK_IAM_PORT');
+assertHostname(GW_HOSTNAME, 'MOCK_GATEWAY_HOSTNAME', 'MOCK_GATEWAY_PORT');
+if (!/^\/(?:[A-Za-z0-9._~-]+)(?:\/[A-Za-z0-9._~-]+)*$/u.test(GW_PREFIX)) {
+  throw new Error('MOCK_GATEWAY_PREFIX 必须是 / 开头的路径，例如 /v1 或 /gateway/v1');
+}
+if (GW_MODELS.length === 0 || GW_MODELS.some(id => !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(id))) {
+  throw new Error('MOCK_GATEWAY_MODELS 必须是逗号分隔的模型 ID');
 }
 const ISSUER = `http://${IAM_HOSTNAME}:${IAM_PORT}`;
+const GATEWAY_BASE = `http://${GW_HOSTNAME}:${GW_PORT}${GW_PREFIX}`;
+const WELL_KNOWN = '/.well-known/openid-configuration';
+const LOG_REQUESTS = process.env.MOCK_IAM_LOG === '1';
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
+
+// 制作期输入，供私有包烘焙进 cordis.patch.yml。已打包交付包里的显式值优先于运行时环境变量，
+// 所以这里同时提示运行期改指向的实际做法，避免把这段配置当成运行时开关。
+if (process.env.MOCK_IAM_PRINT_CONFIG === '1' || process.argv.includes('--print-config')) {
+  const authMode = CLIENT_SECRET ? 'confidential' : 'public';
+  process.stdout.write([
+    '# 单机模拟配置（制作期输入，随包烘焙进 cordis.patch.yml）。',
+    '# 已打包交付包：包内显式值优先于运行时环境变量，改指向见《IAM 本地模拟验收指南》。',
+    `HELUO_IAM_AUTH_MODE=${authMode}`,
+    `HELUO_IAM_CLIENT_ID=${CLIENT_ID}`,
+    `HELUO_IAM_DISCOVERY_URL=${ISSUER}${WELL_KNOWN}`,
+    'HELUO_IAM_ALLOW_INSECURE_HTTP=true',
+    `HELUO_IAM_MANAGED_MODELS_BASE_URL=${GATEWAY_BASE}`,
+    'HELUO_IAM_DEFAULT_PROVIDER=enterprise',
+    `HELUO_IAM_DEFAULT_MODEL=${GW_MODELS[0]}`,
+    '',
+  ].join('\n'));
+  process.exit(0);
+}
+
+// 目标机取证用：按请求输出一行（侧别、方法、路径、状态、耗时），不记录查询凭据与请求体。
+const logRequests = (side, server) => server.on('request', (req, res) => {
+  if (!LOG_REQUESTS) return;
+  const started = Date.now();
+  res.on('finish', () => {
+    const path = new URL(req.url ?? '/', ISSUER).pathname;
+    console.log(`${side} ${req.method} ${path} ${res.statusCode} ${Date.now() - started}ms`);
+  });
+});
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'mock-key-1', use: 'sig', alg: 'RS256' };
@@ -192,7 +244,7 @@ function clearBrowserSession(req, res) {
 
 const iam = createServer(async (req, res) => {
   const url = new URL(req.url, ISSUER);
-  if (url.pathname === '/.well-known/openid-configuration') {
+  if (url.pathname.endsWith(WELL_KNOWN)) {
     return send(res, 200, {
       issuer: ISSUER,
       authorization_endpoint: `${ISSUER}/authorize`,
@@ -291,17 +343,17 @@ const iam = createServer(async (req, res) => {
 const sse = (res, payload) => res.write(`data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`);
 
 const gateway = createServer(async (req, res) => {
-  const url = new URL(req.url, `http://127.0.0.1:${GW_PORT}`);
-  if (!url.pathname.startsWith('/v1/')) return send(res, 404, { error: 'not_found' });
+  const url = new URL(req.url, GATEWAY_BASE);
+  if (!url.pathname.startsWith(`${GW_PREFIX}/`)) return send(res, 404, { error: 'not_found' });
   if (!req.headers.authorization?.startsWith('Bearer ')) {
     return send(res, 401, { error: { code: 'invalid_api_key', message: 'missing credential' } });
   }
-  if (url.pathname === '/v1/models') {
-    return send(res, 200, { object: 'list', data: [{ id: 'mock-chat-1', object: 'model', owned_by: 'mock' }] });
+  if (url.pathname === `${GW_PREFIX}/models`) {
+    return send(res, 200, { object: 'list', data: GW_MODELS.map(id => ({ id, object: 'model', owned_by: 'mock' })) });
   }
-  if (url.pathname === '/v1/chat/completions' && req.method === 'POST') {
+  if (url.pathname === `${GW_PREFIX}/chat/completions` && req.method === 'POST') {
     const body = JSON.parse((await readRaw(req)) || '{}');
-    const model = body.model ?? 'mock-chat-1';
+    const model = body.model ?? GW_MODELS[0];
     const reply = '这是本地模拟网关的回复：凭据与身份链路已打通。';
     if (body.stream !== true) {
       return send(res, 200, {
@@ -324,6 +376,8 @@ const gateway = createServer(async (req, res) => {
   send(res, 404, { error: 'not_found' });
 });
 
+logRequests('iam', iam);
+logRequests('gw', gateway);
 iam.listen(IAM_PORT, '127.0.0.1', () => console.log(`mock IAM      ${ISSUER}`));
-gateway.listen(GW_PORT, '127.0.0.1', () => console.log(`mock gateway  http://127.0.0.1:${GW_PORT}/v1`));
+gateway.listen(GW_PORT, '127.0.0.1', () => console.log(`mock gateway  ${GATEWAY_BASE}`));
 

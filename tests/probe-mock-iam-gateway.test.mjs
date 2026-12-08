@@ -42,6 +42,11 @@ async function startMock(t, overrides = {}) {
   delete env.MOCK_IAM_INTERACTIVE;
   delete env.MOCK_IAM_ACCESS_TTL_SECONDS;
   delete env.MOCK_IAM_CLIENT_SECRET;
+  delete env.MOCK_IAM_LOG;
+  delete env.MOCK_IAM_PRINT_CONFIG;
+  delete env.MOCK_GATEWAY_HOSTNAME;
+  delete env.MOCK_GATEWAY_PREFIX;
+  delete env.MOCK_GATEWAY_MODELS;
   const child = spawn(process.execPath, [SCRIPT], {
     env: {
       ...env,
@@ -54,10 +59,118 @@ async function startMock(t, overrides = {}) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   t.after(() => child.kill('SIGKILL'));
-  return { iamPort, gatewayPort };
+  return { iamPort, gatewayPort, child };
 }
 
 const b64 = (value) => Buffer.from(value).toString('base64url');
+
+test('模拟 IAM 在带路径前缀的 well-known 地址发布同一 Discovery', { timeout: 15_000 }, async (t) => {
+  const { iamPort } = await startMock(t);
+  const issuer = `http://127.0.0.1:${iamPort}`;
+  const discovery = await (await waitFor(`${issuer}/esc-sso/oidc/.well-known/openid-configuration`)).json();
+  assert.equal(discovery.issuer, issuer);
+  assert.equal(discovery.token_endpoint, `${issuer}/token`);
+  assert.equal(discovery.jwks_uri, `${issuer}/jwks`);
+});
+
+test('MOCK_IAM_PRINT_CONFIG 输出制作期配置块且不启动监听', { timeout: 10_000 }, () => {
+  const result = spawnSync(process.execPath, [SCRIPT], {
+    env: {
+      ...process.env,
+      MOCK_IAM_PRINT_CONFIG: '1',
+      MOCK_IAM_HOSTNAME: 'iam.forge.test',
+      MOCK_IAM_PORT: '19599',
+      MOCK_GATEWAY_PORT: '19600',
+      MOCK_IAM_CLIENT_SECRET: 'mock-local-secret',
+    },
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /HELUO_IAM_AUTH_MODE=confidential/u);
+  assert.match(result.stdout, /HELUO_IAM_DISCOVERY_URL=http:\/\/iam\.forge\.test:19599\/\.well-known\/openid-configuration/u);
+  assert.match(result.stdout, /HELUO_IAM_MANAGED_MODELS_BASE_URL=http:\/\/127\.0\.0\.1:19600\/v1/u);
+  assert.match(result.stdout, /已打包交付包：包内显式值优先于运行时环境变量/u);
+  assert.doesNotMatch(result.stdout, /mock IAM\s+http/u);
+});
+
+test('MOCK_IAM_LOG 按请求输出单行证据', { timeout: 15_000 }, async (t) => {
+  const { iamPort, child } = await startMock(t, { MOCK_IAM_LOG: '1' });
+  const lines = [];
+  child.stdout.on('data', (chunk) => {
+    lines.push(...String(chunk).split(/\r?\n/u).filter(Boolean));
+  });
+  const issuer = `http://127.0.0.1:${iamPort}`;
+  await waitFor(`${issuer}/.well-known/openid-configuration`);
+  await waitFor(`${issuer}/jwks`);
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && !lines.some((line) => /^iam GET \/jwks 200 \d+ms$/u.test(line))) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.ok(
+    lines.some((line) => /^iam GET \/\.well-known\/openid-configuration 200 \d+ms$/u.test(line)),
+    `未收到 Discovery 请求日志：${lines.join(' | ')}`,
+  );
+  assert.ok(lines.some((line) => /^iam GET \/jwks 200 \d+ms$/u.test(line)), '未收到 JWKS 请求日志');
+  assert.ok(!lines.some((line) => /at-|rt-/u.test(line)), '日志不应包含令牌');
+});
+
+test('模拟网关按自定义地址、路径前缀与模型清单发布', { timeout: 15_000 }, async (t) => {
+  const overrides = {
+    MOCK_GATEWAY_HOSTNAME: 'gw.forge.test',
+    MOCK_GATEWAY_PREFIX: '/gateway/v1',
+    MOCK_GATEWAY_MODELS: 'mock-chat-1,mock-chat-pro',
+  };
+  const { gatewayPort } = await startMock(t, overrides);
+  const base = `http://127.0.0.1:${gatewayPort}/gateway/v1`;
+  const auth = { authorization: 'Bearer test-key' };
+  let models;
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline && !models) {
+    try {
+      const response = await fetch(`${base}/models`, { headers: auth });
+      if (response.ok) models = await response.json();
+    } catch {
+      // 网关还没起来，继续等。
+    }
+    if (!models) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.ok(models, '网关未在 8s 内就绪');
+  assert.deepEqual(models.data.map((entry) => entry.id), ['mock-chat-1', 'mock-chat-pro']);
+  assert.equal((await fetch(`http://127.0.0.1:${gatewayPort}/v1/models`, { headers: auth })).status, 404);
+  const reply = await (await fetch(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: { ...auth, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'mock-chat-pro', stream: false }),
+  })).json();
+  assert.equal(reply.model, 'mock-chat-pro');
+
+  const printed = spawnSync(process.execPath, [SCRIPT, '--print-config'], {
+    env: { ...process.env, ...overrides, MOCK_IAM_PORT: '19599', MOCK_GATEWAY_PORT: String(gatewayPort) },
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(printed.status, 0, printed.stderr);
+  assert.match(printed.stdout, new RegExp(`HELUO_IAM_MANAGED_MODELS_BASE_URL=http://gw\.forge\.test:${gatewayPort}/gateway/v1`, 'u'));
+  assert.match(printed.stdout, /HELUO_IAM_DEFAULT_MODEL=mock-chat-1/u);
+});
+
+test('模拟网关拒绝非法地址、路径前缀与模型清单', { timeout: 15_000 }, () => {
+  const cases = [
+    { env: { MOCK_GATEWAY_PREFIX: 'v1' }, message: /MOCK_GATEWAY_PREFIX 必须是 \/ 开头的路径/u },
+    { env: { MOCK_GATEWAY_MODELS: 'bad model' }, message: /MOCK_GATEWAY_MODELS 必须是逗号分隔的模型 ID/u },
+    { env: { MOCK_GATEWAY_HOSTNAME: 'http://x' }, message: /MOCK_GATEWAY_HOSTNAME 必须是 ASCII 主机名/u },
+  ];
+  for (const item of cases) {
+    const result = spawnSync(process.execPath, [SCRIPT, '--print-config'], {
+      env: { ...process.env, MOCK_IAM_PORT: '19599', MOCK_GATEWAY_PORT: '19600', ...item.env },
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.notEqual(result.status, 0, `应拒绝：${JSON.stringify(item.env)}`);
+    assert.match(`${result.stdout}\n${result.stderr}`, item.message);
+  }
+});
 
 test('模拟 IAM 通过静态 hosts 域名发布 Discovery', { timeout: 15_000 }, async (t) => {
   const { iamPort } = await startMock(t, { MOCK_IAM_HOSTNAME: 'iam.forge.test' });
