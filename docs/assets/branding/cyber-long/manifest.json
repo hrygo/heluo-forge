@@ -1229,6 +1229,16 @@
       "sha256": "5bcc4c9c3212e8b60c249b305dffb6d6932c75fc168fc88a0471cd2f90f97dae"
     },
     {
+      "path": "primary/sun-wuyuan-digital-sprite.png",
+      "bytes": 13716,
+      "sha256": "c3e53713bea179fa795de97bca08e5289f057e11006b9b67386cfa2372062def"
+    },
+    {
+      "path": "primary/sun-wuyuan-physical-sprite.png",
+      "bytes": 13459,
+      "sha256": "4b9d155e015cd0c34c304b9a0caaaeac1d50d3ceef4b5ac15977581eeb9a6f9e"
+    },
+    {
       "path": "primary/symbol-color-on-light.png",
       "bytes": 31495,
       "sha256": "71c6e7ae598908e7fd68bcb5106f7a828fa052b64e7aea2e4712e59d58e692e9"
@@ -2495,8 +2505,8 @@
     },
     {
       "path": "usage.txt",
-      "bytes": 4491,
-      "sha256": "7cf9ac26b0b5d90613b7519934212032dc0f2acff2964bfee249d4516018a752"
+      "bytes": 4626,
+      "sha256": "9f8682baff47d1cc21c8884d5c61c0e5c6a1c7a2bb2485a9a59ede007aa48e95"
     }
   ],
   "componentRules": {
