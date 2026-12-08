@@ -763,3 +763,36 @@ test('archiveIncompatibleProfile fails closed and rolls back if clearing a recov
   assert.throws(() => archiveIncompatibleProfile({ profileDir, markerPath, clearRecoveryLock: true }), { code: 'FIRST_RUN_MARKER' });
   assert.equal(existsSync(join(profileDir, 'keep.txt')), true);
 });
+
+test('initializeProfile forwards deferCli and timings only when advertised, and preserves failure timings', async (t) => {
+  const assets = inspectEmployeePackage(employeePackage(t));
+  const received = [];
+  const call = (capabilities, outcome) => initializeProfile({
+    assets,
+    installer: {
+      CAPABILITIES: capabilities,
+      runInit: async (input) => {
+        received.push({ deferCli: input.deferCli, timings: input.timings });
+        return outcome;
+      },
+    },
+    env: {},
+    exec: () => assert.fail('fixture does not exec'),
+    profile: 'heluo-desktop',
+    dsh: '/apps/electron',
+  });
+  await call(['pnpm-from-host'], { code: 0, result: { ok: true, status: 'installed' } });
+  await call(['pnpm-from-host', 'defer-cli', 'timings'], { code: 0, result: { ok: true, status: 'installed' } });
+  assert.deepEqual(received, [
+    { deferCli: undefined, timings: undefined },
+    { deferCli: true, timings: true },
+  ]);
+  await assert.rejects(
+    call(['pnpm-from-host', 'timings'], {
+      code: 1,
+      result: { ok: false, error: { code: 'INSTALL_FAILED', message: 'boom' }, timings: { host: 4, install: 99 } },
+    }),
+    (error) => error instanceof ShellError && error.code === 'FIRST_RUN_FAILED'
+      && error.details.timings?.host === 4 && error.details.timings?.install === 99,
+  );
+});

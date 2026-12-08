@@ -23,7 +23,10 @@ export function bundledPulsarEnvironment(resources) {
 
 /**
  * Arguments that ask the user's login shell for its environment, the way a
- * terminal would have it (version managers, package managers, proxies).
+ * terminal would have it (version managers, package managers, proxies). The
+ * shell is interactive on purpose: what a terminal has is what the workspace's
+ * children get, and most version managers put that on PATH in the rc files
+ * only an interactive shell reads.
  * `env -0` separates entries with NUL, so a value may contain newlines.
  * Windows has no login shell: a GUI process there already carries the user's
  * PATH.

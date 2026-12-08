@@ -1512,7 +1512,7 @@ function workspaceVerifierFixture(t, contract = 'legacy') {
   return { profile, profileDir, markerPath, verifyWorkspace, calls, initialize, enableOfficialAccount: () => { o3Disabled = false; } };
 }
 
-test('old installer without a verifier still boots using the shell verifier before and after recording setup', async (t) => {
+test('old installer without a verifier still boots on the shell verifier, checked once before the record and not again for the workspace', async (t) => {
   const fixture = workspaceVerifierFixture(t);
   const fx = world(t, { ...fixture, installer: async () => {
     fixture.initialize();
@@ -1520,14 +1520,17 @@ test('old installer without a verifier still boots using the shell verifier befo
     return { code: 0, result: { ok: true, status: 'installed' } };
   } });
   assert.equal((await fx.shell.outcome).started, true);
-  assert.equal(fixture.calls.length, 2);
+  // One check after the installer, before the first run is recorded. Nothing changes the
+  // profile in between, so the workspace start takes the same answer instead of checking again.
   assert.deepEqual(fixture.calls.map(({ args, markerExists }) => [args, markerExists]), [
-    [['--profile', fixture.profile, '--dump-config'], false], [['--profile', fixture.profile, '--dump-config'], true],
+    [['--profile', fixture.profile, '--dump-config'], false],
   ]);
-  assert.ok(fixture.calls[1].signal instanceof AbortSignal);
+  assert.ok(fixture.calls[0].signal instanceof AbortSignal);
   const daily = world(t, { ...fixture, candidates: [], loadInstaller: () => assert.fail('daily verification must not load an employee installer') });
   assert.equal((await daily.shell.outcome).started, true);
-  assert.equal(fixture.calls.length, 3);
+  // Every launch checks once: a daily launch has no installer to check after, so its check is the workspace start's.
+  assert.equal(fixture.calls.length, 2);
+  assert.equal(fixture.calls[1].markerExists, true);
 });
 
 test('a real workspace verifier refusal does not write a first-run success marker', async (t) => {
@@ -2714,7 +2717,20 @@ test('the log follows the shell from start to leave — the first run, the runti
   await tick();
   fx.processes[0].exit({ code: 0, signal: 'SIGTERM' });
   await tick();
-  assert.deepEqual(told(fx), [
+  // The stages of the boot are told once, right after the page has loaded. Their durations
+  // vary with the machine, so only their shape is read here.
+  const timingAt = fx.entries.findIndex(([, event]) => event === 'startup.timing');
+  assert.ok(timingAt > 0, 'the stages of the boot are told');
+  assert.deepEqual(fx.entries.slice(timingAt - 1, timingAt + 2).map(([, event]) => event), ['workspace.loaded', 'startup.timing', 'app.quit']);
+  const [timingLevel, , timing] = fx.entries[timingAt];
+  assert.equal(timingLevel, 'info', 'told at the default level: a slow start is measured without a debug switch');
+  assert.equal(timing.outcome, 'loaded');
+  for (const stage of ['bootMs', 'envMs', 'firstRunMs', 'runtimeMs', 'loadMs']) {
+    assert.equal(Number.isInteger(timing[stage]), true, `${stage} is told in whole milliseconds`);
+  }
+  assert.equal(timing.verifyMs, undefined, 'no verifier was wired, so no check is timed');
+  assert.equal(timing.updateCheckMs, undefined, 'no updater was wired, so no check is timed');
+  assert.deepEqual(told(fx).filter((line) => !line.includes('startup.timing')), [
     'info app.start {"version":"0.1.0","platform":"linux","chrome":"system","dsh":"0.2.2-rc.5"}',
     'info window.status {"state":"initializing"}',
     'info first-run.begin {"package":"1.2.3"}',
@@ -5150,4 +5166,319 @@ test('recoverable FOUNDATION_TRANSACTION_LOCKED offers reset-setup and trips cir
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'retry-setup');
   assert.equal(fx.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), false);
+});
+
+/**
+ * A package with a launcher, before its first run: the profile directory is
+ * there and the record of the first run is not.
+ */
+function freshDesktop(t) {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  return { root, pkg, profile: 'heluo-desktop', profileDir, markerPath: join(root, 'userData', 'first-run.json'), cliNode: join(root, 'resources', 'node') };
+}
+
+/** The same package after its first run: what a daily launch starts from. */
+async function initializedDesktop(t) {
+  const setup = freshDesktop(t);
+  assert.equal((await world(t, { ...setup, assets: setup.pkg.directory }).shell.outcome).started, true);
+  assert.ok(existsSync(setup.markerPath));
+  return setup;
+}
+
+const idleUpdater = (checkForUpdates = async () => ({ status: 'idle', available: null })) => ({
+  checkForUpdates,
+  downloadUpdate: async () => ({ status: 'idle' }),
+  applyUpdate: async () => ({ action: 'none' }),
+});
+
+test('a daily launch begins the update check with the window, checks the profile beside it, and spends both on one workspace start', async (t) => {
+  const setup = await initializedDesktop(t);
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(setup.root, 'bin', 'heluo-forge') };
+  const checkGate = Promise.withResolvers();
+  const repairGate = Promise.withResolvers();
+  let checks = 0;
+  let verifications = 0;
+  const daily = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    updater: idleUpdater(() => { checks += 1; return checkGate.promise; }),
+    verifyWorkspace: async () => { verifications += 1; return { foundation: true }; },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      runInit: async () => assert.fail('a daily start must not run the installer'),
+      repairCli: async () => { await repairGate.promise; return cli; },
+    }),
+  });
+  await tick();
+  assert.equal(checks, 1, 'the update check began with the window, before any answer was needed');
+  assert.equal(verifications, 1, 'the profile is checked while the update answer is pending');
+  assert.equal(daily.processes.length, 0, 'no workspace before both answers are in');
+  checkGate.resolve({ status: 'idle', available: null });
+  await tick();
+  await tick();
+  assert.equal(daily.processes.length, 1, 'the workspace starts while the launcher is still being reconciled');
+  assert.equal(checks, 1, 'the answer that began at boot is the start\'s answer: no second request');
+  assert.equal(toldOf(daily, 'update.check').length, 1);
+  assert.equal(verifications, 1, 'one check serves the start');
+  repairGate.resolve();
+  assert.equal((await daily.shell.outcome).started, true);
+  assert.ok(daily.trays[0].menu.some(({ label }) => label === '检查更新'), 'update actions are offered once the start has consulted the updater');
+  assert.equal(toldOf(daily, 'startup.timing').length, 1);
+  const timing = JSON.parse(toldOf(daily, 'startup.timing')[0].slice('info startup.timing '.length));
+  assert.equal(timing.outcome, 'loaded');
+  assert.equal(Number.isInteger(timing.verifyMs), true, 'the profile check is timed');
+  assert.equal(Number.isInteger(timing.updateCheckMs), true, 'the update check is timed');
+  assert.equal(timing.firstRunMs, undefined, 'no first run ran');
+});
+
+test('a first launch checks the profile once after the installer and registers the launcher beside the workspace', async (t) => {
+  const setup = freshDesktop(t);
+  const installGate = Promise.withResolvers();
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(setup.root, 'bin', 'heluo-forge') };
+  let checks = 0;
+  let repairs = 0;
+  const verifications = [];
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    updater: idleUpdater(async () => { checks += 1; return { status: 'idle', available: null }; }),
+    verifyWorkspace: async () => { verifications.push(existsSync(setup.markerPath)); return { foundation: true }; },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      // An installer that leaves the launcher for later says so; the shell registers it itself.
+      runInit: async () => {
+        await installGate.promise;
+        setup.pkg.consumeSecret();
+        return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'deferred' } } };
+      },
+      repairCli: async () => { repairs += 1; return cli; },
+    }),
+  });
+  await tick();
+  assert.equal(checks, 1, 'the update check is under way while the installer runs');
+  assert.equal(verifications.length, 0, 'nothing checks the profile before the installer is done');
+  assert.equal(fx.trays[0].menu.some(({ label }) => label === '检查更新'), false, 'no update is offered while setup runs');
+  assert.equal(repairs, 0, 'the launcher waits for the record of the first run');
+  installGate.resolve();
+  await tick();
+  await tick();
+  assert.deepEqual(verifications, [false], 'one check, made before the first run is recorded');
+  assert.equal(existsSync(setup.markerPath), true);
+  assert.equal(repairs, 1, 'the launcher left for later is registered once the record is written');
+  assert.equal(fx.processes.length, 1, 'the workspace does not wait for the launcher');
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(verifications.length, 1, 'the workspace start takes the same answer: the profile is not checked twice');
+  assert.equal(checks, 1, 'the update check made during setup is the start\'s answer');
+  assert.equal(toldOf(fx, 'update.check').length, 1);
+});
+
+test('a forced update found on a daily launch ends the profile check under way and never starts a workspace', async (t) => {
+  const setup = await initializedDesktop(t);
+  let aborted = false;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    updater: idleUpdater(async () => ({ status: 'available', available: { version: '2.0.0', force: true } })),
+    verifyWorkspace: (signal) => new Promise((resolveWait) => {
+      signal.addEventListener('abort', () => { aborted = true; resolveWait({ foundation: true }); }, { once: true });
+    }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.equal(aborted, true, 'the check nobody will read is ended');
+  assert.equal(fx.processes.length, 0, 'a forced update is not entered, not even for the check of it');
+});
+
+test('an update answer the boot asked for long before the start is not the start\'s answer: the start asks again', async (t) => {
+  const setup = await initializedDesktop(t);
+  // A clock the test moves: the boot's answer ages while the environment is still being resolved.
+  let clock = 1_000;
+  t.mock.method(performance, 'now', () => clock);
+  const envGate = Promise.withResolvers();
+  const answers = [
+    { status: 'idle', available: null },
+    { status: 'available', available: { version: '2.0.0', force: true } },
+  ];
+  let checks = 0;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    resolveEnv: () => envGate.promise,
+    updater: idleUpdater(async () => answers[Math.min(checks++, answers.length - 1)]),
+  });
+  await tick();
+  assert.equal(checks, 1, 'the boot asked once, with the window');
+  // Longer than an answer stays good for: a first run, or a pause before a start.
+  clock += 31_000;
+  envGate.resolve({ PATH: '/usr/bin' });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.equal(checks, 2, 'the start asked again: a forced update published meanwhile still stops it');
+  assert.equal(toldOf(fx, 'update.check').length, 1, 'the answer that was left behind is not reported as the start\'s');
+});
+
+test('a start that stops before taking its profile check ends that check itself, ahead of whoever reports the stop', async (t) => {
+  const setup = await initializedDesktop(t);
+  const order = [];
+  let checks = 0;
+  const base = recordingLog();
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    log: { ...base, error: (event, fields) => { order.push(event); return base.error(event, fields); } },
+    // An updater that throws refuses the whole start; the real one answers with an error instead.
+    updater: idleUpdater(() => (checks++ === 0 ? Promise.reject(new Error('update source unreadable')) : Promise.resolve({ status: 'idle', available: null }))),
+    verifyWorkspace: (signal) => new Promise((resolveWait) => {
+      signal.addEventListener('abort', () => { order.push('check ended'); resolveWait({ foundation: true }); }, { once: true });
+    }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UNKNOWN' });
+  assert.deepEqual(order, ['check ended', 'app.fatal'], 'the start ended the check it will not read before it left');
+  assert.equal(checks, 1, 'nothing asked the updater a second time');
+});
+
+test('a profile check that refuses keeps the workspace closed with a retry, and the retry checks again', async (t) => {
+  const setup = await initializedDesktop(t);
+  let refusals = 1;
+  let checks = 0;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    verifyWorkspace: async () => {
+      checks += 1;
+      if (refusals > 0) {
+        refusals -= 1;
+        throw Object.assign(new Error('the installed enterprise profile did not pass the pinned Foundation check'), { code: 'WORKSPACE_FOUNDATION_UNVERIFIED' });
+      }
+      return { foundation: true };
+    },
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'WORKSPACE_FOUNDATION_UNVERIFIED', retryable: true });
+  assert.equal(fx.processes.length, 0, 'a refused profile never starts the service');
+  assert.equal(toldOf(fx, 'startup.timing').length, 1, 'a start that failed tells its stages too');
+  assert.match(toldOf(fx, 'startup.timing')[0], /"outcome":"WORKSPACE_FOUNDATION_UNVERIFIED"/u);
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(checks, 2, 'the retry checks the profile again: a refusal is not an answer the next start keeps');
+  assert.equal(fx.processes.length, 1);
+});
+
+test('leaving while the profile check is under way ends the check instead of waiting it out', async (t) => {
+  const setup = await initializedDesktop(t);
+  let signal = null;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    verifyWorkspace: (given) => new Promise((resolveWait) => {
+      signal = given;
+      signal.addEventListener('abort', () => resolveWait({ foundation: true }), { once: true });
+    }),
+  });
+  await tick();
+  assert.ok(signal instanceof AbortSignal, 'the check is under way, and the service waits for it');
+  assert.equal(signal.aborted, false);
+  assert.equal(fx.processes.length, 0);
+  // The system's own quit command: the stop must reach the check the service is waiting for.
+  const asked = { prevented: false, preventDefault() { asked.prevented = true; } };
+  fx.handlers['before-quit'][0](asked);
+  await tick();
+  await tick();
+  assert.equal(signal.aborted, true, 'the stop reached the check');
+  assert.equal(fx.processes.length, 0, 'no service is started on the way out');
+  assert.equal(fx.log.includes('quit'), true, 'the app leaves once the check has answered the stop');
+});
+
+test('the installer\'s step timings travel with its conclusion, and with its failure, into the event log', async (t) => {
+  const done = world(t, {
+    loadInstaller: async () => asInstallerModule(async () => ({
+      code: 0, lines: [], warnings: [],
+      result: { ok: true, status: 'installed', timings: { host: 12, install: 345, provision: 20, 'synthetic-secret-value': 1, bad: -1 } },
+    })),
+  });
+  assert.equal((await done.shell.outcome).started, true);
+  assert.deepEqual(toldOf(done, 'first-run.done'), ['info first-run.done {"code":0,"status":"installed","timings":{"host":12,"install":345,"provision":20}}']);
+  // A run that stops says how long its finished steps took, so the log tells where the time went.
+  const stopped = world(t, {
+    loadInstaller: async () => asInstallerModule(async () => ({
+      code: 1, progress: ['企业插件初始化'], warnings: [],
+      result: { ok: false, error: { code: 'INSTALL_FAILED', message: 'init: dsh plugin add 失败' }, timings: { host: 5, install: 300000, 'synthetic-secret-value': 1, bad: '300000 ms' } },
+    })),
+  });
+  assert.equal((await stopped.shell.outcome).retryable, true);
+  assert.equal(toldOf(stopped, 'shell.failure')[0].includes('"timings":{"host":5,"install":300000}'), true);
+  assert.equal(toldOf(stopped, 'shell.failure')[0].includes('synthetic-secret-value'), false);
+  // When no valid step timings remain, the event omits timings altogether.
+  const emptyTimings = world(t, {
+    loadInstaller: async () => asInstallerModule(async () => ({
+      code: 0, lines: [], warnings: [],
+      result: { ok: true, status: 'installed', timings: { 'synthetic-secret-value': 1, host: 1.5 } },
+    })),
+  });
+  assert.equal((await emptyTimings.shell.outcome).started, true);
+  assert.deepEqual(toldOf(emptyTimings, 'first-run.done'), ['info first-run.done {"code":0,"status":"installed"}']);
+});
+
+test('quit waits for an in-flight profile check started before the runtime exists, bounded by failureStopWaitMs', async (t) => {
+  const setup = await initializedDesktop(t);
+  const updateGate = Promise.withResolvers();
+  const verifyGate = Promise.withResolvers();
+  let signal = null;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    failureStopWaitMs: 40,
+    updater: idleUpdater(() => updateGate.promise),
+    verifyWorkspace: (given) => {
+      signal = given;
+      return verifyGate.promise;
+    },
+  });
+  await tick();
+  assert.ok(signal instanceof AbortSignal);
+  assert.equal(signal.aborted, false);
+  fx.handlers['before-quit'][0]({ preventDefault() {} });
+  await tick();
+  assert.equal(signal.aborted, true, 'the stop reached the profile check');
+  assert.equal(fx.log.includes('quit'), false, 'quit waits for the aborted profile check to close');
+  verifyGate.resolve({ foundation: true });
+  await tick();
+  await tick();
+  assert.equal(fx.log.includes('quit'), true, 'quit proceeds once the profile check closes');
+  updateGate.resolve({ status: 'idle', available: null });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+
+  // A hung verifier does not block quit indefinitely.
+  const hungUpdate = Promise.withResolvers();
+  const hung = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    failureStopWaitMs: 30,
+    updater: idleUpdater(() => hungUpdate.promise),
+    verifyWorkspace: () => new Promise(() => {}),
+  });
+  await tick();
+  hung.handlers['before-quit'][0]({ preventDefault() {} });
+  await new Promise((resolveWait) => setTimeout(resolveWait, 60));
+  assert.equal(hung.log.includes('quit'), true, 'quit proceeds after the bounded wait');
+  hungUpdate.resolve({ status: 'idle', available: null });
+  assert.deepEqual(await hung.shell.outcome, { started: false, code: 'STOPPED' });
+});
+
+test('beforeStart aborts an in-flight profile check when the runtime passes an already-aborted signal', async (t) => {
+  const setup = await initializedDesktop(t);
+  let verifySignal = null;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    verifyWorkspace: (given) => new Promise((resolveWait) => {
+      verifySignal = given;
+      given.addEventListener('abort', () => resolveWait({ foundation: true }), { once: true });
+    }),
+    makeRuntime: (opts) => ({
+      start: async () => {
+        const controller = new AbortController();
+        controller.abort();
+        await opts.beforeStart(controller.signal);
+        return { origin: 'http://127.0.0.1:0' };
+      },
+      stop: async () => {},
+      snapshot: () => ({}),
+    }),
+  });
+  await fx.shell.outcome;
+  assert.equal(verifySignal?.aborted, true);
 });

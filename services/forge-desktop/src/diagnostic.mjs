@@ -41,6 +41,31 @@ export function clipped(text, limit) {
 /** Only the strings of a list: whatever else an outcome carried is not repeated. */
 const strings = (items) => (Array.isArray(items) ? items.filter((item) => typeof item === 'string') : []);
 
+const STEP = /^[a-z]{1,24}$/u;
+
+/**
+ * How long the installer's finished steps took, in milliseconds. A step is a
+ * short name and a time a whole number; anything else under that name is not
+ * the installer's account and is not repeated.
+ */
+const steps = (timings) => (timings === null || typeof timings !== 'object'
+  ? {}
+  : Object.fromEntries(Object.entries(timings).filter(([step, ms]) => STEP.test(step) && Number.isInteger(ms) && ms >= 0)));
+
+/**
+ * Only the valid step timings from an installer result, or `undefined` when
+ * none remain; shared between the first-run log and the event log.
+ */
+export function installerTimings(timings) {
+  const cleaned = steps(timings);
+  return Object.keys(cleaned).length === 0 ? undefined : cleaned;
+}
+
+const stepTimings = (timings) => {
+  const entries = Object.entries(steps(timings));
+  return entries.length === 0 ? '' : `分步耗时（毫秒）：${entries.map(([step, ms]) => `${step}=${ms}`).join(' ')}`;
+};
+
 const stamp = (at) => (at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : String(at));
 
 const section = (title, items) => (items.length === 0 ? '' : [`${title}：`, ...items.map((item) => `  ${item}`)].join('\n'));
@@ -50,16 +75,18 @@ const section = (title, items) => (items.length === 0 ? '' : [`${title}：`, ...
  * its own account of why and of what to do about it, and what it printed.
  * What it did not say stays empty; nothing is guessed in its place.
  *
- * @param {{code?: string, reason?: string, next?: string, lines?: string[], warnings?: string[]}} [details]
+ * @param {{code?: string, reason?: string, next?: string, lines?: string[], warnings?: string[], timings?: object}} [details]
  *   What the shell's error about the first run carries.
  */
 export function installerVerdict(details) {
+  const timings = installerTimings(details?.timings);
   return {
     code: typeof details?.code === 'string' && details.code !== '' ? details.code : 'UNKNOWN',
     reason: oneLine(details?.reason),
     remedy: oneLine(details?.next),
     lines: strings(details?.lines),
     warnings: strings(details?.warnings),
+    ...(timings === undefined ? {} : { timings }),
   };
 }
 
@@ -71,6 +98,7 @@ export function firstRunDone({ at, outcome }) {
   return [
     `=== ${stamp(at)} 企业配置初始化：${waiting ? '等待 IAM' : '完成'} ===`,
     `安装器结论：${status}（退出码 ${typeof outcome?.code === 'number' ? outcome.code : 'UNKNOWN'}）`,
+    stepTimings(outcome?.result?.timings),
     iam?.reason ? `原因：${iam.reason}` : '',
     iam?.remedy ? `处理：${iam.remedy}` : '',
     section('回显', strings(outcome?.lines)),
@@ -100,6 +128,7 @@ export function firstRunStopped({ at, code, verdict, error }) {
     `错误码：${code}（安装器 ${verdict.code}）`,
     `原因：${verdict.reason === '' ? '（安装器未给出）' : verdict.reason}`,
     `处理：${verdict.remedy === '' ? '（安装器未给出）' : verdict.remedy}`,
+    stepTimings(verdict.timings),
     section('回显', verdict.lines),
     section('警告', verdict.warnings),
   ].filter(Boolean).join('\n');

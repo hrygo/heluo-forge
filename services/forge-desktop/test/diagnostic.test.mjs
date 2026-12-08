@@ -23,6 +23,7 @@ import {
   firstRunDone,
   firstRunStopped,
   iamLoginRecord,
+  installerTimings,
   installerVerdict,
   statusQuery,
 } from '../src/diagnostic.mjs';
@@ -172,6 +173,21 @@ test('the log entry of a completed first run carries the installer\'s conclusion
     '=== 2026-11-25T12:00:00.000Z 企业配置初始化：完成 ===\n安装器结论：already-installed（退出码 0）\n回显：\n  状态：已安装同版本 1.2.3-corp.1，本次不写入',
   );
   assert.equal(firstRunDone({ at: AT, outcome: undefined }), '=== 2026-11-25T12:00:00.000Z 企业配置初始化：完成 ===\n安装器结论：UNKNOWN（退出码 UNKNOWN）');
+});
+
+test('the first-run log says how long the installer\'s finished steps took, on success and on failure', () => {
+  const timings = { host: 12, install: 345, provision: 20 };
+  const done = firstRunDone({ at: AT, outcome: { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed', timings } } });
+  assert.equal(done.endsWith('\n分步耗时（毫秒）：host=12 install=345 provision=20'), true);
+  const stopped = firstRunStopped({ at: AT, code: 'FIRST_RUN_FAILED', verdict: installerVerdict({ code: 'INSTALL_FAILED', reason: 'x', timings: { host: 5, install: 300000 } }) });
+  assert.equal(stopped.endsWith('\n分步耗时（毫秒）：host=5 install=300000'), true);
+  // A name or a time that is not the installer's own is not repeated, and nothing measured leaves no line.
+  const odd = installerVerdict({ code: 'INSTALL_FAILED', timings: { 'synthetic-secret-value': 1, install: '300000 ms', verify: -1, host: 3.5, toolchain: '7', ['a'.repeat(25)]: 1 } });
+  assert.deepEqual(odd.timings, undefined);
+  assert.equal(JSON.stringify(odd).includes('synthetic-secret-value'), false);
+  assert.equal(firstRunDone({ at: AT, outcome: { code: 0, result: { status: 'installed', timings: { host: 1.5 } } } }).includes('分步耗时'), false);
+  assert.deepEqual(installerTimings({ host: 12, bad: -1, 'synthetic-secret-value': 1 }), { host: 12 });
+  assert.equal(installerTimings({ bad: 'x', host: 1.5 }), undefined);
 });
 
 test('反向：只有安装器说过的话进日志；结论之外的任何字段都不被重复', () => {

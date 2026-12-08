@@ -151,7 +151,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'iam-cli-registration', 'login-path', 'defer-iam-discovery']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
@@ -1129,10 +1129,11 @@ async function rebindClientSecret({ scriptExec, cli, store, secret, issuer, line
  * （应用二进制以 Node 运行该脚本），否则它的执行器会把 dsh 入口加在脚本路径前面。
  *
  * `onCredentialWrite` marks dispatch to the real store; discovery and directory preflight do not write a credential.
- * @param {{scriptExec?: Function, exec?: Function, profile: object, release: object, lines: string[], fetchImpl?: Function, storeDirectory?: string, onCredentialWrite?: () => void}} input
+ * `issuer` 是调用方已提前发出的 Discovery 请求（预取）：安装期间它已在路上，这里只等它的结论。
+ * @param {{scriptExec?: Function, exec?: Function, profile: object, release: object, lines: string[], fetchImpl?: Function, storeDirectory?: string, onCredentialWrite?: () => void, issuer?: Promise<string>}} input
  * @returns {Promise<{status: 'provisioned'|'already-removed'|'absent'}>}
  */
-export async function provisionClientSecret({ scriptExec, exec, profile, release, lines, fetchImpl = fetch, storeDirectory, onCredentialWrite, retainSecretSource = false }) {
+export async function provisionClientSecret({ scriptExec, exec, profile, release, lines, fetchImpl = fetch, storeDirectory, onCredentialWrite, retainSecretSource = false, issuer: pendingIssuer }) {
   if (scriptExec !== undefined && typeof scriptExec !== 'function') {
     throw new InitError(
       'BAD_ARGUMENT',
@@ -1147,7 +1148,7 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
     lines.push('IAM 客户端密钥：交付目录内已无密钥文件，跳过预置（视为已预置；若登录报 IAM_CLIENT_AUTH_UNVERIFIED，请管理员重新下发密钥）。');
     return { status: 'already-removed' };
   }
-  const issuer = await resolveSecretIssuer(secret.binding, fetchImpl);
+  const issuer = pendingIssuer == null ? await resolveSecretIssuer(secret.binding, fetchImpl) : await pendingIssuer;
   const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
   if (!existsSync(cli)) {
     throw new InitError(
@@ -2241,8 +2242,16 @@ export async function verifyInstalledFoundation({ profile, dsh, env = process.en
     throw verifyFailure(`安装证据与 profile 当前的 ${ENTRY_PACKAGE} 不一致`);
   }
   if (runtimePatch !== undefined && (typeof runtimePatch !== 'string' || !isAbsolute(runtimePatch))) throw verifyFailure('桌面运行门禁补丁路径无效');
-  await verifyFoundationHost(cli, launch, env, foundation);
-  return verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, env, runtimePatch });
+  // 宿主版本与有效配置互不依赖，两条只读命令并行发出，省掉一次宿主进程的启动。
+  // 两条都等到底再裁定：一条先失败时另一条还在跑，调用方取消后要等它 close；
+  // 结论仍以宿主版本为先，与串行时同一个错误码。
+  const [host, installed] = await Promise.allSettled([
+    verifyFoundationHost(cli, launch, env, foundation),
+    verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, env, runtimePatch }),
+  ]);
+  if (host.status === 'rejected') throw host.reason;
+  if (installed.status === 'rejected') throw installed.reason;
+  return installed.value;
 }
 
 function archivePathFor(profile, spec) {
@@ -3088,9 +3097,11 @@ export async function repairCli({ assetsRoot, node, session, profileDir, env = p
  * 是 `--json` 的结构化版本（与回显同一结论）。`code` 0 = 安装/已安装/演练完成，1 = 任何
  * fail-closed 或核验失败。
  *
- * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function, cli?: object}} [input]
+ * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function, cli?: object, deferCli?: boolean, timings?: boolean}} [input]
  *   `scriptExec` 是运行已安装插件自带 CLI 的执行器（`args[0]` 为脚本路径）：桌面壳传入
  *   （应用二进制以 Node 运行该脚本），终端形态缺省时等价于用 `exec` 运行 `process.execPath`。
+ *   `deferCli`（桌面壳）让命令行登记不占这次初始化的关键路径：结论里只留「延后」，
+ *   由调用方在工作台启动的同时补做。`timings` 让结论带上各步耗时（毫秒）。
  */
 export async function runInit(input = {}) {
   const { argv = [], env = process.env, home = homedir(), fetchImpl = fetch, cli: cliSettings } = input;
@@ -3107,6 +3118,30 @@ export async function runInit(input = {}) {
   // Archive only the plugin artifacts described by the verified employee manifest.
   const { desktopArchiveDigest } = input;
   const retainSecretSource = input.retainSecretSource === true;
+  const deferCli = input.deferCli === true;
+  /**
+   * 分步耗时（毫秒），调用方要求时才随结论返回：首启慢时据此分出时间花在了哪一步。
+   * 同一步执行多次（回滚里的包操作）累加；失败时只有已走完的步有刻度。
+   */
+  const steps = input.timings === true ? { at: performance.now(), spent: {} } : null;
+  const mark = (step) => {
+    if (steps === null) return;
+    const at = performance.now();
+    steps.spent[step] = (steps.spent[step] ?? 0) + Math.round(at - steps.at);
+    steps.at = at;
+  };
+  /** 这一步成功返回后记下它的用时；抛出时不记，它的用时也不算到下一步头上。 */
+  const timed = (step, run) => async (...args) => {
+    if (steps !== null) steps.at = performance.now();
+    try {
+      const result = await run(...args);
+      mark(step);
+      return result;
+    } finally {
+      if (steps !== null) steps.at = performance.now();
+    }
+  };
+  const soFar = () => (steps === null ? {} : { timings: { ...steps.spent } });
   try {
     if (scriptExec !== undefined && typeof scriptExec !== 'function') {
       throw new InitError(
@@ -3156,6 +3191,14 @@ export async function runInit(input = {}) {
     }
     const release = readPrivateRelease(options.release);
     if (desktopArchiveDigest !== undefined && !options.dryRun) checkDesktopSecretSource(release.secret, retainSecretSource);
+    // Discovery 只依赖交付包里的绑定信息，与写包和核验互不依赖。预检全部通过、即将写包或
+    // 核验时提前发出请求，失败仍在写入密钥前以同一个错误码抛出；演练与预检拒绝不访问网络。
+    let discovery = null;
+    const prefetchDiscovery = () => {
+      if (discovery !== null || options.dryRun || release.secret?.path == null) return;
+      discovery = resolveSecretIssuer(release.secret.binding, fetchImpl);
+      void discovery.catch(() => {});
+    };
     const engineering = options.engineering === undefined ? null : readEngineeringBundle(options.engineering);
     const digestSource = options.sha256 === undefined ? 'sidecar' : '--sha256';
     if (options.sha256 !== undefined && options.sha256 !== release.sha256) {
@@ -3201,7 +3244,10 @@ export async function runInit(input = {}) {
       }
     }
 
-    if (!options.dryRun && foundation !== null) await verifyFoundationHost(cli, launch, env, foundation);
+    if (!options.dryRun && foundation !== null) {
+      await verifyFoundationHost(cli, launch, env, foundation);
+      mark('host');
+    }
     let profileName = options.profile;
     if (profileName === 'auto') {
       const existing = existingProfileName({ env, home });
@@ -3244,7 +3290,10 @@ export async function runInit(input = {}) {
         profile = inspectProfile({ profile: profileName, env, home });
       }
     }
-    if (!options.dryRun && foundation !== null) await verifyFoundationPnpm(cli, launch, env, profile, foundation, lines);
+    if (!options.dryRun && foundation !== null) {
+      await verifyFoundationPnpm(cli, launch, env, profile, foundation, lines);
+      mark('profile');
+    }
     if (desktopArchiveDigest !== undefined && !options.dryRun) {
       release.tarballPath = stageDesktopArchive(dshHome, desktopArchiveDigest, 'enterprise-plugin', release);
       release.desktopArchiveStaged = true;
@@ -3324,7 +3373,7 @@ export async function runInit(input = {}) {
     const mayWaitForIam = input.deferIamDiscovery === true && profile.name === 'heluo-desktop' && foundation !== null;
     const provision = async (onCredentialWrite) => {
       try {
-        return await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, onCredentialWrite, retainSecretSource });
+        return await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, onCredentialWrite, retainSecretSource, issuer: discovery });
       } catch (error) {
         if (!mayWaitForIam || !(error instanceof InitError) || error.discoveryUnavailable !== true) throw error;
         lines.push('插件已安装并核验。连接企业网络后续跑 IAM 客户端密钥预置。');
@@ -3409,6 +3458,8 @@ export async function runInit(input = {}) {
     };
     const completeCli = async () => {
       if (cliOptions === undefined) return {};
+      // 延后登记（桌面壳）：由调用方在工作台启动的同时补做，那里会给出登记的真实结论。
+      if (deferCli) return { cli: { status: 'deferred' } };
       if (cliFailure !== undefined) return { cli: cliFailure };
       try {
         const registered = await repairCli({ ...cliOptions, profileDir: profile.dir, env, home, leaseHeld: releaseCliLease !== undefined });
@@ -3450,8 +3501,10 @@ export async function runInit(input = {}) {
         const current = profileSelection(profile);
         for (const plan of activePlans) verifyRetainedPackage(profile, plan, current, foundation);
       }
+      prefetchDiscovery();
       if (toolchainWanted) {
         toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
+        mark('toolchain');
       }
       if (foundation !== null && verifiedPackages.includes(ENGINEERING_PACKAGE)) {
         // 套件可能是此前用 dsh plugin add 原生装入的，没有成员链接；不补钉定，
@@ -3459,11 +3512,11 @@ export async function runInit(input = {}) {
         const pinStep = async (args, failureCode) => runStep(cli, launch, args, INSTALL_TIMEOUT_MS, failureCode, { env });
         await pinSuiteMembers({ packageStep: pinStep, profile, lines });
       }
-      const verification = await verify();
+      const verification = await timed('verify', verify)();
       let secret;
       let credentialWriteStarted = false;
       try {
-        secret = await provision(() => { credentialWriteStarted = true; });
+        secret = await timed('provision', provision)(() => { credentialWriteStarted = true; });
       } catch (error) {
         if (foundation === null || !credentialWriteStarted) throw error;
         const refusal = error instanceof InitError ? error : new InitError('IAM_CLIENT_AUTH_UNVERIFIED', 'init: 无法确认 IAM 客户端凭据是否已入库');
@@ -3473,6 +3526,7 @@ export async function runInit(input = {}) {
       }
       const waitingForIam = secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
+      if (!waitingForIam && !deferCli) mark('cli');
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       if (!waitingForIam) lines.push(nextStepLine(profile.name));
       return {
@@ -3492,6 +3546,7 @@ export async function runInit(input = {}) {
           ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
           ...engineeringResultOf(engineeringPlan?.identity?.identity),
           ...(toolchain === null ? {} : { toolchain }),
+          ...soFar(),
         },
       };
     }
@@ -3567,6 +3622,7 @@ export async function runInit(input = {}) {
         return result.stdout;
       };
       const oldDump = await readDump();
+      mark('before');
       if (options.pnpmFromHost) lines.push(PNPM_FROM_HOST_LINE);
       const storeFailure = () => new InitError('PROFILE_STORE_MISMATCH', 'init: 受管安装的目标 profile 使用另一 pnpm store；未清理 node_modules', '退出目标宿主后使用创建该 profile 的 pnpm/store，或由管理员先核验并修复 profile。');
       if (preflight?.verdict === 'mismatch') throw storeFailure();
@@ -3578,15 +3634,19 @@ export async function runInit(input = {}) {
       // Preserve the old target on failed preflight; no package write (including
       // rollback) may start until the previous registration has been withdrawn.
       await withdrawCliForUpdate();
+      prefetchDiscovery();
       const installed = await installFoundation({
-        activePlans, recovery, packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
+        activePlans, recovery, packageStep: timed('install', packageStep), profile, before, verify: timed('verify', verify), readDump, oldDump,
+        provision: timed('provision', provision), foundation, lines,
       });
       // 工具链放在插件安装成功之后：插件失败回滚时不留工具链半成品；成功后再保证工具就绪。
       if (toolchainWanted) {
         toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
+        mark('toolchain');
       }
       const waitingForIam = installed.secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
+      if (!waitingForIam && !deferCli) mark('cli');
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       if (!waitingForIam) lines.push(nextStepLine(profile.name));
       return {
@@ -3605,6 +3665,7 @@ export async function runInit(input = {}) {
           ...(installed.secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: installed.secret.scopeDigest }),
           ...engineeringResultOf(installed.identities.get(ENGINEERING_PACKAGE)?.identity),
           ...(toolchain === null ? {} : { toolchain }),
+          ...soFar(),
         },
       };
     }
@@ -3671,6 +3732,7 @@ export async function runInit(input = {}) {
       return result;
     };
     const identities = new Map();
+    prefetchDiscovery();
     for (const plan of activePlans) {
       if (!plan.needsWrite) {
         identities.set(plan.packageName, plan.identity);
@@ -3720,6 +3782,7 @@ export async function runInit(input = {}) {
     }
     if (toolchainWanted) {
       toolchain = await installCliToolchain({ exec, launch, env: pnpm.env, profile, lines, warnings });
+      mark('toolchain');
     }
     const identity = identities.get(ENTRY_PACKAGE);
     if (verifiedPackages.includes(ENGINEERING_PACKAGE)) {
@@ -3729,8 +3792,11 @@ export async function runInit(input = {}) {
       dropSuiteMemberLinks(profile);
     }
     const verification = await verifyInstall({ exec: cli, launch, profile, lines, packages: verifiedPackages });
-    const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl });
+    mark('verify');
+    const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, issuer: discovery });
+    mark('provision');
     const registration = await completeCli();
+    if (!deferCli) mark('cli');
     lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
     lines.push(nextStepLine(profile.name));
     return {
@@ -3749,6 +3815,7 @@ export async function runInit(input = {}) {
         ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
         ...engineeringResultOf(identities.get(ENGINEERING_PACKAGE)?.identity),
         ...(toolchain === null ? {} : { toolchain }),
+        ...soFar(),
       },
     };
   } catch (error) {
@@ -3763,7 +3830,8 @@ export async function runInit(input = {}) {
     failureCode = known.code;
     const failure = { ok: false, error: { code: known.code, message: known.message, next: known.next },
       ...(known.rollback === undefined ? {} : { rollback: known.rollback }),
-      ...(toolchain === null ? {} : { toolchain }) };
+      ...(toolchain === null ? {} : { toolchain }),
+      ...soFar() };
     // 走到失败为止的回显，按顺序留给读结论的调用方（桌面壳据此写日志）；终端模式下照旧不打印它们。
     const progress = [...lines];
     if (requestedJson) {

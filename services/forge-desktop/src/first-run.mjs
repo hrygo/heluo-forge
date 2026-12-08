@@ -772,9 +772,15 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  * The release and engineering arguments point to the original delivery.
  * Older installers ignore this optional runInit field.
  *
+ * `deferCli`, asked of an installer that lists `defer-cli`, leaves the launcher
+ * for the shell to reconcile while the workspace starts; the conclusion then
+ * says `deferred` in place of the launcher's own result. `timings`, likewise,
+ * makes the conclusion say how long each finished step took.
+ *
  * The installer's whole account travels with a failure (`details`: its code,
- * its reason and remedy, and what it printed), so the shell can show which of
- * several causes stopped the run instead of one text for all of them.
+ * its reason and remedy, what it printed, and the step timings it has), so the
+ * shell can show which of several causes stopped the run instead of one text
+ * for all of them.
  *
  * `scriptExec` is the shell's executor for the plugin's own CLI (the secret
  * provisioning commands run it directly, not through dsh); without it the
@@ -815,6 +821,10 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
   const outcome = await installer.runInit({
     ...(profile === 'heluo-desktop' && capabilities.has('defer-iam-discovery') ? { deferIamDiscovery: true } : {}),
+    // The launcher is reconciled while the workspace starts, and the installer's
+    // steps are timed: asked only of an installer that says it understands them.
+    ...(capabilities.has('defer-cli') ? { deferCli: true } : {}),
+    ...(capabilities.has('timings') ? { timings: true } : {}),
     argv: ['--release', assets.pluginDirectory, '--profile', profile, '--dsh', dsh, ...flags, '--json'],
     env,
     exec,
@@ -827,7 +837,8 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const code = typeof failure?.code === 'string' ? failure.code : 'UNKNOWN';
   if (outcome?.code !== 0 || outcome?.result?.ok !== true) {
     // The message repeats only the installer's code; its text is carried in the details.
-    // What the installer printed before it stopped is the record of how far the run got.
+    // What the installer printed before it stopped is the record of how far the run got;
+    // how long its finished steps took says where the time went.
     const printed = Array.isArray(outcome?.progress) ? outcome.progress : outcome?.lines;
     fail('FIRST_RUN_FAILED', `the enterprise profile could not be initialized (${code})`, {
       code,
@@ -835,6 +846,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
       next: typeof failure?.next === 'string' ? failure.next : '',
       lines: Array.isArray(printed) ? printed : [],
       warnings: Array.isArray(outcome?.warnings) ? outcome.warnings : [],
+      ...(outcome?.result?.timings === undefined ? {} : { timings: outcome.result.timings }),
     });
   }
   const result = outcome.result;

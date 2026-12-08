@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
+import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerTimings, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
   archiveProfileForRebuild,
@@ -41,6 +41,13 @@ import {
 
 const TITLE = '小原办公';
 const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+/**
+ * How old the answer of the update check that began at boot may be when a
+ * workspace start reads it. An answer that waited through a first run or a long
+ * pause says nothing about now: a forced update published in that time must
+ * still stop the start, so the start asks again.
+ */
+const UPDATE_PREFETCH_MAX_AGE_MS = 30_000;
 const PACKAGE_ACTIONS = {
   'install-nsis': ['install', '安装更新'],
   'install-zip': ['install', '安装更新'],
@@ -148,6 +155,7 @@ export function startShell(electron, options) {
   const probeIam = options.probeIam ?? defaultProbeIam;
   const log = options.log ?? silentShellLog();
   const now = options.now ?? (() => new Date());
+  const elapsedMs = (startedAt) => Math.round(performance.now() - startedAt);
 
   /** One entry in the log, when there is one; an entry that cannot be written is not a failure of the application. */
   function record(text) {
@@ -194,6 +202,20 @@ export function startShell(electron, options) {
     pendingWorkspaceRetry: false,
     resetRetryCount: 0,
     updater: options.updater ?? null,
+    // The updater, resolved once per boot; a check in flight, shared by whoever asks for it.
+    updaterReady: null,
+    updaterReachable: false,
+    updateInFlight: null,
+    // The answer of the check that began at boot, kept until a workspace start consults it, with when it began.
+    updatePrefetch: null,
+    // The read-only check of the installed profile, kept for the workspace start at hand.
+    workspaceVerify: null,
+    // The launcher a first run left for the time the workspace starts.
+    deferredCliRepair: false,
+    // How long the stages of this boot took, told once the workspace page is loaded or has failed.
+    bootAt: 0,
+    timings: {},
+    timingTold: false,
     updateAvailable: false,
     updateDownloading: false,
     updateReady: false,
@@ -248,6 +270,124 @@ export function startShell(electron, options) {
         });
     }
     return context.envPromise;
+  }
+
+  /**
+   * The updater, resolved once per boot from the package's optional settings.
+   * They never block an already-initialized workspace: what cannot be read is
+   * left as it is and the answer is null. It is asked for as soon as the window
+   * is up, so that the update check is under way while the environment, a first
+   * run and the profile check proceed; its answer is still consulted before the
+   * workspace starts.
+   */
+  function prepareUpdater() {
+    if (context.updaterReady === null) {
+      context.updaterReady = Promise.resolve().then(async () => {
+        const needsUpdater = context.updater === null && typeof options.resolveUpdater === 'function';
+        if (context.iamDisplayName === null || context.allowedHttpOrigin === null || needsUpdater) {
+          try {
+            const { directory } = locateEnterpriseAssets({ candidates: assetsCandidates });
+            context.iamDisplayName ??= readDesktopPresentation(directory).iamDisplayName;
+            context.allowedHttpOrigin ??= readDesktopIamPolicy(directory).allowedHttpOrigin;
+            if (needsUpdater) context.updater = await options.resolveUpdater(directory);
+          } catch {
+            // Optional package settings do not block an already-initialized workspace.
+          }
+        }
+        if (context.updatePreferences === null && context.updater) {
+          context.updatePreferences = createUpdateNoticeState({
+            path: options.updateStatePath,
+            scope: context.updater.getScopeKey?.(),
+            currentVersion: context.updater.getState?.().currentVersion,
+            now,
+            processRunning: options.updateProcessRunning,
+          });
+        }
+        return context.updater;
+      }).catch((error) => {
+        // A preference store that could not be read is asked again at the next start.
+        context.updaterReady = null;
+        throw error;
+      });
+    }
+    return context.updaterReady;
+  }
+
+  /**
+   * The update check in flight, shared: a caller that arrives while one is under
+   * way waits for the same answer, instead of being handed the updater's
+   * `checking` state as if it were a result.
+   */
+  function requestUpdateCheck() {
+    if (context.updateInFlight === null) {
+      const checkStart = performance.now();
+      context.updateInFlight = context.updater.checkForUpdates()
+        .then((checked) => {
+          context.timings.updateCheckMs = elapsedMs(checkStart);
+          return checked;
+        })
+        .finally(() => {
+          context.updateInFlight = null;
+        });
+    }
+    return context.updateInFlight;
+  }
+
+  /**
+   * The read-only check of the installed profile, once for the workspace start at
+   * hand. It begins as early as the environment allows, and the same answer
+   * serves the record of a completed first run and the runtime's preflight: the
+   * profile is not changed in between. The start that takes it spends it. A
+   * start that failed, a first run that begins and a forced update each leave
+   * the next start a fresh check. Its promise never rejects: the answer is read
+   * where the start needs it.
+   */
+  function startWorkspaceVerification() {
+    if (context.workspaceVerify === null) {
+      const controller = new AbortController();
+      const verifyStart = performance.now();
+      const promise = Promise.resolve()
+        .then(() => verifyWorkspace(controller.signal))
+        .then(
+          (value) => ({ ok: true, value }),
+          (error) => ({ ok: false, error }),
+        )
+        .then((outcome) => {
+          context.timings.verifyMs = elapsedMs(verifyStart);
+          return outcome;
+        });
+      context.workspaceVerify = { controller, promise };
+    }
+    return context.workspaceVerify;
+  }
+
+  /** End a check nobody will read and forget it, so that the next start checks again. */
+  function dropWorkspaceVerification() {
+    const verification = context.workspaceVerify;
+    if (verification === null) return null;
+    verification.controller.abort();
+    context.workspaceVerify = null;
+    return verification.promise;
+  }
+
+  /** Wait for the profile check and refuse on its refusal: a first run is recorded only after it. */
+  async function checkedProfile() {
+    if (typeof verifyWorkspace !== 'function') return undefined;
+    const outcome = await startWorkspaceVerification().promise;
+    if (!outcome.ok) throw outcome.error;
+    return outcome.value;
+  }
+
+  /**
+   * How long this boot took, stage by stage, told once the workspace page has
+   * loaded or failed to. The line is what tells a slow start from a broken one;
+   * it carries durations only. A boot that measured nothing says nothing.
+   */
+  function tellTimings(outcome) {
+    if (context.timingTold || Object.keys(context.timings).length === 0) return;
+    context.timingTold = true;
+    const { envMs, firstRunMs, verifyMs, updateCheckMs, runtimeMs, loadMs } = context.timings;
+    log.info('startup.timing', { outcome, bootMs: elapsedMs(context.bootAt), envMs, firstRunMs, verifyMs, updateCheckMs, runtimeMs, loadMs });
   }
 
   if (app.requestSingleInstanceLock() === false) {
@@ -400,6 +540,13 @@ export function startShell(electron, options) {
     return repair;
   }
 
+  /** Register the launcher a first run left for later, beside the workspace that follows it. */
+  function reconcileDeferredCli() {
+    if (!context.deferredCliRepair) return null;
+    context.deferredCliRepair = false;
+    return repairCli();
+  }
+
   /** The installer-driven part: verify the package, install, record the run. */
   async function performFirstRun() {
     const resolvedEnv = await ensureEnv();
@@ -434,13 +581,15 @@ export function startShell(electron, options) {
         if (context.quitting) return;
       }
     }
+    // The installer is about to change the profile: any check made before it is spent.
+    dropWorkspaceVerification();
     const finishing = initializeProfile({
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
       loginPath: options.loginPath?.(),
     }).then(async (outcome) => {
       if (outcome.result.clientSecret === 'pending-discovery') {
-        await verifyWorkspace?.();
+        await checkedProfile();
         const verdict = installerVerdict(outcome.result.iamDiscovery);
         context.pendingRetry = true;
         record(firstRunDone({ at: now(), outcome }));
@@ -452,7 +601,9 @@ export function startShell(electron, options) {
       }
       // Recheck the installed profile before recording setup. Quit waits for this
       // check together with the installer, rather than leaving an independent child.
-      await verifyWorkspace?.();
+      // The answer stays for the workspace start that follows: nothing changes the
+      // profile in between, so that start does not check a second time.
+      await checkedProfile();
       const secretDeliveryDigest = outcome.result.clientSecret === 'provisioned' ? assets.secretDeliveryDigest : null;
       if (writeFirstRunMarker(markerPath, {
         manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, secretDeliveryDigest,
@@ -461,10 +612,16 @@ export function startShell(electron, options) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }
       record(firstRunDone({ at: now(), outcome }));
-      // The installer's own account is the first-run log's; here is only how it ended.
-      log.info('first-run.done', { code: outcome?.code, status: outcome?.result?.status ?? 'UNKNOWN' });
+      const timings = installerTimings(outcome?.result?.timings);
+      // The installer's own account is the first-run log's; here is only how it ended and how long its steps took.
+      log.info('first-run.done', {
+        code: outcome?.code, status: outcome?.result?.status ?? 'UNKNOWN',
+        ...(timings === undefined ? {} : { timings }),
+      });
       if (assets.manifest.cli !== undefined) {
-        reportCliOutcome(outcome.result.cli);
+        // A launcher the installer left for later is registered while the workspace starts.
+        if (outcome.result.cli?.status === 'deferred') context.deferredCliRepair = true;
+        else reportCliOutcome(outcome.result.cli);
       }
       return true;
     });
@@ -545,13 +702,16 @@ export function startShell(electron, options) {
     record(context.runtime === null
       ? firstRunStopped({ at: now(), code, verdict, error })
       : failureRecord({ at: now(), code, message: error?.message, service: context.runtime.snapshot() }));
-    // The entry above is the whole account; this is its place in time.
+    // The entry above is the whole account; this is its place in time, and how
+    // long the boot's finished stages took.
     log.error('shell.failure', {
       code,
       stage: context.runtime === null ? 'first-run' : 'workspace',
       ...(verdict === null ? {} : { installer: verdict.code }),
       ...(error?.message === undefined ? {} : { message: error.message }),
+      ...(verdict?.timings === undefined ? {} : { timings: verdict.timings }),
     });
+    tellTimings(code);
     const fallback = code === 'EXITED' && action === 'retry-workspace'
       ? '工作台连接已断开。请点「重试」。'
       : guidanceFor(code);
@@ -605,6 +765,8 @@ export function startShell(electron, options) {
 
   async function handleWorkspaceStartFailure(error, retryable = RETRYABLE_WORKSPACE_CODES.has(error?.code)) {
     if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
+    // The next start, if there is one, checks the profile again.
+    dropWorkspaceVerification();
     const stopped = await stopRuntimeBounded();
     if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
     // Retain the runtime while its exit is unconfirmed. Reporting reuses this stop attempt.
@@ -643,12 +805,14 @@ export function startShell(electron, options) {
 
     function loaded() {
       if (responseCode === null || !isWorkspace(webContents.getURL()) || !stopObserving() || context.quitting) return;
+      context.timings.loadMs = elapsedMs(pageLoadStart);
       // Chromium can finish loading an HTTP error document on the same origin.
       if (responseCode < 200 || responseCode >= 300) {
         void handleWorkspaceStartFailure({ code: 'WORKSPACE_HTTP_ERROR', message: `HTTP ${responseCode}` });
         return;
       }
       log.info('workspace.loaded', { origin: launch.origin, status: responseCode });
+      tellTimings('loaded');
       present();
       afterLoad();
     }
@@ -656,10 +820,12 @@ export function startShell(electron, options) {
     function failed(error) {
       if (typeof error?.url === 'string' && !isWorkspace(error.url)) return;
       if (!stopObserving() || context.quitting) return;
+      context.timings.loadMs = elapsedMs(pageLoadStart);
       const failure = context.runtime.snapshot().failure;
       // Electron's error can carry the launch address: only its code is safe to repeat.
       log.warn('workspace.load-failed', { code: error?.code ?? null, runtime: failure?.code ?? null });
       const code = failure?.code ?? 'EXITED';
+      tellTimings(code);
       // Electron's error message can contain the full launch URL. Only the runtime's message is safe to record.
       if (failure?.code === 'EXITED' || WORKSPACE_CONNECTION_FAILURES.has(error?.code)) {
         void handleWorkspaceStartFailure({ code, message: failure?.message }, true);
@@ -676,6 +842,7 @@ export function startShell(electron, options) {
     webContents.on('did-finish-load', loaded);
     webContents.on('did-fail-load', navigationFailed);
     webContents.on('destroyed', stopObserving);
+    const pageLoadStart = performance.now();
     webContents.loadURL(launch.href).then(loaded, failed);
   }
 
@@ -683,41 +850,51 @@ export function startShell(electron, options) {
   async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
     await ensureEnv();
     if (context.quitting) return { started: false, code: 'STOPPED' };
-    const needsUpdater = context.updater === null && typeof options.resolveUpdater === 'function';
-    if (context.iamDisplayName === null || context.allowedHttpOrigin === null || needsUpdater) {
-      try {
-        const { directory } = locateEnterpriseAssets({ candidates: assetsCandidates });
-        context.iamDisplayName ??= readDesktopPresentation(directory).iamDisplayName;
-        context.allowedHttpOrigin ??= readDesktopIamPolicy(directory).allowedHttpOrigin;
-        if (needsUpdater) context.updater = await options.resolveUpdater(directory);
-      } catch {
-        // Optional package settings do not block an already-initialized workspace.
-      }
+    // The profile check begins now. It runs beside the update answer, and the
+    // one made after a first run is the same check: neither is waited for twice.
+    if (typeof verifyWorkspace === 'function') startWorkspaceVerification();
+    let check = null;
+    let checked;
+    try {
+      await prepareUpdater();
       if (context.quitting) return { started: false, code: 'STOPPED' };
+      // Update actions are offered from here on: a setup that is still running has none.
+      context.updaterReachable = true;
+      refreshTray();
+      checked = checkedUpdate === undefined ? await checkBeforeWorkspace() : checkedUpdate;
+      if (context.quitting) return { started: false, code: 'STOPPED' };
+      if (checked?.status === 'available' && checked.available?.force === true) {
+        void stageDownloadedUpdate();
+        return null;
+      }
+      if (advanceStep) updateStatusStep(3);
+      // The start that goes ahead takes the check made for it.
+      check = context.workspaceVerify;
+      context.workspaceVerify = null;
+    } finally {
+      // A start that did not take the check will never read it: it is ended, and
+      // the next start checks again.
+      dropWorkspaceVerification();
     }
-    if (context.updatePreferences === null && context.updater) {
-      context.updatePreferences = createUpdateNoticeState({
-        path: options.updateStatePath,
-        scope: context.updater.getScopeKey?.(),
-        currentVersion: context.updater.getState?.().currentVersion,
-        now,
-        processRunning: options.updateProcessRunning,
-      });
-    }
-    const checked = checkedUpdate === undefined ? await checkBeforeWorkspace() : checkedUpdate;
-    if (context.quitting) return { started: false, code: 'STOPPED' };
-    if (checked?.status === 'available' && checked.available?.force === true) {
-      void stageDownloadedUpdate();
-      return null;
-    }
-    if (advanceStep) updateStatusStep(3);
 
     context.runtimeStopAttempted = null;
+    const runtimeStart = performance.now();
     context.runtime = createRuntime({
       ...options.runtimeOptions,
       beforeStart: async (signal) => {
-        const verified = await verifyWorkspace?.(signal);
+        // The runtime's stop still ends the check, as it did when the runtime ran the check itself.
+        const abort = () => check?.controller.abort();
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
+        let outcome;
+        try {
+          outcome = check === null ? undefined : await check.promise;
+        } finally {
+          signal.removeEventListener('abort', abort);
+        }
+        if (outcome !== undefined && !outcome.ok) throw outcome.error;
         signal.throwIfAborted();
+        const verified = outcome?.value;
         const discarded = await discardRestoredDeliverySecret({
           candidates: assetsCandidates, markerPath, profile, profileDir: resolvedProfileDir(),
           credentialStoreUsesDefaults: verified?.credentialStoreUsesDefaults, scriptExec: options.scriptExec, signal,
@@ -737,8 +914,10 @@ export function startShell(electron, options) {
     try {
       launch = await context.runtime.start();
     } catch (error) {
+      context.timings.runtimeMs = elapsedMs(runtimeStart);
       return handleWorkspaceStartFailure(error);
     }
+    context.timings.runtimeMs = elapsedMs(runtimeStart);
     log.info('workspace.serving', { origin: launch.origin });
     if (context.quitting) {
       await stopRuntimeBounded();
@@ -781,7 +960,14 @@ export function startShell(electron, options) {
   async function checkBeforeWorkspace() {
     const updater = context.updater;
     if (!updater || context.quitting) return null;
-    const checked = await updater.checkForUpdates();
+    // The check that began at boot is this start's answer while it is new, whether
+    // it is still under way or already in; an older one is left behind and the
+    // start asks again.
+    const prefetched = context.updatePrefetch;
+    context.updatePrefetch = null;
+    const checked = await (prefetched !== null && performance.now() - prefetched.at <= UPDATE_PREFETCH_MAX_AGE_MS
+      ? prefetched.promise
+      : requestUpdateCheck());
     const force = checked?.available?.force;
     log.info('update.check', {
       status: checked?.status ?? null,
@@ -858,7 +1044,7 @@ export function startShell(electron, options) {
   }
 
   async function runUpdateCheck({ manual = false } = {}) {
-    if (!context.updater || context.quitting || context.checkingUpdate || context.retryingUpdate || context.updateOperation) {
+    if (!context.updater || !context.updaterReachable || context.quitting || context.checkingUpdate || context.retryingUpdate || context.updateOperation) {
       return null;
     }
     if (!manual && (context.updateReady || context.updateAvailable || context.updateDownloading || context.updateForce || context.updateFeedback !== null)) {
@@ -867,7 +1053,7 @@ export function startShell(electron, options) {
     context.checkingUpdate = true;
     if (manual) refreshTray();
     try {
-      const checked = await context.updater.checkForUpdates();
+      const checked = await requestUpdateCheck();
       log.info('update.check', {
         status: checked?.status ?? null,
         ...(checked?.available?.version === undefined ? {} : { version: checked.available.version }),
@@ -1088,7 +1274,7 @@ export function startShell(electron, options) {
     if (required) showStatus({ state: 'failed', code: 'UPDATE_REQUIRED', reason: '正在检查强制更新。' });
     refreshTray();
     try {
-      const checked = required ? await checkBeforeWorkspace() : await context.updater.checkForUpdates();
+      const checked = required ? await checkBeforeWorkspace() : await requestUpdateCheck();
       if (context.quitting) return;
       if (!required) {
         if (checked?.status === 'available') {
@@ -1337,7 +1523,10 @@ export function startShell(electron, options) {
       if (context.quitting) return;
       const ready = await performFirstRun();
       if (!ready || context.quitting) return;
+      // A launcher left for later is registered while the workspace starts, as after a first run at boot.
+      const repair = reconcileDeferredCli();
       await startWorkspace({ advanceStep: true });
+      if (repair !== null) await repair;
     } catch (error) {
       if (context.quitting) return;
       if (context.runtime !== null) {
@@ -1373,6 +1562,7 @@ export function startShell(electron, options) {
   }
 
   async function boot() {
+    context.bootAt = performance.now();
     // First, so that a boot that stops anywhere below is placed after a start that was reached.
     log.info('app.start', {
       version: options.appVersion ?? null,
@@ -1389,22 +1579,41 @@ export function startShell(electron, options) {
     openWindow();
     refreshTray();
     showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
+    // The update check needs nothing but the package, so it is under way while the
+    // environment, a first run and the profile check proceed. Its answer is kept
+    // for the workspace start, which consults it before any workspace appears; no
+    // update is offered until then.
+    void prepareUpdater().then((updater) => {
+      if (updater !== null && !context.quitting) {
+        context.updatePrefetch = { at: performance.now(), promise: requestUpdateCheck() };
+        void context.updatePrefetch.promise.catch(() => {});
+      }
+    }, () => {});
     try {
+      const envStart = performance.now();
       await ensureEnv();
+      context.timings.envMs = elapsedMs(envStart);
       if (context.quitting) return { started: false, code: 'STOPPED' };
       const resolvedNeeded = requiresFirstRun();
       if (resolvedNeeded !== needed) {
         needed = resolvedNeeded;
         showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
+      let cliRepairPromise = null;
       if (needed) {
+        const firstRunStart = performance.now();
         const ready = await performFirstRun();
+        context.timings.firstRunMs = elapsedMs(firstRunStart);
         if (!ready && !context.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
+        // A launcher the first run left for later is registered while the workspace starts.
+        cliRepairPromise = reconcileDeferredCli();
       } else {
-        await repairCli();
+        // Reconcile the CLI launcher in parallel with workspace startup so daily launches do not stall on it.
+        cliRepairPromise = repairCli();
       }
       if (context.quitting) return { started: false, code: 'STOPPED' };
       const launch = await startWorkspace({ advanceStep: needed });
+      if (cliRepairPromise !== null) await cliRepairPromise;
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       if (launch.started === false) return launch;
       return { started: true, origin: launch.origin };
@@ -1428,6 +1637,10 @@ export function startShell(electron, options) {
     record(failureRecord({ at: now(), code, message: error?.message, service: context.runtime?.snapshot() }));
     log.error('app.fatal', { code, ...(error?.message === undefined ? {} : { message: error.message }) });
     context.quitting = true;
+    // No workspace will start from here: a check under way is ended, unless the
+    // first run is still waiting for it, and the boot's stages are told.
+    if (context.firstRunInstall === null) dropWorkspaceVerification();
+    tellTimings(code);
     stopPeriodicUpdateCheck();
     await iamLogin.cancel();
     // The service was asked to leave already, or it has left. The user is not
@@ -1741,7 +1954,8 @@ export function startShell(electron, options) {
       enabled: context.cliRepair === null && context.firstRunInstall === null && !context.quitting,
       click: () => void repairCli({ notify: true }),
     }];
-    const checkUpdate = context.updater && !context.updateForce && trayUpdate === null ? [{
+    // Update actions are offered once a workspace start has consulted the updater, not while a first run is still ahead.
+    const checkUpdate = context.updaterReachable && context.updater && !context.updateForce && trayUpdate === null ? [{
       label: context.checkingUpdate ? '正在检查更新…' : '检查更新',
       enabled: !context.checkingUpdate && !context.updateDownloading && !context.updateOperation && !context.retryingUpdate && !context.quitting,
       click: () => void runUpdateCheck({ manual: true }),
@@ -1827,6 +2041,9 @@ export function startShell(electron, options) {
     log.info('app.quit', { reason, firstRun: finishing !== null, runtime: context.runtime !== null });
     if (finishing !== null) showStatus({ state: 'finishing-setup' });
     context.quitting = true;
+    // A profile check that no workspace start will read is ended now. The one a
+    // first run is still waiting for is not: that run finishes with its answer.
+    const droppedVerification = finishing === null ? dropWorkspaceVerification() : null;
     stopPeriodicUpdateCheck();
     await iamLogin.cancel();
     if (finishing !== null) {
@@ -1835,6 +2052,14 @@ export function startShell(electron, options) {
       } catch (error) {
         showFailure(error);
       }
+    }
+    if (droppedVerification !== null) {
+      let timer = null;
+      const wait = new Promise((resolveWait) => {
+        timer = setTimeout(resolveWait, options.failureStopWaitMs ?? 5_000);
+      });
+      await Promise.race([droppedVerification, wait]);
+      clearTimeout(timer);
     }
     if (cliRepairing !== null) await cliRepairing;
     // The app leaves only once the web profile has. A stop that never completes keeps the app alive.
