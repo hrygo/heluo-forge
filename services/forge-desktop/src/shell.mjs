@@ -148,6 +148,7 @@ export function startShell(electron, options) {
   const probeIam = options.probeIam ?? defaultProbeIam;
   const log = options.log ?? silentShellLog();
   const now = options.now ?? (() => new Date());
+  const elapsedMs = (startedAt) => Math.round(performance.now() - startedAt);
 
   /** One entry in the log, when there is one; an entry that cannot be written is not a failure of the application. */
   function record(text) {
@@ -649,6 +650,11 @@ export function startShell(electron, options) {
         return;
       }
       log.info('workspace.loaded', { origin: launch.origin, status: responseCode });
+      log.debug('perf.stage', {
+        stage: 'workspace-load',
+        durationMs: elapsedMs(pageLoadStart),
+        ...(launch.bootStartedAt === undefined ? {} : { totalMs: elapsedMs(launch.bootStartedAt) }),
+      });
       present();
       afterLoad();
     }
@@ -676,11 +682,12 @@ export function startShell(electron, options) {
     webContents.on('did-finish-load', loaded);
     webContents.on('did-fail-load', navigationFailed);
     webContents.on('destroyed', stopObserving);
+    const pageLoadStart = performance.now();
     webContents.loadURL(launch.href).then(loaded, failed);
   }
 
   /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
-  async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
+  async function startWorkspace({ advanceStep = false, checkedUpdate, bootStartedAt } = {}) {
     await ensureEnv();
     if (context.quitting) return { started: false, code: 'STOPPED' };
     const needsUpdater = context.updater === null && typeof options.resolveUpdater === 'function';
@@ -704,7 +711,29 @@ export function startShell(electron, options) {
         processRunning: options.updateProcessRunning,
       });
     }
-    const checked = checkedUpdate === undefined ? await checkBeforeWorkspace() : checkedUpdate;
+    let checked;
+    let preflightVerify = null;
+    if (checkedUpdate === undefined && context.updater && typeof verifyWorkspace === 'function') {
+      const verifyController = new AbortController();
+      const verifyStart = performance.now();
+      const verifyPromise = Promise.resolve()
+        .then(() => verifyWorkspace(verifyController.signal))
+        .then(
+          (value) => {
+            log.debug('perf.stage', { stage: 'workspace-verify', durationMs: elapsedMs(verifyStart), parallel: true });
+            return { ok: true, value };
+          },
+          (error) => ({ ok: false, error }),
+        );
+      checked = await checkBeforeWorkspace();
+      if (context.quitting || (checked?.status === 'available' && checked.available?.force === true)) {
+        verifyController.abort();
+      } else {
+        preflightVerify = verifyPromise;
+      }
+    } else {
+      checked = checkedUpdate === undefined ? await checkBeforeWorkspace() : checkedUpdate;
+    }
     if (context.quitting) return { started: false, code: 'STOPPED' };
     if (checked?.status === 'available' && checked.available?.force === true) {
       void stageDownloadedUpdate();
@@ -713,10 +742,20 @@ export function startShell(electron, options) {
     if (advanceStep) updateStatusStep(3);
 
     context.runtimeStopAttempted = null;
+    const runtimeStart = performance.now();
     context.runtime = createRuntime({
       ...options.runtimeOptions,
       beforeStart: async (signal) => {
-        const verified = await verifyWorkspace?.(signal);
+        let verified;
+        if (preflightVerify !== null) {
+          const outcome = await preflightVerify;
+          if (!outcome.ok) throw outcome.error;
+          verified = outcome.value;
+        } else {
+          const verifyStart = performance.now();
+          verified = await verifyWorkspace?.(signal);
+          log.debug('perf.stage', { stage: 'workspace-verify', durationMs: elapsedMs(verifyStart), parallel: false });
+        }
         signal.throwIfAborted();
         const discarded = await discardRestoredDeliverySecret({
           candidates: assetsCandidates, markerPath, profile, profileDir: resolvedProfileDir(),
@@ -740,6 +779,11 @@ export function startShell(electron, options) {
       return handleWorkspaceStartFailure(error);
     }
     log.info('workspace.serving', { origin: launch.origin });
+    log.debug('perf.stage', {
+      stage: 'runtime-start',
+      durationMs: elapsedMs(runtimeStart),
+      ...(bootStartedAt === undefined ? {} : { bootMs: elapsedMs(bootStartedAt) }),
+    });
     if (context.quitting) {
       await stopRuntimeBounded();
       return { started: false, code: 'STOPPED' };
@@ -755,7 +799,7 @@ export function startShell(electron, options) {
       context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
     }
     refreshTray();
-    loadWorkspacePage(launch, () => {
+    loadWorkspacePage({ ...launch, bootStartedAt }, () => {
       confirmProfileStart();
       context.workspaceLoaded = true;
       updatePresentation();
@@ -781,6 +825,7 @@ export function startShell(electron, options) {
   async function checkBeforeWorkspace() {
     const updater = context.updater;
     if (!updater || context.quitting) return null;
+    const checkStart = performance.now();
     const checked = await updater.checkForUpdates();
     const force = checked?.available?.force;
     log.info('update.check', {
@@ -788,6 +833,7 @@ export function startShell(electron, options) {
       ...(checked?.available?.version === undefined ? {} : { version: checked.available.version }),
       ...(checked?.error == null ? {} : { code: checked.error.code ?? null }),
     });
+    log.debug('perf.stage', { stage: 'update-check', durationMs: elapsedMs(checkStart) });
     if (checked?.status !== 'available' || typeof force !== 'boolean' || context.quitting) return checked;
     context.updateVersion = checked.available.version ?? null;
     context.updateForce = force;
@@ -1373,6 +1419,7 @@ export function startShell(electron, options) {
   }
 
   async function boot() {
+    const bootStartedAt = performance.now();
     // First, so that a boot that stops anywhere below is placed after a start that was reached.
     log.info('app.start', {
       version: options.appVersion ?? null,
@@ -1390,21 +1437,26 @@ export function startShell(electron, options) {
     refreshTray();
     showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
     try {
+      const envStart = performance.now();
       await ensureEnv();
+      log.debug('perf.stage', { stage: 'env', durationMs: elapsedMs(envStart) });
       if (context.quitting) return { started: false, code: 'STOPPED' };
       const resolvedNeeded = requiresFirstRun();
       if (resolvedNeeded !== needed) {
         needed = resolvedNeeded;
         showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
+      let cliRepairPromise = null;
       if (needed) {
         const ready = await performFirstRun();
         if (!ready && !context.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
       } else {
-        await repairCli();
+        // Reconcile the CLI launcher in parallel with workspace startup so daily launches do not stall on it.
+        cliRepairPromise = repairCli();
       }
       if (context.quitting) return { started: false, code: 'STOPPED' };
-      const launch = await startWorkspace({ advanceStep: needed });
+      const launch = await startWorkspace({ advanceStep: needed, bootStartedAt });
+      if (cliRepairPromise !== null) await cliRepairPromise;
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       if (launch.started === false) return launch;
       return { started: true, origin: launch.origin };

@@ -140,7 +140,8 @@ async function main() {
   async function environmentForChildren() {
     const loginEnv = await readLoginEnvironment({
       env: process.env,
-      ask: ([shell, ...args]) => runCommand(shell, args, { timeout: 15_000 }),
+      ask: ([shell, ...args]) => runCommand(shell, args, { timeout: 5_000 }),
+      preferFast: true,
       onFailure: (failure) => SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', ...failure }),
     });
     loginPathVerified = process.platform === 'win32' || Object.hasOwn(loginEnv, 'PATH');

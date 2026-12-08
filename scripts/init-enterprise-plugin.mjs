@@ -1318,20 +1318,21 @@ const installedPackageDir = (profile, packageName = ENTRY_PACKAGE) => join(profi
  */
 function installedTreeSha256(dir) {
   const entries = [];
-  const walk = (current) => {
+  const walk = (current, relBase) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const path = join(current, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else if (entry.isFile()) entries.push({ path, kind: 'file' });
-      else if (entry.isSymbolicLink()) entries.push({ path, kind: 'link' });
-      else entries.push({ path, kind: 'other' });
+      const rel = relBase === '' ? entry.name : `${relBase}/${entry.name}`;
+      if (entry.isDirectory()) walk(path, rel);
+      else if (entry.isFile()) entries.push({ path, rel, kind: 'file' });
+      else if (entry.isSymbolicLink()) entries.push({ path, rel, kind: 'link' });
+      else entries.push({ path, rel, kind: 'other' });
     }
   };
-  walk(dir);
+  walk(dir, '');
   entries.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
   const hash = createHash('sha256');
-  for (const { path, kind } of entries) {
-    hash.update(`${kind}\0${relative(dir, path).split(sep).join('/')}\0`);
+  for (const { path, rel, kind } of entries) {
+    hash.update(`${kind}\0${rel}\0`);
     hash.update(kind === 'link' ? readlinkSync(path) : readFileSync(path));
     hash.update('\0');
   }
@@ -2241,8 +2242,11 @@ export async function verifyInstalledFoundation({ profile, dsh, env = process.en
     throw verifyFailure(`安装证据与 profile 当前的 ${ENTRY_PACKAGE} 不一致`);
   }
   if (runtimePatch !== undefined && (typeof runtimePatch !== 'string' || !isAbsolute(runtimePatch))) throw verifyFailure('桌面运行门禁补丁路径无效');
-  await verifyFoundationHost(cli, launch, env, foundation);
-  return verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, env, runtimePatch });
+  const [, verified] = await Promise.all([
+    verifyFoundationHost(cli, launch, env, foundation),
+    verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, env, runtimePatch }),
+  ]);
+  return verified;
 }
 
 function archivePathFor(profile, spec) {

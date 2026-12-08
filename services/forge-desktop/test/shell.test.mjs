@@ -5151,3 +5151,112 @@ test('recoverable FOUNDATION_TRANSACTION_LOCKED offers reset-setup and trips cir
   assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'retry-setup');
   assert.equal(fx.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), false);
 });
+
+test('startup runs update check, workspace verification, and daily CLI repair in parallel while logging perf stages at debug level', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') };
+  let repairStarted = false;
+  let verifyStarted = false;
+
+  const first = world(t, {
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    profileDir,
+    markerPath,
+    cliNode: join(root, 'resources', 'node'),
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      runInit: async () => ({ code: 0, result: { ok: true, status: 'installed', cli } }),
+      repairCli: async () => cli,
+    }),
+  });
+  assert.equal((await first.shell.outcome).started, true);
+
+  let verifyAbortedOnForce = false;
+  const checkGate = Promise.withResolvers();
+  const verifyGate = Promise.withResolvers();
+  const repairGate = Promise.withResolvers();
+  const perfLog = recordingLog({ level: 'debug' });
+  const daily = world(t, {
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    profileDir,
+    markerPath,
+    cliNode: join(root, 'resources', 'node'),
+    log: perfLog,
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      runInit: async () => assert.fail('daily start must not re-run installer'),
+      repairCli: async () => {
+        repairStarted = true;
+        await repairGate.promise;
+        return cli;
+      },
+    }),
+    updater: {
+      checkForUpdates: async () => {
+        await checkGate.promise;
+        return { status: 'idle', available: null };
+      },
+      downloadUpdate: async () => ({ status: 'idle' }),
+      applyUpdate: async () => ({ action: 'none' }),
+    },
+    verifyWorkspace: async () => {
+      verifyStarted = true;
+      await verifyGate.promise;
+      return { foundation: true };
+    },
+  });
+
+  // Wait a short macrotask so checkForUpdates, verifyWorkspace, and repairCli (after async loadInstaller) are all concurrently in flight.
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(verifyStarted, true, 'verifyWorkspace starts in parallel with checkForUpdates');
+  assert.equal(repairStarted, true, 'repairCli starts without waiting for workspace');
+  assert.equal(daily.processes.length, 0, 'dsh must not spawn until both check and verify settle');
+
+  checkGate.resolve();
+  verifyGate.resolve();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(daily.processes.length, 1, 'dsh spawns before slow repairCli finishes');
+
+  repairGate.resolve();
+  assert.equal((await daily.shell.outcome).started, true);
+  const perfStages = perfLog.entries
+    .filter(([level, event]) => level === 'debug' && event === 'perf.stage')
+    .map(([, , fields]) => fields.stage);
+  for (const expected of ['env', 'update-check', 'workspace-verify', 'runtime-start', 'workspace-load']) {
+    assert.ok(perfStages.includes(expected), `missing perf stage ${expected}`);
+  }
+
+  // Forced update aborts in-flight verifyWorkspace and never spawns dsh.
+  const forcedCheck = Promise.withResolvers();
+  const forced = world(t, {
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    profileDir,
+    markerPath,
+    updater: {
+      checkForUpdates: async () => {
+        await forcedCheck.promise;
+        return { status: 'available', available: { version: '2.0.0', force: true } };
+      },
+      downloadUpdate: async () => ({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } }),
+      applyUpdate: async () => ({ action: 'none' }),
+    },
+    verifyWorkspace: (signal) => new Promise((resolve) => {
+      signal.addEventListener('abort', () => {
+        verifyAbortedOnForce = true;
+        resolve({ foundation: false });
+      }, { once: true });
+    }),
+  });
+  await tick();
+  forcedCheck.resolve();
+  assert.deepEqual(await forced.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.equal(verifyAbortedOnForce, true);
+  assert.equal(forced.processes.length, 0);
+});
