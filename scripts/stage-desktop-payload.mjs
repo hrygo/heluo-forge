@@ -36,7 +36,8 @@
  * 用法：
  *   node scripts/stage-desktop-payload.mjs --output <dir> --dsh-tgz <path.tgz> \
  *     [--target <mac-arm64|mac-x64|win-x64|linux-x64|linux-arm64>] [--brand-dir <dir>] \
- *     [--employee-assets <dir>] [--pulsar-sdk <dir>] [--lock <runtime-lock.json>] [--max-dsh-bytes <n>] [--max-dsh-files <n>] [--json]
+ *     [--employee-assets <dir>] [--with-desktop-extensions] [--pulsar-sdk <dir>] [--lock <runtime-lock.json>]
+ *     [--max-dsh-bytes <n>] [--max-dsh-files <n>] [--json]
  */
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -199,6 +200,7 @@ export function parseArguments(argv) {
       continue;
     }
     if (argument === '--xiaoyuan-config-from-env') { options.xiaoyuanConfigFromEnv = true; continue; }
+    if (argument === '--with-desktop-extensions') { options.withDesktopExtensions = true; continue; }
     if (argument === '--json') {
       options.json = true;
       continue;
@@ -847,12 +849,12 @@ function stageStatusMark(brand, byPath, source, destination) {
   return stageSizedPng(brand, byPath, source, 256, destination, 'BRAND_MARK_SIZE_MISMATCH');
 }
 
-function stagePulsarSdk(source, resources, target) {
+function stagePulsarSdk(source, resources, target, lock) {
   const module = join(source, 'node_modules', 'pulsar-client');
   const manifest = join(module, 'package.json');
   const addon = join(module, 'lib', 'binding', 'pulsar.node');
-  if (!existsSync(manifest) || !existsSync(addon) || JSON.parse(readFileSync(manifest, 'utf8')).version !== '1.18.0') {
-    fail('PULSAR_SDK_INVALID', 'expected the Pulsar 1.18.0 binary distribution');
+  if (!existsSync(manifest) || !existsSync(addon) || JSON.parse(readFileSync(manifest, 'utf8')).version !== (lock?.version ?? '1.18.0')) {
+    fail('PULSAR_SDK_INVALID', 'expected the locked Pulsar binary distribution');
   }
   if (target === 'win-x64') {
     const bytes = readFileSync(addon);
@@ -860,12 +862,18 @@ function stagePulsarSdk(source, resources, target) {
     if (offset < 64 || offset + 6 > bytes.length || bytes.readUInt32LE(offset) !== 0x4550 || bytes.readUInt16LE(offset + 4) !== 0x8664) {
       fail('PULSAR_SDK_INVALID', 'the Pulsar addon is not Windows x64');
     }
+    if (sha256Hex(bytes) !== lock?.winX64?.nativeSha256) {
+      fail('PULSAR_SDK_INVALID', 'the Windows x64 Pulsar addon digest does not match runtime-lock.json');
+    }
   }
   cpSync(source, join(resources, PULSAR_SDK_DIR), { recursive: true });
 }
 
-export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, pulsarSdk, xiaoyuanEnv, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
+export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, pulsarSdk, xiaoyuanEnv, withDesktopExtensions, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
   const resolvedTarget = target ?? defaultStagingTarget();
+  if (withDesktopExtensions && (resolvedTarget !== 'win-x64' || !employeeAssets)) {
+    fail('ASSETS_INVALID', 'desktop extension staging requires Windows x64 employee assets');
+  }
   if (xiaoyuanEnv !== undefined && (resolvedTarget !== 'win-x64' || !employeeAssets || !pulsarSdk)) {
     fail('PULSAR_SDK_INVALID', 'Xiaoyuan staging requires Windows x64, employee assets and the Pulsar SDK');
   }
@@ -937,13 +945,13 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       const { packages } = JSON.parse(readFileSync(join(destination, MANIFEST_FILE), 'utf8'));
       const carriesXiaoyuan = Array.isArray(packages) && packages.some((pkg) => pkg?.name === '@heluo/forge-xiaoyuan');
       if (carriesXiaoyuan && pulsarSdk === undefined) fail('PULSAR_SDK_INVALID', 'the Xiaoyuan plugin requires --pulsar-sdk');
-      if (xiaoyuanEnv !== undefined) {
+      if (xiaoyuanEnv !== undefined || withDesktopExtensions) {
         const inspected = inspectEmployeePackage(destination);
         if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
-        if (carriesXiaoyuan) fail('ASSETS_INVALID', 'select one source for the Xiaoyuan plugin');
+        if (carriesXiaoyuan && xiaoyuanEnv !== undefined) fail('ASSETS_INVALID', 'select one source for the Xiaoyuan plugin');
         const buildDir = join(stagingDir, 'windows-extensions');
         addWindowsDesktopExtensions({ root: repoRoot, content: destination, staging: buildDir,
-          manifest: inspected.manifest, xiaoyuanEnv });
+          manifest: inspected.manifest, xiaoyuanEnv, withDesktopExtensions });
         rmSync(buildDir, { recursive: true, force: true });
         const updated = inspectEmployeePackage(destination);
         if (!updated.ok) fail('ASSETS_INVALID', updated.problems.join('; '));
@@ -963,7 +971,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       }
       assets = ASSETS_DIR;
     }
-    if (pulsarSdk !== undefined) stagePulsarSdk(resolve(pulsarSdk), resources, resolvedTarget);
+    if (pulsarSdk !== undefined) stagePulsarSdk(resolve(pulsarSdk), resources, resolvedTarget, lock.pulsar);
 
     // The engine's sources were left out: the package says where they are published instead.
     let sourceNotice = null;
@@ -1030,6 +1038,7 @@ async function main() {
     employeeAssets: options.employeeAssets,
     xiaoyuanEnv: options.xiaoyuanConfigFromEnv ? process.env : undefined,
     pulsarSdk: options.pulsarSdk,
+    withDesktopExtensions: options.withDesktopExtensions,
     lockPath: options.lock ?? join(repoRoot, DEFAULT_LOCK),
     repoRoot,
     maxDshBytes: options.maxDshBytes,

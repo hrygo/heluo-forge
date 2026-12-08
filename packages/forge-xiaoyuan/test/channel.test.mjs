@@ -18,7 +18,7 @@ const USER = '000007';
 const TOPIC = 'persistent://test/unit/requests';
 const RESPONSE_TOPIC = 'persistent://test/unit/responses';
 const DEPLOYMENT = { profiles: {
-  DEV: { apiBaseUrl: 'http://127.0.0.1:4100', brokerUrl: 'pulsar://127.0.0.1:6650',
+  DEV: { apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://127.0.0.1:6650',
     pulsarNamespace: 'test/dev', pulsarToken: 'synthetic-dev-token' },
   OA: { apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://broker-oa.corp.example:6651',
     pulsarNamespace: 'test/office', pulsarToken: 'synthetic-oa-token' },
@@ -121,7 +121,7 @@ async function fixture(t, options = {}) {
   if (options.enterpriseBundle) profile.startedBundles = ['@heluo/forge-enterprise'];
   await mkdir(profile.dir);
   const rawConfig = {
-    enabled: true, apiBaseUrl: 'http://127.0.0.1:4100', brokerUrl: 'pulsar://127.0.0.1:6650',
+    enabled: true, apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://127.0.0.1:6650',
     responseTopic: RESPONSE_TOPIC, botName: '测试机器人', sdkDirectory: directory, stateDirectory: directory,
     ...(options.fileUploadBaseUrl && { fileUploadBaseUrl: options.fileUploadBaseUrl }),
     ...(options.fileDeliveryTarget && { fileDeliveryTarget: options.fileDeliveryTarget }),
@@ -164,6 +164,7 @@ async function fixture(t, options = {}) {
   let service;
   const iam = {
     getSession: () => ({ signedIn, principal: { issuer: 'https://iam.corp.example', subject } }),
+    getAccessToken: async () => 'fixture-iam-access',
     getIdentityProfile: () => workNoAvailable ? { workNo: userId } : undefined,
   };
 
@@ -359,6 +360,7 @@ async function fixture(t, options = {}) {
         calls.push({ origin: url.origin, method: init.method, path: url.pathname, params: Object.fromEntries(url.searchParams) });
         const selected = init.method === 'POST' ? JSON.parse(init.body) : Object.fromEntries(url.searchParams);
         if (url.pathname.endsWith('/status') && !selected.botId) return new Response(null, { status: 400 });
+        assert.equal(init.headers.authorization, options.withoutIam ? undefined : 'Bearer fixture-iam-access');
         assert.match(selected.botId, /^[a-f\d-]{36}$/u);
         botId ??= selected.botId;
         assert.equal(selected.botId, botId);

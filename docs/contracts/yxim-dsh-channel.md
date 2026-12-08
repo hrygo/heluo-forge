@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-CHANNEL-001 |
 | 文档名称 | 小原AI助手与 DSH 远程协作方案及接口契约 |
-| 版本 | V0.37.6 |
+| 版本 | V0.37.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -333,7 +333,7 @@ Host 按回报产生顺序向 `aim-yai-bot-response` 发布。服务端多实例
 |---|---|---|
 | 每实例独立机器人身份、机器人登记与停用、结构化 @ 的真实字段、聊天可见范围及按原机器人署名回复 | 小原AI助手接入方与实施者 | G1，确定消息路由前 |
 | 真人发件人识别、登录态、跨节点会话序号分配与消息原子追加、原交办更新、按序补读聊天记录、机器人回复幂等写入及扫码入口 | 小原AI助手接入方与实施者 | G1，接口联调前 |
-| 绑定与状态查询接口的企业接入范围、`POST /binding` 的字段校验与机器人名称和描述的处理、业务方 `userId` 与小程序登录用户的人员映射 | 小原AI助手提供方与实施者 | G1，开放绑定前 |
+| 企业绑定接口的 HTTPS、IAM 受众、`401` 与 `403` 语义、`POST /binding` 字段校验及 `userId` 与小程序登录用户的人员映射 | 小原AI助手提供方与实施者 | G1，开放绑定前 |
 | 手机附件的上传记录、发件人使用权限、下载直链及其可用期，DSH Host 的文件服务可达性与原生附件接入 | 小原AI助手提供方与插件实施者 | G1 接口核验，G2 三端联调 |
 | Pulsar 网络、TLS、按「业务方 × 用户」的请求 Topic 与共享 `aim-yai-bot-response` / `bot-dlq`、`Shared` 订阅与重投、生产者重发去重及保留窗口、积压保留和 SDK 打包闭包。核验请求 Topic 的生产权限仅授予服务端。停用某机器人后在旧连接和重连时验证派发确实停止 | Pulsar 提供方、打包与实施者 | G1 配置；G2 三端联调 |
 | DSH 当前工作区识别与原生选择器、按选定工作区创建会话、请求与原生轮次关联、执行阶段与最终答复、原生追问与桌面核对 | 插件实施者 | G1 核验宿主接口，G2 实机验证 |
@@ -980,10 +980,10 @@ Host 发起绑定并查询扫码结果，手机端负责确认绑定。
 
 | 方法 | 路径 | 调用方 | 访问要求 | 用途 |
 |---|---|---|---|---|
-| `POST` | `/api/chat/bot/binding` | Host | 企业接入范围 | 发起绑定，未绑定时返回二维码内容 |
-| `GET` | `/api/chat/bot/binding/status` | Host | 企业接入范围 | **只读**轮询扫码结果；已绑定时给出 `topic` |
+| `POST` | `/api/chat/bot/binding` | Host | 企业模式使用 HTTPS 与 IAM Access Token | 发起绑定，未绑定时返回二维码内容 |
+| `GET` | `/api/chat/bot/binding/status` | Host | 企业模式使用 HTTPS 与 IAM Access Token | **只读**轮询扫码结果；已绑定时给出 `topic` |
 | `POST` | `/api/chat/bot/binding/confirm` | 小程序 | 用户登录 token | 扫码确认绑定 |
-| `POST` | `/api/chat/bot/binding/revoke` | Host | 企业接入范围，无请求凭据 | 解除绑定并尝试清理请求 Topic |
+| `POST` | `/api/chat/bot/binding/revoke` | Host | 企业模式使用 HTTPS 与 IAM Access Token | 解除绑定并尝试清理请求 Topic |
 
 GET 的业务参数放在 query，POST 的业务参数放在 JSON body。小程序在请求头传递用户登录凭据。JSON 使用 UTF-8。
 
@@ -996,7 +996,9 @@ GET 的业务参数放在 query，POST 的业务参数放在 JSON body。小程�
 
 Host 从企业接入网络调用绑定、状态查询和解绑接口。`userId` 取绑定页按 §3.1 确定的账号标识，`botId` 取 Host 为当前实例保存的编号。绑定和状态查询均支持可选的 `channel`。绑定请求在 JSON body 中另带机器人名称和可选描述，状态查询通过 query 传参。解绑的 JSON body 只包含两个标识。请求头可传 `X-Bot-Agent`，作为日志和审计中的业务方标识。
 
-绑定、状态查询和解绑接口均在企业接入范围内调用，Host 请求省略 token 和 `Authorization`。手机端的 `/api/chat/bot/binding/confirm` 继续使用用户登录态，服务端核对登录用户与绑定码对应的 `userId`。企业接入范围见[§5.1](#51-接入核验)。
+企业模式下，Host 在每次请求前调用 `ctx.iam.getAccessToken()`，通过 HTTPS 的 `Authorization: Bearer <iam-access-token>` 请求头发送访问令牌。服务端验证令牌的签发方、受众和有效期，再核对人员映射与请求的 `userId`，并检查 `botId` 对应的绑定归属。缺少或无效的令牌返回 `401`，归属不符返回 `403`。Pulsar 报文、二维码和日志均按业务字段生成。服务端鉴权与 IAM 受众配置按[§5.1](#51-接入核验)联调。
+
+小程序调用 `/api/chat/bot/binding/confirm` 时使用当前小程序登录态，服务端核对登录用户与绑定码对应的 `userId`。未装配企业账号组件的独立联调 Profile 使用手填工号流程，适用范围由部署方限制。
 
 Host 按环境配置连接 Pulsar，并沿用已配置的永久通道凭据重连。Pulsar 连接参数和共享回包 Topic 的提供方式在接入时核验。
 
@@ -1018,6 +1020,7 @@ Host 按环境配置连接 Pulsar，并沿用已配置的永久通道凭据重�
 POST /api/chat/bot/binding HTTP/1.1
 Host: im.corp.example
 Content-Type: application/json
+Authorization: Bearer <iam-access-token>
 X-Bot-Agent: meeting-room
 
 {
@@ -1083,6 +1086,7 @@ Query 参数 `userId`、`botId` 必填，`channel` 选填。请求头 `X-Bot-Age
 ```text
 GET /api/chat/bot/binding/status?userId=u-10086&botId=bot-jichu-dsh HTTP/1.1
 Host: im.corp.example
+Authorization: Bearer <iam-access-token>
 ```
 
 **已绑定**——`topic` 有值，业务方据此建立订阅（或重启后重新订阅）：
@@ -1203,12 +1207,13 @@ Host 核验身份和绑定、建立输入订阅，并确认所选工作区可用
 
 ### B.7 POST /binding/revoke 解绑
 
-Host 以 `Content-Type: application/json` 提交当前绑定的账号标识和本实例的机器人编号。`userId`、`botId` 均为必填非空白字符串。请求体包含这两个字段，请求头省略 token 和 `Authorization`。
+Host 以 `Content-Type: application/json` 提交当前绑定的账号标识和本实例的机器人编号。`userId`、`botId` 均为必填非空白字符串。企业模式按 §B.1 在请求头传递 IAM Access Token。
 
 ```http
 POST /api/chat/bot/binding/revoke HTTP/1.1
 Host: im.corp.example
 Content-Type: application/json
+Authorization: Bearer <iam-access-token>
 
 {"userId":"u-10086","botId":"bot-jichu-dsh"}
 ```

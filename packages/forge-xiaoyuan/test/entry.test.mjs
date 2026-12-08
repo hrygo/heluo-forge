@@ -264,7 +264,7 @@ test('连通性探测区分绑定接口响应和 Pulsar TCP 可达性', async ()
       { ok: true, httpStatus: 400 }, { ok: true },
     ]);
     bindingStatus = 401;
-    assert.deepEqual(await probeBinding(apiBaseUrl), { ok: false, httpStatus: 401 });
+    assert.deepEqual(await probeBinding(apiBaseUrl), { ok: true, httpStatus: 401 });
     assert.deepEqual(requests, Array(2).fill({ method: 'GET', url: '/api/chat/bot/binding/status', authorization: undefined }));
     assert.deepEqual(await probePulsar(clusterUrl), { ok: true, reachable: 2, total: 2 });
     await close(alternate);

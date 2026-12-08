@@ -90,6 +90,10 @@ function validUserId(value) {
   return populated(value) && value === value.trim() && value.length <= 128 && !/[\u0000-\u001f\u007f]/u.test(value);
 }
 
+function enterpriseBindingKey({ issuer, subject }, userId, botId) {
+  return digest([issuer, subject, userId, botId]);
+}
+
 export async function requireIdentity(config, getIam, getInstance) {
   if (!config.enabled) throw new ChannelError('DISABLED');
   const iam = getIam();
@@ -114,7 +118,7 @@ export async function requireIdentity(config, getIam, getInstance) {
   const { botId } = getInstance();
   return {
     userId, userIdSource: hasWorkNo ? 'workNo' : 'username', botId, botName: config.botName,
-    key: digest([issuer, subject, userId, botId]),
+    key: enterpriseBindingKey(current, userId, botId),
   };
 }
 
@@ -162,6 +166,28 @@ export function createBindingIdentity(config, { getIam, getLoader, getProfile, g
 
   return {
     allowed, candidate, read,
+    async accessToken(owner) {
+      const iam = getIam();
+      const principal = loggedIn(iam);
+      if (enterpriseBindingKey(principal, owner.userId, owner.botId) !== owner.key) {
+        throw new ChannelError('SIGN_IN_REQUIRED');
+      }
+      let token;
+      try {
+        token = await iam.getAccessToken?.();
+      } catch (cause) {
+        if (cause?.name !== 'IamError') throw cause;
+        if (cause.code === 'IAM_NOT_SIGNED_IN' || cause.code === 'IAM_REAUTH_REQUIRED') {
+          throw new ChannelError('SIGN_IN_REQUIRED');
+        }
+        throw new ChannelError('BINDING_TOKEN_UNAVAILABLE');
+      }
+      const latestIam = getIam();
+      if (latestIam !== iam || enterpriseBindingKey(loggedIn(latestIam), owner.userId, owner.botId) !== owner.key) {
+        throw new ChannelError('SIGN_IN_REQUIRED');
+      }
+      return token;
+    },
     async current() {
       if (!allowed()) return requireIdentity(config, getIam, getInstance);
       const owner = read();

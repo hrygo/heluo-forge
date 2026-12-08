@@ -6,6 +6,8 @@
 
 已绑定时可在同一设置页点击「解绑」并确认。解绑后可再次点击「连接手机」扫码绑定。
 
+企业账号模式的绑定服务使用 HTTPS。Host 从当前 DSH IAM 会话读取令牌，用于取码、查询绑定状态和解绑。企业服务端按 IAM 受众和账号归属校验请求。
+
 主 Agent 派出子任务时，手机可先看到派工状态和主 Agent 的进度说明。子任务结果交回主 Agent 汇总，同一次提问只交付一条最终回复。
 
 DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host 向原聊天上报卡片。有效答复交给当前原生等待项，等待结束时上报卡片关闭状态。小原AI助手端的卡片展示和提交待联调。
@@ -50,6 +52,8 @@ HELUO_XIAOYUAN_OA_CONFIG='{"apiBaseUrl":"http://bind-oa.corp.example:8080","brok
 将同名的两条 JSON 设为 GitHub `release-bundle` 的 Environment Secrets。每条 Secret 的值是对应环境的 JSON。Windows 作业核验员工包来源回执，在装配副本上用 `--xiaoyuan-config-from-env` 生成与企业底座匹配的小原插件包。安装后 Host 将私有配置导入 DSH 凭据服务。含该配置的 Windows 安装包只随草稿 Release 交付，持包者可读取其中的值。 [发布工作流](../../.github/workflows/release-bundle.yml)
 
 本地执行同一企业构建时，可将私有 JSON 文件传给 `--desktop-plugins-config`。文件顶层包含 `DEV`、`OA`，每项的四个字段同上，另可设置 `defaultEnvironment`。将配置文件及成品放在受控的仓库外目录。
+
+Windows x64 构建按锁文件安装 Pulsar npm 依赖，核对 Apache 原生归档和 `pulsar.node` 的摘要后装配。技能管理和专家智能体由 Windows 桌面装配选项单独选择。 [桌面运行时锁文件](../../services/forge-desktop/runtime-lock.json)
 
 Host 在实例数据目录生成并保存 `botId`，重启时复用。企业登录有效时，`userId` 优先取当前工号。工号不可用时使用 DSH 左下角显示的登录用户名。设置页会显示本次采用的值，扫码者在小原AI助手的 `userId` 须与之相同。只有当前 Profile 未装配企业账号组件时才开放手填工号。所有账号标识均保留前导零。
 

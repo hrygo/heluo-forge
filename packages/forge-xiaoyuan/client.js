@@ -27,6 +27,8 @@ window.__ModuleLoader__.load({
       workNo: '当前 DSH 登录没有可用的工号或用户名，请检查企业登录配置。',
       unknown: '上次任务的结果待核对。请在 DSH 会话中查看执行情况。',
       offline: '暂时无法建立连接。',
+      bindingHttps: '企业绑定需要使用 HTTPS 绑定服务地址。',
+      bindingToken: '无法获取企业绑定所需的登录令牌。',
       noWorkspace: '请选择可用的 DSH 工作区。',
       credential: '无法读取通道凭据，请检查插件配置。',
     };
@@ -52,6 +54,8 @@ window.__ModuleLoader__.load({
       workNo: 'Your DSH sign-in did not provide a usable employee ID or username.',
       unknown: 'The last task needs review. Open its session in DSH to check what ran.',
       offline: 'The connection is currently unavailable.',
+      bindingHttps: 'Enterprise pairing requires an HTTPS service address.',
+      bindingToken: 'Could not obtain an enterprise sign-in token for pairing.',
       noWorkspace: 'Select an available DSH workspace.',
       credential: 'Channel credentials are unavailable. Check the plugin configuration.',
     };
@@ -60,6 +64,7 @@ window.__ModuleLoader__.load({
       MANUAL_USER_REQUIRED: 'manualUserRequired', MANUAL_BINDING_EXISTS: 'manualBindingExists',
       OUTCOME_UNKNOWN: 'unknown', WORKSPACE_UNAVAILABLE: 'noWorkspace',
       CREDENTIALS_UNAVAILABLE: 'credential', DISABLED: 'disabled', BINDING_OFFLINE: 'offline',
+      BINDING_HTTPS_REQUIRED: 'bindingHttps', BINDING_TOKEN_UNAVAILABLE: 'bindingToken',
       BROKER_OFFLINE: 'offline', CONFIG_INVALID: 'environmentError', STORE_UNAVAILABLE: 'storageError',
     };
     const sectionStyle = { display: 'grid', gap: '12px', justifyItems: 'start', alignContent: 'start' };

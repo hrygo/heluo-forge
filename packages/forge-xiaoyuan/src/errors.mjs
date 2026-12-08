@@ -8,6 +8,8 @@ const MESSAGES = Object.freeze({
   MANUAL_BINDING_EXISTS: '该工号已有绑定，请解除原绑定后重新扫码',
   CREDENTIALS_UNAVAILABLE: '无法读取通道凭据或回复加密密钥',
   BINDING_OFFLINE: '无法连接小原AI助手绑定服务',
+  BINDING_HTTPS_REQUIRED: '企业绑定需要使用 HTTPS 绑定服务地址',
+  BINDING_TOKEN_UNAVAILABLE: '无法获取企业绑定所需的登录令牌',
   BINDING_REJECTED: '小原AI助手绑定请求被拒绝',
   BINDING_INVALID: '小原AI助手返回了不符合契约的绑定信息',
   SDK_UNAVAILABLE: '当前运行环境无法加载已核验的 Pulsar SDK',

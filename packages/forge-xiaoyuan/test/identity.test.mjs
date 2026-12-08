@@ -6,9 +6,29 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { validateConfig } from '../src/config.mjs';
-import { createInstance, requireIdentity } from '../src/identity.mjs';
+import { createBindingIdentity, createInstance, requireIdentity } from '../src/identity.mjs';
 
 const run = promisify(execFile);
+
+test('IAM 令牌刷新期间切换账号时丢弃该次令牌', async () => {
+  let subject = 'first-login';
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const iam = {
+    getSession: () => ({ signedIn: true, principal: { issuer: 'https://iam.corp.example', subject } }),
+    async getAccessToken() {
+      started.resolve();
+      return pending.promise;
+    },
+  };
+  const identity = createBindingIdentity({ enabled: true }, { getIam: () => iam, getInstance: () => ({ botId: 'bot' }) });
+  const owner = await identity.current();
+  const read = identity.accessToken(owner);
+  await started.promise;
+  subject = 'second-login';
+  pending.resolve('fixture-previous-session');
+  await assert.rejects(read, { code: 'SIGN_IN_REQUIRED' });
+});
 
 test('同一 Profile 的并发 Host 共用落盘编号，独立 Profile 取得不同编号', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'xiaoyuan-identity-'));

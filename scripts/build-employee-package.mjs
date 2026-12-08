@@ -89,7 +89,7 @@ export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
 const COMMIT = /^[0-9a-f]{40}$/u;
-const DESKTOP_EXTENSIONS = ['skills-manager', 'experts', 'xiaoyuan'];
+const DESKTOP_EXTENSIONS = ['skills-manager', 'experts'];
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -302,16 +302,17 @@ function buildDesktopExtension({ root, content, staging, version, role, xiaoyuan
   return { role, name, version, file: relative(content, file).split(sep).join('/'), sha256: sha256OfFile(file) };
 }
 
-function buildDesktopExtensions({ root, content, staging, version, xiaoyuan }) {
-  return DESKTOP_EXTENSIONS.map((role) => buildDesktopExtension({ root, content, staging, version, role, xiaoyuan }));
-}
-
 /** Extend the verified copy of the employee assets for a Windows installer. */
-export function addWindowsDesktopExtensions({ root, content, staging, manifest, xiaoyuanEnv }) {
+export function addWindowsDesktopExtensions({ root, content, staging, manifest, xiaoyuanEnv, withDesktopExtensions }) {
   const xiaoyuan = readXiaoyuanDeployment(undefined, xiaoyuanEnv, content);
+  const roles = withDesktopExtensions
+    ? DESKTOP_EXTENSIONS.filter((role) => !manifest.packages.some(({ role: installed }) => installed === role))
+    : [];
+  if (xiaoyuan) roles.push('xiaoyuan');
+  if (roles.length === 0) return;
   const version = manifest.packages.find(({ role }) => role === 'enterprise').version;
   if (typeof version !== 'string' || version === '') fail('DESKTOP_CONFIG_INVALID', 'the employee package must declare its enterprise base version');
-  const extensions = buildDesktopExtensions({ root, content, staging, version, xiaoyuan });
+  const extensions = roles.map((role) => buildDesktopExtension({ root, content, staging, version, role, xiaoyuan }));
   const updated = { ...manifest, packages: [...manifest.packages, ...extensions] };
   const body = stableJson(updated);
   writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), body);
@@ -484,7 +485,7 @@ export function buildEmployeePackage(input) {
       });
     }
     if (xiaoyuan !== undefined) {
-      packages.push(...buildDesktopExtensions({ root, content, staging, version: delivery.privateVersion, xiaoyuan }));
+      packages.push(buildDesktopExtension({ root, content, staging, version: delivery.privateVersion, role: 'xiaoyuan', xiaoyuan }));
     }
 
     const desktopUpdate = input.env !== undefined ? desktopUpdateConfigFromEnv(input.env) : null;

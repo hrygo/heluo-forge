@@ -32,7 +32,7 @@ export function createService(ctx, config, { report = () => {}, fetchRequest, co
   const channel = createChannel({
     config: activeConfig, runtime, report, now, drawQr, identity, keepAwake,
     openStore: (owner) => createStore({ ...location(owner), credentials: getCredentials() }),
-    api: createBindingApi(activeConfig, fetchRequest),
+    api: createBindingApi(activeConfig, fetchRequest, identity.accessToken),
     connect: connect ?? ((topic, owner, options) => createPulsarConnector({
       config: activeConfig, ...location(owner), getCredentials, getLocalToken: settings.activePulsarToken, report,
     })(topic, options)),

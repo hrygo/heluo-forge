@@ -453,10 +453,14 @@ jobs:
             sdk="$RUNNER_TEMP/xiaoyuan-pulsar-sdk"
             (
               unset HELUO_XIAOYUAN_DEV_CONFIG HELUO_XIAOYUAN_OA_CONFIG
-              npm install --prefix "$sdk" --ignore-scripts --no-audit --no-fund pulsar-client@1.18.0
-              cd "$sdk/node_modules/pulsar-client"
-              node ../@mapbox/node-pre-gyp/bin/node-pre-gyp install --fallback-to-build=false
-              node GenCertFile.js
+              mkdir -p "$sdk"
+              cp services/forge-desktop/pulsar-sdk/{package.json,package-lock.json} "$sdk/"
+              (cd "$sdk" && npm ci --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund)
+              archive="$RUNNER_TEMP/pulsar-win-x64.tgz"
+              url="$(node -p 'require("./services/forge-desktop/runtime-lock.json").pulsar.winX64.archiveUrl')"
+              curl --fail --silent --show-error --retry 2 --max-time 180 "$url" -o "$archive"
+              node scripts/prepare-windows-pulsar-sdk.mjs "$sdk" "$archive"
+              (cd "$sdk/node_modules/pulsar-client" && node GenCertFile.js)
             )
             options+=(--pulsar-sdk "$sdk" --xiaoyuan-config-from-env)
             site_eligibility=restricted-draft-only
@@ -466,6 +470,7 @@ jobs:
             --dsh-tgz "$DSH_TGZ" \
             --target win-x64 \
             --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            --with-desktop-extensions \
             "${options[@]}"
           printf 'site_eligibility=%s\n' "$site_eligibility" >> "$GITHUB_OUTPUT"
       - name: Stage the bundled runtime

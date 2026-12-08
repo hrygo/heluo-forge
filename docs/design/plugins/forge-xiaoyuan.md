@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-031 |
 | 文档名称 | 小原AI助手通道插件详细设计 |
-| 版本 | V0.27.4 |
+| 版本 | V0.27.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -18,6 +18,7 @@
 | 文件交付与桌面同步确认范围 | 2026-11-26，限小原AI助手创建的 DSH 会话，复用 `input`、`interaction`、`result`。文件列表随最终回包交付。 |
 | 文件交付确认 | 2026-12-07，小原AI助手通过云文档交付成品。 |
 | 桌面交付确认 | 2026-12-08，随 Windows 客户端交付插件归档，用户按需安装。插件页提供本地化名称和描述。 |
+| 绑定鉴权确认 | 2026-12-08，企业账号模式使用当前 DSH IAM 访问令牌校验取码、状态查询和解绑。 |
 | 确认日期 | 2026-11-26 |
 | 确认事项 | 独立插件交付，先完成本地开发与测试，再接测试服务联调。Host 生成实例机器人编号，企业登录优先使用工号，工号不可用时使用 DSH 登录用户名。Windows 通道绑定后默认阻止空闲休眠。正文 `delta` 与思考状态沿用最终回包外层字段，思考开始和结束分别使用 `reasoning_start`、`reasoning_end`。工具起止分别使用 `tool_call_start`、`tool_call_end`，同一次调用共用 `seqInToolCall`。设置页支持配置和测试绑定服务及 Pulsar 地址。Host 向共享回包 Topic 上报心跳，`expiresAt` 取发送时间加 30 秒。仅在当前 Profile 未装配企业账号组件时开放手填工号，扫码确认后建立订阅。每张卡片的打开、答复、关闭和重连重报共用 Host 生成的 `interactionId`。答复引用由原交办的 `requestId` 和 `interactionId` 组成。 |
 | 适用范围 | 需求基线 S10 与 issue #240 的通道插件开发 |
@@ -29,6 +30,8 @@
 `@heluo/forge-xiaoyuan` 由 `cordis.patch.yml` 装配进当前 DSH Profile，桌面端和 Web 端共用「设置 → 小原AI助手」。Host 处理 HTTP 绑定、Pulsar 连接、工作区选择与各聊天的交办队列。Client 显示 Host 快照并提交地址配置、连通性测试、扫码和工作区操作。企业交付中的账号与模型由 `@heluo/forge-enterprise` 提供。
 
 Windows 客户端随包校验小原插件归档，供用户按需安装。DSH 插件页通过归档中的中英文 `locale` 资源读取名称和描述。
+
+企业绑定调用前，Host 通过 IAM 获取当前登录主体的访问令牌，取令牌完成后复核主体并通过 HTTPS 请求头发送。服务端在校验 IAM 受众和人员映射后处理绑定。 [绑定身份契约](../../contracts/yxim-dsh-channel.md#b1-配置与身份)
 
 | 宿主接口 | 用途 |
 |---|---|
@@ -90,13 +93,13 @@ Host 通过 `SetThreadExecutionState` 持有系统空闲抑制，目标实机在
 
 设置页提供「开发网」和「办公网」，对应 `DEV` 与 `OA`。DSH 拥有者可选择已经配置的环境。Host 串行保存环境编号，重启后按所选环境建立连接。重启前的交办、回包和连接归属本次启动时的环境。
 
-每个环境包含绑定服务地址、Pulsar 地址、租户与命名空间、Pulsar Token。Host 通过 DSH 凭据服务读取两套配置。开发环境由本机私有配置提供。企业构建接收受控输入，将两套配置写入企业插件包的专用配置文件，目标 Host 启动时通过凭据服务导入。企业安装包的读取权限覆盖其中的全部配置值，按敏感制品管理。绑定地址支持 HTTP 和 HTTPS，Pulsar 支持单地址和同一协议的 Broker 列表。Host 结合环境的租户与命名空间生成 `aim-yai-bot-response` 的完整 Topic，请求 Topic 由绑定状态接口下发。 [插件配置说明](../../../packages/forge-xiaoyuan/README.md#安装与配置)
+每个环境包含绑定服务地址、Pulsar 地址、租户与命名空间、Pulsar Token。Host 通过 DSH 凭据服务读取两套配置。开发环境由本机私有配置提供。企业构建接收受控输入，将两套配置写入企业插件包的专用配置文件，目标 Host 启动时通过凭据服务导入。企业安装包的读取权限覆盖其中的全部配置值，按敏感制品管理。企业账号模式的绑定地址使用 HTTPS。独立联调 Profile 的绑定地址可使用 HTTP。Pulsar 支持单地址和同一协议的 Broker 列表。Host 结合环境的租户与命名空间生成 `aim-yai-bot-response` 的完整 Topic，请求 Topic 由绑定状态接口下发。 [插件配置说明](../../../packages/forge-xiaoyuan/README.md#安装与配置)
 
 已有单环境部署在尚未提供新版环境配置时沿用原 Profile 的保存记录与凭据。配置 DEV 或 OA 后，各环境的数据、绑定和订阅按环境与身份隔离。设置接口只传递环境编号和可用状态。
 
 设置页沿用 DSH 通用设置的主题和行式布局，左侧显示标签，右侧显示控件或状态，设置项之间用细线分隔。环境选择与「测试连接」在同一设置行。测试期间按钮显示「测试中…」，完成后在该行下方分别显示绑定服务和 Pulsar TCP 端口的结果。切换环境时清除上一次结果。
 
-「测试连接」对所选环境并行执行两项限时检查。Pulsar 探测每个 Broker 的 TCP 端口，至少一个端口可达时返回 `ok: true`。多地址时显示可达数与总数。Host 使用 `GET /api/chat/bot/binding/status` 探测绑定服务。收到预期的 HTTP `400` 时，绑定服务显示「可达」。收到其他 HTTP 响应时，显示异常提示和状态码。在线状态以绑定及 SDK 收发通道的实际结果为准。 [绑定状态接口](../../contracts/yxim-dsh-channel.md#b3-get-bindingstatus-轮询绑定结果)
+「测试连接」对所选环境并行执行两项限时检查。Pulsar 探测每个 Broker 的 TCP 端口，至少一个端口可达时返回 `ok: true`。多地址时显示可达数与总数。Host 使用 `GET /api/chat/bot/binding/status` 探测绑定服务。探测不携带 IAM 令牌。收到预期的 HTTP `400` 或 `401` 时，绑定服务显示「可达」。收到其他 HTTP 响应时，显示异常提示和状态码。在线状态以绑定及 SDK 收发通道的实际结果为准。 [绑定状态接口](../../contracts/yxim-dsh-channel.md#b3-get-bindingstatus-轮询绑定结果)
 
 Host 的 `POST /api/forge-xiaoyuan/bind` 向当前 DSH 拥有者返回连接诊断。`details.stage` 标出失败操作，如 `bindingStatus`、`createClient`、`createProducer`、`subscribe` 或 `send`。上游 HTTP 调用失败时，`upstreamStatus` 记录收到的状态码。Pulsar SDK 返回已识别的错误时，`pulsarResult` 保留其固定名称。
 
@@ -450,3 +453,12 @@ Host 在 `result.data.files` 中提供每份成品的显示名和访问地址，
 | 回归 | 四项定向用例通过，约 1.9 秒。覆盖首启安装技能管理、保留小原归档校验，以及中英文插件标题、描述和详情随包交付。 |
 | 宿主 | macOS arm64 的 DSH `0.2.2-rc.5` 从新建归档读取中英文标题、描述和图标。Windows 成品首启及插件页面实机待验。 |
 | 全仓检查 | `pnpm check` 通过，7,291 项通过、39 项跳过，约 67 秒。 |
+
+### 2026-12-08 企业绑定鉴权与 Windows SDK 验证
+
+| 验证层级 | 结果 |
+|---|---|
+| 旧版对照 | 四项定向用例在修订前失败，分别复现企业绑定未传令牌、企业调用未拒绝 HTTP、扩展随小原配置联动及原生库摘要变化仍可装配。 |
+| 回归 | 六项定向用例通过，约 1.2 秒。覆盖取码、查状态、解绑的 IAM 鉴权和账号切换，核对探测、摘要校验、扩展独立装配和随包凭据保留。 |
+| 制品 | 按锁文件安装 npm 依赖，核对官方 Windows x64 归档 SHA-512 和原生库 SHA-256。篡改归档在解包前被拒绝。Windows 加载原生库、企业 HTTPS 与 IAM 归属校验待实机联调。 |
+| 全仓检查 | `pnpm check` 复跑通过，7,295 项通过、39 项跳过，约 67 秒。 |

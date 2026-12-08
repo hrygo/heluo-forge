@@ -79,6 +79,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   });
   const staged = inspectEmployeePackage(desktopAssets);
   assert.equal(staged.ok, true, staged.problems?.join('，'));
+  assert.deepEqual(staged.manifest.packages.map(({ role }) => role), ['enterprise', 'xiaoyuan']);
   assert.deepEqual(readFileSync(manifestFile), originalManifest);
   assert.deepEqual(readFileSync(join(source.output, 'SHA256SUMS')), originalSums);
   const plugin = staged.manifest.packages.find((entry) => entry.role === 'xiaoyuan');
@@ -106,12 +107,23 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   assert.match(patch, /defaultEnvironment: "OA"/u);
   for (const secret of [...Object.values(DEV), ...Object.values(OA)]) assert.ok(!publicMetadata.includes(secret));
 
+  const extensionsOnly = join(out, 'extensions-only');
+  cpSync(source.output, extensionsOnly, { recursive: true });
+  addWindowsDesktopExtensions({
+    root, content: extensionsOnly, staging: join(out, 'standard-extensions'),
+    manifest: sourceInspection.manifest, withDesktopExtensions: true,
+  });
+  const standard = inspectEmployeePackage(extensionsOnly);
+  assert.equal(standard.ok, true, standard.problems?.join('，'));
+  assert.deepEqual(standard.manifest.packages.map(({ role }) => role), ['enterprise', 'skills-manager', 'experts']);
+
   const legacyConfig = join(out, 'legacy-xiaoyuan.json');
   writeFileSync(legacyConfig, JSON.stringify({
     apiBaseUrl: DEV.apiBaseUrl, brokerUrl: DEV.brokerUrl, pulsarNamespace: DEV.pulsarNamespace,
     fileUploadBaseUrl: 'https://legacy-files.corp.example',
   }));
   const legacy = buildEmployeePackage({ ...options, output: join(out, 'legacy'), desktopPluginsConfig: legacyConfig });
+  assert.deepEqual(legacy.packages.map(({ role }) => role), ['enterprise', 'xiaoyuan']);
   const legacyPlugin = legacy.packages.find(({ role }) => role === 'xiaoyuan');
   const legacyEntries = readBundleEntries(join(legacy.output, legacyPlugin.file), { withContent: true });
   const legacyPatch = legacyEntries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
