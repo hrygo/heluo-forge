@@ -1,9 +1,11 @@
 import type { RootView } from "./types.js";
 
-/** 对话入口向技能管理页面发起的请求：定位到一个技能，或只打开面板。 */
+/** 对话入口向技能管理页面发起的请求：定位到一个技能、技能仓库/回收站，或只打开面板。 */
 export type ManagerNavigationTarget =
   | { tab: "local"; name: string; scope?: "user" | "project"; workspace?: string; source?: string }
   | { tab: "enterprise"; name: string }
+  | { tab: "git"; name?: string }
+  | { tab: "trash"; name?: string }
   | { tab: "panel" };
 
 export interface ManagerNavigationRequest {
@@ -19,6 +21,8 @@ export interface ManagerNavigationRequest {
 export type ManagerNavigationPlan =
   | { tab: "user" | "project"; name: string; source: string; workspace?: string }
   | { tab: "repositories"; search: { query: string; nonce: number } }
+  | { tab: "git-repos" }
+  | { tab: "trash" }
   /** 只打开面板：页签不变，清掉企业库搜索与定位高亮。 */
   | { tab: "unchanged"; reset: { nonce: number } };
 
@@ -36,6 +40,8 @@ export function navigationPlan(request: ManagerNavigationRequest | null): Manage
   if (!request) return null;
   const target = request.target;
   if (target.tab === "panel") return { tab: "unchanged", reset: { nonce: request.seq } };
+  if (target.tab === "git") return { tab: "git-repos" };
+  if (target.tab === "trash") return { tab: "trash" };
   const name = typeof target.name === "string" ? target.name.trim() : "";
   if (!name) return null;
   if (target.tab === "enterprise") return { tab: "repositories", search: { query: name, nonce: request.seq } };

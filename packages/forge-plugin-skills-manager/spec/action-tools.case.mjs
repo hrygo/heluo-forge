@@ -1,0 +1,424 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import {
+  ACTION_TOOL_NAMES,
+  CONFIRM_CODES,
+  CONFIRM_LABELS,
+  actionRowMeta,
+  buildActionTools,
+  installActionTools,
+} from '../lib/action-tools.js';
+import { buildQueryTools, queryRowMeta } from '../lib/query-tools.js';
+import { createGitRepoClient, defaultGitRunner } from '../lib/git-repos.js';
+import { createInstallationManager } from '../lib/installations.js';
+import { createInstallOperations } from '../lib/install-operations.js';
+import { createNacosClient } from '../lib/nacos.js';
+import { fakeNacos, nacosConfig, useNacosEnvironment } from './fixtures/nacos.mjs';
+
+const execFileAsync = promisify(execFile);
+
+async function runHostGit(cwd, args) {
+  await execFileAsync('git', args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test Author',
+      GIT_AUTHOR_EMAIL: 'skills-manager-test',
+      GIT_COMMITTER_NAME: 'Test Author',
+      GIT_COMMITTER_EMAIL: 'skills-manager-test',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    },
+  });
+}
+
+async function createRepoFixture(baseDir, files) {
+  const workDir = join(baseDir, 'work');
+  const bareDir = join(baseDir, 'remote.git');
+  await mkdir(workDir, { recursive: true });
+  await runHostGit(baseDir, ['init', '--bare', '-b', 'main', bareDir]);
+  await runHostGit(workDir, ['init', '-b', 'main']);
+  for (const [relPath, content] of Object.entries(files)) {
+    const dest = join(workDir, ...relPath.split('/'));
+    await mkdir(join(dest, '..'), { recursive: true });
+    await writeFile(dest, content);
+  }
+  await runHostGit(workDir, ['add', '-A']);
+  await runHostGit(workDir, ['commit', '-m', 'v1']);
+  await runHostGit(workDir, ['remote', 'add', 'origin', bareDir]);
+  await runHostGit(workDir, ['push', 'origin', 'main']);
+  return {
+    bareDir,
+    async commitUpdate(updates, removals = []) {
+      for (const rel of removals) await rm(join(workDir, ...rel.split('/')), { force: true });
+      for (const [rel, content] of Object.entries(updates)) {
+        const dest = join(workDir, ...rel.split('/'));
+        await mkdir(join(dest, '..'), { recursive: true });
+        await writeFile(dest, content);
+      }
+      await runHostGit(workDir, ['add', '-A']);
+      await runHostGit(workDir, ['commit', '-m', 'v2']);
+      await runHostGit(workDir, ['push', 'origin', 'main']);
+    },
+  };
+}
+
+function makeEnv(t, options = {}) {
+  useNacosEnvironment(t);
+  return (async () => {
+    const root = await mkdtemp(join(tmpdir(), 'forge-action-tools-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const dshHome = join(root, 'dsh');
+    const userHome = join(root, 'user');
+    const projectDir = join(root, 'proj');
+    await mkdir(projectDir, { recursive: true });
+    await mkdir(join(userHome, '.codex', 'skills', 'codex-readonly'), { recursive: true });
+    await writeFile(
+      join(userHome, '.codex', 'skills', 'codex-readonly', 'SKILL.md'),
+      '---\nname: codex-readonly\ndescription: Read-only external skill\n---\nBody',
+    );
+    process.env.DSH_HOME = dshHome;
+    process.env.HOME = process.env.USERPROFILE = userHome;
+
+    const local = await import('../lib/core.js');
+    const repoFix = await createRepoFixture(root, {
+      'skills/reviewer/SKILL.md': '---\nname: git-reviewer\ndescription: Git review helper\n---\n\n# Reviewer v1',
+      'skills/reviewer/rules.txt': 'v1-rules',
+    });
+    const remoteUrl = 'https://github.com/corp-org/demo-skills.git';
+    const runner = async (args, cwd, opts) => {
+      const rewritten = ['-c', 'protocol.file.allow=always', ...args.map(a => (a === remoteUrl ? repoFix.bareDir : a))];
+      return defaultGitRunner(rewritten, cwd, opts);
+    };
+
+    const operations = createInstallOperations();
+    const gitRepos = createGitRepoClient(undefined, { managerHomePath: local.managerHomePath, signal: operations.signal, runner });
+    const nacosFix = fakeNacos();
+    const nacos = createNacosClient(nacosConfig, nacosFix.fetcher);
+    const installations = createInstallationManager({
+      local,
+      log() {},
+      registeredWorkspaces: () => [projectDir],
+      getPresetRoots: async () => [],
+    });
+
+    // Seed one subscribed + scanned Git repository
+    const admitted = gitRepos.parseAndAdmit({ url: 'https://github.com/corp-org/demo-skills' });
+    const repo = await installations.addRepository(admitted.source, admitted.id);
+    const begin = await installations.beginRepositoryRefresh(repo.id);
+    const scanned = await gitRepos.fetchAndScan(begin.repo);
+    await installations.commitRepositoryRefresh(repo.id, begin.version, {
+      ok: true,
+      commit: scanned.commit,
+      skills: scanned.skills,
+      commitStage: () => gitRepos.commitStage(repo.id, scanned.commit, scanned.stageDir),
+      discardStage: () => gitRepos.discardStage(scanned.stageDir),
+    });
+
+    const asked = [];
+    let afterWrites = 0;
+    const roots = options.roots ?? [{ id: 'root-session' }];
+    const services = new Map([
+      ['agents', { list: () => roots, roots: () => roots, get: id => roots.find(r => r.id === id) }],
+      ['workspaceRegistry', { list: () => [{ path: projectDir }] }],
+    ]);
+    if (options.userQuestions !== null) {
+      services.set('userQuestions', options.userQuestions ?? {
+        async ask(req) {
+          asked.push(req);
+          const q = req.questions[0];
+          const chosen = typeof options.choose === 'function' ? await options.choose(req) : (options.choice ?? q.options[0].label);
+          return { answers: [{ id: q.id, selected: [chosen] }] };
+        },
+      });
+    }
+    const ctx = {
+      get: key => services.get(key),
+      effect() {},
+      logger: { warn() {} },
+    };
+    const providers = {
+      getPresetRootsCached: async () => [],
+      afterWrite() { afterWrites++; },
+    };
+
+    const built = buildActionTools(ctx, {
+      local,
+      nacos,
+      gitRepos,
+      installations,
+      operations,
+      providers,
+      log() {},
+      confirmTimeoutMs: options.confirmTimeoutMs,
+    }, {
+      projectCwds: () => [projectDir],
+      registeredWorkspaces: () => [projectDir],
+    });
+    const tools = Object.fromEntries(built.definitions.map(def => [def.name, def]));
+    const queryTools = Object.fromEntries(
+      buildQueryTools(
+        { local, nacos, git: installations, presetRoots: async () => [] },
+        { projectCwds: () => [projectDir] },
+      ).map(def => [def.name, def]),
+    );
+
+    t.after(() => built.dispose());
+
+    return {
+      root, dshHome, userHome, projectDir, local, repoId: repo.id, repoFix, gitRepos, installations,
+      asked, tools, queryTools, built,
+      get afterWrites() { return afterWrites; },
+      exec: (overrides = {}) => ({
+        agent: { id: 'root-session' },
+        signal: new AbortController().signal,
+        ...overrides,
+      }),
+    };
+  })();
+}
+
+test('skills_search & skills_detail 支持 git 范围检索已订阅仓库的本地缓存', async t => {
+  const env = await makeEnv(t);
+  const res = await env.queryTools.skills_search.execute({ scope: 'git', query: 'reviewer' }, env.exec());
+  assert.equal(res.ok, true);
+  assert.equal(res.scopes.length, 1);
+  assert.equal(res.scopes[0].scope, 'git');
+  assert.equal(res.scopes[0].items.length, 1);
+  assert.equal(res.scopes[0].items[0].name, 'git-reviewer');
+  assert.equal(res.scopes[0].items[0].repoId, env.repoId);
+  assert.equal(res.scopes[0].items[0].path, 'skills/reviewer');
+
+  const meta = queryRowMeta('skills_search', res);
+  assert.equal(meta.kind, 'search');
+  assert.equal(meta.items[0].where, 'git');
+  assert.equal(meta.items[0].label, 'corp-org/demo-skills');
+
+  const detail = await env.queryTools.skills_detail.execute(
+    { name: 'git-reviewer', source: 'git', repoId: env.repoId, path: 'skills/reviewer' },
+    env.exec(),
+  );
+  assert.equal(detail.ok, true);
+  assert.equal(detail.source, 'git');
+  assert.ok(detail.body.includes('Reviewer v1'));
+  assert.ok(detail.files.includes('rules.txt'));
+});
+
+test('skills_install 企业库三选一确认：安装并启用 vs 仅安装停用 vs 取消，且同名冲突不弹卡', async t => {
+  // 1) 取消不落盘
+  const envCancel = await makeEnv(t, { choice: CONFIRM_LABELS.cancel });
+  const cancelled = await envCancel.tools.skills_install.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.0.0' },
+    envCancel.exec(),
+  );
+  assert.equal(cancelled.ok, false);
+  assert.equal(cancelled.reason, CONFIRM_CODES.DENIED);
+  assert.equal(envCancel.asked.length, 1);
+  assert.equal(envCancel.afterWrites, 0);
+  const rowCancelled = actionRowMeta('skills_install', cancelled);
+  assert.equal(rowCancelled.status, 'cancelled');
+
+  // 2) 安装并启用
+  const envEnable = await makeEnv(t, { choice: CONFIRM_LABELS.installAndEnable });
+  const installed = await envEnable.tools.skills_install.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.0.0', target: 'global' },
+    envEnable.exec(),
+  );
+  assert.equal(installed.ok, true);
+  assert.equal(installed.enabled, true);
+  assert.equal(envEnable.afterWrites, 1);
+  const state1 = await envEnable.local.state();
+  assert.equal(state1.roots.find(r => r.key === 'dsh').skills.find(s => s.name === 'example-skill').enabled, true);
+
+  // 同名冲突提前拦截，不弹确认卡
+  const conflict = await envEnable.tools.skills_install.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.0.0', target: 'global' },
+    envEnable.exec(),
+  );
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.reason, 'error.repo.conflict');
+  assert.equal(envEnable.asked.length, 1, '同名冲突不得再弹确认卡');
+
+  // 3) 仅安装（保持停用）
+  const envDisabled = await makeEnv(t, { choice: CONFIRM_LABELS.installOnly });
+  const installedDisabled = await envDisabled.tools.skills_install.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.0.0', target: 'global' },
+    envDisabled.exec(),
+  );
+  assert.equal(installedDisabled.ok, true);
+  assert.equal(installedDisabled.enabled, false);
+  const state2 = await envDisabled.local.state();
+  assert.equal(state2.roots.find(r => r.key === 'dsh').skills.find(s => s.name === 'example-skill').enabled, false);
+});
+
+test('skills_install (Git -> 项目) + skills_toggle + skills_update (含本地修改备份与回退) + skills_uninstall (进回收站)', async t => {
+  const env = await makeEnv(t, {
+    choose: req => (req.questions[0].id === 'skills-manager-install' ? CONFIRM_LABELS.installAndEnable : CONFIRM_LABELS.confirm),
+  });
+
+  // 1) 从 Git 技能仓库安装到已登记项目并启用
+  const inst = await env.tools.skills_install.execute(
+    { source: 'git', repoId: env.repoId, path: 'skills/reviewer', target: 'project' },
+    env.exec(),
+  );
+  assert.equal(inst.ok, true);
+  assert.equal(inst.scope, 'project');
+  assert.equal(inst.enabled, true);
+  assert.equal(await readFile(join(env.projectDir, '.dsh', 'skills', 'git-reviewer', 'rules.txt'), 'utf8'), 'v1-rules');
+
+  // 2) skills_toggle 停用 -> 再次停用无变更（不弹卡）
+  const askBeforeToggle = env.asked.length;
+  const disabled = await env.tools.skills_toggle.execute(
+    { name: 'git-reviewer', enabled: false },
+    env.exec(),
+  );
+  assert.equal(disabled.ok, true);
+  assert.equal(disabled.changed, true);
+  assert.equal(disabled.enabled, false);
+  assert.equal(env.asked.length, askBeforeToggle + 1);
+
+  const noopToggle = await env.tools.skills_toggle.execute(
+    { name: 'git-reviewer', enabled: false },
+    env.exec(),
+  );
+  assert.equal(noopToggle.ok, true);
+  assert.equal(noopToggle.changed, false);
+  assert.equal(env.asked.length, askBeforeToggle + 1, '状态未变不重复弹确认卡');
+
+  // 3) 推送 v2 并刷新仓库，同时本地修改 rules.txt -> skills_update 确认卡片展示差异与本地修改警告
+  await env.repoFix.commitUpdate({
+    'skills/reviewer/SKILL.md': '---\nname: git-reviewer\ndescription: Git review helper v2\n---\n\n# Reviewer v2',
+    'skills/reviewer/rules.txt': 'v2-rules',
+    'skills/reviewer/extra.txt': 'added-file',
+  });
+  const begin = await env.installations.beginRepositoryRefresh(env.repoId);
+  const scanned = await env.gitRepos.fetchAndScan(begin.repo);
+  await env.installations.commitRepositoryRefresh(env.repoId, begin.version, {
+    ok: true,
+    commit: scanned.commit,
+    skills: scanned.skills,
+    commitStage: () => env.gitRepos.commitStage(env.repoId, scanned.commit, scanned.stageDir),
+    discardStage: () => env.gitRepos.discardStage(scanned.stageDir),
+  });
+  await writeFile(join(env.projectDir, '.dsh', 'skills', 'git-reviewer', 'rules.txt'), 'local-custom');
+
+  const updated = await env.tools.skills_update.execute(
+    { repoId: env.repoId, path: 'skills/reviewer', action: 'update', target: 'project' },
+    env.exec(),
+  );
+  assert.equal(updated.ok, true);
+  assert.equal(updated.action, 'update');
+  const updateCard = env.asked.at(-1).questions[0];
+  assert.ok(updateCard.detail.includes('检测到本地修改'));
+  assert.ok(updateCard.detail.includes('extra.txt'));
+  assert.equal(await readFile(join(env.projectDir, '.dsh', 'skills', 'git-reviewer', 'rules.txt'), 'utf8'), 'v2-rules');
+
+  // 4) 回退到上一版（本地修改备份）
+  const rolled = await env.tools.skills_update.execute(
+    { repoId: env.repoId, path: 'skills/reviewer', action: 'rollback', target: 'project' },
+    env.exec(),
+  );
+  assert.equal(rolled.ok, true, JSON.stringify(rolled));
+  assert.equal(rolled.action, 'rollback');
+  assert.equal(await readFile(join(env.projectDir, '.dsh', 'skills', 'git-reviewer', 'rules.txt'), 'utf8'), 'local-custom');
+
+  // 5) 卸载进回收站（不永久删除）
+  const uninstalled = await env.tools.skills_uninstall.execute({ name: 'git-reviewer' }, env.exec());
+  assert.equal(uninstalled.ok, true, JSON.stringify(uninstalled));
+  assert.equal(uninstalled.where, 'trash');
+  const trash = await env.local.listTrash();
+  assert.equal(trash.length, 1);
+  assert.equal(trash[0].name, 'git-reviewer');
+
+  // 6) 只读外部来源（Codex）拒绝卸载且不弹卡
+  const askBeforeRo = env.asked.length;
+  const ro = await env.tools.skills_uninstall.execute({ name: 'codex-readonly', source: 'codex' }, env.exec());
+  assert.equal(ro.ok, false);
+  assert.equal(ro.reason, 'error.root.readonly');
+  assert.equal(env.asked.length, askBeforeRo);
+});
+
+test('确认网关 Fail-Closed：通道缺失、超时、非法自定义文本、子代理多根拒绝与单根代问', async t => {
+  // 1) 无 userQuestions 服务
+  const envNoSvc = await makeEnv(t, { userQuestions: null });
+  const r1 = await envNoSvc.tools.skills_install.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.0.0' },
+    envNoSvc.exec(),
+  );
+  assert.equal(r1.ok, false);
+  assert.equal(r1.reason, CONFIRM_CODES.UNAVAILABLE);
+
+  // 2) 超时拒绝
+  const envTimeout = await makeEnv(t, {
+    confirmTimeoutMs: 30,
+    userQuestions: { ask: () => new Promise(() => {}) },
+  });
+  const r2 = await envTimeout.tools.skills_install.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.0.0' },
+    envTimeout.exec(),
+  );
+  assert.equal(r2.ok, false);
+  assert.equal(r2.reason, CONFIRM_CODES.TIMEOUT);
+
+  // 3) 带自定义文本的非法应答拒绝
+  const envCustom = await makeEnv(t, {
+    userQuestions: {
+      ask: async req => ({ answers: [{ id: req.questions[0].id, selected: [CONFIRM_LABELS.installOnly], custom: 'extra' }] }),
+    },
+  });
+  const r3 = await envCustom.tools.skills_install.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.0.0' },
+    envCustom.exec(),
+  );
+  assert.equal(r3.ok, false);
+  assert.equal(r3.reason, CONFIRM_CODES.INVALID_ANSWER);
+
+  // 4) 子代理多根且无 parentSession -> 拒绝
+  const envMultiRoot = await makeEnv(t, { roots: [{ id: 'root-a' }, { id: 'root-b' }], choice: CONFIRM_LABELS.installOnly });
+  const r4 = await envMultiRoot.tools.skills_install.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.0.0' },
+    envMultiRoot.exec({ agent: { id: 'child-1', session: { header: { origin: 'subagent' } } } }),
+  );
+  assert.equal(r4.ok, false);
+  assert.equal(r4.reason, CONFIRM_CODES.DELEGATED);
+
+  // 5) 子代理沿 parentSession 找到匹配主会话 -> 转交主会话弹卡并执行
+  const r5 = await envMultiRoot.tools.skills_install.execute(
+    { source: 'enterprise', name: 'example-skill', version: '1.0.0' },
+    envMultiRoot.exec({ agent: { id: 'child-1', session: { header: { origin: 'subagent', parentSession: 'root-b' } } } }),
+  );
+  assert.equal(r5.ok, true);
+  assert.equal(envMultiRoot.asked[0].agent.id, 'root-b');
+});
+
+test('installActionTools 串行注册、冲突回滚与卸载清理', () => {
+  const registered = new Map();
+  let cleanup;
+  const ctx = {
+    tools: {
+      register(def) {
+        if (registered.has(def.name)) throw new Error('duplicate');
+        registered.set(def.name, def);
+        return () => registered.delete(def.name);
+      },
+    },
+    effect(fn) { cleanup = fn(); },
+    logger: { warn() {} },
+  };
+  installActionTools(ctx, {
+    local: {},
+    nacos: {},
+    installations: {},
+    operations: { enqueue: fn => fn(), signal: new AbortController().signal },
+    providers: { getPresetRootsCached: async () => [], afterWrite() {} },
+  });
+  assert.deepEqual([...registered.keys()], [...ACTION_TOOL_NAMES]);
+  for (const def of registered.values()) assert.equal(def.isConcurrencySafe(), false);
+  cleanup();
+  assert.equal(registered.size, 0);
+});

@@ -190,7 +190,9 @@ try {
   assert.deepEqual(rows(), ["global-two"]);
   let toggleRequest;
   render();
-  assert.equal(find((node) => node.props.className === "dssm-scope-tabs").props.items.length, 4, "仓库、回收站与两个技能视图同级");
+  const scopeTabs = find((node) => node.props.className === "dssm-scope-tabs").props.items;
+  assert.equal(scopeTabs.length, 5, "发现技能、技能仓库、回收站与两个技能视图同级");
+  assert.deepEqual(scopeTabs.map((item) => item.value), ["user", "project", "repositories", "git-repos", "trash"]);
   data.trash.push(
     { id: "trash-a", name: "removed-a", deletedAt: "2026-09-12T00:00:00Z", root: { scope: "project", projectName: "A" } },
     { id: "trash-b", name: "removed-b", deletedAt: "2026-09-12T00:00:00Z", root: { scope: "user" } },

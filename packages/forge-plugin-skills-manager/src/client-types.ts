@@ -15,6 +15,17 @@ export type ApiRoutes = {
     '/nacos/detail': import('./nacos.js').NacosDetail;
     '/nacos/install': { name: string; root: string };
     [path: `/nacos/install-status?${string}`]: import('./install-operations.js').InstallOutcome;
+    '/repos': import('./types.js').RepositoryListView;
+    '/repos/add': import('./types.js').Repository;
+    '/repos/refresh': import('./types.js').Repository;
+    '/repos/remove': { id: string };
+    '/repos/detail': import('./types.js').RepositoryDetailView;
+    '/repos/install': { name: string; root: string; commit?: string | null };
+    [path: `/repos/install-status?${string}`]: import('./install-operations.js').InstallOutcome;
+    '/repos/preview': import('./types.js').RepositoryPreviewResult;
+    '/repos/update': { name: string; commit: string | null };
+    '/repos/rollback': { name: string; commit: string | null };
+    '/repos/uninstall': unknown;
     '/workspaces': { items: Awaited<ReturnType<typeof listWorkspaces>> };
     '/workspace-skills': Success<Awaited<ReturnType<typeof workspaceSkills>>>;
     '/import': ImportResult;

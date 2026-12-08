@@ -6,6 +6,9 @@ const h = React.createElement;
 
 /** 与 Host 侧 QUERY_TOOL_NAMES 一致；用例核对两处不漂移。 */
 export const QUERY_ROW_TOOL_NAMES: readonly string[] = ["skills_search", "skills_detail"];
+/** 与 Host 侧 ACTION_TOOL_NAMES 一致；带确认卡片的对话写操作工具。 */
+export const ACTION_ROW_TOOL_NAMES: readonly string[] = ["skills_install", "skills_toggle", "skills_uninstall", "skills_update"];
+export const CHAT_ROW_TOOL_NAMES: readonly string[] = [...QUERY_ROW_TOOL_NAMES, ...ACTION_ROW_TOOL_NAMES];
 
 /** 会话节点定义的种类名、挂在每一轮上的结果键，以及回答下方入口的条目 id。 */
 export const QUERY_TURN_KEY = "skills-manager-query";
@@ -16,26 +19,38 @@ export const queryRowLocales = {
     "queryRow.detail": "读取技能", "queryRow.detailTitle": "读取技能「{name}」",
     "queryRow.preparing": "准备查询", "queryRow.running": "查询中", "queryRow.failed": "查询失败",
     "queryRow.found": "找到 {count} 个技能", "queryRow.foundNone": "没有匹配的技能", "queryRow.more": "还有 {count} 个未显示",
-    "queryRow.device": "本地技能", "queryRow.enterprise": "企业技能库", "queryRow.scopeFailed": "{scope}暂时无法查询",
+    "queryRow.device": "本地技能", "queryRow.enterprise": "企业技能库", "queryRow.git": "技能仓库", "queryRow.trash": "回收站", "queryRow.scopeFailed": "{scope}暂时无法查询",
     "queryRow.hint": "回到技能管理的入口在回答下方。",
+    "actionRow.install": "安装技能", "actionRow.installTitle": "安装技能「{name}」",
+    "actionRow.toggle": "启停技能", "actionRow.toggleTitle": "切换技能「{name}」",
+    "actionRow.uninstall": "卸载技能", "actionRow.uninstallTitle": "卸载技能「{name}」",
+    "actionRow.update": "更新技能", "actionRow.updateTitle": "更新技能「{name}」",
+    "actionRow.running": "等待确认或执行中", "actionRow.succeeded": "已完成", "actionRow.cancelled": "已取消", "actionRow.failed": "操作失败",
     "queryEntry.title": "技能管理", "queryEntry.more": "还有 {count} 个未列出",
     "queryEntry.openLocal": "在技能管理中查看 {name}", "queryEntry.openEnterprise": "到「发现技能」查看 {name}",
+    "queryEntry.openGit": "到「技能仓库」查看 {name}", "queryEntry.openTrash": "到「回收站」查看 {name}",
     "queryEntry.open": "打开技能管理",
-    "queryEntry.hint": "安装、启停和移除都在技能管理中操作，对话只负责查询。",
-    "queryEntry.manual": "入口在设置里的「技能管理」；安装、启停和移除都在那里操作。",
+    "queryEntry.hint": "可在对话中确认执行安装、启停、更新或卸载，也可点击上方入口前往技能管理页面。",
+    "queryEntry.manual": "可在对话中确认执行技能操作，或从设置进入「技能管理」页面管理。",
   },
   en: {
     "queryRow.search": "Search skills", "queryRow.searchTitle": "Search skills “{name}”",
     "queryRow.detail": "Read skill", "queryRow.detailTitle": "Read skill “{name}”",
     "queryRow.preparing": "Preparing", "queryRow.running": "Searching", "queryRow.failed": "Query failed",
     "queryRow.found": "{count} skills found", "queryRow.foundNone": "No matching skills", "queryRow.more": "{count} more not shown",
-    "queryRow.device": "Local skills", "queryRow.enterprise": "Enterprise library", "queryRow.scopeFailed": "{scope} could not be reached",
+    "queryRow.device": "Local skills", "queryRow.enterprise": "Enterprise library", "queryRow.git": "Skill repositories", "queryRow.trash": "Trash", "queryRow.scopeFailed": "{scope} could not be reached",
     "queryRow.hint": "The way back to Skills Manager is below the answer.",
+    "actionRow.install": "Install skill", "actionRow.installTitle": "Install skill “{name}”",
+    "actionRow.toggle": "Toggle skill", "actionRow.toggleTitle": "Toggle skill “{name}”",
+    "actionRow.uninstall": "Uninstall skill", "actionRow.uninstallTitle": "Uninstall skill “{name}”",
+    "actionRow.update": "Update skill", "actionRow.updateTitle": "Update skill “{name}”",
+    "actionRow.running": "Awaiting confirmation or running", "actionRow.succeeded": "Completed", "actionRow.cancelled": "Cancelled", "actionRow.failed": "Action failed",
     "queryEntry.title": "Skills Manager", "queryEntry.more": "{count} more not listed",
     "queryEntry.openLocal": "Open {name} in Skills Manager", "queryEntry.openEnterprise": "Open {name} in Discover skills",
+    "queryEntry.openGit": "Open {name} in Skill repositories", "queryEntry.openTrash": "Open {name} in Trash",
     "queryEntry.open": "Open Skills Manager",
-    "queryEntry.hint": "Installing, enabling, disabling and removing happen in the Skills Manager page; chat only looks things up.",
-    "queryEntry.manual": "Find Skills Manager under Settings; installing, enabling, disabling and removing happen there.",
+    "queryEntry.hint": "You can confirm install, toggle, update or uninstall actions in chat, or open Skills Manager above.",
+    "queryEntry.manual": "Confirm skill actions in chat or open Skills Manager under Settings.",
   },
 };
 
@@ -90,11 +105,11 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 const firstLine = (value: unknown) => text(value).split("\n")[0] ?? "";
 const SUBJECT_MAX = 80;
 
-/** 一次查询结果里可供展示和定位的一个技能。 */
+/** 一次查询或操作结果里可供展示和定位的一个技能。 */
 export interface QuerySkill {
   key: string;
   name: string;
-  where: "local" | "enterprise";
+  where: "local" | "enterprise" | "git" | "trash";
   label: string;
   source: string;
   scope: "user" | "project";
@@ -109,17 +124,26 @@ function skillsOf(meta: Record<string, unknown>): { skills: QuerySkill[]; failed
   const failed: { scope: string; reason: string }[] = [];
   const of = (item: unknown): QuerySkill | null => {
     if (!plain(item) || typeof item.name !== "string" || !item.name) return null;
-    const enterprise = item.where === "enterprise";
+    const where: QuerySkill["where"] =
+      item.where === "enterprise" ? "enterprise"
+        : item.where === "git" ? "git"
+          : item.where === "trash" ? "trash"
+            : "local";
+    const keyPart = where === "git" ? `${text(item.repoId)}:${text(item.path)}` : text(item.source);
     return {
-      key: `${enterprise ? "enterprise" : "local"}:${text(item.source)}:${item.name}`,
+      key: `${where}:${keyPart}:${item.name}`,
       name: item.name,
-      where: enterprise ? "enterprise" : "local",
-      label: enterprise ? "" : text(item.label),
-      source: enterprise ? "" : text(item.source),
+      where,
+      label: where === "enterprise" ? "" : text(item.label),
+      source: where === "local" ? text(item.source) : "",
       scope: item.scope === "project" ? "project" : "user",
       workspace: text(item.workspace),
       version: text(item.version),
-      state: item.state === "enabled" || item.state === "disabled" ? item.state : null,
+      state: item.state === "enabled" || item.state === "disabled"
+        ? item.state
+        : typeof item.enabled === "boolean"
+          ? (item.enabled ? "enabled" : "disabled")
+          : null,
     };
   };
   if (meta.kind === "search") {
@@ -128,11 +152,14 @@ function skillsOf(meta: Record<string, unknown>): { skills: QuerySkill[]; failed
       if (skill) skills.push(skill);
     }
     for (const entry of Array.isArray(meta.failed) ? meta.failed : []) {
-      if (plain(entry) && (entry.scope === "local" || entry.scope === "enterprise") && !failed.some(item => item.scope === entry.scope)) {
+      if (plain(entry) && (entry.scope === "local" || entry.scope === "enterprise" || entry.scope === "git") && !failed.some(item => item.scope === entry.scope)) {
         failed.push({ scope: entry.scope as string, reason: text(entry.reason) });
       }
     }
   } else if (meta.kind === "detail") {
+    const skill = of(meta);
+    if (skill) skills.push(skill);
+  } else if (meta.kind === "action" && meta.status === "succeeded") {
     const skill = of(meta);
     if (skill) skills.push(skill);
   }
@@ -186,7 +213,7 @@ function subjectOf(block: Record<string, unknown>): string {
     return "";
   }
   if (!plain(parsed)) return "";
-  const value = parsed.query ?? parsed.name;
+  const value = parsed.query ?? parsed.name ?? parsed.path;
   return typeof value === "string" ? value.trim().slice(0, SUBJECT_MAX) : "";
 }
 
@@ -204,8 +231,32 @@ function failureText(block: Record<string, unknown>): string {
  */
 export function queryRowModel(toolName: string, phase: QueryRowPhase, block: unknown, t: Translate): QueryRowModel {
   const record = plain(block) ? block : {};
-  const search = toolName !== "skills_detail";
   const subject = subjectOf(record);
+  if (ACTION_ROW_TOOL_NAMES.includes(toolName)) {
+    const keyBase =
+      toolName === "skills_install" ? "actionRow.install"
+        : toolName === "skills_uninstall" ? "actionRow.uninstall"
+          : toolName === "skills_update" ? "actionRow.update"
+            : "actionRow.toggle";
+    const title = subject ? t(`${keyBase}Title`, { name: subject }) : t(keyBase);
+    if (phase !== "result") {
+      return { state: phase === "preparing" ? "preparing" : "running", title, status: t(phase === "preparing" ? "queryRow.preparing" : "actionRow.running") };
+    }
+    const meta = record.meta;
+    if (!plain(meta) || meta.kind !== "action") {
+      return { state: "error", title, status: t("actionRow.failed"), detail: record.isError === true ? failureText(record) : "" };
+    }
+    const displayName = text(meta.name) || subject;
+    const resolvedTitle = displayName ? t(`${keyBase}Title`, { name: displayName }) : title;
+    if (meta.status === "failed") {
+      return { state: "error", title: resolvedTitle, status: t("actionRow.failed"), detail: text(meta.detail) || text(meta.reason) };
+    }
+    if (meta.status === "cancelled") {
+      return { state: "ok", title: resolvedTitle, summary: t("actionRow.cancelled"), items: [], more: 0, notes: [], description: text(meta.detail) };
+    }
+    return { state: "ok", title: resolvedTitle, summary: text(meta.detail) || t("actionRow.succeeded"), items: [], more: 0, notes: [], description: "" };
+  }
+  const search = toolName !== "skills_detail";
   const title = subject
     ? t(search ? "queryRow.searchTitle" : "queryRow.detailTitle", { name: subject })
     : t(search ? "queryRow.search" : "queryRow.detail");
@@ -221,7 +272,12 @@ export function queryRowModel(toolName: string, phase: QueryRowPhase, block: unk
     return { state: "error", title, status: t("queryRow.failed"), detail: failureText(record) };
   }
   const stateLabel = (state: unknown) => (state === "enabled" ? t("status.enabled") : state === "disabled" ? t("status.disabled") : "");
-  const detail = (skill: QuerySkill) => [skill.where === "enterprise" ? t("queryRow.enterprise") : skill.label, skill.version, stateLabel(skill.state)].filter(Boolean).join(" · ");
+  const scopeLabel = (scope: string) => scope === "enterprise" ? t("queryRow.enterprise") : scope === "git" ? t("queryRow.git") : t("queryRow.device");
+  const detail = (skill: QuerySkill) => [
+    skill.where === "enterprise" ? t("queryRow.enterprise") : skill.where === "git" ? [t("queryRow.git"), skill.label].filter(Boolean).join(" · ") : skill.label,
+    skill.version,
+    stateLabel(skill.state),
+  ].filter(Boolean).join(" · ");
   if (search) {
     const total = typeof meta.total === "number" && meta.total >= merged.skills.length ? meta.total : merged.skills.length;
     return {
@@ -230,7 +286,7 @@ export function queryRowModel(toolName: string, phase: QueryRowPhase, block: unk
       summary: total > 0 ? t("queryRow.found", { count: total }) : t("queryRow.foundNone"),
       items: merged.skills.map(skill => ({ key: skill.key, name: skill.name, detail: detail(skill), state: skill.state })),
       more: total - merged.skills.length,
-      notes: merged.failed.map(entry => t("queryRow.scopeFailed", { scope: entry.scope === "enterprise" ? t("queryRow.enterprise") : t("queryRow.device") })),
+      notes: merged.failed.map(entry => t("queryRow.scopeFailed", { scope: scopeLabel(entry.scope) })),
       description: "",
     };
   }
@@ -322,7 +378,7 @@ export interface QueryTurnLocation {
 }
 
 const eventData = (event: QueryTurnEvent) => (plain(event?.data) ? event.data : {});
-const isQueryTool = (name: unknown): boolean => QUERY_ROW_TOOL_NAMES.includes(text(name));
+const isQueryTool = (name: unknown): boolean => CHAT_ROW_TOOL_NAMES.includes(text(name));
 
 function applyQueryEvent(state: QueryTurnState, event: QueryTurnEvent): QueryTurnState {
   const data = eventData(event);
@@ -448,13 +504,33 @@ export function QueryTurnEntry(props: QueryTurnEntryProps) {
   const Button = props.Button ?? NativeButton;
   const canOpen = currentCanOpen && typeof props.openManager === "function";
   const open = props.openManager ?? (() => {});
-  const targetOf = (skill: QuerySkill): ManagerNavigationTarget => skill.where === "enterprise"
-    ? { tab: "enterprise", name: skill.name }
-    : { tab: "local", name: skill.name, ...(skill.scope === "project" && skill.workspace ? { scope: "project" as const, workspace: skill.workspace } : {}), ...(skill.source ? { source: skill.source } : {}) };
+  const targetOf = (skill: QuerySkill): ManagerNavigationTarget =>
+    skill.where === "enterprise"
+      ? { tab: "enterprise", name: skill.name }
+      : skill.where === "git"
+        ? { tab: "git", name: skill.name }
+        : skill.where === "trash"
+          ? { tab: "trash", name: skill.name }
+          : { tab: "local", name: skill.name, ...(skill.scope === "project" && skill.workspace ? { scope: "project" as const, workspace: skill.workspace } : {}), ...(skill.source ? { source: skill.source } : {}) };
   const shown = model.skills.slice(0, LISTED_SKILLS);
   const skillNode = (skill: QuerySkill) => {
-    const where = skill.where === "enterprise" ? [t("queryRow.enterprise"), skill.version].filter(Boolean).join(" · ") : skill.label;
-    const label = t(skill.where === "enterprise" ? "queryEntry.openEnterprise" : "queryEntry.openLocal", { name: skill.name });
+    const where =
+      skill.where === "enterprise"
+        ? [t("queryRow.enterprise"), skill.version].filter(Boolean).join(" · ")
+        : skill.where === "git"
+          ? [t("queryRow.git"), skill.label].filter(Boolean).join(" · ")
+          : skill.where === "trash"
+            ? t("queryRow.trash")
+            : skill.label;
+    const labelKey =
+      skill.where === "enterprise"
+        ? "queryEntry.openEnterprise"
+        : skill.where === "git"
+          ? "queryEntry.openGit"
+          : skill.where === "trash"
+            ? "queryEntry.openTrash"
+            : "queryEntry.openLocal";
+    const label = t(labelKey, { name: skill.name });
     const identity = { key: skill.key, className: "dssm-qentry-skill", "data-where": skill.where, "data-state": skill.state ?? undefined };
     const content = [h("span", { key: "name", className: "dssm-qentry-skill-name" }, skill.name), h("span", { key: "where", className: "dssm-qentry-skill-where" }, where)];
     // 面板打不开时技能只作为标签显示，不放一个点了没反应的按钮。
@@ -472,7 +548,7 @@ export function QueryTurnEntry(props: QueryTurnEntryProps) {
       model.total > shown.length ? h("span", { key: "more", className: "dssm-qentry-more" }, t("queryEntry.more", { count: model.total - shown.length })) : null,
     ]) : null,
     model.failed.map(entry => h("p", { key: entry.scope, className: "dssm-qentry-note", role: "status" },
-      t("queryRow.scopeFailed", { scope: entry.scope === "enterprise" ? t("queryRow.enterprise") : t("queryRow.device") }))),
+      t("queryRow.scopeFailed", { scope: entry.scope === "enterprise" ? t("queryRow.enterprise") : entry.scope === "git" ? t("queryRow.git") : t("queryRow.device") }))),
     h("p", { className: "dssm-qentry-hint" }, t(canOpen ? "queryEntry.hint" : "queryEntry.manual")));
 }
 
@@ -528,7 +604,7 @@ export function setupQueryToolViews(ctx: ClientContext, options: SetupQueryToolV
       return undefined;
     }
   };
-  for (const toolName of options.toolNames ?? QUERY_ROW_TOOL_NAMES) {
+  for (const toolName of options.toolNames ?? CHAT_ROW_TOOL_NAMES) {
     ctx.slots.inject("tool.call.toolview", () => {
       if (released) return undefined;
       return track(() => ctx.slots.register({ name: "tool.call.toolview", key: toolName, locale: options.ns }, (ownerProps?: Record<string, unknown>) =>

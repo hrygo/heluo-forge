@@ -1,4 +1,6 @@
+import { installActionTools } from "./action-tools.js";
 import * as local from "./core.js";
+import { createGitRepoClient } from "./git-repos.js";
 import { installHttp } from "./http.js";
 import { createInstallationManager } from "./installations.js";
 import { createInstallOperations } from "./install-operations.js";
@@ -16,10 +18,12 @@ function apply(ctx, config) {
   const log = makeLog(local.logPath());
   const nacos = createNacosClient(config?.nacos);
   const operations = createInstallOperations();
+  const gitRepos = createGitRepoClient(config?.git, { managerHomePath: local.managerHomePath, signal: operations.signal });
   const providers = installProviders(ctx, createProviderRuntime(local), notifyChatCatalog);
   const installations = createInstallationManager({ local, log, registeredWorkspaces: () => registeredWorkspacePaths(ctx), getPresetRoots: () => providers.getPresetRootsCached() });
-  installQueryTools(ctx, { local, nacos, presetRoots: () => providers.getPresetRootsCached() });
-  installHttp(ctx, { local, nacos, log, installations, providers, operations });
+  installQueryTools(ctx, { local, nacos, git: installations, presetRoots: () => providers.getPresetRootsCached() });
+  installActionTools(ctx, { local, nacos, gitRepos, installations, operations, providers, log });
+  installHttp(ctx, { local, nacos, gitRepos, log, installations, providers, operations });
 }
 export {
   activeSessionCwds,

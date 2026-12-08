@@ -7,7 +7,7 @@ const topName = statement => statement.name?.text;
 const sections = Object.fromEntries([
   ['1', 'react h FallbackCheckbox DisplayCheckbox HostTag MUTATION_HEADERS NS DICT ROOT_PATH_LOCALES CSS translateOrFallback skillDeclaredInvocationKind isSkillEnabled countKey rootDisplayName normalizeSkillQuery matchSkillQuery filterSkills visibleSkillRoots skillStatus countSkillStatuses sumEnabledDescriptionTokens canToggleSource scopeSkillRoots MAX_UPLOAD_ARCHIVE_BYTES MAX_UPLOAD_ENTRY_BYTES MAX_UPLOAD_TOTAL_BYTES MAX_UPLOAD_ENTRIES uploadFilePath inspectUploadSelection bytesToBase64 SkillSwitch hostButton strokeIcon moreIcon iconButton filterActionButton enableSwitch DSH_ICON_B64 WB_ICON_B64 CCSWITCH_ICON_B64 QODER_P0 QODER_P1 CODEX_D CURSOR_D WINDSURF_D TRAE_D ROO_D CB_P0 CB_P1 OC_P0 OC_P1 OC_P2 getRootBrandIcon resolveRepoBrand renderRepoBrandIconByUrl currentSessionId'],
   ['2', 'parseApiResponse callApi buildUploadPayload readDroppedEntry droppedFiles modalFocusable trapModalFocus recoverModalFocus'],
-  ['3', 'localeService hostLocale resolveT workspacePickDirectory availableDirectoryPicker clientMutations SourceSelect destinationKit DestinationPicker useRepositoryUI managerNavigation translateError formatTrashTime summarizeImportResult'],
+  ['3', 'localeService hostLocale resolveT workspacePickDirectory availableDirectoryPicker clientMutations SourceSelect destinationKit DestinationPicker useRepositoryUI useGitReposUI managerNavigation translateError formatTrashTime summarizeImportResult'],
   ['4', 'Modal SkillManagerSection SkillManagerView'],
   ['5', 'inject apply'],
 ].flatMap(([section, names]) => names.split(' ').map(name => [name, section])));
@@ -18,16 +18,18 @@ const factories = {
   createInstallationManager: ['installations.ts', 'index.ts'],
   createInstallationRecords: ['installation-records.ts', 'installations.ts'],
   createNacosClient: ['nacos.ts', 'index.ts'],
+  createGitRepoClient: ['git-repos.ts', 'index.ts'],
   createProviderRuntime: ['providers.ts', 'index.ts'],
   installProviders: ['providers.ts', 'index.ts'],
   installHttp: ['http.ts', 'index.ts'],
   installQueryTools: ['query-tools.ts', 'index.ts'],
+  installActionTools: ['action-tools.ts', 'index.ts'],
   createClientOperations: ['client-operations.ts', 'client.ts'],
   createManagerNavigation: ['manager-navigation.ts', 'client.ts'],
 };
 /** The only calls the assembly may make as statements, in the order a real host proves them: a live manager route implies the chat tools registered. */
-const installers = ['installHttp', 'installQueryTools'];
-const moduleSections = { 'api-errors.ts': '1', 'api-base.ts': '1', 'client-operations.ts': '3', 'manager-navigation.ts': '3', 'nacos-ui.ts': '4', 'nacos-detail.ts': '4', 'query-tool-rows.ts': '4' };
+const installers = ['installHttp', 'installQueryTools', 'installActionTools'];
+const moduleSections = { 'api-errors.ts': '1', 'api-base.ts': '1', 'client-operations.ts': '3', 'manager-navigation.ts': '3', 'nacos-ui.ts': '4', 'nacos-detail.ts': '4', 'git-repos-ui.ts': '4', 'git-repos-styles.ts': '4', 'query-tool-rows.ts': '4' };
 
 const runtimeImport = statement => !statement.importClause?.isTypeOnly &&
   (!statement.importClause?.namedBindings || !ts.isNamedImports(statement.importClause.namedBindings) ||
@@ -120,7 +122,8 @@ export function structuralProblems(files) {
   }
   for (const statement of entry.statements) if (ts.isFunctionDeclaration(statement) && statement.name?.text === 'apply') checkAssembly(statement.body);
   if (installed.includes('installQueryTools') && installed.includes('installHttp') && installed.indexOf('installQueryTools') > installed.indexOf('installHttp')) errors.push('entry installs routes before chat query tools');
-  const axes = ['core.ts', 'installations.ts', 'nacos.ts', 'providers.ts', 'http.ts', 'query-tools.ts'];
+  if (installed.includes('installActionTools') && installed.includes('installHttp') && installed.indexOf('installActionTools') > installed.indexOf('installHttp')) errors.push('entry installs routes before chat action tools');
+  const axes = ['core.ts', 'installations.ts', 'nacos.ts', 'git-repos.ts', 'providers.ts', 'http.ts', 'query-tools.ts', 'action-tools.ts'];
   const factoryCalls = new Map();
   for (const [path, source] of graph.sources) {
     const file = path.slice(1);
@@ -177,7 +180,7 @@ export function structuralProblems(files) {
   const importedSections = {
     readApiFailure: ['api-errors.ts', '1'], normalizeApiFailure: ['api-errors.ts', '1'], failureDetails: ['api-errors.ts', '1'],
     isConfirmedRejection: ['api-errors.ts', '1'], decodeOperationOutcome: ['api-errors.ts', '1'],
-    createClientOperations: ['client-operations.ts', '3'], createNacosUI: ['nacos-ui.ts', '3'],
+    createClientOperations: ['client-operations.ts', '3'], createNacosUI: ['nacos-ui.ts', '3'], createGitReposUI: ['git-repos-ui.ts', '3'],
     createManagerNavigation: ['manager-navigation.ts', '3'], navigationPlan: ['manager-navigation.ts', '3'], locateExpansionKeys: ['manager-navigation.ts', '3'], matchWorkspaceRow: ['manager-navigation.ts', '3'],
     createDestinationKit: ['destination-picker.ts', '3'], createSourceSelect: ['source-select.ts', '3'],
     setupSidebarEntry: ['sidebar-entry.ts', '5'], installSettingsNavIcon: ['settings-nav-icon.ts', '5'],
@@ -193,7 +196,7 @@ export function structuralProblems(files) {
       const declaration = node.parent.name === node && (ts.isVariableDeclaration(node.parent) || ts.isFunctionDeclaration(node.parent) || ts.isParameter(node.parent) || ts.isPropertyAssignment(node.parent));
       const injectedView = section === '3' && dependency === '4' && ts.isPropertyAssignment(node.parent) && node.parent.initializer === node &&
         ts.isObjectLiteralExpression(node.parent.parent) && ts.isCallExpression(node.parent.parent.parent) &&
-        ['createNacosUI', 'createDestinationKit'].includes(graph.origin(node.parent.parent.parent.expression)?.name);
+        ['createNacosUI', 'createGitReposUI', 'createDestinationKit'].includes(graph.origin(node.parent.parent.parent.expression)?.name);
       if (!property && !declaration && !injectedView && dependency && Number(dependency) > Number(section)) report('client.ts', client, node, `client layer §${section} ${owner} depends on §${dependency} ${target.name}`);
     }
     ts.forEachChild(node, child => layerVisit(child, section, owner));
@@ -286,8 +289,8 @@ export function structuralProblems(files) {
   }
   if (/localStorage|sessionStorage/.test(clientText)) errors.push('client persistence outside host');
   if ((files['bundle.js'].match(/window\.__ModuleLoader__\.load\(/g) ?? []).length !== 1 || /import\s.*src\//.test(files['bundle.js'])) errors.push('client must have one bundle');
-  if (/clawhub|skills\.sh|codeload\.github/i.test(files['nacos-ui.ts'])) errors.push('public discovery provider');
-  for (const file of ['nacos-detail.ts', 'nacos-styles.ts']) {
+  if (/clawhub|skills\.sh|codeload\.github/i.test(files['nacos-ui.ts'] ?? '') || /clawhub|skills\.sh|codeload\.github/i.test(files['git-repos-ui.ts'] ?? '')) errors.push('public discovery provider');
+  for (const file of ['nacos-detail.ts', 'nacos-styles.ts', 'git-repos-styles.ts']) {
     if (/\bfetch\s*\(|localStorage|sessionStorage/.test(files[file] ?? '')) errors.push(`${file} owns network or persistence`);
   }
   for (const match of files['bundle.js'].matchAll(/\brequire\(["']([^"']+)["']\)/g)) {

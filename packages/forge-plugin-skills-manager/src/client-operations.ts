@@ -2,7 +2,7 @@ import type { ApiCall, ApiRoutes } from "./client-types.js";
 import { API_ERROR_CODES, ApiFailure, decodeOperationOutcome, isConfirmedRejection } from "./api-errors.js";
 
 export interface ClientMutation { id: string; path: string; phase: "submitting" | "pending" }
-const readOnlyPosts = new Set(["/detail", "/browse", "/workspace-skills", "/custom-source-scan", "/nacos/detail", "/nacos/install"]);
+const readOnlyPosts = new Set(["/detail", "/browse", "/workspace-skills", "/custom-source-scan", "/nacos/detail", "/nacos/install", "/repos/detail", "/repos/preview", "/repos/refresh", "/repos/install"]);
 
 export function createClientOperations(send: ApiCall) {
   let current: ClientMutation | null = null;

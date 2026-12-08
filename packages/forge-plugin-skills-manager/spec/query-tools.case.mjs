@@ -296,7 +296,7 @@ test("detail falls back to the first copy when no copy is active and reads enter
   assert.deepEqual(missing, { ok: false, reason: "error.nacos.unconfigured", detail: "企业技能库尚未配置，请联系维护人员", action: "contact-admin" });
 });
 
-test("every success carries the same next-step guidance and both descriptions forbid acting on skills", async () => {
+test("every success carries the same next-step guidance pointing to confirmed action tools and Skills Manager", async () => {
   const h = harness({
     snapshot: catalog,
     details: { "dsh:weekly-report": body("weekly-report") },
@@ -314,13 +314,12 @@ test("every success carries the same next-step guidance and both descriptions fo
   ];
   for (const outcome of outcomes) {
     assert.equal(outcome.ok, true);
-    assert.match(outcome.next, /You cannot install, enable, disable or remove skills\./u);
+    assert.match(outcome.next, /host confirmation card/u);
+    assert.match(outcome.next, /skills_install/u);
     assert.match(outcome.next, /Skills Manager page/u);
   }
   assert.equal(new Set(outcomes.map(outcome => outcome.next)).size, 1, "one guidance text serves every success");
-  for (const tool of h.tools) {
-    assert.match(tool.description, /You cannot install, enable, disable or remove skills yourself; point the user to the Skills Manager page instead\./u);
-  }
+  assert.match(h.search.description, /host confirmation card/u);
   const rejected = await h.search.execute({ page: -1 }, exec());
   assert.equal("next" in rejected, false, "a rejected call carries no action guidance");
 });

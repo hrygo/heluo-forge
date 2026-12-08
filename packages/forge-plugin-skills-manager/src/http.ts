@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
+import type { createGitRepoClient } from "./git-repos.js";
 import type { HostContext } from "./host-types.js";
 import { installationSourceKey } from "./installation-records.js";
 import type { createInstallationManager } from "./installations.js";
@@ -100,14 +101,18 @@ async function runFetch(task: () => unknown, afterSuccess?: () => void, headOnly
     }, headOnly);
   }
 }
-type RequestBody = { skillName?: unknown; version?: unknown; operationId?: unknown } & CreateInput & UploadInput & {root?: string; source?: string; conflict?: string; dryRun?: boolean; workspace?: string; enabled?: boolean; location?: string; category?: string; targetName?: string; position?: "before" | "after"; path?: string; key?: string; id?: string; label?: unknown; group?: unknown; sources?: unknown[]; note?: string};
+type RequestBody = { skillName?: unknown; version?: unknown; operationId?: unknown; url?: unknown; ref?: unknown; subdirectory?: unknown; rollback?: unknown; token?: unknown; overwrite?: unknown } & CreateInput & UploadInput & {root?: string; source?: string; conflict?: string; dryRun?: boolean; workspace?: string; enabled?: boolean; location?: string; category?: string; targetName?: string; position?: "before" | "after"; path?: string; key?: string; id?: string; label?: unknown; group?: unknown; sources?: unknown[]; note?: string};
 export function installHttp(ctx: HostContext, dependencies: {
- local: HttpLocalPort; nacos: ReturnType<typeof createNacosClient>; log: Log;
+ local: HttpLocalPort; nacos: ReturnType<typeof createNacosClient>; gitRepos?: ReturnType<typeof createGitRepoClient>; log: Log;
  operations: ReturnType<typeof createInstallOperations>;
  installations: ReturnType<typeof createInstallationManager>;
  providers: ReturnType<typeof import('./providers.js').installProviders>;
 }) {
-const { local, nacos, log, installations: repositories, providers, operations } = dependencies;
+const { local, nacos, gitRepos, log, installations: repositories, providers, operations } = dependencies;
+const requireGitRepos = () => {
+  if (!gitRepos) throw Object.assign(new Error("技能仓库功能已禁用"), { code: "error.repo.disabled", statusCode: 503 });
+  return gitRepos;
+};
 const { getEntryLocation, setEntryLocation, state, setSkillEnabled, setSourceEnabled, createCategory, renameCategory, deleteCategory, assignSkillCategory, moveSkillInCategory, setCategoryEnabled, setSkillNote, importSkill, importUploadedSkill, browseDirectories, createSkill, skillDetail, userRoots, setRootPath, addCustomSources, updateCustomSource, removeCustomSource, scanCustomSourceCandidates, projectRoots, resolveWorkspaceTarget, listWorkspaces, workspaceSkills } = local;
 const { afterWrite } = providers;
 const findUserRoot = (key: string) => userRoots().find(root => root.key === key);
@@ -198,7 +203,10 @@ const requestSignal = (req: Request) => AbortSignal.any([req.signal, operations.
       return jsonResponse(400, { ok: false, outcome: "rejected", code: "error.proto.invalidParams", error: "请求参数必须是对象" });
     }
     const execute = async () => {
-      if (options?.queued === false && operations.signal.aborted) throw Object.assign(new Error("技能管理器已关闭"), { code: "error.nacos.cancelled", statusCode: 499 });
+      if (options?.queued === false && operations.signal.aborted) {
+        const isRepoRoute = new URL(req.url).pathname.startsWith(`${API_PREFIX}/repos`);
+        throw Object.assign(new Error("技能管理器已关闭"), { code: isRepoRoute ? "error.repo.cancelled" : "error.nacos.cancelled", statusCode: 499 });
+      }
       const scope = await workspaceScope(body);
       if (scope && "ok" in scope && scope.ok === false) return scope;
       const result = await action(body, scope as { projectCwds: string[] } | null, req);
@@ -336,6 +344,216 @@ const requestSignal = (req: Request) => AbortSignal.any([req.signal, operations.
           }, signal);
         }, async () => catalogId ? repositories.catalogReceipt(catalogId, { root: "dsh", workspace: b.workspace }) : undefined);
       }, { queued: false, mutation: false, afterSuccess: afterWrite }),
+    },
+    {
+      path: `${API_PREFIX}/repos`,
+      methods: ["GET", "HEAD"],
+      fetch: (req) => runFetch(async () => {
+        const git = requireGitRepos();
+        const config = git.configSummary();
+        const listing = await repositories.listRepositories();
+        return { ...config, repositories: listing.repositories, warnings: listing.warnings };
+      }, undefined, req.method === "HEAD"),
+    },
+    {
+      path: `${API_PREFIX}/repos/add`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b) => {
+        const git = requireGitRepos();
+        git.assertReady();
+        if (b.url !== undefined && typeof b.url !== "string") throw Object.assign(new Error("仓库地址必须是字符串"), { code: "error.repo.url", statusCode: 400 });
+        if (b.ref !== undefined && typeof b.ref !== "string") throw Object.assign(new Error("分支或标签必须是字符串"), { code: "error.repo.ref", statusCode: 400 });
+        if (b.subdirectory !== undefined && typeof b.subdirectory !== "string") throw Object.assign(new Error("子目录路径必须是字符串"), { code: "error.repo.subdir", statusCode: 400 });
+        const admitted = git.parseAndAdmit({ url: b.url, ref: b.ref, subdirectory: b.subdirectory });
+        const signal = requestSignal(req);
+        await git.probe(admitted.cloneUrl, signal);
+        return enqueueMutation(() => repositories.addRepository(admitted.source, admitted.id), signal);
+      }, { queued: false }),
+    },
+    {
+      path: `${API_PREFIX}/repos/refresh`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b) => {
+        const git = requireGitRepos();
+        git.assertReady();
+        const id = typeof b.id === "string" ? b.id : "";
+        const signal = requestSignal(req);
+        const { repo, version } = await enqueueMutation(() => repositories.beginRepositoryRefresh(id), signal);
+        try {
+          const scanned = await git.fetchAndScan(repo, signal);
+          try {
+            return await enqueueMutation(
+              () => repositories.commitRepositoryRefresh(id, version, {
+                ok: true,
+                commit: scanned.commit,
+                skills: scanned.skills,
+                commitStage: () => git.commitStage(id, scanned.commit, scanned.stageDir),
+                discardStage: () => git.discardStage(scanned.stageDir),
+              }),
+              signal,
+            );
+          } catch (caught) {
+            await git.discardStage(scanned.stageDir);
+            throw caught;
+          }
+        } catch (caught) {
+          const err = caught as CodedError;
+          if (!isExpectedOperationError(caught) || !err.code?.startsWith("error.")) throw caught;
+          if (err.code === "error.repo.cancelled" || signal.aborted) throw caught;
+          return enqueueMutation(
+            () => repositories.commitRepositoryRefresh(id, version, {
+              ok: false,
+              error: { code: err.code!, error: String(err.message || err) },
+            }),
+            operations.signal,
+          );
+        }
+      }, { queued: false, mutation: false }),
+    },
+    {
+      path: `${API_PREFIX}/repos/remove`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b) => {
+        const git = requireGitRepos();
+        git.configSummary();
+        const id = typeof b.id === "string" ? b.id : "";
+        const removed = await repositories.removeRepository(id);
+        await git.removeCache(id);
+        return removed;
+      }),
+    },
+    {
+      path: `${API_PREFIX}/repos/detail`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b) => {
+        const git = requireGitRepos();
+        git.configSummary();
+        const id = typeof b.id === "string" ? b.id : "";
+        const skillPath = typeof b.path === "string" ? b.path : "";
+        return repositories.repositoryDetail(id, skillPath);
+      }, { queued: false, mutation: false }),
+    },
+    {
+      path: `${API_PREFIX}/repos/install-status`,
+      methods: ["GET", "HEAD"],
+      fetch: (req) => runFetch(() => operations.status(new URL(req.url).searchParams.get("operationId")), undefined, req.method === "HEAD"),
+    },
+    {
+      path: `${API_PREFIX}/repos/install`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b) => {
+        const git = requireGitRepos();
+        git.assertReady();
+        if (b.root !== undefined && b.root !== "dsh") {
+          throw Object.assign(new Error("技能仓库只能安装到 DSH 全局或已登记项目"), { code: "error.repo.invalid", statusCode: 400 });
+        }
+        const id = typeof b.id === "string" ? b.id : "";
+        const skillPath = typeof b.path === "string" ? b.path : "";
+        const target = await workspaceTarget(b);
+        if (target && "ok" in target && target.ok === false) return target;
+        const signal = requestSignal(req);
+        return operations.run(
+          b.operationId,
+          JSON.stringify(["git", id, skillPath, (target as { root?: SkillRoot } | null)?.root?.projectRoot ?? "user"]),
+          async () => {
+            const snapshot = await repositories.repositorySnapshotForInstall(id, skillPath);
+            if (signal.aborted) throw Object.assign(new Error("安装已取消"), { code: "error.repo.cancelled", statusCode: 499 });
+            const cached = await git.readCachedSkill(snapshot.repo, snapshot.skill, skillPath);
+            return enqueueMutation(async () => {
+              if (signal.aborted) throw Object.assign(new Error("安装已取消"), { code: "error.repo.cancelled", statusCode: 499 });
+              if (target) {
+                const current = await workspaceTarget(b);
+                if (current && "ok" in current && current.ok === false) throw Object.assign(new Error(current.error), { code: current.code, statusCode: 400 });
+                if (!current || (current as { root: SkillRoot }).root.projectRoot !== (target as { root: SkillRoot }).root.projectRoot) {
+                  throw Object.assign(new Error("项目根已变化，请刷新后重新选择安装位置"), { code: "error.workspace.unregistered", statusCode: 400 });
+                }
+              }
+              return repositories.installRepositorySkill(id, skillPath, { entries: cached.entries }, {
+                root: "dsh",
+                ...(b.workspace === undefined ? {} : { workspace: b.workspace }),
+                signal,
+              });
+            }, signal);
+          },
+          async () => repositories.repositoryReceipt(id, skillPath, { root: "dsh", ...(b.workspace === undefined ? {} : { workspace: b.workspace }) }),
+        );
+      }, { queued: false, mutation: false, afterSuccess: afterWrite }),
+    },
+    {
+      path: `${API_PREFIX}/repos/preview`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b) => {
+        const git = requireGitRepos();
+        git.configSummary();
+        return repositories.previewRepositoryUpdate({
+          id: typeof b.id === "string" ? b.id : "",
+          path: typeof b.path === "string" ? b.path : "",
+          root: b.root,
+          ...(b.workspace === undefined ? {} : { workspace: b.workspace }),
+          rollback: b.rollback === true,
+        });
+      }, { queued: false, mutation: false }),
+    },
+    {
+      path: `${API_PREFIX}/repos/update`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b) => {
+        const git = requireGitRepos();
+        git.assertReady();
+        return repositories.replaceRepositoryInstall(
+          {
+            id: typeof b.id === "string" ? b.id : "",
+            path: typeof b.path === "string" ? b.path : "",
+            root: b.root,
+            ...(b.workspace === undefined ? {} : { workspace: b.workspace }),
+            rollback: false,
+            token: b.token,
+            overwrite: b.overwrite === true,
+          },
+          (repo, skill, skillPath) => git.readCachedSkill(repo, skill, skillPath).then((res) => res.raw),
+        );
+      }, { afterSuccess: afterWrite }),
+    },
+    {
+      path: `${API_PREFIX}/repos/rollback`,
+      methods: ["POST"],
+      fetch: (req) => handlePost(req, async (b) => {
+        const git = requireGitRepos();
+        git.configSummary();
+        return repositories.replaceRepositoryInstall(
+          {
+            id: typeof b.id === "string" ? b.id : "",
+            path: typeof b.path === "string" ? b.path : "",
+            root: b.root,
+            ...(b.workspace === undefined ? {} : { workspace: b.workspace }),
+            rollback: true,
+            token: b.token,
+            overwrite: b.overwrite === true,
+          },
+          async () => {
+            throw new Error("unexpected cache read during rollback");
+          },
+        );
+      }, { afterSuccess: afterWrite }),
+    },
+    {
+      path: `${API_PREFIX}/repos/uninstall`,
+      methods: ["POST"],
+      fetch: (req) => {
+        let inspect: (() => Promise<MutationInspection | undefined>) | undefined;
+        return handlePost(req, async (b) => {
+          const git = requireGitRepos();
+          git.configSummary();
+          const input = {
+            id: typeof b.id === "string" ? b.id : "",
+            path: typeof b.path === "string" ? b.path : "",
+            root: b.root,
+            ...(b.workspace === undefined ? {} : { workspace: b.workspace }),
+          };
+          inspect = await repositories.prepareRepositoryUninstallInspection(input);
+          return repositories.uninstallRepositorySkill(input);
+        }, { afterSuccess: afterWrite, inspect: async () => inspect?.() });
+      },
     },
     {
       path: `${API_PREFIX}/browse`,
