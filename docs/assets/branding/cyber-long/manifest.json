@@ -1150,8 +1150,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 51705,
-      "sha256": "d2feb004340751ee9606e9e9212003a1b535a8e785bf724666f21a72176e4f4d"
+      "bytes": 51721,
+      "sha256": "47f9d403d95cd1449a018c02014d597d40ba0c298039df71ae22de16916a86f3"
     },
     {
       "path": "primary/app-icon-white.png",
@@ -2495,8 +2495,8 @@
     },
     {
       "path": "usage.txt",
-      "bytes": 4477,
-      "sha256": "5e76f49c08309d03e74fd9970881c16d5dcc4534f9ba286a71510c91153625ac"
+      "bytes": 4491,
+      "sha256": "f757e9b462c0fe0c49a8aae7f4a0a70bf227362c351f01403b1470aea2476f75"
     }
   ],
   "componentRules": {

@@ -219,6 +219,10 @@ test('设计语言手册 index.html 零断链且完整展示新现役组件与�
     assert.equal(html.includes(`<code>${activePkg}</code>`), true, `index.html 现役展柜缺少 ${activePkg}`);
   }
   assert.match(html, /class="comp-card retired"[\s\S]*已退役归档[\s\S]*@heluo\/forge-sdd/u);
+
+  const tagMatch = html.match(/<span class="brand-tag">([^<]+)<\/span>/u);
+  assert.ok(tagMatch, 'index.html 缺少品牌版本徽标 .brand-tag');
+  assert.equal(tagMatch[1].trim(), manifest.version, 'index.html 展示版本必须与 manifest.json 一致');
 });
 
 test('小原家族 7 个产品子品牌资产完整、内联母图一致且在手册零断链', () => {

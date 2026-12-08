@@ -527,7 +527,7 @@ window.__ModuleLoader__.load({
         display: none;
       }
 
-      /* 2 处右侧整体 Brand 锁标：底座化小原方圆徽章 + 竖向分隔光丝 + 单行主副品牌字标 */
+      /* 2 处右侧整体 Brand 锁标：底座化小原方圆徽章 + 竖向分隔光丝 + 主标题胶囊与定位副标 */
       .heluo-hero-brand {
         display: inline-flex;
         flex-wrap: wrap;
@@ -758,14 +758,13 @@ window.__ModuleLoader__.load({
         animation: heluo-ai-star-breathe 5.6s ease-in-out infinite;
       }
       .heluo-hero-badge-brand {
-        display: inline-flex;
-        align-items: baseline;
-        gap: 3px;
+        display: inline;
         font-weight: 700;
         color: var(--heluo-sidebar-text);
         letter-spacing: 0.015em;
       }
       .heluo-hero-badge-work {
+        display: inline-block;
         font-weight: 700;
         letter-spacing: -0.01em;
         background: linear-gradient(135deg, var(--heluo-sidebar-hero-start) 0%, var(--heluo-sidebar-hero-end) 100%);
@@ -819,8 +818,7 @@ window.__ModuleLoader__.load({
         font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
       }
 
-      .heluo-hero-frame-node,
-      .heluo-hero-badge-dot {
+      .heluo-hero-frame-node {
         animation: heluo-ai-pulse 2.4s ease-in-out 2 forwards;
       }
       @keyframes heluo-ai-pulse {
@@ -3762,7 +3760,7 @@ window.__ModuleLoader__.load({
             h('polygon', { className: 'heluo-ai-sheen', points: '0,0 18,0 6,30 -12,30', fill: `url(#${sheenGradId})` }),
           )
           : null,
-        // 暖金四角星芒 ✦（衔接墨金行楷与蓝青科技色）
+        // 暖金四角星芒 ✦（点缀蓝青智核上标）
         h('path', {
           className: animated ? 'heluo-ai-star' : undefined,
           d: 'M16.5 6.8 L18.1 12.6 L23.9 14.2 L18.1 15.8 L16.5 21.6 L14.9 15.8 L9.1 14.2 L14.9 12.6 Z',
@@ -3780,7 +3778,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** `sidebar.brand.name`：「小原 Work ✦AI」墨金行楷主字 + 无衬线题款 + 右上角精雕矢量微雕智核上标。 */
+    /** `sidebar.brand.name`：「小原 Work ✦AI」一体化转曲无衬线字标 + 右上角精雕矢量微雕智核上标。 */
     function SidebarBrandName() {
       const uid = String(React.useId?.() ?? 'heluo-sb').replace(/[^a-zA-Z0-9_-]/g, '');
       const heroGradId = `heluo-sidebar-hero-grad-${uid}`;
@@ -3855,7 +3853,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境 智能工作台」 + 「小原 Work」），维持宿主类名。 */
+    /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境」 + 玻璃拟态「✦ 小原 Work」胶囊 + 「全场景企业智能工作平台」），维持宿主类名。 */
     function HeroBrandMark({ size = 34, className } = {}) {
       const imgClass = className ? `${className} heluo-hero-mark-img` : 'heluo-hero-mark-img';
       const seat = CangchiContext ? React.useContext(CangchiContext) : null;
@@ -3948,8 +3946,8 @@ window.__ModuleLoader__.load({
               ),
               h(
                 'span',
-                { className: 'heluo-hero-badge-brand', 'aria-label': PRODUCT_NAME },
-                '小原',
+                { className: 'heluo-hero-badge-brand' },
+                '小原 ',
                 h('span', { className: 'heluo-hero-badge-work' }, 'Work'),
               ),
             ),

@@ -471,7 +471,7 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.ok(brandNameRule, '展开品牌名应具备响应式宽度规则');
   assert.match(brandNameRule[1], /inline-size:\s*100%/u);
   assert.match(css, /--heluo-sidebar-text:\s*var\(--dsw-alias-label-primary/u, '侧栏文字应绑定 DSH 主文本语义令牌');
-  assert.match(css, /--heluo-sidebar-hero-start:\s*#/u, '侧栏主字标应定义墨金渐变色值令牌');
+  assert.match(css, /--heluo-sidebar-hero-start:\s*#/u, '侧栏主字标应定义品牌蓝青渐变色值令牌');
   assert.match(css, /--heluo-sidebar-ai-start:\s*#/u, '侧栏应定义智核上标蓝青渐变起始令牌');
   assert.match(css, /--heluo-sidebar-ai-glow:\s*rgba\(/u, '侧栏应定义双主题独立的智核上标光晕令牌');
   assert.match(css, /--heluo-sidebar-mark-filter:\s*none/u, '侧栏小原应保持主标原色，不叠加变色滤镜');
@@ -498,13 +498,17 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.equal(hero.props['data-heluo-hero-brand'], '1');
   assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-emblem').length, 1, '右侧小原应置于底座化方圆徽章内，消除悬空截断感');
   assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-divider').length, 1, '右侧整体品牌锁标应包含竖向分隔光丝');
-  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-ai-sup').length, 0, '首页副品牌文案只显示中英文品牌名');
+  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-ai-sup').length, 0, '首页锁标不重复显示侧栏 ✦AI 上标');
   const heroImgs = findNodes(hero, (n) => n.type === 'img');
   assert.equal(heroImgs.length, 1);
   assert.equal(heroImgs[0].props.width, 34);
   assert.equal(heroImgs[0].props.height, 34);
   assert.equal(heroImgs[0].props.className, 'host-hero-mark heluo-hero-mark-img', '首页品牌位必须保留宿主类名，几何与悬停动效由它维持');
-  assert.equal(textOf(hero), '原启新境小原Work全场景企业智能工作平台', '首页按「原启新境 + 小原 Work 胶囊 / 全场景企业智能工作平台」呈现，去冗余且不重复英文名');
+  assert.equal(textOf(hero), '原启新境小原 Work全场景企业智能工作平台', '首页按「原启新境 + 小原 Work 胶囊 / 全场景企业智能工作平台」呈现，去冗余且不重复英文名');
+  const heroBadgeBrand = findNodes(hero, (n) => n.props?.className === 'heluo-hero-badge-brand');
+  assert.equal(heroBadgeBrand.length, 1, '首页胶囊应包含品牌名节点');
+  assert.equal(textOf(heroBadgeBrand[0]), '小原 Work', '首页胶囊 DOM 文本必须保留标准半角空格，选中复制不得粘连为小原Work');
+  assert.equal(heroBadgeBrand[0].props['aria-label'], undefined, '裸 span 不再使用无效 aria-label，直接以真实文本「小原 Work」供读屏与复制');
   assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-subbrand-en').length, 0, '首页不得出现 小原 Work · XIAOYUAN WORK 叠词');
 
   const name = render(seatRecord(facade, 'sidebar.brand.name').component({}))[0];

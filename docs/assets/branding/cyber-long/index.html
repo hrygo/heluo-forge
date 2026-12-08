@@ -32,6 +32,7 @@
       --shadow: 0 12px 32px -12px rgba(14, 42, 82, 0.10), 0 2px 8px rgba(14, 42, 82, 0.04);
       --stage-art: radial-gradient(circle at center, rgba(215, 227, 240, 0.45) 0%, #FFFFFF 72%);
       --stage-art-dark: radial-gradient(circle at center, rgba(30, 58, 138, 0.35) 0%, #090E1A 75%);
+      --brand-work: #1D4ED8;
     }
     html[data-theme="dark"] {
       --bg: #090E1A;
@@ -54,6 +55,7 @@
       --btn-text: #F1F5F9;
       --shadow: 0 20px 48px -14px rgba(0, 0, 0, 0.55);
       --stage-art: radial-gradient(circle at center, rgba(30, 58, 138, 0.35) 0%, #090E1A 75%);
+      --brand-work: #60A5FA;
     }
     @media (prefers-color-scheme: dark) {
       html:not([data-theme="light"]) {
@@ -77,6 +79,7 @@
         --btn-text: #F1F5F9;
         --shadow: 0 20px 48px -14px rgba(0, 0, 0, 0.55);
         --stage-art: radial-gradient(circle at center, rgba(30, 58, 138, 0.35) 0%, #090E1A 75%);
+        --brand-work: #60A5FA;
       }
     }
 
@@ -144,8 +147,7 @@
       line-height: 1.15; margin-bottom: 14px; color: var(--text);
     }
     .brand-name { white-space: nowrap; }
-    .brand-name small { font-size: .62em; font-weight: 700; color: var(--text-muted); }
-    .brand-english { display: block; font-size: 17px; font-weight: 650; color: var(--text-muted); margin-bottom: 16px; }
+    .brand-work { font-weight: 750; letter-spacing: -0.01em; color: var(--brand-work); }
     .lead { color: var(--text-muted); font-size: 15.5px; line-height: 1.75; margin-bottom: 24px; }
     .stats-row {
       display: flex; gap: 28px; flex-wrap: wrap; padding-top: 20px;
@@ -290,7 +292,7 @@
         <span class="brand-title brand-name">小原 <span class="brand-work">Work</span></span>
         <span class="brand-sep">·</span>
         <span class="brand-subtitle">品牌视觉手册</span>
-        <span class="brand-tag">V2.10.0</span>
+        <span class="brand-tag">V2.11.0</span>
       </a>
       <nav>
         <a href="#lockups">双模式锁标</a>
@@ -342,7 +344,7 @@
           </div>
           <div class="card-body">
             <h3>浅色模式横向锁标（Light Lockup）</h3>
-            <p>瓷白、文档、PPT 首页与浅色网页首选。深海墨蓝主字 <code>#0E2A52</code> 配灰蓝副标 <code>#48607E</code>。</p>
+            <p>瓷白、文档、PPT 首页与浅色网页首选。深海墨蓝「小原」<code>#0A1F44</code> 配蓝青渐变「Work」与「✦AI」上标。</p>
             <div class="card-links">
               <a href="primary/lockup-horizontal-light.svg" download class="btn">SVG</a>
               <a href="primary/lockup-horizontal-light.png" download class="btn">PNG</a>
@@ -356,7 +358,7 @@
           </div>
           <div class="card-body">
             <h3>暗色模式横向锁标（Dark Lockup）</h3>
-            <p>深渊石板底 <code>#090E1A</code> 专用。柔白主字配浅灰蓝副标 <code>#94A3B8</code>；另有自适应 <code>lockup-horizontal.svg</code>。</p>
+            <p>深渊石板底 <code>#090E1A</code> 专用。柔白「小原」<code>#F8FAFC</code> 配冰蓝渐变「Work」与「✦AI」上标；另有自适应 <code>lockup-horizontal.svg</code>。</p>
             <div class="card-links">
               <a href="primary/lockup-horizontal-dark.svg" download class="btn">SVG</a>
               <a href="primary/lockup-horizontal-dark.png" download class="btn">PNG</a>
