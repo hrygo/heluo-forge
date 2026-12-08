@@ -274,9 +274,8 @@ test('小原家族 7 个产品子品牌资产完整、内联母图一致且在�
       assert.deepEqual(extractPng(lockRel), basePng, `${lockRel} 内嵌母图应与 app-icon.svg 一致`);
     }
 
-    assert.match(sub.name, /^小原 [A-Z][a-zA-Z]+$/u, `子品牌 ${slug} 中文名必须遵循「小原 xxx」规范`);
+    assert.match(sub.name, /^小原[\u4e00-\u9fa5]{2,}$/u, `子品牌 ${slug} 必须具备完整中文名称「小原xx」`);
     assert.match(sub.nameEn, /^XiaoYuan [A-Z][a-zA-Z]+$/u, `子品牌 ${slug} 英文名必须遵循「XiaoYuan xxx」规范`);
-    assert.equal(sub.name.slice(3), sub.nameEn.slice(9), `子品牌 ${slug} 中英文后缀必须一致`);
 
     for (const markRel of [
       `sub-brands/${slug}/lockup-horizontal-light.svg`,

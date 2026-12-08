@@ -472,7 +472,7 @@
 
   <rect x="864" y="648" width="185" height="52" rx="9" fill="url(#active-flow-grad)" stroke="#1758A8" stroke-width="1.4"/>
   <path d="M 914 667 L 915.5 671.5 L 920 673 L 915.5 674.5 L 914 679 L 912.5 674.5 L 908 673 L 912.5 671.5 Z" fill="#003584"/>
-  <text x="928" y="679.5" class="flow-node-blue">小原 Chat</text>
+  <text x="928" y="679.5" class="flow-node-blue">小原聊天</text>
   <path d="M 1053 674 H 1083" stroke="#003584" stroke-width="1.8" marker-end="url(#arrow-navy)"/>
 
   <!-- Endpoint A: Balanced, gentle, clearly explained -->

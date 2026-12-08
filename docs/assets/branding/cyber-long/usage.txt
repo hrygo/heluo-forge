@@ -21,7 +21,7 @@
 二、资产目录分布
 primary/     : 小原主图标、字标和锁标，以及工程苍螭图形（SVG 和 PNG）
 states/      : 桌面状态页专用状态形象（如连接失败变体 xiaoyuan-failed.png / xiaoyuan-failed-256.png，不作应用图标）
-sub-brands/  : 小原家族 7 个产品子品牌全套（小原 Code/邮件/聊天/记忆/智囊/工坊/守护：SVG、32–1024px PNG、双模式横向/纵向锁标及纯字标）
+sub-brands/  : 小原家族 7 个产品子品牌全套（小原代码/邮件/聊天/记忆/智囊/工坊/守护：SVG、32–1024px PNG、双模式横向/纵向锁标及纯字标）
 components/  : 16 个组件资产（Enterprise 复用主标，15 个独立变体）（彩色、浅色面版、双色单色、描边、App Icon、图文组合 SVG + 512px / 1520px PNG）
 sizes/       : 16px 至 1024px 产品及组件标准切图，192px 产品切图供 Web 使用
 reference/   : AI 原生生成的高保真概念母稿与审计元数据

@@ -1122,7 +1122,7 @@ window.__ModuleLoader__.load({
         border-color: var(--dsw-alias-state-business-primary);
       }
 
-      /* Launcher in sidebar footArea — 小原 Guard底座与控制台菜单 */
+      /* Launcher in sidebar footArea — 小原守护底座与控制台菜单 */
       @keyframes fiam-menu-in {
         from { opacity: 0; transform: translateY(6px) scale(0.985); }
         to { opacity: 1; transform: translateY(0) scale(1); }
@@ -1505,7 +1505,7 @@ window.__ModuleLoader__.load({
     // §3 图标与纯工具
     const interactionStyle = () => h('style', null, interactionStyles);
 
-    // 小原 Guard（XiaoYuan Guard）子品牌图标，字节与品牌清单 sub-brands/guard/app-icon-64.png 一致。
+    // 小原守护（XiaoYuan Guard）子品牌图标，字节与品牌清单 sub-brands/guard/app-icon-64.png 一致。
     const GUARD_AVATAR = 'data:image/png;base64,'
       + 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAbwUlEQVR42t2baZRdV3Xnf/uce99Yc0kllVQlyRqQLdsCyQOWhwZDbIi7'
       + 'cbDBDgmB0AndSeikacjqrBBWIjtZDE0npFdoSEjCSod0AsgQaBO7bZy2HNvBlgeBkQW25qmkGlSlqje/e+85uz/c96RS6ZUskg/p1W+t'
@@ -5209,7 +5209,7 @@ window.__ModuleLoader__.load({
         'aria-label': '企业身份与控制台',
         onClick: (e) => e.stopPropagation(),
       },
-        // 小原 Guard身份卡头
+        // 小原守护身份卡头
         h('div', { className: 'fiam-launcher-menu-header' },
           h('div', { className: 'fiam-launcher-menu-avatar', 'aria-hidden': 'true' },
             h(IamShieldIcon, { size: 38, grayscale: !isSignedIn }),
@@ -5218,7 +5218,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'fiam-launcher-menu-username', title: principalName }, principalName),
             h('div', { className: 'fiam-launcher-menu-subtitle' },
               dotSvg(isSignedIn ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)'),
-              h('span', null, isSignedIn ? '小原 Guard · 企业账号已登录' : '小原 Guard · 未登录企业账号'),
+              h('span', null, isSignedIn ? '小原守护 · 企业账号已登录' : '小原守护 · 未登录企业账号'),
             ),
           ),
         ),
