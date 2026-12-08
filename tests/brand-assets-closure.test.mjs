@@ -153,6 +153,9 @@ test('产品手册内嵌的产品全景蓝图与源文件一致', () => {
     Buffer.from(embedded[1], 'base64').toString('utf8'),
     readFileSync(join(REPO_ROOT, 'docs', 'assets', 'product-blueprint.svg'), 'utf8'),
   );
+  assert.match(html, /<strong>小原 <span class="brand-work">Work<\/span><\/strong>/u, '产品手册页头应使用 .brand-work 样式类而非内联 style');
+  assert.match(html, /\.brand-text\s*>\s*span\s*\{/u, '产品手册页头副标题 CSS 应使用直接子代选择器，避免误伤 .brand-work');
+  assert.doesNotMatch(html, /\.brand-text\s+span\s*\{/u, '产品手册禁止使用后代选择器 .brand-text span');
 });
 
 test('公开品牌清单、主字标与锁标使用小原 Work 且全部转曲无活体字体依赖', () => {
@@ -223,6 +226,16 @@ test('设计语言手册 index.html 零断链且完整展示新现役组件与�
   const tagMatch = html.match(/<span class="brand-tag">([^<]+)<\/span>/u);
   assert.ok(tagMatch, 'index.html 缺少品牌版本徽标 .brand-tag');
   assert.equal(tagMatch[1].trim(), manifest.version, 'index.html 展示版本必须与 manifest.json 一致');
+
+  const usageTxt = readFileSync(join(BRAND_DIR, 'usage.txt'), 'utf8');
+  const usageVer = usageTxt.match(/资产版本：(V[0-9.]+)/u);
+  assert.ok(usageVer, 'usage.txt 缺少资产版本号');
+  assert.equal(usageVer[1], manifest.version, 'usage.txt 资产版本必须与 manifest.json 一致');
+
+  const brandArch = readFileSync(join(REPO_ROOT, 'docs', 'architecture', 'product-brand-and-employee-experience.md'), 'utf8');
+  const archVer = brandArch.match(/登记的\s+(V[0-9.]+)\s+资源/u);
+  assert.ok(archVer, '品牌架构规范缺少登记资产版本号');
+  assert.equal(archVer[1], manifest.version, '品牌架构规范登记资产版本必须与 manifest.json 一致');
 });
 
 test('小原家族 7 个产品子品牌资产完整、内联母图一致且在手册零断链', () => {
