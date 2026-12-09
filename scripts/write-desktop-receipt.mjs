@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 import { readEmployeeSourceReceipt, validateEmployeeSourceReceipt } from './extract-plugin-assets.mjs';
 import { DESKTOP_RECEIPT_SCHEMA, desktopReceiptName } from './lib/desktop-update-feed.mjs';
 
-const INSTALLER_FILE_RE = /\.(?:exe|dmg|deb|zip)$/u;
+const INSTALLER_FILE_RE = /\.(?:exe|dmg|deb)$/u;
 
 function fail(code, message) {
   const error = new Error(message);
@@ -98,7 +98,7 @@ export function writeDesktopReceipts({ employeeManifest, uploadDir, employeeSour
   }
   if (employeeSource !== undefined) validateEmployeeSourceReceipt(employeeSource);
   const receipts = targets.map((fileName) => {
-    if (xiaoyuanConfigEmbedded && !/\.(?:exe|zip)$/u.test(fileName)) {
+    if (xiaoyuanConfigEmbedded && !fileName.endsWith('.exe')) {
       fail('PACKAGE_INCOMPLETE', 'the Xiaoyuan private configuration is scoped to Windows installers');
     }
     if (fileName.endsWith('.deb')) verifyDebWithoutClientSecret(join(dir, fileName), manifest, manifestBytes);

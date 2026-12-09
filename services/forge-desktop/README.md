@@ -32,7 +32,6 @@
   - 按项目负责人裁决，暂存阶段与 `afterPack` 按文件名清理 dsh 闭包、内置运行时与 Electron 自身的许可/声明文档（同步更新 wheel `RECORD`），代码文件不动；品牌与员工包按清单原样交付。
 - **各平台打包形态（`scripts/build-desktop-installer.mjs`）**：
   - **Windows NSIS**：`compression: 'normal'`、`deleteAppDataOnUninstall: false`，经 `scripts/lib/desktop-nsis-direct-extract.mjs` 直解至 `$INSTDIR`（不向 `$LOCALAPPDATA` 自复制安装器），7-Zip 过滤器固定 BCJ。
-  - **Windows 绿色 ZIP（`--target win-dir`）**：由 `scripts/lib/desktop-directory-zip.mjs` 压缩并做逐项核对与 7-Zip 整包解码校验。
   - **macOS DMG**：`--target mac` 输出压缩 DMG，`afterPack` 仅保留中英文 `.lproj`（`Base`/`en`/`zh_CN`/`zh_TW`）。
   - **Linux（`--arch x64|arm64`）**：输出 `.deb` 并沿用 `electronLanguages` 语言集。
 
@@ -83,7 +82,7 @@
     "$FORGE_CANDIDATE_APP/Contents/Resources/enterprise-assets/installer/init-enterprise-plugin.mjs" \
     --prepare-desktop-rollback --profile heluo-desktop --maintenance --json
   ```
-- **Windows**（将同次构建新版 `heluo-forge-enterprise-<version>-win-x64.zip` 解压至独立目录并赋给 `$ForgeCandidate`，在原 profile 所属用户的 PowerShell 中执行）：
+- **Windows**（将同次构建新版 NSIS 安装包解包或安装至独立目录并赋给 `$ForgeCandidate`，在原 profile 所属用户的 PowerShell 中执行）：
   ```powershell
   $PreviousElectronRunAsNode = $env:ELECTRON_RUN_AS_NODE
   try {
@@ -119,7 +118,7 @@
 
 以下项全部收口前，CI 草稿产物不进入正式对外分发：
 
-- **Windows / Linux 真机闭环**：Windows x64 端到端安装（含 NSIS 静默参数、绿色 ZIP、载荷 Node+pnpm 首启、`heluo-desktop` 独占 profile 与 30810 端口、服务启动超时根因复核、事件/首启日志、`node:sqlite` 凭据复核、无边框按钮避让与窗口交互），以及银河麒麟双架构 `.deb` 与托盘可用性。
+- **Windows / Linux 真机闭环**：Windows x64 端到端安装（含 NSIS 静默参数、载荷 Node+pnpm 首启、`heluo-desktop` 独占 profile 与 30810 端口、服务启动超时根因复核、事件/首启日志、`node:sqlite` 凭据复核、无边框按钮避让与窗口交互），以及银河麒麟双架构 `.deb` 与托盘可用性。
 - **内置运行时跨平台与 Office 瘦身**：Windows 标准库 `python312.zip` 导入与虚拟环境、Windows 原地载荷升级文件占用、Office 引擎裁剪 9 个 GUI 目录后的 docx/xlsx/pptx 逐项转换比对、签名构建下的 Mach-O 处理。
 - **企业环境与合规收口**：真实企业 IAM 与网关联调、带正式品牌配置的员工包验证、同会话在壳与终端 `dsh web` 并行打开行为、固定端口 `30810` 被遗留子进程占用时的 `PORT_CONFLICT` 现场恢复，以及第三方再分发许可书面结论。
 - **桌面壳实机探针补齐**：macOS 上真实工作台页面（非合成页）的红绿灯避让、浅色外观与窗口拖动；状态页「一键诊断」在真实 Electron 壳与企业 IAM 不可达场景的实机取证。

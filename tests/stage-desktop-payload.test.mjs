@@ -20,7 +20,6 @@ import { readPrivateRelease } from '../scripts/init-enterprise-plugin.mjs';
 import { pngSize } from '../scripts/derive-brand-icons.mjs';
 import { dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
-import { zipArtifactName } from '../scripts/lib/desktop-directory-zip.mjs';
 import { fakeCliLauncherBytes, fakeCliLaunchers } from './support/employee-package-fixture.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -950,7 +949,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   const checkDesktopJobs = (text) => {
     const expectedJobs = [
       { id: 'desktop-mac', runner: 'macos-15', target: 'mac-arm64', installerTarget: 'mac', installerArch: 'arm64', debArch: null, artifactPattern: /heluo-forge-enterprise-\*-arm64\.dmg/u },
-      { id: 'desktop-windows', runner: 'windows-2025', target: 'win-x64', installerTarget: 'win', installerArch: null, debArch: null, artifactPattern: /heluo-forge-enterprise-\*-setup-\*\.exe/u, zip: { target: 'win-dir', platform: 'win', arch: 'x64', artifactPattern: /heluo-forge-enterprise-\*-win-x64\.zip/u } },
+      { id: 'desktop-windows', runner: 'windows-2025', target: 'win-x64', installerTarget: 'win', installerArch: null, debArch: null, artifactPattern: /heluo-forge-enterprise-\*-setup-\*\.exe/u },
       { id: 'desktop-linux-x64', runner: 'ubuntu-24.04', target: 'linux-x64', installerTarget: 'linux', installerArch: 'x64', debArch: 'amd64', artifactPattern: /heluo-forge-enterprise-\*\.deb/u },
       { id: 'desktop-linux-arm64', runner: 'ubuntu-24.04', target: 'linux-arm64', installerTarget: 'linux', installerArch: 'arm64', debArch: 'arm64', artifactPattern: /heluo-forge-enterprise-\*\.deb/u },
     ];
@@ -981,37 +980,14 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       assert.equal(jobRuntimes.length, 1, `${job.id} must have one runtime staging`);
       assert.match(jobRuntimes[0], new RegExp(`--target ${job.target}\\b`, 'u'), `${job.id} runtime target`);
       const jobInstallers = commands(block, 'build-desktop-installer');
-      assert.equal(jobInstallers.length, job.zip === undefined ? 1 : 2, `${job.id} must have one installer build${job.zip === undefined ? '' : ' and one for the zip'}`);
+      assert.equal(jobInstallers.length, 1, `${job.id} must have one installer build`);
       const desktopReceipts = commands(block, 'write-desktop-receipt');
       assert.equal(desktopReceipts.length, 1, job.id);
       assert.ok(desktopReceipts[0].includes(receiptPath), `${job.id} records the verified employee source`);
-      const [installer, zip] = jobInstallers;
+      const [installer] = jobInstallers;
       assert.match(installer, new RegExp(`--target ${job.installerTarget}\\b`, 'u'), `${job.id} installer target`);
       if (job.installerArch !== null) {
         assert.match(installer, new RegExp(`--arch ${job.installerArch}\\b`, 'u'), `${job.id} installer arch`);
-      }
-      if (job.zip !== undefined) {
-        // The zip is the installer's own build in its other form: the same staged resources, identity and version,
-        // written to an output directory of its own, once the installer is done.
-        assert.match(zip, new RegExp(`--target ${job.zip.target}\\b`, 'u'), `${job.id} zip target`);
-        const argument = (command, name) => new RegExp(`--${name} ("[^"\\n]*")`, 'u').exec(command)?.[1];
-        for (const name of ['resources', 'identity', 'version']) {
-          assert.notEqual(argument(zip, name), undefined, `${job.id} zip --${name}`);
-          assert.equal(argument(zip, name), argument(installer, name), `${job.id} zip takes the installer's --${name}`);
-        }
-        assert.notEqual(argument(zip, 'output'), argument(installer, 'output'), `${job.id} zip writes to an output directory of its own`);
-        assert.ok(block.indexOf(installer) < block.indexOf(zip), `${job.id} zip is built after the installer`);
-        assert.match(block, job.zip.artifactPattern, `${job.id} zip artifact glob`);
-        // The upload step takes what a glob names, and the build script names the zip on its own: the name has to be one the glob
-        // takes, or the step stops there and the installer built before it is not attached either.
-        const moved = [...block.matchAll(/mv "[^"\n]*\/"([A-Za-z0-9.*_-]+) "\$RUNNER_TEMP\/upload\/"/gu)].map((match) => match[1]).filter((glob) => glob.endsWith('.zip'));
-        assert.equal(moved.length, 1, `${job.id} moves one zip to the upload directory`);
-        const takes = (glob, name) => new RegExp(`^${glob.split('*').map((part) => part.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('[^/]+')}$`, 'u').test(name);
-        for (const version of ['1.2.3', '1.2.3-rc.1']) {
-          const name = zipArtifactName(APP_IDENTITY.executableName, version, job.zip.platform, job.zip.arch);
-          assert.equal(takes(moved[0], name), true, `${job.id} moves the zip the build script names: ${name} against ${moved[0]}`);
-        }
-        assert.equal(takes(moved[0], zipArtifactName(APP_IDENTITY.executableName, '1.2.3', job.zip.platform, job.zip.arch).replace(`-${job.zip.platform}-`, '-')), false, `${job.id} does not move a zip named without its platform`);
       }
       if (job.debArch !== null) {
         assert.match(block, new RegExp(`dpkg-deb -f "\\$DEB_FILE" Architecture[\\s\\S]*\\$ARCH" != '${job.debArch}'`, 'u'), `${job.id} deb Architecture check`);
@@ -1143,15 +1119,6 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   assert.throws(() => checkDesktopJobs(missingUpload), /desktop-linux-x64 must attach its artifact/u);
   const wrongRunner = workflow.replace('  desktop-linux-x64:\n    name: desktop installer (linux-x64, deb)\n    needs: employee\n    runs-on: ubuntu-24.04\n', '  desktop-linux-x64:\n    name: desktop installer (linux-x64, deb)\n    needs: employee\n    runs-on: ubuntu-24.04-arm\n');
   assert.throws(() => checkDesktopJobs(wrongRunner), /desktop-linux-x64 runner/u);
-  // ...and on a Windows job without its zip step, or with one that packs another staging than its installer did.
-  const zipFrom = workflow.indexOf('      - name: Build the unpacked application and pack it as a zip\n');
-  const zipTo = workflow.indexOf('      - name: Attach the installer and the zip to the draft Release\n');
-  assert.ok(zipFrom !== -1 && zipTo > zipFrom, 'the zip step is where the mutation looks for it');
-  const zipStep = workflow.slice(zipFrom, zipTo);
-  assert.throws(() => checkDesktopJobs(workflow.replace(zipStep, '')), /desktop-windows must have one installer build and one for the zip/u);
-  const otherStaging = workflow.replace(zipStep, zipStep.replace('--resources "$STAGED_DIR/resources"', '--resources "$RUNNER_TEMP/other/resources"'));
-  assert.notEqual(otherStaging, workflow, 'the mutation must land somewhere');
-  assert.throws(() => checkDesktopJobs(otherStaging), /desktop-windows zip takes the installer's --resources/u);
 });
 
 /** Kept pure so the mutation below proves the agreement check fails. */

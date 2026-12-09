@@ -57,7 +57,7 @@ async function rejects(promise, code, pattern) {
  * The assets of one release as the lanes leave them: the employee package as a
  * real zip of one directory, the installers as bytes of a recognisable size.
  */
-function fakeRelease(t, { update = true, channel = 'stable', engineering = true, winZip = true, manifest, packageCopy, digest, extraEnterpriseFiles = {} } = {}) {
+function fakeRelease(t, { update = true, channel = 'stable', engineering = true, manifest, packageCopy, digest, extraEnterpriseFiles = {} } = {}) {
   const root = directory(t);
   const name = (kind) => installerName(kind, { version: VERSION });
   const enterprise = `heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`;
@@ -105,9 +105,8 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
     [name('deb-amd64')]: Buffer.alloc(2000, 'A'),
     [name('deb-arm64')]: Buffer.alloc(2500, 'R'),
   };
-  if (winZip) files[name('win-zip')] = Buffer.alloc(1500, 'Z');
   if (engineering) files[engineeringName] = engineeringBytes;
-  for (const kind of [...INSTALLER_ROLES.filter((role) => role !== 'blockmap'), ...(winZip ? ['win-zip'] : [])]) {
+  for (const kind of INSTALLER_ROLES.filter((role) => role !== 'blockmap')) {
     const fileName = name(kind);
     const bytes = files[fileName];
     files[desktopReceiptName(fileName)] = Buffer.from(`${JSON.stringify({
@@ -383,7 +382,7 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
     },
     extraEnterpriseFiles: { 'iam-client-secret.txt': 'synthetic-client-secret' },
   });
-  for (const role of ['exe', 'dmg', 'deb-amd64', 'deb-arm64', 'win-zip']) {
+  for (const role of ['exe', 'dmg', 'deb-amd64', 'deb-arm64']) {
     const fileName = embeddedAllowed.name(role);
     writeFileSync(join(embeddedAllowed.dir, desktopReceiptName(fileName)), JSON.stringify({
       schema: DESKTOP_RECEIPT_SCHEMA,
@@ -842,7 +841,7 @@ test('nginx 示例对三份更新清单都不缓存：清单位置的正则认�
   assert.ok(location !== null, 'the example keeps one location for the update manifests');
   const pattern = new RegExp(location[1], 'u');
   for (const channel of ['stable', 'beta']) {
-    for (const platform of ['win32', 'win32-zip', 'darwin', 'linux']) {
+    for (const platform of ['win32', 'darwin', 'linux']) {
       // 2026-12-02 本机 nginx 实测抓到的缺陷：正则漏了 Windows 的 latest.yml，它落到默认位置、带不上 no-cache。
       assert.equal(pattern.test(`${channel}/${manifestNameFor(platform)}`), true, `${channel}/${manifestNameFor(platform)} must be the manifest location`);
     }

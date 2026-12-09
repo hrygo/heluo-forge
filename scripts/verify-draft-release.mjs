@@ -208,8 +208,8 @@ export async function verifyDraftRelease(input) {
   const siteName = siteArchiveName(input.tag);
   const siteReceiptName = siteName.replace(/\.zip$/u, '.receipt.json');
   const blockmap = assets.require(installerName('blockmap', { version }));
-  const windowsDelivery = new Set();
-  for (const role of [...INSTALLER_ROLES.filter((role) => role !== 'blockmap'), 'win-zip']) {
+  let windowsXiaoyuanEmbedded = null;
+  for (const role of INSTALLER_ROLES.filter((role) => role !== 'blockmap')) {
     const file = assets.require(installerName(role, { version }));
     const receiptAsset = assets.require(desktopReceiptName(file.name));
     const receipt = await readAssetReceipt(input, receiptAsset);
@@ -219,13 +219,13 @@ export async function verifyDraftRelease(input) {
       || !matchesMetadata(file, receipt.fileName, receipt.bytes, receipt.sha256)) {
       fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the installer and employee source`);
     }
-    const windows = role === 'exe' || role === 'win-zip';
+    const windows = role === 'exe';
     const xiaoyuanConfigEmbedded = receipt.xiaoyuanConfigEmbedded;
     if (xiaoyuanConfigEmbedded !== undefined && (!windows || typeof xiaoyuanConfigEmbedded !== 'boolean')) {
       fail('ASSET_MISMATCH', `${receiptAsset.name} has invalid Xiaoyuan delivery metadata`);
     }
-    if (windows) windowsDelivery.add(xiaoyuanConfigEmbedded === true);
     if (role === 'exe') {
+      windowsXiaoyuanEmbedded = xiaoyuanConfigEmbedded === true;
       if (!matchesMetadata(blockmap, receipt.blockmap?.fileName, receipt.blockmap?.bytes, receipt.blockmap?.sha256)) {
         fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the Windows blockmap`);
       }
@@ -233,8 +233,7 @@ export async function verifyDraftRelease(input) {
     }
   }
 
-  if (windowsDelivery.size !== 1) fail('ASSET_MISMATCH', 'the Windows installers disagree on Xiaoyuan delivery');
-  const siteExpected = windowsDelivery.has(true) ? 'skipped' : 'success';
+  const siteExpected = windowsXiaoyuanEmbedded ? 'skipped' : 'success';
   if (input.siteResult !== siteExpected) {
     fail('SITE_RESULT_MISMATCH', `the release workflow requires the site job to finish with ${siteExpected}`);
   }

@@ -15,7 +15,7 @@
 
 | 平台 | 形态 | 一期范围 | 当前状态 |
 |---|---|---|---|
-| Windows x64 | 自建 Electron 桌面壳，两种形态：NSIS 安装包（`heluo-forge-enterprise-<version>-setup-x64.exe`）与解压即用 `.zip`（`heluo-forge-enterprise-<version>-win-x64.zip`），内嵌锁定版 dsh 运行时与随包企业资产 | 约 400 人 | 安装包与 ZIP 均有 CI 草稿；均未签名，VM 与企业终端安装待验 |
+| Windows x64 | 自建 Electron 桌面壳 NSIS 安装包（`heluo-forge-enterprise-<version>-setup-x64.exe`），内嵌锁定版 dsh 运行时与随包企业资产 | 约 400 人 | 已有 CI 草稿；未签名，VM 与企业终端安装待验 |
 | macOS arm64 / x64 | 同源桌面壳 `.zip` / `.dmg`（未签名、未公证） | 按需交付 | `arm64` 实际 DMG 已安装并打开首启页（IAM Discovery 阻断进入工作区）；`x64` 与工作区验收待测 |
 | 银河麒麟 aarch64 / x86_64 | 同源桌面壳 `.deb`（含 `systemd --user` 单元）；若 Electron 兼容性受阻则回退 `dsh --profile web` + 浏览器方案 | 约 400 台 | 双架构已有 CI 草稿；目标机安装与首启待验 |
 
@@ -29,7 +29,6 @@
 | 资产 | 用途 | 状态 |
 |---|---|---|
 | Windows NSIS 安装包与静默参数 | 自助安装与无交互安装 | CI 已产草稿包；VM 与实机未验 |
-| Windows zip（解压即用） | 不经安装向导，解压即运行 | CI 已产草稿包；实机未验 |
 | macOS arm64 / x64 安装包与首开引导 | 自助安装（含未签名 Gatekeeper 指引） | `arm64` 已验安装与首启页；工作区、Gatekeeper 与 `x64` 待验，见[打包计划 §4.0](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4) |
 | 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与自启（或 web deb 兜底） | 双架构已有 CI 草稿；目标机安装与首启待验 |
 | 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise-bundle` 与凭据入库 | 已随统一构建产出 |
@@ -48,25 +47,13 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 > 注：企业无统一 MDM，本节仅面向自助安装与本地排障参考，不随包分发批量推送脚本；静默参数待离线 Win10 x64 虚拟机实测取证。
 
-## Windows zip（解压即用）
-
-与安装包同一次构建、同一份暂存产出的绿色形态：`heluo-forge-enterprise-<version>-win-x64.zip`。解压后得到单个应用目录 `heluo-forge-enterprise\`，运行其中 `heluo-forge-enterprise.exe` 即可启动小原 Work。打包后逐项校验相对路径与大小并经 7-Zip 整包解码校验，不符即丢弃。
-
-| 项 | 说明 |
-|---|---|
-| 体积参考 | 本机对 v0.1.22 载荷实测约 349 MiB（约为 NSIS 安装包 234 MiB 的 1.5 倍），解压后约 965 MiB |
-| 与安装包差异 | 不写注册表，无「程序和功能」条目、快捷方式或卸载器；删除文件夹即移除，用户数据保留 |
-| 共用数据与单实例 | 与安装包共用 `%APPDATA%`、`$DSH_HOME`、固定端口 `30810` 与 `heluo-desktop` profile；单实例锁禁止同时运行 |
-| 解压路径长度 | 应用内最长相对路径 171 字符，解压根目录从盘符算起建议不超过约 60 字符（避免触碰 Windows 260 字符路径上限） |
-| 切换版本与签名 | 覆盖前先退出应用，建议解压至全新空目录；降级无安装包自动卸载保护；与安装包同样未签名 |
-
 ## 统一构建与取件
 
 交付前对照远端 `v*` tag 提交，核对同一 `headSha` 上的 `repository checks` 全量检查、员工包、插件、四端制品和草稿终检（Apple Silicon 定向冒烟属于 DMG 门禁）。终端安装与首启按目标环境取证，流程见[打包计划 §4.0](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
 
 ## 内网下载站
 
-统一构建的 `site` 作业在 `employee` 与 `desktop-windows` 完成后，将草稿 Release 上的 Windows EXE 产物组装为 `heluo-forge-site-<tag>.zip` 及回执 `heluo-forge-site-<tag>.receipt.json`（其余端安装包、Windows zip、员工包及插件 TGZ 暂不打包进站点归档）。站点包解压后的目录布局如下：
+统一构建的 `site` 作业在 `employee` 与 `desktop-windows` 完成后，将草稿 Release 上的 Windows EXE 产物组装为 `heluo-forge-site-<tag>.zip` 及回执 `heluo-forge-site-<tag>.receipt.json`（其余端安装包、员工包及插件 TGZ 暂不打包进站点归档）。站点包解压后的目录布局如下：
 
 | 路径 | 内容 | 消费方 |
 |---|---|---|

@@ -25,7 +25,6 @@ const DESKTOP = [
   'heluo-forge-enterprise-1.2.3-arm64.dmg',
   'heluo-forge-enterprise-1.2.3-amd64.deb',
   'heluo-forge-enterprise-1.2.3-arm64.deb',
-  'heluo-forge-enterprise-1.2.3-win-x64.zip',
 ];
 
 function fakeDraft({ restricted = false, engineering = true, site = !restricted, xiaoyuan = false } = {}) {
@@ -72,7 +71,7 @@ function fakeDraft({ restricted = false, engineering = true, site = !restricted,
     add(`${name}.receipt.json`, {
       schema: 'heluo-desktop-artifact-receipt/1', fileName: name, bytes: asset.size, sha256: asset.digest.slice(7),
       clientSecretEmbedded: restricted && !name.endsWith('.deb'), employeeSource: sourceReceipt,
-      ...(xiaoyuan && /\.(?:exe|zip)$/u.test(name) && { xiaoyuanConfigEmbedded: true }),
+      ...(xiaoyuan && name.endsWith('.exe') && { xiaoyuanConfigEmbedded: true }),
       ...(name === DESKTOP[0] ? { blockmap: { fileName: blockmap.name, bytes: blockmap.size, sha256: blockmap.digest.slice(7) } } : {}),
     });
   }
@@ -117,7 +116,7 @@ test('final gate reads the exact draft and verifies every active asset without d
     fetchImpl: fixture.input.fetchImpl,
     stdout: { write: (line) => output.push(line) },
   });
-  assert.deepEqual(result, { tag: TAG, releaseId: 7, sourceAssetId: fixture.find(EMPLOYEE).id, siteResult: 'success', assetCount: 16 });
+  assert.deepEqual(result, { tag: TAG, releaseId: 7, sourceAssetId: fixture.find(EMPLOYEE).id, siteResult: 'success', assetCount: 14 });
   assert.deepEqual(output.map(JSON.parse), [result]);
   const downloaded = [EMPLOYEE, BLOCKMAP, ...DESKTOP.map((name) => `${name}.receipt.json`), SITE_RECEIPT];
   assert.equal(fixture.calls[0], `${RELEASE}/7`);
@@ -128,7 +127,7 @@ test('final gate reads the exact draft and verifies every active asset without d
 
 test('restricted draft without optional assets passes when the site job succeeded', async () => {
   const fixture = fakeDraft({ restricted: true, engineering: false, site: true });
-  assert.equal((await fixture.run({ siteResult: 'success' })).assetCount, 15);
+  assert.equal((await fixture.run({ siteResult: 'success' })).assetCount, 13);
   const embeddedDeb = fakeDraft({ restricted: true });
   embeddedDeb.updateReceipt(`${DESKTOP.find((name) => name.endsWith('.deb'))}.receipt.json`, (receipt) => ({ ...receipt, clientSecretEmbedded: true }));
   await assert.rejects(embeddedDeb.run({ siteResult: 'success' }), { code: 'ASSET_MISMATCH' });
@@ -146,8 +145,8 @@ test('Windows installers containing private Xiaoyuan settings stay on the draft'
   const stale = fakeDraft({ xiaoyuan: true, site: true });
   await assert.rejects(stale.run({ siteResult: 'skipped' }), { code: 'ASSET_UNEXPECTED' });
   await assert.rejects(stale.run(), { code: 'SITE_RESULT_MISMATCH' });
-  internal.updateReceipt(`${DESKTOP.find((name) => name.endsWith('.zip'))}.receipt.json`,
-    (receipt) => ({ ...receipt, xiaoyuanConfigEmbedded: false }));
+  internal.updateReceipt(`${DESKTOP[0]}.receipt.json`,
+    (receipt) => ({ ...receipt, xiaoyuanConfigEmbedded: 'true' }));
   await assert.rejects(internal.run(), { code: 'ASSET_MISMATCH' });
 });
 
@@ -273,5 +272,5 @@ test('final direct read fails when a required release asset changes during recei
     run: (overrides) => restricted.run({ siteResult: 'success', ...overrides }),
   }, (fixture) => fixture.remove(SITE)), { code: 'ASSET_MISSING' });
   const reordered = fakeDraft();
-  assert.equal((await changeAsLastReceiptIsRead(reordered, ({ release }) => release.assets.reverse())).assetCount, 16);
+  assert.equal((await changeAsLastReceiptIsRead(reordered, ({ release }) => release.assets.reverse())).assetCount, 14);
 });

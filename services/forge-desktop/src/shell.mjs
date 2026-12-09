@@ -50,12 +50,10 @@ const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const UPDATE_PREFETCH_MAX_AGE_MS = 30_000;
 const PACKAGE_ACTIONS = {
   'install-nsis': ['install', '安装更新'],
-  'install-zip': ['install', '安装更新'],
   'reveal-nsis': ['locate-nsis', '打开安装包所在文件夹'],
   'reveal-managed': ['locate-managed', '查看安装包'],
   'open-dmg': ['open-dmg', '打开安装包'],
   'open-deb': ['open-deb', '打开系统安装器'],
-  'reveal-zip': ['locate-zip', '查看 ZIP'],
 };
 
 // Recoverable pre-ready workspace startup failures that stay on status.html for in-place retry.
@@ -1433,7 +1431,6 @@ export function startShell(electron, options) {
           beginInstall();
           return options.spawnInstaller(...args);
         }),
-        applyZipUpdate: options.applyZipUpdate && ((path) => options.applyZipUpdate(path, { beforeHandoff: beginInstall })),
       });
       if (result.processId !== undefined) updatePreference((preferences) => preferences.setInstallerPid(result.processId));
       context.quitting = true;

@@ -362,13 +362,12 @@
       ['locate-nsis', '查看安装包'],
       ['locate-managed', '查看安装包'],
       ['locate-package', updatePackageVersion ? `查看 ${updatePackageVersion} 安装包` : '查看安装包'],
-      ['locate-zip', '查看 ZIP'], ['retry-install', '重试安装'], ['retry-open', '重试打开'],
+      ['retry-install', '重试安装'], ['retry-open', '重试打开'],
       ['exit', '退出小原 Work'],
     ]).get(updatePrimary);
     const readySummary = new Map([
       ['locate-nsis', '退出小原 Work 后，打开安装包。安装时请选择和上次相同的安装方式和文件夹。'],
       ['locate-managed', '请联系管理员安装这次更新，并保留旧版安装包。'],
-      ['locate-zip', '退出小原 Work 后，把 ZIP 解压到新的文件夹。'],
     ]).get(updatePrimary) ?? '请完成更新后继续使用。';
     const updateSummary = new Map([
       ['ready', readySummary],

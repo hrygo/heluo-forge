@@ -30,7 +30,7 @@ import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
 import { bundledPulsarEnvironment, childEnvironment, readLoginEnvironment } from './shell-env.mjs';
-import { applyWindowsZipUpdate, createUpdater, detectWindowsInstallKind, isDedicatedAppDir, readUpdateConfig, readWindowsInstallScope, windowsInstallerSpawnOptions } from './updater.mjs';
+import { createUpdater, readUpdateConfig, readWindowsInstallScope, windowsInstallerSpawnOptions } from './updater.mjs';
 
 /**
  * The one profile the shell owns, under `$DSH_HOME/profiles/`. Not `web`: that
@@ -111,17 +111,14 @@ function spawnProfile(env) {
 async function resolveUpdater(trustedPackageDir) {
   const config = await readUpdateConfig(trustedPackageDir).catch(() => null);
   if (config === null) return null;
-  const installKind = detectWindowsInstallKind(process.execPath);
   return createUpdater({
     currentVersion: electron.app.getVersion(),
     platform: process.platform,
-    installKind,
-    nsisInstallDir: process.platform === 'win32' && installKind === 'nsis' ? dirname(process.execPath) : null,
+    nsisInstallDir: process.platform === 'win32' ? dirname(process.execPath) : null,
     resolveNsisScope: async () => {
       const metadata = JSON.parse(readFileSync(join(electron.app.getAppPath(), 'package.json'), 'utf8'));
       return readWindowsInstallScope({ guid: metadata.heluoUpgradeGuid, execPath: process.execPath });
     },
-    isDedicatedDir: () => isDedicatedAppDir(dirname(process.execPath), basename(process.execPath)),
     feedUrl: config.feedUrl,
     channel: config.channel,
     publicKey: config.publicKey ?? null,
@@ -284,7 +281,6 @@ async function main() {
         fail('UPDATE_ROLLBACK_PREPARE_FAILED', error?.message ?? 'failed to prepare desktop rollback archives');
       }
     },
-    applyZipUpdate: (zipPath, { beforeHandoff }) => applyWindowsZipUpdate({ zipPath, beforeHandoff }),
     spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
       const { args: spawnArgs, options: spawnOpts } = windowsInstallerSpawnOptions(installerPath, args);
       const child = spawn(installerPath, spawnArgs, { detached: true, stdio: 'ignore', ...spawnOpts });
