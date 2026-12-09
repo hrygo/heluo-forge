@@ -129,6 +129,24 @@ function spawnProfile(env) {
   };
 }
 
+/** Lightweight loopback TCP liveness probe for the embedded dsh service. */
+function probeLocalService(timeoutMs = 2_000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = netConnect({ host: BIND_HOST, port: Number(PORT) });
+    const finish = (alive) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(alive);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
 async function resolveUpdater(trustedPackageDir) {
   const config = await readUpdateConfig(trustedPackageDir).catch(() => null);
   if (config === null) return null;
@@ -273,6 +291,7 @@ async function main() {
     updateStatePath: join(USER_DATA, 'updates', 'notice.json'),
     allowMockIam: process.env.HELUO_DESKTOP_IAM_MOCK === '1',
     probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
+    probeLocalService,
     resolveUpdater,
     prepareDesktopRollback: async () => {
       try {
