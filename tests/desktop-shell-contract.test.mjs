@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA as BUILT_SCHEMA, buildEmployeePackage } from '../scripts/build-employee-package.mjs';
-import { CAPABILITIES, ENTRY_PACKAGE, parseArgs as installerArgs, isSupportedProfileName, provisionClientSecret, readPrivateRelease, repairCli, resolveDshLaunch, runInit } from '../scripts/init-enterprise-plugin.mjs';
+import { CAPABILITIES, DESKTOP_PROFILE, ENTRY_PACKAGE, parseArgs as installerArgs, provisionClientSecret, readPrivateRelease, repairCli, resolveDshLaunch, runInit } from '../scripts/init-enterprise-plugin.mjs';
 import { EMBEDDED_ENTRY } from '../services/forge-desktop/src/embedded-cli.mjs';
 import {
   CLIENT_SECRET_PATH,
@@ -92,9 +92,9 @@ test('the shell accepts the finished employee package and matches its first-run 
     assert.equal(manifestDigestOf(built.output), inspected.manifestDigest);
     // What the shell identifies as the package is what it just verified.
     assert.deepEqual(identifyEmployeePackage({ candidates: [built.output] }), { directory: built.output, manifestDigest: inspected.manifestDigest });
-    assert.equal(firstRunNeeded({ markerPath, manifestDigest: manifestDigestOf(built.output), profile: 'web' }), true);
-    writeFirstRunMarker(markerPath, { manifestDigest: inspected.manifestDigest, profile: 'web' });
-    assert.equal(firstRunNeeded({ markerPath, manifestDigest: manifestDigestOf(built.output), profile: 'web' }), false);
+    assert.equal(firstRunNeeded({ markerPath, manifestDigest: manifestDigestOf(built.output), profile: 'heluo-desktop' }), true);
+    writeFirstRunMarker(markerPath, { manifestDigest: inspected.manifestDigest, profile: 'heluo-desktop' });
+    assert.equal(firstRunNeeded({ markerPath, manifestDigest: manifestDigestOf(built.output), profile: 'heluo-desktop' }), false);
 
     // A link where a file of the package should be is refused, even one that
     // leads to the very same bytes.
@@ -127,10 +127,11 @@ test('the shell calls the installer with arguments it understands, through an ex
   // What the shell passes as `--dsh`: an executable file, here standing in for the Electron binary.
   const { home, electron } = electronStandIn(t);
   assert.deepEqual(resolveDshLaunch(electron, 'linux'), { bin: electron, prefix: [] });
-  // The profile is the one the shell really names: a name of its own, which the
-  // installer accepts and, finding no such profile, creates from the web template.
+  // The profile is the one the shell really names: the desktop application's own
+  // name, the only one the installer manages. Finding no such profile, the
+  // installer creates it from the official web template.
   const profile = shellProfile();
-  assert.equal(isSupportedProfileName(profile), true, `the installer must accept the profile the shell names ("${profile}")`);
+  assert.equal(profile, DESKTOP_PROFILE, 'the shell names the profile the installer manages');
 
   // The real installer, on the real package, with an isolated home and the
   // shell's real executor, which records what it would start, then stops.
@@ -252,7 +253,7 @@ test("the shell's first run gets past a profile that another pnpm linked: it has
 test('every installer capability has a matching argument or desktop entry point', () => {
   // The shell passes only what the list names; a list naming an argument the
   // parser refuses would turn a capability into a BAD_ARGUMENT at first run.
-  const base = ['--release', '/release', '--profile', 'web', '--dsh', '/apps/electron'];
+  const base = ['--release', '/release', '--profile', DESKTOP_PROFILE, '--dsh', '/apps/electron'];
   const forms = {
     'pnpm-from-host': [...base, '--pnpm-from-host'],
     'reinstall-on-store-mismatch': [...base, '--reinstall-on-store-mismatch'],
@@ -363,7 +364,7 @@ test('the provisioning command the shell hands the plugin CLI is that CLI itself
 
   const home = mkdtempSync(join(tmpdir(), 'forge-contract-secret-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const profileDir = join(home, 'profiles', 'web');
+  const profileDir = join(home, 'profiles', 'heluo-desktop');
   const cli = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   // A stand-in of the plugin's own CLI: it writes down what reached it, on its command line and on stdin.
