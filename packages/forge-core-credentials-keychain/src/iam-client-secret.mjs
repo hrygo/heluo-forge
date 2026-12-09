@@ -77,7 +77,9 @@ export function createIamClientSecretSource(records, { recordPrefix }) {
   });
 }
 
-export async function storeIamClientSecret(records, { recordPrefix }, scope, value, previousBinding, assertCurrent) {
+export async function storeIamClientSecret(
+  records, { recordPrefix }, scope, value, previousBinding, assertCurrent, { preserveIfUnchanged = false } = {},
+) {
   const { issuer, clientId, method, ref } = scope;
   const binding = { issuer, clientId, method, ref };
   const url = typeof issuer === 'string' && URL.canParse(issuer) ? new URL(issuer) : undefined;
@@ -97,6 +99,8 @@ export async function storeIamClientSecret(records, { recordPrefix }, scope, val
     const record = raw === undefined ? undefined : decodeRecord(raw);
     if ((replacing || record !== undefined)
       && (record?.kind !== 'grant' || !matches(record.payload, expected))) throw bindingMismatch();
+    // Reinstalling with an identical secret must keep the existing envelope and revision so active sessions stay valid.
+    if (preserveIfUnchanged && !replacing && record !== undefined && record.payload.value === value) return;
     tx.set(JSON.stringify({ kind: 'grant', payload: { issuer, clientId, method, value } }));
   }, assertCurrent);
 }

@@ -240,11 +240,21 @@ export function setManagedIamClientSecret(scope, value, options, context) {
   return withCliManagement(context, options, (assertCurrent) => writeIamClientSecret(scope, value, options, assertCurrent));
 }
 
-async function writeIamClientSecret(scope, value, { directory, service, accountPrefix, previousBinding } = {}, assertCurrent) {
+async function writeIamClientSecret(
+  scope, value, { directory, service, accountPrefix, previousBinding, preserveIfUnchanged = false } = {}, assertCurrent,
+) {
   const { backend, iamClientSecretRecords } = createDefaultBackend({ directory: storeDirectory(directory) });
   try {
     if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');
-    await storeIamClientSecret(iamClientSecretRecords, namespacePrefixes({ service, accountPrefix }), scope, value, previousBinding, assertCurrent);
+    await storeIamClientSecret(
+      iamClientSecretRecords,
+      namespacePrefixes({ service, accountPrefix }),
+      scope,
+      value,
+      previousBinding,
+      assertCurrent,
+      { preserveIfUnchanged },
+    );
   } finally { await backend.close(); }
 }
 
