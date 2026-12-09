@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.54.2 |
+| 版本 | V0.54.3 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-09 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -47,7 +47,7 @@
 
 ### 2.1 跨模块设计
 
-[小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)（CORP-DSH-DESIGN-030）贯通桌面和本机 Web 入口、企业身份与模型启用、异常续接和首项任务验收。
+[小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)（CORP-DSH-DESIGN-030）贯通桌面应用入口、企业身份与模型启用、异常续接和首项任务验收。
 
 [IAM 机密客户端认证设计](iam-confidential-isolated.md)覆盖 Host 受信来源、终端密钥预置和授权隔离；[机密认证契约](../contracts/iam-client-auth-isolated.md)定义配置与接口，[官方宿主集成方案](../architecture/public-enterprise-bundle.md#6-iam个人-key-与升级)定义私版配置边界。目标企业部署使用机密认证，实际登记、计划续期与目标终端安装仍须分别验收。
 

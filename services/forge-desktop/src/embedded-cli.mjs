@@ -7,8 +7,8 @@ import { APP_ARCHIVE_PARTS, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, primary
 import { archiveRootOf, installPhysicalPaths } from './physical-paths.mjs';
 
 /**
- * The one entry the shell starts whenever it needs dsh: the web profile, and
- * every command the installer runs. It executes as Node (`ELECTRON_RUN_AS_NODE`),
+ * The one entry the shell starts whenever it needs dsh: the `heluo-desktop`
+ * profile's service, and every command the installer runs. It executes as Node (`ELECTRON_RUN_AS_NODE`),
  * so nothing here imports `electron`; the real Electron process is `main.mjs`.
  */
 export const EMBEDDED_ENTRY = fileURLToPath(import.meta.url);

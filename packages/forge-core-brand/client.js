@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
     const HERO_TAGLINE = '你的专属智能工作台，让每一个想法快速落地';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
 
-    // 小原 Work 应用主图标：取自 sizes/app-icon-192.png（用于标签页 Favicon、Apple 主屏与 Web 清单）。
+    // 小原 Work 应用主图标：取自 sizes/app-icon-192.png（用于标签页 Favicon 与 Apple 主屏图标）。
     const PRODUCT_ICON = Object.freeze({
       type: 'image/png',
       sizes: '192x192',
