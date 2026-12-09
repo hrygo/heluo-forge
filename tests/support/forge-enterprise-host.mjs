@@ -17,6 +17,7 @@ function snapshot(ctx) {
   const audit = policies.find(({ options }) => options.id === 'heluo-policy')?.options.config?.audit;
   return {
     base: ctx.get(base) ?? null,
+    networkZone: ctx.get('forgeNetworkZone') ?? null,
     protection: ctx.get('forgeManagedProtection') ?? null,
     hmr: ctx.get('hmr') != null,
     policyRows: policies.length,

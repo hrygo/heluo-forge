@@ -223,26 +223,16 @@ export function resolveEnvConfig(env = process.env) {
 }
 
 /**
- * 网络区域入口（issue #776）。安装器在安装时探测办公网与开发测试网的 DOP 入口，把应答的区域
- * 和两个入口写进 profile，企业底座把这条结论公布在 `forgeEnterpriseBase.network`。
- * 没有配置地址时取当前区域的入口；区域未判定、记录不可信或入口不是 http(s) origin 时返回空串。
+ * 网络区域入口（issue #776）。企业底座把安装器判定的网络区域公布为 `forgeNetworkZone` 服务，
+ * `entry` 是当前区域的 DOP 入口，公布前已校验为 http(s) origin；区域未判定或记录不可信时为空串。
+ * 校验只在底座做一次，本插件不重复、不猜、不补默认值。
  *
- * @param {object|null} [network] 底座快照里的 `network`
+ * @param {object|null} [network] 底座公布的 `forgeNetworkZone` 服务
  * @returns {string}
  */
 export function networkZoneApiBaseUrl(network) {
-  const zone = network?.zone;
-  if (zone !== 'dev' && zone !== 'office') return '';
-  const entries = network?.entries;
-  if (entries === null || typeof entries !== 'object' || !Object.hasOwn(entries, zone)) return '';
-  const value = entries[zone];
-  if (typeof value !== 'string') return '';
-  try {
-    const parsed = new URL(value);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin === value ? value : '';
-  } catch {
-    return '';
-  }
+  const entry = network?.entry;
+  return typeof entry === 'string' ? entry : '';
 }
 
 /**

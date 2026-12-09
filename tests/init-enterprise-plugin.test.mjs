@@ -4670,7 +4670,7 @@ test('network zone: the installer and the enterprise base declare the same recor
   writeNetworkZoneRules(fx.root);
   assert.equal((await fx.run(writeFoundationRelease(fx.root))).code, 0);
   assert.deepEqual(parseNetworkZoneRecord(readFileSync(join(fx.profileDir, NETWORK_ZONE_RECORD_FILE), 'utf8')),
-    { zone: 'office', source: 'install', entries: ZONE_ENTRIES });
+    { zone: 'office', source: 'install', entries: ZONE_ENTRIES, entry: ZONE_ENTRIES.office });
 });
 
 test('network zone: a package without rules behaves exactly as before', async (t) => {

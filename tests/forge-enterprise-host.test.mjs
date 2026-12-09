@@ -200,17 +200,21 @@ for (const [label, settings] of [
   });
 }
 
-test('native Host publishes the installer network zone record on the base snapshot; no record leaves zone null', options, (t) => {
+test('native Host publishes the installer network zone record as the forgeNetworkZone service and keeps it off the admission object', options, (t) => {
   const fx = setup(t);
   const entries = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
-  const absent = fx.boot().before.base;
-  assert.equal(absent.contractVersion, 1);
-  assert.deepEqual(absent.network, { zone: null, source: 'none', entries: null });
-  // 安装器写出的记录原样公布，底座不改写、不补默认入口。
+  const admissionKeys = ['contractVersion', 'packageName', 'profile', 'version'];
+  const absent = fx.boot().before;
+  assert.equal(absent.base.contractVersion, 1);
+  assert.deepEqual(Object.keys(absent.base).sort(), admissionKeys, 'the admission object carries identity only');
+  assert.deepEqual(absent.networkZone, { zone: null, source: 'none', entries: null, entry: null });
+  // 安装器写出的记录原样公布，底座不改写、不补默认入口；entry 是记录的那个区域的入口。
   writeFileSync(join(fx.dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone: 'office', entries, detectedAt: '2026-12-08T00:00:00.000Z' }));
-  assert.deepEqual(fx.boot().before.base.network, { zone: 'office', source: 'install', entries });
+  const office = fx.boot().before;
+  assert.deepEqual(office.networkZone, { zone: 'office', source: 'install', entries, entry: entries.office });
+  assert.deepEqual(Object.keys(office.base).sort(), admissionKeys, 'publishing the zone leaves the admission object unchanged');
   writeFileSync(join(fx.dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone: 'lab', entries, detectedAt: '2026-12-08T00:00:00.000Z' }));
-  assert.deepEqual(fx.boot().before.base.network, { zone: null, source: 'invalid', entries: null });
+  assert.deepEqual(fx.boot().before.networkZone, { zone: null, source: 'invalid', entries: null, entry: null });
 });
 
 test('one current base gates every downstream, deduplicates suite members, and withdraws on live dependency loss', options, (t) => {

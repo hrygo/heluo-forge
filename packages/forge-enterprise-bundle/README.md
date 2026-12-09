@@ -19,7 +19,7 @@
 |---|---|
 | `cordis.patch.yml` | DSH 底座补丁层：声明官方行禁用、运行时覆写与 7 条底座成员插入 |
 | `src/index.mjs` / `src/base.mjs` | 根模块：发布底座装配服务 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<version>` |
-| `src/network.mjs` | 读取 profile 内的安装期网络区域记录 `.heluo-network-zone.json`，供底座快照以 `network` 公布 |
+| `src/network.mjs` | 读取 profile 内的安装期网络区域记录 `.heluo-network-zone.json`，由底座以 `forgeNetworkZone` 服务公布，`entry` 为当前区域已校验的入口 |
 | `src/reflow.mjs` | 官方 7 行回灌检测器 `detectOfficialRowReflow()`，在宿主升级后核验 `dsh --dump-config` |
 | `src/compaction-defaults.mjs` | 为基础压缩器设置 `32,000` token 余量与 `12,000` token 摘要上限（显式配置与按模型覆写优先） |
 | `src/managed-plugins.mjs` / `src/managed-pnpm.mjs` / `src/managed-pnpmfile.mjs` | 受管安装保护：按核验回执限制普通原生管理入口停用/卸载/替换受管底座或重开官方旁路 |
@@ -47,7 +47,7 @@ pnpm --filter @heluo/forge-enterprise-bundle test
 
 - 本包是企业版唯一必装底座，随包预置 IAM、凭据、策略与品牌内件，无需单独再装这些内件。独立 Forge 扩展须在同一 profile 选择精确匹配的底座，不得将底座或策略打入扩展包体。
 - 「已装包、已选择、服务实际挂载、业务授权」相互独立：底座发布 `forgeEnterpriseBase` 及版本化服务后下游扩展才挂载；用户未登录时仅开放登录入口，依赖缺失绝不回落明文凭据、仅 Key 或公网模型。
-- 底座快照带 `network: { zone, source, entries }`，即员工安装器在安装时判定的网络区域（`zone` 仅在记录有效时为 `dev` 或 `office`，无记录或记录不可信时为 `null`）与两个区域的 DOP 入口。本包只读取和公布该记录，不探测、不派生入口；下游 DOP 插件在没有配置地址时取当前区域的入口，仅适用单一网络的随包桌面扩展由统一构建的 `desktop-extensions.json` 声明、由安装器在安装期按区域裁剪装配，判定规则见[安装、首启与更新](../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)，各中间文件的示例与各方的读法见[§4.3.1](../../docs/architecture/public-enterprise-bundle.md#431-安装期网络区域的中间文件与消费示例)。
+- 底座把员工安装器在安装时判定的网络区域以 `forgeNetworkZone` 服务单独公布：`{ zone, source, entries, entry }`，`zone` 仅在记录有效时为 `dev` 或 `office`（否则为 `null`），`entries` 是两个区域的 DOP 入口，`entry` 是当前区域已校验的入口。准入对象 `forgeEnterpriseBase` 只承载身份字段，不带网络区域。本包只读取和公布该记录，不探测、不派生入口；下游 DOP 插件在没有配置地址时取 `entry`，仅适用单一网络的随包桌面扩展由统一构建的 `desktop-extensions.json` 声明、由安装器在安装期按区域裁剪装配，判定规则见[安装、首启与更新](../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)，各中间文件的示例与各方的读法见[§4.3.1](../../docs/architecture/public-enterprise-bundle.md#431-安装期网络区域的中间文件与消费示例)。
 - 受管安装保护仅针对锁定宿主与包管理器的常规管理入口（授权维护须使用配套员工安装器或桌面壳），不构成对管理员或同账户进程的隔离；详见[安装与回退](../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)。
 - 内置运行时载荷由桌面壳随包携带，本包只交付使其对 `web` profile 生效的两行覆写；载荷详情见[验证记录](../../docs/design/verification/desktop-primary-runtime.md)。
 - 生产与合规审计须将 `audit.sink` 从默认 `memory` 改为 `file`（按天 JSONL、保留 `keepDays` 天）；组织信封要求持久审计时 `memory` 会被拒（`POLICY_AUDIT_NOT_DURABLE`）。真实企业网关、IAM 与 OS 凭据联动以企业环境实测为准。

@@ -439,37 +439,39 @@ test('ConfigStandard 与 validateConfigField 结论一致（一份规则，两�
   }
 });
 
-test('网络区域入口（issue #776）：只在 endpoint 缺席时补当前区域的入口，已配置的地址原样保留', () => {
+test('网络区域入口（issue #776）：读底座公布并校验过的当前区域入口，只在 endpoint 缺席时补，已配置的地址原样保留', () => {
   const entries = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
-  const network = (zone, value = entries) => ({ zone, source: 'install', entries: value });
-  assert.equal(networkZoneDopEndpoint(network('office')), entries.office);
-  assert.equal(networkZoneDopEndpoint(network('dev')), entries.dev);
-  assert.equal(networkZoneDopEndpoint(network('office', { office: 'https://dopbg.corp.example:8443' })), 'https://dopbg.corp.example:8443');
-  // 区域未判定、记录不可信或入口不是 http(s) origin：不猜、不补默认值。
-  for (const untrusted of [
-    null, undefined, {}, network(null), network('lab'), network('office', null), network('office', {}),
-    network('office', { office: 'http://devopsbg.corp.example/dop' }),
-    network('office', { office: CREDENTIAL_ENDPOINT }),
-    network('office', { office: 'ftp://devopsbg.corp.example' }),
-    network('office', { office: 42 }),
-    network('office', { office: 'http://devopsbg.corp.example/' }),
-    { zone: 'lab', entries: { lab: 'http://lab.corp.example' } },
+  // 底座公布的 `forgeNetworkZone` 服务：`entry` 是当前区域的入口。
+  const zone = (id) => ({ zone: id, source: 'install', entries, entry: entries[id] });
+  assert.equal(networkZoneDopEndpoint(zone('office')), entries.office);
+  assert.equal(networkZoneDopEndpoint(zone('dev')), entries.dev);
+  // 入口的合法性由底座在公布前校验一次（见 forge-enterprise-bundle 的用例）；这里只看有没有入口。
+  // 底座未就绪、区域未判定或没有入口：不猜、不补默认值。
+  for (const undetermined of [
+    null, undefined, {},
+    { zone: null, source: 'none', entries: null, entry: null },
+    { zone: null, source: 'invalid', entries: null, entry: null },
+    { ...zone('office'), entry: null },
+    { ...zone('office'), entry: '' },
+    { ...zone('office'), entry: 42 },
+    { ...zone('office'), entry: { toString: () => entries.office } },
   ]) {
-    assert.equal(networkZoneDopEndpoint(untrusted), null, JSON.stringify(untrusted));
+    assert.equal(networkZoneDopEndpoint(undetermined), null, JSON.stringify(undetermined));
   }
 
-  const filled = withNetworkZoneEndpoint({ dopBin: DOP_BIN }, network('office'));
+  const filled = withNetworkZoneEndpoint({ dopBin: DOP_BIN }, zone('office'));
   assert.deepEqual(filled, { dopBin: DOP_BIN, dopEndpoint: entries.office });
   assert.equal(Object.isFrozen(filled), true);
-  assert.deepEqual(withNetworkZoneEndpoint({ dopBin: DOP_BIN, dopEndpoint: '' }, network('dev')), { dopBin: DOP_BIN, dopEndpoint: entries.dev });
+  assert.deepEqual(withNetworkZoneEndpoint({ dopBin: DOP_BIN, dopEndpoint: '' }, zone('dev')), { dopBin: DOP_BIN, dopEndpoint: entries.dev });
   // 已给出的地址（挡板、回环，或恰好是某个区域的入口）不受区域影响，入参对象也不被改写。
   const configured = { dopBin: DOP_BIN, dopEndpoint: 'http://127.0.0.1:5610' };
-  assert.equal(withNetworkZoneEndpoint(configured, network('office')), configured);
+  assert.equal(withNetworkZoneEndpoint(configured, zone('office')), configured);
   assert.deepEqual(configured, { dopBin: DOP_BIN, dopEndpoint: 'http://127.0.0.1:5610' });
-  assert.equal(withNetworkZoneEndpoint({ ...configured, dopEndpoint: entries.dev }, network('office')).dopEndpoint, entries.dev);
+  assert.equal(withNetworkZoneEndpoint({ ...configured, dopEndpoint: entries.dev }, zone('office')).dopEndpoint, entries.dev);
   // 区域未判定或没有可用配置：原样返回，不凭空造出配置。
   const bare = { dopBin: DOP_BIN };
-  assert.equal(withNetworkZoneEndpoint(bare, network(null)), bare);
+  const undetermined = { zone: null, source: 'none', entries: null, entry: null };
+  assert.equal(withNetworkZoneEndpoint(bare, undetermined), bare);
   assert.equal(withNetworkZoneEndpoint(bare, null), bare);
-  assert.equal(withNetworkZoneEndpoint(null, network('office')), null);
+  assert.equal(withNetworkZoneEndpoint(null, zone('office')), null);
 });

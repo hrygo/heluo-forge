@@ -39,7 +39,7 @@ function admitAllPolicy() {
 }
 
 /** 最小宿主替身：`policy` 必给；其余服务按用例决定在不在，`inject` 只记下来由用例手动点火。 */
-function host({ policy = admitAllPolicy(), webServer = null, configEditor = null, withTools = true, base = undefined } = {}) {
+function host({ policy = admitAllPolicy(), webServer = null, configEditor = null, withTools = true, network = undefined } = {}) {
   const provided = new Map();
   const toolNames = [];
   const injections = [];
@@ -48,7 +48,7 @@ function host({ policy = admitAllPolicy(), webServer = null, configEditor = null
       if (key === 'policy') return policy;
       if (key === 'webServer') return webServer;
       if (key === 'configEditor') return configEditor;
-      if (key === 'forgeEnterpriseBase') return base;
+      if (key === 'forgeNetworkZone') return network;
       return undefined;
     },
     provide: (key, value) => {
@@ -222,7 +222,7 @@ test('零配置：PATH 上发现 → origin=discovered、流程可用', async ()
   }
 });
 
-test('网络区域（issue #776）：endpoint 缺席时流程取当前区域的入口，已配置的地址原样保留，底座晚到也接得上', { skip: process.platform === 'win32' }, async () => {
+test('网络区域（issue #776）：endpoint 缺席时流程取底座公布的当前区域入口，已配置的地址原样保留，底座晚到也接得上', { skip: process.platform === 'win32' }, async () => {
   const dir = tempDir();
   const exe = path.join(dir, EXE);
   const captured = path.join(dir, 'args.txt');
@@ -230,24 +230,24 @@ test('网络区域（issue #776）：endpoint 缺席时流程取当前区域的�
   writeFileSync(exe, `#!/bin/sh\nprintf '%s\\n' "$@" > '${captured}'\nprintf '{}'\n`, 'utf8');
   chmodSync(exe, 0o755);
   const entries = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
-  const baseOf = (zone) => ({
-    contractVersion: 1, packageName: '@heluo/forge-enterprise-bundle', version: '0.1.0', profile: 'web',
-    network: { zone, source: zone === 'unknown' ? 'none' : 'install', entries: zone === 'unknown' ? null : entries },
-  });
+  // 底座公布的 `forgeNetworkZone` 服务：`entry` 是当前区域的入口，未判定时各项为空。
+  const networkOf = (zone) => (zone === null
+    ? { zone: null, source: 'none', entries: null, entry: null }
+    : { zone, source: 'install', entries, entry: entries[zone] });
   const VIEW = ['change', 'view', 'CHG-1', '--json'];
   const emptyPath = tempDir();
   try {
-    /** 挂载、读一次变更，返回假 dop 收到的实参；`late` 为真时不带底座挂载，再手动点火注入。 */
-    const argsOf = async ({ base, env = {}, late = false } = {}) => withEnv(
+    /** 挂载、读一次变更，返回假 dop 收到的实参；`late` 为真时不带网络区域挂载，再手动点火注入。 */
+    const argsOf = async ({ network, env = {}, late = false } = {}) => withEnv(
       { PATH: emptyPath, Path: emptyPath, [ENV_KEYS.dopBin]: exe, ...env },
       async () => {
         rmSync(captured, { force: true });
-        const mounted = mount({ base: late ? undefined : base });
+        const mounted = mount({ network: late ? undefined : network });
         assert.equal(mounted.service.status(), 'ready');
         if (late) {
-          const injected = mounted.injections.find(({ deps }) => deps.includes('forgeEnterpriseBase'));
-          assert.ok(injected, '底座服务按可选注入接入');
-          const stop = injected.callback({ forgeEnterpriseBase: base });
+          const injected = mounted.injections.find(({ deps }) => deps.includes('forgeNetworkZone'));
+          assert.ok(injected, '网络区域服务按可选注入接入');
+          const stop = injected.callback({ forgeNetworkZone: network });
           await mounted.service.read({ action: 'change.read', target: 'CHG-1' }).catch(() => {});
           const withZone = existsSync(captured) ? readFileSync(captured, 'utf8').split('\n').filter(Boolean) : [];
           stop();
@@ -261,18 +261,18 @@ test('网络区域（issue #776）：endpoint 缺席时流程取当前区域的�
       },
     );
 
-    assert.deepEqual(await argsOf({ base: baseOf('office') }), [...VIEW, '--api-endpoint', entries.office]);
-    assert.deepEqual(await argsOf({ base: baseOf('dev') }), [...VIEW, '--api-endpoint', entries.dev]);
+    assert.deepEqual(await argsOf({ network: networkOf('office') }), [...VIEW, '--api-endpoint', entries.office]);
+    assert.deepEqual(await argsOf({ network: networkOf('dev') }), [...VIEW, '--api-endpoint', entries.dev]);
     // 区域未判定或没有底座：不拼 endpoint，交给 CLI 自己的缺省，与从前一致。
-    assert.deepEqual(await argsOf({ base: baseOf('unknown') }), VIEW);
+    assert.deepEqual(await argsOf({ network: networkOf(null) }), VIEW);
     assert.deepEqual(await argsOf({}), VIEW);
     // 配置或环境变量已经给出地址时原样保留，不被区域入口替换。
     assert.deepEqual(
-      await argsOf({ base: baseOf('office'), env: { [ENV_KEYS.dopEndpoint]: 'http://127.0.0.1:5610' } }),
+      await argsOf({ network: networkOf('office'), env: { [ENV_KEYS.dopEndpoint]: 'http://127.0.0.1:5610' } }),
       [...VIEW, '--api-endpoint', 'http://127.0.0.1:5610'],
     );
     // 底座晚于本插件就绪：公布区域的那一刻重建读面；撤回后恢复为不带 endpoint。
-    assert.deepEqual(await argsOf({ base: baseOf('office'), late: true }), { withZone: [...VIEW, '--api-endpoint', entries.office], withoutZone: VIEW });
+    assert.deepEqual(await argsOf({ network: networkOf('office'), late: true }), { withZone: [...VIEW, '--api-endpoint', entries.office], withoutZone: VIEW });
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(emptyPath, { recursive: true, force: true });

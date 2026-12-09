@@ -12,21 +12,14 @@ const ENTRIES = Object.freeze({
   dev: 'http://devops.corp.example',
   office: 'http://devopsbg.corp.example',
 });
-// An entry with embedded credentials is built at runtime: a `scheme://user:pass@host`
-// literal reads as a credential to the repository and team scanners.
-const CREDENTIAL_ENTRY = (() => { const url = new URL(ENTRIES.office); url.username = 'user'; url.password = 'pass'; return url.toString(); })();
 
-function baseSnapshot(zone, entries = zone === null ? null : ENTRIES) {
+/** 企业底座公布的 `forgeNetworkZone` 服务：`entry` 是当前区域的入口（公布前已校验），未判定时各项为空。 */
+function networkZone(zone, entries = zone === null ? null : ENTRIES) {
   return Object.freeze({
-    contractVersion: 1,
-    packageName: '@heluo/forge-enterprise-bundle',
-    version: '0.1.0',
-    profile: 'web',
-    network: Object.freeze({
-      zone,
-      source: zone === null ? 'none' : 'install',
-      entries,
-    }),
+    zone,
+    source: zone === null ? 'none' : 'install',
+    entries,
+    entry: zone === null ? null : entries[zone],
   });
 }
 
@@ -73,34 +66,29 @@ function recordingFetch(urls) {
   };
 }
 
-test('networkZoneApiBaseUrl 只采纳受信任的 dev/office http(s) origin，其余一律返回空串', () => {
-  assert.equal(networkZoneApiBaseUrl({ zone: 'office', source: 'install', entries: ENTRIES }), ENTRIES.office);
-  assert.equal(networkZoneApiBaseUrl({ zone: 'dev', source: 'install', entries: ENTRIES }), ENTRIES.dev);
+test('networkZoneApiBaseUrl 读底座公布并校验过的当前区域入口；没有入口时返回空串，不猜、不补默认值', () => {
+  assert.equal(networkZoneApiBaseUrl(networkZone('office')), ENTRIES.office);
+  assert.equal(networkZoneApiBaseUrl(networkZone('dev')), ENTRIES.dev);
   assert.equal(
-    networkZoneApiBaseUrl({ zone: 'office', source: 'install', entries: { office: 'https://dopbg.corp.example:8443' } }),
+    networkZoneApiBaseUrl(networkZone('office', { office: 'https://dopbg.corp.example:8443' })),
     'https://dopbg.corp.example:8443',
   );
-  for (const untrusted of [
+  // 入口的合法性由底座在公布前校验一次（见 forge-enterprise-bundle 的用例）；这里只看有没有入口。
+  for (const withoutEntry of [
     null,
     undefined,
     {},
-    { zone: 'unknown', source: 'none', entries: null },
-    { zone: 'lab', source: 'install', entries: { lab: 'http://lab.corp.example' } },
-    { zone: 'toString', source: 'install', entries: ENTRIES },
-    { zone: 'office', source: 'install', entries: null },
-    { zone: 'office', source: 'install', entries: {} },
-    { zone: 'office', source: 'install', entries: { office: 'http://devopsbg.corp.example/' } },
-    { zone: 'office', source: 'install', entries: { office: 'http://devopsbg.corp.example/dop' } },
-    { zone: 'office', source: 'install', entries: { office: CREDENTIAL_ENTRY } },
-    { zone: 'office', source: 'install', entries: { office: 'ftp://devopsbg.corp.example' } },
-    { zone: 'office', source: 'install', entries: { office: 123 } },
+    networkZone(null),
+    { zone: 'office', source: 'install', entries: ENTRIES, entry: null },
+    { zone: 'office', source: 'install', entries: ENTRIES, entry: 123 },
+    { zone: 'office', source: 'install', entries: ENTRIES, entry: { toString: () => ENTRIES.office } },
   ]) {
-    assert.equal(networkZoneApiBaseUrl(untrusted), '', JSON.stringify(untrusted));
+    assert.equal(networkZoneApiBaseUrl(withoutEntry), '', JSON.stringify(withoutEntry));
   }
 });
 
 test('工作台运行时（issue #776）：未配地址时走安装期判定的区域入口；已配置或本地覆盖一律优先', async () => {
-  let currentNetwork = baseSnapshot('office').network;
+  let currentNetwork = networkZone('office');
   const urls = [];
   const store = memoryStore();
   const service = createWorkbenchService({
@@ -121,7 +109,7 @@ test('工作台运行时（issue #776）：未配地址时走安装期判定的�
 
   // 2. 切换区域并刷新（例如底座晚到或变更）-> 切到 dev 入口
   urls.length = 0;
-  currentNetwork = baseSnapshot('dev').network;
+  currentNetwork = networkZone('dev');
   service.refreshNetworkZone();
   assert.equal(service.getRuntimeConfig().config.apiBaseUrl, ENTRIES.dev);
   assert.equal(service.getRuntimeConfig().configSource, 'network-zone');
@@ -142,7 +130,7 @@ test('工作台运行时（issue #776）：未配地址时走安装期判定的�
   assert.equal(service.getRuntimeConfig().configSource, 'network-zone');
 
   // 4. 区域未判定（zone null）-> 退回未配置，不猜入口
-  currentNetwork = baseSnapshot(null).network;
+  currentNetwork = networkZone(null);
   service.refreshNetworkZone();
   assert.equal(service.getRuntimeConfig().config.apiBaseUrl, '');
   assert.equal(service.getRuntimeConfig().configSource, 'unconfigured');
@@ -156,13 +144,13 @@ test('工作台运行时（issue #776）：未配地址时走安装期判定的�
     getIam: () => mockIam(),
     fetchImpl: recordingFetch([]),
     runtimeConfigStore: memoryStore(),
-    getNetwork: () => baseSnapshot('office').network,
+    getNetwork: () => networkZone('office'),
   });
   assert.equal(configured.getRuntimeConfig().config.apiBaseUrl, 'http://127.0.0.1:5620');
   assert.equal(configured.getRuntimeConfig().configSource, 'plugin-config');
 });
 
-test('工作台插件装配（issue #776）：接入 forgeEnterpriseBase 快照，支持晚到与撤回，且环境变量优先', (t) => {
+test('工作台插件装配（issue #776）：接入 forgeNetworkZone 服务，支持晚到与撤回，且环境变量优先', (t) => {
   const prevCfgPath = process.env.WORKBENCH_CONFIG_PATH;
   const prevEnvEndpoint = process.env.FORGE_DEVOPS_DOP_ENDPOINT;
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'wb-zone-wire-'));
@@ -176,12 +164,12 @@ test('工作台插件装配（issue #776）：接入 forgeEnterpriseBase 快照�
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  function mountWith({ base = null } = {}) {
+  function mountWith({ network = null } = {}) {
     let providedService = null;
     const injections = [];
     const ctx = {
       get(key) {
-        if (key === 'forgeEnterpriseBase') return base;
+        if (key === 'forgeNetworkZone') return network;
         return undefined;
       },
       provide(key, value) {
@@ -200,25 +188,25 @@ test('工作台插件装配（issue #776）：接入 forgeEnterpriseBase 快照�
   }
 
   // 1. 挂载时底座已就绪
-  const ready = mountWith({ base: baseSnapshot('office') });
+  const ready = mountWith({ network: networkZone('office') });
   assert.equal(ready.service.getRuntimeConfig().config.apiBaseUrl, ENTRIES.office);
   assert.equal(ready.service.getRuntimeConfig().configSource, 'network-zone');
   assert.equal(ready.service.getRuntimeConfig().networkZone, 'office');
 
   // 2. 底座晚于本插件就绪：inject 回调点火后生效，停用时撤回
-  const late = mountWith({ base: null });
+  const late = mountWith({ network: null });
   assert.equal(late.service.getRuntimeConfig().config.apiBaseUrl, '');
-  const baseInj = late.injections.find(({ deps }) => Array.isArray(deps) && deps.includes('forgeEnterpriseBase'));
-  assert.ok(baseInj, '工作台插件应通过 inject 监听 forgeEnterpriseBase');
-  const stop = baseInj.callback({ forgeEnterpriseBase: baseSnapshot('dev') });
+  const zoneInj = late.injections.find(({ deps }) => Array.isArray(deps) && deps.includes('forgeNetworkZone'));
+  assert.ok(zoneInj, '工作台插件应通过 inject 监听 forgeNetworkZone');
+  const stop = zoneInj.callback({ forgeNetworkZone: networkZone('dev') });
   assert.equal(late.service.getRuntimeConfig().config.apiBaseUrl, ENTRIES.dev);
   assert.equal(late.service.getRuntimeConfig().configSource, 'network-zone');
   stop();
   assert.equal(late.service.getRuntimeConfig().config.apiBaseUrl, '');
 
-  // 3. 环境变量已配置地址时，压过底座的区域入口
+  // 3. 环境变量已配置地址时，压过区域入口
   process.env.FORGE_DEVOPS_DOP_ENDPOINT = 'http://127.0.0.1:5630';
-  const withEnv = mountWith({ base: baseSnapshot('office') });
+  const withEnv = mountWith({ network: networkZone('office') });
   assert.equal(withEnv.service.getRuntimeConfig().config.apiBaseUrl, 'http://127.0.0.1:5630');
   assert.equal(withEnv.service.getRuntimeConfig().configSource, 'env');
 });

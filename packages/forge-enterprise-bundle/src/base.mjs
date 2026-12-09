@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readNetworkZone } from './network.mjs';
+import { NETWORK_ZONE_SERVICE, readNetworkZone } from './network.mjs';
 
 export const BASE_PACKAGE = '@heluo/forge-enterprise-bundle';
 export const BASE_SERVICE = 'forgeEnterpriseBase';
@@ -58,14 +58,16 @@ export function selectedEnterpriseBase(profile, ownManifest = manifestPath) {
 }
 
 export function mountEnterpriseBase(ctx) {
-  const selected = selectedEnterpriseBase(ctx.profileContext);
-  if (selected === null || hasDirectPrivateMember(ctx.profileContext) || hasUnpinnedSuiteMembers(ctx.profileContext)
+  const status = selectedEnterpriseBase(ctx.profileContext);
+  if (status === null || hasDirectPrivateMember(ctx.profileContext) || hasUnpinnedSuiteMembers(ctx.profileContext)
     || ctx['iam-atomic-store'].verify(ctx.credentials) !== true) return;
-  // The network zone is a record the installer wrote (issue #776). With no record, or an
-  // untrusted one, zone is null (source none/invalid) and each downstream keeps its own configuration.
-  const status = Object.freeze({ ...selected, network: readNetworkZone(ctx.profileContext.dir) });
   // Cordis owns both services: losing a required provider revokes both, which
   // disposes the dependent groups (and with them the Host and Client entries).
   ctx.provide(BASE_SERVICE, status);
   ctx.provide(`${BASE_SERVICE}@${status.version}`, status);
+  // The network zone is a record the installer wrote (issue #776). It is published by the same
+  // fiber as the admission object, so a dependent admitted by the gate reads it at once. With no
+  // record, or an untrusted one, zone and entry are null (source none/invalid) and each downstream
+  // keeps its own configuration.
+  ctx.provide(NETWORK_ZONE_SERVICE, readNetworkZone(ctx.profileContext.dir));
 }
