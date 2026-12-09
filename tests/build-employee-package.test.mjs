@@ -373,19 +373,18 @@ test('the package is complete, self-verifying and carries the configuration wher
   );
   assert.equal(existsSync(join(output, 'installer', 'init-enterprise-plugin.mjs')), true);
   assert.equal(existsSync(`${output}.zip`), true);
-  const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
-  const rollback = guide.split('## 换版本与回滚\n')[1].split('\n## ')[0];
-  assert.match(rollback, /保留旧制品原路径和安装回执[\s\S]*--maintenance 原位替换/u);
-  assert.match(rollback, /回到不带 CLI 登记的旧版本[\s\S]*--unregister-cli --profile web[\s\S]*再[\s\S]*--maintenance/u);
-  assert.doesNotMatch(rollback, /dsh plugin.*remove/u, 'the managed rollback must retain the previous archive and install receipt');
-  const cliGuide = guide.split('## 查询登录状态\n')[1].split('\n## ')[0];
-  assert.match(cliGuide, /^    heluo-forge --session web auth whoami --json$/mu);
-  assert.match(cliGuide, /^    heluo-forge --session desktop auth whoami --json$/mu);
-  assert.match(cliGuide, /普通调用优先选择通过安装与绑定校验的桌面版；桌面未通过才检查 Web/u);
-  assert.match(cliGuide, /显式 --session 优先；省略时 HELUO_IAM_DESKTOP=1 固定选桌面/u);
-  assert.match(cliGuide, /选定后不因未登录或调用失败换端/u);
-  assert.match(cliGuide, /托盘菜单[^\n]*修复命令行工具/u);
-  assert.doesNotMatch(cliGuide, /帮助菜单/u);
+  // The note is for administrators: employees install the desktop app. The guide
+  // of the retired launcher route (web profile, `--session web`) is gone with it.
+  const note = readFileSync(join(output, 'INSTALL.md'), 'utf8');
+  assert.match(note, /^# 小原 Work 企业资产包说明$/mu);
+  assert.match(note, /--unregister-cli --profile heluo-desktop --json/u);
+  assert.match(note, /--prepare-desktop-rollback --profile heluo-desktop --maintenance --json/u);
+  assert.doesNotMatch(note, /dsh web|--session web|## 查询登录状态|install-[a-z]+\.(?:command|sh|cmd)/u);
+  assert.equal(
+    readdirSync(join(output, 'installer')).some((name) => /^install-/.test(name)),
+    false,
+    'the package ships no employee launcher: the desktop shell calls the installer itself',
+  );
   // A finished run leaves no staging directory behind.
   assert.deepEqual(readdirSync(out).sort(), ['heluo-forge-employee-1.2.3-assets', 'heluo-forge-employee-1.2.3-assets.zip']);
 

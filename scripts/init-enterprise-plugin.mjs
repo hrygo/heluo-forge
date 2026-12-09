@@ -96,7 +96,7 @@ export const RELEASE_SCHEMA = 'heluo-private-release/1';
 /** 私版交付 sidecar 文件名；制作器写在交付目录顶层，tgz 内另嵌 `heluo-private-release.json`。 */
 export const METADATA_FILE = 'private-release.json';
 
-/** 交付目录内可选的内嵌客户端密钥描述文件（`release-delivery --embed-client-secret` 写入）。 */
+/** 交付目录内可选的内嵌客户端密钥描述文件（员工包构建在配置含密钥时写入）。 */
 export const CLIENT_SECRET_BINDING_FILE = 'client-secret.json';
 /** 内嵌密钥绑定文件的 schema；与 release-delivery 写出的内容同源。 */
 export const CLIENT_SECRET_SCHEMA = 'heluo-client-secret/1';
