@@ -31,19 +31,18 @@ const autoResumeMs = () => {
   const configured = Number(process.env.FORGE_COREMAIL_AUTO_RESUME_MS);
   return Number.isFinite(configured) && configured >= 25 && configured <= 30_000 ? configured : AUTO_RESUME_DEFAULT_MS;
 };
+const trimBounded = (value, min, max, pattern) => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text.length >= min && text.length <= max && pattern.test(text) ? text : undefined;
+};
 
 function readIdentityHint(ctx) {
-  const iam = typeof ctx.get === "function" ? ctx.get("iam") : ctx.iam;
-  if (!iam) return undefined;
   let profile;
-  try { profile = iam.getIdentityProfile?.(); } catch { /* Optional IAM cache may be unavailable. */ }
-  if (!profile || typeof profile !== "object") return undefined;
-  const hint = {};
-  const name = typeof profile.name === "string" ? profile.name.trim() : "";
-  if (name.length >= 1 && name.length <= 120 && HINT_NAME.test(name)) hint.name = name;
-  const email = typeof profile.email === "string" ? profile.email.trim() : "";
-  if (email.length >= 3 && email.length <= 254 && HINT_EMAIL.test(email)) hint.email = email;
-  return Object.keys(hint).length > 0 ? hint : undefined;
+  try { profile = (typeof ctx.get === 'function' ? ctx.get('iam') : ctx.iam)?.getIdentityProfile?.(); } catch { /* Optional IAM cache may be unavailable. */ }
+  if (!profile || typeof profile !== 'object') return undefined;
+  const name = trimBounded(profile.name, 1, 120, HINT_NAME);
+  const email = trimBounded(profile.email, 3, 254, HINT_EMAIL);
+  return name || email ? { ...(name && { name }), ...(email && { email }) } : undefined;
 }
 const SILENT = new Set(['MANAGED_PROBE_UNREACHABLE', 'MANAGED_PROBE_TLS', 'MANAGED_PROBE_REDIRECT', 'MANAGED_PROBE_RESPONSE',
   'MANAGED_TIMEOUT', 'MANAGED_CONSENT_REQUIRED', 'MANAGED_LOGIN_REQUIRED']);
@@ -146,13 +145,14 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
   const current = () => Boolean(currentScope()) && Date.now() < expiresAt;
   const watchApproval = async (setupSignal) => {
     let activeProof = common.active_install ? proof : null;
+    const refArgs = { active_install: activeRef, owner: common.owner };
     while (!setupSignal.aborted && current()) {
       try { await sleep(autoResumeMs(), undefined, { signal: setupSignal }); }
       catch { return; }
       if (setupSignal.aborted || !current()) return;
       if (!activeProof || activeProof.expiresAt <= Date.now()) {
         try {
-          const fresh = await command('probe', { active_install: activeRef, owner: common.owner, timeout_ms: PROBE_MS }, setupSignal);
+          const fresh = await command('probe', { ...refArgs, timeout_ms: PROBE_MS }, setupSignal);
           if (fresh.state !== 'reachable' || !sameRef(activeRef, fresh.active_install) || typeof fresh.proof !== 'string') continue;
           activeProof = { token: fresh.proof, expiresAt: fresh.expires_at };
         } catch {
@@ -162,17 +162,10 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
       }
       const checkId = randomUUID();
       try {
-        const activated = await command('activate', {
-          active_install: activeRef, owner: common.owner, request_id: checkId, proof: activeProof.token, lease_ms: 5_000,
-        }, setupSignal);
+        const activated = await command('activate', { ...refArgs, request_id: checkId, proof: activeProof.token, lease_ms: 5_000 }, setupSignal);
         if (activated.state === 'running') {
-          await command('deactivate', {
-            active_install: activeRef, owner: common.owner, activation_request_id: checkId, timeout_ms: 10_000,
-          }).catch(() => {});
-          if (activated.mailbox !== 'login_required') {
-            finish(true);
-            return;
-          }
+          await command('deactivate', { ...refArgs, activation_request_id: checkId, timeout_ms: 10_000 }).catch(() => {});
+          if (activated.mailbox !== 'login_required') return finish(true);
         }
       } catch (error) {
         if (setupSignal.aborted) return;
@@ -298,6 +291,10 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
       }, signal);
       heldRequest = id;
       if (shared && !sameRef(ref, result.active_install)) throw new Error('invalid Coremail active installation');
+      if (shared && agent && result.mailbox === 'login_required') {
+        await release(id).catch(() => {});
+        throw Object.assign(new Error('Coremail login required'), { code: 'MANAGED_LOGIN_REQUIRED' });
+      }
       return result;
     } catch (error) {
       // A canceled or timed-out request can have obtained a holder before losing its reply.
@@ -311,10 +308,6 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
     signal, requestId: heldRequest, readScope: currentScope, probe,
     async acquire(_scope, proof, { requestId }) {
       const value = await acquire(requestId, proof);
-      if (shared && agent && value.mailbox === 'login_required') {
-        await release(requestId).catch(() => {});
-        throw Object.assign(new Error('Coremail login required'), { code: 'MANAGED_LOGIN_REQUIRED' });
-      }
       return { scope, requestId, owned: true, healthy: healthy(value), value,
         proofExpiresAt: proof.expiresAt };
     },
@@ -358,9 +351,6 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
           const proof = await probe();
           if (!proof || !current()) return;
           const next = await acquire(randomUUID(), proof, value.grant);
-          if (shared && agent && next.mailbox === 'login_required') {
-            throw Object.assign(new Error('Coremail login required'), { code: 'MANAGED_LOGIN_REQUIRED' });
-          }
           if (!current() || !healthy(next) || !refreshProof(proof)) return;
           const replaced = mount && (next.grant !== value.grant || next.instance.id !== value.instance.id);
           if (replaced) {
