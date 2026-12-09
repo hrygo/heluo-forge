@@ -193,12 +193,12 @@ test('解绑请求仅提交工号与机器人编号，校验服务端操作结�
   }));
 });
 
-test('企业绑定的取码、查询和解绑均使用当次 IAM Bearer 凭据', async () => {
+test('企业绑定的取码、查询和解绑保留网关前缀并使用当次 IAM Bearer 凭据', async () => {
   const owner = { ...identity, userIdSource: 'workNo' };
   const calls = [];
   let reads = 0;
-  const api = createBindingApi({ apiBaseUrl: 'https://bind.corp.example' }, async (url, init) => {
-    calls.push(init.headers.authorization);
+  const api = createBindingApi({ apiBaseUrl: 'https://bind.corp.example/gateway/aim-yai/' }, async (url, init) => {
+    calls.push({ path: url.pathname, authorization: init.headers.authorization });
     assert.equal(init.redirect, 'error');
     assert.doesNotMatch(url.search + (init.body ?? ''), /fixture-access/u);
     if (url.pathname.endsWith('/revoke')) return Response.json({ botId: owner.botId, unbound: true });
@@ -212,7 +212,11 @@ test('企业绑定的取码、查询和解绑均使用当次 IAM Bearer 凭据',
   await api.begin(owner);
   await api.status(owner);
   await api.revoke(owner);
-  assert.deepEqual(calls, ['Bearer fixture-access-1', 'Bearer fixture-access-2', 'Bearer fixture-access-3']);
+  assert.deepEqual(calls, [
+    { path: '/gateway/aim-yai/api/chat/bot/binding', authorization: 'Bearer fixture-access-1' },
+    { path: '/gateway/aim-yai/api/chat/bot/binding/status', authorization: 'Bearer fixture-access-2' },
+    { path: '/gateway/aim-yai/api/chat/bot/binding/revoke', authorization: 'Bearer fixture-access-3' },
+  ]);
 });
 
 test('企业绑定要求 HTTPS 和可用的 IAM Token，拒绝时不发请求', async () => {

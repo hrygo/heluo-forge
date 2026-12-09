@@ -37,11 +37,11 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   const out = temp(t, 'forge-private-xiaoyuan-');
   const DEV = {
     apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://dev.corp.example:6650',
-    pulsarNamespace: 'fixture/dev-only', pulsarToken: 'synthetic-dev-credential',
+    pulsarNamespace: 'dev-only', pulsarToken: 'synthetic-dev-credential',
   };
   const OA = {
-    apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://oa.corp.example:6651',
-    pulsarNamespace: 'fixture/oa-only', pulsarToken: 'synthetic-oa-credential',
+    apiBaseUrl: 'https://bind-oa.corp.example/gateway/aim-yai', brokerUrl: 'pulsar+ssl://oa.corp.example:6651',
+    pulsarNamespace: 'oa-only', pulsarToken: 'synthetic-oa-credential',
   };
   const options = {
     repoRoot: root, tag: 'v1.2.3', output: join(out, 'employee'), env: VALUES,
@@ -102,7 +102,10 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   }
   const seed = entries.find(({ path }) => path === 'private-environments.json');
   assert.equal(parseInt(seed.mode, 8), 0o600);
-  assert.deepEqual(JSON.parse(seed.content.toString('utf8')), { DEV, OA });
+  assert.deepEqual(JSON.parse(seed.content.toString('utf8')), {
+    DEV: { ...DEV, pulsarNamespace: 'aim/dev-only' },
+    OA: { ...OA, pulsarNamespace: 'aim/oa-only' },
+  });
   const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
   const publicMetadata = patch + readFileSync(join(desktopAssets, EMPLOYEE_MANIFEST_FILE), 'utf8') + releaseNotesOf(source);
   assert.match(patch, /defaultEnvironment: "OA"/u);
@@ -120,7 +123,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
 
   const legacyConfig = join(out, 'legacy-xiaoyuan.json');
   writeFileSync(legacyConfig, JSON.stringify({
-    apiBaseUrl: DEV.apiBaseUrl, brokerUrl: DEV.brokerUrl, pulsarNamespace: DEV.pulsarNamespace,
+    apiBaseUrl: DEV.apiBaseUrl, brokerUrl: DEV.brokerUrl, pulsarNamespace: 'fixture/dev-only',
     fileUploadBaseUrl: 'https://legacy-files.corp.example',
   }));
   const legacy = buildEmployeePackage({ ...options, output: join(out, 'legacy'), desktopPluginsConfig: legacyConfig });

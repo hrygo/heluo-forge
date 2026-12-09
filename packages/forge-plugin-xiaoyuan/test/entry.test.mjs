@@ -146,6 +146,27 @@ test('部署与设置接口接受单协议的 Pulsar 集群地址，拒绝无效
   }
 });
 
+test('原有单环境连接保留网关前缀并从回包 Topic 继承租户', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'xiaoyuan-binding-base-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const apiBaseUrl = 'https://bind.corp.example/gateway/aim-yai';
+  const brokerUrl = 'pulsar://broker.corp.example:6650';
+  await writeFile(join(root, 'connection.json'), JSON.stringify({
+    apiBaseUrl: apiBaseUrl + '/', brokerUrl, responseNamespace: 'new-namespace',
+  }));
+  const settings = createConnectionSettings({
+    enabled: true, responseTopic: 'persistent://original-tenant/old-namespace/aim-yai-bot-response',
+  }, () => ({ root }));
+  assert.deepEqual(settings.active, {
+    apiBaseUrl, brokerUrl, responseTopic: 'persistent://original-tenant/new-namespace/aim-yai-bot-response',
+  });
+  const addressWithUserInfo = new URL(apiBaseUrl);
+  addressWithUserInfo.username = 'fixture-user';
+  for (const invalid of [apiBaseUrl + '?a=b', apiBaseUrl + '#fragment', addressWithUserInfo.href]) {
+    assert.equal(parseEndpoints({ apiBaseUrl: invalid, brokerUrl }), undefined);
+  }
+});
+
 test('桌面预装 SDK 自动接入，独立安装仍可显式指定路径', () => {
   const input = { enabled: true, botName: 'DSH', responseTopic: 'persistent://aim/dev/aim-yai-bot-response' };
   const bundled = resolve('pulsar-sdk');
@@ -213,17 +234,17 @@ test('旧版保存的 Pulsar Token 仍按 Broker 隔离，部署凭据仍可使�
   assert.equal(authentication.token, 'synthetic-deployed');
 });
 
-test('企业私有配置经 DSH 凭据服务装配两套环境，错误不回落到旧通道', async (t) => {
+test('企业私有配置经 DSH 凭据服务装配两套环境，统一使用 aim 租户', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'xiaoyuan-private-environments-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const seed = join(root, 'private-environments.json');
   const DEV = {
     apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar+ssl://broker-dev.corp.example',
-    pulsarNamespace: 'test/dev', pulsarToken: 'synthetic-dev-token',
+    pulsarNamespace: 'aim/dev', pulsarToken: 'synthetic-dev-token',
   };
   const OA = {
     apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://broker-oa.corp.example',
-    pulsarNamespace: 'test/office', pulsarToken: 'synthetic-oa-token',
+    pulsarNamespace: 'aim/office', pulsarToken: 'synthetic-oa-token',
   };
   const stored = new Map();
   const writes = [];
@@ -235,12 +256,14 @@ test('企业私有配置经 DSH 凭据服务装配两套环境，错误不回落
   stored.set(ENVIRONMENT_REFS.DEV, JSON.stringify(DEV));
   assert.deepEqual(await loadDeploymentEnvironments(credentials, seed), { profiles: { DEV } });
   assert.deepEqual(writes, []);
-  await writeFile(seed, JSON.stringify({ DEV, OA }));
+  await writeFile(seed, JSON.stringify({ DEV, OA: { ...OA, pulsarNamespace: 'office' } }));
   assert.deepEqual(await loadDeploymentEnvironments(credentials, seed), { profiles: { DEV, OA } });
   assert.deepEqual(await loadDeploymentEnvironments(credentials, seed), { profiles: { DEV, OA } });
   assert.deepEqual(writes, [ENVIRONMENT_REFS.OA]);
-  await writeFile(seed, JSON.stringify({ DEV, OA: { ...OA, pulsarNamespace: 'bad/namespace/extra' } }));
-  assert.deepEqual(await loadDeploymentEnvironments(credentials, seed), { profiles: {}, code: 'CONFIG_INVALID' });
+  for (const pulsarNamespace of ['other/office', 'aim/office/extra']) {
+    await writeFile(seed, JSON.stringify({ DEV, OA: { ...OA, pulsarNamespace } }));
+    assert.deepEqual(await loadDeploymentEnvironments(credentials, seed), { profiles: {}, code: 'CONFIG_INVALID' });
+  }
 });
 
 test('连通性探测区分绑定接口响应和 Pulsar TCP 可达性', async () => {
@@ -256,7 +279,7 @@ test('连通性探测区分绑定接口响应和 Pulsar TCP 可达性', async ()
   const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const close = (server) => new Promise((resolve) => server.close(resolve));
   await Promise.all([listen(binding), listen(broker), listen(alternate)]);
-  const apiBaseUrl = 'http://127.0.0.1:' + binding.address().port;
+  const apiBaseUrl = 'http://127.0.0.1:' + binding.address().port + '/gateway/aim-yai/';
   const brokerUrl = 'pulsar://127.0.0.1:' + broker.address().port;
   const clusterUrl = brokerUrl + ',127.0.0.1:' + alternate.address().port;
   try {
@@ -265,7 +288,9 @@ test('连通性探测区分绑定接口响应和 Pulsar TCP 可达性', async ()
     ]);
     bindingStatus = 401;
     assert.deepEqual(await probeBinding(apiBaseUrl), { ok: true, httpStatus: 401 });
-    assert.deepEqual(requests, Array(2).fill({ method: 'GET', url: '/api/chat/bot/binding/status', authorization: undefined }));
+    assert.deepEqual(requests, Array(2).fill({
+      method: 'GET', url: '/gateway/aim-yai/api/chat/bot/binding/status', authorization: undefined,
+    }));
     assert.deepEqual(await probePulsar(clusterUrl), { ok: true, reachable: 2, total: 2 });
     await close(alternate);
     assert.deepEqual(await probePulsar(clusterUrl), { ok: true, reachable: 1, total: 2 });

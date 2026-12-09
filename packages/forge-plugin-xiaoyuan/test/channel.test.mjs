@@ -19,9 +19,9 @@ const TOPIC = 'persistent://test/unit/requests';
 const RESPONSE_TOPIC = 'persistent://test/unit/responses';
 const DEPLOYMENT = { profiles: {
   DEV: { apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://127.0.0.1:6650',
-    pulsarNamespace: 'test/dev', pulsarToken: 'synthetic-dev-token' },
+    pulsarNamespace: 'aim/dev', pulsarToken: 'synthetic-dev-token' },
   OA: { apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://broker-oa.corp.example:6651',
-    pulsarNamespace: 'test/office', pulsarToken: 'synthetic-oa-token' },
+    pulsarNamespace: 'aim/office', pulsarToken: 'synthetic-oa-token' },
 } };
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const requestId = (id) => '550e8400-e29b-41d4-a716-' + String(id).padStart(12, '0');
@@ -1302,7 +1302,7 @@ exports.Client = class {
   const connections = async () => (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
   const [dev] = await connections();
   assert.equal((await connections()).length, 1);
-  assert.equal(dev.responseTopic, 'persistent://test/dev/aim-yai-bot-response');
+  assert.equal(dev.responseTopic, 'persistent://aim/dev/aim-yai-bot-response');
   assert.equal(dev.token, DEPLOYMENT.profiles.DEV.pulsarToken);
 
   await env.restart();
@@ -1312,7 +1312,7 @@ exports.Client = class {
   assert.equal(after.online, true);
   assert.equal(after.connectionSettings.restartRequired, false);
   const [, oa] = await connections();
-  assert.equal(oa.responseTopic, 'persistent://test/office/aim-yai-bot-response');
+  assert.equal(oa.responseTopic, 'persistent://aim/office/aim-yai-bot-response');
   assert.equal(oa.token, DEPLOYMENT.profiles.OA.pulsarToken);
   assert.equal(oa.inputTopic, TOPIC);
   assert.notEqual(oa.subscription, dev.subscription);

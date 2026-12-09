@@ -29,7 +29,7 @@ function parseAddress(value, schemes) {
   try {
     const url = new URL(value);
     if (schemes.includes(url.protocol) && url.hostname && url.port !== '0' && !url.username && !url.password
-      && (url.pathname === '' || url.pathname === '/') && !url.search && !url.hash) return url;
+      && !url.search && !url.hash) return url;
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
   }
@@ -49,7 +49,8 @@ export function parseBrokerUrl(value) {
     if (/[?#@\\\s]/u.test(authority) || /:\/?$/u.test(authority)) return undefined;
     const url = parseAddress(prefix + authority, [protocol]);
     // The SDK's cluster seed parser accepts hostnames and IPv4 addresses.
-    if (!url || (authorities.length > 1 && url.hostname.startsWith('['))) return undefined;
+    if (!url || (url.pathname !== '' && url.pathname !== '/')
+      || (authorities.length > 1 && url.hostname.startsWith('['))) return undefined;
     brokers.push({
       host: url.hostname.replace(/^\[|\]$/gu, ''),
       port: Number(url.port || defaultPort),
@@ -62,7 +63,7 @@ function configuredEndpoints(input) {
   const api = parseAddress(input.apiBaseUrl, ['http:', 'https:']);
   const broker = parseBrokerUrl(input.brokerUrl);
   return {
-    ...(api && { apiBaseUrl: api.origin }),
+    ...(api && { apiBaseUrl: api.origin + api.pathname.replace(/\/+$/u, '') }),
     ...(broker && { brokerUrl: broker.brokerUrl }),
   };
 }
@@ -83,10 +84,11 @@ export function parseEnvironmentConfig(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)
     || Object.keys(input).length !== keys.length || !keys.every((key) => Object.hasOwn(input, key))) return undefined;
   const endpoints = parseEndpoints({ apiBaseUrl: input.apiBaseUrl, brokerUrl: input.brokerUrl });
-  const { pulsarNamespace, pulsarToken } = input;
-  if (!endpoints || typeof pulsarNamespace !== 'string'
-    || !isTopic(`persistent://${pulsarNamespace}/aim-yai-bot-response`)
+  const { pulsarNamespace: namespace, pulsarToken } = input;
+  if (!endpoints || typeof namespace !== 'string'
     || !populated(pulsarToken) || pulsarToken.length > 8192 || /[\u0000-\u001f\u007f]/u.test(pulsarToken)) return undefined;
+  const pulsarNamespace = namespace.startsWith('aim/') ? namespace : 'aim/' + namespace;
+  if (!isTopic(`persistent://${pulsarNamespace}/aim-yai-bot-response`)) return undefined;
   return { ...endpoints, pulsarNamespace, pulsarToken: pulsarToken.trim() };
 }
 
