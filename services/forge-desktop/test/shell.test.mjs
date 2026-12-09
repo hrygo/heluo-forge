@@ -431,14 +431,20 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   };
 }
 
+/** Pids the fake profile processes answer with, one per spawn. */
+let nextFakePid = 41000;
+
 /** A web profile process that announces at once and exits only when told. */
 function webProfile() {
+  const pid = nextFakePid++;
   const kills = [];
   let settleExit;
   const never = new Promise(() => {});
   return {
+    pid,
     kills,
     handle: {
+      pid,
       kill: (signal) => {
         kills.push(signal);
       },
@@ -464,6 +470,7 @@ function webProfile() {
  * gone at once, and its pipes with it.
  */
 function stuckProfile({ stdout = [], stderr = [] } = {}) {
+  const pid = nextFakePid++;
   const kills = [];
   let settleExit;
   const stream = (lines) => {
@@ -490,8 +497,10 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
     settleExit(info);
   };
   return {
+    pid,
     kills,
     handle: {
+      pid,
       kill: (signal) => {
         kills.push(signal);
         if (signal === 'SIGKILL') leave({ code: null, signal: 'SIGKILL' });
@@ -530,7 +539,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -576,6 +585,9 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
       return process.handle;
     }),
     runtimeOptions: { startTimeoutMs: 60_000, stopGraceMs: 5_000, ...runtimeOptions },
+    ...(port === undefined ? {} : { port }),
+    ...(runtimePidStore === undefined ? {} : { runtimePidStore }),
+    ...(orphanReclaim === undefined ? {} : { orphanReclaim }),
     trayIcon: '/apps/tray.png',
     statusPage: '/brand/status.html',
     updatePage,
@@ -4634,6 +4646,191 @@ test('non-first-run PORT_CONFLICT preserves runtime snapshot in log and recovers
     }, 5);
   });
   assert.equal(fx.windows[0].page.webContents.loads.length, 1);
+});
+
+/** A stand-in for the runtime lease store: what was saved, what was dropped. */
+function fakeRuntimePidStore() {
+  const state = { saves: [], clears: 0, record: null };
+  return {
+    state,
+    save: (record) => {
+      state.saves.push(record);
+      state.record = record;
+      return true;
+    },
+    load: () => state.record,
+    clear: () => {
+      state.clears += 1;
+      state.record = null;
+      return true;
+    },
+  };
+}
+
+/** A stand-in for the orphan reclaimer with canned answers and the calls it saw. */
+function fakeOrphanReclaim({ lease = { status: 'none', source: 'lease' }, byPort = { status: 'none', source: 'port' } } = {}) {
+  const calls = [];
+  return {
+    calls,
+    reclaimFromLease: async () => {
+      calls.push('lease');
+      return lease;
+    },
+    reclaimByPort: async () => {
+      calls.push('port');
+      return byPort;
+    },
+  };
+}
+
+/** A spawn that fails once with the address-in-use report, then serves the workspace. */
+function conflictThenServe(fx, attempts) {
+  return () => {
+    attempts.count += 1;
+    if (attempts.count === 1) {
+      const stuck = stuckProfile({ stderr: ['Error: listen EADDRINUSE: address already in use 127.0.0.1:30810\n'] });
+      setImmediate(() => stuck.exit({ code: 1, signal: null }));
+      return stuck.handle;
+    }
+    const ok = webProfile();
+    fx.processes.push(ok);
+    return ok.handle;
+  };
+}
+
+test('the runtime lease follows the profile process: written at spawn, dropped at exit, checked before the next spawn', async (t) => {
+  const store = fakeRuntimePidStore();
+  const reclaimer = fakeOrphanReclaim();
+  const fx = world(t, { profile: 'heluo-desktop', port: '30810', runtimePidStore: store, orphanReclaim: reclaimer });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.deepEqual(reclaimer.calls, ['lease']);
+  const [saved] = store.state.saves;
+  assert.equal(saved.pid, fx.processes[0].pid);
+  assert.deepEqual(
+    { profile: saved.profile, port: saved.port, execPath: saved.execPath },
+    { profile: 'heluo-desktop', port: '30810', execPath: '/apps/electron' },
+  );
+  assert.equal(store.state.clears, 0);
+  // The process leaves; the record goes with it, so a lease that survives the
+  // boot names a process nobody saw leave.
+  fx.processes[0].exit({ code: null, signal: 'SIGKILL' });
+  await tick();
+  assert.equal(store.state.clears, 1);
+  assert.equal(store.state.record, null);
+});
+
+test('a leftover named by the lease is reclaimed before the workspace starts', async (t) => {
+  const reclaimer = fakeOrphanReclaim({ lease: { status: 'reclaimed', pid: 1234, source: 'lease' } });
+  const fx = world(t, { profile: 'heluo-desktop', port: '30810', orphanReclaim: reclaimer });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.deepEqual(reclaimer.calls, ['lease']);
+  const [line] = toldOf(fx, 'runtime.orphan-reclaimed');
+  assert.match(line, /1234/);
+  assert.match(line, /"source":"lease"/);
+});
+
+test('a stale lease is reported and the workspace starts anyway', async (t) => {
+  const reclaimer = fakeOrphanReclaim({ lease: { status: 'gone', pid: 555, source: 'lease' } });
+  const fx = world(t, { profile: 'heluo-desktop', port: '30810', orphanReclaim: reclaimer });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.match(toldOf(fx, 'runtime.orphan-lease-stale')[0], /555/);
+});
+
+test('a port conflict with a verified leftover is reclaimed once and the workspace restarts on its own', async (t) => {
+  const logPath = join(temp(t), 'logs', 'first-run.log');
+  const reclaimer = fakeOrphanReclaim({ byPort: { status: 'reclaimed', pid: 999, source: 'port' } });
+  const attempts = { count: 0 };
+  const spawns = [];
+  const fx = world(t, {
+    profile: 'heluo-desktop', port: '30810', orphanReclaim: reclaimer, diagnosticLog: logPath,
+    spawnProfile: () => {
+      attempts.count += 1;
+      if (attempts.count === 1) {
+        const stuck = stuckProfile({ stderr: ['Error: listen EADDRINUSE: address already in use 127.0.0.1:30810\n'] });
+        setImmediate(() => stuck.exit({ code: 1, signal: null }));
+        return stuck.handle;
+      }
+      const ok = webProfile();
+      spawns.push(ok);
+      fx.processes.push(ok);
+      return ok.handle;
+    },
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(attempts.count, 2, 'the same runtime restarts once after the reclaim');
+  assert.deepEqual(reclaimer.calls, ['lease', 'port']);
+  assert.equal(toldOf(fx, 'runtime.orphan-reclaimed').length, 1);
+  const logText = readFileSync(logPath, 'utf8');
+  assert.match(logText, /本机端口冲突/);
+  assert.match(logText, /已回收/);
+});
+
+test('a port held by a foreign program is never signalled; the status page says what to do', async (t) => {
+  const logPath = join(temp(t), 'logs', 'first-run.log');
+  const reclaimer = fakeOrphanReclaim({ byPort: { status: 'not-owned', pid: 4242, source: 'port' } });
+  const attempts = { count: 0 };
+  const fx = world(t, {
+    profile: 'heluo-desktop', port: '30810', orphanReclaim: reclaimer, diagnosticLog: logPath,
+    spawnProfile: (function make() {
+      let count = 0;
+      return () => {
+        count += 1;
+        attempts.count = count;
+        const stuck = stuckProfile({ stderr: ['Error: listen EADDRINUSE: address already in use 127.0.0.1:30810\n'] });
+        setImmediate(() => stuck.exit({ code: 1, signal: null }));
+        return stuck.handle;
+      };
+    })(),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'PORT_CONFLICT', retryable: true });
+  assert.equal(attempts.count, 1, 'the shell must not retry past a foreign occupant');
+  assert.deepEqual(reclaimer.calls, ['lease', 'port']);
+  assert.match(toldOf(fx, 'runtime.port-owned-by-other')[0], /4242/);
+  const logText = readFileSync(logPath, 'utf8');
+  assert.match(logText, /其他程序（进程 4242），未做处理/);
+  const [failed] = fx.windows[0].page.webContents.fileLoads.filter(({ query }) => query?.code === 'PORT_CONFLICT');
+  assert.match(failed.query.remedy, /其他程序占用/);
+});
+
+test('a reclaim that cannot probe leaves the conflict on the status page', async (t) => {
+  const reclaimer = fakeOrphanReclaim({ byPort: { status: 'unavailable', source: 'port' } });
+  const attempts = { count: 0 };
+  const fx = world(t, {
+    profile: 'heluo-desktop', port: '30810', orphanReclaim: reclaimer,
+    spawnProfile: (function make() {
+      let count = 0;
+      return () => {
+        count += 1;
+        attempts.count = count;
+        const stuck = stuckProfile({ stderr: ['Error: listen EADDRINUSE: address already in use 127.0.0.1:30810\n'] });
+        setImmediate(() => stuck.exit({ code: 1, signal: null }));
+        return stuck.handle;
+      };
+    })(),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'PORT_CONFLICT', retryable: true });
+  assert.equal(attempts.count, 1);
+  assert.match(toldOf(fx, 'runtime.orphan-reclaim-failed')[0], /unavailable/);
+});
+
+test('a failing reclaim check never blocks the workspace start', async (t) => {
+  const reclaimer = {
+    reclaimFromLease: async () => {
+      throw Object.assign(new Error('probe broke'), { code: 'EIO' });
+    },
+    reclaimByPort: async () => ({ status: 'none', source: 'port' }),
+  };
+  const fx = world(t, { profile: 'heluo-desktop', port: '30810', orphanReclaim: reclaimer });
+  assert.equal((await fx.shell.outcome).started, true);
+  const [line] = toldOf(fx, 'runtime.orphan-reclaim-failed');
+  assert.match(line, /EIO/);
+});
+
+test('a lease that cannot be written is reported once and the workspace starts', async (t) => {
+  const store = { save: () => false, load: () => null, clear: () => true };
+  const fx = world(t, { profile: 'heluo-desktop', port: '30810', runtimePidStore: store });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(toldOf(fx, 'runtime.pid-lease-unwritable').length, 1);
 });
 
 test('all platforms including linux sync window and content backgroundColor on nativeTheme update', async (t) => {
