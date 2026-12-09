@@ -269,14 +269,14 @@ test('the profile is initialized again only when it never was, or the package ch
 /** An installer module in the current form: an entry and the capabilities it lists. */
 const capableInstaller = (runInit) => ({ runInit, CAPABILITIES: ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store'] });
 
-test('first run installs the skills manager offline and leaves Xiaoyuan for manual installation', async (t) => {
+test('Windows first run passes Xiaoyuan to the optional installer and still installs other extensions offline', async (t) => {
   const xiaoyuanFile = 'xiaoyuan-plugin/xiaoyuan.tgz';
   const skillsFile = 'skills-manager-plugin/skills-manager.tgz';
   const dir = employeePackage(t, {
     beforeSums: ({ dir: root, put, writeSums, entries }) => {
       const manifest = JSON.parse(readFileSync(join(root, 'employee-manifest.json'), 'utf8'));
       manifest.packages.push(
-        { role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', file: xiaoyuanFile, sha256: sha256Of('xiaoyuan bytes') },
+        { role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', file: xiaoyuanFile, version: '1.2.3-corp.1', sha256: sha256Of('xiaoyuan bytes') },
         { role: 'skills-manager', name: '@heluo/forge-plugin-skills-manager', file: skillsFile, sha256: sha256Of('skills bytes') },
       );
       put(xiaoyuanFile, 'xiaoyuan bytes');
@@ -288,10 +288,14 @@ test('first run installs the skills manager offline and leaves Xiaoyuan for manu
   const assets = inspectEmployeePackage(dir);
   assert.equal(assets.ok, true);
   const calls = [];
-  const result = { code: 0, result: { ok: true }, lines: ['installed enterprise'], warnings: [] };
+  const result = { code: 0, result: { ok: true, xiaoyuan: { status: 'failed', code: 'XIAOYUAN_INSTALL_FAILED' } }, lines: ['installed enterprise'], warnings: [] };
   const input = {
     assets,
-    installer: capableInstaller(async () => { calls.push('enterprise'); return result; }),
+    installer: {
+      ...capableInstaller(async ({ desktopXiaoyuan }) => { calls.push(desktopXiaoyuan); return result; }),
+      CAPABILITIES: ['pnpm-from-host', 'maintenance', 'desktop-xiaoyuan'],
+    },
+    platform: 'win32',
     dsh: '/apps/electron',
     profile: 'heluo-desktop',
     env: {},
@@ -300,13 +304,45 @@ test('first run installs the skills manager offline and leaves Xiaoyuan for manu
     ...input,
     exec: async (bin, args) => { calls.push([bin, ...args]); return { code: 0 }; },
   });
-  assert.deepEqual(calls, ['enterprise', ['/apps/electron', 'plugin', '--profile', 'heluo-desktop', 'add', join(dir, skillsFile), '--offline']]);
+  assert.deepEqual(calls, [
+    { tarballPath: join(dir, xiaoyuanFile), version: '1.2.3-corp.1', sha256: sha256Of('xiaoyuan bytes') },
+    ['/apps/electron', 'plugin', '--profile', 'heluo-desktop', 'add', join(dir, skillsFile), '--offline'],
+  ]);
+  assert.equal(done.result.xiaoyuan.status, 'failed');
   assert.match(done.lines.at(-1), /1 个/u);
   await assert.rejects(initializeProfile({ ...input, exec: async () => ({ code: 1 }) }), {
     code: 'FIRST_RUN_FAILED', details: { code: 'DESKTOP_PLUGIN_INSTALL_FAILED', reason: '附带插件安装失败。', lines: result.lines, warnings: [] },
   });
+  writeFileSync(join(dir, xiaoyuanFile), 'bad bytes');
+  assert.equal(inspectEmployeePackage(dir).ok, false, 'release verification refuses a damaged archive');
+  assert.deepEqual(locateEnterpriseAssets({ candidates: [dir], platform: 'win32' }).xiaoyuan, { invalid: true });
   rmSync(join(dir, xiaoyuanFile));
-  assert.equal(inspectEmployeePackage(dir).ok, false);
+  assert.equal(inspectEmployeePackage(dir).ok, false, 'release verification requires a valid optional archive');
+  assert.deepEqual(locateEnterpriseAssets({ candidates: [dir], platform: 'win32' }).xiaoyuan, { invalid: true });
+  assert.throws(() => locateEnterpriseAssets({ candidates: [dir], platform: 'darwin' }), { code: 'ASSETS_INVALID' });
+  rmSync(join(dir, skillsFile));
+  assert.throws(() => locateEnterpriseAssets({ candidates: [dir], platform: 'win32' }), { code: 'ASSETS_INVALID' });
+});
+
+test('desktop first run requests managed Xiaoyuan only on Windows with maintenance support', async () => {
+  const capabilities = ['pnpm-from-host', 'maintenance', 'desktop-xiaoyuan'];
+  const assets = { pluginDirectory: '/employee/enterprise-plugin', manifestDigest: 'a'.repeat(64), xiaoyuan: { invalid: true } };
+  for (const [platform, profile, declared] of [
+    ['darwin', 'heluo-desktop', capabilities],
+    ['linux', 'heluo-desktop', capabilities],
+    ['win32', 'web', capabilities],
+    ['win32', 'heluo-desktop', ['pnpm-from-host', 'desktop-xiaoyuan']],
+    ['win32', 'heluo-desktop', ['pnpm-from-host', 'maintenance']],
+  ]) {
+    const installer = {
+      CAPABILITIES: declared,
+      async runInit(input) {
+        assert.equal(Object.hasOwn(input, 'desktopXiaoyuan'), false);
+        return { code: 0, lines: [], warnings: [], result: { ok: true } };
+      },
+    };
+    await initializeProfile({ assets, installer, platform, profile, env: {}, dsh: '/apps/electron', exec: () => {} });
+  }
 });
 
 test('the installer is handed the package, the profile and the embedded runtime, and its verdict is final', async (t) => {

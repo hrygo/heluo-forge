@@ -22,7 +22,7 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 
 ## 安装与配置
 
-插件通过 DSH bundle 的 `heluo-xiaoyuan` 行装配，安装时与同一 Profile 内的企业底座版本匹配。Windows 客户端在 `resources/enterprise-assets/xiaoyuan-plugin/` 提供按需安装的插件归档。安装后在「插件」页显示「小原AI助手」，SDK 从客户端资源目录读取。随独立插件交付的 Apache Pulsar Node SDK `1.18.0` 从插件包内的 `pulsar-sdk` 目录自动定位。
+插件通过 DSH bundle 的 `heluo-xiaoyuan` 行装配，安装时与同一 Profile 内的企业底座版本匹配。Windows 客户端从 `resources/enterprise-assets/xiaoyuan-plugin/` 安装随包版本。首次安装默认关闭，覆盖升级保留同名插件的启停状态。用户在「插件」页开启「小原AI助手」，SDK 从客户端资源目录读取。随独立插件交付的 Apache Pulsar Node SDK `1.18.0` 从插件包内的 `pulsar-sdk` 目录自动定位。
 
 | 配置 | 说明 |
 |---|---|

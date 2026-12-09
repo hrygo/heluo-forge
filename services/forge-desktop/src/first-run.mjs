@@ -31,6 +31,7 @@ const CLI_TARGETS = new Set(['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-ar
 const MARKER_SCHEMA = 'heluo-first-run/2';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
 const ENTRY_PACKAGE = '@heluo/forge-enterprise-bundle';
+const XIAOYUAN_PACKAGE = '@heluo/forge-plugin-xiaoyuan';
 const LEGACY_PACKAGE_NAMES = new Map([['enterprise', ENTRY_PACKAGE], ['engineering', '@heluo/forge-engineering-bundle']]);
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
 
@@ -105,7 +106,8 @@ export function employeePackageHasCli(directory) {
  * Read an employee package and prove it is intact: the manifest names the
  * enterprise plugin, the digest list covers every file the shell will rely on,
  * and every listed file is a regular file of the package with its digest. Any
- * doubt is reported; the caller refuses the directory.
+ * doubt is reported. Windows startup may proceed with Xiaoyuan unavailable
+ * when its own archive is the only failed asset.
  *
  * Trust model: the digests prove the package is as it was written, nothing
  * more. The manifest and the digest list carry no signature, so whoever can
@@ -115,9 +117,10 @@ export function employeePackageHasCli(directory) {
  * check (design §6).
  *
  * @returns {{ok: true, manifest: object, manifestDigest: string, installerPath: string,
- *   pluginDirectory: string, extensions: string[]} | {ok: false, problems: string[]}}
+ *   pluginDirectory: string, xiaoyuan: {tarballPath: string, version: string, sha256: string} | {invalid: true} | null,
+ *   extensions: string[]} | {ok: false, problems: string[]}}
  */
-export function inspectEmployeePackage(directory) {
+export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = false } = {}) {
   const root = resolve(directory);
   const problems = [];
   const required = [MANIFEST_FILE, SUMS_FILE, INSTALLER_PATH, RELEASE_SIDECAR];
@@ -156,6 +159,9 @@ export function inspectEmployeePackage(directory) {
     names.add(name);
   }
 
+  const xiaoyuan = packages.find(({ role, name, file }) =>
+    role === 'xiaoyuan' && name === XIAOYUAN_PACKAGE && /^xiaoyuan-plugin\/[^/]+\.tgz$/u.test(file));
+  const optionalFile = allowUnavailableXiaoyuan ? xiaoyuan?.file : undefined;
   const listed = new Map();
   for (const line of readFileSync(join(root, SUMS_FILE), 'utf8').split('\n')) {
     if (line.trim() === '') continue;
@@ -208,9 +214,10 @@ export function inspectEmployeePackage(directory) {
     if (relative !== SUMS_FILE && !listed.has(relative)) problems.push(`${relative} is not covered by ${SUMS_FILE}`);
   }
   for (const pkg of packages) {
-    if (listed.get(pkg.file) !== pkg.sha256) problems.push(`${pkg.file} is not covered by ${SUMS_FILE} with its manifest digest`);
+    if (pkg.file !== optionalFile && listed.get(pkg.file) !== pkg.sha256) problems.push(`${pkg.file} is not covered by ${SUMS_FILE} with its manifest digest`);
   }
   for (const [relative, digest] of listed) {
+    if (relative === optionalFile) continue;
     if (!regularFileWithin(root, relative)) {
       // The client secret is gone once the installer has stored it. Anything
       // else must be a regular file of the package: missing is not accepted,
@@ -220,6 +227,20 @@ export function inspectEmployeePackage(directory) {
     } else if (digestOf(readFileSync(join(root, relative))) !== digest) problems.push(`${relative} does not match its digest`);
   }
   if (problems.length > 0) return { ok: false, problems };
+  let xiaoyuanAsset = null;
+  if (xiaoyuan !== undefined) {
+    const tarballPath = join(root, xiaoyuan.file);
+    xiaoyuanAsset = { tarballPath, version: xiaoyuan.version, sha256: xiaoyuan.sha256 };
+    if (optionalFile !== undefined) {
+      try {
+        if (listed.get(optionalFile) !== xiaoyuan.sha256 || !regularFileWithin(root, optionalFile)
+          || digestOf(readFileSync(tarballPath)) !== xiaoyuan.sha256) xiaoyuanAsset = { invalid: true };
+      } catch (error) {
+        if (typeof error?.code !== 'string') throw error;
+        xiaoyuanAsset = { invalid: true };
+      }
+    }
+  }
   const secretDeliveryDigest = manifest.clientSecretEmbedded === true
     && listed.has(CLIENT_SECRET_PATH) && listed.has(CLIENT_SECRET_BINDING_PATH)
     ? digestOf(`${listed.get(CLIENT_SECRET_PATH)}\n${listed.get(CLIENT_SECRET_BINDING_PATH)}`)
@@ -233,8 +254,9 @@ export function inspectEmployeePackage(directory) {
     ...(listed.has(CLI_HELPER_PATH) ? { cliRegistrationPath: join(root, CLI_HELPER_PATH) } : {}),
     pluginDirectory: join(root, 'enterprise-plugin'),
     engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
+    xiaoyuan: xiaoyuanAsset,
     extensions: packages
-      .filter(({ role, name }) => !['enterprise', 'engineering'].includes(role) && name !== '@heluo/forge-plugin-xiaoyuan')
+      .filter(({ role, name }) => !['enterprise', 'engineering'].includes(role) && name !== XIAOYUAN_PACKAGE)
       .map(({ file }) => join(root, file)),
   };
 }
@@ -325,10 +347,10 @@ export function identifyEmployeePackage({ candidates = [] } = {}) {
  * to initialize the profile from (`ASSETS_NOT_FOUND`); a package that is not
  * intact is refused (`ASSETS_INVALID`).
  */
-export function locateEnterpriseAssets({ candidates = [] } = {}) {
+export function locateEnterpriseAssets({ candidates = [], platform = process.platform } = {}) {
   const identified = identifyEmployeePackage({ candidates });
   if (identified === null) fail('ASSETS_NOT_FOUND', 'no employee package was found');
-  const inspected = inspectEmployeePackage(identified.directory);
+  const inspected = inspectEmployeePackage(identified.directory, { allowUnavailableXiaoyuan: platform === 'win32' });
   if (!inspected.ok) fail('ASSETS_INVALID', 'the employee package is not intact', { problems: inspected.problems });
   return { ...identified, ...inspected };
 }
@@ -787,13 +809,15 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  * installer uses its terminal form.
  *
  * @param {{assets: object, installer: object, env: object, exec: Function, scriptExec?: Function,
- *   profile: string, dsh: string, pnpmStore?: string|null, cliNode?: string}} input
+ *   profile: string, dsh: string, pnpmStore?: string|null, cliNode?: string, loginPathVerified?: boolean,
+ *   loginPath?: string, platform?: string}} input
  *   `installer` is the loaded module of the package's installer (`runInit` is
  *   its entry); `dsh` is the executable the installer is allowed to run, and
- *   `exec` starts it.
+ *   `exec` starts it. On Windows, a capable installer receives `desktopXiaoyuan`
+ *   when maintaining the desktop profile.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
-export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath }) {
+export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, platform = process.platform }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
   }
@@ -819,7 +843,10 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   if (requestEngineering) flags.push('--engineering', assets.engineeringDirectory);
   if (preserveEngineering) flags.push('--preserve-engineering-state');
   const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
+  const manageXiaoyuan = platform === 'win32' && profile === 'heluo-desktop'
+    && typeof assets.manifestDigest === 'string' && capabilities.has('desktop-xiaoyuan') && capabilities.has('maintenance');
   const outcome = await installer.runInit({
+    ...(manageXiaoyuan ? { desktopXiaoyuan: assets.xiaoyuan ?? null } : {}),
     ...(profile === 'heluo-desktop' && capabilities.has('defer-iam-discovery') ? { deferIamDiscovery: true } : {}),
     // The launcher is reconciled while the workspace starts, and the installer's
     // steps are timed: asked only of an installer that says it understands them.
