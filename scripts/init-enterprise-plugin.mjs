@@ -1454,6 +1454,19 @@ export const INSTALL_RECORD_FILE = '.heluo-enterprise-install.json';
 export const ENGINEERING_INSTALL_RECORD_FILE = '.heluo-engineering-install.json';
 const XIAOYUAN_INSTALL_RECORD = '.heluo-xiaoyuan-install.json';
 const XIAOYUAN_PENDING_SELECTION = '.heluo-xiaoyuan-pending-selection.json';
+
+/** 伴随包清单文件名与目录：与 `scripts/lib/companion-manifest.mjs` 同一格式。 */
+export const COMPANION_MANIFEST_FILE = 'companions.json';
+export const COMPANION_FORMAT_VERSION = 1;
+const COMPANION_DIRECTORY = 'companions';
+
+/**
+ * 伴随包的安装回执文件名。包名里的 `/` 换成 `--`、去掉前导 `@`：
+ * `@a/b` → `.heluo-companion-a--b.json`。回执在 profile 目录下与套件回执并列。
+ */
+export function companionInstallRecordFile(packageName) {
+  return `.heluo-companion-${String(packageName).replace(/^@/u, '').split('/').join('--')}.json`;
+}
 const CLI_TARGET_FILE = '.heluo-iam-cli-target.json';
 
 const installedPackageDir = (profile, packageName = ENTRY_PACKAGE) => join(profile.dir, 'node_modules', ...packageName.split('/'));
@@ -2245,6 +2258,214 @@ function planPackageInstall(profile, { packageName, recordFile, bundle }) {
   return { packageName, recordFile, bundle, installed, replacing, identity: null, needsWrite: true, command, removeCommand };
 }
 
+/* ── 伴随包（companion）─────────────────────────────────────────────────────
+ * 随研发套件交付、在**同一次** `dsh plugin add` 中安装的第三方 bundle（首个是
+ * dsh-plugin-teamflow）。声明在套件 package.json 的 `heluo.companions`，交付物是
+ * `companions.json` 与 `companions/<basename>-<version>.tgz`；仓库与交付目录都不
+ * 放它的源码或二进制，制包机从内网源取得 tgz，安装器在这里按声明复核字节。
+ *
+ * 安装器是单文件自包含的（见文件头），所以 companions.json 的读入与校验内联在
+ * 这里，格式与 `scripts/lib/companion-manifest.mjs` 同源，两处必须同时改。
+ *
+ * 版本策略（见 docs/design/plugins/forge-engineering.md「伴随包」）：
+ *   未安装 → 安装；
+ *   已安装同版本且回执可核验 → 只核验（needsWrite:false）；
+ *   已安装但版本不同且未提供 --maintenance：
+ *     required:true  → COMPANION_VERSION_CONFLICT（不写、不改）；
+ *     required:false → 保留已安装版本，本次跳过该包（needsWrite:false）；
+ *   已安装但版本不同且提供 --maintenance → 按交付版本升级/降级并写新回执。
+ * `required` 默认为 false：伴随包缺席或版本不合不会阻断它随行的研发套件安装。
+ */
+
+const COMPANION_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
+const COMPANION_VERSION = /^[0-9][0-9A-Za-z.+_-]*$/u;
+const COMPANION_FIELDS = new Set(['name', 'version', 'required']);
+
+/** 伴随包 tgz 的扁平文件名：作用域包取 basename，`@a/b@1.0.0` → `b-1.0.0.tgz`。 */
+function companionTarballNameOf(name, version) {
+  return `${String(name).split('/').pop()}-${version}.tgz`;
+}
+
+function companionInvalid(detail, next) {
+  return new InitError(
+    'COMPANION_MANIFEST_INVALID',
+    `init: 伴随包清单无效：${detail}`,
+    next ?? '由制包机重新生成 companions.json 与伴随 tgz；不要手工改交付目录里的清单或摘要。',
+  );
+}
+
+/** 研发套件 `heluo.companions` 的声明校验（与 scripts/lib/companion-manifest.mjs 同源）。 */
+function companionDeclarationsOf(manifest) {
+  const declared = manifest?.heluo?.companions;
+  if (declared === undefined) return [];
+  if (!Array.isArray(declared)) throw companionInvalid('套件的 heluo.companions 不是数组');
+  const seen = new Set();
+  return declared.map((entry, index) => {
+    const where = `heluo.companions[${index}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) throw companionInvalid(`${where} 不是对象`);
+    for (const key of Object.keys(entry)) {
+      if (!COMPANION_FIELDS.has(key)) throw companionInvalid(`${where} 含未知字段 ${key}（只允许 name/version/required）`);
+    }
+    const { name, version } = entry;
+    const required = entry.required ?? false;
+    if (typeof name !== 'string' || !COMPANION_NAME.test(name)) throw companionInvalid(`${where}.name 不是合法的 npm 包名`);
+    if (name === ENTRY_PACKAGE || name === ENGINEERING_PACKAGE || name.startsWith('@heluo/')) {
+      throw companionInvalid(`${where}.name 是底座/套件或 @heluo 包（${name}）；这些走 workspace 与 bundledDependencies，不能声明为伴随包`);
+    }
+    if (typeof version !== 'string' || !COMPANION_VERSION.test(version)) throw companionInvalid(`${where}.version 不是合法版本号`);
+    if (typeof required !== 'boolean') throw companionInvalid(`${where}.required 只能是布尔值`);
+    if (seen.has(name)) throw companionInvalid(`重复声明伴随包 ${name}`);
+    seen.add(name);
+    return { name, version, required };
+  });
+}
+
+/**
+ * 读交付目录里的 companions.json，逐个复核 tgz 的字节数、sha256 与归档内
+ * `package/package.json` 的 name/version，返回可直接交给 planPackageInstall 的
+ * bundle 形状。任何一个环节不符都在改动 profile 之前 fail-closed；错误信息只带
+ * 文件名与摘要，不打印包内容。
+ */
+function companionDeliveryOf(engineering, { warn = () => {} } = {}) {
+  const directory = dirname(engineering.tarballPath);
+  const declared = companionDeclarationsOf(engineering.packageManifest);
+  const path = join(directory, COMPANION_MANIFEST_FILE);
+  if (!existsSync(path)) {
+    // 没有清单就是「这次交付不带伴随包」：可选伴随包的缺席不阻断它随行的套件安装，
+    // 只有声明为 required 的缺席才是交付缺陷。研发环境自建与手工安装的套件都走这条，
+    // 它们由非受管通道（市场）单独装伴随包。
+    const missing = declared.filter((companion) => companion.required === true);
+    if (missing.length > 0) {
+      throw new InitError(
+        'COMPANION_MANIFEST_MISSING',
+        `init: 研发套件把 ${missing.map((companion) => companion.name).join('、')} 声明为必需的伴随包，但交付目录缺少 ${COMPANION_MANIFEST_FILE}`,
+        '重新取得完整员工交付包（伴随包由制包机从内网源打包并写入清单）；不要只拷套件的 tgz。',
+      );
+    }
+    if (declared.length > 0) {
+      warn(`warn: 交付目录缺少 ${COMPANION_MANIFEST_FILE}，本次不安装伴随包（${declared.map((companion) => `${companion.name}@${companion.version}`).join('、')} 均非必需）；需要这些能力的用户可从市场单独安装后重启。`);
+    }
+    return [];
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    throw companionInvalid(`${COMPANION_MANIFEST_FILE} 不是合法 JSON`);
+  }
+  if (parsed?.formatVersion !== COMPANION_FORMAT_VERSION) {
+    throw companionInvalid(`${COMPANION_MANIFEST_FILE} 的 formatVersion 不是 ${COMPANION_FORMAT_VERSION}（读到的：${String(parsed?.formatVersion)}）`);
+  }
+  if (!Array.isArray(parsed.companions)) throw companionInvalid(`${COMPANION_MANIFEST_FILE} 的 companions 不是数组`);
+  const bundles = parsed.companions.map((entry, index) => {
+    const where = `${COMPANION_MANIFEST_FILE} companions[${index}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) throw companionInvalid(`${where} 不是对象`);
+    const { name, version, required } = entry;
+    if (typeof name !== 'string' || !COMPANION_NAME.test(name)) throw companionInvalid(`${where}.name 不是合法的 npm 包名`);
+    if (typeof version !== 'string' || !COMPANION_VERSION.test(version)) throw companionInvalid(`${where}.version 不是合法版本号`);
+    if (typeof required !== 'boolean') throw companionInvalid(`${where}.required 只能是布尔值`);
+    const tarball = entry.tarball;
+    const expectedName = companionTarballNameOf(name, version);
+    if (tarball?.name !== expectedName) throw companionInvalid(`${where}.tarball.name 应为 ${expectedName}（读到的：${String(tarball?.name)}）`);
+    if (!SHA256.test(String(tarball?.sha256 ?? ''))) throw companionInvalid(`${where}.tarball.sha256 不是 64 位小写十六进制摘要`);
+    if (!Number.isSafeInteger(tarball?.bytes) || tarball.bytes < 0) throw companionInvalid(`${where}.tarball.bytes 不是非负整数`);
+    const tarballPath = join(directory, COMPANION_DIRECTORY, expectedName);
+    let bytes;
+    try {
+      if (!lstatSync(tarballPath).isFile()) throw new Error();
+      bytes = readFileSync(tarballPath);
+    } catch {
+      throw new InitError(
+        'COMPANION_TARBALL_MISSING',
+        `init: 交付目录缺少伴随包归档 ${COMPANION_DIRECTORY}/${expectedName}`,
+        '重新取得完整员工交付包；不要移动、改名或只拷其中的一部分。',
+      );
+    }
+    if (bytes.length !== tarball.bytes || createHash('sha256').update(bytes).digest('hex') !== tarball.sha256) {
+      throw new InitError(
+        'COMPANION_TARBALL_MISMATCH',
+        `init: 伴随包归档 ${expectedName} 的字节数或摘要与 ${COMPANION_MANIFEST_FILE} 记录不一致`,
+        '制品已损坏或被替换；重新取得员工交付包后重试，不要就地修补摘要。',
+      );
+    }
+    const packageManifest = archiveManifest(tarballPath, name, version, tarball.sha256);
+    if (typeof packageManifest?.dsh?.bundle?.patch !== 'string') {
+      throw new InitError(
+        'COMPANION_NOT_BUNDLE',
+        `init: 伴随包 ${name}@${version} 没有声明 dsh.bundle.patch，不是可选的 DSH bundle`,
+        `更换为声明 bundle 补丁的伴随包；profile 的 dependencies 与 dsh.profile.bundles 必须同时包含它，否则核验不会通过。`,
+      );
+    }
+    return { name, version, required, tarballName: expectedName, tarballPath, sha256: tarball.sha256, bytes: tarball.bytes, packageManifest };
+  });
+  const delivered = new Map(bundles.map((bundle) => [bundle.name, bundle]));
+  for (const declaration of declared) {
+    const bundle = delivered.get(declaration.name);
+    if (bundle === undefined) throw companionInvalid(`套件声明了 ${declaration.name}@${declaration.version}，但 ${COMPANION_MANIFEST_FILE} 里没有它`);
+    if (bundle.version !== declaration.version || bundle.required !== declaration.required) {
+      throw companionInvalid(`${declaration.name} 在套件声明与 ${COMPANION_MANIFEST_FILE} 中的版本或 required 不一致`);
+    }
+    delivered.delete(declaration.name);
+  }
+  if (delivered.size > 0) throw companionInvalid(`${COMPANION_MANIFEST_FILE} 含套件未声明的伴随包：${[...delivered.keys()].join('、')}`);
+  return bundles;
+}
+
+/**
+ * 规划一个伴随包的安装：命令形状、回执文件与版本策略都从交付声明换算。
+ * `needsWrite:false` 的两种保留（同版本/可选包版本不同）都不写盘；它们仍参与
+ * `verifyInstall` 的 dependencies 与 bundles 对齐核验。
+ */
+function planCompanionInstall(profile, companion, { maintenance }) {
+  const plan = planPackageInstall(profile, {
+    packageName: companion.name,
+    recordFile: companionInstallRecordFile(companion.name),
+    bundle: companion,
+  });
+  plan.selected = true;
+  if (!plan.needsWrite) {
+    const verified = plan.identity.identity === 'confirmed';
+    // 同版本但无回执（例如市场通道手工安装的 Teamflow）：不写、不改，也不拿
+    // verifyRetainedPackage 判它失败——`required` 的语义是版本冲突时是否阻断，
+    // 不是「没有受管回执就拒绝安装整个套件」。
+    return { ...plan, action: 'retained', verified, ...(verified ? {} : { unverified: true }) };
+  }
+  if (plan.replacing !== null && !maintenance) {
+    if (companion.required === true) {
+      throw new InitError(
+        'COMPANION_VERSION_CONFLICT',
+        `init: 已安装的伴随包 ${companion.name} ${plan.replacing} 与交付版本 ${companion.version} 不同，且该包声明为 required`,
+        `退出目标 DSH 后由管理员用 --maintenance 重跑以原位升级到 ${companion.version}；或改用与本机已安装版本一致、且不自带该伴随包的交付。`,
+      );
+    }
+    return { ...plan, needsWrite: false, replacing: null, action: 'retained-version-mismatch', verified: false, unverified: true };
+  }
+  return { ...plan, action: plan.replacing === null ? 'installed' : 'upgraded', verified: false };
+}
+
+/** profile 目录下已有的伴随包回执（只读包名，用于发现交付未覆盖的历史安装）。 */
+function profileCompanionReceipts(profile) {
+  let entries;
+  try {
+    entries = readdirSync(profile.dir);
+  } catch {
+    return [];
+  }
+  const receipts = [];
+  for (const entry of entries.sort()) {
+    if (!entry.startsWith('.heluo-companion-') || !entry.endsWith('.json')) continue;
+    try {
+      const record = JSON.parse(readFileSync(join(profile.dir, entry), 'utf8'));
+      if (record?.schema === 1 && typeof record.package === 'string' && record.package !== '') {
+        receipts.push({ recordFile: entry, package: record.package, version: record.version });
+      }
+    } catch {
+      // 读不出的回执不是证据：对齐核验仍会检查该包在 profile 里的实际状态。
+    }
+  }
+  return receipts;
+}
+
 const foundationLockPath = (profile) => join(dirname(profile.dir), `.${profile.name}.heluo-foundation-lock`);
 const activeFoundationLocks = new Set();
 const STALE_EMPTY_LOCK_AGE_MS = 30_000;
@@ -2797,17 +3018,33 @@ function desktopRollbackPath(profile, record, { create = false } = {}) {
   return join(directory, tarballName);
 }
 
+/**
+ * Windows 安装包在 `enterprise-assets/` 里按角色分目录存放本次 tgz，回滚归档在
+ * `<app>.heluo-archives` 下镜像同样的角色目录。角色是显式映射：伴随包（如
+ * dsh-plugin-teamflow）在 `engineering-plugin/companions` 下，绝不能按「不是底座
+ * 就是研发套件」的旧默认值归到 engineering-plugin 角色里。
+ */
+const WINDOWS_ROLLBACK_ROLES = new Map([
+  [ENTRY_PACKAGE, ['enterprise-plugin']],
+  [ENGINEERING_PACKAGE, ['engineering-plugin']],
+]);
+const WINDOWS_COMPANION_ROLE = Object.freeze(['engineering-plugin', COMPANION_DIRECTORY]);
+
 function windowsSetupRollbackPath(path, packageName, record) {
-  const role = packageName === ENTRY_PACKAGE ? 'enterprise-plugin' : 'engineering-plugin';
+  const role = WINDOWS_ROLLBACK_ROLES.get(packageName)
+    ?? (COMPANION_NAME.test(packageName) && packageName !== ENTRY_PACKAGE && packageName !== ENGINEERING_PACKAGE
+      ? WINDOWS_COMPANION_ROLE : null);
+  if (role === null) return null;
   const assets = dirname(dirname(path));
-  if (basename(dirname(path)) !== role || basename(assets) !== 'enterprise-assets'
+  if (basename(dirname(path)) !== role.at(-1) || basename(assets) !== 'enterprise-assets'
     || basename(path) !== record.tarballName) return null;
+  if (role.length > 1 && basename(dirname(dirname(path))) !== role.at(-2)) return null;
   const parent = dirname(assets);
   const bundled = basename(parent) === 'resources';
   const app = bundled ? dirname(parent) : parent;
   const stash = `${app}.heluo-archives`;
   const root = bundled ? stash : join(stash, 'adjacent');
-  const directory = join(root, role);
+  const directory = join(root, ...role);
   if (![stash, root, directory].every((part) => lstatSync(part, { throwIfNoEntry: false })?.isDirectory())) return null;
   return join(directory, record.tarballName);
 }
@@ -3057,6 +3294,8 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
       await pinSuiteMembers({ packageStep, profile, lines });
     }
     for (const plan of activePlans) {
+      // 保留旧版的伴随包（required=false）不是本次交付的制品，只做对齐核验，不按交付摘要判失败。
+      if (plan.unverified === true) continue;
       if (plan.needsWrite) verifiedInstalledPackage(profile, plan, current);
       else verifyRetainedPackage(profile, plan, current, foundation, { requireArchive: true });
     }
@@ -3128,6 +3367,7 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
       if (!restoredSelectionMatches(profile, before, current, recovery) || await readDump() !== oldDump
         || recovery.some(({ plan, receiptBytes }) => !isDeepStrictEqual(originalReceipt(profile, plan), receiptBytes))) restored = false;
       for (const plan of activePlans) {
+        if (plan.unverified === true) continue;
         if (!plan.needsWrite) verifyRetainedPackage(profile, plan, current, foundation, { requireArchive: true });
       }
     } catch {
@@ -3947,11 +4187,14 @@ export async function runInit(input = {}) {
     }
     release.packageManifest = archiveManifest(release.tarballPath, ENTRY_PACKAGE, release.version, release.sha256);
     const foundation = foundationOf(release.packageManifest);
+    // 伴随包只随受管组合安装：它的回执、回滚与核验都复用底座事务。
+    let companions = [];
     if (foundation !== null && engineering !== null) {
       engineering.packageManifest = archiveManifest(engineering.tarballPath, ENGINEERING_PACKAGE, engineering.version, engineering.sha256);
       if (!grantsFoundationPeer(engineering.packageManifest, release.version)) {
         throw new InitError('EXTENSION_VERSION_MISMATCH', 'init: 研发套件不依赖此次交付的企业底座版本', '请取得同批构建且版本匹配的企业底座与研发套件。');
       }
+      companions = companionDeliveryOf(engineering, { warn: (message) => warnings.push(message) });
     }
     const platform = process.platform;
     const cli = resolveExec(exec);
@@ -4038,6 +4281,18 @@ export async function runInit(input = {}) {
         engineering.tarballPath = stageDesktopArchive(dshHome, desktopArchiveDigest, 'engineering-plugin', engineering);
       }
     }
+    // 伴随包的 tgz 不在 profile 的 node_modules 里长期留存，必须先进 DSH_HOME 的
+    // 归档区再交给 `dsh plugin add`；宿主据此把依赖写成相对 profile 的 file:。
+    // 归档目录与研发套件同属 `enterprise-archives/<digest12>/engineering-plugin`，
+    // 放在 `companions/` 子目录下；CLI 安装（无 desktopArchiveDigest）用套件摘要
+    // 作为代次，保证同一交付重复执行落在同一目录。
+    if (companions.length > 0 && !options.dryRun) {
+      const digest = desktopArchiveDigest ?? engineering.sha256;
+      companions = companions.map((companion) => ({
+        ...companion,
+        tarballPath: stageDesktopArchive(dshHome, digest, join('engineering-plugin', COMPANION_DIRECTORY), companion),
+      }));
+    }
     const artifact = { name: release.tarballName, sha256: release.sha256, source: digestSource };
     const base = {
       ok: true,
@@ -4089,12 +4344,40 @@ export async function runInit(input = {}) {
       lines.push('研发扩展：保留同版原生安装与选择，本次不生成套件安装证据');
     }
     const engineeringPlan = preserveNative ? null : suitePlan;
-    const activePlans = engineeringPlan === null ? [enterprisePlan] : [enterprisePlan, engineeringPlan];
-    if (foundation !== null && options.maintenance && !options.dryRun) {
-      relocateRetainedDesktopArchives(profile, activePlans, { allowUnrecoverable: options.reinstallWithoutRollback });
+    // 伴随包沿用同一事务窗口：真正 needsWrite 的只有未安装/需升级/需换制品的那几个，
+    // 保留不写的不进 `dsh plugin add`，但仍参与 dependencies 与 bundles 对齐核验。
+    const companionPlans = preserveUninstalled
+      ? companions.map((companion) => ({
+        packageName: companion.name, recordFile: companionInstallRecordFile(companion.name), bundle: companion,
+        needsWrite: false, selected: true, action: 'skipped', companion: true,
+      }))
+      : companions.map((companion) => ({
+        ...planCompanionInstall(profile, companion, { maintenance: options.maintenance === true }),
+        companion: true,
+      }));
+    if (foundation !== null && !preserveUninstalled) {
+      const covered = new Set(companions.map((companion) => companion.name));
+      for (const receipt of profileCompanionReceipts(profile)) {
+        if (covered.has(receipt.package)) continue;
+        // 交付没有声明这个包，就无法判断它是否仍属套件：按 required=true 处理。
+        // 只有它确实还装在这个 profile 里时才阻断，避免历史残留回执把重装卡死。
+        const stillInstalled = Object.hasOwn(profile.manifest.dependencies ?? {}, receipt.package)
+          || existsSync(join(profile.dir, 'node_modules', ...receipt.package.split('/')));
+        if (!stillInstalled) continue;
+        throw new InitError(
+          'COMPANION_RECEIPT_UNDELIVERED',
+          `init: profile 里的 ${receipt.package} 有伴随包安装回执（${receipt.recordFile}），但本次交付未声明它（按 required=true 处理）`,
+          `确认该包是否仍有用途：需要时退出 DSH 后用 dsh plugin --profile ${profile.name} remove ${receipt.package} 移除并删除 ${receipt.recordFile}；或改用声明该伴随包的交付。`,
+        );
+      }
     }
-    if (foundation !== null && !options.dryRun && options.reinstallWithoutRollback && !activePlans.some((plan) => plan.needsWrite)) {
-      const broken = unrecoverableFoundationPlans(profile, activePlans, profileSelection(profile), foundation, { requireRetainedArchive: false });
+    const corePlans = engineeringPlan === null ? [enterprisePlan] : [enterprisePlan, engineeringPlan];
+    const activePlans = [...corePlans, ...companionPlans];
+    if (foundation !== null && options.maintenance && !options.dryRun) {
+      relocateRetainedDesktopArchives(profile, corePlans, { allowUnrecoverable: options.reinstallWithoutRollback });
+    }
+    if (foundation !== null && !options.dryRun && options.reinstallWithoutRollback && !corePlans.some((plan) => plan.needsWrite)) {
+      const broken = unrecoverableFoundationPlans(profile, corePlans, profileSelection(profile), foundation, { requireRetainedArchive: false });
       for (const plan of broken) {
         plan.needsWrite = true;
         plan.replacing = plan.installed;
@@ -4104,6 +4387,18 @@ export async function runInit(input = {}) {
     const command = foundation === null || writes.length === 0 ? enterprisePlan.command
       : ['plugin', '--profile', profile.name, 'add', ...writes.map((plan) => plan.bundle.tarballPath)];
     const verifiedPackages = activePlans.filter((plan) => plan.selected !== false).map((plan) => plan.packageName);
+    const companionResult = () => companionPlans.map((plan) => ({
+      name: plan.packageName,
+      version: plan.bundle.version,
+      required: plan.bundle.required === true,
+      action: plan.action,
+      recordFile: plan.recordFile,
+    }));
+    // 安装器没有独立的「卸载套件」入口，伴随包也沿用宿主原生命令；这条说明让
+    // 调用方（安装器 UI / 运维脚本）不必自己拼命令，也不新造卸载命令。
+    const companionCleanup = () => (companionPlans.length === 0 ? {} : {
+      companionsCleanup: `伴随包随 profile 的依赖与选择移除：退出 DSH 后执行 dsh plugin --profile ${profile.name} remove <包名>，并删除 profiles/${profile.name}/.heluo-companion-<包名>.json 回执。`,
+    });
     const replacing = enterprisePlan.replacing;
     if (foundation === null && (installedManifestOf(profile)?.forgeEnterprise !== undefined
       || readInstallRecord(profile)?.forgeEnterprise !== undefined)) {
@@ -4169,6 +4464,7 @@ export async function runInit(input = {}) {
     }
 
     for (const plan of activePlans) {
+      if (plan.companion === true) continue;
       if (!plan.needsWrite) {
         lines.push(`状态：${plan.packageName} 已安装同版本 ${plan.installed}，本次不写入`);
         if (plan.identity.identity === 'confirmed') {
@@ -4179,6 +4475,19 @@ export async function runInit(input = {}) {
             `warn: ${plan.packageName} 已安装版本与交付版本相同，但无法确认两者是同一制品；profile 里的配置可能仍来自旧包。需要确认时先 remove 再重装。`,
           );
         }
+      }
+    }
+    for (const plan of companionPlans) {
+      if (plan.action === 'installed') {
+        lines.push(`伴随包：${plan.packageName} ${plan.bundle.version}${plan.bundle.required ? '（required）' : ''} 纳入本次安装，与研发套件同一次 add`);
+      } else if (plan.action === 'upgraded') {
+        lines.push(`伴随包：${plan.packageName} ${plan.replacing} → ${plan.bundle.version} 原位升级（--maintenance）`);
+      } else if (plan.action === 'retained') {
+        lines.push(`伴随包：${plan.packageName} ${plan.installed} 已安装且与交付一致，本次不写入`);
+      } else if (plan.action === 'retained-version-mismatch') {
+        lines.push(`伴随包：${plan.packageName} 保留已安装版本 ${plan.installed}，未安装交付版本 ${plan.bundle.version}（required=false，未提供 --maintenance）`);
+      } else {
+        lines.push(`伴随包：${plan.packageName} ${plan.bundle.version} 本次不安装（研发扩展保留已卸载状态）`);
       }
     }
 
@@ -4289,12 +4598,16 @@ export async function runInit(input = {}) {
           code: 0,
           lines,
           warnings,
-          result: { ...base, status: 'dry-run', command, verified: null, ...dryRunEngineering, ...dryRunToolchain, ...(network === null ? {} : { networkZone: network }) },
+          result: { ...base, status: 'dry-run', command, verified: null, companions: companionResult(), ...companionCleanup(), ...dryRunEngineering, ...dryRunToolchain, ...(network === null ? {} : { networkZone: network }) },
         };
       }
       if (foundation !== null) {
         const current = profileSelection(profile);
-        for (const plan of activePlans) verifyRetainedPackage(profile, plan, current, foundation);
+        for (const plan of activePlans) {
+          // 保留旧版的伴随包（required=false）不是本次交付的制品，不能按交付摘要判它失败。
+          if (plan.unverified === true) continue;
+          verifyRetainedPackage(profile, plan, current, foundation);
+        }
       }
       saveDesktopXiaoyuanSelection(xiaoyuanPlan);
       if (xiaoyuanPlan?.suspend) setDesktopXiaoyuanSelection(profile, -1);
@@ -4350,6 +4663,8 @@ export async function runInit(input = {}) {
           ...registration,
           artifact: { ...artifact, identity: enterprisePlan.identity.identity },
           ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
+          companions: companionResult(),
+          ...companionCleanup(),
           ...engineeringResultOf(engineeringPlan?.identity?.identity),
           ...xiaoyuan,
           ...(toolchain === null ? {} : { toolchain }),
@@ -4410,6 +4725,8 @@ export async function runInit(input = {}) {
           command,
           ...(replacing === null ? {} : { previousVersion: replacing }),
           verified: null,
+          companions: companionResult(),
+          ...companionCleanup(),
           ...dryRunEngineering,
           ...dryRunToolchain,
           ...(network === null ? {} : { networkZone: network }),
@@ -4423,11 +4740,12 @@ export async function runInit(input = {}) {
       }
       let before = profileSelection(profile);
       const unrecoverable = options.reinstallWithoutRollback
-        ? unrecoverableFoundationPlans(profile, activePlans, before, foundation, { requireRetainedArchive: true })
+        ? unrecoverableFoundationPlans(profile, corePlans, before, foundation, { requireRetainedArchive: true })
         : [];
       if (unrecoverable.length === 0) {
         prepareRecovery(profile, activePlans, before);
         for (const plan of activePlans) {
+          if (plan.unverified === true) continue;
           if (!plan.needsWrite) verifyRetainedPackage(profile, plan, before, foundation, { requireArchive: true });
         }
       }
@@ -4456,6 +4774,7 @@ export async function runInit(input = {}) {
       }
       const recovery = prepareRecovery(profile, activePlans, before);
       for (const plan of activePlans) {
+        if (plan.unverified === true) continue;
         if (!plan.needsWrite) verifyRetainedPackage(profile, plan, before, foundation, { requireArchive: true });
       }
       if (xiaoyuanPlan?.suspend) setDesktopXiaoyuanSelection(profile, -1);
@@ -4493,6 +4812,8 @@ export async function runInit(input = {}) {
           ...registration,
           artifact: { ...artifact, identity: installed.identities.get(ENTRY_PACKAGE).identity },
           ...(installed.secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: installed.secret.scopeDigest }),
+          companions: companionResult(),
+          ...companionCleanup(),
           ...engineeringResultOf(installed.identities.get(ENGINEERING_PACKAGE)?.identity),
           ...xiaoyuan,
           ...(toolchain === null ? {} : { toolchain }),
@@ -4645,6 +4966,8 @@ export async function runInit(input = {}) {
         ...registration,
         artifact: { ...artifact, identity: identity.identity, detail: identity.detail },
         ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
+        companions: companionResult(),
+        ...companionCleanup(),
         ...engineeringResultOf(identities.get(ENGINEERING_PACKAGE)?.identity),
         ...(toolchain === null ? {} : { toolchain }),
         ...soFar(),

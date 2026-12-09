@@ -27,7 +27,13 @@ name: release-bundle
 # required reviewers are configured. Repository settings:
 #   - its deployment branches and tags: restrict to the tag pattern `v*`;
 #   - variables: `HELUO_PUBLIC_LICENSE` (the declared license of the build),
-#     `HELUO_WITH_ENGINEERING` (`true` to add the engineering extension).
+#     `HELUO_WITH_ENGINEERING` (`true` to add the engineering extension),
+#     `HELUO_COMPANION_NPM_REGISTRY` (the internal registry the engineering
+#     suite's companion packages are packed from; empty means the build leaves
+#     the optional companions out instead of reaching for a public registry).
+#   Companion tarballs are fetched from that registry at build time and shipped
+#   inside the package: the repository never carries them, and no employee
+#   machine is asked to reach a registry.
 on:
   push:
     tags: ['v*']
@@ -81,6 +87,7 @@ jobs:
         env:
           HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
           WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
+          COMPANION_NPM_REGISTRY: ${{ vars.HELUO_COMPANION_NPM_REGISTRY }}
           PRIVATE_BUILD: ${{ inputs.private_build || '1' }}
           HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
           HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
@@ -110,6 +117,11 @@ jobs:
           fi
           options=()
           if [[ "$WITH_ENGINEERING" == 'true' ]]; then options+=(--with-engineering); fi
+          if [[ -n "$COMPANION_NPM_REGISTRY" ]]; then
+            options+=(--companions-npm-registry "$COMPANION_NPM_REGISTRY")
+          else
+            echo '::warning::HELUO_COMPANION_NPM_REGISTRY is empty; optional companions (Teamflow) are left out of the package.'
+          fi
           if [[ -n "$PRIVATE_BUILD" ]]; then options+=(--corp "$PRIVATE_BUILD"); fi
           node scripts/build-employee-package.mjs \
             --tag "$GITHUB_REF_NAME" \

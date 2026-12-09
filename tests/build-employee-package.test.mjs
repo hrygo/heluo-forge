@@ -8,9 +8,9 @@
  * patch layer for non-secret settings, a 0600 file for the client secret).
  */
 import assert from 'node:assert/strict';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import test from 'node:test';
+import { readEmbeddedClientSecret } from '../scripts/init-enterprise-plugin.mjs';
+import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
+import { COMPANION_DIRECTORY, COMPANION_MANIFEST_FILE, companionTarballName, parseCompanionManifest } from '../scripts/lib/companion-manifest.mjs';import test from 'node:test';
 
 import {
   addDesktopExtensions,
@@ -23,10 +23,11 @@ import {
   resolveEmployeeConfig,
 } from '../scripts/build-employee-package.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
-import { readEmbeddedClientSecret } from '../scripts/init-enterprise-plugin.mjs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { readNetworkZoneRules } from '../scripts/init-enterprise-plugin.mjs';
 import { buildConfig, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
 import { desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, isReleaseSecret, networkZonesConfigFromEnv, NETWORK_ZONE_CONFIG_KEYS, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
-import { readNetworkZoneRules } from '../scripts/init-enterprise-plugin.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
@@ -441,6 +442,7 @@ test('the package is complete, self-verifying and carries the configuration wher
     version: '1.2.3',
     source: { commit, dirty: false },
     host: { dshVersion: readFileSync(join(TOOL_ROOT, '.dsh-version'), 'utf8').trim() },
+    companions: [],
     packages: [
       {
         role: 'enterprise',
@@ -880,4 +882,220 @@ test('构建写出的更新配置能被壳原样读回：内网 http 源经开�
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed' }), (e) => e.code === 'CONFIG_INVALID');
   writeFileSync(join(dir, 'desktop-update.json'), JSON.stringify({ schema: 'heluo-desktop-update/1', feedUrl: 'http://update.corp.example/feed' }));
   await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
+});
+
+/* ── 伴随包（Teamflow）────────────────────────────────────────────────────
+ * 伴随包在制包机取得并放进交付目录，而不是进仓库：`--companions-from` 读现成
+ * tgz，`--companions-npm-registry` 经注入的 pack 命令取得。两种来源都要复核
+ * 归档里的 name/version，并把清单与 tgz 一起纳入 SHA256SUMS。
+ */
+
+const TEAMFLOW = 'dsh-plugin-teamflow';
+const TEAMFLOW_VERSION = '0.3.5';
+
+function companionBytes({ name = TEAMFLOW, version = TEAMFLOW_VERSION } = {}) {
+  return writeBundleTarball([{
+    path: 'package.json',
+    body: JSON.stringify({ name, version, license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }),
+  }]);
+}
+
+/** `fakePublicBuilder` plus the `heluo.companions` the engineering tarball carries. */
+function builderWithCompanions({ commit, calls = [], companions = [] }) {
+  const build = fakePublicBuilder({ commit, calls });
+  return (input) => {
+    const built = build(input);
+    if (input.entry !== ENGINEERING) return built;
+    const bytes = writeBundleTarball([
+      {
+        path: 'package.json',
+        body: `${JSON.stringify({
+          name: ENGINEERING,
+          version: built.version,
+          license: 'Apache-2.0',
+          dsh: { bundle: { patch: './cordis.patch.yml' } },
+          ...(companions.length === 0 ? {} : { heluo: { companions } }),
+        }, null, 2)}\n`,
+      },
+      { path: 'cordis.patch.yml', body: 'plugins:\n  - id: fixture\n' },
+    ]);
+    writeFileSync(built.tarball, bytes);
+    const tarballName = basename(built.tarball);
+    writeFileSync(join(input.output, 'bundle-manifest.json'), `${JSON.stringify({
+      entry: { name: ENGINEERING, version: built.version },
+      tarball: { name: tarballName, sha256: sha256Of(bytes), bytes: bytes.length },
+    }, null, 2)}\n`);
+    writeFileSync(built.manifest, `${JSON.stringify({
+      tag: input.tag,
+      commit,
+      entry: { name: ENGINEERING, version: built.version },
+      artifact: { name: tarballName, sha256: sha256Of(bytes), bytes: bytes.length },
+    }, null, 2)}\n`);
+    return { ...built, sha256: sha256Of(bytes) };
+  };
+}
+
+function sha256SumsOf(output) {
+  const sums = new Map();
+  for (const line of readFileSync(join(output, 'SHA256SUMS'), 'utf8').trim().split('\n')) {
+    const match = /^([0-9a-f]{64}) {2}(.+)$/u.exec(line);
+    assert.ok(match, `unexpected SHA256SUMS line: ${line}`);
+    sums.set(match[2], match[1]);
+  }
+  return sums;
+}
+
+test('--companions-from 把伴随清单与 tgz 一起打进交付目录，并纳入 SHA256SUMS 与员工清单', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-companions-');
+  const from = temp(t, 'forge-companions-from-');
+  const bytes = companionBytes();
+  const tarballName = companionTarballName({ name: TEAMFLOW, version: TEAMFLOW_VERSION });
+  writeFileSync(join(from, tarballName), bytes);
+  const output = join(out, 'heluo-forge-employee-1.2.3-assets');
+
+  const result = buildEmployeePackage({
+    repoRoot: root,
+    tag: TAG,
+    output,
+    env: VALUES,
+    withEngineering: true,
+    companionsFrom: from,
+    buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+
+  assert.deepEqual(result.companions, [{
+    name: TEAMFLOW,
+    version: TEAMFLOW_VERSION,
+    required: true,
+    sha256: sha256Of(bytes),
+    bytes: bytes.length,
+  }]);
+  assert.equal(result.companionsSkipped, undefined);
+
+  // The delivered manifest pins the bytes the installer verifies.
+  const manifest = parseCompanionManifest(readFileSync(join(output, 'engineering-plugin', COMPANION_MANIFEST_FILE), 'utf8'));
+  assert.deepEqual(manifest, {
+    formatVersion: 1,
+    companions: [{
+      name: TEAMFLOW,
+      version: TEAMFLOW_VERSION,
+      required: true,
+      tarball: { name: tarballName, sha256: sha256Of(bytes), bytes: bytes.length },
+    }],
+  });
+  const delivered = readFileSync(join(output, 'engineering-plugin', COMPANION_DIRECTORY, tarballName));
+  assert.deepEqual(delivered, bytes);
+
+  // Both new files are covered, and nothing is left outside the sums.
+  const sums = sha256SumsOf(output);
+  assert.equal(sums.get(`engineering-plugin/${COMPANION_MANIFEST_FILE}`), sha256Of(readFileSync(join(output, 'engineering-plugin', COMPANION_MANIFEST_FILE))));
+  assert.equal(sums.get(`engineering-plugin/${COMPANION_DIRECTORY}/${tarballName}`), sha256Of(bytes));
+  assert.equal(sums.has('SHA256SUMS'), false);
+  assert.deepEqual(
+    filesUnder(output).filter((file) => file.startsWith(`engineering-plugin/${COMPANION_DIRECTORY}/`)),
+    [`engineering-plugin/${COMPANION_DIRECTORY}/${tarballName}`],
+  );
+
+  const employeeManifest = JSON.parse(readFileSync(join(output, EMPLOYEE_MANIFEST_FILE), 'utf8'));
+  assert.deepEqual(employeeManifest.companions, result.companions);
+  assert.equal(employeeManifest.packages.some((entry) => entry.name === ENGINEERING), true);
+});
+
+test('声明了 required 伴随包却没有来源时制包失败，且不留下半成品', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-companions-missing-');
+  const output = join(out, 'heluo-forge-employee-1.2.3-assets');
+  expectCode(() => buildEmployeePackage({
+    repoRoot: root,
+    tag: TAG,
+    output,
+    env: VALUES,
+    withEngineering: true,
+    buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+  }), 'COMPANION_SOURCE_MISSING', /dsh-plugin-teamflow@0\.3\.5/u);
+  assert.equal(existsSync(output), false);
+  assert.equal(existsSync(`${output}.zip`), false);
+});
+
+test('可选伴随包没有来源时制包继续，产物不含伴随包', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-companions-optional-');
+  const output = join(out, 'heluo-forge-employee-1.2.3-assets');
+  const result = buildEmployeePackage({
+    repoRoot: root,
+    tag: TAG,
+    output,
+    env: VALUES,
+    withEngineering: true,
+    buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION }] }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  assert.deepEqual(result.companions, []);
+  assert.equal(result.companionsSkipped, true);
+  assert.equal(existsSync(join(output, 'engineering-plugin', COMPANION_MANIFEST_FILE)), false);
+  assert.equal(existsSync(join(output, 'engineering-plugin', COMPANION_DIRECTORY)), false);
+  assert.equal(sha256SumsOf(output).has(`engineering-plugin/${COMPANION_MANIFEST_FILE}`), false);
+});
+
+test('伴随 tgz 的包名或版本与声明不符时拒绝打包', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-companions-mismatch-');
+  const from = temp(t, 'forge-companions-mismatch-from-');
+  const output = join(out, 'heluo-forge-employee-1.2.3-assets');
+  const tarballName = companionTarballName({ name: TEAMFLOW, version: TEAMFLOW_VERSION });
+  writeFileSync(join(from, tarballName), companionBytes({ version: '0.3.4' }));
+  expectCode(() => buildEmployeePackage({
+    repoRoot: root,
+    tag: TAG,
+    output,
+    env: VALUES,
+    withEngineering: true,
+    companionsFrom: from,
+    buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION }] }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+  }), 'COMPANION_MISMATCH', /contains dsh-plugin-teamflow@0\.3\.4, not dsh-plugin-teamflow@0\.3\.5/u);
+  assert.equal(existsSync(output), false);
+});
+
+test('--companions-npm-registry 只经注入的 pack 命令取包，命令形如 npm pack name@version --registry --pack-destination', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-companions-registry-');
+  const output = join(out, 'heluo-forge-employee-1.2.3-assets');
+  const calls = [];
+  const result = buildEmployeePackage({
+    repoRoot: root,
+    tag: TAG,
+    output,
+    env: VALUES,
+    withEngineering: true,
+    companionsNpmRegistry: 'https://npm.corp.example/repository/npm',
+    buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+    packCompanionImpl: (declaration, { registry, destination }) => {
+      calls.push({ declaration, registry, destination });
+      writeFileSync(join(destination, companionTarballName(declaration)), companionBytes(declaration));
+    },
+  });
+
+  assert.deepEqual(calls.map(({ declaration, registry }) => ({ declaration, registry })), [{
+    declaration: { name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true },
+    registry: 'https://npm.corp.example/repository/npm',
+  }]);
+  assert.match(calls[0].destination, /companions-pack$/u);
+  assert.deepEqual(result.companions.map(({ name, version, required }) => ({ name, version, required })), [
+    { name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true },
+  ]);
+  assert.equal(existsSync(join(output, 'engineering-plugin', COMPANION_DIRECTORY, companionTarballName({ name: TEAMFLOW, version: TEAMFLOW_VERSION }))), true);
+});
+
+test('伴随包来源参数只与 --with-engineering 搭配，且两者互斥', () => {
+  const base = ['--tag', TAG, '--output', 'out', '--config', 'enterprise.env'];
+  expectCode(() => parseArguments([...base, '--companions-from', 'dir']), 'BAD_ARGUMENT', /--companions-from and --companions-npm-registry require --with-engineering/u);
+  expectCode(() => parseArguments([...base, '--with-engineering', '--companions-from', 'dir', '--companions-npm-registry', 'https://npm.corp.example']), 'BAD_ARGUMENT', /at most one of/u);
+  expectCode(() => parseArguments([...base, '--with-engineering', '--companions-npm-registry', 'ftp://npm.corp.example']), 'BAD_ARGUMENT', /http\(s\) URL/u);
+  assert.equal(parseArguments([...base, '--with-engineering', '--companions-from', 'dir']).companionsFrom, 'dir');
+  assert.equal(parseArguments([...base, '--with-engineering', '--companions-npm-registry', 'https://npm.corp.example']).companionsNpmRegistry, 'https://npm.corp.example');
 });
