@@ -365,8 +365,6 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     environment: release-bundle
-    outputs:
-      site_eligibility: ${{ steps.stage.outputs.site_eligibility }}
     steps:
       - name: Checkout the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -434,7 +432,6 @@ jobs:
           HELUO_XIAOYUAN_OA_CONFIG: ${{ secrets.HELUO_XIAOYUAN_OA_CONFIG }}
         run: |
           options=()
-          site_eligibility=download-site-eligible
           if [[ -n "$HELUO_XIAOYUAN_DEV_CONFIG" || -n "$HELUO_XIAOYUAN_OA_CONFIG" ]]; then
             sdk="$RUNNER_TEMP/xiaoyuan-pulsar-sdk"
             (
@@ -449,7 +446,6 @@ jobs:
               (cd "$sdk/node_modules/pulsar-client" && node GenCertFile.js)
             )
             options+=(--pulsar-sdk "$sdk" --xiaoyuan-config-from-env)
-            site_eligibility=restricted-draft-only
           fi
           node scripts/stage-desktop-payload.mjs \
             --output "$STAGED_DIR" \
@@ -458,7 +454,6 @@ jobs:
             --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
             --with-desktop-extensions \
             "${options[@]}"
-          printf 'site_eligibility=%s\n' "$site_eligibility" >> "$GITHUB_OUTPUT"
       - name: Stage the bundled runtime
         shell: bash
         run: |
@@ -747,7 +742,6 @@ jobs:
   site:
     name: download site package (ubuntu-x64)
     needs: [employee, desktop-windows]
-    if: ${{ needs.desktop-windows.outputs.site_eligibility == 'download-site-eligible' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: release-bundle
@@ -817,8 +811,7 @@ jobs:
             --expect-source-asset-id "$SOURCE_ASSET_ID" \
             --expect-source-asset-name heluo-forge-employee-assets.zip
 
-  # A successful release run proves the bound draft contains the complete set,
-  # including when the employee manifest prevents the download site build.
+  # A successful release run proves the bound draft contains the complete set.
   verify-draft:
     name: verify draft asset set (ubuntu-x64)
     needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64, site]
@@ -836,7 +829,7 @@ jobs:
             needs.desktop-windows.result != 'success' ||
             needs.desktop-linux-x64.result != 'success' ||
             needs.desktop-linux-arm64.result != 'success' ||
-            (needs.site.result != 'success' && needs.site.result != 'skipped')
+            needs.site.result != 'success'
           }}
         run: |
           echo 'A required release job did not succeed. Review the producer jobs before distributing this draft.' >&2
