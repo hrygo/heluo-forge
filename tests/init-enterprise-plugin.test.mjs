@@ -865,7 +865,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'timings', 'desktop-xiaoyuan']);
   const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
-  assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
+  assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback']);
   for (const capability of flags) {
     const argv = capability === 'pnpm-store'
       ? [...base, '--pnpm-store', '/store/v10']
@@ -4365,4 +4365,57 @@ test('readEmbeddedClientSecret 支持 heluo-client-secret/2 加密信封并在�
   // 篡改绑定的 clientId（AAD 不匹配）同样以 SECRET_BUNDLE_DECRYPT_FAILED 拒绝。
   writeBundle(envelope, { clientId: 'other-client' });
   assert.throws(() => readEmbeddedClientSecret(dir), { code: 'SECRET_BUNDLE_DECRYPT_FAILED' });
+});
+
+test('--reinstall-without-rollback rejects non-heluo-desktop or missing --maintenance', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'web' });
+  const release = writeFoundationRelease(fx.root);
+  const nonDesktop = await fx.run(release, '--maintenance', '--reinstall-without-rollback');
+  assert.equal(nonDesktop.result.error?.code, 'BAD_ARGUMENT');
+
+  const desktopFx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const desktopRelease = writeFoundationRelease(desktopFx.root);
+  const noMaint = await desktopFx.run(desktopRelease, '--reinstall-without-rollback');
+  assert.equal(noMaint.result.error?.code, 'BAD_ARGUMENT');
+});
+
+test('--reinstall-without-rollback recovers heluo-desktop upgrade when old engineering archive is missing', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const base1 = writeFoundationRelease(join(fx.root, 'v1'));
+  const suite1 = writeFoundationSuite(fx, join(fx.root, 'v1'), '0.2.0');
+  fx.dump(suiteFoundationDump('0.2.0'));
+  assert.equal((await fx.run(base1, '--engineering', suite1.dir)).code, 0);
+
+  // Simulate old engineering .tgz disappearing (e.g. overwritten App dir or uninstall+reinstall).
+  rmSync(suite1.tarballPath);
+  const base2 = writeFoundationRelease(join(fx.root, 'v2'), { version: '0.2.1' });
+  const suite2 = writeFoundationSuite(fx, join(fx.root, 'v2'), '0.2.1');
+  fx.dump(suiteFoundationDump('0.2.1'));
+
+  const refused = await fx.run(base2, '--engineering', suite2.dir, '--maintenance');
+  assert.equal(refused.result.error?.code, 'ROLLBACK_UNAVAILABLE');
+
+  const recovered = await fx.run(base2, '--engineering', suite2.dir, '--maintenance', '--reinstall-without-rollback');
+  assert.equal(recovered.code, 0, JSON.stringify(recovered.result));
+  assert.equal(recovered.result.status, 'installed');
+  assert.equal(recovered.result.artifact.identity, 'confirmed');
+  assert.equal(recovered.result.engineering.artifact.identity, 'confirmed');
+  assert.ok(recovered.warnings.some((line) => line.includes('--reinstall-without-rollback')));
+});
+
+test('--reinstall-without-rollback heals same-version retained engineering package with missing receipt', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const base1 = writeFoundationRelease(join(fx.root, 'v1'));
+  const suite1 = writeFoundationSuite(fx, join(fx.root, 'v1'), '0.2.0');
+  fx.dump(suiteFoundationDump('0.2.0'));
+  assert.equal((await fx.run(base1, '--engineering', suite1.dir)).code, 0);
+
+  rmSync(join(fx.profileDir, '.heluo-engineering-install.json'));
+  const refused = await fx.run(base1, '--engineering', suite1.dir, '--maintenance');
+  assert.equal(refused.result.error?.code, 'FOUNDATION_RECEIPT_UNVERIFIED');
+
+  const healed = await fx.run(base1, '--engineering', suite1.dir, '--maintenance', '--reinstall-without-rollback');
+  assert.equal(healed.code, 0, JSON.stringify(healed.result));
+  assert.equal(healed.result.engineering.artifact.identity, 'confirmed');
+  assert.ok(healed.warnings.some((line) => line.includes('--reinstall-without-rollback')));
 });

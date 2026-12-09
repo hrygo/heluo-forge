@@ -365,7 +365,7 @@ async function main() {
           const innerCode = outcome?.result?.error?.code;
           const innerMessage = outcome?.result?.error?.message || 'failed to prepare desktop rollback archives';
           if (innerCode === 'ROLLBACK_UNAVAILABLE') {
-            SHELL_LOG.warn('update.rollback-prep-skipped', { code: innerCode, message: innerMessage });
+            SHELL_LOG.warn('update.rollback-prep-skipped', { code: innerCode, message: innerMessage, forwardReinstallExpected: true });
             return;
           }
           SHELL_LOG.warn('update.rollback-prep-failed', { ...(innerCode ? { code: innerCode } : {}), message: innerMessage });
@@ -374,7 +374,7 @@ async function main() {
       } catch (error) {
         if (error?.code === 'UPDATE_ROLLBACK_PREPARE_FAILED') throw error;
         if (error?.code === 'ROLLBACK_UNAVAILABLE') {
-          SHELL_LOG.warn('update.rollback-prep-skipped', { code: error.code, message: error.message });
+          SHELL_LOG.warn('update.rollback-prep-skipped', { code: error.code, message: error.message, forwardReinstallExpected: true });
           return;
         }
         SHELL_LOG.warn('update.rollback-prep-failed', {

@@ -854,6 +854,9 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   // before retry/reset). Legacy installers never see the maintenance flag.
   if (capabilities.has('maintenance')) flags.push('--maintenance');
   if (capabilities.has('reinstall-on-store-mismatch')) flags.push('--reinstall-on-store-mismatch');
+  if (capabilities.has('reinstall-without-rollback') && profile === 'heluo-desktop' && capabilities.has('maintenance')) {
+    flags.push('--reinstall-without-rollback');
+  }
   if (capabilities.has('pnpm-store') && typeof pnpmStore === 'string' && pnpmStore !== '') flags.push('--pnpm-store', pnpmStore);
   const hasEngineering = typeof assets.engineeringDirectory === 'string' && assets.engineeringDirectory !== '';
   const requestEngineering = hasEngineering && capabilities.has('engineering');

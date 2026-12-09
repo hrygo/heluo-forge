@@ -260,6 +260,7 @@ test('every installer capability has a matching argument or desktop entry point'
     engineering: [...base, '--engineering', '/engineering'],
     maintenance: [...base, '--maintenance'],
     'preserve-engineering-state': [...base, '--engineering', '/engineering', '--preserve-engineering-state'],
+    'reinstall-without-rollback': [...base, '--maintenance', '--reinstall-without-rollback'],
   };
   // Desktop entry points also cover deferred IAM, CLI registration, timings, and optional Xiaoyuan.
   assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan']);

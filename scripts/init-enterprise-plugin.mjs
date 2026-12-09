@@ -161,7 +161,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
@@ -194,6 +194,9 @@ export const USAGE = [
   '  --preserve-engineering-state',
   '                     仅适用于同时指定 --engineering 的受管交付：保留已卸载状态；',
   '                     不写包时保留匹配的原生套件，不生成受管安装证据。',
+  '  --reinstall-without-rollback',
+  '                     仅适用于 --profile heluo-desktop --maintenance：缺少可核验的旧归档',
+  '                     或旧安装证据时，放弃旧版回滚，清理受影响旧包后按当前交付向前重装。',
   '  --install-host     找不到 dsh 时用 npm 全局安装官方宿主（需要 npm 与网络）',
   '  --host-version <v> 安装宿主时锁定的版本；缺省 ' + DEFAULT_HOST_VERSION,
   '  --dry-run          只打印将执行的命令与核验点，不写入',
@@ -302,6 +305,7 @@ export function parseArgs(argv) {
     reinstallOnStoreMismatch: false,
     maintenance: false,
     preserveEngineeringState: false,
+    reinstallWithoutRollback: false,
     pnpmStore: undefined,
     dryRun: false,
     json: false,
@@ -357,6 +361,10 @@ export function parseArgs(argv) {
     }
     if (arg === '--preserve-engineering-state') {
       options.preserveEngineeringState = true;
+      continue;
+    }
+    if (arg === '--reinstall-without-rollback') {
+      options.reinstallWithoutRollback = true;
       continue;
     }
     const separator = arg.indexOf('=');
@@ -2689,7 +2697,7 @@ function recoveryUnavailable(name, profile) {
   return new InitError('ROLLBACK_UNAVAILABLE', `init: ${name} 缺少可核验的旧安装证据或旧制品归档`, next);
 }
 
-function preservesUninstalledEngineering(profile) {
+function preservesUninstalledEngineering(profile, { allowCorruptReceiptReset = false, warnings = null } = {}) {
   const selection = { dependencies: profile.manifest.dependencies ?? {}, bundles: profile.manifest.dsh?.profile?.bundles ?? [] };
   if (!Array.isArray(selection.bundles)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
   try {
@@ -2697,6 +2705,12 @@ function preservesUninstalledEngineering(profile) {
     const bytes = originalReceipt(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE });
     if (bytes === null) return false;
     if (validHistoricalEngineeringReceipt(bytes)) return true;
+    if (allowCorruptReceiptReset) {
+      const receiptPath = installRecordPath(profile, ENGINEERING_INSTALL_RECORD_FILE);
+      if (existsSync(receiptPath)) unlinkSync(receiptPath);
+      warnings?.push(`warn: ${ENGINEERING_PACKAGE} 的历史安装证据已损坏，已按 --reinstall-without-rollback 清理并保留未安装状态。`);
+      return true;
+    }
   } catch (error) {
     if (error instanceof InitError) throw error;
   }
@@ -2830,16 +2844,68 @@ function prepareDesktopRollback(profile) {
 // If one member is changing, pnpm needs every retained file: source as well.
 // Re-add only a retained desktop member whose recorded source has disappeared
 // and whose current delivery and saved rollback archive both match its receipt.
-function relocateRetainedDesktopArchives(profile, plans) {
+function relocateRetainedDesktopArchives(profile, plans, { allowUnrecoverable = false } = {}) {
   if (profile.name !== 'heluo-desktop' || !plans.some((plan) => plan.needsWrite)) return;
   const selection = profileSelection(profile);
   for (const plan of plans) {
     if (plan.needsWrite || plan.identity?.identity !== 'confirmed') continue;
-    const [previous] = prepareRecovery(profile, [{ ...plan, needsWrite: true, replacing: plan.installed }], selection);
-    if (previous.fromBackup) {
-      plan.needsWrite = true;
-      plan.replacing = plan.installed;
+    try {
+      const [previous] = prepareRecovery(profile, [{ ...plan, needsWrite: true, replacing: plan.installed }], selection);
+      if (previous.fromBackup) {
+        plan.needsWrite = true;
+        plan.replacing = plan.installed;
+      }
+    } catch (error) {
+      if (allowUnrecoverable && error instanceof InitError && error.code === 'ROLLBACK_UNAVAILABLE') {
+        plan.needsWrite = true;
+        plan.replacing = plan.installed;
+        continue;
+      }
+      throw error;
     }
+  }
+}
+
+function unrecoverableFoundationPlans(profile, plans, selection, foundation, { requireRetainedArchive = true } = {}) {
+  const unrecoverable = [];
+  for (const plan of plans) {
+    try {
+      if (plan.needsWrite) {
+        prepareRecovery(profile, [plan], selection);
+      } else {
+        verifyRetainedPackage(profile, plan, selection, foundation, { requireArchive: requireRetainedArchive });
+      }
+    } catch (error) {
+      if (error instanceof InitError && (error.code === 'ROLLBACK_UNAVAILABLE' || error.code === 'FOUNDATION_RECEIPT_UNVERIFIED')) {
+        unrecoverable.push(plan);
+        continue;
+      }
+      throw error;
+    }
+  }
+  return unrecoverable;
+}
+
+async function resetUnrecoverableFoundationPackages({ profile, plans, packageStep, lines, warnings }) {
+  const names = plans.map((plan) => plan.packageName);
+  const message = `${names.join('、')} 缺少可核验的旧归档或旧安装证据，已按 --reinstall-without-rollback 清理旧记录并转为向前重装（不支持回滚到旧版）。`;
+  warnings.push(`warn: ${message}`);
+  lines.push(`修复：${message}`);
+  if (names.includes(ENGINEERING_PACKAGE)) dropSuiteMemberLinks(profile);
+  const selection = profileSelection(profile);
+  const present = names.filter((name) => Object.hasOwn(selection.dependencies, name));
+  if (present.length > 0) {
+    const removed = await packageStep(['plugin', '--profile', profile.name, 'remove', ...present], 'INSTALL_FAILED');
+    if (removed.code !== 0) {
+      throw new InitError('INSTALL_FAILED', `init: 清理缺少回滚证据的旧包失败（退出码 ${removed.code}）`, '停止目标 DSH，并检查宿主包管理日志后重试。');
+    }
+  }
+  for (const plan of plans) {
+    const receiptPath = installRecordPath(profile, plan.recordFile);
+    if (existsSync(receiptPath)) unlinkSync(receiptPath);
+    plan.needsWrite = true;
+    plan.replacing = null;
+    plan.identity = null;
   }
 }
 
@@ -3457,6 +3523,9 @@ export async function runInit(input = {}) {
       throw new InitError('BAD_ARGUMENT', 'init: desktopArchiveDigest 须为员工交付清单的 SHA-256 摘要');
     }
     const options = parseArgs(argv);
+    if (options.reinstallWithoutRollback && (options.profile !== 'heluo-desktop' || !options.maintenance)) {
+      throw new InitError('BAD_ARGUMENT', 'init: --reinstall-without-rollback 只适用于 --profile heluo-desktop --maintenance', '仅由桌面壳在停止目标宿主后传入。');
+    }
     if (input.desktopXiaoyuan !== undefined && (options.profile !== 'heluo-desktop' || desktopArchiveDigest === undefined || !options.maintenance)) {
       throw new InitError('BAD_ARGUMENT', 'init: 小原AI助手随包装配仅用于桌面壳维护 heluo-desktop');
     }
@@ -3634,7 +3703,10 @@ export async function runInit(input = {}) {
 
     const enterprisePlan = planPackageInstall(profile, { packageName: ENTRY_PACKAGE, recordFile: INSTALL_RECORD_FILE, bundle: release });
     const preserveEngineering = foundation !== null && engineering !== null && options.preserveEngineeringState;
-    const preserveUninstalled = preserveEngineering && preservesUninstalledEngineering(profile);
+    const preserveUninstalled = preserveEngineering && preservesUninstalledEngineering(profile, {
+      allowCorruptReceiptReset: options.reinstallWithoutRollback && !options.dryRun,
+      warnings,
+    });
     if (preserveUninstalled) lines.push('研发扩展：保留已卸载状态，本次不安装、不选择');
     const suitePlan = engineering === null || preserveUninstalled
       ? null
@@ -3656,7 +3728,16 @@ export async function runInit(input = {}) {
     }
     const engineeringPlan = preserveNative ? null : suitePlan;
     const activePlans = engineeringPlan === null ? [enterprisePlan] : [enterprisePlan, engineeringPlan];
-    if (foundation !== null && options.maintenance && !options.dryRun) relocateRetainedDesktopArchives(profile, activePlans);
+    if (foundation !== null && options.maintenance && !options.dryRun) {
+      relocateRetainedDesktopArchives(profile, activePlans, { allowUnrecoverable: options.reinstallWithoutRollback });
+    }
+    if (foundation !== null && !options.dryRun && options.reinstallWithoutRollback && !activePlans.some((plan) => plan.needsWrite)) {
+      const broken = unrecoverableFoundationPlans(profile, activePlans, profileSelection(profile), foundation, { requireRetainedArchive: false });
+      for (const plan of broken) {
+        plan.needsWrite = true;
+        plan.replacing = plan.installed;
+      }
+    }
     const writes = activePlans.filter((plan) => plan.needsWrite);
     const command = foundation === null || writes.length === 0 ? enterprisePlan.command
       : ['plugin', '--profile', profile.name, 'add', ...writes.map((plan) => plan.bundle.tarballPath)];
@@ -3753,7 +3834,10 @@ export async function runInit(input = {}) {
       warnings.push(`命令行工具未启用（${code}）。请重跑员工安装器，或从小原 Work 的托盘菜单选择「修复命令行工具」。`);
       return { status: 'unavailable', code };
     };
+    let cliWithdrawn = false;
     const withdrawCliForUpdate = async () => {
+      if (cliWithdrawn) return;
+      cliWithdrawn = true;
       const session = profile.name === 'web' ? 'web' : profile.name === 'heluo-desktop' ? 'desktop' : null;
       if (session === null) return;
       const managed = hasManagedCliTarget(profile.dir);
@@ -3931,10 +4015,15 @@ export async function runInit(input = {}) {
       if (activePlans.some((plan) => plan.replacing !== null) && !options.maintenance) {
         throw new InitError('MAINTENANCE_REQUIRED', 'init: 替换已有企业底座或研发套件需要停宿主维护', '退出占用目标 profile 的 DSH 后，管理员用原命令加 --maintenance 重试。');
       }
-      const before = profileSelection(profile);
-      const recovery = prepareRecovery(profile, activePlans, before);
-      for (const plan of activePlans) {
-        if (!plan.needsWrite) verifyRetainedPackage(profile, plan, before, foundation, { requireArchive: true });
+      let before = profileSelection(profile);
+      const unrecoverable = options.reinstallWithoutRollback
+        ? unrecoverableFoundationPlans(profile, activePlans, before, foundation, { requireRetainedArchive: true })
+        : [];
+      if (unrecoverable.length === 0) {
+        prepareRecovery(profile, activePlans, before);
+        for (const plan of activePlans) {
+          if (!plan.needsWrite) verifyRetainedPackage(profile, plan, before, foundation, { requireArchive: true });
+        }
       }
       const readDump = async () => {
         const result = await runStep(cli, launch, ['--profile', profile.name, '--dump-config'], VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
@@ -3955,6 +4044,14 @@ export async function runInit(input = {}) {
       // Preserve the old target on failed preflight; no package write (including
       // rollback) may start until the previous registration has been withdrawn.
       await withdrawCliForUpdate();
+      if (unrecoverable.length > 0) {
+        await resetUnrecoverableFoundationPackages({ profile, plans: unrecoverable, packageStep, lines, warnings });
+        before = profileSelection(profile);
+      }
+      const recovery = prepareRecovery(profile, activePlans, before);
+      for (const plan of activePlans) {
+        if (!plan.needsWrite) verifyRetainedPackage(profile, plan, before, foundation, { requireArchive: true });
+      }
       if (xiaoyuanPlan?.suspend) setDesktopXiaoyuanSelection(profile, -1);
       const rollbackSelection = xiaoyuanPlan?.suspend ? profileSelection(profile) : before;
       const rollbackDump = oldDump ?? await readDump();
