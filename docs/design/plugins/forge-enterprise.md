@@ -244,7 +244,7 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 | `schema: 1`、`zone` 为 `dev` 或 `office`、两个入口均为 http(s) origin | `{ zone, source: 'install', entries: { dev, office } }` |
 | JSON 损坏、区域不在枚举内、缺入口或入口不是 http(s) origin | `{ zone: null, source: 'invalid', entries: null }` |
 
-底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门。`zone` 仅取 `dev` 或 `office`，未判定由 `source: 'none'`/`'invalid'` 表达，不是可运行的稳态而是完整性异常：修复路径是重跑安装器重新判定。消费方分两类。双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 只在自身没有配置地址时取当前区域的入口，区域未判定时与没有该字段一致（[DevOps 接入详细设计 §5](forge-devops.md#5-接口与配置)、[DOP 工作台插件详细设计 §5](forge-devops-workbench.md#5-接口与配置)）；装配清单 `packages` 声明仅适用单一网络的受管扩展，在区域不符或结论未判定时不启用集成，停用原因在诊断中可见——适用性判定与安装器组成裁剪同读一份声明，不由扩展各自比较。投影在底座挂载时生成，之后改写记录文件须重载 profile 才生效。记录不含凭据；员工凭据只随请求发往记录内的入口。
+底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门。`zone` 仅取 `dev` 或 `office`，未判定由 `source: 'none'`/`'invalid'` 表达，不是可运行的稳态而是完整性异常：修复路径是重跑安装器重新判定。消费方分两类。双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 只在自身没有配置地址时取当前区域的入口，区域未判定时与没有该字段一致（[DevOps 接入详细设计 §5](forge-devops.md#5-接口与配置)、[DOP 工作台插件详细设计 §5](forge-devops-workbench.md#5-接口与配置)）；仅适用单一网络的随包桌面扩展在统一构建的 `desktop-extensions.json` 里与 `enabled` 一并声明适用区域（`networkZones`，缺省双网通用），安装器在区域确定后裁剪装配——适用性在安装期一次裁定，运行期不做第二次门禁。投影在底座挂载时生成，之后改写记录文件须重载 profile 才生效。记录不含凭据；员工凭据只随请求发往记录内的入口。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 

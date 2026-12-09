@@ -180,9 +180,10 @@
 | `HELUO_DESKTOP_UPDATE_CHANNEL` | `desktop-update.json` 的 `channel` | 缺省 `stable`；须匹配 `^[a-z0-9][a-z0-9-]*$` |
 | `HELUO_DESKTOP_UPDATE_PUBLIC_KEY` | `desktop-update.json` 的 `publicKey` | Ed25519 公钥（SPKI PEM）；留空即不验签，只校验 SHA-512 |
 | `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP` | `desktop-update.json` 的 `allowInsecureHttp`（只对 `http://` 源写入，不入 patch 层） | 只有字面量 `true` 放行 `http://` 更新地址；是独立于 `HELUO_IAM_ALLOW_INSECURE_HTTP` 的开关，接受 IAM 凭据走内网 HTTP 不等于接受安装包走内网 HTTP，反之亦然 |
-| `HELUO_NETWORK_ZONE_DEV_DOP` | 员工包 `network-zones.json` 的 `dev` 区域入口（不入 patch 层） | 开发测试网的 DOP 入口，`http://` 或 `https://` origin；不带账号密码、路径、查询串或 `#`；与办公网入口须同时给出且互不相同，只给一个或两者相同时构建失败；两者都不给则不写该文件，安装器不做网络区域判定；文件可附带可选 `packages` 声明（随包受管扩展包名 → 适用区域数组，缺省视为双网通用） |
-| `HELUO_NETWORK_ZONE_OFFICE_DOP` | 员工包 `network-zones.json` 的 `office` 区域入口（不入 patch 层） | 办公网的 DOP 入口，约束同上。安装器在安装成功路径上对两个入口各探测一次，恰好一个应答 HTTP 200 时把区域写入 profile，供 DevOps 插件与 DOP 工作台在没有配置地址时选用，并作为随包受管扩展适用区域门禁的判定依据；判定规则见[安装、首启与更新](../architecture/public-enterprise-bundle.md#43-安装首启与更新) |
-| `HELUO_NETWORK_ZONE_PACKAGES` | `network-zones.json` 的可选 `packages` 声明（不入 patch 层） | JSON 对象，随包受管扩展包名 → 适用区域 `dev`/`office` 数组；包名须是随包受管扩展、区域值非法时构建失败；不设置则不写 `packages`，全部扩展按双网通用处理 |
+| `HELUO_NETWORK_ZONE_DEV_DOP` | 员工包 `network-zones.json` 的 `dev` 区域入口（不入 patch 层） | 开发测试网的 DOP 入口，`http://` 或 `https://` origin；不带账号密码、路径、查询串或 `#`；与办公网入口须同时给出且互不相同，只给一个或两者相同时构建失败；两者都不给则不写该文件，安装器不做网络区域判定 |
+| `HELUO_NETWORK_ZONE_OFFICE_DOP` | 员工包 `network-zones.json` 的 `office` 区域入口（不入 patch 层） | 办公网的 DOP 入口，约束同上。安装器在安装成功路径上对两个入口各探测一次，恰好一个应答 HTTP 200 时把区域写入 profile，供 DevOps 插件与 DOP 工作台在没有配置地址时选用，并作为随包桌面扩展适用区域裁剪的判定依据；判定规则见[安装、首启与更新](../architecture/public-enterprise-bundle.md#43-安装首启与更新) |
+
+随包桌面扩展的适用区域不在密钥清单：`services/forge-desktop/desktop-extensions.json`（`heluo-desktop-extensions/1`）的每项在 `enabled` 之外可带 `networkZones`（`dev`/`office` 数组，缺省双网通用），构建校验声明并把适用区域写入员工包清单条目；声明了区域而未配置两个 DOP 键时构建失败。
 
 仓库变量：`HELUO_PUBLIC_LICENSE`（构建声明的许可，未设置时构建拒绝）、`HELUO_WITH_ENGINEERING`（`true` 时把研发扩展包加入企业资产）。
 
