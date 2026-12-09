@@ -21,8 +21,10 @@ import {
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
   OVERLAY_HEIGHT,
+  SIDEBAR_CLEARANCE,
   themeBackgroundColor,
   titleBarOverlayOptions,
+  TOP_EDGE_HEIGHT,
   windowChrome,
 } from '../src/window-chrome.mjs';
 
@@ -112,6 +114,30 @@ test('chromeInjectionCss sets drag region on macOS headers and clears the traffi
   assert.match(macCss, /\[data-slot="sidebar"\]\s+\[data-window-drag\]\s*\{\s*-webkit-app-region:\s*drag/u);
   // The traffic lights are top-left: nothing is kept clear on the right for them.
   assert.doesNotMatch(macCss, /padding-right/u);
+});
+
+/** The CSS as the browser reads it: one space between tokens, one rule after another. */
+const flatCss = (css) => css.replace(/\s+/gu, ' ').trim();
+
+test('on macOS the top edge and the sidebar\'s traffic-light clearance drag on every page, and only there', () => {
+  const { trafficLightPosition } = windowChrome({ platform: 'darwin' }).window;
+  const macCss = flatCss(chromeInjectionCss({ platform: 'darwin' }));
+  const has = (rule) => assert.ok(macCss.includes(rule), `not in the CSS: ${rule}`);
+  // The whole width, the strip's height, and never a target of the page's own hit testing.
+  has(`html::before { content: ""; position: fixed; inset: 0 0 auto 0; height: ${TOP_EDGE_HEIGHT}px; -webkit-app-region: drag; pointer-events: none; }`);
+  // The strip ends above the traffic lights: where the page has no sidebar it still clears them alone.
+  assert.ok(TOP_EDGE_HEIGHT <= trafficLightPosition.y, `${TOP_EDGE_HEIGHT} <= ${trafficLightPosition.y}`);
+  // The sidebar's first child is what the clearance is measured on: as tall as the room left above it, as wide as it is.
+  has(`[data-slot="sidebar"] > :first-child { padding-top: ${SIDEBAR_CLEARANCE}px !important; anchor-name: --heluo-sidebar; }`);
+  has(`body::before { content: ""; position: fixed; top: 0; left: 0; width: anchor-size(--heluo-sidebar width); height: ${SIDEBAR_CLEARANCE}px; -webkit-app-region: drag; pointer-events: none; }`);
+  // The room clears the traffic lights: 12 points wide, from where the window puts them.
+  assert.ok(SIDEBAR_CLEARANCE >= trafficLightPosition.y + 12, `${SIDEBAR_CLEARANCE} >= ${trafficLightPosition.y + 12}`);
+  // Windows leaves the top edge to the page's own caption strip; a system frame needs neither.
+  for (const platform of ['win32', 'linux', 'freebsd', '', undefined]) {
+    const css = flatCss(chromeInjectionCss({ platform }));
+    assert.doesNotMatch(css, /anchor-name|anchor-size/u, String(platform));
+    assert.doesNotMatch(css, /html::before|body::before/u, String(platform));
+  }
 });
 
 test('on Windows injected CSS keeps interactive controls no-drag and draws a high-contrast top 1px border when windowed', () => {

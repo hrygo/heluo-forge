@@ -119,7 +119,7 @@
 - **窗口先行与安全隔离**：首启或初始化失败时先展示本地 `resources/status.html`（无 preload、无外链），托盘支持「重试企业配置」幂等续跑，不在企业补丁装配前暴露未打补丁的默认界面。所有内容视图与认证视图均启用 `contextIsolation` + `sandbox`、禁用 `nodeIntegration` 与 preload，权限请求一律拒绝。
 - **启动链路**：窗口与托盘先出现；更新检查随窗口发起、工作台启动前读取结论（命中强制更新不启动工作台；开窗时的答案超过 30 秒即重新请求）；profile 核对与更新检查并行，同一次启动只做一次并保留到工作台门禁；命令行登记与工作台启动并行。每次启动在工作台页面加载或失败后记一行 `startup.timing`（各阶段耗时，以及窗口首次显示的时刻 `windowReadyMs`）。登录 shell 按交互式登录读取（与终端一致），每次尝试至多 5 秒；它的答案加密留存给下一次启动（见下一条），`startup.timing` 的 `envSource` 记下本次用的是留存答案（`cache`）、本次询问（`live`）还是沿用图形进程环境（`fallback`）。企业登录、IAM 连通性诊断与升级模块在首次用到时才加载，开窗之前不解析。
 - **登录 shell 环境留存**：应用数据目录下的 `shell-env-cache.bin` 与 `shell-env-cache.key`（均 0600）留存登录 shell 相对图形进程环境的差量，整份记录经 AES-256-GCM 加密，任何环境变量都不以明文落盘；密钥与密文同目录，不阻止同账户进程解密。同一 shell 路径、同一主目录、启动文件（zsh 与 bash 的各启动文件）未变且未超过 24 小时才使用；其他 shell 每次实时询问。用了留存答案的启动在工作台加载 5 秒后后台再询问一次，答案只留给下一次启动。用户从托盘「修复命令行工具」时先重新询问登录 shell；`HELUO_DESKTOP_REFRESH_ENV=1` 让本次启动照常询问。
-- **原生无边框与托盘行为**：macOS 与 Windows 隐藏系统标题栏且不设壳自绘标题栏，内容视图铺满窗口，原生窗口控制按钮叠在内容上并由壳注入拖拽区与避让样式（macOS 侧栏上内边距 38px，Windows 顶栏按 `env(titlebar-area-x)` 留空且不小于 144px）；Linux 沿用系统框架。关窗仅隐藏窗口，托盘「退出」直接停服务后退出。
+- **原生无边框与托盘行为**：macOS 与 Windows 隐藏系统标题栏且不设壳自绘标题栏，内容视图铺满窗口，原生窗口控制按钮叠在内容上并由壳注入拖拽区与避让样式（macOS 侧栏上内边距 38px，该空间与窗口顶边 12px 整条为拖拽区，系统的双击在此缩放并还原；Windows 顶栏按 `env(titlebar-area-x)` 留空且不小于 144px）；Linux 沿用系统框架。关窗仅隐藏窗口，托盘「退出」直接停服务后退出。
 - **载荷 pnpm 与 store 自愈**：包操作统一经载荷 Node 运行载荷 `bin/pnpm.mjs`；壳先核对安装器 `CAPABILITIES`（缺少 `--pnpm-from-host` 或持久归档能力报 `INSTALLER_CAPABILITY_MISSING`），并通过 `--pnpm-store` 预检 + `--reinstall-on-store-mismatch` 授权清空恢复 store 错配。
 - **密钥入库与明文清理**：安装器经 `embeddedScriptExec` 直接运行 `@heluo/forge-core-iam/bin/heluo-forge.mjs` 写入凭据库并清除匹配摘要的明文密钥；无法核验凭据绑定或旧标记缺消费证据时保留文件并在首启日志提示管理员核对。
 - **内置运行时平台路径**：Windows 原地使用载荷不复制，macOS/Linux 首次调用复制到 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`；载荷缺失或非本机构建报 `EMBEDDED_RUNTIME_MISSING`。
@@ -132,7 +132,7 @@
 - **Windows / Linux 真机闭环**：Windows x64 端到端安装（含 NSIS 静默参数、载荷 Node+pnpm 首启、`heluo-desktop` 独占 profile 与 30810 端口、服务启动超时根因复核、事件/首启日志、`node:sqlite` 凭据复核、无边框按钮避让与窗口交互），以及银河麒麟双架构 `.deb` 与托盘可用性。
 - **内置运行时跨平台与 Office 瘦身**：Windows 标准库 `python312.zip` 导入与虚拟环境、Windows 原地载荷升级文件占用、Office 引擎裁剪 9 个 GUI 目录后的 docx/xlsx/pptx 逐项转换比对、签名构建下的 Mach-O 处理。
 - **企业环境与合规收口**：真实企业 IAM 与网关联调、带正式品牌配置的员工包验证、同会话在壳与终端 `dsh web` 并行打开行为、固定端口 `30810` 被遗留子进程占用时的 `PORT_CONFLICT` 现场恢复，以及第三方再分发许可书面结论。
-- **桌面壳实机探针补齐**：macOS 上真实工作台页面（非合成页）的红绿灯避让、浅色外观与窗口拖动；状态页「一键诊断」在真实 Electron 壳与企业 IAM 不可达场景的实机取证。
+- **桌面壳实机探针补齐**：macOS 上真实工作台页面（非合成页）的红绿灯避让、顶边双击、浅色外观与窗口拖动，以及 Windows 上的顶边双击；状态页「一键诊断」在真实 Electron 壳与企业 IAM 不可达场景的实机取证。
 - **升级链路的真机对照**：块级差分的请求数与耗时、断点续传（目标更新源对安装包返回 `Accept-Ranges: bytes` 与 `ETag`）、下载中的进度与取消、Windows 任务栏进度，目前只有离线用例，目标内网更新源与成品包上待验；发布脚本是否在清单中写入更新摘要 `releaseNotes` 待确认。
 - **启动耗时的真机对照**：启动链路并行化后首启与日常启动在目标终端的实际耗时（成品包、三平台、企业内网更新源与 IAM）尚无改动前后的对照，目前只有离线用例；取证读事件日志的 `startup.timing` 与首启日志的分步耗时。
 - **登录 shell 环境留存与按需加载的真机表现**：装有 nvm、conda、oh-my-zsh 的机器上命中留存答案时的 `envMs` 前后对照，启动文件之外的变化滞后一次启动的体感，托盘修复重新询问的等待，以及 Windows 冷盘与 Defender 扫描下开窗前解析量的变化。目前只有离线用例与本机探针（命中路径亚毫秒级；本机 Electron 44.7.0 下开窗前整图导入约 6.5ms 降到约 3.3ms，暖盘缓存、未打包运行）。取证读同一台机器连续两次启动的 `startup.timing`（`envMs`、`envSource`、`windowReadyMs`）。
