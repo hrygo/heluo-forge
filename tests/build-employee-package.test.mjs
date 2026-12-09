@@ -316,7 +316,8 @@ test('the employee CLI rejects an unknown build mode and preserves the ordinary 
   assert.equal(manifest.tag, TAG);
   assert.equal(manifest.version, '1.2.3');
   assert.deepEqual(manifest.source, { commit, dirty: false });
-  assert.equal(enterprise.version, '1.2.3-corp.7');
+  // #812 removed the private-build suffix: the employee package and its plugin share the tag version.
+  assert.equal(enterprise.version, '1.2.3');
   assert.equal(result.packages[0].version, enterprise.version);
   const plugin = readBundleEntries(files.get(`employee/${enterprise.file}`), { withContent: true });
   assert.equal(JSON.parse(plugin.find(({ path }) => path === 'package.json').content).version, enterprise.version);
