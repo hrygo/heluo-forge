@@ -37,8 +37,13 @@ const PACKAGE_ACTIONS = {
   'reveal-zip': ['locate-zip', '查看 ZIP'],
 };
 
+/** What the feed says of an update: plain text as the updater read it, or nothing. */
+function releaseNotesOf(available) {
+  return typeof available?.releaseNotes === 'string' && available.releaseNotes !== '' ? available.releaseNotes : null;
+}
+
 export function createUpdateController({ electron, options, context, log, now, record, iamLogin, timing, bridge }) {
-  const { assetsCandidates } = options;
+  const { assetsCandidates, platform } = options;
 
   /**
    * The updater, resolved once per boot from the package's optional settings.
@@ -121,6 +126,7 @@ export function createUpdateController({ electron, options, context, log, now, r
     });
     if (checked?.status !== 'available' || typeof force !== 'boolean' || context.lifecycle.quitting) return checked;
     context.update.updateVersion = checked.available.version ?? null;
+    context.update.updateNotes = releaseNotesOf(checked.available);
     context.update.updateForce = force;
     context.update.updateOfferRequired = force;
     if (context.update.updateForce) {
@@ -138,17 +144,30 @@ export function createUpdateController({ electron, options, context, log, now, r
   async function stageDownloadedUpdate() {
     const updater = context.update.updater;
     if (!updater || context.lifecycle.quitting) return;
+    // The signal ends the download if the application leaves meanwhile; the updater's own `cancelDownload` ends it from the notice.
+    const controller = new AbortController();
+    context.update.updateAbort = controller;
     context.update.updateDownloading = true;
     updatePresentation({ allowAutomatic: false });
     let ready;
+    let cancelled = false;
     try {
-      ready = await updater.downloadUpdate();
+      ready = await updater.downloadUpdate({ signal: controller.signal, onProgress: handleUpdateProgress });
     } catch (error) {
-      ready = { status: 'error', error };
+      if (error?.code === 'UPDATE_DOWNLOAD_CANCELLED') cancelled = true;
+      else ready = { status: 'error', error };
     } finally {
+      context.update.updateAbort = null;
       context.update.updateDownloading = false;
+      clearUpdateProgress();
     }
     if (context.lifecycle.quitting) return;
+    if (cancelled) {
+      // The update is still offered. What was fetched stays beside the package for the next attempt.
+      log.info('update.download', { status: 'cancelled', ...(context.update.updateVersion === null ? {} : { version: context.update.updateVersion }) });
+      updatePresentation({ allowAutomatic: false });
+      return;
+    }
     log.info('update.download', {
       status: ready?.status ?? null,
       ...(ready.available?.version === undefined ? {} : { version: ready.available.version }),
@@ -165,6 +184,52 @@ export function createUpdateController({ electron, options, context, log, now, r
     context.update.updateFeedback = null;
     context.update.updateShownVersion = null;
     updatePresentation();
+  }
+
+  /**
+   * What the updater reports of the download under way: the system's own
+   * progress bar, and the page that shows the download. The page is told in
+   * place; it is not loaded again for it.
+   */
+  function handleUpdateProgress(progress) {
+    context.update.updateProgress = progress;
+    const bar = context.ui.window;
+    if (bar === null || bar.isDestroyed()) return;
+    if (Number.isFinite(progress?.percent)) bar.setProgressBar?.(Math.min(100, Math.max(0, progress.percent)) / 100);
+    // A download of unknown length: a bar in motion on Windows, the one system whose bar can be
+    // told a distance again afterwards. The Dock's cannot leave that mode, and Linux has none.
+    else if (platform === 'win32') bar.setProgressBar?.(2);
+    if (context.update.updateForce) pushUpdateProgress();
+    else context.update.updateNotice?.setProgress(progress);
+  }
+
+  /** The status page of a required update, told where its download is. Only numbers reach the page. */
+  function pushUpdateProgress() {
+    if (!context.ui.onStatusPage || context.lifecycle.quitting || context.update.updateProgress === null) return;
+    const { percent, transferredBytes, totalBytes, bytesPerSecond } = context.update.updateProgress;
+    const number = (value) => (Number.isFinite(value) ? value : null);
+    const report = {
+      percent: number(percent),
+      transferredBytes: number(transferredBytes) ?? 0,
+      totalBytes: number(totalBytes),
+      bytesPerSecond: number(bytesPerSecond),
+    };
+    void Promise.resolve(
+      context.ui.content?.webContents.executeJavaScript?.(`window.__heluoSetProgress?.(${JSON.stringify(report)})`),
+    ).catch(() => {});
+  }
+
+  /** The download is over, however it went: the system's progress bar goes with it. */
+  function clearUpdateProgress() {
+    context.update.updateProgress = null;
+    context.update.updateNotice?.setProgress(null);
+    const bar = context.ui.window;
+    if (bar !== null && !bar.isDestroyed()) bar.setProgressBar?.(-1);
+  }
+
+  /** The application is leaving: the download under way ends with it. */
+  function endUpdateDownload() {
+    context.update.updateAbort?.abort();
   }
 
   const updateCheckIntervalMs = options.updateCheckIntervalMs === undefined
@@ -211,6 +276,7 @@ export function createUpdateController({ electron, options, context, log, now, r
         if (checked.available.force === true && !context.update.updateOfferRequired) context.update.updateShownVersion = null;
         context.update.updateOfferRequired = checked.available.force === true;
         context.update.updateVersion = checked.available.version;
+        context.update.updateNotes = releaseNotesOf(checked.available);
         if (checked.available.force === true) {
           context.update.updateAvailable = false;
           await stageDownloadedUpdate();
@@ -289,7 +355,10 @@ export function createUpdateController({ electron, options, context, log, now, r
     const [primary = 'none'] = PACKAGE_ACTIONS[action] ?? [];
     const feedback = context.update.updateFeedback ?? (stored?.phase === 'failed' && action !== null ? { phase: 'apply-error' } : null);
     if (feedback?.phase === 'installing') return { phase: 'installing', version, primary: 'none' };
-    if (context.update.updateDownloading && context.update.updateAvailable && !context.update.updateReady) return { phase: 'downloading', version, primary: 'none' };
+    // A required update is downloaded whether or not the employee would rather not.
+    if (context.update.updateDownloading && (context.update.updateAvailable || context.update.updateForce) && !context.update.updateReady) {
+      return { phase: 'downloading', version, primary: 'none' };
+    }
     if (stored?.phase === 'pending' && feedback?.phase !== 'download-error') {
       return { ...stored, primary: action === null ? 'none' : 'locate-package', packageVersion: action === null ? null : version };
     }
@@ -302,9 +371,9 @@ export function createUpdateController({ electron, options, context, log, now, r
       return { phase, version, primary: primary === 'install' ? 'retry-install' : primary, problem };
     }
     if (context.update.updateAvailable && !context.update.updateReady) {
-      return { phase: 'available', version, primary: 'download', canSnooze: !context.update.updateOfferRequired };
+      return { phase: 'available', version, primary: 'download', canSnooze: !context.update.updateOfferRequired, notes: context.update.updateNotes };
     }
-    return action === null ? null : { phase: 'ready', version, primary, canSnooze: !context.update.updateOfferRequired };
+    return action === null ? null : { phase: 'ready', version, primary, canSnooze: !context.update.updateOfferRequired, notes: context.update.updateNotes };
   }
 
   function canShowUpdateNotice() {
@@ -358,6 +427,7 @@ export function createUpdateController({ electron, options, context, log, now, r
       canLocate: model.canLocate ? '1' : '0',
       canReopen: model.canReopen ? '1' : '0',
       canSnooze: model.canSnooze ? '1' : '0',
+      notes: model.notes ?? '',
       needsPackage: model.needsPackage ? '1' : '0',
       dark: electron.nativeTheme?.shouldUseDarkColors ? '1' : '0',
     }, { focus }).then((shown) => {
@@ -375,7 +445,8 @@ export function createUpdateController({ electron, options, context, log, now, r
     bridge.showStatus({
       state: 'failed',
       code: 'UPDATE_REQUIRED',
-      action: model.phase === 'download-error' ? 'retry-update' : 'apply-update',
+      // While the download is under way the page has nothing to act on: it accepts no signal at all.
+      ...(model.phase === 'download-error' ? { action: 'retry-update' } : model.phase === 'downloading' ? {} : { action: 'apply-update' }),
       reason: `当前版本需要更新至 ${context.update.updateVersion ?? ''} 后才能进入工作台。`.trim(),
       updateRevision: String(++context.update.updateRequiredRevision),
       updatePrimary: model.primary,
@@ -427,6 +498,7 @@ export function createUpdateController({ electron, options, context, log, now, r
           if (checked.available.force === true && !context.update.updateOfferRequired) context.update.updateShownVersion = null;
           context.update.updateOfferRequired = checked.available.force === true;
           context.update.updateVersion = checked.available.version;
+          context.update.updateNotes = releaseNotesOf(checked.available);
           context.update.updateAvailable = checked.available.force !== true;
           context.update.updateFeedback = null;
           await stageDownloadedUpdate();
@@ -487,6 +559,13 @@ export function createUpdateController({ electron, options, context, log, now, r
       context.update.updateExpanded = false;
       context.update.updateShownVersion = saved ? null : model.version;
       updatePresentation({ focus: true, allowAutomatic: false });
+      return;
+    }
+    if (action === 'cancel') {
+      // A download is ended by the updater, which keeps what it fetched for the next attempt.
+      if (model.phase !== 'downloading') return;
+      log.info('update.action', { action, version: model.version });
+      context.update.updater.cancelDownload();
       return;
     }
     if (action !== 'primary' && action !== 'locate' && action !== 'reopen') return;
@@ -645,6 +724,6 @@ export function createUpdateController({ electron, options, context, log, now, r
     prepareUpdater, prefetchUpdateCheck, offerUpdateActions, checkBeforeWorkspace, stageDownloadedUpdate,
     stopPeriodicUpdateCheck, schedulePeriodicUpdateCheck, runUpdateCheck, updateModel, canShowUpdateNotice,
     refreshUpdateNotice, updatePresentation, canRetryUpdate, retryUpdateCheckAndDownload, handleUpdateAction,
-    revealUpdateNotice, packageActionLabel,
+    revealUpdateNotice, packageActionLabel, pushUpdateProgress, endUpdateDownload,
   };
 }

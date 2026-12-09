@@ -127,6 +127,54 @@
   #actions button:hover { background: var(--quiet-hover); }
   #actions #primary { background: #2563eb; color: #fff; }
   #actions #primary:hover { background: #1d4ed8; }
+  #progress {
+    display: grid;
+    gap: 6px;
+    margin-block-start: 12px;
+  }
+  .progress-track {
+    block-size: 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--quiet-hover);
+  }
+  #progress-fill {
+    block-size: 100%;
+    inline-size: 0;
+    border-radius: inherit;
+    background: var(--tint-ink);
+    transition: inline-size 0.2s ease;
+  }
+  /* A download whose length is not known yet: the bar moves, and says nothing of how far it is. */
+  #progress[indeterminate] #progress-fill {
+    inline-size: 36%;
+    animation: heluo-progress 1.2s ease-in-out infinite;
+  }
+  @keyframes heluo-progress {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(300%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #progress-fill { transition: none; }
+    #progress[indeterminate] #progress-fill { animation: none; inline-size: 100%; opacity: 0.45; }
+  }
+  /* One line whatever it says, so that a report never moves the notice it arrives in. */
+  #progress-detail {
+    margin: 0;
+    overflow: hidden;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #notes {
+    display: grid;
+    gap: 2px;
+    margin: 10px 0 0;
+    padding-inline-start: 18px;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
   .visually-hidden {
     position: absolute;
     inline-size: 1px;
@@ -164,8 +212,16 @@
         <p id="update-detail"></p>
       </div>
     </div>
+    <div id="progress" hidden>
+      <div id="progress-track" class="progress-track" role="progressbar" aria-labelledby="update-title" aria-valuemin="0" aria-valuemax="100">
+        <div id="progress-fill"></div>
+      </div>
+      <p id="progress-detail"></p>
+    </div>
+    <ul id="notes" hidden></ul>
     <div id="actions" hidden>
       <button type="button" id="primary" hidden></button>
+      <button type="button" id="cancel" hidden>取消下载</button>
       <button type="button" id="locate" hidden>查看安装包</button>
       <button type="button" id="reopen" hidden>重新打开安装包</button>
       <button type="button" id="snooze" hidden>稍后提醒</button>
@@ -222,7 +278,8 @@
     ['pending', ['等待安装完成', version ? `等待${version} 安装完成` : '等待安装完成', '请确认上次安装已结束，完成更新后重新打开小原 Work。']],
     ['updated', ['已更新', version ? `已更新至${version}` : '小原 Work 已更新', '']],
   ]);
-  const [entryLabel, title, detail] = phases.get(query.get('phase')) ?? phases.get('ready');
+  const phase = query.get('phase') ?? 'ready';
+  const [entryLabel, title, detail] = phases.get(phase) ?? phases.get('ready');
 
   const notice = document.getElementById('notice');
   const toggle = document.getElementById('update-toggle');
@@ -230,6 +287,7 @@
   const locate = document.getElementById('locate');
   const reopen = document.getElementById('reopen');
   const snooze = document.getElementById('snooze');
+  const cancel = document.getElementById('cancel');
   document.getElementById('toggle-label').textContent = entryLabel;
   toggle.setAttribute('aria-expanded', String(expanded));
   document.getElementById('card').hidden = !expanded;
@@ -242,7 +300,63 @@
   locate.hidden = !expanded || !canLocate;
   reopen.hidden = !expanded || !canReopen;
   snooze.hidden = !expanded || !canSnooze;
-  document.getElementById('actions').hidden = primary.hidden && locate.hidden && reopen.hidden && snooze.hidden;
+
+  // What the feed says of the update: text, line by line, only while there is a choice to make.
+  const downloading = phase === 'downloading';
+  const notes = (query.get('notes') ?? '').split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(0, 6);
+  const notesList = document.getElementById('notes');
+  notesList.hidden = !expanded || notes.length === 0 || (phase !== 'available' && phase !== 'ready');
+  for (const line of notesList.hidden ? [] : notes) {
+    const item = document.createElement('li');
+    item.textContent = line;
+    notesList.append(item);
+  }
+
+  // The download under way. The shell tells how far it is through `window.__heluoSetProgress`;
+  // only numbers arrive, and they leave as text and as the width of the bar.
+  const progress = document.getElementById('progress');
+  const progressTrack = document.getElementById('progress-track');
+  const progressFill = document.getElementById('progress-fill');
+  const progressDetail = document.getElementById('progress-detail');
+  progress.hidden = !expanded || !downloading;
+  progressDetail.textContent = '正在连接更新源…';
+  cancel.hidden = !expanded || !downloading;
+  document.getElementById('actions').hidden = primary.hidden && locate.hidden && reopen.hidden && snooze.hidden && cancel.hidden;
+
+  function sizeLabel(bytes) {
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  }
+  function progressLabel({ percent, transferredBytes, totalBytes, bytesPerSecond }) {
+    const size = totalBytes === null ? sizeLabel(transferredBytes) : `${sizeLabel(transferredBytes)} / ${sizeLabel(totalBytes)}`;
+    return [
+      percent === null ? `已下载 ${size}` : `已下载 ${Math.round(percent)}% · ${size}`,
+      bytesPerSecond === null ? null : `${sizeLabel(bytesPerSecond)}/s`,
+    ].filter(Boolean).join(' · ');
+  }
+  window.__heluoSetProgress = (value) => {
+    if (!downloading || value === null || typeof value !== 'object') return;
+    // A report is numbers; one without any says nothing.
+    if (![value.percent, value.transferredBytes, value.totalBytes, value.bytesPerSecond].some(Number.isFinite)) return;
+    const positive = (number) => (Number.isFinite(number) && number > 0 ? number : null);
+    const report = {
+      percent: Number.isFinite(value.percent) ? Math.min(100, Math.max(0, value.percent)) : null,
+      transferredBytes: Number.isFinite(value.transferredBytes) ? Math.max(0, value.transferredBytes) : 0,
+      totalBytes: positive(value.totalBytes),
+      bytesPerSecond: positive(value.bytesPerSecond),
+    };
+    const label = progressLabel(report);
+    // A download whose length is not known yet moves a bar that says nothing of how far it is.
+    if (report.percent === null) progress.setAttribute('indeterminate', '');
+    else progress.removeAttribute('indeterminate');
+    progressFill.style.inlineSize = report.percent === null ? '' : `${report.percent}%`;
+    if (report.percent === null) progressTrack.removeAttribute('aria-valuenow');
+    else progressTrack.setAttribute('aria-valuenow', String(report.percent));
+    progressTrack.setAttribute('aria-valuetext', label);
+    progressDetail.textContent = label;
+    if (!expanded) document.getElementById('toggle-label').textContent = report.percent === null ? '正在下载更新' : `正在下载更新 ${Math.round(report.percent)}%`;
+  };
 
   // Insert the announcement after the empty live region has had a chance to render.
   requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -261,6 +375,7 @@
   if (!locate.hidden) locate.addEventListener('click', () => signal('#heluo-update-locate'));
   if (!reopen.hidden) reopen.addEventListener('click', () => signal('#heluo-update-reopen'));
   if (!snooze.hidden) snooze.addEventListener('click', () => signal('#heluo-update-snooze'));
+  if (!cancel.hidden) cancel.addEventListener('click', () => signal('#heluo-update-cancel'));
   notice.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || !expanded || !document.hasFocus() || !notice.contains(document.activeElement)) return;
     event.preventDefault();

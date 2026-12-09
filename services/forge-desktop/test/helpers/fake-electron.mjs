@@ -219,6 +219,11 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     isDestroyed() {
       return this.destroyed;
     }
+    /** What the system is asked to show of a download: a share of it, a bar in motion (2), or none (-1). */
+    setProgressBar(value) {
+      this.progressBars ??= [];
+      this.progressBars.push(value);
+    }
     close() {
       const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
       this.own.close?.(event);

@@ -82,6 +82,28 @@
     0% { transform: translateX(-110%); }
     100% { transform: translateX(340%); }
   }
+  /* The download of a required update: how far it is, told in place as it goes. */
+  .update-progress {
+    margin: 22px auto 0; max-width: 360px; display: grid; gap: 10px;
+  }
+  .update-track {
+    height: 6px; overflow: hidden; border-radius: 999px; background: var(--pill-border);
+  }
+  #update-fill {
+    height: 100%; width: 0; border-radius: inherit; background: var(--accent);
+    transition: width 0.2s ease;
+  }
+  /* A download whose length is not known yet: the bar moves, and says nothing of how far it is. */
+  #update-progress[indeterminate] #update-fill { width: 36%; animation: heluoShimmer 1.4s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    #update-fill { transition: none; }
+    #update-progress[indeterminate] #update-fill { animation: none; width: 100%; opacity: 0.45; }
+  }
+  /* One line whatever it says, so that a report never moves the page it arrives in. */
+  #update-progress-detail {
+    margin: 0; overflow: hidden; font-size: 13px; color: var(--muted);
+    font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap;
+  }
   [hidden] { display: none !important; }
   .progress {
     margin: 22px auto 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
@@ -193,6 +215,12 @@
     </div>
     <h1 id="title">正在准备小原 Work</h1>
     <p id="detail">准备好后会自动打开工作台。</p>
+    <div class="update-progress" id="update-progress" hidden>
+      <div class="update-track" id="update-track" role="progressbar" aria-labelledby="title" aria-valuemin="0" aria-valuemax="100">
+        <div id="update-fill"></div>
+      </div>
+      <p id="update-progress-detail"></p>
+    </div>
     <div class="shimmer-track" id="shimmer" role="progressbar" aria-label="正在启动小原 Work" hidden>
       <div class="shimmer-bar"></div>
     </div>
@@ -411,6 +439,47 @@
     ]).get(code) ?? ['小原 Work 暂未就绪', '如需协助，请复制诊断信息给管理员。'];
     title.textContent = primaryAction?.title ?? fallbackTitle;
     detail.textContent = primaryAction?.summary ?? fallbackSummary;
+    // A required update being downloaded has nothing to act on until it is downloaded: it says where it is.
+    const downloadingUpdate = updatePhase === 'downloading';
+    if (downloadingUpdate) {
+      title.textContent = updateVersion ? `正在下载更新 ${updateVersion}` : '正在下载更新';
+      detail.textContent = '下载完成后将自动继续，请保持网络连接。';
+    }
+    // The shell tells how far it is through `window.__heluoSetProgress`;
+    // only numbers arrive, and they leave as text and as the width of the bar.
+    const updateProgress = document.getElementById('update-progress');
+    const updateTrack = document.getElementById('update-track');
+    const updateFill = document.getElementById('update-fill');
+    const updateDetail = document.getElementById('update-progress-detail');
+    updateProgress.hidden = !downloadingUpdate;
+    updateDetail.textContent = '正在连接更新源…';
+    function updateSizeLabel(bytes) {
+      if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+      if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+      return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+    }
+    window.__heluoSetProgress = (value) => {
+      if (!downloadingUpdate || value === null || typeof value !== 'object') return;
+      // A report is numbers; one without any says nothing.
+      if (![value.percent, value.transferredBytes, value.totalBytes, value.bytesPerSecond].some(Number.isFinite)) return;
+      const positive = (number) => (Number.isFinite(number) && number > 0 ? number : null);
+      const percent = Number.isFinite(value.percent) ? Math.min(100, Math.max(0, value.percent)) : null;
+      const transferred = Number.isFinite(value.transferredBytes) ? Math.max(0, value.transferredBytes) : 0;
+      const total = positive(value.totalBytes);
+      const rate = positive(value.bytesPerSecond);
+      const size = total === null ? updateSizeLabel(transferred) : `${updateSizeLabel(transferred)} / ${updateSizeLabel(total)}`;
+      const label = [
+        percent === null ? `已下载 ${size}` : `已下载 ${Math.round(percent)}% · ${size}`,
+        rate === null ? null : `${updateSizeLabel(rate)}/s`,
+      ].filter(Boolean).join(' · ');
+      if (percent === null) updateProgress.setAttribute('indeterminate', '');
+      else updateProgress.removeAttribute('indeterminate');
+      updateFill.style.width = percent === null ? '' : `${percent}%`;
+      if (percent === null) updateTrack.removeAttribute('aria-valuenow');
+      else updateTrack.setAttribute('aria-valuenow', String(percent));
+      updateTrack.setAttribute('aria-valuetext', label);
+      updateDetail.textContent = label;
+    };
 
     let hasDetails = false;
     if (code) {

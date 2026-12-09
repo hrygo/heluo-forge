@@ -79,6 +79,8 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       updateDownloading: false,
       updateReady: false,
       updateVersion: null,
+      // What the feed says of the update: plain text, or nothing.
+      updateNotes: null,
       updateForce: false,
       updateOfferRequired: false,
       updateNotice: null,
@@ -88,6 +90,9 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       updateShownVersion: null,
       updateFeedback: null,
       updateOperation: false,
+      // The download under way: how it is ended, and how far it was last reported to be.
+      updateAbort: null,
+      updateProgress: null,
       updateStopPending: false,
       updateSuccess: null,
       updateRequiredPhase: null,

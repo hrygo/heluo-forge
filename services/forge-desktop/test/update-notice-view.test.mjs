@@ -8,23 +8,35 @@ function renderNotice(params) {
   const script = /<script>([\s\S]+)<\/script>/u.exec(page)[1];
   const elements = new Map();
   const signals = [];
+  const made = [];
+  const element = () => ({
+    hidden: false,
+    attributes: new Map(),
+    style: {},
+    textContent: '',
+    children: [],
+    contains(child) { return this.children.includes(child) || [...elements.values(), ...made].includes(child); },
+    setAttribute(name, value) { this.attributes.set(name, value); },
+    removeAttribute(name) { this.attributes.delete(name); },
+    append(...children) { this.children.push(...children); },
+    addEventListener(type, listener) { this[type] = listener; },
+    set innerHTML(_) { assert.fail('Updates must render as text'); },
+    focus() { assert.fail('The notice must not move focus on its own'); },
+  });
   const document = {
     documentElement: { dataset: {} },
     activeElement: null,
     focused: true,
     hasFocus() { return this.focused; },
     getElementById(id) { return elements.get(id); },
+    createElement() {
+      const created = element();
+      made.push(created);
+      return created;
+    },
   };
   for (const [, id, attributes] of page.matchAll(/ id="([\w-]+)"([^>]*)>/gu)) {
-    elements.set(id, {
-      hidden: /\bhidden\b/u.test(attributes),
-      attributes: new Map(),
-      contains(element) { return [...elements.values()].includes(element); },
-      setAttribute(name, value) { this.attributes.set(name, value); },
-      addEventListener(type, listener) { this[type] = listener; },
-      set innerHTML(_) { assert.fail('Updates must render as text'); },
-      focus() { assert.fail('The notice must not move focus on its own'); },
-    });
+    elements.set(id, Object.assign(element(), { hidden: /\bhidden\b/u.test(attributes) }));
   }
   const location = {
     href: `file:///brand/update.html?${new URLSearchParams(params)}`,
@@ -38,12 +50,14 @@ function renderNotice(params) {
   };
   const history = { replaceState(_state, _unused, url) { location.href = String(url); } };
   const frames = [];
+  // What the shell has of the page: the functions it can call, and the page it drives.
+  const window = {};
   runInNewContext(script, {
-    document, history, location, URL, URLSearchParams,
+    document, history, location, URL, URLSearchParams, window,
     requestAnimationFrame: (callback) => frames.push(callback),
   });
   while (frames.length) frames.shift()();
-  return { document, elements, location, signals };
+  return { document, elements, location, signals, window };
 }
 
 test('the collapsed entry exposes pending status and only sends the toggle signal', () => {
@@ -176,4 +190,100 @@ test('available, downloading, disk problem and locate-nsis render clear user gui
 
   const diskError = renderNotice({ expanded: '1', phase: 'download-error', primary: 'retry-download', problem: 'disk' });
   assert.match(diskError.elements.get('update-detail').textContent, /磁盘空间不足/u);
+});
+
+test('a download in progress shows how far it is as text, and can be ended', () => {
+  const downloading = renderNotice({ expanded: '1', phase: 'downloading', version: '1.2.3', primary: 'none' });
+  const progress = downloading.elements.get('progress');
+  const detail = downloading.elements.get('progress-detail');
+  const track = downloading.elements.get('progress-track');
+  assert.equal(progress.hidden, false);
+  assert.equal(detail.textContent, '正在连接更新源…');
+  assert.equal(downloading.elements.get('cancel').hidden, false);
+  assert.equal(downloading.elements.get('actions').hidden, false);
+
+  downloading.window.__heluoSetProgress({ percent: 45.4, transferredBytes: 61_030_400, totalBytes: 135_266_304, bytesPerSecond: 12_884_901.9 });
+  assert.equal(detail.textContent, '已下载 45% · 58.2 MB / 129.0 MB · 12.3 MB/s');
+  assert.equal(downloading.elements.get('progress-fill').style.inlineSize, '45.4%');
+  assert.equal(track.attributes.get('aria-valuenow'), '45.4');
+  assert.equal(track.attributes.get('aria-valuetext'), '已下载 45% · 58.2 MB / 129.0 MB · 12.3 MB/s');
+  assert.equal(progress.attributes.has('indeterminate'), false);
+
+  downloading.elements.get('cancel').click();
+  downloading.elements.get('cancel').click();
+  assert.deepEqual(downloading.signals, ['#heluo-update-cancel', '#heluo-update-cancel']);
+
+  // What is not a download under way offers no way to end one, and nothing listens for a click that cannot happen.
+  for (const phase of ['available', 'ready', 'download-error', 'installing']) {
+    const other = renderNotice({ expanded: '1', phase, version: '1.2.3' });
+    assert.equal(other.elements.get('cancel').hidden, true, phase);
+    assert.equal(other.elements.get('cancel').click, undefined, phase);
+  }
+});
+
+test('a download whose length is not known moves a bar that claims no distance', () => {
+  const { window, elements } = renderNotice({ expanded: '1', phase: 'downloading', version: '1.2.3', primary: 'none' });
+  window.__heluoSetProgress({ percent: null, transferredBytes: 300_000, totalBytes: null, bytesPerSecond: 0 });
+  assert.equal(elements.get('progress-detail').textContent, '已下载 293 KB');
+  assert.equal(elements.get('progress').attributes.has('indeterminate'), true);
+  assert.equal(elements.get('progress-fill').style.inlineSize, '');
+  assert.equal(elements.get('progress-track').attributes.has('aria-valuenow'), false);
+});
+
+test('a progress report is shown only by a page that is downloading, within reach, and never as anything but numbers', () => {
+  const { window, elements } = renderNotice({ expanded: '1', phase: 'downloading', version: '1.2.3', primary: 'none' });
+  const detail = elements.get('progress-detail');
+  const report = window.__heluoSetProgress;
+  for (const meaningless of [null, undefined, '50', 7, {}, { percent: '45' }]) report(meaningless);
+  assert.equal(detail.textContent, '正在连接更新源…');
+  report({ percent: 140, transferredBytes: -5, totalBytes: 2 * 1024 ** 3, bytesPerSecond: 5 * 1024 ** 3 });
+  assert.equal(detail.textContent, '已下载 100% · 0 KB / 2.00 GB · 5.00 GB/s');
+  assert.equal(elements.get('progress-fill').style.inlineSize, '100%');
+  report({ percent: 12, transferredBytes: 2048, totalBytes: null, bytesPerSecond: null });
+  assert.equal(detail.textContent, '已下载 12% · 2 KB');
+
+  for (const phase of ['available', 'ready', 'download-error', 'installing']) {
+    const other = renderNotice({ expanded: '1', phase, version: '1.2.3' });
+    assert.equal(other.elements.get('progress').hidden, true, phase);
+    const shown = other.elements.get('progress-detail').textContent;
+    other.window.__heluoSetProgress({ percent: 50, transferredBytes: 1, totalBytes: 2, bytesPerSecond: 3 });
+    assert.equal(other.elements.get('progress-detail').textContent, shown, `${phase}: a report of a download changes nothing`);
+  }
+});
+
+test('a collapsed entry tells how far a download is without opening', () => {
+  const { window, elements, signals } = renderNotice({ phase: 'downloading', version: '1.2.3', primary: 'none' });
+  assert.equal(elements.get('toggle-label').textContent, '正在下载更新');
+  assert.equal(elements.get('progress').hidden, true);
+  assert.equal(elements.get('cancel').hidden, true);
+  assert.equal(elements.get('actions').hidden, true);
+  window.__heluoSetProgress({ percent: 7.6, transferredBytes: 10, totalBytes: 130, bytesPerSecond: 4 });
+  assert.equal(elements.get('toggle-label').textContent, '正在下载更新 8%');
+  elements.get('update-toggle').click();
+  assert.deepEqual(signals, ['#heluo-update-toggle']);
+});
+
+test('what the feed says of an update is listed as text while there is a choice to make', () => {
+  const listed = (params) => renderNotice({ expanded: '1', version: '1.2.3', ...params });
+  const lines = (rendered) => rendered.elements.get('notes').children.map((item) => item.textContent);
+
+  const available = listed({ phase: 'available', primary: 'download', notes: '修复登录后偶发退出\n\n  启动更快  ' });
+  assert.equal(available.elements.get('notes').hidden, false);
+  assert.deepEqual(lines(available), ['修复登录后偶发退出', '启动更快']);
+  assert.deepEqual(lines(listed({ phase: 'ready', primary: 'install', notes: '一条' })), ['一条']);
+  assert.deepEqual(lines(listed({ phase: 'available', primary: 'download', notes: '一\n二\n三\n四\n五\n六\n七\n八' })), ['一', '二', '三', '四', '五', '六']);
+
+  // Markup is a line of text, and not an element.
+  const markup = '<img src=x onerror=alert(1)><script>alert(2)</script>';
+  const fed = listed({ phase: 'available', primary: 'download', notes: markup });
+  assert.deepEqual(lines(fed), [markup]);
+  assert.equal(fed.elements.size, new Set([...fed.elements.keys()]).size, 'no element was made of it');
+
+  for (const params of [
+    { phase: 'downloading', primary: 'none' }, { phase: 'ready', primary: 'install', notes: ' \n ' },
+    { phase: 'download-error', primary: 'retry-download', notes: '一条' }, { phase: 'opened', primary: 'exit', notes: '一条' },
+  ]) {
+    assert.equal(listed(params).elements.get('notes').hidden, true, JSON.stringify(params));
+  }
+  assert.equal(renderNotice({ phase: 'available', version: '1.2.3', primary: 'download', notes: '一条' }).elements.get('notes').hidden, true);
 });

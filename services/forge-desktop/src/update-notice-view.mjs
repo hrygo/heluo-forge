@@ -7,7 +7,12 @@ const ACTIONS = new Map([
   ['#heluo-update-locate', 'locate'],
   ['#heluo-update-reopen', 'reopen'],
   ['#heluo-update-snooze', 'snooze'],
+  ['#heluo-update-cancel', 'cancel'],
 ]);
+
+/** An expanded notice may grow to this; one that lists what the update changes has more to say. */
+const EXPANDED_HEIGHT = 225;
+const EXPANDED_HEIGHT_WITH_NOTES = 280;
 
 /** A local, sandboxed view over the top-right corner of the workspace. */
 export function createUpdateNoticeView({ electron, window, workspace, path, topClearance, onAction, onError }) {
@@ -18,6 +23,7 @@ export function createUpdateNoticeView({ electron, window, workspace, path, topC
   });
   const contents = view.webContents;
   let page = null;
+  let progress = null;
   let revision = 0;
   view.setBackgroundColor?.('#00000000');
   view.setVisible(false);
@@ -56,7 +62,7 @@ export function createUpdateNoticeView({ electron, window, workspace, path, topC
     const widthChanged = page.width !== viewWidth;
     if (widthChanged) {
       page.width = viewWidth;
-      page.height = page.expanded ? 225 : 40;
+      page.height = page.expanded ? page.tallest : 40;
     }
     const viewHeight = Math.max(1, Math.min(page.height, height - y - 8));
     view.setBounds({ x: Math.max(0, width - viewWidth - edge), y, width: viewWidth, height: viewHeight });
@@ -68,9 +74,35 @@ export function createUpdateNoticeView({ electron, window, workspace, path, topC
     const measured = await Promise.resolve(contents.executeJavaScript?.("Math.ceil(document.getElementById('notice').getBoundingClientRect().bottom)")).catch(() => 0);
     if (page !== current || current.width !== width || window.isDestroyed()) return;
     if (Number.isInteger(measured) && measured >= 40) {
-      current.height = Math.min(225, measured + 7);
+      current.height = Math.min(current.tallest, measured + 7);
       resize();
     }
+  }
+
+  /**
+   * How far the download under way is, as the updater reports it; `null`
+   * once there is nothing left to tell. What reaches the page is numbers and
+   * nothing else, in place: the page is not loaded again for it. A page still
+   * loading is told once it has loaded.
+   */
+  function setProgress(value) {
+    if (value === null || typeof value !== 'object') {
+      progress = null;
+      return;
+    }
+    const number = (field) => (Number.isFinite(field) ? field : null);
+    progress = {
+      percent: number(value.percent),
+      transferredBytes: number(value.transferredBytes) ?? 0,
+      totalBytes: number(value.totalBytes),
+      bytesPerSecond: number(value.bytesPerSecond),
+    };
+    tellProgress();
+  }
+
+  function tellProgress() {
+    if (progress === null || page === null || !page.loaded) return;
+    void Promise.resolve(contents.executeJavaScript?.(`window.__heluoSetProgress?.(${JSON.stringify(progress)})`)).catch(() => {});
   }
 
   async function show(query, { focus = false } = {}) {
@@ -79,7 +111,8 @@ export function createUpdateNoticeView({ electron, window, workspace, path, topC
       const expanded = query.expanded === '1';
       const focusRequest = focus ? 'requested' : (page?.focusRequest ?? (contents.isFocused?.() ? 'preserve' : null));
       const next = {
-        key, revision: ++revision, expanded, primary: query.primary, height: expanded ? 225 : 40,
+        key, revision: ++revision, expanded, primary: query.primary, height: expanded ? EXPANDED_HEIGHT : 40,
+        tallest: query.notes ? EXPANDED_HEIGHT_WITH_NOTES : EXPANDED_HEIGHT,
         loaded: false, focusRequest,
       };
       page = next;
@@ -88,6 +121,7 @@ export function createUpdateNoticeView({ electron, window, workspace, path, topC
       next.promise = contents.loadFile(file, { query: { ...query, revision: String(next.revision) } }).then(async () => {
         if (page !== next || window.isDestroyed()) return false;
         next.loaded = true;
+        tellProgress();
         if (next.expanded) await fitHeight(next);
         if (page !== next || window.isDestroyed()) return false;
         view.setVisible(true);
@@ -119,5 +153,5 @@ export function createUpdateNoticeView({ electron, window, workspace, path, topC
     if (!window.isDestroyed()) view.setVisible(false);
   }
 
-  return { show, hide, resize, close: () => { page = null; contents.close?.(); } };
+  return { show, hide, resize, setProgress, close: () => { page = null; contents.close?.(); } };
 }

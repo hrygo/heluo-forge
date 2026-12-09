@@ -49,7 +49,7 @@
 | | `src/shell/workspace-controller.mjs` | 工作台的启动、停止、profile 核对与首个页面加载 |
 | | `src/shell/window-controller.mjs` | 主窗口与内容视图、状态页、导航与权限处理器 |
 | | `src/shell/tray-controller.mjs` | 托盘菜单与无托盘桌面上的 Help 菜单 |
-| | `src/shell/update-controller.mjs` | 更新检查、下载、提示与安装交接的状态机 |
+| | `src/shell/update-controller.mjs` | 更新检查、下载（进度转达、取消）、提示与安装交接的状态机 |
 | | `src/shell/environment.mjs` | 登录 shell 环境的一次性解析与 profile 目录定位 |
 | | `src/shell/startup-timing.mjs` | 启动的分步耗时，`startup.timing` 只报一次 |
 | | `src/shell/messages.mjs` | 产品名与失败指引文案 |
@@ -73,9 +73,9 @@
 | | `src/navigation.mjs` | 导航与新窗口处置（外部 `http(s)` 交系统浏览器，其余与权限请求一律拒绝） |
 | | `src/lifecycle.mjs` | 关窗隐藏、托盘恢复与退出时序判定 |
 | | `src/window-chrome.mjs` | 平台无边框判定、原生控制按钮布局配色，以及向内容页注入顶部拖拽与按钮避让样式 |
-| | `src/updater.mjs` | 内网静态更新源检查、SemVer 比较、下载与哈希校验；启动读取员工包的更新设置时加载 |
+| | `src/updater.mjs` | 内网静态更新源检查、SemVer 比较、下载（块级差分、断点续传、进度与取消）与哈希校验、更新摘要解析；启动读取员工包的更新设置时加载 |
 | | `src/update-notice-state.mjs` | 更新提示浮层的延迟/版本状态持久化；随 `updater.mjs` 加载 |
-| | `src/update-notice-view.mjs` | 更新提示浮层视图（`resources/update.html`）动作分发与隔离加载 |
+| | `src/update-notice-view.mjs` | 更新提示浮层视图（`resources/update.html`）动作分发、隔离加载与下载进度原位告知 |
 | 日志 | `src/log.mjs` | 按天事件日志（`logs/shell-YYYY-MM-DD.log`，0600，保留 7 天）、脱敏规则与未捕获异常处理 |
 
 ## 历史安装的覆盖升级
@@ -133,6 +133,7 @@
 - **内置运行时跨平台与 Office 瘦身**：Windows 标准库 `python312.zip` 导入与虚拟环境、Windows 原地载荷升级文件占用、Office 引擎裁剪 9 个 GUI 目录后的 docx/xlsx/pptx 逐项转换比对、签名构建下的 Mach-O 处理。
 - **企业环境与合规收口**：真实企业 IAM 与网关联调、带正式品牌配置的员工包验证、同会话在壳与终端 `dsh web` 并行打开行为、固定端口 `30810` 被遗留子进程占用时的 `PORT_CONFLICT` 现场恢复，以及第三方再分发许可书面结论。
 - **桌面壳实机探针补齐**：macOS 上真实工作台页面（非合成页）的红绿灯避让、浅色外观与窗口拖动；状态页「一键诊断」在真实 Electron 壳与企业 IAM 不可达场景的实机取证。
+- **升级链路的真机对照**：块级差分的请求数与耗时、断点续传（目标更新源对安装包返回 `Accept-Ranges: bytes` 与 `ETag`）、下载中的进度与取消、Windows 任务栏进度，目前只有离线用例，目标内网更新源与成品包上待验；发布脚本是否在清单中写入更新摘要 `releaseNotes` 待确认。
 - **启动耗时的真机对照**：启动链路并行化后首启与日常启动在目标终端的实际耗时（成品包、三平台、企业内网更新源与 IAM）尚无改动前后的对照，目前只有离线用例；取证读事件日志的 `startup.timing` 与首启日志的分步耗时。
 - **登录 shell 环境留存与按需加载的真机表现**：装有 nvm、conda、oh-my-zsh 的机器上命中留存答案时的 `envMs` 前后对照，启动文件之外的变化滞后一次启动的体感，托盘修复重新询问的等待，以及 Windows 冷盘与 Defender 扫描下开窗前解析量的变化。目前只有离线用例与本机探针（命中路径亚毫秒级；本机 Electron 44.7.0 下开窗前整图导入约 6.5ms 降到约 3.3ms，暖盘缓存、未打包运行）。取证读同一台机器连续两次启动的 `startup.timing`（`envMs`、`envSource`、`windowReadyMs`）。
 
