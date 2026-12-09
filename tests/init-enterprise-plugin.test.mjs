@@ -4281,3 +4281,18 @@ test('foundation lock reports FOUNDATION_LOCK_FAILED instead of FOUNDATION_TRANS
     chmodSync(profilesDir, 0o700);
   }
 });
+
+test('foundation lock preserves released.json marker if directory removal fails during reclaim', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const lock = join(dirname(fx.profileDir), '.web.heluo-foundation-lock');
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: 99999999, startedAt: new Date().toISOString() }));
+  // Simulate an external hold/entry keeping rmdirSync from removing the lock dir.
+  writeFileSync(join(lock, 'external-hold.tmp'), 'busy');
+
+  const outcome = await fx.run(release);
+  assert.equal(outcome.result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
+  assert.equal(existsSync(join(lock, 'owner.json')), false);
+  assert.equal(existsSync(join(lock, 'released.json')), true);
+});

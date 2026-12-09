@@ -2134,6 +2134,12 @@ function isStaleEmptyLockDir(path, nowMs = Date.now()) {
   }
 }
 
+function markLockDirReleased(releasedFile) {
+  try {
+    writeFileSync(releasedFile, JSON.stringify({ released: true, at: new Date().toISOString() }), { mode: 0o600 });
+  } catch {}
+}
+
 function tryReclaimStaleFoundationLock(path, nowMs = Date.now()) {
   if (existsSync(join(path, 'recovery.json'))) return false;
   const releasedFile = join(path, 'released.json');
@@ -2152,7 +2158,9 @@ function tryReclaimStaleFoundationLock(path, nowMs = Date.now()) {
   try {
     rmSync(ownerFile, { force: true });
     rmSync(releasedFile, { force: true });
-    return removeLockDirWithRetry(path);
+    if (removeLockDirWithRetry(path)) return true;
+    markLockDirReleased(releasedFile);
+    return false;
   } catch {
     return false;
   }
@@ -2213,9 +2221,7 @@ function acquireFoundationLock(profile) {
     if (!removeLockDirWithRetry(path)) {
       // Directory removal can fail transiently on Windows (AV/indexer). Leave an
       // explicit marker so the next run can reclaim it instead of deadlocking.
-      try {
-        writeFileSync(releasedFile, JSON.stringify({ released: true, at: new Date().toISOString() }), { mode: 0o600 });
-      } catch {}
+      markLockDirReleased(releasedFile);
     }
   };
 }
