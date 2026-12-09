@@ -599,3 +599,26 @@ for (const method of ['client_secret_basic', 'client_secret_post']) {
     assert.equal(app.mock.counts.token, 3);
   });
 }
+
+test('reinstalling with --if-unchanged preserves the client secret revision and active session', async (t) => {
+  const app = await deployment(t, { method: 'client_secret_post', authMode: 'confidential', useDiscovery: true });
+  assert.equal((await app.setSecret(secret, [...app.args, '--if-unchanged'])).code, 0);
+  await signIn(app);
+  const first = await app.readGrant();
+
+  const reinstalled = await app.setSecret(secret, [...app.args, '--if-unchanged']);
+  assert.equal(reinstalled.code, 0, reinstalled.stderr);
+  assert.equal(reinstalled.stderr, '');
+  const offline = await app.auth('token');
+  assert.equal(offline.code, 0, offline.stderr);
+  assert.equal(offline.stdout, `${first.accessToken}\n`);
+  assert.equal((await app.service.syncFromStore()).state, 'ready');
+  assert.equal(await app.service.getAccessToken(), first.accessToken);
+  assert.equal((await app.readGrant()).authContext.secretRevision, first.authContext.secretRevision);
+
+  const rotated = await app.setSecret('synthetic-rotated-secret-value', [...app.args, '--if-unchanged']);
+  assert.equal(rotated.code, 0, rotated.stderr);
+  const outdated = await app.auth('token');
+  assert.equal(outdated.code, 3);
+  assert.match(outdated.stderr, /IAM_REAUTH_REQUIRED/);
+});

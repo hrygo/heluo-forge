@@ -1598,6 +1598,7 @@ test('provisionClientSecret 用 Discovery 的 issuer 写入凭据库并删除密
   assert.equal(cliCall.args[cliCall.args.indexOf('--issuer') + 1], 'https://iam.corp.example/oidc');
   assert.equal(cliCall.args[cliCall.args.indexOf('--method') + 1], 'client_secret_post');
   assert.equal(cliCall.args[cliCall.args.indexOf('--ref') + 1], 'enterprise-oidc');
+  assert.ok(cliCall.args.includes('--if-unchanged'));
   assert.deepEqual(cliCall.options.input, secret);
   assert.equal(cliCall.options.env.HELUO_FORGE_STORE_DIRECTORY, join(root, 'store'));
   assert.equal(existsSync(join(dir, file)), false, '预置成功后删除交付目录内的密钥文件');

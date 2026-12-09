@@ -20,8 +20,8 @@ const USAGE = `用法：
                                      输出所选会话的身份与登录状态
   heluo-forge [--session web|desktop] auth token [--json]
                                      输出所选会话的访问令牌（成功时始终输出原始令牌）
-  heluo-forge client-secret set --issuer URL --client-id ID --method METHOD --ref REF
-                                     从标准输入读取密钥并写入专用凭据记录
+  heluo-forge client-secret set --issuer URL --client-id ID --method METHOD --ref REF [--if-unchanged]
+                                     从标准输入读取密钥并写入专用凭据记录（--if-unchanged 在配置与密钥未变时保留原记录）
   heluo-forge client-secret replace --issuer URL --client-id ID --method METHOD --ref REF
                                      --old-issuer URL --old-client-id ID --old-method METHOD
                                      从标准输入读取密钥，按旧绑定更正同一引用
@@ -85,18 +85,29 @@ async function provisionClientSecret(operation, args, managedInvocation) {
   const stringOption = { type: 'string' };
   const options = { issuer: stringOption, 'client-id': stringOption, method: stringOption, ref: stringOption };
   if (replacing) Object.assign(options, { 'old-issuer': stringOption, 'old-client-id': stringOption, 'old-method': stringOption });
-  const required = Object.keys(options);
+  else options['if-unchanged'] = { type: 'boolean' };
+  const required = replacing
+    ? ['issuer', 'client-id', 'method', 'ref', 'old-issuer', 'old-client-id', 'old-method']
+    : ['issuer', 'client-id', 'method', 'ref'];
   let scope;
   let previousBinding;
+  let preserveIfUnchanged = false;
   try {
     const { values, tokens } = parseArgs({ args, tokens: true, options });
     const missing = required.find((name) => !values[name]?.trim());
+    const seen = new Set();
+    const invalidToken = tokens.some((token) => {
+      if (token.kind !== 'option' || seen.has(token.name)) return true;
+      seen.add(token.name);
+      return false;
+    });
     if (missing) {
       process.stderr.write(`选项 --${missing} 需要非空值。\n`);
-    } else if (tokens.length !== required.length) {
+    } else if (invalidToken) {
       process.stderr.write('参数格式有误，请为每个选项提供一次值。\n');
     } else {
       scope = { issuer: values.issuer, clientId: values['client-id'], method: values.method, ref: values.ref };
+      preserveIfUnchanged = !replacing && values['if-unchanged'] === true;
       if (replacing) {
         previousBinding = { issuer: values['old-issuer'], clientId: values['old-client-id'], method: values['old-method'] };
       }
@@ -124,7 +135,7 @@ async function provisionClientSecret(operation, args, managedInvocation) {
       fail('IAM_CLIENT_SECRET_PROVISION_FAILED', '标准输入缺少密钥内容', false);
       return EXIT.UNAVAILABLE;
     }
-    await writeSecret(scope, value, { ...storeOptions(), previousBinding }, management);
+    await writeSecret(scope, value, { ...storeOptions(), previousBinding, preserveIfUnchanged }, management);
   } catch (error) {
     if (error.code === 'IAM_CLI_BINDING_MISMATCH') {
       fail(error.code, '所选 Host 的绑定或管理入口不可用，请核对安装、绑定和维护状态后重试。', false);

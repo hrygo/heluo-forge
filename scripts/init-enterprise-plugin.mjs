@@ -1177,6 +1177,7 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
     '--client-id', secret.binding.clientId,
     '--method', secret.binding.clientAuthMethod,
     '--ref', secret.binding.clientSecretRef,
+    '--if-unchanged',
   ];
   let result;
   try {
