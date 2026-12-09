@@ -62,7 +62,6 @@ export function createBindingApi(config, fetchRequest = fetch, getAccessToken) {
 
   async function request(url, init, stage, owner) {
     if (owner.userIdSource !== undefined) {
-      if (url.protocol !== 'https:') throw new ChannelError('BINDING_HTTPS_REQUIRED', { details: { stage } });
       const token = await getAccessToken?.(owner);
       if (typeof token !== 'string' || !BEARER_TOKEN.test(token)) {
         throw new ChannelError('BINDING_TOKEN_UNAVAILABLE', { details: { stage } });

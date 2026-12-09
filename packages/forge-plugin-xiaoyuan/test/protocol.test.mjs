@@ -193,37 +193,38 @@ test('解绑请求仅提交工号与机器人编号，校验服务端操作结�
   }));
 });
 
-test('企业绑定的取码、查询和解绑保留网关前缀并使用当次 IAM Bearer 凭据', async () => {
-  const owner = { ...identity, userIdSource: 'workNo' };
-  const calls = [];
-  let reads = 0;
-  const api = createBindingApi({ apiBaseUrl: 'https://bind.corp.example/gateway/aim-yai/' }, async (url, init) => {
-    calls.push({ path: url.pathname, authorization: init.headers.authorization });
-    assert.equal(init.redirect, 'error');
-    assert.doesNotMatch(url.search + (init.body ?? ''), /fixture-access/u);
-    if (url.pathname.endsWith('/revoke')) return Response.json({ botId: owner.botId, unbound: true });
-    const response = { botId: owner.botId, botName: owner.botName, bound: true };
-    return Response.json(init.method === 'GET' ? { ...response, topic: 'persistent://test/unit/requests' } : response);
-  }, async (current) => {
-    assert.equal(current, owner);
-    return 'fixture-access-' + ++reads;
+for (const scheme of ['http', 'https']) {
+  test(`${scheme.toUpperCase()} 企业绑定的取码、查询和解绑保留网关前缀并使用当次 IAM Bearer 凭据`, async () => {
+    const owner = { ...identity, userIdSource: 'workNo' };
+    const calls = [];
+    let reads = 0;
+    const api = createBindingApi({ apiBaseUrl: `${scheme}://bind.corp.example/gateway/aim-yai/` }, async (url, init) => {
+      calls.push({ path: url.pathname, authorization: init.headers.authorization });
+      assert.equal(url.protocol, `${scheme}:`);
+      assert.equal(init.redirect, 'error');
+      assert.doesNotMatch(url.search + (init.body ?? ''), /fixture-access/u);
+      if (url.pathname.endsWith('/revoke')) return Response.json({ botId: owner.botId, unbound: true });
+      const response = { botId: owner.botId, botName: owner.botName, bound: true };
+      return Response.json(init.method === 'GET' ? { ...response, topic: 'persistent://test/unit/requests' } : response);
+    }, async (current) => {
+      assert.equal(current, owner);
+      return 'fixture-access-' + ++reads;
+    });
+
+    await api.begin(owner);
+    await api.status(owner);
+    await api.revoke(owner);
+    assert.deepEqual(calls, [
+      { path: '/gateway/aim-yai/api/chat/bot/binding', authorization: 'Bearer fixture-access-1' },
+      { path: '/gateway/aim-yai/api/chat/bot/binding/status', authorization: 'Bearer fixture-access-2' },
+      { path: '/gateway/aim-yai/api/chat/bot/binding/revoke', authorization: 'Bearer fixture-access-3' },
+    ]);
   });
 
-  await api.begin(owner);
-  await api.status(owner);
-  await api.revoke(owner);
-  assert.deepEqual(calls, [
-    { path: '/gateway/aim-yai/api/chat/bot/binding', authorization: 'Bearer fixture-access-1' },
-    { path: '/gateway/aim-yai/api/chat/bot/binding/status', authorization: 'Bearer fixture-access-2' },
-    { path: '/gateway/aim-yai/api/chat/bot/binding/revoke', authorization: 'Bearer fixture-access-3' },
-  ]);
-});
-
-test('企业绑定要求 HTTPS 和可用的 IAM Token，拒绝时不发请求', async () => {
-  const owner = { ...identity, userIdSource: 'workNo' };
-  const fetchRequest = () => assert.fail('binding request must be rejected before fetching');
-  const http = createBindingApi({ apiBaseUrl: 'http://bind.corp.example' }, fetchRequest, () => assert.fail('unsafe endpoint'));
-  await assert.rejects(http.begin(owner), { code: 'BINDING_HTTPS_REQUIRED' });
-  const https = createBindingApi({ apiBaseUrl: 'https://bind.corp.example' }, fetchRequest, () => undefined);
-  await assert.rejects(https.revoke(owner), { code: 'BINDING_TOKEN_UNAVAILABLE' });
-});
+  test(`${scheme.toUpperCase()} 企业绑定缺少 IAM Token 时拒绝发送请求`, async () => {
+    const owner = { ...identity, userIdSource: 'workNo' };
+    const fetchRequest = () => assert.fail('binding request must be rejected before fetching');
+    const api = createBindingApi({ apiBaseUrl: `${scheme}://bind.corp.example` }, fetchRequest, () => undefined);
+    await assert.rejects(api.revoke(owner), { code: 'BINDING_TOKEN_UNAVAILABLE' });
+  });
+}
