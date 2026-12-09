@@ -721,4 +721,3 @@ test('a lease that cannot be written is reported once and the workspace starts',
   assert.equal((await fx.shell.outcome).started, true);
   assert.equal(toldOf(fx, 'runtime.pid-lease-unwritable').length, 1);
 });
-
