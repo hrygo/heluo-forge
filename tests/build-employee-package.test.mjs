@@ -17,6 +17,7 @@ import {
   buildEmployeePackage,
   EMPLOYEE_MANIFEST_FILE,
   employeeVersionOf,
+  readDesktopExtensionsConfig,
   parseArguments,
   releaseNotesOf,
   resolveEmployeeConfig,
@@ -116,7 +117,29 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   });
   const standard = inspectEmployeePackage(extensionsOnly);
   assert.equal(standard.ok, true, standard.problems?.join('，'));
-  assert.deepEqual(standard.manifest.packages.map(({ role }) => role), ['enterprise', 'skills-manager', 'experts']);
+  assert.deepEqual(standard.manifest.packages.map(({ role }) => role), ['enterprise', 'skills-manager']);
+
+  const toggledConfig = join(out, 'desktop-extensions-enabled.json');
+  writeFileSync(toggledConfig, JSON.stringify({
+    schema: 'heluo-desktop-extensions/1',
+    extensions: [
+      { role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', enabled: true },
+      { role: 'experts', package: '@heluo/forge-plugin-experts', enabled: true },
+    ],
+  }));
+  const toggled = join(out, 'extensions-toggled');
+  cpSync(source.output, toggled, { recursive: true });
+  addWindowsDesktopExtensions({
+    root, content: toggled, staging: join(out, 'toggled-extensions'),
+    manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: toggledConfig,
+  });
+  const toggledInspection = inspectEmployeePackage(toggled);
+  assert.equal(toggledInspection.ok, true, toggledInspection.problems?.join('，'));
+  assert.deepEqual(toggledInspection.manifest.packages.map(({ role }) => role), ['enterprise', 'skills-manager', 'experts']);
+
+  const badConfig = join(out, 'desktop-extensions-bad.json');
+  writeFileSync(badConfig, JSON.stringify({ schema: 'wrong/1', extensions: [] }));
+  assert.throws(() => readDesktopExtensionsConfig(root, badConfig), { code: 'DESKTOP_CONFIG_INVALID' });
 
   const legacyConfig = join(out, 'legacy-xiaoyuan.json');
   writeFileSync(legacyConfig, JSON.stringify({
@@ -167,23 +190,21 @@ function filesUnder(directory) {
   return files.sort();
 }
 
-test('the tag names the package and gives the private plugin a version of its own', () => {
-  assert.deepEqual(employeeVersionOf('v1.2.3'), { packageVersion: '1.2.3', pluginVersion: '1.2.3-corp.1' });
-  assert.deepEqual(employeeVersionOf('v1.2.3-rc.1'), { packageVersion: '1.2.3-rc.1', pluginVersion: '1.2.3-rc.1-corp.1' });
+test('the tag names the package and its bundled plugins directly', () => {
+  assert.deepEqual(employeeVersionOf('v1.2.3'), { packageVersion: '1.2.3', pluginVersion: '1.2.3' });
+  assert.deepEqual(employeeVersionOf('v1.2.3-rc.1'), { packageVersion: '1.2.3-rc.1', pluginVersion: '1.2.3-rc.1' });
   for (const tag of ['1.2.3', 'v1.2', 'v1.2.3+build', 'main', undefined]) {
     expectCode(() => employeeVersionOf(tag), 'TAG_INVALID');
   }
-  // `-corp.N` belongs to the private build of a neutral version, never to a tag:
-  // a tag carrying it would stamp the neutral artifact with the private name.
   for (const tag of ['v1.2.3-corp.1', 'v1.2.3-corp.2', 'v1.2.3-rc.1-corp.1']) {
     expectCode(() => employeeVersionOf(tag), 'TAG_INVALID', /private-build suffix/u);
   }
-  assert.deepEqual(employeeVersionOf('v1.2.3-rc.1'), { packageVersion: '1.2.3-rc.1', pluginVersion: '1.2.3-rc.1-corp.1' });
+  assert.deepEqual(employeeVersionOf('v1.2.3-rc.1'), { packageVersion: '1.2.3-rc.1', pluginVersion: '1.2.3-rc.1' });
   assert.deepEqual(employeeVersionOf('v1.2.3-corp', 1).packageVersion, '1.2.3-corp');
 });
 
-test('the corp build number is a parameter, so a rebuild never reuses a published version', () => {
-  assert.deepEqual(employeeVersionOf('v1.2.3', 2), { packageVersion: '1.2.3', pluginVersion: '1.2.3-corp.2' });
+test('the corp parameter is still validated for CLI compatibility', () => {
+  assert.deepEqual(employeeVersionOf('v1.2.3', 2), { packageVersion: '1.2.3', pluginVersion: '1.2.3' });
   for (const corp of [0, -1, 1.5, '2', 2 ** 53, 2 ** 53 + 1]) {
     expectCode(() => employeeVersionOf('v1.2.3', corp), 'CORP_INVALID');
   }
@@ -378,16 +399,16 @@ test('the package is complete, self-verifying and carries the configuration wher
       {
         role: 'enterprise',
         name: ENTRY,
-        version: '1.2.3-corp.1',
-        file: 'enterprise-plugin/heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz',
+        version: '1.2.3',
+        file: 'enterprise-plugin/heluo-forge-enterprise-bundle-1.2.3.tgz',
         sha256: result.packages[0].sha256,
       },
       {
         role: 'engineering',
         name: ENGINEERING,
-        // Configuration-neutral, paired to the exact private base.
-        version: '1.2.3-corp.1',
-        file: 'engineering-plugin/heluo-forge-engineering-bundle-1.2.3-corp.1.tgz',
+        // Configuration-neutral, paired to the exact enterprise base.
+        version: '1.2.3',
+        file: 'engineering-plugin/heluo-forge-engineering-bundle-1.2.3.tgz',
         sha256: result.packages[1].sha256,
       },
     ],
