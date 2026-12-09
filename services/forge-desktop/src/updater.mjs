@@ -499,7 +499,7 @@ async function pruneCacheDir(cacheDir, keepNames = []) {
   }
   for (const entry of entries) {
     if (!entry.isFile() || keep.has(entry.name)) continue;
-    if (/\.(?:exe|zip|dmg|deb|bin|blockmap)$/iu.test(entry.name)) {
+    if (/\.(?:exe|dmg|deb|bin|blockmap)$/iu.test(entry.name)) {
       await unlink(join(cacheDir, entry.name)).catch(() => {});
     }
   }
