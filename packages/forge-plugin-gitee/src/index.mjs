@@ -48,6 +48,7 @@ import { join } from 'node:path';
 import { ENTRY_FS, GITEE_CONFIG_KEYS, GITEE_ENTRY_ID, GITEE_ORIGINS, GITEE_PAGE_HINT, GITEE_REBUILD_REASON, createGiteeAccess } from './config-access.mjs';
 import { runtimeBinOf } from './cli-entry.mjs';
 import { GITEE_API_PREFIX, GITEE_CONFIG_ROUTE, createGiteeApi, toNodeRoute } from './http.mjs';
+import { createSelfCheck } from './selfcheck.mjs';
 import { createGiteeAdapter } from './gitee-adapter.mjs';
 import { createGiteeRunner, detectPersistentToken } from './gitee-cli.mjs';
 import {
@@ -665,7 +666,30 @@ export function apply(ctx, rawConfig = {}) {
    * 同源配置端点（TECHNICAL §3.2）：`webServer` 是可选服务——没有就保持 `no-webserver`
    * （页面按"不可用"降级），**不**因此拒绝挂载工具面。注册冲突同理只影响页面。
    */
+  // 启动自检（#754）：与工具面共用 gitee-cli 唯一出口；只在保存/显式请求时跑。
+  // 读面会被 `rebuildFaces()` 整体替换，因此 run 必须在调用时取当前面，不能闭包住旧 runner。
+  const selfcheck = Object.freeze({
+    async check(entry) {
+      const face = faces;
+      // 读面降级（凭据关闭/装配失败）时没有可启动的入口：直接给确定性结论，不起子进程。
+      if (face === null) {
+        return Object.freeze({
+          contract: 1,
+          at: Date.now(),
+          ok: false,
+          started: false,
+          reason: 'no-entry',
+          exitCode: null,
+          durationMs: 0,
+          argv: '--version',
+          output: '',
+        });
+      }
+      return createSelfCheck({ run: (invocation) => face.runner.run(invocation), now: () => Date.now() }).check(entry);
+    },
+  });
   const giteeApi = createGiteeApi({
+    selfcheck,
     // 端点走 service 的保存端口，而不是 `access.save`：只有 service 知道"写成功后要重建读面"，
     // 也才有 `applied` 可透传（AC-8：保存 / 应用 / 检查是三个独立结论）。
     access: {
