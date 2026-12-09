@@ -3700,27 +3700,19 @@ function readEmployeeManifestExtensionZones(packageRoot) {
 
 /**
  * 区域确定后、扩展写入前按声明裁剪（issue #776）：未声明的扩展双网通用；声明了区域
- * 而当前区域未判定或不在声明内时不装入。终端装完不换网络，适用性在安装期一次裁定。
+ * 而当前区域未判定或不在声明内时不装入。员工包本就同时分发两网的扩展，不适用直接
+ * 不装入，不额外提示；终端装完不换网络，适用性在安装期一次裁定。
  */
-function cutExtensionsByNetworkZone(extensions, plan, packageRoot, lines) {
+function cutExtensionsByNetworkZone(extensions, plan, packageRoot) {
   if (extensions.length === 0) return extensions;
   const declared = readEmployeeManifestExtensionZones(packageRoot);
   if (declared.size === 0) return extensions;
   const zone = typeof plan?.zone === 'string' ? plan.zone : null;
-  const skipped = [];
-  const kept = extensions.filter((ext) => {
+  return extensions.filter((ext) => {
     const zones = declared.get(ext.manifest.name);
     if (zones === undefined || zones === null) return true;
-    if (zone !== null && Array.isArray(zones) && zones.includes(zone)) return true;
-    skipped.push(ext.manifest.name);
-    return false;
+    return zone !== null && Array.isArray(zones) && zones.includes(zone);
   });
-  if (skipped.length > 0) {
-    lines.push(zone === null
-      ? `扩展：网络区域未判定，本次不安装 ${skipped.join('、')}`
-      : `扩展：不适用当前网络区域（${zone}），本次不安装 ${skipped.join('、')}`);
-  }
-  return kept;
 }
 
 /**
@@ -4285,7 +4277,7 @@ export async function runInit(input = {}) {
         }));
     const networkZone = async (dryRun = false) => settleNetworkZone(resolvedNetworkPlan, { profileDir: profile.dir, dryRun, lines, warnings });
     // 环境确定后、任何扩展写入前，按员工包清单声明的适用区域裁剪（issue #776）。
-    const extensionWrites = cutExtensionsByNetworkZone(deliveredExtensions, resolvedNetworkPlan, dirname(release.dir), lines);
+    const extensionWrites = cutExtensionsByNetworkZone(deliveredExtensions, resolvedNetworkPlan, dirname(release.dir));
 
     if (!anyWrite) {
       if (options.dryRun) {

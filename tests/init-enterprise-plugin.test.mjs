@@ -4847,7 +4847,7 @@ test('network zone: the installer leaves out packaged extensions whose declared 
   assert.equal(bundles.includes('@heluo/forge-plugin-zone-office'), true, '适用当前区域的扩展照常装入');
   assert.equal(bundles.includes('@heluo/forge-plugin-zone-dev'), false, '声明区域不含当前区域时不装入');
   assert.equal(bundles.includes('@heluo/forge-plugin-zone-dual'), true, '未声明的扩展双网通用');
-  assert.ok(outcome.lines.includes('扩展：不适用当前网络区域（office），本次不安装 @heluo/forge-plugin-zone-dev'));
+  assert.ok(outcome.lines.every((line) => !line.includes('本次不安装')), '不适用即静默裁剪，不提示');
 
   // 没有判定规则的包：声明了区域的扩展一律不装入（fail-closed），未声明的照常。
   const silent = zoneFetch();
@@ -4865,5 +4865,5 @@ test('network zone: the installer leaves out packaged extensions whose declared 
   assert.deepEqual(silent.calls, []);
   const bundles2 = JSON.parse(readFileSync(fx2.manifestPath, 'utf8')).dsh.profile.bundles;
   assert.equal(bundles2.includes('@heluo/forge-plugin-zone-office'), false, '区域未判定时不装入声明了区域的扩展');
-  assert.ok(outcome2.lines.includes('扩展：网络区域未判定，本次不安装 @heluo/forge-plugin-zone-office'));
+  assert.ok(outcome2.lines.every((line) => !line.includes('本次不安装')), '未判定裁剪同样不提示');
 });
