@@ -18,7 +18,7 @@ export function patchMemberName(owner, name) {
   if (owner !== ENGINEERING_SUITE) return name;
   return Object.keys(embeddedSuiteEntries).find(key => embeddedSuiteEntries[key] === name) ?? name;
 }
-const existingConsumers = new Set([...suiteMembers, ENGINEERING_SUITE, '@heluo/forge-plugin-devops-workbench', '@heluo/forge-plugin-experts', '@heluo/forge-plugin-skills-manager']);
+const existingConsumers = new Set([...suiteMembers, ENGINEERING_SUITE, '@heluo/forge-plugin-devops-workbench', '@heluo/forge-plugin-experts', '@heluo/forge-plugin-skills-manager', '@heluo/forge-plugin-xiaoyuan']);
 const exact = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 
 export const exactEnterpriseVersion = (value) => typeof value === 'string' && exact.test(value);

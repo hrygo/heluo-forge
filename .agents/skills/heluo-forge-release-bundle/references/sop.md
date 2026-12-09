@@ -133,6 +133,16 @@ node node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-
 
 轮换使用 `client-secret set` 更新绑定一致的记录。更正同一引用的预置错误时，使用 `client-secret replace`，按私版填写目标参数，再用 `--old-issuer`、`--old-client-id`、`--old-method` 精确提供旧绑定，密钥仍由标准输入提供。公开与机密模式分别使用 V1 和 V2 会话。轮换或切换登录模式后，若 Host 正在运行，在「设置 → 企业账号」点击「刷新」核验会话，再点击「登录企业账号」。
 
+### 5.2 从旧命名包升级
+
+当前交付按 bundle、plugin、core 三层命名。底座与研发套件的包名为 `@heluo/forge-enterprise-bundle` 与 `@heluo/forge-engineering-bundle`，旧交付的 `@heluo/forge-enterprise`、`@heluo/forge-engineering` 是不同的 npm 包；Cordis 行 ID（`heluo-enterprise-base`、`heluo-iam`、`heluo-policy`、`heluo-credentials-keychain`、`heluo-brand`、`forge-devops`、`heluo-gitee`、`heluo-xiaoyuan`）保持不变。已安装旧包名的 profile 不能直接叠加安装新交付：安装器与 pnpm 只按包名识别已装包，新包名会被视为无关包而非原位升级，旧包连同重复的行 ID 一并留存，导致有效配置校验或底座装配失败。升级按以下前置条件执行：
+
+1. 停止占用目标 profile 的 DSH 进程，卸载旧包：`dsh plugin --profile <p> remove @heluo/forge-enterprise` 与 `dsh plugin --profile <p> remove @heluo/forge-engineering`。旧包内嵌成员随包卸载；独立安装的旧插件按实际安装行同样处理。
+2. 用 `dsh --profile <p> --dump-config` 核对旧行 ID 不再出现。无法清理干净或不确定旧安装状态时，按 §5 以全新 profile 重建。
+3. 按正常流程安装新交付。已登记的旧版 `heluo-forge` CLI 启动器指向旧包内路径（`node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs`），旧包卸载后失效，新交付安装时重新注册；终端管理员密钥预置按 §5.1 重新执行。
+
+受管原位替换（`--maintenance`）仅适用于同一包名的版本更新，不适用于跨包名迁移。
+
 ## 6. 允许的输出与证据
 
 - 脱敏报告可以出现配置键名、profile 名、版本号、摘要前缀、成功/失败结论、文件清单。
