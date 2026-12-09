@@ -89,7 +89,40 @@ export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise-bundle';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
 const COMMIT = /^[0-9a-f]{40}$/u;
-const DESKTOP_EXTENSIONS = ['skills-manager', 'experts'];
+const DESKTOP_EXTENSIONS_FILE = join('services', 'forge-desktop', 'desktop-extensions.json');
+const DESKTOP_EXTENSIONS_SCHEMA = 'heluo-desktop-extensions/1';
+
+export function readDesktopExtensionsConfig(root = repo, configPath = undefined) {
+  const candidate = configPath ?? (existsSync(join(root, DESKTOP_EXTENSIONS_FILE))
+    ? join(root, DESKTOP_EXTENSIONS_FILE)
+    : join(repo, DESKTOP_EXTENSIONS_FILE));
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(candidate, 'utf8'));
+  } catch {
+    fail('DESKTOP_CONFIG_INVALID', `unreadable desktop extensions config: ${candidate}`);
+  }
+  if (!parsed || typeof parsed !== 'object' || parsed.schema !== DESKTOP_EXTENSIONS_SCHEMA || !Array.isArray(parsed.extensions)) {
+    fail('DESKTOP_CONFIG_INVALID', `invalid desktop extensions config schema in ${candidate}`);
+  }
+  const seenRoles = new Set();
+  const seenPackages = new Set();
+  const entries = [];
+  for (const item of parsed.extensions) {
+    if (!item || typeof item !== 'object' || typeof item.role !== 'string' || item.role === ''
+      || typeof item.package !== 'string' || !item.package.startsWith('@heluo/forge-')
+      || typeof item.enabled !== 'boolean') {
+      fail('DESKTOP_CONFIG_INVALID', `invalid desktop extension entry in ${candidate}`);
+    }
+    if (seenRoles.has(item.role) || seenPackages.has(item.package)) {
+      fail('DESKTOP_CONFIG_INVALID', `duplicate desktop extension entry (${item.role} / ${item.package})`);
+    }
+    seenRoles.add(item.role);
+    seenPackages.add(item.package);
+    entries.push({ role: item.role, package: item.package, enabled: item.enabled });
+  }
+  return entries;
+}
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -107,20 +140,14 @@ const fail = (code, message, details) => {
 };
 
 /**
- * The tag names the employee package; the private plugin inside carries a
- * build suffix so that it never shares a version with the neutral public
- * artifact: the same name and version must mean the same bytes.
+ * The tag names both the employee package and the bundled plugins directly
+ * without appending a `-corp.N` suffix.
  */
 export function employeeVersionOf(tag, corp = 1) {
   const version = versionFromTag(tag);
   if (version === null) fail('TAG_INVALID', 'tag must be v<semver> without a private-build suffix, for example v1.2.3');
-  // `-corp.N` is the private build number of the neutral artifact at this
-  // version: a rebuild of an already published version must not reuse it, or the
-  // same name@version would name two different byte sets.
-  // isSafeInteger, not isInteger: 9007199254740993 rounds to the same Number as
-  // 9007199254740992, so two different build numbers would name one version.
   if (!Number.isSafeInteger(corp) || corp < 1) fail('CORP_INVALID', '--corp must be a positive integer');
-  return { packageVersion: version, pluginVersion: `${version}-corp.${corp}` };
+  return { packageVersion: version, pluginVersion: version };
 }
 
 export function parseArguments(argv) {
@@ -271,9 +298,9 @@ function readXiaoyuanDeployment(path, env, output) {
   return { config: deployment };
 }
 
-function buildDesktopExtension({ root, content, staging, version, role, xiaoyuan }) {
+function buildDesktopExtension({ root, content, staging, version, role, packageName, xiaoyuan }) {
   // 单体插件层（skills-manager / experts / xiaoyuan）使用 forge-plugin- 前缀；enterprise 角色复用企业底座入口。
-  const name = role === 'enterprise' ? '@heluo/forge-enterprise-bundle' : `@heluo/forge-plugin-${role}`;
+  const name = packageName ?? (role === 'enterprise' ? '@heluo/forge-enterprise-bundle' : `@heluo/forge-plugin-${role}`);
   const built = buildBundle({ root, entry: name, destination: join(staging, role), version, enterpriseBaseVersion: version });
   const directory = join(content, `${role}-plugin`);
   const file = join(directory, basename(built.tarball));
@@ -304,16 +331,18 @@ function buildDesktopExtension({ root, content, staging, version, role, xiaoyuan
 }
 
 /** Extend the verified copy of the employee assets for a Windows installer. */
-export function addWindowsDesktopExtensions({ root, content, staging, manifest, xiaoyuanEnv, withDesktopExtensions }) {
+export function addWindowsDesktopExtensions({ root, content, staging, manifest, xiaoyuanEnv, withDesktopExtensions, desktopExtensionsConfig }) {
   const xiaoyuan = readXiaoyuanDeployment(undefined, xiaoyuanEnv, content);
-  const roles = withDesktopExtensions
-    ? DESKTOP_EXTENSIONS.filter((role) => !manifest.packages.some(({ role: installed }) => installed === role))
+  const configured = withDesktopExtensions
+    ? readDesktopExtensionsConfig(root, desktopExtensionsConfig)
+      .filter((entry) => entry.enabled && !manifest.packages.some(({ role: installed }) => installed === entry.role))
+      .map((entry) => ({ role: entry.role, packageName: entry.package }))
     : [];
-  if (xiaoyuan) roles.push('xiaoyuan');
-  if (roles.length === 0) return;
+  if (xiaoyuan) configured.push({ role: 'xiaoyuan', packageName: '@heluo/forge-plugin-xiaoyuan' });
+  if (configured.length === 0) return;
   const version = manifest.packages.find(({ role }) => role === 'enterprise').version;
   if (typeof version !== 'string' || version === '') fail('DESKTOP_CONFIG_INVALID', 'the employee package must declare its enterprise base version');
-  const extensions = roles.map((role) => buildDesktopExtension({ root, content, staging, version, role, xiaoyuan }));
+  const extensions = configured.map(({ role, packageName }) => buildDesktopExtension({ root, content, staging, version, role, packageName, xiaoyuan }));
   const updated = { ...manifest, packages: [...manifest.packages, ...extensions] };
   const body = stableJson(updated);
   writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), body);
@@ -445,6 +474,7 @@ export function buildEmployeePackage(input) {
       publicSha256: release.artifact.sha256,
       config,
       version: pluginVersion,
+      requireVersionChange: false,
       output: content,
       toolRoot: repo,
       confirm: planDigest({ publicSha256: release.artifact.sha256, version: pluginVersion, config, platforms: SUPPORTED_PLATFORMS }),

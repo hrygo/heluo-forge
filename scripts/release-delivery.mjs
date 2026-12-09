@@ -624,6 +624,7 @@ export function buildDelivery(input) {
       version: input.version,
       output: pluginDir,
       repoRoot: toolRoot,
+      ...(input.requireVersionChange === undefined ? {} : { requireVersionChange: input.requireVersionChange }),
     });
     const verified = verifyBundle(made.tarball, { manifestPath: join(pluginDir, 'bundle-manifest.json') });
     if (!verified.ok) {

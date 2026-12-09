@@ -5,6 +5,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import test from 'node:test';
 
 import {
@@ -862,7 +863,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
   // 桌面专用项不是命令行参数：CLI 登记、登录 PATH 判定、等待 IAM 的首启、延后登记与分步计时。
-  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'timings', 'desktop-xiaoyuan']);
+  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'timings', 'desktop-xiaoyuan', 'extensions']);
   const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
   assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback']);
@@ -4418,4 +4419,77 @@ test('--reinstall-without-rollback heals same-version retained engineering packa
   assert.equal(healed.code, 0, JSON.stringify(healed.result));
   assert.equal(healed.result.engineering.artifact.identity, 'confirmed');
   assert.ok(healed.warnings.some((line) => line.includes('--reinstall-without-rollback')));
+});
+
+test('桌面升级时同批扩展随底座一起升级，并停用已从交付撤下的遗留扩展', async (t) => {
+  const fx = foundationFixture(t);
+  const v1 = '0.2.2';
+  const v2 = '0.2.3';
+  const r1 = writeFoundationRelease(fx.root, { version: v1 });
+  assert.equal((await fx.run(r1)).code, 0);
+
+  // 模拟旧版 profile 已安装并选中了 @heluo/forge-plugin-skills-manager 和 @heluo/forge-plugin-experts（依赖旧底座 v1）
+  const installOldExt = (pkgName) => {
+    const dir = join(fx.profileDir, 'node_modules', ...pkgName.split('/'));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      name: pkgName,
+      version: v1,
+      peerDependencies: { '@heluo/forge-enterprise-bundle': v1 },
+    }));
+  };
+  installOldExt('@heluo/forge-plugin-skills-manager');
+  installOldExt('@heluo/forge-plugin-experts');
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  manifest.dependencies['@heluo/forge-plugin-skills-manager'] = v1;
+  manifest.dependencies['@heluo/forge-plugin-experts'] = v1;
+  manifest.dsh.profile.bundles.push('@heluo/forge-plugin-skills-manager', '@heluo/forge-plugin-experts');
+  writeFileSync(fx.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+  const r2 = writeFoundationRelease(fx.root, { version: v2 });
+  // 未提供同批扩展且未开启 retireUnmatchedExtensions 时，仍应报 EXTENSION_VERSION_MISMATCH。
+  const blocked = await fx.run(r2, '--maintenance');
+  assert.equal(blocked.code, 1);
+  assert.equal(blocked.result.error.code, 'EXTENSION_VERSION_MISMATCH');
+
+  // 打包新版 @heluo/forge-plugin-skills-manager（依赖 v2），而 @heluo/forge-plugin-experts 不在本次交付中。
+  const skillsTgz = join(fx.root, `heluo-forge-plugin-skills-manager-${v2}.tgz`);
+  const body = Buffer.from(JSON.stringify({
+    name: '@heluo/forge-plugin-skills-manager',
+    version: v2,
+    peerDependencies: { '@heluo/forge-enterprise-bundle': v2 },
+  }));
+  const tarHeader = (name, size) => {
+    const header = Buffer.alloc(512);
+    header.write(name, 0, 'utf8');
+    header.write('0000644\0', 100, 'ascii');
+    header.write('0000000\0', 108, 'ascii');
+    header.write('0000000\0', 116, 'ascii');
+    header.write(`${size.toString(8).padStart(11, '0')}\0`, 124, 'ascii');
+    header.write(`${'0'.repeat(11)}\0`, 136, 'ascii');
+    header.write('        ', 148, 'ascii');
+    header.write('0', 156, 'ascii');
+    header.write('ustar\0', 257, 'ascii');
+    header.write('00', 263, 'ascii');
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += header[i];
+    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 'ascii');
+    return header;
+  };
+  const pad = Buffer.alloc((512 - (body.length % 512)) % 512);
+  writeFileSync(skillsTgz, gzipSync(Buffer.concat([tarHeader('package/package.json', body.length), body, pad, Buffer.alloc(1024)])));
+  fx.deliveries.set(skillsTgz, {
+    manifest: {
+      name: '@heluo/forge-plugin-skills-manager',
+      version: v2,
+      peerDependencies: { '@heluo/forge-enterprise-bundle': v2 },
+    },
+  });
+
+  fx.useInstaller((input) => runInit({ ...input, extensions: [skillsTgz], retireUnmatchedExtensions: true }));
+  const outcome = await fx.run(r2, '--maintenance');
+  assert.equal(outcome.code, 0, JSON.stringify(outcome));
+  const updated = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(updated.dsh.profile.bundles.includes('@heluo/forge-plugin-experts'), false, '遗留未匹配扩展应从 bundles 中停用');
+  assert.equal(updated.dsh.profile.bundles.includes('@heluo/forge-plugin-skills-manager'), true, '同批扩展应保留选中并随底座升级');
 });

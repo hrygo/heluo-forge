@@ -867,3 +867,46 @@ test('initializeProfile passes --reinstall-without-rollback only for heluo-deskt
   assert.ok(seen[0].includes('--reinstall-without-rollback'));
   assert.ok(!seen[1].includes('--reinstall-without-rollback'));
 });
+
+test('initializeProfile forwards extensions and retireUnmatchedExtensions when installer advertises extensions capability', async (t) => {
+  const dir = employeePackage(t);
+  const skillsFile = 'skills-manager-plugin/heluo-forge-plugin-skills-manager-1.2.3.tgz';
+  mkdirSync(join(dir, 'skills-manager-plugin'), { recursive: true });
+  writeFileSync(join(dir, skillsFile), 'skills bytes');
+  const manifest = JSON.parse(readFileSync(join(dir, 'employee-manifest.json'), 'utf8'));
+  manifest.packages.push({
+    role: 'skills-manager',
+    name: '@heluo/forge-plugin-skills-manager',
+    version: '1.2.3',
+    file: skillsFile,
+    sha256: sha256Of('skills bytes'),
+  });
+  writeFileSync(join(dir, 'employee-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  const sums = readFileSync(join(dir, 'SHA256SUMS'), 'utf8')
+    .split('\n')
+    .filter((line) => line && !line.endsWith('  employee-manifest.json'));
+  sums.push(`${sha256Of(readFileSync(join(dir, 'employee-manifest.json')))}  employee-manifest.json`);
+  sums.push(`${sha256Of('skills bytes')}  ${skillsFile}`);
+  writeFileSync(join(dir, 'SHA256SUMS'), `${sums.join('\n')}\n`);
+  const assets = inspectEmployeePackage(dir);
+
+  let seenRunInit;
+  let execCalled = false;
+  await initializeProfile({
+    assets,
+    installer: {
+      CAPABILITIES: ['pnpm-from-host', 'extensions'],
+      runInit: async (input) => {
+        seenRunInit = input;
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    },
+    env: {},
+    exec: async () => { execCalled = true; return { code: 0 }; },
+    profile: 'heluo-desktop',
+    dsh: '/apps/electron',
+  });
+  assert.deepEqual(seenRunInit.extensions, [join(dir, skillsFile)]);
+  assert.equal(seenRunInit.retireUnmatchedExtensions, true);
+  assert.equal(execCalled, false, '支持 extensions 能力时不应在 runInit 外二次调用 dsh plugin add');
+});

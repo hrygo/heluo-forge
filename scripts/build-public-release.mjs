@@ -245,9 +245,10 @@ export function buildPublicRelease(input) {
     // Internal employee assembly may pair the neutral engineering bundle with
     // the private base version. The source tag is unchanged.
     const paired = input.pairedEnterpriseVersion;
-    if (paired !== undefined && (typeof paired !== 'string' || entry !== ENGINEERING_SUITE || input.includeSource !== false || tagVersion === undefined
-      || !paired.startsWith(`${tagVersion}-corp.`) || !/^[1-9]\d*$/u.test(paired.slice(tagVersion.length + 6)))) {
-      fail('VERSION_INVALID', 'the paired version must be a private enterprise build of the engineering source tag');
+    const pairedValid = paired === tagVersion
+      || (typeof paired === 'string' && paired.startsWith(`${tagVersion}-corp.`) && /^[1-9]\d*$/u.test(paired.slice(tagVersion.length + 6)));
+    if (paired !== undefined && (typeof paired !== 'string' || entry !== ENGINEERING_SUITE || input.includeSource !== false || tagVersion === undefined || !pairedValid)) {
+      fail('VERSION_INVALID', 'the paired version must match the engineering source tag or its private enterprise build');
     }
     const releaseVersion = paired ?? tagVersion;
     const built = buildBundle({ root, entry, destination: bundleDirectory, version: releaseVersion });

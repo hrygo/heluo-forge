@@ -161,7 +161,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan', 'extensions']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
@@ -440,46 +440,74 @@ export function sha256File(path) {
 // The employee installer ships as one Node file. Inspect the metadata actually inside the
 // digest-checked archive, without extracting files, running scripts, or trusting the sidecar
 // to say whether the archive opts into the Foundation contract.
+function readTarPackageManifest(path, expectedSha256 = null) {
+  if (!statSync(path).isFile() || statSync(path).size > 32 * 1024 * 1024) throw new Error();
+  const bytes = readFileSync(path);
+  if (expectedSha256 !== null && createHash('sha256').update(bytes).digest('hex') !== expectedSha256) throw new Error();
+  const tar = gunzipSync(bytes, { maxOutputLength: 128 * 1024 * 1024 });
+  const text = (start, size) => tar.toString('utf8', start, start + size).split('\0', 1)[0];
+  let manifest;
+  let pax = false;
+  for (let offset = 0; offset + 512 <= tar.length; ) {
+    if (tar.subarray(offset, offset + 512).every((byte) => byte === 0)) {
+      if (!pax && manifest && typeof manifest.name === 'string' && typeof manifest.version === 'string') return manifest;
+      break;
+    }
+    const sizeText = text(offset + 124, 12).trim();
+    if (text(offset + 257, 6) !== 'ustar' || !/^[0-7]+$/u.test(sizeText)) break;
+    const size = Number.parseInt(sizeText, 8);
+    const start = offset + 512;
+    const next = start + Math.ceil(size / 512) * 512;
+    if (next > tar.length) break;
+    const type = tar[offset + 156];
+    const prefix = text(offset + 345, 155);
+    const name = `${prefix === '' ? '' : `${prefix}/`}${text(offset, 100)}`;
+    if (type === 120) { // Our writer uses local PAX records only for long member paths.
+      const record = tar.toString('utf8', start, start + size);
+      if (pax || !/^\d+ path=package\/[^\n]+\n$/u.test(record) || record.includes('path=package/package.json\n')) break;
+      pax = true;
+    } else {
+      if (name === 'package/package.json') {
+        if (pax || manifest !== undefined || (type !== 0 && type !== 48) || size > 1024 * 1024) break;
+        manifest = JSON.parse(tar.toString('utf8', start, start + size));
+      }
+      pax = false;
+    }
+    offset = next;
+  }
+  throw new Error();
+}
+
 function archiveManifest(path, packageName, version, sha256) {
   try {
-    if (!statSync(path).isFile() || statSync(path).size > 32 * 1024 * 1024) throw new Error();
-    const bytes = readFileSync(path);
-    if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error();
-    const tar = gunzipSync(bytes, { maxOutputLength: 128 * 1024 * 1024 });
-    const text = (start, size) => tar.toString('utf8', start, start + size).split('\0', 1)[0];
-    let manifest;
-    let pax = false;
-    for (let offset = 0; offset + 512 <= tar.length; ) {
-      if (tar.subarray(offset, offset + 512).every((byte) => byte === 0)) {
-        if (!pax && manifest?.name === packageName && manifest?.version === version) return manifest;
-        break;
-      }
-      const sizeText = text(offset + 124, 12).trim();
-      if (text(offset + 257, 6) !== 'ustar' || !/^[0-7]+$/u.test(sizeText)) break;
-      const size = Number.parseInt(sizeText, 8);
-      const start = offset + 512;
-      const next = start + Math.ceil(size / 512) * 512;
-      if (next > tar.length) break;
-      const type = tar[offset + 156];
-      const prefix = text(offset + 345, 155);
-      const name = `${prefix === '' ? '' : `${prefix}/`}${text(offset, 100)}`;
-      if (type === 120) { // Our writer uses local PAX records only for long member paths.
-        const record = tar.toString('utf8', start, start + size);
-        if (pax || !/^\d+ path=package\/[^\n]+\n$/u.test(record) || record.includes('path=package/package.json\n')) break;
-        pax = true;
-      } else {
-        if (name === 'package/package.json') {
-          if (pax || manifest !== undefined || (type !== 0 && type !== 48) || size > 1024 * 1024) break;
-          manifest = JSON.parse(tar.toString('utf8', start, start + size));
-        }
-        pax = false;
-      }
-      offset = next;
-    }
+    const manifest = readTarPackageManifest(path, sha256);
+    if (manifest.name === packageName && manifest.version === version) return manifest;
   } catch {
     // Do not print archive contents or parser errors (configuration can contain secrets).
   }
   throw new InitError('TARBALL_MANIFEST_INVALID', `init: ${packageName} ${version} 的归档根清单无法核验`, '请取得完整的交付包，核对包名、版本和摘要后重试。');
+}
+
+function readIncomingExtensions(paths, baseVersion) {
+  const incoming = new Map();
+  if (!Array.isArray(paths)) return incoming;
+  for (const extPath of paths) {
+    if (typeof extPath !== 'string' || extPath === '') continue;
+    let manifest;
+    try {
+      manifest = readTarPackageManifest(extPath);
+    } catch {
+      throw new InitError('TARBALL_MANIFEST_INVALID', `init: 扩展归档 ${basename(extPath)} 的根清单无法核验`, '请取得完整的交付包后重试。');
+    }
+    if (!manifest.name.startsWith('@heluo/forge-') || manifest.name === ENTRY_PACKAGE || manifest.name === ENGINEERING_PACKAGE) {
+      throw new InitError('TARBALL_MANIFEST_INVALID', `init: 无效的扩展包名 ${manifest.name}`, '请取得完整的交付包后重试。');
+    }
+    if (!grantsFoundationPeer(manifest, baseVersion)) {
+      throw new InitError('EXTENSION_VERSION_MISMATCH', `init: 交付的 ${manifest.name} 不依赖此次交付的底座 ${baseVersion}`, '请使用与企业底座同批构建的扩展包。');
+    }
+    incoming.set(manifest.name, { path: extPath, manifest, version: manifest.version });
+  }
+  return incoming;
 }
 
 function foundationOf(manifest) {
@@ -2358,6 +2386,20 @@ function grantsFoundationPeer(manifest, version) {
     && manifest.optionalDependencies?.[ENTRY_PACKAGE] === undefined;
 }
 
+function retireStandaloneExtensions(profile, retired) {
+  if (!Array.isArray(retired) || retired.length === 0) return;
+  const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  const retiredSet = new Set(retired);
+  if (Array.isArray(manifest.dsh?.profile?.bundles)) {
+    manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((name) => !retiredSet.has(name));
+  }
+  if (manifest.dependencies && typeof manifest.dependencies === 'object') {
+    for (const name of retired) delete manifest.dependencies[name];
+  }
+  writeAtomicContents(profile.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  profile.manifest = manifest;
+}
+
 function xiaoyuanSelectionOf(manifest, index) {
   const bundles = manifest.dsh?.profile?.bundles ?? [];
   if (!Array.isArray(bundles)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
@@ -2468,7 +2510,7 @@ async function completeDesktopXiaoyuan({ profile, plan, exec, launch, env, verif
   }
 }
 
-function checkFoundationSelection(profile, { version, writesBase = false, engineeringPlan = null }) {
+function checkFoundationSelection(profile, { version, writesBase = false, engineeringPlan = null, incomingExtensions = null, retiredOut = null } = {}) {
   const { dependencies = {} } = profile.manifest;
   const selected = profile.manifest.dsh?.profile?.bundles ?? [];
   if (!Array.isArray(selected)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
@@ -2493,12 +2535,19 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
     throw verifyFailure(`选中的 ${ENGINEERING_PACKAGE} 不依赖底座 ${version}`);
   }
   const standalone = selectedForge.filter((name) => name !== ENTRY_PACKAGE && name !== ENGINEERING_PACKAGE);
+  const activeStandalone = [];
   for (const name of standalone) {
-    if (!Object.hasOwn(dependencies, name) || !grantsFoundationPeer(installedManifestOf(profile, name), version)) {
+    const incoming = incomingExtensions?.has(name) === true;
+    const currentValid = Object.hasOwn(dependencies, name) && grantsFoundationPeer(installedManifestOf(profile, name), version);
+    if (incoming || currentValid) {
+      activeStandalone.push(name);
+    } else if (Array.isArray(retiredOut)) {
+      retiredOut.push(name);
+    } else {
       throw new InitError('EXTENSION_VERSION_MISMATCH', `init: 选中的 ${name} 不依赖此次交付的底座 ${version}`, '先由管理员关闭不匹配的扩展，或使用完整同批交付；本次不更改选择。');
     }
   }
-  return standalone;
+  return activeStandalone;
 }
 
 async function verifyFoundationHost(exec, launch, env, foundation) {
@@ -2955,7 +3004,7 @@ function verifyRetainedPackage(profile, plan, selection, foundation, { requireAr
   }
 }
 
-async function installFoundation({ activePlans, recovery, packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines }) {
+async function installFoundation({ activePlans, recovery, extensionWrites = [], packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines }) {
   // 回滚要把清单还原成进入本次安装时的字节：成员 link 的重建会重排键序与缩进。
   const manifestAtEntry = readFileSync(profile.manifestPath);
   const identities = new Map();
@@ -2964,14 +3013,26 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
   const add = ['plugin', '--profile', profile.name, 'add'];
   try {
     // Give native pnpm the complete peer set in a single package operation.
-    const install = await packageStep([...add, ...recovery.map(({ plan }) => plan.bundle.tarballPath)], 'INSTALL_FAILED');
+    const installArgs = [
+      ...add,
+      ...recovery.map(({ plan }) => plan.bundle.tarballPath),
+      ...extensionWrites.map((ext) => ext.path),
+      ...(extensionWrites.length > 0 ? ['--offline'] : []),
+    ];
+    const install = await packageStep(installArgs, 'INSTALL_FAILED');
     if (install.code !== 0) {
       throw new InitError('INSTALL_FAILED', `init: dsh plugin add 失败（退出码 ${install.code}）`, '停止目标 DSH，并检查宿主包管理日志后重试。');
     }
     lines.push('安装：受管组合 dsh 退出码 0');
     const current = profileSelection(profile);
-    const changed = new Set(recovery.map(({ plan }) => plan.packageName));
-    const newlyInstalled = new Set(recovery.filter(({ path }) => path === null).map(({ plan }) => plan.packageName));
+    const changed = new Set([
+      ...recovery.map(({ plan }) => plan.packageName),
+      ...extensionWrites.map((ext) => ext.manifest.name),
+    ]);
+    const newlyInstalled = new Set([
+      ...recovery.filter(({ path }) => path === null).map(({ plan }) => plan.packageName),
+      ...extensionWrites.filter((ext) => !before.bundles.includes(ext.manifest.name)).map((ext) => ext.manifest.name),
+    ]);
     const unchangedDependencies = ({ dependencies }) => Object.fromEntries(Object.entries(dependencies).filter(([name]) => !changed.has(name)));
     if (!isDeepStrictEqual(unchangedDependencies(current), unchangedDependencies(before))
       || !isDeepStrictEqual(current.bundles.filter((name) => !newlyInstalled.has(name)), before.bundles)) {
@@ -3750,9 +3811,24 @@ export async function runInit(input = {}) {
     const xiaoyuanPlan = foundation !== null && input.desktopXiaoyuan !== undefined
       ? planDesktopXiaoyuan(profile, input.desktopXiaoyuan, desktopArchiveDigest, release.version)
       : null;
+    const incomingExtensions = foundation === null ? new Map() : readIncomingExtensions(input.extensions, release.version);
+    const retiredStandalone = [];
     const standalone = foundation === null ? [] : checkFoundationSelection(xiaoyuanPlan?.profileForBase ?? profile, {
-      version: release.version, writesBase: enterprisePlan.needsWrite, engineeringPlan,
+      version: release.version,
+      writesBase: enterprisePlan.needsWrite,
+      engineeringPlan,
+      incomingExtensions,
+      ...(input.retireUnmatchedExtensions === true ? { retiredOut: retiredStandalone } : {}),
     });
+    const extensionWrites = [...incomingExtensions.values()].filter((ext) => {
+      const installed = installedVersionOf(profile, ext.manifest.name);
+      const selected = (profile.manifest.dsh?.profile?.bundles ?? []).includes(ext.manifest.name);
+      return installed !== ext.version || !selected;
+    });
+    if (retiredStandalone.length > 0 && !options.dryRun) {
+      retireStandaloneExtensions(profile, retiredStandalone);
+      lines.push(`扩展：已停用不再随包交付的旧扩展 ${retiredStandalone.join('、')}`);
+    }
     if (options.dryRun && (xiaoyuanPlan?.needsInstall || xiaoyuanPlan?.suspend)) {
       lines.push('dry-run：将核验随包小原AI助手，并按目标底座版本维护其安装和选择');
     }
@@ -3908,6 +3984,13 @@ export async function runInit(input = {}) {
         toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
         mark('toolchain');
       }
+      if (foundation !== null && extensionWrites.length > 0) {
+        const extResult = await runStep(cli, launch, ['plugin', '--profile', profile.name, 'add', ...extensionWrites.map((ext) => ext.path), '--offline'], INSTALL_TIMEOUT_MS, 'INSTALL_FAILED', { env });
+        if (extResult.code !== 0) {
+          throw new InitError('INSTALL_FAILED', `init: 附带扩展安装失败（退出码 ${extResult.code}）`, '停止目标 DSH，并检查宿主包管理日志后重试。');
+        }
+        lines.push(`扩展：已同批安装 ${extensionWrites.length} 个附带扩展`);
+      }
       if (foundation !== null && verifiedPackages.includes(ENGINEERING_PACKAGE)) {
         // 套件可能是此前用 dsh plugin add 原生装入的，没有成员链接；不补钉定，
         // 下面的核验会按设计拒绝就绪。这里只补链接，不补回执。
@@ -4058,7 +4141,7 @@ export async function runInit(input = {}) {
       if (oldDump === null) mark('before');
       prefetchDiscovery();
       const installed = await installFoundation({
-        activePlans, recovery, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
+        activePlans, recovery, extensionWrites, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
         verify: timed('verify', verify), readDump, oldDump: rollbackDump, provision: timed('provision', provision), foundation, lines,
       });
       // 工具链放在插件安装成功之后：插件失败回滚时不留工具链半成品；成功后再保证工具就绪。

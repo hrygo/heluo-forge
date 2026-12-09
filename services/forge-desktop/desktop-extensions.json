@@ -1,0 +1,15 @@
+{
+  "schema": "heluo-desktop-extensions/1",
+  "extensions": [
+    {
+      "role": "skills-manager",
+      "package": "@heluo/forge-plugin-skills-manager",
+      "enabled": true
+    },
+    {
+      "role": "experts",
+      "package": "@heluo/forge-plugin-experts",
+      "enabled": false
+    }
+  ]
+}

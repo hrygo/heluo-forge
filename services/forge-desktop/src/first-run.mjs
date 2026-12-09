@@ -866,6 +866,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
   const manageXiaoyuan = platform === 'win32' && profile === 'heluo-desktop'
     && typeof assets.manifestDigest === 'string' && capabilities.has('desktop-xiaoyuan') && capabilities.has('maintenance');
+  const supportsExtensions = capabilities.has('extensions');
   const outcome = await installer.runInit({
     ...(manageXiaoyuan ? { desktopXiaoyuan: assets.xiaoyuan ?? null } : {}),
     ...(profile === 'heluo-desktop' && capabilities.has('defer-iam-discovery') ? { deferIamDiscovery: true } : {}),
@@ -873,6 +874,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     // steps are timed: asked only of an installer that says it understands them.
     ...(capabilities.has('defer-cli') ? { deferCli: true } : {}),
     ...(capabilities.has('timings') ? { timings: true } : {}),
+    ...(supportsExtensions ? { extensions: assets.extensions ?? [], retireUnmatchedExtensions: true } : {}),
     argv: ['--release', assets.pluginDirectory, '--profile', profile, '--dsh', dsh, ...flags, '--json'],
     env,
     exec,
@@ -916,7 +918,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
       || (hasEngineering && !preserved && suite?.artifact?.identity !== 'confirmed')))) {
     fail('FIRST_RUN_FOUNDATION_UNVERIFIED', 'the installer did not verify the selected Foundation, its artifact, and the pinned host; the first run is incomplete');
   }
-  if (!assets.extensions?.length) return outcome;
+  if (!assets.extensions?.length || supportsExtensions) return outcome;
   const extensions = await exec(dsh, ['plugin', '--profile', profile, 'add', ...assets.extensions, '--offline'], {
     env,
     timeout: 180_000,
