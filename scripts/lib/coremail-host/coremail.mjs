@@ -126,7 +126,7 @@ function managedCommand(installation, home, trust) {
   };
 }
 
-async function offerConnection(ctx, { agent, signal, currentScope, command, common, probe, activeRef, publishClient }) {
+async function offerConnection(ctx, { agent, signal, currentScope, command, common, probe, activeRef, publishClient, repair = false }) {
   const proof = await probe();
   if (!proof || !currentScope() || !Number.isFinite(proof.expiresAt) || proof.expiresAt <= Date.now()) return false;
   const begin = new AbortController();
@@ -169,8 +169,10 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
           await command('deactivate', {
             active_install: activeRef, owner: common.owner, activation_request_id: checkId, timeout_ms: 10_000,
           }).catch(() => {});
-          finish(true);
-          return;
+          if (activated.mailbox !== 'login_required') {
+            finish(true);
+            return;
+          }
         }
       } catch (error) {
         if (setupSignal.aborted) return;
@@ -180,7 +182,7 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
   };
   const mount = {
     agent, current,
-    describe: () => ({ setup: true, ...(link ? { url: link, expiresAt } : pending ? { pending: true } : {}) }),
+    describe: () => ({ setup: true, ...(repair ? { repair: true } : {}), ...(link ? { url: link, expiresAt } : pending ? { pending: true } : {}) }),
     act(action) {
       if (action === 'resume' && !link) return false;
       if (action !== 'connect') {
@@ -277,8 +279,8 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
     return result.state === 'reachable' && (!shared || sameRef(selected, result[target])) && typeof result.proof === 'string'
       ? { scope, expiresAt: result.expires_at, token: result.proof } : null;
   };
-  const connect = () => offerConnection(ctx, { agent, signal, currentScope, command, common, probe,
-    activeRef: installation.activeRef, publishClient });
+  const connect = ({ repair = false } = {}) => offerConnection(ctx, { agent, signal, currentScope, command, common, probe,
+    activeRef: installation.activeRef, publishClient, repair });
   if (!ref) {
     if (status.state !== 'prepared') return false;
     if (agent) return connect();
@@ -309,6 +311,10 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
     signal, requestId: heldRequest, readScope: currentScope, probe,
     async acquire(_scope, proof, { requestId }) {
       const value = await acquire(requestId, proof);
+      if (shared && agent && value.mailbox === 'login_required') {
+        await release(requestId).catch(() => {});
+        throw Object.assign(new Error('Coremail login required'), { code: 'MANAGED_LOGIN_REQUIRED' });
+      }
       return { scope, requestId, owned: true, healthy: healthy(value), value,
         proofExpiresAt: proof.expiresAt };
     },
@@ -352,6 +358,9 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
           const proof = await probe();
           if (!proof || !current()) return;
           const next = await acquire(randomUUID(), proof, value.grant);
+          if (shared && agent && next.mailbox === 'login_required') {
+            throw Object.assign(new Error('Coremail login required'), { code: 'MANAGED_LOGIN_REQUIRED' });
+          }
           if (!current() || !healthy(next) || !refreshProof(proof)) return;
           const replaced = mount && (next.grant !== value.grant || next.instance.id !== value.instance.id);
           if (replaced) {
@@ -374,7 +383,9 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
     },
     release: () => release(heldRequest),
   }).catch((error) => {
-    if (shared && agent && error.code === 'MANAGED_CONSENT_REQUIRED' && currentScope()) return connect();
+    if (shared && agent && (error.code === 'MANAGED_CONSENT_REQUIRED' || error.code === 'MANAGED_LOGIN_REQUIRED') && currentScope()) {
+      return connect({ repair: error.code === 'MANAGED_LOGIN_REQUIRED' });
+    }
     throw error;
   });
 }
