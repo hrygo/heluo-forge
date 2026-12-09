@@ -859,7 +859,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
   // 桌面专用项不是命令行参数：CLI 登记、登录 PATH 判定、等待 IAM 的首启、延后登记与分步计时。
-  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'timings']);
+  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'timings', 'desktop-xiaoyuan']);
   const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
   assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
@@ -2417,7 +2417,7 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
       if (rejectNext.delete(args[4])) return { code: 1, stdout: '', stderr: 'simulated add refusal' };
       if (args[3] === 'add') {
         const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
-        for (const path of args.slice(4)) {
+        for (const path of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
           const delivery = deliveries.get(path);
           assert.ok(delivery, 'installs a known input or the recorded rollback tarball');
           const { manifest: packageManifest, cliEntry } = delivery;
@@ -2721,6 +2721,142 @@ function runWithDesktopArchive(fx, release, ...flags) {
 function desktopArchive(fx, digest, component, release) {
   return join(fx.home, '.dsh', 'enterprise-archives', digest.slice(0, 12), component, basename(release.tarballPath));
 }
+
+const DESKTOP_XIAOYUAN = '@heluo/forge-plugin-xiaoyuan';
+
+function desktopXiaoyuanFixture(t) {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const readProfile = () => JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  const installedDir = (name) => join(fx.profileDir, 'node_modules', name);
+  const readInstalled = (name) => {
+    const file = join(installedDir(name), 'package.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+  };
+  fx.dump(() => {
+    const version = readInstalled(ENTRY_PACKAGE)?.version;
+    const selected = readProfile().dsh.profile.bundles.includes(DESKTOP_XIAOYUAN);
+    const gate = [
+      '- id: heluo-xiaoyuan-gate',
+      '  name: cordis:group',
+      '  group: true',
+      '  inject:',
+      '    forgeEnterpriseBase: true',
+      `    forgeEnterpriseBase@${version}: true`,
+      '  config:',
+      '    - id: heluo-xiaoyuan',
+      `      name: '${DESKTOP_XIAOYUAN}'`,
+      '',
+    ].join('\n');
+    return foundationDump({ version }) + (selected ? gate : '');
+  });
+  function delivery(version, desktopArchiveDigest) {
+    const root = join(fx.root, version);
+    const base = { ...writeFoundationRelease(root, { version }), desktopArchiveDigest };
+    const manifest = {
+      name: DESKTOP_XIAOYUAN, version, peerDependencies: { [ENTRY_PACKAGE]: version },
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    };
+    const body = writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) }]);
+    const tarballPath = join(root, 'xiaoyuan.tgz');
+    writeFileSync(tarballPath, body);
+    const xiaoyuan = { tarballPath, version, sha256: sha256File(tarballPath) };
+    const stagedPath = desktopArchive(fx, desktopArchiveDigest, 'xiaoyuan-plugin', xiaoyuan);
+    fx.deliveries.set(stagedPath, { manifest });
+    fx.deliveries.set(desktopArchive(fx, desktopArchiveDigest, 'enterprise-plugin', base), base);
+    return { base, xiaoyuan, stagedPath, manifest };
+  }
+  const run = ({ base, xiaoyuan }, ...flags) => {
+    fx.useInstaller((input) => runInit({ ...input, desktopArchiveDigest: base.desktopArchiveDigest, desktopXiaoyuan: xiaoyuan }));
+    return fx.run(base, '--maintenance', ...flags);
+  };
+  const select = () => {
+    const manifest = readProfile();
+    manifest.dsh.profile.bundles.splice(0, 0, DESKTOP_XIAOYUAN);
+    writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+  };
+  return { ...fx, delivery, run, readProfile, readInstalled, select, installedDir };
+}
+
+test('managed desktop Xiaoyuan installs disabled, retains the matching installation on retries', async (t) => {
+  const fx = desktopXiaoyuanFixture(t);
+  const packageDelivery = fx.delivery('0.2.0', 'a'.repeat(64));
+  assert.equal((await fx.run(packageDelivery, '--dry-run')).result.status, 'dry-run');
+  assert.deepEqual(fx.packageCalls, []);
+
+  const setup = await fx.run(packageDelivery);
+  assert.equal(setup.result.status, 'installed', JSON.stringify(setup.result));
+  assert.deepEqual(setup.result.xiaoyuan, { status: 'installed', version: '0.2.0', enabled: false });
+  assert.equal(fx.readProfile().dependencies[DESKTOP_XIAOYUAN], `file:${packageDelivery.stagedPath}`);
+  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+  assert.deepEqual(fx.readInstalled(DESKTOP_XIAOYUAN), packageDelivery.manifest);
+  assert.equal(fx.packageCalls.length, 2);
+  fx.select();
+  assert.deepEqual((await fx.run(packageDelivery)).result.xiaoyuan, { status: 'already-installed', version: '0.2.0', enabled: true });
+  assert.equal(fx.packageCalls.length, 2);
+  await fx.verify();
+});
+
+for (const enabled of [false, true]) {
+  test(`managed desktop Xiaoyuan upgrades the same name and preserves the ${enabled ? 'enabled' : 'disabled'} selection`, async (t) => {
+    const fx = desktopXiaoyuanFixture(t);
+    const old = fx.delivery('0.2.0', 'a'.repeat(64));
+    assert.equal((await fx.run({ base: old.base })).code, 0);
+    const prior = fx.readProfile();
+    prior.dependencies[DESKTOP_XIAOYUAN] = `file:${old.xiaoyuan.tarballPath}`;
+    const pluginDir = fx.installedDir(DESKTOP_XIAOYUAN);
+    mkdirSync(pluginDir, { recursive: true });
+    writeFileSync(join(pluginDir, 'package.json'), JSON.stringify(old.manifest));
+    writeFileSync(fx.manifestPath, JSON.stringify(prior));
+    if (enabled) fx.select();
+    const selection = fx.readProfile().dsh.profile.bundles;
+    const userConfig = join(fx.profileDir, 'cordis.patch.yml');
+    writeFileSync(userConfig, '# user settings\n[]\n');
+
+    const next = fx.delivery('0.2.1', 'b'.repeat(64));
+    const upgraded = await fx.run(next);
+    assert.equal(upgraded.result.status, 'installed', JSON.stringify(upgraded.result));
+    assert.deepEqual(upgraded.result.xiaoyuan, { status: 'installed', version: '0.2.1', enabled });
+    assert.deepEqual(fx.readProfile().dsh.profile.bundles, selection);
+    assert.deepEqual(fx.readInstalled(DESKTOP_XIAOYUAN), next.manifest);
+    assert.equal(readFileSync(userConfig, 'utf8'), '# user settings\n[]\n');
+    await fx.verify();
+  });
+}
+
+test('managed desktop Xiaoyuan upgrade failure leaves the new base ready and the incompatible optional bundle off', async (t) => {
+  const fx = desktopXiaoyuanFixture(t);
+  assert.equal((await fx.run(fx.delivery('0.2.0', 'a'.repeat(64)))).code, 0);
+  fx.select();
+  const next = fx.delivery('0.2.1', 'b'.repeat(64));
+  fx.rejectNext.add(next.stagedPath);
+  const upgraded = await fx.run(next);
+  assert.equal(upgraded.result.status, 'installed', JSON.stringify(upgraded.result));
+  assert.deepEqual(upgraded.result.xiaoyuan, { status: 'failed', code: 'XIAOYUAN_INSTALL_FAILED', enabled: false });
+  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+  assert.equal(fx.readInstalled(ENTRY_PACKAGE).version, '0.2.1');
+  assert.equal(fx.readInstalled(DESKTOP_XIAOYUAN).version, '0.2.0');
+  await fx.verify();
+
+  const retry = await fx.run(next);
+  assert.deepEqual(retry.result.xiaoyuan, { status: 'installed', version: '0.2.1', enabled: true });
+  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [DESKTOP_XIAOYUAN, ENTRY_PACKAGE]);
+  await fx.verify();
+});
+
+test('managed desktop Xiaoyuan retries interrupted first-time installation without turning it on', async (t) => {
+  const fx = desktopXiaoyuanFixture(t);
+  const delivery = fx.delivery('0.2.0', 'a'.repeat(64));
+  assert.equal((await fx.run(delivery)).code, 0);
+  // The native add has selected the bundle but the desktop installer has not
+  // yet restored the selection saved before it ran.
+  fx.select();
+  writeFileSync(join(fx.profileDir, '.heluo-xiaoyuan-pending-selection.json'), JSON.stringify({
+    digest: delivery.base.desktopArchiveDigest, index: -1,
+  }));
+  const retried = await fx.run(delivery);
+  assert.deepEqual(retried.result.xiaoyuan, { status: 'installed', version: '0.2.0', enabled: false });
+  assert.deepEqual(fx.readProfile().dsh.profile.bundles, [ENTRY_PACKAGE]);
+});
 
 test('desktop archive keeps only the tarball through an IAM failure, retry and secret consumption', async (t) => {
   let discoveryDown = true;

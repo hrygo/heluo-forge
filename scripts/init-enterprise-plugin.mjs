@@ -38,6 +38,7 @@ export const ENTRY_PACKAGE = '@heluo/forge-enterprise-bundle';
 export const ENGINEERING_PACKAGE = '@heluo/forge-engineering-bundle';
 const DEVOPS_PACKAGE = '@heluo/forge-plugin-devops';
 const GITEE_PACKAGE = '@heluo/forge-plugin-gitee';
+const XIAOYUAN_PACKAGE = '@heluo/forge-plugin-xiaoyuan';
 const ENGINEERING_MEMBERS = [DEVOPS_PACKAGE, GITEE_PACKAGE];
 /**
  * 成员包在 profile 依赖里的写法：链接到套件归档自带的同名副本。裸包名由解析器解析，
@@ -151,7 +152,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
@@ -1309,6 +1310,8 @@ function verificationPoints(profile, packages = [ENTRY_PACKAGE], foundation = nu
 /** 安装时刻留存的制品证据文件名；只放在 profile 目录下，不进 profile 清单。 */
 export const INSTALL_RECORD_FILE = '.heluo-enterprise-install.json';
 export const ENGINEERING_INSTALL_RECORD_FILE = '.heluo-engineering-install.json';
+const XIAOYUAN_INSTALL_RECORD = '.heluo-xiaoyuan-install.json';
+const XIAOYUAN_PENDING_SELECTION = '.heluo-xiaoyuan-pending-selection.json';
 const CLI_TARGET_FILE = '.heluo-iam-cli-target.json';
 
 const installedPackageDir = (profile, packageName = ENTRY_PACKAGE) => join(profile.dir, 'node_modules', ...packageName.split('/'));
@@ -1757,6 +1760,7 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
   gate('heluo-engineering-gate', 'heluo-engineering-ui', ENGINEERING_PACKAGE, engineering);
   gate('heluo-devops-gate', 'forge-devops', DEVOPS_PACKAGE, engineering || standalone.includes(DEVOPS_PACKAGE));
   gate('heluo-gitee-gate', 'heluo-gitee', GITEE_PACKAGE, engineering || standalone.includes(GITEE_PACKAGE));
+  if (standalone.includes(XIAOYUAN_PACKAGE)) gate('heluo-xiaoyuan-gate', 'heluo-xiaoyuan', XIAOYUAN_PACKAGE, true);
   const credentials = roots.find((row) => rowId(row) === 'heluo-credentials-keychain');
   return { credentialStoreUsesDefaults: credentials?.hasCustomConfig === false };
 }
@@ -2158,6 +2162,115 @@ function grantsFoundationPeer(manifest, version) {
     && manifest?.peerDependenciesMeta?.[ENTRY_PACKAGE]?.optional !== true
     && manifest.dependencies?.[ENTRY_PACKAGE] === undefined
     && manifest.optionalDependencies?.[ENTRY_PACKAGE] === undefined;
+}
+
+function xiaoyuanSelectionOf(manifest, index) {
+  const bundles = manifest.dsh?.profile?.bundles ?? [];
+  if (!Array.isArray(bundles)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
+  const selected = bundles.filter((name) => name !== XIAOYUAN_PACKAGE);
+  if (index >= 0) selected.splice(index, 0, XIAOYUAN_PACKAGE);
+  if (isDeepStrictEqual(selected, bundles)) return manifest;
+  return { ...manifest, dsh: { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: selected } } };
+}
+
+function setDesktopXiaoyuanSelection(profile, index) {
+  if (!lstatSync(profile.manifestPath).isFile()) throw verifyFailure('无法安全更新小原AI助手的 profile 选择');
+  const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  const next = xiaoyuanSelectionOf(manifest, index);
+  if (next !== manifest) writeAtomicContents(profile.manifestPath, `${JSON.stringify(next, null, 2)}\n`);
+}
+
+function planDesktopXiaoyuan(profile, delivery, digest, baseVersion) {
+  const bundles = profile.manifest.dsh?.profile?.bundles ?? [];
+  if (!Array.isArray(bundles) || bundles.filter((name) => name === XIAOYUAN_PACKAGE).length > 1) return null;
+  const index = bundles.indexOf(XIAOYUAN_PACKAGE);
+  const pendingPath = join(profile.dir, XIAOYUAN_PENDING_SELECTION);
+  const pending = readJsonFileIfPresent(pendingPath);
+  const resuming = pending?.digest === digest && Number.isSafeInteger(pending.index) && pending.index >= -1;
+  let bundle = null;
+  let code;
+  if (delivery !== null) {
+    try {
+      const { tarballPath, sha256, version } = delivery;
+      if (typeof tarballPath !== 'string' || !isAbsolute(tarballPath) || !tarballPath.endsWith('.tgz')
+        || typeof version !== 'string' || !SHA256.test(sha256 ?? '')) {
+        throw new InitError('XIAOYUAN_ARCHIVE_INVALID', 'init: 小原AI助手归档无效');
+      }
+      const packageManifest = archiveManifest(tarballPath, XIAOYUAN_PACKAGE, version, sha256);
+      if (!grantsFoundationPeer(packageManifest, baseVersion) || !packageManifest.dsh?.bundle) {
+        throw new InitError('XIAOYUAN_VERSION_MISMATCH', 'init: 随包小原AI助手与企业底座不匹配');
+      }
+      bundle = { tarballPath, tarballName: basename(tarballPath), sha256, version, packageManifest, bytes: statSync(tarballPath).size };
+    } catch (error) {
+      if (!(error instanceof InitError) && typeof error?.code !== 'string') throw error;
+      code = error.code === 'XIAOYUAN_VERSION_MISMATCH' ? error.code : 'XIAOYUAN_ARCHIVE_INVALID';
+    }
+  }
+  const compatible = Object.hasOwn(profile.manifest.dependencies ?? {}, XIAOYUAN_PACKAGE)
+    && grantsFoundationPeer(installedManifestOf(profile, XIAOYUAN_PACKAGE), baseVersion);
+  const needsInstall = bundle !== null && (resuming || !compatible
+    || artifactIdentityOf(profile, bundle, XIAOYUAN_PACKAGE, XIAOYUAN_INSTALL_RECORD).identity !== 'confirmed');
+  const suspend = index >= 0 && (!compatible || needsInstall || resuming);
+  if (bundle === null && !suspend && code === undefined) return null;
+  return {
+    bundle, needsInstall, suspend, code, pendingPath, digest,
+    index: resuming ? pending.index : index,
+    profileForBase: suspend ? { ...profile, manifest: xiaoyuanSelectionOf(profile.manifest, -1) } : profile,
+  };
+}
+
+function prepareDesktopXiaoyuan(profile, plan) {
+  if (plan === null) return;
+  if (plan.needsInstall) {
+    try {
+      // Native add can select a new bundle. Persist the user's actual preference
+      // before the first write so even an interrupted add resumes with it.
+      writeAtomicContents(plan.pendingPath, `${JSON.stringify({ digest: plan.digest, index: plan.index })}\n`);
+    } catch (error) {
+      if (typeof error?.code !== 'string') throw error;
+      plan.code = 'XIAOYUAN_SELECTION_WRITE_FAILED';
+      plan.needsInstall = false;
+    }
+  }
+  if (plan.suspend) setDesktopXiaoyuanSelection(profile, -1);
+}
+
+async function completeDesktopXiaoyuan({ profile, plan, exec, launch, env, verify, lines, warnings }) {
+  if (plan === null) return {};
+  const failure = (code) => {
+    warnings.push(`小原AI助手安装未完成（${code}），可核对随包插件后重试。`);
+    return { xiaoyuan: { status: 'failed', code, enabled: profileAligned(profile, XIAOYUAN_PACKAGE).bundles } };
+  };
+  if (plan.code !== undefined) return failure(plan.code);
+  if (plan.bundle === null) return failure('XIAOYUAN_VERSION_MISMATCH');
+  const enabled = plan.index >= 0;
+  if (!plan.needsInstall) return { xiaoyuan: { status: 'already-installed', version: plan.bundle.version, enabled } };
+
+  try {
+    const bundle = { ...plan.bundle };
+    bundle.tarballPath = stageDesktopArchive(profile.dshHome, plan.digest, 'xiaoyuan-plugin', bundle);
+    const result = await runStep(exec, launch, [
+      'plugin', '--profile', profile.name, 'add', bundle.tarballPath, '--offline', '--ignore-scripts',
+    ], INSTALL_TIMEOUT_MS, 'XIAOYUAN_INSTALL_FAILED', { env });
+    if (result.code !== 0) throw new InitError('XIAOYUAN_INSTALL_FAILED', 'init: DSH 离线安装小原AI助手失败');
+    setDesktopXiaoyuanSelection(profile, -1);
+    verifiedInstalledPackage(profile, { packageName: XIAOYUAN_PACKAGE, bundle, selected: false, needsWrite: true }, profileSelection(profile));
+    if (enabled) {
+      setDesktopXiaoyuanSelection(profile, plan.index);
+      await verify();
+    }
+    if (writeInstallRecord(profile, bundle, XIAOYUAN_PACKAGE, XIAOYUAN_INSTALL_RECORD) === null) {
+      throw new InitError('XIAOYUAN_EVIDENCE_FAILED', 'init: 无法写入小原AI助手安装证据');
+    }
+    unlinkSync(plan.pendingPath);
+    lines.push(`小原AI助手：已安装 ${bundle.version}，已${enabled ? '开启' : '关闭'}`);
+    return { xiaoyuan: { status: 'installed', version: bundle.version, enabled } };
+  } catch (error) {
+    if (!(error instanceof InitError) && typeof error?.code !== 'string') throw error;
+    // The native operation may already have selected the bundle.
+    setDesktopXiaoyuanSelection(profile, -1);
+    return failure(error instanceof InitError && error.code.startsWith('XIAOYUAN_') ? error.code : 'XIAOYUAN_INSTALL_UNVERIFIED');
+  }
 }
 
 function checkFoundationSelection(profile, { version, writesBase = false, engineeringPlan = null }) {
@@ -3155,6 +3268,9 @@ export async function runInit(input = {}) {
       throw new InitError('BAD_ARGUMENT', 'init: desktopArchiveDigest 须为员工交付清单的 SHA-256 摘要');
     }
     const options = parseArgs(argv);
+    if (input.desktopXiaoyuan !== undefined && (options.profile !== 'heluo-desktop' || desktopArchiveDigest === undefined || !options.maintenance)) {
+      throw new InitError('BAD_ARGUMENT', 'init: 小原AI助手随包装配仅用于桌面壳维护 heluo-desktop');
+    }
     if (retainSecretSource && (desktopArchiveDigest === undefined || options.profile !== 'heluo-desktop')) {
       throw new InitError('BAD_ARGUMENT', 'init: 仅桌面壳核验的系统安装包可保留 IAM 密钥交付文件');
     }
@@ -3361,15 +3477,25 @@ export async function runInit(input = {}) {
       || readInstallRecord(profile)?.forgeEnterprise !== undefined)) {
       throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
     }
-    const standalone = foundation === null ? [] : checkFoundationSelection(profile, {
+    const xiaoyuanPlan = foundation !== null && input.desktopXiaoyuan !== undefined
+      ? planDesktopXiaoyuan(profile, input.desktopXiaoyuan, desktopArchiveDigest, release.version)
+      : null;
+    const standalone = foundation === null ? [] : checkFoundationSelection(xiaoyuanPlan?.profileForBase ?? profile, {
       version: release.version, writesBase: enterprisePlan.needsWrite, engineeringPlan,
     });
+    if (options.dryRun && (xiaoyuanPlan?.needsInstall || xiaoyuanPlan?.suspend)) {
+      lines.push('dry-run：将核验随包小原AI助手，并按目标底座版本维护其安装和选择');
+    }
     if (foundation !== null && engineeringPlan === null && profile.manifest.dsh?.profile?.bundles?.includes(ENGINEERING_PACKAGE)) {
       verifiedPackages.push(ENGINEERING_PACKAGE);
     }
-    const verify = () => verifyInstall({
-      exec: cli, launch, profile, lines, packages: verifiedPackages, foundation, version: release.version, standalone,
+    const verify = (selected = standalone) => verifyInstall({
+      exec: cli, launch, profile, lines, packages: verifiedPackages, foundation, version: release.version, standalone: selected,
       ...(foundation === null ? {} : { env }),
+    });
+    const completeXiaoyuan = () => completeDesktopXiaoyuan({
+      profile, plan: xiaoyuanPlan, exec: cli, launch, env, lines, warnings,
+      verify: () => verify([...standalone, XIAOYUAN_PACKAGE]),
     });
     const mayWaitForIam = input.deferIamDiscovery === true && profile.name === 'heluo-desktop' && foundation !== null;
     const provision = async (onCredentialWrite) => {
@@ -3502,6 +3628,7 @@ export async function runInit(input = {}) {
         const current = profileSelection(profile);
         for (const plan of activePlans) verifyRetainedPackage(profile, plan, current, foundation);
       }
+      prepareDesktopXiaoyuan(profile, xiaoyuanPlan);
       prefetchDiscovery();
       if (toolchainWanted) {
         toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
@@ -3525,6 +3652,7 @@ export async function runInit(input = {}) {
         refusal.next = `安装记录未改动；凭据状态未确认。请管理员核对凭据及交付文件，核对前不要移除维护锁 ${basename(foundationLockPath(profile))} 或启动该 profile。`;
         throw refusal;
       }
+      const xiaoyuan = await completeXiaoyuan();
       const waitingForIam = secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
@@ -3546,6 +3674,7 @@ export async function runInit(input = {}) {
           artifact: { ...artifact, identity: enterprisePlan.identity.identity },
           ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),
           ...engineeringResultOf(engineeringPlan?.identity?.identity),
+          ...xiaoyuan,
           ...(toolchain === null ? {} : { toolchain }),
           ...soFar(),
         },
@@ -3622,8 +3751,8 @@ export async function runInit(input = {}) {
         if (result.code !== 0) throw verifyFailure('无法在写入前读取目标 profile 的有效配置');
         return result.stdout;
       };
-      const oldDump = await readDump();
-      mark('before');
+      const oldDump = xiaoyuanPlan?.suspend ? null : await readDump();
+      if (oldDump !== null) mark('before');
       if (options.pnpmFromHost) lines.push(PNPM_FROM_HOST_LINE);
       const storeFailure = () => new InitError('PROFILE_STORE_MISMATCH', 'init: 受管安装的目标 profile 使用另一 pnpm store；未清理 node_modules', '退出目标宿主后使用创建该 profile 的 pnpm/store，或由管理员先核验并修复 profile。');
       if (preflight?.verdict === 'mismatch') throw storeFailure();
@@ -3635,16 +3764,21 @@ export async function runInit(input = {}) {
       // Preserve the old target on failed preflight; no package write (including
       // rollback) may start until the previous registration has been withdrawn.
       await withdrawCliForUpdate();
+      prepareDesktopXiaoyuan(profile, xiaoyuanPlan);
+      const rollbackSelection = xiaoyuanPlan?.suspend ? profileSelection(profile) : before;
+      const rollbackDump = oldDump ?? await readDump();
+      if (oldDump === null) mark('before');
       prefetchDiscovery();
       const installed = await installFoundation({
-        activePlans, recovery, packageStep: timed('install', packageStep), profile, before, verify: timed('verify', verify), readDump, oldDump,
-        provision: timed('provision', provision), foundation, lines,
+        activePlans, recovery, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
+        verify: timed('verify', verify), readDump, oldDump: rollbackDump, provision: timed('provision', provision), foundation, lines,
       });
       // 工具链放在插件安装成功之后：插件失败回滚时不留工具链半成品；成功后再保证工具就绪。
       if (toolchainWanted) {
         toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
         mark('toolchain');
       }
+      const xiaoyuan = await completeXiaoyuan();
       const waitingForIam = installed.secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
@@ -3665,6 +3799,7 @@ export async function runInit(input = {}) {
           artifact: { ...artifact, identity: installed.identities.get(ENTRY_PACKAGE).identity },
           ...(installed.secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: installed.secret.scopeDigest }),
           ...engineeringResultOf(installed.identities.get(ENGINEERING_PACKAGE)?.identity),
+          ...xiaoyuan,
           ...(toolchain === null ? {} : { toolchain }),
           ...soFar(),
         },

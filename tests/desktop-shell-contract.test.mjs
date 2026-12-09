@@ -261,10 +261,8 @@ test('every installer capability has a matching argument or desktop entry point'
     maintenance: [...base, '--maintenance'],
     'preserve-engineering-state': [...base, '--engineering', '/engineering', '--preserve-engineering-state'],
   };
-  // The last five are desktop entry points, not arguments: CLI registration, the
-  // login PATH verdict, a first run that waits for IAM, a launcher left for the
-  // shell, and step timings.
-  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings']);
+  // Desktop entry points also cover deferred IAM, CLI registration, timings, and optional Xiaoyuan.
+  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan']);
   assert.equal(typeof repairCli, 'function', 'desktop CLI registration provides a repair entry point');
   for (const [capability, argv] of Object.entries(forms)) {
     const parsed = installerArgs(argv);

@@ -286,7 +286,7 @@ export function startShell(electron, options) {
         const needsUpdater = context.updater === null && typeof options.resolveUpdater === 'function';
         if (context.iamDisplayName === null || context.allowedHttpOrigin === null || needsUpdater) {
           try {
-            const { directory } = locateEnterpriseAssets({ candidates: assetsCandidates });
+            const { directory } = locateEnterpriseAssets({ candidates: assetsCandidates, platform });
             context.iamDisplayName ??= readDesktopPresentation(directory).iamDisplayName;
             context.allowedHttpOrigin ??= readDesktopIamPolicy(directory).allowedHttpOrigin;
             if (needsUpdater) context.updater = await options.resolveUpdater(directory);
@@ -518,7 +518,7 @@ export function startShell(electron, options) {
     const repair = Promise.resolve().then(async () => {
       const env = await ensureEnv();
       const profileDir = resolvedProfileDir();
-      const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+      const assets = locateEnterpriseAssets({ candidates: [candidate.directory], platform });
       if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
         fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
       }
@@ -553,7 +553,7 @@ export function startShell(electron, options) {
     if (context.quitting) return false;
     updateStatusStep(1);
     if (!requiresFirstRun()) return true;
-    const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+    const assets = locateEnterpriseAssets({ candidates: assetsCandidates, platform });
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.allowedHttpOrigin === null) {
       context.allowedHttpOrigin = readDesktopIamPolicy(assets.directory).allowedHttpOrigin;
@@ -584,7 +584,7 @@ export function startShell(electron, options) {
     // The installer is about to change the profile: any check made before it is spent.
     dropWorkspaceVerification();
     const finishing = initializeProfile({
-      assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
+      assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore, platform,
       cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
       loginPath: options.loginPath?.(),
     }).then(async (outcome) => {
@@ -1490,7 +1490,7 @@ export function startShell(electron, options) {
     context.resetRetryCount += 1;
     try {
       // Verify rebuild assets are intact before moving the existing profile or marker.
-      const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+      const assets = locateEnterpriseAssets({ candidates: assetsCandidates, platform });
       const env = await ensureEnv();
       if (options.preflightDesktopDelivery !== undefined) {
         const installer = await loadInstaller(assets.installerPath);
