@@ -484,12 +484,15 @@ window.__ModuleLoader__.load({
       const readSeq = React.useRef(0);
       const sessionEpoch = React.useRef(0);
 
-      React.useEffect(
-        () => () => {
+      React.useEffect(() => {
+        // StrictMode 会先卸载再挂载：清理里置 false，重挂时必须显式置回 true。
+        mounted.current = true;
+        return () => {
           mounted.current = false;
-        },
-        [],
-      );
+          // 卸载即换代：在途保存的回执到达后必须被丢弃，不得再 setState。
+          sessionEpoch.current += 1;
+        };
+      }, []);
 
       /**
        * 回填快照并清草稿。传了 `submitted` 就只清这次 POST 提交的键。
@@ -527,19 +530,22 @@ window.__ModuleLoader__.load({
       const load = React.useCallback(async () => {
         const seq = readSeq.current + 1;
         readSeq.current = seq;
+        // 新一轮读取即换代：刷新后到达的旧保存回执不得覆盖刚读回来的快照。
+        sessionEpoch.current += 1;
+        if (!mounted.current) return;
         setReading((previous) => (previous.snapshot === null ? { mode: 'loading', snapshot: null, reason: null } : previous));
         const url = CLI_ENDPOINT;
         try {
           const response = await fetch(url, { method: 'GET', headers: READ_HEADERS, credentials: 'same-origin' });
           const body = await readJson(response);
-          if (seq !== readSeq.current) return; // 迟到丢弃：旧响应不覆盖新状态
+          if (seq !== readSeq.current || !mounted.current) return; // 迟到或已卸载：都不更新状态
           if (body === null || typeof body !== 'object') {
             setReading({ mode: 'failed', snapshot: null, reason: 'GITEE_SNAPSHOT_FAILED' });
             return;
           }
           applySnapshot(body);
         } catch (error) {
-          if (seq !== readSeq.current) return;
+          if (seq !== readSeq.current || !mounted.current) return;
           setReading({ mode: 'failed', snapshot: null, reason: error?.name === 'AbortError' ? 'ENDPOINT_UNREACHABLE' : 'ENDPOINT_UNREACHABLE' });
         }
       }, []);
@@ -694,7 +700,7 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ revision: current.revision, fields }),
           });
           const body = await readJson(response);
-          if (epoch !== sessionEpoch.current) return; // 迟到丢弃：换代后不认旧回执
+          if (epoch !== sessionEpoch.current || !mounted.current) return; // 迟到或已卸载：不认旧回执
           if (response.status === 409) {
             setSaving({ state: 'conflict', at: new Date().toISOString(), applied: null });
             return; // 保留 staged：草稿不能因为冲突被清掉
@@ -727,7 +733,7 @@ window.__ModuleLoader__.load({
             applied,
           });
         } catch {
-          if (epoch !== sessionEpoch.current) return;
+          if (epoch !== sessionEpoch.current || !mounted.current) return;
           setSaving({ state: 'unavailable', at: new Date().toISOString(), applied: null });
         }
       }
