@@ -9,7 +9,6 @@
  * step will stage and are confirmed when the first installer is built.
  */
 import { spawn } from 'node:child_process';
-import { lookup as dnsLookup } from 'node:dns/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
@@ -21,7 +20,6 @@ import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
 import { isManagedDebSecretSource, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
-import { probeIam } from './iam-probe.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
@@ -31,8 +29,11 @@ import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { createRuntimePidStore } from './runtime-pid.mjs';
 import { startShell } from './shell.mjs';
-import { bundledPulsarEnvironment, childEnvironment, readLoginEnvironment } from './shell-env.mjs';
-import { createUpdater, readUpdateConfig, readWindowsInstallScope, windowsInstallerSpawnOptions } from './updater.mjs';
+import { bundledPulsarEnvironment, childEnvironment, createLoginEnvironment } from './shell-env.mjs';
+
+// The updater (`./updater.mjs`) and the IAM connectivity probe
+// (`./iam-probe.mjs`) are loaded where they are first needed — an update
+// setting read, a diagnosis run — and not on the way to the first frame.
 
 /**
  * The one profile the shell owns, under `$DSH_HOME/profiles/`. Not `web`: that
@@ -101,6 +102,26 @@ const orphanReclaim = createOrphanReclaimer({
   store: runtimePidStore,
 });
 
+/**
+ * The login shell's part of the environment of the app's children
+ * (`shell-env.mjs`). The shell's last answer is kept under the user data and
+ * used while it stands, so that a daily start does not wait for the shell.
+ * `HELUO_DESKTOP_REFRESH_ENV=1` has the shell asked whatever was kept — for
+ * whoever finds the terminal and the app disagreeing — and the answer is kept
+ * all the same.
+ */
+const LOGIN_ENVIRONMENT = createLoginEnvironment({
+  env: process.env,
+  cachePath: join(USER_DATA, 'shell-env-cache.bin'),
+  keyPath: join(USER_DATA, 'shell-env-cache.key'),
+  useCache: process.env.HELUO_DESKTOP_REFRESH_ENV !== '1',
+  ask: ([shell, ...args], { signal } = {}) => runCommand(shell, args, { timeout: 5_000, signal }),
+  onFailure: (failure) => SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', ...failure }),
+});
+// A probe of the login shell under way when the app is asked to leave is ended, not left behind.
+let loginProbe = null;
+electron.app.on('before-quit', () => loginProbe?.abort());
+
 /** The directory of the profile the shell installs into. The rule is the installer's own for `$DSH_HOME` (dshHomeOf): the two must change together. */
 function profileDirectory(env) {
   return resolve(env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'profiles', PROFILE);
@@ -148,6 +169,7 @@ function probeLocalService(timeoutMs = 2_000) {
 }
 
 async function resolveUpdater(trustedPackageDir) {
+  const { readUpdateConfig, detectWindowsInstallKind, createUpdater, readWindowsInstallScope, isDedicatedAppDir } = await import('./updater.mjs');
   const config = await readUpdateConfig(trustedPackageDir).catch(() => null);
   if (config === null) return null;
   return createUpdater({
@@ -168,27 +190,62 @@ async function resolveUpdater(trustedPackageDir) {
 
 async function main() {
   let resolvedEnv = null;
+  // The login shell's part of `resolvedEnv`, for whoever asks the shell again to say what changed.
+  let resolvedLayer = null;
+  // Where that part came from in this start: `cache`, `live` or `fallback`.
+  let envSource = null;
   let loginPathVerified = false;
   // The PATH a new terminal inherits, when the login shell could report one. It is the
   // only evidence that a directory already on it needs no startup edit; the installer
   // never guesses this from its own inherited environment.
   let loginPath = null;
-  async function environmentForChildren() {
-    // The window is already up while the login shell runs. Each attempt is
-    // bounded, so a shell profile that hangs, or waits on the network, holds
-    // the first child back for seconds rather than for as long as it takes.
-    const loginEnv = await readLoginEnvironment({
-      env: process.env,
-      ask: ([shell, ...args]) => runCommand(shell, args, { timeout: 5_000 }),
-      onFailure: (failure) => SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', ...failure }),
-    });
-    loginPathVerified = process.platform === 'win32' || Object.hasOwn(loginEnv, 'PATH');
-    loginPath = process.platform !== 'win32' && loginPathVerified && typeof loginEnv.PATH === 'string' ? loginEnv.PATH : null;
+
+  /**
+   * The environment of the app's children, once the login shell's part of it is had.
+   * The PATH a new terminal inherits is the one the shell reported, or the GUI's
+   * where the shell left it alone.
+   */
+  function childrenOf(layer, source) {
+    const terminalPath = source === 'fallback' ? undefined : layer.PATH ?? process.env.PATH;
+    loginPathVerified = process.platform === 'win32' || typeof terminalPath === 'string';
+    loginPath = process.platform !== 'win32' && typeof terminalPath === 'string' ? terminalPath : null;
     return {
-      ...childEnvironment(process.env, loginEnv, { prepend: [join(process.resourcesPath, BIN_DIR)] }),
+      ...childEnvironment(process.env, layer, { prepend: [join(process.resourcesPath, BIN_DIR)] }),
       ...primaryRuntimeVariable(process.resourcesPath),
       ...bundledPulsarEnvironment(process.resourcesPath),
     };
+  }
+  async function environmentForChildren() {
+    // The window is already up while the login shell runs, where it is asked at all. Each
+    // attempt is bounded, so a shell profile that hangs, or waits on the network, holds the
+    // first child back for seconds rather than for as long as it takes.
+    const { layer, source } = await LOGIN_ENVIRONMENT.resolve();
+    resolvedLayer = layer;
+    envSource = source;
+    return childrenOf(layer, source);
+  }
+
+  /**
+   * The login shell asked again, for whoever needs the terminal as it is now.
+   * Its answer is kept for the next start. Null when it gave none, and then the
+   * environment of this start is all there is.
+   */
+  async function refreshEnv() {
+    if (process.platform === 'win32' || resolvedEnv === null) return null;
+    const controller = new AbortController();
+    loginProbe = controller;
+    let layer;
+    try {
+      layer = await LOGIN_ENVIRONMENT.refresh({ signal: controller.signal });
+    } finally {
+      if (loginProbe === controller) loginProbe = null;
+    }
+    if (layer === null) return null;
+    // How much of the shell's part differs from this start's is counted; a value may be a secret, so none is named.
+    SHELL_LOG.debug('shell-env.refreshed', {
+      changed: [...new Set([...Object.keys(layer), ...Object.keys(resolvedLayer)])].filter((name) => layer[name] !== resolvedLayer[name]).length,
+    });
+    return childrenOf(layer, 'live');
   }
   const requireResolvedEnv = () => {
     if (resolvedEnv === null) fail('BAD_ARGUMENT', 'child environment was not resolved before use');
@@ -234,10 +291,13 @@ async function main() {
     cliNode: RUNTIME_NODE,
     loginPathVerified: () => loginPathVerified,
     loginPath: () => loginPath,
+    // Where the login shell's part of the environment came from in this start, for the log.
+    envSource: () => envSource,
     resolveEnv: async () => {
       resolvedEnv = await environmentForChildren();
       return resolvedEnv;
     },
+    refreshEnv,
     // The installer may run only the embedded runtime: this binary as Node, through the shell's entry,
     // which hands dsh the bundled pnpm for every package operation. The plugin's own CLI — the secret
     // provisioning commands — runs through the script executor instead: dsh would read that script's
@@ -290,7 +350,7 @@ async function main() {
     updatePage: join(process.resourcesPath, ...UPDATE_PAGE_PARTS),
     updateStatePath: join(USER_DATA, 'updates', 'notice.json'),
     allowMockIam: process.env.HELUO_DESKTOP_IAM_MOCK === '1',
-    probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
+    probeIam: async (url) => (await import('./iam-probe.mjs')).probeIam(url),
     probeLocalService,
     resolveUpdater,
     prepareDesktopRollback: async () => {
@@ -324,15 +384,18 @@ async function main() {
         fail('UPDATE_ROLLBACK_PREPARE_FAILED', error?.message ?? 'failed to prepare desktop rollback archives');
       }
     },
-    spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
-      const { args: spawnArgs, options: spawnOpts } = windowsInstallerSpawnOptions(installerPath, args);
-      const child = spawn(installerPath, spawnArgs, { detached: true, stdio: 'ignore', ...spawnOpts });
-      child.once('error', reject);
-      child.once('spawn', () => {
-        child.unref();
-        resolve(child.pid);
+    spawnInstaller: async (installerPath, args) => {
+      const { windowsInstallerSpawnOptions } = await import('./updater.mjs');
+      return new Promise((resolve, reject) => {
+        const { args: spawnArgs, options: spawnOpts } = windowsInstallerSpawnOptions(installerPath, args);
+        const child = spawn(installerPath, spawnArgs, { detached: true, stdio: 'ignore', ...spawnOpts });
+        child.once('error', reject);
+        child.once('spawn', () => {
+          child.unref();
+          resolve(child.pid);
+        });
       });
-    }),
+    },
   }).outcome;
 }
 

@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerTimings, installerVerdict, portConflictRecord, statusQuery } from './diagnostic.mjs';
+import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerTimings, installerVerdict, portConflictRecord, readDiagnosisTarget, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
   archiveProfileForRebuild,
@@ -20,15 +20,11 @@ import {
   repairProfileCli,
   writeFirstRunMarker,
 } from './first-run.mjs';
-import { createDesktopIamLogin } from './iam-login.mjs';
-import { createIamWindowSizeStore } from './iam-window-size.mjs';
-import { probeIam as defaultProbeIam, readDiagnosisTarget } from './iam-probe.mjs';
 import { closeAction } from './lifecycle.mjs';
 import { assertBindHost } from './loopback.mjs';
 import { consoleLevel, silentShellLog } from './log.mjs';
 import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from './navigation.mjs';
 import { createPowerMonitor } from './power-monitor.mjs';
-import { createUpdateNoticeState } from './update-notice-state.mjs';
 import { createUpdateNoticeView } from './update-notice-view.mjs';
 import {
   OVERLAY_HEIGHT,
@@ -40,8 +36,20 @@ import {
   windowChrome,
 } from './window-chrome.mjs';
 
+// The enterprise sign-in (`./iam-login.mjs`), the update preference record
+// (`./update-notice-state.mjs`, with the updater) and the IAM connectivity probe
+// (`./iam-probe.mjs`) are loaded where each is first used: a sign-in asked for,
+// an updater at hand, a diagnosis run. A start that does none of them never
+// parses any of them.
+
 const TITLE = '小原 Work';
 const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+/**
+ * How long after the workspace page has loaded before the login shell is asked
+ * again for the next start. The page and the service are still settling then,
+ * and a shell with nvm or conda to initialise would compete with them.
+ */
+const LOGIN_ENV_REFRESH_DELAY_MS = 5_000;
 /**
  * How old the answer of the update check that began at boot may be when a
  * workspace start reads it. An answer that waited through a first run or a long
@@ -144,8 +152,12 @@ const originOf = (target) => {
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
- *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string}} options
+ *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string,
+ *   envSource?: Function, refreshEnv?: Function, envRefreshDelayMs?: number}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
+ *   `envSource()` says where the login shell's part of the environment came from in this start.
+ *   `refreshEnv()` asks the login shell again and answers the environment made from what it said,
+ *   or null when it said nothing.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
  */
 export function startShell(electron, options) {
@@ -154,7 +166,8 @@ export function startShell(electron, options) {
   const port = typeof options.port === 'string' && options.port !== '' ? options.port : null;
   const runtimePidStore = options.runtimePidStore ?? null;
   const orphanReclaim = options.orphanReclaim ?? null;
-  const probeIam = options.probeIam ?? defaultProbeIam;
+  // The IAM connectivity probe is loaded when a diagnosis is first run.
+  const probeIam = options.probeIam ?? (async (url) => (await import('./iam-probe.mjs')).probeIam(url));
   const log = options.log ?? silentShellLog();
   const now = options.now ?? (() => new Date());
   const elapsedMs = (startedAt) => Math.round(performance.now() - startedAt);
@@ -164,25 +177,69 @@ export function startShell(electron, options) {
     return typeof options.diagnosticLog === 'string' && options.diagnosticLog !== '' ? appendDiagnostic(options.diagnosticLog, text) : false;
   }
 
-  // The window's last user-chosen size: a missing or unreadable record is no
-  // preference, and a write that fails is reported once and changes nothing
-  // about the sign-in.
-  const iamWindowSize = typeof options.iamWindowSizePath === 'string' && options.iamWindowSizePath !== ''
-    ? createIamWindowSizeStore({
-      path: options.iamWindowSizePath,
-      onError: (code) => log.warn('iam.windowSize', { code }),
-    })
-    : null;
-  const iamLogin = createDesktopIamLogin(electron, {
-    allowMockIam: options.allowMockIam,
-    platform,
-    windowSize: iamWindowSize,
-    // How a sign-in ended is for the log; of the addresses it went through,
-    // only a verified target's origin is told.
-    onEvent: ({ type, ...detail }) => log.info('iam.login', { event: type, ...detail }),
-    getAllowedHttpOrigin: () => context.allowedHttpOrigin,
-    onDiagnostic: (entry) => record(iamLoginRecord({ at: now(), ...entry })),
-  });
+  // The enterprise sign-in is loaded when it is first asked for: a start that signs nobody in never parses it.
+  let iamLogin = null;
+  let iamLoginLoading = null;
+  let signInEpoch = 0;
+
+  /**
+   * The sign-in, made once: it keeps nothing between its attempts but what is
+   * remembered for them. Asks that arrive while it is being loaded share the
+   * one loading; one that failed is not kept, so that the next ask loads again.
+   */
+  function loadIamLogin() {
+    if (iamLoginLoading !== null) return iamLoginLoading;
+    const loading = import('./iam-login.mjs').then(async ({ createDesktopIamLogin }) => {
+      iamLogin = createDesktopIamLogin(electron, {
+        allowMockIam: options.allowMockIam,
+        platform,
+        // The window's last user-chosen size: a missing or unreadable record is no
+        // preference, and a write that fails is reported once and changes nothing
+        // about the sign-in.
+        windowSize: typeof options.iamWindowSizePath === 'string' && options.iamWindowSizePath !== ''
+          ? (await import('./iam-window-size.mjs')).createIamWindowSizeStore({
+            path: options.iamWindowSizePath,
+            onError: (code) => log.warn('iam.windowSize', { code }),
+          })
+          : null,
+        // How a sign-in ended is for the log; of the addresses it went through,
+        // only a verified target's origin is told.
+        onEvent: ({ type, ...detail }) => log.info('iam.login', { event: type, ...detail }),
+        getAllowedHttpOrigin: () => context.allowedHttpOrigin,
+        onDiagnostic: (entry) => record(iamLoginRecord({ at: now(), ...entry })),
+      });
+      return iamLogin;
+    });
+    iamLoginLoading = loading.catch((error) => {
+      iamLoginLoading = null;
+      throw error;
+    });
+    return iamLoginLoading;
+  }
+
+  /**
+   * The sign-in window for `input`. Once the sign-in is loaded an ask reaches
+   * it at once, so that a second click finds the open window where it is. An
+   * ask made before the module is there opens once it is, unless cancelled since.
+   */
+  function openIamLogin(input) {
+    if (iamLogin !== null) {
+      iamLogin.open(input);
+      return;
+    }
+    const epoch = signInEpoch;
+    void loadIamLogin()
+      .then((login) => {
+        if (epoch === signInEpoch) login.open(input);
+      }, (error) => log.error('iam.login-load-failed', { ...(typeof error?.code === 'string' ? { code: error.code } : {}) }));
+  }
+
+  /** Ends the sign-in under way, and withdraws an ask that is still waiting for its module. */
+  function cancelIamLogin() {
+    signInEpoch += 1;
+    return iamLogin?.cancel();
+  }
+
   const context = {
     window: null,
     windowPresented: false,
@@ -252,6 +309,9 @@ export function startShell(electron, options) {
     diagnosingLoad: null,
     resolvedEnv: options.env ?? null,
     envPromise: null,
+    // The login shell asked again for the next start: the asking under way, and the timer that defers it.
+    envRefresh: null,
+    envRefreshTimer: null,
     chrome: windowChrome({ platform, dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }),
   };
 
@@ -278,6 +338,45 @@ export function startShell(electron, options) {
   }
 
   /**
+   * The login shell asked again. One asking serves whoever asks while it is
+   * under way. Null when there is nobody to ask or the shell said nothing, and
+   * then the environment of this start is all there is.
+   */
+  function refreshEnv() {
+    if (typeof options.refreshEnv !== 'function') return Promise.resolve(null);
+    if (context.envRefresh === null) {
+      context.envRefresh = Promise.resolve()
+        .then(() => {
+          clearTimeout(context.envRefreshTimer);
+          context.envRefreshTimer = null;
+          return options.refreshEnv();
+        })
+        .catch(() => null)
+        .finally(() => {
+          context.envRefresh = null;
+        });
+    }
+    return context.envRefresh;
+  }
+
+  /**
+   * Once the workspace is up, the login shell is asked again where this start
+   * used its kept answer, so that the next start finds a fresh one. The
+   * environment of the running workspace is not touched: a start keeps what it
+   * began with. It happens once a start, a moment after the page has loaded.
+   */
+  function scheduleLoginEnvRefresh() {
+    if (context.envRefresh !== null || context.envRefreshTimer !== null || typeof options.refreshEnv !== 'function') return;
+    if (options.envSource?.() !== 'cache') return;
+    const timer = setTimeout(() => {
+      context.envRefreshTimer = null;
+      void refreshEnv();
+    }, options.envRefreshDelayMs ?? LOGIN_ENV_REFRESH_DELAY_MS);
+    timer.unref?.();
+    context.envRefreshTimer = timer;
+  }
+
+  /**
    * The updater, resolved once per boot from the package's optional settings.
    * They never block an already-initialized workspace: what cannot be read is
    * left as it is and the answer is null. It is asked for as soon as the window
@@ -300,6 +399,8 @@ export function startShell(electron, options) {
           }
         }
         if (context.updatePreferences === null && context.updater) {
+          // The preference record travels with the updater it belongs to, and is read once there is one.
+          const { createUpdateNoticeState } = await import('./update-notice-state.mjs');
           context.updatePreferences = createUpdateNoticeState({
             path: options.updateStatePath,
             scope: context.updater.getScopeKey?.(),
@@ -387,12 +488,22 @@ export function startShell(electron, options) {
    * How long this boot took, stage by stage, told once the workspace page has
    * loaded or failed to. The line is what tells a slow start from a broken one;
    * it carries durations only. A boot that measured nothing says nothing.
+   *
+   * `windowReadyMs` counts from the start of the process to the first time the
+   * window was shown; the others from the beginning of the boot.
+   * `envSource` says where the login shell's part of the environment came from,
+   * `cache`, `live` or `fallback`; where there is no login shell nothing is said.
    */
   function tellTimings(outcome) {
     if (context.timingTold || Object.keys(context.timings).length === 0) return;
     context.timingTold = true;
-    const { envMs, firstRunMs, verifyMs, updateCheckMs, runtimeMs, loadMs } = context.timings;
-    log.info('startup.timing', { outcome, bootMs: elapsedMs(context.bootAt), envMs, firstRunMs, verifyMs, updateCheckMs, runtimeMs, loadMs });
+    const { windowReadyMs, envMs, firstRunMs, verifyMs, updateCheckMs, runtimeMs, loadMs } = context.timings;
+    const envSource = options.envSource?.();
+    log.info('startup.timing', {
+      outcome, bootMs: elapsedMs(context.bootAt), windowReadyMs, envMs,
+      ...(envSource == null ? {} : { envSource }),
+      firstRunMs, verifyMs, updateCheckMs, runtimeMs, loadMs,
+    });
   }
 
   if (app.requestSingleInstanceLock() === false) {
@@ -512,7 +623,12 @@ export function startShell(electron, options) {
     }).catch(() => {});
   }
 
-  function repairCli({ notify = false } = {}) {
+  /**
+   * Reconcile the launcher of the command line tool. A repair the user asked
+   * for (`freshEnv`) hears the login shell again first: the start may have used
+   * a kept answer, and the terminal as it is now is what the launcher must fit.
+   */
+  function repairCli({ notify = false, freshEnv = false } = {}) {
     if (context.quitting || context.firstRunInstall !== null) return;
     if (context.cliRepair !== null) return context.cliRepair;
     const candidate = identifyEmployeePackage({ candidates: assetsCandidates });
@@ -521,7 +637,7 @@ export function startShell(electron, options) {
       return;
     }
     const repair = Promise.resolve().then(async () => {
-      const env = await ensureEnv();
+      const env = freshEnv ? ((await refreshEnv()) ?? await ensureEnv()) : await ensureEnv();
       const profileDir = resolvedProfileDir();
       const assets = locateEnterpriseAssets({ candidates: [candidate.directory], platform });
       if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
@@ -644,6 +760,8 @@ export function startShell(electron, options) {
     if ((context.quitting && context.firstRunInstall === null) || window === null || window.isDestroyed()) return;
     if (requested || !context.windowPresented) {
       context.windowPresented = true;
+      // First shown: the moment the user was waiting for, counted from the start of the process.
+      context.timings.windowReadyMs ??= Math.round(performance.now());
       window.show();
     } else if (!window.isVisible() || window.isMinimized() || !window.isFocused()) {
       return;
@@ -656,7 +774,7 @@ export function startShell(electron, options) {
     if (context.quitting) return;
     context.workspaceLoaded = false;
     context.updateNotice?.hide();
-    void iamLogin.cancel();
+    void cancelIamLogin();
     log.info('window.status', { state: query?.state, ...(query?.code === undefined ? {} : { code: query.code }) });
     context.statusAction = query?.action ?? null;
     context.diagnosisTarget = diagnosisTarget;
@@ -1046,6 +1164,7 @@ export function startShell(electron, options) {
       context.workspaceLoaded = true;
       updatePresentation();
       schedulePeriodicUpdateCheck();
+      scheduleLoginEnvRefresh();
       if (checked?.status === 'available') void stageDownloadedUpdate();
     });
     return launch;
@@ -1138,6 +1257,12 @@ export function startShell(electron, options) {
       clearInterval(context.updateCheckTimer);
       context.updateCheckTimer = null;
     }
+  }
+
+  /** A refresh of the login shell's answer not begun yet is dropped; one under way is ended by the entry. */
+  function stopLoginEnvRefresh() {
+    clearTimeout(context.envRefreshTimer);
+    context.envRefreshTimer = null;
   }
 
   function schedulePeriodicUpdateCheck() {
@@ -1609,7 +1734,7 @@ export function startShell(electron, options) {
       updatePresentation({ allowAutomatic: false });
       const result = await context.updater.applyUpdate({
         stopRuntime: async () => {
-          await iamLogin.cancel();
+          await cancelIamLogin();
           stopped = await stopRuntimeBounded((completion) => { lateStop = completion; });
           if (!stopped) fail('UPDATE_STOP_FAILED', 'the workspace is still running');
           if (options.prepareDesktopRollback !== undefined) await options.prepareDesktopRollback();
@@ -1829,7 +1954,8 @@ export function startShell(electron, options) {
     stopPeriodicUpdateCheck();
     context.powerMonitor?.dispose();
     context.powerMonitor = null;
-    await iamLogin.cancel();
+    stopLoginEnvRefresh();
+    await cancelIamLogin();
     // The service was asked to leave already, or it has left. The user is not
     // kept waiting on it: after `failureStopWaitMs` the failure is shown anyway.
     if (context.runtime !== null && context.runtimeStopAttempted !== context.runtime) {
@@ -1985,9 +2111,9 @@ export function startShell(electron, options) {
           || event.url !== `${origin}${DESKTOP_IAM_SIGN_IN_PATH}` || event.isMainFrame !== true
           || !event.frame || event.frame !== workspace.mainFrame || event.initiator !== event.frame
           || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
-      iamLogin.open({ owner: window, workspace, origin, displayName: context.iamDisplayName ?? undefined });
+      openIamLogin({ owner: window, workspace, origin, displayName: context.iamDisplayName ?? undefined });
     });
-    workspace.on('destroyed', () => void iamLogin.cancel());
+    workspace.on('destroyed', () => void cancelIamLogin());
     // The local web profile loads in this view. Ordinary external web links
     // go to the system browser and legacy IAM authorization links are blocked.
     const guard = (target) => {
@@ -2042,7 +2168,7 @@ export function startShell(electron, options) {
       return allowsPermission(contents, permission, details);
     });
     window.on('close', (event) => {
-      void iamLogin.cancel();
+      void cancelIamLogin();
       const action = closeAction({ platform, trayAttached: context.tray !== null });
       if (context.firstRunInstall === null && context.quitting) return;
       event.preventDefault();
@@ -2139,7 +2265,7 @@ export function startShell(electron, options) {
     const cliRepair = context.cliOutcome === null ? [] : [{
       label: cliRepairLabel(),
       enabled: context.cliRepair === null && context.firstRunInstall === null && !context.quitting,
-      click: () => void repairCli({ notify: true }),
+      click: () => void repairCli({ notify: true, freshEnv: true }),
     }];
     // Update actions are offered once a workspace start has consulted the updater, not while a first run is still ahead.
     const checkUpdate = context.updaterReachable && context.updater && !context.updateForce && trayUpdate === null ? [{
@@ -2234,7 +2360,8 @@ export function startShell(electron, options) {
     stopPeriodicUpdateCheck();
     context.powerMonitor?.dispose();
     context.powerMonitor = null;
-    await iamLogin.cancel();
+    stopLoginEnvRefresh();
+    await cancelIamLogin();
     if (finishing !== null) {
       try {
         await finishing;

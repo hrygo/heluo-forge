@@ -137,6 +137,43 @@ test('桌面入口从 ASAR 固定相对路径延迟加载同源核验器', async
   assert.equal(pairedVerifier(main.replace("'./init-enterprise-plugin.mjs'", 'assets.installerPath')), false);
 });
 
+/** Loaded where each is first used — a sign-in asked for, a diagnosis run, an updater at hand — and never on the way to the window. */
+export const ON_DEMAND_MODULES = ['iam-login.mjs', 'iam-window-size.mjs', 'iam-probe.mjs', 'updater.mjs', 'update-notice-state.mjs'];
+
+/** The modules a source imports as it is evaluated — `import … from`, `export … from`, a bare `import '…'` — and never `import(…)`. */
+export function staticImports(source) {
+  return [...source.matchAll(/(?:^|\n)\s*(?:import|export)\s+(?:[^'";]*?\bfrom\s*)?['"]([^'"]+)['"]/gu)].map((match) => match[1]);
+}
+
+/** `main.mjs` and every module it reaches through static imports; `texts` stands in for what modules say. */
+async function eagerModules({ texts = {} } = {}) {
+  const reached = new Set();
+  const visit = async (name) => {
+    if (reached.has(name)) return;
+    reached.add(name);
+    const source = texts[name] ?? await readFile(join(PKG_ROOT, 'src', name), 'utf8');
+    for (const specifier of staticImports(source)) {
+      if (specifier.startsWith('.')) await visit(specifier.replace(/^\.\/+/u, ''));
+    }
+  };
+  await visit('main.mjs');
+  return reached;
+}
+
+test('启动前解析的模块不含按需加载的模块；变异：任一改回静态导入即算在开窗之前', async () => {
+  const eager = await eagerModules();
+  for (const name of ['shell.mjs', 'first-run.mjs', 'shell-env.mjs', 'window-chrome.mjs']) {
+    assert.equal(eager.has(name), true, `${name} is what a start does parse before the window`);
+  }
+  const shell = await readFile(join(PKG_ROOT, 'src', 'shell.mjs'), 'utf8');
+  for (const name of ON_DEMAND_MODULES) {
+    assert.equal(eager.has(name), false, `${name} must not be parsed on the way to the window`);
+    assert.equal((await eagerModules({ texts: { 'shell.mjs': `import './${name}';\n${shell}` } })).has(name), true, `${name} imported statically is on the way to the window`);
+    // It is the static form that counts: a module asked for with import(…) is not loaded as its importer is evaluated.
+    assert.deepEqual(staticImports(`const load = () => import('./${name}');\nawait import('./${name}');\nexport const ready = () => import('./${name}');`), []);
+  }
+});
+
 /**
  * dsh is started only through the shell's own entry, which hands it the pnpm
  * of the bundled runtime; and all entry paths come from layout.mjs. Kept pure

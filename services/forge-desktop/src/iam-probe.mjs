@@ -5,7 +5,6 @@ const DETAIL_LIMIT = 200;
 const DEFAULT_TIMEOUT_MS = 5000;
 const MAX_DNS_WAIT_MS = 3000;
 const MAX_DISCOVERY_BODY_BYTES = 256 * 1024;
-const REASON_URL = /^init: (?:读取 IAM Discovery 失败（.+）|IAM Discovery 返回 HTTP \d{3})：(https?:\/\/\S+)$/u;
 
 const oneLine = (text) => String(text ?? '').replace(/\s+/gu, ' ').trim();
 
@@ -25,19 +24,6 @@ function validateHttpUrl(raw) {
   if (!['http:', 'https:'].includes(parsed.protocol)) return null;
   if (parsed.username !== '' || parsed.password !== '') return null;
   return parsed;
-}
-
-/**
- * Read the target reported by the installer in its IAM_DISCOVERY_FAILED reason.
- * The caller admits that verdict only after the employee package was verified.
- *
- * @param {{reason?: string|null}} [input]
- * @returns {{url: string}|null}
- */
-export function readDiagnosisTarget({ reason } = {}) {
-  const match = typeof reason === 'string' ? REASON_URL.exec(reason.trim()) : null;
-  const parsed = match === null ? null : validateHttpUrl(match[1]);
-  return parsed === null ? null : { url: parsed.href };
 }
 
 function tcpProbe(host, port, { connect, timeoutMs }) {
