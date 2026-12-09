@@ -200,17 +200,17 @@ for (const [label, settings] of [
   });
 }
 
-test('native Host publishes the installer network zone record on the base snapshot; none leaves it unknown', options, (t) => {
+test('native Host publishes the installer network zone record on the base snapshot; no record leaves zone null', options, (t) => {
   const fx = setup(t);
   const entries = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
   const absent = fx.boot().before.base;
   assert.equal(absent.contractVersion, 1);
-  assert.deepEqual(absent.network, { zone: 'unknown', source: 'none', entries: null });
+  assert.deepEqual(absent.network, { zone: null, source: 'none', entries: null });
   // 安装器写出的记录原样公布，底座不改写、不补默认入口。
   writeFileSync(join(fx.dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone: 'office', entries, detectedAt: '2026-12-08T00:00:00.000Z' }));
   assert.deepEqual(fx.boot().before.base.network, { zone: 'office', source: 'install', entries });
   writeFileSync(join(fx.dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone: 'lab', entries, detectedAt: '2026-12-08T00:00:00.000Z' }));
-  assert.deepEqual(fx.boot().before.base.network, { zone: 'unknown', source: 'invalid', entries: null });
+  assert.deepEqual(fx.boot().before.base.network, { zone: null, source: 'invalid', entries: null });
 });
 
 test('one current base gates every downstream, deduplicates suite members, and withdraws on live dependency loss', options, (t) => {

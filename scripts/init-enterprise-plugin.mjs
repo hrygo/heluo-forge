@@ -3548,6 +3548,8 @@ const NETWORK_ZONE_RULES_FILE = 'network-zones.json';
 const NETWORK_ZONE_RULES_SCHEMA = 'heluo-network-zones/1';
 export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
 export const NETWORK_PROBE_TIMEOUT_MS = 4000;
+/** 员工包清单文件名；适用区域声明写在清单的扩展条目上（issue #776）。 */
+const EMPLOYEE_MANIFEST_FILE = 'employee-manifest.json';
 
 /** 入口只接受 origin：绝对的 http(s) 地址，不带账号、路径、查询串与片段。 */
 function networkOrigin(value) {
@@ -3642,7 +3644,7 @@ function probeFailure(error) {
 
 /**
  * 对每个区域的 DOP 入口发一次无认证 `GET /`，返回 HTTP 200 即为可达。
- * 恰好一个区域可达时取该区域；两个都可达或都不可达时为 `unknown`，不猜。
+ * 恰好一个区域可达时取该区域；两个都可达或都不可达时 `zone` 为 `null`，不猜。
  * 探测并行进行，总时长不超过 `timeoutMs`；任何一处出错都只记入诊断，不抛出。
  */
 export async function probeNetworkZones(entries, { fetchImpl = fetch, timeoutMs = NETWORK_PROBE_TIMEOUT_MS } = {}) {
@@ -3659,7 +3661,7 @@ export async function probeNetworkZones(entries, { fetchImpl = fetch, timeoutMs 
   };
   const probes = Object.freeze(Object.fromEntries(await Promise.all(NETWORK_ZONE_IDS.map(async (id) => [id, await probe(id)]))));
   const alive = NETWORK_ZONE_IDS.filter((id) => probes[id] === 'http-200');
-  return Object.freeze({ zone: alive.length === 1 ? alive[0] : 'unknown', probes });
+  return Object.freeze({ zone: alive.length === 1 ? alive[0] : null, probes });
 }
 
 function writeNetworkZoneRecord(profileDir, { zone, entries }) {
@@ -3673,6 +3675,52 @@ function writeNetworkZoneRecord(profileDir, { zone, entries }) {
     rmSync(temporary, { force: true });
     throw error;
   }
+}
+
+/**
+ * 读取员工包清单里为各扩展声明的适用区域（`networkZones`，缺省视为双网通用）。
+ * 清单缺失或不可读时返回空映射：声明由构建校验并写入，安装器只做防御性裁剪。
+ */
+function readEmployeeManifestExtensionZones(packageRoot) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(join(resolve(packageRoot), EMPLOYEE_MANIFEST_FILE), 'utf8'));
+  } catch {
+    return new Map();
+  }
+  const declared = new Map();
+  const packages = Array.isArray(parsed?.packages) ? parsed.packages : [];
+  for (const entry of packages) {
+    if (entry !== null && typeof entry === 'object' && typeof entry.name === 'string' && entry.networkZones !== undefined) {
+      declared.set(entry.name, entry.networkZones);
+    }
+  }
+  return declared;
+}
+
+/**
+ * 区域确定后、扩展写入前按声明裁剪（issue #776）：未声明的扩展双网通用；声明了区域
+ * 而当前区域未判定或不在声明内时不装入。终端装完不换网络，适用性在安装期一次裁定。
+ */
+function cutExtensionsByNetworkZone(extensions, plan, packageRoot, lines) {
+  if (extensions.length === 0) return extensions;
+  const declared = readEmployeeManifestExtensionZones(packageRoot);
+  if (declared.size === 0) return extensions;
+  const zone = typeof plan?.zone === 'string' ? plan.zone : null;
+  const skipped = [];
+  const kept = extensions.filter((ext) => {
+    const zones = declared.get(ext.manifest.name);
+    if (zones === undefined || zones === null) return true;
+    if (zone !== null && Array.isArray(zones) && zones.includes(zone)) return true;
+    skipped.push(ext.manifest.name);
+    return false;
+  });
+  if (skipped.length > 0) {
+    lines.push(zone === null
+      ? `扩展：网络区域未判定，本次不安装 ${skipped.join('、')}`
+      : `扩展：不适用当前网络区域（${zone}），本次不安装 ${skipped.join('、')}`);
+  }
+  return kept;
 }
 
 /**
@@ -3720,7 +3768,7 @@ export async function resolveNetworkZone({
       : '重新取得完整未损坏的交付包后重跑。';
     throw new InitError('NETWORK_ZONE_RULES_INVALID', message, next, { reason: plan.reason });
   }
-  if (plan.zone !== 'unknown') return plan;
+  if (plan.zone !== null) return plan;
   if (typeof promptNetworkZone === 'function') {
     const selected = await promptNetworkZone({ probes: plan.probes, entries: plan.entries });
     if (NETWORK_ZONE_IDS.includes(selected)) {
@@ -3732,31 +3780,31 @@ export async function resolveNetworkZone({
     'NETWORK_ZONE_UNDETERMINED',
     `init: 无法自动判定网络区域（${detail}）`,
     '请确认所在网络环境后使用 --network-zone office 或 --network-zone dev 重跑，或联网后重试。',
-    { reason: detail, networkZone: { zone: 'unknown', probes: plan.probes } },
+    { reason: detail, networkZone: { zone: null, probes: plan.probes } },
   );
 }
 
 /**
  * 在安装的成功路径上收尾网络区域判定：写出记录、回显结论，并给出 `--json` 的 `networkZone` 字段。
  * `plan` 为 null（包里没有规则）时不回显、不返回字段，一切与从前一致。
- * 写不出记录时结论按 `unknown` 回报：底座只认 profile 里的记录。
+ * 写不出记录时结论按未判定（`zone: null`）回报：底座只认 profile 里的记录。
  */
 async function settleNetworkZone(plan, { profileDir, dryRun, lines, warnings }) {
   if (plan === null) return null;
   if (plan.reason !== undefined) {
     warnings.push(`warn: ${NETWORK_ZONE_RULES_FILE} 不可用（${plan.reason}），已忽略网络区域判定。`);
-    return { zone: 'unknown', recorded: false, reason: plan.reason };
+    return { zone: null, recorded: false, reason: plan.reason };
   }
   if (plan.kept) {
     lines.push(`网络区域：${plan.zone}（沿用已有记录）`);
     return { zone: plan.zone, recorded: true };
   }
   const detail = plan.probes === undefined ? '' : NETWORK_ZONE_IDS.map((id) => `${id}=${plan.probes[id]}`).join('，');
-  if (plan.zone === 'unknown') {
+  if (plan.zone === null) {
     lines.push(dryRun
       ? `dry-run：无法判定网络区域（${detail}）`
       : `网络区域：无法判定（${detail}）；未写入记录，联网后重跑本安装器补判`);
-    return { zone: 'unknown', recorded: false, probes: plan.probes };
+    return { zone: null, recorded: false, probes: plan.probes };
   }
   if (dryRun) {
     lines.push(plan.userSelected
@@ -3768,7 +3816,7 @@ async function settleNetworkZone(plan, { profileDir, dryRun, lines, warnings }) 
     writeNetworkZoneRecord(profileDir, plan);
   } catch {
     warnings.push('warn: 网络区域记录写入失败，DOP 将沿用原有配置；请检查 profile 目录是否可写后重跑本安装器。');
-    return { zone: 'unknown', recorded: false, ...(plan.probes === undefined ? {} : { probes: plan.probes }) };
+    return { zone: null, recorded: false, ...(plan.probes === undefined ? {} : { probes: plan.probes }) };
   }
   lines.push(plan.userSelected
     ? `网络区域：${plan.zone}（用户指定${detail === '' ? '' : `；探测：${detail}`}）`
@@ -4081,7 +4129,7 @@ export async function runInit(input = {}) {
       incomingExtensions,
       ...(input.retireUnmatchedExtensions === true ? { retiredOut: retiredStandalone } : {}),
     });
-    const extensionWrites = [...incomingExtensions.values()].filter((ext) => {
+    const deliveredExtensions = [...incomingExtensions.values()].filter((ext) => {
       const installed = installedVersionOf(profile, ext.manifest.name);
       const selected = (profile.manifest.dsh?.profile?.bundles ?? []).includes(ext.manifest.name);
       return installed !== ext.version || !selected;
@@ -4236,6 +4284,8 @@ export async function runInit(input = {}) {
           promptNetworkZone: input.promptNetworkZone,
         }));
     const networkZone = async (dryRun = false) => settleNetworkZone(resolvedNetworkPlan, { profileDir: profile.dir, dryRun, lines, warnings });
+    // 环境确定后、任何扩展写入前，按员工包清单声明的适用区域裁剪（issue #776）。
+    const extensionWrites = cutExtensionsByNetworkZone(deliveredExtensions, resolvedNetworkPlan, dirname(release.dir), lines);
 
     if (!anyWrite) {
       if (options.dryRun) {

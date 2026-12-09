@@ -447,7 +447,7 @@ test('网络区域入口（issue #776）：只在 endpoint 缺席时补当前区
   assert.equal(networkZoneDopEndpoint(network('office', { office: 'https://dopbg.corp.example:8443' })), 'https://dopbg.corp.example:8443');
   // 区域未判定、记录不可信或入口不是 http(s) origin：不猜、不补默认值。
   for (const untrusted of [
-    null, undefined, {}, network('unknown'), network('lab'), network('office', null), network('office', {}),
+    null, undefined, {}, network(null), network('lab'), network('office', null), network('office', {}),
     network('office', { office: 'http://devopsbg.corp.example/dop' }),
     network('office', { office: CREDENTIAL_ENDPOINT }),
     network('office', { office: 'ftp://devopsbg.corp.example' }),
@@ -469,7 +469,7 @@ test('网络区域入口（issue #776）：只在 endpoint 缺席时补当前区
   assert.equal(withNetworkZoneEndpoint({ ...configured, dopEndpoint: entries.dev }, network('office')).dopEndpoint, entries.dev);
   // 区域未判定或没有可用配置：原样返回，不凭空造出配置。
   const bare = { dopBin: DOP_BIN };
-  assert.equal(withNetworkZoneEndpoint(bare, network('unknown')), bare);
+  assert.equal(withNetworkZoneEndpoint(bare, network(null)), bare);
   assert.equal(withNetworkZoneEndpoint(bare, null), bare);
   assert.equal(withNetworkZoneEndpoint(null, network('office')), null);
 });

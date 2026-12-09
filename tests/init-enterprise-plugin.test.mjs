@@ -4575,18 +4575,18 @@ test('network zone: rules count only when the package sums vouch for them and ea
   assert.equal(readNetworkZoneRules(linked).reason, 'not-regular-file');
 });
 
-test('network zone: exactly one entry answering 200 names the zone, anything else stays unknown', async () => {
+test('network zone: exactly one entry answering 200 names the zone, anything else stays undetermined', async () => {
   const office = await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: refused, [ZONE_OFFICE]: 200 }));
   assert.deepEqual(office, { zone: 'office', probes: { dev: 'tcp', office: 'http-200' } });
   assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: 200, [ZONE_OFFICE]: unresolved })),
     { zone: 'dev', probes: { dev: 'http-200', office: 'dns' } });
-  // 两个都通或都不通时不猜。
+  // 两个都通或都不通时不猜：zone 为 null，公共契约不存在 unknown 状态。
   assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: 200, [ZONE_OFFICE]: 200 })),
-    { zone: 'unknown', probes: { dev: 'http-200', office: 'http-200' } });
-  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch()), { zone: 'unknown', probes: { dev: 'http-503', office: 'http-503' } });
+    { zone: null, probes: { dev: 'http-200', office: 'http-200' } });
+  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch()), { zone: null, probes: { dev: 'http-503', office: 'http-503' } });
   // 门户跳转、非 200 与意外异常都不算可达。
-  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: 302 })), { zone: 'unknown', probes: { dev: 'http-302', office: 'http-503' } });
-  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: new Error('boom') })), { zone: 'unknown', probes: { dev: 'error', office: 'http-503' } });
+  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: 302 })), { zone: null, probes: { dev: 'http-302', office: 'http-503' } });
+  assert.deepEqual(await probeNetworkZones(ZONE_ENTRIES, zoneFetch({ [ZONE_DEV]: new Error('boom') })), { zone: null, probes: { dev: 'error', office: 'http-503' } });
 
   // 两个入口并行探测，总时长不超过时限。
   const hanging = (url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
@@ -4596,7 +4596,7 @@ test('network zone: exactly one entry answering 200 names the zone, anything els
     fetchImpl: async (url, options) => { probes.push(url); return hanging(url, options); },
     timeoutMs: 40,
   });
-  assert.deepEqual(outcome, { zone: 'unknown', probes: { dev: 'timeout', office: 'timeout' } });
+  assert.deepEqual(outcome, { zone: null, probes: { dev: 'timeout', office: 'timeout' } });
   assert.deepEqual(probes.sort(), [`${ZONE_DEV}/`, `${ZONE_OFFICE}/`]);
   assert.ok(Date.now() - started < 1500, '两个入口并行等待同一个时限');
 });
@@ -4724,14 +4724,14 @@ test('network zone: an undecidable verdict blocks before installing plugins and 
   assert.equal(blocked.code, 1);
   assert.equal(blocked.result.error?.code, 'NETWORK_ZONE_UNDETERMINED');
   assert.equal(blocked.result.error?.reason, 'dev=dns，office=tcp');
-  assert.deepEqual(blocked.result.networkZone, { zone: 'unknown', probes: { dev: 'dns', office: 'tcp' } });
+  assert.deepEqual(blocked.result.networkZone, { zone: null, probes: { dev: 'dns', office: 'tcp' } });
   assert.equal(existsSync(join(fx.profileDir, NETWORK_ZONE_RECORD_FILE)), false);
   assert.equal(fx.packageCalls.length, 0, '环境未确定前不得开始安装任何插件');
 
   // dry-run 仍只回报，不阻断。
   const rehearsal = await fx.run(release, '--dry-run');
   assert.equal(rehearsal.code, 0, JSON.stringify(rehearsal.result));
-  assert.deepEqual(rehearsal.result.networkZone, { zone: 'unknown', recorded: false, probes: { dev: 'dns', office: 'tcp' } });
+  assert.deepEqual(rehearsal.result.networkZone, { zone: null, recorded: false, probes: { dev: 'dns', office: 'tcp' } });
 
   // 交互回调返回 null/取消时同样阻断。
   fx.useInstaller((input) => runInit({ ...input, promptNetworkZone: async () => null }));
@@ -4776,19 +4776,94 @@ test('network zone: broken rules block the install, and a verdict that cannot be
   // dry-run 对损坏规则仅告警并回报。
   const dryBroken = await broken.run(releaseBroken, '--dry-run');
   assert.equal(dryBroken.code, 0, JSON.stringify(dryBroken.result));
-  assert.deepEqual(dryBroken.result.networkZone, { zone: 'unknown', recorded: false, reason: 'digest-mismatch' });
+  assert.deepEqual(dryBroken.result.networkZone, { zone: null, recorded: false, reason: 'digest-mismatch' });
   assert.ok(dryBroken.warnings.includes('warn: network-zones.json 不可用（digest-mismatch），已忽略网络区域判定。'));
 
   const office = zoneFetch({ [ZONE_OFFICE]: 200 });
   const fx = foundationFixture(t, { fetchImpl: office.fetchImpl });
   const release = writeFoundationRelease(fx.root);
   assert.equal((await fx.run(release)).code, 0, '先在不带规则的情况下装好');
-  // 记录位置被目录占住：写不进去时结论按 unknown 回报，不让底座或用户以为已经落盘。
+  // 记录位置被目录占住：写不进去时结论按未判定（zone null）回报，不让底座或用户以为已经落盘。
   mkdirSync(join(fx.profileDir, NETWORK_ZONE_RECORD_FILE));
   writeNetworkZoneRules(fx.root);
   const outcome = await fx.run(release);
   assert.equal(outcome.result.status, 'already-installed');
-  assert.deepEqual(outcome.result.networkZone, { zone: 'unknown', recorded: false, probes: { dev: 'http-503', office: 'http-200' } });
+  assert.deepEqual(outcome.result.networkZone, { zone: null, recorded: false, probes: { dev: 'http-503', office: 'http-200' } });
   assert.ok(outcome.warnings.some((line) => line.startsWith('warn: 网络区域记录写入失败')));
   assert.deepEqual(readdirSync(fx.profileDir).filter((name) => name.startsWith(NETWORK_ZONE_RECORD_FILE)), [NETWORK_ZONE_RECORD_FILE], '失败时不留临时文件');
+});
+
+test('network zone: the installer leaves out packaged extensions whose declared zones exclude the verdict', async (t) => {
+  // 与既有同批扩展夹具同形的 tar 构造：`package/package.json` 单成员，peer 依赖钉住当批底座。
+  const extensionTgz = (fixture, baseVersion, name) => {
+    const file = join(fixture.root, `${name.split('/').pop()}-${baseVersion}.tgz`);
+    const body = Buffer.from(JSON.stringify({
+      name, version: baseVersion,
+      peerDependencies: { '@heluo/forge-enterprise-bundle': baseVersion },
+    }));
+    const header = Buffer.alloc(512);
+    header.write('package/package.json', 0, 'utf8');
+    header.write('0000644\0', 100, 'ascii');
+    header.write(`${body.length.toString(8).padStart(11, '0')}\0`, 124, 'ascii');
+    header.write(`${'0'.repeat(11)}\0`, 136, 'ascii');
+    header.write('        ', 148, 'ascii');
+    header.write('0', 156, 'ascii');
+    header.write('ustar\0', 257, 'ascii');
+    header.write('00', 263, 'ascii');
+    let sum = 0;
+    for (let i = 0; i < 512; i += 1) sum += header[i];
+    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 'ascii');
+    const pad = Buffer.alloc((512 - (body.length % 512)) % 512);
+    writeFileSync(file, gzipSync(Buffer.concat([header, body, pad, Buffer.alloc(1024)])));
+    fixture.deliveries.set(file, {
+      manifest: { name, version: baseVersion, peerDependencies: { '@heluo/forge-enterprise-bundle': baseVersion } },
+    });
+    return file;
+  };
+
+  const office = zoneFetch({ [ZONE_OFFICE]: 200 });
+  const fx = foundationFixture(t, { fetchImpl: office.fetchImpl });
+  const release = writeFoundationRelease(fx.root);
+  const officeOnly = extensionTgz(fx, release.manifest.version, '@heluo/forge-plugin-zone-office');
+  const devOnly = extensionTgz(fx, release.manifest.version, '@heluo/forge-plugin-zone-dev');
+  const dual = extensionTgz(fx, release.manifest.version, '@heluo/forge-plugin-zone-dual');
+  // 员工包清单声明适用区域：office 扩展只跑办公网，dev 扩展只跑开发测试网，未声明双网通用。
+  writeFileSync(join(fx.root, 'employee-manifest.json'), JSON.stringify({
+    schema: 'heluo-employee-package/1',
+    packages: [
+      { role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: release.manifest.version },
+      { name: '@heluo/forge-plugin-zone-office', networkZones: ['office'] },
+      { name: '@heluo/forge-plugin-zone-dev', networkZones: ['dev'] },
+      { name: '@heluo/forge-plugin-zone-dual' },
+    ],
+  }));
+  writeNetworkZoneRules(fx.root);
+
+  fx.useInstaller((input) => runInit({ ...input, extensions: [officeOnly, devOnly, dual] }));
+  const outcome = await fx.run(release);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(readNetworkZoneRecord(fx.profileDir)?.zone, 'office');
+  const bundles = JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles;
+  assert.equal(bundles.includes('@heluo/forge-plugin-zone-office'), true, '适用当前区域的扩展照常装入');
+  assert.equal(bundles.includes('@heluo/forge-plugin-zone-dev'), false, '声明区域不含当前区域时不装入');
+  assert.equal(bundles.includes('@heluo/forge-plugin-zone-dual'), true, '未声明的扩展双网通用');
+  assert.ok(outcome.lines.includes('扩展：不适用当前网络区域（office），本次不安装 @heluo/forge-plugin-zone-dev'));
+
+  // 没有判定规则的包：声明了区域的扩展一律不装入（fail-closed），未声明的照常。
+  const silent = zoneFetch();
+  const fx2 = foundationFixture(t, { fetchImpl: silent.fetchImpl });
+  const release2 = writeFoundationRelease(fx2.root);
+  const declared = extensionTgz(fx2, release2.manifest.version, '@heluo/forge-plugin-zone-office');
+  writeFileSync(join(fx2.root, 'employee-manifest.json'), JSON.stringify({
+    schema: 'heluo-employee-package/1',
+    packages: [{ name: '@heluo/forge-plugin-zone-office', networkZones: ['office'] }],
+  }));
+  fx2.useInstaller((input) => runInit({ ...input, extensions: [declared] }));
+  const outcome2 = await fx2.run(release2);
+  assert.equal(outcome2.code, 0, JSON.stringify(outcome2.result));
+  assert.equal(existsSync(join(fx2.profileDir, NETWORK_ZONE_RECORD_FILE)), false, '无规则不探测、不写记录');
+  assert.deepEqual(silent.calls, []);
+  const bundles2 = JSON.parse(readFileSync(fx2.manifestPath, 'utf8')).dsh.profile.bundles;
+  assert.equal(bundles2.includes('@heluo/forge-plugin-zone-office'), false, '区域未判定时不装入声明了区域的扩展');
+  assert.ok(outcome2.lines.includes('扩展：网络区域未判定，本次不安装 @heluo/forge-plugin-zone-office'));
 });

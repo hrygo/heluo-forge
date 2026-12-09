@@ -145,6 +145,48 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   writeFileSync(badConfig, JSON.stringify({ schema: 'wrong/1', extensions: [] }));
   assert.throws(() => readDesktopExtensionsConfig(root, badConfig), { code: 'DESKTOP_CONFIG_INVALID' });
 
+  // 适用区域声明（issue #776）：声明写入清单条目；声明了区域而包内没有判定规则时构建失败。
+  for (const [label, zones] of [['office-string', 'office'], ['empty', []], ['unknown-value', ['lab']], ['duplicate', ['dev', 'dev']]]) {
+    const badZones = join(out, `desktop-extensions-bad-zones-${label}.json`);
+    writeFileSync(badZones, JSON.stringify({
+      schema: 'heluo-desktop-extensions/1',
+      extensions: [{ role: 'experts', package: '@heluo/forge-plugin-experts', enabled: true, networkZones: zones }],
+    }));
+    assert.throws(() => readDesktopExtensionsConfig(root, badZones), { code: 'DESKTOP_CONFIG_INVALID' }, label);
+  }
+
+  const zonedConfig = join(out, 'desktop-extensions-zoned.json');
+  writeFileSync(zonedConfig, JSON.stringify({
+    schema: 'heluo-desktop-extensions/1',
+    extensions: [
+      { role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', enabled: true },
+      { role: 'experts', package: '@heluo/forge-plugin-experts', enabled: true, networkZones: ['office'] },
+    ],
+  }));
+  const noRules = join(out, 'extensions-zoned-no-rules');
+  cpSync(source.output, noRules, { recursive: true });
+  assert.throws(() => addWindowsDesktopExtensions({
+    root, content: noRules, staging: join(out, 'zoned-staging-no-rules'),
+    manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: zonedConfig,
+  }), { code: 'DESKTOP_CONFIG_INVALID' }, '声明了区域而包内没有判定规则时构建失败');
+
+  const zoned = join(out, 'extensions-zoned');
+  cpSync(source.output, zoned, { recursive: true });
+  writeFileSync(join(zoned, 'network-zones.json'), JSON.stringify({
+    schema: 'heluo-network-zones/1',
+    zones: [{ id: 'dev', dop: 'http://devops.corp.example' }, { id: 'office', dop: 'http://devopsbg.corp.example' }],
+  }));
+  const zonedSums = join(zoned, 'SHA256SUMS');
+  writeFileSync(zonedSums, `${readFileSync(zonedSums, 'utf8').trimEnd()}\n${sha256Of(readFileSync(join(zoned, 'network-zones.json')))}  network-zones.json\n`);
+  addWindowsDesktopExtensions({
+    root, content: zoned, staging: join(out, 'zoned-staging'),
+    manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: zonedConfig,
+  });
+  const zonedInspection = inspectEmployeePackage(zoned);
+  assert.equal(zonedInspection.ok, true, zonedInspection.problems?.join('，'));
+  assert.deepEqual(zonedInspection.manifest.packages.find(({ role }) => role === 'experts')?.networkZones, ['office']);
+  assert.equal(Object.hasOwn(zonedInspection.manifest.packages.find(({ role }) => role === 'skills-manager'), 'networkZones'), false, '未声明的条目不带区域字段');
+
   const legacyConfig = join(out, 'legacy-xiaoyuan.json');
   writeFileSync(legacyConfig, JSON.stringify({
     apiBaseUrl: DEV.apiBaseUrl, brokerUrl: DEV.brokerUrl, pulsarNamespace: 'fixture/dev-only',

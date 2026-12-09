@@ -114,12 +114,23 @@ export function readDesktopExtensionsConfig(root = repo, configPath = undefined)
       || typeof item.enabled !== 'boolean') {
       fail('DESKTOP_CONFIG_INVALID', `invalid desktop extension entry in ${candidate}`);
     }
+    // networkZones 声明扩展只运行在哪个网络（issue #776）：`dev`/`office` 的非重复数组，
+    // 缺省视为双网通用。声明了区域的包必须同时携带判定规则，规则在打包内容里核对。
+    if (item.networkZones !== undefined
+      && (!Array.isArray(item.networkZones) || item.networkZones.length === 0
+        || !item.networkZones.every((zone) => zone === 'dev' || zone === 'office')
+        || new Set(item.networkZones).size !== item.networkZones.length)) {
+      fail('DESKTOP_CONFIG_INVALID', `invalid network zones for ${item.role} in ${candidate}`);
+    }
     if (seenRoles.has(item.role) || seenPackages.has(item.package)) {
       fail('DESKTOP_CONFIG_INVALID', `duplicate desktop extension entry (${item.role} / ${item.package})`);
     }
     seenRoles.add(item.role);
     seenPackages.add(item.package);
-    entries.push({ role: item.role, package: item.package, enabled: item.enabled });
+    entries.push({
+      role: item.role, package: item.package, enabled: item.enabled,
+      ...(item.networkZones === undefined ? {} : { networkZones: item.networkZones }),
+    });
   }
   return entries;
 }
@@ -298,7 +309,7 @@ function readXiaoyuanDeployment(path, env, output) {
   return { config: deployment };
 }
 
-function buildDesktopExtension({ root, content, staging, version, role, packageName, xiaoyuan }) {
+function buildDesktopExtension({ root, content, staging, version, role, packageName, networkZones, xiaoyuan }) {
   // 单体插件层（skills-manager / experts / xiaoyuan）使用 forge-plugin- 前缀；enterprise 角色复用企业底座入口。
   const name = packageName ?? (role === 'enterprise' ? '@heluo/forge-enterprise-bundle' : `@heluo/forge-plugin-${role}`);
   const built = buildBundle({ root, entry: name, destination: join(staging, role), version, enterpriseBaseVersion: version });
@@ -327,7 +338,10 @@ function buildDesktopExtension({ root, content, staging, version, role, packageN
   }
   const verification = verifyBundle(file);
   if (!verification.ok) fail('DESKTOP_PLUGIN_INVALID', `${name} failed bundle verification`);
-  return { role, name, version, file: relative(content, file).split(sep).join('/'), sha256: sha256OfFile(file) };
+  return {
+    role, name, version, file: relative(content, file).split(sep).join('/'), sha256: sha256OfFile(file),
+    ...(networkZones === undefined ? {} : { networkZones }),
+  };
 }
 
 /** Extend the verified copy of the employee assets for a Windows installer. */
@@ -336,13 +350,20 @@ export function addWindowsDesktopExtensions({ root, content, staging, manifest, 
   const configured = withDesktopExtensions
     ? readDesktopExtensionsConfig(root, desktopExtensionsConfig)
       .filter((entry) => entry.enabled && !manifest.packages.some(({ role: installed }) => installed === entry.role))
-      .map((entry) => ({ role: entry.role, packageName: entry.package }))
+      .map((entry) => ({
+        role: entry.role, packageName: entry.package,
+        ...(entry.networkZones === undefined ? {} : { networkZones: entry.networkZones }),
+      }))
     : [];
   if (xiaoyuan) configured.push({ role: 'xiaoyuan', packageName: '@heluo/forge-plugin-xiaoyuan' });
   if (configured.length === 0) return;
   const version = manifest.packages.find(({ role }) => role === 'enterprise').version;
   if (typeof version !== 'string' || version === '') fail('DESKTOP_CONFIG_INVALID', 'the employee package must declare its enterprise base version');
-  const extensions = configured.map(({ role, packageName }) => buildDesktopExtension({ root, content, staging, version, role, packageName, xiaoyuan }));
+  // 声明了适用区域的扩展需要包内有判定规则可探测（issue #776）；没有规则时区域无法确定，构建即失败。
+  if (configured.some(({ networkZones }) => networkZones !== undefined) && !existsSync(join(content, 'network-zones.json'))) {
+    fail('DESKTOP_CONFIG_INVALID', 'desktop extensions declare network zones but the package carries no network-zones.json');
+  }
+  const extensions = configured.map(({ role, packageName, networkZones }) => buildDesktopExtension({ root, content, staging, version, role, packageName, networkZones, xiaoyuan }));
   const updated = { ...manifest, packages: [...manifest.packages, ...extensions] };
   const body = stableJson(updated);
   writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), body);

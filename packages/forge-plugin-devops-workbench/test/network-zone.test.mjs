@@ -16,7 +16,7 @@ const ENTRIES = Object.freeze({
 // literal reads as a credential to the repository and team scanners.
 const CREDENTIAL_ENTRY = (() => { const url = new URL(ENTRIES.office); url.username = 'user'; url.password = 'pass'; return url.toString(); })();
 
-function baseSnapshot(zone, entries = zone === 'unknown' ? null : ENTRIES) {
+function baseSnapshot(zone, entries = zone === null ? null : ENTRIES) {
   return Object.freeze({
     contractVersion: 1,
     packageName: '@heluo/forge-enterprise-bundle',
@@ -24,7 +24,7 @@ function baseSnapshot(zone, entries = zone === 'unknown' ? null : ENTRIES) {
     profile: 'web',
     network: Object.freeze({
       zone,
-      source: zone === 'unknown' ? 'none' : 'install',
+      source: zone === null ? 'none' : 'install',
       entries,
     }),
   });
@@ -141,12 +141,12 @@ test('工作台运行时（issue #776）：未配地址时走安装期判定的�
   assert.equal(service.getRuntimeConfig().config.apiBaseUrl, ENTRIES.dev);
   assert.equal(service.getRuntimeConfig().configSource, 'network-zone');
 
-  // 4. 区域变为 unknown -> 退回未配置，不猜入口
-  currentNetwork = baseSnapshot('unknown').network;
+  // 4. 区域未判定（zone null）-> 退回未配置，不猜入口
+  currentNetwork = baseSnapshot(null).network;
   service.refreshNetworkZone();
   assert.equal(service.getRuntimeConfig().config.apiBaseUrl, '');
   assert.equal(service.getRuntimeConfig().configSource, 'unconfigured');
-  assert.equal(service.getRuntimeConfig().networkZone, 'unknown');
+  assert.equal(service.getRuntimeConfig().networkZone, null);
   const bootUnknown = await service.getBootstrap();
   assert.equal(bootUnknown.ready, false);
 

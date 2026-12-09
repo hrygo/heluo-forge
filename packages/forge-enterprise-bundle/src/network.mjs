@@ -4,13 +4,14 @@ import { join } from 'node:path';
 /**
  * 网络区域结论（issue #776）。安装器在安装时探测办公网与开发测试网的 DOP 入口，把应答的
  * 区域和两个入口写进 profile。底座只读这条记录并随装配快照公布：运行时不探测、不派生
- * 地址、不切换。记录缺失或不可信时结论为 `unknown`，下游沿用各自原有的配置。
+ * 地址、不切换。`zone` 只在记录有效时为 `dev` 或 `office`；记录缺失或不可信时为
+ * `null`（`source: 'none'`/`'invalid'`），这不是可运行的稳态而是完整性异常，下游沿用各自原有的配置。
  * 记录由安装器写出，文件名与格式在两处各声明一份，由安装器的用例核对一致。
  */
 export const NETWORK_ZONE_RECORD_FILE = '.heluo-network-zone.json';
 export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
 const RECORD_SCHEMA = 1;
-const UNDECIDED = Object.freeze({ zone: 'unknown', source: 'none', entries: null });
+const UNDECIDED = Object.freeze({ zone: null, source: 'none', entries: null });
 
 /** 入口只接受 origin：绝对的 http(s) 地址，不带账号、路径、查询串与片段。 */
 function entryOrigin(value) {
@@ -58,5 +59,5 @@ export function readNetworkZone(profileDir) {
   } catch {
     return UNDECIDED;
   }
-  return parseNetworkZoneRecord(text) ?? Object.freeze({ zone: 'unknown', source: 'invalid', entries: null });
+  return parseNetworkZoneRecord(text) ?? Object.freeze({ zone: null, source: 'invalid', entries: null });
 }

@@ -229,7 +229,7 @@ export function createSessionRuntime(options) {
       hasOverride: hasConfigOverride,
       isLoopbackEndpoint,
       endpointKind,
-      networkZone: networkZoneApiBaseUrl(net) === '' ? 'unknown' : net.zone,
+      networkZone: networkZoneApiBaseUrl(net) === '' ? null : net.zone,
     };
   }
 

@@ -46,7 +46,7 @@ test('network zone record: a profile without a record is none, an untrusted reco
   const profileDir = mkdtempSync(join(tmpdir(), 'forge-network-zone-'));
   t.after(() => rmSync(profileDir, { recursive: true, force: true }));
   const absent = readNetworkZone(profileDir);
-  assert.deepEqual(absent, { zone: 'unknown', source: 'none', entries: null });
+  assert.deepEqual(absent, { zone: null, source: 'none', entries: null });
   assert.equal(Object.isFrozen(absent), true);
   assert.deepEqual(readNetworkZone(''), absent);
   assert.deepEqual(readNetworkZone(undefined), absent);
@@ -57,7 +57,7 @@ test('network zone record: a profile without a record is none, an untrusted reco
 
   writeFileSync(path, record({ zone: 'lab' }));
   const invalid = readNetworkZone(profileDir);
-  assert.deepEqual(invalid, { zone: 'unknown', source: 'invalid', entries: null });
+  assert.deepEqual(invalid, { zone: null, source: 'invalid', entries: null });
   assert.equal(Object.isFrozen(invalid), true);
 
   // A directory where the record should be cannot be read as a record.
