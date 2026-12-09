@@ -6,16 +6,17 @@
 |---|---|
 | 文档编号 | CORP-DSH-CHANNEL-001 |
 | 文档名称 | 小原AI助手与 DSH 远程协作方案及接口契约 |
-| 版本 | V0.37.7 |
+| 版本 | V0.37.8 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-09 |
 | 门禁 | G1 机器人身份、消息接口、宿主接缝与分发核验，G2 企业环境实机联调 |
 | 确认人 | 项目负责人（当前用户） |
 | 文件交付与桌面同步确认范围 | 2026-11-26，限小原AI助手创建的 DSH 会话。Host 为桌面提问生成序号，回复和追问卡片沿用原提问序号。文件交付以最终回复中的文件列表提供显示名和访问地址。 |
+| 绑定地址确认 | 2026-12-09，开发网和办公网均可配置 HTTP 或 HTTPS。 |
 | 确认日期 | 2026-11-26 |
 | 确认事项 | **2026-11-16**　同一用户可扫码绑定多个独立 DSH 实例，并在确认页为机器人命名。用户在手机端 @ 机器人交办，普通 @ 答复自动关联当前确认或追问。DSH 通过插件接入 Pulsar，会话操作从简。接口使用北京时间、固定路径和 query/body 参数。方案按交互流程和接口细节分层维护。<br>**2026-11-17**　DSH 插件 Host 通过 HTTP 办理绑定并取得连接配置。每个实例串行执行，指令返回单次回执，断线后可恢复查看任务结果。Host 重启后的未决执行由人工核对。取消扫码与解绑分开处理，优先复用现有平台能力。<br>**2026-11-18**　小原AI助手设有内置 Agent，每个接入的 DSH 实例对应一个可 @ 的机器人。服务端向 Pulsar 投递，DSH 插件 Host 管理会话。同一聊天连续 @ 同一机器人交办时，两次输入在同一个 DSH 原生会话中依次执行。机器人通过专属输出 Topic 上报心跳，普通重连后可接收已投递、尚未处理的输入。<br>**2026-11-19**　任务执行期间上报开始处理、思考中和工具调用三个阶段，每次工具调用附实际工具名称。完整答复在任务结束时一次交付，由原机器人回复原聊天。追问或权限确认单独下发，是否仍可答复以 DSH 当前等待项为准。Pulsar 聊天报文的公共字段放在外层，类型专属字段放入 `data`。Host 回传原 `conversationId`，服务端可直接写入对应聊天。交办、答复和会话命令都使用 `input`，`data` 只带正文。对接契约涵盖小原AI助手服务端与 DSH 插件 Host 之间的通信。`/new` 结束旧会话，取消其中全部排队任务，再开启新会话。`/stop` 只停止当前任务，保留队列。工作区在 DSH 绑定页选择，绑定后可直接切换。Host 取码并轮询 `GET /binding/status`，用户在小程序 `POST /binding/confirm` 确认。请求 topic 在发码时钉进绑定行，`topic` 只由 `status` 在已绑定时下发。机器人停用走 `bot_route.enabled=0`。Host 经共享的 `aim-yai-bot-response` 回传结果与 `type=heartbeat` 心跳。服务端凭就绪心跳判定机器人在线（本期已实现 `input` / `card_action` 投递与 `result` 回包；心跳、阶段上报、回执、追问为预留类型，字段先行冻结）。用户输入与回复按 `conversationId` 共用聊天序号 `seq`。Host 回带原输入的 `messageId` 和 `seq`，独立机器人回复在服务端写入原聊天时取得新 `seq`。本条取代 11-16 的"确认页为机器人命名"、11-18 的"专属输出 Topic"：绑定响应返回机器人名称，回包统一走共享 `aim-yai-bot-response`。<br>**2026-11-20**　取消 `businessSessionId` 与 `historySummary`：业务方自行维护"我的会话 ↔ 业务会话"的映射，服务端不读、不写、不回显这两个字段。回包不再回显 `conversationId`——服务端按 `requestId` 反查入站记录本来就有。`heartbeat` 按外层 `userId` 与 `botId` 定位绑定。`status` 带 `requestId` 定位具体交办，另附 `data.topic` 做归属校验。`result` 的发布目的地明确为共享回包 topic `app.bot.response-topic`（订阅 `bot-gateway-response`），请求 topic 只用于接收。绑定账号 `userId` 与目标机器人 `botId` 放在报文外层。**2026-11-20（信封编号）**　取消 `correlationId`，把 `messageId` 更名为 `requestId`：一次请求只用一个编号，服务端生成、请求与回包共用，服务端只凭它把回包对回原请求并做幂等。请求外层新增强制回显的 `seq`（原输入的用户消息序号），除 `heartbeat` 外的全部回包都须原样带回，服务端据此核对归属并记为 `reply_to_seq`；回复自身的展示序号仍由服务端落库时分配。`data` 里不再需要回显任何编号，`REQUEST_ID_CONFLICT` 改按 `requestId` 判定。本条取代 11-19 中"Host 回传原 `conversationId`"的约定，并合并 11-19 里 `messageId` + `correlationId` 两个编号的用法。Host 在企业接入范围内调用 `POST /binding` 取码并查询状态，扫码确认沿用小程序用户登录态。`input` 与成功 `result` 使用相同的 `data.content` 文本结构。<br>**2026-11-20（插件交付）**　通道插件独立打包。启用小原AI助手的企业环境通过统一安装入口，把通道插件与企业账号和模型组件装配到同一 DSH Profile。研发工具套件按需安装。<br>**2026-11-23（流式回复）**　Host 经共享回包 Topic 发送 `delta`。外层字段与 `result` 一致，`data.seqInReply` 从 `0` 连续递增，`data.text` 为本帧新增文字。轮次结束发送完整 `result`。<br>**2026-11-24（心跳）**　Host 按附录 A.4 经共享回包 Topic 上报在线与工作区状态。心跳有效期从发出时刻起计 30 秒。<br>**2026-11-24（卡片提交）**　小程序发起确认或追问答复的提交时立即关闭卡片。DSH 接收有效答复后，Host 上报原卡片的关闭状态。任务结果随原交办回传。<br>**2026-11-24（手填工号）**　当前 DSH Profile 未装配企业账号组件时，允许手填工号发起绑定，由匹配的小原AI助手登录用户扫码确认。<br>**2026-11-25（卡片标识）**　Host 为每张卡片生成 `interactionId`。卡片打开、答复和关闭共用该标识，答复引用包含原交办的 `requestId` 和该标识。<br>**2026-11-25（解绑）**　设置页通过 `POST /binding/revoke` 解除当前绑定。<br>**2026-11-26（思考状态）**　思考起止使用 `reasoning_start` 与 `reasoning_end`，同一请求内按 `seqInReasoning` 连续编号。 |
 | 适用范围 | issue #240 的产品取舍、接口设计与插件交付方式。技术审核、接口联调与生产准入分别验收 |
@@ -54,7 +55,7 @@
 
 | 链路 | 传输方式 | 承载内容 |
 |---|---|---|
-| Host → 小原AI助手服务端 | HTTP | 发起绑定（`POST /binding`）、查询扫码结果与请求 Topic（`GET /binding/status`）、解除绑定（`POST /binding/revoke`） |
+| Host → 小原AI助手服务端 | HTTP(S) | 发起绑定（`POST /binding`）、查询扫码结果与请求 Topic（`GET /binding/status`）、解除绑定（`POST /binding/revoke`） |
 | 小原AI助手小程序 → 服务端 | HTTP | 使用用户登录态扫码确认（`/binding/confirm`），上传交办附件 |
 | 小原AI助手服务端 → Host | Pulsar，按「业务方 × 用户」隔离的请求 Topic | 任务与指令（`input`）、卡片点击（`card_action`）。交办附件在 `input` 中携带文件名和下载直链 |
 | Host → 小原AI助手文件服务 | HTTP(S) | 使用下载直链读取文件原始字节 |
@@ -333,7 +334,7 @@ Host 按回报产生顺序向 `aim-yai-bot-response` 发布。服务端多实例
 |---|---|---|
 | 每实例独立机器人身份、机器人登记与停用、结构化 @ 的真实字段、聊天可见范围及按原机器人署名回复 | 小原AI助手接入方与实施者 | G1，确定消息路由前 |
 | 真人发件人识别、登录态、跨节点会话序号分配与消息原子追加、原交办更新、按序补读聊天记录、机器人回复幂等写入及扫码入口 | 小原AI助手接入方与实施者 | G1，接口联调前 |
-| 企业绑定接口的 HTTPS、IAM 受众、`401` 与 `403` 语义、`POST /binding` 字段校验及 `userId` 与小程序登录用户的人员映射 | 小原AI助手提供方与实施者 | G1，开放绑定前 |
+| 企业绑定接口的配置地址、IAM 受众、`401` 与 `403` 语义、`POST /binding` 字段校验及 `userId` 与小程序登录用户的人员映射 | 小原AI助手提供方与实施者 | G1，开放绑定前 |
 | 手机附件的上传记录、发件人使用权限、下载直链及其可用期，DSH Host 的文件服务可达性与原生附件接入 | 小原AI助手提供方与插件实施者 | G1 接口核验，G2 三端联调 |
 | Pulsar 网络、TLS、按「业务方 × 用户」的请求 Topic 与共享 `aim-yai-bot-response` / `bot-dlq`、`Shared` 订阅与重投、生产者重发去重及保留窗口、积压保留和 SDK 打包闭包。核验请求 Topic 的生产权限仅授予服务端。停用某机器人后在旧连接和重连时验证派发确实停止 | Pulsar 提供方、打包与实施者 | G1 配置；G2 三端联调 |
 | DSH 当前工作区识别与原生选择器、按选定工作区创建会话、请求与原生轮次关联、执行阶段与最终答复、原生追问与桌面核对 | 插件实施者 | G1 核验宿主接口，G2 实机验证 |
@@ -980,10 +981,10 @@ Host 发起绑定并查询扫码结果，手机端负责确认绑定。
 
 | 方法 | 路径 | 调用方 | 访问要求 | 用途 |
 |---|---|---|---|---|
-| `POST` | `/api/chat/bot/binding` | Host | 企业模式使用 HTTPS 与 IAM Access Token | 发起绑定，未绑定时返回二维码内容 |
-| `GET` | `/api/chat/bot/binding/status` | Host | 企业模式使用 HTTPS 与 IAM Access Token | **只读**轮询扫码结果；已绑定时给出 `topic` |
+| `POST` | `/api/chat/bot/binding` | Host | 企业模式使用 IAM Access Token | 发起绑定，未绑定时返回二维码内容 |
+| `GET` | `/api/chat/bot/binding/status` | Host | 企业模式使用 IAM Access Token | **只读**轮询扫码结果；已绑定时给出 `topic` |
 | `POST` | `/api/chat/bot/binding/confirm` | 小程序 | 用户登录 token | 扫码确认绑定 |
-| `POST` | `/api/chat/bot/binding/revoke` | Host | 企业模式使用 HTTPS 与 IAM Access Token | 解除绑定并尝试清理请求 Topic |
+| `POST` | `/api/chat/bot/binding/revoke` | Host | 企业模式使用 IAM Access Token | 解除绑定并尝试清理请求 Topic |
 
 GET 的业务参数放在 query，POST 的业务参数放在 JSON body。小程序在请求头传递用户登录凭据。JSON 使用 UTF-8。
 
@@ -994,9 +995,9 @@ GET 的业务参数放在 query，POST 的业务参数放在 JSON body。小程�
 
 ### B.1 配置与身份
 
-Host 从企业接入网络调用绑定、状态查询和解绑接口。`userId` 取绑定页按 §3.1 确定的账号标识，`botId` 取 Host 为当前实例保存的编号。绑定和状态查询均支持可选的 `channel`。绑定请求在 JSON body 中另带机器人名称和可选描述，状态查询通过 query 传参。解绑的 JSON body 只包含两个标识。请求头可传 `X-Bot-Agent`，作为日志和审计中的业务方标识。
+Host 按所选环境的 HTTP 或 HTTPS 地址调用绑定、状态查询和解绑接口。`userId` 取绑定页按 §3.1 确定的账号标识，`botId` 取 Host 为当前实例保存的编号。绑定和状态查询均支持可选的 `channel`。绑定请求在 JSON body 中另带机器人名称和可选描述，状态查询通过 query 传参。解绑的 JSON body 只包含两个标识。请求头可传 `X-Bot-Agent`，作为日志和审计中的业务方标识。
 
-企业模式下，Host 在每次请求前调用 `ctx.iam.getAccessToken()`，通过 HTTPS 的 `Authorization: Bearer <iam-access-token>` 请求头发送访问令牌。服务端验证令牌的签发方、受众和有效期，再核对人员映射与请求的 `userId`，并检查 `botId` 对应的绑定归属。缺少或无效的令牌返回 `401`，归属不符返回 `403`。Pulsar 报文、二维码和日志均按业务字段生成。服务端鉴权与 IAM 受众配置按[§5.1](#51-接入核验)联调。
+企业模式下，Host 在每次请求前调用 `ctx.iam.getAccessToken()`，通过 `Authorization: Bearer <iam-access-token>` 请求头发送访问令牌。服务端验证令牌的签发方、受众和有效期，再核对人员映射与请求的 `userId`，并检查 `botId` 对应的绑定归属。缺少或无效的令牌返回 `401`，归属不符返回 `403`。Pulsar 报文、二维码和日志均按业务字段生成。服务端鉴权与 IAM 受众配置按[§5.1](#51-接入核验)联调。
 
 小程序调用 `/api/chat/bot/binding/confirm` 时使用当前小程序登录态，服务端核对登录用户与绑定码对应的 `userId`。未装配企业账号组件的独立联调 Profile 使用手填工号流程，适用范围由部署方限制。
 

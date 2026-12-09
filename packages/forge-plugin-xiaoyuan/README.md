@@ -6,7 +6,7 @@
 
 已绑定时可在同一设置页点击「解绑」并确认。解绑后可再次点击「连接手机」扫码绑定。
 
-企业账号模式的绑定服务使用 HTTPS。Host 从当前 DSH IAM 会话读取令牌，用于取码、查询绑定状态和解绑。企业服务端按 IAM 受众和账号归属校验请求。
+开发网和办公网的绑定服务均可配置为 HTTP 或 HTTPS。Host 从当前 DSH IAM 会话读取令牌，用于企业账号取码、查询绑定状态和解绑。企业服务端按 IAM 受众和账号归属校验请求。
 
 主 Agent 派出子任务时，手机可先看到派工状态和主 Agent 的进度说明。子任务结果交回主 Agent 汇总，同一次提问只交付一条最终回复。
 
@@ -41,11 +41,13 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 使用 DSH 默认本地凭据服务时，将值写入仓库外的 `$DSH_HOME/.env`，限制为当前账户读取。使用默认数据目录时是 `~/.dsh/.env`。仅调试开发网时提供第一条。每个值是一行 JSON。
 
 ```dotenv
-HELUO_XIAOYUAN_DEV_CONFIG='{"apiBaseUrl":"http://bind-dev.corp.example:8080","brokerUrl":"pulsar://broker-dev.corp.example:6650","pulsarNamespace":"tenant/dev-ns","pulsarToken":"replace-with-dev-token"}'
-HELUO_XIAOYUAN_OA_CONFIG='{"apiBaseUrl":"http://bind-oa.corp.example:8080","brokerUrl":"pulsar://broker-oa.corp.example:6650","pulsarNamespace":"tenant/office-ns","pulsarToken":"replace-with-office-token"}'
+HELUO_XIAOYUAN_DEV_CONFIG='{"apiBaseUrl":"http://bind-dev.corp.example:8080","brokerUrl":"pulsar://broker-dev.corp.example:6650","pulsarNamespace":"dev-ns","pulsarToken":"replace-with-dev-token"}'
+HELUO_XIAOYUAN_OA_CONFIG='{"apiBaseUrl":"https://bind-oa.corp.example/aim-yai","brokerUrl":"pulsar://broker-oa.corp.example:6650","pulsarNamespace":"office-ns","pulsarToken":"replace-with-office-token"}'
 ```
 
 为开发 Profile 启用 `heluo-xiaoyuan` 后，重启 DSH，在设置页选网络并测试连接。采用企业凭据提供方的开发 Profile 通过 `ctx.credentials` 写入同名配置。集群地址可写成 `pulsar://broker-a.corp.example:6650,broker-b.corp.example:6650`，TLS 使用 `pulsar+ssl://`。
+
+绑定服务地址 `apiBaseUrl` 可包含网关前缀。探测、取码、查状态和解绑都在该前缀下访问绑定接口。DEV 和 OA 的 `pulsarNamespace` 填命名空间，回包租户固定为 `aim`，已有的 `aim/命名空间` 写法也兼容。
 
 ### 企业打包
 

@@ -4,9 +4,15 @@ import { isTopic, populated } from './protocol.mjs';
 const PATH = '/api/chat/bot/binding';
 const BEARER_TOKEN = /^[A-Za-z0-9._~+\/-]+=*$/u;
 
+function bindingUrl(apiBaseUrl, suffix = '') {
+  const { origin, pathname } = new URL(apiBaseUrl);
+  const prefix = pathname.replace(/\/+$/u, '');
+  return new URL(origin + prefix + PATH + suffix);
+}
+
 export async function probeBinding(apiBaseUrl, fetchRequest = fetch) {
   try {
-    const response = await fetchRequest(new URL(PATH + '/status', apiBaseUrl), {
+    const response = await fetchRequest(bindingUrl(apiBaseUrl, '/status'), {
       method: 'GET', headers: { accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(5000),
     });
     await response.body?.cancel();
@@ -36,7 +42,7 @@ function decodeBinding(payload, owner, statusOnly) {
 
 export function createBindingApi(config, fetchRequest = fetch, getAccessToken) {
   async function binding(owner, statusOnly) {
-    const url = new URL(statusOnly ? PATH + '/status' : PATH, config.apiBaseUrl);
+    const url = bindingUrl(config.apiBaseUrl, statusOnly ? '/status' : '');
     const fields = { userId: owner.userId, botId: owner.botId };
     if (config.channel) fields.channel = config.channel;
     const headers = { accept: 'application/json' };
@@ -56,7 +62,6 @@ export function createBindingApi(config, fetchRequest = fetch, getAccessToken) {
 
   async function request(url, init, stage, owner) {
     if (owner.userIdSource !== undefined) {
-      if (url.protocol !== 'https:') throw new ChannelError('BINDING_HTTPS_REQUIRED', { details: { stage } });
       const token = await getAccessToken?.(owner);
       if (typeof token !== 'string' || !BEARER_TOKEN.test(token)) {
         throw new ChannelError('BINDING_TOKEN_UNAVAILABLE', { details: { stage } });
@@ -88,7 +93,7 @@ export function createBindingApi(config, fetchRequest = fetch, getAccessToken) {
     status: (owner) => binding(owner, true),
     async revoke(owner) {
       const { userId, botId } = owner;
-      const payload = await request(new URL(PATH + '/revoke', config.apiBaseUrl), {
+      const payload = await request(bindingUrl(config.apiBaseUrl, '/revoke'), {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ userId, botId }),
       }, 'bindingRevoke', owner);
       if (typeof payload?.unbound !== 'boolean' || payload.botId !== botId) throw new ChannelError('BINDING_INVALID');
