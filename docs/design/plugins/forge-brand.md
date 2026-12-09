@@ -6,18 +6,18 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-006 |
 | 文档名称 | 品牌与外观详细设计 |
-| 版本 | V0.7.19 |
+| 版本 | V0.8.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-09 |
 | 门禁 | G2 |
-| 模块状态 | 可用（品牌位、小原 Work 静态主图标、页面身份与恢复语义有离线用例。隔离 Web 首屏已有本机实测；桌面壳、Windows 端及浏览器安装待验见 §12） |
+| 模块状态 | 可用（品牌位、小原 Work 静态主图标、页面身份与恢复语义有离线用例。隔离 Web 首屏已有本机实测；桌面壳与 Windows 端待验见 §12） |
 
-> 编制依据：[产品品牌与员工体验规范](../../architecture/product-brand-and-employee-experience.md)规定员工入口统一称「小原 Work」。2026-12-01 核对上游 DSH `0.2.2-rc.5` 的 Web 客户端组合——侧栏品牌标、品牌名与首页品牌位由 `dsh-client-ui-sidebar` 与 `dsh-client-ui-conversation` 声明为三个 single 槽，官方占位来自独立插件 `@deepseek-ai/dsh-client-ui-brand-official`；注册与遮蔽语义由 `@deepseek-ai/dsh-client-ui-slots` 的 SlotCore 定义（single 槽按 `priority` 升序渲染第一个，同优先级重复注册抛错）；页面外壳（标题、图标链接、Web 清单）由 `dsh-web-frontend` 的静态 `index.html` 给出。**未核验**：桌面壳（Electron 封装）内与 Windows 端的渲染、浏览器对 `data:` 形式 Web 清单的安装行为、深浅色主题下主题 token 的覆盖粒度。
+> 编制依据：[产品品牌与员工体验规范](../../architecture/product-brand-and-employee-experience.md)规定员工入口统一称「小原 Work」。2026-12-01 核对上游 DSH `0.2.2-rc.5` 的 Web 客户端组合——侧栏品牌标、品牌名与首页品牌位由 `dsh-client-ui-sidebar` 与 `dsh-client-ui-conversation` 声明为三个 single 槽，官方占位来自独立插件 `@deepseek-ai/dsh-client-ui-brand-official`；注册与遮蔽语义由 `@deepseek-ai/dsh-client-ui-slots` 的 SlotCore 定义（single 槽按 `priority` 升序渲染第一个，同优先级重复注册抛错）；页面外壳（标题、图标链接、Web 清单）由 `dsh-web-frontend` 的静态 `index.html` 给出。产品仅以带壳桌面应用发布（[#826](https://github.com/hrygo/heluo-forge/issues/826)）：浏览器安装身份不在交付范围内，本包不接管 Web 应用清单。**未核验**：桌面壳（Electron 封装）内与 Windows 端的渲染、深浅色主题下主题 token 的覆盖粒度。
 >
 > 关联文档：[总体架构 §2](../../architecture/platform-architecture.md)、[需求基线 §2](../../requirements/requirements-baseline.md)、[设计索引](../README.md)、[品牌升级实施方案](../../plans/2026-12-01-brand-influence-and-adoption-upgrade.md)。
 
@@ -27,7 +27,7 @@
 
 本包覆盖名称、Logo、主色调、默认主题与页脚。首次欢迎语「你好，我是小原，你的 AI 助手。」由应用内 IAM 向导负责。安全提示、审批与审计入口保持原样。白标对外发行不在范围内。
 
-`packages/forge-core-brand` 按本设计实现：Host 侧的令牌校验、回退语义与随包资产的一致性校验；Web 客户端经宿主正式插槽占据应用内的三个品牌位，并把页面标题、图标链接与 Web 应用清单接到「小原 Work」身份上。品牌位的遮蔽语义在上游 SlotCore 上有用例。macOS 隔离 Web 宿主已验证品牌位渲染与页面身份接管；首屏动效的本机验证范围见实现与验证记录。
+`packages/forge-core-brand` 按本设计实现：Host 侧的令牌校验、回退语义与随包资产的一致性校验；Web 客户端经宿主正式插槽占据应用内的三个品牌位，并把页面标题与图标链接接到「小原 Work」身份上；宿主的 Web 应用清单是浏览器安装身份，桌面壳不使用，本包保持其原样。品牌位的遮蔽语义在上游 SlotCore 上有用例。macOS 隔离 Web 宿主已验证品牌位渲染与页面身份接管；首屏动效的本机验证范围见实现与验证记录。
 
 ## 2. 目标与非目标
 
@@ -69,7 +69,7 @@
 | 形态 | 配置 bundle + Web 客户端插件：品牌 token、主题默认值、品牌位占位与页面身份 |
 | 运行位置 | Host 配置 + 客户端渲染（经 `ctx.slots`） |
 | 目标 DSH 与 SDK | 随目标版本 |
-| 使用的 seam 或服务 | `slots`（`sidebar.brand.mark`、`sidebar.brand.name`、`conversation.hero.brand.mark`、`conversation.hero.frame`）；页面 `<head>`（标题、图标链接、manifest、安装名 `meta`）；`ctx.provide('forge-brand')`（只读令牌，当前无宿主消费方） |
+| 使用的 seam 或服务 | `slots`（`sidebar.brand.mark`、`sidebar.brand.name`、`conversation.hero.brand.mark`、`conversation.hero.frame`）；页面 `<head>`（标题、图标链接、安装名 `meta`）；`ctx.provide('forge-brand')`（只读令牌，当前无宿主消费方） |
 | 不修改的核心 | 组件结构、交互逻辑、安全提示组件、页面正文 |
 
 ## 5. 接口与配置
@@ -99,7 +99,7 @@ brand:
 | 包内路径 | 品牌源 | 用途 |
 |---|---|---|
 | `icon.svg` | `primary/symbol-color.svg` | 苍螭插件列表图标与首页游动路径 |
-| `client.js` 产品主图标 | `sizes/app-icon-192.png` | 瓷白底小原 Work 主图标，用于首页徽章、Favicon、Apple 主屏图标与 Web 应用清单 |
+| `client.js` 产品主图标 | `sizes/app-icon-192.png` | 瓷白底小原 Work 主图标，用于首页徽章、Favicon 与 Apple 主屏图标 |
 | `client.js` 侧栏与起落角色 | `primary/hero-mark-ai.png` | 144×144 原版原色手持清单的小原（不做变色滤镜），用于展开/收起侧栏（30 px / 24 px）与小原驭龙起落交接 |
 | `client.js` 孙悟原双模骑乘母版 | `primary/sun-wuyuan-physical-sprite.png`、`primary/sun-wuyuan-digital-sprite.png` | 192×192 透明双模精灵母版（实体金红龙 / 数字极光龙），与 60fps 程序化披风拖尾及双翎流光组合渲染 |
 | `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 小原 Work 字标（`logoPath` 默认指向，浅/深自适应） |
@@ -133,7 +133,7 @@ Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声�
 
 - `<title>` 中的宿主名换为 `小原 Work`。
 - `rel` 含 `icon` 或 `apple-touch-icon` 的链接指向小原 Work 主图标（PNG data URI），宿主原有的深浅色 `media` 保持不变；没有图标链接时补一条。
-- `rel="manifest"` 的链接指向小原 Work 清单（`name` 与 `short_name` 为「小原 Work」，图标为同一份 PNG，声明尺寸 `192x192`）。清单的 `start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：`data:` 清单里的相对引用只能按绝对地址解析，解析后从任何路由安装都从应用根启动，与宿主清单一致；文档没有地址或链接地址无法解析时省略这两项，浏览器取当前页面。应用根跟着宿主清单的地址走：链接已被接管时沿用接管那一刻算出的值，宿主换了清单地址就重算，地址失效时作废；解析失败不缓存，链接就绪后的下一次同步补齐。
+- `rel="manifest"` 的链接保持宿主原样：Web 应用清单是浏览器的安装身份，产品仅以带壳桌面应用发布，桌面壳不读取它，本包不接管（[#826](https://github.com/hrygo/heluo-forge/issues/826)）。
 - `name` 为 `apple-mobile-web-app-title` 或 `application-name` 的 `meta`，内容改为「小原 Work」（iOS 添加到主屏时的名称）；其余 `meta` 不碰。
 - 客户端只观察 `<head>`：节点增删、标题文本，以及链接与 `meta` 的 `href`、`content`、`rel`、`type` 属性；宿主复用节点只改属性时也会重新同步，写入前先比对原值（图标的 `type` 一并比对），不会自激成环。卸载时标题、各链接与各 `meta` 写回宿主最近一次设置的值；最后一次同步之后宿主又改过的属性，保留宿主的值。
 
@@ -191,7 +191,7 @@ flowchart TD
 | 层级 | 覆盖 | 命令 | 状态 |
 |---|---|---|---|
 | 单元 | 配置校验、对比度与回退、品牌位注册与遮蔽（上游 SlotCore）、主图标资源一致性、首页画布与对话态子节点、双击空白与选词、系统减动效下的首页特效与侧栏位移、页面身份与还原 | `pnpm --filter @heluo/forge-core-brand test` | 2026-12-04 品牌包 71 项通过，其中客户端 55 项，见[实现与验证记录](#实现与验证记录) |
-| 渲染抽查 | Chromium 夹具：侧栏字标的字号层次和无障碍名称，侧栏和首页的图标解码、显示尺寸与宿主类名，Favicon、Apple 主屏链接和应用清单使用同一图标 | 本机无头 Chromium | 2026-12-04 隔离 Web 在浅色和深色下验证了侧栏展开与收起 |
+| 渲染抽查 | Chromium 夹具：侧栏字标的字号层次和无障碍名称，侧栏和首页的图标解码、显示尺寸与宿主类名，Favicon 与 Apple 主屏链接使用同一图标 | 本机无头 Chromium | 2026-12-04 隔离 Web 在浅色和深色下验证了侧栏展开与收起 |
 | 契约 | 槽名、宿主传入与上游 `0.2.2-rc.5` 一致 | 对照上游包源码 | 已核对（离线） |
 | 集成 | macOS 本机 DSH `0.2.2-rc.5` Web 宿主：企业包品牌位与页面身份；单独装载品牌包的隔离首屏 | `dsh --profile web` + 浏览器 DOM 核对 | 2026-12-01 企业包验证苍螭与「河洛」。2026-12-04 单独装载品牌包，验证宽窄首屏的实体龙、数字龙与驭龙交互。桌面壳、Windows 与目标部署环境另行验收 |
 | 端到端 | 桌面壳双端各完成一次启动与切换主题；浏览器安装行为 | 手工 | 待实机（GB） |
@@ -208,10 +208,8 @@ flowchart TD
 
 | 问题 | 需要谁回答 | 影响 |
 |---|---|---|
-| 「小原 Work」在目标部署 Web 环境、桌面壳（Electron 封装）和 Windows 端的品牌位、页面身份与深浅色主题渲染取证；隔离 Web 首屏本机证据见下 | 平台组（实测） | 上线前验收 |
-| 浏览器对 `data:` 形式 Web 清单的解析与安装行为 | 平台组（实测） | 浏览器直接访问时的安装身份 |
-| 反向代理设置 CSP 时，`img-src` 须允许图标的 `data:` URI，`manifest-src` 须允许清单的 `data:` URI。上游宿主自身不下发 CSP（`0.2.2-rc.5` 核对） | 平台组（按目标部署核对） | 反向代理加 CSP 的部署 |
-| iOS 添加到主屏时对 `apple-touch-icon` 的 PNG data URI 的处理 | 平台组（实测） | iOS 主屏图标 |
+| 「小原 Work」在桌面壳（Electron 封装，macOS、Windows 与麒麟）的品牌位、页面身份与深浅色主题渲染取证；隔离 Web 首屏本机证据见下 | 平台组（实测） | 上线前验收 |
+| 反向代理设置 CSP 时，`img-src` 须允许图标的 `data:` URI。上游宿主自身不下发 CSP（`0.2.2-rc.5` 核对） | 平台组（按目标部署核对） | 反向代理加 CSP 的部署 |
 | 主题 token 的覆盖粒度 | 平台组（实测） | 第 5 节字段范围 |
 | 是否需要按部门区分子品牌 | PMO、平台组 | 多套配置 |
 | 页脚是否需要合规声明 | 法务、安全 | `footerText` 内容 |
@@ -261,6 +259,8 @@ flowchart TD
 - 2026-12-05 品牌包 71 项离线用例和品牌资产闭包 7 项用例通过。覆盖侧栏与首页的「✦AI」上标、原色小原图标及随包字标与登记源文件的一致性。该版在目标宿主的视觉表现按 §12 验收。
 
 - 2026-12-08 孙悟原双模骑乘母版方案本地离线验证：`pnpm --filter @heluo/forge-core-brand test`（71 项）与 `tests/brand-assets-closure.test.mjs`（7 项）通过，覆盖双模 192×192 精灵母版与 `cyber-long/manifest.json` 闭环、变身筋斗云爆发、御风披风拖尾与双翎流光随形变换、三项图片就绪降级以及死资产 `RIDER_FACE_ICON` 移除；真实宿主与浏览器视觉实机验收待按 §12 执行。
+
+- 2026-12-09 按 [#826](https://github.com/hrygo/heluo-forge/issues/826)（产品仅以带壳桌面应用发布）删除 Web 应用清单接管：`client.js` 不再改写 `rel="manifest"` 链接，清单相关的应用根解析随之删除；删除 2 项清单专用用例、改写 3 项，新增「宿主清单不碰」断言。`pnpm --filter @heluo/forge-core-brand test` 69 项通过；`tests/brand-assets-closure.test.mjs` 8 项通过。桌面壳内的实际渲染仍待按 §12 验收。
 
 ## 准入核对要点
 
