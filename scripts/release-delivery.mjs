@@ -194,7 +194,7 @@ export function writeBrandingAssets(content, toolRoot, version) {
 const packageGuide = () => `# ${APP_IDENTITY.displayName} 企业资产包说明
 
 本目录是统一构建产出的企业资产包，是 ${APP_IDENTITY.displayName} 桌面安装包（Windows 安装包与解压即用包、macOS 安装包、银河麒麟 deb）的构建来源。
-员工从内网下载站获取并安装对应平台的桌面安装包；应用首次启动时自行完成企业插件安装，不需要本目录。
+员工取得并安装对应平台的桌面安装包；应用首次启动时自行完成企业插件安装，不需要本目录。
 
 ## 包内内容
 

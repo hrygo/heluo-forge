@@ -261,7 +261,7 @@ export function buildPublicRelease(input) {
         `许可：${declaredLicense}`,
         `提交：${gitState.commit ?? 'not-a-git-checkout'}`,
         '',
-        '本目录只包含配置中性的公版插件、源码归档与清单；不包含企业配置、密钥、个人数据或制作工具。',
+        `${source === null ? '本目录只包含配置中性的公版插件与清单' : '本目录只包含配置中性的公版插件、源码归档与清单'}；不包含企业配置、密钥、个人数据或制作工具。`,
         '使用 `bundle-manifest.json` 与 `SHA256SUMS` 校验下载完整性。',
         '企业资产包由统一构建从 tag 对应的源提交产出，不从本目录二次制作。',
         '',
