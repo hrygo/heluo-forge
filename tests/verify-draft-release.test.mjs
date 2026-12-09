@@ -139,12 +139,11 @@ test('restricted draft without optional assets passes when the site job succeede
   await assert.rejects(extraEngineering.run(), { code: 'ASSET_UNEXPECTED' });
 });
 
-test('Windows installers containing private Xiaoyuan settings stay on the draft', async () => {
-  const internal = fakeDraft({ xiaoyuan: true, site: false });
-  assert.equal((await internal.run()).siteResult, 'skipped');
-  const stale = fakeDraft({ xiaoyuan: true, site: true });
-  await assert.rejects(stale.run({ siteResult: 'skipped' }), { code: 'ASSET_UNEXPECTED' });
-  await assert.rejects(stale.run(), { code: 'SITE_RESULT_MISMATCH' });
+test('Windows installers containing private Xiaoyuan settings are included in the site release', async () => {
+  const internal = fakeDraft({ xiaoyuan: true, site: true });
+  assert.equal((await internal.run()).siteResult, 'success');
+  await assert.rejects(internal.run({ siteResult: 'skipped' }), { code: 'SITE_RESULT_MISMATCH' });
+  await assert.rejects(fakeDraft({ xiaoyuan: true, site: false }).run({ siteResult: 'success' }), { code: 'ASSET_MISSING' });
   internal.updateReceipt(`${DESKTOP[0]}.receipt.json`,
     (receipt) => ({ ...receipt, xiaoyuanConfigEmbedded: 'true' }));
   await assert.rejects(internal.run(), { code: 'ASSET_MISMATCH' });

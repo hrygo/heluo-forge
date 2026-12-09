@@ -208,7 +208,6 @@ export async function verifyDraftRelease(input) {
   const siteName = siteArchiveName(input.tag);
   const siteReceiptName = siteName.replace(/\.zip$/u, '.receipt.json');
   const blockmap = assets.require(installerName('blockmap', { version }));
-  let windowsXiaoyuanEmbedded = null;
   for (const role of INSTALLER_ROLES.filter((role) => role !== 'blockmap')) {
     const file = assets.require(installerName(role, { version }));
     const receiptAsset = assets.require(desktopReceiptName(file.name));
@@ -225,7 +224,6 @@ export async function verifyDraftRelease(input) {
       fail('ASSET_MISMATCH', `${receiptAsset.name} has invalid Xiaoyuan delivery metadata`);
     }
     if (role === 'exe') {
-      windowsXiaoyuanEmbedded = xiaoyuanConfigEmbedded === true;
       if (!matchesMetadata(blockmap, receipt.blockmap?.fileName, receipt.blockmap?.bytes, receipt.blockmap?.sha256)) {
         fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the Windows blockmap`);
       }
@@ -233,11 +231,11 @@ export async function verifyDraftRelease(input) {
     }
   }
 
-  const siteExpected = windowsXiaoyuanEmbedded ? 'skipped' : 'success';
+  const siteExpected = 'success';
   if (input.siteResult !== siteExpected) {
     fail('SITE_RESULT_MISMATCH', `the release workflow requires the site job to finish with ${siteExpected}`);
   }
-  const forbiddenSiteNames = siteExpected === 'skipped' ? [siteName, siteReceiptName] : [];
+  const forbiddenSiteNames = [];
   refuseUnexpectedAssets(assets.names, pluginNames, forbiddenSiteNames);
   if (siteExpected === 'success') {
     const file = assets.require(siteName);

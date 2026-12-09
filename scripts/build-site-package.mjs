@@ -511,9 +511,6 @@ export async function buildSitePackage(input) {
       if (receipt.xiaoyuanConfigEmbedded !== undefined && typeof receipt.xiaoyuanConfigEmbedded !== 'boolean') {
         fail('PACKAGE_INCOMPLETE', `${receiptName} has invalid Xiaoyuan delivery metadata`);
       }
-      if (receipt.xiaoyuanConfigEmbedded === true) {
-        fail('PRIVATE_XIAOYUAN_CONFIG_EMBEDDED', 'Windows installers with private Xiaoyuan configuration are draft-only');
-      }
       if (!allowEmbeddedClientSecret && receipt.clientSecretEmbedded === true) {
         fail('CLIENT_SECRET_EMBEDDED', `${asset.name} embeds a client secret (clientSecretEmbedded: true) and cannot be published to an unauthenticated HTTP site`);
       }

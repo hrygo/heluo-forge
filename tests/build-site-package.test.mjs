@@ -418,11 +418,12 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   const privateReceiptPath = join(privateWindows.dir, desktopReceiptName(privateWindows.name('exe')));
   const privateReceipt = JSON.parse(readFileSync(privateReceiptPath, 'utf8'));
   writeFileSync(privateReceiptPath, JSON.stringify({ ...privateReceipt, xiaoyuanConfigEmbedded: true }));
-  await rejects(buildSitePackage({
+  const privateSiteReceipt = await buildSitePackage({
     tag: TAG, assetsDir: privateWindows.dir, output: join(privateWindows.root, 'site'), releaseDate: RELEASE_DATE,
     allowEmbeddedClientSecret: true,
-  }), 'PRIVATE_XIAOYUAN_CONFIG_EMBEDDED', /draft-only/u);
-  assert.equal(existsSync(join(privateWindows.root, 'site')), false);
+  });
+  assert.equal(privateSiteReceipt.archive.name, `heluo-forge-site-${TAG}.zip`);
+  assert.equal(existsSync(join(privateWindows.root, 'site', `heluo-forge-site-${TAG}.zip`)), true);
 
   // A desktop receipt whose digest does not match the installer on the release is rejected.
   const staleReceipt = fakeRelease(t);
@@ -756,8 +757,8 @@ function siteJobProblems(workflow) {
   if (site === '') problems.push('missing job site');
   const lanes = 'needs: [employee, desktop-windows]';
   if (!site.includes(`    ${lanes}`)) problems.push(`site ${lanes}`);
-  if (!site.includes("    if: ${{ needs.desktop-windows.outputs.site_eligibility == 'download-site-eligible' }}")) {
-    problems.push('site must exclude private Xiaoyuan Windows installers');
+  if (/^ {4}if:/mu.test(site)) {
+    problems.push('site must always run without an if condition');
   }
   if (!/^ {4}environment: release-bundle$/mu.test(site)) problems.push('site environment: release-bundle');
   if (!/persist-credentials: false/u.test(site)) problems.push('site checkout must set persist-credentials: false');
@@ -825,7 +826,7 @@ test('流水线契约：Windows 任务上传 .blockmap，站点任务等待六�
   const workflow = readFileSync(join(import.meta.dirname, '..', '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   assert.deepEqual(siteJobProblems(workflow), []);
   const [site] = /\n  site:\n[\s\S]+?(?=\n  [a-zA-Z0-9_-]+:\n|$)/u.exec(workflow);
-  assert.match(site, /^    if: \$\{\{ needs\.desktop-windows\.outputs\.site_eligibility == 'download-site-eligible' \}\}$/mu);
+  assert.doesNotMatch(site, /^ {4}if:/mu);
 
   const mutateSite = (from, to = '') => workflow.replace(site, site.replace(from, to));
   const mutations = [
@@ -840,7 +841,7 @@ test('流水线契约：Windows 任务上传 .blockmap，站点任务等待六�
     ['上传不绑定员工 ZIP', mutateSite('            --expect-source-asset-id "$SOURCE_ASSET_ID" \\\n'), /bound to the employee ZIP/u],
     ['上传没有读取站点回执的员工 ZIP', mutateSite('source_asset_id=${employeeSource.sourceAssetId}', 'source_asset_id=${otherSourceAssetId}'), /bound to the employee ZIP/u],
     ['上传读取了另一个来源的员工 ZIP', mutateSite('site.outputs.source_asset_id', 'site.outputs.other_asset_id'), /bound to the employee ZIP/u],
-    ['site 接收内部 Windows 安装包', mutateSite("    if: ${{ needs.desktop-windows.outputs.site_eligibility == 'download-site-eligible' }}\n"), /exclude private Xiaoyuan/u],
+    ['site 条件跳过内部 Windows 安装包', mutateSite('    runs-on: ubuntu-24.04\n', "    if: ${{ needs.desktop-windows.outputs.site_eligibility == 'download-site-eligible' }}\n    runs-on: ubuntu-24.04\n"), /always run without an if condition/u],
     ['site 读配置 Secret', workflow.replace('      - name: Build the download site package\n', '      - name: Build the download site package\n        env:\n          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}\n'), /token|secret/u],
     ['不把 Release id 交给下一步', mutateSite('release_id=${releaseId}'), /Release the assets/u],
     ['只上传站点包、不上传回执', mutateSite('          mv "$RUNNER_TEMP/site/heluo-forge-site-$GITHUB_REF_NAME.receipt.json" "$RUNNER_TEMP/upload/"\n'), /receipt\.json/u],
