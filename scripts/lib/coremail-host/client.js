@@ -33,15 +33,16 @@ window.__ModuleLoader__.load({
 
     function setupState(payload) {
       if (payload?.setup !== true) return null;
+      const repair = payload.repair === true;
       if (payload.url === undefined) {
-        return { kind: payload.pending === true ? 'pending' : 'ready' };
+        return { kind: payload.pending === true ? 'pending' : 'ready', repair };
       }
       const { expiresAt, url } = payload;
       const address = typeof url === 'string' && SETUP_URL.exec(url);
       if (!address || Number(address[1]) > 65_535 || !Number.isSafeInteger(expiresAt)) return null;
       const remaining = expiresAt - Date.now();
       if (remaining <= 0 || remaining > SETUP_TTL_MS) return null;
-      return { kind: 'link', url, expiresAt };
+      return { kind: 'link', url, expiresAt, repair };
     }
 
     function loadScript(url, cancellation) {
@@ -94,12 +95,12 @@ window.__ModuleLoader__.load({
       };
     }
 
-    // §3. First connection
+    // §3. First connection and session-expired repair login
     const COPY = {
-      zh: { connect: '连接 Coremail', pending: '正在准备连接…',
+      zh: { connect: '连接 Coremail', reconnect: '重新登录 Coremail', pending: '正在准备连接…',
         resuming: '正在检查连接…', cancelling: '正在取消…',
         open: '打开连接页', resume: '完成后继续', cancel: '取消' },
-      en: { connect: 'Connect Coremail', pending: 'Preparing connection…',
+      en: { connect: 'Connect Coremail', reconnect: 'Reconnect Coremail', pending: 'Preparing connection…',
         resuming: 'Checking connection…', cancelling: 'Cancelling…',
         open: 'Open connection page', resume: 'Continue after connecting', cancel: 'Cancel' },
     };
@@ -118,7 +119,7 @@ window.__ModuleLoader__.load({
         if (!view || view.sessionId !== sessionId) return null;
         const button = (label, onClick) => h('button', { type: 'button', style: BUTTON_STYLE, onClick }, label);
         const status = view.action === 'resume' ? copy.resuming : view.action === 'cancel' ? copy.cancelling : copy.pending;
-        if (view.kind === 'ready') return button(copy.connect, () => submit('connect', view));
+        if (view.kind === 'ready') return button(view.repair ? copy.reconnect : copy.connect, () => submit('connect', view));
         return h('div', { role: 'group', 'aria-label': 'Coremail',
           style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px' } },
         view.kind === 'link'
@@ -158,13 +159,18 @@ window.__ModuleLoader__.load({
             if (state === null && setupView === null) return;
             if (state && setupView?.sessionId === current.id && setupView.kind === state.kind
                 && setupView.url === state.url && setupView.expiresAt === state.expiresAt
-                && setupView.action === state.action) return;
+                && setupView.action === state.action && setupView.repair === state.repair) return;
             clearTimeout(expiration);
             setupView = state && { sessionId: current.id, ...state };
             if (state?.kind === 'link') {
               expiration = setTimeout(() => publishSetup(current, null), state.expiresAt - Date.now());
             }
             for (const listener of setupListeners) listener();
+            if (state?.kind === 'link' && current.autoOpenPending && current.openedUrl !== state.url) {
+              current.autoOpenPending = false;
+              current.openedUrl = state.url;
+              window.open(state.url, '_blank', 'noopener,noreferrer');
+            }
           }
 
           const SetupEntry = setupEntry(ctx.locale, listener => {
@@ -261,8 +267,9 @@ window.__ModuleLoader__.load({
             if (!current || current.action || view !== setupView
                 || (view.kind === 'link' && view.expiresAt <= Date.now())) return;
             current.action = action;
+            if (action === 'connect') current.autoOpenPending = true;
             clearTimeout(current.timer);
-            publishSetup(current, { kind: 'pending', action });
+            publishSetup(current, { kind: 'pending', action, repair: view.repair === true });
             enqueue(current, action);
           }
 

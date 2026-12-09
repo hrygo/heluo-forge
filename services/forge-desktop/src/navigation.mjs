@@ -1,4 +1,5 @@
 export const DESKTOP_IAM_SIGN_IN_PATH = '/__heluo_desktop_iam__/sign-in';
+export const COREMAIL_CONNECT_PATH = '/coremail/connect';
 
 export function parseWebTarget(target) {
   if (typeof target !== 'string') return null;
@@ -19,6 +20,13 @@ export function isDesktopIamTarget(target) {
   return parseWebTarget(target)?.pathname === DESKTOP_IAM_SIGN_IN_PATH;
 }
 
+export function isCoremailConnectTarget(target) {
+  const url = parseWebTarget(target);
+  if (url === null || url.protocol !== 'http:' || url.hostname !== '127.0.0.1') return false;
+  if (url.pathname !== COREMAIL_CONNECT_PATH) return false;
+  return /^#[a-f0-9]{64}$/u.test(url.hash);
+}
+
 export function isLegacyIamAuthorization(url) {
   const query = url.searchParams;
   const redirect = parseWebTarget(query.get('redirect_uri'));
@@ -31,6 +39,8 @@ export function isLegacyIamAuthorization(url) {
  * What the shell does with an address the page wants to open:
  *
  *   - `load`: the local web profile itself, same origin as the launch address;
+ *   - `coremail-connect`: the managed local Coremail setup page, opened inside
+ *     the desktop shell's isolated modal instead of the external browser;
  *   - `external`: ordinary http(s) links, handed to the system browser;
  *   - `block`: everything else. `file:`, `data:`, `javascript:`, custom
  *     schemes and addresses with embedded credentials never reach a loader.
@@ -38,6 +48,7 @@ export function isLegacyIamAuthorization(url) {
 export function classifyTarget(target, { origin } = {}) {
   const url = parseWebTarget(String(target));
   if (url === null || url.pathname === DESKTOP_IAM_SIGN_IN_PATH || isLegacyIamAuthorization(url)) return 'block';
+  if (isCoremailConnectTarget(String(target))) return 'coremail-connect';
   return url.origin === origin ? 'load' : 'external';
 }
 
