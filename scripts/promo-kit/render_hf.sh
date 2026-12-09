@@ -64,7 +64,7 @@ if [[ -n "$VARS_JSON" ]]; then
 fi
 
 echo "[2/3] Rendering HyperFrames composition -> $OUT_MP4"
-(cd "$HF_DIR" && hyperframes render "${RENDER_ARGS[@]}")
+(cd "$HF_DIR" && hyperframes render "${RENDER_ARGS[@]}" < /dev/null)
 
 echo "[3/3] Verifying output compliance with build_master.sh (1920x1080@30/1)..."
 ffprobe -v error -select_streams v:0 \
