@@ -28,6 +28,7 @@
 import { createHash } from 'node:crypto';
 
 import { versionFromTag } from './release-support.mjs';
+import { renderSiteDownloadPage } from './site-download-page.mjs';
 
 export { versionFromTag as versionOfTag };
 
@@ -203,79 +204,11 @@ export function renderSums(entries) {
   return lines.map(([path, sha256]) => `${sha256}  ${path}\n`).join('');
 }
 
-const ROLE_LABELS = Object.freeze({
-  exe: 'Windows 安装包（x64，NSIS 安装向导）',
-  dmg: 'macOS 安装包（Apple 芯片，未签名未公证）',
-  'deb-amd64': '银河麒麟 / Linux deb（x86_64）',
-  'deb-arm64': '银河麒麟 / Linux deb（aarch64）',
-  employee: '员工包（命令行与浏览器方式安装用，含 INSTALL.md）',
-  'enterprise-plugin': '企业底座插件（只装插件时使用）',
-  'engineering-plugin': '研发扩展插件（可选）',
-});
-
-const escapeHtml = (text) => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-
-function formatBytes(bytes) {
-  if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error(`bytes must be a non-negative integer, got ${JSON.stringify(bytes)}`);
-  const mib = bytes / (1024 * 1024);
-  return `${mib >= 100 ? Math.round(mib) : mib.toFixed(1)} MiB`;
-}
-
-function requireSitePath(path) {
-  // A link target: relative, inside the package, and carrying nothing markup could end early.
-  if (
-    typeof path !== 'string' ||
-    !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/u.test(path) ||
-    path.includes('..') ||
-    path.split('/').some((part) => part === '' || part === '.' || part === '..')
-  ) {
-    throw new Error(`site path must be a relative path inside the package, got ${JSON.stringify(path)}`);
-  }
-  return path;
-}
-
 /**
- * The download page: one row per file of the archive, in the words a person
- * downloads by. It carries no script, style sheet or image: the site serves
- * plain files and the page is one of them.
+ * The self-contained intranet download page for XiaoYuan Work (小原 Work).
+ * Exposes only the Windows `.exe` NSIS installer download entry alongside core
+ * capabilities, installation guidance, and SHA-256 verification instructions.
  */
-export function renderSiteIndex({ version, files, feed = false }) {
-  requireVersion(version);
-  if (!Array.isArray(files) || files.length === 0) throw new Error('renderSiteIndex needs the files of the archive');
-  const rows = files
-    .map((file) => {
-      const label = ROLE_LABELS[file?.role];
-      if (label === undefined) throw new Error(`unknown role ${JSON.stringify(file?.role)}`);
-      const path = requireSitePath(file.path);
-      const name = path.slice(path.lastIndexOf('/') + 1);
-      return `      <tr><td>${escapeHtml(label)}</td><td><a href="${escapeHtml(path)}">${escapeHtml(name)}</a></td><td>${escapeHtml(formatBytes(file.bytes))}</td></tr>`;
-    })
-    .join('\n');
-  const update = feed
-    ? '<p>已安装的桌面应用会在这个站点上检查更新；下面是给人工下载的文件。</p>'
-    : '<p>已安装的桌面应用不从这张页面更新，新版本需要手动下载安装。</p>';
-  return [
-    '<!doctype html>',
-    '<html lang="zh-CN">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>小原 Work ${escapeHtml(version)} 下载</title>`,
-    '</head>',
-    '<body>',
-    '<main>',
-    `<h1>小原 Work ${escapeHtml(version)}</h1>`,
-    update,
-    '<table>',
-    '  <thead><tr><th>说明</th><th>文件</th><th>大小</th></tr></thead>',
-    '  <tbody>',
-    rows,
-    '  </tbody>',
-    '</table>',
-    '<p>下载后请用同目录下的 <a href="SHA256SUMS">SHA256SUMS</a> 核对文件完整性（<code>sha256sum -c SHA256SUMS</code>）。</p>',
-    '</main>',
-    '</body>',
-    '</html>',
-    '',
-  ].join('\n');
+export function renderSiteIndex(options) {
+  return renderSiteDownloadPage(options);
 }

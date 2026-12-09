@@ -556,8 +556,18 @@ export async function buildSitePackage(input) {
         { mode: 0o644 },
       );
     }
-    // The blockmap is the updater's, not a person's: the page lists what someone downloads.
-    writeFileSync(join(site, 'index.html'), renderSiteIndex({ version, files: placed.filter((item) => item.role !== 'blockmap'), feed: plan.feedDir !== null }), { mode: 0o644 });
+    // The blockmap is the updater's, not a person's: the page exposes only the Windows .exe download.
+    writeFileSync(
+      join(site, 'index.html'),
+      renderSiteIndex({
+        version,
+        files: placed.filter((item) => item.role !== 'blockmap'),
+        feed: plan.feedDir !== null,
+        channel: plan.feedDir,
+        releaseDate,
+      }),
+      { mode: 0o644 },
+    );
     const files = new Map();
     for (const path of filesUnder(site)) {
       const known = placed.find((item) => item.path === path);
