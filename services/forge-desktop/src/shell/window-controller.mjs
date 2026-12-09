@@ -33,6 +33,23 @@ export function createWindowController({ electron, options, context, log, now, r
   const { platform } = options;
   // The IAM connectivity probe is loaded when a diagnosis is first run.
   const probeIam = options.probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
+  let appDarkTheme = null;
+
+  function effectiveDarkTheme() {
+    if (!context.ui.onStatusPage && appDarkTheme !== null) return appDarkTheme;
+    return Boolean(electron.nativeTheme?.shouldUseDarkColors);
+  }
+
+  function applyWindowTheme(dark = effectiveDarkTheme()) {
+    const window = context.ui.window;
+    if (window === null || window.isDestroyed?.()) return;
+    const nextBg = themeBackgroundColor({ dark });
+    window.setBackgroundColor?.(nextBg);
+    context.ui.content?.setBackgroundColor?.(nextBg);
+    if (platform === 'win32') {
+      window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark }));
+    }
+  }
 
   /** Validate that an in-page navigation URL belongs to the given shell-owned file. */
   function parseShellPageUrl(rawUrl, pagePath) {
@@ -96,10 +113,9 @@ export function createWindowController({ electron, options, context, log, now, r
     if (typeof options.statusPage !== 'string' || context.ui.window === null) return;
     context.ui.trustedOrigin = null;
     context.ui.onStatusPage = true;
+    appDarkTheme = null;
     context.ui.statusStep = query?.state === 'initializing' ? Number(query.step ?? 1) : null;
-    if (platform === 'win32') {
-      context.ui.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
-    }
+    applyWindowTheme();
     const nextQuery = {
       platform, ...query,
       ...(context.menu.tray === null && ['failed', 'waiting-iam'].includes(query.state) ? { tray: '0' } : {}),
@@ -240,14 +256,9 @@ export function createWindowController({ electron, options, context, log, now, r
     if (typeof electron.nativeTheme?.on === 'function') {
       electron.nativeTheme.on('updated', () => {
         if (window.isDestroyed()) return;
-        const dark = Boolean(electron.nativeTheme.shouldUseDarkColors);
+        const dark = effectiveDarkTheme();
         log.debug('window.theme', { dark });
-        const nextBg = themeBackgroundColor({ dark });
-        window.setBackgroundColor?.(nextBg);
-        content.setBackgroundColor?.(nextBg);
-        if (platform === 'win32') {
-          window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark }));
-        }
+        applyWindowTheme(dark);
         bridge.refreshUpdateNotice();
       });
     }
@@ -293,8 +304,16 @@ export function createWindowController({ electron, options, context, log, now, r
     // What a page reports wrong is the log's, from warning up; its ordinary output is not.
     const page = () => (context.ui.onStatusPage ? 'status' : 'workspace');
     workspace.on('console-message', (details, legacyLevel, legacyMessage) => {
-      const level = consoleLevel(details, legacyLevel);
       const text = details?.message ?? legacyMessage;
+      if (!context.ui.onStatusPage && (text === '__heluo_theme__:dark' || text === '__heluo_theme__:light')) {
+        const nextDark = text === '__heluo_theme__:dark';
+        if (appDarkTheme !== nextDark) {
+          appDarkTheme = nextDark;
+          applyWindowTheme(nextDark);
+        }
+        return;
+      }
+      const level = consoleLevel(details, legacyLevel);
       if (level !== null && typeof text === 'string') log[level]('renderer.console', { page: page(), text });
     });
     workspace.on('render-process-gone', (_event, details) => {
