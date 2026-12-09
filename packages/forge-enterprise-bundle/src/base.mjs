@@ -62,7 +62,7 @@ export function mountEnterpriseBase(ctx) {
   if (selected === null || hasDirectPrivateMember(ctx.profileContext) || hasUnpinnedSuiteMembers(ctx.profileContext)
     || ctx['iam-atomic-store'].verify(ctx.credentials) !== true) return;
   // The network zone is a record the installer wrote (issue #776). With no record, or an
-  // untrusted one, it stays unknown and each downstream keeps its own configuration.
+  // untrusted one, zone is null (source none/invalid) and each downstream keeps its own configuration.
   const status = Object.freeze({ ...selected, network: readNetworkZone(ctx.profileContext.dir) });
   // Cordis owns both services: losing a required provider revokes both, which
   // disposes the dependent groups (and with them the Host and Client entries).

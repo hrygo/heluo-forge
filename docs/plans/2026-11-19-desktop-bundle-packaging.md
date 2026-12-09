@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.12.8 |
+| 版本 | V0.12.9 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-09 |
 | 确认人 | 项目负责人 |
 | 确认日期 | 2026-11-23；2026-12-01；2026-12-02 |
 | 确认事项 | 2026-11-23 确认本计划为实施依据；代码与脚本先于 P0 探针实施，验证后置。2026-12-01 裁决安装包减项：许可与声明文件不随包（裁决时已告知再分发许可对保留许可文本的要求因此未满足）、Office 引擎不带 `sources/` 并在包内写明源码的取得位置、载荷原地使用仅限 Windows、Windows 载荷的标准库打成归档 |
@@ -183,7 +183,7 @@
 | `HELUO_NETWORK_ZONE_DEV_DOP` | 员工包 `network-zones.json` 的 `dev` 区域入口（不入 patch 层） | 开发测试网的 DOP 入口，`http://` 或 `https://` origin；不带账号密码、路径、查询串或 `#`；与办公网入口须同时给出且互不相同，只给一个或两者相同时构建失败；两者都不给则不写该文件，安装器不做网络区域判定 |
 | `HELUO_NETWORK_ZONE_OFFICE_DOP` | 员工包 `network-zones.json` 的 `office` 区域入口（不入 patch 层） | 办公网的 DOP 入口，约束同上。安装器在安装成功路径上对两个入口各探测一次，恰好一个应答 HTTP 200 时把区域写入 profile，供 DevOps 插件与 DOP 工作台在没有配置地址时选用，并作为随包桌面扩展适用区域裁剪的判定依据；判定规则见[安装、首启与更新](../architecture/public-enterprise-bundle.md#43-安装首启与更新) |
 
-随包桌面扩展的适用区域不在密钥清单：`services/forge-desktop/desktop-extensions.json`（`heluo-desktop-extensions/1`）的每项在 `enabled` 之外可带 `networkZones`（`dev`/`office` 数组，缺省双网通用），构建校验声明并把适用区域写入员工包清单条目；声明了区域而未配置两个 DOP 键时构建失败。启用的可选扩展随全部桌面安装器目标（macOS arm64、Windows x64、Linux x64 与 arm64）暂存，扩展包与平台无关；小原AI助手因 Pulsar 原生库只随 Windows x64 交付。
+随包桌面扩展的适用区域不在密钥清单：`services/forge-desktop/desktop-extensions.json`（`heluo-desktop-extensions/1`）的每项在 `enabled` 之外可带 `networkZones`（`dev`/`office` 数组，缺省双网通用），构建校验声明并把适用区域写入员工包清单条目；声明了区域而未配置两个 DOP 键时构建失败。启用的可选扩展随全部桌面安装器目标（macOS arm64、Windows x64、Linux x64 与 arm64）暂存，扩展包与平台无关；小原AI助手因 Pulsar 原生库只随 Windows x64 交付。文件示例与各方的读法见[安装、首启与更新 §4.3.1](../architecture/public-enterprise-bundle.md#431-安装期网络区域的中间文件与消费示例)。
 
 仓库变量：`HELUO_PUBLIC_LICENSE`（构建声明的许可，未设置时构建拒绝）、`HELUO_WITH_ENGINEERING`（`true` 时把研发扩展包加入企业资产）。
 

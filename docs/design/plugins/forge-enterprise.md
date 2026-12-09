@@ -13,7 +13,7 @@
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-09 |
 | 门禁 | G2 |
 | 模块状态 | 可用（唯一企业底座；提供共享内件、版本化装配门和受管保护。已在锁定 DSH 隔离 Host 验证挂载和原生管理；真实企业系统与目标终端待验） |
 
@@ -244,7 +244,7 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 | `schema: 1`、`zone` 为 `dev` 或 `office`、两个入口均为 http(s) origin | `{ zone, source: 'install', entries: { dev, office } }` |
 | JSON 损坏、区域不在枚举内、缺入口或入口不是 http(s) origin | `{ zone: null, source: 'invalid', entries: null }` |
 
-底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门。`zone` 仅取 `dev` 或 `office`，未判定由 `source: 'none'`/`'invalid'` 表达，不是可运行的稳态而是完整性异常：修复路径是重跑安装器重新判定。消费方分两类。双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 只在自身没有配置地址时取当前区域的入口，区域未判定时与没有该字段一致（[DevOps 接入详细设计 §5](forge-devops.md#5-接口与配置)、[DOP 工作台插件详细设计 §5](forge-devops-workbench.md#5-接口与配置)）；仅适用单一网络的随包桌面扩展在统一构建的 `desktop-extensions.json` 里与 `enabled` 一并声明适用区域（`networkZones`，缺省双网通用），安装器在区域确定后裁剪装配——适用性在安装期一次裁定，运行期不做第二次门禁。投影在底座挂载时生成，之后改写记录文件须重载 profile 才生效。记录不含凭据；员工凭据只随请求发往记录内的入口。
+底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门。`zone` 仅取 `dev` 或 `office`，未判定由 `source: 'none'`/`'invalid'` 表达，不是可运行的稳态而是完整性异常：修复路径是重跑安装器重新判定。消费方分两类。双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 只在自身没有配置地址时取当前区域的入口，区域未判定时与没有该字段一致（[DevOps 接入详细设计 §5](forge-devops.md#5-接口与配置)、[DOP 工作台插件详细设计 §5](forge-devops-workbench.md#5-接口与配置)）；仅适用单一网络的随包桌面扩展在统一构建的 `desktop-extensions.json` 里与 `enabled` 一并声明适用区域（`networkZones`，缺省双网通用），安装器在区域确定后裁剪装配——适用性在安装期一次裁定，运行期不做第二次门禁。投影在底座挂载时生成，之后改写记录文件须重载 profile 才生效。记录不含凭据；员工凭据只随请求发往记录内的入口。各中间文件的示例与各方的读法见[安装、首启与更新 §4.3.1](../../architecture/public-enterprise-bundle.md#431-安装期网络区域的中间文件与消费示例)。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 

@@ -6,15 +6,15 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-006 |
 | 文档名称 | 公版插件、企业私有包与官方 DSH 集成方案 |
-| 版本 | V0.10.6 |
+| 版本 | V0.10.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-08 |
-| 门禁 | 轻量集成方案待用户确认。正式员工包统一构建与草稿终检已通过。两段式回退与员工启动器已本地验证。安装期网络区域判定已过离线用例。企业接口与目标平台待实测 |
+| 最后更新 | 2026-12-09 |
+| 门禁 | 轻量集成方案待用户确认。正式员工包统一构建与草稿终检已通过。两段式回退与员工启动器已本地验证。安装期网络区域判定、扩展适用区域裁剪与各桌面目标的可选扩展暂存已过离线用例。企业接口与目标平台待实测 |
 | 交付门禁 | 受管底座和扩展的精确配对、实际挂载、管理保护、替换／回退分别验收；企业 IAM 与目标端待实测 |
 
 > 编制依据：官方宿主集成、IAM 客户端认证和单向底座依赖依据[总体架构 ADR-26、ADR-31、ADR-34](<platform-architecture.md#14-架构决策记录>)。现有实现与验证见[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)；安装回执、本机隔离探针、目标端与企业接口证据分别记账。
@@ -147,14 +147,14 @@ miniceM 对比并选择以下两条候选：
 
 **受管企业安装**以员工包初始化器为入口，桌面壳用内嵌 CLI 对独占的 `heluo-desktop` profile 执行同一契约；原生 `desktop` profile 不是这一入口。先核验并选择私版底座，再按 `--engineering` 选择匹配套件。员工包内套件保持配置中性；其非可选 peer 与版本化装配门均固定为**当次私版**底座的精确版本。受管安装不接受同套件与单装 DevOps/Gitee 同时选中。套件补丁层的两条成员行以包名声明；安装器装入套件后把成员名写成指向套件内嵌副本的 `link:` 依赖并重跑一次 profile 安装，使裸名固定在该副本；链接登记在 profile 的 `optionalDependencies`，宿主插件清单只把 `dependencies` 当作已安装插件，成员因此不会重复列为独立插件。底座就绪前复核两条成员名的解析路径与版本，偏离（直装同名包、副本缺失、版本不符）即整组不装入。其他扩展按需交付，不写入底座闭包。套件维护保留已停用的选择。安装器核验实际 DSH 与目标 profile 使用的 pnpm 双版本；终端管理员准备锁定 pnpm 并用于后续启动，桌面壳复用随包载荷。支持归档暂存的桌面安装器将已核验的底座及研发套件 `.tgz` 暂存到 `$DSH_HOME/enterprise-archives/`，以其中的路径安装并支撑后续回退。Linux DEB 与系统只读交付使用未内嵌 IAM 客户端密钥的制品。普通用户可从默认安装目录首启，部署采用保密客户端时由管理员通过凭据接口在首次 IAM 登录前预置。获准在可写交付目录内嵌密钥时，桌面壳在变更 profile 前核对源文件是否可清理，预检失败以 `IAM_SECRET_DELIVERY_NOT_WRITABLE` 停止。安装器入库成功后删除源文件，清理出错时本次安装报告失败。 [Linux DEB 密钥边界](../design/services/desktop-shell.md#6-权限凭据与数据)
 
-**安装期网络区域判定**：员工终端安装后保持同一网络，办公网与开发测试网访问各自的 DOP 入口，安装器据此在安装时判定一次终端所在的网络区域；区域结论由企业底座统一承载，同时是随包受管扩展是否启用集成的先决条件（[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>)）。
+**安装期网络区域判定**：员工终端安装后保持同一网络，办公网与开发测试网访问各自的 DOP 入口，安装器据此在安装时判定一次终端所在的网络区域；区域结论由企业底座统一承载，同时是随包受管扩展是否启用集成的先决条件（[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>)）。各中间文件的示例与各方的读法见 §4.3.1。
 
 - **规则来源**：员工包可携带 `network-zones.json`（`schema: heluo-network-zones/1`，`zones` 为 `dev` 与 `office` 各一个 `dop` 入口）。统一构建按 `HELUO_NETWORK_ZONE_DEV_DOP` 与 `HELUO_NETWORK_ZONE_OFFICE_DOP` 两个键写出该文件并列入 `SHA256SUMS`；两个键须同时给出且互不相同，只给一个或取值不是 http(s) origin 时构建失败，都不给则不写该文件。安装器先按 `SHA256SUMS` 核对该文件，摘要不符、读不出或内容不合规时以 `NETWORK_ZONE_RULES_INVALID` 阻断安装（`--dry-run` 仅告警）。区域适用声明不在本文件，由统一构建的桌面扩展配置承载（见「判定归属与区域启用门禁」）。
 - **探测与兜底**：对两个入口各发一次无认证的 `GET /`，不跟随跳转、不携带凭据，两路并行，总时长 4 秒。恰好一个入口返回 HTTP 200 时取该区域；两个都可达，或都不可达（超时、解析失败、连接被拒、非 200 应答）时自动判定失败：在任何插件安装动作开始之前由用户选择运行环境（`office` 或 `dev`）兜底（CLI 交互提示、`--network-zone <dev|office>` 参数或桌面壳首启选择页），非交互且未指定或取消时以 `NETWORK_ZONE_UNDETERMINED` 阻断安装，不修改 profile。只有环境确定后才开始安装后续插件。探测矩阵只是安装器内部的中间结果，不构成安装结论——终态只有唯一确定、用户显式选择、阻断三种，公共契约不存在 `unknown` 状态。
 - **记录**：结论写入 profile 根的 `.heluo-network-zone.json`（`schema: 1`、`zone`、两个 `entries` 与 `detectedAt`）。只有安装的成功路径写记录：`--dry-run` 只回报、不阻断；已有记录的两个入口与包内规则一致（且未通过 `--network-zone` 指定不同区域）时直接沿用、不再探测；规则变化或显式切换时重新确定并覆盖。安装失败不留下记录。
 - **判定归属与区域启用门禁**：区域结论由企业底座统一承载，判定规则与记录格式在底座包与安装器之间是同一契约（安装器按单文件自包含约束复刻实现，离线用例锁定两侧一致）。判定交互只发生在安装器 CLI 与桌面壳首启选择页两个入口；插件、CLI、工具与后台任务一律读取 `forgeEnterpriseBase.network` 公布的结论，不探测、不询问、不派生。随包桌面扩展的适用区域在统一构建的 `desktop-extensions.json`（`heluo-desktop-extensions/1`）里与 `enabled` 一并声明：每项可选 `networkZones`（`dev`/`office` 数组，缺省视为双网通用），声明了区域而包内没有判定规则时构建失败；构建校验声明并把适用区域写入员工包清单对应条目。安装器在区域确定后、装配动作之前裁剪不适用区域的扩展——区域不适用即不装入。员工终端装完不换网络，适用性在安装期一次裁定；运行期记录缺失按完整性异常处理（诊断可见、DOP 不取区域入口），已装扩展不做第二次门禁。
 - **消费**：企业底座读取同一文件并公布在 `forgeEnterpriseBase.network`（[企业账号与模型组合包详细设计 §5.1.8](../design/plugins/forge-enterprise.md#518-安装期网络区域记录)）。`zone` 仅在记录有效时为 `dev` 或 `office`；无记录为 `{ zone: null, source: 'none', entries: null }`，记录损坏或不合规为 `{ zone: null, source: 'invalid', entries: null }`。未判定不是可运行的稳态，而是完整性异常信号，修复路径是重跑安装器重新判定。`@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 在没有配置地址时取当前区域的入口，插件配置、环境变量或本机覆写给出的地址原样优先；区域未判定时两者行为与从前一致，不补默认地址。
-- **边界**：入口只来自员工包，运行期不派生、不对多个地址竞速；员工凭据只发往记录内的入口。终端更换网络后须重跑安装器重新判定。桌面壳只在执行安装器的启动路径上获得记录，不执行安装器的启动不补判；记录缺失按完整性异常处理——仅适用单一网络的受管扩展不启用集成、DOP 不取区域入口，重跑安装器后恢复。
+- **边界**：入口只来自员工包，运行期不派生、不对多个地址竞速；员工凭据只发往记录内的入口。终端更换网络后须重跑安装器重新判定。桌面壳只在执行安装器的启动路径上获得记录，不执行安装器的启动不补判；记录缺失按完整性异常处理：DOP 不取区域入口，已装扩展保持原状，重跑安装器后恢复。
 
 未验：真实办公网与开发测试网上的探测结果、两个入口的实际应答形态，以及三平台安装路径上的落盘。
 
@@ -171,6 +171,110 @@ Windows NSIS 在卸载同一作用域的旧应用前暂存底座与套件归档�
 Web 目标只监听本机回环；回环本身不证明多用户隔离。[锁定版 Web 文档](<https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.3/packages/bundle/web-app/README.md>)说明启动 URL 包含进程凭据，`printUrl: false` 可阻止输出该行；是否能配合浏览器启动和重复入口安全使用仍须验证。会话隔离、并发、重启、端口冲突及令牌泄露均需检查；令牌不得进入其他用户可读的日志或输出。目标终端禁公网、更新与恢复行为和系统卸载数据保留均按 #123 在实际环境验证。
 
 Windows、麒麟和 macOS 的运行时、系统库、浏览器、Secret Service、插件原生组件与实际进程架构分别核验。宿主或必要依赖缺失时保留该目标缺口，不用其他架构的结果代替。
+
+#### 4.3.1 安装期网络区域的中间文件与消费示例
+
+安装期网络区域经手四份文件和一份运行期快照。每份文件只有一个写入方，读取方固定：
+
+| 载体 | 位置 | 写入方 | 读取方 |
+|---|---|---|---|
+| `desktop-extensions.json` | 仓库 `services/forge-desktop/`，是构建输入，不进包 | 工程配置 | 统一构建 |
+| `network-zones.json` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 安装器 |
+| `employee-manifest.json` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 桌面壳盘点、安装器 |
+| `.heluo-network-zone.json` | profile 根（`<DSH_HOME>/profiles/<名>/`），权限 `0600` | 安装器 | 企业底座 |
+| `forgeEnterpriseBase.network` | 运行期快照，不落盘 | 企业底座 | DOP 插件与工作台 |
+
+下面的示例共用同一个员工包：技能管理器双网通用，`office-tools` 只在办公网运行，`dev-tools` 只在开发测试网运行。后两个是为说明适用区域而假设的扩展；仓库当前配置只启用技能管理器，没有扩展声明区域。
+
+**构建输入**是 `services/forge-desktop/desktop-extensions.json`。`enabled` 决定是否随包，`networkZones` 决定适用哪个网络，不写即双网通用。
+
+```json
+{
+  "schema": "heluo-desktop-extensions/1",
+  "extensions": [
+    { "role": "skills-manager", "package": "@heluo/forge-plugin-skills-manager", "enabled": true },
+    { "role": "office-tools", "package": "@heluo/forge-plugin-office-tools", "enabled": true, "networkZones": ["office"] },
+    { "role": "dev-tools", "package": "@heluo/forge-plugin-dev-tools", "enabled": true, "networkZones": ["dev"] },
+    { "role": "experts", "package": "@heluo/forge-plugin-experts", "enabled": false }
+  ]
+}
+```
+
+**判定规则**是员工包根的 `network-zones.json`，由统一构建从 `HELUO_NETWORK_ZONE_DEV_DOP` 与 `HELUO_NETWORK_ZONE_OFFICE_DOP` 写出。两个键都不给时不写该文件，此时任何扩展声明 `networkZones` 都会使构建失败。
+
+```json
+{
+  "schema": "heluo-network-zones/1",
+  "zones": [
+    { "id": "dev", "dop": "http://devops.corp.example" },
+    { "id": "office", "dop": "http://devopsbg.corp.example" }
+  ]
+}
+```
+
+**员工包清单** `employee-manifest.json` 的相关条目如下，尖括号代表实际的摘要与归档文件名。适用区域随扩展条目写入，未声明区域的条目没有该字段；`experts` 因 `enabled: false` 不随包，清单里没有它。
+
+```json
+{
+  "schema": "heluo-employee-package/1",
+  "packages": [
+    { "role": "enterprise", "name": "@heluo/forge-enterprise-bundle", "version": "1.2.3",
+      "file": "enterprise-plugin/forge-enterprise-1.2.3.tgz", "sha256": "<SHA-256>" },
+    { "role": "skills-manager", "name": "@heluo/forge-plugin-skills-manager", "version": "1.2.3",
+      "file": "skills-manager-plugin/<归档文件名>.tgz", "sha256": "<SHA-256>" },
+    { "role": "office-tools", "name": "@heluo/forge-plugin-office-tools", "version": "1.2.3",
+      "file": "office-tools-plugin/<归档文件名>.tgz", "sha256": "<SHA-256>", "networkZones": ["office"] },
+    { "role": "dev-tools", "name": "@heluo/forge-plugin-dev-tools", "version": "1.2.3",
+      "file": "dev-tools-plugin/<归档文件名>.tgz", "sha256": "<SHA-256>", "networkZones": ["dev"] }
+  ]
+}
+```
+
+**区域记录**是安装器在安装成功路径上写入 profile 根的 `.heluo-network-zone.json`。两个入口原样取自包内规则。
+
+```json
+{
+  "schema": 1,
+  "zone": "office",
+  "entries": { "dev": "http://devops.corp.example", "office": "http://devopsbg.corp.example" },
+  "detectedAt": "2026-12-09T01:00:00.000Z"
+}
+```
+
+**运行期快照**是企业底座公布的 `forgeEnterpriseBase.network`，共三种取值。
+
+```js
+// 记录有效：zone 取 dev 或 office，entries 是两个区域的入口
+{ zone: 'office', source: 'install', entries: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' } }
+// profile 里没有记录
+{ zone: null, source: 'none', entries: null }
+// 记录损坏或内容不合规
+{ zone: null, source: 'invalid', entries: null }
+```
+
+**各方的读法**：
+
+- **安装器**（`node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <名> [--network-zone <dev|office>] [--dry-run] [--json]`）：先按 `SHA256SUMS` 核对判定规则，再确定区域。profile 里已有记录且入口与规则一致时沿用；给了 `--network-zone` 时直接采用；否则探测两个入口，恰好一个返回 200 即取该区域，其余情况转交互提示，仍无结论时以 `NETWORK_ZONE_UNDETERMINED` 退出（退出码 1），此时没有安装任何插件，也不写 profile。区域确定后读取清单各扩展条目的 `networkZones`，把不适用当前区域的扩展从本次写入中去掉，随后安装底座与研发套件、写入扩展，成功后写区域记录。`--json` 的结果带 `networkZone` 字段；探测明细以 `http-200`、`http-<状态码>`、`timeout`、`dns`、`tcp`、`error` 等取值描述每个入口。
+- **桌面壳**：盘点员工包清单，把企业底座、研发套件与小原AI助手以外的条目对应的归档作为扩展交给安装器。安装器以 `NETWORK_ZONE_UNDETERMINED` 退出时，首启状态页显示「我在办公网」「我在开发测试网」两个选择和「重新自动检测」；用户选择后带 `--network-zone` 重跑安装器，不再探测。
+- **企业底座**：挂载时读取 profile 根的区域记录并公布快照，不探测、不改写。改写记录文件后须重载 profile 才生效。
+- **`@heluo/forge-plugin-devops`**：自身配置合并后 `dopEndpoint` 仍没有值时，取快照里当前区域的入口，调用 dop 时追加 `--api-endpoint <入口>`；配置或环境变量已给出地址时原样保留。底座公布或撤回区域时重建读面。传入的入口是否被 dop 采用须核验 CLI 版本（[DevOps 接入详细设计 §5](../design/plugins/forge-devops.md#5-接口与配置)）。
+- **`@heluo/forge-plugin-devops-workbench`**：本机连接配置、插件配置与环境变量都没有给出地址时，取当前区域的入口作为生效地址，`configSource` 记为 `network-zone`；`GET /api/forge-devops-workbench/config` 同时回报 `configSource` 与 `networkZone`（[工作台契约](../contracts/devops-workbench-contract.md)）。
+- **CLI、工具与后台任务**：不读上述任何文件。需要区域或入口时由所在插件的 Host 侧读取 `forgeEnterpriseBase.network`，再把结果传给命令行，例如上面的 `--api-endpoint`。
+
+**场景示例**沿用上面的员工包：
+
+| 场景 | 安装器 | 区域记录 | 快照 `network` | DOP 插件与工作台 |
+|---|---|---|---|---|
+| 办公网机器，自动判定 | 探测得 `office=http-200`，`dev` 不可达（`dns`、`tcp` 或 `timeout`），取 `office`；装入技能管理器与 `office-tools`，不装 `dev-tools` | `zone: office` | `office` / `install` | 没有配置地址时请求发往办公网入口，工作台 `configSource` 为 `network-zone` |
+| 开发测试网机器，同一个包 | 探测得 `dev=http-200`，`office` 不可达，取 `dev`；装入技能管理器与 `dev-tools`，不装 `office-tools` | `zone: dev` | `dev` / `install` | 请求发往开发测试网入口 |
+| 两个入口都没有应答，桌面首启 | 以 `NETWORK_ZONE_UNDETERMINED` 退出，未安装任何插件 | 不写 | 底座尚未装配 | 用户选择「我在办公网」后带 `--network-zone office` 重跑，结果同第一行，`networkZone` 多出 `selectedBy: 'user'` |
+| 两个入口都没有应答，命令行非交互 | 同上退出，提示用 `--network-zone` 重跑 | 不写 | 底座尚未装配 | — |
+| 本机「连接配置」里手填了地址 | 不受影响 | 不受影响 | 不受影响 | 手填地址原样生效，工作台 `configSource` 为 `local-override`，区域入口不替换它 |
+| 插件先于底座就绪 | — | — | 底座就绪时公布 | 起初按未配置处理，底座公布区域时接上区域入口 |
+| 记录缺失或损坏 | 重跑安装器重新判定 | 无文件或不可读 | `zone: null`，`source` 为 `none` 或 `invalid` | 与没有该字段时一致，不补默认地址 |
+| 包内没有判定规则 | 不探测、不写记录，其余照常 | 不写 | `zone: null` / `none` | 同上；清单里没有带 `networkZones` 的条目 |
+
+`--json` 结果里的 `networkZone` 随结论而变：自动判定并写入是 `{ "zone": "office", "recorded": true, "probes": { "dev": "dns", "office": "http-200" } }`；沿用已有记录是 `{ "zone": "office", "recorded": true }`；用户指定时多出 `"selectedBy": "user"`；`--dry-run` 的 `recorded` 为 `false`；阻断时是 `{ "zone": null, "probes": { "dev": "dns", "office": "tcp" } }`。
 
 ## 5. Agent Skills 与项目技能
 
