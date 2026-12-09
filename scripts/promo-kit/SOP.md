@@ -1,4 +1,4 @@
-# 小原 Work 系列宣传片 · 电影级制作标准作业程序（SOP v1.3）
+# 小原 Work 系列宣传片 · 电影级制作标准作业程序（SOP v1.4）
 
 本 SOP 提炼自《小原智囊》与《小原 Code》16:9 宣传片的实战与多轮精修复盘，与项目级技能 `.agents/skills/produce-promo-video/SKILL.md` 及 `scripts/promo-kit/` 工具包严格对齐，确保后续小原系列（小原 Code、小原邮件、小原聊天、小原记忆、小原工坊、小原守护等）宣传片可 **高质量、不套壳、零返工复用**。
 
@@ -26,7 +26,7 @@
 | 分辨率 / 帧率 / 色彩 | `1920×1080`（16:9），`30fps`，`BT.709`（`yuv420p` + `+faststart`） |
 | 音频母带 | `48kHz Stereo`，AAC `192kbps`，两遍线性 `loudnorm` 至 `-16 LUFS`（`TP -1.5 dBTP / LRA 11`） |
 | 微信 / 企微封面铁律 | **双保险**：`E00` 0.40s（12帧：前 7 帧静止封面 + 后 5 帧溶入首镜）+ MP4 `attached_pic` 封面流 |
-| 双母带交付 | `*-zh-1080p.mp4`（纯中文电影级胶囊字幕版）+ `*-clean-1080p.mp4`（无字幕净版） |
+| 双母带交付 | `*-zh-1080p.mp4`（纯中文 4x 超采样电影级胶囊字幕版）+ `*-clean-1080p.mp4`（无字幕净版） |
 
 ---
 
@@ -60,36 +60,41 @@
 
 1. 生成配音母带保存至 `output/<slug>/raw_voiceover.wav`：**默认使用单一稳定主旁白声线**（如 `Charon` 单人模式）以保证全片音色一致；如确需双声线，**必须按声线拆分为独立的单人 TTS 调用**（如 `*_male.wav` 与 `*_female.wav`）并分别做静音检测后再拼装到时间轴，严禁将长稿塞入单次多说话人 TTS 导致音色漂移。
 2. 检测静音边界，记录每句配音在原始音频中的精确起止秒数 `src_start` / `src_end`。
-3. 复制 `scripts/promo-kit/project.template.json` 为 `output/<slug>/project.json`，填写每镜 `duration`（需满足 `offset + (src_end - src_start) / atempo <= duration`，且 `atempo` 严格控制在 `0.95 ~ 1.06` 保持自然语速）。`bgm` 等共享物料字段默认用 `@kit/assets/...` 指向仓库资产。
+3. 复制 `scripts/promo-kit/project.template.json` 为 `output/<slug>/project.json`，填写每镜 `duration`（需满足 `offset + (src_end - src_start) / atempo <= duration`，且 `atempo` 严格控制在 `0.95 ~ 1.06` 保持自然语速）及语义触感 SFX 节点（`click` / `toggle` / `pop` / `keytick` / `confirm`）。`bgm` 等共享物料字段默认用 `@kit/assets/...` 指向仓库资产。
 4. 运行音画与字幕锁死脚本（内置溢出断言、尾淡出与防削波限幅）：
    ```bash
    python3 scripts/promo-kit/sync_audio_srt.py output/<slug>/project.json
    ```
 
-### Phase 4：Apple Keynote / VisionOS 级本地场景精绘（8 条防坑铁律）
-编写项目专属 `output/<slug>/scripts/render_scenes.py` 时，直接 `from promo_kit import ...`，共享物料从 `promo_kit.assets` 读取（如 `OUTRO_FAMILY_PNG`、`BGM_TRACK`），严格遵守以下 8 条血泪规范：
+### Phase 4：Apple Keynote / VisionOS 级本地场景精绘（10 条防坑铁律）
+编写项目专属 `output/<slug>/scripts/render_scenes.py` 时，直接 `from promo_kit import ...`，共享物料从 `promo_kit.assets` 读取（如 `OUTRO_FAMILY_PNG`、`BGM_TRACK`），严格遵守以下 10 条血泪规范：
 
 1. **1:1 真实宿主客户端 UX/UI 还原**：
    - 严禁凭空编造通用多 Tab 仪表盘外壳；绘制产品页面分镜前必须先对照真实客户端及姊妹片参考帧，1:1 还原 **小原 Work** 桌面端真实布局（顶部居中标题 `小原 Work（XiaoYuan Work）` 与右上 `● 企业 IAM · 零信任在线`、左侧 `小原 Work +AI` 侧栏 + `工作会话` 蓝色激活指示 + `系统与能力` 入口 + 底部员工账号栏、中央对话流与底部真实输入栏、右侧滑出式功能抽屉）。
-2. **原生 PingFang SC + `isascii()` 零豆腐块硬门禁**：
+2. **4x 超采样抗锯齿（SSAA 4x）**：
+   - Pillow 原生 1x `ImageDraw` 在 1080p 下圆角卡片、单选框、开关拨钮、微图标与字幕胶囊存在肉眼可见锯齿；所有矢量原语与字幕胶囊必须以 4x 分辨率绘制后 `Image.Resampling.LANCZOS` 下采样，并配合 LRU 缓存复用。
+3. **圆角蒙版严丝合缝裁剪（卡片顶条/窗口框体复盘）**：
+   - 卡片顶部强调色条（`top_bar`）、macOS 窗口顶栏、左侧导航栏与深色资源树严禁直接用普通矩形覆盖圆角容器（会导致色条悬浮错缝或角部溢出）；必须先在独立图层合成内部元素，用 4x AA 圆角蒙版（`ImageChops.multiply` / `putalpha`）严格裁剪，最后再把外框描边画在最顶层。
+4. **原生 PingFang SC + `isascii()` 零豆腐块硬门禁**：
    - 统一使用 `f_bold`（Semibold）、`f_med`（Medium）、`f_reg`（Regular）、`f_mono`（Menlo），回退字体自动切 `index=0`。
    - **`Menlo` 不含中文字形**：任何代码、终端、日志或 Diff 行必须按 `line.isascii()` 分流字体——纯 ASCII 用 `f_mono`，凡含中文一律回退 `f_reg`/`f_med`（`PingFang SC`），彻底杜绝 `□□□` 豆腐块。
-   - **严禁在中文 UI 中使用 Unicode Emoji/勾选符（✓ ⚠ ▶ ▾）**，全部改用矢量几何原语 `draw_check` / `draw_warn_tri` / `draw_chevron_*` 或官方无损 PNG。
-3. **零抖动铁律**：
+   - **严禁在中文 UI 中使用 Unicode Emoji/勾选符（✓ ⚠ ▶ ▾）**，全部改用 4x 矢量微图标或官方无损 PNG。
+5. **零抖动铁律**：
    - 严禁整数像素 crop+resize 缩放或对文字密集 UI 使用 FFmpeg `zoompan`；所有推拉镜头必须用 `subpixel_zoom()`（浮点 `Image.Transform.AFFINE`）。
    - 所有外部 Vids 素材变速必须用 `smooth_retime_frames()`（浮点帧间线性混合）。
-4. **真毛玻璃与圆角扫光遮罩**：
+6. **真毛玻璃与圆角扫光遮罩**：
    - 严禁在 RGBA 图像上直接覆写半透明填充；必须使用 `draw_frosted_card()`（真实高斯模糊底层像素 + `_composite_clipped` 安全合成 + 1px 玻璃高光边 + 柔阴影）。
-   - 在圆角按钮上叠加半透明玻璃扫光时，先用 `ImageChops.multiply` 将扫光 alpha 与圆角遮罩相乘后再 `alpha_composite`，避免边角溢出或局部变暗。
-5. **数学级精准居中**：
+   - 在圆角按钮上叠加半透明玻璃扫光时，先用 `ImageChops.multiply` 将扫光 alpha 与 4x 圆角遮罩相乘后再 `alpha_composite`，避免边角溢出或局部变暗。
+7. **数学级精准居中**：
    - 严禁肉眼手算 `y + 12` 偏移；所有胶囊、按钮、Tab、徽章文字必须使用 `draw_centered_text()` / `draw_centered_v_text()`（基于 `textbbox` 精确几何中心）。
-6. **复用底图旧元素预擦除与子品牌高亮铁律（`01:35–01:37` 复盘）**：
+8. **复用底图旧元素预擦除与子品牌高亮铁律（`01:35–01:37` 复盘）**：
    - 复用系列尾板（`scripts/promo-kit/assets/outro-family-16x9.png`）时，**必须在缩放前先用纯色彻底擦除旧宣传片烘焙的按钮区域**，在 7 图标序列中用克制钴蓝高亮框标出当前子品牌，并将新渐变胶囊 `draw_gradient_pill()` 直接烘焙在干净底图上随第 0 帧同步缩放，严禁延迟淡入覆盖导致切镜闪现旧文字。
-7. **微信首帧封面与电影级字幕带**：
+9. **微信首帧封面与 4x 电影级字幕带**：
    - 调用 `render_cover_leadin()`（单帧解码 + `finish_encoder()` 退出码校验）生成 `E00_cover_1080p.mp4`。
-   - 淘汰 `libass` 生硬灰框，统一通过 `scripts/promo-kit/burn_subtitles.py` 压制圆角午夜蓝胶囊（`PingFang SC Medium 28pt` + 1px 微亮描边 + 柔阴影 + `0.10s` 淡入淡出 + 超宽自动缩字），固定底部安全区 `y=988..1044`，纯中文无英文杂音。
-8. **FFmpeg 封面流限定符铁律**：
-   - 同时封装主视频流与 `attached_pic` 封面流时，H.264 参数（`-profile:v:0`、`-level:v:0`、`-r:v:0`）必须显式带 `:v:0` 流限定符且封面流用 `-c:v:1 copy`，避免编码参数误作用于封面流导致压制失败；严禁在封装 `attached_pic` 时附加 `-shortest`。
+   - 淘汰 `libass` 生硬灰框，统一通过 `scripts/promo-kit/burn_subtitles.py` 压制 4x 超采样圆角午夜蓝胶囊（`PingFang SC Medium 28pt` + 1px 微亮描边 + 柔阴影 + `0.10s` 淡入淡出 + 超宽自动缩字），固定底部安全区 `y=988..1044`，纯中文无英文杂音。
+10. **FFmpeg 封面流限定符与语义触感微音效铁律**：
+    - 同时封装主视频流与 `attached_pic` 封面流时，H.264 参数（`-profile:v:0`、`-level:v:0`、`-r:v:0`）必须显式带 `:v:0` 流限定符且封面流用 `-c:v:1 copy`，避免编码参数误作用于封面流导致压制失败；严禁在封装 `attached_pic` 时附加 `-shortest`。
+    - UI 交互微音效通过 `SfxMixer` 按交互语义分层合成（`click` / `toggle` / `pop` / `keytick` / `confirm`），并与画面动效精确对齐时间戳。
 
 ### Phase 5：Apple Silicon GPU 加速渲染与双母带合成
 `promo_kit/engine.py` 与 `burn_subtitles.py` 已内置自动硬件探测与防死锁 `TemporaryFile` 日志捕获：
@@ -104,12 +109,12 @@ bash scripts/promo-kit/build_master.sh output/<slug>/project.json
 ```
 
 ### Phase 6：交付前 8 项必过 QA 验收清单
-`build_master.sh` 会在 `assets/qa_frames/` 严格抽取 **封面帧 + 每个分镜切入点（`+0.2s`）+ 中点帧**，交付前必须逐项确认：
+`build_master.sh` 会在 `assets/qa_frames/` 严格抽取 **封面帧 + 每个分镜切入点（`+0.2s`）+ 中点帧**，同时对高密度 UI 卡片、顶部色条与微图标区域导出 **1:1 局部放大裁剪图** 做微观核验，交付前必须逐项确认：
 1. **微信封面与单视觉中心**：`qa_00_cover.png` 是否为单视觉中心品牌封面（无重复吉祥物、无多胶囊杂乱堆叠），且 `ffprobe` 确认存在 `attached_pic` 封面流、全轨零错解码。
 2. **切镜无闪字与尾板对齐**：所有 `qa_*_entry_*.png` 切入瞬间无旧底图残留、无重影、无半成品 UI；官方全家福尾板的子品牌高亮框四边对称。
 3. **宿主 UI 真实性与品牌合规**：页面分镜 1:1 符合真实小原 Work 桌面端架构；无禁用词、无畸变图标、旁白与字幕无内部平台简称残留。
-4. **字体与居中**：所有中文（含终端、代码与 Diff 区域）锐利无锯齿、零豆腐块，所有胶囊/按钮/CTA 文字上下左右严格居中。
+4. **字体、抗锯齿与严丝合缝**：所有中文（含终端、代码与 Diff 区域）锐利无锯齿、零豆腐块，所有胶囊/按钮/CTA 文字上下左右严格居中；1:1 局部放大确认圆角卡片、顶部强调色条、窗口边框与微图标严丝合缝且无 1x 锯齿。
 5. **质感与安全区**：卡片为真毛玻璃或高质感圆角卡片，无粗糙纯色大蓝条；字幕位于底部安全区且不遮挡主内容。
 6. **零抖动**：推拉镜头与 Vids 变速画面肉眼顺滑无微抖。
-7. **音画锁死与音色稳定**：抽听首、中、尾三处，旁白与画面动效、字幕毫秒级同步，双声线无音色漂移，BGM 不压人声且淡出平滑无抽吸感。
+7. **音画锁死与音色稳定**：抽听首、中、尾三处，旁白与画面动效、语义微音效、字幕毫秒级同步，双声线无音色漂移，BGM 不压人声且淡出平滑无抽吸感。
 8. **技术参数**：`1920×1080`、`30fps`、`48kHz Stereo`、`zh` 与 `clean` 双母带时长完全一致。

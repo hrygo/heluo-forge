@@ -23,10 +23,65 @@ class SfxMixer:
         self.buf[dst0:dst0 + length, 0] += sig[src0:src0 + length] * gain
         self.buf[dst0:dst0 + length, 1] += sig[src0:src0 + length] * gain
 
-    def click(self, dur: float = 0.025, freq: float = 1900.0) -> np.ndarray:
-        t = np.linspace(0, dur, int(self.sr * dur), endpoint=False)
-        env = np.exp(-t * 160.0)
-        return (np.sin(2 * np.pi * freq * t) * 0.6 + np.sin(2 * np.pi * freq * 1.85 * t) * 0.4) * env
+    def click(self, dur: float = 0.055, freq: float = 1350.0) -> np.ndarray:
+        """Crisp tactile mouse/button click: micro-transient + pitch-drop body."""
+        n = max(1, int(self.sr * dur))
+        t = np.linspace(0, dur, n, endpoint=False)
+        # Pitch-drop transient (macOS/Keynote tactile click feel)
+        f_inst = freq * np.exp(-t * 48.0) + 260.0
+        phase = 2 * np.pi * np.cumsum(f_inst) / self.sr
+        body = np.sin(phase) * np.exp(-t * 95.0)
+        # Short crisp attack snap
+        rng = np.random.default_rng(101)
+        snap = rng.normal(0, 1, n) * np.exp(-t * 320.0) * 0.45
+        sig = body * 0.85 + snap
+        peak = np.max(np.abs(sig))
+        return sig / max(1e-6, peak)
+
+    def toggle(self, dur: float = 0.065, freq: float = 980.0) -> np.ndarray:
+        """Clean two-step UI switch-on sound."""
+        n = max(1, int(self.sr * dur))
+        t = np.linspace(0, dur, n, endpoint=False)
+        s1 = np.sin(2 * np.pi * freq * t) * np.exp(-t * 110.0)
+        delay = int(0.018 * self.sr)
+        s2 = np.zeros_like(t)
+        if delay < n:
+            td = t[:n - delay]
+            s2[delay:] = np.sin(2 * np.pi * (freq * 1.42) * td) * np.exp(-td * 85.0)
+        sig = s1 * 0.55 + s2 * 0.85
+        return sig / max(1e-6, np.max(np.abs(sig)))
+
+    def pop(self, dur: float = 0.060, freq: float = 680.0) -> np.ndarray:
+        """Soft upward UI card/pill pop."""
+        n = max(1, int(self.sr * dur))
+        t = np.linspace(0, dur, n, endpoint=False)
+        f_inst = freq * (1.0 + 0.65 * (1.0 - np.exp(-t * 90.0)))
+        phase = 2 * np.pi * np.cumsum(f_inst) / self.sr
+        env = (1.0 - np.exp(-t * 280.0)) * np.exp(-t * 85.0)
+        sig = np.sin(phase) * env
+        return sig / max(1e-6, np.max(np.abs(sig)))
+
+    def keytick(self, dur: float = 0.028, freq: float = 1650.0) -> np.ndarray:
+        """Subtle mechanical keystroke tick."""
+        n = max(1, int(self.sr * dur))
+        t = np.linspace(0, dur, n, endpoint=False)
+        rng = np.random.default_rng(int(freq))
+        thock = np.sin(2 * np.pi * 420.0 * t) * np.exp(-t * 190.0) * 0.6
+        tap = np.sin(2 * np.pi * freq * t) * np.exp(-t * 240.0) * 0.5
+        noise = rng.normal(0, 1, n) * np.exp(-t * 360.0) * 0.35
+        sig = thock + tap + noise
+        return sig / max(1e-6, np.max(np.abs(sig)))
+
+    def confirm(self, dur: float = 0.24, freqs: tuple[float, ...] = (659.25, 987.77)) -> np.ndarray:
+        """Crisp two-note confirmation lock (E5 -> B5)."""
+        n = max(1, int(self.sr * dur))
+        t = np.linspace(0, dur, n, endpoint=False)
+        s = np.sin(2 * np.pi * freqs[0] * t) * (1.0 - np.exp(-t * 160.0)) * np.exp(-t * 18.0) * 0.7
+        d = int(0.065 * self.sr)
+        if d < n and len(freqs) > 1:
+            td = t[:n - d]
+            s[d:] += np.sin(2 * np.pi * freqs[1] * td) * (1.0 - np.exp(-td * 160.0)) * np.exp(-td * 12.0)
+        return s / max(1e-6, np.max(np.abs(s)))
 
     def chime(self, dur: float = 0.75, freqs: tuple[float, ...] = (523.25, 659.25, 783.99, 1046.5)) -> np.ndarray:
         t = np.linspace(0, dur, int(self.sr * dur), endpoint=False)

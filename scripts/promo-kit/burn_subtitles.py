@@ -78,20 +78,30 @@ def render_pill_overlay(text: str, font_size: int = 28):
     sh = sh.filter(ImageFilter.GaussianBlur(10))
     strip = Image.alpha_composite(strip, sh)
 
-    pill = Image.new("RGBA", (W, strip_h), (0, 0, 0, 0))
-    pd = ImageDraw.Draw(pill, "RGBA")
-    pd.rounded_rectangle(
-        (x0, ly0, min(W - 16, x0 + pill_w), ly0 + pill_h),
-        radius=18,
+    # 4x supersampled anti-aliased rounded pill (zero corner jaggies)
+    ss = 4
+    px1 = min(W - 16, x0 + pill_w)
+    pw_actual = px1 - x0
+    pad_ss = 4
+    pill_hi = Image.new("RGBA", ((pw_actual + pad_ss * 2) * ss, (pill_h + pad_ss * 2) * ss), (0, 0, 0, 0))
+    phd = ImageDraw.Draw(pill_hi, "RGBA")
+    phd.rounded_rectangle(
+        (pad_ss * ss, pad_ss * ss, (pad_ss + pw_actual) * ss, (pad_ss + pill_h) * ss),
+        radius=18 * ss,
         fill=(15, 23, 42, 224),
-        outline=(255, 255, 255, 52),
-        width=1,
+        outline=(255, 255, 255, 58),
+        width=ss,
     )
+    pill_lo = pill_hi.resize((pw_actual + pad_ss * 2, pill_h + pad_ss * 2), Image.Resampling.LANCZOS)
+    strip.alpha_composite(pill_lo, (x0 - pad_ss, ly0 - pad_ss))
+
+    txt_layer = Image.new("RGBA", (W, strip_h), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(txt_layer, "RGBA")
     tx = (W - tw) / 2.0 - bbox[0]
     ty = ly0 + (pill_h - th) / 2.0 - bbox[1] - 1
     pd.text((tx, ty + 1), text, font=font, fill=(0, 0, 0, 140))
     pd.text((tx, ty), text, font=font, fill=(255, 255, 255, 255))
-    strip = Image.alpha_composite(strip, pill)
+    strip = Image.alpha_composite(strip, txt_layer)
 
     arr = np.array(strip, dtype=np.float32)
     return strip_y0, arr[:, :, :3], arr[:, :, 3:4] / 255.0
