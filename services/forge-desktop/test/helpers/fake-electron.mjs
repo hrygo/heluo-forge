@@ -1,0 +1,687 @@
+/**
+ * The shell's test world: a stand-in for the Electron interface that records
+ * what the shell does with it, an employee package as the unified build leaves
+ * it, a web profile process, the shell's log and the sign-in's Host — and
+ * `world`, which starts a whole shell on them. Shared by the `../shell*.test.mjs`
+ * suites.
+ */
+
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { EMPLOYEE_PACKAGE_SCHEMA } from '../../src/first-run.mjs';
+// `shell.mjs` loads the sign-in when it is first asked for. Existing cases start from it
+// already loaded, so that a click opens its window within a turn; an ask that finds it
+// missing is covered by the cases that hold its loading back.
+import '../../src/iam-login.mjs';
+import { LOG_LEVELS } from '../../src/log.mjs';
+import { createRuntime } from '../../src/runtime.mjs';
+import { startShell } from '../../src/shell.mjs';
+
+export const TOKEN = 'process-token-7f3a9c';
+export const ORIGIN = 'http://127.0.0.1:43210';
+export const LAUNCH = `${ORIGIN}/?token=${TOKEN}`;
+export const TARBALL = 'enterprise-plugin/heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz';
+export const SECRET = 'enterprise-plugin/iam-client-secret.txt';
+export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
+export const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+export function temp(t) {
+  const root = mkdtempSync(join(tmpdir(), 'forge-shell-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+/** An employee package as the unified build leaves it, client secret included. */
+export function employeePackage(directory, { version = '1.2.3', cli = false, cliHelper = 'export {}\n' } = {}) {
+  mkdirSync(directory, { recursive: true });
+  const put = (relative, content) => {
+    mkdirSync(dirname(join(directory, relative)), { recursive: true });
+    writeFileSync(join(directory, relative), content);
+  };
+  put('installer/init-enterprise-plugin.mjs', 'export async function runInit() {}\n');
+  put('enterprise-plugin/private-release.json', '{"schema":"heluo-private-release/1"}\n');
+  put('enterprise-plugin/client-secret.json', '{"schema":"heluo-client-secret/1","clientSecretRef":"fixture-secret"}\n');
+  put(SECRET, 'synthetic-client-secret-value');
+  put(TARBALL, 'tarball bytes');
+  const launcher = cli ? {
+    protocol: 1,
+    entrySha256: sha256Of('IAM entry'),
+    binaries: ['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'].map((target) => {
+      const file = `installer/cli/${target}/heluo-forge${target === 'win32-x64' ? '.exe' : ''}`;
+      put(file, target);
+      return { target, file, sha256: sha256Of(target) };
+    }),
+  } : null;
+  if (launcher !== null) put('installer/cli-registration.mjs', cliHelper);
+  put('employee-manifest.json', `${JSON.stringify({
+    schema: EMPLOYEE_PACKAGE_SCHEMA,
+    version,
+    packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${version}-corp.1`, file: TARBALL, sha256: sha256Of('tarball bytes') }],
+    configKeys: ['iam.clientId'],
+    clientSecretEmbedded: true,
+    ...(launcher === null ? {} : { cli: launcher }),
+  }, null, 2)}\n`);
+  const files = [];
+  const walk = (current, prefix = '') => {
+    for (const name of readdirSync(current).sort()) {
+      const path = join(current, name);
+      if (statSync(path).isDirectory()) walk(path, `${prefix}${name}/`);
+      else files.push(`${sha256Of(readFileSync(path))}  ${prefix}${name}`);
+    }
+  };
+  walk(directory);
+  put('SHA256SUMS', `${files.join('\n')}\n`);
+  return {
+    directory,
+    // What the installer does once the secret is in the credential store.
+    consumeSecret: () => rmSync(join(directory, SECRET)),
+  };
+}
+
+/** A stand-in for the Electron interface that records what the shell does with it. */
+function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, foreground = true, iamFetch } = {}) {
+  const log = [];
+  const handlers = {};
+  const windows = [];
+  const views = [];
+  const trays = [];
+  const applicationMenus = [];
+  const messages = [];
+  const copies = [];
+  const externals = [];
+  const opened = [];
+  const ipc = {};
+  let answers = [];
+
+  /** What the shell uses of a page's web contents: what it loads, what it is told, and what it asks for. */
+  class Page extends EventEmitter {
+    constructor({ failLoads = false, failFiles = false, bridgeType = 'object' } = {}) {
+      super();
+      this.failLoads = failLoads;
+      this.failFiles = failFiles;
+      this.bridgeType = bridgeType;
+      this.own = {};
+      this.sent = [];
+      this.loads = [];
+      this.mainFrame = { page: this, get url() { return this.page.getURL(); } };
+    }
+    /** What the shell asks the page directly, such as step updates on status.html. */
+    executeJavaScript(expression) {
+      this.probes ??= [];
+      this.probes.push(expression);
+      return Promise.resolve(undefined);
+    }
+    on(event, handler) {
+      this.own[event] = (...args) => this.emit(event, ...args);
+      return super.on(event, handler);
+    }
+    getURL() {
+      return this.currentUrl ?? '';
+    }
+    send(channel, state) {
+      this.sent.push({ channel, state });
+    }
+    focus() {
+      this.focusCount = (this.focusCount ?? 0) + 1;
+    }
+    isDestroyed() {
+      return this.destroyed === true;
+    }
+    close() {
+      this.destroyed = true;
+      this.emit('destroyed');
+    }
+    setWindowOpenHandler(handler) {
+      this.open = handler;
+    }
+    setZoomFactor(factor) {
+      this.zoomFactors ??= [];
+      this.zoomFactors.push(factor);
+      this.zoom = factor;
+    }
+    setZoomMode(mode) {
+      this.zoomMode = mode;
+    }
+    insertCSS(css) {
+      this.insertedCss ??= [];
+      this.insertedCss.push(css);
+      return Promise.resolve('css-key');
+    }
+    loadURL(url) {
+      this.loads.push(url);
+      if (this.failLoads) return Promise.reject(Object.assign(new Error(this.failLoads), { code: this.failLoads }));
+      const pending = typeof workspaceLoad === 'function' ? workspaceLoad() : workspaceLoad;
+      if (pending) return pending;
+      this.currentUrl = url;
+      // A committed document drops the page override: a zoom applied before the
+      // commit is gone, and only a listener after the commit keeps it.
+      this.zoom = 1;
+      this.emit('did-navigate', {}, url, workspaceStatus());
+      this.emit('did-finish-load');
+      return Promise.resolve();
+    }
+    loadFile(path, { query } = {}) {
+      this.fileLoads ??= [];
+      this.fileLoads.push({ path, query });
+      const url = pathToFileURL(resolve(path));
+      if (query) url.search = new URLSearchParams(query).toString();
+      this.currentUrl = url.href;
+      if (statusLoad) return statusLoad;
+      return this.failFiles ? Promise.reject(new Error('ERR_FILE_NOT_FOUND')) : Promise.resolve();
+    }
+  }
+  class Window {
+    constructor(options) {
+      this.options = options;
+      this.visible = false;
+      this.hidden = 0;
+      this.destroyed = false;
+      this.own = {};
+      this.size = [options.width, options.height];
+      // The window's own page: nothing is ever loaded in it, and the tests say so.
+      this.webContents = new Page();
+      this.contentView = { children: [], addChildView: (view) => this.contentView.children.push(view) };
+    }
+    on(event, handler) {
+      this.own[event] = handler;
+    }
+    loadFile(path, { query } = {}) {
+      return this.webContents.loadFile(path, { query });
+    }
+    show() {
+      this.visible = true;
+      this.shows = (this.shows ?? 0) + 1;
+    }
+    destroy() {
+      this.visible = false;
+      this.destroyed = true;
+      this.own.closed?.();
+    }
+    hide() {
+      this.visible = false;
+      this.hidden += 1;
+    }
+    focus() {
+      this.focused = true;
+    }
+    isVisible() {
+      return this.visible;
+    }
+    isFocused() {
+      return this.focused ?? foreground;
+    }
+    isDestroyed() {
+      return this.destroyed;
+    }
+    close() {
+      const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
+      this.own.close?.(event);
+      if (!event.prevented) this.destroy();
+      return event;
+    }
+    getContentSize() {
+      return this.size;
+    }
+    getBounds() {
+      return { x: this.options.x ?? 0, y: this.options.y ?? 0, width: this.size[0], height: this.size[1] };
+    }
+    getSize() {
+      return this.size;
+    }
+    setWindowButtonVisibility(visible) {
+      this.systemButtons = visible;
+    }
+    setMenu(menu) {
+      this.menu = menu;
+    }
+    setBackgroundColor(color) {
+      this.backgroundColors ??= [];
+      this.backgroundColors.push(color);
+    }
+    setTitleBarOverlay(overlay) {
+      this.titleBarOverlays ??= [];
+      this.titleBarOverlays.push(overlay);
+    }
+    minimize() {
+      this.minimized = true;
+    }
+    isMinimized() {
+      return this.minimized === true;
+    }
+    restore() {
+      this.minimized = false;
+    }
+    maximize() {
+      this.maximized = true;
+    }
+    unmaximize() {
+      this.maximized = false;
+    }
+    isMaximized() {
+      return this.maximized === true;
+    }
+    isFullScreen() {
+      return this.fullscreen === true;
+    }
+    /** The view the work is in: the first view laid over the window. */
+    get page() {
+      return this.contentView.children[0];
+    }
+  }
+  class View {
+    constructor(options) {
+      this.options = options;
+      this.webContents = new Page({ failLoads: loadFails });
+      this.webContents.session = options.webPreferences.session ?? session.defaultSession;
+      views.push(this);
+    }
+    setBackgroundColor(color) {
+      this.backgroundColors ??= [];
+      this.backgroundColors.push(color);
+    }
+    setBounds(bounds) {
+      this.bounds = bounds;
+    }
+    setVisible(visible) {
+      this.visible = visible;
+    }
+  }
+  class Tray {
+    constructor(image) {
+      if (!tray) throw new Error('this desktop has no system tray');
+      this.image = image;
+      this.own = {};
+      trays.push(this);
+    }
+    setToolTip(toolTip) {
+      this.toolTip = toolTip;
+    }
+    setContextMenu(menu) {
+      this.menu = menu;
+    }
+    on(event, handler) {
+      this.own[event] = handler;
+    }
+  }
+  const sessions = [];
+  const newSession = () => {
+    return Object.assign(new EventEmitter(), {
+      setPermissionRequestHandler(handler) {
+        this.request = handler;
+      },
+      setPermissionCheckHandler(handler) {
+        this.check = handler;
+      },
+      setDevicePermissionHandler(handler) {
+        this.device = handler;
+      },
+      clearStorageData: async function () { this.storageCleared = true; },
+      clearCache: async function () { this.cacheCleared = true; },
+      closeAllConnections: async function () { this.connectionsClosed = true; },
+      webRequest: { onBeforeRequest(handler) { this.beforeRequest = handler; } },
+    });
+  };
+  const session = {
+    defaultSession: Object.assign(newSession(), { fetch: iamFetch }),
+    fromPartition(partition, options) {
+      const isolated = Object.assign(newSession(), { partition, options });
+      sessions.push(isolated);
+      return isolated;
+    },
+  };
+  const nativeThemeListeners = [];
+  const nativeTheme = {
+    shouldUseDarkColors: false,
+    on: (event, handler) => {
+      if (event === 'updated') nativeThemeListeners.push(handler);
+    },
+    removeListener: (event, handler) => {
+      if (event !== 'updated') return;
+      const index = nativeThemeListeners.indexOf(handler);
+      if (index >= 0) nativeThemeListeners.splice(index, 1);
+    },
+  };
+  const electron = {
+    nativeTheme,
+    screen: {
+      getPrimaryDisplay: () => ({ workAreaSize, workArea: workAreaSize ?? { width: 1920, height: 1080 } }),
+      getDisplayMatching: () => ({ workArea: workAreaSize ?? { width: 1920, height: 1080 } }),
+    },
+    app: {
+      requestSingleInstanceLock: () => lock,
+      whenReady: () => {
+        log.push('ready');
+        return Promise.resolve();
+      },
+      quit: () => log.push('quit'),
+      on: (event, handler) => {
+        (handlers[event] ??= []).push(handler);
+      },
+    },
+    BrowserWindow: class Recorded extends Window {
+      constructor(options) {
+        super(options);
+        windows.push(this);
+      }
+    },
+    WebContentsView: View,
+    ipcMain: {
+      handle: (channel, handler) => {
+        ipc[channel] = handler;
+      },
+    },
+    Tray,
+    // The shell builds the tray's menu and sets no application menu; a test says so.
+    Menu: {
+      buildFromTemplate: (template) => template,
+      setApplicationMenu: (menu) => applicationMenus.push(menu),
+    },
+    nativeImage: { createFromPath: (path) => ({ path }) },
+    session,
+    shell: {
+      openExternal: (url) => {
+        externals.push(url);
+        return Promise.resolve();
+      },
+      openPath: (path) => {
+        opened.push(path);
+        return Promise.resolve('');
+      },
+    },
+    dialog: {
+      showMessageBox: async (...args) => {
+        messages.push(args.at(-1));
+        // No display, or a dialog that fails: what the shell must survive.
+        if (dialogFails) throw new Error('showMessageBox failed');
+        return { response: answers.length === 0 ? 1 : answers.shift() };
+      },
+    },
+    clipboard: { writeText: (text) => copies.push(text) },
+    powerMonitor: new EventEmitter(),
+  };
+  return {
+    electron,
+    log,
+    handlers,
+    windows,
+    views,
+    trays,
+    applicationMenus,
+    messages,
+    copies,
+    externals,
+    opened,
+    session,
+    sessions,
+    ipc,
+    emitThemeUpdated: (dark) => {
+      nativeTheme.shouldUseDarkColors = dark;
+      for (const listener of nativeThemeListeners) listener();
+    },
+    themeListenerCount: () => nativeThemeListeners.length,
+    answerNext: (...values) => { answers = values; },
+  };
+}
+
+/** Pids the fake profile processes answer with, one per spawn. */
+let nextFakePid = 41000;
+
+/** A web profile process that announces at once and exits only when told. */
+export function webProfile() {
+  const pid = nextFakePid++;
+  const kills = [];
+  let settleExit;
+  const never = new Promise(() => {});
+  return {
+    pid,
+    kills,
+    handle: {
+      pid,
+      kill: (signal) => {
+        kills.push(signal);
+      },
+      exited: new Promise((resolve) => {
+        settleExit = resolve;
+      }),
+      // Prints its announcement, then stays quiet with its pipes open.
+      output: (async function* () {
+        yield `dsh web: ${LAUNCH}\n`;
+        await never;
+      })(),
+      errors: (async function* () {
+        await never;
+      })(),
+    },
+    exit: (info = { code: 0, signal: 'SIGTERM' }) => settleExit(info),
+  };
+}
+
+/**
+ * A web profile that does not come up: each stream prints what it is given,
+ * then stays open and silent until the process leaves. A killed process is
+ * gone at once, and its pipes with it.
+ */
+export function stuckProfile({ stdout = [], stderr = [] } = {}) {
+  const pid = nextFakePid++;
+  const kills = [];
+  let settleExit;
+  const stream = (lines) => {
+    const queue = [...lines];
+    const waiters = [];
+    let ended = false;
+    return {
+      end: () => {
+        ended = true;
+        for (const settle of waiters.splice(0)) settle({ value: undefined, done: true });
+      },
+      [Symbol.asyncIterator]: () => ({
+        next: () => (queue.length > 0
+          ? Promise.resolve({ value: queue.shift(), done: false })
+          : ended ? Promise.resolve({ value: undefined, done: true }) : new Promise((settle) => waiters.push(settle))),
+      }),
+    };
+  };
+  const output = stream(stdout);
+  const errors = stream(stderr);
+  const leave = (info) => {
+    output.end();
+    errors.end();
+    settleExit(info);
+  };
+  return {
+    pid,
+    kills,
+    handle: {
+      pid,
+      kill: (signal) => {
+        kills.push(signal);
+        if (signal === 'SIGKILL') leave({ code: null, signal: 'SIGKILL' });
+      },
+      exited: new Promise((resolve) => {
+        settleExit = resolve;
+      }),
+      output,
+      errors,
+    },
+    exit: (info = { code: 0, signal: null }) => leave(info),
+  };
+}
+
+/**
+ * The installer modules the tests stand in for. The shell hands the first run
+ * the module the package ships, so a stub that is a bare entry is wrapped the
+ * way the released installers look to the capability probe: an entry plus the
+ * echo lines of the two flags it understands.
+ */
+export const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
+
+/**
+ * The shell's log as the tests hold it: every line it was told, with its level,
+ * in order. As the real log's, `level` is the lowest level kept.
+ */
+export function recordingLog({ directory, level = 'info' } = {}) {
+  const entries = [];
+  const threshold = LOG_LEVELS.indexOf(level);
+  const told = (name) => (event, fields) => {
+    const kept = LOG_LEVELS.indexOf(name) >= threshold;
+    if (kept) entries.push([name, event, fields]);
+    return kept;
+  };
+  return { entries, directory, debug: told('debug'), info: told('info'), warn: told('warn'), error: told('error') };
+}
+
+/** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
+export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, makeRuntime = createRuntime } = {}) {
+  const fx = fakeElectron(electron);
+  const root = temp(t);
+  const shellLog = log ?? recordingLog();
+  // `assets` reuses a package that already exists (typically one a first run consumed).
+  const pkg = assets === undefined ? employeePackage(join(root, 'assets'), { version }) : { directory: assets, consumeSecret() {} };
+  if (iamDisplayName !== undefined) {
+    const content = JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName });
+    writeFileSync(join(pkg.directory, 'desktop-presentation.json'), content);
+    appendFileSync(join(pkg.directory, 'SHA256SUMS'), `${sha256Of(content)}  desktop-presentation.json\n`);
+  }
+  const processes = [];
+  const installs = [];
+  const exec = () => {};
+  const shell = startShell(fx.electron, {
+    platform: electron.platform ?? 'linux',
+    assetsCandidates: candidates ?? [pkg.directory],
+    markerPath: markerPath ?? join(root, 'userData', 'first-run.json'),
+    iamWindowSizePath,
+    profile,
+    ...(profileDir === undefined ? {} : { profileDir }),
+    ...(resolveProfileDir === undefined ? {} : { resolveProfileDir }),
+    ...(dshVersion === undefined ? {} : { dshVersion }),
+    bindHost,
+    embeddedCommand: '/apps/electron',
+    cliNode,
+    loginPathVerified,
+    loginPath,
+    ...(resolveEnv === undefined ? { env: { PATH: '/usr/bin' } } : { resolveEnv }),
+    ...(envSource === undefined ? {} : { envSource }),
+    ...(refreshEnv === undefined ? {} : { refreshEnv }),
+    ...(envRefreshDelayMs === undefined ? {} : { envRefreshDelayMs }),
+    exec,
+    scriptExec,
+    loadInstaller: loadInstaller ?? (() => asInstallerModule(installer ?? (async (input) => {
+      installs.push(input);
+      pkg.consumeSecret();
+      return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    }))),
+    ...(pnpmStore === undefined ? {} : { pnpmStore }),
+    verifyWorkspace,
+    preflightDesktopDelivery,
+    createRuntime: makeRuntime,
+    spawnProfile: spawnProfile ?? (() => {
+      const process = webProfile();
+      processes.push(process);
+      return process.handle;
+    }),
+    runtimeOptions: { startTimeoutMs: 60_000, stopGraceMs: 5_000, ...runtimeOptions },
+    ...(port === undefined ? {} : { port }),
+    ...(runtimePidStore === undefined ? {} : { runtimePidStore }),
+    ...(orphanReclaim === undefined ? {} : { orphanReclaim }),
+    trayIcon: '/apps/tray.png',
+    statusPage: '/brand/status.html',
+    updatePage,
+    updateStatePath,
+    updateProcessRunning,
+    log: shellLog,
+    ...(appVersion === undefined ? {} : { appVersion }),
+    ...(updater === undefined ? {} : { updater }),
+    ...(resolveUpdater === undefined ? {} : { resolveUpdater }),
+    ...(spawnInstaller === undefined ? {} : { spawnInstaller }),
+    ...(preflight === undefined ? {} : { preflight }),
+    failureStopWaitMs,
+    ...(diagnosticLog === undefined ? {} : { diagnosticLog }),
+    ...(now === undefined ? {} : { now }),
+    ...(probeIam === undefined ? {} : { probeIam }),
+    allowMockIam,
+    ...(prepareDesktopRollback === undefined ? {} : { prepareDesktopRollback }),
+    ...(updateCheckIntervalMs === undefined ? {} : { updateCheckIntervalMs }),
+    ...(probeLocalService === undefined ? {} : { probeLocalService }),
+    ...(powerProbeDelayMs === undefined ? {} : { powerProbeDelayMs }),
+    ...(powerUpdateDelayMs === undefined ? {} : { powerUpdateDelayMs }),
+    ...(powerNow === undefined ? {} : { powerNow }),
+    ...(allowedHttpOrigin === undefined ? {} : { allowedHttpOrigin }),
+  });
+  return { ...fx, root, pkg, processes, installs, exec, shell, entries: shellLog.entries };
+}
+
+// What the user and the system browser were shown. The window's own load address is not part of it.
+export const shownAndOpened = (fx) => JSON.stringify({ messages: fx.messages, externals: fx.externals, trays: fx.trays.map((tray) => tray.toolTip) });
+
+/** What the shell told its log, one string per line, so that a whole sequence can be read at once. */
+export const told = (fx) => fx.entries.map(([level, event, fields]) => `${level} ${event}${fields === undefined ? '' : ` ${JSON.stringify(fields)}`}`);
+
+export const toldOf = (fx, event) => told(fx).filter((line) => line.endsWith(` ${event}`) || line.includes(` ${event} `));
+
+export const desktopLogin = `${ORIGIN}/__heluo_desktop_iam__/sign-in`;
+
+export const iamCallback = 'http://127.0.0.1:43211/iam/callback';
+
+export const iamState = 'test-oidc-state';
+
+export const iamCallbackWithCode = `${iamCallback}?state=${iamState}&code=synthetic-code`;
+
+export function iamAuthorizationUrl(origin = 'https://iam.corp.example') {
+  const url = new URL('/authorize', origin);
+  url.search = new URLSearchParams({
+    client_id: 'synthetic-client',
+    response_type: 'code',
+    redirect_uri: iamCallback,
+    state: iamState,
+    nonce: 'test-oidc-nonce',
+    code_challenge: 'test-code-challenge',
+    code_challenge_method: 'S256',
+  });
+  return url.href;
+}
+
+export function iamNavigation(contents, name, url, params = {}) {
+  const event = {
+    url,
+    isMainFrame: true,
+    frame: contents.mainFrame,
+    initiator: contents.mainFrame,
+    prevented: false,
+    preventDefault() { this.prevented = true; },
+    ...params,
+  };
+  contents.emit(name, event, url);
+  return event.prevented;
+}
+
+export function iamFetchFixture({ authorizationUrl = iamAuthorizationUrl(), begin, cancel, presentation = 'desktop' } = {}) {
+  const requests = [];
+  return {
+    requests,
+    fetch(url, init) {
+      requests.push({ url: String(url), init });
+      if (String(url).endsWith('/sign-in')) {
+        return begin ?? Promise.resolve(Response.json({
+          view: { loginPresentation: presentation },
+          authorizationUrl,
+          attemptExpiresAt: Date.now() + 300_000,
+        }));
+      }
+      return cancel ?? Promise.resolve(Response.json({ view: { state: 'signed-out' } }));
+    },
+  };
+}
+
+export function assertPermission(session, contents, permission, details, allowed, scenario) {
+  const requests = [];
+  session.request(contents, permission, (value) => requests.push(value), details);
+  assert.deepEqual(requests, [allowed], `request: ${scenario}`);
+  const origin = URL.parse(details?.requestingUrl ?? '')?.origin ?? '';
+  assert.equal(session.check(contents, permission, origin, details), allowed, `check: ${scenario}`);
+}

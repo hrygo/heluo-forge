@@ -1,0 +1,1132 @@
+/**
+ * The shell's first run and the command-line tool: the employee package
+ * checked and installed, the record written only after the profile is, the
+ * wait for the enterprise network, the failures that keep the window on the
+ * status page with a retry, and the launcher registered quietly and repaired
+ * on request. Driven through the Electron stand-in; each case starts a whole
+ * shell world and looks at the files, the log and what reached the interface.
+ */
+
+import assert from 'node:assert/strict';
+import fs, { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join, relative, resolve } from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+import { verifyInstalledFoundation } from '../../../scripts/init-enterprise-plugin.mjs';
+import { identifyEmployeePackage, readFirstRunMarker, verifyProfileForWorkspace, writeFirstRunMarker } from '../src/first-run.mjs';
+import { probeIam } from '../src/iam-probe.mjs';
+import { guidanceFor } from '../src/shell.mjs';
+import { LAUNCH, TARBALL, SECRET, sha256Of, tick, temp, employeePackage, webProfile, asInstallerModule, world, assertPermission } from './helpers/fake-electron.mjs';
+
+function workspaceVerifierFixture(t, contract = 'legacy') {
+  const home = temp(t);
+  const profile = 'heluo-desktop';
+  const profileDir = join(home, 'profiles', profile);
+  const entry = '@heluo/forge-enterprise-bundle';
+  const packageDir = join(profileDir, 'node_modules', ...entry.split('/'));
+  const markerPath = join(home, 'state', 'first-run.json');
+  const calls = [];
+  let o3Disabled = true;
+  const initialize = () => {
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: entry, version: '1.2.3', ...(contract === 'v1' ? {
+      forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5', verifiedPnpm: '11.28.5' },
+    } : {}) }));
+    writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ dependencies: { [entry]: 'file:archive.tgz' }, dsh: { profile: { bundles: [entry] } } }));
+  };
+  const verifyWorkspace = (signal) => verifyProfileForWorkspace({
+    profileDir, profile, dsh: process.execPath, env: { DSH_HOME: home }, verifyInstalled: verifyInstalledFoundation,
+    exec: async (_bin, args) => {
+      calls.push({ signal, args, markerExists: existsSync(markerPath) });
+      const rows = [
+        '- id: heluo-iam\n  name: "@heluo/forge-core-iam"',
+        '- id: heluo-policy\n  name: "@heluo/forge-core-policy"',
+        '- id: heluo-credentials-keychain\n  name: "@heluo/forge-core-credentials-keychain"',
+        ...['deepseek-account', 'ui-settings-account', 'llm-deepseek-account', 'llm-deepseek', 'llm-pi-ai', 'ui-settings-models', 'credentials']
+          .map((id) => `- id: ${id}\n  disabled: ${id !== 'deepseek-account' || o3Disabled}`),
+      ];
+      return { code: 0, stdout: rows.join('\n'), stderr: '' };
+    },
+  });
+  return { profile, profileDir, markerPath, verifyWorkspace, calls, initialize, enableOfficialAccount: () => { o3Disabled = false; } };
+}
+
+test('old installer without a verifier still boots on the shell verifier, checked once before the record and not again for the workspace', async (t) => {
+  const fixture = workspaceVerifierFixture(t);
+  const fx = world(t, { ...fixture, installer: async () => {
+    fixture.initialize();
+    fx.pkg.consumeSecret();
+    return { code: 0, result: { ok: true, status: 'installed' } };
+  } });
+  assert.equal((await fx.shell.outcome).started, true);
+  // One check after the installer, before the first run is recorded. Nothing changes the
+  // profile in between, so the workspace start takes the same answer instead of checking again.
+  assert.deepEqual(fixture.calls.map(({ args, markerExists }) => [args, markerExists]), [
+    [['--profile', fixture.profile, '--dump-config'], false],
+  ]);
+  assert.ok(fixture.calls[0].signal instanceof AbortSignal);
+  const daily = world(t, { ...fixture, candidates: [], loadInstaller: () => assert.fail('daily verification must not load an employee installer') });
+  assert.equal((await daily.shell.outcome).started, true);
+  // Every launch checks once: a daily launch has no installer to check after, so its check is the workspace start's.
+  assert.equal(fixture.calls.length, 2);
+  assert.equal(fixture.calls[1].markerExists, true);
+});
+
+test('a real workspace verifier refusal does not write a first-run success marker', async (t) => {
+  for (const contract of ['legacy', 'v1']) {
+    const fixture = workspaceVerifierFixture(t, contract);
+    fixture.enableOfficialAccount();
+    const fx = world(t, { ...fixture, installer: async () => {
+      fixture.initialize();
+      return { code: 0, result: { ok: true, status: 'installed' } };
+    } });
+    assert.deepEqual(await fx.shell.outcome, { started: false, code: 'WORKSPACE_FOUNDATION_UNVERIFIED', retryable: true });
+    assert.equal(existsSync(fixture.markerPath), false);
+    assert.equal(fx.processes.length, 0);
+    assert.equal(fixture.calls.length, contract === 'legacy' ? 1 : 0, 'legacy checks O3 and v1 without receipt stops before any CLI');
+  }
+});
+
+test('a loader that hands back a promise (the main.mjs wiring) is awaited before the first run', async (t) => {
+  // main.mjs wires `loadInstaller: (path) => import(path)`: the shell must
+  // await it, or the first run sees a Promise instead of the installer module
+  // and dies with BAD_ARGUMENT (issue #463 follow-up).
+  const invoked = [];
+  const fx = world(t, {
+    loadInstaller: async () => asInstallerModule((input) => {
+      invoked.push(input);
+      return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    }),
+  });
+  const outcome = await fx.shell.outcome;
+  assert.equal(outcome.started, true, `the shell must start, not report ${outcome.code}`);
+  assert.equal(invoked.length, 1, 'the promised installer must have run exactly once');
+  assert.equal(existsSync(fx.markerPath ?? join(fx.root, 'userData', 'first-run.json')), true);
+});
+
+test('the store the shell\'s probe names reaches the installer that understands it, and only then', async (t) => {
+  // An installer in the current form, told the store the probe named.
+  const installs = [];
+  const fx = world(t, {
+    loadInstaller: () => ({ runInit: async (input) => { installs.push(input); return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } }; }, CAPABILITIES: ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store'] }),
+    pnpmStore: async () => '/dsh/store/v10',
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.deepEqual(installs[0].argv, ['--release', join(fx.pkg.directory, 'enterprise-plugin'), '--profile', 'web', '--dsh', '/apps/electron', '--pnpm-from-host', '--reinstall-on-store-mismatch', '--pnpm-store', '/dsh/store/v10', '--json']);
+  // A probe that named no store hands nothing over: the installer meets a mismatching store reactively.
+  const without = [];
+  const quiet = world(t, {
+    loadInstaller: () => ({ runInit: async (input) => { without.push(input); return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } }; }, CAPABILITIES: ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store'] }),
+    pnpmStore: async () => null,
+  });
+  assert.equal((await quiet.shell.outcome).started, true);
+  assert.equal(without[0].argv.includes('--pnpm-store'), false);
+});
+
+test('a first run against an installer older than the shell is refused with the capability verdict', async (t) => {
+  const fx = world(t, {
+    // An installer that exports nothing but its entry: older than --pnpm-from-host.
+    loadInstaller: () => ({ runInit: async () => ({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } }) }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'INSTALLER_CAPABILITY_MISSING', retryable: true });
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), false, 'no record without a run');
+  const query = { ...fx.windows[0].page.webContents.fileLoads.at(-1).query };
+  assert.equal(query.code, 'INSTALLER_CAPABILITY_MISSING');
+  assert.equal(query.remedy, guidanceFor('INSTALLER_CAPABILITY_MISSING'));
+});
+
+test('the tray retry finishes the setup later and moves the window onto the workspace', async (t) => {
+  let unreachable = true;
+  let attempts = 0;
+  const fx = world(t, {
+    installer: async () => {
+      attempts += 1;
+      return unreachable
+        ? { code: 1, lines: [], warnings: [], result: { ok: false, error: { code: 'IAM_DISCOVERY_FAILED', message: 'fetch failed' } } }
+        : { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    },
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const [window] = fx.windows;
+  // The network comes back; the user picks the tray retry.
+  unreachable = false;
+  fx.trays[0].menu.find((item) => item.label === '重试企业配置').click();
+  await new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (window.page.webContents.loads.length > 0 && fx.processes.length === 1) { clearInterval(timer); resolve(); }
+    }, 5);
+    timer.unref?.();
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(attempts, 2, 'the retry re-ran the idempotent installer');
+  assert.equal(window.page.webContents.loads.length, 1, 'the workspace address replaced the status page');
+  assert.equal(fx.trays[0].menu.some((item) => item.label === '重试企业配置'), false, 'the retry entry leaves once setup is done');
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), true);
+});
+
+test('a verified desktop install awaiting IAM offers setup retry without claiming a workspace', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'first-run.json');
+  const diagnosticLog = join(root, 'first-run.log');
+  const inputs = [];
+  let credentialPending = true;
+  const fx = world(t, {
+    profile: 'heluo-desktop', markerPath, diagnosticLog,
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host', 'defer-iam-discovery'],
+      FOUNDATION_CONTRACT_VERSION: 1,
+      DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+      async runInit(input) {
+        inputs.push(input);
+        return { code: 0, lines: [], warnings: [], result: {
+          ok: true, profile: 'heluo-desktop', status: inputs.length === 1 ? 'installed' : 'already-installed',
+          artifact: { identity: 'confirmed' }, verified: { foundation: true, dumpConfig: true, profileAligned: true },
+          forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' },
+          ...(credentialPending ? { clientSecret: 'pending-discovery', iamDiscovery: {
+            code: 'IAM_DISCOVERY_FAILED', reason: 'init: 读取 IAM Discovery 失败（UND_ERR_SOCKET）：https://iam.corp.example/.well-known/openid-configuration',
+            next: '连接企业网络后重试。',
+          } } : { clientSecret: 'provisioned' }),
+        } };
+      },
+    }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true });
+  assert.equal(inputs[0].deferIamDiscovery, true);
+  const page = fx.windows[0].page.webContents;
+  assert.equal(page.fileLoads.at(-1).query.state, 'waiting-iam');
+  assert.equal(page.fileLoads.at(-1).query.diagnose, '1');
+  assert.equal(fx.processes.length, 0);
+  assert.equal(existsSync(markerPath), false);
+  assert.match(readFileSync(diagnosticLog, 'utf8'), /企业配置初始化：等待 IAM/u);
+  assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /企业配置初始化：失败/u);
+
+  const retry = () => fx.trays[0].menu.find((item) => item.label === '重试企业配置').click();
+  retry();
+  await tick();
+  assert.equal(page.fileLoads.at(-1).query.state, 'waiting-iam');
+  assert.equal(fx.processes.length, 0);
+  assert.equal(existsSync(markerPath), false);
+  credentialPending = false;
+  retry();
+  await tick();
+  assert.equal(inputs.length, 3);
+  assert.equal(fx.processes.length, 1);
+  assert.equal(existsSync(markerPath), true);
+  assert.equal(page.loads.length, 1);
+});
+
+test('a deferred upgrade invalidates the old first-run marker before changing packages', async (t) => {
+  const markerPath = join(temp(t), 'first-run.json');
+  const profile = 'heluo-desktop';
+  const old = world(t, { profile, markerPath });
+  assert.equal((await old.shell.outcome).started, true);
+  const newer = world(t, {
+    profile, markerPath, version: '1.2.4',
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host', 'defer-iam-discovery'],
+      FOUNDATION_CONTRACT_VERSION: 1,
+      DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+      async runInit() {
+        assert.equal(existsSync(markerPath), false, 'an interrupted replacement cannot reuse the old completion marker');
+        return { code: 0, result: {
+          ok: true, profile, status: 'installed', clientSecret: 'pending-discovery',
+          iamDiscovery: { code: 'IAM_DISCOVERY_FAILED' },
+          artifact: { identity: 'confirmed' }, verified: { foundation: true, dumpConfig: true, profileAligned: true },
+          forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' },
+        } };
+      },
+    }),
+  });
+  assert.deepEqual(await newer.shell.outcome, { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true });
+  const restored = world(t, { profile, markerPath, assets: old.pkg.directory });
+  assert.equal((await restored.shell.outcome).started, true);
+  assert.equal(restored.installs.length, 1, 'the old delivery must reconcile the installed profile again');
+});
+
+test('a desktop without a tray can finish setup in the original window after delivery files arrive', async (t) => {
+  const assets = join(temp(t), 'adjacent-package');
+  const fx = world(t, { candidates: [assets], electron: { tray: false } });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'ASSETS_NOT_FOUND', retryable: true });
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  assert.equal(query.action, 'retry-setup');
+  assert.equal(query.tray, '0');
+  employeePackage(assets);
+  const url = pathToFileURL(path);
+  url.search = new URLSearchParams(query).toString();
+  url.hash = '#heluo-retry';
+  page.own['did-navigate-in-page']({}, url.href, true);
+  await tick();
+  assert.deepEqual(fx.windows, [window]);
+  assert.deepEqual(page.loads, [LAUNCH]);
+  assert.equal(fx.installs.length, 1);
+  assert.deepEqual(fx.messages, []);
+});
+
+test('a package whose first run is done is not installed again; a changed one is', async (t) => {
+  const first = world(t);
+  assert.equal((await first.shell.outcome).started, true);
+  assert.equal(first.installs.length, 1);
+  // The installer consumed the secret file, so the package is no longer whole.
+  assert.equal(existsSync(join(first.pkg.directory, SECRET)), false);
+
+  const second = world(t, { assets: first.pkg.directory, markerPath: join(first.root, 'userData', 'first-run.json') });
+  assert.equal((await second.shell.outcome).started, true);
+  assert.equal(second.installs.length, 0, 'a done first run is not repeated');
+  assert.equal(second.messages.length, 0);
+  assert.equal(second.processes.length, 1);
+
+  const third = world(t, { version: '1.2.4', markerPath: join(first.root, 'userData', 'first-run.json') });
+  assert.equal((await third.shell.outcome).started, true);
+  assert.equal(third.installs.length, 1, 'another package is installed');
+});
+
+test('an initialized workspace verifies the package once for presentation and transport policy', async (t) => {
+  const first = world(t, { iamDisplayName: '示例认证平台' });
+  assert.equal((await first.shell.outcome).started, true);
+  const tarball = join(first.pkg.directory, TARBALL);
+  const originalRead = readFileSync;
+  let tarballReads = 0;
+  const read = t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === tarball) tarballReads++;
+    return originalRead(file, ...args);
+  });
+  syncBuiltinESMExports();
+
+  try {
+    const restored = world(t, { assets: first.pkg.directory, markerPath: join(first.root, 'userData', 'first-run.json') });
+    assert.equal((await restored.shell.outcome).started, true);
+    assert.equal(restored.installs.length, 0);
+    assert.equal(tarballReads, 1, 'the declared archive is hashed once during policy discovery');
+  } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('reinstalling the same desktop delivery removes its consumed plaintext without replaying provisioning', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'));
+  const markerPath = join(root, 'first-run.json');
+  const secretPath = join(pkg.directory, SECRET);
+  const original = readFileSync(secretPath);
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  let credentialPresent = false;
+  let credentialStoreUsesDefaults = true;
+  const scopeDigest = 'a'.repeat(64);
+  const options = {
+    assets: pkg.directory, markerPath, profile: 'heluo-desktop', profileDir,
+    verifyWorkspace: async () => ({ foundation: true, credentialStoreUsesDefaults }),
+    scriptExec: async (args, input) => {
+      assert.deepEqual(args.slice(1), ['--verify-delivery-client-secret', 'fixture-secret', scopeDigest]);
+      return { code: credentialPresent && input.env?.HELUO_FORGE_STORE_DIRECTORY === ''
+        && input.env?.HELUO_FORGE_KEYCHAIN_SERVICE === 'heluo-forge'
+        && input.env?.HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX === 'iam' ? 0 : 4 };
+    },
+  };
+  const first = world(t, { ...options, installer: async () => {
+    pkg.consumeSecret();
+    return { code: 0, result: { ok: true, status: 'installed', clientSecret: 'provisioned', clientSecretScopeDigest: scopeDigest } };
+  } });
+  assert.equal((await first.shell.outcome).started, true);
+  const proof = readFirstRunMarker(markerPath);
+
+  writeFileSync(secretPath, original);
+  const noCredential = world(t, { ...options, loadInstaller: () => assert.fail('no implicit provisioning') });
+  assert.equal((await noCredential.shell.outcome).started, true);
+  assert.deepEqual(readFileSync(secretPath), original, 'retain the delivered key while the stored binding is unknown');
+
+  credentialPresent = true;
+  credentialStoreUsesDefaults = false;
+  const custom = world(t, { ...options, scriptExec: () => assert.fail('do not check the user default for a custom Host store') });
+  assert.equal((await custom.shell.outcome).started, true);
+  assert.deepEqual(readFileSync(secretPath), original);
+
+  credentialStoreUsesDefaults = true;
+  const reinstalled = world(t, { ...options, loadInstaller: () => assert.fail('no provisioning replay') });
+  assert.equal((await reinstalled.shell.outcome).started, true);
+  assert.equal(existsSync(secretPath), false);
+  assert.deepEqual(readFirstRunMarker(markerPath), proof);
+
+  writeFirstRunMarker(markerPath, { manifestDigest: proof.manifestDigest, profile: proof.profile });
+  writeFileSync(secretPath, original);
+  const legacy = world(t, { ...options, loadInstaller: () => assert.fail('no provisioning replay for a legacy marker') });
+  assert.equal((await legacy.shell.outcome).started, true);
+  assert.deepEqual(readFileSync(secretPath), original, 'no deletion without consumption evidence');
+});
+
+test('desktop CLI with a manual path stays quiet until the user requests and copies a command', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const paths = [
+    ['darwin', "/fixture/mac/team's bin/heluo-forge", "'/fixture/mac/team'\\''s bin/heluo-forge' --version", '终端'],
+    ['linux', "/fixture/linux/team's bin/heluo-forge", "'/fixture/linux/team'\\''s bin/heluo-forge' --version", '终端'],
+    ['win32', "C:\\Program Files\\team's 小原’s bin\\heluo-forge.cmd", "& 'C:\\Program Files\\team''s 小原’’s bin\\heluo-forge.cmd' --version", 'PowerShell'],
+  ];
+  for (const [platform, commandPath, command, terminal] of paths) {
+    const cli = { status: 'path-manual', session: 'desktop', commandPath };
+    const fx = world(t, {
+      electron: { platform },
+      assets: pkg.directory,
+      profile: 'heluo-desktop',
+      profileDir,
+      cliNode: join(root, 'app', 'resources', 'node'),
+      loadInstaller: async () => ({
+        CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+        runInit: async () => ({ code: 0, result: { ok: true, status: 'installed', cli } }),
+        repairCli: async () => cli,
+      }),
+    });
+
+    assert.equal((await fx.shell.outcome).started, true);
+    assert.deepEqual(fx.messages, []);
+    assert.deepEqual(fx.copies, []);
+    const action = fx.trays[0].menu.find(({ label }) => label === '修复命令行工具（需用完整命令）');
+    assert.equal(action?.enabled, true);
+    fx.answerNext(1, 0);
+    action.click();
+    await tick();
+    assert.deepEqual(fx.copies, [], 'closing the dialog leaves the clipboard alone');
+    assert.deepEqual(fx.messages[0].buttons, ['复制命令', '关闭']);
+    assert.equal(fx.messages[0].detail, '请点「复制命令」，再打开' + terminal + '粘贴运行。');
+    assert.equal(fx.messages[0].detail.includes(commandPath), false);
+
+    action.click();
+    await tick();
+    assert.deepEqual(fx.copies, [command]);
+  }
+});
+
+test('desktop CLI failures stay quiet during startup and manual repair still reports its result', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const markerPath = join(root, 'first-run.json');
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  const cliNode = join(root, 'app', 'resources', 'node');
+  const cli = { assetsRoot: pkg.directory, node: cliNode, session: 'desktop' };
+  const diagnosticLog = join(root, 'first-run.log');
+  mkdirSync(profileDir, { recursive: true });
+  const options = { assets: pkg.directory, markerPath, diagnosticLog, profile: 'heluo-desktop', profileDir, cliNode };
+  const calls = [];
+  let failRepair = false;
+  const installer = {
+    CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+    runInit: async (input) => {
+      calls.push({ action: 'install', input });
+      pkg.consumeSecret();
+      return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'unavailable', code: 'IAM_CLI_TARGET_UNAVAILABLE' } } };
+    },
+    repairCli: async (input) => {
+      calls.push({ action: 'repair', input });
+      if (failRepair) throw Object.assign(new Error('do not echo the underlying value'), { code: 'IAM_CLI_TARGET_UNAVAILABLE' });
+      return { status: 'registered', session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') };
+    },
+  };
+  const first = world(t, { ...options, loadInstaller: async () => installer });
+  assert.equal((await first.shell.outcome).started, true);
+  assert.deepEqual(calls.map(({ action }) => action), ['install']);
+  assert.deepEqual(calls[0].input.cli, cli);
+  assert.equal(calls[0].input.desktopArchiveDigest, sha256Of(readFileSync(join(pkg.directory, 'employee-manifest.json'))));
+  assert.equal(readFirstRunMarker(markerPath).profile, 'heluo-desktop');
+  assert.equal(existsSync(join(pkg.directory, SECRET)), false);
+
+  failRepair = true;
+  const relativeHome = relative(process.cwd(), root);
+  const repairEnv = { PATH: '/usr/bin', DSH_HOME: relativeHome };
+  const second = world(t, {
+    ...options,
+    resolveEnv: async () => repairEnv,
+    resolveProfileDir: (env) => join(env.DSH_HOME, 'profiles', 'heluo-desktop'),
+    loadInstaller: async () => installer,
+  });
+  assert.equal((await second.shell.outcome).started, true);
+  assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair']);
+  assert.deepEqual(calls[1].input, { ...cli, profileDir, env: repairEnv });
+  assert.deepEqual({ firstLaunch: first.messages.length, nextLaunch: second.messages.length }, { firstLaunch: 0, nextLaunch: 0 });
+  const diagnostic = readFileSync(diagnosticLog, 'utf8');
+  assert.match(diagnostic, /IAM_CLI_TARGET_UNAVAILABLE/);
+  assert.doesNotMatch(diagnostic, /do not echo the underlying value/);
+  const action = second.trays[0].menu.find(({ label }) => label === '修复命令行工具（暂不可用）');
+  assert.equal(action?.enabled, true);
+  action.click();
+  await tick();
+  assert.equal(second.messages.length, 1);
+  assert.equal(second.messages[0].message, '这次没能修好命令行工具');
+  assert.match(second.messages[0].detail, /小原 Work 可以照常使用/);
+  assert.doesNotMatch(second.messages[0].detail, /IAM_CLI_TARGET_UNAVAILABLE/);
+
+  failRepair = false;
+  second.trays[0].menu.find(({ label }) => label === action.label).click();
+  await tick();
+  assert.equal(second.messages.length, 2);
+  assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair', 'repair', 'repair']);
+  assert.equal(second.messages[1].message, '命令行工具可以用了');
+  assert.match(second.messages[1].detail, /heluo-forge --version/);
+  assert.ok(second.trays[0].menu.some(({ label }) => label === '修复命令行工具'));
+  assert.equal(second.processes.length, 1);
+
+  writeFileSync(join(pkg.directory, 'installer', 'cli-registration.mjs'), 'tampered helper');
+  const tampered = world(t, { ...options, loadInstaller: async () => assert.fail('tampered installer assets must not be loaded') });
+  assert.equal((await tampered.shell.outcome).started, true);
+  assert.equal(tampered.messages.length, 0);
+  assert.match(readFileSync(diagnosticLog, 'utf8'), /ASSETS_INVALID/);
+  assert.equal(calls.length, 4);
+});
+
+test('a desktop without a tray can repair and copy the CLI command from Help without a startup dialog', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(root, 'tools', 'heluo-forge') };
+  const fx = world(t, {
+    electron: { tray: false },
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    profileDir,
+    cliNode: join(root, 'resources', 'node'),
+    loginPathVerified: () => false,
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      // An older bundled installer may return registered despite the failed login probe.
+      runInit: async (input) => {
+        assert.equal(input.cli.loginPathVerified, false);
+        return { code: 0, result: { ok: true, status: 'installed', cli } };
+      },
+      repairCli: async (input) => {
+        assert.equal(input.loginPathVerified, false);
+        return cli;
+      },
+    }),
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.deepEqual(fx.messages, []);
+  assert.deepEqual(fx.trays, []);
+  const help = fx.windows[0].menu?.find(({ label }) => label === '帮助');
+  const repair = help?.submenu.find(({ label }) => label === '修复命令行工具（需用完整命令）');
+  assert.equal(repair?.enabled, true);
+  fx.answerNext(0);
+  repair.click();
+  await tick();
+  assert.deepEqual(fx.copies, ["'" + cli.commandPath + "' --version"]);
+});
+
+test('the verified login PATH reaches only an installer that advertises the field', async (t) => {
+  const loginPath = '/opt/homebrew/bin:/usr/local/bin';
+  for (const advertised of [true, false]) await t.test(advertised ? 'advertised' : 'not advertised', async (t) => {
+    const root = temp(t);
+    const pkg = employeePackage(join(root, 'assets'), { cli: true });
+    const profileDir = join(root, 'profiles', 'heluo-desktop');
+    mkdirSync(profileDir, { recursive: true });
+    const cli = { status: 'registered', session: 'desktop', commandPath: join(root, 'tools', 'heluo-forge') };
+    const seen = [];
+    const fx = world(t, {
+      assets: pkg.directory,
+      profile: 'heluo-desktop',
+      profileDir,
+      cliNode: join(root, 'resources', 'node'),
+      loginPathVerified: () => true,
+      loginPath: () => loginPath,
+      loadInstaller: async () => ({
+        CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', ...(advertised ? ['login-path'] : [])],
+        runInit: async (input) => {
+          seen.push(input.cli);
+          return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed', cli } };
+        },
+      }),
+    });
+    assert.equal((await fx.shell.outcome).started, true);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].loginPath, advertised ? loginPath : undefined);
+  });
+});
+
+test('a failed first run keeps the window on the status page with a tray retry, and no dialog', async (t) => {
+  const fx = world(t, {
+    installer: async () => ({ code: 1, lines: [], warnings: [], result: { ok: false, error: { code: 'IAM_CLIENT_SECRET_PROVISION_FAILED', message: 'init: 调用 dsh 失败（/a/host/path）' } } }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  assert.equal(fx.processes.length, 0);
+  assert.equal(fx.windows.length, 1, 'the interface exists from the first moment');
+  const [window] = fx.windows;
+  assert.equal(window.page.webContents.loads.length, 0, 'no workspace address without a completed setup');
+  assert.ok(window.page.webContents.fileLoads.length >= 2, 'initializing, then the failure state');
+  assert.equal(window.page.webContents.fileLoads[0].query.state, 'initializing');
+  const contents = window.page.webContents;
+  const session = fx.session.defaultSession;
+  const permission = 'clipboard-sanitized-write';
+  const mainFrame = { requestingUrl: contents.getURL(), isMainFrame: true };
+  assertPermission(session, contents, permission, mainFrame, true, 'shell status page with query');
+  assertPermission(session, contents, permission, { ...mainFrame, requestingUrl: pathToFileURL(resolve('/brand/update.html')).href }, false, 'different local file');
+  assertPermission(session, contents, permission, { ...mainFrame, requestingUrl: LAUNCH }, false, 'workbench while on status');
+  assertPermission(session, contents, 'clipboard-read', mainFrame, false, 'read from status page');
+  // The page names the installer's code and repeats its reason: one text for every cause said nothing about which one stopped the run.
+  assert.deepEqual({ ...window.page.webContents.fileLoads.at(-1).query }, {
+    platform: 'linux',
+    state: 'failed',
+    code: 'FIRST_RUN_FAILED',
+    action: 'retry-setup',
+    installer: 'IAM_CLIENT_SECRET_PROVISION_FAILED',
+    reason: 'init: 调用 dsh 失败（/a/host/path）',
+    remedy: guidanceFor('FIRST_RUN_FAILED'),
+  });
+  assert.equal(fx.messages.length, 0, 'no modal dialog for a retryable state');
+  assert.equal(fx.log.includes('quit'), false, 'the app stays alive for the retry');
+  assert.ok(fx.trays[0].menu.some((item) => item.label === '重试企业配置'));
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), false, 'no record without success');
+});
+
+/** An installer that stopped with a verdict of its own: code, reason, remedy, and what it printed. */
+const stoppedInstaller = async () => ({
+  code: 1,
+  lines: ['企业插件初始化', 'profile：web', '命令：dsh plugin --profile web add /packages/enterprise.tgz'],
+  warnings: ['warn: 一条警告'],
+  result: {
+    ok: false,
+    error: { code: 'IAM_DISCOVERY_FAILED', message: 'init: 读取 IAM Discovery 失败（fetch failed）：https://idp.corp.example/x', next: '确认这台机器能访问企业 IAM 后重试；密钥文件仍保留。' },
+  },
+});
+
+test('a failed first run is written to the log whole: the installer\'s code, reason, remedy, output and warnings', async (t) => {
+  const root = temp(t);
+  const log = join(root, 'userData', 'logs', 'first-run.log');
+  const at = new Date('2026-11-25T12:00:00.000Z');
+  const fx = world(t, { installer: stoppedInstaller, diagnosticLog: log, now: () => at });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const entry = readFileSync(log, 'utf8');
+  assert.match(entry, /^=== 2026-11-25T12:00:00\.000Z 企业配置初始化：失败 ===$/mu);
+  assert.match(entry, /^错误码：FIRST_RUN_FAILED（安装器 IAM_DISCOVERY_FAILED）$/mu);
+  assert.match(entry, /^原因：init: 读取 IAM Discovery 失败（fetch failed）：https:\/\/idp\.corp\.example\/x$/mu);
+  assert.match(entry, /^处理：确认这台机器能访问企业 IAM 后重试；密钥文件仍保留。$/mu);
+  // The whole account, in the order it was printed: the page shows a bounded line, the log does not cut.
+  assert.match(entry, /^回显：\n  企业插件初始化\n  profile：web\n  命令：dsh plugin --profile web add \/packages\/enterprise\.tgz$/mu);
+  assert.match(entry, /^警告：\n  warn: 一条警告$/mu);
+  // The installer's remedy is shown in its own words, and the page names the log.
+  const query = { ...fx.windows[0].page.webContents.fileLoads.at(-1).query };
+  assert.equal(query.installer, 'IAM_DISCOVERY_FAILED');
+  assert.equal(query.remedy, '确认这台机器能访问企业 IAM 后重试；密钥文件仍保留。');
+  assert.equal(query.log, log);
+});
+
+test('a completed first run is written to the log with the installer\'s conclusion', async (t) => {
+  const root = temp(t);
+  const log = join(root, 'logs', 'first-run.log');
+  const at = new Date('2026-11-25T12:30:00.000Z');
+  const fx = world(t, {
+    diagnosticLog: log,
+    now: () => at,
+    installer: async () => ({ code: 0, lines: ['状态：已安装同版本 1.2.3-corp.1，本次不写入', '核验：L1 退出码 0'], warnings: [], result: { ok: true, status: 'already-installed' } }),
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  const entry = readFileSync(log, 'utf8');
+  assert.match(entry, /^=== 2026-11-25T12:30:00\.000Z 企业配置初始化：完成 ===\n安装器结论：already-installed（退出码 0）\n回显：\n  状态：已安装同版本 1\.2\.3-corp\.1，本次不写入\n  核验：L1 退出码 0$/mu);
+  // A workspace that started shows no failure, so the page never carries the log's path.
+  assert.equal(fx.windows[0].page.webContents.fileLoads.some((load) => load.query.log !== undefined), false);
+});
+
+test('a retry appends to the same log; a log that cannot be written is not a failure of the application', async (t) => {
+  const root = temp(t);
+  const log = join(root, 'logs', 'first-run.log');
+  let attempts = 0;
+  const fx = world(t, {
+    diagnosticLog: log,
+    // Stops twice with different causes, then completes.
+    installer: async () => {
+      attempts += 1;
+      if (attempts === 1) return stoppedInstaller();
+      if (attempts === 2) {
+        return { code: 1, lines: [], warnings: [], result: { ok: false, error: { code: 'PNPM_REQUIRED', message: 'init: 找不到 pnpm', next: '先安装 Node.js LTS。' } } };
+      }
+      return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    },
+  });
+  assert.equal((await fx.shell.outcome).retryable, true);
+  const [window] = fx.windows;
+  // Resolves once the interface shows what the latest attempt came to.
+  const settled = (done) => new Promise((resolve, reject) => {
+    const deadline = setTimeout(() => { clearInterval(timer); reject(new Error('the retry never settled')); }, 5_000);
+    const timer = setInterval(() => {
+      if (!done()) return;
+      clearInterval(timer);
+      clearTimeout(deadline);
+      resolve();
+    }, 5);
+    timer.unref?.();
+    deadline.unref?.();
+  });
+  fx.trays[0].menu.find((item) => item.label === '重试企业配置').click();
+  await settled(() => window.page.webContents.fileLoads.at(-1)?.query.installer === 'PNPM_REQUIRED');
+  fx.trays[0].menu.find((item) => item.label === '重试企业配置').click();
+  await settled(() => window.page.webContents.loads.length === 1 && fx.processes.length === 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  const entries = readFileSync(log, 'utf8').split('\n=== ').filter(Boolean);
+  assert.equal(entries.length, 3, 'one entry per attempt, the failed ones and the completed one');
+  assert.match(entries[0], /企业配置初始化：失败/);
+  assert.match(entries[1], /^2026[^\n]*\n错误码：FIRST_RUN_FAILED（安装器 PNPM_REQUIRED）\n原因：init: 找不到 pnpm\n处理：先安装 Node\.js LTS。$/mu);
+  assert.match(entries[2], /企业配置初始化：完成/);
+
+  // A path that cannot be created (a file sits where the directory would be): the shell carries on regardless.
+  const blocked = join(root, 'not-a-directory');
+  writeFileSync(blocked, 'occupied');
+  const silent = world(t, { installer: stoppedInstaller, diagnosticLog: join(blocked, 'logs', 'first-run.log') });
+  assert.deepEqual(await silent.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  assert.equal(silent.windows[0].page.webContents.fileLoads.at(-1).query.reason, 'init: 读取 IAM Discovery 失败（fetch failed）：https://idp.corp.example/x');
+});
+
+test('a refused employee package and a failure that ends the application are written to the log too', async (t) => {
+  const root = temp(t);
+  const log = join(root, 'logs', 'first-run.log');
+  const probe = t.mock.fn(async () => {});
+  const tampered = world(t, { diagnosticLog: log, probeIam: probe });
+  writeFileSync(join(tampered.pkg.directory, 'enterprise-plugin/client-secret.json'), JSON.stringify({
+    discoveryUrl: 'https://idp.corp.example/.well-known/openid-configuration',
+  }));
+  writeFileSync(join(tampered.pkg.directory, TARBALL), 'changed');
+  assert.deepEqual(await tampered.shell.outcome, { started: false, code: 'ASSETS_INVALID', retryable: true });
+  // No installer ran: the entry is the shell's own account, with what was wrong in the package.
+  const refused = readFileSync(log, 'utf8');
+  assert.match(refused, /^=== [^\n]+ 企业配置初始化：失败 ===\n错误码：ASSETS_INVALID\n说明：the employee package is not intact\n问题：\n  .+does not match its digest$/mu);
+  assert.equal(refused.includes('安装器'), false);
+  // The page has no installer verdict to show: the shell's guidance for the code stands in.
+  const page = tampered.windows[0].page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  assert.deepEqual({ ...query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', action: 'retry-setup', remedy: guidanceFor('ASSETS_INVALID'), log });
+  const statusUrl = pathToFileURL(resolve(path));
+  statusUrl.search = new URLSearchParams(query).toString();
+  statusUrl.hash = '#heluo-diagnose';
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  assert.equal(probe.mock.callCount(), 0);
+
+  const fatal = world(t, { diagnosticLog: join(root, 'fatal.log'), preflight: () => { throw Object.assign(new Error('the embedded runtime entry is missing'), { code: 'EMBEDDED_RUNTIME_MISSING' }); } });
+  assert.deepEqual(await fatal.shell.outcome, { started: false, code: 'EMBEDDED_RUNTIME_MISSING' });
+  assert.match(readFileSync(join(root, 'fatal.log'), 'utf8'), /^=== [^\n]+ 应用未能启动 ===\n错误码：EMBEDDED_RUNTIME_MISSING\n说明：the embedded runtime entry is missing\n$/u);
+});
+
+test('without a package, with a broken one, or with a forbidden bind address, nothing starts', async (t) => {
+  const tampered = world(t);
+  writeFileSync(join(tampered.pkg.directory, TARBALL), 'changed');
+  assert.deepEqual(await tampered.shell.outcome, { started: false, code: 'ASSETS_INVALID', retryable: true });
+  assert.equal(tampered.processes.length, 0);
+  assert.equal(tampered.messages.length, 0, 'a retryable state is shown in the window, not a dialog');
+  // No installer ran, so the shell's guidance for the code is what the page says to do.
+  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', action: 'retry-setup', remedy: guidanceFor('ASSETS_INVALID') });
+
+  const none = world(t, { candidates: [join(temp(t), 'absent')] });
+  assert.deepEqual(await none.shell.outcome, { started: false, code: 'ASSETS_NOT_FOUND', retryable: true });
+  assert.equal(none.installs.length, 0);
+  assert.ok(none.windows[0].page.webContents.fileLoads.at(-1).query.code === 'ASSETS_NOT_FOUND');
+
+  const elsewhere = world(t, { bindHost: '0.0.0.0' });
+  assert.deepEqual(await elsewhere.shell.outcome, { started: false, code: 'BIND_HOST_REJECTED' });
+  assert.equal(elsewhere.installs.length, 0);
+});
+
+test('a broken package that comes first is reported; the shell does not quietly take another', async (t) => {
+  const intact = employeePackage(join(temp(t), 'intact'));
+  const broken = employeePackage(join(temp(t), 'broken'));
+  writeFileSync(join(broken.directory, TARBALL), 'changed');
+  const fx = world(t, { candidates: [broken.directory, intact.directory] });
+  // Taking the intact one would leave the record of the first run pointing at
+  // a package other than the first, and the next start would not agree with it.
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'ASSETS_INVALID', retryable: true });
+  assert.equal(fx.installs.length, 0);
+  assert.equal(fx.processes.length, 0);
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), false);
+});
+
+test('a lost record of the first run costs one more installer run, not a start that never succeeds', async (t) => {
+  const markerPath = join(temp(t), 'userData', 'first-run.json');
+  const pkg = employeePackage(join(temp(t), 'assets'));
+  const first = world(t, { assets: pkg.directory, candidates: [pkg.directory], markerPath });
+  assert.equal((await first.shell.outcome).started, true);
+  assert.equal(first.installs.length, 1);
+  pkg.consumeSecret();
+  // The record did not survive (a crash between the installer and the record);
+  // the package is already consumed.
+  rmSync(markerPath);
+  const again = world(t, { assets: pkg.directory, candidates: [pkg.directory], markerPath });
+  assert.equal((await again.shell.outcome).started, true);
+  assert.equal(again.installs.length, 1, 'the installer runs once more; it is idempotent');
+  assert.equal(again.messages.length, 0);
+  const settled = world(t, { assets: pkg.directory, candidates: [pkg.directory], markerPath });
+  assert.equal((await settled.shell.outcome).started, true);
+  assert.equal(settled.installs.length, 0);
+});
+
+test('quitting during enterprise setup waits for the installer and records only a success before leaving', async (t) => {
+  for (const succeeded of [true, false]) {
+    const entered = Promise.withResolvers();
+    const install = Promise.withResolvers();
+    const diagnosticLog = join(temp(t), 'startup.log');
+    const fx = world(t, {
+      diagnosticLog,
+      installer: async () => {
+        entered.resolve();
+        await install.promise;
+        if (succeeded) fx.pkg.consumeSecret();
+        return { code: succeeded ? 0 : 1, lines: [], warnings: [], result: { ok: succeeded, status: 'installed' } };
+      },
+    });
+    await entered.promise;
+    const markerPath = join(fx.root, 'userData', 'first-run.json');
+    let markerAtQuit = null;
+    const quit = fx.electron.app.quit;
+    fx.electron.app.quit = () => {
+      markerAtQuit = existsSync(markerPath);
+      quit();
+    };
+    const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
+    fx.handlers['before-quit'][0](event);
+    await tick();
+    assert.equal(event.prevented, true);
+    assert.equal(fx.messages.length, 0, 'an in-progress first run goes straight to the finishing page');
+    assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.state, 'finishing-setup');
+    assert.equal(fx.log.includes('quit'), false, 'quitting waits for the installation already in progress');
+    assert.equal(existsSync(markerPath), false, 'an unfinished installation is never recorded as successful');
+
+    install.resolve();
+    assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+    await tick();
+    assert.equal(markerAtQuit, succeeded);
+    assert.equal(fx.log.at(-1), 'quit');
+    assert.equal(fx.processes.length, 0, 'quit does not start a workspace after the installer');
+    const finalQuit = { prevented: false, preventDefault: () => { finalQuit.prevented = true; } };
+    fx.handlers['before-quit'][0](finalQuit);
+    assert.equal(finalQuit.prevented, false, 'the application can quit once the installer settles');
+    if (succeeded) {
+      assert.match(readFileSync(diagnosticLog, 'utf8'), /企业配置初始化：完成/);
+      const next = world(t, { assets: fx.pkg.directory, markerPath });
+      assert.equal((await next.shell.outcome).started, true);
+      assert.equal(next.installs.length, 0, 'the next launch skips the completed first run');
+    } else {
+      assert.match(readFileSync(diagnosticLog, 'utf8'), /FIRST_RUN_FAILED/);
+      const next = world(t, { assets: fx.pkg.directory, markerPath });
+      assert.equal((await next.shell.outcome).started, true);
+      assert.equal(next.installs.length, 1, 'after a failure the next launch retries setup');
+    }
+  }
+});
+
+test('quit waits for the in-flight first-run verifier as part of setup', async (t) => {
+  const entered = Promise.withResolvers();
+  const closing = Promise.withResolvers();
+  const slow = world(t, {
+    verifyWorkspace() { entered.resolve(); return closing.promise; },
+  });
+  // The verifier must actually have started; use the outcome as a finite failure if it was skipped.
+  assert.equal(await Promise.race([entered.promise.then(() => true), slow.shell.outcome.then(() => false)]), true);
+  const marker = join(slow.root, 'userData', 'first-run.json');
+  slow.handlers['before-quit'][0]({ preventDefault() {} });
+  await tick();
+  assert.equal(slow.log.includes('quit'), false);
+  assert.equal(existsSync(marker), false);
+  closing.resolve({ foundation: true });
+  assert.deepEqual(await slow.shell.outcome, { started: false, code: 'STOPPED' });
+  await tick();
+  assert.equal(slow.log.at(-1), 'quit');
+  assert.equal(existsSync(marker), true);
+  assert.equal(slow.processes.length, 0);
+});
+
+test('repeated quit and relaunch preserve the first-run owner and reveal its finishing status', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const entered = Promise.withResolvers();
+  const install = Promise.withResolvers();
+  let attempts = 0;
+  const fx = world(t, {
+    electron: { tray: false },
+    installer: async () => {
+      attempts += 1;
+      entered.resolve();
+      return install.promise;
+    },
+  });
+  await entered.promise;
+  const [window] = fx.windows;
+  assert.equal(window.close().prevented, true, 'closing the last window on Linux requests quit without destroying it');
+  await tick();
+  const page = fx.views[0].webContents;
+  assert.deepEqual(page.fileLoads.at(-1).query, { platform: 'linux', state: 'finishing-setup' });
+  assert.equal(window.visible, true);
+  assert.equal(window.close().prevented, true);
+  assert.equal(window.visible, false, 'the finishing window can be hidden');
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
+    fx.handlers['before-quit'][0](event);
+    assert.equal(event.prevented, true, 'repeated native quit cannot release the single-instance lock');
+  }
+  t.mock.timers.tick(15 * 60_000);
+  await tick();
+  assert.equal(fx.log.includes('quit'), false);
+  assert.equal(fx.messages.length, 0);
+  fx.handlers['second-instance'][0]();
+  assert.equal(window.visible, true, 'another launch restores the original window');
+  assert.equal(window.focused, true);
+  assert.equal(window.destroyed, false);
+  assert.equal(fx.windows.length, 1);
+  assert.equal(page.fileLoads.filter(({ query }) => query.state === 'finishing-setup').length, 1);
+  assert.equal(attempts, 1);
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), false);
+  install.resolve({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+  assert.equal(fx.log.filter((entry) => entry === 'quit').length, 1);
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), true);
+  assert.equal(fx.processes.length, 0);
+});
+
+test('activating the app from the macOS Dock restores the hidden finishing window', async (t) => {
+  const entered = Promise.withResolvers();
+  const install = Promise.withResolvers();
+  const fx = world(t, {
+    electron: { platform: 'darwin' },
+    installer: async () => {
+      entered.resolve();
+      return install.promise;
+    },
+  });
+  await entered.promise;
+  fx.trays[0].menu.find((item) => item.label === '退出').click();
+  await tick();
+  const [window] = fx.windows;
+  assert.equal(window.close().prevented, true);
+  assert.equal(window.visible, false);
+  fx.handlers.activate?.[0]();
+  assert.equal(window.visible, true);
+  assert.equal(fx.windows.length, 1);
+  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.state, 'finishing-setup');
+  install.resolve({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+});
+
+test('a matching marker still initializes a missing profile from the resolved child environment', async (t) => {
+  const root = temp(t);
+  const childHome = join(root, 'child-dsh');
+  const profileDir = join(childHome, 'profiles', 'heluo-desktop');
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const pkg = employeePackage(join(root, 'assets'));
+  const manifestDigest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+  const dshVersion = '0.2.2-rc.5';
+  writeFirstRunMarker(markerPath, { manifestDigest, profile: 'heluo-desktop', dshVersion });
+  const environment = Promise.withResolvers();
+  const fx = world(t, {
+    assets: pkg.directory, markerPath, profile: 'heluo-desktop', dshVersion,
+    resolveEnv: () => environment.promise,
+    resolveProfileDir: (env) => join(env.DSH_HOME, 'profiles', 'heluo-desktop'),
+    installer: async ({ env }) => {
+      assert.equal(env.DSH_HOME, childHome);
+      mkdirSync(profileDir, { recursive: true });
+      return { code: 0, result: { ok: true } };
+    },
+    spawnProfile: () => {
+      assert.ok(existsSync(profileDir), 'enterprise setup precedes the web profile start');
+      return webProfile().handle;
+    },
+  });
+  await tick();
+  const page = fx.windows[0].page.webContents;
+  assert.equal(page.fileLoads[0].query.state, 'starting');
+  assert.equal(existsSync(profileDir), false);
+  environment.resolve({ DSH_HOME: childHome });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.ok(page.fileLoads.some(({ query }) => query.state === 'initializing'));
+  assert.equal(readFirstRunMarker(markerPath).dshVersion, dshVersion);
+});
+
+test('IAM failure exposes diagnosis, records DNS timeout, and allows another probe', async (t) => {
+  const root = temp(t);
+  const log = join(root, 'logs', 'first-run.log');
+  const now = () => new Date('2026-12-03T02:20:00.000Z');
+  const probed = [];
+  const pendingLookup = Promise.withResolvers();
+  let tcpAttempts = 0;
+  let shouldPassSetup = false;
+  const fx = world(t, {
+    diagnosticLog: log,
+    now,
+    installer: async () => (shouldPassSetup
+      ? { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } }
+      : {
+        code: 1,
+        lines: [],
+        warnings: [],
+        result: {
+          ok: false,
+          error: {
+            code: 'IAM_DISCOVERY_FAILED',
+            message: 'init: 读取 IAM Discovery 失败（fetch failed）：https://idp.corp.example/x',
+            next: '确认这台机器能访问企业 IAM 后重试。',
+          },
+        },
+      }),
+    probeIam: (url) => {
+      probed.push(url);
+      return probeIam(url, {
+        now,
+        lookup: async () => {
+          if (probed.length === 1) return pendingLookup.promise;
+          throw Object.assign(new Error('name not found'), { code: 'ENOTFOUND' });
+        },
+        connect: () => {
+          tcpAttempts += 1;
+          throw new Error('DNS failure must skip TCP');
+        },
+      });
+    },
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const page = fx.windows[0].page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  assert.equal(query.diagnose, '1');
+
+  const statusUrl = pathToFileURL(resolve(path));
+  statusUrl.search = new URLSearchParams(query).toString();
+  statusUrl.hash = '#heluo-diagnose';
+  const diagnosisCall = 'window.__heluoSetDiagnosis?.(';
+  const results = () => page.probes
+    .filter((call) => call.startsWith(diagnosisCall))
+    .map((call) => JSON.parse(call.slice(diagnosisCall.length, -1)));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  // Concurrent duplicate clicks while probing are ignored.
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  assert.deepEqual(probed, ['https://idp.corp.example/x']);
+  t.mock.timers.tick(3000);
+  await tick();
+  const [timedOut] = results();
+  assert.equal(timedOut?.verdict, 'dns', 'the shell publishes a result by the DNS deadline');
+  assert.deepEqual(timedOut.checks.map(({ id, status, detail }) => [id, status, detail]), [
+    ['dns', 'fail', 'ETIMEDOUT'],
+    ['tcp', 'skipped', ''],
+    ['http', 'skipped', ''],
+  ]);
+  const logText = readFileSync(log, 'utf8');
+  assert.match(logText, /=== 2026-12-03T02:20:00\.000Z IAM 连通性诊断 ===/u);
+  assert.match(logText, /✕ 域名解析：ETIMEDOUT/u);
+
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  assert.deepEqual(probed, ['https://idp.corp.example/x', 'https://idp.corp.example/x']);
+  await tick();
+  assert.equal(results()[1]?.checks[0].detail, 'ENOTFOUND');
+  pendingLookup.resolve([{ address: '192.0.2.10', family: 4 }]);
+  await tick();
+  assert.equal(tcpAttempts, 0, 'a timed-out lookup must not advance to TCP after resolving');
+  assert.equal(results().length, 2, 'a late lookup must not replace the current result');
+
+  // Subsequent retry succeeds; #heluo-diagnose after workspace loads must be ignored.
+  shouldPassSetup = true;
+  const retryUrl = new URL(statusUrl);
+  retryUrl.hash = '#heluo-retry';
+  page.own['did-navigate-in-page']({}, retryUrl.href, true);
+  await tick();
+  await tick();
+  assert.equal(page.loads.length, 1);
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  await tick();
+  assert.equal(probed.length, 2, 'diagnosis signal must be ignored once workspace has loaded');
+});
+
+test('a replacement IAM failure page can diagnose while the previous probe is pending', async (t) => {
+  const older = Promise.withResolvers();
+  const current = Promise.withResolvers();
+  const probes = [older, current];
+  let started = 0;
+  const fx = world(t, {
+    installer: async () => ({
+      code: 1,
+      lines: [],
+      warnings: [],
+      result: { ok: false, error: {
+        code: 'IAM_DISCOVERY_FAILED',
+        message: 'init: IAM Discovery 返回 HTTP 503：https://idp.corp.example/x',
+      } },
+    }),
+    probeIam: () => probes[started++]?.promise,
+  });
+  assert.equal((await fx.shell.outcome).code, 'FIRST_RUN_FAILED');
+  const page = fx.windows[0].page.webContents;
+  const click = (hash) => {
+    const { path, query } = page.fileLoads.at(-1);
+    const url = pathToFileURL(resolve(path));
+    url.search = new URLSearchParams(query).toString();
+    url.hash = hash;
+    page.own['did-navigate-in-page']({}, url.href, true);
+  };
+  const deliveries = () => page.probes.filter((call) => call.startsWith('window.__heluoSetDiagnosis?.('));
+
+  click('#heluo-diagnose');
+  assert.equal(started, 1);
+  click('#heluo-retry');
+  await tick();
+  assert.equal(page.fileLoads.at(-1).query.diagnose, '1');
+  click('#heluo-diagnose');
+  assert.equal(started, 2, 'the replacement page starts a new probe');
+
+  older.resolve({ verdict: 'dns', checks: [], hint: 'previous page' });
+  await tick();
+  assert.equal(deliveries().length, 0, 'the previous result never reaches the replacement page');
+  click('#heluo-diagnose');
+  assert.equal(started, 2, 'finishing the previous probe does not release the current page');
+  current.resolve({ verdict: 'ok', checks: [], hint: 'current page' });
+  await tick();
+  assert.equal(deliveries().length, 1);
+  assert.match(deliveries()[0], /"hint":"current page"/u);
+});
+
+test('non-target failure omits diagnose=1 and ignores #heluo-diagnose', async (t) => {
+  let probed = 0;
+  const fx = world(t, {
+    installer: async () => ({
+      code: 1,
+      lines: [],
+      warnings: [],
+      result: { ok: false, error: { code: 'GENERIC_ERROR', message: 'init: 读取制品失败：https://assets.corp.example/manifest' } },
+    }),
+    probeIam: async () => {
+      probed += 1;
+      return { verdict: 'ok', checks: [], hint: '' };
+    },
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const page = fx.windows[0].page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  assert.equal(query.diagnose, undefined);
+  const statusUrl = pathToFileURL(resolve(path));
+  statusUrl.search = new URLSearchParams(query).toString();
+  statusUrl.hash = '#heluo-diagnose';
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  await tick();
+  assert.equal(probed, 0);
+});
+
+test('first run passes the original delivery to the installer so provisioning consumes its secret', async (t) => {
+  const dshHome = temp(t);
+  const pkg = employeePackage(join(temp(t), 'assets'));
+  const installs = [];
+  const fx = world(t, {
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    profileDir: join(dshHome, 'profiles', 'heluo-desktop'),
+    resolveEnv: async () => ({ PATH: '/usr/bin', DSH_HOME: dshHome }),
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async (input) => {
+        installs.push(input);
+        const releaseArgIndex = input.argv.indexOf('--release');
+        assert.notEqual(releaseArgIndex, -1);
+        rmSync(join(input.argv[releaseArgIndex + 1], 'iam-client-secret.txt'));
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(installs.length, 1);
+  assert.equal(existsSync(join(pkg.directory, SECRET)), false, 'the original delivery secret must be consumed');
+  assert.equal(installs[0].desktopArchiveDigest, sha256Of(readFileSync(join(pkg.directory, 'employee-manifest.json'))));
+});
