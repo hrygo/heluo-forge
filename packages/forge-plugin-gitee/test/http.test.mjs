@@ -207,11 +207,15 @@ test('toNodeRoute: 未知路径 404、非 GET/POST 405 带 allow 头、HEAD 走 
   const rejected = { status: 0, headers: null, body: '' };
   await route({ url: GITEE_CONFIG_ROUTE, method: 'PUT' }, rejected);
   assert.equal(rejected.status, 405);
-  assert.equal(rejected.headers.allow, 'GET, POST');
+  assert.equal(rejected.headers.allow, 'GET, POST, HEAD');
 
+  const read = { status: 0, headers: null, body: '' };
+  await route({ url: `${GITEE_CONFIG_ROUTE}?refresh=1`, method: 'GET' }, read);
   const head = { status: 0, headers: null, body: '' };
   await route({ url: `${GITEE_CONFIG_ROUTE}?refresh=1`, method: 'HEAD' }, head);
-  assert.equal(head.status, 200);
+  assert.equal(head.status, 200, 'HEAD 走同一读面');
+  assert.deepEqual(head.headers, read.headers, '响应头与 GET 一致');
+  assert.equal(head.body, '', 'HEAD 不得写响应体（RFC 9110 §9.3.2）');
 });
 
 test('toNodeRoute: 端点尾斜杠等价，POST 请求体经 Node 流读取后写盘', async () => {

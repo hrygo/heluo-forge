@@ -43,7 +43,9 @@ const row = (code, summary) => ({ code, summary, state: '开发中', team: '智�
 async function call(handler, { url = CHANGES_ROUTE_PATH, method = 'GET' } = {}) {
   const res = {};
   await handler({ url, method, headers: {} }, res);
-  return { status: res.status, headers: res.headers ?? {}, body: JSON.parse(res.body) };
+  // HEAD 的响应体按契约是空串，不能当 JSON 解析。
+  const body = res.body === '' ? '' : JSON.parse(res.body);
+  return { status: res.status, headers: res.headers ?? {}, body };
 }
 
 /* ------------------------------------------------------------------ *
@@ -183,13 +185,24 @@ test('端点：读信封失败走同一状态码矩阵', async () => {
   assert.equal(body.detail.reason, 'COMMAND_TIMEOUT');
 });
 
+test('端点：HEAD 与 GET 同状态同响应头，但响应体为空（#406）', async () => {
+  const api = createChangesApi({ list: async () => envelopeOf([row('ARD384859', '企业级sdd工具开发')]) });
+  const handler = toChangesRoute(api);
+  const get = await call(handler, { method: 'GET' });
+  const head = await call(handler, { method: 'HEAD' });
+  assert.equal(head.status, get.status, 'HEAD 的状态码与 GET 一致');
+  assert.deepEqual(head.headers, get.headers, '必要响应头与 GET 一致');
+  assert.equal(head.body, '', 'HEAD 不得返回响应体');
+  assert.ok(get.body.ok === true && Array.isArray(get.body.items), 'GET 仍返回完整 JSON');
+});
+
 test('端点：非 GET/HEAD 405 且带 allow；路径不符 404', async () => {
   const api = createChangesApi({ list: async () => envelopeOf([]) });
   const handler = toChangesRoute(api);
   const post = await call(handler, { method: 'POST' });
   assert.equal(post.status, 405);
   assert.equal(post.body.code, CHANGES_CODES.METHOD_NOT_ALLOWED);
-  assert.equal(post.headers.allow, 'GET');
+  assert.equal(post.headers.allow, 'GET, HEAD', 'Allow 必须列全实际支持的方法');
   const other = await call(handler, { url: '/api/forge-devops/other' });
   assert.equal(other.status, 404);
   assert.equal(other.body.code, CHANGES_CODES.NOT_FOUND);

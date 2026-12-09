@@ -312,10 +312,11 @@ async function readRequestBody(req) {
 }
 
 /** 把 `{ status, headers, body }` 写回 Node 响应；响应已断开就静默（绝不写日志，AC-12）。 */
-function writeResponse(res, result) {
+function writeResponse(res, result, options = {}) {
   if (res === null || res === undefined) return;
   const headers = isPlainObject(result?.headers) ? result.headers : BASE_HEADERS;
-  const payload = JSON.stringify(result?.body ?? null);
+  // HEAD 与 GET 共享状态码与响应头，但不能有响应体（RFC 9110 §9.3.2）。
+  const payload = options?.includeBody === false ? '' : JSON.stringify(result?.body ?? null);
   try {
     if (typeof res.setHeader === 'function') {
       for (const key of Object.keys(headers)) res.setHeader(key, headers[key]);
@@ -366,13 +367,17 @@ export function toNodeRoute(api, options = {}) {
         const method = String(req?.method ?? 'GET').toUpperCase();
         if (method === 'GET' || method === 'HEAD') {
           result = await api.handleGet({ query: params });
+          if (method === 'HEAD') {
+            writeResponse(res, result, { includeBody: false });
+            return;
+          }
         } else if (method === 'POST') {
           const body = await readRequestBody(req);
           result = body.tooLarge
             ? fail(413, CODES.PAYLOAD_TOO_LARGE, '请求体过大')
             : await api.handlePost({ headers: isPlainObject(req?.headers) ? req.headers : {}, rawBody: body.text });
         } else {
-          result = fail(405, CODES.METHOD_NOT_ALLOWED, '只支持 GET 与 POST', null, { allow: 'GET, POST' });
+          result = fail(405, CODES.METHOD_NOT_ALLOWED, '只支持 GET/HEAD/POST', null, { allow: 'GET, POST, HEAD' });
         }
       }
     } catch {
