@@ -1,0 +1,317 @@
+/**
+ * The first run, and what gets a stopped shell past the stop: the employee
+ * package checked and installed, the record written once the profile is, the
+ * command-line tool registered quietly and repaired on request, and the
+ * retries the tray and the status page offer — the setup again, the workspace
+ * again, or an incompatible desktop profile archived and rebuilt.
+ *
+ * Assembled by `shell.mjs` with the Electron interface, the shell's state
+ * (`context.mjs`) and a `bridge` to the other controllers; this controller
+ * writes only the `firstRun` and `cli` groups of the state.
+ */
+
+import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
+import { fail } from '../errors.mjs';
+import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, locateEnterpriseAssets, readDesktopIamPolicy, readFirstRunMarker, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
+import { TITLE } from './messages.mjs';
+
+export function createFirstRunController({ electron, options, context, log, now, record, environment, bridge }) {
+  const { platform, assetsCandidates, markerPath, profile, embeddedCommand, exec, loadInstaller } = options;
+
+  function requiresFirstRun() {
+    return firstRunNeeded({
+      markerPath,
+      manifestDigest: identifyEmployeePackage({ candidates: assetsCandidates })?.manifestDigest ?? null,
+      profile,
+      dshVersion: options.dshVersion,
+      profileDir: environment.resolvedProfileDir(),
+    });
+  }
+
+  function reportCliOutcome(outcome, { notify = false } = {}) {
+    const status = outcome?.status === 'registered' && platform !== 'win32' && options.loginPathVerified?.() === false
+      ? 'path-manual' : outcome?.status;
+    if (status === 'registered'
+      || (status === 'path-manual' && typeof outcome.commandPath === 'string' && outcome.commandPath !== '')) {
+      context.cli.cliOutcome = { ...outcome, status };
+    } else {
+      const code = typeof outcome?.code === 'string' && /^(?:IAM_CLI_[A-Z0-9_]{1,60}|ASSETS_INVALID)$/u.test(outcome.code)
+        ? outcome.code : 'IAM_CLI_TARGET_INCOMPATIBLE';
+      context.cli.cliOutcome = { status: 'unavailable', code };
+      record(`=== ${now().toISOString()} 命令行工具未启用 (${code}) ===`);
+    }
+    bridge.refreshTray();
+    if (context.lifecycle.quitting || !notify) return;
+    const { status: reportedStatus, commandPath } = context.cli.cliOutcome;
+    const windows = platform === 'win32';
+    const terminal = windows ? 'PowerShell' : '终端';
+    const canCopy = reportedStatus === 'path-manual';
+    const messages = {
+      registered: ['命令行工具可以用了', `请打开新的${terminal}，输入 heluo-forge --version 检查。`],
+      'path-manual': ['命令行工具已安装', `请点「复制命令」，再打开${terminal}粘贴运行。`],
+      unavailable: ['这次没能修好命令行工具', '小原 Work 可以照常使用。稍后可再试，如果仍然失败，请联系管理员。'],
+    };
+    const [message, detail] = messages[reportedStatus];
+    void electron.dialog.showMessageBox({
+      type: 'info',
+      title: TITLE,
+      message,
+      detail,
+      buttons: canCopy ? ['复制命令', '关闭'] : ['关闭'],
+      cancelId: canCopy ? 1 : 0,
+    }).then(({ response }) => {
+      if (!canCopy || response !== 0) return;
+      // PowerShell treats typographic single quotes as delimiters too.
+      const command = windows
+        ? `& '${commandPath.replace(/['\u2018-\u201b]/gu, (quote) => quote.repeat(2))}'`
+        : `'${commandPath.replaceAll("'", "'\\''")}'`;
+      electron.clipboard.writeText(`${command} --version`);
+    }).catch(() => {});
+  }
+
+  function repairCli({ notify = false, freshEnv = notify } = {}) {
+    if (context.lifecycle.quitting || context.firstRun.firstRunInstall !== null) return;
+    if (context.cli.cliRepair !== null) return context.cli.cliRepair;
+    const candidate = identifyEmployeePackage({ candidates: assetsCandidates });
+    if (candidate === null || !employeePackageHasCli(candidate.directory)) {
+      if (notify) reportCliOutcome({ code: 'ASSETS_INVALID' }, { notify });
+      return;
+    }
+    const repair = Promise.resolve().then(async () => {
+      const env = freshEnv ? ((await environment.refreshEnv()) ?? await environment.ensureEnv()) : await environment.ensureEnv();
+      const profileDir = environment.resolvedProfileDir();
+      const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+      if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
+        fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
+      }
+      const installer = await loadInstaller(assets.installerPath);
+      if (context.lifecycle.quitting) return;
+      const outcome = await repairProfileCli({
+        assets, installer, env, profileDir, cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
+        loginPath: options.loginPath?.(),
+      });
+      reportCliOutcome(outcome, { notify });
+    }).catch((error) => {
+      reportCliOutcome({ code: error?.code }, { notify });
+    }).finally(() => {
+      context.cli.cliRepair = null;
+      bridge.refreshTray();
+    });
+    context.cli.cliRepair = repair;
+    bridge.refreshTray();
+    return repair;
+  }
+
+  /** Register the launcher a first run left for later, beside the workspace that follows it. */
+  function reconcileDeferredCli() {
+    if (!context.firstRun.deferredCliRepair) return null;
+    context.firstRun.deferredCliRepair = false;
+    return repairCli();
+  }
+
+  /** The installer-driven part: verify the package, install, record the run. */
+  async function performFirstRun() {
+    const resolvedEnv = await environment.ensureEnv();
+    if (context.lifecycle.quitting) return false;
+    bridge.updateStatusStep(1);
+    if (!requiresFirstRun()) return true;
+    const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+    log.info('first-run.begin', { package: assets.manifest?.version ?? null });
+    if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(readDesktopIamPolicy(assets.directory).allowedHttpOrigin);
+    bridge.updateStatusStep(2);
+    // main.mjs resolves the installer module through a dynamic import: await
+    // it, or the profile initializer receives a Promise instead of a module.
+    const installer = await loadInstaller(assets.installerPath);
+    if (context.lifecycle.quitting) return;
+    options.preflightDesktopDelivery?.(installer, assets.pluginDirectory);
+    // Resolve pnpm before archiving so quit during that probe leaves the old
+    // profile in place.
+    const pnpmStore = typeof options.pnpmStore === 'function' ? await options.pnpmStore() : undefined;
+    if (context.lifecycle.quitting) return;
+    const profileDir = environment.resolvedProfileDir();
+    const recordedDshVersion = readFirstRunMarker(markerPath)?.dshVersion;
+    const canRebuild = typeof profileDir === 'string' && profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '';
+    const needsRebuild = canRebuild && typeof recordedDshVersion === 'string' && recordedDshVersion !== '' && recordedDshVersion !== options.dshVersion;
+    if (!needsRebuild) invalidatePreviousFirstRunMarker(markerPath, assets.manifestDigest);
+    if (canRebuild) {
+      if (needsRebuild) {
+        await archiveProfileForRebuild({
+          assets, env: resolvedEnv, profileDir, markerPath, now, canArchive: () => !context.lifecycle.quitting,
+        });
+        if (context.lifecycle.quitting) return;
+      }
+    }
+    // The installer is about to change the profile: any check made before it is spent.
+    bridge.dropWorkspaceVerification();
+    const finishing = initializeProfile({
+      assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
+      cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
+      loginPath: options.loginPath?.(),
+    }).then(async (outcome) => {
+      if (outcome.result.clientSecret === 'pending-discovery') {
+        await bridge.checkedProfile();
+        const verdict = installerVerdict(outcome.result.iamDiscovery);
+        context.firstRun.pendingRetry = true;
+        record(firstRunDone({ at: now(), outcome }));
+        log.info('first-run.waiting-iam', { code: verdict.code });
+        bridge.refreshTray();
+        const query = statusQuery({ state: 'waiting-iam', code: verdict.code, verdict, log: options.diagnosticLog, action: 'retry-setup' });
+        bridge.showStatus(query, readDiagnosisTarget({ reason: verdict.reason }));
+        return false;
+      }
+      // Recheck the installed profile before recording setup. Quit waits for this
+      // check together with the installer, rather than leaving an independent child.
+      // The answer stays for the workspace start that follows: nothing changes the
+      // profile in between, so that start does not check a second time.
+      await bridge.checkedProfile();
+      const secretDeliveryDigest = outcome.result.clientSecret === 'provisioned' ? assets.secretDeliveryDigest : null;
+      if (writeFirstRunMarker(markerPath, {
+        manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, secretDeliveryDigest,
+        clientSecretScopeDigest: outcome.result.clientSecretScopeDigest,
+      }) === null) {
+        fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
+      }
+      record(firstRunDone({ at: now(), outcome }));
+      const timings = installerTimings(outcome?.result?.timings);
+      // The installer's own account is the first-run log's; here is only how it ended and how long its steps took.
+      log.info('first-run.done', {
+        code: outcome?.code, status: outcome?.result?.status ?? 'UNKNOWN',
+        ...(timings === undefined ? {} : { timings }),
+      });
+      if (assets.manifest.cli !== undefined) {
+        // A launcher the installer left for later is registered while the workspace starts.
+        if (outcome.result.cli?.status === 'deferred') context.firstRun.deferredCliRepair = true;
+        else reportCliOutcome(outcome.result.cli);
+      }
+      return true;
+    });
+    context.firstRun.firstRunInstall = finishing;
+    try {
+      return await finishing;
+    } finally {
+      context.firstRun.firstRunInstall = null;
+    }
+  }
+
+  function confirmProfileStart() {
+    context.firstRun.resetRetryCount = 0;
+    confirmProfileBackup(environment.resolvedProfileDir());
+    if (typeof options.dshVersion !== 'string' || options.dshVersion === '') return;
+    const marker = readFirstRunMarker(markerPath);
+    if (marker === null || (typeof marker.dshVersion === 'string' && marker.dshVersion !== '')) return;
+    try {
+      writeFirstRunMarker(markerPath, { ...marker, dshVersion: options.dshVersion });
+    } catch {
+      // A legacy compatible marker can be backfilled on a subsequent startup.
+    }
+  }
+
+  function firstRunFailureAction(error) {
+    if (error?.code !== 'FIRST_RUN_FAILED') return 'retry-setup';
+    if (installerVerdict(error?.details)?.code !== 'FOUNDATION_TRANSACTION_LOCKED') return 'retry-setup';
+    if (context.firstRun.resetRetryCount >= 2) return 'retry-setup';
+    return inspectFoundationLock(environment.resolvedProfileDir()).recoverable ? 'reset-setup' : 'retry-setup';
+  }
+
+  /** Tray-driven reset when the local profile has plugins incompatible with the embedded dsh runtime. */
+  async function resetAndRetryProfile() {
+    if (!context.firstRun.pendingProfileReset || context.firstRun.retrying || context.lifecycle.quitting || context.workspace.runtime !== null) return;
+    context.firstRun.pendingProfileReset = false;
+    context.firstRun.resetRetryCount += 1;
+    try {
+      // Verify rebuild assets are intact before moving the existing profile or marker.
+      const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+      const env = await environment.ensureEnv();
+      if (options.preflightDesktopDelivery !== undefined) {
+        const installer = await loadInstaller(assets.installerPath);
+        if (context.lifecycle.quitting) return;
+        options.preflightDesktopDelivery(installer, assets.pluginDirectory);
+      }
+      await archiveProfileForRebuild({
+        assets, env, profileDir: environment.resolvedProfileDir(), markerPath, clearRecoveryLock: true, now, canArchive: () => !context.lifecycle.quitting,
+      });
+      if (context.lifecycle.quitting) return;
+    } catch (error) {
+      context.firstRun.pendingProfileReset = true;
+      bridge.refreshTray();
+      bridge.showFailure(error);
+      return;
+    }
+    await retryFirstRun();
+  }
+
+  /** Tray or in-page retry: the same idempotent first run, then the normal start. */
+  async function retryFirstRun() {
+    if (context.firstRun.retrying || context.workspace.runtime !== null || context.lifecycle.quitting) return;
+    context.firstRun.retrying = true;
+    context.firstRun.pendingRetry = false;
+    context.firstRun.pendingProfileReset = false;
+    bridge.refreshTray();
+    bridge.showStatus({ state: 'initializing', step: '1' });
+    try {
+      await environment.ensureEnv();
+      if (context.lifecycle.quitting) return;
+      const ready = await performFirstRun();
+      if (!ready || context.lifecycle.quitting) return;
+      // A launcher left for later is registered while the workspace starts, as after a first run at boot.
+      const repair = reconcileDeferredCli();
+      await bridge.startWorkspace({ advanceStep: true });
+      if (repair !== null) await repair;
+    } catch (error) {
+      if (context.lifecycle.quitting) return;
+      if (context.workspace.runtime !== null) {
+        await bridge.report(error);
+        return;
+      }
+      const action = firstRunFailureAction(error);
+      context.firstRun.pendingProfileReset = action === 'reset-setup';
+      context.firstRun.pendingRetry = action !== 'reset-setup';
+      bridge.refreshTray();
+      bridge.showFailure(error, action);
+    } finally {
+      context.firstRun.retrying = false;
+    }
+  }
+
+  /** Tray or in-page retry for recoverable non-first-run workspace startup failures. */
+  async function retryWorkspaceStart() {
+    if (context.firstRun.retrying || context.workspace.runtime !== null || context.lifecycle.quitting) return;
+    context.firstRun.retrying = true;
+    context.firstRun.pendingWorkspaceRetry = false;
+    bridge.refreshTray();
+    bridge.showStatus({ state: 'starting' });
+    try {
+      await environment.ensureEnv();
+      if (context.lifecycle.quitting) return;
+      await bridge.startWorkspace({ advanceStep: false });
+    } catch (error) {
+      if (!context.lifecycle.quitting) await bridge.report(error);
+    } finally {
+      context.firstRun.retrying = false;
+    }
+  }
+
+  /** Which retry follows a failed setup: the desktop profile is reset when the maintenance lock allows it, the setup is retried otherwise. */
+  function offerSetupRecovery(action) {
+    context.firstRun.pendingProfileReset = action === 'reset-setup';
+    context.firstRun.pendingRetry = action !== 'reset-setup';
+  }
+
+  /** A workspace start failed: the desktop profile is reset when it is incompatible, the workspace is retried otherwise. */
+  function offerWorkspaceRecovery(profileReset) {
+    context.firstRun.pendingProfileReset = profileReset;
+    context.firstRun.pendingWorkspaceRetry = !profileReset;
+  }
+
+  /** A workspace start is under way: neither of its retries is offered any more. */
+  function withdrawWorkspaceRecovery() {
+    context.firstRun.pendingWorkspaceRetry = false;
+    context.firstRun.pendingProfileReset = false;
+  }
+
+  return {
+    requiresFirstRun, performFirstRun, repairCli, reconcileDeferredCli, confirmProfileStart,
+    firstRunFailureAction, retryFirstRun, retryWorkspaceStart, resetAndRetryProfile, offerSetupRecovery,
+    offerWorkspaceRecovery, withdrawWorkspaceRecovery,
+  };
+}
