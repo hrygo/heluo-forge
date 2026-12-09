@@ -295,6 +295,8 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
       target: [{ target: 'deb', arch: [linuxArch] }],
       category: 'Development',
       desktop: { entry: { Name: identity.displayName } },
+      // UOS 20 / 4.19 kernels disable unprivileged userns and may block SUID chrome-sandbox.
+      executableArgs: ['--no-sandbox'],
       maintainer: ['Heluo Forge <heluo-forge', 'corp.example>'].join('@'),
     },
   };
