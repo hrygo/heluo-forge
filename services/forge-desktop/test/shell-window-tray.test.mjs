@@ -203,6 +203,53 @@ test('on win32 workspace app dark-theme signal overrides light nativeTheme for t
   assert.equal(log.entries.some((entry) => entry.event === 'renderer.console'), false);
 });
 
+test('on win32 explicit light mode in dark OS updates nativeTheme.themeSource and system reset restores OS theme', async (t) => {
+  const fx = world(t, { electron: { platform: 'win32' } });
+  fx.emitThemeUpdated(true);
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  const [view] = fx.views;
+
+  // OS is dark, user switches app to explicit light mode.
+  view.webContents.emit('console-message', { level: 'debug', message: '__heluo_theme__:light' });
+  assert.equal(fx.electron.nativeTheme.themeSource, 'light');
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: LIGHT_SYMBOL_COLOR,
+    height: OVERLAY_HEIGHT,
+  });
+  assert.equal(window.backgroundColors?.at(-1), LIGHT_BACKGROUND);
+  assert.equal(view.backgroundColors?.at(-1), LIGHT_BACKGROUND);
+
+  // User switches back to follow system: themeSource resets to system and dark OS appearance returns.
+  view.webContents.emit('console-message', { level: 'debug', message: '__heluo_theme__:system' });
+  assert.equal(fx.electron.nativeTheme.themeSource, 'system');
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: DARK_SYMBOL_COLOR,
+    height: OVERLAY_HEIGHT,
+  });
+  assert.equal(window.backgroundColors?.at(-1), DARK_BACKGROUND);
+  assert.equal(view.backgroundColors?.at(-1), DARK_BACKGROUND);
+});
+
+test('on darwin workspace injects theme sync script on did-finish-load and syncs nativeTheme.themeSource', async (t) => {
+  const fx = world(t, { electron: { platform: 'darwin' } });
+  fx.emitThemeUpdated(true);
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  const [view] = fx.views;
+
+  assert.equal(
+    view.webContents.probes?.some((script) => String(script).includes('__heluo_theme__:')),
+    true,
+  );
+  view.webContents.emit('console-message', { level: 'debug', message: '__heluo_theme__:light' });
+  assert.equal(fx.electron.nativeTheme.themeSource, 'light');
+  assert.equal(window.backgroundColors?.at(-1), LIGHT_BACKGROUND);
+  assert.equal(view.backgroundColors?.at(-1), LIGHT_BACKGROUND);
+});
+
 test('a platform that keeps its system title bar gets none of the overlay options', async (t) => {
   const fx = world(t);
   assert.equal((await fx.shell.outcome).started, true);
