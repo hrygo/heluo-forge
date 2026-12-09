@@ -344,8 +344,12 @@ function buildDesktopExtension({ root, content, staging, version, role, packageN
   };
 }
 
-/** Extend the verified copy of the employee assets for a Windows installer. */
-export function addWindowsDesktopExtensions({ root, content, staging, manifest, xiaoyuanEnv, withDesktopExtensions, desktopExtensionsConfig }) {
+/**
+ * Extend the verified copy of the employee assets for a desktop installer.
+ * The optional extensions are platform-neutral bundles, so every target stages
+ * them; only the Xiaoyuan plugin is bound to Windows x64 by its Pulsar addon.
+ */
+export function addDesktopExtensions({ root, content, staging, manifest, xiaoyuanEnv, withDesktopExtensions, desktopExtensionsConfig }) {
   const xiaoyuan = readXiaoyuanDeployment(undefined, xiaoyuanEnv, content);
   const configured = withDesktopExtensions
     ? readDesktopExtensionsConfig(root, desktopExtensionsConfig)

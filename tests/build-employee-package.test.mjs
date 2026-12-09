@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
-  addWindowsDesktopExtensions,
+  addDesktopExtensions,
   buildEmployeePackage,
   EMPLOYEE_MANIFEST_FILE,
   employeeVersionOf,
@@ -73,7 +73,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   cpSync(source.output, desktopAssets, { recursive: true });
   const sourceInspection = inspectEmployeePackage(desktopAssets);
   assert.equal(sourceInspection.ok, true);
-  addWindowsDesktopExtensions({
+  addDesktopExtensions({
     root, content: desktopAssets, staging: join(out, 'extensions'), manifest: sourceInspection.manifest,
     xiaoyuanEnv: {
       HELUO_XIAOYUAN_DEV_CONFIG: JSON.stringify(DEV),
@@ -115,7 +115,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
 
   const extensionsOnly = join(out, 'extensions-only');
   cpSync(source.output, extensionsOnly, { recursive: true });
-  addWindowsDesktopExtensions({
+  addDesktopExtensions({
     root, content: extensionsOnly, staging: join(out, 'standard-extensions'),
     manifest: sourceInspection.manifest, withDesktopExtensions: true,
   });
@@ -133,7 +133,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   }));
   const toggled = join(out, 'extensions-toggled');
   cpSync(source.output, toggled, { recursive: true });
-  addWindowsDesktopExtensions({
+  addDesktopExtensions({
     root, content: toggled, staging: join(out, 'toggled-extensions'),
     manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: toggledConfig,
   });
@@ -165,7 +165,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   }));
   const noRules = join(out, 'extensions-zoned-no-rules');
   cpSync(source.output, noRules, { recursive: true });
-  assert.throws(() => addWindowsDesktopExtensions({
+  assert.throws(() => addDesktopExtensions({
     root, content: noRules, staging: join(out, 'zoned-staging-no-rules'),
     manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: zonedConfig,
   }), { code: 'DESKTOP_CONFIG_INVALID' }, '声明了区域而包内没有判定规则时构建失败');
@@ -178,7 +178,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   }));
   const zonedSums = join(zoned, 'SHA256SUMS');
   writeFileSync(zonedSums, `${readFileSync(zonedSums, 'utf8').trimEnd()}\n${sha256Of(readFileSync(join(zoned, 'network-zones.json')))}  network-zones.json\n`);
-  addWindowsDesktopExtensions({
+  addDesktopExtensions({
     root, content: zoned, staging: join(out, 'zoned-staging'),
     manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: zonedConfig,
   });

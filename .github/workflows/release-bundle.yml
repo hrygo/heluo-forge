@@ -320,7 +320,8 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target mac-arm64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            --with-desktop-extensions
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
@@ -577,7 +578,8 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target linux-x64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            --with-desktop-extensions
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
@@ -692,7 +694,8 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target linux-arm64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            --with-desktop-extensions
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
