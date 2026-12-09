@@ -43,7 +43,7 @@
 | 需求依据 | [本轮PRD](<PRD.md>)，AC-1～15 |
 | 基线 | [r5设计](<../20261030-r5-devops-config-slimming/DESIGN.md>)的原生设置风格；本轮不删除或改名旧入口、不取代历史AC |
 
-已核对当前源码：[DevOps样式与度量](<../../../packages/forge-devops/client.js>)、[IAM卡片与反馈](<../../../packages/forge-iam/client.js>)、[DevOps字段边界](<../../../packages/forge-devops/src/cli-config.mjs>)、[Gitee字段定义](<../../../packages/forge-gitee/src/runtime-config.mjs>)。r5历史设计的三行不代表当前字段：本轮以源码两键DevOps与独立Gitee为准，不把gh重新塞进DevOps。
+已核对当前源码：[DevOps样式与度量](<../../../packages/forge-plugin-devops/client.js>)、[IAM卡片与反馈](<../../../packages/forge-core-iam/client.js>)、[DevOps字段边界](<../../../packages/forge-plugin-devops/src/cli-config.mjs>)、[Gitee字段定义](<../../../packages/forge-plugin-gitee/src/runtime-config.mjs>)。r5历史设计的三行不代表当前字段：本轮以源码两键DevOps与独立Gitee为准，不把gh重新塞进DevOps。
 
 运行时槽位查询 `Slots.listSubTree(settings.section)` 返回 `Client inspect query Slots.listSubTree timed out after 10000ms. Open or reconnect the Harness page, then retry.`；未重复请求。以下是设计约束，不是已核验的宿主接线；槽位注册、导航能力、权限及应用回执由技术阶段核验，不可把Inspect方法当业务服务。
 

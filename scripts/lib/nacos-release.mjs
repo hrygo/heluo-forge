@@ -2,8 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const NACOS_RUNTIME_FILE = 'packages/forge-skills-manager/lib/nacos.js';
-export const NACOS_PACKAGING_GUIDE = 'packages/forge-skills-manager/docs/packaging.md';
+export const NACOS_RUNTIME_FILE = 'packages/forge-plugin-skills-manager/lib/nacos.js';
+export const NACOS_PACKAGING_GUIDE = 'packages/forge-plugin-skills-manager/docs/packaging.md';
 export const NACOS_ENV_MAP = Object.freeze({
   HELUO_NACOS_SERVER_URL: 'serverUrl',
   HELUO_NACOS_NAMESPACE_ID: 'namespaceId',
@@ -48,7 +48,7 @@ export function assertNacosReleaseConfig(config, fail) {
 }
 
 /** No runtime code from the downloaded artifact is executed by the maker. */
-export function checkNacosRelease(entries, config, { installed, fail, toolRoot, runtimePath = 'node_modules/@heluo/forge-skills-manager/lib/nacos.js' } = {}) {
+export function checkNacosRelease(entries, config, { installed, fail, toolRoot, runtimePath = 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js' } = {}) {
   if (!installed) {
     if (Object.keys(config.nacos ?? {}).length > 0) {
       fail('PUBLIC_TARBALL_INVALID', 'public tarball does not declare the Skill Manager insert row required by Nacos configuration');

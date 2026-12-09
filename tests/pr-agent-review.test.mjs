@@ -2469,11 +2469,11 @@ const replayFirst = 'c2cffa560e5f8184b386117957253a10b2046061';
 const replayPrevious = 'f29abe97a0f24812c00b190fc74bf6fdb7b901a9';
 const replayHead = 'a71c3ab83cb23327d82d83b43b7b741eb8d5d9c8';
 const replayResolvedPath = 'tests/forge-experts-enterprise-e2e.test.mjs';
-const replayDeltaPaths = ['packages/forge-experts/client.js', 'packages/forge-experts/src/dispatch.mjs',
-  'packages/forge-experts/test/client.test.mjs', 'packages/forge-experts/test/dispatch.test.mjs'];
+const replayDeltaPaths = ['packages/forge-plugin-experts/client.js', 'packages/forge-plugin-experts/src/dispatch.mjs',
+  'packages/forge-plugin-experts/test/client.test.mjs', 'packages/forge-plugin-experts/test/dispatch.test.mjs'];
 const replayFullPaths = [...replayDeltaPaths, replayResolvedPath, 'docs/design/verification/forge-experts.md',
-  ...['delegra-client', 'index', 'prestep', 'routes', 'scope', 'selection', 'tool'].map((name) => `packages/forge-experts/src/${name}.mjs`),
-  ...['prestep', 'structure', 'tool'].map((name) => `packages/forge-experts/test/${name}.test.mjs`)];
+  ...['delegra-client', 'index', 'prestep', 'routes', 'scope', 'selection', 'tool'].map((name) => `packages/forge-plugin-experts/src/${name}.mjs`),
+  ...['prestep', 'structure', 'tool'].map((name) => `packages/forge-plugin-experts/test/${name}.test.mjs`)];
 
 function fixtureFile(filename, line) {
   return { filename, status: 'modified', additions: 1, deletions: 1, patch: `@@ -${line} +${line} @@\n-old row\n+new row` };

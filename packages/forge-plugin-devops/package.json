@@ -1,0 +1,55 @@
+{
+  "name": "@heluo/forge-plugin-devops",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "icon": "./icon.svg",
+  "description": "Enterprise DevOps host plugin for Heluo Forge: change flow queries, controlled updates, fixed argv adapters, and CLI configuration settings",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "peerDependencies": {
+    "@heluo/forge-enterprise-bundle": "workspace:*",
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./client": "./client.js",
+    "./read": "./src/read.mjs",
+    "./runtime-config": "./src/runtime-config.mjs",
+    "./cli-runner": "./src/cli-runner.mjs",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "src",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "docs"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "slots",
+        "locale"
+      ]
+    }
+  }
+}

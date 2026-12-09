@@ -15,7 +15,7 @@ const LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepare'];
 
 const DEP_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
 const KERNEL_PACKAGE = '@deepseek-ai/dsh';
-const MARKET_PACKAGE = '@heluo/forge-market';
+const MARKET_PACKAGE = '@heluo/forge-plugin-market';
 const PATCH_FILE = 'cordis.patch.yml';
 /** 研发叠加层等附加补丁层：同一 bundle 可以带多层，逐层校验。 */
 const EXTRA_PATCH_FILE = /^cordis\.patch\.[A-Za-z0-9-]+\.yml$/u;
@@ -287,7 +287,7 @@ function checkPatchLayer(label, base, pkg, known, errors) {
       } else {
         seenIds.set(entry.id, layer);
       }
-      // 自身子路径入口（如 `@heluo/forge-enterprise/issue-delivery-skill`）指向本包，不是新包：
+      // 自身子路径入口（如 `@heluo/forge-enterprise-bundle/issue-delivery-skill`）指向本包，不是新包：
       // 只要它在 exports 里、且它指向的目录就是本包，就按"本包成员"处理。
       const selfSubpath = typeof pkg.name === 'string'
         && entry.name.startsWith(`${pkg.name}/`)
@@ -470,7 +470,7 @@ export function auditReleaseClosure(base, { allowInstalledBinLinks = false, plat
     const patch = pkg.dsh?.bundle?.patch;
     if (typeof patch === 'string' && existsSync(join(dir, patch))) {
       for (const row of parsePatchLayer(readFileSync(join(dir, patch), 'utf8')).inserted) {
-        // 自身子路径入口（`@heluo/forge-enterprise/issue-delivery-skill`）也是"本包的成员"：
+        // 自身子路径入口（`@heluo/forge-enterprise-bundle/issue-delivery-skill`）也是"本包的成员"：
         // 它由 exports 声明、随同一个 tarball 发行，不引入任何依赖。
         const selfSubpath = typeof row.name === 'string'
           && row.name.startsWith(`${pkg.name}/`)

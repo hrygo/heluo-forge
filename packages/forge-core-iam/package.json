@@ -1,0 +1,46 @@
+{
+  "name": "@heluo/forge-core-iam",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "icon": "./icon.svg",
+  "description": "Enterprise IAM sign-in, AI gateway credentials, and enterprise model catalog management for Heluo Forge",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./package.json": "./package.json",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./model-gate": "./src/model-gate.mjs",
+    "./isolated-testing": "./src/isolated-testing.mjs"
+  },
+  "files": [
+    "src",
+    "bin",
+    "client.js",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "docs"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "bin": {
+    "heluo-forge": "./bin/heluo-forge.mjs"
+  },
+  "dependencies": {
+    "@heluo/forge-core-credentials-keychain": "workspace:*"
+  }
+}

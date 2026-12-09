@@ -383,10 +383,10 @@ A阶段不只验首次安装：还要比较持久目录/link与本地归档file�
 
 - [计数、匿名去重、写盘失败处理](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/services/market-index/server.mjs#L21-L41)
 - [download与metrics端点](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/services/market-index/server.mjs#L176-L198)
-- [客户端headers与downloadInfo](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/packages/forge-market/src/client.mjs#L14-L64)
-- [授权失败fallback](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/packages/forge-market/src/market-tools.mjs#L323-L369)
-- [归一化字段](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/packages/forge-market/src/catalog.mjs#L3-L44)
-- [当前列表展示](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/packages/forge-market/client.js#L40-L45)
+- [客户端headers与downloadInfo](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/packages/forge-plugin-market/src/client.mjs#L14-L64)
+- [授权失败fallback](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/packages/forge-plugin-market/src/market-tools.mjs#L323-L369)
+- [归一化字段](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/packages/forge-plugin-market/src/catalog.mjs#L3-L44)
+- [当前列表展示](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/packages/forge-plugin-market/client.js#L40-L45)
 - [既有生产设计与PG依赖](https://github.com/hrygo/heluo-forge/blob/5b69ace6a96ae305a233103a300c636312a4f0e8/docs/design/services/market-index.md#L43-L80)
 
 **现行原则：名单由管理员维护；兼容稳定版与索引自动生成；制品归企业npm；定制源码归固定Gitee group；生命周期归DSH。原研究证据保留，旧来源与复杂控制面建议不再默认实施。**

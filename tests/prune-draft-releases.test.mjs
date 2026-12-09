@@ -330,7 +330,7 @@ test('the re-check counts the drafts kept for their build number', async (t) => 
           text: async () => JSON.stringify([
             ...state.releases,
             release('v0.0.6', { created: '2026-11-30T06:00:00Z' }),
-            release('v0.0.5', { created: '2026-11-30T05:00:00Z', assets: [{ id: 15, name: 'heluo-forge-enterprise-0.0.5-corp.2.tgz', size: 1024 }] }),
+            release('v0.0.5', { created: '2026-11-30T05:00:00Z', assets: [{ id: 15, name: 'heluo-forge-enterprise-bundle-0.0.5-corp.2.tgz', size: 1024 }] }),
           ]),
         };
       }
@@ -348,7 +348,7 @@ test('the two steps pass the fingerprint when they use the same options', async 
   const state = {
     releases: [
       release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
-      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-0.0.8-corp.2.tgz', size: 2048 }] }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-bundle-0.0.8-corp.2.tgz', size: 2048 }] }),
     ],
     deleted: [],
   };
@@ -364,7 +364,7 @@ test('a draft carrying an elevated build number is kept, because it is the floor
   const state = {
     releases: [
       release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
-      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-0.0.8-corp.3.tgz', size: 2048 }] }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-bundle-0.0.8-corp.3.tgz', size: 2048 }] }),
     ],
     deleted: [],
   };
@@ -380,7 +380,7 @@ test('--prune-numbered deletes those drafts, but only when asked', async (t) => 
   const state = {
     releases: [
       release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
-      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-0.0.8-corp.3.tgz', size: 2048 }] }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-bundle-0.0.8-corp.3.tgz', size: 2048 }] }),
     ],
     deleted: [],
   };
@@ -394,7 +394,7 @@ test('the preview says why a numbered draft is kept', async () => {
   const github = fakeGitHub({
     releases: [
       release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
-      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-0.0.8-corp.2.tgz', size: 2048 }] }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-bundle-0.0.8-corp.2.tgz', size: 2048 }] }),
     ],
     deleted: [],
   });
@@ -679,7 +679,7 @@ test('the confirmation hint repeats the options the preview used', async () => {
   const github = fakeGitHub({
     releases: [
       release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
-      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-0.0.8-corp.2.tgz', size: 2048 }] }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-bundle-0.0.8-corp.2.tgz', size: 2048 }] }),
       release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
     ],
     deleted: [],
@@ -698,14 +698,14 @@ test('the preview names the assets that go with each draft', async () => {
   const github = fakeGitHub({
     releases: [
       release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
-      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 1, name: 'heluo-forge-enterprise-0.0.8-corp.1.tgz', size: 2048 }, { id: 2, name: 'heluo-forge-employee-assets.zip', size: 4096 }] }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 1, name: 'heluo-forge-enterprise-bundle-0.0.8-corp.1.tgz', size: 2048 }, { id: 2, name: 'heluo-forge-employee-assets.zip', size: 4096 }] }),
     ],
     deleted: [],
   });
   const chunks = [];
   const receipt = await runCli({ argv: ['--repo', 'owner/name', '--keep', '1'], env: { GH_TOKEN: TOKEN }, stdout: { write: (text) => chunks.push(text) }, fetchImpl: github.fetchImpl });
   const text = chunks.join('');
-  assert.match(text, /heluo-forge-enterprise-0\.0\.8-corp\.1\.tgz/u);
+  assert.match(text, /heluo-forge-enterprise-bundle-0\.0\.8-corp\.1\.tgz/u);
   assert.match(text, /heluo-forge-employee-assets\.zip/u);
   // The dry run still writes nothing.
   assert.equal(github.calls.some((call) => call.method !== 'GET'), false);

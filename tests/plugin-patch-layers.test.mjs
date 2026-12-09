@@ -102,7 +102,7 @@ function catalogLines(text) {
   return out;
 }
 
-const POLICY_NAME = '@heluo/forge-policy';
+const POLICY_NAME = '@heluo/forge-core-policy';
 const SHARED_POLICY_ID = 'heluo-policy';
 /**
  * 并集目录只有六条受控写动作：只读动作不登记（TECH-CHANGE §3.1）。
@@ -131,8 +131,8 @@ const policyRowOf = (rows) => rows.find((row) => row.name === POLICY_NAME);
 const pluginRowsOf = (rows) => rows.filter((row) => row.name !== POLICY_NAME);
 
 function assertSinglePolicy(layers) {
-  const owners = layers.filter(({ text }) => /^\s*name: '@heluo\/forge-policy'$/mu.test(text));
-  assert.deepEqual(owners.map(({ name }) => name), ['forge-enterprise'], '只有企业底座可插入策略');
+  const owners = layers.filter(({ text }) => /^\s*name: '@heluo\/forge-core-policy'$/mu.test(text));
+  assert.deepEqual(owners.map(({ name }) => name), ['forge-enterprise-bundle'], '只有企业底座可插入策略');
   const base = owners[0];
   const policy = policyRowOf(rowsOf(base.text));
   assert.equal(policy.id, SHARED_POLICY_ID);
@@ -156,7 +156,7 @@ test('D-2: 同一层内行 id 唯一且至多一行策略（自己覆盖自己�
 test('D-2: DOP、Gitee 和工程套件统一消费底座策略', () => {
   assertSinglePolicy(mergedLayers());
   const all = textsByName();
-  for (const name of ['forge-devops', 'forge-gitee', 'forge-engineering']) {
+  for (const name of ['forge-plugin-devops', 'forge-plugin-gitee', 'forge-engineering-bundle']) {
     const text = all.get(name);
     assert.match(text, /inject: \{ forgeEnterpriseBase: true,/u);
     assert.doesNotMatch(text, /heluo-policy|isolate/u);
@@ -166,7 +166,7 @@ test('D-2: DOP、Gitee 和工程套件统一消费底座策略', () => {
 test('D-2: 不存在 heluo-policy-gitee 与 isolate 残留（单实例是设计，不是隔离域）', () => {
   const all = layersByName();
   const texts = textsByName();
-  for (const name of ['forge-devops', 'forge-gitee']) {
+  for (const name of ['forge-plugin-devops', 'forge-plugin-gitee']) {
     const rows = all.get(name);
     assert.ok(rows !== undefined, `缺 ${name} 补丁层`);
     for (const row of rows) {
@@ -182,9 +182,9 @@ test('D-2: 不存在 heluo-policy-gitee 与 isolate 残留（单实例是设计�
 
 test('D-2 门禁有牙：恢复重复策略或隔离域会导致失败', () => {
   const layers = mergedLayers();
-  const duplicate = "    - id: heluo-policy\n      name: '@heluo/forge-policy'\n";
+  const duplicate = "    - id: heluo-policy\n      name: '@heluo/forge-core-policy'\n";
   assert.throws(() => assertSinglePolicy([...layers, { name: 'forge-shadow', text: duplicate }]), /只有企业底座/u);
-  const isolate = (text) => text.replace("      name: '@heluo/forge-policy'", "      name: '@heluo/forge-policy'\n      isolate: { policy: other }");
+  const isolate = (text) => text.replace("      name: '@heluo/forge-core-policy'", "      name: '@heluo/forge-core-policy'\n      isolate: { policy: other }");
   assert.throws(() => assertSinglePolicy(layers.map(layer => ({ ...layer, text: isolate(layer.text) }))), /隔离域/u);
 });
 
@@ -213,7 +213,7 @@ test('D-2: 未来若新增写了 isolate 的层，策略行与插件行必须同
  * D-1：gitee 回滚文档引用的插件行 id 必须是补丁层里真实存在的那个（`heluo-gitee`）。
  *
  * 包名与补丁层行 id 不是同一个东西：本包的行 id 是 `heluo-gitee`（见
- * `packages/forge-gitee/cordis.patch.yml`），照包名写成 `forge-gitee` 时人工回滚会删一条
+ * `packages/forge-plugin-gitee/cordis.patch.yml`），照包名写成 `forge-gitee` 时人工回滚会删一条
  * 不存在的行、复核恒「通过」，真正的条目残留 → 冷启动 `entry not found`。
  */
 function giteeRollbackIdProblems(text) {
@@ -229,7 +229,7 @@ function giteeRollbackIdProblems(text) {
 
 test('D-1: gitee 回滚文档引用真实插件行 id（heluo-gitee），不得写成包名 forge-gitee', () => {
   const docs = [
-    join(packagesDir, 'forge-gitee', 'README.md'),
+    join(packagesDir, 'forge-plugin-gitee', 'README.md'),
     join(root, 'docs', 'design', 'plugins', 'forge-gitee.md'),
   ];
   for (const path of docs) {
@@ -249,13 +249,13 @@ test('D-5: 只由企业层提供六条受控写目录且不得清空', () => {
   assertSinglePolicy(layers);
 
   // 门禁有牙：把企业层的 catalog 段删掉（等价于修复前的「只插行、不带 config」），判据必须失败。
-  const enterprise = layers.find((bundle) => bundle.name === 'forge-enterprise');
+  const enterprise = layers.find((bundle) => bundle.name === 'forge-enterprise-bundle');
   assert.ok(enterprise !== undefined, '缺少 forge-enterprise 补丁层');
   const strippedText = enterprise.text.replace(/^ {8}catalog:\n(?: {10}- .*\n)+/mu, '');
   assert.notEqual(strippedText, enterprise.text, '自证前提：样例改写必须真的删掉 catalog 段');
   assert.deepEqual(catalogLines(strippedText), [], '自证前提：删掉 catalog 段后解析结果为空');
   assert.throws(
-    () => assertSinglePolicy([...layers.filter((bundle) => bundle.name !== 'forge-enterprise'), { name: 'forge-enterprise', text: strippedText }]),
+    () => assertSinglePolicy([...layers.filter((bundle) => bundle.name !== 'forge-enterprise-bundle'), { name: 'forge-enterprise-bundle', text: strippedText }]),
     { code: 'ERR_ASSERTION' },
     '缺少底座目录必须让门禁失败',
   );
@@ -263,9 +263,9 @@ test('D-5: 只由企业层提供六条受控写目录且不得清空', () => {
 
 test('D-2: 补丁层文档不得再写「同 id 会重复挂载 / 不要叠加」（安装者会因此回避正常同装）', () => {
   const docs = [
-    join(packagesDir, 'forge-devops', 'README.md'),
+    join(packagesDir, 'forge-plugin-devops', 'README.md'),
     join(root, 'docs', 'design', 'plugins', 'forge-devops.md'),
-    join(packagesDir, 'forge-enterprise', 'README.md'),
+    join(packagesDir, 'forge-enterprise-bundle', 'README.md'),
     join(root, 'docs', 'design', 'plugins', 'forge-enterprise.md'),
   ];
   const forbidden = /不要再叠加|会被重复挂载|重复挂载同一个 id/u;
@@ -284,7 +284,7 @@ test('D-2: 补丁层文档不得再写「同 id 会重复挂载 / 不要叠加�
  */
 test('P0: 补丁层不写 permission/sandbox、不写 rules、目录不带 enabled/revision', () => {
   const layers = mergedLayers().filter((bundle) => rowsOf(bundle.text).some((row) => row.name === POLICY_NAME));
-  assert.deepEqual(layers.map(layer => layer.name), ['forge-enterprise']);
+  assert.deepEqual(layers.map(layer => layer.name), ['forge-enterprise-bundle']);
   for (const layer of layers) {
     assert.doesNotMatch(layer.text, /^\s+(permission|sandbox):/mu, `${layer.name} 补丁层仍写宿主权限键`);
     assert.doesNotMatch(layer.text, /^\s+rules:/mu, `${layer.name} 补丁层仍写 rules：P0 八开关全关，规则只能由策略默认值给出`);

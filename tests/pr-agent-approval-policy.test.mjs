@@ -318,14 +318,14 @@ test('every sensitive path rule matches the current and previous file name', () 
     ['pnpm-lock.yaml', 'lockfile'],
     ['.gitattributes', 'git_attributes'],
     ['nested/.gitattributes', 'git_attributes'],
-    ['packages/forge-iam/src/index.mjs', 'iam'],
-    ['packages/forge-policy/src/index.mjs', 'policy'],
-    ['packages/forge-credentials-keychain/src/index.mjs', 'credential_keychain'],
+    ['packages/forge-core-iam/src/index.mjs', 'iam'],
+    ['packages/forge-core-policy/src/index.mjs', 'policy'],
+    ['packages/forge-core-credentials-keychain/src/index.mjs', 'credential_keychain'],
   ];
   for (const [path, rule] of cases) {
     assert.equal(matchesSensitivePathGuard([{ filename: path }]), rule, path);
     assert.equal(matchesSensitivePathGuard([{ filename: 'src/app.mjs', previous_filename: path }]), rule, 'renamed ' + path);
   }
   assert.equal(matchesSensitivePathGuard([{ filename: 'src/app.mjs' }, { previous_filename: 'scripts/other.mjs' }]), undefined);
-  assert.equal(matchesSensitivePathGuard([{ filename: 'packages/forge-iam-helper/index.mjs' }]), undefined);
+  assert.equal(matchesSensitivePathGuard([{ filename: 'packages/forge-core-iam-helper/index.mjs' }]), undefined);
 });

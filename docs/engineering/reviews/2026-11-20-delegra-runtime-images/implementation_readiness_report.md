@@ -44,4 +44,4 @@ L233、237–238 需要受控回调消费双凭据及有效期。Forge `service-
 | S9-04 | Nit | L227 明确回退后续任务默认的环境引用，同时核对已受理任务的原始版本和回执。 |
 | S9-05 | Nit | L278 改为“计划和契约交付前执行 `pnpm check` 与 `git diff --check`”。 |
 
-证据包括 [需求基线](../../../requirements/requirements-baseline.md)、[接入方案](../../../plans/2026-11-18-forge-experts-integration-proposal.md)、[网关契约](../../../contracts/gateway-contract.md)、[凭据指南](../../../../packages/forge-iam/docs/credential-access.md)和[本机探针](../../spikes/2026-11-20-delegra-runtime-images/README.md)。图谱用于结构定位，源码以固定标签与 Forge 当前文件为准。已核对引用路径的覆盖信号，Daytona Dockerfile 和 Native 测试标出的不完整范围回读标签源码。部署配方、真实启动、运行凭据及企业账本均待实测。
+证据包括 [需求基线](../../../requirements/requirements-baseline.md)、[接入方案](../../../plans/2026-11-18-forge-experts-integration-proposal.md)、[网关契约](../../../contracts/gateway-contract.md)、[凭据指南](../../../../packages/forge-core-iam/docs/credential-access.md)和[本机探针](../../spikes/2026-11-20-delegra-runtime-images/README.md)。图谱用于结构定位，源码以固定标签与 Forge 当前文件为准。已核对引用路径的覆盖信号，Daytona Dockerfile 和 Native 测试标出的不完整范围回读标签源码。部署配方、真实启动、运行凭据及企业账本均待实测。

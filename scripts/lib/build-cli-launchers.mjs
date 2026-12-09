@@ -6,7 +6,7 @@ import { readBundleEntries } from './bundle-archive.mjs';
 import { cliLauncherTarget } from './cli-launcher-architecture.mjs';
 import { sha256 } from './release-support.mjs';
 
-const ENTRY_PATH = 'node_modules/@heluo/forge-iam/bin/heluo-forge.mjs';
+const ENTRY_PATH = 'node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs';
 const TARGETS = [
   { target: 'darwin-arm64', goos: 'darwin', goarch: 'arm64' },
   { target: 'win32-x64', goos: 'windows', goarch: 'amd64' },

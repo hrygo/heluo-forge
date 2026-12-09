@@ -7,7 +7,7 @@
 核验日期为 2026-11-30。
 
 - **Delegra 控制面与 K8s 沙箱插件**：`hrygo/Delegra:deploy` 基线 `bf5448880becae2947b124725eaa20d5f86a86fb`（已合入 `#77`–`#87`、Stage B3 `#104`–`#109` 及生产部署编排与门禁修复 `#110`–`#113`），各补丁登记于 `.delegra/patches.json`。
-- **Heluo Forge 设计、契约与插件侧**：`hrygo/heluo-forge:main` 已合入 `#422`（`CORP-DSH-DESIGN-024` V2.0.0 总体与 5 份子设计）、`#423`（宿主预检探针）、`#424`（`CORP-DSH-EXPERT-001` 受限员工访问契约）、`#425`（`@heluo/forge-experts` 独立管理包）及 Stage C4-C `#484`。
+- **Heluo Forge 设计、契约与插件侧**：`hrygo/heluo-forge:main` 已合入 `#422`（`CORP-DSH-DESIGN-024` V2.0.0 总体与 5 份子设计）、`#423`（宿主预检探针）、`#424`（`CORP-DSH-EXPERT-001` 受限员工访问契约）、`#425`（`@heluo/forge-plugin-experts` 独立管理包）及 Stage C4-C `#484`。
 
 ## 已落地静态与单元测试证据
 

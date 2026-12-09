@@ -114,7 +114,7 @@ IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[
 
 ## 5. 阅读顺序
 
-使用账户页时，直接阅读 [IAM 用户指南](<../packages/forge-iam/docs/user-guide.md>)；开发或验证 IAM 时，阅读 [IAM 开发指南](<../packages/forge-iam/docs/developer-guide.md>)与[模块设计](<design/plugins/forge-iam.md>)。随包指南描述当前开发骨架，不是生产运行手册。
+使用账户页时，直接阅读 [IAM 用户指南](<../packages/forge-core-iam/docs/user-guide.md>)；开发或验证 IAM 时，阅读 [IAM 开发指南](<../packages/forge-core-iam/docs/developer-guide.md>)与[模块设计](<design/plugins/forge-iam.md>)。随包指南描述当前开发骨架，不是生产运行手册。
 
 1. [需求与场景基线](<requirements/requirements-baseline.md>) §1–§6：先定范围、人群与指标。
 2. [总体架构设计](<architecture/platform-architecture.md>) §1–§7：原则、总体架构、插件形态与五个领域。

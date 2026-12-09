@@ -8,7 +8,7 @@ description: 通过 GitHub Actions 的 release-bundle 工作流制作或核对 H
 
 正式员工包及配套制品由 GitHub Actions 的 `release-bundle` 工作流统一生成。推送已批准的 `v*` tag 触发构建。重建时在已核对的 tag 上手动运行同一工作流。按[统一构建验收与恢复](#统一构建验收与恢复)核对构建与草稿。
 
-统一构建由 `employee` 作业组装员工 ZIP。插件、四个桌面作业及草稿终检使用同次运行的来源回执，回执保留 7 天。独立插件取员工包中的企业底座 `@heluo/forge-enterprise` 和选配的中性研发包，IAM 随底座交付。工作流将产物挂到草稿 Release。变量、环境 Secrets、应用内更新和当前实测版本详见[交付计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
+统一构建由 `employee` 作业组装员工 ZIP。插件、四个桌面作业及草稿终检使用同次运行的来源回执，回执保留 7 天。独立插件取员工包中的企业底座 `@heluo/forge-enterprise-bundle` 和选配的中性研发包，IAM 随底座交付。工作流将产物挂到草稿 Release。变量、环境 Secrets、应用内更新和当前实测版本详见[交付计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
 
 同一 tag 重建时，工作流按资产名撤下上一轮的站点 ZIP 和回执。员工包、插件与四端作业成功后，`site` 将本次站点 ZIP 和回执挂回草稿。状态 `download-site-eligible` 可进入内网部署核验。状态 `restricted-draft-only` 含内嵌客户端密钥，站点包和同批资产按受限草稿交付。终检要求 Linux DEB 回执固定声明 `clientSecretEmbedded: false`，其余桌面回执继承员工 ZIP 的声明。 [内网下载站布局和部署](../../../deploy/clients/README.md#内网下载站)
 
@@ -97,8 +97,8 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 ### 核对 IAM 登录与 AI 服务
 
-1. 取件前核对随包 IAM 与网关配置。使用 mock 时，按[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)准备 Discovery、JWKS 和回调，使用合成身份与测试凭证。企业验收使用获授权的企业账号与目标网关。由普通员工账号在默认安装目录启动应用并完成初始化。
-   - Linux DEB 取件时用 `dpkg-deb --contents "$deb"` 确认成品省略 `iam-client-secret.txt` 与 `client-secret.json`，并核对回执的 `clientSecretEmbedded: false`。用默认安装目录与普通账号完成首启。其他获准内嵌密钥的制品须核对入库与源文件删除。 [Linux DEB 静态 hosts 验收](../../../packages/forge-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收)
+1. 取件前核对随包 IAM 与网关配置。使用 mock 时，按[目标机验证](../../../packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)准备 Discovery、JWKS 和回调，使用合成身份与测试凭证。企业验收使用获授权的企业账号与目标网关。由普通员工账号在默认安装目录启动应用并完成初始化。
+   - Linux DEB 取件时用 `dpkg-deb --contents "$deb"` 确认成品省略 `iam-client-secret.txt` 与 `client-secret.json`，并核对回执的 `clientSecretEmbedded: false`。用默认安装目录与普通账号完成首启。其他获准内嵌密钥的制品须核对入库与源文件删除。 [Linux DEB 静态 hosts 验收](../../../packages/forge-core-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收)
    - 机密客户端未随包携带密钥时，由管理员在首次 IAM 登录前按目标用户和 Host 的实际凭据目录执行预置。从实际 `heluo-desktop` profile 根目录使用随包 Node 的绝对路径运行预置命令，经标准输入提供密钥并核对命令成功。 [终端预置命令](references/sop.md#51-终端管理员预置与轮换)
 2. 从普通员工入口完成授权回调，在工作台核对当前账号已登录。个人访问凭证在应用安全输入框录入。保存后核对目标网关返回的模型目录、选择受准入的模型，发送一条测试消息并确认收到有效回复。
 3. 分别记录工作台、IAM 登录、模型目录和首条回复的结果，附 tag、构建号、平台、测试环境和脱敏错误码。未带凭证的 `/v1/models` 返回 401 记为网关可达，目录和对话另以应用实际结果判定。隔离 mock 与真实企业结果分别留证。
@@ -109,7 +109,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 - `employee` 已成功、同运行回执仍在 7 天保留期内且草稿仍匹配时，优先按运行 ID 重跑失败作业（`gh run rerun "$run_id" --repo "$repo" --failed`）。复用原员工 ZIP 字节、原 tag 提交、其检出声明的工具链和运行时锁，并再次完成草稿终检。部分作业补跑成功时仍按完整资产验收。获准手工补件时，只使用由原回执绑定的员工 ZIP 产生的制品和配套回执。核对草稿 ID、员工 ZIP 资产 ID 和 SHA-256 均一致，现存回执的 `employeeSource` 须指向同一份来源。Windows EXE 和 blockmap 成对核验，上传后按完整资产验收。
 - 回执过期、源 ZIP 已更换或草稿状态变化时，先停止重跑并确认当前草稿及资产。只有原回执、原始字节与草稿身份能一并核验时，才能沿用同一员工包。需重新生成员工包且字节可能变化时，在同一 tag 上以更高的 `private_build` 触发完整工作流（`gh workflow run release-bundle.yml --repo "$repo" --ref "$tag" -f private_build="$next_build"`）。按 `release-bundle` 环境的实际保护规则等待或批准运行，并核对新的同运行回执。构建号只升不降。工作流或源码需修正时，为修正提交准备新的版本 tag，由负责人批准后触发。保留失败运行证据，不移动既有 tag。
 
-配置小原AI助手时，在 `release-bundle` 环境保存 `HELUO_XIAOYUAN_DEV_CONFIG` 与 `HELUO_XIAOYUAN_OA_CONFIG`。Windows 作业以同次运行回执核验员工包，在装配副本中添加小原插件和 Pulsar SDK。含私有小原配置的 Windows 制品保留在草稿 Release，终检核对两种 Windows 制品的回执与站点状态。 [小原企业打包配置](../../../packages/forge-xiaoyuan/README.md#企业打包)
+配置小原AI助手时，在 `release-bundle` 环境保存 `HELUO_XIAOYUAN_DEV_CONFIG` 与 `HELUO_XIAOYUAN_OA_CONFIG`。Windows 作业以同次运行回执核验员工包，在装配副本中添加小原插件和 Pulsar SDK。含私有小原配置的 Windows 制品保留在草稿 Release，终检核对两种 Windows 制品的回执与站点状态。 [小原企业打包配置](../../../packages/forge-plugin-xiaoyuan/README.md#企业打包)
 
 ## 角色
 

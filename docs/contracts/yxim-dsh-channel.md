@@ -26,15 +26,15 @@
 
 每个接入的 DSH 实例对应一个机器人。用户在 DSH 的绑定页选择承接新交办的工作区。员工在小原AI助手聊天中 @ 机器人发起交办，可同时发送正文和文件。原聊天展示执行阶段、工具名称和待答问题，并在任务结束后展示最终回复和交付文件。
 
-小原AI助手沿用现有聊天功能。服务端负责识别提及、受理消息和投递原文。DSH 插件 `@heluo/forge-xiaoyuan` 通过 Pulsar 接收输入。Host 按聊天排队，同一聊天的任务依次执行，不同聊天可独立执行。普通对话由小原AI助手的内置 Agent 回复，桌面独立会话保留在本机。
+小原AI助手沿用现有聊天功能。服务端负责识别提及、受理消息和投递原文。DSH 插件 `@heluo/forge-plugin-xiaoyuan` 通过 Pulsar 接收输入。Host 按聊天排队，同一聊天的任务依次执行，不同聊天可独立执行。普通对话由小原AI助手的内置 Agent 回复，桌面独立会话保留在本机。
 
-本方案的关联文档包括[需求基线 §2](../requirements/requirements-baseline.md#2-范围边界唯一真源)和[总体架构](../architecture/platform-architecture.md)，分别约束业务范围与架构边界。功能实施前完成相应基线与插件详细设计同步，并按[插件规范](../engineering/dsh-plugin-conventions.md)、[凭据接入指南](../../packages/forge-iam/docs/credential-access.md)和[存储规范](../engineering/sqlite-storage-conventions.md)核验接入条件。
+本方案的关联文档包括[需求基线 §2](../requirements/requirements-baseline.md#2-范围边界唯一真源)和[总体架构](../architecture/platform-architecture.md)，分别约束业务范围与架构边界。功能实施前完成相应基线与插件详细设计同步，并按[插件规范](../engineering/dsh-plugin-conventions.md)、[凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)和[存储规范](../engineering/sqlite-storage-conventions.md)核验接入条件。
 
 ## 2. 总体架构
 
 ### 2.1 系统组成与职责
 
-小原AI助手服务端将普通对话交给内置 Agent。用户 @ DSH 机器人时，服务端按 `botId` 找到对应实例，通过 Pulsar 投递任务。实例中的通道插件 `@heluo/forge-xiaoyuan` 由 Client 和 Host 组成。Client 提供绑定页，Host 接收任务、调用原生运行时，并经服务端以原机器人身份回复原聊天。
+小原AI助手服务端将普通对话交给内置 Agent。用户 @ DSH 机器人时，服务端按 `botId` 找到对应实例，通过 Pulsar 投递任务。实例中的通道插件 `@heluo/forge-plugin-xiaoyuan` 由 Client 和 Host 组成。Client 提供绑定页，Host 接收任务、调用原生运行时，并经服务端以原机器人身份回复原聊天。
 
 ![小原AI助手内置 Agent 处理普通对话。@ DSH 机器人的任务经 Pulsar 到达一个实例的通道插件 Host，由原生运行时执行。插件 Client 提供扫码绑定和工作区选择入口](../assets/xiaoyuan-dsh-architecture.svg)
 
@@ -342,7 +342,7 @@ Host 按回报产生顺序向 `aim-yai-bot-response` 发布。服务端多实例
 
 ### 5.2 实施安排
 
-`@heluo/forge-xiaoyuan` 作为独立 DSH 插件打包、配置和启停，设置入口为「设置 → 小原AI助手」。在启用小原AI助手的企业环境中，统一安装入口把通道插件与 `@heluo/forge-enterprise`（企业账号与模型）装配到同一个 DSH Profile。DSH 启动时按 Profile 加载插件和设置。研发工具套件 `@heluo/forge-engineering` 可按岗位需要独立安装，也可装配到同一 Profile。
+`@heluo/forge-plugin-xiaoyuan` 作为独立 DSH 插件打包、配置和启停，设置入口为「设置 → 小原AI助手」。在启用小原AI助手的企业环境中，统一安装入口把通道插件与 `@heluo/forge-enterprise-bundle`（企业账号与模型）装配到同一个 DSH Profile。DSH 启动时按 Profile 加载插件和设置。研发工具套件 `@heluo/forge-engineering-bundle` 可按岗位需要独立安装，也可装配到同一 Profile。
 
 | 部分 | 实施内容与准入 |
 |---|---|

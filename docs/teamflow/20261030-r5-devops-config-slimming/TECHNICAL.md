@@ -5,7 +5,7 @@
 - 基线依赖：`docs/teamflow/20261029-r3-cli-path-autodiscovery/`（三层来源、自动发现、写回补丁层、409/422 语义）。
 - 取代：r3 `AC-6`（六字段可见）、`AC-9`（页面校验清单）、`AC-12`（显示名与指引句）——历史任务夹不改。
 - 本阶段不新增路由、不新增环境变量、不新增 origin 词汇、不改门禁/写动作/幂等/审计。
-- 事实来源：本方案中的行号来自当前工作区 `packages/forge-devops/`（client.js 1121 行）。未跑真实浏览器与宿主重启，相关项标 NOT RUN（§7.5）。
+- 事实来源：本方案中的行号来自当前工作区 `packages/forge-plugin-devops/`（client.js 1121 行）。未跑真实浏览器与宿主重启，相关项标 NOT RUN（§7.5）。
 
 ## 0. 范围与不变量
 
@@ -13,12 +13,12 @@
 
 | 文件 | 性质 |
 |---|---|
-| `packages/forge-devops/client.js` | 页面：字段表、i18n、组件树、校验、样式、骨架 |
-| `packages/forge-devops/src/cli-config.mjs` | `CLI_PAGE_HINT`、`WRAPPER_MESSAGE` 文案 + `deriveSourceType` 单点推导 |
-| `packages/forge-devops/test/client-shape.test.mjs` | 组件形态与 E2E 断言随页面收敛 |
-| `packages/forge-devops/test/client-rule-parity.test.mjs` | 页面 3 键 / 服务端 6 键双面矩阵 |
-| `packages/forge-devops/test/cli-config.test.mjs`、`test/cli-access.test.mjs` | 推导四态、指引句、快照三键断言 |
-| `packages/forge-devops/README.md`、`cordis.patch.yml`、`package.json` | 进入路径、配置项 3/2/1 标注、英文旧名 |
+| `packages/forge-plugin-devops/client.js` | 页面：字段表、i18n、组件树、校验、样式、骨架 |
+| `packages/forge-plugin-devops/src/cli-config.mjs` | `CLI_PAGE_HINT`、`WRAPPER_MESSAGE` 文案 + `deriveSourceType` 单点推导 |
+| `packages/forge-plugin-devops/test/client-shape.test.mjs` | 组件形态与 E2E 断言随页面收敛 |
+| `packages/forge-plugin-devops/test/client-rule-parity.test.mjs` | 页面 3 键 / 服务端 6 键双面矩阵 |
+| `packages/forge-plugin-devops/test/cli-config.test.mjs`、`test/cli-access.test.mjs` | 推导四态、指引句、快照三键断言 |
+| `packages/forge-plugin-devops/README.md`、`cordis.patch.yml`、`package.json` | 进入路径、配置项 3/2/1 标注、英文旧名 |
 
 **不动的文件（禁止顺手"整理"）**：`src/http.mjs`、`src/index.mjs`、`src/flow.mjs`、`src/cli-access.mjs`、`src/runtime-config.mjs`、`src/cli-discovery.mjs`、`src/tools.mjs` 及其余 17 个 test 文件。它们承载 AC-9 的契约不变性——一旦改动，POST 白名单、状态码或信封就有一处会被"顺手改掉"。
 
@@ -332,11 +332,11 @@ DevopsSection
 ```sh
 pnpm check
 git diff --check
-node --test "packages/forge-devops/test/*.test.mjs"   # 包内全量（28 个测试文件 + fixtures/；Node 24 不把目录当搜索根）
-cd packages/forge-devops && node --test "test/*.test.mjs"
+node --test "packages/forge-plugin-devops/test/*.test.mjs"   # 包内全量（28 个测试文件 + fixtures/；Node 24 不把目录当搜索根）
+cd packages/forge-plugin-devops && node --test "test/*.test.mjs"
 # 定向（实现迭代期）
-cd packages/forge-devops && node --test test/cli-config.test.mjs test/cli-access.test.mjs
-cd packages/forge-devops && node --test test/client-shape.test.mjs test/client-rule-parity.test.mjs
+cd packages/forge-plugin-devops && node --test test/cli-config.test.mjs test/cli-access.test.mjs
+cd packages/forge-plugin-devops && node --test test/client-shape.test.mjs test/client-rule-parity.test.mjs
 ```
 
 ### 7.5 未验项（NOT RUN，不得写成已验）
@@ -364,7 +364,7 @@ cd packages/forge-devops && node --test test/client-shape.test.mjs test/client-r
 6. 测试：§7.2 的 client-shape 与 parity 改动；新增"三键渲染 + 隐藏键零 DOM"与"文案零命中"两条。
 7. 验收：两条测试文件全绿；`grep fdv-segment client.js` 零命中；导出面断言通过。
 
-### T3 · 文档与元数据改名（files: `packages/forge-devops/README.md`、`cordis.patch.yml`、`package.json`）
+### T3 · 文档与元数据改名（files: `packages/forge-plugin-devops/README.md`、`cordis.patch.yml`、`package.json`）
 
 1. README：进入路径「设置 → 企业 DevOps」、`# 配置页` 标题、配置项表加「3 项可在配置页设置 / 2 项仅环境变量与配置文件 / 1 项由后端推导」三行标注、回滚段与第 50 行同源表述、`:70` 的提示引用改为新句（Windows 只认 `.exe` 的规则说明保留）。
 2. `cordis.patch.yml:10` 注释：新入口名 + 六键/三键口径。

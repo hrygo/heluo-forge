@@ -31,7 +31,7 @@
 | 对象 | 已核实（2026-11-03 本机静态＋单测） | 未验 |
 |---|---|---|
 | SDD 包（已删除） | 删除前为私有包 `@heluo/forge-sdd`，bin `forge-sdd`，仅 `freeze`／`verify`；4 个源文件；27 例单测通过 | 外部 caller、目标仓库 CI 是否调用；删除后无在库实现 |
-| [企业组合包](../../packages/forge-enterprise/package.json) | 2026-11-03 已移除 SDD 依赖、bundledDependencies 与 bin；`src/sdd-cli.mjs` 已删除；补丁 `insert` 仍仅 credentials-keychain／policy／IAM 三 Host | 真机安装包体与已发布制品范围 |
+| [企业组合包](../../packages/forge-enterprise-bundle/package.json) | 2026-11-03 已移除 SDD 依赖、bundledDependencies 与 bin；`src/sdd-cli.mjs` 已删除；补丁 `insert` 仍仅 credentials-keychain／policy／IAM 三 Host | 真机安装包体与已发布制品范围 |
 | 测试与演练 | [bundle-build](../../tests/bundle-build.test.mjs) 已改为断言成员不存在；[装包演练](../../scripts/probe/run-bundle-install-rehearsal.mjs) 已移除 SDD bin 夹具与负对照 | 演练未执行（缺 dsh／npm 环境） |
 | CI 与锁文件 | `.github/workflows` 无 `forge-sdd` 引用；锁文件已重算，无 SDD 条目 | 其他流水线或外部仓库引用 |
 | 已安装 profile | 本机 web profile 的 `@heluo` 包仅 devops、gitee，未装 SDD | 其他机器与企业 profile |
@@ -65,7 +65,7 @@
 
 ### 步骤 1：先移除调用（授权点 1：源码与包清单）
 
-1. [企业组合包清单](../../packages/forge-enterprise/package.json)：从 `dependencies`、`bundledDependencies` 删除 `@heluo/forge-sdd`，删除 `bin.forge-sdd`。
+1. [企业组合包清单](../../packages/forge-enterprise-bundle/package.json)：从 `dependencies`、`bundledDependencies` 删除 `@heluo/forge-sdd`，删除 `bin.forge-sdd`。
 2. 删除 `src/sdd-cli.mjs`（已删除）。
 3. 调整 [bundle-build 测试](../../tests/bundle-build.test.mjs)（闭包含成员断言）与 [装包演练](../../scripts/probe/run-bundle-install-rehearsal.mjs)：
    - 移除已安装 bin 的 freeze／verify／篡改夹具；
@@ -73,7 +73,7 @@
    - 更新演练记录项与预期条数。
 4. 更新 `pnpm-lock.yaml`（`pnpm install --lockfile-only`）与包间测试预期。
 
-验证：`node --test tests/bundle-build.test.mjs tests/bundle-closure.test.mjs`、`node --test "packages/forge-enterprise/test/*.test.mjs"`、`node scripts/check-repo.mjs`。
+验证：`node --test tests/bundle-build.test.mjs tests/bundle-closure.test.mjs`、`node --test "packages/forge-enterprise-bundle/test/*.test.mjs"`、`node scripts/check-repo.mjs`。
 
 ### 步骤 2：删除包与清理引用（授权点 2：删除目录）
 

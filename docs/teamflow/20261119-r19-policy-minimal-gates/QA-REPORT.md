@@ -22,7 +22,7 @@
 | DSH 宿主 | CLI 可用（`/opt/homebrew/bin/dsh`，运行版本 0.2.1-rc.5）；仓库 `.dsh-version` 为 0.2.1-rc.3 |
 | UI | 本交付无 `client.js`/`tsx`/`vue`/`css` 改动 → 无 UI 交付；沙箱内浏览器不可启动，且本交付不需要 |
 
-默认 Node 24.13 与 pinned 24.21 的差异只影响既有 `packages/forge-iam/test/bridge-real-provider.test.mjs`（详见 §3.4），与本交付无关。本机 `~/.dsh/profiles/web` 存在 2026-10-28 手工 UAT 段（`docs/teamflow/memory.md:22`），真实冷启动前必须清理，见 §7。
+默认 Node 24.13 与 pinned 24.21 的差异只影响既有 `packages/forge-core-iam/test/bridge-real-provider.test.mjs`（详见 §3.4），与本交付无关。本机 `~/.dsh/profiles/web` 存在 2026-10-28 手工 UAT 段（`docs/teamflow/memory.md:22`），真实冷启动前必须清理，见 §7。
 
 ## 3. 用例与结果
 
@@ -31,9 +31,9 @@
 | 编号 | 检查项 | 命令（摘要，完整命令见附录 A） | 结果 |
 |---|---|---|---|
 | E-01 | 全量回归 | `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" pnpm check` | **exit 0**：4358 tests / 4355 pass / **0 fail** / 3 skipped / 65.1s（含 link-workspace、check-docs、check-repo、check-skills、check-bundle-tarballs、dsh-version check） |
-| E-02 | policy 套件 | `cd packages/forge-policy && node --test "test/*.test.mjs"` | exit 0：261 pass / 0 fail / 0 skip |
-| E-03 | devops 套件 | `cd packages/forge-devops && node --test "test/*.test.mjs"` | exit 0：565 pass / 0 fail / 0 skip |
-| E-04 | gitee 套件 | `cd packages/forge-gitee && node --test "test/*.test.mjs"` | exit 0：356 pass / 0 fail / 0 skip |
+| E-02 | policy 套件 | `cd packages/forge-core-policy && node --test "test/*.test.mjs"` | exit 0：261 pass / 0 fail / 0 skip |
+| E-03 | devops 套件 | `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | exit 0：565 pass / 0 fail / 0 skip |
+| E-04 | gitee 套件 | `cd packages/forge-plugin-gitee && node --test "test/*.test.mjs"` | exit 0：356 pass / 0 fail / 0 skip |
 | E-05 | 补丁层 + IAM 消费 | `node --test tests/plugin-patch-layers.test.mjs tests/iam-consumption.test.mjs` | exit 0：25 pass / 0 fail / 0 skip |
 | E-06 | 安装/升级/回滚/卸载排练 | `node scripts/probe/run-bundle-install-rehearsal.mjs` | exit 0：36/36 步骤；真实 Cordis/Loader 装入、升级、回滚、卸载走到终态，仓库工作树未被改动 |
 | E-07 | 主路径执行证明（0a2） | `node logs/teamflow/tf-mwniu67u-8knnv1/scripts/qa-r19-mainpath.mjs` | exit 0：6/6（明细见 §3.2） |
@@ -41,7 +41,7 @@
 | E-09 | 用例只增不减地板 | `node logs/teamflow/tf-mwniu67u-8knnv1/scripts/qa-r19-test-floor.mjs` | exit 0：修改 18 个测试文件、新增 3 个（18 个顶层用例块）、删除 4 个契约允许的旧模块用例；净 -40 块全部来自这 4 个删除文件；新增行 0 skip |
 | E-10 | 六层配置校验正反向 | 附录 A-1 的 `Config['~standard'].validate` 探针 | exit 0：一次返回恰 6 条 issue，全部带键路径（catalog[1].action、rules.confirmPush、rules.unknownRule、paths.append、audit.sink、audit.buffer） |
 | E-11 | 契约 grep | 附录 A-2 | approval 0、child_process/spawn 0、permission/sandbox 0、catalog enabled 0、已删模块/导出引用 0、digestContent 定义 1 |
-| E-12 | 补丁层真实组合 | `dsh --profile web --patch packages/forge-devops/cordis.patch.yml --patch packages/forge-gitee/cordis.patch.yml --dump-config` | exit 0：两层 `heluo-policy` 均携带新 6 条 `action/target/category` 目录（无 `enabled`/`permission`/`sandbox`/`rules`） |
+| E-12 | 补丁层真实组合 | `dsh --profile web --patch packages/forge-plugin-devops/cordis.patch.yml --patch packages/forge-plugin-gitee/cordis.patch.yml --dump-config` | exit 0：两层 `heluo-policy` 均携带新 6 条 `action/target/category` 目录（无 `enabled`/`permission`/`sandbox`/`rules`） |
 | E-13 | 提交面卫生（0c） | `git status --porcelain --untracked-files=all` + `git diff --check` | 59 项中无 dist/node_modules/.tgz/logs/.idea/.env（logs/ 被 `.gitignore:86` 忽略）；`git diff --check` exit 0 |
 | E-14 | 探针脚本语法 | `node --check scripts/probe/host-probe-plugin.mjs` 等 3 个文件 | 3/3 OK |
 | E-15 | skip 归因 | 复跑 TAP 明细（见 §3.3） | 3 条全部为未改动文件中的既有条件跳过；新增用例 0 skip |
@@ -64,7 +64,7 @@
 
 ### 3.4 默认 Node 版本差异（环境说明，非缺陷）
 
-默认 Node v24.13.0 运行 `pnpm check` 时，`packages/forge-iam/test/bridge-real-provider.test.mjs` 的 stderr 空断言命中 Node 自带的 `(node:NNN) ExperimentalWarning: SQLite is an experimental feature...`。该文件未被本交付改动；用仓库 `.node-version` 的 v24.21.0 单跑该文件 15/15 通过，且 pinned 版本全量回归 0 fail。仓库已固定 24.21.0，故不构成本交付缺陷。
+默认 Node v24.13.0 运行 `pnpm check` 时，`packages/forge-core-iam/test/bridge-real-provider.test.mjs` 的 stderr 空断言命中 Node 自带的 `(node:NNN) ExperimentalWarning: SQLite is an experimental feature...`。该文件未被本交付改动；用仓库 `.node-version` 的 v24.21.0 单跑该文件 15/15 通过，且 pinned 版本全量回归 0 fail。仓库已固定 24.21.0，故不构成本交付缺陷。
 
 ## 4. 接口一致性检查（0a，静态 + 动态导入）
 
@@ -75,7 +75,7 @@
 
 ## 5. 架构检查（M3 质量门，轻量）
 
-- **契约要求的抽象已落地**：配置模型与装载期校验集中在 `packages/forge-policy/src/config.mjs`；阶段装配集中在 `src/pipeline.mjs`；`gate.mjs` 收缩为宿主适配器（准入/审计/收据），`installer.mjs` 只做 resolveConfig → sink → pipeline → gate → provide。与 `TECH-CHANGE.md` §7 假设 4 的模块边界一致，无该抽未抽。
+- **契约要求的抽象已落地**：配置模型与装载期校验集中在 `packages/forge-core-policy/src/config.mjs`；阶段装配集中在 `src/pipeline.mjs`；`gate.mjs` 收缩为宿主适配器（准入/审计/收据），`installer.mjs` 只做 resolveConfig → sink → pipeline → gate → provide。与 `TECH-CHANGE.md` §7 假设 4 的模块边界一致，无该抽未抽。
 - **无重复实现**：`digestContent` 唯一定义于 `content-rules.mjs:39`（`gate.mjs:11/38`、`iam-consumer.mjs:1/92/123` 引用，`index.mjs:19` 再导出）；审计字段白名单/路径脱敏集中在 `audit.mjs`；拒绝文案集中在 `gate.mjs`。未发现多处安全包装/适配器漂移。
 - **结构无破坏**：删除四模块后 `packages`/`tests`/`scripts` 无残留引用（E-11）；四个包均可被动态 import；无跨包相对源码导入。
 - **有意取舍**：`org-policy` 停用保留、gate 不再应用 org ceiling（计划 D13 明确「停用保留代码，不接」），installer 仍按组织信封的 `require_durable_audit` 强制 file sink——与计划一致，非偏差；`docs/design` 未同步，见 P3-2。
@@ -87,9 +87,9 @@
 
 | 编号 | 严重级(P0/P1/P2/P3) | 功能模块 | 复现步骤 | 期望行为 | 实际行为 | 关联验收项 | 检测命令 | 通过判据 |
 |---|---|---|---|---|---|---|---|---|
-| P3-1 | P3 | 文档（契约示例） | 打开 `TECH-CHANGE.md` §3.1 示例，与 `classify.mjs` 内置动作逐条对比 | 示例 target 与内置值逐字一致，部署者可直接抄用 | 示例写作 `pr`/`review`/`clarification`/`git`/`review`，内置值为 `pull-request`/`change`/`repository`；照抄示例会在装载期被 catalog 校验拒绝（实际四层补丁与实现正确） | TECH-CHANGE §3.1、§5「catalog 6 条逐字一致」 | `grep -n "target: 'pr'" docs/teamflow/20261119-r19-policy-minimal-gates/TECH-CHANGE.md` | 修好后该命令无输出，示例 target 全部等于 `packages/forge-policy/src/classify.mjs` 内置值 |
+| P3-1 | P3 | 文档（契约示例） | 打开 `TECH-CHANGE.md` §3.1 示例，与 `classify.mjs` 内置动作逐条对比 | 示例 target 与内置值逐字一致，部署者可直接抄用 | 示例写作 `pr`/`review`/`clarification`/`git`/`review`，内置值为 `pull-request`/`change`/`repository`；照抄示例会在装载期被 catalog 校验拒绝（实际四层补丁与实现正确） | TECH-CHANGE §3.1、§5「catalog 6 条逐字一致」 | `grep -n "target: 'pr'" docs/teamflow/20261119-r19-policy-minimal-gates/TECH-CHANGE.md` | 修好后该命令无输出，示例 target 全部等于 `packages/forge-core-policy/src/classify.mjs` 内置值 |
 | P3-2 | P3 | 文档（设计索引） | 在 `docs/design` 检索已删除的 delegation/confirmations | 设计文档不再引用已删除模块，或已注明「r19 删除」 | `docs/design/plugins/forge-policy.md` 仍有 delegation 章节与 `delegation.mjs` 覆盖率引用（约 :304-320）；`docs/design/policy-model.md:178-179` 仍指向 `delegation.mjs`/`confirmations.mjs`；不在 TECH-CHANGE §2 影响表内，计划第 263-270 行列后续文档工作 | TECH-CHANGE §2（范围外追赶项） | `grep -rn -e "delegation" -e "confirmations" docs/design/plugins/forge-policy.md docs/design/policy-model.md` | 修好后该命令 0 输出，或命中行均带「r19 已删除」说明 |
-| P3-3 | P3 | 代码注释（devops） | 读 `packages/forge-devops/src/policy-guard.mjs:15` | 注释与新 gate 行为一致（读动作 out-of-scope 经 `executeAction` 也不审计） | 注释仍称「绕过 executeAction 就等于开了一条没有审计的旁路」，对读动作已不成立；代码行为正确 | TECH-CHANGE §4（行为兼容性说明） | `sed -n '15p' packages/forge-devops/src/policy-guard.mjs` | 修好后注释不再把 `executeAction` 描述为对所有动作都产生审计 |
+| P3-3 | P3 | 代码注释（devops） | 读 `packages/forge-plugin-devops/src/policy-guard.mjs:15` | 注释与新 gate 行为一致（读动作 out-of-scope 经 `executeAction` 也不审计） | 注释仍称「绕过 executeAction 就等于开了一条没有审计的旁路」，对读动作已不成立；代码行为正确 | TECH-CHANGE §4（行为兼容性说明） | `sed -n '15p' packages/forge-plugin-devops/src/policy-guard.mjs` | 修好后注释不再把 `executeAction` 描述为对所有动作都产生审计 |
 
 补充说明（非缺陷）：
 
@@ -118,14 +118,14 @@
 A-1 六层配置校验探针（E-10）：
 
 ```bash
-node --input-type=module -e "import {Config} from './packages/forge-policy/src/config.mjs'; const r=Config['~standard'].validate({catalog:[{action:'gitee.issue.write',target:'issue',category:'dev-write'},{action:'gitee.issue.write',target:'issue',category:'dev-write'}],rules:{confirmPush:true,unknownRule:true},paths:{append:'x'},audit:{sink:'disk',buffer:0}}); console.log(r.issues.length); r.issues.forEach((i)=>console.log(i)); process.exit(r.issues.length===6?0:1)"
+node --input-type=module -e "import {Config} from './packages/forge-core-policy/src/config.mjs'; const r=Config['~standard'].validate({catalog:[{action:'gitee.issue.write',target:'issue',category:'dev-write'},{action:'gitee.issue.write',target:'issue',category:'dev-write'}],rules:{confirmPush:true,unknownRule:true},paths:{append:'x'},audit:{sink:'disk',buffer:0}}); console.log(r.issues.length); r.issues.forEach((i)=>console.log(i)); process.exit(r.issues.length===6?0:1)"
 ```
 
 A-2 契约 grep（E-11）：
 
 ```bash
-grep -rn 'approval' packages/forge-policy/src
-grep -rnE 'child_process|spawn\(' packages/forge-policy/src
+grep -rn 'approval' packages/forge-core-policy/src
+grep -rnE 'child_process|spawn\(' packages/forge-core-policy/src
 grep -rnE 'permission:|sandbox:' packages/*/cordis.patch.yml
 grep -rn 'enabled:' packages/*/cordis.patch.yml
 grep -rnE 'src/(confirmations|delegation|egress|scope-ticket)' packages tests scripts

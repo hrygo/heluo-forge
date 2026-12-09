@@ -24,7 +24,7 @@
 |---|---|---|---|---|
 | AC-1 | P0 | 通过 | `node logs/teamflow/tf-mw39rd97-pmo6is/scripts/qa-r12-skill-host.mjs` exit 0 ALL PASS：可枚举 `enterprise-clauses`、摘要不含正文、`modelInvocable=false`/`userInvocable=true`、`resourceBase` 指向包内 `skills/issue-delivery`、`get(candidate)`/`get(name)` 均取到 3884 字节正文；装配单点仍为 `assembleEnterpriseSkills` | host-execution |
 | AC-2 | P0 | 通过 | `pnpm check:tarballs` → 7 packed / 275 files、ok；企业 tarball 114 文件含 `SKILL.md`、两份 references、locale、icon；`node scripts/probe/run-bundle-install-rehearsal.mjs` 33/33 断言 candidate 形状、`get(candidate)` 与卸载撤注册 | local-execution |
-| AC-3 | P0 | 通过 | `packages/forge-enterprise/package.json` 的 `dependencies` 与 `bundledDependencies` 同为五包（含 `@heluo/forge-devops`、`@heluo/forge-gitee`）；`cordis.patch.yml` 六行精确 id（credentials-keychain、policy、iam、issue-delivery-skill、devops、gitee），无 `isolate`；锁文件同步 | repository-source |
+| AC-3 | P0 | 通过 | `packages/forge-enterprise-bundle/package.json` 的 `dependencies` 与 `bundledDependencies` 同为五包（含 `@heluo/forge-plugin-devops`、`@heluo/forge-plugin-gitee`）；`cordis.patch.yml` 六行精确 id（credentials-keychain、policy、iam、issue-delivery-skill、devops、gitee），无 `isolate`；锁文件同步 | repository-source |
 | AC-4 | P0 | 通过 | 三层同装 ALL PASS（QA 记录）：`--dump-config` 三段齐、`heluo-policy` 折叠后 1 实例且 6 条策略并集逐字一致、官方账户/模型/凭据行 `disabled: true`、6 个 id 各一实例、11 gitee + 4 devops 工具、卸载归零 | local-execution |
 | AC-5 | P1 | 通过（附注） | 四份文档统一 11 个工具、`grep -rn '10 个'` 0 命中、`GITEE_TOOLS.length=11`；快照工具名/用途/空参数/只读说明在包 README 与设计页，设计索引仅述“1 版本快照”未重复工具名，不构成阻断 | local-execution |
 | AC-6 | P0 | 通过 | `pnpm check:docs`（112 文件/812 表/999 链接）ok、`pnpm check:repo` ok、`pnpm check:tarballs` ok、`git diff --check` 无输出；QA 全量 `pnpm check` 2727 项/2726 pass/1 skip/0 fail；`scripts/check-docs.mjs` 无 diff、无新增豁免 | local-execution |
@@ -41,8 +41,8 @@
 
 ## 4. 架构与结构一致性（M3 质量门）
 
-- **装配单点**：`assembleEnterpriseSkills` 仅在 `packages/forge-enterprise/src/skills.mjs` 定义，`src/issue-delivery-skill.mjs:83` 调用，`src/index.mjs` 仅 re-export；未新增第二加载器，未复制条款资源。
-- **工具清单单源**：`GITEE_SNAPSHOT_TOOLS` 由 `packages/forge-gitee/src/gitee-snapshot.mjs` 定义并在 `gitee-tools.mjs` re-export，`GITEE_TOOLS.length=11`，未出现两套清单；快照复用 `runGit` 出口。
+- **装配单点**：`assembleEnterpriseSkills` 仅在 `packages/forge-enterprise-bundle/src/skills.mjs` 定义，`src/issue-delivery-skill.mjs:83` 调用，`src/index.mjs` 仅 re-export；未新增第二加载器，未复制条款资源。
+- **工具清单单源**：`GITEE_SNAPSHOT_TOOLS` 由 `packages/forge-plugin-gitee/src/gitee-snapshot.mjs` 定义并在 `gitee-tools.mjs` re-export，`GITEE_TOOLS.length=11`，未出现两套清单；快照复用 `runGit` 出口。
 - **补丁层与依赖**：六行 insert 精确 id、无 `isolate`；五项 `dependencies` 与 `bundledDependencies` 对齐；与 TECHNICAL 的模块划分一致。
 - **结论**：未发现偏离蓝图、重复实现、适配漂移或既有结构破坏，架构侧无返工项；该项不改变总体不通过结论。
 

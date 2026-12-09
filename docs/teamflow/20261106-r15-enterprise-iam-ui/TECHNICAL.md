@@ -6,12 +6,12 @@
 
 | # | 事实（已核验，2026-11-06） | 对本方案的影响 |
 |---|---|---|
-| F1 | `packages/forge-gitee` 无 `client.js`、无 `dsh.client`、`files` 不含客户端产物、**无任何 `webServer` 路由**；`src/index.mjs` 在 `apply` 时把 `adapter`/`gitAdapter`/`config` 一次性冻结进 `createService` 闭包 | Gitee 页必须由 Gitee 自己承载（AC-15），且必须先补"可重建读面"，否则写完配置只能等重启 |
+| F1 | `packages/forge-plugin-gitee` 无 `client.js`、无 `dsh.client`、`files` 不含客户端产物、**无任何 `webServer` 路由**；`src/index.mjs` 在 `apply` 时把 `adapter`/`gitAdapter`/`config` 一次性冻结进 `createService` 闭包 | Gitee 页必须由 Gitee 自己承载（AC-15），且必须先补"可重建读面"，否则写完配置只能等重启 |
 | F2 | AC-18 要求 `peerDependencies` + `peerDependenciesMeta.optional`，而 `scripts/build-enterprise-bundle.mjs:58` 对 `peerDependencies`/`optionalDependencies` 非空直接报 `unclosed peerDependencies`；`tests/bundle-build.test.mjs:59,98`、`tests/bundle-gitee.test.mjs:68`（`assert.equal(manifest.peerDependencies, undefined)`）把这条写死 | AC-17 与 AC-18 正面冲突。必须同轮改构建脚本与两处断言，规则收紧为"只允许宿主白名单 + `optional: true` + semver 范围"，不是放宽成"任意 peer 都行"（§9） |
-| F3 | `packages/forge-devops/src/index.mjs:468-473` `saveCliConfig` 在 `access.save()` 成功后调 `syncFaces({rebuild:true})`，未捕获；重建抛错 → 写已落盘但 POST 以 5xx 返回，页面只能报"保存失败" | 这正是 AC-8 要防的"保存与应用混成一个态"。改为返回 `applied`，让页面如实区分（§3.4） |
-| F4 | AC-20 两项宿主探针已复现：harness 0.2.1-rc.5、`node scripts/probe/run-host-probe.mjs` = 12 通过 / 20 失败 / 1 blocked（共 32 检查）。20 条失败全部是 `ctx.tools.execute` 抛 `Cannot read properties of undefined (reading '0')` 且 `bodyCalls: 0`；抛点在被测宿主管线（probe 的 `dispatch()` 用 try/catch 记成 `{threw}`），不是探针断言失败；`packages/forge-policy/src` 无 `[0]` 索引读 | 判定为**宿主版本差异（unknown）**，本轮不改断言、不伪装全绿；T6 负责把 `error.stack` 计入 `probe-raw.json` 以拿到宿主文件:行，作为下一轮证据（§10.3） |
+| F3 | `packages/forge-plugin-devops/src/index.mjs:468-473` `saveCliConfig` 在 `access.save()` 成功后调 `syncFaces({rebuild:true})`，未捕获；重建抛错 → 写已落盘但 POST 以 5xx 返回，页面只能报"保存失败" | 这正是 AC-8 要防的"保存与应用混成一个态"。改为返回 `applied`，让页面如实区分（§3.4） |
+| F4 | AC-20 两项宿主探针已复现：harness 0.2.1-rc.5、`node scripts/probe/run-host-probe.mjs` = 12 通过 / 20 失败 / 1 blocked（共 32 检查）。20 条失败全部是 `ctx.tools.execute` 抛 `Cannot read properties of undefined (reading '0')` 且 `bodyCalls: 0`；抛点在被测宿主管线（probe 的 `dispatch()` 用 try/catch 记成 `{threw}`），不是探针断言失败；`packages/forge-core-policy/src` 无 `[0]` 索引读 | 判定为**宿主版本差异（unknown）**，本轮不改断言、不伪装全绿；T6 负责把 `error.stack` 计入 `probe-raw.json` 以拿到宿主文件:行，作为下一轮证据（§10.3） |
 
-其余已核验：`settings.section` 当前有 `devops`(60) 与 `forge-iam`(30) 两个注册（`packages/forge-devops/client.js:1000-1013`、`packages/forge-iam/client.js:4035-4040`）；IAM 视图来源 `GET /api/forge-iam/view`（`packages/forge-iam/client.js:1473`）；IAM 状态枚举 `['unconfigured','signed-out','authenticating','ready','expired','unreachable','error']`（`packages/forge-iam/src/state.mjs:4-12`）；Gitee 配置五键与默认值全部来自补丁层 `config:`，不读隐式环境（`packages/forge-gitee/src/runtime-config.mjs:1-40`）。
+其余已核验：`settings.section` 当前有 `devops`(60) 与 `forge-iam`(30) 两个注册（`packages/forge-plugin-devops/client.js:1000-1013`、`packages/forge-core-iam/client.js:4035-4040`）；IAM 视图来源 `GET /api/forge-iam/view`（`packages/forge-core-iam/client.js:1473`）；IAM 状态枚举 `['unconfigured','signed-out','authenticating','ready','expired','unreachable','error']`（`packages/forge-core-iam/src/state.mjs:4-12`）；Gitee 配置五键与默认值全部来自补丁层 `config:`，不读隐式环境（`packages/forge-plugin-gitee/src/runtime-config.mjs:1-40`）。
 
 ## 2. 架构总览
 
@@ -36,9 +36,9 @@
 
 ## 3. 服务端契约
 
-### 3.1 `packages/forge-gitee/src/config-access.mjs`（新增）
+### 3.1 `packages/forge-plugin-gitee/src/config-access.mjs`（新增）
 
-镜像 `packages/forge-devops/src/cli-access.mjs` 的事务语义，只换字段表与 entry id。**逐字**复用其内部四件套的实现思路（`canonicalLayer` / `hashLayer`=sha256 前 16 位 / `sameLayer` / `readRow` 按 `options.id === entryId || options.name === entryId` 命中），不抽公共包（两包不跨源码导入，见 AGENTS §4；重复面由 §10.2 的文本契约用例守）。
+镜像 `packages/forge-plugin-devops/src/cli-access.mjs` 的事务语义，只换字段表与 entry id。**逐字**复用其内部四件套的实现思路（`canonicalLayer` / `hashLayer`=sha256 前 16 位 / `sameLayer` / `readRow` 按 `options.id === entryId || options.name === entryId` 命中），不抽公共包（两包不跨源码导入，见 AGENTS §4；重复面由 §10.2 的文本契约用例守）。
 
 ```js
 export const GITEE_ENTRY_ID = 'heluo-gitee';                 // 补丁层该行 id
@@ -60,7 +60,7 @@ export function createGiteeAccess({ configEditor, entryId = GITEE_ENTRY_ID } = {
 ```js
 {
   revision: 'a1b2c3d4e5f60718',                  // 16 位，随层哈希变化
-  plugin: { name: '@heluo/forge-gitee', version: '0.1.0' },
+  plugin: { name: '@heluo/forge-plugin-gitee', version: '0.1.0' },
   writable: { ok: true } | { ok: false, reason: 'GITEE_CONFIG_UNAVAILABLE' },
   ready: true,                                    // 配置完整（不等于"就绪"，见 AC-10）
   reason: null,
@@ -91,7 +91,7 @@ export function createGiteeAccess({ configEditor, entryId = GITEE_ENTRY_ID } = {
 
 `null` 值语义 = 删除该键（恢复继承），与 devops 一致；`timeoutMs` 传字符串时按 `Number()` 归一；未知嵌套键、兄弟插件条目、注释由 `editor.edit` 的浅合并边界保证逐字不变（AC-6）。
 
-### 3.2 `packages/forge-gitee/src/http.mjs`（新增）
+### 3.2 `packages/forge-plugin-gitee/src/http.mjs`（新增）
 
 ```js
 export const GITEE_API_PREFIX    = '/api/forge-gitee';
@@ -116,7 +116,7 @@ POST /api/forge-gitee/config      x-forge-gitee-request: 1
 400 | 409 | 413 | 422 | 503  （见上）
 ```
 
-### 3.3 `packages/forge-gitee/src/index.mjs`（改造：可重建读面）
+### 3.3 `packages/forge-plugin-gitee/src/index.mjs`（改造：可重建读面）
 
 现状是"装配期一次性冻结"，改成一个可变引用 + 原子换页（`settings` 不需要降级态：构造失败不换引用，旧面仍自洽）：
 
@@ -151,7 +151,7 @@ saveGiteeConfig({ revision, fields } = {}) // -> 见 3.4 同款 applied 形状
 `applied` 是**新增可选字段**，r9 消费者不受影响（旧页面读到 `undefined` 时按"应用状态未报告"呈现，不冒充成功）：
 
 ```js
-// packages/forge-devops/src/index.mjs
+// packages/forge-plugin-devops/src/index.mjs
 saveCliConfig: async ({ revision, fields } = {}) => {
   const result = await access.save({ revision, fields });
   if (result?.ok !== true) return result;
@@ -160,11 +160,11 @@ saveCliConfig: async ({ revision, fields } = {}) => {
 }
 ```
 
-`packages/forge-devops/src/http.mjs` 的 `handlePost` 原样透传 `applied`（不新增校验）；`handleGet` 的 snapshot 增加 `plugin:{name,version}` 与 `editable:['dopBin','timeoutMs']`（两处均为增量字段，缺省时页面降级为不显示版该行）。
+`packages/forge-plugin-devops/src/http.mjs` 的 `handlePost` 原样透传 `applied`（不新增校验）；`handleGet` 的 snapshot 增加 `plugin:{name,version}` 与 `editable:['dopBin','timeoutMs']`（两处均为增量字段，缺省时页面降级为不显示版该行）。
 
 ### 3.5 插件版本投影
 
-两包各自在 `src/index.mjs` 顶部读自己的 `package.json`（`new URL('../package.json', import.meta.url)`，`npm pack` 恒包含它），把 `{name, version}` 注入快照的 `plugin` 字段。浏览器半**不**读 `package.json`——版本只有一个来源，页脚就能诚实写"分区由 @heluo/forge-gitee 0.1.0 提供"。
+两包各自在 `src/index.mjs` 顶部读自己的 `package.json`（`new URL('../package.json', import.meta.url)`，`npm pack` 恒包含它），把 `{name, version}` 注入快照的 `plugin` 字段。浏览器半**不**读 `package.json`——版本只有一个来源，页脚就能诚实写"分区由 @heluo/forge-plugin-gitee 0.1.0 提供"。
 
 ## 4. 前端契约
 
@@ -172,10 +172,10 @@ saveCliConfig: async ({ revision, fields } = {}) => {
 
 | 槽位 `name` | 注册 `id` | `order` | label | 承载包 | 本轮动作 |
 |---|---|---|---|---|---|
-| `settings.section` | `devops-readiness` | 29 | 企业研发 | `@heluo/forge-devops` | 新增 |
-| `settings.section` | `forge-iam` | 30 | 企业账号 | `@heluo/forge-iam` | 不改 |
-| `settings.section` | `gitee` | 50 | 企业 Gitee | `@heluo/forge-gitee` | 新增 |
-| `settings.section` | `devops` | 60 | 企业 DevOps | `@heluo/forge-devops` | 最小修订 |
+| `settings.section` | `devops-readiness` | 29 | 企业研发 | `@heluo/forge-plugin-devops` | 新增 |
+| `settings.section` | `forge-iam` | 30 | 企业账号 | `@heluo/forge-core-iam` | 不改 |
+| `settings.section` | `gitee` | 50 | 企业 Gitee | `@heluo/forge-plugin-gitee` | 新增 |
+| `settings.section` | `devops` | 60 | 企业 DevOps | `@heluo/forge-plugin-devops` | 最小修订 |
 
 挂载写法必须逐字是两段式（AC-16）：
 
@@ -187,7 +187,7 @@ ctx.slots.inject('settings.section', () => ctx.slots.register({
 
 `name` 必须是槽位名，插件标识放 `id`；`ctx.effect` 只接受 `函数 | null | Promise | 可迭代`，`ensureStyle()` 必须返回 disposer 而不是 `<style>` 元素（否则 `TypeError: Invalid effect`，整条 entry 不激活）。
 
-### 4.2 企业研发分区（`packages/forge-devops/client.js` 追加）
+### 4.2 企业研发分区（`packages/forge-plugin-devops/client.js` 追加）
 
 组件树：`ReadinessSection` → `ReadinessHeader` / `ReadinessList`(`ReadinessRow` ×6) / `ReadinessFooter` / `CopyDiagnosticsButton`。进入时并行读三个端点，**每个端点失败只影响自己那一行**（`Promise.allSettled`）：
 
@@ -204,7 +204,7 @@ ctx.slots.inject('settings.section', () => ctx.slots.register({
 
 检查（AC-10）只作用于 DevOps 行：`GET /api/forge-devops/cli?refresh=1`（唯一重扫入口），结果分 `未检查/检查中/通过/失败/未知/已过期` + 子原因（`未配置`←`NO_CLI`；`不可执行`←`ENTRY_NOT_EXECUTABLE`；`目标不可达`←`ENDPOINT_UNREACHABLE`；`只读被拒`←`POLICY_DENIED`）。Gitee 行无已批准探测 → 恒"未执行"，文案"未获批准的只读探测，本页不发起请求"。
 
-### 4.3 企业 Gitee 分区（`packages/forge-gitee/client.js` 新增）
+### 4.3 企业 Gitee 分区（`packages/forge-plugin-gitee/client.js` 新增）
 
 组件树：`GiteeSection` → `LayerTable`(`LayerRow` ×5，三列：公共参数 / 本机覆盖 / 最终生效) / `EditableRow`(`cliPath`、`timeoutMs`) / `ReadOnlyRow`(`host`、`authEnv`、`persistentToken`，用 `readOnly` 而非 `disabled` 以便复制) / `CheckRow`(未执行) / `SaveReceipt` / `SourceFooter`。命名空间 `NS='gitee'`，样式前缀 `fge-`，`METRICS` 自建（数值照抄 devops，不跨包 import）。
 
@@ -212,7 +212,7 @@ ctx.slots.inject('settings.section', () => ctx.slots.register({
 
 ### 4.4 企业 DevOps 分区（最小修订）
 
-只加三件：① 页脚来源行「分区由 @heluo/forge-devops <version> 提供 · 读取于 <时间>」；② 保存回执分三行——保存态 / 应用态（读 `applied`）/ 检查态（`?refresh=1`），任一态变化不改写另两行（AC-8）；③ 三态交错用例（§10.2）。不改既有字段语义、不改 id/order、不改保存体形状。
+只加三件：① 页脚来源行「分区由 @heluo/forge-plugin-devops <version> 提供 · 读取于 <时间>」；② 保存回执分三行——保存态 / 应用态（读 `applied`）/ 检查态（`?refresh=1`），任一态变化不改写另两行（AC-8）；③ 三态交错用例（§10.2）。不改既有字段语义、不改 id/order、不改保存体形状。
 
 ### 4.5 观感、可达性与 i18n
 
@@ -254,7 +254,7 @@ saving:   { state: 'idle'|'saving'|'saved'|'saved-not-applied'|'conflict'|'inval
 
 ## 9. 打包与分发（AC-14/15/17/18）
 
-`packages/forge-gitee/package.json` 增量（逐字）：
+`packages/forge-plugin-gitee/package.json` 增量（逐字）：
 
 ```json
 "exports": { ".": "./src/index.mjs", "./client": "./client.js", "./runtime-config": "./runtime-config.mjs",
@@ -266,7 +266,7 @@ saving:   { state: 'idle'|'saving'|'saved'|'saved-not-applied'|'conflict'|'inval
          "client": { "platform": "web", "immediately": true, "inject": ["slots", "locale"] } }
 ```
 
-`dsh.client` 键集合与 `@heluo/forge-devops` 样本逐字一致（`platform/immediately/inject`），只换包名与 `files`。`packages/forge-devops/package.json` 同样补 `peerDependencies: { "react": ">=18" }` + `peerDependenciesMeta.optional`。
+`dsh.client` 键集合与 `@heluo/forge-plugin-devops` 样本逐字一致（`platform/immediately/inject`），只换包名与 `files`。`packages/forge-plugin-devops/package.json` 同样补 `peerDependencies: { "react": ">=18" }` + `peerDependenciesMeta.optional`。
 
 构建脚本规则（`scripts/build-enterprise-bundle.mjs`）：
 
@@ -286,12 +286,12 @@ const HOST_PEERS = new Set(['react']);   // 宿主提供的运行时模块，永
 
 | 文件 | 覆盖 AC | 关键断言 |
 |---|---|---|
-| `packages/forge-gitee/test/config-access.test.mjs`（新） | 4/6 | revision 随层变；增量只提交 dirty 键；兄弟条目/注释逐字不变；409 时 `editor.edit` 0 次；非法值写盘 0 次；`null` = 删键回落 |
-| `packages/forge-gitee/test/http.test.mjs`（新） | 11/12 | 缺自定义头 400；`no-store`+`nosniff`；64KB/413；状态码映射；响应体不含绝对路径与令牌 |
-| `packages/forge-gitee/test/faces-rebuild.test.mjs`（新） | 9 | 保存后下一次调用用新 `cliPath`（断言 `execFile` 入参）；重建抛错时旧面仍可用且返回 `applied.ok=false`；扫描 0 次 |
-| `packages/forge-gitee/test/client-shape.test.mjs`（新，模板同 devops） | 13/15/16 | 模块 id `@heluo/forge-gitee`；`slot.name==='settings.section'`、`id==='gitee'`、`order===50`；三条 effect；zh/en 键集等值；禁 `dangerouslySetInnerHTML/console./localStorage/eval`；禁盘符与绝对路径字面量；`role=status`+`aria-live` |
-| `packages/forge-devops/test/client-shape.test.mjs`（改） | 1/2/3/10 | 两处注册（29/60）；六行汇总；四组反例互不推导；迟到回包丢弃；固定声明文案存在 |
-| `packages/forge-devops/test/save-applied.test.mjs`（新） | 8 | 写成功后重建抛错 → `ok:true` + `applied.ok:false`，且 `degradeFaces` 生效 |
+| `packages/forge-plugin-gitee/test/config-access.test.mjs`（新） | 4/6 | revision 随层变；增量只提交 dirty 键；兄弟条目/注释逐字不变；409 时 `editor.edit` 0 次；非法值写盘 0 次；`null` = 删键回落 |
+| `packages/forge-plugin-gitee/test/http.test.mjs`（新） | 11/12 | 缺自定义头 400；`no-store`+`nosniff`；64KB/413；状态码映射；响应体不含绝对路径与令牌 |
+| `packages/forge-plugin-gitee/test/faces-rebuild.test.mjs`（新） | 9 | 保存后下一次调用用新 `cliPath`（断言 `execFile` 入参）；重建抛错时旧面仍可用且返回 `applied.ok=false`；扫描 0 次 |
+| `packages/forge-plugin-gitee/test/client-shape.test.mjs`（新，模板同 devops） | 13/15/16 | 模块 id `@heluo/forge-plugin-gitee`；`slot.name==='settings.section'`、`id==='gitee'`、`order===50`；三条 effect；zh/en 键集等值；禁 `dangerouslySetInnerHTML/console./localStorage/eval`；禁盘符与绝对路径字面量；`role=status`+`aria-live` |
+| `packages/forge-plugin-devops/test/client-shape.test.mjs`（改） | 1/2/3/10 | 两处注册（29/60）；六行汇总；四组反例互不推导；迟到回包丢弃；固定声明文案存在 |
+| `packages/forge-plugin-devops/test/save-applied.test.mjs`（新） | 8 | 写成功后重建抛错 → `ok:true` + `applied.ok:false`，且 `degradeFaces` 生效 |
 | `tests/ui-contract.test.mjs`（新） | 13/14/15/16 | 四个 section 的 id/order 唯一且 `name` 逐字等于槽位名；无第二套身份入口；两客户端端点常量与两侧 `src/http.mjs` 常量文本一致（防跨包漂移） |
 | `tests/bundle-build.test.mjs` / `tests/bundle-gitee.test.mjs`（改） | 17/18 | peer 白名单规则正反向；`files` 覆盖 main/client/patch/README；tarball 内 `workspace:` 0 命中 |
 | `scripts/uat-profile.mjs`（新，只读） | 19 辅助 | `--plan` 打印装/回滚命令并给出 `desktop` profile 目录哈希；`--verify <log>` 检查 `--dump-config` 与启动日志判据。**真装由主 agent 执行** |
@@ -309,11 +309,11 @@ const HOST_PEERS = new Set(['react']);   // 宿主提供的运行时模块，永
 
 | 任务 | 修改的文件（owns） | 只读 | 依赖 | 验收 |
 |---|---|---|---|---|
-| T1 Gitee 服务端配置写通道 | `packages/forge-gitee/src/config-access.mjs`、`src/http.mjs`、`src/index.mjs`、`test/config-access.test.mjs`、`test/http.test.mjs`、`test/faces-rebuild.test.mjs` | `src/runtime-config.mjs`、`packages/forge-devops/src/{cli-access,http}.mjs` | — | 三份新用例全绿；`--dump-config` 后端点可挂；写后新 `cliPath` 生效 |
-| T2 Gitee client 半 | `packages/forge-gitee/client.js`、`packages/forge-gitee/package.json`、`test/client-shape.test.mjs` | T1 的端点常量、`packages/forge-devops/client.js` | 与 T1 并行（只依赖设计里已固定的字符串契约） | 形状用例全绿；`dsh.client` 键集与 devops 样本一致 |
-| T3 DevOps 页面增量 | `packages/forge-devops/client.js`、`src/index.mjs`、`src/http.mjs`、`test/client-shape.test.mjs`、`test/save-applied.test.mjs` | `packages/forge-gitee/src/http.mjs`（对齐端点） | — | 29/60 两注册；`applied` 通道；三态交错用例 |
-| T4 分发闭包与 peer 规则 | `scripts/build-enterprise-bundle.mjs`、`scripts/check-client-module.mjs`、`scripts/uat-profile.mjs`、`packages/forge-devops/package.json`、`tests/bundle-build.test.mjs`、`tests/bundle-gitee.test.mjs`、`tests/ui-contract.test.mjs` | 两包 `package.json`/`cordis.patch.yml` | T2（manifest 形状） | 构建成功产物含 `client.js`；peer 正反向用例；`node scripts/check-client-module.mjs packages/*/client.js` 退出码 0 |
-| T5 文档与使用说明 | `docs/design/plugins/forge-gitee.md`、`docs/design/plugins/forge-devops.md`、`docs/design/README.md`、`packages/forge-gitee/README.md`、`packages/forge-devops/README.md`、`README.md` | T1–T4 结论 | T1–T3 | 索引与包 README 同步；NOT RUN 清单如实；`.gitignore` 覆盖 `artifacts/`、`logs/`、构建临时目录 |
+| T1 Gitee 服务端配置写通道 | `packages/forge-plugin-gitee/src/config-access.mjs`、`src/http.mjs`、`src/index.mjs`、`test/config-access.test.mjs`、`test/http.test.mjs`、`test/faces-rebuild.test.mjs` | `src/runtime-config.mjs`、`packages/forge-plugin-devops/src/{cli-access,http}.mjs` | — | 三份新用例全绿；`--dump-config` 后端点可挂；写后新 `cliPath` 生效 |
+| T2 Gitee client 半 | `packages/forge-plugin-gitee/client.js`、`packages/forge-plugin-gitee/package.json`、`test/client-shape.test.mjs` | T1 的端点常量、`packages/forge-plugin-devops/client.js` | 与 T1 并行（只依赖设计里已固定的字符串契约） | 形状用例全绿；`dsh.client` 键集与 devops 样本一致 |
+| T3 DevOps 页面增量 | `packages/forge-plugin-devops/client.js`、`src/index.mjs`、`src/http.mjs`、`test/client-shape.test.mjs`、`test/save-applied.test.mjs` | `packages/forge-plugin-gitee/src/http.mjs`（对齐端点） | — | 29/60 两注册；`applied` 通道；三态交错用例 |
+| T4 分发闭包与 peer 规则 | `scripts/build-enterprise-bundle.mjs`、`scripts/check-client-module.mjs`、`scripts/uat-profile.mjs`、`packages/forge-plugin-devops/package.json`、`tests/bundle-build.test.mjs`、`tests/bundle-gitee.test.mjs`、`tests/ui-contract.test.mjs` | 两包 `package.json`/`cordis.patch.yml` | T2（manifest 形状） | 构建成功产物含 `client.js`；peer 正反向用例；`node scripts/check-client-module.mjs packages/*/client.js` 退出码 0 |
+| T5 文档与使用说明 | `docs/design/plugins/forge-gitee.md`、`docs/design/plugins/forge-devops.md`、`docs/design/README.md`、`packages/forge-plugin-gitee/README.md`、`packages/forge-plugin-devops/README.md`、`README.md` | T1–T4 结论 | T1–T3 | 索引与包 README 同步；NOT RUN 清单如实；`.gitignore` 覆盖 `artifacts/`、`logs/`、构建临时目录 |
 | T6 交付自检 | （原则上不改文件；发现问题当场修，记录结论） | 全部 | T1–T5 | §10.3 命令实跑；`git status` 无 tgz/dist/logs；不写 QA-REPORT/ACCEPTANCE |
 
 工程约束（每条任务都适用，不另行拆分）：**不切换 `feat/plugin-workflow` 分支、不新建分支**；保留现有未提交改动（`demos/`、`scripts/lib/dsh-version.mjs`、`tests/dsh-version.test.mjs`、`scripts/probe/iam-review-memory-credentials.mjs`）；**不推送**；提交需当次授权；只用独立 profile `heluo-r15-uat`，不动 `desktop`；不做双端。
@@ -332,12 +332,12 @@ const HOST_PEERS = new Set(['react']);   // 宿主提供的运行时模块，永
 ## 13. 验证命令
 
 ```sh
-cd packages/forge-gitee && node --test "test/*.test.mjs"
-cd packages/forge-devops && node --test "test/*.test.mjs"
+cd packages/forge-plugin-gitee && node --test "test/*.test.mjs"
+cd packages/forge-plugin-devops && node --test "test/*.test.mjs"
 node --test tests/ui-contract.test.mjs tests/bundle-build.test.mjs tests/bundle-gitee.test.mjs tests/plugin-patch-layers.test.mjs
-node scripts/check-client-module.mjs packages/forge-gitee/client.js packages/forge-devops/client.js
-node -e "import('./packages/forge-gitee/src/index.mjs').then(m=>console.log(m.name, m.inject))"
-dsh --profile qa --patch packages/forge-gitee/cordis.patch.yml --patch packages/forge-devops/cordis.patch.yml --dump-config
+node scripts/check-client-module.mjs packages/forge-plugin-gitee/client.js packages/forge-plugin-devops/client.js
+node -e "import('./packages/forge-plugin-gitee/src/index.mjs').then(m=>console.log(m.name, m.inject))"
+dsh --profile qa --patch packages/forge-plugin-gitee/cordis.patch.yml --patch packages/forge-plugin-devops/cordis.patch.yml --dump-config
 node scripts/uat-profile.mjs --plan --profile heluo-r15-uat
 node scripts/probe/run-host-probe.mjs
 pnpm check

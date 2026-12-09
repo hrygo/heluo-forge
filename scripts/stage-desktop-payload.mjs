@@ -943,7 +943,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       if (rule?.os === 'linux') linuxAssets = stageLinuxEmployeeAssets(source, destination);
       else cpSync(source, destination, { recursive: true });
       const { packages } = JSON.parse(readFileSync(join(destination, MANIFEST_FILE), 'utf8'));
-      const carriesXiaoyuan = Array.isArray(packages) && packages.some((pkg) => pkg?.name === '@heluo/forge-xiaoyuan');
+      const carriesXiaoyuan = Array.isArray(packages) && packages.some((pkg) => pkg?.name === '@heluo/forge-plugin-xiaoyuan');
       if (carriesXiaoyuan && pulsarSdk === undefined) fail('PULSAR_SDK_INVALID', 'the Xiaoyuan plugin requires --pulsar-sdk');
       if (xiaoyuanEnv !== undefined || withDesktopExtensions) {
         const inspected = inspectEmployeePackage(destination);

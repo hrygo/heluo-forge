@@ -18,7 +18,7 @@
 | 交付门禁 | 只读面已对真实 dop 平台跑通、写回仅一次同值 no-op；Gitee 侧与企业 CLI 未联调，全部 NOT RUN |
 | 文档层级 | L2 阶段总结与交接；供新会话接手，不构成验收证据 |
 
-> 编制依据：2026-11-04 在本机 macOS 上，对真实企业 `dop` 平台（`dop` CLI v1.0.4）与已装插件（`@heluo/forge-devops`、`@heluo/forge-gitee` 均 0.1.0；宿主 DSH `0.2.1-rc.5`；profile `web`）做的一次端到端实测，以及合并提交 `edc1a4f` 上的 `pnpm check`（2571 通过 / 1 跳过 / 0 失败）。**文中标注 NOT RUN 的项目都没有执行过**；本文不重复设计稿，只记录现状、证据与缺口。
+> 编制依据：2026-11-04 在本机 macOS 上，对真实企业 `dop` 平台（`dop` CLI v1.0.4）与已装插件（`@heluo/forge-plugin-devops`、`@heluo/forge-plugin-gitee` 均 0.1.0；宿主 DSH `0.2.1-rc.5`；profile `web`）做的一次端到端实测，以及合并提交 `edc1a4f` 上的 `pnpm check`（2571 通过 / 1 跳过 / 0 失败）。**文中标注 NOT RUN 的项目都没有执行过**；本文不重复设计稿，只记录现状、证据与缺口。
 >
 > 关联文档：[forge-devops 设计](../design/plugins/forge-devops.md)、[dop CLI 规格](../contracts/dop-cli-spec.md)、[gh CLI 规格](../contracts/gh-cli-spec.md)、[设计索引 §2.2](../design/README.md#22-实现与验证入口)、[需求基线 §2](../requirements/requirements-baseline.md#2-范围边界唯一真源)。
 
@@ -32,7 +32,7 @@
 |---|---|---|
 | 变更清单读 | `forge_devops_query`（`change.list`，`target` 只接受 `@me`）返回 12 条、`source_revision` 形如 `dop:<12 位>`、`truncated=false` | 只证明本账号可见范围；分页与状态过滤未用真实 flag 核验 |
 | 单变更读 + 归一 | `change.read` 返回平台原始记录与归一投影，二者同时给出；`missingFields` 只列平台确实没给的字段 | 归一别名表只收录取证过的键，未取证的字段一律进 `missingFields`，不猜 |
-| 上下文卡 | `forge_devops_change_context` 产出可直接落盘的 `context.md`；承建仓库段固定降级为 `REPO_FACTS_EXTERNAL`，只给指引不给猜测 | 仓库事实归 `@heluo/forge-gitee`，devops 不产出第二个答案 |
+| 上下文卡 | `forge_devops_change_context` 产出可直接落盘的 `context.md`；承建仓库段固定降级为 `REPO_FACTS_EXTERNAL`，只给指引不给猜测 | 仓库事实归 `@heluo/forge-plugin-gitee`，devops 不产出第二个答案 |
 | 产物落盘 | `artifact_write` 五类产物（context / clarify / plan / review / report），六字段 front matter，路径逃逸拒绝 | 落在 `<repo>/.dsh-devops/<change>/`，该目录已被 `.gitignore` 忽略，不入库 |
 | 机检门禁 | clarify 检 `kind` / `basis` / 每项选项的 `pros` 与 `cons` / 推荐项必须在选项内；plan 检验收条件映射、验证方式与固定阶段模板 | 失败**零落盘**，信封平级返回逐条 `problems` / `gaps`，`detail` 仍是字符串 |
 | 写回 | `change update` 固定 argv，写后 `change view` 回读；`retry_policy: none`，未知不重放 | 默认不登记即拒绝；目标必须是本会话已读到的变更（先读后写） |

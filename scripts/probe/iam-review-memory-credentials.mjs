@@ -1,6 +1,6 @@
 // Verification-only in-memory provider. No keychain, environment or file access.
 // Keeps the real IAM plugin's atomic-storage gate intact.
-import { MemoryCredentials } from '../../packages/forge-iam/test/support/memory-credentials.mjs';
+import { MemoryCredentials } from '../../packages/forge-core-iam/test/support/memory-credentials.mjs';
 
 export const name = 'iam-review-memory-credentials';
 export function apply(ctx) {

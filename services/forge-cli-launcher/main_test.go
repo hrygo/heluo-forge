@@ -779,7 +779,7 @@ type targetFixture struct {
 }
 
 func policyPipelinePath() string {
-	return filepath.FromSlash("node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-policy/src/pipeline.mjs")
+	return filepath.FromSlash("node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-policy/src/pipeline.mjs")
 }
 
 func newTarget(t *testing.T, registry, session string) targetFixture {
@@ -790,11 +790,11 @@ func newTarget(t *testing.T, registry, session string) targetFixture {
 		profileName = "heluo-desktop"
 	}
 	profile := filepath.Join(root, "profiles", profileName)
-	enterprise := filepath.Join(profile, "node_modules", "@heluo", "forge-enterprise")
+	enterprise := filepath.Join(profile, "node_modules", "@heluo", "forge-enterprise-bundle")
 	fixture := targetFixture{
 		root: root, profile: profile, registration: filepath.Join(registry, session+".json"),
 		marker: filepath.Join(profile, ".heluo-iam-cli-target.json"), install: filepath.Join(profile, ".heluo-enterprise-install.json"),
-		entry:      filepath.Join(enterprise, "node_modules", "@heluo", "forge-iam", "bin", "heluo-forge.mjs"),
+		entry:      filepath.Join(enterprise, "node_modules", "@heluo", "forge-core-iam", "bin", "heluo-forge.mjs"),
 		activation: filepath.Join(profile, bindingActivationFile), receipt: filepath.Join(profile, bindingReceiptFile(fixtureBindingID)),
 	}
 	entryData := []byte("// synthetic IAM entry\n")

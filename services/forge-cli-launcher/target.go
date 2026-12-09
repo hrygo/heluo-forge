@@ -173,8 +173,8 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 	if err != nil || (runtime.GOOS != "windows" && nodeInfo.Mode().Perm()&0o111 == 0) {
 		return target, &targetUnavailable
 	}
-	enterprise := filepath.Join(profile, "node_modules", "@heluo", "forge-enterprise")
-	entry := filepath.Join(enterprise, "node_modules", "@heluo", "forge-iam", "bin", "heluo-forge.mjs")
+	enterprise := filepath.Join(profile, "node_modules", "@heluo", "forge-enterprise-bundle")
+	entry := filepath.Join(enterprise, "node_modules", "@heluo", "forge-core-iam", "bin", "heluo-forge.mjs")
 	for _, evidence := range []struct{ path, hash string }{
 		{filepath.Join(profile, ".heluo-enterprise-install.json"), record.InstallRecordSHA256},
 		{entry, record.EntrySHA256},
@@ -193,7 +193,7 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 		{path: filepath.Join(profile, "package.json")},
 		{path: filepath.Join(root, "cordis.patch.yml"), mayBeAbsent: true},
 		{path: filepath.Join(enterprise, "cordis.patch.yml")},
-		{path: filepath.Join(enterprise, "node_modules", "@heluo", "forge-policy", "src", "pipeline.mjs")},
+		{path: filepath.Join(enterprise, "node_modules", "@heluo", "forge-core-policy", "src", "pipeline.mjs")},
 	}
 	binding, bindingBytes, ok := activeBinding(profile, record.InstallID, requiredInputs)
 	if !ok {

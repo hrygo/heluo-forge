@@ -8,7 +8,7 @@
 
 **一句话意图**：这一页从「一张 6 项的表」变成「一张 3 行的清单」——**更安静、更短、更像宿主原生的第 N 个设置分区**。用户进来只该看到三件事：dop 在哪、gh 在哪、超时多少；正常情况下连这三行都不用碰，只看状态行那句结论就能关掉页面。删掉两段之后**不许用装饰填空**（不加插图、不加"开始配置"大按钮、不居中），留下的空白就是设计的一部分。
 
-> 本节所有数值以 `packages/forge-devops/client.js` 的**现有实现**为准（r3 文档里 13/600 的分组标题、`min-height:28px` 的文本动作、外框式分组容器都未落地）；本轮不改这些既有观感，只按删减后的结构重算。下文凡与 r3 文档冲突处，以本文件与实现为准。
+> 本节所有数值以 `packages/forge-plugin-devops/client.js` 的**现有实现**为准（r3 文档里 13/600 的分组标题、`min-height:28px` 的文本动作、外框式分组容器都未落地）；本轮不改这些既有观感，只按删减后的结构重算。下文凡与 r3 文档冲突处，以本文件与实现为准。
 
 ### 0.1 表面处理（组件类 → 可直接实现的规格）
 
@@ -119,7 +119,7 @@
 
 | 对象 | 位置 |
 |---|---|
-| `SegmentedField` 组件、`SOURCE_TYPES`、`SEGMENT_FIELDS`、`error.source` | `packages/forge-devops/client.js` |
+| `SegmentedField` 组件、`SOURCE_TYPES`、`SEGMENT_FIELDS`、`error.source` | `packages/forge-plugin-devops/client.js` |
 | `.fdv-track` / `.fdv-segment` / `.fdv-segment:hover` / `.fdv-segment-on` / `.fdv-segment:focus-visible` | `client.js` 的 `CSS` |
 | `dopEndpoint` / `ghOwner` 的 `TextField` 渲染与 `textField()` 分支 | `client.js` 的 `DevopsSection` 渲染段 |
 | i18n 键 `field.dopEndpoint`、`field.dopEndpoint.hint`、`field.ghOwner`、`field.ghOwner.hint`、`field.sourceType`、`field.sourceType.hint`、`error.endpoint`、`error.owner`、`section.connection` | `client.js` 的 `zh` / `en` |
@@ -156,16 +156,16 @@
 
 | 位置 | 现值 | 新值 |
 |---|---|---|
-| `packages/forge-devops/client.js:195` `nav` (zh) | `DevOps 变更流程` | `企业 DevOps` |
-| `packages/forge-devops/client.js:196` `title` (zh) | `DevOps 变更流程` | `企业 DevOps` |
-| `packages/forge-devops/client.js:262` `nav` (en) | `DevOps change flow` | `Enterprise DevOps` |
-| `packages/forge-devops/client.js:263` `title` (en) | `DevOps change flow` | `Enterprise DevOps` |
-| `packages/forge-devops/client.js:2` 文件头注释 | `settings.section「DevOps 变更流程」` | 同步新名（注释也属"改名全链路"，AC-1 的旧名 grep 会扫到） |
-| `packages/forge-devops/src/cli-config.mjs:95` `CLI_PAGE_HINT` | `设置 → DevOps 变更流程` | `设置 → 企业 DevOps` |
-| `packages/forge-devops/README.md:9,32,34,50,95` | 旧名 | 新名（AC-10） |
-| `packages/forge-devops/test/cli-config.test.mjs:118,356,456,461`、`test/cli-access.test.mjs:158` | 旧名断言 | 改写为新名（**改写不删除**，AC-12） |
+| `packages/forge-plugin-devops/client.js:195` `nav` (zh) | `DevOps 变更流程` | `企业 DevOps` |
+| `packages/forge-plugin-devops/client.js:196` `title` (zh) | `DevOps 变更流程` | `企业 DevOps` |
+| `packages/forge-plugin-devops/client.js:262` `nav` (en) | `DevOps change flow` | `Enterprise DevOps` |
+| `packages/forge-plugin-devops/client.js:263` `title` (en) | `DevOps change flow` | `Enterprise DevOps` |
+| `packages/forge-plugin-devops/client.js:2` 文件头注释 | `settings.section「DevOps 变更流程」` | 同步新名（注释也属"改名全链路"，AC-1 的旧名 grep 会扫到） |
+| `packages/forge-plugin-devops/src/cli-config.mjs:95` `CLI_PAGE_HINT` | `设置 → DevOps 变更流程` | `设置 → 企业 DevOps` |
+| `packages/forge-plugin-devops/README.md:9,32,34,50,95` | 旧名 | 新名（AC-10） |
+| `packages/forge-plugin-devops/test/cli-config.test.mjs:118,356,456,461`、`test/cli-access.test.mjs:158` | 旧名断言 | 改写为新名（**改写不删除**，AC-12） |
 
-- 不变：包名 `@heluo/forge-devops`、分区 id `devops`、`order: 60`、HTTP 端点 `/api/forge-devops/cli`、9 个工具名、环境变量名。
+- 不变：包名 `@heluo/forge-plugin-devops`、分区 id `devops`、`order: 60`、HTTP 端点 `/api/forge-devops/cli`、9 个工具名、环境变量名。
 - 宽度：侧栏 188px，`企业 DevOps` 13px ≈ 98px（4 全角 + 空格 + 6 半角）→ 不截断、不换行。
 
 ### 2.3 决策与被否决的方案
@@ -388,12 +388,12 @@ dop 可执行文件  [自动发现]
 
 | 位置 | 处理 | 理由 |
 |---|---|---|
-| `packages/forge-devops/src/cli-config.mjs:104` `WRAPPER_MESSAGE` | 改为「.cmd / .bat 包装脚本不能直接执行，请指向可直接执行的文件」 | AC-3 给了这句话的完整新文本，且它出现在 422 reason 与工具失败文案里；只改页面 i18n 会让同一句出现两个版本 |
-| `packages/forge-devops/src/cli-config.mjs:183` Windows 非 `.exe` 后缀句 | **保留** | 这是"Windows 上必须是 `.exe` 形态"的**规则事实**，不是对工具的称呼（PRD §10 的 `.exe` 范围口径） |
-| `packages/forge-devops/src/cli-config.mjs:95` `CLI_PAGE_HINT` | 「设置 → 企业 DevOps」 | 与 `nav`/`title` 逐字同源（AC-1） |
-| `packages/forge-devops/README.md:70` 引用的页面提示 | 同步新句 | 文档在引页面文案，不是规则本身 |
-| `packages/forge-devops/README.md:26,54,56,67` 的 `.exe` 规则说明 | **保留** | 规则事实 |
-| `packages/forge-devops/README.md` 配置项表 | 标注「3 项可在配置页设置 / 2 项仅环境变量与配置文件 / 1 项由后端推导」 | AC-10 |
+| `packages/forge-plugin-devops/src/cli-config.mjs:104` `WRAPPER_MESSAGE` | 改为「.cmd / .bat 包装脚本不能直接执行，请指向可直接执行的文件」 | AC-3 给了这句话的完整新文本，且它出现在 422 reason 与工具失败文案里；只改页面 i18n 会让同一句出现两个版本 |
+| `packages/forge-plugin-devops/src/cli-config.mjs:183` Windows 非 `.exe` 后缀句 | **保留** | 这是"Windows 上必须是 `.exe` 形态"的**规则事实**，不是对工具的称呼（PRD §10 的 `.exe` 范围口径） |
+| `packages/forge-plugin-devops/src/cli-config.mjs:95` `CLI_PAGE_HINT` | 「设置 → 企业 DevOps」 | 与 `nav`/`title` 逐字同源（AC-1） |
+| `packages/forge-plugin-devops/README.md:70` 引用的页面提示 | 同步新句 | 文档在引页面文案，不是规则本身 |
+| `packages/forge-plugin-devops/README.md:26,54,56,67` 的 `.exe` 规则说明 | **保留** | 规则事实 |
+| `packages/forge-plugin-devops/README.md` 配置项表 | 标注「3 项可在配置页设置 / 2 项仅环境变量与配置文件 / 1 项由后端推导」 | AC-10 |
 
 ### 6.4 零命中校验（范围要写清，避免 QA 按错口径判红）
 
@@ -436,6 +436,6 @@ dop 可执行文件  [自动发现]
 
 - 本文件是**设计交付**，不含实现与实测结论；`client.js` 未改。
 - **NOT RUN**：真实浏览器走查（改名可见、两段消失、`.exe` 文案、保存不回退、隐藏键仍在 patch）、窄窗截图（<700 / <520）、真实 `web` profile 重启。
-- 已核验依据：`packages/forge-devops/client.js` 的 `METRICS` / `CSS` / `zh` / `en` / `DevopsSection` 渲染段、`packages/forge-devops/src/cli-config.mjs:95,104,183`、`packages/forge-devops/README.md` 相关行、`docs/teamflow/memory.md` 的同主题约定。
+- 已核验依据：`packages/forge-plugin-devops/client.js` 的 `METRICS` / `CSS` / `zh` / `en` / `DevopsSection` 渲染段、`packages/forge-plugin-devops/src/cli-config.mjs:95,104,183`、`packages/forge-plugin-devops/README.md` 相关行、`docs/teamflow/memory.md` 的同主题约定。
 - 待实测：宿主设置面板宽度 564px 来自 r3 实测值，若宿主版本变更导致面板宽度变化，§0.6 的 501px 与"视口 ≥627 一屏"需重算（组件级断言只能覆盖结构，不能覆盖真实视口）。
 - 组件级断言（字段数=3、无段控件节点、页面文本正则、骨架行数、窄窗不溢出）由 dev/QA 在实现轮执行；本轮设计不产生测试结果。

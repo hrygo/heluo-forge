@@ -44,9 +44,9 @@ const API = 'https://api.github.test';
 const SCRIPT = fileURLToPath(new URL('../scripts/extract-plugin-assets.mjs', import.meta.url));
 
 const EMPLOYEE_ZIP = 'heluo-forge-employee-assets.zip';
-const ENTERPRISE_TARBALL = 'heluo-forge-enterprise-1.2.3-corp.1.tgz';
-const ENGINEERING_TARBALL = 'heluo-forge-engineering-0.1.0.tgz';
-const IAM_TARBALL = 'heluo-forge-iam-1.2.3-corp.1.tgz';
+const ENTERPRISE_TARBALL = 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz';
+const ENGINEERING_TARBALL = 'heluo-forge-engineering-bundle-0.1.0.tgz';
+const IAM_TARBALL = 'heluo-forge-core-iam-1.2.3-corp.1.tgz';
 const tarballOf = (name, version = '1.2.3-corp.1') =>
   writeBundleTarball([{ path: 'package.json', body: `${JSON.stringify({ name, version }, null, 2)}\n` }]);
 const ENTERPRISE_BYTES = tarballOf(ENTERPRISE_ENTRY);
@@ -376,19 +376,19 @@ test('a tarball is published only where the employee manifest declares it', () =
     schema: 'heluo-employee-package/1',
     packages: [
       { file: `enterprise-plugin/${ENTERPRISE_TARBALL}`, name: ENTERPRISE_ENTRY, sha256: 'a'.repeat(64) },
-      { file: `enterprise-plugin/${ENTERPRISE_TARBALL}`, name: '@heluo/forge-engineering', sha256: 'b'.repeat(64) },
+      { file: `enterprise-plugin/${ENTERPRISE_TARBALL}`, name: '@heluo/forge-engineering-bundle', sha256: 'b'.repeat(64) },
     ],
   });
   // No install unit at all: nothing here may be published.
-  broken({ schema: 'heluo-employee-package/1', packages: [{ file: `engineering-plugin/${ENGINEERING_TARBALL}`, name: '@heluo/forge-engineering', sha256: 'a'.repeat(64) }] });
+  broken({ schema: 'heluo-employee-package/1', packages: [{ file: `engineering-plugin/${ENGINEERING_TARBALL}`, name: '@heluo/forge-engineering-bundle', sha256: 'a'.repeat(64) }] });
 });
 
 test('a package outside the distribution boundary is not exported', async (t) => {
   const root = directory(t);
-  const iamBytes = tarballOf('@heluo/forge-iam');
+  const iamBytes = tarballOf('@heluo/forge-core-iam');
   const iam = {
     role: 'enterprise',
-    name: '@heluo/forge-iam',
+    name: '@heluo/forge-core-iam',
     version: '1.2.3-corp.1',
     file: `enterprise-plugin/${IAM_TARBALL}`,
     sha256: sha256(iamBytes),
@@ -397,7 +397,7 @@ test('a package outside the distribution boundary is not exported', async (t) =>
   const github = fakeGitHub({ releases: [draftWith(bytes)] });
   const output = join(root, 'upload');
 
-  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'PACKAGE_UNEXPECTED', /@heluo\/forge-iam is not a standalone asset/u);
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'PACKAGE_UNEXPECTED', /@heluo\/forge-core-iam is not a standalone asset/u);
   assert.equal(publishesNothing(output), true);
 });
 
@@ -424,7 +424,7 @@ test('the neutral engineering extension is published when the package carries it
   const engineeringBytes = tarballOf(ENGINEERING_ENTRY, '0.1.0');
   const engineering = {
     role: 'engineering',
-    name: '@heluo/forge-engineering',
+    name: '@heluo/forge-engineering-bundle',
     version: '0.1.0',
     file: `engineering-plugin/${ENGINEERING_TARBALL}`,
     sha256: sha256(engineeringBytes),
@@ -440,7 +440,7 @@ test('the neutral engineering extension is published when the package carries it
 test('a tarball whose own package.json disagrees with the manifest is refused', async (t) => {
   // The manifest and the digest agree — this is a hand-built package, and the
   // manifest inside it is the attacker's. Only the tarball's own name catches it.
-  const iamBytes = tarballOf('@heluo/forge-iam');
+  const iamBytes = tarballOf('@heluo/forge-core-iam');
   const mislabelled = {
     role: 'enterprise',
     name: ENTERPRISE_ENTRY,
@@ -453,7 +453,7 @@ test('a tarball whose own package.json disagrees with the manifest is refused', 
   const github = fakeGitHub({ releases: [draftWith(bytes)] });
   const output = join(root, 'upload');
 
-  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'PACKAGE_NAME_MISMATCH', /contains @heluo\/forge-iam, the manifest declares @heluo\/forge-enterprise/u);
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'PACKAGE_NAME_MISMATCH', /contains @heluo\/forge-core-iam, the manifest declares @heluo\/forge-enterprise-bundle/u);
   assert.equal(publishesNothing(output), true);
 });
 
@@ -633,7 +633,7 @@ test('a tarball published under a name the uploader would not recognise is refus
   const renamed = 'engineering-bundle.tgz';
   const engineering = {
     role: 'engineering',
-    name: '@heluo/forge-engineering',
+    name: '@heluo/forge-engineering-bundle',
     version: '0.1.0',
     file: `engineering-plugin/${renamed}`,
     sha256: sha256(engineeringBytes),
@@ -643,7 +643,7 @@ test('a tarball published under a name the uploader would not recognise is refus
   const github = fakeGitHub({ releases: [draftWith(bytes)] });
   const output = join(root, 'upload');
 
-  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'ASSET_NAME_INVALID', /is not the name this package publishes under \(heluo-forge-engineering-0\.1\.0\.tgz\)/u);
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'ASSET_NAME_INVALID', /is not the name this package publishes under \(heluo-forge-engineering-bundle-0\.1\.0\.tgz\)/u);
   assert.equal(publishesNothing(output), true);
 });
 
@@ -695,7 +695,7 @@ test('a tarball with two manifests is refused, whatever the first one says', (t)
   // The first manifest passes, the second contradicts it; extractors disagree on
   // which duplicate wins, so the archive is refused rather than interpreted.
   const honest = gunzipSync(tarballOf(ENTERPRISE_ENTRY));
-  const liar = gunzipSync(tarballOf('@heluo/forge-iam'));
+  const liar = gunzipSync(tarballOf('@heluo/forge-core-iam'));
   const entry = liar.subarray(0, liar.length - 1024);
   const doubled = gzipSync(Buffer.concat([honest.subarray(0, honest.length - 1024), entry, Buffer.alloc(1024)]));
 

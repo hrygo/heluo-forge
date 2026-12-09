@@ -20,9 +20,9 @@ r14 夹已产出 PRD/DESIGN/TECHNICAL/QA-REPORT/ACCEPTANCE。其验收记录结�
 ### 1.2 本轮现状自查（2026-11-06，只读核验）
 
 - 本机：`DSH_HOME=<profile 根目录>`，日常 profile 为 `desktop`；`dsh` 在 PATH（`dsh --help`：`dsh [--profile] <name>` 启动、`dsh plugin --profile <name> <pnpm-args>` 管理插件，转发到 profile 目录的 pnpm）；`desktop` 的 `dsh.profile.bundles` 共 18 项，**不含任何 `@heluo/*`**，即日常 profile 尚未装过本仓插件。安装发生在工作区之外，流水线子代理权限被钉死在会话工作区，**只能由主 agent 执行**。
-- 仓库已有正确挂载样本：[forge-devops client](<../../../packages/forge-devops/client.js>) `:1000-1013` 使用两段式 `ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'devops', order: 60, ... }))`；[forge-iam client](<../../../packages/forge-iam/client.js>) `:4031-4047` 同法注册 `settings.launcher` / `settings.section` / `shell.overlay`。`register.name` 必须是槽位名本身，插件标识放 `id`。
-- [forge-gitee 清单](<../../../packages/forge-gitee/package.json>) 当前无 `client.js`、无 `dsh.client`、`files` 不含客户端产物 → Gitee 的本机差异配置页若要做，必须新增 client 半；`packages/*/package.json` 目前**全部没有** `peerDependencies`；两个 client 通过 `window.__ModuleLoader__.load({ id, factory(require) })` 与 `require('react')` 取宿主模块。
-- [forge-enterprise](<../../../packages/forge-enterprise/package.json>) 是默认安装单元（企业组合包，无 client 半）；[构建脚本](<../../../scripts/build-enterprise-bundle.mjs>) 在构建期闭包 workspace 依赖（ADR-12/#37），产物为 `artifacts/tarballs/*.tgz`，源码清单保留 `workspace:*` 是仓库约定。
+- 仓库已有正确挂载样本：[forge-devops client](<../../../packages/forge-plugin-devops/client.js>) `:1000-1013` 使用两段式 `ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'devops', order: 60, ... }))`；[forge-iam client](<../../../packages/forge-core-iam/client.js>) `:4031-4047` 同法注册 `settings.launcher` / `settings.section` / `shell.overlay`。`register.name` 必须是槽位名本身，插件标识放 `id`。
+- [forge-gitee 清单](<../../../packages/forge-plugin-gitee/package.json>) 当前无 `client.js`、无 `dsh.client`、`files` 不含客户端产物 → Gitee 的本机差异配置页若要做，必须新增 client 半；`packages/*/package.json` 目前**全部没有** `peerDependencies`；两个 client 通过 `window.__ModuleLoader__.load({ id, factory(require) })` 与 `require('react')` 取宿主模块。
+- [forge-enterprise](<../../../packages/forge-enterprise-bundle/package.json>) 是默认安装单元（企业组合包，无 client 半）；[构建脚本](<../../../scripts/build-enterprise-bundle.mjs>) 在构建期闭包 workspace 依赖（ADR-12/#37），产物为 `artifacts/tarballs/*.tgz`，源码清单保留 `workspace:*` 是仓库约定。
 - 证据界限：[Demo](<../../../demos/enterprise-settings/README.md>) 的三账号、维护者开关、公共版本计数与“应用清空个人连接”均为内存 fixture，不得进入正式实现；[核验记录](<../../../demos/enterprise-settings/verification/README.md>) 的历史 `2726/2723/2/1` 只作对照，本轮必须复跑并给真实数字；旧记录中的宿主版本不得当作当前环境版本。
 - 工作区：分支 `feat/plugin-workflow`，HEAD `0db3c65`（已同步 main `a1d7263`）；未提交改动包含原 Demo、版本检查器修正与探查脚本（见 §7.1），必须原样保留。
 
@@ -72,8 +72,8 @@ AC 编号仅在本任务夹内有效。P0 项未达成即不可验收。
 | 编号 | 优先级 | 可测试验收标准 |
 |---|---|---|
 | AC-13 | P1 | 入口位于既有设置壳（`settings.section`），不以独立网页或 Demo 入口交付；新分区 `id` 与 `order` 固定并在技术阶段记录；键盘可达全部操作，异步状态经 aria-live 播报；中英文键语义一致；旧“设置 → 企业 DevOps”入口保持可用，不出现死链，不出现第二套身份入口。 |
-| AC-14 | P0 | 宿主半加载入口：承载包目录下存在 `cordis.patch.yml` 且 `dsh.bundle.patch` 指向它，该文件列入 `files`；`insert:` 行 `name` 与 `package.json#name` 逐字相同（`@heluo/forge-devops`，Gitee 若新增 UI 则为 `@heluo/forge-gitee`），不得写子路径；`dsh --profile <独立> --dump-config` 中该条目出现，且启动日志无 `entry not found`、无 `did not activate`。 |
-| AC-15 | P0 | client 半：`package.json#dsh.client` 的字段集合与同仓样本 [forge-devops 清单](<../../../packages/forge-devops/package.json>) 逐字段一致（`platform`/`immediately`/`inject` 等键名集合一致，`inject` 列表可按实际模块不同）；交付的 client 产物非空且含本包 id 特征串；Gitee 的 UI 必须由 Gitee 自己的 client 半承载，不得跨包导入源码或仅由 DevOps 分区代管。 |
+| AC-14 | P0 | 宿主半加载入口：承载包目录下存在 `cordis.patch.yml` 且 `dsh.bundle.patch` 指向它，该文件列入 `files`；`insert:` 行 `name` 与 `package.json#name` 逐字相同（`@heluo/forge-plugin-devops`，Gitee 若新增 UI 则为 `@heluo/forge-plugin-gitee`），不得写子路径；`dsh --profile <独立> --dump-config` 中该条目出现，且启动日志无 `entry not found`、无 `did not activate`。 |
+| AC-15 | P0 | client 半：`package.json#dsh.client` 的字段集合与同仓样本 [forge-devops 清单](<../../../packages/forge-plugin-devops/package.json>) 逐字段一致（`platform`/`immediately`/`inject` 等键名集合一致，`inject` 列表可按实际模块不同）；交付的 client 产物非空且含本包 id 特征串；Gitee 的 UI 必须由 Gitee 自己的 client 半承载，不得跨包导入源码或仅由 DevOps 分区代管。 |
 | AC-16 | P0 | UI 挂载点写法必须是 `ctx.slots.inject('<slot>', () => ctx.slots.register({ name: '<同一 slot 字串>', id: '<本插件标识>', order: N }, Component))`：`inject` 参数与 `register.name` 逐字相同且取自宿主槽位名（本轮为 `settings.section`），插件自身标识只放 `id`。端到端判据：装进独立 profile 并启动宿主后，设置页真实出现该分区（截图或 aria 快照为证）；单测、静态检查通过不能替代该证据。 |
 | AC-17 | P0 | 分发闭包：`files` 数组覆盖 `main` 入口、client 产物、`cordis.patch.yml`、locale 与 README；`npm pack --dry-run --json` 实测每个声明项进包，`test/`、`coverage/`、`node_modules/`、`*.test.mjs` 不进包。安装单元（`build-enterprise-bundle` 产物及 tarball 内 `package.json`）全文 `grep workspace:` 零命中（源码清单的 `workspace:*` 由构建期闭包，属 ADR-12/#37 约定，不要求源码放弃）；装进独立 profile 时 pnpm 不报本地协议错误。 |
 | AC-18 | P0 | 宿主运行期依赖：产物若通过 `require('react')` 或 `@deepseek-ai/*` 取宿主模块，须在 `peerDependencies` + `peerDependenciesMeta.optional` 声明，或给出“宿主模块表不要求声明”的实测依据（写明宿主版本与来源）；不得把宿主模块写成普通 `dependencies`。装载安全：宿主入口与 client 产物各做一次模块加载检查（ESM 用 `node --input-type=module -e "await import('<路径>')"`，client 产物按其实际加载方式检查），退出码 0、顶层不抛错；宿主入口依赖注入时以宿主内启动日志无异常为补充证据。 |
@@ -124,13 +124,13 @@ P0：AC-1～12、14～20（唯一身份、状态真实、配置可写可留、�
 
 ### 7.3 安装（由主 agent 执行；子代理无法写工作区之外）
 
-1. 构建安装单元：`node scripts/build-enterprise-bundle.mjs`（默认企业组合包）与承载 UI 的包（`@heluo/forge-devops`，Gitee 若新增 client 则为 `@heluo/forge-gitee`）各自的闭包产物；记录 tarball 路径、版本、字节数与包内文件清单。禁止手工改 tarball。
+1. 构建安装单元：`node scripts/build-enterprise-bundle.mjs`（默认企业组合包）与承载 UI 的包（`@heluo/forge-plugin-devops`，Gitee 若新增 client 则为 `@heluo/forge-plugin-gitee`）各自的闭包产物；记录 tarball 路径、版本、字节数与包内文件清单。禁止手工改 tarball。
 2. 装入独立 profile（首次使用自动初始化）：`dsh plugin --profile heluo-r15-uat add ./artifacts/tarballs/<pkg>-<version>.tgz`（相对路径，不加 `file:`），期望 exit 0；随后 `dsh --profile heluo-r15-uat --dump-config | grep -A2 "id: heluo-"` 确认条目存在。
 3. 启动并检查：`dsh --profile heluo-r15-uat`（app 参数以 `dsh web --help` 实测为准，端口避开日常实例 58260）→ 启动日志出现该插件、无 `entry not found`/`did not activate`；设置页真实出现“企业研发”分区。
 
 ### 7.4 回滚（装之前先可读；失败立即执行）
 
-1. `dsh plugin --profile heluo-r15-uat remove @heluo/forge-devops`（包名从产物 `package.json` 读，不写死；Gitee 同理逐包 remove）。
+1. `dsh plugin --profile heluo-r15-uat remove @heluo/forge-plugin-devops`（包名从产物 `package.json` 读，不写死；Gitee 同理逐包 remove）。
 2. 清理补丁层残留：`node scripts/uninstall-devops.mjs --profile heluo-r15-uat`（只删本插件写入的条目，其余逐字保留）；若该命令不覆盖新增条目，则按精确 `id` 手工删除并回显删除区间。
 3. 终极恢复：独立 profile 为一次性环境，可直接删除 `$DSH_HOME/profiles/heluo-r15-uat`；日常 profile `desktop` 不在操作范围。回滚命令与结果写入交付说明。
 

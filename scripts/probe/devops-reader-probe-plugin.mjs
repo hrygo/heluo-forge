@@ -1,5 +1,5 @@
 /**
- * 探针用只读适配器：把 `devopsReader` 服务提供给 `@heluo/forge-devops`。
+ * 探针用只读适配器：把 `devopsReader` 服务提供给 `@heluo/forge-plugin-devops`。
  *
  * 它只做一件事——每次被调用就往 `PROBE_READER_LOG` 追加一行 `{action, target}`，
  * 并返回带 `source_revision` 的结构化事实。日志文件是"调用真的穿过了策略门禁、

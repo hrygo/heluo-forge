@@ -15,8 +15,8 @@ const REPO = 'corp-example/heluo-forge';
 const API = 'https://api.github.test';
 const RELEASE = `/repos/${REPO}/releases`;
 const EMPLOYEE = 'heluo-forge-employee-assets.zip';
-const ENTERPRISE = 'heluo-forge-enterprise-1.2.3-corp.1.tgz';
-const ENGINEERING = 'heluo-forge-engineering-1.2.3.tgz';
+const ENTERPRISE = 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz';
+const ENGINEERING = 'heluo-forge-engineering-bundle-1.2.3.tgz';
 const SITE = 'heluo-forge-site-v1.2.3.zip';
 const SITE_RECEIPT = 'heluo-forge-site-v1.2.3.receipt.json';
 const BLOCKMAP = 'heluo-forge-enterprise-1.2.3-setup-x64.exe.blockmap';
@@ -58,7 +58,7 @@ function fakeDraft({ restricted = false, engineering = true, site = !restricted,
   const pluginFiles = roles.map((role) => {
     const fileName = role === 'enterprise' ? ENTERPRISE : ENGINEERING;
     const asset = add(fileName, `${role} tgz fixture`);
-    return { role, name: `@heluo/forge-${role}`, version: role === 'enterprise' ? '1.2.3-corp.1' : '1.2.3', file: `${role}-plugin/${fileName}`, sha256: asset.digest.slice(7) };
+    return { role, name: `@heluo/forge-${role}-bundle`, version: role === 'enterprise' ? '1.2.3-corp.1' : '1.2.3', file: `${role}-plugin/${fileName}`, sha256: asset.digest.slice(7) };
   });
   const archive = writeZip([{
     path: 'heluo-forge-employee-assets/employee-manifest.json',
@@ -263,7 +263,7 @@ test('final direct read fails when a required release asset changes during recei
     ['RELEASE_MISMATCH', ({ release }) => { release.id = 8; }],
     ['RELEASE_MISMATCH', ({ release }) => { release.tag_name = 'v1.2.4'; }],
     ['RELEASE_PUBLISHED', ({ release }) => { release.draft = false; }],
-    ['ASSET_UNEXPECTED', (fixture) => fixture.add('heluo-forge-engineering-1.2.2.tgz', 'stale engineering')],
+    ['ASSET_UNEXPECTED', (fixture) => fixture.add('heluo-forge-engineering-bundle-1.2.2.tgz', 'stale engineering')],
   ]) {
     await assert.rejects(changeAsLastReceiptIsRead(fakeDraft(), change), { code });
   }

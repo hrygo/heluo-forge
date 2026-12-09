@@ -26,11 +26,11 @@ import {
 } from './patch-layer-blocks.mjs';
 
 /** 本插件的包名；与清单 `name`、补丁层 `name` 同源。 */
-export const PLUGIN_NAME = '@heluo/forge-devops';
+export const PLUGIN_NAME = '@heluo/forge-plugin-devops';
 
 /**
  * 补丁层里可能代表「本插件」的条目身份（精确相等，AC-15：禁止前缀/正则模糊匹配）。
- * 配置页写 `id: forge-devops`；手写成包根名时是 `@heluo/forge-devops`。
+ * 配置页写 `id: forge-devops`；手写成包根名时是 `@heluo/forge-plugin-devops`。
  */
 export const ENTRY_IDS = Object.freeze(['forge-devops', PLUGIN_NAME]);
 

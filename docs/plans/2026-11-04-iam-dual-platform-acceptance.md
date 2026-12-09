@@ -20,7 +20,7 @@
 
 > 编制依据：2026-11-04 对 #123 正文、PLAN-011 M5 与既有 `pnpm check`、组合探针结果的核对。§3 保留当时的 NOT RUN / BLOCKED 状态；文档存在不构成验收证据。
 >
-> 关联文档：[IAM 接入设计](<../design/plugins/forge-iam.md>)、[凭据包说明](../../packages/forge-credentials-keychain/README.md)、[机密客户端隔离契约](../contracts/iam-client-auth-isolated.md)、[多端凭据存储方案](<2026-11-03-credential-multiplatform.md>)、[实施计划](<2026-11-04-iam-issues-implementation.md>)、[开发与验收约定](<../engineering/development-conventions.md>)。
+> 关联文档：[IAM 接入设计](<../design/plugins/forge-iam.md>)、[凭据包说明](../../packages/forge-core-credentials-keychain/README.md)、[机密客户端隔离契约](../contracts/iam-client-auth-isolated.md)、[多端凭据存储方案](<2026-11-03-credential-multiplatform.md>)、[实施计划](<2026-11-04-iam-issues-implementation.md>)、[开发与验收约定](<../engineering/development-conventions.md>)。
 
 本矩阵沿用 2026-11-04 的结果，以下判据已按现行设计修订，不能把旧结果直接当作新判据的执行证据。后续 [issue #303](https://github.com/hrygo/heluo-forge/issues/303) 汇总插件在 Windows、麒麟、UOS、macOS 多机真测，但文件权限、重启、用户隔离及恢复等专项的具体 SHA、环境与逐项证据仍待梳理，不能自动映射为本表 PASS；[issue #304](https://github.com/hrygo/heluo-forge/issues/304) 的网关契约验证尚未关闭。
 
@@ -50,7 +50,7 @@
 
 | ID | 用例 | 判定依据 | 结果 | 证据 |
 |---|---|---|---|---|
-| A-01 | 从实际安装的私版完成机密客户端预置和浏览器新登录 | 按[管理员预置指南](../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)预置并核对绑定，和 IAM 登记一致；视图 `signedIn=true`，主体与 IAM 一致 | NOT RUN | |
+| A-01 | 从实际安装的私版完成机密客户端预置和浏览器新登录 | 按[管理员预置指南](../../packages/forge-core-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)预置并核对绑定，和 IAM 登记一致；视图 `signedIn=true`，主体与 IAM 一致 | NOT RUN | |
 | A-02 | 首轮正常计划续期 | 授权码换票与刷新均使用同一登记方法；日志出现 `refresh-committed`，会话保持 `ready`，新授权可用 | NOT RUN | [issue #408](https://github.com/hrygo/heluo-forge/issues/408#issuecomment-7034227656) 事故 401 发生在刷新令牌校验前 |
 | A-03 | 退出登录 | 本地立即停止企业调用，视图回到未登录 | NOT RUN | |
 | A-04 | 重启应用后恢复会话 | 不要求重新登录，或按设计明确要求 | NOT RUN | |

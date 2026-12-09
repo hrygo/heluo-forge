@@ -22,9 +22,9 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dsh = process.env.DSH_BIN ?? 'dsh';
-const bundlePatch = resolve(here, '../../packages/forge-enterprise/cordis.patch.yml');
+const bundlePatch = resolve(here, '../../packages/forge-enterprise-bundle/cordis.patch.yml');
 // 与回灌检测同源：官方行清单只维护一处，避免新增行被静默漏检。
-const { OFFICIAL_ROWS: officialRows } = await import('../../packages/forge-enterprise/src/reflow.mjs');
+const { OFFICIAL_ROWS: officialRows } = await import('../../packages/forge-enterprise-bundle/src/reflow.mjs');
 // 官方行之外、必须活下来的行：界面外壳与设置、模型选择、以及被禁用的账户 UI 之外的基础行。
 const survivorPatterns = [
   /^ui-/u,

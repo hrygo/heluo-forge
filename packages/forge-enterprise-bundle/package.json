@@ -1,0 +1,54 @@
+{
+  "name": "@heluo/forge-enterprise-bundle",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Universal enterprise identity, AI gateway, model catalog, and encrypted keychain base bundle for DeepSeek Harness",
+  "icon": "./icon.svg",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@heluo/forge-core-brand": "workspace:*",
+    "@heluo/forge-core-credentials-keychain": "workspace:*",
+    "@heluo/forge-core-iam": "workspace:*",
+    "@heluo/forge-core-policy": "workspace:*"
+  },
+  "bundledDependencies": [
+    "@heluo/forge-core-brand",
+    "@heluo/forge-core-credentials-keychain",
+    "@heluo/forge-core-iam",
+    "@heluo/forge-core-policy"
+  ],
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./compaction-defaults": "./src/compaction-defaults.mjs",
+    "./compaction-defaults/icon": "./icon.svg",
+    "./managed-plugins": "./src/managed-plugins.mjs",
+    "./managed-plugins/icon": "./icon.svg",
+    "./package.json": "./package.json",
+    "./reflow": "./src/reflow.mjs",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "src",
+    "locale",
+    "docs",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "forgeEnterprise": {
+    "contractVersion": 1
+  }
+}

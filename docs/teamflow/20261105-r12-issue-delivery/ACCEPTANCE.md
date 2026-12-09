@@ -47,8 +47,8 @@
 ## 4. M3 架构一致性与质量底线
 
 - **符合部分**：新增独立快照模块，Gitee 入口装配、工具枚举单源；快照使用现有 runner.runGit，未发现第二份子进程执行器或安全包装。Skill 新入口复用既有装配器，而不是另造加载器。
-- **显著契约漂移**：蓝图要求 [skills.mjs](../../../packages/forge-engineering/src/skills.mjs) 第 `239-269` 行 贯通 resourceBase 并兼容真实 lookup；实际摘要缺 source/resourceBase，仍只实现 get(name)。[新入口](../../../packages/forge-engineering/src/issue-delivery-skill.mjs) 第 `49-65` 行 传 root 不等于宿主 candidate 带资源根。D-1/D-2 已破坏发现与读取主路径。
-- **发行结构未闭合**：技术方案 §4.2 要求企业依赖三扩五；[清单](../../../packages/forge-enterprise/package.json) 第 `13-22` 行 与 [补丁](../../../packages/forge-enterprise/cordis.patch.yml) 第 `48-70` 行 未落实。安装企业组合不能提供所需研发读面，D-3 不是可延期的文字优化。
+- **显著契约漂移**：蓝图要求 [skills.mjs](../../../packages/forge-engineering-bundle/src/skills.mjs) 第 `239-269` 行 贯通 resourceBase 并兼容真实 lookup；实际摘要缺 source/resourceBase，仍只实现 get(name)。[新入口](../../../packages/forge-engineering-bundle/src/issue-delivery-skill.mjs) 第 `49-65` 行 传 root 不等于宿主 candidate 带资源根。D-1/D-2 已破坏发现与读取主路径。
+- **发行结构未闭合**：技术方案 §4.2 要求企业依赖三扩五；[清单](../../../packages/forge-enterprise-bundle/package.json) 第 `13-22` 行 与 [补丁](../../../packages/forge-enterprise-bundle/cordis.patch.yml) 第 `48-70` 行 未落实。安装企业组合不能提供所需研发读面，D-3 不是可延期的文字优化。
 - **准入顺序偏离**：机器蓝图与技术方案只释放 T0，M1 未通过；实际已产生 T1/T2/T3 部分实现，未见解除记录。代码可保留供返工，但不能借局部测试倒推完整实施准入成立。
 - QA 提及两处 NO_WORKSPACE 原因码字面量重复，为低优先级收敛项，不是主阻断。整体属于显著结构偏离及主路径破坏，M3 不通过。
 
@@ -60,7 +60,7 @@
 |---|---|---|---|
 | E1 | `node logs/teamflow/tf-mw39rd97-pmo6is/scripts/qa-r12-skill-host.mjs` | exit 1，4 个断言失败；list 缺 source；get(candidate) 为 undefined，get(name) 可用 | 本轮 host-execution，直接导入真实 rc.5 SkillRegistry/Context，不是最终 tarball 安装验收；检查器由宿主归档，非项目交付物。 |
 | E2 | `pnpm check`；`git diff --check` | 总门禁 exit 1，停在 docs：PRD 含 host-specific absolute path；diff exit 0 | 本轮 local-execution，18:32:57 起；后续仓库/打包/版本/全量测试未由此次串行门禁执行。未改授权引文、未加检查器豁免。 |
-| E3 | 定点读清单、补丁、provider、新入口；检索 Gitee README 工具数 | 确认 D-1/D-2/D-3 与旧工具数仍存在 | 本轮 repository-source，定位见 §4 与 [Gitee README](<../../../packages/forge-gitee/README.md#L46-L61>)。 |
+| E3 | 定点读清单、补丁、provider、新入口；检索 Gitee README 工具数 | 确认 D-1/D-2/D-3 与旧工具数仍存在 | 本轮 repository-source，定位见 §4 与 [Gitee README](<../../../packages/forge-plugin-gitee/README.md#L46-L61>)。 |
 | E4 | `createGiteeSnapshotReader({runner:createGiteeRunner({env:process.env})}).read(process.cwd())`；`git check-ignore logs/teamflow/tf-mw39rd97-pmo6is/state/acceptance.json` | 快照 succeeded，双采样与版本见 §2；日志路径被忽略 | 本轮 local-execution，快照时刻 18:33:13.314；使用 node --input-type=module -e 导入现有真实 runner，不用 fixture，不调用远端。 |
 | E5 | QA 历史 node --test、主路径探针、安装演练与包检查 | 2718/2717/0/1；主路径 5 通过/2 失败；演练 24/24 但按 name 调用，存在假绿 | [QA 报告 §4](<QA-REPORT.md#4-用例与结果>) 原始记录，本阶段未重跑，不升级为当前全量通过或企业实测。 |
 

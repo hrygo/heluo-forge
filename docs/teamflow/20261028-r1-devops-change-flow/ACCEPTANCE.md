@@ -1,6 +1,6 @@
 # 验收报告 — forge-devops 系统变更全流程（20261028-r1）
 
-> 验收对象：`packages/forge-devops`（@heluo/forge-devops 0.1.0）+ 仓库级闭包/门禁改动 ｜ 任务夹：docs/teamflow/20261028-r1-devops-change-flow/ ｜ 分支 `feat/devops-change-flow` ｜ 日期 2026-10-28 ｜ 验收依据：PRD.md 的 23 条 AC、TECHNICAL.md、架构蓝图（M3 门禁）
+> 验收对象：`packages/forge-plugin-devops`（@heluo/forge-plugin-devops 0.1.0）+ 仓库级闭包/门禁改动 ｜ 任务夹：docs/teamflow/20261028-r1-devops-change-flow/ ｜ 分支 `feat/devops-change-flow` ｜ 日期 2026-10-28 ｜ 验收依据：PRD.md 的 23 条 AC、TECHNICAL.md、架构蓝图（M3 门禁）
 
 ## 1. 结论
 
@@ -10,13 +10,13 @@
 
 | 命令 | 结果 |
 |---|---|
-| `cd packages/forge-devops && node --test "test/*.test.mjs"` | 290 pass / 0 fail，exit 0 |
+| `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | 290 pass / 0 fail，exit 0 |
 | `pnpm check`（仓库根） | 1076 pass / 0 fail，exit 0（docs/repo/tarball/version 全绿） |
 | `node logs/teamflow/<runId>/scripts/qa-mainpath-probe.mjs` | 14/14 ok，exit 0 |
 | `bash logs/teamflow/<runId>/scripts/install-load-probe.sh` | `PASS install+load`，exit 0 |
 | `bash logs/teamflow/<runId>/scripts/probe-strength.sh` | `STRENGTH ok`（删 catalog 注入后 `boot_err=2`，见 §4） |
 | 临时 `DSH_HOME` + `dsh plugin --profile qa add/remove <闭包 tarball>` | add/remove 均 exit 0；`dependencies`+`bundles` 出现→清除 |
-| `dsh --profile web --patch packages/forge-devops/cordis.patch.yml --dump-config` | exit 0，含 `id: heluo-policy` / `id: forge-devops` |
+| `dsh --profile web --patch packages/forge-plugin-devops/cordis.patch.yml --dump-config` | exit 0，含 `id: heluo-policy` / `id: forge-devops` |
 | `npm pack --dry-run --json`（包目录） | 22 文件，含 `cordis.patch.yml`、`README.md`、19 个 `src/*.mjs` |
 | `node scripts/check-bundle-tarballs.mjs` | `bundles: 7 packed, 146 files`，exit 0 |
 | `git diff --check` / `git status --porcelain` | exit 0 / 50 项未提交（交付未提交） |
@@ -27,13 +27,13 @@
 
 | AC | 判据（PRD 摘要） | 验收证据 | 结论 |
 |---|---|---|---|
-| AC-1 | 补丁层用包根名、dump 可见 id | 补丁层第一条 `insert` 为 `heluo-policy`、第二条为 `forge-devops`（`name: '@heluo/forge-devops'`）；组合 `--dump-config` exit 0 可见两 id。注：真实 profile 现存 UAT 段会使 `id: forge-devops` 出现两次，真机安装前须先删（§6） | PASS |
+| AC-1 | 补丁层用包根名、dump 可见 id | 补丁层第一条 `insert` 为 `heluo-policy`、第二条为 `forge-devops`（`name: '@heluo/forge-plugin-devops'`）；组合 `--dump-config` exit 0 可见两 id。注：真实 profile 现存 UAT 段会使 `id: forge-devops` 出现两次，真机安装前须先删（§6） | PASS |
 | AC-2 | 分发白名单 | `files: ["src","cordis.patch.yml","README.md"]`；`npm pack --dry-run --json` 22 文件含上述全部 | PASS |
-| AC-3 | 依赖协议不含 `workspace:` | 闭包 tarball `dependencies: {"@heluo/forge-policy":"0.1.0"}`，包内 `node_modules/@heluo/forge-policy` 在位；`check-bundle-tarballs` 7 包 / 146 文件 ok | PASS |
+| AC-3 | 依赖协议不含 `workspace:` | 闭包 tarball `dependencies: {"@heluo/forge-core-policy":"0.1.0"}`，包内 `node_modules/@heluo/forge-core-policy` 在位；`check-bundle-tarballs` 7 包 / 146 文件 ok | PASS |
 | AC-4 | 宿主依赖走 optional peer | 本包无 `peerDependencies`、无宿主 bare import（静态扫描 0），`dependencies` 仅策略闭包 → 判据 N/A（无宿主运行期依赖） | PASS（N/A 成立） |
 | AC-5 | 产物与源码同步 | 真实 `npm pack` 解开后 19/19 个 `src/*.mjs` 与工作树 sha256 一致（分发即源码，无陈旧 `lib`） | PASS |
-| AC-6 | 装载安全 | `node --input-type=module -e "import('./packages/forge-devops/src/index.mjs')"` exit 0（30 个导出）；顶层不访问 `ctx`/env（静态）。注：入口为 ESM（`type: module`），`require()` 不适用，判据以 import 等价实现 | PASS |
-| AC-7 | 真实装入 | 隔离 profile：`dsh plugin --profile qa add` exit 0 → `dependencies` 含 `@heluo/forge-devops`、`dsh.profile.bundles` 含包名；真实 web profile 未写入（属主 agent，前置：删 UAT 段） | 隔离 PASS / 真机待人工 |
+| AC-6 | 装载安全 | `node --input-type=module -e "import('./packages/forge-plugin-devops/src/index.mjs')"` exit 0（30 个导出）；顶层不访问 `ctx`/env（静态）。注：入口为 ESM（`type: module`），`require()` 不适用，判据以 import 等价实现 | PASS |
+| AC-7 | 真实装入 | 隔离 profile：`dsh plugin --profile qa add` exit 0 → `dependencies` 含 `@heluo/forge-plugin-devops`、`dsh.profile.bundles` 含包名；真实 web profile 未写入（属主 agent，前置：删 UAT 段） | 隔离 PASS / 真机待人工 |
 | AC-8 | 装入后真实加载 | 隔离启动无 `did not activate` / `POLICY_ACTION_UNREGISTERED`；`patch-mount.test.mjs` 3/3（9 工具、门禁放行、审计落账）；`dump-config` 含 id；rc.2 实测、rc.3 `NOT RUN`；真实重启未做（§6） | 隔离 PASS / 真机待人工 |
 | AC-9 | 安装带回滚 | 隔离 `dsh plugin --profile qa remove` exit 0，`dependencies`/`bundles` 均清除；真机回滚步骤（remove + bundles 摘除 + UAT 段恢复，备份 `.bak-uat-20261028`）见 §6 | PASS（隔离实测） |
 | AC-10 | 唯一入口只要变更号 | 探针 F1 + `entry.test.mjs`：仅收一个变更号；缺参/中文/多参/空 → `MISSING_OR_INVALID` + 期望格式，零流程调用；不按 id 前缀推断 | PASS |
@@ -71,9 +71,9 @@
 
 | 项 | 判据 | 方法 | 前置 |
 |---|---|---|---|
-| AC-7 真实装入 | 真实 web profile `dependencies` 出现 `@heluo/forge-devops`，`dsh.profile.bundles` 含包名且 `id` 唯一 | `dsh plugin --profile web add <闭包 tarball 绝对路径>`（dsh 0.2.1-rc.2） | **先删 profile `cordis.patch.yml` 158–180 行的 2026-10-28 `file://` UAT 段**（3 条；备份 `cordis.patch.yml.bak-uat-20261028` 已存在），否则 `id: forge-devops` 重复 |
+| AC-7 真实装入 | 真实 web profile `dependencies` 出现 `@heluo/forge-plugin-devops`，`dsh.profile.bundles` 含包名且 `id` 唯一 | `dsh plugin --profile web add <闭包 tarball 绝对路径>`（dsh 0.2.1-rc.2） | **先删 profile `cordis.patch.yml` 158–180 行的 2026-10-28 `file://` UAT 段**（3 条；备份 `cordis.patch.yml.bak-uat-20261028` 已存在），否则 `id: forge-devops` 重复 |
 | AC-8 真实加载 | 重启后启动日志/插件列表出现插件；工具面 9 个（4 只读 + 聚合 + 3 写 + 落盘）；`--dump-config` 中 `id: forge-devops` 唯一 | 重启宿主 + `dsh --profile web --dump-config`；rc.2 实测，rc.3 记 `NOT RUN` | 同上 |
-| AC-9 真机回滚 | remove 后从 deps/bundles 摘除；UAT 段按需恢复；宿主可启动 | `dsh plugin --profile web remove @heluo/forge-devops`，装后立即演练 | 安装完成后立刻 |
+| AC-9 真机回滚 | remove 后从 deps/bundles 摘除；UAT 段按需恢复；宿主可启动 | `dsh plugin --profile web remove @heluo/forge-plugin-devops`，装后立即演练 | 安装完成后立刻 |
 | 企业 dop/gh 联调 | 真实 endpoint 取数、真实 `gh issue create/comment`（先展示目标仓库与对象、人工确认一次）；证据标 `enterprise` | 企业凭据（当前未注入，`CONFIG_MISSING` fail closed 已验证） | 凭据可用时 |
 | UAT/CI/CD 边界 | 只读核对既有流水线，不发起部署 | 企业 CI/CD | 企业环境 |
 | 浏览器/视觉 | N/A：纯 host 插件无 UI | — | — |

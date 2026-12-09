@@ -127,7 +127,7 @@ playwright-report/
 *.diff
 
 # Staged native addons: produced by scripts/fetch-native-keyring.mjs, never committed
-packages/forge-credentials-keychain/vendor/*/
+packages/forge-core-credentials-keychain/vendor/*/
 
 # Python bytecode (scripts/promo-kit)
 __pycache__/

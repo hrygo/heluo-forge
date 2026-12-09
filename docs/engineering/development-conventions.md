@@ -36,7 +36,7 @@
 
 - 根 `package.json` 固定 `private: true`、`packageManager` 与 `engines.node`；工作区成员由 `pnpm-workspace.yaml` 声明。
 - 平台名称统一为“河洛 / Heluo Forge”，根工程名为 `heluo-forge`，包名为 `@heluo/forge-*`，包目录为 `packages/forge-*`；DSH 指上游运行时，`CORP-DSH-*` 保留为文档编号。
-- 包之间使用 `workspace:` 协议引用，禁止跨包直接导入源码路径。所有可独立安装的 Forge 扩展必须直接声明非可选 `peerDependencies["@heluo/forge-enterprise"] = "workspace:*"`；发布时改写为精确底座版本，且同步写入补丁层的版本化服务门。禁止将底座标为 optional、列入普通/可选/捆绑依赖或嵌入归档。底座及其内件不反向依赖扩展；新增 Forge bundle 必须先纳入分类与验包规则。参见[插件装载规范 §3.1](dsh-plugin-conventions.md#31-p1-装载形态先定再谈结构)。
+- 包之间使用 `workspace:` 协议引用，禁止跨包直接导入源码路径。所有可独立安装的 Forge 扩展必须直接声明非可选 `peerDependencies["@heluo/forge-enterprise-bundle"] = "workspace:*"`；发布时改写为精确底座版本，且同步写入补丁层的版本化服务门。禁止将底座标为 optional、列入普通/可选/捆绑依赖或嵌入归档。底座及其内件不反向依赖扩展；新增 Forge bundle 必须先纳入分类与验包规则。参见[插件装载规范 §3.1](dsh-plugin-conventions.md#31-p1-装载形态先定再谈结构)。
 - 新增依赖须有真实消费者，并在变更说明中写清用途与许可证；不为“可能用到”预装框架、SDK 或构建缓存。
 - 升级 Node 主版本、pnpm 主版本或引入构建编排工具，单独提案并记录理由，不夹带在功能变更中。
 - 锁文件提交入库；安装使用 `--frozen-lockfile`，避免不同机器解析结果漂移。
@@ -64,7 +64,7 @@
 
 ### 4.1 结构约定：宿主按轴、客户端按段
 
-- **宿主**：`service.mjs` 只做装配与出口。会话状态按轴落到 `src/service-*.mjs`，每个模块只有一份可写状态，跨模块读写一律经工厂参数（端口）注入。不允许横向 import 兄弟轴；唯一的聚合点是 `service.mjs`。判据不是行数，而是「谁能写这份状态」可被静态断言。落点表见[模块 README](../../packages/forge-iam/README.md#host-分轴模块)。
+- **宿主**：`service.mjs` 只做装配与出口。会话状态按轴落到 `src/service-*.mjs`，每个模块只有一份可写状态，跨模块读写一律经工厂参数（端口）注入。不允许横向 import 兄弟轴；唯一的聚合点是 `service.mjs`。判据不是行数，而是「谁能写这份状态」可被静态断言。落点表见[模块 README](../../packages/forge-core-iam/README.md#host-分轴模块)。
 - **客户端**：单文件、单 factory，边界靠分区锚点（`// §<序号> <职责>`）而不是文件。段间单向依赖：纯函数与常量 ← IO 边界 ← 状态所有权 ← 视图与出口。守卫按符号归属判，不按行号区间，因此行号漂移不会让守卫失效。
 - 两条约定都由包内守卫测试执行（`test/service-state-structure.test.mjs`、`test/client-structure.test.mjs`），`pnpm check` 的定义不变；结构调整不需要改检查器。
 - 结构守卫失败时先判断是「代码越界」还是「守卫基线该降」：新增参数或新增状态读取一律视为越界，只有删除代码才允许下调基线。
@@ -74,9 +74,9 @@
 | 层级 | 位置 | 负责验证 | 当前状态 |
 |---|---|---|---|
 | 工程工具测试 | `tests/` | 文档与仓库检查器本身的正反向行为 | 已建立 |
-| 模块单元测试 | `packages/forge-market/test/`、`services/market-index/test/` | 历史市场包契约与索引校验 | 已建立；市场服务/生成器不再建设 |
+| 模块单元测试 | `packages/forge-plugin-market/test/`、`services/market-index/test/` | 历史市场包契约与索引校验 | 已建立；市场服务/生成器不再建设 |
 | 契约测试 | 市场包 `test/` | 市场自有协议、错误码、配置与包形态 | 市场已有本地用例；IAM、网关、DevOps 等企业契约仍待联调 |
-| 集成测试 | `packages/forge-market/test/integration.test.mjs`、`tests/integration/` | 历史归档安装链路与失败传播 | 已建立；临时目录与仿服务，不访问企业系统 |
+| 集成测试 | `packages/forge-plugin-market/test/integration.test.mjs`、`tests/integration/` | 历史归档安装链路与失败传播 | 已建立；临时目录与仿服务，不访问企业系统 |
 | 宿主与终端验收 | DESIGN-007 历史记录；后续实机证据 | DSH 挂载、Windows 与银河麒麟业务路径 | 有测试 profile 挂载/面板记录，已恢复；双端企业路径未验，无 `tests/e2e/` 自动化入口 |
 
 ### 5.1 包体闭包检查
@@ -99,11 +99,11 @@
 
 - PR 合并以分支保护配置的必需状态为准。`main` 或 `v*` tag 推送核对同一提交在 `repository checks` 中的必需作业。日常 macOS 检查独立报告兼容性结果。托管结果按实际运行和步骤结论取证。[GitHub 必需检查规则](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 - 本地先按固定工具链执行 `pnpm install --frozen-lockfile --ignore-scripts`。`pnpm check` 串行执行 `check:static` 与 `test:unit`。前者链接 workspace，校验技能管理器生成物与类型、文档、仓库结构、包体 tarball 闭包和 DSH 版本。后者使用 Node 自动发现工程、包与集成测试。
-- 需要链接的原因：根工程未声明各成员运行时依赖，而包内测试按裸包名 import 同仓兄弟包（如 `@heluo/forge-policy`），没有链接即 `ERR_MODULE_NOT_FOUND`。该步只补解析路径，不替代 `pnpm install`：本地装过依赖时已有同指向链接，脚本计为 kept 且不重写；被占位时只报告、不覆盖。
+- 需要链接的原因：根工程未声明各成员运行时依赖，而包内测试按裸包名 import 同仓兄弟包（如 `@heluo/forge-core-policy`），没有链接即 `ERR_MODULE_NOT_FOUND`。该步只补解析路径，不替代 `pnpm install`：本地装过依赖时已有同指向链接，脚本计为 kept 且不重写；被占位时只报告、不覆盖。
 - 需要缩小范围定位时使用[贡献指南的按模块命令](../../CONTRIBUTING.md#7-检查命令)；全量检查已覆盖的有效结果无需重复执行。真实仓库归档、DSH 宿主探针和企业实机操作均独立于离线测试分片。
 - `check:docs` 校验正文元数据、编号唯一性、无正文保留记录、链接与锚点、表格列数、禁写修订记录与询问函问题序列；派生目录与检查共用正文扫描。
 - `check:skills-manager` 先由插件自己的 `scripts/check-sdk.mjs` 校验其开发 SDK 精确版本与根 `.dsh-version` 一致，再在临时目录重建并逐文件比对生成物，最后执行 TypeScript 类型检查；不反向覆盖已提交生成物，也不扫描其他插件的 SDK。更新基线时同步清单与锁文件。fflate 仅在构建期内联，运行制品不携带开发依赖。
-- 技能管理器默认回归只安装构建、组件及 Cordis/SkillRegistry 测试所需依赖。原生技能 provider、scope 和实际调用链使用 `pnpm --filter @heluo/forge-skills-manager test:compat <installed-dsh-dir>` 独立验证，不进入默认全量检查；指定宿主及相关 SDK 必须与 `.dsh-version` 一致，缺依赖或版本不符直接失败，不跳过、不回落开发依赖。发布、升级宿主基线及修改技能发现、候选优先级或启停逻辑时必须执行，结果与默认回归分别记账。
+- 技能管理器默认回归只安装构建、组件及 Cordis/SkillRegistry 测试所需依赖。原生技能 provider、scope 和实际调用链使用 `pnpm --filter @heluo/forge-plugin-skills-manager test:compat <installed-dsh-dir>` 独立验证，不进入默认全量检查；指定宿主及相关 SDK 必须与 `.dsh-version` 一致，缺依赖或版本不符直接失败，不跳过、不回落开发依赖。发布、升级宿主基线及修改技能发现、候选优先级或启停逻辑时必须执行，结果与默认回归分别记账。
 - `check:repo` 校验必需文件、根目录入口面（未登记的一级文件与目录，含未提交的未忽略文件）、工作区配置、模块状态声明、工作流权限与动作固定、凭据与本机绝对路径，以及包体闭包（清单/入口/workspace 依赖/补丁层/locale）。
 - `check:tarballs` 校验真实 tarball 内容与模式位。Windows 源码可执行入口校验解释器声明，组合构建对清单声明的嵌套 bin 写入执行位后重新读取最终归档审计；POSIX 源码与最终归档的执行位校验保留。
 - `check:version` 校验 DSH 版本单一真源：声明位置的非历史命中必须等于 `.dsh-version`（同一文件里出现第二处过期表述也会失败）、目标声明行不得写死目标版本、代码与脚本（全仓，排除 `docs/` 与依赖/产物目录）不得硬编码版本、`engines.dsh` 下限必须与基线同发布线且不得高于基线。清单仅在 `engines.dsh` 值及与基线精确一致的顶层 DSH 开发依赖值中允许版本字面量，按 JSON 字段和原文位置识别，不依赖缩进或换行；运行时、可选、peer 依赖及嵌套同名字段不获开发期豁免。生成的 `pnpm-lock.yaml` 由冻结安装核验。

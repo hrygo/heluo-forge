@@ -97,7 +97,7 @@ test('classification uses the full diff, including platform changes after 300 do
   const docs = repo.commit();
   assert.equal(classify(repo, repo.base, docs).run_platforms, false);
 
-  repo.write('packages/forge-credentials-keychain/src/store.mjs', 'export {};\n');
+  repo.write('packages/forge-core-credentials-keychain/src/store.mjs', 'export {};\n');
   assert.equal(classify(repo, repo.base, repo.commit()).run_platforms, true);
 });
 
@@ -147,7 +147,7 @@ test('pure market format changes skip native suites while Git inputs and unknown
   assert.equal(pure.run_platforms, false);
   assert.equal(pure.run_windows_git, false);
   let base = format;
-  for (const path of ['packages/forge-iam/src/bridge.mjs', 'scripts/sensitive-scan/verify.mjs', 'tests/sensitive-scan-windows-paths.test.mjs', 'scripts/lib/bundle-rules.mjs', '.github/workflows/check.yml']) {
+  for (const path of ['packages/forge-core-iam/src/bridge.mjs', 'scripts/sensitive-scan/verify.mjs', 'tests/sensitive-scan-windows-paths.test.mjs', 'scripts/lib/bundle-rules.mjs', '.github/workflows/check.yml']) {
     repo.write(path);
     const head = repo.commit();
     const result = classify(repo, base, head);
@@ -190,17 +190,17 @@ test('DSH host probe runs for baseline, CI, probe and runtime inputs', (t) => {
     'tests/forge-enterprise-host.test.mjs',
     'tests/support/forge-enterprise-host.mjs',
     'services/forge-desktop/runtime-lock.json',
-    'packages/forge-enterprise/cordis.patch.yml',
-    'packages/forge-devops/cordis.patch.yml',
-    'packages/forge-gitee/cordis.patch.yml',
-    'packages/forge-policy/src/catalog.mjs',
-    'packages/forge-iam/src/model-gate.mjs',
-    'packages/forge-credentials-keychain/src/index.mjs',
-    'packages/forge-brand/src/index.mjs',
-    'packages/forge-engineering/src/switches.mjs',
-    'packages/forge-devops-workbench/cordis.patch.yml',
-    'packages/forge-experts/cordis.patch.yml',
-    'packages/forge-skills-manager/cordis.patch.yml',
+    'packages/forge-enterprise-bundle/cordis.patch.yml',
+    'packages/forge-plugin-devops/cordis.patch.yml',
+    'packages/forge-plugin-gitee/cordis.patch.yml',
+    'packages/forge-core-policy/src/catalog.mjs',
+    'packages/forge-core-iam/src/model-gate.mjs',
+    'packages/forge-core-credentials-keychain/src/index.mjs',
+    'packages/forge-core-brand/src/index.mjs',
+    'packages/forge-engineering-bundle/src/switches.mjs',
+    'packages/forge-plugin-devops-workbench/cordis.patch.yml',
+    'packages/forge-plugin-experts/cordis.patch.yml',
+    'packages/forge-plugin-skills-manager/cordis.patch.yml',
     'package.json',
     'pnpm-lock.yaml',
     'pnpm-workspace.yaml',
@@ -220,8 +220,8 @@ test('DSH host probe skips isolated documentation and unrelated code', (t) => {
   const repo = fixture(t);
   repo.write('docs/guide.md', '# revised\n');
   repo.write('scripts/probe/README.md');
-  repo.write('packages/forge-policy/docs/DETAIL.md');
-  repo.write('packages/forge-engineering/README.md');
+  repo.write('packages/forge-core-policy/docs/DETAIL.md');
+  repo.write('packages/forge-engineering-bundle/README.md');
   const docs = repo.commit();
   assert.equal(classify(repo, repo.base, docs).run_dsh_host_probe, false);
 
@@ -388,12 +388,12 @@ test('allows isolated desktop, deploy and skill edits to skip platform jobs whil
   });
 
   const requiredPlatformPaths = [
-    'packages/forge-credentials-keychain/src/index.mjs',
-    'packages/forge-iam/src/service.mjs',
-    'packages/forge-enterprise/package.json',
-    'packages/forge-brand/src/index.mjs',
-    'packages/forge-policy/src/index.mjs',
-    'packages/forge-devops/cordis.patch.yml',
+    'packages/forge-core-credentials-keychain/src/index.mjs',
+    'packages/forge-core-iam/src/service.mjs',
+    'packages/forge-enterprise-bundle/package.json',
+    'packages/forge-core-brand/src/index.mjs',
+    'packages/forge-core-policy/src/index.mjs',
+    'packages/forge-plugin-devops/cordis.patch.yml',
     'scripts/build-enterprise-bundle.mjs',
     'scripts/verify-enterprise-bundle.mjs',
     'scripts/link-workspace.mjs',

@@ -2,7 +2,7 @@
 
 本页记录 [IAM 存档访问防护方案](../../plans/2026-11-23-issue-375-iam-store-access-luna-guide.md) 步骤 0 的执行结果：在目标 DSH 宿主的 `tools/pre-execute` 上验证「拒绝存档访问」这一 seam 是否成立（P0-A），并补齐 `terminal_send`/`run_code` 覆盖（P0-B）与三种文件策略下的执行环境限制（P0-C）。设计背景见[策略与审计详细设计](../plugins/forge-policy.md)。
 
-**实现边界**：探针注册的是**自己的**最小判定（路径落在合成存档根内、命令文本点名存档或取票即拒），不是 `packages/forge-policy` 的实现，也不装载企业组合包。P0-A/B 只回答宿主事件面：「内建工具是否走到 `tools/pre-execute`」与「拒绝时工具体是否真的没有执行」；P0-C 只回答执行环境面：「不装判定时，沙箱把存档目录的读与写怎么对待」。企业装配下的规则生效、位置服务与冲突码（P1-A 至 P1-E）**不在本页证据范围内**。
+**实现边界**：探针注册的是**自己的**最小判定（路径落在合成存档根内、命令文本点名存档或取票即拒），不是 `packages/forge-core-policy` 的实现，也不装载企业组合包。P0-A/B 只回答宿主事件面：「内建工具是否走到 `tools/pre-execute`」与「拒绝时工具体是否真的没有执行」；P0-C 只回答执行环境面：「不装判定时，沙箱把存档目录的读与写怎么对待」。企业装配下的规则生效、位置服务与冲突码（P1-A 至 P1-E）**不在本页证据范围内**。
 
 **探针与数据**：`scripts/probe/run-store-access-p0-probe.mjs` 在临时目录创建真实 SQLite 库 `iam-store/credentials.sqlite`（`records` 表含 canary 明文、`future_table` 模拟后续新增表）、密钥目录 `iam-store.keys/keyring.json` 与一份根外文件；以独立 `DSH_HOME` 从 `sdk` 模板引导 `dev` profile，再用临时 patch 挂载 `scripts/probe/store-access-p0-plugin.mjs`。
 

@@ -114,7 +114,7 @@
 
 ### 4.3 敏感路径守卫
 
-`matchesSensitivePathGuard(files)` 使用默认分支的固定规则，检查当前 PR 的所有 `filename` 和重命名的 `previous_filename`。匹配范围为 `.github/workflows/**`、`.github/CODEOWNERS`、`CODEOWNERS`、`docs/CODEOWNERS`、`.pr_agent.toml`、`scripts/pr-agent*`、`scripts/sensitive-scan/**`、`pnpm-lock.yaml`、仓库内的 `.gitattributes` 及 `packages/forge-iam/**`、`packages/forge-policy/**`、`packages/forge-credentials-keychain/**`。命中时保留普通审查并交人工复核。[GitHub CODEOWNERS 位置](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners#codeowners-file-location)
+`matchesSensitivePathGuard(files)` 使用默认分支的固定规则，检查当前 PR 的所有 `filename` 和重命名的 `previous_filename`。匹配范围为 `.github/workflows/**`、`.github/CODEOWNERS`、`CODEOWNERS`、`docs/CODEOWNERS`、`.pr_agent.toml`、`scripts/pr-agent*`、`scripts/sensitive-scan/**`、`pnpm-lock.yaml`、仓库内的 `.gitattributes` 及 `packages/forge-core-iam/**`、`packages/forge-core-policy/**`、`packages/forge-core-credentials-keychain/**`。命中时保留普通审查并交人工复核。[GitHub CODEOWNERS 位置](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners#codeowners-file-location)
 
 ## 5. 增量复核与维护者操作
 

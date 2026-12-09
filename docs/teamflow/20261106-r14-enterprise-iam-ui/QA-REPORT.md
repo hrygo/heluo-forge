@@ -18,10 +18,10 @@
 
 | 检查 | 命令/操作 | 退出码/结果 | 断言及解释 |
 |---|---|---|---|
-| 业务交付差异 | `git diff --stat -- packages/forge-devops packages/forge-gitee packages/forge-iam`，10s | 0，空输出 | 与开发“未实施源码”一致，不代表功能通过 |
+| 业务交付差异 | `git diff --stat -- packages/forge-plugin-devops packages/forge-plugin-gitee packages/forge-core-iam`，10s | 0，空输出 | 与开发“未实施源码”一致，不代表功能通过 |
 | 新接口静态检索 | grep 工具：packages 下 *.mjs，模式 `forge-enterprise-preparation\|settingsSnapshot\|saveSettings\|/preparation\|/local-config\|PUBLIC_CONFIG_READ_ONLY` | No matches found | 方案约定的新接口没有实现证据，不把它们当作实际跨模块调用 |
 | 仓库完整门禁 | `pnpm check`，120s | 1 | 文档检查报 12 项非 Markdown 目标 fragment 错误，串行后续检查及自动测试未执行；见 D-1 |
-| 技术方案回归命令 | `node --test packages/forge-devops/test/ packages/forge-gitee/test/ packages/forge-iam/test/`，120s | 1，3 fail、0 pass | Node 将三个目录作为模块入口，均报 `MODULE_NOT_FOUND`；未执行任何真实用例。停止该路径，不以替换命令绕过或宣称回归通过 |
+| 技术方案回归命令 | `node --test packages/forge-plugin-devops/test/ packages/forge-plugin-gitee/test/ packages/forge-core-iam/test/`，120s | 1，3 fail、0 pass | Node 将三个目录作为模块入口，均报 `MODULE_NOT_FOUND`；未执行任何真实用例。停止该路径，不以替换命令绕过或宣称回归通过 |
 | 空白差异 | `git diff --check`，10s | 0 | 已跟踪差异无空白错误；不覆盖未跟踪任务文档语义 |
 | 提交面卫生 | `git status --porcelain`，10s，初末各一次 | 0，清单一致 | 无可见 node_modules、dist、缓存、IDE 或 .env 新增；未跟踪目录内容及包体未逐项审计，不宣称完整零泄漏 |
 

@@ -20,7 +20,7 @@
 
 > 编制依据：2026-11-03 的 macOS 开发机与远程 Mac 安装试验、[#125](https://github.com/hrygo/heluo-forge/issues/125) 的 Linux 报告，以及同日对本仓库、已安装 DSH `0.2.1-rc.5`、`@napi-rs/keyring` **2.1.2** 发布元数据与固定提交源码的只读核对。目标 DSH 版本以根 [.dsh-version](<../../.dsh-version>) 为准；rc.5 读码不替代目标版本实测。Windows ARM64 本地虚拟机有合成数据验证；Windows、UOS、麒麟尚无企业目标机完整验收证据。历史试验、读码与推断分别列出，不作为生产批准。
 >
-> 关联文档：[需求与场景基线](<../requirements/requirements-baseline.md>)、[总体架构](<../architecture/platform-architecture.md>)、[IAM 接入设计](<../design/plugins/forge-iam.md>)、[企业组合设计](<../design/plugins/forge-enterprise.md>)、[凭据包说明](<../../packages/forge-credentials-keychain/README.md>)、[IAM 联合变更计划](<2026-11-02-iam-gateway-atomic.md>)、[文档清单](<../DOCUMENT-REGISTER.md>)。
+> 关联文档：[需求与场景基线](<../requirements/requirements-baseline.md>)、[总体架构](<../architecture/platform-architecture.md>)、[IAM 接入设计](<../design/plugins/forge-iam.md>)、[企业组合设计](<../design/plugins/forge-enterprise.md>)、[凭据包说明](<../../packages/forge-core-credentials-keychain/README.md>)、[IAM 联合变更计划](<2026-11-02-iam-gateway-atomic.md>)、[文档清单](<../DOCUMENT-REGISTER.md>)。
 
 **2026-11-03 范围更新**：client_id/client_secret 泄露不在评估范围，视为无影响；本计划的明文回退修复仍按 IAM 用户令牌保护、单 provider 与 fail-closed 执行，不以 client secret 泄露为由。
 
@@ -60,15 +60,15 @@ Node 与 pnpm 使用仓库固定版本；不顺带升级 [.dsh-version](<../../.
 | 4 | 当时应用包含 `disable-library-validation` entitlement；独立 bundled Node 仍曾因 Team ID 不匹配拒载 | 同一应用与签名上下文 | 必须在实际宿主进程验载，不去签名、不改签名绕过 |
 | 5 | SSH 启动的应用内写入报 `User interaction is not allowed` | 同一远程 Mac 的一次失败路径 | 会话、解锁与访问控制相关；不能推论所有 SSH 均不支持、GUI 必成功 |
 | 6 | 企业包卸载后组合 dump 与安装前基线一致 | 同一 Mac，rc.5 | 只证明组合配置恢复，不证明系统凭据条目被删除 |
-| 7 | 默认补丁插入 keychain，却未禁用官方 `credentials` 行 | [组合补丁](<../../packages/forge-enterprise/cordis.patch.yml>) | 两个提供方可被启用；provider 内的先挂载检查不能覆盖后挂载方 |
-| 8 | IAM 的 `findLegacyRecords()` 有枚举代码，未找到生产调用方 | [store](<../../packages/forge-iam/src/store.mjs>) | 不能因此删除 `listRecords` 契约；其他消费者仍可使用 |
-| 9 | `createPlatformBackend()` 目前始终返回 unavailable | [backend](<../../packages/forge-credentials-keychain/src/backend.mjs>) | 生产原生适配器并未实现；provider 不主动降级，默认组合却可能仍激活 local |
+| 7 | 默认补丁插入 keychain，却未禁用官方 `credentials` 行 | [组合补丁](<../../packages/forge-enterprise-bundle/cordis.patch.yml>) | 两个提供方可被启用；provider 内的先挂载检查不能覆盖后挂载方 |
+| 8 | IAM 的 `findLegacyRecords()` 有枚举代码，未找到生产调用方 | [store](<../../packages/forge-core-iam/src/store.mjs>) | 不能因此删除 `listRecords` 契约；其他消费者仍可使用 |
+| 9 | `createPlatformBackend()` 目前始终返回 unavailable | [backend](<../../packages/forge-core-credentials-keychain/src/backend.mjs>) | 生产原生适配器并未实现；provider 不主动降级，默认组合却可能仍激活 local |
 | 10 | 首版制品自包含：随包携带 `win32-x64`、`win32-arm64`、`linux-x64`、`linux-arm64` 四个 addon；macOS 使用应用层加密文档，不需要 addon；G2 按 Windows / UOS / 麒麟 / macOS 各自判定 | [需求基线](<../requirements/requirements-baseline.md>) | 必须补 UOS；macOS 证据不能顶替其他目标 |
 | 11 | #125 报告 Linux aarch64 默认组合启动后 local 接管，创建 161 B 明文 YAML，含 `secret` 字段 | [#125](https://github.com/hrygo/heluo-forge/issues/125)，DSH rc.3；本轮未复现 | 明文提供方可达且发生写盘；不能仅凭大小与字段断定企业 AT/RT 已落盘 |
 | 12 | #125 报告文件后端先注册成功后，local 后挂载撞名 | 同一报告；mock 单测与真实组合不同 | 必须验证激活时序与实际 owner，不能依赖 YAML 行顺序 |
 | 13 | 已安装 rc.5 的 Connection 会将 `client-connection/browser-session` 随机签名 secret 写入 credentials；launch token 另存于进程内 | 已安装 `dsh-client-connection`、`dsh-credentials-local` 读码，非本仓库文件 | 启动产生的 `secret` 可能是宿主浏览器认证材料；不得把风险写成已取证的企业令牌泄漏 |
 | 14 | 已安装 rc.5 的 Loader 并发创建并等待 all-settled；app-boot 只对 required 节点失败终止启动 | 已安装 `cordis-plugin-loader` / `dsh-app-boot` 读码 | 普通企业插件抛错不足以保证进程退出；目标版本仍须独立取证 |
-| 15 | IAM 要求可信单记录原子能力；网关写还要求私有双键原子适配器，真实 apply 尚未装配这些能力 | [service](<../../packages/forge-iam/src/service.mjs>)、[store](<../../packages/forge-iam/src/store.mjs>)、[apply](<../../packages/forge-iam/src/index.mjs>) | 替换 backend 后仍不能直接开放 IAM 写路径 |
+| 15 | IAM 要求可信单记录原子能力；网关写还要求私有双键原子适配器，真实 apply 尚未装配这些能力 | [service](<../../packages/forge-core-iam/src/service.mjs>)、[store](<../../packages/forge-core-iam/src/store.mjs>)、[apply](<../../packages/forge-core-iam/src/index.mjs>) | 替换 backend 后仍不能直接开放 IAM 写路径 |
 
 ### 2.1 固定版本的官方依据
 
@@ -88,7 +88,7 @@ Node 与 pnpm 使用仓库固定版本；不顺带升级 [.dsh-version](<../../.
 
 ### 3.1 保留真实 backend 契约
 
-以现有 [provider](<../../packages/forge-credentials-keychain/src/provider.mjs>) 为准，不另造 `listRecords(prefix)` 或把完整键缩成 IAM 专用键。
+以现有 [provider](<../../packages/forge-core-credentials-keychain/src/provider.mjs>) 为准，不另造 `listRecords(prefix)` 或把完整键缩成 IAM 专用键。
 
 | 接口 / 地址 | 必须保持的语义 |
 |---|---|
@@ -122,14 +122,14 @@ OS service、完整键前缀、锁域、可信能力身份必须指向同一存�
 
 ### 3.4 原子能力与可信装配
 
-[provider](<../../packages/forge-credentials-keychain/src/provider.mjs>) 的进程内锁和 `durable/crossProcessLock` 标记不能签发生产能力。[atomic-gate 测试](<../../packages/forge-iam/test/atomic-gate.test.mjs>) 已明确拒绝自报能力的 provider。
+[provider](<../../packages/forge-core-credentials-keychain/src/provider.mjs>) 的进程内锁和 `durable/crossProcessLock` 标记不能签发生产能力。[atomic-gate 测试](<../../packages/forge-core-iam/test/atomic-gate.test.mjs>) 已明确拒绝自报能力的 provider。
 
 C 必须先在 [IAM 设计](<../design/plugins/forge-iam.md>)及[联合变更计划](<2026-11-02-iam-gateway-atomic.md>)收敛以下内容，再实施：
 
 1. **单记录事务**：选择成熟库或 OS 进程持有型锁原语，固定版本、许可与三目标资源。证明锁覆盖 `get → await mutator → commit`，所有冲突写入与删除遵守同一锁域；明确超时、进程崩溃、休眠与恢复。不能把 dev file backend 的 O_EXCL 锁直接标成生产实现，也不能按时间/PID 擅自删除活锁。
 2. **可信身份**：由受信装配代码绑定精确 provider 实例、命名空间、backend 实例与生命周期，向 `createIamService` 注入同步 `verifyAtomicStore`；替换、卸载后立即失效。不得采用 `() => true`、仅检查方法存在或读取 provider 自报标记。
-3. **网关双键提交**：现有 [store](<../../packages/forge-iam/src/store.mjs>) 另需 `snapshot(scope)` 与 `compareAndSwap(scope, expected, next, guard)`；比较、一次同步 guard、record/ref 两项提交必须有同一原子提交点，并返回可核对收据。这不是 SDK credentials 方法，也不是两个顺序写操作加一把互斥锁就能提供的崩溃原子性。
-4. **真实接线**：当前 [IAM apply](<../../packages/forge-iam/src/index.mjs>)没有注入上述私有能力。后续设计必须确定可信工厂/装配导出与卸载落点，通过包的公开 exports 接入，禁止跨包导入源码。测试 fixture 不是生产 adapter。
+3. **网关双键提交**：现有 [store](<../../packages/forge-core-iam/src/store.mjs>) 另需 `snapshot(scope)` 与 `compareAndSwap(scope, expected, next, guard)`；比较、一次同步 guard、record/ref 两项提交必须有同一原子提交点，并返回可核对收据。这不是 SDK credentials 方法，也不是两个顺序写操作加一把互斥锁就能提供的崩溃原子性。
+4. **真实接线**：当前 [IAM apply](<../../packages/forge-core-iam/src/index.mjs>)没有注入上述私有能力。后续设计必须确定可信工厂/装配导出与卸载落点，通过包的公开 exports 接入，禁止跨包导入源码。测试 fixture 不是生产 adapter。
 5. **存储布局决策**：若候选系统库不能同时满足长 grant、单记录事务及双键提交，提交有具体证据的替代方案。采用 OS 保护的加密事务文件等路线会改变物理存储与恢复边界，须先获设计/安全确认；未批准前保持关闭，不自行实现加密协议。
 
 因此 B 不设置生产 trust；C 未通过时，登录/刷新等写路径仍应报 `IAM_ATOMIC_STORE_UNVERIFIED`，网关变更仍报 `IAM_GATEWAY_ATOMIC_UNVERIFIED`。既有只读兼容行为不因本文被扩大或删除。
@@ -148,11 +148,11 @@ C 必须先在 [IAM 设计](<../design/plugins/forge-iam.md>)及[联合变更计
 
 | 修改点 | 任务 |
 |---|---|
-| [企业组合补丁](<../../packages/forge-enterprise/cordis.patch.yml>) | 增加 `id: credentials` / `disabled: true`，保留四个官方登录/模型行禁用；纠正“顺序即加载顺序”的注释 |
-| [补丁测试](<../../packages/forge-enterprise/test/bundle-patch.test.mjs>) | 先补失败断言，再把 exact-four 更新为四个原有行 + credentials；不误改实际三个企业插入行的约束 |
-| [keychain apply](<../../packages/forge-credentials-keychain/src/index.mjs>)与[apply 测试](<../../packages/forge-credentials-keychain/test/apply.test.mjs>) | 保留冲突与后端拒绝语义；为显式不安全文件后端增加脱敏“非生产”提示及正反用例 |
+| [企业组合补丁](<../../packages/forge-enterprise-bundle/cordis.patch.yml>) | 增加 `id: credentials` / `disabled: true`，保留四个官方登录/模型行禁用；纠正“顺序即加载顺序”的注释 |
+| [补丁测试](<../../packages/forge-enterprise-bundle/test/bundle-patch.test.mjs>) | 先补失败断言，再把 exact-four 更新为四个原有行 + credentials；不误改实际三个企业插入行的约束 |
+| [keychain apply](<../../packages/forge-core-credentials-keychain/src/index.mjs>)与[apply 测试](<../../packages/forge-core-credentials-keychain/test/apply.test.mjs>) | 保留冲突与后端拒绝语义；为显式不安全文件后端增加脱敏“非生产”提示及正反用例 |
 | 新建 `scripts/probe/run-credentials-composition-probe.mjs` | 完整组合 + 真实 Cordis/Loader + 实际 local provider 的隔离探针，见 §4.2 |
-| [企业包说明](<../../packages/forge-enterprise/README.md>)、[凭据包说明](<../../packages/forge-credentials-keychain/README.md>)、[企业组合设计](<../design/plugins/forge-enterprise.md>) | 同一变更写明默认停用 local、显式覆盖、故障行为及兼容影响；同步登记与设计索引的事实 |
+| [企业包说明](<../../packages/forge-enterprise-bundle/README.md>)、[凭据包说明](<../../packages/forge-core-credentials-keychain/README.md>)、[企业组合设计](<../design/plugins/forge-enterprise.md>) | 同一变更写明默认停用 local、显式覆盖、故障行为及兼容影响；同步登记与设计索引的事实 |
 
 实施按“写失败用例 → 确认因缺少 local 禁用而失败 → 最小修复 → 定向验证 → 审查”推进。不能为了让试点启动而重新开启 local。
 
@@ -204,11 +204,11 @@ A 的宿主子任务必须在目标版本、实际 web 与桌面 profile 上用�
 
 | 任务 | 文件落点 | 最小验证与停止点 |
 |---|---|---|
-| B1 backend 样机（已实现） | 新建 `packages/forge-credentials-keychain/src/native-keyring.mjs` 及同包测试；修改现有 [backend 选择与 Config](<../../packages/forge-credentials-keychain/src/index.mjs>) | 已用注入的假 loader 验证 §3.1 的接口、null 归一化、错误传播、命名空间、Linux pin、Windows 字节上限与卸载；未访问真实 OS store |
-| B2 安全启用 | 同上；现有 [provider](<../../packages/forge-credentials-keychain/src/provider.mjs>)只做必要兼容，不扩写公开 Service | 新增的 `platformAdapter: native-keyring` 仍需 `allowUnvettedPlatformAdapter: true`，backend 标 `unvetted`；不自报 cross-process trust |
+| B1 backend 样机（已实现） | 新建 `packages/forge-core-credentials-keychain/src/native-keyring.mjs` 及同包测试；修改现有 [backend 选择与 Config](<../../packages/forge-core-credentials-keychain/src/index.mjs>) | 已用注入的假 loader 验证 §3.1 的接口、null 归一化、错误传播、命名空间、Linux pin、Windows 字节上限与卸载；未访问真实 OS store |
+| B2 安全启用 | 同上；现有 [provider](<../../packages/forge-core-credentials-keychain/src/provider.mjs>)只做必要兼容，不扩写公开 Service | 新增的 `platformAdapter: native-keyring` 仍需 `allowUnvettedPlatformAdapter: true`，backend 标 `unvetted`；不自报 cross-process trust |
 | B3 原生专项 | 新建独立 native probe；按 §6 交付资源 | 只用随机合成数据，证明成功/缺失/拒绝/枚举与重启；清理只限本次命名空间，失败保留非秘密诊断 |
 | C1 能力决策（2026-11-11 已定） | [IAM 设计](<../design/plugins/forge-iam.md>)、[联合变更计划](<2026-11-02-iam-gateway-atomic.md>)及必要的架构评审 | Windows 生产存储采用应用层加密文档后端：单文档、`O_EXCL` 跨进程锁、一次 fsync+rename 为唯一提交点；`snapshot(scope)` 与 `compareAndSwap(scope, expected, next, guard)` 在同一把锁内完成比较、单次同步 guard 与双键写入，guard 的线性化点在锁内比较之后、写入之前。原生 Windows 凭据管理器只有覆盖写、无 CAS，保持未取证与默认关闭 |
-| C2 可信装配设计 | 凭据包公开导出、[IAM apply](<../../packages/forge-iam/src/index.mjs>)及其测试 | 明确具体工厂、精确实例证明、重绑与卸载；缺失/伪造/异步 verifier、跨域与陈旧实例一律拒绝 |
+| C2 可信装配设计 | 凭据包公开导出、[IAM apply](<../../packages/forge-core-iam/src/index.mjs>)及其测试 | 明确具体工厂、精确实例证明、重绑与卸载；缺失/伪造/异步 verifier、跨域与陈旧实例一律拒绝 |
 | C3 按获批设计实现 | 文件表由 C1/C2 冻结，不预建未知锁/事务模块 | 真实两进程竞争、提交前后 kill、锁超时、刷新与退出竞争、双键中断均有证据后才发能力 |
 
 B1/B2 的配置是**拟新增接口**，当前 Config 只接受 `security-cli`，不能将下例当作当前可执行配置。Linux pin 在实现内部强制，不存在顶层 `store` 配置：
@@ -235,7 +235,7 @@ C 通过前，不把原生样机改为默认生产 backend。是否升级候选�
 | 持久性与恢复 | 进程和系统重启后数据/代际一致；锁持有者崩溃有明确恢复策略，不依赖自动删除未证实的活锁 |
 | 长记录 | 覆盖业务最大值、编码边界、pending marker、可选 ID Token；失败不破坏已有 grant，不截断 |
 
-现有 `scripts/probe/run-keychain-cross-process-probe.mjs`只证明可见性；现有 [网关原子 fixture](<../../packages/forge-iam/test/support/atomic-gateway.mjs>)只在单次 JS turn 更新内存 Map。两者均不证明生产事务。
+现有 `scripts/probe/run-keychain-cross-process-probe.mjs`只证明可见性；现有 [网关原子 fixture](<../../packages/forge-core-iam/test/support/atomic-gateway.mjs>)只在单次 JS turn 更新内存 Map。两者均不证明生产事务。
 
 ## 6. 自包含制品路线
 
@@ -243,7 +243,7 @@ C 通过前，不把原生样机改为默认生产 backend。是否升级候选�
 
 现行闭包政策不变：构建器拒绝 peer/optional 与任何非 `@heluo/forge-*` 的运行依赖，闭包审计与负向测试锁定该政策。原生 addon 以发布资源随包分发，因此三条约束同时满足：终端不编译、不联网、不解析外部包。
 
-落点（`packages/forge-credentials-keychain`）：
+落点（`packages/forge-core-credentials-keychain`）：
 
 1. 锁定清单 `scripts/native-keyring.json` 固定上游包、精确版本与每个 tarball 的 integrity；`vendor/CHECKSUMS.json` 记录落地文件的 sha256、字节数、来源包与许可。
 2. `scripts/fetch-native-keyring.mjs` 按清单下载、校验 integrity、暂存到 `vendor/<triple>/keyring.node` 并写校验和；任何一项不符立即中止且不写文件，`--check` 只校验不下载。
@@ -285,7 +285,7 @@ Windows 新格式保留原始 account，并在内部 service 中加入原始 ser
 - [x] **B1/B2**：可注入 native loader 的字符串 backend 样机与 19 项单元测试完成，默认 `KEYCHAIN_LIST_UNSUPPORTED`、Linux 固定 Secret Service、Windows 2560 B 上限、`null → undefined`；未审核适配器默认拒绝，不签发 IAM trust。
 - [ ] **B3**：按 §6 构建原生资源闭包；用最终安装产物完成分平台合成探针。
 - [ ] **C**：关闭 §9 的 G1 关键项，回写设计、契约与冻结文件表，经评审后才实现生产事务与可信装配。
-- [ ] **D1**：通过 [atomic-gate](<../../packages/forge-iam/test/atomic-gate.test.mjs>)、[网关事务回归](<../../packages/forge-iam/test/gateway-atomic-transactions.test.mjs>)及真实双进程故障注入，再做 IAM/网关联调。
+- [ ] **D1**：通过 [atomic-gate](<../../packages/forge-core-iam/test/atomic-gate.test.mjs>)、[网关事务回归](<../../packages/forge-core-iam/test/gateway-atomic-transactions.test.mjs>)及真实双进程故障注入，再做 IAM/网关联调。
 - [ ] **D2**：同一最终 tgz 完成 Windows / UOS / 麒麟 / macOS G2；macOS 以加密文档后端取证，不要求签名与图形会话。同步证据、登记与相关 issue，未经门禁不发布、不扩试点。
 
 工作量仅作工程预算：A 约 **1–2 人日**，B 的接口样机与候选验证约 **2–3 人日**；合计 **3–5 人日不含制品闭包扩展、目标机等待、C/D 与评审**。原先 8.5 人日不能作为完整生产交付承诺：长 grant、严格枚举、生产事务和可信装配尚未定型，C1 结束后须按冻结设计重新估算。没有证据时不补一个“系统命令 + 索引再加 2–3 日”的回退报价。
@@ -296,7 +296,7 @@ Windows 新格式保留原始 account，并在内部 service 中加入原始 ser
 
 ```sh
 mise exec node@24.21.0 -- pnpm check:docs
-mise exec node@24.21.0 -- node --test packages/forge-enterprise/test/bundle-patch.test.mjs packages/forge-credentials-keychain/test/*.test.mjs
+mise exec node@24.21.0 -- node --test packages/forge-enterprise-bundle/test/bundle-patch.test.mjs packages/forge-core-credentials-keychain/test/*.test.mjs
 mise exec node@24.21.0 -- node --test tests/bundle-build.test.mjs tests/bundle-closure.test.mjs
 DSH_KEYCHAIN_SPIKE=0 mise exec node@24.21.0 -- pnpm check
 git diff --check
@@ -307,7 +307,7 @@ A/B 新 probe 完成后再登记可执行命令，必须记录 SDK 来源、实�
 原生存储探针（目标机执行，不挂载宿主、不联网、不打印存储值）：
 
 ```sh
-# 仓库检出中运行；只有制品时加 --package <安装目录>/node_modules/@heluo/forge-credentials-keychain
+# 仓库检出中运行；只有制品时加 --package <安装目录>/node_modules/@heluo/forge-core-credentials-keychain
 node scripts/probe/native-keyring-store-probe.mjs --enumeration
 ```
 

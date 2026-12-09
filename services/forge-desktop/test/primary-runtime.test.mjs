@@ -94,7 +94,7 @@ test('继承环境里的同名变量被剥离，只有壳给出的位置到达�
 });
 
 test('通用底座的补丁层按同一个变量名解锁，且不读别的环境变量', async () => {
-  const patch = await readFile(join(REPO_ROOT, 'packages', 'forge-enterprise', 'cordis.patch.yml'), 'utf8');
+  const patch = await readFile(join(REPO_ROOT, 'packages', 'forge-enterprise-bundle', 'cordis.patch.yml'), 'utf8');
   const body = patch
     .split('\n')
     .map((line) => line.replace(/#.*$/u, ''))

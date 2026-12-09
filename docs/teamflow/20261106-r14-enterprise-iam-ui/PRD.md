@@ -14,9 +14,9 @@
 ### 现状自查与证据界限（2026-11-06）
 
 - 已阅读[结合核验记录](<../../../demos/enterprise-settings/verification/README.md>)与[Demo 说明](<../../../demos/enterprise-settings/README.md>)：Demo 的三账号、公共版本、应用与检查均为内存 fixture；不能迁移其“应用清空个人连接”行为至正式 IAM。
-- 已阅读[IAM 用户指南](<../../../packages/forge-iam/docs/user-guide.md>)：默认安全存储门禁仍可能拒绝登录、刷新及网关写入；既有引导、退出及未知结果处理必须复用，不能为呈现完整流程而解除门禁。
-- 已检查[DevOps 配置实现](<../../../packages/forge-devops/src/cli-config.mjs>)：现有普通页仅编辑 dop 入口和超时，隐藏键和来源规则必须保留；保存与自动发现已有真实能力，不应重建第二套解析规则。
-- 已检查[Gitee 配置实现](<../../../packages/forge-gitee/src/runtime-config.mjs>)：五键为 `cliPath/host/timeoutMs/authEnv/persistentToken`，默认不注入凭据变量；CLI 名 `gh` 本身不能证明连接的是企业 Gitee。Gitee 包装脚本限制与 DevOps 不完全一致，不在本轮静默放宽。
+- 已阅读[IAM 用户指南](<../../../packages/forge-core-iam/docs/user-guide.md>)：默认安全存储门禁仍可能拒绝登录、刷新及网关写入；既有引导、退出及未知结果处理必须复用，不能为呈现完整流程而解除门禁。
+- 已检查[DevOps 配置实现](<../../../packages/forge-plugin-devops/src/cli-config.mjs>)：现有普通页仅编辑 dop 入口和超时，隐藏键和来源规则必须保留；保存与自动发现已有真实能力，不应重建第二套解析规则。
+- 已检查[Gitee 配置实现](<../../../packages/forge-plugin-gitee/src/runtime-config.mjs>)：五键为 `cliPath/host/timeoutMs/authEnv/persistentToken`，默认不注入凭据变量；CLI 名 `gh` 本身不能证明连接的是企业 Gitee。Gitee 包装脚本限制与 DevOps 不完全一致，不在本轮静默放宽。
 - 核验记录记载旧全库结果为 2726 项、2723 通过、2 失败、1 跳过，两个宿主探针报 `Cannot read properties of undefined (reading '0')`；本轮仅核对记录，未复跑，不是本轮测试结论。记录中的宿主版本也不得当作当前环境版本。
 - 当前工作区实际在 `feat/plugin-workflow`，与启动提示中的 `docs/devops-stage-handoff` 不同；以用户澄清与实际工作区为准。近期 Issue 交付/返工摘要不是本轮 IAM 设置的完整实现证据，不因记录缺失而补造历史依赖。
 

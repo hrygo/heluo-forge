@@ -105,7 +105,7 @@ DSH 请求：X-Heluo-Client + 默认 UA + 凭据（推理另带 X-IAM-Token 与�
 
 | 项 | 内容 |
 |---|---|
-| 形态 | `@heluo/forge-iam` 在受管模型运行时注入；UA 由 DSH 宿主生成 |
+| 形态 | `@heluo/forge-core-iam` 在受管模型运行时注入；UA 由 DSH 宿主生成 |
 | 推理落点 | `src/managed-models.mjs` 的 `createEnterprisePrepareHeaders`，在宿主 `llm-pi-ai/request-headers` waterfall 之后追加企业头 |
 | 目录落点 | `src/managed-models.mjs` 的目录请求头构造 |
 | 契约 | [AI 网关请求头契约](../contracts/gateway-request-headers.md) |

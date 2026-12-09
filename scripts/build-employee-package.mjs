@@ -62,7 +62,7 @@ import {
   parseEnvironmentConfig,
   PRIVATE_ENVIRONMENTS_FILE,
   validateConfig as validateXiaoyuanConfig,
-} from '../packages/forge-xiaoyuan/src/config.mjs';
+} from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
 import { buildDelivery } from './release-delivery.mjs';
@@ -85,8 +85,8 @@ import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-
 
 export const EMPLOYEE_PACKAGE_SCHEMA = 'heluo-employee-package/1';
 export const EMPLOYEE_MANIFEST_FILE = 'employee-manifest.json';
-export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise';
-export const ENGINEERING_ENTRY = '@heluo/forge-engineering';
+export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise-bundle';
+export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
 const COMMIT = /^[0-9a-f]{40}$/u;
 const DESKTOP_EXTENSIONS = ['skills-manager', 'experts'];
@@ -272,7 +272,8 @@ function readXiaoyuanDeployment(path, env, output) {
 }
 
 function buildDesktopExtension({ root, content, staging, version, role, xiaoyuan }) {
-  const name = `@heluo/forge-${role}`;
+  // 单体插件层（skills-manager / experts / xiaoyuan）使用 forge-plugin- 前缀；enterprise 角色复用企业底座入口。
+  const name = role === 'enterprise' ? '@heluo/forge-enterprise-bundle' : `@heluo/forge-plugin-${role}`;
   const built = buildBundle({ root, entry: name, destination: join(staging, role), version, enterpriseBaseVersion: version });
   const directory = join(content, `${role}-plugin`);
   const file = join(directory, basename(built.tarball));

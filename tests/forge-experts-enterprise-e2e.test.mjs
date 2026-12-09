@@ -3,13 +3,13 @@ import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 
-import { createIamService } from '../packages/forge-iam/src/service.mjs';
-import { createGrantStore } from '../packages/forge-iam/src/store.mjs';
-import { ACCESS_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT_TYPE } from '../packages/forge-iam/src/service-token-exchange.mjs';
-import { MemoryCredentials } from '../packages/forge-iam/test/support/memory-credentials.mjs';
-import { apply as applyPolicy } from '../packages/forge-policy/src/index.mjs';
-import { apply as applyExperts } from '../packages/forge-experts/src/index.mjs';
-import { API_PREFIX, REQUEST_HEADER } from '../packages/forge-experts/src/routes.mjs';
+import { createIamService } from '../packages/forge-core-iam/src/service.mjs';
+import { createGrantStore } from '../packages/forge-core-iam/src/store.mjs';
+import { ACCESS_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT_TYPE } from '../packages/forge-core-iam/src/service-token-exchange.mjs';
+import { MemoryCredentials } from '../packages/forge-core-iam/test/support/memory-credentials.mjs';
+import { apply as applyPolicy } from '../packages/forge-core-policy/src/index.mjs';
+import { apply as applyExperts } from '../packages/forge-plugin-experts/src/index.mjs';
+import { API_PREFIX, REQUEST_HEADER } from '../packages/forge-plugin-experts/src/routes.mjs';
 
 function createMemoryStorage() {
   const domains = new Map();
@@ -442,7 +442,7 @@ test('Stage C4-C IAM + Policy + Experts E2E: RFC 8693 exchange, content-aware eg
   const host = createSyntheticCordisHost({ storage, iam });
 
   try {
-    // 1. Mount real @heluo/forge-policy with denyUnknownAction: true -> expert.dispatch must fail closed.
+    // 1. Mount real @heluo/forge-core-policy with denyUnknownAction: true -> expert.dispatch must fail closed.
     let disposePolicy = applyPolicy(host.ctx, {
       catalog: [],
       rules: { denyUnknownAction: true },
@@ -460,7 +460,7 @@ test('Stage C4-C IAM + Policy + Experts E2E: RFC 8693 exchange, content-aware eg
     assert.ok(host.registeredTools.has('forge_experts.delegate'));
     assert.equal(host.preStepHooks.length, 1);
 
-    // Enable expert via HTTP routes (uses real RFC 8693 token exchange via @heluo/forge-iam).
+    // Enable expert via HTTP routes (uses real RFC 8693 token exchange via @heluo/forge-core-iam).
     const cat = await host.invokeHttp({ path: `${API_PREFIX}/catalog?view=callable` });
     assert.equal(cat.status, 200);
     assert.equal(cat.body.items.length, 1);
@@ -479,7 +479,7 @@ test('Stage C4-C IAM + Policy + Experts E2E: RFC 8693 exchange, content-aware eg
     assert.equal(mentionsRes.body.candidates.length, 1);
     const scopeEpoch = mentionsRes.body.scopeEpoch;
 
-    // Prepare selection & attempt dispatch under denyUnknownAction: true -> blocked by real @heluo/forge-policy!
+    // Prepare selection & attempt dispatch under denyUnknownAction: true -> blocked by real @heluo/forge-core-policy!
     const sel1 = await host.invokeHttp({
       method: 'POST',
       path: `${API_PREFIX}/selections`,
@@ -498,7 +498,7 @@ test('Stage C4-C IAM + Policy + Experts E2E: RFC 8693 exchange, content-aware eg
     assert.equal(denied.body.error.code, 'EXPERT_POLICY_DENIED');
     assert.equal(backend.getCreateTaskCalls(), 0, 'real forge-policy deny must block outbound Delegra call');
 
-    // 2. Empty generic @heluo/forge-policy (rules: {}, out-of-scope fallback) MUST ALSO fail closed with 0 Delegra creates.
+    // 2. Empty generic @heluo/forge-core-policy (rules: {}, out-of-scope fallback) MUST ALSO fail closed with 0 Delegra creates.
     disposePolicy();
     disposePolicy = applyPolicy(host.ctx, {
       catalog: [],

@@ -163,7 +163,7 @@
     <!-- 顶栏：组合编排横幅 -->
     <rect x="152" y="238" width="804" height="24" rx="6" fill="#f0fdfa" stroke="#ccfbf1" stroke-width="1"/>
     <text x="554" y="254" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f766e">
-      @heluo/forge-enterprise 组合编排 (cordis.patch.yml · 各能力独立开关 · 搭载 forge-brand 河洛苍螭视觉)
+      @heluo/forge-enterprise-bundle 组合编排 (cordis.patch.yml · 各能力独立开关 · 搭载 forge-brand 河洛苍螭视觉)
     </text>
 
     <!-- 列 1 (x=152..300, center=226): forge-iam + keychain -->

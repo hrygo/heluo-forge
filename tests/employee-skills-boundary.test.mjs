@@ -6,7 +6,7 @@ import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { isReleaseSecret } from '../scripts/lib/release-config.mjs';
-import { parsePackageConfig } from '../packages/forge-skills-manager/scripts/package.mjs';
+import { parsePackageConfig } from '../packages/forge-plugin-skills-manager/scripts/package.mjs';
 import { publicTarball, sha256Of, VALUES } from './support/employee-package-fixture.mjs';
 
 test('employee configuration with retained Nacos environment values builds the current enterprise patch', () => {
@@ -14,7 +14,7 @@ test('employee configuration with retained Nacos environment values builds the c
   const entries = readBundleEntries(bytes, { withContent: true })
     .filter(entry => !entry.path.includes('/forge-skills-manager/'))
     .map(entry => entry.path === 'cordis.patch.yml'
-      ? { ...entry, content: readFileSync(new URL('../packages/forge-enterprise/cordis.patch.yml', import.meta.url)) }
+      ? { ...entry, content: readFileSync(new URL('../packages/forge-enterprise-bundle/cordis.patch.yml', import.meta.url)) }
       : entry);
   const config = resolveEmployeeConfig({ env: VALUES });
   const built = buildPrivateTarball({ entries, config, version: '0.1.0-corp.test', baseSha256: sha256Of(bytes) });

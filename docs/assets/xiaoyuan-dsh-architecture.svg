@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="610" viewBox="0 0 960 610" role="img" aria-labelledby="title description">
   <title id="title">小原AI助手和 DSH 通道插件的系统组件与消息流</title>
-  <desc id="description">用户在小原AI助手小程序发送聊天消息，原聊天通过已有消息机制接收回复。普通对话由小原AI助手内置的 Agent 处理。真人提及 DSH 机器人时，服务端鉴权并按 botId 投递到 Pulsar 输入 Topic。在唯一的 DSH 实例内，插件 @heluo/forge-xiaoyuan 的 Host 接收任务，管理队列并适配会话，将任务交给插件外的 DSH 原生运行时在任务接收时选定的工作区执行。Host 经输出 Topic 上报开始处理、思考中和工具调用三个阶段，待本轮结束后回传一次完整结果，服务端以原机器人的身份回复对应任务。插件 Client 与 Host 本地交互，用于在同一绑定页扫码配对、选择或切换工作区。</desc>
+  <desc id="description">用户在小原AI助手小程序发送聊天消息，原聊天通过已有消息机制接收回复。普通对话由小原AI助手内置的 Agent 处理。真人提及 DSH 机器人时，服务端鉴权并按 botId 投递到 Pulsar 输入 Topic。在唯一的 DSH 实例内，插件 @heluo/forge-plugin-xiaoyuan 的 Host 接收任务，管理队列并适配会话，将任务交给插件外的 DSH 原生运行时在任务接收时选定的工作区执行。Host 经输出 Topic 上报开始处理、思考中和工具调用三个阶段，待本轮结束后回传一次完整结果，服务端以原机器人的身份回复对应任务。插件 Client 与 Host 本地交互，用于在同一绑定页扫码配对、选择或切换工作区。</desc>
   <defs>
     <marker id="task-tip" markerWidth="11" markerHeight="11" refX="10" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse" viewBox="0 0 11 11">
       <path d="M0,0 L10,5 L0,10 Z" fill="#245981" />
@@ -63,7 +63,7 @@
   <g id="dsh-instance">
     <text x="38" y="382" fill="#172F43" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="27" font-weight="700" text-anchor="start">DSH 实例</text>
     <text x="55" y="425" fill="#214F74" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="27" font-weight="700" text-anchor="start">DSH 通道插件</text>
-    <text x="55" y="453" fill="#295676" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="550" text-anchor="start">@heluo/forge-xiaoyuan</text>
+    <text x="55" y="453" fill="#295676" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="550" text-anchor="start">@heluo/forge-plugin-xiaoyuan</text>
     <rect x="55" y="476" width="200" height="84" rx="8" fill="#FFFFFF" stroke="#81A2BF" stroke-width="1.8" />
     <text x="155.0" y="503" fill="#214F74" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="23" font-weight="700" text-anchor="middle">Client</text>
     <text x="155.0" y="528" fill="#405766" font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="450" text-anchor="middle">桌面绑定页</text>

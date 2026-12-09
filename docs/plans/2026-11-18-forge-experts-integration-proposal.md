@@ -173,7 +173,7 @@ run_probe --reporter=default --silent=true \
 | 1B. 云端契约取证 [#244](https://github.com/hrygo/heluo-forge/issues/244) | 核验员工身份到组织及权限映射、运行器及数据边界。由目标 Delegra 维护方确认受限接口的开发与发布版本线。双方在 `docs/contracts/` 明确逻辑操作、错误、保留期、授权、负向用例与回退契约，在 `docs/design/` 登记模块详细设计 | 与 1A 并行。确认云端交付职责与部署路径；真实身份、专用凭据、独立上下文及受理事务有可判定的验收条件后完成设计准入 | 同上 |
 | 2A. 云端私有路径 [#244](https://github.com/hrygo/heluo-forge/issues/244) | Delegra `server/src/routes/` 放受限入口，服务层复用任务和授权。独立检查历史、实时及产物投影。以 schema 与运行器接缝承接会话归属 | 先以多身份矩阵验证私有创建、列表及事件、实际运行器 A／B 隔离与选定复用；权限变化反例通过 | 2A、2B 合计 5–9 人日 |
 | 2B. 云端受理与结果 [#243](https://github.com/hrygo/heluo-forge/issues/243) | Delegra 服务层固定回执、事务、持久派发及运行代次。受限查询、结果和取消通过同一授权规则 | 在真实 PostgreSQL 夹具对未到达、事务回滚、丢响应、回执过期、并发领取、重启和迟到结果做故障注入，查数据库及队列，而后验收获权结果回读 | 同上 |
-| 3A. DSH 管理、选择和提交 [#246](https://github.com/hrygo/heluo-forge/issues/246) | 详细设计确认接缝后，在 `packages/forge-experts/` 组织 Client 单 bundle、Host 目录与偏好、可信选择和发送策略。复用 IAM 与 Policy 契约 | 管理页可独立验收，候选展示与失效可用隔离配置与 2A、2B 并行取证。真实浏览使用已核验的员工目录。生产 `@` 点选与真实委派在可信提交、私有受理与授权回查验收通过后共同开放，错误委派和越界发送均为零 | 3A、3B 合计 7–11 人日 |
+| 3A. DSH 管理、选择和提交 [#246](https://github.com/hrygo/heluo-forge/issues/246) | 详细设计确认接缝后，在 `packages/forge-plugin-experts/` 组织 Client 单 bundle、Host 目录与偏好、可信选择和发送策略。复用 IAM 与 Policy 契约 | 管理页可独立验收，候选展示与失效可用隔离配置与 2A、2B 并行取证。真实浏览使用已核验的员工目录。生产 `@` 点选与真实委派在可信提交、私有受理与授权回查验收通过后共同开放，错误委派和越界发送均为零 | 3A、3B 合计 7–11 人日 |
 | 3B. DSH 状态和结果 [#247](https://github.com/hrygo/heluo-forge/issues/247) | 同一包独立管理请求归属、权威回查、结果视图及同一会话的继续入口。测试走正式工具、会话与 Remote 入口 | 接 2B 与 3A。追问、取消、重复事件、进程重开、权限变化及旧登录结果隔离通过 | 同上 |
 | 4. 目标环境验收 [#243](https://github.com/hrygo/heluo-forge/issues/243) | 在获准组织及已确定终端以两名不同职责的专家联调，保存版本、独立角色、网络与数据链、实测输出 | 按 §6.1 逐项留证。带存量记录与未决任务演练停用、对账和回退，验证未获权方在通用列表和实时入口仍不可见，再决定试点 | 3–5 人日 |
 
@@ -287,12 +287,12 @@ node node_modules/vitest/vitest.mjs run --reporter=default --silent=false --maxW
 
 ```sh
 node --test --test-reporter=spec \
-  packages/forge-iam/test/session-read.test.mjs \
-  packages/forge-iam/test/consumption-witness.test.mjs \
-  packages/forge-policy/test/egress.test.mjs \
-  packages/forge-policy/test/scope-ticket.test.mjs \
-  packages/forge-policy/test/delegation.test.mjs \
-  packages/forge-policy/test/iam-consumer.test.mjs
+  packages/forge-core-iam/test/session-read.test.mjs \
+  packages/forge-core-iam/test/consumption-witness.test.mjs \
+  packages/forge-core-policy/test/egress.test.mjs \
+  packages/forge-core-policy/test/scope-ticket.test.mjs \
+  packages/forge-core-policy/test/delegation.test.mjs \
+  packages/forge-core-policy/test/iam-consumer.test.mjs
 ```
 
 原始汇总为 `148 tests / 148 pass / 0 fail / 0 skipped`。发行 CLI 使用临时目录安装 `@deepseek-ai/dsh@0.2.1-rc.3`。在仓库根目录将 `DSH_BIN` 指定为该目录的 `node_modules/.bin/dsh`，清除继承环境并限制网络后执行 `node scripts/probe/run-host-probe.mjs`。原始汇总为 `21/21 checks passed, 1 blocked`。对照用的本机 `0.2.2-rc.5` 执行同一脚本，组合对照完成，运行探针在 `subagents.list is not a function` 处中止（1.02 秒）。

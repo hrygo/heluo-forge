@@ -8,7 +8,7 @@
 
 ## 1. 背景与目标
 
-配置页（`packages/forge-devops/client.js`，宿主 `settings.section`）当前的 6 个字段里，只有两个路径字段是普通用户真的能判断的。`dop 服务地址`、`gh 组织 / 用户` 要用户知道自己所在企业的服务地址与组织名；`事实来源（mock / enterprise）` 更是把「这批结论算不算企业实测」的判断推给了最没有依据的人。用户在内网试用后指出四处，并明确选了「两块都删，只留路径与超时」。
+配置页（`packages/forge-plugin-devops/client.js`，宿主 `settings.section`）当前的 6 个字段里，只有两个路径字段是普通用户真的能判断的。`dop 服务地址`、`gh 组织 / 用户` 要用户知道自己所在企业的服务地址与组织名；`事实来源（mock / enterprise）` 更是把「这批结论算不算企业实测」的判断推给了最没有依据的人。用户在内网试用后指出四处，并明确选了「两块都删，只留路径与超时」。
 
 这类问题必须在产品面解决而不是靠文档解释：**页面只问用户能回答的问题，机器能推导的由机器推导。** 同时这是一次"减法"，减掉的部分不能顺手带走既有能力——自动发现、保存即重建、逐字段报错、写回 profile 补丁层的行为一项都不能回退。
 
@@ -45,7 +45,7 @@
 
 | # | 验收标准（可核对） | 优先级 | 核对方式 |
 |---|---|---|---|
-| AC-1 | **改名全链路**：设置侧栏条目与页面标题均为「企业 DevOps」（en：`Enterprise DevOps`），zh/en 同键同义；运行期指引 `CLI_PAGE_HINT` 为「设置 → 企业 DevOps」，与页面标题逐字一致；包名 `@heluo/forge-devops`、settings 分区 id、HTTP 端点、工具名一律不变。 | P0 | 文案键断言（zh/en 成对）+ 页面向量断言 + `CLI_PAGE_HINT` 单点断言 + 旧名 grep |
+| AC-1 | **改名全链路**：设置侧栏条目与页面标题均为「企业 DevOps」（en：`Enterprise DevOps`），zh/en 同键同义；运行期指引 `CLI_PAGE_HINT` 为「设置 → 企业 DevOps」，与页面标题逐字一致；包名 `@heluo/forge-plugin-devops`、settings 分区 id、HTTP 端点、工具名一律不变。 | P0 | 文案键断言（zh/en 成对）+ 页面向量断言 + `CLI_PAGE_HINT` 单点断言 + 旧名 grep |
 | AC-2 | **字段集收敛到 3 项**：页面可编辑字段只有 dop 可执行文件、gh 可执行文件、超时（毫秒）；「连接与身份」分组标题不再渲染，`dopEndpoint`/`ghOwner` 输入框与「事实来源」分段控件（含说明句、错误句）全部移除；页面文本（含 hint、`title` 属性、`aria`、占位符）对「dop 服务地址」「gh 组织」「事实来源」「mock」「enterprise」零命中。 | P0 | 组件渲染断言（字段数=3、无段控件节点）+ 页面文本正则 |
 | AC-3 | **用户可见文案去 `.exe`**：`entry.placeholder` 渲染为「粘贴 dop 的完整路径」/「粘贴 gh 的完整路径」；帮助句改为「在资源管理器里选中 dop 文件右键 →「复制文件地址」，粘贴到这里」；包装脚本拒收句改为「.cmd / .bat 包装脚本不能直接执行，请指向可直接执行的文件」；en 三处同键镜像同步；zh/en 用户可见文案对 `.exe` 零命中。真实路径值、候选文件名与 `title` 中的实际内容不改写。 | P1 | i18n 全表正则（zh+en）+ 路径逐字回显用例 |
 | AC-4 | **路径区交互零回退**：自动发现只读展示、origin 标记与「覆盖环境变量」、候选展开「另有 N 个候选」、「改为手动指定」、「重置为自动发现」、「重新自动发现」、状态行三态（ready / missing / unavailable）、未改动时保存禁用，全部保持 r3 行为；键盘可达与 `aria-live` 状态播报不变。 | P0 | client-shape 回归用例 + Tab 顺序断言 |
@@ -54,7 +54,7 @@
 | AC-7 | **事实来源后端推导（唯一实现处）**：优先级固定 ① 配置层显式值 ② 环境变量 `FORGE_DEVOPS_SOURCE_TYPE` ③ 推导——dop 与 gh 两个入口都解析到可直接执行的文件（origin ∈ config/env/discovered）时取 `enterprise`，任一缺失或解析失败取 `mock`；推导结果落在既有 `default` 槽位（origin 词表不新增），页面永不发送该键。 | P0 | 表驱动单测（四态 × 三覆盖态）+ 请求体白名单断言 |
 | AC-8 | **不伪造企业证据**：推导为 `mock` 时，只读信封、来源列表 `sources[].sourceType`、变更记录归一化结果中不得出现 `enterprise`；只有 dop 或只有 gh 的两态都必须回落 `mock`；`describeCliAccess()` 仍无路径与 endpoint 实值。 | P0 | 桩装配反例用例 + 脱敏正则 |
 | AC-9 | **快照与 HTTP 契约不变**：GET 响应仍含 6 键 entries（隐藏键保留值与来源，供工具侧与排障），POST 字段白名单仍为 6 键；预检头、revision、状态码（200/400/409/422/503）与原因码枚举不变；页面拿到 6 键快照不报错、不渲染隐藏键。 | P1 | HTTP 用例 + 快照形状断言 |
-| AC-10 | **文档与指引同步**：`packages/forge-devops/README.md` 的进入路径改为「设置 → 企业 DevOps」，配置项表标注"3 项可在配置页设置 / 2 项仅环境变量与配置文件 / 1 项由后端推导"；全库用户可见文档与运行期字符串对旧名「DevOps 变更流程」零命中（历史任务夹 `docs/teamflow/20261029-r3-cli-path-autodiscovery` 等不改）；设计索引/登记若引用旧名同步更新。 | P1 | 文档 diff + 旧名 grep（排除历史任务夹） |
+| AC-10 | **文档与指引同步**：`packages/forge-plugin-devops/README.md` 的进入路径改为「设置 → 企业 DevOps」，配置项表标注"3 项可在配置页设置 / 2 项仅环境变量与配置文件 / 1 项由后端推导"；全库用户可见文档与运行期字符串对旧名「DevOps 变更流程」零命中（历史任务夹 `docs/teamflow/20261029-r3-cli-path-autodiscovery` 等不改）；设计索引/登记若引用旧名同步更新。 | P1 | 文档 diff + 旧名 grep（排除历史任务夹） |
 | AC-11 | **死代码与词表清理**：`client.js` 不再保留段控件组件、`SEGMENT_FIELDS`、隐藏字段的 i18n 键与校验分支；保留两张表——6 键契约表（与 `cli-config.CLI_FIELDS` 同序，供白名单对齐）与 3 键渲染表，且渲染表严格 ⊂ 契约表。 | P2 | 源码静态断言 |
 | AC-12 | **回归基线**：`pnpm check` 与 `git diff --check` 全绿；`node --test` 自动发现范围内的用例数只增不减，零 `skip`/`todo`；包内既有用例除"6 字段可见""页面校验三键"两类按本需求改写外不得删除。 | P0 | 全量跑 + 用例计数 + diff 复核 |
 | AC-13 | **证据纪律**：本轮属组件级 mock 实测（离线桩 + 组件渲染）；真实浏览器走查（改名可见、两段消失、`.exe` 文案、保存不回退、隐藏键仍在 patch 中）标 `NOT RUN` 直到人工补测，不得写成"已在企业环境验证"。 | P1 | 证据表复核 |
@@ -62,7 +62,7 @@
 
 ## 4. 范围与非目标
 
-**范围内**：`packages/forge-devops/client.js`（i18n、字段表、组件树、校验分支）、`packages/forge-devops/src/` 中 `sourceType` 推导一处与 `CLI_PAGE_HINT` 文案、`packages/forge-devops/test/`（client-shape、client-rule-parity、cli-config、cli-access、flow 相关断言）、`packages/forge-devops/README.md`。
+**范围内**：`packages/forge-plugin-devops/client.js`（i18n、字段表、组件树、校验分支）、`packages/forge-plugin-devops/src/` 中 `sourceType` 推导一处与 `CLI_PAGE_HINT` 文案、`packages/forge-plugin-devops/test/`（client-shape、client-rule-parity、cli-config、cli-access、flow 相关断言）、`packages/forge-plugin-devops/README.md`。
 
 **非目标**：
 
@@ -130,6 +130,6 @@
 - **未提交改动**：工作区现有未提交改动 1 处 `?? docs/teamflow/20261030-r5-devops-config-slimming/`（本需求产物夹）。实现阶段原样保留，不 `stash`、不 `checkout --`、不 `reset --hard`；同一文件出现并行改动时先暂停并核实来源。
 - **提交**：本阶段不提交、不推送；是否提交由用户/主代理按团队流程决定，完成报告不得把未提交的修改写成已提交。
 - **`.gitignore` 复核（dev 阶段动作）**：本仓库为 pnpm 单仓，现有 `.gitignore` 已覆盖 `node_modules/`、`dist/`、`build/`、`coverage/`、`.pnpm-store/`、`.turbo/`、`*.tsbuildinfo`、`logs/`、`*.tgz` 及 OS/IDE/密钥/临时文件；本轮不新增产物目录——浏览器走查截图写宿主 shots 目录或 `logs/`（均已被忽略），临时 HTML/脚本不得落仓库根。dev 阶段结束前确认 `git status --short` 只有预期改动，若引入新产物目录须同轮补 `.gitignore`。
-- **文档边界**：只写本任务夹、`packages/forge-devops/README.md`（用户面文档）与 `docs/teamflow/memory.md` 的同主题行；不写宿主 `docs/<role>/`，不在仓库根散落日志或命令输出转储。
-- **验证命令**（仓库根执行）：`pnpm check`、`git diff --check`；包内定向 `cd packages/forge-devops && node --test test/client-shape.test.mjs test/client-rule-parity.test.mjs test/cli-config.test.mjs test/cli-access.test.mjs test/flow.test.mjs`。工具链按 `.node-version` / `package.json`，不自动升级宿主或全局依赖。
+- **文档边界**：只写本任务夹、`packages/forge-plugin-devops/README.md`（用户面文档）与 `docs/teamflow/memory.md` 的同主题行；不写宿主 `docs/<role>/`，不在仓库根散落日志或命令输出转储。
+- **验证命令**（仓库根执行）：`pnpm check`、`git diff --check`；包内定向 `cd packages/forge-plugin-devops && node --test test/client-shape.test.mjs test/client-rule-parity.test.mjs test/cli-config.test.mjs test/cli-access.test.mjs test/flow.test.mjs`。工具链按 `.node-version` / `package.json`，不自动升级宿主或全局依赖。
 - **禁止**：以降低断言、删用例、`skip` 换取绿灯；把组件级 mock 结论写成浏览器/企业实测；在执行层为省事把隐藏键从契约中直接删掉（那是范围变更）。

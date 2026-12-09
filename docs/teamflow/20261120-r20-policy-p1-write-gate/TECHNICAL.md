@@ -1,7 +1,7 @@
 # 受控写 P1 技术设计（身份常开 / 子代理拒绝 / 确认卡片 / 决策复用）
 
 - 需求来源：同目录 [PRD.md](PRD.md)（21 条 AC）
-- 工程：`packages/forge-policy`（唯一放行点），联动 `packages/forge-devops`、`packages/forge-gitee`
+- 工程：`packages/forge-core-policy`（唯一放行点），联动 `packages/forge-plugin-devops`、`packages/forge-plugin-gitee`
 - 技术栈不变：Node 24.x / pnpm workspace / ESM `.mjs` / `node --test` / Cordis 补丁层
 - 分支：`feat/policy-p1-baseline`（基于 `feat/policy-p0-skeleton`，HEAD `8c68d41`）
 - 宿主锚定版本：**0.2.2-rc.3**（本机桌面端实测）。仓库 `.dsh-version` 与 PRD §11 按 `0.2.1-rc.3` 表述；实测版本更高且相关契约一致，实现以实测为准，`.dsh-version` 不在本需求内改动。
@@ -28,18 +28,18 @@ P0 已有唯一放行点 `createGate()`：解析 → 身份 → 审计 begin →
 
 | 事实 | 出处 |
 | --- | --- |
-| 唯一放行点 `createGate()`，`admit` / `admitOnce` / `preExecute` / `guard` / `executeAction` 共用 `approved`+`admitting`+`admitted` 三件套 | `packages/forge-policy/src/gate.mjs` |
+| 唯一放行点 `createGate()`，`admit` / `admitOnce` / `preExecute` / `guard` / `executeAction` 共用 `approved`+`admitting`+`admitted` 三件套 | `packages/forge-core-policy/src/gate.mjs` |
 | 身份校验已在 `admitOnce`（空 actor 即拒）；`preExecute` 与 `executeAction` 执行后再解析一次 actor | `gate.mjs`（P0） |
-| 审计字段白名单无 `code`；屏障只有 `begin`/`settle`，**没有单条写入** | `packages/forge-policy/src/audit.mjs`（`ALLOWED_FIELDS`、`createAuditBarrier`） |
-| `IMPLEMENTED_RULES = []`，任何开关置 `true` 都在装载期报 `rules.<key>: … not implemented in this phase` | `packages/forge-policy/src/config.mjs` |
+| 审计字段白名单无 `code`；屏障只有 `begin`/`settle`，**没有单条写入** | `packages/forge-core-policy/src/audit.mjs`（`ALLOWED_FIELDS`、`createAuditBarrier`） |
+| `IMPLEMENTED_RULES = []`，任何开关置 `true` 都在装载期报 `rules.<key>: … not implemented in this phase` | `packages/forge-core-policy/src/config.mjs` |
 | `confirmation` 段只校验 `timeoutMs` 为正整数，**未拒绝未知键** | `config.mjs:189-192` |
 | `confirmation.timeoutMs` 默认 `120_000`，`TOP_LEVEL_KEYS` 已含 `confirmation`，未知顶级键报 `<key>: unknown config key` | `config.mjs:42,51-54,181-183` |
-| 6 条写动作：`gitee.issue.write`、`gitee.pr.write`、`change.clarification.write`、`gitee.review.publish`、`gitee.git.push`、`gitee.review.record`。其中 push 默认决策 `confirm`（`confirmation:'each'`），其余为研发/评审写（`confirmation:'scope'`） | `packages/forge-policy/src/classify.mjs`（`BUILTIN_ACTIONS`） |
+| 6 条写动作：`gitee.issue.write`、`gitee.pr.write`、`change.clarification.write`、`gitee.review.publish`、`gitee.git.push`、`gitee.review.record`。其中 push 默认决策 `confirm`（`confirmation:'each'`），其余为研发/评审写（`confirmation:'scope'`） | `packages/forge-core-policy/src/classify.mjs`（`BUILTIN_ACTIONS`） |
 | 卡片通道：`ctx.get('userQuestions')`，`ask({questions, agent, signal})`；**必须传恰好存活的 `exec.agent`**，否则 `assertLiveRoot` 抛 `DELEGATED_CALLER`/`CALLER_NOT_LIVE`；无应答端抛 `NO_PROVIDER` | 宿主 `dsh-user-questions/lib/index.js:492,539-543,675-718` |
 | 子代理官方判据：`agent.session.header.origin !== 'subagent'` 才是普通会话；`session.header.parentSession` **不可**作为子代理判据（历史 fork 也带它） | 宿主 `docs/upgrade-guide/v0.2.1-rc.3/subagent-runtime-ownership/guide.zh.md:19` |
 | `ToolExecution.callId: ToolCallId` 存在；`tools/pre-execute` 为 `(exec, next) => Promise<PreToolDecision>` | 宿主 `docs/subsystems/tools.zh.md:270,844` |
-| 卡片文案原料已就绪：`prompts.mjs` 的 `LABELS`（6 动作中英文可读名）、`text()` 截断、`subject()` 目标定位 | `packages/forge-policy/src/prompts.mjs` |
-| `README.md` 的"状态"行与"不提供 fail-open"是 `package-shape` 用例断言的字面模式 | `packages/forge-policy/test/package-shape.test.mjs:46-47` |
+| 卡片文案原料已就绪：`prompts.mjs` 的 `LABELS`（6 动作中英文可读名）、`text()` 截断、`subject()` 目标定位 | `packages/forge-core-policy/src/prompts.mjs` |
+| `README.md` 的"状态"行与"不提供 fail-open"是 `package-shape` 用例断言的字面模式 | `packages/forge-core-policy/test/package-shape.test.mjs:46-47` |
 
 不复用 `intent.kind:'approval'`：宿主对 approval 意图要求**恰好 1 题、禁 multiSelect、禁 wait、标签必须与 options 一一对应**，而 P1 的题数随合并原因数变化（AC-6）。因此卡片只提供 `options`（两个固定标签），不声明 `intent`。
 
@@ -355,10 +355,10 @@ createGate({ …P0 依赖, confirmations, decisionCache, timeoutMs: config.confi
 
 ### 5.8 两插件透传宿主 callId
 
-- `packages/forge-devops/src/tools.mjs`：`forge_devops_change_update` 转发 `if (exec?.callId !== undefined) forwarded.callId = exec.callId;`
-- `packages/forge-devops/src/index.mjs:733`：`callId: text(callId) || devops-write-<seq>`（`text(callId)` 为空时回落到合成 id），`changeUpdate` 形参增 `callId`。
-- `packages/forge-gitee/src/gitee-git.mjs:715-725`：push 的 `service.execute({…})` 增加 `...(exec?.callId === undefined ? {} : { callId: exec.callId })`。
-- `packages/forge-gitee/src/gitee-guard.mjs:282`：`callId: text(source.callId) || nextCallId(action.split('.')[1] || 'action')`。
+- `packages/forge-plugin-devops/src/tools.mjs`：`forge_devops_change_update` 转发 `if (exec?.callId !== undefined) forwarded.callId = exec.callId;`
+- `packages/forge-plugin-devops/src/index.mjs:733`：`callId: text(callId) || devops-write-<seq>`（`text(callId)` 为空时回落到合成 id），`changeUpdate` 形参增 `callId`。
+- `packages/forge-plugin-gitee/src/gitee-git.mjs:715-725`：push 的 `service.execute({…})` 增加 `...(exec?.callId === undefined ? {} : { callId: exec.callId })`。
+- `packages/forge-plugin-gitee/src/gitee-guard.mjs:282`：`callId: text(source.callId) || nextCallId(action.split('.')[1] || 'action')`。
 
 理由：两个插件现在按尝试自增生成合成 id，四元键在生产路径永不重复，复用等于空转。透传后"同一次宿主工具调用的重试"才可能命中；`callId` 缺失时键为 `undefined`，既不查询也不写缓存（fail-closed，不上探）。现有测试没有对合成 id 字面量的断言，改造不破坏既有用例。
 
@@ -366,7 +366,7 @@ createGate({ …P0 依赖, confirmations, decisionCache, timeoutMs: config.confi
 
 ## 6. 前端（宿主 UI）与载荷契约
 
-`packages/forge-policy` 没有客户端代码（`package.json` 无 `client.js`、无 `./client` 导出），P1 不引入前端依赖、不自建卡片组件。卡片由宿主 `dsh-client-ui-user-questions` 渲染，本包交付的是 **questions 载荷 + 文案 + 判定**。
+`packages/forge-core-policy` 没有客户端代码（`package.json` 无 `client.js`、无 `./client` 导出），P1 不引入前端依赖、不自建卡片组件。卡片由宿主 `dsh-client-ui-user-questions` 渲染，本包交付的是 **questions 载荷 + 文案 + 判定**。
 
 页面/组件映射：
 
@@ -465,7 +465,7 @@ asked → asked-failed → denied（不弹卡）
 | `test/config.test.mjs`（扩） | AC-1、AC-16 | 三开关三态；其余五开关置 true 报 `rules.<key>`；`identity:false`、`confirmation.unknown: 1` 报 unknown config key |
 | `test/audit.test.mjs`（扩） | AC-10 | `code` 进白名单、`phase:'asked'/'answered'` 落盘、`content` 仍被禁 |
 | `test/package-shape.test.mjs`（扩） | AC-18 | 新增三导出可用；README 口径（保留既有两处字面断言） |
-| `packages/forge-devops/test/*`、`packages/forge-gitee/test/*`（扩） | AC-12 生产链路 | `exec.callId` 透传后策略 exec 的 `callId` 等于宿主 id；缺失时仍为合成兜底 |
+| `packages/forge-plugin-devops/test/*`、`packages/forge-plugin-gitee/test/*`（扩） | AC-12 生产链路 | `exec.callId` 透传后策略 exec 的 `callId` 等于宿主 id；缺失时仍为合成兜底 |
 
 判据必须会失败：每条结构要求配一条"改坏就红"的变异（例如把标签比较改成 `includes`、把 asked 写入移到 ask 之后、把 delegation 判定挪到 identity 之后），变异过程记录在 PR 描述里，不写进代码。
 
@@ -486,8 +486,8 @@ NOT RUN（如实披露，不计入 CI）：AC-21 的隔离 profile 实机（`nev
 | T5 | 决策复用 | `src/reuse.mjs`（新）、`test/decision-reuse.test.mjs` | LRU 32、四元键、只存允许 |
 | T6 | gate 集成 | `src/gate.mjs`、`src/installer.mjs`、`test/confirmation-audit.test.mjs`、`test/identity-recheck.test.mjs` | `admitOnce` 插入三处；`deny()` 带 `code`；`confirmationCount`；teardown |
 | T7 | 导出面与服务诊断 | `src/index.mjs`、`package.json`、`test/apply.test.mjs`、`test/package-shape.test.mjs` | 三个新 exports、`confirmationAvailable`/`decisionCacheSize` |
-| T8 | 两插件 callId 透传 | `packages/forge-devops/src/tools.mjs`、`packages/forge-devops/src/index.mjs`、`packages/forge-gitee/src/gitee-git.mjs`、`packages/forge-gitee/src/gitee-guard.mjs` + 两包测试 | 有则透传、无则合成兜底；不改判定 |
-| T9 | 文档口径 | `packages/forge-policy/README.md`、`packages/forge-policy/docs/DETAIL.zh.md`、`docs/DETAIL.md`、`docs/design/plugins/forge-policy.md` | 三开关已实现、其余五个未实现、只有 push 与 DOP 流转弹卡、默认 120s、复用范围；保留 `状态：可用（动作分类与内置词表`、`不提供 fail-open` 两处字面 |
+| T8 | 两插件 callId 透传 | `packages/forge-plugin-devops/src/tools.mjs`、`packages/forge-plugin-devops/src/index.mjs`、`packages/forge-plugin-gitee/src/gitee-git.mjs`、`packages/forge-plugin-gitee/src/gitee-guard.mjs` + 两包测试 | 有则透传、无则合成兜底；不改判定 |
+| T9 | 文档口径 | `packages/forge-core-policy/README.md`、`packages/forge-core-policy/docs/DETAIL.zh.md`、`docs/DETAIL.md`、`docs/design/plugins/forge-policy.md` | 三开关已实现、其余五个未实现、只有 push 与 DOP 流转弹卡、默认 120s、复用范围；保留 `状态：可用（动作分类与内置词表`、`不提供 fail-open` 两处字面 |
 | T10 | 分支/提交/PR | — | 本分支已建；提交说明不以 `#` 开头；PR base=`feat/policy-p0-skeleton`，标题 `feat(policy): P1 安全基线（身份/子代理/确认卡片/决策复用）`，描述列四项能力证据 + NOT RUN |
 
 ---

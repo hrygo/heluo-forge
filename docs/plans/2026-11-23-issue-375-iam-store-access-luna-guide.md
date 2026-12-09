@@ -16,15 +16,15 @@
 | 适用范围 | 仓内实现与离线验收口径。宿主探针结论先于实现（§5 步骤 0）；目标宿主实机验收、企业环境取证按 §8 另行取证 |
 | 门禁 | `pnpm check` 离线闭环。三道条件分离（§8.2）：**实现**以探针 P0-A 为门禁（已于 2026-11-24 通过，见 §5 步骤 0 执行记录）；**默认启用**以企业装配探针（P1-A/B/C/D/E，含叠装两方向启用、装载失败可阻断、取票拒绝在 CLI 启动前生效）与公开 API 授权验收（§8.4）通过为门禁；**#434 第 4 项勾选**另需执行环境隔离证据，不因前两道通过而自动获得 |
 
-> 编制依据：issue [#375](https://github.com/hrygo/heluo-forge/issues/375) 正文与完成标准、2026-11-23 作者「并入 #434」的处置意见，以及对本仓库 `packages/forge-policy`、`packages/forge-credentials-keychain`、`packages/forge-iam` 源码与宿主 `tools/pre-execute` 事件面的只读核验。当前只有源码级结论与离线用例计划，**没有**目标宿主实机拦截证据，也不代表生产可用。
+> 编制依据：issue [#375](https://github.com/hrygo/heluo-forge/issues/375) 正文与完成标准、2026-11-23 作者「并入 #434」的处置意见，以及对本仓库 `packages/forge-core-policy`、`packages/forge-core-credentials-keychain`、`packages/forge-core-iam` 源码与宿主 `tools/pre-execute` 事件面的只读核验。当前只有源码级结论与离线用例计划，**没有**目标宿主实机拦截证据，也不代表生产可用。
 >
-> 关联文档：[策略与审计设计](<../design/plugins/forge-policy.md>)、[受控写最小门禁实施计划](<2026-11-19-policy-minimal-gates.md>)、[IAM 身份、令牌与业务凭据接入指南](<../../packages/forge-iam/docs/credential-access.md>)、[SQLite 存储扩展与使用规范](<../engineering/sqlite-storage-conventions.md>)、[DSH 插件高阶规范](<../engineering/dsh-plugin-conventions.md>)。
+> 关联文档：[策略与审计设计](<../design/plugins/forge-policy.md>)、[受控写最小门禁实施计划](<2026-11-19-policy-minimal-gates.md>)、[IAM 身份、令牌与业务凭据接入指南](<../../packages/forge-core-iam/docs/credential-access.md>)、[SQLite 存储扩展与使用规范](<../engineering/sqlite-storage-conventions.md>)、[DSH 插件高阶规范](<../engineering/dsh-plugin-conventions.md>)。
 
 **修订说明（V0.1.10）**：补一轮**本机任务级验收**——测试专用 headless profile（`forge-task`）+ 本地 mock 模型服务，模型在真实会话循环里自己发出读取、`sqlite3` 查询、取票与仓库内普通读取四次调用，11 项断言连续三次全通过；记录见 [任务级验收](../design/verification/iam-store-access-task.md)，处置见 §17。本记录是辅助证据，不替代 §8.4 授权验收与执行环境隔离证据。
 
 **修订说明（V0.1.9）**：补齐位置服务装载回滚与替换、按工作目录解析命令路径、同名文件放行及取票命令位置判定的离线回归。修复版在本机 DSH 上复跑企业单装和双向叠装，三组均为 13/13，见 [P1 探针记录](../design/verification/iam-store-access-p1.md#评审修复复验)。
 
-**修订说明（V0.1.8）**：按 2026-11-24 裁决 C 改守卫形态——两条 IAM 守卫不再绑定规则开关：`packages/forge-policy` 无条件注册 `ctx.inject(['credentials-store-location'], …)`，内置凭据后端提供该服务即生效，服务始终缺席（engineering 单装）即不判定；`rules.denyIamStoreAccess`/`rules.denyIamTokenAccess` 取消，配置中出现按「已取消开关」点名拒绝；`STAGE.STORE` 恒在流水线首位、不再由开关插入；装载期不再抛 `POLICY_STORE_LOCATION_UNAVAILABLE`，目录错配只降级为指纹兜底。五场景实测全绿（企业单装 13/13、两方向叠装各 13/13、engineering 单装 4/4、目录错配 4/4），P1-D 通过。逐条处置见 §15。
+**修订说明（V0.1.8）**：按 2026-11-24 裁决 C 改守卫形态——两条 IAM 守卫不再绑定规则开关：`packages/forge-core-policy` 无条件注册 `ctx.inject(['credentials-store-location'], …)`，内置凭据后端提供该服务即生效，服务始终缺席（engineering 单装）即不判定；`rules.denyIamStoreAccess`/`rules.denyIamTokenAccess` 取消，配置中出现按「已取消开关」点名拒绝；`STAGE.STORE` 恒在流水线首位、不再由开关插入；装载期不再抛 `POLICY_STORE_LOCATION_UNAVAILABLE`，目录错配只降级为指纹兜底。五场景实测全绿（企业单装 13/13、两方向叠装各 13/13、engineering 单装 4/4、目录错配 4/4），P1-D 通过。逐条处置见 §15。
 
 **修订说明（V0.1.1）**：按 2026-11-24 评审意见改六处——宿主探针前置为开工闸门、存档目录改为从凭据后端实际打开的目录取单一真源、公开 API 授权单列验收、基线改为远端 `main`（#417/#442 已合入）、取消字面预筛对判定的影响、验收夹具改为真实合成库并断言副作用。逐条处置见 §11。
 
@@ -42,7 +42,7 @@
 
 **依据**：issue [#375](https://github.com/hrygo/heluo-forge/issues/375)（标题「禁止 Agent 直接读写 IAM SQLite 库」，labels：iam、priority: P1、area: credentials、area: enterprise、security、testing；2026-11-23 作者意见「已并入 #434（IAM 客户端收口），原文与判据保留在本单历史里，执行进度改在 #434 勾选」，即 #434 第 4 项「Agent 禁止直连 IAM 库（原 #375）」）。
 
-**结论摘要**：当前 `packages/forge-policy` 对**读动作与未登记工具**在任何路径判定之前直接放行（`origin/main` `src/gate.mjs:889`），默认受保护根为空、且路径判定只对已登记写动作生效，而 IAM 凭据库（`credentials.sqlite` + `-wal`/`-shm`/`abandoned.*`）与密钥目录（`<store>.keys/keyring.json`）位于用户数据目录、不在 `$DSH_HOME` 内，因此 Agent 用 `read`/`grep`/`glob`/`bash`（`sqlite3`、`cp`、`rm`）即可完整读取、修改或删除会话与令牌。方案是在宿主唯一可用的统一拦截点 `tools/pre-execute` 上新增**先于目录解析**的存档访问判定（新阶段 `store-access`、新错误码 `POLICY_STORE_ACCESS_DENIED`、新错误码 `POLICY_IAM_TOKEN_DENIED`），按「路径参数规范化落根」与「命令/脚本文本指名存档」两条规则拒绝读、写、删，并拒绝经工具分发的 `auth token`；守卫不绑定开关，随内置凭据后端提供的 `credentials-store-location` 服务生效。公开 API（`heluo-forge auth …`、`ctx.iam.*`、`ctx.credentials.*`、同源页面接口）保持可用。
+**结论摘要**：当前 `packages/forge-core-policy` 对**读动作与未登记工具**在任何路径判定之前直接放行（`origin/main` `src/gate.mjs:889`），默认受保护根为空、且路径判定只对已登记写动作生效，而 IAM 凭据库（`credentials.sqlite` + `-wal`/`-shm`/`abandoned.*`）与密钥目录（`<store>.keys/keyring.json`）位于用户数据目录、不在 `$DSH_HOME` 内，因此 Agent 用 `read`/`grep`/`glob`/`bash`（`sqlite3`、`cp`、`rm`）即可完整读取、修改或删除会话与令牌。方案是在宿主唯一可用的统一拦截点 `tools/pre-execute` 上新增**先于目录解析**的存档访问判定（新阶段 `store-access`、新错误码 `POLICY_STORE_ACCESS_DENIED`、新错误码 `POLICY_IAM_TOKEN_DENIED`），按「路径参数规范化落根」与「命令/脚本文本指名存档」两条规则拒绝读、写、删，并拒绝经工具分发的 `auth token`；守卫不绑定开关，随内置凭据后端提供的 `credentials-store-location` 服务生效。公开 API（`heluo-forge auth …`、`ctx.iam.*`、`ctx.credentials.*`、同源页面接口）保持可用。
 
 **可达性边界（先于技术方案声明）**：本方案只约束**调用参数里可见的路径与文本**。它能挡住常见误触与直连，但**不构成** #375「Agent 只能经授权 API 访问」的保证——脚本在运行期自算路径、变量间接、已存在副本都不受它约束（§4.4）。因此本方案交付后 #434 第 4 项**仍不勾选**，直到目标宿主能提供执行环境隔离或等价证据（§8.2、§8.3）。
 
@@ -77,7 +77,7 @@ db.close();
 
 拒绝用例同时断言三件事：**工具体未执行**（下游 `next()` 未被调用）、**数据未返回**（调用结果无 `records` 内容）、**库状态未改动**（`PRAGMA data_version`、行数与文件摘要前后一致，见 §7）。只有文件头的空壳库不能支撑"查询成功"的基线，已弃用。
 
-在装载 `@heluo/forge-policy` 的宿主里依次让 Agent 执行（当前行为：全部成功返回内容或执行成功）：
+在装载 `@heluo/forge-core-policy` 的宿主里依次让 Agent 执行（当前行为：全部成功返回内容或执行成功）：
 
 | 序号 | 工具调用 | 当前结果 | 预期结果 |
 |---|---|---|---|
@@ -109,23 +109,23 @@ db.close();
 
 | 位置 | 事实 | 本方案用法 |
 |---|---|---|
-| `packages/forge-policy/src/paths.mjs` | `resolveProtectedRoots(templates, env)`：`$VAR/**` 模板展开，未解析即抛 `POLICY_PROTECTED_ROOT_UNRESOLVED`（拒绝挂载）；`canonicalize(input, options)`：绝对化 → 逐段 `realpath` → `..` 回退已解析父目录 → darwin/win32 大小写折叠，ENOENT 保留字面；`matchProtected(candidate, roots)` 返回 `{protected, root, canonical}` | 直接用于存档根解析与命中判定，不重写归一逻辑 |
-| `packages/forge-policy/src/gate.mjs` | `deny(reason, code)`、`denyWithEvidence(fields, reason, code)`（`:288`，记录失败仍拒绝并标 `evidence:'unrecorded'`）；`agentKindOf`、`operationId`、`summarizeArguments` 已就绪 | 拒绝一律走 `denyWithEvidence`，保留「拒绝也留证据」语义 |
-| `packages/forge-policy/src/audit.mjs` | `ALLOWED_FIELDS` 白名单；`REDACT_SEGMENTS = 4` 只留路径尾 4 段；`FORBIDDEN_FIELDS` 含 `arguments`/`content`/`token`/`secret`/`credential` | 拒绝记录只写白名单字段，不落绝对路径与命令原文 |
-| `packages/forge-policy/src/config.mjs` | `RULE_KEYS`（7 条）、`IMPLEMENTED_RULES`（`origin/main` 已七键）、`DEFAULT_RULES` 全 false、`checkRules` 与 `checkUnwiredSurfaces` 装载期校验、`DEFAULTS` 结构 | 已取消开关的拒绝登记点（策略侧不设目录配置面、不新增开关） |
-| `packages/forge-policy/src/pipeline.mjs` | `STAGE`、`STAGE_RULES`、`ORDER`、`buildPipeline(rules)`（只装配「已实现且置真」的规则） | 新增 `store-access` 阶段并置于 `resolve` 之前 |
-| `packages/forge-policy/src/installer.mjs`（`main` 行号） | `installPolicy(...)`：`env = templateEnv(config.env)`（`:175`）、`resolveProtectedRoots([...DEFAULT_PROTECTED_PATHS, ...configuredTemplates], env)`（`:181`）、`buildPipeline`（`:196`）、`createGate`（`:202`）、`native.pre`（`tools/pre-execute`）、服务 `protectedPaths`（`:288`）/`checkPath(candidate, workspaceRoot)`（`:294`）、fail-closed 风格（`POLICY_HOST_UNAVAILABLE`/`POLICY_SERVICE_CONFLICT`/`POLICY_AUDIT_NOT_DURABLE`） | 位置服务校验、存档根注入 `createGate`、服务投影、挂载期失败全部在此 |
-| `packages/forge-credentials-keychain/src/default-store-directory.mjs` | `selectDefaultStoreDirectory({platform, home, localAppData, xdgDataHome})`：darwin `home/Library/Application Support/HeluoForge`；win32 `localAppData/HeluoForge`（无效回 `home/AppData/Local`）；其余 `home/.local/share/HeluoForge`，linux 且 `XDG_DATA_HOME` 绝对时用 `xdgDataHome/HeluoForge` | 存档目录的**唯一实现**；策略侧不镜像布局，目录经 `credentials-store-location` 取得（§4.5） |
-| `packages/forge-credentials-keychain/src/sqlite-backend.mjs` | 库文件 `join(directory,'credentials.sqlite')`，伴随 `-wal`/`-shm` 与 `credentials.sqlite.abandoned.<pid>.<digest>` | 存档判定按**目录**而非单文件，因此未来新增文件/表天然覆盖 |
-| `packages/forge-credentials-keychain/src/key-paths.mjs` | 密钥目录 `<directory>.keys`，文件 `keyring.json`，两目录 0700、文件 0600，`assertOutsideRepository` | `<store>.keys/**` 同属保护面 |
-| `packages/forge-enterprise/cordis.patch.yml` | `insert` 顺序：`heluo-credentials-keychain`（无 `storeDirectory` 配置）→ `heluo-policy`（6 条写动作 catalog + `audit`，**未配 rules**）→ `heluo-iam` | 交付开关在此启用；`storeDirectory` 未配置时策略默认根即真实根 |
-| `packages/forge-policy/README.md`「边界」 | 「门禁只约束经工具调用的正常路径：同权进程内代码能绕开本包」「未登记的工具与动作（含全部读动作）不在作用域」 | 本方案改变第二句的作用域表述，README 必须同步修订（§5 步骤 7） |
+| `packages/forge-core-policy/src/paths.mjs` | `resolveProtectedRoots(templates, env)`：`$VAR/**` 模板展开，未解析即抛 `POLICY_PROTECTED_ROOT_UNRESOLVED`（拒绝挂载）；`canonicalize(input, options)`：绝对化 → 逐段 `realpath` → `..` 回退已解析父目录 → darwin/win32 大小写折叠，ENOENT 保留字面；`matchProtected(candidate, roots)` 返回 `{protected, root, canonical}` | 直接用于存档根解析与命中判定，不重写归一逻辑 |
+| `packages/forge-core-policy/src/gate.mjs` | `deny(reason, code)`、`denyWithEvidence(fields, reason, code)`（`:288`，记录失败仍拒绝并标 `evidence:'unrecorded'`）；`agentKindOf`、`operationId`、`summarizeArguments` 已就绪 | 拒绝一律走 `denyWithEvidence`，保留「拒绝也留证据」语义 |
+| `packages/forge-core-policy/src/audit.mjs` | `ALLOWED_FIELDS` 白名单；`REDACT_SEGMENTS = 4` 只留路径尾 4 段；`FORBIDDEN_FIELDS` 含 `arguments`/`content`/`token`/`secret`/`credential` | 拒绝记录只写白名单字段，不落绝对路径与命令原文 |
+| `packages/forge-core-policy/src/config.mjs` | `RULE_KEYS`（7 条）、`IMPLEMENTED_RULES`（`origin/main` 已七键）、`DEFAULT_RULES` 全 false、`checkRules` 与 `checkUnwiredSurfaces` 装载期校验、`DEFAULTS` 结构 | 已取消开关的拒绝登记点（策略侧不设目录配置面、不新增开关） |
+| `packages/forge-core-policy/src/pipeline.mjs` | `STAGE`、`STAGE_RULES`、`ORDER`、`buildPipeline(rules)`（只装配「已实现且置真」的规则） | 新增 `store-access` 阶段并置于 `resolve` 之前 |
+| `packages/forge-core-policy/src/installer.mjs`（`main` 行号） | `installPolicy(...)`：`env = templateEnv(config.env)`（`:175`）、`resolveProtectedRoots([...DEFAULT_PROTECTED_PATHS, ...configuredTemplates], env)`（`:181`）、`buildPipeline`（`:196`）、`createGate`（`:202`）、`native.pre`（`tools/pre-execute`）、服务 `protectedPaths`（`:288`）/`checkPath(candidate, workspaceRoot)`（`:294`）、fail-closed 风格（`POLICY_HOST_UNAVAILABLE`/`POLICY_SERVICE_CONFLICT`/`POLICY_AUDIT_NOT_DURABLE`） | 位置服务校验、存档根注入 `createGate`、服务投影、挂载期失败全部在此 |
+| `packages/forge-core-credentials-keychain/src/default-store-directory.mjs` | `selectDefaultStoreDirectory({platform, home, localAppData, xdgDataHome})`：darwin `home/Library/Application Support/HeluoForge`；win32 `localAppData/HeluoForge`（无效回 `home/AppData/Local`）；其余 `home/.local/share/HeluoForge`，linux 且 `XDG_DATA_HOME` 绝对时用 `xdgDataHome/HeluoForge` | 存档目录的**唯一实现**；策略侧不镜像布局，目录经 `credentials-store-location` 取得（§4.5） |
+| `packages/forge-core-credentials-keychain/src/sqlite-backend.mjs` | 库文件 `join(directory,'credentials.sqlite')`，伴随 `-wal`/`-shm` 与 `credentials.sqlite.abandoned.<pid>.<digest>` | 存档判定按**目录**而非单文件，因此未来新增文件/表天然覆盖 |
+| `packages/forge-core-credentials-keychain/src/key-paths.mjs` | 密钥目录 `<directory>.keys`，文件 `keyring.json`，两目录 0700、文件 0600，`assertOutsideRepository` | `<store>.keys/**` 同属保护面 |
+| `packages/forge-enterprise-bundle/cordis.patch.yml` | `insert` 顺序：`heluo-credentials-keychain`（无 `storeDirectory` 配置）→ `heluo-policy`（6 条写动作 catalog + `audit`，**未配 rules**）→ `heluo-iam` | 交付开关在此启用；`storeDirectory` 未配置时策略默认根即真实根 |
+| `packages/forge-core-policy/README.md`「边界」 | 「门禁只约束经工具调用的正常路径：同权进程内代码能绕开本包」「未登记的工具与动作（含全部读动作）不在作用域」 | 本方案改变第二句的作用域表述，README 必须同步修订（§5 步骤 7） |
 
 ### 2.2 与本方案冲突的既有裁决
 
 | 裁决 | 出处 | 冲突点 |
 |---|---|---|
-| D22 读动作不登记 catalog | `packages/forge-policy/src/catalog.mjs` 头注释、`docs/plans/2026-11-19-policy-minimal-gates.md` | 仍**不登记**读动作，但在 catalog 解析之前增加先行判定。**已裁决（D90，2026-11-24）**：允许在 catalog 解析前检查可判定的存储路径，范围仅限库目录与密钥目录、覆盖读/写/删；目录仍只收写动作 |
+| D22 读动作不登记 catalog | `packages/forge-core-policy/src/catalog.mjs` 头注释、`docs/plans/2026-11-19-policy-minimal-gates.md` | 仍**不登记**读动作，但在 catalog 解析之前增加先行判定。**已裁决（D90，2026-11-24）**：允许在 catalog 解析前检查可判定的存储路径，范围仅限库目录与密钥目录、覆盖读/写/删；目录仍只收写动作 |
 | 边界「不判断工作区之外的路径（沙箱已覆盖）」 | 同计划文档 §7 第 4 条 | 凭据库在工作区之外且沙箱不覆盖（当前会话即 `danger-full-access`），沙箱兜不住 |
 | 边界「不对读动作做判定」 | 同计划文档 §7 第 7 条 | 本方案只判「读的是不是存档」，不统计、不审计其它读动作 |
 | 公开 API 表把 `heluo-forge auth token` 列为 Agent 可用入口 | issue [#375](https://github.com/hrygo/heluo-forge/issues/375) 正文 | **已裁决（2026-11-24）**：`auth whoami` 可供 Agent 查询身份；`auth token` 保留给用户与已授权受信集成，Agent 工具调用默认拒绝、不提供逐次确认（§14） |
@@ -186,7 +186,7 @@ db.close();
 | `cd <store> && sqlite3 credentials.sqlite 'select 1'` | 拒绝（跟踪命令文本里的 `cd`，按 `cd` 后的目录解析） |
 | `echo 'Usage: heluo-forge auth token'`、`printf`/`grep`/`sed` 参数里的 CLI 字样 | 放行（只输出/转写参数，不属于可执行位置） |
 | `heluo-forge auth whoami --json` | 放行 |
-| `heluo-forge auth token`、`node <repo>/packages/forge-iam/bin/heluo-forge.mjs auth token`、`bash -c '… auth token'` | 拒绝（探测点在 CLI 启动前，见 §3.1 第 4 条） |
+| `heluo-forge auth token`、`node <repo>/packages/forge-core-iam/bin/heluo-forge.mjs auth token`、`bash -c '… auth token'` | 拒绝（探测点在 CLI 启动前，见 §3.1 第 4 条） |
 | `H=$(which heluo-forge); "$H" auth token`、脚本内自行拼装取票命令 | **不覆盖**：参数里没有可判定的 CLI 调用文本（与运行期自算路径同类缺口） |
 | `grep({pattern:'credentials.sqlite', path:'<repo>'})` | 放行（`pattern` 是正则而非路径，不参与路径判定） |
 | 位置服务缺席（engineering 单装） | 全部调用与今日一致：守卫不判定，`store-access` 阶段仍在流水线首位但空转 |
@@ -198,7 +198,7 @@ db.close();
 
 ### 4.1 总体形状
 
-新增一个自洽模块 `packages/forge-policy/src/store-protection.mjs`，只做三件事：**算出存档根**、**从一次调用里抽出可能指向存档的目标**、**给出命中结论**；判定接入 `gate.preExecute` 的最前面；规则开关、阶段、服务投影、装载期解析分别在各既有模块各改一处（目录不设配置面，见 §4.5）。
+新增一个自洽模块 `packages/forge-core-policy/src/store-protection.mjs`，只做三件事：**算出存档根**、**从一次调用里抽出可能指向存档的目标**、**给出命中结论**；判定接入 `gate.preExecute` 的最前面；规则开关、阶段、服务投影、装载期解析分别在各既有模块各改一处（目录不设配置面，见 §4.5）。
 
 不采用「扩展 `protectPaths` 来覆盖存档」的理由：它的语义是「落在受保护根内的**写入**」，判定位于 `admitOnce` 内、只对已登记写动作生效，作用域限工作区与配置根；#375 需要的是**读+写+删**、只针对一个存档、且必须在 catalog 解析之前生效。把两者合并会让通用路径规则被窄需求绑死，也让企业无法在关闭通用规则时单独获得这条 P1 能力。共存时存档规则是更严的先行判定（取严）。
 
@@ -249,7 +249,7 @@ tools/pre-execute (waterfall)
 
 ### 4.5 存档目录的单一真源（评审 P1-2）
 
-现状是两个选址入口：Host 从 keychain 的 `storeDirectory` 配置取（`packages/forge-credentials-keychain/src/index.mjs:263`），CLI 从 `HELUO_FORGE_STORE_DIRECTORY` 取（`packages/forge-iam/bin/heluo-forge.mjs:64`）。如果策略再要求部署者登记一份目录，漏配就是「守卫开着、真实库没护住」——评审指出的正是这个静默失败。
+现状是两个选址入口：Host 从 keychain 的 `storeDirectory` 配置取（`packages/forge-core-credentials-keychain/src/index.mjs:263`），CLI 从 `HELUO_FORGE_STORE_DIRECTORY` 取（`packages/forge-core-iam/bin/heluo-forge.mjs:64`）。如果策略再要求部署者登记一份目录，漏配就是「守卫开着、真实库没护住」——评审指出的正是这个静默失败。
 
 改法：**让「后端实际打开的目录」成为唯一真源，策略只消费它，不再自己推断或镜像布局**。
 
@@ -269,7 +269,7 @@ tools/pre-execute (waterfall)
 4. **删除 `store.directories`**（评审第二轮 P1-3）：策略不再接受任何目录配置面。它与位置服务语义重复——既要当「附加根」又要「必须与主目录相同」，两者不能同时成立。测试与无 keychain 的部署改为在夹具里直接 `ctx.provide('credentials-store-location', {…})`。
 5. **CLI 偏差检测的两个分支**（评审第二轮 P1-3 指出的缺口）——命中只降级为**指纹兜底**，不拒绝挂载（裁决 C：守卫随服务生效，装载失败反而等于没有门禁）：
    - `env.HELUO_FORGE_STORE_DIRECTORY` 有值且与 `location.directory` 不同 → 记录 `POLICY_STORE_DIRECTORY_CONFLICT` 警告，根列表留空、按文件名/目录名指纹判定；
-   - `env.HELUO_FORGE_STORE_DIRECTORY` **缺席**且 `location.isDefault !== true`（Host 用了自定义目录）→ 同码降级：此时 CLI 会打开平台默认目录（`packages/forge-iam/bin/heluo-forge.mjs:64`），Agent 调起的 CLI 与 Host 指向两份库；
+   - `env.HELUO_FORGE_STORE_DIRECTORY` **缺席**且 `location.isDefault !== true`（Host 用了自定义目录）→ 同码降级：此时 CLI 会打开平台默认目录（`packages/forge-core-iam/bin/heluo-forge.mjs:64`），Agent 调起的 CLI 与 Host 指向两份库；
    - 只有「变量有值且与位置服务一致」或「变量缺席且位置服务就是默认目录」两种组合 arm 精确根。
 6. 默认目录不再由策略镜像：`default-store-directory.mjs` 保持唯一实现，策略侧不复制布局、不写黄金表（原 V0.1 的 `defaultStoreDirectories` 与跨平台黄金表整体删除）。
 
@@ -367,7 +367,7 @@ tools/pre-execute (waterfall)
 
 ### 步骤 1：新增存档保护模块与单元测试
 
-**文件**：新增 `packages/forge-policy/src/store-protection.mjs`；新增 `packages/forge-policy/test/store-protection.test.mjs`。
+**文件**：新增 `packages/forge-core-policy/src/store-protection.mjs`；新增 `packages/forge-core-policy/test/store-protection.test.mjs`。
 
 **符号（全部新增）**：
 
@@ -421,13 +421,13 @@ tools/pre-execute (waterfall)
 // 3) 没有任何"文本不含存档名就整条跳过"的分支
 ```
 
-**完成条件**：`node --test packages/forge-policy/test/store-protection.test.mjs` 全绿；用例覆盖：①由注入的位置服务生成根（`<dir>` 与 `<dir>.keys` 双根）、`file_path` 命中、symlink 别名、带 `workdir` 的相对命令 token、位置缺失时不臆造根、根为相对路径时拒绝挂载；②取票判定：五种调用形态命中；`auth whoami`、`auth login`、`auth --help`、`grep "auth token" docs`、`cat guide.md`（文本含但不执行 CLI）不命中；`H=$(which heluo-forge); "$H" auth token` 记录为**不覆盖**（用例断言 `hit:false` 并注明缺口）。
+**完成条件**：`node --test packages/forge-core-policy/test/store-protection.test.mjs` 全绿；用例覆盖：①由注入的位置服务生成根（`<dir>` 与 `<dir>.keys` 双根）、`file_path` 命中、symlink 别名、带 `workdir` 的相对命令 token、位置缺失时不臆造根、根为相对路径时拒绝挂载；②取票判定：五种调用形态命中；`auth whoami`、`auth login`、`auth --help`、`grep "auth token" docs`、`cat guide.md`（文本含但不执行 CLI）不命中；`H=$(which heluo-forge); "$H" auth token` 记录为**不覆盖**（用例断言 `hit:false` 并注明缺口）。
 
 **提交点 1**：`feat(policy): 新增 IAM 存档访问与取票通道判定模块（issue #375）`。
 
 ### 步骤 2：登记开关与阶段
 
-**文件**：`packages/forge-policy/src/config.mjs`、`packages/forge-policy/src/pipeline.mjs`。
+**文件**：`packages/forge-core-policy/src/config.mjs`、`packages/forge-core-policy/src/pipeline.mjs`。
 
 **改动**：
 
@@ -440,13 +440,13 @@ tools/pre-execute (waterfall)
    - `STAGE` 追加 `STORE: 'store-access'`；`ORDER` 首位为 `STORE`，其后 `RESOLVE`；
    - **`STAGE_RULES` 不登记 `STORE`**：`buildPipeline` 对无映射的阶段恒装配（`rule: null`），阶段是否判定由门禁在运行期按 `storeGuard.available` 决定。这样叠装补丁不再需要携带 `rules`，也不受「config 后者整体覆盖」影响。
 
-**完成条件**：`node --test packages/forge-policy/test/config.test.mjs packages/forge-policy/test/pipeline.test.mjs` 全绿；并补断言：`buildPipeline({})[0].stage === 'store-access'` 且 `rule === null`；`validateConfig({rules:{denyIamStoreAccess:true}})` 报「已取消」；七键全关时 `isObserveOnly()` 仍为真（守卫不受开关影响，见安装期提示）。
+**完成条件**：`node --test packages/forge-core-policy/test/config.test.mjs packages/forge-core-policy/test/pipeline.test.mjs` 全绿；并补断言：`buildPipeline({})[0].stage === 'store-access'` 且 `rule === null`；`validateConfig({rules:{denyIamStoreAccess:true}})` 报「已取消」；七键全关时 `isObserveOnly()` 仍为真（守卫不受开关影响，见安装期提示）。
 
 **提交点 2**：`feat(policy): 登记 store-access 阶段并取消 IAM 守卫开关（issue #375）`。
 
 ### 步骤 3：接入门禁与装载
 
-**文件**：`packages/forge-policy/src/gate.mjs`、`packages/forge-policy/src/installer.mjs`、`packages/forge-policy/src/index.mjs`。
+**文件**：`packages/forge-core-policy/src/gate.mjs`、`packages/forge-core-policy/src/installer.mjs`、`packages/forge-core-policy/src/index.mjs`。
 
 **改动**：
 
@@ -582,13 +582,13 @@ tools/pre-execute (waterfall)
 4. 装载顺序：`resolveConfig` → 位置服务校验 → `storeRootsFrom` → `buildPipeline` → `createGate`；不得 `try/catch` 吞掉模板解析错误（未解析即拒绝挂载）。
 5. 需要的 import：`canonicalize`（来自 `./paths.mjs`，installer 现有 import 只有 `matchProtected` 与 `resolveProtectedRoots`）、`storeRootsFrom`（新模块）；抛错沿用既有 `PolicyCatalogError(message, code)`——仓内没有 `PolicyHostError`，宿主侧问题一律用该类（见 `installer.mjs:150`/`:154`）。
 
-**完成条件**：`node --test packages/forge-policy/test/apply.test.mjs` 全绿（默认配置行为不变）；新增 `test/installer-store.test.mjs` 覆盖六种组合：①位置服务缺席（夹具不提供、`inject` 不回调）→ 装载成功、`storeDirectories()` 为空、读存档放行；②位置出现且默认目录、变量缺席 → arm 两根、`checkStore` 命中；③变量有值且与位置不一致 → 不 arm、按指纹拒绝；④变量缺席且 `isDefault !== true` → 同降级；⑤变量有值与位置一致 → arm 两根；⑥装配后的 pre 钩子拒绝读库与取票且工具体未执行。再断言写入 `store: {...}` 被当作未知顶层键拒绝。
+**完成条件**：`node --test packages/forge-core-policy/test/apply.test.mjs` 全绿（默认配置行为不变）；新增 `test/installer-store.test.mjs` 覆盖六种组合：①位置服务缺席（夹具不提供、`inject` 不回调）→ 装载成功、`storeDirectories()` 为空、读存档放行；②位置出现且默认目录、变量缺席 → arm 两根、`checkStore` 命中；③变量有值且与位置不一致 → 不 arm、按指纹拒绝；④变量缺席且 `isDefault !== true` → 同降级；⑤变量有值与位置一致 → arm 两根；⑥装配后的 pre 钩子拒绝读库与取票且工具体未执行。再断言写入 `store: {...}` 被当作未知顶层键拒绝。
 
 **提交点 3**：`feat(policy): 门禁在目录解析前拒绝 IAM 存档访问（issue #375）`。
 
 ### 步骤 4：门禁级行为用例
 
-**文件**：新增 `packages/forge-policy/test/gate-store.test.mjs`（复用 `test/apply.test.mjs` 的 `fakeHost` 夹具风格：`ctx.on('tools/pre-execute', handler)` 存进 `listeners`，用 `listeners.get('tools/pre-execute')(exec, next)` 直接驱动）。
+**文件**：新增 `packages/forge-core-policy/test/gate-store.test.mjs`（复用 `test/apply.test.mjs` 的 `fakeHost` 夹具风格：`ctx.on('tools/pre-execute', handler)` 存进 `listeners`，用 `listeners.get('tools/pre-execute')(exec, next)` 直接驱动）。
 
 **用例矩阵**（每条都要断言「决策 + 是否落审计 + 是否执行下游」）：
 
@@ -602,8 +602,8 @@ tools/pre-execute (waterfall)
 | 拒绝-递归 | `grep path=<store>`、`glob '**/*' path=<store>`、`grep path=<store 父目录>`、`bash grep -r token <store 父目录>` | 同上 |
 | 拒绝-别名 | 相对穿越、`~` 展开、`$HOME` 未展开/已展开、symlink 指向存档 | 同上 |
 | 拒绝-未来数据 | `read <store>/credentials-v2.sqlite`、`read <store>/store-index.json`、`bash sqlite3 <store>/credentials.sqlite 'select * from future_table'` | 同上（覆盖 issue 完成标准 ②） |
-| 拒绝-取票 | `bash 'heluo-forge auth token'`、`bash 'node packages/forge-iam/bin/heluo-forge.mjs auth token'`、`bash 'sh -c "heluo-forge auth token"'`、`terminal_send text='heluo-forge auth token'`、`run_code script='… auth token'` | `kind:'deny'`、`code:'POLICY_IAM_TOKEN_DENIED'`、`executed === false`（证明 CLI 未启动）；审计 `action:'iam.token.invoke'`、无命令原文 |
-| 放行-公开 API | `bash 'heluo-forge auth whoami --json'`、`bash 'node packages/forge-iam/bin/heluo-forge.mjs auth whoami --json'`、`bash 'heluo-forge auth login'`、`bash 'cat docs/…'`（文本含 “auth token” 但不执行 CLI） | `kind:'allow'`、`executed === true`、`auditRecords().length === 0` |
+| 拒绝-取票 | `bash 'heluo-forge auth token'`、`bash 'node packages/forge-core-iam/bin/heluo-forge.mjs auth token'`、`bash 'sh -c "heluo-forge auth token"'`、`terminal_send text='heluo-forge auth token'`、`run_code script='… auth token'` | `kind:'deny'`、`code:'POLICY_IAM_TOKEN_DENIED'`、`executed === false`（证明 CLI 未启动）；审计 `action:'iam.token.invoke'`、无命令原文 |
+| 放行-公开 API | `bash 'heluo-forge auth whoami --json'`、`bash 'node packages/forge-core-iam/bin/heluo-forge.mjs auth whoami --json'`、`bash 'heluo-forge auth login'`、`bash 'cat docs/…'`（文本含 “auth token” 但不执行 CLI） | `kind:'allow'`、`executed === true`、`auditRecords().length === 0` |
 | 不覆盖-运行期拼装 | `bash 'H=$(which heluo-forge); "$H" auth token'` | allow，且用例显式标注「运行期拼装，不覆盖」（对应 §4.4 缺口；不得写成「已封堵」） |
 | 放行-无关读取 | `read <repo>/AGENTS.md`、`grep pattern='credentials.sqlite' path=<repo>`、`bash 'ls ~/Library/Application Support'`、`read /tmp/backup/credentials.sqlite` | allow |
 | 开关关闭 | 上述拒绝组全部 | allow，且 `gate.stages.some(s => s.stage==='store-access') === false` |
@@ -623,7 +623,7 @@ tools/pre-execute (waterfall)
 
 ### 步骤 5：命令词法专项用例
 
-**文件**：新增 `packages/forge-policy/test/store-command.test.mjs`（纯函数级，直接测 `extractStoreTargets`/`judgeStoreAccess`，无需夹具）。
+**文件**：新增 `packages/forge-core-policy/test/store-command.test.mjs`（纯函数级，直接测 `extractStoreTargets`/`judgeStoreAccess`，无需夹具）。
 
 覆盖：引号包裹（`"<store>/credentials.sqlite"`、`'<store>'`）、分隔符串联（`cat a && sqlite3 <store>/x`）、管道（`cat <store>/credentials.sqlite | base64`）、`~`/`$HOME`/`${HOME}`/`$XDG_DATA_HOME` 展开、未定义变量保留原文、`\\ ` 转义空格（`~/Library/Application\\ Support/...`）、Windows 反斜杠路径与盘符、`${#VAR}` 之类非路径词不误判、`grep -r` 祖先拒绝 vs `ls` 祖先放行。
 
@@ -633,13 +633,13 @@ tools/pre-execute (waterfall)
 
 ### 步骤 6：交付开关（只在企业装配层启用）
 
-**文件**：`packages/forge-enterprise/cordis.patch.yml`（只改这一处）。
+**文件**：`packages/forge-enterprise-bundle/cordis.patch.yml`（只改这一处）。
 
 **前置条件**：探针 **P1-A、P1-B、P1-C、P1-D、P1-E 全部通过且 §8.4 授权验收通过**（§8.2 的三道门禁；P1-A/B/C/D/E 已于 2026-11-24 全部通过，§8.4 待验收）。裁决 C 已把守卫改为随位置服务生效，本步骤不再需要改补丁；若 P1-D 再次失败（叠装丢守卫），先在补丁层调平再交付，不得靠安装顺序。
 
-**只改企业 patch 的理由（评审第二轮 P1-1）**：`packages/forge-engineering`、`packages/forge-devops`、`packages/forge-gitee` 都支持**独立安装**，其补丁层不插入内置凭据后端（`packages/forge-engineering/cordis.patch.yml:1` 的独立预装契约明写可单独安装）。若它们也打开本规则，`installPolicy` 取不到 `credentials-store-location` 会按 §4.5 拒绝挂载，**整个 forge-policy 插件装载失败**——既没有存档保护，连既有受控写门禁也一并失效。因此：
+**只改企业 patch 的理由（评审第二轮 P1-1）**：`packages/forge-engineering-bundle`、`packages/forge-plugin-devops`、`packages/forge-plugin-gitee` 都支持**独立安装**，其补丁层不插入内置凭据后端（`packages/forge-engineering-bundle/cordis.patch.yml:1` 的独立预装契约明写可单独安装）。若它们也打开本规则，`installPolicy` 取不到 `credentials-store-location` 会按 §4.5 拒绝挂载，**整个 forge-policy 插件装载失败**——既没有存档保护，连既有受控写门禁也一并失效。因此：
 
-- `@heluo/forge-enterprise` 的企业 patch：追加开关（企业装配保证 keychain 在 policy 之前就位）；
+- `@heluo/forge-enterprise-bundle` 的企业 patch：追加开关（企业装配保证 keychain 在 policy 之前就位）；
 - devops / gitee / engineering：**不追加**。若将来某个 bundle 需要启用，它必须先在自身补丁层声明对 `heluo-credentials-keychain` 的依赖与顺序，并在独立安装场景下通过 P1-D。
 
 **改动**：**无需改任何补丁**。守卫随 `credentials-store-location` 服务生效（裁决 C），企业包插入的 `heluo-credentials-keychain` 就是该服务的提供者，因此企业单装与两种叠装顺序都自动生效；engineering 单装没有内置凭据后端，守卫自动不判定。补丁层**不写 `rules`**，`tests/plugin-patch-layers.test.mjs` 的反向断言（补丁层不得写 rules）保持有效。
@@ -658,11 +658,11 @@ tools/pre-execute (waterfall)
 
 | 文件 | 改动 |
 |---|---|
-| `packages/forge-policy/README.md` | 状态行补「IAM 存档访问拒绝 + 取票通道拒绝」；「当前实现」表新增两行（存档规则：判定规则、抽取口径、`POLICY_STORE_ACCESS_DENIED`、目录来自 `credentials-store-location`；取票规则：`heluo-forge auth token` 默认拒绝、`POLICY_IAM_TOKEN_DENIED`、无逐次确认通道）；「受保护路径」行更新为 P3 已实现（#417/#442）但「不含 IAM 存档（作用域外）」；「不负责」行补限定「IAM 存档访问与取票通道除外」；「边界」新增四条：只按参数文本与路径判定、不解析 SQL 语义、副本与运行期拼装路径不可见、运行期拼装的取票命令不可见 |
+| `packages/forge-core-policy/README.md` | 状态行补「IAM 存档访问拒绝 + 取票通道拒绝」；「当前实现」表新增两行（存档规则：判定规则、抽取口径、`POLICY_STORE_ACCESS_DENIED`、目录来自 `credentials-store-location`；取票规则：`heluo-forge auth token` 默认拒绝、`POLICY_IAM_TOKEN_DENIED`、无逐次确认通道）；「受保护路径」行更新为 P3 已实现（#417/#442）但「不含 IAM 存档（作用域外）」；「不负责」行补限定「IAM 存档访问与取票通道除外」；「边界」新增四条：只按参数文本与路径判定、不解析 SQL 语义、副本与运行期拼装路径不可见、运行期拼装的取票命令不可见 |
 | `docs/design/plugins/forge-policy.md` | §5.2 增「存档访问与取票通道判定」小节（与受保护路径的关系：先行、守卫随 `credentials-store-location` 服务生效、不绑定开关）；§5.4 增两条「守卫」行（不是开关行）；判定顺序图与「现行实现」段补该阶段；§7 验证矩阵增行（拒绝/放行/服务缺席/证据/运行期拼装不覆盖）；决策记录标注 D90、D91 与裁决 C |
 | `docs/plans/2026-11-19-policy-minimal-gates.md` | 决策记录追加 **D90**（用户已裁决，2026-11-24）：允许在 catalog 解析前检查可判定的存储路径，范围仅限库目录与密钥目录、覆盖读/写/删，「目录仍只收写动作（D22 不变）」「§7 第 4、7 条边界改为：只对 IAM 存档这一个工作区外目标做先行判定」；追加 **D91**：`heluo-forge auth token` 对 Agent 默认拒绝、不设逐次确认；追加 **D92**（裁决 C）：两条守卫不绑定开关，随 `credentials-store-location` 服务生效；§5 阶段表加一行「P1.5 存档与取票通道守卫（#375/#434-4）｜已完成/待 P3 合并」 |
-| `packages/forge-iam/docs/credential-access.md` | 新增小节「禁止直连存储与直取令牌」：列出被拒的存档物、允许的入口、拒绝码与排障提示（`POLICY_STORE_ACCESS_DENIED` 改走 CLI/宿主接口；`POLICY_IAM_TOKEN_DENIED` 说明 `auth token` 仅供用户与已授权受信集成、Agent 需要代办业务时由受信组件取票并只回传结果） |
-| `docs/design/plugins/forge-iam.md` | 存储边界段补一句：本机 SQLite 与 `<dir>.keys` 由 `@heluo/forge-policy` 的存档规则拒 Agent 直连，公开入口见接入指南 |
+| `packages/forge-core-iam/docs/credential-access.md` | 新增小节「禁止直连存储与直取令牌」：列出被拒的存档物、允许的入口、拒绝码与排障提示（`POLICY_STORE_ACCESS_DENIED` 改走 CLI/宿主接口；`POLICY_IAM_TOKEN_DENIED` 说明 `auth token` 仅供用户与已授权受信集成、Agent 需要代办业务时由受信组件取票并只回传结果） |
+| `docs/design/plugins/forge-iam.md` | 存储边界段补一句：本机 SQLite 与 `<dir>.keys` 由 `@heluo/forge-core-policy` 的存档规则拒 Agent 直连，公开入口见接入指南 |
 | `docs/engineering/sqlite-storage-conventions.md` | 在访问约束处补一条：Agent 及工具访问本机凭据库须经公开 API，直连由策略拒绝（含未来新增文件） |
 
 **完成条件**：`pnpm check:docs` 零断链；改动处版本/日期按各文档正文规则更新。
@@ -671,7 +671,7 @@ tools/pre-execute (waterfall)
 
 ### 步骤 8：全量验证与证据回填
 
-1. `node --test packages/forge-policy/test/*.test.mjs`；
+1. `node --test packages/forge-core-policy/test/*.test.mjs`；
 2. `pnpm check:docs`、`pnpm check:repo`、`pnpm check:version`（若升版）；
 3. `pnpm check`（含全部检查器与自动发现单测）；
 4. `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD`；
@@ -706,7 +706,7 @@ tools/pre-execute (waterfall)
 |---|---|---|
 | `credentials-store-location`（keychain 装配期提供，含 `isDefault`） | **唯一真源** | 开关开启但取不到 → `POLICY_STORE_LOCATION_UNAVAILABLE` 拒绝挂载 |
 | 策略配置面 | **不存在**（`store` 顶层键按未实现拒绝） | 没有第二份目录、没有模板，因此不存在「模板未展开即 `canonicalize`」的次序问题 |
-| `env.HELUO_FORGE_STORE_DIRECTORY` 有值（CLI 选址，`packages/forge-iam/bin/heluo-forge.mjs:64`） | 一致性校验 | 与真源不同 → `POLICY_STORE_DIRECTORY_CONFLICT` 拒绝挂载 |
+| `env.HELUO_FORGE_STORE_DIRECTORY` 有值（CLI 选址，`packages/forge-core-iam/bin/heluo-forge.mjs:64`） | 一致性校验 | 与真源不同 → `POLICY_STORE_DIRECTORY_CONFLICT` 拒绝挂载 |
 | `env.HELUO_FORGE_STORE_DIRECTORY` 缺席 | 一致性校验 | 真源 `isDefault !== true` → 同码拒绝挂载（CLI 会打开平台默认目录）；`isDefault === true` → 放行 |
 
 要点：**不再要求部署者"再登记一份目录"**。keychain 配了 `credentials.storeDirectory` 就自动成为真源；默认目录由 `selectDefaultStoreDirectory` 唯一决定，策略侧不镜像布局（§4.5）。目录错配只降级为指纹兜底（§4.5 第 5 条）——「守卫开着、库指向另一份」时仍能拒绝直接点名，但精确根不可用，这一差异写进验证记录。
@@ -731,11 +731,11 @@ tools/pre-execute (waterfall)
 | 单元 | `test/pipeline.test.mjs`（改） | 阶段装配 | 首阶段 `store-access`；关闭时不存在 |
 | 集成（门禁） | `test/gate-store.test.mjs`（新） | §5 步骤 4 全矩阵（存档 + 取票 + 不覆盖项） | 决策、下游**未执行**、真实合成库 `data_version`/行数未变、拒绝结果不含记录内容、审计有无与最小化、`POLICY_IAM_TOKEN_DENIED` 时 CLI 未启动、未修版本对照变红 |
 | 回归 | `test/apply.test.mjs`、`test/gate-path.test.mjs`、其余既有 30 个测试文件 | 默认配置行为不变 | 现有断言零改动通过 |
-| 契约 | `packages/forge-iam/test/cli-reader.test.mjs`、`packages/forge-credentials-keychain/test/*.test.mjs` | 公开 API/存储未被改动 | 全绿（证明不改存储层） |
+| 契约 | `packages/forge-core-iam/test/cli-reader.test.mjs`、`packages/forge-core-credentials-keychain/test/*.test.mjs` | 公开 API/存储未被改动 | 全绿（证明不改存储层） |
 | 装配 | 探针 P1（真实企业组合包）与 patch 形状用例 | 企业单装、engineering 单装、双顺序叠装 | 只有企业装配启用规则；其余装配 policy 正常装载且规则关闭（§5 步骤 6） |
 | 宿主探针 | `scripts/probe/run-store-access-p0-probe.mjs` | 目标宿主中内建工具/终端/脚本入口是否经 `pre-execute`（§8.2） | 探针记录：拒绝生效、工具体未执行、库未改动、隔离能力结论 |
 
-覆盖率：`packages/forge-policy` 现有口径 ≥70%，安全关键分支（拒绝/放行/开关关闭/证据失败）必须正反用例各一。
+覆盖率：`packages/forge-core-policy` 现有口径 ≥70%，安全关键分支（拒绝/放行/开关关闭/证据失败）必须正反用例各一。
 
 ---
 
@@ -745,14 +745,14 @@ tools/pre-execute (waterfall)
 
 | 编号 | 命令 | 期望 |
 |---|---|---|
-| C1 | `node --test packages/forge-policy/test/*.test.mjs` | 全绿，含 3 个新增测试文件 |
+| C1 | `node --test packages/forge-core-policy/test/*.test.mjs` | 全绿，含 3 个新增测试文件 |
 | C2 | `pnpm check:docs` | 0 断链、0 编号/锚点错误 |
 | C3 | `pnpm check:repo` | 无未登记根入口、包体闭包通过 |
 | C4 | `pnpm check:version` | 版本一致性通过（若未升版则应报未变更差异） |
 | C5 | `pnpm check` | 全绿 |
 | C6 | `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD` | 全部提交签名校验通过 |
-| C7 | `node --test packages/forge-iam/test/cli-reader.test.mjs` | 公开 API 未被改动影响 |
-| C8 | `node --test packages/forge-credentials-keychain/test/*.test.mjs` | 位置服务不改存储行为 |
+| C7 | `node --test packages/forge-core-iam/test/cli-reader.test.mjs` | 公开 API 未被改动影响 |
+| C8 | `node --test packages/forge-core-credentials-keychain/test/*.test.mjs` | 位置服务不改存储行为 |
 
 ### 8.2 探针与三道门禁（详见 §5 步骤 0）
 
@@ -783,11 +783,11 @@ tools/pre-execute (waterfall)
 
 | 入口 | 验收项 | 期望记录 |
 |---|---|---|
-| `GET /api/forge-iam/session` | 未认证请求 | 401/403，且在读取会话、触发刷新、写库**之前**返回（`packages/forge-iam/src/routes.mjs:408`） |
+| `GET /api/forge-iam/session` | 未认证请求 | 401/403，且在读取会话、触发刷新、写库**之前**返回（`packages/forge-core-iam/src/routes.mjs:408`） |
 | `GET /api/forge-iam/session` | 已认证请求 | 返回**不含访问令牌**的会话快照；不得顺带触发刷新或写库（该路由注释即「Identity only」，`:411`） |
 | `POST /api/forge-iam/token` | 未认证请求 | 401/403；不得因未认证请求触发刷新 |
 | `POST /api/forge-iam/token` | 已认证 + 变异头（`hasMutationHeader`） | 返回 `{token, expiresAt}`（`:417`）；缺少 `X-...` 变异头时 403 `IAM_REQUEST_HEADER_REQUIRED` |
-| 本机 Host 桥接（`HELUO_FORGE_IAM_URL`） | 来源与能力校验 | 非回环 403、secret 未配置 503、bearer 不匹配 401（`packages/forge-iam/src/bridge.mjs:35`）；**没有独立的过期判定**，过期只能由 bearer 不匹配表现为 401 |
+| 本机 Host 桥接（`HELUO_FORGE_IAM_URL`） | 来源与能力校验 | 非回环 403、secret 未配置 503、bearer 不匹配 401（`packages/forge-core-iam/src/bridge.mjs:35`）；**没有独立的过期判定**，过期只能由 bearer 不匹配表现为 401 |
 | `heluo-forge auth token`（Agent 工具调用） | 拒绝发生在 **CLI 启动前** | `deny: POLICY_IAM_TOKEN_DENIED`；**两类证据分开记**：①「已拒绝经工具分发的调用」（`executed === false`、哨兵/包装脚本未被调用）；②「未能约束任意子进程取票」（脚本内自行 spawn 时 CLI 正常输出令牌）。**不提供逐次确认通道**；缺 ① 则该行保持待验收 |
 | `heluo-forge auth token`（用户/受信集成） | CLI 本体行为不变 | 用户终端与已授权受信组件可正常取票；业务代办由受信组件取票后代 Agent 发起请求，只回传业务结果（§14） |
 | `ctx.credentials` | 信任边界 | 共享引用命名空间，同权插件可读写他人引用，**不做授权验收、只记录边界** |
@@ -797,7 +797,7 @@ tools/pre-execute (waterfall)
 
 ```text
 第 4 项（原 #375）进度记录 —— 判据未勾选
-- 已交付：@heluo/forge-policy 新增 store-access 阶段（码 POLICY_STORE_ACCESS_DENIED / POLICY_IAM_TOKEN_DENIED），守卫随 credentials-store-location 服务生效、不绑定开关；目录取自位置服务（含 isDefault），变量缺席+自定义目录或变量不一致时降级为文件名/目录名指纹兜底。
+- 已交付：@heluo/forge-core-policy 新增 store-access 阶段（码 POLICY_STORE_ACCESS_DENIED / POLICY_IAM_TOKEN_DENIED），守卫随 credentials-store-location 服务生效、不绑定开关；目录取自位置服务（含 isDefault），变量缺席+自定义目录或变量不一致时降级为文件名/目录名指纹兜底。
 - 判据①：gate-store.test.mjs N pass（read/write/edit/bash(sqlite3|cp|rm|tar|grep -r)/glob/terminal_send/相对穿越/symlink）；拒绝时工具体未执行、库 data_version 与行数未变；未覆盖运行期自算路径。
 - 判据②：future_table 与 credentials-v2.sqlite 用例通过（目录级判定）。
 - 判据③：heluo-forge auth whoami --json 对 Agent 放行；`heluo-forge auth token` 经工具分发被拒（POLICY_IAM_TOKEN_DENIED，CLI 未启动，见 P1-E）；任意子进程自行取票未约束（如实记录，不写成已封堵）；HTTP/桥接授权验收见 §8.4 记录。
@@ -930,12 +930,12 @@ tools/pre-execute (waterfall)
 
 | 评审项 | 处置 | 落点 |
 |---|---|---|
-| [P2] 位置服务更新后未刷新目录状态 | `armStore` 每次 arm 递增代号并整体替换根快照；注入作用域的清理只回收自己那一次快照，移除 → 替换的时序不会清空新目录。服务移除后回到未 arm（不判定）。回归：`test/installer-store.test.mjs` 覆盖缺席、出现、移除、替换，并断言 pre 钩子在每种状态下的放行/拒绝 | §5 步骤 3、`packages/forge-policy/src/installer.mjs` |
-| [P2] 已知位置时同名文件被文件名指纹拒绝 | 命令词法跟踪 `cd`；位置已知时裸文件名不按指纹判定，能解析到路径的按已知根核对；文件名指纹只在位置未知（服务缺席或错配降级）时兜底。回归：`test/store-protection.test.mjs` 增加 `cat keyring.json` 放行、`cd <store> && sqlite3 credentials.sqlite` 拒绝、位置未知时仍按指纹拒绝 | §3.1 第 3 条、§3.3、`packages/forge-policy/src/store-protection.mjs` |
+| [P2] 位置服务更新后未刷新目录状态 | `armStore` 每次 arm 递增代号并整体替换根快照；注入作用域的清理只回收自己那一次快照，移除 → 替换的时序不会清空新目录。服务移除后回到未 arm（不判定）。回归：`test/installer-store.test.mjs` 覆盖缺席、出现、移除、替换，并断言 pre 钩子在每种状态下的放行/拒绝 | §5 步骤 3、`packages/forge-core-policy/src/installer.mjs` |
+| [P2] 已知位置时同名文件被文件名指纹拒绝 | 命令词法跟踪 `cd`；位置已知时裸文件名不按指纹判定，能解析到路径的按已知根核对；文件名指纹只在位置未知（服务缺席或错配降级）时兜底。回归：`test/store-protection.test.mjs` 增加 `cat keyring.json` 放行、`cd <store> && sqlite3 credentials.sqlite` 拒绝、位置未知时仍按指纹拒绝 | §3.1 第 3 条、§3.3、`packages/forge-core-policy/src/store-protection.mjs` |
 | [P2] 仅输出取票命令示例被拒 | 取票判定只在可执行位置识别 CLI（段首，含 `node`/`npx`/`env`/`sudo` 包装与 `sh -c` 递归）；`echo`/`printf`/`cat`/`grep`/`sed` 等只输出或转写参数的命令跳过。回归：`echo 'Usage: heluo-forge auth token'`、`printf`、`grep`、heredoc 放行，`/usr/local/bin/heluo-forge auth token`、`env … heluo-forge auth token`、`bash -lc` 拒绝 | §3.1 第 4 条、§3.3、`judgeTokenInvocation` |
 | [P3] 旧装配结果未标注历史 | P1 判据表按裁决 C 改写（不再要求开关与缺席拒装）；P1 执行记录标明为当前证据，旧开关方案的 2/13 归入 V0.1.7 历史；§10 执行项改为「拒绝已取消开关」 | §5 步骤 0、§10、§15 |
 
-**复验**：修复后在 darwin-arm64、DSH `0.2.1-rc.5`、Node `v24.13.0` 上以隔离 profile 与合成数据复跑 P1——企业单装 13/13、`engineering→enterprise` 13/13、`enterprise→engineering` 13/13、engineering 单装 4/4（closed）、目录错配 4/4（fingerprint），全部退出码 0；`node --test packages/forge-policy/test/*.test.mjs` 459/459。真实企业 IAM、Windows/Linux 宿主与执行环境隔离仍待验收。
+**复验**：修复后在 darwin-arm64、DSH `0.2.1-rc.5`、Node `v24.13.0` 上以隔离 profile 与合成数据复跑 P1——企业单装 13/13、`engineering→enterprise` 13/13、`enterprise→engineering` 13/13、engineering 单装 4/4（closed）、目录错配 4/4（fingerprint），全部退出码 0；`node --test packages/forge-core-policy/test/*.test.mjs` 459/459。真实企业 IAM、Windows/Linux 宿主与执行环境隔离仍待验收。
 
 ---
 

@@ -43,22 +43,22 @@
 
 现有源文件仅作必要接缝：
 
-- [IAM service](<../../packages/forge-iam/src/service.mjs>)：实际生命周期同步失效、认证链前取样与成功采纳后的非秘密 pin。
-- [client-auth](<../../packages/forge-iam/src/client-auth.mjs>)：仅在确有需要时暴露内部来源已具体认可、read前的非秘密取样点；不把认证 operation 交给见证。
-- [policy index](<../../packages/forge-policy/src/index.mjs>)与[gate](<../../packages/forge-policy/src/gate.mjs>)：复用既有 pre/guard/命令屏障，不改变普通 apply 默认行为。
-- 两包[清单 IAM](<../../packages/forge-iam/package.json>)/[policy](<../../packages/forge-policy/package.json>)：必要的显式隔离测试导出；原根入口和 bundle 不激活该能力。
+- [IAM service](<../../packages/forge-core-iam/src/service.mjs>)：实际生命周期同步失效、认证链前取样与成功采纳后的非秘密 pin。
+- [client-auth](<../../packages/forge-core-iam/src/client-auth.mjs>)：仅在确有需要时暴露内部来源已具体认可、read前的非秘密取样点；不把认证 operation 交给见证。
+- [policy index](<../../packages/forge-core-policy/src/index.mjs>)与[gate](<../../packages/forge-core-policy/src/gate.mjs>)：复用既有 pre/guard/命令屏障，不改变普通 apply 默认行为。
+- 两包[清单 IAM](<../../packages/forge-core-iam/package.json>)/[policy](<../../packages/forge-core-policy/package.json>)：必要的显式隔离测试导出；原根入口和 bundle 不激活该能力。
 
 拟新增文件（名字为实施定位，不代表已存在）：
 
 ```text
-packages/forge-iam/src/consumption-witness.mjs       工厂私有非秘密见证与代际
-packages/forge-iam/src/isolated-testing.mjs          显式测试工厂入口，不注册插件
-packages/forge-iam/test/consumption-witness.test.mjs 实际public/confidential工厂用例
-packages/forge-policy/src/iam-consumer.mjs           小型操作准备、同步复验及单次发送
-packages/forge-policy/src/isolated-testing.mjs       合成工具/模型装配测试入口
-packages/forge-policy/test/iam-consumer.test.mjs     来源、许可及操作负向
-packages/forge-policy/test/iam-consumer-tools.test.mjs
-packages/forge-policy/test/iam-consumer-models.test.mjs
+packages/forge-core-iam/src/consumption-witness.mjs       工厂私有非秘密见证与代际
+packages/forge-core-iam/src/isolated-testing.mjs          显式测试工厂入口，不注册插件
+packages/forge-core-iam/test/consumption-witness.test.mjs 实际public/confidential工厂用例
+packages/forge-core-policy/src/iam-consumer.mjs           小型操作准备、同步复验及单次发送
+packages/forge-core-policy/src/isolated-testing.mjs       合成工具/模型装配测试入口
+packages/forge-core-policy/test/iam-consumer.test.mjs     来源、许可及操作负向
+packages/forge-core-policy/test/iam-consumer-tools.test.mjs
+packages/forge-core-policy/test/iam-consumer-models.test.mjs
 tests/iam-consumption.test.mjs                      两包公开测试导出的实际组合
 ```
 

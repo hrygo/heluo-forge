@@ -16,12 +16,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-import { CLI_ROUTE_PATH, CLI_REQUEST_HEADER } from '../packages/forge-devops/src/http.mjs';
-import { GITEE_CONFIG_ROUTE, GITEE_REQUEST_HEADER } from '../packages/forge-gitee/src/http.mjs';
+import { CLI_ROUTE_PATH, CLI_REQUEST_HEADER } from '../packages/forge-plugin-devops/src/http.mjs';
+import { GITEE_CONFIG_ROUTE, GITEE_REQUEST_HEADER } from '../packages/forge-plugin-gitee/src/http.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (relative) => readFileSync(join(root, relative), 'utf8');
-const CLIENTS = ['packages/forge-gitee/client.js', 'packages/forge-devops/client.js'];
+const CLIENTS = ['packages/forge-plugin-gitee/client.js', 'packages/forge-plugin-devops/client.js'];
 
 const EXPECTED_SECTIONS = [
   { id: 'devops-readiness', order: 29 },
@@ -42,7 +42,7 @@ test('两个浏览器半都能被 Loader 装载：导出 apply/inject，注册 s
   assert.equal(report.failed, 0, 'scripts/check-client-module.mjs 必须全部通过');
   assert.equal(report.checked.length, 2);
   for (const entry of report.checked) {
-    assert.match(entry.id, /^@heluo\/forge-(gitee|devops)$/u, `${entry.file} 的 loader id 不对`);
+    assert.match(entry.id, /^@heluo\/forge-plugin-(gitee|devops)$/u, `${entry.file} 的 loader id 不对`);
     assert.ok(entry.sections.length >= 1, `${entry.file} 没有注册任何分区`);
     for (const section of entry.sections) {
       assert.equal(section.name, 'settings.section', `${entry.file} 必须注册到 settings.section`);
@@ -82,22 +82,22 @@ test('挂载一律两段式 slots.inject，不在 apply 里直接 register（AC-
 });
 
 test('客户端端点与请求头常量与各自 src/http.mjs 逐字一致（AC-11）', () => {
-  const gitee = read('packages/forge-gitee/client.js');
+  const gitee = read('packages/forge-plugin-gitee/client.js');
   assert.ok(gitee.includes(`const CLI_ENDPOINT = '${GITEE_CONFIG_ROUTE}';`), 'Gitee 客户端端点必须等于 GITEE_CONFIG_ROUTE');
   assert.ok(gitee.includes(`const REQUEST_HEADER = '${GITEE_REQUEST_HEADER}';`), 'Gitee 客户端请求头必须等于 GITEE_REQUEST_HEADER');
 
-  const devops = read('packages/forge-devops/client.js');
+  const devops = read('packages/forge-plugin-devops/client.js');
   assert.ok(devops.includes(`const CLI_ENDPOINT = '${CLI_ROUTE_PATH}';`), 'DevOps 客户端端点必须等于 CLI_ROUTE_PATH');
   assert.ok(devops.includes(`'${CLI_REQUEST_HEADER}': '1'`), 'DevOps 客户端请求头必须等于 CLI_REQUEST_HEADER');
 });
 
 test('?refresh=1 只有一处拼法，且只在 devops 客户端（AC-10）', () => {
-  const devops = read('packages/forge-devops/client.js');
+  const devops = read('packages/forge-plugin-devops/client.js');
   const occurrences = devops.split('`${CLI_ENDPOINT}?refresh=1`').length - 1;
   assert.equal(occurrences, 1, '?refresh=1 只能由 refreshUrl() 一处拼出');
   assert.ok(devops.includes('const refreshUrl = () =>'), 'refreshUrl 必须是唯一入口');
 
-  const gitee = read('packages/forge-gitee/client.js');
+  const gitee = read('packages/forge-plugin-gitee/client.js');
   assert.equal(gitee.includes('`${CLI_ENDPOINT}?refresh=1`'), false, 'Gitee 分区不得发起任何探测请求');
 });
 
@@ -122,12 +122,12 @@ import {
   EVIDENCE_REASONS,
   EVIDENCE_STATES,
   READINESS_SOURCE_TYPES,
-} from '../packages/forge-devops/src/readiness.mjs';
+} from '../packages/forge-plugin-devops/src/readiness.mjs';
 
 const EVIDENCE_STATE_KEYS = ['pass', 'fail', 'notRun'];
 
 test('r16：客户端四层证据 / 来源类型 / 证据原因与 src/readiness.mjs 常量逐字一致', () => {
-  const devops = read('packages/forge-devops/client.js');
+  const devops = read('packages/forge-plugin-devops/client.js');
   for (const layer of EVIDENCE_LAYERS) {
     assert.ok(devops.includes(`'readiness.evidence.layer.${layer}'`), `缺四层证据文案：${layer}`);
   }
@@ -145,17 +145,17 @@ test('r16：客户端四层证据 / 来源类型 / 证据原因与 src/readiness
 });
 
 test('r16：三层来源键名两侧同源（AC-6）', () => {
-  const devops = read('packages/forge-devops/client.js');
+  const devops = read('packages/forge-plugin-devops/client.js');
   for (const key of ['layers.title', 'layers.inherited', 'layers.override', 'layers.effective', 'layers.origin']) {
     assert.ok(devops.includes(`'readiness.${key}'`), `缺三层来源文案：${key}`);
   }
-  const access = read('packages/forge-devops/src/cli-access.mjs');
+  const access = read('packages/forge-plugin-devops/src/cli-access.mjs');
   assert.ok(access.includes('layers: projectLayers(row)'), 'DevOps 快照必须投影 layers 键名');
   assert.ok(access.includes('readAt:'), 'DevOps 快照必须带 readAt');
 });
 
 test('r16：Gitee 分区不发就绪探测，也不重复实现四项/四层（AC-4）', () => {
-  const gitee = read('packages/forge-gitee/client.js');
+  const gitee = read('packages/forge-plugin-gitee/client.js');
   assert.equal(gitee.includes('readiness.evidence'), false, 'Gitee 分区不实现四层证据');
   assert.equal(gitee.includes('/api/forge-iam/view'), false, 'Gitee 分区不读企业身份');
   assert.equal(gitee.includes('检查 Gitee'), false, 'Gitee 分区没有自己的检查按钮');
@@ -167,8 +167,8 @@ test('r16：Gitee 分区不发就绪探测，也不重复实现四项/四层（A
 // `heluo.engineering.tab` 的两种时序各跑一遍，分别给出 sections / tabs。
 // ---------------------------------------------------------------------------
 
-const CONTAINER_CLIENTS = ['packages/forge-gitee/client.js', 'packages/forge-devops/client.js', 'packages/forge-engineering/client.js'];
-const ALL_CLIENTS = ['packages/forge-iam/client.js', ...CONTAINER_CLIENTS];
+const CONTAINER_CLIENTS = ['packages/forge-plugin-gitee/client.js', 'packages/forge-plugin-devops/client.js', 'packages/forge-engineering-bundle/client.js'];
+const ALL_CLIENTS = ['packages/forge-core-iam/client.js', ...CONTAINER_CLIENTS];
 
 let cachedContainerReport;
 /** 检查器要真跑 `apply`（每个 client 四种声明时序），只跑一次并复用结果。 */
@@ -198,8 +198,8 @@ test('容器在场时：devops 与 gitee 只注册容器条目，不再各占侧
   const report = loadContainerReport();
   assert.equal(report.failed, 0, 'scripts/check-client-module.mjs 必须全部通过');
   const byId = new Map(report.checked.map((entry) => [entry.id, entry]));
-  const gitee = byId.get('@heluo/forge-gitee');
-  const devops = byId.get('@heluo/forge-devops');
+  const gitee = byId.get('@heluo/forge-plugin-gitee');
+  const devops = byId.get('@heluo/forge-plugin-devops');
   assert.deepEqual(gitee.containerSections, [], 'Gitee 注册容器条目后不得再注册 settings.section');
   assert.deepEqual(devops.containerSections, [], 'DevOps 注册容器条目后不得再注册 settings.section');
   assert.deepEqual(gitee.tabs.map(({ id, order }) => ({ id, order })), [{ id: 'gitee', order: 20 }]);
@@ -216,7 +216,7 @@ test('容器后到：独立分区先撤再挂容器条目，侧栏只留一个�
   assert.equal(report.failed, 0, 'scripts/check-client-module.mjs 必须全部通过');
   assert.equal(report.failed, 0, 'scripts/check-client-module.mjs 必须全部通过');
   const byId = new Map(report.checked.map((entry) => [entry.id, entry]));
-  for (const id of ['@heluo/forge-gitee', '@heluo/forge-devops']) {
+  for (const id of ['@heluo/forge-plugin-gitee', '@heluo/forge-plugin-devops']) {
     const entry = byId.get(id);
     const lateSections = entry.late.filter((item) => item.name === 'settings.section');
     const lateTabs = entry.late.filter((item) => item.name === 'heluo.engineering.tab');
@@ -229,7 +229,7 @@ test('容器运行期塌陷：独立分区补回来，入口不会整块消失',
   const report = loadContainerReport();
   assert.equal(report.failed, 0, 'scripts/check-client-module.mjs 必须全部通过');
   const byId = new Map(report.checked.map((entry) => [entry.id, entry]));
-  for (const id of ['@heluo/forge-gitee', '@heluo/forge-devops']) {
+  for (const id of ['@heluo/forge-plugin-gitee', '@heluo/forge-plugin-devops']) {
     const entry = byId.get(id);
     const sections = entry.collapse.filter((item) => item.name === 'settings.section');
     const tabs = entry.collapse.filter((item) => item.name === 'heluo.engineering.tab');
@@ -242,8 +242,8 @@ test('容器缺席时：devops/gitee 保留独立分区与 order（ADR-0012 单�
   const report = loadContainerReport();
   const byId = new Map(report.checked.map((entry) => [entry.id, entry]));
   const sectionsOf = (id) => byId.get(id).sections.map(({ id: sectionId, order }) => ({ id: sectionId, order }));
-  assert.deepEqual(sectionsOf('@heluo/forge-gitee'), [{ id: 'gitee', order: 50 }]);
-  assert.deepEqual(sectionsOf('@heluo/forge-devops'), [
+  assert.deepEqual(sectionsOf('@heluo/forge-plugin-gitee'), [{ id: 'gitee', order: 50 }]);
+  assert.deepEqual(sectionsOf('@heluo/forge-plugin-devops'), [
     { id: 'devops', order: 60 },
     { id: 'devops-readiness', order: 29 },
   ]);
@@ -253,7 +253,7 @@ test('容器塌陷后再回来：声明 epoch 重跑回调，仍只有一个容�
   const report = loadContainerReport();
   assert.equal(report.failed, 0, 'scripts/check-client-module.mjs 必须全部通过');
   const byId = new Map(report.checked.map((entry) => [entry.id, entry]));
-  for (const id of ['@heluo/forge-gitee', '@heluo/forge-devops']) {
+  for (const id of ['@heluo/forge-plugin-gitee', '@heluo/forge-plugin-devops']) {
     const entry = byId.get(id);
     const tabs = entry.redeclare.filter((item) => item.name === 'heluo.engineering.tab');
     const sections = entry.redeclare.filter((item) => item.name === 'settings.section');
@@ -289,7 +289,7 @@ test('跨客户端分区序唯一：企业账号 -10 / 企业模型 10 / 容器 
 
 test('容器自身：forge-engineering（order 30）声明子槽位并注册同名图标', () => {
   const report = loadFullReport();
-  const engineering = report.checked.find((entry) => entry.id === '@heluo/forge-engineering');
+  const engineering = report.checked.find((entry) => entry.id === '@heluo/forge-engineering-bundle');
   assert.ok(engineering, '客户浏览器半必须能被装载');
   assert.equal(engineering.container, true, '容器必须在 children 里声明 heluo.engineering.tab');
   assert.deepEqual(engineering.sections.map(({ id, order }) => ({ id, order })), [{ id: 'forge-engineering', order: 30 }]);
@@ -299,8 +299,8 @@ test('容器自身：forge-engineering（order 30）声明子槽位并注册同�
 
 test('双定位契约 1（通用助理基础配置）：仅企业账号(-10)与企业模型(10)两菜单，零研发渗漏', () => {
   const report = loadFullReport();
-  const iam = report.checked.find((entry) => entry.id === '@heluo/forge-iam');
-  assert.ok(iam, '@heluo/forge-iam 必须可被装载');
+  const iam = report.checked.find((entry) => entry.id === '@heluo/forge-core-iam');
+  assert.ok(iam, '@heluo/forge-core-iam 必须可被装载');
   assert.deepEqual(
     iam.sections.map(({ id, order, label, children }) => ({ id, order, label, children })),
     [
@@ -311,7 +311,7 @@ test('双定位契约 1（通用助理基础配置）：仅企业账号(-10)与�
   assert.deepEqual([...iam.icons].sort(), ['forge-iam', 'forge-models'], '企业账号与企业模型都必须注册同名图标');
   assert.deepEqual(iam.tabs, [], '通用底座不得接入研发容器 Tab');
 
-  const iamSource = read('packages/forge-iam/client.js');
+  const iamSource = read('packages/forge-core-iam/client.js');
   for (const forbidden of [
     /\bdevops\b/iu,
     /\bgitee\b/iu,
@@ -359,17 +359,17 @@ test('双定位契约 2（研发增强配置）：三顶级菜单(-10/10/30)、�
   assert.deepEqual(overlayCredItems, []);
 
   // Gitee 高级配置收敛：无 fge-advanced / authEnv / persistentToken / GITEE_TOKEN 控件，主态使用平静文案。
-  const devopsSource = read('packages/forge-devops/client.js');
+  const devopsSource = read('packages/forge-plugin-devops/client.js');
   assert.ok(devopsSource.includes('function DevopsCredentialItem('), 'DevOps 面板必须直接内嵌 DevopsCredentialItem');
   assert.equal(devopsSource.includes('heluo.iam.credential-item'), false, 'DevOps 不得再注册到 heluo.iam.credential-item');
 
-  const giteeSource = read('packages/forge-gitee/client.js');
+  const giteeSource = read('packages/forge-plugin-gitee/client.js');
   assert.ok(giteeSource.includes('function GiteeCredentialItem('), 'Gitee 面板必须直接内嵌 GiteeCredentialItem');
   assert.equal(giteeSource.includes('heluo.iam.credential-item'), false, 'Gitee 不得再注册到 heluo.iam.credential-item');
   for (const removed of ['fge-advanced', 'field.authEnv', 'field.persistentToken', 'GITEE_TOKEN']) {
     assert.equal(giteeSource.includes(removed), false, `Gitee 前端不得保留退役控件/敏感变量名：${removed}`);
   }
-  const iamSource = read('packages/forge-iam/client.js');
+  const iamSource = read('packages/forge-core-iam/client.js');
   assert.ok(iamSource.includes('AI 服务 · 已就绪'), 'IAM 就绪态必须提供平静单行折叠状态');
   assert.equal(/OIDC\s*身份|Refresh\s*Token|CAS/u.test(iamSource.replace(/\/\/[^\n]*/gu, '')), false, 'IAM 可见界面不得堆砌内部实现术语');
 });

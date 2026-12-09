@@ -226,7 +226,7 @@ DevOps 变更流程
 可以改用环境变量：
   FORGE_DEVOPS_DOP_BIN        dop 可执行文件
   FORGE_DEVOPS_GH_BIN         gh 可执行文件
-详见 packages/forge-devops/README.zh.md
+详见 packages/forge-plugin-devops/README.zh.md
 ```
 
 - 此时**不渲染表单**（不出现禁用输入 + 灰保存按钮的"看起来能填"），只给解释与出口。

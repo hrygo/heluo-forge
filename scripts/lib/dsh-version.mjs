@@ -465,7 +465,7 @@ export function listCodeOccurrences(root = process.cwd(), baseline = readDshVers
  * 会让运行在基础版本上的宿主被判为不兼容。
  */
 export const ENGINE_FLOOR_EXCEPTIONS = {
-  'packages/forge-market/package.json':
+  'packages/forge-plugin-market/package.json':
     '按基础版本表达下限（-rc.N 小于基础版本），避免基础版本宿主被自判不兼容；见市场设计。',
 };
 

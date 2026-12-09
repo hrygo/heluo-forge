@@ -45,7 +45,7 @@ L125–141 在派发、取用及启动复验授权，未定义已启动 `app-ser
 | M5 | 补齐可重现构建输入、用户约定与场景验收。范围 L194–213、259–276、312–395。 | 固定 APT 快照和包集、候选目标、独立标签及 OCI 导出命令。明确拟启用目标的 ARM64 制品与校验值、依赖和实际样例出入口。检查 `USER node:node` 等依赖是否同时满足 Debian 候选和 Node 底座的 `1000:1000`、`HOME` 与工具路径约定。 |
 | M6 | 将候选配方目录、构建、发布和启用的判据落到任务。范围 L104–108、184、259–297、403。 | 两个试点镜像取证后按项目推进各目标。用可复用的工具链样例及试点冷拉、冷启动、并发、Token 和用户及团队预算数据决定扩展顺序。重开 Agent 令牌选型时记录外部依赖、部署和联调成本。 |
 
-主要修订项的关联材料为 [专家 PRD 数据约束](../../../requirements/delegra-experts-prd.md#6-上下文权限与数据)、[AIGS 预研](../../../plans/dsh-plugin-tools/iam-to-aigs-evolution.md)、[凭据指南](../../../../packages/forge-iam/docs/credential-access.md)和[构建规格](../../../design/delegra-runtime-images.md#9-镜像与-dockerfile-构建规格)。
+主要修订项的关联材料为 [专家 PRD 数据约束](../../../requirements/delegra-experts-prd.md#6-上下文权限与数据)、[AIGS 预研](../../../plans/dsh-plugin-tools/iam-to-aigs-evolution.md)、[凭据指南](../../../../packages/forge-core-iam/docs/credential-access.md)和[构建规格](../../../design/delegra-runtime-images.md#9-镜像与-dockerfile-构建规格)。
 
 ## 次要改进
 

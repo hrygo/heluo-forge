@@ -20,7 +20,7 @@
 
 > 编制依据：issue #147 与 PR #237 描述的实现，以及字段值统一加解密的决定。PR #237 已合并，以 `origin/main` 为基线。本计划增加 SQLite 数据与密钥分目录的要求；具备当前密钥绑定与分目录布局的数据可继续使用，旧同目录 keyring 或无绑定的数据库不兼容且保留原物。此前的整文档加密后端不重新引入。
 
-> 关联文档：[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[网关凭据双模式设计](<../design/credential-modes.md>)、[凭据包说明](<../../packages/forge-credentials-keychain/README.md>)、[总体架构 ADR-19](../architecture/platform-architecture.md)、[issue #147](https://github.com/hrygo/heluo-forge/issues/147)、[PR #237](https://github.com/hrygo/heluo-forge/pull/237)。
+> 关联文档：[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[网关凭据双模式设计](<../design/credential-modes.md>)、[凭据包说明](<../../packages/forge-core-credentials-keychain/README.md>)、[总体架构 ADR-19](../architecture/platform-architecture.md)、[issue #147](https://github.com/hrygo/heluo-forge/issues/147)、[PR #237](https://github.com/hrygo/heluo-forge/pull/237)。
 
 ## 1. 结论与范围
 

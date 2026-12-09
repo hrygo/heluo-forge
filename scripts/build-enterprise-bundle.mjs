@@ -37,7 +37,7 @@ function copyResource(source, target) {
 }
 
 /** 默认安装单元：企业组合包。 */
-export const DEFAULT_ENTRY = '@heluo/forge-enterprise';
+export const DEFAULT_ENTRY = '@heluo/forge-enterprise-bundle';
 
 /** 宿主 peer 白名单（再导出，便于用例与文档引用同一份定义）。 */
 export { HOST_PEERS };

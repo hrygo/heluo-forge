@@ -19,11 +19,11 @@
   - `git diff --check` → exit 0。
   - Demo 标识 `DEMO-CHG-0042` / `DEMO-WORK-18` / `demo-only-7c3a` 在 `packages/`、`tests/` grep → 0 命中。
 - **本轮直接读源码核对 P0 缺口**（不采信转述）
-  - `packages/forge-devops/client.js:99-107` `IAM_STATE_OF`：仅 signed-out/authenticating/ready/expired/unreachable/error，无独立「退出未知」，且注释「未列出的按退出未知处理」与实现（落到通用 `unknown`）不一致。
-  - `packages/forge-devops/client.js:116` `READINESS_ROWS = ['identity','public','local','devops','gitee','write']`：无「Key 已配置但未验证」一行。
-  - `packages/forge-devops/client.js:787-958` `ReadinessSection`：只渲染标题、介绍、固定声明、六行状态与「检查/刷新」两个按钮；无「前往企业账号」导航，无各行/各态的下一步操作，检查回执只显示状态+时间（`check.basis` 仅参与过期判定，不上屏）。
-  - 渲染用例：`packages/forge-devops/test/client-shape.test.mjs:202-209` 仅断言注册 id/name/order/locale/component/label，`tests/ui-contract.test.mjs:26` 仅登记 id/order；全仓无 `ReadinessSection` 渲染/交互用例。
-- **可装载层抽查（通过）**：两包 `cordis.patch.yml` 存在、`insert.name` 与 `package.json#name` 逐字相同（`@heluo/forge-devops` / `@heluo/forge-gitee`）；`dsh.client = {platform:'web', immediately:true, inject:['slots','locale']}` 与样本同键集；`files` 含 `client.js` 与 `cordis.patch.yml`；`peerDependencies.react >=18` 且 `peerDependenciesMeta.optional`；两段式 `slots.inject('settings.section') → register({name:'settings.section'})`，devops(60)/devops-readiness(29)/gitee(50) 三处一致。
+  - `packages/forge-plugin-devops/client.js:99-107` `IAM_STATE_OF`：仅 signed-out/authenticating/ready/expired/unreachable/error，无独立「退出未知」，且注释「未列出的按退出未知处理」与实现（落到通用 `unknown`）不一致。
+  - `packages/forge-plugin-devops/client.js:116` `READINESS_ROWS = ['identity','public','local','devops','gitee','write']`：无「Key 已配置但未验证」一行。
+  - `packages/forge-plugin-devops/client.js:787-958` `ReadinessSection`：只渲染标题、介绍、固定声明、六行状态与「检查/刷新」两个按钮；无「前往企业账号」导航，无各行/各态的下一步操作，检查回执只显示状态+时间（`check.basis` 仅参与过期判定，不上屏）。
+  - 渲染用例：`packages/forge-plugin-devops/test/client-shape.test.mjs:202-209` 仅断言注册 id/name/order/locale/component/label，`tests/ui-contract.test.mjs:26` 仅登记 id/order；全仓无 `ReadinessSection` 渲染/交互用例。
+- **可装载层抽查（通过）**：两包 `cordis.patch.yml` 存在、`insert.name` 与 `package.json#name` 逐字相同（`@heluo/forge-plugin-devops` / `@heluo/forge-plugin-gitee`）；`dsh.client = {platform:'web', immediately:true, inject:['slots','locale']}` 与样本同键集；`files` 含 `client.js` 与 `cordis.patch.yml`；`peerDependencies.react >=18` 且 `peerDependenciesMeta.optional`；两段式 `slots.inject('settings.section') → register({name:'settings.section'})`，devops(60)/devops-readiness(29)/gitee(50) 三处一致。
 - **采信 QA 实测的部分**在表中标注「QA 实测」；采信不等于放行：凡 P0 条文未满足、或 P0 证据缺失的，仍判 FAIL / NOT RUN。
 
 ## 2. AC 逐条对照（AC-1～AC-21）
@@ -46,9 +46,9 @@
 | AC-12 | P0 | **PASS（静态）** | 六类注入全文扫描零命中（`failure-face.test.mjs`、`read.test.mjs`、两 `client-shape` 71 pass）；页面文案零环境变量名、零目录路径；复制诊断入口本轮未新增。真实浏览器 Network/DOM 断言 NOT RUN。 |
 | AC-13 | P1 | **PASS（静态）** | 入口在既有 `settings.section` 壳内，id `devops-readiness`/order 29，不新开网页；两段式挂载；回执行有 `role=status` + `aria-live=polite`；zh/en 键集一致。键盘全路径与响应式未执行。 |
 | AC-14 | P0 | **PARTIAL** | `cordis.patch.yml` 存在且 `dsh.bundle.patch` 指向；`insert.name` 与包名逐字相同；`--dump-config` 条目出现（QA 实测 exit 0）。**启动日志子项 NOT RUN**（独立 profile 启动阻塞）。 |
-| AC-15 | P0 | **PASS** | 两包 `dsh.client` 键集与样本一致；client 产物非空且含本包 id；Gitee UI 由 `packages/forge-gitee/client.js` 自注册（id `gitee`/order 50），未跨包导入；`check-client-module` failed 0（QA 实测）。 |
+| AC-15 | P0 | **PASS** | 两包 `dsh.client` 键集与样本一致；client 产物非空且含本包 id；Gitee UI 由 `packages/forge-plugin-gitee/client.js` 自注册（id `gitee`/order 50），未跨包导入；`check-client-module` failed 0（QA 实测）。 |
 | AC-16 | P0 | **NOT RUN** | 静态判据全成立（两处 `inject`/`register.name` 逐字 `settings.section`，插件标识在 `id`，order 29/50/60），但条文要求的「装进独立 profile 启动宿主后设置页真实出现该分区（截图/aria）」本轮未取得，不得判 PASS。 |
-| AC-17 | P0 | **PASS** | `npm pack --dry-run --json`：gitee 19 文件、devops 23 文件，均含 client.js/patch/README/src，无 test；闭包 tarball 36/40 文件，解包 `package.json` `workspace:` 0 命中，`dependencies` 仅 `@heluo/forge-policy` 且已 bundled（QA 实测）。 |
+| AC-17 | P0 | **PASS** | `npm pack --dry-run --json`：gitee 19 文件、devops 23 文件，均含 client.js/patch/README/src，无 test；闭包 tarball 36/40 文件，解包 `package.json` `workspace:` 0 命中，`dependencies` 仅 `@heluo/forge-core-policy` 且已 bundled（QA 实测）。 |
 | AC-18 | P0 | **PASS** | `peerDependencies.react >=18` + `peerDependenciesMeta.react.optional=true`；宿主入口 `await import` exit 0；client 产物经假 Loader/React 真跑 `apply`，failed 0（QA 实测）。 |
 | AC-19 | P0 | **PARTIAL** | 独立 profile `heluo-r15-uat` 两个 tarball `dsh plugin add` 均 exit 0，`dsh.profile.bundles` 含两包，`--dump-config` 条目出现；日常 `desktop` 的 `package.json` sha256 前后一致；**启动日志与 GUI 可见性 NOT RUN**；补丁层哈希在窗口内变化（O-1），按 unknown 记。已删除 UAT profile 回滚。 |
 | AC-20 | P0 | **PASS（如实记录）** | `pnpm check` exit 1、check-docs 14 errors（本轮复跑确认，2 条本轮自身）；`node --test` 2783 / 2780 pass / 2 fail / 1 skipped（skip 为既有平台门控）；`git diff --check` exit 0（本轮复跑确认）；两项宿主组合探针失败定位到 `host-probe-plugin.mjs:90-91` 并判定探针缺陷（本轮复跑 2 fail 确认）；未改跟踪断言、未声称全绿。 |
@@ -66,13 +66,13 @@
    - 独立 profile `dsh web` 停在打开 `~/.dsh/.credentials.yaml` 之后：日志 0 字节、无监听端口（QA 实测，非交互子代理无法完成凭据交互）。
    - 按 PRD AC-16/19 条文，单测与静态检查不能替代该证据；该项只能由主 agent 在本机 GUI 走查后补证，或由用户确认接受该项延后。
 3. **P1 · D-1：交付门禁红。** `check-docs` 14 errors，其中本轮任务夹自身 2 条：
-   - `DESIGN.md:8` 指向 `packages/forge-devops/client.js#L72-L178`：非 Markdown 目标带片段。
+   - `DESIGN.md:8` 指向 `packages/forge-plugin-devops/client.js#L72-L178`：非 Markdown 目标带片段。
    - `PRD.md:22` `DSH_HOME=<profile 根目录>`：原文写本机绝对路径，违反仓库「不写本机绝对路径」约定，已脱敏为占位。
    - r14 的 12 条为历史产物同型问题，需产出方或主流程授权清理；本轮交付不能以「他轮产物」为由长期保留红灯。
 
 ## 4. 架构一致性检查（M3 质量门）
 
-- **符合技术方案**：`packages/forge-gitee/src/config-access.mjs`（三层读面与 revision 栅栏）、`http.mjs`（读写端点与大小/错误映射）按 TECHNICAL 抽出；`packages/forge-gitee/src/index.mjs` 以 `faces.*` 单点换页（build/rebuild/degrade），service 不再各自持引用；`forge-devops` 继续复用既有 `cli-access`/`http`；两包仍只有唯一 `execFile` 出口，未新增 `spawn`/`shell:true`。
+- **符合技术方案**：`packages/forge-plugin-gitee/src/config-access.mjs`（三层读面与 revision 栅栏）、`http.mjs`（读写端点与大小/错误映射）按 TECHNICAL 抽出；`packages/forge-plugin-gitee/src/index.mjs` 以 `faces.*` 单点换页（build/rebuild/degrade），service 不再各自持引用；`forge-devops` 继续复用既有 `cli-access`/`http`；两包仍只有唯一 `execFile` 出口，未新增 `spawn`/`shell:true`。
 - **未见重复实现或适配器漂移**：Gitee UI 由本包 client 承载，未跨包导入源码；保存回执的 `applied` 判据（运行时合并态里出现新值）集中在服务层，http 原样透传。
 - **偏差**：UI 层相对 DESIGN §3.1 的「准备清单」表结构（动作列、四组反例、六态下一步）未落地——这是本轮 P0 功能缺口，不是额外架构返工项；修复时按 DESIGN 落表即可，不新增模块。
 - **结论**：架构层无需单独返工；不通过的原因是功能条文未满足 + 装载可见性证据缺失。

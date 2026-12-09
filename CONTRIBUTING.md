@@ -110,8 +110,8 @@ pnpm check
 | `pnpm check:tarballs` | 核对各包 `npm pack --dry-run` 实际内容与权限位声明 |
 | `pnpm check:version` | 校验正文基线版本与 [.dsh-version](.dsh-version) 一致且代码无硬编码版本 |
 | `pnpm test:unit` | 运行 `node --test --test-timeout=120000` 自动发现的全部单元测试 |
-| `node --test packages/forge-iam/test/*.test.mjs packages/forge-credentials-keychain/test/*.test.mjs` | 单独验证 IAM 与凭据存储包 |
-| `node --test packages/forge-market/test/*.test.mjs` | 单独验证市场插件逻辑、契约与本地安装链路 |
+| `node --test packages/forge-core-iam/test/*.test.mjs packages/forge-core-credentials-keychain/test/*.test.mjs` | 单独验证 IAM 与凭据存储包 |
+| `node --test packages/forge-plugin-market/test/*.test.mjs` | 单独验证市场插件逻辑、契约与本地安装链路 |
 | `node --test services/market-index/test/*.test.mjs` | 单独验证市场索引校验器 |
 | `node scripts/run-ci-platform.mjs --suite macos-arm64` | 在 Apple Silicon（macOS）开发机上按锁定 Node 版本验证凭据、IAM 回调与离线安装 |
 | `node scripts/sensitive-scan/verify.mjs --base <rev> --head <rev>` | 使用团队公钥验证敏感扫描 attestation（私钥与真实规则不上远端） |

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { parsePackageConfig, readPackageConfig, packageSkillsManager } from '../packages/forge-skills-manager/scripts/package.mjs';
+import { parsePackageConfig, readPackageConfig, packageSkillsManager } from '../packages/forge-plugin-skills-manager/scripts/package.mjs';
 import { buildBundle } from '../scripts/build-enterprise-bundle.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { execNpm } from '../scripts/lib/bundle-rules.mjs';
@@ -38,7 +38,7 @@ test('standalone preset requires all four Nacos fields and rejects unrelated inp
 });
 
 test('standalone runtime matching accepts its root runtime and rejects changed bytes', () => {
-  const runtime = readFileSync(join(repo, 'packages/forge-skills-manager/lib/nacos.js'));
+  const runtime = readFileSync(join(repo, 'packages/forge-plugin-skills-manager/lib/nacos.js'));
   const options = { installed: true, runtimePath: 'lib/nacos.js', fail };
   const result = checkNacosRelease([{ path: 'lib/nacos.js', content: runtime }], parsePackageConfig(configuration()), options);
   assert.deepEqual(result.embeddedSecrets, ['nacos.password']);
@@ -62,7 +62,7 @@ Set-Acl -LiteralPath $env:FORGE_SKILLS_TEST_FILE -AclObject $acl
     }
     assert.equal(readPackageConfig(file), configuration());
     const output = join(work, 'output');
-    const text = execFileSync(process.execPath, [join(repo, 'packages/forge-skills-manager/scripts/package.mjs'), '--config', file, '--version', '0.1.0-cli.test', '--output', output, '--dry-run'], { encoding: 'utf8', stdio: 'pipe', timeout: 60000 });
+    const text = execFileSync(process.execPath, [join(repo, 'packages/forge-plugin-skills-manager/scripts/package.mjs'), '--config', file, '--version', '0.1.0-cli.test', '--output', output, '--dry-run'], { encoding: 'utf8', stdio: 'pipe', timeout: 60000 });
     assert.equal(JSON.parse(text).written, false); assert.equal(existsSync(output), false);
     assert.equal(text.includes('synthetic password'), false); assert.equal(text.includes('http://nacos.corp.example'), false);
     assert.throws(() => packageSkillsManager({ configText: configuration(), output: join(repo, 'dist-preset-forbidden'), version: '0.1.0-cli.test' }), /outside/);
@@ -92,7 +92,7 @@ test('private TGZ carries Nacos credentials and installs offline with the exact 
     assert.equal(JSON.stringify(made).includes('synthetic password'), false);
     assert.equal(readFileSync(join(output, 'packaging-receipt.json'), 'utf8').includes('synthetic password'), false);
     const entries = readBundleEntries(made.tarball, { withContent: true });
-    assert.equal(entries.find(entry => entry.path === 'lib/THIRD-PARTY-NOTICES.txt').content.toString('utf8'), readFileSync(join(repo, 'packages/forge-skills-manager/lib/THIRD-PARTY-NOTICES.txt'), 'utf8'));
+    assert.equal(entries.find(entry => entry.path === 'lib/THIRD-PARTY-NOTICES.txt').content.toString('utf8'), readFileSync(join(repo, 'packages/forge-plugin-skills-manager/lib/THIRD-PARTY-NOTICES.txt'), 'utf8'));
     assert.ok(!entries.some(e => e.path.includes('forge-enterprise') || e.path.includes('forge-iam') || e.path.includes('.env')));
     const config = readPreset(entries.find(e => e.path === 'cordis.patch.yml').content.toString());
     const { username, password, ...connection } = parsePackageConfig(configText).nacos;
@@ -107,10 +107,10 @@ test('private TGZ carries Nacos credentials and installs offline with the exact 
     assert.equal(credentials.mode, '0600');
     assert.deepEqual(JSON.parse(credentials.content), { username, password });
     const manifest = JSON.parse(entries.find(e => e.path === 'package.json').content);
-    assert.equal(manifest.peerDependencies['@heluo/forge-enterprise'], enterpriseBaseVersion);
+    assert.equal(manifest.peerDependencies['@heluo/forge-enterprise-bundle'], enterpriseBaseVersion);
     assert.match(entries.find(e => e.path === 'cordis.patch.yml').content.toString(), /'forgeEnterpriseBase@0\.1\.1-corp\.9': true/u);
     assert.ok(manifest.files.includes('private/nacos-credentials.json'), 'repacking must retain the credential file');
-    const neutral = buildBundle({ entry: '@heluo/forge-skills-manager', destination: join(work, 'neutral') });
+    const neutral = buildBundle({ entry: '@heluo/forge-plugin-skills-manager', destination: join(work, 'neutral') });
     const before = readBundleEntries(neutral.tarball, { withContent: true });
     // Negative control: the former neutral-only flow fails the exact preset assertion.
     const oldConfig = readPreset(before.find(e => e.path === 'cordis.patch.yml').content.toString());
@@ -121,15 +121,15 @@ test('private TGZ carries Nacos credentials and installs offline with the exact 
     }
     const project = join(work, 'install'); mkdirSync(project);
     writeFileSync(join(work, 'empty-npmrc'), '');
-    const base = buildBundle({ entry: '@heluo/forge-enterprise', destination: join(work, 'base'), version: enterpriseBaseVersion });
+    const base = buildBundle({ entry: '@heluo/forge-enterprise-bundle', destination: join(work, 'base'), version: enterpriseBaseVersion });
     const installation = execNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', base.tarball, made.tarball], {
       cwd: project, env: { ...process.env, npm_config_cache: join(work, 'empty-cache'), npm_config_userconfig: join(work, 'empty-npmrc'), npm_config_registry: 'http://127.0.0.1:9' }, stdio: 'pipe', timeout: 60000,
     });
     assert.ok(!String(installation).includes(username)); assert.ok(!String(installation).includes(password));
-    const installed = join(project, 'node_modules', '@heluo', 'forge-skills-manager');
-    assert.ok(existsSync(join(project, 'node_modules', '@heluo', 'forge-enterprise', 'package.json')));
-    assert.equal(existsSync(join(installed, 'node_modules', '@heluo', 'forge-enterprise')), false);
-    assert.equal(existsSync(join(project, 'node_modules', '@heluo', 'forge-iam')), false);
+    const installed = join(project, 'node_modules', '@heluo', 'forge-plugin-skills-manager');
+    assert.ok(existsSync(join(project, 'node_modules', '@heluo', 'forge-enterprise-bundle', 'package.json')));
+    assert.equal(existsSync(join(installed, 'node_modules', '@heluo', 'forge-enterprise-bundle')), false);
+    assert.equal(existsSync(join(project, 'node_modules', '@heluo', 'forge-core-iam')), false);
     assert.deepEqual(readPreset(readFileSync(join(installed, 'cordis.patch.yml'), 'utf8')), config);
     const { createNacosClient } = await import(pathToFileURL(join(installed, 'lib/nacos.js')).href);
     const client = createNacosClient(config.nacos);

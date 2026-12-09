@@ -88,7 +88,7 @@ DSH_KEYCHAIN_SPIKE=0 mise exec node@24.21.0 -- pnpm check
 
 | 核验点 | 事实与影响 |
 |---|---|
-| 版本范围 | 安装的 `@deepseek-ai/dsh-api-gateway` 为 0.2.1-rc.5；[PLAN-007 验收](<2026-11-02-iam-consumer-isolated.md#4-当前证据>)记载仓库基线 rc.3；[IAM 清单](<../../packages/forge-iam/package.json>)仍声明下限 rc.2。不能用 rc.5 源码替 rc.2/rc.3 作兼容保证；本轮未调整 SDK、清单下限或仓库基线 |
+| 版本范围 | 安装的 `@deepseek-ai/dsh-api-gateway` 为 0.2.1-rc.5；[PLAN-007 验收](<2026-11-02-iam-consumer-isolated.md#4-当前证据>)记载仓库基线 rc.3；[IAM 清单](<../../packages/forge-core-iam/package.json>)仍声明下限 rc.2。不能用 rc.5 源码替 rc.2/rc.3 作兼容保证；本轮未调整 SDK、清单下限或仓库基线 |
 | Host 贡献 | Inspect 确认 `typert.register(contribution)` 原子注册并归属调用 fiber，返回异步 disposer。Host 贡献使用 invocations；不能把它当成 Client 挂载对象 |
 | Client 挂载 | 公开 `./client` 浏览器制品的 `$mount(contribution)` 为 async，等待挂载完成后才取得异步卸载函数；Client 按贡献的 descriptors 安装命名空间方法。该事实不是新增 IAM 端点合同 |
 | 流与取消 | 生成的 stream 方法同步返回句柄并启动逻辑流，不返回 Promise。句柄只允许一个消费者；dispose 或提前结束迭代会取消。只有声明 cancellation 的描述符才允许可选末位 AbortSignal，并与挂载生命周期合并 |
@@ -97,9 +97,9 @@ DSH_KEYCHAIN_SPIKE=0 mise exec node@24.21.0 -- pnpm check
 
 ### 6.1 不能直接移走现有轮询
 
-[Client 轮询](<../../packages/forge-iam/client.js>)每两秒读取状态，并用 live、单飞及操作 epoch 抑制迟到结果。[HTTP 读取链](<../../packages/forge-iam/src/routes.mjs>)先调用 `syncFromStore`、`loadGatewayCredential`，再返回 `getView`。
+[Client 轮询](<../../packages/forge-core-iam/client.js>)每两秒读取状态，并用 live、单飞及操作 epoch 抑制迟到结果。[HTTP 读取链](<../../packages/forge-core-iam/src/routes.mjs>)先调用 `syncFromStore`、`loadGatewayCredential`，再返回 `getView`。
 
-[Host watch](<../../packages/forge-iam/src/service.mjs>)只给出初始 view 并监听 notify，没有主动承担上述同步。[hydrate](<../../packages/forge-iam/src/service.mjs>)执行初始化及强制凭据读取，不等于持续同步。`syncFromStore` 在过期、可刷新且满足 30 秒退避时会后台调用 `resolveToken`；迁移不能丢掉该条件，也不能每帧强制刷新。直接移走轮询会遗漏职责，观察取消不证明已经撤回已发请求。
+[Host watch](<../../packages/forge-core-iam/src/service.mjs>)只给出初始 view 并监听 notify，没有主动承担上述同步。[hydrate](<../../packages/forge-core-iam/src/service.mjs>)执行初始化及强制凭据读取，不等于持续同步。`syncFromStore` 在过期、可刷新且满足 30 秒退避时会后台调用 `resolveToken`；迁移不能丢掉该条件，也不能每帧强制刷新。直接移走轮询会遗漏职责，观察取消不证明已经撤回已发请求。
 
 ### 6.2 本轮准入结论
 
@@ -129,8 +129,8 @@ gateway 入口继承同版本 dsh-typert-protocol 的 TypertClientRemote。[rc.2
 
 ### 任务一：Host 观察组及安全投影
 
-- 新建 `packages/forge-iam/src/iam-view-observer.mjs` 与 `packages/forge-iam/test/iam-view-observer.test.mjs`；测试支架放 `packages/forge-iam/test/support/iam-view-runtime.mjs`。
-- 修改 [isolated-testing 出口](<../../packages/forge-iam/src/isolated-testing.mjs>)，再导出 `createIamViewObserver`；不改实际 service 工厂及普通 apply。
+- 新建 `packages/forge-core-iam/src/iam-view-observer.mjs` 与 `packages/forge-core-iam/test/iam-view-observer.test.mjs`；测试支架放 `packages/forge-core-iam/test/support/iam-view-runtime.mjs`。
+- 修改 [isolated-testing 出口](<../../packages/forge-core-iam/src/isolated-testing.mjs>)，再导出 `createIamViewObserver`；不改实际 service 工厂及普通 apply。
 - 消费实际 `createIamService` 的 sync/load/getView/watch；接口采用 [IAM-004 §3](<../contracts/iam-view-observer-isolated.md#3-私有工厂>)，周期固定 2000ms。
 - [x] 实际签出工厂首帧、投影与访问拒绝用例先行；初版因等待队列缺陷全部挂起，修复后转绿，语义缺口另由 §8.1 的突变证明。
 - [x] 获准管理 context 在 IAM 未登录时可读；伪造、副本、跨传输、异步校验均零 service 调用；snapshot 冻结且不含令牌、ref、attempt 或 probe 字段。
@@ -139,20 +139,20 @@ gateway 入口继承同版本 dsh-typert-protocol 的 TypertClientRemote。[rc.2
 - [x] 定向命令通过后冻结本任务，不重复 A—E 或全仓。
 
 ```sh
-mise exec node@24.21.0 -- node --test packages/forge-iam/test/iam-view-observer.test.mjs
+mise exec node@24.21.0 -- node --test packages/forge-core-iam/test/iam-view-observer.test.mjs
 ```
 
 ### 任务二：Client 代际与 SDK-shaped 联合
 
-- 新建 `packages/forge-iam/src/iam-view-consumer.mjs` 与 `packages/forge-iam/test/iam-view-consumer.test.mjs`；同一 runtime 支架提供已核异步 `$mount` 及同步 stream handle，不提供虚构 cancel 方法。
-- 再导出 `createIamViewConsumer`；不修改真实 [Client 入口](<../../packages/forge-iam/client.js>)，没有 HTTP 降级支路。open/accept/onError 及生命周期采用 [IAM-004 §3](<../contracts/iam-view-observer-isolated.md#3-私有工厂>)。
+- 新建 `packages/forge-core-iam/src/iam-view-consumer.mjs` 与 `packages/forge-core-iam/test/iam-view-consumer.test.mjs`；同一 runtime 支架提供已核异步 `$mount` 及同步 stream handle，不提供虚构 cancel 方法。
+- 再导出 `createIamViewConsumer`；不修改真实 [Client 入口](<../../packages/forge-core-iam/client.js>)，没有 HTTP 降级支路。open/accept/onError 及生命周期采用 [IAM-004 §3](<../contracts/iam-view-observer-isolated.md#3-私有工厂>)。
 - [x] 旧句柄迟到帧不得进入 accept；代际守卫由受控突变单独钉住。
 - [x] start 幂等；异步 open 按非法 handle 拒绝；restart 先取消旧句柄并忽略旧错误；dispose 结束自有循环。
 - [x] 异步挂载 → 实际观察组 → 实际 IAM + mock IdP → accept 联合通过；挂载未完成不调用，拒绝或未知不降级，不建第二登录状态。
 - [x] 卸载只释放拥有的调用；最后订阅退出后无自有 timer/watch 残留。
 
 ```sh
-mise exec node@24.21.0 -- node --test packages/forge-iam/test/iam-view-observer.test.mjs packages/forge-iam/test/iam-view-consumer.test.mjs
+mise exec node@24.21.0 -- node --test packages/forge-core-iam/test/iam-view-observer.test.mjs packages/forge-core-iam/test/iam-view-consumer.test.mjs
 ```
 
 ### 任务三：终态文档与最终检查
@@ -166,12 +166,12 @@ mise exec node@24.21.0 -- node --test packages/forge-iam/test/iam-view-observer.
 
 | 项 | 结果 |
 |---|---|
-| 私有实现 | [观察组](<../../packages/forge-iam/src/iam-view-observer.mjs>)、[消费者](<../../packages/forge-iam/src/iam-view-consumer.mjs>)，仅经测试入口导出 |
+| 私有实现 | [观察组](<../../packages/forge-core-iam/src/iam-view-observer.mjs>)、[消费者](<../../packages/forge-core-iam/src/iam-view-consumer.mjs>)，仅经测试入口导出 |
 | 定向用例 | 18 项通过：观察组 12、消费者 6 |
 | 完整检查（源码与测试冻结时） | 2599 项中 2597 通过、0 失败、0 取消、2 项平台跳过；`DSH_KEYCHAIN_SPIKE=0 mise exec node@24.21.0 -- pnpm check` 退出 0 |
 | 四段结果 | 文档检查 `ok`；仓库 765 跟踪文件；打包 8 个 / 216 文件；版本基线 rc.3、位置 2 处、下限 8 个断言 |
 | 跳过原因 | macOS 系统钥匙串 spike（未设 `DSH_KEYCHAIN_SPIKE=1`）与 Windows 8.3 别名；均为既有平台跳过 |
-| 未改内容 | 真实 `apply`、[Client 入口](<../../packages/forge-iam/client.js>)、HTTP 路由、SDK 依赖与清单下限；`src` 内仅测试入口引用新模块 |
+| 未改内容 | 真实 `apply`、[Client 入口](<../../packages/forge-core-iam/client.js>)、HTTP 路由、SDK 依赖与清单下限；`src` 内仅测试入口引用新模块 |
 | 验收面调整 | A—E 的两个导出面断言各改一行，把测试入口的精确键集从 1 个扩为 3 个；其余 A—E 用例未改 |
 | 真实边界 | 未注册 Remote、未接真实 Gateway 上下文或资源策略、未发企业请求、未升级或安装 |
 

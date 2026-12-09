@@ -168,7 +168,7 @@ sequenceDiagram
 
 ### 6.4 DSH 网关授权交接
 
-1. **绑定真实提交。** DSH Host 只接受可信的用户提交及当次专家授权，绑定用户、组织、原 DSH 会话、专家、请求和授权期限。使用 `captureModelSession()` 的会话代次校验，并复用 `resolveGatewayConnection()` 的属主与 Key 代次校验。发送前由可信 Host 回调从同一持久授权记录消费 IAM access token 及 `accessExpiresAt`，复验用户、会话、`baseURL` 和 Key 代次。该授权到期取用户授权与实际 token 到期的较早值。刷新由 DSH Host 管理。 [Host 凭据指南](../../packages/forge-iam/docs/credential-access.md#33-dsh-host-插件宿主服务)
+1. **绑定真实提交。** DSH Host 只接受可信的用户提交及当次专家授权，绑定用户、组织、原 DSH 会话、专家、请求和授权期限。使用 `captureModelSession()` 的会话代次校验，并复用 `resolveGatewayConnection()` 的属主与 Key 代次校验。发送前由可信 Host 回调从同一持久授权记录消费 IAM access token 及 `accessExpiresAt`，复验用户、会话、`baseURL` 和 Key 代次。该授权到期取用户授权与实际 token 到期的较早值。刷新由 DSH Host 管理。 [Host 凭据指南](../../packages/forge-core-iam/docs/credential-access.md#33-dsh-host-插件宿主服务)
 2. **受理与领取。** Delegra 受限员工入口使用自身认可的人员凭据核验发起用户、组织与专家调用权限，受理私有任务并分配运行代次。任务和派发记录保存授权绑定、有效期及受控引用。可信执行端在领取时核对发起人、任务、专家、运行代次和最新授权，拒绝旧代次及重复领取。消息、技能、工作区、构建输入、普通任务环境和提供方的执行命令均排除凭据值。
 3. **运行时私有注入。** 针对已选提供方验证独立秘密投递、私有配置和可信模型请求控制点。授权只在托管 Provider 的本次运行使用，工具的进程、文件、环境和出站边界独立验收。Codex 可信配置通过 `baseURL` 到 `base_url` 的映射固定网关，`wire_api` 为 `responses`，`env_key`、`env_http_headers` 只引用 Provider 私有运行时值。Codex 的 `shell_environment_policy` 限定工具环境继承，文件和进程可见性及网络由经验证的运行边界执行。固定 `r2` 的普通远端执行会把环境放入提供方执行请求。Rust 的环境名单仅控制最后一段传递。首版私有通道须逐段验证员工受理、队列引用、控制端 transport、提供方和 Runner 消费。 [Codex 0.160.0 配置定义](https://github.com/openai/codex/blob/rust-v0.160.0/codex-rs/core/config.schema.json)
 4. **逐请求判定。** 可信请求控制点在每个新模型调用前验证当前运行代次、任务授权时效和撤销状态、专家配置允许的模型及当次授权范围。该控制点与任务工具隔离，并限制 Provider 只访问获准的 HTTPS 网关。网关从 `POST ${baseURL}/responses` 的 `Authorization: Bearer …` 和 `X-IAM-Token` 判定正在使用的人员身份、实际模型权限和预算。 `X-Consumer-Type: personal` 声明仅供审计。以目标网关认可的客户端身份与来源作为准入证据。 [网关身份与凭据](../contracts/gateway-contract.md#41-身份用途与凭据) · [网关服务端点](../contracts/gateway-contract.md#44-服务端点契约与流式协议)
@@ -264,9 +264,9 @@ Delegra 的 `docker/expert-runtime/` 维护参考镜像、Debian 快照及工具
 ### 8.3 任务 3 · 接通 DSH 用户凭据与 Harness
 
 - [ ] 核对任务 2、§4 的企业准入、目标系统能力与有效契约。用合成凭据证明私有投递、任务级授权、逐请求判定和工具隔离，再固定员工入口、派发、运行引用、transport、Provider 消费的端口、错误与幂等状态。选定目标通道的接线清单形成后实施。
-- [ ] Host 私有交接位于 `packages/forge-iam/src/expert-gateway-handoff.mjs`，由 `service.mjs` 装配。调整 `service-token.mjs` 的受控消费投影，从同一持久授权记录提供 token 与到期时间，复用当前会话及网关 Key 绑定检查。对跨刷新、切号、换 Key、到期和重复提交验证绑定一致或零发送。
+- [ ] Host 私有交接位于 `packages/forge-core-iam/src/expert-gateway-handoff.mjs`，由 `service.mjs` 装配。调整 `service-token.mjs` 的受控消费投影，从同一持久授权记录提供 token 与到期时间，复用当前会话及网关 Key 绑定检查。对跨刷新、切号、换 Key、到期和重复提交验证绑定一致或零发送。
 - [ ] Delegra 运行端由 `server/src/services/native-runtime/expert-gateway-authorization.ts` 与 `native-session-executor.ts` 核验运行和授权。逐文件清单覆盖实际员工路由、持久派发、私有投递、`packages/paperclip-runner/src/live/runnerd-codex-transport.ts`、`packages/paperclip-runner/runner/crates/runner-core/src/codex_provider.rs` 的消费接缝以及选定提供方。按 §6.4 隔离 Provider 与工具，停用时保留获权查询和取消。
-- [ ] 定向验收入口为 `node --test packages/forge-iam/test/expert-gateway-handoff.test.mjs`、Delegra 的 `pnpm exec vitest run server/src/services/native-runtime/expert-gateway-authorization.test.ts server/src/services/native-runtime/native-session-executor.test.ts`、`cargo test --locked --manifest-path packages/paperclip-runner/runner/Cargo.toml -p paperclip-runner-core --test codex_provider`。复用 Runner 集成夹具，核对隔离和授权断言命中。
+- [ ] 定向验收入口为 `node --test packages/forge-core-iam/test/expert-gateway-handoff.test.mjs`、Delegra 的 `pnpm exec vitest run server/src/services/native-runtime/expert-gateway-authorization.test.ts server/src/services/native-runtime/native-session-executor.test.ts`、`cargo test --locked --manifest-path packages/paperclip-runner/runner/Cargo.toml -p paperclip-runner-core --test codex_provider`。复用 Runner 集成夹具，核对隔离和授权断言命中。
 - [ ] 用实际调度路径覆盖两个用户并发、重复领取、排队过期、同一任务的工具隔离、日志与产物、过期后的存活 Harness、取消、失联和回收。适用企业契约通过后，用获准测试账号核对真实身份、模型、用户及团队扣费、预算拒绝、撤销和在途流。正式契约与实测分别维护在 `docs/contracts/gateway-contract.md`、`docs/design/verification/delegra-runtime-images.md`。
 
 ### 8.4 任务 4 · 核验 Agent 令牌与调用者计费

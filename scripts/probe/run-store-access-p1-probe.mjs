@@ -2,13 +2,13 @@
  * 步骤 0 P1 探针驱动：企业装配下的 IAM 存档/取票拦截取证。
  *
  * 与 P0 探针的区别：不注册任何判定插件，改用真实补丁层挂载
- * `@heluo/forge-credentials-keychain`（提供 `credentials-store-location`）与
- * `@heluo/forge-policy`（两条规则全开），只追加一个派发工具调用的探针插件。
+ * `@heluo/forge-core-credentials-keychain`（提供 `credentials-store-location`）与
+ * `@heluo/forge-core-policy`（两条规则全开），只追加一个派发工具调用的探针插件。
  *
  * 用法：
  *   node scripts/probe/run-store-access-p1-probe.mjs [--label 名称] [--patch 补丁.yml]...
  *
- * 默认补丁层为 `packages/forge-enterprise/cordis.patch.yml`（企业装配）。
+ * 默认补丁层为 `packages/forge-enterprise-bundle/cordis.patch.yml`（企业装配）。
  * 退出码：0 全部通过；1 有失败；2 环境/引导失败。
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -39,7 +39,7 @@ function args(name) {
 const label = arg('--label', 'enterprise');
 const patches = args('--patch').length > 0
   ? args('--patch').map((path) => resolve(path))
-  : [join(repo, 'packages', 'forge-enterprise', 'cordis.patch.yml')];
+  : [join(repo, 'packages', 'forge-enterprise-bundle', 'cordis.patch.yml')];
 
 const dir = mkdtempSync(join(tmpdir(), 'forge-p1-'));
 const home = join(dir, 'home');
@@ -65,7 +65,7 @@ if (bootstrap.status !== 0 || !existsSync(join(home, 'profiles', profile))) {
 // 补丁层按包名插入 `@heluo/*`；把本仓库的包链进 profile 的 node_modules。
 const scope = join(home, 'profiles', profile, 'node_modules', '@heluo');
 mkdirSync(scope, { recursive: true });
-for (const pkg of ['forge-policy', 'forge-credentials-keychain', 'forge-iam', 'forge-engineering', 'forge-devops', 'forge-gitee', 'forge-market', 'forge-brand']) {
+for (const pkg of ['forge-core-policy', 'forge-core-credentials-keychain', 'forge-core-iam', 'forge-engineering-bundle', 'forge-plugin-devops', 'forge-plugin-gitee', 'forge-plugin-market', 'forge-core-brand']) {
   const source = join(repo, 'packages', pkg);
   if (existsSync(source)) cpSync(source, join(scope, pkg), { recursive: true, dereference: false });
 }

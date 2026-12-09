@@ -30,8 +30,8 @@ import {
   writeFirstRunMarker,
 } from '../src/first-run.mjs';
 
-const TARBALL = 'enterprise-plugin/heluo-forge-enterprise-1.2.3-corp.1.tgz';
-const ENGINEERING_TARBALL = 'engineering-plugin/heluo-forge-engineering-1.2.3.tgz';
+const TARBALL = 'enterprise-plugin/heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz';
+const ENGINEERING_TARBALL = 'engineering-plugin/heluo-forge-engineering-bundle-1.2.3.tgz';
 const SECRET = CLIENT_SECRET_PATH;
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -76,11 +76,11 @@ function employeePackage(t, { beforeSums, secret = false, engineering = false } 
   put(TARBALL, 'tarball bytes');
   put('INSTALL.md', '# guide\n');
   if (secret) put(SECRET, 'synthetic client secret');
-  const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: '1.2.3-corp.1', file: TARBALL, sha256: sha256Of('tarball bytes') }];
+  const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: '1.2.3-corp.1', file: TARBALL, sha256: sha256Of('tarball bytes') }];
   if (engineering) {
     put('engineering-plugin/bundle-manifest.json', '{"formatVersion":1}\n');
     put(ENGINEERING_TARBALL, 'engineering tarball bytes');
-    packages.push({ role: 'engineering', name: '@heluo/forge-engineering', version: '1.2.3', file: ENGINEERING_TARBALL, sha256: sha256Of('engineering tarball bytes') });
+    packages.push({ role: 'engineering', name: '@heluo/forge-engineering-bundle', version: '1.2.3', file: ENGINEERING_TARBALL, sha256: sha256Of('engineering tarball bytes') });
   }
   put('employee-manifest.json', `${JSON.stringify({
     schema: EMPLOYEE_PACKAGE_SCHEMA,
@@ -276,8 +276,8 @@ test('first run installs the skills manager offline and leaves Xiaoyuan for manu
     beforeSums: ({ dir: root, put, writeSums, entries }) => {
       const manifest = JSON.parse(readFileSync(join(root, 'employee-manifest.json'), 'utf8'));
       manifest.packages.push(
-        { role: 'xiaoyuan', name: '@heluo/forge-xiaoyuan', file: xiaoyuanFile, sha256: sha256Of('xiaoyuan bytes') },
-        { role: 'skills-manager', name: '@heluo/forge-skills-manager', file: skillsFile, sha256: sha256Of('skills bytes') },
+        { role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', file: xiaoyuanFile, sha256: sha256Of('xiaoyuan bytes') },
+        { role: 'skills-manager', name: '@heluo/forge-plugin-skills-manager', file: skillsFile, sha256: sha256Of('skills bytes') },
       );
       put(xiaoyuanFile, 'xiaoyuan bytes');
       put(skillsFile, 'skills bytes');
@@ -640,7 +640,7 @@ test('a managed installer cannot complete desktop first run without structural F
 
 test('workspace boot rechecks managed configuration without employee assets', async (t) => {
   const profileDir = temp(t);
-  const entry = '@heluo/forge-enterprise';
+  const entry = '@heluo/forge-enterprise-bundle';
   const packageDir = join(profileDir, 'node_modules', ...entry.split('/'));
   mkdirSync(packageDir, { recursive: true });
   const manifestPath = join(packageDir, 'package.json');

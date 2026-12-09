@@ -47,7 +47,7 @@ Host 使用当前企业身份保存本机偏好。保存请求指定稳定专家
 | 管理插件 | `forge-iam` 已有原生设置项与经过连接鉴权的 Host 管理入口，可借鉴页面装配方式 | [#246](https://github.com/hrygo/heluo-forge/issues/246) 先完成 Host 入口、偏好持久化和候选投影的详细设计准入，按获证契约验证管理和候选。正式管理页须通过目标员工目录取证 |
 | 真实委派 | 原生序列化失败具有返回和草稿恢复路径。已有组件证据涉及候选注册和序列化 | [#245](https://github.com/hrygo/heluo-forge/issues/245) 证明可信提交、拒绝与草稿恢复。真实委派按[需求基线 §2](../../requirements/requirements-baseline.md#2-范围边界唯一真源)的范围裁决和[接入方案 §6](../../plans/2026-11-18-forge-experts-integration-proposal.md#6-恢复后的阶段与验收)的员工私有路径、授权与原子受理证据开放 |
 
-核验时间为 2026-11-20。宿主源码固定于 `1f81c047fc48fa190a683e469daa699857e9afe8`，定位于 `packages/client/ui-settings/src/client/contract/slots.ts`、`packages/client/ui-input-trigger/src/client/service.ts` 与 `controller.ts`。Delegra 源码固定于 `25c86a283a9c787a01911c714618d78df7552af7`，定位于 `server/src/services/public-mcp/capabilities.ts`、`server/src/routes/agents.ts` 与 `server/src/routes/issues.ts`。Forge 设置入口核对了 [Client 注册](../../../packages/forge-iam/client.js) 和 [Host 路由](../../../packages/forge-iam/src/routes.mjs)。目标宿主装载、员工授权及远端任务尚待实测。
+核验时间为 2026-11-20。宿主源码固定于 `1f81c047fc48fa190a683e469daa699857e9afe8`，定位于 `packages/client/ui-settings/src/client/contract/slots.ts`、`packages/client/ui-input-trigger/src/client/service.ts` 与 `controller.ts`。Delegra 源码固定于 `25c86a283a9c787a01911c714618d78df7552af7`，定位于 `server/src/services/public-mcp/capabilities.ts`、`server/src/routes/agents.ts` 与 `server/src/routes/issues.ts`。Forge 设置入口核对了 [Client 注册](../../../packages/forge-core-iam/client.js) 和 [Host 路由](../../../packages/forge-core-iam/src/routes.mjs)。目标宿主装载、员工授权及远端任务尚待实测。
 
 ### 验收场景
 

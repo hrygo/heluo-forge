@@ -292,7 +292,7 @@ test('四种桌面载荷都带有对应 CLI，保留员工包完整校验清单'
   put(tarball, 'enterprise fixture');
   put('enterprise-plugin/private-release.json', JSON.stringify({
     schema: 'heluo-private-release/1',
-    entry: { name: '@heluo/forge-enterprise', version: '0.1.0-corp.1' },
+    entry: { name: '@heluo/forge-enterprise-bundle', version: '0.1.0-corp.1' },
     tarball: { name: 'forge-enterprise.tgz', sha256: covered.get(tarball), bytes: Buffer.byteLength('enterprise fixture') },
     config: { secretEmbedded: false, clientSecretEmbedded: false },
   }));
@@ -367,7 +367,7 @@ test('Linux DEB 暂存排除 IAM 密钥及其绑定，保留普通账户首启�
     })],
     [sidecar, JSON.stringify({
       schema: 'heluo-private-release/1',
-      entry: { name: '@heluo/forge-enterprise', version: '0.1.0-corp.1' },
+      entry: { name: '@heluo/forge-enterprise-bundle', version: '0.1.0-corp.1' },
       tarball: { name: 'forge-enterprise.tgz', sha256: sha256(payload), bytes: Buffer.byteLength(payload) },
       config: { keys: nacosKeys, secretEmbedded: true, clientSecretEmbedded: true, embeddedSecrets: ['nacos.password'] },
     })],

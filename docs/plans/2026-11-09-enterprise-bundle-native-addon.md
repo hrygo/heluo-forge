@@ -20,11 +20,11 @@
 
 > 编制依据：[issue #216](https://github.com/hrygo/heluo-forge/issues/216) 的报告，以及 2026-11-09 在 `origin/main` = `6b092b0` 上用 `git archive` 纯净快照做的独立复现（Node 24.21.0、npm 11.19.0、macOS 宿主）。复现内容与报告结论逐条一致，另有两点补充：同一提交的产物在"已暂存 / 未暂存"两种本机状态下分别是 136 文件与 128 文件；现有 CI 矩阵把"缺 addon 就拒绝挂载"当作正确负例，因此无法发现交付物缺这一层。
 >
-> 关联文档：[需求与场景基线](<../requirements/requirements-baseline.md>)、[总体架构](<../architecture/platform-architecture.md>)、[逐模块设计索引](<../design/README.md>)、[多端凭据存储实现与验收方案](<2026-11-03-credential-multiplatform.md>)、[企业组合包详细设计](<../design/plugins/forge-enterprise.md>)、[凭据包说明](<../../packages/forge-credentials-keychain/README.md>)、[试点运行手册](<../teamflow/20261106-r2/RUNBOOK.md>)、[工程开发与发布约定](<../engineering/development-conventions.md>)、[文档清单](<../DOCUMENT-REGISTER.md>)。
+> 关联文档：[需求与场景基线](<../requirements/requirements-baseline.md>)、[总体架构](<../architecture/platform-architecture.md>)、[逐模块设计索引](<../design/README.md>)、[多端凭据存储实现与验收方案](<2026-11-03-credential-multiplatform.md>)、[企业组合包详细设计](<../design/plugins/forge-enterprise.md>)、[凭据包说明](<../../packages/forge-core-credentials-keychain/README.md>)、[试点运行手册](<../teamflow/20261106-r2/RUNBOOK.md>)、[工程开发与发布约定](<../engineering/development-conventions.md>)、[文档清单](<../DOCUMENT-REGISTER.md>)。
 
 ## 1. 缺陷定义与判定
 
-**缺陷**：`heluo-forge-enterprise-0.1.0.tgz` 的 `packages/forge-credentials-keychain/vendor/` 只有清单与说明，四个平台的 `keyring.node` 全部缺失；构建与两道核验门禁全绿，企业 profile 在挂载期 fail closed，整个组合无法启动。
+**缺陷**：`heluo-forge-enterprise-0.1.0.tgz` 的 `packages/forge-core-credentials-keychain/vendor/` 只有清单与说明，四个平台的 `keyring.node` 全部缺失；构建与两道核验门禁全绿，企业 profile 在挂载期 fail closed，整个组合无法启动。
 
 **判定**：交付阻断（P1）。企业组合已禁用官方 `credentials` 行，本包是唯一凭据提供方，缺 addon 等于 Windows x64/arm64 与 Linux x64/arm64 四个交付目标全部不可启动；macOS 走应用层加密文档后端，不受影响——受影响面恰好等于交付目标面。
 
@@ -121,7 +121,7 @@
 ### 5.5 文档同步（对应 R5）
 
 - [试点运行手册](<../teamflow/20261106-r2/RUNBOOK.md>) S2 增补：暂存步骤与 `--check`、产物 `vendor/` 期望 10 个条目、`verify:bundle` 期望输出；另说明试点机需 `allowUnvettedPlatformAdapter: true` 覆盖层（默认仍拒绝），Windows 另需 Visual C++ 2015-2022 运行库。
-- [逐模块设计索引](<../design/README.md>) 第 59 行与[凭据包说明](../../packages/forge-credentials-keychain/README.md) 的状态句：把"已随包分发"改为"发布前必须暂存；构建门禁对缺失硬失败"，并注明证据成立的前提。
+- [逐模块设计索引](<../design/README.md>) 第 59 行与[凭据包说明](../../packages/forge-core-credentials-keychain/README.md) 的状态句：把"已随包分发"改为"发布前必须暂存；构建门禁对缺失硬失败"，并注明证据成立的前提。
 - 相关文档各自在正文维护版本与门禁；[文档清单](<../DOCUMENT-REGISTER.md>)从正文派生目录，不另行录入。
 
 ## 6. 验收命令
@@ -219,9 +219,9 @@ node --test tests/bundle-native.test.mjs
 | 结构审计只验条目存在 | [bundle-rules.mjs](../../scripts/lib/bundle-rules.mjs) 第 284 行、第 299 行起 |
 | 产物核验的原生资源规则 | [verify-enterprise-bundle.mjs](../../scripts/verify-enterprise-bundle.mjs) 第 70 行起 |
 | 挂载期加载与抛错 | `native-keyring.mjs` 第 137 行、第 142 行、第 411 行 |
-| 原生后端未取证即拒绝 | [index.mjs](../../packages/forge-credentials-keychain/src/index.mjs) 第 202 行、第 320 行起 |
-| macOS 不经 addon | [backend.mjs](../../packages/forge-credentials-keychain/src/backend.mjs) 第 106 行起 |
-| 企业组合禁用官方凭据行 | [cordis.patch.yml](../../packages/forge-enterprise/cordis.patch.yml) 第 36 行起 |
+| 原生后端未取证即拒绝 | [index.mjs](../../packages/forge-core-credentials-keychain/src/index.mjs) 第 202 行、第 320 行起 |
+| macOS 不经 addon | [backend.mjs](../../packages/forge-core-credentials-keychain/src/backend.mjs) 第 106 行起 |
+| 企业组合禁用官方凭据行 | [cordis.patch.yml](../../packages/forge-enterprise-bundle/cordis.patch.yml) 第 36 行起 |
 | 发布前暂存的前置条件 | [多端凭据存储实现与验收方案](<2026-11-03-credential-multiplatform.md>) 第 248 行所在条目 |
 | 判定实现 | [native-resources.mjs](../../scripts/lib/native-resources.mjs) 全文 |
 | 测试夹具 | [release-tree.mjs](../../tests/fixtures/release-tree.mjs) |

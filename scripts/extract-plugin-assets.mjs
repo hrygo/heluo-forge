@@ -52,8 +52,8 @@ import { sha256 } from './lib/release-support.mjs';
 import { ZIP_LIMITS, readZipEntries } from './lib/zip-archive.mjs';
 import { ASSET_NAME, GITHUB_API, managedTarballName } from './upload-draft-release.mjs';
 
-export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise';
-export const ENGINEERING_ENTRY = '@heluo/forge-engineering';
+export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise-bundle';
+export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
 /** What may become a standalone asset. Anything else stays inside the package. */
 export const EXPORTABLE_ENTRIES = Object.freeze([ENTERPRISE_ENTRY, ENGINEERING_ENTRY]);
 /** `<role>-plugin/<tarball>.tgz`: the layout the employee package builds. */

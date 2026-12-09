@@ -16,13 +16,13 @@
 | 最后更新 | 2026-12-04 |
 | 门禁 | 每个新插件准入时对照复核 |
 
-> 编制依据：2026-11-06 核对 `packages/forge-iam` 的 `client.js`、`src/service.mjs` 与各轴模块、`model-gate.mjs`、`managed-models.mjs`、`README.md`、设计文档 §7.6/§13.1，以及 `test/client-structure.test.mjs`、`test/service-state-structure.test.mjs` 的守卫实现。规则由单一参照实现提炼，未在第二个插件上验证；未实机运行，也未执行远端 CI。
+> 编制依据：2026-11-06 核对 `packages/forge-core-iam` 的 `client.js`、`src/service.mjs` 与各轴模块、`model-gate.mjs`、`managed-models.mjs`、`README.md`、设计文档 §7.6/§13.1，以及 `test/client-structure.test.mjs`、`test/service-state-structure.test.mjs` 的守卫实现。规则由单一参照实现提炼，未在第二个插件上验证；未实机运行，也未执行远端 CI。
 >
 > 关联文档：[工程开发与发布约定](<development-conventions.md>)、[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[文档总览](../README.md)、[项目协作规范](../../AGENTS.md)。
 
 ## 1. 定位与效力
 
-本文规定 `@heluo/forge-*` 插件在 DSH 宿主上的跨包硬性要求。规则的参照实现是 [forge-iam](../../packages/forge-iam/README.md)：其结构整改、状态机与安全边界的实践被提炼为可跨包复用的判据。
+本文规定 `@heluo/forge-*` 插件在 DSH 宿主上的跨包硬性要求。规则的参照实现是 [forge-iam](../../packages/forge-core-iam/README.md)：其结构整改、状态机与安全边界的实践被提炼为可跨包复用的判据。
 
 - 适用范围：本仓库全部 DSH 插件，包括后续新增的包。
 - 与包内文档的关系：包自己的设计文档决定字段、错误码与状态编号；本文只决定"哪些性质必须成立、如何证明"。
@@ -58,7 +58,7 @@
 
 判据：`client.js` 仍是单文件；结构守卫按**符号归属**断言（状态字面量只出现在派生函数、`localStorage` 只出现在存储适配、错误码解包只出现在一个函数），而不是按行号区间。
 
-参照：`packages/forge-iam/test/client-structure.test.mjs`。
+参照：`packages/forge-core-iam/test/client-structure.test.mjs`。
 
 ### 3.2 P2 Host 按轴分模块，装配点只装配
 
@@ -72,7 +72,7 @@
 
 判据：装配点出现状态变量、状态机调用或跨轴直接调用即失败。
 
-参照：`packages/forge-iam/test/service-state-structure.test.mjs`。
+参照：`packages/forge-core-iam/test/service-state-structure.test.mjs`。
 
 ### 3.3 P3 准入先于能力，默认拒绝
 
@@ -87,7 +87,7 @@
 
 判据：每个拒绝分支有对应用例；门禁逻辑是纯函数且被直接单测。
 
-参照：`packages/forge-iam/src/model-gate.mjs`。
+参照：`packages/forge-core-iam/src/model-gate.mjs`。
 
 ### 3.4 P4 自证不是证据，同权不是边界
 
@@ -102,7 +102,7 @@
 
 判据：安全相关字段有注入来源校验；相关文档包含"防不了什么"的明确表述。
 
-参照：`packages/forge-iam/README.md` 的原子存储运行时门禁一节。
+参照：`packages/forge-core-iam/README.md` 的原子存储运行时门禁一节。
 
 ### 3.5 P5 错误码是契约，异常不得被吞
 
@@ -116,7 +116,7 @@
 
 判据：错误码常量集中定义；错误解包只有一个函数；新增 catch 有注释或测试说明捕获范围。
 
-参照：`packages/forge-iam/client.js` 的 `resultCode` / `resultNotice`。
+参照：`packages/forge-core-iam/client.js` 的 `resultCode` / `resultNotice`。
 
 ### 3.6 P6 状态机显式，并发必须串行
 
@@ -171,7 +171,7 @@
 
 判据：守卫测试存在且有变异验证记录；新增结构约束同时新增守卫。
 
-参照：`packages/forge-iam/test/service-state-structure.test.mjs`、`client-structure.test.mjs`。
+参照：`packages/forge-core-iam/test/service-state-structure.test.mjs`、`client-structure.test.mjs`。
 
 ## 4. 复核清单
 
@@ -198,4 +198,4 @@
 - [工程开发与发布约定](<development-conventions.md>)：分支、提交、测试分层与发布边界。
 - [工程仓库结构与长期迭代设计](<repository-structure-design.md>)：目录与模块边界。
 - [IAM 接入详细设计](<../design/plugins/forge-iam.md>)：SM1–SM4 状态机与模型启用集合。
-- [IAM 包入口说明](../../packages/forge-iam/README.md)：参照实现的当前边界与未验证项。
+- [IAM 包入口说明](../../packages/forge-core-iam/README.md)：参照实现的当前边界与未验证项。

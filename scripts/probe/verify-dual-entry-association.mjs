@@ -3,7 +3,7 @@
  * 双入口（DOP 系统变更 / Gitee Issue）权威关联与需求版本只读取证探针（issue #636）。
  *
  * 两种模式严格分离：
- * - `--mode synthetic`（默认）：用隔离桩驱动真实的 `@heluo/forge-devops` 与 `@heluo/forge-gitee`
+ * - `--mode synthetic`（默认）：用隔离桩驱动真实的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee`
  *   适配器及读信封，验证：
  *   1. 结构化关联正例（含多同名标题候选存在时仍以平台结构化关联为权威，不被误阻断）；
  *   2. 平台无结构化关联时的两级标题匹配分流（`issue list --state all` + 逐条 `issue view` 核 `state`）：
@@ -27,11 +27,11 @@
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-import { createDopAdapter } from '../../packages/forge-devops/src/dop-adapter.mjs';
-import { normalizeChangeRecord } from '../../packages/forge-devops/src/change-context.mjs';
-import { normalizeReadError, normalizeReadResult } from '../../packages/forge-devops/src/read.mjs';
-import { GITEE_LIST_LIMIT, createGiteeAdapter } from '../../packages/forge-gitee/src/gitee-adapter.mjs';
-import { normalizeGiteeReadError, normalizeGiteeReadResult } from '../../packages/forge-gitee/src/gitee-read.mjs';
+import { createDopAdapter } from '../../packages/forge-plugin-devops/src/dop-adapter.mjs';
+import { normalizeChangeRecord } from '../../packages/forge-plugin-devops/src/change-context.mjs';
+import { normalizeReadError, normalizeReadResult } from '../../packages/forge-plugin-devops/src/read.mjs';
+import { GITEE_LIST_LIMIT, createGiteeAdapter } from '../../packages/forge-plugin-gitee/src/gitee-adapter.mjs';
+import { normalizeGiteeReadError, normalizeGiteeReadResult } from '../../packages/forge-plugin-gitee/src/gitee-read.mjs';
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);

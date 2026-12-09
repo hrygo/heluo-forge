@@ -16,9 +16,9 @@ import test from 'node:test';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { verifyBundle } from '../scripts/verify-enterprise-bundle.mjs';
-import { validateConfig } from '../packages/forge-iam/src/config.mjs';
-import { createNacosClient } from '../packages/forge-skills-manager/lib/nacos.js';
-import { fakeNacos } from '../packages/forge-skills-manager/spec/fixtures/nacos.mjs';
+import { validateConfig } from '../packages/forge-core-iam/src/config.mjs';
+import { createNacosClient } from '../packages/forge-plugin-skills-manager/lib/nacos.js';
+import { fakeNacos } from '../packages/forge-plugin-skills-manager/spec/fixtures/nacos.mjs';
 import {
   assertNacosReleaseConfig,
   preflightNacosRelease,
@@ -36,7 +36,7 @@ import {
 } from '../scripts/lib/private-bundle.mjs';
 
 const PUBLIC_VERSION = '0.1.0';
-const ENTRY = '@heluo/forge-enterprise';
+const ENTRY = '@heluo/forge-enterprise-bundle';
 
 test('P2 Nacos preflight rejects undeclared, wrong-package and disabled insert rows', () => {
   const config = buildConfig(parseEnvConfig(ENV.join('\n')));
@@ -44,7 +44,7 @@ test('P2 Nacos preflight rejects undeclared, wrong-package and disabled insert r
   layers.base = layers.base.replace(SKILLS_ROW.trimEnd(), '');
   const undeclared = readBundleEntries(publicTarball({ patches: { 'cordis.patch.yml': layers.base, 'cordis.patch.skills.yml': '- insert:\n' + SKILLS_ROW }, declaredPatches: './cordis.patch.yml' }), { withContent: true });
   expectCode(() => preflightNacosRelease(undeclared, config), 'PUBLIC_TARBALL_INVALID');
-  for (const row of [SKILLS_ROW.replace('@heluo/forge-skills-manager', '@heluo/forge-brand'), SKILLS_ROW.replace('config: {}', 'disabled: true\n      config: {}')]) {
+  for (const row of [SKILLS_ROW.replace('@heluo/forge-plugin-skills-manager', '@heluo/forge-core-brand'), SKILLS_ROW.replace('config: {}', 'disabled: true\n      config: {}')]) {
     const entries = readBundleEntries(publicTarball({ patch: layers.base + row }), { withContent: true });
     expectCode(() => preflightNacosRelease(entries, config), 'PUBLIC_TARBALL_INVALID');
   }
@@ -66,16 +66,16 @@ function patchText({ iamConfig = '', giteeConfig = '', skills = true } = {}) {
     '# fixture composition',
     '- insert:',
     '    - id: heluo-credentials-keychain',
-    "      name: '@heluo/forge-credentials-keychain'",
+    "      name: '@heluo/forge-core-credentials-keychain'",
     '    - id: heluo-iam',
-    "      name: '@heluo/forge-iam'",
+    "      name: '@heluo/forge-core-iam'",
     ...(iam === '' ? [] : iam.split('\n')),
     '    - id: heluo-gitee',
-    "      name: '@heluo/forge-gitee'",
+    "      name: '@heluo/forge-plugin-gitee'",
     ...gitee.split('\n').filter(Boolean),
     ...(skills ? SKILLS_ROW.trimEnd().split('\n') : []),
     '    - id: forge-devops',
-    "      name: '@heluo/forge-devops'",
+    "      name: '@heluo/forge-plugin-devops'",
     '      config: {}',
     '',
   ].join('\n');
@@ -87,9 +87,9 @@ function layeredPatchText() {
       '# fixture base layer',
       '- insert:',
       '    - id: heluo-credentials-keychain',
-      "      name: '@heluo/forge-credentials-keychain'",
+      "      name: '@heluo/forge-core-credentials-keychain'",
       '    - id: heluo-iam',
-      "      name: '@heluo/forge-iam'",
+      "      name: '@heluo/forge-core-iam'",
       ...SKILLS_ROW.trimEnd().split('\n'),
       '',
     ].join('\n'),
@@ -97,10 +97,10 @@ function layeredPatchText() {
       '# fixture engineering layer',
       '- insert:',
       '    - id: heluo-gitee',
-      "      name: '@heluo/forge-gitee'",
+      "      name: '@heluo/forge-plugin-gitee'",
       '      config: {}',
       '    - id: forge-devops',
-      "      name: '@heluo/forge-devops'",
+      "      name: '@heluo/forge-plugin-devops'",
       '      config: {}',
       '',
     ].join('\n'),
@@ -124,11 +124,11 @@ function publicTarball({ patch, patches, declaredPatches, validatorOverride, omi
       : Object.entries(patches).map(([name, body]) => ({ path: name, body }))),
     { path: 'README.md', body: '# fixture enterprise bundle\n' },
     { path: 'src/index.mjs', body: 'export const fixture = true;\n' },
-    { path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
-      body: readFileSync(new URL('../packages/forge-skills-manager/lib/nacos.js', import.meta.url)) },
+    { path: 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js',
+      body: readFileSync(new URL('../packages/forge-plugin-skills-manager/lib/nacos.js', import.meta.url)) },
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].filter((name) => name !== omitValidator).map((name) => ({
-      path: `node_modules/@heluo/forge-iam/src/${name}`,
-      body: name === 'config.mjs' && validatorOverride !== undefined ? validatorOverride : readFileSync(new URL(`../packages/forge-iam/src/${name}`, import.meta.url)),
+      path: `node_modules/@heluo/forge-core-iam/src/${name}`,
+      body: name === 'config.mjs' && validatorOverride !== undefined ? validatorOverride : readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url)),
     })),
   ];
   return writeBundleTarball(files);
@@ -148,7 +148,7 @@ test('maker rejects a public bundle with a different or missing IAM validator', 
 
 test('IAM validator comparison accepts LF and CRLF without accepting changed bytes', (t) => {
   const root = temp(t);
-  const config = readFileSync(new URL('../packages/forge-iam/src/config.mjs', import.meta.url));
+  const config = readFileSync(new URL('../packages/forge-core-iam/src/config.mjs', import.meta.url));
   const crlf = Buffer.from(config.toString('utf8').replace(/\r?\n/gu, '\r\n'));
   const publicPath = join(root, 'public-crlf.tgz');
   writeFileSync(publicPath, publicTarball({ validatorOverride: crlf }));
@@ -157,11 +157,11 @@ test('IAM validator comparison accepts LF and CRLF without accepting changed byt
   makePrivateBundle({ publicPath, expectedSha256: inspected.sha256, configPath: writeConfig(root, ENV), version: '0.2.0', output });
   assert.equal(existsSync(output), true);
 
-  const localDirectory = join(root, 'tool', 'packages', 'forge-iam', 'src');
+  const localDirectory = join(root, 'tool', 'packages', 'forge-core-iam', 'src');
   mkdirSync(localDirectory, { recursive: true });
   const entries = readBundleEntries(publicTarball(), { withContent: true });
   for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']) {
-    const source = readFileSync(new URL(`../packages/forge-iam/src/${name}`, import.meta.url), 'utf8');
+    const source = readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url), 'utf8');
     writeFileSync(join(localDirectory, name), source.replace(/\r?\n/gu, '\r\n'));
   }
   assert.doesNotThrow(() => assertIamValidatorMatches(entries, { toolRoot: join(root, 'tool') }));
@@ -215,7 +215,7 @@ function expectCode(fn, code) {
   });
 }
 
-const SKILLS_ROW = '    - id: heluo-skills-manager\n      name: \'@heluo/forge-skills-manager\'\n      config: {}\n';
+const SKILLS_ROW = '    - id: heluo-skills-manager\n      name: \'@heluo/forge-plugin-skills-manager\'\n      config: {}\n';
 
 test('Nacos configuration is optional and its defaults are left to the plugin', () => {
   assert.deepEqual(buildConfig(parseEnvConfig(IAM_ENV.join('\n'))).nacos, {});
@@ -342,7 +342,7 @@ test('maker refuses Nacos configuration without an unambiguous neutral Skill Man
 test('maker refuses an old or absent Nacos runtime that cannot read package credentials', () => {
   const config = buildConfig(parseEnvConfig(ENV.join('\n')));
   const entries = readBundleEntries(publicTarball(), { withContent: true });
-  const path = 'node_modules/@heluo/forge-skills-manager/lib/nacos.js';
+  const path = 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js';
   for (const changed of [entries.filter(entry => entry.path !== path), entries.map(entry =>
     entry.path === path ? { ...entry, content: Buffer.from('export const oldRuntime = true;\n') } : entry)]) {
     expectCode(() => preflightNacosRelease(changed, config), 'NACOS_RUNTIME_MISMATCH');
@@ -767,7 +767,7 @@ test('patch layer set: the declared default layer must ship, duplicates and dirt
   const missingRow = join(root, 'missing-row.tgz');
   writeFileSync(missingRow, publicTarball({
     patches: {
-      'cordis.patch.yml': patches.base.replace(/ {4}- id: heluo-iam\n {6}name: '@heluo\/forge-iam'\n/u, ''),
+      'cordis.patch.yml': patches.base.replace(/ {4}- id: heluo-iam\n {6}name: '@heluo\/forge-core-iam'\n/u, ''),
       'cordis.patch.engineering.yml': patches.overlay,
     },
   }));
@@ -778,8 +778,8 @@ test('patch layer set: the declared default layer must ship, duplicates and dirt
   writeFileSync(universalOnly, publicTarball({ patches: { 'cordis.patch.yml': patches.base } }));
   assert.deepEqual(inspectPublicTarball(universalOnly).problems, []);
   const engineeringProblems = assertNeutralPatch(
-    patches.overlay.replace(/ {4}- id: forge-devops\n {6}name: '@heluo\/forge-devops'\n {6}config: \{\}\n?/u, ''),
-    { required: requiredRowsForEntry('@heluo/forge-engineering') },
+    patches.overlay.replace(/ {4}- id: forge-devops\n {6}name: '@heluo\/forge-plugin-devops'\n {6}config: \{\}\n?/u, ''),
+    { required: requiredRowsForEntry('@heluo/forge-engineering-bundle') },
   );
   assert.ok(engineeringProblems.some((problem) => problem.includes('patch set has no insert entry "forge-devops"')));
 
@@ -788,7 +788,7 @@ test('patch layer set: the declared default layer must ship, duplicates and dirt
   writeFileSync(duplicate, publicTarball({
     patches: {
       'cordis.patch.yml': patches.base,
-      'cordis.patch.engineering.yml': `${patches.overlay}    - id: heluo-iam\n      name: '@heluo/forge-iam'\n      config: {}\n`,
+      'cordis.patch.engineering.yml': `${patches.overlay}    - id: heluo-iam\n      name: '@heluo/forge-core-iam'\n      config: {}\n`,
     },
   }));
   assert.ok(inspectPublicTarball(duplicate).problems.some((problem) => problem.includes('declared by more than one patch layer')));
@@ -810,7 +810,7 @@ test('member package patches are not bundle layers: only top-level cordis.patch*
     patches: {
       'cordis.patch.yml': patches.base,
       'cordis.patch.engineering.yml': patches.overlay,
-      'node_modules/@heluo/forge-gitee/cordis.patch.yml': '- insert:\n    - id: heluo-gitee\n      name: \'@heluo/forge-gitee\'\n      config: {}\n',
+      'node_modules/@heluo/forge-plugin-gitee/cordis.patch.yml': '- insert:\n    - id: heluo-gitee\n      name: \'@heluo/forge-plugin-gitee\'\n      config: {}\n',
     },
   });
   const entries = readBundleEntries(withMemberPatch, { withContent: true });
@@ -832,7 +832,7 @@ test('change metadata lists only the layers that were actually rewritten', () =>
     patches: {
       'cordis.patch.yml': patches.base,
       'cordis.patch.engineering.yml': patches.overlay,
-      'cordis.patch.extra.yml': '- insert:\n    - id: forge-policy-extra\n      name: \'@heluo/forge-policy\'\n      config: {}\n',
+      'cordis.patch.extra.yml': '- insert:\n    - id: forge-policy-extra\n      name: \'@heluo/forge-core-policy\'\n      config: {}\n',
     },
   });
   const built = buildPrivateTarball({
@@ -874,8 +874,8 @@ test('patch injection keeps every other composition line intact', () => {
     baseSha256: 'a'.repeat(64),
   });
   const patch = built.patch;
-  assert.match(patch, /id: forge-devops\n {6}name: '@heluo\/forge-devops'\n {6}config: \{\}/u);
-  assert.match(patch, /id: heluo-gitee\n {6}name: '@heluo\/forge-gitee'\n {6}config:\n {8}host: "gitee\.corp\.example"/u);
+  assert.match(patch, /id: forge-devops\n {6}name: '@heluo\/forge-plugin-devops'\n {6}config: \{\}/u);
+  assert.match(patch, /id: heluo-gitee\n {6}name: '@heluo\/forge-plugin-gitee'\n {6}config:\n {8}host: "gitee\.corp\.example"/u);
   assert.equal((patch.match(/- id: /gu) ?? []).length, 5);
 });
 
@@ -1065,7 +1065,7 @@ test('private metadata distinguishes Nacos and IAM client secrets in every combi
 test('Nacos requirement follows the installed plugin instead of every private bundle', () => {
   const config = buildConfig(parseEnvConfig(IAM_ENV.join('\n')));
   const entries = readBundleEntries(publicTarball({ patch: patchText({ skills: false }) }), { withContent: true })
-    .filter(entry => !entry.path.includes('@heluo/forge-skills-manager/'));
+    .filter(entry => !entry.path.includes('@heluo/forge-plugin-skills-manager/'));
   const plan = preflightNacosRelease(entries, config);
   assert.deepEqual(plan, { nacosConfigured: false, embeddedSecrets: [], secretEmbedded: false });
   const built = buildPrivateTarball({ entries, config, version: '0.1.0-corp.1', baseSha256: 'a'.repeat(64) });

@@ -14,7 +14,7 @@
 
 不是提示不准，而是**两处判定不同源**：
 
-1. `@heluo/forge-devops` 的自动发现只扫 PATH 与候选目录，命中的必然是 shim；名字表里 `.exe` 虽优先，但 PATH 里没有 `.exe`，于是裸名 shim 被选中。
+1. `@heluo/forge-plugin-devops` 的自动发现只扫 PATH 与候选目录，命中的必然是 shim；名字表里 `.exe` 虽优先，但 PATH 里没有 `.exe`，于是裸名 shim 被选中。
 2. 选中判定与保存判定共用 `isDirectlyExecutable`——在 win32 上它对**任何普通文件**返回 true（r8 为放行保存而定），于是 shim 被当成"可用入口"：`dopBin` 取 shim、`ready=true`、readiness 的 `executable` 证据 PASS。
 3. 真正启动走 `execFile(bin, {shell:false})`，sh 脚本/`.cmd` 无法启动 → `exitCode=null` → 业务命令面才由失败信封归因。
 
@@ -22,7 +22,7 @@
 
 ### 1.3 同类缺陷
 
-`@heluo/forge-gitee` 的 `gh` 同源同症：默认裸名 `gh`（`DEFAULT_CLI_PATH='gh'`）在 Windows 上解析到 shim → `SPAWN_FAILED`；用户手工填 `gh.cmd` 又被保存侧后缀门槛拒收（`runtime-config.mjs` 自带一份 `WRAPPER_SUFFIXES`，与 devops 各存一份），**用户无法自救**。
+`@heluo/forge-plugin-gitee` 的 `gh` 同源同症：默认裸名 `gh`（`DEFAULT_CLI_PATH='gh'`）在 Windows 上解析到 shim → `SPAWN_FAILED`；用户手工填 `gh.cmd` 又被保存侧后缀门槛拒收（`runtime-config.mjs` 自带一份 `WRAPPER_SUFFIXES`，与 devops 各存一份），**用户无法自救**。
 
 ## 2. 决定（用户 2026-11-17 裁决）
 
@@ -37,7 +37,7 @@
 
 ### 3.1 判定收口：两包各自实现 + 交叉对齐（裁决 C）
 
-初版把判定收成一个共享支撑包（先例：`@heluo/forge-credentials-keychain`）。2026-11-17 用户二次裁决为**不新增包**：devops 与 gitee 各自保留实现，跨包等价性由根目录测试守住。理由是仓库已有十个包、判定代码量有限，而新增一个包会永久多出一层安装单元与版本节奏。
+初版把判定收成一个共享支撑包（先例：`@heluo/forge-core-credentials-keychain`）。2026-11-17 用户二次裁决为**不新增包**：devops 与 gitee 各自保留实现，跨包等价性由根目录测试守住。理由是仓库已有十个包、判定代码量有限，而新增一个包会永久多出一层安装单元与版本节奏。
 
 两份实现同形，各自落在本包内（零依赖、零 IO、纯函数 + 注入式只读 fs）：
 
@@ -67,14 +67,14 @@
 - **AC-4**：显式填 shim 路径时，解析成功即落定为原生路径；解析失败进 `invalid` 并给出原因，不静默放行。
 - **AC-5**：readiness `executable` 对包装脚本 FAIL，`verdict=fail`；对原生程序 PASS。
 - **AC-6**：自检只跑固定 `--version`、`shell:false`、超时 8s；`exitCode===null` → `spawn-failed`，0 → `ok`，非 0 → `nonzero-exit`；非 POST 返回 405；页面结论随入口变化作废。
-- **AC-7**：`@heluo/forge-gitee` 同样口径：保存侧仍拒包装后缀（`tests/private-bundle-boundary.test.mjs` 交叉断言不变），装配期用解析后的 bin，`gh` shim-only 时配置面给出可行动原因而非等运行期 `SPAWN_FAILED`。
+- **AC-7**：`@heluo/forge-plugin-gitee` 同样口径：保存侧仍拒包装后缀（`tests/private-bundle-boundary.test.mjs` 交叉断言不变），装配期用解析后的 bin，`gh` shim-only 时配置面给出可行动原因而非等运行期 `SPAWN_FAILED`。
 - **AC-8**：两包的词表、形态矩阵、解析结果与原因码逐条相等（`tests/cli-entry-parity.test.mjs`）；两份实现都在各自包内，不得再引入共享入口包；每包内部只有一份定义。
 
 ## 5. 测试
 
 - `tests/cli-entry-parity.test.mjs`（根目录）：两包词表/形态矩阵/解析结论/原因码逐条相等，且两份实现都在包内（不是转发）。
-- `packages/forge-devops/test/`：发现 r18 反转用例、选中只取 spawnable、只读面 `rejected` 非空、readiness FAIL、自检报告与 HTTP 路由、页面字典与形状。
-- `packages/forge-gitee/test/`：`cli-entry` 解析用例、快照真实候选、装配期注入解析后路径。
+- `packages/forge-plugin-devops/test/`：发现 r18 反转用例、选中只取 spawnable、只读面 `rejected` 非空、readiness FAIL、自检报告与 HTTP 路由、页面字典与形状。
+- `packages/forge-plugin-gitee/test/`：`cli-entry` 解析用例、快照真实候选、装配期注入解析后路径。
 - 纪律：删掉一条判据必须能说明为何失效；新增判据须能被变异转红（改回宽松判定应使对应用例失败）。
 
 ## 6. 风险与未验证项
@@ -86,6 +86,6 @@
 
 ## 7. 交付物
 
-- `packages/forge-devops/`：`entry-form`/`cli-discovery`/`cli-config`/`cli-access`/`readiness`/`http`/`index`/`client.js`/`package.json` 与测试。
-- `packages/forge-gitee/`：`runtime-config`/`cli-entry`/`config-access`/`index`/`package.json` 与测试。
+- `packages/forge-plugin-devops/`：`entry-form`/`cli-discovery`/`cli-config`/`cli-access`/`readiness`/`http`/`index`/`client.js`/`package.json` 与测试。
+- `packages/forge-plugin-gitee/`：`runtime-config`/`cli-entry`/`config-access`/`index`/`package.json` 与测试。
 - 文档：两包设计文档与 README、`docs/contracts/dop-cli-spec.md` 附注、`docs/teamflow/memory.md`。

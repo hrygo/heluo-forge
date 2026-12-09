@@ -30,8 +30,8 @@ const CLI_HELPER_PATH = 'installer/cli-registration.mjs';
 const CLI_TARGETS = new Set(['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64']);
 const MARKER_SCHEMA = 'heluo-first-run/2';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
-const ENTRY_PACKAGE = '@heluo/forge-enterprise';
-const LEGACY_PACKAGE_NAMES = new Map([['enterprise', ENTRY_PACKAGE], ['engineering', '@heluo/forge-engineering']]);
+const ENTRY_PACKAGE = '@heluo/forge-enterprise-bundle';
+const LEGACY_PACKAGE_NAMES = new Map([['enterprise', ENTRY_PACKAGE], ['engineering', '@heluo/forge-engineering-bundle']]);
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
@@ -234,7 +234,7 @@ export function inspectEmployeePackage(directory) {
     pluginDirectory: join(root, 'enterprise-plugin'),
     engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
     extensions: packages
-      .filter(({ role, name }) => !['enterprise', 'engineering'].includes(role) && name !== '@heluo/forge-xiaoyuan')
+      .filter(({ role, name }) => !['enterprise', 'engineering'].includes(role) && name !== '@heluo/forge-plugin-xiaoyuan')
       .map(({ file }) => join(root, file)),
   };
 }
@@ -452,7 +452,7 @@ export async function discardRestoredDeliverySecret({ candidates, markerPath, pr
     || !SHA256.test(marker.clientSecretScopeDigest ?? '')) return false;
   const { clientSecretRef } = JSON.parse(readFileSync(join(assets.directory, CLIENT_SECRET_BINDING_PATH), 'utf8'));
   if (typeof clientSecretRef !== 'string') return false;
-  const cli = join(profileDir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profileDir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   // The verified Host row uses platform defaults. Keep the child on that
   // store, even when the desktop was launched from an overridden CLI setup.
   const proof = await scriptExec([cli, '--verify-delivery-client-secret', clientSecretRef, marker.clientSecretScopeDigest], {

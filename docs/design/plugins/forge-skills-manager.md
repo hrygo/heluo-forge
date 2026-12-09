@@ -23,7 +23,7 @@
 
 ## 1. 定位与准入
 
-`@heluo/forge-skills-manager` 是 DSH Host + Client 插件，界面名称为「技能管理」，提供本地技能管理、Nacos 公共库发现与下载，以及对话内的只读技能查询。范围以[需求基线 §2](../../requirements/requirements-baseline.md#2-范围边界唯一真源)为准。源码与构建产物在本工作区维护。
+`@heluo/forge-plugin-skills-manager` 是 DSH Host + Client 插件，界面名称为「技能管理」，提供本地技能管理、Nacos 公共库发现与下载，以及对话内的只读技能查询。范围以[需求基线 §2](../../requirements/requirements-baseline.md#2-范围边界唯一真源)为准。源码与构建产物在本工作区维护。
 
 装载使用宿主的 `connection.fetch`、`tools.register`、`skills.registerProvider`、会话及浏览器 slots/locale/primitives 接口；`tools` 是必需注入，宿主缺少工具注册服务时插件不激活。目标版本从根 `.dsh-version` 读取。插件以单独 TGZ 交付，清单声明不可选的[企业底座](forge-enterprise.md) peer；同一 profile 的底座版本匹配、已选择且提供两项装配服务后，才装入 `heluo-skills-manager`。本地技能管理及 Nacos 专用只读认证不以员工 IAM 登录作为业务输入，不向 Nacos 转交个人 IAM 令牌；这不免除底座的制品和装配前提。准入按[插件高阶规范](../../engineering/dsh-plugin-conventions.md)建立可失败的判据，验证结果见[模块记录](../verification/forge-skills-manager.md)。
 
@@ -145,6 +145,6 @@ Markdown 及其依赖在构建期内联进唯一客户端 bundle，React 复用�
 
 ### 6.3 构建与人工调试入口
 
-构建、TGZ 校验和安装步骤见[制包安装说明](../../../packages/forge-skills-manager/docs/packaging.md)，隔离目录与持续调试见[包内 README](../../../packages/forge-skills-manager/README.md#本地人工调试)。安装使用提交的 `lib/`，终端不执行二次编译；源码修改后须重建、打包、重装并重启测试宿主。
+构建、TGZ 校验和安装步骤见[制包安装说明](../../../packages/forge-plugin-skills-manager/docs/packaging.md)，隔离目录与持续调试见[包内 README](../../../packages/forge-plugin-skills-manager/README.md#本地人工调试)。安装使用提交的 `lib/`，终端不执行二次编译；源码修改后须重建、打包、重装并重启测试宿主。
 
 本地自动化、真实 CLI、SDK 兼容及企业环境验证分别在[模块记录](../verification/forge-skills-manager.md)留证。

@@ -15,12 +15,12 @@
 
 | 模块 | 位置 | 改动性质 |
 |---|---|---|
-| dop 归一 | `packages/forge-devops/src/change-context.mjs:56`、`:83-93`、`:118-205` | 入口加别名层；必填集收敛、缺失字段降级 |
-| 仓库引用解析 | 新增 `packages/forge-devops/src/repo-ref.mjs`（纯函数，零依赖） | 单点解析 2..3 段 |
+| dop 归一 | `packages/forge-plugin-devops/src/change-context.mjs:56`、`:83-93`、`:118-205` | 入口加别名层；必填集收敛、缺失字段降级 |
+| 仓库引用解析 | 新增 `packages/forge-plugin-devops/src/repo-ref.mjs`（纯函数，零依赖） | 单点解析 2..3 段 |
 | 引用调用面 | `src/gh-adapter.mjs:71-75`、`src/actions.mjs:61-64`、`src/tools.mjs:94-97`、`src/flow.mjs:371-373`、`src/repository-resolver.mjs:170-175` | 改为引用单点解析；裸名兜底收紧 |
 | gh 包封 | `src/gh-adapter.mjs:163-169`（`parseList`）、`:151-157`（`parseObject`）、`:178-199`（`normalizeRepo`） | 解包 `data.list` / `data`；原生仓库名别名 |
-| 测试与夹具 | `packages/forge-devops/test/` 的 `context`/`gh-adapter`/`repository`/`actions`/`tools`/`flow` 六个文件 + `test/fixtures/` | 新增夹具与用例；改写 3 条既有期望 |
-| 零改动 | `src/http.mjs`、`src/index.mjs`、`src/runtime-config.mjs`、`client.js`、`packages/forge-gitee/**`、策略门禁、幂等键算法、配置页三键 | 不动（AC-9 快照与 HTTP 契约照旧） |
+| 测试与夹具 | `packages/forge-plugin-devops/test/` 的 `context`/`gh-adapter`/`repository`/`actions`/`tools`/`flow` 六个文件 + `test/fixtures/` | 新增夹具与用例；改写 3 条既有期望 |
+| 零改动 | `src/http.mjs`、`src/index.mjs`、`src/runtime-config.mjs`、`client.js`、`packages/forge-plugin-gitee/**`、策略门禁、幂等键算法、配置页三键 | 不动（AC-9 快照与 HTTP 契约照旧） |
 
 ## 3. 技术方案
 
@@ -69,9 +69,9 @@
 
 | 命令 | 期望 |
 |---|---|
-| `cd packages/forge-devops && node --test "test/*.test.mjs"` | 428 基线（本次实测 432 用例、0 失败、0 跳过）只增不减、零 skip |
-| `node --test "packages/forge-devops/test/*.test.mjs"`（仓库根） | 同上，验证根执行路径同一结果 |
-| `cd packages/forge-devops && node --test test/context.test.mjs test/gh-adapter.test.mjs test/repository.test.mjs test/actions.test.mjs test/tools.test.mjs test/flow.test.mjs` | 定向：三个缺陷的用例全绿 |
+| `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | 428 基线（本次实测 432 用例、0 失败、0 跳过）只增不减、零 skip |
+| `node --test "packages/forge-plugin-devops/test/*.test.mjs"`（仓库根） | 同上，验证根执行路径同一结果 |
+| `cd packages/forge-plugin-devops && node --test test/context.test.mjs test/gh-adapter.test.mjs test/repository.test.mjs test/actions.test.mjs test/tools.test.mjs test/flow.test.mjs` | 定向：三个缺陷的用例全绿 |
 | `pnpm check` | docs / 仓库 / tarball / 版本 / 全部单测全绿 |
 | `git diff --check` | 无输出 |
 

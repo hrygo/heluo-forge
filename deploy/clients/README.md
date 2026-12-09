@@ -32,7 +32,7 @@
 | Windows zip（解压即用） | 不经安装向导，解压即运行 | CI 已产草稿包；实机未验 |
 | macOS arm64 / x64 安装包与首开引导 | 自助安装（含未签名 Gatekeeper 指引） | `arm64` 已验安装与首启页；工作区、Gatekeeper 与 `x64` 待验，见[打包计划 §4.0](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4) |
 | 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与自启（或 web deb 兜底） | 双架构已有 CI 草稿；目标机安装与首启待验 |
-| 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise` 与凭据入库 | 已随统一构建产出 |
+| 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise-bundle` 与凭据入库 | 已随统一构建产出 |
 | 升级与回退语义 | 异版本先卸载再安装并保留用户数据 | 见下方参数说明；实机未验 |
 | 下载站点包（`heluo-forge-site-<tag>.zip`） | 更新源、版本资产、下载页与 `SHA256SUMS` 随 ZIP 交付 | 已随草稿流水线生成并过终检；目标内网部署待验 |
 
@@ -107,5 +107,5 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ## IAM 安装准入
 
-- 目标企业私版采用机密客户端 + PKCE S256；授权码换票与刷新使用 IAM 登记的同一种客户端认证方法。终端管理员须在首次登录前向 Host 凭据库预置密钥，私版配置仅携带非秘密引用，步骤见[管理员预置与轮换](../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。
+- 目标企业私版采用机密客户端 + PKCE S256；授权码换票与刷新使用 IAM 登记的同一种客户端认证方法。终端管理员须在首次登录前向 Host 凭据库预置密钥，私版配置仅携带非秘密引用，步骤见[管理员预置与轮换](../../packages/forge-core-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。
 - Windows 与银河麒麟分别安装实际交付制品，新登录后核验计划续期日志出现 `refresh-committed` 且会话保持 `ready`，验收矩阵见[双端验收矩阵](../../docs/plans/2026-11-04-iam-dual-platform-acceptance.md)。

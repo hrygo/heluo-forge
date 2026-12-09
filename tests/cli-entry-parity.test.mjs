@@ -3,7 +3,7 @@
  *
  * 背景：`dop` 与 `gh` 的入口判定必须对同一件事给出同一个答案——"这个路径在本插件的启动方式
  * （`execFile`、`shell:false`）下能不能起来"。r18 曾把这份判定抽成共享包，用户裁决改为
- * **各自实现 + 交叉对齐**：`@heluo/forge-devops` 与 `@heluo/forge-gitee` 各留一份，
+ * **各自实现 + 交叉对齐**：`@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee` 各留一份，
  * 任一侧单独漂移（改词表、改谓词、改 shim 解析规则）都会在这里变红。
  *
  * 这里只做两件事：
@@ -18,11 +18,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import * as devopsForm from '../packages/forge-devops/src/entry-form.mjs';
-import * as devopsResolve from '../packages/forge-devops/src/entry-resolve.mjs';
-import * as giteeForm from '../packages/forge-gitee/src/entry-form.mjs';
-import * as giteeResolve from '../packages/forge-gitee/src/entry-resolve.mjs';
-import { resolveCliEntry } from '../packages/forge-gitee/src/cli-entry.mjs';
+import * as devopsForm from '../packages/forge-plugin-devops/src/entry-form.mjs';
+import * as devopsResolve from '../packages/forge-plugin-devops/src/entry-resolve.mjs';
+import * as giteeForm from '../packages/forge-plugin-gitee/src/entry-form.mjs';
+import * as giteeResolve from '../packages/forge-plugin-gitee/src/entry-resolve.mjs';
+import { resolveCliEntry } from '../packages/forge-plugin-gitee/src/cli-entry.mjs';
 
 const WIN = 'win32';
 const POSIX = 'linux';
@@ -303,8 +303,8 @@ test('显式 shim 路径且不给 tool：原生名按 basename 推，包内多�
 });
 
 test('两份实现都还在，而且都是本包内的实现（不是转发）', () => {
-  const devopsText = readFileSync(new URL('../packages/forge-devops/src/entry-form.mjs', import.meta.url), 'utf8');
-  const giteeText = readFileSync(new URL('../packages/forge-gitee/src/entry-form.mjs', import.meta.url), 'utf8');
+  const devopsText = readFileSync(new URL('../packages/forge-plugin-devops/src/entry-form.mjs', import.meta.url), 'utf8');
+  const giteeText = readFileSync(new URL('../packages/forge-plugin-gitee/src/entry-form.mjs', import.meta.url), 'utf8');
   for (const [label, text] of [['devops', devopsText], ['gitee', giteeText]]) {
     assert.match(text, /export\s+const\s+WRAPPER_SUFFIXES\b/u, `${label} 必须自己声明词表`);
     assert.match(text, /export\s+function\s+isSpawnableEntry\b/u, `${label} 必须自己实现启动侧谓词`);
@@ -316,11 +316,11 @@ test('两份实现都还在，而且都是本包内的实现（不是转发）',
     );
   }
   const devopsResolveText = readFileSync(
-    new URL('../packages/forge-devops/src/entry-resolve.mjs', import.meta.url),
+    new URL('../packages/forge-plugin-devops/src/entry-resolve.mjs', import.meta.url),
     'utf8',
   );
   const giteeResolveText = readFileSync(
-    new URL('../packages/forge-gitee/src/entry-resolve.mjs', import.meta.url),
+    new URL('../packages/forge-plugin-gitee/src/entry-resolve.mjs', import.meta.url),
     'utf8',
   );
   assert.match(devopsResolveText, /export\s+function\s+resolveCommandEntry\b/u);

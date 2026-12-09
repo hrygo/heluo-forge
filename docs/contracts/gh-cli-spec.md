@@ -18,7 +18,7 @@
 
 > 编制依据：2026-11-03 对 Gitee CLI（`gh`）1.0.6（Windows）的实测输出、`--help` 与二进制字符串提取整理；**本文件为脱敏版**——内网地址、账号、真实业务编号与仓库路径已替换为占位，原始捕获不入库；本轮未重新实机复核，标“推断”的条目仍为推断。
 >
-> 关联文档：[工程工具契约](engineering-tools.md)、[Gitee 接入详细设计](../design/plugins/forge-gitee.md)、[包 README](../../packages/forge-gitee/README.md)。
+> 关联文档：[工程工具契约](engineering-tools.md)、[Gitee 接入详细设计](../design/plugins/forge-gitee.md)、[包 README](../../packages/forge-plugin-gitee/README.md)。
 
 > **用途**：本文档是对 Gitee CLI（`gh`）1.0.6 的行为规格，供适配器、测试与 mock 实现逐条对照。
 > 除特别标注“推断”的条目外，全部条目均通过对真实二进制的 **实测输出逐字节比对** 或 **二进制字符串提取** 验证；入库版本已脱敏。

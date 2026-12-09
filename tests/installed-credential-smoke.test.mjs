@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 const probe = fileURLToPath(new URL('../scripts/probe/installed-credential-smoke.mjs', import.meta.url));
-const packageDir = fileURLToPath(new URL('../packages/forge-credentials-keychain', import.meta.url));
+const packageDir = fileURLToPath(new URL('../packages/forge-core-credentials-keychain', import.meta.url));
 const entry = pathToFileURL(join(packageDir, 'src/index.mjs')).href;
 
 function syntheticPackage(t, implementation) {

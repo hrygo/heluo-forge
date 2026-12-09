@@ -17,7 +17,7 @@
 | 门禁 | G0 |
 | 文档层级 | L2 实施计划；字段级契约由子文档承担（见架构设计 §12） |
 
-> 编制依据：原文历史依据为 DSH `0.2.1-rc.2` 源码、npm registry 与 GitHub 发布资产（原记载核验日期 2026-10-20），§3 保留该历史依据，不表示本次重新核验源码或发布状态。历史 V1.2 于 2026-10-20 对照项目协作规范、需求基线、总体架构、AI 网关契约及文档清单进行文档核对；本版来源、自包含三目标首版及原生索引轻量模式依据 2026-10-21 用户确认的 ADR-11/13 和正式市场设计同步；同日用户确认 O3「企业 IAM 独占登录」，P1-1 改为交付 `@heluo/forge-iam`，`@eduwork/dsh-oidc` 仅作参考或可选起点。2026-10-22 用户裁决 V1 模型网关凭据采用 UAG 个人凭证（静态 Key），P0-3/P0-5/P1-1、认证链路与依赖口径同步；依据为网关团队同日分析稿（基线 UAG `dev/2.2.1`，非承诺）。未新增企业网络接口或实机测试证据。企业 IAM / 网关 / DevOps / Gitee 接口、Windows/UOS/麒麟实机、性能与恢复演练均未验；统信 UOS 20 与银河麒麟 aarch64 并存，不作为替代，市场矩阵按三目标取证，接口、保留期、编制责任人与签署人仍待团队确认。
+> 编制依据：原文历史依据为 DSH `0.2.1-rc.2` 源码、npm registry 与 GitHub 发布资产（原记载核验日期 2026-10-20），§3 保留该历史依据，不表示本次重新核验源码或发布状态。历史 V1.2 于 2026-10-20 对照项目协作规范、需求基线、总体架构、AI 网关契约及文档清单进行文档核对；本版来源、自包含三目标首版及原生索引轻量模式依据 2026-10-21 用户确认的 ADR-11/13 和正式市场设计同步；同日用户确认 O3「企业 IAM 独占登录」，P1-1 改为交付 `@heluo/forge-core-iam`，`@eduwork/dsh-oidc` 仅作参考或可选起点。2026-10-22 用户裁决 V1 模型网关凭据采用 UAG 个人凭证（静态 Key），P0-3/P0-5/P1-1、认证链路与依赖口径同步；依据为网关团队同日分析稿（基线 UAG `dev/2.2.1`，非承诺）。未新增企业网络接口或实机测试证据。企业 IAM / 网关 / DevOps / Gitee 接口、Windows/UOS/麒麟实机、性能与恢复演练均未验；统信 UOS 20 与银河麒麟 aarch64 并存，不作为替代，市场矩阵按三目标取证，接口、保留期、编制责任人与签署人仍待团队确认。
 >
 > 关联文档：[企业级智能研发平台总体架构设计](../architecture/platform-architecture.md)、[企业级智能研发平台需求与场景基线](../requirements/requirements-baseline.md)、[AI 网关契约](../contracts/gateway-contract.md)、[文档清单](../DOCUMENT-REGISTER.md)。
 
@@ -64,14 +64,14 @@
 ├─ Windows（50%）：DSH Desktop（官方宿主 + 企业插件轻量集成）
 └─ 银河麒麟 aarch64（50%）：dsh --profile web（绑定 127.0.0.1）+ dsh-web-open + 浏览器
 
-  ├─ IAM 插件（@heluo/forge-iam；可选参考 dsh-oidc）
+  ├─ IAM 插件（@heluo/forge-core-iam；可选参考 dsh-oidc）
   │    系统浏览器 → 企业 IAM：Code + PKCE
   │    回调 127.0.0.1:<port>/iam/callback
   │    登录/刷新维护 IAM 会话；网关目标授权的取用方式待确认
   │    账户/首启展示授权状态，B 路线另录入本人 Key（探测待验证）
   │    为未来获批的 MCP 集成预留按 resource 取 token；不是 CLI 接入前提
   │
-  ├─ 策略插件（@heluo/forge-policy，tools/pre-execute + tools.guard）
+  ├─ 策略插件（@heluo/forge-core-policy，tools/pre-execute + tools.guard）
   │    ├─ $DSH_HOME/** 硬拒绝（防 Agent 读取 .credentials.yaml）
   │    ├─ 客户数据外发（C3）转本机 ask 二次确认
   │    ├─ 阶段／路径保护规则（动作与路径门禁）
@@ -166,8 +166,8 @@
 | P1-1 | 企业 IAM 独占登录、当前授权状态、目标授权取用；B 才含本人 Key 录入，目标路线/接口核验后实施 | 登记一致的机密客户端认证方法与 S256、凭据预置与多端联调证据；不自动引入 MCP broker 或核心补丁 |
 | P1-2 | Windows `desktopServices` 适配层；仅当其他获准 MCP 接入仍需要时，另行验证 `dsh-mcp-client` 补丁范围 | 约 30 行 Host 插件；MCP 补丁不计入 DevOps/Gitee CLI 接入前提 |
 | P1-3 | 刷新串行化：条件写入 pending，锁外发送刷新请求，再条件提交结果 | 双进程不互相踢出；结果未知保持 pending、不自动重发 |
-| P1-4 | Gitee CLI 只读接入：仓库 / Issue / PR 查询，验证命令权限、结构化输出、凭据与双端可用性 | 经核验的 `@heluo/forge-gitee` CLI 适配（落入 `CORP-DSH-GITEE-001`） |
-| P1-5 | DevOps CLI 只读查询里程碑保留；按当前模型核对变更／Issue 双入口、本 Issue 的唯一变更/仓库及验收，故事作背景；P2-1 单独核验已确认受控写的权限、控制与接口证据 | 经核验的 `@heluo/forge-devops` CLI 适配（落入 `CORP-DSH-DEVOPS-001`） |
+| P1-4 | Gitee CLI 只读接入：仓库 / Issue / PR 查询，验证命令权限、结构化输出、凭据与双端可用性 | 经核验的 `@heluo/forge-plugin-gitee` CLI 适配（落入 `CORP-DSH-GITEE-001`） |
+| P1-5 | DevOps CLI 只读查询里程碑保留；按当前模型核对变更／Issue 双入口、本 Issue 的唯一变更/仓库及验收，故事作背景；P2-1 单独核验已确认受控写的权限、控制与接口证据 | 经核验的 `@heluo/forge-plugin-devops` CLI 适配（落入 `CORP-DSH-DEVOPS-001`） |
 
 ### 4.3 P2 试点工程准备（4 周，准入 G2）与试点运行（6 周，准入 G3）
 
@@ -177,7 +177,7 @@
 | P2-2 | 条件项：仅在其他获批 MCP 集成确认需要时，评审 `dsh-mcp-client` 的凭据更新、安全重试分类与兼容性补丁 | 未经单独范围批准不实施、不发包；若获准，补充独立测试与上游提案；任何结果未知的调用不自动重放 |
 | P2-3 | 官方宿主原样与企业插件轻量集成；miniceM 对比企业内成套交付与官方渠道加企业初始化 | 记录用户步骤、权限、宿主许可、各目标依赖、升级回退与数据保留；不重签、公证或自建双击安装器，实测见 issue #123 |
 | P2-4 | 自包含三目标市场：AIHUB 托管 format-1 索引、原生索引源浏览、官方 manager 精确安装；不建生成器、服务、PG、代理或自造安装器 | 以 DESIGN-007/012 与 issue #12 为契约；G1 锁定索引 URL、Artifactory 入口与终端认证；G2 做三目标安装、撤回、错误 JSON、断网与混源负向；未验不判 A9 通过 |
-| P2-5 | 策略与审计（`@heluo/forge-policy`）：7 类角色 preset、`$DSH_HOME/**` 硬拒绝、客户数据外发确认（C3）、OTel 决策审计 | 安全评审材料与策略包（落入 `CORP-DSH-POLICY-001`） |
+| P2-5 | 策略与审计（`@heluo/forge-core-policy`）：7 类角色 preset、`$DSH_HOME/**` 硬拒绝、客户数据外发确认（C3）、OTel 决策审计 | 安全评审材料与策略包（落入 `CORP-DSH-POLICY-001`） |
 | P2-6 | 3 部门 800 人试点运行（6 周）：建议按支持人力（1:300）分两批各 400 人进场，第 4 周中期检查、第 6 周判定 M1–M3、M5–M6 | 试点评估报告（落入 `CORP-DSH-PILOT-001`） |
 | P2-7 | 企业 Skill 补语义，Teamflow 唯一执行；Issue 信息充分不另写规格，按需设计；SDD 已于 2026-11-03 全量退役（包删除、企业依赖与 bin 移除） | 核验双入口、1:N Issue/单 Issue 唯一仓库、多 run 追溯、提交前缀、独立只读审查与按版本人工验收；内部 PRD/蓝图不重复填、不作第二真源；已安装 profile/发布制品不动，旧 `CORP-DSH-SDD-001` 不再是默认必交付物 |
 
@@ -240,7 +240,7 @@
 
 | 目标 | 项目 | 数据（2026-10-20） | 复用方式 | fork 深度 |
 |---|---|---|---|---|
-| IAM + 网关凭据 | [@eduwork/dsh-oidc](https://github.com/ECNU/EduWork/tree/main/packages/dsh-oidc) | MIT；v0.3.0；★190；peer 对齐 `0.2.1-rc.2`；有 CI | 参考或可选起点；交付 `@heluo/forge-iam`，替换 IdP、独占登录、网关凭据录入；不再镜像模型令牌；是否复用代码按许可证与兼容性评估 | 不 fork；按评估复用 |
+| IAM + 网关凭据 | [@eduwork/dsh-oidc](https://github.com/ECNU/EduWork/tree/main/packages/dsh-oidc) | MIT；v0.3.0；★190；peer 对齐 `0.2.1-rc.2`；有 CI | 参考或可选起点；交付 `@heluo/forge-core-iam`，替换 IdP、独占登录、网关凭据录入；不再镜像模型令牌；是否复用代码按许可证与兼容性评估 | 不 fork；按评估复用 |
 | 多租户参考（暂不实施） | [@monotykamary/dsh-web-identity](https://www.npmjs.com/package/@monotykamary/dsh-web-identity) | MIT；0.1.9 | 仅参考 identity seam 与 session 分区 | 深 |
 | 登录门兜底 | [dsh-auth-gate](https://www.npmjs.com/package/dsh-auth-gate) | MIT；0.17.4 | 密码 / 共享令牌 / TOTP，不替代 SSO | 浅 |
 | Gitee | 企业现有 `gh` 兼容 CLI | 2026-10-20 设计输入；版本与双端产物待确认 | 通过 CLI 与只读命令白名单接入 | 不适用 |
@@ -283,7 +283,7 @@ P2-7 先核对 Teamflow 实际阶段、提交模板与企业 Skill 的重复确�
 
 | 决定 | 已交付证据 | 仍缺（外部/责任方） |
 |---|---|---|
-| **D1** 受控写白名单（2026-11-16 起由 [判定模型 DESIGN-020](../design/policy-model.md) 取代，下列为历史证据） | 登记表 [策略设计 §5.1.1](../design/plugins/forge-policy.md)；12 条动作默认关闭的逐条负测 `packages/forge-policy/test/write-register.test.mjs`；批准台账与"无台账不许 `enabled`"的挂载硬约束 [策略设计 §5.1.2](../design/plugins/forge-policy.md) + `packages/forge-policy/test/approvals.test.mjs` | 真实开关/权限/Policy 与适用企业强制控制证据；核验历史台账是否制造多余项目审批；企业平台 CLI 与权限证据 |
+| **D1** 受控写白名单（2026-11-16 起由 [判定模型 DESIGN-020](../design/policy-model.md) 取代，下列为历史证据） | 登记表 [策略设计 §5.1.1](../design/plugins/forge-policy.md)；12 条动作默认关闭的逐条负测 `packages/forge-core-policy/test/write-register.test.mjs`；批准台账与"无台账不许 `enabled`"的挂载硬约束 [策略设计 §5.1.2](../design/plugins/forge-policy.md) + `packages/forge-core-policy/test/approvals.test.mjs` | 真实开关/权限/Policy 与适用企业强制控制证据；核验历史台账是否制造多余项目审批；企业平台 CLI 与权限证据 |
 | **D2** #36 限额 | 契约[观察事件契约](../contracts/metrics-events.md)写入确认值（1000 条 / 4 MiB / 24 h / 退避封顶 5 分钟）；防漂移断言 `tests/observe-contract-limits.test.mjs` | 企业既有摄取端（AC5）与指标口径批准 |
 | **D4** #15 只读 + 门禁骨架 | 设计准入[能力面设计 §6.1](../design/plugins/forge-devops-lifecycle.md)；包与服务、四个只读工具、19 例离线测试；**宿主级证据** `scripts/probe/devops-read-probe.mjs`（`with-reader` 经门禁到达适配器恰好一次、`no-reader` 可见地报 `NO_READER`） | 企业 CLI 实证、双端产物与权限证据（#26/#38）；真实模型面（企业环境） |
 
@@ -373,7 +373,7 @@ P2-7 先核对 Teamflow 实际阶段、提交模板与企业 Skill 的重复确�
 
 目标交付采用机密客户端和 PKCE S256，实际服务端能力须核验；SCIM 不作为唯一实现路径；个人模型访问仍须满足当前人归属校验、撤权等既定放行条件，能力不足时不开放该路径。三条结论：
 
-1. **登录**：目标 IAM 刷新要求机密客户端认证。换票与刷新采用 IAM 登记的同一种方法；授权码使用 PKCE S256、系统浏览器和本机回环。[终端管理员预置与轮换](../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)须在企业环境核验。
+1. **登录**：目标 IAM 刷新要求机密客户端认证。换票与刷新采用 IAM 登记的同一种方法；授权码使用 PKCE S256、系统浏览器和本机回环。[终端管理员预置与轮换](../../packages/forge-core-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)须在企业环境核验。
 2. **模型**：AI 网关 2.2.1 的历史接入候选为一人一 Key + `apikey` + DSH 默认 UA + IP + `privacy_mode`；网关按 UA 关键字匹配为目标、能力待确认，UA/IP 只降低误用，不是身份绑定，也不替代人员归属等放行条件。详见[网关契约](../contracts/gateway-contract.md#41-身份用途与凭据)与 ADR-18。
 3. **工具**：先只读、再受控写；AIGS 只进 V2 工具面，不补 V1 的 08/19 缺口。
 

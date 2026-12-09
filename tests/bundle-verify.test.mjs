@@ -16,7 +16,7 @@ import { createReleaseTree, ENTRY } from './fixtures/release-tree.mjs';
 
 const builder = fileURLToPath(new URL('../scripts/build-enterprise-bundle.mjs', import.meta.url));
 const verifier = fileURLToPath(new URL('../scripts/verify-enterprise-bundle.mjs', import.meta.url));
-const TARBALL_NAME = 'heluo-forge-enterprise-0.1.0.tgz';
+const TARBALL_NAME = 'heluo-forge-enterprise-bundle-0.1.0.tgz';
 
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = (value) => `${JSON.stringify(value)}\n`;
@@ -119,7 +119,7 @@ test('staged release tree: build sidecar, verify, and refuse to overwrite', (t) 
   assert.equal(existsSync(result.manifest), true);
   assert.equal(existsSync(result.sums), true);
   const sums = readFileSync(result.sums, 'utf8');
-  assert.match(sums, /^[0-9a-f]{64} {2}heluo-forge-enterprise-0\.1\.0\.tgz\n[0-9a-f]{64} {2}bundle-manifest\.json\n$/u);
+  assert.match(sums, /^[0-9a-f]{64} {2}heluo-forge-enterprise-bundle-0\.1\.0\.tgz\n[0-9a-f]{64} {2}bundle-manifest\.json\n$/u);
   const [tarballLine, manifestLine] = sums.trimEnd().split('\n');
   assert.equal(tarballLine.slice(0, 64), digest(readFileSync(result.tarball)));
   assert.equal(manifestLine.slice(0, 64), digest(readFileSync(result.manifest)));
@@ -138,7 +138,7 @@ test('staged release tree: build sidecar, verify, and refuse to overwrite', (t) 
   assert.equal(cli.status, 0, cli.stdout);
   const lines = cli.stdout.trimEnd().split('\n');
   assert.equal(lines.length, 3);
-  assert.equal(lines[0], `bundle: heluo-forge-enterprise-0.1.0.tgz | ${result.files} files | ${verdict.summary.totalBytes} bytes | sha256 ${verdict.summary.sha256}`);
+  assert.equal(lines[0], `bundle: heluo-forge-enterprise-bundle-0.1.0.tgz | ${result.files} files | ${verdict.summary.totalBytes} bytes | sha256 ${verdict.summary.sha256}`);
   assert.equal(lines[1], 'bundle: manifest ok (formatVersion 1, 2 packages)');
   assert.equal(lines[2], 'bundle: ok');
 
@@ -334,13 +334,13 @@ test('the verifier CLI emits one machine-readable verdict with --json', (t) => {
   assert.equal(okRun.status, 0);
   const verdict = JSON.parse(okRun.stdout);
   assert.equal(verdict.ok, true);
-  assert.equal(verdict.tarball, 'heluo-forge-enterprise-0.1.0.tgz');
+  assert.equal(verdict.tarball, 'heluo-forge-enterprise-bundle-0.1.0.tgz');
   assert.ok(verdict.files > 0 && verdict.bytes > 0);
   assert.match(verdict.sha256, /^[0-9a-f]{64}$/u);
   assert.equal(verdict.entry.name, ENTRY);
   assert.deepEqual(verdict.errors, []);
   assert.equal(verdict.members['@heluo/forge-member'], '0.1.0');
-  assert.equal(verdict.members['@heluo/forge-enterprise'], '0.1.0');
+  assert.equal(verdict.members['@heluo/forge-enterprise-bundle'], '0.1.0');
 
   // A failing artifact still gives a parseable verdict and exit 1, because the
   // release script must be able to branch on the verdict, not on message text.

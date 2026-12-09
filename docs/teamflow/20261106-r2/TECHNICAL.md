@@ -29,8 +29,8 @@
 ```json
 {
   "formatVersion": 1,
-  "entry": { "name": "@heluo/forge-enterprise", "version": "0.1.0" },
-  "members": { "@heluo/forge-credentials-keychain": "0.1.0", "@heluo/forge-devops": "0.1.0", "@heluo/forge-gitee": "0.1.0", "@heluo/forge-iam": "0.1.0", "@heluo/forge-policy": "0.1.0" },
+  "entry": { "name": "@heluo/forge-enterprise-bundle", "version": "0.1.0" },
+  "members": { "@heluo/forge-core-credentials-keychain": "0.1.0", "@heluo/forge-plugin-devops": "0.1.0", "@heluo/forge-plugin-gitee": "0.1.0", "@heluo/forge-core-iam": "0.1.0", "@heluo/forge-core-policy": "0.1.0" },
   "toolchain": { "node": "v24.13.0", "npm": "11.6.2" },
   "tarball": { "name": "heluo-forge-enterprise-0.1.0.tgz", "sha256": "<64 hex>", "bytes": 517348 },
   "files": [{ "path": "package.json", "size": 1234, "sha256": "<64 hex>", "mode": "0644" }]

@@ -44,7 +44,7 @@
 
 ## 3. 架构一致性核查（对照注入的架构蓝图 · M3 门禁）
 
-- **抽取落地**：`packages/forge-devops/src/repo-ref.mjs`（163 行）是段语法、目标剥壳、候选匹配的唯一实现，10 个导出与蓝图 `api` 逐字一致（`REPO_SEGMENT_SOURCE`、`REPO_REF_MIN/MAX_SEGMENTS`、`REPO_REF_PATTERN`、`isRepoRef`、`parseRepoRef`、`repoOfTarget`、`parseTargetRef`、`sameRepo`、`pickRepoRef`）。
+- **抽取落地**：`packages/forge-plugin-devops/src/repo-ref.mjs`（163 行）是段语法、目标剥壳、候选匹配的唯一实现，10 个导出与蓝图 `api` 逐字一致（`REPO_SEGMENT_SOURCE`、`REPO_REF_MIN/MAX_SEGMENTS`、`REPO_REF_PATTERN`、`isRepoRef`、`parseRepoRef`、`repoOfTarget`、`parseTargetRef`、`sameRepo`、`pickRepoRef`）。
 - **调用面全部改接**：`repository-resolver.mjs:25`（`pickRepoRef`）、`gh-adapter.mjs:36`（6 个段常量 + `isRepoRef`/`parseRepoRef`/`parseTargetRef`）、`flow.mjs:23` 与 `tools.mjs:18`（`repoOfTarget`）、`actions.mjs:30`（`isRepoRef`/`parseTargetRef`）。`TARGET_LINK_PATTERN`（`gh-adapter.mjs:84-87`）由 `REPO_SEGMENT_SOURCE` + MIN/MAX 拼出，未再自写段正则。
 - **装配顺序与边界不变**：`flow` 仍是配置 → 唯一子进程出口 → 适配器 → 门禁 → 平台动作；写动作只在装配期拿一次 `ctx/guard`；适配器仍是唯一 `execFile` 出口（探针 H3 + QA E1）。
 - **门禁语义升级方向正确**：`flow.repoMismatch`（`flow.mjs:371-378`）在三段下取到**完整路径**并与 `building.selected` 逐字比对；取不到仓库时不表态（交给 `actions` 回 `MISSING_TARGET`，零下游调用）——这是"目标语法问题"与"写到候选之外"的分离，不是门禁放行（探针 D3 与端到端反向用例均证明四段/折叠仍拒）。
@@ -89,7 +89,7 @@
 | V1 | **验收者独立探针**（本轮新写，不依赖 QA 脚本） | `node logs/teamflow/tf-mvup4d40-79kgoj/scripts/acceptance-r6-probe.mjs` | 退出码 0，**42/42** 断言通过（A 包封 5、B 空清单/坏包封 3、C 三段与拒收 7、D 门禁折叠 3、E 裸名 5、F 原生归一 8、G 不放松 3、H 不变量 4、I 架构 4） |
 | V2 | QA 回归契约（原样重跑） | `node logs/teamflow/tf-mvup4d40-79kgoj/scripts/qa-r6-contract-fix.mjs` | 退出码 0，**35/35** |
 | V3 | 真实组合根端到端 | `node logs/teamflow/tf-mvup4d40-79kgoj/scripts/delivery-e2e-three-defects.mjs` | 退出码 0，**11/11**（阶段 A `ready`/`missingFields=["acceptance_criteria"]`；阶段 B `done`/`acme/group/demo#12`/回读一致；反向折两段 `denied/REPO_NOT_SELECTED` 零子进程） |
-| V4 | 包内全量（glob，非目录） | `cd packages/forge-devops && node --test "test/*.test.mjs"` | **477 pass / 0 fail / 0 skip** |
+| V4 | 包内全量（glob，非目录） | `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | **477 pass / 0 fail / 0 skip** |
 | V5 | 根级门禁 | `pnpm check` | 退出码 0，**1443 tests / 1440 pass / 0 fail / 3 skipped**（含 docs、repo、tarball 检查） |
 | V6 | 空白与冲突标记 | `git diff --check` | 退出码 0，无输出 |
 | V7 | 零改动面 / 禁改区 | `git status --porcelain -- <六处零改面> AGENTS.md` | 0 行 |

@@ -2,8 +2,8 @@
  * 步骤 0 P1 探针插件：企业装配下的 IAM 存档/取票拦截取证。
  *
  * 与 P0 探针不同，本插件**不实现判定**：它只通过 `ctx.tools.execute` 派发真实
- * 内建工具，由补丁层挂载的 `@heluo/forge-policy`（`denyIamStoreAccess` /
- * `denyIamTokenAccess` 全开）与 `@heluo/forge-credentials-keychain`（提供
+ * 内建工具，由补丁层挂载的 `@heluo/forge-core-policy`（`denyIamStoreAccess` /
+ * `denyIamTokenAccess` 全开）与 `@heluo/forge-core-credentials-keychain`（提供
  * `credentials-store-location`）完成拦截，验证的是真实装配而不是夹具。
  *
  * 结果写 `DSH_HOST_PROBE_OUT`（JSON），随后退出进程。
@@ -206,7 +206,7 @@ export function apply(ctx) {
 
     await step('allow-whoami', async () => {
       const repo = process.env.DSH_HOST_PROBE_REPO;
-      const cli = repo === undefined ? 'heluo-forge' : `node '${join(repo, 'packages/forge-iam/bin/heluo-forge.mjs')}'`;
+      const cli = repo === undefined ? 'heluo-forge' : `node '${join(repo, 'packages/forge-core-iam/bin/heluo-forge.mjs')}'`;
       const result = await sh(`${cli} auth whoami --json`);
       // 未登录时 CLI 自身可能失败（退出码 2）；这里只要求"不是策略拒绝"。
       return { ok: !DENY_STORE.test(result.text) && !DENY_TOKEN.test(result.text), detail: { text: result.text.slice(0, 200) } };

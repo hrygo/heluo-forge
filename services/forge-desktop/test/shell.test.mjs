@@ -1483,7 +1483,7 @@ function workspaceVerifierFixture(t, contract = 'legacy') {
   const home = temp(t);
   const profile = 'heluo-desktop';
   const profileDir = join(home, 'profiles', profile);
-  const entry = '@heluo/forge-enterprise';
+  const entry = '@heluo/forge-enterprise-bundle';
   const packageDir = join(profileDir, 'node_modules', ...entry.split('/'));
   const markerPath = join(home, 'state', 'first-run.json');
   const calls = [];
@@ -1500,9 +1500,9 @@ function workspaceVerifierFixture(t, contract = 'legacy') {
     exec: async (_bin, args) => {
       calls.push({ signal, args, markerExists: existsSync(markerPath) });
       const rows = [
-        '- id: heluo-iam\n  name: "@heluo/forge-iam"',
-        '- id: heluo-policy\n  name: "@heluo/forge-policy"',
-        '- id: heluo-credentials-keychain\n  name: "@heluo/forge-credentials-keychain"',
+        '- id: heluo-iam\n  name: "@heluo/forge-core-iam"',
+        '- id: heluo-policy\n  name: "@heluo/forge-core-policy"',
+        '- id: heluo-credentials-keychain\n  name: "@heluo/forge-core-credentials-keychain"',
         ...['deepseek-account', 'ui-settings-account', 'llm-deepseek-account', 'llm-deepseek', 'llm-pi-ai', 'ui-settings-models', 'credentials']
           .map((id) => `- id: ${id}\n  disabled: ${id !== 'deepseek-account' || o3Disabled}`),
       ];

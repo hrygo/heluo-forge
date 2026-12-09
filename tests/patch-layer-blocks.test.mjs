@@ -31,7 +31,7 @@ import {
   resolveProfile,
 } from '../scripts/lib/patch-layer-blocks.mjs';
 
-const IDS = new Set(['forge-devops', '@heluo/forge-devops']);
+const IDS = new Set(['forge-devops', '@heluo/forge-plugin-devops']);
 
 /** 真实的 profile 补丁层形态：顶格注释 + 官方条目 + 兄弟插件条目 + 本插件条目 + 深层 `- id:`。 */
 const PATCH_LAYER = [
@@ -43,11 +43,11 @@ const PATCH_LAYER = [
   '    welcomeNoticeVersion: 2026-09-28.1',
   '',
   '- id: forge-gitee',
-  "  name: '@heluo/forge-gitee'",
+  "  name: '@heluo/forge-plugin-gitee'",
   '  config: {}',
   '',
   '- id: forge-devops',
-  "  name: '@heluo/forge-devops'",
+  "  name: '@heluo/forge-plugin-devops'",
   '  config:',
   '    dopBin: tools/dop',
   '    timeoutMs: 30000',
@@ -90,7 +90,7 @@ test('块模型只认顶层 `- ` 块，块尾不含空行与顶格注释', () =>
   );
 
   const devops = blocks.find((block) => block.id === 'forge-devops');
-  assert.equal(devops.name, '@heluo/forge-devops');
+  assert.equal(devops.name, '@heluo/forge-plugin-devops');
   assert.equal(devops.indent, 0);
   assert.equal(lines[devops.start], '- id: forge-devops');
   // 块尾停在 `timeoutMs: 30000` 之后：空行属于分隔，不随条目删除。
@@ -122,7 +122,7 @@ test('删除是区间切片：其余行逐字保留，字节 diff 只含被删�
   assert.equal(result.removed.length, 1);
   assert.deepEqual(result.removed[0], {
     id: 'forge-devops',
-    name: '@heluo/forge-devops',
+    name: '@heluo/forge-plugin-devops',
     start: block.start,
     end: block.end,
     count: block.end - block.start,
@@ -135,7 +135,7 @@ test('删除是区间切片：其余行逐字保留，字节 diff 只含被删�
   const text = result.text;
   assert.match(text, /^# Your patch layer for this dsh profile/u);
   assert.match(text, /# tick 1793176584\n$/u);
-  assert.match(text, /- id: forge-gitee\n {2}name: '@heluo\/forge-gitee'\n {2}config: \{\}\n/u);
+  assert.match(text, /- id: forge-gitee\n {2}name: '@heluo\/forge-plugin-gitee'\n {2}config: \{\}\n/u);
   assert.match(text, /- id: llm-deepseek\n {2}name: "@deepseek-ai\/dsh-llm-deepseek-api-key"/u);
   assert.match(text, / {6}- id: deepseek-flash\n {8}name: DeepSeek-V4\.1-Flash\n/u);
   assert.equal(countEntries(text, { ids: IDS }), 0);
@@ -143,22 +143,22 @@ test('删除是区间切片：其余行逐字保留，字节 diff 只含被删�
 });
 
 test('`id:` 与 `name:` 两种写法都能识别', () => {
-  const byName = ['- name: "@heluo/forge-devops"', '  config:', '    dopBin: tools/dop', ''].join('\n');
+  const byName = ['- name: "@heluo/forge-plugin-devops"', '  config:', '    dopBin: tools/dop', ''].join('\n');
   const result = removeEntryBlock(byName, { ids: IDS });
   assert.equal(result.removed.length, 1);
   assert.equal(result.removed[0].id, undefined);
-  assert.equal(result.removed[0].name, '@heluo/forge-devops');
+  assert.equal(result.removed[0].name, '@heluo/forge-plugin-devops');
   assert.equal(result.text, '');
 
-  const byBoth = ['- id: forge-devops', "  name: '@heluo/forge-devops'", '  config: {}', ''].join('\n');
+  const byBoth = ['- id: forge-devops', "  name: '@heluo/forge-plugin-devops'", '  config: {}', ''].join('\n');
   const both = removeEntryBlock(byBoth, { ids: IDS });
   assert.equal(both.removed.length, 1);
   assert.equal(both.removed[0].id, 'forge-devops');
-  assert.equal(both.removed[0].name, '@heluo/forge-devops');
+  assert.equal(both.removed[0].name, '@heluo/forge-plugin-devops');
 });
 
 test('匹配是精确集合相等：前缀、包名变形、大小写都不命中，且不改一个字节', () => {
-  for (const ids of [['forge'], ['forge-devops-extra'], ['@heluo/forge'], ['FORGE-DEVOPS'], ['@heluo/forge-devops ']]) {
+  for (const ids of [['forge'], ['forge-devops-extra'], ['@heluo/forge'], ['FORGE-DEVOPS'], ['@heluo/forge-plugin-devops ']]) {
     const result = removeEntryBlock(PATCH_LAYER, { ids });
     assert.deepEqual(result.removed, [], ids.join(','));
     assert.equal(result.text, PATCH_LAYER, ids.join(','));
@@ -175,10 +175,10 @@ test('重复执行幂等：清过之后不再命中，文本完全相同', () =>
 });
 
 test('CRLF 与缩进过的补丁层同样按块处理', () => {
-  const crlf = ['- id: forge-gitee', "  name: '@heluo/forge-gitee'", '- id: forge-devops', '  name: forge-devops', ''].join('\r\n');
+  const crlf = ['- id: forge-gitee', "  name: '@heluo/forge-plugin-gitee'", '- id: forge-devops', '  name: forge-devops', ''].join('\r\n');
   const result = removeEntryBlock(crlf, { ids: IDS });
   assert.equal(result.removed.length, 1);
-  assert.equal(result.text, '- id: forge-gitee\r\n  name: \'@heluo/forge-gitee\'\r\n');
+  assert.equal(result.text, '- id: forge-gitee\r\n  name: \'@heluo/forge-plugin-gitee\'\r\n');
 
   const indented = ['  - id: forge-devops', '    name: forge-devops', '    config: {}', '', '  - id: other', '    name: other', ''].join('\n');
   const nested = removeEntryBlock(indented, { ids: IDS });
@@ -199,9 +199,9 @@ test('嵌套 insert 块里的同名条目不算顶层条目，但也不会被谎
     '  name: "@deepseek-ai/dsh-client-ui-settings-general"',
     '- insert:',
     '    - id: heluo-policy',
-    "      name: '@heluo/forge-policy'",
+    "      name: '@heluo/forge-core-policy'",
     '    - id: forge-devops',
-    "      name: '@heluo/forge-devops'",
+    "      name: '@heluo/forge-plugin-devops'",
     '',
   ].join('\n');
   assert.equal(countEntries(insertForm, { ids: IDS }), 0);

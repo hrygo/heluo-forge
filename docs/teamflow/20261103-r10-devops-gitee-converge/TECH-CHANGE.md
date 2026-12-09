@@ -12,15 +12,15 @@
 
 | 区域 | 变更 | 主要文件 |
 |---|---|---|
-| devops 工具面 | 9 → 4，删 gh 读写工具 | `packages/forge-devops/src/tools.mjs`、`read.mjs`、`flow.mjs` |
+| devops 工具面 | 9 → 4，删 gh 读写工具 | `packages/forge-plugin-devops/src/tools.mjs`、`read.mjs`、`flow.mjs` |
 | devops gh 侧 | 整模块删除 | `src/gh-adapter.mjs`、`src/actions.mjs`、`src/repository-resolver.mjs`、`src/repo-ref.mjs`、`src/review.mjs`、`src/commit-message.mjs` 及对应用例 |
 | devops 配置面 | 6 键 → 4 键，删 `ghBin`/`ghOwner` | `src/cli-config.mjs`、`src/runtime-config.mjs`、`client.js`、`src/http.mjs` |
 | gitee 工具面 | 8 → 10（新增 git 两工具） | `src/gitee-tools.mjs`、新增 `src/gitee-git.mjs`、`src/git-message.mjs` |
 | gitee provider 痕迹 | 删常量/黑名单/字段互斥 | `src/gitee-adapter.mjs`、`src/gitee-read.mjs`、`src/gitee-guard.mjs` |
 | gitee 凭据 | `authEnv` 可选、`host` 可选、持久令牌告警 | `src/runtime-config.mjs`、`src/index.mjs` |
 | git 出口 | 复用唯一 `execFile` | `src/gitee-cli.mjs`（新增 `runGit()`，仍只有一处 `execFile`） |
-| 补丁层 | 单策略行、单目录、无 isolate | `packages/forge-devops/cordis.patch.yml`、`packages/forge-gitee/cordis.patch.yml` |
-| 静态门禁 | 共存断言改写 | `tests/plugin-patch-layers.test.mjs`、`packages/forge-gitee/test/coexistence.test.mjs` |
+| 补丁层 | 单策略行、单目录、无 isolate | `packages/forge-plugin-devops/cordis.patch.yml`、`packages/forge-plugin-gitee/cordis.patch.yml` |
+| 静态门禁 | 共存断言改写 | `tests/plugin-patch-layers.test.mjs`、`packages/forge-plugin-gitee/test/coexistence.test.mjs` |
 | 文档 | 口径重写 + 取代登记 | `docs/design/plugins/forge-gitee.md`、`forge-devops.md`、`docs/design/README.md:33-34,66`、两份包 README、`docs/contracts/engineering-tools.md`、`docs/teamflow/memory.md` |
 
 ## 3. 技术方案
@@ -59,7 +59,7 @@ devops 保留 4 个：`change_read`、`change_context`、`clarify_write`、`arti
 
 ### 3.5 本地 git 的归属
 
-- 归属 `@heluo/forge-gitee`（代码托管侧）；执行仍走唯一 `execFile` 出口：`gitee-cli.mjs` 增加 `runGit()`，复用同一 `invoke()`，`shell:false`、固定 argv、超时、1 MiB 上限、`GIT_TERMINAL_PROMPT=0`。
+- 归属 `@heluo/forge-plugin-gitee`（代码托管侧）；执行仍走唯一 `execFile` 出口：`gitee-cli.mjs` 增加 `runGit()`，复用同一 `invoke()`，`shell:false`、固定 argv、超时、1 MiB 上限、`GIT_TERMINAL_PROMPT=0`。
 - `forge_gitee_git_commit`：**本地动作，不入策略目录**——策略包无法表达「启用但免审批的写」（`needsApproval` 对 enabled 的写恒为真），若入目录就只能默认拒绝，与「提交必须做」冲突。参数 `{changeId, message}`，首行必须 `[变更号]`（校验实现由 devops `commit-message.mjs` 迁入 `git-message.mjs`，全局一份）；argv 固定 `commit -m <message>`，禁 `-a/--amend/--no-verify/--author`；cwd 为进程工作目录（不新增仓库路径参数）；返回 `{sha, subject, branch, evidence}`。
 - `forge_gitee_git_push`：**远端写**，动作 `gitee.git.push`（`kind: write`、`egress: platform-write`），加入 `CONFIRM_REQUIRED_ACTIONS`，默认不登记即 `denied`，登记后仍须审批台账 + `confirm{repo,object}`；argv 固定 `push <remote> <branch>`，禁 force/delete/tags/all。
 - `docs/design/plugins/forge-gitee.md` 非目标「不执行 git 动作」删除，改为「不做 PR 合并 / Issue 关闭 / 发版 / 流水线触发」。
@@ -67,7 +67,7 @@ devops 保留 4 个：`change_read`、`change_context`、`clarify_write`、`arti
 ### 3.6 devops 裁剪与 `change_context` 降级
 
 - `flow.mjs` 的聚合只保留 dop 事实；`change_context` 的仓库候选与关联 Issue/PR 段不再由 devops 直连 gh，改为 `unknown` + `reason: REPO_FACTS_EXTERNAL` + 下一步（`forge_gitee_repository_read`/`issue_read`），**不猜仓库**。
-- 仅服务 gh 的渲染（PR 评审段、交付报告中的远端证据段）一并删除或改为「由 Gitee 工具提供」，具体到引用由 dev 阶段按引用图确认，原则：`packages/forge-devops/src/` 不留任何 gh 调用点。
+- 仅服务 gh 的渲染（PR 评审段、交付报告中的远端证据段）一并删除或改为「由 Gitee 工具提供」，具体到引用由 dev 阶段按引用图确认，原则：`packages/forge-plugin-devops/src/` 不留任何 gh 调用点。
 
 ## 4. 行为兼容性影响（用户可见）
 
@@ -82,8 +82,8 @@ devops 保留 4 个：`change_read`、`change_context`、`clarify_write`、`arti
 
 | 命令 | 覆盖 |
 |---|---|
-| `node --test packages/forge-gitee/test/` | 10 工具、目录、git 动作、凭据降级 |
-| `node --test packages/forge-devops/test/` | 4 工具、配置面 4 键、`change_context` 降级 |
+| `node --test packages/forge-plugin-gitee/test/` | 10 工具、目录、git 动作、凭据降级 |
+| `node --test packages/forge-plugin-devops/test/` | 4 工具、配置面 4 键、`change_context` 降级 |
 | `node --test tests/` | 补丁层单实例单目录、bundle 闭包、文档口径 |
 | `pnpm check` / `git diff --check` | 全量门禁 + 空白错误 |
 | `grep -rn "GITEE_PROVIDER\|MIXED_PROVIDER_FIELDS\|isolate" packages docs/design` | provider 痕迹零命中 |

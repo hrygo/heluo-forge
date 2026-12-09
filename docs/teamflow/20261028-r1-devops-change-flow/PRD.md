@@ -1,10 +1,10 @@
-<!-- meta: summary="把 @heluo/forge-devops 升级为可被宿主 profile 真实安装/加载的 DevOps 插件：业务事实走 mock dop CLI、仓库事实与动作走 gh，按一个系统变更号完成上下文聚合、歧义分流（仅验收结论/承建范围硬门禁）、交付组织、门禁内写回、交叉审查与证据化完成报告。" -->
+<!-- meta: summary="把 @heluo/forge-plugin-devops 升级为可被宿主 profile 真实安装/加载的 DevOps 插件：业务事实走 mock dop CLI、仓库事实与动作走 gh，按一个系统变更号完成上下文聚合、歧义分流（仅验收结论/承建范围硬门禁）、交付组织、门禁内写回、交叉审查与证据化完成报告。" -->
 
 # forge-devops 变更全流程交付 · PRD
 
 基线依赖：无
 
-> 本需求是 heluo-forge 产品线的首个 TeamFlow 需求，没有前置任务夹。仓库既有资产（`packages/forge-devops` 只读骨架、`@heluo/forge-policy` 门禁、`@heluo/forge-enterprise` 组合与自包含 tarball 构建链路）作为**现状输入**写入背景，不作为基线依赖项。
+> 本需求是 heluo-forge 产品线的首个 TeamFlow 需求，没有前置任务夹。仓库既有资产（`packages/forge-plugin-devops` 只读骨架、`@heluo/forge-core-policy` 门禁、`@heluo/forge-enterprise-bundle` 组合与自包含 tarball 构建链路）作为**现状输入**写入背景，不作为基线依赖项。
 
 ## 1. 背景与目标
 
@@ -12,7 +12,7 @@
 
 | 事实 | 证据 |
 |---|---|
-| 只读骨架已落地、写动作全关 | `packages/forge-devops/README.md`：四个只读工具 `forge_devops_change_read` / `forge_devops_repository_read` / `forge_devops_issue_read` / `forge_devops_pr_read`，参数名必须是 `target`（门禁只读 `exec.arguments.target`），策略缺失时拒绝挂载；企业 CLI **未联调** |
+| 只读骨架已落地、写动作全关 | `packages/forge-plugin-devops/README.md`：四个只读工具 `forge_devops_change_read` / `forge_devops_repository_read` / `forge_devops_issue_read` / `forge_devops_pr_read`，参数名必须是 `target`（门禁只读 `exec.arguments.target`），策略缺失时拒绝挂载；企业 CLI **未联调** |
 | 宿主里是靠手写 `file://` 补丁行挂上的，不是安装进来的 | `$DSH_HOME/profiles/web/cordis.patch.yml` 的「Heluo Forge UAT 叠加（2026-10-28，可整段删除回退）」段：`forge-policy`、`heluo-uat-reader`、`forge-devops` 三行 `name` 都是外部 worktree 的绝对路径，`allowWrites: false` |
 | profile 的 `dsh.profile.bundles` 里没有任何 `@heluo/*` | `$DSH_HOME/profiles/web/package.json` 的 bundles 列表 |
 | 可安装的声明与闭包机制已有先例 | 已装插件 `dsh-plugin-teamflow@0.3.2` 的 `dsh.bundle.patch` + `files` + 全部 `@deepseek-ai/*` 走 optional peer；`scripts/build-enterprise-bundle.mjs`（ADR-12/#37）在构建期把 `workspace:*` 闭包成精确版本 |
@@ -43,7 +43,7 @@
 ### S1｜安装即用：让 DSH 真正能用企业研发平台（P0）
 
 **AC-1 包根加载入口声明**
-安装单元（`@heluo/forge-devops` 或承载它的伞包）的 `package.json` 含 `dsh.bundle.patch`，指向仓库内 `cordis.patch.yml`；该补丁 `insert:` 行 `name` 使用**包根名**（不得写 `@heluo/forge-devops/xxx` 这类子路径）；若声明 `dsh.client`，注入项同样用包根名。
+安装单元（`@heluo/forge-plugin-devops` 或承载它的伞包）的 `package.json` 含 `dsh.bundle.patch`，指向仓库内 `cordis.patch.yml`；该补丁 `insert:` 行 `name` 使用**包根名**（不得写 `@heluo/forge-plugin-devops/xxx` 这类子路径）；若声明 `dsh.client`，注入项同样用包根名。
 判据：`node -e` 读清单断言上述三点（退出码 0）；`dsh --profile web --patch <patch 文件> --dump-config` 输出含 `id: forge-devops`。对照样本：已装 `dsh-plugin-teamflow@0.3.2` 的 `dsh` 块与其 `cordis.patch.yml` 注释（"name 必须用包根名"）。
 
 **AC-2 分发白名单**

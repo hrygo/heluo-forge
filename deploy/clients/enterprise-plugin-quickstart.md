@@ -51,7 +51,7 @@ dsh plugin --profile team-app add "<App 数据目录中 TGZ 的绝对路径>"
 dsh --profile team-app --dump-config
 ```
 
-两条命令均须成功，且配置输出应包含 `@heluo/forge-enterprise`。核验成功后，记录已装制品版本和 SHA-256，后续启动复用同一制品的安装。升级时先执行 `dsh plugin --profile team-app remove @heluo/forge-enterprise`，卸载成功后再用新版本的 TGZ 执行 `add`。卸载失败时停止升级。
+两条命令均须成功，且配置输出应包含 `@heluo/forge-enterprise-bundle`。核验成功后，记录已装制品版本和 SHA-256，后续启动复用同一制品的安装。升级时先执行 `dsh plugin --profile team-app remove @heluo/forge-enterprise-bundle`，卸载成功后再用新版本的 TGZ 执行 `add`。卸载失败时停止升级。
 
 ## 4. 预置 IAM 客户端凭据
 
@@ -60,7 +60,7 @@ dsh --profile team-app --dump-config
 由团队部署工具将密钥原始字节传给下列命令的标准输入。四个参数均取领用值，使用 Discovery 时 `--issuer` 取 Discovery 文档的 `issuer` 字段。客户端认证方法须与 IAM 登记一致，支持 `client_secret_basic` 和 `client_secret_post`。
 
 ```sh
-node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set --issuer https://iam.corp.example --client-id forge-console --method client_secret_post --ref enterprise-oidc
+node node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs client-secret set --issuer https://iam.corp.example --client-id forge-console --method client_secret_post --ref enterprise-oidc
 ```
 
 退出码为 `0` 且提示「已预置 IAM 客户端密钥」表示凭据写入成功。配置核验和预置均成功后，进入 App 的登录流程。IAM 轮换密钥后，用同一绑定和新密钥重跑 `client-secret set`，随后重新登录并验证续期。
@@ -92,7 +92,7 @@ sequenceDiagram
 
 开发团队使用实际出包的安装包，在未装插件、未预置凭据的试点用户环境完成以下验收。
 
-- **安装与预置。** 团队的部署流程完成凭据预置，App 使用的 DSH Host 已加载 `@heluo/forge-enterprise`。
+- **安装与预置。** 团队的部署流程完成凭据预置，App 使用的 DSH Host 已加载 `@heluo/forge-enterprise-bundle`。
 - **首次登录。** 从团队 App 内发起企业登录，完成浏览器认证后返回 App。Host 返回 `signedIn=true`，App 显示预期账号。
 - **自动续期。** 首轮计划续期后，Host 的 `$DSH_HOME/logs/forge-iam-session-renewal.jsonl` 出现本次会话的 `refresh-committed`，会话保持 `ready`。
 - **企业模型（如交付）。** 使用试点账号的个人网关 Key 验证一次模型调用。
