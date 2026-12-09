@@ -71,6 +71,7 @@ export function createLifecycleController({ electron, options, context, log, now
     // first run is still waiting for is not: that run finishes with its answer.
     const droppedVerification = finishing === null ? bridge.dropWorkspaceVerification() : null;
     bridge.stopPeriodicUpdateCheck();
+    bridge.endUpdateDownload();
     context.lifecycle.powerMonitor?.dispose();
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();

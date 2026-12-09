@@ -57,7 +57,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 | 路径 | 内容 | 消费方 |
 |---|---|---|
-| `<通道>/latest.yml` | Windows 更新清单（版本、文件名、SHA-512、大小） | 桌面应用启动检查更新 |
+| `<通道>/latest.yml` | Windows 更新清单（版本、文件名、SHA-512、大小；可选的更新摘要 `releaseNotes`，当前构建脚本不写入） | 桌面应用启动检查更新 |
 | `<通道>/<安装包>.exe` 及 `.exe.blockmap` | 清单指向的 Windows NSIS 安装包与差分更新块映射 | 桌面应用下载更新 |
 | `index.html` | 本版本「小原 Work」自包含下载页（含核心功能介绍、Windows `.exe` 下载入口、安装与 SHA-256 校验指引；内联样式与图标，无外部网络依赖） | 员工浏览器 |
 | `SHA256SUMS` | 包内全部文件的 SHA-256 校验清单 | 部署与下载核验 |
@@ -85,6 +85,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 - **密钥资产隔离**：`clientSecretEmbedded: true` 时站点生成器默认报 `CLIENT_SECRET_EMBEDDED`；受限草稿生成的站点包须走受控渠道，`download-site.nginx.conf` 默认对 `heluo-forge-employee-assets.zip` 执行 `deny all;`。
 - **重建与旧版兼容**：同 tag 递增 `-corp.N` 时应用版本号不变，需人工重装；早于分架构清单的旧版 Linux 客户端会因 `UPDATE_MANIFEST_INVALID` 拒装，需手动升级一次。
 - **示例配置限制**：`download-site.nginx.conf` 未启用 `disable_symlinks` 以支持根路径软链切换；目标环境 nginx 差异仍须实测。
+- **差分与断点续传**：桌面壳对 Windows 安装包发 Range 请求做差分更新与断点续传，续传以更新源对安装包返回 `ETag` 与 `Accept-Ranges: bytes` 为前提（示例配置的 nginx 静态文件默认返回）；更新源不满足时壳自动从头取完整包。目标 nginx 的实际响应头，以及续传、进度与取消的表现待实机验证。
 
 ## 边界
 

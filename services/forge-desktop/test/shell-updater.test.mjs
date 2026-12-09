@@ -976,3 +976,289 @@ test('collapsing notice during download still auto-expands on ready, retry switc
   assert.equal(notice.fileLoads.at(-1).query.phase, 'opened');
   assert.ok(fx.trays[0].menu.some(({ label }) => label === '更新待安装 v0.3.0'));
 });
+
+/**
+ * An updater whose download stays under way until the test ends it: it hands
+ * out what the shell gave it. It offers nothing at the first check, so that the
+ * workspace starts, and `available` from then on.
+ */
+function downloadingUpdate({ available, cancelled }) {
+  const handed = {};
+  let checks = 0;
+  return {
+    handed,
+    getAction: () => null,
+    getScopeKey: () => 'example-feed-stable',
+    getState: () => ({ currentVersion: '0.2.0' }),
+    checkForUpdates: async () => (++checks === 1 ? { status: 'idle', available: null } : { status: 'available', available }),
+    downloadUpdate: ({ signal, onProgress } = {}) => new Promise((_resolve, reject) => {
+      Object.assign(handed, { signal, onProgress });
+      cancelled.push(() => reject(Object.assign(new Error('the update download was cancelled'), { code: 'UPDATE_DOWNLOAD_CANCELLED' })));
+    }),
+  };
+}
+
+const progressCalls = (page) => page.probes.filter((call) => call.startsWith('window.__heluoSetProgress?.('));
+
+test('a download in progress is told in place with the system progress bar, and can be ended from the notice', { timeout: 20_000 }, async (t) => {
+  const cancelled = [];
+  let ended = 0;
+  const updater = {
+    ...downloadingUpdate({ available: { version: '0.3.0', force: false, releaseNotes: '修复登录\n启动更快' }, cancelled }),
+    cancelDownload: () => {
+      ended += 1;
+      cancelled.splice(0).forEach((end) => end());
+    },
+  };
+  const fx = world(t, { electron: { platform: 'darwin' }, updatePage: '/brand/update.html', updater });
+  assert.equal((await fx.shell.outcome).started, true);
+  await tick();
+  // A check asked for by hand finds the update and opens the notice on it.
+  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const [window] = fx.windows;
+  const notice = fx.views[1].webContents;
+  // The offer says what the update changes, as the updater read it.
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
+  assert.equal(notice.fileLoads.at(-1).query.notes, '修复登录\n启动更快');
+
+  signalUpdate(fx, 'primary');
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'downloading');
+  const loads = notice.fileLoads.length;
+  assert.equal(window.progressBars, undefined, 'nothing is asked of the system before there is something to show');
+  for (const percent of [45, 80]) {
+    updater.handed.onProgress({ phase: 'downloading', percent, transferredBytes: percent, totalBytes: 100, bytesPerSecond: 10, incremental: false });
+  }
+  await tick();
+  assert.equal(notice.fileLoads.length, loads, 'the page is not loaded again for a report');
+  assert.deepEqual(progressCalls(notice), [
+    'window.__heluoSetProgress?.({"percent":45,"transferredBytes":45,"totalBytes":100,"bytesPerSecond":10})',
+    'window.__heluoSetProgress?.({"percent":80,"transferredBytes":80,"totalBytes":100,"bytesPerSecond":10})',
+  ]);
+  assert.deepEqual(window.progressBars, [0.45, 0.8]);
+
+  // A closed notice is told nothing; the system's bar still is.
+  signalUpdate(fx, 'toggle');
+  await tick();
+  assert.equal(fx.views[1].visible, false);
+  updater.handed.onProgress({ phase: 'downloading', percent: 90, transferredBytes: 90, totalBytes: 100, bytesPerSecond: 10, incremental: false });
+  assert.equal(progressCalls(notice).length, 2);
+  assert.equal(window.progressBars.at(-1), 0.9);
+
+  // Opened again from the tray, the notice is told where the download is as soon as it has loaded.
+  fx.trays[0].menu.find(({ label }) => label === '正在下载更新 v0.3.0…').click();
+  await tick();
+  assert.equal(fx.views[1].visible, true);
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'downloading');
+  assert.equal(progressCalls(notice).at(-1), 'window.__heluoSetProgress?.({"percent":90,"transferredBytes":90,"totalBytes":100,"bytesPerSecond":10})');
+  const shown = notice.fileLoads.length;
+
+  // Ending the download: the update is offered again, and the system's bar is let go.
+  signalUpdate(fx, 'cancel');
+  await tick();
+  assert.equal(ended, 1);
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
+  assert.equal(notice.fileLoads.at(-1).query.primary, 'download');
+  assert.equal(notice.fileLoads.at(-1).query.notes, '修复登录\n启动更快');
+  assert.equal(window.progressBars.at(-1), -1);
+  // The page that follows is not told where the ended download got to, and a cancel that follows ends nothing.
+  await tick();
+  assert.equal(progressCalls(notice).length, 3);
+  signalUpdate(fx, 'cancel');
+  await tick();
+  assert.equal(ended, 1);
+  assert.equal(notice.fileLoads.length, shown + 1);
+  assert.deepEqual(toldOf(fx, 'update.action'), ['info update.action {"action":"download","version":"0.3.0"}', 'info update.action {"action":"cancel","version":"0.3.0"}']);
+  assert.deepEqual(toldOf(fx, 'update.download'), ['info update.download {"status":"cancelled","version":"0.3.0"}']);
+  assert.equal(fx.entries.some(([level, event]) => level === 'warn' && event === 'update.download-failed'), false, 'an ended download is no failure');
+  assert.ok(fx.trays[0].menu.some(({ label }) => label === '发现新版本 v0.3.0'));
+  assert.deepEqual(fx.processes[0].kills, []);
+});
+
+test('a notice that has no summary to show says nothing of one, and a report of another download is not shown', { timeout: 20_000 }, async (t) => {
+  const cancelled = [];
+  const updater = {
+    ...downloadingUpdate({ available: { version: '0.3.0', force: false }, cancelled }),
+    cancelDownload: () => { cancelled.splice(0).forEach((end) => end()); },
+  };
+  const fx = world(t, { updatePage: '/brand/update.html', updater });
+  assert.equal((await fx.shell.outcome).started, true);
+  await tick();
+  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const notice = fx.views[1].webContents;
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
+  assert.equal(notice.fileLoads.at(-1).query.notes, '');
+
+  signalUpdate(fx, 'primary');
+  await tick();
+  // A report that is not the shell's to pass on is not passed on as anything else.
+  updater.handed.onProgress({ phase: 'downloading', percent: '<img src=x>', transferredBytes: 'alert(1)', totalBytes: {}, bytesPerSecond: null, incremental: false });
+  await tick();
+  assert.deepEqual(progressCalls(notice), ['window.__heluoSetProgress?.({"percent":null,"transferredBytes":0,"totalBytes":null,"bytesPerSecond":null})']);
+});
+
+test('a required update being downloaded is told in place on its status page, and cannot be ended', { timeout: 20_000 }, async (t) => {
+  const cancelled = [];
+  let ended = 0;
+  const updater = {
+    ...downloadingUpdate({ available: { version: '0.5.0', force: true }, cancelled }),
+    cancelDownload: () => { ended += 1; },
+  };
+  Object.assign(updater, { checkForUpdates: async () => ({ status: 'available', available: { version: '0.5.0', force: true } }) });
+  const fx = world(t, { updater });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+  assert.equal(page.fileLoads.at(-1).query.updatePhase, 'downloading');
+  const loads = page.fileLoads.length;
+
+  updater.handed.onProgress({ phase: 'downloading', percent: 30, transferredBytes: 30, totalBytes: 100, bytesPerSecond: 10, incremental: true });
+  await tick();
+  assert.equal(page.fileLoads.length, loads, 'the page is not loaded again for a report');
+  assert.deepEqual(progressCalls(page), ['window.__heluoSetProgress?.({"percent":30,"transferredBytes":30,"totalBytes":100,"bytesPerSecond":10})']);
+  assert.deepEqual(window.progressBars, [0.3]);
+  // A download of unknown length asks nothing of a system whose bar cannot be moved back afterwards.
+  updater.handed.onProgress({ phase: 'downloading', percent: null, transferredBytes: 50, totalBytes: null, bytesPerSecond: 10, incremental: true });
+  assert.deepEqual(window.progressBars, [0.3]);
+
+  // What is not a number is told as nothing of the kind.
+  updater.handed.onProgress({ phase: 'downloading', percent: '<img src=x>', transferredBytes: 'alert(1)', totalBytes: {}, bytesPerSecond: null, incremental: true });
+  assert.equal(progressCalls(page).at(-1), 'window.__heluoSetProgress?.({"percent":null,"transferredBytes":0,"totalBytes":null,"bytesPerSecond":null})');
+  // The page of a required update has no way to end it; a signal that is not one of its own ends nothing.
+  assert.equal(updater.cancelDownload.length, 0);
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-cancel-update`, true);
+  await tick();
+  assert.equal(ended, 0);
+  assert.equal(page.fileLoads.length, loads);
+});
+
+test('a download of unknown length moves the system’s bar only where it can be moved back', { timeout: 20_000 }, async (t) => {
+  for (const [platform, bars] of [['win32', [2]], ['darwin', undefined], ['linux', undefined]]) {
+    const updater = downloadingUpdate({ available: { version: '0.5.0', force: true }, cancelled: [] });
+    updater.checkForUpdates = async () => ({ status: 'available', available: { version: '0.5.0', force: true } });
+    const fx = world(t, { electron: { platform }, updater });
+    assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' }, platform);
+    updater.handed.onProgress({ phase: 'downloading', percent: null, transferredBytes: 50, totalBytes: null, bytesPerSecond: 10, incremental: true });
+    assert.deepEqual(fx.windows[0].progressBars, bars, platform);
+    updater.handed.onProgress({ phase: 'downloading', percent: 40, transferredBytes: 40, totalBytes: 100, bytesPerSecond: 10, incremental: true });
+    assert.deepEqual(fx.windows[0].progressBars, [...(bars ?? []), 0.4], platform);
+  }
+});
+
+test('a status page that finishes loading after its download began is told where the download is', { timeout: 20_000 }, async (t) => {
+  let downloads = 0;
+  const handed = {};
+  const updater = {
+    getAction: () => null,
+    checkForUpdates: async () => ({ status: 'available', available: { version: '0.5.0', force: true } }),
+    downloadUpdate: ({ signal, onProgress } = {}) => {
+      downloads += 1;
+      // The first attempt fails at once; the one the retry starts stays under way and hands out what the shell gave it.
+      if (downloads === 1) return Promise.resolve({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } });
+      return new Promise(() => { Object.assign(handed, { signal, onProgress }); });
+    },
+  };
+  const fx = world(t, { updater });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  await tick();
+  const page = fx.windows[0].page.webContents;
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-update');
+  const loaded = Promise.withResolvers();
+  const loadFile = page.loadFile.bind(page);
+  page.loadFile = (path, options) => {
+    const loading = loadFile(path, options);
+    return options.query.updatePhase === 'downloading' ? loaded.promise : loading;
+  };
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-retry`, true);
+  await tick();
+  assert.equal(page.fileLoads.at(-1).query.updatePhase, 'downloading');
+  const loads = page.fileLoads.length;
+  const told = 'window.__heluoSetProgress?.({"percent":30,"transferredBytes":30,"totalBytes":100,"bytesPerSecond":10})';
+  handed.onProgress({ phase: 'downloading', percent: 30, transferredBytes: 30, totalBytes: 100, bytesPerSecond: 10, incremental: true });
+  // Said as it goes, though the page has not loaded and may not have heard.
+  assert.deepEqual(progressCalls(page), [told]);
+  loaded.resolve();
+  await tick();
+  assert.deepEqual(progressCalls(page), [told, told]);
+  assert.equal(page.fileLoads.length, loads, 'and the page is not loaded again for it');
+});
+
+test('a notice still loading is told where the download is once it has loaded, and not before', { timeout: 20_000 }, async (t) => {
+  const updater = downloadingUpdate({ available: { version: '0.3.0', force: false }, cancelled: [] });
+  const fx = world(t, { updatePage: '/brand/update.html', updater });
+  assert.equal((await fx.shell.outcome).started, true);
+  await tick();
+  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const notice = fx.views[1].webContents;
+  const loaded = Promise.withResolvers();
+  const loadFile = notice.loadFile.bind(notice);
+  notice.loadFile = (path, options) => {
+    const loading = loadFile(path, options);
+    return options.query.phase === 'downloading' ? loaded.promise : loading;
+  };
+  signalUpdate(fx, 'primary');
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'downloading');
+  updater.handed.onProgress({ phase: 'downloading', percent: 60, transferredBytes: 60, totalBytes: 100, bytesPerSecond: 10, incremental: false });
+  await tick();
+  assert.deepEqual(progressCalls(notice), []);
+  loaded.resolve();
+  await tick();
+  assert.deepEqual(progressCalls(notice), ['window.__heluoSetProgress?.({"percent":60,"transferredBytes":60,"totalBytes":100,"bytesPerSecond":10})']);
+});
+
+test('what the update changes stays with the offer until the update is ready to install', { timeout: 20_000 }, async (t) => {
+  let finish;
+  const updater = {
+    ...downloadingUpdate({ available: { version: '0.3.0', force: false, releaseNotes: '修复登录\n启动更快' }, cancelled: [] }),
+    getAction: () => 'open-dmg',
+    downloadUpdate: () => new Promise((resolve) => { finish = resolve; }),
+  };
+  const fx = world(t, { updatePage: '/brand/update.html', updater });
+  assert.equal((await fx.shell.outcome).started, true);
+  await tick();
+  fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const notice = fx.views[1].webContents;
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
+  signalUpdate(fx, 'primary');
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'downloading');
+  finish({ status: 'ready', available: { version: '0.3.0', force: false }, downloadedPath: '/cache/example.dmg' });
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'ready');
+  assert.equal(notice.fileLoads.at(-1).query.notes, '修复登录\n启动更快');
+});
+
+test('a notice that lists what the update changes may grow taller than one that does not', { timeout: 20_000 }, async (t) => {
+  for (const [releaseNotes, tallest] of [['一\n二\n三\n四\n五\n六', 280], [undefined, 225]]) {
+    const available = { version: '0.3.0', force: false, ...(releaseNotes === undefined ? {} : { releaseNotes }) };
+    const fx = world(t, { updatePage: '/brand/update.html', updater: downloadingUpdate({ available, cancelled: [] }) });
+    assert.equal((await fx.shell.outcome).started, true);
+    await tick();
+    fx.trays[0].menu.find((item) => item.label === '检查更新').click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const notice = fx.views[1];
+    notice.webContents.executeJavaScript = async () => 400;
+    fx.emitThemeUpdated(true);
+    await tick();
+    assert.equal(notice.webContents.fileLoads.at(-1).query.notes, releaseNotes ?? '', JSON.stringify(available));
+    assert.equal(notice.bounds.height, tallest, JSON.stringify(available));
+  }
+});
+
+test('leaving the application ends the download under way', { timeout: 20_000 }, async (t) => {
+  const cancelled = [];
+  const updater = downloadingUpdate({ available: { version: '0.5.0', force: true }, cancelled });
+  updater.checkForUpdates = async () => ({ status: 'available', available: { version: '0.5.0', force: true } });
+  const fx = world(t, { updater });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.equal(updater.handed.signal.aborted, false);
+  fx.trays[0].menu.find((item) => item.label === '退出').click();
+  await tick();
+  assert.equal(updater.handed.signal.aborted, true);
+  assert.equal(fx.log.at(-1), 'quit');
+});

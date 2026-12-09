@@ -128,6 +128,7 @@ export function createWindowController({ electron, options, context, log, now, r
       () => {
         if (context.ui.statusLoad !== load) return;
         replayStatusStep();
+        bridge.pushUpdateProgress();
         present();
       },
       () => {

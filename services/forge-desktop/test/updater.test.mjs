@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { gzipSync } from 'node:zlib';
 
 import {
+  coalesceBlockmapPlan,
   compareSemver,
+  createResumableDownload,
   createUpdater,
   manifestNameForPlatform,
   manifestSigningPayload,
@@ -16,6 +18,7 @@ import {
   planBlockmapDownload,
   readUpdateConfig,
   readWindowsInstallScope,
+  verifyManifestSignature,
   windowsInstallerSpawnOptions,
   UPDATE_CONFIG_FILE,
   UPDATE_CONFIG_SCHEMA,
@@ -924,4 +927,818 @@ test('createUpdater rejects download with UPDATE_DISK_SPACE_LOW when statfs repo
   assert.equal(result.status, 'error');
   assert.equal(result.error?.code, 'UPDATE_DISK_SPACE_LOW');
   assert.equal(downloaded, false);
+});
+
+
+/** Deterministic bytes: the same package every run. */
+function packageBytes(length, salt = 1) {
+  let state = salt;
+  return Buffer.from(Array.from({ length }, () => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return state % 256;
+  }));
+}
+
+/** A package and its successor, block for block: of every `stride` blocks the first stays, the rest are replaced. */
+function replacedBlocks(count, blockSize, stride = 2) {
+  const block = (index, salt) => {
+    const buffer = Buffer.alloc(blockSize, (index * 37 + salt * 89) % 251);
+    buffer.write(`block-${index}-${salt}`, 0, 'latin1');
+    return buffer;
+  };
+  const oldChunks = [];
+  const newChunks = [];
+  for (let index = 0; index < count; index += 1) {
+    const same = index % stride === 0;
+    oldChunks.push(same ? block(index, 0) : block(index, 1));
+    newChunks.push(same ? block(index, 0) : block(index, 2));
+  }
+  return {
+    oldBytes: Buffer.concat(oldChunks),
+    newBytes: Buffer.concat(newChunks),
+    oldMap: makeBlockmap(oldChunks),
+    newMap: makeBlockmap(newChunks),
+  };
+}
+
+/**
+ * A Windows updater with the previous package and its blockmap at hand, so
+ * that its download can be differential, and `options` for the rest of it.
+ * It has just checked its feed.
+ */
+async function differentialDownload(t, { count = 12, blockSize = 64 * 1024, stride = 2, ...options } = {}) {
+  const dir = tempDir(t);
+  const { oldBytes, newBytes, oldMap, newMap } = replacedBlocks(count, blockSize, stride);
+  const previousInstallerPath = join(dir, 'old.exe');
+  const previousBlockmapPath = join(dir, 'old.blockmap');
+  writeFileSync(previousInstallerPath, oldBytes);
+  writeFileSync(previousBlockmapPath, oldMap);
+  const updater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    resolveNsisScope: async () => '/currentuser',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir: join(dir, 'cache'),
+    previousInstallerPath,
+    previousBlockmapPath,
+    fetchText: async () => `version: 0.2.0\npath: setup-0.2.0.exe\nsha512: ${sha512Base64(newBytes)}\n`,
+    ...options,
+  });
+  await updater.checkForUpdates();
+  return { updater, dir, newBytes, newMap, replaced: count - Math.ceil(count / stride) };
+}
+
+const dmgManifest = (payload, { size = true } = {}) => [
+  'version: 0.2.0',
+  ...(size ? ['files:', '  - url: app-0.2.0.dmg', `    sha512: ${sha512Base64(payload)}`, `    size: ${payload.length}`] : []),
+  'path: app-0.2.0.dmg',
+  `sha512: ${sha512Base64(payload)}`,
+].join('\n');
+
+/**
+ * What an update server is asked for one package, and how much of its answer
+ * reaches the client. `settings` is read as each request comes, so that the
+ * server can change between two attempts. `limit` ends an answer early:
+ * abruptly, as a dropped connection does; cleanly, before the promised
+ * length; or by falling silent.
+ */
+function packageServer(settings) {
+  const requests = [];
+  const limit = { at: null, abrupt: true, silent: false, release: null };
+  const request = async (url, { headers = {}, signal } = {}) => {
+    const asked = typeof headers.Range === 'string' ? /^bytes=(\d+)-$/u.exec(headers.Range) : null;
+    requests.push({ url, headers: { ...headers } });
+    const ranges = settings.ranges !== false;
+    const etag = settings.etag === undefined ? '"release-1"' : settings.etag;
+    const responseHeaders = {
+      ...(etag == null ? {} : { etag }),
+      'accept-ranges': ranges ? 'bytes' : 'none',
+    };
+    if (asked !== null && settings.refuse === true) return new Response(null, { status: 416, headers: responseHeaders });
+    // As a server that honors ranges does: only for the bytes asked, and only while the tag is the one it gave.
+    const partial = asked !== null && ranges
+      && (etag == null || headers['If-Range'] === undefined || headers['If-Range'] === etag);
+    const from = partial ? Number(asked[1]) : 0;
+    const body = settings.bytes.subarray(from);
+    let sent = 0;
+    const stream = new ReadableStream({
+      start(controller) {
+        signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+      },
+      // One turn of the event loop per chunk, as bytes arrive off a socket: what was written is on disk by the next.
+      async pull(controller) {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (limit.at !== null && sent >= limit.at) {
+          if (limit.silent) return new Promise(() => {});
+          limit.at = null;
+          // What a dropping connection takes with it is whatever was sent and not yet written; a test that
+          // must find bytes on disk holds the connection here until they are.
+          await limit.release?.promise;
+          if (limit.abrupt) controller.error(new TypeError('terminated'));
+          else controller.close();
+          return;
+        }
+        const end = Math.min(sent + (settings.chunkSize ?? 50), body.length, limit.at ?? body.length);
+        controller.enqueue(body.subarray(sent, end));
+        sent = end;
+        if (end === body.length) controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: partial ? 206 : 200,
+      headers: {
+        ...responseHeaders,
+        ...(settings.length === false ? {} : { 'content-length': String(body.length) }),
+        ...(partial ? { 'content-range': `bytes ${from}-${settings.bytes.length - 1}/${settings.bytes.length}` } : {}),
+      },
+    });
+  };
+  return { request, requests, limit, settings };
+}
+
+/** A macOS updater whose whole package comes from `server`: the cache is all that two of them share. */
+async function desktopDownload(t, server, { payload, manifest = dmgManifest(payload), now } = {}) {
+  const cacheDir = join(tempDir(t), 'cache');
+  const options = {
+    currentVersion: '0.1.0',
+    platform: 'darwin',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir,
+    fetchText: async () => manifest,
+    downloadFile: createResumableDownload({ request: server.request }),
+    ...(now === undefined ? {} : { now }),
+  };
+  // One run of the application: an updater that has just checked the feed.
+  const run = async () => {
+    const updater = createUpdater(options);
+    await updater.checkForUpdates();
+    return updater;
+  };
+  return { run, cacheDir, target: join(cacheDir, 'app-0.2.0.dmg') };
+}
+
+const askedHeaders = (server) => server.requests.map(({ headers }) => headers);
+
+/**
+ * The download under way, ended by the server only once at least `bytes` of what it sent are on
+ * disk at `part`. How much a dropped connection finds written depends on the machine; the bytes a
+ * test goes on with are made certain instead of assumed.
+ */
+/** The download's own outcome, or a failure if it is neither finished nor ended within a few seconds. */
+function ending(download) {
+  let timer;
+  return Promise.race([
+    download,
+    new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new Error('the download was not ended')), 5_000); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/** Resolves once at least `bytes` are on disk at `part`, or `over()` says to stop waiting. */
+async function writtenAtLeast(part, bytes = 1, over = () => false) {
+  const deadline = performance.now() + 10_000;
+  while (!over() && performance.now() < deadline) {
+    let written = 0;
+    try { written = statSync(part).size; } catch { /* not there yet */ }
+    if (written >= bytes) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+async function droppedAfter(download, server, part, bytes = 1) {
+  const release = Promise.withResolvers();
+  server.limit.release = release;
+  let over = false;
+  const settled = () => { over = true; release.resolve(); };
+  download.then(settled, settled);
+  await writtenAtLeast(part, bytes, () => over);
+  release.resolve();
+  return download;
+}
+
+test('coalesceBlockmapPlan fetches a short gap with the fetches around it and leaves a long stretch to be copied', () => {
+  const K = 1024;
+  const coalesced = coalesceBlockmapPlan({
+    operations: [
+      { type: 'reuse', oldOffset: 0, newOffset: 0, length: 100 * K },
+      { type: 'fetch', newOffset: 100 * K, length: 200 * K },
+      { type: 'reuse', oldOffset: 100 * K, newOffset: 300 * K, length: 16 * K },
+      { type: 'fetch', newOffset: 316 * K, length: 50 * K },
+      { type: 'reuse', oldOffset: 116 * K, newOffset: 366 * K, length: 16 * K + 1 },
+      { type: 'fetch', newOffset: 382 * K + 1, length: 10 * K },
+    ],
+  });
+  assert.deepEqual(coalesced.operations, [
+    { type: 'reuse', oldOffset: 0, newOffset: 0, length: 100 * K },
+    { type: 'fetch', newOffset: 100 * K, length: 266 * K },
+    { type: 'reuse', oldOffset: 116 * K, newOffset: 366 * K, length: 16 * K + 1 },
+    { type: 'fetch', newOffset: 382 * K + 1, length: 10 * K },
+  ]);
+  assert.equal(coalesced.reusedBytes, 116 * K + 1);
+  assert.equal(coalesced.fetchBytes, 276 * K);
+  assert.equal(coalesced.totalBytes, 392 * K + 1);
+
+  // Two reuses side by side in the new file are one stretch between the fetches: the whole stretch is measured.
+  const run = (second) => {
+    const secondAt = 10 + 10 * K;
+    return coalesceBlockmapPlan({
+      operations: [
+        { type: 'fetch', newOffset: 0, length: 10 },
+        { type: 'reuse', oldOffset: 500, newOffset: 10, length: 10 * K },
+        { type: 'reuse', oldOffset: 900, newOffset: secondAt, length: second },
+        { type: 'fetch', newOffset: secondAt + second, length: 10 },
+      ],
+    });
+  };
+  assert.deepEqual(run(10 * K).operations.map((operation) => operation.type), ['fetch', 'reuse', 'reuse', 'fetch']);
+  assert.deepEqual(run(6 * K).operations, [{ type: 'fetch', newOffset: 0, length: 16 * K + 20 }]);
+
+  // Nothing is longer than one range, copied or fetched.
+  const M = 1024 * 1024;
+  const split = coalesceBlockmapPlan({
+    operations: [
+      { type: 'fetch', newOffset: 0, length: 9 * M },
+      { type: 'reuse', oldOffset: 7, newOffset: 9 * M, length: 4 * M + 3 },
+    ],
+  });
+  assert.deepEqual(split.operations, [
+    { type: 'fetch', newOffset: 0, length: 4 * M },
+    { type: 'fetch', newOffset: 4 * M, length: 4 * M },
+    { type: 'fetch', newOffset: 8 * M, length: M },
+    { type: 'reuse', oldOffset: 7, newOffset: 9 * M, length: 4 * M },
+    { type: 'reuse', oldOffset: 7 + 4 * M, newOffset: 13 * M, length: 3 },
+  ]);
+  assert.equal(split.fetchBytes, 9 * M);
+  assert.equal(split.reusedBytes, 4 * M + 3);
+});
+
+test('a coalesced plan rebuilds the new package byte for byte, whatever it merges and splits', () => {
+  let seed = 793;
+  const random = () => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648;
+  for (let round = 0; round < 80; round += 1) {
+    const blockSize = [512, 2048, 20 * 1024, 300 * 1024][round % 4];
+    const count = 12 + Math.floor(random() * 30);
+    const block = (index, salt) => {
+      const buffer = Buffer.alloc(blockSize, (index * 37 + salt * 89) % 251);
+      buffer.write(`block-${index}-${salt}`, 0, 'latin1');
+      return buffer;
+    };
+    const oldChunks = [];
+    const newChunks = [];
+    for (let index = 0; index < count; index += 1) {
+      const same = random() < 0.6;
+      oldChunks.push(same ? block(index, 0) : block(index, 1));
+      newChunks.push(same ? block(index, 0) : block(index, 2));
+    }
+    const oldBytes = Buffer.concat(oldChunks);
+    const newBytes = Buffer.concat(newChunks);
+    const raw = planBlockmapDownload({ oldBlockmap: parseBlockmap(makeBlockmap(oldChunks)), newBlockmap: parseBlockmap(makeBlockmap(newChunks)) });
+    const plan = coalesceBlockmapPlan(raw);
+
+    // From the first byte to the last, each operation where the one before it ends.
+    let at = 0;
+    for (const operation of plan.operations) {
+      assert.equal(operation.newOffset, at, `round ${round}: operations must be contiguous`);
+      assert.ok(operation.length > 0 && operation.length <= 4 * 1024 * 1024, `round ${round}: operation length ${operation.length}`);
+      at += operation.length;
+    }
+    assert.equal(at, newBytes.length);
+    assert.equal(plan.totalBytes, newBytes.length);
+    assert.equal(plan.reusedBytes + plan.fetchBytes, plan.totalBytes);
+    // A gap is never left out: what is copied after coalescing is at most what the raw plan copied.
+    assert.ok(plan.reusedBytes <= raw.reusedBytes, `round ${round}`);
+
+    const rebuilt = Buffer.alloc(newBytes.length);
+    for (const operation of plan.operations) {
+      const source = operation.type === 'reuse'
+        ? oldBytes.subarray(operation.oldOffset, operation.oldOffset + operation.length)
+        : newBytes.subarray(operation.newOffset, operation.newOffset + operation.length);
+      assert.equal(source.length, operation.length, `round ${round}: ${operation.type} ${JSON.stringify(operation)}`);
+      source.copy(rebuilt, operation.newOffset);
+    }
+    assert.deepEqual(rebuilt, newBytes, `round ${round}`);
+  }
+});
+
+test('a differential download fetches its ranges four at a time and asks a dropped one again', async (t) => {
+  const ranges = [];
+  const attempts = new Map();
+  let inFlight = 0;
+  let peak = 0;
+  const { updater, newBytes, newMap } = await differentialDownload(t, {
+    count: 40,
+    blockmapRetryDelaysMs: [1, 5],
+    fetchBuffer: async (url, headers = {}) => {
+      if (url.endsWith('.blockmap')) return newMap;
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setImmediate(resolve));
+      inFlight -= 1;
+      ranges.push(headers.Range);
+      const tries = (attempts.get(headers.Range) ?? 0) + 1;
+      attempts.set(headers.Range, tries);
+      // The fourth block is dropped on each of its first two attempts; the third carries it.
+      if (headers.Range === 'bytes=196608-262143' && tries <= 2) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+      const match = /^bytes=(\d+)-(\d+)$/u.exec(headers.Range);
+      return newBytes.subarray(Number(match[1]), Number(match[2]) + 1);
+    },
+    downloadFile: async () => assert.fail('the differential download should succeed'),
+  });
+  const ready = await updater.downloadUpdate();
+  assert.equal(ready.status, 'ready');
+  assert.equal(peak, 4, 'four ranges are under way at once');
+  assert.equal(new Set(ranges).size, 20, 'each replaced block is one request');
+  assert.equal(ranges.length, 22, 'the dropped range is asked two more times');
+  assert.equal(attempts.get('bytes=196608-262143'), 3);
+  assert.deepEqual(ready.incremental, { reusedBytes: 20 * 64 * 1024, fetchBytes: 20 * 64 * 1024, totalBytes: newBytes.length });
+  assert.deepEqual(readFileSync(ready.downloadedPath), newBytes);
+});
+
+test('a server that refuses a range is not asked for it again: the package is fetched whole at once', async (t) => {
+  const refusals = [
+    ['the whole file for a range', Object.assign(new Error('range not honored'), { code: 'UPDATE_RANGE_UNSUPPORTED' })],
+    ['HTTP 416', Object.assign(new Error('HTTP 416 fetching range'), { code: 'UPDATE_HTTP_ERROR', status: 416 })],
+    ['HTTP 404', Object.assign(new Error('HTTP 404 fetching range'), { code: 'UPDATE_HTTP_ERROR', status: 404 })],
+    ['a response of another length', null],
+  ];
+  for (const [name, refusal] of refusals) {
+    let asked = 0;
+    let fetchedWhole = 0;
+    const { updater, newBytes, newMap } = await differentialDownload(t, {
+      blockmapRetryDelaysMs: [1, 1],
+      fetchBuffer: async (url) => {
+        if (url.endsWith('.blockmap')) return newMap;
+        asked += 1;
+        if (refusal === null) return newBytes.subarray(0, 5);
+        throw refusal;
+      },
+      downloadFile: async (_url, dest) => {
+        fetchedWhole += 1;
+        writeFileSync(dest, newBytes);
+      },
+    });
+    const ready = await updater.downloadUpdate();
+    assert.equal(ready.status, 'ready', name);
+    assert.equal(ready.incremental, null, name);
+    assert.equal(asked, 4, `${name}: one attempt per worker, none retried`);
+    assert.equal(fetchedWhole, 1, name);
+    assert.deepEqual(readFileSync(ready.downloadedPath), newBytes, name);
+  }
+});
+
+test('a range the server cannot serve for the moment is asked again before the package is fetched whole', async (t) => {
+  const asked = [];
+  const { updater, newBytes, newMap } = await differentialDownload(t, {
+    // One range: three replaced blocks in a row.
+    stride: 4,
+    count: 4,
+    blockmapRetryDelaysMs: [1, 1],
+    fetchBuffer: async (url, headers = {}) => {
+      if (url.endsWith('.blockmap')) return newMap;
+      asked.push(headers.Range);
+      throw Object.assign(new Error('HTTP 503 fetching range'), { code: 'UPDATE_HTTP_ERROR', status: 503 });
+    },
+    downloadFile: async (_url, dest) => writeFileSync(dest, newBytes),
+  });
+  const ready = await updater.downloadUpdate();
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.incremental, null);
+  // Asked once, then twice more after a pause, before the package is fetched whole.
+  assert.deepEqual(asked, ['bytes=65536-262143', 'bytes=65536-262143', 'bytes=65536-262143']);
+  assert.deepEqual(readFileSync(ready.downloadedPath), newBytes);
+});
+
+test('a differential download that would fetch most of the package is not started', async (t) => {
+  const blockmapRequests = [];
+  let rangeRequests = 0;
+  // One block of twenty stays: 95% would be fetched.
+  const { updater, newBytes, newMap, dir } = await differentialDownload(t, {
+    stride: 20,
+    count: 20,
+    fetchBuffer: async (url) => {
+      if (!url.endsWith('.blockmap')) rangeRequests += 1;
+      blockmapRequests.push(url);
+      return newMap;
+    },
+    downloadFile: async (_url, dest) => writeFileSync(dest, newBytes),
+  });
+  const ready = await updater.downloadUpdate();
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.incremental, null);
+  assert.equal(rangeRequests, 0);
+  // The blockmap read to plan the download is the one kept for the next; it is not fetched twice.
+  assert.equal(blockmapRequests.length, 1);
+  assert.equal(existsSync(join(dir, 'cache', 'baseline.json')), true);
+});
+
+test('a range the server answers with the whole file is dropped unread', async (t) => {
+  const pulls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).endsWith('.blockmap')) return new Response(newMap);
+    pulls.push('asked');
+    let sent = 0;
+    // The whole package, in pieces, where one range was asked for.
+    return new Response(new ReadableStream({
+      pull(controller) {
+        pulls.push('chunk');
+        controller.enqueue(newBytes.subarray(sent, sent + 64 * 1024));
+        sent += 64 * 1024;
+        if (sent >= newBytes.length) controller.close();
+      },
+      cancel() {
+        pulls.push('cancelled');
+      },
+    }), { status: 200 });
+  });
+  const { updater, newBytes, newMap } = await differentialDownload(t, { fetchBuffer: undefined, downloadFile: async (_url, dest) => writeFileSync(dest, newBytes) });
+  const ready = await updater.downloadUpdate();
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.incremental, null);
+  assert.equal(pulls.filter((entry) => entry === 'asked').length, 4);
+  assert.equal(pulls.filter((entry) => entry === 'cancelled').length, 4, 'each such answer is cancelled');
+  assert.ok(pulls.filter((entry) => entry === 'chunk').length < 16, 'and not read');
+});
+
+test('an interrupted full download keeps its bytes, and the next run continues from them', async (t) => {
+  const payload = packageBytes(1000);
+  const server = packageServer({ bytes: payload });
+  const { run, target } = await desktopDownload(t, server, { payload });
+  const part = `${target}.part`;
+
+  // The connection drops 400 bytes in, once some of them are on disk.
+  server.limit.at = 400;
+  const dropped = await droppedAfter((await run()).downloadUpdate(), server, part);
+  assert.equal(dropped.status, 'error');
+  assert.equal(existsSync(target), false, 'nothing unverified reaches the package');
+  const kept = statSync(part).size;
+  assert.ok(kept > 0 && kept <= 400, `kept ${kept}`);
+  assert.deepEqual(JSON.parse(readFileSync(`${part}.json`, 'utf8')), {
+    version: '0.2.0', sha512: sha512Base64(payload), etag: '"release-1"', acceptRanges: true, totalBytes: 1000,
+  });
+
+  // The next run of the application: it asks for the rest, and only the verified package reaches the target.
+  const second = await run();
+  const ready = await second.downloadUpdate();
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.incremental, null);
+  assert.deepEqual(askedHeaders(server), [{}, { Range: `bytes=${kept}-`, 'If-Range': '"release-1"' }]);
+  assert.deepEqual(readFileSync(ready.downloadedPath), payload);
+  assert.equal(existsSync(part), false);
+  assert.equal(existsSync(`${part}.json`), false);
+
+  // An answer that ends cleanly before its promised length is kept just the same.
+  const other = packageServer({ bytes: payload });
+  const next = await desktopDownload(t, other, { payload });
+  const third = await next.run();
+  Object.assign(other.limit, { at: 400, abrupt: false });
+  const short = await third.downloadUpdate();
+  assert.equal(short.status, 'error');
+  assert.equal(short.error.code, 'UPDATE_DOWNLOAD_INCOMPLETE');
+  assert.equal(statSync(`${next.target}.part`).size, 400);
+  Object.assign(other.limit, { at: null, abrupt: true });
+  assert.equal((await (await next.run()).downloadUpdate()).status, 'ready');
+  assert.deepEqual(askedHeaders(other), [{}, { Range: 'bytes=400-', 'If-Range': '"release-1"' }]);
+});
+
+test('kept bytes are continued only on the server’s terms; otherwise the package is fetched whole again', async (t) => {
+  const cases = [
+    ['entity-tag and ranges', {}, {}, (kept) => [{}, { Range: `bytes=${kept}-`, 'If-Range': '"release-1"' }]],
+    ['no entity-tag, ranges offered', { etag: null }, {}, (kept) => [{}, { Range: `bytes=${kept}-` }]],
+    ['no entity-tag, ranges not offered', { etag: null, ranges: false }, {}, () => [{}, {}]],
+    ['ranges no longer honored', {}, { ranges: false }, (kept) => [{}, { Range: `bytes=${kept}-`, 'If-Range': '"release-1"' }]],
+    ['range refused with 416', {}, { refuse: true }, (kept) => [{}, { Range: `bytes=${kept}-`, 'If-Range': '"release-1"' }, {}]],
+    ['another release under the same name', {}, { etag: '"release-2"' }, (kept) => [{}, { Range: `bytes=${kept}-`, 'If-Range': '"release-1"' }]],
+  ];
+  for (const [name, first, later, expected] of cases) {
+    const payload = packageBytes(1000);
+    const server = packageServer({ bytes: payload, ...first });
+    const { run, target } = await desktopDownload(t, server, { payload });
+    server.limit.at = 400;
+    assert.equal((await droppedAfter((await run()).downloadUpdate(), server, `${target}.part`)).status, 'error', name);
+    const kept = statSync(`${target}.part`).size;
+    Object.assign(server.settings, later);
+    const ready = await (await run()).downloadUpdate();
+    assert.equal(ready.status, 'ready', name);
+    assert.deepEqual(askedHeaders(server), expected(kept), name);
+    assert.deepEqual(readFileSync(ready.downloadedPath), payload, name);
+    assert.equal(existsSync(`${target}.part`), false, name);
+    assert.equal(existsSync(`${target}.part.json`), false, name);
+  }
+});
+
+test('continued bytes that do not add up are dropped, and the package is fetched again from the first byte', async (t) => {
+  const payload = packageBytes(1000);
+  // The manifest describes what the server serves now; the kept bytes are of what it served before.
+  const server = packageServer({ bytes: Buffer.concat([packageBytes(400, 9), payload.subarray(400)]) });
+  const { run, target } = await desktopDownload(t, server, { payload });
+  server.limit.at = 400;
+  await droppedAfter((await run()).downloadUpdate(), server, `${target}.part`);
+  const kept = statSync(`${target}.part`).size;
+  server.settings.bytes = payload;
+  const ready = await (await run()).downloadUpdate();
+  assert.equal(ready.status, 'ready');
+  assert.deepEqual(askedHeaders(server), [{}, { Range: `bytes=${kept}-`, 'If-Range': '"release-1"' }, {}]);
+  assert.deepEqual(readFileSync(ready.downloadedPath), payload);
+  assert.equal(existsSync(`${target}.part`), false);
+});
+
+test('a package that does not verify is dropped and not asked for again', async (t) => {
+  const payload = packageBytes(1000);
+  const server = packageServer({ bytes: packageBytes(1000, 5) });
+  const { run, target } = await desktopDownload(t, server, { payload });
+  const failed = await (await run()).downloadUpdate();
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.error.code, 'UPDATE_CHECKSUM_MISMATCH');
+  assert.equal(server.requests.length, 1);
+  assert.equal(existsSync(target), false);
+  assert.equal(existsSync(`${target}.part`), false);
+  assert.equal(existsSync(`${target}.part.json`), false);
+});
+
+test('kept bytes that are not this package’s are dropped before anything is asked', async (t) => {
+  const payload = packageBytes(1000);
+  const elsewhere = packageBytes(1000, 5);
+  const note = { version: '0.2.0', sha512: sha512Base64(payload), etag: '"release-1"', acceptRanges: true, totalBytes: 1000 };
+  const cases = [
+    ['of another version', (part) => writeFileSync(`${part}.json`, JSON.stringify({ ...note, version: '9.9.9' }))],
+    ['of another package', (part) => writeFileSync(`${part}.json`, JSON.stringify({ ...note, sha512: sha512Base64(elsewhere) }))],
+    ['longer than the package', () => {}],
+    ['with a note that cannot be read', (part) => writeFileSync(`${part}.json`, '{ not json')],
+    ['with no note', (part) => rmSync(`${part}.json`)],
+    ['a link to another file', (part, target) => { rmSync(part); symlinkSync(`${target}-elsewhere`, part); }],
+  ];
+  let index = 0;
+  for (const [name, spoil] of cases) {
+    const server = packageServer({ bytes: payload });
+    const { run, cacheDir, target } = await desktopDownload(t, server, { payload });
+    const part = `${target}.part`;
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(part, name === 'longer than the package' ? Buffer.alloc(1001) : payload.subarray(0, 400));
+    writeFileSync(`${part}.json`, JSON.stringify(note));
+    writeFileSync(`${target}-elsewhere`, 'a file of someone else');
+    spoil(part, target);
+    const ready = await (await run()).downloadUpdate();
+    assert.equal(ready.status, 'ready', name);
+    assert.deepEqual(askedHeaders(server), [{}], `${index++} ${name}: the package is asked for whole, once`);
+    assert.deepEqual(readFileSync(ready.downloadedPath), payload, name);
+    assert.equal(existsSync(part), false, name);
+    assert.equal(existsSync(`${part}.json`), false, name);
+    assert.equal(readFileSync(`${target}-elsewhere`, 'utf8'), 'a file of someone else', name);
+  }
+});
+
+test('kept bytes that are already the whole package are verified where they are, without asking the server', async (t) => {
+  const payload = packageBytes(1000);
+  const server = packageServer({ bytes: payload });
+  const { run, cacheDir, target } = await desktopDownload(t, server, { payload });
+  mkdirSync(cacheDir, { recursive: true });
+  writeFileSync(`${target}.part`, payload);
+  writeFileSync(`${target}.part.json`, JSON.stringify({ version: '0.2.0', sha512: sha512Base64(payload), etag: '"release-1"', acceptRanges: true, totalBytes: 1000 }));
+  const ready = await (await run()).downloadUpdate();
+  assert.equal(ready.status, 'ready');
+  assert.equal(server.requests.length, 0);
+  assert.deepEqual(readFileSync(ready.downloadedPath), payload);
+  assert.equal(existsSync(`${target}.part`), false);
+  assert.equal(existsSync(`${target}.part.json`), false);
+});
+
+// The server falls silent on purpose: a download that cannot be ended would never answer, so the case is bounded.
+test('a download ended by the user keeps its bytes and leaves the update available to be asked for again', { timeout: 20_000 }, async (t) => {
+  const payload = packageBytes(1000);
+  const server = packageServer({ bytes: payload });
+  const { run, target } = await desktopDownload(t, server, { payload });
+  const part = `${target}.part`;
+  const updater = await run();
+  // The server falls silent after 300 bytes; the download is ended once some of them are on disk.
+  Object.assign(server.limit, { at: 300, silent: true });
+  const downloading = updater.downloadUpdate();
+  await writtenAtLeast(part);
+  updater.cancelDownload();
+  await assert.rejects(ending(downloading), { code: 'UPDATE_DOWNLOAD_CANCELLED' });
+  assert.equal(updater.getState().status, 'available');
+  assert.equal(existsSync(target), false);
+  const kept = statSync(part).size;
+  assert.ok(kept > 0 && kept <= 300, `kept ${kept}`);
+
+  // Asking again continues from what was kept.
+  Object.assign(server.limit, { at: null, silent: false });
+  const ready = await updater.downloadUpdate();
+  assert.equal(ready.status, 'ready');
+  assert.deepEqual(askedHeaders(server), [{}, { Range: `bytes=${kept}-`, 'If-Range': '"release-1"' }]);
+  assert.deepEqual(readFileSync(ready.downloadedPath), payload);
+
+  // The signal of the caller ends a download the same way; with none under way there is nothing to end.
+  updater.cancelDownload();
+  assert.equal(updater.getState().status, 'ready');
+  const leaving = new AbortController();
+  const silent = packageServer({ bytes: payload });
+  const other = await desktopDownload(t, silent, { payload });
+  Object.assign(silent.limit, { at: 300, silent: true });
+  const last = await other.run();
+  const ended = last.downloadUpdate({ signal: leaving.signal });
+  await writtenAtLeast(`${other.target}.part`);
+  leaving.abort();
+  await assert.rejects(ending(ended), { code: 'UPDATE_DOWNLOAD_CANCELLED' });
+  assert.equal(last.getState().status, 'available');
+});
+
+test('a download that runs out of disk drops the bytes it kept, as one refused for lack of space does', async (t) => {
+  const payload = packageBytes(1000);
+  const full = [Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }), null];
+  for (const [index, failure] of full.entries()) {
+    const cacheDir = tempDir(t);
+    const target = join(cacheDir, 'app-0.2.0.dmg');
+    writeFileSync(`${target}.part`, payload.subarray(0, 400));
+    writeFileSync(`${target}.part.json`, JSON.stringify({ version: '0.2.0', sha512: sha512Base64(payload), etag: '"release-1"', acceptRanges: true, totalBytes: 1000 }));
+    const updater = createUpdater({
+      currentVersion: '0.1.0', platform: 'darwin', cacheDir,
+      feedUrl: 'https://update.corp.example/desktop',
+      fetchText: async () => dmgManifest(payload),
+      ...(failure === null ? { checkDiskSpace: async () => ({ bavail: 1, bsize: 512 }) } : {}),
+      downloadFile: async () => { throw failure ?? new Error('the space was not checked first'); },
+    });
+    await updater.checkForUpdates();
+    const failed = await updater.downloadUpdate();
+    assert.equal(failed.status, 'error');
+    assert.equal(failed.error.code, failure === null ? 'UPDATE_DISK_SPACE_LOW' : 'ENOSPC', String(index));
+    assert.equal(existsSync(`${target}.part`), false, String(index));
+    assert.equal(existsSync(`${target}.part.json`), false, String(index));
+  }
+});
+
+test('pruning removes what interrupted downloads left of other packages, and nothing else', async (t) => {
+  const payload = packageBytes(1000);
+  const server = packageServer({ bytes: payload });
+  const { run, cacheDir } = await desktopDownload(t, server, { payload });
+  mkdirSync(cacheDir, { recursive: true });
+  for (const name of ['app-0.1.0.dmg.part', 'app-0.1.0.dmg.part.json', 'app-0.2.0.dmg.part.json.tmp', 'notice.json', 'baseline.json']) {
+    writeFileSync(join(cacheDir, name), '{}');
+  }
+  assert.equal((await (await run()).downloadUpdate()).status, 'ready');
+  assert.deepEqual(readdirSync(cacheDir).sort(), ['app-0.2.0.dmg', 'baseline.json', 'notice.json']);
+
+  // A check that finds nothing to update prunes the same way.
+  const idle = createUpdater({
+    currentVersion: '0.2.0', platform: 'darwin', cacheDir,
+    feedUrl: 'https://update.corp.example/desktop',
+    fetchText: async () => dmgManifest(payload),
+    downloadFile: async () => assert.fail('nothing to download'),
+  });
+  writeFileSync(join(cacheDir, 'app-0.3.0.dmg.part'), 'left by a withdrawn release');
+  writeFileSync(join(cacheDir, 'app-0.3.0.dmg.part.json'), '{}');
+  assert.equal((await idle.checkForUpdates()).status, 'idle');
+  // Up to date, the cache keeps only what a later differential download can start from.
+  assert.deepEqual(readdirSync(cacheDir).sort(), ['baseline.json', 'notice.json']);
+});
+
+test('a leftover beside a package that is already in place and verified goes with the next download', async (t) => {
+  const payload = packageBytes(1000);
+  const server = packageServer({ bytes: payload });
+  const { run, cacheDir, target } = await desktopDownload(t, server, { payload });
+  mkdirSync(cacheDir, { recursive: true });
+  writeFileSync(target, payload);
+  writeFileSync(`${target}.part`, payload.subarray(0, 400));
+  writeFileSync(`${target}.part.json`, '{}');
+  const ready = await (await run()).downloadUpdate();
+  assert.equal(ready.status, 'ready');
+  assert.equal(server.requests.length, 0);
+  assert.equal(existsSync(`${target}.part`), false);
+  assert.equal(existsSync(`${target}.part.json`), false);
+});
+
+/** Rates are fractions of a second away from round; what is asserted is the rate, not its last bit. */
+const wholeRates = (events) => events.map((event) => ({ ...event, bytesPerSecond: event.bytesPerSecond === null ? null : Math.round(event.bytesPerSecond) }));
+
+test('download progress is reported first and last, at most every 200 ms in between, with the rate of the wire', async (t) => {
+  let clock = 0;
+  const payload = packageBytes(1000);
+  const events = [];
+  const updater = createUpdater({
+    currentVersion: '0.1.0', platform: 'darwin', cacheDir: tempDir(t), now: () => clock,
+    feedUrl: 'https://update.corp.example/desktop',
+    fetchText: async () => dmgManifest(payload),
+    // A download of the caller's own, told step by step: the clock, then the bytes that arrived.
+    downloadFile: async (_url, dest, { onProgress } = {}) => {
+      for (const [at, bytes] of [[100, 100], [200, 100], [350, 100], [400, 200], [3000, 100], [5000, 200], [5200, 200]]) {
+        clock = at;
+        onProgress(bytes, 1000);
+      }
+      writeFileSync(dest, payload);
+    },
+  });
+  await updater.checkForUpdates();
+  const ready = await updater.downloadUpdate({ onProgress: (event) => events.push(event) });
+  assert.equal(ready.status, 'ready');
+  const shape = { phase: 'downloading', totalBytes: 1000, incremental: false };
+  assert.deepEqual(wholeRates(events), [
+    { ...shape, percent: 0, transferredBytes: 0, bytesPerSecond: null },
+    { ...shape, percent: 20, transferredBytes: 200, bytesPerSecond: 1000 },
+    { ...shape, percent: 50, transferredBytes: 500, bytesPerSecond: 1250 },
+    { ...shape, percent: 60, transferredBytes: 600, bytesPerSecond: 200 },
+    { ...shape, percent: 80, transferredBytes: 800, bytesPerSecond: 160 },
+    // Five seconds on, the first seconds are no longer part of the rate.
+    { ...shape, percent: 100, transferredBytes: 1000, bytesPerSecond: 200 },
+    { ...shape, percent: 100, transferredBytes: 1000, bytesPerSecond: 200 },
+    { phase: 'verifying', percent: 100, transferredBytes: 1000, totalBytes: 1000, bytesPerSecond: null, incremental: false },
+  ]);
+});
+
+test('a differential download counts the reused bytes as progress, and only the fetched bytes as rate', async (t) => {
+  let clock = 0;
+  const events = [];
+  const { updater, newBytes, newMap } = await differentialDownload(t, {
+    count: 8,
+    now: () => clock,
+    fetchBuffer: async (url, headers = {}, { onProgress } = {}) => {
+      if (url.endsWith('.blockmap')) return newMap;
+      clock += 400;
+      onProgress(64 * 1024);
+      const match = /^bytes=(\d+)-(\d+)$/u.exec(headers.Range);
+      return newBytes.subarray(Number(match[1]), Number(match[2]) + 1);
+    },
+    downloadFile: async () => assert.fail('the differential download should succeed'),
+  });
+  const ready = await updater.downloadUpdate({ onProgress: (event) => events.push(event) });
+  assert.equal(ready.status, 'ready');
+  const totalBytes = 8 * 64 * 1024;
+  const half = { phase: 'downloading', percent: 50, transferredBytes: totalBytes / 2, totalBytes, bytesPerSecond: 163_840, incremental: true };
+  assert.deepEqual(wholeRates(events), [
+    { phase: 'downloading', percent: 0, transferredBytes: 0, totalBytes, bytesPerSecond: null, incremental: true },
+    half, half, half, half,
+    { phase: 'downloading', percent: 100, transferredBytes: totalBytes, totalBytes, bytesPerSecond: 163_840, incremental: true },
+    { phase: 'verifying', percent: 100, transferredBytes: totalBytes, totalBytes, bytesPerSecond: null, incremental: true },
+  ]);
+});
+
+test('a download of unknown length reports no percentage, and a reader that throws is no failure of the download', async (t) => {
+  const payload = packageBytes(1000);
+  const events = [];
+  const server = packageServer({ bytes: payload, length: false });
+  const { run } = await desktopDownload(t, server, { payload, manifest: dmgManifest(payload, { size: false }) });
+  const ready = await (await run()).downloadUpdate({ onProgress: (event) => events.push(event) });
+  assert.equal(ready.status, 'ready');
+  assert.ok(events.length >= 3);
+  for (const event of events) {
+    assert.equal(event.percent, null);
+    assert.equal(event.totalBytes, null);
+  }
+  let transferred = 0;
+  for (const event of events) {
+    assert.ok(event.transferredBytes >= transferred);
+    transferred = event.transferredBytes;
+  }
+  assert.equal(events.at(-2).transferredBytes, 1000);
+  assert.equal(events.at(-1).phase, 'verifying');
+
+  const throwing = packageServer({ bytes: payload });
+  const other = await desktopDownload(t, throwing, { payload });
+  const still = await (await other.run()).downloadUpdate({ onProgress: () => { throw new Error('nobody is listening'); } });
+  assert.equal(still.status, 'ready');
+});
+
+test('releaseNotes is read from YAML and JSON as plain text within its limits, and stays outside the signature', async (t) => {
+  const head = ['version: 0.2.1', 'path: setup.exe', 'sha512: abc=='];
+  const yaml = (...lines) => parseUpdateManifest([...head, ...lines].join('\n'), 'win32').releaseNotes;
+  assert.equal(yaml(), undefined, 'a manifest without a summary');
+  assert.equal(yaml("releaseNotes: '修复登录后偶发退出'"), '修复登录后偶发退出');
+  assert.equal(yaml('releaseNotes: 修复登录后偶发退出'), '修复登录后偶发退出');
+  assert.equal(yaml('releaseNotes: "启动更快   了"'), '启动更快 了');
+  assert.equal(yaml('releaseNotes: |', '  修复登录', '', '  启动更快了', 'releaseDate: 2026-12-08'), '修复登录\n启动更快了');
+  assert.equal(yaml('releaseNotes: >-', '  修复登录', '', '  启动更快了', 'forceUpdate: true'), '修复登录\n启动更快了');
+  assert.equal(yaml('releaseNotes:', '  - 修复登录', '  - "启动更快"', 'minSupportedVersion: 0.2.0'), '修复登录\n启动更快');
+  // `#` is text inside a summary.
+  assert.equal(yaml('releaseNotes: |', '  #12 修复登录'), '#12 修复登录');
+  // The summary is cut to six lines and 500 characters, on character boundaries.
+  assert.equal(yaml('releaseNotes:', ...Array.from({ length: 9 }, (_, index) => `  - 第 ${index + 1} 条`)), ['第 1 条', '第 2 条', '第 3 条', '第 4 条', '第 5 条', '第 6 条'].join('\n'));
+  assert.equal(yaml(`releaseNotes: ${'甲'.repeat(600)}`).length, 500);
+  assert.equal(Array.from(yaml(`releaseNotes: ${'😀'.repeat(501)}`)).length, 500);
+  // Markup is refused whole; a comparison sign is not markup.
+  assert.equal(yaml('releaseNotes: <b>更快</b>'), undefined);
+  assert.equal(yaml('releaseNotes: |', '  修复登录', '  <script>alert(1)</script>'), undefined);
+  assert.equal(yaml('releaseNotes: a < b'), 'a < b');
+  // Control and format characters are dropped.
+  assert.equal(yaml('releaseNotes: "a\u0000b\u202ec\u200bd"'), 'abcd');
+  assert.equal(yaml('releaseNotes: ""'), undefined);
+  assert.equal(yaml('releaseNotes:'), undefined);
+
+  const json = (releaseNotes) => parseUpdateManifest(JSON.stringify({ version: '0.2.1', path: 'app.deb', sha512: 'abc==', releaseNotes }), 'linux').releaseNotes;
+  assert.equal(json('修复登录'), '修复登录');
+  assert.equal(json(['修复登录', '  启动更快  ']), '修复登录\n启动更快');
+  for (const empty of [undefined, null, '', '  ', [], 42, { html: '<b>x</b>' }, ['<img src=x>'], ['\u0000']]) {
+    assert.equal(json(empty), undefined, JSON.stringify(empty));
+  }
+
+  // The summary reaches the shell with the rest of what the feed offers.
+  const updater = createUpdater({
+    currentVersion: '0.1.0', platform: 'darwin', cacheDir: tempDir(t), feedUrl: 'https://update.corp.example/desktop',
+    fetchText: async () => ['version: 0.2.1', 'path: app.dmg', 'sha512: abc==', 'releaseNotes: |', '  修复登录'].join('\n'),
+  });
+  assert.equal((await updater.checkForUpdates()).available.releaseNotes, '修复登录');
+
+  // A signature issued before a summary was added still verifies: the summary is not what is signed.
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const signed = parseUpdateManifest(head.join('\n'), 'win32');
+  const withSummary = parseUpdateManifest([...head, 'releaseNotes: 修复登录'].join('\n'), 'win32');
+  const signatureText = cryptoSign(null, Buffer.from(manifestSigningPayload({ platform: 'win32', channel: 'stable', manifest: signed }), 'utf8'), privateKey).toString('base64');
+  assert.equal(manifestSigningPayload({ platform: 'win32', channel: 'stable', manifest: withSummary }), manifestSigningPayload({ platform: 'win32', channel: 'stable', manifest: signed }));
+  assert.equal(verifyManifestSignature({ publicKey: publicKey.export({ type: 'spki', format: 'pem' }).toString(), signatureText, platform: 'win32', channel: 'stable', manifest: withSummary }), true);
 });
