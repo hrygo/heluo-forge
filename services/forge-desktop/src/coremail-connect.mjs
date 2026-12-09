@@ -2,25 +2,18 @@ import { isCoremailConnectTarget, parseWebTarget } from './navigation.mjs';
 import { themeBackgroundColor } from './window-chrome.mjs';
 
 const TITLE = '连接企业邮箱';
-const DEFAULT_WIDTH = 560;
-const DEFAULT_HEIGHT = 640;
-const MIN_WIDTH = 440;
-const MIN_HEIGHT = 480;
-const PARTITION = 'heluo-coremail-connect';
-
 const WEB_PREFERENCES = Object.freeze({
   contextIsolation: true,
   sandbox: true,
   nodeIntegration: false,
   webSecurity: true,
   devTools: false,
-  partition: PARTITION,
+  partition: 'heluo-coremail-connect',
 });
 
 function isAllowedConnectNavigation(targetUrl, expectedOrigin) {
   const parsed = parseWebTarget(targetUrl);
-  if (parsed === null) return false;
-  return parsed.origin === expectedOrigin && parsed.pathname === '/coremail/connect';
+  return parsed !== null && parsed.origin === expectedOrigin && parsed.pathname === '/coremail/connect';
 }
 
 export function createDesktopCoremailConnect(electron, options = {}) {
@@ -44,8 +37,7 @@ export function createDesktopCoremailConnect(electron, options = {}) {
       onEvent({ type: 'rejected', reason: 'invalid-target' });
       return false;
     }
-    const parsed = new URL(url);
-    const expectedOrigin = parsed.origin;
+    const expectedOrigin = new URL(url).origin;
 
     if (active !== null && !active.window.isDestroyed()) {
       if (active.url === url) {
@@ -56,13 +48,14 @@ export function createDesktopCoremailConnect(electron, options = {}) {
       closeActive('superseded');
     }
 
+    const hasOwner = Boolean(owner && !owner.isDestroyed?.());
     const window = new BrowserWindow({
-      parent: owner && !owner.isDestroyed?.() ? owner : undefined,
-      modal: Boolean(owner && !owner.isDestroyed?.() && platform !== 'linux'),
-      width: DEFAULT_WIDTH,
-      height: DEFAULT_HEIGHT,
-      minWidth: MIN_WIDTH,
-      minHeight: MIN_HEIGHT,
+      parent: hasOwner ? owner : undefined,
+      modal: hasOwner && platform !== 'linux',
+      width: 560,
+      height: 640,
+      minWidth: 440,
+      minHeight: 480,
       show: false,
       title: TITLE,
       autoHideMenuBar: true,
@@ -73,18 +66,14 @@ export function createDesktopCoremailConnect(electron, options = {}) {
     active = { window, url, origin: expectedOrigin };
     const { webContents } = window;
     webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    webContents.on('will-navigate', (event, nextUrl) => {
-      if (!isAllowedConnectNavigation(nextUrl, expectedOrigin)) {
-        event.preventDefault();
-        onEvent({ type: 'navigation-blocked' });
-      }
-    });
-    webContents.on('will-redirect', (event, nextUrl) => {
-      if (!isAllowedConnectNavigation(nextUrl, expectedOrigin)) {
-        event.preventDefault();
-        onEvent({ type: 'redirect-blocked' });
-      }
-    });
+    for (const [eventName, type] of [['will-navigate', 'navigation-blocked'], ['will-redirect', 'redirect-blocked']]) {
+      webContents.on(eventName, (event, nextUrl) => {
+        if (!isAllowedConnectNavigation(nextUrl, expectedOrigin)) {
+          event.preventDefault();
+          onEvent({ type });
+        }
+      });
+    }
     webContents.on('did-navigate-in-page', (_event, nextUrl, isMainFrame) => {
       if (!isMainFrame || active?.window !== window) return;
       const parsedNext = parseWebTarget(nextUrl);
@@ -95,9 +84,7 @@ export function createDesktopCoremailConnect(electron, options = {}) {
       }
     });
     window.once('ready-to-show', () => {
-      if (active?.window === window && !window.isDestroyed()) {
-        window.show();
-      }
+      if (active?.window === window && !window.isDestroyed()) window.show();
     });
     window.on('closed', () => {
       if (active?.window === window) {
@@ -113,9 +100,5 @@ export function createDesktopCoremailConnect(electron, options = {}) {
     return true;
   }
 
-  function cancel() {
-    closeActive('cancelled');
-  }
-
-  return { open, cancel };
+  return { open, cancel: () => closeActive('cancelled') };
 }
