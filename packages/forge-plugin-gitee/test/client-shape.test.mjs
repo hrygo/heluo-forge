@@ -240,6 +240,15 @@ test('AC-13/AC-16: apply 用两段式 inject 注册 settings.section（id gitee 
  * 2. 文案与词表                                                              *
  * ------------------------------------------------------------------------- */
 
+/** 用中文文案表做插值，供界面文案断言使用（缺键回落为键名）。 */
+function zhTranslate() {
+  const zh = copyTables().zh;
+  return (key, values) => {
+    const template = zh[key] ?? key;
+    return values === undefined ? template : template.replace(/\{(\w+)\}/gu, (_, name) => String(values[name] ?? ''));
+  };
+}
+
 /** 从源码里取出 zh / en 两个扁平对象（factory 内部常量，不导出）。 */
 function copyTables() {
   const zhStart = SOURCE.indexOf('const zh = {');
@@ -583,9 +592,10 @@ async function mountGitee({ post, translate, get }) {
 }
 
 /** 让 cliPath 进入编辑态并填上本次要提交的草稿，返回最新树。 */
-async function stageCliPath(mount, nextPath) {
+async function stageCliPath(mount, nextPath, translate = null) {
   let tree = mount.render();
-  const manual = findButton(tree, 'card.action.manual');
+  const label = translate === null ? 'card.action.manual' : translate('card.action.manual');
+  const manual = findButton(tree, label);
   assert.ok(manual !== undefined, 'cliPath 行要有「手动指定」');
   manual.props.onClick();
   tree = mount.render();
@@ -747,7 +757,7 @@ test('保存途中刷新：旧保存回包不得覆盖刚读回来的快照', as
     },
   });
   try {
-    let tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next');
+    const tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next');
     findButton(tree, 'action.save').props.onClick(); // POST 挂起
     findButton(mount.render(), 'action.refresh').props.onClick(); // 刷新换代
     await tick();
@@ -756,6 +766,34 @@ test('保存途中刷新：旧保存回包不得覆盖刚读回来的快照', as
     const text = flatten(mount.render()).join('\n');
     assert.ok(text.includes('/opt/refreshed/gh'), '应保留刷新读回的值');
     assert.ok(!text.includes('/opt/stale/gh'), '旧保存回包不得覆盖新快照');
+  } finally {
+    mount.teardown();
+  }
+});
+
+test('保存后回执带启动结论：已就绪给版本，失败给自然语言原因（#754）', async () => {
+  const translate = zhTranslate();
+  const mount = await mountGitee({
+    translate,
+    post: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        applied: { ok: true },
+        selfcheck: { contract: 1, ok: true, started: true, reason: 'ok', exitCode: 0, durationMs: 8, argv: '--version', output: 'gh version 2.40.0' },
+        snapshot: SNAPSHOT,
+      }),
+    }),
+  });
+  try {
+    const tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next', translate);
+    findButton(tree, translate('action.save')).props.onClick();
+    await tick();
+    const text = flatten(mount.render()).join('\n');
+    assert.ok(text.includes('已就绪'), '保存后要直接说“已就绪”');
+    assert.ok(text.includes('gh version 2.40.0'), '就绪时带上版本输出');
+    assert.ok(text.includes('启动'), '回执要有「启动」这一行');
   } finally {
     mount.teardown();
   }
@@ -783,5 +821,35 @@ test('保存途中卸载：迟到的保存回包不得再更新状态', async ()
     assert.equal(runtime.stateSnapshot(), before, '卸载后到达的回包不得写状态');
   } finally {
     mount.teardown();
+  }
+});
+
+test('自检失败按原因给不同文案，不暴露 stderr 明细（#754）', async () => {
+  const reasons = ['no-entry', 'not-spawnable', 'spawn-failed', 'timed-out', 'nonzero-exit'];
+  const expected = ['未解析到', '包装脚本', '起不来', '8 秒', '非零退出'];
+  for (const [index, reason] of reasons.entries()) {
+    const translate = zhTranslate();
+    const mount = await mountGitee({
+      translate,
+      post: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          applied: { ok: true },
+          selfcheck: { contract: 1, ok: false, started: false, reason, exitCode: null, durationMs: 0, argv: '--version', output: '' },
+          snapshot: SNAPSHOT,
+        }),
+      }),
+    });
+    try {
+      const tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next', translate);
+      findButton(tree, translate('action.save')).props.onClick();
+      await tick();
+      const text = flatten(mount.render()).join('\n');
+      assert.ok(text.includes(expected[index]), `${reason} 要有对应文案`);
+    } finally {
+      mount.teardown();
+    }
   }
 });

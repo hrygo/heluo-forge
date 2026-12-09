@@ -219,6 +219,13 @@ window.__ModuleLoader__.load({
       'action.refresh': '刷新',
       'receipt.save': '保存',
       'receipt.applied': '应用',
+      'receipt.check': '启动',
+      'save.check.ok': '已就绪 · {version}',
+      'save.check.noEntry': '无法启动 · 未解析到可执行的 Gitee CLI',
+      'save.check.notSpawnable': '无法启动 · 该路径是包装脚本，不能直接执行',
+      'save.check.spawnFailed': '无法启动 · 程序起不来（检查路径与权限）',
+      'save.check.timedOut': '无法启动 · 8 秒内没有响应',
+      'save.check.nonzeroExit': '无法启动 · 版本命令非零退出',
       'save.untouched': '未改动',
       'save.saved': '已保存',
       'save.applied': '运行时已应用',
@@ -310,6 +317,13 @@ window.__ModuleLoader__.load({
       'action.refresh': 'Refresh',
       'receipt.save': 'Save',
       'receipt.applied': 'Apply',
+      'receipt.check': 'Startup',
+      'save.check.ok': 'Ready · {version}',
+      'save.check.noEntry': 'Cannot start · no executable Gitee CLI resolved',
+      'save.check.notSpawnable': 'Cannot start · the path is a wrapper script, not directly executable',
+      'save.check.spawnFailed': 'Cannot start · the program failed to launch (check path and permissions)',
+      'save.check.timedOut': 'Cannot start · no response within 8s',
+      'save.check.nonzeroExit': 'Cannot start · the version command exited non-zero',
       'save.untouched': 'No changes',
       'save.saved': 'Saved',
       'save.applied': 'Applied at runtime',
@@ -476,7 +490,7 @@ window.__ModuleLoader__.load({
       const [reading, setReading] = React.useState({ mode: 'loading', snapshot: null, reason: null });
       const [staged, setStaged] = React.useState({});
       const [errors, setErrors] = React.useState({});
-      const [saving, setSaving] = React.useState({ state: 'idle', at: null, applied: null });
+      const [saving, setSaving] = React.useState({ state: 'idle', at: null, applied: null, selfcheck: null });
       const [editing, setEditing] = React.useState({});
       const [notice, setNotice] = React.useState(null);
       const mounted = React.useRef(true);
@@ -731,6 +745,7 @@ window.__ModuleLoader__.load({
             state: applied !== null && applied.ok === false ? 'saved-not-applied' : 'saved',
             at: new Date().toISOString(),
             applied,
+            selfcheck: body.selfcheck ?? null,
           });
         } catch {
           if (epoch !== sessionEpoch.current || !mounted.current) return;
@@ -1280,8 +1295,24 @@ window.__ModuleLoader__.load({
           : { text: t('save.notApplied', { reason: saving.applied.reason ?? '' }), error: true };
       }
 
-      if (saved === null && applied === null) return null;
-      return { saved, applied, check: null };
+      let check = null;
+      const report = saving.selfcheck;
+      if (report !== null && report !== undefined && typeof report === 'object') {
+        const reason = typeof report.reason === 'string' ? report.reason : 'spawn-failed';
+        const keyOf = {
+          ok: 'save.check.ok',
+          'no-entry': 'save.check.noEntry',
+          'not-spawnable': 'save.check.notSpawnable',
+          'spawn-failed': 'save.check.spawnFailed',
+          'timed-out': 'save.check.timedOut',
+          'nonzero-exit': 'save.check.nonzeroExit',
+        }[reason] ?? 'save.check.spawnFailed';
+        const version = typeof report.output === 'string' && report.output !== '' ? report.output : '—';
+        check = { text: t(keyOf, { version }), error: reason !== 'ok' };
+      }
+
+      if (saved === null && applied === null && check === null) return null;
+      return { saved, applied, check };
     }
 
     function ensureStyle() {

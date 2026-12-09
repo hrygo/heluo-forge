@@ -251,3 +251,70 @@ test('toNodeRoute: 流式请求体超限直接 413，不把内容读进内存', 
   assert.equal(res.status, 413);
   assert.equal(calls.save, 0);
 });
+
+test('保存成功即自检：响应体带结构化结论，保存本身不受自检影响（#754）', async () => {
+  const { access } = makeAccess({ save: async () => ({ ok: true, snapshot: SNAPSHOT }) });
+  const api = createGiteeApi({
+    access,
+    now: () => Date.parse(AT),
+    selfcheck: { check: async () => ({ ok: true, started: true, reason: 'ok', exitCode: 0, durationMs: 12, output: 'gh version 2.40.0' }) },
+  });
+  const result = await post(api, { revision: 'rev', fields: { timeoutMs: 20000 } });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.selfcheck, {
+    contract: 1,
+    ok: true,
+    started: true,
+    reason: 'ok',
+    exitCode: 0,
+    durationMs: 12,
+    argv: '--version',
+    output: 'gh version 2.40.0',
+  });
+});
+
+test('自检失败不吞保存结论、也不泄漏 stderr 明细（#754）', async () => {
+  const { access } = makeAccess({ save: async () => ({ ok: true, snapshot: SNAPSHOT }) });
+  const api = createGiteeApi({
+    access,
+    now: () => Date.parse(AT),
+    selfcheck: {
+      check: async () => {
+        throw new Error('spawn EACCES (path withheld)');
+      },
+    },
+  });
+  const result = await post(api, { revision: 'rev', fields: {} });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.ok, true);
+  assert.equal(result.body.selfcheck.ok, false);
+  assert.equal(result.body.selfcheck.reason, 'spawn-failed');
+  assert.equal(JSON.stringify(result.body).includes('withheld'), false);
+});
+
+test('POST /config/selfcheck：显著式自检返回结论与快照；缺预检头 400（#754）', async () => {
+  const { access } = makeAccess();
+  const api = createGiteeApi({
+    access,
+    now: () => Date.parse(AT),
+    selfcheck: { check: async () => ({ ok: false, started: false, reason: 'not-spawnable', exitCode: null, durationMs: 0, output: '' }) },
+  });
+  const ok = await api.handleSelfCheck({ headers: WRITE_HEADERS });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.selfcheck.reason, 'not-spawnable');
+  assert.deepEqual(ok.body.snapshot, SNAPSHOT);
+
+  const denied = await api.handleSelfCheck({ headers: {} });
+  assert.equal(denied.status, 400);
+  assert.equal(denied.body.code, 'BAD_REQUEST');
+});
+
+test('未装配自检：保存仍成功但不带 selfcheck；显式端点 503（#754）', async () => {
+  const { access } = makeAccess({ save: async () => ({ ok: true, snapshot: SNAPSHOT }) });
+  const api = makeApi({ access });
+  const saved = await post(api, { revision: 'rev', fields: {} });
+  assert.equal(saved.status, 200);
+  assert.equal('selfcheck' in saved.body, false, '没有自检器就不编字段');
+  const explicit = await api.handleSelfCheck({ headers: WRITE_HEADERS });
+  assert.equal(explicit.status, 503);
+});

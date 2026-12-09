@@ -367,18 +367,14 @@ test('迟到的检查回包被丢弃：界面等于最后一次检查', async (t
   assert.ok(!page.text().includes('检查：失败'), '旧检查回包不得复活');
 });
 
-test('Gitee 禁用按钮在工具行，原因只在按钮 title，详情不重复一遍', async (t) => {
+test('顶部工具行不再渲染恒为禁用的「检查 Gitee」按钮（#754/#763）', async (t) => {
   const page = await mount(t, { responses: three() });
-  const button = page.button('检查 Gitee');
-  assert.equal(button.props.disabled, true, 'Gitee 检查按钮必须禁用');
-  assert.equal(button.props.title, '未执行 · 本页不主动发起请求');
   assert.equal(
-    page.text().includes('未执行 · 本页不主动发起请求'),
+    page.text().includes('检查 Gitee'),
     false,
-    '原因只在 hover 的 title 上；行上已经写了「本页不主动探测 Gitee 连通性」',
+    'Gitee 自检由 Gitee 设置页在保存时完成，总览不再放死按钮',
   );
   assert.equal(page.calls.length, 3);
-  assert.equal(page.calls.filter((call) => call.url.includes('/api/forge-gitee/config')).length, 1);
 });
 
 test('检查与刷新都不写配置：全程只有 GET，没有 POST', async (t) => {

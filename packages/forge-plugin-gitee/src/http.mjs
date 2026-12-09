@@ -24,12 +24,16 @@ import {
   GITEE_PAGE_HINT,
   GITEE_REBUILD_REASON,
 } from './config-access.mjs';
+import { describeSelfCheck } from './selfcheck.mjs';
 
 /** 路由前缀：`index.mjs` 用它注册（`kind:'prefix'`），页面用它拼端点。 */
 export const GITEE_API_PREFIX = '/api/forge-gitee';
 
 /** 端点全路径：前缀 + `/config`。注册成 prefix 或 exact 都指向这里。 */
 export const GITEE_CONFIG_ROUTE = `${GITEE_API_PREFIX}/config`;
+
+/** 启动自检端点：保存后与页面「重新检测」共用；只跑固定的 `--version`。 */
+export const GITEE_SELFCHECK_ROUTE = `${GITEE_CONFIG_ROUTE}/selfcheck`;
 
 /** 写操作的预检头（值只有"在不在"的意义）。 */
 export const GITEE_REQUEST_HEADER = 'x-forge-gitee-request';
@@ -193,12 +197,33 @@ function parseBody(rawBody) {
  * @returns {{handleGet: (request?: object) => object, handlePost: (request?: object) => Promise<object>}}
  */
 export function createGiteeApi(options = {}) {
-  const { access = null, snapshot = null, now = Date.now } = options ?? {};
+  const { access = null, snapshot = null, now = Date.now, selfcheck = null } = options ?? {};
   const clock = typeof now === 'function' ? now : Date.now;
   const source = typeof snapshot === 'function' ? snapshot : null;
   const canRead = source !== null || (isPlainObject(access) && typeof access.snapshot === 'function');
   const canSave = isPlainObject(access) && typeof access.save === 'function';
   const readSnapshot = source !== null ? source : (request) => access.snapshot(request);
+  const canSelfCheck = isPlainObject(selfcheck) && typeof selfcheck.check === 'function';
+
+  /**
+   * 用快照里的 cliPath 解析事实跑一次自检。只认解析出的 `bin`，不接受调用方传路径：
+   * 否则这个端点会变成"用配置页执行任意程序"的通道。
+   */
+  async function runSelfCheck(snapshotValue) {
+    if (!canSelfCheck) return null;
+    const entry = snapshotValue?.entries?.cliPath ?? null;
+    try {
+      const report = await selfcheck.check({
+        bin: typeof entry?.bin === 'string' ? entry.bin : null,
+        form: typeof entry?.form === 'string' ? entry.form : null,
+        spawnable: entry?.spawnable === true ? true : entry?.spawnable === false ? false : undefined,
+      });
+      return describeSelfCheck(report);
+    } catch {
+      // 自检自身出错不得吞掉保存/读取结论：给一个可判定的失败原因。
+      return describeSelfCheck({ ok: false, started: false, reason: 'spawn-failed' });
+    }
+  }
 
   function stamp() {
     const value = clock();
@@ -276,6 +301,9 @@ export function createGiteeApi(options = {}) {
       const body = { ok: true, snapshot: result.snapshot };
       // `applied` 是增量字段（§3.4）：有就原样透传，没有就不编一个"已应用"。
       if (isPlainObject(result.applied)) body.applied = { ...result.applied };
+      // 保存即自检（#754）：用户改完 cliPath 当场知道能不能启动，不用等业务调用失败。
+      const report = await runSelfCheck(result.snapshot);
+      if (report !== null) body.selfcheck = report;
       return ok(body, stamp());
     }
     const code = isPlainObject(result) && typeof result.code === 'string'
@@ -289,7 +317,28 @@ export function createGiteeApi(options = {}) {
     return fail(status, code, message, errors);
   }
 
-  return Object.freeze({ handleGet, handlePost });
+  /** POST /config/selfcheck：显式自检（保存后的「重新检测」与总览页共用）。 */
+  async function handleSelfCheck(request = {}) {
+    if (!canRead) return fail(503, GITEE_ACCESS_REASONS.UNAVAILABLE, '配置面尚未装配，无法自检');
+    if (!canSelfCheck) return fail(503, GITEE_ACCESS_REASONS.UNAVAILABLE, '启动自检尚未装配');
+
+    const token = headerValue(request?.headers, GITEE_REQUEST_HEADER);
+    if (token !== '1' && token !== 'true') {
+      return fail(400, CODES.BAD_REQUEST, `缺少同源请求头 ${GITEE_REQUEST_HEADER}: 1`);
+    }
+
+    let snapshotValue;
+    try {
+      snapshotValue = readSnapshot({ refresh: true });
+    } catch {
+      return fail(500, CODES.SNAPSHOT_FAILED, '读取 Gitee 配置失败，请刷新重试');
+    }
+    const report = await runSelfCheck(snapshotValue);
+    if (report === null) return fail(503, GITEE_ACCESS_REASONS.UNAVAILABLE, '启动自检尚未装配');
+    return ok({ ok: true, selfcheck: report, snapshot: snapshotValue }, stamp());
+  }
+
+  return Object.freeze({ handleGet, handlePost, handleSelfCheck });
 }
 
 /** 收集 Node 请求体（有上限）。返回 `{ text, tooLarge }`；非流对象退化为空体。 */
@@ -360,7 +409,12 @@ export function toNodeRoute(api, options = {}) {
     try {
       const { pathname, params } = splitRequestUrl(req?.url);
 
-      if (pathname !== trimmed) {
+      if (pathname === normalizeRoutePath(GITEE_SELFCHECK_ROUTE)) {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        result = method === 'POST'
+          ? await api.handleSelfCheck({ headers: isPlainObject(req?.headers) ? req.headers : {} })
+          : fail(405, CODES.METHOD_NOT_ALLOWED, '自检只支持 POST', null, { allow: 'POST' });
+      } else if (pathname !== trimmed) {
         result = fail(404, CODES.NOT_FOUND, '未知的配置端点');
       } else {
         const method = String(req?.method ?? 'GET').toUpperCase();
