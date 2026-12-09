@@ -244,10 +244,8 @@ function cliAsset({ assetsRoot, expectedTarballSha256 }) {
   const manifestBytes = read(join(assetsRoot, 'employee-manifest.json'));
   const manifest = objectOf(manifestBytes);
   const sums = read(join(assetsRoot, 'SHA256SUMS'))?.toString('utf8').split(/\r?\n/u) ?? [];
-  // Windows 11 on Arm runs the employee package's x64 launcher under emulation.
-  // The staged executable is tested before publishing either registration copy.
-  const arch = process.platform === 'win32' && process.arch === 'arm64' ? 'x64' : process.arch;
-  const target = `${process.platform}-${arch}`;
+  // The launcher is native to the running Node: Windows ARM64 ships none and is refused here.
+  const target = `${process.platform}-${process.arch}`;
   const file = `installer/cli/${target}/${process.platform === 'win32' ? 'heluo-forge.exe' : 'heluo-forge'}`;
   const matches = Array.isArray(manifest?.cli?.binaries) ? manifest.cli.binaries.filter((binary) => binary?.target === target) : [];
   const [asset] = matches;
