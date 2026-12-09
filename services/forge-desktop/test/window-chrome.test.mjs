@@ -124,9 +124,44 @@ test('on Windows injected CSS keeps interactive controls no-drag and draws a hig
   assert.match(winCss, /data-window-focused="false"/u);
   assert.match(winCss, /prefers-color-scheme:\s*dark/u);
   assert.match(winCss, /not\(\[data-ds-theme-source="light"\]\)/u);
+  assert.match(winCss, /not\(\[data-theme="light"\]\)/u);
   assert.match(winCss, /html\[data-windows-titlebar\]\[data-ds-dark-theme\]:not\(\[data-fullscreen\]\):not\(\[data-maximized\]\)::before/u);
   assert.match(winCss, /html\[data-windows-titlebar\]\[data-ds-theme-source="dark"\]:not\(\[data-fullscreen\]\):not\(\[data-maximized\]\)::before/u);
   assert.match(winCss, /forced-colors:\s*active/u);
+});
+
+test('chromeInjectionScript emits __heluo_theme__:system when returning to system theme before media matches flips', () => {
+  const script = chromeInjectionScript({ platform: 'win32' });
+  const attrs = new Map();
+  let observerCallback = null;
+  const debugLogs = [];
+  const root = {
+    dataset: {},
+    style: { setProperty() {} },
+    toggleAttribute() {},
+    hasAttribute: (name) => attrs.has(name),
+    getAttribute: (name) => attrs.get(name) ?? null,
+    classList: { contains: () => false },
+  };
+  const context = {
+    window: {
+      matchMedia: () => ({ matches: false, addEventListener() {} }),
+    },
+    document: { documentElement: root, body: null },
+    getComputedStyle: () => ({ colorScheme: '', backgroundColor: 'rgba(0, 0, 0, 0)' }),
+    MutationObserver: class {
+      constructor(cb) { observerCallback = cb; }
+      observe() {}
+    },
+    console: { debug: (msg) => debugLogs.push(msg) },
+  };
+
+  vm.runInNewContext(script, context);
+  attrs.set('data-ds-theme-source', 'light');
+  observerCallback();
+  attrs.delete('data-ds-theme-source');
+  observerCallback();
+  assert.deepEqual(debugLogs, ['__heluo_theme__:light', '__heluo_theme__:system']);
 });
 
 test('chromeInjectionScript detects data-ds-theme-source="dark", colorScheme/background luminance, and OS matchMedia changes', () => {

@@ -17,7 +17,7 @@ import { diagnosisRecord, externalOpenFailed, failureRecord, firstRunStopped, in
 import { closeAction } from '../lifecycle.mjs';
 import { consoleLevel } from '../log.mjs';
 import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
-import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions } from '../window-chrome.mjs';
+import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions, workspaceThemeSyncScript } from '../window-chrome.mjs';
 import { TITLE, guidanceFor } from './messages.mjs';
 
 /** The origin of an address, or null: an address itself can carry what the log must not. */
@@ -34,6 +34,16 @@ export function createWindowController({ electron, options, context, log, now, r
   // The IAM connectivity probe is loaded when a diagnosis is first run.
   const probeIam = options.probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
   let appDarkTheme = null;
+
+  function syncNativeThemeSource(source) {
+    const nativeTheme = electron.nativeTheme;
+    if (!nativeTheme || typeof nativeTheme !== 'object' || nativeTheme.themeSource === source) return;
+    try {
+      nativeTheme.themeSource = source;
+    } catch {
+      // Ignore read-only test doubles or environments without writable themeSource.
+    }
+  }
 
   function effectiveDarkTheme() {
     if (!context.ui.onStatusPage && appDarkTheme !== null) return appDarkTheme;
@@ -114,6 +124,7 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.trustedOrigin = null;
     context.ui.onStatusPage = true;
     appDarkTheme = null;
+    syncNativeThemeSource('system');
     context.ui.statusStep = query?.state === 'initializing' ? Number(query.step ?? 1) : null;
     applyWindowTheme();
     const nextQuery = {
@@ -256,6 +267,13 @@ export function createWindowController({ electron, options, context, log, now, r
         syncWindowsChromeState();
       });
     }
+    if (platform !== 'win32') {
+      const themeScript = workspaceThemeSyncScript();
+      content.webContents.on('did-finish-load', () => {
+        if (context.ui.onStatusPage) return;
+        void Promise.resolve(content.webContents.executeJavaScript?.(themeScript)).catch(() => {});
+      });
+    }
     if (typeof electron.nativeTheme?.on === 'function') {
       electron.nativeTheme.on('updated', () => {
         if (window.isDestroyed()) return;
@@ -308,8 +326,18 @@ export function createWindowController({ electron, options, context, log, now, r
     const page = () => (context.ui.onStatusPage ? 'status' : 'workspace');
     workspace.on('console-message', (details, legacyLevel, legacyMessage) => {
       const text = details?.message ?? legacyMessage;
-      if (!context.ui.onStatusPage && (text === '__heluo_theme__:dark' || text === '__heluo_theme__:light')) {
+      if (!context.ui.onStatusPage && (text === '__heluo_theme__:dark' || text === '__heluo_theme__:light' || text === '__heluo_theme__:system')) {
+        if (text === '__heluo_theme__:system') {
+          appDarkTheme = null;
+          syncNativeThemeSource('system');
+          applyWindowTheme(effectiveDarkTheme());
+          return;
+        }
         const nextDark = text === '__heluo_theme__:dark';
+        const osDark = Boolean(electron.nativeTheme?.shouldUseDarkColors);
+        if (nextDark !== osDark || appDarkTheme !== null) {
+          syncNativeThemeSource(nextDark ? 'dark' : 'light');
+        }
         if (appDarkTheme !== nextDark) {
           appDarkTheme = nextDark;
           applyWindowTheme(nextDark);
