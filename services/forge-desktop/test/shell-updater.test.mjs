@@ -800,7 +800,7 @@ test('periodic background check and tray manual check detect updates and report 
     appVersion: '0.2.0',
     updatePage: '/brand/update.html',
     updateStatePath: join(temp(t), 'updates', 'notice.json'),
-    updateCheckIntervalMs: 30,
+    updateCheckIntervalMs: 120,
     updater,
   });
   assert.equal((await fx.shell.outcome).started, true);
@@ -811,12 +811,13 @@ test('periodic background check and tray manual check detect updates and report 
   assert.ok(checkItem(), 'tray exposes manual check item when updater is active');
   fx.answerNext(0);
   checkItem().click();
-  await new Promise((r) => setTimeout(r, 20));
+  await tick();
+  await tick();
   assert.equal(checks, 2);
   assert.equal(fx.messages.at(-1).message, '当前已是最新版本');
 
   available = true;
-  await new Promise((r) => setTimeout(r, 60));
+  await new Promise((r) => setTimeout(r, 150));
   assert.ok(checks >= 3, 'periodic timer checks for updates in background');
   const notice = fx.views[1].webContents;
   assert.equal(notice.fileLoads.at(-1).query.phase, 'available');
