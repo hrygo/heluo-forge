@@ -15,7 +15,7 @@
 import { failureRecord } from '../diagnostic.mjs';
 import { TITLE, guidanceFor } from './messages.mjs';
 
-export function createLifecycleController({ electron, options, context, log, now, record, iamLogin, environment, timing, bridge }) {
+export function createLifecycleController({ electron, options, context, log, now, record, iamLogin, coremailConnect, environment, timing, bridge }) {
   const { app } = electron;
 
   async function report(error) {
@@ -33,6 +33,7 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
     await iamLogin.cancel();
+    coremailConnect?.cancel();
     // The Coremail check reads the package; it is ended before the app leaves.
     const stoppingCoremail = bridge.stopCoremailTask();
     if (stoppingCoremail !== null) await stoppingCoremail;
@@ -79,6 +80,7 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
     await iamLogin.cancel();
+    coremailConnect?.cancel();
     if (finishing !== null) {
       try {
         await finishing;

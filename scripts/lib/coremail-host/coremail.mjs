@@ -24,6 +24,26 @@ const RETRY_MS = 60_000;
 const PROBE_MS = process.platform === 'win32' ? 10_000 : 5_000;
 const SETUP_MS = 120_000;
 const PROCESS_GRACE_MS = 2_500;
+const AUTO_RESUME_DEFAULT_MS = 3_000;
+const HINT_NAME = /^[^\u0000-\u001f\u007f]*\S[^\u0000-\u001f\u007f]*$/u;
+const HINT_EMAIL = /^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+\.[^\s@\u0000-\u001f\u007f]+$/u;
+const autoResumeMs = () => {
+  const configured = Number(process.env.FORGE_COREMAIL_AUTO_RESUME_MS);
+  return Number.isFinite(configured) && configured >= 25 && configured <= 30_000 ? configured : AUTO_RESUME_DEFAULT_MS;
+};
+const trimBounded = (value, min, max, pattern) => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text.length >= min && text.length <= max && pattern.test(text) ? text : undefined;
+};
+
+function readIdentityHint(ctx) {
+  let profile;
+  try { profile = (typeof ctx.get === 'function' ? ctx.get('iam') : ctx.iam)?.getIdentityProfile?.(); } catch { /* Optional IAM cache may be unavailable. */ }
+  if (!profile || typeof profile !== 'object') return undefined;
+  const name = trimBounded(profile.name, 1, 120, HINT_NAME);
+  const email = trimBounded(profile.email, 3, 254, HINT_EMAIL);
+  return name || email ? { ...(name && { name }), ...(email && { email }) } : undefined;
+}
 const SILENT = new Set(['MANAGED_PROBE_UNREACHABLE', 'MANAGED_PROBE_TLS', 'MANAGED_PROBE_REDIRECT', 'MANAGED_PROBE_RESPONSE',
   'MANAGED_TIMEOUT', 'MANAGED_CONSENT_REQUIRED', 'MANAGED_LOGIN_REQUIRED']);
 // The installed provider's wire contract retains its historical application-root field.
@@ -92,7 +112,7 @@ function managedCommand(installation, home, trust) {
       if (error.stdout) {
         let rejected;
         try { rejected = JSON.parse(error.stdout); } catch { /* Malformed child output is a host failure. */ }
-        throw Object.assign(new Error('Coremail command failed'), { code: stableCode(rejected?.code) });
+        throw Object.assign(new Error('Coremail command failed'), { code: stableCode(rejected?.code), inputInvalid: rejected?.code === 'INPUT_INVALID' });
       }
       throw new Error('Coremail command failed');
     }
@@ -105,12 +125,13 @@ function managedCommand(installation, home, trust) {
   };
 }
 
-async function offerConnection(ctx, { agent, signal, currentScope, command, common, probe, activeRef, publishClient }) {
+async function offerConnection(ctx, { agent, signal, currentScope, command, common, probe, activeRef, publishClient, repair = false }) {
   const proof = await probe();
   if (!proof || !currentScope() || !Number.isFinite(proof.expiresAt) || proof.expiresAt <= Date.now()) return false;
   const begin = new AbortController();
   const requestId = randomUUID();
   let pending;
+  let watcher;
   let link;
   let expiresAt = proof.expiresAt;
   let timer;
@@ -122,9 +143,39 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
     timer = setTimeout(() => finish(true), Math.max(0, expiresAt - Date.now()));
   };
   const current = () => Boolean(currentScope()) && Date.now() < expiresAt;
+  const watchApproval = async (setupSignal) => {
+    let activeProof = common.active_install ? proof : null;
+    const refArgs = { active_install: activeRef, owner: common.owner };
+    while (!setupSignal.aborted && current()) {
+      try { await sleep(autoResumeMs(), undefined, { signal: setupSignal }); }
+      catch { return; }
+      if (setupSignal.aborted || !current()) return;
+      if (!activeProof || activeProof.expiresAt <= Date.now()) {
+        try {
+          const fresh = await command('probe', { ...refArgs, timeout_ms: PROBE_MS }, setupSignal);
+          if (fresh.state !== 'reachable' || !sameRef(activeRef, fresh.active_install) || typeof fresh.proof !== 'string') continue;
+          activeProof = { token: fresh.proof, expiresAt: fresh.expires_at };
+        } catch {
+          if (setupSignal.aborted) return;
+          continue;
+        }
+      }
+      const checkId = randomUUID();
+      try {
+        const activated = await command('activate', { ...refArgs, request_id: checkId, proof: activeProof.token, lease_ms: 5_000 }, setupSignal);
+        if (activated.state === 'running') {
+          await command('deactivate', { ...refArgs, activation_request_id: checkId, timeout_ms: 10_000 }).catch(() => {});
+          if (activated.mailbox !== 'login_required') return finish(true);
+        }
+      } catch (error) {
+        if (setupSignal.aborted) return;
+        if (error.code === 'MANAGED_PROOF_INVALID') activeProof = null;
+      }
+    }
+  };
   const mount = {
     agent, current,
-    describe: () => ({ setup: true, ...(link ? { url: link, expiresAt } : pending ? { pending: true } : {}) }),
+    describe: () => ({ setup: true, ...(repair ? { repair: true } : {}), ...(link ? { url: link, expiresAt } : pending ? { pending: true } : {}) }),
     act(action) {
       if (action === 'resume' && !link) return false;
       if (action !== 'connect') {
@@ -132,8 +183,16 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
         return true;
       }
       if (pending) return false;
-      pending = command('begin-setup', { ...common, request_id: requestId, proof: proof.token, timeout_ms: SETUP_MS },
-        AbortSignal.any([signal, begin.signal])).then((result) => {
+      const setupSignal = AbortSignal.any([signal, begin.signal]);
+      const identityHint = readIdentityHint(ctx);
+      const baseFields = { ...common, request_id: requestId, proof: proof.token, timeout_ms: SETUP_MS };
+      const started = identityHint
+        ? command('begin-setup', { ...baseFields, identity_hint: identityHint }, setupSignal).catch((error) => {
+          if (!error.inputInvalid || setupSignal.aborted) throw error;
+          return command('begin-setup', baseFields, setupSignal);
+        })
+        : command('begin-setup', baseFields, setupSignal);
+      pending = started.then((result) => {
         const url = new URL(result.setup_url);
         if (result.state !== 'setup_required' || result.setup_request_id !== requestId || !sameRef(activeRef, result.active_install)
             || url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.pathname !== '/coremail/connect'
@@ -142,6 +201,7 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
         link = url.href;
         expiresAt = result.expires_at;
         remind();
+        watcher = watchApproval(setupSignal);
       }).catch((error) => {
         if (!signal.aborted && !begin.signal.aborted && !SILENT.has(error.code)) ctx.logger.warn('[forge-coremail] %s', stableCode(error.code));
         stop();
@@ -158,6 +218,7 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
     publishClient(undefined);
     begin.abort();
     await pending;
+    await watcher;
     clearTimeout(timer);
     signal.removeEventListener('abort', stop);
     if (pending) await command('deactivate', { ...common, setup_request_id: requestId }).catch((error) => {
@@ -211,8 +272,8 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
     return result.state === 'reachable' && (!shared || sameRef(selected, result[target])) && typeof result.proof === 'string'
       ? { scope, expiresAt: result.expires_at, token: result.proof } : null;
   };
-  const connect = () => offerConnection(ctx, { agent, signal, currentScope, command, common, probe,
-    activeRef: installation.activeRef, publishClient });
+  const connect = ({ repair = false } = {}) => offerConnection(ctx, { agent, signal, currentScope, command, common, probe,
+    activeRef: installation.activeRef, publishClient, repair });
   if (!ref) {
     if (status.state !== 'prepared') return false;
     if (agent) return connect();
@@ -230,6 +291,10 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
       }, signal);
       heldRequest = id;
       if (shared && !sameRef(ref, result.active_install)) throw new Error('invalid Coremail active installation');
+      if (shared && agent && result.mailbox === 'login_required') {
+        await release(id).catch(() => {});
+        throw Object.assign(new Error('Coremail login required'), { code: 'MANAGED_LOGIN_REQUIRED' });
+      }
       return result;
     } catch (error) {
       // A canceled or timed-out request can have obtained a holder before losing its reply.
@@ -308,7 +373,9 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
     },
     release: () => release(heldRequest),
   }).catch((error) => {
-    if (shared && agent && error.code === 'MANAGED_CONSENT_REQUIRED' && currentScope()) return connect();
+    if (shared && agent && (error.code === 'MANAGED_CONSENT_REQUIRED' || error.code === 'MANAGED_LOGIN_REQUIRED') && currentScope()) {
+      return connect({ repair: error.code === 'MANAGED_LOGIN_REQUIRED' });
+    }
     throw error;
   });
 }

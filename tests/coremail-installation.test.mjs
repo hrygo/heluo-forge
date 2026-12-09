@@ -265,7 +265,7 @@ test('the first Coremail connection has its own setup deadline', { timeout: 5_00
     const { promise, resolve } = Promise.withResolvers();
     const child = { stdin: { on() {}, end(input) {
       const request = JSON.parse(input);
-      calls.set(action, { wireTimeout: request.timeout_ms, processTimeout: timeout, signal });
+      calls.set(action, { wireTimeout: request.timeout_ms, processTimeout: timeout, signal, request });
       const expires_at = Date.now() + 180_000;
       const results = {
         status: { state: 'prepared', candidate_install: candidate },
@@ -312,6 +312,7 @@ test('the first Coremail connection has its own setup deadline', { timeout: 5_00
   let handle;
   apply({
     profileContext: { name: 'web' }, agents: { list: () => [agent], get: () => agent },
+    get(service) { return service === 'iam' ? { getIdentityProfile: () => ({ name: ' Zhang San ', email: ['zhangsan', 'example.com'].join('@') }) } : undefined; },
     connection: { browserPeer: peer, admit: () => ({ peer }) }, on() {},
     webServer: { register({ handler }) { handle = handler; return () => {}; } },
     logger: { warn: assert.fail }, effect(callback) { dispose = callback(); },
@@ -334,6 +335,7 @@ test('the first Coremail connection has its own setup deadline', { timeout: 5_00
   const setup = calls.get('begin-setup');
   assert.equal(setup.wireTimeout, 120_000);
   assert.equal(setup.processTimeout, 122_500);
+  assert.deepEqual(setup.request.identity_hint, { name: 'Zhang San', email: ['zhangsan', 'example.com'].join('@') });
   await new Promise(setImmediate);
   assert.equal(JSON.parse(call('GET').body).url, url);
   assert.equal(call('POST', '&action=cancel').statusCode, 202);
