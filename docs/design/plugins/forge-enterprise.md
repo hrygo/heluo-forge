@@ -234,17 +234,17 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 #### 5.1.8 安装期网络区域记录
 
-员工终端安装后保持同一网络，办公网与开发测试网访问各自的 DOP 入口。员工安装器在任何插件安装动作开始之前先确定网络区域（自动探测恰好一个入口返回 200，或自动判定失败时由用户显式选择 `dev`/`office` 兜底；规则无效或非交互未指定时阻断安装），在安装成功路径上把区域和两个入口写进 profile 根的 `.heluo-network-zone.json`；探测规则、兜底边界与写盘时机见[安装、首启与更新](../../architecture/public-enterprise-bundle.md#43-安装首启与更新)。运行期不重复探测，也不派生或竞速入口。
+员工终端安装后保持同一网络，办公网与开发测试网访问各自的 DOP 入口。员工安装器在任何插件安装动作开始之前先确定网络区域：自动探测恰好一个入口返回 200 时取该区域；无法唯一确定时由用户显式选择 `dev`/`office` 兜底，非交互未指定或取消时阻断安装——安装终态不存在未判定的 `unknown`。区域结论由企业底座统一承载，是随包受管扩展启用集成的先决条件。安装成功路径上把区域和两个入口写进 profile 根的 `.heluo-network-zone.json`；探测规则、兜底边界与写盘时机见[安装、首启与更新](../../architecture/public-enterprise-bundle.md#43-安装首启与更新)。运行期不重复探测，也不派生或竞速入口。
 
 `heluo-enterprise-base` 在装配时读取同一文件，并以 `network` 公布在 `forgeEnterpriseBase` 与版本化服务的投影上：
 
 | profile 内的记录 | `network` |
 |---|---|
-| 无文件 | `{ zone: 'unknown', source: 'none', entries: null }` |
+| 无文件 | `{ zone: null, source: 'none', entries: null }` |
 | `schema: 1`、`zone` 为 `dev` 或 `office`、两个入口均为 http(s) origin | `{ zone, source: 'install', entries: { dev, office } }` |
-| JSON 损坏、区域不在枚举内、缺入口或入口不是 http(s) origin | `{ zone: 'unknown', source: 'invalid', entries: null }` |
+| JSON 损坏、区域不在枚举内、缺入口或入口不是 http(s) origin | `{ zone: null, source: 'invalid', entries: null }` |
 
-底座只读取和公布：不探测、不改写记录，也不因区域未知而撤销投影或改变装配门。消费方是 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench`，两者只在自身没有配置地址时取当前区域的入口，`zone: 'unknown'` 时与没有该字段一致（[DevOps 接入详细设计 §5](forge-devops.md#5-接口与配置)、[DOP 工作台插件详细设计 §5](forge-devops-workbench.md#5-接口与配置)）。投影在底座挂载时生成，之后改写记录文件须重载 profile 才生效。记录不含凭据；员工凭据只随请求发往记录内的入口。
+底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门。`zone` 仅取 `dev` 或 `office`，未判定由 `source: 'none'`/`'invalid'` 表达，不是可运行的稳态而是完整性异常：修复路径是重跑安装器重新判定。消费方分两类。双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 只在自身没有配置地址时取当前区域的入口，区域未判定时与没有该字段一致（[DevOps 接入详细设计 §5](forge-devops.md#5-接口与配置)、[DOP 工作台插件详细设计 §5](forge-devops-workbench.md#5-接口与配置)）；装配清单 `packages` 声明仅适用单一网络的受管扩展，在区域不符或结论未判定时不启用集成，停用原因在诊断中可见——适用性判定与安装器组成裁剪同读一份声明，不由扩展各自比较。投影在底座挂载时生成，之后改写记录文件须重载 profile 才生效。记录不含凭据；员工凭据只随请求发往记录内的入口。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 

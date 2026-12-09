@@ -97,7 +97,7 @@
 
 视觉防混淆提示（非开关）：当 `apiBaseUrl` 主机为 `127.0.0.1` 或 `localhost` 时，`/bootstrap` 响应向前端透出 `isLoopbackEndpoint: true`，UI 顶栏据此渲染只读徽标「当前连接本地联调端点」，不改变插件任何数据请求逻辑。
 
-**网络区域入口**：企业底座快照 `forgeEnterpriseBase.network` 带有员工安装器在安装时判定的网络区域与两个区域的 DOP 入口（[企业账号与模型组合包详细设计 §5.1.8](forge-enterprise.md#518-安装期网络区域记录)）。前三层都没有给出地址时，工作台取当前区域（`dev` 或 `office`）的入口作为生效地址，来源记为 `network-zone`，取数、RMP 换票、外链与提示词取数都发往该入口；本机覆写、插件配置或环境变量给出的地址原样优先。区域为 `unknown`、底座未就绪、记录不可信或入口不是 http(s) origin 时保持未配置，按 Fail-Closed 引导，不补默认地址。底座晚于工作台就绪时在它公布区域的那一刻重算生效地址，撤回时回到未配置；区域入口没变不重建客户端。入口只来自底座公布的记录，工作台不派生、不对多个地址竞速，员工令牌只随请求发往该入口。
+**网络区域入口**：企业底座快照 `forgeEnterpriseBase.network` 带有员工安装器在安装时判定的网络区域与两个区域的 DOP 入口（[企业账号与模型组合包详细设计 §5.1.8](forge-enterprise.md#518-安装期网络区域记录)）。前三层都没有给出地址时，工作台取当前区域（`dev` 或 `office`）的入口作为生效地址，来源记为 `network-zone`，取数、RMP 换票、外链与提示词取数都发往该入口；本机覆写、插件配置或环境变量给出的地址原样优先。区域未判定（无记录或记录不可信）、底座未就绪或入口不是 http(s) origin 时保持未配置，按 Fail-Closed 引导，不补默认地址。底座晚于工作台就绪时在它公布区域的那一刻重算生效地址，撤回时回到未配置；区域入口没变不重建客户端。入口只来自底座公布的记录，工作台不派生、不对多个地址竞速，员工令牌只随请求发往该入口。
 
 证据：`test/network-zone.test.mjs` 覆盖取值规则、四层优先级下的实际请求目的地、底座晚到与撤回、环境变量优先；真实双网环境待验。
 
@@ -106,7 +106,7 @@
 所有前端请求均由 `client.js` 发往同源 `/api/forge-devops-workbench/*` 端点并强制携带自定义防 CSRF 请求头 `x-forge-workbench-request: 1`：
 
 - `GET /api/forge-devops-workbench/bootstrap`：返回裁剪投影后的个人非敏档案（`loginCode`、`name`、`dashboardId`、`simulating`、角色摘要）、个人定制偏好、当前鉴权状态与 `isLoopbackEndpoint` 提示标识。
-- `GET /api/forge-devops-workbench/config` & `PUT /api/forge-devops-workbench/config`：读取、可视化修改并持久化非敏感连接配置（`apiBaseUrl`、`requestTimeoutMs`）及来源诊断（`configSource`/`inheritedEnvKey`/`networkZone`），支持 `{ resetToDefault: true }` 清除覆写、回退至插件配置、环境变量或网络区域入口并即时重载内存客户端与缓存。`configSource` 取 `local-override`、`plugin-config`、`env`、`network-zone` 或 `unconfigured`；`networkZone` 回报底座公布的区域，底座公布 `unknown` 或记录不可信时为 `unknown`。
+- `GET /api/forge-devops-workbench/config` & `PUT /api/forge-devops-workbench/config`：读取、可视化修改并持久化非敏感连接配置（`apiBaseUrl`、`requestTimeoutMs`）及来源诊断（`configSource`/`inheritedEnvKey`/`networkZone`），支持 `{ resetToDefault: true }` 清除覆写、回退至插件配置、环境变量或网络区域入口并即时重载内存客户端与缓存。`configSource` 取 `local-override`、`plugin-config`、`env`、`network-zone` 或 `unconfigured`；`networkZone` 回报底座公布的区域，区域未判定或记录不可信时为空。
 - `GET /api/forge-devops-workbench/itsm/open-url?wjbiid=<id>`：向DOP `/odo/api/online/process/url` 换取单条 ITSM 工单实时免密链接（经 `sanitizePortalUrl` 过滤），失败时安全回退模板 URL。
 - `GET /api/forge-devops-workbench/summary?reqView=manager|business&implView=responsible|participate|creator&projView=responsible|participant&refresh=0|1`：在 Host 并发调 7 路待办与 5 路进展板 API 并聚合返回（含三大进展板各数字与阶段节点的可点击 `links` 映射）；单路超时时在 `partialErrors` 标记局部失败而不崩溃整页。
 - `GET /api/forge-devops-workbench/requirements?view=managedByMe|acceptanceByMe|appliedByMe|participantHasMe&search=<kw>&pageNum=1&pageSize=20`：调用 `commonDashboard/requirement/query`、`issue/myIssue/list` 等返回「我的需求」「我的用户故事」列表。

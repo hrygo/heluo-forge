@@ -96,9 +96,9 @@
 
 Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请求，见 [CLI 规格](../../contracts/dop-cli-spec.md)。传入配置并不证明路由已切换；使用目标 CLI 前须核验实际请求目的地，不能把该版本结果推广到其他平台或版本。
 
-**网络区域入口**：企业底座快照 `forgeEnterpriseBase.network` 带有员工安装器在安装时判定的网络区域与两个区域的 DOP 入口（[企业账号与模型组合包详细设计 §5.1.8](forge-enterprise.md#518-安装期网络区域记录)）。三层合并后 `dopEndpoint` 没有值时，本包取当前区域（`dev` 或 `office`）的入口并以 `--api-endpoint` 传给 dop；任一配置层或环境变量已给出地址时原样保留，不被区域入口替换。区域为 `unknown`、底座未就绪、记录不可信或入口不是 http(s) origin 时不传该参数，与从前一致，不补默认地址。底座晚于本包就绪时，在它公布区域的那一刻重建读面；底座撤回时回到不带 endpoint 的配置；区域没变不重建。入口只来自底座公布的记录，本包不派生、不对多个地址竞速，员工凭据只随请求发往该入口。传入的 endpoint 是否被 CLI 采用仍受上一段约束。
+**网络区域入口**：企业底座快照 `forgeEnterpriseBase.network` 带有员工安装器在安装时判定的网络区域与两个区域的 DOP 入口（[企业账号与模型组合包详细设计 §5.1.8](forge-enterprise.md#518-安装期网络区域记录)）。三层合并后 `dopEndpoint` 没有值时，本包取当前区域（`dev` 或 `office`）的入口并以 `--api-endpoint` 传给 dop；任一配置层或环境变量已给出地址时原样保留，不被区域入口替换。区域未判定（无记录或记录不可信）、底座未就绪或入口不是 http(s) origin 时不传该参数，与从前一致，不补默认地址。底座晚于本包就绪时，在它公布区域的那一刻重建读面；底座撤回时回到不带 endpoint 的配置；区域没变不重建。入口只来自底座公布的记录，本包不派生、不对多个地址竞速，员工凭据只随请求发往该入口。传入的 endpoint 是否被 CLI 采用仍受上一段约束。
 
-证据：`test/config.test.mjs` 锁定取值与保留规则，`test/wiring.test.mjs` 在真实装配下断言假 dop 收到的实参（两个区域、`unknown`、无底座、环境变量优先、底座晚到与撤回）。真实双网环境与目标 CLI 是否遵从 `--api-endpoint` 待验。
+证据：`test/config.test.mjs` 锁定取值与保留规则，`test/wiring.test.mjs` 在真实装配下断言假 dop 收到的实参（两个区域、未判定、无底座、环境变量优先、底座晚到与撤回）。真实双网环境与目标 CLI 是否遵从 `--api-endpoint` 待验。
 
 **入口可启动性（r18）**：形态与「能不能启动」的判定由本包 `src/entry-form.mjs`（词表与两谓词）与 `src/entry-resolve.mjs`（沿 npm 包装脚本解析包内原生程序）承担；gitee 的 `gh` 入口各有一份，两者的等价性由根目录 `tests/cli-entry-parity.test.mjs` 逐条比对（同一输入两边同结论，任一侧单独漂移即变红）。保存侧 `isStorableEntry` 宽松（Windows 不限扩展名，`.cmd`/`.ps1`/无后缀 shim 都存得下，不回归 r8 AC-1）；启动侧 `isSpawnableEntry` 严格（Windows 只认原生可执行体，POSIX 要求普通文件 + 执行位）。自动发现只把能启动的入口放进候选：npm 全局安装留下的包装脚本会先沿 shim 文本解析出 `<prefix>\node_modules\<包>\bin\<tool>.exe` 再入候选（并标 `resolvedFrom`），解析不到的进 `rejected` 并在页面上列出；只剩包装脚本时 `ready=false` + `CLI_NOT_FOUND`，指引写明"发现 N 个包装脚本（本插件不经 shell 启动，无法使用）"，绝不静默选中。`readiness` 的 `executable` 证据同样以 `isSpawnableEntry` 判定，包装脚本直接 FAIL，装配期 fail closed。`GET /api/forge-devops/cli` 的候选与拒绝项因此携带 `form`/`resolvedFrom`/`spawnable`，`describeCliAccess()` 仍不输出路径。
 
