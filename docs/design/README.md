@@ -49,6 +49,8 @@
 
 [小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)（CORP-DSH-DESIGN-030）贯通桌面和本机 Web 入口、企业身份与模型启用、异常续接和首项任务验收。
 
+[Coremail 完整套件随包交付与自动激活设计](coremail-bundled-activation.md)（CORP-DSH-DESIGN-032）定义企业制品随包交付、受控制品锁与后台静默激活接缝；[Coremail 与企业 IAM 登录融合体验设计](coremail-iam-login-fusion.md)（CORP-DSH-DESIGN-033）在此基础上定义首登桌面内嵌一步绑定、30 天服务端设备信任无感保活双模式（含单次错密防 AD 锁号熔断）与平台演进路线，均按 [issue #565](https://github.com/hrygo/heluo-forge/issues/565) 跟踪。
+
 [IAM 机密客户端认证设计](iam-confidential-isolated.md)覆盖 Host 受信来源、终端密钥预置和授权隔离；[机密认证契约](../contracts/iam-client-auth-isolated.md)定义配置与接口，[官方宿主集成方案](../architecture/public-enterprise-bundle.md#6-iam个人-key-与升级)定义私版配置边界。目标企业部署使用机密认证，实际登记、计划续期与目标终端安装仍须分别验收。
 
 网关凭据设计横跨身份插件与网关配置，不属于单个包，单独成文：[网关凭据双模式支持设计](credential-modes.md)（CORP-DSH-DESIGN-001；采用路线 B 双因子协同，与应用凭据构成两类运行态，非运行时二选一回落；适配层 V1 由 `forge-iam` 受控模型运行时承载，`forge-gateway` 保留配置与抽离目标；上游规范未冻结）。
