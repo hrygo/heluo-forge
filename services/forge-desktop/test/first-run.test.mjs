@@ -764,14 +764,27 @@ test('inspectFoundationLock classifies unconfirmed recovery and stale owner lock
 
   assert.deepEqual(inspectFoundationLock(profileDir), { locked: false, recoverable: false, lockDir });
 
-  // Empty/external lock is not recoverable and must not be cleared.
+  // Empty/external lock is not recoverable while fresh, but stale empty or released leftover is recoverable.
   mkdirSync(lockDir, { recursive: true });
   assert.equal(inspectFoundationLock(profileDir).recoverable, false);
   archiveIncompatibleProfile({ profileDir, markerPath, clearRecoveryLock: true });
   assert.equal(existsSync(lockDir), true);
 
+  assert.deepEqual(inspectFoundationLock(profileDir, { nowMs: Date.now() + 60_000 }), {
+    locked: true, recoverable: true, reason: 'stale-empty', lockDir,
+  });
+
+  writeFileSync(join(lockDir, 'released.json'), JSON.stringify({ released: true }));
+  assert.deepEqual(inspectFoundationLock(profileDir), {
+    locked: true, recoverable: true, reason: 'released-leftover', lockDir,
+  });
+  const clearedReleased = archiveIncompatibleProfile({ profileDir, markerPath, clearRecoveryLock: true });
+  assert.equal(clearedReleased.lockCleared, true);
+  assert.equal(existsSync(lockDir), false);
+
   // Recreate profile + recovery.json lock and verify clearRecoveryLock removes it.
   mkdirSync(profileDir, { recursive: true });
+  mkdirSync(lockDir, { recursive: true });
   writeFileSync(join(lockDir, 'recovery.json'), JSON.stringify({ status: 'unconfirmed', code: 'IAM_CLIENT_SECRET_PROVISION_FAILED' }));
   assert.deepEqual(inspectFoundationLock(profileDir), { locked: true, recoverable: true, reason: 'unconfirmed-rollback', lockDir });
   const cleared = archiveIncompatibleProfile({ profileDir, markerPath, clearRecoveryLock: true });

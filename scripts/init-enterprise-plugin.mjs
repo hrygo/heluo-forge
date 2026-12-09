@@ -2084,6 +2084,28 @@ function planPackageInstall(profile, { packageName, recordFile, bundle }) {
 }
 
 const foundationLockPath = (profile) => join(dirname(profile.dir), `.${profile.name}.heluo-foundation-lock`);
+const activeFoundationLocks = new Set();
+const STALE_EMPTY_LOCK_AGE_MS = 30_000;
+const RETRYABLE_RMDIR_CODES = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY']);
+
+function sleepSync(ms) {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function removeLockDirWithRetry(path) {
+  for (const delay of [0, 10, 20, 40]) {
+    if (delay > 0) sleepSync(delay);
+    try {
+      rmdirSync(path);
+      return true;
+    } catch (error) {
+      if (error?.code === 'ENOENT') return true;
+      if (!RETRYABLE_RMDIR_CODES.has(error?.code)) return false;
+    }
+  }
+  return false;
+}
 
 function isProcessAlive(pid) {
   try {
@@ -2102,53 +2124,99 @@ function readJsonFile(path) {
   }
 }
 
-function tryReclaimStaleFoundationLock(path) {
-  if (existsSync(join(path, 'recovery.json'))) return false;
-  const owner = readJsonFile(join(path, 'owner.json'));
-  const pid = owner?.pid;
-  if (!Number.isSafeInteger(pid) || pid <= 0 || isProcessAlive(pid)) return false;
+function isStaleEmptyLockDir(path, nowMs = Date.now()) {
   try {
-    rmSync(join(path, 'owner.json'), { force: true });
-    rmdirSync(path);
-    return true;
+    const entries = readdirSync(path).filter((entry) => entry !== 'owner.json');
+    if (entries.length > 0) return false;
+    return lstatSync(path).mtimeMs <= nowMs - STALE_EMPTY_LOCK_AGE_MS;
   } catch {
     return false;
   }
 }
 
+function tryReclaimStaleFoundationLock(path, nowMs = Date.now()) {
+  if (existsSync(join(path, 'recovery.json'))) return false;
+  const releasedFile = join(path, 'released.json');
+  const ownerFile = join(path, 'owner.json');
+  const hasReleasedMarker = existsSync(releasedFile);
+  const owner = readJsonFile(ownerFile);
+  const pid = owner?.pid;
+  const hasValidPid = Number.isSafeInteger(pid) && pid > 0;
+  if (hasValidPid) {
+    const sameProcess = pid === process.pid;
+    const ownerActive = sameProcess ? activeFoundationLocks.has(resolve(path)) : isProcessAlive(pid);
+    if (ownerActive && !hasReleasedMarker) return false;
+  } else if (!hasReleasedMarker && !isStaleEmptyLockDir(path, nowMs)) {
+    return false;
+  }
+  try {
+    rmSync(ownerFile, { force: true });
+    rmSync(releasedFile, { force: true });
+    return removeLockDirWithRetry(path);
+  } catch {
+    return false;
+  }
+}
+
+function lockIoError(error) {
+  return new InitError(
+    'FOUNDATION_LOCK_FAILED',
+    `init: 无法创建目标 profile 的底座维护锁（${error?.code ?? 'UNKNOWN'}）`,
+    '检查 profile 所在目录的写入权限或是否被安全软件拦截后重试。',
+  );
+}
+
 function acquireFoundationLock(profile) {
   const path = foundationLockPath(profile);
+  const resolvedPath = resolve(path);
   const ownerFile = join(path, 'owner.json');
   const recoveryFile = join(path, 'recovery.json');
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const releasedFile = join(path, 'released.json');
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  } catch (error) {
+    throw lockIoError(error);
+  }
   try {
     mkdirSync(path, { mode: 0o700 });
   } catch (error) {
-    if (error?.code !== 'EEXIST' || !tryReclaimStaleFoundationLock(path)) {
+    if (error?.code !== 'EEXIST') throw lockIoError(error);
+    if (!tryReclaimStaleFoundationLock(path)) {
       throw new InitError('FOUNDATION_TRANSACTION_LOCKED', 'init: 目标 profile 的底座维护锁不可取得', '确认另一安装器已退出；若中断留下维护锁，管理员停宿主并核对安装状态后处理。');
     }
     try {
       mkdirSync(path, { mode: 0o700 });
-    } catch {
+    } catch (retryError) {
+      if (retryError?.code !== 'EEXIST') throw lockIoError(retryError);
       throw new InitError('FOUNDATION_TRANSACTION_LOCKED', 'init: 目标 profile 的底座维护锁不可取得', '确认另一安装器已退出；若中断留下维护锁，管理员停宿主并核对安装状态后处理。');
     }
   }
+  activeFoundationLocks.add(resolvedPath);
   try {
     writeFileSync(ownerFile, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), { mode: 0o600 });
   } catch { /* Lock directory ownership is already established; metadata is best-effort. */ }
   // The native package lock only spans one CLI call. This lock serializes
   // Forge installers through verification and rollback, not external callers.
   return ({ retainRecovery = false, code = null } = {}) => {
+    activeFoundationLocks.delete(resolvedPath);
     if (retainRecovery) {
       try {
         writeFileSync(recoveryFile, JSON.stringify({ status: 'unconfirmed', code, at: new Date().toISOString() }), { mode: 0o600 });
       } catch {}
       try { rmSync(ownerFile, { force: true }); } catch {}
+      try { rmSync(releasedFile, { force: true }); } catch {}
       return;
     }
     try { rmSync(ownerFile, { force: true }); } catch {}
     try { rmSync(recoveryFile, { force: true }); } catch {}
-    try { rmdirSync(path); } catch { /* Retain an unremovable lock; do not assume it is safe to reuse. */ }
+    try { rmSync(releasedFile, { force: true }); } catch {}
+    if (!removeLockDirWithRetry(path)) {
+      // Directory removal can fail transiently on Windows (AV/indexer). Leave an
+      // explicit marker so the next run can reclaim it instead of deadlocking.
+      try {
+        writeFileSync(releasedFile, JSON.stringify({ released: true, at: new Date().toISOString() }), { mode: 0o600 });
+      } catch {}
+    }
   };
 }
 

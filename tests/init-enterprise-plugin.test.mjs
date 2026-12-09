@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -4236,4 +4236,48 @@ test('verifyInstalledFoundation 并行执行宿主版本与有效配置检查，
   versionGate.resolve({ code: 0, stdout: '0.2.3-alpha.1\n', stderr: '' });
   await assert.rejects(pending, { code: 'HOST_VERSION_UNVERIFIED' });
   assert.equal(dumpSettled, true);
+});
+
+test('foundation lock reclaims released leftover, same-process orphan owner, and stale empty lock', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const lock = join(dirname(fx.profileDir), '.web.heluo-foundation-lock');
+
+  // 1. released.json leftover (e.g., Windows transient AV hold on rmdir)
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, 'released.json'), JSON.stringify({ released: true, at: new Date().toISOString() }));
+  const fromReleased = await fx.run(release);
+  assert.equal(fromReleased.code, 0, JSON.stringify(fromReleased.result));
+  assert.equal(existsSync(lock), false);
+
+  // 2. same-process orphan owner.json when no in-process install holds the lock
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+  const fromSamePid = await fx.run(release);
+  assert.equal(fromSamePid.code, 0, JSON.stringify(fromSamePid.result));
+  assert.equal(existsSync(lock), false);
+
+  // 3. fresh empty lock must not be stolen, while stale empty lock (>30s) is reclaimed
+  mkdirSync(lock, { recursive: true });
+  const freshOutcome = await fx.run(release);
+  assert.equal(freshOutcome.result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
+  const staleAt = new Date(Date.now() - 60_000);
+  utimesSync(lock, staleAt, staleAt);
+  const fromStaleEmpty = await fx.run(release);
+  assert.equal(fromStaleEmpty.code, 0, JSON.stringify(fromStaleEmpty.result));
+  assert.equal(existsSync(lock), false);
+});
+
+test('foundation lock reports FOUNDATION_LOCK_FAILED instead of FOUNDATION_TRANSACTION_LOCKED on permission error', { skip: process.platform === 'win32' }, async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const profilesDir = dirname(fx.profileDir);
+  mkdirSync(profilesDir, { recursive: true });
+  chmodSync(profilesDir, 0o500);
+  try {
+    const outcome = await fx.run(release);
+    assert.equal(outcome.result.error?.code, 'FOUNDATION_LOCK_FAILED');
+  } finally {
+    chmodSync(profilesDir, 0o700);
+  }
 });

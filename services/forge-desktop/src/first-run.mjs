@@ -562,22 +562,39 @@ function isProcessAlive(pid) {
   }
 }
 
+const STALE_EMPTY_LOCK_AGE_MS = 30_000;
+
 /**
- * Inspect whether a retained foundation lock belongs to an unconfirmed rollback
- * or a crashed installer, rather than an active process or external caller.
+ * Inspect whether a retained foundation lock belongs to an unconfirmed rollback,
+ * a leftover released lock, or a crashed installer, rather than an active
+ * process or external caller.
  */
-export function inspectFoundationLock(profileDir) {
+export function inspectFoundationLock(profileDir, { nowMs = Date.now() } = {}) {
   const lockDir = foundationLockDir(profileDir);
   if (lockDir === null || !existsSync(lockDir)) return { locked: false, recoverable: false, lockDir };
   const recoveryFile = join(lockDir, 'recovery.json');
   if (existsSync(recoveryFile)) return { locked: true, recoverable: true, reason: 'unconfirmed-rollback', lockDir };
+  const releasedFile = join(lockDir, 'released.json');
+  if (existsSync(releasedFile)) return { locked: true, recoverable: true, reason: 'released-leftover', lockDir };
   const ownerFile = join(lockDir, 'owner.json');
+  let validOwner = false;
   try {
     const owner = JSON.parse(readFileSync(ownerFile, 'utf8'));
-    if (Number.isSafeInteger(owner?.pid) && owner.pid > 0 && !isProcessAlive(owner.pid)) {
-      return { locked: true, recoverable: true, reason: 'stale-owner', lockDir };
+    if (Number.isSafeInteger(owner?.pid) && owner.pid > 0) {
+      validOwner = true;
+      if (!isProcessAlive(owner.pid)) {
+        return { locked: true, recoverable: true, reason: 'stale-owner', lockDir };
+      }
     }
   } catch {}
+  if (!validOwner) {
+    try {
+      const entries = readdirSync(lockDir).filter((entry) => entry !== 'owner.json');
+      if (entries.length === 0 && lstatSync(lockDir).mtimeMs <= nowMs - STALE_EMPTY_LOCK_AGE_MS) {
+        return { locked: true, recoverable: true, reason: 'stale-empty', lockDir };
+      }
+    } catch {}
+  }
   return { locked: true, recoverable: false, reason: 'active-or-external', lockDir };
 }
 
@@ -587,6 +604,7 @@ function clearFoundationRecoveryLock(profileDir) {
   try {
     rmSync(join(status.lockDir, 'recovery.json'), { force: true });
     rmSync(join(status.lockDir, 'owner.json'), { force: true });
+    rmSync(join(status.lockDir, 'released.json'), { force: true });
     rmdirSync(status.lockDir);
     return true;
   } catch {
