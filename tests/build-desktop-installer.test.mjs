@@ -81,6 +81,9 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   assert.equal(config.artifactName, 'heluo-forge-enterprise-${version}-${arch}.${ext}');
   assert.equal(config.nsis.artifactName, 'heluo-forge-enterprise-${version}-setup-${arch}.${ext}');
   assert.equal(config.extraMetadata.version, '1.2.3');
+  assert.equal(config.extraMetadata.description, '');
+  const desktopPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'services', 'forge-desktop', 'package.json'), 'utf8'));
+  assert.doesNotMatch(desktopPkg.description, /\b(electron|dsh|heluo-desktop|--profile)\b/i);
   assert.deepEqual(config.win.target, [{ target: 'nsis', arch: ['x64'] }]);
   assert.equal(config.extraResources.length, 1);
   assert.equal(config.win.icon, join(BRAND_DIR, 'icons', 'app-icon.ico'));
