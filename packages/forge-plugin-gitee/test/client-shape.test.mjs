@@ -29,6 +29,7 @@ const SOURCE = readFileSync(path.join(PACKAGE_ROOT, 'client.js'), 'utf8');
 function createHookRuntime() {
   const cells = [];
   const effects = [];
+  const cleanups = [];
   let cursor = 0;
   return {
     reset() {
@@ -61,11 +62,22 @@ function createHookRuntime() {
     },
     async flushEffects() {
       const pending = effects.splice(0);
-      for (const effect of pending) effect();
+      for (const effect of pending) {
+        const cleanup = effect();
+        if (typeof cleanup === 'function') cleanups.push(cleanup);
+      }
       // 让 effect 里的 fetch 链跑完（测试里是同步 resolve 的假实现）。
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
+    },
+    /** 触发已登记的卸载清理（模拟组件卸载）。 */
+    unmount() {
+      for (const cleanup of cleanups.splice(0)) cleanup();
+    },
+    /** 当前状态单元的可比较快照：用于断言"卸载后不再 setState"。 */
+    stateSnapshot() {
+      return JSON.stringify(cells);
     },
     /** 丢掉未执行的 effect：上一个用例的第二次渲染会留下一条，不能带进下一个用例。 */
     resetEffects() {
@@ -76,6 +88,7 @@ function createHookRuntime() {
       cells.length = 0;
       cursor = 0;
       effects.length = 0;
+      cleanups.length = 0;
     },
   };
 }
@@ -539,14 +552,15 @@ const tick = async () => {
  * 装一次分区：GET 同步回 `SNAPSHOT`，POST 交给用例控制（要复现"回包还没到"的窗口）。
  * `render()` 重新执行组件——假 hooks 不做调度，状态变化后要手动再渲染一遍。
  */
-async function mountGitee({ post, translate }) {
+async function mountGitee({ post, translate, get }) {
   const calls = [];
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     const method = init?.method ?? 'GET';
     calls.push({ url, method });
     if (method === 'POST') return post(url, init);
-    return { ok: true, status: 200, json: async () => SNAPSHOT };
+    const snapshot = typeof get === 'function' ? get(calls.filter((call) => call.method === 'GET').length) : SNAPSHOT;
+    return { ok: true, status: 200, json: async () => snapshot };
   };
   const t = translate ?? ((key, values) => (values === undefined ? key : `${key}:${JSON.stringify(values)}`));
   runtime.resetAll();
@@ -714,3 +728,60 @@ for (const scenario of [
     }
   });
 }
+
+test('保存途中刷新：旧保存回包不得覆盖刚读回来的快照', async () => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  // 第一次 GET 给基线快照，刷新（第二次 GET）给新快照；POST 回包带的是旧值。
+  const refreshed = JSON.parse(JSON.stringify(SNAPSHOT));
+  refreshed.entries.cliPath = { ...refreshed.entries.cliPath, override: '/opt/refreshed/gh', value: '/opt/refreshed/gh', path: '/opt/refreshed/gh' };
+  const stale = JSON.parse(JSON.stringify(SNAPSHOT));
+  stale.entries.cliPath = { ...stale.entries.cliPath, override: '/opt/stale/gh', value: '/opt/stale/gh', path: '/opt/stale/gh' };
+  const mount = await mountGitee({
+    get: (count) => (count <= 1 ? SNAPSHOT : refreshed),
+    post: async () => {
+      await gate;
+      return { ok: true, status: 200, json: async () => ({ ok: true, applied: { ok: true }, snapshot: stale }) };
+    },
+  });
+  try {
+    let tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next');
+    findButton(tree, 'action.save').props.onClick(); // POST 挂起
+    findButton(mount.render(), 'action.refresh').props.onClick(); // 刷新换代
+    await tick();
+    release();
+    await tick();
+    const text = flatten(mount.render()).join('\n');
+    assert.ok(text.includes('/opt/refreshed/gh'), '应保留刷新读回的值');
+    assert.ok(!text.includes('/opt/stale/gh'), '旧保存回包不得覆盖新快照');
+  } finally {
+    mount.teardown();
+  }
+});
+
+test('保存途中卸载：迟到的保存回包不得再更新状态', async () => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const mount = await mountGitee({
+    post: async () => {
+      await gate;
+      return { ok: true, status: 200, json: async () => ({ ok: true, applied: { ok: true }, snapshot: SNAPSHOT }) };
+    },
+  });
+  try {
+    const tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next');
+    findButton(tree, 'action.save').props.onClick(); // POST 挂起
+    runtime.unmount();
+    // 卸载本身会置 mounted=false 并递增换代；以卸载后的状态为基线，断言回包不再写入。
+    const before = runtime.stateSnapshot();
+    release();
+    await tick();
+    assert.equal(runtime.stateSnapshot(), before, '卸载后到达的回包不得写状态');
+  } finally {
+    mount.teardown();
+  }
+});
