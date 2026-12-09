@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.13.0 |
+| 版本 | V1.14.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -170,7 +170,7 @@ O3 要求企业 IAM 是唯一登录，因此本包在补丁层默认关闭以下
 
 **制品门**：扩展源码直接声明非可选 `@heluo/forge-enterprise-bundle: workspace:*` peer，制品用精确底座版本；底座不打入扩展，不通过 peer 自动选择进 DSH profile。
 
-**装配门**：`heluo-enterprise-base` 注入 `profileContext`、`iam`、`policy`、`credentials`、`iam-atomic-store`。它确认同一 profile 根声明依赖、选择列表中仅一条底座登记、实际根包是当前正在执行的底座包、没有独立直装的底座内件，并由 `iam-atomic-store.verify(credentials) === true` 确认凭据能力，才同时提供 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<version>`，并在同一次挂载里单独提供 `forgeNetworkZone`。前两者共用只读投影 `{ contractVersion: 1, packageName, version, profile }`，只承载准入所需的身份字段，不含凭据、会话、网络区域或管理保护状态；`forgeNetworkZone` 的来源与取值见 §5.1.8。扩展组需同时注入两项；底座或必要服务退出时撤销投影，依赖组停止挂载。清单、dump 中的组与实际装入的子行、Client 路径和工具面分开核验。
+**装配门**：`heluo-enterprise-base` 注入 `profileContext`、`iam`、`policy`、`credentials`、`iam-atomic-store`。它确认同一 profile 根声明依赖、选择列表中仅一条底座登记、实际根包是当前正在执行的底座包、没有独立直装的底座内件，并由 `iam-atomic-store.verify(credentials) === true` 确认凭据能力，才同时提供 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<version>`，并在同一次挂载里单独提供 `forgeNetworkZone`。前两者共用只读投影 `{ contractVersion: 1, packageName, version, profile }`，只承载准入所需的身份字段，不含凭据、会话、网络区域或管理保护状态；`forgeNetworkZone` 的来源与取值见[安装期网络区域判定与消费机制](../../architecture/network-zone.md#54-运行期服务-forgenetworkzone)。扩展组需同时注入两项；底座或必要服务退出时撤销投影，依赖组停止挂载。清单、dump 中的组与实际装入的子行、Client 路径和工具面分开核验。
 
 **操作门**：员工是否登录不影响底座服务存在；登录与设置入口可先出现，受保护动作按现有 IAM、策略、凭据、必要审计与服务端授权判定。安装、配置、运行时存在以及业务许可互不替代；独占还需单独核对官方行实际处于禁用状态。
 
@@ -234,26 +234,7 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 #### 5.1.8 安装期网络区域记录
 
-员工终端安装后保持同一网络，办公网与开发测试网访问各自的 DOP 入口。员工安装器在任何插件安装动作开始之前先确定网络区域：自动探测恰好一个入口返回 200 时取该区域；无法唯一确定时由用户显式选择 `dev`/`office` 兜底，非交互未指定或取消时阻断安装——安装终态不存在未判定的 `unknown`。区域结论由企业底座统一承载，是随包受管扩展启用集成的先决条件。安装成功路径上把区域和两个入口写进 profile 根的 `.heluo-network-zone.json`；探测规则、兜底边界与写盘时机见[安装、首启与更新](../../architecture/public-enterprise-bundle.md#43-安装首启与更新)。运行期不重复探测，也不派生或竞速入口。
-
-`heluo-enterprise-base` 在装配时读取同一文件，与准入对象在同一次挂载里以 `forgeNetworkZone` 为名登记为服务。它是网络区域结论对下游的唯一出口，与 `forgeEnterpriseBase` 分开：后者只承载准入所需的身份字段（§5.1.2 装配门）。服务的字段：
-
-| 字段 | 取值 | 含义 |
-|---|---|---|
-| `zone` | `dev`、`office` 或 `null` | 安装器判定的网络区域，`null` 为未判定 |
-| `source` | `install`、`none` 或 `invalid` | `none` 为没有记录，`invalid` 为记录不可信，其余为安装记录 |
-| `entries` | `{ dev, office }` 或 `null` | 两个区域的 DOP 入口，原样取自安装记录 |
-| `entry` | http(s) origin 或 `null` | 当前区域的 DOP 入口，即 `entries[zone]`；底座公布前已校验，使用方不需要再校验 |
-
-| profile 内的记录 | `forgeNetworkZone` |
-|---|---|
-| 无文件 | `{ zone: null, source: 'none', entries: null, entry: null }` |
-| `schema: 1`、`zone` 为 `dev` 或 `office`、两个入口均为 http(s) origin | `{ zone, source: 'install', entries: { dev, office }, entry: entries[zone] }` |
-| JSON 损坏、区域不在枚举内、缺入口或入口不是 http(s) origin | `{ zone: null, source: 'invalid', entries: null, entry: null }` |
-
-底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门。`zone` 仅取 `dev` 或 `office`，未判定由 `source: 'none'`/`'invalid'` 表达，不是可运行的稳态而是完整性异常：修复路径是重跑安装器重新判定。消费方分两类。双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 只在自身没有配置地址时取 `entry`，区域未判定或服务未就绪时不补默认地址（[DevOps 接入详细设计 §5](forge-devops.md#5-接口与配置)、[DOP 工作台插件详细设计 §5](forge-devops-workbench.md#5-接口与配置)）；仅适用单一网络的随包桌面扩展在统一构建的 `desktop-extensions.json` 里与 `enabled` 一并声明适用区域（`networkZones`，缺省双网通用），安装器在区域确定后裁剪装配——适用性在安装期一次裁定，运行期不做第二次门禁。服务在底座挂载时生成，之后改写记录文件须重载 profile 才生效。记录不含凭据；员工凭据只随请求发往记录内的入口。各中间文件的示例与各方的读法见[安装、首启与更新 §4.3.1](../../architecture/public-enterprise-bundle.md#431-安装期网络区域的中间文件与消费示例)。
-
-**增加字段**：新字段加在 `forgeNetworkZone` 对象上，随底座发布，不需要通知任何插件——需要它的插件在同批版本里直接读，不需要的插件不受影响。插件与底座按精确版本配对（§5.1.2 装配门），不存在新插件遇到旧底座的情况；字段清单以本节的表为唯一来源，新增字段时先改这张表。改变已有字段的含义或删去字段属于不兼容变更，须另行设计。`forgeNetworkZone` 发布后不变；将来若有运行期会变的值，使用方用 `ctx.inject(['forgeNetworkZone'], …)` 订阅。
+`heluo-enterprise-base` 在装配时读取员工安装器写入 profile 根的 `.heluo-network-zone.json`，与准入对象在同一次挂载里以 `forgeNetworkZone` 为名登记为服务。它是网络区域结论对下游的唯一出口，与 `forgeEnterpriseBase` 分开：后者只承载准入所需的身份字段（§5.1.2 装配门）。底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门；装配门不通过时两者都不登记。记录格式、服务的字段、增加字段的规则，以及安装期的判定、裁剪与下游消费方式见[安装期网络区域判定与消费机制](../../architecture/network-zone.md)。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 
