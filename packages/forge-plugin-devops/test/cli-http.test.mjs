@@ -349,7 +349,9 @@ function makeRes() {
 const callRoute = async (route, request) => {
   const res = makeRes();
   await route(request, res);
-  return { status: res.statusCode, headers: res.headers, body: res.body === null ? null : JSON.parse(res.body) };
+  // HEAD 的响应体按契约是空串，不能当 JSON 解析。
+  const body = res.body === null || res.body === '' ? res.body : JSON.parse(res.body);
+  return { status: res.statusCode, headers: res.headers, body };
 };
 
 test('toNodeRoute：GET 走快照、POST 走保存、未知路径 404、其他方法 405 + allow', async () => {
@@ -361,6 +363,11 @@ test('toNodeRoute：GET 走快照、POST 走保存、未知路径 404、其他�
   assert.equal(read.headers['cache-control'], 'no-store');
   assert.equal(read.body.ready, true);
   assert.deepEqual(apiAccess(api).calls.snapshot, [{ refresh: true }]);
+
+  const head = await callRoute(route, { method: 'HEAD', url: `${ENDPOINT}?refresh=1`, headers: {} });
+  assert.equal(head.status, read.status, 'HEAD 的状态码与 GET 一致');
+  assert.deepEqual(head.headers, read.headers, '必要响应头与 GET 一致');
+  assert.equal(head.body, '', 'HEAD 不得写响应体（RFC 9110 §9.3.2）');
 
   const save = await callRoute(route, {
     method: 'POST',
@@ -377,7 +384,7 @@ test('toNodeRoute：GET 走快照、POST 走保存、未知路径 404、其他�
 
   const wrongMethod = await callRoute(route, { method: 'DELETE', url: ENDPOINT, headers: {} });
   assert.equal(wrongMethod.status, 405);
-  assert.equal(wrongMethod.headers.allow, 'GET, POST');
+  assert.equal(wrongMethod.headers.allow, 'GET, POST, HEAD');
 });
 
 test('toNodeRoute：流式请求体（无 req.body）也能读出，超限直接 400 且不进 save', async () => {
@@ -557,7 +564,7 @@ test('selfcheck 路由：GET/HEAD 一律 405 + allow: POST，绝不因一次读�
   }
   // 读/写面各自的方法语义不变：`/cli` 仍只认 GET 与 POST。
   const cliWrong = await callRoute(route, { method: 'DELETE', url: ENDPOINT, headers: {} });
-  assert.equal(cliWrong.headers.allow, 'GET, POST');
+  assert.equal(cliWrong.headers.allow, 'GET, POST, HEAD');
   assert.equal(calls.length, 0);
 });
 

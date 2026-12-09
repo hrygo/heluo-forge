@@ -174,8 +174,13 @@ export function toChangesRoute(api, options = {}) {
         const method = String(req?.method ?? 'GET').toUpperCase();
         if (method === 'GET' || method === 'HEAD') {
           result = await api.handleGet();
+          if (method === 'HEAD') {
+            // HEAD 只回状态与响应头，不写响应体；body 保持空串而不是省略字段。
+            writeResponse(res, result, { includeBody: false });
+            return;
+          }
         } else {
-          result = fail(405, CHANGES_CODES.METHOD_NOT_ALLOWED, '变更清单只支持 GET', null, { allow: 'GET' });
+          result = fail(405, CHANGES_CODES.METHOD_NOT_ALLOWED, '变更清单只支持 GET/HEAD', null, { allow: 'GET, HEAD' });
         }
       }
     } catch {
