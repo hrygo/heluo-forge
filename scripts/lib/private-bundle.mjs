@@ -100,6 +100,7 @@ export const SECRET_ENV_KEYS = Object.freeze(['HELUO_IAM_CLIENT_SECRET', 'HELUO_
 const ALL_KEYS = new Set([...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS]);
 const INTEGER_KEYS = new Set(['HELUO_IAM_CALLBACK_PORT', 'HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS', 'HELUO_IAM_MODEL_STREAM_MAX_RETRIES', 'HELUO_GITEE_TIMEOUT_MS']);
 const BOOLEAN_KEYS = new Set(['HELUO_IAM_ALLOW_INSECURE_HTTP']);
+const PROFILE_FIELD_KEYS = new Set(['workNo', 'name', 'email']);
 const validatedConfigs = new WeakSet();
 // Mirror the plugin's callbackAddress enum. `auto` tries 127.0.0.1 first and
 // only falls back to ::1 when that family is missing; a pinned literal is used
@@ -349,7 +350,7 @@ export function buildConfig(entries) {
       continue;
     }
     if (envKey === 'HELUO_IAM_PROFILE_FIELDS') {
-      // `workNo=work_no,name=pinyin`. Claim names are tokens, and only the two
+      // `workNo=work_no,name=pinyin,email=mail`. Claim names are tokens, and only
       // known profile keys are accepted, so a typo fails the build instead of
       // silently showing nothing on the account panel. A repeated key is also a
       // failure: the last-wins or drop-the-mapping outcomes both ship a config
@@ -359,13 +360,13 @@ export function buildConfig(entries) {
       for (const pair of pairs) {
         const at = pair.indexOf('=');
         if (at <= 0 || at === pair.length - 1) {
-          problems.push('HELUO_IAM_PROFILE_FIELDS must use key=claim pairs (workNo=...,name=...)');
+          problems.push('HELUO_IAM_PROFILE_FIELDS must use key=claim pairs (workNo=...,name=...,email=...)');
           break;
         }
         const key = pair.slice(0, at);
         const claim = pair.slice(at + 1);
-        if (key !== 'workNo' && key !== 'name') {
-          problems.push(`HELUO_IAM_PROFILE_FIELDS key ${key} must be workNo or name`);
+        if (!PROFILE_FIELD_KEYS.has(key)) {
+          problems.push(`HELUO_IAM_PROFILE_FIELDS key ${key} must be workNo, name or email`);
           break;
         }
         if (Object.hasOwn(mapping, key)) {

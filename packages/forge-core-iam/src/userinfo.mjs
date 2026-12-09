@@ -2,9 +2,9 @@
 // 字段映射默认全空：IAM 尚未确认字段名，机制先落地，不显示姓名。
 import { IamError } from './errors.mjs';
 
-export const PROFILE_FIELD_KEYS = Object.freeze(['workNo', 'name']);
+export const PROFILE_FIELD_KEYS = Object.freeze(['workNo', 'name', 'email']);
 
-const MAX_PROFILE_VALUE = 128;
+const MAX_PROFILE_VALUE = Object.freeze({ workNo: 128, name: 128, email: 254 });
 
 /** 只保留已知键的字符串值；空映射表示不请求、不投影。 */
 export function normalizeProfileFields(fields) {
@@ -28,7 +28,7 @@ export function projectUserInfo(raw, fields) {
     if (typeof value !== 'string') continue;
     const trimmed = value.trim();
     if (trimmed.length === 0) continue;
-    profile[key] = trimmed.slice(0, MAX_PROFILE_VALUE);
+    profile[key] = trimmed.slice(0, MAX_PROFILE_VALUE[key]);
   }
   return Object.keys(profile).length === 0 ? undefined : Object.freeze(profile);
 }
