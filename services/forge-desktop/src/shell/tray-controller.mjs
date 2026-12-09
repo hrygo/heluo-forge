@@ -25,7 +25,9 @@ export function createTrayController({ electron, options, context, log, bridge }
     const previous = context.menu.fallbackMenu;
     const key = JSON.stringify(actions.map(({ label, enabled }) => [label, enabled]));
     if (previous?.key === key || (previous === null && actions.length === 0)) return;
-    const original = previous === null ? electron.Menu.getApplicationMenu?.() ?? null : previous.original;
+    const original = previous === null
+      ? (platform === 'darwin' ? electron.Menu.getApplicationMenu?.() ?? null : null)
+      : previous.original;
     const help = { label: '帮助', submenu: actions };
     const menu = actions.length === 0 ? original : electron.Menu.buildFromTemplate(platform === 'darwin'
       ? [{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }, help]

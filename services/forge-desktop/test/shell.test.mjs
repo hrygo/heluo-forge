@@ -283,3 +283,17 @@ test('window opens immediately with status.html before resolveEnv finishes; dail
   assert.equal((await daily.shell.outcome).started, true);
   assert.equal((daily.windows[0].page.webContents.probes ?? []).includes('window.__heluoSetStep?.(3)'), false);
 });
+
+test('Linux and Windows hide the default window menu bar while darwin keeps its application menu', async (t) => {
+  const linuxWithTray = world(t, { electron: { platform: 'linux' } });
+  assert.equal((await linuxWithTray.shell.outcome).started, true);
+  assert.equal(linuxWithTray.windows[0].menu, null);
+
+  const winWithTray = world(t, { electron: { platform: 'win32' } });
+  assert.equal((await winWithTray.shell.outcome).started, true);
+  assert.equal(winWithTray.windows[0].menu, null);
+
+  const darwinWithTray = world(t, { electron: { platform: 'darwin' } });
+  assert.equal((await darwinWithTray.shell.outcome).started, true);
+  assert.equal(Object.hasOwn(darwinWithTray.windows[0], 'menu'), false);
+});

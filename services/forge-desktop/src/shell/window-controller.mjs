@@ -228,6 +228,8 @@ export function createWindowController({ electron, options, context, log, now, r
     });
     context.ui.window = window;
     context.ui.windowPresented = false;
+    // Hide Electron's default File/Edit/View/Window menu bar on Linux and Windows.
+    if (platform !== 'darwin') window.setMenu?.(null);
     // Everything the user works in — the status page, the workspace — is this
     // view. It gets nothing from the shell: no Node, no preload, an isolated context.
     const content = new electron.WebContentsView({ webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } });

@@ -73,6 +73,7 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   assert.equal(config.extraMetadata.heluoDisplayNameEn, 'XiaoYuan Work');
   assert.equal(config.extraMetadata.heluoUpgradeGuid, config.nsis.guid);
   assert.deepEqual(config.linux.desktop.entry, { Name: '小原 Work' });
+  assert.deepEqual(config.linux.executableArgs, ['--no-sandbox']);
   assert.equal(config.nsis.oneClick, false);
   assert.equal(config.nsis.allowToChangeInstallationDirectory, true);
   assert.equal(config.nsis.perMachine, false);
