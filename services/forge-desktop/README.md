@@ -35,14 +35,24 @@
   - **macOS DMG**：`--target mac` 输出压缩 DMG，`afterPack` 仅保留中英文 `.lproj`（`Base`/`en`/`zh_CN`/`zh_TW`）。
   - **Linux（`--arch x64|arm64`）**：输出 `.deb` 并沿用 `electronLanguages` 语言集。
 
-## 模块结构（`src/` 全量 26 项）
+## 模块结构（`src/` 全量 36 项）
 
-模块间不互持状态，仅通过参数与回调传递；`shell.mjs` 接收注入的 Electron 接口以支持离线测试，仅 `main.mjs` 依赖真实 `electron`。
+模块间不互持状态，仅通过参数与回调传递；`shell.mjs` 接收注入的 Electron 接口以支持离线测试，仅 `main.mjs` 依赖真实 `electron`。壳内的状态集中在 `shell/context.mjs`，按唯一写入者分组：`shell/` 下的每个控制器只写自己的一组，要改另一组时经装配层给出的 `bridge` 请所有者动手，控制器之间不互相 import。
 
 | 分类 | 文件 | 职责 |
 |---|---|---|
 | 入口与装配 | `src/main.mjs` | 程序入口：连接真实 `electron` 与安装后路径 |
-| | `src/shell.mjs` | 顶层装配：将各纯逻辑模块接到 Electron 接口并驱动事件日志 |
+| | `src/shell.mjs` | 装配根：单实例锁、应用事件接线与启动编排；把共享依赖交给 `shell/` 下的控制器并让它们彼此可达，不持有或写入状态 |
+| | `src/shell/context.mjs` | 壳的状态容器：按唯一写入者分组，只承载初始值 |
+| | `src/shell/lifecycle-controller.mjs` | 退出与致命失败：`quit`、`report` 与更新交接后的退出 |
+| | `src/shell/first-run-controller.mjs` | 首启、命令行工具的登记与修复，以及各项重试 |
+| | `src/shell/workspace-controller.mjs` | 工作台的启动、停止、profile 核对与首个页面加载 |
+| | `src/shell/window-controller.mjs` | 主窗口与内容视图、状态页、导航与权限处理器 |
+| | `src/shell/tray-controller.mjs` | 托盘菜单与无托盘桌面上的 Help 菜单 |
+| | `src/shell/update-controller.mjs` | 更新检查、下载、提示与安装交接的状态机 |
+| | `src/shell/environment.mjs` | 登录 shell 环境的一次性解析与 profile 目录定位 |
+| | `src/shell/startup-timing.mjs` | 启动的分步耗时，`startup.timing` 只报一次 |
+| | `src/shell/messages.mjs` | 产品名与失败指引文案 |
 | | `src/errors.mjs` | 统一错误类型 `ShellError` 与无秘密错误码构造 |
 | | `src/layout.mjs` | 壳与暂存/打包工具共享的打包资源相对路径契约 |
 | | `src/physical-paths.mjs` | 将 `app.asar` 内路径映射为 `app.asar.unpacked` 物理路径（供 `spawn`/外部进程访问） |

@@ -1,0 +1,251 @@
+/**
+ * The window's chrome and the tray: the frameless window and the styles
+ * injected into its page, the theme that follows the system, the window's size
+ * on a small display, the tray that is the shell's only menu and the Help menu
+ * that stands in on a desktop without a tray. Driven through the Electron
+ * stand-in; each case starts a whole shell world and looks at what reached the
+ * interface.
+ */
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { chromeInjectionCss, chromeInjectionScript, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
+import { LAUNCH, tick, temp, recordingLog, world, toldOf } from './helpers/fake-electron.mjs';
+
+test('the shell sets no application menu of its own: the window is its content, and the tray is its only menu', async (t) => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const fx = world(t, { electron: { platform, tray: false } });
+    assert.equal((await fx.shell.outcome).started, true);
+    assert.deepEqual(fx.applicationMenus, [], `${platform}: nothing is put in a menu bar`);
+    // The window's own page loads nothing: there is no title bar page, and no preload anywhere.
+    assert.deepEqual(fx.windows[0].webContents.fileLoads, undefined, `${platform}: the window itself is not a page`);
+    assert.deepEqual(fx.windows[0].webContents.loads, []);
+    assert.equal(Object.hasOwn(fx.windows[0].options.webPreferences, 'preload'), false);
+    assert.deepEqual(fx.views[0].options.webPreferences, { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true });
+    // No dialog explains shortcuts, and nothing was asked.
+    assert.deepEqual(fx.messages, []);
+  }
+});
+
+test('the macOS Dock and the tray bring back a closed or minimized workspace without restarting its task', async (t) => {
+  const fx = world(t, { electron: { platform: 'darwin' } });
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  assert.equal(window.close().prevented, true);
+  assert.equal(window.visible, false);
+  fx.handlers.activate[0]({}, false);
+  assert.equal(window.visible, true);
+  window.minimize();
+  fx.trays[0].menu[0].click();
+  assert.equal(window.isMinimized(), false);
+  assert.equal(window.visible, true);
+  assert.deepEqual(window.page.webContents.loads, [LAUNCH]);
+  assert.deepEqual(fx.processes[0].kills, []);
+});
+
+test('the tray shows the way to the logs when there are any, and says when they cannot be opened', async (t) => {
+  const logs = join(temp(t), 'logs');
+  const fx = world(t, { log: recordingLog({ directory: logs }) });
+  await fx.shell.outcome;
+  const menu = fx.trays[0].menu;
+  const item = menu.findIndex(({ label }) => label === '打开日志文件夹');
+  assert.ok(item > 0, 'the way to the logs is in the tray');
+  assert.deepEqual(menu[item - 1], { type: 'separator' }, 'after what the shell can do for the user');
+  assert.deepEqual(menu[item + 1], { type: 'separator' }, 'and before the way out');
+  assert.equal(menu.at(-1).label, '退出');
+  menu[item].click();
+  await tick();
+  assert.deepEqual(fx.opened, [logs]);
+  assert.deepEqual(toldOf(fx, 'log.open-failed'), []);
+  // Electron answers with why when the folder could not be opened.
+  fx.electron.shell.openPath = async () => 'The system cannot find the file specified. (0x2)';
+  menu[item].click();
+  await tick();
+  assert.deepEqual(toldOf(fx, 'log.open-failed'), ['warn log.open-failed {"message":"The system cannot find the file specified. (0x2)"}']);
+
+  // Without a log there is no way to show.
+  const silent = world(t);
+  await silent.shell.outcome;
+  assert.equal(silent.trays[0].menu.some(({ label }) => label === '打开日志文件夹'), false);
+});
+
+for (const platform of ['darwin', 'win32']) {
+  test(`on ${platform} the content fills the window with integrated overlay controls and injected drag/clearance CSS`, async (t) => {
+    const fx = world(t, { electron: { platform } });
+    assert.equal((await fx.shell.outcome).started, true);
+    const [window] = fx.windows;
+    const [content] = fx.views;
+    assert.equal(fx.windows.length, 1);
+    assert.equal(window.options.titleBarStyle, 'hidden');
+    assert.equal(window.systemButtons, undefined);
+    if (platform === 'darwin') {
+      assert.deepEqual(window.options.trafficLightPosition, { x: 14, y: 14 });
+    } else {
+      // Minimize, maximize and close are the system's own, drawn over the top-right of the content.
+      assert.deepEqual(window.options.titleBarOverlay, {
+        color: '#00000000',
+        symbolColor: LIGHT_SYMBOL_COLOR,
+        height: OVERLAY_HEIGHT,
+      });
+    }
+    assert.deepEqual(window.contentView.children, [content]);
+    assert.equal(Object.hasOwn(window.options.webPreferences, 'preload'), false);
+    assert.deepEqual(content.options.webPreferences, { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true });
+    assert.deepEqual(content.webContents.loads, [LAUNCH]);
+    // No title bar of the shell's own: the content view is the whole window.
+    assert.deepEqual(window.webContents.fileLoads, undefined);
+    assert.deepEqual(content.webContents.insertedCss, [chromeInjectionCss({ platform })]);
+    const chromeScripts = () => (content.webContents.probes ?? []).filter((entry) => entry.includes('windowsTitlebar'));
+    if (platform === 'darwin') {
+      assert.deepEqual(chromeScripts(), []);
+    } else {
+      assert.deepEqual(chromeScripts(), [chromeInjectionScript({ platform, fullscreen: false })]);
+      window.fullscreen = true;
+      window.own['enter-full-screen']();
+      window.fullscreen = false;
+      window.own['leave-full-screen']();
+      window.maximized = true;
+      window.own.maximize();
+      window.maximized = false;
+      window.own.unmaximize();
+      window.focused = false;
+      window.own.blur();
+      window.focused = true;
+      window.own.focus();
+      assert.deepEqual(chromeScripts(), [
+        chromeInjectionScript({ platform, fullscreen: false }),
+        chromeInjectionScript({ platform, fullscreen: true }),
+        chromeInjectionScript({ platform, fullscreen: false }),
+        chromeInjectionScript({ platform, fullscreen: false, maximized: true }),
+        chromeInjectionScript({ platform, fullscreen: false, maximized: false }),
+        chromeInjectionScript({ platform, fullscreen: false, maximized: false, focused: false }),
+        chromeInjectionScript({ platform, fullscreen: false, maximized: false, focused: true }),
+      ]);
+    }
+    assert.deepEqual(content.bounds, { x: 0, y: 0, width: 1280, height: 800 });
+    window.size = [900, 600];
+    window.own.resize();
+    assert.deepEqual(content.bounds, { x: 0, y: 0, width: 900, height: 600 });
+    assert.equal(window.visible, true);
+    assert.equal(content.webContents.focusCount, platform === 'darwin' ? 2 : 3);
+  });
+}
+
+test('on win32 status page and workspace both follow nativeTheme for overlay symbols', async (t) => {
+  const fx = world(t, { electron: { platform: 'win32' }, firstRunNeeded: true });
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  assert.deepEqual(window.titleBarOverlays?.[0], {
+    color: '#00000000',
+    symbolColor: LIGHT_SYMBOL_COLOR,
+    height: OVERLAY_HEIGHT,
+  });
+  fx.emitThemeUpdated(true);
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: DARK_SYMBOL_COLOR,
+    height: OVERLAY_HEIGHT,
+  });
+});
+
+test('on win32 nativeTheme updates update the titleBarOverlay symbolColor', async (t) => {
+  const fx = world(t, { electron: { platform: 'win32' } });
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  fx.emitThemeUpdated(true);
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: DARK_SYMBOL_COLOR,
+    height: OVERLAY_HEIGHT,
+  });
+  fx.emitThemeUpdated(false);
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: LIGHT_SYMBOL_COLOR,
+    height: OVERLAY_HEIGHT,
+  });
+});
+
+test('a platform that keeps its system title bar gets none of the overlay options', async (t) => {
+  const fx = world(t);
+  assert.equal((await fx.shell.outcome).started, true);
+  const [window] = fx.windows;
+  assert.equal(Object.hasOwn(window.options, 'titleBarStyle'), false);
+  assert.equal(Object.hasOwn(window.options.webPreferences, 'preload'), false);
+  assert.equal(window.systemButtons, undefined);
+  assert.deepEqual(fx.views[0].bounds, { x: 0, y: 0, width: 1280, height: 800 });
+  assert.equal(fx.views[0].webContents.insertedCss, undefined);
+});
+
+test('the initial window and its minimum size fit within a small display work area', async (t) => {
+  const workAreaSize = { width: 860, height: 570 };
+  const fx = world(t, { electron: { workAreaSize } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const { width, height, minWidth, minHeight } = fx.windows[0].options;
+  assert.deepEqual({ width, height, minWidth, minHeight }, { ...workAreaSize, minWidth: 860, minHeight: 570 });
+  assert.deepEqual(fx.views[0].bounds, { x: 0, y: 0, ...workAreaSize });
+});
+
+test('a rejected openExternal call is recorded in the diagnostic log without leaking query parameters', async (t) => {
+  const diagnosticLog = join(temp(t), 'logs', 'first-run.log');
+  const fx = world(t, { diagnosticLog });
+  fx.electron.shell.openExternal = async () => {
+    throw Object.assign(
+      new Error('Failed to launch xdg-open for https://iam.corp.example/authorize?state=secret-state&code_challenge=abc'),
+      { code: 'ENOENT' },
+    );
+  };
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+  assert.deepEqual(
+    window.page.webContents.open({ url: 'https://iam.corp.example/authorize?state=secret-state&code_challenge=abc' }),
+    { action: 'deny' },
+  );
+  // Let the rejected promise microtask settle and append to the diagnostic log.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const content = readFileSync(diagnosticLog, 'utf8');
+  assert.match(content, /无法打开系统默认浏览器/);
+  assert.match(content, /目标：https:\/\/iam\.corp\.example/);
+  assert.match(content, /错误码：ENOENT/);
+  assert.equal(content.includes('secret-state'), false);
+  assert.equal(content.includes('code_challenge'), false);
+});
+
+test('the packaged startup and recovery page uses the employee product name', () => {
+  const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
+  assert.match(page, /<title>小原 Work<\/title>/u);
+  assert.match(page, /正在启动小原 Work/u);
+  assert.match(page, /小原 Work 图标/u);
+  assert.match(page, /小原 Work 诊断信息/u);
+  assert.doesNotMatch(page, /河洛/u);
+});
+
+test('the status page renders the dedicated XiaoYuan mascot, failed variant, collapsed details, and diagnose action', () => {
+  const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
+  assert.match(page, /<img id="mascot" class="mascot" src="\.\/xiaoyuan\.png" alt="">/u);
+  assert.doesNotMatch(page, /<div class="mark">小原 Work<\/div>/u);
+  assert.match(page, /mascot\.src\s*=\s*'\.\/xiaoyuan-failed\.png'/u);
+  assert.match(page, /mascot\.src\s*=\s*'\.\/tray\.png'/u);
+  assert.doesNotMatch(page, /<svg\b/u);
+  assert.doesNotMatch(page, /id="steps"|id="step-tray"|id="step-network"/u);
+  assert.match(page, /<details id="more" class="more" hidden>/u);
+  assert.doesNotMatch(page, /<details\b[^>]*\bopen\b/u);
+  assert.match(page, /id="diagnose-btn"[^>]*>一键诊断<\/button>/u);
+  assert.match(page, /triggerShellSignal\('#heluo-diagnose'\)/u);
+});
+
+test('all platforms including linux sync window and content backgroundColor on nativeTheme update', async (t) => {
+  const fx = world(t, { electron: { platform: 'linux' } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const [window] = fx.windows;
+  const [content] = fx.views;
+  assert.equal(window.options.backgroundColor, LIGHT_BACKGROUND);
+  assert.equal(content.backgroundColors?.[0], LIGHT_BACKGROUND);
+  fx.emitThemeUpdated(true);
+  assert.equal(window.backgroundColors?.at(-1), DARK_BACKGROUND);
+  assert.equal(content.backgroundColors?.at(-1), DARK_BACKGROUND);
+  assert.equal(window.titleBarOverlays, undefined, 'linux must not call setTitleBarOverlay');
+});

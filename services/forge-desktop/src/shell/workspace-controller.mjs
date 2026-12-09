@@ -1,0 +1,421 @@
+/**
+ * The workspace: the local web profile started, stopped and asked for its
+ * page. The installed profile is checked once per start, beside the update
+ * answer, and the same check serves the record of a first run and the
+ * runtime's preflight; a start that fails stays on the status page for an
+ * in-place retry once the old process is confirmed gone.
+ *
+ * Assembled by `shell.mjs` with the Electron interface, the shell's state
+ * (`context.mjs`) and a `bridge` to the other controllers; this controller
+ * writes only the `runtime` group of the state.
+ */
+
+import { portConflictRecord } from '../diagnostic.mjs';
+import { discardRestoredDeliverySecret } from '../first-run.mjs';
+import { classifyTarget } from '../navigation.mjs';
+import { titleBarOverlayOptions } from '../window-chrome.mjs';
+
+// Recoverable pre-ready workspace startup failures that stay on status.html for in-place retry.
+// STOPPED and STOPPING are explicitly excluded so an intentional quit never reopens the window.
+const RETRYABLE_WORKSPACE_CODES = new Set([
+  'START_TIMEOUT',
+  'EXITED_BEFORE_READY',
+  'PORT_CONFLICT',
+  'SPAWN_FAILED',
+  'LAUNCH_URL_INVALID',
+  'LAUNCH_URL_REJECTED',
+  'WORKSPACE_HTTP_ERROR',
+  'WORKSPACE_FOUNDATION_UNVERIFIED',
+]);
+
+const WORKSPACE_CONNECTION_FAILURES = new Set([
+  'ERR_CONNECTION_REFUSED',
+  'ERR_CONNECTION_RESET',
+  'ERR_CONNECTION_CLOSED',
+  'ERR_CONNECTION_ABORTED',
+  'ERR_EMPTY_RESPONSE',
+  'ERR_TIMED_OUT',
+  'ERR_CONNECTION_TIMED_OUT',
+]);
+
+export function createWorkspaceController({ electron, options, context, log, now, record, environment, timing, bridge }) {
+  const { platform, assetsCandidates, markerPath, profile, embeddedCommand, verifyWorkspace, createRuntime, spawnProfile } = options;
+  const port = typeof options.port === 'string' && options.port !== '' ? options.port : null;
+  const runtimePidStore = options.runtimePidStore ?? null;
+  const orphanReclaim = options.orphanReclaim ?? null;
+
+  /**
+   * The read-only check of the installed profile, once for the workspace start at
+   * hand. It begins as early as the environment allows, and the same answer
+   * serves the record of a completed first run and the runtime's preflight: the
+   * profile is not changed in between. The start that takes it spends it. A
+   * start that failed, a first run that begins and a forced update each leave
+   * the next start a fresh check. Its promise never rejects: the answer is read
+   * where the start needs it.
+   */
+  function startWorkspaceVerification() {
+    if (context.workspace.workspaceVerify === null) {
+      const controller = new AbortController();
+      const verifyStart = performance.now();
+      const promise = Promise.resolve()
+        .then(() => verifyWorkspace(controller.signal))
+        .then(
+          (value) => ({ ok: true, value }),
+          (error) => ({ ok: false, error }),
+        )
+        .then((outcome) => {
+          timing.stage('verifyMs', verifyStart);
+          return outcome;
+        });
+      context.workspace.workspaceVerify = { controller, promise };
+    }
+    return context.workspace.workspaceVerify;
+  }
+
+  /** End a check nobody will read and forget it, so that the next start checks again. */
+  function dropWorkspaceVerification() {
+    const verification = context.workspace.workspaceVerify;
+    if (verification === null) return null;
+    verification.controller.abort();
+    context.workspace.workspaceVerify = null;
+    return verification.promise;
+  }
+
+  /** Wait for the profile check and refuse on its refusal: a first run is recorded only after it. */
+  async function checkedProfile() {
+    if (typeof verifyWorkspace !== 'function') return undefined;
+    const outcome = await startWorkspaceVerification().promise;
+    if (!outcome.ok) throw outcome.error;
+    return outcome.value;
+  }
+
+  /** Wait up to `failureStopWaitMs` for a failed runtime to exit; returns true only when stopped cleanly. */
+  async function stopRuntimeBounded(onTimeout) {
+    const rt = context.workspace.runtime;
+    if (rt === null) return true;
+    context.workspace.runtimeStopAttempted = rt;
+    let timer;
+    const wait = new Promise((resolveWait) => {
+      timer = setTimeout(() => resolveWait(null), options.failureStopWaitMs ?? 5_000);
+      timer.unref?.();
+    });
+    const completion = Promise.resolve().then(() => rt.stop()).then(() => true, () => false);
+    const stopped = await Promise.race([completion, wait]);
+    clearTimeout(timer);
+    if (stopped === null) onTimeout?.(completion);
+    return stopped === true;
+  }
+
+  async function handleWorkspaceStartFailure(error, retryable = RETRYABLE_WORKSPACE_CODES.has(error?.code)) {
+    if (context.lifecycle.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
+    // The next start, if there is one, checks the profile again.
+    dropWorkspaceVerification();
+    const stopped = await stopRuntimeBounded();
+    if (context.lifecycle.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
+    // Retain the runtime while its exit is unconfirmed. Reporting reuses this stop attempt.
+    const needsProfileReset = error?.code === 'PROFILE_INCOMPATIBLE';
+    if (!stopped || (!needsProfileReset && !retryable)) return bridge.report(error);
+    bridge.offerWorkspaceRecovery(needsProfileReset);
+    // Capture the runtime snapshot before releasing the reference for retry.
+    const code = bridge.showFailure(error, needsProfileReset ? undefined : 'retry-workspace');
+    context.workspace.runtime = null;
+    context.workspace.runtimeStopAttempted = null;
+    bridge.refreshTray();
+    return { started: false, code, retryable: true };
+  }
+
+  /** Observe the first workspace page even if a late status-page event settles Electron's load promise. */
+  function loadWorkspacePage(launch, afterLoad) {
+    const { webContents } = context.ui.content;
+    const isWorkspace = (url) => classifyTarget(url, { origin: launch.origin }) === 'load';
+    let observing = true;
+    let responseCode = null;
+
+    function stopObserving() {
+      if (!observing) return false;
+      observing = false;
+      webContents.removeListener('did-navigate', navigated);
+      webContents.removeListener('did-finish-load', loaded);
+      webContents.removeListener('did-fail-load', navigationFailed);
+      webContents.removeListener('destroyed', stopObserving);
+      return true;
+    }
+
+    function navigated(_event, url, status) {
+      responseCode = isWorkspace(url) && Number.isInteger(status) ? status : null;
+    }
+
+    function loaded() {
+      if (responseCode === null || !isWorkspace(webContents.getURL()) || !stopObserving() || context.lifecycle.quitting) return;
+      timing.stage('loadMs', pageLoadStart);
+      // Chromium can finish loading an HTTP error document on the same origin.
+      if (responseCode < 200 || responseCode >= 300) {
+        void handleWorkspaceStartFailure({ code: 'WORKSPACE_HTTP_ERROR', message: `HTTP ${responseCode}` });
+        return;
+      }
+      log.info('workspace.loaded', { origin: launch.origin, status: responseCode });
+      timing.tell('loaded');
+      bridge.present();
+      afterLoad();
+    }
+
+    function failed(error) {
+      if (typeof error?.url === 'string' && !isWorkspace(error.url)) return;
+      if (!stopObserving() || context.lifecycle.quitting) return;
+      timing.stage('loadMs', pageLoadStart);
+      const failure = context.workspace.runtime.snapshot().failure;
+      // Electron's error can carry the launch address: only its code is safe to repeat.
+      log.warn('workspace.load-failed', { code: error?.code ?? null, runtime: failure?.code ?? null });
+      const code = failure?.code ?? 'EXITED';
+      timing.tell(code);
+      // Electron's error message can contain the full launch URL. Only the runtime's message is safe to record.
+      if (failure?.code === 'EXITED' || WORKSPACE_CONNECTION_FAILURES.has(error?.code)) {
+        void handleWorkspaceStartFailure({ code, message: failure?.message }, true);
+      } else {
+        void bridge.report({ code });
+      }
+    }
+
+    function navigationFailed(_event, _number, code, url, isMainFrame) {
+      if (isMainFrame && code !== 'ERR_ABORTED' && isWorkspace(url)) failed({ code });
+    }
+
+    webContents.on('did-navigate', navigated);
+    webContents.on('did-finish-load', loaded);
+    webContents.on('did-fail-load', navigationFailed);
+    webContents.on('destroyed', stopObserving);
+    const pageLoadStart = performance.now();
+    webContents.loadURL(launch.href).then(loaded, failed);
+  }
+
+  function reportOrphanOutcome(outcome) {
+    if (outcome === null || outcome === undefined) return;
+    const { status, source, pid } = outcome;
+    const detail = {
+      ...(source === undefined ? {} : { source }),
+      ...(Number.isSafeInteger(pid) ? { pid } : {}),
+    };
+    if (status === 'reclaimed') log.info('runtime.orphan-reclaimed', detail);
+    else if (status === 'not-owned') log.warn('runtime.port-owned-by-other', detail);
+    else if (status === 'denied') log.warn('runtime.orphan-reclaim-denied', detail);
+    else if (status === 'gone') log.info('runtime.orphan-lease-stale', detail);
+    else if (status === 'timeout' || status === 'unavailable') log.warn('runtime.orphan-reclaim-failed', { ...detail, status });
+  }
+
+  async function reclaimLeaseOrphan() {
+    if (orphanReclaim === null) return;
+    const outcome = await Promise.resolve()
+      .then(() => orphanReclaim.reclaimFromLease())
+      .catch((error) => {
+        log.warn('runtime.orphan-reclaim-failed', {
+          source: 'lease', status: 'unavailable',
+          ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+        });
+        return null;
+      });
+    reportOrphanOutcome(outcome);
+  }
+
+  function writeRuntimeLease(handle) {
+    if (runtimePidStore === null || port === null || !Number.isSafeInteger(handle?.pid) || handle.pid <= 1) return;
+    const saved = runtimePidStore.save({ pid: handle.pid, profile, port, execPath: embeddedCommand });
+    if (saved !== true) log.warn('runtime.pid-lease-unwritable');
+  }
+
+  function recordPortConflictOutcome(outcome) {
+    if (outcome === null || outcome === undefined || outcome.status === 'none') return;
+    if (outcome.status === 'reclaimed') record(portConflictRecord({ at: now(), verdict: 'reclaimed', pid: outcome.pid }));
+    else if (outcome.status === 'not-owned') record(portConflictRecord({ at: now(), verdict: 'other', pid: outcome.pid }));
+    else record(portConflictRecord({ at: now(), verdict: 'unresolved' }));
+  }
+
+  async function reclaimOccupiedPort() {
+    if (orphanReclaim === null || context.workspace.portReclaimTried) return null;
+    context.workspace.portReclaimTried = true;
+    const outcome = await Promise.resolve()
+      .then(() => orphanReclaim.reclaimByPort())
+      .catch((error) => {
+        log.warn('runtime.orphan-reclaim-failed', {
+          source: 'port', status: 'unavailable',
+          ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+        });
+        return null;
+      });
+    reportOrphanOutcome(outcome);
+    recordPortConflictOutcome(outcome);
+    if (outcome?.status !== 'reclaimed') return null;
+    try {
+      return { launch: await context.workspace.runtime.start() };
+    } catch (error) {
+      return { failure: error };
+    }
+  }
+
+  /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
+  async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
+    await environment.ensureEnv();
+    if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
+    // The profile check begins now. It runs beside the update answer, and the
+    // one made after a first run is the same check: neither is waited for twice.
+    if (typeof verifyWorkspace === 'function') startWorkspaceVerification();
+    let check = null;
+    let checked;
+    try {
+      await bridge.prepareUpdater();
+      if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
+      // Update actions are offered from here on: a setup that is still running has none.
+      bridge.offerUpdateActions();
+      bridge.refreshTray();
+      checked = checkedUpdate === undefined ? await bridge.checkBeforeWorkspace() : checkedUpdate;
+      if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
+      if (checked?.status === 'available' && checked.available?.force === true) {
+        void bridge.stageDownloadedUpdate();
+        return null;
+      }
+      if (advanceStep) bridge.updateStatusStep(3);
+      // The start that goes ahead takes the check made for it.
+      check = context.workspace.workspaceVerify;
+      context.workspace.workspaceVerify = null;
+    } finally {
+      // A start that did not take the check will never read it: it is ended, and
+      // the next start checks again.
+      dropWorkspaceVerification();
+    }
+
+    context.workspace.runtimeStopAttempted = null;
+    await reclaimLeaseOrphan();
+    if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
+    const runtimeStart = performance.now();
+    context.workspace.runtime = createRuntime({
+      ...options.runtimeOptions,
+      beforeStart: async (signal) => {
+        // The runtime's stop still ends the check, as it did when the runtime ran the check itself.
+        const abort = () => check?.controller.abort();
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
+        let outcome;
+        try {
+          outcome = check === null ? undefined : await check.promise;
+        } finally {
+          signal.removeEventListener('abort', abort);
+        }
+        if (outcome !== undefined && !outcome.ok) throw outcome.error;
+        signal.throwIfAborted();
+        const verified = outcome?.value;
+        const discarded = await discardRestoredDeliverySecret({
+          candidates: assetsCandidates, markerPath, profile, profileDir: environment.resolvedProfileDir(),
+          credentialStoreUsesDefaults: verified?.credentialStoreUsesDefaults, scriptExec: options.scriptExec, signal,
+        });
+        if (discarded === false) record('覆盖安装的 IAM 交付文件已保留。请管理员核查当前凭据及交付绑定。');
+        return verified;
+      },
+      spawn: (foundation) => {
+        const handle = spawnProfile(foundation);
+        writeRuntimeLease(handle);
+        return handle;
+      },
+      // What the runtime saw, in the order it saw it; the launch address is not among it.
+      onEvent: (event) => {
+        options.runtimeOptions?.onEvent?.(event);
+        const { type, ...detail } = event;
+        log.info(`runtime.${type}`, detail);
+        if (type === 'exit') runtimePidStore?.clear?.();
+      },
+    });
+    let launch;
+    let startFailure = null;
+    try {
+      launch = await context.workspace.runtime.start();
+    } catch (error) {
+      startFailure = error;
+    }
+    if (launch === undefined && startFailure?.code === 'PORT_CONFLICT') {
+      const retry = await reclaimOccupiedPort();
+      if (retry?.launch !== undefined) launch = retry.launch;
+      else if (retry?.failure !== undefined) startFailure = retry.failure;
+    }
+    if (launch === undefined) {
+      timing.stage('runtimeMs', runtimeStart);
+      return handleWorkspaceStartFailure(startFailure);
+    }
+    timing.stage('runtimeMs', runtimeStart);
+    log.info('workspace.serving', { origin: launch.origin });
+    if (context.lifecycle.quitting) {
+      await stopRuntimeBounded();
+      return { started: false, code: 'STOPPED' };
+    }
+    bridge.enterWorkspace(launch.origin);
+    bridge.withdrawWorkspaceRecovery();
+    if (platform === 'win32' && context.ui.window !== null) {
+      context.ui.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
+    }
+    bridge.refreshTray();
+    loadWorkspacePage(launch, () => {
+      bridge.confirmProfileStart();
+      bridge.workspacePageLoaded();
+      bridge.updatePresentation();
+      bridge.schedulePeriodicUpdateCheck();
+      environment.scheduleLoginEnvRefresh();
+      if (checked?.status === 'available') void bridge.stageDownloadedUpdate();
+    });
+    return launch;
+  }
+
+  async function handleResumeProbe({ sleepDurationMs } = {}) {
+    if (
+      context.lifecycle.quitting
+      || !context.ui.workspaceLoaded
+      || context.workspace.powerProbeInFlight
+      || context.firstRun.retrying
+      || context.update.updateOperation
+      || context.firstRun.firstRunInstall !== null
+    ) {
+      return;
+    }
+    context.workspace.powerProbeInFlight = true;
+    try {
+      const runtimePhase = context.workspace.runtime?.snapshot?.()?.phase ?? null;
+      let alive = runtimePhase === 'ready';
+      if (alive && typeof options.probeLocalService === 'function') {
+        try {
+          alive = Boolean(await options.probeLocalService());
+        } catch {
+          alive = false;
+        }
+      }
+      log.info('power.health-check', { alive, runtimePhase, sleepDurationMs });
+      if (
+        alive
+        || !context.ui.workspaceLoaded
+        || context.lifecycle.quitting
+        || context.firstRun.retrying
+        || context.update.updateOperation
+        || context.firstRun.firstRunInstall !== null
+      ) {
+        return;
+      }
+      log.warn('power.workspace-recovering', { runtimePhase, sleepDurationMs });
+      const stopped = await stopRuntimeBounded();
+      if (context.lifecycle.quitting) return;
+      if (!stopped) {
+        log.warn('power.workspace-recover-skipped', { reason: 'runtime-stop-failed' });
+        return;
+      }
+      context.workspace.runtime = null;
+      context.workspace.runtimeStopAttempted = null;
+      bridge.workspaceLeft();
+      await bridge.retryWorkspaceStart();
+    } finally {
+      context.workspace.powerProbeInFlight = false;
+    }
+  }
+
+  /** The old runtime has left on its own: let go of it, so that a start can make a new one. */
+  function releaseRuntime() {
+    context.workspace.runtime = null;
+  }
+
+  return {
+    startWorkspace, stopRuntimeBounded, dropWorkspaceVerification, checkedProfile, releaseRuntime, handleResumeProbe,
+  };
+}

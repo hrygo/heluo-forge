@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -153,7 +153,7 @@ async function eagerModules({ texts = {} } = {}) {
     reached.add(name);
     const source = texts[name] ?? await readFile(join(PKG_ROOT, 'src', name), 'utf8');
     for (const specifier of staticImports(source)) {
-      if (specifier.startsWith('.')) await visit(specifier.replace(/^\.\/+/u, ''));
+      if (specifier.startsWith('.')) await visit(posix.join(posix.dirname(name), specifier));
     }
   };
   await visit('main.mjs');
