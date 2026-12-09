@@ -24,18 +24,8 @@
  * it reports an installer. The 7-Zip filter of the package archive is pinned
  * to BCJ, the one the installer's own decoder reads.
  *
- * The Windows zip is the same build in its other form: `--target win-dir`
- * stops electron-builder at the unpacked application, and
- * `scripts/lib/desktop-directory-zip.mjs` packs that directory as one zip,
- * under a folder named after the application, to unpack and run with no
- * installer. The same afterPack check of the archive runs first, and the zip
- * is counted against the directory it was made from before it is reported.
- *
- * 用法：
- *   node scripts/build-desktop-installer.mjs --identity <app-identity.json> \
- *     --resources <app-dir 内的 staged resources dir> --version <vX.Y.Z | x.y.z> --output <dir> \
  *     [--app-dir <services/forge-desktop>] [--brand-dir <dir>] \
- *     [--target dir|mac|win|win-dir|linux] [--arch x64|arm64|universal] [--config-only] [--json]
+ *     [--target dir|mac|win|linux] [--arch x64|arm64|universal] [--config-only] [--json]
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -47,7 +37,6 @@ import { ARCHIVE_VERIFIED_PREFIX } from './lib/desktop-after-pack.mjs';
 import { FOUNDATION_VERIFIER_SOURCE } from './lib/desktop-archive.mjs';
 import { readManifest, readProductIcons } from './derive-brand-icons.mjs';
 import { readInstallerReceipt } from './lib/desktop-nsis-direct-extract.mjs';
-import { packDirectory, resolveSevenZip, WINDOWS_UNPACKED_DIR, zipArtifactName } from './lib/desktop-directory-zip.mjs';
 import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH } from '../services/forge-desktop/src/first-run.mjs';
 import { ASSETS_DIR, CLI_MAINTENANCE_DIR } from '../services/forge-desktop/src/layout.mjs';
 
@@ -64,25 +53,24 @@ const TARGET_ARCHES = Object.freeze({
   dir: ['arm64', 'x64', 'universal'],
   mac: ['arm64', 'x64', 'universal'],
   win: ['x64'],
-  'win-dir': ['x64'],
   linux: ['x64', 'arm64'],
 });
 
-/** The platform each target is built for; `dir` and `win-dir` stop at the unpacked application. */
-const PLATFORM_OF_TARGET = Object.freeze({ dir: 'mac', mac: 'mac', win: 'win', 'win-dir': 'win', linux: 'linux' });
-const UNPACKED_TARGETS = new Set(['dir', 'win-dir']);
+/** The platform each target is built for; `dir` stops at the unpacked application. */
+const PLATFORM_OF_TARGET = Object.freeze({ dir: 'mac', mac: 'mac', win: 'win', linux: 'linux' });
+const UNPACKED_TARGETS = new Set(['dir']);
 
 /**
  * The platform arguments electron-builder is started with for one target.
  *
- * @param {string} target `dir`, `mac`, `win`, `win-dir` or `linux`
+ * @param {string} target `dir`, `mac`, `win` or `linux`
  * @param {string} arch as `resolveTargetArch` returned it
  * @returns {string[]} the platform, `--dir` for the targets that stop at the unpacked application, then the architecture
  * @throws {InstallerBuildError} for a target that is none of these
  */
 export function builderPlatformArguments(target, arch) {
   const platform = PLATFORM_OF_TARGET[target];
-  if (platform === undefined) fail('BAD_ARGUMENT', '--target must be dir, mac, win, win-dir or linux');
+  if (platform === undefined) fail('BAD_ARGUMENT', '--target must be dir, mac, win or linux');
   return [`--${platform}`, ...(UNPACKED_TARGETS.has(target) ? ['--dir'] : []), `--${arch}`];
 }
 
@@ -114,7 +102,7 @@ const fail = (code, message) => {
  */
 export function resolveTargetArch(target, arch) {
   const supported = TARGET_ARCHES[target];
-  if (supported === undefined) fail('BAD_ARGUMENT', '--target must be dir, mac, win, win-dir or linux');
+  if (supported === undefined) fail('BAD_ARGUMENT', '--target must be dir, mac, win or linux');
   if (arch === undefined) return supported[0];
   if (!supported.includes(arch)) {
     fail('BAD_ARGUMENT', `--arch ${arch} is not supported for --target ${target} (allowed: ${supported.join(', ')})`);
@@ -268,7 +256,7 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
     ],
     asar: true,
     asarUnpack: [...ASAR_UNPACK],
-    // Both Windows forms come from this one configuration: the installer and the zip of a build differ only in where the command line stops.
+    // Windows NSIS differential updates require non-solid `normal` compression.
     compression: windows ? 'normal' : 'maximum',
     afterPack: afterPackPath,
     extraMetadata: {
@@ -441,19 +429,6 @@ async function main() {
     const receipt = readInstallerReceipt(installerReceiptPath(outputDir));
     if (receipt === null) fail('INSTALLER_UNVERIFIED', "electron-builder finished without the preload reporting that it redirected the installer's extraction");
     summary.installer = receipt;
-  }
-  if (options.target === 'win-dir') {
-    // electron-builder wrote the application beside where the zip goes; the folder inside the zip is named after the application.
-    summary.zip = await packDirectory({
-      directory: join(outputDir, WINDOWS_UNPACKED_DIR),
-      archive: join(outputDir, zipArtifactName(identity.executableName, version, 'win', options.arch)),
-      topLevel: identity.executableName,
-      sevenZip: await resolveSevenZip(builder),
-    });
-    // A zip that is good is delivered even when its directory could not be removed. The build log says so, on the stream a summary does not use.
-    if (summary.zip.cleanup.removed === false) {
-      process.stderr.write(`ZIP_DIRECTORY_LEFT: the zip was verified, but its directory could not be removed: ${summary.zip.cleanup.error}\n`);
-    }
   }
   summary.builderLog = `${run.stdout ?? ''}`.trim().split('\n').slice(-3).join(' | ');
   process.stdout.write(options.json ? `${JSON.stringify(summary, null, 2)}\n` : `built: ${outputDir} (${options.target}/${options.arch})\n`);

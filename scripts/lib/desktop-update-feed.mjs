@@ -51,9 +51,9 @@ export const INSTALLER_ROLES = Object.freeze(['exe', 'blockmap', 'dmg', 'deb-amd
 /** The installer roles currently packaged into the download site archive. */
 export const SITE_INSTALLER_ROLES = Object.freeze(['exe', 'blockmap']);
 /** The assets that are not update artifacts: they live in the version directory of the release. */
-export const ARCHIVE_ROLES = Object.freeze(['employee', 'enterprise-plugin', 'win-zip', 'engineering-plugin']);
-/** Present only when the release carries them: the Windows zip is optional in the matrix, the engineering extension is optional in the package. */
-export const OPTIONAL_ROLES = Object.freeze(['win-zip', 'engineering-plugin']);
+export const ARCHIVE_ROLES = Object.freeze(['employee', 'enterprise-plugin', 'engineering-plugin']);
+/** Present only when the release carries them: the engineering extension is optional in the package. */
+export const OPTIONAL_ROLES = Object.freeze(['engineering-plugin']);
 
 /** The Debian architecture a Node arch maps to; null when no deb is built for it. */
 export function debArchOf(arch) {
@@ -86,7 +86,6 @@ export function installerName(kind, { executableName = EXECUTABLE_NAME, version 
     exe: 'setup-x64.exe',
     blockmap: 'setup-x64.exe.blockmap',
     dmg: 'arm64.dmg',
-    'win-zip': 'win-x64.zip',
     'deb-amd64': 'amd64.deb',
     'deb-arm64': 'arm64.deb',
   }[kind];
@@ -103,7 +102,6 @@ export function siteArchiveName(tag) {
 /** The manifest file the updater asks its platform for. */
 export function manifestNameFor(platform) {
   if (platform === 'win32') return 'latest.yml';
-  if (platform === 'win32-zip') return 'latest-win-zip.yml';
   if (platform === 'darwin') return 'latest-mac.yml';
   if (platform === 'linux') return 'latest-linux.json';
   throw new Error(`unknown platform ${JSON.stringify(platform)}`);
@@ -206,7 +204,6 @@ export function renderSums(entries) {
 }
 
 const ROLE_LABELS = Object.freeze({
-  'win-zip': 'Windows 解压即用包（x64，解压后直接运行）',
   exe: 'Windows 安装包（x64，NSIS 安装向导）',
   dmg: 'macOS 安装包（Apple 芯片，未签名未公证）',
   'deb-amd64': '银河麒麟 / Linux deb（x86_64）',

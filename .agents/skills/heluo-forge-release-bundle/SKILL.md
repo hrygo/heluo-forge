@@ -54,7 +54,7 @@ gh run view "$run_id" --repo "$repo" --json workflowName,headBranch,headSha,even
 
 ### 核对草稿与资产
 
-草稿终检以本次 `employee-source-receipt` 的 Release ID、员工 ZIP 资产 ID 和构建 SHA-256 为准，核对 Release 绑定本次 tag 且仍为草稿，并核对员工包清单的 `source.commit`。插件 tgz 的名称和 SHA-256 取自员工包清单。桌面资产应包含 arm64 DMG、Windows x64 NSIS EXE、其 blockmap、Windows x64 ZIP、Linux amd64 DEB 和 Linux arm64 DEB。五件安装包和便携包各配一份 `<资产文件名>.receipt.json`，按回执核对资产名、大小、SHA-256 及客户端密钥状态。Windows EXE 回执另记录并绑定同一安装包的 blockmap 文件名、大小与 SHA-256。桌面回执和站点回执的 `employeeSource` 都须与本次员工包来源回执一致。站点 ZIP 与回执均须在同一草稿并经核对，含内嵌客户端密钥的草稿也适用。终检在报告成功前按固定 Release ID 再读一次，确认草稿身份及每件必需资产的 ID、上传状态、大小与 SHA-256 均与已核验快照一致。遇缺件、来源不符、校验失败或核验期间资产变化时停止取件和交付，按运行明细定位并补齐。
+草稿终检以本次 `employee-source-receipt` 的 Release ID、员工 ZIP 资产 ID 和构建 SHA-256 为准，核对 Release 绑定本次 tag 且仍为草稿，并核对员工包清单的 `source.commit`。插件 tgz 的名称和 SHA-256 取自员工包清单。桌面资产应包含 arm64 DMG、Windows x64 NSIS EXE、其 blockmap、Linux amd64 DEB 和 Linux arm64 DEB。四件安装包各配一份 `<资产文件名>.receipt.json`，按回执核对资产名、大小、SHA-256 及客户端密钥状态。Windows EXE 回执另记录并绑定同一安装包的 blockmap 文件名、大小与 SHA-256。桌面回执和站点回执的 `employeeSource` 都须与本次员工包来源回执一致。站点 ZIP 与回执均须在同一草稿并经核对，含内嵌客户端密钥的草稿也适用。终检在报告成功前按固定 Release ID 再读一次，确认草稿身份及每件必需资产的 ID、上传状态、大小与 SHA-256 均与已核验快照一致。遇缺件、来源不符、校验失败或核验期间资产变化时停止取件和交付，按运行明细定位并补齐。
 
 草稿在终检之后可能被修改。从同一运行下载元数据回执，按经过核验的 tag 提交检出代码，在有草稿读取权限的终端复跑检查。`commit` 为远端 tag 解析得到且与运行 `headSha` 一致的完整提交 SHA，确认 `site` 的实际结论为 `success` 后复跑终检。令牌只经 `GH_TOKEN` 提供给验证器。
 

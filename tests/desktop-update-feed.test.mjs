@@ -50,7 +50,6 @@ test('installerName：每种产物的文件名都是流水线搬进上传目录�
     exe: installerName('exe', { version: VERSION }),
     blockmap: installerName('blockmap', { version: VERSION }),
     dmg: installerName('dmg', { version: VERSION }),
-    'win-zip': installerName('win-zip', { version: VERSION }),
     'deb-amd64': installerName('deb-amd64', { version: VERSION }),
     'deb-arm64': installerName('deb-arm64', { version: VERSION }),
   };
@@ -58,12 +57,11 @@ test('installerName：每种产物的文件名都是流水线搬进上传目录�
     exe: 'heluo-forge-enterprise-0.1.25-setup-x64.exe',
     blockmap: 'heluo-forge-enterprise-0.1.25-setup-x64.exe.blockmap',
     dmg: 'heluo-forge-enterprise-0.1.25-arm64.dmg',
-    'win-zip': 'heluo-forge-enterprise-0.1.25-win-x64.zip',
     'deb-amd64': 'heluo-forge-enterprise-0.1.25-amd64.deb',
     'deb-arm64': 'heluo-forge-enterprise-0.1.25-arm64.deb',
   });
   // The workflow moves files by glob; a name a glob does not take never reaches the draft.
-  for (const name of [names.exe, names.blockmap, names.dmg, names['win-zip'], names['deb-amd64'], names['deb-arm64']]) {
+  for (const name of [names.exe, names.blockmap, names.dmg, names['deb-amd64'], names['deb-arm64']]) {
     assert.equal(ASSET_NAME.test(name), true, `${name} is a safe asset name`);
   }
   for (const [kind, version] of [['exe', '1.2.3'], ['exe', '1.2.3-rc.1'], ['dmg', '1.2.3']]) {

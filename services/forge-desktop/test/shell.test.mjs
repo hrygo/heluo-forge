@@ -530,7 +530,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, prepareDesktopRollback, updateCheckIntervalMs, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -581,7 +581,6 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     updatePage,
     updateStatePath,
     updateProcessRunning,
-    applyZipUpdate,
     log: shellLog,
     ...(appVersion === undefined ? {} : { appVersion }),
     ...(updater === undefined ? {} : { updater }),
@@ -3778,39 +3777,6 @@ test('an update retry signal cannot restart a later failed workspace', async (t)
   page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-retry`, true);
   await tick();
   assert.equal(launches, 2);
-});
-
-test('a ZIP update records its attempt at the launch boundary, after preparation', async (t) => {
-  const updateStatePath = join(temp(t), 'notice.json');
-  const prepared = Promise.withResolvers();
-  const updater = readyUpdate('install-zip', {
-    apply: async ({ stopRuntime, applyZipUpdate }) => {
-      await stopRuntime();
-      return { processId: await applyZipUpdate('/tmp/update.zip') };
-    },
-  });
-  const recorded = () => JSON.parse(readFileSync(updateStatePath, 'utf8')).install;
-  const fx = world(t, {
-    updatePage: '/brand/update.html', updateStatePath, updater,
-    applyZipUpdate: async (_path, { beforeHandoff }) => {
-      await prepared.promise;
-      beforeHandoff();
-      assert.equal(recorded().version, '0.3.0');
-      return 4242;
-    },
-  });
-  await fx.shell.outcome;
-  await tick();
-  fx.answerNext(0);
-  signalUpdate(fx, 'primary');
-  await tick();
-  fx.processes[0].exit();
-  await tick();
-  assert.equal(recorded(), null);
-  prepared.resolve();
-  await tick();
-  assert.equal(recorded().pid, 4242);
-  assert.equal(fx.log.at(-1), 'quit');
 });
 
 test('staged optional update adds tray action, stops runtime before spawning installer, and quits', async (t) => {

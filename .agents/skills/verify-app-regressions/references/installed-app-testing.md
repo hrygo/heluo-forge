@@ -6,7 +6,7 @@
 
 - 统一构建制品按[草稿与资产核对](../../heluo-forge-release-bundle/SKILL.md#核对草稿与资产)核验 tag、提交、同次运行的员工 ZIP 回执和目标制品 SHA-256。其他获准测试制品记录实际构建来源、版本或提交、系统架构与摘要，注明证据缺项。
 - Linux DEB 核对默认安装目录、包管理器完整性和普通用户首启。用模拟 Discovery 时走[Linux DEB 静态 hosts 验收](../../../../packages/forge-core-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收)。首启写入失败时对照包内声明记录文件属主和权限，重开后复核。
-- macOS DMG 按[安装与首启步骤](../../heluo-forge-release-bundle/SKILL.md#核对-macos-安装与首启)核对 Gatekeeper 和「应用程序」入口。Windows 按制品验证 [NSIS 安装](../../../../deploy/clients/README.md#windows-nsis-静默安装与升级参数)或 [ZIP 解压启动](../../../../deploy/clients/README.md#windows-zip解压即用)，分别留存实机结果。
+- macOS DMG 按[安装与首启步骤](../../heluo-forge-release-bundle/SKILL.md#核对-macos-安装与首启)核对 Gatekeeper 和「应用程序」入口。Windows 按制品验证 [NSIS 安装](../../../../deploy/clients/README.md#windows-nsis-静默安装与升级参数)，留存实机结果。
 - 涉及原生绑定时，验证目标架构上的随包宿主实际启动。记录影响行为的启动参数，Linux 另记 X11 或 Wayland。
 
 ## IAM 验收路径

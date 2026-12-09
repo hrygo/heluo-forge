@@ -60,7 +60,7 @@ test('the collapsed entry exposes pending status and only sends the toggle signa
 test('the expanded notice presents each allowed primary action and emits fixed signals on repeated clicks', () => {
   const actions = [
     ['install', '安装更新'], ['open-dmg', '打开安装包'], ['open-deb', '打开系统安装器'],
-    ['locate-zip', '查看 ZIP'], ['locate-managed', '查看安装包'], ['retry-download', '重试下载'], ['retry-install', '重试安装'],
+    ['locate-managed', '查看安装包'], ['retry-download', '重试下载'], ['retry-install', '重试安装'],
     ['retry-open', '重试打开'], ['exit', '退出小原 Work'],
   ];
   for (const [primary, label] of actions) {
