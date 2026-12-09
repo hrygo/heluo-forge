@@ -89,6 +89,628 @@ window.__ModuleLoader__.load({
 
     const FORGE_EXPERTS_STYLE_ID = 'forge-experts-dsw-styles';
     const FORGE_EXPERTS_CSS = `
+.forge-experts-ui {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  padding: 0 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+  font: var(--dsw-font-s-14);
+  font-size: 14px;
+  line-height: 1.5;
+  container-type: inline-size;
+}
+.forge-experts-ui *,
+.forge-experts-ui *::before,
+.forge-experts-ui *::after {
+  box-sizing: border-box;
+}
+.forge-experts-ui button:not(:disabled) {
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.08s ease, box-shadow 0.14s ease, opacity 0.14s ease;
+}
+.forge-experts-ui button:not(:disabled):active {
+  transform: translateY(1px) scale(0.985);
+}
+.forge-experts-ui button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+.forge-experts-ui :is(button, input, summary):focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
+  outline-offset: 2px;
+}
+.fexp-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+.fexp-header h2 {
+  margin: 0;
+  font: var(--dsw-font-m-18);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: -0.01em;
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+}
+.fexp-header-subtitle {
+  margin: 0;
+  font-size: var(--dsw-font-xxs-12, 12px);
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
+}
+.fexp-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--dsw-radius-xl, 12px);
+  background: var(--dsw-alias-settings-card-fill, var(--dsw-bg-surface, #ffffff));
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-border-default, #cfd6e3));
+  transition: border-color 0.15s ease;
+}
+.fexp-surface:hover {
+  border-color: var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+}
+.fexp-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.fexp-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.fexp-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 12%, transparent);
+  color: var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
+}
+.fexp-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+}
+.fexp-card-subtitle {
+  margin-top: 1px;
+  font-size: var(--dsw-font-xxs-12, 12px);
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+}
+.fexp-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
+  border: 0.5px solid var(--dsw-alias-border-l4, #e2e8f0);
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
+  font-size: var(--dsw-font-xxs-12, 12px);
+  line-height: 18px;
+}
+.fexp-callout[data-dispatch-enabled="true"] {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 6%, var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9)));
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 20%, transparent);
+}
+.fexp-callout-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+}
+.fexp-callout[data-dispatch-enabled="true"] .fexp-callout-icon {
+  color: var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
+}
+.fexp-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fexp-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
+  border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+  flex-shrink: 0;
+}
+.fexp-tab {
+  height: 26px;
+  padding: 0 11px;
+  border: none;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
+  font-family: inherit;
+  font-size: var(--dsw-font-xxs-12, 12px);
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+}
+.fexp-tab:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+  background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.05));
+}
+.fexp-tab.fexp-tab-active,
+.fexp-tab[aria-pressed="true"] {
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.fexp-search-wrap {
+  position: relative;
+  flex: 1 1 200px;
+  min-width: 160px;
+  display: flex;
+  align-items: center;
+}
+.fexp-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+  pointer-events: none;
+  flex-shrink: 0;
+}
+.fexp-search-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 28px 0 30px;
+  border: 0.5px solid var(--dsw-alias-border-l4, var(--dsw-border-default, #cfd6e3));
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.fexp-search-input::placeholder {
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+}
+.fexp-search-input:hover:not(:disabled) {
+  border-color: var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+}
+.fexp-search-input:focus {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 15%, transparent);
+}
+.fexp-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.fexp-search-clear:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+  background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.06));
+}
+.fexp-toolbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fexp-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fexp-chip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
+  font-family: inherit;
+  font-size: var(--dsw-font-xxs-12, 12px);
+  line-height: 1;
+  white-space: nowrap;
+}
+.fexp-chip:hover:not(:disabled) {
+  border-color: var(--dsw-alias-border-l2, #94a3b8);
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+  background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.04));
+}
+.fexp-chip-active {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 12%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 42%, transparent);
+  color: var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
+  font-weight: 500;
+}
+.fexp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+  background: transparent;
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.fexp-btn:hover:not(:disabled) {
+  background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.05)));
+  border-color: var(--dsw-alias-border-l2, #94a3b8);
+}
+.fexp-btn-primary {
+  border-color: transparent;
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-accent, #2563eb));
+  color: var(--dsw-alias-label-primary-foreground, #ffffff);
+}
+.fexp-btn-primary:hover:not(:disabled) {
+  background: var(--dsw-alias-button-primary-hover, #1d4ed8);
+  border-color: transparent;
+}
+.fexp-btn-compact {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.fexp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: var(--dsw-radius-xs, 4px);
+  border: 0.5px solid transparent;
+  font-size: var(--dsw-font-xxs-11, 11px);
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.fexp-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.fexp-badge-accepting {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, var(--dsw-success, #059669)) 10%, transparent);
+  color: var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, var(--dsw-success, #059669)) 22%, transparent);
+}
+.fexp-badge-accepting .fexp-badge-dot {
+  background: var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
+}
+.fexp-badge-paused {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706)) 10%, transparent);
+  color: var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706));
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706)) 24%, transparent);
+}
+.fexp-badge-paused .fexp-badge-dot {
+  background: var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706));
+}
+.fexp-badge-unavailable {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(100, 116, 139, 0.08));
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
+  border-color: var(--dsw-alias-border-l4, #e2e8f0);
+}
+.fexp-badge-unavailable .fexp-badge-dot {
+  background: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+}
+.fexp-badge-enabled {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 10%, transparent);
+  color: var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 24%, transparent);
+}
+.fexp-badge-error {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--dsw-danger, #dc2626)) 10%, transparent);
+  color: var(--dsw-alias-state-error-primary, var(--dsw-danger, #dc2626));
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--dsw-danger, #dc2626)) 24%, transparent);
+}
+.fexp-badge-error .fexp-badge-dot {
+  background: var(--dsw-alias-state-error-primary, var(--dsw-danger, #dc2626));
+}
+.fexp-badge-loading {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 10%, transparent);
+  color: var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 22%, transparent);
+}
+.fexp-badge-loading .fexp-badge-dot {
+  background: var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
+  animation: fexp-pulse 1.4s ease-in-out infinite;
+}
+.fexp-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--dsw-radius-xs, 4px);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
+  border: 0.5px solid var(--dsw-alias-border-l4, #e2e8f0);
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
+  font-size: var(--dsw-font-xxs-11, 11px);
+  line-height: 16px;
+  white-space: nowrap;
+}
+.fexp-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: var(--dsw-radius-md, 8px);
+  font-size: var(--dsw-font-xxs-12, 12px);
+  line-height: 18px;
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706)) 10%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706)) 24%, transparent);
+  color: var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706));
+}
+.fexp-notice-error {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--dsw-danger, #dc2626)) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--dsw-danger, #dc2626)) 24%, transparent);
+  color: var(--dsw-alias-state-error-primary, var(--dsw-danger, #dc2626));
+}
+.fexp-notice-success {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, var(--dsw-success, #059669)) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, var(--dsw-success, #059669)) 22%, transparent);
+  color: var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
+}
+.fexp-notice-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.fexp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fexp-item {
+  border: 0.5px solid var(--dsw-alias-border-l4, #e2e8f0);
+  border-radius: var(--dsw-radius-lg, 10px);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.fexp-item:hover {
+  border-color: var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+}
+.fexp-item-enabled {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 34%, var(--dsw-alias-border-l4, #e2e8f0));
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb)) 3%, var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff)));
+}
+.fexp-item-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+.fexp-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fexp-item-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.fexp-item-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--dsw-alias-label-dimmed, var(--dsw-alias-border-l3, #cbd5e1));
+}
+.fexp-item-dot-enabled {
+  background: var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-success-primary, var(--dsw-success, #059669)) 18%, transparent);
+}
+.fexp-item-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+  letter-spacing: -0.01em;
+}
+.fexp-item-summary {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
+  overflow-wrap: anywhere;
+}
+.fexp-item-summary-muted {
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+}
+.fexp-item-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+.fexp-item-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 1px;
+}
+.fexp-readonly-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
+  border: 0.5px solid var(--dsw-alias-border-l4, #e2e8f0);
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+  font-size: 12px;
+  white-space: nowrap;
+}
+.fexp-details {
+  margin-top: 2px;
+  font-size: var(--dsw-font-xxs-12, 12px);
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
+}
+.fexp-details > summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+  user-select: none;
+}
+.fexp-details > summary::-webkit-details-marker {
+  display: none;
+}
+.fexp-details-chevron {
+  transition: transform 0.14s ease;
+  flex-shrink: 0;
+}
+.fexp-details[open] > summary .fexp-details-chevron {
+  transform: rotate(90deg);
+}
+.fexp-details > summary:hover {
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+}
+.fexp-details-body {
+  margin-top: 6px;
+  padding: 9px 11px;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
+  border: 0.5px solid var(--dsw-alias-border-l4, #e2e8f0);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 17px;
+}
+.fexp-details-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.fexp-details-label {
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+  min-width: 68px;
+  flex-shrink: 0;
+}
+.fexp-details-value {
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+  overflow-wrap: anywhere;
+}
+.fexp-details-mono {
+  font-family: var(--dsw-font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
+}
+.fexp-state-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 16px;
+  text-align: center;
+  border-radius: var(--dsw-radius-lg, 10px);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
+  border: 0.5px dashed var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
+  font-size: 13px;
+}
+.fexp-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--dsw-alias-border-l3, #cfd6e3);
+  border-top-color: var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
+  border-radius: 50%;
+  animation: fexp-spin 0.8s linear infinite;
+}
+.fexp-spin {
+  animation: fexp-spin 0.8s linear infinite;
+}
+.fexp-load-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+.fexp-footer-hint {
+  margin: 0;
+  font-size: var(--dsw-font-xxs-11, 11.5px);
+  line-height: 17px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
+}
+@keyframes fexp-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes fexp-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.85); }
+}
+@container (max-width: 520px) {
+  .fexp-item-row {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .fexp-item-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .forge-experts-ui button:not(:disabled):active { transform: none; }
+  .fexp-spinner, .fexp-spin, .fexp-badge-loading .fexp-badge-dot { animation: none; }
+}
 .fexp-picker {
   display: inline-flex;
   align-items: center;
@@ -98,10 +720,10 @@ window.__ModuleLoader__.load({
 .fexp-picker > button[data-testid="fexp-picker-trigger"] {
   height: 32px;
   padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-border-default, #cfd6e3);
-  background: var(--dsw-bg-subtle, #f1f4f9);
-  color: var(--dsw-text-secondary, #4f596b);
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
+  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, #4f596b));
   font-size: 12.5px;
   line-height: 1;
   cursor: pointer;
@@ -111,21 +733,21 @@ window.__ModuleLoader__.load({
   text-overflow: ellipsis;
 }
 .fexp-picker[data-picker-phase="SELECTED_EXPERT"] > button[data-testid="fexp-picker-trigger"] {
-  background: var(--dsw-accent-soft, #eff6ff);
-  border-color: var(--dsw-accent-border, #bfdbfe);
-  color: var(--dsw-accent, #2563eb);
+  background: var(--dsw-accent-soft, color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent));
+  border-color: var(--dsw-accent-border, color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 32%, transparent));
+  color: var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
   font-weight: 600;
 }
 .fexp-picker[data-picker-phase="SELECTION_STALE"] > button[data-testid="fexp-picker-trigger"] {
-  background: var(--dsw-warning-soft, #fffbeb);
-  border-color: var(--dsw-warning-border, #fde68a);
-  color: var(--dsw-warning, #d97706);
+  background: var(--dsw-warning-soft, color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 10%, transparent));
+  border-color: var(--dsw-warning-border, color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 32%, transparent));
+  color: var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706));
   font-weight: 600;
 }
 .fexp-picker[data-picker-phase="LOCKED_BOUND"] > button[data-testid="fexp-picker-trigger"] {
-  background: var(--dsw-success-soft, #ecfdf5);
-  border-color: var(--dsw-success-border, #a7f3d0);
-  color: var(--dsw-success, #059669);
+  background: var(--dsw-success-soft, color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 10%, transparent));
+  border-color: var(--dsw-success-border, color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 32%, transparent));
+  color: var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
 }
 .fexp-picker-stale-actions {
   display: inline-flex;
@@ -135,20 +757,20 @@ window.__ModuleLoader__.load({
 .fexp-picker-stale-actions > button {
   height: 26px;
   padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--dsw-warning-border, #fde68a);
-  background: var(--dsw-bg-surface, #ffffff);
-  color: var(--dsw-text-primary, #1e293b);
+  border-radius: var(--dsw-radius-sm, 6px);
+  border: 1px solid var(--dsw-warning-border, color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 32%, transparent));
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
 }
 .fexp-picker-menu {
-  background: var(--dsw-bg-surface, #ffffff);
-  border: 1px solid var(--dsw-border-default, #cfd6e3);
-  border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
+  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+  border-radius: var(--dsw-radius-lg, 10px);
+  box-shadow: var(--dsw-elevation-panel, 0 12px 32px rgba(15, 23, 42, 0.16));
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -158,10 +780,10 @@ window.__ModuleLoader__.load({
 .fexp-picker-menu > input[type="search"] {
   height: 30px;
   padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--dsw-border-default, #cfd6e3);
-  background: var(--dsw-bg-subtle, #f1f4f9);
-  color: var(--dsw-text-primary, #1e293b);
+  border-radius: var(--dsw-radius-sm, 6px);
+  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
   font-size: 12.5px;
 }
 .fexp-picker-menu > button {
@@ -172,43 +794,43 @@ window.__ModuleLoader__.load({
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   background: transparent;
-  color: var(--dsw-text-primary, #1e293b);
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
 }
 .fexp-picker-menu [data-active-option="true"] {
-  background: var(--dsw-accent-soft, #eff6ff);
-  outline: 1px solid var(--dsw-accent-border, #bfdbfe);
+  background: var(--dsw-accent-soft, color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent));
+  outline: 1px solid var(--dsw-accent-border, color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 32%, transparent));
 }
 .fexp-task-card {
-  border: 1px solid var(--dsw-border-default, #cfd6e3);
-  border-radius: 10px;
-  background: var(--dsw-bg-surface, #ffffff);
+  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+  border-radius: var(--dsw-radius-lg, 10px);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
   overflow: hidden;
 }
 .fexp-task-card[data-task-status="accepted"],
 .fexp-task-card[data-task-status="queued"],
 .fexp-task-card[data-task-status="running"] {
-  border-top: 3px solid var(--dsw-accent, #2563eb);
+  border-top: 3px solid var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
 }
 .fexp-task-card[data-task-status="waiting_user"] {
-  border-top: 3px solid var(--dsw-warning, #d97706);
+  border-top: 3px solid var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706));
 }
 .fexp-task-card[data-task-status="pending_delivery"],
 .fexp-task-card[data-task-status="unknown"] {
-  border-top: 3px solid var(--dsw-warning, #ea580c);
+  border-top: 3px solid var(--dsw-alias-state-warn-primary, var(--dsw-warning, #ea580c));
 }
 .fexp-task-card[data-task-status="completed"],
 .fexp-task-card[data-task-status="succeeded"] {
-  border-top: 3px solid var(--dsw-success, #059669);
+  border-top: 3px solid var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
 }
 .fexp-task-card[data-task-status="failed"],
 .fexp-task-card[data-task-status="cancelled"],
 .fexp-task-card[data-task-status="not_found"] {
-  border-top: 3px solid var(--dsw-danger, #dc2626);
+  border-top: 3px solid var(--dsw-alias-state-error-primary, var(--dsw-danger, #dc2626));
 }
 .fexp-task-stages {
   display: grid;
@@ -221,21 +843,21 @@ window.__ModuleLoader__.load({
   padding: 3px 6px;
   border-radius: 5px;
   text-align: center;
-  background: var(--dsw-bg-subtle, #f1f4f9);
-  color: var(--dsw-text-muted, #7f8a9e);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
+  color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
 }
 .fexp-task-stage[data-stage-state="done"] {
-  background: var(--dsw-success-soft, #ecfdf5);
-  color: var(--dsw-success, #059669);
+  background: var(--dsw-success-soft, color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 10%, transparent));
+  color: var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
 }
 .fexp-task-stage[data-stage-state="active"] {
-  background: var(--dsw-accent-soft, #eff6ff);
-  color: var(--dsw-accent, #2563eb);
+  background: var(--dsw-accent-soft, color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent));
+  color: var(--dsw-alias-state-business-primary, var(--dsw-accent, #2563eb));
   font-weight: 600;
 }
 .fexp-task-stage[data-stage-state="warn"] {
-  background: var(--dsw-warning-soft, #fffbeb);
-  color: var(--dsw-warning, #d97706);
+  background: var(--dsw-warning-soft, color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 10%, transparent));
+  color: var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706));
   font-weight: 600;
 }
 @media (max-width: 780px) {
@@ -497,6 +1119,7 @@ window.__ModuleLoader__.load({
         callable: item?.access?.callableInOrg === true,
         pending,
         enabled,
+        accepting,
         acceptingLabel: ACCEPTING_LABELS[accepting] ?? '接单状态未知',
       };
     }
@@ -1368,45 +1991,100 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function mergeCatalogItems(existing, incoming) {
+      const seen = new Set();
+      const merged = [];
+      for (const item of [...existing, ...incoming]) {
+        if (!item?.expertId || seen.has(item.expertId)) continue;
+        seen.add(item.expertId);
+        merged.push(item);
+      }
+      return merged;
+    }
+
     function ExpertsManagementPanel(props = {}) {
       const dispatchEnabled = props?.dispatchEnabled === true;
       const [view, setView] = React.useState('callable');
+      const [statusFilter, setStatusFilter] = React.useState('all');
       const [query, setQuery] = React.useState('');
       const [state, setState] = React.useState({
         phase: 'loading',
+        refreshing: false,
         items: [],
         completeness: 'unknown',
         scopeEpoch: 0,
         viewVersion: 0,
+        nextCursor: null,
+        hasMore: false,
+        loadingMore: false,
         notice: null,
+        noticeTone: 'warn',
         savingIds: {},
       });
       const requestSeq = React.useRef(0);
 
-      const load = React.useCallback(async (nextView = view, nextQuery = query) => {
+      React.useEffect(() => {
+        ensureForgeExpertsStyles();
+      }, []);
+
+      const load = React.useCallback(async (nextView = view, nextQuery = query, { cursor = null, append = false, preserveNotice = false } = {}) => {
         const seq = ++requestSeq.current;
-        setState((prev) => ({ ...prev, phase: prev.items.length ? 'ready' : 'loading', notice: null }));
+        setState((prev) => ({
+          ...prev,
+          phase: (append || prev.items.length > 0) ? 'ready' : 'loading',
+          refreshing: !append,
+          loadingMore: append,
+          notice: (append || preserveNotice) ? prev.notice : null,
+        }));
         try {
-          const result = await fetchCatalog({ view: nextView, query: nextQuery });
+          const result = await fetchCatalog({ view: nextView, query: nextQuery, cursor });
           if (seq !== requestSeq.current) return;
           if (!result.ok) {
-            setState((prev) => ({ ...prev, phase: 'error', items: [], notice: resultNotice(result) }));
+            setState((prev) => ({
+              ...prev,
+              phase: append && prev.items.length > 0 ? 'ready' : 'error',
+              refreshing: false,
+              items: append ? prev.items : [],
+              loadingMore: false,
+              notice: resultNotice(result),
+              noticeTone: 'error',
+            }));
             return;
           }
-          setState((prev) => ({
-            ...prev,
-            phase: 'ready',
-            items: Array.isArray(result.body?.items) ? result.body.items : [],
-            completeness: result.body?.completeness ?? 'unknown',
-            scopeEpoch: result.body?.scopeEpoch ?? prev.scopeEpoch,
-            viewVersion: result.body?.viewVersion ?? prev.viewVersion,
-            notice: result.body?.completeness && result.body.completeness !== 'complete'
-              ? '当前目录覆盖范围不完整，展示结果仅反映已返回部分。'
-              : null,
-          }));
+          const incoming = Array.isArray(result.body?.items) ? result.body.items : [];
+          const nextEpoch = result.body?.scopeEpoch;
+          const completeness = result.body?.completeness ?? 'unknown';
+          const incompleteNotice = completeness && completeness !== 'complete'
+            ? '当前目录覆盖范围不完整，展示结果仅反映已返回部分。'
+            : null;
+          setState((prev) => {
+            const sameScope = !prev.scopeEpoch || !nextEpoch || prev.scopeEpoch === nextEpoch;
+            const items = append && sameScope ? mergeCatalogItems(prev.items, incoming) : incoming;
+            return {
+              ...prev,
+              phase: 'ready',
+              refreshing: false,
+              items,
+              completeness,
+              scopeEpoch: nextEpoch ?? prev.scopeEpoch,
+              viewVersion: result.body?.viewVersion ?? prev.viewVersion,
+              nextCursor: typeof result.body?.page?.nextCursor === 'string' ? result.body.page.nextCursor : null,
+              hasMore: result.body?.page?.hasMore === true && Boolean(result.body?.page?.nextCursor),
+              loadingMore: false,
+              notice: incompleteNotice ?? (preserveNotice ? prev.notice : null),
+              noticeTone: incompleteNotice ? 'warn' : (preserveNotice ? prev.noticeTone : 'warn'),
+            };
+          });
         } catch {
           if (seq !== requestSeq.current) return;
-          setState((prev) => ({ ...prev, phase: 'error', notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE }));
+          setState((prev) => ({
+            ...prev,
+            phase: append && prev.items.length > 0 ? 'ready' : 'error',
+            refreshing: false,
+            loadingMore: false,
+            notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE,
+            noticeTone: 'error',
+          }));
         }
       }, [view, query]);
 
@@ -1439,25 +2117,25 @@ window.__ModuleLoader__.load({
           const result = await putPreference(item.expertId, { enabled: nextEnabled, editToken: pref.editToken });
           if (!result.ok) {
             const code = resultCode(result);
-            setState((prev) => ({ ...prev, notice: resultNotice(result) }));
+            setState((prev) => ({ ...prev, notice: resultNotice(result), noticeTone: 'error' }));
             if (code === 'EXPERT_PREF_SAVE_UNKNOWN') {
               // Same edit token: the Host answers saved / not_executed / pending.
               const settled = await reconcilePreference(item.expertId, pref.editToken).catch(() => null);
               const settlement = settled?.body?.settlement;
               if (settlement === 'saved') {
-                setState((prev) => ({ ...prev, notice: '服务端已确认保存，已回读最新状态。' }));
+                setState((prev) => ({ ...prev, notice: '服务端已确认保存，已回读最新状态。', noticeTone: 'success' }));
               } else if (settlement === 'not_executed') {
-                setState((prev) => ({ ...prev, notice: '该次保存未执行，已保持上次确认的启用状态。' }));
+                setState((prev) => ({ ...prev, notice: '该次保存未执行，已保持上次确认的启用状态。', noticeTone: 'warn' }));
               }
             }
-            await load(view, query);
+            await load(view, query, { preserveNotice: true });
             return;
           }
           await load(view, query);
         } catch {
-          setState((prev) => ({ ...prev, notice: ERROR_NOTICE.EXPERT_PREF_SAVE_UNKNOWN }));
+          setState((prev) => ({ ...prev, notice: ERROR_NOTICE.EXPERT_PREF_SAVE_UNKNOWN, noticeTone: 'warn' }));
           await reconcilePreference(item.expertId, pref.editToken).catch(() => {});
-          await load(view, query);
+          await load(view, query, { preserveNotice: true });
         } finally {
           setState((prev) => {
             const next = { ...prev.savingIds };
@@ -1467,57 +2145,343 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const switchView = (nextView) => {
+        if (nextView === view) return;
+        setView(nextView);
+        setStatusFilter('all');
+      };
+
+      const enabledCount = useMemo(
+        () => state.items.filter((item) => item?.preference?.enabled === true).length,
+        [state.items],
+      );
+      const visibleItems = useMemo(() => state.items.filter((item) => {
+        const row = deriveRowStatus(item);
+        if (statusFilter === 'enabled') return row.enabled;
+        if (statusFilter === 'accepting') return row.accepting === 'accepting';
+        return true;
+      }), [state.items, statusFilter]);
+
+      const expertAvatarIcon = h('svg', {
+        viewBox: '0 0 20 20',
+        width: 18,
+        height: 18,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+        h('circle', { cx: 10, cy: 6.2, r: 2.3 }),
+        h('circle', { cx: 5.2, cy: 13.8, r: 2.1 }),
+        h('circle', { cx: 14.8, cy: 13.8, r: 2.1 }),
+        h('path', { d: 'M8.7 8.1 6.4 11.9M11.3 8.1l2.3 3.8M7.3 13.8h5.4' }),
+      );
+
+      const infoIcon = h('svg', {
+        className: 'fexp-callout-icon',
+        viewBox: '0 0 16 16',
+        width: 14,
+        height: 14,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        'aria-hidden': 'true',
+      },
+        h('circle', { cx: 8, cy: 8, r: 6 }),
+        h('path', { d: 'M8 7.2v3.6m0-5.4h.01', strokeLinecap: 'round' }),
+      );
+
+      const searchIcon = h('svg', {
+        className: 'fexp-search-icon',
+        viewBox: '0 0 16 16',
+        width: 14,
+        height: 14,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        'aria-hidden': 'true',
+      },
+        h('circle', { cx: 7, cy: 7, r: 4.5 }),
+        h('path', { d: 'm10.5 10.5 3 3', strokeLinecap: 'round' }),
+      );
+
+      const refreshIcon = h('svg', {
+        viewBox: '0 0 16 16',
+        width: 12,
+        height: 12,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        className: state.refreshing ? 'fexp-spin' : '',
+        'aria-hidden': 'true',
+      },
+        h('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.6-3.9l1.6-1.6', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        h('path', { d: 'M13.5 2.5v4h-4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      );
+
+      let summaryBadge;
+      if (state.phase === 'loading' && state.items.length === 0) {
+        summaryBadge = h('span', { className: 'fexp-badge fexp-badge-loading' },
+          h('span', { className: 'fexp-badge-dot' }),
+          '正在同步…',
+        );
+      } else if (state.phase === 'error' && state.items.length === 0) {
+        summaryBadge = h('span', { className: 'fexp-badge fexp-badge-error' },
+          h('span', { className: 'fexp-badge-dot' }),
+          '服务不可达',
+        );
+      } else {
+        summaryBadge = h('span', { className: `fexp-badge ${enabledCount > 0 ? 'fexp-badge-accepting' : 'fexp-badge-unavailable'}` },
+          h('span', { className: 'fexp-badge-dot' }),
+          `已启用 ${enabledCount} / ${state.items.length}${state.hasMore ? '+' : ''}`,
+        );
+      }
+
       let listBody;
       if (state.phase === 'loading') {
-        listBody = h('div', { 'data-testid': 'fexp-loading' }, '正在加载专家目录…');
+        listBody = h('div', { className: 'fexp-state-box', 'data-testid': 'fexp-loading' },
+          h('div', { className: 'fexp-spinner', 'aria-hidden': 'true' }),
+          h('span', null, '正在加载专家目录…'),
+        );
       } else if (state.items.length === 0) {
         const emptyText = view === 'callable' ? '暂无可用的专家。' : '暂无可见专家。';
-        listBody = h('div', { 'data-testid': 'fexp-empty' }, emptyText);
+        listBody = h('div', { className: 'fexp-state-box', 'data-testid': 'fexp-empty' },
+          h('span', null, emptyText),
+          query.trim()
+            ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', onClick: () => setQuery('') }, '清除搜索条件')
+            : (view === 'callable'
+              ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', onClick: () => switchView('directory') }, '查看专家目录')
+              : null),
+        );
+      } else if (visibleItems.length === 0) {
+        listBody = h('div', { className: 'fexp-state-box', 'data-testid': 'fexp-empty' },
+          h('span', null, '当前筛选条件下没有匹配的专家。'),
+          h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', onClick: () => setStatusFilter('all') }, '显示全部专家'),
+        );
       } else {
         listBody = h('ul', { className: 'fexp-list' },
-          ...state.items.map((item) => {
+          ...visibleItems.map((item) => {
             const row = deriveRowStatus(item);
             const busy = Boolean(state.savingIds[item.expertId]) || row.pending;
+            const acceptingClass = row.accepting === 'accepting'
+              ? 'fexp-badge-accepting'
+              : (row.accepting === 'paused' ? 'fexp-badge-paused' : 'fexp-badge-unavailable');
+            const capabilities = Array.isArray(item.summary?.capabilities) ? item.summary.capabilities : [];
+            const toolScope = Array.isArray(item.summary?.toolScope) ? item.summary.toolScope : [];
+            const hasDetails = capabilities.length > 0 || toolScope.length > 0 || Boolean(item.availability?.reason) || !row.callable;
             const actionNode = row.callable
               ? h('button', {
                 type: 'button',
+                className: `fexp-btn ${row.enabled ? '' : 'fexp-btn-primary'}`,
                 disabled: busy || !item.preference?.editToken,
                 onClick: () => toggleExpert(item),
               }, formatActionLabel(busy, row.enabled))
-              : h('span', null, '仅可查看');
-            return h('li', { key: item.expertId, 'data-expert-id': item.expertId },
-              h('div', null,
-                h('strong', null, item.displayName),
-                item.disambiguation ? h('span', null, ` · ${item.disambiguation}`) : null,
-                h('span', null, ` (${row.acceptingLabel})`),
+              : h('span', { className: 'fexp-readonly-pill' }, '仅可查看');
+            return h('li', {
+              key: item.expertId,
+              className: `fexp-item${row.enabled ? ' fexp-item-enabled' : ''}`,
+              'data-expert-id': item.expertId,
+            },
+              h('div', { className: 'fexp-item-row' },
+                h('div', { className: 'fexp-item-main' },
+                  h('div', { className: 'fexp-item-title-line' },
+                    h('span', {
+                      className: `fexp-item-dot${row.enabled && row.accepting === 'accepting' ? ' fexp-item-dot-enabled' : ''}`,
+                      'aria-hidden': 'true',
+                    }),
+                    h('strong', { className: 'fexp-item-name' }, item.displayName),
+                    item.disambiguation ? h('span', { className: 'fexp-tag' }, item.disambiguation) : null,
+                    h('span', { className: `fexp-badge ${acceptingClass}` },
+                      h('span', { className: 'fexp-badge-dot', 'aria-hidden': 'true' }),
+                      row.acceptingLabel,
+                    ),
+                    row.pending
+                      ? h('span', { className: 'fexp-badge fexp-badge-paused' }, '待确认')
+                      : (row.enabled ? h('span', { className: 'fexp-badge fexp-badge-enabled' }, '已启用') : null),
+                  ),
+                  h('div', {
+                    className: `fexp-item-summary${item.summary?.disclosureState === 'available' ? '' : ' fexp-item-summary-muted'}`,
+                  }, formatSummaryText(item.summary)),
+                  capabilities.length > 0
+                    ? h('div', { className: 'fexp-item-chips' },
+                      ...capabilities.slice(0, 4).map((cap, idx) => h('span', { key: `${item.expertId}-cap-${idx}`, className: 'fexp-tag' }, cap)),
+                    )
+                    : null,
+                  hasDetails
+                    ? h('details', { className: 'fexp-details' },
+                      h('summary', null,
+                        h('svg', {
+                          className: 'fexp-details-chevron',
+                          viewBox: '0 0 12 12',
+                          width: 11,
+                          height: 11,
+                          fill: 'none',
+                          stroke: 'currentColor',
+                          strokeWidth: 1.6,
+                          strokeLinecap: 'round',
+                          strokeLinejoin: 'round',
+                          'aria-hidden': 'true',
+                        }, h('path', { d: 'M4.5 2.5 8 6l-3.5 3.5' })),
+                        '能力与权限详情',
+                      ),
+                      h('div', { className: 'fexp-details-body' },
+                        h('div', { className: 'fexp-details-row' },
+                          h('span', { className: 'fexp-details-label' }, '能力范围'),
+                          h('span', { className: 'fexp-details-value' }, capabilities.length > 0 ? capabilities.join('、') : '未披露'),
+                        ),
+                        h('div', { className: 'fexp-details-row' },
+                          h('span', { className: 'fexp-details-label' }, '工具权限'),
+                          h('span', { className: 'fexp-details-value' }, toolScope.length > 0 ? toolScope.join('、') : '未披露'),
+                        ),
+                        h('div', { className: 'fexp-details-row' },
+                          h('span', { className: 'fexp-details-label' }, '组织授权'),
+                          h('span', { className: 'fexp-details-value' }, row.callable ? '当前组织可调用' : '仅可查看（暂无当前组织调用权限）'),
+                        ),
+                        item.availability?.reason
+                          ? h('div', { className: 'fexp-details-row' },
+                            h('span', { className: 'fexp-details-label' }, '状态说明'),
+                            h('span', { className: 'fexp-details-value' }, item.availability.reason),
+                          )
+                          : null,
+                        h('div', { className: 'fexp-details-row' },
+                          h('span', { className: 'fexp-details-label' }, '专家标识'),
+                          h('span', { className: 'fexp-details-mono' }, item.expertId),
+                        ),
+                      ),
+                    )
+                    : null,
+                ),
+                h('div', { className: 'fexp-item-actions' }, actionNode),
               ),
-              h('div', null, formatSummaryText(item.summary)),
-              actionNode,
             );
           }),
         );
       }
 
+      const noticeToneClass = state.noticeTone === 'error'
+        ? ' fexp-notice-error'
+        : (state.noticeTone === 'success' ? ' fexp-notice-success' : '');
+
       return h('div', { className: 'forge-experts-ui', 'data-testid': 'forge-experts-panel' },
         h('div', { className: 'fexp-header' },
           h('h2', null, '专家智能体'),
-          h('p', { 'data-testid': 'fexp-dispatch-notice' }, dispatchEnabled
-            ? '聊天 @ 专家委派已开放，可在此维护个人启用列表；未启用的专家不会出现在聊天 @ 候选中。'
-            : '聊天 @ 专家委派尚未开放，当前可在管理页提前维护个人启用列表。'),
+          h('p', { className: 'fexp-header-subtitle' }, '浏览企业授权的云端专家，并管理个人对话中可调用的智能体列表。'),
         ),
-        h('div', { className: 'fexp-toolbar' },
-          h('button', { type: 'button', onClick: () => setView('callable'), 'aria-pressed': view === 'callable' }, '我的专家'),
-          h('button', { type: 'button', onClick: () => setView('directory'), 'aria-pressed': view === 'directory' }, '专家目录'),
-          h('input', {
-            type: 'search',
-            value: query,
-            placeholder: '搜索专家名称或职责…',
-            'aria-label': '搜索专家',
-            onChange: (event) => setQuery(event.target.value),
-          }),
+        h('section', { className: 'fexp-surface', 'aria-label': '专家智能体配置' },
+          h('div', { className: 'fexp-card-header' },
+            h('div', { className: 'fexp-card-title-group' },
+              h('div', { className: 'fexp-avatar', 'aria-hidden': 'true' }, expertAvatarIcon),
+              h('div', null,
+                h('div', { className: 'fexp-card-title' }, view === 'callable' ? '我的专家' : '专家目录'),
+                h('div', { className: 'fexp-card-subtitle' }, view === 'callable'
+                  ? '显示当前组织内已获准调用的专家，默认全部未启用'
+                  : '浏览当前组织内所有可见专家及其授权范围'),
+              ),
+            ),
+            summaryBadge,
+          ),
+          h('div', {
+            className: 'fexp-callout',
+            'data-testid': 'fexp-dispatch-notice',
+            'data-dispatch-enabled': dispatchEnabled ? 'true' : 'false',
+          },
+            infoIcon,
+            h('span', null, dispatchEnabled
+              ? '聊天 @ 专家委派已开放，可在此维护个人启用列表；未启用的专家不会出现在聊天 @ 候选中。'
+              : '聊天 @ 专家委派尚未开放，当前可在管理页提前维护个人启用列表。'),
+          ),
+          h('div', { className: 'fexp-toolbar' },
+            h('div', { className: 'fexp-tabs', role: 'group', 'aria-label': '专家视图切换' },
+              h('button', {
+                type: 'button',
+                className: `fexp-tab${view === 'callable' ? ' fexp-tab-active' : ''}`,
+                onClick: () => switchView('callable'),
+                'aria-pressed': view === 'callable',
+              }, '我的专家'),
+              h('button', {
+                type: 'button',
+                className: `fexp-tab${view === 'directory' ? ' fexp-tab-active' : ''}`,
+                onClick: () => switchView('directory'),
+                'aria-pressed': view === 'directory',
+              }, '专家目录'),
+            ),
+            h('div', { className: 'fexp-search-wrap' },
+              searchIcon,
+              h('input', {
+                type: 'search',
+                className: 'fexp-search-input',
+                value: query,
+                placeholder: '搜索专家名称或职责…',
+                'aria-label': '搜索专家',
+                onChange: (event) => setQuery(event.target.value),
+              }),
+              query.trim() !== ''
+                ? h('button', {
+                  type: 'button',
+                  className: 'fexp-search-clear',
+                  'aria-label': '清除搜索',
+                  title: '清除搜索关键词',
+                  onClick: () => setQuery(''),
+                }, '×')
+                : null,
+            ),
+            h('div', { className: 'fexp-toolbar-controls' },
+              h('div', { className: 'fexp-filter-pills', role: 'group', 'aria-label': '状态筛选' },
+                h('button', {
+                  type: 'button',
+                  className: `fexp-chip${statusFilter === 'all' ? ' fexp-chip-active' : ''}`,
+                  'aria-pressed': statusFilter === 'all',
+                  onClick: () => setStatusFilter('all'),
+                }, '全部'),
+                h('button', {
+                  type: 'button',
+                  className: `fexp-chip${statusFilter === 'enabled' ? ' fexp-chip-active' : ''}`,
+                  'aria-pressed': statusFilter === 'enabled',
+                  onClick: () => setStatusFilter('enabled'),
+                }, '已启用'),
+                h('button', {
+                  type: 'button',
+                  className: `fexp-chip${statusFilter === 'accepting' ? ' fexp-chip-active' : ''}`,
+                  'aria-pressed': statusFilter === 'accepting',
+                  onClick: () => setStatusFilter('accepting'),
+                }, '可接单'),
+              ),
+              h('button', {
+                type: 'button',
+                className: 'fexp-btn fexp-btn-compact',
+                disabled: state.refreshing || state.loadingMore,
+                'aria-label': '刷新专家目录',
+                onClick: () => load(view, query),
+              }, refreshIcon, '刷新'),
+            ),
+          ),
+          state.notice
+            ? h('div', { role: 'status', className: `fexp-notice${noticeToneClass}`, 'data-testid': 'fexp-notice' },
+              h('span', { className: 'fexp-notice-content' }, state.notice),
+              state.phase === 'error'
+                ? h('button', {
+                  type: 'button',
+                  className: 'fexp-btn fexp-btn-compact',
+                  onClick: () => load(view, query),
+                }, '重试')
+                : null,
+            )
+            : null,
+          listBody,
+          state.hasMore && state.nextCursor
+            ? h('div', { className: 'fexp-load-more' },
+              h('button', {
+                type: 'button',
+                className: 'fexp-btn fexp-btn-compact',
+                disabled: state.loadingMore,
+                onClick: () => load(view, query, { cursor: state.nextCursor, append: true }),
+              }, state.loadingMore ? '正在加载更多…' : '加载更多专家'),
+            )
+            : null,
+          h('p', { className: 'fexp-footer-hint' }, '新获准的专家默认保持未启用状态；启用与停用仅影响您个人在对话中的可用范围。'),
         ),
-        state.notice ? h('div', { role: 'status', 'data-testid': 'fexp-notice' }, state.notice) : null,
-        listBody,
       );
     }
 

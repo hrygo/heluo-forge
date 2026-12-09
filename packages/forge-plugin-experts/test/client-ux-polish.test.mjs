@@ -478,3 +478,282 @@ test('ExpertSessionPicker injects --dsw-* styles idempotently and bubbles keydow
   ReactMock._flushEffects();
   assert.equal(appended.length, 1, 'style injection must remain idempotent');
 });
+
+function createPanelHarness({ fetchImpl, documentImpl } = {}) {
+  const appended = [];
+  const doc = documentImpl ?? {
+    head: { appendChild(el) { appended.push(el); } },
+    getElementById(id) { return appended.find((el) => el.id === id) ?? null; },
+    createElement(tag) {
+      return { tag, id: '', textContent: '', setAttribute() {} };
+    },
+  };
+  const states = [];
+  const refs = [];
+  const effects = [];
+  let stateIndex = 0;
+  let refIndex = 0;
+  let effectIndex = 0;
+  let pendingEffects = [];
+  let renderAgain = false;
+
+  const react = {
+    createElement(type, props, ...children) {
+      return {
+        type,
+        props: props ?? {},
+        children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false),
+      };
+    },
+    useState(initial) {
+      const idx = stateIndex++;
+      if (!(idx in states)) states[idx] = typeof initial === 'function' ? initial() : initial;
+      return [states[idx], (update) => {
+        const next = typeof update === 'function' ? update(states[idx]) : update;
+        if (!Object.is(states[idx], next)) {
+          states[idx] = next;
+          renderAgain = true;
+        }
+      }];
+    },
+    useRef(initial) {
+      const idx = refIndex++;
+      return refs[idx] ??= { current: initial };
+    },
+    useCallback: (fn) => fn,
+    useMemo: (fn) => fn(),
+    useEffect(effect, deps) {
+      const idx = effectIndex++;
+      const prev = effects[idx];
+      if (prev && Array.isArray(deps) && Array.isArray(prev.deps)
+        && deps.length === prev.deps.length
+        && deps.every((v, i) => Object.is(v, prev.deps[i]))) {
+        return;
+      }
+      pendingEffects.push(() => {
+        prev?.cleanup?.();
+        effects[idx] = { deps, cleanup: effect() };
+      });
+    },
+  };
+
+  const { mod } = loadClientModule({ react, fetchImpl, documentImpl: doc });
+  let Panel = null;
+  mod.apply({
+    slots: {
+      inject(_slot, fn) { return fn(); },
+      register(meta, comp) {
+        if (meta.id === 'forge-experts') Panel = comp;
+        return () => {};
+      },
+    },
+    effect() {},
+  }, { dispatchEnabled: true });
+
+  return {
+    appended,
+    render(props = { dispatchEnabled: true }) {
+      let tree;
+      do {
+        stateIndex = 0;
+        refIndex = 0;
+        effectIndex = 0;
+        pendingEffects = [];
+        renderAgain = false;
+        const el = Panel(props);
+        tree = typeof el?.type === 'function' ? el.type(el.props) : el;
+        for (const eff of pendingEffects) eff();
+      } while (renderAgain);
+      return tree;
+    },
+    unmount() {
+      for (const eff of effects) eff?.cleanup?.();
+    },
+  };
+}
+
+function collectNodes(node, predicate, acc = []) {
+  if (!node || typeof node !== 'object') return acc;
+  if (predicate(node)) acc.push(node);
+  for (const child of node.children ?? []) collectNodes(child, predicate, acc);
+  return acc;
+}
+
+function nodeText(node) {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (!node || typeof node !== 'object') return '';
+  return (node.children ?? []).map(nodeText).join('');
+}
+
+test('ExpertsManagementPanel injects DSH settings styles, renders capabilities & details, filters status, and paginates', async () => {
+  const catalogCalls = [];
+  const harness = createPanelHarness({
+    fetchImpl: async (url) => {
+      catalogCalls.push(url);
+      if (url.includes('cursor=cur-2')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            scopeEpoch: 1,
+            viewVersion: 2,
+            completeness: 'complete',
+            page: { nextCursor: null, hasMore: false },
+            items: [
+              {
+                expertId: 'exp-1',
+                displayName: '架构评审专家',
+                disambiguation: '基础架构组',
+                summary: { disclosureState: 'available', responsibility: '架构评审', capabilities: ['架构评审'], toolScope: ['只读分析'] },
+                access: { callableInOrg: true },
+                availability: { acceptingTasks: 'accepting' },
+                preference: { enabled: true, pending: false, editToken: 'tok-1' },
+              },
+              {
+                expertId: 'exp-3',
+                displayName: '财务合规专家',
+                summary: { disclosureState: 'restricted', responsibility: null, capabilities: [], toolScope: [] },
+                access: { callableInOrg: false },
+                availability: { acceptingTasks: 'unavailable' },
+                preference: null,
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          scopeEpoch: 1,
+          viewVersion: 1,
+          completeness: 'complete',
+          page: { nextCursor: 'cur-2', hasMore: true },
+          items: [
+            {
+              expertId: 'exp-1',
+              displayName: '架构评审专家',
+              disambiguation: '基础架构组',
+              summary: { disclosureState: 'available', responsibility: '架构评审', capabilities: ['架构评审', '技术选型'], toolScope: ['只读分析'] },
+              access: { callableInOrg: true },
+              availability: { acceptingTasks: 'accepting' },
+              preference: { enabled: true, pending: false, editToken: 'tok-1' },
+            },
+            {
+              expertId: 'exp-2',
+              displayName: '性能调优专家',
+              summary: { disclosureState: 'available', responsibility: '慢查询诊断', capabilities: ['SQL 调优'], toolScope: [] },
+              access: { callableInOrg: true },
+              availability: { acceptingTasks: 'paused', reason: '例行维护中' },
+              preference: { enabled: false, pending: false, editToken: 'tok-2' },
+            },
+          ],
+        }),
+      };
+    },
+  });
+
+  try {
+    harness.render();
+    assert.equal(harness.appended.length, 1, 'management panel must inject stylesheet idempotently');
+    assert.ok(harness.appended[0].textContent.includes('.forge-experts-ui'));
+    assert.ok(harness.appended[0].textContent.includes('--dsw-alias-settings-card-fill'));
+    assert.ok(harness.appended[0].textContent.includes('--dsw-border-default'));
+
+    await new Promise((r) => setTimeout(r, 25));
+    let tree = harness.render();
+    assert.equal(catalogCalls.length, 1);
+
+    const rows = collectNodes(tree, (n) => n.type === 'li' && Boolean(n.props?.['data-expert-id']));
+    assert.equal(rows.length, 2);
+    assert.ok(nodeText(rows[0]).includes('架构评审专家'));
+    assert.ok(nodeText(rows[0]).includes('能力与权限详情'));
+    assert.ok(nodeText(rows[0]).includes('停用'));
+    assert.ok(nodeText(rows[1]).includes('启用'));
+
+    // Status filter: 已启用 shows only exp-1
+    const enabledChip = collectNodes(tree, (n) => n.type === 'button' && nodeText(n) === '已启用')[0];
+    assert.ok(enabledChip);
+    enabledChip.props.onClick();
+    tree = harness.render();
+    assert.equal(collectNodes(tree, (n) => n.type === 'li' && Boolean(n.props?.['data-expert-id'])).length, 1);
+
+    // Reset filter to 全部 and load more page (deduplicates exp-1 and appends exp-3)
+    collectNodes(tree, (n) => n.type === 'button' && nodeText(n) === '全部')[0].props.onClick();
+    tree = harness.render();
+    const loadMoreBtn = collectNodes(tree, (n) => n.type === 'button' && nodeText(n) === '加载更多专家')[0];
+    assert.ok(loadMoreBtn);
+    await loadMoreBtn.props.onClick();
+    tree = harness.render();
+    const allRows = collectNodes(tree, (n) => n.type === 'li' && Boolean(n.props?.['data-expert-id']));
+    assert.deepEqual(allRows.map((r) => r.props['data-expert-id']), ['exp-1', 'exp-2', 'exp-3']);
+    assert.ok(nodeText(allRows[2]).includes('仅可查看'));
+
+    // Switching to 专家目录 reloads directory view and resets filter
+    collectNodes(tree, (n) => n.type === 'button' && nodeText(n) === '专家目录')[0].props.onClick();
+    harness.render();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.ok(catalogCalls.some((url) => url.includes('view=directory')));
+  } finally {
+    harness.unmount();
+  }
+});
+
+test('ExpertsManagementPanel preserves reconciliation notice across reload after EXPERT_PREF_SAVE_UNKNOWN', async () => {
+  const harness = createPanelHarness({
+    fetchImpl: async (url, init) => {
+      if (url.includes('/catalog')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            scopeEpoch: 1,
+            viewVersion: 1,
+            completeness: 'complete',
+            page: { nextCursor: null, hasMore: false },
+            items: [
+              {
+                expertId: 'exp-1',
+                displayName: '架构评审专家',
+                summary: { disclosureState: 'available', responsibility: '架构评审', capabilities: [], toolScope: [] },
+                access: { callableInOrg: true },
+                availability: { acceptingTasks: 'accepting' },
+                preference: { enabled: false, pending: false, editToken: 'tok-save-1' },
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes('/preferences/exp-1') && init?.method === 'PUT') {
+        return {
+          ok: false,
+          status: 503,
+          json: async () => ({ error: { code: 'EXPERT_PREF_SAVE_UNKNOWN' } }),
+        };
+      }
+      if (url.includes('/preferences/exp-1')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ settlement: 'saved', enabled: true }),
+        };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  });
+
+  try {
+    harness.render();
+    await new Promise((r) => setTimeout(r, 25));
+    let tree = harness.render();
+    const enableBtn = collectNodes(tree, (n) => n.type === 'button' && nodeText(n) === '启用')[0];
+    assert.ok(enableBtn);
+    await enableBtn.props.onClick();
+    tree = harness.render();
+    const noticeNode = findByTestId(tree, 'fexp-notice');
+    assert.ok(noticeNode, 'reconciliation notice must remain visible after reload');
+    assert.ok(nodeText(noticeNode).includes('服务端已确认保存'));
+  } finally {
+    harness.unmount();
+  }
+});
