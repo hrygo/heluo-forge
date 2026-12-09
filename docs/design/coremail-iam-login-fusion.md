@@ -101,7 +101,7 @@ stateDiagram-v2
 | **PR 1** | `hrygo/heluo-forge` [PR #852](https://github.com/hrygo/heluo-forge/pull/852) (`feat/iam-profile-email`) | `forge-core-iam` UserInfo `profileFields` 投影与私版配置支持可选 `email` 字段。 | Draft 已就绪（待合入） |
 | **PR 2** | `hrygo/Zy-Mail` [PR #134](https://github.com/hrygo/Zy-Mail/pull/134) (`feat/coremail-identity-hint`) | 受管 `begin_setup` 支持有界 `identity_hint`；连接页区分首登与修复登录文案，并在 `ready && connection_approved` 时发出 `#heluo-coremail-done` 完成信号。 | Draft 已更新（待合入） |
 | **PR 3** | `hrygo/heluo-forge` [PR #853](https://github.com/hrygo/heluo-forge/pull/853) (`feat/coremail-auto-resume`) | `coremail-host` 透传 `identity_hint`、后台轮询恢复（校验 `mailbox !== 'login_required'`）、识别 `login_required` 进入修复态，以及点击后一步自动打开连接页。 | Draft 已更新（待合入） |
-| **PR 4** | `hrygo/heluo-forge` (`feat/coremail-desktop-modal`) | `forge-desktop` 拦截受管 `/coremail/connect` URL 并在隔离模态窗中打开，监听 `#heluo-coremail-done` 自动关闭模态窗并恢复主窗口焦点。 | 已实现（待提 PR 合入） |
+| **PR 4** | `hrygo/heluo-forge` [PR #858](https://github.com/hrygo/heluo-forge/pull/858) (`feat/coremail-desktop-modal`) | `forge-desktop` 拦截受管 `/coremail/connect` URL 并在隔离模态窗中打开，监听 `#heluo-coremail-done` 自动关闭模态窗并恢复主窗口焦点。 | Draft 已更新（待合入） |
 
 ## 4. 验收与测试矩阵
 
