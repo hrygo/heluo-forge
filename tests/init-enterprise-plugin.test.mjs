@@ -2220,7 +2220,7 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
     }
     if (args[0] === 'plugin' && args[3] === 'install') {
       const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
-      for (const spec of Object.values(manifest.dependencies)) {
+      for (const spec of Object.values({ ...manifest.optionalDependencies, ...manifest.dependencies })) {
         const match = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
         if (match === null) continue;
         const link = join(profileDir, 'node_modules', ...match[1].split('/'));
@@ -2449,7 +2449,8 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
       }
       if (args[3] === 'install') {
         const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
-        for (const [name, spec] of Object.entries(manifest.dependencies)) {
+        const pinned = { ...manifest.optionalDependencies, ...manifest.dependencies };
+        for (const [name, spec] of Object.entries(pinned)) {
           const linked = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
           if (linked === null) continue;
           const suite = join(profile.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
@@ -3681,9 +3682,8 @@ test('legacy desktop 0.1.34 first overwrite can roll back both plugins and then 
   ]);
   const rolledBack = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   const forgeDependencies = Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@heluo/')));
-  assert.deepEqual(forgeDependencies, {
-    [ENTRY_PACKAGE]: `file:${oldCache}`, [ENGINEERING_PACKAGE]: `file:${suiteCache}`, ...SUITE_MEMBER_LINKS,
-  });
+  assert.deepEqual(forgeDependencies, { [ENTRY_PACKAGE]: `file:${oldCache}`, [ENGINEERING_PACKAGE]: `file:${suiteCache}` });
+  assert.deepEqual(rolledBack.optionalDependencies, SUITE_MEMBER_LINKS, '成员固定只登记在 optionalDependencies，不冒充独立插件');
   // 工具链与插件回滚解耦：插件失败不卸载已经装好的 CLI，避免把“升级失败”扩大成“工具不可用”。
   assert.deepEqual(Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@cli-tools/'))), {
     '@cli-tools/iam': '1.0.0', '@cli-tools/dop': '1.0.0', '@cli-tools/gh': '1.0.0',
@@ -3977,6 +3977,31 @@ test('toolchain: engineering install brings the three enterprise CLIs as plain d
   assert.equal(second.result.status, 'already-installed');
   assert.equal(second.result.toolchain.status, 'unchanged', '每次重跑仍拉取 latest，但版本未变时报告 unchanged');
   assert.equal(fx.toolchainCalls.length, 2);
+});
+
+test('foundation migrates member links out of dependencies into optionalDependencies', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'legacy-pins-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  const first = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  assert.deepEqual(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).optionalDependencies, SUITE_MEMBER_LINKS);
+
+  // 早期安装器把链接写在 dependencies：宿主插件清单只把 dependencies 当作已安装插件，
+  // 两个成员会在「已安装插件」里重复成两张未启用的独立卡片（issue #782）。
+  const legacy = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  Object.assign(legacy.dependencies, SUITE_MEMBER_LINKS);
+  delete legacy.optionalDependencies;
+  writeFileSync(fx.manifestPath, JSON.stringify(legacy));
+  fx.packageCalls.length = 0;
+
+  const repaired = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(repaired.code, 0, JSON.stringify(repaired.result));
+  const after = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.deepEqual(after.optionalDependencies, SUITE_MEMBER_LINKS);
+  for (const member of Object.keys(SUITE_MEMBER_LINKS)) assert.equal(after.dependencies[member], undefined, member);
+  assert.equal(fx.packageCalls.filter((args) => args[3] === 'install').length, 1, '只重排一次 profile 安装');
 });
 
 test('toolchain: dry-run reports the command without touching the profile', async (t) => {

@@ -43,7 +43,9 @@ const ENGINEERING_MEMBERS = [DEVOPS_PACKAGE, GITEE_PACKAGE];
 /**
  * 成员包在 profile 依赖里的写法：链接到套件归档自带的同名副本。裸包名由解析器解析，
  * link 依赖让该解析固定落在套件副本上；成员因此既能按包身份装载，又不会被他处的同名
- * 直装包顶替。套件被卸载后链接悬空，由就绪门禁拒绝而不是悄悄改用别的副本。
+ * 直装包顶替。链接只登记在 optionalDependencies：DSH 的插件清单把 dependencies 当作
+ * 已安装插件展示，写进 dependencies 会让两个成员在「已安装插件」里重复出现，并显示为
+ * 未启用的独立插件。套件被卸载后链接悬空，由就绪门禁拒绝而不是悄悄改用别的副本。
  */
 export const SUITE_MEMBER_LINKS = Object.freeze(Object.fromEntries(ENGINEERING_MEMBERS
   .map((member) => [member, `link:./node_modules/${ENGINEERING_PACKAGE}/node_modules/${member}`])));
@@ -1812,9 +1814,12 @@ export function suiteMemberPinErrors(profile) {
   return errors;
 }
 
-function writeProfileDependencies(profile, dependencies) {
+function writeProfileManifest(profile, { dependencies, optionalDependencies }) {
   const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
-  writeFileSync(profile.manifestPath, `${JSON.stringify({ ...manifest, dependencies }, null, 2)}\n`);
+  const next = { ...manifest, dependencies };
+  if (optionalDependencies === undefined || Object.keys(optionalDependencies).length === 0) delete next.optionalDependencies;
+  else next.optionalDependencies = optionalDependencies;
+  writeFileSync(profile.manifestPath, `${JSON.stringify(next, null, 2)}\n`);
 }
 
 /**
@@ -1822,17 +1827,29 @@ function writeProfileDependencies(profile, dependencies) {
  * 先装底座与套件、再写链接：成员只随套件归档，不从制品源另取。
  */
 async function pinSuiteMembers({ packageStep, profile, lines }) {
-  const { dependencies = {} } = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
-  const missing = ENGINEERING_MEMBERS.filter((member) => dependencies[member] !== SUITE_MEMBER_LINKS[member]);
-  if (missing.length === 0) return;
-  const pinned = { ...dependencies };
-  for (const member of missing) pinned[member] = SUITE_MEMBER_LINKS[member];
-  writeProfileDependencies(profile, pinned);
+  const { dependencies = {}, optionalDependencies = {} } = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  const pinned = { ...optionalDependencies };
+  let changed = false;
+  for (const member of ENGINEERING_MEMBERS) {
+    // 用户自装的同名成员：不并存第二种写法，解析交给就绪门禁拒绝。
+    if (dependencies[member] !== undefined && dependencies[member] !== SUITE_MEMBER_LINKS[member]) continue;
+    // 早期安装器把链接写在 dependencies，插件页会把它当成独立插件列出。
+    if (dependencies[member] === SUITE_MEMBER_LINKS[member]) {
+      delete dependencies[member];
+      changed = true;
+    }
+    if (pinned[member] !== SUITE_MEMBER_LINKS[member]) {
+      pinned[member] = SUITE_MEMBER_LINKS[member];
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  writeProfileManifest(profile, { dependencies, optionalDependencies: pinned });
   const result = await packageStep(['plugin', '--profile', profile.name, 'install', '--ignore-scripts'], 'INSTALL_FAILED');
   if (result.code !== 0) {
     throw new InitError('INSTALL_FAILED', `init: 钉定研发套件成员失败（退出码 ${result.code}）`, '确认目标 profile 未被占用后重跑；必要时 dsh plugin --profile ' + profile.name + ' install 手工重试。');
   }
-  lines.push('安装：研发套件成员已链接到套件自带副本（link 依赖）');
+  lines.push('安装：研发套件成员已链接到套件自带副本（optionalDependencies 的 link，不作为独立插件列出）');
 }
 
 /** 回滚用：只撤回本脚本写入的 link 依赖，用户自有的成员依赖原样保留。 */
@@ -1844,14 +1861,19 @@ function dropSuiteMemberLinks(profile) {
     return;
   }
   const dependencies = { ...manifest.dependencies };
+  const optionalDependencies = { ...manifest.optionalDependencies };
   let changed = false;
   for (const member of ENGINEERING_MEMBERS) {
     if (dependencies[member] === SUITE_MEMBER_LINKS[member]) {
       delete dependencies[member];
       changed = true;
     }
+    if (optionalDependencies[member] === SUITE_MEMBER_LINKS[member]) {
+      delete optionalDependencies[member];
+      changed = true;
+    }
   }
-  if (changed) writeProfileDependencies(profile, dependencies);
+  if (changed) writeProfileManifest(profile, { dependencies, optionalDependencies });
 }
 
 async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], foundation = null, version, standalone, env, runtimePatch }) {
@@ -2756,7 +2778,9 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
   } catch (error) {
     let restored = true;
     // 升级前若已有成员 link，回滚后要按原样恢复，否则选择快照永远对不上。
-    const wantedLinks = ENGINEERING_MEMBERS.filter((member) => before?.dependencies?.[member] === SUITE_MEMBER_LINKS[member]);
+    const entryDependencies = JSON.parse(manifestAtEntry);
+    const wantedLinks = ENGINEERING_MEMBERS.filter((member) => entryDependencies.dependencies?.[member] === SUITE_MEMBER_LINKS[member]
+      || entryDependencies.optionalDependencies?.[member] === SUITE_MEMBER_LINKS[member]);
     try {
       // 先撤回本次写入的成员 link，再按包回滚；否则套件被移除后链接悬空。
       dropSuiteMemberLinks(profile);
