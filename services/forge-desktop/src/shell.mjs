@@ -27,6 +27,7 @@ import { closeAction } from './lifecycle.mjs';
 import { assertBindHost } from './loopback.mjs';
 import { consoleLevel, silentShellLog } from './log.mjs';
 import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from './navigation.mjs';
+import { createPowerMonitor } from './power-monitor.mjs';
 import { createUpdateNoticeState } from './update-notice-state.mjs';
 import { createUpdateNoticeView } from './update-notice-view.mjs';
 import {
@@ -199,6 +200,8 @@ export function startShell(electron, options) {
     retryingUpdate: false,
     checkingUpdate: false,
     updateCheckTimer: null,
+    powerMonitor: null,
+    powerProbeInFlight: false,
     pendingRetry: false,
     pendingProfileReset: false,
     pendingWorkspaceRetry: false,
@@ -1147,6 +1150,84 @@ export function startShell(electron, options) {
     context.updateCheckTimer = timer;
   }
 
+  async function handleResumeProbe({ sleepDurationMs } = {}) {
+    if (
+      !context.workspaceLoaded
+      || context.quitting
+      || context.retrying
+      || context.updateOperation
+      || context.firstRunInstall !== null
+      || context.powerProbeInFlight
+    ) {
+      return;
+    }
+    context.powerProbeInFlight = true;
+    try {
+      const runtimePhase = context.runtime?.snapshot().phase ?? null;
+      let alive = runtimePhase !== 'failed';
+      if (alive && typeof options.probeLocalService === 'function') {
+        try {
+          alive = Boolean(await options.probeLocalService());
+        } catch {
+          alive = false;
+        }
+      }
+      log.info('power.health-check', { alive, runtimePhase, sleepDurationMs });
+      if (
+        alive
+        || !context.workspaceLoaded
+        || context.quitting
+        || context.retrying
+        || context.updateOperation
+        || context.firstRunInstall !== null
+      ) {
+        return;
+      }
+      log.warn('power.workspace-recovering', { runtimePhase, sleepDurationMs });
+      const stopped = await stopRuntimeBounded();
+      if (context.quitting) return;
+      if (!stopped) {
+        log.warn('power.workspace-recover-skipped', { reason: 'runtime-stop-failed' });
+        return;
+      }
+      context.runtime = null;
+      context.runtimeStopAttempted = null;
+      context.workspaceLoaded = false;
+      await retryWorkspaceStart();
+    } finally {
+      context.powerProbeInFlight = false;
+    }
+  }
+
+  function mountPowerMonitor() {
+    if (context.powerMonitor !== null || context.quitting) return;
+    context.powerMonitor = createPowerMonitor({
+      powerMonitor: electron.powerMonitor,
+      log,
+      now: options.powerNow,
+      setTimer: options.setTimer,
+      clearTimer: options.clearTimer,
+      probeDelayMs: options.powerProbeDelayMs,
+      updateDelayMs: options.powerUpdateDelayMs,
+      updateIntervalMs: updateCheckIntervalMs,
+      onSuspend: () => {
+        if (!context.quitting) stopPeriodicUpdateCheck();
+      },
+      onResume: () => {
+        if (context.workspaceLoaded && !context.quitting) schedulePeriodicUpdateCheck();
+      },
+      onResumeProbe: (info) => {
+        void handleResumeProbe(info);
+      },
+      onResumeUpdateCheck: () => {
+        if (context.workspaceLoaded && !context.quitting) void runUpdateCheck({ manual: false });
+      },
+      onOsShutdown: () => {
+        void quit({ reason: 'os-shutdown' });
+      },
+    });
+  }
+
   async function runUpdateCheck({ manual = false } = {}) {
     if (!context.updater || !context.updaterReachable || context.quitting || context.checkingUpdate || context.retryingUpdate || context.updateOperation) {
       return null;
@@ -1680,6 +1761,7 @@ export function startShell(electron, options) {
     // The interface exists from the first moment; a bare default profile must
     // not (the official sign-in bypasses stay open until the patch is in).
     openWindow();
+    mountPowerMonitor();
     refreshTray();
     showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
     // The update check needs nothing but the package, so it is under way while the
@@ -1745,6 +1827,8 @@ export function startShell(electron, options) {
     if (context.firstRunInstall === null) dropWorkspaceVerification();
     tellTimings(code);
     stopPeriodicUpdateCheck();
+    context.powerMonitor?.dispose();
+    context.powerMonitor = null;
     await iamLogin.cancel();
     // The service was asked to leave already, or it has left. The user is not
     // kept waiting on it: after `failureStopWaitMs` the failure is shown anyway.
@@ -2148,6 +2232,8 @@ export function startShell(electron, options) {
     // first run is still waiting for is not: that run finishes with its answer.
     const droppedVerification = finishing === null ? dropWorkspaceVerification() : null;
     stopPeriodicUpdateCheck();
+    context.powerMonitor?.dispose();
+    context.powerMonitor = null;
     await iamLogin.cancel();
     if (finishing !== null) {
       try {

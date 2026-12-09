@@ -406,6 +406,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       },
     },
     clipboard: { writeText: (text) => copies.push(text) },
+    powerMonitor: new EventEmitter(),
   };
   return {
     electron,
@@ -539,7 +540,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -606,6 +607,10 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     allowMockIam,
     ...(prepareDesktopRollback === undefined ? {} : { prepareDesktopRollback }),
     ...(updateCheckIntervalMs === undefined ? {} : { updateCheckIntervalMs }),
+    ...(probeLocalService === undefined ? {} : { probeLocalService }),
+    ...(powerProbeDelayMs === undefined ? {} : { powerProbeDelayMs }),
+    ...(powerUpdateDelayMs === undefined ? {} : { powerUpdateDelayMs }),
+    ...(powerNow === undefined ? {} : { powerNow }),
     ...(allowedHttpOrigin === undefined ? {} : { allowedHttpOrigin }),
   });
   return { ...fx, root, pkg, processes, installs, exec, shell, entries: shellLog.entries };
@@ -5644,4 +5649,89 @@ test('beforeStart aborts an in-flight profile check when the runtime passes an a
   });
   await fx.shell.outcome;
   assert.equal(verifySignal?.aborted, true);
+});
+
+test('powerMonitor keeps healthy workspace undisturbed, recovers dead service without stealing focus, and triggers catch-up update check after long sleep', async (t) => {
+  const setup = await initializedDesktop(t);
+  let clockMs = 1_000_000;
+  let probeAlive = true;
+  let updateChecks = 0;
+  const intervalMs = 60_000;
+
+  const processes = [];
+  const fx = world(t, {
+    assets: setup.pkg.directory,
+    profile: setup.profile,
+    profileDir: setup.profileDir,
+    markerPath: setup.markerPath,
+    updateCheckIntervalMs: intervalMs,
+    powerProbeDelayMs: 15,
+    powerUpdateDelayMs: 30,
+    powerNow: () => clockMs,
+    probeLocalService: async () => probeAlive,
+    spawnProfile: () => {
+      const proc = webProfile();
+      const origKill = proc.handle.kill;
+      proc.handle.kill = (signal) => {
+        origKill(signal);
+        proc.exit({ code: 0, signal });
+      };
+      processes.push(proc);
+      return proc.handle;
+    },
+    updater: idleUpdater(async () => {
+      updateChecks += 1;
+      return { status: 'idle', available: null };
+    }),
+  });
+
+  assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+  assert.equal(processes.length, 1);
+  assert.equal(updateChecks, 1); // boot check
+
+  // Healthy resume after short sleep: workspace stays untouched, no catch-up update check.
+  fx.electron.powerMonitor.emit('suspend');
+  clockMs += 5_000;
+  fx.electron.powerMonitor.emit('resume');
+  await new Promise((resolveWait) => setTimeout(resolveWait, 60));
+
+  assert.equal(processes.length, 1);
+  assert.equal(updateChecks, 1);
+  assert.ok(toldOf(fx, 'power.health-check').some((line) => line.includes('"alive":true')));
+  assert.equal(toldOf(fx, 'power.workspace-recovering').length, 0);
+
+  // Healthy resume after long sleep (>= intervalMs): triggers catch-up update check.
+  fx.electron.powerMonitor.emit('suspend');
+  clockMs += intervalMs + 1_000;
+  fx.electron.powerMonitor.emit('resume');
+  await new Promise((resolveWait) => setTimeout(resolveWait, 60));
+
+  assert.equal(processes.length, 1);
+  assert.equal(updateChecks, 2, 'long sleep triggers catch-up update check');
+
+  // Hide window to tray, simulate dead dsh + short sleep: recovers without stealing focus.
+  fx.windows[0].hide();
+  const showsBefore = fx.windows[0].shows ?? 0;
+  probeAlive = false;
+  processes[0].exit({ code: 1, signal: null });
+  fx.electron.powerMonitor.emit('suspend');
+  clockMs += 5_000;
+  fx.electron.powerMonitor.emit('resume');
+
+  // Wait for 15ms probe + recovery.
+  await new Promise((resolveWait) => setTimeout(resolveWait, 80));
+
+  assert.equal(processes.length, 2, 'dead service triggers retryWorkspaceStart');
+  assert.ok(toldOf(fx, 'power.workspace-recovering').length >= 1);
+  assert.equal(fx.windows[0].shows, showsBefore, 'recovery does not steal focus from hidden window');
+  assert.equal(fx.windows[0].isVisible(), false);
+
+  // OS shutdown triggers graceful quit and detaches listeners.
+  fx.electron.powerMonitor.emit('shutdown');
+  await tick();
+  await tick();
+  assert.ok(toldOf(fx, 'power.shutdown').length === 1);
+  assert.ok(toldOf(fx, 'app.quit').some((line) => line.includes('"reason":"os-shutdown"')));
+  assert.equal(fx.electron.powerMonitor.listenerCount('resume'), 0);
+  assert.equal(fx.electron.powerMonitor.listenerCount('shutdown'), 0);
 });
