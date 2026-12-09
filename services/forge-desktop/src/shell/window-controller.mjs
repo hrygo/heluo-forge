@@ -29,7 +29,7 @@ const originOf = (target) => {
   }
 };
 
-export function createWindowController({ electron, options, context, log, now, record, iamLogin, timing, bridge }) {
+export function createWindowController({ electron, options, context, log, now, record, iamLogin, coremailConnect, timing, bridge }) {
   const { platform } = options;
   // The IAM connectivity probe is loaded when a diagnosis is first run.
   const probeIam = options.probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
@@ -369,12 +369,18 @@ export function createWindowController({ electron, options, context, log, now, r
           || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
       iamLogin.open({ owner: window, workspace, origin, displayName: context.ui.iamDisplayName ?? undefined });
     });
-    workspace.on('destroyed', () => void iamLogin.cancel());
-    // The local web profile loads in this view. Ordinary external web links
-    // go to the system browser and legacy IAM authorization links are blocked.
+    workspace.on('destroyed', () => {
+      void iamLogin.cancel();
+      coremailConnect?.cancel();
+    });
+    // The local web profile loads in this view. Managed Coremail connect
+    // opens in an isolated desktop modal, ordinary external links go to
+    // the system browser, and legacy IAM authorization links are blocked.
     const guard = (target) => {
       const action = classifyTarget(target, { origin: context.ui.trustedOrigin ?? undefined });
-      if (action === 'external') {
+      if (action === 'coremail-connect') {
+        coremailConnect?.open({ owner: window, url: target });
+      } else if (action === 'external') {
         // The origin is the log's; the address may carry a one-time code.
         const origin = originOf(target);
         log.info('external.open', { origin });

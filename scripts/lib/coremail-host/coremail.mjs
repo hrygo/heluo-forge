@@ -72,6 +72,10 @@ function managedCommand(installation, home, trust) {
   for (const key of ['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP']) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
+  const vaultPolicy = process.env.COREMAIL_CREDENTIAL_VAULT_POLICY ?? privateRelease?.coremail?.credentialVaultPolicy;
+  if (vaultPolicy === 'opt_in_default' || vaultPolicy === 'disabled_browser_only') {
+    env.COREMAIL_CREDENTIAL_VAULT_POLICY = vaultPolicy;
+  }
   return async (action, fields, signal) => {
     const probing = action === 'probe';
     const timeout = probing || action === 'begin-setup' ? fields.timeout_ms + PROCESS_GRACE_MS : 50_000;

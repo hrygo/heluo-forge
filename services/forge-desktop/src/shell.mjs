@@ -108,6 +108,43 @@ export function startShell(electron, options) {
     return iamLogin?.cancel();
   }
 
+  let coremailConnect = null;
+  let coremailConnectLoading = null;
+  let coremailConnectEpoch = 0;
+
+  function loadCoremailConnect() {
+    if (coremailConnectLoading !== null) return coremailConnectLoading;
+    const loading = import('./coremail-connect.mjs').then(({ createDesktopCoremailConnect }) => {
+      coremailConnect = createDesktopCoremailConnect(electron, {
+        platform,
+        onEvent: ({ type, ...detail }) => log.info('coremail.connect', { event: type, ...detail }),
+      });
+      return coremailConnect;
+    });
+    coremailConnectLoading = loading.catch((error) => {
+      coremailConnectLoading = null;
+      throw error;
+    });
+    return coremailConnectLoading;
+  }
+
+  function openCoremailConnect(input) {
+    if (coremailConnect !== null) {
+      coremailConnect.open(input);
+      return;
+    }
+    const epoch = coremailConnectEpoch;
+    void loadCoremailConnect()
+      .then((modal) => {
+        if (epoch === coremailConnectEpoch && !context.lifecycle.quitting) modal.open(input);
+      }, (error) => log.error('coremail.connect-load-failed', { ...(typeof error?.code === 'string' ? { code: error.code } : {}) }));
+  }
+
+  function cancelCoremailConnect() {
+    coremailConnectEpoch += 1;
+    return coremailConnect?.cancel();
+  }
+
   // The shell's state, one group per controller: a controller writes only its own group and asks the owner for any other change.
   const context = createShellContext({
     platform,
@@ -121,7 +158,7 @@ export function startShell(electron, options) {
   const timing = createStartupTiming({ log, elapsedMs, envSource: options.envSource });
   // What one controller may ask of another: the same functions by name, whoever owns them.
   const bridge = {};
-  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, environment, timing, bridge };
+  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, coremailConnect: { open: openCoremailConnect, cancel: cancelCoremailConnect }, environment, timing, bridge };
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),
