@@ -1,0 +1,46 @@
+/**
+ * What the shell calls itself, and what it tells a user whose shell has
+ * stopped. Text only: which failure is shown, and where, is decided elsewhere.
+ */
+
+/** The product's name: the window, the tray and every dialog are titled with it. */
+export const TITLE = '小原 Work';
+
+// Recovery guidance for the status page and fatal startup dialog.
+const GUIDANCE = Object.freeze({
+  ASSETS_NOT_FOUND: '缺少安装文件。请向管理员获取完整的小原 Work 安装包。',
+  ASSETS_INVALID: '安装文件不完整或已被改动。请向管理员获取新的小原 Work 安装包。',
+  ASSETS_ARCHIVE_INVALID: '没能保存安装文件。请把诊断信息发给管理员。',
+  FIRST_RUN_FAILED: '首次准备没有完成。请重试，如果仍然失败，请联系管理员。',
+  FIRST_RUN_FOUNDATION_UNVERIFIED: '无法确认安装文件齐全且版本匹配。请向管理员获取新的小原 Work 安装包。',
+  FIRST_RUN_MARKER: '没能保存首次使用的设置。重试后如果仍然失败，请联系管理员。',
+  BAD_ARGUMENT: '请用完整的小原 Work 安装包重新安装。',
+  BIND_HOST_REJECTED: '启动设置有问题。请联系管理员。',
+  SPAWN_FAILED: '请重新打开小原 Work。如果还是打不开，请联系管理员。',
+  START_TIMEOUT: '启动时间太长。请重新打开小原 Work。',
+  PORT_CONFLICT: '本机端口被其他程序占用。请关闭可能占用本机端口的程序（或重启电脑）后点「重试」；如果仍失败，请联系管理员。',
+  EXITED_BEFORE_READY: '启动中断了。请重新打开小原 Work。',
+  PROFILE_INCOMPATIBLE: '旧设置与当前版本不兼容。请重置桌面配置后重试。',
+  EXITED: '请重新打开小原 Work。如果还是打不开，请联系管理员。',
+  LAUNCH_URL_INVALID: '工作台地址有问题。请联系管理员。',
+  LAUNCH_URL_REJECTED: '工作台地址有问题。请联系管理员。',
+  WORKSPACE_HTTP_ERROR: '工作台页面暂时打不开。请重新打开小原 Work。',
+  WORKSPACE_FOUNDATION_UNVERIFIED: '请联系管理员检查安装，修好后重新打开小原 Work。',
+  STOPPED: '请重新打开小原 Work。',
+  STOPPING: '小原 Work 还在退出。请稍后再打开。',
+  EMBEDDED_RUNTIME_MISSING: '请用完整的小原 Work 安装包重新安装。',
+  INSTALLER_CAPABILITY_MISSING: '安装文件与当前版本不匹配。请向管理员获取新的小原 Work 安装包。',
+  IAM_SECRET_DELIVERY_NOT_WRITABLE: '请联系管理员检查安装文件的权限，处理后重试。',
+  IAM_SECRET_DELIVERY_CHANGED: '请联系管理员核对安装文件，处理后重试。',
+  IAM_CLI_REGISTRATION_BUSY: '命令行工具正在安装或修复。请稍后再试。',
+  IAM_CLI_TARGET_INCOMPATIBLE: '命令行工具与当前版本不匹配。请在小原 Work 的托盘菜单选择「修复命令行工具」。',
+  UPDATE_NOTICE_STATE_FAILED: '无法保存更新状态。请检查应用数据目录是否可写。',
+  UPDATE_ROLLBACK_PREPARE_FAILED: '无法保留旧版回滚归档。请确认磁盘空间与目录权限后重试。',
+  UPDATE_STOP_FAILED: '工作台暂未退出。请完成当前任务后重试。',
+  UNKNOWN: '请重新打开小原 Work。如果还是打不开，请联系管理员。',
+});
+
+/** The guidance shown for a failure code; null when there is none. */
+export function guidanceFor(code) {
+  return GUIDANCE[code] ?? null;
+}
