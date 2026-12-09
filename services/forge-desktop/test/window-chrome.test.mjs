@@ -122,6 +122,8 @@ test('on Windows injected CSS keeps interactive controls no-drag and draws a hig
   assert.match(winCss, /html\[data-windows-titlebar\]:not\(\[data-fullscreen\]\):not\(\[data-maximized\]\)::before/u);
   assert.match(winCss, /data-window-focused="false"/u);
   assert.match(winCss, /prefers-color-scheme:\s*dark/u);
+  assert.match(winCss, /not\(\[data-ds-theme-source="light"\]\)/u);
+  assert.match(winCss, /html\[data-windows-titlebar\]\[data-ds-dark-theme\]:not\(\[data-fullscreen\]\):not\(\[data-maximized\]\)::before/u);
   assert.match(winCss, /forced-colors:\s*active/u);
 });
 
@@ -132,6 +134,11 @@ test('chromeInjectionScript enables DSH Windows titlebar layout, fullscreen, max
   assert.match(winNormal, /toggleAttribute\('data-fullscreen',\s*false\)/u);
   assert.match(winNormal, /toggleAttribute\('data-maximized',\s*false\)/u);
   assert.match(winNormal, /dataset\.windowFocused\s*=\s*'true'/u);
+  assert.match(winNormal, /data-ds-dark-theme/u);
+  assert.match(winNormal, /data-ds-theme-source/u);
+  assert.match(winNormal, /__heluo_theme__:dark/u);
+  assert.match(winNormal, /__heluo_theme__:light/u);
+  assert.match(winNormal, /MutationObserver/u);
 
   const winState = chromeInjectionScript({ platform: 'win32', fullscreen: true, maximized: true, focused: false });
   assert.match(winState, /toggleAttribute\('data-fullscreen',\s*true\)/u);

@@ -169,6 +169,40 @@ test('on win32 nativeTheme updates update the titleBarOverlay symbolColor', asyn
   });
 });
 
+test('on win32 workspace app dark-theme signal overrides light nativeTheme for titleBarOverlay and backgroundColor', async (t) => {
+  const log = recordingLog();
+  const fx = world(t, { electron: { platform: 'win32' }, log: log.log });
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  const [view] = fx.views;
+
+  view.webContents.emit('console-message', { level: 'debug', message: '__heluo_theme__:dark' });
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: DARK_SYMBOL_COLOR,
+    height: OVERLAY_HEIGHT,
+  });
+  assert.equal(window.backgroundColors?.at(-1), DARK_BACKGROUND);
+  assert.equal(view.backgroundColors?.at(-1), DARK_BACKGROUND);
+
+  // System light-mode update must not clobber explicit in-app dark mode.
+  fx.emitThemeUpdated(false);
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: DARK_SYMBOL_COLOR,
+    height: OVERLAY_HEIGHT,
+  });
+
+  view.webContents.emit('console-message', { level: 'debug', message: '__heluo_theme__:light' });
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: LIGHT_SYMBOL_COLOR,
+    height: OVERLAY_HEIGHT,
+  });
+  assert.equal(window.backgroundColors?.at(-1), LIGHT_BACKGROUND);
+  assert.equal(log.entries.some((entry) => entry.event === 'renderer.console'), false);
+});
+
 test('a platform that keeps its system title bar gets none of the overlay options', async (t) => {
   const fx = world(t);
   assert.equal((await fx.shell.outcome).started, true);
