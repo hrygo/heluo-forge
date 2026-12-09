@@ -210,20 +210,23 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
    DEB_PATH=$(find "$WORK_DIR/$TARGET" -maxdepth 2 -name '*.deb' -print -quit)
    if [ -n "$DEB_PATH" ]; then
      dpkg-deb -f "$DEB_PATH" Architecture
-     dpkg-deb --contents "$DEB_PATH" | grep -E 'iam-client-secret\.txt|client-secret\.json' && exit 1 || true
+     dpkg-deb --contents \"$DEB_PATH\" | grep -E 'iam-client-secret\.txt|client-secret\.json' && exit 1 || true
      dpkg-deb --fsys-tarfile "$DEB_PATH" \
        | tar -xOf - "./opt/Heluo Forge Enterprise/resources/enterprise-assets/employee-manifest.json" \
        | jq -e '.clientSecretEmbedded == false' >/dev/null
    fi
    ```
    > **受限草稿隔离规则**：凡 `employee-manifest.json` 中 `clientSecretEmbedded` 为 `true` 的制品（含员工 ZIP、macOS DMG 或 Windows NSIS/目录 ZIP 在 `.env` 启用密钥内嵌时），**仅限受控草稿（具备 `$FORGE_REPO` 写权限人员）内部分发，严禁进入内网下载站或公开发布目录**；需要下载站分发的安装形态须使用 `clientSecretEmbedded: false` 的 Linux DEB 或在私有配置中不内嵌密钥改由 §7 管理员预置。
-2. **暂存汇聚、补充 FFmpeg 源码并上传草稿**：若 Coremail 上游提供源码包或获准取得方式，由 `Heluo Forge 交付维护者` 在上传前核对或打包为 `ffmpeg-<ver>-playwright-<build>-<target>-source.zip`（`<ver>` 与 `<build>` 取自对应目标 Playwright FFmpeg 许可/构建记录），并将全部已验成品与 FFmpeg 源码 ZIP 集中复制到 `$UPLOAD_DIR` 后创建或复用草稿上传（支持分批追加与 `--clobber` 覆盖重传）：
+2. **暂存汇聚、补充 FFmpeg 源码并上传草稿**：若 Coremail 上游提供源码包或获准取得方式，由 `Heluo Forge 交付维护者` 在上传前核对或打包为 `ffmpeg-<ver>-playwright-<build>-<target>-source.zip`（`<ver>` 与 `<build>` 取自对应目标 Playwright FFmpeg 许可/构建记录），并将全部已验成品与 FFmpeg 源码 ZIP 集中复制到 `$UPLOAD_DIR` 后创建或复用草稿上传（支持分批追加与 `--clobber` 覆盖重传；上传前强制校验目标仍为草稿，禁止覆盖已发布 Release）：
    ```sh
    find "$WORK_DIR/$TARGET" -type f \( -name '*.zip' -o -name '*.dmg' -o -name '*.exe' -o -name '*.blockmap' -o -name '*.deb' \) \
      -exec cp -f {} "$UPLOAD_DIR"/ \;
    # 将对应目标的 ffmpeg-*-source.zip 复制进 "$UPLOAD_DIR"/ 后统一上传：
-   gh release view "$FORGE_TAG" --repo "$FORGE_REPO" >/dev/null 2>&1 \
-     || gh release create "$FORGE_TAG" --repo "$FORGE_REPO" --target "$FORGE_SOURCE_COMMIT" --draft --notes-file "$DRAFT_NOTES"
+   FORGE_DRAFT_ID=$(gh api "repos/$FORGE_REPO/releases" --jq ".[] | select(.tag_name == \"$FORGE_TAG\" and .draft == true) | .id" | head -n 1)
+   if [ -z "$FORGE_DRAFT_ID" ]; then
+     gh release view "$FORGE_TAG" --repo "$FORGE_REPO" >/dev/null 2>&1 && { echo "Refusing to overwrite published release $FORGE_TAG" >&2; exit 1; }
+     gh release create "$FORGE_TAG" --repo "$FORGE_REPO" --target "$FORGE_SOURCE_COMMIT" --draft --notes-file "$DRAFT_NOTES"
+   fi
    gh release upload "$FORGE_TAG" "$UPLOAD_DIR"/* --repo "$FORGE_REPO" --clobber
    ```
    （`$DRAFT_NOTES` 按平台列出员工安装包、桌面成品、对应 `ffmpeg-*-source.zip` 名称与 SHA-256，以及未实测边界。）
