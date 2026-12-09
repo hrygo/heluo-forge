@@ -21,17 +21,16 @@ const (
 )
 
 const usage = `用法：
-  heluo-forge [--session web|desktop] auth whoami [--json]
-  heluo-forge [--session web|desktop] auth token [--json]
+  heluo-forge auth whoami [--json]
+  heluo-forge auth token [--json]
   heluo-forge client-secret set --issuer URL --client-id ID --method METHOD --ref REF
   heluo-forge client-secret replace --issuer URL --client-id ID --method METHOD --ref REF
                                     --old-issuer URL --old-client-id ID --old-method METHOD
   heluo-forge --help
   heluo-forge --version
 
-  auth 自动选端时优先选通过安装与绑定校验的桌面版，否则检查 Web 版。
-  显式 --session 优先；省略时 HELUO_IAM_DESKTOP=1 固定选桌面版。
-  一旦选定会话，不因登录状态、环境冲突或调用失败切换到另一端。
+  auth 与 client-secret 只针对桌面应用的命令行登记。本机 Web 版已退役，
+  --session 不再是有效选项，出现即按用法错误拒绝。
   client-secret 从标准输入读取原始 UTF-8 字节。
 `
 
@@ -46,31 +45,19 @@ const (
 )
 
 type invocation struct {
-	session    string // Empty only for automatic auth session selection.
 	args       []string
 	json       bool
 	management bool
 }
 
 func parseInvocation(args []string) (invocation, bool) {
-	var session string
-	if os.Getenv(envDesktop) == "1" {
-		session = "desktop"
+	for _, arg := range args {
+		if arg == "--session" || strings.HasPrefix(arg, "--session=") {
+			return invocation{}, false
+		}
 	}
 	if len(args) > 1 && args[0] == "client-secret" && (args[1] == "set" || args[1] == "replace") {
-		for _, arg := range args[2:] {
-			if arg == "--session" || strings.HasPrefix(arg, "--session=") {
-				return invocation{}, false
-			}
-		}
-		if session == "" {
-			session = "web"
-		}
-		return invocation{session: session, args: args, management: true}, true
-	}
-	if len(args) > 1 && args[0] == "--session" && (args[1] == "web" || args[1] == "desktop") {
-		session = args[1]
-		args = args[2:]
+		return invocation{args: args, management: true}, true
 	}
 	if len(args) < 2 || len(args) > 3 || args[0] != "auth" || (args[1] != "whoami" && args[1] != "token") {
 		return invocation{}, false
@@ -79,7 +66,7 @@ func parseInvocation(args []string) (invocation, bool) {
 	if jsonOutput && args[2] != "--json" {
 		return invocation{}, false
 	}
-	return invocation{session: session, args: args, json: jsonOutput}, true
+	return invocation{args: args, json: jsonOutput}, true
 }
 
 type diagnostic struct {
@@ -88,10 +75,10 @@ type diagnostic struct {
 }
 
 var (
-	targetUnavailable   = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "所选会话的命令行目标不可用，请检查对应安装或运行修复。"}
-	targetNotRegistered = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "所选会话的命令行目标尚未登记，请安装对应产品或运行修复。"}
-	targetIncompatible  = diagnostic{"IAM_CLI_TARGET_INCOMPATIBLE", "所选会话的安装与命令行登记不一致，请检查 DSH_HOME 或修复对应安装。"}
-	bindingMismatch     = diagnostic{"IAM_CLI_BINDING_MISMATCH", "所选会话的凭据绑定尚未确认或已变化，请检查凭据环境变量并启动对应 Host。"}
+	targetUnavailable   = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "桌面应用的命令行目标不可用，请检查安装或运行修复。"}
+	targetNotRegistered = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "桌面应用的命令行目标尚未登记，请安装桌面应用或运行修复。"}
+	targetIncompatible  = diagnostic{"IAM_CLI_TARGET_INCOMPATIBLE", "桌面应用的安装与命令行登记不一致，请检查 DSH_HOME 或修复对应安装。"}
+	bindingMismatch     = diagnostic{"IAM_CLI_BINDING_MISMATCH", "桌面应用的凭据绑定尚未确认或已变化，请检查凭据环境变量并启动桌面应用。"}
 )
 
 func report(stderr io.Writer, jsonOutput bool, failure *diagnostic) int {
@@ -125,23 +112,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if !ok {
 		return report(stderr, call.json, &targetUnavailable)
 	}
-	session := call.session
-	if session == "" {
-		session = "desktop"
-	}
-	target, failure := loadTarget(registryDir, session)
-	if failure != nil && call.session == "" {
-		web, webFailure := loadTarget(registryDir, "web")
-		// Only automatic selection may try Web, and only before invoking IAM.
-		// Keep the desktop diagnostic when there is no Web registration.
-		if webFailure != &targetNotRegistered {
-			session, target, failure = "web", web, webFailure
-		}
-	}
+	target, failure := loadTarget(registryDir)
 	if failure != nil {
 		return report(stderr, call.json, failure)
 	}
-	env, ok := resolvedEnvironment(session, target.binding)
+	env, ok := resolvedEnvironment(target.binding)
 	if !ok {
 		return report(stderr, call.json, &bindingMismatch)
 	}
@@ -152,13 +127,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// An older IAM entry must reject a managed write before reading stdin.
 		childArgs = append(childArgs, managedSecretArg)
 		proof, _ := json.Marshal(map[string]string{
-			"registry": registryDir, "session": session, "bindingId": target.binding.BindingID,
+			"registry": registryDir, "session": desktopSession, "bindingId": target.binding.BindingID,
 			"registrationSha256": fmt.Sprintf("%x", sha256.Sum256(target.registrationBytes)),
 			"bindingSha256":      fmt.Sprintf("%x", sha256.Sum256(target.bindingBytes)),
 		})
 		env = append(env, envManagement+"="+string(proof))
-	} else {
-		childArgs = append(childArgs, "--session", session)
 	}
 	cmd := exec.Command(target.node, append(childArgs, call.args...)...)
 	cmd.Env = env
@@ -197,7 +170,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	if !call.management {
-		if failure := commitAuthResult(registryDir, session, target); failure != nil {
+		if failure := commitAuthResult(registryDir, target); failure != nil {
 			return report(stderr, call.json, failure)
 		}
 	}
@@ -208,7 +181,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return exitCode
 }
 
-func resolvedEnvironment(session string, binding bindingReceipt) ([]string, bool) {
+func resolvedEnvironment(binding bindingReceipt) ([]string, bool) {
 	if directory, set := os.LookupEnv(envStore); set && !sameDirectory(directory, binding.Directory) {
 		return nil, false
 	}
@@ -235,12 +208,11 @@ func resolvedEnvironment(session string, binding bindingReceipt) ([]string, bool
 		}
 		env = append(env, variable)
 	}
-	desktop := "0"
-	if session == "desktop" {
-		desktop = "1"
-	}
+	// An inherited value is dropped above. After a rollback the registered
+	// launcher can be newer than the entry it starts; an older entry reads
+	// this variable to select the desktop session, the only one left.
 	return append(env,
-		envDesktop+"="+desktop,
+		envDesktop+"=1",
 		envStore+"="+binding.DataDirectory.Path,
 		envService+"="+binding.Service,
 		envAccountPrefix+"="+binding.AccountPrefix,

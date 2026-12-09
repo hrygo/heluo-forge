@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCredentialStore, createKeychainProvider } from '@heluo/forge-core-credentials-keychain';
 import { accessTokenOf } from '../src/cli-session.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY, GRANT_KEY } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { createClientSecretFixture } from './support/client-secret-source.mjs';
 
@@ -25,10 +25,12 @@ const config = {
   redirectUri: 'http://127.0.0.1:4567/iam/callback',
 };
 
-function open(directory) {
+// `desktop` stores the grant where the desktop presentation keeps it: the product
+// CLI reads that session only, so a test pairing the two has to use it.
+function open(directory, { desktop = false } = {}) {
   const backend = createCredentialStore({ directory });
   const credentials = createKeychainProvider(backend);
-  return { backend, credentials, store: createGrantStore(credentials, options) };
+  return { backend, credentials, store: createGrantStore(credentials, { ...options, ...(desktop ? { key: DESKTOP_GRANT_KEY } : {}) }) };
 }
 
 function assertCompatiblePendingMarker(operation) {
@@ -343,10 +345,11 @@ for (const endpointSource of ['configured', 'discovered', 'discovery-only', 'con
     const discoveryUrl = `${grant.issuer}/discovery`;
     const binding = { issuer: grant.issuer, clientId: grant.clientId };
     const requests = [];
-    let pinned;
+    // The pinned client-secret revision is shared by the retries of one store.
+    const sharedPins = {};
 
-    async function signOut(revocationEndpoint, changes = {}) {
-      const opened = open(directory);
+    async function signOut(revocationEndpoint, changes = {}, { desktop = false, storeDirectory = directory, pins = sharedPins } = {}) {
+      const opened = open(storeDirectory, { desktop });
       const fixture = createClientSecretFixture(opened.credentials, binding);
       const endpoints = {
         ...(endpointSource !== 'configured' ? { discoveryUrl } : {}),
@@ -355,6 +358,7 @@ for (const endpointSource of ['configured', 'discovered', 'discovery-only', 'con
       };
       const service = createIamService({ ...config, ...fixture.config, ...endpoints, revocationMode: 'rfc7009', ...changes }, {
         ...fixture.options,
+        ...(desktop ? { loginPresentation: 'desktop' } : {}),
         async fetch(url, init) {
           const target = String(url);
           if (target === discoveryUrl) return Response.json({ issuer: grant.issuer, revocation_endpoint: revocationEndpoint });
@@ -363,12 +367,12 @@ for (const endpointSource of ['configured', 'discovered', 'discovery-only', 'con
         },
       });
       try {
-        if (pinned) fixture.restore(pinned);
+        if (pins.current) fixture.restore(pins.current);
         else {
-          pinned = fixture.snapshot();
+          pins.current = fixture.snapshot();
           await opened.store.write({ ...grant, version: 2, authContext: {
             mode: 'confidential', method: fixture.config.clientAuthMethod,
-            secretRef: fixture.config.clientSecretRef, secretRevision: pinned.revision,
+            secretRef: fixture.config.clientSecretRef, secretRevision: pins.current.revision,
           } });
           if (endpointSource === 'configured-with-cached-discovery') assert.equal((await service.hydrate()).state, 'ready');
         }
@@ -377,7 +381,7 @@ for (const endpointSource of ['configured', 'discovered', 'discovery-only', 'con
           assert.deepEqual(await opened.store.read(), { ok: false, reason: 'sign-out-pending' });
           await assert.rejects(service.resolveToken(), { code: 'IAM_INVALID_GRANT' });
         }
-        return { result, record: await opened.credentials.readRecord(GRANT_KEY) };
+        return { result, record: await opened.credentials.readRecord(desktop ? DESKTOP_GRANT_KEY : GRANT_KEY), storeDirectory };
       } finally {
         await service.dispose();
         await opened.backend.close();
@@ -390,9 +394,15 @@ for (const endpointSource of ['configured', 'discovered', 'discovery-only', 'con
     assert.deepEqual(requests, []);
     assertCompatiblePendingMarker(refused.record.payload.signOutOperation);
     if (endpointSource === 'configured') {
+      // The CLI serves the desktop session only: the pending marker it must report is the one written by a Host in that presentation.
+      const paired = await signOut(config.revocationEndpoint.replace('https:', 'http:'), {}, {
+        desktop: true, storeDirectory: join(root, 'desktop-store'), pins: {},
+      });
+      assert.equal(paired.result.revocation, 'failed');
+      assertCompatiblePendingMarker(paired.record.payload.signOutOperation);
       const cli = fileURLToPath(new URL('../bin/heluo-forge.mjs', import.meta.url));
       const result = spawnSync(process.execPath, [cli, 'auth', 'token'], {
-        env: { HELUO_FORGE_STORE_DIRECTORY: directory }, encoding: 'utf8',
+        env: { HELUO_FORGE_STORE_DIRECTORY: paired.storeDirectory }, encoding: 'utf8',
       });
       assert.equal(result.status, 3);
       assert.equal(result.stdout, '');

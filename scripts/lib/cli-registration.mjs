@@ -12,7 +12,9 @@ import { isDeepStrictEqual } from 'node:util';
 const TARGET_FILE = '.heluo-iam-cli-target.json';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
 const ENTRY = ['node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs'];
-const PROFILE_NAMES = Object.freeze({ web: 'web', desktop: 'heluo-desktop' });
+// 本机 Web 版已退役（issue #826）：命令行登记只服务桌面会话，登记文件固定为 desktop.json。
+const SESSION = 'desktop';
+const PROFILE_NAME = 'heluo-desktop';
 const REGISTRATION_SCHEMA = 2;
 const MANAGED_CLIENT_SECRET_PROTOCOL = 1;
 const ACCOUNT_HOME_REVISION = 1;
@@ -148,8 +150,8 @@ function withLock(root, name, action) {
 }
 
 function assertSession({ session, profileDir }) {
-  if (!Object.hasOwn(PROFILE_NAMES, session) || !isAbsolute(profileDir)
-      || basename(profileDir) !== PROFILE_NAMES[session] || basename(dirname(profileDir)) !== 'profiles') {
+  if (session !== SESSION || !isAbsolute(profileDir)
+      || basename(profileDir) !== PROFILE_NAME || basename(dirname(profileDir)) !== 'profiles') {
     fail('IAM_CLI_TARGET_INCOMPATIBLE');
   }
 }
@@ -664,7 +666,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
   } finally { release(); }
 }
 
-/** Remove only this installation's registration and clean shared owned files after the last target. */
+/** Remove this installation's registration, then clean the shared owned files. */
 export function unregisterCli({ session, profileDir, env, home = homedir(), expectedNode, editPath = editWindowsPath }) {
   assertSession({ session, profileDir });
   const { root, bin, commandPath } = cliLayout(env, home);
@@ -677,11 +679,9 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
         profileDir = current.profileDir;
         assertSession({ session, profileDir });
       }
-      const last = !Object.keys(PROFILE_NAMES).some((name) => name !== session && read(registrationPath(root, name)) !== null);
-      // Both copies are required to launch. Keep the last registry record as
+      // Both copies are required to launch. Keep the registry record as
       // proof of ownership for the same uninstaller until cleanup succeeds.
-      withLock(root, 'registry', () => withdraw(root, session, profileDir, { keepRegistryRecord: last }));
-      if (!last) return true;
+      withLock(root, 'registry', () => withdraw(root, session, profileDir, { keepRegistryRecord: true }));
       const ownerPath = join(root, 'launcher.json');
       const owner = objectOf(read(ownerPath));
       if (owner?.schema === 1 && SHA256.test(owner.sha256) && Array.isArray(owner.shellFiles)) {

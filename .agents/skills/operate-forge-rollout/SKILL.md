@@ -11,7 +11,7 @@ description: 核对 Heluo Forge 试点上线、扩量和运行恢复条件。用
 - 按推广方案核对该阶段需要的目标环境证据、实际批准、观察窗口和指标分母。 [试点准入证据](../../../docs/plans/rollout-plan.md#46-g0g3-门禁证据与负责-签署角色)
 - 已完成的构建或模拟可以用于定位；目标环境准入以实际记录为准。 [试点运行与止损](../../../docs/plans/rollout-plan.md#47-试点运行止损退出与恢复)
 - 运行故障先核对实际安装版本、入口、运行用户和 profile，再查 Host、企业 IAM 或下游服务中首个失败点。
-- 在目标 profile 的活跃 Host 上用已认证的同源 `GET /api/forge-iam/session` 或宿主服务 `ctx.iam.getSession()` 核验会话。离线 `heluo-forge auth whoami --json` 按 profile 选择 `--session web` 或 `--session desktop`，读取 `status` 和 `signedIn` 作本地对照。 [同源会话接口](../../../packages/forge-core-iam/docs/credential-access.md#32-dsh-同源页面http) · [Host 会话接口](../../../packages/forge-core-iam/docs/credential-access.md#33-dsh-host-插件宿主服务)
+- 在目标 profile 的活跃 Host 上用已认证的同源 `GET /api/forge-iam/session` 或宿主服务 `ctx.iam.getSession()` 核验会话。离线 `heluo-forge auth whoami --json` 读取桌面应用的会话（没有会话选项），取 `status` 和 `signedIn` 作本地对照。 [同源会话接口](../../../packages/forge-core-iam/docs/credential-access.md#32-dsh-同源页面http) · [Host 会话接口](../../../packages/forge-core-iam/docs/credential-access.md#33-dsh-host-插件宿主服务)
 - 隔离测试同时检查 profile 和对应凭据存储。 [身份接入与测试](../../../packages/forge-core-iam/docs/credential-access.md)
 
 ## 恢复与回写

@@ -6,16 +6,18 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-036 |
 | 文档名称 | 小原办公 IAM 命令行工具分发与会话选择方案 |
-| 版本 | V1.25 |
+| 版本 | V1.26 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-09 |
 | 门禁 | 按第 7 节核验实际安装包后，按平台记录可用性 |
 
 跟踪事项：[Issue #658](https://github.com/hrygo/heluo-forge/issues/658)。方案与实现统一在 [PR #659](https://github.com/hrygo/heluo-forge/pull/659) 交付。
+
+> 2026-12-09 状态更新：项目负责人裁决今后仅以带壳桌面应用发布（[Issue #826](https://github.com/hrygo/heluo-forge/issues/826)），本机 Web 版退役。`--session` 选项与 Web 回退已删除：`heluo-forge` 只读取桌面会话，带 `--session` 的调用在打开凭据库前返回 64。第 1 节的双账号示例、第 2 节的 Web 入口和第 3.1 节的选端表是当时的方案记录，不再对应当前实现；当前契约见 [IAM 模块设计 §5.5.2](../design/plugins/forge-iam.md#552-cli-访问规范与退出码)。
 
 ## 1. 产品目标
 

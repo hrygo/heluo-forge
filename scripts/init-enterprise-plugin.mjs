@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 /**
- * 员工端企业插件初始化（issue #222 · req-17）。
+ * 企业插件安装器（issue #222 · req-17）：桌面应用首启与维护时调用。
  *
- * 交付单元是「官方 DSH 宿主 + 企业私版插件 .tgz + 本脚本」，因此本文件**单文件自包含**：
- * 只依赖 `node:` 内置模块，不 import 仓库内任何模块，也不依赖源码工作区结构。把本文件
- * 与私版交付目录一起拷到员工机即可运行。
+ * 交付单元是「官方 DSH 宿主（随桌面应用）+ 企业私版插件 .tgz + 本脚本」，因此本文件**单文件自包含**：
+ * 只依赖 `node:` 内置模块，不 import 仓库内任何模块，也不依赖源码工作区结构。
  *
- * 包操作一律走官方 CLI（execFile、shell:false、固定 argv），安装后记录 tgz 摘要和实际
+ * 目标 profile 只有桌面应用独占的 `heluo-desktop`：应用首次启动时经 `runInit` 装入企业底座，
+ * 管理员按需执行 `--unregister-cli` 与 `--prepare-desktop-rollback`。本机 Web 版与员工包启动器
+ * 自装方式已退役（issue #826）：本脚本不接受其他 profile，也不安装官方宿主。
+ *
+ * 包操作一律走调用方指定的官方 CLI（execFile、shell:false、固定 argv），安装后记录 tgz 摘要和实际
  * 已安装目录摘要。同版本重跑不改包及安装证据。缺失的 profile 只经官方 web 模板创建，
  * 不替换已有目录；脚本不启动或重启宿主、不改用户补丁和 profile 清单。旧交付保留既有的
  * --reinstall-on-store-mismatch 修复行为；底座 v1 不清空 node_modules。若交付声明内嵌
@@ -19,8 +22,8 @@
  * 归属：docs/teamflow/20261110-r17-dsh-lite-integration/TECH-CHANGE.md §3.2。
  *
  * 用法：
- *   node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|名称>
- *     [--sha256 <hex>] [--dsh <path>] [--dry-run] [--json]
+ *   node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile heluo-desktop --dsh <path>
+ *     [--sha256 <hex>] [--dry-run] [--json]
  */
 import { execFile, spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from 'node:crypto';
@@ -66,28 +69,19 @@ const OFFICIAL_ROWS = [
 /** 研发扩展包目录内的清单文件名；与 `scripts/lib/bundle-manifest.mjs` 同源。 */
 export const BUNDLE_MANIFEST_FILE = 'bundle-manifest.json';
 
-/** 受支持的目标 profile；`auto` 表示按已有 profile 选择，缺失时创建 web。 */
-export const PROFILE_NAMES = Object.freeze(['desktop', 'web']);
-export const PROFILE_CHOICES = Object.freeze(['desktop', 'web', 'auto']);
-
 /**
- * 自定义 profile 名（如 `uat`）。官方宿主按 `$DSH_HOME/profiles/<name>` 装载 profile，
- * 名字就是目录名，所以只接受与目录安全一致的字符集，且不把保留字 `auto` 当名字。
+ * 唯一受支持的目标 profile：桌面应用独占的 `heluo-desktop`。应用首次启动时创建并持有它；
+ * 本脚本不读写其他 profile，官方 `desktop`、`web` 与任何自定义名都不接受。
  */
-export const CUSTOM_PROFILE_PATTERN = Object.freeze(/^[a-z][a-z0-9-]{0,31}$/u);
-
-/** @param {string} name @returns {boolean} */
-export function isSupportedProfileName(name) {
-  return PROFILE_CHOICES.includes(name) || (name !== 'auto' && CUSTOM_PROFILE_PATTERN.test(name));
-}
+export const DESKTOP_PROFILE = 'heluo-desktop';
 
 /**
- * 官方宿主 npm 包名与默认安装版本；版本可用 `--host-version` 覆盖。
+ * 官方宿主的确认基线版本。
  *
  * 交付包离开仓库运行，读不到 `.dsh-version`，只能写成字面量；该字面量必须与仓库根
  * `.dsh-version` 的确认基线一致（`scripts/dsh-version.mjs check` 会断言，升级基线须同步）。
+ * 本脚本用它核验交付声明的锁定宿主，不负责安装宿主。
  */
-export const HOST_PACKAGE = '@deepseek-ai/dsh';
 export const DEFAULT_HOST_VERSION = '0.2.2-rc.5';
 
 /** 私版交付 sidecar 的 schema；与 `scripts/lib/private-bundle.mjs` 同源。 */
@@ -115,8 +109,8 @@ export const PROVISION_TIMEOUT_MS = 60_000;
 /** pnpm 安装依赖可能较慢，安装步骤超时给足；核验是只读组合，无需那么久。 */
 export const INSTALL_TIMEOUT_MS = 300_000;
 export const VERIFY_TIMEOUT_MS = 120_000;
-/** npm 全局安装宿主可能拉取整棵依赖树，给更长的超时。 */
-export const HOST_INSTALL_TIMEOUT_MS = 600_000;
+/** npm 全局安装可能拉取整棵依赖树，给更长的超时。 */
+export const NPM_INSTALL_TIMEOUT_MS = 600_000;
 
 /**
  * 研发套件运行所需的企业 CLI 工具链。安装器把它们作为 profile 的**普通依赖**安装，
@@ -137,7 +131,6 @@ export const CLI_TOOLCHAIN_RECORD_FILE = '.heluo-cli-toolchain.json';
 export const CLI_PROBE_TIMEOUT_MS = 10_000;
 
 const SHA256 = /^[0-9a-f]{64}$/u;
-const HOST_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/u;
 
 /** `--pnpm-from-host` 的回显：工具来源写进结论，读日志的人才知道没有查过 PATH。 */
 export const PNPM_FROM_HOST_LINE = '工具：pnpm 由宿主提供（--pnpm-from-host），不在 PATH 查找，也不补装';
@@ -164,21 +157,20 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
 export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan', 'extensions']);
 
 export const USAGE = [
-  '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
-  '        [--engineering <目录>] [--sha256 <hex>] [--dsh <path>] [--install-host] [--host-version <ver>]',
-  '        [--dry-run] [--json]',
-  '        或 --unregister-cli --profile <web|heluo-desktop> [--json]',
+  '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile heluo-desktop --dsh <path>',
+  '        [--engineering <目录>] [--sha256 <hex>] [--dry-run] [--json]',
+  '        或 --unregister-cli --profile heluo-desktop [--registration-node <node>] [--json]',
   '        或 --prepare-desktop-rollback --profile heluo-desktop --maintenance [--json]',
   '',
   '  --release <目录>   私版交付目录（须含 private-release.json 与同名 tgz）',
   '  --engineering <目录>',
   '                     可选，研发扩展目录（须含 bundle-manifest.json 与同名 tgz）',
-  '  --profile <名>     web、auto（已有 web 优先，都没有则创建 web），或自定义名（如 uat，',
-  '                     缺失时从 shipped web 模板创建）；desktop 由 Desktop 应用独占，',
-  '                     脚本会先探测宿主是否支持命令行核验，不支持就拒绝',
-  '  --sha256 <hex>     调用方提供的摘要；脚本无法判断来源是否独立，交付包内启动器传入的',
-  '                     是同一 tgz 的自算值（自证，只能发现损坏）',
-  '  --dsh <path>       指定 dsh（原生可执行文件或 npm 的 .cmd/.bat shim）；缺省在 PATH 查找',
+  '  --profile <名>     只接受 heluo-desktop：桌面应用独占的 profile，缺失时从官方 web 模板创建。',
+  '                     本机 Web 版与启动器自装已退役，web、desktop、auto 与自定义名都不再接受',
+  '  --sha256 <hex>     调用方提供的摘要；脚本无法判断来源是否独立，交付目录内的摘要只是',
+  '                     自证，只能发现损坏',
+  '  --dsh <path>       指定 dsh（原生可执行文件或 npm 的 .cmd/.bat shim）；缺省在 PATH 查找，',
+  '                     找不到就停止，不安装官方宿主',
   '  --pnpm-from-host   --dsh 指向的宿主自带 pnpm（如企业版桌面壳）；不在 PATH 查找 pnpm，也不补装',
   '  --reinstall-on-store-mismatch',
   '                     pnpm 报 store 不一致（该 profile 的 node_modules 由另一个 pnpm 的 store 装入）',
@@ -197,8 +189,6 @@ export const USAGE = [
   '  --reinstall-without-rollback',
   '                     仅适用于 --profile heluo-desktop --maintenance：缺少可核验的旧归档',
   '                     或旧安装证据时，放弃旧版回滚，清理受影响旧包后按当前交付向前重装。',
-  '  --install-host     找不到 dsh 时用 npm 全局安装官方宿主（需要 npm 与网络）',
-  '  --host-version <v> 安装宿主时锁定的版本；缺省 ' + DEFAULT_HOST_VERSION,
   '  --dry-run          只打印将执行的命令与核验点，不写入',
   '  --json             输出同一结论的结构化版本',
   '',
@@ -283,11 +273,14 @@ export function resolveDshLaunch(path, platform = process.platform) {
 
 /**
  * 解析参数。值可以是 `--flag value` 或 `--flag=value`；`--profile` 的取值在解析期校验，
- * 缺失或非 desktop/web/auto 直接 fail-closed，不猜 profile。
+ * 缺失或不是 `heluo-desktop` 直接 fail-closed，不猜 profile。`--install-host` 与
+ * `--host-version` 随启动器自装一并移除，传入按未知参数拒绝。
  *
  * @param {string[]} argv
- * @returns {{release?: string, profile?: string, sha256?: string, dsh?: string,
- *   installHost: boolean, hostVersion: string, dryRun: boolean, json: boolean, help: boolean}}
+ * @returns {{release?: string, engineering?: string, profile?: string, sha256?: string, dsh?: string,
+ *   pnpmStore?: string, registrationNode?: string, unregisterCli: boolean, prepareDesktopRollback: boolean,
+ *   pnpmFromHost: boolean, reinstallOnStoreMismatch: boolean, maintenance: boolean,
+ *   preserveEngineeringState: boolean, dryRun: boolean, json: boolean, help: boolean}}
  */
 export function parseArgs(argv) {
   const options = {
@@ -296,11 +289,9 @@ export function parseArgs(argv) {
     profile: undefined,
     sha256: undefined,
     dsh: undefined,
-    installHost: false,
     unregisterCli: false,
     prepareDesktopRollback: false,
     registrationNode: undefined,
-    hostVersion: DEFAULT_HOST_VERSION,
     pnpmFromHost: false,
     reinstallOnStoreMismatch: false,
     maintenance: false,
@@ -317,7 +308,6 @@ export function parseArgs(argv) {
     ['--profile', 'profile'],
     ['--sha256', 'sha256'],
     ['--dsh', 'dsh'],
-    ['--host-version', 'hostVersion'],
     ['--pnpm-store', 'pnpmStore'],
     ['--registration-node', 'registrationNode'],
   ]);
@@ -333,10 +323,6 @@ export function parseArgs(argv) {
     }
     if (arg === '--json') {
       options.json = true;
-      continue;
-    }
-    if (arg === '--install-host') {
-      options.installHost = true;
       continue;
     }
     if (arg === '--prepare-desktop-rollback') {
@@ -384,20 +370,20 @@ export function parseArgs(argv) {
   }
   if (options.help) return options;
   if (options.prepareDesktopRollback) {
-    const allowed = new Set(['--prepare-desktop-rollback', '--profile', '--profile=heluo-desktop', 'heluo-desktop', '--maintenance', '--json']);
-    if (options.profile !== 'heluo-desktop' || !options.maintenance || argv.some((arg) => !allowed.has(arg))) {
+    const allowed = new Set(['--prepare-desktop-rollback', '--profile', `--profile=${DESKTOP_PROFILE}`, DESKTOP_PROFILE, '--maintenance', '--json']);
+    if (options.profile !== DESKTOP_PROFILE || !options.maintenance || argv.some((arg) => !allowed.has(arg))) {
       throw new InitError('BAD_ARGUMENT', 'init: --prepare-desktop-rollback 只接受 --profile heluo-desktop --maintenance 与可选的 --json', '完全退出目标桌面应用后重试。');
     }
     return options;
   }
   if (options.unregisterCli) {
-    const allowed = new Set(['--json', '--unregister-cli', '--profile', `--profile=${options.profile}`, options.profile]);
-    if (options.registrationNode !== undefined && options.profile === 'heluo-desktop' && isAbsolute(options.registrationNode)) {
+    const allowed = new Set(['--json', '--unregister-cli', '--profile', `--profile=${DESKTOP_PROFILE}`, DESKTOP_PROFILE]);
+    if (options.registrationNode !== undefined && isAbsolute(options.registrationNode)) {
       allowed.add('--registration-node');
       allowed.add(options.registrationNode);
     }
-    if (!['web', 'heluo-desktop'].includes(options.profile) || argv.some((arg) => !allowed.has(arg))) {
-      throw new InitError('BAD_ARGUMENT', 'init: --unregister-cli 只接受 --profile web 或 --profile heluo-desktop', '用 --help 查看用法。');
+    if (options.profile !== DESKTOP_PROFILE || argv.some((arg) => !allowed.has(arg))) {
+      throw new InitError('BAD_ARGUMENT', 'init: --unregister-cli 只接受 --profile heluo-desktop，以及可选的 --registration-node 与 --json', '用 --help 查看用法。');
     }
     return options;
   }
@@ -408,17 +394,14 @@ export function parseArgs(argv) {
     throw new InitError('BAD_ARGUMENT', 'init: 缺少 --release <交付目录>', '先提供含 private-release.json 与同名 tgz 的交付目录。');
   }
   if (options.profile === undefined) {
-    throw new InitError('BAD_ARGUMENT', 'init: 缺少 --profile <desktop|web|auto|名称>', '用 --profile auto 自动选择/创建 web profile，或显式指定 desktop、web 或自定义 profile 名（如 uat）。');
+    throw new InitError('BAD_ARGUMENT', 'init: 缺少 --profile heluo-desktop', '本安装器只管理桌面应用独占的 heluo-desktop profile。');
   }
-  if (!isSupportedProfileName(options.profile)) {
+  if (options.profile !== DESKTOP_PROFILE) {
     throw new InitError(
       'PROFILE_INVALID',
       `init: 不支持的 profile「${options.profile}」`,
-      '只接受 desktop、web、auto，或形如 uat 的自定义 profile 名（小写字母开头，可含数字与连字符）。',
+      '只接受 heluo-desktop。本机 Web 版与启动器自装已退役，web、desktop、auto 与自定义 profile 名不再受支持。',
     );
-  }
-  if (!HOST_VERSION.test(options.hostVersion)) {
-    throw new InitError('HOST_VERSION_INVALID', `init: --host-version 不是合法版本号「${options.hostVersion}」`, '传入纯版本号（形如 x.y.z-rc.1），不要带包名或路径。');
   }
   if (options.sha256 !== undefined) {
     if (!SHA256.test(options.sha256.toLowerCase())) {
@@ -582,32 +565,6 @@ export function profileExists(name, { env = {}, home = homedir() } = {}) {
   return existsSync(join(dshHomeOf(env, home), 'profiles', name, 'package.json'));
 }
 
-/** 已有 profile 优先 desktop、再 web；都没有返回 null。 */
-export function existingProfileName({ env = {}, home = homedir() } = {}) {
-  // Prefer web: the official dsh CLI refuses to manage the Electron profile from
-  // the command line ("profile \"desktop\" is managed exclusively by the
-  // Electron application"), so auto-selecting desktop would only produce a late
-  // failure.
-  for (const name of ['web', 'desktop']) {
-    if (profileExists(name, { env, home })) return name;
-  }
-  return null;
-}
-
-/**
- * 在 npm 全局 prefix 里找命令。npm 安装后当前进程的 PATH 可能还没刷新，这里补一条
- * 不依赖 PATH 的查找路径。
- */
-export function commandInNpmPrefix(name, prefix, platform = process.platform) {
-  const binDir = platform === 'win32' ? prefix : join(prefix, 'bin');
-  const extensions = platform === 'win32' ? WINDOWS_DSH_EXTENSIONS : [''];
-  for (const extension of extensions) {
-    const launch = resolveCommandLaunch(join(binDir, `${name}${extension}`), platform);
-    if (launch !== null) return { path: join(binDir, `${name}${extension}`), ...launch };
-  }
-  return null;
-}
-
 /**
  * 官方 npm 版 `dsh plugin add` 在内部用 pnpm 装依赖；PATH 里没有 pnpm 时它只返回
  * 退出码 1，员工看到的是宿主的 `'pnpm' is not recognized` 而不是缺工具，失败还会
@@ -662,7 +619,7 @@ function withPathDir(env, dir, platform = process.platform) {
 /**
  * `dsh plugin add` 在官方 npm 版宿主内部调用 pnpm。缺 pnpm 时宿主只回一行
  * "'pnpm' is not recognized" 和退出码 1，员工看到的是安装失败而不是缺工具，
- * 因此这里先用与安装宿主相同的 npm 权限补装，并把它的目录注入子进程 PATH。
+ * 因此这里先用 npm 补装，并把它的目录注入子进程 PATH。
  *
  * @returns {Promise<{env: object, dir: string|null}>} dir 为需要注入 PATH 的目录
  */
@@ -678,7 +635,7 @@ async function ensurePnpm({ exec, env, platform, lines }) {
     );
   }
   lines.push('工具：未找到 pnpm，执行 npm install -g pnpm');
-  const installed = await runStep(exec, npm, ['install', '-g', 'pnpm'], HOST_INSTALL_TIMEOUT_MS, 'PNPM_REQUIRED');
+  const installed = await runStep(exec, npm, ['install', '-g', 'pnpm'], NPM_INSTALL_TIMEOUT_MS, 'PNPM_REQUIRED');
   if (installed.code !== 0) {
     const reason = reasonTail(installed);
     throw new InitError(
@@ -708,7 +665,7 @@ async function ensurePnpm({ exec, env, platform, lines }) {
  * 读取并核验私版交付目录：sidecar schema、包名、secret 标记、tgz 文件名/大小/摘要。
  *
  * sidecar 的摘要只是制作者自证；`--sha256` 可换成调用方提供的口径，但脚本无法判断
- * 该口径是否来自独立渠道（交付包内启动器传入的就是同一 tgz 的自算值）。
+ * 该口径是否来自独立渠道（桌面壳传入的就是同一 tgz 的自算值）。
  *
  * @param {string} directory 交付目录
  * @returns {{dir: string, metadataPath: string, metadata: object, version: string,
@@ -1253,7 +1210,7 @@ async function rebindClientSecret({ scriptExec, cli, store, secret, issuer, line
  * 成功后删除交付目录里的密钥文件；失败保留并抛错，交由安装入口决定是否等待 Discovery。
  *
  * 预置密钥的三条命令（set、replace、空目录诊断）都不经 dsh：它们以当前 Node 直接运行
- * 已安装插件自带的 CLI（`args[0]` 即脚本路径）。终端形态下缺省就用同一 `exec` 运行
+ * 已安装插件自带的 CLI（`args[0]` 即脚本路径）。未传入时缺省就用同一 `exec` 运行
  * `process.execPath`，行为与引入本参数之前逐字一致；桌面壳传入自己的执行器
  * （应用二进制以 Node 运行该脚本），否则它的执行器会把 dsh 入口加在脚本路径前面。
  *
@@ -1267,7 +1224,7 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
     throw new InitError(
       'BAD_ARGUMENT',
       'init: scriptExec 须为 (args, options) => Promise 的函数',
-      '终端使用不需要它；桌面壳传入运行插件 CLI 的执行器。',
+      '命令行直接运行时不需要它；桌面壳传入运行插件 CLI 的执行器。',
     );
   }
   const runScript = scriptExec ?? ((args, options) => exec(process.execPath, args, options));
@@ -1370,21 +1327,18 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
 }
 
 export function inspectProfile({ profile, env = {}, home = homedir() }) {
-  if (profile === 'auto' || !isSupportedProfileName(profile)) {
+  if (profile !== DESKTOP_PROFILE) {
     throw new InitError(
       'PROFILE_INVALID',
       `init: 不支持的 profile「${profile}」`,
-      '只接受 desktop、web 或已创建的自定义 profile 名（如 uat）；desktop 只能由 Desktop 应用创建。',
+      '只接受桌面应用独占的 heluo-desktop；本机 Web 版与启动器自装已退役。',
     );
   }
   const dshHome = dshHomeOf(env, home);
   const dir = join(dshHome, 'profiles', profile);
   const manifestPath = join(dir, 'package.json');
   if (!existsSync(manifestPath)) {
-    const next = profile === 'desktop'
-      ? '先启动一次官方 DeepSeek Harness Desktop 完成 profile 初始化并完全退出，再重跑本脚本。'
-      : `先运行 dsh --profile ${profile} --dump-config 初始化该 profile（自定义名可加 --from-default-profile web），再重跑本脚本。`;
-    throw new InitError('PROFILE_MISSING', `init: profile「${profile}」尚未初始化（缺少 profiles/${profile}/package.json）`, next);
+    throw new InitError('PROFILE_MISSING', `init: profile「${profile}」尚未初始化（缺少 profiles/${profile}/package.json）`, '该 profile 由桌面应用首次启动时创建：打开小原 Work 桌面应用完成首启；维护命令须在首启完成后执行。');
   }
   let manifest;
   try {
@@ -1567,14 +1521,9 @@ function artifactIdentityOf(profile, release, packageName = ENTRY_PACKAGE, recor
   return { identity: 'confirmed', detail: `安装时刻记录与已安装内容一致（tgz 摘要 ${record.tarballSha256.slice(0, 12)}…，${dir}）` };
 }
 
-/** 启动提示按 profile 分开写：默认安装写入 web profile，Desktop 是另一个 profile。 */
-function nextStepLine(profileName) {
-  return profileName === 'desktop'
-    ? `下一步：在 Desktop 应用的「设置 → 插件」确认 ${ENTRY_PACKAGE} 已加载（desktop profile 由应用独占，命令行不再改动它）。`
-    : (() => {
-      const start = profileName === 'web' ? 'dsh web' : `dsh --profile ${profileName}`;
-      return `下一步：在终端运行 ${start}（换端口用 --port <端口>），打开它打印的本机地址，在「设置 → 插件」确认 ${ENTRY_PACKAGE} 已加载（Desktop 是另一个 profile，打开它不会看到本次安装）。`;
-    })();
+/** 启动提示：安装由桌面应用触发，运行期挂载要在应用内确认。 */
+function nextStepLine() {
+  return `下一步：打开小原 Work 桌面应用，在「设置 → 插件」确认 ${ENTRY_PACKAGE} 已加载。`;
 }
 
 function defaultExec() {
@@ -1661,90 +1610,22 @@ export function reasonTail(result) {
 }
 
 /**
- * 用 npm 全局安装官方宿主；安装后先在 PATH 找，再查 npm 全局 prefix，避免当前进程
- * PATH 未刷新导致“装了却找不到”。
- *
- * @returns {Promise<{path: string, bin: string, prefix: string[]}>}
- */
-async function installHost({ exec, env, platform, version, lines }) {
-  const npm = locateNpmLaunch(env, platform);
-  if (npm === null) {
-    throw new InitError(
-      'HOST_INSTALL_FAILED',
-      'init: 未找到 npm，无法自动安装官方宿主',
-      '先安装 Node.js（自带 npm）并确保 npm 在 PATH；或从官方渠道安装 DSH 后重跑。',
-    );
-  }
-  const spec = `${HOST_PACKAGE}@${version}`;
-  lines.push(`宿主：未找到 dsh，执行 npm install -g ${spec}`);
-  const result = await runStep(exec, npm, ['install', '-g', spec], HOST_INSTALL_TIMEOUT_MS, 'HOST_INSTALL_FAILED');
-  if (result.code !== 0) {
-    throw new InitError(
-      'HOST_INSTALL_FAILED',
-      `init: npm install -g ${spec} 失败（退出码 ${result.code}）`,
-      '检查网络与 npm registry 配置；或从官方渠道安装 DSH 后重跑。',
-    );
-  }
-  const fromPath = locateDshLaunch(env, platform);
-  if (fromPath !== null) {
-    lines.push(`宿主：已安装并定位到 ${fromPath.path}`);
-    return fromPath;
-  }
-  const prefixResult = await runStep(exec, npm, ['prefix', '-g'], 60_000, 'HOST_INSTALL_FAILED');
-  const prefix = prefixResult.stdout.split(/\r?\n/u).filter((line) => line.trim() !== '').pop();
-  if (prefix !== undefined) {
-    const fromPrefix = commandInNpmPrefix('dsh', prefix.trim(), platform);
-    if (fromPrefix !== null) {
-      lines.push(`宿主：已安装并定位到 ${fromPrefix.path}`);
-      return fromPrefix;
-    }
-  }
-  throw new InitError(
-    'HOST_INSTALL_FAILED',
-    'init: npm 安装完成但找不到 dsh 入口',
-    '确认 npm 全局 bin 目录在 PATH；或运行 npm prefix -g 后手工把其 bin 目录加入 PATH，再重跑。',
-  );
-}
-
-/**
  * 用官方宿主的 `--dump-config` 创建 profile 模板；不启动服务。
  *
- * `web` 由宿主直接初始化；自定义名（如 `uat`）从 shipped 的 web 模板复制，
- * 因为宿主只为 shipped 名字准备模板，自定义名必须显式给出 `--from-default-profile`。
+ * `heluo-desktop` 不是宿主自带的名字，宿主只为 shipped 名字准备模板，因此从官方 web
+ * 模板复制（`--from-default-profile web`）。只在目录不存在时调用。
  */
 async function createProfile({ exec, launch, name, lines, env }) {
-  const args = name === 'web'
-    ? ['--profile', 'web', '--dump-config']
-    : ['--profile', name, '--from-default-profile', 'web', '--dump-config'];
+  const args = ['--profile', name, '--from-default-profile', 'web', '--dump-config'];
   const result = await runStep(exec, launch, args, VERIFY_TIMEOUT_MS, 'PROFILE_CREATE_FAILED', { env });
   if (result.code !== 0) {
     throw new InitError(
       'PROFILE_CREATE_FAILED',
       `init: 创建 profile「${name}」失败（dsh --dump-config 退出码 ${result.code}）`,
-      '确认宿主安装完整、DSH_HOME 可写后重跑；脚本不会覆盖已有 profile。',
+      '确认应用安装完整、DSH_HOME 可写后重开应用；脚本不会覆盖已有 profile。',
     );
   }
   lines.push(`profile：已用官方宿主创建 ${name} 模板（--dump-config，未启动服务）`);
-}
-
-/**
- * 显式 desktop 在**写入前**先探测宿主是否支持 `--profile desktop --dump-config`。
- *
- * desktop profile 由 Electron 应用独占：npm 版宿主拒绝任何 `--profile desktop` 调用，
- * Desktop 自带 CLI 允许 `plugin add` 却拒绝 `--dump-config`。两种情况都会让安装写完之后
- * 的核验必然失败、重跑也过不去（留下"已安装却报失败"的状态）。探测失败就拒绝，不写入。
- */
-async function assertDesktopVerifiable({ exec, launch, profile, lines }) {
-  const result = await runStep(exec, launch, ['--profile', profile.name, '--dump-config'], VERIFY_TIMEOUT_MS, 'DESKTOP_PROFILE_UNSUPPORTED');
-  if (result.code !== 0) {
-    const reason = reasonTail(result);
-    throw new InitError(
-      'DESKTOP_PROFILE_UNSUPPORTED',
-      `init: 当前宿主不支持命令行核验 desktop profile（dsh --profile desktop --dump-config 退出码 ${result.code}${reason === '' ? '' : `：${reason}`}），已停止且未写入 profile`,
-      '在 Desktop 应用的插件设置中安装企业插件；或改用默认的 web 形态（--profile web 或 auto），装好后在终端运行 dsh web。',
-    );
-  }
-  lines.push('profile：宿主支持 desktop 的 --dump-config，继续安装（挂载仍需在应用内确认）');
 }
 
 // The pinned DSH emits block-style YAML from the already composed Loader entries.
@@ -2553,7 +2434,7 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
 async function verifyFoundationHost(exec, launch, env, foundation) {
   const result = await runStep(exec, launch, ['--version'], VERIFY_TIMEOUT_MS, 'HOST_VERSION_UNVERIFIED', { env });
   if (result.code !== 0 || result.stdout.trim() !== foundation.verifiedDsh) {
-    throw new InitError('HOST_VERSION_UNVERIFIED', `init: 实际宿主版本未通过底座锁定版本 ${foundation.verifiedDsh} 的核验`, '核对 --dsh 指向的实际宿主，不以兼容版本下限或 --host-version 代替。');
+    throw new InitError('HOST_VERSION_UNVERIFIED', `init: 实际宿主版本未通过底座锁定版本 ${foundation.verifiedDsh} 的核验`, '核对 --dsh 指向的实际宿主，不以兼容版本下限代替。');
   }
 }
 
@@ -2564,7 +2445,7 @@ async function verifyFoundationPnpm(exec, launch, env, profile, foundation, line
   const result = await runStep(exec, launch, ['plugin', '--profile', profile.name, '--version'], VERIFY_TIMEOUT_MS, 'PNPM_VERSION_UNVERIFIED', { env });
   if (result.code !== 0 || result.stdout.trim() !== foundation.verifiedPnpm) {
     throw new InitError('PNPM_VERSION_UNVERIFIED', `init: 宿主未使用锁定的 pnpm ${foundation.verifiedPnpm}`,
-      `桌面端请核对随包载荷；终端请由管理员准备 pnpm@${foundation.verifiedPnpm} 并使当前 PATH 和后续 DSH 启动都使用此版本。安装器不补装其他版本。`);
+      `桌面端请核对随包载荷；管理员手工维护时请准备 pnpm@${foundation.verifiedPnpm} 并使当前 PATH 和后续 DSH 启动都使用此版本。安装器不补装其他版本。`);
   }
   lines.push(`工具：目标宿主报告锁定 pnpm ${foundation.verifiedPnpm}`);
 }
@@ -2739,11 +2620,12 @@ function validHistoricalEngineeringReceipt(bytes) {
   }
 }
 
-function recoveryUnavailable(name, profile) {
-  const next = profile.name === 'heluo-desktop'
-    ? '保留桌面 profile 并核对安装回执。若原归档随旧 App 被覆盖，在原位置恢复受信旧 App，再用新版安装器执行 --prepare-desktop-rollback。'
-    : '保留目标 profile，准备安装时记录的旧交付归档并恢复到 profile file: 所指位置后重试；不能先卸载再尝试。';
-  return new InitError('ROLLBACK_UNAVAILABLE', `init: ${name} 缺少可核验的旧安装证据或旧制品归档`, next);
+function recoveryUnavailable(name) {
+  return new InitError(
+    'ROLLBACK_UNAVAILABLE',
+    `init: ${name} 缺少可核验的旧安装证据或旧制品归档`,
+    '保留桌面 profile 并核对安装回执。若原归档随旧 App 被覆盖，在原位置恢复受信旧 App，再用新版安装器执行 --prepare-desktop-rollback。',
+  );
 }
 
 function preservesUninstalledEngineering(profile, { allowCorruptReceiptReset = false, warnings = null } = {}) {
@@ -2763,7 +2645,7 @@ function preservesUninstalledEngineering(profile, { allowCorruptReceiptReset = f
   } catch (error) {
     if (error instanceof InitError) throw error;
   }
-  throw recoveryUnavailable(ENGINEERING_PACKAGE, profile);
+  throw recoveryUnavailable(ENGINEERING_PACKAGE);
 }
 
 // The original file: reference can disappear when Finder replaces an older
@@ -2772,13 +2654,13 @@ function desktopRollbackPath(profile, record, { create = false } = {}) {
   const { tarballName, tarballSha256 } = record;
   if (typeof tarballSha256 !== 'string' || !SHA256.test(tarballSha256)
     || typeof tarballName !== 'string' || !/^[a-z\d][a-z\d._-]*\.tgz$/iu.test(tarballName)) {
-    throw recoveryUnavailable(record.package, profile);
+    throw recoveryUnavailable(record.package);
   }
   let directory = profile.dshHome;
   for (const segment of ['enterprise-archives', 'desktop-rollback', tarballSha256]) {
     directory = join(directory, segment);
     if (create) mkdirSync(directory, { recursive: true, mode: 0o700 });
-    if (!lstatSync(directory).isDirectory()) throw recoveryUnavailable(record.package, profile);
+    if (!lstatSync(directory).isDirectory()) throw recoveryUnavailable(record.package);
   }
   return join(directory, tarballName);
 }
@@ -2802,9 +2684,11 @@ function recoveryArchive(profile, path, packageName, record) {
   try {
     archiveManifest(path, packageName, record.version, record.tarballSha256);
     return { path, fromBackup: false };
-  } catch (error) {
-    if (profile.name !== 'heluo-desktop') throw error;
+  } catch {
+    // The file: source may be gone with an older application: fall back to the
+    // explicit pre-update cache, then to the installer's adjacent stash.
   }
+
   const locations = [
     () => desktopRollbackPath(profile, record),
     () => windowsSetupRollbackPath(path, packageName, record),
@@ -2819,7 +2703,7 @@ function recoveryArchive(profile, path, packageName, record) {
       // A different candidate must independently satisfy the same receipt.
     }
   }
-  throw recoveryUnavailable(packageName, profile);
+  throw recoveryUnavailable(packageName);
 }
 
 function prepareRecovery(profile, plans, selection) {
@@ -2840,7 +2724,7 @@ function prepareRecovery(profile, plans, selection) {
       const archive = recoveryArchive(profile, path, plan.packageName, record);
       return { plan, ...archive, record, receiptBytes: previousReceipt };
     } catch {
-      throw recoveryUnavailable(plan.packageName, profile);
+      throw recoveryUnavailable(plan.packageName);
     }
   });
 }
@@ -2863,7 +2747,7 @@ function prepareDesktopRollback(profile) {
   const selection = profileSelection(profile);
   const version = installedVersionOf(profile);
   if (version === null || foundationOf(installedManifestOf(profile)) === null || !selection.bundles.includes(ENTRY_PACKAGE)) {
-    throw recoveryUnavailable(ENTRY_PACKAGE, profile);
+    throw recoveryUnavailable(ENTRY_PACKAGE);
   }
   checkFoundationSelection(profile, { version });
   const packages = [[ENTRY_PACKAGE, INSTALL_RECORD_FILE], [ENGINEERING_PACKAGE, ENGINEERING_INSTALL_RECORD_FILE]];
@@ -2878,14 +2762,14 @@ function prepareDesktopRollback(profile) {
     try {
       const backup = desktopRollbackPath(profile, record, { create: true });
       if (path !== backup) {
-        if (!pathAbsent(backup) && !lstatSync(backup).isFile()) throw recoveryUnavailable(record.package, profile);
+        if (!pathAbsent(backup) && !lstatSync(backup).isFile()) throw recoveryUnavailable(record.package);
         const contents = readFileSync(path);
-        if (createHash('sha256').update(contents).digest('hex') !== record.tarballSha256) throw recoveryUnavailable(record.package, profile);
+        if (createHash('sha256').update(contents).digest('hex') !== record.tarballSha256) throw recoveryUnavailable(record.package);
         if (pathAbsent(backup) || sha256File(backup) !== record.tarballSha256) writeAtomicContents(backup, contents);
       }
       return { package: record.package, version: record.version, sha256: record.tarballSha256 };
     } catch {
-      throw recoveryUnavailable(record.package, profile);
+      throw recoveryUnavailable(record.package);
     }
   });
 }
@@ -2894,7 +2778,7 @@ function prepareDesktopRollback(profile) {
 // Re-add only a retained desktop member whose recorded source has disappeared
 // and whose current delivery and saved rollback archive both match its receipt.
 function relocateRetainedDesktopArchives(profile, plans, { allowUnrecoverable = false } = {}) {
-  if (profile.name !== 'heluo-desktop' || !plans.some((plan) => plan.needsWrite)) return;
+  if (!plans.some((plan) => plan.needsWrite)) return;
   const selection = profileSelection(profile);
   for (const plan of plans) {
     if (plan.needsWrite || plan.identity?.identity !== 'confirmed') continue;
@@ -2999,7 +2883,7 @@ function verifyRetainedPackage(profile, plan, selection, foundation, { requireAr
     try {
       archiveManifest(archivePathFor(profile, selection.dependencies[plan.packageName]), plan.packageName, plan.bundle.version, record.tarballSha256);
     } catch {
-      throw recoveryUnavailable(plan.packageName, profile);
+      throw recoveryUnavailable(plan.packageName);
     }
   }
 }
@@ -3470,14 +3354,9 @@ function employeeCliRoot() {
   return dirname(dirname(fileURLToPath(import.meta.url)));
 }
 
-function employeeCliSettings(cli, profile, release) {
-  if (cli !== undefined) return profile.name === 'heluo-desktop' && cli.session === 'desktop' ? cli : undefined;
-  const assetsRoot = employeeCliRoot();
-  const packageDirectory = join(assetsRoot, 'enterprise-plugin');
-  if (profile.name === 'web' && existsSync(join(assetsRoot, 'employee-manifest.json')) && existsSync(packageDirectory)
-      && realpathSync(release.dir) === realpathSync(packageDirectory)) {
-    return { assetsRoot, session: 'web', node: process.execPath };
-  }
+// 命令行登记只服务桌面会话：由桌面壳传入随包登记器的位置；没有传入就不登记。
+function employeeCliSettings(cli) {
+  if (cli !== undefined && cli.session === 'desktop') return cli;
   return undefined;
 }
 
@@ -3529,7 +3408,7 @@ export async function repairCli({ assetsRoot, node, session, profileDir, env = p
  *
  * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function, cli?: object, deferCli?: boolean, timings?: boolean}} [input]
  *   `scriptExec` 是运行已安装插件自带 CLI 的执行器（`args[0]` 为脚本路径）：桌面壳传入
- *   （应用二进制以 Node 运行该脚本），终端形态缺省时等价于用 `exec` 运行 `process.execPath`。
+ *   （应用二进制以 Node 运行该脚本），未传入时缺省等价于用 `exec` 运行 `process.execPath`。
  *   `deferCli`（桌面壳）让命令行登记不占这次初始化的关键路径：结论里只留「延后」，
  *   由调用方在工作台启动的同时补做。`timings` 让结论带上各步耗时（毫秒）。
  */
@@ -3577,20 +3456,20 @@ export async function runInit(input = {}) {
       throw new InitError(
         'BAD_ARGUMENT',
         'init: scriptExec 须为 (args, options) => Promise 的函数',
-        '终端使用不需要它；桌面壳传入运行插件 CLI 的执行器。',
+        '命令行直接运行时不需要它；桌面壳传入运行插件 CLI 的执行器。',
       );
     }
     if (desktopArchiveDigest !== undefined && (typeof desktopArchiveDigest !== 'string' || !SHA256.test(desktopArchiveDigest))) {
       throw new InitError('BAD_ARGUMENT', 'init: desktopArchiveDigest 须为员工交付清单的 SHA-256 摘要');
     }
     const options = parseArgs(argv);
-    if (options.reinstallWithoutRollback && (options.profile !== 'heluo-desktop' || !options.maintenance)) {
+    if (options.reinstallWithoutRollback && !options.maintenance) {
       throw new InitError('BAD_ARGUMENT', 'init: --reinstall-without-rollback 只适用于 --profile heluo-desktop --maintenance', '仅由桌面壳在停止目标宿主后传入。');
     }
-    if (input.desktopXiaoyuan !== undefined && (options.profile !== 'heluo-desktop' || desktopArchiveDigest === undefined || !options.maintenance)) {
+    if (input.desktopXiaoyuan !== undefined && (desktopArchiveDigest === undefined || !options.maintenance)) {
       throw new InitError('BAD_ARGUMENT', 'init: 小原AI助手随包装配仅用于桌面壳维护 heluo-desktop');
     }
-    if (retainSecretSource && (desktopArchiveDigest === undefined || options.profile !== 'heluo-desktop')) {
+    if (retainSecretSource && desktopArchiveDigest === undefined) {
       throw new InitError('BAD_ARGUMENT', 'init: 仅桌面壳核验的系统安装包可保留 IAM 密钥交付文件');
     }
     if (options.help) {
@@ -3605,17 +3484,17 @@ export async function runInit(input = {}) {
       return { code: 0, lines, warnings, result: { ok: true, status: 'desktop-rollback-prepared', profile: profile.name, archives } };
     }
     if (options.unregisterCli) {
-      const session = options.profile === 'web' ? 'web' : 'desktop';
+      const session = 'desktop';
       const profileDir = join(dshHomeOf(env, home), 'profiles', options.profile);
       let removed;
       try {
         const { unregisterCli } = await loadCliTools();
         removed = unregisterCli({ session, profileDir, env, home, expectedNode: options.registrationNode });
       } catch (error) {
-        throw new InitError(cliErrorCode(error), '无法清理所选形态的命令行登记。', '请确认没有安装或修复正在运行，并从统一员工包重试。');
+        throw new InitError(cliErrorCode(error), '无法清理桌面应用的命令行登记。', '请确认没有安装或修复正在运行后重试。');
       }
       const status = removed ? 'unregistered' : 'unregister-skipped';
-      lines.push(removed ? '已取消所选形态的命令行登记。' : '未找到与被卸载应用对应的命令行登记，未作清理。');
+      lines.push(removed ? '已取消桌面应用的命令行登记。' : '未找到与被卸载应用对应的命令行登记，未作清理。');
       return { code: 0, lines, warnings, result: { ok: true, status, session } };
     }
     if (exec === null) {
@@ -3654,8 +3533,7 @@ export async function runInit(input = {}) {
     }
     const platform = process.platform;
     const cli = resolveExec(exec);
-    let launch = null;
-    let plannedHostInstall = false;
+    let launch;
     if (options.dsh !== undefined) {
       launch = resolveCommandLaunch(resolve(options.dsh), platform);
       if (launch === null) {
@@ -3667,15 +3545,11 @@ export async function runInit(input = {}) {
       }
     } else {
       launch = locateDshLaunch(env, platform);
-      if (launch === null && options.installHost && !options.dryRun) {
-        launch = await installHost({ exec: resolveExec(exec), env, platform, version: options.hostVersion, lines });
-      } else if (launch === null && options.installHost) {
-        plannedHostInstall = true;
-      } else if (launch === null) {
+      if (launch === null) {
         throw new InitError(
           'DSH_MISSING',
           'init: 未在 PATH 找到可用的 dsh',
-          '加 --install-host 让脚本用 npm 安装官方宿主；或从官方渠道安装 DSH（原生安装，或 npm 全局安装后的 dsh.cmd）并确保 dsh 在 PATH。',
+          '脚本不安装官方宿主：维护命令由桌面应用调用，或从官方渠道安装 DSH（原生安装，或 npm 全局安装后的 dsh.cmd）并确保 dsh 在 PATH。',
         );
       }
     }
@@ -3684,18 +3558,7 @@ export async function runInit(input = {}) {
       await verifyFoundationHost(cli, launch, env, foundation);
       mark('host');
     }
-    let profileName = options.profile;
-    if (profileName === 'auto') {
-      const existing = existingProfileName({ env, home });
-      if (existing === 'desktop') {
-        throw new InitError(
-          'DESKTOP_PROFILE_UNSUPPORTED',
-          'init: 只找到 Desktop profile，而官方 dsh 拒绝由命令行管理 desktop profile（managed exclusively by the Electron application）',
-          '请在 Desktop 应用的插件设置中安装企业插件，或改用 web 形态；本脚本不会改动 Electron 管理的 profile。',
-        );
-      }
-      profileName = existing ?? 'web';
-    }
+    const profileName = options.profile;
     const dshHome = dshHomeOf(env, home);
     const target = { name: profileName, dir: join(dshHome, 'profiles', profileName), dshHome };
     let profile;
@@ -3703,22 +3566,16 @@ export async function runInit(input = {}) {
     if (foundation !== null && !options.dryRun) releaseLock = acquireFoundationLock(target);
     if (profileExists(profileName, { env, home })) {
       profile = inspectProfile({ profile: profileName, env, home });
-    } else if (profileName === 'desktop') {
-      throw new InitError(
-        'PROFILE_MISSING',
-        'init: profile「desktop」尚未初始化（缺少 profiles/desktop/package.json）',
-        'Desktop profile 由官方 Electron 应用独占创建：先启动一次官方 DeepSeek Harness Desktop 并完全退出，再重跑本脚本。',
-      );
     } else {
       // Native --from-default-profile replaces an existing directory. An absent
       // manifest does not prove that it is safe to replace (or delete) one.
       try {
         lstatSync(target.dir);
-        throw new InitError('PROFILE_INVALID', `init: profile「${profileName}」目录已存在但缺少 package.json`, '保留现有目录和其中的数据；请管理员修复原 profile 或安装到一个新的明确 profile。');
+        throw new InitError('PROFILE_INVALID', `init: profile「${profileName}」目录已存在但缺少 package.json`, '保留现有目录和其中的数据；请管理员修复原 profile 后重试。');
       } catch (error) {
         if (error?.code !== 'ENOENT') throw error;
       }
-      if (options.dryRun || launch === null) {
+      if (options.dryRun) {
         plannedProfileCreate = true;
         profile = { ...target, manifestPath: join(target.dir, 'package.json'), manifest: {} };
       } else {
@@ -3753,7 +3610,7 @@ export async function runInit(input = {}) {
     lines.push(`制品：${release.tarballName}`);
     lines.push(
       digestSource === '--sha256'
-        ? `摘要：${release.sha256}（来源：--sha256 由调用方提供；本脚本无法判断它是否来自独立渠道，交付包内启动器传入的是同一 tgz 的自算值，属自证，只能证明未损坏）`
+        ? `摘要：${release.sha256}（来源：--sha256 由调用方提供；本脚本无法判断它是否来自独立渠道，桌面壳传入的是同一 tgz 的自算值，属自证，只能证明未损坏）`
         : `摘要：${release.sha256}（来源：private-release.json，自证；需要独立口径时请另行核对摘要）`,
     );
     if (engineering !== null) {
@@ -3843,7 +3700,7 @@ export async function runInit(input = {}) {
       profile, plan: xiaoyuanPlan, exec: cli, launch, env, lines, warnings,
       verify: () => verify([...standalone, XIAOYUAN_PACKAGE]),
     });
-    const mayWaitForIam = input.deferIamDiscovery === true && profile.name === 'heluo-desktop' && foundation !== null;
+    const mayWaitForIam = input.deferIamDiscovery === true && foundation !== null;
     const provision = async (onCredentialWrite) => {
       try {
         return await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, onCredentialWrite, retainSecretSource, issuer: discovery });
@@ -3857,14 +3714,8 @@ export async function runInit(input = {}) {
       }
     };
 
-    if (plannedHostInstall) {
-      lines.push(`dry-run：未找到 dsh，将执行 npm install -g ${HOST_PACKAGE}@${options.hostVersion}`);
-    }
     if (plannedProfileCreate) {
-      const createArgv = profile.name === 'web'
-        ? `--profile web --dump-config`
-        : `--profile ${profile.name} --from-default-profile web --dump-config`;
-      lines.push(`dry-run：profiles/${profile.name} 不存在，将执行 dsh ${createArgv} 创建模板`);
+      lines.push(`dry-run：profiles/${profile.name} 不存在，将执行 dsh --profile ${profile.name} --from-default-profile web --dump-config 创建模板`);
     }
 
     for (const plan of activePlans) {
@@ -3883,8 +3734,8 @@ export async function runInit(input = {}) {
 
     const anyWrite = activePlans.some((plan) => plan.needsWrite);
     // 工具链是研发套件的**运行前置**：与插件依赖/bundle 选择无关，缺失只让 DOP/Gitee
-    // 工具不可用，不阻断套件安装。desktop profile 由 Electron 独占，安装器不碰它。
-    const toolchainWanted = engineering !== null && !preserveUninstalled && profile.name !== 'desktop';
+    // 工具不可用，不阻断套件安装。
+    const toolchainWanted = engineering !== null && !preserveUninstalled;
     const toolchainPending = toolchainWanted ? pendingToolchain(env) : [];
     const toolchainCommand = toolchainPending.length === 0 ? null : cliToolchainCommand(profile, toolchainPending);
     const dryRunToolchain = toolchainWanted
@@ -3903,19 +3754,18 @@ export async function runInit(input = {}) {
         selected: preserveNative ? suitePlan.selected : false,
       },
     } : null;
-    const cliOptions = employeeCliSettings(cliSettings, profile, release);
+    const cliOptions = employeeCliSettings(cliSettings);
     let cliFailure;
     const unavailableCli = (error) => {
       const code = cliErrorCode(error);
-      warnings.push(`命令行工具未启用（${code}）。请重跑员工安装器，或从小原 Work 的托盘菜单选择「修复命令行工具」。`);
+      warnings.push(`命令行工具未启用（${code}）。请从小原 Work 的托盘菜单选择「修复命令行工具」。`);
       return { status: 'unavailable', code };
     };
     let cliWithdrawn = false;
     const withdrawCliForUpdate = async () => {
       if (cliWithdrawn) return;
       cliWithdrawn = true;
-      const session = profile.name === 'web' ? 'web' : profile.name === 'heluo-desktop' ? 'desktop' : null;
-      if (session === null) return;
+      const session = 'desktop';
       const managed = hasManagedCliTarget(profile.dir);
       if (cliOptions === undefined && !managed) return;
       try {
@@ -3924,10 +3774,10 @@ export async function runInit(input = {}) {
       } catch (error) {
         const code = cliErrorCode(error);
         if (code === 'IAM_CLI_REGISTRATION_BUSY') {
-          throw new InitError(code, '选定形态正在安装或撤销 CLI 登记。', '等当前操作完成后重新运行安装器。');
+          throw new InitError(code, '桌面会话正在安装或撤销 CLI 登记。', '等当前操作完成后重新运行安装器。');
         }
         if (managed || hasManagedCliTarget(profile.dir)) {
-          throw new InitError(code, '无法撤销现有 CLI 登记，未修改插件。', '请检查 CLI 登记目录，或从统一员工包撤销所选形态的登记后重试。');
+          throw new InitError(code, '无法撤销现有 CLI 登记，未修改插件。', '请检查 CLI 登记目录，或用 --unregister-cli --profile heluo-desktop 撤销登记后重试。');
         }
         cliFailure = unavailableCli(error);
       }
@@ -3939,10 +3789,8 @@ export async function runInit(input = {}) {
       if (cliFailure !== undefined) return { cli: cliFailure };
       try {
         const registered = await repairCli({ ...cliOptions, profileDir: profile.dir, env, home, leaseHeld: releaseCliLease !== undefined });
-        if (registered.status === 'path-manual') warnings.push(registered.session === 'web'
-          ? `命令行工具需手动加入 PATH，或使用绝对路径：${registered.commandPath}`
-          : '命令行工具可能需要用完整路径运行。可在托盘或「帮助」菜单选择「修复命令行工具」。');
-        else lines.push('命令行工具已登记。首次启动对应产品后，新终端可查询登录状态。');
+        if (registered.status === 'path-manual') warnings.push('命令行工具可能需要用完整路径运行。可在托盘或「帮助」菜单选择「修复命令行工具」。');
+        else lines.push('命令行工具已登记。首次启动桌面应用后，新终端可查询登录状态。');
         return { cli: registered };
       } catch (error) { return { cli: unavailableCli(error) }; }
     };
@@ -4014,7 +3862,7 @@ export async function runInit(input = {}) {
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
-      if (!waitingForIam) lines.push(nextStepLine(profile.name));
+      if (!waitingForIam) lines.push(nextStepLine());
       return {
         code: 0,
         lines,
@@ -4154,7 +4002,7 @@ export async function runInit(input = {}) {
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
-      if (!waitingForIam) lines.push(nextStepLine(profile.name));
+      if (!waitingForIam) lines.push(nextStepLine());
       return {
         code: 0, lines, warnings,
         result: {
@@ -4177,9 +4025,6 @@ export async function runInit(input = {}) {
       };
     }
 
-    if (profile.name === 'desktop') {
-      await assertDesktopVerifiable({ exec: cli, launch, profile, lines });
-    }
     // 宿主自带 pnpm 时（企业版桌面壳把随包的那一份经宿主参数交给 dsh），既不在 PATH 找 pnpm，
     // 也不补装：宿主的每次包操作都用自己的 pnpm，员工机器上有没有装都不影响安装。
     const pnpm = options.pnpmFromHost ? { env, dir: null } : await ensurePnpm({ exec: cli, env, platform: process.platform, lines });
@@ -4305,7 +4150,7 @@ export async function runInit(input = {}) {
     const registration = await completeCli();
     if (!deferCli) mark('cli');
     lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
-    lines.push(nextStepLine(profile.name));
+    lines.push(nextStepLine());
     return {
       code: 0,
       lines,
@@ -4339,7 +4184,7 @@ export async function runInit(input = {}) {
       ...(known.rollback === undefined ? {} : { rollback: known.rollback }),
       ...(toolchain === null ? {} : { toolchain }),
       ...soFar() };
-    // 走到失败为止的回显，按顺序留给读结论的调用方（桌面壳据此写日志）；终端模式下照旧不打印它们。
+    // 走到失败为止的回显，按顺序留给读结论的调用方（桌面壳据此写日志）；命令行直接运行时照旧不打印它们。
     const progress = [...lines];
     if (requestedJson) {
       return { code: 1, lines: [], warnings, result: failure, progress };

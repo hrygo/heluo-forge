@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-TOOLS-002 |
 | 文档名称 | DOP 工作台数据、鉴权、工具与离线模拟契约 |
-| 版本 | V0.1.1 |
+| 版本 | V0.1.2 |
 | 文档状态 | 草案 |
 | 密级 | 内部 |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-09 |
 | 门禁 | G1 接口事实与脱敏样本核验；G2 工具与隔离模拟冻结 |
 
 > 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与脱敏 HTTP 探针样本（含 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url` 以及三大进展板卡片跳转映射）定版；RMP `/sso` 令牌同源性待内网联调确认。
@@ -46,7 +46,7 @@
 | 优先级 | 通道 | 适用场景 | 令牌来源与生命周期 | 安全约束 |
 |---|---|---|---|---|
 | 1 | Host 进程内 IAM 服务注入 | DSH 本机/Web Host 插件后端唯一主路径 | `inject = ['iam']`；`ctx.iam.getSession()` 判态，发请求前调 `await ctx.iam.getAccessToken()` 按需刷新 | 令牌与 `_tk` 仅驻留 Host 进程内存，绝不落偏好库或传回前端 |
-| 2 | IAM CLI / 本地桥接复用 | 本地排查脚本或命令行联调辅助 | Web 使用 `heluo-forge --session web auth whoami --json` 与 `heluo-forge --session web auth token`；桌面调用改用 `--session desktop`。`HELUO_FORGE_IAM_URL=http://127.0.0.1:<port>` 必须指向同一形态的 Host，不参与选端 | 遵循退出码 `0` 正常 / `2` `NOT_SIGNED_IN` / `3` `REAUTH_REQUIRED` / `4` `UNAVAILABLE` / `64` `USAGE` |
+| 2 | IAM CLI / 本地桥接复用 | 本地排查脚本或命令行联调辅助 | 使用 `heluo-forge auth whoami --json` 与 `heluo-forge auth token` 读取桌面应用的会话，没有会话选项。`HELUO_FORGE_IAM_URL=http://127.0.0.1:<port>` 必须指向桌面应用的本机 Host | 遵循退出码 `0` 正常 / `2` `NOT_SIGNED_IN` / `3` `REAUTH_REQUIRED` / `4` `UNAVAILABLE` / `64` `USAGE` |
 | 3 | 同源 Web 会话态查询 | 浏览器半展示登录态、引导去 `@heluo/forge-core-iam` 重登 | 复用 `GET /api/forge-iam/session` 查非敏态；工作台同源端点接入宿主 `connection` 鉴权并强校验 `x-forge-workbench-request: 1` | 浏览器禁止拉取上游业务 Token |
 
 待内网联调核验的鉴权确认项：`/rdp/vpgatway/vrmprovider/rms/api/sso` 所需的 `<SSO token>` 参数是否直接传入与 DOP/IAM 一致的访问令牌（或是否需单独读取网关换票参数）。
