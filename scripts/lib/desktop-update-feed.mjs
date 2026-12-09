@@ -42,9 +42,9 @@ export function desktopReceiptName(fileName) {
   return `${requireSafeName(fileName, 'fileName')}.receipt.json`;
 }
 
-/** Linux packages omit the IAM secret even when their source employee ZIP embeds it. */
-export function desktopArtifactEmbedsClientSecret(fileName, employeeClientSecretEmbedded) {
-  return !fileName.endsWith('.deb') && employeeClientSecretEmbedded;
+/** Desktop installers (including encrypted Linux DEB) carry the same client-secret status as the employee ZIP. */
+export function desktopArtifactEmbedsClientSecret(_fileName, employeeClientSecretEmbedded) {
+  return Boolean(employeeClientSecretEmbedded);
 }
 
 /** The installers an update downloads, and the Windows blockmap it diffs against. */

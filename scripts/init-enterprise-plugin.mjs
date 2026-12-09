@@ -23,7 +23,7 @@
  *     [--sha256 <hex>] [--dsh <path>] [--dry-run] [--json]
  */
 import { execFile, spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from 'node:crypto';
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
@@ -100,6 +100,13 @@ export const METADATA_FILE = 'private-release.json';
 export const CLIENT_SECRET_BINDING_FILE = 'client-secret.json';
 /** 内嵌密钥绑定文件的 schema；与 release-delivery 写出的内容同源。 */
 export const CLIENT_SECRET_SCHEMA = 'heluo-client-secret/1';
+export const CLIENT_SECRET_ENCRYPTED_SCHEMA = 'heluo-client-secret/2';
+export const CLIENT_SECRET_CIPHER = 'aes-256-gcm';
+const CLIENT_SECRET_ENVELOPE_VERSION = 2;
+const EMBEDDED_DELIVERY_KEY_MATERIAL = Buffer.from(
+  '68656c756f2d666f7267652d636c69656e742d7365637265742d64656c69766572792d7632',
+  'hex',
+);
 /** Discovery 文档的超时：企业内网 IAM 通常很快，超过 20 秒视为不可达。 */
 export const DISCOVERY_TIMEOUT_MS = 20_000;
 /** 预置客户端密钥的子进程超时；写本机凭据库只是本地操作。 */
@@ -815,6 +822,86 @@ export function readEngineeringBundle(directory) {
  *
  * @returns {{binding: object, path: string|null, bytes: Buffer|null}}
  */
+function clientSecretBindingAad(binding) {
+  const endpoint = typeof binding?.issuer === 'string' && binding.issuer !== ''
+    ? binding.issuer
+    : String(binding?.discoveryUrl ?? '');
+  return Buffer.from(JSON.stringify([
+    CLIENT_SECRET_ENCRYPTED_SCHEMA,
+    binding?.clientId ?? '',
+    binding?.clientAuthMethod ?? '',
+    binding?.clientSecretRef ?? '',
+    endpoint,
+  ]), 'utf8');
+}
+
+export function encryptClientSecretEnvelope(plaintextBytes, binding) {
+  const input = Buffer.isBuffer(plaintextBytes) ? plaintextBytes : Buffer.from(String(plaintextBytes), 'utf8');
+  if (input.length === 0) throw new Error('client secret must not be empty');
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const key = Buffer.from(hkdfSync('sha256', EMBEDDED_DELIVERY_KEY_MATERIAL, salt, CLIENT_SECRET_ENCRYPTED_SCHEMA, 32));
+  const cipher = createCipheriv(CLIENT_SECRET_CIPHER, key, iv);
+  cipher.setAAD(clientSecretBindingAad(binding));
+  const ciphertext = Buffer.concat([cipher.update(input), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.from(`${JSON.stringify({
+    v: CLIENT_SECRET_ENVELOPE_VERSION,
+    alg: CLIENT_SECRET_CIPHER,
+    salt: salt.toString('hex'),
+    iv: iv.toString('hex'),
+    tag: tag.toString('hex'),
+    ciphertext: ciphertext.toString('base64'),
+  })}\n`, 'utf8');
+}
+
+export function decryptClientSecretEnvelope(envelopeBytes, binding) {
+  let envelope;
+  try {
+    envelope = JSON.parse(Buffer.isBuffer(envelopeBytes) ? envelopeBytes.toString('utf8') : String(envelopeBytes));
+  } catch {
+    throw new InitError(
+      'SECRET_BUNDLE_DECRYPT_FAILED',
+      'init: 加密的客户端密钥文件不是合法 JSON 信封',
+      '制品在传输中被改动或损坏；重新取得交付目录，不要手工修改密钥文件。',
+    );
+  }
+  if (
+    envelope?.v !== CLIENT_SECRET_ENVELOPE_VERSION
+    || envelope?.alg !== CLIENT_SECRET_CIPHER
+    || typeof envelope?.salt !== 'string' || !/^[0-9a-f]{32}$/u.test(envelope.salt)
+    || typeof envelope?.iv !== 'string' || !/^[0-9a-f]{24}$/u.test(envelope.iv)
+    || typeof envelope?.tag !== 'string' || !/^[0-9a-f]{32}$/u.test(envelope.tag)
+    || typeof envelope?.ciphertext !== 'string' || envelope.ciphertext === ''
+  ) {
+    throw new InitError(
+      'SECRET_BUNDLE_DECRYPT_FAILED',
+      'init: 加密的客户端密钥信封格式不受支持或字段损坏',
+      '重新取得完整私版交付目录；不要手工修改或降级密钥文件。',
+    );
+  }
+  try {
+    const salt = Buffer.from(envelope.salt, 'hex');
+    const iv = Buffer.from(envelope.iv, 'hex');
+    const tag = Buffer.from(envelope.tag, 'hex');
+    const ciphertext = Buffer.from(envelope.ciphertext, 'base64');
+    if (ciphertext.length === 0) throw new Error('empty ciphertext');
+    const key = Buffer.from(hkdfSync('sha256', EMBEDDED_DELIVERY_KEY_MATERIAL, salt, CLIENT_SECRET_ENCRYPTED_SCHEMA, 32));
+    const decipher = createDecipheriv(CLIENT_SECRET_CIPHER, key, iv);
+    decipher.setAAD(clientSecretBindingAad(binding));
+    decipher.setAuthTag(tag);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    if (plaintext.length === 0) throw new Error('empty plaintext');
+    return plaintext;
+  } catch {
+    throw new InitError(
+      'SECRET_BUNDLE_DECRYPT_FAILED',
+      'init: 加密的客户端密钥解密校验失败（密文或绑定信息被篡改）',
+      '重新取得完整私版交付目录；不要手工替换密钥文件或修改 client-secret.json。',
+    );
+  }
+}
+
 export function readEmbeddedClientSecret(dir) {
   const bindingPath = join(dir, CLIENT_SECRET_BINDING_FILE);
   if (!existsSync(bindingPath)) {
@@ -831,7 +918,9 @@ export function readEmbeddedClientSecret(dir) {
     throw new InitError('SECRET_BUNDLE_INCOMPLETE', `init: ${CLIENT_SECRET_BINDING_FILE} 不是合法 JSON`, '重新取得完整私版交付目录。');
   }
   const invalid = (message) => new InitError('SECRET_BUNDLE_INCOMPLETE', `init: ${CLIENT_SECRET_BINDING_FILE} ${message}`, '重新取得完整私版交付目录；不要手写或修改绑定文件。');
-  if (binding?.schema !== CLIENT_SECRET_SCHEMA) throw invalid(`schema 不是 ${CLIENT_SECRET_SCHEMA}`);
+  const isEncrypted = binding?.schema === CLIENT_SECRET_ENCRYPTED_SCHEMA;
+  if (binding?.schema !== CLIENT_SECRET_SCHEMA && !isEncrypted) throw invalid(`schema 不是 ${CLIENT_SECRET_SCHEMA} 或 ${CLIENT_SECRET_ENCRYPTED_SCHEMA}`);
+  if (isEncrypted && binding?.cipher !== CLIENT_SECRET_CIPHER) throw invalid(`的 cipher 不是 ${CLIENT_SECRET_CIPHER}`);
   const file = binding?.file;
   if (typeof file !== 'string' || file === '' || basename(file) !== file) throw invalid('的 file 不是简单文件名');
   if (!SHA256.test(String(binding?.sha256 ?? ''))) throw invalid('的 sha256 不是 64 位十六进制摘要');
@@ -851,7 +940,7 @@ export function readEmbeddedClientSecret(dir) {
     if (!wellFormed) throw invalid('的 previousIssuers 不是 http(s) URL 数组');
   }
   const path = join(dir, file);
-  if (!existsSync(path)) return { binding, path: null, bytes: null };
+  if (!existsSync(path)) return { binding, path: null, bytes: null, encrypted: isEncrypted };
   const bytes = readFileSync(path);
   if (bytes.length === 0) throw invalid(`指向的 ${file} 是空文件`);
   const digest = createHash('sha256').update(bytes).digest('hex');
@@ -862,7 +951,8 @@ export function readEmbeddedClientSecret(dir) {
       '制品在传输中被改动或损坏；重新取得交付目录，不要手工替换密钥文件。',
     );
   }
-  return { binding, path, bytes };
+  const plaintext = isEncrypted ? decryptClientSecretEnvelope(bytes, binding) : bytes;
+  return { binding, path, bytes: plaintext, encrypted: isEncrypted };
 }
 
 /** Discovery 失败原因在结论里的上限：只留一行的要点。 */

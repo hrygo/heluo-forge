@@ -407,6 +407,66 @@ test('Linux DEB 暂存排除 IAM 密钥及其绑定，保留普通账户首启�
   assert.equal(readFileSync(join(assets, 'SHA256SUMS'), 'utf8'), sourceSums);
 });
 
+test('Linux 桌面载荷保留已加密的 heluo-client-secret/2 密钥交付文件', async (t) => {
+  const { encryptClientSecretEnvelope, CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA } = await import('../scripts/init-enterprise-plugin.mjs');
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const assets = join(root, 'employee-assets');
+  const payload = 'fixture enterprise bundle\n';
+  const tarball = 'enterprise-plugin/forge-enterprise.tgz';
+  const sidecar = 'enterprise-plugin/private-release.json';
+  const manifest = 'employee-manifest.json';
+  const innerSums = 'enterprise-plugin/SHA256SUMS';
+  const secretFile = 'enterprise-plugin/iam-client-secret.txt';
+  const bindingFile = 'enterprise-plugin/client-secret.json';
+  const sumLine = (file, body) => `${sha256(body)}  ${file}\n`;
+  const bindingBase = {
+    schema: CLIENT_SECRET_ENCRYPTED_SCHEMA,
+    cipher: CLIENT_SECRET_CIPHER,
+    file: 'iam-client-secret.txt',
+    issuer: 'https://iam.corp.example',
+    clientId: 'fixture',
+    clientAuthMethod: 'client_secret_post',
+    clientSecretRef: 'fixture',
+  };
+  const encrypted = encryptClientSecretEnvelope(Buffer.from('synthetic-client-secret-value', 'utf8'), bindingBase);
+  const entries = new Map([
+    [tarball, payload],
+    [secretFile, encrypted],
+    [bindingFile, JSON.stringify({ ...bindingBase, sha256: sha256(encrypted), bytes: encrypted.length })],
+    ['installer/init-enterprise-plugin.mjs', 'export {}\n'],
+    ['INSTALL.md', 'employee ZIP guide\n'],
+    [manifest, JSON.stringify({
+      schema: 'heluo-employee-package/1', clientSecretEmbedded: true,
+      packages: [{ role: 'enterprise', file: tarball, sha256: sha256(payload) }],
+    })],
+    [sidecar, JSON.stringify({
+      schema: 'heluo-private-release/1',
+      entry: { name: '@heluo/forge-enterprise-bundle', version: '0.1.0-corp.1' },
+      tarball: { name: 'forge-enterprise.tgz', sha256: sha256(payload), bytes: Buffer.byteLength(payload) },
+      config: { keys: ['iam.issuer'], secretEmbedded: true, clientSecretEmbedded: true, embeddedSecrets: [] },
+    })],
+  ]);
+  entries.set(innerSums, sumLine('forge-enterprise.tgz', payload) + sumLine('private-release.json', entries.get(sidecar)));
+  for (const [file, body] of entries) {
+    mkdirSync(dirname(join(assets, file)), { recursive: true });
+    writeFileSync(join(assets, file), body);
+  }
+  const sourceSums = [...entries].map(([file, body]) => sumLine(file, body)).join('');
+  writeFileSync(join(assets, 'SHA256SUMS'), sourceSums);
+  const args = { ...stageArgs(root, artifact), employeeAssets: assets };
+  writeFileSync(args.lockPath, JSON.stringify(ledger(artifact)));
+  const staged = join(args.output, 'resources', ASSETS_DIR);
+  stagePayload({ ...args, target: 'linux-x64' });
+  assert.equal(existsSync(join(staged, secretFile)), true);
+  assert.equal(existsSync(join(staged, bindingFile)), true);
+  const inspected = inspectEmployeePackage(staged);
+  assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+  assert.equal(inspected.manifest.clientSecretEmbedded, true);
+  assert.equal(readPrivateRelease(inspected.pluginDirectory).secret?.encrypted, true);
+  assert.equal(readPrivateRelease(inspected.pluginDirectory).secret?.bytes.toString('utf8'), 'synthetic-client-secret-value');
+});
+
 test('反向：dsh 的摘要、字节数与台账不符即拒绝，且不动已有输出（fail-closed）', (t) => {
   const root = temp(t);
   const artifact = fixtureTgz(root);

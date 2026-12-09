@@ -36,6 +36,9 @@ import {
   preflightDesktopDelivery,
   probeStoreDirectory,
   provisionClientSecret,
+  CLIENT_SECRET_CIPHER,
+  CLIENT_SECRET_ENCRYPTED_SCHEMA,
+  encryptClientSecretEnvelope,
   readEmbeddedClientSecret,
   readEngineeringBundle,
   readPrivateRelease,
@@ -4320,4 +4323,46 @@ test('foundation lock preserves released.json marker if directory removal fails 
   assert.equal(outcome.result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
   assert.equal(existsSync(join(lock, 'owner.json')), false);
   assert.equal(existsSync(join(lock, 'released.json')), true);
+});
+
+test('readEmbeddedClientSecret 支持 heluo-client-secret/2 加密信封并在篡改时 fail-closed', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-secret-v2-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const binding = {
+    schema: CLIENT_SECRET_ENCRYPTED_SCHEMA,
+    cipher: CLIENT_SECRET_CIPHER,
+    file: 'iam-client-secret.txt',
+    issuer: 'https://iam.corp.example',
+    clientId: 'fixture-client',
+    clientAuthMethod: 'client_secret_post',
+    clientSecretRef: 'fixture-ref',
+  };
+  const plaintext = Buffer.from('synthetic-encrypted-secret-v2', 'utf8');
+  const envelope = encryptClientSecretEnvelope(plaintext, binding);
+  assert.equal(envelope.toString('utf8').includes('synthetic-encrypted-secret-v2'), false);
+
+  const writeBundle = (bytes, overrides = {}) => {
+    writeFileSync(join(dir, 'iam-client-secret.txt'), bytes);
+    writeFileSync(join(dir, 'client-secret.json'), JSON.stringify({
+      ...binding,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      bytes: bytes.length,
+      ...overrides,
+    }));
+  };
+
+  writeBundle(envelope);
+  const loaded = readEmbeddedClientSecret(dir);
+  assert.equal(loaded.encrypted, true);
+  assert.equal(loaded.bytes.toString('utf8'), 'synthetic-encrypted-secret-v2');
+
+  // 篡改密文（同时更新 sha256 以直达解密校验）应以 SECRET_BUNDLE_DECRYPT_FAILED 拒绝。
+  const parsed = JSON.parse(envelope.toString('utf8'));
+  const tamperedTag = `${parsed.tag.slice(0, 30)}${parsed.tag.endsWith('00') ? 'ff' : '00'}`;
+  writeBundle(Buffer.from(JSON.stringify({ ...parsed, tag: tamperedTag })));
+  assert.throws(() => readEmbeddedClientSecret(dir), { code: 'SECRET_BUNDLE_DECRYPT_FAILED' });
+
+  // 篡改绑定的 clientId（AAD 不匹配）同样以 SECRET_BUNDLE_DECRYPT_FAILED 拒绝。
+  writeBundle(envelope, { clientId: 'other-client' });
+  assert.throws(() => readEmbeddedClientSecret(dir), { code: 'SECRET_BUNDLE_DECRYPT_FAILED' });
 });

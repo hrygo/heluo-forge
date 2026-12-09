@@ -21,6 +21,7 @@ import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { buildConfig, parseEnvConfig, PrivateBundleError } from '../scripts/lib/private-bundle.mjs';
 import { zipDirectory } from '../scripts/lib/release-support.mjs';
+import { readEmbeddedClientSecret } from '../scripts/init-enterprise-plugin.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 
 const TOOL_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -958,13 +959,16 @@ test('--embed-client-secret 允许把客户端密钥写进交付目录，但不�
 
   const pluginDir = join(output, 'enterprise-plugin');
   const secretPath = join(pluginDir, 'iam-client-secret.txt');
-  assert.equal(readFileSync(secretPath, 'utf8'), secret, '密钥按 .env 原值落到交付目录');
+  const rawSecretFile = readFileSync(secretPath);
+  assert.equal(rawSecretFile.toString('utf8').includes(secret), false, '交付目录中密钥文件不得出现明文');
   assert.equal(statSync(secretPath).mode & 0o777, 0o600, '密钥文件必须 0600');
 
   const binding = JSON.parse(readFileSync(join(pluginDir, 'client-secret.json'), 'utf8'));
-  assert.equal(binding.schema, 'heluo-client-secret/1');
+  assert.equal(binding.schema, 'heluo-client-secret/2');
+  assert.equal(binding.cipher, 'aes-256-gcm');
   assert.equal(binding.file, 'iam-client-secret.txt');
-  assert.equal(binding.sha256, sha256Of(Buffer.from(secret)));
+  assert.equal(binding.sha256, sha256Of(rawSecretFile));
+  assert.equal(readEmbeddedClientSecret(pluginDir).bytes.toString('utf8'), secret, '安装器可解密还原密钥');
   assert.equal(binding.clientId, 'DSH');
   assert.equal(binding.clientAuthMethod, 'client_secret_post');
   assert.equal(binding.clientSecretRef, 'enterprise-oidc');

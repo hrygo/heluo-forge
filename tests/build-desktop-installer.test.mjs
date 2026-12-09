@@ -816,6 +816,14 @@ test('Linux 制包入口拒绝携带 IAM 密钥或绑定文件的暂存资源', 
     assert.equal(existsSync(output), false);
     rmSync(file);
   }
+  writeFileSync(join(enterprise, 'iam-client-secret.txt'), '{"v":2,"alg":"aes-256-gcm"}');
+  writeFileSync(join(enterprise, 'client-secret.json'), JSON.stringify({
+    schema: 'heluo-client-secret/2',
+    cipher: 'aes-256-gcm',
+    file: 'iam-client-secret.txt',
+  }));
+  const encryptedRun = spawnSync(process.execPath, args, { encoding: 'utf8' });
+  assert.equal(encryptedRun.status, 0, encryptedRun.stderr);
 });
 
 test('参数解析限定目标', () => {
