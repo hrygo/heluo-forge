@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 import {
   chromeInjectionCss,
@@ -124,7 +125,61 @@ test('on Windows injected CSS keeps interactive controls no-drag and draws a hig
   assert.match(winCss, /prefers-color-scheme:\s*dark/u);
   assert.match(winCss, /not\(\[data-ds-theme-source="light"\]\)/u);
   assert.match(winCss, /html\[data-windows-titlebar\]\[data-ds-dark-theme\]:not\(\[data-fullscreen\]\):not\(\[data-maximized\]\)::before/u);
+  assert.match(winCss, /html\[data-windows-titlebar\]\[data-ds-theme-source="dark"\]:not\(\[data-fullscreen\]\):not\(\[data-maximized\]\)::before/u);
   assert.match(winCss, /forced-colors:\s*active/u);
+});
+
+test('chromeInjectionScript detects data-ds-theme-source="dark", colorScheme/background luminance, and OS matchMedia changes', () => {
+  const script = chromeInjectionScript({ platform: 'win32' });
+  const attrs = new Map();
+  let observerCallback = null;
+  let mediaMatches = false;
+  let mediaChangeHandler = null;
+  const debugLogs = [];
+  const root = {
+    dataset: {},
+    style: { setProperty() {} },
+    toggleAttribute() {},
+    hasAttribute: (name) => attrs.has(name),
+    getAttribute: (name) => attrs.get(name) ?? null,
+    classList: { contains: () => false },
+  };
+  const context = {
+    window: {
+      matchMedia: () => ({
+        get matches() { return mediaMatches; },
+        addEventListener: (event, handler) => { if (event === 'change') mediaChangeHandler = handler; },
+      }),
+    },
+    document: { documentElement: root, body: null },
+    getComputedStyle: () => ({ colorScheme: '', backgroundColor: 'rgba(0, 0, 0, 0)' }),
+    MutationObserver: class {
+      constructor(cb) { observerCallback = cb; }
+      observe() {}
+    },
+    console: { debug: (msg) => debugLogs.push(msg) },
+  };
+
+  vm.runInNewContext(script, context);
+  assert.deepEqual(debugLogs, ['__heluo_theme__:light']);
+
+  attrs.set('data-ds-theme-source', 'dark');
+  observerCallback();
+  assert.deepEqual(debugLogs, ['__heluo_theme__:light', '__heluo_theme__:dark']);
+
+  attrs.set('data-ds-theme-source', 'light');
+  observerCallback();
+  assert.deepEqual(debugLogs, ['__heluo_theme__:light', '__heluo_theme__:dark', '__heluo_theme__:light']);
+
+  attrs.delete('data-ds-theme-source');
+  mediaMatches = true;
+  mediaChangeHandler();
+  assert.deepEqual(debugLogs, [
+    '__heluo_theme__:light',
+    '__heluo_theme__:dark',
+    '__heluo_theme__:light',
+    '__heluo_theme__:dark',
+  ]);
 });
 
 test('chromeInjectionScript enables DSH Windows titlebar layout, fullscreen, maximized and focus state only on win32', () => {
