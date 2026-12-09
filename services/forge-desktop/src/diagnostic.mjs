@@ -171,6 +171,27 @@ export function failureRecord({ at, code, message, service }) {
 }
 
 /**
+ * What a conflict on the shell's fixed port turned out to be, for the log: the
+ * kind of occupant and what the shell did about it. The command line of any
+ * third-party process is never part of it — only the kind and the process id.
+ *
+ * @param {{at: Date, verdict: 'reclaimed' | 'other' | 'unresolved', pid?: number}} input
+ */
+export function portConflictRecord({ at, verdict, pid }) {
+  const named = Number.isSafeInteger(pid) ? `（进程 ${pid}）` : '';
+  const occupant = verdict === 'reclaimed'
+    ? `本应用遗留的进程${named}，已回收`
+    : verdict === 'other' ? `其他程序${named}，未做处理` : '未能确认，未做处理';
+  return [
+    `=== ${stamp(at)} 本机端口冲突 ===`,
+    `占用者：${occupant}。`,
+    verdict === 'reclaimed'
+      ? '已回收占用进程并重试启动工作台。'
+      : '请关闭占用本机端口的程序（或重启电脑）后重试；如果仍失败，请联系管理员。',
+  ].join('\n');
+}
+
+/**
  * What the status page is given. For a failed first run that is the
  * installer's code, why it stopped and what to do about it; where the
  * installer said nothing about what to do, the shell's guidance for the code

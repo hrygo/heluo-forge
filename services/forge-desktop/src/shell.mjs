@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerTimings, installerVerdict, statusQuery } from './diagnostic.mjs';
+import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerTimings, installerVerdict, portConflictRecord, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
   archiveProfileForRebuild,
@@ -90,7 +90,7 @@ const GUIDANCE = Object.freeze({
   BIND_HOST_REJECTED: '启动设置有问题。请联系管理员。',
   SPAWN_FAILED: '请重新打开小原 Work。如果还是打不开，请联系管理员。',
   START_TIMEOUT: '启动时间太长。请重新打开小原 Work。',
-  PORT_CONFLICT: '另一个程序正在占用小原 Work 需要的网络端口。请联系管理员。',
+  PORT_CONFLICT: '本机端口被其他程序占用。请关闭可能占用本机端口的程序（或重启电脑）后点「重试」；如果仍失败，请联系管理员。',
   EXITED_BEFORE_READY: '启动中断了。请重新打开小原 Work。',
   PROFILE_INCOMPATIBLE: '旧设置与当前版本不兼容。请重置桌面配置后重试。',
   EXITED: '请重新打开小原 Work。如果还是打不开，请联系管理员。',
@@ -139,7 +139,7 @@ const originOf = (target) => {
  * @param {{platform: string, assetsCandidates: string[], markerPath: string, profile: string, bindHost: string,
  *   embeddedCommand: string, env?: object, resolveEnv?: Function, exec: Function, loadInstaller: Function, preflightDesktopDelivery?: Function,
  *   createRuntime: Function, spawnProfile: Function, verifyWorkspace?: (signal?: AbortSignal) => Promise<{foundation: boolean}>,
- *   runtimeOptions?: object, trayIcon?: string,
+ *   runtimeOptions?: object, port?: string, runtimePidStore?: object, orphanReclaim?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
@@ -150,6 +150,9 @@ const originOf = (target) => {
 export function startShell(electron, options) {
   const { app } = electron;
   const { platform, assetsCandidates, markerPath, profile, bindHost, embeddedCommand, exec, loadInstaller, verifyWorkspace, createRuntime, spawnProfile } = options;
+  const port = typeof options.port === 'string' && options.port !== '' ? options.port : null;
+  const runtimePidStore = options.runtimePidStore ?? null;
+  const orphanReclaim = options.orphanReclaim ?? null;
   const probeIam = options.probeIam ?? defaultProbeIam;
   const log = options.log ?? silentShellLog();
   const now = options.now ?? (() => new Date());
@@ -190,6 +193,7 @@ export function startShell(electron, options) {
     cliOutcome: null,
     cliRepair: null,
     runtimeStopAttempted: null,
+    portReclaimTried: false,
     quitting: false,
     retrying: false,
     retryingUpdate: false,
@@ -761,6 +765,87 @@ export function startShell(electron, options) {
     return stopped === true;
   }
 
+  /** Tell the event log what an orphan-reclaim attempt concluded; a check that found nothing says nothing. */
+  function reportOrphanOutcome(outcome) {
+    if (outcome === null || outcome === undefined) return;
+    const { status, source, pid } = outcome;
+    const detail = {
+      ...(source === undefined ? {} : { source }),
+      ...(Number.isSafeInteger(pid) ? { pid } : {}),
+    };
+    if (status === 'reclaimed') log.info('runtime.orphan-reclaimed', detail);
+    else if (status === 'not-owned') log.warn('runtime.port-owned-by-other', detail);
+    else if (status === 'denied') log.warn('runtime.orphan-reclaim-denied', detail);
+    else if (status === 'gone') log.info('runtime.orphan-lease-stale', detail);
+    else if (status === 'timeout' || status === 'unavailable') log.warn('runtime.orphan-reclaim-failed', { ...detail, status });
+  }
+
+  /** The lease check before a start: a verified leftover is reclaimed; a failure of the check never blocks the start. */
+  async function reclaimLeaseOrphan() {
+    if (orphanReclaim === null) return;
+    const outcome = await Promise.resolve()
+      .then(() => orphanReclaim.reclaimFromLease())
+      .catch((error) => {
+        log.warn('runtime.orphan-reclaim-failed', {
+          source: 'lease', status: 'unavailable',
+          ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+        });
+        return null;
+      });
+    reportOrphanOutcome(outcome);
+  }
+
+  /**
+   * The lease that lets the next boot tell this run's profile process apart
+   * from a stranger on the same port. Written the moment the process exists,
+   * dropped the moment it is seen to leave; a run killed outright leaves it
+   * behind on purpose.
+   */
+  function writeRuntimeLease(handle) {
+    if (runtimePidStore === null || port === null || !Number.isSafeInteger(handle?.pid) || handle.pid <= 1) return;
+    const saved = runtimePidStore.save({ pid: handle.pid, profile, port, execPath: embeddedCommand });
+    if (saved !== true) log.warn('runtime.pid-lease-unwritable');
+  }
+
+  /** The conflict's kind in the first-run log, sanitized: no command line of any third-party process. */
+  function recordPortConflictOutcome(outcome) {
+    if (outcome === null || outcome === undefined || outcome.status === 'none') return;
+    if (outcome.status === 'reclaimed') record(portConflictRecord({ at: now(), verdict: 'reclaimed', pid: outcome.pid }));
+    else if (outcome.status === 'not-owned') record(portConflictRecord({ at: now(), verdict: 'other', pid: outcome.pid }));
+    else record(portConflictRecord({ at: now(), verdict: 'unresolved' }));
+  }
+
+  /**
+   * The one controlled reclaim for a port this boot did not start: the listener
+   * is verified to be this shell's own leftover before anything is signalled,
+   * and a reclaim that succeeded buys a single restart of the same runtime.
+   *
+   * @returns {Promise<{launch: object} | {failure: object} | null}
+   *   the launch the retry produced, the failure it ended with, or null when
+   *   the conflict stands
+   */
+  async function reclaimOccupiedPort() {
+    if (orphanReclaim === null || context.portReclaimTried) return null;
+    context.portReclaimTried = true;
+    const outcome = await Promise.resolve()
+      .then(() => orphanReclaim.reclaimByPort())
+      .catch((error) => {
+        log.warn('runtime.orphan-reclaim-failed', {
+          source: 'port', status: 'unavailable',
+          ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+        });
+        return null;
+      });
+    reportOrphanOutcome(outcome);
+    recordPortConflictOutcome(outcome);
+    if (outcome?.status !== 'reclaimed') return null;
+    try {
+      return { launch: await context.runtime.start() };
+    } catch (error) {
+      return { failure: error };
+    }
+  }
+
   async function handleWorkspaceStartFailure(error, retryable = RETRYABLE_WORKSPACE_CODES.has(error?.code)) {
     if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
     // The next start, if there is one, checks the profile again.
@@ -876,6 +961,11 @@ export function startShell(electron, options) {
     }
 
     context.runtimeStopAttempted = null;
+    context.portReclaimTried = false;
+    // A run that did not leave cleanly may have left its profile process behind,
+    // still holding the fixed port: the lease names it, and a verified leftover
+    // is reclaimed before the first spawn of this run.
+    await reclaimLeaseOrphan();
     const runtimeStart = performance.now();
     context.runtime = createRuntime({
       ...options.runtimeOptions,
@@ -900,20 +990,36 @@ export function startShell(electron, options) {
         if (discarded === false) record('覆盖安装的 IAM 交付文件已保留。请管理员核查当前凭据及交付绑定。');
         return verified;
       },
-      spawn: spawnProfile,
+      spawn: (foundation) => {
+        const handle = spawnProfile(foundation);
+        writeRuntimeLease(handle);
+        return handle;
+      },
       // What the runtime saw, in the order it saw it; the launch address is not among it.
       onEvent: (event) => {
         options.runtimeOptions?.onEvent?.(event);
         const { type, ...detail } = event;
         log.info(`runtime.${type}`, detail);
+        // The process the lease named has left: the record goes with it, so a
+        // lease that survives to the next boot names a process nobody saw leave.
+        if (type === 'exit') runtimePidStore?.clear?.();
       },
     });
     let launch;
+    let startFailure = null;
     try {
       launch = await context.runtime.start();
     } catch (error) {
+      startFailure = error;
+    }
+    if (launch === undefined && startFailure?.code === 'PORT_CONFLICT') {
+      const retry = await reclaimOccupiedPort();
+      if (retry?.launch !== undefined) launch = retry.launch;
+      else if (retry?.failure !== undefined) startFailure = retry.failure;
+    }
+    if (launch === undefined) {
       context.timings.runtimeMs = elapsedMs(runtimeStart);
-      return handleWorkspaceStartFailure(error);
+      return handleWorkspaceStartFailure(startFailure);
     }
     context.timings.runtimeMs = elapsedMs(runtimeStart);
     log.info('workspace.serving', { origin: launch.origin });

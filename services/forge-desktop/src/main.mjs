@@ -26,8 +26,10 @@ import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory }
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
 import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
+import { createOrphanReclaimer } from './orphan-reclaim.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
+import { createRuntimePidStore } from './runtime-pid.mjs';
 import { startShell } from './shell.mjs';
 import { bundledPulsarEnvironment, childEnvironment, readLoginEnvironment } from './shell-env.mjs';
 import { createUpdater, readUpdateConfig, readWindowsInstallScope, windowsInstallerSpawnOptions } from './updater.mjs';
@@ -79,6 +81,25 @@ const SHELL_LOG = createShellLog({
   echo: LOG_LEVEL === 'debug',
 });
 captureProcessFailures(SHELL_LOG);
+/**
+ * The lease of the profile process this shell spawns, under the user data:
+ * while the process runs, the file names it, so that the next boot can tell a
+ * leftover of a shell killed outright (which never got to drop the file) apart
+ * from a stranger's program on the same port. The reclaim itself verifies the
+ * process's command line before any signal, on every platform.
+ */
+const RUNTIME_PID_PATH = join(USER_DATA, 'runtime-pid.json');
+const runtimePidStore = createRuntimePidStore({
+  path: RUNTIME_PID_PATH,
+  onError: () => SHELL_LOG.warn('runtime.pid-lease-unwritable'),
+});
+const orphanReclaim = createOrphanReclaimer({
+  profile: PROFILE,
+  port: PORT,
+  entryBasename: basename(EMBEDDED_ENTRY),
+  execBasename: basename(process.execPath),
+  store: runtimePidStore,
+});
 
 /** The directory of the profile the shell installs into. The rule is the installer's own for `$DSH_HOME` (dshHomeOf): the two must change together. */
 function profileDirectory(env) {
@@ -243,6 +264,9 @@ async function main() {
     },
     createRuntime,
     spawnProfile: (foundation) => spawnProfile(requireResolvedEnv())(foundation),
+    port: PORT,
+    runtimePidStore,
+    orphanReclaim,
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
     updatePage: join(process.resourcesPath, ...UPDATE_PAGE_PARTS),

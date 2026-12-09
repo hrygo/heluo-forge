@@ -13,12 +13,12 @@ import { isAbsolute, resolve, sep } from 'node:path';
  *
  * @param {string} command
  * @param {string[]} args
- * @param {{timeout?: number, env?: object, input?: string, cwd?: string, signal?: AbortSignal, spawn?: Function}} [options]
+ * @param {{timeout?: number, env?: object, input?: string, cwd?: string, signal?: AbortSignal, windowsHide?: boolean, spawn?: Function}} [options]
  *   `spawn` is an injection point for tests.
  */
 export const MAX_CAPTURE = 1024 * 1024;
 
-export function runCommand(command, args, { timeout, env, input, cwd, signal, spawn: spawnImpl = nodeSpawn } = {}) {
+export function runCommand(command, args, { timeout, env, input, cwd, signal, windowsHide, spawn: spawnImpl = nodeSpawn } = {}) {
   if (signal?.aborted) return Promise.resolve({ code: 1, stdout: '', stderr: 'the command was cancelled' });
   return new Promise((settle) => {
     let timer;
@@ -37,7 +37,7 @@ export function runCommand(command, args, { timeout, env, input, cwd, signal, sp
     };
     let child;
     try {
-      child = spawnImpl(command, args, { cwd, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
+      child = spawnImpl(command, args, { cwd, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], ...(windowsHide === undefined ? {} : { windowsHide }) });
     } catch (error) {
       stderr = `the command could not be started (${error?.code ?? error?.message ?? 'UNKNOWN'})`;
       finish(1);
