@@ -85,6 +85,15 @@ export function createDesktopCoremailConnect(electron, options = {}) {
         onEvent({ type: 'redirect-blocked' });
       }
     });
+    webContents.on('did-navigate-in-page', (_event, nextUrl, isMainFrame) => {
+      if (!isMainFrame || active?.window !== window) return;
+      const parsedNext = parseWebTarget(nextUrl);
+      if (parsedNext !== null && parsedNext.origin === expectedOrigin
+          && parsedNext.pathname === '/coremail/connect'
+          && parsedNext.hash === '#heluo-coremail-done') {
+        closeActive('completed');
+      }
+    });
     window.once('ready-to-show', () => {
       if (active?.window === window && !window.isDestroyed()) {
         window.show();
