@@ -156,7 +156,16 @@ def main() -> None:
         ts = float(cue["t"])
         gain = float(cue.get("gain", 0.18))
         if kind == "click":
-            sig = mixer.click(float(cue.get("dur", 0.025)), float(cue.get("freq", 1900.0)))
+            sig = mixer.click(float(cue.get("dur", 0.055)), float(cue.get("freq", 1350.0)))
+        elif kind == "toggle":
+            sig = mixer.toggle(float(cue.get("dur", 0.065)), float(cue.get("freq", 980.0)))
+        elif kind == "pop":
+            sig = mixer.pop(float(cue.get("dur", 0.060)), float(cue.get("freq", 680.0)))
+        elif kind == "keytick":
+            sig = mixer.keytick(float(cue.get("dur", 0.028)), float(cue.get("freq", 1650.0)))
+        elif kind == "confirm":
+            freqs = tuple(float(x) for x in cue.get("freqs", [659.25, 987.77]))
+            sig = mixer.confirm(float(cue.get("dur", 0.24)), freqs)
         elif kind == "chime":
             freqs = tuple(float(x) for x in cue.get("freqs", [523.25, 659.25, 783.99, 1046.5]))
             sig = mixer.chime(float(cue.get("dur", 0.75)), freqs)
