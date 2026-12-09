@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.12.10 |
+| 版本 | V0.13.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -15,9 +15,9 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-10 |
 | 确认人 | 项目负责人 |
-| 确认日期 | 2026-11-23；2026-12-01；2026-12-02 |
-| 确认事项 | 2026-11-23 确认本计划为实施依据；代码与脚本先于 P0 探针实施，验证后置。2026-12-01 裁决安装包减项：许可与声明文件不随包（裁决时已告知再分发许可对保留许可文本的要求因此未满足）、Office 引擎不带 `sources/` 并在包内写明源码的取得位置、载荷原地使用仅限 Windows、Windows 载荷的标准库打成归档 |
-| 适用范围 | 实施顺序。G0 各项在验证前保持未测，不因实现先行视为通过；本计划的门禁规则与回退预案不变。2026-12-01 的裁决适用于 dsh 闭包与内置运行时里的全部组件，品牌与员工包不在此列；各项在 Windows 上的表现未验 |
+| 确认日期 | 2026-11-23；2026-12-01；2026-12-02；2026-12-09 |
+| 确认事项 | 2026-11-23 确认本计划为实施依据；代码与脚本先于 P0 探针实施，验证后置。2026-12-01 裁决安装包减项：许可与声明文件不随包（裁决时已告知再分发许可对保留许可文本的要求因此未满足）、Office 引擎不带 `sources/` 并在包内写明源码的取得位置、载荷原地使用仅限 Windows、Windows 载荷的标准库打成归档。2026-12-09 裁决产品仅以带壳桌面应用发布（[#826](https://github.com/hrygo/heluo-forge/issues/826)）：路线 B 立即退役，三平台真实终端验收完成前没有回退形态；本机 Web 版与命令行／浏览器方式安装退出范围 |
+| 适用范围 | 实施顺序。G0 各项在验证前保持未测，不因实现先行视为通过；本计划的门禁规则不变，回退预案按 2026-12-09 裁决取消（§4.0 第 8 项）。2026-12-01 的裁决适用于 dsh 闭包与内置运行时里的全部组件，品牌与员工包不在此列；各项在 Windows 上的表现未验 |
 | 门禁 | 计划文档；统一构建（§4.0 改造清单第 1–7 项）、壳工程逻辑与装配层、载荷暂存（去重/闭包校验，暂不设体积上限）、多架构安装包配置、内置运行时暂存/解锁补丁及品牌图标闭环已实现并通过离线用例，macOS 本机完成 Electron 44.7.0 自承载、载荷 pnpm（包操作与 agent 共用同一份）、`node:sqlite` 写入、内置运行时探针（P0 #6 mac 本机结论）与 `0.2.2-rc.5` 接缝离线核验，远端 `v0.1.26` 已通过员工包、插件、四端草稿构建和草稿终检。`v0.1.27-ci.1` 在同一提交上通过全量仓库检查、macOS 必跑冒烟和四端草稿终检。v0.1.25 的实际 DMG 已在 Apple Silicon 安装并打开首启页，IAM Discovery 阻断进入工作区。`v0.1.38` Linux 双架构正式 DEB 已通过 Debian 12 隔离环境的普通用户首启与交互回归（§4.5）。仍未实测或未出书面结论项：第三方再分发许可书面结论、Windows 载荷与安装验收、Linux 目标端载荷兼容与安装验收、独占 profile `heluo-desktop` 与固定端口的真机冒烟、载荷 Node+pnpm 包操作的真机首启复测、真实企业 IAM 联调与麒麟 Electron 兼容性 |
 | 交付门禁 | 统一构建已有离线用例及历史草稿构建证据。macOS 实际 DMG 仅完成安装与首启页面取证，工作区和企业 IAM 验收未完成。正式分发仍受目标环境与再分发许可门禁约束；Electron / Chromium 及内置运行时的再分发许可书面结论、三平台目标机实测验收均未完成 |
 | 文档层级 | L2 实施计划；范围由需求基线承担，安装路径选型收敛后回写需求基线 D3 与受控架构文档 |
@@ -45,7 +45,7 @@
 
 - 内嵌的官方 dsh 运行时制品字节原样并附摘要校验；自有壳不签名、不公证；内网静态更新源由 `HELUO_DESKTOP_UPDATE_URL` 注入随包企业资产，默认只接受 `https://`，内网 `http://` 由打包人员以 `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true` 显式放行，验签公钥未配置时不验签（2026-12-02 负责人裁决：企业内网采用 `http://` 且不验签）；Windows 支持 `.blockmap` 块级差分与静默更新，macOS 与麒麟保持下载校验与引导/包管理器升级。
 - 白标边界（[需求基线 N3](<../requirements/requirements-baseline.md>)）：交付物为自有壳 + 原样官方运行时；基线 N3 的约束对象为官方宿主名称 / 图标，其措辞随 G0 后同步澄清。
-- 桌面客户端为单一自有壳工程覆盖全平台：不编译、不修改上游 `apps/desktop` 与 DSH 源码（不构成 fork）；壳独占 `heluo-desktop` profile，不读写终端的 `web` profile，与终端 CLI 共享 `$DSH_HOME` 下的会话与登录态（profile 级设置各自保存）；壳内加载本机服务仅绑定 `127.0.0.1` 的固定端口 30810，[需求基线 N5](<../requirements/requirements-baseline.md>) 不变；Electron 精确钉 44.7.0（指纹白名单，§3 #8）。预设预案：麒麟 Electron 探针失败时先降级版本线重试，仍 BLOCKED 则该平台恢复 web 形态 deb 兜底。
+- 桌面客户端为单一自有壳工程覆盖全平台：不编译、不修改上游 `apps/desktop` 与 DSH 源码（不构成 fork）；壳独占 `heluo-desktop` profile，不读写终端的 `web` profile，与终端 CLI 共享 `$DSH_HOME` 下的会话与登录态（profile 级设置各自保存）；壳内加载本机服务仅绑定 `127.0.0.1` 的固定端口 30810，[需求基线 N5](<../requirements/requirements-baseline.md>) 不变；Electron 精确钉 44.7.0（指纹白名单，§3 #8）。麒麟 Electron 探针失败时先降级版本线重试，仍 BLOCKED 则该平台按阻塞上报（2026-12-09 裁决：不再有 Web 形态兜底）。
 - 功能范围：系统托盘与后台驻留（关窗隐藏至托盘，运行中任务不中断；退出前确认）；内置运行时（Python 与 Office 库、Node、pnpm，首次使用时离线安装到 `$DSH_HOME`，接入方式以 §3 #9 探针结论为准）；首启企业配置初始化。企业登录在应用内完成，不设独立欢迎窗口。
 - 统一构建与分发渠道：中性安装包字节不变；员工包（中性安装包 + 企业资产目录 + `INSTALL.md` + `SHA256SUMS`）由公开仓工作流从源码构建，壳首次启动时仅自动探测随包内嵌或同目录的 `enterprise-assets/` 并初始化 `heluo-desktop` profile（不设用户手动指定外部资产路径入口；初始化失败停在本地引导页并支持托盘重试，不进入工作区）。有仓库写权限的人从草稿 Release 取件，按 §4.0 第 7 条选择交付渠道。企业内网下载站只接收已确认无内嵌密钥的制品，地址不进入仓库。
 - Windows ARM64 不在本矩阵：基线允许其 Web 形态，过渡期继续走现有 zip 交付（路线 B）；路线 B 退役后其交付方式另行决定。
@@ -72,7 +72,7 @@
 
 | # | 事实 | 证据 |
 |---|---|---|
-| 1 | 路线 B（zip + 启动器：npm 装锁定版 dsh、创建 web profile、插件版本收敛）已实现并有本地实测 | [集成方案 §4.2](<../architecture/public-enterprise-bundle.md>) |
+| 1 | 路线 B（zip + 启动器：npm 装锁定版 dsh、创建 web profile、插件版本收敛）曾实现并有本地实测；2026-12-09 裁决退役，启动器、两段式制作脚本及其用例已删除（[#826](https://github.com/hrygo/heluo-forge/issues/826)） | [集成方案 §4.2](<../architecture/public-enterprise-bundle.md>) |
 | 2 | 官方桌面端只构建 macOS 与 Windows；麒麟无官方 Electron 客户端 | [推广方案事实 #5](<rollout-plan.md>) |
 | 3 | Linux 沙箱链 `bwrap → Landlock → fail closed`，加固内核可能直接不可用，是麒麟准入首要验证项 | [推广方案事实 #6](<rollout-plan.md>) |
 | 4 | `node-pty` 无预编译、安装时回退 `node-gyp rebuild`；麒麟需在构建机预构建 profile，避免终端编译 | [推广方案事实 #12](<rollout-plan.md>) |
@@ -100,16 +100,16 @@
 | 5 | 自助安装引导与静默参数口径（企业无统一 MDM，仅自助 + 参数文档，不随包提供批量脚本） | 参数口径已写入 [deploy/clients/README.md](../../deploy/clients/README.md)；VM 实测与麒麟 deb 元数据待验收 | P2 / P4 |
 | 6 | GitHub Actions 构建麒麟 arm64 / x86_64 产物（Electron 壳 deb、预构建原生依赖、内置运行时）的目标机兼容性：ubuntu runner 与麒麟 V10 SP1 的 glibc / ABI 差异需在目标机实测 | 决定壳与依赖能否由 CI 产出；不兼容时评估降级基础镜像或容器构建 | P4 |
 | 7 | 外层品牌图标派生路径（SVG → `.ico` / `.icns`）：主路径为仓内预派生入库 + `manifest.json` SHA-256 逐字节校验 | **2026-11-24 已闭环**：8 档切图与 `.ico` / `.icns` 已入库并登记 `manifest.json`（V2.1.5）；`build-desktop-installer.mjs` 直接校验消费仓内图标，不再要求 CI 动态派生；`derive-brand-icons.mjs` 保留用于源资产更新时本地重建 | P1（已闭环） |
-| 8 | 麒麟 V10 SP1 上 Electron 可行性：glibc 版本、chromium sandbox 在加固内核的行为、arm64 与 x86_64 双架构最小应用探针；**Electron 44.7.0 兼容性已在 `0.2.2-rc.5` 复核（2026-11-26）：`@deepseek-ai/dsh@0.2.2-rc.5` 依赖的 `node-addon-require-builtin-darwin-arm64@0.1.10` 白名单含 `{43.0.0, 44.0.0, 44.7.0, 44.11.5, 45.0.0-alpha.6}`（承接 2026-11-19 `0.2.1-rc.3` 探针），壳继续精确钉 `44.7.0`** | 自建桌面壳的可行性前提；macOS 开发构建已实测该机制，麒麟目标机表现仍待本探针；预设预案：降级旧线仍 BLOCKED 时恢复 web 形态 deb 兜底，届时重申 | P0 |
+| 8 | 麒麟 V10 SP1 上 Electron 可行性：glibc 版本、chromium sandbox 在加固内核的行为、arm64 与 x86_64 双架构最小应用探针；**Electron 44.7.0 兼容性已在 `0.2.2-rc.5` 复核（2026-11-26）：`@deepseek-ai/dsh@0.2.2-rc.5` 依赖的 `node-addon-require-builtin-darwin-arm64@0.1.10` 白名单含 `{43.0.0, 44.0.0, 44.7.0, 44.11.5, 45.0.0-alpha.6}`（承接 2026-11-19 `0.2.1-rc.3` 探针），壳继续精确钉 `44.7.0`** | 自建桌面壳的可行性前提；macOS 开发构建已实测该机制，麒麟目标机表现仍待本探针；降级旧线仍 BLOCKED 时该平台按阻塞上报（2026-12-09 起无 Web 形态兜底） | P0 |
 | 9 | 内置运行时在 `web` profile 下的接入方式：Office 技能资源与 Python 解释器路径的配置入口、agent 侧 `node` / `pnpm` 的提供机制 | 决定 Office 技能与工作区依赖能力能否在不改编上游的前提下提供；无配置入口时相应能力移出范围并上报。**已收敛（2026-11-26 mac 本机，DSH 0.2.2-rc.5）**：有配置入口——上游 `web` profile 的补丁层已有 `workspace-dependencies` 与 `skill-office` 两行，只对名为 `desktop` 的 profile 打开，企业底座按 id 覆盖后对 `web` profile 生效；agent 侧的 node 与 pnpm 由 `load_workspace_dependencies` 返回绝对路径，不改 PATH。证据见[验证记录](<../design/verification/desktop-primary-runtime.md>) | P0 |
 | 10 | Electron 44.7.0 自承载 Node 下 `node:sqlite` 与凭据存储（值级加密、0600 密钥文件）的可用性 | **macOS 本机已实测（2026-11-25）：`credentials.sqlite` 可写且密钥入库成功**；Windows / Linux 实机仍待验证，不可用则方案重新设计 | P0 |
-| 11 | 自承载运行随包内嵌的 dsh 在 Windows 与 Linux 的可行性；dsh 运行时原生依赖（`node-pty` 等）在四个目标（win x64、mac arm64、linux arm64 / x86_64）的预编译 | 某平台不可行则该平台回退路线 B | P0 |
+| 11 | 自承载运行随包内嵌的 dsh 在 Windows 与 Linux 的可行性；dsh 运行时原生依赖（`node-pty` 等）在四个目标（win x64、mac arm64、linux arm64 / x86_64）的预编译 | 某平台不可行则该平台按阻塞上报（路线 B 已于 2026-12-09 退役，无回退形态） | P0 |
 | 12 | 终端 CLI 与壳并发使用同一 `web` profile 的安全性（会话持久化、插件写锁、凭据库） | 不安全则壳改用独立 profile。已裁定：壳改用独占 profile `heluo-desktop`（2026-11-26，§4.3 实施记录），探针不再需要 | P0 |
 | 13 | 壳内认证闭环：dsh web 的 launch URL 获取方式、IAM 经系统浏览器登录后壳内会话的恢复 | **2026-11-26 离线包核验 `@deepseek-ai/dsh@0.2.2-rc.5` 与 `@deepseek-ai/dsh-web-app@0.2.2-rc.5` 确认**：`runCli({ packageManager })`、`--host`/`--port`/`--no-open` 与 stdout `dsh web: <带进程令牌的认证地址>` 均已保持；真实企业网络下 IAM 登录与会话恢复待联调 | P0 |
 
 ## 4. 阶段与门禁
 
-各阶段出口判据齐全方可过门禁；关键项 BLOCKED 时按各阶段回退规则执行，不以部分通过宣称完成。工期为推断（按 1 名工程师与 Agent 协作），不含企业 IT 与目标环境排期等待；P2–P4 在 GB 通过后可部分并行。
+各阶段出口判据齐全方可过门禁；关键项 BLOCKED 时按各阶段的阻塞上报规则执行，不以部分通过宣称完成。工期为推断（按 1 名工程师与 Agent 协作），不含企业 IT 与目标环境排期等待；P2–P4 在 GB 通过后可部分并行。
 
 | 阶段 | 内容 | 门禁 | 工期推断 |
 |---|---|---|---|
@@ -153,7 +153,7 @@
 | 5 | 用例 | `tests/check-repo.test.mjs`：例外工作流通过；其他工作流声明 `contents: write`、例外工作流多一项权限、带 PR 或分支触发、缺 `persist-credentials: false` 各自被拒；`secrets` 内联进脚本、引用配置清单之外的键各自被拒。新增 `tests/upload-draft-release.test.mjs`：新建草稿并上传、复用已有草稿、已发布时拒绝且不上传、上传后资产缺失 / 改名 / 大小不符报告失败、缺令牌、空目录与嵌套目录、创建失败、令牌不出现在参数 / 错误 / 回执。新增 `tests/build-employee-package.test.mjs`：映射表每个键的正反例、密钥不进 patch 层、清单不含配置值、员工包结构完整、issuer 与 Discovery 并存被拒 |
 | 6 | Secrets 配置 | 按下方配置清单逐键配置公开仓 Actions Secrets |
 | 7 | 约定文档 | [开发约定](<../engineering/development-conventions.md>)补充 `contents: write` 窄例外与 `secrets` 引用形式说明 |
-| 8 | 旧流程处置 | 公版发布与私版制作的两段式流程（`build-public-release`、`make-private-bundle`、`release-delivery`）不再参与统一构建；它们是路线 B 的实现，过渡期保留作回退路径，三平台桌面端在企业真实终端验收通过后（#123）连同用例与文档一并退役，见 §4.6 |
+| 8 | 旧流程处置 | 路线 B（员工包 zip 加启动器的自装方式与两段式制作流程）已于 2026-12-09 按负责人裁决退役（[#826](https://github.com/hrygo/heluo-forge/issues/826)），不再作为回退路径：三平台启动器、`make-private-bundle.mjs`、`release-delivery.mjs` 的独立命令行、公版里的制作工具链压缩包及其用例已删除；统一构建继续复用 `build-public-release.mjs` 的公版构建函数与 `release-delivery.mjs` 的资产包构建函数，`INSTALL.md` 改为面向管理员的资产包说明。三平台桌面端在企业真实终端验收通过前（#123）没有回退形态，某平台不可用时按阻塞上报，见 §4.6 |
 | 9 | 验证 | 单测、变异验证（去掉写权限禁令、清单外键禁令、已发布拒绝或资产核对之一，对应用例必须失败）与 `pnpm check` 全量；远端实测在首次推 tag 时取证 |
 | 10 | 独立插件资产 | 新增 `scripts/extract-plugin-assets.mjs` 与 `release-bundle.yml` 的 `plugin` 作业：从草稿 Release 的员工包取出插件 tgz，按包内清单核对摘要后作为独立资产挂回同一草稿；员工包缺失、非草稿、未含企业底座或摘要不符时失败且不写产物 |
 
@@ -202,11 +202,11 @@
 5. **麒麟 Electron 可行性探针**：银河麒麟 V10 SP1（aarch64 与 x86_64，实机或虚拟机；双架构环境已具备、可调度）运行最小 Electron 应用（精确钉 44.7.0，指纹白名单见 §3 #8），核验 glibc、chromium sandbox 与加固内核行为；结论决定麒麟双架构适配（P4）能否立项实施。
 6. **内置运行时接入探针**：在 `web` profile 下实测 Office 技能资源与 Python 解释器路径的配置入口、agent 侧 `node` / `pnpm` 的提供机制；无配置入口的能力移出范围并上报。2026-11-26 结论（mac 本机）：有配置入口，能力不移出范围；可复跑的探针是 `scripts/probe/run-primary-runtime-probe.mjs`，实施记录见 §4.2 同日条目。
 7. **凭据存储探针**：在 Electron 自承载 Node 下实测 `node:sqlite` 与凭据的写入、读取和刷新（值级加密、0600 密钥文件）；macOS 本机已证实可写与入库，Windows / Linux 实机仍待验证，不可用则方案重新设计。
-8. **Windows / Linux 自承载探针**：实测自承载运行随包内嵌的 dsh 与 `dsh --profile heluo-desktop`（固定端口 30810）在 Windows 10 与 Linux 的可行性，以及运行时原生依赖在四个目标的预编译（macOS 本机已实测自承载）；某平台不可行则该平台回退路线 B。
+8. **Windows / Linux 自承载探针**：实测自承载运行随包内嵌的 dsh 与 `dsh --profile heluo-desktop`（固定端口 30810）在 Windows 10 与 Linux 的可行性，以及运行时原生依赖在四个目标的预编译（macOS 本机已实测自承载）；某平台不可行则该平台按阻塞上报（2026-12-09 起路线 B 已退役）。
 9. **`web` profile 并发探针**：终端 CLI 与壳同时使用同一 `web` profile（会话读写、插件安装、登录刷新），核验持久化、写锁与凭据库行为；不安全则壳改用独立 profile。2026-11-26：壳已按上游 profile 归属规则改用独占 profile `heluo-desktop` 与固定端口，本探针的前提不再成立，不再执行；同一会话被壳与终端 `dsh web` 同时打开的行为列为新的待验事项（§6）。
 10. **壳内认证闭环探针**：实测 dsh web 启动时 launch URL 的获取方式（`0.2.2-rc.5` 输出格式与 `--no-open`/`--host` 参数已离线核验，macOS 本机已实测 launch URL 加载），以及真实企业网络下 IAM 经系统浏览器登录后壳内会话的恢复。
 
-**G0 出口判据**：第 2–10 项均有书面结论；第 3 项（许可）BLOCKED 时全平台壳分发不启动、目标回退路线 B（现有 zip 交付）；第 4 项部分 token 不可覆盖时相应外观项回退上游默认，不构成整体阻塞；第 6 项无配置入口的能力移出范围并上报；第 7 项不可用时全平台分发不启动；第 8 项按平台回退路线 B；第 9 项随壳改用独占 profile 关闭；第 5 项经降级版本线重试仍 BLOCKED 时，麒麟按预设预案恢复 web 形态 deb 兜底并上报用户重申。
+**G0 出口判据**：第 2–10 项均有书面结论；第 3 项（许可）BLOCKED 时全平台壳分发不启动并按阻塞上报；第 4 项部分 token 不可覆盖时相应外观项回退上游默认，不构成整体阻塞；第 6 项无配置入口的能力移出范围并上报；第 7 项不可用时全平台分发不启动；第 8 项按平台阻塞上报；第 9 项随壳改用独占 profile 关闭；第 5 项经降级版本线重试仍 BLOCKED 时，麒麟按阻塞上报并请用户重申。2026-12-09 起路线 B 与 Web 形态兜底均已退役，阻塞项不再有回退形态。
 
 ### 4.2 P1 统一构建与品牌定制（GB）
 
@@ -222,7 +222,7 @@
 - 壳工程的设计先行部分已完成：[桌面壳详细设计](<../design/services/desktop-shell.md>)（CORP-DSH-DESIGN-025）已登记设计索引；`services/forge-desktop/` 实现了不依赖 Electron 的判断模块（进程状态机、launch URL 解析与回环校验、导航与权限判定、登录 shell 环境合并、企业资产校验与首启、关窗与退出判定）和以注入接口装配的 `shell.mjs`。离线证据：47 项用例与 3 项构建—壳契约用例通过，24 个规则变异全部被对应用例杀死。壳已建 `package.json`（暂不声明依赖，锁文件只登记工作区成员）并标「状态：可用」，未接 Electron 运行，未打包。2026-11-24 按代码评审修正壳的七处问题（摘要来源不一致、符号链接逃逸、跨块解码、重复扫描、重定向处置、输出上限、错误码文案），并写明员工包的信任模型；新用例已在未修代码的隔离副本上确认会失败。
 - 第 3 项（外层品牌资产派生）的脚本已具备：`scripts/derive-brand-icons.mjs` 从品牌源文件派生 Windows `.ico`、macOS `.icns` 与缺失的小尺寸切图，输入按品牌 `manifest.json` 的 SHA-256 闭环校验，派生产物另记 `derivation-manifest.json`，不改写源文件；栅格化依次尝试 `rsvg-convert` 与 `sips`，两者皆无且缺尺寸时以 `MISSING_RASTERIZER` 失败。离线证据：`tests/derive-brand-icons.test.mjs` 10 项通过；对仓库真实品牌资产的本机冒烟一次通过（`file` 识别出 6 条目的 ICO 与 ICNS，源文件零改动）。2026-11-24 资产闭环（issue #459）：`sizes/app-icon-{16,32,48,64}.png` 以 sips 派生入库，`icons/app-icon.{ico,icns}` 构建入库，六件产物全部登记 `manifest.json`（V2.1.5，261 条）；此后 8 档切图齐备，重建免栅格化器（`none-needed`），新增真实套件用例断言纯 Node 重建与入库 ico/icns 逐字节一致、任一档源图变动即偏离（判据会失败）。当时的打包路径直接消费仓内登记的 `.ico` / `.icns`。2026-12-02 员工包与桌面制品统一从已登记 PNG 生成平台容器，两条构建路径均通过离线逐字节核对。
 - 第 1、2 项（forge-brand 包、品牌资源随包）2026-11-24 已实现（issue #459）：`packages/forge-core-brand` 按设计六字段交付令牌校验与安全回退（对比度双底 ≥3:1、超长截断、外链与路径逃逸拒绝、缺失回退品牌默认），`apply` 经 `ctx.provide('forge-brand')` 暴露；`icon.svg` 与 `assets/wordmark-color.svg` 和品牌源文件逐字节一致并经品牌 manifest SHA-256 交叉校验（package-shape 测试）；16 项单元用例通过。`@heluo/forge-enterprise-bundle` 依赖闭包与补丁层中性行（不带 config）携带本包，品牌身份为包内默认，公版保持配置中性。宿主 token 消费面与 Logo 双端解析路径经负责人裁决留 GB 双端实测（缺接缝按 `HOST_SEAM_UNAVAILABLE` 降级，不影响装载）。
-- 第 4 项（外层品牌规范）2026-11-24 已实现（issue #459）：员工包新增 `branding/` 目录——ico/icns、8 档 PNG 与 `wordmark-color.svg` 经品牌 manifest 逐件校验后复制（与源逐字节一致），并写入 `app-identity.json` 应用标识五元组（appId `com.heluo.forge.enterprise`、升级 GUID、productName、可执行名、显示名「河洛 Forge 企业版」）；`INSTALL.md` 标题与启动器文案统一品牌呈现（Windows 启动器用 ASCII `Heluo Forge Enterprise` 规避代码页风险）。品牌套件整体缺失时降级省略 `branding/`（GB 判据：不阻塞插件级品牌化），存在但登记不符则拒绝构建。员工包清单记录品牌材料来源（manifest 版本、身份五元组与文件名）。快捷方式创建与 deb 元数据落地属 P2 壳打包（electron-builder 消费 `branding/` 与身份真源），本项交付其全部品牌材料。
+- 第 4 项（外层品牌规范）2026-11-24 已实现（issue #459）：员工包新增 `branding/` 目录——ico/icns、8 档 PNG 与 `wordmark-color.svg` 经品牌 manifest 逐件校验后复制（与源逐字节一致），并写入 `app-identity.json` 应用标识五元组（appId `com.heluo.forge.enterprise`、升级 GUID、productName、可执行名、显示名「河洛 Forge 企业版」）；`INSTALL.md` 标题与启动器文案统一品牌呈现（Windows 启动器用 ASCII `Heluo Forge Enterprise` 规避代码页风险）。2026-12-09：启动器与面向员工的安装说明随路线 B 退役删除，`INSTALL.md` 改为面向管理员的资产包说明（§4.0 第 8 项）。品牌套件整体缺失时降级省略 `branding/`（GB 判据：不阻塞插件级品牌化），存在但登记不符则拒绝构建。员工包清单记录品牌材料来源（manifest 版本、身份五元组与文件名）。快捷方式创建与 deb 元数据落地属 P2 壳打包（electron-builder 消费 `branding/` 与身份真源），本项交付其全部品牌材料。
 
 **P2 一期实施记录（2026-11-24，issue #463）**：
 
@@ -306,7 +306,7 @@
 
 ### 4.6 P5 治理与文档闭环（G5）
 
-1. **受控文档同步**（以实测为准）：[集成方案](<../architecture/public-enterprise-bundle.md>)落档桌面分发路线、许可结论与「公开构建不接收企业配置」约束的改写（配置键经公开仓 Actions Secrets 提供给配置注入步骤），以及路线 B（现有 zip 交付）与两段式制作流程在三平台桌面端通过企业真实终端验收后退役的落档；[需求基线](<../requirements/requirements-baseline.md>) D3 记录安装路径选择；[品牌与外观详细设计](<../design/plugins/forge-brand.md>)回写实测 token 清单与模块状态；[双端客户端分发](<../../deploy/clients/README.md>)更新资产状态；[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)登记各模块实测记录。
+1. **受控文档同步**（以实测为准）：[集成方案](<../architecture/public-enterprise-bundle.md>)落档桌面分发路线、许可结论与「公开构建不接收企业配置」约束的改写（配置键经公开仓 Actions Secrets 提供给配置注入步骤），以及路线 B 与两段式制作流程退役的落档（2026-12-09 按负责人裁决立即退役，[#826](https://github.com/hrygo/heluo-forge/issues/826)）；[需求基线](<../requirements/requirements-baseline.md>) D3 记录安装路径选择；[品牌与外观详细设计](<../design/plugins/forge-brand.md>)回写实测 token 清单与模块状态；[双端客户端分发](<../../deploy/clients/README.md>)更新资产状态；[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)登记各模块实测记录。
 2. **版本与更新责任矩阵**：宿主版本以 [.dsh-version](<../../.dsh-version>) 为真源，发布 tag（`v*`）版本号对齐员工包版本，并与宿主版本对应关系成表；插件升级 / 回退沿用交付版本收敛语义；内嵌 dsh 运行时版本与壳包版本的对应关系成表。
 3. **台账对接**：各目标环境验收状态接入 [#123](https://github.com/hrygo/heluo-forge/issues/123)，未实测标 NOT RUN、受阻标 BLOCKED。
 
@@ -338,13 +338,13 @@
 | NSIS 构建链（CI windows runner 可行性、品牌图标嵌入、静默参数） | CI `desktop-windows` 已接入，NSIS 已配置 `deleteAppDataOnUninstall: false`，静默参数口径写入 `deploy/clients/README.md`；离线 Win10 x64 VM 实测仍待 P2 验收 |
 | 自助安装引导与批量部署口径 | 无 MDM；仅自助 + 静默参数文档，不随包提供批量脚本；参数口径已落入 `deploy/clients/README.md`，VM 实测后复核 |
 | SmartScreen / Gatekeeper 表现 | P2 / P3 记录，归 #123 取证，自有壳不签名；首开引导附警告绕过图文 |
-| 麒麟 Electron 兼容性（glibc / chromium sandbox / 双架构） | P0 最小应用探针（精确钉 44.7.0；`0.2.2-rc.5` 依赖的白名单已离线确认包含 `44.7.0`）；仍 BLOCKED 则恢复 web 形态 deb 兜底并上报重申 |
-| GitHub Actions 麒麟构建与目标机兼容性（glibc / ABI、沙箱链准入） | P4 实测；不兼容时降级基础镜像 / 容器重试，仍败触发 web 兜底 |
+| 麒麟 Electron 兼容性（glibc / chromium sandbox / 双架构） | P0 最小应用探针（精确钉 44.7.0；`0.2.2-rc.5` 依赖的白名单已离线确认包含 `44.7.0`）；仍 BLOCKED 则按阻塞上报并请用户重申（2026-12-09 起无 Web 形态兜底） |
+| GitHub Actions 麒麟构建与目标机兼容性（glibc / ABI、沙箱链准入） | P4 实测；不兼容时降级基础镜像 / 容器重试，仍败按阻塞上报（2026-12-09 起无 Web 形态兜底） |
 | 企业真实终端验收 | 全部归 #123 按目标环境独立验收 |
 | 内置运行时在 `web` profile 下的接入方式 | 已有 mac 本机结论（2026-11-26，见 §3 #9）；复跑用 `scripts/probe/run-primary-runtime-probe.mjs` |
 | 内置运行时的 Windows / Linux 载荷、体积与随包许可 | P2 / P4：两平台载荷由 CI 原生运行器暂存并检查，未在目标机运行；压缩后的体积增量未测；2026-12-01 负责人裁决许可与声明文件不随包，再分发许可对保留许可文本的要求因此未满足，书面结论仍未出；Windows 载荷另把标准库打成归档并在原地使用（见[验证记录](<../design/verification/desktop-primary-runtime.md>)） |
 | 自承载 Node 下的凭据存储（`node:sqlite`） | macOS 本机已证实可写与入库；Windows x64 实机（2026-11-26，v0.1.17）安装器结论显示客户端密钥已写入本机凭据库，仅一台、未独立复核；Linux 实机仍待验证，不可用则方案重新设计 |
-| Windows / Linux 自承载与五目标原生依赖预编译 | P0 探针（macOS 已实测自承载）；Windows x64 实机（2026-11-26，v0.1.17）安装器一段的内嵌启动已走通，web profile 60 秒内未就绪（`START_TIMEOUT`），根因待该机器的下一次首启日志（壳已记录服务输出，见 §4.2 的 2026-11-27 条目）；Linux 未实测；按平台回退路线 B |
+| Windows / Linux 自承载与五目标原生依赖预编译 | P0 探针（macOS 已实测自承载）；Windows x64 实机（2026-11-26，v0.1.17）安装器一段的内嵌启动已走通，web profile 60 秒内未就绪（`START_TIMEOUT`），根因待该机器的下一次首启日志（壳已记录服务输出，见 §4.2 的 2026-11-27 条目）；Linux 未实测；路线 B 已退役，不可行的平台按阻塞上报 |
 | `web` profile 并发（终端 CLI 与壳） | 已关闭：壳改用独占 profile `heluo-desktop`（2026-11-26） |
 | 独占 profile `heluo-desktop` 与固定端口的真机表现（含自定义 profile 经内嵌运行时从 web 模板创建、窗口的本地状态跨启动保留） | 目前只有离线用例；mac `--dir` 构建与 Windows 首启在壳上重跑 |
 | 同一会话被壳与终端 `dsh web` 同时打开时的行为 | 实机验证；决定是否需要提示或保护 |
