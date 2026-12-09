@@ -19,6 +19,8 @@ import { createInstallationManager } from '../lib/installations.js';
 import { createInstallOperations } from '../lib/install-operations.js';
 import { createNacosClient } from '../lib/nacos.js';
 import { fakeNacos, nacosConfig, useNacosEnvironment } from './fixtures/nacos.mjs';
+import { bareEnglishLabels, modelFacingText } from './fixtures/ui-labels.mjs';
+import { UI_LABEL_RULE, uiLabel } from '../lib/ui-labels.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -421,4 +423,36 @@ test('installActionTools 串行注册、冲突回滚与卸载清理', () => {
   for (const def of registered.values()) assert.equal(def.isConcurrencySafe(), false);
   cleanup();
   assert.equal(registered.size, 0);
+});
+
+// 缺陷回归：安装、启停等写操作的描述只写了英文界面名，模型在中文回答里会让用户去「Skills Manager 页面」。
+// 描述必须按界面实际显示的名称指路：英文名只以「中文名」(英文名) 的形式出现。
+test('写操作工具的描述按界面显示的名称指路', () => {
+  const registered = new Map();
+  installActionTools(
+    {
+      tools: { register(def) { registered.set(def.name, def); return () => {}; } },
+      effect(fn) { fn(); },
+      logger: { warn() {} },
+    },
+    {
+      local: {},
+      nacos: {},
+      installations: {},
+      operations: { enqueue: fn => fn(), signal: new AbortController().signal },
+      providers: { getPresetRootsCached: async () => [], afterWrite() {} },
+    },
+  );
+  assert.equal(registered.size, ACTION_TOOL_NAMES.length);
+  const text = name => modelFacingText(registered.get(name));
+  for (const name of ACTION_TOOL_NAMES) {
+    assert.equal(bareEnglishLabels(text(name)), 0, `${name} names an interface location only in English`);
+    assert.ok(text(name).includes(UI_LABEL_RULE), `${name} tells the model to keep the displayed labels`);
+  }
+  for (const key of ['discover', 'repositories', 'global', 'project']) {
+    assert.ok(text('skills_install').includes(uiLabel(key)), `install names the ${key} location`);
+  }
+  assert.ok(text('skills_toggle').includes(uiLabel('page')));
+  assert.ok(text('skills_uninstall').includes(uiLabel('trash')));
+  assert.ok(text('skills_update').includes(uiLabel('repositories')));
 });

@@ -1,5 +1,6 @@
 import { isExpectedOperationError, operationRejection } from "./operation-errors.js";
 import { activeSessionCwds, activeSessionPreset, registeredWorkspacePaths } from "./workspace-scope.js";
+import { UI_LABEL_RULE, uiLabel } from "./ui-labels.js";
 const ACTION_TOOL_NAMES = [
   "skills_install",
   "skills_toggle",
@@ -225,10 +226,10 @@ function actionRowMeta(tool, value) {
     ...typeof value.detail === "string" ? { detail: value.detail } : {}
   };
 }
-const INSTALL_DESCRIPTION = "Download and install a skill from the enterprise skill library (Nacos) or a subscribed Git skill repository into DSH global skills or a registered project. Always asks the user for explicit confirmation via a host confirmation card with three choices (install & enable, install disabled, or cancel). Never call this without the user asking to install or download a skill; use exact identifiers from skills_search.";
-const TOGGLE_DESCRIPTION = "Enable or disable a local skill in the Skills Manager. Always asks the user for explicit confirmation via a host confirmation card before changing state. Use exact skill name and source key from skills_search when multiple copies exist.";
-const UNINSTALL_DESCRIPTION = "Uninstall a mutable local skill or tracked Git repository skill copy by moving it to the Skills Manager Trash (recoverable; never permanently deletes). Refuses read-only external agent sources (Codex, Claude Code, etc.) and external directory links. Always asks the user for explicit confirmation via a host confirmation card.";
-const UPDATE_DESCRIPTION = "Update or rollback a tracked Git repository skill installation. Generates a file diff preview first and displays the added/modified/removed summary (plus local-modification backup warning if applicable) in a host confirmation card before replacing files.";
+const INSTALL_DESCRIPTION = `Download and install a skill from the enterprise skill library (Nacos, the ${uiLabel("discover")} tab) or a subscribed Git skill repository (the ${uiLabel("repositories")} tab) into DSH global skills (the ${uiLabel("global")} tab) or a registered project (the ${uiLabel("project")} tab). Always asks the user for explicit confirmation via a host confirmation card with three choices (install & enable, install disabled, or cancel). Never call this without the user asking to install or download a skill; use exact identifiers from skills_search. ${UI_LABEL_RULE}`;
+const TOGGLE_DESCRIPTION = `Enable or disable a local skill managed by the ${uiLabel("page")} page. Always asks the user for explicit confirmation via a host confirmation card before changing state. Use exact skill name and source key from skills_search when multiple copies exist. ${UI_LABEL_RULE}`;
+const UNINSTALL_DESCRIPTION = `Uninstall a mutable local skill or tracked Git repository skill copy by moving it to the ${uiLabel("trash")} tab of the ${uiLabel("page")} page (recoverable; never permanently deletes). Refuses read-only external agent sources (Codex, Claude Code, etc.) and external directory links. Always asks the user for explicit confirmation via a host confirmation card. ${UI_LABEL_RULE}`;
+const UPDATE_DESCRIPTION = `Update or rollback a tracked Git repository skill installation (a copy installed from the ${uiLabel("repositories")} tab). Generates a file diff preview first and displays the added/modified/removed summary (plus local-modification backup warning if applicable) in a host confirmation card before replacing files. ${UI_LABEL_RULE}`;
 function buildActionTools(ctx, ports, options) {
   const confirm = createConfirmGateway(ctx, ports.confirmTimeoutMs);
   const log = ports.log ?? (() => {
