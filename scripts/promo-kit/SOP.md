@@ -66,8 +66,16 @@
    python3 scripts/promo-kit/sync_audio_srt.py output/<slug>/project.json
    ```
 
-### Phase 4：Apple Keynote / VisionOS 级本地场景精绘（10 条防坑铁律）
-编写项目专属 `output/<slug>/scripts/render_scenes.py` 时，直接 `from promo_kit import ...`，共享物料从 `promo_kit.assets` 读取（如 `OUTRO_FAMILY_PNG`、`BGM_TRACK`），严格遵守以下 10 条血泪规范：
+### Phase 4：HyperFrames + Pillow 双引擎场景精绘（10 条防坑铁律）
+UI/动效/数据类分镜**优先采用 HyperFrames 混合工作流**（`scripts/promo-kit/hf-template/` + `scripts/promo-kit/render_hf.sh`），静态封面、尾板叠加或纯像素合成可继续使用 `promo_kit`：
+- **HyperFrames 优先路径**：复制 `scripts/promo-kit/hf-template/` 至 `output/<slug>/hf/`，直接复用 `styles/tokens.css`（瓷白画布、真 `backdrop-filter` 毛玻璃、`PingFang SC`/`Menlo` 无豆腐块字体栈、底部字幕安全区留白）与 `data-motion-blur="on"` + GSAP 时间轴；需要 1:1 还原真实 Web/桌面前端页面时，可用 `hyperframes capture --local-file` 直接抓取前端原型转化为可编辑组件；需要音乐卡点时，用 `bash scripts/promo-kit/render_hf.sh --beats scripts/promo-kit/assets/blueprints-of-ambition.m4a` 提取节拍点 JSON。渲染与门禁一键完成：
+  ```bash
+  bash scripts/promo-kit/render_hf.sh output/<slug>/hf output/<slug>/clips/<scene_id>.mp4
+  ```
+  该脚本会在渲染前自动执行 `hyperframes check --at-transitions`（拦截布局溢出、转场瞬态重叠、WCAG 对比度及死屏问题），并以 `1920×1080@30fps` 输出与 `build_master.sh` 100% 兼容的分镜 MP4。
+- **Pillow 兜底路径**：编写 `output/<slug>/scripts/render_scenes.py` 时，直接 `from promo_kit import ...`，共享物料从 `promo_kit.assets` 读取（如 `OUTRO_FAMILY_PNG`、`BGM_TRACK`）。
+
+无论采用哪种渲染引擎，均须严格遵守以下 10 条血泪规范：
 
 1. **1:1 真实宿主客户端 UX/UI 还原**：
    - 严禁凭空编造通用多 Tab 仪表盘外壳；绘制产品页面分镜前必须先对照真实客户端及姊妹片参考帧，1:1 还原 **小原 Work** 桌面端真实布局（顶部居中标题 `小原 Work（XiaoYuan Work）` 与右上 `● 企业 IAM · 零信任在线`、左侧 `小原 Work +AI` 侧栏 + `工作会话` 蓝色激活指示 + `系统与能力` 入口 + 底部员工账号栏、中央对话流与底部真实输入栏、右侧滑出式功能抽屉）。

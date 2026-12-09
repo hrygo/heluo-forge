@@ -1,0 +1,11 @@
+{
+  "name": "xiaoyuan-work-promo-hf",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "hyperframes preview",
+    "check": "hyperframes check --at-transitions",
+    "render": "hyperframes render --fps 30 -o out.mp4",
+    "snapshot": "hyperframes snapshot"
+  }
+}
