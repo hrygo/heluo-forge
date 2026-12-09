@@ -252,6 +252,60 @@ Windows、麒麟和 macOS 的运行时、系统库、浏览器、Secret Service�
 { zone: null, source: 'invalid', entries: null }
 ```
 
+**插件怎样拿到结论**：插件不读上面任何文件。安装器运行时插件还没有启动，两者不直接通信；结论由企业底座经宿主的服务机制交给插件，分三步。
+
+1. **底座登记**。企业底座挂载时读取 profile 根的区域记录，把结论放进一个对象，以 `forgeEnterpriseBase` 为名登记为服务（`packages/forge-enterprise-bundle/src/base.mjs`）。装配门不通过时底座不登记，依赖它的插件也就不加载。
+
+```js
+const status = Object.freeze({ ...selected, network: readNetworkZone(ctx.profileContext.dir) });
+ctx.provide(BASE_SERVICE, status);   // BASE_SERVICE 即 'forgeEnterpriseBase'
+ctx.provide(`${BASE_SERVICE}@${status.version}`, status);
+```
+
+2. **插件声明依赖**。插件在自己的 `cordis.patch.yml` 里声明需要这项服务。宿主据此等底座登记之后才加载插件，底座撤销服务时停止挂载它，所以插件启动时结论已经在。下面是 DevOps 插件的声明：
+
+```yaml
+# 本层由已选中的企业底座约束，底座服务不可用时不加载子行。
+- insert:
+    - id: heluo-devops-gate
+      name: cordis:group
+      group: true
+      inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }
+      config:
+        - id: forge-devops
+          name: '@heluo/forge-plugin-devops'
+          config: {}
+```
+
+3. **插件取用**。插件在入口函数里按名字取回同一个对象，读它的 `network`，再按自己的需要使用：DevOps 插件把 `entries[zone]` 作为 dop 的地址，工作台把同一个值作为 `apiBaseUrl`。
+
+```js
+// packages/forge-plugin-devops/src/index.mjs
+const networkOf = (base) => (base !== null && typeof base === 'object' ? base.network ?? null : null);
+const networkZoneOf = (source) => networkOf(typeof source?.get === 'function' ? source.get(BASE_SERVICE) : null);
+let network = networkZoneOf(ctx);   // BASE_SERVICE 即 'forgeEnterpriseBase'；得到 { zone, source, entries }
+```
+
+底座晚于插件就绪或被撤回时，插件用 `ctx.inject` 订阅这项服务：底座登记时回调拿到新值，回调返回的函数在撤回时执行。
+
+```js
+// packages/forge-plugin-devops/src/index.mjs，省略错误降级分支
+ctx.inject([BASE_SERVICE], (scope) => {
+  const next = networkOf(scope.forgeEnterpriseBase);
+  if (next !== network) {
+    network = next;
+    syncFaces({ rebuild: true });   // 底座公布：接上区域入口
+  }
+  return () => {
+    if (network !== next) return;
+    network = null;
+    syncFaces({ rebuild: true });   // 撤回：回到不带区域入口的配置
+  };
+});
+```
+
+需要区域结论的新插件照这三步做：声明对底座的依赖并在 `cordis.patch.yml` 里 `inject`，在入口函数里读 `network`，用 `ctx.inject` 跟进变化；安装器与底座不需要改动。只运行在单一网络的扩展另在 `desktop-extensions.json` 里声明 `networkZones`，由安装期裁剪决定它装不装。
+
 **各方的读法**：
 
 - **安装器**（`node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <名> [--network-zone <dev|office>] [--dry-run] [--json]`）：先按 `SHA256SUMS` 核对判定规则，再确定区域。profile 里已有记录且入口与规则一致时沿用；给了 `--network-zone` 时直接采用；否则探测两个入口，恰好一个返回 200 即取该区域，其余情况转交互提示，仍无结论时以 `NETWORK_ZONE_UNDETERMINED` 退出（退出码 1），此时没有安装任何插件，也不写 profile。区域确定后读取清单各扩展条目的 `networkZones`，把不适用当前区域的扩展从本次写入中去掉，随后安装底座与研发套件、写入扩展，成功后写区域记录。`--json` 的结果带 `networkZone` 字段；探测明细以 `http-200`、`http-<状态码>`、`timeout`、`dns`、`tcp`、`error` 等取值描述每个入口。
@@ -259,7 +313,7 @@ Windows、麒麟和 macOS 的运行时、系统库、浏览器、Secret Service�
 - **企业底座**：挂载时读取 profile 根的区域记录并公布快照，不探测、不改写。改写记录文件后须重载 profile 才生效。
 - **`@heluo/forge-plugin-devops`**：自身配置合并后 `dopEndpoint` 仍没有值时，取快照里当前区域的入口，调用 dop 时追加 `--api-endpoint <入口>`；配置或环境变量已给出地址时原样保留。底座公布或撤回区域时重建读面。传入的入口是否被 dop 采用须核验 CLI 版本（[DevOps 接入详细设计 §5](../design/plugins/forge-devops.md#5-接口与配置)）。
 - **`@heluo/forge-plugin-devops-workbench`**：本机连接配置、插件配置与环境变量都没有给出地址时，取当前区域的入口作为生效地址，`configSource` 记为 `network-zone`；`GET /api/forge-devops-workbench/config` 同时回报 `configSource` 与 `networkZone`（[工作台契约](../contracts/devops-workbench-contract.md)）。
-- **CLI、工具与后台任务**：不读上述任何文件。需要区域或入口时由所在插件的 Host 侧读取 `forgeEnterpriseBase.network`，再把结果传给命令行，例如上面的 `--api-endpoint`。
+- **CLI、工具与后台任务**：不读上述任何文件。需要区域或入口时由所在插件的 Host 侧按上面的取法读 `forgeEnterpriseBase.network`，再把结果传给命令行，例如 `--api-endpoint`。
 
 **场景示例**沿用上面的员工包：
 
