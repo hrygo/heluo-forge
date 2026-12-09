@@ -27,7 +27,7 @@ import {
   manifestDigestOf,
   writeFirstRunMarker,
 } from '../services/forge-desktop/src/first-run.mjs';
-import { readDiagnosisTarget } from '../services/forge-desktop/src/iam-probe.mjs';
+import { readDiagnosisTarget } from '../services/forge-desktop/src/diagnostic.mjs';
 import { embeddedExec, embeddedScriptExec } from '../services/forge-desktop/src/process.mjs';
 import { fakeCliLaunchers, fakePublicBuilder, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 

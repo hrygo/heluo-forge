@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
-import { probeIam, readDiagnosisTarget } from '../src/iam-probe.mjs';
+import { probeIam } from '../src/iam-probe.mjs';
 
 function fakeSocket({ event = 'connect', error } = {}) {
   return () => {
@@ -19,23 +19,6 @@ function fakeSocket({ event = 'connect', error } = {}) {
     return socket;
   };
 }
-
-test('readDiagnosisTarget reads the configured endpoint from a Discovery failure', () => {
-  assert.deepEqual(readDiagnosisTarget({
-    reason: 'init: 读取 IAM Discovery 失败（fetch failed）：https://iam.corp.example/oidc/.well-known/openid-configuration',
-  }), { url: 'https://iam.corp.example/oidc/.well-known/openid-configuration' });
-  assert.deepEqual(readDiagnosisTarget({
-    reason: 'init: IAM Discovery 返回 HTTP 503：http://iam.corp.example:8080/oidc/.well-known/openid-configuration',
-  }), { url: 'http://iam.corp.example:8080/oidc/.well-known/openid-configuration' });
-});
-
-test('readDiagnosisTarget rejects missing, unsupported, or credential-bearing endpoints', () => {
-  assert.equal(readDiagnosisTarget(), null);
-  assert.equal(readDiagnosisTarget({ reason: 'init: 没有网址的失败原因' }), null);
-  assert.equal(readDiagnosisTarget({ reason: 'init: 读取 IAM Discovery 失败（unsupported URL）：file:///example' }), null);
-  const withUserinfo = ['https://', 'demo', ':value', '@iam.corp.example/.well-known/openid-configuration'].join('');
-  assert.equal(readDiagnosisTarget({ reason: `init: 读取 IAM Discovery 失败（invalid URL）：${withUserinfo}` }), null);
-});
 
 test('probeIam: DNS failure marks tcp/http as skipped and returns DNS hint', async () => {
   let tcpCalled = false;

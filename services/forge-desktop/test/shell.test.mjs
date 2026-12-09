@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import { registerHooks, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
@@ -19,6 +19,10 @@ import { ShellError } from '../src/errors.mjs';
 import { verifyInstalledFoundation } from '../../../scripts/init-enterprise-plugin.mjs';
 import { beginCliUpdate } from '../../../scripts/lib/cli-registration.mjs';
 import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, readFirstRunMarker, verifyProfileForWorkspace, writeFirstRunMarker } from '../src/first-run.mjs';
+// `shell.mjs` loads the sign-in when it is first asked for. These cases start from it already
+// loaded, so that a click opens its window within a turn; an ask that finds it missing is
+// covered by the cases that hold its loading back.
+import '../src/iam-login.mjs';
 import { probeIam } from '../src/iam-probe.mjs';
 import { LOG_LEVELS, createShellLog, shellLogFileName } from '../src/log.mjs';
 import { createRuntime } from '../src/runtime.mjs';
@@ -540,7 +544,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -569,6 +573,9 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     loginPathVerified,
     loginPath,
     ...(resolveEnv === undefined ? { env: { PATH: '/usr/bin' } } : { resolveEnv }),
+    ...(envSource === undefined ? {} : { envSource }),
+    ...(refreshEnv === undefined ? {} : { refreshEnv }),
+    ...(envRefreshDelayMs === undefined ? {} : { envRefreshDelayMs }),
     exec,
     scriptExec,
     loadInstaller: loadInstaller ?? (() => asInstallerModule(installer ?? (async (input) => {
@@ -1245,6 +1252,7 @@ test('desktop IAM cancel stays single-flight until the Host answers, then the ne
   await fx.shell.outcome;
   const workspace = fx.windows[0].page.webContents;
   iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  await tick();
   const modal = fx.windows[1];
   const toolbar = modal.webContents.loads[0];
   assert.match(decodeURIComponent(toolbar), /取消登录/u);
@@ -2741,11 +2749,12 @@ test('the log follows the shell from start to leave — the first run, the runti
   const [timingLevel, , timing] = fx.entries[timingAt];
   assert.equal(timingLevel, 'info', 'told at the default level: a slow start is measured without a debug switch');
   assert.equal(timing.outcome, 'loaded');
-  for (const stage of ['bootMs', 'envMs', 'firstRunMs', 'runtimeMs', 'loadMs']) {
+  for (const stage of ['bootMs', 'windowReadyMs', 'envMs', 'firstRunMs', 'runtimeMs', 'loadMs']) {
     assert.equal(Number.isInteger(timing[stage]), true, `${stage} is told in whole milliseconds`);
   }
   assert.equal(timing.verifyMs, undefined, 'no verifier was wired, so no check is timed');
   assert.equal(timing.updateCheckMs, undefined, 'no updater was wired, so no check is timed');
+  assert.equal(timing.envSource, undefined, 'nothing was wired to say where the login shell\u2019s part of the environment came from, so nothing is said');
   assert.deepEqual(told(fx).filter((line) => !line.includes('startup.timing')), [
     'info app.start {"version":"0.1.0","platform":"linux","chrome":"system","dsh":"0.2.2-rc.5"}',
     'info window.status {"state":"initializing"}',
@@ -5396,6 +5405,7 @@ test('a daily launch begins the update check with the window, checks the profile
   assert.equal(toldOf(daily, 'startup.timing').length, 1);
   const timing = JSON.parse(toldOf(daily, 'startup.timing')[0].slice('info startup.timing '.length));
   assert.equal(timing.outcome, 'loaded');
+  assert.equal(Number.isInteger(timing.windowReadyMs), true, 'the moment the window was first shown is told');
   assert.equal(Number.isInteger(timing.verifyMs), true, 'the profile check is timed');
   assert.equal(Number.isInteger(timing.updateCheckMs), true, 'the update check is timed');
   assert.equal(timing.firstRunMs, undefined, 'no first run ran');
@@ -5734,4 +5744,240 @@ test('powerMonitor keeps healthy workspace undisturbed, recovers dead service wi
   assert.ok(toldOf(fx, 'app.quit').some((line) => line.includes('"reason":"os-shutdown"')));
   assert.equal(fx.electron.powerMonitor.listenerCount('resume'), 0);
   assert.equal(fx.electron.powerMonitor.listenerCount('shutdown'), 0);
+});
+
+/** The startup timing line of `fx`, read as its fields. */
+const timingOf = (fx) => JSON.parse(toldOf(fx, 'startup.timing')[0].slice('info startup.timing '.length));
+
+/** Up to a second of short waits for `ready`; what is true then is for the caller to assert. */
+async function settled(ready) {
+  for (let waits = 0; !ready() && waits < 200; waits += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+}
+
+/** A desktop after its first run whose start used the kept answer of the login shell, and that can be asked again. */
+async function keptAnswerDesktop(t, { refreshEnv, envSource = () => 'cache', envRefreshDelayMs, resolveEnv, loginPath } = {}) {
+  const setup = await initializedDesktop(t);
+  const repairs = [];
+  const installer = {
+    CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+    runInit: async () => assert.fail('a daily start must not run the installer'),
+    repairCli: async (input) => {
+      repairs.push(input);
+      return { status: 'path-manual', commandPath: join(setup.root, 'bin', 'heluo-forge') };
+    },
+  };
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    resolveEnv: resolveEnv ?? (async () => ({ PATH: '/usr/bin', DSH_HOME: setup.root })),
+    envSource, refreshEnv, envRefreshDelayMs,
+    loginPathVerified: () => true, loginPath,
+    loadInstaller: async () => installer,
+  });
+  return { ...setup, fx, installer, repairs };
+}
+
+const repairAction = (fx) => fx.trays[0].menu.find(({ label }) => label?.startsWith('修复命令行工具'));
+
+test('the timing line says where the login shell\u2019s part of the environment came from, and says nothing where there is none', async (t) => {
+  const setup = await initializedDesktop(t);
+  for (const [source, told] of [['cache', 'cache'], ['live', 'live'], ['fallback', 'fallback'], [null, undefined]]) {
+    const fx = world(t, {
+      assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, envSource: () => source,
+    });
+    assert.equal((await fx.shell.outcome).started, true);
+    const timing = timingOf(fx);
+    assert.equal(timing.envSource, told);
+    assert.equal(Number.isInteger(timing.windowReadyMs), true, 'the window was shown before the workspace loaded, and that moment is told');
+  }
+});
+
+test('a start that used the kept answer of the login shell asks it again once the workspace is up, a moment later and once', async (t) => {
+  const asked = [];
+  const { fx } = await keptAnswerDesktop(t, {
+    envRefreshDelayMs: 0,
+    refreshEnv: async () => { asked.push(toldOf(fx, 'workspace.loaded').length); return { PATH: '/usr/bin:/later/bin' }; },
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.deepEqual(asked, [], 'not before the moment has passed');
+  await settled(() => asked.length > 0);
+  assert.deepEqual(asked, [1], 'asked after the workspace has loaded');
+  await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+  assert.equal(asked.length, 1, 'once a start');
+});
+
+test('a start that asked the login shell itself, or got no answer, asks nothing again', async (t) => {
+  for (const source of ['live', 'fallback', null]) {
+    let asked = 0;
+    const { fx } = await keptAnswerDesktop(t, { envSource: () => source, envRefreshDelayMs: 0, refreshEnv: async () => { asked += 1; return {}; } });
+    assert.equal((await fx.shell.outcome).started, true);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    assert.equal(asked, 0, `${source}: the answer of this start is as new as there is`);
+  }
+});
+
+test('leaving before the moment drops the asking: the login shell is not asked on the way out', async (t) => {
+  let asked = 0;
+  const { fx } = await keptAnswerDesktop(t, { envRefreshDelayMs: 20, refreshEnv: async () => { asked += 1; return {}; } });
+  assert.equal((await fx.shell.outcome).started, true);
+  fx.trays[0].menu.find(({ label }) => label === '退出').click();
+  await tick();
+  fx.processes[0].exit({ code: 0, signal: 'SIGTERM' });
+  await tick();
+  await tick();
+  assert.equal(fx.log.includes('quit'), true);
+  await new Promise((resolveWait) => setTimeout(resolveWait, 80));
+  assert.equal(asked, 0);
+});
+
+test('a repair asked for while the login shell is being asked again waits for that asking and takes its answer', async (t) => {
+  const answer = Promise.withResolvers();
+  const started = { PATH: '/usr/bin' };
+  const fresh = { PATH: '/opt/tools/bin:/usr/bin' };
+  let asked = 0;
+  const { fx, repairs } = await keptAnswerDesktop(t, {
+    envRefreshDelayMs: 0,
+    refreshEnv: () => { asked += 1; return answer.promise; },
+    resolveEnv: async () => started,
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  await settled(() => asked > 0);
+  assert.equal(asked, 1, 'asked again once the workspace is up');
+  repairAction(fx).click();
+  await tick();
+  await tick();
+  assert.equal(asked, 1, 'the repair does not ask a second time');
+  assert.equal(repairs.length, 1, 'and it waits for the asking under way');
+  answer.resolve(fresh);
+  await tick();
+  await tick();
+  await tick();
+  assert.deepEqual(repairs.map(({ env }) => env), [started, fresh], 'the repair is given what the shell said');
+});
+
+test('a repair the user asks for hears the login shell again; the reconciliation beside a start keeps to the answer of the start', async (t) => {
+  const started = { PATH: '/usr/bin', DSH_HOME: 'kept' };
+  const fresh = { PATH: '/opt/tools/bin:/usr/bin', DSH_HOME: 'kept' };
+  let asked = 0;
+  const { fx, installer, repairs } = await keptAnswerDesktop(t, {
+    refreshEnv: async () => { asked += 1; return fresh; },
+    resolveEnv: async () => started,
+    // What the entry knows of the terminal PATH follows what the shell last said.
+    loginPath: () => (asked === 0 ? '/usr/bin' : '/opt/tools/bin:/usr/bin'),
+  });
+  installer.CAPABILITIES.push('login-path');
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.deepEqual(repairs.map(({ env }) => env), [started], 'the start reconciles with the environment it began with');
+  assert.equal(repairs[0].loginPath, '/usr/bin');
+  assert.equal(asked, 0, 'and asks nothing for it');
+  repairAction(fx).click();
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(asked, 1);
+  assert.equal(repairs.length, 2);
+  assert.equal(repairs[1].env, fresh, 'the repair is made for the terminal as it is now');
+  assert.equal(repairs[1].loginPath, '/opt/tools/bin:/usr/bin');
+});
+
+const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+const urlOf = (name) => pathToFileURL(join(SRC, name)).href;
+let heldCopies = 0;
+
+/**
+ * A copy of the sign-in module that the shell is made to load in place of the
+ * real one. Whole, it holds its own loading until `release` is called, so that
+ * an ask made before the module is there can be seen and let go; broken, it
+ * cannot be loaded at all, until `mend` is called.
+ */
+function heldSignIn(t, { broken = false } = {}) {
+  const gate = `__heluoReleaseSignIn${++heldCopies}`;
+  const directory = temp(t);
+  const held = pathToFileURL(join(directory, 'iam-login.mjs')).href;
+  const unloadable = pathToFileURL(join(directory, 'iam-login-unloadable.mjs')).href;
+  writeFileSync(join(directory, 'iam-login.mjs'), `await new Promise((release) => { globalThis.${gate} = release; });\n${readFileSync(join(SRC, 'iam-login.mjs'), 'utf8')}`);
+  writeFileSync(join(directory, 'iam-login-unloadable.mjs'), 'export const broken = ;\n');
+  let failing = broken;
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      // The sign-in as the shell asks for it is the copy; what the copy asks of its neighbours is the real thing.
+      if (specifier === './iam-login.mjs' && context.parentURL === urlOf('shell.mjs')) return { url: failing ? unloadable : held, shortCircuit: true };
+      if ([held, unloadable].includes(context.parentURL) && specifier.startsWith('.')) return { url: urlOf(specifier), shortCircuit: true };
+      return nextResolve(specifier, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  return { release: () => globalThis[gate]?.(), mend: () => { failing = false; } };
+}
+
+test('the sign-in is loaded when it is first asked for: two asks while it loads open one window', async (t) => {
+  const held = heldSignIn(t);
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const workspace = fx.windows[0].page.webContents;
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin), true);
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin), true, 'a second ask is intercepted while the first is on its way');
+  await tick();
+  assert.equal(fx.windows.length, 1, 'no window before the module is there');
+  assert.deepEqual(iam.requests, []);
+  held.release();
+  await tick();
+  await tick();
+  assert.equal(fx.windows.length, 2, 'one window for the two asks');
+  assert.equal(toldOf(fx, 'iam.login').filter((line) => line.includes('"event":"open"')).length, 1);
+  assert.equal(iam.requests.length, 1, 'and one request to the Host');
+});
+
+test('an ask for the sign-in cancelled while its module is still loading opens nothing', async (t) => {
+  const held = heldSignIn(t);
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  assert.equal((await fx.shell.outcome).started, true);
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  // The window is closed before the module is there.
+  fx.windows[0].close();
+  held.release();
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(fx.windows.length, 1);
+  assert.deepEqual(iam.requests, [], 'the Host was not asked to sign anybody in');
+  assert.deepEqual(toldOf(fx, 'iam.login'), []);
+});
+
+test('a sign-in module that cannot be loaded is told by one line and opens nothing', async (t) => {
+  heldSignIn(t, { broken: true });
+  const fx = world(t, { electron: { iamFetch: iamFetchFixture().fetch } });
+  assert.equal((await fx.shell.outcome).started, true);
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  await tick();
+  assert.equal(fx.windows.length, 1);
+  assert.equal(toldOf(fx, 'iam.login-load-failed').length, 1);
+  assert.equal(fx.windows[0].destroyed, false, 'the workspace is left as it is');
+});
+
+test('a sign-in module that could not be loaded is loaded again by the next ask', async (t) => {
+  const held = heldSignIn(t, { broken: true });
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const workspace = fx.windows[0].page.webContents;
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  await tick();
+  await tick();
+  assert.equal(fx.windows.length, 1);
+  assert.equal(toldOf(fx, 'iam.login-load-failed').length, 1);
+  // The module can be had now; it is the next ask that loads it.
+  held.mend();
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  await tick();
+  assert.equal(fx.windows.length, 1, 'the window still waits for the module');
+  held.release();
+  await tick();
+  await tick();
+  assert.equal(fx.windows.length, 2, 'and opens once the module is there');
+  assert.equal(iam.requests.length, 1);
+  assert.equal(toldOf(fx, 'iam.login-load-failed').length, 1, 'and nothing more was failed');
 });

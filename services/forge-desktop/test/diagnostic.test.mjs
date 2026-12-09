@@ -25,6 +25,7 @@ import {
   iamLoginRecord,
   installerTimings,
   installerVerdict,
+  readDiagnosisTarget,
   statusQuery,
 } from '../src/diagnostic.mjs';
 
@@ -502,4 +503,21 @@ test('iamLoginRecord: 只记录受控阶段、错误码、HTTP 状态与耗时�
     'HTTP 状态：502',
     '耗时：1235ms',
   ].join('\n'));
+});
+
+test('readDiagnosisTarget reads the configured endpoint from a Discovery failure', () => {
+  assert.deepEqual(readDiagnosisTarget({
+    reason: 'init: 读取 IAM Discovery 失败（fetch failed）：https://iam.corp.example/oidc/.well-known/openid-configuration',
+  }), { url: 'https://iam.corp.example/oidc/.well-known/openid-configuration' });
+  assert.deepEqual(readDiagnosisTarget({
+    reason: 'init: IAM Discovery 返回 HTTP 503：http://iam.corp.example:8080/oidc/.well-known/openid-configuration',
+  }), { url: 'http://iam.corp.example:8080/oidc/.well-known/openid-configuration' });
+});
+
+test('readDiagnosisTarget rejects missing, unsupported, or credential-bearing endpoints', () => {
+  assert.equal(readDiagnosisTarget(), null);
+  assert.equal(readDiagnosisTarget({ reason: 'init: 没有网址的失败原因' }), null);
+  assert.equal(readDiagnosisTarget({ reason: 'init: 读取 IAM Discovery 失败（unsupported URL）：file:///example' }), null);
+  const withUserinfo = ['https://', 'demo', ':value', '@iam.corp.example/.well-known/openid-configuration'].join('');
+  assert.equal(readDiagnosisTarget({ reason: `init: 读取 IAM Discovery 失败（invalid URL）：${withUserinfo}` }), null);
 });

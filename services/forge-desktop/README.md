@@ -52,19 +52,19 @@
 | | `src/primary-runtime.mjs` | 校验随包内置运行时并输出子进程环境变量 `DSH_PRIMARY_RUNTIME` |
 | | `src/pnpm-store.mjs` | 在 profile 目录探测载荷 pnpm 的 store 路径供首启预检，探测失败静默回落 |
 | | `src/process.mjs` | 一次性子命令执行与超时封装；向安装器提供 `dsh` 入口与插件脚本（`embeddedScriptExec`）执行器 |
-| | `src/shell-env.mjs` | 登录 shell 环境合并与子进程环境净化（剥离 Node/Electron 开关及外部 `DSH_PRIMARY_RUNTIME`） |
+| | `src/shell-env.mjs` | 登录 shell 环境合并与子进程环境净化（剥离 Node/Electron 开关及外部 `DSH_PRIMARY_RUNTIME`）；登录 shell 相对图形进程环境的差量及其加密留存，命中时启动不再等待登录 shell |
 | 首启、认证与诊断 | `src/first-run.mjs` | 企业资产发现与完整性校验、首启标记与委托安装器（`init-enterprise-plugin.mjs`）初始化 profile |
-| | `src/diagnostic.mjs` | 失败诊断汇总：安装器结论提取、退出码/信号与标准流尾部截断脱敏、`status.html` 参数拼装 |
-| | `src/iam-probe.mjs` | 对安装器报告的 IAM Discovery 地址依次执行 DNS、端口与 HTTP 连通性诊断 |
-| | `src/iam-login.mjs` | 企业账号独立认证窗口与隔离视图管理（响应视口与重定向边界） |
-| | `src/iam-window-size.mjs` | 认证窗口上次用户尺寸的持久化与工作区边距约束 |
+| | `src/diagnostic.mjs` | 失败诊断汇总：安装器结论提取（含 `IAM_DISCOVERY_FAILED` 原因里的诊断目标）、退出码/信号与标准流尾部截断脱敏、`status.html` 参数拼装 |
+| | `src/iam-probe.mjs` | 对安装器报告的 IAM Discovery 地址依次执行 DNS、端口与 HTTP 连通性诊断；首次运行诊断时加载 |
+| | `src/iam-login.mjs` | 企业账号独立认证窗口与隔离视图管理（响应视口与重定向边界）；工作区首次请求登录时加载 |
+| | `src/iam-window-size.mjs` | 认证窗口上次用户尺寸的持久化与工作区边距约束；随 `iam-login.mjs` 加载 |
 | 窗口、导航与更新 | `src/launch-url.mjs` | 解析 `dsh web: <url>` 行、识别端口冲突；`repeatable` 剥离查询串、片段与 `token=` 值 |
 | | `src/loopback.mjs` | 唯一回环地址判定（仅允许 `http://127.0.0.1:<port>`） |
 | | `src/navigation.mjs` | 导航与新窗口处置（外部 `http(s)` 交系统浏览器，其余与权限请求一律拒绝） |
 | | `src/lifecycle.mjs` | 关窗隐藏、托盘恢复与退出时序判定 |
 | | `src/window-chrome.mjs` | 平台无边框判定、原生控制按钮布局配色，以及向内容页注入顶部拖拽与按钮避让样式 |
-| | `src/updater.mjs` | 内网静态更新源检查、SemVer 比较、下载与哈希校验 |
-| | `src/update-notice-state.mjs` | 更新提示浮层的延迟/版本状态持久化 |
+| | `src/updater.mjs` | 内网静态更新源检查、SemVer 比较、下载与哈希校验；启动读取员工包的更新设置时加载 |
+| | `src/update-notice-state.mjs` | 更新提示浮层的延迟/版本状态持久化；随 `updater.mjs` 加载 |
 | | `src/update-notice-view.mjs` | 更新提示浮层视图（`resources/update.html`）动作分发与隔离加载 |
 | 日志 | `src/log.mjs` | 按天事件日志（`logs/shell-YYYY-MM-DD.log`，0600，保留 7 天）、脱敏规则与未捕获异常处理 |
 
@@ -107,7 +107,8 @@
 
 - **独占 profile 与固定回环端口**：仅监听 `127.0.0.1:30810` 并独占 `heluo-desktop` profile（与终端 `dsh web` 默认 `3080` 可并行，不共用官方 `desktop` profile），窗口 origin 跨启动不变以保留 `localStorage` 草稿与布局；仅与终端共享 `$DSH_HOME` 顶层会话，企业凭据库按 OS 用户目录独立存放。
 - **窗口先行与安全隔离**：首启或初始化失败时先展示本地 `resources/status.html`（无 preload、无外链），托盘支持「重试企业配置」幂等续跑，不在企业补丁装配前暴露未打补丁的默认界面。所有内容视图与认证视图均启用 `contextIsolation` + `sandbox`、禁用 `nodeIntegration` 与 preload，权限请求一律拒绝。
-- **启动链路**：窗口与托盘先出现；更新检查随窗口发起、工作台启动前读取结论（命中强制更新不启动工作台；开窗时的答案超过 30 秒即重新请求）；profile 核对与更新检查并行，同一次启动只做一次并保留到工作台门禁；命令行登记与工作台启动并行。每次启动在工作台页面加载或失败后记一行 `startup.timing`（各阶段耗时），安装器的分步耗时写入首启日志。登录 shell 按交互式登录读取（与终端一致），每次尝试至多 5 秒。
+- **启动链路**：窗口与托盘先出现；更新检查随窗口发起、工作台启动前读取结论（命中强制更新不启动工作台；开窗时的答案超过 30 秒即重新请求）；profile 核对与更新检查并行，同一次启动只做一次并保留到工作台门禁；命令行登记与工作台启动并行。每次启动在工作台页面加载或失败后记一行 `startup.timing`（各阶段耗时，以及窗口首次显示的时刻 `windowReadyMs`）。登录 shell 按交互式登录读取（与终端一致），每次尝试至多 5 秒；它的答案加密留存给下一次启动（见下一条），`startup.timing` 的 `envSource` 记下本次用的是留存答案（`cache`）、本次询问（`live`）还是沿用图形进程环境（`fallback`）。企业登录、IAM 连通性诊断与升级模块在首次用到时才加载，开窗之前不解析。
+- **登录 shell 环境留存**：应用数据目录下的 `shell-env-cache.bin` 与 `shell-env-cache.key`（均 0600）留存登录 shell 相对图形进程环境的差量，整份记录经 AES-256-GCM 加密，任何环境变量都不以明文落盘；密钥与密文同目录，不阻止同账户进程解密。同一 shell 路径、同一主目录、启动文件（zsh 与 bash 的各启动文件）未变且未超过 24 小时才使用；其他 shell 每次实时询问。用了留存答案的启动在工作台加载 5 秒后后台再询问一次，答案只留给下一次启动。用户从托盘「修复命令行工具」时先重新询问登录 shell；`HELUO_DESKTOP_REFRESH_ENV=1` 让本次启动照常询问。
 - **原生无边框与托盘行为**：macOS 与 Windows 隐藏系统标题栏且不设壳自绘标题栏，内容视图铺满窗口，原生窗口控制按钮叠在内容上并由壳注入拖拽区与避让样式（macOS 侧栏上内边距 38px，Windows 顶栏按 `env(titlebar-area-x)` 留空且不小于 144px）；Linux 沿用系统框架。关窗仅隐藏窗口，托盘「退出」直接停服务后退出。
 - **载荷 pnpm 与 store 自愈**：包操作统一经载荷 Node 运行载荷 `bin/pnpm.mjs`；壳先核对安装器 `CAPABILITIES`（缺少 `--pnpm-from-host` 或持久归档能力报 `INSTALLER_CAPABILITY_MISSING`），并通过 `--pnpm-store` 预检 + `--reinstall-on-store-mismatch` 授权清空恢复 store 错配。
 - **密钥入库与明文清理**：安装器经 `embeddedScriptExec` 直接运行 `@heluo/forge-core-iam/bin/heluo-forge.mjs` 写入凭据库并清除匹配摘要的明文密钥；无法核验凭据绑定或旧标记缺消费证据时保留文件并在首启日志提示管理员核对。
@@ -123,6 +124,7 @@
 - **企业环境与合规收口**：真实企业 IAM 与网关联调、带正式品牌配置的员工包验证、同会话在壳与终端 `dsh web` 并行打开行为、固定端口 `30810` 被遗留子进程占用时的 `PORT_CONFLICT` 现场恢复，以及第三方再分发许可书面结论。
 - **桌面壳实机探针补齐**：macOS 上真实工作台页面（非合成页）的红绿灯避让、浅色外观与窗口拖动；状态页「一键诊断」在真实 Electron 壳与企业 IAM 不可达场景的实机取证。
 - **启动耗时的真机对照**：启动链路并行化后首启与日常启动在目标终端的实际耗时（成品包、三平台、企业内网更新源与 IAM）尚无改动前后的对照，目前只有离线用例；取证读事件日志的 `startup.timing` 与首启日志的分步耗时。
+- **登录 shell 环境留存与按需加载的真机表现**：装有 nvm、conda、oh-my-zsh 的机器上命中留存答案时的 `envMs` 前后对照，启动文件之外的变化滞后一次启动的体感，托盘修复重新询问的等待，以及 Windows 冷盘与 Defender 扫描下开窗前解析量的变化。目前只有离线用例与本机探针（命中路径亚毫秒级；本机 Electron 44.7.0 下开窗前整图导入约 6.5ms 降到约 3.3ms，暖盘缓存、未打包运行）。取证读同一台机器连续两次启动的 `startup.timing`（`envMs`、`envSource`、`windowReadyMs`）。
 
 ## 验证
 

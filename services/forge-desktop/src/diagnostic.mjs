@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { repeatable } from './launch-url.mjs';
+import { parseWebTarget } from './navigation.mjs';
 
 /**
  * What the shell tells about a failure, in the two places a person can read:
@@ -257,6 +258,21 @@ export function externalOpenFailed({ at, target, error }) {
     ...(rawCode ? [`错误码：${rawCode}`] : []),
     '说明：系统默认浏览器未能打开外部链接',
   ].join('\n');
+}
+
+const REASON_TARGET = /^init: (?:读取 IAM Discovery 失败（.+）|IAM Discovery 返回 HTTP \d{3})：(https?:\/\/\S+)$/u;
+
+/**
+ * Read the target reported by the installer in its IAM_DISCOVERY_FAILED reason.
+ * The caller admits that verdict only after the employee package was verified.
+ *
+ * @param {{reason?: string|null}} [input]
+ * @returns {{url: string}|null}
+ */
+export function readDiagnosisTarget({ reason } = {}) {
+  const match = typeof reason === 'string' ? REASON_TARGET.exec(reason.trim()) : null;
+  const parsed = match === null ? null : parseWebTarget(match[1]);
+  return parsed === null ? null : { url: parsed.href };
 }
 
 /**
