@@ -407,10 +407,7 @@ function scanCommands(text, depth = 0) {
       // 只输出/转写参数的命令：`echo 'Usage: heluo-forge auth token'` 是文档内容，不是取票。
       continue;
     } else if (isCliToken(executable)) {
-      const authArgs = args[0] === '--session' && (args[1] === 'web' || args[1] === 'desktop')
-        ? args.slice(2)
-        : args;
-      const [command, subcommand] = authArgs.filter((word) => !word.startsWith('-'));
+      const [command, subcommand] = args.filter((word) => !word.startsWith('-'));
       if (command === 'auth' && subcommand === 'token') {
         return { hit: true, executable, reason: 'cli' };
       }
@@ -422,9 +419,9 @@ function scanCommands(text, depth = 0) {
 /**
  * 识别命令型参数里的 CLI 取票调用。
  *
- * 覆盖安装后的 `heluo-forge` / `heluo-forge.exe`、`node …/bin/heluo-forge.mjs`、
- * 前置 `--session web|desktop` 及 `npx`、`env`、
+ * 覆盖安装后的 `heluo-forge` / `heluo-forge.exe`、`node …/bin/heluo-forge.mjs` 及 `npx`、`env`、
  * `sh -c '… heluo-forge auth token'`。不覆盖运行期拼装（`"$(which …)" auth token`）。
+ * 会话选项已随本机 Web 版退役：带 `--session` 的调用被入口按用法错误拒绝，取不到令牌，不按取票调用识别。
  *
  * @param {{name?: string, arguments?: object}} exec
  * @returns {{hit: false} | {hit: true, executable: string, reason: string}}

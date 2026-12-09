@@ -358,6 +358,10 @@ for (const disabledIam of [false, true]) {
 }
 
 
+// The installer serves the desktop app only, so every fixture that hands the
+// profile to it must use the one profile it accepts.
+const heluoDesktop = 'heluo-desktop';
+
 function materializeDelivery(fixture, name, suite = false, destination) {
   const { tarball, manifest } = fixture.bundles[name];
   const directory = destination ?? dirname(tarball);
@@ -433,7 +437,7 @@ test('real offline desktop upgrades and restores a legacy profile after its App 
 });
 
 test('real offline suite lifecycle: a native suite add stays unmanaged and the next installer run pins its members', options, async (t) => {
-  const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [], hostProbe: false });
+  const fixture = setup(t, { profile: heluoDesktop, installedBase: false, selectedBase: false, installed: [], hostProbe: false });
   const release = materializeDelivery(fixture, 'forge-enterprise-bundle');
   const receipt = join(fixture.dir, ENGINEERING_INSTALL_RECORD_FILE);
   const name = '@heluo/forge-engineering-bundle';
@@ -469,7 +473,7 @@ test('real offline suite lifecycle: a native suite add stays unmanaged and the n
 });
 
 test('real offline suite lifecycle: native uninstall is preserved by an automatic paired upgrade', options, async (t) => {
-  const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [], hostProbe: false });
+  const fixture = setup(t, { profile: heluoDesktop, installedBase: false, selectedBase: false, installed: [], hostProbe: false });
   const older = materializeDelivery(fixture, 'older-enterprise');
   const newer = materializeDelivery(fixture, 'forge-enterprise-bundle');
   const oldSuite = materializeDelivery(fixture, 'older-engineering', true);
@@ -555,8 +559,16 @@ async function verifyNativeDesktopIdentity(fixture, dir, registration, receipt) 
     assert.equal(session.signedIn, true);
     assert.deepEqual(session.principal, { issuer, subject });
   };
-  whoami(['--session', 'desktop'], env);
+  // The launcher serves the desktop session only: it needs no selector, and the
+  // option that used to name it is refused as a usage error before anything starts.
+  whoami([], env);
   whoami([], { ...env, HELUO_IAM_DESKTOP: '1', HELUO_FORGE_STORE_DIRECTORY: directory });
+  const refused = spawnSync(layout.commandPath, ['--session', 'desktop', 'auth', 'whoami', '--json'], {
+    env, cwd: fixture.root, encoding: 'utf8', timeout: 10_000,
+  });
+  assert.ifError(refused.error);
+  assert.equal(refused.status, 64);
+  assert.equal(refused.stdout, '');
 }
 
 for (const { name, profile, overlay, installed = [], allowTelemetry = false, disabledIam = false, obstruct = false, busy = false, bound, verifyLocation = false } of [
@@ -673,7 +685,7 @@ for (const { name, profile, overlay, installed = [], allowTelemetry = false, dis
 }
 
 test('real offline v1 installer preserves optional suite state and a named policy audit override through rollback and upgrade', options, async (t) => {
-  const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [] });
+  const fixture = setup(t, { profile: heluoDesktop, installedBase: false, selectedBase: false, installed: [] });
   const { dir, root, profile, env } = fixture;
   const launcher = process.env.DSH_BIN ?? dsh;
   const materialize = (name, suite) => materializeDelivery(fixture, name, suite);

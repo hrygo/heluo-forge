@@ -1,5 +1,7 @@
 // Four public read surfaces over the same SQLite session on the current host.
-// Other operating systems and the Electron host require separate verification.
+// The Host runs in the desktop presentation, the one the desktop shell selects,
+// because the CLI serves that session only (issue #826). Other operating systems
+// require separate verification.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -10,8 +12,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createCredentialStore, createKeychainProvider } from '@heluo/forge-core-credentials-keychain';
-import { BRIDGE_REF } from '../src/bridge.mjs';
-import { SESSION_RECORD_KEY } from '../src/cli-session.mjs';
+import { DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { createIamRoutes } from '../src/routes.mjs';
 import { createIamService } from './support/trusted-service.mjs';
@@ -37,12 +39,12 @@ async function signedInRecord(t) {
     httpTimeoutMs: 5000,
   }).value;
   const credentials = new MemoryCredentials();
-  const service = createIamService(config, { credentials });
+  const service = createIamService(config, { credentials, loginPresentation: 'desktop' });
   t.after(() => service.dispose());
   const started = await service.startSignIn();
   const response = await fetch(started.authorizationUrl, { redirect: 'manual' });
   await service.handleCallback(response.headers.get('location'));
-  return { config, mock, record: await credentials.readRecord(SESSION_RECORD_KEY) };
+  return { config, mock, record: await credentials.readRecord(DESKTOP_GRANT_KEY) };
 }
 
 async function fixture(t, transform = (record) => record) {
@@ -60,9 +62,9 @@ async function fixture(t, transform = (record) => record) {
     if (errors.length) throw new AggregateError(errors, 'matrix fixture cleanup failed');
   });
   const stored = transform(record);
-  if (stored !== undefined) await provider.modifyRecord(SESSION_RECORD_KEY, () => stored);
-  await provider.set(BRIDGE_REF, capability);
-  const service = createIamService(config, { credentials: provider });
+  if (stored !== undefined) await provider.modifyRecord(DESKTOP_GRANT_KEY, () => stored);
+  await provider.set(DESKTOP_BRIDGE_REF, capability);
+  const service = createIamService(config, { credentials: provider, loginPresentation: 'desktop' });
   cleanups.push(() => service.dispose());
   await service.syncFromStore();
   const handler = createIamRoutes(service, {
@@ -303,17 +305,17 @@ test('offline CLI never refreshes an expired token; only Host refreshes for the 
   const f = await fixture(t);
   // Simulate expiration after Host hydration so its background reconciliation
   // cannot race the offline CLI before the assertion.
-  await f.provider.modifyRecord(SESSION_RECORD_KEY, (record) => ({
+  await f.provider.modifyRecord(DESKTOP_GRANT_KEY, (record) => ({
     ...record, payload: { ...record.payload, accessExpiresAt: '2020-01-01T00:00:00.000Z' },
   }));
-  const before = await f.provider.readRecord(SESSION_RECORD_KEY);
+  const before = await f.provider.readRecord(DESKTOP_GRANT_KEY);
   assertCliError(await f.cli(['token', '--json']), 'IAM_REAUTH_REQUIRED', 3);
-  assert.deepEqual(await f.provider.readRecord(SESSION_RECORD_KEY), before);
+  assert.deepEqual(await f.provider.readRecord(DESKTOP_GRANT_KEY), before);
   assert.equal(f.mock.counts.refresh, 0);
 
   const fromBridge = await f.cli(['token'], true);
   assert.equal(fromBridge.code, 0, fromBridge.stderr);
-  const refreshed = await f.provider.readRecord(SESSION_RECORD_KEY);
+  const refreshed = await f.provider.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(f.mock.counts.refresh, 1);
   assert.notEqual(refreshed.payload.accessToken, before.payload.accessToken);
   assert.equal(fromBridge.stdout, `${refreshed.payload.accessToken}\n`);
@@ -332,17 +334,17 @@ test('offline CLI never refreshes an expired token; only Host refreshes for the 
 
 test('an expired JSON string grant is refreshed only by Host through the bridge', async (t) => {
   const f = await fixture(t);
-  await f.provider.modifyRecord(SESSION_RECORD_KEY, (record) => ({
+  await f.provider.modifyRecord(DESKTOP_GRANT_KEY, (record) => ({
     ...record, payload: JSON.stringify({ ...record.payload, accessExpiresAt: '2020-01-01T00:00:00.000Z' }),
   }));
-  const before = await f.provider.readRecord(SESSION_RECORD_KEY);
+  const before = await f.provider.readRecord(DESKTOP_GRANT_KEY);
   assertCliError(await f.cli(['token', '--json']), 'IAM_REAUTH_REQUIRED', 3);
-  assert.deepEqual(await f.provider.readRecord(SESSION_RECORD_KEY), before);
+  assert.deepEqual(await f.provider.readRecord(DESKTOP_GRANT_KEY), before);
   assert.equal(f.mock.counts.refresh, 0);
 
   const bridged = await f.cli(['token'], true);
   assert.equal(bridged.code, 0, bridged.stderr);
-  const after = await f.provider.readRecord(SESSION_RECORD_KEY);
+  const after = await f.provider.readRecord(DESKTOP_GRANT_KEY);
   assert.equal(f.mock.counts.refresh, 1);
   assert.equal(typeof after.payload, 'object');
   assert.notEqual(after.payload.accessToken, JSON.parse(before.payload).accessToken);
