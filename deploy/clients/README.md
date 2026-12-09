@@ -59,7 +59,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 |---|---|---|
 | `<通道>/latest.yml` | Windows 更新清单（版本、文件名、SHA-512、大小） | 桌面应用启动检查更新 |
 | `<通道>/<安装包>.exe` 及 `.exe.blockmap` | 清单指向的 Windows NSIS 安装包与差分更新块映射 | 桌面应用下载更新 |
-| `index.html` | 本版本人工下载页 | 员工浏览器 |
+| `index.html` | 本版本「小原 Work」自包含下载页（含核心功能介绍、Windows `.exe` 下载入口、安装与 SHA-256 校验指引；内联样式与图标，无外部网络依赖） | 员工浏览器 |
 | `SHA256SUMS` | 包内全部文件的 SHA-256 校验清单 | 部署与下载核验 |
 
 - 通道名取自员工包更新配置（缺省 `stable`）；无更新源配置时不建通道目录，Windows EXE 安装包与 `.blockmap` 归入 `v<版本>/`。

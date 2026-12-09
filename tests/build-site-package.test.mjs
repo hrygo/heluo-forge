@@ -183,11 +183,17 @@ test('离线组装：解压即站点——安装包在更新源目录、其余�
     assert.equal(digest, sha256(site.get(path)), `${path} digest`);
   }
 
-  // The page links to every file a person downloads, and to the checksum list.
+  // The page links only to the Windows .exe installer and SHA256SUMS, with brand feature intro and zero external assets.
   const html = String(site.get('index.html'));
   for (const path of feedFiles.filter((path) => !path.endsWith('.blockmap'))) assert.ok(html.includes(`href="${path}"`), `${path} is linked`);
   assert.equal(html.includes('.blockmap'), false, 'the blockmap is the updater\'s, not a download for a person');
+  assert.equal(html.includes('.zip'), false, 'the download page does not expose any .zip package');
   assert.ok(html.includes('href="SHA256SUMS"'));
+  assert.ok(html.includes(sha256(release.files[release.name('exe')])), 'page shows the Windows .exe SHA-256 digest');
+  assert.match(html, /小原.*Work/u);
+  assert.match(html, /小原 Code 核心能力/u);
+  assert.match(html, /stable 通道/u);
+  assert.doesNotMatch(html, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
 
   assert.deepEqual(
     { ...receipt, files: receipt.files.length },
@@ -215,6 +221,12 @@ test('员工包未配置更新：没有更新源目录，安装包仍在版本�
   assert.equal([...site.keys()].some((path) => path.startsWith('stable/')), false);
   for (const kind of SITE_INSTALLER_ROLES) assert.equal(site.has(`v${VERSION}/${release.name(kind)}`), true, `${kind} stays downloadable`);
   assert.equal(site.has(`v${VERSION}/${EMPLOYEE_PACKAGE_ZIP}`), false);
+  const html = String(site.get('index.html'));
+  assert.ok(html.includes(`href="v${VERSION}/${release.name('exe')}"`), 'no-feed download page links to v<version>/ Windows .exe');
+  assert.equal(html.includes('.zip'), false, 'no-feed download page does not expose any .zip package');
+  assert.match(html, /手动下载更新/u);
+  assert.ok(html.includes('href="SHA256SUMS"'));
+  assert.doesNotMatch(html, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
 });
 
 test('通道目录取自员工包的更新配置，与壳对同一份配置的读法一致：写 beta 就落在 beta/，不写或只写空白按 stable，写得不合规即拒绝', async (t) => {
@@ -866,6 +878,11 @@ test('nginx 示例对三份更新清单都不缓存：清单位置的正则认�
   assert.match(conf, /^\s{4}deny all;$/mu);
   assert.match(conf, /^\s{4}listen 443 ssl;$/mu);
   assert.match(conf, /^\s{4}ssl_certificate\s+/mu);
+  const indexLocation = /location = \/index\.html \{([^}]*)\}/u.exec(conf);
+  assert.ok(indexLocation !== null, 'the example explicitly configures /index.html');
+  assert.match(indexLocation[1], /add_header Cache-Control "no-cache" always;/u);
+  assert.match(indexLocation[1], /add_header X-Content-Type-Options nosniff always;/u);
+  assert.match(indexLocation[1], /add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline';/u);
 });
 
 test('writeDesktopReceipts binds installer digests, the employee source and the adjacent Windows blockmap', (t) => {

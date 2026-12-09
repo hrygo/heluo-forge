@@ -191,32 +191,90 @@ test('renderSums：sha256sum 能直接核对的两空格格式，按路径排序
   assert.throws(() => renderSums([{ path: 'ok.txt', sha256: 'zz' }]), /sha256/u);
 });
 
-test('renderSiteIndex：列出归档目录里的每个文件与校验清单，不引用任何外部资源', () => {
-  const files = [
-    { path: 'v0.1.25/heluo-forge-enterprise-0.1.25-setup-x64.exe', role: 'exe', bytes: 258_000_000 },
-    { path: 'v0.1.25/heluo-forge-enterprise-0.1.25-arm64.dmg', role: 'dmg', bytes: 318_741_927 },
-    { path: 'v0.1.25/heluo-forge-enterprise-0.1.25-amd64.deb', role: 'deb-amd64', bytes: 243_134_376 },
-    { path: 'v0.1.25/heluo-forge-employee-assets.zip', role: 'employee', bytes: 1_702_263 },
-  ];
-  const html = renderSiteIndex({ version: VERSION, files, feed: true });
-  for (const file of files) {
-    assert.ok(html.includes(`href="${file.path}"`), `${file.path} is linked`);
-    assert.equal(html.includes(file.path.replaceAll('&', '&amp;')), true);
-  }
-  assert.ok(html.includes('href="SHA256SUMS"'));
-  assert.ok(html.includes(VERSION));
-  assert.doesNotMatch(html, /<script|<link|<iframe|https?:\/\//u);
-  // 角色对应的中文说明，给员工看的下载页不该只有文件名。
-  assert.match(html, /Windows/u);
-  assert.match(html, /macOS/u);
-  assert.match(html, /员工包/u);
-  // 链接目标必须是包内的相对路径：不能跳出站点，也不能带着能提前结束属性的字符。
-  for (const path of ['../escape.exe', '/abs.exe', 'v0.1.25/../x.exe', 'v0.1.25/" onmouseover="x', 'v0.1.25//x.exe', 'v0.1.25/./x.exe']) {
+test('renderSiteIndex：仅提供 Windows .exe 下载入口与小原 Work 功能介绍，自包含无外链且严格校验输入', () => {
+  const exePath = 'stable/heluo-forge-enterprise-0.1.25-setup-x64.exe';
+  const digest = 'a'.repeat(64);
+  const withFeedHtml = renderSiteIndex({
+    version: VERSION,
+    files: [{ path: exePath, role: 'exe', bytes: 258_000_000, sha256: digest }],
+    feed: true,
+    channel: 'stable',
+    releaseDate: RELEASE_DATE,
+  });
+
+  // 核心下载入口与元数据
+  assert.ok(withFeedHtml.includes(`href="${exePath}"`), 'Windows .exe download link is present');
+  assert.ok(withFeedHtml.includes('heluo-forge-enterprise-0.1.25-setup-x64.exe'));
+  assert.ok(withFeedHtml.includes('246 MiB'));
+  assert.ok(withFeedHtml.includes(VERSION));
+  assert.ok(withFeedHtml.includes(digest));
+  assert.ok(withFeedHtml.includes('2026-12-02'));
+  assert.ok(withFeedHtml.includes('href="SHA256SUMS"'));
+  assert.match(withFeedHtml, /Get-FileHash\s+\.\\heluo-forge-enterprise-0\.1\.25-setup-x64\.exe\s+-Algorithm\s+SHA256/u);
+  assert.match(withFeedHtml, /sha256sum -c SHA256SUMS/u);
+
+  // 品牌规范与小原 Code 核心能力介绍（严禁出现「小芳办公」或 .zip 下载入口）
+  assert.match(withFeedHtml, /小原.*Work/u);
+  assert.match(withFeedHtml, /XiaoYuan Work/u);
+  assert.equal(withFeedHtml.includes('小芳办公'), false);
+  assert.match(withFeedHtml, /小原 Code 核心能力/u);
+  assert.match(withFeedHtml, /DOP 工作台/u);
+  assert.match(withFeedHtml, /变更上下文/u);
+  assert.match(withFeedHtml, /Gitee 协同/u);
+  assert.match(withFeedHtml, /Issue 交付/u);
+  assert.match(withFeedHtml, /小原工坊/u);
+  assert.match(withFeedHtml, /小原守护/u);
+  assert.match(withFeedHtml, /stable 通道/u);
+  assert.equal(withFeedHtml.includes('.zip'), false, 'no .zip download entry on page');
+  assert.equal(withFeedHtml.includes('.blockmap'), false, 'no .blockmap link on page');
+
+  // 完全自包含：无外链、无脚本、无外部样式表、无内联事件
+  assert.doesNotMatch(withFeedHtml, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
+
+  // 无更新源（v<version>/）模式
+  const noFeedPath = 'v0.1.25/heluo-forge-enterprise-0.1.25-setup-x64.exe';
+  const noFeedHtml = renderSiteIndex({
+    version: VERSION,
+    files: [{ path: noFeedPath, role: 'exe', bytes: 258_000_000 }],
+    feed: false,
+  });
+  assert.ok(noFeedHtml.includes(`href="${noFeedPath}"`));
+  assert.match(noFeedHtml, /手动下载更新/u);
+  assert.doesNotMatch(noFeedHtml, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
+
+  // 非法路径、非 .exe 后缀、XSS 注入与路径穿越一律拒绝
+  for (const path of [
+    '../escape.exe',
+    '/abs.exe',
+    'v0.1.25/../x.exe',
+    'v0.1.25/" onmouseover="x.exe',
+    'v0.1.25//x.exe',
+    'v0.1.25/./x.exe',
+    'v0.1.25/heluo-forge-enterprise-0.1.25-win-x64.zip',
+    'stable/heluo-forge-enterprise-0.1.25-setup-x64.exe.blockmap',
+  ]) {
     assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path, role: 'exe', bytes: 1 }] }), /site path/u, path);
   }
-  for (const role of ['blockmap', 'no-such-role']) {
-    assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x', role, bytes: 1 }] }), /role/u, role);
+
+  // 非 Windows exe 角色（含 win-zip、dmg、deb、employee、blockmap）一律拒绝
+  for (const role of ['win-zip', 'dmg', 'deb-amd64', 'deb-arm64', 'employee', 'enterprise-plugin', 'engineering-plugin', 'blockmap', 'no-such-role']) {
+    assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x.exe', role, bytes: 1 }] }), /role/u, role);
   }
-  assert.throws(() => renderSiteIndex({ version: VERSION, files: [] }), /files/u);
-  assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x', role: 'exe', bytes: -1 }] }), /bytes/u);
+
+  // 空数组、多文件、非法字节数、非法 sha256/channel/releaseDate 一律拒绝
+  assert.throws(() => renderSiteIndex({ version: VERSION, files: [] }), /exactly one/u);
+  assert.throws(
+    () => renderSiteIndex({
+      version: VERSION,
+      files: [
+        { path: 'stable/a.exe', role: 'exe', bytes: 1 },
+        { path: 'stable/b.exe', role: 'exe', bytes: 1 },
+      ],
+    }),
+    /exactly one/u,
+  );
+  assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x.exe', role: 'exe', bytes: -1 }] }), /bytes/u);
+  assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x.exe', role: 'exe', bytes: 1, sha256: 'not-hex' }] }), /sha256/u);
+  assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x.exe', role: 'exe', bytes: 1 }], channel: '../bad' }), /channel/u);
+  assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x.exe', role: 'exe', bytes: 1 }], releaseDate: 'not-a-date' }), /releaseDate/u);
 });
