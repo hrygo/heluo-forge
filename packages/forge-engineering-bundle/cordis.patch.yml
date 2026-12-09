@@ -1,6 +1,7 @@
 # 本层由已选中的企业底座约束，底座服务不可用时不加载子行。
 # 与独立包共用稳定 ID。成员按包名声明，由安装器以 link: 依赖把同名包钉在套件自带的
-# node_modules 副本上；解析结果偏离该副本时底座拒绝就绪（fail closed）。
+# node_modules 副本上，链接登记在 profile 的 optionalDependencies，不列进「已安装插件」；
+# 解析结果偏离该副本时底座拒绝就绪（fail closed）。
 - insert:
     - id: heluo-engineering-gate
       name: cordis:group

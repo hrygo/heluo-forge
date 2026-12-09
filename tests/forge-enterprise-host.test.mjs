@@ -74,11 +74,11 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   const withBase = installedBase ? [bundles[oldBase ? 'older-enterprise' : 'forge-enterprise-bundle'].tarball] : [];
   const initial = [...withBase, ...installed.map((name) => bundles[name].tarball)];
   if (initial.length > 0) run('plugin', '--profile', profile, 'add', ...initial, '--offline', '--ignore-scripts');
-  // 成员行按包名解析；安装器用 link 依赖把解析钉在套件自带副本上，这里照做，
-  // 否则裸名会落到 profile 根下的直装副本（或根本没有），底座按设计拒绝就绪。
+  // 成员行按包名解析；安装器把 link 登记在 optionalDependencies，把解析钉在套件自带
+  // 副本上，这里照做，否则裸名会落到 profile 根下的直装副本（或根本没有），底座按设计拒绝就绪。
   function pinMembers() {
     const current = JSON.parse(readFileSync(path, 'utf8'));
-    Object.assign(current.dependencies, SUITE_MEMBER_LINKS);
+    current.optionalDependencies = { ...current.optionalDependencies, ...SUITE_MEMBER_LINKS };
     writeFileSync(path, JSON.stringify(current));
     run('plugin', '--profile', profile, 'install', '--offline', '--ignore-scripts');
   }
@@ -92,6 +92,7 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   // file: 旧成员、清掉 node_modules 与锁文件后重新解析。
   if (shadowed) {
     const current = JSON.parse(readFileSync(path, 'utf8'));
+    for (const member of ['@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee']) delete current.optionalDependencies?.[member];
     current.dependencies['@heluo/forge-plugin-devops'] = `file:${bundles['older-devops'].tarball}`;
     current.dependencies['@heluo/forge-plugin-gitee'] = `file:${bundles['older-gitee'].tarball}`;
     writeFileSync(path, JSON.stringify(current));
@@ -276,9 +277,10 @@ test('pinned suite members resolve to the bundled copies, not a same-name direct
   assert.ok(before.clients.includes('@heluo/forge-engineering-bundle'));
   const { version } = fixture.bundles['forge-engineering-bundle'].manifest;
   assert.equal(before.rows.find(({ id }) => id === 'forge-devops')?.version, version);
-  const dependencies = JSON.parse(readFileSync(join(fixture.dir, 'package.json'), 'utf8')).dependencies;
+  const { dependencies, optionalDependencies = {} } = JSON.parse(readFileSync(join(fixture.dir, 'package.json'), 'utf8'));
   for (const [name, path] of [['forge-plugin-devops', before.devopsClient], ['forge-plugin-gitee', before.giteeClient]]) {
-    assert.equal(dependencies[`@heluo/${name}`], SUITE_MEMBER_LINKS[`@heluo/${name}`], name);
+    assert.equal(optionalDependencies[`@heluo/${name}`], SUITE_MEMBER_LINKS[`@heluo/${name}`], name);
+    assert.equal(dependencies[`@heluo/${name}`], undefined, `${name} must not look like an installed plugin`);
     assert.notEqual(path, null);
     const embedded = realpathSync(join(fixture.dir, 'node_modules', '@heluo', 'forge-engineering-bundle', 'node_modules', '@heluo', name));
     assert.ok(realpathSync(path).startsWith(`${embedded}${sep}`), path);
@@ -443,7 +445,8 @@ test('real offline suite lifecycle: a native suite add stays unmanaged and the n
   const after = JSON.parse(readFileSync(join(fixture.dir, 'package.json')));
   assert.ok(after.dsh.profile.bundles.includes(name));
   for (const member of ['@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee']) {
-    assert.equal(after.dependencies[member], SUITE_MEMBER_LINKS[member], member);
+    assert.equal(after.optionalDependencies[member], SUITE_MEMBER_LINKS[member], member);
+    assert.equal(after.dependencies[member], undefined, `${member} must not look like an installed plugin`);
   }
   assert.equal(existsSync(receipt), false, 'the native suite must not be attested as a managed install');
 });

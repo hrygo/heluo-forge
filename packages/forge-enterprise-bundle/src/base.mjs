@@ -14,7 +14,8 @@ const SUITE_MEMBERS = Object.freeze(['@heluo/forge-plugin-devops', '@heluo/forge
 
 /**
  * The suite's patch rows name its members by package. The installer pins those names to the
- * copies shipped inside the suite with link dependencies, so a selected suite whose member
+ * copies shipped inside the suite with link dependencies declared as optionalDependencies (the
+ * plugin listing only treats `dependencies` as installed plugins), so a selected suite whose member
  * resolves anywhere else (a direct install, a replaced link, a removed archive) must not
  * report the base ready: the rows would then run a copy the suite never shipped.
  */

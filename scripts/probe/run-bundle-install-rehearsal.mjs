@@ -88,20 +88,21 @@ const activationReportPath = (label) => join(dir, `${label}-activation.json`);
 
 function pinInstalledSuite(label) {
   const manifest = readJson(manifestPath);
-  manifest.dependencies = { ...manifest.dependencies, ...SUITE_MEMBER_LINKS };
+  manifest.optionalDependencies = { ...manifest.optionalDependencies, ...SUITE_MEMBER_LINKS };
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   plugin('install', '--offline', '--ignore-scripts');
-  const { dependencies = {} } = readJson(manifestPath);
+  const { dependencies = {}, optionalDependencies = {} } = readJson(manifestPath);
   const errors = suiteMemberPinErrors({ dir: project });
   for (const name of linkedSuiteMembers) {
-    if (dependencies[name] !== SUITE_MEMBER_LINKS[name]) errors.push(`${name} is missing its archive link dependency`);
+    if (optionalDependencies[name] !== SUITE_MEMBER_LINKS[name]) errors.push(`${name} is missing its archive link dependency`);
+    if (Object.hasOwn(dependencies, name)) errors.push(`${name} is listed as an installed plugin instead of an optional link`);
   }
   record(`${label}-suite-members-pinned-to-archive`, errors.length === 0, { errors });
 }
 
 function suiteLinksRemoved() {
-  const { dependencies = {} } = readJson(manifestPath);
-  return linkedSuiteMembers.every((name) => !Object.hasOwn(dependencies, name)
+  const { dependencies = {}, optionalDependencies = {} } = readJson(manifestPath);
+  return linkedSuiteMembers.every((name) => !Object.hasOwn(dependencies, name) && !Object.hasOwn(optionalDependencies, name)
     && lstatSync(join(project, 'node_modules', name), { throwIfNoEntry: false }) === undefined);
 }
 
