@@ -845,3 +845,25 @@ test('initializeProfile forwards deferCli and timings only when advertised, and 
       && error.details.timings?.host === 4 && error.details.timings?.install === 99,
   );
 });
+
+test('initializeProfile passes --reinstall-without-rollback only for heluo-desktop with maintenance', async () => {
+  const seen = [];
+  const call = (profile, extra = []) => initializeProfile({
+    assets: { pluginDirectory: '/assets/plugin', extensions: [] },
+    installer: {
+      runInit: async (input) => {
+        seen.push(input.argv);
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+      CAPABILITIES: ['pnpm-from-host', 'reinstall-on-store-mismatch', 'maintenance', 'reinstall-without-rollback', ...extra],
+    },
+    env: {},
+    exec: () => assert.fail('fixture does not exec'),
+    profile,
+    dsh: '/apps/electron',
+  });
+  await call('heluo-desktop');
+  await call('web');
+  assert.ok(seen[0].includes('--reinstall-without-rollback'));
+  assert.ok(!seen[1].includes('--reinstall-without-rollback'));
+});
