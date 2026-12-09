@@ -1,11 +1,12 @@
 /**
  * Private-release maker (issue #222 work items ④ and ⑦).
  *
- * The maker runs on a release engineer's machine from a *downloaded* public
- * tarball, never from this source checkout. Its only jobs are:
+ * The maker is the step the unified employee build runs after the public
+ * artifact: it works from the tarball that build just verified, never from
+ * this source checkout directly. Its only jobs are:
  *
- *   1. prove the public input is the one the engineer expects (an expected digest
- *      supplied through a trusted channel, not a digest read next to the file);
+ *   1. prove the public input is the one the caller expects (the expected
+ *      digest the caller supplies);
  *   2. read the enterprise `.env` as **data** -- no shell, no `eval`, no whole-file
  *      substitution into the artifact;
  *   3. change the documented locations inside the package (the plugin config of
@@ -135,101 +136,13 @@ export function isLoginConfigured(iam) {
   return !validated.issues && isConfigured(validated.value).ok;
 }
 
-export const DISCOVERY_TIMEOUT_MS = 15_000;
-
-/**
- * Fetch the IAM Discovery document and check that the enterprise config the
- * maker is about to bake into the private bundle is internally consistent.
- *
- * The discovery document is the issuer source for this mode: the bundle carries
- * no pinned `issuer`, and `packages/forge-core-iam/src/oidc.mjs` adopts
- * `document.issuer` at runtime. The maker therefore validates that the document
- * declares an allowed issuer (the runtime still needs one) but does not compare
- * it with a second configured value. Enterprise environments proved that a
- * pinned issuer which disagrees with the document breaks login with
- * `IAM_DISCOVERY_ISSUER_MISMATCH`, so `buildConfig` refuses both fields
- * together rather than letting the maker ship that contradiction.
- *
- * The result is redacted on purpose (issue #254 item 10). It is printed into
- * terminals, assistant context and `private-release.json`, so it carries no
- * issuer and no endpoint value: only whether the check ran, which configured
- * fields matched, and where revocation came from (`configured` / `discovered` /
- * `missing`).
- */
-export async function verifyDiscovery(iam, { fetchImpl = globalThis.fetch, timeoutMs = DISCOVERY_TIMEOUT_MS } = {}) {
-  if (typeof iam.discoveryUrl !== 'string' || iam.discoveryUrl.trim() === '') {
-    return { checked: false, reason: 'no-discovery-url' };
-  }
-  if (typeof fetchImpl !== 'function') {
-    fail('DISCOVERY_UNAVAILABLE', 'this Node.js runtime has no fetch; upgrade Node.js or pass --skip-discovery-check');
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let response;
-  try {
-    response = await fetchImpl(iam.discoveryUrl, {
-      headers: { accept: 'application/json' },
-      redirect: 'error',
-      signal: controller.signal,
-    });
-  } catch (error) {
-    const safeCodes = new Set([
-      'ECONNREFUSED', 'ECONNRESET', 'ECONNABORTED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT',
-      'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
-      'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'DEPTH_ZERO_SELF_SIGNED_CERT',
-      'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID',
-    ]);
-    const code = error?.cause?.code;
-    const reason = error?.name === 'AbortError' ? 'timed out' : (safeCodes.has(code) ? code : 'network request failed');
-    fail('DISCOVERY_UNREACHABLE', `discovery request failed: ${reason}`);
-  } finally {
-    clearTimeout(timer);
-  }
-  if (!response.ok) fail('DISCOVERY_HTTP', `discovery endpoint returned HTTP ${response.status}`);
-  let document;
-  try {
-    document = await response.json();
-  } catch {
-    fail('DISCOVERY_INVALID', 'discovery response is not valid JSON');
-  }
-  if (typeof document?.issuer !== 'string' || document.issuer.trim() === '') {
-    fail('DISCOVERY_INVALID', 'discovery document has no issuer');
-  }
-  if (!isHttpUrl(document.issuer, { allowInsecureHttp: iam.allowInsecureHttp === true })) {
-    fail('DISCOVERY_INVALID', 'discovery issuer is not an allowed URL');
-  }
-  const matched = [];
-  const endpoints = {};
-  for (const key of ['authorization_endpoint', 'token_endpoint', 'jwks_uri']) {
-    const value = document[key];
-    if (typeof value !== 'string' || value.trim() === '') fail('DISCOVERY_INVALID', `discovery document has no ${key}`);
-    if (!isHttpUrl(value, { allowInsecureHttp: iam.allowInsecureHttp === true })) {
-      fail('DISCOVERY_INVALID', `${key} is not an allowed URL`);
-    }
-    endpoints[key] = value;
-  }
-  const mapping = { authorizationEndpoint: 'authorization_endpoint', tokenEndpoint: 'token_endpoint', jwksUri: 'jwks_uri' };
-  for (const [field, key] of Object.entries(mapping)) {
-    if (typeof iam[field] !== 'string') continue;
-    if (iam[field] !== endpoints[key]) fail('DISCOVERY_ENDPOINT_MISMATCH', `configured ${field} does not match discovery ${key}`);
-    matched.push(field);
-  }
-  for (const [field, key] of Object.entries({ revocationEndpoint: 'revocation_endpoint', endSessionEndpoint: 'end_session_endpoint', userInfoEndpoint: 'userinfo_endpoint' })) {
-    if (!iam[field] && document[key] && !isHttpUrl(document[key], { allowInsecureHttp: iam.allowInsecureHttp === true })) {
-      fail('DISCOVERY_INVALID', `${key} is not an allowed URL`);
-    }
-  }
-  const revocationEndpoint = iam.revocationEndpoint ? 'configured' : (document.revocation_endpoint ? 'discovered' : 'missing');
-  return { checked: true, matched, revocationEndpoint };
-}
-
 /**
  * Parse one `.env` file strictly. No `export`, no escapes, no continuation lines.
  *
  * Secret-bearing keys stay refused by default. `allowSecret` is the explicit,
- * per-run opt-in (`release-delivery --embed-client-secret`) that lets the maker
- * carry one client secret into the delivery directory for the installer to
- * provision into the target credential store.
+ * per-run opt-in of the unified employee build that carries one client secret
+ * into the asset package for the desktop first run to provision into the
+ * target credential store.
  */
 export function parseEnvConfig(text, { allowSecret = false } = {}) {
   if (typeof text !== 'string') fail('CONFIG_INVALID', 'configuration must be text');
@@ -266,7 +179,7 @@ export function parseEnvConfig(text, { allowSecret = false } = {}) {
     if (SECRET_ENV_KEYS.includes(entry.key) && !allowSecret) {
       fail(
         'BUNDLE_SECRET_EMBED_UNSUPPORTED',
-        `${entry.key} requires an explicit embed request (release-delivery --embed-client-secret). Without it, provision the client's secret separately in the target credential store.`,
+        `${entry.key} is read only by the employee package build, which opts into embedding it. Without it, provision the client's secret separately in the target credential store.`,
       );
     }
   }
@@ -820,12 +733,16 @@ function membersOf(entries) {
 }
 
 // Preserve all bytes except CRLF versus LF, which has the same JavaScript
-// meaning but may differ between a standalone toolchain and its public bundle.
+// meaning but may differ between checkouts (git can convert line endings).
 function normalizeValidatorNewlines(content) {
   return Buffer.from(content.toString('latin1').replace(/\r\n/gu, '\n'), 'latin1');
 }
 
-/** Bind the maker's validation code to the runtime inside the public artifact. */
+/**
+ * Bind the maker's validation code to the runtime inside the public artifact.
+ * `toolRoot` names the tree whose validators the artifact must carry; it
+ * defaults to the checkout this module runs from.
+ */
 export function assertIamValidatorMatches(entries, { toolRoot } = {}) {
   for (const name of IAM_VALIDATOR_MODULES) {
     const entry = entries.find((item) => item.path === `node_modules/@heluo/forge-core-iam/src/${name}`);
@@ -836,11 +753,11 @@ export function assertIamValidatorMatches(entries, { toolRoot } = {}) {
     try {
       expected = readFileSync(path);
     } catch {
-      fail('IAM_VALIDATOR_MISMATCH', `IAM runtime validator ${name} is unavailable; use the toolchain paired with the public release`);
+      fail('IAM_VALIDATOR_MISMATCH', `IAM runtime validator ${name} is unavailable in the build checkout`);
     }
     if (!entry?.content || (!expected.equals(entry.content)
       && !normalizeValidatorNewlines(expected).equals(normalizeValidatorNewlines(entry.content)))) {
-      fail('IAM_VALIDATOR_MISMATCH', `IAM runtime validator ${name} differs from the public bundle; use the toolchain paired with the public release`);
+      fail('IAM_VALIDATOR_MISMATCH', `IAM runtime validator ${name} differs from the build checkout; build the artifact and the employee package from the same source commit`);
     }
   }
 }
