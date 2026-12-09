@@ -809,10 +809,12 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  * installer uses its terminal form.
  *
  * @param {{assets: object, installer: object, env: object, exec: Function, scriptExec?: Function,
- *   profile: string, dsh: string, pnpmStore?: string|null, cliNode?: string}} input
+ *   profile: string, dsh: string, pnpmStore?: string|null, cliNode?: string, loginPathVerified?: boolean,
+ *   loginPath?: string, platform?: string}} input
  *   `installer` is the loaded module of the package's installer (`runInit` is
  *   its entry); `dsh` is the executable the installer is allowed to run, and
- *   `exec` starts it.
+ *   `exec` starts it. On Windows, a capable installer receives `desktopXiaoyuan`
+ *   when maintaining the desktop profile.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
 export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, platform = process.platform }) {

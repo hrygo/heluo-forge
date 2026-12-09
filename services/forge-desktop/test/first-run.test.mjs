@@ -313,11 +313,36 @@ test('Windows first run passes Xiaoyuan to the optional installer and still inst
   await assert.rejects(initializeProfile({ ...input, exec: async () => ({ code: 1 }) }), {
     code: 'FIRST_RUN_FAILED', details: { code: 'DESKTOP_PLUGIN_INSTALL_FAILED', reason: '附带插件安装失败。', lines: result.lines, warnings: [] },
   });
+  writeFileSync(join(dir, xiaoyuanFile), 'bad bytes');
+  assert.equal(inspectEmployeePackage(dir).ok, false, 'release verification refuses a damaged archive');
+  assert.deepEqual(locateEnterpriseAssets({ candidates: [dir], platform: 'win32' }).xiaoyuan, { invalid: true });
   rmSync(join(dir, xiaoyuanFile));
   assert.equal(inspectEmployeePackage(dir).ok, false, 'release verification requires a valid optional archive');
   assert.deepEqual(locateEnterpriseAssets({ candidates: [dir], platform: 'win32' }).xiaoyuan, { invalid: true });
+  assert.throws(() => locateEnterpriseAssets({ candidates: [dir], platform: 'darwin' }), { code: 'ASSETS_INVALID' });
   rmSync(join(dir, skillsFile));
   assert.throws(() => locateEnterpriseAssets({ candidates: [dir], platform: 'win32' }), { code: 'ASSETS_INVALID' });
+});
+
+test('desktop first run requests managed Xiaoyuan only on Windows with maintenance support', async () => {
+  const capabilities = ['pnpm-from-host', 'maintenance', 'desktop-xiaoyuan'];
+  const assets = { pluginDirectory: '/employee/enterprise-plugin', manifestDigest: 'a'.repeat(64), xiaoyuan: { invalid: true } };
+  for (const [platform, profile, declared] of [
+    ['darwin', 'heluo-desktop', capabilities],
+    ['linux', 'heluo-desktop', capabilities],
+    ['win32', 'web', capabilities],
+    ['win32', 'heluo-desktop', ['pnpm-from-host', 'desktop-xiaoyuan']],
+    ['win32', 'heluo-desktop', ['pnpm-from-host', 'maintenance']],
+  ]) {
+    const installer = {
+      CAPABILITIES: declared,
+      async runInit(input) {
+        assert.equal(Object.hasOwn(input, 'desktopXiaoyuan'), false);
+        return { code: 0, lines: [], warnings: [], result: { ok: true } };
+      },
+    };
+    await initializeProfile({ assets, installer, platform, profile, env: {}, dsh: '/apps/electron', exec: () => {} });
+  }
 });
 
 test('the installer is handed the package, the profile and the embedded runtime, and its verdict is final', async (t) => {

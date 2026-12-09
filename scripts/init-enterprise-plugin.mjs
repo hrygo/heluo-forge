@@ -2184,9 +2184,12 @@ function planDesktopXiaoyuan(profile, delivery, digest, baseVersion) {
   const bundles = profile.manifest.dsh?.profile?.bundles ?? [];
   if (!Array.isArray(bundles) || bundles.filter((name) => name === XIAOYUAN_PACKAGE).length > 1) return null;
   const index = bundles.indexOf(XIAOYUAN_PACKAGE);
+  const hasDependency = Object.hasOwn(profile.manifest.dependencies ?? {}, XIAOYUAN_PACKAGE);
   const pendingPath = join(profile.dir, XIAOYUAN_PENDING_SELECTION);
   const pending = readJsonFileIfPresent(pendingPath);
-  const resuming = pending?.digest === digest && Number.isSafeInteger(pending.index) && pending.index >= -1;
+  // A replacement delivery can repair the same suspended installation. If the
+  // dependency was removed, the next install starts with the profile's own selection.
+  const resuming = hasDependency && Number.isSafeInteger(pending?.index) && pending.index >= -1;
   let bundle = null;
   let code;
   if (delivery !== null) {
@@ -2206,8 +2209,7 @@ function planDesktopXiaoyuan(profile, delivery, digest, baseVersion) {
       code = error.code === 'XIAOYUAN_VERSION_MISMATCH' ? error.code : 'XIAOYUAN_ARCHIVE_INVALID';
     }
   }
-  const compatible = Object.hasOwn(profile.manifest.dependencies ?? {}, XIAOYUAN_PACKAGE)
-    && grantsFoundationPeer(installedManifestOf(profile, XIAOYUAN_PACKAGE), baseVersion);
+  const compatible = hasDependency && grantsFoundationPeer(installedManifestOf(profile, XIAOYUAN_PACKAGE), baseVersion);
   const needsInstall = bundle !== null && (resuming || !compatible
     || artifactIdentityOf(profile, bundle, XIAOYUAN_PACKAGE, XIAOYUAN_INSTALL_RECORD).identity !== 'confirmed');
   const suspend = index >= 0 && (!compatible || needsInstall || resuming);
@@ -2219,20 +2221,19 @@ function planDesktopXiaoyuan(profile, delivery, digest, baseVersion) {
   };
 }
 
-function prepareDesktopXiaoyuan(profile, plan) {
-  if (plan === null) return;
-  if (plan.needsInstall) {
-    try {
-      // Native add can select a new bundle. Persist the user's actual preference
-      // before the first write so even an interrupted add resumes with it.
-      writeAtomicContents(plan.pendingPath, `${JSON.stringify({ digest: plan.digest, index: plan.index })}\n`);
-    } catch (error) {
-      if (typeof error?.code !== 'string') throw error;
-      plan.code = 'XIAOYUAN_SELECTION_WRITE_FAILED';
-      plan.needsInstall = false;
+function saveDesktopXiaoyuanSelection(plan) {
+  if (plan === null || (!plan.needsInstall && !plan.suspend)) return;
+  try {
+    // Suspending an old bundle and native add can both change the selection.
+    writeAtomicContents(plan.pendingPath, `${JSON.stringify({ index: plan.index })}\n`);
+  } catch (error) {
+    if (typeof error?.code !== 'string') throw error;
+    const code = 'XIAOYUAN_SELECTION_WRITE_FAILED';
+    if (plan.suspend) {
+      throw new InitError(code, 'init: 无法保存小原AI助手的启停状态，已保留原选择', '请确认桌面 profile 可写后重试企业配置。');
     }
+    plan.code = code;
   }
-  if (plan.suspend) setDesktopXiaoyuanSelection(profile, -1);
 }
 
 async function completeDesktopXiaoyuan({ profile, plan, exec, launch, env, verify, lines, warnings }) {
@@ -3628,7 +3629,8 @@ export async function runInit(input = {}) {
         const current = profileSelection(profile);
         for (const plan of activePlans) verifyRetainedPackage(profile, plan, current, foundation);
       }
-      prepareDesktopXiaoyuan(profile, xiaoyuanPlan);
+      saveDesktopXiaoyuanSelection(xiaoyuanPlan);
+      if (xiaoyuanPlan?.suspend) setDesktopXiaoyuanSelection(profile, -1);
       prefetchDiscovery();
       if (toolchainWanted) {
         toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
@@ -3761,10 +3763,11 @@ export async function runInit(input = {}) {
         if (result.code !== 0 && pnpmErrorCode(result) === STORE_MISMATCH_CODE) throw storeFailure();
         return result;
       };
+      saveDesktopXiaoyuanSelection(xiaoyuanPlan);
       // Preserve the old target on failed preflight; no package write (including
       // rollback) may start until the previous registration has been withdrawn.
       await withdrawCliForUpdate();
-      prepareDesktopXiaoyuan(profile, xiaoyuanPlan);
+      if (xiaoyuanPlan?.suspend) setDesktopXiaoyuanSelection(profile, -1);
       const rollbackSelection = xiaoyuanPlan?.suspend ? profileSelection(profile) : before;
       const rollbackDump = oldDump ?? await readDump();
       if (oldDump === null) mark('before');
