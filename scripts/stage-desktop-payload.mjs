@@ -120,14 +120,14 @@ function stageLinuxEmployeeAssets(source, destination) {
     || (!embedded && iamFiles.some((file) => lstatSync(join(source, file), { throwIfNoEntry: false }) !== undefined))) {
     fail('ASSETS_INVALID', 'employee manifest and IAM client secret delivery do not agree');
   }
-  if (!embedded) {
+  if (!embedded || release.secret?.encrypted === true) {
     cpSync(source, destination, { recursive: true });
     return original;
   }
 
-  // An ordinary account cannot both read a root-protected secret and remove it
-  // from the installed DEB. Keep the original employee ZIP intact and never
-  // copy its IAM delivery files to the packaged resources.
+  // Legacy plaintext (heluo-client-secret/1) cannot be both read and removed by
+  // an ordinary Linux account from a root-protected DEB. Strip plaintext IAM
+  // delivery files; encrypted heluo-client-secret/2 deliveries are retained above.
   const omitted = new Set([...iamFiles, 'INSTALL.md']);
   cpSync(source, destination, {
     recursive: true,

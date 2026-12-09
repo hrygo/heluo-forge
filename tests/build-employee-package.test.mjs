@@ -22,6 +22,7 @@ import {
   resolveEmployeeConfig,
 } from '../scripts/build-employee-package.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
+import { readEmbeddedClientSecret } from '../scripts/init-enterprise-plugin.mjs';
 import { buildConfig, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
 import { desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
@@ -483,9 +484,12 @@ test('the package is complete, self-verifying and carries the configuration wher
   assert.equal(privateMetadata.config.clientSecretEmbedded, true);
   assert.deepEqual(privateMetadata.config.embeddedSecrets, []);
   const secretPath = join(output, 'enterprise-plugin', 'iam-client-secret.txt');
-  assert.equal(readFileSync(secretPath, 'utf8'), VALUES.HELUO_IAM_CLIENT_SECRET);
+  assert.equal(readFileSync(secretPath, 'utf8').includes(VALUES.HELUO_IAM_CLIENT_SECRET), false);
   assert.equal(statSync(secretPath).mode & 0o777, 0o600);
   const binding = JSON.parse(readFileSync(join(output, 'enterprise-plugin', 'client-secret.json'), 'utf8'));
+  assert.equal(binding.schema, 'heluo-client-secret/2');
+  assert.equal(binding.cipher, 'aes-256-gcm');
+  assert.equal(readEmbeddedClientSecret(join(output, 'enterprise-plugin')).bytes.toString('utf8'), VALUES.HELUO_IAM_CLIENT_SECRET);
   assert.equal(binding.clientSecretRef, VALUES.HELUO_IAM_CLIENT_SECRET_REF);
   assert.equal(binding.clientAuthMethod, VALUES.HELUO_IAM_CLIENT_AUTH_METHOD);
   // The engineering extension ships neutral: no enterprise value of any kind.

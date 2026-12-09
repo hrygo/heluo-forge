@@ -57,6 +57,7 @@ import {
   verifyDiscovery,
 } from './lib/private-bundle.mjs';
 import { assertOutsideDirectory, sha256, zipDirectory } from './lib/release-support.mjs';
+import { CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA, encryptClientSecretEnvelope } from './init-enterprise-plugin.mjs';
 
 const INSTALLER_SCRIPT = 'init-enterprise-plugin.mjs';
 const CLI_HELPER = 'cli-registration.mjs';
@@ -629,27 +630,39 @@ export function buildDelivery(input) {
       fail('VERIFY_FAILED', `private artifact failed verification:\n- ${verified.errors.join('\n- ')}`);
     }
 
-    // 客户端密钥只落在交付目录、不进 tgz（插件拒收内联密钥）：安装器装完后用
-    // Discovery 的 issuer 把它写入目标机凭据库，然后删除该文件。
+    // 客户端密钥在打包时加密写入交付目录、不进 tgz（插件拒收内联密钥）：安装器装完后
+    // 在内存中解密并用 Discovery 的 issuer 写入目标机凭据库，然后按交付形态清理或保留。
     let clientSecretFile = null;
     if (config.secret !== undefined) {
       clientSecretFile = 'iam-client-secret.txt';
-      const secretBytes = Buffer.from(config.secret.clientSecret, 'utf8');
-      const secretPath = join(pluginDir, clientSecretFile);
-      writeFileSync(secretPath, secretBytes, { mode: 0o600 });
-      chmodSync(secretPath, 0o600);
-      const bindingPath = join(pluginDir, 'client-secret.json');
-      writeFileSync(bindingPath, `${JSON.stringify({
-        schema: 'heluo-client-secret/1',
+      const binding = {
+        schema: CLIENT_SECRET_ENCRYPTED_SCHEMA,
+        cipher: CLIENT_SECRET_CIPHER,
         file: clientSecretFile,
-        sha256: sha256(secretBytes),
-        bytes: secretBytes.length,
         discoveryUrl: config.iam.discoveryUrl ?? null,
         issuer: config.iam.issuer ?? null,
         clientId: config.iam.clientId ?? null,
         clientAuthMethod: config.iam.clientAuthMethod ?? null,
         clientSecretRef: config.iam.clientSecretRef ?? null,
         previousIssuers: previousIssuers.length === 0 ? [] : previousIssuers,
+      };
+      const secretBytes = encryptClientSecretEnvelope(Buffer.from(config.secret.clientSecret, 'utf8'), binding);
+      const secretPath = join(pluginDir, clientSecretFile);
+      writeFileSync(secretPath, secretBytes, { mode: 0o600 });
+      chmodSync(secretPath, 0o600);
+      const bindingPath = join(pluginDir, 'client-secret.json');
+      writeFileSync(bindingPath, `${JSON.stringify({
+        schema: binding.schema,
+        cipher: binding.cipher,
+        file: binding.file,
+        sha256: sha256(secretBytes),
+        bytes: secretBytes.length,
+        discoveryUrl: binding.discoveryUrl,
+        issuer: binding.issuer,
+        clientId: binding.clientId,
+        clientAuthMethod: binding.clientAuthMethod,
+        clientSecretRef: binding.clientSecretRef,
+        previousIssuers: binding.previousIssuers,
       }, null, 2)}\n`, { mode: 0o600 });
       chmodSync(bindingPath, 0o600);
     }

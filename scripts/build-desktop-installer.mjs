@@ -37,6 +37,7 @@ import { ARCHIVE_VERIFIED_PREFIX } from './lib/desktop-after-pack.mjs';
 import { FOUNDATION_VERIFIER_SOURCE } from './lib/desktop-archive.mjs';
 import { readManifest, readProductIcons } from './derive-brand-icons.mjs';
 import { readInstallerReceipt } from './lib/desktop-nsis-direct-extract.mjs';
+import { CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA } from './init-enterprise-plugin.mjs';
 import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH } from '../services/forge-desktop/src/first-run.mjs';
 import { ASSETS_DIR, CLI_MAINTENANCE_DIR } from '../services/forge-desktop/src/layout.mjs';
 
@@ -373,10 +374,22 @@ async function main() {
   const brandDir = resolve(options.brandDir ?? join(repoRoot, DEFAULT_BRAND_DIR));
   // Refused here, before anything is packed, when the staged tree is not where electron-builder can match it.
   const { appDir, resourcesDir } = stagedInsideAppDir(resolve(options.appDir ?? join(repoRoot, DEFAULT_APP_DIR)), options.resources);
-  if (options.target === 'linux' && [CLIENT_SECRET_PATH, CLIENT_SECRET_BINDING_PATH].some(
-    (file) => lstatSync(join(resourcesDir, ASSETS_DIR, file), { throwIfNoEntry: false }) !== undefined,
-  )) {
-    fail('CLIENT_SECRET_EMBEDDED', 'stage employee assets for the Linux target before building a DEB');
+  if (options.target === 'linux') {
+    const secretExists = lstatSync(join(resourcesDir, ASSETS_DIR, CLIENT_SECRET_PATH), { throwIfNoEntry: false }) !== undefined;
+    const bindingPath = join(resourcesDir, ASSETS_DIR, CLIENT_SECRET_BINDING_PATH);
+    const bindingExists = lstatSync(bindingPath, { throwIfNoEntry: false }) !== undefined;
+    if (secretExists || bindingExists) {
+      let encrypted = false;
+      if (secretExists && bindingExists) {
+        try {
+          const binding = JSON.parse(readFileSync(bindingPath, 'utf8'));
+          encrypted = binding?.schema === CLIENT_SECRET_ENCRYPTED_SCHEMA && binding?.cipher === CLIENT_SECRET_CIPHER;
+        } catch {
+          encrypted = false;
+        }
+      }
+      if (!encrypted) fail('CLIENT_SECRET_EMBEDDED', 'stage encrypted employee assets for the Linux target before building a DEB');
+    }
   }
   const outputDir = resolve(options.output);
   const version = normalizeVersion(options.version);

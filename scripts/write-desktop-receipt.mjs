@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readEmployeeSourceReceipt, validateEmployeeSourceReceipt } from './extract-plugin-assets.mjs';
 import { DESKTOP_RECEIPT_SCHEMA, desktopReceiptName } from './lib/desktop-update-feed.mjs';
+import { CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA } from './init-enterprise-plugin.mjs';
 
 const INSTALLER_FILE_RE = /\.(?:exe|dmg|deb)$/u;
 
@@ -55,8 +56,14 @@ function assetMetadata(directory, fileName) {
   return { fileName, bytes: file.size, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') };
 }
 
-function verifyDebWithoutClientSecret(path, manifest, manifestBytes) {
-  if (manifest.clientSecretEmbedded) fail('CLIENT_SECRET_EMBEDDED', 'DEB employee assets must omit the IAM client secret');
+function readDebEntry(path, entryPath) {
+  return spawnSync('bash', [
+    '-o', 'pipefail', '-c', 'dpkg-deb --fsys-tarfile "$1" | tar -xOf - -- "$2"',
+    'verify-deb', path, entryPath,
+  ]);
+}
+
+function verifyDebClientSecretPolicy(path, manifest, manifestBytes) {
   const listing = spawnSync('dpkg-deb', ['--contents', path], {
     encoding: 'utf8',
     env: { ...process.env, LC_ALL: 'C' },
@@ -65,8 +72,26 @@ function verifyDebWithoutClientSecret(path, manifest, manifestBytes) {
   if (listing.status !== 0 || listing.error !== undefined) {
     fail('INSTALLER_UNVERIFIED', 'dpkg-deb could not list the final installer');
   }
-  if (/\/(?:iam-client-secret\.txt|client-secret\.json)(?:[\s/]|$)/mu.test(listing.stdout)) {
-    fail('CLIENT_SECRET_EMBEDDED', 'the final DEB carries an IAM client secret delivery file');
+  const hasDeliveryFile = /\/(?:iam-client-secret\.txt|client-secret\.json)(?:[\s/]|$)/mu.test(listing.stdout);
+  if (!manifest.clientSecretEmbedded) {
+    if (hasDeliveryFile) fail('CLIENT_SECRET_EMBEDDED', 'the final DEB carries an IAM client secret delivery file');
+  } else {
+    const secretFiles = [...listing.stdout.matchAll(/^-\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+(.+\/resources\/enterprise-assets\/enterprise-plugin\/iam-client-secret\.txt)$/gmu)];
+    const bindings = [...listing.stdout.matchAll(/^-\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+(.+\/resources\/enterprise-assets\/enterprise-plugin\/client-secret\.json)$/gmu)];
+    if (secretFiles.length !== 1 || bindings.length !== 1) {
+      fail('CLIENT_SECRET_EMBEDDED', 'DEB with clientSecretEmbedded must carry encrypted iam-client-secret.txt and client-secret.json');
+    }
+    const unpackedBinding = readDebEntry(path, bindings[0][1]);
+    let binding;
+    try {
+      if (unpackedBinding.status !== 0 || unpackedBinding.error !== undefined) throw new Error('extract failed');
+      binding = JSON.parse(unpackedBinding.stdout.toString('utf8'));
+    } catch {
+      fail('CLIENT_SECRET_EMBEDDED', 'cannot inspect client-secret.json inside the final DEB');
+    }
+    if (binding?.schema !== CLIENT_SECRET_ENCRYPTED_SCHEMA || binding?.cipher !== CLIENT_SECRET_CIPHER) {
+      fail('CLIENT_SECRET_EMBEDDED', 'the final DEB carries an unencrypted IAM client secret');
+    }
   }
   const manifests = [...listing.stdout.matchAll(/^-\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+(.+\/resources\/enterprise-assets\/employee-manifest\.json)$/gmu)];
   if (manifests.length !== 1) {
@@ -74,10 +99,7 @@ function verifyDebWithoutClientSecret(path, manifest, manifestBytes) {
   }
   // Stream the package through tar so only the manifest is returned. pipefail
   // also rejects an incomplete data archive even if tar found the manifest.
-  const unpacked = spawnSync('bash', [
-    '-o', 'pipefail', '-c', 'dpkg-deb --fsys-tarfile "$1" | tar -xOf - -- "$2"',
-    'verify-deb', path, manifests[0][1],
-  ]);
+  const unpacked = readDebEntry(path, manifests[0][1]);
   if (unpacked.status !== 0 || unpacked.error !== undefined || !unpacked.stdout.equals(manifestBytes)) {
     fail('INSTALLER_UNVERIFIED', 'the manifest inside the final DEB does not match the staged employee assets');
   }
@@ -101,7 +123,7 @@ export function writeDesktopReceipts({ employeeManifest, uploadDir, employeeSour
     if (xiaoyuanConfigEmbedded && !fileName.endsWith('.exe')) {
       fail('PACKAGE_INCOMPLETE', 'the Xiaoyuan private configuration is scoped to Windows installers');
     }
-    if (fileName.endsWith('.deb')) verifyDebWithoutClientSecret(join(dir, fileName), manifest, manifestBytes);
+    if (fileName.endsWith('.deb')) verifyDebClientSecretPolicy(join(dir, fileName), manifest, manifestBytes);
     const receipt = {
       schema: DESKTOP_RECEIPT_SCHEMA,
       ...assetMetadata(dir, fileName),
