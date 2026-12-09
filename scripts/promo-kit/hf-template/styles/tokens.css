@@ -1,0 +1,192 @@
+/* XiaoYuan Work Official Design System Tokens for HyperFrames (1920x1080 @ 30fps)
+ * Grounded in docs/assets/branding/cyber-long/usage.txt & promo_kit/ui.py
+ */
+@font-face {
+  font-family: "PingFang SC";
+  src: local("PingFang SC"), local("PingFangSC-Regular");
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: "PingFang SC";
+  src: local("PingFang SC Semibold"), local("PingFangSC-Semibold"), local("PingFang SC");
+  font-weight: 600 700;
+}
+
+@font-face {
+  font-family: "Menlo";
+  src: local("Menlo"), local("Menlo-Regular");
+  font-weight: 400;
+}
+
+:root {
+  /* Porcelain Studio Canvas */
+  --xy-bg-porcelain: #f2f6fc;
+  --xy-bg-surface: #ffffff;
+  --xy-bg-dark: #070c16;
+  --xy-bg-dark-elevated: #090e1a;
+
+  /* Official Brand Palette */
+  --xy-cobalt: #2563eb;
+  --xy-cobalt-deep: #1d4ed8;
+  --xy-sky: #0ea5e9;
+  --xy-aurora-mid: #00d2fe;
+  --xy-aurora-cyan: #00f5ff;
+  --xy-light-mid: #0284c7;
+  --xy-light-end: #0891b2;
+  --xy-amber: #f59e0b;
+  --xy-emerald: #10b981;
+
+  /* Ink & Borders */
+  --xy-ink-primary: #0f172a;
+  --xy-ink-secondary: #475569;
+  --xy-ink-muted: #64748b;
+  --xy-border-subtle: rgba(15, 23, 42, 0.08);
+  --xy-border-glass: rgba(255, 255, 255, 0.72);
+
+  /* Typography: Native PingFang SC + Menlo fallback (zero CJK tofu) */
+  --xy-font-sans: "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --xy-font-mono: "Menlo", "PingFang SC", monospace;
+
+  /* Subtitle Safe Area (reserves y=988..1044 for burn_subtitles.py) */
+  --xy-subtitle-safe-bottom: 108px;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: var(--xy-bg-porcelain);
+  font-family: var(--xy-font-sans);
+  color: var(--xy-ink-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.xy-studio-canvas {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background:
+    radial-gradient(1180px 1020px at 690px 230px, rgba(37, 99, 235, 0.095), transparent 70%),
+    radial-gradient(1100px 960px at 1590px 800px, rgba(14, 165, 233, 0.08), transparent 70%),
+    radial-gradient(780px 620px at 1070px 430px, rgba(245, 158, 11, 0.048), transparent 70%),
+    var(--xy-bg-porcelain);
+}
+
+/* True VisionOS / macOS Frosted Glass Card */
+.xy-frosted-card {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1.5px solid var(--xy-border-glass);
+  border-radius: 24px;
+  box-shadow:
+    0 18px 44px rgba(10, 18, 36, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  overflow: hidden;
+}
+
+/* Official Gradient CTA Pill */
+.xy-gradient-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 28px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--xy-cobalt-deep), var(--xy-sky));
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow:
+    0 10px 28px rgba(37, 99, 235, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+/* XiaoYuan Work Host Window Shell (1:1 authentic structure) */
+.xy-app-shell {
+  width: 1680px;
+  height: 880px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 28px 72px rgba(15, 23, 42, 0.14);
+  display: grid;
+  grid-template-rows: 52px 1fr;
+  overflow: hidden;
+}
+
+.xy-app-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 22px;
+  background: rgba(248, 250, 252, 0.92);
+  border-bottom: 1px solid var(--xy-border-subtle);
+}
+
+.xy-traffic-lights {
+  display: flex;
+  gap: 8px;
+}
+
+.xy-traffic-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.xy-iam-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.xy-iam-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--xy-emerald);
+}
+
+.xy-app-body {
+  display: grid;
+  grid-template-columns: 260px 1fr 380px;
+  height: 100%;
+  min-height: 0;
+}
+
+.xy-sidebar {
+  background: #f8fafc;
+  border-right: 1px solid var(--xy-border-subtle);
+  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.xy-main-stage {
+  padding: 28px 34px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #ffffff;
+}
+
+.xy-drawer {
+  background: #f8fafc;
+  border-left: 1px solid var(--xy-border-subtle);
+  padding: 22px 20px;
+}

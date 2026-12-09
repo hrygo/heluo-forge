@@ -1,0 +1,172 @@
+<!doctype html>
+<html
+  lang="zh-CN"
+  data-composition-variables='[
+    {"id":"brandName","type":"string","label":"产品/子品牌名称","default":"小原 Work"},
+    {"id":"headline","type":"string","label":"主标题","default":"一句话找齐授权依据，核对后再发出"},
+    {"id":"subtitle","type":"string","label":"副标题","default":"企业级智能工作台 · 1:1 宿主交互演示"},
+    {"id":"duration","type":"number","label":"分镜时长(秒)","default":6}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <link rel="stylesheet" href="./styles/tokens.css" />
+    <style>
+      .stage-wrap {
+        width: 1920px;
+        height: 1080px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding-bottom: 36px; /* Keep clear of bottom subtitle safe area y=988..1044 */
+      }
+      .nav-item {
+        padding: 11px 14px;
+        border-radius: 12px;
+        font-size: 16px;
+        font-weight: 500;
+        color: var(--xy-ink-secondary);
+        margin-bottom: 6px;
+      }
+      .nav-item.active {
+        background: rgba(37, 99, 235, 0.12);
+        color: var(--xy-cobalt-deep);
+        font-weight: 600;
+      }
+      .chat-bubble {
+        padding: 18px 22px;
+        border-radius: 18px;
+        background: #f1f5f9;
+        font-size: 20px;
+        line-height: 1.5;
+        color: var(--xy-ink-primary);
+        max-width: 780px;
+      }
+      .response-card {
+        margin-top: 18px;
+        padding: 22px 24px;
+        border-radius: 18px;
+        border: 1px solid rgba(37, 99, 235, 0.18);
+        background: linear-gradient(180deg, rgba(239, 246, 255, 0.72), rgba(255, 255, 255, 0.96));
+      }
+      .code-line {
+        font-family: var(--xy-font-mono);
+        font-size: 15px;
+        line-height: 1.65;
+        color: #1e293b;
+      }
+      .drawer-card {
+        padding: 16px 18px;
+        border-radius: 14px;
+        background: #ffffff;
+        border: 1px solid var(--xy-border-subtle);
+        margin-top: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      class="xy-studio-canvas"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="6"
+      data-width="1920"
+      data-height="1080"
+      data-motion-blur="on"
+    >
+      <div class="stage-wrap">
+        <div id="app-shell" class="xy-app-shell">
+          <header class="xy-app-topbar">
+            <div class="xy-traffic-lights">
+              <span class="xy-traffic-dot" style="background: #ff5f57"></span>
+              <span class="xy-traffic-dot" style="background: #febc2e"></span>
+              <span class="xy-traffic-dot" style="background: #28c840"></span>
+            </div>
+            <div id="topbar-title" style="font-size: 16px; font-weight: 600; color: #0f172a">
+              小原 Work（XiaoYuan Work）
+            </div>
+            <div class="xy-iam-badge">
+              <span class="xy-iam-dot"></span>
+              <span>企业 IAM · 零信任在线</span>
+            </div>
+          </header>
+
+          <div class="xy-app-body">
+            <aside class="xy-sidebar">
+              <div>
+                <div style="font-size: 19px; font-weight: 700; margin-bottom: 18px; color: #0f172a">
+                  <span id="brand-label">小原 Work</span>
+                  <span style="color: var(--xy-cobalt); font-size: 14px; margin-left: 6px">✦AI</span>
+                </div>
+                <div class="nav-item active">工作会话</div>
+                <div class="nav-item">系统与能力</div>
+              </div>
+              <div style="font-size: 14px; color: var(--xy-ink-muted); padding: 10px 12px; border-top: 1px solid var(--xy-border-subtle)">
+                企业员工账号 · 已授权
+              </div>
+            </aside>
+
+            <main class="xy-main-stage">
+              <div>
+                <div id="user-msg" class="chat-bubble">
+                  整理本周项目变更记录，核对测试与审查结论后生成汇报草稿。
+                </div>
+
+                <div id="ai-card" class="response-card">
+                  <div id="card-headline" style="font-size: 22px; font-weight: 700; color: var(--xy-cobalt-deep); margin-bottom: 8px">
+                    一句话找齐授权依据，核对后再发出
+                  </div>
+                  <div id="card-subtitle" style="font-size: 16px; color: var(--xy-ink-secondary); margin-bottom: 14px">
+                    企业级智能工作台 · 1:1 宿主交互演示
+                  </div>
+                  <div class="code-line">CHG-418 · 78 tests passed · 逐条标明依据</div>
+                </div>
+              </div>
+
+              <div style="display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-radius: 16px; border: 1px solid var(--xy-border-subtle); background: #f8fafc">
+                <span style="font-size: 16px; color: var(--xy-ink-muted)">输入任务指令，或 @ 授权专家协同处理…</span>
+                <span id="cta-pill" class="xy-gradient-pill" style="font-size: 15px; padding: 9px 22px">核对并确认</span>
+              </div>
+            </main>
+
+            <aside id="right-drawer" class="xy-drawer">
+              <div style="font-size: 17px; font-weight: 700; color: var(--xy-ink-primary)">依据与审查抽屉</div>
+              <div class="drawer-card">
+                <div style="font-size: 14px; font-weight: 600; color: var(--xy-cobalt)">授权邮件 · 依据 01</div>
+                <div style="font-size: 14px; color: var(--xy-ink-secondary); margin-top: 6px">核心模块联调通过，待发送确认。</div>
+              </div>
+              <div class="drawer-card">
+                <div style="font-size: 14px; font-weight: 600; color: var(--xy-emerald)">本地验证 · 依据 02</div>
+                <div style="font-size: 14px; color: var(--xy-ink-secondary); margin-top: 6px">78 tests passed，独立审查无阻塞项。</div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const vars = window.__hyperframes?.getVariables?.() || {};
+      const dur = Number(vars.duration || 6);
+      const rootEl = document.getElementById("root");
+      rootEl.setAttribute("data-duration", String(dur));
+      if (vars.brandName) document.getElementById("brand-label").textContent = vars.brandName;
+      if (vars.headline) document.getElementById("card-headline").textContent = vars.headline;
+      if (vars.subtitle) document.getElementById("card-subtitle").textContent = vars.subtitle;
+
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#app-shell", { opacity: 0, y: 34, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.65, ease: "power4.out" }, 0)
+        .fromTo("#user-msg", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 0.35)
+        .fromTo("#ai-card", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.55, ease: "power3.out" }, 0.85)
+        .fromTo("#right-drawer", { opacity: 0, x: 40 }, { opacity: 1, x: 0, duration: 0.55, ease: "power3.out" }, 1.25)
+        .fromTo("#cta-pill", { scale: 0.94 }, { scale: 1.03, duration: 0.25, yoyo: true, repeat: 1, ease: "power2.inOut" }, 2.2);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>
