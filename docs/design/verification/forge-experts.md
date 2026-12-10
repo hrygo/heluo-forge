@@ -18,7 +18,7 @@ Forge 本地回归核验日期为 2026-12-10。Delegra 后端核验日期见对�
 
 ## 已落地离线与合成环境验证证据
 
-| 验收面（对应设计 §6.2） | 复跑命令与覆盖范围 | 已验证结果 | 当前状态 |
+| 验收面（对应设计 §5.2） | 复跑命令与覆盖范围 | 已验证结果 | 当前状态 |
 | --- | --- | --- | --- |
 | 历史真实 DSH 宿主基线（Stage C4 合集与跨包仿真） | `DSH_BIN="$(command -v dsh)" node --test packages/forge-plugin-experts/test/*.test.mjs tests/forge-experts-enterprise-e2e.test.mjs` | 2026-11-29 使用真实 DSH `0.2.2-rc.5` 实跑 `196 passed, 0 failed`，含 Web profile 装配探针、跨包 IAM 换票与 `forge-core-policy` 仿真、重启回读及 Stage C4 全量回归（V1.1.0 改动后的真实 `DSH_BIN` 复跑待目标终端补齐） | 历史实机基线 PASS（V1.1.0 待复跑） |
 | V1.1.0 Phase 1–3 管理包全量离线单测、P1–P9 架构守卫与变异证明 | `node --test --test-timeout=20000 packages/forge-plugin-experts/test/*.test.mjs` | 2026-12-10 实跑 `218 passed, 0 failed, 1 skipped`（本轮无 `DSH_BIN`，目标 CLI 探针 `NOT RUN`）：覆盖 `@` 专家候选下线与 P9 变异守卫、`selectionToken` 载荷绑定/TTL/单次消费、`POST /followups` 逐轮 `decideEgress` 与 HITL、`LOCKED_REVOKED` 只读态、`DraftBridge`（Summon ≠ Submit、真实装配实时草稿防覆盖确认、`LOCKED_BOUND` 跨专家自动开新会话）、`sidebar.panellist`/`main` 延迟 `layout` 去重与 `shell.overlay` 降级（打开聚焦 + `document` 级 Esc 焦点归还）、目录多页 `cursor` 分页、`/session-candidates` === `/mentions`、`PUT /preferences` 同步返回 `viewVersion`、SSE 双发 `candidates-invalidated` 及既有 Stage C4 全量回归 | 离线单测 PASS（目标 CLI `NOT RUN`） |
@@ -40,4 +40,4 @@ Forge 本地回归核验日期为 2026-12-10。Delegra 后端核验日期见对�
 
 ## 解除阻断与准入条件
 
-在目标 DSH 发行物与已部署 Delegra Stage B2（`#96`–`#99`）的企业测试环境中逐项补齐上述实测，并将实测日期、Git SHA、制品 `sha256`、命令输出与四角色矩阵结果回填至本页替换 `BLOCKED` / `NOT RUN` 后，方可按 [设计 §6](../plugins/forge-experts.md#6-逐文件实施与验收计划) 分阶段开启 `managementEnabled` 与 `dispatchEnabled` 并推进 [#243](https://github.com/hrygo/heluo-forge/issues/243)–[#247](https://github.com/hrygo/heluo-forge/issues/247) 关单。
+在目标 DSH 发行物与已部署 Delegra Stage B2（`#96`–`#99`）的企业测试环境中逐项补齐上述实测，并将实测日期、Git SHA、制品 `sha256`、命令输出与四角色矩阵结果回填至本页替换 `BLOCKED` / `NOT RUN` 后，方可按 [设计 §5](../plugins/forge-experts.md#5-逐文件实施与验收计划) 分阶段开启 `managementEnabled` 与 `dispatchEnabled` 并推进 [#243](https://github.com/hrygo/heluo-forge/issues/243)–[#247](https://github.com/hrygo/heluo-forge/issues/247) 关单。
