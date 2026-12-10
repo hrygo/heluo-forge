@@ -20,13 +20,16 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isConfigured, validateConfig } from '../../packages/forge-core-iam/src/config.mjs';
-import { PRIVATE_CONFIG as IAM_PRIVATE_CONFIG } from '../../packages/forge-core-iam/src/private-config.mjs';
-import { PRIVATE_CONFIG as GITEE_PRIVATE_CONFIG } from '../../packages/forge-plugin-gitee/src/private-config.mjs';
 import { validateGiteeConfig } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
 import { NACOS_ENV_MAP, parseNacosConfig, checkNacosRelease, assertNacosReleaseConfig as assertNacosConfig } from './nacos-release.mjs';
-import { DESKTOP_RELEASE_KEYS, NETWORK_ZONE_CONFIG_KEYS } from './release-config.mjs';
+import {
+  DESKTOP_RELEASE_KEYS,
+  GITEE_DECLARATIONS,
+  IAM_DECLARATIONS,
+  NETWORK_ZONE_CONFIG_KEYS,
+} from './release-config.mjs';
 import { readBundleEntries } from './bundle-archive.mjs';
 import { createBundleManifest, serializeBundleManifest, serializeSha256Sums } from './bundle-manifest.mjs';
 import { writeBundleTarball } from './bundle-write.mjs';
@@ -42,15 +45,14 @@ export const IAM_VALIDATOR_MODULES = Object.freeze(['config.mjs', 'model-options
 export const GITEE_VALIDATOR_MODULES = Object.freeze(['runtime-config.mjs', 'entry-form.mjs']);
 /**
  * Source files the maker loads from outside `scripts/`: the validators it runs and
- * the declarations it reads. The standalone release toolchain must carry all of them,
- * and the public artifacts pair their bundled validators with these copies.
+ * the release configuration declaration it reads. The standalone release toolchain
+ * must carry all of them, and the public artifacts pair their bundled validators
+ * with these copies.
  */
 export const RELEASE_SUPPORT_FILES = Object.freeze([
   ...IAM_VALIDATOR_MODULES.map((name) => `packages/forge-core-iam/src/${name}`),
-  'packages/forge-core-iam/src/private-config.mjs',
   ...GITEE_VALIDATOR_MODULES.map((name) => `packages/forge-plugin-gitee/src/${name}`),
-  'packages/forge-plugin-gitee/src/private-config.mjs',
-  'services/forge-desktop/src/private-config.mjs',
+  'services/forge-desktop/enterprise-config.mjs',
 ]);
 export { NACOS_ENV_MAP, NACOS_RUNTIME_FILE } from './nacos-release.mjs';
 
@@ -72,19 +74,19 @@ const fieldMapOf = (declarations) => Object.freeze(Object.fromEntries(
 ));
 
 /**
- * Enterprise `.env` keys -> IAM patch config keys, derived from the package's own
- * declaration (`packages/forge-core-iam/src/private-config.mjs`).
+ * Enterprise `.env` keys -> IAM patch config keys, derived from the release
+ * configuration declaration (`services/forge-desktop/enterprise-config.mjs`).
  *
  * The table is the schema: an unknown `HELUO_` key is an error, not something
  * silently ignored, because a typo would otherwise ship a bundle that looks
  * configured but runs with public-auth defaults.
  */
-export const IAM_ENV_MAP = fieldMapOf(IAM_PRIVATE_CONFIG);
+export const IAM_ENV_MAP = fieldMapOf(IAM_DECLARATIONS);
 
-export const GITEE_ENV_MAP = fieldMapOf(GITEE_PRIVATE_CONFIG);
+export const GITEE_ENV_MAP = fieldMapOf(GITEE_DECLARATIONS);
 
 /** Secret-bearing names are recognized so the maker can refuse them explicitly. */
-export const SECRET_ENV_KEYS = Object.freeze(Object.keys(IAM_PRIVATE_CONFIG).filter((key) => IAM_PRIVATE_CONFIG[key].sensitivity === 'secret'));
+export const SECRET_ENV_KEYS = Object.freeze(Object.keys(IAM_DECLARATIONS).filter((key) => IAM_DECLARATIONS[key].sensitivity === 'secret'));
 
 const ALL_KEYS = new Set([
   ...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS,
@@ -94,9 +96,9 @@ const ALL_KEYS = new Set([
 // A key the file parser accepts but this maker writes nowhere belongs to another build step.
 const MAKER_KEYS = new Set([...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS]);
 const INTEGER_KEYS = new Set(
-  [IAM_PRIVATE_CONFIG, GITEE_PRIVATE_CONFIG].flatMap((declarations) => Object.keys(declarations).filter((key) => declarations[key].kind === 'integer')),
+  [IAM_DECLARATIONS, GITEE_DECLARATIONS].flatMap((declarations) => Object.keys(declarations).filter((key) => declarations[key].kind === 'integer')),
 );
-const BOOLEAN_KEYS = new Set(Object.keys(IAM_PRIVATE_CONFIG).filter((key) => IAM_PRIVATE_CONFIG[key].kind === 'boolean'));
+const BOOLEAN_KEYS = new Set(Object.keys(IAM_DECLARATIONS).filter((key) => IAM_DECLARATIONS[key].kind === 'boolean'));
 const PROFILE_FIELD_KEYS = new Set(['workNo', 'name', 'email']);
 const validatedConfigs = new WeakSet();
 // Mirror the plugin's callbackAddress enum. `auto` tries 127.0.0.1 first and
@@ -383,7 +385,7 @@ export function buildConfig(entries) {
   for (const [envKey, field] of Object.entries(GITEE_ENV_MAP)) {
     const raw = byKey.get(envKey);
     if (raw === undefined) continue;
-    giteeCandidate[field] = GITEE_PRIVATE_CONFIG[envKey].kind === 'list' ? raw.split(/[,\s]+/u).filter(Boolean) : raw;
+    giteeCandidate[field] = GITEE_DECLARATIONS[envKey].kind === 'list' ? raw.split(/[,\s]+/u).filter(Boolean) : raw;
   }
   const verifiedGitee = validateGiteeConfig(giteeCandidate);
   if (verifiedGitee.issues) {
@@ -472,7 +474,7 @@ export function buildConfig(entries) {
   // Report only known field names, never issue messages that may contain values.
   // A key declared as required has no default: a blank or missing value is refused
   // by name instead of producing a bundle that quietly runs without it.
-  for (const declarations of [IAM_PRIVATE_CONFIG, GITEE_PRIVATE_CONFIG]) {
+  for (const declarations of [IAM_DECLARATIONS, GITEE_DECLARATIONS]) {
     for (const [key, entry] of Object.entries(declarations)) {
       if (entry.required === true && byKey.get(key) === undefined) problems.push(`${key} is required`);
     }

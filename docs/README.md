@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-001 |
 | 文档名称 | 文档总览 |
-| 版本 | V1.60.3 |
+| 版本 | V1.60.4 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
@@ -84,7 +84,7 @@ IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[
 |---|---|---|
 | 跨团队回函 | [跨团队确认询问函](<collaboration/team-confirmation-letters.md>) | 原七域及专项子函路由；本轮网关新函、IAM 原函补充（含 2026-10-28 三项必要确认答复，见 IAM 专项函 §4.5.8）；回函核验后写契约，不自动准入 |
 | 市场方案 | [轻量市场设计](<design/plugins/forge-market.md>)、[索引契约](<design/services/market-index.md>) | 评审稿；市场模式与当前状态见[索引契约 §1](<design/services/market-index.md#1-一页速览>)；不等企业批准或上线 |
-| 公版与企业包 | [公版插件、企业私有包与官方 DSH 集成方案](<architecture/public-enterprise-bundle.md>)；[安装期网络区域判定与消费机制](architecture/network-zone.md) | 草案；企业接口和各目标平台待实测。网络区域的判定规则、中间文件示例与插件取用方式只见后者 |
+| 公版与企业包 | [公版插件、企业私有包与官方 DSH 集成方案](<architecture/public-enterprise-bundle.md>)；[企业配置声明与读取机制](architecture/enterprise-config.md)；[安装期网络区域判定与消费机制](architecture/network-zone.md) | 草案；企业接口和各目标平台待实测。网络区域的判定规则、中间文件示例与插件取用方式只见网络区域一文；企业配置的唯一声明、生成物与统一载体的结构只见企业配置一文，各环节是否已实现见其 §9 |
 | AIHUB 索引交付 | [issue #12](https://github.com/hrygo/heluo-forge/issues/12) | 外部交付 issue：URL、format-1、registry、更新/撤回时限、三目标联调；作为验收跟踪，不替代企业批准 |
 | 市场来源与索引 | [企业 Artifactory + AIHUB 原生索引决策](<architecture/plugin-registry-source-decision.md>) | ADR-11/13 已确认唯一 npm 源与轻量索引，企业私版可经内部文件交付；市场模式与当前状态见[索引契约 §1](<design/services/market-index.md#1-一页速览>)；索引交付、三目标安装与全通道边界仍需验 |
 | 市场调研 | [企业插件市场调研与落地建议](<architecture/plugin-market-research.md>) | 保留社区/官方证据；原Gitee制品和复杂审批控制面建议已由ADR-11替代 |
@@ -96,7 +96,7 @@ IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[
 | 仓库结构 | [工程仓库结构与长期迭代设计](<engineering/repository-structure-design.md>) | 目录、模块边界、迁移与私有市场分层；已批准实施，业务能力仍按门禁验证 |
 | 开发约定 | [工程开发与发布约定](<engineering/development-conventions.md>) | 分支、提交、测试分层、版本与发布边界 |
 | 插件规范 | [DSH 插件高阶规范](<engineering/dsh-plugin-conventions.md>) | 插件装载形态、分轴与单写者、准入与失败模型、错误码契约、状态机、单一真源与面向用户的详情页规范 |
-| CI 变量 | [CI 环境变量与私有配置规范](<engineering/env-and-private-config-conventions.md>) | 发布工作流的 Secret 与 Variable 的命名、出包与插件消费；草案，条款实现状态见其 §1.3，落地步骤见[实施计划](<plans/2026-12-09-env-and-private-config-standardization.md>) |
+| CI 变量 | [CI 环境变量与私有配置规范](<engineering/env-and-private-config-conventions.md>) | 发布工作流的 Secret 与 Variable 的命名、声明、出包与插件消费；草案，条款实现状态见其 §1.3，落地步骤见[实施计划](<plans/2026-12-09-env-and-private-config-standardization.md>)与[企业配置单一声明与统一载体实施方案](<plans/2026-12-10-enterprise-config-single-source.md>) |
 | 逐模块设计 | [设计索引](<design/README.md>) | 各扩展包与独立服务的详细设计状态与路径（含实现与验证入口） |
 | Issue 交付调整方案 | [Issue 交付单元与研发职责调整方案](requirements/issue-delivery-adjustment-proposal.md) | 2026-11-03 用户已最终确认交付模型与四项取舍；基线为唯一范围真源，本文记录决定、落实顺序与 Agent 验证事项；SDD 已于 2026-11-03 全量退役 |
 | 企业协作聊天方案 | [Agent 增强的企业聊天产品方案](requirements/enterprise-collaboration-chat-proposal.md) | 草案；单聊与群聊优先互通企业 IM，个人 Agent 提供私有总结；范围入基线与企业接口待确认 |

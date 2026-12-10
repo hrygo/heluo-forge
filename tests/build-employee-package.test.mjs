@@ -26,11 +26,11 @@ import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { buildConfig, GITEE_ENV_MAP, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, resolveBundleConfig, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
-import { PRIVATE_CONFIG as IAM_PRIVATE_CONFIG } from '../packages/forge-core-iam/src/private-config.mjs';
-import { PRIVATE_CONFIG as GITEE_PRIVATE_CONFIG } from '../packages/forge-plugin-gitee/src/private-config.mjs';
 import {
   desktopPresentationConfigFromEnv,
   desktopUpdateConfigFromEnv,
+  GITEE_DECLARATIONS as GITEE_PRIVATE_CONFIG,
+  IAM_DECLARATIONS as IAM_PRIVATE_CONFIG,
   isReleaseSecret,
   networkZonesConfigFromEnv,
   NETWORK_ZONE_CONFIG_KEYS,

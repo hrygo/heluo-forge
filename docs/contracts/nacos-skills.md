@@ -6,13 +6,13 @@
 |---|---|
 | 文档编号 | CORP-DSH-SKILLS-001 |
 | 文档名称 | Nacos 公共技能库契约 |
-| 版本 | V1.3.3 |
+| 版本 | V1.3.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-26 |
+| 最后更新 | 2026-12-10 |
 | 门禁 | 本地合成与独立实例验证；企业环境未验 |
 
 > 编制依据：本仓库的只读 Nacos 客户端、合成用例与本机历史实验；企业部署尚未联调。
@@ -39,6 +39,8 @@ Host 连接 Nacos 3.2 AI Skill API，使用专用只读账号，不使用管理�
 Skill Manager 正式交付由包内 `scripts/package.mjs` 读取下列配置。独立 TGZ 的 `heluo-skills-manager` 补丁行预置地址、命名空间、可选超时与 `credentialsRef: bundled`，账号密码预置到固定的 `private/nacos-credentials.json`；员工安装时无需填写连接信息。该入口仅接收表中的 Nacos 字段，不要求 enterprise 或 IAM 配置。中性源码构建不要求部署值，用于开发和构建核验。
 
 `make-private-bundle.mjs` 与 `release-delivery.mjs` 对装配 `heluo-skills-manager` 的企业公版要求下列四项配置；测试环境私版与正式环境私版采用同一判据。未装配技能管理器的企业包无需提供 Nacos 字段，回执不声明内嵌 Nacos 密码；向该类包提供 Nacos 字段时拒绝，不静默丢弃。中性企业公版的源码构建不要求部署值。
+
+下列 5 个键名登记在仓库的统一声明 `services/forge-desktop/enterprise-config.mjs` 的 `nacos` 命名空间下，出包工具链从那里读取键名与字段的对照，不映射进发布工作流。键的校验与交付方式以本节为准。
 
 | 专用配置文件字段 | 写入运行字段 | 校验与默认 |
 |---|---|---|
