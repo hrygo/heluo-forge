@@ -20,6 +20,9 @@ test('an independently mounted manager scope can dynamically inject the same Hos
   keys.forEach(key => { process.env[key] = join(directory, key); });
   const ctx = new Context();
   const routes = new Map();
+  // The Host provides the profile context before any plugin loads; IAM injects it to
+  // read the profile's unified configuration file.
+  ctx.provide('profileContext', { name: 'test', dir: directory });
   ctx.provide('connection', { fetch: { register(route) {
     routes.set(route.path, route);
     return () => routes.delete(route.path);

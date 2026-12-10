@@ -846,15 +846,9 @@ export function assertGiteeValidatorMatches(entries, { toolRoot } = {}) {
 }
 
 /**
- * Build the private tarball bytes from public entries.
- *
- * @param {{entries: Array<{path: string, content: Buffer, mode: string}>, version: string,
- *   config: ReturnType<typeof buildConfig>, baseSha256: string, requireVersionChange?: boolean}} input
- */
-/**
  * The IAM configuration as the plugin receives it at run time, from whichever
- * carrier brings it: the patch row here, the unified configuration file in the
- * employee build. One function makes both, so the two cannot disagree.
+ * carrier brings it: the patch row, or the unified configuration file the employee
+ * package carries. One function makes both, so the two cannot disagree.
  */
 export function runtimeIamConfig(config) {
   const { allowInsecureHttp, ...runtimeIam } = config.iam;
@@ -866,8 +860,26 @@ export function runtimeIamConfig(config) {
   return runtimeIam;
 }
 
-export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true }) {
+/**
+ * Where the IAM configuration reaches the plugin from. `patch` puts it in the plugin's
+ * row, as the standalone maker does. `unified-file` is the employee build: the values
+ * travel in the package's unified configuration file (CORP-DSH-ARCH-009 §7.1) and the
+ * row only names that file as the carrier, which makes it required where the plugin loads.
+ */
+export const IAM_CONFIG_CARRIERS = Object.freeze(['patch', 'unified-file']);
+
+/**
+ * Build the private tarball bytes from public entries.
+ *
+ * @param {{entries: Array<{path: string, content: Buffer, mode: string}>, version: string,
+ *   config: ReturnType<typeof buildConfig>, baseSha256: string, requireVersionChange?: boolean,
+ *   iamConfigCarrier?: 'patch' | 'unified-file'}} input
+ */
+export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true, iamConfigCarrier = 'patch' }) {
   requireValidatedConfig(config);
+  if (!IAM_CONFIG_CARRIERS.includes(iamConfigCarrier)) {
+    fail('CONFIG_INVALID', `unknown IAM configuration carrier "${String(iamConfigCarrier)}"`);
+  }
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
     fail('VERSION_INVALID', 'private version must be a semver string with an explicit bump');
   }
@@ -886,7 +898,9 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   const neutral = assertNeutralPatch(patchTexts, { required: requiredRowsForEntry(root.name) });
   if (neutral.length > 0) fail('PUBLIC_TARBALL_INVALID', `public tarball is not configuration-neutral: ${neutral.join('; ')}`);
 
-  const runtimeIam = runtimeIamConfig(config);
+  // With the file as the carrier the row carries no value at all: the tarball keeps
+  // the public, configuration-neutral patch layer and only says where to read.
+  const iamRowConfig = iamConfigCarrier === 'unified-file' ? { configFrom: iamConfigCarrier } : runtimeIamConfig(config);
   // Which layer owns which row is a bundle decision, not this tool's: find the
   // row in whichever patch carries it and rewrite there.
   const ownerOf = (id) => patchEntries.find((entry) => insertedIds(entry.content.toString('utf8')).has(id));
@@ -911,7 +925,7 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   for (const entry of patchEntries) {
     const original = entry.content.toString('utf8');
     let patch = original;
-    if (entry === iamOwner) patch = injectPatchConfig(patch, 'heluo-iam', runtimeIam);
+    if (entry === iamOwner) patch = injectPatchConfig(patch, 'heluo-iam', iamRowConfig);
     if (giteeOwner !== undefined && entry === giteeOwner && hasGiteeConfig) {
       patch = injectPatchConfig(patch, 'heluo-gitee', config.gitee);
     }
@@ -980,7 +994,8 @@ function assertArtifactClosure(bytes, { code, label }) {
  *
  * @param {{publicPath: string, expectedSha256: string, configPath?: string,
  *   config?: ReturnType<typeof buildConfig>, version: string,
- *   output: string, repoRoot?: string, requireVersionChange?: boolean}} input
+ *   output: string, repoRoot?: string, requireVersionChange?: boolean,
+ *   iamConfigCarrier?: 'patch' | 'unified-file'}} input
  */
 export function makePrivateBundle(input) {
   // 校验器可注入：默认就是交付链信任的独立验证器，测试用它证明「成功必须经过校验」。
@@ -1020,6 +1035,7 @@ export function makePrivateBundle(input) {
     config,
     baseSha256: expected,
     requireVersionChange: input.requireVersionChange ?? true,
+    iamConfigCarrier: input.iamConfigCarrier ?? 'patch',
   });
   const scan = scanReleaseFiles(built.files.map((file) => ({ path: file.path, body: file.body })), { publicOnly: false });
   if (scan.length > 0) fail('ARTIFACT_SENSITIVE', `private artifact failed the sensitive scan:\n- ${scan.join('\n- ')}`);

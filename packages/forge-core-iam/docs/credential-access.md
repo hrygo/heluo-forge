@@ -9,7 +9,7 @@
 | 适用读者 | 开发 DSH Host 插件、同源页面或需要用户身份的 DevOps、Gitee 等命令行工具的开发者 |
 | 可读取的信息 | 发行者、用户标识、登录状态、访问令牌与过期时间 |
 | IAM 的职责 | 登录、会话保存、令牌刷新和退出 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-11 |
 
 先按代码的运行位置选择入口；身份接口返回的快照不含访问令牌。
 
@@ -233,6 +233,33 @@ export async function clearPluginCredential(ctx) {
 业务代码通过上述接口访问身份和凭据，不直接操作存储文件。使用内置凭据组合且目录、命名空间一致时，CLI 与插件读取同一 SQLite 值级加密存储；隔离测试可将 CLI 的 `HELUO_FORGE_STORE_DIRECTORY` 与插件的 `storeDirectory` 指向同一仓库外目录。
 
 以该目录为 `D`，新存储的数据库在 `D/credentials.sqlite`，密钥在同级 `D.keys/keyring.json`，不需要单独配置密钥目录。发现旧位置 `D/keyring.json`、已有数据库缺失密钥或密钥绑定时拒绝使用，保留原物且不自动迁移、绑定或重建。旧 `credentials.json` 和 `credentials.key` 保留且不读取、不迁移，不阻止 SQLite 存储使用；旧版用户需重新登录或录入凭据，已有完整的 SQLite 凭据继续使用。密钥文件本身未加密，同账户进程可以读取；分目录不提供按应用隔离。停用相关进程后的配对备份、恢复和权限边界见[凭据包说明](../../forge-core-credentials-keychain/README.md)。
+
+### 3.6 读取企业配置
+
+发布时给出的企业非密钥配置不在插件的行配置里，也不在环境变量里。安装器把统一配置文件复制到 profile 根目录，企业底座读它，并把每个命名空间公布在 `forgeEnterpriseBase` 上。插件从底座对象读自己那一段，下面的代码是示意：
+
+```js
+export const inject = ['profileContext', 'forgeEnterpriseBase'];
+
+export function apply(ctx, config = {}) {
+  // 宿主交来的 config 已填好 schema 的默认值，不能当覆盖层；
+  // 覆盖层是补丁层写下的原始行配置。
+  const row = ctx.fiber?.rawConfig ?? config;
+  const merged = mergeConfig(ctx.forgeEnterpriseBase.myPlugin ?? {}, row);
+  const settings = validateConfig(merged);   // 插件自己的校验器
+  // 底座对象上没有 myPlugin 这一段，就是没有企业配置：按未配置状态处理，
+  // 不回落到别的来源。
+}
+```
+
+- 不读 `.heluo-enterprise-config.json`，不从 `process.env` 读发布配置键，也不导入声明 `services/forge-desktop/enterprise-config.mjs`。后两点由 `check:repo` 扫描。
+- 覆盖层用 `ctx.fiber.rawConfig`，不用 `apply` 的入参。宿主先用插件的 schema 校验行，再把填好了默认值的归一化结果交给 `apply`；拿它合并，文件里的取值会被逐个换成默认值。没有 fiber 的直接嵌入以入参为行配置。
+- 合并规则是对象逐层合并、数组与标量整体覆盖，行里写出的字段优先。参照实现在 `packages/forge-core-iam/src/enterprise-config-file.mjs` 的 `mergeConfig`。
+- 密钥不在底座对象上，按引用从 `credentials` 读（§3.4），引用名是 `<命名空间>_<字段>`。
+- IAM 是例外：它是运行期唯一读这份文件的插件，读取与解析由本包的 `@heluo/forge-core-iam/enterprise-config` 导出，企业底座从它导入。IAM 的行用 `configFrom: "unified-file"` 指明以文件为载体，见 [IAM 接入详细设计 §5.1](../../../docs/design/plugins/forge-iam.md#51-配置项规范)。
+- 测试里拼一份底座对象即可，不必经过出包：各命名空间就是插件过去在补丁行里收到的那个对象，字段名与形态不变。
+
+结构与读取次序的正文见[企业配置声明与读取机制 §7.2](../../../docs/architecture/enterprise-config.md#72-底座对象与读取次序)。
 
 ---
 

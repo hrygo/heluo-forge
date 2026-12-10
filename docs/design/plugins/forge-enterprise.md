@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.15.0 |
+| 版本 | V1.16 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-10 |
+| 最后更新 | 2026-12-11 |
 | 门禁 | G2 |
 | 模块状态 | 可用（唯一企业底座；提供共享内件、版本化装配门和受管保护。已在锁定 DSH 隔离 Host 验证挂载和原生管理；真实企业系统与目标终端待验） |
 
@@ -236,6 +236,16 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 `heluo-enterprise-base` 在装配时读取员工安装器写入 profile 根的 `.heluo-network-zone.json`，放进 `forgeEnterpriseBase` 的 `network` 字段（§5.1.2 装配门）。`forgeEnterpriseBase` 是底座面向下游的唯一对象，`network` 是区域结论的唯一出口。底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门；装配门不通过时不登记。记录格式、`network` 的字段、增加内容的规则，以及安装期的判定、裁剪与下游消费方式见[安装期网络区域判定与消费机制](../../architecture/network-zone.md)。
 
+### 5.1.9 统一配置文件的命名空间
+
+`heluo-enterprise-base` 在装配时读取员工安装器放在 profile 根的 `.heluo-enterprise-config.json`，把其中 `config` 段的每个命名空间各放进 `forgeEnterpriseBase` 的一个同名字段（§5.1.2 装配门）。`forgeEnterpriseBase.<命名空间>` 是扩展读取企业非密钥配置的唯一入口；`install` 段只给安装器，不公布。`contractVersion`、`packageName`、`version`、`profile`、`network` 是保留名，命名空间不得使用。
+
+底座只做结构校验，不对照声明：文件是常规文件、不超过 256 KiB、`schema` 等于 `heluo-enterprise-config/1`；命名空间名匹配 `/^[a-z][A-Za-z0-9]*$/`，每个命名空间是对象。通过时原样公布并深冻结；不通过时不公布任何命名空间，在控制台输出一行不含取值的 `ENTERPRISE_CONFIG_INVALID`，身份字段与 `network` 照常公布。文件不存在时对象只有身份字段与 `network`，与增加这一项之前相同。
+
+运行期只有 IAM 读取这份文件，底座从 `@heluo/forge-core-iam/enterprise-config` 导入读取与解析，不另行声明文件的结构：底座在 IAM 就绪后才装配。`iam` 命名空间与其他命名空间一样公布，供别的扩展读取；IAM 自己直接读文件，规则见 [IAM 接入 §5.1](forge-iam.md#51-配置项规范)。扩展读取命名空间时以原始行配置为覆盖层，宿主对行配置的替换语义见 §8。
+
+文件的结构、读取次序与合并规则只见[企业配置声明与读取机制 §7.2](../../architecture/enterprise-config.md#72-底座对象与读取次序)。
+
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 
 > 归属说明：研发交付 Skill（`issue-delivery-skill.mjs`、`skills.mjs`、`skills/issue-delivery/`）及五类研发开关（`switches.mjs`）由独立研发预装包 [`@heluo/forge-engineering-bundle`（CORP-DSH-DESIGN-019）](forge-engineering.md) 承载；`@heluo/forge-enterprise-bundle` 底座包本身不包含任何研发代码、Skill 或开关导出。以下保留通用底座与研发包共用的宿主 Skill 契约及既有实测基线。
@@ -408,8 +418,10 @@ flowchart TD
 | 禁用官方 UI 后 shell/onboarding 缺失 | 暂停 O3，提交组合层替代方案评审 | 指出缺失能力 | 评审后重试；不改内核 |
 | 升级后官方行回灌 | 重新应用禁用并告警（`detectOfficialRowReflow()` 给出逐行结论） | 提示企业组合被恢复 | 重启/修正补丁 |
 | 配置字段被整体替换 | 覆盖后行为异常 | 指出被替换的配置键 | 修正后重试 |
+| 统一配置文件不成形 | 底座照常装配，不公布任何命名空间；控制台记 `ENTERPRISE_CONFIG_INVALID` | 扩展读不到自己的企业配置，按各自的未配置状态运行 | 修正文件或重新运行安装器后重启 |
+| IAM 的行指明以文件为载体，而文件缺失或没有 `iam` 段 | IAM 拒绝加载，底座停在等待 `iam`，不公布 | 企业能力不可用；控制台的消息点名文件与处理办法 | 重新运行员工安装器后重启 |
 
-最后一行是本组合层最容易踩的坑：`config` 不深合并，覆盖时必须重述全部字段。
+「配置字段被整体替换」是本组合层最容易踩的坑：`config` 不深合并，覆盖时必须重述全部字段。在锁定的 DSH `0.2.2-rc.5` 上实测，profile 级补丁给 `heluo-iam` 行写 `config` 同样整段替换；这一行靠 `configFrom: "unified-file"` 指明以统一配置文件为载体，覆盖时漏写它，这一行就成为唯一的来源。
 
 ## 9. 可观测性
 
@@ -427,6 +439,7 @@ flowchart TD
 | 契约 | 补丁字段符合组合语义 | 契约用例 |
 | 集成 | 缺身份/缺策略/版本不符三种拒绝 | 本地夹具 |
 | 装配 | 缺底座、仅安装但未选中、版本不符或 IAM 不可用时，不导入下游行和 Client；正向核对唯一策略、去重和热重载撤销 | `DSH_BIN=<dsh> node --test tests/forge-enterprise-host.test.mjs` |
+| 命名空间 | 底座公布文件里的每个命名空间并深冻结，不成形的文件一个也不公布；真实宿主上 IAM 按文件运行、文件缺失时拒绝加载、profile 级行整段替换 | `node --test packages/forge-enterprise-bundle/test/base.test.mjs`；`DSH_BIN=<dsh> node --test tests/forge-enterprise-host.test.mjs` |
 | 压缩预算 | 根压缩器与 Agent 预设使用企业默认值，压缩器显式字段与模型覆盖优先 | `pnpm --filter @heluo/forge-enterprise-bundle test` |
 | Skill 宿主契约（r12/r13） | 候选带齐 `source/rank/provider/resourceBase/locator` 且摘要无正文、`get(candidate)` 与 `get(name)` 同正文、重复 apply 返回同一 teardown、卸载后 provider 清空 | 真实宿主检查器 + `node --test packages/forge-engineering-bundle/test/issue-delivery-skill.test.mjs` |
 | 制品清单 | 企业底座 tarball 含实际四个私有内件，不含研发 Skill、研发套件或单装插件；套件 tarball 含声明的研发成员与 `skills/issue-delivery/**`，闭包无未解析的 `workspace:/file:/link:` | `node scripts/check-bundle-tarballs.mjs` |
@@ -504,7 +517,9 @@ flowchart TD
 
 **验证结果与限制**：锁定 DSH `0.2.2-rc.5` 的本机隔离 Host 探针覆盖底座缺失、未选择、版本错配、依赖不可用、单实例与重载撤出、受管禁用／移除／替换拒绝、官方 O3 行保持停用及可选工程首次启停；旧回执不算保护证明，已有 pnpm hook 保留。以 [Host 回归](../../../tests/forge-enterprise-host.test.mjs) 为复跑入口。历史安装、升级、回滚与品牌渲染证据见 §5、§11，不作为本交付的 GUI 锁定、官方行全目标核验或真实企业登录、续期、撤销和研发接入证据。
 
-**网络区域记录**（§5.1.8）：`packages/forge-enterprise-bundle/test/network.test.mjs` 覆盖记录缺失、有效与不可信三种读取结果，未判定以 `zone: null` 配合 `source: none/invalid` 表达，`entry` 跟随记录的区域；`test/base.test.mjs` 断言挂载时底座对象只含四个身份字段和带 `entry` 的 `network`，装配门不通过时不登记（2026-12-10 本机实跑通过）。同一 Host 回归断言真实底座把三种结果放进 `forgeEnterpriseBase.network`，**尚未在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上复跑**（2026-12-08 的实跑针对的是没有 `entry` 字段的早期形态）。安装器用例覆盖探测矩阵、用户兜底与阻断、记录沿用与重探，以及按员工包清单声明在安装期裁剪不适用区域的扩展（2026-12-09 本机实跑通过）。该证据只说明记录的读取、公布与裁剪逻辑，不代表真实办公网、开发测试网的探测或三平台安装已验证。
+**网络区域记录**（§5.1.8）：`packages/forge-enterprise-bundle/test/network.test.mjs` 覆盖记录缺失、有效与不可信三种读取结果，未判定以 `zone: null` 配合 `source: none/invalid` 表达，`entry` 跟随记录的区域；`test/base.test.mjs` 断言挂载时底座对象带四个身份字段和带 `entry` 的 `network`，装配门不通过时不登记（2026-12-10 本机实跑通过）。同一 Host 回归断言真实底座把三种结果放进 `forgeEnterpriseBase.network`，2026-12-11 在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上复跑通过。安装器用例覆盖探测矩阵、用户兜底与阻断、记录沿用与重探，以及按员工包清单声明在安装期裁剪不适用区域的扩展（2026-12-09 本机实跑通过）。该证据只说明记录的读取、公布与裁剪逻辑，不代表真实办公网、开发测试网的探测或三平台安装已验证。
+
+**统一配置文件的命名空间**（§5.1.9）：`test/base.test.mjs` 断言底座把文件里的每个命名空间各放进一个同名字段并深冻结、`install` 段不公布、不成形的文件一个命名空间也不公布并在控制台点名原因、文件不存在时对象与之前相同。同一 Host 回归在真实 Host 上核对：IAM 的行带 `configFrom: "unified-file"` 时，没有文件则 IAM 拒绝加载、底座不公布；有文件则 IAM 的回调路由在文件写的路径上，底座带出各命名空间；profile 级补丁重写标记后逐字段覆盖，漏写标记则整行回到行配置；IAM 的行不带标记时不读文件，底座照样公布命名空间（2026-12-11 在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上实跑，37 条中 35 条通过，其余 2 条需要 Go，本机未装）。该证据不代表真实员工包、企业 IAM 或三平台安装已验证。
 
 ## 准入核对要点
 

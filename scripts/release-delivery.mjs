@@ -525,7 +525,7 @@ function launcherFiles() {
  * @param {{publicPath: string, publicSha256: string, configPath?: string,
  *   config?: ReturnType<typeof import('./lib/private-bundle.mjs').buildConfig>, version: string,
  *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string, withCliGuide?: boolean,
- *   warn?: (message: string) => void}} input
+ *   iamConfigCarrier?: 'patch' | 'unified-file', warn?: (message: string) => void}} input
  *   `zipCommand` 仅供测试注入（默认当前平台的原生归档器，POSIX 为 `zip`）：打包失败必须什么也不发布。
  *   `warn` 仅供测试注入（默认写 stderr）：清理时跳过别人的产物必须告警，不能静默。
  */
@@ -625,6 +625,7 @@ export function buildDelivery(input) {
       output: pluginDir,
       repoRoot: toolRoot,
       ...(input.requireVersionChange === undefined ? {} : { requireVersionChange: input.requireVersionChange }),
+      ...(input.iamConfigCarrier === undefined ? {} : { iamConfigCarrier: input.iamConfigCarrier }),
     });
     const verified = verifyBundle(made.tarball, { manifestPath: join(pluginDir, 'bundle-manifest.json') });
     if (!verified.ok) {

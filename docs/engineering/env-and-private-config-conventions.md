@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V0.7 |
+| 版本 | V0.8 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -16,7 +16,7 @@
 | 最后更新 | 2026-12-11 |
 | 门禁 | 新增、改名或退役发布工作流的 Secret 与 Variable，或修改制包脚本的配置入口时对照复核；改声明后运行 `node scripts/env-contract.mjs write`。各条款的实现状态见 §1.3 |
 
-> 编制依据：2026-12-09 与 2026-12-10 对 `.github/workflows/release-bundle.yml`、统一声明 `services/forge-desktop/enterprise-config.mjs`、`scripts/lib/release-config.mjs`、`scripts/lib/release-workflow.mjs`、`scripts/lib/private-bundle.mjs`、`scripts/lib/nacos-release.mjs`、`scripts/lib/repo-rules.mjs`、`scripts/build-employee-package.mjs`、`scripts/stage-desktop-payload.mjs` 与相关用例的核验，以及随本规范落地的离线用例和对真实文件的变异记录。2026-12-10 项目负责人确认取值入口只有 GitHub CI，没有发布机。未实际触发发布工作流。GitHub 的 Secret 与 Variable 只按名称核对，取值不可读。未核验项：已投放终端的现状、宿主合并多层补丁的顺序（§6.1 依据仓库内文档与用例，未在上游加载器源码中核对）。
+> 编制依据：2026-12-09 与 2026-12-10 对 `.github/workflows/release-bundle.yml`、统一声明 `services/forge-desktop/enterprise-config.mjs`、`scripts/lib/release-config.mjs`、`scripts/lib/release-workflow.mjs`、`scripts/lib/private-bundle.mjs`、`scripts/lib/nacos-release.mjs`、`scripts/lib/repo-rules.mjs`、`scripts/build-employee-package.mjs`、`scripts/stage-desktop-payload.mjs` 与相关用例的核验，以及随本规范落地的离线用例和对真实文件的变异记录。2026-12-10 项目负责人确认取值入口只有 GitHub CI，没有发布机。未实际触发发布工作流。GitHub 的 Secret 与 Variable 只按名称核对，取值不可读。2026-12-11 在锁定的 DSH `0.2.2-rc.5` 的隔离 Host 上核对了宿主对行配置的处理（§6.1），并对照 cordis `4.1.0` 与 `dsh-app-boot` 的源码。未核验项：已投放终端的现状。
 >
 > 关联文档：[开发约定](development-conventions.md)、[DSH 插件高阶规范](dsh-plugin-conventions.md)、[企业配置声明与读取机制](../architecture/enterprise-config.md)、[SQLite 存储规范](sqlite-storage-conventions.md)、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)、[Nacos 技能契约](../contracts/nacos-skills.md)、[桌面打包计划](../plans/2026-11-19-desktop-bundle-packaging.md)、[安装期网络区域判定与消费机制](../architecture/network-zone.md)、[实施计划](../plans/2026-12-09-env-and-private-config-standardization.md)、[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)。
 
@@ -71,7 +71,7 @@
 | §5.4 制包器 | 已实现 | 环境来源拒绝未声明的键；必填由声明决定；IAM 与 Gitee 的校验器都与制品按字节绑定 |
 | §5.5 制品落点 | 部分实现 | 非密钥取值已由统一配置文件承载；仅 IAM 客户端密钥采用交付文件，小原的令牌在插件包内 |
 | §5.6 平台差异 | 已实现 | 无 |
-| §6.1 配置消费 | 已实现 | 无 |
+| §6.1 配置消费 | 部分实现 | IAM 与企业底座读统一配置文件，底座按命名空间公布；小原到步骤 5 才改读，此前仍只读行配置 |
 | §6.2 密钥消费 | 部分实现 | 小原从包内文件导入凭据，Nacos 从包内文件或环境读取 |
 | §7 守卫 | 部分实现 | R5 只对 IAM 客户端密钥有用例，通用自检随密钥交付清单落地 |
 
@@ -90,7 +90,8 @@
 | 提取 | 构建步骤只带 `--config-from-env`。环境来源按声明提取 IAM 的键，并拒绝未声明的 `HELUO_` 键；桌面更新、登录页显示名、网络区域入口与小原各走自己的提取函数 |
 | 解析 | 环境来源先渲染成 `KEY=VALUE` 文本，再走与配置文件相同的解析器 |
 | 校验 | IAM 与 Gitee 都复用插件的校验器并按字节绑定；小原只检查 JSON 能否解析与必填字段是否齐全 |
-| 落点 | 非密钥写入员工包根的统一配置文件，各插件的那一段同时写入该插件补丁行的 `config:`；IAM 客户端密钥写入独立文件；小原的两个 JSON 写入插件包内的文件 |
+| 落点 | 非密钥写入员工包根的统一配置文件。IAM 的补丁行只留 `configFrom: "unified-file"`，不带取值；小原的那一段到步骤 5 仍同时写入它的补丁行。IAM 客户端密钥写入独立文件；小原的两个 JSON 写入插件包内的文件 |
+| 运行期 | 安装器把统一配置文件复制到 profile 根。IAM 读它，企业底座读同一份并把每个命名空间公布在 `forgeEnterpriseBase` 上；小原在步骤 5 之前仍只读行配置 |
 
 ### 2.2 键目录
 
@@ -98,8 +99,8 @@
 
 | 模块 | 键 | 数量 | 类别 | CI | 落点 |
 |---|---|---|---|---|---|
-| IAM 登录 | `HELUO_IAM_` 加 `AUTH_MODE`、`ISSUER`、`DISCOVERY_URL`、`REVOCATION_ENDPOINT`、`CLIENT_ID`、`SCOPES`、`CALLBACK_PORT`、`CALLBACK_ADDRESS`、`CLIENT_AUTH_METHOD`、`CLIENT_SECRET_REF`、`CLIENT_SECRET`、`ALLOW_INSECURE_HTTP`、`MANAGED_MODELS_BASE_URL`、`DEFAULT_PROVIDER` | 14 | 私有配置 13，密钥 1 | 是 | `heluo-iam` 补丁行与统一配置文件的 `config.iam`；密钥另走交付文件 |
-| IAM 其余 | `HELUO_IAM_` 加 `AUTHORIZATION_ENDPOINT`、`TOKEN_ENDPOINT`、`JWKS_URI`、`USERINFO_ENDPOINT`、`END_SESSION_ENDPOINT`、`PROFILE_FIELDS`、`REDIRECT_PATH`、`POST_LOGOUT_REDIRECT_URI`、`GATEWAY_RESOURCE`、`GATEWAY_CONSOLE_URL`、`DEFAULT_MODEL`、`MODEL_STREAM_IDLE_TIMEOUT_MS`、`MODEL_STREAM_MAX_RETRIES` | 13 | 私有配置 | 是 | `heluo-iam` 补丁行与统一配置文件的 `config.iam` |
+| IAM 登录 | `HELUO_IAM_` 加 `AUTH_MODE`、`ISSUER`、`DISCOVERY_URL`、`REVOCATION_ENDPOINT`、`CLIENT_ID`、`SCOPES`、`CALLBACK_PORT`、`CALLBACK_ADDRESS`、`CLIENT_AUTH_METHOD`、`CLIENT_SECRET_REF`、`CLIENT_SECRET`、`ALLOW_INSECURE_HTTP`、`MANAGED_MODELS_BASE_URL`、`DEFAULT_PROVIDER` | 14 | 私有配置 13，密钥 1 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份；密钥另走交付文件 |
+| IAM 其余 | `HELUO_IAM_` 加 `AUTHORIZATION_ENDPOINT`、`TOKEN_ENDPOINT`、`JWKS_URI`、`USERINFO_ENDPOINT`、`END_SESSION_ENDPOINT`、`PROFILE_FIELDS`、`REDIRECT_PATH`、`POST_LOGOUT_REDIRECT_URI`、`GATEWAY_RESOURCE`、`GATEWAY_CONSOLE_URL`、`DEFAULT_MODEL`、`MODEL_STREAM_IDLE_TIMEOUT_MS`、`MODEL_STREAM_MAX_RETRIES` | 13 | 私有配置 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份 |
 | 登录页显示名 | `HELUO_IAM_DISPLAY_NAME` | 1 | 私有配置 | 是 | 统一配置文件的 `config.desktop.presentation` |
 | IAM 密钥文件 | `HELUO_IAM_CLIENT_SECRET_FILE` | 1 | 密钥 | 否 | 与 `HELUO_IAM_CLIENT_SECRET` 相同；只能经本机文件给出，退役见 issue #901 |
 | 桌面更新 | `HELUO_DESKTOP_UPDATE_` 加 `URL`、`CHANNEL`、`PUBLIC_KEY`、`ALLOW_INSECURE_HTTP` | 4 | 私有配置 | 是 | 统一配置文件的 `config.desktop.update` |
@@ -118,7 +119,7 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 | G1 | 小原的 2 个键与 Nacos 的 5 个键带旧形态标记，不经声明的字段自检；小原的键取 JSON 值 | 小原的键不是一个键对应一个标量 |
 | G2 | 仅 IAM 客户端密钥采用交付文件，小原的令牌随 JSON 写入插件包 | 令牌以明文落在已安装的插件目录 |
 | G3 | 没有通用的密钥交付清单，管理员命令只有 IAM 客户端密钥的专用两条 | 小原与 Nacos 的密钥无法在不内嵌密钥的平台上预置 |
-| G4 | 统一配置文件已承载全部非密钥取值，各插件仍从补丁行读取，两处并存 | 运行期的读取方要到步骤 3 才改读统一配置文件 |
+| G4 | 小原的取值同时写在统一配置文件与它的补丁行，插件仍只读行配置；IAM 与企业底座已改读统一配置文件 | 小原到步骤 5 才改读 |
 
 G2 至 G4 的处置与步骤见[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)。
 
@@ -290,12 +291,12 @@ HELUO_IAM_CLIENT_SECRET: {
 
 | 取值类别 | 落点 | 说明 |
 |---|---|---|
-| 插件的私有配置 | 该插件补丁行的 `config:` | 随私版插件包交付 |
+| 插件的私有配置 | 统一配置文件的 `config.<命名空间>` | 员工包里只有历史组合包与独立制包器的包仍把取值写进插件补丁行的 `config:` |
 | 密钥 | 密钥交付清单与若干 0600 文件 | 每个密钥一个文件 |
 | 统一配置文件 | 员工包根的 `enterprise-config.json`，列入 `SHA256SUMS`，权限与其余包内文件相同 | 没有取值的段不写；密钥取值不进这个文件 |
 | 桌面壳读取的配置 | 统一配置文件的 `config.desktop`，分 `update`、`presentation`、`iam` 三段 | 文件缺失或不成形时按未配置处理 |
 | 安装器读取的配置 | 统一配置文件的 `install.networkZones` | 文件不可信时以 `ENTERPRISE_CONFIG_INVALID` 停止安装 |
-| 插件读取的配置 | 统一配置文件的 `config.<命名空间>`，与该插件补丁行的 `config:` 取值相同 | 由同一次提取写出 |
+| 插件读取的配置 | 统一配置文件的 `config.<命名空间>`；运行期读底座对象上的 `forgeEnterpriseBase.<命名空间>` | 员工包的 IAM 行只写 `configFrom: "unified-file"`，不带取值 |
 | profile 里的配置 | profile 根的 `.heluo-enterprise-config.json`，权限 `0600` | 安装器在安装的成功路径上原样复制 |
 | 构建记录 | `heluo-private-release.json`、`employee-manifest.json` | 只记键名与密钥标志，不含取值 |
 
@@ -324,12 +325,19 @@ IAM 客户端密钥的现有流程并入同一清单，绑定信息保留。小�
 
 ### 6.1 配置
 
-宿主把一个插件行的配置合并后交给插件的 `apply(ctx, config)`：
+宿主对插件行配置的处理（在锁定的 DSH `0.2.2-rc.5` 上核对）：
 
-- 三层按先后遮盖：插件校验器补的默认值，包内补丁层，终端 profile 级的 `cordis.patch.yml`。设置页的修改写在 profile 级补丁。
 - 宿主先用插件导出的 `Config` 校验这一行。补丁行没写 `config:` 时传入的是 `undefined`，校验器必须把它当作空配置，否则整条插件不激活。
+- 交给 `apply(ctx, config)` 的是校验后的归一化对象，默认值已经填好；补丁层写下的原始行配置在 `ctx.fiber.rawConfig`。
+- 后一层补丁给已有的行写 `config` 时整段替换，不深合并。设置页的修改写在终端 profile 级的 `cordis.patch.yml`，覆盖一个字段时须重述该行其余要保留的字段。
+
+企业非密钥配置在运行期只有一个读取入口：
+
+- 安装器把统一配置文件复制到 profile 根，企业底座读它，把 `config` 段的每个命名空间公布为 `forgeEnterpriseBase.<命名空间>`。
+- 扩展以自己那一段为底，以原始行配置为覆盖层，合并后交给自己的校验器。不用 `apply` 的入参当覆盖层：它带着默认值，会把文件里的取值换成默认值。
+- IAM 直接读文件，运行期只有它一个读取方。它的行用 `configFrom: "unified-file"` 指明以文件为载体；文件因此成为必需，缺失或没有 `iam` 段即拒绝加载。
 - 默认值只在校验器里补，全插件一处。
-- 私有配置不给代码默认值；缺失即显式的未配置状态，相关功能拒绝或停用，不猜测也不回落。
+- 私有配置不给代码默认值；底座对象上没有自己那一段即显式的未配置状态，相关功能拒绝或停用，不猜测也不回落。
 - 插件不区分一个取值来自制包还是设置页。
 
 ### 6.2 密钥
@@ -369,7 +377,7 @@ R4 与 R7 是静态检查，运行时动态拼接的名字检不出。R8 比较�
 2. 在 `services/forge-desktop/enterprise-config.mjs` 的所属命名空间下增加一个键，写明 `description`。密钥同时给出 `ref` 或 `refField` 与 `validate`；不映射进工作流的键写 `ci: false` 与 `reason`。
 3. 运行 `node scripts/env-contract.mjs write`，写出工作流的映射块。
 4. 运行 `node scripts/env-contract.mjs report` 核对键名与说明。
-5. 运行时的密钥经 `ctx.credentials` 读取，配置里只放引用名。
+5. 运行时从 `forgeEnterpriseBase.<命名空间>` 读取该字段，以原始行配置为覆盖层；不读环境变量，不读统一配置文件。密钥经 `ctx.credentials` 读取，配置里只放引用名。
 6. 在包的 README 中写明字段用途，示例使用占位取值。
 7. 运行 `pnpm check`。
 
@@ -377,7 +385,7 @@ R4 与 R7 是静态检查，运行时动态拼接的名字检不出。R8 比较�
 
 ## 9. 验收
 
-每条对应一个可判定的断言。前七条由离线用例覆盖；第八条对 IAM 客户端密钥有用例，对其余密钥随密钥交付清单补齐；第九条待目标机验证。
+每条对应一个可判定的断言。前七条由离线用例覆盖；第八条对 IAM 客户端密钥有用例，对其余密钥随密钥交付清单补齐；第九条待目标机验证；第十条由离线用例与锁定宿主上的宿主装配用例覆盖。
 
 - 从工作流删去任一映射行，或映射一个未声明的键，`check:repo` 失败。
 - 手改映射块的一行，或在映射块之外引用一个已声明的密钥，`check:repo` 失败并指出文件与行。
@@ -388,3 +396,4 @@ R4 与 R7 是静态检查，运行时动态拼接的名字检不出。R8 比较�
 - 工作流的构建步骤只带 `--config-from-env`；`report` 列出每个键与它的说明。
 - 任一密钥的取值，其字节不出现在同一次构建的任何补丁与 tarball 中。
 - 全新终端安装完成后，已安装目录中没有含密钥的文件，密钥可由 `ctx.credentials.resolve` 读出。
+- IAM 的行指明以统一配置文件为载体时，文件缺失则拒绝加载；文件在则生效的取值取自文件，不被校验器的默认值盖掉。

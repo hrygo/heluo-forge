@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.2 |
+| 版本 | V0.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -49,6 +49,7 @@
 | 统一构建 | 解析、校验、分流，写出员工包 | `release-bundle` 工作流 |
 | 安装器 | 核对包、复制统一配置文件、预置密钥、探测网络区域 | 员工终端 |
 | 企业底座 | 读 profile 里的统一配置文件，按命名空间公布 | DSH 的 profile |
+| IAM | 读 profile 里同一份文件的 `config.iam`；底座公布之前先等它就绪 | DSH 的 profile |
 | 各扩展 | 读 `forgeEnterpriseBase.<命名空间>`，密钥按引用读凭据库 | DSH 的 profile |
 
 ```mermaid
@@ -169,12 +170,17 @@ Linux 的 deb 包不内嵌密钥，由管理员在目标机上用预置命令逐
 | 使用方 | 读什么 | 怎么读 |
 |---|---|---|
 | 企业底座 | profile 根目录的统一配置文件 | 结构校验后原样公布 `config` 段的每个命名空间，并深冻结 |
-| IAM | 同一份文件的 `config.iam` | 与行配置深合并后交给自己的校验器 |
-| 其他扩展 | `forgeEnterpriseBase.<命名空间>` | 与行配置深合并后交给自己的校验器 |
+| IAM | 同一份文件的 `config.iam` | 行带 `configFrom: "unified-file"` 时以文件为底，行配置覆盖其上，交给自己的校验器；文件缺失则拒绝加载 |
+| 其他扩展 | `forgeEnterpriseBase.<命名空间>` | 以它为底，原始行配置覆盖其上，交给自己的校验器 |
 | 任何扩展的密钥 | 系统凭据库 | `ctx.credentials.resolve(引用)`；配置里只有引用名 |
 | 桌面壳 | 包内的统一配置文件 | 启动时从校验过的包目录读 `config.desktop` |
 
-合并次序：统一配置文件里的取值先，行配置里显式写出的字段覆盖它。这与现在 profile 级补丁覆盖包内补丁的次序一致。
+合并次序：统一配置文件里的取值先，行配置里显式写出的字段覆盖它。
+
+有两处与直觉不同，都是宿主的做法（在锁定的 DSH `0.2.2-rc.5` 上核对）：
+
+- `apply` 收到的 `config` 不是行里写的内容，而是经插件 schema 归一化、填好了默认值的对象。拿它当覆盖层，默认值会把文件里的取值逐个盖掉。覆盖层要用原始行配置 `ctx.fiber.rawConfig`。
+- 后一层补丁给一个已有的行写 `config` 时，是整段替换，不是合并。IAM 的行靠 `configFrom: "unified-file"` 这个字段指明以文件为载体，所以 profile 级补丁要覆盖 IAM 的某个字段时，得把 `configFrom` 一并重写；漏写就等于告诉 IAM 只看这一行。
 
 ### 8.2 代码怎么写
 
@@ -183,9 +189,12 @@ Linux 的 deb 包不内嵌密钥，由管理员在目标机上用预置命令逐
 ```js
 export const inject = ['profileContext', 'forgeEnterpriseBase'];
 
-export async function apply(ctx, rawConfig = {}) {
-  // 底座公布的命名空间与行配置深合并；行配置里显式写出的字段优先。
-  const merged = mergeDeep(ctx.forgeEnterpriseBase.xiaoyuan ?? {}, rawConfig);
+export async function apply(ctx, config = {}) {
+  // 宿主交来的 config 已填好 schema 的默认值，不能拿它当覆盖层：
+  // 覆盖层是补丁层写下的原始行配置。
+  const row = ctx.fiber?.rawConfig ?? config;
+  // 底座公布的命名空间与原始行配置深合并；行里显式写出的字段优先。
+  const merged = mergeDeep(ctx.forgeEnterpriseBase.xiaoyuan ?? {}, row);
   const parsed = validateConfig(merged);
   if (parsed.issues) throw new PluginError('CONFIG_INVALID');
   // 密钥只按引用读，取值不进配置。
@@ -194,12 +203,14 @@ export async function apply(ctx, rawConfig = {}) {
 ```
 
 - 所有扩展都依赖企业底座。底座对象上没有自己那一段时，表示该扩展没有企业配置，按各自的未配置状态处理；不回落到别的来源。
+- 插件自己有 schema 时，覆盖层用原始行配置，不用 `apply` 的入参，原因见 §8.1。小原在步骤 5 改读，上面对它仍是目标形态。
 - 运行时源码不从进程环境读取发布配置键，也不导入声明。`check:repo` 扫描这两点。
 - 使用员工身份的功能照旧经 `forge-iam` 校验，与配置的来源无关。
 
 ### 8.3 模拟与测试
 
-- 在开发机上模拟企业环境：在 profile 根目录放一份合成取值的 `.heluo-enterprise-config.json`，并用预置命令把合成密钥写进重定向的凭据库目录（`HELUO_FORGE_STORE_DIRECTORY`）。
+- 在开发机上模拟企业环境：在 profile 级补丁里给 `heluo-iam` 行写 `configFrom: "unified-file"`，在 profile 根目录放一份合成取值的 `.heluo-enterprise-config.json`，再用预置命令把合成密钥写进重定向的凭据库目录（`HELUO_FORGE_STORE_DIRECTORY`）。用员工包安装出来的 profile 已带这个标记。
+- 不写标记时 IAM 只看行配置：想让 IAM 也读文件，标记不能省。
 - 测试里拼一份底座对象即可，不需要经过出包：各命名空间就是扩展过去在补丁行里收到的那个对象，字段名与形态不变。
 
 ## 9. 现有的键放到哪里
@@ -295,7 +306,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 
 与整条链路有关的验证边界：
 
-- 已有的证据都是仓库内可复跑的离线用例，不表示已与企业环境联调或可在生产使用。
+- 已有的证据都是仓库内可复跑的离线用例，以及 CI 在锁定的 DSH 上运行的宿主装配用例，不表示已与企业环境联调或可在生产使用。
 - 发布工作流没有带这些改动实跑。首次出包时核对回执列出的键名。
 - 目标机的安装、首启与首次企业登录未测，按 `verify-app-regressions` 技能在三个平台取证。
 

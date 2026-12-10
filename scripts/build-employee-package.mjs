@@ -749,6 +749,9 @@ export function buildEmployeePackage(input) {
       output: content,
       toolRoot: repo,
       confirm: planDigest({ publicSha256: release.artifact.sha256, version: pluginVersion, config, platforms: SUPPORTED_PLATFORMS }),
+      // The IAM values travel in the package's unified configuration file, written below;
+      // the plugin's row only names that file as the carrier (CORP-DSH-ARCH-009 §7.1).
+      iamConfigCarrier: 'unified-file',
       embedClientSecret: true,
       withCliGuide: true,
       previousIssuers,
@@ -806,8 +809,8 @@ export function buildEmployeePackage(input) {
     }
 
     // One file for every non-secret value (CORP-DSH-ARCH-009 §7.1). `config.iam` comes
-    // from the function the patch row's IAM configuration comes from, so the two
-    // carriers cannot disagree. The desktop shell reads `config.desktop`, the
+    // from the same function that puts the IAM configuration in the patch row when the
+    // row is the carrier; here the row names this file instead and carries no value. The desktop shell reads `config.desktop`, the
     // installer probes `install.networkZones` once and records the zone (issue #776).
     // A section without a value is not written. The file is an ordinary package file,
     // like the tarball that carries the same values: a Linux deb installs it as root,

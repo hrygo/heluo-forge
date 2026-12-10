@@ -1,11 +1,12 @@
 /**
  * The unified enterprise configuration file (CORP-DSH-ARCH-009 §7.1): what the
  * build writes, and the agreement of the readers that cannot import the build's
- * module and declare the file once more — the desktop shell and the installer.
+ * module and declare the file once more — the desktop shell and the installer —
+ * and of the run time, where IAM owns the one reader and the base imports it.
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -33,7 +34,15 @@ import {
   parseEnterpriseConfig as shellParse,
   readEnterpriseConfig as shellRead,
 } from '../services/forge-desktop/src/enterprise-config-file.mjs';
+import {
+  ENTERPRISE_CONFIG_MAX_BYTES as RUNTIME_MAX_BYTES,
+  ENTERPRISE_CONFIG_SCHEMA as RUNTIME_SCHEMA,
+  parseEnterpriseConfig as runtimeParse,
+  PROFILE_ENTERPRISE_CONFIG_FILE as RUNTIME_PROFILE_FILE,
+} from '../packages/forge-core-iam/src/enterprise-config-file.mjs';
+import { readEnterpriseNamespaces } from '../packages/forge-enterprise-bundle/src/namespaces.mjs';
 
+const REPO_ROOT = join(import.meta.dirname, '..');
 const NETWORK_ZONES = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
 const DESKTOP = {
   update: { feedUrl: 'https://update.corp.example/feed', channel: 'canary' },
@@ -150,13 +159,21 @@ test('what the build composes, the shell reads back section by section', (t) => 
   assert.equal(desktopSection(shellRead(dir), 'update'), undefined);
 });
 
-test('the build, the desktop shell and the installer name the same file and accept and refuse the same texts', (t) => {
+test('the build, the desktop shell, the installer and the run time name the same file and accept and refuse the same texts', (t) => {
   assert.equal(SHELL_FILE, ENTERPRISE_CONFIG_FILE);
   assert.equal(INSTALLER_FILE, ENTERPRISE_CONFIG_FILE);
   assert.equal(SHELL_SCHEMA, ENTERPRISE_CONFIG_SCHEMA);
   assert.equal(SHELL_MAX_BYTES, ENTERPRISE_CONFIG_MAX_BYTES);
   // The profile copy has one name wherever it is spoken of.
   assert.equal(PROFILE_ENTERPRISE_CONFIG_FILE, BUILT_PROFILE_FILE);
+  assert.equal(RUNTIME_PROFILE_FILE, BUILT_PROFILE_FILE);
+  assert.equal(RUNTIME_SCHEMA, ENTERPRISE_CONFIG_SCHEMA);
+  assert.equal(RUNTIME_MAX_BYTES, ENTERPRISE_CONFIG_MAX_BYTES);
+  // The run time has one reader, in IAM. The base takes it from there through the package's
+  // subpath instead of declaring the file a second time.
+  const iam = join(REPO_ROOT, 'packages', 'forge-core-iam');
+  assert.equal(JSON.parse(readFileSync(join(iam, 'package.json'), 'utf8')).exports['./enterprise-config'], './src/enterprise-config-file.mjs');
+  assert.match(readFileSync(join(REPO_ROOT, 'packages', 'forge-enterprise-bundle', 'src', 'namespaces.mjs'), 'utf8'), /from '@heluo\/forge-core-iam\/enterprise-config'/u);
 
   const atLimit = fileOf({ iam: { authMode: 'public' } }).padEnd(ENTERPRISE_CONFIG_MAX_BYTES, ' ');
   const accepted = [
@@ -190,7 +207,27 @@ test('the build, the desktop shell and the installer name the same file and acce
   }
   // And so does the installer, once the package sums vouch for the file: it then hands out the sections
   // the build's parser sees, and the very bytes it verified for the profile copy.
+  // The run time decides as the build does, text for text, and the base publishes exactly what the build wrote.
   const root = temp(t);
+  let profiles = 0;
+  for (const text of [...accepted, ...refused]) {
+    const expected = parseEnterpriseConfig(text);
+    const runtime = runtimeParse(text);
+    assert.equal(runtime.ok, expected.ok, JSON.stringify(text.slice(0, 60)));
+    if (expected.ok) assert.deepEqual(runtime.value, expected.value, 'the run time sees the namespaces the build wrote');
+    const profile = join(root, `profile-${profiles++}`);
+    mkdirSync(profile);
+    writeFileSync(join(profile, BUILT_PROFILE_FILE), text);
+    const namespaces = readEnterpriseNamespaces(profile);
+    if (!expected.ok) {
+      assert.equal(namespaces.status, 'invalid', JSON.stringify(text.slice(0, 60)));
+      assert.equal(Object.hasOwn(namespaces, 'namespaces'), false);
+    } else {
+      assert.deepEqual(namespaces, { status: 'ok', namespaces: expected.value.config }, 'published as written, the install section left out');
+      const first = Object.values(namespaces.namespaces)[0];
+      assert.equal(Object.isFrozen(namespaces.namespaces) && Object.isFrozen(first), true);
+    }
+  }
   for (const [index, text] of [...accepted, ...refused].entries()) {
     const directory = join(root, `case-${index}`);
     mkdirSync(directory);
