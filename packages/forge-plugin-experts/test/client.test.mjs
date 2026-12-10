@@ -184,40 +184,34 @@ test('isolated mentions preview registers @ group, validates onPick version, res
 
     exported.apply(ctx, { isolatedMentionsPreview: true });
     assert.equal(registerCalls, 1);
-    assert.equal(activeGroups.has('forge-experts-mentions'), true);
+    assert.equal(activeGroups.has('forge-experts-mentions'), false, 'legacy @ expert mention group must be retired (V1.1.0 §3.1)');
+    assert.equal(activeGroups.has('forge-experts-submit-bridge'), true);
     assert.equal(activeGroups.has('native-files'), true);
 
-    // Query returns disambiguated label and onPick enforces version match.
-    const source = activeGroups.get('forge-experts-mentions');
-    const rows = await source.query('', { sessionId: 'sess-1' });
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0].label, '经营分析专家 · 财务组');
-    assert.equal(source.onPick(rows[0]).accepted, true);
-    assert.equal(source.onPick({ ...rows[0], viewVersion: 999 }).accepted, false);
+    // Track B zero-candidate adapter: query() always returns [] and onPick() rejects @ expert picks.
+    const source = activeGroups.get('forge-experts-submit-bridge');
+    assert.deepEqual(await source.query('', { sessionId: 'sess-1' }), []);
+    assert.deepEqual(source.onPick({ expertId: 'exp-1', scopeEpoch: 2, viewVersion: 3 }), { accepted: false, reason: 'EXPERT_AT_MENTIONS_RETIRED' });
 
-    // In-flight query interrupted by SSE disconnect must be discarded, group unregistered, and stale picked item rejected.
-    const slowQuery = source.query('slow', { sessionId: 'sess-1' });
+    // SSE disconnect drops the submit bridge without touching native @ groups.
     assert.equal(eventSources.length, 1);
     eventSources[0].fail();
     assert.equal(unregisterCalls, 1);
-    assert.equal(activeGroups.has('forge-experts-mentions'), false);
-    assert.equal(source.onPick(rows[0]).accepted, false, 'stale item must be rejected after dropGroup resets active version');
+    assert.equal(activeGroups.has('forge-experts-submit-bridge'), false);
     assert.equal(activeGroups.has('native-files'), true, 'native file group must remain untouched');
     assert.equal(activeGroups.has('native-sessions'), true, 'native session group must remain untouched');
-    releaseDelayedFetch();
-    assert.deepEqual(await slowQuery, []);
 
-    // Reconnect ready re-registers the expert group; preference-updated drops and refreshes it.
+    // Reconnect ready re-registers the submit bridge; preference-updated drops and refreshes it.
     eventSources[0].emit({ type: 'ready', scopeEpoch: 2, viewVersion: 3 });
     assert.equal(registerCalls, 2);
-    assert.equal(activeGroups.has('forge-experts-mentions'), true);
+    assert.equal(activeGroups.has('forge-experts-submit-bridge'), true);
 
     eventSources[0].emit({ type: 'preference-updated', scopeEpoch: 2, viewVersion: 4 });
     assert.equal(unregisterCalls, 2);
     assert.equal(registerCalls, 3);
 
     for (const fn of disposeCallbacks) fn();
-    assert.equal(activeGroups.has('forge-experts-mentions'), false);
+    assert.equal(activeGroups.has('forge-experts-submit-bridge'), false);
     assert.equal(eventSources[0].closed, true);
   } finally {
     restore();
@@ -284,11 +278,15 @@ test('production dispatchEnabled mounts @ source with disambiguated homonymous l
 
     exported.apply(ctx, { dispatchEnabled: true });
     assert.ok(registeredSpec && typeof registeredSpec.prepareSubmit === 'function');
+    assert.equal(registeredSpec.id, 'forge-experts-submit-bridge');
+    assert.deepEqual(await registeredSpec.query('', { sessionId: 'sess-1' }), []);
+    assert.deepEqual(registeredSpec.onPick({ expertId: 'exp-fin-2' }), { accepted: false, reason: 'EXPERT_AT_MENTIONS_RETIRED' });
 
-    const rows = await registeredSpec.query('', { sessionId: 'sess-1' });
-    assert.equal(rows.length, 2);
-    assert.equal(rows[0].label, '经营分析专家 · 华东区');
-    assert.equal(rows[1].label, '经营分析专家 · 集团汇总', 'homonymous experts without disambiguation prefer human-readable responsibility over internal expertId');
+    eventSources[0].emit({ type: 'ready', scopeEpoch: 5, viewVersion: 7 });
+    const rows = [
+      { expertId: 'exp-fin-1', scopeEpoch: 5, viewVersion: 7 },
+      { expertId: 'exp-fin-2', scopeEpoch: 5, viewVersion: 7 },
+    ];
 
     // Valid pick -> prepareSubmit returns selectionToken and buffers draft for SSE recovery
     const recoveredEvents = [];
@@ -550,7 +548,8 @@ test('buffered pendingDraft survives preference invalidation and reconnect in th
     };
 
     exported.apply(ctx, { dispatchEnabled: true });
-    const rows = await registeredSpec.query('', { sessionId: 'sess-reconnect' });
+    eventSources[0].emit({ type: 'ready', scopeEpoch: 5, viewVersion: 7 });
+    const rows = [{ expertId: 'exp-fin-1', scopeEpoch: 5, viewVersion: 7 }];
     const recovered = [];
     registeredSpec.onDraftRecovery((evt) => recovered.push(evt));
 
@@ -638,7 +637,8 @@ test('turn-finalized with mismatched draftDigest never restores another window d
     };
 
     exported.apply(ctx, { dispatchEnabled: true });
-    const rows = await registeredSpec.query('', { sessionId: 'sess-shared' });
+    eventSources[0].emit({ type: 'ready', scopeEpoch: 5, viewVersion: 7 });
+    const rows = [{ expertId: 'exp-fin-1', scopeEpoch: 5, viewVersion: 7 }];
     const recovered = [];
     registeredSpec.onDraftRecovery((evt) => recovered.push(evt));
 
@@ -1655,7 +1655,8 @@ test('SSE reconnect ready polls /turns/finalized and recovers draft finalized du
       effect(register) { const d = register(); if (typeof d === 'function') disposers.push(d); },
     }, { dispatchEnabled: true });
 
-    const rows = await registeredSpec.query('', { sessionId: 'sess-missed' });
+    eventSources[0].emit({ type: 'ready', scopeEpoch: 5, viewVersion: 7 });
+    const rows = [{ expertId: 'exp-fin-1', scopeEpoch: 5, viewVersion: 7 }];
     const recovered = [];
     registeredSpec.onDraftRecovery((evt) => recovered.push(evt));
 
@@ -1720,7 +1721,8 @@ for (const reconnect of [false, true]) {
       },
       effect(register) { dispose = register(); },
     }, { dispatchEnabled: true });
-    const [picked] = await source.query('', { sessionId });
+    eventSources[0].emit({ type: 'ready', scopeEpoch: 5, viewVersion: 7 });
+    const picked = { expertId, scopeEpoch: 5, viewVersion: 7 };
     const recovered = [];
     source.onDraftRecovery((event) => recovered.push(event));
     assert.equal((await source.prepareSubmit({ picked, sessionId, ...draft })).ok, true);
@@ -1792,7 +1794,8 @@ for (const reconnect of [false, true]) {
       },
       effect(register) { dispose = register(); },
     }, { dispatchEnabled: true });
-    const [picked] = await source.query('', { sessionId });
+    eventSources[0].emit({ type: 'ready', scopeEpoch: 5, viewVersion: 7 });
+    const picked = { expertId, scopeEpoch: 5, viewVersion: 7 };
     const recovered = [];
     source.onDraftRecovery((event) => recovered.push(event.draft));
     assert.equal((await source.prepareSubmit({ picked, sessionId, ...drafts[0] })).ok, true);
@@ -1864,8 +1867,9 @@ test('an IAM scope change discards buffered and queued drafts and delayed finali
     assert.fail(`Unexpected request ${url}`);
   });
 
+  stream.emit({ type: 'ready', scopeEpoch, viewVersion: 7 });
   const oldSource = getSource();
-  const [picked] = await oldSource.query('', { sessionId });
+  const picked = { expertId, scopeEpoch, viewVersion: 7 };
   for (const taskText of ['queued draft', 'late SSE draft', 'late poll draft']) {
     assert.equal((await oldSource.prepareSubmit({ picked, sessionId, taskText })).ok, true);
   }
@@ -1887,7 +1891,7 @@ test('an IAM scope change discards buffered and queued drafts and delayed finali
   assert.deepEqual(stale, []);
   assert.deepEqual(recovered, []);
 
-  const [currentPick] = await currentSource.query('', { sessionId });
+  const currentPick = { expertId, scopeEpoch: 6, viewVersion: 7 };
   assert.equal((await currentSource.prepareSubmit({ picked: currentPick, sessionId, taskText: 'current draft' })).ok, true);
   // A legacy frame carries no epoch and can collide with a new account's identical digest.
   stream.emit({ ...finalized(undefined), scopeEpoch: undefined });
@@ -1913,8 +1917,9 @@ for (const boundary of ['scope-changed', 'reconnect with a different scope', 'di
       if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
       assert.fail(`Unexpected request ${url}`);
     });
+    stream.emit({ type: 'ready', scopeEpoch: 5, viewVersion: 7 });
     const oldSource = getSource();
-    const [picked] = await oldSource.query('', { sessionId });
+    const picked = { expertId, scopeEpoch: 5, viewVersion: 7 };
     const prepare = oldSource.prepareSubmit({ picked, sessionId, taskText: 'old in-flight draft' });
     await started.promise;
     if (boundary === 'disposal') dispose();
@@ -1956,14 +1961,14 @@ test('initial ready binds recovery and a restarted Host with a lower epoch clear
     if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
     assert.fail(`Unexpected request ${url}`);
   });
-  stream.emit({ type: 'ready', scopeEpoch });
+  stream.emit({ type: 'ready', scopeEpoch, viewVersion: 1 });
   const oldSource = getSource();
-  const [previousPick] = await oldSource.query('', { sessionId });
+  const previousPick = { expertId, scopeEpoch, viewVersion: 1 };
   assert.equal((await oldSource.prepareSubmit({ picked: previousPick, sessionId, taskText: 'previous draft' })).ok, true);
 
   stream.fail();
   scopeEpoch = 2;
-  stream.emit({ type: 'ready', scopeEpoch });
+  stream.emit({ type: 'ready', scopeEpoch, viewVersion: 1 });
   const currentSource = getSource();
   const restored = [];
   currentSource.onDraftRecovery((event) => restored.push(event.draft?.taskText));
@@ -1972,7 +1977,7 @@ test('initial ready binds recovery and a restarted Host with a lower epoch clear
   };
   stream.emit({ ...failed, scopeEpoch: 9 });
   assert.deepEqual(restored, []);
-  const [currentPick] = await currentSource.query('', { sessionId });
+  const currentPick = { expertId, scopeEpoch, viewVersion: 1 };
   assert.equal((await currentSource.prepareSubmit({ picked: currentPick, sessionId, taskText: 'restarted host draft' })).ok, true);
   stream.emit(failed);
   stream.emit({ ...failed, scopeEpoch: 9 });
@@ -1981,16 +1986,10 @@ test('initial ready binds recovery and a restarted Host with a lower epoch clear
   assert.deepEqual(restored, ['restarted host draft']);
 });
 
-test('a delayed lower-epoch mentions response cannot discard a draft in the confirmed scope (#484)', async (t) => {
+test('Track B zero-candidate query never calls /mentions and a delayed lower-epoch ready frame cannot discard a draft in the confirmed scope (#484)', async (t) => {
   const sessionId = 'sess-mentions-order';
   const expertId = 'exp-fin-1';
-  const olderReply = Promise.withResolvers();
-  let queries = 0;
-  const mentions = (scopeEpoch) => cardJson(200, {
-    scopeEpoch, viewVersion: 1, candidates: [{ expertId, displayName: '专家', scopeEpoch, viewVersion: 1 }],
-  });
   const { getSource, stream } = mountDraftRecovery(t, (url) => {
-    if (url.includes('/mentions')) return ++queries === 1 ? olderReply.promise : mentions(6);
     if (url.endsWith('/selections')) return cardJson(201, {
       scopeEpoch: 6, sessionId, expertId, selectionToken: 'selection-current', draftRecoveryId: 'recovery-current',
     });
@@ -1998,16 +1997,16 @@ test('a delayed lower-epoch mentions response cannot discard a draft in the conf
     if (url.endsWith('/turns/finalized')) return cardJson(200, { scopeEpoch: 6, items: [] });
     assert.fail(url);
   });
+  stream.emit({ type: 'ready', scopeEpoch: 6, viewVersion: 1, hostInstanceId: 'host-instance' });
   const source = getSource();
-  const olderQuery = source.query('older', { sessionId });
-  const [picked] = await source.query('current', { sessionId });
+  assert.deepEqual(await source.query('older', { sessionId }), []);
+  const picked = { expertId, scopeEpoch: 6, viewVersion: 1 };
   const recovered = [];
   source.onDraftRecovery(({ draft }) => recovered.push(draft.taskText));
   assert.equal((await source.prepareSubmit({ picked, sessionId, taskText: 'Current draft' })).ok, true);
 
-  stream.emit({ type: 'ready', scopeEpoch: 6, hostInstanceId: 'host-instance' });
-  olderReply.resolve(mentions(5));
-  assert.deepEqual(await olderQuery, []);
+  // Delayed lower-epoch ready from the same hostInstanceId must be ignored without discarding buffered drafts.
+  stream.emit({ type: 'ready', scopeEpoch: 5, viewVersion: 1, hostInstanceId: 'host-instance' });
   stream.emit({
     type: 'turn-finalized', scopeEpoch: 6, sessionId, expertId, draftRecoveryId: 'recovery-current',
     status: 'failed', preserveDraft: true,
@@ -2044,16 +2043,16 @@ test('ready isolates same-epoch Host instances while same-instance reconnect sti
     }
     assert.fail(url);
   });
-  stream.emit({ type: 'ready', scopeEpoch: 2, hostInstanceId: 'host-instance-a' });
+  stream.emit({ type: 'ready', scopeEpoch: 2, viewVersion: 1, hostInstanceId: 'host-instance-a' });
   const previous = getSource();
-  const [picked] = await previous.query('', { sessionId });
+  const picked = { expertId, scopeEpoch: 2, viewVersion: 1 };
   assert.equal((await previous.prepareSubmit({ picked, sessionId, taskText: 'Previous queued draft' })).ok, true);
   assert.equal((await previous.prepareSubmit({ picked, sessionId, taskText: 'Previous buffered draft' })).ok, true);
   stream.emit(failed('recovery-1'));
   const lateSubmit = previous.prepareSubmit({ picked, sessionId, taskText: 'Previous in-flight draft' });
 
   stream.fail();
-  stream.emit({ type: 'ready', scopeEpoch: 2, hostInstanceId: 'host-instance-b' });
+  stream.emit({ type: 'ready', scopeEpoch: 2, viewVersion: 1, hostInstanceId: 'host-instance-b' });
   const current = getSource();
   const recovered = [];
   current.onDraftRecovery(({ draft }) => recovered.push(draft.taskText));
@@ -2067,7 +2066,7 @@ test('ready isolates same-epoch Host instances while same-instance reconnect sti
   assert.equal(Object.hasOwn(late, 'draft'), false);
   assert.equal(polls, 0);
 
-  const [newPick] = await current.query('', { sessionId });
+  const newPick = { expertId, scopeEpoch: 2, viewVersion: 1 };
   assert.equal((await current.prepareSubmit({ picked: newPick, sessionId, taskText: 'Current reconnect draft' })).ok, true);
   stream.fail();
   stream.emit({ type: 'ready', scopeEpoch: 2, hostInstanceId: 'host-instance-b' });
@@ -2306,7 +2305,8 @@ test('turn-finalized arriving while draftRecoveryListener is temporarily unregis
       effect(register) { const d = register(); if (typeof d === 'function') disposers.push(d); },
     }, { dispatchEnabled: true });
 
-    const rows = await registeredSpec.query('', { sessionId: 'sess-remount' });
+    eventSources[0].emit({ type: 'ready', scopeEpoch: 5, viewVersion: 7 });
+    const rows = [{ expertId: 'exp-fin-1', scopeEpoch: 5, viewVersion: 7 }];
     const oldRecovered = [];
     const detachOld = registeredSpec.onDraftRecovery((evt) => oldRecovered.push(evt));
 
@@ -4774,4 +4774,182 @@ test('PR #543 round-7 review fixes: mounted reject survives A->B->A session swit
   const remountSubmit = await ctrlRemount.current.prepareSubmit({ taskText: 'Local on remount' });
   assert.equal(remountSubmit.ok, true);
   assert.equal(remountSubmit.mode, 'local');
+});
+
+test('ExpertSessionPicker transitions LOCKED_BOUND -> LOCKED_REVOKED with fail-closed submit, read-only banner, and onStartNewSession escape hatch (V1.1.0 §3.2 / §3.5)', async (t) => {
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useRef: (init) => ({ current: init }),
+    useMemo: (fn) => fn(),
+    useEffect: () => {},
+  };
+  const eventSources = [];
+  const { exported, restore } = loadClientModule({
+    eventSources,
+    react,
+    async fetchImpl(url) {
+      if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
+      assert.fail(`Unexpected fetch: ${url}`);
+    },
+  });
+  let registeredPicker = null;
+  let dispose = null;
+  t.after(() => { dispose?.(); restore(); });
+  exported.apply({
+    slots: {
+      inject(_n, fn) { return fn(); },
+      register(meta, comp) {
+        if (meta?.id === 'forge-experts-picker') registeredPicker = comp;
+        return () => {};
+      },
+    },
+    inputTriggers: { registerSource() { return () => {}; } },
+    effect(fn) { dispose = fn(); },
+  }, { dispatchEnabled: true });
+
+  const createMountedPicker = (Component, baseReact) => {
+    const state = [];
+    const refs = [];
+    const effects = [];
+    let stateIndex;
+    let refIndex;
+    let effectIndex;
+    let pendingEffects;
+    let renderAgain;
+    const hooks = {
+      useState(initial) {
+        const idx = stateIndex++;
+        if (!(idx in state)) state[idx] = typeof initial === 'function' ? initial() : initial;
+        return [state[idx], (update) => {
+          const next = typeof update === 'function' ? update(state[idx]) : update;
+          if (!Object.is(state[idx], next)) { state[idx] = next; renderAgain = true; }
+        }];
+      },
+      useRef(initial) { const idx = refIndex++; return refs[idx] ??= { current: initial }; },
+      useMemo: (fn) => fn(),
+      useEffect(effect, deps) {
+        const idx = effectIndex++;
+        const prev = effects[idx];
+        if (prev && deps?.every((v, i) => Object.is(v, prev.deps?.[i]))) return;
+        pendingEffects.push(() => { prev?.cleanup?.(); effects[idx] = { deps, cleanup: effect() }; });
+      },
+    };
+    return {
+      render(props) {
+        Object.assign(baseReact, hooks);
+        let tree;
+        do {
+          stateIndex = refIndex = effectIndex = 0;
+          pendingEffects = [];
+          renderAgain = false;
+          const el = Component(props);
+          tree = typeof el?.type === 'function' ? el.type(el.props) : el;
+          for (const eff of pendingEffects) eff();
+        } while (renderAgain);
+        return tree;
+      },
+      unmount() { for (const eff of effects) eff?.cleanup?.(); },
+    };
+  };
+  const inst = createMountedPicker(registeredPicker, react);
+  t.after(() => inst.unmount());
+  const ctrl = { current: null };
+  const newSessionCalls = [];
+  const boundExpert = { expertId: 'exp-revoked-1', displayName: '税务合规专家', scopeEpoch: 3, viewVersion: 2 };
+
+  const boundTree = inst.render({
+    sessionId: 'sess-revoked-1',
+    controllerRef: ctrl,
+    bindingStatus: 'ready',
+    boundExpert,
+    onStartNewSession: (info) => newSessionCalls.push(info),
+  });
+  assert.equal(boundTree.props['data-picker-phase'], 'LOCKED_BOUND');
+
+  // Trigger revocation (e.g. 403 / EXPERT_CALL_FORBIDDEN on follow-up).
+  ctrl.current.revokeBound('该专家权限已被撤销或已下线，本会话仅可只读回看；请开启新会话继续。');
+  const revokedTree = inst.render({
+    sessionId: 'sess-revoked-1',
+    controllerRef: ctrl,
+    bindingStatus: 'ready',
+    boundExpert,
+    onStartNewSession: (info) => newSessionCalls.push(info),
+  });
+  assert.equal(revokedTree.props['data-picker-phase'], 'LOCKED_REVOKED');
+
+  // Fail-closed: submit in LOCKED_REVOKED must be blocked and preserve draft without silent local fallback.
+  const blocked = await ctrl.current.prepareSubmit({ taskText: 'Follow-up after revocation' });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.mode, 'expert');
+  assert.equal(blocked.code, 'EXPERT_CALL_FORBIDDEN');
+  assert.equal(blocked.preserveDraft, true);
+  assert.equal(blocked.draft.taskText, 'Follow-up after revocation');
+
+  // Escape hatch button triggers onStartNewSession.
+  const findNode = (node, pred) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const found = findNode(item, pred);
+        if (found) return found;
+      }
+      return null;
+    }
+    if (pred(node)) return node;
+    const children = [
+      ...(Array.isArray(node.children) ? node.children : [node.children]),
+      ...(Array.isArray(node.props?.children) ? node.props.children : [node.props?.children]),
+    ];
+    for (const child of children) {
+      const found = findNode(child, pred);
+      if (found) return found;
+    }
+    return null;
+  };
+  const newSessionBtn = findNode(revokedTree, (n) => n.props?.['data-testid'] === 'fexp-picker-new-session');
+  assert.ok(newSessionBtn, 'LOCKED_REVOKED must expose 开启新会话 escape hatch');
+  newSessionBtn.props.onClick();
+  assert.equal(newSessionCalls.length, 1);
+});
+
+test('openEventStream uses bounded exponential backoff on repeated EventSource CLOSED errors and resets on ready (V1.1.0 §6.1)', async (t) => {
+  const scheduled = [];
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = (callback, delay) => {
+    const timer = { callback, delay, cleared: false };
+    scheduled.push(timer);
+    return timer;
+  };
+  globalThis.clearTimeout = (timer) => { timer.cleared = true; };
+  try {
+    const { eventSources, dispose } = mountDraftRecovery(t, (url) => {
+      if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
+      assert.fail(url);
+    });
+    // Trigger 4 consecutive CLOSED failures -> delays should grow exponentially up to 60_000ms cap.
+    for (let i = 0; i < 4; i += 1) {
+      const current = eventSources[eventSources.length - 1];
+      current.fail(current.constructor.CLOSED);
+      scheduled[scheduled.length - 1].callback();
+    }
+    assert.deepEqual(scheduled.map((tm) => tm.delay), [5_000, 10_000, 20_000, 30_000]);
+
+    // Next failure remains capped at 30_000ms.
+    const latest = eventSources[eventSources.length - 1];
+    latest.fail(latest.constructor.CLOSED);
+    assert.equal(scheduled[scheduled.length - 1].delay, 30_000);
+    scheduled[scheduled.length - 1].callback();
+
+    // A ready frame resets the backoff counter back to 5_000ms.
+    const recovered = eventSources[eventSources.length - 1];
+    recovered.emit({ type: 'ready', scopeEpoch: 3, hostInstanceId: 'host-backoff' });
+    recovered.fail(recovered.constructor.CLOSED);
+    assert.equal(scheduled[scheduled.length - 1].delay, 5_000);
+    dispose();
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  }
 });

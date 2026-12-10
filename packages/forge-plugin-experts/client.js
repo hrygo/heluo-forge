@@ -78,13 +78,14 @@ window.__ModuleLoader__.load({
       SELECTION_STALE: 'SELECTION_STALE',
       PREPARING_SUBMIT: 'PREPARING_SUBMIT',
       LOCKED_BOUND: 'LOCKED_BOUND',
+      LOCKED_REVOKED: 'LOCKED_REVOKED',
     });
 
     const PICKER_DEFAULT_OPTION = Object.freeze({
       expertId: null,
-      label: '默认助手',
+      label: '委派：无（仅本地主助手）',
       sublabel: 'local / main',
-      description: '不使用专家智能体，由本地主会话直接处理',
+      description: '不委派云端专家，由本地主助手直接处理',
     });
 
     const FORGE_EXPERTS_STYLE_ID = 'forge-experts-dsw-styles';
@@ -971,7 +972,9 @@ window.__ModuleLoader__.load({
       if (typeof window === 'undefined' || typeof window.EventSource !== 'function') return () => {};
       const EventSource = window.EventSource;
       const closedState = EventSource.CLOSED ?? 2;
-      const retryDelayMs = 5_000;
+      const baseRetryDelayMs = 5_000;
+      const maxRetryDelayMs = 30_000;
+      let retryAttempt = 0;
       let source = null;
       let retryTimer = null;
       let disposed = false;
@@ -990,6 +993,7 @@ window.__ModuleLoader__.load({
         source = current;
         current.onmessage = (event) => {
           if (source !== current) return;
+          retryAttempt = 0;
           let payload;
           try { payload = JSON.parse(event.data); } catch { return; }
           if (!payload || typeof payload !== 'object') return;
@@ -998,12 +1002,15 @@ window.__ModuleLoader__.load({
         current.onerror = () => {
           if (source !== current) return;
           // A non-retryable HTTP response can permanently close the native stream.
+          // Use bounded exponential backoff in transport layer without overlapping native retries.
           if (current.readyState === closedState) {
             closeSource();
+            const delayMs = Math.min(maxRetryDelayMs, baseRetryDelayMs * (2 ** Math.min(retryAttempt, 3)));
+            retryAttempt += 1;
             retryTimer = setTimeout(() => {
               retryTimer = null;
               if (!disposed) connect();
-            }, retryDelayMs);
+            }, delayMs);
           }
           if (typeof onError === 'function') onError();
         };
@@ -1320,8 +1327,18 @@ window.__ModuleLoader__.load({
         case 'HOST_UNBOUND':
           if (!current.sessionId || current.phase !== PICKER_STATES.LOCKED_BOUND) return current;
           return createPickerInitialState(current.sessionId, null);
+        case 'REVOKE_BOUND':
+          if (current.phase !== PICKER_STATES.LOCKED_BOUND) return current;
+          return {
+            ...current,
+            phase: PICKER_STATES.LOCKED_REVOKED,
+            previousPhase: null,
+            staleReason: 'revoked',
+            pendingToken: null,
+            notice: event.notice ?? ERROR_NOTICE.EXPERT_CALL_FORBIDDEN,
+          };
         case 'OPEN_MENU':
-          if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
+          if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND || current.phase === PICKER_STATES.LOCKED_REVOKED) {
             return current;
           }
           if (current.phase === PICKER_STATES.MENU_OPEN) return current;
@@ -1334,13 +1351,13 @@ window.__ModuleLoader__.load({
             previousPhase: null,
           };
         case 'SELECT_LOCAL':
-          if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
+          if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND || current.phase === PICKER_STATES.LOCKED_REVOKED) {
             return current;
           }
           if (current.phase === PICKER_STATES.IDLE_LOCAL && current.selected === null) return current;
           return { ...current, phase: PICKER_STATES.IDLE_LOCAL, selected: null, previousPhase: null, staleReason: null, pendingToken: null, notice: null };
         case 'SELECT_EXPERT':
-          if (!event.expert?.expertId || current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
+          if (!event.expert?.expertId || current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND || current.phase === PICKER_STATES.LOCKED_REVOKED) {
             return current;
           }
           return {
@@ -1368,6 +1385,9 @@ window.__ModuleLoader__.load({
             const nextNotice = event.notice ?? current.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID;
             if (current.staleReason === nextReason && current.notice === nextNotice) return current;
             return { ...current, staleReason: nextReason, notice: nextNotice };
+          }
+          if (current.phase === PICKER_STATES.LOCKED_REVOKED && event.reason !== 'scope-changed') {
+            return current;
           }
           // On scope-changed, even a previously LOCKED_BOUND session must leave the old scope's binding
           // fail-closed (never continue returning mode:'bound' or silently fall back to IDLE_LOCAL).
@@ -2889,6 +2909,16 @@ window.__ModuleLoader__.load({
         if (cur.phase === PICKER_STATES.LOCKED_BOUND) {
           return { ok: true, mode: 'bound', expertId: cur.selected?.expertId ?? null, preserveDraft: false };
         }
+        if (cur.phase === PICKER_STATES.LOCKED_REVOKED) {
+          return {
+            ok: false,
+            mode: 'expert',
+            code: 'EXPERT_CALL_FORBIDDEN',
+            preserveDraft: true,
+            draft,
+            notice: cur.notice ?? ERROR_NOTICE.EXPERT_CALL_FORBIDDEN,
+          };
+        }
         if (cur.phase === PICKER_STATES.PREPARING_SUBMIT || inFlightRef.current) {
           return { ok: false, mode: 'expert', inFlight: true, preserveDraft: true, draft };
         }
@@ -3031,6 +3061,7 @@ window.__ModuleLoader__.load({
           prepareSubmit: handlePrepareSubmit,
           confirmAccepted: (token) => confirmNativeAccepted(token, cleanSessionId, taskScopeRevision),
           confirmRejected: (opts) => confirmNativeRejected(opts, cleanSessionId, taskScopeRevision),
+          revokeBound: (notice) => dispatchPicker({ type: 'REVOKE_BOUND', notice }),
           getState: () => pickerRef.current,
           closeMenu: () => dispatchPicker({ type: 'CLOSE_MENU' }),
         };
@@ -3106,9 +3137,10 @@ window.__ModuleLoader__.load({
 
       if (picker.phase === PICKER_STATES.UNBOUND) return null;
 
-      const isLocked = props.locked === true || props.bindingStatus === 'loading' || picker.phase === PICKER_STATES.PREPARING_SUBMIT || picker.phase === PICKER_STATES.LOCKED_BOUND;
+      const isLocked = props.locked === true || props.bindingStatus === 'loading' || picker.phase === PICKER_STATES.PREPARING_SUBMIT || picker.phase === PICKER_STATES.LOCKED_BOUND || picker.phase === PICKER_STATES.LOCKED_REVOKED;
       const isSelected = Boolean(picker.selected);
       const isStale = picker.phase === PICKER_STATES.SELECTION_STALE;
+      const isRevoked = picker.phase === PICKER_STATES.LOCKED_REVOKED;
       const triggerLabel = isSelected ? picker.selected.label : PICKER_DEFAULT_OPTION.label;
 
       const menuNode = picker.phase === PICKER_STATES.MENU_OPEN
@@ -3211,6 +3243,16 @@ window.__ModuleLoader__.load({
             onClick: handleSelectLocal,
           }, '×')
           : null,
+        (picker.phase === PICKER_STATES.LOCKED_BOUND || isRevoked) && typeof props.onStartNewSession === 'function'
+          ? h('button', {
+            type: 'button',
+            'data-testid': 'fexp-picker-new-session',
+            onClick: () => props.onStartNewSession(),
+          }, isRevoked ? '新建会话' : '新建本地会话')
+          : null,
+        isRevoked
+          ? h('span', { role: 'status', 'data-testid': 'fexp-picker-revoked-banner' }, picker.notice ?? ERROR_NOTICE.EXPERT_CALL_FORBIDDEN)
+          : null,
         isStale && picker.notice
           ? h('span', { role: 'status', 'data-testid': 'fexp-picker-notice' }, picker.notice)
           : null,
@@ -3225,7 +3267,7 @@ window.__ModuleLoader__.load({
               type: 'button',
               'data-testid': 'fexp-picker-reset-local',
               onClick: handleSelectLocal,
-            }, '切回默认助手'),
+            }, '切回仅本地主助手'),
           )
           : null,
         menuNode,
@@ -3446,51 +3488,16 @@ window.__ModuleLoader__.load({
       const registerGroup = () => {
         if (unregister) return;
         const mountedGen = ++generation;
+        // V1.1.0 Track B zero-candidate submit adapter (§3.1 / #245): preserves native prepareSubmit
+        // interception while returning zero @ expert candidates so @ remains strictly context/files.
         const sourceSpec = {
-          id: 'forge-experts-mentions',
+          id: 'forge-experts-submit-bridge',
           trigger: '@',
-          label: '专家智能体',
-          async query(text, queryCtx) {
-            const sessionId = typeof queryCtx?.sessionId === 'string' ? queryCtx.sessionId : '';
-            if (!sessionId || disposed || mountedGen !== generation) return [];
-            const result = await fetchMentions({ sessionId, query: typeof text === 'string' ? text : '' });
-            if (disposed || mountedGen !== generation || !result.ok) return [];
-            const epoch = result.body?.scopeEpoch;
-            if (isScopeEpoch(epoch) && epoch < recoveryScope.epoch) return [];
-            if (recoveryScope.update(epoch)) {
-              dropGroup();
-              registerGroup();
-              return [];
-            }
-            activeEpoch = result.body?.scopeEpoch ?? activeEpoch;
-            activeVersion = result.body?.viewVersion ?? activeVersion;
-            const list = Array.isArray(result.body?.candidates) ? result.body.candidates : [];
-            const nameCounts = Object.create(null);
-            for (const item of list) {
-              if (typeof item?.displayName === 'string') {
-                nameCounts[item.displayName] = (nameCounts[item.displayName] ?? 0) + 1;
-              }
-            }
-            return list.map((item) => {
-              const duplicateName = typeof item?.displayName === 'string' && nameCounts[item.displayName] > 1;
-              const suffix = item.disambiguation
-                ? item.disambiguation
-                : (duplicateName ? (item.responsibility || item.expertId) : '');
-              return {
-                id: item.expertId,
-                label: suffix ? `${item.displayName} · ${suffix}` : item.displayName,
-                description: item.responsibility ?? '',
-                expertId: item.expertId,
-                scopeEpoch: item.scopeEpoch,
-                viewVersion: item.viewVersion,
-              };
-            });
+          async query() {
+            return [];
           },
-          onPick(picked) {
-            if (disposed || mountedGen !== generation || !picked || picked.scopeEpoch !== activeEpoch || picked.viewVersion !== activeVersion) {
-              return { accepted: false, reason: 'EXPERT_SCOPE_MISMATCH' };
-            }
-            return { accepted: true, expertId: picked.expertId, scopeEpoch: picked.scopeEpoch, viewVersion: picked.viewVersion };
+          onPick() {
+            return { accepted: false, reason: 'EXPERT_AT_MENTIONS_RETIRED' };
           },
         };
 
@@ -3532,7 +3539,9 @@ window.__ModuleLoader__.load({
               notice: ERROR_NOTICE.EXPERT_SELECTION_INVALID,
             });
             if (!isCurrentSubmit() || !picked || picked.scopeEpoch !== submitEpoch
-              || picked.scopeEpoch !== activeEpoch || picked.viewVersion !== activeVersion || !picked.expertId) return staleSelection();
+              || (activeEpoch !== 0 && picked.scopeEpoch !== activeEpoch)
+              || (activeVersion !== 0 && picked.viewVersion !== activeVersion)
+              || !picked.expertId) return staleSelection();
             try {
               const result = await postSelectionPrepare({
                 expertId: picked.expertId,
@@ -3650,6 +3659,10 @@ window.__ModuleLoader__.load({
               if (streamState) streamState.ready = true;
               notifyPickerReconnected({ scopeEpoch: recoveryScope.epoch, scopeChanged: false });
             }
+            activeEpoch = payload.scopeEpoch;
+            if (Number.isInteger(payload.viewVersion) && payload.viewVersion > 0) {
+              activeVersion = payload.viewVersion;
+            }
             registerGroup();
             if (enableSelectionBinding) {
               triggerReconcile();
@@ -3682,6 +3695,8 @@ window.__ModuleLoader__.load({
             if (payload.type === 'scope-changed') recoveryScope.update(payload.scopeEpoch, { scopeChanged: true });
             notifyPickerInvalidated({ reason: payload.type });
             dropGroup();
+            if (isScopeEpoch(payload.scopeEpoch)) activeEpoch = payload.scopeEpoch;
+            if (Number.isInteger(payload.viewVersion) && payload.viewVersion > 0) activeVersion = payload.viewVersion;
             registerGroup();
           }
         },
