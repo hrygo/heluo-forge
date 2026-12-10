@@ -9,6 +9,23 @@ const VALID_COMPLETENESS = new Set(['complete', 'partial', 'truncated', 'unknown
 const VALID_DISCLOSURE = new Set(['available', 'missing', 'stale', 'restricted']);
 const VALID_ACCEPTING = new Set(['accepting', 'paused', 'unavailable', 'unknown']);
 
+const MAX_SAMPLE_PROMPTS = 3;
+
+function normalizeSamplePrompts(rawPrompts) {
+  if (!Array.isArray(rawPrompts)) return Object.freeze([]);
+  const normalized = [];
+  for (const entry of rawPrompts) {
+    if (normalized.length >= MAX_SAMPLE_PROMPTS) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const prompt = typeof entry.prompt === 'string' ? entry.prompt.trim() : '';
+    if (!prompt) continue;
+    const title = typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim() : prompt.slice(0, 24);
+    const id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : `sample-${normalized.length + 1}`;
+    normalized.push(Object.freeze({ id, title, prompt }));
+  }
+  return Object.freeze(normalized);
+}
+
 function normalizeItem(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.expertId !== 'string' || !raw.expertId.trim()) {
     return null;
@@ -16,10 +33,13 @@ function normalizeItem(raw) {
   const summary = raw.summary && typeof raw.summary === 'object' ? raw.summary : {};
   const access = raw.access && typeof raw.access === 'object' ? raw.access : {};
   const availability = raw.availability && typeof raw.availability === 'object' ? raw.availability : {};
+  const domain = typeof raw.domain === 'string' && raw.domain.trim() ? raw.domain.trim() : null;
   return Object.freeze({
     expertId: raw.expertId.trim(),
     displayName: typeof raw.displayName === 'string' && raw.displayName.trim() ? raw.displayName.trim() : raw.expertId.trim(),
     disambiguation: typeof raw.disambiguation === 'string' && raw.disambiguation.trim() ? raw.disambiguation.trim() : null,
+    domain,
+    samplePrompts: normalizeSamplePrompts(raw.samplePrompts),
     summary: Object.freeze({
       disclosureState: VALID_DISCLOSURE.has(summary.disclosureState) ? summary.disclosureState : 'missing',
       responsibility: typeof summary.responsibility === 'string' ? summary.responsibility : null,
@@ -87,11 +107,12 @@ export function createCatalogService(ports) {
     return knownByScope.get(expertId) ?? null;
   }
 
-  async function list({ view = 'directory', query = '', cursor = null, limit = 50 } = {}) {
+  async function list({ view = 'directory', query = '', domain = null, cursor = null, limit = 50 } = {}) {
     if (!VALID_VIEWS.has(view)) {
       throw new ExpertsError('EXPERT_REQUEST_INVALID', `Unsupported catalog view: ${String(view)}`);
     }
     const normalizedQuery = typeof query === 'string' ? query.trim() : '';
+    const normalizedDomain = typeof domain === 'string' && domain.trim() ? domain.trim() : null;
     const normalizedCursor = typeof cursor === 'string' && cursor.trim() ? cursor.trim() : null;
     const normalizedLimit = Number.isInteger(limit) && limit >= 1 && limit <= 100 ? limit : 50;
 
@@ -103,7 +124,7 @@ export function createCatalogService(ports) {
       viewVersion += 1;
     }
 
-    const flightKey = JSON.stringify([scope.scopeEpoch, viewVersion, view, normalizedQuery, normalizedCursor, normalizedLimit]);
+    const flightKey = JSON.stringify([scope.scopeEpoch, viewVersion, view, normalizedQuery, normalizedDomain, normalizedCursor, normalizedLimit]);
     if (inFlight.has(flightKey)) {
       return inFlight.get(flightKey);
     }
@@ -117,6 +138,7 @@ export function createCatalogService(ports) {
           scope,
           view,
           query: normalizedQuery || undefined,
+          domain: normalizedDomain || undefined,
           cursor: normalizedCursor || undefined,
           limit: normalizedLimit,
         });
@@ -137,9 +159,13 @@ export function createCatalogService(ports) {
       const completeness = VALID_COMPLETENESS.has(response?.completeness) ? response.completeness : 'unknown';
       const rawItems = Array.isArray(response?.items) ? response.items : [];
       const items = rawItems.map(normalizeItem).filter(Boolean);
-      const filteredItems = view === 'callable'
+      const viewFiltered = view === 'callable'
         ? items.filter((item) => item.access.callableInOrg)
         : items;
+      const filteredItems = normalizedDomain
+        ? viewFiltered.filter((item) => item.domain === normalizedDomain)
+        : viewFiltered;
+      const domains = Object.freeze([...new Set(items.map((item) => item.domain).filter(Boolean))]);
 
       for (const item of items) {
         knownByScope.set(item.expertId, item);
@@ -158,6 +184,7 @@ export function createCatalogService(ports) {
         viewVersion,
         catalogVersion: typeof response?.catalogVersion === 'string' ? response.catalogVersion : null,
         completeness,
+        domains,
         coveredScopes: Array.isArray(response?.coveredScopes) ? Object.freeze([...response.coveredScopes]) : Object.freeze([]),
         items: Object.freeze(filteredItems),
         page: Object.freeze({

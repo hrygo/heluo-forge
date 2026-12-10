@@ -1,19 +1,41 @@
 {
   "meta": {
     "title": "专家智能体",
-    "description": "浏览获准的云端专家，管理可在对话中 @ 的候选。",
+    "description": "浏览企业授权的云端专家目录，管理个人常用专家并在对话中安全委派。",
     "detail": "docs/DETAIL.zh.md"
   },
   "ui": {
     "sectionTitle": "专家智能体",
-    "tabDirectory": "专家目录",
+    "directoryTitle": "企业授权专家目录",
+    "directorySubtitle": "按当前组织授权展示可用专家；浏览与预选不会发送数据，需显式发送并经企业策略校验。",
+    "openDirectory": "前往专家目录",
+    "backToConversation": "返回对话",
+    "tabDirectory": "全部可见",
+    "tabEnabled": "已启用（常用专家）",
+    "tabDisabled": "未启用",
     "tabCallable": "我的专家",
+    "domainAll": "全部领域",
     "searchPlaceholder": "搜索专家名称或职责…",
     "enable": "启用",
     "disable": "停用",
     "saving": "正在保存…",
     "pending": "待确认",
+    "selectDelegation": "选择委派",
+    "fillSamplePrompt": "填入示例",
+    "samplePromptsTitle": "示例提示词",
+    "copySamplePrompt": "复制示例",
+    "copyNotice": "当前宿主不支持自动写入草稿，请复制下方示例提示词：",
+    "draftConfirmTitle": "当前输入框已有草稿内容",
+    "draftConfirmMessage": "请选择如何处理示例提示词，不会自动发送消息：",
+    "draftReplace": "替换当前草稿",
+    "draftAppend": "追加到末尾",
+    "draftCancel": "取消",
+    "summonBanner": "已选择委派给 {expertName} · 发送时经企业策略校验，可继续编辑或 @ 添加本地文件",
+    "pickerDefaultLabel": "委派：无（仅本地主助手）",
+    "pickerRevokedBanner": "当前会话绑定的专家权限已撤销或不可访问，本会话仅可只读回看；请开启新会话继续。",
+    "startNewSession": "开启新会话",
+    "outOfSessionScope": "当前会话范围不可调用",
     "disabledNotice": "专家智能体管理入口当前未开放。",
-    "dispatchClosedNotice": "聊天 @ 专家委派尚未开放，当前仅支持在设置页管理个人候选。"
+    "dispatchClosedNotice": "云端专家委派尚未开放，当前仅支持在目录与设置页管理个人常用专家。"
   }
 }

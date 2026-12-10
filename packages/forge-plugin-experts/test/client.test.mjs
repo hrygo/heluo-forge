@@ -103,17 +103,19 @@ test('client single bundle registers settings.section, keeps production @ trigge
     };
 
     exported.apply(ctx);
-    assert.equal(registeredSections.length, 2);
+    assert.equal(registeredSections.length, 4);
     assert.equal(registeredSections[0].meta.name, 'settings.section');
     assert.equal(registeredSections[0].meta.id, 'forge-experts');
     assert.equal(registeredSections[0].meta.label(), '专家智能体');
-    assert.equal(registeredSections[1].meta.name, 'chat.taskCard');
-    assert.equal(registeredSections[1].meta.id, 'forge-experts-task-card');
-    assert.equal(registeredSections[1].meta.label(), '专家任务状态');
+    assert.equal(registeredSections[1].meta.name, 'sidebar.footer.action');
+    assert.equal(registeredSections[2].meta.name, 'shell.overlay');
+    assert.equal(registeredSections[3].meta.name, 'chat.taskCard');
+    assert.equal(registeredSections[3].meta.id, 'forge-experts-task-card');
+    assert.equal(registeredSections[3].meta.label(), '专家任务状态');
     assert.equal(triggerCalled, false, 'production @ trigger must remain closed by default');
 
     for (const fn of disposers) fn();
-    assert.equal(disposedCount, 2, 'all slot registrations must be released through the Cordis effect');
+    assert.equal(disposedCount, 4, 'all slot registrations must be released through the Cordis effect');
   } finally {
     restore();
   }
@@ -3049,7 +3051,7 @@ test('conversation.input.right slot is gated by isolatedMentionsPreview/dispatch
         assert.equal(pickerEntry.meta.order, 10);
       }
       for (const fn of disposers) fn();
-      assert.equal(disposedCount, expectPicker ? 3 : 2, `${label} mode must release every slot registration`);
+      assert.equal(disposedCount, expectPicker ? 5 : 4, `${label} mode must release every slot registration`);
     }
   } finally {
     restore();
@@ -3103,7 +3105,7 @@ test('ExpertSessionPicker defaults to non-blocking local send, enforces single-f
     eventSources,
     react,
     async fetchImpl(url, init) {
-      if (url.includes('/mentions')) {
+      if (url.includes('/session-candidates') || url.includes('/mentions')) {
         mentionsCalls += 1;
         return cardJson(200, {
           scopeEpoch: 4,
@@ -3301,7 +3303,7 @@ test('PR #543 review fixes: preview mode blocks POST /selections, A->B->A isolat
       eventSources,
       react,
       async fetchImpl(url, init) {
-        if (url.includes('/mentions')) {
+        if (url.includes('/session-candidates') || url.includes('/mentions')) {
           return cardJson(200, {
             scopeEpoch: 7,
             viewVersion: 1,
@@ -3452,7 +3454,7 @@ test('PR #543 follow-up: guards handleSelectLocal callback, retains LOCKED_BOUND
     eventSources,
     react,
     async fetchImpl(url, init) {
-      if (url.includes('/mentions')) {
+      if (url.includes('/session-candidates') || url.includes('/mentions')) {
         mentionsCalls += 1;
         return cardJson(200, {
           scopeEpoch: 9,
@@ -3621,7 +3623,7 @@ test('PR #543 round-2 review fixes: in-flight invalidation releases lock, SSE di
     eventSources,
     react,
     async fetchImpl(url, init) {
-      if (url.includes('/mentions')) {
+      if (url.includes('/session-candidates') || url.includes('/mentions')) {
         mentionsCalls += 1;
         return cardJson(200, {
           scopeEpoch: 11,
@@ -3772,7 +3774,7 @@ test('PR #543 round-3 review fixes: pre-ready gate, post-token SSE disconnect re
     eventSources,
     react: null,
     async fetchImpl(url, init) {
-      if (url.includes('/mentions')) {
+      if (url.includes('/session-candidates') || url.includes('/mentions')) {
         mentionsCalls += 1;
         return cardJson(200, {
           scopeEpoch: 15,
@@ -3856,7 +3858,7 @@ test('PR #543 round-3 review fixes: pre-ready gate, post-token SSE disconnect re
     eventSources: streams,
     react: instA.react,
     async fetchImpl(url, init) {
-      if (url.includes('/mentions')) {
+      if (url.includes('/session-candidates') || url.includes('/mentions')) {
         mentionsCalls += 1;
         return cardJson(200, {
           scopeEpoch: 15,
@@ -4017,7 +4019,7 @@ test('PR #543 round-4 review fixes: pending submission survives A->B->A, post-to
     eventSources: streams,
     react,
     async fetchImpl(url, init) {
-      if (url.includes('/mentions')) {
+      if (url.includes('/session-candidates') || url.includes('/mentions')) {
         return cardJson(200, {
           scopeEpoch: 20,
           viewVersion: 1,
@@ -4234,7 +4236,7 @@ test('PR #543 round-5 review fixes: remounted picker unlocks on late reject/acce
     eventSources: streams,
     react,
     async fetchImpl(url, init) {
-      if (url.includes('/mentions')) {
+      if (url.includes('/session-candidates') || url.includes('/mentions')) {
         mentionsCalls += 1;
         return cardJson(200, {
           scopeEpoch: activeScopeEpoch,
@@ -4455,7 +4457,7 @@ test('PR #543 round-6 review fixes: scope-changed invalidates currently mounted 
     eventSources: streams,
     react,
     async fetchImpl(url, init) {
-      if (url.includes('/mentions')) {
+      if (url.includes('/session-candidates') || url.includes('/mentions')) {
         return cardJson(200, {
           scopeEpoch: activeScopeEpoch,
           viewVersion: 1,
@@ -4642,7 +4644,7 @@ test('PR #543 round-7 review fixes: mounted reject survives A->B->A session swit
     eventSources: streams,
     react,
     async fetchImpl(url, init) {
-      if (url.includes('/mentions')) {
+      if (url.includes('/session-candidates') || url.includes('/mentions')) {
         return cardJson(200, {
           scopeEpoch: 50,
           viewVersion: 1,
@@ -4952,4 +4954,156 @@ test('openEventStream uses bounded exponential backoff on repeated EventSource C
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
   }
+});
+
+test('DraftBridge enforces Summon != Submit, protects non-empty drafts, handles copy fallback, and routes LOCKED_BOUND cross-expert summon to a new session (V1.1.0 §3.3.2 / §6.1 Phase 2)', async (t) => {
+  const { exported, restore } = loadClientModule();
+  t.after(() => restore());
+
+  const setDraftCalls = [];
+  let focusCalls = 0;
+  let sendCalls = 0;
+  const selectPanelCalls = [];
+  const newSessionEvents = [];
+  const confirmModals = [];
+  const copyFallbacks = [];
+
+  const bridge = exported.createDraftBridge({
+    getLayout: () => ({ selectPanel: (id) => selectPanelCalls.push(id) }),
+    getConversation: () => ({
+      input: {
+        for: () => ({
+          setDraft: (txt) => setDraftCalls.push(txt),
+          focus: () => { focusCalls += 1; },
+          send: () => { sendCalls += 1; },
+          submit: () => { sendCalls += 1; },
+        }),
+      },
+    }),
+    getSessions: () => ({ create: () => newSessionEvents.push('created') }),
+    onStartNewSession: (payload) => newSessionEvents.push(payload),
+    onOpenConfirmModal: (modal) => confirmModals.push(modal),
+    onCopyFallback: (txt) => copyFallbacks.push(txt),
+  });
+
+  // 1. Summon in UNBOUND stores pending selection, focuses input, never overwrites draft, never auto-sends.
+  const summonUnbound = await bridge.summonExpert({
+    expert: { expertId: 'exp-fin', displayName: '财务专家' },
+    currentSessionId: null,
+    currentPickerPhase: exported.PICKER_STATES.UNBOUND,
+  });
+  assert.equal(summonUnbound.ok, true);
+  assert.equal(summonUnbound.deferredToSession, true);
+  assert.deepEqual(selectPanelCalls, [null]);
+  assert.equal(setDraftCalls.length, 0);
+  assert.equal(focusCalls, 1);
+  assert.equal(sendCalls, 0);
+  assert.equal(bridge.consumePendingSummon()?.expertId, 'exp-fin');
+  assert.equal(bridge.consumePendingSummon(), null);
+
+  // 2. Cross-expert summon from LOCKED_BOUND(A) -> starts new session without mutating session A.
+  const crossSummon = await bridge.summonExpert({
+    expert: { expertId: 'exp-legal', displayName: '法务专家' },
+    currentSessionId: 'sess-bound-a',
+    currentPickerPhase: exported.PICKER_STATES.LOCKED_BOUND,
+    boundExpertId: 'exp-fin',
+  });
+  assert.equal(crossSummon.ok, true);
+  assert.equal(crossSummon.routedToNewSession, true);
+  assert.equal(newSessionEvents.length, 1);
+  assert.equal(newSessionEvents[0].reason, 'cross_expert_summon');
+  assert.equal(sendCalls, 0);
+
+  // 3. applySamplePrompt with empty draft writes directly without auto-sending; non-empty draft requires confirm.
+  const emptyRes = bridge.applySamplePrompt({ prompt: '生成季度财务摘要', currentDraft: '' });
+  assert.equal(emptyRes.applied, true);
+  assert.deepEqual(setDraftCalls, ['生成季度财务摘要']);
+  assert.equal(sendCalls, 0);
+
+  const nonEmptyRes = bridge.applySamplePrompt({ prompt: '新示例提示词', currentDraft: '已有草稿内容' });
+  assert.equal(nonEmptyRes.applied, false);
+  assert.equal(nonEmptyRes.needsConfirm, true);
+  assert.equal(confirmModals.length, 1);
+  assert.equal(setDraftCalls.length, 1, 'non-empty draft must not be overwritten before confirmation');
+  nonEmptyRes.onAppend();
+  assert.equal(setDraftCalls[1], '已有草稿内容\n新示例提示词');
+  assert.equal(sendCalls, 0);
+
+  // 4. When setDraft is unavailable, fallback exposes explicit copy text without touching clipboard.
+  const fallbackBridge = exported.createDraftBridge({ onCopyFallback: (txt) => copyFallbacks.push(txt) });
+  const fbRes = fallbackBridge.applySamplePrompt({ prompt: '手动复制示例', currentDraft: '' });
+  assert.equal(fbRes.applied, false);
+  assert.equal(fbRes.fallbackCopyText, '手动复制示例');
+  assert.deepEqual(copyFallbacks, ['手动复制示例']);
+});
+
+test('sidebar.panellist + main registers forge-experts-directory, degrades gracefully to shell.overlay with Esc/focus return, and tolerates undefined layout/conversation (V1.1.0 §3.1 / §6.1 Phase 2)', (t) => {
+  const { exported, restore } = loadClientModule();
+  t.after(() => restore());
+
+  // Case A: Modern host with layout.selectPanel registers sidebar.panellist + main.
+  const modernSlots = [];
+  const selectCalls = [];
+  const modernDisposers = [];
+  const modernCtx = {
+    inject(services, cb) {
+      if (services.includes('layout')) {
+        const cleanup = cb({ layout: { selectPanel: (id) => selectCalls.push(id) } });
+        return cleanup;
+      }
+      // Simulate optional conversation/sessions returning undefined.
+      return cb(undefined);
+    },
+    slots: {
+      inject(name, fn) {
+        const reg = fn();
+        return () => { reg?.(); };
+      },
+      register(meta, comp) {
+        modernSlots.push({ meta, comp });
+        return () => {};
+      },
+    },
+    inputTriggers: { registerSource() { return () => {}; } },
+    effect(fn) { modernDisposers.push(fn()); },
+  };
+  exported.apply(modernCtx, { dispatchEnabled: true });
+  const mainSlot = modernSlots.find((s) => s.meta.name === 'main');
+  const panellistSlot = modernSlots.find((s) => s.meta.name === 'sidebar.panellist');
+  assert.ok(mainSlot && mainSlot.meta.panelId === 'forge-experts-directory');
+  assert.ok(panellistSlot && panellistSlot.meta.id === 'forge-experts-directory');
+  assert.equal(modernSlots.some((s) => s.meta.name === 'shell.overlay'), false);
+  panellistSlot.comp().props.onClick();
+  assert.deepEqual(selectCalls, ['forge-experts-directory']);
+  for (const d of modernDisposers) d();
+
+  // Case B: Legacy host without layout.selectPanel degrades to sidebar.footer.action + shell.overlay with Esc & focus return.
+  const legacySlots = [];
+  const legacyDisposers = [];
+  const legacyCtx = {
+    inject(_services, cb) { return cb(undefined); },
+    slots: {
+      inject(_name, fn) {
+        const reg = fn();
+        return () => { reg?.(); };
+      },
+      register(meta, comp) {
+        legacySlots.push({ meta, comp });
+        return () => {};
+      },
+    },
+    inputTriggers: { registerSource() { return () => {}; } },
+    effect(fn) { legacyDisposers.push(fn()); },
+  };
+  exported.apply(legacyCtx);
+  const footerSlot = legacySlots.find((s) => s.meta.name === 'sidebar.footer.action');
+  const overlaySlot = legacySlots.find((s) => s.meta.name === 'shell.overlay');
+  assert.ok(footerSlot && overlaySlot);
+  let triggerFocused = false;
+  footerSlot.comp().props.onClick({ currentTarget: { focus() { triggerFocused = true; } } });
+  const overlayTree = overlaySlot.comp({ forceOpen: true });
+  assert.equal(overlayTree.props['data-testid'], 'fexp-overlay-drawer');
+  overlayTree.props.onKeyDown({ key: 'Escape', preventDefault() {} });
+  assert.equal(triggerFocused, true, 'closing shell.overlay via Esc must restore focus to trigger button');
+  for (const d of legacyDisposers) d();
 });

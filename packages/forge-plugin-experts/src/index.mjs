@@ -106,6 +106,7 @@ export function createExpertsHost(ports) {
     getKnownExpert: (scopeEpoch, expertId) => catalog.getKnownExpert(scopeEpoch, expertId),
     onMentionsInvalidated({ scopeEpoch, sessionId, viewVersion }) {
       selectionRef?.invalidateSession(scopeEpoch, sessionId);
+      routesRef?.broadcast({ type: 'candidates-invalidated', scopeEpoch, sessionId, viewVersion });
       routesRef?.broadcast({ type: 'mentions-invalidated', scopeEpoch, sessionId, viewVersion });
     },
     now: ports.now,
@@ -191,6 +192,7 @@ export function createExpertsHost(ports) {
     assertIamIdentityCurrent: (epoch, expectedScope) => scope.assertIamIdentityCurrent(epoch, expectedScope),
     listCatalog: (params) => catalog.list(params),
     listMentions: (params) => mentions.list(params),
+    listSessionCandidates: (params) => mentions.list(params),
     getKnownExpert: (scopeEpoch, expertId) => catalog.getKnownExpert(scopeEpoch, expertId),
     getPreference: (params) => preferences.get(params),
     getEditSettlement: (params) => preferences.getEditSettlement(params),
