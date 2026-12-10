@@ -29,9 +29,11 @@ async function signIn(service) {
 }
 
 test('projection takes only mapped string fields and drops the rest', () => {
-  const raw = { work_no: '10001234', pinyin: ' Zhang San ', employeeNumber: 'E9', name: 'Li Si', nested: { name: 'x' } };
-  assert.deepEqual(projectUserInfo(raw, { workNo: 'work_no', name: 'pinyin' }), { workNo: '10001234', name: 'Zhang San' });
+  const raw = { work_no: '10001234', pinyin: ' Zhang San ', mail: [' zhangsan', 'example.com '].join('@'), employeeNumber: 'E9', name: 'Li Si', nested: { name: 'x' } };
+  assert.deepEqual(projectUserInfo(raw, { workNo: 'work_no', name: 'pinyin', email: 'mail' }), { workNo: '10001234', name: 'Zhang San', email: ['zhangsan', 'example.com'].join('@') });
   assert.deepEqual(projectUserInfo(raw, { workNo: 'employeeNumber', name: 'name' }), { workNo: 'E9', name: 'Li Si' });
+  const longEmail = `${'a'.repeat(241)}@example.com`;
+  assert.equal(projectUserInfo({ mail: longEmail }, { email: 'mail' }).email.length, 253);
   assert.equal(projectUserInfo(raw, { workNo: 'missing' }), undefined);
   assert.equal(projectUserInfo({ work_no: 42, pinyin: '   ' }, { workNo: 'work_no', name: 'pinyin' }), undefined);
   assert.equal(projectUserInfo(raw, {}), undefined);
@@ -39,8 +41,8 @@ test('projection takes only mapped string fields and drops the rest', () => {
 });
 
 test('normalizeProfileFields keeps only known string keys', () => {
-  assert.deepEqual({ ...normalizeProfileFields({ workNo: 'work_no', name: 'pinyin', extra: 'x', workNo2: 1 }) },
-    { workNo: 'work_no', name: 'pinyin' });
+  assert.deepEqual({ ...normalizeProfileFields({ workNo: 'work_no', name: 'pinyin', email: 'mail', extra: 'x', workNo2: 1 }) },
+    { workNo: 'work_no', name: 'pinyin', email: 'mail' });
   assert.deepEqual({ ...normalizeProfileFields(undefined) }, {});
   assert.deepEqual({ ...normalizeProfileFields(['work_no']) }, {});
 });
@@ -51,12 +53,12 @@ test('login loads UserInfo once with a Bearer token and projects configured fiel
   const credentials = new MemoryCredentials();
   const service = createIamService(configFor(mock), {
     credentials,
-    profileFields: { workNo: 'work_no', name: 'pinyin' },
+    profileFields: { workNo: 'work_no', name: 'pinyin', email: 'mail' },
   });
   t.after(() => service.dispose());
   const view = await signIn(service);
   assert.equal(view.state, 'ready');
-  assert.deepEqual(service.getIdentityProfile(), { workNo: '10001234', name: 'Zhang San' });
+  assert.deepEqual(service.getIdentityProfile(), { workNo: '10001234', name: 'Zhang San', email: ['zhangsan', 'example.com'].join('@') });
   assert.equal(mock.counts.userInfo, 1);
   assert.match(mock.lastUserInfo.authorization, /^Bearer \S+$/);
   assert.equal(JSON.stringify(view).includes('Zhang San'), false, 'the profile is not in the view yet');

@@ -1001,8 +1001,8 @@ test('客户端密钥只允许与 confidential 搭配', () => {
 });
 
 test('profile fields map claim names into the iam config', () => {
-  const entries = parseEnvConfig([...ENV, 'HELUO_IAM_PROFILE_FIELDS=workNo=work_no,name=pinyin'].join('\n'));
-  assert.deepEqual(buildConfig(entries).iam.profileFields, { workNo: 'work_no', name: 'pinyin' });
+  const entries = parseEnvConfig([...ENV, 'HELUO_IAM_PROFILE_FIELDS=workNo=work_no,name=pinyin,email=mail'].join('\n'));
+  assert.deepEqual(buildConfig(entries).iam.profileFields, { workNo: 'work_no', name: 'pinyin', email: 'mail' });
 });
 
 test('profile fields refuse unknown keys, missing pairs and non-token claims', () => {
@@ -1015,18 +1015,18 @@ test('profile fields refuse unknown keys, missing pairs and non-token claims', (
 test('a repeated profile key is refused instead of shipping an empty mapping', () => {
   // Dropping the mapping would leave the account panel blank with a green build,
   // which is exactly what this key is meant to prevent.
-  for (const value of ['workNo=work_no,workNo=pinyin', 'name=pinyin,workNo=work_no,name=work_no']) {
+  for (const value of ['workNo=work_no,workNo=pinyin', 'name=pinyin,workNo=work_no,name=work_no', 'email=mail,email=email']) {
     const entries = parseEnvConfig([...ENV, `HELUO_IAM_PROFILE_FIELDS=${value}`].join('\n'));
     expectCode(() => buildConfig(entries), 'CONFIG_INVALID');
   }
 });
 
 test('the shipped profile mapping passes the plugin schema', () => {
-  const entries = parseEnvConfig([...ENV, 'HELUO_IAM_PROFILE_FIELDS=name=pinyin,workNo=work_no'].join('\n'));
+  const entries = parseEnvConfig([...ENV, 'HELUO_IAM_PROFILE_FIELDS=name=pinyin,workNo=work_no,email=mail'].join('\n'));
   const { iam } = buildConfig(entries);
   const result = validateConfig({ ...iam });
   assert.equal('issues' in result, false, JSON.stringify(result.issues ?? []));
-  assert.deepEqual(result.value.profileFields, { name: 'pinyin', workNo: 'work_no' });
+  assert.deepEqual(result.value.profileFields, { name: 'pinyin', workNo: 'work_no', email: 'mail' });
 });
 
 test('private metadata distinguishes Nacos and IAM client secrets in every combination', t => {

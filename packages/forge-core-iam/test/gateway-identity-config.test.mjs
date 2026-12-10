@@ -89,9 +89,9 @@ test('exclusive services must be a non-empty token list', () => {
   assert.deepEqual(ok.value.exclusiveServices, ['deepseekAccount', 'llm-deepseek']);
 });
 
-test('profile fields accept only workNo/name mapped to claim tokens', () => {
-  const ok = validateConfig({ profileFields: { workNo: 'work_no', name: 'pinyin' } });
-  assert.deepEqual(ok.value.profileFields, { workNo: 'work_no', name: 'pinyin' });
+test('profile fields accept only workNo/name/email mapped to claim tokens', () => {
+  const ok = validateConfig({ profileFields: { workNo: 'work_no', name: 'pinyin', email: 'mail' } });
+  assert.deepEqual(ok.value.profileFields, { workNo: 'work_no', name: 'pinyin', email: 'mail' });
   assert.equal('issues' in validateConfig({ profileFields: { dept: 'department' } }), true);
   assert.equal('issues' in validateConfig({ profileFields: { workNo: 'work no' } }), true);
   assert.equal('issues' in validateConfig({ profileFields: { workNo: 7 } }), true);

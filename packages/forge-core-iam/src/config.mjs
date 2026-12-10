@@ -12,7 +12,7 @@ const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
 // Mirrors userinfo.PROFILE_FIELD_KEYS. config.mjs also ships in the standalone
 // maker toolchain, which deliberately carries only the validator closure, so it
 // must not import the UserInfo client; a unit test keeps the two lists equal.
-export const PROFILE_FIELD_KEYS = Object.freeze(['workNo', 'name']);
+export const PROFILE_FIELD_KEYS = Object.freeze(['workNo', 'name', 'email']);
 
 // Single source of truth for the default official host services that prove an
 // official login path is still mounted. exclusive.mjs imports and re-exports
@@ -263,7 +263,7 @@ export function validateConfig(input) {
   const profileFields = source.profileFields;
   if (profileFields !== undefined && profileFields !== null) {
     if (!isPlainObject(profileFields)) {
-      issues.push(issue('profileFields', 'profileFields must map workNo/name to claim names'));
+      issues.push(issue('profileFields', `profileFields must map ${PROFILE_FIELD_KEYS.join('/')} to claim names`));
     } else {
       const unknown = Object.keys(profileFields).filter((key) => !PROFILE_FIELD_KEYS.includes(key));
       const invalid = Object.values(profileFields).some((item) => typeof item !== 'string' || !HTTP_TOKEN.test(item));

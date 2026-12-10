@@ -88,8 +88,8 @@ export async function startMockOidc({
         if (!accessTokens.has(token)) { res.writeHead(401); res.end(); return; }
         const { subject } = accessTokens.get(token);
         return json(res, 200, {
-          sub: subject, work_no: '10001234', pinyin: 'Zhang San',
-          employeeNumber: '10001234', name: 'Zhang San',
+          sub: subject, work_no: '10001234', pinyin: 'Zhang San', mail: ['zhangsan', 'example.com'].join('@'),
+          employeeNumber: '10001234', name: 'Zhang San', email: ['zhangsan', 'example.com'].join('@'),
         });
       }
       if (url.pathname === '/authorize') {
