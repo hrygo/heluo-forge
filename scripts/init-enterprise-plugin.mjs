@@ -3767,6 +3767,11 @@ function cliErrorCode(error) {
   return typeof error?.code === 'string' && error.code.startsWith('IAM_CLI_') ? error.code : 'IAM_CLI_TARGET_UNAVAILABLE';
 }
 
+/** What the registration helper says about the lock it could not take; '' when it gave only its code. */
+function cliLockNote(error) {
+  return typeof error?.details?.note === 'string' ? error.details.note : '';
+}
+
 /** Reconcile the launcher without installing packages, using the same artifact evidence as init. */
 export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null }) {
   const release = readPrivateRelease(join(assetsRoot, 'enterprise-plugin'));
@@ -4524,7 +4529,8 @@ export async function runInit(input = {}) {
     let cliFailure;
     const unavailableCli = (error) => {
       const code = cliErrorCode(error);
-      warnings.push(`命令行工具未启用（${code}）。请重跑员工安装器，或从小原 Work 的托盘菜单选择「修复命令行工具」。`);
+      const note = cliLockNote(error);
+      warnings.push(`${note === '' ? '' : `${note}。`}命令行工具未启用（${code}）。请重跑员工安装器，或从小原 Work 的托盘菜单选择「修复命令行工具」。`);
       return { status: 'unavailable', code };
     };
     let cliWithdrawn = false;
@@ -4540,11 +4546,18 @@ export async function runInit(input = {}) {
         releaseCliLease = beginCliUpdate({ session, profileDir: profile.dir, env, home });
       } catch (error) {
         const code = cliErrorCode(error);
-        if (code === 'IAM_CLI_REGISTRATION_BUSY') {
-          throw new InitError(code, '选定形态正在安装或撤销 CLI 登记。', '等当前操作完成后重新运行安装器。');
-        }
+        const note = cliLockNote(error);
         if (managed || hasManagedCliTarget(profile.dir)) {
-          throw new InitError(code, '无法撤销现有 CLI 登记，未修改插件。', '请检查 CLI 登记目录，或从统一员工包撤销所选形态的登记后重试。');
+          // 回显里留下锁与属主，日志才分得清「有人在用」和取锁失败的原因。
+          if (note !== '') lines.push(note);
+          throw code === 'IAM_CLI_REGISTRATION_BUSY'
+            ? new InitError(code, '选定形态正在安装或撤销 CLI 登记。', '等当前操作完成后重新运行安装器。')
+            : new InitError(code, '无法撤销现有 CLI 登记，未修改插件。', '请检查 CLI 登记目录，或从统一员工包撤销所选形态的登记后重试。');
+        }
+        if (code === 'IAM_CLI_REGISTRATION_BUSY') {
+          // 该形态没有登记可撤销，租约被谁占着都不改变这次安装：登记在安装后补做，结论由那里给出。
+          if (note !== '') lines.push(note);
+          return;
         }
         cliFailure = unavailableCli(error);
       }
