@@ -200,7 +200,8 @@ function defaultGitRunner(args, cwd, options) {
       "http.lowSpeedTime=30",
       ...args
     ];
-    const child = spawn(options.gitBinary, hardenedArgs, {
+    const launch = options.launchProcess ?? spawn;
+    const child = launch(options.gitBinary, hardenedArgs, {
       cwd,
       shell: false,
       windowsHide: true,
@@ -220,6 +221,7 @@ function defaultGitRunner(args, cwd, options) {
     let stderr = "";
     let killed = false;
     let aborted = false;
+    let spawnFailed = false;
     let settled = false;
     let childClosed = false;
     let treeKilled = false;
@@ -319,6 +321,7 @@ function defaultGitRunner(args, cwd, options) {
     if (options.signal?.aborted) onAbort();
     child.on("error", (err) => {
       childClosed = true;
+      spawnFailed = true;
       if (aborted) {
         maybeFinishAbort();
         return;
@@ -352,6 +355,7 @@ function defaultGitRunner(args, cwd, options) {
         cleanup();
         return;
       }
+      if (spawnFailed) return;
       const stdout = Buffer.concat(stdoutChunks).toString("utf8");
       if (code === 0) finishResolve({ stdout, stderr });
       else finishReject(mapGitError(stderr || stdout));

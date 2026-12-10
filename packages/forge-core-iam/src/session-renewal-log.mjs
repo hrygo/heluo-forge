@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants, writeFileSync } from 'node:fs';
-import { appendFile, lstat, mkdir, realpath, rename, unlink } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, realpath, rename, truncate, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -146,14 +146,34 @@ async function withWriteLock(lockPath, write) {
   }
 }
 
+const RETRYABLE_DISCARD_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+// A reader holding the log keeps the delete transiently refused on Windows, and
+// an unlinked name stays delete-pending until the last handle closes. Retry the
+// refusal instead of losing the write.
+async function discardWithRetry(discard) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await discard();
+      return;
+    } catch (caught) {
+      if (caught?.code === 'ENOENT') return;
+      if (!RETRYABLE_DISCARD_CODES.has(caught?.code) || attempt >= 2) throw caught;
+      await sleep(10);
+    }
+  }
+}
+
 async function rotateIfNeeded(path, bytes, maxFileBytes) {
   const archive = `${path}.1`;
   const current = await regularFile(path);
   const previous = await regularFile(archive);
-  // Logs created before retention was enabled may already exceed the limit.
-  if (previous?.size > maxFileBytes) await unlink(archive);
+  // Logs created before retention were enabled may already exceed the limit.
+  if (previous?.size > maxFileBytes) await discardWithRetry(() => unlink(archive));
   if (!current) return;
-  if (current.size > maxFileBytes) await unlink(path);
+  // Reclaim the live log in place: removing its name would leave a
+  // delete-pending window that concurrent readers see as EPERM on Windows.
+  if (current.size > maxFileBytes) await discardWithRetry(() => truncate(path, 0));
   else if (current.size + bytes > maxFileBytes) await rename(path, archive);
 }
 

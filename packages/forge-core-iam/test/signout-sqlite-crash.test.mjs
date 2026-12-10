@@ -38,7 +38,10 @@ function assertCompatiblePendingMarker(operation) {
   assert.match(operation.id, /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/);
 }
 
-test('SQLite restart fences sign-out interrupted during revoke until an explicit retry', { timeout: 10000 }, async (t) => {
+// Windows runners pay for real SQLite fsync plus child-process startup on a
+// scanned temp directory; 10s left no headroom for a slow runner, so this keeps
+// the same bounded budget with room for the platform cost.
+test('SQLite restart fences sign-out interrupted during revoke until an explicit retry', { timeout: 30_000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'forge-sqlite-signout-crash-'));
   const directory = join(root, 'store');
   const cleanups = [];
@@ -123,7 +126,7 @@ test('SQLite restart fences sign-out interrupted during revoke until an explicit
   assert.deepEqual((await reopened.store.read()).grant, replacement);
 });
 
-test('SQLite fences sign-out before optional Discovery and preserves explicit retry across restart', { timeout: 10000 }, async (t) => {
+test('SQLite fences sign-out before optional Discovery and preserves explicit retry across restart', { timeout: 30_000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'forge-sqlite-signout-discovery-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = join(root, 'store');
