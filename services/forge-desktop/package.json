@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "XiaoYuan Work desktop shell: an Electron app whose window loads the local dsh --profile heluo-desktop",
+  "description": "小原 Work",
   "homepage": "https://github.com/hrygo/heluo-forge",
   "main": "src/main.mjs",
   "engines": {

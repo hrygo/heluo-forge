@@ -262,6 +262,8 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
     afterPack: afterPackPath,
     extraMetadata: {
       version,
+      // Clear APP_DESCRIPTION so NSIS desktop/start-menu shortcuts do not show a hover tooltip.
+      description: '',
       heluoDisplayName: identity.displayName,
       heluoDisplayNameEn: identity.displayNameEn ?? identity.displayName,
       heluoUpgradeGuid: identity.upgradeGuid,
