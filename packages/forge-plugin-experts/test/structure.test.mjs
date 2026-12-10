@@ -38,8 +38,11 @@ function assertSingleErrorReaderInClient(source) {
   assert.equal(errorReads.length, 1, 'client.js must have exactly one error-code unpacker (P5)');
 }
 
-function assertIsolatedMentionsGate(source) {
-  assert.match(source, /if \(options\?\.isolatedMentionsPreview === true\)\s*\{\s*disposers\.push\(mountIsolatedMentionsSource\(ctx\)\);/u);
+function assertNoAtMentionExpertCandidates(source) {
+  assert.doesNotMatch(source, /id:\s*'forge-experts-mentions'/u, 'client.js must not register an @ expert mention group (V1.1.0 §3.1)');
+  assert.match(source, /id:\s*'forge-experts-submit-bridge'/u, 'Track B submit bridge must use zero-candidate id forge-experts-submit-bridge');
+  assert.match(source, /async query\(\)\s*\{\s*return \[\];\s*\}/u, 'Track B submit bridge query() must always return an empty array');
+  assert.match(source, /EXPERT_AT_MENTIONS_RETIRED/u, 'Track B submit bridge onPick() must reject @ expert picks');
 }
 
 function extractIfBlockBody(source, conditionRegex) {
@@ -117,9 +120,9 @@ test('P2: src/index.mjs holds zero mutable business state and all business axes 
   });
 });
 
-test('P1 / P3 / P5 / P7: client.js is a single bundle with a single error reader and gated @ trigger & composer picker registration', () => {
+test('P1 / P3 / P5 / P7: client.js is a single bundle with a single error reader, zero @ expert candidates, and gated composer picker registration', () => {
   assertSingleErrorReaderInClient(clientSrc);
-  assertIsolatedMentionsGate(clientSrc);
+  assertNoAtMentionExpertCandidates(clientSrc);
   assertComposerPickerSlotGuard(clientSrc);
   assert.doesNotMatch(clientSrc, /localStorage/u);
 });
@@ -140,7 +143,8 @@ test('P9 mutation proofs: every structural guard fails when deliberately violate
   }));
   assert.throws(() => assertSingleErrorReaderInClient(`${clientSrc}\nconst dup = res.body?.error?.code;\n`));
   assert.throws(() => assertSingleErrorReaderInClient(`import './src/scope.mjs';\n${clientSrc}`));
-  assert.throws(() => assertIsolatedMentionsGate(clientSrc.replace('if (options?.isolatedMentionsPreview === true)', 'if (true)')));
+  assert.throws(() => assertNoAtMentionExpertCandidates(clientSrc.replace("id: 'forge-experts-submit-bridge'", "id: 'forge-experts-mentions'")));
+  assert.throws(() => assertNoAtMentionExpertCandidates(clientSrc.replace(/async query\(\)\s*\{\s*return \[\];\s*\}/u, 'async query() { return [{ id: "exp-1" }]; }')));
   assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace("ctx.slots.inject('conversation.input.right'", "ctx.slots.register({ name: 'conversation.input.right'")));
   assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace('if (pickerEnabled)', 'if (true)')));
   assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace(/if \(pickerEnabled\)\s*\{[\s\S]*?if \(typeof disposePicker === 'function'\) disposers\.push\(disposePicker\);\s*\}/u, "if (pickerEnabled) {} ctx.slots.inject('conversation.input.right', () => {});")));

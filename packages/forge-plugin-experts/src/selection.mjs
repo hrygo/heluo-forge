@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { computeCanonicalDigest } from './digest.mjs';
 import { ExpertsError } from './errors.mjs';
 
-const DEFAULT_SELECTION_TTL_MS = 2 * 60 * 1000;
+const DEFAULT_SELECTION_TTL_MS = 60 * 1000;
 const DEFAULT_MAX_PENDING_SELECTIONS = 256;
 const DEFAULT_MAX_PENDING_PER_OWNER = 16;
 const MAX_TASK_TEXT_CHARS = 32_000;
@@ -230,6 +230,9 @@ export function createSelectionService(ports) {
       taskText: input.taskText,
       reuseRefs: input.reuseRefs,
     });
+    const policyVersion = typeof ports.getPolicyVersion === 'function'
+      ? (ports.getPolicyVersion() ?? null)
+      : null;
     const selectionToken = randomBytes(24).toString('hex');
     const createdAt = now();
     const expiresAt = createdAt + selectionTtlMs;
@@ -251,6 +254,8 @@ export function createSelectionService(ports) {
       draftVersion: input.draftVersion,
       reuseRefs: input.reuseRefs,
       draftDigest,
+      payloadDigest: draftDigest,
+      policyVersion,
       draftRecoveryId: randomBytes(16).toString('hex'),
       createdAt,
       expiresAt,
@@ -265,6 +270,8 @@ export function createSelectionService(ports) {
       scopeEpoch: entry.scopeEpoch,
       viewVersion: entry.viewVersion,
       draftDigest: entry.draftDigest,
+      payloadDigest: entry.payloadDigest,
+      policyVersion: entry.policyVersion,
       draftRecoveryId: entry.draftRecoveryId,
       expiresAt: new Date(expiresAt).toISOString(),
     });
@@ -287,6 +294,14 @@ export function createSelectionService(ports) {
     if (now() >= entry.expiresAt) {
       pending.delete(key);
       throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Selection token has expired; re-select expert');
+    }
+    if (
+      entry.policyVersion !== null
+      && typeof ports.getPolicyVersion === 'function'
+      && (ports.getPolicyVersion() ?? null) !== entry.policyVersion
+    ) {
+      pending.delete(key);
+      throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Policy version changed after selection; re-confirm expert');
     }
     if (
       !scope

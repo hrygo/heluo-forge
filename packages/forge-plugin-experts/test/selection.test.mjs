@@ -278,3 +278,60 @@ test('selection enforces per-owner quota so one noisy session cannot evict anoth
   });
   assert.equal(consumedNewest.expertId, 'exp-1');
 });
+
+test('selection defaults to <= 60s TTL and binds payloadDigest and policyVersion (V1.1.0 B-3)', async () => {
+  let nowMs = 1_700_000_000_000;
+  let policyVersion = 'pol-v1';
+  const scope = makeScope();
+  const selection = createSelectionService({
+    isDispatchEnabled: () => true,
+    resolveScope: async () => scope,
+    assertScopeCurrent: () => {},
+    resolveSessionScope: async () => ({ delegationScope: 'proj-alpha' }),
+    getPolicyVersion: () => policyVersion,
+    now: () => nowMs,
+  });
+
+  // 1. Default TTL is <= 60s and returns payloadDigest & policyVersion.
+  const prepared = await selection.prepare({
+    expertId: 'exp-1',
+    sessionId: 'sess-1',
+    scopeEpoch: 1,
+    taskText: 'Check default TTL',
+    reuseRefs: ['file:a.ts'],
+  });
+  assert.equal(prepared.payloadDigest, prepared.draftDigest);
+  assert.equal(prepared.policyVersion, 'pol-v1');
+  nowMs += 60_001;
+  assert.throws(
+    () => selection.consume({
+      selectionToken: prepared.selectionToken,
+      scope,
+      scopeEpoch: 1,
+      sessionId: 'sess-1',
+      taskText: 'Check default TTL',
+      reuseRefs: ['file:a.ts'],
+    }),
+    (err) => err.code === 'EXPERT_SELECTION_INVALID',
+  );
+
+  // 2. Policy version change invalidates pending selectionToken fail-closed.
+  const bound = await selection.prepare({
+    expertId: 'exp-1',
+    sessionId: 'sess-1',
+    scopeEpoch: 1,
+    taskText: 'Check policy binding',
+  });
+  policyVersion = 'pol-v2';
+  assert.throws(
+    () => selection.consume({
+      selectionToken: bound.selectionToken,
+      scope,
+      scopeEpoch: 1,
+      sessionId: 'sess-1',
+      taskText: 'Check policy binding',
+    }),
+    (err) => err.code === 'EXPERT_SELECTION_INVALID',
+  );
+  assert.equal(selection.pendingCount(), 0);
+});

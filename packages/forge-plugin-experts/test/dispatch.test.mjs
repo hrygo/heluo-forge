@@ -2434,3 +2434,78 @@ test('unsettled early-finalized delegation retains shared capacity so late polic
   assert.equal(doneB.status, 'delegated');
   assert.equal(doneB.taskId, 'task-1');
 });
+
+test('LOCKED_BOUND turn 2+ follow-up enforces Forge Policy decideEgress and HITL confirmationToken on every turn (V1.1.0 B-3)', async (t) => {
+  const policyInputs = [];
+  const h = makeHarness({
+    dispatchEnabled: true,
+    evaluatePolicy: async (input) => {
+      policyInputs.push(input);
+      if (input.action === 'expert.followup') {
+        if (input.taskText.includes('FORBIDDEN_C4')) {
+          return { decision: 'deny', reason: 'C4 restricted client data on turn 2' };
+        }
+        if (input.taskText.includes('SENSITIVE_C2') && input.confirmationToken !== 'hitl-turn2-ok') {
+          return { decision: 'confirm', confirmationScope: 'expert.followup', reason: 'Confirm C2 egress on turn 2' };
+        }
+      }
+      return { decision: 'allow' };
+    },
+  });
+  await h.host.open();
+  t.after(() => h.host.close());
+  await h.enableExpert();
+
+  // Turn 1: initial dispatch succeeds.
+  const sel = await invokeRoute(h.host, {
+    method: 'POST',
+    path: `${API_PREFIX}/selections`,
+    headers: mutationHeaders(),
+    body: { expertId: 'exp-fin-1', sessionId: 'sess-1', scopeEpoch: 2, taskText: 'Turn 1 clean prompt' },
+  });
+  assert.equal(sel.status, 201);
+  const turn1 = await invokeRoute(h.host, {
+    method: 'POST',
+    path: `${API_PREFIX}/tasks`,
+    headers: mutationHeaders(),
+    body: { selectionToken: sel.body.selectionToken, sessionId: 'sess-1', taskText: 'Turn 1 clean prompt' },
+  });
+  assert.equal(turn1.status, 201);
+
+  // Turn 2a: follow-up hitting C2 without confirmationToken -> 409 EXPERT_POLICY_CONFIRMATION_REQUIRED, zero outbound followups.
+  const needConfirm = await invokeRoute(h.host, {
+    method: 'POST',
+    path: `${API_PREFIX}/tasks/task-1/followups`,
+    headers: mutationHeaders(),
+    body: { taskText: 'Turn 2 with SENSITIVE_C2 attachment' },
+  });
+  assert.equal(needConfirm.status, 409);
+  assert.equal(needConfirm.body.error.code, 'EXPERT_POLICY_CONFIRMATION_REQUIRED');
+  assert.equal(needConfirm.body.error.details.confirmationScope, 'expert.followup');
+  assert.equal(h.followupCalls.length, 0);
+  const lastPolicyInput = policyInputs.at(-1);
+  assert.equal(lastPolicyInput.action, 'expert.followup');
+  assert.equal(lastPolicyInput.sessionId, 'sess-1');
+  assert.equal(lastPolicyInput.expertId, 'exp-fin-1');
+
+  // Turn 2b: retry with fresh HITL confirmationToken -> 201 accepted.
+  const confirmed = await invokeRoute(h.host, {
+    method: 'POST',
+    path: `${API_PREFIX}/tasks/task-1/followups`,
+    headers: mutationHeaders(),
+    body: { taskText: 'Turn 2 with SENSITIVE_C2 attachment', confirmationToken: 'hitl-turn2-ok' },
+  });
+  assert.equal(confirmed.status, 201);
+  assert.equal(h.followupCalls.length, 1);
+
+  // Turn 3: follow-up hitting C4 deny -> 403 EXPERT_POLICY_DENIED, no additional outbound followups.
+  const denied = await invokeRoute(h.host, {
+    method: 'POST',
+    path: `${API_PREFIX}/tasks/task-1/followups`,
+    headers: mutationHeaders(),
+    body: { taskText: 'Turn 3 with FORBIDDEN_C4 payload', confirmationToken: 'hitl-turn2-ok' },
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.error.code, 'EXPERT_POLICY_DENIED');
+  assert.equal(h.followupCalls.length, 1);
+});
