@@ -15,7 +15,7 @@ Forge 本地回归核验日期为 2026-11-29。Delegra 后端核验日期见对�
 
 ## 已落地离线与合成环境验证证据
 
-| 验收面（对应设计 §5.2） | 复跑命令与覆盖范围 | 已验证结果 | 当前状态 |
+| 验收面（对应设计 §6.2） | 复跑命令与覆盖范围 | 已验证结果 | 当前状态 |
 | --- | --- | --- | --- |
 | 管理包单测、Stage C4-A/C4-B/C4-C 跨包仿真、P1–P9 架构守卫与变异证明 | `DSH_BIN="$(command -v dsh)" node --test packages/forge-plugin-experts/test/*.test.mjs tests/forge-experts-enterprise-e2e.test.mjs` | 2026-11-29 使用 DSH `0.2.2-rc.5` 实跑 `196 passed, 0 failed`，含 Web profile 装配探针：覆盖目录/可调用视图分离、`editToken` 并发与撤权重授重置、生产 `@` 选择绑定与 SSE 草稿恢复、`chat.taskCard` 异步状态/折叠原文抽屉/对账/追问/取消/`waiting_user` 只读卡片、启动期 `by-request` 自动对账、状态、结果、追问、取消及手动和自动对账的任务卡撤权清理与旧刷新回包隔离，作用域变化时清除旧卡片及在途响应、异步响应隔离、原请求重查及只读草稿、重复对账通知隔离、Host 列表与 SSE 的实时身份复核、陈旧委托核验隔离、交叠 404 与受理写入失败后的重启对账、通用 500 及无法核验的回执按原请求号重启对账、索引故障或满额下的权威受理、同摘要轮次独立恢复、跨身份及跨 Host 实例隔离草稿、拒绝旧候选回包、同作用域重连恢复、登录后重建永久关闭的事件流、追问幂等并发及关联记录读取失败保全、委派缺回执或异常未分类时保持受理未知、冲突 IAM 状态和身份拒绝、同一 IAM 身份下旧组织与旧实例绑定的并发隔离、旧核验先完成时复核并发布新绑定、已放行未启动和重复委派的独立结算、提前结算后的迟到拒绝与受理回执、Guard 清除后的迟到回包隔离、批量 `notFound` 清理已挂载卡片并拒绝迟到结果、首次 404 后重启沿原请求号恢复、跨包 IAM 换票、通用策略放行和确认均拒绝外发、注入专家外发策略对正文的核验及卸载拒绝仿真及 P1–P9 结构守卫与变异证明 | 离线/跨包仿真 PASS |
 | Delegra 员工契约连接器与 RFC 8693 换票 | `packages/forge-plugin-experts/test/delegra-client.test.mjs`、`packages/forge-core-iam/test/service-token-exchange.test.mjs` | 单次不透明凭据句柄零明文泄露、`scope` 信封复核、3xx 重定向拒绝、分页超限 fail-closed、幂等重放与 `409` 摘要冲突、传输失败、通用 5xx 和无法核验的成功回执按受理未知处理、明确拒绝保持原码、`by-request` 对账及 `apply()` 装配接线均已通过 | 离线单测 PASS |
@@ -36,4 +36,4 @@ Forge 本地回归核验日期为 2026-11-29。Delegra 后端核验日期见对�
 
 ## 解除阻断与准入条件
 
-在目标 DSH 发行物与已部署 Delegra Stage B2（`#96`–`#99`）的企业测试环境中逐项补齐上述实测，并将实测日期、Git SHA、制品 `sha256`、命令输出与四角色矩阵结果回填至本页替换 `BLOCKED` / `NOT RUN` 后，方可按 [设计 §5](../plugins/forge-experts.md#5-逐文件实施与验收计划) 分阶段开启 `managementEnabled` 与 `dispatchEnabled` 并推进 [#243](https://github.com/hrygo/heluo-forge/issues/243)–[#247](https://github.com/hrygo/heluo-forge/issues/247) 关单。
+在目标 DSH 发行物与已部署 Delegra Stage B2（`#96`–`#99`）的企业测试环境中逐项补齐上述实测，并将实测日期、Git SHA、制品 `sha256`、命令输出与四角色矩阵结果回填至本页替换 `BLOCKED` / `NOT RUN` 后，方可按 [设计 §6](../plugins/forge-experts.md#6-逐文件实施与验收计划) 分阶段开启 `managementEnabled` 与 `dispatchEnabled` 并推进 [#243](https://github.com/hrygo/heluo-forge/issues/243)–[#247](https://github.com/hrygo/heluo-forge/issues/247) 关单。
