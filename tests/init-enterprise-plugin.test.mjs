@@ -2308,11 +2308,11 @@ const bundledCliEntry = 'node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs'
 /** 工具链包名与探测用 bin 名；与安装器 CLI_TOOLCHAIN 同源。 */
 const TOOLCHAIN_FIXTURE = [['@cli-tools/iam', 'iam'], ['@cli-tools/dop', 'dop'], ['@cli-tools/gh', 'gh']];
 
-/** 在 profile 里伪造三个企业 CLI 包（普通依赖，不进 bundle 选择）。 */
-function writeToolchain(profileDir, { version = '1.0.0' } = {}) {
+/** 在 profile 里伪造企业 CLI 包（普通依赖，不进 bundle 选择）。 */
+function writeToolchain(profileDir, { version = '1.0.0', names = TOOLCHAIN_FIXTURE } = {}) {
   const manifestPath = join(profileDir, 'package.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  for (const [name, tool] of TOOLCHAIN_FIXTURE) {
+  for (const [name, tool] of names) {
     const dir = join(profileDir, 'node_modules', ...name.split('/'));
     mkdirSync(join(dir, 'bin'), { recursive: true });
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version, bin: { [tool]: `bin/${tool}` } }));
@@ -2325,18 +2325,33 @@ function writeToolchain(profileDir, { version = '1.0.0' } = {}) {
 }
 
 
-/** 在 PATH 上伪造一套可执行的企业 CLI，用于验证“已有就复用”。 */
-function writePathToolchain(root) {
+/**
+ * 在 PATH 上伪造一套可执行的企业 CLI，用于验证“已有就复用”。
+ * 版本取契约已取证的下限（dop 1.0.4、gh 1.0.6），iam 无门槛；1.0.6 同时满足三者。
+ */
+function writePathToolchain(root, { version = '1.0.6' } = {}) {
   const dirs = [];
   for (const [name, tool] of TOOLCHAIN_FIXTURE) {
-    const bin = join(root, 'toolchain-path', 'node_modules', ...name.split('/'), 'bin');
+    const packageDir = join(root, 'toolchain-path', 'node_modules', ...name.split('/'));
+    const bin = join(packageDir, 'bin');
     mkdirSync(bin, { recursive: true });
+    writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name, version, bin: { [tool]: `bin/${tool}` } }));
     const entry = join(bin, tool);
     writeFileSync(entry, '#!/bin/sh\nexit 0\n');
     chmodSync(entry, 0o755);
     dirs.push(bin);
   }
   return dirs.join(delimiter);
+}
+
+/** PATH 上同名但不是 @cli-tools 包的外部工具（如 GitHub CLI）。 */
+function writeForeignCli(root, tool) {
+  const dir = join(root, 'foreign-path');
+  mkdirSync(dir, { recursive: true });
+  const entry = join(dir, tool);
+  writeFileSync(entry, '#!/bin/sh\nexit 0\n');
+  chmodSync(entry, 0o755);
+  return { dir, entry };
 }
 
 function writeFoundationRelease(root, { version = '0.2.0', metadata = foundationMetadata, cliEntry, directory } = {}) {
@@ -2412,6 +2427,8 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
   const toolchainCalls = [];
   const npmCalls = [];
   const npmLatest = {};
+  // 指定某个 PATH 入口的 --version 输出（默认按包内 package.json 版本）。
+  const toolchainProbes = new Map();
   const cliRecordsAtWrite = [];
   const cliRecords = [join(registry, `${profileName === 'heluo-desktop' ? 'desktop' : profileName}.json`), join(profile.profileDir, '.heluo-iam-cli-target.json')];
   const deliveries = new Map();
@@ -2424,16 +2441,38 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
     }
     if (bin === 'npm' && args[0] === 'install') {
       npmCalls.push(args);
+      // 模拟 `npm install -g <pkg>@latest`：把 PATH 上对应包的版本改写成 registry 最新版。
+      const name = args[2]?.replace(/@latest$/u, '');
+      const latest = npmLatest[name];
+      if (name !== undefined && latest !== undefined) {
+        for (const dir of (env.PATH ?? '').split(delimiter)) {
+          // writePathToolchain 把包内 bin 目录直接放进 PATH；包清单在它的上一级。
+          const manifestPath = join(dirname(dir), 'package.json');
+          if (!existsSync(manifestPath)) continue;
+          const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+          if (manifest.name !== name) continue;
+          writeFileSync(manifestPath, JSON.stringify({ ...manifest, version: latest }));
+          break;
+        }
+      }
       return { code: 0, stdout: '', stderr: '' };
     }
-    if (bin.includes('@cli-tools') && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
+    if (args[0] === '--version' && toolchainProbes.has(bin)) {
+      return { code: 0, stdout: `${toolchainProbes.get(bin)}\n`, stderr: '' };
+    }
+    if (bin.includes('@cli-tools') && args[0] === '--version') {
+      const manifestPath = join(dirname(dirname(bin)), 'package.json');
+      const version = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')).version : '1.0.0';
+      return { code: 0, stdout: `${version}\n`, stderr: '' };
+    }
     if (args[0] === '--version') return { code: 0, stdout: `${hostVersion}\n`, stderr: '' };
     if (args[0] === 'plugin') {
       if (args[3] === '--version') return { code: 0, stdout: `${pnpmVersion}\n`, stderr: '' };
       if (args[3] === 'add' && args.includes('@cli-tools/iam')) {
         toolchainCalls.push(args);
         if (rejectNext.delete('toolchain')) return { code: 1, stdout: '', stderr: 'simulated toolchain refusal' };
-        writeToolchain(profile.profileDir);
+        const requested = args.filter((arg) => arg.startsWith('@cli-tools/'));
+        writeToolchain(profile.profileDir, { names: TOOLCHAIN_FIXTURE.filter(([name]) => requested.includes(name)) });
         return { code: 0, stdout: '', stderr: '' };
       }
       packageCalls.push(args);
@@ -2487,6 +2526,7 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
         return { code: 0, stdout: '', stderr: '' };
       }
       assert.equal(args[3], 'remove');
+      if (rejectNext.delete('remove')) return { code: 1, stdout: '', stderr: 'simulated remove refusal' };
       beforeRemove(profile);
       const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
       for (const name of args.slice(4)) {
@@ -2526,7 +2566,7 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
   };
   const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
   return {
-    root, ...profile, env, deliveries, rejectNext, packageCalls, toolchainCalls, npmCalls, npmLatest, cliRecordsAtWrite, cliRecords, run, verify, prepare,
+    root, ...profile, env, deliveries, rejectNext, packageCalls, toolchainCalls, npmCalls, npmLatest, toolchainProbes, cliRecordsAtWrite, cliRecords, run, verify, prepare,
     useInstaller: (value) => { installer = value; },
     dump: (text) => { configured = text; },
   };
@@ -4176,6 +4216,162 @@ test('toolchain: PATH 上的 npm 全局安装落后时原地更新，不另装 p
   assert.equal(outcome.result.toolchain.status, 'installed');
   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   assert.equal(manifest.dependencies['@cli-tools/dop'], undefined, '不得在 profile 再装一份');
+});
+
+test('toolchain: PATH 上的外部 gh 不当作企业 CLI 就绪，也不静默另装第二份', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'foreign-gh-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  const foreign = writeForeignCli(fx.root, 'gh');
+  fx.env.PATH = foreign.dir;
+  fx.toolchainProbes.set(foreign.entry, 'gh version 2.106.0');
+
+  const outcome = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.toolchain.status, 'degraded');
+  assert.match(outcome.warnings.join('\n'), /不是 @cli-tools\/gh/u);
+  const installed = fx.toolchainCalls.flatMap((args) => args.slice(4).filter((arg) => arg.startsWith('@cli-tools/')));
+  assert.deepEqual(installed.sort(), ['@cli-tools/dop', '@cli-tools/iam'], 'gh 身份未确认时不得装 profile 副本');
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  assert.equal(record.status, 'degraded');
+  assert.equal(record.packages['@cli-tools/gh'].source, 'path');
+  assert.equal(record.packages['@cli-tools/gh'].identity, 'foreign');
+  assert.equal(record.packages['@cli-tools/gh'].ready, false);
+  assert.equal(record.packages['@cli-tools/gh'].probe.ok, true, '进程能启动不等于身份正确');
+  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dependencies['@cli-tools/gh'], undefined);
+});
+
+test('toolchain: 非 npm 全局的企业 CLI 以 --version 标记确认身份后复用', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'standalone-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  const dir = join(fx.root, 'standalone-toolchain');
+  mkdirSync(dir, { recursive: true });
+  const outputs = {
+    iam: 'iam version iam-cli 1.0.0',
+    dop: 'dop version dop-cli 1.0.4',
+    gh: 'gh version gitee-cli 1.0.6',
+  };
+  for (const [tool, output] of Object.entries(outputs)) {
+    const entry = join(dir, tool);
+    writeFileSync(entry, '#!/bin/sh\nexit 0\n');
+    chmodSync(entry, 0o755);
+    fx.toolchainProbes.set(entry, output);
+  }
+  fx.env.PATH = dir;
+
+  const outcome = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.deepEqual(fx.toolchainCalls, [], '身份与版本均确认时不得再写 profile');
+  assert.equal(outcome.result.toolchain.status, 'unchanged');
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  for (const [name] of TOOLCHAIN_FIXTURE) {
+    assert.equal(record.packages[name].identity, 'verified', name);
+    assert.equal(record.packages[name].evidence, 'version', name);
+    assert.equal(record.packages[name].ready, true, name);
+  }
+});
+
+test('toolchain: 低于契约已取证版本的 PATH 入口不按就绪复用', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'old-cli-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  fx.env.PATH = writePathToolchain(fx.root, { version: '1.0.0' });
+
+  const outcome = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.toolchain.status, 'degraded');
+  assert.match(outcome.warnings.join('\n'), /低于契约已取证的最低版本 1\.0\.6/u);
+  assert.deepEqual(fx.toolchainCalls, [], '低于版本门槛不得改写成 profile 副本');
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  assert.equal(record.packages['@cli-tools/dop'].ready, false);
+  assert.equal(record.packages['@cli-tools/gh'].ready, false);
+  assert.equal(record.packages['@cli-tools/iam'].ready, true);
+});
+
+test('toolchain: PATH 入口消失后写回 profile，status 记为 installed', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'source-transition-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  fx.env.PATH = writePathToolchain(fx.root);
+
+  const reused = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(reused.result.toolchain.status, 'unchanged');
+
+  fx.env.PATH = join(fx.root, 'empty-path');
+  const installed = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(installed.code, 0, JSON.stringify(installed.result));
+  assert.equal(installed.result.toolchain.status, 'installed', '来源从 path 变为 profile 属于本次写入');
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  for (const [name] of TOOLCHAIN_FIXTURE) assert.equal(record.packages[name].source, 'profile');
+});
+
+test('toolchain: 移除 profile 副本失败时 status 降级而不是 installed', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'remove-failure-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  assert.equal((await fx.run(release, '--engineering', suite.dir)).code, 0);
+
+  fx.env.PATH = writePathToolchain(fx.root);
+  fx.rejectNext.add('remove');
+  const outcome = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.toolchain.status, 'degraded');
+  assert.equal(outcome.result.toolchain.error.code, 'CLI_TOOLCHAIN_REMOVE_FAILED');
+  assert.match(outcome.warnings.join('\n'), /移除 profile 副本失败/u);
+  const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
+  assert.equal(record.status, 'degraded');
+  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dependencies['@cli-tools/dop'], '1.0.0', '失败时副本应仍在');
+});
+
+test('toolchain: dry-run 对身份未确认的同名 CLI 不给出复用结论', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'dry-run-foreign-suite'));
+  const dir = join(fx.root, 'dry-run-foreign');
+  mkdirSync(dir, { recursive: true });
+  for (const [, tool] of TOOLCHAIN_FIXTURE) {
+    const entry = join(dir, tool);
+    writeFileSync(entry, '#!/bin/sh\nexit 0\n');
+    chmodSync(entry, 0o755);
+  }
+  fx.env.PATH = dir;
+
+  const dry = await fx.run(release, '--engineering', suite.dir, '--dry-run');
+  assert.equal(dry.result.status, 'dry-run');
+  assert.equal(dry.result.toolchain.status, 'degraded');
+  assert.equal(dry.result.toolchain.command, null);
+  assert.match(dry.warnings.join('\n'), /身份未确认/u);
+  for (const [name] of TOOLCHAIN_FIXTURE) {
+    const entry = dry.result.toolchain.packages.find((item) => item.name === name);
+    assert.equal(entry.identity, 'foreign', name);
+    assert.equal(entry.ready, false, name);
+  }
+  assert.deepEqual(fx.toolchainCalls, []);
+});
+
+test('toolchain: 保留同版原生安装时不写 profile 工具链', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, fx.root);
+  fx.dump(suiteFoundationDump());
+  const first = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  const recordPath = join(fx.profileDir, '.heluo-cli-toolchain.json');
+  const recordBefore = readFileSync(recordPath, 'utf8');
+  const callsBefore = fx.toolchainCalls.length;
+  renameSync(join(fx.profileDir, ENGINEERING_INSTALL_RECORD_FILE), join(fx.profileDir, 'saved-native-suite-receipt.json'));
+
+  const second = await fx.run(release, '--engineering', suite.dir, '--preserve-engineering-state');
+  assert.equal(second.code, 0, JSON.stringify(second.result));
+  assert.equal(second.result.engineering.status, 'preserved-native');
+  assert.equal(fx.toolchainCalls.length, callsBefore, '保留原生安装时不得再写工具链');
+  assert.equal(readFileSync(recordPath, 'utf8'), recordBefore, '工具链回执也不得被改写');
 });
 
 test('foundation lock reclaims stale crashed owner but preserves unconfirmed recovery lock', async (t) => {
