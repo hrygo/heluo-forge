@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { checkRepo } from '../scripts/lib/repo-rules.mjs';
 import { CI_SECRET_KEYS } from '../scripts/lib/release-config.mjs';
+import { mappingBlock } from '../scripts/lib/release-artifacts.mjs';
 
 const WORKFLOW = `name: check
 on:
@@ -308,9 +309,14 @@ test('workflow without read-only permissions is rejected', () => {
 });
 
 // The unified build is the one workflow that may write to the repository. The
-// fixture is its admitted shape, assembled from the live declarations so that a key
+// fixture is its admitted shape, assembled from the live declaration so that a key
 // added to a declaration is mapped here without editing this file; every case below
 // changes exactly one thing.
+const generatedBlock = (job) => [
+  `          # >>> release-config:${job}`,
+  ...mappingBlock(job, '          '),
+  `          # <<< release-config:${job}`,
+].join('\n');
 const releaseBundleWorkflow = () => `name: release-bundle
 on:
   push:
@@ -332,18 +338,27 @@ jobs:
         env:
           HELUO_PUBLIC_LICENSE: \${{ vars.HELUO_PUBLIC_LICENSE }}
           WITH_ENGINEERING: \${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
-${CI_SECRET_KEYS.map((key) => `          ${key}: \${{ secrets.${key} }}`).join('\n')}
+${generatedBlock('employee')}
         run: node scripts/build-employee-package.mjs
       - name: Attach to the draft Release
         env:
           GH_TOKEN: \${{ github.token }}
         run: node scripts/upload-draft-release.mjs
+  desktop-windows:
+    runs-on: windows-2025
+    steps:
+      - name: Stage the desktop payload
+        env:
+${generatedBlock('desktop-windows')}
+        run: node scripts/stage-desktop-payload.mjs
 `;
 const RELEASE_BUNDLE = releaseBundleWorkflow();
 
 test('release-bundle is admitted under its narrow conditions and nothing else', () => {
   const root = fixture();
   const path = '.github/workflows/release-bundle.yml';
+  const template = 'deploy/private-bundle.env.example';
+  const committed = readFileSync(join(import.meta.dirname, '..', template), 'utf8');
   const rejected = (text, expected) => {
     write(root, path, text);
     const { errors } = checkRepo(root);
@@ -352,10 +367,17 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     return errors.join('\n');
   };
   try {
+    // The mapping blocks and the configuration file template are generated from one
+    // declaration: the admitted shape carries both.
+    write(root, template, committed);
     write(root, path, RELEASE_BUNDLE);
     const accepted = checkRepo(root);
     assert.deepEqual(accepted.errors, []);
     assert.equal(accepted.counts.workflows, 2);
+    // Without the template the pair is incomplete.
+    rmSync(join(root, template));
+    assert.match(checkRepo(root).errors.join('\n'), /private-bundle\.env\.example is missing; run node scripts\/env-contract\.mjs write/u);
+    write(root, template, committed);
     // The runner token is the one admitted secret that is not configuration.
     write(root, path, RELEASE_BUNDLE.replace('GH_TOKEN: ${{ github.token }}', 'GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}'));
     assert.deepEqual(checkRepo(root).errors, []);
@@ -412,6 +434,23 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     // Variables are declared the same way, whichever expression reads them.
     rejected(RELEASE_BUNDLE.replace('vars.HELUO_WITH_ENGINEERING', 'vars.WITH_ENGINEERING'), /references a variable outside the configuration list: WITH_ENGINEERING/);
     rejected(RELEASE_BUNDLE.replace("WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}", 'WITH_ENGINEERING: false'), /does not read the declared configuration variable HELUO_WITH_ENGINEERING/);
+    // The block is generated: a line added by hand is a difference even when the set of
+    // mapped keys is still exactly the declared one.
+    const secretLine = '          HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}\n';
+    rejected(RELEASE_BUNDLE.replace(secretLine, `${secretLine}${secretLine}`), /generated block for the employee job differs from the declaration at line \d+/);
+    // A declared key mapped outside its block is a second, hand-written copy.
+    const moved = RELEASE_BUNDLE.replace(secretLine, '').replace(
+      '          GH_TOKEN: ${{ github.token }}\n',
+      '          GH_TOKEN: ${{ github.token }}\n' + secretLine,
+    );
+    rejected(moved, /line \d+ maps the configuration secret HELUO_IAM_CLIENT_SECRET outside the generated block/);
+    // Without its markers a block cannot be told from hand-written mappings.
+    rejected(RELEASE_BUNDLE.replace('          # >>> release-config:employee\n', ''), /has no intact generated block for the employee job/);
+    rejected(RELEASE_BUNDLE.replace('          # <<< release-config:desktop-windows\n', ''), /has no intact generated block for the desktop-windows job/);
+    // The configuration file template is generated from the same declaration.
+    write(root, template, `${committed}# HELUO_NOT_DECLARED=\n`);
+    rejected(RELEASE_BUNDLE, /private-bundle\.env\.example differs from the declaration at line \d+/);
+    write(root, template, committed);
     // The exception is bound to the one file: the same text under another name is not admitted.
     rmSync(join(root, path));
     write(root, '.github/workflows/other-release.yml', RELEASE_BUNDLE);

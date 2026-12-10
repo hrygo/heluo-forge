@@ -2,15 +2,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { ENTERPRISE_CONFIG } from '../../services/forge-desktop/enterprise-config.mjs';
+
 export const NACOS_RUNTIME_FILE = 'packages/forge-plugin-skills-manager/lib/nacos.js';
 export const NACOS_PACKAGING_GUIDE = 'packages/forge-plugin-skills-manager/docs/packaging.md';
-export const NACOS_ENV_MAP = Object.freeze({
-  HELUO_NACOS_SERVER_URL: 'serverUrl',
-  HELUO_NACOS_NAMESPACE_ID: 'namespaceId',
-  HELUO_NACOS_USERNAME: 'username',
-  HELUO_NACOS_PASSWORD: 'password',
-  HELUO_NACOS_TIMEOUT_MS: 'timeoutMs',
-});
+/** Key -> Nacos configuration field. The key names are declared once, with every other
+ * release configuration key, in `services/forge-desktop/enterprise-config.mjs`. */
+export const NACOS_ENV_MAP = Object.freeze(Object.fromEntries(
+  Object.entries(ENTERPRISE_CONFIG.nacos.keys).map(([key, { field }]) => [key, field]),
+));
 
 export function parseNacosConfig(byKey, problems) {
   const nacos = {};

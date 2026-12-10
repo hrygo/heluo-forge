@@ -3,7 +3,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, dirname, sep } from 'node:path';
 
 import { checkBundleClosure } from './bundle-rules.mjs';
-import { CI_SECRET_KEYS, CI_VARIABLE_KEYS, configTemplateProblems, isReleaseSecret, runtimeReadsOfReleaseKeys } from './release-config.mjs';
+import { CI_SECRET_KEYS, CI_VARIABLE_KEYS, isReleaseSecret, runtimeReadsOfReleaseKeys } from './release-config.mjs';
+import { TEMPLATE_PATH, artifactProblems } from './release-artifacts.mjs';
 import { HOST_PATH, SECRETS } from './sensitive-patterns.mjs';
 
 const REQUIRED = [
@@ -497,10 +498,15 @@ export function checkRepo(root) {
     });
   }
 
-  // The configuration file template is the human view of the same declarations.
-  const configTemplate = join(root, 'deploy/private-bundle.env.example');
-  if (existsSync(configTemplate)) {
-    errors.push(...configTemplateProblems(readFileSync(configTemplate, 'utf8')).map((problem) => `repo: ${problem}`));
+  // The workflow's mapping blocks and the configuration file template are generated
+  // from the same declaration: each must equal what the declaration renders.
+  const bundleWorkflow = join(root, RELEASE_BUNDLE_WORKFLOW);
+  const configTemplate = join(root, TEMPLATE_PATH);
+  if (existsSync(bundleWorkflow)) {
+    errors.push(...artifactProblems({
+      workflow: readFileSync(bundleWorkflow, 'utf8'),
+      template: existsSync(configTemplate) ? readFileSync(configTemplate, 'utf8') : undefined,
+    }).map((problem) => `repo: ${problem}`));
   }
 
   checkBundleClosure(root, errors);

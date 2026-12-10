@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-041 |
 | 文档名称 | 企业配置单一声明与统一载体实施方案 |
-| 版本 | V0.1 |
+| 版本 | V0.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -16,11 +16,11 @@
 | 最后更新 | 2026-12-10 |
 | 门禁 | 每个步骤独立验证后合入；步骤 2 至 5 另需目标机的安装、首启与首次企业登录证据 |
 
-规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范）。前序批次与差距编号见 [CI 环境变量统一实施方案](2026-12-09-env-and-private-config-standardization.md)（下称前序计划）。本文记录裁定、目标链路、受影响的路径、步骤与验收，接手前序计划未交付的批次 3 与批次 4。
+规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范）。前序批次与差距编号见 [CI 环境变量统一实施方案](2026-12-09-env-and-private-config-standardization.md)（下称前序计划）。本文记录裁定、目标链路、受影响的路径、步骤与验收，接手前序计划未交付的批次 3 与批次 4。目标形态的分类、载体与防护范围写在[企业配置声明与读取机制](../architecture/enterprise-config.md)（下称机制文档）。
 
 > 编制依据：2026-12-10 对任务分支 `feat/ci-env-private-config`（提交 `01e50255`）上声明、出包、安装器、桌面壳、底座、各插件与凭据存储的只读核验，以及 `main` 的提交 `d2e22990` 上 #857 对同一批文件的改动。§3 的裁定由任务提出人于 2026-12-10 作出。未触发发布工作流，未在目标机安装，已投放终端的现状未核验。
 >
-> 关联文档：[安装期网络区域判定与消费机制](../architecture/network-zone.md)、[桌面壳设计](../design/services/desktop-shell.md)、[IAM 设计](../design/plugins/forge-iam.md)、[企业底座设计](../design/plugins/forge-enterprise.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储规范](../engineering/sqlite-storage-conventions.md)、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)、[机密客户端接入契约](../contracts/iam-client-auth-isolated.md)、[Nacos 技能契约](../contracts/nacos-skills.md)、[桌面打包计划](2026-11-19-desktop-bundle-packaging.md)。
+> 关联文档：[企业配置声明与读取机制](../architecture/enterprise-config.md)、[安装期网络区域判定与消费机制](../architecture/network-zone.md)、[桌面壳设计](../design/services/desktop-shell.md)、[IAM 设计](../design/plugins/forge-iam.md)、[企业底座设计](../design/plugins/forge-enterprise.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储规范](../engineering/sqlite-storage-conventions.md)、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)、[机密客户端接入契约](../contracts/iam-client-auth-isolated.md)、[Nacos 技能契约](../contracts/nacos-skills.md)、[桌面打包计划](2026-11-19-desktop-bundle-packaging.md)。
 
 ## 1. 交付目标
 
@@ -28,7 +28,7 @@
 
 | 交付内容 | 状态 | 步骤 |
 |---|---|---|
-| 声明收拢为一个文件，Nacos 的 5 个键一并登记；工作流映射块与配置文件模板由声明生成 | 未交付 | 1 |
+| 声明收拢为一个文件，Nacos 的 5 个键一并登记；工作流映射块与配置文件模板由声明生成 | 已实现，草稿 PR 待审 | 1 |
 | 出包写统一配置文件；安装器、桌面壳与站点包改读它；四个侧车文件删除 | 未交付 | 2 |
 | IAM 与底座改读统一配置文件；底座按命名空间公布；CI 取值不再写进补丁行 | 未交付 | 3 |
 | 密钥清单贯通安装器与凭据库；IAM 客户端密钥的流程并入 | 未交付 | 4 |
@@ -125,7 +125,8 @@ CI 给出的每个键按归属落到一处：
 | 键 | `ref` 或 `refField`、`validate` | 密钥必填，与规范 §4.1 相同 |
 | 键 | `ci`、`reason` | 是否映射进工作流；不映射时写原因 |
 | 键 | `job` | 映射到哪个作业，缺省为员工包作业 |
-| 键 | `example` | 模板里的占位取值，只用 `corp.example` 一类的占位 |
+| 键 | `template` | 模板里这个键的 `note`（说明行）、`example`（占位取值）与 `active`（是否不带注释）；占位只用 `corp.example` 一类的值 |
+| 键 | `legacy` | 旧形态标记；带标记的键不经字段自检，见下文 |
 
 ```js
 // services/forge-desktop/enterprise-config.mjs，示意，只列键
@@ -151,8 +152,9 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 声明加载时自检，不通过即失败：
 
 - 键名在全部声明中唯一，并符合规范 §3.2。
-- 命名空间是小驼峰，不是底座对象的保留名。
+- 命名空间是小驼峰。公布时与底座对象保留名的冲突由 §5.3 的结构校验拦截。
 - 密钥有引用与校验函数；不映射的键写明原因。
+- 带旧形态标记的键不参加上述自检中关于落点的各项，仍须键名合法且唯一。
 
 并入这一个文件的现有声明：三个包的 `src/private-config.mjs`，`scripts/lib/release-config.mjs` 里的 `BUILD_INPUTS`、`PACKAGE_INPUTS` 与 `LEGACY_RELEASE_KEYS`，以及 `scripts/lib/nacos-release.mjs` 的 `NACOS_ENV_MAP`。后两者改为从声明派生的导出，读取方不变。Nacos 的 5 个键登记在 `nacos` 命名空间下，不映射进工作流，只供独立制包读取。
 
@@ -266,13 +268,14 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 |---|---|
 | `services/forge-desktop/enterprise-config.mjs` | 新增，唯一的声明 |
 | `packages/forge-core-iam/src/private-config.mjs`、`packages/forge-plugin-gitee/src/private-config.mjs`、`services/forge-desktop/src/private-config.mjs` | 删除，内容并入声明 |
-| `scripts/lib/release-config.mjs` | 只保留从声明派生的函数与各段的构造函数；三张手工表删除 |
+| `scripts/lib/release-config.mjs` | 只保留从声明派生的函数与各段的构造函数；三张手工表删除；加载时自检声明 |
 | `scripts/lib/nacos-release.mjs` | `NACOS_ENV_MAP` 改为从声明派生 |
-| `scripts/env-contract.mjs` | 新增 `write`；`check-template` 并入生成物同步检查 |
-| `scripts/lib/repo-rules.mjs` | `checkReleaseBundleWorkflow` 改为比对生成物，并检查标记块之外没有已声明键的引用 |
-| `.github/workflows/release-bundle.yml` | 两段映射块改为生成物 |
-| `deploy/private-bundle.env.example` | 改为生成物 |
-| `tests/env-contract.test.mjs`、`tests/check-repo.test.mjs`、`tests/employee-skills-boundary.test.mjs` | 断言随声明位置与生成物调整 |
+| `scripts/lib/release-artifacts.mjs` | 新增：渲染映射块与模板，比对已提交的生成物，按标记重写映射块 |
+| `scripts/env-contract.mjs` | 新增 `write`；`check-template` 改为 `check-sync`，比对映射块与模板 |
+| `scripts/lib/repo-rules.mjs` | 工作流映射的集合检查不变；另做生成物比对，并检查标记块之外没有已声明键的引用 |
+| `.github/workflows/release-bundle.yml` | 两段映射块改为生成物；映射集合不变，块内按声明次序排列 |
+| `deploy/private-bundle.env.example` | 改为生成物；除头部说明生成方式的三行外，与原文件逐字相同 |
+| `tests/env-contract.test.mjs`、`tests/check-repo.test.mjs` | 断言随声明位置与生成物重写；`tests/build-employee-package.test.mjs` 只改导入；`tests/employee-skills-boundary.test.mjs` 的断言不变 |
 
 ### 6.2 出包、安装器与桌面壳
 
@@ -322,11 +325,19 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 
 目标是 D1、D2。只改工具链与文档，不改产物。
 
-- [ ] 新增架构文档，写入 §3 的裁定与 §4、§5 的规则。
-- [ ] 新增声明文件；三个包内声明与工具侧的三张表并入。Nacos 的 5 个键登记后不映射进工作流，独立制包读取从声明派生的名单。
-- [ ] `env-contract.mjs write` 写出两段映射块与模板；`check:repo` 比对生成物，并检查标记块之外没有已声明键的引用。
-- [ ] 用例：声明的自检；删去或手改生成物的一行；在标记块之外映射一个已声明的键；手改模板；每个键仍有唯一落点。
-- [ ] 规范按 §6.4 升版，记录声明位置与生成方式。
+- [x] 新增架构文档，写入 §3 的裁定与 §4、§5 的规则。
+- [x] 新增声明文件；三个包内声明与工具侧的三张表并入。Nacos 的 5 个键登记后不映射进工作流，独立制包读取从声明派生的名单。
+- [x] `env-contract.mjs write` 写出两段映射块与模板；`check:repo` 比对生成物，并检查标记块之外没有已声明键的引用。
+- [x] 用例：声明的自检；删去或手改生成物的一行；在标记块之外映射一个已声明的键；手改模板；每个键仍有唯一落点。
+- [x] 规范按 §6.4 升版，记录声明位置与生成方式。
+
+记录：实现叠在 #784 的分支 `feat/ci-env-private-config` 上，草稿 PR 以它为基线；#784 合入后改基到 `main`。与原设想不同的三处：
+
+- 旧形态标记 `legacy`。小原与 Nacos 的 7 个键不满足「一个键一个落点」的自检，按已声明键登记会让声明加载失败。实际把它们登记进所属命名空间并加标记：自检对标记键豁免落点各项，清单报告仍单列。这样 50 个键都在一个文件里，Nacos 的键与字段对照表也从声明派生。
+- 模板的章节与分组写进声明。模板里「显式端点」等几组键原本紧挨排版，生成的模板起初多了 8 个空行；给章节加了分组与紧凑两种排法后，生成物与原文件除头部三行外逐字相同。
+- 变异中发现并修掉一处缺陷。声明里出现非对象的条目时，字段自检先抛类型错误，盖住了自检本应给出的说明；现在这类条目由声明自检点名，字段自检跳过它们。
+- 模板缺失也按漂移处理。原检查在模板文件不存在时静默跳过；现在 `check:repo` 报缺失，`write` 重新写出。映射块缺少标记时 `write` 在写任何文件之前停止，不留下只改了一半的一对生成物。
+- 用例不改写仓库。命令行用例起初在仓库根目录执行 `write`：仓库同步时什么都不写，但一旦有未重生成的漂移，跑单测就会改写两个被跟踪的生成物。变异复跑时发现，已改为只在临时副本上执行；变异脚本同时核对用例运行前后三个文件的摘要。
 
 验证：`pnpm check`；对真实的工作流与模板逐个做变异，检查器全部报错后逐字节还原。
 
@@ -405,9 +416,9 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 
 | 角色 | 入口 | 动作 | 预期 | 状态 |
 |---|---|---|---|---|
-| 仓库维护者 | `pnpm check` | 手改映射块或模板的一行 | 失败并指出文件 | 随步骤 1 |
-| 仓库维护者 | `pnpm check` | 在标记块之外映射一个已声明的键 | 失败 | 随步骤 1 |
-| 仓库维护者 | `pnpm check` | 声明里出现重名的键、保留的命名空间名或没有引用的密钥 | 声明加载失败 | 随步骤 1 |
+| 仓库维护者 | `pnpm check` | 手改映射块或模板的一行 | 失败并指出文件 | 已由离线用例覆盖（步骤 1） |
+| 仓库维护者 | `pnpm check` | 在标记块之外映射一个已声明的键 | 失败 | 已由离线用例覆盖（步骤 1） |
+| 仓库维护者 | `pnpm check` | 声明里出现重名的键或没有引用的密钥 | 声明加载失败 | 已由离线用例覆盖（步骤 1） |
 | 发布工程师 | 本地制包演练 | 同一组键分别经环境与配置文件出包 | 两份统一配置文件逐字节相同 | 随步骤 2 |
 | 发布工程师 | 本地制包演练 | 查看出包目录 | 没有四个侧车文件 | 随步骤 2 |
 | 开发者 | 开发机 | 在 profile 根目录放一份合成取值的统一配置文件后启动 Host | 底座对象带出各命名空间；IAM 的生效配置与之相同 | 随步骤 3 |
@@ -417,7 +428,7 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 普通员工 | 升级安装 | 用旧版安装后装新版 | IAM 登录可用；小原两个环境可用；区域记录按新规则重新判定 | 待目标机 |
 | 管理员 | Linux DEB | 安装不带密钥的包后预置 | 按清单列出的引用逐个预置后功能可用 | 待目标机 |
 
-前三行的离线用例随步骤 1 落地；标「待目标机」的各项按 `verify-app-regressions` 技能在 Windows、macOS 与 Linux 上取证。
+前三行已随步骤 1 由离线用例覆盖。保留的命名空间名由底座的结构校验拦截，随步骤 3 验证。标「待目标机」的各项按 `verify-app-regressions` 技能在 Windows、macOS 与 Linux 上取证。
 
 ## 10. 开工前须裁定的选择
 
@@ -431,11 +442,11 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 项 | 影响 | 处置 |
 |---|---|---|
 | IAM 的启动方式要改 | IAM 是核心身份插件，底座要等它就绪 | 读取方式写进详细设计；合并次序、宿主装配与 macOS 平台 CI 覆盖；步骤 2 与 3 连续合入 |
-| #784 尚未合入 | 本文的步骤以它合入后的 `main` 为基线 | 它已于 2026-12-10 对齐到 `main` 的 `d2e22990`：#857 新增的伴随包 npm 源是内网地址，按规范改为环境 Secret，在声明中登记为构建自身的私有输入。合入前，实现叠在它的分支上 |
+| #784 尚未合入 | 本文的步骤以它合入后的 `main` 为基线 | 它已于 2026-12-10 对齐到 `main` 的 `d2e22990`：#857 新增的伴随包 npm 源是内网地址，按规范改为环境 Secret，在声明中登记为构建自身的私有输入。合入前，实现叠在它的分支上：步骤 1 的草稿 PR 以 `feat/ci-env-private-config` 为基线，#784 合入后改基到 `main` |
 | 壳与包版本不一致 | 应用内更新后若两者不同版，读不到统一配置文件 | 按未配置处理，不回落旧文件；在目标机确认应用内更新同时替换两者 |
 | 底座不对照声明校验 | profile 里的文件被改动后会公布任意命名空间 | 与 profile 级补丁是同一个信任边界；IAM 校验自己那一段；安装器复制前核对摘要 |
 | 信封的密钥随安装器分发 | 持包人可以解出密钥 | 文档写明防护范围；另行下发属于 #437 |
-| 生成物改写带 `contents: write` 的工作流 | 该工作流的映射形态受检查器约束 | 生成块保持整行映射；变异用例覆盖手改与块外引用 |
+| 生成物改写带 `contents: write` 的工作流 | 该工作流的映射形态受检查器约束 | 生成块保持整行映射，映射集合不变；用例与对真实文件的变异覆盖手改与块外引用，见 §12 |
 | 发布工作流未实跑 | 生成的映射块只有离线用例证明 | 首次出包时核对回执列出的键名 |
 | 宿主合并多层补丁的顺序未在上游源码核对 | 行配置覆盖统一配置文件的次序依赖它 | 实机验证时补充证据 |
 | 已投放终端的现状未核验 | 旧版包与新壳的混用窗口不确定 | 随步骤 2 的目标机验收取证 |
@@ -444,4 +455,9 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 
 | 验证 | 命令与范围 | 结果 |
 |---|---|---|
-| 基线 | `pnpm check`，#784 合入后的 `main` | 待步骤 1 开工时记录 |
+| 基线 | `pnpm check`，`feat/ci-env-private-config` 的 `e74b3323`（#784 合入前以它代替 `main`） | 7589 条用例：7549 通过、40 跳过、0 失败，96 秒；见前序计划 §8 末行 |
+| 步骤 1 全量 | `pnpm check`，步骤 1 的工作树 | 7596 条用例：7556 通过、40 跳过、0 失败；静态检查全部通过，其中 `check:docs` 核对 297 个文件、122 份受控文档；全程 92 秒 |
+| 生成物等价 | `node scripts/env-contract.mjs write` 后与改动前比较 | 模板除头部说明生成方式的三行外逐字相同；工作流的映射集合不变（员工包作业 35 个 Secret，Windows 桌面作业 2 个），块内改为声明次序 |
+| 同步检查 | `node scripts/env-contract.mjs check-sync` | `release configuration artifacts: ok` |
+| 真实文件的变异 | 逐个改动 `release-bundle.yml`、模板与声明共 22 处（映射块 9 处、模板 5 处、声明 7 处、加键流程 1 处），每处运行 `node scripts/check-repo.mjs` 与 `node --test tests/env-contract.test.mjs tests/check-repo.test.mjs`，随后按 SHA-256 核对还原 | 22 处全部被检查器与用例报出，用例运行没有改写这三个文件，三个文件逐字节还原。变异暴露并修掉两处缺陷，见 §7.1 的记录 |
+| 加键流程 | 在声明里加一个键并列入章节，不重新生成 | `check:repo` 报映射块与模板各有差异；运行 `write` 后通过，新键出现在映射块与模板里 |
