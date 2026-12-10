@@ -502,6 +502,30 @@ test('issue #748: rmp-sso decodes caller abort signals independently and prevent
   });
   assert.equal(await pGlobalAfter, 'tk-global-fresh');
 
+  // 2.5 先单会话 clearCache('u-mix')，再在途时触发全局 clearCache()：代次仍严格递增，不碰撞回退
+  rmp.clearCache('u-mix');
+  const pMixOld = rmp.exchangeTk({ sessionKey: 'u-mix', requestId: 'req-mix-1' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(pendingSso.length, 6);
+  rmp.clearCache();
+  pendingSso[5].resolve({
+    ok: false,
+    status: 302,
+    headers: { getSetCookie: () => ['_tk=tk-mix-stale; Max-Age=120'], get: () => '' },
+    text: async () => '',
+  });
+  await pMixOld;
+  const pMixFresh = rmp.exchangeTk({ sessionKey: 'u-mix', requestId: 'req-mix-2' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(pendingSso.length, 7, '先单会话清理再全局清理后，旧响应绝不能命中代次并污染 tkCache');
+  pendingSso[6].resolve({
+    ok: false,
+    status: 302,
+    headers: { getSetCookie: () => ['_tk=tk-mix-fresh; Max-Age=120'], get: () => '' },
+    text: async () => '',
+  });
+  assert.equal(await pMixFresh, 'tk-mix-fresh');
+
   // 3. dispose() 应立刻中止在途共享换票并拒绝写入缓存（支持 fetch 对 abort signal 抛出 AbortError）
   let disposedSawAbort = false;
   const rmp2 = createRmpClient({

@@ -197,22 +197,24 @@ export function createRmpClient(options) {
   const inFlightExchange = new Map();
   /** @type {Map<string, Promise<string>>} */
   const inFlightForceExchange = new Map();
+  let epochSeq = 0;
   let globalEpoch = 0;
   /** @type {Map<string, number>} */
   const sessionEpochs = new Map();
 
   function epochOf(sessionKey) {
-    return globalEpoch + (sessionEpochs.get(sessionKey) ?? 0);
+    return Math.max(globalEpoch, sessionEpochs.get(sessionKey) ?? 0);
   }
 
   function clearCache(sessionKey) {
+    epochSeq += 1;
     if (sessionKey) {
       tkCache.delete(sessionKey);
       inFlightExchange.delete(sessionKey);
       inFlightForceExchange.delete(sessionKey);
-      sessionEpochs.set(sessionKey, (sessionEpochs.get(sessionKey) ?? 0) + 1);
+      sessionEpochs.set(sessionKey, epochSeq);
     } else {
-      globalEpoch += 1;
+      globalEpoch = epochSeq;
       tkCache.clear();
       inFlightExchange.clear();
       inFlightForceExchange.clear();
