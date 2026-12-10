@@ -2002,3 +2002,98 @@ test('client avoids persistent host notify(info) and auto-dismisses workbench no
   assert.match(source, /if\s*\(!notice\)\s*return undefined;\s*[\r\n]+\s*const timer = setTimeout\(\(\)\s*=>\s*setNotice\(''\),\s*5000\);/u);
   assert.match(source, /return\s*\(\)\s*=>\s*clearTimeout\(timer\);/u);
 });
+
+test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domain picker in CustomPreferencesModal, and keeps connection settings silent when ready', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: treeHarness.hooksRuntime,
+    fetchImpl: async (url) => {
+      if (url.includes('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            isLoopbackEndpoint: false,
+            profile: { loginCode: '000001', name: '示例用户1', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement', 'implementation', 'project'],
+              // 模拟历史持久化仍含全部 5 域的情况
+              visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+              domainOrder: ['project', 'requirement', 'dev', 'efficiency', 'test'],
+              activeTeamId: '',
+            },
+          }),
+        };
+      }
+      if (url.includes('/summary')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, todos: { totalCount: 0, categories: {} }, boards: {} }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, requirements: { items: [] }, stories: { items: [] }, items: [] }) };
+    },
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+  plugin.apply(ctx);
+
+  // 绝不向宿主 settings.section 注册多余配置表单
+  assert.equal(ctx.registeredSlots.some((s) => s.meta.name === 'settings.section'), false, '不应向宿主 settings.section 注册多余卡片');
+
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-757' }));
+  await new Promise((r) => setTimeout(r, 20));
+  const tree = treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-757' }));
+
+  const findByClass = (node, cls) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findByClass(item, cls);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (String(node.props?.className ?? '').split(/\s+/u).includes(cls)) return node;
+    return node.children ? findByClass(node.children, cls) : null;
+  };
+
+  // 即使历史偏好带 5 个域，一期单域可用时隐藏 .heluo-wb-tabs，也不渲染二期占位卡
+  assert.equal(findByClass(tree, 'heluo-wb-tabs'), null, '仅单一已实现域时应隐藏域页签栏 .heluo-wb-tabs');
+  assert.equal(JSON.stringify(tree).includes('二期待澄清'), false, '主界面不得露出二期空占位域');
+  assert.equal(findNodeByTestId(tree, 'wb-connection-settings'), null, '正常就绪态保持连接配置静默，不展开表单');
+  assert.ok(findNodeByTestId(tree, 'wb-req-clarify-btn'), '单域直接展示需求域内容');
+
+  // 定制弹窗不应渲染「领域页签显示与排序」及二期空占位域勾选
+  const modalTree = treeHarness.renderTree({
+    type: plugin.CustomPreferencesModal,
+    props: {
+      initialPrefs: {
+        rolePreset: 'req_mgr',
+        visibleBoards: ['requirement'],
+        boardOrder: ['requirement', 'implementation', 'project'],
+        visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+        domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+      },
+      onClose: () => {},
+      onSave: async (next) => next,
+      onConfigUpdated: () => {},
+      busy: false,
+    },
+    children: [],
+  });
+  const modalStr = JSON.stringify(modalTree);
+  assert.equal(modalStr.includes('领域页签显示与排序'), false, '单域时不渲染未实现领域页签勾选排序区');
+  for (const label of ['项目', '研发', '效能', '测试']) {
+    assert.equal(modalStr.includes(`"${label}"`), false, `定制弹窗不应展示未实现域选项: ${label}`);
+  }
+
+  treeHarness.unmountAll();
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});

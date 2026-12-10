@@ -14,25 +14,25 @@ export const ROLE_PRESETS = Object.freeze({
   biz_mgr: Object.freeze({
     visibleBoards: ['requirement', 'project'],
     boardOrder: ['requirement', 'project', 'implementation'],
-    visibleDomains: ['requirement', 'project', 'test'],
+    visibleDomains: ['requirement'],
     domainOrder: ['requirement', 'project', 'test', 'dev', 'efficiency'],
   }),
   req_mgr: Object.freeze({
     visibleBoards: ['requirement', 'implementation', 'project'],
     boardOrder: ['requirement', 'implementation', 'project'],
-    visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+    visibleDomains: ['requirement'],
     domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
   }),
   dev_owner: Object.freeze({
     visibleBoards: ['implementation', 'requirement', 'project'],
     boardOrder: ['implementation', 'requirement', 'project'],
-    visibleDomains: ['requirement', 'dev', 'test', 'project', 'efficiency'],
+    visibleDomains: ['requirement'],
     domainOrder: ['requirement', 'dev', 'test', 'project', 'efficiency'],
   }),
   tech_lead: Object.freeze({
     visibleBoards: ['project', 'implementation', 'requirement'],
     boardOrder: ['project', 'implementation', 'requirement'],
-    visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+    visibleDomains: ['requirement'],
     domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
   }),
   custom: null,
@@ -44,7 +44,7 @@ export const DEFAULT_PREFERENCES = Object.freeze({
   rolePreset: 'req_mgr',
   visibleBoards: Object.freeze(['requirement', 'implementation', 'project']),
   boardOrder: Object.freeze(['requirement', 'implementation', 'project']),
-  visibleDomains: Object.freeze(['requirement', 'project', 'dev', 'efficiency', 'test']),
+  visibleDomains: Object.freeze(['requirement']),
   domainOrder: Object.freeze(['requirement', 'project', 'dev', 'efficiency', 'test']),
   activeTeamId: '',
 });

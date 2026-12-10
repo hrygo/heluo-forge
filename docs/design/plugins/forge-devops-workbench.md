@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-028 |
 | 文档名称 | DOP 工作台插件详细设计 |
-| 版本 | V0.3.1 |
+| 版本 | V0.3.2 |
 | 文档状态 | 草案 |
 | 密级 | 内部 |
 | 编制 | DSH 平台组（代拟） |
@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-10 |
 | 门禁 | G1 接口事实；G2 策略与基线兼容性核验 |
-| 模块状态 | 可用（`src/shared/` 基础设施 + `brand-profile.mjs` 企业品牌与 `uiLabels` 动态档案 + `src/domains/{overview,requirement}/` 分域隔离 + `// §6.1`–`// §6.7` 前端视图与交付卡片注册，12 个工作台工具、随包 `req-clarify` Skill 与 2 份业务需求 `.template.json` + 22-part 脱敏 `.ooxml-shell.json` 模板壳及动态目录/原生图示渲染、支持分段草稿累加与渲染的 `doc-renderer.mjs`、`doc-inspector.mjs` 只读解析与抽图、顶栏轻量化分队选择器 `wb-team-select`、`inProgress` 列表直跳与静态 KPI 零悬停收敛、工作台自管 5 秒自消 `notice` 提示、可选 `ekb` 环境变量注入、可视化连接配置与实测外链闭环；含隔离基线 DSH `0.2.2-rc.5` Web 及 OpenCode Go 实机多轮评测验证，待基线实机与内网 DOP/RDP/AIC 验收） |
+| 模块状态 | 可用（`src/shared/` 基础设施 + `brand-profile.mjs` 企业品牌与 `uiLabels` 动态档案 + `src/domains/{overview,requirement}/` 分域隔离 + `// §6.1`–`// §6.7` 前端视图与交付卡片注册 + 单域隐藏占位页签与连接配置静默继承，12 个工作台工具、随包 `req-clarify` Skill 与 2 份业务需求 `.template.json` + 22-part 脱敏 `.ooxml-shell.json` 模板壳及动态目录/原生图示渲染、支持分段草稿累加与渲染的 `doc-renderer.mjs`、`doc-inspector.mjs` 只读解析与抽图、顶栏轻量化分队选择器 `wb-team-select`、`inProgress` 列表直跳与静态 KPI 零悬停收敛、工作台自管 5 秒自消 `notice` 提示、可选 `ekb` 环境变量注入、可视化连接配置与实测外链闭环；含隔离基线 DSH `0.2.2-rc.5` Web 及 OpenCode Go 实机多轮评测验证，待基线实机与内网 DOP/RDP/AIC 验收） |
 
 > 编制依据：基于 [总体架构](../../architecture/platform-architecture.md)、[需求与场景基线](../../requirements/requirements-baseline.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md) 及 [工作台数据与模拟契约](../../contracts/devops-workbench-contract.md) 起草；结合内网 DOP 前端逆向与 HTTP 探针样本确认真实 HTTP 接口、统一基准域分发、DOP/RDP 双轨鉴权、`uam_myProfile` 轻量化分队投影及 `doc-brand-profile` 品牌接口，并按仓库零内置 Mock 规范定版（外网独立挡板位于 `scripts/probe/mock-dop-server.mjs`）；对齐 P0-1~P0-5 外链与三大进展板精准跳转路由（含需求进展 `inProgress` 总览跳转及无跳转目标指标静态展示）、纯数组公告、迭代路径 `/asd/api/sprint/<sprintId>/issue/list` 与 ITSM 换票 `/odo/api/online/process/url`，并收口为纯企业 IAM 认证、面向全流程的「DOP 工作台」、四层内网快速切换（本机覆写 > 包配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS` > 安装期判定的网络区域入口，兼容 `ekb` 独立配置）与 `docs/DETAIL.zh.md` 详情文档。需求域的多轮澄清、知识库 RAG 检索、DOP 需求附件下载、模板壳与对话流交付卡片详情另见 [需求多轮澄清与文档交付详细设计](forge-devops-workbench-req-clarify.md)（`CORP-DSH-DESIGN-028A`）。
 >
@@ -72,7 +72,7 @@
 
 | 目录 / 文件 | 归属轴 | 职责边界 |
 |---|---|---|
-| `client.js` | Browser 单文件 UI（P1） | 唯一浏览器入口：零相对 ESM 导入，带 `// §1`–`// §5`、`// §5.5` Shared Modals、`// §6.1`–`// §6.5` 分域独占视图锚点、`// §6.6` `DOMAIN_VIEW_RENDERERS` 注册表、`// §6.7` 对话交付卡片与过程行锚点及 `// §7`–`// §8`；仅通过 `require('react')` 获取宿主 React 实例；草稿箱写入反馈统一由工作台 `notice` 横幅展示并于 5 秒后自动清除，不调用宿主持久 `notify('info', ...)` |
+| `client.js` | Browser 单文件 UI（P1） | 唯一浏览器入口：零相对 ESM 导入，带 `// §1`–`// §5`、`// §5.5` Shared Modals、`// §6.1`–`// §6.5` 分域独占视图锚点、`// §6.6` `DOMAIN_VIEW_RENDERERS` 注册表、`// §6.7` 对话交付卡片与过程行锚点及 `// §7`–`// §8`；仅通过 `require('react')` 获取宿主 React 实例；一期通过 `IMPLEMENTED_DOMAINS` 仅暴露已实现的「需求」域且在单域时自动隐藏 `.heluo-wb-tabs` 页签栏，并在定制弹窗中隐藏未实现二期占位域勾选与排序区块，正常态静默继承连接配置不向 `settings.section` 叠加表单；草稿箱写入反馈统一由工作台 `notice` 横幅展示并于 5 秒后自动清除，不调用宿主持久 `notify('info', ...)` |
 | `src/index.mjs` | Host Cordis 装配 | `inject = []` 声明与生命周期编排，动态绑定 `iam` / `connection` / `devops` / `gitee` / `webServer` / `tools` / `skills`（兼顾严格 `inject` 代理），挂载运行时连接配置、偏好库、服务门面、随包 `req-clarify` Skill、同源 HTTP 路由与 12 个工具，销毁时回收资源 |
 | `src/service.mjs` | 无状态薄装配门面（P2） | **零可变状态变量**：仅装配 `cliBridge`、`src/shared/session-runtime.mjs` 与各业务域实例（`domains/overview`、`domains/requirement`），汇总暴露工作台服务 API 与提示词分派表 |
 | `src/http.mjs` | 同源 HTTP 路由聚合器 | 挂载 `/api/forge-devops-workbench/*`，接入宿主 `connection` 同源鉴权与 `x-forge-workbench-request: 1` 头校验，声明共享核心路由并汇总各领域 `routes.mjs` |
@@ -81,7 +81,7 @@
 | `src/shared/brand-profile.mjs` | 企业文档品牌档案客户端 | 消费 `GET /aic/api/workbench/doc-brand-profile`，校验 PNG 魔数与 `sha256`（<=512 KiB），按端点缓存并支持 `uiLabels` 动态标签，向 `bootstrap` 下发非二进制 `brand` 摘要（失败静默降级至中性默认值） |
 | `src/shared/dop-client.mjs` | DOP 域通用裸头客户端 | 封装 `/uam\|asd\|ppm\|bpm\|odo\|tmp/api/**` 通用 `requestDop()` 与 `myProfile` 白名单投影：注入裸 `Authorization` 头（无 `Bearer `）、投影轻量化 `teams`（剥离 `roles`/`permissions`）并推导 `defaultTeamId`、处理 HTTP `403 Access Denied` 刷新重试 1 次、拦截 HTML/JSON 漂移 |
 | `src/shared/rmp-sso.mjs` | RDP 域 SSO 与通用客户端 | 面向 `/rdp/vpgatway/**`：调用 `/sso` 取 302 `_tk` 并按用户隔离缓存（TTL ≤ 11.5h）、注入 `Authorization: Bearer <_tk>`、支持 `x-www-form-urlencoded` 传参、`401` 重换 1 次，并暴露 `request()` 供新域扩展 |
-| `src/shared/{config,runtime-config,preferences,errors,cli-bridge,url-safety,prompt-utils,tool-helpers}.mjs` | 公共底座基元 | 配置校验与统一环境变量解析（复用 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS`，支持 `ekb` 与 `HELUO_EKB_*` 双轨注入）、2 个非敏参数本地持久化、`rolePreset`/布局/分队（`activeTeamId`）偏好存储（仍拒 `squadId`/`activeSquadId`/`teamId`）、统一错误信封、`cliBridge` 公开复用、HTML 清洗与 UTF-8 16 KiB 安全裁剪 |
+| `src/shared/{config,runtime-config,preferences,errors,cli-bridge,url-safety,prompt-utils,tool-helpers}.mjs` | 公共底座基元 | 配置校验与统一环境变量解析（复用 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS`，支持 `ekb` 与 `HELUO_EKB_*` 双轨注入）、2 个非敏参数本地持久化、`rolePreset`/布局/分队（`activeTeamId`）偏好存储（`DEFAULT_PREFERENCES` 与 4 组 `ROLE_PRESETS` 默认仅开启 `['requirement']` 避免露出未实现二期占位域，同时保留 5 域 `DOMAIN_KEYS`/`domainOrder` 向后兼容与二期扩展；仍拒 `squadId`/`activeSquadId`/`teamId`）、统一错误信封、`cliBridge` 公开复用、HTML 清洗与 UTF-8 16 KiB 安全裁剪 |
 | `src/domains/overview/` | 总览业务域（5 模块） | `api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`：聚合顶部 7 路并发待办、三大进展板（含需求 `inProgress` 与 5 阶段直跳 `/dop/asd/listmode`、其余无跳转 KPI 返回空串、分路超时降级与 Last-Request-Wins 去抖）、`/summary`、`/itsm/open-url` 与 `forge_workbench_todo_summary` |
 | `src/domains/requirement/` | 需求业务域（核心子模块 + `skills/req-clarify/` + `assets/templates/`） | `api.mjs` / `kb-api.mjs` / `attachment-stage.mjs` / `doc-inspector.mjs` / `template-store.mjs` / `ooxml.mjs` / `doc-renderer.mjs` / `deliverable.mjs` / `req-clarify-skill.mjs` / `links.mjs` / `prompts.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`：封装我的需求/故事列表、RDP 文档检索与大纲正文读取、知识库 EKB/代理双轨检索、DOP 需求附件暂存、`.docx`/`.pdf` 分章节解析与内嵌图隔离抽取、固定语义模板与脱敏 `.ooxml-shell.json` 壳 + 品牌档案渲染（支持 `stage: 'append' \| 'render'` 与 `draftId` 分段草稿累加）及产物校验登记、5 类提示词模板（含 `req.clarify.start`）、`/requirements*` & `/rmp/*` & `/templates` & `/deliverables/:deliveryId/download` 路由与 11 个需求域模型工具（9 只读 + 1 确定性渲染 + 1 交付校验，详情见 [CORP-DSH-DESIGN-028A](forge-devops-workbench-req-clarify.md)） |
 
@@ -252,7 +252,7 @@ flowchart TD
 
 ## 实现与验证记录
 
-**实现边界**：`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）已完成当前阶段架构收口与需求多轮澄清及文档交付能力建设（`src/shared/` 基础设施 + `brand-profile.mjs` 企业品牌与 `uiLabels` 动态配置 + `src/domains/{overview,requirement}/` 分域隔离 + `doc-inspector.mjs` 只读文档解析与内嵌图抽取 + `doc-renderer.mjs` 分段草稿累加与确定性渲染 + 随包 `skills/req-clarify/` 与 2 份业务需求 `.template.json` / 22-part 脱敏 `.ooxml-shell.json` 模板壳 + `client.js` 单文件 `// §5.5` 与 `// §6.1`–`// §6.7` 注册表），提供顶部 7 路待办、轻量化分队下拉框（`wb-team-select`）与三大进展板（仅有效链接启用 `.heluo-wb-clickable:hover`，无跳转指标静态展示）、「需求」页签（单入口「需求澄清与编写」极简弹窗、我的需求/故事、RDP 文档检索与大纲正文读取、5 类提示词确认写入草稿箱与 `turnTail` Word 交付卡片）、12 个 `forge_workbench_*` 工具（10 只读 + 1 确定性渲染 + 1 交付校验登记，支持 EKB/代理双轨检索、环境变量注入与 `.docx`/`.pdf` 内嵌图识别联动）、三层内网切换配置热更新与纯 IAM 无参取票认证；插件本体零内置 Mock、零测试夹具，且对外 UI 文案统一采用 `DOP`/`RDP`（支持品牌接口 `uiLabels` 覆盖）。
+**实现边界**：`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）已完成当前阶段架构收口与需求多轮澄清及文档交付能力建设（`src/shared/` 基础设施 + `brand-profile.mjs` 企业品牌与 `uiLabels` 动态配置 + `src/domains/{overview,requirement}/` 分域隔离 + `doc-inspector.mjs` 只读文档解析与内嵌图抽取 + `doc-renderer.mjs` 分段草稿累加与确定性渲染 + 随包 `skills/req-clarify/` 与 2 份业务需求 `.template.json` / 22-part 脱敏 `.ooxml-shell.json` 模板壳 + `client.js` 单文件 `// §5.5` 与 `// §6.1`–`// §6.7` 注册表），提供顶部 7 路待办、轻量化分队下拉框（`wb-team-select`）与三大进展板（仅有效链接启用 `.heluo-wb-clickable:hover`，无跳转指标静态展示）、单域默认收敛隐藏 `.heluo-wb-tabs` 页签栏与定制弹窗未实现占位域（`preferences.mjs` 保留 5 域 schema 向后兼容）、「需求」页签（单入口「需求澄清与编写」极简弹窗、我的需求/故事、RDP 文档检索与大纲正文读取、5 类提示词确认写入草稿箱与 `turnTail` Word 交付卡片）、12 个 `forge_workbench_*` 工具（10 只读 + 1 确定性渲染 + 1 交付校验登记，支持 EKB/代理双轨检索、环境变量注入与 `.docx`/`.pdf` 内嵌图识别联动）、三层内网切换配置热更新（正常态静默继承，仅缺失/异常时按需引导）与纯 IAM 无参取票认证；插件本体零内置 Mock、零测试夹具，且对外 UI 文案统一采用 `DOP`/`RDP`（支持品牌接口 `uiLabels` 覆盖）。
 
 **本地离线与隔离闭环测试**：包内单元测试与结构守卫（含 `test/service-structure.test.mjs` 与 `test/client-structure.test.mjs` 变异破坏验证、TopBar 分队选择、悬停收敛、动态 `brandStore`、工作台 5 秒自消 `notice` 门禁、OOXML 动态目录重建、三类原生图示渲染、`doc-renderer` 分段草稿累加与并发互斥状态机以及 `doc-inspector` `.docx`/`.pdf` 分章节解析与内嵌图隔离抽取和安全拒收边界）及进程外独立挡板测试 `tests/probe-mock-dop-server.test.mjs` 均已纳入本地回归；同时已通过 `scripts/probe/run-req-clarify-eval.mjs` 完成 5 场景离线评分校验与基于 OpenCode Go `deepseek-v4.1-flash` 的实机多轮澄清评测（配合隔离临时 `DSH_HOME` Web 宿主全链路闭环证据）。
 
