@@ -304,7 +304,17 @@ function githubClient({ token, fetchImpl, apiBase, repo, expectedTag }) {
     return snapshot;
   }
 
-  return { findRelease, requireTag, createDraft, replaceAsset, deleteAsset, getRelease };
+  async function updateDraftNotes(id, { name, notes }) {
+    const payload = { body: notes };
+    if (name !== undefined) payload.name = name;
+    const result = await call('PATCH', api(`/releases/${id}`), {
+      body: JSON.stringify(payload),
+      headers: { 'content-type': 'application/json' },
+    });
+    return expect(result, 200, 'RELEASE_UPDATE_FAILED', `updating draft Release ${id} notes`);
+  }
+
+  return { findRelease, requireTag, createDraft, replaceAsset, deleteAsset, getRelease, updateDraftNotes };
 }
 
 /**
@@ -474,6 +484,9 @@ export async function uploadDraftRelease(input) {
   }
   if (release.draft !== true) {
     fail('RELEASE_PUBLISHED', `Release ${input.tag} is already published; this uploader only replaces the assets of a draft`);
+  }
+  if (!created && typeof input.notes === 'string' && input.notes.trim() !== '') {
+    release = await github.updateDraftNotes(release.id, { name: input.name, notes: input.notes });
   }
   let priorSiteAssets;
   if (siteNames !== undefined) {

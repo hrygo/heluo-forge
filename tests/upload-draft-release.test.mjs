@@ -107,6 +107,14 @@ function fakeGitHub({ releases = [], tags = [TAG], faults = {} } = {}) {
       const release = byId(Number(path.slice(path.lastIndexOf('/') + 1)));
       return release === undefined ? json(404, { message: 'Not Found' }) : json(200, release);
     }
+    if (method === 'PATCH' && /\/releases\/\d+$/u.test(path)) {
+      const release = byId(Number(path.slice(path.lastIndexOf('/') + 1)));
+      if (release === undefined) return json(404, { message: 'Not Found' });
+      const patch = JSON.parse(body.toString('utf8'));
+      if (patch.name !== undefined) release.name = patch.name;
+      if (patch.body !== undefined) release.body = patch.body;
+      return json(200, release);
+    }
     if (method === 'DELETE' && /\/releases\/assets\/\d+$/u.test(path)) {
       if (faults.delete !== undefined) return json(faults.delete, { message: 'Forbidden' });
       const id = Number(path.slice(path.lastIndexOf('/') + 1));
@@ -332,9 +340,22 @@ test('an existing draft is reused and its same-name assets are replaced', async 
   assert.equal(result.created, false);
   assert.equal(result.releaseId, 7);
   assert.equal(github.of('POST', /\/releases$/u).length, 0);
+  assert.equal(github.of('PATCH', /\/releases\/7$/u).length, 0);
   assert.deepEqual(github.of('DELETE', /./u).map((call) => call.path), ['/repos/corp-example/heluo-forge/releases/assets/1']);
   assert.equal(github.of('POST', /\/assets$/u).length, 2);
   assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name), ['a.zip', 'b.zip']);
+});
+
+test('reusing an existing draft with non-empty notes updates the draft Release body', async (t) => {
+  const github = fakeGitHub({
+    releases: [{ id: 7, tag_name: TAG, name: TAG, body: 'old notes', draft: true, upload_url: uploadUrlOf(7), assets: [] }],
+  });
+  const dir = directory(t, { 'a.zip': '01234567' });
+  const result = await run(github, dir, { name: `${TAG} Updated`, notes: '## 更新说明\n\n- synced from CHANGELOG' });
+  assert.equal(result.created, false);
+  assert.equal(github.of('PATCH', /\/releases\/7$/u).length, 1);
+  assert.equal(github.state.releases[0].name, `${TAG} Updated`);
+  assert.equal(github.state.releases[0].body, '## 更新说明\n\n- synced from CHANGELOG');
 });
 
 test('the standalone plugin job attaches the guide beside the TGZ on the same draft', { skip: process.platform === 'win32' }, async (t) => {

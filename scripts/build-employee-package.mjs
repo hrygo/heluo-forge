@@ -88,6 +88,8 @@ import {
   resolveBundleConfig,
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
+import { findPreviousReleaseTag, listGitCommits } from './changelog.mjs';
+import { extractReleaseNotes, renderReleaseChangelogSection } from './lib/changelog.mjs';
 import { configTextFromEnv, desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, networkZonesConfigFromEnv } from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
@@ -820,12 +822,24 @@ export function buildEmployeePackage(input) {
   }
 }
 
-/** Body for the draft Release: traceability only, never a configuration value. */
-export function releaseNotesOf(result) {
+/**
+ * Body for the draft Release: combines curated `CHANGELOG.md` release notes
+ * (when available) with build traceability, never exposing configuration values.
+ */
+export function releaseNotesOf(result, { changelogText = null, fallbackCommits = [], repoUrl = undefined } = {}) {
+  const changelogSection = renderReleaseChangelogSection({
+    tag: result.tag,
+    changelogText,
+    fallbackCommits,
+    ...(repoUrl === undefined ? {} : { repoUrl }),
+  });
   return [
     `# ${result.tag}（草稿）`,
     '',
     '由统一构建从 tag 对应的源提交产出；草稿 Release 仅仓库写权限协作者可见。',
+    '',
+    ...(changelogSection ? [changelogSection, ''] : []),
+    '## 构建溯源',
     '',
     `- 源提交：\`${result.source.commit}\`${result.source.dirty ? '（含未提交改动，仅限演练，不得分发）' : ''}`,
     `- 宿主 DSH 版本：\`${result.host.dshVersion}\`（根目录 \`.dsh-version\` 锁定版）`,
@@ -880,8 +894,16 @@ function main() {
     allowDirty: options.allowDirty,
   });
   if (options.notes !== undefined) {
+    const sourceRoot = resolve(options.repoRoot ?? repo);
+    const changelogPath = join(sourceRoot, 'CHANGELOG.md');
+    const changelogText = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : null;
+    let fallbackCommits = [];
+    if (!changelogText || !extractReleaseNotes(changelogText, result.tag).found) {
+      const prevTag = findPreviousReleaseTag(sourceRoot, result.tag);
+      fallbackCommits = listGitCommits(sourceRoot, prevTag, result.tag);
+    }
     mkdirSync(dirname(resolve(options.notes)), { recursive: true });
-    writeFileSync(resolve(options.notes), releaseNotesOf(result));
+    writeFileSync(resolve(options.notes), releaseNotesOf(result, { changelogText, fallbackCommits }));
   }
   if (result.companionsSkipped === true) {
     // Operator-facing notice on stderr: with --json, stdout stays pure JSON.

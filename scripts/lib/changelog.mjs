@@ -1,0 +1,509 @@
+/**
+ * Keep a Changelog 2.0.0 parser, validator, promoter, and Release Notes bridge.
+ *
+ * Single source of truth for `CHANGELOG.md` and GitHub Release notes:
+ *   - Follows Keep a Changelog 2.0.0 (https://keepachangelog.com/en/2.0.0/)
+ *     and Semantic Versioning 2.0.0 (https://semver.org/spec/v2.0.0.html).
+ *   - Zero external dependencies so every CI runner and offline environment
+ *     validates and extracts release notes identically.
+ */
+
+export const KEEP_A_CHANGELOG_URL = 'https://keepachangelog.com/en/2.0.0/';
+export const SEMVER_URL = 'https://semver.org/spec/v2.0.0.html';
+export const DEFAULT_REPO_URL = 'https://github.com/hrygo/heluo-forge';
+
+export const CANONICAL_CATEGORIES = Object.freeze([
+  'Added',
+  'Changed',
+  'Deprecated',
+  'Removed',
+  'Fixed',
+  'Security',
+]);
+
+const CATEGORY_SET = new Set(CANONICAL_CATEGORIES);
+const VERSION_HEADING = /^## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]\s*-\s*(\d{4}-\d{2}-\d{2})(?:\s+(\[YANKED\]))?\s*$/u;
+const UNRELEASED_HEADING = /^## \[Unreleased\]\s*$/u;
+const REF_LINK = /^\[([^\]]+)\]:\s*(\S+)\s*$/u;
+const SEMVER_CORE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/u;
+const CONVENTIONAL_SUBJECT = /^([a-z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$/u;
+
+export class ChangelogError extends Error {
+  constructor(code, message, details = undefined) {
+    super(message);
+    this.name = 'ChangelogError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export function normalizeVersion(tagOrVersion) {
+  if (typeof tagOrVersion !== 'string') return null;
+  const trimmed = tagOrVersion.trim().replace(/^v/u, '');
+  return SEMVER_CORE.test(trimmed) ? trimmed : null;
+}
+
+export function isRealIsoDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(value);
+  if (!match) return false;
+  const [year, month, day] = match.slice(1).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** Compare two SemVer strings: returns >0 if left > right, <0 if left < right, 0 if equal. */
+export function compareSemver(left, right) {
+  const a = SEMVER_CORE.exec(left);
+  const b = SEMVER_CORE.exec(right);
+  if (!a || !b) return 0;
+  for (let index = 1; index <= 3; index += 1) {
+    const diff = Number(a[index]) - Number(b[index]);
+    if (diff !== 0) return diff;
+  }
+  const preA = a[4];
+  const preB = b[4];
+  if (preA === undefined && preB === undefined) return 0;
+  if (preA === undefined) return 1;
+  if (preB === undefined) return -1;
+  return preA < preB ? -1 : preA > preB ? 1 : 0;
+}
+
+/** Strip trailing reference-link definitions from a section's body lines. */
+function trimLinkFooter(lines) {
+  const result = [...lines];
+  while (result.length > 0 && result[result.length - 1].trim() === '') result.pop();
+  while (result.length > 0 && REF_LINK.test(result[result.length - 1])) result.pop();
+  while (result.length > 0 && result[result.length - 1].trim() === '') result.pop();
+  return result;
+}
+
+function parseCategories(bodyLines) {
+  const categories = [];
+  let current = null;
+  let inFence = false;
+  for (const line of bodyLines) {
+    if (/^\s*```/u.test(line)) {
+      inFence = !inFence;
+      if (current) current.lines.push(line);
+      continue;
+    }
+    if (!inFence) {
+      const heading = /^###\s+(.+?)\s*$/u.exec(line);
+      if (heading) {
+        current = { name: heading[1], lines: [] };
+        categories.push(current);
+        continue;
+      }
+    }
+    if (current) current.lines.push(line);
+  }
+  return categories.map((category) => ({
+    name: category.name,
+    body: category.lines.join('\n').trim(),
+  }));
+}
+
+/**
+ * Parse a Keep a Changelog Markdown document.
+ */
+export function parseChangelog(text) {
+  const normalized = String(text ?? '').replace(/\r\n/gu, '\n');
+  const lines = normalized.split('\n');
+  const links = new Map();
+  const h1Lines = [];
+  const sections = [];
+
+  let inFence = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (/^\s*```/u.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    if (/^#\s+/u.test(line)) {
+      h1Lines.push({ line: index + 1, text: line });
+    } else if (/^##\s+/u.test(line)) {
+      sections.push({ line: index + 1, index, heading: line });
+    } else {
+      const ref = REF_LINK.exec(line);
+      if (ref) links.set(ref[1], ref[2]);
+    }
+  }
+
+  const preambleEnd = sections.length > 0 ? sections[0].index : lines.length;
+  const preamble = lines.slice(0, preambleEnd).join('\n').trim();
+
+  let unreleased = null;
+  const versions = [];
+  const otherSections = [];
+
+  for (let i = 0; i < sections.length; i += 1) {
+    const start = sections[i].index;
+    const end = i + 1 < sections.length ? sections[i + 1].index : lines.length;
+    const rawBodyLines = lines.slice(start + 1, end);
+    const bodyLines = i + 1 === sections.length ? trimLinkFooter(rawBodyLines) : rawBodyLines;
+    const body = bodyLines.join('\n').trim();
+    const heading = sections[i].heading;
+
+    if (UNRELEASED_HEADING.test(heading)) {
+      unreleased = {
+        line: sections[i].line,
+        heading,
+        body,
+        categories: parseCategories(bodyLines),
+      };
+      continue;
+    }
+
+    const versionMatch = VERSION_HEADING.exec(heading);
+    if (versionMatch) {
+      versions.push({
+        line: sections[i].line,
+        heading,
+        version: versionMatch[1],
+        date: versionMatch[2],
+        yanked: Boolean(versionMatch[3]),
+        body,
+        categories: parseCategories(bodyLines),
+      });
+      continue;
+    }
+
+    otherSections.push({
+      line: sections[i].line,
+      heading,
+      body,
+    });
+  }
+
+  return {
+    h1Lines,
+    preamble,
+    unreleased,
+    versions,
+    otherSections,
+    links,
+    lines,
+  };
+}
+
+/**
+ * Validate `CHANGELOG.md` against Keep a Changelog 2.0.0 rules.
+ */
+export function validateChangelog(text, { requireVersion = true } = {}) {
+  const errors = [];
+  const parsed = parseChangelog(text);
+
+  if (parsed.h1Lines.length !== 1) {
+    errors.push(`CHANGELOG.md: expected exactly one H1 heading, found ${parsed.h1Lines.length}`);
+  } else if (!/^#\s+Changelog\b/iu.test(parsed.h1Lines[0].text)) {
+    errors.push(`CHANGELOG.md:${parsed.h1Lines[0].line}: H1 heading must start with "# Changelog"`);
+  }
+
+  if (!parsed.preamble.includes('keepachangelog.com/en/2.0.0/')) {
+    errors.push(`CHANGELOG.md: preamble must reference Keep a Changelog 2.0.0 (${KEEP_A_CHANGELOG_URL})`);
+  }
+
+  if (parsed.unreleased === null) {
+    errors.push('CHANGELOG.md: missing "## [Unreleased]" section');
+  } else if (parsed.versions.length > 0 && parsed.unreleased.line > parsed.versions[0].line) {
+    errors.push('CHANGELOG.md: "## [Unreleased]" must appear before all released version sections');
+  }
+
+  if (requireVersion && parsed.versions.length === 0) {
+    errors.push('CHANGELOG.md: must contain at least one released version section');
+  }
+
+  const seenVersions = new Set();
+  for (let i = 0; i < parsed.versions.length; i += 1) {
+    const entry = parsed.versions[i];
+    if (seenVersions.has(entry.version)) {
+      errors.push(`CHANGELOG.md:${entry.line}: duplicate version [${entry.version}]`);
+    }
+    seenVersions.add(entry.version);
+
+    if (!isRealIsoDate(entry.date)) {
+      errors.push(`CHANGELOG.md:${entry.line}: invalid ISO date "${entry.date}" for [${entry.version}]`);
+    }
+
+    if (i > 0) {
+      const previous = parsed.versions[i - 1];
+      if (compareSemver(previous.version, entry.version) <= 0) {
+        errors.push(
+          `CHANGELOG.md:${entry.line}: versions must be in strictly descending order ([${previous.version}] before [${entry.version}])`,
+        );
+      }
+    }
+
+    if (entry.body === '') {
+      errors.push(`CHANGELOG.md:${entry.line}: version [${entry.version}] has an empty body`);
+    }
+
+    validateCategories(entry.categories, `[${entry.version}]`, entry.line, errors);
+
+    const refUrl = parsed.links.get(entry.version);
+    if (!refUrl) {
+      errors.push(`CHANGELOG.md: missing bottom reference link [${entry.version}]: <url>`);
+    } else if (!/^https?:\/\//u.test(refUrl)) {
+      errors.push(`CHANGELOG.md: reference link [${entry.version}] must be an http(s) URL`);
+    }
+  }
+
+  if (parsed.unreleased !== null) {
+    validateCategories(parsed.unreleased.categories, '[Unreleased]', parsed.unreleased.line, errors);
+    const unreleasedLink = parsed.links.get('Unreleased');
+    if (!unreleasedLink) {
+      errors.push('CHANGELOG.md: missing bottom reference link [Unreleased]: <url>');
+    } else if (!/^https?:\/\//u.test(unreleasedLink)) {
+      errors.push('CHANGELOG.md: reference link [Unreleased] must be an http(s) URL');
+    }
+  }
+
+  parsed.lines.forEach((line, index) => {
+    if (line !== line.trimEnd()) {
+      errors.push(`CHANGELOG.md:${index + 1}: trailing whitespace`);
+    }
+  });
+
+  return { ok: errors.length === 0, errors, parsed };
+}
+
+function validateCategories(categories, label, sectionLine, errors) {
+  const seen = new Set();
+  for (const category of categories) {
+    if (!CATEGORY_SET.has(category.name)) {
+      errors.push(
+        `CHANGELOG.md:${sectionLine}: ${label} uses non-standard category "### ${category.name}" (allowed: ${CANONICAL_CATEGORIES.join(', ')})`,
+      );
+    }
+    if (seen.has(category.name)) {
+      errors.push(`CHANGELOG.md:${sectionLine}: ${label} has duplicate category "### ${category.name}"`);
+    }
+    seen.add(category.name);
+    if (category.body === '') {
+      errors.push(`CHANGELOG.md:${sectionLine}: ${label} has empty category "### ${category.name}"`);
+    }
+  }
+}
+
+/**
+ * Extract the release notes section for `tag` (e.g. `v1.2.3` or `1.2.3`).
+ */
+export function extractReleaseNotes(text, tag) {
+  const version = normalizeVersion(tag);
+  if (version === null) {
+    throw new ChangelogError('TAG_INVALID', `invalid release tag or version: ${String(tag)}`);
+  }
+  const parsed = parseChangelog(text);
+  const match = parsed.versions.find((entry) => entry.version === version);
+  if (!match) {
+    return { found: false, tag: `v${version}`, version, date: null, yanked: false, body: '', compareUrl: null };
+  }
+  return {
+    found: true,
+    tag: `v${version}`,
+    version: match.version,
+    date: match.date,
+    yanked: match.yanked,
+    body: match.body,
+    compareUrl: parsed.links.get(match.version) ?? null,
+  };
+}
+
+/**
+ * Parse a single Conventional Commit subject into a Keep a Changelog category.
+ */
+export function parseConventionalCommit(subject, { includeInternal = false } = {}) {
+  const raw = String(subject ?? '').trim();
+  if (raw === '' || /^Merge (?:pull request|branch|remote-tracking branch)\b/iu.test(raw)) {
+    return null;
+  }
+  const match = CONVENTIONAL_SUBJECT.exec(raw);
+  if (!match) {
+    return includeInternal ? { category: 'Changed', scope: null, breaking: false, summary: raw } : null;
+  }
+  const [, rawType, scope, bang, description] = match;
+  const type = rawType.toLowerCase();
+  const breaking = Boolean(bang) || /BREAKING CHANGE/iu.test(description);
+
+  const map = {
+    feat: 'Added',
+    fix: 'Fixed',
+    security: 'Security',
+    sec: 'Security',
+    deprecate: 'Deprecated',
+    remove: 'Removed',
+    perf: 'Changed',
+    refactor: 'Changed',
+    revert: 'Changed',
+  };
+  let category = map[type] ?? null;
+  if (category === null) {
+    if (!includeInternal && !breaking) return null;
+    category = 'Changed';
+  }
+  return {
+    category,
+    scope: scope?.trim() || null,
+    breaking,
+    summary: description.trim(),
+  };
+}
+
+/**
+ * Group a list of commits into Keep a Changelog 2.0.0 Markdown subsections.
+ */
+export function draftFromCommits(commits, { includeInternal = false } = {}) {
+  const buckets = new Map(CANONICAL_CATEGORIES.map((category) => [category, []]));
+  for (const item of commits) {
+    const subject = typeof item === 'string' ? item : item?.subject;
+    const parsed = parseConventionalCommit(subject, { includeInternal });
+    if (!parsed) continue;
+    const scopePrefix = parsed.scope ? `**${parsed.scope}**：` : '';
+    const breakingPrefix = parsed.breaking ? '**Breaking:** ' : '';
+    buckets.get(parsed.category).push(`- ${breakingPrefix}${scopePrefix}${parsed.summary}`);
+  }
+
+  const blocks = [];
+  for (const category of CANONICAL_CATEGORIES) {
+    const entries = buckets.get(category);
+    if (entries.length === 0) continue;
+    blocks.push(`### ${category}\n\n${entries.join('\n')}`);
+  }
+  return blocks.join('\n\n');
+}
+
+/**
+ * Promote `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and update compare links.
+ */
+export function promoteUnreleased(text, { tag, date, repoUrl = DEFAULT_REPO_URL, allowEmpty = false } = {}) {
+  const version = normalizeVersion(tag);
+  if (version === null) {
+    throw new ChangelogError('TAG_INVALID', `tag must be v<semver> or <semver>, got: ${String(tag)}`);
+  }
+  const releaseDate = date ?? new Date().toISOString().slice(0, 10);
+  if (!isRealIsoDate(releaseDate)) {
+    throw new ChangelogError('DATE_INVALID', `date must be a real YYYY-MM-DD calendar date, got: ${String(date)}`);
+  }
+
+  const normalized = String(text ?? '').replace(/\r\n/gu, '\n');
+  const parsed = parseChangelog(normalized);
+  if (parsed.unreleased === null) {
+    throw new ChangelogError('UNRELEASED_MISSING', 'CHANGELOG.md does not contain "## [Unreleased]"');
+  }
+  if (parsed.versions.some((entry) => entry.version === version)) {
+    throw new ChangelogError('VERSION_EXISTS', `CHANGELOG.md already contains version [${version}]`);
+  }
+  if (parsed.versions.length > 0 && compareSemver(version, parsed.versions[0].version) <= 0) {
+    throw new ChangelogError(
+      'VERSION_ORDER',
+      `new version [${version}] must be greater than latest version [${parsed.versions[0].version}]`,
+    );
+  }
+  if (!allowEmpty && parsed.unreleased.body === '') {
+    throw new ChangelogError('UNRELEASED_EMPTY', '## [Unreleased] is empty; add entries or pass --allow-empty');
+  }
+
+  const cleanRepoUrl = repoUrl.replace(/\/+$/u, '');
+  const previousVersion = parsed.versions[0]?.version ?? null;
+  const newTag = `v${version}`;
+  const promotedBody = parsed.unreleased.body;
+
+  const lines = normalized.split('\n');
+  const unreleasedIdx = parsed.unreleased.line - 1;
+  const nextSectionIdx = parsed.versions.length > 0
+    ? parsed.versions[0].line - 1
+    : lines.findIndex((line, idx) => idx > unreleasedIdx && REF_LINK.test(line));
+  const sliceEnd = nextSectionIdx === -1 ? lines.length : nextSectionIdx;
+
+  const before = lines.slice(0, unreleasedIdx);
+  const after = lines.slice(sliceEnd);
+
+  const inserted = [
+    '## [Unreleased]',
+    '',
+    `## [${version}] - ${releaseDate}`,
+    '',
+    ...(promotedBody ? promotedBody.split('\n') : []),
+    '',
+  ];
+
+  // Update reference link footer
+  const afterWithoutTargetLinks = after.filter((line) => {
+    const match = REF_LINK.exec(line);
+    return !match || (match[1] !== 'Unreleased' && match[1] !== version);
+  });
+  while (afterWithoutTargetLinks.length > 0 && afterWithoutTargetLinks[afterWithoutTargetLinks.length - 1].trim() === '') {
+    afterWithoutTargetLinks.pop();
+  }
+
+  const firstRefIdx = afterWithoutTargetLinks.findIndex((line) => REF_LINK.test(line));
+  const versionCompareUrl = previousVersion
+    ? `${cleanRepoUrl}/compare/v${previousVersion}...${newTag}`
+    : `${cleanRepoUrl}/releases/tag/${newTag}`;
+  const newLinks = [
+    `[Unreleased]: ${cleanRepoUrl}/compare/${newTag}...HEAD`,
+    `[${version}]: ${versionCompareUrl}`,
+  ];
+
+  let tail;
+  if (firstRefIdx === -1) {
+    tail = [...afterWithoutTargetLinks, '', ...newLinks];
+  } else {
+    tail = [
+      ...afterWithoutTargetLinks.slice(0, firstRefIdx),
+      ...newLinks,
+      ...afterWithoutTargetLinks.slice(firstRefIdx),
+    ];
+  }
+
+  return `${[...before, ...inserted, ...tail].join('\n').replace(/\n{3,}/gu, '\n\n').trimEnd()}\n`;
+}
+
+/**
+ * Render the `## 更新说明` block for GitHub Release notes, linked from `CHANGELOG.md`
+ * with an optional git-commit fallback for prerelease/unlisted tags.
+ */
+export function renderReleaseChangelogSection({
+  tag,
+  changelogText = null,
+  fallbackCommits = [],
+  repoUrl = DEFAULT_REPO_URL,
+} = {}) {
+  const cleanRepoUrl = repoUrl.replace(/\/+$/u, '');
+  const version = normalizeVersion(tag);
+  if (version === null) return '';
+
+  if (typeof changelogText === 'string' && changelogText.trim() !== '') {
+    const extracted = extractReleaseNotes(changelogText, tag);
+    if (extracted.found) {
+      const links = [
+        `[CHANGELOG.md](${cleanRepoUrl}/blob/${extracted.tag}/CHANGELOG.md)`,
+        ...(extracted.compareUrl ? [`[变更对比](${extracted.compareUrl})`] : []),
+      ];
+      return [
+        '## 更新说明',
+        '',
+        extracted.body,
+        '',
+        `> 变更源：${links.join(' · ')}`,
+      ].join('\n');
+    }
+  }
+
+  if (Array.isArray(fallbackCommits) && fallbackCommits.length > 0) {
+    const drafted = draftFromCommits(fallbackCommits);
+    if (drafted !== '') {
+      return [
+        '## 更新说明',
+        '',
+        `> 注：\`CHANGELOG.md\` 尚未收录 \`v${version}\`，以下摘要由上一版本标签至今的约定式提交自动生成。`,
+        '',
+        drafted,
+      ].join('\n');
+    }
+  }
+
+  return '';
+}
