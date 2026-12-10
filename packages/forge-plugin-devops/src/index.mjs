@@ -103,8 +103,8 @@ export const FLOW_KEY = 'devopsFlow';
 /** 本插件对外暴露的服务键。 */
 export const SERVICE_KEY = 'devops';
 
-/** 企业底座公布的网络区域服务（issue #776）：`entry` 是当前区域的 DOP 入口，未判定时为 null。 */
-const NETWORK_SERVICE = 'forgeNetworkZone';
+/** 企业底座面向下游的唯一对象；它的 `network` 字段（issue #776）里 `entry` 是当前区域的 DOP 入口，未判定时为 null。 */
+const BASE_SERVICE = 'forgeEnterpriseBase';
 
 /** 本插件自身没有默认配置项；一切来自运行时解析（本文件不复制默认值，避免两处漂移）。 */
 export const DEFAULT_CONFIG = Object.freeze({});
@@ -310,8 +310,8 @@ export function apply(ctx, rawConfig = {}) {
       reader === undefined || isReaderLike(injectedReader) ? null : ctx.provide(READER_KEY, reader);
   };
 
-  /** 企业底座公布的 `forgeNetworkZone` 服务；底座未就绪时为 null。 */
-  const networkZoneOf = (source) => (typeof source?.get === 'function' ? source.get(NETWORK_SERVICE) ?? null : null);
+  /** 准入对象 `forgeEnterpriseBase` 的 `network` 字段；底座未就绪时为 null。 */
+  const networkZoneOf = (source) => (typeof source?.get === 'function' ? source.get(BASE_SERVICE)?.network ?? null : null);
   let network = networkZoneOf(ctx);
 
   /**
@@ -406,10 +406,10 @@ export function apply(ctx, rawConfig = {}) {
   };
   syncFaces();
 
-  // 底座晚于本插件就绪（或被撤回）时，用它公布网络区域的那一刻重建读面；区域没变则不动。
+  // 底座晚于本插件就绪（或被撤回）时，用它公布的那一刻重建读面；区域没变则不动。
   if (typeof ctx.inject === 'function') {
-    ctx.inject([NETWORK_SERVICE], (scope) => {
-      const next = scope.forgeNetworkZone ?? null;
+    ctx.inject([BASE_SERVICE], (scope) => {
+      const next = scope.forgeEnterpriseBase?.network ?? null;
       if (next !== network) {
         network = next;
         try {

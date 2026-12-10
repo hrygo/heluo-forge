@@ -3,15 +3,13 @@ import { join } from 'node:path';
 
 /**
  * 网络区域结论（issue #776）。安装器在安装时探测办公网与开发测试网的 DOP 入口，把应答的
- * 区域和两个入口写进 profile。底座只读这条记录，并以 `forgeNetworkZone` 服务单独公布：
- * 运行时不探测、不派生地址、不切换。`zone` 只在记录有效时为 `dev` 或 `office`；记录缺失或
- * 不可信时为 `null`（`source: 'none'`/`'invalid'`），这不是可运行的稳态而是完整性异常，
- * 下游沿用各自原有的配置。`entry` 是当前区域的入口，公布前已校验为 http(s) origin，
+ * 区域和两个入口写进 profile。底座只读这条记录，放在准入对象 `forgeEnterpriseBase` 的 `network`
+ * 字段上随装配门一起公布：运行时不探测、不派生地址、不切换。`zone` 只在记录有效时为 `dev` 或
+ * `office`；记录缺失或不可信时为 `null`（`source: 'none'`/`'invalid'`），这不是可运行的稳态而是
+ * 完整性异常，下游沿用各自原有的配置。`entry` 是当前区域的入口，公布前已校验为 http(s) origin，
  * 使用方不需要再校验。记录由安装器写出，文件名与格式在两处各声明一份，由安装器的用例核对一致。
  */
 export const NETWORK_ZONE_RECORD_FILE = '.heluo-network-zone.json';
-/** 底座公布网络区域结论所用的服务名。 */
-export const NETWORK_ZONE_SERVICE = 'forgeNetworkZone';
 export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
 const RECORD_SCHEMA = 1;
 const UNDECIDED = Object.freeze({ zone: null, source: 'none', entries: null, entry: null });

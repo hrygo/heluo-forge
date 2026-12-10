@@ -18,8 +18,8 @@ export const name = 'forge-devops-workbench';
 export const inject = [];
 export { Config, validateConfig };
 
-/** 企业底座公布的网络区域服务（issue #776）：`entry` 是当前区域的 DOP 入口，未判定时为 null。 */
-const NETWORK_SERVICE = 'forgeNetworkZone';
+/** 企业底座面向下游的唯一对象；它的 `network` 字段（issue #776）里 `entry` 是当前区域的 DOP 入口，未判定时为 null。 */
+const BASE_SERVICE = 'forgeEnterpriseBase';
 
 function pickService(ctx, serviceName, warnLog = null) {
   if (!ctx) return null;
@@ -75,7 +75,7 @@ export function apply(ctx, rawConfig = {}) {
   let devopsRef = pickService(ctx, 'devops', warnEvent);
   let giteeRef = pickService(ctx, 'gitee', warnEvent);
   let connectionRef = pickService(ctx, 'connection', warnEvent);
-  let networkRef = pickService(ctx, NETWORK_SERVICE, warnEvent) ?? null;
+  let networkRef = pickService(ctx, BASE_SERVICE, warnEvent)?.network ?? null;
 
   const preferencesStore = createPreferencesStore();
   const runtimeConfigStore = createRuntimeConfigStore();
@@ -88,7 +88,7 @@ export function apply(ctx, rawConfig = {}) {
     getIam: () => iamRef ?? pickService(ctx, 'iam'),
     getDevops: () => devopsRef ?? pickService(ctx, 'devops'),
     getGitee: () => giteeRef ?? pickService(ctx, 'gitee'),
-    getNetwork: () => networkRef ?? pickService(ctx, NETWORK_SERVICE) ?? null,
+    getNetwork: () => networkRef ?? pickService(ctx, BASE_SERVICE)?.network ?? null,
     preferencesStore,
     logger: logEvent,
   });
@@ -170,9 +170,9 @@ export function apply(ctx, rawConfig = {}) {
         if (connectionRef === scope.connection) connectionRef = null;
       };
     });
-    // 底座晚于工作台就绪（或被撤回）时，用它公布网络区域的那一刻重算生效地址；区域入口没变则不动。
-    ctx.inject([NETWORK_SERVICE], (scope) => {
-      const next = scope.forgeNetworkZone ?? null;
+    // 底座晚于工作台就绪（或被撤回）时，用它公布的那一刻重算生效地址；区域入口没变则不动。
+    ctx.inject([BASE_SERVICE], (scope) => {
+      const next = scope.forgeEnterpriseBase?.network ?? null;
       networkRef = next;
       service.refreshNetworkZone();
       return () => {

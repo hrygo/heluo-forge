@@ -48,7 +48,8 @@ function host({ policy = admitAllPolicy(), webServer = null, configEditor = null
       if (key === 'policy') return policy;
       if (key === 'webServer') return webServer;
       if (key === 'configEditor') return configEditor;
-      if (key === 'forgeNetworkZone') return network;
+      // 准入对象 `forgeEnterpriseBase`：网络区域在它的 `network` 字段上（issue #776）。
+      if (key === 'forgeEnterpriseBase') return network === undefined ? undefined : { network };
       return undefined;
     },
     provide: (key, value) => {
@@ -230,7 +231,7 @@ test('网络区域（issue #776）：endpoint 缺席时流程取底座公布的�
   writeFileSync(exe, `#!/bin/sh\nprintf '%s\\n' "$@" > '${captured}'\nprintf '{}'\n`, 'utf8');
   chmodSync(exe, 0o755);
   const entries = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
-  // 底座公布的 `forgeNetworkZone` 服务：`entry` 是当前区域的入口，未判定时各项为空。
+  // 准入对象的 `network` 字段：`entry` 是当前区域的入口，未判定时各项为空。
   const networkOf = (zone) => (zone === null
     ? { zone: null, source: 'none', entries: null, entry: null }
     : { zone, source: 'install', entries, entry: entries[zone] });
@@ -245,9 +246,9 @@ test('网络区域（issue #776）：endpoint 缺席时流程取底座公布的�
         const mounted = mount({ network: late ? undefined : network });
         assert.equal(mounted.service.status(), 'ready');
         if (late) {
-          const injected = mounted.injections.find(({ deps }) => deps.includes('forgeNetworkZone'));
-          assert.ok(injected, '网络区域服务按可选注入接入');
-          const stop = injected.callback({ forgeNetworkZone: network });
+          const injected = mounted.injections.find(({ deps }) => deps.includes('forgeEnterpriseBase'));
+          assert.ok(injected, '底座对象按可选注入接入');
+          const stop = injected.callback({ forgeEnterpriseBase: { network } });
           await mounted.service.read({ action: 'change.read', target: 'CHG-1' }).catch(() => {});
           const withZone = existsSync(captured) ? readFileSync(captured, 'utf8').split('\n').filter(Boolean) : [];
           stop();

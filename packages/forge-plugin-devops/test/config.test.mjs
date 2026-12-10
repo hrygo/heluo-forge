@@ -441,7 +441,7 @@ test('ConfigStandard 与 validateConfigField 结论一致（一份规则，两�
 
 test('网络区域入口（issue #776）：读底座公布并校验过的当前区域入口，只在 endpoint 缺席时补，已配置的地址原样保留', () => {
   const entries = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
-  // 底座公布的 `forgeNetworkZone` 服务：`entry` 是当前区域的入口。
+  // 准入对象 `forgeEnterpriseBase` 的 `network` 字段：`entry` 是当前区域的入口。
   const zone = (id) => ({ zone: id, source: 'install', entries, entry: entries[id] });
   assert.equal(networkZoneDopEndpoint(zone('office')), entries.office);
   assert.equal(networkZoneDopEndpoint(zone('dev')), entries.dev);

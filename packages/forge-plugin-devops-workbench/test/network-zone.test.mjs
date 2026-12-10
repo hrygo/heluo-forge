@@ -13,7 +13,7 @@ const ENTRIES = Object.freeze({
   office: 'http://devopsbg.corp.example',
 });
 
-/** 企业底座公布的 `forgeNetworkZone` 服务：`entry` 是当前区域的入口（公布前已校验），未判定时各项为空。 */
+/** 准入对象 `forgeEnterpriseBase` 的 `network` 字段：`entry` 是当前区域的入口（公布前已校验），未判定时各项为空。 */
 function networkZone(zone, entries = zone === null ? null : ENTRIES) {
   return Object.freeze({
     zone,
@@ -150,7 +150,7 @@ test('工作台运行时（issue #776）：未配地址时走安装期判定的�
   assert.equal(configured.getRuntimeConfig().configSource, 'plugin-config');
 });
 
-test('工作台插件装配（issue #776）：接入 forgeNetworkZone 服务，支持晚到与撤回，且环境变量优先', (t) => {
+test('工作台插件装配（issue #776）：读取底座对象 forgeEnterpriseBase 的 network 字段，支持晚到与撤回，且环境变量优先', (t) => {
   const prevCfgPath = process.env.WORKBENCH_CONFIG_PATH;
   const prevEnvEndpoint = process.env.FORGE_DEVOPS_DOP_ENDPOINT;
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'wb-zone-wire-'));
@@ -169,7 +169,7 @@ test('工作台插件装配（issue #776）：接入 forgeNetworkZone 服务，�
     const injections = [];
     const ctx = {
       get(key) {
-        if (key === 'forgeNetworkZone') return network;
+        if (key === 'forgeEnterpriseBase') return network === null ? undefined : { network };
         return undefined;
       },
       provide(key, value) {
@@ -196,9 +196,9 @@ test('工作台插件装配（issue #776）：接入 forgeNetworkZone 服务，�
   // 2. 底座晚于本插件就绪：inject 回调点火后生效，停用时撤回
   const late = mountWith({ network: null });
   assert.equal(late.service.getRuntimeConfig().config.apiBaseUrl, '');
-  const zoneInj = late.injections.find(({ deps }) => Array.isArray(deps) && deps.includes('forgeNetworkZone'));
-  assert.ok(zoneInj, '工作台插件应通过 inject 监听 forgeNetworkZone');
-  const stop = zoneInj.callback({ forgeNetworkZone: networkZone('dev') });
+  const zoneInj = late.injections.find(({ deps }) => Array.isArray(deps) && deps.includes('forgeEnterpriseBase'));
+  assert.ok(zoneInj, '工作台插件应通过 inject 监听底座对象');
+  const stop = zoneInj.callback({ forgeEnterpriseBase: { network: networkZone('dev') } });
   assert.equal(late.service.getRuntimeConfig().config.apiBaseUrl, ENTRIES.dev);
   assert.equal(late.service.getRuntimeConfig().configSource, 'network-zone');
   stop();

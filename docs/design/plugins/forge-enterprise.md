@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.14.0 |
+| 版本 | V1.15.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -170,7 +170,7 @@ O3 要求企业 IAM 是唯一登录，因此本包在补丁层默认关闭以下
 
 **制品门**：扩展源码直接声明非可选 `@heluo/forge-enterprise-bundle: workspace:*` peer，制品用精确底座版本；底座不打入扩展，不通过 peer 自动选择进 DSH profile。
 
-**装配门**：`heluo-enterprise-base` 注入 `profileContext`、`iam`、`policy`、`credentials`、`iam-atomic-store`。它确认同一 profile 根声明依赖、选择列表中仅一条底座登记、实际根包是当前正在执行的底座包、没有独立直装的底座内件，并由 `iam-atomic-store.verify(credentials) === true` 确认凭据能力，才同时提供 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<version>`，并在同一次挂载里单独提供 `forgeNetworkZone`。前两者共用只读投影 `{ contractVersion: 1, packageName, version, profile }`，只承载准入所需的身份字段，不含凭据、会话、网络区域或管理保护状态；`forgeNetworkZone` 的来源与取值见[安装期网络区域判定与消费机制](../../architecture/network-zone.md#54-运行期服务-forgenetworkzone)。扩展组需同时注入两项；底座或必要服务退出时撤销投影，依赖组停止挂载。清单、dump 中的组与实际装入的子行、Client 路径和工具面分开核验。
+**装配门**：`heluo-enterprise-base` 注入 `profileContext`、`iam`、`policy`、`credentials`、`iam-atomic-store`。它确认同一 profile 根声明依赖、选择列表中仅一条底座登记、实际根包是当前正在执行的底座包、没有独立直装的底座内件，并由 `iam-atomic-store.verify(credentials) === true` 确认凭据能力，才提供 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<version>`。两者是同一个只读对象 `{ contractVersion: 1, packageName, version, profile, network }`：前四个字段是准入所需的身份，`network` 是安装期判定的网络区域；不含凭据、会话或管理保护状态。它是底座面向下游的唯一对象，以后新增给下游的内容都放在这里；`network` 的来源与取值见[安装期网络区域判定与消费机制](../../architecture/network-zone.md#54-底座对象-forgeenterprisebase-的-network-字段)。扩展组需同时注入两项；底座或必要服务退出时撤销投影，依赖组停止挂载。清单、dump 中的组与实际装入的子行、Client 路径和工具面分开核验。
 
 **操作门**：员工是否登录不影响底座服务存在；登录与设置入口可先出现，受保护动作按现有 IAM、策略、凭据、必要审计与服务端授权判定。安装、配置、运行时存在以及业务许可互不替代；独占还需单独核对官方行实际处于禁用状态。
 
@@ -234,7 +234,7 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 #### 5.1.8 安装期网络区域记录
 
-`heluo-enterprise-base` 在装配时读取员工安装器写入 profile 根的 `.heluo-network-zone.json`，与准入对象在同一次挂载里以 `forgeNetworkZone` 为名登记为服务。它是网络区域结论对下游的唯一出口，与 `forgeEnterpriseBase` 分开：后者只承载准入所需的身份字段（§5.1.2 装配门）。底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门；装配门不通过时两者都不登记。记录格式、服务的字段、增加字段的规则，以及安装期的判定、裁剪与下游消费方式见[安装期网络区域判定与消费机制](../../architecture/network-zone.md)。
+`heluo-enterprise-base` 在装配时读取员工安装器写入 profile 根的 `.heluo-network-zone.json`，放进 `forgeEnterpriseBase` 的 `network` 字段（§5.1.2 装配门）。`forgeEnterpriseBase` 是底座面向下游的唯一对象，`network` 是区域结论的唯一出口。底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门；装配门不通过时不登记。记录格式、`network` 的字段、增加内容的规则，以及安装期的判定、裁剪与下游消费方式见[安装期网络区域判定与消费机制](../../architecture/network-zone.md)。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 
@@ -504,7 +504,7 @@ flowchart TD
 
 **验证结果与限制**：锁定 DSH `0.2.2-rc.5` 的本机隔离 Host 探针覆盖底座缺失、未选择、版本错配、依赖不可用、单实例与重载撤出、受管禁用／移除／替换拒绝、官方 O3 行保持停用及可选工程首次启停；旧回执不算保护证明，已有 pnpm hook 保留。以 [Host 回归](../../../tests/forge-enterprise-host.test.mjs) 为复跑入口。历史安装、升级、回滚与品牌渲染证据见 §5、§11，不作为本交付的 GUI 锁定、官方行全目标核验或真实企业登录、续期、撤销和研发接入证据。
 
-**网络区域记录**（§5.1.8）：`packages/forge-enterprise-bundle/test/network.test.mjs` 覆盖记录缺失、有效与不可信三种读取结果，未判定以 `zone: null` 配合 `source: none/invalid` 表达，`entry` 跟随记录的区域；`test/base.test.mjs` 断言挂载时准入对象只有四个身份字段、`forgeNetworkZone` 单独登记并带上 `entry`，装配门不通过时两者都不登记（2026-12-10 本机实跑通过）。同一 Host 回归已按 `forgeNetworkZone` 改写，断言真实底座把三种结果公布在该服务上，**尚未在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上复跑**（2026-12-08 的实跑针对的是公布在准入对象上的旧形态）。安装器用例覆盖探测矩阵、用户兜底与阻断、记录沿用与重探，以及按员工包清单声明在安装期裁剪不适用区域的扩展（2026-12-09 本机实跑通过）。该证据只说明记录的读取、公布与裁剪逻辑，不代表真实办公网、开发测试网的探测或三平台安装已验证。
+**网络区域记录**（§5.1.8）：`packages/forge-enterprise-bundle/test/network.test.mjs` 覆盖记录缺失、有效与不可信三种读取结果，未判定以 `zone: null` 配合 `source: none/invalid` 表达，`entry` 跟随记录的区域；`test/base.test.mjs` 断言挂载时底座对象只含四个身份字段和带 `entry` 的 `network`，装配门不通过时不登记（2026-12-10 本机实跑通过）。同一 Host 回归断言真实底座把三种结果放进 `forgeEnterpriseBase.network`，**尚未在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上复跑**（2026-12-08 的实跑针对的是没有 `entry` 字段的早期形态）。安装器用例覆盖探测矩阵、用户兜底与阻断、记录沿用与重探，以及按员工包清单声明在安装期裁剪不适用区域的扩展（2026-12-09 本机实跑通过）。该证据只说明记录的读取、公布与裁剪逻辑，不代表真实办公网、开发测试网的探测或三平台安装已验证。
 
 ## 准入核对要点
 

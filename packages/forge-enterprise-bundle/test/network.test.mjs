@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { NETWORK_ZONE_IDS, NETWORK_ZONE_RECORD_FILE, NETWORK_ZONE_SERVICE, parseNetworkZoneRecord, readNetworkZone } from '../src/network.mjs';
+import { NETWORK_ZONE_IDS, NETWORK_ZONE_RECORD_FILE, parseNetworkZoneRecord, readNetworkZone } from '../src/network.mjs';
 
 const ENTRIES = Object.freeze({ dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' });
 const record = (overrides = {}) => JSON.stringify({ schema: 1, zone: 'office', entries: ENTRIES, detectedAt: '2026-12-08T00:00:00.000Z', ...overrides });
@@ -21,7 +21,6 @@ test('network zone record: a trusted record names the zone, both entries and the
   const dev = parseNetworkZoneRecord(record({ zone: 'dev' }));
   assert.deepEqual(dev, { zone: 'dev', source: 'install', entries: ENTRIES, entry: ENTRIES.dev }, 'the published entry follows the recorded zone');
   assert.equal(NETWORK_ZONE_IDS.includes(parsed.zone), true);
-  assert.equal(NETWORK_ZONE_SERVICE, 'forgeNetworkZone', 'the zone is published under its own service name');
 });
 
 test('network zone record: anything untrusted is rejected rather than repaired', () => {
