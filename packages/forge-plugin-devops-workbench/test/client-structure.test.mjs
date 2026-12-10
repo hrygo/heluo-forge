@@ -2426,3 +2426,98 @@ test('issue #753: all modals, FallbackDrawer, and TodosPopover support Escape (w
     }
   }
 });
+
+test('P2 评审修复回归：appendLocalFiles 批处理下同步设置超限错误，writeDraftInNewSession 未触发回调不得报假成功', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+
+  // 1. 模拟 React 18 异步批处理：setLocalFiles(updater) 时不立即执行 updater，验证仍能同步提示超限/超个数错误
+  let cursor = 0;
+  const slots = [];
+  let deferredSetters = [];
+  const batchingHooks = {
+    useState(init) {
+      const idx = cursor++;
+      if (!(idx in slots)) slots[idx] = typeof init === 'function' ? init() : init;
+      return [
+        slots[idx],
+        (upd) => {
+          if (typeof upd === 'function') deferredSetters.push(() => { slots[idx] = upd(slots[idx]); });
+          else slots[idx] = upd;
+        },
+      ];
+    },
+    useRef(init) {
+      const idx = cursor++;
+      if (!(idx in slots)) slots[idx] = { current: init };
+      return slots[idx];
+    },
+    useEffect() {},
+    useCallback(fn) { return fn; },
+    useMemo(fn) { return fn(); },
+  };
+  const { plugin: batchPlugin } = loadClientModule(source, { hooksRuntime: batchingHooks });
+  const renderBatchModal = () => {
+    cursor = 0;
+    return batchPlugin.ReqClarifyModal({
+      initialRequirements: [],
+      canOpenNewSession: true,
+      onClose: () => {},
+      onBuildPrompt: async () => {},
+      busy: false,
+    });
+  };
+  const findById = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const it of node) {
+        const hit = findById(it, id);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.props?.['data-testid'] === id) return node;
+    if (typeof node.type === 'function') return findById(node.type(node.props ?? {}), id);
+    return node.children ? findById(node.children, id) : null;
+  };
+  const tree0 = renderBatchModal();
+  const dz = findById(tree0, 'wb-clarify-file-dropzone');
+  const oversized = { name: 'huge.pdf', size: 25 * 1024 * 1024, lastModified: 1, type: 'application/pdf' };
+  const validFiles = Array.from({ length: 11 }, (_, i) => ({
+    name: `f${i}.md`,
+    size: 1024,
+    lastModified: i + 10,
+    type: 'text/markdown',
+  }));
+  dz.props.onDrop({
+    preventDefault() {},
+    stopPropagation() {},
+    dataTransfer: { files: [oversized, ...validFiles] },
+  });
+  for (const flush of deferredSetters.splice(0)) flush();
+  const treeErr = renderBatchModal();
+  const errBanner = JSON.stringify(treeErr);
+  assert.ok(errBanner.includes('已跳过超限文件：huge.pdf(超过 20 MB)'), '批处理下仍应立即提示超大文件被跳过');
+  assert.ok(errBanner.includes('单次最多附加 10 个本地文件'), '批处理下仍应立即提示超过 10 个文件上限');
+
+  // 2. writeDraftInNewSession：当 openWorkspace resolve 但未触发回调时，必须返回失败
+  const { plugin } = loadClientModule(source);
+  const bridgeMissed = plugin.resolveDraftBridge({
+    ctx: {},
+    sessionId: 'sess-cur',
+    workspaces: {
+      list: { getSnapshot: () => ({ phase: 'ready', items: [{ workspaceId: 'ws-1', sessionIds: ['sess-cur'] }] }) },
+    },
+    sessions: { list: { getSnapshot: () => ({ byId: {} }) }, binding: () => ({}) },
+    uiWorkspace: {
+      async openWorkspace() {
+        // 故意不调用回调
+      },
+    },
+    conversation: {
+      input: { requestDraftInitialization() {}, for: () => ({ setDraft() {} }) },
+    },
+  });
+  const missedOut = await bridgeMissed.writeDraftInNewSession('test prompt', []);
+  assert.equal(missedOut.ok, false);
+  assert.equal(missedOut.target, 'new-session-callback-missed');
+});

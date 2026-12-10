@@ -169,6 +169,13 @@ test('forge-devops-workbench CSS adopts host --dsw-* design tokens and reduced-m
     assert.doesNotMatch(css, /\bundefinedpx\b|\bNaN(?:px|%)?\b/u, `${label} 不得存在 undefinedpx 或 NaN`);
   }
 
+  // 所有 font: var(--dsw-font-s-14, ...) 回退必须含合法 <font-size>/<line-height>，防止宿主未定义 Token 时整条 font 声明作废
+  const fontDecls = [...combinedCss.matchAll(/font:var\(--dsw-font-s-14,([^)]+)\)/gu)];
+  assert.ok(fontDecls.length >= 3, '三份样式应声明完整的 font:var(--dsw-font-s-14, ...)');
+  for (const m of fontDecls) {
+    assert.match(m[1].trim(), /^\d+(?:\.\d+)?px\/\d+(?:\.\d+)?\s+/u, `font 简写回退缺少合法字号与行高: ${m[0]}`);
+  }
+
   // reduced-motion 仅允许作用于插件容器自身，禁止裸全局 * 规则污染宿主
   assert.equal(/\n\*\s*\{/u.test(combinedCss), false, 'reduced-motion 规则必须限定在插件类作用域内');
 });

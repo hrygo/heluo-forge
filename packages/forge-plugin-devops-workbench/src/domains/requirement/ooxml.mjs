@@ -271,18 +271,24 @@ function buildCustomRunPropsFromBase(baseRPrXml, { bold = false, color = '' } = 
   let inner = String(baseRPrXml ?? '')
     .replace(/^<w:rPr\b[^>]*>/u, '')
     .replace(/<\/w:rPr>$/u, '');
+  let rFontsXml = '';
+  inner = inner.replace(/<w:rFonts\b[^>]*\/>/gu, (m) => {
+    if (!rFontsXml) rFontsXml = m;
+    return '';
+  });
+  if (!rFontsXml) {
+    rFontsXml = '<w:rFonts w:ascii="仿宋" w:eastAsia="仿宋" w:hAnsi="仿宋" w:cs="仿宋"/>';
+  }
   inner = inner
     .replace(/<w:color\b[^>]*\/>/gu, '')
     .replace(/<w:b\b[^>]*\/>/gu, '')
     .replace(/<w:bCs\b[^>]*\/>/gu, '');
-  if (!inner.includes('<w:rFonts')) {
-    inner = '<w:rFonts w:ascii="仿宋" w:eastAsia="仿宋" w:hAnsi="仿宋" w:cs="仿宋"/>' + inner;
-  }
   if (!inner.includes('<w:sz')) {
     inner += '<w:sz w:val="21"/><w:szCs w:val="21"/>';
   }
-  const extra = `${bold ? '<w:b/><w:bCs/>' : ''}${color ? `<w:color w:val="${escapeXml(color)}"/>` : ''}`;
-  return `<w:rPr>${inner}${extra}</w:rPr>`;
+  // OOXML CT_RPr schema 顺序：rFonts -> b/bCs -> color -> sz/szCs 等
+  const stylePrefix = `${bold ? '<w:b/><w:bCs/>' : ''}${color ? `<w:color w:val="${escapeXml(color)}"/>` : ''}`;
+  return `<w:rPr>${rFontsXml}${stylePrefix}${inner}</w:rPr>`;
 }
 
 function computeTableColWidths(colCount, tableSpec, totalWidth = 8640) {
@@ -467,7 +473,7 @@ function buildTableXml(tblSpec, styleOpts = {}) {
         text: cell.text,
         widthDxa: colWidths[idx],
         fill: cell.fill,
-        color: cell.color || '000000',
+        color: cell.color,
         bold: cell.bold,
         align: cell.align || (idx === 0 && cols[0] === '序号' ? 'center' : ''),
         borderColor,

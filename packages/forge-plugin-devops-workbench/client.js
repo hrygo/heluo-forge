@@ -31,7 +31,7 @@ window.__ModuleLoader__.load({
 .heluo-wb-cfg-wrap{
   box-sizing:border-box;background:var(--dsw-alias-settings-card-fill);border:1px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl,12px);
   padding:14px 16px;display:flex;flex-direction:column;gap:12px;color:var(--dsw-alias-label-primary);
-  font:var(--dsw-font-s-14,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif);
+  font:var(--dsw-font-s-14,13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif);
 }
 .heluo-wb-cfg-wrap *,.heluo-wb-cfg-wrap *::before,.heluo-wb-cfg-wrap *::after{box-sizing:border-box}
 .heluo-wb-cfg-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({
   --wb-mono:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace);
   box-sizing:border-box;display:flex;flex-direction:column;height:100%;overflow:hidden;
   background:var(--wb-bg);color:var(--wb-text);
-  font:var(--dsw-font-s-14,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif);
+  font:var(--dsw-font-s-14,13px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif);
 }
 .heluo-wb-root *,.heluo-wb-root *::before,.heluo-wb-root *::after{box-sizing:border-box}
 .heluo-wb-topbar{
@@ -406,7 +406,7 @@ ${CFG_CSS}`;
   box-sizing:border-box;border:1px solid var(--dsw-alias-border-l3);
   border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-1);
   padding:12px 14px;display:flex;flex-direction:column;gap:8px;color:var(--dsw-alias-label-primary);
-  font:var(--dsw-font-s-14,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",Roboto,sans-serif);
+  font:var(--dsw-font-s-14,13px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",Roboto,sans-serif);
 }
 .heluo-wb-dlv-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .heluo-wb-dlv-title-box{display:flex;align-items:center;gap:8px;min-width:200px;flex:1 1 200px}
@@ -769,7 +769,7 @@ ${CFG_CSS}`;
       { key: 'efficiency', label: '效能', phase1: false },
       { key: 'test', label: '测试', phase1: false },
     ];
-    const IMPLEMENTED_DOMAINS = Object.freeze(['requirement']);
+    const IMPLEMENTED_DOMAINS = Object.freeze(DOMAIN_TABS.filter((d) => d.phase1).map((d) => d.key));
 
     const ROLE_LABELS = {
       req_mgr: '需求经理',
@@ -1153,6 +1153,15 @@ ${CFG_CSS}`;
                 ok: false,
                 target: 'new-session-failed',
                 reason: err?.message || '打开新会话失败',
+                attachedCount: 0,
+                attachmentWarning: '',
+              };
+            }
+            if (!openedSessionId) {
+              return {
+                ok: false,
+                target: 'new-session-callback-missed',
+                reason: '宿主未能打开新会话草稿，请改用「写入当前会话」或「复制提示词」。',
                 attachedCount: 0,
                 attachmentWarning: '',
               };
@@ -2166,12 +2175,18 @@ ${CFG_CSS}`;
         });
       };
 
-      const moveDomain = (idx, delta) => {
+      const moveDomain = (key, delta) => {
         setPrefs((prev) => {
-          const target = idx + delta;
-          if (target < 0 || target >= prev.domainOrder.length) return prev;
+          const visibleImplementedOrder = prev.domainOrder.filter((k) => IMPLEMENTED_DOMAINS.includes(k));
+          const curIdx = visibleImplementedOrder.indexOf(key);
+          const targetIdx = curIdx + delta;
+          if (curIdx < 0 || targetIdx < 0 || targetIdx >= visibleImplementedOrder.length) return prev;
+          const neighborKey = visibleImplementedOrder[targetIdx];
+          const fullIdx = prev.domainOrder.indexOf(key);
+          const fullTargetIdx = prev.domainOrder.indexOf(neighborKey);
+          if (fullIdx < 0 || fullTargetIdx < 0) return prev;
           const next = [...prev.domainOrder];
-          [next[idx], next[target]] = [next[target], next[idx]];
+          [next[fullIdx], next[fullTargetIdx]] = [next[fullTargetIdx], next[fullIdx]];
           return { ...prev, rolePreset: 'custom', domainOrder: next };
         });
       };
@@ -2302,8 +2317,8 @@ ${CFG_CSS}`;
                           h(
                             'div',
                             { style: { display: 'flex', gap: '4px' } },
-                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === 0, onClick: () => moveDomain(prefs.domainOrder.indexOf(key), -1) }, '↑'),
-                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === list.length - 1, onClick: () => moveDomain(prefs.domainOrder.indexOf(key), 1) }, '↓'),
+                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === 0, onClick: () => moveDomain(key, -1) }, '↑'),
+                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === list.length - 1, onClick: () => moveDomain(key, 1) }, '↓'),
                           ),
                         );
                       }),
@@ -3084,25 +3099,23 @@ ${CFG_CSS}`;
         const MAX_FILE_BYTES = 20 * 1024 * 1024;
         const rejectedNames = [];
         let overCap = false;
-        setLocalFiles((prev) => {
-          const next = [...prev];
-          const seen = new Set(prev.map((x) => `${x.name}::${x.size ?? 0}::${x.lastModified ?? 0}`));
-          for (const f of incoming) {
-            if ((f.size ?? 0) > MAX_FILE_BYTES) {
-              rejectedNames.push(`${f.name}(超过 20 MB)`);
-              continue;
-            }
-            const k = `${f.name}::${f.size ?? 0}::${f.lastModified ?? 0}`;
-            if (seen.has(k)) continue;
-            if (next.length >= MAX_FILES) {
-              overCap = true;
-              break;
-            }
-            seen.add(k);
-            next.push(f);
+        const next = [...localFiles];
+        const seen = new Set(localFiles.map((x) => `${x.name}::${x.size ?? 0}::${x.lastModified ?? 0}`));
+        for (const f of incoming) {
+          if ((f.size ?? 0) > MAX_FILE_BYTES) {
+            rejectedNames.push(`${f.name}(超过 20 MB)`);
+            continue;
           }
-          return next;
-        });
+          const k = `${f.name}::${f.size ?? 0}::${f.lastModified ?? 0}`;
+          if (seen.has(k)) continue;
+          if (next.length >= MAX_FILES) {
+            overCap = true;
+            break;
+          }
+          seen.add(k);
+          next.push(f);
+        }
+        setLocalFiles(next);
         if (rejectedNames.length > 0 || overCap) {
           const msgs = [];
           if (rejectedNames.length > 0) msgs.push(`已跳过超限文件：${rejectedNames.join('、')}`);

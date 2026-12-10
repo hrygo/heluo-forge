@@ -1146,3 +1146,64 @@ test('doc-renderer: P6 渲染期并发写互斥与失败解锁可重试', async 
   assert.equal(renderer.activeDraftCount, 0);
   assert.equal(existsSync(retried.docxPath), true);
 });
+
+test('P2 评审修复回归：模板壳 customXml 脱敏与 XML/GUID 合法性、数据行深色反白及 w:rPr 子元素顺序', () => {
+  for (const name of ['business-req-v1.6.ooxml-shell.json', 'business-req-initiation-v1.6.ooxml-shell.json']) {
+    const shell = JSON.parse(readFileSync(join(DEFAULT_ASSETS_TEMPLATES_DIR, name), 'utf8'));
+    const item1 = shell.parts['customXml/item1.xml'];
+    const itemProps1 = shell.parts['customXml/itemProps1.xml'];
+    const idMatch = item1.match(/\bid="([^"]+)"/u);
+    assert.ok(idMatch, `${name} customXml/item1.xml 必须包含 id 属性`);
+    assert.match(
+      idMatch[1],
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu,
+      `${name} customXml/item1.xml id 必须为标准纯十六进制 UUID v4`,
+    );
+    assert.equal(idMatch[1], 'a1b2c3d4-e5f6-4a7b-8c9d-e0f1a2b3c4d5');
+    assert.equal(item1.includes('xmlnx='), false, `${name} customXml/item1.xml 不得存在 xmlnx 拼写错误`);
+    assert.ok(item1.includes('xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-xml/workitems"'));
+    assert.match(itemProps1, /ds:itemID="\{a1b2c3d4-e5f6-4a7b-8c9d-e0f1a2b3c4d5\}"/);
+  }
+
+  // 验证深色底数据行自动反白，且 w:b / w:color 位于 w:sz 之前（通过母版含 <w:sz/> 的 body 样式测试）
+  const baseShell = buildMinimalDocxBuffer({
+    title: 'OOXML 表格与字体顺序测试',
+    sections: [{ level: 1, heading: '占位章节', paragraphs: ['占位正文'] }],
+  });
+  const baseProfile = extractTemplateStyleProfile(baseShell);
+  const { buffer: renderedBuf } = renderDocxFromTemplate(
+    baseShell,
+    {
+      title: 'OOXML P2 回归验证',
+      sections: [
+        {
+          level: 1,
+          heading: '测试表格',
+          tables: [
+            {
+              headers: ['状态', '说明'],
+              rows: [
+                [{ text: '阻塞', fill: '1F4E79', bold: true }, '普通浅底单元格'],
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      styleProfileOverride: {
+        ...baseProfile,
+        bodyRPr: '<w:rPr><w:rFonts w:ascii="宋体" w:eastAsia="宋体"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>',
+      },
+    },
+  );
+  const docXml = extractZipEntry(renderedBuf, 'word/document.xml').toString('utf8');
+  // 深色底 '1F4E79' 对应数据行应使用白色字体 FFFFFF 且 b/color 位于 sz 之前
+  assert.match(
+    docXml,
+    /<w:shd[^>]*w:fill="1F4E79"[^>]*\/>[\s\S]*?<w:rPr><w:rFonts[^>]*\/><w:b\/><w:bCs\/><w:color w:val="FFFFFF"\/><w:sz w:val="21"\/>/,
+    '数据行深色底应自动反白为 FFFFFF，且 w:b/w:color 必须位于 w:sz 之前',
+  );
+  // 浅底普通单元格保持 000000 默认文字颜色
+  assert.match(docXml, /<w:color w:val="000000"\/>[\s\S]*?普通浅底单元格/);
+});
