@@ -1211,6 +1211,21 @@ ${CFG_CSS}`;
     }
 
     function TodosPopover({ summary, onClose }) {
+      const popoverRef = useRef(null);
+      useDialogA11y({ open: true, onClose, busy: false, containerRef: popoverRef, trapFocus: false });
+      useEffect(() => {
+        if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined;
+        const onDocMouseDown = (e) => {
+          const target = e?.target;
+          if (!target) return;
+          if (popoverRef.current?.contains?.(target)) return;
+          if (typeof target.closest === 'function' && target.closest('[data-testid="wb-todos-btn"]')) return;
+          onClose?.();
+        };
+        document.addEventListener('mousedown', onDocMouseDown);
+        return () => document.removeEventListener?.('mousedown', onDocMouseDown);
+      }, [onClose]);
+
       const categories = summary?.todos?.categories ? Object.values(summary.todos.categories) : [];
       const total = summary?.todos?.totalCount ?? 0;
 
@@ -1229,9 +1244,11 @@ ${CFG_CSS}`;
       return h(
         'div',
         {
+          ref: popoverRef,
+          tabIndex: -1,
           className: 'heluo-wb-todo-pop',
-          role: 'region',
-          'aria-label': '7 路待办汇聚',
+          role: 'dialog',
+          'aria-label': '我的待办',
           onClick: (e) => e.stopPropagation(),
         },
         h(
@@ -1814,6 +1831,86 @@ ${CFG_CSS}`;
     }
 
     // §5.5 Shared Modals & Connection Settings
+    const DIALOG_FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+    function getDialogFocusableElements(container) {
+      if (!container || typeof container.querySelectorAll !== 'function') return [];
+      const nodes = Array.from(container.querySelectorAll(DIALOG_FOCUSABLE_SELECTOR) || []);
+      return nodes.filter((el) => el && !el.hidden && el.getAttribute?.('aria-hidden') !== 'true');
+    }
+
+    function createBackdropMouseDown(onClose, busy = false) {
+      return (e) => {
+        if (!busy && e && e.target === e.currentTarget) {
+          onClose?.();
+        }
+      };
+    }
+
+    function useDialogA11y({ open = true, onClose, busy = false, containerRef, trapFocus = true } = {}) {
+      const onCloseRef = useRef(onClose);
+      const busyRef = useRef(busy);
+      onCloseRef.current = onClose;
+      busyRef.current = Boolean(busy);
+
+      useEffect(() => {
+        if (!open) return undefined;
+        const doc = typeof document !== 'undefined' ? document : null;
+        const prevActive = doc?.activeElement ?? null;
+        const container = containerRef?.current ?? null;
+        const focusables = getDialogFocusableElements(container);
+        if (focusables.length > 0 && typeof focusables[0]?.focus === 'function') {
+          focusables[0].focus();
+        } else if (container && typeof container.focus === 'function') {
+          container.focus();
+        }
+
+        const onKeyDown = (e) => {
+          if (!e) return;
+          if (e.key === 'Escape') {
+            e.preventDefault?.();
+            e.stopPropagation?.();
+            if (!busyRef.current) onCloseRef.current?.();
+            return;
+          }
+          if (trapFocus && e.key === 'Tab') {
+            const list = getDialogFocusableElements(containerRef?.current ?? container);
+            if (list.length === 0) {
+              e.preventDefault?.();
+              (containerRef?.current ?? container)?.focus?.();
+              return;
+            }
+            const active = doc?.activeElement ?? null;
+            const first = list[0];
+            const last = list[list.length - 1];
+            if (e.shiftKey) {
+              if (active === first || !list.includes(active)) {
+                e.preventDefault?.();
+                last?.focus?.();
+              }
+            } else if (active === last || !list.includes(active)) {
+              e.preventDefault?.();
+              first?.focus?.();
+            }
+          }
+        };
+
+        if (doc && typeof doc.addEventListener === 'function') {
+          doc.addEventListener('keydown', onKeyDown);
+        }
+        return () => {
+          if (doc && typeof doc.removeEventListener === 'function') {
+            doc.removeEventListener('keydown', onKeyDown);
+          }
+          try {
+            prevActive?.focus?.();
+          } catch {
+            // 原触发节点若已卸载则静默忽略
+          }
+        };
+      }, [open, trapFocus]);
+    }
+
     function stateTagClass(name) {
       if (!name) return 'heluo-wb-tag-gray';
       if (/延期|超时|阻塞|失败|异常/.test(name)) return 'heluo-wb-tag-red';
@@ -2012,6 +2109,8 @@ ${CFG_CSS}`;
     }
 
     function CustomPreferencesModal({ initialPrefs, onClose, onSave, onConfigUpdated, busy }) {
+      const dialogRef = useRef(null);
+      useDialogA11y({ open: true, onClose, busy, containerRef: dialogRef });
       const [modalTab, setModalTab] = useState('layout');
       const [prefs, setPrefs] = useState(() => ({
         rolePreset: initialPrefs.rolePreset,
@@ -2066,10 +2165,16 @@ ${CFG_CSS}`;
 
       return h(
         'div',
-        { className: 'heluo-wb-modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': '定制工作台' },
+        {
+          className: 'heluo-wb-modal-backdrop',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': '定制工作台',
+          onMouseDown: createBackdropMouseDown(onClose, busy),
+        },
         h(
           'div',
-          { className: 'heluo-wb-modal' },
+          { ref: dialogRef, tabIndex: -1, className: 'heluo-wb-modal' },
           h(
             'div',
             { className: 'heluo-wb-modal-head' },
@@ -2241,10 +2346,12 @@ ${CFG_CSS}`;
       onClose,
       onDelivered,
     }) {
+      const dialogRef = useRef(null);
       const [editedPrompt, setEditedPrompt] = useState(result.prompt);
       const [copyFeedback, setCopyFeedback] = useState('');
       const [deliverError, setDeliverError] = useState('');
       const [delivering, setDelivering] = useState(false);
+      useDialogA11y({ open: true, onClose, busy: delivering, containerRef: dialogRef });
       const meta = result.meta || {};
       const fileList = Array.isArray(localFiles) ? localFiles : [];
 
@@ -2291,10 +2398,16 @@ ${CFG_CSS}`;
 
       return h(
         'div',
-        { className: 'heluo-wb-modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': '提示词二次确认' },
+        {
+          className: 'heluo-wb-modal-backdrop',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': '提示词二次确认',
+          onMouseDown: createBackdropMouseDown(onClose, delivering),
+        },
         h(
           'div',
-          { className: 'heluo-wb-modal' },
+          { ref: dialogRef, tabIndex: -1, className: 'heluo-wb-modal' },
           h(
             'div',
             { className: 'heluo-wb-modal-head' },
@@ -2724,6 +2837,8 @@ ${CFG_CSS}`;
       const [selectedReqs, setSelectedReqs] = useState([]);
       const [statusErr, setStatusErr] = useState('');
 
+      const dialogRef = useRef(null);
+      useDialogA11y({ open: true, onClose, busy, containerRef: dialogRef });
       const fileInputRef = useRef(null);
       const rmpAbortRef = useRef(null);
       const rmpSeqRef = useRef(0);
@@ -3023,10 +3138,11 @@ ${CFG_CSS}`;
           'aria-modal': 'true',
           'aria-label': '需求澄清与编写',
           'data-testid': 'wb-req-clarify-modal',
+          onMouseDown: createBackdropMouseDown(onClose, busy),
         },
         h(
           'div',
-          { className: 'heluo-wb-modal' },
+          { ref: dialogRef, tabIndex: -1, className: 'heluo-wb-modal' },
           h(
             'div',
             { className: 'heluo-wb-modal-head' },
@@ -4774,20 +4890,29 @@ ${CFG_CSS}`;
 
       function FallbackDrawer() {
         const [isOpen, setIsOpen] = useState(drawerStore.isOpen);
+        const drawerRef = useRef(null);
         const brandLabels = useBrandLabels();
+        const closeDrawer = useCallback(() => drawerStore.setOpen(false), []);
         useEffect(() => drawerStore.subscribe(() => setIsOpen(drawerStore.isOpen())), []);
+        useDialogA11y({ open: isOpen, onClose: closeDrawer, busy: false, containerRef: drawerRef });
         if (!isOpen) return null;
         return h(
           'div',
-          { className: 'heluo-wb-drawer-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': brandLabels.workbenchTitle || t('entry.tabTitle') },
+          {
+            className: 'heluo-wb-drawer-backdrop',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': brandLabels.workbenchTitle || t('entry.tabTitle'),
+            onMouseDown: createBackdropMouseDown(closeDrawer, false),
+          },
           h(
             'div',
-            { className: 'heluo-wb-drawer' },
+            { ref: drawerRef, tabIndex: -1, className: 'heluo-wb-drawer' },
             h(WorkbenchRoot, {
               ctx,
               getHostServices,
               fallbackMode: true,
-              onCloseFallback: () => drawerStore.setOpen(false),
+              onCloseFallback: closeDrawer,
             }),
           ),
         );
@@ -5064,8 +5189,11 @@ ${CFG_CSS}`;
       openExternalUrl,
       copyTextToClipboard,
       brandStore,
+      useDialogA11y,
       WorkbenchRoot,
+      TodosPopover,
       CustomPreferencesModal,
+      PromptConfirmModal,
       ReqClarifyModal,
       forgeReqDeliverablesDefinition,
       ReqDeliverableTailCard,

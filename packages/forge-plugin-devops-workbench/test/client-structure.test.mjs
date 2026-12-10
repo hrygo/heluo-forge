@@ -2097,3 +2097,332 @@ test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domai
     if (typeof disposer === 'function') disposer();
   }
 });
+
+test('issue #753: all modals, FallbackDrawer, and TodosPopover support Escape (with busy guard), backdrop mousedown close, Tab focus trap, and focus restoration', () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const docListeners = new Map();
+  const focusCounts = new Map();
+  let triggerFocusCount = 0;
+  const triggerBtn = {
+    dataset: { testid: 'wb-todos-btn' },
+    focus() {
+      triggerFocusCount += 1;
+      fakeDoc.activeElement = triggerBtn;
+    },
+    closest: (sel) => (sel === '[data-testid="wb-todos-btn"]' ? triggerBtn : null),
+  };
+
+  const fakeDoc = {
+    activeElement: triggerBtn,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    dispatchKey(key, shiftKey = false) {
+      let prevented = false;
+      let stopped = false;
+      const evt = {
+        key,
+        shiftKey,
+        preventDefault() { prevented = true; },
+        stopPropagation() { stopped = true; },
+      };
+      for (const fn of [...(docListeners.get('keydown') || [])]) fn(evt);
+      return { prevented, stopped };
+    },
+    dispatchMouseDown(target) {
+      for (const fn of [...(docListeners.get('mousedown') || [])]) fn({ target });
+    },
+  };
+
+  const makeFocusableEl = (id) => ({
+    id,
+    hidden: false,
+    getAttribute: () => null,
+    focus() {
+      focusCounts.set(id, (focusCounts.get(id) ?? 0) + 1);
+      fakeDoc.activeElement = this;
+    },
+  });
+
+  function findFirstBackdrop(node) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const it of node) {
+        const hit = findFirstBackdrop(it);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    const cls = String(node.props?.className ?? '');
+    if (cls.includes('heluo-wb-modal-backdrop') || cls.includes('heluo-wb-drawer-backdrop')) return node;
+    return node.children ? findFirstBackdrop(node.children) : null;
+  }
+
+  function findFirstDialogBox(node) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const it of node) {
+        const hit = findFirstDialogBox(it);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    const cls = String(node.props?.className ?? '');
+    if (cls === 'heluo-wb-modal' || cls === 'heluo-wb-drawer' || cls === 'heluo-wb-todo-pop') return node;
+    return node.children ? findFirstDialogBox(node.children) : null;
+  }
+
+  function createRefAwareHarness(mockFocusables = []) {
+    const inner = createTreeHooksHarness();
+    const containerNode = {
+      hidden: false,
+      contains: (t) => mockFocusables.includes(t) || t === containerNode,
+      focus() {
+        focusCounts.set('__container__', (focusCounts.get('__container__') ?? 0) + 1);
+        fakeDoc.activeElement = containerNode;
+      },
+      querySelectorAll: () => mockFocusables,
+    };
+    const origUseRef = inner.hooksRuntime.useRef;
+    let firstContainerRefAssigned = false;
+    return {
+      hooksRuntime: {
+        ...inner.hooksRuntime,
+        useRef(init) {
+          const r = origUseRef(init);
+          if (!firstContainerRefAssigned && init === null) {
+            firstContainerRefAssigned = true;
+            r.current = containerNode;
+          }
+          return r;
+        },
+      },
+      renderTree(el) {
+        firstContainerRefAssigned = false;
+        return inner.renderTree(el);
+      },
+      unmountAll: inner.unmountAll,
+      containerNode,
+    };
+  }
+
+  const verifyModalA11y = (name, renderFactory, { supportsBusyProp = true } = {}) => {
+    const firstBtn = makeFocusableEl(`${name}-first`);
+    const lastBtn = makeFocusableEl(`${name}-last`);
+    const harness = createRefAwareHarness([firstBtn, lastBtn]);
+    const { plugin } = loadClientModule(source, {
+      hooksRuntime: harness.hooksRuntime,
+      sandboxExtras: { document: fakeDoc },
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, items: [] }) }),
+    });
+
+    let closeCount = 0;
+    const prevTriggerCount = triggerFocusCount;
+    fakeDoc.activeElement = triggerBtn;
+
+    // 1. 挂载即聚焦首控件
+    const tree = harness.renderTree(renderFactory(plugin, { onClose: () => { closeCount += 1; }, busy: false }));
+    assert.strictEqual(fakeDoc.activeElement, firstBtn, `${name} 打开应自动聚焦首个可聚焦控件`);
+
+    // 2. Tab 焦点循环（末尾 Tab -> 首位；首位 Shift+Tab -> 末尾）
+    fakeDoc.activeElement = lastBtn;
+    const tabRes = fakeDoc.dispatchKey('Tab', false);
+    assert.equal(tabRes.prevented, true);
+    assert.strictEqual(fakeDoc.activeElement, firstBtn, `${name} 末控件按 Tab 应循环回首控件`);
+
+    const shiftTabRes = fakeDoc.dispatchKey('Tab', true);
+    assert.equal(shiftTabRes.prevented, true);
+    assert.strictEqual(fakeDoc.activeElement, lastBtn, `${name} 首控件按 Shift+Tab 应循环到末控件`);
+
+    // 3. 点击弹窗主体不关闭；点击遮罩空白处（target === currentTarget）触发关闭
+    const backdrop = findFirstBackdrop(tree);
+    const dialogBox = findFirstDialogBox(tree);
+    assert.ok(backdrop && typeof backdrop.props?.onMouseDown === 'function', `${name} 遮罩必须绑定 onMouseDown`);
+    assert.equal(dialogBox?.props?.tabIndex, -1, `${name} 容器必须设置 tabIndex: -1`);
+    backdrop.props.onMouseDown({ target: dialogBox, currentTarget: backdrop });
+    assert.equal(closeCount, 0, `${name} 点击主体内部不得关闭`);
+    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop });
+    assert.equal(closeCount, 1, `${name} 点击遮罩空白处应关闭`);
+
+    // 4. Escape 触发关闭并 stopPropagation
+    const escRes = fakeDoc.dispatchKey('Escape');
+    assert.equal(escRes.prevented, true);
+    assert.equal(escRes.stopped, true);
+    assert.equal(closeCount, 2, `${name} 按 Escape 应触发关闭`);
+
+    // 5. busy 状态下 Escape 与遮罩点击均应保护忽略
+    if (supportsBusyProp) {
+      const busyTree = harness.renderTree(renderFactory(plugin, { onClose: () => { closeCount += 1; }, busy: true }));
+      const busyBackdrop = findFirstBackdrop(busyTree);
+      fakeDoc.dispatchKey('Escape');
+      busyBackdrop.props.onMouseDown({ target: busyBackdrop, currentTarget: busyBackdrop });
+      assert.equal(closeCount, 2, `${name} 在 busy=true 期间不得被 Escape 或遮罩误关`);
+    }
+
+    // 6. 卸载归还焦点至触发元素
+    harness.unmountAll();
+    assert.ok(triggerFocusCount > prevTriggerCount, `${name} 关闭卸载后应将焦点归还给触发元素`);
+    assert.strictEqual(fakeDoc.activeElement, triggerBtn);
+  };
+
+  // 逐一验证全部 3 个 Modal：CustomPreferencesModal / PromptConfirmModal / ReqClarifyModal
+  verifyModalA11y('CustomPreferencesModal', (plugin, { onClose, busy }) => ({
+    type: plugin.CustomPreferencesModal,
+    props: {
+      initialPrefs: {
+        rolePreset: 'req_mgr',
+        visibleBoards: ['requirement'],
+        boardOrder: ['requirement'],
+        visibleDomains: ['requirement'],
+        domainOrder: ['requirement'],
+      },
+      onClose,
+      onSave: async (p) => p,
+      onConfigUpdated: () => {},
+      busy,
+    },
+    children: [],
+  }));
+
+  verifyModalA11y('PromptConfirmModal', (plugin, { onClose }) => ({
+    type: plugin.PromptConfirmModal,
+    props: {
+      result: { prompt: 'hello', meta: { title: 't', sourceSummary: 's', truncated: false, warnings: [] } },
+      localFiles: [],
+      draftBridge: { canOpenNewSession: false, canWriteDraft: false },
+      onClose,
+      onDelivered: () => {},
+    },
+    children: [],
+  }), { supportsBusyProp: false });
+
+  // 验证 PromptConfirmModal 内部 delivering=true 提交态时禁止 Escape 与遮罩关闭
+  {
+    const confirmFirst = makeFocusableEl('confirm-first');
+    const confirmHarness = createRefAwareHarness([confirmFirst]);
+    const { plugin } = loadClientModule(source, {
+      hooksRuntime: confirmHarness.hooksRuntime,
+      sandboxExtras: { document: fakeDoc },
+    });
+    let closeCount = 0;
+    let resolveDeliver = null;
+    const renderConfirm = () => confirmHarness.renderTree({
+      type: plugin.PromptConfirmModal,
+      props: {
+        result: { prompt: 'hello', meta: { title: 't', sourceSummary: 's', truncated: false, warnings: [] } },
+        localFiles: [],
+        draftBridge: {
+          canOpenNewSession: true,
+          canWriteDraft: true,
+          writeDraftInNewSession: () => new Promise((r) => { resolveDeliver = r; }),
+        },
+        onClose: () => { closeCount += 1; },
+        onDelivered: () => {},
+      },
+      children: [],
+    });
+    const tree1 = renderConfirm();
+    const deliverBtn = findNodeByTestId(tree1, 'wb-deliver-new-session-btn');
+    const pendingClick = deliverBtn.props.onClick();
+    const busyTree = renderConfirm();
+    const busyBackdrop = findFirstBackdrop(busyTree);
+    fakeDoc.dispatchKey('Escape');
+    busyBackdrop.props.onMouseDown({ target: busyBackdrop, currentTarget: busyBackdrop });
+    assert.equal(closeCount, 0, 'PromptConfirmModal 提交中 (delivering=true) 不得被 Escape 或遮罩误关');
+    resolveDeliver({ ok: true, attachedCount: 0, attachmentWarning: '' });
+    void pendingClick;
+    confirmHarness.unmountAll();
+  }
+
+  verifyModalA11y('ReqClarifyModal', (plugin, { onClose, busy }) => ({
+    type: plugin.ReqClarifyModal,
+    props: {
+      initialRequirements: [],
+      canOpenNewSession: true,
+      onClose,
+      onBuildPrompt: async () => {},
+      busy,
+    },
+    children: [],
+  }));
+
+  // 2. 验证 TodosPopover：Escape 关闭 + 外部点击（非触发按钮）关闭 + 焦点归还触发按钮 wb-todos-btn
+  {
+    const todoFirst = makeFocusableEl('todo-close');
+    const harness = createRefAwareHarness([todoFirst]);
+    const { plugin } = loadClientModule(source, {
+      hooksRuntime: harness.hooksRuntime,
+      sandboxExtras: { document: fakeDoc },
+    });
+    let closeCount = 0;
+    const beforeTriggerFocus = triggerFocusCount;
+    fakeDoc.activeElement = triggerBtn;
+
+    const popTree = harness.renderTree({
+      type: plugin.TodosPopover,
+      props: { summary: { todos: { totalCount: 0, categories: {} } }, onClose: () => { closeCount += 1; } },
+      children: [],
+    });
+    const popBox = findFirstDialogBox(popTree);
+    assert.equal(popBox?.props?.tabIndex, -1);
+    assert.strictEqual(fakeDoc.activeElement, todoFirst, 'TodosPopover 打开应移入焦点');
+
+    fakeDoc.dispatchKey('Escape');
+    assert.equal(closeCount, 1, 'TodosPopover 按 Escape 应关闭');
+
+    // 点外部按钮（wb-todos-btn）交由按钮自身 toggle，不重复触发 onClose；点其他空白区域应关闭
+    fakeDoc.dispatchMouseDown(triggerBtn);
+    assert.equal(closeCount, 1);
+    fakeDoc.dispatchMouseDown({ closest: () => null });
+    assert.equal(closeCount, 2, 'TodosPopover 点击外部空白区域应关闭');
+
+    harness.unmountAll();
+    assert.ok(triggerFocusCount > beforeTriggerFocus, 'TodosPopover 关闭后焦点应归还 wb-todos-btn');
+    assert.strictEqual(fakeDoc.activeElement, triggerBtn);
+  }
+
+  // 3. 验证 FallbackDrawer（shell.overlay 抽屉）：打开聚焦、Escape 关闭、点击抽屉遮罩关闭、关闭归还焦点
+  {
+    const drawerFirst = makeFocusableEl('drawer-first');
+    const drawerHarness = createRefAwareHarness([drawerFirst]);
+    const { plugin } = loadClientModule(source, {
+      hooksRuntime: drawerHarness.hooksRuntime,
+      sandboxExtras: { document: fakeDoc },
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, ready: false, reason: 'UNAUTHORIZED' }) }),
+    });
+    const ctxB = createFakeClientContext({ withSidebarRight: false, withDraftFace: false });
+    const mountedB = plugin.apply(ctxB);
+    const overlaySlot = ctxB.registeredSlots.find((s) => s.meta.name === 'shell.overlay');
+    assert.ok(overlaySlot);
+
+    fakeDoc.activeElement = triggerBtn;
+    const beforeDrawerFocus = triggerFocusCount;
+    mountedB.openWorkbench();
+    assert.equal(mountedB.drawerStore.isOpen(), true);
+    const drawerTree = drawerHarness.renderTree({ type: overlaySlot.component, props: {}, children: [] });
+    const drawerBackdrop = findFirstBackdrop(drawerTree);
+    assert.ok(drawerBackdrop && typeof drawerBackdrop.props?.onMouseDown === 'function', 'FallbackDrawer 遮罩必须绑定 onMouseDown');
+    assert.strictEqual(fakeDoc.activeElement, drawerFirst, 'FallbackDrawer 打开时应聚焦抽屉内部');
+
+    fakeDoc.dispatchKey('Escape');
+    assert.equal(mountedB.drawerStore.isOpen(), false, 'FallbackDrawer 按 Escape 应关闭');
+    drawerHarness.renderTree({ type: overlaySlot.component, props: {}, children: [] });
+    assert.ok(triggerFocusCount > beforeDrawerFocus, 'FallbackDrawer 关闭后应归还焦点');
+
+    // 重新打开后测遮罩点击关闭
+    mountedB.openWorkbench();
+    const drawerTree2 = drawerHarness.renderTree({ type: overlaySlot.component, props: {}, children: [] });
+    const backdrop2 = findFirstBackdrop(drawerTree2);
+    backdrop2.props.onMouseDown({ target: backdrop2, currentTarget: backdrop2 });
+    assert.equal(mountedB.drawerStore.isOpen(), false, 'FallbackDrawer 点击遮罩应关闭');
+
+    drawerHarness.unmountAll();
+    for (const disposer of ctxB.effects) {
+      if (typeof disposer === 'function') disposer();
+    }
+  }
+});
