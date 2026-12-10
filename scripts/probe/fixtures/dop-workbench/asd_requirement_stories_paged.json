@@ -1,0 +1,32 @@
+{
+  "code": 200,
+  "data": {
+    "items": [
+      {
+        "id": "c1d2e3f4a5b64789c0d1e2f3a4b56789",
+        "code": "STORY-MOCK-1004",
+        "summary": "汇总报表页面支持多维筛选与离线异步导出",
+        "state": {
+          "id": "developing",
+          "name": "开发中"
+        },
+        "priority": null,
+        "storyPoint": null
+      },
+      {
+        "id": "d2e3f4a5b6c74890d1e2f3a4b5678901",
+        "code": "STORY-MOCK-1005",
+        "summary": "大额审批开关与异常告警通知对接",
+        "state": {
+          "id": "testing",
+          "name": "测试中"
+        },
+        "priority": null,
+        "storyPoint": null
+      }
+    ],
+    "totalItems": 5,
+    "pageNum": 1,
+    "pageSize": 20
+  }
+}

@@ -1,0 +1,446 @@
+{
+  "title": "业务需求方案（V1.6 · 项目立项阶段）",
+  "cover": {
+    "orgPlaceholder": "XXXX项目",
+    "docType": "业务需求方案"
+  },
+  "revisionTable": {
+    "headers": [
+      "日期",
+      "版本",
+      "章节",
+      "修订内容",
+      "修订人",
+      "审核人"
+    ],
+    "headerFill": "548DD4",
+    "headerColor": "FFFFFF",
+    "emptyRows": 4
+  },
+  "toc": true,
+  "sections": [
+    {
+      "level": 1,
+      "heading": "需求概述"
+    },
+    {
+      "level": 2,
+      "heading": "背景",
+      "paragraphs": [
+        "阐述项目发起背景、业务现状与现存问题，以及政策、监管或市场驱动因素。"
+      ]
+    },
+    {
+      "level": 2,
+      "heading": "建设目标",
+      "paragraphs": [
+        "明确项目立项建设的核心业务目标、阶段范围与预期达成效果。"
+      ]
+    },
+    {
+      "level": 2,
+      "heading": "实施必要性",
+      "paragraphs": [
+        "说明立项建设的紧迫性，以及相比维持现状或局部调整方案的收益与风险对比。"
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "总体项目范围"
+    },
+    {
+      "level": 2,
+      "heading": "功能分布图",
+      "paragraphs": [
+        "以结构图或分层文字说明项目总体业务与系统功能分布全景及内外系统协同边界。"
+      ]
+    },
+    {
+      "level": 2,
+      "heading": "功能范围",
+      "tables": [
+        {
+          "caption": "1、XX系统",
+          "headerFill": "0070C0",
+          "headerColor": "FFFFFF",
+          "headers": [
+            "序号",
+            "模块",
+            "功能",
+            "功能说明"
+          ],
+          "rows": [
+            [
+              "1",
+              "",
+              "",
+              ""
+            ],
+            [
+              "2",
+              "",
+              "",
+              ""
+            ]
+          ]
+        },
+        {
+          "caption": "2、XX系统",
+          "headerFill": "0070C0",
+          "headerColor": "FFFFFF",
+          "headers": [
+            "序号",
+            "模块",
+            "功能",
+            "功能说明"
+          ],
+          "rows": [
+            [
+              "1",
+              "",
+              "",
+              ""
+            ],
+            [
+              "2",
+              "",
+              "",
+              ""
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "总体业务流程",
+      "paragraphs": [
+        "梳理或绘制跨角色、跨系统的端到端总体业务流程，标明关键节点、分支判断与协同触发关系。"
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "总体业务规则",
+      "paragraphs": [
+        "说明项目全局适用的核心业务规则、准入与合规边界、收费/核算影响原则、授权审批与敏感数据控制规则。"
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "业务异常处理",
+      "paragraphs": [
+        "描述跨流程或共性业务异常场景（超时、中断、退回、冲正与手工应急处理策略）。"
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "非功能性需求",
+      "tables": [
+        {
+          "colCount": 2,
+          "matrixRows": [
+            [
+              {
+                "text": "业务连续性（容灾）要求",
+                "rowSpan": 2,
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "恢复时间目标（RTO）："
+              }
+            ],
+            [
+              {
+                "text": "恢复点目标（RPO）："
+              }
+            ],
+            [
+              {
+                "text": "安全性要求",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "性能要求",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "其他要求",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": ""
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "业务效益目标",
+      "tables": [
+        {
+          "caption": "A、业务运营目标",
+          "colCount": 5,
+          "matrixRows": [
+            [
+              {
+                "text": "目标项",
+                "fill": "0070C0",
+                "color": "FFFFFF",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "细化指标",
+                "fill": "0070C0",
+                "color": "FFFFFF",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "填写说明",
+                "fill": "0070C0",
+                "color": "FFFFFF",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "目标额",
+                "fill": "0070C0",
+                "color": "FFFFFF",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "项目目标达成时间",
+                "fill": "0070C0",
+                "color": "FFFFFF",
+                "bold": true,
+                "align": "center"
+              }
+            ],
+            [
+              {
+                "text": "核心收益能力",
+                "align": "center"
+              },
+              {
+                "text": "净收益指标"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": "项目上线后X个月/20XX年XX月",
+                "rowSpan": 7,
+                "align": "center"
+              }
+            ],
+            [
+              {
+                "text": "服务能力",
+                "rowSpan": 3,
+                "align": "center"
+              },
+              {
+                "text": "有效客户增量"
+              },
+              {
+                "text": "结合适用客群制定阶段增长目标；不适用某条线时标明适用范围。"
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "日均业务规模增量"
+              },
+              {
+                "text": "按适用条线填写日均规模增幅指标。"
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "时点业务规模增量"
+              },
+              {
+                "text": "按适用条线填写时点规模增幅指标。"
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "业务交易量",
+                "align": "center"
+              },
+              {
+                "text": "交易量增长指标"
+              },
+              {
+                "text": "适用交易型项目填写。"
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "其它",
+                "rowSpan": 2,
+                "align": "center"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ]
+          ]
+        },
+        {
+          "caption": "B、管理效能提升目标",
+          "colCount": 4,
+          "matrixRows": [
+            [
+              {
+                "text": "目标项",
+                "fill": "0070C0",
+                "color": "FFFFFF",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "细化指标",
+                "fill": "0070C0",
+                "color": "FFFFFF",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "目标内容",
+                "fill": "0070C0",
+                "color": "FFFFFF",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "项目目标达成时间",
+                "fill": "0070C0",
+                "color": "FFFFFF",
+                "bold": true,
+                "align": "center"
+              }
+            ],
+            [
+              {
+                "text": "管理赋能",
+                "align": "center"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": "如提升效率XX%、节约人力XX工时、风险控制、提升体验等"
+              },
+              {
+                "text": "项目上线后X个月/20XX年XX月",
+                "rowSpan": 5,
+                "align": "center"
+              }
+            ],
+            [
+              {
+                "text": "附加价值",
+                "align": "center"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": "如行业示范、专利或软著成果、降本增效量化价值等"
+              }
+            ],
+            [
+              {
+                "text": "研发成效",
+                "align": "center"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": "如研发人力节约XX工时、需求响应周期提升XX%、缺陷率或安全问题下降XX%等"
+              }
+            ],
+            [
+              {
+                "text": "服务质量",
+                "align": "center"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": "如用户满意度、工单量、问题响应及修复时效等"
+              }
+            ],
+            [
+              {
+                "text": "其它",
+                "align": "center"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": "其它个性化价值目标"
+              }
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "paragraphs": [
+    "本母版采用中性通用结构与标准样式定义，仅供按需填充，不含具体机构标识或示例业务数据。"
+  ]
+}

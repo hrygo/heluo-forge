@@ -15,25 +15,25 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-10 |
 | 门禁 | G1 接口事实；G2 策略与基线兼容性核验 |
-| 模块状态 | 可用（一期分层重整：`src/shared/` 基础设施 + `src/domains/{overview,requirement}/` 分域隔离 + `// §6.1`–`// §6.6` 前端视图注册表，6 个只读工具、可视化连接配置与实测外链闭环；含隔离候选 DSH 实测，待基线实机与内网 DOP 平台验收） |
+| 模块状态 | 可用（`src/shared/` 基础设施 + `brand-profile.mjs` 企业品牌与 `uiLabels` 动态档案 + `src/domains/{overview,requirement}/` 分域隔离 + `// §6.1`–`// §6.7` 前端视图与交付卡片注册，12 个工作台工具、随包 `req-clarify` Skill 与 2 份业务需求 `.template.json` + 22-part 脱敏 `.ooxml-shell.json` 模板壳及动态目录/原生图示渲染、支持分段草稿累加与渲染的 `doc-renderer.mjs`、`doc-inspector.mjs` 只读解析与抽图、顶栏轻量化分队选择器 `wb-team-select`、`inProgress` 列表直跳与静态 KPI 零悬停收敛、工作台自管 5 秒自消 `notice` 提示、可选 `ekb` 环境变量注入、可视化连接配置与实测外链闭环；含隔离基线 DSH `0.2.2-rc.5` Web 及 OpenCode Go 实机多轮评测验证，待基线实机与内网 DOP/RDP/AIC 验收） |
 
-> 编制依据：基于 [总体架构](../../architecture/platform-architecture.md)、[需求与场景基线](../../requirements/requirements-baseline.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md) 及 [工作台数据与模拟契约](../../contracts/devops-workbench-contract.md) 起草；结合内网 DOP 前端逆向与 HTTP 探针样本确认真实 HTTP 接口、统一基准域分发、DOP/RMP 双轨鉴权及取消分队下拉框，并按仓库零内置 Mock 规范定版（外网独立挡板位于 `scripts/probe/mock-dop-server.mjs`）；对齐 P0-1~P0-5 外链与三大进展板精准跳转路由、纯数组公告、迭代路径 `/asd/api/sprint/<sprintId>/issue/list` 与 ITSM 换票 `/odo/api/online/process/url`，并收口为纯企业 IAM 认证、面向全流程的「DOP 工作台」、三层内网快速切换（本机覆写 > 包配置 > 复用 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS`）与 `docs/DETAIL.zh.md` 详情文档。
+> 编制依据：基于 [总体架构](../../architecture/platform-architecture.md)、[需求与场景基线](../../requirements/requirements-baseline.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md) 及 [工作台数据与模拟契约](../../contracts/devops-workbench-contract.md) 起草；结合内网 DOP 前端逆向与 HTTP 探针样本确认真实 HTTP 接口、统一基准域分发、DOP/RDP 双轨鉴权、`uam_myProfile` 轻量化分队投影及 `doc-brand-profile` 品牌接口，并按仓库零内置 Mock 规范定版（外网独立挡板位于 `scripts/probe/mock-dop-server.mjs`）；对齐 P0-1~P0-5 外链与三大进展板精准跳转路由（含需求进展 `inProgress` 总览跳转及无跳转目标指标静态展示）、纯数组公告、迭代路径 `/asd/api/sprint/<sprintId>/issue/list` 与 ITSM 换票 `/odo/api/online/process/url`，并收口为纯企业 IAM 认证、面向全流程的「DOP 工作台」、四层内网快速切换（本机覆写 > 包配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS` > 安装期判定的网络区域入口，兼容 `ekb` 独立配置）与 `docs/DETAIL.zh.md` 详情文档。需求域的多轮澄清、知识库 RAG 检索、DOP 需求附件下载、模板壳与对话流交付卡片详情另见 [需求多轮澄清与文档交付详细设计](forge-devops-workbench-req-clarify.md)（`CORP-DSH-DESIGN-028A`）。
 >
-> 关联文档：[总体架构](../../architecture/platform-architecture.md)、[需求基线](../../requirements/requirements-baseline.md)、[设计索引](../README.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展规范](../../engineering/sqlite-storage-conventions.md)、[工作台数据与模拟契约](../../contracts/devops-workbench-contract.md)、[DevOps 插件设计](forge-devops.md)、[企业研发套件设计](forge-engineering.md)。
+> 关联文档：[总体架构](../../architecture/platform-architecture.md)、[需求基线](../../requirements/requirements-baseline.md)、[设计索引](../README.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展规范](../../engineering/sqlite-storage-conventions.md)、[工作台数据与模拟契约](../../contracts/devops-workbench-contract.md)、[需求多轮澄清与文档交付详设](forge-devops-workbench-req-clarify.md)、[DevOps 插件设计](forge-devops.md)、[企业研发套件设计](forge-engineering.md)。
 
 ## 1. 结论
 
-`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）作为独立打包、依赖同 profile 企业底座的 DSH 插件（Host 后端 + Browser 单文件客户端 `client.js`），在不修改任何 DSH 核心文件的前提下，在右侧多页签侧栏提供常驻研发协同工作台（覆盖需求、项目、研发、测试与效能全流程）。插件本体**零内置 Mock、零测试夹具、零 Mock 开关**，Host 后端仅配置单一 DOP 服务基准地址 `apiBaseUrl`（纯 IAM 认证），并发直调 DOP 域与 RMP `/rdp/vpgatway/**` 真实 HTTP API 聚合 7 路待办、三大进展板与「需求」页签上下文（顶部精简为「待办[N]▾」+「⚙ 定制」，无分队下拉框），同时按需复用 `@heluo/forge-plugin-devops`（`dop`）、`@heluo/forge-plugin-gitee`（`gh`）、`@heluo/forge-core-iam` 与 `@heluo/forge-core-policy` 已有能力；内网 DOP MCP 仅留作主对话大模型的可选扩展（由 DSH `dsh-mcp-client` 独立挂载）。一期工作台交互严格收敛为生成标准化工程提示词并由用户二次确认后填入对话草稿箱，外网开发通过进程外独立挡板 `mock-dop-server.mjs` 完成全链路联调。
+`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）作为独立打包、依赖同 profile 企业底座的 DSH 插件（Host 后端 + Browser 单文件客户端 `client.js`），在不修改任何 DSH 核心文件的前提下，在右侧多页签侧栏提供常驻研发协同工作台（覆盖需求、项目、研发、测试与效能全流程）。插件本体**零内置 Mock、零测试夹具、零 Mock 开关**，Host 后端仅配置单一 DOP 服务基准地址 `apiBaseUrl`（纯 IAM 认证），并发直调 DOP 域、RDP `/rdp/vpgatway/**` 与品牌接口 `/aic/api/workbench/doc-brand-profile` 聚合 7 路待办、三大进展板（仅带有效平台跳转 URL 的「进行中」总览、5 阶段节点与排期/故事状态/项目里程碑启用 `.heluo-wb-clickable` 与悬停动效，其余无跳转目标的统计数字保持静态只读展示）与「需求」页签上下文；顶部提供「待办[N]▾」、基于 `myProfile` 轻量化 `teams` 投影的分队下拉框（默认选中 `defaultTeamId` 并经 `activeTeamId` 持久化，透传 `activeTeam` 给各领域）与「⚙ 定制」，客户端所有用户可见称呼统一采用 `DOP` / `RDP` 且支持经 `brandStore` 响应 `uiLabels` 动态更新，同时按需复用 `@heluo/forge-plugin-devops`（`dop`）、`@heluo/forge-plugin-gitee`（`gh`）、`@heluo/forge-core-iam` 与 `@heluo/forge-core-policy` 已有能力；内网 DOP MCP 仅留作主对话大模型的可选扩展（由 DSH `dsh-mcp-client` 独立挂载）。一期工作台交互严格收敛为生成标准化工程提示词并填入新会话或当前会话草稿箱（默认开启新会话并同步挂载本地附件，绝不调用 `send()`/`submit()`），外网开发通过进程外独立挡板 `mock-dop-server.mjs` 完成全链路联调。
 
 ## 2. 目标与非目标
 
 - 目标：
-  - 点击 DSH 左侧侧栏入口时，在右侧多页签工作区新增或聚焦「DOP 工作台」页签（`sidebarRight`），与其他右侧页签（文件预览、Browser 等）并行存在而不打断当前主对话画布。
-  - 在 Host 端实现基于单一网关的 DOP（裸 `Authorization` 头 + 403 处理）与 RMP（`/sso` 换 `_tk` + 12h 内存缓存 + `Bearer <_tk>` + 表单提交 + 401 自动续换）双轨客户端、7 路待办并发与局部超时降级、`uam_myProfile` 超大响应白名单投影缓存及个人定制持久化。
+  - 点击 DSH 左侧侧栏入口时，在右侧多页签工作区新增或聚焦「DOP 工作台」页签（`sidebarRight`），与其他右侧页签（文件预览、Browser 等）并行存在而不打断当前主对话画布；并在跨会话新建时自动保持右侧工作台开启。
+  - 在 Host 端实现基于单一网关的 DOP（裸 `Authorization` 头 + 403 处理）与 RMP/RDP（`/sso` 换 `_tk` + 12h 内存缓存 + `Bearer <_tk>` + 表单提交 + 401 自动续换）双轨客户端、7 路待办并发与局部超时降级、`uam_myProfile` 超大响应白名单投影缓存及个人定制持久化。
   - 严格对齐 `@heluo/forge-core-iam` 零内置 Mock 架构规范与 [DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md) P1–P9，物理杜绝内网环境使用假数据，外网通过进程外挡板 1:1 仿真测试。
 - 非目标：
   - 严格不修改、不覆盖、不通过运行时猴子补丁篡改 DSH 核心布局、多页签容器或会话内核代码。
-  - 不实现分队切换下拉框与冗余团队列表接口调用（`/uam/api/team/list`、`/uam/api/group/list`）；不向工作台插件包内嵌入任何模拟数据、测试夹具或 Mock 切换开关。
+  - 不调用冗余团队列表接口（`/uam/api/team/list`、`/uam/api/group/list`）且拒绝历史 `squadId`/`activeSquadId`/`teamId` 遗留字段；不向工作台插件包内嵌入任何模拟数据、测试夹具或 Mock 切换开关。
   - 不用 MCP 协议承担工作台侧边栏的高频看板/待办轮询取数；一期不实现「项目」「研发」「效能」「测试」四个待定页签。
   - 一期不提供从工作台自动向模型发送消息（`send()`）或直接向需求/代码/测试平台提交变更写请求的能力；不复制 `dop`/`gh` CLI 解析器或 `@heluo/forge-core-iam` OAuth 实现。
 
@@ -63,7 +63,7 @@
 | 形态 | Host 插件 + Client 插件（独立单安装包 `@heluo/forge-plugin-devops-workbench`，必接入同一 profile 精确匹配的企业底座，可另选研发套件） |
 | 运行位置 | 本机 Host（Node.js 聚数/HTTP 双轨客户端/RMP `/sso` 会话管理/同源路由/偏好存储） + 浏览器端单文件 `client.js` |
 | 目标 DSH 与 SDK | 随仓库根 [.dsh-version](../../../.dsh-version)（右侧多页签 `sidebarRightTabs`/`sidebarRight` 与会话输入 `conversation` 接口于 2026-11-25 依据本地 0.2.2-rc.3 实测核验，基线版本兼容待实机复核） |
-| 使用的 seam 或服务 | 左侧主入口 `sidebar.panellist`（`order: 20`，紧接「自动化任务」正下方，联动 `layout.panelInfo` 切换并先 `selectPanel(null)` + 等待 `sidebarRight.mounted` 挂载再 `openTab` 防误弹抽屉；旧基线无 `layout` 时自动回退 `sidebar.footer.action`）、插件详情页配置槽 `plugins.bundle.config`、右侧页签注册 `sidebarRightTabs.register` / `sidebarRight.openTab`、页签渲染槽位 `slots.inject('sidebar.right.pane.tab', ...)`、会话草稿 `conversation.input`（回退 `sessionInput`）、Host 只读工具挂载 `tools.register`（6 个 `forge_workbench_*` 只读工具，引导联动内置 `ask_user_question`）、外部详情直跳 `window.open(..., '_blank', 'noopener,noreferrer')`、同源 HTTP 端点 `/api/forge-devops-workbench/*`、Host 服务 `iam`/`credentials`/`sqlite` |
+| 使用的 seam 或服务 | 左侧主入口 `sidebar.panellist`（`order: 20`，紧接「自动化任务」正下方，联动 `layout.panelInfo` 切换并先 `selectPanel(null)` + 等待 `sidebarRight.mounted` 挂载再 `openTab` 防误弹抽屉；旧基线无 `layout` 时自动回退 `sidebar.footer.action`）、插件详情页配置槽 `plugins.bundle.config`、右侧页签注册 `sidebarRightTabs.register` / `sidebarRight.openTab`、页签渲染槽位 `slots.inject('sidebar.right.pane.tab', ...)`、会话草稿与新会话工作区初始化 `conversation.input` / `uiWorkspace.openWorkspace` / `conversation.createDrafts`（回退 `sessionInput`）、Host 工具挂载 `tools.register`（12 个 `forge_workbench_*` 工具，含 10 个只读/解析工具、1 个确定性渲染工具与 1 个产物校验登记工具，联动内置 `ask_user_question`）、可选 `skills` 随包注册、`uiConversation.events` / `conversation.chat.turnTail` / `tool.call.toolview` / `fileActions` / `remote.workspaceFiles`、外部详情直跳 `window.open(..., '_blank', 'noopener,noreferrer')`、同源 HTTP 端点 `/api/forge-devops-workbench/*`、Host 服务 `iam`/`credentials`/`sqlite` |
 | 不修改的核心 | `@deepseek-ai/dsh` 内核、`dsh-client-ui-sidebar`、`dsh-client-ui-sidebar-right`、`dsh-client-ui-conversation`、`dsh-mcp-client` 与全部上游前端构建产物 |
 
 ### 4.1 内部架构分轴（遵循 CORP-DSH-ENG-003，零内置 Mock，单向分层）
@@ -72,17 +72,18 @@
 
 | 目录 / 文件 | 归属轴 | 职责边界 |
 |---|---|---|
-| `client.js` | Browser 单文件 UI（P1） | 唯一浏览器入口：零相对 ESM 导入，带 `// §1`–`// §5`、`// §5.5` Shared Modals、`// §6.1`–`// §6.5` 分域独占视图锚点、`// §6.6` `DOMAIN_VIEW_RENDERERS` 注册表及 `// §7`–`// §8`；仅通过 `require('react')` 获取宿主 React 实例 |
-| `src/index.mjs` | Host Cordis 装配 | `inject = []` 声明与生命周期编排，动态绑定 `iam` / `connection` / `devops` / `gitee` / `webServer` / `tools`（兼顾严格 `inject` 代理），挂载运行时连接配置、偏好库、服务门面、同源 HTTP 路由与 6 个只读工具，销毁时回收资源 |
+| `client.js` | Browser 单文件 UI（P1） | 唯一浏览器入口：零相对 ESM 导入，带 `// §1`–`// §5`、`// §5.5` Shared Modals、`// §6.1`–`// §6.5` 分域独占视图锚点、`// §6.6` `DOMAIN_VIEW_RENDERERS` 注册表、`// §6.7` 对话交付卡片与过程行锚点及 `// §7`–`// §8`；仅通过 `require('react')` 获取宿主 React 实例；草稿箱写入反馈统一由工作台 `notice` 横幅展示并于 5 秒后自动清除，不调用宿主持久 `notify('info', ...)` |
+| `src/index.mjs` | Host Cordis 装配 | `inject = []` 声明与生命周期编排，动态绑定 `iam` / `connection` / `devops` / `gitee` / `webServer` / `tools` / `skills`（兼顾严格 `inject` 代理），挂载运行时连接配置、偏好库、服务门面、随包 `req-clarify` Skill、同源 HTTP 路由与 12 个工具，销毁时回收资源 |
 | `src/service.mjs` | 无状态薄装配门面（P2） | **零可变状态变量**：仅装配 `cliBridge`、`src/shared/session-runtime.mjs` 与各业务域实例（`domains/overview`、`domains/requirement`），汇总暴露工作台服务 API 与提示词分派表 |
 | `src/http.mjs` | 同源 HTTP 路由聚合器 | 挂载 `/api/forge-devops-workbench/*`，接入宿主 `connection` 同源鉴权与 `x-forge-workbench-request: 1` 头校验，声明共享核心路由并汇总各领域 `routes.mjs` |
-| `src/tools.mjs` / `portal-links.mjs` / `prompt-builder.mjs` | 顶层域能力注册聚合 | 分别聚合各 `src/domains/<domain>/{tools,links,prompts}.mjs`，向外保持统一工具名（6 个）、外链生成器（经 `shared/url-safety.mjs`）与提示词入口 |
-| `src/shared/session-runtime.mjs` | 核心运行时与会话状态轴（P2） | 唯一持有配置、端点诊断、IAM 无参 `getAccessToken()` 解析、`myProfile` 白名单缓存、`AbortController` 跟踪、偏好读写与变更/卸载钩子的核心模块；绝不反向导入任何 `domains/*` |
-| `src/shared/dop-client.mjs` | DOP 域通用裸头客户端 | 封装 `/uam\|asd\|ppm\|bpm\|odo\|tmp/api/**` 通用 `requestDop()` 与 `myProfile` 白名单投影：注入裸 `Authorization` 头（无 `Bearer `）、处理 HTTP `403 Access Denied` 刷新重试 1 次、拦截 HTML/JSON 漂移 |
-| `src/shared/rmp-sso.mjs` | RMP 域 SSO 与通用客户端 | 面向 `/rdp/vpgatway/**`：调用 `/sso` 取 302 `_tk` 并按用户隔离缓存（TTL ≤ 11.5h）、注入 `Authorization: Bearer <_tk>`、支持 `x-www-form-urlencoded` 传参、`401` 重换 1 次，并暴露 `request()` 供新域扩展 |
-| `src/shared/{config,runtime-config,preferences,errors,cli-bridge,url-safety,prompt-utils,tool-helpers}.mjs` | 公共底座基元 | 配置校验与统一环境变量解析（复用 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS`）、2 个非敏参数本地持久化、`rolePreset`/布局偏好存储（禁分队字段）、统一错误信封、`cliBridge` 公开复用、HTML 清洗与 UTF-8 16 KiB 安全裁剪 |
-| `src/domains/overview/` | 总览业务域（5 模块） | `api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`：聚合顶部 7 路并发待办、三大进展板（含分路超时降级与 Last-Request-Wins 去抖）、`/summary`、`/itsm/open-url` 与 `forge_workbench_todo_summary` |
-| `src/domains/requirement/` | 需求业务域（6 模块，二期标准样板） | `api.mjs` / `links.mjs` / `prompts.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`：封装我的需求/故事列表、RMP 文档检索与大纲正文读取、4 类需求/故事提示词模板、`/requirements` & `/rmp/*` 路由与 5 个只读模型工具 |
+| `src/tools.mjs` / `portal-links.mjs` / `prompt-builder.mjs` | 顶层域能力注册聚合 | 分别聚合各 `src/domains/<domain>/{tools,links,prompts}.mjs`，向外保持统一工具名（12 个）、外链生成器（经 `shared/url-safety.mjs`）与提示词入口 |
+| `src/shared/session-runtime.mjs` | 核心运行时与会话状态轴（P2） | 唯一持有配置、端点诊断、IAM 无参 `getAccessToken()` 解析、`myProfile` 轻量化投影缓存、`brand-profile` 客户端缓存、`AbortController` 跟踪、偏好读写（含 `activeTeamId` 与 `resolveActiveTeam`）及变更/卸载钩子的核心模块；绝不反向导入任何 `domains/*` |
+| `src/shared/brand-profile.mjs` | 企业文档品牌档案客户端 | 消费 `GET /aic/api/workbench/doc-brand-profile`，校验 PNG 魔数与 `sha256`（<=512 KiB），按端点缓存并支持 `uiLabels` 动态标签，向 `bootstrap` 下发非二进制 `brand` 摘要（失败静默降级至中性默认值） |
+| `src/shared/dop-client.mjs` | DOP 域通用裸头客户端 | 封装 `/uam\|asd\|ppm\|bpm\|odo\|tmp/api/**` 通用 `requestDop()` 与 `myProfile` 白名单投影：注入裸 `Authorization` 头（无 `Bearer `）、投影轻量化 `teams`（剥离 `roles`/`permissions`）并推导 `defaultTeamId`、处理 HTTP `403 Access Denied` 刷新重试 1 次、拦截 HTML/JSON 漂移 |
+| `src/shared/rmp-sso.mjs` | RDP 域 SSO 与通用客户端 | 面向 `/rdp/vpgatway/**`：调用 `/sso` 取 302 `_tk` 并按用户隔离缓存（TTL ≤ 11.5h）、注入 `Authorization: Bearer <_tk>`、支持 `x-www-form-urlencoded` 传参、`401` 重换 1 次，并暴露 `request()` 供新域扩展 |
+| `src/shared/{config,runtime-config,preferences,errors,cli-bridge,url-safety,prompt-utils,tool-helpers}.mjs` | 公共底座基元 | 配置校验与统一环境变量解析（复用 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS`，支持 `ekb` 与 `HELUO_EKB_*` 双轨注入）、2 个非敏参数本地持久化、`rolePreset`/布局/分队（`activeTeamId`）偏好存储（仍拒 `squadId`/`activeSquadId`/`teamId`）、统一错误信封、`cliBridge` 公开复用、HTML 清洗与 UTF-8 16 KiB 安全裁剪 |
+| `src/domains/overview/` | 总览业务域（5 模块） | `api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`：聚合顶部 7 路并发待办、三大进展板（含需求 `inProgress` 与 5 阶段直跳 `/dop/asd/listmode`、其余无跳转 KPI 返回空串、分路超时降级与 Last-Request-Wins 去抖）、`/summary`、`/itsm/open-url` 与 `forge_workbench_todo_summary` |
+| `src/domains/requirement/` | 需求业务域（核心子模块 + `skills/req-clarify/` + `assets/templates/`） | `api.mjs` / `kb-api.mjs` / `attachment-stage.mjs` / `doc-inspector.mjs` / `template-store.mjs` / `ooxml.mjs` / `doc-renderer.mjs` / `deliverable.mjs` / `req-clarify-skill.mjs` / `links.mjs` / `prompts.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`：封装我的需求/故事列表、RDP 文档检索与大纲正文读取、知识库 EKB/代理双轨检索、DOP 需求附件暂存、`.docx`/`.pdf` 分章节解析与内嵌图隔离抽取、固定语义模板与脱敏 `.ooxml-shell.json` 壳 + 品牌档案渲染（支持 `stage: 'append' \| 'render'` 与 `draftId` 分段草稿累加）及产物校验登记、5 类提示词模板（含 `req.clarify.start`）、`/requirements*` & `/rmp/*` & `/templates` & `/deliverables/:deliveryId/download` 路由与 11 个需求域模型工具（9 只读 + 1 确定性渲染 + 1 交付校验，详情见 [CORP-DSH-DESIGN-028A](forge-devops-workbench-req-clarify.md)） |
 
 ## 5. 接口与配置
 
@@ -94,6 +95,7 @@
 | `apiBaseUrl` | `string` | `""` | 是（启用时） | 企业 DOP 服务基准地址（示例占位 `https://dop.corp.example`，同时承载 DOP 与 `/rdp/vpgatway/**`）；按「本机连接配置覆写 > 插件配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT` > 安装期判定的网络区域入口」生效，四者皆无则 Fail-Closed 不发起请求 |
 | `authMode` | `'iam'` | `'iam'` | 否 | 统一企业认证模式：固定为 `'iam'`（自动复用 `@heluo/forge-core-iam` 会话），拒绝 `credential`/`mock` 模式 |
 | `requestTimeoutMs` | `number` | `10000` | 否 | 单次上游 HTTP API 请求上限毫秒数（1,000–60,000），可复用 `FORGE_DEVOPS_TIMEOUT_MS` 覆盖 |
+| `ekb` | `object` | `undefined` | 否 | 可选非敏知识库直连配置（含 `tenantId`、`appId`、`userId`、`requirementKbIds`、`architectureKbIds`、`ipPort`、`minScore`）；也可通过 `HELUO_EKB_*` 环境变量在企业内网运行期注入 |
 
 视觉防混淆提示（非开关）：当 `apiBaseUrl` 主机为 `127.0.0.1` 或 `localhost` 时，`/bootstrap` 响应向前端透出 `isLoopbackEndpoint: true`，UI 顶栏据此渲染只读徽标「当前连接本地联调端点」，不改变插件任何数据请求逻辑。
 
@@ -105,7 +107,7 @@
 
 所有前端请求均由 `client.js` 发往同源 `/api/forge-devops-workbench/*` 端点并强制携带自定义防 CSRF 请求头 `x-forge-workbench-request: 1`：
 
-- `GET /api/forge-devops-workbench/bootstrap`：返回裁剪投影后的个人非敏档案（`loginCode`、`name`、`dashboardId`、`simulating`、角色摘要）、个人定制偏好、当前鉴权状态与 `isLoopbackEndpoint` 提示标识。
+- `GET /api/forge-devops-workbench/bootstrap`：返回裁剪投影后的个人非敏档案（`loginCode`、`name`、`dashboardId`、`simulating`、轻量化 `teams` 数组及 `defaultTeamId`）、解析出的 `activeTeam`、个人定制偏好（含 `activeTeamId`）、非二进制品牌摘要 `brand`（含 `orgShortName`、`uiLabels` 与 `hasLogoPng`，供前端 `brandStore` 实时刷新平台称呼）、当前鉴权状态与 `isLoopbackEndpoint` 提示标识。
 - `GET /api/forge-devops-workbench/config` & `PUT /api/forge-devops-workbench/config`：读取、可视化修改并持久化非敏感连接配置（`apiBaseUrl`、`requestTimeoutMs`）及来源诊断（`configSource`/`inheritedEnvKey`/`networkZone`），支持 `{ resetToDefault: true }` 清除覆写、回退至插件配置、环境变量或网络区域入口并即时重载内存客户端与缓存。`configSource` 取 `local-override`、`plugin-config`、`env`、`network-zone` 或 `unconfigured`；`networkZone` 回报底座公布的区域，区域未判定或记录不可信时为空。
 - `GET /api/forge-devops-workbench/itsm/open-url?wjbiid=<id>`：向DOP `/odo/api/online/process/url` 换取单条 ITSM 工单实时免密链接（经 `sanitizePortalUrl` 过滤），失败时安全回退模板 URL。
 - `GET /api/forge-devops-workbench/summary?reqView=manager|business&implView=responsible|participate|creator&projView=responsible|participant&refresh=0|1`：在 Host 并发调 7 路待办与 5 路进展板 API 并聚合返回（含三大进展板各数字与阶段节点的可点击 `links` 映射）；单路超时时在 `partialErrors` 标记局部失败而不崩溃整页。
@@ -129,6 +131,8 @@ export interface WorkbenchTabRegistration {
 ```
 
 ### 5.2 二期领域页签扩展与多人协作约定
+
+> 注：需求域多轮澄清、知识库 RAG 语义检索、DOP 附件与模板母版拉取及对话流 Word 交付卡片的专项详细设计见 [需求多轮澄清与文档交付详细设计](forge-devops-workbench-req-clarify.md)（`CORP-DSH-DESIGN-028A`）。
 
 面向后续新增「项目」「研发」「效能」「测试」四大领域页签的并行开发，所有扩展工作统一遵守以下模块化边界、命名规范与准入顺序：
 
@@ -160,8 +164,9 @@ export interface WorkbenchTabRegistration {
 | 项 | 处理方式 | 生命周期 | 失败时 |
 |---|---|---|---|
 | 凭据与 RMP `_tk` 会话 | DOP 令牌唯一由 `@heluo/forge-core-iam`（`ctx.iam`）托管；RMP `_tk` 由 `src/shared/rmp-sso.mjs` 仅在 Host 内存按当前用户标识缓存（上限 11.5h，切换账号/登出即清空），绝不落盘或下发给 `client.js` | 随 IAM 会话刷新、登出清理或 `_tk` 过期自动重换 | 返回 `UNAUTHORIZED` / `UPSTREAM_AUTH_DENIED` / `RMP_SSO_EXCHANGE_FAILED` 引导重登，不伪造数据 |
-| `myProfile` 与业务上下文 | 4.77 MB 全量 `myProfile` 仅在 Host 端流式/内存解析并按白名单字段裁剪投影（只留 ~1 KiB 非敏基础字段），原始全量体随解析立即释放 | 请求级与短内存会话缓存（账号切换失效） | 解析异常触发明确降级错误，不向前端传递未裁剪大对象 |
-| 用户定制偏好数据 | 通过 `src/shared/preferences.mjs` 写入独立配置表，仅存 `rolePreset` 与看板/页签排序/显隐开关 | 用户主动调整覆盖；卸载可清理或保留配置 | 读失败回退默认布局；写失败保留当前状态并显式提示 |
+| `myProfile` 与业务上下文 | 4.77 MB 全量 `myProfile` 仅在 Host 端内存解析并按白名单字段裁剪投影（保留轻量化 `teams` 最多 100 项，彻底剔除 `roles`/`permissions`），原始全量体随解析立即释放 | 请求级与短内存会话缓存（账号切换失效） | 解析异常触发明确降级错误，不向前端传递未裁剪大对象 |
+| 企业文档品牌档案 | `src/shared/brand-profile.mjs` 消费 `/aic/api/workbench/doc-brand-profile`，校验 PNG SHA-256，向浏览器仅暴露文本摘要 `brand`（不含 Base64/二进制字节） | 按端点缓存 10 分钟（配置切换/销毁清空） | 失败或校验失败静默降级为中性默认值，不阻塞工作台或文档渲染 |
+| 用户定制偏好数据 | 通过 `src/shared/preferences.mjs` 写入独立配置表，存储 `rolePreset`、看板/页签排序与显隐开关及所选分队 `activeTeamId` | 用户主动调整覆盖；卸载可清理或保留配置 | 读失败回退默认布局；写失败保留当前状态并显式提示 |
 | 运行与安全日志 | 只记录 `requestId`、逻辑路由名、HTTP 状态码与耗时；严禁打印 `Authorization` 头、`_tk`、Cookie、RMP 文档正文与宿主机路径 | 沿用宿主审计与日志轮转策略 | 日志失败按策略告警但不泄露敏感字段 |
 
 ## 7. 流程
@@ -247,8 +252,8 @@ flowchart TD
 
 ## 实现与验证记录
 
-**实现边界**：`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）一期 MVP 已实现并完成内部结构分层收口（`src/shared/` 11 个基础设施模块 + `src/domains/{overview,requirement}/` 业务域隔离 + `client.js` 单文件 `// §5.5` 与 `// §6.1`–`// §6.6` `DOMAIN_VIEW_RENDERERS` 视图注册表），提供顶部 7 路待办与三大进展板聚合、「需求」页签（我的需求/故事、RMP 文档检索与大纲正文澄清、四类提示词二次确认写入草稿箱）、6 个 `forge_workbench_*` 只读模型工具、三层内网切换配置热更新与纯 IAM 无参取票认证；插件本体零内置 Mock、零测试夹具、零分队开关。
+**实现边界**：`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）已完成当前阶段架构收口与需求多轮澄清及文档交付能力建设（`src/shared/` 基础设施 + `brand-profile.mjs` 企业品牌与 `uiLabels` 动态配置 + `src/domains/{overview,requirement}/` 分域隔离 + `doc-inspector.mjs` 只读文档解析与内嵌图抽取 + `doc-renderer.mjs` 分段草稿累加与确定性渲染 + 随包 `skills/req-clarify/` 与 2 份业务需求 `.template.json` / 22-part 脱敏 `.ooxml-shell.json` 模板壳 + `client.js` 单文件 `// §5.5` 与 `// §6.1`–`// §6.7` 注册表），提供顶部 7 路待办、轻量化分队下拉框（`wb-team-select`）与三大进展板（仅有效链接启用 `.heluo-wb-clickable:hover`，无跳转指标静态展示）、「需求」页签（单入口「需求澄清与编写」极简弹窗、我的需求/故事、RDP 文档检索与大纲正文读取、5 类提示词确认写入草稿箱与 `turnTail` Word 交付卡片）、12 个 `forge_workbench_*` 工具（10 只读 + 1 确定性渲染 + 1 交付校验登记，支持 EKB/代理双轨检索、环境变量注入与 `.docx`/`.pdf` 内嵌图识别联动）、三层内网切换配置热更新与纯 IAM 无参取票认证；插件本体零内置 Mock、零测试夹具，且对外 UI 文案统一采用 `DOP`/`RDP`（支持品牌接口 `uiLabels` 覆盖）。
 
-**本地离线与隔离闭环测试**：包内单元测试/结构守卫（含 `test/service-structure.test.mjs` 与 `test/client-structure.test.mjs` 变异破坏验证）及进程外独立挡板测试 `tests/probe-mock-dop-server.test.mjs` 均已纳入本地回归验证；受控文档、版本规则与包体闭包/tarball 审计均通过。此前在隔离临时 `DSH_HOME`（候选 Web 宿主 + 外网挡板 + 外网推理模型）走通真浏览器全链路 E2E 闭环（零控制台与页面报错）。
+**本地离线与隔离闭环测试**：包内单元测试与结构守卫（含 `test/service-structure.test.mjs` 与 `test/client-structure.test.mjs` 变异破坏验证、TopBar 分队选择、悬停收敛、动态 `brandStore`、工作台 5 秒自消 `notice` 门禁、OOXML 动态目录重建、三类原生图示渲染、`doc-renderer` 分段草稿累加与并发互斥状态机以及 `doc-inspector` `.docx`/`.pdf` 分章节解析与内嵌图隔离抽取和安全拒收边界）及进程外独立挡板测试 `tests/probe-mock-dop-server.test.mjs` 均已纳入本地回归；同时已通过 `scripts/probe/run-req-clarify-eval.mjs` 完成 5 场景离线评分校验与基于 OpenCode Go `deepseek-v4.1-flash` 的实机多轮澄清评测（配合隔离临时 `DSH_HOME` Web 宿主全链路闭环证据）。
 
-**未验证项**：[.dsh-version](../../../.dsh-version) 目标基线版本实机联调、内网企业 DOP/RMP 真实服务接口与 `/sso` `<SSO token>` 同源性、Windows/银河麒麟/UOS 双端生产打包与布局实测均未执行，不以离线挡板或隔离候选结果代替基线实机与企业生产验收。
+**未验证项**：[.dsh-version](../../../.dsh-version) 目标基线版本实机联调、内网企业 DOP/RDP/知识库/AIC 品牌接口真实服务联调与 `/sso` `<SSO token>` 同源性、Windows/银河麒麟/UOS 双端生产打包与布局实测均未执行，不以离线挡板或本机隔离环境代替内网生产验收。

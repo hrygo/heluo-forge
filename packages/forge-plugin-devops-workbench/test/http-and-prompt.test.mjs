@@ -58,6 +58,7 @@ test('prompt-builder: builds all 4 phase-1 prompts and enforces 2000-char / 16 K
   assert.deepEqual(p2.meta.emptySections, ['1.1 空白章节']);
   assert.ok(p2.prompt.includes('已安全截断'));
   assert.ok(p2.prompt.includes('nodata'));
+  assert.ok(p2.prompt.includes('RDP 章节'));
   assert.ok(p2.prompt.includes('ask_user_question'));
   assert.ok(p2.prompt.includes('forge_workbench_rmp_outline_read'));
 
@@ -139,10 +140,19 @@ test('portal-links: builds safe http/https URLs aligned with internal DOP routes
   assert.equal(links.bizFlowUrl('', ''), 'http://127.0.0.1:5610/dop/asd/dashboard');
   assert.equal(links.todoCenterUrl(), 'http://127.0.0.1:5610/dop/asd/dashboard');
 
-  // 需求进展板：仅 5 个进行中阶段可点，inOperation 映射为 in_operation，视角切分 managerUserId / businessOwnerUserId
+  // 需求进展板：进行中总览与 5 个进行中阶段可点，总览按视角切分 managerUserId / businessOwnerUserId；其余 KPI 不可点
   assert.equal(links.boardLink('requirement', 'total', 'manager', { loginCode: '000001' }), '');
   assert.equal(links.boardLink('requirement', 'abnormal', 'manager', { loginCode: '000001' }), '');
-  assert.equal(links.boardLink('requirement', 'inProgress', 'manager', { loginCode: '000001' }), '');
+  assert.equal(links.boardLink('requirement', 'avgAccept', 'manager', { loginCode: '000001' }), '');
+  assert.equal(links.boardLink('requirement', 'avgAnalyze', 'manager', { loginCode: '000001' }), '');
+  assert.equal(
+    links.boardLink('requirement', 'inProgress', 'manager', { loginCode: '000001' }),
+    'http://127.0.0.1:5610/dop/asd/listmode?from=dashboard&managerUserId=000001',
+  );
+  assert.equal(
+    links.boardLink('requirement', 'inProgress', 'business', { loginCode: '000001' }),
+    'http://127.0.0.1:5610/dop/asd/listmode?from=dashboard&businessOwnerUserId=000001',
+  );
   assert.equal(
     links.boardLink('requirement', 'inOperation', 'manager', { loginCode: '000001' }),
     'http://127.0.0.1:5610/dop/asd/listmode?stageId=in_operation&from=dashboard&managerUserId=000001',

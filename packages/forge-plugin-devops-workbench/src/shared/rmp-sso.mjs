@@ -9,11 +9,83 @@
  *   4. getOutlineTree / selectArtInfo 强制发送 application/x-www-form-urlencoded 表单；
  *   5. 任何 RMP 接口返回 HTTP 401（含空响应体）时立即失效缓存并重换 _tk 重试至多 1 次。
  */
+import { Buffer } from 'node:buffer';
 import { ERROR_CODES, WorkbenchError } from './errors.mjs';
 
 export const DEFAULT_RMP_TK_TTL_MS = 11.5 * 60 * 60 * 1000;
 const MAX_RMP_TK_TTL_MS = 11.5 * 60 * 60 * 1000;
+const DEFAULT_BINARY_MAX_BYTES = 20 * 1024 * 1024;
+const MAX_BINARY_TIMEOUT_MS = 60000;
 const HTML_BODY_RE = /^\s*(?:<!doctype\s+html|<html\b)/iu;
+
+async function readBoundedBinary(response, { maxBytes, upstream, requestId }) {
+  const rawLength = Number(response.headers?.get?.('content-length'));
+  if (Number.isFinite(rawLength) && rawLength > maxBytes) {
+    try {
+      await response.body?.cancel?.();
+    } catch {
+      // ignore
+    }
+    throw new WorkbenchError(
+      ERROR_CODES.PAYLOAD_TOO_LARGE,
+      `文件大小（${rawLength} 字节）超出安全上限（${maxBytes} 字节）`,
+      { httpStatus: 413, upstream, retryable: false, requestId },
+    );
+  }
+  const ctype = String(response.headers?.get?.('content-type') ?? '').toLowerCase();
+  if (ctype.includes('text/html')) {
+    throw new WorkbenchError(ERROR_CODES.UPSTREAM_SCHEMA_DRIFT, undefined, { upstream, requestId });
+  }
+  const chunks = [];
+  let total = 0;
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        throw new WorkbenchError(
+          ERROR_CODES.PAYLOAD_TOO_LARGE,
+          `下载流体积超出安全上限（${maxBytes} 字节）`,
+          { httpStatus: 413, upstream, retryable: false, requestId },
+        );
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+  } else {
+    const ab = await response.arrayBuffer();
+    if (ab.byteLength > maxBytes) {
+      throw new WorkbenchError(
+        ERROR_CODES.PAYLOAD_TOO_LARGE,
+        `文件大小（${ab.byteLength} 字节）超出安全上限（${maxBytes} 字节）`,
+        { httpStatus: 413, upstream, retryable: false, requestId },
+      );
+    }
+    chunks.push(Buffer.from(ab));
+    total = ab.byteLength;
+  }
+  const buffer = Buffer.concat(chunks, total);
+  if (ctype === '' || ctype.includes('text/plain')) {
+    const headText = buffer.subarray(0, 256).toString('utf8');
+    if (HTML_BODY_RE.test(headText)) {
+      throw new WorkbenchError(ERROR_CODES.UPSTREAM_SCHEMA_DRIFT, undefined, { upstream, requestId });
+    }
+  }
+  return {
+    buffer,
+    contentType: response.headers?.get?.('content-type') ?? 'application/octet-stream',
+    contentDisposition: response.headers?.get?.('content-disposition') ?? '',
+    byteSize: buffer.length,
+    httpStatus: response.status,
+  };
+}
 
 function buildUrl(baseUrl, path, query) {
   const url = new URL(`${baseUrl}${path}`);
@@ -412,10 +484,139 @@ export function createRmpClient(options) {
     }
   }
 
+  async function requestRmpBinary({
+    method = 'GET',
+    path,
+    query = null,
+    sessionKey = 'default',
+    signal,
+    routeKey = path,
+    requestId = '',
+    maxBytes = DEFAULT_BINARY_MAX_BYTES,
+    timeoutMs,
+  }) {
+    if (!apiBaseUrl) {
+      throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, undefined, { upstream: 'rmp-api', requestId });
+    }
+    const effectiveTimeoutMs = Math.min(
+      MAX_BINARY_TIMEOUT_MS,
+      Math.max(1000, Number.isFinite(timeoutMs) ? timeoutMs : Math.max(requestTimeoutMs, 30000)),
+    );
+
+    let attempt = 0;
+    while (attempt < 2) {
+      const tk = await exchangeTk({ sessionKey, forceRefresh: attempt > 0, signal, requestId });
+      const url = buildUrl(apiBaseUrl, path, query);
+      const linked = linkAbortSignals(signal, effectiveTimeoutMs);
+      let response;
+      try {
+        response = await fetchImpl(url, {
+          method,
+          headers: { authorization: `Bearer ${tk}`, accept: '*/*' },
+          redirect: 'manual',
+          signal: linked.signal,
+        });
+      } catch (err) {
+        linked.cleanup();
+        if (linked.wasOuterAborted()) {
+          throw new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, '请求已被调用方取消', {
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+            cause: err,
+          });
+        }
+        throw new WorkbenchError(
+          ERROR_CODES.UNAVAILABLE,
+          linked.wasTimedOut() ? `RMP 文件下载超时（${routeKey}）` : `RMP 文件下载连接失败（${routeKey}）`,
+          { upstream: 'rmp-api', retryable: true, requestId, cause: err },
+        );
+      }
+
+      try {
+        if (response.status >= 300 && response.status < 400) {
+          throw new WorkbenchError(ERROR_CODES.UPSTREAM_SCHEMA_DRIFT, 'RMP 接口返回非预期重定向，已阻断转发票据', {
+            httpStatus: 502,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          });
+        }
+        if (response.status === 401) {
+          clearCache(sessionKey);
+          if (attempt === 0) {
+            logger?.('workbench.rmp.token_expired_retry', { routeKey, requestId });
+            attempt += 1;
+            continue;
+          }
+          throw new WorkbenchError(ERROR_CODES.RMP_SSO_EXCHANGE_FAILED, undefined, {
+            httpStatus: 401,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          });
+        }
+        if (response.status === 403) {
+          throw new WorkbenchError(ERROR_CODES.FORBIDDEN, undefined, {
+            httpStatus: 403,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          });
+        }
+        if (response.status === 404) {
+          throw new WorkbenchError(ERROR_CODES.ITEM_NOT_FOUND, undefined, {
+            httpStatus: 404,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          });
+        }
+        if (response.status === 400) {
+          throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `RMP 请求参数被拒绝（HTTP 400）`, {
+            httpStatus: 400,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          });
+        }
+        if (response.status === 429) {
+          throw new WorkbenchError(ERROR_CODES.RATE_LIMITED, undefined, {
+            httpStatus: 429,
+            upstream: 'rmp-api',
+            retryable: true,
+            retryAfterSec: parseRetryAfter(response.headers),
+            requestId,
+          });
+        }
+        if (response.status >= 500) {
+          throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, `RMP 上游返回 HTTP ${response.status}（${routeKey}）`, {
+            httpStatus: 503,
+            upstream: 'rmp-api',
+            retryable: true,
+            requestId,
+          });
+        }
+        if (!response.ok) {
+          throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, `RMP 返回异常状态 HTTP ${response.status}`, {
+            httpStatus: response.status,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          });
+        }
+        return await readBoundedBinary(response, { maxBytes, upstream: 'rmp-api', requestId });
+      } finally {
+        linked.cleanup();
+      }
+    }
+  }
+
   return Object.freeze({
     clearCache,
     exchangeTk,
     request: requestRmp,
+    requestBinary: requestRmpBinary,
 
     listAllTodoTask({ sessionKey = 'default', userName = '', currentPage = 1, numPerPage = 20, signal, requestId } = {}) {
       return requestRmp({
@@ -554,6 +755,100 @@ export function createRmpClient(options) {
         query: { entityid, iid: cleanIid, emptyContent },
         sessionKey,
         routeKey: 'rmp.getTabContent',
+        signal,
+        requestId,
+      });
+    },
+
+    listPageByDocVer({
+      sessionKey = 'default',
+      docName = '',
+      docType = '',
+      systemId = '',
+      demandManager = '',
+      knowledgeBaseStatus = '',
+      folderIds = '',
+      inamerole = '',
+      isnew = '',
+      rang = '',
+      currentPage = 1,
+      numPerPage = 20,
+      signal,
+      requestId,
+    } = {}) {
+      const formBody = {
+        currentPage: String(currentPage),
+        numPerPage: String(numPerPage),
+      };
+      const optionalFields = {
+        docName,
+        docType,
+        systemId,
+        demandManager,
+        knowledgeBaseStatus,
+        folderIds,
+        inamerole,
+        isnew,
+        rang,
+      };
+      for (const [k, v] of Object.entries(optionalFields)) {
+        if (v === undefined || v === null) continue;
+        const clean = String(v).trim();
+        if (clean !== '') formBody[k] = clean;
+      }
+      return requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/rms/newService/listPageByDocVer',
+        formBody,
+        sessionKey,
+        routeKey: 'rmp.listPageByDocVer',
+        signal,
+        requestId,
+      });
+    },
+
+    queryPageData({
+      sessionKey = 'default',
+      entityid,
+      reqCode = '',
+      currentPage = 1,
+      numPerPage = 20,
+      signal,
+      requestId,
+    } = {}) {
+      const cleanEntityId = String(entityid ?? '').trim();
+      if (cleanEntityId === '') {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少 RMP 实体标识 entityid', { requestId });
+      }
+      return requestRmp({
+        method: 'POST',
+        path: '/rdp/vpgatway/vrmprovider/api/all/pageData',
+        query: {
+          entityid: cleanEntityId,
+          reqCode: String(reqCode ?? '').trim(),
+          currentPage: String(currentPage),
+          numPerPage: String(numPerPage),
+        },
+        jsonBody: {},
+        sessionKey,
+        routeKey: 'rmp.queryPageData',
+        signal,
+        requestId,
+      });
+    },
+
+    downloadDoc({ sessionKey = 'default', docId, maxBytes, signal, requestId } = {}) {
+      const cleanDocId = String(docId ?? '').trim();
+      if (cleanDocId === '') {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少 RMP 文档标识 docId', { requestId });
+      }
+      return requestRmpBinary({
+        method: 'GET',
+        path: '/rdp/vpgatway/vrmprovider/rms/api/downloadDoc',
+        query: { docId: cleanDocId },
+        sessionKey,
+        maxBytes,
+        routeKey: 'rmp.downloadDoc',
         signal,
         requestId,
       });

@@ -67,9 +67,9 @@
   "teams": [
     {
       "asd": true,
-      "belongTo": false,
+      "belongTo": true,
       "id": "team-mock-001",
-      "name": "示例部门5",
+      "name": "示例分队1（研发一组）",
       "parent": {
         "id": "group-mock-001",
         "internalRelease": 0,
@@ -84,7 +84,7 @@
         }
       },
       "pcm": true,
-      "preferred": false,
+      "preferred": true,
       "promote": 1,
       "roles": [
         {
@@ -116,8 +116,8 @@
     {
       "asd": false,
       "belongTo": false,
-      "id": "team-mock-001",
-      "name": "示例部门7",
+      "id": "team-mock-002",
+      "name": "示例分队2（开发二组）",
       "parent": {
         "id": "group-mock-001",
         "internalRelease": 0,
