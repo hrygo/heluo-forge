@@ -174,11 +174,11 @@ export const ENTERPRISE_CONFIG = Object.freeze({
     owner: null,
     keys: {
       HELUO_NETWORK_ZONE_DEV_DOP: {
-        field: 'zones.dev.dop', sensitivity: 'private', kind: 'url', required: false,
+        field: 'networkZones.dev', sensitivity: 'private', kind: 'url', required: false,
         description: '开发测试网的 DOP 入口，只接受 http(s) origin；安装器在安装时把两个入口各探测一次，按应答的一方判定所在网络',
       },
       HELUO_NETWORK_ZONE_OFFICE_DOP: {
-        field: 'zones.office.dop', sensitivity: 'private', kind: 'url', required: false,
+        field: 'networkZones.office', sensitivity: 'private', kind: 'url', required: false,
         description: '办公网的 DOP 入口，约束同上；两个入口须同时给出且不同，都不给时包内没有判定规则，安装器不做网络判定',
       },
     },

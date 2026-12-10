@@ -18,6 +18,8 @@ import {
   CLIENT_SECRET_SCHEMA,
   ENGINEERING_INSTALL_RECORD_FILE,
   ENGINEERING_PACKAGE,
+  ENTERPRISE_CONFIG_FILE,
+  PROFILE_ENTERPRISE_CONFIG_FILE,
   METADATA_FILE,
   NETWORK_ZONE_RECORD_FILE,
   NETWORK_ZONE_IDS,
@@ -4642,12 +4644,17 @@ const ZONE_DEV = 'http://devops.corp.example';
 const ZONE_OFFICE = 'http://devopsbg.corp.example';
 const ZONE_ENTRIES = { dev: ZONE_DEV, office: ZONE_OFFICE };
 
+/** 员工包里带两个网络入口的统一配置文件；`mutate` 改写整个文件，`digest` 换掉摘要清单里它的那一行。 */
 function writeNetworkZoneRules(packageRoot, { mutate, digest, sums = true } = {}) {
-  const raw = { schema: 'heluo-network-zones/1', zones: [{ id: 'dev', dop: ZONE_DEV }, { id: 'office', dop: ZONE_OFFICE }] };
+  const raw = {
+    schema: 'heluo-enterprise-config/1',
+    config: { iam: { authMode: 'confidential', issuer: 'https://iam.corp.example' } },
+    install: { networkZones: { dev: ZONE_DEV, office: ZONE_OFFICE } },
+  };
   if (mutate !== undefined) mutate(raw);
-  const path = join(packageRoot, 'network-zones.json');
+  const path = join(packageRoot, ENTERPRISE_CONFIG_FILE);
   writeFileSync(path, JSON.stringify(raw));
-  if (sums) writeFileSync(join(packageRoot, 'SHA256SUMS'), `${digest ?? sha256File(path)}  network-zones.json\n`);
+  if (sums) writeFileSync(join(packageRoot, 'SHA256SUMS'), `${digest ?? sha256File(path)}  ${ENTERPRISE_CONFIG_FILE}\n`);
   return path;
 }
 
@@ -4666,32 +4673,38 @@ function zoneFetch({ [ZONE_DEV]: dev = 503, [ZONE_OFFICE]: office = 503 } = {}) 
 const refused = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
 const unresolved = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
 
-test('network zone: rules count only when the package sums vouch for them and each zone names a distinct origin', (t) => {
+test('network zone: rules count only when the package sums vouch for the file and each zone names a distinct origin', (t) => {
   const root = tempRoot(t);
   assert.equal(readNetworkZoneRules(root), null, '没有规则的包保持原有行为');
   assert.equal(readNetworkZoneRules(''), null);
-  writeNetworkZoneRules(root);
-  assert.deepEqual(readNetworkZoneRules(root), { entries: ZONE_ENTRIES });
-
   let sequence = 0;
-  const reason = (options) => {
+  const withRules = (options) => {
     const directory = join(root, `rules-${sequence++}`);
     mkdirSync(directory, { recursive: true });
     writeNetworkZoneRules(directory, options);
-    return readNetworkZoneRules(directory).reason;
+    return directory;
   };
+  const reason = (options) => readNetworkZoneRules(withRules(options)).reason;
+  writeNetworkZoneRules(root);
+  assert.deepEqual(readNetworkZoneRules(root), { entries: ZONE_ENTRIES });
+  // 可信的文件里没有入口，就是没有规则：不判定，也不报无效。
+  for (const without of [(raw) => { delete raw.install; }, (raw) => { delete raw.install.networkZones; }]) {
+    assert.equal(readNetworkZoneRules(withRules({ mutate: without })), null);
+  }
+
   assert.equal(reason({ digest: HEX('0') }), 'digest-mismatch');
   assert.equal(reason({ sums: false }), 'sums-missing');
-  assert.equal(reason({ mutate: (raw) => { raw.zones.pop(); } }), 'invalid');
-  assert.equal(reason({ mutate: (raw) => { raw.schema = 'heluo-network-zones/2'; } }), 'invalid');
-  assert.equal(reason({ mutate: (raw) => { raw.zones[1].dop = raw.zones[0].dop; } }), 'invalid', '两个区域同一个入口无法区分');
-  assert.equal(reason({ mutate: (raw) => { raw.zones[1].id = 'lab'; } }), 'invalid');
-  assert.equal(reason({ mutate: (raw) => { raw.zones[1].id = 'dev'; } }), 'invalid', '区域重复');
+  assert.equal(reason({ mutate: (raw) => { delete raw.install.networkZones.office; } }), 'invalid', '只有一个入口永远判不出来');
+  assert.equal(reason({ mutate: (raw) => { raw.schema = 'heluo-enterprise-config/2'; } }), 'invalid');
+  assert.equal(reason({ mutate: (raw) => { raw.install.networkZones.office = raw.install.networkZones.dev; } }), 'invalid', '两个区域同一个入口无法区分');
+  assert.equal(reason({ mutate: (raw) => { raw.install.networkZones = { dev: ZONE_DEV, lab: ZONE_OFFICE }; } }), 'invalid', '未知的区域');
+  assert.equal(reason({ mutate: (raw) => { raw.install.networkZones.lab = ZONE_OFFICE; } }), 'invalid', '多出的区域');
+  assert.equal(reason({ mutate: (raw) => { raw.install.networkZones = [{ id: 'dev', dop: ZONE_DEV }, { id: 'office', dop: ZONE_OFFICE }]; } }), 'invalid', '旧侧车文件的形态');
   // 内嵌凭据的地址用拼接构造：扫描器会把 `scheme://user:pass@host` 字面量当凭据。
   const withCredentials = ['http://', ['svc-user', 'svc-pass'].join(':'), '@devops.corp.example'].join('');
   for (const dop of ['https://devops.corp.example/dop', withCredentials, 'ftp://devops.corp.example',
     'devops.corp.example', 'http://devops.corp.example?x=1', 'http://devops.corp.example/#a', 42]) {
-    assert.equal(reason({ mutate: (raw) => { raw.zones[0].dop = dop; } }), 'invalid', String(dop));
+    assert.equal(reason({ mutate: (raw) => { raw.install.networkZones.dev = dop; } }), 'invalid', String(dop));
   }
 
   // 摘要对得上的链接也不算：规则必须是包内的普通文件。
@@ -4757,7 +4770,7 @@ test('network zone: a record matching the rules is reused without probing, and c
   const moved = join(root, 'moved');
   mkdirSync(moved, { recursive: true });
   const next = { dev: ZONE_DEV, office: 'http://dopbg.corp.example' };
-  writeNetworkZoneRules(moved, { mutate: (raw) => { raw.zones[1].dop = next.office; } });
+  writeNetworkZoneRules(moved, { mutate: (raw) => { raw.install.networkZones.office = next.office; } });
   const reprobeCalls = [];
   const reprobe = await planNetworkZone({
     profileDir, packageRoot: moved,
@@ -4811,6 +4824,96 @@ test('network zone: a package without rules behaves exactly as before', async (t
   assert.equal(Object.hasOwn(outcome.result, 'networkZone'), false);
   assert.deepEqual(network.calls, []);
   assert.equal(existsSync(join(fx.profileDir, NETWORK_ZONE_RECORD_FILE)), false);
+});
+
+test('enterprise config: an untrusted unified configuration file stops the install before anything is written, dry-run included', async (t) => {
+  const network = zoneFetch();
+  const fx = foundationFixture(t, { fetchImpl: network.fetchImpl });
+  const release = writeFoundationRelease(fx.root);
+  const cases = [
+    [{ digest: HEX('0') }, 'digest-mismatch'],
+    [{ sums: false }, 'sums-missing'],
+    [{ mutate: (raw) => { raw.schema = 'heluo-enterprise-config/2'; } }, 'invalid'],
+    [{ mutate: (raw) => { raw.config.iam = 'confidential'; } }, 'invalid'],
+    [{ mutate: (raw) => { raw.config.network = { dev: ZONE_DEV }; } }, 'invalid'],
+    [{ mutate: (raw) => { raw.install = []; } }, 'invalid'],
+  ];
+  for (const [index, [options, reason]] of cases.entries()) {
+    // Each case starts from no sums file at all: the previous case's must not vouch for this file.
+    rmSync(join(fx.root, 'SHA256SUMS'), { force: true });
+    writeNetworkZoneRules(fx.root, options);
+    for (const args of [[], ['--dry-run']]) {
+      const outcome = await fx.run(release, ...args);
+      assert.equal(outcome.code, 1, `case ${index} ${args}`);
+      assert.equal(outcome.result.error?.code, 'ENTERPRISE_CONFIG_INVALID', `case ${index} ${args}`);
+      // 回显说出文件名和原因，不带文件内容。
+      assert.match(outcome.result.error?.message ?? '', new RegExp(`${ENTERPRISE_CONFIG_FILE}：${reason}`), `case ${index} ${args}`);
+      assert.doesNotMatch(outcome.result.error?.message ?? '', /iam\.corp\.example/u);
+    }
+  }
+  // 摘要对得上的链接也不算：它必须是包内的普通文件。
+  const linked = join(fx.root, 'linked');
+  mkdirSync(linked, { recursive: true });
+  const path = writeNetworkZoneRules(linked);
+  const elsewhere = join(fx.root, 'elsewhere.json');
+  renameSync(path, elsewhere);
+  symlinkSync(elsewhere, path);
+  const viaLink = await fx.run(writeFoundationRelease(linked));
+  assert.equal(viaLink.result.error?.code, 'ENTERPRISE_CONFIG_INVALID');
+  assert.match(viaLink.result.error?.message ?? '', /not-regular-file/u);
+
+  assert.deepEqual(network.calls, [], '不可信的文件不拿来探测');
+  assert.equal(fx.packageCalls.length, 0, '文件不可信时不得安装任何插件');
+  assert.equal(existsSync(join(fx.profileDir, NETWORK_ZONE_RECORD_FILE)), false);
+  assert.equal(existsSync(join(fx.profileDir, PROFILE_ENTERPRISE_CONFIG_FILE)), false);
+});
+
+test('enterprise config: a successful install copies the file to the profile root byte for byte, and nothing else writes it', async (t) => {
+  const office = zoneFetch({ [ZONE_OFFICE]: 200 });
+  const fx = foundationFixture(t, { fetchImpl: office.fetchImpl });
+  const release = writeFoundationRelease(fx.root);
+  writeNetworkZoneRules(fx.root);
+  const source = readFileSync(join(fx.root, ENTERPRISE_CONFIG_FILE));
+  const target = join(fx.profileDir, PROFILE_ENTERPRISE_CONFIG_FILE);
+  const copied = `企业配置：已把统一配置文件复制到 profile 根目录（${PROFILE_ENTERPRISE_CONFIG_FILE}，0600）`;
+  const announced = 'dry-run：安装完成后会把包内的统一配置文件复制到 profile 根目录';
+
+  // 演练只预告，不写。
+  const rehearsal = await fx.run(release, '--dry-run');
+  assert.equal(rehearsal.code, 0, JSON.stringify(rehearsal.result));
+  assert.ok(rehearsal.lines.includes(announced), JSON.stringify(rehearsal.lines));
+  assert.equal(existsSync(target), false);
+
+  // 失败的安装不写：profile 的配置只来自装成了的那个包。
+  const failing = foundationFixture(t, { pnpmVersion: '0.0.1', fetchImpl: office.fetchImpl });
+  writeNetworkZoneRules(failing.root);
+  const failed = await failing.run(writeFoundationRelease(failing.root));
+  assert.equal(failed.result.error?.code, 'PNPM_VERSION_UNVERIFIED');
+  assert.equal(existsSync(join(failing.profileDir, PROFILE_ENTERPRISE_CONFIG_FILE)), false);
+
+  const first = await fx.run(release);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  assert.equal(first.result.status, 'installed');
+  assert.ok(first.lines.includes(copied), JSON.stringify(first.lines));
+  assert.deepEqual(readFileSync(target), source);
+  if (process.platform !== 'win32') assert.equal(statSync(target).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(fx.profileDir).filter((name) => name.startsWith(PROFILE_ENTERPRISE_CONFIG_FILE)), [PROFILE_ENTERPRISE_CONFIG_FILE], '不留临时文件');
+
+  // 已装好时重跑：包里的文件还是原样复制一遍，旧的那份被整体替换。
+  writeFileSync(target, 'stale');
+  const again = await fx.run(release);
+  assert.equal(again.result.status, 'already-installed');
+  assert.deepEqual(readFileSync(target), source);
+  assert.ok(again.lines.includes(copied));
+
+  // 换回不带该文件的包重装：演练不改动 profile，真安装清掉旧的那一份，运行期不会读到别的包的配置。
+  rmSync(join(fx.root, ENTERPRISE_CONFIG_FILE), { force: true });
+  const rehearsedWithout = await fx.run(release, '--dry-run');
+  assert.equal(rehearsedWithout.code, 0, JSON.stringify(rehearsedWithout.result));
+  assert.equal(existsSync(target), true, '演练不改动 profile');
+  const without = await fx.run(release);
+  assert.equal(without.code, 0, JSON.stringify(without.result));
+  assert.equal(existsSync(target), false);
 });
 
 test('network zone: dry-run reports the verdict and the real install records it once', async (t) => {
@@ -4891,22 +4994,23 @@ test('network zone: an undecidable verdict blocks before installing plugins and 
   assert.equal(badArg.result.error?.code, 'BAD_ARGUMENT');
 });
 
-test('network zone: broken rules block the install, and a verdict that cannot be written is not reported as recorded', async (t) => {
+test('network zone: invalid rules block the install, and a verdict that cannot be written is not reported as recorded', async (t) => {
   const network = zoneFetch();
   const broken = foundationFixture(t, { fetchImpl: network.fetchImpl });
-  writeNetworkZoneRules(broken.root, { digest: HEX('0') });
+  // 文件本身可信，两个区域却指向同一个入口：规则无效，判不出区域。
+  writeNetworkZoneRules(broken.root, { mutate: (raw) => { raw.install.networkZones.office = raw.install.networkZones.dev; } });
   const releaseBroken = writeFoundationRelease(broken.root);
   const blocked = await broken.run(releaseBroken);
   assert.equal(blocked.code, 1);
   assert.equal(blocked.result.error?.code, 'NETWORK_ZONE_RULES_INVALID');
-  assert.deepEqual(network.calls, [], '摘要不符的规则不拿来探测');
-  assert.equal(broken.packageCalls.length, 0, '规则不可信时不得安装任何插件');
+  assert.deepEqual(network.calls, [], '无效的规则不拿来探测');
+  assert.equal(broken.packageCalls.length, 0, '规则无效时不得安装任何插件');
 
-  // dry-run 对损坏规则仅告警并回报。
+  // dry-run 对无效规则仅告警并回报。
   const dryBroken = await broken.run(releaseBroken, '--dry-run');
   assert.equal(dryBroken.code, 0, JSON.stringify(dryBroken.result));
-  assert.deepEqual(dryBroken.result.networkZone, { zone: null, recorded: false, reason: 'digest-mismatch' });
-  assert.ok(dryBroken.warnings.includes('warn: network-zones.json 不可用（digest-mismatch），已忽略网络区域判定。'));
+  assert.deepEqual(dryBroken.result.networkZone, { zone: null, recorded: false, reason: 'invalid' });
+  assert.ok(dryBroken.warnings.includes(`warn: ${ENTERPRISE_CONFIG_FILE} 不可用（invalid），已忽略网络区域判定。`));
 
   const office = zoneFetch({ [ZONE_OFFICE]: 200 });
   const fx = foundationFixture(t, { fetchImpl: office.fetchImpl });

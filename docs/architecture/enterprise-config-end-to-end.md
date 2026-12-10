@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.1 |
+| 版本 | V0.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -133,7 +133,7 @@ flowchart LR
 <员工包>/
   employee-manifest.json          只记键名与密钥标志，不含取值
   SHA256SUMS
-  enterprise-config.json          非密钥配置，权限 0600
+  enterprise-config.json          非密钥配置，普通文件权限
   secrets/
     secrets-delivery.json         密钥清单
     <命名空间>-<字段>.txt          每个密钥一个加密文件，权限 0600
@@ -145,6 +145,7 @@ flowchart LR
 ```
 
 - `enterprise-config.json` 与 `secrets/` 都列入 `SHA256SUMS`。没有取值的命名空间与子项不写。
+- 包内的 `enterprise-config.json` 与其余包内文件权限相同。Linux 的 deb 以 root 安装它，运行桌面壳的账号必须读得到；复制到 profile 的那一份才是 `0600`。
 - 出包时自检：每个密钥取值的字节不出现在统一配置文件、任何补丁与 tarball 中。
 - 公版制品保持配置中性，由 `assertNeutralPatch` 校验。
 
@@ -152,11 +153,11 @@ flowchart LR
 
 安装器是随包交付的单文件脚本，只依赖 Node 的内置模块。命令行的员工直接运行它；桌面壳在首启时用自己的执行器调用同一个模块。
 
-1. 核对员工包：清单、摘要清单与每一个列出的文件。任何一处不符都停止，不写 profile。
+1. 核对员工包：清单、摘要清单与每一个列出的文件，`enterprise-config.json` 也在其中。任何一处不符都停止，不写 profile，`--dry-run` 同样停止；统一配置文件读不出、摘要不符或不成形时的错误码是 `ENTERPRISE_CONFIG_INVALID`。
 2. 安装企业底座与随包的扩展，校验实际装载的版本。
-3. 核对 `enterprise-config.json` 在 `SHA256SUMS` 里的那一行，再把它复制到 profile 根目录，文件名 `.heluo-enterprise-config.json`，权限 `0600`。
+3. 把核对过的 `enterprise-config.json` 原样复制到 profile 根目录，文件名 `.heluo-enterprise-config.json`，权限 `0600`；包里没有该文件时，清掉 profile 里旧的那一份。
 4. 按密钥清单逐条核对、解密，写入系统凭据库；每条写成功后删除对应的文件。任何一步失败都保留文件并以错误码中止，不留下半完成的状态。
-5. 读统一配置文件 `install` 段的两个网络入口，各探测一次，按应答的一方判定所在网络并写区域记录；再按各扩展声明的适用区域决定装不装。包里没有入口时不做判定。
+5. 读统一配置文件 `install` 段的两个网络入口，各探测一次，按应答的一方判定所在网络并写区域记录；再按各扩展声明的适用区域决定装不装。包里没有入口时不做判定；入口不合规时以 `NETWORK_ZONE_RULES_INVALID` 停止，`--dry-run` 只告警。
 6. 写安装记录。
 
 Linux 的 deb 包不内嵌密钥，由管理员在目标机上用预置命令逐条写入，命令格式见[企业配置声明与读取机制](enterprise-config.md) §7.3。

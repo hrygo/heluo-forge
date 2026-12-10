@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { readEmbeddedClientSecret, readNetworkZoneRules } from '../scripts/init-enterprise-plugin.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { COMPANION_DIRECTORY, COMPANION_MANIFEST_FILE, companionTarballName, parseCompanionManifest } from '../scripts/lib/companion-manifest.mjs';import test from 'node:test';
+import { ENTERPRISE_CONFIG_FILE, ENTERPRISE_CONFIG_SCHEMA, parseEnterpriseConfig } from '../scripts/lib/enterprise-config-file.mjs';
 
 import {
   addDesktopExtensions,
@@ -41,7 +42,27 @@ import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
 import { fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
-import { inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
+import { inspectEmployeePackage, readDesktopIamPolicy, readDesktopPresentation } from '../services/forge-desktop/src/first-run.mjs';
+
+/** The unified configuration file of a built package, parsed. */
+const enterpriseConfigOf = (output) => {
+  const parsed = parseEnterpriseConfig(readFileSync(join(output, ENTERPRISE_CONFIG_FILE), 'utf8'));
+  assert.equal(parsed.ok, true, `the package's ${ENTERPRISE_CONFIG_FILE} is not well-formed: ${parsed.reason ?? ''}`);
+  return parsed.value;
+};
+
+/** Put a unified configuration file into a package copy and give it its line in `SHA256SUMS`. */
+function setEnterpriseConfig(directory, file) {
+  const text = typeof file === 'string' ? file : `${JSON.stringify(file, null, 2)}\n`;
+  writeFileSync(join(directory, ENTERPRISE_CONFIG_FILE), text);
+  const sums = join(directory, 'SHA256SUMS');
+  const lines = readFileSync(sums, 'utf8').trimEnd().split('\n').filter((entry) => entry.slice(66) !== ENTERPRISE_CONFIG_FILE);
+  lines.push(`${sha256Of(Buffer.from(text))}  ${ENTERPRISE_CONFIG_FILE}`);
+  writeFileSync(sums, `${lines.join('\n')}\n`);
+}
+
+/** The four files the unified configuration file replaces: a package never carries one again. */
+const RETIRED_SIDECARS = ['desktop-update.json', 'desktop-iam.json', 'desktop-presentation.json', 'network-zones.json'];
 
 test('Windows private package keeps Xiaoyuan environment credentials private and drops the retired upload settings', (t) => {
   const { root, commit } = sourceRepo(t);
@@ -181,12 +202,11 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
 
   const zoned = join(out, 'extensions-zoned');
   cpSync(source.output, zoned, { recursive: true });
-  writeFileSync(join(zoned, 'network-zones.json'), JSON.stringify({
-    schema: 'heluo-network-zones/1',
-    zones: [{ id: 'dev', dop: 'http://devops.corp.example' }, { id: 'office', dop: 'http://devopsbg.corp.example' }],
-  }));
-  const zonedSums = join(zoned, 'SHA256SUMS');
-  writeFileSync(zonedSums, `${readFileSync(zonedSums, 'utf8').trimEnd()}\n${sha256Of(readFileSync(join(zoned, 'network-zones.json')))}  network-zones.json\n`);
+  // The rules travel in the unified configuration file; the copy the build made carries none.
+  setEnterpriseConfig(zoned, {
+    ...JSON.parse(readFileSync(join(zoned, ENTERPRISE_CONFIG_FILE), 'utf8')),
+    install: { networkZones: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' } },
+  });
   addDesktopExtensions({
     root, content: zoned, staging: join(out, 'zoned-staging'),
     manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: zonedConfig,
@@ -552,11 +572,13 @@ test('the package is complete, self-verifying and carries the configuration wher
   });
 
   // Structure: what the employee runs, what is loaded first, and the record of both.
-  assert.deepEqual(filesUnder(output).filter((file) => !file.includes('/')), ['INSTALL.md', 'SHA256SUMS', EMPLOYEE_MANIFEST_FILE].sort());
+  assert.deepEqual(filesUnder(output).filter((file) => !file.includes('/')), ['INSTALL.md', 'SHA256SUMS', EMPLOYEE_MANIFEST_FILE, ENTERPRISE_CONFIG_FILE].sort());
   assert.deepEqual(
     readdirSync(output).sort(),
-    ['INSTALL.md', 'SHA256SUMS', 'branding', EMPLOYEE_MANIFEST_FILE, 'engineering-plugin', 'enterprise-plugin', 'installer'],
+    ['INSTALL.md', 'SHA256SUMS', 'branding', EMPLOYEE_MANIFEST_FILE, 'engineering-plugin', ENTERPRISE_CONFIG_FILE, 'enterprise-plugin', 'installer'],
   );
+  // One file carries every non-secret value: none of the four files it replaces is back.
+  for (const retired of RETIRED_SIDECARS) assert.equal(existsSync(join(output, retired)), false, retired);
   assert.equal(existsSync(join(output, 'installer', 'init-enterprise-plugin.mjs')), true);
   assert.equal(existsSync(`${output}.zip`), true);
   const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
@@ -691,6 +713,28 @@ test('the package is complete, self-verifying and carries the configuration wher
   assert.equal(patch.includes(VALUES.HELUO_IAM_CLIENT_SECRET), false);
   assert.equal(patch.includes(VALUES.HELUO_NACOS_PASSWORD), false);
   assert.doesNotMatch(patch, /heluo-skills-manager|nacos:/);
+
+  // The unified configuration file is the one carrier of the non-secret values. Its IAM
+  // section is the very object the patch row carries, in its run-time shape: every string
+  // of it is in the patch, the maker-side switch is not in it, and no secret is either.
+  const unified = enterpriseConfigOf(output);
+  // An ordinary package file, readable like the rest of the package: the installer makes the private copy.
+  assert.notEqual(statSync(join(output, ENTERPRISE_CONFIG_FILE)).mode & 0o044, 0, 'a root-owned deb payload must stay readable by the account that runs the shell');
+  assert.deepEqual(Object.keys(unified.config), ['iam']);
+  assert.deepEqual(unified.install, {}, 'no network zone entries were given');
+  const { allowInsecureHttp, ...runtimeIam } = resolveEmployeeConfig({ env: VALUES }).iam;
+  if (runtimeIam.authMode === 'confidential' && allowInsecureHttp === true) runtimeIam.allowInsecureClientAuthHttp = true;
+  assert.deepEqual(unified.config.iam, runtimeIam);
+  for (const [field, value] of Object.entries(unified.config.iam)) {
+    if (typeof value === 'string') assert.ok(patch.includes(value), `${field} is in the patch row as well`);
+  }
+  assert.equal(Object.hasOwn(unified.config.iam, 'allowInsecureHttp'), false);
+  const unifiedText = readFileSync(join(output, ENTERPRISE_CONFIG_FILE), 'utf8');
+  for (const secret of [VALUES.HELUO_IAM_CLIENT_SECRET, VALUES.HELUO_NACOS_PASSWORD]) assert.equal(unifiedText.includes(secret), false);
+  // The shell and the installer read the same file and find nothing configured for them here.
+  assert.deepEqual(readDesktopPresentation(output), { iamDisplayName: null });
+  assert.deepEqual(readDesktopIamPolicy(output), { allowedHttpOrigin: null });
+  assert.equal(readNetworkZoneRules(output), null);
   const privateMetadata = JSON.parse(entries.find(entry => entry.path === 'heluo-private-release.json').content);
   assert.equal(privateMetadata.config.clientSecretEmbedded, true);
   assert.deepEqual(privateMetadata.config.embeddedSecrets, []);
@@ -725,7 +769,7 @@ test('without the engineering extension the package holds the enterprise plugin 
   });
   assert.deepEqual(
     readdirSync(result.output).sort(),
-    ['INSTALL.md', 'SHA256SUMS', 'branding', EMPLOYEE_MANIFEST_FILE, 'enterprise-plugin', 'installer'],
+    ['INSTALL.md', 'SHA256SUMS', 'branding', EMPLOYEE_MANIFEST_FILE, ENTERPRISE_CONFIG_FILE, 'enterprise-plugin', 'installer'],
   );
   assert.deepEqual(
     calls.map((call) => call.entry ?? ENTRY),
@@ -884,7 +928,7 @@ test('desktop update configuration validates URL scheme, channel and strips trai
       HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/heluo-forge/',
       HELUO_DESKTOP_UPDATE_CHANNEL: 'canary',
     }),
-    { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo-forge', channel: 'canary' },
+    { feedUrl: 'https://update.corp.example/heluo-forge', channel: 'canary' },
   );
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed' }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(
@@ -899,16 +943,13 @@ test('desktop update configuration validates URL scheme, channel and strips trai
 test('sign-in 平台名默认缺省，值受长度与控制字符约束，并作为发布配置键被接受', () => {
   assert.equal(desktopPresentationConfigFromEnv({}), null);
   assert.equal(desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: '   ' }), null);
-  assert.deepEqual(desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: ' 集团统一认证 ' }), {
-    schema: 'heluo-desktop-presentation/1',
-    iamDisplayName: '集团统一认证',
-  });
+  assert.deepEqual(desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: ' 集团统一认证 ' }), { iamDisplayName: '集团统一认证' });
   assert.throws(() => desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: '一'.repeat(41) }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(() => desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: 'a\u0007b' }), (e) => e.code === 'CONFIG_INVALID');
   assert.equal(isReleaseSecret('HELUO_IAM_DISPLAY_NAME'), true);
 });
 
-test('平台名写进员工包，并且不改动 IAM 插件配置', (t) => {
+test('平台名写进员工包的统一配置文件，并且不改动 IAM 插件配置', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-out-');
   const result = buildEmployeePackage({
@@ -916,25 +957,23 @@ test('平台名写进员工包，并且不改动 IAM 插件配置', (t) => {
     env: { ...VALUES, HELUO_IAM_DISPLAY_NAME: '集团统一认证' },
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
-  assert.deepEqual(JSON.parse(readFileSync(join(result.output, 'desktop-presentation.json'), 'utf8')), {
-    schema: 'heluo-desktop-presentation/1',
-    iamDisplayName: '集团统一认证',
-  });
-  assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes('  desktop-presentation.json'));
-  // The IAM patch layer is not the carrier: this configuration has no desktop-iam.json.
+  // The shell reads the desktop section of the one file; it is in the package's sums.
+  assert.deepEqual(enterpriseConfigOf(result.output).config.desktop, { presentation: { iamDisplayName: '集团统一认证' } });
+  assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes(`  ${ENTERPRISE_CONFIG_FILE}`));
+  assert.deepEqual(readDesktopPresentation(result.output), { iamDisplayName: '集团统一认证' });
+  // The IAM patch layer is not the carrier: no IAM setting for the shell was given, none is in the file.
   assert.equal(existsSync(join(result.output, 'desktop-iam.json')), false);
-  // 没给网络区域键的包不带规则文件，安装器因此不做网络判定。
-  assert.equal(existsSync(join(result.output, 'network-zones.json')), false);
+  assert.deepEqual(readDesktopIamPolicy(result.output), { allowedHttpOrigin: null });
+  // 没给网络区域键的包不带安装段，安装器因此不做网络判定。
+  assert.deepEqual(enterpriseConfigOf(result.output).install, {});
   assert.equal(result.configKeys.includes('networkZones'), false);
 });
 
 test('网络区域规则：两个入口同时给出才生效，只接受 origin，写进员工包后能被安装器核对使用', (t) => {
   const dev = 'http://devops.corp.example/';
   const office = 'http://devopsbg.corp.example';
-  const rules = {
-    schema: 'heluo-network-zones/1',
-    zones: [{ id: 'dev', dop: 'http://devops.corp.example' }, { id: 'office', dop: 'http://devopsbg.corp.example' }],
-  };
+  // What goes into the install section: one origin per zone.
+  const rules = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
   assert.equal(networkZonesConfigFromEnv({}), null);
   assert.equal(networkZonesConfigFromEnv({ HELUO_NETWORK_ZONE_DEV_DOP: '  ', HELUO_NETWORK_ZONE_OFFICE_DOP: '' }), null);
   assert.deepEqual(networkZonesConfigFromEnv({ HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: office }), rules);
@@ -962,14 +1001,18 @@ test('网络区域规则：两个入口同时给出才生效，只接受 origin�
     env: { ...VALUES, HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: office },
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   });
-  assert.deepEqual(JSON.parse(readFileSync(join(result.output, 'network-zones.json'), 'utf8')), rules);
-  assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes('  network-zones.json'));
+  // The two origins go into the install section of the unified configuration file as they are.
+  assert.equal(existsSync(join(result.output, 'network-zones.json')), false);
+  assert.deepEqual(enterpriseConfigOf(result.output).install, {
+    networkZones: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' },
+  });
+  assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes(`  ${ENTERPRISE_CONFIG_FILE}`));
   assert.equal(result.configKeys.at(-1), 'networkZones');
   // 制包写出的文件与安装器的读取规则一致：摘要核对通过，两个入口原样可得。
   assert.deepEqual(readNetworkZoneRules(result.output), { entries: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' } });
 });
 
-test('桌面更新与登录页名称也能从配置文件出包，两个入口写出同一组侧车文件', (t) => {
+test('桌面更新与登录页名称也能从配置文件出包，两个入口写出同一份统一配置文件', async (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-out-');
   const desktop = {
@@ -982,15 +1025,17 @@ test('桌面更新与登录页名称也能从配置文件出包，两个入口�
   };
   const fromFile = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'file'), configPath: writeEnvFile(t, { ...VALUES, ...desktop }), ...builds });
   const fromEnvironment = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'env'), env: { ...VALUES, ...desktop }, ...builds });
-  for (const file of ['desktop-update.json', 'desktop-presentation.json']) {
-    assert.equal(readFileSync(join(fromFile.output, file), 'utf8'), readFileSync(join(fromEnvironment.output, file), 'utf8'), file);
-  }
-  assert.deepEqual(JSON.parse(readFileSync(join(fromFile.output, 'desktop-update.json'), 'utf8')), {
-    schema: 'heluo-desktop-update/1', feedUrl: 'https://update-5e2b.corp.example/feed', channel: 'canary',
+  assert.equal(
+    readFileSync(join(fromFile.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
+    readFileSync(join(fromEnvironment.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
+  );
+  // The shell's two sections sit under the desktop namespace, in the run-time shape each reader validates.
+  assert.deepEqual(enterpriseConfigOf(fromFile.output).config.desktop, {
+    update: { feedUrl: 'https://update-5e2b.corp.example/feed', channel: 'canary' },
+    presentation: { iamDisplayName: '集团统一认证' },
   });
-  assert.deepEqual(JSON.parse(readFileSync(join(fromFile.output, 'desktop-presentation.json'), 'utf8')), {
-    schema: 'heluo-desktop-presentation/1', iamDisplayName: '集团统一认证',
-  });
+  assert.deepEqual(await readUpdateConfig(fromFile.output), { schema: 'heluo-desktop-update/1', feedUrl: 'https://update-5e2b.corp.example/feed', channel: 'canary' });
+  assert.deepEqual(readDesktopPresentation(fromFile.output), { iamDisplayName: '集团统一认证' });
   // The desktop keys are shell configuration: none of them reaches the plugin's key list.
   for (const result of [fromFile, fromEnvironment]) {
     assert.deepEqual(result.configKeys.filter((key) => key.startsWith('desktop')), ['desktopUpdate']);
@@ -1026,9 +1071,12 @@ test('网络区域入口也能从配置文件出包，两个入口写出同一�
   const fromFile = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'file'), configPath: writeEnvFile(t, { ...VALUES, ...zones }), ...builds });
   const fromEnvironment = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'env'), env: { ...VALUES, ...zones }, ...builds });
   assert.equal(
-    readFileSync(join(fromFile.output, 'network-zones.json'), 'utf8'),
-    readFileSync(join(fromEnvironment.output, 'network-zones.json'), 'utf8'),
+    readFileSync(join(fromFile.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
+    readFileSync(join(fromEnvironment.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
   );
+  assert.deepEqual(enterpriseConfigOf(fromFile.output).install, {
+    networkZones: { dev: 'http://devops-4c8e.corp.example', office: 'http://devopsbg-4c8e.corp.example' },
+  });
   // The entries are installer input: none of them reaches the plugin's key list.
   for (const result of [fromFile, fromEnvironment]) {
     assert.deepEqual(result.configKeys.filter((key) => key.startsWith('network')), ['networkZones']);
@@ -1071,14 +1119,12 @@ test('内网 http 更新源要有桌面更新自己的显式开关，并把这�
     );
   }
   assert.deepEqual(desktopUpdateConfigFromEnv({ ...intranet, HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true' }), {
-    schema: 'heluo-desktop-update/1',
     feedUrl: 'http://update.corp.example/feed',
     channel: 'stable',
     allowInsecureHttp: true,
   });
   // https 源不受开关影响：开关不写进配置，也不会把 https 降级。
   assert.deepEqual(desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed', HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true' }), {
-    schema: 'heluo-desktop-update/1',
     feedUrl: 'https://update.corp.example/feed',
     channel: 'stable',
   });
@@ -1106,12 +1152,16 @@ test('构建写出的更新配置能被壳原样读回：内网 http 源经开�
     [{ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed' }, { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/feed', channel: 'stable' }],
   ];
   for (const [env, expected] of cases) {
-    writeFileSync(join(dir, 'desktop-update.json'), JSON.stringify(desktopUpdateConfigFromEnv(env)));
+    // What the build writes is the extractor's object itself, under the desktop namespace.
+    writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: { update: desktopUpdateConfigFromEnv(env) } } }));
     assert.deepEqual(await readUpdateConfig(dir), expected, JSON.stringify(env));
   }
   // 同一个内网地址没有开关：构建拒绝在先；即便这样一份配置落到包里，壳也拒绝，不会一侧放行一侧拒绝。
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed' }), (e) => e.code === 'CONFIG_INVALID');
-  writeFileSync(join(dir, 'desktop-update.json'), JSON.stringify({ schema: 'heluo-desktop-update/1', feedUrl: 'http://update.corp.example/feed' }));
+  writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: { update: { feedUrl: 'http://update.corp.example/feed' } } } }));
+  await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
+  // A file of another shape is refused the same way: the shell never reads a half-broken file.
+  writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), '{"schema":"other/1","config":{}}');
   await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
 });
 

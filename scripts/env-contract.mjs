@@ -27,7 +27,7 @@ const MODULES = Object.freeze({
   IAM: 'packages/forge-core-iam',
   GITEE: 'packages/forge-plugin-gitee',
   DESKTOP: 'services/forge-desktop',
-  NETWORK_ZONE: 'scripts（统一构建写入员工包 network-zones.json 的输入）',
+  NETWORK_ZONE: 'scripts（统一构建写入员工包统一配置文件 install 段的输入）',
   BUILD: 'scripts（统一构建自身的输入）',
   XIAOYUAN: 'packages/forge-plugin-xiaoyuan',
   NACOS: 'packages/forge-plugin-skills-manager',
