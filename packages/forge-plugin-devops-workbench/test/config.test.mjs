@@ -13,6 +13,12 @@ import {
   resolveEnvConfig,
   validateConfig,
 } from '../src/shared/config.mjs';
+import {
+  DEFAULT_PREFERENCES,
+  DOMAIN_KEYS,
+  ROLE_PRESETS,
+  validatePreferencesPatch,
+} from '../src/shared/preferences.mjs';
 import { createRuntimeConfigStore } from '../src/shared/runtime-config.mjs';
 import { createSessionRuntime } from '../src/shared/session-runtime.mjs';
 
@@ -235,4 +241,26 @@ test('config & resolveEnvConfig support optional EKB config, built-in functional
   assert.equal(rtMerged.ekbConfig.userId, 'plugin-user');
   assert.equal(rtMerged.resolveEkbUserId(), 'plugin-user');
   rtMerged.dispose();
+});
+
+test('issue #757: preferences defaults & presets expose only implemented requirement domain while keeping 5-domain schema compatibility', () => {
+  assert.deepEqual([...DOMAIN_KEYS], ['requirement', 'project', 'dev', 'efficiency', 'test']);
+  assert.deepEqual([...DEFAULT_PREFERENCES.visibleDomains], ['requirement']);
+  assert.deepEqual([...DEFAULT_PREFERENCES.domainOrder], ['requirement', 'project', 'dev', 'efficiency', 'test']);
+
+  for (const presetKey of ['biz_mgr', 'req_mgr', 'dev_owner', 'tech_lead']) {
+    assert.deepEqual(ROLE_PRESETS[presetKey].visibleDomains, ['requirement'], `${presetKey} 默认仅展示已实现的 requirement 域`);
+    assert.equal(ROLE_PRESETS[presetKey].domainOrder.length, 5, `${presetKey} 保留 5 域排序兼容二期扩展`);
+  }
+
+  // 向后兼容读取历史存储的 5 域偏好，切换到角色预设时自动收敛到已实现域
+  const legacyLoaded = validatePreferencesPatch({
+    rolePreset: 'custom',
+    visibleDomains: ['requirement', 'project', 'dev'],
+    domainOrder: ['dev', 'requirement', 'project', 'test', 'efficiency'],
+  });
+  assert.deepEqual(legacyLoaded.visibleDomains, ['requirement', 'project', 'dev']);
+
+  const switchedToPreset = validatePreferencesPatch({ rolePreset: 'dev_owner' }, legacyLoaded);
+  assert.deepEqual(switchedToPreset.visibleDomains, ['requirement']);
 });

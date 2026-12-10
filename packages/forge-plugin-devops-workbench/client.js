@@ -756,6 +756,7 @@ ${CFG_CSS}`;
       { key: 'efficiency', label: '效能', phase1: false },
       { key: 'test', label: '测试', phase1: false },
     ];
+    const IMPLEMENTED_DOMAINS = Object.freeze(['requirement']);
 
     const ROLE_LABELS = {
       req_mgr: '需求经理',
@@ -2153,42 +2154,44 @@ ${CFG_CSS}`;
                     ),
                   ),
                 ),
-                h(
-                  'div',
-                  null,
-                  h('div', { className: 'heluo-wb-cfg-title' }, h('span', null, '领域页签显示与排序（至少保留 1 项）')),
-                  h(
+                IMPLEMENTED_DOMAINS.length > 1
+                  ? h(
                     'div',
-                    { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
-                    prefs.domainOrder.map((key, idx) => {
-                      const meta = DOMAIN_TABS.find((d) => d.key === key);
-                      return h(
-                        'div',
-                        {
-                          key,
-                          className: 'heluo-wb-card-hdr',
-                          style: { padding: '6px 9px', borderRadius: '8px', background: '#F8FAFC', border: '1px solid var(--wb-border)' },
-                        },
-                        h(
-                          'label',
-                          { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 500 } },
-                          h('input', {
-                            type: 'checkbox',
-                            checked: prefs.visibleDomains.includes(key),
-                            onChange: (e) => toggleDomain(key, e.target.checked),
-                          }),
-                          meta?.label || key,
-                        ),
-                        h(
+                    null,
+                    h('div', { className: 'heluo-wb-cfg-title' }, h('span', null, '领域页签显示与排序（至少保留 1 项）')),
+                    h(
+                      'div',
+                      { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+                      prefs.domainOrder.filter((key) => IMPLEMENTED_DOMAINS.includes(key)).map((key, idx, list) => {
+                        const meta = DOMAIN_TABS.find((d) => d.key === key);
+                        return h(
                           'div',
-                          { style: { display: 'flex', gap: '4px' } },
-                          h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === 0, onClick: () => moveDomain(idx, -1) }, '↑'),
-                          h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === prefs.domainOrder.length - 1, onClick: () => moveDomain(idx, 1) }, '↓'),
-                        ),
-                      );
-                    }),
-                  ),
-                ),
+                          {
+                            key,
+                            className: 'heluo-wb-card-hdr',
+                            style: { padding: '6px 9px', borderRadius: '8px', background: '#F8FAFC', border: '1px solid var(--wb-border)' },
+                          },
+                          h(
+                            'label',
+                            { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 500 } },
+                            h('input', {
+                              type: 'checkbox',
+                              checked: prefs.visibleDomains.includes(key),
+                              onChange: (e) => toggleDomain(key, e.target.checked),
+                            }),
+                            meta?.label || key,
+                          ),
+                          h(
+                            'div',
+                            { style: { display: 'flex', gap: '4px' } },
+                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === 0, onClick: () => moveDomain(prefs.domainOrder.indexOf(key), -1) }, '↑'),
+                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === list.length - 1, onClick: () => moveDomain(prefs.domainOrder.indexOf(key), 1) }, '↓'),
+                          ),
+                        );
+                      }),
+                    ),
+                  )
+                  : null,
                 err ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 } }, err) : null,
               ),
           ),
@@ -4049,7 +4052,7 @@ ${CFG_CSS}`;
         rolePreset: 'req_mgr',
         visibleBoards: ['requirement', 'implementation', 'project'],
         boardOrder: ['requirement', 'implementation', 'project'],
-        visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+        visibleDomains: ['requirement'],
         domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
       };
 
@@ -4248,7 +4251,12 @@ ${CFG_CSS}`;
       };
 
       const orderedVisibleBoards = prefs.boardOrder.filter((k) => prefs.visibleBoards.includes(k));
-      const orderedVisibleDomains = prefs.domainOrder.filter((k) => prefs.visibleDomains.includes(k));
+      const implementedVisibleDomains = prefs.domainOrder.filter(
+        (k) => IMPLEMENTED_DOMAINS.includes(k) && prefs.visibleDomains.includes(k),
+      );
+      const orderedVisibleDomains = implementedVisibleDomains.length > 0
+        ? implementedVisibleDomains
+        : [...IMPLEMENTED_DOMAINS];
       const effectiveBoardTab = orderedVisibleBoards.includes(activeBoardTab)
         ? activeBoardTab
         : (orderedVisibleBoards[0] || null);
@@ -4371,26 +4379,28 @@ ${CFG_CSS}`;
                   ),
                 )
                 : null,
-              h(
-                'div',
-                { className: 'heluo-wb-tabs', role: 'tablist', 'aria-label': '工作台领域页签' },
-                orderedVisibleDomains.map((key) => {
-                  const meta = DOMAIN_TABS.find((d) => d.key === key) || { key, label: key, phase1: false };
-                  return h(
-                    'button',
-                    {
-                      key,
-                      type: 'button',
-                      role: 'tab',
-                      'aria-selected': effectiveDomain === key,
-                      title: meta.phase1 ? meta.label : `${meta.label}（二期待澄清）`,
-                      className: `heluo-wb-tab${effectiveDomain === key ? ' active' : ''}`,
-                      onClick: () => setActiveDomain(key),
-                    },
-                    meta.label,
-                  );
-                }),
-              ),
+              orderedVisibleDomains.length > 1
+                ? h(
+                  'div',
+                  { className: 'heluo-wb-tabs', role: 'tablist', 'aria-label': '工作台领域页签' },
+                  orderedVisibleDomains.map((key) => {
+                    const meta = DOMAIN_TABS.find((d) => d.key === key) || { key, label: key, phase1: false };
+                    return h(
+                      'button',
+                      {
+                        key,
+                        type: 'button',
+                        role: 'tab',
+                        'aria-selected': effectiveDomain === key,
+                        title: meta.phase1 ? meta.label : `${meta.label}（二期待澄清）`,
+                        className: `heluo-wb-tab${effectiveDomain === key ? ' active' : ''}`,
+                        onClick: () => setActiveDomain(key),
+                      },
+                      meta.label,
+                    );
+                  }),
+                )
+                : null,
               h(
                 'div',
                 { className: 'heluo-wb-body' },
@@ -5044,6 +5054,7 @@ ${CFG_CSS}`;
       name: TAB_KIND,
       PLUGIN_ID,
       TAB_KIND,
+      IMPLEMENTED_DOMAINS,
       inject,
       apply,
       workbenchApi,
@@ -5054,6 +5065,7 @@ ${CFG_CSS}`;
       copyTextToClipboard,
       brandStore,
       WorkbenchRoot,
+      CustomPreferencesModal,
       ReqClarifyModal,
       forgeReqDeliverablesDefinition,
       ReqDeliverableTailCard,
