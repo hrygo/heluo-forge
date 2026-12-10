@@ -234,13 +234,17 @@ function assertPolicyReadActions(policy) {
 /**
  * profile 工具链里的 CLI 入口（installer 以普通依赖装入 `node_modules/@cli-tools/*`）。
  * 只读 `node_modules/.bin`：pnpm 在这里留壳/链接，交给 `entry-resolve` 的 shim 解析比手写包内布局可靠。
+ * `profileContext` 是**扁平**服务：目录就在 `profileContext.dir`（宿主 `dsh-app-boot` / `dsh-cua`
+ * 都是这样取的），不要再往下找一层 `profile`。
  * 宿主没有 `profileContext`（隔离测试）时返回 null，不猜目录。
  */
 function profileCliBinOf(ctx, tool) {
   const profileContext = typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined;
-  const dir = profileContext?.profile?.dir;
+  const dir = profileContext?.dir;
   if (typeof dir !== 'string' || dir === '') return null;
-  const names = process.platform === 'win32' ? [`${tool}.cmd`, `${tool}.exe`, tool] : [tool];
+  // 与安装器 executableNamesOf() 一致：Windows 先认可直接 shell:false 启动的 .exe，
+  // 再退回 npm 包装脚本；包装脚本由运行期入口解析继续剥壳。
+  const names = process.platform === 'win32' ? [`${tool}.exe`, `${tool}.cmd`, tool] : [tool];
   for (const name of names) {
     const candidate = join(dir, 'node_modules', '.bin', name);
     try {
