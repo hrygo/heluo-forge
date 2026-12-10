@@ -130,6 +130,20 @@ window.__ModuleLoader__.load({
   gap: 4px;
   margin: 0;
 }
+.fexp-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.fexp-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
 .fexp-header h2 {
   margin: 0;
   font: var(--dsw-font-m-18);
@@ -750,6 +764,64 @@ window.__ModuleLoader__.load({
   border-color: var(--dsw-success-border, color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 32%, transparent));
   color: var(--dsw-alias-state-success-primary, var(--dsw-success, #059669));
 }
+.fexp-picker[data-picker-phase="LOCKED_REVOKED"] > button[data-testid="fexp-picker-trigger"] {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 32%, transparent);
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+  font-weight: 600;
+}
+.fexp-picker-clear {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, #7f8a9e);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.fexp-picker-clear:hover {
+  color: var(--dsw-alias-label-primary, #1e293b);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.06));
+}
+.fexp-picker-new-session {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  border: 0.5px solid var(--dsw-alias-border-l3, #cfd6e3);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  color: var(--dsw-alias-label-primary, #1e293b);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fexp-picker-new-session:hover {
+  border-color: var(--dsw-alias-state-business-primary, #2563eb);
+  color: var(--dsw-alias-state-business-primary, #2563eb);
+}
+.fexp-picker-banner {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--dsw-radius-xs, 4px);
+  font-size: 11.5px;
+  line-height: 16px;
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 10%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 24%, transparent);
+  color: var(--dsw-alias-state-warn-primary, #d97706);
+}
+.fexp-picker-banner.is-revoked {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 24%, transparent);
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+}
 .fexp-picker-stale-actions {
   display: inline-flex;
   align-items: center;
@@ -759,7 +831,7 @@ window.__ModuleLoader__.load({
   height: 26px;
   padding: 0 8px;
   border-radius: var(--dsw-radius-sm, 6px);
-  border: 1px solid var(--dsw-warning-border, color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 32%, transparent));
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 32%, transparent);
   background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
   color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
   font-size: 12px;
@@ -769,8 +841,8 @@ window.__ModuleLoader__.load({
 }
 .fexp-picker-menu {
   background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
-  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
-  border-radius: var(--dsw-radius-lg, 10px);
+  border: 0.5px solid var(--dsw-alias-border-l2, var(--dsw-border-default, #cfd6e3));
+  border-radius: var(--dsw-radius-lg, 12px);
   box-shadow: var(--dsw-elevation-panel, 0 12px 32px rgba(15, 23, 42, 0.16));
   padding: 6px;
   display: flex;
@@ -780,12 +852,13 @@ window.__ModuleLoader__.load({
 }
 .fexp-picker-menu > input[type="search"] {
   height: 30px;
-  padding: 0 8px;
+  padding: 0 9px;
   border-radius: var(--dsw-radius-sm, 6px);
-  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
+  border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
   background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
   color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
   font-size: 12.5px;
+  margin-bottom: 2px;
 }
 .fexp-picker-menu > button {
   display: flex;
@@ -793,7 +866,7 @@ window.__ModuleLoader__.load({
   align-items: flex-start;
   gap: 2px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 7px 9px;
   border: 0;
   border-radius: var(--dsw-radius-sm, 6px);
   background: transparent;
@@ -802,14 +875,59 @@ window.__ModuleLoader__.load({
   text-align: left;
   cursor: pointer;
 }
+.fexp-picker-menu > button:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.05));
+}
 .fexp-picker-menu [data-active-option="true"] {
   background: var(--dsw-accent-soft, color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent));
   outline: 1px solid var(--dsw-accent-border, color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 32%, transparent));
 }
+.fexp-picker-option-label {
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary, #1e293b);
+  overflow-wrap: anywhere;
+}
+.fexp-picker-option-desc {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary, #7f8a9e);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.fexp-picker-menu-state {
+  padding: 10px 9px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary, #4f596b);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fexp-picker-menu-state.is-error {
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+}
+.fexp-picker-manage {
+  margin-top: 3px;
+  padding-top: 8px !important;
+  border-top: 0.5px solid var(--dsw-alias-border-l1, #e2e8f0) !important;
+  border-radius: 0 0 var(--dsw-radius-sm, 6px) var(--dsw-radius-sm, 6px) !important;
+  color: var(--dsw-alias-state-business-primary, #2563eb) !important;
+  font-weight: 500;
+}
 .fexp-task-card {
-  border: 1px solid var(--dsw-alias-border-l3, var(--dsw-border-default, #cfd6e3));
-  border-radius: var(--dsw-radius-lg, 10px);
-  background: var(--dsw-alias-bg-layer-1, var(--dsw-bg-surface, #ffffff));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2, #cfd6e3));
+  border-radius: var(--dsw-radius-xl, 12px);
+  background: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1, #ffffff));
+  color: var(--dsw-alias-label-primary, #1e293b);
+  font-size: 13px;
+  line-height: 1.5;
   overflow: hidden;
 }
 .fexp-task-card[data-task-status="accepted"],
@@ -833,16 +951,75 @@ window.__ModuleLoader__.load({
 .fexp-task-card[data-task-status="not_found"] {
   border-top: 3px solid var(--dsw-alias-state-error-primary, var(--dsw-danger, #dc2626));
 }
+.fexp-task-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fexp-task-card-header strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, #1e293b);
+}
+.fexp-task-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--dsw-radius-xs, 4px);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  background: var(--dsw-alias-bg-layer-2, #f1f4f9);
+  border: 0.5px solid var(--dsw-alias-border-l2, #cfd6e3);
+  color: var(--dsw-alias-label-secondary, #4f596b);
+}
+.fexp-task-card[data-task-status="completed"] .fexp-task-status-badge,
+.fexp-task-card[data-task-status="succeeded"] .fexp-task-status-badge {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #059669) 24%, transparent);
+  color: var(--dsw-alias-state-success-primary, #059669);
+}
+.fexp-task-card[data-task-status="running"] .fexp-task-status-badge,
+.fexp-task-card[data-task-status="accepted"] .fexp-task-status-badge,
+.fexp-task-card[data-task-status="queued"] .fexp-task-status-badge {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 24%, transparent);
+  color: var(--dsw-alias-state-business-primary, #2563eb);
+}
+.fexp-task-card[data-task-status="waiting_user"] .fexp-task-status-badge,
+.fexp-task-card[data-task-status="unknown"] .fexp-task-status-badge,
+.fexp-task-card[data-task-status="pending_delivery"] .fexp-task-status-badge {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 24%, transparent);
+  color: var(--dsw-alias-state-warn-primary, #d97706);
+}
+.fexp-task-card[data-task-status="failed"] .fexp-task-status-badge,
+.fexp-task-card[data-task-status="cancelled"] .fexp-task-status-badge,
+.fexp-task-card[data-task-status="not_found"] .fexp-task-status-badge {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 24%, transparent);
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+}
+.fexp-task-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary, #7f8a9e);
+}
 .fexp-task-stages {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
-  padding: 6px 0;
 }
 .fexp-task-stage {
   font-size: 11px;
-  padding: 3px 6px;
-  border-radius: 5px;
+  padding: 4px 6px;
+  border-radius: var(--dsw-radius-xs, 5px);
   text-align: center;
   background: var(--dsw-alias-bg-layer-2, var(--dsw-bg-subtle, #f1f4f9));
   color: var(--dsw-alias-label-tertiary, var(--dsw-text-muted, #7f8a9e));
@@ -861,33 +1038,350 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-state-warn-primary, var(--dsw-warning, #d97706));
   font-weight: 600;
 }
+.fexp-task-summary,
+.fexp-task-result {
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-2, #f8fafc);
+  border: 0.5px solid var(--dsw-alias-border-l1, #e2e8f0);
+  color: var(--dsw-alias-label-primary, #1e293b);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.fexp-task-callout {
+  padding: 8px 11px;
+  border-radius: var(--dsw-radius-md, 8px);
+  font-size: 12px;
+  line-height: 18px;
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 10%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 24%, transparent);
+  color: var(--dsw-alias-state-warn-primary, #d97706);
+  overflow-wrap: anywhere;
+}
+.fexp-task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fexp-task-list li {
+  padding: 2px 8px;
+  border-radius: var(--dsw-radius-xs, 4px);
+  background: var(--dsw-alias-bg-layer-2, #f1f4f9);
+  border: 0.5px solid var(--dsw-alias-border-l1, #e2e8f0);
+  color: var(--dsw-alias-label-secondary, #4f596b);
+  font-size: 11.5px;
+}
+.fexp-raw-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fexp-raw-drawer pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-2, #f1f4f9);
+  border: 0.5px solid var(--dsw-alias-border-l1, #e2e8f0);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 17px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fexp-followup-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fexp-followup-box input {
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 0.5px solid var(--dsw-alias-border-l3, #cfd6e3);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  color: var(--dsw-alias-label-primary, #1e293b);
+  font-size: 12.5px;
+}
+.fexp-task-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
 @media (max-width: 780px) {
   .fexp-picker > button[data-testid="fexp-picker-trigger"] {
     max-width: 96px;
     padding: 0 8px;
   }
 }
+.fexp-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: transparent;
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+.fexp-nav-btn:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.05));
+}
 .fexp-dir-shell {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  color: var(--dsw-color-text-primary, inherit);
-  background: var(--dsw-color-bg-primary, inherit);
+  gap: 14px;
+  padding: 20px 24px 28px;
+  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, #1e293b));
+  background: var(--dsw-alias-bg-layer-1, transparent);
+  font: var(--dsw-font-s-14);
+  font-size: 14px;
+  line-height: 1.5;
+  container-type: inline-size;
+}
+.fexp-dir-shell *,
+.fexp-dir-shell *::before,
+.fexp-dir-shell *::after {
+  box-sizing: border-box;
+}
+.fexp-dir-shell :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #2563eb);
+  outline-offset: 2px;
+}
+.fexp-dir-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.fexp-dir-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fexp-select {
+  height: 32px;
+  padding: 0 28px 0 10px;
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 0.5px solid var(--dsw-alias-border-l3, #cfd6e3);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  color: var(--dsw-alias-label-primary, #1e293b);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
 }
 .fexp-dir-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 12px;
+  min-width: 0;
 }
 .fexp-dir-card {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  min-width: 0;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2, #cfd6e3));
+  border-radius: var(--dsw-radius-xl, 16px);
+  background: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2, #ffffff));
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.fexp-dir-card:hover {
+  border-color: var(--dsw-alias-border-l3, #94a3b8);
+}
+.fexp-dir-card.is-enabled {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 36%, var(--dsw-alias-border-l2, #cfd6e3));
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 3%, var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2, #ffffff)));
+}
+.fexp-dir-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.fexp-dir-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.fexp-dir-card-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--dsw-alias-label-secondary, #4f596b);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  flex: 1 0 auto;
+}
+.fexp-dir-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--dsw-color-border-subtle, currentColor);
-  border-radius: 10px;
-  background: var(--dsw-color-bg-elevated, transparent);
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1, #e2e8f0);
+}
+.fexp-dir-card-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fexp-dir-skeleton {
+  pointer-events: none;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 0.5px solid var(--dsw-alias-border-l1, #e2e8f0);
+  border-radius: var(--dsw-radius-xl, 16px);
+  background: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2, #ffffff));
+}
+.fexp-dir-skeleton span {
+  display: block;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--dsw-alias-border-l1, #e2e8f0);
+}
+.fexp-dir-skeleton span:first-child { width: 46%; height: 16px; }
+.fexp-dir-skeleton span:last-child { width: 72%; }
+.fexp-dir-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 6px;
+  flex-wrap: wrap;
+}
+.fexp-dir-copy-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--dsw-alias-bg-layer-2, #f8fafc);
+  border: 0.5px solid var(--dsw-alias-border-l2, #cfd6e3);
+  font-size: 12.5px;
+  color: var(--dsw-alias-label-secondary, #4f596b);
+}
+.fexp-dir-copy-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  border: 0.5px solid var(--dsw-alias-border-l2, #cfd6e3);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  color: var(--dsw-alias-label-primary, #1e293b);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  resize: vertical;
+}
+.fexp-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.44);
+}
+.fexp-modal-dialog {
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: var(--dsw-radius-xl, 16px);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  border: 0.5px solid var(--dsw-alias-border-l2, #cfd6e3);
+  box-shadow: var(--dsw-elevation-panel, 0 18px 48px rgba(15, 23, 42, 0.24));
+  color: var(--dsw-alias-label-primary, #1e293b);
+}
+.fexp-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fexp-modal-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.fexp-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1, #e2e8f0);
+}
+.fexp-dir-sample-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fexp-dir-sample-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-md, 10px);
+  background: var(--dsw-alias-bg-layer-2, #f8fafc);
+  border: 0.5px solid var(--dsw-alias-border-l1, #e2e8f0);
+}
+.fexp-dir-sample-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.fexp-dir-sample-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary, #1e293b);
+}
+.fexp-dir-sample-preview {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-tertiary, #7f8a9e);
+  overflow-wrap: anywhere;
 }
 .fexp-overlay-backdrop {
   position: fixed;
@@ -895,25 +1389,30 @@ window.__ModuleLoader__.load({
   z-index: 2000;
   display: flex;
   justify-content: flex-end;
-  background: var(--dsw-color-backdrop, rgba(0, 0, 0, 0.35));
+  background: rgba(15, 23, 42, 0.38);
 }
 .fexp-overlay-panel {
-  width: min(760px, 92vw);
+  width: min(820px, 94vw);
   height: 100%;
   overflow-y: auto;
-  background: var(--dsw-color-bg-elevated, #ffffff);
-  border-left: 1px solid var(--dsw-color-border-subtle, currentColor);
-  box-shadow: var(--dsw-shadow-overlay, 0 8px 32px rgba(0, 0, 0, 0.2));
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  border-left: 0.5px solid var(--dsw-alias-border-l2, #cfd6e3);
+  box-shadow: var(--dsw-elevation-panel, 0 12px 36px rgba(15, 23, 42, 0.22));
 }
 .fexp-summon-banner {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-color-border-accent, currentColor);
-  background: var(--dsw-color-bg-accent-soft, transparent);
+  padding: 5px 10px;
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 32%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 10%, transparent);
+  color: var(--dsw-alias-state-business-primary, #2563eb);
   font-size: 12px;
+}
+@container (max-width: 560px) {
+  .fexp-dir-shell { padding: 14px 16px 22px; }
+  .fexp-dir-grid { grid-template-columns: 1fr; }
 }
 `;
 
@@ -2007,7 +2506,7 @@ window.__ModuleLoader__.load({
       },
         h('div', { className: 'fexp-task-card-header' },
           h('strong', null, model.expertName),
-          h('span', { 'data-testid': 'fexp-task-status-badge' }, model.statusLabel),
+          h('span', { className: 'fexp-task-status-badge', 'data-testid': 'fexp-task-status-badge' }, model.statusLabel),
         ),
         h('div', { className: 'fexp-task-card-meta' },
           model.taskId ? h('span', null, `任务号：${model.taskId}`) : null,
@@ -2022,27 +2521,28 @@ window.__ModuleLoader__.load({
             'data-stage-state': stage.state,
           }, stage.label)),
         ),
-        model.summary ? h('div', { 'data-testid': 'fexp-task-summary' }, model.summary) : null,
-        model.waitingNotice ? h('div', { role: 'status', 'data-testid': 'fexp-task-waiting-notice' }, model.waitingNotice) : null,
-        model.cancellationNotice ? h('div', { role: 'status', 'data-testid': 'fexp-task-cancel-notice' }, model.cancellationNotice) : null,
-        !switchedTask && notice ? h('div', { role: 'status', 'data-testid': 'fexp-task-notice' }, notice) : null,
-        model.result !== null ? h('div', { 'data-testid': 'fexp-task-result' }, typeof model.result === 'string' ? model.result : JSON.stringify(model.result)) : null,
-        model.sources.length > 0 ? h('ul', { 'data-testid': 'fexp-task-sources' },
+        model.summary ? h('div', { className: 'fexp-task-summary', 'data-testid': 'fexp-task-summary' }, model.summary) : null,
+        model.waitingNotice ? h('div', { className: 'fexp-task-callout', role: 'status', 'data-testid': 'fexp-task-waiting-notice' }, model.waitingNotice) : null,
+        model.cancellationNotice ? h('div', { className: 'fexp-task-callout', role: 'status', 'data-testid': 'fexp-task-cancel-notice' }, model.cancellationNotice) : null,
+        !switchedTask && notice ? h('div', { className: 'fexp-task-callout', role: 'status', 'data-testid': 'fexp-task-notice' }, notice) : null,
+        model.result !== null ? h('div', { className: 'fexp-task-result', 'data-testid': 'fexp-task-result' }, typeof model.result === 'string' ? model.result : JSON.stringify(model.result)) : null,
+        model.sources.length > 0 ? h('ul', { className: 'fexp-task-list', 'data-testid': 'fexp-task-sources' },
           ...model.sources.map((src, idx) => h('li', { key: src?.id ?? idx }, src?.title ?? src?.uri ?? '已授权来源')),
         ) : null,
-        model.artifacts.length > 0 ? h('ul', { 'data-testid': 'fexp-task-artifacts' },
+        model.artifacts.length > 0 ? h('ul', { className: 'fexp-task-list', 'data-testid': 'fexp-task-artifacts' },
           ...model.artifacts.map((art, idx) => h('li', { key: art?.id ?? idx }, art?.label ?? art?.name ?? art?.id ?? '产物')),
         ) : null,
-        model.rawResult ? h('div', { 'data-testid': 'fexp-raw-drawer' },
+        model.rawResult ? h('div', { className: 'fexp-raw-drawer', 'data-testid': 'fexp-raw-drawer' },
           h('button', {
             type: 'button',
+            className: 'fexp-btn fexp-btn-compact',
             'data-testid': 'fexp-raw-toggle',
             'aria-expanded': showRaw,
             onClick: () => setRawExpanded((prev) => !prev),
           }, showRaw ? '收起专家原文' : '展开专家原文'),
           showRaw ? h('pre', { 'data-testid': 'fexp-raw-content' }, model.rawResult) : null,
         ) : null,
-        model.showFollowupInput || showRetainedDraft ? h('div', { 'data-testid': 'fexp-followup-box' },
+        model.showFollowupInput || showRetainedDraft ? h('div', { className: 'fexp-followup-box', 'data-testid': 'fexp-followup-box' },
           h('input', {
             type: 'text',
             value: switchedTask ? '' : followupText,
@@ -2053,13 +2553,13 @@ window.__ModuleLoader__.load({
             onChange: (e) => setFollowupText(e.target.value),
           }),
           model.showFollowupInput
-            ? h('button', { type: 'button', disabled: busy, 'data-testid': 'fexp-followup-btn', onClick: handleFollowup }, '发送追问')
+            ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-primary fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-followup-btn', onClick: handleFollowup }, '发送追问')
             : null,
         ) : null,
         h('div', { className: 'fexp-task-card-actions' },
-          model.canReconcile ? h('button', { type: 'button', disabled: busy, 'data-testid': 'fexp-task-reconcile', onClick: handleReconcile }, '按原请求号对账') : null,
-          model.canRefresh ? h('button', { type: 'button', disabled: busy, 'data-testid': 'fexp-task-refresh', onClick: handleRefresh }, '刷新状态') : null,
-          model.canCancel ? h('button', { type: 'button', disabled: busy, 'data-testid': 'fexp-task-cancel', onClick: handleCancel }, '请求取消') : null,
+          model.canReconcile ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-primary fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-reconcile', onClick: handleReconcile }, '按原请求号对账') : null,
+          model.canRefresh ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-refresh', onClick: handleRefresh }, '刷新状态') : null,
+          model.canCancel ? h('button', { type: 'button', className: 'fexp-btn fexp-btn-compact', disabled: busy, 'data-testid': 'fexp-task-cancel', onClick: handleCancel }, '请求取消') : null,
         ),
       );
     }
@@ -2439,11 +2939,20 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'forge-experts-ui', 'data-testid': 'forge-experts-panel' },
         h('div', { className: 'fexp-header' },
-          h('h2', null, '专家智能体'),
-          h('p', { className: 'fexp-header-subtitle' }, '浏览企业授权的云端专家，并管理个人对话中可调用的智能体列表。'),
-          typeof props.onOpenDirectory === 'function'
-            ? h('button', { type: 'button', 'data-testid': 'fexp-settings-open-directory', onClick: () => props.onOpenDirectory() }, '前往专家目录')
-            : null,
+          h('div', { className: 'fexp-header-row' },
+            h('div', { className: 'fexp-header-copy' },
+              h('h2', null, '专家智能体'),
+              h('p', { className: 'fexp-header-subtitle' }, '浏览企业授权的云端专家，并管理个人对话中可委派的常用专家列表。'),
+            ),
+            typeof props.onOpenDirectory === 'function'
+              ? h('button', {
+                type: 'button',
+                className: 'fexp-btn fexp-btn-primary',
+                'data-testid': 'fexp-settings-open-directory',
+                onClick: () => props.onOpenDirectory(),
+              }, '前往专家目录')
+              : null,
+          ),
         ),
         h('section', { className: 'fexp-surface', 'aria-label': '专家智能体配置' },
           h('div', { className: 'fexp-card-header' },
@@ -2465,8 +2974,8 @@ window.__ModuleLoader__.load({
           },
             infoIcon,
             h('span', null, dispatchEnabled
-              ? '聊天 @ 专家委派已开放，可在此维护个人启用列表；未启用的专家不会出现在聊天 @ 候选中。'
-              : '聊天 @ 专家委派尚未开放，当前可在管理页提前维护个人启用列表。'),
+              ? '云端专家委派已开放，可在会话委派选择器或企业授权专家目录中选择已启用的专家；输入框 @ 仅用于文件与上下文引用。'
+              : '云端专家委派尚未开放，当前可在目录与设置页提前维护个人常用专家列表。'),
           ),
           h('div', { className: 'fexp-toolbar' },
             h('div', { className: 'fexp-tabs', role: 'group', 'aria-label': '专家视图切换' },
@@ -2708,8 +3217,11 @@ window.__ModuleLoader__.load({
       const [detailExpertId, setDetailExpertId] = React.useState(null);
       const [pendingConfirm, setPendingConfirm] = React.useState(null);
       const [copyFallbackText, setCopyFallbackText] = React.useState(null);
+      const [copiedFeedback, setCopiedFeedback] = React.useState(false);
+      const [sampleAppliedNotice, setSampleAppliedNotice] = React.useState(null);
       const [state, setState] = React.useState({
         phase: 'loading',
+        refreshing: false,
         items: [],
         domains: [],
         completeness: 'unknown',
@@ -2719,18 +3231,24 @@ window.__ModuleLoader__.load({
         hasMore: false,
         loadingMore: false,
         notice: null,
+        noticeTone: 'warn',
         savingIds: {},
       });
       const requestSeq = React.useRef(0);
+      const queryRef = React.useRef(query);
+      const domainRef = React.useRef(domain);
+      queryRef.current = query;
+      domainRef.current = domain;
 
       const load = React.useCallback(async (nextQuery = query, nextDomain = domain, opts = {}) => {
-        const { cursor = null, append = false } = opts;
+        const { cursor = null, append = false, preserveNotice = false } = opts;
         const seq = ++requestSeq.current;
         setState((prev) => ({
           ...prev,
           phase: prev.items.length || append ? 'ready' : 'loading',
+          refreshing: !append,
           loadingMore: append,
-          notice: append ? prev.notice : null,
+          notice: (append || preserveNotice) ? prev.notice : null,
         }));
         try {
           const result = await fetchCatalog({
@@ -2744,9 +3262,11 @@ window.__ModuleLoader__.load({
             setState((prev) => ({
               ...prev,
               phase: append && prev.items.length ? 'ready' : 'error',
+              refreshing: false,
               items: append ? prev.items : [],
               loadingMore: false,
               notice: resultNotice(result),
+              noticeTone: 'error',
             }));
             return;
           }
@@ -2758,6 +3278,10 @@ window.__ModuleLoader__.load({
             ? result.body.page.nextCursor
             : null;
           const pageHasMore = Boolean(result.body?.page?.hasMore && pageNextCursor);
+          const completeness = result.body?.completeness ?? 'unknown';
+          const incompleteNotice = completeness && completeness !== 'complete'
+            ? '当前目录覆盖范围不完整，展示结果仅反映已返回部分。'
+            : null;
           setState((prev) => {
             const mergedItems = append
               ? [...prev.items, ...incomingItems.filter((it) => !prev.items.some((p) => p.expertId === it.expertId))]
@@ -2768,22 +3292,29 @@ window.__ModuleLoader__.load({
             return {
               ...prev,
               phase: 'ready',
+              refreshing: false,
               items: mergedItems,
               domains: mergedDomains,
-              completeness: result.body?.completeness ?? 'unknown',
+              completeness,
               scopeEpoch: result.body?.scopeEpoch ?? prev.scopeEpoch,
               nextCursor: pageNextCursor,
               hasMore: pageHasMore,
               loadingMore: false,
               viewVersion: result.body?.viewVersion ?? prev.viewVersion,
-              notice: result.body?.completeness && result.body.completeness !== 'complete'
-                ? '当前目录覆盖范围不完整，展示结果仅反映已返回部分。'
-                : null,
+              notice: incompleteNotice ?? (preserveNotice ? prev.notice : null),
+              noticeTone: incompleteNotice ? 'warn' : (preserveNotice ? prev.noticeTone : 'warn'),
             };
           });
         } catch {
           if (seq !== requestSeq.current) return;
-          setState((prev) => ({ ...prev, phase: append && prev.items.length ? 'ready' : 'error', loadingMore: false, notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE }));
+          setState((prev) => ({
+            ...prev,
+            phase: append && prev.items.length ? 'ready' : 'error',
+            refreshing: false,
+            loadingMore: false,
+            notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE,
+            noticeTone: 'error',
+          }));
         }
       }, [query, domain]);
 
@@ -2791,6 +3322,29 @@ window.__ModuleLoader__.load({
         const timer = setTimeout(() => { load(query, domain); }, query ? 200 : 0);
         return () => clearTimeout(timer);
       }, [query, domain, load]);
+
+      React.useEffect(() => openEventStream((payload) => {
+        if (payload.type === 'ready' || payload.type === 'scope-changed' || payload.type === 'catalog-invalidated' || payload.type === 'preference-updated') {
+          load(queryRef.current, domainRef.current);
+        }
+      }), []);
+
+      React.useEffect(() => {
+        if (!detailExpertId && !pendingConfirm) return undefined;
+        const doc = globalThis?.document;
+        if (!doc || typeof doc.addEventListener !== 'function') return undefined;
+        const onModalKeyDown = (e) => {
+          if (e?.key !== 'Escape') return;
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          if (pendingConfirm) setPendingConfirm(null);
+          else if (detailExpertId) setDetailExpertId(null);
+        };
+        doc.addEventListener('keydown', onModalKeyDown);
+        return () => {
+          try { doc.removeEventListener?.('keydown', onModalKeyDown); } catch { /* best effort */ }
+        };
+      }, [detailExpertId, pendingConfirm]);
 
       const enableAndConfirm = async (item) => {
         if (!item?.access?.callableInOrg) return { ok: false, reason: 'EXPERT_CALL_FORBIDDEN' };
@@ -2800,7 +3354,7 @@ window.__ModuleLoader__.load({
         try {
           const res = await putPreference(item.expertId, { enabled: true, editToken: item.preference.editToken });
           if (!res.ok) {
-            setState((prev) => ({ ...prev, notice: resultNotice(res) }));
+            setState((prev) => ({ ...prev, notice: resultNotice(res), noticeTone: 'error' }));
             return { ok: false, reason: resultCode(res) };
           }
           setState((prev) => ({
@@ -2827,7 +3381,7 @@ window.__ModuleLoader__.load({
         try {
           const res = await putPreference(item.expertId, { enabled: nextEnabled, editToken: item.preference.editToken });
           if (!res.ok) {
-            setState((prev) => ({ ...prev, notice: resultNotice(res) }));
+            setState((prev) => ({ ...prev, notice: resultNotice(res), noticeTone: 'error' }));
             return;
           }
           await load(query, domain);
@@ -2840,6 +3394,7 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const enabledCount = state.items.filter((item) => item.preference?.enabled === true).length;
       const filteredItems = state.items.filter((item) => {
         if (statusFilter === 'enabled') return item.preference?.enabled === true;
         if (statusFilter === 'disabled') return item.access?.callableInOrg === true && item.preference?.enabled !== true;
@@ -2847,8 +3402,10 @@ window.__ModuleLoader__.load({
       });
       const detailItem = detailExpertId ? state.items.find((it) => it.expertId === detailExpertId) ?? null : null;
       const bridge = props.draftBridge ?? createDraftBridge();
+      const hasActiveFilters = Boolean(query.trim() || domain || statusFilter !== 'all');
 
       const handleSummon = async (item) => {
+        setDetailExpertId(null);
         await bridge.summonExpert({
           expert: { ...item, scopeEpoch: state.scopeEpoch, viewVersion: state.viewVersion },
           currentSessionId: props.currentSessionId ?? null,
@@ -2860,6 +3417,8 @@ window.__ModuleLoader__.load({
 
       const handleApplySample = (prompt) => {
         setCopyFallbackText(null);
+        setCopiedFeedback(false);
+        setSampleAppliedNotice(null);
         const explicitDraft = typeof props.getCurrentDraft === 'function'
           ? props.getCurrentDraft()
           : (typeof props.currentDraft === 'string' ? props.currentDraft : '');
@@ -2867,26 +3426,246 @@ window.__ModuleLoader__.load({
         const outcome = bridge.applySamplePrompt({ prompt, currentDraft });
         if (outcome?.needsConfirm) setPendingConfirm(outcome);
         else if (outcome?.fallbackCopyText) setCopyFallbackText(outcome.fallbackCopyText);
+        else if (outcome?.applied) {
+          setDetailExpertId(null);
+          setSampleAppliedNotice('已将示例提示词填入输入框草稿（不会自动发送）。');
+        }
       };
 
+      const handleCopyFallback = () => {
+        if (!copyFallbackText) return;
+        globalThis?.navigator?.clipboard?.writeText?.(copyFallbackText);
+        setCopiedFeedback(true);
+      };
+
+      const expertAvatarIcon = h('svg', {
+        viewBox: '0 0 20 20',
+        width: 18,
+        height: 18,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+        h('circle', { cx: 10, cy: 6.2, r: 2.3 }),
+        h('circle', { cx: 5.2, cy: 13.8, r: 2.1 }),
+        h('circle', { cx: 14.8, cy: 13.8, r: 2.1 }),
+        h('path', { d: 'M8.7 8.1 6.4 11.9M11.3 8.1l2.3 3.8M7.3 13.8h5.4' }),
+      );
+
+      const searchIcon = h('svg', {
+        className: 'fexp-search-icon',
+        viewBox: '0 0 16 16',
+        width: 14,
+        height: 14,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        'aria-hidden': 'true',
+      },
+        h('circle', { cx: 7, cy: 7, r: 4.5 }),
+        h('path', { d: 'm10.5 10.5 3 3', strokeLinecap: 'round' }),
+      );
+
+      const refreshIcon = h('svg', {
+        viewBox: '0 0 16 16',
+        width: 12,
+        height: 12,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        className: state.refreshing ? 'fexp-spin' : '',
+        'aria-hidden': 'true',
+      },
+        h('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.6-3.9l1.6-1.6', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        h('path', { d: 'M13.5 2.5v4h-4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      );
+
+      let summaryBadge;
+      if (state.phase === 'loading' && state.items.length === 0) {
+        summaryBadge = h('span', { className: 'fexp-badge fexp-badge-loading' },
+          h('span', { className: 'fexp-badge-dot', 'aria-hidden': 'true' }),
+          '正在同步…',
+        );
+      } else if (state.phase === 'error' && state.items.length === 0) {
+        summaryBadge = h('span', { className: 'fexp-badge fexp-badge-error' },
+          h('span', { className: 'fexp-badge-dot', 'aria-hidden': 'true' }),
+          '服务不可达',
+        );
+      } else {
+        summaryBadge = h('span', { className: `fexp-badge ${enabledCount > 0 ? 'fexp-badge-accepting' : 'fexp-badge-unavailable'}` },
+          h('span', { className: 'fexp-badge-dot', 'aria-hidden': 'true' }),
+          `已启用 ${enabledCount} / ${state.items.length}${state.hasMore ? '+' : ''}`,
+        );
+      }
+
+      const noticeToneClass = state.noticeTone === 'error' ? ' fexp-notice-error' : '';
+
+      let bodyContent;
+      if (state.phase === 'loading' && state.items.length === 0) {
+        bodyContent = h('div', { className: 'fexp-dir-grid', 'data-testid': 'fexp-dir-loading', 'aria-busy': 'true' },
+          ...[0, 1, 2].map((idx) => h('div', { key: `sk-${idx}`, className: 'fexp-dir-skeleton' },
+            h('span', null),
+            h('span', null),
+            h('span', null),
+          )),
+        );
+      } else if (filteredItems.length === 0) {
+        bodyContent = h('div', { className: 'fexp-state-box', 'data-testid': 'fexp-dir-empty' },
+          h('span', null, hasActiveFilters
+            ? '当前筛选条件下没有匹配的专家。'
+            : (state.phase === 'error' ? '暂未能获取专家目录，请检查网络或企业登录状态后重试。' : '当前组织暂无可见专家。')),
+          hasActiveFilters
+            ? h('button', {
+              type: 'button',
+              className: 'fexp-btn fexp-btn-compact',
+              'data-testid': 'fexp-dir-reset-filters',
+              onClick: () => { setQuery(''); setDomain(''); setStatusFilter('all'); },
+            }, '重置筛选条件')
+            : (state.phase === 'error'
+              ? h('button', {
+                type: 'button',
+                className: 'fexp-btn fexp-btn-compact',
+                onClick: () => load(query, domain),
+              }, '重新加载')
+              : null),
+        );
+      } else {
+        bodyContent = h('div', { className: 'fexp-dir-grid', 'data-testid': 'fexp-dir-grid' },
+          ...filteredItems.map((item) => {
+            const row = deriveRowStatus(item);
+            const busy = Boolean(state.savingIds[item.expertId]) || row.pending;
+            const acceptingClass = row.accepting === 'accepting'
+              ? 'fexp-badge-accepting'
+              : (row.accepting === 'paused' ? 'fexp-badge-paused' : 'fexp-badge-unavailable');
+            const capabilities = Array.isArray(item.summary?.capabilities) ? item.summary.capabilities : [];
+            const sampleCount = Array.isArray(item.samplePrompts) ? item.samplePrompts.length : 0;
+            return h('div', {
+              key: item.expertId,
+              className: `fexp-dir-card${row.enabled ? ' is-enabled' : ''}`,
+              'data-testid': 'fexp-dir-card',
+              'data-expert-id': item.expertId,
+            },
+              h('div', { className: 'fexp-dir-card-head' },
+                h('div', { className: 'fexp-dir-card-title-row' },
+                  h('span', {
+                    className: `fexp-item-dot${row.enabled && row.accepting === 'accepting' ? ' fexp-item-dot-enabled' : ''}`,
+                    'aria-hidden': 'true',
+                  }),
+                  h('strong', { className: 'fexp-item-name' }, item.displayName),
+                  item.disambiguation ? h('span', { className: 'fexp-tag' }, item.disambiguation) : null,
+                  item.domain ? h('span', { className: 'fexp-tag', 'data-testid': 'fexp-dir-card-domain' }, item.domain) : null,
+                ),
+                h('div', { className: 'fexp-dir-card-title-row' },
+                  h('span', { className: `fexp-badge ${acceptingClass}` },
+                    h('span', { className: 'fexp-badge-dot', 'aria-hidden': 'true' }),
+                    row.acceptingLabel,
+                  ),
+                  row.pending
+                    ? h('span', { className: 'fexp-badge fexp-badge-paused' }, '待确认')
+                    : (row.enabled ? h('span', { className: 'fexp-badge fexp-badge-enabled' }, '已启用') : null),
+                  !row.callable ? h('span', { className: 'fexp-tag' }, '仅可查看') : null,
+                ),
+              ),
+              h('p', {
+                className: `fexp-dir-card-summary${item.summary?.disclosureState === 'available' ? '' : ' fexp-item-summary-muted'}`,
+              }, formatSummaryText(item.summary)),
+              capabilities.length > 0 || sampleCount > 0
+                ? h('div', { className: 'fexp-item-chips' },
+                  ...capabilities.slice(0, 3).map((cap, idx) => h('span', { key: `${item.expertId}-dcap-${idx}`, className: 'fexp-tag' }, cap)),
+                  sampleCount > 0 ? h('span', { className: 'fexp-tag' }, `${sampleCount} 条示例`) : null,
+                )
+                : null,
+              h('div', { className: 'fexp-dir-card-actions' },
+                h('div', { className: 'fexp-dir-card-actions-group' },
+                  row.callable
+                    ? h('button', {
+                      type: 'button',
+                      className: 'fexp-btn fexp-btn-primary fexp-btn-compact',
+                      'data-testid': 'fexp-dir-summon',
+                      disabled: busy,
+                      onClick: () => handleSummon(item),
+                    }, '选择委派')
+                    : h('span', { className: 'fexp-readonly-pill' }, '仅可查看'),
+                  row.callable
+                    ? h('button', {
+                      type: 'button',
+                      className: 'fexp-btn fexp-btn-compact',
+                      'data-testid': 'fexp-dir-toggle',
+                      disabled: busy || !item.preference?.editToken,
+                      onClick: () => togglePreference(item),
+                    }, formatActionLabel(busy, row.enabled))
+                    : null,
+                ),
+                h('button', {
+                  type: 'button',
+                  className: 'fexp-btn fexp-btn-compact',
+                  'data-testid': 'fexp-dir-detail-btn',
+                  onClick: () => setDetailExpertId(item.expertId),
+                }, '详情'),
+              ),
+            );
+          }),
+        );
+      }
+
+      const detailRow = detailItem ? deriveRowStatus(detailItem) : null;
+      const detailBusy = detailItem ? (Boolean(state.savingIds[detailItem.expertId]) || detailRow?.pending) : false;
+      const detailCapabilities = Array.isArray(detailItem?.summary?.capabilities) ? detailItem.summary.capabilities : [];
+      const detailToolScope = Array.isArray(detailItem?.summary?.toolScope) ? detailItem.summary.toolScope : [];
+
       return h('div', { className: 'fexp-dir-shell', 'data-testid': 'fexp-directory-panel' },
-        h('div', { className: 'fexp-header' },
-          h('h2', null, '企业授权专家目录'),
-          typeof props.onBack === 'function'
-            ? h('button', { type: 'button', 'data-testid': 'fexp-dir-back', onClick: () => props.onBack() }, '返回对话')
-            : null,
+        h('div', { className: 'fexp-dir-header' },
+          h('div', { className: 'fexp-card-title-group' },
+            h('div', { className: 'fexp-avatar', 'aria-hidden': 'true' }, expertAvatarIcon),
+            h('div', { className: 'fexp-header' },
+              h('h2', null, '企业授权专家目录'),
+              h('p', { className: 'fexp-header-subtitle' }, '按领域浏览企业授权云端专家，启用个人常用列表或直接选择委派。'),
+            ),
+          ),
+          h('div', { className: 'fexp-dir-header-actions' },
+            summaryBadge,
+            h('button', {
+              type: 'button',
+              className: 'fexp-btn fexp-btn-compact',
+              'data-testid': 'fexp-dir-refresh',
+              disabled: state.refreshing || state.loadingMore,
+              onClick: () => load(query, domain),
+            }, refreshIcon, '刷新'),
+            typeof props.onBack === 'function'
+              ? h('button', { type: 'button', className: 'fexp-btn', 'data-testid': 'fexp-dir-back', onClick: () => props.onBack() }, '返回对话')
+              : null,
+          ),
         ),
         h('div', { className: 'fexp-toolbar' },
-          h('input', {
-            type: 'search',
-            value: query,
-            placeholder: '搜索专家名称或职责…',
-            'data-testid': 'fexp-dir-search',
-            onChange: (e) => setQuery(e?.target?.value ?? ''),
-          }),
+          h('div', { className: 'fexp-search-wrap' },
+            searchIcon,
+            h('input', {
+              type: 'search',
+              className: 'fexp-search-input',
+              value: query,
+              placeholder: '搜索专家名称或职责…',
+              'aria-label': '搜索专家目录',
+              'data-testid': 'fexp-dir-search',
+              onChange: (e) => setQuery(e?.target?.value ?? ''),
+            }),
+            query.trim() !== ''
+              ? h('button', {
+                type: 'button',
+                className: 'fexp-search-clear',
+                'aria-label': '清除搜索',
+                'data-testid': 'fexp-dir-search-clear',
+                onClick: () => setQuery(''),
+              }, '×')
+              : null,
+          ),
           state.domains.length > 0
             ? h('select', {
+              className: 'fexp-select',
               value: domain,
+              'aria-label': '按领域筛选',
               'data-testid': 'fexp-dir-domain-filter',
               onChange: (e) => setDomain(e?.target?.value ?? ''),
             },
@@ -2894,73 +3673,131 @@ window.__ModuleLoader__.load({
               ...state.domains.map((d) => h('option', { key: d, value: d }, d)),
             )
             : null,
-          h('button', { type: 'button', 'data-testid': 'fexp-dir-filter-all', 'aria-pressed': statusFilter === 'all', onClick: () => setStatusFilter('all') }, '全部可见'),
-          h('button', { type: 'button', 'data-testid': 'fexp-dir-filter-enabled', 'aria-pressed': statusFilter === 'enabled', onClick: () => setStatusFilter('enabled') }, '已启用（常用专家）'),
-          h('button', { type: 'button', 'data-testid': 'fexp-dir-filter-disabled', 'aria-pressed': statusFilter === 'disabled', onClick: () => setStatusFilter('disabled') }, '未启用'),
-        ),
-        state.notice ? h('div', { role: 'status', 'data-testid': 'fexp-dir-notice' }, state.notice) : null,
-        copyFallbackText
-          ? h('div', { role: 'status', 'data-testid': 'fexp-dir-copy-fallback' },
-            h('span', null, '当前宿主不支持自动写入草稿，请复制下方示例提示词：'),
-            h('textarea', { readOnly: true, value: copyFallbackText, 'data-testid': 'fexp-dir-copy-text' }),
+          h('div', { className: 'fexp-tabs', role: 'group', 'aria-label': '启用状态筛选' },
             h('button', {
               type: 'button',
-              'data-testid': 'fexp-dir-copy-btn',
-              onClick: () => globalThis?.navigator?.clipboard?.writeText?.(copyFallbackText),
-            }, '复制示例'),
+              className: `fexp-tab${statusFilter === 'all' ? ' fexp-tab-active' : ''}`,
+              'data-testid': 'fexp-dir-filter-all',
+              'aria-pressed': statusFilter === 'all',
+              onClick: () => setStatusFilter('all'),
+            }, '全部可见'),
+            h('button', {
+              type: 'button',
+              className: `fexp-tab${statusFilter === 'enabled' ? ' fexp-tab-active' : ''}`,
+              'data-testid': 'fexp-dir-filter-enabled',
+              'aria-pressed': statusFilter === 'enabled',
+              onClick: () => setStatusFilter('enabled'),
+            }, '已启用（常用专家）'),
+            h('button', {
+              type: 'button',
+              className: `fexp-tab${statusFilter === 'disabled' ? ' fexp-tab-active' : ''}`,
+              'data-testid': 'fexp-dir-filter-disabled',
+              'aria-pressed': statusFilter === 'disabled',
+              onClick: () => setStatusFilter('disabled'),
+            }, '未启用'),
+          ),
+        ),
+        state.notice
+          ? h('div', { role: 'status', className: `fexp-notice${noticeToneClass}`, 'data-testid': 'fexp-dir-notice' },
+            h('span', { className: 'fexp-notice-content' }, state.notice),
+            state.phase === 'error'
+              ? h('button', {
+                type: 'button',
+                className: 'fexp-btn fexp-btn-compact',
+                'data-testid': 'fexp-dir-retry',
+                onClick: () => load(query, domain),
+              }, '重试')
+              : null,
+          )
+          : null,
+        sampleAppliedNotice
+          ? h('div', { role: 'status', className: 'fexp-notice fexp-notice-success', 'data-testid': 'fexp-dir-sample-notice' },
+            h('span', { className: 'fexp-notice-content' }, sampleAppliedNotice),
+            h('button', {
+              type: 'button',
+              className: 'fexp-btn fexp-btn-compact',
+              onClick: () => setSampleAppliedNotice(null),
+            }, '关闭'),
+          )
+          : null,
+        copyFallbackText
+          ? h('div', { role: 'status', className: 'fexp-dir-copy-fallback', 'data-testid': 'fexp-dir-copy-fallback' },
+            h('span', null, '当前宿主不支持自动写入草稿，请复制下方示例提示词：'),
+            h('textarea', { className: 'fexp-dir-copy-textarea', readOnly: true, value: copyFallbackText, 'data-testid': 'fexp-dir-copy-text' }),
+            h('div', { className: 'fexp-dir-card-actions-group' },
+              h('button', {
+                type: 'button',
+                className: 'fexp-btn fexp-btn-primary fexp-btn-compact',
+                'data-testid': 'fexp-dir-copy-btn',
+                onClick: handleCopyFallback,
+              }, copiedFeedback ? '已复制' : '复制示例'),
+              h('button', {
+                type: 'button',
+                className: 'fexp-btn fexp-btn-compact',
+                'data-testid': 'fexp-dir-copy-dismiss',
+                onClick: () => { setCopyFallbackText(null); setCopiedFeedback(false); },
+              }, '收起'),
+            ),
           )
           : null,
         pendingConfirm
-          ? h('div', { role: 'dialog', 'data-testid': 'fexp-draft-confirm-modal' },
-            h('p', null, '当前输入框已有草稿内容，请选择处理方式（不会自动发送）：'),
-            h('button', { type: 'button', 'data-testid': 'fexp-draft-replace', onClick: () => { pendingConfirm.onReplace(); setPendingConfirm(null); } }, '替换当前草稿'),
-            h('button', { type: 'button', 'data-testid': 'fexp-draft-append', onClick: () => { pendingConfirm.onAppend(); setPendingConfirm(null); } }, '追加到末尾'),
-            h('button', { type: 'button', 'data-testid': 'fexp-draft-cancel', onClick: () => setPendingConfirm(null) }, '取消'),
-          )
-          : null,
-        h('div', { className: 'fexp-dir-grid', 'data-testid': 'fexp-dir-grid' },
-          ...filteredItems.map((item) => {
-            const row = deriveRowStatus(item);
-            const busy = Boolean(state.savingIds[item.expertId]) || row.pending;
-            return h('div', { key: item.expertId, className: 'fexp-dir-card', 'data-testid': 'fexp-dir-card', 'data-expert-id': item.expertId },
-              h('div', null,
-                h('strong', null, item.displayName),
-                item.disambiguation ? h('span', null, ` · ${item.disambiguation}`) : null,
-                item.domain ? h('span', { 'data-testid': 'fexp-dir-card-domain' }, ` [${item.domain}]`) : null,
+          ? h('div', {
+            className: 'fexp-modal-backdrop',
+            onClick: (e) => { if (e?.target === e?.currentTarget) setPendingConfirm(null); },
+            onKeyDown: (e) => { if (e?.key === 'Escape') { e.preventDefault?.(); setPendingConfirm(null); } },
+          },
+            h('div', {
+              className: 'fexp-modal-dialog',
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': '草稿覆盖确认',
+              'data-testid': 'fexp-draft-confirm-modal',
+            },
+              h('div', { className: 'fexp-modal-head' },
+                h('h3', null, '当前输入框已有草稿'),
               ),
-              h('div', null, row.callable ? '已获调用权' : '仅查看'),
-              h('div', null, formatSummaryText(item.summary)),
-              h('div', { className: 'fexp-toolbar' },
-                row.callable
-                  ? h('button', {
-                    type: 'button',
-                    'data-testid': 'fexp-dir-toggle',
-                    disabled: busy || !item.preference?.editToken,
-                    onClick: () => togglePreference(item),
-                  }, formatActionLabel(busy, row.enabled))
-                  : null,
-                row.callable
-                  ? h('button', {
-                    type: 'button',
-                    'data-testid': 'fexp-dir-summon',
-                    disabled: busy,
-                    onClick: () => handleSummon(item),
-                  }, '选择委派')
-                  : null,
+              h('p', { className: 'fexp-header-subtitle' }, '请选择示例提示词的填入方式（仅写入输入框，不会自动发送）：'),
+              pendingConfirm.prompt
+                ? h('div', { className: 'fexp-details-body' },
+                  h('span', { className: 'fexp-details-label' }, '待填入示例'),
+                  h('span', { className: 'fexp-details-value' }, pendingConfirm.prompt),
+                )
+                : null,
+              h('div', { className: 'fexp-modal-actions' },
+                h('button', { type: 'button', className: 'fexp-btn', 'data-testid': 'fexp-draft-cancel', onClick: () => setPendingConfirm(null) }, '取消'),
                 h('button', {
                   type: 'button',
-                  'data-testid': 'fexp-dir-detail-btn',
-                  onClick: () => setDetailExpertId(item.expertId),
-                }, '详情'),
+                  className: 'fexp-btn',
+                  'data-testid': 'fexp-draft-append',
+                  onClick: () => {
+                    pendingConfirm.onAppend();
+                    setPendingConfirm(null);
+                    setDetailExpertId(null);
+                    setSampleAppliedNotice('已将示例提示词追加到草稿末尾（不会自动发送）。');
+                  },
+                }, '追加到末尾'),
+                h('button', {
+                  type: 'button',
+                  className: 'fexp-btn fexp-btn-primary',
+                  'data-testid': 'fexp-draft-replace',
+                  onClick: () => {
+                    pendingConfirm.onReplace();
+                    setPendingConfirm(null);
+                    setDetailExpertId(null);
+                    setSampleAppliedNotice('已用示例提示词替换当前草稿（不会自动发送）。');
+                  },
+                }, '替换当前草稿'),
               ),
-            );
-          }),
-        ),
+            ),
+          )
+          : null,
+        bodyContent,
         state.hasMore
-          ? h('div', { className: 'fexp-toolbar', 'data-testid': 'fexp-dir-pagination' },
-            h('span', { 'data-testid': 'fexp-dir-more-notice' }, '仍有更多已授权专家未加载'),
+          ? h('div', { className: 'fexp-dir-pagination', 'data-testid': 'fexp-dir-pagination' },
+            h('span', { className: 'fexp-footer-hint', 'data-testid': 'fexp-dir-more-notice' }, '仍有更多已授权专家未加载'),
             h('button', {
               type: 'button',
+              className: 'fexp-btn fexp-btn-compact',
               'data-testid': 'fexp-dir-load-more',
               disabled: state.loadingMore,
               onClick: () => load(query, domain, { cursor: state.nextCursor, append: true }),
@@ -2968,23 +3805,98 @@ window.__ModuleLoader__.load({
           )
           : null,
         detailItem
-          ? h('div', { className: 'fexp-dir-drawer', 'data-testid': 'fexp-dir-detail-drawer' },
-            h('h3', null, detailItem.displayName),
-            h('p', null, formatSummaryText(detailItem.summary)),
-            Array.isArray(detailItem.samplePrompts) && detailItem.samplePrompts.length > 0
-              ? h('div', { 'data-testid': 'fexp-dir-samples' },
-                h('h4', null, '示例提示词'),
-                ...detailItem.samplePrompts.slice(0, 3).map((sp) => h('div', { key: sp.id, 'data-testid': 'fexp-dir-sample-item' },
-                  h('span', null, sp.title),
+          ? h('div', {
+            className: 'fexp-modal-backdrop',
+            onClick: (e) => { if (e?.target === e?.currentTarget) setDetailExpertId(null); },
+            onKeyDown: (e) => { if (e?.key === 'Escape') { e.preventDefault?.(); setDetailExpertId(null); } },
+          },
+            h('div', {
+              className: 'fexp-modal-dialog',
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': `${detailItem.displayName} 详情`,
+              'data-testid': 'fexp-dir-detail-drawer',
+            },
+              h('div', { className: 'fexp-modal-head' },
+                h('div', { className: 'fexp-dir-card-head' },
+                  h('h3', null, detailItem.displayName),
+                  h('div', { className: 'fexp-dir-card-title-row' },
+                    detailItem.disambiguation ? h('span', { className: 'fexp-tag' }, detailItem.disambiguation) : null,
+                    detailItem.domain ? h('span', { className: 'fexp-tag' }, detailItem.domain) : null,
+                    detailRow
+                      ? h('span', {
+                        className: `fexp-badge ${detailRow.accepting === 'accepting' ? 'fexp-badge-accepting' : (detailRow.accepting === 'paused' ? 'fexp-badge-paused' : 'fexp-badge-unavailable')}`,
+                      }, detailRow.acceptingLabel)
+                      : null,
+                    detailRow?.enabled ? h('span', { className: 'fexp-badge fexp-badge-enabled' }, '已启用') : null,
+                  ),
+                ),
+                h('button', {
+                  type: 'button',
+                  className: 'fexp-btn fexp-btn-compact',
+                  'data-testid': 'fexp-dir-detail-close',
+                  onClick: () => setDetailExpertId(null),
+                }, '关闭详情'),
+              ),
+              h('p', { className: 'fexp-item-summary' }, formatSummaryText(detailItem.summary)),
+              h('div', { className: 'fexp-details-body' },
+                h('div', { className: 'fexp-details-row' },
+                  h('span', { className: 'fexp-details-label' }, '能力范围'),
+                  h('span', { className: 'fexp-details-value' }, detailCapabilities.length > 0 ? detailCapabilities.join('、') : '未披露'),
+                ),
+                h('div', { className: 'fexp-details-row' },
+                  h('span', { className: 'fexp-details-label' }, '工具权限'),
+                  h('span', { className: 'fexp-details-value' }, detailToolScope.length > 0 ? detailToolScope.join('、') : '未披露'),
+                ),
+                h('div', { className: 'fexp-details-row' },
+                  h('span', { className: 'fexp-details-label' }, '组织授权'),
+                  h('span', { className: 'fexp-details-value' }, detailRow?.callable ? '当前组织可调用' : '仅可查看（暂无当前组织调用权限）'),
+                ),
+                detailItem.availability?.reason
+                  ? h('div', { className: 'fexp-details-row' },
+                    h('span', { className: 'fexp-details-label' }, '状态说明'),
+                    h('span', { className: 'fexp-details-value' }, detailItem.availability.reason),
+                  )
+                  : null,
+                h('div', { className: 'fexp-details-row' },
+                  h('span', { className: 'fexp-details-label' }, '专家标识'),
+                  h('span', { className: 'fexp-details-mono' }, detailItem.expertId),
+                ),
+              ),
+              Array.isArray(detailItem.samplePrompts) && detailItem.samplePrompts.length > 0
+                ? h('div', { className: 'fexp-dir-sample-list', 'data-testid': 'fexp-dir-samples' },
+                  h('strong', { className: 'fexp-item-name' }, '示例提示词（点击填入输入框，不自动发送）'),
+                  ...detailItem.samplePrompts.slice(0, 3).map((sp) => h('div', { key: sp.id, className: 'fexp-dir-sample-card', 'data-testid': 'fexp-dir-sample-item' },
+                    h('div', { className: 'fexp-dir-sample-copy' },
+                      h('span', { className: 'fexp-dir-sample-title' }, sp.title),
+                      sp.prompt ? h('span', { className: 'fexp-dir-sample-preview' }, sp.prompt) : null,
+                    ),
+                    h('button', {
+                      type: 'button',
+                      className: 'fexp-btn fexp-btn-compact',
+                      'data-testid': 'fexp-dir-fill-sample',
+                      onClick: () => handleApplySample(sp.prompt),
+                    }, '填入示例'),
+                  )),
+                )
+                : null,
+              detailRow?.callable
+                ? h('div', { className: 'fexp-modal-actions' },
                   h('button', {
                     type: 'button',
-                    'data-testid': 'fexp-dir-fill-sample',
-                    onClick: () => handleApplySample(sp.prompt),
-                  }, '填入示例'),
-                )),
-              )
-              : null,
-            h('button', { type: 'button', 'data-testid': 'fexp-dir-detail-close', onClick: () => setDetailExpertId(null) }, '关闭详情'),
+                    className: 'fexp-btn',
+                    disabled: detailBusy || !detailItem.preference?.editToken,
+                    onClick: () => togglePreference(detailItem),
+                  }, formatActionLabel(detailBusy, detailRow.enabled)),
+                  h('button', {
+                    type: 'button',
+                    className: 'fexp-btn fexp-btn-primary',
+                    disabled: detailBusy,
+                    onClick: () => handleSummon(detailItem),
+                  }, '选择委派'),
+                )
+                : null,
+            ),
           )
           : null,
       );
@@ -3668,10 +4580,12 @@ window.__ModuleLoader__.load({
             onMouseEnter: () => setActiveIndex(0),
             onClick: handleSelectLocal,
           }, `${PICKER_DEFAULT_OPTION.label} (${PICKER_DEFAULT_OPTION.sublabel})`),
-          loading ? h('div', { 'data-testid': 'fexp-picker-loading' }, '正在加载可用专家…') : null,
-          loadError ? h('div', { role: 'status', 'data-testid': 'fexp-picker-load-error' }, loadError) : null,
+          loading ? h('div', { className: 'fexp-picker-menu-state', 'data-testid': 'fexp-picker-loading' }, '正在加载可用专家…') : null,
+          loadError ? h('div', { className: 'fexp-picker-menu-state is-error', role: 'status', 'data-testid': 'fexp-picker-load-error' }, loadError) : null,
           !loading && !loadError && filteredOptions.length === 0
-            ? h('div', { 'data-testid': 'fexp-picker-empty' }, '当前会话暂无可选专家')
+            ? h('div', { className: 'fexp-picker-menu-state', 'data-testid': 'fexp-picker-empty' },
+              query.trim() ? '未找到匹配的专家，可调整搜索词。' : '当前会话暂无可选专家；请先在专家目录中启用常用专家。',
+            )
             : null,
           ...filteredOptions.map((option, idx) => {
             const optionIndex = idx + 1;
@@ -3695,12 +4609,13 @@ window.__ModuleLoader__.load({
           typeof props.onOpenSettings === 'function'
             ? h('button', {
               type: 'button',
+              className: 'fexp-picker-manage',
               'data-testid': 'fexp-picker-manage',
               onClick: () => {
                 dispatchPicker({ type: 'CLOSE_MENU' });
                 props.onOpenSettings();
               },
-            }, '管理专家…')
+            }, '打开企业授权专家目录…')
             : null,
         ), props.renderPortal)
         : null;
@@ -3722,14 +4637,16 @@ window.__ModuleLoader__.load({
           'data-testid': 'fexp-picker-trigger',
           title: picker.phase === PICKER_STATES.LOCKED_BOUND
             ? '新建会话可更换专家'
-            : (isSelected ? triggerLabel : PICKER_DEFAULT_OPTION.description),
+            : (isSelected ? `已选择委派给 ${triggerLabel} · 发送时经企业策略校验，可继续编辑或 @ 添加本地文件` : PICKER_DEFAULT_OPTION.description),
           onClick: handleToggleMenu,
           onKeyDown: picker.phase === PICKER_STATES.MENU_OPEN ? handleMenuKeyDown : undefined,
         }, triggerLabel),
         isSelected && !isLocked
           ? h('button', {
             type: 'button',
+            className: 'fexp-picker-clear',
             'aria-label': '恢复默认助手',
+            title: '切回仅本地主助手',
             'data-testid': 'fexp-picker-clear',
             onClick: handleSelectLocal,
           }, '×')
@@ -3737,15 +4654,16 @@ window.__ModuleLoader__.load({
         (picker.phase === PICKER_STATES.LOCKED_BOUND || isRevoked) && typeof props.onStartNewSession === 'function'
           ? h('button', {
             type: 'button',
+            className: 'fexp-picker-new-session',
             'data-testid': 'fexp-picker-new-session',
             onClick: () => props.onStartNewSession(),
           }, isRevoked ? '新建会话' : '新建本地会话')
           : null,
         isRevoked
-          ? h('span', { role: 'status', 'data-testid': 'fexp-picker-revoked-banner' }, picker.notice ?? ERROR_NOTICE.EXPERT_CALL_FORBIDDEN)
+          ? h('span', { className: 'fexp-picker-banner is-revoked', role: 'status', 'data-testid': 'fexp-picker-revoked-banner' }, picker.notice ?? ERROR_NOTICE.EXPERT_CALL_FORBIDDEN)
           : null,
         isStale && picker.notice
-          ? h('span', { role: 'status', 'data-testid': 'fexp-picker-notice' }, picker.notice)
+          ? h('span', { className: 'fexp-picker-banner', role: 'status', 'data-testid': 'fexp-picker-notice' }, picker.notice)
           : null,
         isStale && !isLocked
           ? h('div', { className: 'fexp-picker-stale-actions', 'data-testid': 'fexp-picker-stale-actions' },
@@ -4285,6 +5203,7 @@ window.__ModuleLoader__.load({
           if (pluginDisposed || fallbackDisposers.length > 0 || !ctx.slots || typeof ctx.slots.inject !== 'function') return;
           const FooterFallbackBtn = wrapWithErrorBoundary(() => h('button', {
             type: 'button',
+            className: 'fexp-nav-btn',
             'data-testid': 'fexp-footer-directory-btn',
             onClick: (e) => openDirectory(e?.currentTarget ?? null),
           }, '专家目录'), '入口加载失败');
@@ -4327,6 +5246,12 @@ window.__ModuleLoader__.load({
               className: 'fexp-overlay-backdrop',
               'data-testid': 'fexp-overlay-drawer',
               tabIndex: -1,
+              onClick: (e) => {
+                if (e?.target === e?.currentTarget) {
+                  setOverlayOpen(false);
+                  props?.onClose?.();
+                }
+              },
               onKeyDown: (e) => {
                 if (e?.key === 'Escape') {
                   e.preventDefault?.();
@@ -4369,6 +5294,7 @@ window.__ModuleLoader__.load({
 
               const PanellistBtn = wrapWithErrorBoundary(() => h('button', {
                 type: 'button',
+                className: 'fexp-nav-btn',
                 'data-testid': 'fexp-panellist-btn',
                 onClick: () => layoutRef?.selectPanel?.('forge-experts-directory'),
               }, '专家目录'), '入口加载失败');

@@ -5343,3 +5343,242 @@ test('PR #883 review fixes: real apply() draft overwrite protection, async layou
     restore();
   }
 });
+
+test('UX/UI polish: DSH --dsw-alias-* tokens, ExpertsDirectoryPanel skeleton/empty/SSE/detail-Esc/sample-feedback/copy-fallback, overlay backdrop close, and V1.1.0 settings callout', async () => {
+  // 1. Zero legacy --dsw-color-* / --dsw-shadow-* tokens; uses DSH semantic tokens.
+  assert.doesNotMatch(clientSource, /--dsw-color-/u, 'client.js must use --dsw-alias-* instead of non-existent --dsw-color-*');
+  assert.doesNotMatch(clientSource, /--dsw-shadow-/u, 'client.js must use --dsw-elevation-* instead of non-existent --dsw-shadow-*');
+  assert.match(clientSource, /--dsw-alias-label-primary/u);
+  assert.match(clientSource, /--dsw-radius-xl/u);
+
+  const eventSources = [];
+  const docListeners = new Map();
+  const originalDocument = globalThis.document;
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const copiedTexts = [];
+  const originalNavigator = globalThis.navigator;
+
+  globalThis.document = {
+    head: { appendChild() {} },
+    body: {},
+    getElementById: () => null,
+    createElement: () => ({ id: '', textContent: '', setAttribute() {} }),
+    addEventListener(type, fn) { docListeners.set(type, fn); },
+    removeEventListener(type, fn) { if (docListeners.get(type) === fn) docListeners.delete(type); },
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { clipboard: { writeText: (t) => copiedTexts.push(t) } },
+  });
+
+  let stateSlots = [];
+  let stateIdx = 0;
+  const effects = [];
+  const mockReact = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    Fragment: Symbol.for('react.fragment'),
+    Component: class Component { constructor(p) { this.props = p; } },
+    useState(init) {
+      const idx = stateIdx++;
+      if (!(idx in stateSlots)) stateSlots[idx] = typeof init === 'function' ? init() : init;
+      return [
+        stateSlots[idx],
+        (next) => { stateSlots[idx] = typeof next === 'function' ? next(stateSlots[idx]) : next; },
+      ];
+    },
+    useRef(init) {
+      const idx = stateIdx++;
+      if (!(idx in stateSlots)) stateSlots[idx] = { current: init };
+      return stateSlots[idx];
+    },
+    useCallback: (fn) => fn,
+    useMemo: (fn) => fn(),
+    useEffect(fn) { effects.push(fn); },
+  };
+
+  let catalogCalls = 0;
+  const firstCatalogDeferred = Promise.withResolvers();
+  const fetchImpl = async (url) => {
+    catalogCalls += 1;
+    if (catalogCalls === 1) return firstCatalogDeferred.promise;
+    return cardJson(200, {
+      scopeEpoch: 2,
+      viewVersion: catalogCalls,
+      completeness: 'complete',
+      domains: ['finance'],
+      items: [{
+        expertId: 'exp-ux-1',
+        displayName: '财务分析专家',
+        domain: 'finance',
+        access: { readable: true, callableInOrg: true, callableReason: 'granted' },
+        availability: { acceptingTasks: 'accepting' },
+        preference: { enabled: true, editToken: 'tok-ux-1' },
+        summary: {
+          disclosureState: 'available',
+          responsibility: '负责财务报表分析与经营复盘',
+          capabilities: ['报表解读', '预算对比'],
+          toolScope: ['ERP只读'],
+        },
+        samplePrompts: [{ id: 'sp-ux-1', title: '月度经营复盘', prompt: '请对比本月与上月毛利率变化' }],
+      }],
+      page: { nextCursor: null, hasMore: false },
+    });
+  };
+
+  const findByTestId = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.props?.['data-testid'] === id) return node;
+    for (const k of (Array.isArray(node.children) ? node.children : [])) {
+      const hit = findByTestId(k, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  const { exported, restore } = loadClientModule({ eventSources, fetchImpl, react: mockReact });
+  globalThis.setTimeout = (fn) => { fn(); return 1; };
+  globalThis.clearTimeout = () => {};
+  try {
+    // 2. ExpertsManagementPanel V1.1.0 callout copy (no legacy 聊天 @ 专家委派).
+    stateSlots = [];
+    stateIdx = 0;
+    effects.length = 0;
+    const mgmtTree = exported.ExpertsManagementPanel({ dispatchEnabled: true, onOpenDirectory: () => {} });
+    const noticeNode = findByTestId(mgmtTree, 'fexp-dispatch-notice');
+    assert.ok(noticeNode);
+    const noticeText = JSON.stringify(noticeNode);
+    assert.match(noticeText, /会话委派选择器/u);
+    assert.match(noticeText, /输入框 @ 仅用于文件与上下文引用/u);
+    assert.doesNotMatch(noticeText, /聊天 @ 专家委派/u);
+
+    // 3. ExpertsDirectoryPanel skeleton -> loaded -> SSE live sync -> empty filter reset -> detail Esc -> sample feedback & copy fallback.
+    let setDraftValue = '';
+    const bridgeWithDraft = exported.createDraftBridge({
+      getConversation: () => ({
+        input: { for: () => ({ getDraft: () => setDraftValue, setDraft: (v) => { setDraftValue = v; }, focus() {} }) },
+      }),
+    });
+    stateSlots = [];
+    stateIdx = 0;
+    effects.length = 0;
+    const renderDir = (props = {}) => {
+      stateIdx = 0;
+      return exported.ExpertsDirectoryPanel({ draftBridge: bridgeWithDraft, onBack: () => {}, ...props });
+    };
+
+    const loadingTree = renderDir();
+    assert.ok(findByTestId(loadingTree, 'fexp-dir-loading'), 'initial loading must render skeleton grid');
+    const cleanups = effects.splice(0).map((fn) => fn()).filter((fn) => typeof fn === 'function');
+
+    // Resolve initial catalog load.
+    firstCatalogDeferred.resolve(cardJson(200, {
+      scopeEpoch: 2,
+      viewVersion: 1,
+      completeness: 'complete',
+      domains: ['finance'],
+      items: [{
+        expertId: 'exp-ux-1',
+        displayName: '财务分析专家',
+        domain: 'finance',
+        access: { readable: true, callableInOrg: true, callableReason: 'granted' },
+        availability: { acceptingTasks: 'accepting' },
+        preference: { enabled: true, editToken: 'tok-ux-1' },
+        summary: {
+          disclosureState: 'available',
+          responsibility: '负责财务报表分析与经营复盘',
+          capabilities: ['报表解读', '预算对比'],
+          toolScope: ['ERP只读'],
+        },
+        samplePrompts: [{ id: 'sp-ux-1', title: '月度经营复盘', prompt: '请对比本月与上月毛利率变化' }],
+      }],
+      page: { nextCursor: null, hasMore: false },
+    }));
+    await new Promise((r) => originalSetTimeout(r, 10));
+
+    // SSE preference-updated triggers directory reload.
+    assert.equal(eventSources.length, 1, 'ExpertsDirectoryPanel must open SSE stream for live sync');
+    const callsBeforeSse = catalogCalls;
+    eventSources[0].emit({ type: 'preference-updated', scopeEpoch: 2, viewVersion: 2 });
+    await new Promise((r) => originalSetTimeout(r, 10));
+    assert.equal(catalogCalls, callsBeforeSse + 1, 'SSE preference-updated must refresh directory');
+
+    // Filter to disabled -> empty state with 1-click reset button.
+    const loadedTree = renderDir();
+    findByTestId(loadedTree, 'fexp-dir-filter-disabled').props.onClick();
+    const emptyTree = renderDir();
+    assert.ok(findByTestId(emptyTree, 'fexp-dir-empty'));
+    const resetBtn = findByTestId(emptyTree, 'fexp-dir-reset-filters');
+    assert.ok(resetBtn);
+    resetBtn.props.onClick();
+
+    // Open detail modal -> verify role="dialog" & Esc close.
+    const restoredTree = renderDir();
+    findByTestId(restoredTree, 'fexp-dir-detail-btn').props.onClick();
+    effects.length = 0;
+    const detailTree = renderDir();
+    const detailDialog = findByTestId(detailTree, 'fexp-dir-detail-drawer');
+    assert.ok(detailDialog);
+    assert.equal(detailDialog.props.role, 'dialog');
+    assert.equal(detailDialog.props['aria-modal'], 'true');
+    const modalCleanups = effects.splice(0).map((fn) => fn()).filter((fn) => typeof fn === 'function');
+    assert.equal(typeof docListeners.get('keydown'), 'function');
+    docListeners.get('keydown')({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    assert.equal(findByTestId(renderDir(), 'fexp-dir-detail-drawer'), null, 'Escape must close detail modal');
+    for (const c of modalCleanups) c();
+
+    // Re-open detail and apply sample prompt to empty draft -> surfaces sample feedback banner without auto-sending.
+    findByTestId(renderDir(), 'fexp-dir-detail-btn').props.onClick();
+    findByTestId(renderDir(), 'fexp-dir-fill-sample').props.onClick();
+    const afterSampleTree = renderDir();
+    assert.equal(setDraftValue, '请对比本月与上月毛利率变化');
+    assert.ok(findByTestId(afterSampleTree, 'fexp-dir-sample-notice'));
+
+    // Copy fallback with feedback & dismiss.
+    const fallbackBridge = exported.createDraftBridge({});
+    findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-detail-btn').props.onClick();
+    findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-fill-sample').props.onClick();
+    const copyTree = renderDir({ draftBridge: fallbackBridge });
+    const copyBtn = findByTestId(copyTree, 'fexp-dir-copy-btn');
+    assert.ok(copyBtn);
+    copyBtn.props.onClick();
+    assert.deepEqual(copiedTexts, ['请对比本月与上月毛利率变化']);
+    const copiedTree = renderDir({ draftBridge: fallbackBridge });
+    assert.equal(findByTestId(copiedTree, 'fexp-dir-copy-btn').children[0], '已复制');
+    findByTestId(copiedTree, 'fexp-dir-copy-dismiss').props.onClick();
+    assert.equal(findByTestId(renderDir({ draftBridge: fallbackBridge }), 'fexp-dir-copy-fallback'), null);
+
+    for (const c of cleanups) c();
+
+    // 4. shell.overlay backdrop click-to-close (clicking backdrop closes, clicking inner panel does not).
+    let overlayClosed = 0;
+    const legacySlots = new Map();
+    const legacyDisposers = [];
+    exported.apply({
+      inject(_s, cb) { return cb(undefined); },
+      slots: {
+        inject(_n, fn) { return fn(); },
+        register(meta, comp) { legacySlots.set(meta.name, comp); return () => {}; },
+      },
+      inputTriggers: { registerSource() { return () => {}; } },
+      effect(fn) { legacyDisposers.push(fn()); },
+    });
+    const overlayComp = legacySlots.get('shell.overlay');
+    const unwrapOverlay = (el) => (el?.children?.[0] && typeof el.children[0].type === 'function' ? el.children[0].type(el.children[0].props) : el);
+    stateSlots = [];
+    stateIdx = 0;
+    const overlayTree = unwrapOverlay(overlayComp({ forceOpen: true, onClose: () => { overlayClosed += 1; } }));
+    const selfRef = {};
+    overlayTree.props.onClick({ target: {}, currentTarget: selfRef });
+    assert.equal(overlayClosed, 0, 'clicking inside overlay panel must not close drawer');
+    overlayTree.props.onClick({ target: selfRef, currentTarget: selfRef });
+    assert.equal(overlayClosed, 1, 'clicking overlay backdrop must close drawer');
+    for (const d of legacyDisposers) d();
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    globalThis.document = originalDocument;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: originalNavigator });
+    restore();
+  }
+});
