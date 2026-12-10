@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer as createTcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -158,6 +159,7 @@ async function fixture(t, options = {}) {
   let receiver;
   let disconnected;
   let network = true;
+  let zone = options.networkZone;
   let acceptSend = true;
   let acceptHeartbeat = true;
   let turn = 0;
@@ -312,6 +314,9 @@ async function fixture(t, options = {}) {
         entries: () => options.enterpriseEntry ? [{ options: { name: '@heluo/forge-core-iam', disabled: true } }] : [],
       };
       if (name === 'profileContext') return profile;
+      if (name === 'forgeEnterpriseBase' && zone !== undefined) {
+        return { network: { zone, entry: 'https://dop.corp.example' } };
+      }
       if (name === 'forgeCloudDocs') return options.cloudDocs;
       if (name === 'credentials') return {
         resolve: (ref) => secrets.has(ref) ? { value: secrets.get(ref), source: 'file' } : undefined,
@@ -451,6 +456,7 @@ async function fixture(t, options = {}) {
     setWorkNoAvailable: (value) => { workNoAvailable = value; },
     setAccount: (id, loginSubject) => { userId = id; subject = loginSubject; },
     setNetwork: (value) => { network = value; },
+    setNetworkZone: (value) => { zone = value; },
     setSend: (value) => { acceptSend = value; },
     setHeartbeatSend: (value) => { acceptHeartbeat = value; },
     setWorkspaceAvailable(id, available) {
@@ -1097,7 +1103,7 @@ test('扫码确认后请求阻止空闲休眠，短时掉线期间保留请求�
 });
 
 test('无企业账号组件时可手填工号，扫码前不接单，重启后恢复绑定', async (t) => {
-  const env = await fixture(t, { withoutIam: true, multi: true, deployment: DEPLOYMENT });
+  const env = await fixture(t, { withoutIam: true, multi: true, deployment: DEPLOYMENT, networkZone: 'dev' });
   await env.tick();
   const initial = await env.service.view();
   assert.equal(initial.manualUserIdAllowed, true);
@@ -1127,7 +1133,7 @@ test('无企业账号组件时可手填工号，扫码前不接单，重启后�
   assert.equal((await env.service.view()).online, true);
   assert.equal(env.calls.filter(({ method }) => method === 'POST').length, 1);
 
-  await env.service.selectEnvironment('OA');
+  env.setNetworkZone('office');
   await env.restart();
   const before = env.calls.length;
   await env.tick();
@@ -1231,34 +1237,50 @@ test('设置快照不返回绑定地址、Pulsar 地址、命名空间或 Token'
   await env.tick();
   const { connectionSettings } = await env.service.view();
   assert.deepEqual(connectionSettings, {
-    environment: 'DEV', activeEnvironment: 'DEV', environments: ['DEV'], configured: true, restartRequired: false,
+    environment: null, configured: true,
   });
 });
 
-test('选择办公网在重启后生效，已运行的交办继续使用开发网', async (t) => {
-  const env = await fixture(t, { deployment: DEPLOYMENT });
-  await env.tick();
-  const initial = await env.service.view();
-  assert.equal(initial.connectionSettings.activeEnvironment, 'DEV');
-  assert.deepEqual(initial.connectionSettings.environments, ['DEV', 'OA']);
-  const selected = await env.service.selectEnvironment('OA');
-  assert.equal(selected.connectionSettings.environment, 'OA');
-  assert.equal(selected.connectionSettings.activeEnvironment, 'DEV');
-  assert.equal(selected.connectionSettings.restartRequired, true);
-  await env.tick(16000);
-  assert.equal(env.calls.at(-1).origin, DEPLOYMENT.profiles.DEV.apiBaseUrl);
-
+test('安装判定为办公网时，绑定和测试连接使用办公网配置', async (t) => {
+  const broker = createTcpServer((socket) => socket.end());
+  await new Promise((resolve) => broker.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => broker.close(resolve)));
+  const office = { ...DEPLOYMENT.profiles.OA, brokerUrl: 'pulsar://127.0.0.1:' + broker.address().port };
+  const deployment = { profiles: { ...DEPLOYMENT.profiles, OA: office } };
+  const env = await fixture(t, { deployment, networkZone: 'office' });
+  const oldSelection = join(env.directory, 'environment.json');
+  await writeFile(oldSelection, '"DEV"\n');
   await env.restart();
   await env.tick();
-  const restarted = await env.service.view();
-  assert.equal(restarted.connectionSettings.activeEnvironment, 'OA');
-  assert.equal(restarted.connectionSettings.restartRequired, false);
-  assert.equal(restarted.botId, initial.botId);
-  assert.equal(env.calls.at(-1).origin, DEPLOYMENT.profiles.OA.apiBaseUrl);
+  assert.deepEqual((await env.service.view()).connectionSettings, { environment: 'OA', configured: true });
+  assert.equal(env.calls.at(-1).origin, office.apiBaseUrl);
+  assert.equal(env.calls.at(-1).params.userId, USER);
+  assert.deepEqual(await env.service.testConnection(), { binding: { ok: true, httpStatus: 400 }, pulsar: { ok: true } });
+  assert.deepEqual(env.calls.at(-1), {
+    origin: office.apiBaseUrl, method: 'GET', path: '/api/chat/bot/binding/status', params: {},
+  });
+  assert.equal(await readFile(oldSelection, 'utf8'), '"DEV"\n');
 });
 
-test('开发网和办公网的回包命名空间、凭据及订阅在切换后隔离', async (t) => {
-  const env = await fixture(t, { useInstalledPulsar: true, deployment: DEPLOYMENT });
+test('区域未判定或缺少对应配置时，分网部署等待配置就绪', async (t) => {
+  const cases = [
+    { networkZone: null, deployment: DEPLOYMENT, environment: null, code: 'NETWORK_ZONE_UNAVAILABLE' },
+    { networkZone: 'office', deployment: { profiles: { DEV: DEPLOYMENT.profiles.DEV } }, environment: 'OA', code: 'CONFIG_INVALID' },
+  ];
+  for (const { networkZone, deployment, environment, code } of cases) {
+    const env = await fixture(t, { deployment, networkZone });
+    await env.tick();
+    const { online, connectionSettings } = await env.service.view();
+    assert.equal(online, false);
+    assert.equal(connectionSettings.environment, environment);
+    assert.equal(connectionSettings.configured, false);
+    await assert.rejects(env.service.testConnection(), { code });
+    assert.deepEqual(env.calls, []);
+  }
+});
+
+test('开发网和办公网的回包命名空间、凭据及订阅按安装区域隔离', async (t) => {
+  const env = await fixture(t, { useInstalledPulsar: true, deployment: DEPLOYMENT, networkZone: 'dev' });
   const sdkDirectory = join(env.config.sdkDirectory, 'node_modules', 'pulsar-client');
   const log = join(env.config.sdkDirectory, 'pulsar-connections.jsonl');
   await mkdir(sdkDirectory, { recursive: true });
@@ -1294,10 +1316,8 @@ exports.Client = class {
   await env.tick();
   const before = await env.service.view();
   assert.equal(before.online, true);
-  const selected = await env.service.selectEnvironment('OA');
-  assert.equal(selected.connectionSettings.environment, 'OA');
-  assert.equal(selected.connectionSettings.activeEnvironment, 'DEV');
-  assert.equal(selected.connectionSettings.restartRequired, true);
+  env.setNetworkZone('office');
+  assert.deepEqual((await env.service.view()).connectionSettings, { environment: 'DEV', configured: true });
   await env.service.begin('workspace-a');
   const connections = async () => (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
   const [dev] = await connections();
@@ -1310,7 +1330,7 @@ exports.Client = class {
   const after = await env.service.view();
   assert.equal(after.botId, before.botId);
   assert.equal(after.online, true);
-  assert.equal(after.connectionSettings.restartRequired, false);
+  assert.deepEqual(after.connectionSettings, { environment: 'OA', configured: true });
   const [, oa] = await connections();
   assert.equal(oa.responseTopic, 'persistent://aim/office/aim-yai-bot-response');
   assert.equal(oa.token, DEPLOYMENT.profiles.OA.pulsarToken);

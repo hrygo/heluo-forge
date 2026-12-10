@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-008 |
 | 文档名称 | 安装期网络区域判定与消费机制 |
-| 版本 | V0.2.0 |
+| 版本 | V0.2.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -16,7 +16,7 @@
 | 最后更新 | 2026-12-10 |
 | 门禁 | 进入交付前在真实办公网与开发测试网、三平台安装路径和锁定宿主上取证，判据见 §8；§9 的问题由对应责任方答复 |
 
-> 编制依据：[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>) 给出的背景——同一个员工包投放到办公网与开发测试网，部分插件只在其中一个网络运行。实现依据为 2026-12-10 核对的员工安装器、统一构建、企业底座与两个 DOP 插件的现行代码。仓库锁定的宿主是 DSH `0.2.2-rc.5`，其依赖注入框架为 cordis `4.1.0`；底座对象的登记时序与装配门在该版本的 cordis 上实验核对，Host 回归未在锁定宿主上复跑。底座与安装器的离线用例覆盖范围和实跑结果记录在[企业账号与模型组合包详细设计的验证记录](../design/plugins/forge-enterprise.md#实现与验证记录)，真实双网探测与三平台安装尚未验证。
+> 编制依据：[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>) 给出的背景——同一个员工包投放到办公网与开发测试网，部分插件只在其中一个网络运行。实现依据为 2026-12-10 核对的员工安装器、统一构建、企业底座及下游插件代码。仓库锁定的宿主是 DSH `0.2.2-rc.5`，其依赖注入框架为 cordis `4.1.0`。底座对区域记录的发布已在锁定宿主的隔离 Profile 验证。底座与安装器的其他结果见[企业账号与模型组合包详细设计的验证记录](../design/plugins/forge-enterprise.md#实现与验证记录)，真实双网探测与三平台安装待验证。
 >
 > 关联文档：[公版插件、企业私有包与官方 DSH 集成方案](public-enterprise-bundle.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[DevOps 接入详细设计](../design/plugins/forge-devops.md)、[DOP 工作台插件详细设计](../design/plugins/forge-devops-workbench.md)、[桌面安装包与员工包制作方案](../plans/2026-11-19-desktop-bundle-packaging.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)。
 
@@ -24,7 +24,7 @@
 
 员工终端安装后保持同一网络，办公网与开发测试网访问各自的 DOP 入口，因此网络区域只在安装时判定一次。本文确定这条链路的全部环节：员工包携带判定规则，随包扩展是否启用、适用哪个网络在构建输入里声明；员工安装器在安装任何插件之前确定区域，把结论写进 profile，不适用当前区域的扩展不装入；企业底座读取该记录，放进它面向下游的唯一对象 `forgeEnterpriseBase` 的 `network` 字段。插件不读文件，在入口里直接读这个字段。
 
-安装终态只有自动唯一确定、用户显式选择、阻断三种，没有未判定仍可运行的 `unknown`。区域结论由企业底座统一承载，是仅适用单一网络的随包扩展得以启用的先决条件。真实双网上的探测、三平台安装路径与锁定宿主上的回归尚未验证。
+安装终态包括自动唯一确定、用户显式选择和阻断。区域结论由企业底座统一承载，是仅适用单一网络的随包扩展得以启用的先决条件。真实双网上的探测与三平台安装路径待验证。
 
 ## 2. 范围与非目标
 
@@ -58,7 +58,7 @@
 | `network-zones.json` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 安装器 |
 | `employee-manifest.json` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 桌面壳盘点、安装器 |
 | `.heluo-network-zone.json` | profile 根（`<DSH_HOME>/profiles/<名>/`），权限 `0600` | 安装器 | 企业底座 |
-| `forgeEnterpriseBase.network` | 运行期对象字段，不落盘 | 企业底座 | DOP 插件与工作台 |
+| `forgeEnterpriseBase.network` | 运行期对象字段，不落盘 | 企业底座 | DOP 插件、工作台和小原AI助手 |
 
 ```mermaid
 flowchart LR
@@ -70,7 +70,7 @@ flowchart LR
   installer -->|不适用的扩展不装入| ext["随包扩展"]
   record -->|底座挂载时读取| baseRow["企业底座"]
   baseRow -->|放进唯一对象| svc["forgeEnterpriseBase.network"]
-  svc -->|装配门放行后直接读| consumers["DOP 插件与工作台"]
+  svc -->|装配门放行后直接读| consumers["DOP 插件、工作台和小原AI助手"]
 ```
 
 ### 4.2 安装期：确定区域
@@ -133,6 +133,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 - **企业底座**：挂载时读取 profile 根的区域记录，放进 `forgeEnterpriseBase` 的 `network` 字段，不探测、不改写。改写记录文件后须重载 profile 才生效。
 - **`@heluo/forge-plugin-devops`**：自身配置合并后 `dopEndpoint` 仍没有值时，取 `network.entry`，调用 dop 时追加 `--api-endpoint <入口>`；配置或环境变量已给出地址时原样保留。底座公布或被撤回时重建读面。传入的入口是否被 dop 采用须核验 CLI 版本（[DevOps 接入详细设计 §5](../design/plugins/forge-devops.md#5-接口与配置)）。
 - **`@heluo/forge-plugin-devops-workbench`**：本机连接配置、插件配置与环境变量都没有给出地址时，取 `network.entry` 作为生效地址，`configSource` 记为 `network-zone`；`GET /api/forge-devops-workbench/config` 同时回报 `configSource` 与 `networkZone`（[工作台契约](../contracts/devops-workbench-contract.md)）。
+- **`@heluo/forge-plugin-xiaoyuan`**：用 `network.zone` 选择自身的 `DEV` 或 `OA` 配置，设置页只读展示区域并测试当前连接。 [小原AI助手通道设计](../design/plugins/forge-xiaoyuan.md#22-服务地址与连通性测试)
 - **CLI、工具与后台任务**：不读上述任何文件。需要区域或入口时由所在插件的 Host 侧按 §4.4 的取法读 `forgeEnterpriseBase.network`，再把结果传给命令行，例如 `--api-endpoint`。
 
 ## 5. 契约
@@ -300,11 +301,10 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 | 已配置的地址原样保留，底座晚到时接上区域入口，撤回时回退 | `packages/forge-plugin-devops/test/config.test.mjs`、`packages/forge-plugin-devops/test/wiring.test.mjs`、`packages/forge-plugin-devops-workbench/test/network-zone.test.mjs` |
 | 安装器以 `NETWORK_ZONE_UNDETERMINED` 退出后，桌面壳提供选择并把选择转成 `--network-zone` | `services/forge-desktop/test/shell-first-run.test.mjs` |
 
-上表是离线判据，随 `pnpm check` 执行；底座与安装器的实跑结果及锁定宿主上的取证状态记录在[企业账号与模型组合包详细设计的验证记录](../design/plugins/forge-enterprise.md#实现与验证记录)。下列各项没有离线替代，须在对应环境取证：
+上表是离线判据，随 `pnpm check` 执行。macOS 上使用锁定的 DSH `0.2.2-rc.5` 运行 `tests/forge-enterprise-host.test.mjs` 中的区域发布用例，缺失、有效和不可信三种记录均得到预期结果，耗时约 6.6 秒。其他实跑结果见[企业账号与模型组合包详细设计的验证记录](../design/plugins/forge-enterprise.md#实现与验证记录)。
 
 | 待取证 | 环境 |
 |---|---|
-| 真实底座在 Host 上把三种结果放进 `forgeEnterpriseBase.network` | 锁定 DSH `0.2.2-rc.5` 的隔离 Host，入口 `tests/forge-enterprise-host.test.mjs` |
 | 两个入口对无认证 `GET /` 的实际应答形态，是否恰好一个返回 200 | 真实办公网与开发测试网 |
 | 区域记录的落盘与首启选择页 | macOS、Windows、Linux 三平台的桌面安装器 |
 

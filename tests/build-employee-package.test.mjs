@@ -111,7 +111,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   });
   const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
   const publicMetadata = patch + readFileSync(join(desktopAssets, EMPLOYEE_MANIFEST_FILE), 'utf8') + releaseNotesOf(source);
-  assert.match(patch, /defaultEnvironment: "OA"/u);
+  assert.doesNotMatch(patch, /defaultEnvironment/u);
   for (const secret of [...Object.values(DEV), ...Object.values(OA)]) assert.ok(!publicMetadata.includes(secret));
 
   const extensionsOnly = join(out, 'extensions-only');

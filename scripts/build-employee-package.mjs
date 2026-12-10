@@ -321,9 +321,7 @@ function readXiaoyuanDeployment(path, env, output) {
     if (Object.keys(input).some((key) => !fields.includes(key)) || ENVIRONMENTS.some((id) => !environments[id])) {
       fail('DESKTOP_CONFIG_INVALID', 'provide a binding URL, Pulsar URL, namespace and token for DEV and OA');
     }
-    const config = {
-      enabled: true, botName: input.botName ?? '河洛 Forge', defaultEnvironment: input.defaultEnvironment ?? 'OA',
-    };
+    const config = { enabled: true, botName: input.botName ?? '河洛 Forge' };
     if (validateXiaoyuanConfig(config, output).issues) fail('DESKTOP_CONFIG_INVALID', 'invalid Xiaoyuan deployment defaults');
     return { config, environments };
   }

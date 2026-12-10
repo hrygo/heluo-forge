@@ -22,7 +22,9 @@ export function createService(ctx, config, { report = () => {}, fetchRequest, co
   const getProfile = () => ctx.get('profileContext');
   const getInstance = createInstance(config, getProfile);
   const getCredentials = () => ctx.get('credentials');
-  const settings = createConnectionSettings(config, getInstance, getCredentials, report, deployment);
+  const settings = createConnectionSettings(config, getInstance, getCredentials, {
+    deployment, zone: ctx.get('forgeEnterpriseBase')?.network?.zone,
+  });
   const activeConfig = { ...config, ...settings.active, enabled: config.enabled && settings.configured };
   const location = (owner) => storageLocation(activeConfig, owner, getInstance());
   const identity = createBindingIdentity(activeConfig, {
@@ -53,12 +55,8 @@ export function createService(ctx, config, { report = () => {}, fetchRequest, co
     cancelPairing: withSettings(channel.cancelPairing),
     revoke: withSettings(channel.revoke),
     review: withSettings(channel.review),
-    async selectEnvironment(environment) {
-      settings.select(environment);
-      return view();
-    },
-    async testConnection(environment) {
-      const { apiBaseUrl, brokerUrl } = settings.connectionFor(environment);
+    async testConnection() {
+      const { apiBaseUrl, brokerUrl } = settings.requireConnection();
       const [binding, pulsar] = await Promise.all([probeBinding(apiBaseUrl, fetchRequest), probePulsar(brokerUrl)]);
       return { binding, pulsar };
     },

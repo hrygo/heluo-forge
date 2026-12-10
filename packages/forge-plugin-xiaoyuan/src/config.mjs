@@ -7,9 +7,9 @@ const CREDENTIAL_REF = /^[A-Za-z_][A-Za-z_0-9]*$/u;
 const KEYS = new Set([
   'enabled', 'botName', 'channel', 'description', 'agent',
   'apiBaseUrl', 'brokerUrl', 'responseTopic', 'sdkDirectory', 'stateDirectory',
-  'tlsTrustCertsFilePath', 'pulsarTokenRef', 'defaultEnvironment',
+  'tlsTrustCertsFilePath', 'pulsarTokenRef',
 ]);
-const LEGACY_KEYS = new Set(['botId', 'userId', 'iamSubject', 'fileDeliveryTarget', 'fileUploadBaseUrl']);
+const LEGACY_KEYS = new Set(['botId', 'userId', 'iamSubject', 'fileDeliveryTarget', 'fileUploadBaseUrl', 'defaultEnvironment']);
 const CONNECTION_KEYS = new Set(['apiBaseUrl', 'brokerUrl', 'responseNamespace']);
 const NAMESPACE = /^[A-Za-z0-9_.-]+$/u;
 
@@ -120,7 +120,6 @@ export function validateConfig(input, bundledSdkDirectory = process.env.HELUO_XI
   field('brokerUrl', input.brokerUrl === undefined || endpoints.brokerUrl !== undefined);
   const environmentOnly = input.apiBaseUrl === undefined && input.brokerUrl === undefined && input.responseTopic === undefined;
   field('responseTopic', environmentOnly || isTopic(input.responseTopic));
-  field('defaultEnvironment', input.defaultEnvironment === undefined || ENVIRONMENTS.includes(input.defaultEnvironment));
   const sdkDirectory = input.sdkDirectory === undefined
     ? bundledSdkDirectory || packagedSdkDirectory()
     : input.sdkDirectory;
