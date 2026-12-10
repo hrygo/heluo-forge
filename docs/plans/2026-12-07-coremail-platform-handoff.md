@@ -206,27 +206,46 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
      '.source.commit == $c and .coremail.releaseLockSha256 == $l and .coremail.target == $t' \
      "$BUNDLE_DIR/employee-manifest.json" >/dev/null
 
-   # 2) Linux DEB 额外核对包内无密钥（直接流式读取 deb 内清单，无需整包解压）
+   # 2) Linux DEB 额外核对包内无密钥（先落包内清单再扫描，读取失败即中止，不吞错误码）
    DEB_PATH=$(find "$WORK_DIR/$TARGET" -maxdepth 2 -name '*.deb' -print -quit)
    if [ -n "$DEB_PATH" ]; then
-     dpkg-deb -f "$DEB_PATH" Architecture
-     dpkg-deb --contents "$DEB_PATH" | grep -E 'iam-client-secret\.txt|client-secret\.json' && exit 1 || true
+     dpkg-deb -f "$DEB_PATH" Architecture || { echo "读取 DEB 架构失败: $DEB_PATH" >&2; exit 1; }
+     DEB_CONTENTS="$WORK_DIR/$TARGET/deb-contents.txt"
+     dpkg-deb --contents "$DEB_PATH" > "$DEB_CONTENTS" \
+       || { echo "读取 DEB 包内清单失败: $DEB_PATH" >&2; exit 1; }
+     if grep -E 'iam-client-secret\.txt|client-secret\.json' "$DEB_CONTENTS"; then
+       echo "DEB 内含 IAM 客户端密钥文件，禁止上传或分发: $DEB_PATH" >&2
+       exit 1
+     fi
      dpkg-deb --fsys-tarfile "$DEB_PATH" \
        | tar -xOf - "./opt/Heluo Forge Enterprise/resources/enterprise-assets/employee-manifest.json" \
-       | jq -e '.clientSecretEmbedded == false' >/dev/null
+       | jq -e '.clientSecretEmbedded == false' >/dev/null \
+       || { echo "DEB 内 employee-manifest.json 抽取失败或 clientSecretEmbedded 不为 false: $DEB_PATH" >&2; exit 1; }
    fi
    ```
    > **受限草稿隔离规则**：凡 `employee-manifest.json` 中 `clientSecretEmbedded` 为 `true` 的制品（含员工 ZIP、macOS DMG 或 Windows NSIS/目录 ZIP 在 `.env` 启用密钥内嵌时），**仅限受控草稿（具备 `$FORGE_REPO` 写权限人员）内部分发，严禁进入内网下载站或公开发布目录**；需要下载站分发的安装形态须使用 `clientSecretEmbedded: false` 的 Linux DEB 或在私有配置中不内嵌密钥改由 §7 管理员预置。
-2. **暂存汇聚、补充 FFmpeg 源码并上传草稿**：若 Coremail 上游提供源码包或获准取得方式，由 `Heluo Forge 交付维护者` 在上传前核对或打包为 `ffmpeg-<ver>-playwright-<build>-<target>-source.zip`（`<ver>` 与 `<build>` 取自对应目标 Playwright FFmpeg 许可/构建记录），并将全部已验成品与 FFmpeg 源码 ZIP 集中复制到 `$UPLOAD_DIR` 后创建或复用草稿上传（支持分批追加与 `--clobber` 覆盖重传；上传前强制校验目标仍为草稿，禁止覆盖已发布 Release）：
+2. **暂存汇聚、补充 FFmpeg 源码并上传草稿**：若 Coremail 上游提供源码包或获准取得方式，由 `Heluo Forge 交付维护者` 在上传前核对或打包为 `ffmpeg-<ver>-playwright-<build>-<target>-source.zip`（`<ver>` 与 `<build>` 取自对应目标 Playwright FFmpeg 许可/构建记录），并将全部已验成品与 FFmpeg 源码 ZIP 集中复制到 `$UPLOAD_DIR` 后创建或复用草稿上传（支持分批追加与 `--clobber` 覆盖重传；上传前强制校验目标仍为草稿、复用草稿的 `target_commitish` 等于 `$FORGE_SOURCE_COMMIT`，同名 tag 已有已发布 Release 时拒绝上传）：
    ```sh
    find "$WORK_DIR/$TARGET" -type f \( -name '*.zip' -o -name '*.dmg' -o -name '*.exe' -o -name '*.blockmap' -o -name '*.deb' \) \
      -exec cp -f {} "$UPLOAD_DIR"/ \;
    # 将对应目标的 ffmpeg-*-source.zip 复制进 "$UPLOAD_DIR"/ 后统一上传：
    FORGE_DRAFT_ID=$(gh api "repos/$FORGE_REPO/releases" --jq ".[] | select(.tag_name == \"$FORGE_TAG\" and .draft == true) | .id" | head -n 1)
-   if [ -z "$FORGE_DRAFT_ID" ]; then
-     gh release view "$FORGE_TAG" --repo "$FORGE_REPO" >/dev/null 2>&1 && { echo "Refusing to overwrite published release $FORGE_TAG" >&2; exit 1; }
+   if [ -n "$FORGE_DRAFT_ID" ]; then
+     # 复用草稿：基线必须等于本次源提交，禁止向其它基线的草稿追加产物
+     DRAFT_BASE=$(gh api "repos/$FORGE_REPO/releases/$FORGE_DRAFT_ID" --jq '.target_commitish')
+     [ "$DRAFT_BASE" = "$FORGE_SOURCE_COMMIT" ] \
+       || { echo "Draft $FORGE_TAG targets $DRAFT_BASE, expected $FORGE_SOURCE_COMMIT" >&2; exit 1; }
+   else
+     # 同名 tag 已有非草稿 Release 时一律拒绝，禁止用 --clobber 覆盖已发布资产
+     if gh release view "$FORGE_TAG" --repo "$FORGE_REPO" >/dev/null 2>&1; then
+       echo "Refusing to overwrite published release $FORGE_TAG" >&2
+       exit 1
+     fi
      gh release create "$FORGE_TAG" --repo "$FORGE_REPO" --target "$FORGE_SOURCE_COMMIT" --draft --notes-file "$DRAFT_NOTES"
+     FORGE_DRAFT_ID=$(gh api "repos/$FORGE_REPO/releases" --jq ".[] | select(.tag_name == \"$FORGE_TAG\" and .draft == true) | .id" | head -n 1)
    fi
+   [ -n "$FORGE_DRAFT_ID" ] && [ "$(gh api "repos/$FORGE_REPO/releases/$FORGE_DRAFT_ID" --jq '.draft')" = "true" ] \
+     || { echo "Release $FORGE_TAG is not a draft; refusing upload" >&2; exit 1; }
    gh release upload "$FORGE_TAG" "$UPLOAD_DIR"/* --repo "$FORGE_REPO" --clobber
    ```
    （`$DRAFT_NOTES` 按平台列出员工安装包、桌面成品、对应 `ffmpeg-*-source.zip` 名称与 SHA-256，以及未实测边界。）
