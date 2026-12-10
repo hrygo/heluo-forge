@@ -49,7 +49,7 @@
 
 [小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)（CORP-DSH-DESIGN-030）贯通桌面和本机 Web 入口、企业身份与模型启用、异常续接和首项任务验收。
 
-[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（CORP-DSH-DESIGN-031）确立「小原 Work」产品命名唯一真源、DSH 宿主零修改边界、双模式品牌色与 `--dsw-*` Design Tokens 强制映射、组件排版度量、渐进式披露文案与无障碍规范，以及全仓存量前端插件的统一整改与 `design-tokens.test.mjs` 自动化门禁清单（跟踪 [issue #884](https://github.com/hrygo/heluo-forge/issues/884)）。
+[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（CORP-DSH-DESIGN-032）确立「小原 Work」产品命名唯一真源、DSH 宿主零修改边界、双模式品牌色与 `--dsw-*` Design Tokens 强制映射、组件排版度量、渐进式披露文案与无障碍规范，以及全仓存量前端插件的统一整改与 `design-tokens.test.mjs` 自动化门禁清单（跟踪 [issue #884](https://github.com/hrygo/heluo-forge/issues/884)）。
 
 [IAM 机密客户端认证设计](iam-confidential-isolated.md)覆盖 Host 受信来源、终端密钥预置和授权隔离；[机密认证契约](../contracts/iam-client-auth-isolated.md)定义配置与接口，[官方宿主集成方案](../architecture/public-enterprise-bundle.md#6-iam个人-key-与升级)定义私版配置边界。目标企业部署使用机密认证，实际登记、计划续期与目标终端安装仍须分别验收。
 
