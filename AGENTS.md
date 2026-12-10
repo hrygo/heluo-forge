@@ -114,7 +114,7 @@
 
 ## 5. DSH 插件高阶规范
 
-**新增或修改任何 `@heluo/forge-*` 插件前先读 [DSH 插件高阶规范](docs/engineering/dsh-plugin-conventions.md)**（CORP-DSH-ENG-003）。按该文的适用规则和复核清单验证装配、状态所有权、准入、错误语义和结构判据。新增包另须满足 [§4](#4-工程实现与代码修改约定) 的设计登记与准入。
+**新增或修改任何 `@heluo/forge-*` 插件前先读 [DSH 插件高阶规范](docs/engineering/dsh-plugin-conventions.md)**（CORP-DSH-ENG-003）。按该文的适用规则和复核清单验证装配、状态所有权、准入、错误语义、详情页文案和结构判据。新增包另须满足 [§4](#4-工程实现与代码修改约定) 的设计登记与准入。
 
 ---
 
