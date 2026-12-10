@@ -28,7 +28,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     });
   }
 
-  function reportCliOutcome(outcome, { notify = false } = {}) {
+  function reportCliOutcome(outcome, { notify = false, note = '' } = {}) {
     const status = outcome?.status === 'registered' && platform !== 'win32' && options.loginPathVerified?.() === false
       ? 'path-manual' : outcome?.status;
     if (status === 'registered'
@@ -38,7 +38,8 @@ export function createFirstRunController({ electron, options, context, log, now,
       const code = typeof outcome?.code === 'string' && /^(?:IAM_CLI_[A-Z0-9_]{1,60}|ASSETS_INVALID)$/u.test(outcome.code)
         ? outcome.code : 'IAM_CLI_TARGET_INCOMPATIBLE';
       context.cli.cliOutcome = { status: 'unavailable', code };
-      record(`=== ${now().toISOString()} 命令行工具未启用 (${code}) ===`);
+      // The helper's account of a busy lock names it, its owner and their times, never a path.
+      record([`=== ${now().toISOString()} 命令行工具未启用 (${code}) ===`, note].filter(Boolean).join('\n'));
     }
     bridge.refreshTray();
     if (context.lifecycle.quitting || !notify) return;
@@ -92,7 +93,7 @@ export function createFirstRunController({ electron, options, context, log, now,
       });
       reportCliOutcome(outcome, { notify });
     }).catch((error) => {
-      reportCliOutcome({ code: error?.code }, { notify });
+      reportCliOutcome({ code: error?.code }, { notify, note: typeof error?.details?.note === 'string' ? error.details.note : '' });
     }).finally(() => {
       context.cli.cliRepair = null;
       bridge.refreshTray();

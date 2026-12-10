@@ -403,6 +403,40 @@ test('desktop CLI with a manual path stays quiet until the user requests and cop
   }
 });
 
+test('a busy registration lock is put on record with its owner for the administrator', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const markerPath = join(root, 'first-run.json');
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  const diagnosticLog = join(root, 'first-run.log');
+  mkdirSync(profileDir, { recursive: true });
+  // The registration helper describes a busy lock by number and time, never by path.
+  const note = '命令行登记锁 .desktop.lock（held，属主进程 4242，启动于 2026-12-10T02:30:00.000Z，锁创建于 2026-12-10T02:47:28.000Z）';
+  const installer = {
+    CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+    runInit: async () => {
+      pkg.consumeSecret();
+      return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'deferred' } } };
+    },
+    repairCli: async () => {
+      throw Object.assign(new Error('IAM_CLI_REGISTRATION_BUSY'), {
+        code: 'IAM_CLI_REGISTRATION_BUSY',
+        details: { lock: '.desktop.lock', state: 'held', pid: 4242, note },
+      });
+    },
+  };
+  const fx = world(t, {
+    assets: pkg.directory, markerPath, diagnosticLog, profile: 'heluo-desktop', profileDir,
+    cliNode: join(root, 'app', 'resources', 'node'), loadInstaller: async () => installer,
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  const diagnostic = readFileSync(diagnosticLog, 'utf8');
+  assert.match(diagnostic, /命令行工具未启用 \(IAM_CLI_REGISTRATION_BUSY\)/u);
+  assert.ok(diagnostic.includes(note), 'the lock and its owner are on record');
+  assert.equal(fx.messages.length, 0, 'a busy lock during startup stays quiet');
+  assert.ok(fx.trays[0].menu.some(({ label }) => label === '修复命令行工具（暂不可用）'));
+});
+
 test('desktop CLI failures stay quiet during startup and manual repair still reports its result', async (t) => {
   const root = temp(t);
   const pkg = employeePackage(join(root, 'assets'), { cli: true });
