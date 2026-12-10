@@ -25,6 +25,11 @@ function loadClientModule() {
     createElement(type, props, ...children) {
       return { type, props: props ?? {}, children };
     },
+    // 卡片里的复制控件与横幅使用 hook；单测直接调用组件函数，需要最小实现。
+    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useEffect: () => {},
+    useRef: (initial) => ({ current: initial }),
+    useMemo: (fn) => fn(),
   };
 
   const exports = loaded.factory((id) => {
@@ -32,6 +37,17 @@ function loadClientModule() {
     throw new Error(`unexpected require(${id})`);
   });
   return { id: loaded.id, exports };
+}
+
+/** 深度遍历 createElement 产物，便于断言文案与可访问性属性。 */
+function walkTree(node, visit) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) walkTree(child, visit);
+    return;
+  }
+  visit(node);
+  if (Array.isArray(node.children)) walkTree(node.children, visit);
 }
 
 function applyToFakeClient(exports, overrides = {}) {
@@ -167,20 +183,29 @@ test('client.js registers the section with a declared child slot, an icon, and n
   assert.equal(exports.ICON_SLOT, 'settings.section.icon');
 
   const { registered, effects } = applyToFakeClient(exports);
-  assert.deepEqual(registered.map((entry) => entry.meta.name), ['settings.section', 'settings.section.icon']);
+  assert.deepEqual(
+    registered.map((entry) => entry.meta.name),
+    ['settings.section', 'settings.section.icon', 'shell.overlay'],
+  );
 
-  const [section, icon] = registered;
+  const [section, icon, banner] = registered;
   assert.equal(section.meta.id, 'forge-engineering');
   assert.equal(section.meta.order, 30);
   assert.deepEqual(section.meta.children, { 'heluo.engineering.tab': { kind: 'list', scope: 'root' } });
   assert.equal('slots' in section.meta, false);
   assert.equal('icon' in section.meta, false);
   assert.equal(icon.meta.id, 'forge-engineering');
+  assert.equal(banner.meta.name, 'shell.overlay');
+  assert.equal(banner.meta.id, 'forge-engineering-teamflow');
+  assert.equal(banner.component, exports.Banner);
+  const injected = banner.meta.inject?.();
+  assert.equal(typeof injected?.t, 'function', '横幅必须拿到 locale 绑定，不能只显示中文字典');
 
   assert.deepEqual(effects, [
     'forge-engineering: copy',
     'forge-engineering: section',
     'forge-engineering: icon',
+    'forge-engineering: banner',
   ]);
 });
 
@@ -212,6 +237,104 @@ test('the section renders the child slot through the props face and keeps diagno
 
   const bare = exports.EngineeringSection({ t: (key) => key });
   assert.match(JSON.stringify(bare), /heluo-engineering-empty/);
+});
+
+test('detectTeamflow reports present only from a recognizable module list', () => {
+  const { exports } = loadClientModule();
+  assert.equal(exports.TEAMFLOW_PACKAGE, 'dsh-plugin-teamflow');
+  assert.equal(exports.TEAMFLOW_VERSION, '0.3.5');
+  assert.equal(exports.TEAMFLOW_COMMAND, 'dsh plugin add dsh-plugin-teamflow@0.3.5');
+
+  // unknown：没有 boot，或 boot 没有可识别清单。
+  assert.equal(exports.detectTeamflow(undefined), 'unknown');
+  assert.equal(exports.detectTeamflow(null), 'unknown');
+  assert.equal(exports.detectTeamflow({}), 'unknown');
+  assert.equal(exports.detectTeamflow({ modules: 'dsh-plugin-teamflow' }), 'unknown');
+  assert.equal(exports.detectTeamflow({ profile: { bundles: 'dsh-plugin-teamflow' } }), 'unknown');
+  assert.equal(exports.detectTeamflow({ get modules() { throw new Error('boom'); } }), 'unknown');
+
+  // present：任一可识别清单里出现目标包（字符串或对象条目、带版本/子路径均可）。
+  assert.equal(exports.detectTeamflow({ modules: ['dsh-plugin-teamflow'] }), 'present');
+  assert.equal(exports.detectTeamflow({ modules: ['dsh-plugin-teamflow@0.3.5'] }), 'present');
+  assert.equal(exports.detectTeamflow({ modules: [{ name: 'dsh-plugin-teamflow' }] }), 'present');
+  assert.equal(exports.detectTeamflow({ bundles: ['other', { id: 'dsh-plugin-teamflow' }] }), 'present');
+  assert.equal(exports.detectTeamflow({ clientModules: ['dsh-plugin-teamflow/lib/client.js'] }), 'present');
+  assert.equal(exports.detectTeamflow({ profile: { bundles: ['dsh-plugin-teamflow'] } }), 'present');
+
+  // missing：清单可识别，但里面没有目标包。
+  assert.equal(exports.detectTeamflow({ modules: [] }), 'missing');
+  assert.equal(exports.detectTeamflow({ modules: ['dsh-plugin-teamflow-extra'] }), 'missing');
+  assert.equal(exports.detectTeamflow({ bundles: ['@heluo/forge-engineering'] }), 'missing');
+});
+
+test('the guide command comes from the same companion declaration the installer reads', () => {
+  const { exports } = loadClientModule();
+  const manifest = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'));
+  const declared = manifest.heluo?.companions ?? [];
+  assert.equal(declared.length, 1, 'the suite declares exactly one companion');
+  const [companion] = declared;
+  assert.equal(companion.name, exports.TEAMFLOW_PACKAGE);
+  assert.equal(companion.version, exports.TEAMFLOW_VERSION);
+  assert.equal(companion.required ?? false, false);
+  assert.equal(exports.TEAMFLOW_COMMAND, `dsh plugin add ${companion.name}@${companion.version}`);
+});
+
+test('the teamflow banner shows only for a missing dependency and keeps a11y hooks', () => {
+  const { exports } = loadClientModule();
+  const t = (key) => key;
+
+  assert.equal(exports.Banner({ t, teamflowState: 'unknown' }), null, 'unknown 不得误报为缺失');
+  assert.equal(exports.Banner({ t, teamflowState: 'present' }), null, 'present 不得再提示安装');
+
+  const banner = exports.Banner({ t, teamflowState: 'missing' });
+  assert.ok(banner, 'missing 时横幅必须渲染');
+  assert.equal(banner.type, 'div');
+  assert.equal(banner.props.style.position, 'fixed');
+  assert.equal(banner.props.style.top, 12);
+  assert.equal(banner.props.style.left, '50%');
+  assert.equal(banner.props.style.transform, 'translateX(-50%)');
+  assert.equal(banner.props.style.zIndex, 20);
+  assert.equal(banner.props.style.pointerEvents, 'auto', 'shell.overlay 默认点击穿透，横幅必须 opt-in');
+
+  const serialized = JSON.stringify(banner);
+  for (const key of ['teamflowTitle', 'teamflowRestartHint', 'teamflowCopy', 'teamflowBannerAck', 'teamflowBannerDismiss']) {
+    assert.match(serialized, new RegExp(key), `横幅缺少文案 ${key}`);
+  }
+  assert.match(serialized, /dsh plugin add dsh-plugin-teamflow@0\.3\.5/);
+
+  const statusNodes = [];
+  walkTree(banner, (node) => {
+    if (node.props?.role === 'status') statusNodes.push(node);
+  });
+  assert.ok(statusNodes.length > 0, '复制结果必须通过 role="status" 容器播报');
+  assert.equal(statusNodes[0].props['aria-live'], 'polite');
+});
+
+test('the section renders the always-on teamflow card before the child slot', () => {
+  const { exports } = loadClientModule();
+  const tree = exports.EngineeringSection({ t: (key) => key });
+
+  const serialized = JSON.stringify(tree);
+  assert.match(serialized, /teamflowTitle/);
+  assert.match(serialized, /teamflowRestartHint/);
+  assert.match(serialized, /dsh plugin add dsh-plugin-teamflow@0\.3\.5/);
+  assert.match(serialized, /teamflowStateUnknown/, '无 boot 时状态文案必须是 unknown，而不是 missing');
+
+  const classes = tree.children.map((child) => child?.props?.className ?? '');
+  const cardIndex = classes.indexOf('heluo-engineering-teamflow');
+  const slotIndex = classes.indexOf('heluo-engineering-slot');
+  assert.ok(cardIndex >= 0, '卡片必须渲染');
+  assert.equal(slotIndex, cardIndex + 1, '卡片必须位于子槽位之前');
+
+  const controls = [];
+  walkTree(tree, (node) => {
+    if (node.type === exports.TeamflowCopyControl) controls.push(node);
+  });
+  assert.equal(controls.length, 1, '卡片必须包含一个复制控件');
+  const control = exports.TeamflowCopyControl({ t: (key) => key });
+  assert.equal(control.children[0].type, 'button');
+  assert.equal(control.children[0].children[0], 'teamflowCopy');
+  assert.equal(control.children[0].props['aria-label'], 'teamflowCopy');
 });
 
 test('the navigation icon is a sized vector that follows the active state', () => {

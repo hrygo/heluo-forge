@@ -7,6 +7,7 @@
  *   - `enterprise-plugin/` — the enterprise plugin tarball with the enterprise
  *     configuration injected into its patch layer, beside the installer
  *   - `engineering-plugin/` — the engineering extension, neutral (`--with-engineering`)
+ *     plus `companions.json` and `companions/` when the suite declares companions
  *   - `installer/`, `INSTALL.md` — what the employee runs
  *   - `employee-manifest.json` — source commit, package digests and config key names
  *   - `SHA256SUMS` — every file of the package
@@ -33,9 +34,9 @@
  *   node scripts/build-employee-package.mjs --tag <v-semver> --output <dir> \
  *     (--config <file> | --config-from-env) [--repo-root <dir>] [--license <SPDX>] \
  *     [--with-engineering] [--desktop-plugins-config <file> | --xiaoyuan-config-from-env] \
+ *     [--companions-from <dir> | --companions-npm-registry <url>] \
  *     [--notes <file>] [--previous-issuer <issuer>]... \
- *     [--allow-dirty] [--json]
- */
+ *     [--allow-dirty] [--json] */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -70,6 +71,14 @@ import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { writeBundleTarball } from './lib/bundle-write.mjs';
+import {
+  COMPANION_DIRECTORY,
+  COMPANION_MANIFEST_FILE,
+  companionTarballName,
+  createCompanionManifest,
+  readCompanionDeclarations,
+  serializeCompanionManifest,
+} from './lib/companion-manifest.mjs';
 import { readDshVersion } from './lib/dsh-version.mjs';
 import {
   buildConfig,
@@ -176,6 +185,8 @@ export function parseArguments(argv) {
     // Named for the scan rules: a field called `corp` reads as an internal host.
     privateBuild: 1,
     json: false,
+    companionsFrom: undefined,
+    companionsNpmRegistry: undefined,
   };
   const valued = new Map([
     ['--tag', 'tag'],
@@ -185,6 +196,8 @@ export function parseArguments(argv) {
     ['--repo-root', 'repoRoot'],
     ['--license', 'license'],
     ['--notes', 'notes'],
+    ['--companions-from', 'companionsFrom'],
+    ['--companions-npm-registry', 'companionsNpmRegistry'],
   ]);
   const FLAGS = {
     '--config-from-env': 'configFromEnv',
@@ -230,7 +243,33 @@ export function parseArguments(argv) {
   if (options.configFromEnv === (options.config !== undefined)) {
     fail('BAD_ARGUMENT', 'give exactly one of --config <file> and --config-from-env');
   }
+  validateCompanionSources(options);
   return options;
+}
+
+/**
+ * Companion sources only exist beside the engineering suite: the enterprise
+ * tarball never declares companions, so the flags are meaningless (and a sign
+ * of a mistyped command) without `--with-engineering`.
+ */
+function validateCompanionSources({ withEngineering, companionsFrom, companionsNpmRegistry }) {
+  if (companionsFrom !== undefined && companionsNpmRegistry !== undefined) {
+    fail('BAD_ARGUMENT', 'give at most one of --companions-from and --companions-npm-registry');
+  }
+  if (withEngineering !== true && (companionsFrom !== undefined || companionsNpmRegistry !== undefined)) {
+    fail('BAD_ARGUMENT', '--companions-from and --companions-npm-registry require --with-engineering');
+  }
+  if (companionsNpmRegistry !== undefined) {
+    let url;
+    try {
+      url = new URL(companionsNpmRegistry);
+    } catch {
+      url = null;
+    }
+    if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
+      fail('BAD_ARGUMENT', '--companions-npm-registry must be an http(s) URL');
+    }
+  }
 }
 
 /**
@@ -457,12 +496,154 @@ function assertDestinationFree(output, archive) {
 }
 
 /**
+ * The exact `npm pack` invocation used to fetch a companion from the internal
+ * registry. Exported so the build test can assert the command line without a
+ * network: the default runner only ever sees these arguments.
+ */
+export function companionPackArguments({ name, version, registry, destination }) {
+  return ['pack', `${name}@${version}`, '--registry', registry, '--pack-destination', destination];
+}
+
+function packCompanionFromRegistry(declaration, { registry, destination }) {
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  execFileSync(npm, companionPackArguments({ ...declaration, registry, destination }), {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+/** Reads the companion declarations back out of the built engineering tarball. */
+function declaredCompanionsOf(tarballPath) {
+  let entries;
+  try {
+    entries = readBundleEntries(tarballPath, { withContent: true });
+  } catch (error) {
+    fail('SOURCE_INVALID', `the built engineering tarball cannot be read (${error?.code ?? 'UNKNOWN'})`);
+  }
+  const manifest = entries.find((entry) => entry.path === 'package.json');
+  if (manifest === undefined) fail('SOURCE_INVALID', 'the built engineering tarball has no package/package.json');
+  let parsed;
+  try {
+    parsed = JSON.parse(manifest.content.toString('utf8'));
+  } catch {
+    fail('SOURCE_INVALID', 'the built engineering tarball has no readable package/package.json');
+  }
+  try {
+    return readCompanionDeclarations(parsed, 'engineering package.json');
+  } catch (error) {
+    // The declaration is authored in this repository: a malformed one is a
+    // build failure, never a silently missing companion.
+    fail('COMPANION_DECLARATION_INVALID', error.message);
+  }
+}
+
+/** The `package/package.json` inside a companion tarball, matched to its declaration. */
+function verifyCompanionTarball(bytes, declaration, expectedName) {
+  let entries;
+  try {
+    entries = readBundleEntries(bytes, { withContent: true });
+  } catch {
+    fail('COMPANION_MISMATCH', `companion ${expectedName} is not a readable npm tarball`);
+  }
+  const manifest = entries.find((entry) => entry.path === 'package.json');
+  if (manifest === undefined) fail('COMPANION_MISMATCH', `companion ${expectedName} has no package/package.json`);
+  let parsed;
+  try {
+    parsed = JSON.parse(manifest.content.toString('utf8'));
+  } catch {
+    fail('COMPANION_MISMATCH', `companion ${expectedName} has no readable package/package.json`);
+  }
+  if (parsed?.name !== declaration.name || parsed?.version !== declaration.version) {
+    fail('COMPANION_MISMATCH', `companion ${expectedName} contains ${String(parsed?.name)}@${String(parsed?.version)}, not ${declaration.name}@${declaration.version}`);
+  }
+  return parsed;
+}
+
+/**
+ * Packs the declared companions beside the engineering tarball.
+ *
+ * The artifacts come from a build machine: either an internal registry
+ * (`npm pack`) or a directory already holding `<basename>-<version>.tgz`. The
+ * repository itself never contains a companion binary or its source. A
+ * `required: true` declaration without a source fails the build; optional ones
+ * are skipped with a notice, matching the install-time rule that a companion
+ * never blocks what it rides on.
+ */
+function packCompanions({ engineeringTarball, staging, content, from, registry, packCompanion }) {
+  const declarations = declaredCompanionsOf(engineeringTarball);
+  if (declarations.length === 0) return { entries: [], skipped: false };
+  let sourceDirectory = null;
+  if (from !== undefined) {
+    sourceDirectory = resolve(from);
+    if (!existsSync(sourceDirectory) || !statSync(sourceDirectory).isDirectory()) {
+      fail('COMPANION_SOURCE_MISSING', `--companions-from is not a directory: ${sourceDirectory}`);
+    }
+  } else if (registry === undefined) {
+    const required = declarations.filter((declaration) => declaration.required);
+    if (required.length > 0) {
+      const list = required.map((declaration) => `${declaration.name}@${declaration.version}`).join(', ');
+      fail('COMPANION_SOURCE_MISSING', `the engineering suite declares required companion(s) ${list}; give --companions-from or --companions-npm-registry`);
+    }
+    return { entries: [], skipped: true };
+  }
+
+  const engineeringDirectory = join(content, 'engineering-plugin');
+  const destination = join(engineeringDirectory, COMPANION_DIRECTORY);
+  const packDirectory = join(staging, 'companions-pack');
+  mkdirSync(destination, { recursive: true, mode: 0o700 });
+  mkdirSync(packDirectory, { recursive: true, mode: 0o700 });
+  const packed = [];
+  for (const declaration of declarations) {
+    const expectedName = companionTarballName(declaration);
+    let sourcePath;
+    if (sourceDirectory !== null) {
+      sourcePath = join(sourceDirectory, expectedName);
+      if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
+        fail('COMPANION_SOURCE_MISSING', `companion tarball is missing from --companions-from: ${expectedName}`);
+      }
+    } else {
+      try {
+        packCompanion({ ...declaration }, { registry, destination: packDirectory });
+      } catch (error) {
+        fail('COMPANION_SOURCE_MISSING', `npm pack could not fetch ${declaration.name}@${declaration.version} (${error?.code ?? error?.status ?? 'UNKNOWN'})`);
+      }
+      sourcePath = join(packDirectory, expectedName);
+      if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
+        // npm normalizes scoped names to `scope-name-version.tgz`; accept a
+        // single produced tarball and keep the declared file name in the
+        // package, after the content check below proves what it is.
+        const produced = readdirSync(packDirectory).filter((file) => file.endsWith('.tgz'));
+        if (produced.length !== 1) fail('COMPANION_SOURCE_MISSING', `npm pack did not produce ${expectedName}`);
+        sourcePath = join(packDirectory, produced[0]);
+      }
+    }
+    const bytes = readFileSync(sourcePath);
+    verifyCompanionTarball(bytes, declaration, expectedName);
+    const target = join(destination, expectedName);
+    if (resolve(sourcePath) !== resolve(target)) copyFileSync(sourcePath, target);
+    packed.push({
+      name: declaration.name,
+      version: declaration.version,
+      required: declaration.required,
+      tarball: { name: expectedName, sha256: sha256(bytes), bytes: bytes.length },
+    });
+  }
+  writeFileSync(join(engineeringDirectory, COMPANION_MANIFEST_FILE), serializeCompanionManifest(createCompanionManifest({ companions: packed })));
+  return {
+    entries: packed.map(({ name, version, required, tarball }) => ({ name, version, required, sha256: tarball.sha256, bytes: tarball.bytes })),
+    skipped: false,
+  };
+}
+
+/**
  * Build the employee package of a tag.
  *
  * @param {{tag: string, output: string, config?: object, configPath?: string, env?: object,
  *   repoRoot?: string, license?: string, withEngineering?: boolean, desktopPluginsConfig?: string, xiaoyuanEnv?: object, previousIssuers?: string[],
  *   allowDirty?: boolean, zipCommand?: string,
- *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function, buildCliLaunchersImpl?: Function}} input
+ *   companionsFrom?: string, companionsNpmRegistry?: string,
+ *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function,
+ *   buildCliLaunchersImpl?: Function, packCompanionImpl?: Function}} input
  *   The `*Impl` options are injection points for tests.
  */
 export function buildEmployeePackage(input) {
@@ -476,7 +657,12 @@ export function buildEmployeePackage(input) {
   const config = resolveEmployeeConfig({ config: input.config, configPath: input.configPath, env: input.env });
   const xiaoyuan = readXiaoyuanDeployment(input.desktopPluginsConfig, input.xiaoyuanEnv, output);
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
+  const companionsFrom = input.companionsFrom;
+  const companionsNpmRegistry = input.companionsNpmRegistry;
+  validateCompanionSources({ withEngineering: input.withEngineering === true, companionsFrom, companionsNpmRegistry });
   assertDestinationFree(output, archive);
+  let companions = [];
+  let companionsSkipped = false;
 
   const parent = dirname(output);
   mkdirSync(parent, { recursive: true });
@@ -539,6 +725,21 @@ export function buildEmployeePackage(input) {
         file: `engineering-plugin/${tarballName}`,
         sha256: engineeringRelease.artifact.sha256,
       });
+      const packed = packCompanions({
+        engineeringTarball: engineering.tarball,
+        staging,
+        content,
+        from: companionsFrom,
+        registry: companionsNpmRegistry,
+        packCompanion: input.packCompanionImpl ?? packCompanionFromRegistry,
+      });
+      companions = packed.entries;
+      companionsSkipped = packed.skipped;
+    }
+    // 伴随包只能与声明它的研发套件同行：没有套件却带 companions.json 的资产
+    // 会让安装器读到一份它装不了的交付。
+    if (companions.length > 0 && input.withEngineering !== true) {
+      fail('BAD_ARGUMENT', 'companions require --with-engineering; refusing an asset without the engineering suite');
     }
     if (xiaoyuan !== undefined) {
       packages.push(buildDesktopExtension({ root, content, staging, version: delivery.privateVersion, role: 'xiaoyuan', xiaoyuan }));
@@ -581,6 +782,8 @@ export function buildEmployeePackage(input) {
       source: { commit: release.commit, dirty: isDirty(root) },
       host: { dshVersion: hostVersion(root) },
       packages,
+      companions,
+      ...(companionsSkipped ? { companionsSkipped: true } : {}),
       cli,
       branding: delivery.branding,
       configKeys,
@@ -642,6 +845,16 @@ export function releaseNotesOf(result) {
     '|---|---|---|',
     ...result.packages.map((pkg) => `| ${pkg.name} | ${pkg.version} | \`${pkg.sha256}\` |`),
     '',
+    ...(result.companions.length > 0
+      ? [
+          '## 伴随包',
+          '',
+          '| 包 | 版本 | 必需 | 字节 | SHA-256 |',
+          '|---|---|---|---|---|',
+          ...result.companions.map((c) => `| ${c.name} | ${c.version} | ${c.required ? '是' : '否'} | ${c.bytes} | \`${c.sha256}\` |`),
+          '',
+        ]
+      : []),
     '## 配置键（仅键名）',
     '',
     ...result.configKeys.map((key) => `- \`${key}\``),
@@ -663,12 +876,18 @@ function main() {
     withEngineering: options.withEngineering,
     desktopPluginsConfig: options.desktopPluginsConfig,
     xiaoyuanEnv: options.xiaoyuanConfigFromEnv ? process.env : undefined,
+    companionsFrom: options.companionsFrom,
+    companionsNpmRegistry: options.companionsNpmRegistry,
     previousIssuers: options.previousIssuers,
     allowDirty: options.allowDirty,
   });
   if (options.notes !== undefined) {
     mkdirSync(dirname(resolve(options.notes)), { recursive: true });
     writeFileSync(resolve(options.notes), releaseNotesOf(result));
+  }
+  if (result.companionsSkipped === true) {
+    // Operator-facing notice on stderr: with --json, stdout stays pure JSON.
+    process.stderr.write('未提供伴随包来源，产物不含伴随包\n');
   }
   const summary = {
     tag: result.tag,
@@ -678,6 +897,7 @@ function main() {
     archive: result.archive,
     archiveSha256: result.archiveSha256,
     packages: result.packages,
+    companions: result.companions,
     cli: result.cli,
     configKeys: result.configKeys,
     clientSecretEmbedded: result.clientSecretEmbedded,

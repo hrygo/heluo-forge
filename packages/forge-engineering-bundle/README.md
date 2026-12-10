@@ -18,6 +18,15 @@
   - `forge-devops`（`@heluo/forge-plugin-devops`，`config: {}`）：提供 DevOps（DOP）工作流能力及内嵌在工具面板中的 `DEVOPS_API_KEY` 凭据条目。
   - `heluo-gitee`（`@heluo/forge-plugin-gitee`，`config: {}`）：提供 Gitee 代码托管与评审工作流能力及内嵌在工具面板中的 `GITEE_TOKEN` 凭据条目。
 
+## 伴随包（Teamflow）
+
+Issue 交付流程调用 Teamflow 工具，而 Teamflow 必须作为独立 bundle 挂在同一 profile 里，因此套件在 `heluo.companions` 声明它（当前 `dsh-plugin-teamflow@0.3.5`，`required` 省略即 `false`）：[详细设计 §2.2](../../docs/design/plugins/forge-engineering.md#22-伴随包teamflow)。
+
+- 员工包构建时从内网 npm 源取包，把 `companions.json` 与 `companions/*.tgz` 放在研发套件 tgz 旁边；受管安装器在同一次 `dsh plugin add` 里装入并各写一份回执。仓库不携带 Teamflow 的源码或二进制。
+- 没有取得来源的交付不含 `companions.json`：可选伴随包的缺席只告警、不阻断套件安装；声明 `required: true` 时构建与安装两侧都失败。
+- 非受管通道（市场或 `dsh plugin add`）安装的 Teamflow 没有受管回执，安装器按 `retained` 保留，不用交付摘要否定它。
+- 检测不到 Teamflow 时，[client.js](client.js) 在设置分区内常驻一张说明卡片，并在页面顶部给一条可关闭的引导横幅：复制 `dsh plugin add dsh-plugin-teamflow@0.3.5`、重启提示、以及「重启后不再提示」。检测拿不到宿主清单时显示「无法确认」，不误报缺失。
+
 ## 验证与已知限制
 
 ```sh
