@@ -30,10 +30,17 @@ const START_TOLERANCE_MS = 2_000;
 const TICKS_PER_MS = 10_000n;
 const TICKS_BEFORE_EPOCH = 621_355_968_000_000_000n;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-// A count, so that no locale can reshape what the system answers.
+// A count, so that no locale can reshape what the system answers. The system's
+// own process table answers first; it refuses processes it may not open, and the
+// CIM table speaks for those.
 const STARTED_AT = `
-$process = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $env:HELUO_CLI_PID)
-if ($process) { $process.CreationDate.ToUniversalTime().Ticks }
+$started = $null
+try { $started = (Get-Process -Id $env:HELUO_CLI_PID -ErrorAction Stop).StartTime.ToUniversalTime().Ticks } catch {}
+if (-not $started) {
+  $process = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $env:HELUO_CLI_PID)
+  if ($process) { $started = $process.CreationDate.ToUniversalTime().Ticks }
+}
+if ($started) { $started }
 `;
 
 function fail(code, details) {
