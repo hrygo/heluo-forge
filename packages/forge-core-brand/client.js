@@ -3,7 +3,7 @@
  *
  * 做两件事：
  *   1. 品牌位：按区域定制侧栏品牌锁标、首页右侧整体品牌锁标（底座化小原徽章 + 「原启新境」
- *      + 玻璃拟态「✦ 小原 Work」胶囊 + 「全场景企业智能工作平台」）与首页帧层（河洛苍螭蛇形游动双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
+ *      + 玻璃拟态「✦ 小原 Work」胶囊 + 「你的专属智能工作台，让每一个想法快速落地」）与首页帧层（河洛苍螭蛇形游动双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
  *   2. 页面身份：把文档标题、图标链接与 Web 应用清单接到小原 Work 身份上，卸载时原样还原。
  *
  * 严格约束：单文件、零相对 ESM import/export、无构建步骤，只 `require('react')` 取宿主 React。
@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
     const BRANDED_ATTR = 'data-heluo-branded';
     const PRODUCT_NAME = '小原 Work';
     const HERO_HEADLINE = '原启新境';
-    const HERO_TAGLINE = '全场景企业智能工作平台';
+    const HERO_TAGLINE = '你的专属智能工作台，让每一个想法快速落地';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
 
     // 小原 Work 应用主图标：取自 sizes/app-icon-192.png（用于标签页 Favicon、Apple 主屏与 Web 清单）。
@@ -3839,7 +3839,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境」 + 玻璃拟态「✦ 小原 Work」胶囊 + 「全场景企业智能工作平台」），维持宿主类名。 */
+    /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境」 + 玻璃拟态「✦ 小原 Work」胶囊 + 「你的专属智能工作台，让每一个想法快速落地」），维持宿主类名。 */
     function HeroBrandMark({ size = 34, className } = {}) {
       const imgClass = className ? `${className} heluo-hero-mark-img` : 'heluo-hero-mark-img';
       const seat = CangchiContext ? React.useContext(CangchiContext) : null;
