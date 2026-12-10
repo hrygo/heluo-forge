@@ -507,7 +507,7 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.equal(heroImgs[0].props.width, 34);
   assert.equal(heroImgs[0].props.height, 34);
   assert.equal(heroImgs[0].props.className, 'host-hero-mark heluo-hero-mark-img', '首页品牌位必须保留宿主类名，几何与悬停动效由它维持');
-  assert.equal(textOf(hero), '原启新境小原 Work全场景企业智能工作平台', '首页按「原启新境 + 小原 Work 胶囊 / 全场景企业智能工作平台」呈现，去冗余且不重复英文名');
+  assert.equal(textOf(hero), '原启新境小原 Work你的专属智能工作台，让每一个想法快速落地', '首页按「原启新境 + 小原 Work 胶囊 / 你的专属智能工作台，让每一个想法快速落地」呈现，去冗余且不重复英文名');
   const heroBadgeBrand = findNodes(hero, (n) => n.props?.className === 'heluo-hero-badge-brand');
   assert.equal(heroBadgeBrand.length, 1, '首页胶囊应包含品牌名节点');
   assert.equal(textOf(heroBadgeBrand[0]), '小原 Work', '首页胶囊 DOM 文本必须保留标准半角空格，选中复制不得粘连为小原Work');

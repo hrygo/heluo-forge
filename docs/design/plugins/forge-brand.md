@@ -116,7 +116,7 @@ Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声�
 |---|---|---|---|
 | `sidebar.brand.mark` | `dsh-client-ui-sidebar` | `{ size }` | 显示原版原色小原（`primary/hero-mark-ai.png`，浅深主题均不做变色滤镜），装饰图片使用 `aria-hidden` |
 | `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 展开时采用极简原生风格（透明底、承接宿主 `--dsw-alias-*` 令牌），由一体化转曲矢量「小原 Work」（`viewBox="0 0 471 95"`，`block-size: 19.5px`，PingFang SC Semibold + SF Pro Semibold 光学等高校准，零活体字体依赖，「小原」承接宿主主色、`Work` 承接双主题品牌渐变）+ 右上角 34×15 px 矢量微雕「✦AI」超椭圆琉璃上标（钴蓝→天青渐变、1px 顶部高光丝、暖金四角星芒 ✦ 与微倾 5° 定制矢量 AI）组成，配套 4.6 秒克制「智芒呼吸」与琉璃斜扫微光动效，无障碍名称为「小原 Work」 |
-| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 右侧整体 Brand 锁标：底座化河洛蓝青玻璃态方圆徽章（使用瓷白底主图标）+ 数字四角光框 + 竖向光丝分隔 + 「原启新境」主标题、玻璃拟态「✦ 小原 Work」品牌胶囊与「全场景企业智能工作平台」定位副标，并用纯 CSS `:has()` 隐去宿主相邻原文案，沿用宿主类名以保留几何与悬停动效 |
+| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 右侧整体 Brand 锁标：底座化河洛蓝青玻璃态方圆徽章（使用瓷白底主图标）+ 数字四角光框 + 竖向光丝分隔 + 「原启新境」主标题、玻璃拟态「✦ 小原 Work」品牌胶囊与「你的专属智能工作台，让每一个想法快速落地」定位副标，并用纯 CSS `:has()` 隐去宿主相邻原文案，沿用宿主类名以保留几何与悬停动效 |
 | `conversation.hero.frame` | `dsh-client-ui-conversation` | `{ hero, children }` | 首页空白态渲染背景光场与河洛苍螭画布。红金实体龙的肩鳞呈现票版细纹，蓝光沿鳞缘分岔、汇合。点击中央小原后，独立的透明画布承接徽章与龙肩之间的起落。首页与对话态共享 `display: contents` 容器，宿主 `children` 保持同一位置，对话态移除首页装饰与触发交互。 |
 
 占位规则：
