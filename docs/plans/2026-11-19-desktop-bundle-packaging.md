@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.12.10 |
+| 版本 | V0.12.11 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -185,7 +185,7 @@
 
 随包桌面扩展的适用区域不在密钥清单，与是否启用一起声明在 `services/forge-desktop/desktop-extensions.json`。启用的可选扩展随全部桌面安装器目标（macOS arm64、Windows x64、Linux x64 与 arm64）暂存，扩展包与平台无关；小原AI助手因 Pulsar 原生库只随 Windows x64 交付。适用区域的声明方式与判定规则见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
-仓库变量：`HELUO_PUBLIC_LICENSE`（构建声明的许可，未设置时构建拒绝）、`HELUO_WITH_ENGINEERING`（`true` 时把研发扩展包加入企业资产）、`HELUO_COMPANION_NPM_REGISTRY`（研发套件伴随包的 npm 源；为空时不打包可选伴随包，不回落公共源）。
+仓库变量：`HELUO_PUBLIC_LICENSE`（构建声明的许可，未设置时构建拒绝）、`HELUO_WITH_ENGINEERING`（`true` 时把研发扩展包加入企业资产）。研发套件伴随包的 npm 源 `HELUO_COMPANION_NPM_REGISTRY` 是内网地址，存为 `release-bundle` 环境的 Secret 而不是仓库变量，见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)；未保存时不打包可选伴随包，不回落公共源。
 
 现状：`release-bundle` 已自 `v0.1.1` 起完成远端实测（含 `release-bundle` 环境进入、Secrets 读取、草稿创建与资产上传校验），后续 tag 已接入 `desktop-mac`（arm64 `.dmg`）与 `desktop-windows`（x64 NSIS `.exe`）草稿构建；`plugin` 作业（企业底座插件 tgz 独立资产，见第 11 条）与 `scripts/extract-plugin-assets.mjs` 已就位：提取按资产名选定员工包、核对包内 `tag`，对每个 tgz 完整解析条目边界与归档结束标记、读取其自身 `package.json` 核对包名与版本，并拒绝重复清单（含 `./` 前缀的等价路径）、GNU 长名与链接条目（清单不是信任锚点，解析规则与安装端一致），并要求资产名由包名与版本推导（导出集合与清理集合因此一致），上传以 `--expect-release-id`、`--expect-source-asset-id` 与 `--expect-source-asset-name` 绑定提取时的草稿与员工包资产，并以 `--prune-tarballs` 清掉本轮不再导出的 tgz（只认 `heluo-forge-enterprise-*` 与 `heluo-forge-engineering-*`，其他 tgz 不动），上传过程在每件之间复查草稿状态与员工包（发布或换包后不再上传），失败回滚只对绑定了源包的调用方执行，新资产验收通过后才清理旧 tgz，清理后再按最新快照复核一次发布态、源包与资产 id；上传后的回读与终检各核对一次员工包，换包则删除本次所挂资产（按本次创建的资产 id，失败项如实报告）并失败；清理只在核对通过且草稿仍是草稿时进行，后续上传失败会回滚已挂资产。替换资产需先删同名旧件再上传（GitHub 不允许同名资产并存，后传会得到 422），上传失败留下的空档由重跑补齐，失败消息列明仍挂着的资产；终检按本次创建的资产 id 核对，并在发现 Release 已发布时停止且不回滚。剩余窗口止于作业自身结束——草稿在作业结束后仍可被人工改动，这不在自动流程的保证范围内。配套离线用例提取 30 条、上传 33 条。该作业已由 `v0.1.23` 远端实测：六个作业全部成功，企业底座与研发扩展两个 tgz 由作业上传并与员工包内副本逐字节一致。工作流窄例外条件由 `tests/check-repo.test.mjs` 断言。桌面矩阵按同运行回执复用 `employee` 作业产出的同一份 ZIP，端到端待实际 tag 构建取证。
 

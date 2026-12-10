@@ -19,7 +19,9 @@ import { PRIVATE_CONFIG as GITEE } from '../../packages/forge-plugin-gitee/src/p
 import { NACOS_ENV_MAP } from './nacos-release.mjs';
 import { PRIVATE_CONFIG as DESKTOP } from '../../services/forge-desktop/src/private-config.mjs';
 
-/** Inputs of the unified build itself: given as command-line options in both entries. */
+/** Inputs of the unified build itself: given as command-line options in both entries.
+ * The public ones travel as variables; an intranet address travels as a secret
+ * like every other private value (CORP-DSH-ENG-005 §3.3). */
 const BUILD_INPUTS = Object.freeze({
   HELUO_PUBLIC_LICENSE: {
     sensitivity: 'public', kind: 'text', required: true, channel: 'variable',
@@ -28,6 +30,10 @@ const BUILD_INPUTS = Object.freeze({
   HELUO_WITH_ENGINEERING: {
     sensitivity: 'public', kind: 'boolean', required: false, channel: 'variable',
     description: '员工包是否附带研发扩展包',
+  },
+  HELUO_COMPANION_NPM_REGISTRY: {
+    sensitivity: 'private', kind: 'url', required: false, channel: 'secret',
+    description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包',
   },
 });
 
@@ -69,7 +75,7 @@ const declared = [
   ...Object.entries(GITEE).map(([key, entry]) => ({ key, module: 'GITEE', channel: 'secret', ci: true, ...entry })),
   ...Object.entries(DESKTOP).map(([key, entry]) => ({ key, module: 'DESKTOP', channel: 'secret', ci: true, ...entry })),
   ...Object.entries(PACKAGE_INPUTS).map(([key, entry]) => ({ key, module: 'NETWORK_ZONE', channel: 'secret', ci: true, ...entry })),
-  ...Object.entries(BUILD_INPUTS).map(([key, entry]) => ({ key, module: 'BUILD', ...entry })),
+  ...Object.entries(BUILD_INPUTS).map(([key, entry]) => ({ key, module: 'BUILD', ci: true, ...entry })),
 ];
 
 /** One record per declared key, in declaration order. */
@@ -131,21 +137,24 @@ export const FILE_RELEASE_KEYS = Object.freeze([
 export const RELEASE_TOKEN_SECRET = 'GITHUB_TOKEN';
 
 /** Configuration secrets the workflow must map: declared keys plus the legacy Xiaoyuan pair.
- * The Gitee keys are declared but never mapped: the employee package ships the engineering
- * suite configuration-neutral, so there is no Gitee row for their values to reach. */
+ * The build's own inputs are among them when their value is private, such as the
+ * companion registry. The Gitee keys are declared but never mapped: the employee package
+ * ships the engineering suite configuration-neutral, so there is no Gitee row for their
+ * values to reach. */
 export const CI_SECRET_KEYS = Object.freeze([
-  ...keysOf(({ module, ci, channel }) => module !== 'BUILD' && ci && channel === 'secret'),
+  ...keysOf(({ ci, channel }) => ci && channel === 'secret'),
   ...XIAOYUAN_RELEASE_CONFIG_KEYS,
 ]);
 
-/** Configuration variables the workflow must read. */
+/** Configuration variables the workflow must read: the build's public inputs only. */
 export const CI_VARIABLE_KEYS = keysOf(({ channel }) => channel === 'variable');
 
 export function isReleaseSecret(name) {
   return name === RELEASE_TOKEN_SECRET || CI_SECRET_KEYS.includes(name);
 }
 
-const KNOWN_RELEASE_KEYS = new Set([...FILE_RELEASE_KEYS, ...CI_VARIABLE_KEYS]);
+/** Every key a declaration or a legacy list knows, whatever entry it arrives through. */
+const KNOWN_RELEASE_KEYS = new Set([...DECLARED_RELEASE_KEYS.map(({ key }) => key), ...Object.keys(LEGACY_RELEASE_KEYS)]);
 const TEMPLATE_KEY = /^\s*#?\s*(HELUO_[A-Z0-9_]+)=/gmu;
 const ENV_READ = /(?:process\.env(?:\.|\[\s*['"])|os\.(?:Getenv|LookupEnv)\(\s*['"])(HELUO_[A-Z0-9_]+)/gu;
 const DECLARED_KEY_NAMES = new Set(DECLARED_RELEASE_KEYS.map(({ key }) => key));
