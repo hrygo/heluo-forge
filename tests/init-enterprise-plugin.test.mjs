@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
@@ -65,6 +66,7 @@ import {
 import { readDshVersion } from '../scripts/lib/dsh-version.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { companionTarballName } from '../scripts/lib/companion-manifest.mjs';
+import { beginCliUpdate, cliLayout } from '../scripts/lib/cli-registration.mjs';
 import { sha256Of } from './support/employee-package-fixture.mjs';
 import { OFFICIAL_ROWS } from '../packages/forge-enterprise-bundle/src/reflow.mjs';
 import {
@@ -4213,6 +4215,69 @@ test('deferCli: 桌面首启声明延后时跳过登记并回 deferred，未声�
   assert.equal(deferred.code, 0, JSON.stringify(deferred.result));
   assert.deepEqual(deferred.result.cli, { status: 'deferred' });
   assert.deepEqual(fx.cliRecords.map(existsSync), [false, false], '延后登记时不写入任何 CLI 登记文件');
+});
+
+/** The desktop first run as the shell asks for it: the launcher is registered after the install. */
+function desktopFirstRunWithCli(fx) {
+  const assetsRoot = join(fx.root, 'employee-assets');
+  fx.useInstaller((input) => runInit({
+    ...input,
+    cli: { assetsRoot, session: 'desktop', node: process.execPath },
+    deferCli: true,
+  }));
+  return writeFoundationRelease(assetsRoot, { directory: 'enterprise-plugin' });
+}
+
+test('IAM_CLI_REGISTRATION_BUSY: 形态没有 CLI 登记时首启继续、登记留待补做；有登记时取不到锁就不改动插件', async (t) => {
+  const leaseOf = (fx) => beginCliUpdate({ session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home });
+  // Nothing is registered for the shape, so there is nothing to withdraw behind
+  // the lease: whoever else holds it does not stop the first run.
+  const unregistered = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const release = desktopFirstRunWithCli(unregistered);
+  const held = leaseOf(unregistered);
+  const outcome = await unregistered.run(release);
+  held();
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.deepEqual(outcome.result.cli, { status: 'deferred' }, '登记留到工作台启动时补做');
+  assert.deepEqual(unregistered.cliRecords.map(existsSync), [false, false]);
+  assert.match(outcome.lines.join('\n'), /命令行登记锁 \.desktop\.lock（held，属主进程 \d+/u);
+
+  // A registered shape is still withdrawn under the lease before any package write.
+  const registered = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const release2 = desktopFirstRunWithCli(registered);
+  writeFileSync(join(registered.profileDir, '.heluo-iam-cli-target.json'), '{}');
+  // The lease names this very process, which started before the lock: a live owner.
+  const lock = join(cliLayout(registered.env, registered.home).root, '.desktop.lock');
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, `${process.pid}-${randomUUID()}`), '');
+  const refused = await registered.run(release2);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.result.error.code, 'IAM_CLI_REGISTRATION_BUSY');
+  assert.equal(refused.result.error.message, '选定形态正在安装或撤销 CLI 登记。');
+  assert.equal(registered.packageCalls.length, 0, '未改动插件');
+  assert.match(refused.progress.join('\n'), /命令行登记锁 \.desktop\.lock（held，属主进程 \d+/u);
+});
+
+test('首启取 CLI 租约时回收进程号已被复用的残留锁', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const release = desktopFirstRunWithCli(fx);
+  // A first run killed an hour ago left its lease behind. Windows hands process
+  // numbers out again at once, so an unrelated process answers to the recorded one.
+  const bystander = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => bystander.kill());
+  await once(bystander, 'spawn');
+  const lock = join(cliLayout(fx.env, fx.home).root, '.desktop.lock');
+  const entry = join(lock, `${bystander.pid}-${randomUUID()}`);
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(entry, '');
+  const at = new Date(Date.now() - 3_600_000);
+  utimesSync(entry, at, at);
+
+  const outcome = await fx.run(release);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.deepEqual(outcome.result.cli, { status: 'deferred' });
+  assert.equal(existsSync(lock), false, '租约用完即释放');
+  assert.doesNotThrow(() => process.kill(bystander.pid, 0), '进程号被复用的无关进程不受影响');
 });
 
 test('timings: 声明时回传各步整数耗时，失败时也带回已完成步骤，缺省不附带', async (t) => {

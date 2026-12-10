@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import fs, { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import fs, { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os, { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareCliBinding } from '../packages/forge-core-credentials-keychain/src/cli-binding.mjs';
-import { beginCliUpdate, cliLayout, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
+import { beginCliUpdate, cliLayout, epochMsOfTicks, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
 import { parseArgs, runInit } from '../scripts/init-enterprise-plugin.mjs';
 
 const posix = ['darwin', 'linux'].includes(process.platform);
@@ -1152,4 +1153,88 @@ test('Windows launcher owns only its recorded Path segment and recovers an inter
   symlinkSync(credentialRoot, join(redirected, 'HeluoForge-CLI'), 'junction');
   assert.throws(() => registerCli({ ...web, env: { ...web.env, LOCALAPPDATA: redirected } }), { code: 'IAM_CLI_TARGET_CONFLICT' });
   assert.equal(existsSync(join(credentialRoot, 'bin')), false, 'the private bin cannot be redirected into the credential root');
+});
+
+// A published lock names a process number, and whoever holds that number now.
+// These run on every platform: the real lookup once, the decisions through an injected one.
+function leaseWorld(t) {
+  const home = mkdtempSync(join(tmpdir(), 'forge-cli-lease-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = process.platform === 'win32' ? { LOCALAPPDATA: home } : {};
+  const profileDir = join(home, '.dsh', 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const lock = join(cliLayout(env, home).root, '.desktop.lock');
+  return {
+    lock,
+    lease: (options = {}) => beginCliUpdate({ session: 'desktop', profileDir, env, home, ...options }),
+    /** Publish the session lock naming `pid`, as if it had been taken `ageMs` ago; answers when. */
+    publish: (pid, ageMs = 0) => {
+      mkdirSync(lock, { recursive: true });
+      const entry = join(lock, `${pid}-${randomUUID()}`);
+      writeFileSync(entry, '');
+      const at = new Date(Date.now() - ageMs);
+      utimesSync(entry, at, at);
+      return statSync(entry).mtimeMs;
+    },
+  };
+}
+
+test('Windows start times keep their instant on the way from .NET ticks to the epoch', () => {
+  // The same instants, as .NET counts them from the year 1 and as Unix time counts from 1970.
+  assert.equal(epochMsOfTicks('621355968000000000'), Date.UTC(1970, 0, 1));
+  assert.equal(epochMsOfTicks('630822816000000000'), Date.UTC(2000, 0, 1));
+  assert.equal(epochMsOfTicks('639324576000000000'), Date.UTC(2026, 11, 10));
+  assert.equal(epochMsOfTicks('621355968000009999'), Date.UTC(1970, 0, 1), 'ticks under a millisecond are dropped');
+});
+
+test('a registration lock stays with its live owner and says who holds it', (t) => {
+  const w = leaseWorld(t);
+  const release = w.lease();
+  try {
+    assert.throws(() => w.lease(), (error) => {
+      assert.equal(error.code, 'IAM_CLI_REGISTRATION_BUSY');
+      // The record names the lock and its owner by number and time, never a path.
+      assert.deepEqual(Object.keys(error.details).sort(), ['createdAt', 'lock', 'note', 'pid', 'startedAt', 'state']);
+      assert.equal(error.details.lock, '.desktop.lock');
+      assert.equal(error.details.state, 'held');
+      assert.equal(error.details.pid, process.pid);
+      assert.equal(Number.isFinite(error.details.startedAt), true, 'the start time comes from the operating system');
+      assert.ok(error.details.startedAt <= error.details.createdAt);
+      assert.match(error.details.note, /\.desktop\.lock/u);
+      assert.ok(error.details.note.includes(String(process.pid)));
+      return true;
+    });
+  } finally {
+    release();
+  }
+  assert.equal(existsSync(w.lock), false);
+});
+
+test('a registration lock is reclaimed when its process number now belongs to a process that started after the lock', async (t) => {
+  const w = leaseWorld(t);
+  // Windows hands process numbers out again at once: the lock names a number
+  // whose process is long gone, and an unrelated process answers to it now.
+  const bystander = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => bystander.kill());
+  await once(bystander, 'spawn');
+  w.publish(bystander.pid, 3_600_000);
+  const release = w.lease();
+  assert.deepEqual(readdirSync(w.lock).map((entry) => entry.split('-')[0]), [String(process.pid)], 'the lock is this process\'s now');
+  release();
+  assert.equal(existsSync(w.lock), false);
+  assert.doesNotThrow(() => process.kill(bystander.pid, 0), 'the process that inherited the number is left alone');
+});
+
+test('a registration lock is kept unless the start time proves the process number was handed out again', (t) => {
+  const w = leaseWorld(t);
+  const createdAt = w.publish(process.pid, 60_000);
+  // Unreadable, older than the lock, too close to call, or later than now: no process started
+  // in the future, so that is no reading at all. Whoever holds the number keeps the lock.
+  for (const [startedAt, why] of [[null, 'unreadable'], [createdAt - 60_000, 'older'],
+    [createdAt + 1_500, 'within two seconds of the lock'], [Date.now() + 60_000, 'later than now']]) {
+    assert.throws(() => w.lease({ startedAt: () => startedAt }), { code: 'IAM_CLI_REGISTRATION_BUSY' }, why);
+  }
+  const release = w.lease({ startedAt: () => createdAt + 2_001 });
+  release();
+  assert.equal(existsSync(w.lock), false);
 });
