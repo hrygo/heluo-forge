@@ -16,7 +16,7 @@ export async function buildPlugin(output = join(packageRoot, 'lib'), root = pack
   const zipLicenses = await Promise.all([yauzlRoot, pendRoot].map(path => readFile(join(path, 'LICENSE'), 'utf8')));
   const source = join(root, 'src');
   const hostFiles = (await readdir(source)).filter(name => name.endsWith('.ts') && !name.endsWith('.d.ts') && ![
-    'client.ts', 'client-types.ts', 'client-jsx-runtime.ts', 'client-operations.ts', 'api-errors.ts', 'nacos-ui.ts', 'nacos-detail.ts', 'nacos-styles.ts', 'destination-picker.ts', 'destination-types.ts',
+    'client.ts', 'client-types.ts', 'client-jsx-runtime.ts', 'client-operations.ts', 'api-errors.ts', 'nacos-ui.ts', 'nacos-detail.ts', 'nacos-styles.ts', 'git-repos-ui.ts', 'git-repos-styles.ts', 'destination-picker.ts', 'destination-types.ts',
     'plugin-ui.ts', 'settings-nav-icon.ts', 'sidebar-entry.ts', 'source-select.ts', 'manager-navigation.ts', 'query-tool-rows.ts',
     'source-select-model.ts', 'management-locales.ts', 'types.ts', 'host-types.ts', 'local-ports.ts', 'zip.ts',
   ].includes(name));

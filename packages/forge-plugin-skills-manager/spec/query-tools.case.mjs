@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bareEnglishLabels, labelMismatches, modelFacingText, nonExistentPageNames } from "./fixtures/ui-labels.mjs";
 
 const { QUERY_TOOL_NAMES, buildQueryTools, installQueryTools } = await import("../lib/query-tools.js");
+const { UI_LABEL_RULE, uiLabel } = await import("../lib/ui-labels.js");
 
 const INVALID = "error.proto.invalidParams";
 const UNCONFIGURED = { configured: false, items: [], total: 0, page: 1, pageSize: 20 };
@@ -296,7 +298,7 @@ test("detail falls back to the first copy when no copy is active and reads enter
   assert.deepEqual(missing, { ok: false, reason: "error.nacos.unconfigured", detail: "企业技能库尚未配置，请联系维护人员", action: "contact-admin" });
 });
 
-test("every success carries the same next-step guidance and both descriptions forbid acting on skills", async () => {
+test("every success carries the same next-step guidance pointing to confirmed action tools and the interface page", async () => {
   const h = harness({
     snapshot: catalog,
     details: { "dsh:weekly-report": body("weekly-report") },
@@ -314,15 +316,45 @@ test("every success carries the same next-step guidance and both descriptions fo
   ];
   for (const outcome of outcomes) {
     assert.equal(outcome.ok, true);
-    assert.match(outcome.next, /You cannot install, enable, disable or remove skills\./u);
-    assert.match(outcome.next, /Skills Manager page/u);
+    assert.match(outcome.next, /host confirmation card/u);
+    assert.match(outcome.next, /skills_install/u);
+    assert.ok(outcome.next.includes(uiLabel("page")), "guidance names the page by its displayed label");
   }
   assert.equal(new Set(outcomes.map(outcome => outcome.next)).size, 1, "one guidance text serves every success");
-  for (const tool of h.tools) {
-    assert.match(tool.description, /You cannot install, enable, disable or remove skills yourself; point the user to the Skills Manager page instead\./u);
-  }
+  assert.match(h.search.description, /host confirmation card/u);
   const rejected = await h.search.execute({ page: -1 }, exec());
   assert.equal("next" in rejected, false, "a rejected call carries no action guidance");
+});
+
+// 缺陷回归：用户在中文对话里让模型查询或安装技能时，模型曾把用户引到「Skills Manager 页面的 Discover 页签」，
+// 而界面上显示的是「技能管理」和「发现技能」。模型只看得到工具描述与结果指引，所以这些文案必须带上界面实际显示的名称。
+test("model-facing text names interface locations by the labels the interface displays", async () => {
+  const { tools } = harness();
+  for (const tool of tools) {
+    const text = modelFacingText(tool);
+    assert.equal(bareEnglishLabels(text), 0, `${tool.name} names an interface location only in English`);
+    assert.ok(text.includes(UI_LABEL_RULE), `${tool.name} tells the model to keep the displayed labels`);
+  }
+  assert.equal(uiLabel("page"), "「技能管理」(Skills Manager)");
+  assert.equal(uiLabel("discover"), "「发现技能」(Discover skills)");
+
+  // 查到企业库技能后，随结果返回的指引要能把用户带到界面上的对应页签。
+  const enterprise = await harness({
+    nacos: {
+      list: () => ({ configured: true, page: 1, pageSize: 20, total: 1, items: [{ name: "test-ai-skill", description: "ceshi", version: "0.0.1", namespaceId: "public" }] }),
+    },
+  }).search.execute({ scope: "enterprise" }, exec());
+  assert.equal(enterprise.ok, true);
+  for (const key of ["page", "discover", "repositories", "trash"]) {
+    assert.ok(enterprise.next.includes(uiLabel(key)), `guidance names the ${key} location`);
+  }
+  assert.equal(bareEnglishLabels(enterprise.next), 0, "guidance never names an interface location only in English");
+  assert.ok(enterprise.next.includes(UI_LABEL_RULE));
+
+  // 名称与界面词条同源：客户端改了词条而这里没跟上时失败。
+  assert.deepEqual(await labelMismatches(), [], "labels are identical to the strings the interface displays");
+  // 界面自己的提示也不能使用不存在的页签名，否则模型会原样引用给用户。
+  assert.equal(await nonExistentPageNames(), 0, "interface hints never name a tab that does not exist");
 });
 
 test("the row projection gives the conversation row a bounded model and never throws", async () => {

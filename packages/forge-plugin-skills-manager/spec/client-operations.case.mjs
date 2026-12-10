@@ -66,3 +66,43 @@ test('malformed status and receipts remain pending; a verified refusal carries n
   assert.equal(failureDetails(rejected.failure).message, 'invalid');
   assert.deepEqual(decodeOperationOutcome({ state: 'succeeded', result: { name: 'example', root: '/synthetic' } }, isInstallReceipt), { state: 'succeeded', result: { name: 'example', root: '/synthetic' } });
 });
+
+test('explicit dismiss is blocked before checking or after failed status reads, and unlocks after HTTP pending confirmation', async () => {
+  let failStatus = true;
+  let posts = 0;
+  const controller = createClientOperations(async (path, init) => {
+    if (init?.method === 'POST') {
+      posts++;
+      if (posts === 1) throw new TypeError('dropped before reaching server');
+      return { ok: true };
+    }
+    if (path.startsWith('/operation-status?')) {
+      if (failStatus) throw new Error('status unreachable');
+      return { state: 'pending' };
+    }
+    return {};
+  });
+
+  await assert.rejects(controller.request('/repos/remove', options), /dropped/);
+  const pending = controller.getSnapshot();
+  assert.equal(pending.phase, 'pending');
+  assert.equal(controller.canDismiss(), false);
+  assert.equal(controller.dismiss(), false, 'must not dismiss before checking /operation-status');
+
+  // Failed status read must NOT enable dismiss
+  await assert.rejects(controller.confirm(), /status unreachable/);
+  assert.equal(controller.canDismiss(), false);
+  assert.equal(controller.dismiss(), false);
+
+  // Successful HTTP pending status enables explicit dismiss while preserving snapshot reference
+  failStatus = false;
+  assert.deepEqual(await controller.confirm(), { state: 'pending' });
+  assert.equal(controller.getSnapshot(), pending);
+  assert.equal(controller.canDismiss(), true);
+  assert.equal(controller.dismiss(), true);
+  assert.equal(controller.getSnapshot(), null);
+  assert.equal(controller.canDismiss(), false);
+
+  // Subsequent write is now unblocked
+  assert.deepEqual(await controller.request('/repos/remove', options), { ok: true });
+});

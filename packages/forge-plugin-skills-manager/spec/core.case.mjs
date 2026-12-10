@@ -4240,8 +4240,12 @@ try {
 } finally {
   fs.realpath = originRealpath;
 }
-// 对话内只注册只读查询工具（需求确认 2026-12-01）；create_skill 等写类工具不得出现。
-eq(registeredTools.map((tool) => tool.name).sort().join(","), "skills_detail,skills_search", "manager registers only the read-only chat query tools, never a skill-writing tool");
+// 对话内仅注册只读查询工具（需求确认 2026-12-01）与经 userQuestions 确认的受控写操作工具（需求确认 2026-12-08）；create_skill、永久删除等工具不得出现。
+eq(
+  registeredTools.map((tool) => tool.name).sort().join(","),
+  "skills_detail,skills_install,skills_search,skills_toggle,skills_uninstall,skills_update",
+  "manager registers only the two read-only query tools and four confirmed action tools, never create_skill or permanent delete",
+);
 
 
 // 同名候选必须经过上游真实的层内排序与跨层合并，单测候选数量无法证明运行时来源正确。

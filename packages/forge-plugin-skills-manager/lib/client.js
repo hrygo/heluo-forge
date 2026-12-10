@@ -338,142 +338,154 @@ function createDestinationKit(dependencies) {
   return { DestinationPicker: createDestinationPicker(dependencies), defaultDestination, destinationPayload, destinationReady };
 }
 
-// src/management-locales.ts
-var managementLocales = {
-  "zh": {
-    "layout.add": "\u6DFB\u52A0\u6280\u80FD",
-    "layout.sources": "\u6280\u80FD\u6765\u6E90",
-    "layout.count": "\u6570\u91CF",
-    "layout.manage": "\u7BA1\u7406",
-    "layout.enabled": "\u542F\u7528",
-    "layout.category": "\u5206\u7C7B",
-    "layout.tokens": "Token \u5171\u8BA1",
-    "mutation.pending": "\u64CD\u4F5C\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u8BF7\u5148\u6838\u5BF9\u7ED3\u679C\uFF0C\u4E0D\u8981\u91CD\u590D\u63D0\u4EA4\u3002",
-    "mutation.check": "\u6838\u5BF9\u64CD\u4F5C\u7ED3\u679C",
-    "mutation.confirmed": "\u64CD\u4F5C\u5DF2\u786E\u8BA4\uFF0C\u5DF2\u8BFB\u53D6\u5F53\u524D\u72B6\u6001\u3002",
-    "mutation.refreshWarning": "\u64CD\u4F5C\u5DF2\u786E\u8BA4\uFF0C\u4F46\u5F53\u524D\u72B6\u6001\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u9875\u9762\u6838\u5BF9\uFF0C\u4E0D\u8981\u91CD\u590D\u63D0\u4EA4\u3002",
-    "error.proto.pending": "\u64CD\u4F5C\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\u3002",
-    "error.proto.busy": "\u5F53\u524D\u6709\u64CD\u4F5C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u672C\u6B21\u8BF7\u6C42\u672A\u6267\u884C\u3002\u8BF7\u6838\u5BF9\u539F\u64CD\u4F5C\u540E\u91CD\u8BD5\u3002",
-    "error.state.write": "\u72B6\u6001\u672A\u5199\u5165\uFF0C\u8BF7\u6062\u590D\u78C1\u76D8\u7A7A\u95F4\u6216\u6743\u9650\u540E\u91CD\u8BD5\u3002",
-    "error.proto.response": "\u670D\u52A1\u7AEF\u54CD\u5E94\u65E0\u6548\uFF0C\u64CD\u4F5C\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\u3002",
-    "error.enterprise.reserved": "\u8BE5\u540D\u79F0\u7531\u4F01\u4E1A\u6D41\u7A0B\u6280\u80FD\u4FDD\u7559\uFF0C\u8BF7\u4F7F\u7528\u5176\u4ED6\u540D\u79F0\u3002",
-    "error.repo.capacity": "\u5B89\u88C5\u6765\u6E90\u72B6\u6001\u8D85\u8FC7 16 MiB\u3002\u8BF7\u5148\u6E05\u7406\u4E0D\u9700\u8981\u7684\u56DE\u6536\u8BB0\u5F55\u6216\u65E7\u8EAB\u4EFD\uFF0C\u4ECD\u6709\u6548\u7684\u5B89\u88C5\u526F\u672C\u4F1A\u4FDD\u7559\u3002",
-    "error.repo.conflict": "\u540C\u540D\u6280\u80FD\u5DF2\u5B58\u5728\u6216\u5B89\u88C5\u5931\u8D25\uFF0C\u672C\u5730\u6587\u4EF6\u672A\u88AB\u8986\u76D6\u3002",
-    "error.repo.installState": "\u6280\u80FD\u6587\u4EF6\u5DF2\u4FDD\u7559\uFF0C\u4F46\u6765\u6E90\u72B6\u6001\u672A\u786E\u8BA4\u3002\u8BF7\u6062\u590D\u78C1\u76D8\u5199\u5165\u540E\u91CD\u65B0\u6253\u5F00\u6280\u80FD\u7BA1\u7406\u5668\uFF0C\u7CFB\u7EDF\u4F1A\u6821\u9A8C\u6587\u4EF6\u5E76\u6062\u590D\u8BB0\u5F55\u3002",
-    "error.repo.invalid": "\u4ED3\u5E93\u5730\u5740\u3001\u8DEF\u5F84\u6216\u5185\u5BB9\u65E0\u6548\uFF0C\u8BF7\u68C0\u67E5\u8F93\u5165\u53CA\u4ED3\u5E93\u5927\u5C0F\u3002",
-    "error.repo.state": "\u4ED3\u5E93\u72B6\u6001\u6587\u4EF6\u635F\u574F\u6216\u65E0\u6CD5\u8BFB\u53D6\uFF0C\u8BF7\u4FDD\u7559\u6587\u4EF6\u5E76\u4FEE\u590D\u540E\u91CD\u8BD5\u3002",
-    "token.detailLine": "\u7B80\u4ECB \u2248{description} token \xB7 \u6B63\u6587 \u2248{body} token"
-  },
-  "en": {
-    "layout.add": "Add skill",
-    "layout.sources": "Skill sources",
-    "layout.count": "Count",
-    "layout.manage": "Manage",
-    "layout.enabled": "Enabled",
-    "layout.category": "Category",
-    "layout.tokens": "Total tokens",
-    "mutation.pending": "The operation is awaiting confirmation. Check its result before submitting again.",
-    "mutation.check": "Check operation result",
-    "mutation.confirmed": "The operation is confirmed and current state has been loaded.",
-    "mutation.refreshWarning": "The operation is confirmed, but current state could not refresh. Refresh to check it; do not submit again.",
-    "error.proto.pending": "The operation is awaiting confirmation.",
-    "error.proto.busy": "Another operation is awaiting confirmation. This request was not executed; check the original operation before retrying.",
-    "error.state.write": "State was not saved. Restore disk space or write access and retry.",
-    "error.proto.response": "Invalid server response. The operation is awaiting confirmation.",
-    "error.enterprise.reserved": "This name is reserved for an enterprise workflow. Choose another name.",
-    "error.repo.capacity": "Source tracking exceeds 16 MiB. Remove unneeded Trash records or legacy identities first. Active installation copies are kept.",
-    "error.repo.conflict": "A skill with this name exists or installation failed. Local files were not overwritten.",
-    "error.repo.installState": "Skill files were preserved but source tracking could not be saved. Restore disk write access and reopen the skills manager to verify files and recover the record.",
-    "error.repo.invalid": "Invalid repository URL, path or contents. Check the input and repository size.",
-    "error.repo.state": "Repository state is corrupt or unreadable. Preserve the file and repair it before retrying.",
-    "token.detailLine": "Description \u2248{description} tokens \xB7 Body \u2248{body} tokens"
+// src/api-errors.ts
+var API_ERROR_CODES = {
+  nonJson: "error.proto.nonJson",
+  response: "error.proto.response",
+  pending: "error.proto.pending",
+  busy: "error.proto.busy"
+};
+function readApiFailure(payload) {
+  if (!payload || typeof payload !== "object") return { message: String(payload ?? ""), outcome: "unknown" };
+  const item = payload;
+  const nested = item.error !== void 0 ? readApiFailure(item.error) : void 0;
+  return {
+    ...typeof item.code === "string" ? { code: item.code } : nested?.code ? { code: nested.code } : {},
+    ...item.params && typeof item.params === "object" && !Array.isArray(item.params) ? { params: item.params } : nested?.params ? { params: nested.params } : {},
+    message: nested?.message ?? (typeof item.message === "string" ? item.message : "Unexpected response"),
+    outcome: item.outcome === "rejected" ? "rejected" : item.outcome === "pending" ? "pending" : "unknown"
+  };
+}
+var ApiFailure = class extends Error {
+  details;
+  constructor(details) {
+    super(details.message);
+    this.name = "ApiFailure";
+    this.details = details;
   }
 };
+function normalizeApiFailure(payload) {
+  return payload instanceof ApiFailure ? payload : new ApiFailure(readApiFailure(payload));
+}
+function failureDetails(payload) {
+  return payload instanceof ApiFailure ? payload.details : readApiFailure(payload);
+}
+function isConfirmedRejection(payload) {
+  return payload instanceof ApiFailure && payload.details.outcome === "rejected";
+}
+function decodeOperationOutcome(payload, validResult) {
+  if (!payload || typeof payload !== "object") return { state: "pending" };
+  const value = payload;
+  if (value.state === "succeeded" && Object.hasOwn(value, "result") && validResult(value.result)) return { state: "succeeded", result: value.result };
+  if (value.state === "rejected") {
+    const details = readApiFailure(payload);
+    if (details.code?.startsWith("error.") && details.message && details.message !== "Unexpected response") return { state: "rejected", failure: new ApiFailure({ ...details, outcome: "rejected" }) };
+  }
+  return { state: "pending" };
+}
+function isInstallReceipt(value) {
+  return !!value && typeof value === "object" && "name" in value && typeof value.name === "string" && "root" in value && typeof value.root === "string";
+}
 
-// src/manager-navigation.ts
-function navigationPlan(request) {
-  if (!request) return null;
-  const target = request.target;
-  if (target.tab === "panel") return { tab: "unchanged", reset: { nonce: request.seq } };
-  const name2 = typeof target.name === "string" ? target.name.trim() : "";
-  if (!name2) return null;
-  if (target.tab === "enterprise") return { tab: "repositories", search: { query: name2, nonce: request.seq } };
-  const workspace = target.scope === "project" && typeof target.workspace === "string" && target.workspace ? target.workspace : "";
-  return {
-    tab: workspace ? "project" : "user",
-    name: name2,
-    source: typeof target.source === "string" ? target.source : "",
-    ...workspace ? { workspace } : {}
-  };
-}
-function locateExpansionKeys(scope, prefix, source, name2, roots) {
-  const candidates2 = source ? roots.filter((root4) => root4.key === source) : roots;
-  for (const root4 of candidates2) {
-    const skill = (root4.skills || []).find((item) => item.name === name2);
-    if (!skill) continue;
-    const keys2 = [JSON.stringify([scope, prefix, root4.key, "", "", ""])];
-    const categories = root4.categories || [];
-    if (categories.length) keys2.push(JSON.stringify(["category", prefix, root4.key, skill.categoryId && categories.some((item) => item.id === skill.categoryId) ? skill.categoryId : "none"]));
-    return keys2;
-  }
-  return [];
-}
-function normalizeWorkspacePath(value) {
-  const trimmed = value.trim();
-  if (!trimmed) return "";
-  const windows = /^[A-Za-z]:|^\\\\/.test(trimmed);
-  let normalized = windows ? trimmed.replace(/\\/g, "/").toLowerCase() : trimmed.replace(/\\/g, "/");
-  while (normalized.length > 1 && normalized.endsWith("/") && !(windows && /^[a-z]:\/$/.test(normalized))) {
-    normalized = normalized.slice(0, -1);
-  }
-  return normalized;
-}
-function matchWorkspaceRow(rows, target) {
-  const wanted = normalizeWorkspacePath(target);
-  if (!wanted) return void 0;
-  const available = rows.filter((row) => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
-  const basesOf = (row) => [
-    ...row.registeredPaths,
-    ...typeof row.projectRoot === "string" ? [row.projectRoot] : [],
-    ...typeof row.path === "string" ? [row.path] : []
-  ].map(normalizeWorkspacePath).filter(Boolean);
-  for (const row of available) {
-    if (basesOf(row).includes(wanted)) return row;
-  }
-  let best;
-  for (const row of available) {
-    for (const base of basesOf(row)) {
-      const prefix = base === "/" || /^[a-z]:\/$/.test(base) ? base : base + "/";
-      if (wanted.startsWith(prefix) && (!best || base.length > best.depth)) {
-        best = { row, depth: base.length };
-      }
-    }
-  }
-  return best?.row;
-}
-function createManagerNavigation() {
-  let current = null;
-  let lastSeq = 0;
-  const listeners = /* @__PURE__ */ new Set();
-  return {
-    request(target) {
-      const seq = ++lastSeq;
-      current = Object.freeze({ seq, target: Object.freeze({ ...target }) });
-      for (const listener of [...listeners]) listener();
-      return seq;
-    },
-    read: () => current,
-    ack(seq) {
-      if (current && current.seq === seq) current = null;
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    }
-  };
-}
+// src/git-repos-styles.ts
+var gitReposCss = `
+.dssm-git{display:flex;flex-direction:column;gap:14px;min-width:0;container-type:inline-size}
+.dssm-git-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.dssm-git-heading h3{margin:0;font-size:16px;line-height:24px;font-weight:600}
+.dssm-git-subtitle{margin:3px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.dssm-git-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dssm-git-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dssm-git-search{flex:1 1 200px;min-width:0;display:flex;align-items:center;gap:6px}
+.dssm-git-search>span,.dssm-git-search>div{flex:1;min-width:0}
+.dssm-git-search input{box-sizing:border-box;width:100%;min-width:0;font-size:13px}
+.dssm-git-filter{flex:none}
+.dssm-git-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);border:0.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:19px;overflow-wrap:anywhere}
+.dssm-git-notice.is-error{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary,#ef7272)}
+.dssm-git-notice.is-warning{color:var(--dsw-alias-state-warn-primary,#d49245);border-color:var(--dsw-alias-state-warn-primary,#d49245)}
+.dssm-git-notice button{flex:none}
+.dssm-git-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:28px 16px;text-align:center;border:0.5px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,16px);color:var(--dsw-alias-label-secondary);font-size:13px;line-height:21px;overflow-wrap:anywhere}
+.dssm-git-state strong{font-size:14px;color:var(--dsw-alias-label-primary)}
+.dssm-git-state p{margin:0}
+.dssm-git-list{display:flex;flex-direction:column;gap:12px;min-width:0}
+.dssm-git-repo{box-sizing:border-box;display:flex;flex-direction:column;min-width:0;background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-2));border:0.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px);overflow:hidden}
+.dssm-git-repo-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;min-width:0}
+.dssm-git-repo-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.dssm-git-repo-toggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.dssm-git-repo-info{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.dssm-git-repo-title-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.dssm-git-repo-name{font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.dssm-git-pill{display:inline-flex;align-items:center;padding:1px 6px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-1);white-space:nowrap}
+.dssm-git-pill.is-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.dssm-git-pill.is-installed{color:var(--dsw-alias-state-success-primary,#51b976);border-color:var(--dsw-alias-state-success-primary,#51b976)}
+.dssm-git-pill.is-update{color:var(--dsw-alias-state-business-primary,#3b82f6);border-color:var(--dsw-alias-state-business-primary,#3b82f6)}
+.dssm-git-pill.is-modified,.dssm-git-pill.is-conflict{color:var(--dsw-alias-state-warn-primary,#d49245);border-color:var(--dsw-alias-state-warn-primary,#d49245)}
+.dssm-git-pill.is-invalid{color:var(--dsw-alias-state-error-primary,#ef7272);border-color:var(--dsw-alias-state-error-primary,#ef7272)}
+.dssm-git-repo-meta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dssm-git-repo-actions{display:flex;align-items:center;gap:6px;flex:none}
+.dssm-git-repo-error{margin:0 14px 10px;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);border:0.5px solid var(--dsw-alias-state-error-primary,#ef7272);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-state-error-primary,#ef7272);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.dssm-git-skills{display:flex;flex-direction:column;border-top:0.5px solid var(--dsw-alias-border-l1)}
+.dssm-git-skill{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 14px;border-top:0.5px solid var(--dsw-alias-border-l1);min-width:0}
+.dssm-git-skill:first-child{border-top:0}
+.dssm-git-skill-main{display:flex;flex-direction:column;gap:5px;min-width:0;flex:1}
+.dssm-git-skill-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.dssm-git-skill-name{font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.dssm-git-skill-path{font-size:11px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
+.dssm-git-skill-desc{margin:0;font-size:12px;line-height:19px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.dssm-git-skill-actions{display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap}
+.dssm-git-copies{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.dssm-git-copy{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 8px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);border:0.5px solid var(--dsw-alias-border-l1);font-size:12px}
+.dssm-git-copy-info{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;color:var(--dsw-alias-label-secondary)}
+.dssm-git-copy-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dssm-git-manage-list{display:flex;flex-direction:column;gap:10px}
+.dssm-git-manage-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:var(--dsw-radius-md,12px);border:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
+.dssm-git-manage-info{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.dssm-git-manage-actions{display:flex;align-items:center;gap:6px;flex:none}
+.dssm-git-diff-list{display:flex;flex-direction:column;gap:4px;max-height:240px;overflow:auto;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);border:0.5px solid var(--dsw-alias-border-l1);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:18px}
+.dssm-git-diff-item{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.dssm-git-diff-added{color:var(--dsw-alias-state-success-primary,#51b976)}
+.dssm-git-diff-modified{color:var(--dsw-alias-state-warn-primary,#d49245)}
+.dssm-git-diff-removed{color:var(--dsw-alias-state-error-primary,#ef7272)}
+.dssm-git-overwrite-check{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);cursor:pointer}
+.dssm-git-overwrite-check input{margin-top:3px}
+.dssm-git-skeleton{pointer-events:none;padding:16px;display:flex;flex-direction:column;gap:10px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xl,16px)}
+.dssm-git-skeleton span{display:block;height:12px;border-radius:4px;background:var(--dsw-alias-border-l1)}
+.dssm-git-skeleton span:first-child{width:42%;height:16px}
+.dssm-git-skeleton span:last-child{width:68%}
+.dssm-modal.dssm-git-dialog{width:640px!important;max-width:calc(100vw - 32px)!important;max-height:calc(100dvh - 32px)!important;min-width:0;box-sizing:border-box;display:flex;flex-direction:column}
+.dssm-git-dialog-content{display:flex;flex-direction:column;min-height:0;overflow:hidden!important;flex:1}
+.dssm-git-dialog-content>div{min-width:0}
+.dssm-git-dialog-content>[class*="header"]{min-width:0;flex:none}
+.dssm-git-dialog-content>[class*="body"]{min-height:0;overflow:auto;overscroll-behavior:contain;flex:1}
+.dssm-git-dialog>[class*="footer"]{flex:none}
+.dssm-git-detail{display:flex;flex-direction:column;gap:16px;min-width:0;color:var(--dsw-alias-label-primary)}
+.dssm-git-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;width:100%}
+.dssm-git-footer-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+.dssm-git-note{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.dssm-git-destination{display:flex;flex-direction:column;gap:10px;border-top:0.5px solid var(--dsw-alias-border-l1);padding-top:14px}
+.dssm-git-destination h3{margin:0;font-size:14px;font-weight:600}
+.dssm-git-scope{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dssm-git-project{display:flex;flex-direction:column;gap:6px}
+.dssm-git-resources,.dssm-git-path{font-size:12px;line-height:20px;color:var(--dsw-alias-label-secondary)}
+.dssm-git-resources summary,.dssm-git-path summary{cursor:pointer;width:fit-content}
+.dssm-git-resources ul{margin:8px 0 0;padding-left:20px;max-height:160px;overflow:auto}
+.dssm-git-resources code,.dssm-git-path code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;overflow-wrap:anywhere;white-space:pre-wrap}
+.dssm-git-path code{display:block;margin-top:6px}
+.dssm-git-detail .dssm-nacos-markdown{font-size:13px;line-height:1.7;overflow-wrap:anywhere;min-width:0}
+.dssm-git-detail .dssm-nacos-markdown>:first-child{margin-top:0}
+.dssm-git-detail .dssm-nacos-markdown>:last-child{margin-bottom:0}
+.dssm-git-detail .dssm-nacos-markdown :is(h1,h2,h3,h4,h5,h6){font-weight:600;line-height:1.45;margin:18px 0 8px}
+.dssm-git-detail .dssm-nacos-markdown :is(p,ul,ol,pre,blockquote){margin:8px 0}
+.dssm-git-detail .dssm-nacos-markdown :is(ul,ol){padding-left:22px}
+.dssm-git-detail .dssm-nacos-markdown code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+.dssm-git-detail .dssm-nacos-markdown :not(pre)>code{padding:2px 4px;border-radius:4px;background:var(--dsw-alias-bg-layer-1)}
+.dssm-git-detail .dssm-nacos-markdown pre{overflow:auto;max-width:100%;padding:12px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);white-space:pre;box-sizing:border-box}
+.dssm-git-detail .dssm-nacos-markdown blockquote{margin-left:0;padding-left:12px;border-left:2px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}
+.dssm-git-detail .dssm-nacos-markdown a{color:var(--dsw-alias-state-business-primary);text-decoration:underline}
+.dssm-git-detail .dssm-nacos-table{max-width:100%;overflow:auto}
+.dssm-git-detail .dssm-nacos-table table{border-collapse:collapse;font-size:12px}
+.dssm-git-detail .dssm-nacos-table :is(th,td){padding:6px 10px;border:0.5px solid var(--dsw-alias-border-l2);text-align:left}
+@media(max-width:520px){.dssm-git-skill{flex-direction:column}.dssm-git-repo-head{flex-wrap:wrap}}
+`;
 
 // src/nacos-detail.ts
 var React = __toESM(require("react"), 1);
@@ -16164,6 +16176,1691 @@ function NacosDetailDialog(props) {
   );
 }
 
+// src/git-repos-ui.ts
+var gitReposLocales = {
+  zh: {
+    "scope.git-repos": "\u6280\u80FD\u4ED3\u5E93",
+    "gitRepos.addMenu": "\u4ECE\u6280\u80FD\u4ED3\u5E93\u62C9\u53D6",
+    "gitRepos.title": "\u6280\u80FD\u4ED3\u5E93",
+    "gitRepos.subtitle": "\u8BA2\u9605\u652F\u6301 HTTP/HTTPS \u57DF\u540D\u7684 Git \u4ED3\u5E93\uFF08\u5982 GitHub\u3001Gitee \u6216\u81EA\u5EFA Git\uFF09\uFF0C\u6309\u9700\u62C9\u53D6\u6280\u80FD\u5230\u672C\u5730\uFF08\u5B89\u88C5\u540E\u9ED8\u8BA4\u505C\u7528\uFF09\u3002",
+    "gitRepos.add": "\u6DFB\u52A0\u4ED3\u5E93",
+    "gitRepos.manage": "\u7BA1\u7406\u4ED3\u5E93",
+    "gitRepos.refreshAll": "\u5168\u90E8\u5237\u65B0",
+    "gitRepos.refreshRepo": "\u5237\u65B0",
+    "gitRepos.stop": "\u505C\u6B62",
+    "gitRepos.remove": "\u79FB\u9664",
+    "gitRepos.confirmRemove": "\u786E\u5B9A\u79FB\u9664",
+    "gitRepos.removeHint": "\u4EC5\u79FB\u9664\u4ED3\u5E93\u8BA2\u9605\u548C\u672C\u5730\u626B\u63CF\u7F13\u5B58\uFF0C\u5DF2\u5B89\u88C5\u5230\u672C\u5730\u7684\u6280\u80FD\u6587\u4EF6\u4F1A\u4FDD\u7559\u3002",
+    "gitRepos.loading": "\u6B63\u5728\u8BFB\u53D6\u6280\u80FD\u4ED3\u5E93\u2026",
+    "gitRepos.failedTitle": "\u6682\u65F6\u65E0\u6CD5\u8BFB\u53D6\u6280\u80FD\u4ED3\u5E93",
+    "gitRepos.disabledTitle": "\u6280\u80FD\u4ED3\u5E93\u529F\u80FD\u5DF2\u505C\u7528",
+    "gitRepos.disabledDesc": "\u5F53\u524D\u73AF\u5883\u5DF2\u901A\u8FC7\u914D\u7F6E\u505C\u7528\u5916\u90E8 Git \u6280\u80FD\u4ED3\u5E93\u62C9\u53D6\uFF1B\u5DF2\u5B89\u88C5\u7684\u672C\u5730\u6280\u80FD\u4ECD\u53EF\u5728\u5168\u5C40\u6216\u9879\u76EE\u6280\u80FD\u9875\u7BA1\u7406\u3002",
+    "gitRepos.emptyTitle": "\u5C1A\u672A\u6DFB\u52A0\u6280\u80FD\u4ED3\u5E93",
+    "gitRepos.emptyDesc": "\u6DFB\u52A0 GitHub\u3001Gitee \u6216\u5176\u4ED6\u652F\u6301 HTTP/HTTPS \u57DF\u540D\u7684 Git \u4ED3\u5E93\u5730\u5740\uFF0C\u5373\u53EF\u626B\u63CF\u4ED3\u5E93\u4E2D\u7684 Agent Skills \u5E76\u5B89\u88C5\u5230\u5C0F\u539F Work \u5168\u5C40\u6216\u5DF2\u767B\u8BB0\u9879\u76EE\u3002",
+    "gitRepos.search": "\u641C\u7D22\u6280\u80FD\u540D\u79F0\u6216\u63CF\u8FF0",
+    "gitRepos.allRepos": "\u5168\u90E8\u4ED3\u5E93",
+    "gitRepos.allStatus": "\u5168\u90E8\u72B6\u6001",
+    "gitRepos.status.available": "\u53EF\u5B89\u88C5",
+    "gitRepos.status.installed": "\u5DF2\u5B89\u88C5",
+    "gitRepos.status.update": "\u6709\u66F4\u65B0",
+    "gitRepos.status.modified": "\u672C\u5730\u5DF2\u4FEE\u6539",
+    "gitRepos.status.conflict": "\u540C\u540D\u51B2\u7A81",
+    "gitRepos.status.invalid": "\u683C\u5F0F\u5F02\u5E38",
+    "gitRepos.status.pending": "\u5F85\u786E\u8BA4",
+    "gitRepos.status.unavailable": "\u76EE\u5F55\u6682\u4E0D\u53EF\u7528",
+    "gitRepos.noMatch": "\u6CA1\u6709\u5339\u914D\u7684\u4ED3\u5E93\u6280\u80FD\uFF0C\u8BF7\u8C03\u6574\u7B5B\u9009\u6761\u4EF6\u3002",
+    "gitRepos.unscanned": "\u5C1A\u672A\u626B\u63CF\u8BE5\u4ED3\u5E93\uFF0C\u70B9\u51FB\u300C\u5237\u65B0\u300D\u62C9\u53D6\u6280\u80FD\u5217\u8868\u3002",
+    "gitRepos.emptyRepo": "\u8BE5\u4ED3\u5E93\u4E0B\u672A\u53D1\u73B0\u5305\u542B SKILL.md \u7684\u6280\u80FD\u76EE\u5F55\u3002",
+    "gitRepos.skillCount": "{count} \u4E2A\u6280\u80FD",
+    "gitRepos.defaultBranch": "\u9ED8\u8BA4\u5206\u652F",
+    "gitRepos.subdir": "\u76EE\u5F55\uFF1A{subdir}",
+    "gitRepos.noDescription": "\u6682\u65E0\u6280\u80FD\u7B80\u4ECB",
+    "gitRepos.scanErrorPrefix": "\u4E0A\u6B21\u5237\u65B0\u5931\u8D25\uFF08\u4FDD\u7559\u6B64\u524D\u626B\u63CF\u7ED3\u679C\uFF09\uFF1A",
+    "gitRepos.copyGlobal": "\u5168\u5C40\u6280\u80FD",
+    "gitRepos.copyProject": "\u9879\u76EE\uFF1A{name}",
+    "gitRepos.reviewUpdate": "\u5BA1\u67E5\u66F4\u65B0",
+    "gitRepos.rollback": "\u56DE\u9000\u4E0A\u4E00\u7248",
+    "gitRepos.uninstall": "\u5378\u8F7D",
+    "gitRepos.addTitle": "\u6DFB\u52A0\u6280\u80FD\u4ED3\u5E93",
+    "gitRepos.urlLabel": "\u4ED3\u5E93\u5730\u5740",
+    "gitRepos.urlPlaceholder": "\u4F8B\u5982 https://github.com/owner/repo\u3001http://git.corp.example/org/repo \u6216 owner/repo",
+    "gitRepos.urlHint": "\u652F\u6301 HTTP/HTTPS \u57DF\u540D\u4ED3\u5E93\u94FE\u63A5\u3001owner/repo \u7B80\u5199\uFF0C\u4EE5\u53CA /tree/\u5206\u652F/\u5B50\u76EE\u5F55 \u94FE\u63A5\u3002",
+    "gitRepos.refLabel": "\u5206\u652F\u6216\u6807\u7B7E\uFF08\u53EF\u9009\uFF09",
+    "gitRepos.refPlaceholder": "\u7559\u7A7A\u4F7F\u7528\u4ED3\u5E93\u9ED8\u8BA4\u5206\u652F",
+    "gitRepos.subdirLabel": "\u9650\u5B9A\u5B50\u76EE\u5F55\uFF08\u53EF\u9009\uFF09",
+    "gitRepos.subdirPlaceholder": "\u4F8B\u5982 skills \u6216 skills/my-skill",
+    "gitRepos.addSubmit": "\u6DFB\u52A0\u5E76\u626B\u63CF",
+    "gitRepos.adding": "\u6B63\u5728\u9A8C\u8BC1\u5E76\u626B\u63CF\u4ED3\u5E93\u2026",
+    "gitRepos.manageTitle": "\u7BA1\u7406\u5DF2\u8BA2\u9605\u4ED3\u5E93",
+    "gitRepos.manageEmpty": "\u5F53\u524D\u6CA1\u6709\u5DF2\u8BA2\u9605\u7684\u6280\u80FD\u4ED3\u5E93\u3002",
+    "gitRepos.detailLoading": "\u6B63\u5728\u8BFB\u53D6\u6280\u80FD\u8BF4\u660E\u4E0E\u8D44\u6E90\u5217\u8868\u2026",
+    "gitRepos.enableHint": "\u5B89\u88C5\u540E\u9ED8\u8BA4\u505C\u7528\uFF0C\u9700\u5728\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u624B\u52A8\u542F\u7528\u3002",
+    "gitRepos.localOnly": "\u672C\u5730\u4FEE\u6539\u4E0D\u4F1A\u4E0A\u4F20\u5230\u8FDC\u7A0B\u4ED3\u5E93\u3002",
+    "gitRepos.install": "\u5B89\u88C5\u5230\u672C\u5730",
+    "gitRepos.installing": "\u6B63\u5728\u5B89\u88C5\u2026",
+    "gitRepos.installed": "\u5DF2\u5B89\u88C5",
+    "gitRepos.checkResult": "\u6838\u5BF9\u5B89\u88C5\u7ED3\u679C",
+    "gitRepos.pending": "\u5B89\u88C5\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u8BF7\u6838\u5BF9\u7ED3\u679C\u6216\u5230\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\uFF0C\u52FF\u91CD\u590D\u5B89\u88C5\u3002",
+    "gitRepos.done": "\u5DF2\u5B89\u88C5 {name}\uFF0C\u5F53\u524D\u4E3A\u505C\u7528\u72B6\u6001\u3002",
+    "gitRepos.confirmed": "\u5DF2\u786E\u8BA4 {name} \u5DF2\u5B89\u88C5\uFF0C\u8BF7\u5728\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\u5F53\u524D\u542F\u7528\u72B6\u6001\u3002",
+    "gitRepos.refreshWarning": "\u6280\u80FD\u5DF2\u5B89\u88C5\u4E14\u4FDD\u6301\u505C\u7528\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\uFF0C\u52FF\u91CD\u590D\u5B89\u88C5\u3002",
+    "gitRepos.confirmedRefreshWarning": "\u5DF2\u786E\u8BA4\u6280\u80FD\u5DF2\u5B89\u88C5\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\u67E5\u770B\u72B6\u6001\uFF0C\u52FF\u91CD\u590D\u5B89\u88C5\u3002",
+    "gitRepos.openGlobal": "\u524D\u5F80\u5168\u5C40\u6280\u80FD",
+    "gitRepos.openProject": "\u524D\u5F80\u9879\u76EE\u6280\u80FD",
+    "gitRepos.choose": "\u5B89\u88C5\u4F4D\u7F6E",
+    "gitRepos.files": "\u5B8C\u6574\u8D44\u6E90\uFF08{count} \u4E2A\u6587\u4EF6\uFF09",
+    "gitRepos.path": "\u67E5\u770B\u672C\u5730\u4FDD\u5B58\u8DEF\u5F84",
+    "gitRepos.global": "\u5168\u5C40\u6280\u80FD",
+    "gitRepos.project": "\u9879\u76EE\u6280\u80FD",
+    "gitRepos.chooseProject": "\u9009\u62E9\u9879\u76EE",
+    "gitRepos.globalHint": "\u5B89\u88C5\u5230\u5F53\u524D\u7528\u6237\u7684 DSH \u5168\u5C40\u6280\u80FD\u76EE\u5F55\uFF0C\u8DE8\u9879\u76EE\u53EF\u7528\u3002",
+    "gitRepos.globalUnavailable": "\u5168\u5C40\u6280\u80FD\u76EE\u5F55\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u8BE6\u60C5\u6216\u9009\u62E9\u9879\u76EE\u3002",
+    "gitRepos.projectHint": "\u4EC5\u5B89\u88C5\u5728\u6240\u9009\u9879\u76EE\u76EE\u5F55\u4E2D\uFF0C\u6587\u4EF6\u53EF\u80FD\u968F\u9879\u76EE\u63D0\u4EA4\u5230\u4EE3\u7801\u5E93\u3002",
+    "gitRepos.noProjects": "\u6682\u65E0\u5DF2\u767B\u8BB0\u9879\u76EE\u3002\u8BF7\u5148\u5728\u4FA7\u680F\u6DFB\u52A0\u5DE5\u4F5C\u533A\uFF0C\u6216\u9009\u62E9\u5168\u5C40\u6280\u80FD\u3002",
+    "gitRepos.projectUnavailable": "\u76EE\u5F55\u4E0D\u53EF\u7528",
+    "gitRepos.cancelHint": "\u53D6\u6D88\u4EC5\u4E2D\u6B62\u5C1A\u672A\u843D\u76D8\u7684\u5B89\u88C5\uFF1B\u82E5\u672C\u5730\u5199\u5165\u5DF2\u5F00\u59CB\uFF0C\u8BF7\u6838\u5BF9\u7ED3\u679C\u3002",
+    "gitRepos.invalidSkillHint": "\u8BE5\u6280\u80FD\u683C\u5F0F\u6821\u9A8C\u672A\u901A\u8FC7\uFF0C\u65E0\u6CD5\u5B89\u88C5\uFF1A",
+    "gitRepos.previewUpdateTitle": "\u5BA1\u67E5\u66F4\u65B0\uFF1A{name}",
+    "gitRepos.previewRollbackTitle": "\u5BA1\u67E5\u56DE\u9000\uFF1A{name}",
+    "gitRepos.previewLoading": "\u6B63\u5728\u6BD4\u5BF9\u6587\u4EF6\u53D8\u66F4\u2026",
+    "gitRepos.previewTarget": "\u76EE\u6807\u4F4D\u7F6E\uFF1A{target}",
+    "gitRepos.previewCommit": "\u76EE\u6807\u63D0\u4EA4\uFF1A{commit}",
+    "gitRepos.previewSummary": "\u53D8\u66F4\u6982\u89C8\uFF1A\u65B0\u589E {added} \xB7 \u4FEE\u6539 {modified} \xB7 \u5220\u9664 {removed}",
+    "gitRepos.previewNoDiff": "\u672C\u5730\u6587\u4EF6\u4E0E\u76EE\u6807\u7248\u672C\u5185\u5BB9\u4E00\u81F4\uFF0C\u4EC5\u66F4\u65B0\u7248\u672C\u8BB0\u5F55\u3002",
+    "gitRepos.previewModifiedWarn": "\u68C0\u6D4B\u5230\u672C\u5730\u526F\u672C\u5DF2\u88AB\u624B\u52A8\u4FEE\u6539\u3002\u7EE7\u7EED\u64CD\u4F5C\u524D\u5C06\u5148\u81EA\u52A8\u5907\u4EFD\u5F53\u524D\u672C\u5730\u526F\u672C\uFF0C\u518D\u6267\u884C\u66FF\u6362\u3002",
+    "gitRepos.previewConfirmOverwrite": "\u6211\u5DF2\u77E5\u6653\u5E76\u786E\u8BA4\u5148\u5907\u4EFD\u672C\u5730\u4FEE\u6539\u518D\u66FF\u6362",
+    "gitRepos.applyUpdate": "\u786E\u8BA4\u66F4\u65B0",
+    "gitRepos.applyUpdateOverwrite": "\u5907\u4EFD\u5E76\u66F4\u65B0",
+    "gitRepos.applyRollback": "\u786E\u8BA4\u56DE\u9000",
+    "gitRepos.applyRollbackOverwrite": "\u5907\u4EFD\u5E76\u56DE\u9000",
+    "gitRepos.applying": "\u6B63\u5728\u66FF\u6362\u2026",
+    "gitRepos.updated": "\u5DF2\u66F4\u65B0\u6280\u80FD {name}\uFF08\u539F\u7248\u672C\u5DF2\u5907\u4EFD\uFF0C\u53EF\u968F\u65F6\u56DE\u9000\uFF09\u3002",
+    "gitRepos.rolledBack": "\u5DF2\u56DE\u9000\u6280\u80FD {name} \u5230\u4E0A\u4E00\u7248\u672C\u3002",
+    "gitRepos.uninstallTitle": "\u5378\u8F7D\u4ED3\u5E93\u6280\u80FD\uFF1F",
+    "gitRepos.uninstallDesc": "\u201C{name}\u201D\u5C06\u4ECE\u300C{target}\u300D\u79FB\u5165\u56DE\u6536\u7AD9\uFF0C\u540E\u7EED\u53EF\u5728\u56DE\u6536\u7AD9\u6062\u590D\u5E76\u4FDD\u7559\u4ED3\u5E93\u6765\u6E90\u3002",
+    "gitRepos.uninstalling": "\u6B63\u5728\u5378\u8F7D\u2026",
+    "gitRepos.uninstalled": "\u5DF2\u5C06\u6280\u80FD {name} \u79FB\u5165\u56DE\u6536\u7AD9\u3002",
+    "gitRepos.clearPending": "\u6E05\u9664\u5F85\u786E\u8BA4\u72B6\u6001",
+    "gitRepos.clearingPending": "\u6B63\u5728\u6E05\u9664\u2026",
+    "gitRepos.pendingCleared": "\u5DF2\u6E05\u9664\u672A\u5B8C\u6210\u7684\u5B89\u88C5\u8BB0\u5F55\uFF0C\u73B0\u5728\u53EF\u4EE5\u91CD\u65B0\u5B89\u88C5\u3002",
+    "gitRepos.pendingRecovered": "\u5DF2\u6838\u5B9E\u6280\u80FD {name} \u5DF2\u5B89\u88C5\uFF0C\u5217\u8868\u5DF2\u5237\u65B0\u3002",
+    "gitRepos.retry": "\u91CD\u8BD5",
+    "gitRepos.refreshed": "\u5DF2\u5237\u65B0\u4ED3\u5E93 {repo}\u3002",
+    "gitRepos.removed": "\u5DF2\u79FB\u9664\u4ED3\u5E93\u8BA2\u9605\u3002",
+    "error.repo.disabled": "\u6280\u80FD\u4ED3\u5E93\u529F\u80FD\u5DF2\u901A\u8FC7\u914D\u7F6E\u505C\u7528\u3002",
+    "error.repo.busy": "\u8BE5\u4ED3\u5E93\u6B63\u5728\u5237\u65B0\u4E2D\uFF0C\u8BF7\u7A0D\u5019\u3002",
+    "error.repo.config": "\u6280\u80FD\u4ED3\u5E93\u914D\u7F6E\u65E0\u6548\uFF0C\u8BF7\u68C0\u67E5\u8D85\u65F6\u4E0E\u4F53\u79EF\u914D\u989D\u8BBE\u7F6E\u3002",
+    "error.repo.url": "\u4ED3\u5E93\u5730\u5740\u65E0\u6548\u3002\u4EC5\u652F\u6301\u5408\u6CD5\u57DF\u540D\u7684 HTTP/HTTPS \u4ED3\u5E93\u5730\u5740\u6216 owner/repo\uFF0C\u4E0D\u652F\u6301 IP\u3001localhost\u3001\u672C\u5730\u8DEF\u5F84\u3001SSH \u6216\u5305\u542B\u51ED\u636E\u7684\u94FE\u63A5\u3002",
+    "error.repo.auth": "\u8BE5\u4ED3\u5E93\u9700\u8981\u9274\u6743\u6216\u65E0\u6743\u8BBF\u95EE\uFF0C\u8BF7\u786E\u8BA4\u4ED3\u5E93\u516C\u5F00\u53EF\u8BBF\u95EE\u3002",
+    "error.repo.ref": "\u6307\u5B9A\u7684\u5206\u652F\u6216\u6807\u7B7E\u540D\u79F0\u65E0\u6548\u3002",
+    "error.repo.subdir": "\u6307\u5B9A\u7684\u5B50\u76EE\u5F55\u8DEF\u5F84\u65E0\u6548\u3002",
+    "error.repo.noGit": "\u672A\u68C0\u6D4B\u5230 Git \u547D\u4EE4\u884C\u5DE5\u5177\uFF0C\u8BF7\u5148\u5B89\u88C5 Git \u540E\u91CD\u8BD5\u3002",
+    "error.repo.network": "\u65E0\u6CD5\u8FDE\u63A5\u8FDC\u7A0B\u4ED3\u5E93\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u3001\u4EE3\u7406\u8BBE\u7F6E\u6216\u4ED3\u5E93\u662F\u5426\u516C\u5F00\u53EF\u8BBF\u95EE\u3002",
+    "error.repo.timeout": "\u62C9\u53D6\u4ED3\u5E93\u8D85\u65F6\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7F29\u5C0F\u5B50\u76EE\u5F55\u8303\u56F4\u540E\u91CD\u8BD5\u3002",
+    "error.repo.tooLarge": "\u4ED3\u5E93\u6216\u6280\u80FD\u4F53\u79EF\u8D85\u51FA\u5B89\u5168\u914D\u989D\u9650\u5236\u3002",
+    "error.repo.transientTooLarge": "\u4ED3\u5E93\u4E34\u65F6\u4E0B\u8F7D\u4F53\u79EF\u8D85\u51FA\u5B89\u5168\u914D\u989D\u9650\u5236\u3002",
+    "error.repo.disk": "\u53EF\u7528\u78C1\u76D8\u7A7A\u95F4\u4E0D\u8DB3\uFF0C\u5DF2\u4E2D\u6B62\u62C9\u53D6\u3002",
+    "error.repo.cancelled": "\u64CD\u4F5C\u5DF2\u53D6\u6D88\uFF1B\u5982\u6D89\u53CA\u672C\u5730\u5199\u5165\u8BF7\u6838\u5BF9\u7ED3\u679C\u3002",
+    "error.repo.duplicate": "\u8BE5\u6280\u80FD\u4ED3\u5E93\u5DF2\u6DFB\u52A0\u3002",
+    "error.repo.conflict": "\u540C\u540D\u6280\u80FD\u5DF2\u5B58\u5728\uFF0C\u4E0D\u4F1A\u8986\u76D6\u672C\u5730\u6587\u4EF6\u3002",
+    "error.repo.notFound": "\u76EE\u6807\u4ED3\u5E93\u6216\u6280\u80FD\u4E0D\u5B58\u5728\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5\u3002",
+    "error.repo.cacheMissing": "\u4ED3\u5E93\u672C\u5730\u7F13\u5B58\u7F3A\u5931\u6216\u5DF2\u5931\u6548\uFF0C\u8BF7\u5237\u65B0\u8BE5\u4ED3\u5E93\u540E\u91CD\u8BD5\u3002",
+    "error.repo.modified": "\u672C\u5730\u6280\u80FD\u5DF2\u4FEE\u6539\uFF0C\u8BF7\u5148\u5BA1\u67E5\u5DEE\u5F02\u5E76\u786E\u8BA4\u5907\u4EFD\u540E\u66FF\u6362\u3002",
+    "error.repo.invalid": "\u4ED3\u5E93\u6280\u80FD\u683C\u5F0F\u65E0\u6548\u3001\u5305\u542B\u4E0D\u5B89\u5168\u8DEF\u5F84\u6216\u4E0E\u5F53\u524D\u72B6\u6001\u4E0D\u5339\u914D\u3002",
+    "error.repo.state": "\u4ED3\u5E93\u72B6\u6001\u6216\u672C\u5730\u5907\u4EFD\u64CD\u4F5C\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u78C1\u76D8\u6743\u9650\u540E\u91CD\u8BD5\u3002",
+    "error.repo.installState": "\u64CD\u4F5C\u7ED3\u679C\u5F85\u786E\u8BA4\uFF0C\u8BF7\u5237\u65B0\u6216\u6838\u5BF9\u672C\u5730\u6280\u80FD\u72B6\u6001\uFF0C\u52FF\u91CD\u590D\u64CD\u4F5C\u3002",
+    "error.repo.capacity": "\u672C\u5730\u5B58\u50A8\u5BB9\u91CF\u53D7\u9650\uFF0C\u64CD\u4F5C\u5DF2\u4E2D\u6B62\u3002"
+  },
+  en: {
+    "scope.git-repos": "Skill repositories",
+    "gitRepos.addMenu": "Pull from skill repository",
+    "gitRepos.title": "Skill repositories",
+    "gitRepos.subtitle": "Subscribe to HTTP/HTTPS domain Git repositories (such as GitHub, Gitee, or self-hosted Git) and install skills locally (disabled by default).",
+    "gitRepos.add": "Add repository",
+    "gitRepos.manage": "Manage repositories",
+    "gitRepos.refreshAll": "Refresh all",
+    "gitRepos.refreshRepo": "Refresh",
+    "gitRepos.stop": "Stop",
+    "gitRepos.remove": "Remove",
+    "gitRepos.confirmRemove": "Confirm remove",
+    "gitRepos.removeHint": "Removes the repository subscription and local scan cache only. Installed local skills remain untouched.",
+    "gitRepos.loading": "Loading skill repositories\u2026",
+    "gitRepos.failedTitle": "Could not load skill repositories",
+    "gitRepos.disabledTitle": "Skill repositories disabled",
+    "gitRepos.disabledDesc": "Pulling from external Git skill repositories is disabled by configuration. Installed skills remain manageable in global or project skills.",
+    "gitRepos.emptyTitle": "No skill repositories yet",
+    "gitRepos.emptyDesc": "Add a GitHub, Gitee, or other HTTP/HTTPS domain Git repository URL to scan Agent Skills and install them into XiaoYuan Work global or registered project skills.",
+    "gitRepos.search": "Search skill names or descriptions",
+    "gitRepos.allRepos": "All repositories",
+    "gitRepos.allStatus": "All statuses",
+    "gitRepos.status.available": "Available",
+    "gitRepos.status.installed": "Installed",
+    "gitRepos.status.update": "Update available",
+    "gitRepos.status.modified": "Modified locally",
+    "gitRepos.status.conflict": "Name conflict",
+    "gitRepos.status.invalid": "Invalid",
+    "gitRepos.status.pending": "Pending confirmation",
+    "gitRepos.status.unavailable": "Unavailable",
+    "gitRepos.noMatch": "No matching repository skills. Adjust your filters.",
+    "gitRepos.unscanned": "This repository has not been scanned yet. Click Refresh to fetch its skills.",
+    "gitRepos.emptyRepo": "No skill directories containing SKILL.md were found in this repository.",
+    "gitRepos.skillCount": "{count} skills",
+    "gitRepos.defaultBranch": "Default branch",
+    "gitRepos.subdir": "Dir: {subdir}",
+    "gitRepos.noDescription": "No description provided",
+    "gitRepos.scanErrorPrefix": "Last refresh failed (keeping previous scan): ",
+    "gitRepos.copyGlobal": "Global skills",
+    "gitRepos.copyProject": "Project: {name}",
+    "gitRepos.reviewUpdate": "Review update",
+    "gitRepos.rollback": "Rollback",
+    "gitRepos.uninstall": "Uninstall",
+    "gitRepos.addTitle": "Add skill repository",
+    "gitRepos.urlLabel": "Repository URL",
+    "gitRepos.urlPlaceholder": "e.g. https://github.com/owner/repo, http://git.corp.example/org/repo, or owner/repo",
+    "gitRepos.urlHint": "Supports HTTP/HTTPS domain URLs, owner/repo shorthand, and /tree/branch/subdir URLs.",
+    "gitRepos.refLabel": "Branch or tag (optional)",
+    "gitRepos.refPlaceholder": "Leave blank to use default branch",
+    "gitRepos.subdirLabel": "Subdirectory (optional)",
+    "gitRepos.subdirPlaceholder": "e.g. skills or skills/my-skill",
+    "gitRepos.addSubmit": "Add and scan",
+    "gitRepos.adding": "Verifying and scanning repository\u2026",
+    "gitRepos.manageTitle": "Manage subscribed repositories",
+    "gitRepos.manageEmpty": "No subscribed skill repositories.",
+    "gitRepos.detailLoading": "Loading skill instructions and files\u2026",
+    "gitRepos.enableHint": "Installed disabled by default. Enable manually in the Global skills or Project skills tab.",
+    "gitRepos.localOnly": "Local changes are never uploaded to the remote repository.",
+    "gitRepos.install": "Install locally",
+    "gitRepos.installing": "Installing\u2026",
+    "gitRepos.installed": "Installed",
+    "gitRepos.checkResult": "Check install result",
+    "gitRepos.pending": "Install result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not install again.",
+    "gitRepos.done": "Installed {name}, disabled by default.",
+    "gitRepos.confirmed": "Confirmed that {name} was installed. Check its enabled state in the Global skills or Project skills tab.",
+    "gitRepos.refreshWarning": "Installed and disabled, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
+    "gitRepos.confirmedRefreshWarning": "Install confirmed, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
+    "gitRepos.openGlobal": "Go to global skills",
+    "gitRepos.openProject": "Go to project skills",
+    "gitRepos.choose": "Install destination",
+    "gitRepos.files": "Complete resources ({count} files)",
+    "gitRepos.path": "Show local save path",
+    "gitRepos.global": "Global skills",
+    "gitRepos.project": "Project skills",
+    "gitRepos.chooseProject": "Select a project",
+    "gitRepos.globalHint": "Save to your DSH global skills for use across projects.",
+    "gitRepos.globalUnavailable": "Global skills directory unavailable. Reload details or choose a project.",
+    "gitRepos.projectHint": "Available in this project only. Files may be committed with the project.",
+    "gitRepos.noProjects": "No registered projects. Add a workspace in the sidebar or choose global skills.",
+    "gitRepos.projectUnavailable": "Directory unavailable",
+    "gitRepos.cancelHint": "Cancellation stops uncommitted installs. If a local write has started, check local skills.",
+    "gitRepos.invalidSkillHint": "This skill failed validation and cannot be installed:",
+    "gitRepos.previewUpdateTitle": "Review update: {name}",
+    "gitRepos.previewRollbackTitle": "Review rollback: {name}",
+    "gitRepos.previewLoading": "Comparing file changes\u2026",
+    "gitRepos.previewTarget": "Destination: {target}",
+    "gitRepos.previewCommit": "Target commit: {commit}",
+    "gitRepos.previewSummary": "Changes: +{added} added \xB7 ~{modified} modified \xB7 -{removed} removed",
+    "gitRepos.previewNoDiff": "Local files already match the target version. Only version metadata will update.",
+    "gitRepos.previewModifiedWarn": "Local modifications detected. Your current local copy will be backed up automatically before replacement.",
+    "gitRepos.previewConfirmOverwrite": "I understand and confirm backing up local edits before replacing",
+    "gitRepos.applyUpdate": "Apply update",
+    "gitRepos.applyUpdateOverwrite": "Backup and update",
+    "gitRepos.applyRollback": "Apply rollback",
+    "gitRepos.applyRollbackOverwrite": "Backup and rollback",
+    "gitRepos.applying": "Applying\u2026",
+    "gitRepos.updated": "Updated {name} (previous copy backed up for rollback).",
+    "gitRepos.rolledBack": "Rolled back {name} to the previous version.",
+    "gitRepos.uninstallTitle": "Uninstall repository skill?",
+    "gitRepos.uninstallDesc": "\u201C{name}\u201D will be moved from \u201C{target}\u201D to Trash. You can restore it later with its repository provenance.",
+    "gitRepos.uninstalling": "Uninstalling\u2026",
+    "gitRepos.uninstalled": "Moved {name} to Trash.",
+    "gitRepos.clearPending": "Clear pending state",
+    "gitRepos.clearingPending": "Clearing\u2026",
+    "gitRepos.pendingCleared": "Cleared the incomplete install record. You can install again.",
+    "gitRepos.pendingRecovered": "Confirmed {name} is installed and refreshed the list.",
+    "gitRepos.retry": "Retry",
+    "gitRepos.refreshed": "Refreshed {repo}.",
+    "gitRepos.removed": "Removed repository subscription.",
+    "error.repo.disabled": "Skill repositories are disabled by configuration.",
+    "error.repo.busy": "This repository is already refreshing.",
+    "error.repo.config": "Invalid skill repository configuration. Check timeout and size quota settings.",
+    "error.repo.url": "Invalid repository URL. Only valid domain HTTP/HTTPS URLs or owner/repo shorthand are accepted; IP addresses, localhost, local paths, SSH, and embedded credentials are rejected.",
+    "error.repo.auth": "This repository requires authentication or access is denied. Confirm it is publicly accessible.",
+    "error.repo.ref": "Invalid branch or tag reference.",
+    "error.repo.subdir": "Invalid subdirectory path.",
+    "error.repo.noGit": "Git CLI was not found. Install Git and try again.",
+    "error.repo.network": "Could not reach the remote repository. Check network, proxy, or repository visibility.",
+    "error.repo.timeout": "Repository fetch timed out. Retry or narrow the subdirectory.",
+    "error.repo.tooLarge": "Repository or skill exceeds the safety size quota.",
+    "error.repo.transientTooLarge": "Temporary repository download exceeds the safety quota.",
+    "error.repo.disk": "Insufficient free disk space to fetch repository.",
+    "error.repo.cancelled": "Operation cancelled. Check local skills if a write had started.",
+    "error.repo.duplicate": "This skill repository has already been added.",
+    "error.repo.conflict": "A skill with this name already exists and will not be overwritten.",
+    "error.repo.notFound": "Repository or skill was not found. Refresh and try again.",
+    "error.repo.cacheMissing": "Local repository cache is missing or stale. Refresh the repository and try again.",
+    "error.repo.modified": "Local skill has been modified. Review changes and confirm backup before replacing.",
+    "error.repo.invalid": "Invalid repository skill, unsafe path, or stale state.",
+    "error.repo.state": "Repository state or backup failed. Check disk permissions and retry.",
+    "error.repo.installState": "Operation outcome is unconfirmed. Refresh and check local skills before retrying.",
+    "error.repo.capacity": "Local storage limit reached."
+  }
+};
+function samePath(left, right) {
+  return /^[A-Za-z]:|^\\\\/.test(left) ? left.replace(/\\/g, "/").toLowerCase() === right.replace(/\\/g, "/").toLowerCase() : left === right;
+}
+function shortCommit(commit) {
+  return commit ? commit.slice(0, 7) : "";
+}
+function workspaceBasename(workspacePath) {
+  const trimmed = workspacePath.replace(/[\\/]+$/, "");
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] || workspacePath;
+}
+function createGitReposUI({
+  react: react2,
+  Modal: Modal2,
+  Input: Input2,
+  Button: Button2,
+  SourceSelect: SourceSelect2,
+  destination,
+  api,
+  headers,
+  translateError: translateError2,
+  renderBrandIcon
+}) {
+  const h5 = react2.createElement;
+  const pendingInstalls = /* @__PURE__ */ new Map();
+  const { defaultDestination: defaultDestination2, destinationPayload: destinationPayload2, destinationReady: destinationReady2 } = destination;
+  const chevron = (open) => h5(
+    "svg",
+    { className: open ? "dssm-fold-chevron is-open" : "dssm-fold-chevron", viewBox: "0 0 12 12", width: 12, height: 12, "aria-hidden": true },
+    h5("path", { d: "M3 4.5L6 7.5L9 4.5", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" })
+  );
+  return function useGitReposUI2({ active, pendingMutation, t, onInstalled, onNavigate }) {
+    const [listing, setListing] = react2.useState(null);
+    const [listLoading, setListLoading] = react2.useState(false);
+    const [listError, setListError] = react2.useState(null);
+    const [notice, setNotice] = react2.useState(null);
+    const [searchQuery, setSearchQuery] = react2.useState("");
+    const [repoFilter, setRepoFilter] = react2.useState("");
+    const [statusFilter, setStatusFilter] = react2.useState("");
+    const [collapsed, setCollapsed] = react2.useState({});
+    const [addOpen, setAddOpen] = react2.useState(false);
+    const [addUrl, setAddUrl] = react2.useState("");
+    const [addRef, setAddRef] = react2.useState("");
+    const [addSubdir, setAddSubdir] = react2.useState("");
+    const [addBusy, setAddBusy] = react2.useState(false);
+    const [addError, setAddError] = react2.useState(null);
+    const [manageOpen, setManageOpen] = react2.useState(false);
+    const [confirmRemoveId, setConfirmRemoveId] = react2.useState(null);
+    const [removingId, setRemovingId] = react2.useState(null);
+    const [refreshingIds, setRefreshingIds] = react2.useState({});
+    const refreshControllers = react2.useRef(/* @__PURE__ */ new Map());
+    const addController = react2.useRef(null);
+    const [selected, setSelected] = react2.useState(null);
+    const [detail, setDetail] = react2.useState(null);
+    const [detailLoading, setDetailLoading] = react2.useState(false);
+    const [detailError, setDetailError] = react2.useState(null);
+    const [detailRevision, setDetailRevision] = react2.useState(0);
+    const [target, setTarget] = react2.useState(defaultDestination2);
+    const [workspaces, setWorkspaces] = react2.useState([]);
+    const [roots, setRoots] = react2.useState([]);
+    const [installing, setInstalling] = react2.useState(false);
+    const [checking, setChecking] = react2.useState(false);
+    const [, setOperationRevision] = react2.useState(0);
+    const [reviewTarget, setReviewTarget] = react2.useState(null);
+    const [preview, setPreview] = react2.useState(null);
+    const [previewLoading, setPreviewLoading] = react2.useState(false);
+    const [previewError, setPreviewError] = react2.useState(null);
+    const [confirmOverwrite, setConfirmOverwrite] = react2.useState(false);
+    const [applyingUpdate, setApplyingUpdate] = react2.useState(false);
+    const [uninstallTarget, setUninstallTarget] = react2.useState(null);
+    const [uninstalling, setUninstalling] = react2.useState(false);
+    const [uninstallError, setUninstallError] = react2.useState(null);
+    const [clearingPendingKey, setClearingPendingKey] = react2.useState(null);
+    const listEpoch = react2.useRef(0);
+    const detailEpoch = react2.useRef(0);
+    const reviewEpoch = react2.useRef(0);
+    const installController = react2.useRef(null);
+    const reviewController = react2.useRef(null);
+    const mounted = react2.useRef(true);
+    react2.useEffect(() => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+        installController.current?.abort();
+        reviewController.current?.abort();
+        addController.current?.abort();
+        for (const controller of refreshControllers.current.values()) controller.abort();
+        refreshControllers.current.clear();
+      };
+    }, []);
+    const loadRepos = react2.useCallback(async () => {
+      const epoch = ++listEpoch.current;
+      setListLoading(true);
+      setListError(null);
+      try {
+        const [data, projects] = await Promise.all([
+          api("/repos"),
+          api("/workspaces").catch(() => null)
+        ]);
+        if (mounted.current && epoch === listEpoch.current) {
+          setListing(data);
+          if (projects?.items) setWorkspaces(projects.items);
+        }
+      } catch (caught) {
+        if (mounted.current && epoch === listEpoch.current) setListError(translateError2(t, caught));
+      } finally {
+        if (mounted.current && epoch === listEpoch.current) setListLoading(false);
+      }
+    }, [api, t, translateError2]);
+    react2.useEffect(() => {
+      if (!pendingMutation) return;
+      reviewEpoch.current++;
+      reviewController.current?.abort();
+      reviewController.current = null;
+      setReviewTarget(null);
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      setUninstallTarget(null);
+      setUninstallError(null);
+    }, [pendingMutation]);
+    react2.useEffect(() => {
+      if (!active) {
+        installController.current?.abort();
+        reviewController.current?.abort();
+        return;
+      }
+      loadRepos();
+    }, [active, loadRepos]);
+    react2.useEffect(() => {
+      if (!selected || !active) return;
+      const controller = new AbortController();
+      const epoch = ++detailEpoch.current;
+      setDetail(null);
+      setRoots([]);
+      setDetailLoading(true);
+      setDetailError(null);
+      Promise.all([
+        api("/repos/detail", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ id: selected.repo.id, path: selected.skill.path }),
+          signal: controller.signal
+        }),
+        api("/workspaces", { signal: controller.signal }),
+        api("/state", { signal: controller.signal })
+      ]).then(([value, projects, localState]) => {
+        if (!mounted.current || epoch !== detailEpoch.current || controller.signal.aborted) return;
+        setDetail(value);
+        setWorkspaces(projects.items);
+        setRoots(
+          localState.roots.filter((root4) => root4.key === "dsh").map((root4) => ({ key: "dsh", path: root4.path, label: "DSH", available: root4.mutable !== false }))
+        );
+      }).catch((caught) => {
+        if (mounted.current && epoch === detailEpoch.current && !controller.signal.aborted) {
+          setDetailError(translateError2(t, caught));
+        }
+      }).finally(() => {
+        if (mounted.current && epoch === detailEpoch.current && !controller.signal.aborted) {
+          setDetailLoading(false);
+        }
+      });
+      return () => {
+        detailEpoch.current++;
+        controller.abort();
+      };
+    }, [selected, active, detailRevision]);
+    const installKey = JSON.stringify([selected?.repo.id, selected?.skill.path, target.scope, target.workspace]);
+    const pendingInstall = pendingInstalls.get(installKey);
+    const uncertain = !!pendingInstall && !installing;
+    const chosenWorkspace = workspaces.find((row) => row.registeredPaths[0] === target.workspace);
+    const workspacePath = chosenWorkspace?.projectRoot || chosenWorkspace?.path;
+    const matchedCopy = detail?.installations?.find(
+      (item) => target.scope === "workspace" ? !!item.installedWorkspace && !!workspacePath && samePath(item.installedWorkspace, workspacePath) : item.installedWorkspace === void 0
+    );
+    const alreadyInstalled = matchedCopy?.state === "installed" || matchedCopy?.state === "update" || matchedCopy?.state === "modified";
+    function copyTargetLabel(copy) {
+      if (!copy.installedWorkspace) return t("gitRepos.copyGlobal");
+      return t("gitRepos.copyProject", { name: workspaceBasename(copy.installedWorkspace) });
+    }
+    function registeredWorkspaceFor(installedWorkspace) {
+      if (!installedWorkspace) return void 0;
+      const matched = workspaces.find((row) => row.available && row.registeredPaths[0] && samePath(row.projectRoot || row.path, installedWorkspace)) || workspaces.find((row) => row.registeredPaths[0] && samePath(row.projectRoot || row.path, installedWorkspace));
+      return matched?.registeredPaths[0] || installedWorkspace;
+    }
+    function pendingCopyKey(repoId, skillPath, installedWorkspace) {
+      return JSON.stringify([repoId, skillPath, installedWorkspace || ""]);
+    }
+    function stopRepoRefresh(id) {
+      const controller = refreshControllers.current.get(id);
+      if (controller) {
+        controller.abort();
+        refreshControllers.current.delete(id);
+      }
+    }
+    async function refreshOneRepo(repo, silentNotice = false) {
+      if (refreshControllers.current.has(repo.id)) return;
+      const controller = new AbortController();
+      refreshControllers.current.set(repo.id, controller);
+      setRefreshingIds((prev) => ({ ...prev, [repo.id]: true }));
+      try {
+        const updated = await api("/repos/refresh", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ id: repo.id }),
+          signal: controller.signal
+        });
+        if (!mounted.current) return;
+        await loadRepos();
+        if (!silentNotice) {
+          if (updated.error) {
+            setNotice({ text: translateError2(t, updated.error), warning: true });
+          } else {
+            setNotice({ text: t("gitRepos.refreshed", { repo: `${repo.owner}/${repo.name}` }) });
+          }
+        }
+      } catch (caught) {
+        if (mounted.current && !controller.signal.aborted) {
+          setNotice({ text: translateError2(t, caught), warning: true });
+        }
+      } finally {
+        refreshControllers.current.delete(repo.id);
+        if (mounted.current) {
+          setRefreshingIds((prev) => {
+            const next = { ...prev };
+            delete next[repo.id];
+            return next;
+          });
+        }
+      }
+    }
+    async function refreshAllRepos() {
+      const repos2 = listing?.repositories || [];
+      for (const repo of repos2) {
+        if (!mounted.current) break;
+        await refreshOneRepo(repo, true);
+      }
+    }
+    async function submitAddRepo() {
+      if (addBusy || !addUrl.trim()) return;
+      const controller = new AbortController();
+      addController.current = controller;
+      setAddBusy(true);
+      setAddError(null);
+      try {
+        const added = await api("/repos/add", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            url: addUrl.trim(),
+            ...addRef.trim() ? { ref: addRef.trim() } : {},
+            ...addSubdir.trim() ? { subdirectory: addSubdir.trim() } : {}
+          }),
+          signal: controller.signal
+        });
+        if (!mounted.current) return;
+        refreshControllers.current.set(added.id, controller);
+        setRefreshingIds((prev) => ({ ...prev, [added.id]: true }));
+        try {
+          const refreshed = await api("/repos/refresh", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ id: added.id }),
+            signal: controller.signal
+          });
+          if (!mounted.current) return;
+          if (refreshed.error) {
+            setNotice({ text: translateError2(t, refreshed.error), warning: true });
+          } else {
+            setNotice({ text: t("gitRepos.refreshed", { repo: `${added.owner}/${added.name}` }) });
+          }
+        } catch (scanCaught) {
+          if (mounted.current && !controller.signal.aborted) {
+            setNotice({ text: translateError2(t, scanCaught), warning: true });
+          }
+        } finally {
+          if (refreshControllers.current.get(added.id) === controller) {
+            refreshControllers.current.delete(added.id);
+          }
+          if (mounted.current) {
+            setRefreshingIds((prev) => {
+              const next = { ...prev };
+              delete next[added.id];
+              return next;
+            });
+          }
+        }
+        if (mounted.current) {
+          setAddOpen(false);
+          setAddUrl("");
+          setAddRef("");
+          setAddSubdir("");
+          await loadRepos();
+        }
+      } catch (caught) {
+        if (mounted.current) {
+          setAddError(controller.signal.aborted ? t("error.repo.cancelled") : translateError2(t, caught));
+        }
+      } finally {
+        addController.current = null;
+        if (mounted.current) setAddBusy(false);
+      }
+    }
+    async function removeRepo(id) {
+      if (removingId) return;
+      stopRepoRefresh(id);
+      setRemovingId(id);
+      try {
+        await api("/repos/remove", { method: "POST", headers, body: JSON.stringify({ id }) });
+        if (!mounted.current) return;
+        setConfirmRemoveId(null);
+        setNotice({ text: t("gitRepos.removed") });
+        await loadRepos();
+      } catch (caught) {
+        if (mounted.current) setNotice({ text: translateError2(t, caught), warning: true });
+      } finally {
+        if (mounted.current) setRemovingId(null);
+      }
+    }
+    async function completeInstall(result, installedTarget, reconciled = false) {
+      setSelected(null);
+      setDetail(null);
+      const completed = { ...installedTarget, name: result.name };
+      setNotice({ text: t(reconciled ? "gitRepos.confirmed" : "gitRepos.done", { name: result.name }), target: completed });
+      await loadRepos();
+      try {
+        await onInstalled?.(completed);
+      } catch {
+        if (mounted.current) {
+          setNotice({
+            text: t(reconciled ? "gitRepos.confirmedRefreshWarning" : "gitRepos.refreshWarning"),
+            target: completed,
+            warning: true
+          });
+        }
+      }
+    }
+    async function checkInstallResult() {
+      if (!pendingInstall || checking) return;
+      const epoch = detailEpoch.current;
+      setChecking(true);
+      try {
+        const outcome = decodeOperationOutcome(
+          await api(`/repos/install-status?operationId=${encodeURIComponent(pendingInstall.id)}`),
+          (result) => isInstallReceipt(result) && result.name === pendingInstall.target.name
+        );
+        if (outcome.state === "pending") {
+          if (mounted.current && detailEpoch.current === epoch) setDetailError(t("gitRepos.pending"));
+          return;
+        }
+        pendingInstalls.delete(installKey);
+        if (!mounted.current || detailEpoch.current !== epoch) return;
+        setOperationRevision((prev) => prev + 1);
+        if (outcome.state === "succeeded") await completeInstall(outcome.result, pendingInstall.target, true);
+        else setDetailError(translateError2(t, outcome.failure));
+      } catch {
+        if (mounted.current && detailEpoch.current === epoch) setDetailError(t("gitRepos.pending"));
+      } finally {
+        if (mounted.current) setChecking(false);
+      }
+    }
+    async function performInstall() {
+      if (!selected || !detail || !detail.valid || installController.current || uncertain || matchedCopy || !destinationReady2(target, workspaces, roots)) return;
+      const controller = new AbortController();
+      const installedTarget = {
+        name: selected.skill.name,
+        scope: target.scope === "workspace" ? "workspace" : "user",
+        workspace: target.workspace
+      };
+      const operationId = crypto.randomUUID();
+      pendingInstalls.set(installKey, { id: operationId, target: installedTarget });
+      installController.current = controller;
+      setInstalling(true);
+      setDetailError(null);
+      try {
+        const result = await api("/repos/install", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id: selected.repo.id,
+            path: selected.skill.path,
+            ...destinationPayload2(target),
+            operationId
+          }),
+          signal: controller.signal
+        });
+        if (!isInstallReceipt(result) || result.name !== installedTarget.name) {
+          if (mounted.current) setDetailError(t("gitRepos.pending"));
+          return;
+        }
+        if (!controller.signal.aborted) pendingInstalls.delete(installKey);
+        if (!mounted.current) return;
+        if (controller.signal.aborted) {
+          setDetailError(t("error.repo.cancelled"));
+          return;
+        }
+        await completeInstall(result, installedTarget);
+      } catch (caught) {
+        if (isConfirmedRejection(caught)) pendingInstalls.delete(installKey);
+        if (mounted.current) {
+          setDetailError(controller.signal.aborted ? t("error.repo.cancelled") : translateError2(t, caught));
+        }
+      } finally {
+        installController.current = null;
+        if (mounted.current) setInstalling(false);
+      }
+    }
+    function closeReview() {
+      if (applyingUpdate) return;
+      reviewEpoch.current++;
+      reviewController.current?.abort();
+      reviewController.current = null;
+      setReviewTarget(null);
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+    }
+    async function openReview(repo, skill, copy, rollback) {
+      reviewController.current?.abort();
+      const controller = new AbortController();
+      reviewController.current = controller;
+      const epoch = ++reviewEpoch.current;
+      setReviewTarget({ repo, skill, copy, rollback });
+      setPreview(null);
+      setPreviewError(null);
+      setConfirmOverwrite(false);
+      setPreviewLoading(true);
+      try {
+        const resolvedWorkspace = registeredWorkspaceFor(copy.installedWorkspace);
+        const result = await api("/repos/preview", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id: repo.id,
+            path: skill.path,
+            root: "dsh",
+            ...resolvedWorkspace ? { workspace: resolvedWorkspace } : {},
+            rollback
+          }),
+          signal: controller.signal
+        });
+        if (mounted.current && epoch === reviewEpoch.current && !controller.signal.aborted) {
+          setPreview(result);
+        }
+      } catch (caught) {
+        if (mounted.current && epoch === reviewEpoch.current && !controller.signal.aborted) {
+          setPreviewError(translateError2(t, caught));
+        }
+      } finally {
+        if (reviewController.current === controller) reviewController.current = null;
+        if (mounted.current && epoch === reviewEpoch.current && !controller.signal.aborted) {
+          setPreviewLoading(false);
+        }
+      }
+    }
+    async function applyReview() {
+      if (!reviewTarget || !preview || applyingUpdate) return;
+      if (preview.localModified && !confirmOverwrite) return;
+      setApplyingUpdate(true);
+      setPreviewError(null);
+      try {
+        const resolvedWorkspace = registeredWorkspaceFor(reviewTarget.copy.installedWorkspace);
+        const endpoint = reviewTarget.rollback ? "/repos/rollback" : "/repos/update";
+        await api(endpoint, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id: reviewTarget.repo.id,
+            path: reviewTarget.skill.path,
+            root: "dsh",
+            ...resolvedWorkspace ? { workspace: resolvedWorkspace } : {},
+            token: preview.token,
+            overwrite: preview.localModified ? confirmOverwrite : false
+          })
+        });
+        if (!mounted.current) return;
+        const doneName = reviewTarget.skill.name;
+        const isRollback = reviewTarget.rollback;
+        const syncTarget = {
+          name: doneName,
+          scope: resolvedWorkspace ? "workspace" : "user",
+          workspace: resolvedWorkspace || ""
+        };
+        setReviewTarget(null);
+        setPreview(null);
+        setNotice({ text: t(isRollback ? "gitRepos.rolledBack" : "gitRepos.updated", { name: doneName }), target: syncTarget });
+        await loadRepos();
+        await Promise.resolve(onInstalled?.(syncTarget)).catch(() => void 0);
+      } catch (caught) {
+        if (mounted.current) setPreviewError(translateError2(t, caught));
+      } finally {
+        if (mounted.current) setApplyingUpdate(false);
+      }
+    }
+    async function confirmUninstall() {
+      if (!uninstallTarget || uninstalling) return;
+      setUninstalling(true);
+      setUninstallError(null);
+      try {
+        const resolvedWorkspace = registeredWorkspaceFor(uninstallTarget.copy.installedWorkspace);
+        await api("/repos/uninstall", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id: uninstallTarget.repo.id,
+            path: uninstallTarget.skill.path,
+            root: "dsh",
+            ...resolvedWorkspace ? { workspace: resolvedWorkspace } : {}
+          })
+        });
+        if (!mounted.current) return;
+        const removedName = uninstallTarget.skill.name;
+        const syncTarget = {
+          name: removedName,
+          scope: resolvedWorkspace ? "workspace" : "user",
+          workspace: resolvedWorkspace || ""
+        };
+        setUninstallTarget(null);
+        setNotice({ text: t("gitRepos.uninstalled", { name: removedName }) });
+        await loadRepos();
+        await Promise.resolve(onInstalled?.(syncTarget)).catch(() => void 0);
+      } catch (caught) {
+        if (mounted.current) setUninstallError(translateError2(t, caught));
+      } finally {
+        if (mounted.current) setUninstalling(false);
+      }
+    }
+    async function clearPendingCopy(repo, skill, copy) {
+      const key = pendingCopyKey(repo.id, skill.path, copy.installedWorkspace);
+      if (clearingPendingKey) return;
+      setClearingPendingKey(key);
+      setDetailError(null);
+      try {
+        const resolvedWorkspace = registeredWorkspaceFor(copy.installedWorkspace);
+        const result = await api("/repos/clear-pending", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id: repo.id,
+            path: skill.path,
+            root: "dsh",
+            ...resolvedWorkspace ? { workspace: resolvedWorkspace } : {}
+          })
+        });
+        if (!mounted.current) return;
+        for (const [pendingKey, entry] of pendingInstalls.entries()) {
+          if (entry.target.name === skill.name && (copy.installedWorkspace ? entry.target.scope === "workspace" && (!resolvedWorkspace || samePath(entry.target.workspace, resolvedWorkspace) || samePath(entry.target.workspace, copy.installedWorkspace)) : entry.target.scope === "user")) {
+            pendingInstalls.delete(pendingKey);
+          }
+        }
+        setOperationRevision((prev) => prev + 1);
+        const isCurrentDetail = selected && selected.repo.id === repo.id && selected.skill.path === skill.path;
+        if (result.recovered) {
+          const syncTarget = {
+            name: result.name || skill.name,
+            scope: resolvedWorkspace ? "workspace" : "user",
+            workspace: resolvedWorkspace || ""
+          };
+          setNotice({ text: t("gitRepos.pendingRecovered", { name: result.name || skill.name }), target: syncTarget });
+          await loadRepos();
+          if (isCurrentDetail) setDetailRevision((prev) => prev + 1);
+          await Promise.resolve(onInstalled?.(syncTarget)).catch(() => void 0);
+        } else {
+          setNotice({ text: t("gitRepos.pendingCleared") });
+          await loadRepos();
+          if (isCurrentDetail) setDetailRevision((prev) => prev + 1);
+        }
+      } catch (caught) {
+        if (mounted.current) {
+          const message = translateError2(t, caught);
+          if (selected && selected.repo.id === repo.id && selected.skill.path === skill.path) setDetailError(message);
+          else setNotice({ text: message, warning: true });
+        }
+      } finally {
+        if (mounted.current) setClearingPendingKey(null);
+      }
+    }
+    function openAddModal() {
+      setAddError(null);
+      setAddOpen(true);
+    }
+    function openDetail(repo, skill) {
+      if (installController.current) return;
+      setDetail(null);
+      setDetailError(null);
+      setDetailLoading(true);
+      setTarget(defaultDestination2());
+      setSelected({ repo, skill });
+    }
+    function closeDetail() {
+      if (installController.current) return;
+      detailEpoch.current++;
+      setSelected(null);
+      setDetail(null);
+    }
+    const repos = listing?.repositories || [];
+    const isEnabled = listing ? listing.enabled : true;
+    const anyRefreshing = Object.keys(refreshingIds).length > 0;
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    const filteredRepos = repos.filter((repo) => !repoFilter || repo.id === repoFilter).map((repo) => {
+      const skills = repo.skills.filter((skill) => {
+        if (statusFilter === "modified") {
+          if (!skill.installations.some((copy) => copy.state === "modified")) return false;
+        } else if (statusFilter && skill.status !== statusFilter) {
+          return false;
+        }
+        if (!normalizedQuery) return true;
+        return skill.name.toLowerCase().includes(normalizedQuery) || skill.description.toLowerCase().includes(normalizedQuery) || skill.path.toLowerCase().includes(normalizedQuery);
+      });
+      return { repo, skills };
+    }).filter(({ repo, skills }) => !normalizedQuery && !statusFilter || skills.length > 0 || repo.error !== null && !normalizedQuery && !statusFilter);
+    const repoFilterOptions = [
+      { value: "", label: t("gitRepos.allRepos") },
+      ...repos.map((repo) => ({ value: repo.id, label: `${repo.owner}/${repo.name}` }))
+    ];
+    const statusFilterOptions = [
+      { value: "", label: t("gitRepos.allStatus") },
+      { value: "available", label: t("gitRepos.status.available") },
+      { value: "installed", label: t("gitRepos.status.installed") },
+      { value: "update", label: t("gitRepos.status.update") },
+      { value: "modified", label: t("gitRepos.status.modified") },
+      { value: "conflict", label: t("gitRepos.status.conflict") },
+      { value: "invalid", label: t("gitRepos.status.invalid") }
+    ];
+    const detailSavePath = (() => {
+      if (target.scope === "workspace") {
+        if (!chosenWorkspace?.available || !workspacePath) return "";
+        return workspacePath.replace(/[\\/]+$/, "") + (workspacePath.includes("\\") ? "\\.dsh\\skills" : "/.dsh/skills");
+      }
+      return roots.find((root4) => root4.key === "dsh")?.path || "";
+    })();
+    const content3 = h5(
+      "div",
+      {
+        key: "git-repos",
+        id: "dssm-scope-panel",
+        role: "tabpanel",
+        "aria-labelledby": "dssm-tab-git-repos",
+        className: "dssm-git"
+      },
+      h5("style", null, gitReposCss),
+      h5(
+        "div",
+        { className: "dssm-git-heading" },
+        h5(
+          "div",
+          null,
+          h5("h3", null, t("gitRepos.title")),
+          h5("p", { className: "dssm-git-subtitle" }, t("gitRepos.subtitle"))
+        ),
+        isEnabled ? h5(
+          "div",
+          { className: "dssm-git-head-actions" },
+          repos.length > 0 ? h5(Button2, { variant: "outline", size: "sm", disabled: anyRefreshing || listLoading, onClick: refreshAllRepos }, t("gitRepos.refreshAll")) : null,
+          repos.length > 0 ? h5(Button2, { variant: "outline", size: "sm", onClick: () => {
+            setConfirmRemoveId(null);
+            setManageOpen(true);
+          } }, t("gitRepos.manage")) : null,
+          h5(Button2, { variant: "primary", size: "sm", onClick: openAddModal }, t("gitRepos.add"))
+        ) : null
+      ),
+      notice ? h5(
+        "div",
+        { className: "dssm-git-notice" + (notice.warning ? " is-warning" : ""), role: "status" },
+        h5("span", null, notice.text),
+        notice.target && onNavigate ? h5(
+          Button2,
+          { variant: "outline", size: "sm", onClick: () => onNavigate(notice.target) },
+          t(notice.target.scope === "workspace" ? "gitRepos.openProject" : "gitRepos.openGlobal")
+        ) : null
+      ) : null,
+      listError ? listing ? h5(
+        "div",
+        { className: "dssm-git-notice is-error", role: "alert" },
+        h5("span", null, listError),
+        h5(Button2, { variant: "outline", size: "sm", disabled: listLoading, onClick: loadRepos }, t("gitRepos.retry"))
+      ) : h5(
+        "div",
+        { className: "dssm-git-state", role: "alert" },
+        h5("strong", null, t("gitRepos.failedTitle")),
+        h5("p", null, listError),
+        h5(Button2, { variant: "outline", size: "sm", disabled: listLoading, onClick: loadRepos }, t("gitRepos.retry"))
+      ) : null,
+      listLoading && !listing ? h5(
+        "div",
+        { className: "dssm-git-list", role: "status", "aria-label": t("gitRepos.loading") },
+        [0, 1].map((key) => h5("div", { key, className: "dssm-git-skeleton", "aria-hidden": true }, h5("span"), h5("span")))
+      ) : null,
+      listing && !isEnabled ? h5(
+        "div",
+        { className: "dssm-git-state", role: "status" },
+        h5("strong", null, t("gitRepos.disabledTitle")),
+        h5("p", null, t("gitRepos.disabledDesc"))
+      ) : null,
+      listing && isEnabled && repos.length === 0 ? h5(
+        "div",
+        { className: "dssm-git-state", role: "status" },
+        h5("strong", null, t("gitRepos.emptyTitle")),
+        h5("p", null, t("gitRepos.emptyDesc")),
+        h5(Button2, { variant: "primary", size: "sm", onClick: openAddModal }, t("gitRepos.add"))
+      ) : null,
+      listing && isEnabled && repos.length > 0 ? h5(
+        react2.Fragment,
+        null,
+        h5(
+          "div",
+          { className: "dssm-git-toolbar" },
+          h5(
+            "div",
+            { className: "dssm-git-search" },
+            h5(Input2, {
+              value: searchQuery,
+              allowClear: true,
+              placeholder: t("gitRepos.search"),
+              "aria-label": t("gitRepos.search"),
+              onChange: (event) => setSearchQuery(event.target.value)
+            })
+          ),
+          h5(
+            "div",
+            { className: "dssm-git-filter" },
+            h5(SourceSelect2, { value: repoFilter, label: t("gitRepos.allRepos"), options: repoFilterOptions, onChange: setRepoFilter })
+          ),
+          h5(
+            "div",
+            { className: "dssm-git-filter" },
+            h5(SourceSelect2, { value: statusFilter, label: t("gitRepos.allStatus"), options: statusFilterOptions, onChange: setStatusFilter })
+          )
+        ),
+        filteredRepos.length === 0 ? h5("div", { className: "dssm-git-state", role: "status" }, h5("p", null, t("gitRepos.noMatch"))) : h5(
+          "div",
+          { className: "dssm-git-list" },
+          filteredRepos.map(({ repo, skills }) => {
+            const isOpen = !collapsed[repo.id];
+            const isRefreshing = !!refreshingIds[repo.id];
+            const repoLabel = `${repo.owner}/${repo.name}`;
+            return h5(
+              "section",
+              { key: repo.id, className: "dssm-git-repo", "data-repo-id": repo.id },
+              h5(
+                "div",
+                { className: "dssm-git-repo-head" },
+                h5(
+                  "button",
+                  {
+                    type: "button",
+                    className: "dssm-git-repo-toggle",
+                    "aria-expanded": isOpen,
+                    onClick: () => setCollapsed((prev) => ({ ...prev, [repo.id]: isOpen }))
+                  },
+                  chevron(isOpen),
+                  renderBrandIcon(repo.url, repoLabel),
+                  h5(
+                    "div",
+                    { className: "dssm-git-repo-info" },
+                    h5(
+                      "div",
+                      { className: "dssm-git-repo-title-row" },
+                      h5("span", { className: "dssm-git-repo-name" }, repoLabel),
+                      h5("span", { className: "dssm-git-pill" }, repo.ref || t("gitRepos.defaultBranch")),
+                      repo.subdirectory ? h5("span", { className: "dssm-git-pill" }, t("gitRepos.subdir", { subdir: repo.subdirectory })) : null,
+                      repo.commit ? h5("span", { className: "dssm-git-pill is-mono" }, shortCommit(repo.commit)) : null,
+                      h5("span", { className: "dssm-git-pill" }, t("gitRepos.skillCount", { count: repo.skills.length }))
+                    ),
+                    repo.url ? h5("span", { className: "dssm-git-repo-meta", title: repo.url }, repo.url) : null
+                  )
+                ),
+                h5(
+                  "div",
+                  { className: "dssm-git-repo-actions" },
+                  isRefreshing ? h5(Button2, { variant: "outline", size: "sm", onClick: () => stopRepoRefresh(repo.id) }, t("gitRepos.stop")) : h5(Button2, { variant: "outline", size: "sm", disabled: removingId === repo.id, onClick: () => refreshOneRepo(repo) }, t("gitRepos.refreshRepo"))
+                )
+              ),
+              repo.error ? h5("div", { className: "dssm-git-repo-error", role: "alert" }, t("gitRepos.scanErrorPrefix") + translateError2(t, repo.error)) : null,
+              isOpen ? h5(
+                "div",
+                { className: "dssm-git-skills" },
+                !repo.commit && repo.skills.length === 0 ? h5("div", { className: "dssm-empty" }, t("gitRepos.unscanned")) : skills.length === 0 ? h5("div", { className: "dssm-empty" }, t(normalizedQuery || statusFilter ? "gitRepos.noMatch" : "gitRepos.emptyRepo")) : skills.map(
+                  (skill) => h5(
+                    "article",
+                    { key: `${repo.id}:${skill.path}`, className: "dssm-git-skill", "data-repo-skill": skill.name },
+                    h5(
+                      "div",
+                      { className: "dssm-git-skill-main" },
+                      h5(
+                        "div",
+                        { className: "dssm-git-skill-head" },
+                        h5("span", { className: "dssm-git-skill-name" }, skill.name),
+                        h5("span", { className: `dssm-git-pill is-${skill.status}` }, t(`gitRepos.status.${skill.status}`)),
+                        typeof skill.descriptionTokens === "number" ? h5("span", { className: "dssm-token-badge" }, "\u2248" + skill.descriptionTokens.toLocaleString(t("format.locale"))) : null,
+                        skill.path ? h5("span", { className: "dssm-git-skill-path" }, skill.path) : null
+                      ),
+                      h5("p", { className: "dssm-git-skill-desc" }, skill.description || t("gitRepos.noDescription")),
+                      skill.installations.length > 0 ? h5(
+                        "div",
+                        { className: "dssm-git-copies" },
+                        skill.installations.map(
+                          (copy, copyIdx) => h5(
+                            "div",
+                            { key: `${copy.installedRoot}:${copy.installedWorkspace || "global"}:${copyIdx}`, className: "dssm-git-copy" },
+                            h5(
+                              "div",
+                              { className: "dssm-git-copy-info" },
+                              h5("span", null, copyTargetLabel(copy)),
+                              h5("span", { className: `dssm-git-pill is-${copy.state}` }, t(`gitRepos.status.${copy.state}`))
+                            ),
+                            h5(
+                              "div",
+                              { className: "dssm-git-copy-actions" },
+                              copy.tracked && copy.state === "pending" ? h5(
+                                Button2,
+                                {
+                                  variant: "outline",
+                                  size: "sm",
+                                  disabled: clearingPendingKey === pendingCopyKey(repo.id, skill.path, copy.installedWorkspace),
+                                  onClick: () => clearPendingCopy(repo, skill, copy)
+                                },
+                                t(
+                                  clearingPendingKey === pendingCopyKey(repo.id, skill.path, copy.installedWorkspace) ? "gitRepos.clearingPending" : "gitRepos.clearPending"
+                                )
+                              ) : null,
+                              copy.tracked && (copy.updateAvailable || copy.state === "update" || copy.state === "modified") ? h5(
+                                Button2,
+                                { variant: "outline", size: "sm", onClick: () => openReview(repo, skill, copy, false) },
+                                t("gitRepos.reviewUpdate")
+                              ) : null,
+                              copy.tracked && copy.canRollback ? h5(
+                                Button2,
+                                { variant: "outline", size: "sm", onClick: () => openReview(repo, skill, copy, true) },
+                                t("gitRepos.rollback")
+                              ) : null,
+                              copy.tracked && copy.canUninstall ? h5(
+                                Button2,
+                                {
+                                  variant: "outline",
+                                  size: "sm",
+                                  className: "dssm-btn-danger",
+                                  onClick: () => {
+                                    setUninstallError(null);
+                                    setUninstallTarget({ repo, skill, copy });
+                                  }
+                                },
+                                t("gitRepos.uninstall")
+                              ) : null
+                            )
+                          )
+                        )
+                      ) : null
+                    ),
+                    h5(
+                      "div",
+                      { className: "dssm-git-skill-actions" },
+                      h5(
+                        Button2,
+                        { variant: "outline", size: "sm", disabled: installing, onClick: () => openDetail(repo, skill) },
+                        t("btn.detail")
+                      )
+                    )
+                  )
+                )
+              ) : null
+            );
+          })
+        )
+      ) : null,
+      // Add Repository Modal
+      addOpen && active ? h5(
+        Modal2,
+        {
+          title: t("gitRepos.addTitle"),
+          closeLabel: t("btn.close"),
+          onClose: () => {
+            if (addBusy) addController.current?.abort();
+            else setAddOpen(false);
+          },
+          footer: h5(
+            "div",
+            { className: "dssm-git-footer" },
+            h5("span", { className: "dssm-git-note" }, t("gitRepos.enableHint")),
+            h5(
+              "div",
+              { className: "dssm-git-footer-actions" },
+              h5(
+                Button2,
+                {
+                  variant: "outline",
+                  size: "sm",
+                  onClick: () => {
+                    if (addBusy) addController.current?.abort();
+                    else setAddOpen(false);
+                  }
+                },
+                t(addBusy ? "gitRepos.stop" : "btn.cancel")
+              ),
+              h5(
+                Button2,
+                { variant: "primary", size: "sm", disabled: addBusy || !addUrl.trim(), onClick: submitAddRepo },
+                t(addBusy ? "gitRepos.adding" : "gitRepos.addSubmit")
+              )
+            )
+          )
+        },
+        h5(
+          "div",
+          { className: "dssm-form" },
+          h5(
+            "label",
+            { className: "dssm-field" },
+            h5("span", { className: "dssm-label" }, t("gitRepos.urlLabel")),
+            h5(Input2, {
+              value: addUrl,
+              placeholder: t("gitRepos.urlPlaceholder"),
+              disabled: addBusy,
+              onChange: (event) => {
+                setAddUrl(event.target.value);
+                setAddError(null);
+              }
+            }),
+            h5("p", { className: "dssm-help" }, t("gitRepos.urlHint"))
+          ),
+          h5(
+            "label",
+            { className: "dssm-field" },
+            h5("span", { className: "dssm-label" }, t("gitRepos.refLabel")),
+            h5(Input2, {
+              value: addRef,
+              placeholder: t("gitRepos.refPlaceholder"),
+              disabled: addBusy,
+              onChange: (event) => setAddRef(event.target.value)
+            })
+          ),
+          h5(
+            "label",
+            { className: "dssm-field" },
+            h5("span", { className: "dssm-label" }, t("gitRepos.subdirLabel")),
+            h5(Input2, {
+              value: addSubdir,
+              placeholder: t("gitRepos.subdirPlaceholder"),
+              disabled: addBusy,
+              onChange: (event) => setAddSubdir(event.target.value)
+            })
+          ),
+          addError ? h5("div", { className: "dssm-git-notice is-error", role: "alert" }, addError) : null
+        )
+      ) : null,
+      // Manage Repositories Modal
+      manageOpen && active ? h5(
+        Modal2,
+        {
+          title: t("gitRepos.manageTitle"),
+          closeLabel: t("btn.close"),
+          onClose: () => {
+            setConfirmRemoveId(null);
+            setManageOpen(false);
+          },
+          footer: h5(
+            "div",
+            { className: "dssm-git-footer" },
+            h5("span", { className: "dssm-git-note" }, t("gitRepos.removeHint")),
+            h5(
+              "div",
+              { className: "dssm-git-footer-actions" },
+              h5(Button2, { variant: "outline", size: "sm", onClick: () => setManageOpen(false) }, t("btn.close"))
+            )
+          )
+        },
+        repos.length === 0 ? h5("div", { className: "dssm-empty" }, t("gitRepos.manageEmpty")) : h5(
+          "div",
+          { className: "dssm-git-manage-list" },
+          repos.map((repo) => {
+            const isConfirming = confirmRemoveId === repo.id;
+            const isRefreshing = !!refreshingIds[repo.id];
+            return h5(
+              "div",
+              { key: repo.id, className: "dssm-git-manage-row" },
+              h5(
+                "div",
+                { className: "dssm-git-manage-info" },
+                h5("strong", null, `${repo.owner}/${repo.name}`),
+                h5(
+                  "span",
+                  { className: "dssm-git-note" },
+                  [repo.ref || t("gitRepos.defaultBranch"), repo.subdirectory, shortCommit(repo.commit)].filter(Boolean).join(" \xB7 ")
+                )
+              ),
+              h5(
+                "div",
+                { className: "dssm-git-manage-actions" },
+                h5(
+                  Button2,
+                  { variant: "outline", size: "sm", disabled: isRefreshing || removingId === repo.id, onClick: () => refreshOneRepo(repo) },
+                  t("gitRepos.refreshRepo")
+                ),
+                isConfirming ? h5(
+                  react2.Fragment,
+                  null,
+                  h5(Button2, { variant: "outline", size: "sm", onClick: () => setConfirmRemoveId(null) }, t("btn.cancel")),
+                  h5(
+                    Button2,
+                    { variant: "outline", size: "sm", className: "dssm-btn-danger", disabled: removingId === repo.id, onClick: () => removeRepo(repo.id) },
+                    t("gitRepos.confirmRemove")
+                  )
+                ) : h5(
+                  Button2,
+                  { variant: "outline", size: "sm", className: "dssm-btn-danger", disabled: removingId === repo.id, onClick: () => setConfirmRemoveId(repo.id) },
+                  t("gitRepos.remove")
+                )
+              )
+            );
+          })
+        )
+      ) : null,
+      // Detail & Install Modal
+      selected && active ? h5(
+        Modal2,
+        {
+          title: selected.skill.name,
+          className: "dssm-git-dialog",
+          contentClassName: "dssm-git-dialog-content",
+          closeLabel: t("btn.close"),
+          onClose: closeDetail,
+          footer: h5(
+            "div",
+            { className: "dssm-git-footer" },
+            h5("span", { className: "dssm-git-note" }, t("gitRepos.enableHint")),
+            h5(
+              "div",
+              { className: "dssm-git-footer-actions" },
+              uncertain ? h5(Button2, { variant: "outline", size: "sm", disabled: checking, onClick: checkInstallResult }, t("gitRepos.checkResult")) : null,
+              matchedCopy?.tracked && matchedCopy.state === "pending" && !uncertain && !installing ? h5(
+                Button2,
+                {
+                  variant: "outline",
+                  size: "sm",
+                  disabled: clearingPendingKey === pendingCopyKey(selected.repo.id, selected.skill.path, matchedCopy.installedWorkspace),
+                  onClick: () => clearPendingCopy(selected.repo, selected.skill, matchedCopy)
+                },
+                t(
+                  clearingPendingKey === pendingCopyKey(selected.repo.id, selected.skill.path, matchedCopy.installedWorkspace) ? "gitRepos.clearingPending" : "gitRepos.clearPending"
+                )
+              ) : null,
+              alreadyInstalled && onNavigate ? h5(
+                Button2,
+                {
+                  variant: "outline",
+                  size: "sm",
+                  onClick: () => onNavigate({
+                    name: selected.skill.name,
+                    scope: target.scope === "workspace" ? "workspace" : "user",
+                    workspace: target.workspace
+                  })
+                },
+                t(target.scope === "workspace" ? "gitRepos.openProject" : "gitRepos.openGlobal")
+              ) : null,
+              h5(
+                Button2,
+                { variant: "outline", size: "sm", onClick: installing ? () => installController.current?.abort() : closeDetail },
+                t(installing ? "btn.cancel" : "btn.close")
+              ),
+              h5(
+                Button2,
+                {
+                  variant: "primary",
+                  size: "sm",
+                  disabled: !detail || !detail.valid || detailLoading || installing || uncertain || !!matchedCopy || !destinationReady2(target, workspaces, roots),
+                  onClick: performInstall
+                },
+                t(installing ? "gitRepos.installing" : alreadyInstalled ? "gitRepos.installed" : "gitRepos.install")
+              )
+            )
+          )
+        },
+        h5(
+          "div",
+          { className: "dssm-git-detail" },
+          uncertain ? h5("p", { className: "dssm-git-note", role: "status" }, t("gitRepos.pending")) : null,
+          h5(
+            "div",
+            { className: "dssm-git-repo-title-row" },
+            h5("span", { className: "dssm-git-pill" }, `${selected.repo.owner}/${selected.repo.name}`),
+            selected.repo.commit ? h5("span", { className: "dssm-git-pill is-mono" }, shortCommit(selected.repo.commit)) : null,
+            selected.skill.path ? h5("span", { className: "dssm-git-pill is-mono" }, selected.skill.path) : null
+          ),
+          detailLoading ? h5("div", { className: "dssm-git-state", role: "status" }, t("gitRepos.detailLoading")) : null,
+          detailError ? h5(
+            "div",
+            { className: "dssm-git-notice is-error", role: "alert" },
+            h5("span", null, detailError),
+            !detail && !detailLoading ? h5(Button2, { variant: "outline", size: "sm", onClick: () => setDetailRevision((prev) => prev + 1) }, t("gitRepos.retry")) : null
+          ) : null,
+          detail ? h5(
+            react2.Fragment,
+            null,
+            !detail.valid && detail.issues?.length ? h5(
+              "div",
+              { className: "dssm-git-notice is-error", role: "alert" },
+              h5("span", null, t("gitRepos.invalidSkillHint") + " " + detail.issues.map((item) => translateError2(t, item)).join("\uFF1B"))
+            ) : null,
+            h5(SkillDocument, { body: detail.body }),
+            h5(
+              "details",
+              { className: "dssm-git-resources" },
+              h5("summary", null, t("gitRepos.files", { count: detail.files.length })),
+              h5("ul", null, detail.files.map((file) => h5("li", { key: file }, h5("code", null, file))))
+            ),
+            h5(
+              "section",
+              { className: "dssm-git-destination", "aria-label": t("gitRepos.choose") },
+              h5("h3", null, t("gitRepos.choose")),
+              matchedCopy ? h5("p", { className: "dssm-git-note", role: "status" }, t(`gitRepos.status.${matchedCopy.state}`)) : null,
+              h5(
+                "div",
+                { className: "dssm-git-scope", role: "group", "aria-label": t("gitRepos.choose") },
+                ["user", "workspace"].map(
+                  (destScope) => h5(
+                    Button2,
+                    {
+                      key: destScope,
+                      size: "sm",
+                      variant: target.scope === destScope ? "primary" : "outline",
+                      "aria-pressed": target.scope === destScope,
+                      disabled: installing,
+                      onClick: () => setTarget({ ...target, scope: destScope, location: "dsh", workspace: "", presetKey: "" })
+                    },
+                    t(destScope === "user" ? "gitRepos.global" : "gitRepos.project")
+                  )
+                )
+              ),
+              target.scope === "workspace" ? h5(
+                "div",
+                { className: "dssm-git-project" },
+                h5("span", { className: "dssm-label" }, t("gitRepos.chooseProject")),
+                h5(SourceSelect2, {
+                  label: t("gitRepos.chooseProject"),
+                  value: target.workspace,
+                  disabled: installing || !workspaces.length,
+                  options: workspaces.map((row) => ({
+                    value: row.registeredPaths[0] || "",
+                    label: row.name + (!row.available ? " \xB7 " + t("gitRepos.projectUnavailable") : ""),
+                    disabled: !row.available || !row.registeredPaths[0]
+                  })),
+                  onChange: (value) => {
+                    if (!installing && workspaces.some((row) => row.available && row.registeredPaths[0] === value)) {
+                      setTarget({ ...target, workspace: value });
+                    }
+                  }
+                }),
+                h5("p", { className: "dssm-git-note" }, t(workspaces.length ? "gitRepos.projectHint" : "gitRepos.noProjects"))
+              ) : h5(
+                "p",
+                { className: "dssm-git-note" },
+                t(roots.some((root4) => root4.key === "dsh" && root4.available) ? "gitRepos.globalHint" : "gitRepos.globalUnavailable")
+              ),
+              detailSavePath ? h5("details", { className: "dssm-git-path" }, h5("summary", null, t("gitRepos.path")), h5("code", null, detailSavePath)) : null,
+              h5("p", { className: "dssm-git-note" }, t("gitRepos.localOnly"))
+            ),
+            installing ? h5("p", { className: "dssm-git-note", role: "status" }, t("gitRepos.cancelHint")) : null
+          ) : null
+        )
+      ) : null,
+      // Phase 2 Update / Rollback Review Modal
+      reviewTarget && active ? h5(
+        Modal2,
+        {
+          title: t(reviewTarget.rollback ? "gitRepos.previewRollbackTitle" : "gitRepos.previewUpdateTitle", { name: reviewTarget.skill.name }),
+          className: "dssm-git-dialog",
+          contentClassName: "dssm-git-dialog-content",
+          closeLabel: t("btn.close"),
+          onClose: closeReview,
+          footer: h5(
+            "div",
+            { className: "dssm-git-footer" },
+            h5("span", { className: "dssm-git-note" }, t("gitRepos.localOnly")),
+            h5(
+              "div",
+              { className: "dssm-git-footer-actions" },
+              h5(Button2, { variant: "outline", size: "sm", disabled: applyingUpdate, onClick: closeReview }, t("btn.cancel")),
+              h5(
+                Button2,
+                {
+                  variant: "primary",
+                  size: "sm",
+                  disabled: previewLoading || !preview || applyingUpdate || preview.localModified && !confirmOverwrite,
+                  onClick: applyReview
+                },
+                t(
+                  applyingUpdate ? "gitRepos.applying" : reviewTarget.rollback ? preview?.localModified ? "gitRepos.applyRollbackOverwrite" : "gitRepos.applyRollback" : preview?.localModified ? "gitRepos.applyUpdateOverwrite" : "gitRepos.applyUpdate"
+                )
+              )
+            )
+          )
+        },
+        h5(
+          "div",
+          { className: "dssm-git-detail" },
+          h5("p", { className: "dssm-git-note" }, t("gitRepos.previewTarget", { target: copyTargetLabel(reviewTarget.copy) })),
+          previewLoading ? h5("div", { className: "dssm-git-state", role: "status" }, t("gitRepos.previewLoading")) : null,
+          previewError ? h5("div", { className: "dssm-git-notice is-error", role: "alert" }, previewError) : null,
+          preview ? h5(
+            react2.Fragment,
+            null,
+            preview.commit ? h5("p", { className: "dssm-git-note" }, t("gitRepos.previewCommit", { commit: shortCommit(preview.commit) })) : null,
+            h5(
+              "p",
+              { className: "dssm-git-note" },
+              t("gitRepos.previewSummary", {
+                added: preview.changes.filter((c) => c.kind === "added").length,
+                modified: preview.changes.filter((c) => c.kind === "modified").length,
+                removed: preview.changes.filter((c) => c.kind === "removed").length
+              })
+            ),
+            preview.changes.length === 0 ? h5("p", { className: "dssm-git-note" }, t("gitRepos.previewNoDiff")) : h5(
+              "div",
+              { className: "dssm-git-diff-list" },
+              preview.changes.map(
+                (change) => h5(
+                  "div",
+                  { key: `${change.kind}:${change.path}`, className: `dssm-git-diff-item dssm-git-diff-${change.kind}` },
+                  h5("span", null, change.kind === "added" ? "+" : change.kind === "removed" ? "-" : "~"),
+                  h5("span", null, change.path)
+                )
+              )
+            ),
+            preview.localModified ? h5(
+              react2.Fragment,
+              null,
+              h5("div", { className: "dssm-git-notice is-warning", role: "alert" }, t("gitRepos.previewModifiedWarn")),
+              h5(
+                "label",
+                { className: "dssm-git-overwrite-check" },
+                h5("input", {
+                  type: "checkbox",
+                  checked: confirmOverwrite,
+                  disabled: applyingUpdate,
+                  onChange: (event) => setConfirmOverwrite(event.target.checked)
+                }),
+                h5("span", null, t("gitRepos.previewConfirmOverwrite"))
+              )
+            ) : null
+          ) : null
+        )
+      ) : null,
+      // Phase 2 Uninstall Confirm Modal
+      uninstallTarget && active ? h5(
+        Modal2,
+        {
+          title: t("gitRepos.uninstallTitle"),
+          description: t("gitRepos.uninstallDesc", {
+            name: uninstallTarget.skill.name,
+            target: copyTargetLabel(uninstallTarget.copy)
+          }),
+          closeLabel: t("btn.close"),
+          onClose: () => {
+            if (!uninstalling) setUninstallTarget(null);
+          },
+          footer: h5(
+            "div",
+            { className: "dssm-git-footer-actions" },
+            h5(Button2, { variant: "outline", size: "sm", disabled: uninstalling, onClick: () => setUninstallTarget(null) }, t("btn.cancel")),
+            h5(
+              Button2,
+              { variant: "outline", size: "sm", className: "dssm-btn-danger", disabled: uninstalling, onClick: confirmUninstall },
+              t(uninstalling ? "gitRepos.uninstalling" : "gitRepos.uninstall")
+            )
+          )
+        },
+        uninstallError ? h5("div", { className: "dssm-git-notice is-error", role: "alert" }, uninstallError) : null
+      ) : null
+    );
+    return { content: content3, openAdd: openAddModal, reload: loadRepos };
+  };
+}
+
+// src/management-locales.ts
+var managementLocales = {
+  "zh": {
+    "layout.add": "\u6DFB\u52A0\u6280\u80FD",
+    "layout.sources": "\u6280\u80FD\u6765\u6E90",
+    "layout.count": "\u6570\u91CF",
+    "layout.manage": "\u7BA1\u7406",
+    "layout.enabled": "\u542F\u7528",
+    "layout.category": "\u5206\u7C7B",
+    "layout.tokens": "Token \u5171\u8BA1",
+    "mutation.pending": "\u64CD\u4F5C\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u8BF7\u5148\u6838\u5BF9\u7ED3\u679C\uFF0C\u4E0D\u8981\u91CD\u590D\u63D0\u4EA4\u3002",
+    "mutation.check": "\u6838\u5BF9\u64CD\u4F5C\u7ED3\u679C",
+    "mutation.dismiss": "\u5DF2\u6838\u5B9E\uFF0C\u653E\u5F03\u7B49\u5F85",
+    "mutation.dismissed": "\u5DF2\u89E3\u9664\u7B49\u5F85\u5E76\u5237\u65B0\u5F53\u524D\u72B6\u6001\uFF0C\u8BF7\u6838\u5BF9\u7ED3\u679C\u540E\u518D\u51B3\u5B9A\u662F\u5426\u91CD\u8BD5\u3002",
+    "mutation.confirmed": "\u64CD\u4F5C\u5DF2\u786E\u8BA4\uFF0C\u5DF2\u8BFB\u53D6\u5F53\u524D\u72B6\u6001\u3002",
+    "mutation.refreshWarning": "\u64CD\u4F5C\u5DF2\u786E\u8BA4\uFF0C\u4F46\u5F53\u524D\u72B6\u6001\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u9875\u9762\u6838\u5BF9\uFF0C\u4E0D\u8981\u91CD\u590D\u63D0\u4EA4\u3002",
+    "error.proto.pending": "\u64CD\u4F5C\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\u3002",
+    "error.proto.busy": "\u5F53\u524D\u6709\u64CD\u4F5C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u672C\u6B21\u8BF7\u6C42\u672A\u6267\u884C\u3002\u8BF7\u6838\u5BF9\u539F\u64CD\u4F5C\u540E\u91CD\u8BD5\u3002",
+    "error.state.write": "\u72B6\u6001\u672A\u5199\u5165\uFF0C\u8BF7\u6062\u590D\u78C1\u76D8\u7A7A\u95F4\u6216\u6743\u9650\u540E\u91CD\u8BD5\u3002",
+    "error.proto.response": "\u670D\u52A1\u7AEF\u54CD\u5E94\u65E0\u6548\uFF0C\u64CD\u4F5C\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\u3002",
+    "error.enterprise.reserved": "\u8BE5\u540D\u79F0\u7531\u4F01\u4E1A\u6D41\u7A0B\u6280\u80FD\u4FDD\u7559\uFF0C\u8BF7\u4F7F\u7528\u5176\u4ED6\u540D\u79F0\u3002",
+    "error.repo.capacity": "\u5B89\u88C5\u6765\u6E90\u72B6\u6001\u8D85\u8FC7 16 MiB\u3002\u8BF7\u5148\u6E05\u7406\u4E0D\u9700\u8981\u7684\u56DE\u6536\u8BB0\u5F55\u6216\u65E7\u8EAB\u4EFD\uFF0C\u4ECD\u6709\u6548\u7684\u5B89\u88C5\u526F\u672C\u4F1A\u4FDD\u7559\u3002",
+    "error.repo.conflict": "\u540C\u540D\u6280\u80FD\u5DF2\u5B58\u5728\u6216\u5B89\u88C5\u5931\u8D25\uFF0C\u672C\u5730\u6587\u4EF6\u672A\u88AB\u8986\u76D6\u3002",
+    "error.repo.installState": "\u6280\u80FD\u6587\u4EF6\u5DF2\u4FDD\u7559\uFF0C\u4F46\u6765\u6E90\u72B6\u6001\u672A\u786E\u8BA4\u3002\u8BF7\u6062\u590D\u78C1\u76D8\u5199\u5165\u540E\u91CD\u65B0\u6253\u5F00\u6280\u80FD\u7BA1\u7406\u5668\uFF0C\u7CFB\u7EDF\u4F1A\u6821\u9A8C\u6587\u4EF6\u5E76\u6062\u590D\u8BB0\u5F55\u3002",
+    "error.repo.invalid": "\u4ED3\u5E93\u5730\u5740\u3001\u8DEF\u5F84\u6216\u5185\u5BB9\u65E0\u6548\uFF0C\u8BF7\u68C0\u67E5\u8F93\u5165\u53CA\u4ED3\u5E93\u5927\u5C0F\u3002",
+    "error.repo.state": "\u4ED3\u5E93\u72B6\u6001\u6587\u4EF6\u635F\u574F\u6216\u65E0\u6CD5\u8BFB\u53D6\uFF0C\u8BF7\u4FDD\u7559\u6587\u4EF6\u5E76\u4FEE\u590D\u540E\u91CD\u8BD5\u3002",
+    "token.detailLine": "\u7B80\u4ECB \u2248{description} token \xB7 \u6B63\u6587 \u2248{body} token"
+  },
+  "en": {
+    "layout.add": "Add skill",
+    "layout.sources": "Skill sources",
+    "layout.count": "Count",
+    "layout.manage": "Manage",
+    "layout.enabled": "Enabled",
+    "layout.category": "Category",
+    "layout.tokens": "Total tokens",
+    "mutation.pending": "The operation is awaiting confirmation. Check its result before submitting again.",
+    "mutation.check": "Check operation result",
+    "mutation.dismiss": "Dismiss after checking",
+    "mutation.dismissed": "Cleared the pending lock and refreshed current state. Verify the state before retrying.",
+    "mutation.confirmed": "The operation is confirmed and current state has been loaded.",
+    "mutation.refreshWarning": "The operation is confirmed, but current state could not refresh. Refresh to check it; do not submit again.",
+    "error.proto.pending": "The operation is awaiting confirmation.",
+    "error.proto.busy": "Another operation is awaiting confirmation. This request was not executed; check the original operation before retrying.",
+    "error.state.write": "State was not saved. Restore disk space or write access and retry.",
+    "error.proto.response": "Invalid server response. The operation is awaiting confirmation.",
+    "error.enterprise.reserved": "This name is reserved for an enterprise workflow. Choose another name.",
+    "error.repo.capacity": "Source tracking exceeds 16 MiB. Remove unneeded Trash records or legacy identities first. Active installation copies are kept.",
+    "error.repo.conflict": "A skill with this name exists or installation failed. Local files were not overwritten.",
+    "error.repo.installState": "Skill files were preserved but source tracking could not be saved. Restore disk write access and reopen the skills manager to verify files and recover the record.",
+    "error.repo.invalid": "Invalid repository URL, path or contents. Check the input and repository size.",
+    "error.repo.state": "Repository state is corrupt or unreadable. Preserve the file and repair it before retrying.",
+    "token.detailLine": "Description \u2248{description} tokens \xB7 Body \u2248{body} tokens"
+  }
+};
+
+// src/manager-navigation.ts
+function navigationPlan(request) {
+  if (!request) return null;
+  const target = request.target;
+  if (target.tab === "panel") return { tab: "unchanged", reset: { nonce: request.seq } };
+  if (target.tab === "git") return { tab: "git-repos" };
+  if (target.tab === "trash") return { tab: "trash" };
+  const name2 = typeof target.name === "string" ? target.name.trim() : "";
+  if (!name2) return null;
+  if (target.tab === "enterprise") return { tab: "repositories", search: { query: name2, nonce: request.seq } };
+  const workspace = target.scope === "project" && typeof target.workspace === "string" && target.workspace ? target.workspace : "";
+  return {
+    tab: workspace ? "project" : "user",
+    name: name2,
+    source: typeof target.source === "string" ? target.source : "",
+    ...workspace ? { workspace } : {}
+  };
+}
+function locateExpansionKeys(scope, prefix, source, name2, roots) {
+  const candidates2 = source ? roots.filter((root4) => root4.key === source) : roots;
+  for (const root4 of candidates2) {
+    const skill = (root4.skills || []).find((item) => item.name === name2);
+    if (!skill) continue;
+    const keys2 = [JSON.stringify([scope, prefix, root4.key, "", "", ""])];
+    const categories = root4.categories || [];
+    if (categories.length) keys2.push(JSON.stringify(["category", prefix, root4.key, skill.categoryId && categories.some((item) => item.id === skill.categoryId) ? skill.categoryId : "none"]));
+    return keys2;
+  }
+  return [];
+}
+function normalizeWorkspacePath(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const windows = /^[A-Za-z]:|^\\\\/.test(trimmed);
+  let normalized = windows ? trimmed.replace(/\\/g, "/").toLowerCase() : trimmed.replace(/\\/g, "/");
+  while (normalized.length > 1 && normalized.endsWith("/") && !(windows && /^[a-z]:\/$/.test(normalized))) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+function matchWorkspaceRow(rows, target) {
+  const wanted = normalizeWorkspacePath(target);
+  if (!wanted) return void 0;
+  const available = rows.filter((row) => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
+  const basesOf = (row) => [
+    ...row.registeredPaths,
+    ...typeof row.projectRoot === "string" ? [row.projectRoot] : [],
+    ...typeof row.path === "string" ? [row.path] : []
+  ].map(normalizeWorkspacePath).filter(Boolean);
+  for (const row of available) {
+    if (basesOf(row).includes(wanted)) return row;
+  }
+  let best;
+  for (const row of available) {
+    for (const base of basesOf(row)) {
+      const prefix = base === "/" || /^[a-z]:\/$/.test(base) ? base : base + "/";
+      if (wanted.startsWith(prefix) && (!best || base.length > best.depth)) {
+        best = { row, depth: base.length };
+      }
+    }
+  }
+  return best?.row;
+}
+function createManagerNavigation() {
+  let current = null;
+  let lastSeq = 0;
+  const listeners = /* @__PURE__ */ new Set();
+  return {
+    request(target) {
+      const seq = ++lastSeq;
+      current = Object.freeze({ seq, target: Object.freeze({ ...target }) });
+      for (const listener of [...listeners]) listener();
+      return seq;
+    },
+    read: () => current,
+    ack(seq) {
+      if (current && current.seq === seq) current = null;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    }
+  };
+}
+
 // src/nacos-styles.ts
 var nacosCss = `
 .dssm-nacos{display:flex;flex-direction:column;gap:14px;min-width:0;container-type:inline-size}
@@ -16252,55 +17949,6 @@ var nacosCss = `
 @media(prefers-reduced-motion:reduce){.dssm-nacos-card{transition:none}}
 `;
 
-// src/api-errors.ts
-var API_ERROR_CODES = {
-  nonJson: "error.proto.nonJson",
-  response: "error.proto.response",
-  pending: "error.proto.pending",
-  busy: "error.proto.busy"
-};
-function readApiFailure(payload) {
-  if (!payload || typeof payload !== "object") return { message: String(payload ?? ""), outcome: "unknown" };
-  const item = payload;
-  const nested = item.error !== void 0 ? readApiFailure(item.error) : void 0;
-  return {
-    ...typeof item.code === "string" ? { code: item.code } : nested?.code ? { code: nested.code } : {},
-    ...item.params && typeof item.params === "object" && !Array.isArray(item.params) ? { params: item.params } : nested?.params ? { params: nested.params } : {},
-    message: nested?.message ?? (typeof item.message === "string" ? item.message : "Unexpected response"),
-    outcome: item.outcome === "rejected" ? "rejected" : item.outcome === "pending" ? "pending" : "unknown"
-  };
-}
-var ApiFailure = class extends Error {
-  details;
-  constructor(details) {
-    super(details.message);
-    this.name = "ApiFailure";
-    this.details = details;
-  }
-};
-function normalizeApiFailure(payload) {
-  return payload instanceof ApiFailure ? payload : new ApiFailure(readApiFailure(payload));
-}
-function failureDetails(payload) {
-  return payload instanceof ApiFailure ? payload.details : readApiFailure(payload);
-}
-function isConfirmedRejection(payload) {
-  return payload instanceof ApiFailure && payload.details.outcome === "rejected";
-}
-function decodeOperationOutcome(payload, validResult) {
-  if (!payload || typeof payload !== "object") return { state: "pending" };
-  const value = payload;
-  if (value.state === "succeeded" && Object.hasOwn(value, "result") && validResult(value.result)) return { state: "succeeded", result: value.result };
-  if (value.state === "rejected") {
-    const details = readApiFailure(payload);
-    if (details.code?.startsWith("error.") && details.message && details.message !== "Unexpected response") return { state: "rejected", failure: new ApiFailure({ ...details, outcome: "rejected" }) };
-  }
-  return { state: "pending" };
-}
-function isInstallReceipt(value) {
-  return !!value && typeof value === "object" && "name" in value && typeof value.name === "string" && "root" in value && typeof value.root === "string";
-}
-
 // src/nacos-ui.ts
 var nacosLocales = {
   zh: {
@@ -16338,8 +17986,8 @@ var nacosLocales = {
     "nacos.installUnavailable": "\u4E0B\u8F7D\u72B6\u6001\u6682\u4E0D\u53EF\u6838\u9A8C\uFF0C\u8BF7\u68C0\u67E5\u672C\u5730\u6280\u80FD\u540E\u5237\u65B0\u3002",
     "nacos.projectCopies": "\u9879\u76EE\u6280\u80FD\uFF08{count}\uFF09",
     "nacos.checkResult": "\u6838\u5BF9\u4E0B\u8F7D\u7ED3\u679C",
-    "nacos.pending": "\u4E0B\u8F7D\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u8BF7\u6838\u5BF9\u7ED3\u679C\u6216\u5230\u672C\u5730\u6280\u80FD\u9875\u67E5\u770B\uFF0C\u52FF\u91CD\u590D\u4E0B\u8F7D\u3002",
-    "nacos.confirmed": "\u5DF2\u786E\u8BA4 {name} \u5DF2\u4E0B\u8F7D\uFF0C\u8BF7\u5728\u672C\u5730\u6280\u80FD\u9875\u67E5\u770B\u5F53\u524D\u542F\u7528\u72B6\u6001\u3002",
+    "nacos.pending": "\u4E0B\u8F7D\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u8BF7\u6838\u5BF9\u7ED3\u679C\u6216\u5230\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\uFF0C\u52FF\u91CD\u590D\u4E0B\u8F7D\u3002",
+    "nacos.confirmed": "\u5DF2\u786E\u8BA4 {name} \u5DF2\u4E0B\u8F7D\uFF0C\u8BF7\u5728\u300C\u5168\u5C40\u6280\u80FD\u300D\u6216\u300C\u9879\u76EE\u6280\u80FD\u300D\u9875\u7B7E\u67E5\u770B\u5F53\u524D\u542F\u7528\u72B6\u6001\u3002",
     "nacos.confirmedRefreshWarning": "\u5DF2\u786E\u8BA4\u6280\u80FD\u5DF2\u4E0B\u8F7D\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\u67E5\u770B\u5F53\u524D\u542F\u7528\u72B6\u6001\uFF0C\u52FF\u91CD\u590D\u4E0B\u8F7D\u3002",
     "nacos.done": "\u5DF2\u4E0B\u8F7D {name}\uFF0C\u5F53\u524D\u4E3A\u7981\u7528\u72B6\u6001\u3002",
     "nacos.refreshWarning": "\u6280\u80FD\u5DF2\u4E0B\u8F7D\u4E14\u4FDD\u6301\u7981\u7528\uFF0C\u4F46\u672C\u5730\u5217\u8868\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u6280\u80FD\u9875\uFF0C\u52FF\u91CD\u590D\u4E0B\u8F7D\u3002",
@@ -16408,8 +18056,8 @@ var nacosLocales = {
     "nacos.installUnavailable": "Download status unavailable. Check local skills and refresh.",
     "nacos.projectCopies": "Projects ({count})",
     "nacos.checkResult": "Check download result",
-    "nacos.pending": "The download result is unconfirmed. Check its status or local skills; do not download again.",
-    "nacos.confirmed": "Confirmed that {name} was downloaded. Check its current enabled state in local skills.",
+    "nacos.pending": "The download result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not download again.",
+    "nacos.confirmed": "Confirmed that {name} was downloaded. Check its current enabled state in the Global skills or Project skills tab.",
     "nacos.confirmedRefreshWarning": "The download is confirmed, but local skills could not refresh. Refresh to check the current enabled state; do not download again.",
     "nacos.done": "Downloaded {name}, disabled.",
     "nacos.refreshWarning": "Downloaded and disabled, but the local list could not refresh. Refresh the skills page; do not download again.",
@@ -16477,8 +18125,8 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     const uncertain = !!pendingDownload && !installing;
     const chosenWorkspace = workspaces.find((row) => row.registeredPaths[0] === target.workspace);
     const workspacePath = chosenWorkspace?.projectRoot || chosenWorkspace?.path;
-    const samePath = (left, right) => /^[A-Za-z]:|^\\\\/.test(left) ? left.replace(/\\/g, "/").toLowerCase() === right.replace(/\\/g, "/").toLowerCase() : left === right;
-    const installation = detail?.installations?.find((item) => target.scope === "workspace" ? !!item.workspace && !!workspacePath && samePath(item.workspace, workspacePath) : item.workspace === void 0);
+    const samePath2 = (left, right) => /^[A-Za-z]:|^\\\\/.test(left) ? left.replace(/\\/g, "/").toLowerCase() === right.replace(/\\/g, "/").toLowerCase() : left === right;
+    const installation = detail?.installations?.find((item) => target.scope === "workspace" ? !!item.workspace && !!workspacePath && samePath2(item.workspace, workspacePath) : item.workspace === void 0);
     const installed = installation?.state === "downloaded" || installation?.state === "modified";
     const statusKey = (value) => value === "downloaded" ? "nacos.downloaded" : value === "modified" ? "nacos.modified" : value === "pending" ? "nacos.installPending" : "nacos.installUnavailable";
     function downloadBadges(item) {
@@ -16810,6 +18458,8 @@ function foldChevron(h5, open) {
 var React3 = __toESM(require("react"), 1);
 var h2 = React3.createElement;
 var QUERY_ROW_TOOL_NAMES = ["skills_search", "skills_detail"];
+var ACTION_ROW_TOOL_NAMES = ["skills_install", "skills_toggle", "skills_uninstall", "skills_update"];
+var CHAT_ROW_TOOL_NAMES = [...QUERY_ROW_TOOL_NAMES, ...ACTION_ROW_TOOL_NAMES];
 var QUERY_TURN_KEY = "skills-manager-query";
 var queryRowLocales = {
   zh: {
@@ -16825,15 +18475,33 @@ var queryRowLocales = {
     "queryRow.more": "\u8FD8\u6709 {count} \u4E2A\u672A\u663E\u793A",
     "queryRow.device": "\u672C\u5730\u6280\u80FD",
     "queryRow.enterprise": "\u4F01\u4E1A\u6280\u80FD\u5E93",
+    "queryRow.git": "\u6280\u80FD\u4ED3\u5E93",
+    "queryRow.trash": "\u56DE\u6536\u7AD9",
     "queryRow.scopeFailed": "{scope}\u6682\u65F6\u65E0\u6CD5\u67E5\u8BE2",
     "queryRow.hint": "\u56DE\u5230\u6280\u80FD\u7BA1\u7406\u7684\u5165\u53E3\u5728\u56DE\u7B54\u4E0B\u65B9\u3002",
+    "actionRow.install": "\u5B89\u88C5\u6280\u80FD",
+    "actionRow.installTitle": "\u5B89\u88C5\u6280\u80FD\u300C{name}\u300D",
+    "actionRow.toggle": "\u542F\u505C\u6280\u80FD",
+    "actionRow.toggleTitle": "\u5207\u6362\u6280\u80FD\u300C{name}\u300D",
+    "actionRow.uninstall": "\u5378\u8F7D\u6280\u80FD",
+    "actionRow.uninstallTitle": "\u5378\u8F7D\u6280\u80FD\u300C{name}\u300D",
+    "actionRow.update": "\u66F4\u65B0\u6280\u80FD",
+    "actionRow.updateTitle": "\u66F4\u65B0\u6280\u80FD\u300C{name}\u300D",
+    "actionRow.rollback": "\u56DE\u9000\u6280\u80FD",
+    "actionRow.rollbackTitle": "\u56DE\u9000\u6280\u80FD\u300C{name}\u300D",
+    "actionRow.running": "\u7B49\u5F85\u786E\u8BA4\u6216\u6267\u884C\u4E2D",
+    "actionRow.succeeded": "\u5DF2\u5B8C\u6210",
+    "actionRow.cancelled": "\u5DF2\u53D6\u6D88",
+    "actionRow.failed": "\u64CD\u4F5C\u5931\u8D25",
     "queryEntry.title": "\u6280\u80FD\u7BA1\u7406",
     "queryEntry.more": "\u8FD8\u6709 {count} \u4E2A\u672A\u5217\u51FA",
     "queryEntry.openLocal": "\u5728\u6280\u80FD\u7BA1\u7406\u4E2D\u67E5\u770B {name}",
     "queryEntry.openEnterprise": "\u5230\u300C\u53D1\u73B0\u6280\u80FD\u300D\u67E5\u770B {name}",
+    "queryEntry.openGit": "\u5230\u300C\u6280\u80FD\u4ED3\u5E93\u300D\u67E5\u770B {name}",
+    "queryEntry.openTrash": "\u5230\u300C\u56DE\u6536\u7AD9\u300D\u67E5\u770B {name}",
     "queryEntry.open": "\u6253\u5F00\u6280\u80FD\u7BA1\u7406",
-    "queryEntry.hint": "\u5B89\u88C5\u3001\u542F\u505C\u548C\u79FB\u9664\u90FD\u5728\u6280\u80FD\u7BA1\u7406\u4E2D\u64CD\u4F5C\uFF0C\u5BF9\u8BDD\u53EA\u8D1F\u8D23\u67E5\u8BE2\u3002",
-    "queryEntry.manual": "\u5165\u53E3\u5728\u8BBE\u7F6E\u91CC\u7684\u300C\u6280\u80FD\u7BA1\u7406\u300D\uFF1B\u5B89\u88C5\u3001\u542F\u505C\u548C\u79FB\u9664\u90FD\u5728\u90A3\u91CC\u64CD\u4F5C\u3002"
+    "queryEntry.hint": "\u53EF\u5728\u5BF9\u8BDD\u4E2D\u786E\u8BA4\u6267\u884C\u5B89\u88C5\u3001\u542F\u505C\u3001\u66F4\u65B0\u6216\u5378\u8F7D\uFF0C\u4E5F\u53EF\u70B9\u51FB\u4E0A\u65B9\u5165\u53E3\u524D\u5F80\u6280\u80FD\u7BA1\u7406\u9875\u9762\u3002",
+    "queryEntry.manual": "\u53EF\u5728\u5BF9\u8BDD\u4E2D\u786E\u8BA4\u6267\u884C\u6280\u80FD\u64CD\u4F5C\uFF0C\u6216\u4ECE\u8BBE\u7F6E\u8FDB\u5165\u300C\u6280\u80FD\u7BA1\u7406\u300D\u9875\u9762\u7BA1\u7406\u3002"
   },
   en: {
     "queryRow.search": "Search skills",
@@ -16848,15 +18516,33 @@ var queryRowLocales = {
     "queryRow.more": "{count} more not shown",
     "queryRow.device": "Local skills",
     "queryRow.enterprise": "Enterprise library",
+    "queryRow.git": "Skill repositories",
+    "queryRow.trash": "Trash",
     "queryRow.scopeFailed": "{scope} could not be reached",
     "queryRow.hint": "The way back to Skills Manager is below the answer.",
+    "actionRow.install": "Install skill",
+    "actionRow.installTitle": "Install skill \u201C{name}\u201D",
+    "actionRow.toggle": "Toggle skill",
+    "actionRow.toggleTitle": "Toggle skill \u201C{name}\u201D",
+    "actionRow.uninstall": "Uninstall skill",
+    "actionRow.uninstallTitle": "Uninstall skill \u201C{name}\u201D",
+    "actionRow.update": "Update skill",
+    "actionRow.updateTitle": "Update skill \u201C{name}\u201D",
+    "actionRow.rollback": "Rollback skill",
+    "actionRow.rollbackTitle": "Rollback skill \u201C{name}\u201D",
+    "actionRow.running": "Awaiting confirmation or running",
+    "actionRow.succeeded": "Completed",
+    "actionRow.cancelled": "Cancelled",
+    "actionRow.failed": "Action failed",
     "queryEntry.title": "Skills Manager",
     "queryEntry.more": "{count} more not listed",
     "queryEntry.openLocal": "Open {name} in Skills Manager",
     "queryEntry.openEnterprise": "Open {name} in Discover skills",
+    "queryEntry.openGit": "Open {name} in Skill repositories",
+    "queryEntry.openTrash": "Open {name} in Trash",
     "queryEntry.open": "Open Skills Manager",
-    "queryEntry.hint": "Installing, enabling, disabling and removing happen in the Skills Manager page; chat only looks things up.",
-    "queryEntry.manual": "Find Skills Manager under Settings; installing, enabling, disabling and removing happen there."
+    "queryEntry.hint": "You can confirm install, toggle, update or uninstall actions in chat, or open Skills Manager above.",
+    "queryEntry.manual": "Confirm skill actions in chat or open Skills Manager under Settings."
   }
 };
 var QUERY_ROW_STYLE_ID = "dssm-query-row-style";
@@ -16911,17 +18597,18 @@ function skillsOf(meta) {
   const failed = [];
   const of = (item) => {
     if (!plain(item) || typeof item.name !== "string" || !item.name) return null;
-    const enterprise = item.where === "enterprise";
+    const where = item.where === "enterprise" ? "enterprise" : item.where === "git" ? "git" : item.where === "trash" ? "trash" : "local";
+    const keyPart = where === "git" ? `${text7(item.repoId)}:${text7(item.path)}` : text7(item.source);
     return {
-      key: `${enterprise ? "enterprise" : "local"}:${text7(item.source)}:${item.name}`,
+      key: `${where}:${keyPart}:${item.name}`,
       name: item.name,
-      where: enterprise ? "enterprise" : "local",
-      label: enterprise ? "" : text7(item.label),
-      source: enterprise ? "" : text7(item.source),
+      where,
+      label: where === "enterprise" ? "" : text7(item.label),
+      source: where === "local" ? text7(item.source) : "",
       scope: item.scope === "project" ? "project" : "user",
       workspace: text7(item.workspace),
       version: text7(item.version),
-      state: item.state === "enabled" || item.state === "disabled" ? item.state : null
+      state: item.state === "enabled" || item.state === "disabled" ? item.state : typeof item.enabled === "boolean" ? item.enabled ? "enabled" : "disabled" : null
     };
   };
   if (meta.kind === "search") {
@@ -16930,11 +18617,14 @@ function skillsOf(meta) {
       if (skill) skills.push(skill);
     }
     for (const entry of Array.isArray(meta.failed) ? meta.failed : []) {
-      if (plain(entry) && (entry.scope === "local" || entry.scope === "enterprise") && !failed.some((item) => item.scope === entry.scope)) {
+      if (plain(entry) && (entry.scope === "local" || entry.scope === "enterprise" || entry.scope === "git") && !failed.some((item) => item.scope === entry.scope)) {
         failed.push({ scope: entry.scope, reason: text7(entry.reason) });
       }
     }
   } else if (meta.kind === "detail") {
+    const skill = of(meta);
+    if (skill) skills.push(skill);
+  } else if (meta.kind === "action" && meta.status === "succeeded") {
     const skill = of(meta);
     if (skill) skills.push(skill);
   }
@@ -16953,18 +18643,21 @@ function mergeQuerySkills(results) {
   }
   return { skills, failed, total: Math.max(total, skills.length) };
 }
-function subjectOf(block) {
+function parsedArgsOf(block) {
   const raw = (plain(block.call) ? text7(block.call.argsRaw) : "") || text7(block.argsRaw);
-  if (!raw) return "";
-  let parsed;
+  if (!raw) return null;
   try {
-    parsed = JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return plain(parsed) ? parsed : null;
   } catch (caught) {
     if (!(caught instanceof SyntaxError)) throw caught;
-    return "";
+    return null;
   }
-  if (!plain(parsed)) return "";
-  const value = parsed.query ?? parsed.name;
+}
+function subjectOf(block) {
+  const parsed = parsedArgsOf(block);
+  if (!parsed) return "";
+  const value = parsed.query ?? parsed.name ?? parsed.path;
   return typeof value === "string" ? value.trim().slice(0, SUBJECT_MAX) : "";
 }
 function failureText(block) {
@@ -16975,8 +18668,29 @@ function failureText(block) {
 }
 function queryRowModel(toolName, phase, block, t) {
   const record = plain(block) ? block : {};
-  const search2 = toolName !== "skills_detail";
   const subject = subjectOf(record);
+  if (ACTION_ROW_TOOL_NAMES.includes(toolName)) {
+    const isRollback = toolName === "skills_update" && (plain(record.meta) && record.meta.action === "rollback" || parsedArgsOf(record)?.action === "rollback");
+    const [keyBase, titleKey] = toolName === "skills_install" ? ["actionRow.install", "actionRow.installTitle"] : toolName === "skills_uninstall" ? ["actionRow.uninstall", "actionRow.uninstallTitle"] : isRollback ? ["actionRow.rollback", "actionRow.rollbackTitle"] : toolName === "skills_update" ? ["actionRow.update", "actionRow.updateTitle"] : ["actionRow.toggle", "actionRow.toggleTitle"];
+    const title2 = subject ? t(titleKey, { name: subject }) : t(keyBase);
+    if (phase !== "result") {
+      return { state: phase === "preparing" ? "preparing" : "running", title: title2, status: t(phase === "preparing" ? "queryRow.preparing" : "actionRow.running") };
+    }
+    const meta2 = record.meta;
+    if (!plain(meta2) || meta2.kind !== "action") {
+      return { state: "error", title: title2, status: t("actionRow.failed"), detail: record.isError === true ? failureText(record) : "" };
+    }
+    const displayName = text7(meta2.name) || subject;
+    const resolvedTitle = displayName ? t(titleKey, { name: displayName }) : title2;
+    if (meta2.status === "failed") {
+      return { state: "error", title: resolvedTitle, status: t("actionRow.failed"), detail: text7(meta2.detail) || text7(meta2.reason) };
+    }
+    if (meta2.status === "cancelled") {
+      return { state: "ok", title: resolvedTitle, summary: t("actionRow.cancelled"), items: [], more: 0, notes: [], description: text7(meta2.detail) };
+    }
+    return { state: "ok", title: resolvedTitle, summary: text7(meta2.detail) || t("actionRow.succeeded"), items: [], more: 0, notes: [], description: "" };
+  }
+  const search2 = toolName !== "skills_detail";
   const title = subject ? t(search2 ? "queryRow.searchTitle" : "queryRow.detailTitle", { name: subject }) : t(search2 ? "queryRow.search" : "queryRow.detail");
   if (phase !== "result") {
     return { state: phase === "preparing" ? "preparing" : "running", title, status: t(phase === "preparing" ? "queryRow.preparing" : "queryRow.running") };
@@ -16989,7 +18703,12 @@ function queryRowModel(toolName, phase, block, t) {
     return { state: "error", title, status: t("queryRow.failed"), detail: failureText(record) };
   }
   const stateLabel = (state) => state === "enabled" ? t("status.enabled") : state === "disabled" ? t("status.disabled") : "";
-  const detail = (skill2) => [skill2.where === "enterprise" ? t("queryRow.enterprise") : skill2.label, skill2.version, stateLabel(skill2.state)].filter(Boolean).join(" \xB7 ");
+  const scopeLabel = (scope) => scope === "enterprise" ? t("queryRow.enterprise") : scope === "git" ? t("queryRow.git") : t("queryRow.device");
+  const detail = (skill2) => [
+    skill2.where === "enterprise" ? t("queryRow.enterprise") : skill2.where === "git" ? [t("queryRow.git"), skill2.label].filter(Boolean).join(" \xB7 ") : skill2.label,
+    skill2.version,
+    stateLabel(skill2.state)
+  ].filter(Boolean).join(" \xB7 ");
   if (search2) {
     const total = typeof meta.total === "number" && meta.total >= merged.skills.length ? meta.total : merged.skills.length;
     return {
@@ -16998,7 +18717,7 @@ function queryRowModel(toolName, phase, block, t) {
       summary: total > 0 ? t("queryRow.found", { count: total }) : t("queryRow.foundNone"),
       items: merged.skills.map((skill2) => ({ key: skill2.key, name: skill2.name, detail: detail(skill2), state: skill2.state })),
       more: total - merged.skills.length,
-      notes: merged.failed.map((entry) => t("queryRow.scopeFailed", { scope: entry.scope === "enterprise" ? t("queryRow.enterprise") : t("queryRow.device") })),
+      notes: merged.failed.map((entry) => t("queryRow.scopeFailed", { scope: scopeLabel(entry.scope) })),
       description: ""
     };
   }
@@ -17066,7 +18785,7 @@ function QueryToolRow(props) {
   );
 }
 var eventData = (event) => plain(event?.data) ? event.data : {};
-var isQueryTool = (name2) => QUERY_ROW_TOOL_NAMES.includes(text7(name2));
+var isQueryTool = (name2) => CHAT_ROW_TOOL_NAMES.includes(text7(name2));
 function applyQueryEvent(state, event) {
   const data = eventData(event);
   if (event.type === "tool/call") {
@@ -17149,11 +18868,12 @@ function QueryTurnEntry(props) {
   const canOpen = currentCanOpen && typeof props.openManager === "function";
   const open = props.openManager ?? (() => {
   });
-  const targetOf = (skill) => skill.where === "enterprise" ? { tab: "enterprise", name: skill.name } : { tab: "local", name: skill.name, ...skill.scope === "project" && skill.workspace ? { scope: "project", workspace: skill.workspace } : {}, ...skill.source ? { source: skill.source } : {} };
+  const targetOf = (skill) => skill.where === "enterprise" ? { tab: "enterprise", name: skill.name } : skill.where === "git" ? { tab: "git", name: skill.name } : skill.where === "trash" ? { tab: "trash", name: skill.name } : { tab: "local", name: skill.name, ...skill.scope === "project" && skill.workspace ? { scope: "project", workspace: skill.workspace } : {}, ...skill.source ? { source: skill.source } : {} };
   const shown = model.skills.slice(0, LISTED_SKILLS);
   const skillNode = (skill) => {
-    const where = skill.where === "enterprise" ? [t("queryRow.enterprise"), skill.version].filter(Boolean).join(" \xB7 ") : skill.label;
-    const label = t(skill.where === "enterprise" ? "queryEntry.openEnterprise" : "queryEntry.openLocal", { name: skill.name });
+    const where = skill.where === "enterprise" ? [t("queryRow.enterprise"), skill.version].filter(Boolean).join(" \xB7 ") : skill.where === "git" ? [t("queryRow.git"), skill.label].filter(Boolean).join(" \xB7 ") : skill.where === "trash" ? t("queryRow.trash") : skill.label;
+    const labelKey = skill.where === "enterprise" ? "queryEntry.openEnterprise" : skill.where === "git" ? "queryEntry.openGit" : skill.where === "trash" ? "queryEntry.openTrash" : "queryEntry.openLocal";
+    const label = t(labelKey, { name: skill.name });
     const identity = { key: skill.key, className: "dssm-qentry-skill", "data-where": skill.where, "data-state": skill.state ?? void 0 };
     const content3 = [h2("span", { key: "name", className: "dssm-qentry-skill-name" }, skill.name), h2("span", { key: "where", className: "dssm-qentry-skill-where" }, where)];
     return canOpen ? h2("button", { ...identity, type: "button", title: label, "aria-label": label, onClick: () => open(targetOf(skill)) }, content3) : h2("span", identity, content3);
@@ -17175,7 +18895,7 @@ function QueryTurnEntry(props) {
     model.failed.map((entry) => h2(
       "p",
       { key: entry.scope, className: "dssm-qentry-note", role: "status" },
-      t("queryRow.scopeFailed", { scope: entry.scope === "enterprise" ? t("queryRow.enterprise") : t("queryRow.device") })
+      t("queryRow.scopeFailed", { scope: entry.scope === "enterprise" ? t("queryRow.enterprise") : entry.scope === "git" ? t("queryRow.git") : t("queryRow.device") })
     )),
     h2("p", { className: "dssm-qentry-hint" }, t(canOpen ? "queryEntry.hint" : "queryEntry.manual"))
   );
@@ -17215,7 +18935,7 @@ function setupQueryToolViews(ctx, options) {
       return void 0;
     }
   };
-  for (const toolName of options.toolNames ?? QUERY_ROW_TOOL_NAMES) {
+  for (const toolName of options.toolNames ?? CHAT_ROW_TOOL_NAMES) {
     ctx.slots.inject("tool.call.toolview", () => {
       if (released) return void 0;
       return track(() => ctx.slots.register({ name: "tool.call.toolview", key: toolName, locale: options.ns }, (ownerProps) => h2(QueryToolRow, { toolName, ...ownerProps ?? {}, t })));
@@ -17919,14 +19639,19 @@ function createSourceSelect(react2) {
 }
 
 // src/client-operations.ts
-var readOnlyPosts = /* @__PURE__ */ new Set(["/detail", "/browse", "/workspace-skills", "/custom-source-scan", "/nacos/detail", "/nacos/install"]);
+var readOnlyPosts = /* @__PURE__ */ new Set(["/detail", "/browse", "/workspace-skills", "/custom-source-scan", "/nacos/detail", "/nacos/install", "/repos/add", "/repos/detail", "/repos/preview", "/repos/refresh", "/repos/install"]);
 function createClientOperations(send) {
   let current = null;
+  let checkedId = null;
   let checking = false;
   const listeners = /* @__PURE__ */ new Set();
+  function notify() {
+    for (const listener of listeners) listener();
+  }
   function update(next) {
     current = next;
-    for (const listener of listeners) listener();
+    if (!next || next.id !== checkedId) checkedId = null;
+    notify();
   }
   async function request(path2, options) {
     if (options?.method?.toUpperCase() !== "POST" || readOnlyPosts.has(path2)) return send(path2, options);
@@ -17951,12 +19676,24 @@ function createClientOperations(send) {
     try {
       const outcome = decodeOperationOutcome(await send(`/operation-status?operationId=${encodeURIComponent(operation.id)}`), (result) => result !== void 0);
       if (outcome.state !== "pending" && current === operation) update(null);
+      else if (outcome.state === "pending" && current === operation && checkedId !== operation.id) {
+        checkedId = operation.id;
+        notify();
+      }
       return outcome;
     } finally {
       checking = false;
     }
   }
-  return { request, confirm, getSnapshot: () => current, subscribe(listener) {
+  function canDismiss() {
+    return !!current && current.phase === "pending" && checkedId === current.id;
+  }
+  function dismiss() {
+    if (!canDismiss()) return false;
+    update(null);
+    return true;
+  }
+  return { request, confirm, canDismiss, dismiss, getSnapshot: () => current, subscribe(listener) {
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
@@ -18651,8 +20388,8 @@ var ROOT_PATH_LOCALES = {
     "error.customSource.empty": "No skill sources to add"
   }
 };
-Object.assign(DICT.zh, ROOT_PATH_LOCALES.zh, managementLocales.zh, nacosLocales.zh, destinationLocales.zh, sidebarLocales.zh, queryRowLocales.zh);
-Object.assign(DICT.en, ROOT_PATH_LOCALES.en, managementLocales.en, nacosLocales.en, destinationLocales.en, sidebarLocales.en, queryRowLocales.en);
+Object.assign(DICT.zh, ROOT_PATH_LOCALES.zh, managementLocales.zh, nacosLocales.zh, gitReposLocales.zh, destinationLocales.zh, sidebarLocales.zh, queryRowLocales.zh);
+Object.assign(DICT.en, ROOT_PATH_LOCALES.en, managementLocales.en, nacosLocales.en, gitReposLocales.en, destinationLocales.en, sidebarLocales.en, queryRowLocales.en);
 var CSS = destinationCss + sidebarEntryCss + `.dssm-section-card{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:18px 20px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,16px);margin-bottom:16px}.dssm-sources{display:flex;flex-direction:column;gap:9px}.dssm-source-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.dssm-source-toggle:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:2px}.dssm-fold-chevron{flex:none;color:var(--dsw-alias-label-tertiary);transform:rotate(-90deg);transition:transform 160ms ease}.dssm-fold-chevron.is-open{transform:rotate(0deg)}@media (prefers-reduced-motion:reduce){.dssm-fold-chevron{transition:none}}.dssm-drag-handle{cursor:grab;color:var(--dsw-alias-label-tertiary,#888);font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;width:16px;height:22px;border-radius:var(--dsw-radius-sm,8px);flex-shrink:0;user-select:none;transition:color 0.15s}.dssm-skill-row:hover .dssm-drag-handle{color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-drag-handle:active{cursor:grabbing}.dssm-cat.drag-over{border-color:var(--dsw-alias-brand-primary,#3b82f6);box-shadow:0 0 0 1px var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row.dragging{opacity:0.4;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-interactive-bg-hover,transparent))}.dssm-skill-row.is-located{animation:dssm-located 2.4s ease-out}@keyframes dssm-located{0%,60%{box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary,#3b82f6);background:var(--dsw-alias-interactive-bg-hover,rgba(59,130,246,.08))}100%{box-shadow:inset 0 0 0 2px transparent;background:transparent}}@media (prefers-reduced-motion:reduce){.dssm-skill-row.is-located{animation:none;box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary,#3b82f6)}}.dssm-skill-row.drop-before{box-shadow:inset 0 2px 0 var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row.drop-after{box-shadow:inset 0 -2px 0 var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row{display:flex;align-items:center;gap:8px;margin:0;padding:11px 13px;border:0;border-top:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:0;background:transparent}.dssm-skill-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}.dssm-skill-actions{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:nowrap}.dssm-skill-desc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;line-height:18px}.dssm-icon-danger{color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-skill-row .dssm-name{font-size:14px;font-weight:650;color:var(--dsw-alias-label-primary,#eeeeee)}.dssm-skill-actions{display:flex;align-items:center;gap:8px;flex:none}.dssm-textarea{box-sizing:border-box;display:block;width:100%;min-height:160px;margin:0;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;resize:vertical}.dssm-textarea:focus,.dssm-textarea:focus-visible{outline:none;border-color:var(--dsw-alias-state-business-primary)}.dssm-textarea[readonly]{resize:none}.dssm-source-actions{display:flex;flex:none;align-items:center;gap:8px;margin-left:12px}.dssm-cat{margin:0 10px 8px;border:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:var(--dsw-radius-lg,16px)}.dssm-cat-head{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 8px 0 6px}.dssm-cat-main{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:36px;padding:4px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.dssm-cat-title{font-size:14px;font-weight:700;display:inline-flex;align-items:center}.dssm-cat-note{margin:2px 16px 8px}.dssm-fallback{margin-top:4px;color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-section{box-sizing:border-box;display:flex;width:100%;min-width:0;padding:2px 0 36px;container-type:inline-size;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary,#eeeeee);font-family:inherit}.dssm-head{display:flex;flex-direction:column;align-items:stretch;gap:16px}.dssm-title-block{min-width:0}.dssm-title-row{display:flex;align-items:center;gap:8px 12px;min-width:0;flex-wrap:wrap}.dssm-title{margin:0;font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.4px;white-space:nowrap}.dssm-desc{margin:12px 0 0;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:14px;line-height:22px}.dssm-upload-link:focus-visible,.dssm-file-remove:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,var(--dsw-alias-label-primary,#f2f2f2));outline-offset:2px}.dssm-stat strong{margin-right:4px;color:var(--dsw-alias-label-primary,#eeeeee);font-size:14px;font-weight:650}.dssm-filters{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;width:100%!important;min-width:0;box-sizing:border-box}.dssm-filter-actions{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}.dssm-filters .dssm-source-filter,.dssm-filters .dssm-status-filter,.dssm-filters .dssm-project-filter,.dssm-filters .dssm-menu-select-wrap,.dssm-filters span[class*="_root_"],.dssm-filters .dssm-source-select-menu,.dssm-filters .dssm-menu-select-trigger{width:auto!important;min-width:0!important;display:inline-flex!important;flex:none}.dssm-field .dssm-menu-select-wrap,.dssm-destination-pair .dssm-menu-select-wrap,.dssm-destination-pair span[class*="_root_"]{display:flex!important;width:100%!important;min-width:0!important;height:auto!important;padding:0!important;margin:0!important;border:0!important;background:transparent!important}.dssm-destination-pair .dssm-menu-select-trigger,.dssm-form .dssm-menu-select-trigger{display:flex!important;width:100%!important;height:36px!important;border-radius:var(--dsw-radius-md,10px)!important;padding:0 12px!important;box-sizing:border-box!important}.dssm-source-select-menu{min-width:130px;max-width:280px}.dssm-menu-select-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;height:32px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;user-select:none;width:max-content;min-width:8em;transition:border-color 120ms ease,background 120ms ease}.dssm-menu-select-trigger:hover:not(:disabled){border-color:var(--dsw-alias-border-l3,#555)}.dssm-menu-select-trigger.is-open,.dssm-menu-select-trigger:focus-visible{border-color:var(--dsw-alias-brand-primary)!important;outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))!important;outline-offset:0!important}.dssm-menu-select-trigger:disabled{opacity:.5;cursor:default}.dssm-menu-select-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;text-align:left}.dssm-menu-select-arrow{color:var(--dsw-alias-label-secondary);flex-shrink:0}.dssm-count{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;white-space:nowrap;flex:none}.dssm-name{overflow-wrap:anywhere;font-size:13px;font-weight:570}.dssm-note{overflow-wrap:anywhere;margin-top:2px;color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:11px;line-height:17px}.dssm-enabled{color:var(--dsw-alias-state-success-primary,#51b976);font-size:12px;white-space:nowrap}.dssm-disabled{color:var(--dsw-alias-state-warn-primary,#d49245);font-size:12px;white-space:nowrap}.dssm-shadowed{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;white-space:nowrap}.dssm-trash-count{padding:2px 7px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:11px}.dssm-empty{padding:25px 14px;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;text-align:center}.dssm-feedback{padding:9px 11px;border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-lg,16px);color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:12px}.dssm-warning{border-color:var(--dsw-alias-state-warn-primary,#d49245);color:var(--dsw-alias-state-warn-primary,#d49245)}.dssm-error{border-color:var(--dsw-alias-state-error-primary,#ef7272);color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-form,.dssm-field{display:flex;flex-direction:column}.dssm-form{gap:12px}.dssm-detail{display:flex;flex-direction:column;gap:12px;min-width:0}.dssm-detail .dssm-desc{margin:0}.dssm-field{gap:6px}.dssm-label{font-size:12px;color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-help{margin:0;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;line-height:18px}.dssm-batch-list{display:flex;flex-direction:column;gap:6px;max-height:360px;overflow-y:auto;margin:12px 0;padding:2px}.dssm-batch-item{display:flex;align-items:center;gap:10px;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));cursor:pointer;user-select:none;transition:background 0.15s,border-color 0.15s}.dssm-batch-item:hover{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-interactive-bg-hover,transparent));border-color:var(--dsw-alias-border-l2,#494949)}.dssm-batch-item.selected{border-color:var(--dsw-alias-brand-primary,#3b82f6);background:var(--dsw-alias-state-business-tertiary)}.dssm-batch-check{flex:none;gap:0!important;font-size:0;line-height:0}.dssm-batch-check>span,.dssm-batch-check>span *{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.dssm-batch-info{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}.dssm-batch-name-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.dssm-batch-name{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,#eee);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dssm-batch-cat-tag{font-size:10px;padding:1px 6px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary,#b9b9b9);white-space:nowrap;flex-shrink:0}.dssm-batch-desc{font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary,#a0a0a0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}.dssm-modal-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}.dssm-form+.dssm-modal-actions{margin-top:18px;padding-top:14px;border-top:1px solid var(--dsw-alias-border-l2)}.dssm-hidden-input{display:none}.dssm-dropzone{box-sizing:border-box;display:flex;width:100%;min-height:170px;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:22px;border:1px dashed var(--dsw-alias-border-l3,#555555);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9);transition:border-color 180ms ease,background 180ms ease}.dssm-dropzone:hover,.dssm-dropzone-active{border-color:var(--dsw-alias-brand-primary,var(--dsw-alias-label-primary,#f2f2f2));background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12))}.dssm-dropzone-title{color:var(--dsw-alias-label-primary,#eeeeee);font-size:14px;font-weight:620}.dssm-dropzone-copy{font-size:12px;line-height:18px;text-align:center}.dssm-upload-choices{display:flex;align-items:center;gap:7px}.dssm-upload-link,.dssm-file-remove{padding:0;border:0;background:transparent;font:inherit;font-size:12px;cursor:pointer}.dssm-upload-link{color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-upload-link:hover{color:var(--dsw-alias-label-primary,#eeeeee);text-decoration:underline}.dssm-upload-link:disabled{opacity:.45;cursor:default}.dssm-upload-divider{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px}.dssm-file{display:flex;align-items:center;gap:9px;padding:10px 11px;border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-primary,#eeeeee);font-size:12px}.dssm-file-kind{display:inline-flex;min-width:30px;height:24px;align-items:center;justify-content:center;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:9px;font-weight:700}.dssm-file-name{min-width:0;overflow:hidden;flex:1;text-overflow:ellipsis;white-space:nowrap}.dssm-file-meta{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;white-space:nowrap}.dssm-file-remove{width:24px;height:24px;color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:18px}.dssm-upload-requirements{padding:1px 1px 0}.dssm-upload-requirements ul{display:flex;margin:7px 0 0;padding-left:18px;flex-direction:column;gap:5px;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;line-height:17px}.dssm-detail-path{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:14px;line-height:22px}.dssm-diag{font-size:14px;line-height:22px}.dssm-detail-path{padding:8px 10px;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9);word-break:break-all}.dssm-diag{padding:8px 10px;border-left:2px solid var(--dsw-alias-state-warn-primary,#d49245);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-trash-panel{display:flex;flex-direction:column;gap:10px}.dssm-trash-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:11px 13px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.2));border-radius:var(--dsw-radius-xl,20px);background:transparent}.dssm-trash-main{min-width:0;display:flex;flex-direction:column;gap:6px}.dssm-trash-item .dssm-name{font-size:14px;line-height:20px;color:var(--dsw-alias-label-primary,inherit)}.dssm-trash-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary,#909090);overflow-wrap:anywhere}.dssm-trash-source{min-width:0;background:transparent;color:var(--dsw-alias-label-tertiary,#a0a0a0)}.dssm-trash-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @container(max-width:400px){}@media(max-width:760px){}@media(max-width:720px){.dssm-title-row{flex-wrap:wrap}}@container(max-width:520px){.dssm-trash-item{grid-template-columns:minmax(0,1fr)}.dssm-skill-row{flex-wrap:wrap}.dssm-skill-actions{width:100%;margin-inline-start:0;justify-content:flex-end}.dssm-trash-actions{justify-content:flex-end}.dssm-head{flex-direction:column}.dssm-filters{flex-wrap:wrap}.dssm-filters .dssm-source-filter .dssm-menu-select-wrap,.dssm-filters .dssm-status-filter .dssm-menu-select-wrap,.dssm-filters .dssm-project-filter .dssm-menu-select-wrap{width:100%!important;display:flex!important}.dssm-filters .dssm-source-filter .dssm-menu-select-trigger,.dssm-filters .dssm-status-filter .dssm-menu-select-trigger,.dssm-filters .dssm-project-filter .dssm-menu-select-trigger{width:100%!important;min-width:0!important}}.dssm-row-state{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .dssm-enable-switch{box-sizing:border-box;position:relative;flex:0 0 auto;width:36px;height:20px;padding:2px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-border-l3,#555);cursor:pointer}.dssm-enable-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary)}.dssm-enable-switch:disabled{cursor:default;opacity:.5}.dssm-enable-switch:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}.dssm-enable-switch-thumb{display:block;width:16px;height:16px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-label-primary-foreground,#fff);transition:transform 120ms ease;pointer-events:none}.dssm-enable-switch[aria-checked=false] .dssm-enable-switch-thumb{background:var(--dsw-alias-switch-thumb,#fff)}.dssm-enable-switch[aria-checked=true] .dssm-enable-switch-thumb{transform:translateX(16px)}
@@ -19247,6 +20984,7 @@ var SourceSelect = createSourceSelect(react);
 var destinationKit = createDestinationKit({ react, SourceSelect, translateError });
 var DestinationPicker = destinationKit.DestinationPicker;
 var useRepositoryUI = createNacosUI({ react, Modal, Input, Button: import_dsh_client_ui_primitives4.Button, SourceSelect, destination: destinationKit, api: callApi, headers: MUTATION_HEADERS, translateError });
+var useGitReposUI = createGitReposUI({ react, Modal, Input, Button: import_dsh_client_ui_primitives4.Button, SourceSelect, destination: destinationKit, api: clientMutations.request, headers: MUTATION_HEADERS, translateError, renderBrandIcon: renderRepoBrandIconByUrl });
 var managerNavigation = createManagerNavigation();
 function hostLocale() {
   return localeService?.getLocale?.().active;
@@ -19351,10 +21089,10 @@ function SkillManagerView(props) {
     return clientMutations.request(path2, Object.assign({}, options2, { headers }));
   }
   var ss = react.useState({ loading: true, error: null, data: null }), snapshot = ss[0], setSnapshot = ss[1];
-  var mutationState = react.useState(clientMutations.getSnapshot()), pendingMutation = mutationState[0];
+  var mutationState = react.useState({ snapshot: clientMutations.getSnapshot(), canDismiss: clientMutations.canDismiss() }), pendingMutation = mutationState[0].snapshot, canDismissPending = mutationState[0].canDismiss;
   react.useEffect(function() {
     return clientMutations.subscribe(function() {
-      mutationState[1](clientMutations.getSnapshot());
+      mutationState[1]({ snapshot: clientMutations.getSnapshot(), canDismiss: clientMutations.canDismiss() });
     });
   }, []);
   var bs = react.useState(false), busy = bs[0] || !!pendingMutation, setBusy = bs[1];
@@ -19456,6 +21194,7 @@ function SkillManagerView(props) {
       setBusy(false);
     });
   }
+  var gitReposReloadRef = react.useRef(null);
   async function confirmMutation() {
     setBusy(true);
     try {
@@ -19466,9 +21205,23 @@ function SkillManagerView(props) {
         return;
       }
       const fresh = await refreshConfirmed(selectedWorkspace);
+      if (scope === "git-repos") await gitReposReloadRef.current?.().catch(function() {
+      });
       setResult(fresh ? { ok: true, text: t("mutation.confirmed") } : { ok: false, warning: true, text: t("mutation.refreshWarning") });
     } catch (error) {
       setResult({ ok: false, warning: true, text: t("mutation.pending") + " " + translateError(t, error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function dismissMutation() {
+    if (!clientMutations.dismiss()) return;
+    setBusy(true);
+    try {
+      const fresh = await refreshConfirmed(selectedWorkspace);
+      if (scope === "git-repos") await gitReposReloadRef.current?.().catch(function() {
+      });
+      setResult(fresh ? { ok: true, warning: true, text: t("mutation.dismissed") } : { ok: false, warning: true, text: t("mutation.refreshWarning") });
     } finally {
       setBusy(false);
     }
@@ -20622,6 +22375,16 @@ function SkillManagerView(props) {
       setEnterpriseSearch(plan.search);
       return;
     }
+    if (plan.tab === "git-repos") {
+      setScope("git-repos");
+      return;
+    }
+    if (plan.tab === "trash") {
+      setScope("trash");
+      loadWorkspaces(false);
+      refresh(true);
+      return;
+    }
     if (plan.tab === "unchanged") {
       clearLocatedHighlight();
       setFocusSkill(null);
@@ -20641,25 +22404,34 @@ function SkillManagerView(props) {
       applyNavigationRef.current(managerNavigation.read());
     });
   }, [props.acceptNavigation]);
+  async function syncInstalledTarget(target) {
+    var state = await refresh(false);
+    if (!state) throw new Error("Local skills refresh failed");
+    if (target.scope === "workspace") {
+      workspaceEpoch.current++;
+      setWorkspaceDetails({});
+      var projects = await loadWorkspaces(false);
+      if (!projects.some(function(row) {
+        return row.available && workspacePath(row) === target.workspace;
+      }) || !await loadWorkspaceDetail(target.workspace)) throw new Error("Local project skills refresh failed");
+    }
+  }
   var repositoryUI = useRepositoryUI({
     active: scope === "repositories",
     t,
-    onInstalled: async function(target) {
-      var state = await refresh(false);
-      if (!state) throw new Error("Local skills refresh failed");
-      if (target.scope === "workspace") {
-        workspaceEpoch.current++;
-        setWorkspaceDetails({});
-        var projects = await loadWorkspaces(false);
-        if (!projects.some(function(row) {
-          return row.available && workspacePath(row) === target.workspace;
-        }) || !await loadWorkspaceDetail(target.workspace)) throw new Error("Local project skills refresh failed");
-      }
-    },
+    onInstalled: syncInstalledTarget,
     onNavigate: locateSkill,
     searchRequest: enterpriseSearch
   });
-  var tabItems = ["user", "project", "repositories", "trash"].map(function(value) {
+  var gitReposUI = useGitReposUI({
+    active: scope === "git-repos",
+    pendingMutation: pendingMutation?.phase === "pending",
+    t,
+    onInstalled: syncInstalledTarget,
+    onNavigate: locateSkill
+  });
+  gitReposReloadRef.current = gitReposUI.reload;
+  var tabItems = ["user", "project", "repositories", "git-repos", "trash"].map(function(value) {
     var text8 = t("scope." + value);
     var count = value === "trash" ? (data.trash || []).length : 0;
     return {
@@ -20697,7 +22469,8 @@ function SkillManagerView(props) {
   }
   var addMenuOptions = [
     { value: "create", label: t("btn.create") + "\u2026" },
-    { value: "import", label: t("import.global") + "\u2026" }
+    { value: "import", label: t("import.global") + "\u2026" },
+    { value: "git-repos", label: t("gitRepos.addMenu") + "\u2026" }
   ];
   if (scope === "user") {
     addMenuOptions.push({ value: "root-path", label: t("rootPath.manage") + "\u2026" });
@@ -20705,7 +22478,10 @@ function SkillManagerView(props) {
   function onAddAction(actionVal) {
     if (actionVal === "create") openCreate();
     else if (actionVal === "import") openImport();
-    else if (actionVal === "root-path") openRootPathPicker();
+    else if (actionVal === "git-repos") {
+      setScope("git-repos");
+      gitReposUI.openAdd();
+    } else if (actionVal === "root-path") openRootPathPicker();
   }
   var skillControls = [h4("div", { key: "overview", className: "dssm-overview" }, scope === "project" ? null : h4("div", { key: "summary", className: "dssm-summary" }, [["total", "summary.total"], ["enabled", "summary.enabled"], ["disabled", "summary.disabled"], ["invalid", "summary.invalid"]].map(function(item) {
     return h4("div", { key: item[1], className: "dssm-stat" + (item[0] === "invalid" && summary.invalid > 0 ? " dssm-stat-warning" : "") }, h4("strong", null, summary[item[0]]), t(countKey(item[1], summary[item[0]]), { count: summary[item[0]] }).replace(String(summary[item[0]]), ""));
@@ -20731,9 +22507,9 @@ function SkillManagerView(props) {
       }, busy || snapshot.loading)
     ) : null
   )];
-  var content3 = [h4("style", { key: "css" }, CSS), h4("div", { key: "head-card", className: "dssm-section-card" }, h4("div", { key: "head", className: "dssm-head" }, h4("div", { className: "dssm-title-block" }, h4("div", { className: "dssm-title-row" }, h4("h2", { className: "dssm-title" }, t("title"))), h4("p", { className: "dssm-desc" }, t("desc"))), scope === "user" || scope === "project" ? h4(SourceSelect, { action: true, showLabel: true, icon: strokeIcon("M8 2.5v11M2.5 8h11"), label: t("layout.add"), ariaLabel: t("btn.add"), disabled: busy, options: addMenuOptions, onChange: onAddAction }) : null)), tabs].concat(scope === "trash" || scope === "repositories" ? [] : skillControls, [result && modal !== "import" ? h4("div", { key: "result", className: "dssm-feedback" + (result.warning ? " dssm-warning" : result.ok ? "" : " dssm-error") }, result.text) : null], (data.warnings || []).map(function(warning, index3) {
+  var content3 = [h4("style", { key: "css" }, CSS), h4("div", { key: "head-card", className: "dssm-section-card" }, h4("div", { key: "head", className: "dssm-head" }, h4("div", { className: "dssm-title-block" }, h4("div", { className: "dssm-title-row" }, h4("h2", { className: "dssm-title" }, t("title"))), h4("p", { className: "dssm-desc" }, t("desc"))), scope === "user" || scope === "project" ? h4(SourceSelect, { action: true, showLabel: true, icon: strokeIcon("M8 2.5v11M2.5 8h11"), label: t("layout.add"), ariaLabel: t("btn.add"), disabled: busy, options: addMenuOptions, onChange: onAddAction }) : null)), tabs].concat(scope === "trash" || scope === "repositories" || scope === "git-repos" ? [] : skillControls, [result && modal !== "import" ? h4("div", { key: "result", className: "dssm-feedback" + (result.warning ? " dssm-warning" : result.ok ? "" : " dssm-error") }, result.text) : null], (data.warnings || []).map(function(warning, index3) {
     return h4("div", { key: "warning-" + index3, className: "dssm-feedback dssm-warning", role: "alert" }, translateError(t, warning));
-  }), [snapshot.error ? h4("div", { key: "error", className: "dssm-feedback dssm-error" }, snapshot.error) : null, scope === "repositories" ? repositoryUI.content : snapshot.loading && !snapshot.data ? h4("div", { key: "loading", className: "dssm-empty" }, t("loading")) : scope === "trash" ? renderTrash() : renderList()]);
+  }), [snapshot.error ? h4("div", { key: "error", className: "dssm-feedback dssm-error" }, snapshot.error) : null, scope === "repositories" ? repositoryUI.content : scope === "git-repos" ? gitReposUI.content : snapshot.loading && !snapshot.data ? h4("div", { key: "loading", className: "dssm-empty" }, t("loading")) : scope === "trash" ? renderTrash() : renderList()]);
   if (modal === "create") content3.push(h4(Modal, { key: "create", title: t("create.title"), closeLabel: t("btn.close"), onClose: function() {
     setModal(null);
   } }, h4("div", { className: "dssm-form" }, h4(DestinationPicker, { t, value: createDestination, disabled: busy, allowAgents: true, workspaces: workspaceRows, userDestinations, presetDestinations, onChange: function(next) {
@@ -21180,6 +22956,8 @@ function SkillManagerView(props) {
   }, "danger", busy)) }));
   if (pendingMutation) content3.unshift(h4("div", { key: "pending-operation", className: "dssm-feedback dssm-warning", role: "alert" }, t("mutation.pending"), pendingMutation.phase === "pending" ? hostButton(t("mutation.check"), function() {
     void confirmMutation();
+  }, "outline", bs[0]) : null, pendingMutation.phase === "pending" && canDismissPending ? hostButton(t("mutation.dismiss"), function() {
+    void dismissMutation();
   }, "outline", bs[0]) : null));
   return h4("section", { className: "dssm-section" }, content3);
 }

@@ -4,7 +4,119 @@
 
 ## 当前实现
 
-本地技能管理与 Nacos 只读发现；Skill Manager 独立打包；同一 profile 必须选择精确匹配且实际挂载的企业底座。企业底座不依赖、捆绑或主动选择本包。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内提供 `skills_search` 与 `skills_detail` 两个只读 Agent 工具，覆盖本地各来源与企业公共库；`tools` 为必需注入，不注册写类工具。对话中每次查询在过程区有只读工具行，回答下方有回到技能管理的入口卡片：技能是可点的胶囊，企业库技能定位到「发现」页签的搜索结果（安装进行中不打断并在结束后补做最新定位），本地技能不做筛选、按显式来源精确匹配并滚动高亮（原来源或技能已移除时保留完整列表并给出提示，不误高亮其他来源的同名副本）；「打开技能管理」只打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、完整三包装卸及目标平台仍待验。
+本地技能管理、Nacos 只读发现、Git 技能仓库拉取，以及对话内的技能查询与经用户确认的技能管理操作；Skill Manager 独立打包；同一 profile 必须选择精确匹配且实际挂载的企业底座。企业底座不依赖、捆绑或主动选择本包。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。管理页顶层提供五个同级页签（全局技能 / 项目技能 / 发现技能 / 技能仓库 / 回收站），支持订阅 HTTP/HTTPS 合法域名的公开 Git 仓库（不设主机白名单，按 DNS 域名格式校验主机名），采用加固本地 `git` CLI 按需稀疏拉取与三级回退、安全 Markdown 详情预览、默认停用安装（仅全局 DSH 或已登记项目）、`operationId` 回执核验、单副本更新差异审查与备份回退，以及单副本卸载至回收站（恢复后保留来源与停用态）；不接入 ClawHub/skills.sh 公网目录，不托管私有凭据，不提供批量操作。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内注册六个 Agent 工具：`skills_search` 与 `skills_detail` 保持只读，覆盖本地各来源、企业公共库与已订阅 Git 仓库本地扫描缓存（不触发隐式网络拉取）；`skills_install`、`skills_toggle`、`skills_uninstall` 与 `skills_update` 作为独立受控写操作轴运行，均须先在锁外只读预检再通过宿主可选服务 `userQuestions` 弹出确认卡片（安装提供「安装并启用 / 仅安装（保持停用）/ 取消」三选一，更新内嵌文件差异与本地修改备份警告，卸载仅移至回收站且拒绝外部只读源与符号链接，不暴露永久删除、`create_skill` 或对话内自动订阅任意 Git URL；`userQuestions` 缺失、超时、取消或子 Agent 多根歧义时 fail-closed 拒绝）。`tools` 为必需注入。对话过程区显示六类工具行（查询摘要或写操作成功/取消/失败状态），回答下方入口卡片按胶囊导航至全局/项目（无筛选精确匹配滚动高亮）、发现技能（自动搜索）、技能仓库或回收站；「打开技能管理」仅打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、真实公网/企业 Git 远端、真实宿主 `userQuestions` 卡片交互与模型多轮写操作、完整三包装卸及目标平台仍待验；真实模型下的只读查询工具调用已在 macOS Web 工作台取证，见下方 2026-12-09 的记录。
+
+## 2026-12-10 插件管理中的介绍文档
+
+现象与根因：在插件管理里点开本插件时，中文介绍展示的是整份 `README.md`（约 24 KB 的开发手册，含配置、构建与验证章节），而仓库其他插件都使用专门的简短介绍文档。原因是 `locale/zh.json` 的 `meta.detail` 指向了 `README.md`，且包内只有英文的 `docs/DETAIL.md`。
+
+修复：新增 `docs/DETAIL.zh.md`，并按同一结构重写 `docs/DETAIL.md`：一句话定位、主要功能、使用方式，与企业底座的介绍一致。中文词条改指新文件，`files` 清单随之交付；README 保持开发手册职责不变。
+
+判据：`test/independent-package.test.mjs` 要求两种语言的 `meta.detail` 都是 `docs/` 下的专门文档、随包交付、首行等于插件标题、不超过 2 KiB、包含规定的两个章节，并逐一写出界面上的页面与页签名称（名称取自 `lib/ui-labels.js`）。修改前该用例因中文介绍指向 `README.md` 失败，修改后通过；写作过程中它还拦下一处把页签 `Trash` 写成普通名词的英文措辞。
+
+实测：制品含两份介绍文档（39 个文件）。在 rc.5 调试宿主的插件管理页点开「技能管理」，展示的正文为「技能管理 → 主要功能（四项）→ 使用方式（两步）」，与「企业底座」详情页同构；中文界面由 DevTools 协议驱动无头 Chrome 读取页面文字取证，英文界面未实测。
+
+## 2026-12-10 代码审查与扫描问题修复与回归
+
+在分支 `feat/skills-git-repos`（基于 `main` `78b742a9`）完成三轮代码审查与补充核查检出的全部 30 项问题修复并补齐自动化回归：
+
+- **存储兼容、跨盘迁移与备份保护（`installations.ts`、`git-url.ts`、`local-ports.ts`、`http.ts`）**：`validateStoredState`、`read` 与 `sources()` 优先使用 `parseGitRepoUrl` 并兼容旧构建按 `.git` 尾缀、尾斜杠或大写主机名算出的仓库 ID，修复 `http://github.com` 及 `github.com.*` 合法域名持久化与重复订阅错误码（`error.repo.duplicate`）；`moveDirectoryAcrossDevices` 与 `moveEntryAcrossDevices` 在跨文件系统 `EXDEV` 时先于源盘内原子旁置（`.dsh-exdev-src-*`），通过 `copyDirectoryPreservingMeta` 保留空目录与非 Windows 文件权限位（如 `scripts/*.sh` 的 `+x`），校验摘要并落位目标后再尽力清理旁置目录（`EBUSY` 时绝不回删唯一完整目标副本），`rollbackInstallStage`、`rollbackCatalogStage` 与回退替换路径同步接入；备份清理由泛扫改为定向清理 `removeSupersededBackups`，保留自动恢复失败或崩溃遗留的未引用应急备份；副本级路由（`/repos/preview`、`/repos/update`、`/repos/rollback`、`/repos/uninstall`、`/repos/clear-pending`）经 `projectRootForRecord` 兼容登记子目录工作区对应的项目根，且全部五个 `/repos/*` 写路由补齐服务端只读 `inspect` 核验。
+- **Git 拉取加固、并发互斥与待确认清除（`git-repos.ts`、`http.ts`、`git-repos-ui.ts`、`client-types.ts`、`client-operations.ts`、`management-locales.ts`、`client.ts`）**：`defaultGitRunner` 增补 `-c protocol.ssh.allow=never`、LFS 过滤器置空与 `-c filter.lfs.required=false`（兼容宿主机全局 `filter.lfs.required=true` 配置，同时保留企业 HTTP 代理与证书配置），限制 `stdout`/`stderr` 内存上界，修复旧版 Git（< 2.25）`sparse-checkout` 回退、第 3 级超时透传、缺失 `cwd` 错误归类及技能目录外无关符号链接跳过；`commitStage`/`removeCache`/`readCachedSkill` 强化边界校验与 `error.repo.cacheMissing` 映射；`http.ts` 新增仓库级单飞刷新锁（`409 error.repo.busy`）且 `commitStage` 不再误删并发暂存；新增 `POST /repos/clear-pending`（方案 A）与列表/详情「清除待确认状态」按钮；前端同步拉取 `/workspaces` 映射项目根回登记路径、修复本地已修改状态筛选与有更新汇总、防迟到预览覆盖、将 `/repos/add` 移出 `clientMutations` 防止中止锁死，并在 `client-operations.ts` 保持既有 P2 契约的前提下新增先核对后显式放弃等待出口（`canDismiss`/`dismiss`）。
+- **对话只读查询与受控写操作（`query-tools.ts`、`action-tools.ts`、`query-tool-rows.ts`、`nacos-ui.ts`、`spec/fixtures/ui-labels.mjs`）**：只读 Git 缓存查询显式传入 `{ recover: false }` 确保零写盘；`skills_install` 确认后复核版本摘要防内容漂移，启用阶段预期错误诚实返回 `enableWarning` 并仍触发 `afterWrite`；`skills_toggle` 与 `skills_uninstall` 前置校验显式工作区，并在多工作区会话通过 `resolveChosenProjectWorkspace` 严格按所选副本自身的 `workspaceCwds` 与 `projectRoot` 锁定目标（含 macOS 路径别名回退校验），杜绝同名副本跨项目误操作；写队列中止统一归类为 `cancelled`，`skills_update` 的 `rollback` 动作区分中英文工具行标题；同步更新[模块设计](../plugins/forge-skills-manager.md)。
+
+环境：macOS arm64，Node 24.22.3，验证对象为分支 `feat/skills-git-repos` 修复后的工作区源码与重建 `lib/` 产物（31 个生成文件）。
+
+| 命令与范围 | 结果与耗时 |
+|---|---|
+| `node packages/forge-plugin-skills-manager/scripts/build.mjs`；`node packages/forge-plugin-skills-manager/scripts/check-generated.mjs`；`packages/forge-plugin-skills-manager/node_modules/.bin/tsc -p packages/forge-plugin-skills-manager/tsconfig.json --noEmit` | 通过：31 个生成物与源码逐字节一致，`tsc --noEmit` 零错误 |
+| `node --test packages/forge-plugin-skills-manager/test/*.test.mjs`（含全部 39 个 `spec/*.case.mjs` 与 `structure.test.mjs` 113 项，覆盖三轮审查新增的全部回归用例） | 217/217 全部通过，0 失败，0 跳过，20.98 秒 |
+| `node --test tests/skills-manager-iam.test.mjs tests/skills-manager-package.test.mjs tests/employee-skills-boundary.test.mjs` | 9/9 通过，4.35 秒 |
+| `node scripts/check-docs.mjs`、`node scripts/check-repo.mjs`、`node scripts/check-skills.mjs`、`node scripts/check-bundle-tarballs.mjs`、`git diff --check` | 全部通过（15 个包 491 个归档文件、8 个技能文件、290 份文档与仓库规则通过，零空白/冲突标记） |
+
+未验项：真实 Windows（Git for Windows 默认 LFS 必选配置、跨盘符文件锁与进程树终止）、旧版 Git < 2.25 实机环境、真实企业代理与远端 Git 仓库刷新，以及真实宿主前端待确认横幅与 `userQuestions` 确认卡片交互仍待目标环境实机验收。
+
+## 2026-12-09 对话工具与界面提示的页面名称
+
+现象与根因：中文对话里让模型查询或安装技能时，模型会把用户引到「Skills Manager 页面的 Discover 页签」，与界面显示的「技能管理」「发现技能」不一致。模型可见的六个工具的描述、参数说明和每次成功查询随结果返回的指引只用英文提到界面（`Skills Manager page`、`Skills Manager Trash`），从未给出页签的实际名称，页签名由模型自行猜测；界面自己的五条下载与安装提示还使用了并不存在的「本地技能页」。
+
+修复：新增纯常量模块 `ui-labels.ts`，集中定义页面与五个页签的双语名称（中文名在前、英文名在括号内）以及「按对话语言原样使用界面名称」的规则；六个工具的描述、参数说明与查询指引统一从这里取名，英文名只以「中文名」(英文名) 的形式出现；五条界面提示改用「全局技能」「项目技能」页签。Host 侧未改动结果结构、错误码与确认门禁，客户端仅改五条词条。
+
+判据（`spec/fixtures/ui-labels.mjs`）：工具描述、参数说明与指引中的英文界面名必须全部以成对形式出现；名称必须与客户端词条逐字一致，匹配不到词条同样算不一致；客户端源码不得出现「本地技能页」。
+
+环境：macOS arm64，Node 24.22.3，rc.5 宿主，真实模型 DeepSeek-V4.1-Flash（受管网关），触发入口为 DSH Web 工作台新会话，由 DevTools 协议驱动无头 Chrome 发送问题并读取回答。
+
+| 用例与入口 | 修复前 | 修复后 |
+|---|---|---|
+| `spec/query-tools.case.mjs`「model-facing text names interface locations…」与「every success carries…」 | 失败：指引不含「技能管理」，`skills_search` 与 `skills_detail` 的描述只有英文名 | 通过 |
+| `spec/action-tools.case.mjs`「写操作工具的描述按界面显示的名称指路」 | 失败：四个写工具的描述只有英文名 | 通过 |
+| 真实对话：有哪些技能可以用，去哪里查看和管理 | 未出现英文页签名，但名称由模型猜测：写成「技能管理器」，并列出不存在的「本地技能」页签 | 页面与五个页签名称全部与界面一致，无裸露英文名 |
+| 真实对话：企业库与技能仓库的技能下载后去哪里查看和启用 | 未在修复前执行 | 修复后两次回答均符合判据：工具文案修复后的一次以成对形式带出英文名，界面提示修正后的最终构建全中文且不再引用「本地技能页」 |
+
+修复后回归：包内 `verify` 31 个生成物一致、212 例全过；`pnpm test:unit` 7395 项中 7354 通过、39 跳过、2 项为 `tests/stage-primary-runtime.test.mjs` 的既有环境失败；`check-docs`、`check-repo`、`check-skills` 通过；本包相关的根目录用例 27/27；`verify-host.mjs` 12/12（18 秒）；`test:compat` 2/2。rc.5 的 `dsh-tools` 未对工具描述设长度限制。
+
+未验项：英文对话下模型是否改用英文名未实测；模型措辞具有随机性，以上为三次真实对话的样本；写操作确认卡片在真实前端的渲染与点击仍未验。
+
+## 2026-12-09 主线包层级命名合并
+
+分支 `feat/skills-git-repos` 变基到 `main` 提交 `78b742a9`。本包随主线的包层级命名迁移：目录由 `forge-skills-manager` 改为 `packages/forge-plugin-skills-manager`，包名为 `@heluo/forge-plugin-skills-manager`，所依赖的底座为 `@heluo/forge-enterprise-bundle`；装载行 id（`heluo-skills-manager-gate`、`heluo-skills-manager`）、HTTP 前缀 `/api/forge-skills-manager`、设计、契约与本记录的文档路径保持不变。技能仓库与对话内受控操作两个 Host 轴、客户端视图、用例与生成物随目录迁移；新增界面文案的品牌称谓与主线统一为「小原 Work」。需求基线合并双方在文档头部的确认信息并升版 V3.7.0。
+
+环境：macOS arm64，Node 24.22.3，验证对象为合并后的工作区源码与重建 `lib/` 产物（30 个生成文件）。
+
+| 命令与范围 | 结果与耗时 |
+|---|---|
+| `pnpm --filter @heluo/forge-plugin-skills-manager build`；`pnpm --filter @heluo/forge-plugin-skills-manager verify` | 通过：30 个生成物与源码逐字节一致，且与主线自动合并的结果一致；`tsc --noEmit` 零错误；包内 212/212 通过，约 23 秒 |
+| `node scripts/check-docs.mjs`、`node scripts/check-repo.mjs`、`node scripts/check-skills.mjs`、`node scripts/check-bundle-tarballs.mjs`、`git diff --check` | 全部通过 |
+| `node --test tests/skills-manager-iam.test.mjs tests/skills-manager-package.test.mjs tests/employee-skills-boundary.test.mjs tests/skills-standard.test.mjs` | 27/27 通过，约 4 秒 |
+| `pnpm test:unit` | 7395 项中 7354 通过、39 跳过、2 项失败，约 116 秒；失败为 `tests/stage-primary-runtime.test.mjs` 的两项，属本机 Homebrew Node 环境的既有失败，与本包无关 |
+| `node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-plugin-skills-manager` 与 `--entry @heluo/forge-enterprise-bundle`；`node scripts/verify-enterprise-bundle.mjs` | 两份中性制品均通过（37 与 146 个文件） |
+| `node packages/forge-plugin-skills-manager/scripts/verify-host.mjs <rc.5 CLI 入口> <技能管理器制品> <匹配底座制品>` | 12/12 通过，约 19 秒：配对离线安装与单行装配、认证路由、非法目标拒绝、下载中断回执、并发本地写入、重启恢复、停用与重载、底座 IAM 撤离与恢复、卸载保留用户数据 |
+| `pnpm --filter @heluo/forge-plugin-skills-manager test:compat <installed-dsh-dir>` | 2/2 通过（原生文件系统与对话查询工具在 rc.5 真实工具注册服务中的装配） |
+| `node scripts/dsh-version.mjs check`（合并后跟踪文件的干净导出） | 通过，无硬编码版本 |
+
+上一节所列 `test:compat` 与 `verify-host.mjs` 已在本节执行。2026-12-07 曾在 rc.5 调试宿主以真实 GitHub 公开仓库验证技能仓库的添加、刷新扫描、详情、安装与无变化预览（当时的目录与包名，代码路径与迁移后一致）；Gitee 与企业自建 Git 远端仍未验。其余未验项不变：真实模型的多轮工具调用、`userQuestions` 确认卡片在真实前端的渲染与点击、Windows 与银河麒麟及真实浏览器界面。
+
+环境注意：在旧布局上工作过的检出合并后，旧包目录只剩余被忽略的开发依赖，根目录的同仓包链接仍指向旧名。需重新执行 `pnpm install --frozen-lockfile --ignore-scripts` 与 `node scripts/link-workspace.mjs` 并清除这两类残留，否则 `check:repo` 报旧目录缺少 README，引用同仓包的根目录用例报找不到包。
+
+## 2026-12-08 对话内受控技能操作与 Git 仓库查询
+
+在分支 `feat/skills-git-repos`（基线 `main` 提交 `00e17b33`）按当前用户确认方案（A1 核心写操作闭环、A2 安装三选一确认卡片、A3 查询扩展至已订阅 Git 仓库本地扫描缓存）完成以下变更与离线验证：
+
+- **只读查询扩展（`query-tools.ts`、`local-ports.ts`、`index.ts`）**：`skills_search` 新增 `scope: "git"` 并纳入 `scope: "all"`，`skills_detail` 新增 `source: "git"`（`repoId` + 仓库内相对路径），仅读取已订阅 Git 仓库的本地扫描缓存，不触发隐式 `git` 网络拉取；修复本地条目投影不泄漏本机磁盘 `path`；更新工具描述与 `NEXT_STEPS` 指引受控确认操作工具。
+- **独立对话写操作轴（`action-tools.ts`、`host-types.ts`、`local-ports.ts`、`index.ts`）**：新增 `installActionTools` 并在 `installHttp` 前注册四个串行工具（`skills_install`、`skills_toggle`、`skills_uninstall`、`skills_update`）。内置 fail-closed `createConfirmGateway` 经 `ctx.get("userQuestions")` 发起确认（不把 `userQuestions` 写入必需 `inject`），支持子 Agent 追溯存活根会话（多根无法归属返回 `error.confirm.delegated`）、120 秒超时与取消清理；锁外预检通过后才弹确认卡，确认后在 `operations.enqueue` 内复核并落盘，写后触发 `providers.afterWrite()`。安装采用三选一确认卡且底层统一 `disabledOnInstall: true`（仅用户选「安装并启用」后启用，启用失败诚实返回 `enableWarning`）；卸载经 `installations.trashSkill` 移至回收站并拒绝外部只读源与符号链接；Git 更新先经 `previewRepositoryUpdate` 生成绑定指纹 `token` 与 `+ / ~ / -` 变更摘要并在确认卡提示本地修改备份，再经 `replaceRepositoryInstall` 校验同 `token` 替换。
+- **过程区工具行、回答下方胶囊与结构守卫（`query-tool-rows.ts`、`manager-navigation.ts`、`client.ts`、`scripts/structure.mjs`、`test/structure.test.mjs`）**：过程区与回答下方卡片扩展覆盖全部 6 个工具，新增写操作成功/取消/失败摘要及 `git` →「技能仓库」、`trash` →「回收站」胶囊导航；结构守卫将 `action-tools.ts` 纳入独立 Host 轴（八轴隔离）、强制 `installActionTools` 单一归属且早于 `installHttp`、禁止调用 `permanentlyDeleteTrash`/`createSkill`/`setRootPath`/`browseDirectories` 并强制存在 `confirm.ask(` 门禁，同时新增 3 项结构变异用例。
+
+环境：macOS arm64，Node 24.22.3，验证对象为分支 `feat/skills-git-repos` 工作区源码与重建 `lib/` 产物（30 个生成文件，新增 `lib/action-tools.js`）。
+
+| 命令与范围 | 结果与耗时 |
+|---|---|
+| `node packages/forge-plugin-skills-manager/scripts/build.mjs`；`node packages/forge-plugin-skills-manager/scripts/check-generated.mjs`；`packages/forge-plugin-skills-manager/node_modules/.bin/tsc -p packages/forge-plugin-skills-manager/tsconfig.json --noEmit` | 通过：30 个生成物与源码逐字节一致，`tsc --noEmit` 零错误 |
+| `node --test packages/forge-plugin-skills-manager/spec/action-tools.case.mjs packages/forge-plugin-skills-manager/spec/query-tools.case.mjs packages/forge-plugin-skills-manager/spec/query-tool-rows.case.mjs packages/forge-plugin-skills-manager/spec/query-row-entry.case.mjs` | 54/54 通过，2.91 秒（覆盖 Git 缓存查询、企业库三选一安装确认、Git 安装/启停/差异更新与本地修改备份回退/回收卸载、fail-closed 确认网关、子 Agent 路由、6 工具注册/冲突回滚/卸载、写操作工具行投影与 `git`/`trash` 胶囊导航） |
+| `node --test packages/forge-plugin-skills-manager/test/*.test.mjs`（覆盖全部 39 个 `spec/*.case.mjs`、`test/structure.test.mjs` 113 项、`test/build-output.test.mjs`、`test/git-*.test.mjs` 等全套包内测试） | 211/211 全部通过，0 失败，0 跳过，20.06 秒 |
+| `npm_config_cache=/tmp/npm-cache-forge node --test tests/skills-manager-iam.test.mjs tests/skills-manager-package.test.mjs tests/employee-skills-boundary.test.mjs` | 9/9 通过，4.30 秒（独立预置 TGZ 离线安装、底座精确版本校验与同 Host IAM 注入保持） |
+| `node scripts/check-docs.mjs`、`node scripts/check-repo.mjs`、`node scripts/check-skills.mjs`、`npm_config_cache=/tmp/npm-cache-forge node scripts/check-bundle-tarballs.mjs`、`git diff --check` | 全部通过（259 文档、2519 本地链接、13 个包、7 个技能文件、14 个包 459 个归档文件审计通过，工作区零空白/冲突标记） |
+| `node scripts/dsh-version.mjs check` | 仓库跟踪文件零告警；仅本机被忽略的 `.claude/settings.local.json` 存在 4 项既有告警 |
+
+未验项：本次验证基于隔离伪造 `userQuestions` 网关、本地 `git init --bare` 夹具与 React 替身渲染，尚未在真实 DSH 宿主中验证模型自主多轮工具调用、`userQuestions` 确认卡片实际前端渲染与点击交互、真实公网 GitHub / Gitee 与企业自建 Git 网络可达性，也尚未执行 `test:compat`、`verify-host.mjs` 及 Windows / 银河麒麟 / macOS 真实浏览器端 UI 人工验收。
+
+## 2026-12-07 GitHub / Gitee 技能仓库拉取（阶段一与阶段二）
+
+在分支 `feat/skills-git-repos`（基线 `main` 提交 `00e17b33`）实现从支持 HTTP/HTTPS 合法域名的公开 Git 仓库（如 GitHub、Gitee 及企业自建 Git）拉取技能的能力：
+
+- **Host 轴与 URL 准入（`git-url.ts`、`git-repos.ts`、`index.ts`、`http.ts`、`installations.ts`、`types.ts`、`local-ports.ts`）**：新增独立 Host 轴 `git-repos.ts` 与纯函数 URL 准入模块 `git-url.ts`，校验 `config.git`（未知键或超界配额均 fail closed 返回 `error.repo.config`），不维护主机白名单，支持 GitHub 简写 `owner/repo`、任意合法 DNS 域名的 HTTP/HTTPS URL（含可选端口）、Gitee/GitLab 多级组织路径及 `/tree/`、`/-/tree/`、`/blob/.../SKILL.md` 链接；拒绝 IPv4/IPv6 字面量、`localhost` / `*.localhost`、非法域名、本地路径、SSH/`file://`/`ext::`、嵌入凭据与选项注入。`defaultGitRunner` 以 `shell: false` 与加固参数（`protocol.ext.allow=never`、`protocol.file.allow=never`、`core.symlinks=false`、`submodule.recurse=false`、`lfs.fetchexclude=*`、`credential.helper=` 与非交互环境）运行本机 `git`，支持 partial clone + sparse-checkout → 浅克隆 → 完整拉取三级回退、磁盘空间预检、800 ms 目录体积看门狗与超时/取消进程树终止。`installations.ts` 扩展 `repositories.json` 校验、`data.installs` 的 `disabledOnInstall: true` 与回收站暂存回滚，提供订阅、刷新版本围栏、原子安装、回执核验、差异预览、备份原子替换/回退与单副本卸载，并在本地删除与恢复路径补齐 `data.installs` 来源保留。`http.ts` 注册 `/api/forge-skills-manager/repos*` 路由。
+- **客户端界面（`git-repos-ui.ts`、`git-repos-styles.ts`、`client.ts`、`client-types.ts`、`client-operations.ts`）**：顶层页签扩展为五项（全局技能 / 项目技能 / 发现技能 / 技能仓库 / 回收站），在全局/项目页「+ 添加」菜单增加「从技能仓库拉取…」快捷入口；复用 `SkillDocument` 安全 Markdown 渲染、`api-errors.ts` 统一错误与回执解码及目标选择器，完整覆盖空态/停用态、添加并自动扫描、管理仓库、安全详情、默认停用安装、响应中断核对回执，以及阶段二的审查更新差异、本地修改强确认复选框、备份回退与卸载确认。
+- **构建与结构守卫（`scripts/build.mjs`、`scripts/structure.mjs`、`test/structure.test.mjs`）**：将 `git-repos.ts` 纳入 Host 轴隔离与 `createGitRepoClient` 单一工厂归属，将 `git-repos-ui.ts` 与 `git-repos-styles.ts` 纳入客户端 §4 分层、禁用 `fetch`/浏览器存储/原始错误字段解包与公网聚合目录词条检查，并补齐 7 项对应变异测试。
+
+环境：macOS arm64，Node 24.22.3，验证对象为分支 `feat/skills-git-repos` 工作区源码与重建 `lib/` 产物（29 个生成文件）。
+
+| 命令与范围 | 结果与耗时 |
+|---|---|
+| `node packages/forge-plugin-skills-manager/scripts/build.mjs`；`node packages/forge-plugin-skills-manager/scripts/check-generated.mjs`；`packages/forge-plugin-skills-manager/node_modules/.bin/tsc -p packages/forge-plugin-skills-manager/tsconfig.json --noEmit` | 通过：29 个生成物与源码逐字节一致，`tsc --noEmit` 零错误 |
+| `node --test packages/forge-plugin-skills-manager/test/*.test.mjs`（含 `test/git-url.test.mjs`、`test/git-repos.test.mjs`、`test/git-installation.test.mjs`、`test/structure.test.mjs` 110 项、`test/build-output.test.mjs` 及 `test/regression.test.mjs` 覆盖全部 39 个 `spec/*.case.mjs`，含新增 `spec/git-repos-ui.case.mjs` 与更新后的 `spec/client-scope.case.mjs`、`spec/unified-filter-actions.case.mjs`） | 208/208 全部通过，0 失败，0 跳过，约 18.0 秒（含真实本地 `git init --bare` 仓库的阶段一+阶段二端到端 HTTP 生命周期、三级拉取回退、默认禁用与回收恢复、`file://` 协议硬拒绝及 React 渲染回归） |
+| `node --test tests/skills-manager-iam.test.mjs tests/skills-manager-package.test.mjs tests/employee-skills-boundary.test.mjs` | 9/9 通过，约 4.0 秒（预置 TGZ 离线安装与同 Host IAM 动态注入保持） |
+| `node scripts/check-docs.mjs`、`node scripts/check-repo.mjs`、`node scripts/check-skills.mjs`、`npm_config_cache=/tmp/npm-cache-forge node scripts/check-bundle-tarballs.mjs` | 全部通过（259 文档、2519 本地链接、13 个包、7 个技能文件、14 个包 458 个归档文件审计通过） |
+| `node scripts/dsh-version.mjs check` | 本次变更零告警；仅本机被忽略的 `.claude/settings.local.json` 存在 2 项既有告警 |
+
+未验项：本次验证基于本地隔离 `git init --bare` 夹具与 React 替身渲染，尚未在真实公网 GitHub / Gitee 与企业自建 Git 服务器上验证 HTTPS 代理、限流、超大仓库网络超时行为，也尚未执行 `test:compat`、`verify-host.mjs` 及 Windows / 银河麒麟 / macOS 真实浏览器端 UI 人工验收。
 
 ## 2026-12-04 匹配底座与真实 Host 探针
 

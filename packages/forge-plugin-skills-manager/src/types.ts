@@ -198,6 +198,17 @@ export interface RepositorySource {
     subdirectory: string;
     url?: string;
 }
+export interface GitRepoConfig {
+    enabled?: boolean;
+    binaryPath?: string;
+    timeoutMs?: number;
+    probeTimeoutMs?: number;
+    maxRepositoryBytes?: number;
+    maxTransientBytes?: number;
+}
+export interface GitRepoConfigSummary {
+    enabled: boolean;
+}
 export interface RepositorySkill extends Partial<TokenEstimates> {
     path: string;
     name: string;
@@ -206,6 +217,54 @@ export interface RepositorySkill extends Partial<TokenEstimates> {
     valid: boolean;
     documentHash: string;
     files?: FileDigest[];
+    issues?: Diagnostic[];
+}
+export interface RepositoryCopyView {
+    installedRoot: RepositoryRoot;
+    installedWorkspace?: string;
+    state: "installed" | "modified" | "update" | "pending" | "unavailable";
+    tracked: boolean;
+    updateAvailable: boolean;
+    canRollback: boolean;
+    canUninstall: boolean;
+}
+export interface RepositorySkillSummary extends Omit<RepositorySkill, "body"> {
+    status: "available" | "installed" | "update" | "conflict" | "invalid";
+    installations: RepositoryCopyView[];
+}
+export interface RepositoryListItem extends Omit<Repository, "skills"> {
+    skills: RepositorySkillSummary[];
+}
+export interface RepositoryListView {
+    enabled: boolean;
+    repositories: RepositoryListItem[];
+    warnings: Diagnostic[];
+}
+export interface RepositoryDetailView extends Omit<RepositorySkill, "files"> {
+    commit: string | null;
+    files: string[];
+    repo: {
+        id: string;
+        owner: string;
+        name: string;
+        ref: string;
+        subdirectory: string;
+        url?: string;
+    };
+    installations: RepositoryCopyView[];
+}
+export interface RepositoryFileChange {
+    path: string;
+    kind: "added" | "removed" | "modified";
+}
+export interface RepositoryPreviewResult {
+    token: string;
+    commit: string | null;
+    localModified: boolean;
+    changes: RepositoryFileChange[];
+    rollback: boolean;
+    name?: string;
+    repoLabel?: string;
 }
 export interface Repository extends RepositorySource {
     id: string;
@@ -235,6 +294,8 @@ export interface InstallRecord {
     root?: RepositoryRoot;
     /** 安装到已登记工作区时保存的项目根；缺省表示用户目录。更新、回滚、卸载都按它定位。 */
     workspace?: string;
+    /** Git 仓库安装默认禁用，恢复流程同样不得自动启用。 */
+    disabledOnInstall?: boolean;
     id: string;
     path: string;
     name: string;

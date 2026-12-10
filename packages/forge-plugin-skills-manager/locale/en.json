@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Skills Manager",
-    "description": "Load and manage local Agent Skills.",
+    "description": "Manage local Agent Skills, discover and pull from enterprise and Git skill repositories, and run confirmed skill actions in chat.",
     "detail": "docs/DETAIL.md"
   }
 }

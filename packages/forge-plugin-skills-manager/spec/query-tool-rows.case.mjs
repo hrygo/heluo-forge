@@ -254,7 +254,7 @@ const oneLocal = () => resultOf({ ok: true, scopes: [localScope([hit('weekly-rep
 test('入口渲染：技能本身是可点的胶囊（名称加来源），「打开技能管理」单独放在标题行', async t => {
   const entry = await mountEntry(t, [oneLocal()]);
   assert.deepEqual([appTitle(entry), text(entry.pills()[0]), entry.pills()[0].props['aria-label'], entry.pills()[0].props['data-state'], entry.pills()[0].props.title], ['技能管理', 'weekly-reportDSH', '在技能管理中查看 weekly-report', 'disabled', '在技能管理中查看 weekly-report']);
-  assert.ok(entry.body().includes('安装、启停和移除都在技能管理中操作'));
+  assert.ok(entry.body().includes('可在对话中确认执行安装、启停、更新或卸载'));
   assert.ok(entry.openButton(), '通用入口始终在标题行右端');
   await click(entry.pills()[0]);
   assert.deepEqual(entry.opened, [{ tab: 'local', name: 'weekly-report', source: 'dsh' }]);
@@ -291,7 +291,7 @@ test('入口渲染：只有查询失败时留提示与通用入口；面板打�
   assert.deepEqual([failed.pills().length, text(failed.openButton())], [0, '打开技能管理']);
 
   const closed = await mountEntry(t, [oneLocal()], { canOpen: false });
-  assert.deepEqual([buttons(closed.renderer).length, closed.entry.findAll(node => node.type === 'span' && node.props.className === 'dssm-qentry-skill').map(node => text(node)), closed.body().includes('入口在设置里的「技能管理」')], [0, ['weekly-reportDSH'], true]);
+  assert.deepEqual([buttons(closed.renderer).length, closed.entry.findAll(node => node.type === 'span' && node.props.className === 'dssm-qentry-skill').map(node => text(node)), closed.body().includes('从设置进入「技能管理」页面管理')], [0, ['weekly-reportDSH'], true]);
   const noHandler = await mountEntry(t, [oneLocal()], { openManager: undefined });
   assert.deepEqual([buttons(noHandler.renderer).length, noHandler.entry.findAll(node => node.type === 'span' && node.props.className === 'dssm-qentry-skill').length], [0, 1]);
 
@@ -330,13 +330,27 @@ test('装配：三处呈现各注册一次，入口可用性每次渲染时读�
   const h1 = host();
   const release = setupQueryToolViews(h1.ctx, { ns: 'skills-manager' });
   t.after(() => { release(); h1.restore(); });
-  assert.deepEqual(h1.injected.map(entry => entry.name), ['tool.call.toolview', 'tool.call.toolview', 'conversation.chat.turnTail']);
+  assert.deepEqual(h1.injected.map(entry => entry.name), [
+    'tool.call.toolview',
+    'tool.call.toolview',
+    'tool.call.toolview',
+    'tool.call.toolview',
+    'tool.call.toolview',
+    'tool.call.toolview',
+    'conversation.chat.turnTail',
+  ]);
   assert.equal(h1.registered.length, 0, '宿主声明槽位之前不注册');
   assert.equal(h1.definitions.length, 1, '会话引擎到位即登记节点定义，不依赖槽位');
   assert.equal(h1.definitions[0], queryTurnDefinition);
   declare(h1);
   assert.deepEqual(h1.registered.map(entry => [entry.options.name, entry.options.key ?? entry.options.id, entry.options.order ?? '']), [
-    ['tool.call.toolview', 'skills_search', ''], ['tool.call.toolview', 'skills_detail', ''], ['conversation.chat.turnTail', QUERY_TURN_KEY, 30],
+    ['tool.call.toolview', 'skills_search', ''],
+    ['tool.call.toolview', 'skills_detail', ''],
+    ['tool.call.toolview', 'skills_install', ''],
+    ['tool.call.toolview', 'skills_toggle', ''],
+    ['tool.call.toolview', 'skills_uninstall', ''],
+    ['tool.call.toolview', 'skills_update', ''],
+    ['conversation.chat.turnTail', QUERY_TURN_KEY, 30],
   ]);
 
   let available = false;
@@ -368,12 +382,12 @@ test('装配：撤销后释放全部注册，迟到的槽位声明不再注册�
   const h1 = host();
   const release = setupQueryToolViews(h1.ctx, { ns: 'ns' });
   declare(h1);
-  assert.equal(h1.registered.length, 3);
+  assert.equal(h1.registered.length, 7);
   release();
   assert.ok(h1.registered.every(entry => entry.disposed));
   assert.equal(host.definitionDisposed, true, '节点定义随呈现一起撤销');
   declare(h1);
-  assert.equal(h1.registered.length, 3, '撤销之后宿主才声明的槽位不再注册');
+  assert.equal(h1.registered.length, 7, '撤销之后宿主才声明的槽位不再注册');
   release();
   h1.restore();
 
@@ -382,7 +396,7 @@ test('装配：撤销后释放全部注册，迟到的槽位声明不再注册�
   const dispose = setupQueryToolViews(h2.ctx, { ns: 'ns' });
   t.after(() => { host.rejectRow = host.rejectTail = false; dispose(); h2.restore(); });
   declare(h2);
-  assert.deepEqual(h2.registered.map(entry => entry.options.key ?? entry.options.id), ['skills_search']);
+  assert.deepEqual(h2.registered.map(entry => entry.options.key ?? entry.options.id), ['skills_search', 'skills_install', 'skills_toggle', 'skills_uninstall', 'skills_update']);
   assert.equal(h2.definitions.length, 1);
   host.rejectRow = host.rejectTail = false;
   assert.equal(h2.warnings.length, 2);
@@ -394,7 +408,7 @@ test('装配：撤销后释放全部注册，迟到的槽位声明不再注册�
   t.after(() => { host.noEngine = false; disposeThird(); h3.restore(); });
   declare(h3);
   assert.equal(h3.definitions.length, 0);
-  assert.equal(h3.registered.length, 3, '会话引擎缺席只少了入口的数据来源，三处呈现照常注册');
+  assert.equal(h3.registered.length, 7, '会话引擎缺席只少了入口的数据来源，七处呈现照常注册');
 
   for (const partial of [{ locale: { bind: () => () => '' } }, { locale: { bind: () => () => '' }, slots: { register() {} } }]) {
     assert.doesNotThrow(() => setupQueryToolViews(partial, { ns: 'ns' })());
@@ -547,4 +561,53 @@ test('节点定义忽略无效 turn 事件，无技能查询结果的轮次不�
   assert.equal(disposed, 1, 'uiConversation 重启时清理旧节点定义');
   release();
   assert.equal(disposed, 1, '外层释放不重复注销已释放的句柄');
+});
+
+test('写操作工具行投影（成功/取消/失败）与 git/trash 胶囊导航规划', async t => {
+  const running = queryRowModel('skills_install', 'start', { argsRaw: '{"name":"example-skill"}' }, zh);
+  assert.equal(running.state, 'running');
+  assert.equal(running.title, '安装技能「example-skill」');
+  assert.equal(running.status, '等待确认或执行中');
+
+  const ok = queryRowModel('skills_install', 'result', {
+    meta: { kind: 'action', action: 'install', status: 'succeeded', name: 'example-skill', where: 'local', source: 'dsh', label: '全局技能', enabled: true, detail: '已安装并启用技能「example-skill」' },
+  }, zh);
+  assert.equal(ok.state, 'ok');
+  assert.equal(ok.summary, '已安装并启用技能「example-skill」');
+
+  const cancelled = queryRowModel('skills_uninstall', 'result', {
+    meta: { kind: 'action', action: 'uninstall', status: 'cancelled', name: 'demo', reason: 'error.confirm.denied', detail: '用户已取消' },
+  }, zh);
+  assert.equal(cancelled.state, 'ok');
+  assert.equal(cancelled.summary, '已取消');
+
+  const failed = queryRowModel('skills_update', 'result', {
+    meta: { kind: 'action', action: 'update', status: 'failed', name: 'demo', reason: 'error.repo.invalid', detail: '本地文件已变化' },
+  }, zh);
+  assert.equal(failed.state, 'error');
+  assert.equal(failed.detail, '本地文件已变化');
+
+  // B7: skills_update 回退动作显示回退专属标题（中英文及无技能名回退）
+  const rollbackStartZh = queryRowModel('skills_update', 'start', { argsRaw: '{"action":"rollback","name":"demo"}' }, zh);
+  assert.equal(rollbackStartZh.title, '回退技能「demo」');
+  const rollbackStartEn = queryRowModel('skills_update', 'start', { argsRaw: '{"action":"rollback","name":"demo"}' }, en);
+  assert.equal(rollbackStartEn.title, 'Rollback skill “demo”');
+  const rollbackBareZh = queryRowModel('skills_update', 'start', { argsRaw: '{"action":"rollback"}' }, zh);
+  assert.equal(rollbackBareZh.title, '回退技能');
+  const rollbackResultZh = queryRowModel('skills_update', 'result', {
+    meta: { kind: 'action', action: 'rollback', status: 'succeeded', name: 'demo', detail: '已回退到上一版本' },
+  }, zh);
+  assert.equal(rollbackResultZh.title, '回退技能「demo」');
+
+  // 胶囊点击：git -> git-repos，trash -> trash
+  const entry = await mountEntry(t, [
+    { callId: 'c1', tool: 'skills_search', args: {}, isError: false, meta: { kind: 'search', query: '', total: 1, items: [{ name: 'git-reviewer', label: 'corp/repo', where: 'git', repoId: 'r1', path: 'skills/r', state: null }], failed: [] } },
+    { callId: 'c2', tool: 'skills_uninstall', args: {}, isError: false, meta: { kind: 'action', action: 'uninstall', status: 'succeeded', name: 'old-skill', where: 'trash', detail: '已移入回收站' } },
+  ]);
+  assert.equal(entry.pills().length, 2);
+  await click(entry.pills()[0]);
+  await click(entry.pills()[1]);
+  assert.deepEqual(entry.opened, [{ tab: 'git', name: 'git-reviewer' }, { tab: 'trash', name: 'old-skill' }]);
+  assert.deepEqual(navigationPlan({ seq: 8, target: { tab: 'git', name: 'git-reviewer' } }), { tab: 'git-repos' });
+  assert.deepEqual(navigationPlan({ seq: 9, target: { tab: 'trash', name: 'old-skill' } }), { tab: 'trash' });
 });

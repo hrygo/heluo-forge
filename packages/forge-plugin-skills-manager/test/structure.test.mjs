@@ -22,6 +22,9 @@ test('plugin structure: thin assembly, injected axes, one client bundle and owne
   assert.doesNotMatch(files['index.ts'], /tools\.register|create_skill/);
   // 对话查询必须保持只读：工具轴不得引用任何本地写入口（轴 import 禁令之外的第二道判据）。
   assert.doesNotMatch(files['query-tools.ts'], /create_skill|setSkillEnabled|setSourceEnabled|importSkill|createSkill|deleteSkill|restoreTrash|assignSkillCategory|setSkillNote/);
+  // 对话受控写轴不得包含永久删除、任意创建或修改来源根路径，且必须经由确认网关。
+  assert.doesNotMatch(files['action-tools.ts'], /permanentlyDeleteTrash|createSkill|create_skill|setRootPath|browseDirectories/);
+  assert.match(files['action-tools.ts'], /confirm\.ask\(/);
 });
 
 for (const [title, file, mutate, expected] of [
@@ -35,6 +38,13 @@ for (const [title, file, mutate, expected] of [
   }],
   ['query tools import the local axis', 'query-tools.ts', text => text + '\nimport { setSkillEnabled } from "./core.js";'],
   ['query tools installed outside the entry', 'http.ts', text => text + '\nimport { installQueryTools } from "./query-tools.js"; installQueryTools(ctx, {});'],
+  ['action tools import the local axis', 'action-tools.ts', text => text + '\nimport { setSkillEnabled } from "./core.js";'],
+  ['action tools installed outside the entry', 'http.ts', text => text + '\nimport { installActionTools } from "./action-tools.js"; installActionTools(ctx, {});'],
+  ['routes installed before action tools', 'index.ts', text => {
+    const actions = text.match(/ installActionTools\(ctx,[^\n]*\n/)[0];
+    const http = text.match(/ installHttp\(ctx,[^\n]*\n/)[0];
+    return text.replace(http, '@@HTTP@@').replace(actions, http).replace('@@HTTP@@', actions);
+  }],
   ['manager navigation state declared in the pure section', 'client.ts', text => text.replace('const managerNavigation = createManagerNavigation();', '').replace('/*! §2', 'const managerNavigation = createManagerNavigation();\n/*! §2'), /client symbol managerNavigation outside its section/],
   ['pure section plans navigation', 'client.ts', text => text.replace('/*! §2', 'var plannedOnce = navigationPlan(null);\n/*! §2'), /client layer §1 .* §3 navigationPlan/],
   ['pure section expands groups', 'client.ts', text => text.replace('/*! §2', 'var keysOnce = locateExpansionKeys("user", "", "", "", []);\n/*! §2'), /client layer §1 .* §3 locateExpansionKeys/],
@@ -48,6 +58,13 @@ for (const [title, file, mutate, expected] of [
   ['state transition inside assembly', 'index.ts', text => text.replace(' installHttp(ctx,', ' local.setEntryLocation("sidebar");\n installHttp(ctx,')],
   ['axis import', 'providers.ts', text => text + '\nimport { state } from "./core.js";'],
   ['axis parser shortcut', 'nacos.ts', text => text + '\nimport { parseSkillDoc } from "./core.js";'],
+  ['git repos axis imports local axis', 'git-repos.ts', text => text + '\nimport { state } from "./core.js";'],
+  ['git repos factory called outside entry', 'http.ts', text => text + '\nimport { createGitRepoClient } from "./git-repos.js"; createGitRepoClient({});', /factory createGitRepoClient belongs to index.ts/],
+  ['git repos UI raw error decode', 'git-repos-ui.ts', text => text + '\nfunction decodeGit(error:any){return error.code||error.error}', /raw API failure read outside/],
+  ['git repos UI direct fetch', 'git-repos-ui.ts', text => text + '\nconst bypass = fetch;'],
+  ['git repos UI client persistence', 'git-repos-ui.ts', text => text + '\nsessionStorage.setItem("repo", "1");'],
+  ['git repos UI public catalog', 'git-repos-ui.ts', text => text + '\nconst endpoint = "https://skills.sh";'],
+  ['git repos styles owns network', 'git-repos-styles.ts', text => text + '\nfetch("/private");'],
   ['previously missed pure IO helper in actual client', 'client.ts', text => text.replace('/*! §2', 'function pureAgain() { const send = callApi; return send("/state"); }\n/*! §2'), /client layer §1.*§2 callApi/],
   ['previously missed decoder in actual Nacos view', 'nacos-ui.ts', text => text + '\nfunction decodeAgain(error:any){return error.code||error.error}', /raw API failure read outside/],
   ['previously missed duplicate owner in actual Nacos axis', 'nacos.ts', text => text + '\nimport {createInstallOperations} from "./install-operations.js"; const duplicate = createInstallOperations();', /factory createInstallOperations belongs to index.ts/],
@@ -82,7 +99,7 @@ function fixture() {
   return {
     'index.ts': 'export function apply() {}',
     'core.ts': 'import { createManagerStateStore } from "./manager-state.js"; const managerState = createManagerStateStore();',
-    'installations.ts': '', 'nacos.ts': '', 'providers.ts': '', 'http.ts': '',
+    'installations.ts': '', 'nacos.ts': '', 'git-repos.ts': '', 'providers.ts': '', 'http.ts': '', 'action-tools.ts': '',
     'manager-state.ts': 'export function createManagerStateStore() { return { update() {} }; }',
     'install-operations.ts': 'export function createInstallOperations() { return { enqueue() {} }; } export const operationLimit = 32;',
     'client-operations.ts': 'export function createClientOperations(send) { return { request: send }; }',
@@ -93,6 +110,8 @@ function fixture() {
       export function decodeOperationOutcome(payload) { const details = readApiFailure(payload); return { details }; }`,
     'nacos-ui.ts': 'export function createNacosUI() { return {}; }',
     'nacos-detail.ts': '', 'nacos-styles.ts': '',
+    'git-repos-ui.ts': 'export function createGitReposUI() { return {}; }',
+    'git-repos-styles.ts': '',
     'client.ts': `import { normalizeApiFailure } from "./api-errors.js";
       import { createClientOperations } from "./client-operations.js";
       import { createNacosUI } from "./nacos-ui.js";

@@ -32,8 +32,40 @@ interface Sessions {
 }
 /** 一次工具调用的身份：发起调用的 Agent 以会话为标识，取消信号由调用方持有。 */
 export interface ToolRun {
-    agent?: { id?: unknown; ctx?: unknown };
+    agent?: {
+        id?: unknown;
+        kind?: unknown;
+        origin?: unknown;
+        ctx?: unknown;
+        session?: {
+            header?: {
+                origin?: unknown;
+                parentSession?: unknown;
+            };
+        };
+    };
     signal: AbortSignal;
+}
+export interface UserQuestionOption {
+    label: string;
+    description?: string;
+}
+export interface UserQuestion {
+    id: string;
+    header?: string;
+    question: string;
+    detail?: string;
+    options: readonly UserQuestionOption[];
+}
+export interface UserQuestionAnswer {
+    answers?: readonly {
+        id?: unknown;
+        selected?: unknown;
+        custom?: unknown;
+    }[];
+}
+export interface UserQuestionsService {
+    ask: (input: { questions: readonly UserQuestion[]; agent: unknown; signal?: AbortSignal }) => Promise<UserQuestionAnswer>;
 }
 /** 宿主工具注册的最小契约；参数、输出与展示的完整形状由宿主工具文档约定。 */
 export interface ToolDefinition {
@@ -66,7 +98,10 @@ interface Services {
     tools: Tools;
     agents: {
         list: () => Agent[];
+        roots?: () => Agent[];
+        get?: (id: string) => Agent | undefined;
     };
+    userQuestions?: UserQuestionsService;
     agentPresets?: {
         composedPreset?: (agentCtx: unknown) => unknown;
     };

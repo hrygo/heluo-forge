@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "技能管理",
-    "description": "加载并管理本机 Agent 技能。",
-    "detail": "README.md"
+    "description": "集中管理本机 Agent 技能，支持企业技能库、Git 技能仓库拉取与对话内受控技能操作。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }

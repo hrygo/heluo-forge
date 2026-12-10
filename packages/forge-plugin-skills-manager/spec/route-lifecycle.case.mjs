@@ -46,7 +46,15 @@ try {
   await fiber.await();
   assert.ok(fetchRoutes.size > 0, "启动后成功注册所有 Fetch 路由");
   const initialSize = fetchRoutes.size;
-  assert.deepEqual(toolNames(), ["skills_detail", "skills_search"], "启动后注册两个只读查询工具");
+  const expectedTools = [
+    "skills_detail",
+    "skills_install",
+    "skills_search",
+    "skills_toggle",
+    "skills_uninstall",
+    "skills_update",
+  ];
+  assert.deepEqual(toolNames(), expectedTools, "启动后注册两个只读查询工具与四个受控写操作工具");
   assert.deepEqual(fetchRoutes.get(`${prefix}/operation-status`).methods, ["GET", "HEAD"]);
   let previous = fetchRoutes.get(`${prefix}/state`);
   let previousTool = toolRegistry.get("skills_search");
@@ -56,14 +64,14 @@ try {
     assert.equal(fetchRoutes.size, initialSize);
     assert.notEqual(fetchRoutes.get(`${prefix}/state`), previous, "restart installs a fresh handler");
     previous = fetchRoutes.get(`${prefix}/state`);
-    assert.deepEqual(toolNames(), ["skills_detail", "skills_search"], "restart keeps exactly the two query tools");
+    assert.deepEqual(toolNames(), expectedTools, "restart keeps exactly the six chat tools");
     assert.notEqual(toolRegistry.get("skills_search"), previousTool, "restart registers a fresh tool definition");
     previousTool = toolRegistry.get("skills_search");
   }
   await fiber.dispose();
   await fiber.await();
   assert.equal(fetchRoutes.size, 0, "unload releases all Fetch routes");
-  assert.equal(toolRegistry.size, 0, "unload releases both query tools");
+  assert.equal(toolRegistry.size, 0, "unload releases all six chat tools");
 
   // A later startup error must also release an already registered main route.
   const failing = ctx.plugin({
@@ -89,7 +97,7 @@ try {
   releaseForeign();
 
   // A tool-name collision rejects the whole plugin and leaves no half-registered tool behind.
-  for (const name of ["skills_search", "skills_detail"]) {
+  for (const name of ["skills_search", "skills_detail", "skills_install", "skills_toggle", "skills_uninstall", "skills_update"]) {
     const foreignTool = { name, description: "foreign", parameters: {}, output: {}, execute: async () => ({}) };
     const releaseForeignTool = tools.register(foreignTool);
     const toolConflict = ctx.plugin(plugin);

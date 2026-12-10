@@ -215,10 +215,11 @@ test("addMenuOptions 真实 Menu items 动作序列与结构规范", () => {
   // 严格从真实 Menu 的 items 数组断言动作 id 与文本
   assert.deepEqual(
     menu.props.items.map((it) => it.id),
-    ["create", "import", "root-path"],
-    "加号菜单必须精确收纳新建技能、导入技能与来源目录三个动作",
+    ["create", "import", "git-repos", "root-path"],
+    "加号菜单必须精确收纳新建技能、导入技能、技能仓库与来源目录四个动作",
   );
   assert.equal(menu.props.items[0].label, t("btn.create") + "…");
   assert.equal(menu.props.items[1].label, t("import.global") + "…");
-  assert.equal(menu.props.items[2].label, t("rootPath.manage") + "…");
+  assert.equal(menu.props.items[2].label, t("gitRepos.addMenu") + "…");
+  assert.equal(menu.props.items[3].label, t("rootPath.manage") + "…");
 });

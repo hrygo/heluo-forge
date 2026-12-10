@@ -198,7 +198,14 @@ try {
   // 1. 本地技能：回答下方的入口 → 开面板 → 全局页签，列表不筛选，目标行被标记定位
   {
     const app = boot();
-    assert.deepEqual([...app.registered.keys()].filter(key => key.startsWith("tool.call.toolview:")), ["tool.call.toolview:skills_search", "tool.call.toolview:skills_detail"]);
+    assert.deepEqual([...app.registered.keys()].filter(key => key.startsWith("tool.call.toolview:")), [
+      "tool.call.toolview:skills_search",
+      "tool.call.toolview:skills_detail",
+      "tool.call.toolview:skills_install",
+      "tool.call.toolview:skills_toggle",
+      "tool.call.toolview:skills_uninstall",
+      "tool.call.toolview:skills_update",
+    ]);
     assert.ok(app.registered.has(`conversation.chat.turnTail:${KEY}`), "回答下方登记了入口");
     await tick();
     await app.settle();
