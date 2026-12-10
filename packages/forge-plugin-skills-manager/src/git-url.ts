@@ -169,15 +169,6 @@ function extractBlobSubdirectory(rawRest: string): { ref: string; subdirectory: 
   throw failure("文件链接仅支持指向 SKILL.md，请改为仓库地址或技能目录链接");
 }
 
-function decodeSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch (caught) {
-    if (caught instanceof URIError) throw failure("仓库路径编码无效");
-    throw caught;
-  }
-}
-
 export function computeRepoId(source: RepositorySource): string {
   return createHash("sha256").update(JSON.stringify(source)).digest("hex").slice(0, 24);
 }
@@ -191,6 +182,7 @@ export function parseGitRepoUrl(input: RepositoryInput = {}): AdmittedGitRepo {
     throw failure("仓库分支和子目录必须是字符串");
   }
   const raw = typeof input.url === "string" ? input.url.trim() : "";
+  // 显式禁用百分号编码（%），防止编码绕过路径/主机校验；因此下文路径段不再调用 decodeURIComponent。
   if (!raw || raw.length > 2048 || /[%?#\s\x00-\x1f]/.test(raw) || /\\/.test(raw)) {
     throw failure("仓库地址无效");
   }
@@ -258,10 +250,10 @@ export function parseGitRepoUrl(input: RepositoryInput = {}): AdmittedGitRepo {
     let extractedSubdir = "";
     if (parts.length > 2) {
       if (parts[2] === "tree" && parts[3]) {
-        extractedRef = decodeSegment(parts[3]);
-        extractedSubdir = parts.slice(4).map(decodeSegment).join("/");
+        extractedRef = parts[3];
+        extractedSubdir = parts.slice(4).join("/");
       } else if (parts[2] === "blob" && parts[3]) {
-        const extracted = extractBlobSubdirectory(parts.slice(3).map(decodeSegment).join("/"));
+        const extracted = extractBlobSubdirectory(parts.slice(3).join("/"));
         extractedRef = extracted.ref;
         extractedSubdir = extracted.subdirectory;
       } else {
@@ -301,16 +293,16 @@ export function parseGitRepoUrl(input: RepositoryInput = {}): AdmittedGitRepo {
       targetPath = targetPath.slice(0, idx);
       if (!rest) throw failure("仓库分支或目录链接不完整");
       if (isBlob) {
-        const extracted = extractBlobSubdirectory(rest.split("/").map(decodeSegment).join("/"));
+        const extracted = extractBlobSubdirectory(rest);
         extractedRef = extracted.ref;
         extractedSubdir = extracted.subdirectory;
       } else {
         const slash = rest.indexOf("/");
         if (slash !== -1) {
-          extractedRef = decodeSegment(rest.slice(0, slash));
-          extractedSubdir = rest.slice(slash + 1).split("/").map(decodeSegment).join("/");
+          extractedRef = rest.slice(0, slash);
+          extractedSubdir = rest.slice(slash + 1);
         } else {
-          extractedRef = decodeSegment(rest);
+          extractedRef = rest;
         }
       }
       break;
@@ -318,7 +310,7 @@ export function parseGitRepoUrl(input: RepositoryInput = {}): AdmittedGitRepo {
   }
 
   const cleanPath = targetPath.replace(/^\/+|\/+$/g, "");
-  const segments = cleanPath ? cleanPath.split("/").map(decodeSegment) : [];
+  const segments = cleanPath ? cleanPath.split("/") : [];
   if (segments.length < 2) {
     throw failure("仓库地址必须包含组织/用户名与仓库名");
   }

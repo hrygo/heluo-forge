@@ -308,7 +308,7 @@ function buildQueryTools(ports, context) {
     if (!ports.git) {
       return { scope: GIT, ok: false, reason: "error.repo.disabled", detail: "\u6280\u80FD\u4ED3\u5E93\u67E5\u8BE2\u672A\u542F\u7528" };
     }
-    const listed = await ports.git.listRepositories();
+    const listed = await ports.git.listRepositories({ recover: false });
     throwIfAborted(exec.signal);
     const hits = [];
     for (const repo of listed.repositories) {
@@ -414,7 +414,7 @@ function buildQueryTools(ports, context) {
   async function detailGit(args, exec) {
     throwIfAborted(exec.signal);
     if (!ports.git) return { ok: false, reason: "error.repo.disabled", detail: "\u6280\u80FD\u4ED3\u5E93\u67E5\u8BE2\u672A\u542F\u7528" };
-    const detail2 = await ports.git.repositoryDetail(args.repoId, args.path);
+    const detail2 = await ports.git.repositoryDetail(args.repoId, args.path, { recover: false });
     throwIfAborted(exec.signal);
     return {
       ok: true,

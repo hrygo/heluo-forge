@@ -6,6 +6,7 @@ import { clientModule } from './fixtures/client-module.mjs';
 
 const {
   createGitReposUI,
+  createClientOperations,
   gitReposLocales,
   defaultDestination,
   destinationPayload,
@@ -48,6 +49,7 @@ async function harness(t, initial = {}) {
   const options = {
     enabled: true,
     repositories: [],
+    workspaces: [{ name: 'DemoProj', path: '/proj', available: true, registeredPaths: ['/proj'], skillCount: 0 }],
     holdInstall: false,
     failTransport: false,
     outcome: { state: 'pending' },
@@ -63,6 +65,7 @@ async function harness(t, initial = {}) {
   let refreshed = 0;
   let renderer;
   let openAddRef;
+  let setPendingMutationRef;
 
   const api = async (path, init = {}) => {
     calls.push({ path, init });
@@ -129,7 +132,7 @@ async function harness(t, initial = {}) {
       };
     }
     if (path === '/workspaces') {
-      return { items: [{ name: 'DemoProj', path: '/proj', available: true, registeredPaths: ['/proj'], skillCount: 0 }] };
+      return { items: structuredClone(options.workspaces) };
     }
     if (path === '/state') {
       return { roots: [{ key: 'dsh', path: '/workspace/skills', mutable: true }] };
@@ -162,6 +165,7 @@ async function harness(t, initial = {}) {
       return { name: skill.name, root: '/workspace/skills' };
     }
     if (path === '/repos/preview') {
+      if (typeof options.previewHandler === 'function') return options.previewHandler(init);
       const body = JSON.parse(init.body);
       return { ...options.previewResponse, rollback: body.rollback === true };
     }
@@ -170,6 +174,17 @@ async function harness(t, initial = {}) {
     }
     if (path === '/repos/uninstall') {
       return { ok: true };
+    }
+    if (path === '/repos/clear-pending') {
+      if (typeof options.clearPendingHandler === 'function') return options.clearPendingHandler(init);
+      const body = JSON.parse(init.body);
+      const repo = options.repositories.find((r) => r.id === body.id);
+      const skill = repo?.skills.find((s) => s.path === body.path);
+      if (skill) {
+        skill.installations = skill.installations.filter((c) => c.state !== 'pending');
+        skill.status = skill.installations.length ? skill.installations[0].state : 'available';
+      }
+      return { cleared: true };
     }
     if (path === '/repos/remove') {
       const body = JSON.parse(init.body);
@@ -210,8 +225,11 @@ async function harness(t, initial = {}) {
   });
 
   function App() {
+    const [pendingMutation, setPendingMutation] = React.useState(false);
+    setPendingMutationRef = setPendingMutation;
     const ui = useUI({
       active: true,
+      pendingMutation,
       t: translate,
       onInstalled: async () => {
         refreshed++;
@@ -259,6 +277,7 @@ async function harness(t, initial = {}) {
       return refreshed;
     },
     openAdd: () => event(() => openAddRef()),
+    setPendingMutation: (value) => event(() => setPendingMutationRef(value)),
     click: (label) =>
       event(() => {
         const node = button(label);
@@ -418,4 +437,212 @@ test('Phase 2：审查更新差异、本地修改强确认门禁、回退与卸�
     .at(-1);
   await ui.event(() => confirmUninstallBtn.props.onClick());
   assert.ok(ui.calls.some((c) => c.path === '/repos/uninstall'));
+});
+
+test('review regressions: modified status filter matches copy.state, stale preview ignored, and error/status locales complete', async (t) => {
+  // 1) Error & status locale keys match backend codes
+  for (const locale of [gitReposLocales.zh, gitReposLocales.en]) {
+    assert.ok(locale['error.repo.disk']);
+    assert.ok(locale['error.repo.duplicate']);
+    assert.ok(locale['gitRepos.status.pending']);
+  }
+
+  // 2) Backend sends skill.status="installed" with copy.state="modified": modified filter must match!
+  const firstPreview = deferred();
+  const secondPreview = deferred();
+  let previewCount = 0;
+  const ui = await harness(t, {
+    previewHandler: () => (++previewCount === 1 ? firstPreview.promise : secondPreview.promise),
+    repositories: [
+      {
+        id: 'repo-1',
+        url: 'https://github.com/corp-org/skills-repo',
+        owner: 'corp-org',
+        name: 'skills-repo',
+        ref: 'main',
+        subdirectory: '',
+        commit: '2222222222222222222222222222222222222222',
+        refreshedAt: '2026-12-09T00:00:00Z',
+        error: null,
+        skills: [
+          {
+            path: 'skills/mod',
+            name: 'modified-skill',
+            description: 'Locally edited skill',
+            valid: true,
+            documentHash: 'a'.repeat(64),
+            status: 'installed',
+            installations: [
+              {
+                installedRoot: 'dsh',
+                state: 'modified',
+                tracked: true,
+                updateAvailable: true,
+                canRollback: true,
+                canUninstall: true,
+              },
+            ],
+          },
+          {
+            path: 'skills/clean',
+            name: 'clean-skill',
+            description: 'Unmodified skill',
+            valid: true,
+            documentHash: 'b'.repeat(64),
+            status: 'installed',
+            installations: [
+              {
+                installedRoot: 'dsh',
+                state: 'installed',
+                tracked: true,
+                updateAvailable: false,
+                canRollback: false,
+                canUninstall: true,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  // Select "modified" in the status filter SourceSelect
+  const selects = ui.renderer.root.findAllByType('select');
+  const statusSelect = selects.find((node) => node.props['aria-label'] === '全部状态');
+  assert.ok(statusSelect);
+  await ui.event(() => statusSelect.props.onChange({ target: { value: 'modified' } }));
+  assert.ok(ui.body().includes('modified-skill'));
+  assert.equal(ui.body().includes('clean-skill'), false);
+
+  // 3) Stale preview response from closed modal must NOT overwrite newly opened rollback preview
+  await ui.click('审查更新');
+  await ui.click('取消');
+  await ui.click('回退上一版');
+  await ui.event(async () => {
+    secondPreview.resolve({
+      token: 'tok-rollback',
+      commit: '1111111111111111111111111111111111111111',
+      localModified: false,
+      changes: [{ path: 'FRESH.md', kind: 'modified' }],
+      rollback: true,
+    });
+    await tick();
+  });
+  await ui.event(async () => {
+    firstPreview.resolve({
+      token: 'tok-stale',
+      commit: '9999999999999999999999999999999999999999',
+      localModified: true,
+      changes: [{ path: 'STALE.md', kind: 'added' }],
+      rollback: false,
+    });
+    await tick();
+  });
+  assert.ok(ui.body().includes('FRESH.md'));
+  assert.equal(ui.body().includes('STALE.md'), false);
+});
+
+test('二轮审查回归：子目录工作区映射、清除待确认状态、取消 /repos/add 不锁队列与 pendingMutation 关闭弹窗', async (t) => {
+  // A2 + B2: installedWorkspace 为项目根 /mono，登记工作区为子目录 /mono/packages/app
+  const ui = await harness(t, {
+    workspaces: [
+      { name: 'AppSub', path: '/mono/packages/app', projectRoot: '/mono', available: true, registeredPaths: ['/mono/packages/app'], skillCount: 1 },
+    ],
+    repositories: [
+      {
+        id: 'repo-1',
+        url: 'https://github.com/corp-org/skills-repo',
+        owner: 'corp-org',
+        name: 'skills-repo',
+        ref: 'main',
+        subdirectory: '',
+        commit: '2222222222222222222222222222222222222222',
+        refreshedAt: '2026-12-10T00:00:00Z',
+        error: null,
+        skills: [
+          {
+            path: 'skills/demo',
+            name: 'demo-skill',
+            description: 'Subdir project skill',
+            valid: true,
+            documentHash: 'a'.repeat(64),
+            status: 'update',
+            installations: [
+              {
+                installedRoot: 'dsh',
+                installedWorkspace: '/mono',
+                state: 'update',
+                tracked: true,
+                updateAvailable: true,
+                canRollback: true,
+                canUninstall: true,
+              },
+            ],
+          },
+          {
+            path: 'skills/stuck',
+            name: 'stuck-skill',
+            description: 'Pending install copy',
+            valid: true,
+            documentHash: 'c'.repeat(64),
+            status: 'pending',
+            installations: [
+              {
+                installedRoot: 'dsh',
+                installedWorkspace: '/mono',
+                state: 'pending',
+                tracked: true,
+                updateAvailable: false,
+                canRollback: false,
+                canUninstall: false,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  // A2: 审查更新、确认更新与卸载都应发送登记路径 /mono/packages/app
+  await ui.click('审查更新');
+  const previewCall = ui.calls.find((c) => c.path === '/repos/preview');
+  assert.equal(JSON.parse(previewCall.init.body).workspace, '/mono/packages/app');
+
+  // B2: pendingMutation 变为 true 时自动关闭已打开的审查弹窗，避免遮挡待确认横幅
+  await ui.setPendingMutation(true);
+  assert.equal(ui.body().includes('审查更新：demo-skill'), false);
+  await ui.setPendingMutation(false);
+
+  await ui.click('审查更新');
+  await ui.click('确认更新');
+  const updateCall = ui.calls.find((c) => c.path === '/repos/update');
+  assert.equal(JSON.parse(updateCall.init.body).workspace, '/mono/packages/app');
+
+  await ui.click('卸载');
+  const confirmUninstallBtn = ui.renderer.root.findAllByType('button').filter((node) => text(node) === '卸载').at(-1);
+  await ui.event(() => confirmUninstallBtn.props.onClick());
+  const uninstallCall = ui.calls.find((c) => c.path === '/repos/uninstall');
+  assert.equal(JSON.parse(uninstallCall.init.body).workspace, '/mono/packages/app');
+
+  // A6 (Option A): 待确认副本显示「清除待确认状态」按钮并发送映射后的登记路径
+  assert.ok(ui.button('清除待确认状态'));
+  await ui.click('清除待确认状态');
+  const clearCall = ui.calls.find((c) => c.path === '/repos/clear-pending');
+  assert.ok(clearCall);
+  assert.equal(JSON.parse(clearCall.init.body).workspace, '/mono/packages/app');
+  assert.ok(ui.body().includes('已清除未完成的安装记录，现在可以重新安装。'));
+
+  // B2: client-operations 放行 /repos/add，中止后不会把队列锁死在 pending 态
+  const ops = createClientOperations(async (path) => {
+    if (path === '/repos/add') {
+      const err = new Error('The operation was aborted.');
+      err.name = 'AbortError';
+      throw err;
+    }
+    return { id: 'repo-1' };
+  });
+  await assert.rejects(() => ops.request('/repos/add', { method: 'POST', body: '{}' }), { name: 'AbortError' });
+  assert.equal(ops.getSnapshot(), null, '中止 /repos/add 不得锁死 clientMutations');
+  const removed = await ops.request('/repos/remove', { method: 'POST', body: '{"id":"repo-1"}' });
+  assert.deepEqual(removed, { id: 'repo-1' });
 });

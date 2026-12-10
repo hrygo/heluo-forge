@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGitRepoClient, defaultGitRunner, skillCheckoutPatterns } from '../lib/git-repos.js';
@@ -220,6 +220,203 @@ test('createGitRepoClient: enforces repository quota and abort cancellation clea
     });
     await assert.rejects(() => noGitClient.probe(admitted.cloneUrl), { code: 'error.repo.noGit' });
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('createGitRepoClient: falls back cleanly when legacy git lacks sparse-checkout and surfaces tier-3 timeout', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'forge-git-legacy-sparse-'));
+  try {
+    const { bareDir, commit } = await createBareSkillRepo(root, {
+      'skills/alpha/SKILL.md': '---\nname: alpha-legacy\ndescription: Works without sparse-checkout\n---\n\nBody',
+    });
+    const managerHome = join(root, 'manager');
+    const remoteUrl = 'https://git.corp.example/team/legacy.git';
+    const base = makeLocalMirrorRunner(remoteUrl, bareDir);
+
+    // 1) Simulate git < 2.25 where `git sparse-checkout` fails with default mapGitError code `error.repo.network`
+    let sparseAttempted = false;
+    const legacySparseRunner = async (args, cwd, opts) => {
+      if (args[0] === 'sparse-checkout') {
+        sparseAttempted = true;
+        const err = new Error("git: 'sparse-checkout' is not a git command");
+        err.code = 'error.repo.network';
+        err.statusCode = 502;
+        throw err;
+      }
+      return base.runner(args, cwd, opts);
+    };
+    const client = createGitRepoClient(undefined, { managerHomePath: () => managerHome, runner: legacySparseRunner });
+    const admitted = client.parseAndAdmit({ url: 'https://git.corp.example/team/legacy' });
+    const repo = { ...admitted.source, id: admitted.id, skills: [], commit: null, refreshedAt: null, error: null };
+    const scanned = await client.fetchAndScan(repo);
+    assert.equal(sparseAttempted, true);
+    assert.equal(scanned.commit, commit);
+    assert.equal(scanned.skills.length, 1);
+    assert.equal(scanned.skills[0].name, 'alpha-legacy');
+    await client.discardStage(scanned.stageDir);
+
+    // 2) Tier-3 full fetch timeout must NOT be swallowed by tier-2's error.repo.network
+    const timeoutTier3Runner = async (args, cwd, opts) => {
+      if (args[0] === 'fetch') {
+        if (args.includes('--filter=blob:none') || args.includes('--depth')) {
+          const err = new Error('shallow fetch unsupported');
+          err.code = 'error.repo.network';
+          err.statusCode = 502;
+          throw err;
+        }
+        const err = new Error('timed out on full fetch');
+        err.code = 'error.repo.timeout';
+        err.statusCode = 504;
+        throw err;
+      }
+      return base.runner(args, cwd, opts);
+    };
+    const timeoutClient = createGitRepoClient(undefined, { managerHomePath: () => managerHome, runner: timeoutTier3Runner });
+    await assert.rejects(() => timeoutClient.fetchAndScan(repo), { code: 'error.repo.timeout' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('second-pass review regressions: sibling stage preservation, missing cwd error mapping, unrelated symlink skip, SSH hijack block, and cache boundary checks', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'forge-git-repos-pass2-'));
+  try {
+    // B5: Repo with unrelated non-skill entries + valid skill
+    const { bareDir, commit } = await createBareSkillRepo(root, {
+      '.claude/external-link': { symlink: '/nonexistent/outside' },
+      'skills/alpha/SKILL.md': '---\nname: alpha-clean\ndescription: Clean skill beside unrelated symlink\n---\n\n# Alpha',
+    });
+    const managerHome = join(root, 'manager');
+    const remoteUrl = 'https://git.corp.example/team/symlinks.git';
+    const { runner } = makeLocalMirrorRunner(remoteUrl, bareDir);
+    const client = createGitRepoClient(undefined, { managerHomePath: () => managerHome, runner });
+    const admitted = client.parseAndAdmit({ url: 'https://git.corp.example/team/symlinks' });
+    const repo = { ...admitted.source, id: admitted.id, skills: [], commit: null, refreshedAt: null, error: null };
+
+    // A3: Two active stage dirs for the same repo — commitStage on first must NOT wipe second sibling stage!
+    const scan1 = await client.fetchAndScan(repo);
+    const scan2 = await client.fetchAndScan(repo);
+    assert.notEqual(scan1.stageDir, scan2.stageDir);
+
+    const alpha = scan1.skills.find((s) => s.path === 'skills/alpha');
+    assert.ok(alpha && alpha.valid === true, 'valid skill beside unrelated entry must scan cleanly');
+
+    await client.commitStage(repo.id, scan1.commit, scan1.stageDir);
+    // Sibling stage2 directory must still exist!
+    assert.equal((await stat(scan2.stageDir)).isDirectory(), true, 'commitStage must not delete sibling active stage directories');
+    await client.discardStage(scan2.stageDir);
+
+    // B5 (OS-level symlink check): unrelated OS symlink outside skill dir is skipped, while OS symlink INSIDE skill dir is strictly rejected
+    const symlinkOutsideClient = createGitRepoClient(undefined, {
+      managerHomePath: () => managerHome,
+      gitFetch: async (_r, dest) => {
+        await mkdir(join(dest, '.claude'), { recursive: true });
+        await symlink('/nonexistent/outside', join(dest, '.claude', 'external-link'));
+        await mkdir(join(dest, 'skills', 'alpha'), { recursive: true });
+        await writeFile(join(dest, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha-os\ndescription: Safe skill\n---\n\nBody');
+        return { commit };
+      },
+    });
+    const scannedWithOutsideLink = await symlinkOutsideClient.fetchAndScan(repo);
+    assert.equal(scannedWithOutsideLink.skills.length, 1);
+    assert.equal(scannedWithOutsideLink.skills[0].name, 'alpha-os');
+    await symlinkOutsideClient.discardStage(scannedWithOutsideLink.stageDir);
+
+    const symlinkInsideClient = createGitRepoClient(undefined, {
+      managerHomePath: () => managerHome,
+      gitFetch: async (_r, dest) => {
+        await mkdir(join(dest, 'skills', 'bad-sym'), { recursive: true });
+        await writeFile(join(dest, 'skills', 'bad-sym', 'SKILL.md'), '---\nname: bad-sym\ndescription: Bad\n---\n\nBody');
+        await symlink('/etc/hosts', join(dest, 'skills', 'bad-sym', 'escape.txt'));
+        return { commit };
+      },
+    });
+    await assert.rejects(() => symlinkInsideClient.fetchAndScan(repo), { code: 'error.repo.invalid' });
+
+    // A3: Missing cwd on defaultGitRunner must map to error.repo.state, NOT error.repo.noGit
+    await assert.rejects(
+      () => defaultGitRunner(['--version'], join(root, 'vanished-cwd'), { timeoutMs: 5_000, gitBinary: 'git' }),
+      { code: 'error.repo.state' },
+    );
+
+    // B5: defaultGitRunner blocks SSH transport (including url.*.insteadOf hijack) via -c protocol.ssh.allow=never
+    // Canary: if git attempted to invoke ssh at all, GIT_SSH_COMMAND would touch sshCanary — protocol.ssh.allow=never must block it before spawning ssh!
+    const sshCanary = join(root, 'ssh-invoked-canary');
+    const prevSshCmd = process.env.GIT_SSH_COMMAND;
+    process.env.GIT_SSH_COMMAND = `touch "${sshCanary}" && false`;
+    try {
+      await assert.rejects(
+        () => defaultGitRunner(['ls-remote', '--', 'ssh://git.corp.example/team/repo.git'], root, { timeoutMs: 10_000, gitBinary: 'git' }),
+        { code: 'error.repo.network' },
+      );
+      await assert.rejects(() => stat(sshCanary), { code: 'ENOENT' });
+    } finally {
+      if (prevSshCmd === undefined) delete process.env.GIT_SSH_COMMAND;
+      else process.env.GIT_SSH_COMMAND = prevSshCmd;
+    }
+
+    // B6: Axis boundary validation on repoId, commit, and skillPath + missing cache mapped to error.repo.cacheMissing
+    const committedRepo = { ...repo, commit };
+    await assert.rejects(() => client.readCachedSkill({ ...committedRepo, id: '../escape' }, alpha, 'skills/alpha'), { code: 'error.repo.invalid' });
+    await assert.rejects(() => client.readCachedSkill({ ...committedRepo, commit: 'not-a-sha' }, alpha, 'skills/alpha'), { code: 'error.repo.cacheMissing' });
+    await assert.rejects(() => client.readCachedSkill(committedRepo, alpha, '../outside'), { code: 'error.repo.invalid' });
+    await assert.rejects(() => client.commitStage('../bad', commit, join(root, 'nope')), { code: 'error.repo.invalid' });
+    await assert.rejects(() => client.removeCache('../bad'), { code: 'error.repo.invalid' });
+
+    // Missing cached skill directory maps ENOENT -> error.repo.cacheMissing (409)
+    await assert.rejects(
+      () => client.readCachedSkill(committedRepo, { ...alpha, path: 'skills/gone' }, 'skills/gone'),
+      (err) => err?.code === 'error.repo.cacheMissing' && err?.statusCode === 409,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('third-pass review regression: LFS .gitattributes repo checks out cleanly even when global git config sets filter.lfs.required=true', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'forge-git-lfs-required-'));
+  const prevGlobalCfg = process.env.GIT_CONFIG_GLOBAL;
+  try {
+    const { bareDir, commit } = await createBareSkillRepo(root, {
+      '.gitattributes': '*.bin filter=lfs diff=lfs merge=lfs -text\n',
+      'skills/lfs-demo/SKILL.md': '---\nname: lfs-demo\ndescription: Skill with LFS-tracked binary pointer\n---\n\n# LFS Demo',
+      'skills/lfs-demo/a.bin': 'version https://git-lfs.github.com/spec/v1\noid sha256:0000\nsize 4\n',
+    });
+    const lfsCanary = join(root, 'lfs-filter-invoked-canary');
+    const globalGitConfig = join(root, 'gitconfig');
+    await writeFile(
+      globalGitConfig,
+      [
+        '[filter "lfs"]',
+        '\trequired = true',
+        `\tsmudge = touch "${lfsCanary}" && false`,
+        `\tclean = touch "${lfsCanary}" && false`,
+        `\tprocess = touch "${lfsCanary}" && false`,
+        '',
+      ].join('\n'),
+    );
+    process.env.GIT_CONFIG_GLOBAL = globalGitConfig;
+
+    const managerHome = join(root, 'manager');
+    const remoteUrl = 'https://git.corp.example/team/lfs-repo.git';
+    const { runner } = makeLocalMirrorRunner(remoteUrl, bareDir);
+    const client = createGitRepoClient(undefined, { managerHomePath: () => managerHome, runner });
+    const admitted = client.parseAndAdmit({ url: 'https://git.corp.example/team/lfs-repo' });
+    const repo = { ...admitted.source, id: admitted.id, skills: [], commit: null, refreshedAt: null, error: null };
+
+    const scanned = await client.fetchAndScan(repo);
+    assert.equal(scanned.commit, commit);
+    assert.equal(scanned.skills.length, 1);
+    assert.equal(scanned.skills[0].name, 'lfs-demo');
+    assert.equal(scanned.skills[0].valid, true);
+    assert.ok(scanned.skills[0].files.some((f) => f.path === 'a.bin'));
+    // Canary must NEVER have been touched by git-lfs smudge/process filters
+    await assert.rejects(() => stat(lfsCanary), { code: 'ENOENT' });
+    await client.discardStage(scanned.stageDir);
+  } finally {
+    if (prevGlobalCfg === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = prevGlobalCfg;
     await rm(root, { recursive: true, force: true });
   }
 });

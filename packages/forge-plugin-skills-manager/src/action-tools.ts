@@ -57,6 +57,8 @@ export interface ActionToolPorts {
 
 export interface ActionToolFailure {
   ok: false;
+  action?: ActionRowMeta["action"];
+  name?: string;
   reason: string;
   detail: string;
   params?: Record<string, unknown>;
@@ -94,7 +96,19 @@ const validName = (value: unknown): value is string =>
 const validRepoPath = (value: unknown): value is string =>
   typeof value === "string" && value.length <= 512 && !CONTROL.test(value) && !value.includes("\\") && !value.startsWith("/") && !value.split("/").some(seg => seg === "..");
 const invalid = (field: string, detail: string): ActionToolFailure => ({ ok: false, reason: INVALID_PARAMS, detail, params: { field } });
-const fail = (reason: string, detail: string, params?: Record<string, unknown>): ActionToolFailure => ({ ok: false, reason, detail, ...(params ? { params } : {}) });
+const fail = (
+  reason: string,
+  detail: string,
+  params?: Record<string, unknown>,
+  context?: { action?: ActionRowMeta["action"]; name?: string },
+): ActionToolFailure => ({
+  ok: false,
+  ...(context?.action ? { action: context.action } : {}),
+  ...(context?.name ? { name: context.name } : {}),
+  reason,
+  detail,
+  ...(params ? { params } : {}),
+});
 
 function readObject(args: unknown, allowed: readonly string[], tool: string): Read<Record<string, unknown>> {
   if (!plain(args)) return { ok: false, failure: invalid("args", `${tool} 的参数必须是对象`) };
@@ -264,10 +278,16 @@ function createConfirmGateway(ctx: HostContext, defaultTimeoutMs = CONFIRM_TIMEO
   return { ask, dispose };
 }
 
-function rejection(caught: unknown): ActionToolFailure {
+function rejection(caught: unknown, context?: { action?: ActionRowMeta["action"]; name?: string }): ActionToolFailure {
   if (!isExpectedOperationError(caught)) throw caught;
   const coded = caught as CodedError;
-  return { ok: false, reason: typeof coded.code === "string" ? coded.code : INVALID_PARAMS, detail: coded.message || String(coded.code) };
+  return {
+    ok: false,
+    ...(context?.action ? { action: context.action } : {}),
+    ...(context?.name ? { name: context.name } : {}),
+    reason: typeof coded.code === "string" ? coded.code : INVALID_PARAMS,
+    detail: coded.message || String(coded.code),
+  };
 }
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -289,7 +309,12 @@ export function actionRowMeta(tool: string, value: unknown): ActionRowMeta {
   );
   if (value.ok === false) {
     const reason = text(value.reason) || INVALID_PARAMS;
-    const isCancelled = reason === CONFIRM_CODES.DENIED || reason === CONFIRM_CODES.CANCELLED || reason === CANCELLED;
+    const isCancelled =
+      reason === CONFIRM_CODES.DENIED ||
+      reason === CONFIRM_CODES.CANCELLED ||
+      reason === CANCELLED ||
+      reason === "error.repo.cancelled" ||
+      reason === "error.nacos.cancelled";
     return {
       kind: "action",
       action: resolvedAction,
@@ -349,6 +374,53 @@ export function buildActionTools(
     return { ok: true, workspace: candidate, root: (target as { root: SkillRoot }).root };
   }
 
+  async function resolveChosenProjectWorkspace(
+    chosenRoot: RootView,
+    explicitWs: string | undefined,
+    exec: ToolRun,
+  ): Promise<{ ok: true; workspace: string; root: SkillRoot } | { ok: false; failure: ActionToolFailure }> {
+    const matchesChosen = (resolved: { root: SkillRoot }) =>
+      !chosenRoot.projectRoot || resolved.root.projectRoot === chosenRoot.projectRoot;
+
+    if (explicitWs !== undefined) {
+      const resolved = await resolveProjectWorkspace(explicitWs, exec);
+      if (!resolved.ok) return resolved;
+      if (!matchesChosen(resolved)) {
+        return { ok: false, failure: fail("error.workspace.unregistered", "目标工作区与选中的项目副本不一致，请重新发起操作。") };
+      }
+      return resolved;
+    }
+
+    // 优先使用所选副本自己的 workspaceCwds，避免多工作区会话把操作误落到 projectCwds[0] 的其他项目。
+    // 若因路径别名（如 macOS /private/var）未直接匹配登记路径，则仅回退到 projectRoot 严格相等的登记项。
+    const candidates: string[] = [];
+    const pushUnique = (list?: readonly string[]) => {
+      if (!list) return;
+      for (const item of list) {
+        if (typeof item === "string" && item.trim() && !candidates.includes(item.trim())) {
+          candidates.push(item.trim());
+        }
+      }
+    };
+    pushUnique(chosenRoot.workspaceCwds);
+    pushUnique(options.projectCwds(exec.agent));
+    pushUnique(options.registeredWorkspaces());
+
+    let lastFailure: ActionToolFailure | undefined;
+    for (const candidate of candidates) {
+      const resolved = await resolveProjectWorkspace(candidate, exec);
+      if (resolved.ok) {
+        if (matchesChosen(resolved)) return resolved;
+      } else if (!lastFailure) {
+        lastFailure = resolved.failure;
+      }
+    }
+    return {
+      ok: false,
+      failure: lastFailure ?? fail("error.workspace.unregistered", "目标项目工作区未登记或已失效，请确认工作区状态后重试。"),
+    };
+  }
+
   async function resolveDestinationRoot(target: "global" | "project", explicitWorkspace: unknown, exec: ToolRun): Promise<{ ok: true; root: SkillRoot; workspace?: string; label: string } | { ok: false; failure: ActionToolFailure }> {
     if (target === "project") {
       const resolved = await resolveProjectWorkspace(explicitWorkspace, exec);
@@ -394,26 +466,33 @@ export function buildActionTools(
     }
 
     const signal = combinedSignal(exec.signal);
-    if (signal.aborted) return fail(CANCELLED, "操作已取消");
+    const fallbackName = source === "enterprise" ? String(name) : (typeof path === "string" && path ? path : String(repoId));
+    let skillName = fallbackName;
+    if (signal.aborted) return fail(CANCELLED, "操作已取消", undefined, { action: "install", name: skillName });
 
     try {
       const dest = await resolveDestinationRoot(resolvedTarget, workspace, exec);
-      if (!dest.ok) return dest.failure;
+      if (!dest.ok) return { ...dest.failure, action: "install", name: skillName };
 
-      let skillName = "";
       let sourceDesc = "";
       let fileCount = 0;
+      let confirmedDigest: string | undefined;
+      let confirmedCommit: string | null | undefined;
+      let confirmedDocHash: string | undefined;
 
       if (source === "enterprise") {
         const detail = await ports.nacos.detail({ skillName: name, version }, signal);
         skillName = detail.name;
+        confirmedDigest = detail.digest;
         sourceDesc = `企业技能库（版本 ${detail.version}${detail.namespaceId ? ` · ${detail.namespaceId}` : ""}）`;
         fileCount = detail.files.length;
       } else {
-        if (!ports.gitRepos) return fail("error.repo.disabled", "技能仓库功能已停用");
+        if (!ports.gitRepos) return fail("error.repo.disabled", "技能仓库功能已停用", undefined, { action: "install", name: skillName });
         ports.gitRepos.assertReady();
         const snap = await ports.installations.repositorySnapshotForInstall(repoId as string, path as string);
         skillName = snap.skill.name;
+        confirmedCommit = snap.repo.commit;
+        confirmedDocHash = snap.skill.documentHash;
         const shortSha = snap.repo.commit ? snap.repo.commit.slice(0, 7) : "未扫描";
         sourceDesc = `技能仓库 ${snap.repo.owner}/${snap.repo.name}（${shortSha}${path ? ` · ${path}` : ""}）`;
         fileCount = snap.skill.files?.length ?? 1;
@@ -423,7 +502,7 @@ export function buildActionTools(
       const snapshot = await loadSnapshot(exec, dest.workspace);
       const targetView = snapshot.roots.find(root => root.key === dest.root.key && (resolvedTarget === "project" ? root.scope === "project" : root.scope !== "project"));
       if (targetView?.skills.some(skill => skill.name.toLowerCase() === skillName.toLowerCase())) {
-        return fail("error.repo.conflict", `目标位置已存在同名技能「${skillName}」，不会覆盖本地文件。`);
+        return fail("error.repo.conflict", `目标位置已存在同名技能「${skillName}」，不会覆盖本地文件。`, undefined, { action: "install", name: skillName });
       }
 
       // 强制宿主确认卡片（三选一）
@@ -454,13 +533,19 @@ export function buildActionTools(
 
       const shouldEnable = verdict.choice === CONFIRM_LABELS.installAndEnable;
 
-      // 远端读取不占写队列
+      // 远端/缓存读取不占写队列，同时核对确认前后的版本与内容摘要未漂移（防 TOCTOU）。
       let loadedCatalog: Awaited<ReturnType<ActionToolPorts["nacos"]["load"]>> | undefined;
       let loadedGit: Awaited<ReturnType<NonNullable<ActionToolPorts["gitRepos"]>["readCachedSkill"]>> | undefined;
       if (source === "enterprise") {
         loadedCatalog = await ports.nacos.load({ skillName: name, version }, signal);
+        if (confirmedDigest && loadedCatalog.detail?.digest !== confirmedDigest) {
+          return fail("error.nacos.notFound", "企业技能库内容在确认期间已变化，请重新查询并确认安装。", undefined, { action: "install", name: skillName });
+        }
       } else {
         const freshSnap = await ports.installations.repositorySnapshotForInstall(repoId as string, path as string);
+        if (freshSnap.repo.commit !== confirmedCommit || freshSnap.skill.documentHash !== confirmedDocHash || freshSnap.skill.name !== skillName) {
+          return fail("error.repo.invalid", "仓库技能版本或内容在确认期间已变化，请重新确认安装。", undefined, { action: "install", name: skillName });
+        }
         loadedGit = await ports.gitRepos!.readCachedSkill(freshSnap.repo, freshSnap.skill, path as string);
       }
 
@@ -493,11 +578,17 @@ export function buildActionTools(
         let enabled = false;
         let enableWarning: string | undefined;
         if (shouldEnable) {
-          const toggleRes = await ports.local.setSkillEnabled(currentRoot, receipt.name, true, log);
-          if (toggleRes && typeof toggleRes === "object" && "ok" in toggleRes && toggleRes.ok === false) {
-            enableWarning = operationRejection(toggleRes).error;
-          } else {
-            enabled = true;
+          try {
+            const toggleRes = await ports.local.setSkillEnabled(currentRoot, receipt.name, true, log);
+            if (toggleRes && typeof toggleRes === "object" && "ok" in toggleRes && toggleRes.ok === false) {
+              enableWarning = operationRejection(toggleRes).error;
+            } else {
+              enabled = true;
+            }
+          } catch (toggleCaught) {
+            if (!isExpectedOperationError(toggleCaught)) throw toggleCaught;
+            const coded = toggleCaught as CodedError;
+            enableWarning = coded.message || String(coded.code || "启用状态写入失败");
           }
         }
         ports.providers.afterWrite();
@@ -522,7 +613,7 @@ export function buildActionTools(
             : `已安装技能「${committed.receipt.name}」（${dest.label}），当前保持停用状态。`,
       };
     } catch (caught) {
-      return rejection(caught);
+      return rejection(caught, { action: "install", name: skillName });
     }
   }
 
@@ -537,12 +628,18 @@ export function buildActionTools(
       return invalid("workspace", "workspace 必须是有效的工作区路径");
     }
 
+    const action: "enable" | "disable" = enabled ? "enable" : "disable";
     const signal = combinedSignal(exec.signal);
-    if (signal.aborted) return fail(CANCELLED, "操作已取消");
+    if (signal.aborted) return fail(CANCELLED, "操作已取消", undefined, { action, name });
 
     try {
-      const action: "enable" | "disable" = enabled ? "enable" : "disable";
-      const snapshot = await loadSnapshot(exec, typeof workspace === "string" ? workspace.trim() : undefined);
+      const explicitWs = typeof workspace === "string" ? workspace.trim() : undefined;
+      // 显式指定工作区时必须先过登记门禁，避免扫描或修改未登记目录。
+      if (explicitWs !== undefined) {
+        const checkedWs = await resolveProjectWorkspace(explicitWs, exec);
+        if (!checkedWs.ok) return { ...checkedWs.failure, action, name };
+      }
+      const snapshot = await loadSnapshot(exec, explicitWs);
       const matches: Array<{ root: RootView; skill: SkillView }> = [];
       for (const root of snapshot.roots) {
         if (source !== undefined && root.key !== source) continue;
@@ -550,20 +647,28 @@ export function buildActionTools(
         if (hit) matches.push({ root, skill: hit });
       }
       if (!matches.length) {
-        return fail("error.skill.notFound", source ? `在来源「${source}」中未找到技能「${name}」` : `未找到本地技能「${name}」`);
+        return fail("error.skill.notFound", source ? `在来源「${source}」中未找到技能「${name}」` : `未找到本地技能「${name}」`, undefined, { action, name });
       }
       if (source === undefined && matches.length > 1) {
         const candidates = matches.map(m => `${m.root.key}（${m.root.label}）`).join("、");
         return fail(AMBIGUOUS, `存在多个同名技能副本（${candidates}），请明确指定 source 参数后重试。`, {
           sources: matches.map(m => m.root.key),
-        });
+        }, { action, name });
       }
       const chosen = matches[0];
       if (chosen.root.toggleable === false) {
-        return fail("error.root.readonly", `来源「${chosen.root.label}」不支持启停操作`);
+        return fail("error.root.readonly", `来源「${chosen.root.label}」不支持启停操作`, undefined, { action, name: chosen.skill.name });
       }
       if (enabled && chosen.skill.loadable === false) {
-        return fail("error.skill.notLoadable", `技能「${name}」结构不完整或存在诊断异常，无法启用`);
+        return fail("error.skill.notLoadable", `技能「${name}」结构不完整或存在诊断异常，无法启用`, undefined, { action, name: chosen.skill.name });
+      }
+      let confirmedWorkspace: string | undefined;
+      let confirmedProjectRoot: string | undefined;
+      if (chosen.root.scope === "project") {
+        const proj = await resolveChosenProjectWorkspace(chosen.root, explicitWs, exec);
+        if (!proj.ok) return { ...proj.failure, action, name: chosen.skill.name };
+        confirmedWorkspace = proj.workspace;
+        confirmedProjectRoot = proj.root.projectRoot;
       }
       const currentlyEnabled = chosen.skill.managerEnabled === true;
       if (currentlyEnabled === enabled) {
@@ -608,7 +713,17 @@ export function buildActionTools(
 
       const result = await ports.operations.enqueue(async () => {
         if (signal.aborted) throw Object.assign(new Error("操作已取消"), { code: CANCELLED, statusCode: 499 });
-        const root = await resolveRootByKey(chosen.root, exec, typeof workspace === "string" ? workspace.trim() : undefined);
+        let root: SkillRoot;
+        if (chosen.root.scope === "project") {
+          const rechecked = await resolveProjectWorkspace(confirmedWorkspace, exec);
+          if (!rechecked.ok) throw Object.assign(new Error(rechecked.failure.detail), { code: rechecked.failure.reason, statusCode: 400 });
+          if (confirmedProjectRoot && rechecked.root.projectRoot !== confirmedProjectRoot) {
+            throw Object.assign(new Error("项目根在确认期间已变化，请重新发起启停"), { code: "error.workspace.unregistered", statusCode: 400 });
+          }
+          root = await resolveRootByKey(chosen.root, exec, explicitWs ?? rechecked.workspace);
+        } else {
+          root = await resolveRootByKey(chosen.root, exec, explicitWs);
+        }
         const res = await ports.local.setSkillEnabled(root, chosen.skill.name, enabled, log);
         if (res && typeof res === "object" && "ok" in res && res.ok === false) {
           const rej = operationRejection(res);
@@ -633,7 +748,7 @@ export function buildActionTools(
         detail: `已${enabled ? "启用" : "停用"}技能「${chosen.skill.name}」（${chosen.root.label}）。`,
       };
     } catch (caught) {
-      return rejection(caught);
+      return rejection(caught, { action, name });
     }
   }
 
@@ -661,10 +776,14 @@ export function buildActionTools(
     }
 
     const signal = combinedSignal(exec.signal);
-    if (signal.aborted) return fail(CANCELLED, "操作已取消");
+    if (signal.aborted) return fail(CANCELLED, "操作已取消", undefined, { action: "uninstall", name });
 
     try {
       const explicitWs = typeof workspace === "string" ? workspace.trim() : undefined;
+      if (explicitWs !== undefined) {
+        const checkedWs = await resolveProjectWorkspace(explicitWs, exec);
+        if (!checkedWs.ok) return { ...checkedWs.failure, action: "uninstall", name };
+      }
       const snapshot = await loadSnapshot(exec, explicitWs);
       const matches: Array<{ root: RootView; skill: SkillView }> = [];
       for (const root of snapshot.roots) {
@@ -673,7 +792,7 @@ export function buildActionTools(
         if (hit) matches.push({ root, skill: hit });
       }
       if (!matches.length) {
-        return fail("error.skill.notFound", source ? `在来源「${source}」中未找到技能「${name}」` : `未找到本地技能「${name}」`);
+        return fail("error.skill.notFound", source ? `在来源「${source}」中未找到技能「${name}」` : `未找到本地技能「${name}」`, undefined, { action: "uninstall", name });
       }
       const mutableMatches = matches.filter(m => m.root.mutable === true && m.skill.linked !== true);
       let chosen: { root: RootView; skill: SkillView };
@@ -685,22 +804,24 @@ export function buildActionTools(
         const candidates = mutableMatches.map(m => `${m.root.key}（${m.root.label}）`).join("、");
         return fail(AMBIGUOUS, `存在多个可卸载的同名副本（${candidates}），请明确指定 source 参数后重试。`, {
           sources: mutableMatches.map(m => m.root.key),
-        });
+        }, { action: "uninstall", name });
       } else {
         chosen = matches[0];
       }
       if (chosen.root.mutable !== true) {
-        return fail("error.root.readonly", `来源「${chosen.root.label}」为只读外部来源，不支持卸载或修改对方源文件。`);
+        return fail("error.root.readonly", `来源「${chosen.root.label}」为只读外部来源，不支持卸载或修改对方源文件。`, undefined, { action: "uninstall", name: chosen.skill.name });
       }
       if (chosen.skill.linked === true) {
-        return fail("error.skill.linked", `技能「${chosen.skill.name}」为外部目录链接，拒绝卸载。`);
+        return fail("error.skill.linked", `技能「${chosen.skill.name}」为外部目录链接，拒绝卸载。`, undefined, { action: "uninstall", name: chosen.skill.name });
       }
-      // 若为项目根，额外核验工作区已登记（优先取显式工作区或当前会话工作区原始登记路径，避免 macOS /private/var 别名失配）
-      let verifiedProjectRoot: SkillRoot | undefined;
+      // 若为项目根，优先按所选副本自己的 workspaceCwds 核验，严禁回退到其他项目根。
+      let confirmedWorkspace: string | undefined;
+      let confirmedProjectRoot: string | undefined;
       if (chosen.root.scope === "project") {
-        const proj = await resolveProjectWorkspace(explicitWs ?? options.projectCwds(exec.agent)[0] ?? chosen.root.workspaceCwds?.[0], exec);
-        if (!proj.ok) return proj.failure;
-        verifiedProjectRoot = proj.root;
+        const proj = await resolveChosenProjectWorkspace(chosen.root, explicitWs, exec);
+        if (!proj.ok) return { ...proj.failure, action: "uninstall", name: chosen.skill.name };
+        confirmedWorkspace = proj.workspace;
+        confirmedProjectRoot = proj.root.projectRoot;
       }
 
       const verdict = await confirm.ask({
@@ -729,7 +850,30 @@ export function buildActionTools(
 
       await ports.operations.enqueue(async () => {
         if (signal.aborted) throw Object.assign(new Error("操作已取消"), { code: CANCELLED, statusCode: 499 });
-        const root = verifiedProjectRoot ?? (await resolveRootByKey(chosen.root, exec, explicitWs));
+        // 确认后在写队列内重新核验工作区登记、可写性与非符号链接，防止确认期间状态漂移（TOCTOU）。
+        let root: SkillRoot;
+        if (chosen.root.scope === "project") {
+          const rechecked = await resolveProjectWorkspace(confirmedWorkspace, exec);
+          if (!rechecked.ok) throw Object.assign(new Error(rechecked.failure.detail), { code: rechecked.failure.reason, statusCode: 400 });
+          if (confirmedProjectRoot && rechecked.root.projectRoot !== confirmedProjectRoot) {
+            throw Object.assign(new Error("项目根在确认期间已变化，请重新发起卸载"), { code: "error.workspace.unregistered", statusCode: 400 });
+          }
+          root = rechecked.root;
+        } else {
+          root = await resolveRootByKey(chosen.root, exec, explicitWs);
+        }
+        const freshSnapshot = await loadSnapshot(exec, explicitWs ?? confirmedWorkspace);
+        const freshRoot = freshSnapshot.roots.find(r => r.key === chosen.root.key && (chosen.root.scope === "project" ? r.scope === "project" : r.scope !== "project"));
+        const freshSkill = freshRoot?.skills.find(skill => skill.name === chosen.skill.name);
+        if (!freshRoot || !freshSkill) {
+          throw Object.assign(new Error(`技能「${chosen.skill.name}」在确认期间已不存在`), { code: "error.skill.notFound", statusCode: 404 });
+        }
+        if (freshRoot.mutable !== true) {
+          throw Object.assign(new Error(`来源「${freshRoot.label}」为只读来源，拒绝卸载`), { code: "error.root.readonly", statusCode: 400 });
+        }
+        if (freshSkill.linked === true) {
+          throw Object.assign(new Error(`技能「${freshSkill.name}」在确认期间已变为外部目录链接，拒绝卸载`), { code: "error.skill.linked", statusCode: 400 });
+        }
         const res = await ports.installations.trashSkill(root, chosen.skill.name);
         if (res && typeof res === "object" && "ok" in res && res.ok === false) {
           const rej = operationRejection(res);
@@ -750,7 +894,7 @@ export function buildActionTools(
         detail: `已将技能「${chosen.skill.name}」从「${chosen.root.label}」移入回收站，可在技能管理「回收站」恢复。`,
       };
     } catch (caught) {
-      return rejection(caught);
+      return rejection(caught, { action: "uninstall", name });
     }
   }
 
@@ -773,15 +917,16 @@ export function buildActionTools(
     }
 
     const signal = combinedSignal(exec.signal);
-    if (signal.aborted) return fail(CANCELLED, "操作已取消");
+    let skillName = path ? String(path) : String(repoId);
+    if (signal.aborted) return fail(CANCELLED, "操作已取消", undefined, { action: resolvedAction, name: skillName });
 
     try {
       if (resolvedAction === "update") {
-        if (!ports.gitRepos) return fail("error.repo.disabled", "技能仓库功能已停用");
+        if (!ports.gitRepos) return fail("error.repo.disabled", "技能仓库功能已停用", undefined, { action: resolvedAction, name: skillName });
         ports.gitRepos.assertReady();
       }
       const dest = await resolveDestinationRoot(resolvedTarget, workspace, exec);
-      if (!dest.ok) return dest.failure;
+      if (!dest.ok) return { ...dest.failure, action: resolvedAction, name: skillName };
 
       const preview = await ports.installations.previewRepositoryUpdate({
         id: repoId as string,
@@ -791,6 +936,7 @@ export function buildActionTools(
         rollback: resolvedAction === "rollback",
       });
 
+      if (preview.name) skillName = preview.name;
       const added = preview.changes.filter(c => c.kind === "added").length;
       const modified = preview.changes.filter(c => c.kind === "modified").length;
       const removed = preview.changes.filter(c => c.kind === "removed").length;
@@ -804,6 +950,8 @@ export function buildActionTools(
 
       const detailLines = [
         `动作：技能仓库副本${actionText}`,
+        `技能：${skillName}`,
+        ...(preview.repoLabel ? [`仓库：${preview.repoLabel}${path ? `（${path}）` : "（根目录）"}`] : []),
         `目标：${dest.label}`,
         `目标提交：${shortSha}`,
         `文件变更：新增 ${added} · 修改 ${modified} · 删除 ${removed}`,
@@ -818,7 +966,7 @@ export function buildActionTools(
         question: {
           id: `skills-manager-${resolvedAction}`,
           header: resolvedAction === "rollback" ? "回退技能确认" : "更新技能确认",
-          question: `确认${actionText}技能仓库副本（${path || "根目录"}）？`,
+          question: `确认${actionText}技能「${skillName}」？`,
           detail: detailLines.join("\n"),
           options: [
             {
@@ -830,7 +978,7 @@ export function buildActionTools(
         },
       });
       if (verdict.decision !== "allow") {
-        return { ok: false, action: resolvedAction, name: path || String(repoId), reason: verdict.code, detail: verdict.detail };
+        return { ok: false, action: resolvedAction, name: skillName, reason: verdict.code, detail: verdict.detail };
       }
 
       const replaced = await ports.operations.enqueue(async () => {
@@ -868,7 +1016,7 @@ export function buildActionTools(
           : `已更新技能「${replaced.name}」到提交 ${replaced.commit ? replaced.commit.slice(0, 7) : "最新版"}（${dest.label}），原版本已自动备份。`,
       };
     } catch (caught) {
-      return rejection(caught);
+      return rejection(caught, { action: resolvedAction, name: skillName });
     }
   }
 

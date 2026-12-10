@@ -22,6 +22,8 @@ const MAX_SKILL_FILES = 1e3;
 const MAX_SKILL_FILE_BYTES = 32 << 20;
 const MAX_SKILL_TOTAL_BYTES = 64 << 20;
 const STALE_STAGE_AGE_MS = 36e5;
+const MAX_GIT_STDOUT_BYTES = 16 << 20;
+const MAX_GIT_STDERR_BYTES = 64 << 10;
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 function failure(message, code = "error.repo.invalid", statusCode = 400, params) {
   return Object.assign(new Error(message), {
@@ -165,6 +167,8 @@ function defaultGitRunner(args, cwd, options) {
       "protocol.ext.allow=never",
       ...options.allowFileProtocol ? [] : ["-c", "protocol.file.allow=never"],
       "-c",
+      "protocol.ssh.allow=never",
+      "-c",
       "core.symlinks=false",
       "-c",
       "core.autocrlf=false",
@@ -178,6 +182,14 @@ function defaultGitRunner(args, cwd, options) {
       "submodule.recurse=false",
       "-c",
       "lfs.fetchexclude=*",
+      "-c",
+      "filter.lfs.smudge=",
+      "-c",
+      "filter.lfs.clean=",
+      "-c",
+      "filter.lfs.process=",
+      "-c",
+      "filter.lfs.required=false",
       "-c",
       "advice.detachedHead=false",
       "-c",
@@ -203,7 +215,8 @@ function defaultGitRunner(args, cwd, options) {
       stdio: options.input === void 0 ? ["ignore", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32"
     });
-    let stdout = "";
+    let stdoutBytes = 0;
+    const stdoutChunks = [];
     let stderr = "";
     let killed = false;
     let aborted = false;
@@ -273,10 +286,28 @@ function defaultGitRunner(args, cwd, options) {
       });
     };
     child.stdout.on("data", (chunk) => {
-      stdout += chunk;
+      if (killed || settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      stdoutBytes += buf.length;
+      if (stdoutBytes > MAX_GIT_STDOUT_BYTES) {
+        killed = true;
+        killProcessTree(child);
+        finishReject(
+          failure("Git \u4ED3\u5E93\u8F93\u51FA\u4F53\u79EF\u8D85\u51FA\u5B89\u5168\u4E0A\u9650", "error.repo.tooLarge", 413, {
+            limit: MAX_GIT_STDOUT_BYTES,
+            actual: stdoutBytes
+          })
+        );
+        return;
+      }
+      stdoutChunks.push(buf);
     });
     child.stderr.on("data", (chunk) => {
-      stderr += chunk;
+      if (killed || settled) return;
+      stderr += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (stderr.length > MAX_GIT_STDERR_BYTES) {
+        stderr = stderr.slice(-MAX_GIT_STDERR_BYTES);
+      }
     });
     const timer = setTimeout(() => {
       if (settled || aborted) return;
@@ -297,7 +328,16 @@ function defaultGitRunner(args, cwd, options) {
         return;
       }
       if (err.code === "ENOENT") {
-        finishReject(failure("\u672A\u68C0\u6D4B\u5230 Git \u547D\u4EE4\u884C\u5DE5\u5177\uFF0C\u8BF7\u5148\u5B89\u88C5 Git \u540E\u91CD\u8BD5", "error.repo.noGit", 503));
+        fs.lstat(cwd).then(
+          (info) => {
+            if (info.isDirectory() && !info.isSymbolicLink()) {
+              finishReject(failure("\u672A\u68C0\u6D4B\u5230 Git \u547D\u4EE4\u884C\u5DE5\u5177\uFF0C\u8BF7\u5148\u5B89\u88C5 Git \u540E\u91CD\u8BD5", "error.repo.noGit", 503));
+            } else {
+              finishReject(failure("\u4ED3\u5E93\u6682\u5B58\u76EE\u5F55\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u8BD5\u5237\u65B0", "error.repo.state", 409));
+            }
+          },
+          () => finishReject(failure("\u4ED3\u5E93\u6682\u5B58\u76EE\u5F55\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u8BD5\u5237\u65B0", "error.repo.state", 409))
+        );
       } else {
         finishReject(failure("\u65E0\u6CD5\u542F\u52A8 Git \u547D\u4EE4\u884C\u5DE5\u5177", "error.repo.network", 502));
       }
@@ -312,6 +352,7 @@ function defaultGitRunner(args, cwd, options) {
         cleanup();
         return;
       }
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
       if (code === 0) finishResolve({ stdout, stderr });
       else finishReject(mapGitError(stderr || stdout));
     });
@@ -328,42 +369,45 @@ function decodeUtf8(bytes) {
   }
 }
 async function scanSkillsFromDirectory(dir, subdirectory = "", repoName = "") {
+  const normalizedSubdir = safeGitSubpath(subdirectory, true);
+  const scanRoot = normalizedSubdir ? join(dir, ...normalizedSubdir.split("/")) : dir;
+  const rootStat = await fs.lstat(scanRoot).catch(() => null);
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
   const skills = [];
-  const entries = [];
-  const repoSeen = createPortablePathSet();
-  async function walk(current, prefix = "") {
+  const skillDirs = [];
+  async function discover(current, prefix) {
     const list = await fs.readdir(current, { withFileTypes: true });
+    let hasSkillDoc = false;
+    const subdirs = [];
     for (const item of list) {
-      if (!isPortableFileSegment(item.name)) {
-        throw failure(`\u4ED3\u5E93\u5305\u542B\u4E0D\u5B89\u5168\u6216\u4E0D\u53EF\u79FB\u690D\u7684\u8DEF\u5F84\u540D\uFF1A${item.name}`, "error.repo.invalid", 400);
-      }
-      const rel = prefix ? `${prefix}/${item.name}` : item.name;
       const full = join(current, item.name);
-      const st = await fs.lstat(full);
-      if (st.isSymbolicLink()) {
-        throw failure(`\u4ED3\u5E93\u5305\u542B\u7B26\u53F7\u94FE\u63A5\uFF0C\u5DF2\u62D2\u7EDD\uFF1A${rel}`, "error.repo.invalid", 400);
+      const st = await fs.lstat(full).catch(() => null);
+      if (!st || st.isSymbolicLink()) continue;
+      if (item.name === "SKILL.md" && st.isFile()) {
+        hasSkillDoc = true;
+        continue;
       }
-      if (!repoSeen.add(rel)) {
-        throw failure(`\u4ED3\u5E93\u5305\u542B\u5927\u5C0F\u5199\u6216\u89C4\u8303\u5316\u91CD\u590D\u8DEF\u5F84\uFF1A${rel}`, "error.repo.invalid", 400);
-      }
+      if (!isPortableFileSegment(item.name)) continue;
       if (st.isDirectory()) {
-        entries.push({ relPath: rel, isDir: true });
-        await walk(full, rel);
-      } else if (st.isFile()) {
-        entries.push({ relPath: rel, isDir: false });
+        const rel = prefix ? `${prefix}/${item.name}` : item.name;
+        subdirs.push({ full, rel });
       }
     }
+    if (hasSkillDoc) skillDirs.push(prefix);
+    for (const sub of subdirs) await discover(sub.full, sub.rel);
   }
-  await walk(dir);
-  for (const entry of entries) {
-    if (entry.isDir || entry.relPath !== "SKILL.md" && !entry.relPath.endsWith(SKILL_DOC_SUFFIX)) continue;
-    const directory = entry.relPath === "SKILL.md" ? "" : entry.relPath.slice(0, -SKILL_DOC_SUFFIX.length);
-    if (subdirectory && directory !== subdirectory && !directory.startsWith(`${subdirectory}/`)) continue;
+  await discover(scanRoot, normalizedSubdir);
+  for (const directory of skillDirs) {
+    if (directory) safeGitSubpath(directory);
     if (skills.length >= MAX_SKILLS_PER_REPO) {
       throw failure("\u4ED3\u5E93\u5185\u6280\u80FD\u6570\u91CF\u8D85\u51FA\u4E0A\u9650\uFF08\u6700\u591A 500 \u4E2A\uFF09", "error.repo.invalid", 400);
     }
-    const skillMdPath = join(dir, entry.relPath);
+    const skillRoot = directory ? join(dir, ...directory.split("/")) : dir;
+    const skillMdPath = join(skillRoot, "SKILL.md");
     const skillMdInfo = await fs.lstat(skillMdPath);
+    if (skillMdInfo.isSymbolicLink() || !skillMdInfo.isFile()) {
+      throw failure("SKILL.md \u4E0D\u662F\u5E38\u89C4\u6587\u4EF6", "error.repo.invalid", 400);
+    }
     if (skillMdInfo.size > MAX_SKILL_DOC_BYTES) {
       throw failure("SKILL.md \u8BF4\u660E\u6587\u4EF6\u8D85\u51FA 256 KiB \u9650\u5236", "error.repo.invalid", 400);
     }
@@ -371,34 +415,46 @@ async function scanSkillsFromDirectory(dir, subdirectory = "", repoName = "") {
     const parsed = parseSkillDoc(decodeUtf8(bytes));
     const declaredName = String(parsed.map.name || "").trim();
     const description = String(parsed.map.description || "").trim();
-    const prefix = directory ? `${directory}/` : "";
-    const skillFiles = entries.filter((e) => !e.isDir && (directory ? e.relPath.startsWith(prefix) : true)).map((e) => e.relPath.slice(prefix.length));
-    if (skillFiles.length > MAX_SKILL_FILES) {
-      throw failure("\u5355\u4E2A\u6280\u80FD\u6587\u4EF6\u6570\u91CF\u8D85\u8FC7 1000 \u4E2A\u4E0A\u9650", "error.repo.invalid", 400);
-    }
     const skillPathSet = createPortablePathSet();
     const digests = [];
     let skillTotalBytes = 0;
-    for (const fileRel of skillFiles) {
-      safeGitSubpath(fileRel);
-      if (!skillPathSet.add(fileRel)) {
-        throw failure(`\u6280\u80FD\u5305\u542B\u91CD\u590D\u8DEF\u5F84\uFF1A${fileRel}`, "error.repo.invalid", 400);
+    async function walkSkill(curr, relPrefix = "") {
+      const list = await fs.readdir(curr, { withFileTypes: true });
+      for (const item of list) {
+        if (!isPortableFileSegment(item.name)) {
+          throw failure(`\u6280\u80FD\u5305\u542B\u4E0D\u5B89\u5168\u6216\u4E0D\u53EF\u79FB\u690D\u7684\u8DEF\u5F84\u540D\uFF1A${item.name}`, "error.repo.invalid", 400);
+        }
+        const rel = relPrefix ? `${relPrefix}/${item.name}` : item.name;
+        const full = join(curr, item.name);
+        const st = await fs.lstat(full);
+        if (st.isSymbolicLink()) {
+          throw failure(`\u6280\u80FD\u5305\u542B\u7B26\u53F7\u94FE\u63A5\uFF0C\u5DF2\u62D2\u7EDD\uFF1A${rel}`, "error.repo.invalid", 400);
+        }
+        if (!skillPathSet.add(rel)) {
+          throw failure(`\u6280\u80FD\u5305\u542B\u5927\u5C0F\u5199\u6216\u89C4\u8303\u5316\u91CD\u590D\u8DEF\u5F84\uFF1A${rel}`, "error.repo.invalid", 400);
+        }
+        if (st.isDirectory()) {
+          await walkSkill(full, rel);
+        } else if (st.isFile()) {
+          safeGitSubpath(rel);
+          if (digests.length >= MAX_SKILL_FILES) {
+            throw failure("\u5355\u4E2A\u6280\u80FD\u6587\u4EF6\u6570\u91CF\u8D85\u8FC7 1000 \u4E2A\u4E0A\u9650", "error.repo.invalid", 400);
+          }
+          if (st.size > MAX_SKILL_FILE_BYTES) {
+            throw failure("\u6280\u80FD\u5355\u4E2A\u6587\u4EF6\u8D85\u51FA 32 MiB \u9650\u5236", "error.repo.tooLarge", 413);
+          }
+          skillTotalBytes += st.size;
+          if (skillTotalBytes > MAX_SKILL_TOTAL_BYTES) {
+            throw failure("\u5355\u4E2A\u6280\u80FD\u8D44\u6E90\u5408\u8BA1\u8D85\u51FA 64 MiB \u9650\u5236", "error.repo.tooLarge", 413);
+          }
+          const fileBytes = await fs.readFile(full);
+          digests.push({ path: rel, hash: hash(fileBytes) });
+        } else {
+          throw failure(`\u6280\u80FD\u5305\u542B\u975E\u5E38\u89C4\u6587\u4EF6\uFF1A${rel}`, "error.repo.invalid", 400);
+        }
       }
-      const filePath = join(dir, prefix + fileRel);
-      const st = await fs.lstat(filePath);
-      if (st.isSymbolicLink() || !st.isFile()) {
-        throw failure(`\u6280\u80FD\u5305\u542B\u7B26\u53F7\u94FE\u63A5\u6216\u975E\u5E38\u89C4\u6587\u4EF6\uFF1A${fileRel}`, "error.repo.invalid", 400);
-      }
-      if (st.size > MAX_SKILL_FILE_BYTES) {
-        throw failure("\u6280\u80FD\u5355\u4E2A\u6587\u4EF6\u8D85\u51FA 32 MiB \u9650\u5236", "error.repo.tooLarge", 413);
-      }
-      skillTotalBytes += st.size;
-      if (skillTotalBytes > MAX_SKILL_TOTAL_BYTES) {
-        throw failure("\u5355\u4E2A\u6280\u80FD\u8D44\u6E90\u5408\u8BA1\u8D85\u51FA 64 MiB \u9650\u5236", "error.repo.tooLarge", 413);
-      }
-      const fileBytes = await fs.readFile(filePath);
-      digests.push({ path: fileRel, hash: hash(fileBytes) });
     }
+    await walkSkill(skillRoot);
     digests.sort((a, b) => a.path.localeCompare(b.path, "en"));
     const issues = [];
     if (!parsed.hasFrontmatter) issues.push({ code: "diagnostic.frontmatter.missing" });
@@ -539,7 +595,10 @@ function createGitRepoClient(rawConfig, options = { managerHomePath: () => "" })
                 await runner(["fetch", "--progress", "--no-tags", "--", "origin", candidateRef], stageDir, remainingOptions());
                 fetched = true;
               } catch (err3) {
-                if (isAbortedError(err3, signal)) throw err3;
+                const code3 = err3?.code;
+                if (isAbortedError(err3, signal) || code3 === "error.repo.noGit" || code3 === "error.repo.auth" || code3 === "error.repo.transientTooLarge" || code3 === "error.repo.timeout") {
+                  throw err3;
+                }
                 throw err2;
               }
             }
@@ -574,7 +633,7 @@ function createGitRepoClient(rawConfig, options = { managerHomePath: () => "" })
           });
         } catch (err) {
           const code = err?.code;
-          if (isAbortedError(err, signal) || code === "error.repo.noGit" || code === "error.repo.network" || code === "error.repo.timeout" || code === "error.repo.transientTooLarge") throw err;
+          if (isAbortedError(err, signal) || code === "error.repo.noGit" || code === "error.repo.timeout" || code === "error.repo.transientTooLarge") throw err;
           for (const key of ["core.sparseCheckout", "core.sparseCheckoutCone"]) {
             await runner(["config", "--unset-all", key], stageDir, remainingOptions()).catch(() => void 0);
           }
@@ -622,20 +681,37 @@ function createGitRepoClient(rawConfig, options = { managerHomePath: () => "" })
       throw caught;
     }
   }
+  function assertValidRepoId(repoId) {
+    if (typeof repoId !== "string" || !/^[a-f0-9]{24}$/.test(repoId)) {
+      throw failure("\u4ED3\u5E93\u6807\u8BC6\u65E0\u6548", "error.repo.invalid", 400);
+    }
+  }
+  function assertValidCommit(commit) {
+    if (typeof commit !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) {
+      throw failure("\u4ED3\u5E93\u5C1A\u672A\u626B\u63CF\u6216\u63D0\u4EA4\u54C8\u5E0C\u65E0\u6548\uFF0C\u8BF7\u5237\u65B0\u4ED3\u5E93", "error.repo.cacheMissing", 409);
+    }
+  }
   async function commitStage(repoId, commit, stageDir) {
+    assertValidRepoId(repoId);
+    assertValidCommit(commit);
     const dir = await cacheDirectory();
     const targetDir = join(dir, `${repoId}-${commit}`);
     const hasStage = await fs.lstat(stageDir).then((s) => s.isDirectory() && !s.isSymbolicLink(), () => false);
     if (hasStage) {
-      await rmWithRetry(targetDir).catch(() => void 0);
+      const displaced = join(dir, `.old-${repoId}-${randomUUID()}`);
+      const hadTarget = await fs.lstat(targetDir).then(() => true, () => false);
+      if (hadTarget) {
+        await fs.rename(targetDir, displaced).catch(() => rmWithRetry(targetDir).catch(() => void 0));
+      }
       await fs.rename(stageDir, targetDir);
+      if (hadTarget) await rmWithRetry(displaced).catch(() => void 0);
     }
     const keepDir = `${repoId}-${commit}`;
     const now = Date.now();
     for (const name of await fs.readdir(dir)) {
-      if (name.startsWith(`.stage-${repoId}-`) || name.startsWith(`${repoId}-`) && name !== keepDir) {
+      if (name.startsWith(`${repoId}-`) && name !== keepDir) {
         await rmWithRetry(join(dir, name)).catch(() => void 0);
-      } else if (name.startsWith(".stage-")) {
+      } else if (name.startsWith(".stage-") || name.startsWith(".old-")) {
         const st = await fs.lstat(join(dir, name)).catch(() => null);
         if (st && now - st.mtimeMs > STALE_STAGE_AGE_MS) {
           await rmWithRetry(join(dir, name)).catch(() => void 0);
@@ -647,6 +723,7 @@ function createGitRepoClient(rawConfig, options = { managerHomePath: () => "" })
     await rmWithRetry(stageDir).catch(() => void 0);
   }
   async function removeCache(repoId) {
+    assertValidRepoId(repoId);
     let dir;
     try {
       dir = await cacheDirectory();
@@ -655,20 +732,22 @@ function createGitRepoClient(rawConfig, options = { managerHomePath: () => "" })
       throw caught;
     }
     for (const name of await fs.readdir(dir)) {
-      if (name.startsWith(`${repoId}-`) || name.startsWith(`.stage-${repoId}-`)) {
+      if (name.startsWith(`${repoId}-`) || name.startsWith(`.stage-${repoId}-`) || name.startsWith(`.old-${repoId}-`)) {
         await rmWithRetry(join(dir, name)).catch(() => void 0);
       }
     }
   }
   async function readCachedSkill(repo, skill, skillPath) {
-    if (!repo.commit) throw failure("\u4ED3\u5E93\u5C1A\u672A\u626B\u63CF\uFF0C\u8BF7\u5148\u5237\u65B0\u4ED3\u5E93", "error.repo.cacheMissing", 409);
+    assertValidRepoId(repo.id);
+    assertValidCommit(repo.commit);
+    const safeSkillPath = safeGitSubpath(skillPath, true);
     const dir = await cacheDirectory();
     const repoDir = join(dir, `${repo.id}-${repo.commit}`);
     const info = await fs.lstat(repoDir).catch(() => null);
     if (!info || !info.isDirectory() || info.isSymbolicLink()) {
       throw failure("\u4ED3\u5E93\u672C\u5730\u7F13\u5B58\u7F3A\u5931\u6216\u5DF2\u5931\u6548\uFF0C\u8BF7\u5237\u65B0\u8BE5\u4ED3\u5E93\u540E\u91CD\u8BD5", "error.repo.cacheMissing", 409);
     }
-    const targetBase = skillPath ? join(repoDir, ...skillPath.split("/")) : repoDir;
+    const targetBase = safeSkillPath ? join(repoDir, ...safeSkillPath.split("/")) : repoDir;
     const baseInfo = await fs.lstat(targetBase).catch(() => null);
     if (!baseInfo || !baseInfo.isDirectory() || baseInfo.isSymbolicLink()) {
       throw failure("\u4ED3\u5E93\u6280\u80FD\u7F13\u5B58\u5DF2\u5931\u6548\uFF0C\u8BF7\u5237\u65B0\u8BE5\u4ED3\u5E93\u540E\u91CD\u8BD5", "error.repo.cacheMissing", 409);
@@ -703,7 +782,15 @@ function createGitRepoClient(rawConfig, options = { managerHomePath: () => "" })
         }
       }
     }
-    await walk(targetBase);
+    try {
+      await walk(targetBase);
+    } catch (caught) {
+      const code = caught?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        throw failure("\u4ED3\u5E93\u672C\u5730\u7F13\u5B58\u5DF2\u53D8\u66F4\u6216\u5931\u6548\uFF0C\u8BF7\u5237\u65B0\u8BE5\u4ED3\u5E93\u540E\u91CD\u8BD5", "error.repo.cacheMissing", 409);
+      }
+      throw caught;
+    }
     const docBytes = raw["SKILL.md"];
     if (!docBytes || hash(docBytes) !== skill.documentHash) {
       throw failure("\u4ED3\u5E93\u6280\u80FD\u5185\u5BB9\u4E0E\u626B\u63CF\u7248\u672C\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u5237\u65B0\u8BE5\u4ED3\u5E93\u540E\u91CD\u8BD5", "error.repo.cacheMissing", 409);

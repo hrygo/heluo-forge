@@ -43,6 +43,7 @@ export const gitReposLocales = {
     "gitRepos.status.modified": "本地已修改",
     "gitRepos.status.conflict": "同名冲突",
     "gitRepos.status.invalid": "格式异常",
+    "gitRepos.status.pending": "待确认",
     "gitRepos.status.unavailable": "目录暂不可用",
     "gitRepos.noMatch": "没有匹配的仓库技能，请调整筛选条件。",
     "gitRepos.unscanned": "尚未扫描该仓库，点击「刷新」拉取技能列表。",
@@ -116,10 +117,15 @@ export const gitReposLocales = {
     "gitRepos.uninstallDesc": "“{name}”将从「{target}」移入回收站，后续可在回收站恢复并保留仓库来源。",
     "gitRepos.uninstalling": "正在卸载…",
     "gitRepos.uninstalled": "已将技能 {name} 移入回收站。",
+    "gitRepos.clearPending": "清除待确认状态",
+    "gitRepos.clearingPending": "正在清除…",
+    "gitRepos.pendingCleared": "已清除未完成的安装记录，现在可以重新安装。",
+    "gitRepos.pendingRecovered": "已核实技能 {name} 已安装，列表已刷新。",
     "gitRepos.retry": "重试",
     "gitRepos.refreshed": "已刷新仓库 {repo}。",
     "gitRepos.removed": "已移除仓库订阅。",
     "error.repo.disabled": "技能仓库功能已通过配置停用。",
+    "error.repo.busy": "该仓库正在刷新中，请稍候。",
     "error.repo.config": "技能仓库配置无效，请检查超时与体积配额设置。",
     "error.repo.url": "仓库地址无效。仅支持合法域名的 HTTP/HTTPS 仓库地址或 owner/repo，不支持 IP、localhost、本地路径、SSH 或包含凭据的链接。",
     "error.repo.auth": "该仓库需要鉴权或无权访问，请确认仓库公开可访问。",
@@ -130,7 +136,7 @@ export const gitReposLocales = {
     "error.repo.timeout": "拉取仓库超时，请检查网络或缩小子目录范围后重试。",
     "error.repo.tooLarge": "仓库或技能体积超出安全配额限制。",
     "error.repo.transientTooLarge": "仓库临时下载体积超出安全配额限制。",
-    "error.repo.space": "可用磁盘空间不足，已中止拉取。",
+    "error.repo.disk": "可用磁盘空间不足，已中止拉取。",
     "error.repo.cancelled": "操作已取消；如涉及本地写入请核对结果。",
     "error.repo.duplicate": "该技能仓库已添加。",
     "error.repo.conflict": "同名技能已存在，不会覆盖本地文件。",
@@ -170,6 +176,7 @@ export const gitReposLocales = {
     "gitRepos.status.modified": "Modified locally",
     "gitRepos.status.conflict": "Name conflict",
     "gitRepos.status.invalid": "Invalid",
+    "gitRepos.status.pending": "Pending confirmation",
     "gitRepos.status.unavailable": "Unavailable",
     "gitRepos.noMatch": "No matching repository skills. Adjust your filters.",
     "gitRepos.unscanned": "This repository has not been scanned yet. Click Refresh to fetch its skills.",
@@ -197,17 +204,17 @@ export const gitReposLocales = {
     "gitRepos.manageTitle": "Manage subscribed repositories",
     "gitRepos.manageEmpty": "No subscribed skill repositories.",
     "gitRepos.detailLoading": "Loading skill instructions and files…",
-    "gitRepos.enableHint": "Installed disabled by default. Enable manually in local skills.",
+    "gitRepos.enableHint": "Installed disabled by default. Enable manually in the Global skills or Project skills tab.",
     "gitRepos.localOnly": "Local changes are never uploaded to the remote repository.",
     "gitRepos.install": "Install locally",
     "gitRepos.installing": "Installing…",
     "gitRepos.installed": "Installed",
     "gitRepos.checkResult": "Check install result",
-    "gitRepos.pending": "Install result is unconfirmed. Check its status or local skills; do not install again.",
+    "gitRepos.pending": "Install result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not install again.",
     "gitRepos.done": "Installed {name}, disabled by default.",
-    "gitRepos.confirmed": "Confirmed that {name} was installed. Check its enabled state in local skills.",
-    "gitRepos.refreshWarning": "Installed and disabled, but local skills could not refresh. Refresh local skills; do not install again.",
-    "gitRepos.confirmedRefreshWarning": "Install confirmed, but local skills could not refresh. Refresh local skills; do not install again.",
+    "gitRepos.confirmed": "Confirmed that {name} was installed. Check its enabled state in the Global skills or Project skills tab.",
+    "gitRepos.refreshWarning": "Installed and disabled, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
+    "gitRepos.confirmedRefreshWarning": "Install confirmed, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
     "gitRepos.openGlobal": "Go to global skills",
     "gitRepos.openProject": "Go to project skills",
     "gitRepos.choose": "Install destination",
@@ -243,10 +250,15 @@ export const gitReposLocales = {
     "gitRepos.uninstallDesc": "“{name}” will be moved from “{target}” to Trash. You can restore it later with its repository provenance.",
     "gitRepos.uninstalling": "Uninstalling…",
     "gitRepos.uninstalled": "Moved {name} to Trash.",
+    "gitRepos.clearPending": "Clear pending state",
+    "gitRepos.clearingPending": "Clearing…",
+    "gitRepos.pendingCleared": "Cleared the incomplete install record. You can install again.",
+    "gitRepos.pendingRecovered": "Confirmed {name} is installed and refreshed the list.",
     "gitRepos.retry": "Retry",
     "gitRepos.refreshed": "Refreshed {repo}.",
     "gitRepos.removed": "Removed repository subscription.",
     "error.repo.disabled": "Skill repositories are disabled by configuration.",
+    "error.repo.busy": "This repository is already refreshing.",
     "error.repo.config": "Invalid skill repository configuration. Check timeout and size quota settings.",
     "error.repo.url": "Invalid repository URL. Only valid domain HTTP/HTTPS URLs or owner/repo shorthand are accepted; IP addresses, localhost, local paths, SSH, and embedded credentials are rejected.",
     "error.repo.auth": "This repository requires authentication or access is denied. Confirm it is publicly accessible.",
@@ -257,7 +269,7 @@ export const gitReposLocales = {
     "error.repo.timeout": "Repository fetch timed out. Retry or narrow the subdirectory.",
     "error.repo.tooLarge": "Repository or skill exceeds the safety size quota.",
     "error.repo.transientTooLarge": "Temporary repository download exceeds the safety quota.",
-    "error.repo.space": "Insufficient free disk space to fetch repository.",
+    "error.repo.disk": "Insufficient free disk space to fetch repository.",
     "error.repo.cancelled": "Operation cancelled. Check local skills if a write had started.",
     "error.repo.duplicate": "This skill repository has already been added.",
     "error.repo.conflict": "A skill with this name already exists and will not be overwritten.",
@@ -292,6 +304,7 @@ export interface GitInstalledTarget {
 
 interface Options {
   active: boolean;
+  pendingMutation?: boolean;
   t: Translate;
   onInstalled?: (target: GitInstalledTarget) => unknown;
   onNavigate?: (target: GitInstalledTarget) => void;
@@ -353,7 +366,7 @@ export function createGitReposUI({
       h("path", { d: "M3 4.5L6 7.5L9 4.5", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" }),
     );
 
-  return function useGitReposUI({ active, t, onInstalled, onNavigate }: Options) {
+  return function useGitReposUI({ active, pendingMutation, t, onInstalled, onNavigate }: Options) {
     const [listing, setListing] = react.useState<RepositoryListView | null>(null);
     const [listLoading, setListLoading] = react.useState(false);
     const [listError, setListError] = react.useState<string | null>(null);
@@ -407,10 +420,13 @@ export function createGitReposUI({
     const [uninstallTarget, setUninstallTarget] = react.useState<UninstallTarget | null>(null);
     const [uninstalling, setUninstalling] = react.useState(false);
     const [uninstallError, setUninstallError] = react.useState<string | null>(null);
+    const [clearingPendingKey, setClearingPendingKey] = react.useState<string | null>(null);
 
     const listEpoch = react.useRef(0);
     const detailEpoch = react.useRef(0);
+    const reviewEpoch = react.useRef(0);
     const installController = react.useRef<AbortController | null>(null);
+    const reviewController = react.useRef<AbortController | null>(null);
     const mounted = react.useRef(true);
 
     react.useEffect(() => {
@@ -418,6 +434,7 @@ export function createGitReposUI({
       return () => {
         mounted.current = false;
         installController.current?.abort();
+        reviewController.current?.abort();
         addController.current?.abort();
         for (const controller of refreshControllers.current.values()) controller.abort();
         refreshControllers.current.clear();
@@ -429,8 +446,14 @@ export function createGitReposUI({
       setListLoading(true);
       setListError(null);
       try {
-        const data = await api("/repos");
-        if (mounted.current && epoch === listEpoch.current) setListing(data);
+        const [data, projects] = await Promise.all([
+          api("/repos"),
+          api("/workspaces").catch(() => null),
+        ]);
+        if (mounted.current && epoch === listEpoch.current) {
+          setListing(data);
+          if (projects?.items) setWorkspaces(projects.items);
+        }
       } catch (caught) {
         if (mounted.current && epoch === listEpoch.current) setListError(translateError(t, caught));
       } finally {
@@ -439,8 +462,22 @@ export function createGitReposUI({
     }, [api, t, translateError]);
 
     react.useEffect(() => {
+      if (!pendingMutation) return;
+      reviewEpoch.current++;
+      reviewController.current?.abort();
+      reviewController.current = null;
+      setReviewTarget(null);
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      setUninstallTarget(null);
+      setUninstallError(null);
+    }, [pendingMutation]);
+
+    react.useEffect(() => {
       if (!active) {
         installController.current?.abort();
+        reviewController.current?.abort();
         return;
       }
       loadRepos();
@@ -452,7 +489,6 @@ export function createGitReposUI({
       const epoch = ++detailEpoch.current;
       setDetail(null);
       setRoots([]);
-      setWorkspaces([]);
       setDetailLoading(true);
       setDetailError(null);
       Promise.all([
@@ -507,6 +543,18 @@ export function createGitReposUI({
     function copyTargetLabel(copy: RepositoryCopyView) {
       if (!copy.installedWorkspace) return t("gitRepos.copyGlobal");
       return t("gitRepos.copyProject", { name: workspaceBasename(copy.installedWorkspace) });
+    }
+
+    function registeredWorkspaceFor(installedWorkspace?: string) {
+      if (!installedWorkspace) return undefined;
+      const matched =
+        workspaces.find((row) => row.available && row.registeredPaths[0] && samePath(row.projectRoot || row.path, installedWorkspace)) ||
+        workspaces.find((row) => row.registeredPaths[0] && samePath(row.projectRoot || row.path, installedWorkspace));
+      return matched?.registeredPaths[0] || installedWorkspace;
+    }
+
+    function pendingCopyKey(repoId: string, skillPath: string, installedWorkspace?: string) {
+      return JSON.stringify([repoId, skillPath, installedWorkspace || ""]);
     }
 
     function stopRepoRefresh(id: string) {
@@ -581,6 +629,8 @@ export function createGitReposUI({
         });
         if (!mounted.current) return;
         // Immediately trigger initial scan after subscription
+        refreshControllers.current.set(added.id, controller);
+        setRefreshingIds((prev) => ({ ...prev, [added.id]: true }));
         try {
           const refreshed = await api("/repos/refresh", {
             method: "POST",
@@ -597,6 +647,17 @@ export function createGitReposUI({
         } catch (scanCaught) {
           if (mounted.current && !controller.signal.aborted) {
             setNotice({ text: translateError(t, scanCaught), warning: true });
+          }
+        } finally {
+          if (refreshControllers.current.get(added.id) === controller) {
+            refreshControllers.current.delete(added.id);
+          }
+          if (mounted.current) {
+            setRefreshingIds((prev) => {
+              const next = { ...prev };
+              delete next[added.id];
+              return next;
+            });
           }
         }
         if (mounted.current) {
@@ -724,13 +785,29 @@ export function createGitReposUI({
       }
     }
 
+    function closeReview() {
+      if (applyingUpdate) return;
+      reviewEpoch.current++;
+      reviewController.current?.abort();
+      reviewController.current = null;
+      setReviewTarget(null);
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+    }
+
     async function openReview(repo: RepositoryListItem, skill: RepositorySkillSummary, copy: RepositoryCopyView, rollback: boolean) {
+      reviewController.current?.abort();
+      const controller = new AbortController();
+      reviewController.current = controller;
+      const epoch = ++reviewEpoch.current;
       setReviewTarget({ repo, skill, copy, rollback });
       setPreview(null);
       setPreviewError(null);
       setConfirmOverwrite(false);
       setPreviewLoading(true);
       try {
+        const resolvedWorkspace = registeredWorkspaceFor(copy.installedWorkspace);
         const result = await api("/repos/preview", {
           method: "POST",
           headers,
@@ -738,15 +815,23 @@ export function createGitReposUI({
             id: repo.id,
             path: skill.path,
             root: "dsh",
-            ...(copy.installedWorkspace ? { workspace: copy.installedWorkspace } : {}),
+            ...(resolvedWorkspace ? { workspace: resolvedWorkspace } : {}),
             rollback,
           }),
+          signal: controller.signal,
         });
-        if (mounted.current) setPreview(result);
+        if (mounted.current && epoch === reviewEpoch.current && !controller.signal.aborted) {
+          setPreview(result);
+        }
       } catch (caught) {
-        if (mounted.current) setPreviewError(translateError(t, caught));
+        if (mounted.current && epoch === reviewEpoch.current && !controller.signal.aborted) {
+          setPreviewError(translateError(t, caught));
+        }
       } finally {
-        if (mounted.current) setPreviewLoading(false);
+        if (reviewController.current === controller) reviewController.current = null;
+        if (mounted.current && epoch === reviewEpoch.current && !controller.signal.aborted) {
+          setPreviewLoading(false);
+        }
       }
     }
 
@@ -756,6 +841,7 @@ export function createGitReposUI({
       setApplyingUpdate(true);
       setPreviewError(null);
       try {
+        const resolvedWorkspace = registeredWorkspaceFor(reviewTarget.copy.installedWorkspace);
         const endpoint = reviewTarget.rollback ? "/repos/rollback" : "/repos/update";
         await api(endpoint, {
           method: "POST",
@@ -764,7 +850,7 @@ export function createGitReposUI({
             id: reviewTarget.repo.id,
             path: reviewTarget.skill.path,
             root: "dsh",
-            ...(reviewTarget.copy.installedWorkspace ? { workspace: reviewTarget.copy.installedWorkspace } : {}),
+            ...(resolvedWorkspace ? { workspace: resolvedWorkspace } : {}),
             token: preview.token,
             overwrite: preview.localModified ? confirmOverwrite : false,
           }),
@@ -774,8 +860,8 @@ export function createGitReposUI({
         const isRollback = reviewTarget.rollback;
         const syncTarget: GitInstalledTarget = {
           name: doneName,
-          scope: reviewTarget.copy.installedWorkspace ? "workspace" : "user",
-          workspace: reviewTarget.copy.installedWorkspace || "",
+          scope: resolvedWorkspace ? "workspace" : "user",
+          workspace: resolvedWorkspace || "",
         };
         setReviewTarget(null);
         setPreview(null);
@@ -794,6 +880,7 @@ export function createGitReposUI({
       setUninstalling(true);
       setUninstallError(null);
       try {
+        const resolvedWorkspace = registeredWorkspaceFor(uninstallTarget.copy.installedWorkspace);
         await api("/repos/uninstall", {
           method: "POST",
           headers,
@@ -801,15 +888,15 @@ export function createGitReposUI({
             id: uninstallTarget.repo.id,
             path: uninstallTarget.skill.path,
             root: "dsh",
-            ...(uninstallTarget.copy.installedWorkspace ? { workspace: uninstallTarget.copy.installedWorkspace } : {}),
+            ...(resolvedWorkspace ? { workspace: resolvedWorkspace } : {}),
           }),
         });
         if (!mounted.current) return;
         const removedName = uninstallTarget.skill.name;
         const syncTarget: GitInstalledTarget = {
           name: removedName,
-          scope: uninstallTarget.copy.installedWorkspace ? "workspace" : "user",
-          workspace: uninstallTarget.copy.installedWorkspace || "",
+          scope: resolvedWorkspace ? "workspace" : "user",
+          workspace: resolvedWorkspace || "",
         };
         setUninstallTarget(null);
         setNotice({ text: t("gitRepos.uninstalled", { name: removedName }) });
@@ -819,6 +906,63 @@ export function createGitReposUI({
         if (mounted.current) setUninstallError(translateError(t, caught));
       } finally {
         if (mounted.current) setUninstalling(false);
+      }
+    }
+
+    async function clearPendingCopy(repo: RepositoryListItem, skill: RepositorySkillSummary, copy: RepositoryCopyView) {
+      const key = pendingCopyKey(repo.id, skill.path, copy.installedWorkspace);
+      if (clearingPendingKey) return;
+      setClearingPendingKey(key);
+      setDetailError(null);
+      try {
+        const resolvedWorkspace = registeredWorkspaceFor(copy.installedWorkspace);
+        const result = await api("/repos/clear-pending", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id: repo.id,
+            path: skill.path,
+            root: "dsh",
+            ...(resolvedWorkspace ? { workspace: resolvedWorkspace } : {}),
+          }),
+        });
+        if (!mounted.current) return;
+        for (const [pendingKey, entry] of pendingInstalls.entries()) {
+          if (
+            entry.target.name === skill.name &&
+            (copy.installedWorkspace
+              ? entry.target.scope === "workspace" &&
+                (!resolvedWorkspace || samePath(entry.target.workspace, resolvedWorkspace) || samePath(entry.target.workspace, copy.installedWorkspace))
+              : entry.target.scope === "user")
+          ) {
+            pendingInstalls.delete(pendingKey);
+          }
+        }
+        setOperationRevision((prev) => prev + 1);
+        const isCurrentDetail = selected && selected.repo.id === repo.id && selected.skill.path === skill.path;
+        if (result.recovered) {
+          const syncTarget: GitInstalledTarget = {
+            name: result.name || skill.name,
+            scope: resolvedWorkspace ? "workspace" : "user",
+            workspace: resolvedWorkspace || "",
+          };
+          setNotice({ text: t("gitRepos.pendingRecovered", { name: result.name || skill.name }), target: syncTarget });
+          await loadRepos();
+          if (isCurrentDetail) setDetailRevision((prev) => prev + 1);
+          await Promise.resolve(onInstalled?.(syncTarget)).catch(() => undefined);
+        } else {
+          setNotice({ text: t("gitRepos.pendingCleared") });
+          await loadRepos();
+          if (isCurrentDetail) setDetailRevision((prev) => prev + 1);
+        }
+      } catch (caught) {
+        if (mounted.current) {
+          const message = translateError(t, caught);
+          if (selected && selected.repo.id === repo.id && selected.skill.path === skill.path) setDetailError(message);
+          else setNotice({ text: message, warning: true });
+        }
+      } finally {
+        if (mounted.current) setClearingPendingKey(null);
       }
     }
 
@@ -852,7 +996,11 @@ export function createGitReposUI({
       .filter((repo) => !repoFilter || repo.id === repoFilter)
       .map((repo) => {
         const skills = repo.skills.filter((skill) => {
-          if (statusFilter && skill.status !== statusFilter) return false;
+          if (statusFilter === "modified") {
+            if (!skill.installations.some((copy) => copy.state === "modified")) return false;
+          } else if (statusFilter && skill.status !== statusFilter) {
+            return false;
+          }
           if (!normalizedQuery) return true;
           return (
             skill.name.toLowerCase().includes(normalizedQuery) ||
@@ -1097,6 +1245,22 @@ export function createGitReposUI({
                                                   h(
                                                     "div",
                                                     { className: "dssm-git-copy-actions" },
+                                                    copy.tracked && copy.state === "pending"
+                                                      ? h(
+                                                          Button,
+                                                          {
+                                                            variant: "outline",
+                                                            size: "sm",
+                                                            disabled: clearingPendingKey === pendingCopyKey(repo.id, skill.path, copy.installedWorkspace),
+                                                            onClick: () => clearPendingCopy(repo, skill, copy),
+                                                          },
+                                                          t(
+                                                            clearingPendingKey === pendingCopyKey(repo.id, skill.path, copy.installedWorkspace)
+                                                              ? "gitRepos.clearingPending"
+                                                              : "gitRepos.clearPending",
+                                                          ),
+                                                        )
+                                                      : null,
                                                     copy.tracked && (copy.updateAvailable || copy.state === "update" || copy.state === "modified")
                                                       ? h(
                                                           Button,
@@ -1328,6 +1492,22 @@ export function createGitReposUI({
                   uncertain
                     ? h(Button, { variant: "outline", size: "sm", disabled: checking, onClick: checkInstallResult }, t("gitRepos.checkResult"))
                     : null,
+                  matchedCopy?.tracked && matchedCopy.state === "pending" && !uncertain && !installing
+                    ? h(
+                        Button,
+                        {
+                          variant: "outline",
+                          size: "sm",
+                          disabled: clearingPendingKey === pendingCopyKey(selected.repo.id, selected.skill.path, matchedCopy.installedWorkspace),
+                          onClick: () => clearPendingCopy(selected.repo, selected.skill, matchedCopy),
+                        },
+                        t(
+                          clearingPendingKey === pendingCopyKey(selected.repo.id, selected.skill.path, matchedCopy.installedWorkspace)
+                            ? "gitRepos.clearingPending"
+                            : "gitRepos.clearPending",
+                        ),
+                      )
+                    : null,
                   alreadyInstalled && onNavigate
                     ? h(
                         Button,
@@ -1480,12 +1660,7 @@ export function createGitReposUI({
               className: "dssm-git-dialog",
               contentClassName: "dssm-git-dialog-content",
               closeLabel: t("btn.close"),
-              onClose: () => {
-                if (!applyingUpdate) {
-                  setReviewTarget(null);
-                  setPreview(null);
-                }
-              },
+              onClose: closeReview,
               footer: h(
                 "div",
                 { className: "dssm-git-footer" },
@@ -1493,7 +1668,7 @@ export function createGitReposUI({
                 h(
                   "div",
                   { className: "dssm-git-footer-actions" },
-                  h(Button, { variant: "outline", size: "sm", disabled: applyingUpdate, onClick: () => { setReviewTarget(null); setPreview(null); } }, t("btn.cancel")),
+                  h(Button, { variant: "outline", size: "sm", disabled: applyingUpdate, onClick: closeReview }, t("btn.cancel")),
                   h(
                     Button,
                     {
@@ -1605,6 +1780,6 @@ export function createGitReposUI({
         : null,
     );
 
-    return { content, openAdd: openAddModal };
+    return { content, openAdd: openAddModal, reload: loadRepos };
   };
 }

@@ -263,6 +263,8 @@ export interface RepositoryPreviewResult {
     localModified: boolean;
     changes: RepositoryFileChange[];
     rollback: boolean;
+    name?: string;
+    repoLabel?: string;
 }
 export interface Repository extends RepositorySource {
     id: string;

@@ -6,6 +6,25 @@
 
 本地技能管理、Nacos 只读发现、Git 技能仓库拉取，以及对话内的技能查询与经用户确认的技能管理操作；Skill Manager 独立打包；同一 profile 必须选择精确匹配且实际挂载的企业底座。企业底座不依赖、捆绑或主动选择本包。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。管理页顶层提供五个同级页签（全局技能 / 项目技能 / 发现技能 / 技能仓库 / 回收站），支持订阅 HTTP/HTTPS 合法域名的公开 Git 仓库（不设主机白名单，按 DNS 域名格式校验主机名），采用加固本地 `git` CLI 按需稀疏拉取与三级回退、安全 Markdown 详情预览、默认停用安装（仅全局 DSH 或已登记项目）、`operationId` 回执核验、单副本更新差异审查与备份回退，以及单副本卸载至回收站（恢复后保留来源与停用态）；不接入 ClawHub/skills.sh 公网目录，不托管私有凭据，不提供批量操作。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内注册六个 Agent 工具：`skills_search` 与 `skills_detail` 保持只读，覆盖本地各来源、企业公共库与已订阅 Git 仓库本地扫描缓存（不触发隐式网络拉取）；`skills_install`、`skills_toggle`、`skills_uninstall` 与 `skills_update` 作为独立受控写操作轴运行，均须先在锁外只读预检再通过宿主可选服务 `userQuestions` 弹出确认卡片（安装提供「安装并启用 / 仅安装（保持停用）/ 取消」三选一，更新内嵌文件差异与本地修改备份警告，卸载仅移至回收站且拒绝外部只读源与符号链接，不暴露永久删除、`create_skill` 或对话内自动订阅任意 Git URL；`userQuestions` 缺失、超时、取消或子 Agent 多根歧义时 fail-closed 拒绝）。`tools` 为必需注入。对话过程区显示六类工具行（查询摘要或写操作成功/取消/失败状态），回答下方入口卡片按胶囊导航至全局/项目（无筛选精确匹配滚动高亮）、发现技能（自动搜索）、技能仓库或回收站；「打开技能管理」仅打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、真实公网/企业 Git 远端、真实宿主 `userQuestions` 卡片交互与模型多轮写操作、完整三包装卸及目标平台仍待验；真实模型下的只读查询工具调用已在 macOS Web 工作台取证，见下方 2026-12-09 的记录。
 
+## 2026-12-10 代码审查与扫描问题修复与回归
+
+在分支 `feat/skills-git-repos`（基于 `main` `78b742a9`）完成三轮代码审查与补充核查检出的全部 30 项问题修复并补齐自动化回归：
+
+- **存储兼容、跨盘迁移与备份保护（`installations.ts`、`git-url.ts`、`local-ports.ts`、`http.ts`）**：`validateStoredState`、`read` 与 `sources()` 优先使用 `parseGitRepoUrl` 并兼容旧构建按 `.git` 尾缀、尾斜杠或大写主机名算出的仓库 ID，修复 `http://github.com` 及 `github.com.*` 合法域名持久化与重复订阅错误码（`error.repo.duplicate`）；`moveDirectoryAcrossDevices` 与 `moveEntryAcrossDevices` 在跨文件系统 `EXDEV` 时先于源盘内原子旁置（`.dsh-exdev-src-*`），通过 `copyDirectoryPreservingMeta` 保留空目录与非 Windows 文件权限位（如 `scripts/*.sh` 的 `+x`），校验摘要并落位目标后再尽力清理旁置目录（`EBUSY` 时绝不回删唯一完整目标副本），`rollbackInstallStage`、`rollbackCatalogStage` 与回退替换路径同步接入；备份清理由泛扫改为定向清理 `removeSupersededBackups`，保留自动恢复失败或崩溃遗留的未引用应急备份；副本级路由（`/repos/preview`、`/repos/update`、`/repos/rollback`、`/repos/uninstall`、`/repos/clear-pending`）经 `projectRootForRecord` 兼容登记子目录工作区对应的项目根，且全部五个 `/repos/*` 写路由补齐服务端只读 `inspect` 核验。
+- **Git 拉取加固、并发互斥与待确认清除（`git-repos.ts`、`http.ts`、`git-repos-ui.ts`、`client-types.ts`、`client-operations.ts`、`management-locales.ts`、`client.ts`）**：`defaultGitRunner` 增补 `-c protocol.ssh.allow=never`、LFS 过滤器置空与 `-c filter.lfs.required=false`（兼容宿主机全局 `filter.lfs.required=true` 配置，同时保留企业 HTTP 代理与证书配置），限制 `stdout`/`stderr` 内存上界，修复旧版 Git（< 2.25）`sparse-checkout` 回退、第 3 级超时透传、缺失 `cwd` 错误归类及技能目录外无关符号链接跳过；`commitStage`/`removeCache`/`readCachedSkill` 强化边界校验与 `error.repo.cacheMissing` 映射；`http.ts` 新增仓库级单飞刷新锁（`409 error.repo.busy`）且 `commitStage` 不再误删并发暂存；新增 `POST /repos/clear-pending`（方案 A）与列表/详情「清除待确认状态」按钮；前端同步拉取 `/workspaces` 映射项目根回登记路径、修复本地已修改状态筛选与有更新汇总、防迟到预览覆盖、将 `/repos/add` 移出 `clientMutations` 防止中止锁死，并在 `client-operations.ts` 保持既有 P2 契约的前提下新增先核对后显式放弃等待出口（`canDismiss`/`dismiss`）。
+- **对话只读查询与受控写操作（`query-tools.ts`、`action-tools.ts`、`query-tool-rows.ts`、`nacos-ui.ts`、`spec/fixtures/ui-labels.mjs`）**：只读 Git 缓存查询显式传入 `{ recover: false }` 确保零写盘；`skills_install` 确认后复核版本摘要防内容漂移，启用阶段预期错误诚实返回 `enableWarning` 并仍触发 `afterWrite`；`skills_toggle` 与 `skills_uninstall` 前置校验显式工作区，并在多工作区会话通过 `resolveChosenProjectWorkspace` 严格按所选副本自身的 `workspaceCwds` 与 `projectRoot` 锁定目标（含 macOS 路径别名回退校验），杜绝同名副本跨项目误操作；写队列中止统一归类为 `cancelled`，`skills_update` 的 `rollback` 动作区分中英文工具行标题；同步更新[模块设计](../plugins/forge-skills-manager.md)。
+
+环境：macOS arm64，Node 24.22.3，验证对象为分支 `feat/skills-git-repos` 修复后的工作区源码与重建 `lib/` 产物（31 个生成文件）。
+
+| 命令与范围 | 结果与耗时 |
+|---|---|
+| `node packages/forge-plugin-skills-manager/scripts/build.mjs`；`node packages/forge-plugin-skills-manager/scripts/check-generated.mjs`；`packages/forge-plugin-skills-manager/node_modules/.bin/tsc -p packages/forge-plugin-skills-manager/tsconfig.json --noEmit` | 通过：31 个生成物与源码逐字节一致，`tsc --noEmit` 零错误 |
+| `node --test packages/forge-plugin-skills-manager/test/*.test.mjs`（含全部 39 个 `spec/*.case.mjs` 与 `structure.test.mjs` 113 项，覆盖三轮审查新增的全部回归用例） | 217/217 全部通过，0 失败，0 跳过，20.98 秒 |
+| `node --test tests/skills-manager-iam.test.mjs tests/skills-manager-package.test.mjs tests/employee-skills-boundary.test.mjs` | 9/9 通过，4.35 秒 |
+| `node scripts/check-docs.mjs`、`node scripts/check-repo.mjs`、`node scripts/check-skills.mjs`、`node scripts/check-bundle-tarballs.mjs`、`git diff --check` | 全部通过（15 个包 491 个归档文件、8 个技能文件、290 份文档与仓库规则通过，零空白/冲突标记） |
+
+未验项：真实 Windows（Git for Windows 默认 LFS 必选配置、跨盘符文件锁与进程树终止）、旧版 Git < 2.25 实机环境、真实企业代理与远端 Git 仓库刷新，以及真实宿主前端待确认横幅与 `userQuestions` 确认卡片交互仍待目标环境实机验收。
+
 ## 2026-12-09 对话工具与界面提示的页面名称
 
 现象与根因：中文对话里让模型查询或安装技能时，模型会把用户引到「Skills Manager 页面的 Discover 页签」，与界面显示的「技能管理」「发现技能」不一致。模型可见的六个工具的描述、参数说明和每次成功查询随结果返回的指引只用英文提到界面（`Skills Manager page`、`Skills Manager Trash`），从未给出页签的实际名称，页签名由模型自行猜测；界面自己的五条下载与安装提示还使用了并不存在的「本地技能页」。

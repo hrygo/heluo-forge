@@ -26,6 +26,8 @@ const MAX_SKILL_FILES = 1000;
 const MAX_SKILL_FILE_BYTES = 32 << 20;
 const MAX_SKILL_TOTAL_BYTES = 64 << 20;
 const STALE_STAGE_AGE_MS = 3_600_000;
+const MAX_GIT_STDOUT_BYTES = 16 << 20;
+const MAX_GIT_STDERR_BYTES = 64 << 10;
 
 const hash = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -215,6 +217,7 @@ export function defaultGitRunner(args: string[], cwd: string, options: RunGitOpt
     const hardenedArgs = [
       "-c", "protocol.ext.allow=never",
       ...(options.allowFileProtocol ? [] : ["-c", "protocol.file.allow=never"]),
+      "-c", "protocol.ssh.allow=never",
       "-c", "core.symlinks=false",
       "-c", "core.autocrlf=false",
       "-c", "core.longpaths=true",
@@ -222,6 +225,10 @@ export function defaultGitRunner(args: string[], cwd: string, options: RunGitOpt
       "-c", `core.hooksPath=${SAFE_HOOKS_PATH}`,
       "-c", "submodule.recurse=false",
       "-c", "lfs.fetchexclude=*",
+      "-c", "filter.lfs.smudge=",
+      "-c", "filter.lfs.clean=",
+      "-c", "filter.lfs.process=",
+      "-c", "filter.lfs.required=false",
       "-c", "advice.detachedHead=false",
       "-c", "credential.helper=",
       "-c", "http.lowSpeedLimit=1000",
@@ -244,7 +251,8 @@ export function defaultGitRunner(args: string[], cwd: string, options: RunGitOpt
       detached: process.platform !== "win32",
     }) as ChildProcessWithoutNullStreams;
 
-    let stdout = "";
+    let stdoutBytes = 0;
+    const stdoutChunks: Buffer[] = [];
     let stderr = "";
     let killed = false;
     let aborted = false;
@@ -319,11 +327,30 @@ export function defaultGitRunner(args: string[], cwd: string, options: RunGitOpt
       });
     };
 
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
+    child.stdout.on("data", (chunk: Buffer | string) => {
+      if (killed || settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      stdoutBytes += buf.length;
+      if (stdoutBytes > MAX_GIT_STDOUT_BYTES) {
+        killed = true;
+        killProcessTree(child);
+        finishReject(
+          failure("Git 仓库输出体积超出安全上限", "error.repo.tooLarge", 413, {
+            limit: MAX_GIT_STDOUT_BYTES,
+            actual: stdoutBytes,
+          }),
+        );
+        return;
+      }
+      stdoutChunks.push(buf);
     });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
+    child.stderr.on("data", (chunk: Buffer | string) => {
+      if (killed || settled) return;
+      stderr += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      // 保留尾部 64 KiB，避免 --progress 持续刷屏导致内存无界增长同时保留最终错误文本。
+      if (stderr.length > MAX_GIT_STDERR_BYTES) {
+        stderr = stderr.slice(-MAX_GIT_STDERR_BYTES);
+      }
     });
 
     const timer = setTimeout(() => {
@@ -347,7 +374,17 @@ export function defaultGitRunner(args: string[], cwd: string, options: RunGitOpt
         return;
       }
       if (err.code === "ENOENT") {
-        finishReject(failure("未检测到 Git 命令行工具，请先安装 Git 后重试", "error.repo.noGit", 503));
+        // Node spawn 在 cwd 目录被并发移除时同样抛 ENOENT；先核对 cwd 存在性再判定是否缺少 Git。
+        fs.lstat(cwd).then(
+          (info) => {
+            if (info.isDirectory() && !info.isSymbolicLink()) {
+              finishReject(failure("未检测到 Git 命令行工具，请先安装 Git 后重试", "error.repo.noGit", 503));
+            } else {
+              finishReject(failure("仓库暂存目录已失效，请重试刷新", "error.repo.state", 409));
+            }
+          },
+          () => finishReject(failure("仓库暂存目录已失效，请重试刷新", "error.repo.state", 409)),
+        );
       } else {
         finishReject(failure("无法启动 Git 命令行工具", "error.repo.network", 502));
       }
@@ -363,6 +400,7 @@ export function defaultGitRunner(args: string[], cwd: string, options: RunGitOpt
         cleanup();
         return;
       }
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
       if (code === 0) finishResolve({ stdout, stderr });
       else finishReject(mapGitError(stderr || stdout));
     });
@@ -381,45 +419,52 @@ function decodeUtf8(bytes: Uint8Array): string {
 }
 
 async function scanSkillsFromDirectory(dir: string, subdirectory = "", repoName = ""): Promise<RepositorySkill[]> {
-  const skills: RepositorySkill[] = [];
-  const entries: Array<{ relPath: string; isDir: boolean }> = [];
-  const repoSeen = createPortablePathSet();
+  const normalizedSubdir = safeGitSubpath(subdirectory, true);
+  const scanRoot = normalizedSubdir ? join(dir, ...normalizedSubdir.split("/")) : dir;
+  const rootStat = await fs.lstat(scanRoot).catch(() => null);
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
 
-  async function walk(current: string, prefix = "") {
+  const skills: RepositorySkill[] = [];
+  const skillDirs: string[] = [];
+
+  // 阶段一：从限定子目录（或仓库根）发现含常规文件 SKILL.md 的技能目录；
+  // 跳过仓库内非技能区域的符号链接与不可移植路径，避免无关文件（如 .claude 软链或文档）阻断合法技能扫描。
+  async function discover(current: string, prefix: string) {
     const list = await fs.readdir(current, { withFileTypes: true });
+    let hasSkillDoc = false;
+    const subdirs: Array<{ full: string; rel: string }> = [];
     for (const item of list) {
-      if (!isPortableFileSegment(item.name)) {
-        throw failure(`仓库包含不安全或不可移植的路径名：${item.name}`, "error.repo.invalid", 400);
-      }
-      const rel = prefix ? `${prefix}/${item.name}` : item.name;
       const full = join(current, item.name);
-      const st = await fs.lstat(full);
-      if (st.isSymbolicLink()) {
-        throw failure(`仓库包含符号链接，已拒绝：${rel}`, "error.repo.invalid", 400);
+      const st = await fs.lstat(full).catch(() => null);
+      if (!st || st.isSymbolicLink()) continue;
+      if (item.name === "SKILL.md" && st.isFile()) {
+        hasSkillDoc = true;
+        continue;
       }
-      if (!repoSeen.add(rel)) {
-        throw failure(`仓库包含大小写或规范化重复路径：${rel}`, "error.repo.invalid", 400);
-      }
+      if (!isPortableFileSegment(item.name)) continue;
       if (st.isDirectory()) {
-        entries.push({ relPath: rel, isDir: true });
-        await walk(full, rel);
-      } else if (st.isFile()) {
-        entries.push({ relPath: rel, isDir: false });
+        const rel = prefix ? `${prefix}/${item.name}` : item.name;
+        subdirs.push({ full, rel });
       }
     }
+    if (hasSkillDoc) skillDirs.push(prefix);
+    for (const sub of subdirs) await discover(sub.full, sub.rel);
   }
 
-  await walk(dir);
+  await discover(scanRoot, normalizedSubdir);
 
-  for (const entry of entries) {
-    if (entry.isDir || (entry.relPath !== "SKILL.md" && !entry.relPath.endsWith(SKILL_DOC_SUFFIX))) continue;
-    const directory = entry.relPath === "SKILL.md" ? "" : entry.relPath.slice(0, -SKILL_DOC_SUFFIX.length);
-    if (subdirectory && directory !== subdirectory && !directory.startsWith(`${subdirectory}/`)) continue;
+  // 阶段二：对每个命中的技能目录执行严格校验（禁止符号链接、非可移植路径、大小写/NFC 重复与超限资源）。
+  for (const directory of skillDirs) {
+    if (directory) safeGitSubpath(directory);
     if (skills.length >= MAX_SKILLS_PER_REPO) {
       throw failure("仓库内技能数量超出上限（最多 500 个）", "error.repo.invalid", 400);
     }
-    const skillMdPath = join(dir, entry.relPath);
+    const skillRoot = directory ? join(dir, ...directory.split("/")) : dir;
+    const skillMdPath = join(skillRoot, "SKILL.md");
     const skillMdInfo = await fs.lstat(skillMdPath);
+    if (skillMdInfo.isSymbolicLink() || !skillMdInfo.isFile()) {
+      throw failure("SKILL.md 不是常规文件", "error.repo.invalid", 400);
+    }
     if (skillMdInfo.size > MAX_SKILL_DOC_BYTES) {
       throw failure("SKILL.md 说明文件超出 256 KiB 限制", "error.repo.invalid", 400);
     }
@@ -427,37 +472,49 @@ async function scanSkillsFromDirectory(dir: string, subdirectory = "", repoName 
     const parsed = parseSkillDoc(decodeUtf8(bytes));
     const declaredName = String(parsed.map.name || "").trim();
     const description = String(parsed.map.description || "").trim();
-    const prefix = directory ? `${directory}/` : "";
-    const skillFiles = entries
-      .filter((e) => !e.isDir && (directory ? e.relPath.startsWith(prefix) : true))
-      .map((e) => e.relPath.slice(prefix.length));
-    if (skillFiles.length > MAX_SKILL_FILES) {
-      throw failure("单个技能文件数量超过 1000 个上限", "error.repo.invalid", 400);
-    }
 
     const skillPathSet = createPortablePathSet();
     const digests: FileDigest[] = [];
     let skillTotalBytes = 0;
-    for (const fileRel of skillFiles) {
-      safeGitSubpath(fileRel);
-      if (!skillPathSet.add(fileRel)) {
-        throw failure(`技能包含重复路径：${fileRel}`, "error.repo.invalid", 400);
+
+    async function walkSkill(curr: string, relPrefix = "") {
+      const list = await fs.readdir(curr, { withFileTypes: true });
+      for (const item of list) {
+        if (!isPortableFileSegment(item.name)) {
+          throw failure(`技能包含不安全或不可移植的路径名：${item.name}`, "error.repo.invalid", 400);
+        }
+        const rel = relPrefix ? `${relPrefix}/${item.name}` : item.name;
+        const full = join(curr, item.name);
+        const st = await fs.lstat(full);
+        if (st.isSymbolicLink()) {
+          throw failure(`技能包含符号链接，已拒绝：${rel}`, "error.repo.invalid", 400);
+        }
+        if (!skillPathSet.add(rel)) {
+          throw failure(`技能包含大小写或规范化重复路径：${rel}`, "error.repo.invalid", 400);
+        }
+        if (st.isDirectory()) {
+          await walkSkill(full, rel);
+        } else if (st.isFile()) {
+          safeGitSubpath(rel);
+          if (digests.length >= MAX_SKILL_FILES) {
+            throw failure("单个技能文件数量超过 1000 个上限", "error.repo.invalid", 400);
+          }
+          if (st.size > MAX_SKILL_FILE_BYTES) {
+            throw failure("技能单个文件超出 32 MiB 限制", "error.repo.tooLarge", 413);
+          }
+          skillTotalBytes += st.size;
+          if (skillTotalBytes > MAX_SKILL_TOTAL_BYTES) {
+            throw failure("单个技能资源合计超出 64 MiB 限制", "error.repo.tooLarge", 413);
+          }
+          const fileBytes = await fs.readFile(full);
+          digests.push({ path: rel, hash: hash(fileBytes) });
+        } else {
+          throw failure(`技能包含非常规文件：${rel}`, "error.repo.invalid", 400);
+        }
       }
-      const filePath = join(dir, prefix + fileRel);
-      const st = await fs.lstat(filePath);
-      if (st.isSymbolicLink() || !st.isFile()) {
-        throw failure(`技能包含符号链接或非常规文件：${fileRel}`, "error.repo.invalid", 400);
-      }
-      if (st.size > MAX_SKILL_FILE_BYTES) {
-        throw failure("技能单个文件超出 32 MiB 限制", "error.repo.tooLarge", 413);
-      }
-      skillTotalBytes += st.size;
-      if (skillTotalBytes > MAX_SKILL_TOTAL_BYTES) {
-        throw failure("单个技能资源合计超出 64 MiB 限制", "error.repo.tooLarge", 413);
-      }
-      const fileBytes = await fs.readFile(filePath);
-      digests.push({ path: fileRel, hash: hash(fileBytes) });
     }
+
+    await walkSkill(skillRoot);
     digests.sort((a, b) => a.path.localeCompare(b.path, "en"));
 
     const issues: Diagnostic[] = [];
@@ -626,7 +683,16 @@ export function createGitRepoClient(rawConfig?: GitRepoConfig, options: GitRepoC
                 await runner(["fetch", "--progress", "--no-tags", "--", "origin", candidateRef], stageDir, remainingOptions());
                 fetched = true;
               } catch (err3) {
-                if (isAbortedError(err3, signal)) throw err3;
+                const code3 = (err3 as CodedError)?.code;
+                if (
+                  isAbortedError(err3, signal) ||
+                  code3 === "error.repo.noGit" ||
+                  code3 === "error.repo.auth" ||
+                  code3 === "error.repo.transientTooLarge" ||
+                  code3 === "error.repo.timeout"
+                ) {
+                  throw err3;
+                }
                 throw err2;
               }
             }
@@ -663,7 +729,9 @@ export function createGitRepoClient(rawConfig?: GitRepoConfig, options: GitRepoC
           });
         } catch (err) {
           const code = (err as CodedError)?.code;
-          if (isAbortedError(err, signal) || code === "error.repo.noGit" || code === "error.repo.network" || code === "error.repo.timeout" || code === "error.repo.transientTooLarge") throw err;
+          // sparse-checkout 为纯本地子命令，旧版 Git 不支持时会经 mapGitError 落入默认 error.repo.network；
+          // 仅对取消、缺 git、超时或体积超限透传，其余按不支持 sparse-checkout 清理半写配置并退回完整检出。
+          if (isAbortedError(err, signal) || code === "error.repo.noGit" || code === "error.repo.timeout" || code === "error.repo.transientTooLarge") throw err;
           // 兼容不支持 sparse-checkout 子命令的旧版 Git：清理半写配置并退回完整检出。
           for (const key of ["core.sparseCheckout", "core.sparseCheckoutCone"]) {
             await runner(["config", "--unset-all", key], stageDir, remainingOptions()).catch(() => undefined);
@@ -719,20 +787,40 @@ export function createGitRepoClient(rawConfig?: GitRepoConfig, options: GitRepoC
     }
   }
 
+  function assertValidRepoId(repoId: string): void {
+    if (typeof repoId !== "string" || !/^[a-f0-9]{24}$/.test(repoId)) {
+      throw failure("仓库标识无效", "error.repo.invalid", 400);
+    }
+  }
+
+  function assertValidCommit(commit: string | null | undefined): asserts commit is string {
+    if (typeof commit !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) {
+      throw failure("仓库尚未扫描或提交哈希无效，请刷新仓库", "error.repo.cacheMissing", 409);
+    }
+  }
+
   async function commitStage(repoId: string, commit: string, stageDir: string): Promise<void> {
+    assertValidRepoId(repoId);
+    assertValidCommit(commit);
     const dir = await cacheDirectory();
     const targetDir = join(dir, `${repoId}-${commit}`);
     const hasStage = await fs.lstat(stageDir).then((s) => s.isDirectory() && !s.isSymbolicLink(), () => false);
     if (hasStage) {
-      await rmWithRetry(targetDir).catch(() => undefined);
+      const displaced = join(dir, `.old-${repoId}-${randomUUID()}`);
+      const hadTarget = await fs.lstat(targetDir).then(() => true, () => false);
+      if (hadTarget) {
+        await fs.rename(targetDir, displaced).catch(() => rmWithRetry(targetDir).catch(() => undefined));
+      }
       await fs.rename(stageDir, targetDir);
+      if (hadTarget) await rmWithRetry(displaced).catch(() => undefined);
     }
     const keepDir = `${repoId}-${commit}`;
     const now = Date.now();
+    // 仅清理当前仓库的旧 commit 缓存与超过陈旧阈值的历史暂存目录，绝不删除同仓库并发中的活跃 .stage-*。
     for (const name of await fs.readdir(dir)) {
-      if (name.startsWith(`.stage-${repoId}-`) || (name.startsWith(`${repoId}-`) && name !== keepDir)) {
+      if (name.startsWith(`${repoId}-`) && name !== keepDir) {
         await rmWithRetry(join(dir, name)).catch(() => undefined);
-      } else if (name.startsWith(".stage-")) {
+      } else if (name.startsWith(".stage-") || name.startsWith(".old-")) {
         const st = await fs.lstat(join(dir, name)).catch(() => null);
         if (st && now - st.mtimeMs > STALE_STAGE_AGE_MS) {
           await rmWithRetry(join(dir, name)).catch(() => undefined);
@@ -746,6 +834,7 @@ export function createGitRepoClient(rawConfig?: GitRepoConfig, options: GitRepoC
   }
 
   async function removeCache(repoId: string): Promise<void> {
+    assertValidRepoId(repoId);
     let dir: string;
     try {
       dir = await cacheDirectory();
@@ -754,7 +843,7 @@ export function createGitRepoClient(rawConfig?: GitRepoConfig, options: GitRepoC
       throw caught;
     }
     for (const name of await fs.readdir(dir)) {
-      if (name.startsWith(`${repoId}-`) || name.startsWith(`.stage-${repoId}-`)) {
+      if (name.startsWith(`${repoId}-`) || name.startsWith(`.stage-${repoId}-`) || name.startsWith(`.old-${repoId}-`)) {
         await rmWithRetry(join(dir, name)).catch(() => undefined);
       }
     }
@@ -765,14 +854,16 @@ export function createGitRepoClient(rawConfig?: GitRepoConfig, options: GitRepoC
     skill: RepositorySkill,
     skillPath: string,
   ): Promise<{ entries: Array<{ path: string; data: string }>; raw: Record<string, Uint8Array>; files: FileDigest[] }> {
-    if (!repo.commit) throw failure("仓库尚未扫描，请先刷新仓库", "error.repo.cacheMissing", 409);
+    assertValidRepoId(repo.id);
+    assertValidCommit(repo.commit);
+    const safeSkillPath = safeGitSubpath(skillPath, true);
     const dir = await cacheDirectory();
     const repoDir = join(dir, `${repo.id}-${repo.commit}`);
     const info = await fs.lstat(repoDir).catch(() => null);
     if (!info || !info.isDirectory() || info.isSymbolicLink()) {
       throw failure("仓库本地缓存缺失或已失效，请刷新该仓库后重试", "error.repo.cacheMissing", 409);
     }
-    const targetBase = skillPath ? join(repoDir, ...skillPath.split("/")) : repoDir;
+    const targetBase = safeSkillPath ? join(repoDir, ...safeSkillPath.split("/")) : repoDir;
     const baseInfo = await fs.lstat(targetBase).catch(() => null);
     if (!baseInfo || !baseInfo.isDirectory() || baseInfo.isSymbolicLink()) {
       throw failure("仓库技能缓存已失效，请刷新该仓库后重试", "error.repo.cacheMissing", 409);
@@ -809,7 +900,15 @@ export function createGitRepoClient(rawConfig?: GitRepoConfig, options: GitRepoC
       }
     }
 
-    await walk(targetBase);
+    try {
+      await walk(targetBase);
+    } catch (caught) {
+      const code = (caught as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        throw failure("仓库本地缓存已变更或失效，请刷新该仓库后重试", "error.repo.cacheMissing", 409);
+      }
+      throw caught;
+    }
     const docBytes = raw["SKILL.md"];
     if (!docBytes || hash(docBytes) !== skill.documentHash) {
       throw failure("仓库技能内容与扫描版本不一致，请刷新该仓库后重试", "error.repo.cacheMissing", 409);

@@ -26,6 +26,7 @@ export type ApiRoutes = {
     '/repos/update': { name: string; commit: string | null };
     '/repos/rollback': { name: string; commit: string | null };
     '/repos/uninstall': unknown;
+    '/repos/clear-pending': { cleared: boolean; recovered?: boolean; name?: string };
     '/workspaces': { items: Awaited<ReturnType<typeof listWorkspaces>> };
     '/workspace-skills': Success<Awaited<ReturnType<typeof workspaceSkills>>>;
     '/import': ImportResult;

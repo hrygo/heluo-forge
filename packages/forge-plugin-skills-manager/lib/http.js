@@ -94,20 +94,26 @@ function installHttp(ctx, dependencies) {
     if (!gitRepos) throw Object.assign(new Error("\u6280\u80FD\u4ED3\u5E93\u529F\u80FD\u5DF2\u7981\u7528"), { code: "error.repo.disabled", statusCode: 503 });
     return gitRepos;
   };
-  const { getEntryLocation, setEntryLocation, state, setSkillEnabled, setSourceEnabled, createCategory, renameCategory, deleteCategory, assignSkillCategory, moveSkillInCategory, setCategoryEnabled, setSkillNote, importSkill, importUploadedSkill, browseDirectories, createSkill, skillDetail, userRoots, setRootPath, addCustomSources, updateCustomSource, removeCustomSource, scanCustomSourceCandidates, projectRoots, resolveWorkspaceTarget, listWorkspaces, workspaceSkills } = local;
+  const { getEntryLocation, setEntryLocation, state, setSkillEnabled, setSourceEnabled, createCategory, renameCategory, deleteCategory, assignSkillCategory, moveSkillInCategory, setCategoryEnabled, setSkillNote, importSkill, importUploadedSkill, browseDirectories, createSkill, skillDetail, userRoots, setRootPath, addCustomSources, updateCustomSource, removeCustomSource, scanCustomSourceCandidates, projectRoots, projectRootForRecord, resolveWorkspaceTarget, listWorkspaces, workspaceSkills } = local;
   const { afterWrite } = providers;
   const findUserRoot = (key) => userRoots().find((root) => root.key === key);
   operations.bindManager(repositories.managerPath);
   const enqueueMutation = operations.enqueue;
   const requestSignal = (req) => AbortSignal.any([req.signal, operations.signal]);
+  const activeRepoRefreshes = /* @__PURE__ */ new Set();
   const API_PREFIX = "/api/forge-skills-manager";
   const projectOptions = (sessionId) => ({ projectCwds: activeSessionCwds(ctx, sessionId ?? void 0) });
-  const workspaceTarget = async (body) => {
+  const workspaceTarget = async (body, allowProjectRoot = false) => {
     if (body.workspace === void 0) return null;
-    return resolveWorkspaceTarget(body.workspace, registeredWorkspacePaths(ctx));
+    const registered = registeredWorkspacePaths(ctx);
+    const resolved = await resolveWorkspaceTarget(body.workspace, registered);
+    if (allowProjectRoot && "ok" in resolved && resolved.ok === false && resolved.code === "error.workspace.unregistered") {
+      return projectRootForRecord(body.workspace, registered);
+    }
+    return resolved;
   };
-  const workspaceScope = async (body) => {
-    const target = await workspaceTarget(body);
+  const workspaceScope = async (body, allowProjectRoot = false) => {
+    const target = await workspaceTarget(body, allowProjectRoot);
     if (!target) return null;
     if ("ok" in target && target.ok === false) return target;
     return { projectCwds: target.root.workspaceCwds ?? [] };
@@ -195,7 +201,7 @@ function installHttp(ctx, dependencies) {
         const isRepoRoute = new URL(req.url).pathname.startsWith(`${API_PREFIX}/repos`);
         throw Object.assign(new Error("\u6280\u80FD\u7BA1\u7406\u5668\u5DF2\u5173\u95ED"), { code: isRepoRoute ? "error.repo.cancelled" : "error.nacos.cancelled", statusCode: 499 });
       }
-      const scope = await workspaceScope(body);
+      const scope = await workspaceScope(body, options?.workspaceCheck === "copy");
       if (scope && "ok" in scope && scope.ok === false) return scope;
       const result = await action(body, scope, req);
       if (!(result && typeof result === "object" && "ok" in result && result.ok === false)) {
@@ -358,50 +364,62 @@ function installHttp(ctx, dependencies) {
         const git = requireGitRepos();
         git.assertReady();
         const id = typeof b.id === "string" ? b.id : "";
+        if (id && activeRepoRefreshes.has(id)) {
+          throw Object.assign(new Error("\u8BE5\u4ED3\u5E93\u6B63\u5728\u5237\u65B0\u4E2D\uFF0C\u8BF7\u7A0D\u5019"), { code: "error.repo.busy", statusCode: 409 });
+        }
         const signal = requestSignal(req);
-        const { repo, version } = await enqueueMutation(() => repositories.beginRepositoryRefresh(id), signal);
+        if (id) activeRepoRefreshes.add(id);
         try {
-          const scanned = await git.fetchAndScan(repo, signal);
+          const { repo, version } = await enqueueMutation(() => repositories.beginRepositoryRefresh(id), signal);
           try {
-            return await enqueueMutation(
-              () => repositories.commitRepositoryRefresh(id, version, {
-                ok: true,
-                commit: scanned.commit,
-                skills: scanned.skills,
-                commitStage: () => git.commitStage(id, scanned.commit, scanned.stageDir),
-                discardStage: () => git.discardStage(scanned.stageDir)
-              }),
-              signal
-            );
+            const scanned = await git.fetchAndScan(repo, signal);
+            try {
+              return await enqueueMutation(
+                () => repositories.commitRepositoryRefresh(id, version, {
+                  ok: true,
+                  commit: scanned.commit,
+                  skills: scanned.skills,
+                  commitStage: () => git.commitStage(id, scanned.commit, scanned.stageDir),
+                  discardStage: () => git.discardStage(scanned.stageDir)
+                }),
+                signal
+              );
+            } catch (caught) {
+              await git.discardStage(scanned.stageDir);
+              throw caught;
+            }
           } catch (caught) {
-            await git.discardStage(scanned.stageDir);
-            throw caught;
+            const err = caught;
+            if (!isExpectedOperationError(caught) || !err.code?.startsWith("error.")) throw caught;
+            if (err.code === "error.repo.cancelled" || signal.aborted) throw caught;
+            return enqueueMutation(
+              () => repositories.commitRepositoryRefresh(id, version, {
+                ok: false,
+                error: { code: err.code, error: String(err.message || err) }
+              }),
+              operations.signal
+            );
           }
-        } catch (caught) {
-          const err = caught;
-          if (!isExpectedOperationError(caught) || !err.code?.startsWith("error.")) throw caught;
-          if (err.code === "error.repo.cancelled" || signal.aborted) throw caught;
-          return enqueueMutation(
-            () => repositories.commitRepositoryRefresh(id, version, {
-              ok: false,
-              error: { code: err.code, error: String(err.message || err) }
-            }),
-            operations.signal
-          );
+        } finally {
+          if (id) activeRepoRefreshes.delete(id);
         }
       }, { queued: false, mutation: false })
     },
     {
       path: `${API_PREFIX}/repos/remove`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, async (b) => {
-        const git = requireGitRepos();
-        git.configSummary();
-        const id = typeof b.id === "string" ? b.id : "";
-        const removed = await repositories.removeRepository(id);
-        await git.removeCache(id);
-        return removed;
-      })
+      fetch: (req) => {
+        let inspect;
+        return handlePost(req, async (b) => {
+          const git = requireGitRepos();
+          git.configSummary();
+          const id = typeof b.id === "string" ? b.id : "";
+          inspect = await repositories.prepareRepositoryRemoveInspection(id);
+          const removed = await repositories.removeRepository(id);
+          await git.removeCache(id);
+          return removed;
+        }, { inspect: async () => inspect?.() });
+      }
     },
     {
       path: `${API_PREFIX}/repos/detail`,
@@ -461,6 +479,25 @@ function installHttp(ctx, dependencies) {
       }, { queued: false, mutation: false, afterSuccess: afterWrite })
     },
     {
+      path: `${API_PREFIX}/repos/clear-pending`,
+      methods: ["POST"],
+      fetch: (req) => {
+        let inspect;
+        return handlePost(req, async (b) => {
+          const git = requireGitRepos();
+          git.configSummary();
+          const input = {
+            id: typeof b.id === "string" ? b.id : "",
+            path: typeof b.path === "string" ? b.path : "",
+            root: b.root,
+            ...b.workspace === void 0 ? {} : { workspace: b.workspace }
+          };
+          inspect = await repositories.prepareClearPendingInspection(input);
+          return repositories.clearPendingRepositoryInstall(input);
+        }, { workspaceCheck: "copy", afterSuccess: afterWrite, inspect: async () => inspect?.() });
+      }
+    },
+    {
       path: `${API_PREFIX}/repos/preview`,
       methods: ["POST"],
       fetch: (req) => handlePost(req, async (b) => {
@@ -473,16 +510,17 @@ function installHttp(ctx, dependencies) {
           ...b.workspace === void 0 ? {} : { workspace: b.workspace },
           rollback: b.rollback === true
         });
-      }, { queued: false, mutation: false })
+      }, { queued: false, mutation: false, workspaceCheck: "copy" })
     },
     {
       path: `${API_PREFIX}/repos/update`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, async (b) => {
-        const git = requireGitRepos();
-        git.assertReady();
-        return repositories.replaceRepositoryInstall(
-          {
+      fetch: (req) => {
+        let inspect;
+        return handlePost(req, async (b) => {
+          const git = requireGitRepos();
+          git.assertReady();
+          const input = {
             id: typeof b.id === "string" ? b.id : "",
             path: typeof b.path === "string" ? b.path : "",
             root: b.root,
@@ -490,19 +528,24 @@ function installHttp(ctx, dependencies) {
             rollback: false,
             token: b.token,
             overwrite: b.overwrite === true
-          },
-          (repo, skill, skillPath) => git.readCachedSkill(repo, skill, skillPath).then((res) => res.raw)
-        );
-      }, { afterSuccess: afterWrite })
+          };
+          inspect = await repositories.prepareRepositoryReplaceInspection(input);
+          return repositories.replaceRepositoryInstall(
+            input,
+            (repo, skill, skillPath) => git.readCachedSkill(repo, skill, skillPath).then((res) => res.raw)
+          );
+        }, { workspaceCheck: "copy", afterSuccess: afterWrite, inspect: async () => inspect?.() });
+      }
     },
     {
       path: `${API_PREFIX}/repos/rollback`,
       methods: ["POST"],
-      fetch: (req) => handlePost(req, async (b) => {
-        const git = requireGitRepos();
-        git.configSummary();
-        return repositories.replaceRepositoryInstall(
-          {
+      fetch: (req) => {
+        let inspect;
+        return handlePost(req, async (b) => {
+          const git = requireGitRepos();
+          git.configSummary();
+          const input = {
             id: typeof b.id === "string" ? b.id : "",
             path: typeof b.path === "string" ? b.path : "",
             root: b.root,
@@ -510,12 +553,16 @@ function installHttp(ctx, dependencies) {
             rollback: true,
             token: b.token,
             overwrite: b.overwrite === true
-          },
-          async () => {
-            throw new Error("unexpected cache read during rollback");
-          }
-        );
-      }, { afterSuccess: afterWrite })
+          };
+          inspect = await repositories.prepareRepositoryReplaceInspection(input);
+          return repositories.replaceRepositoryInstall(
+            input,
+            async () => {
+              throw new Error("unexpected cache read during rollback");
+            }
+          );
+        }, { workspaceCheck: "copy", afterSuccess: afterWrite, inspect: async () => inspect?.() });
+      }
     },
     {
       path: `${API_PREFIX}/repos/uninstall`,
@@ -533,7 +580,7 @@ function installHttp(ctx, dependencies) {
           };
           inspect = await repositories.prepareRepositoryUninstallInspection(input);
           return repositories.uninstallRepositorySkill(input);
-        }, { afterSuccess: afterWrite, inspect: async () => inspect?.() });
+        }, { workspaceCheck: "copy", afterSuccess: afterWrite, inspect: async () => inspect?.() });
       }
     },
     {

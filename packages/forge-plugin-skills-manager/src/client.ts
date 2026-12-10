@@ -727,7 +727,7 @@ var DestinationPicker = destinationKit.DestinationPicker;
 
 var useRepositoryUI = createNacosUI({ react: react, Modal: Modal, Input: Input, Button: PrimitiveButton, SourceSelect: SourceSelect, destination: destinationKit, api: callApi, headers: MUTATION_HEADERS, translateError: translateError });
 
-var useGitReposUI = createGitReposUI({ react: react, Modal: Modal, Input: Input, Button: PrimitiveButton, SourceSelect: SourceSelect, destination: destinationKit, api: callApi, headers: MUTATION_HEADERS, translateError: translateError, renderBrandIcon: renderRepoBrandIconByUrl });
+var useGitReposUI = createGitReposUI({ react: react, Modal: Modal, Input: Input, Button: PrimitiveButton, SourceSelect: SourceSelect, destination: destinationKit, api: clientMutations.request, headers: MUTATION_HEADERS, translateError: translateError, renderBrandIcon: renderRepoBrandIconByUrl });
 
 // 对话工具行发往技能管理页面的定位请求；页面未挂载时保留最近一次，挂载后补做。
 const managerNavigation = createManagerNavigation();
@@ -827,8 +827,8 @@ function SkillManagerView(props: ViewProps) {
         return clientMutations.request(path, Object.assign({}, options, { headers: headers }));
       }
       var ss = react.useState<{loading: boolean; error: string | null; data: ManagerSnapshot | null}>({ loading: true, error: null, data: null }), snapshot = ss[0], setSnapshot = ss[1];
-      var mutationState = react.useState(clientMutations.getSnapshot()), pendingMutation = mutationState[0];
-      react.useEffect(function () { return clientMutations.subscribe(function () { mutationState[1](clientMutations.getSnapshot()); }); }, []);
+      var mutationState = react.useState({ snapshot: clientMutations.getSnapshot(), canDismiss: clientMutations.canDismiss() }), pendingMutation = mutationState[0].snapshot, canDismissPending = mutationState[0].canDismiss;
+      react.useEffect(function () { return clientMutations.subscribe(function () { mutationState[1]({ snapshot: clientMutations.getSnapshot(), canDismiss: clientMutations.canDismiss() }); }); }, []);
       var bs = react.useState(false), busy = bs[0] || !!pendingMutation, setBusy = bs[1];
       var scope = props.scope, setScope = props.setScope;
       var expanded = props.expanded, setExpanded = props.setExpanded, savedFilters = props.savedFilters, setSavedFilters = props.setSavedFilters;
@@ -898,6 +898,7 @@ function SkillManagerView(props: ViewProps) {
           throw error;
         }).finally(function () { inflightRef.current = false; setBusy(false); });
       }
+      var gitReposReloadRef = react.useRef<(() => Promise<void>) | null>(null);
       async function confirmMutation() {
         setBusy(true);
         try {
@@ -905,9 +906,19 @@ function SkillManagerView(props: ViewProps) {
           if (outcome.state === "pending") return;
           if (outcome.state === "rejected") { setResult({ ok: false, text: translateError(t, outcome.failure) }); return; }
           const fresh = await refreshConfirmed(selectedWorkspace);
+          if (scope === "git-repos") await gitReposReloadRef.current?.().catch(function () {});
           setResult(fresh ? { ok: true, text: t("mutation.confirmed") } : { ok: false, warning: true, text: t("mutation.refreshWarning") });
         } catch (error) { setResult({ ok: false, warning: true, text: t("mutation.pending") + " " + translateError(t, error) }); }
         finally { setBusy(false); }
+      }
+      async function dismissMutation() {
+        if (!clientMutations.dismiss()) return;
+        setBusy(true);
+        try {
+          const fresh = await refreshConfirmed(selectedWorkspace);
+          if (scope === "git-repos") await gitReposReloadRef.current?.().catch(function () {});
+          setResult(fresh ? { ok: true, warning: true, text: t("mutation.dismissed") } : { ok: false, warning: true, text: t("mutation.refreshWarning") });
+        } finally { setBusy(false); }
       }
       function openDetail(root: RootView, skill: SkillView, workspacePath?: string) { setBusy(true); setDetail(null); setDetailSkill(skill); setCopyState("idle"); setModal("detail"); sessionApi("/detail", { method: "POST", headers: MUTATION_HEADERS, body: JSON.stringify(workspacePath ? { root: root.key, name: skill.name, workspace: workspacePath } : { root: root.key, name: skill.name }) }).then(setDetail).catch(function (error) { setResult({ ok: false, text: t("error.action", { error: translateError(t, error) }) }); setDetailSkill(null); setModal(null); }).finally(function () { setBusy(false); }); }
       function openRootPath(root: RootView) {
@@ -1793,10 +1804,13 @@ function SkillManagerView(props: ViewProps) {
         searchRequest: enterpriseSearch,
       });
       var gitReposUI = useGitReposUI({
-        active: scope === "git-repos", t: t,
+        active: scope === "git-repos",
+        pendingMutation: pendingMutation?.phase === "pending",
+        t: t,
         onInstalled: syncInstalledTarget,
         onNavigate: locateSkill,
       });
+      gitReposReloadRef.current = gitReposUI.reload;
       var tabItems = ["user", "project", "repositories", "git-repos", "trash"].map(function (value) {
         var text = t("scope." + value);
         var count = value === "trash" ? (data.trash || []).length : 0;
@@ -2058,7 +2072,7 @@ function SkillManagerView(props: ViewProps) {
           )));
       }
       if (modal && typeof modal === "object" && modal.type === "category-delete") content.push(h(Modal, { key: "category-delete", title: t("confirm.category.title"), description: t("confirm.category.desc", { name: modal.name }), closeLabel: t("btn.close"), onClose: function () { setModal(null); }, footer: h(React.Fragment, null, hostButton(t("btn.cancel"), function () { setModal(null); }, "outline"), hostButton(t("category.delete"), function () { post("/category-delete", { root: (modal as Extract<ConfirmModal, {type: "category-delete"}>).root, id: (modal as Extract<ConfirmModal, {type: "category-delete"}>).id, workspace: (modal as Extract<ConfirmModal, {type: "category-delete"}>).workspace }, "category.deleted", { name: (modal as Extract<ConfirmModal, {type: "category-delete"}>).name }).then(function () { setModal(null); }).catch(function () {}); }, "danger", busy)) }));
-      if (pendingMutation) content.unshift(h("div", { key: "pending-operation", className: "dssm-feedback dssm-warning", role: "alert" }, t("mutation.pending"), pendingMutation.phase === "pending" ? hostButton(t("mutation.check"), function () { void confirmMutation(); }, "outline", bs[0]) : null));
+      if (pendingMutation) content.unshift(h("div", { key: "pending-operation", className: "dssm-feedback dssm-warning", role: "alert" }, t("mutation.pending"), pendingMutation.phase === "pending" ? hostButton(t("mutation.check"), function () { void confirmMutation(); }, "outline", bs[0]) : null, pendingMutation.phase === "pending" && canDismissPending ? hostButton(t("mutation.dismiss"), function () { void dismissMutation(); }, "outline", bs[0]) : null));
       return h("section", { className: "dssm-section" }, content);
     }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -79,6 +79,13 @@ function makeEnv(t, options = {}) {
     const userHome = join(root, 'user');
     const projectDir = join(root, 'proj');
     await mkdir(projectDir, { recursive: true });
+    const extraProjects = [];
+    for (const name of options.extraProjects ?? []) {
+      const dir = join(root, name);
+      await mkdir(dir, { recursive: true });
+      extraProjects.push(dir);
+    }
+    const allProjects = [projectDir, ...extraProjects];
     await mkdir(join(userHome, '.codex', 'skills', 'codex-readonly'), { recursive: true });
     await writeFile(
       join(userHome, '.codex', 'skills', 'codex-readonly', 'SKILL.md'),
@@ -87,7 +94,8 @@ function makeEnv(t, options = {}) {
     process.env.DSH_HOME = dshHome;
     process.env.HOME = process.env.USERPROFILE = userHome;
 
-    const local = await import('../lib/core.js');
+    const baseLocal = await import('../lib/core.js');
+    const local = options.localOverrides ? { ...baseLocal, ...options.localOverrides } : baseLocal;
     const repoFix = await createRepoFixture(root, {
       'skills/reviewer/SKILL.md': '---\nname: git-reviewer\ndescription: Git review helper\n---\n\n# Reviewer v1',
       'skills/reviewer/rules.txt': 'v1-rules',
@@ -105,7 +113,7 @@ function makeEnv(t, options = {}) {
     const installations = createInstallationManager({
       local,
       log() {},
-      registeredWorkspaces: () => [projectDir],
+      registeredWorkspaces: () => allProjects,
       getPresetRoots: async () => [],
     });
 
@@ -127,7 +135,7 @@ function makeEnv(t, options = {}) {
     const roots = options.roots ?? [{ id: 'root-session' }];
     const services = new Map([
       ['agents', { list: () => roots, roots: () => roots, get: id => roots.find(r => r.id === id) }],
-      ['workspaceRegistry', { list: () => [{ path: projectDir }] }],
+      ['workspaceRegistry', { list: () => allProjects.map(p => ({ path: p })) }],
     ]);
     if (options.userQuestions !== null) {
       services.set('userQuestions', options.userQuestions ?? {
@@ -159,21 +167,21 @@ function makeEnv(t, options = {}) {
       log() {},
       confirmTimeoutMs: options.confirmTimeoutMs,
     }, {
-      projectCwds: () => [projectDir],
-      registeredWorkspaces: () => [projectDir],
+      projectCwds: () => allProjects,
+      registeredWorkspaces: () => allProjects,
     });
     const tools = Object.fromEntries(built.definitions.map(def => [def.name, def]));
     const queryTools = Object.fromEntries(
       buildQueryTools(
         { local, nacos, git: installations, presetRoots: async () => [] },
-        { projectCwds: () => [projectDir] },
+        { projectCwds: () => allProjects },
       ).map(def => [def.name, def]),
     );
 
     t.after(() => built.dispose());
 
     return {
-      root, dshHome, userHome, projectDir, local, repoId: repo.id, repoFix, gitRepos, installations,
+      root, dshHome, userHome, projectDir, extraProjects, local, repoId: repo.id, repoFix, gitRepos, installations,
       asked, tools, queryTools, built,
       get afterWrites() { return afterWrites; },
       exec: (overrides = {}) => ({
@@ -455,4 +463,175 @@ test('写操作工具的描述按界面显示的名称指路', () => {
   assert.ok(text('skills_toggle').includes(uiLabel('page')));
   assert.ok(text('skills_uninstall').includes(uiLabel('trash')));
   assert.ok(text('skills_update').includes(uiLabel('repositories')));
+});
+
+test('review regressions: TOCTOU drift detection on install/uninstall, update card shows skill name, and error row preserves action/name', async t => {
+  // 1) Git skills_install rejects if repository refreshes to a new commit while confirmation card is waiting
+  let driftEnv;
+  driftEnv = await makeEnv(t, {
+    choose: async req => {
+      await driftEnv.repoFix.commitUpdate({
+        'skills/reviewer/SKILL.md': '---\nname: git-reviewer\ndescription: Git review helper v2\n---\n\n# Drifted v2',
+        'skills/reviewer/rules.txt': 'v2-rules',
+      });
+      const b = await driftEnv.installations.beginRepositoryRefresh(driftEnv.repoId);
+      const s = await driftEnv.gitRepos.fetchAndScan(b.repo);
+      await driftEnv.installations.commitRepositoryRefresh(driftEnv.repoId, b.version, {
+        ok: true, commit: s.commit, skills: s.skills,
+        commitStage: () => driftEnv.gitRepos.commitStage(driftEnv.repoId, s.commit, s.stageDir),
+        discardStage: () => driftEnv.gitRepos.discardStage(s.stageDir),
+      });
+      return CONFIRM_LABELS.installOnly;
+    },
+  });
+  const drifted = await driftEnv.tools.skills_install.execute(
+    { source: 'git', repoId: driftEnv.repoId, path: 'skills/reviewer', target: 'global' },
+    driftEnv.exec(),
+  );
+  assert.equal(drifted.ok, false);
+  assert.equal(drifted.reason, 'error.repo.invalid');
+  assert.equal(drifted.action, 'install');
+  assert.equal(drifted.name, 'git-reviewer');
+
+  // 2) skills_uninstall re-checks inside enqueue and refuses if skill turned into a symlink during confirmation
+  const symlinkTarget = join(driftEnv.root, 'external-dir');
+  await mkdir(symlinkTarget, { recursive: true });
+  await writeFile(join(symlinkTarget, 'SKILL.md'), '---\nname: swap-skill\ndescription: External\n---\n\nBody');
+  let swapEnv;
+  swapEnv = await makeEnv(t, {
+    choose: async () => {
+      const skillDir = join(swapEnv.dshHome, 'skills', 'swap-skill');
+      await rm(skillDir, { recursive: true, force: true });
+      await symlink(symlinkTarget, skillDir);
+      return CONFIRM_LABELS.confirm;
+    },
+  });
+  await mkdir(join(swapEnv.dshHome, 'skills', 'swap-skill'), { recursive: true });
+  await writeFile(join(swapEnv.dshHome, 'skills', 'swap-skill', 'SKILL.md'), '---\nname: swap-skill\ndescription: Mutable\n---\n\nBody');
+  const swappedRes = await swapEnv.tools.skills_uninstall.execute({ name: 'swap-skill', source: 'dsh' }, swapEnv.exec());
+  assert.equal(swappedRes.ok, false);
+  assert.equal(swappedRes.reason, 'error.skill.linked');
+  assert.equal(swappedRes.action, 'uninstall');
+  assert.equal(swappedRes.name, 'swap-skill');
+
+  // 3) skills_update card shows real skill name & repoLabel, and disable/rollback failures preserve action & name in actionRowMeta
+  const env = await makeEnv(t, { choice: CONFIRM_LABELS.confirm });
+  const disableMiss = await env.tools.skills_toggle.execute({ name: 'nonexistent', enabled: false }, env.exec());
+  assert.equal(disableMiss.ok, false);
+  const disableMeta = actionRowMeta('skills_toggle', disableMiss);
+  assert.equal(disableMeta.action, 'disable');
+  assert.equal(disableMeta.name, 'nonexistent');
+
+  const rollbackMiss = await env.tools.skills_update.execute(
+    { repoId: env.repoId, path: 'skills/reviewer', action: 'rollback', target: 'global' },
+    env.exec(),
+  );
+  assert.equal(rollbackMiss.ok, false);
+  const rollbackMeta = actionRowMeta('skills_update', rollbackMiss);
+  assert.equal(rollbackMeta.action, 'rollback');
+
+  // Install then cancel update -> confirmation card must include skill name & repo owner/name
+  const envCancel = await makeEnv(t, {
+    choose: req => (req.questions[0].id === 'skills-manager-install' ? CONFIRM_LABELS.installOnly : CONFIRM_LABELS.cancel),
+  });
+  assert.equal((await envCancel.tools.skills_install.execute(
+    { source: 'git', repoId: envCancel.repoId, path: 'skills/reviewer', target: 'global' },
+    envCancel.exec(),
+  )).ok, true);
+  const cancelUpdate = await envCancel.tools.skills_update.execute(
+    { repoId: envCancel.repoId, path: 'skills/reviewer', action: 'update', target: 'global' },
+    envCancel.exec(),
+  );
+  assert.equal(cancelUpdate.ok, false);
+  assert.equal(cancelUpdate.name, 'git-reviewer');
+  const updateQuestion = envCancel.asked[1].questions[0];
+  assert.ok(updateQuestion.question.includes('git-reviewer'));
+  assert.ok(updateQuestion.detail.includes('corp-org/demo-skills'));
+});
+
+test('二轮审查回归：中止归类为已取消、未登记工作区前置拒绝与安装后启用失败降级', async t => {
+  // A5: error.repo.cancelled 与 error.nacos.cancelled 均映射为 cancelled
+  assert.equal(
+    actionRowMeta('skills_install', { ok: false, action: 'install', name: 'x', reason: 'error.repo.cancelled', detail: '已取消' }).status,
+    'cancelled',
+  );
+  assert.equal(
+    actionRowMeta('skills_install', { ok: false, action: 'install', name: 'x', reason: 'error.nacos.cancelled', detail: '已取消' }).status,
+    'cancelled',
+  );
+
+  // B1: skills_toggle 与 skills_uninstall 对未登记工作区前置拒绝，不触发扫描或弹卡
+  const env = await makeEnv(t, { choice: CONFIRM_LABELS.confirm });
+  const rogueWs = join(env.root, 'unregistered-workspace');
+  await mkdir(rogueWs, { recursive: true });
+  const askedBefore = env.asked.length;
+  const badToggle = await env.tools.skills_toggle.execute({ name: 'git-reviewer', enabled: true, workspace: rogueWs }, env.exec());
+  assert.equal(badToggle.ok, false);
+  assert.equal(badToggle.reason, 'error.workspace.unregistered');
+  const badUninstall = await env.tools.skills_uninstall.execute({ name: 'git-reviewer', workspace: rogueWs }, env.exec());
+  assert.equal(badUninstall.ok, false);
+  assert.equal(badUninstall.reason, 'error.workspace.unregistered');
+  assert.equal(env.asked.length, askedBefore, '未登记工作区必须前置拒绝，不能弹确认卡');
+
+  // B4: 安装并启用时 setSkillEnabled 抛预期错误（如策略文件锁/待确认），应诚实降级为已安装未启用且仍触发 afterWrite
+  const envEnableWarn = await makeEnv(t, {
+    choice: CONFIRM_LABELS.installAndEnable,
+    localOverrides: {
+      setSkillEnabled: async () => {
+        const err = new Error('policy update pending');
+        err.code = 'error.policy.corrupt';
+        err.statusCode = 409;
+        throw err;
+      },
+    },
+  });
+  const res = await envEnableWarn.tools.skills_install.execute(
+    { source: 'git', repoId: envEnableWarn.repoId, path: 'skills/reviewer', target: 'global' },
+    envEnableWarn.exec(),
+  );
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.equal(res.enabled, false);
+  assert.ok(typeof res.enableWarning === 'string' && res.enableWarning.length > 0);
+  assert.equal(envEnableWarn.afterWrites, 1, '即使启用阶段抛预期错误，安装落盘后仍须触发 afterWrite');
+  assert.equal(await readFile(join(envEnableWarn.dshHome, 'skills', 'git-reviewer', 'rules.txt'), 'utf8'), 'v1-rules');
+});
+
+test('三轮审查回归：多工作区会话下启停与卸载严格命中确认卡所示项目，不误伤 projectCwds[0]', async t => {
+  const env = await makeEnv(t, { choice: CONFIRM_LABELS.confirm, extraProjects: ['proj-b'] });
+  const projA = env.projectDir;
+  const projB = env.extraProjects[0];
+
+  // 两个项目里放同名技能 dup-skill，内容不同
+  const skillA = join(projA, '.dsh', 'skills', 'dup-skill');
+  const skillB = join(projB, '.dsh', 'skills', 'dup-skill');
+  await mkdir(skillA, { recursive: true });
+  await mkdir(skillB, { recursive: true });
+  await writeFile(join(skillA, 'SKILL.md'), '---\nname: dup-skill\ndescription: Skill in project A\n---\n\nfrom-A');
+  await writeFile(join(skillB, 'SKILL.md'), '---\nname: dup-skill\ndescription: Skill in project B\n---\n\nfrom-B');
+
+  const snapshot = await env.local.state({ projectCwds: [projA, projB] });
+  const realA = await realpath(projA);
+  const realB = await realpath(projB);
+  const rootA = snapshot.roots.find(r => r.scope === 'project' && r.projectRoot === realA);
+  const rootB = snapshot.roots.find(r => r.scope === 'project' && r.projectRoot === realB);
+  assert.ok(rootA && rootB && rootA.key !== rootB.key);
+
+  // 1) 不传 workspace、仅指定 source = rootB.key 停用 -> 只能停用 projB，projA 仍保持启用！
+  const toggled = await env.tools.skills_toggle.execute(
+    { name: 'dup-skill', enabled: false, source: rootB.key },
+    env.exec(),
+  );
+  assert.equal(toggled.ok, true, JSON.stringify(toggled));
+  const afterToggle = await env.local.state({ projectCwds: [projA, projB] });
+  assert.equal(afterToggle.roots.find(r => r.key === rootB.key).skills.find(s => s.name === 'dup-skill').enabled, false);
+  assert.equal(afterToggle.roots.find(r => r.key === rootA.key).skills.find(s => s.name === 'dup-skill').enabled, true);
+
+  // 2) 不传 workspace、仅指定 source = rootB.key 卸载 -> 只能卸载 projB，projA 副本必须完好无损！
+  const uninstalled = await env.tools.skills_uninstall.execute(
+    { name: 'dup-skill', source: rootB.key },
+    env.exec(),
+  );
+  assert.equal(uninstalled.ok, true, JSON.stringify(uninstalled));
+  assert.equal(await readFile(join(skillA, 'SKILL.md'), 'utf8'), '---\nname: dup-skill\ndescription: Skill in project A\n---\n\nfrom-A');
+  await assert.rejects(() => readFile(join(skillB, 'SKILL.md'), 'utf8'), { code: 'ENOENT' });
 });

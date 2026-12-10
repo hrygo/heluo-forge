@@ -44,12 +44,13 @@ export async function labelMismatches() {
     .map(({ key }) => key);
 }
 
-/** 界面提示里出现的不存在的页签名「本地技能页」的次数；必须为 0。 */
+/** 界面提示里出现的不存在的页签名（中文「本地技能页」及英文指向不存在页签的 "in local skills" / "or local skills"）的次数；必须为 0。 */
 export async function nonExistentPageNames() {
   let count = 0;
+  const banned = ['本地技能页', 'in local skills', 'or local skills'];
   for (const name of ['client.ts', 'nacos-ui.ts', 'git-repos-ui.ts']) {
     const source = await readFile(new URL(`../../src/${name}`, import.meta.url), 'utf8');
-    count += source.split('本地技能页').length - 1;
+    for (const phrase of banned) count += source.split(phrase).length - 1;
   }
   return count;
 }

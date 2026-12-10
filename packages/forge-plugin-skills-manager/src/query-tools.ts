@@ -12,10 +12,10 @@ export interface QueryNacosPort {
   detail(input: { skillName?: unknown; version?: unknown }, signal?: AbortSignal): Promise<NacosDetail>;
 }
 
-/** 对话查询对 Git 技能仓库只读取已订阅仓库的本地扫描缓存，不触发网络拉取。 */
+/** 对话查询对 Git 技能仓库只读取已订阅仓库的本地扫描缓存，不触发网络拉取或恢复写入。 */
 export interface QueryGitPort {
-  listRepositories(): Promise<{ repositories: RepositoryListItem[]; warnings: Diagnostic[] }>;
-  repositoryDetail(id: string, skillPath: string): Promise<RepositoryDetailView>;
+  listRepositories(options?: { recover?: boolean }): Promise<{ repositories: RepositoryListItem[]; warnings: Diagnostic[] }>;
+  repositoryDetail(id: string, skillPath: string, options?: { recover?: boolean }): Promise<RepositoryDetailView>;
 }
 
 /** 装配点注入的只读端口；本模块不 import 其他轴，也不持有可写状态。 */
@@ -550,7 +550,7 @@ export function buildQueryTools(
     if (!ports.git) {
       return { scope: GIT, ok: false, reason: "error.repo.disabled", detail: "技能仓库查询未启用" };
     }
-    const listed = await ports.git.listRepositories();
+    const listed = await ports.git.listRepositories({ recover: false });
     throwIfAborted(exec.signal);
     const hits: GitHit[] = [];
     for (const repo of listed.repositories) {
@@ -657,7 +657,7 @@ export function buildQueryTools(
   async function detailGit(args: DetailArgs, exec: ToolRun): Promise<DetailOutcome> {
     throwIfAborted(exec.signal);
     if (!ports.git) return { ok: false, reason: "error.repo.disabled", detail: "技能仓库查询未启用" };
-    const detail = await ports.git.repositoryDetail(args.repoId!, args.path!);
+    const detail = await ports.git.repositoryDetail(args.repoId!, args.path!, { recover: false });
     throwIfAborted(exec.signal);
     return {
       ok: true,

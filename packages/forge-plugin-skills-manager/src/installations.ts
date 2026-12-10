@@ -10,6 +10,7 @@ import type { MutationInspection } from "./install-operations.js";
 import { createPortablePathSet,isPortableFileSegment,isSafeAncestorDirectory } from "./filesystem-paths.js";
 import { isExpectedOperationError } from "./operation-errors.js";
 import { createInstallationRecords,fileIndex,installationSourceKey,isRepositoryRootKey,readSkillTree,readSkillManifest,validSkillEntries,skillManifestFingerprint,signature } from "./installation-records.js";
+import { parseGitRepoUrl } from "./git-url.js";
 import { parseGitUrl } from "./legacy-sources.js";
 import { isEnterpriseSkillName,reservedSkillError } from "./skill-policy.js";
 import { estimateTokens,truncateCatalogDescription } from "./token-count.js";
@@ -31,15 +32,39 @@ function safePath(value: string, allowEmpty = false) {
   return value;
 }
 
+function storedRepoCandidateSources(input: { url?: string; ref?: string; subdirectory?: string }): RepositorySource[] {
+  const candidates: RepositorySource[] = [];
+  let lastError: unknown;
+  try {
+    candidates.push(parseGitRepoUrl(input).source);
+  } catch (caught) {
+    if (!isExpectedOperationError(caught)) throw caught;
+    lastError = caught;
+  }
+  try {
+    candidates.push(parseGitUrl(input));
+  } catch (caught) {
+    if (!isExpectedOperationError(caught)) throw caught;
+    if (!candidates.length) lastError = caught;
+  }
+  if (!candidates.length) throw lastError ?? failure("仓库状态来源无效");
+  return candidates;
+}
+
+function parseStoredRepoSource(input: { url?: string; ref?: string; subdirectory?: string }): RepositorySource {
+  return storedRepoCandidateSources(input)[0];
+}
+
 function validateStoredState(input: unknown): asserts input is RepositoryState {
   // 所有字段仍逐项运行时验证；断言仅在全部检查通过后生效。
   const value = input as RepositoryState;
   if (!value || value.version !== 1 || !Array.isArray(value.repositories) || value.repositories.length > 30 || !Array.isArray(value.installs)) throw failure("仓库状态格式无效");
   for (const repo of value.repositories) {
     if (!repo || typeof repo.id !== "string" || !Array.isArray(repo.skills) || repo.skills.length > 500) throw failure("仓库状态格式无效");
-    const source = parseGitUrl({ url: repo.url || `${repo.owner}/${repo.name}`, ref: repo.ref, subdirectory: repo.subdirectory });
-    const expectedId = hash(JSON.stringify(source)).slice(0, 24);
-    if (expectedId !== repo.id || (repo.commit !== null && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(repo.commit))) throw failure("仓库状态来源无效");
+    // 兼容旧版本按原始 url（含 .git、尾斜杠或大写主机名）算出的 repo.id：新旧解析器任一匹配即放行。
+    const candidates = storedRepoCandidateSources({ url: repo.url || `${repo.owner}/${repo.name}`, ref: repo.ref, subdirectory: repo.subdirectory });
+    const idMatched = candidates.some((source) => hash(JSON.stringify(source)).slice(0, 24) === repo.id);
+    if (!idMatched || (repo.commit !== null && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(repo.commit))) throw failure("仓库状态来源无效");
     for (const skill of repo.skills) {
       if (!skill || typeof skill.name !== "string" || typeof skill.description !== "string" || typeof skill.body !== "string" || typeof skill.valid !== "boolean" || !/^[a-f0-9]{64}$/.test(skill.documentHash)) throw failure("仓库技能状态无效");
       safePath(skill.path, true);
@@ -126,7 +151,7 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
   log?: Log; registeredWorkspaces?: () => string[] | undefined;
   onWorkspaceIndexBuild?: () => void; getPresetRoots?: () => Promise<SkillRoot[] | undefined>;
 }) {
-  const { createWorkspaceIndex,deleteSkill,importUploadedSkill,listTrash,managerHomePath,permanentlyDeleteTrash,readManagerState,renameWithRetry,resolveWorkspaceTarget,restoreTrash: restoreSkillTrash,setSkillEnabled,state,trashRootPath } = local;
+  const { createWorkspaceIndex,deleteSkill,importUploadedSkill,listTrash,managerHomePath,permanentlyDeleteTrash,projectRootForRecord,readManagerState,renameWithRetry,resolveWorkspaceTarget,restoreTrash: restoreSkillTrash,setSkillEnabled,state,trashRootPath } = local;
   const { recordInstallRoot,repositoryInstallRoot } = createInstallationRecords(local);
   const fetchPresetRoots = async () => (getPresetRoots ? (await getPresetRoots()) || [] : []);
   const file = join(managerHomePath(), "repositories.json");
@@ -175,7 +200,7 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
       for (const repo of value.repositories) {
         if (repo.url) {
           try {
-            const fresh = parseGitUrl({ url: repo.url, ref: repo.ref, subdirectory: repo.subdirectory });
+            const fresh = parseStoredRepoSource({ url: repo.url, ref: repo.ref, subdirectory: repo.subdirectory });
             repo.owner = fresh.owner;
             repo.name = fresh.name;
           } catch (error) { if (!isExpectedOperationError(error)) throw error; }
@@ -286,7 +311,7 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
     const original = await optional(root.path), staged = await optional(stage);
     const entries = [...original.entries, ...staged.entries];
     if (new Set(entries).size !== entries.length || skillManifestFingerprint(entries, [...original.files, ...staged.files]) !== record.uninstallFingerprint) return;
-    for (const entry of staged.entries) await fs.rename(join(stage, entry), join(root.path, entry));
+    for (const entry of staged.entries) await moveEntryAcrossDevices(join(stage, entry), join(root.path, entry));
     if (children.includes('metadata.json')) await fs.unlink(join(stage, 'metadata.json'));
     await fs.rmdir(stage);
   }
@@ -312,7 +337,7 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
     const original = await optional(root.path), staged = await optional(stage);
     const entries = [...original.entries, ...staged.entries];
     if (new Set(entries).size !== entries.length || skillManifestFingerprint(entries, [...original.files, ...staged.files]) !== record.uninstallFingerprint) return;
-    for (const entry of staged.entries) await fs.rename(join(stage, entry), join(root.path, entry));
+    for (const entry of staged.entries) await moveEntryAcrossDevices(join(stage, entry), join(root.path, entry));
     if (children.includes('metadata.json')) await fs.unlink(join(stage, 'metadata.json'));
     await fs.rmdir(stage);
   }
@@ -454,13 +479,22 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
     if (!repo) throw failure("仓库不存在", "error.repo.notFound");
     return repo;
   }
-  async function dshTargetLocation(input: { root?: unknown; workspace?: string } = {}): Promise<{ root: "dsh"; workspace?: string }> {
+  async function dshTargetLocation(input: { root?: unknown; workspace?: string } = {}, allowProjectRoot = false): Promise<{ root: "dsh"; workspace?: string }> {
     if (input.root !== undefined && input.root !== "dsh") {
       throw failure("Git 仓库技能只能安装到全局 DSH 或已登记项目的 .dsh/skills", "error.repo.invalid");
     }
     if (input.workspace !== undefined) {
-      const target = await resolveWorkspaceTarget(input.workspace, requestIndex().registered);
-      if ("ok" in target && target.ok === false) throw failure(target.error, target.code, target.params);
+      const registered = requestIndex().registered;
+      const target = await resolveWorkspaceTarget(input.workspace, registered);
+      if ("ok" in target && target.ok === false) {
+        if (allowProjectRoot && target.code === "error.workspace.unregistered") {
+          const byProjectRoot = await projectRootForRecord(input.workspace, registered, await requestIndex().load());
+          if (!("ok" in byProjectRoot)) {
+            return { root: "dsh", workspace: byProjectRoot.root.projectRoot };
+          }
+        }
+        throw failure(target.error, target.code, target.params);
+      }
       return { root: "dsh", workspace: (target as { root: { projectRoot: string } }).root.projectRoot };
     }
     return { root: "dsh" };
@@ -470,7 +504,7 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
     input: { id: string; path: string; root?: unknown; workspace?: string },
     missing: string,
   ): Promise<InstallRecord> {
-    const location = await dshTargetLocation(input);
+    const location = await dshTargetLocation(input, true);
     const hits = records.filter(
       (record) =>
         record.id === input.id &&
@@ -499,6 +533,142 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
       const info = await fs.lstat(p);
       if (!(await isSafeAncestorDirectory(p, info))) throw failure("备份目录包含不安全链接", "error.repo.state");
       if (dirname(p) === p) break;
+    }
+  }
+  async function rmWithRetry(target: string, retries = 8, delay = 40): Promise<void> {
+    for (let attempt = 0; attempt < retries; attempt++) {
+      try {
+        await fs.rm(target, { recursive: true, force: true });
+        return;
+      } catch (caught) {
+        const code = (caught as NodeJS.ErrnoException)?.code;
+        if (attempt === retries - 1 || (code !== "EBUSY" && code !== "EPERM" && code !== "EACCES")) throw caught;
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
+  }
+  async function copyDirectoryPreservingMeta(srcDir: string, dstDir: string): Promise<void> {
+    const seen = createPortablePathSet();
+    async function walk(currSrc: string, currDst: string, relPrefix = ""): Promise<void> {
+      const entries = await fs.readdir(currSrc, { withFileTypes: true });
+      for (const item of entries) {
+        if (!isPortableFileSegment(item.name)) {
+          throw failure(`目录包含不安全或不可移植的路径名：${item.name}`, "error.repo.invalid");
+        }
+        const rel = relPrefix ? `${relPrefix}/${item.name}` : item.name;
+        safePath(rel);
+        if (!seen.add(rel)) {
+          throw failure(`目录包含大小写或规范化重复路径：${rel}`, "error.repo.invalid");
+        }
+        const fullSrc = join(currSrc, item.name);
+        const fullDst = join(currDst, item.name);
+        const info = await fs.lstat(fullSrc);
+        if (info.isSymbolicLink()) {
+          throw failure(`目录包含符号链接，已拒绝：${rel}`, "error.repo.invalid");
+        }
+        if (info.isDirectory()) {
+          await fs.mkdir(fullDst, { recursive: true });
+          await walk(fullSrc, fullDst, rel);
+          if (process.platform !== "win32") {
+            const dirMode = (info.mode & 0o777) | 0o700;
+            await fs.chmod(fullDst, dirMode).catch(() => undefined);
+          }
+        } else if (info.isFile()) {
+          const bytes = await fs.readFile(fullSrc);
+          await fs.writeFile(fullDst, bytes, { flag: "wx" });
+          if (process.platform !== "win32") {
+            const fileMode = info.mode & 0o777;
+            if (fileMode) await fs.chmod(fullDst, fileMode).catch(() => undefined);
+          }
+        } else {
+          throw failure(`目录包含非常规文件：${rel}`, "error.repo.invalid");
+        }
+      }
+    }
+    await walk(srcDir, dstDir);
+  }
+  async function moveDirectoryAcrossDevices(src: string, dst: string): Promise<void> {
+    try {
+      await renameWithRetry(src, dst);
+      return;
+    } catch (caught) {
+      if (!isExpectedOperationError(caught) || (caught as CodedError).code !== "EXDEV") throw caught;
+    }
+    // 跨盘符/跨文件系统回退：
+    // 1. 先在源盘内原子旁置（同盘重命名遇文件锁直接原子失败，不破坏原目录）；
+    const stagedSrc = join(dirname(src), `.dsh-exdev-src-${randomUUID()}`);
+    await renameWithRetry(src, stagedSrc);
+    const tmpDst = join(dirname(dst), `.dsh-exdev-${randomUUID()}`);
+    try {
+      // 2. 完整复制目录（保留空目录与文件可执行位）并逐字节核对内容摘要，再在目标盘原子落位；
+      const sourceDigest = signature(fileIndex(await readSkillTree(stagedSrc)));
+      await fs.mkdir(tmpDst);
+      await copyDirectoryPreservingMeta(stagedSrc, tmpDst);
+      const copiedDigest = signature(fileIndex(await readSkillTree(tmpDst)));
+      if (copiedDigest !== sourceDigest) {
+        throw Object.assign(failure("跨磁盘迁移校验失败，已保留原目录", "error.repo.state"), { statusCode: 500 });
+      }
+      await renameWithRetry(tmpDst, dst);
+    } catch (copyErr) {
+      await rmWithRetry(tmpDst).catch(() => undefined);
+      await renameWithRetry(stagedSrc, src).catch(() => undefined);
+      throw copyErr;
+    }
+    // 3. 目标副本已完整校验落位且原路径已腾空；尽力清理旁置目录，遇 EBUSY 绝不回删唯一完整目标副本。
+    await rmWithRetry(stagedSrc).catch(() => undefined);
+  }
+  async function moveEntryAcrossDevices(src: string, dst: string): Promise<void> {
+    try {
+      await renameWithRetry(src, dst);
+      return;
+    } catch (caught) {
+      if (!isExpectedOperationError(caught) || (caught as CodedError).code !== "EXDEV") throw caught;
+    }
+    const info = await fs.lstat(src);
+    if (info.isDirectory()) {
+      await moveDirectoryAcrossDevices(src, dst);
+      return;
+    }
+    if (info.isFile()) {
+      const stagedSrc = join(dirname(src), `.dsh-exdev-src-${randomUUID()}`);
+      await renameWithRetry(src, stagedSrc);
+      const tmpDst = join(dirname(dst), `.dsh-exdev-${randomUUID()}`);
+      try {
+        const bytes = await fs.readFile(stagedSrc);
+        await fs.writeFile(tmpDst, bytes, { flag: "wx" });
+        if (process.platform !== "win32") {
+          const fileMode = info.mode & 0o777;
+          if (fileMode) await fs.chmod(tmpDst, fileMode).catch(() => undefined);
+        }
+        await renameWithRetry(tmpDst, dst);
+      } catch (copyErr) {
+        await rmWithRetry(tmpDst).catch(() => undefined);
+        await renameWithRetry(stagedSrc, src).catch(() => undefined);
+        throw copyErr;
+      }
+      await rmWithRetry(stagedSrc).catch(() => undefined);
+      return;
+    }
+    throw Object.assign(failure("无法跨磁盘迁移非常规条目", "error.repo.state"), { statusCode: 500 });
+  }
+  async function removeSupersededBackups(keys: Array<string | undefined>, data: RepositoryState): Promise<void> {
+    const candidates = [...new Set(keys.filter((key): key is string => typeof key === "string" && /^[a-f0-9-]{36}$/.test(key)))];
+    if (!candidates.length) return;
+    const backupRoot = join(managerHomePath(), "repository-backups");
+    const referenced = new Set<string>();
+    for (const record of data.installs) {
+      if (record.backup?.key) referenced.add(record.backup.key);
+    }
+    for (const pending of data.pendingTrashDeletes || []) {
+      for (const record of pending.installs) {
+        if (record.backup?.key) referenced.add(record.backup.key);
+      }
+    }
+    // 仅精准清理明确被替换或永久删除的旧备份 key，绝不扫盘删除未登记的异常恢复备份。
+    for (const key of candidates) {
+      if (!referenced.has(key)) {
+        await rmWithRetry(join(backupRoot, key)).catch(() => undefined);
+      }
     }
   }
   async function projectRepoInstallations(data: RepositoryState, repoId: string, skill: RepositorySkill): Promise<RepositoryCopyView[]> {
@@ -632,8 +802,8 @@ export function createInstallationManager({ local, log, registeredWorkspaces, on
     for (const record of data.installs.filter(i => i.complete && !i.trashId)) {
       const source = record.source || data.repositories.find(r => r.id === record.id);
       if (!source) continue;
-      const parsed = parseGitUrl({ url: source.url || `${source.owner}/${source.name}`, ref: source.ref, subdirectory: source.subdirectory });
       try {
+        const parsed = parseStoredRepoSource({ url: source.url || `${source.owner}/${source.name}`, ref: source.ref, subdirectory: source.subdirectory });
         const presetRoots = await fetchPresetRoots();
         const root = await recordInstallRoot(record, index.registered, record.workspace === undefined ? undefined : await index.load(), presetRoots);
         const realRoot = await fs.realpath(root.path);
@@ -661,6 +831,106 @@ prepareTrashInspection: (root: SkillRoot | undefined, name: string) => serialize
         const checked = await resolveInstallRoot(probe!, requestIndex().registered, await indexedFor(probe!));
         if ((await readSkillManifest(checked.path, name)).fingerprint !== fingerprint) return undefined;
         return { state: "rejected", code: "error.trash.notMoved", error: "技能未移入回收站，请重试" };
+      }, false, false);
+    }, false, false),
+prepareRepositoryReplaceInspection: (input: { id: string; path: string; root?: unknown; workspace?: string; rollback?: boolean }) => serialize(async () => {
+      const dataBefore = await read();
+      const planBefore = await prepareRepositoryUpdate({ ...input, rollback: input.rollback === true }, dataBefore).catch((error) => {
+        if (isExpectedOperationError(error)) return undefined;
+        throw error;
+      });
+      if (!planBefore) return undefined;
+      const beforeCommit = planBefore.record.commit;
+      const beforeBackupKey = planBefore.record.backup?.key;
+      const beforeDigest = signature(planBefore.current);
+      const expectedCommit = planBefore.commit;
+      const expectedDigest = signature(planBefore.next);
+      const recordIdentity = {
+        id: planBefore.record.id,
+        path: planBefore.record.path,
+        name: planBefore.record.name,
+        root: planBefore.record.root || "dsh",
+        workspace: planBefore.record.workspace,
+      };
+      return (): Promise<MutationInspection | undefined> => serialize(async () => {
+        const data = await read();
+        const current = data.installs.find(
+          (item) =>
+            item.id === recordIdentity.id &&
+            item.path === recordIdentity.path &&
+            !item.trashId &&
+            locationKey({ root: item.root || "dsh", workspace: item.workspace, name: item.name }) === locationKey(recordIdentity),
+        );
+        if (!current || !current.complete) return undefined;
+        const root = await resolveInstallRoot(current, requestIndex().registered, await indexedFor(current));
+        const diskDigest = signature(fileIndex(await readSkillTree(join(root.path, current.name))));
+        if (current.commit === expectedCommit && current.backup?.key && current.backup.key !== beforeBackupKey && diskDigest === expectedDigest) {
+          return { state: "succeeded", result: { name: current.name, commit: expectedCommit } };
+        }
+        if (current.commit === beforeCommit && current.backup?.key === beforeBackupKey && diskDigest === beforeDigest) {
+          return { state: "rejected", code: "error.repo.state", error: "更新或回退未提交，请重试" };
+        }
+        return undefined;
+      }, false, false);
+    }, false, false),
+prepareRepositoryRemoveInspection: (id: string) => serialize(async () => {
+      if (!id) return undefined;
+      const dataBefore = await read();
+      if (!dataBefore.repositories.some((item) => item.id === id)) return undefined;
+      return (): Promise<MutationInspection | undefined> => serialize(async () => {
+        const current = await read();
+        if (!current.repositories.some((item) => item.id === id)) {
+          return { state: "succeeded", result: { id } };
+        }
+        return { state: "rejected", code: "error.repo.state", error: "仓库尚未移除，请重试" };
+      }, false, false);
+    }, false, false),
+prepareClearPendingInspection: (input: { id: string; path: string; root?: unknown; workspace?: string }) => serialize(async () => {
+      const location = await dshTargetLocation(input, true).catch((error) => {
+        if (isExpectedOperationError(error)) return undefined;
+        throw error;
+      });
+      if (!location) return undefined;
+      const skillPath = safePath(input.path, true);
+      const dataBefore = await read();
+      const pendingBefore = dataBefore.installs.find(
+        (record) =>
+          !record.trashId &&
+          !record.complete &&
+          record.id === input.id &&
+          record.path === skillPath &&
+          (record.root || "dsh") === location.root &&
+          record.workspace === location.workspace,
+      );
+      if (!pendingBefore) return undefined;
+      const beforeName = pendingBefore.name;
+      return (): Promise<MutationInspection | undefined> => serialize(async () => {
+        const current = await read();
+        const stillPending = current.installs.some(
+          (record) =>
+            !record.trashId &&
+            !record.complete &&
+            record.id === input.id &&
+            record.path === skillPath &&
+            (record.root || "dsh") === location.root &&
+            record.workspace === location.workspace,
+        );
+        if (stillPending) {
+          return { state: "rejected", code: "error.repo.state", error: "待确认记录尚未清除，请重试" };
+        }
+        const recovered = current.installs.find(
+          (record) =>
+            !record.trashId &&
+            record.complete &&
+            record.id === input.id &&
+            record.path === skillPath &&
+            (record.root || "dsh") === location.root &&
+            record.workspace === location.workspace,
+        );
+        if (recovered) {
+          return { state: "succeeded", result: { cleared: false, recovered: true, name: recovered.name } };
+        }
+        return { state: "succeeded", result: { cleared: true, name: beforeName } };
       }, false, false);
     }, false, false),
 prepareRepositoryUninstallInspection: (input: { id: string; path: string; root?: unknown; workspace?: string }) => serialize(async () => {
@@ -816,42 +1086,45 @@ installCatalog: (id: string, pack: import("./types.js").UploadInput, target: { r
       return { name: intent.name, root: root.path };
     }),
 recoverLocal: () => serialize(async () => ({ warnings: [...catalogWarnings] })),
-listRepositories: () => serialize(async (): Promise<{ repositories: RepositoryListItem[]; warnings: import("./types.js").Diagnostic[] }> => {
-      const data = await read();
-      const presetRoots = await fetchPresetRoots();
-      const localSnapshot = await state({ presetRoots });
-      const globalDshSkills = localSnapshot.roots
-        .filter((root) => root.key === "dsh" && root.scope !== "project")
-        .flatMap((root) => root.skills || []);
-      const repositories: RepositoryListItem[] = [];
-      for (const repo of data.repositories) {
-        const skills = [];
-        for (const skill of repo.skills) {
-          const installations = await projectRepoInstallations(data, repo.id, skill);
-          const { body: _body, ...summary } = skill;
-          const hasUpdate = installations.some((item) => item.state === "update");
-          const hasInstalled = installations.some((item) => item.state === "installed" || item.state === "modified");
-          const globalConflict = globalDshSkills.some(
-            (entry) => entry.name.toLowerCase() === skill.name.toLowerCase() || entry.declaredName?.toLowerCase() === skill.name.toLowerCase(),
-          );
-          const status = !skill.valid
-            ? "invalid" as const
-            : hasUpdate
-              ? "update" as const
-              : hasInstalled
-                ? "installed" as const
-                : globalConflict
-                  ? "conflict" as const
-                  : "available" as const;
-          skills.push({ ...summary, status, installations });
+listRepositories: (options: { recover?: boolean } = {}) => {
+      const recover = options.recover !== false;
+      return serialize(async (): Promise<{ repositories: RepositoryListItem[]; warnings: import("./types.js").Diagnostic[] }> => {
+        const data = await read();
+        const presetRoots = await fetchPresetRoots();
+        const localSnapshot = await state({ presetRoots });
+        const globalDshSkills = localSnapshot.roots
+          .filter((root) => root.key === "dsh" && root.scope !== "project")
+          .flatMap((root) => root.skills || []);
+        const repositories: RepositoryListItem[] = [];
+        for (const repo of data.repositories) {
+          const skills = [];
+          for (const skill of repo.skills) {
+            const installations = await projectRepoInstallations(data, repo.id, skill);
+            const { body: _body, ...summary } = skill;
+            const hasUpdate = installations.some((item) => item.updateAvailable || item.state === "update");
+            const hasInstalled = installations.some((item) => item.state === "installed" || item.state === "modified");
+            const globalConflict = globalDshSkills.some(
+              (entry) => entry.name.toLowerCase() === skill.name.toLowerCase() || entry.declaredName?.toLowerCase() === skill.name.toLowerCase(),
+            );
+            const status = !skill.valid
+              ? "invalid" as const
+              : hasUpdate
+                ? "update" as const
+                : hasInstalled
+                  ? "installed" as const
+                  : globalConflict
+                    ? "conflict" as const
+                    : "available" as const;
+            skills.push({ ...summary, status, installations });
+          }
+          repositories.push({ ...repo, skills });
         }
-        repositories.push({ ...repo, skills });
-      }
-      return { repositories, warnings: [...catalogWarnings] };
-    }),
+        return { repositories, warnings: [...catalogWarnings] };
+      }, recover, recover);
+    },
 addRepository: (source: RepositorySource, id: string) => serialize(async () => {
       const data = await read();
-      if (data.repositories.some((item) => item.id === id)) throw Object.assign(failure("该技能仓库已添加", "error.repo.conflict"), { statusCode: 409 });
+      if (data.repositories.some((item) => item.id === id)) throw Object.assign(failure("该技能仓库已添加", "error.repo.duplicate"), { statusCode: 409 });
       if (data.repositories.length >= 30) throw failure("最多订阅 30 个技能仓库", "error.repo.invalid");
       const repo: Repository = { ...source, id, skills: [], commit: null, refreshedAt: null, error: null };
       data.repositories.push(repo);
@@ -897,28 +1170,31 @@ removeRepository: (id: string) => serialize(async () => {
       refreshVersions.set(id, (refreshVersions.get(id) || 0) + 1);
       return { id };
     }, false),
-repositoryDetail: (id: string, skillPath: string) => serialize(async (): Promise<RepositoryDetailView> => {
-      const data = await read();
-      const repo = repositoryOf(data, id);
-      const skill = repo.skills.find((item) => item.path === skillPath);
-      if (!skill) throw failure("技能不在该仓库扫描列表中", "error.repo.notFound");
-      const installations = await projectRepoInstallations(data, repo.id, skill);
-      return {
-        path: skill.path,
-        name: skill.name,
-        description: skill.description,
-        body: skill.body,
-        valid: skill.valid,
-        documentHash: skill.documentHash,
-        ...(skill.issues ? { issues: skill.issues } : {}),
-        descriptionTokens: skill.descriptionTokens ?? (skill.description ? estimateTokens(truncateCatalogDescription(skill.description)) : 0),
-        bodyTokens: skill.bodyTokens ?? (skill.body ? estimateTokens(skill.body) : 0),
-        commit: repo.commit,
-        files: (skill.files || []).map((entry) => entry.path),
-        repo: { id: repo.id, owner: repo.owner, name: repo.name, ref: repo.ref, subdirectory: repo.subdirectory, ...(repo.url ? { url: repo.url } : {}) },
-        installations,
-      };
-    }),
+repositoryDetail: (id: string, skillPath: string, options: { recover?: boolean } = {}) => {
+      const recover = options.recover !== false;
+      return serialize(async (): Promise<RepositoryDetailView> => {
+        const data = await read();
+        const repo = repositoryOf(data, id);
+        const skill = repo.skills.find((item) => item.path === skillPath);
+        if (!skill) throw failure("技能不在该仓库扫描列表中", "error.repo.notFound");
+        const installations = await projectRepoInstallations(data, repo.id, skill);
+        return {
+          path: skill.path,
+          name: skill.name,
+          description: skill.description,
+          body: skill.body,
+          valid: skill.valid,
+          documentHash: skill.documentHash,
+          ...(skill.issues ? { issues: skill.issues } : {}),
+          descriptionTokens: skill.descriptionTokens ?? (skill.description ? estimateTokens(truncateCatalogDescription(skill.description)) : 0),
+          bodyTokens: skill.bodyTokens ?? (skill.body ? estimateTokens(skill.body) : 0),
+          commit: repo.commit,
+          files: (skill.files || []).map((entry) => entry.path),
+          repo: { id: repo.id, owner: repo.owner, name: repo.name, ref: repo.ref, subdirectory: repo.subdirectory, ...(repo.url ? { url: repo.url } : {}) },
+          installations,
+        };
+      }, recover, recover);
+    },
 repositorySnapshotForInstall: (id: string, skillPath: string) => serialize(async () => {
       const data = await read();
       const repo = repositoryOf(data, id);
@@ -1037,10 +1313,59 @@ installRepositorySkill: (
       }
       return { name: intent.name, root: root.path, commit: repo.commit };
     }),
+clearPendingRepositoryInstall: (input: { id: string; path: string; root?: unknown; workspace?: string }) => serialize(async () => {
+      const location = await dshTargetLocation(input, true);
+      const data = await read();
+      const sameCopy = (record: InstallRecord) =>
+        record.id === input.id &&
+        record.path === input.path &&
+        !record.trashId &&
+        (record.root || "dsh") === location.root &&
+        (location.workspace !== undefined
+          ? record.workspace !== undefined && targetIdentity(record.workspace) === targetIdentity(location.workspace)
+          : record.workspace === undefined);
+      const pending = data.installs.filter((record) => sameCopy(record) && !record.complete);
+      if (!pending.length) {
+        const completed = data.installs.find((record) => sameCopy(record) && record.complete);
+        if (completed) return { cleared: false, recovered: true, name: completed.name };
+        throw Object.assign(failure("未找到待确认的安装记录", "error.repo.notFound"), { statusCode: 404 });
+      }
+      for (const record of pending) {
+        const root = await resolveInstallRoot(record, requestIndex().registered, await indexedFor(record));
+        const targetDir = join(root.path, record.name);
+        let exists = true;
+        try {
+          await fs.lstat(targetDir);
+        } catch (caught) {
+          if (isExpectedOperationError(caught) && (caught as CodedError).code === "ENOENT") exists = false;
+          else throw caught;
+        }
+        if (exists) {
+          throw Object.assign(
+            failure("目标目录已存在本地文件，请到「全局技能」或「项目技能」页签核对后处理，不会自动删除本地文件", "error.repo.conflict"),
+            { statusCode: 409 },
+          );
+        }
+      }
+      const clearedName = pending[0].name;
+      data.installs = data.installs.filter((record) => !pending.includes(record));
+      await write(data, true);
+      return { cleared: true, name: clearedName };
+    }),
 previewRepositoryUpdate: (input: { id: string; path: string; root?: unknown; workspace?: string; rollback?: boolean }) => serialize(async (): Promise<RepositoryPreviewResult> => {
       const data = await read();
       const plan = await prepareRepositoryUpdate(input, data);
-      return { token: plan.token, commit: plan.commit, localModified: plan.localModified, changes: plan.changes, rollback: input.rollback === true };
+      const source = plan.repo ?? plan.record.source ?? data.repositories.find((item) => item.id === input.id);
+      const repoLabel = source ? `${source.owner}/${source.name}` : undefined;
+      return {
+        token: plan.token,
+        commit: plan.commit,
+        localModified: plan.localModified,
+        changes: plan.changes,
+        rollback: input.rollback === true,
+        name: plan.record.name,
+        ...(repoLabel ? { repoLabel } : {}),
+      };
     }),
 replaceRepositoryInstall: (
       input: { id: string; path: string; root?: unknown; workspace?: string; rollback?: boolean; token?: unknown; overwrite?: boolean },
@@ -1071,40 +1396,50 @@ replaceRepositoryInstall: (
       let replaced = false;
       let recoveryFailed = false;
       try {
-        const seen = createPortablePathSet();
-        for (const [relPath, bytes] of Object.entries(entries)) {
-          safePath(relPath);
-          if (relPath.split("/").some((segment) => !isPortableFileSegment(segment)) || !seen.add(relPath)) {
-            throw failure("更新内容包含不安全或重复路径", "error.repo.invalid");
+        if (rollback) {
+          const sourceBackupDir = join(backupRoot, plan.record.backup!.key);
+          await copyDirectoryPreservingMeta(sourceBackupDir, stageDir);
+          if (signature(fileIndex(await readSkillTree(stageDir))) !== signature(plan.next)) {
+            throw Object.assign(failure("回退备份内容已变化，请重新预览", "error.repo.invalid"), { statusCode: 409 });
           }
-          const destFile = join(stageDir, ...relPath.split("/"));
-          await fs.mkdir(dirname(destFile), { recursive: true });
-          await fs.writeFile(destFile, bytes, { flag: "wx" });
+        } else {
+          const seen = createPortablePathSet();
+          for (const [relPath, bytes] of Object.entries(entries)) {
+            safePath(relPath);
+            if (relPath.split("/").some((segment) => !isPortableFileSegment(segment)) || !seen.add(relPath)) {
+              throw failure("更新内容包含不安全或重复路径", "error.repo.invalid");
+            }
+            const destFile = join(stageDir, ...relPath.split("/"));
+            await fs.mkdir(dirname(destFile), { recursive: true });
+            await fs.writeFile(destFile, bytes, { flag: "wx" });
+          }
         }
         if (signature(fileIndex(await readSkillTree(plan.target))) !== signature(plan.current)) {
           throw Object.assign(failure("本地文件已变化，请重新预览", "error.repo.invalid"), { statusCode: 409 });
         }
+        const supersededBackupKey = plan.record.backup?.key;
         const previous: InstallRecord = { ...plan.record };
         delete previous.backup;
         const nextRecord: InstallRecord = rollback
           ? { ...plan.record.backup!.record }
           : { ...previous, commit: plan.commit, files: plan.next };
         nextRecord.backup = { key, fingerprint: signature(plan.current), record: previous };
-        await renameWithRetry(plan.target, backupDir);
+        await moveDirectoryAcrossDevices(plan.target, backupDir);
         moved = true;
-        await renameWithRetry(stageDir, plan.target);
+        await moveDirectoryAcrossDevices(stageDir, plan.target);
         replaced = true;
         const idx = data.installs.indexOf(plan.record);
         if (idx !== -1) data.installs[idx] = nextRecord;
         await write(data);
+        await removeSupersededBackups([supersededBackupKey], data);
         return { name: plan.record.name, commit: plan.commit };
       } catch (caught) {
         const idx = data.installs.findIndex((item) => item === plan.record || (item.id === plan.record.id && item.path === plan.record.path && item.name === plan.record.name && (item.root || "dsh") === (plan.record.root || "dsh") && item.workspace === plan.record.workspace));
         if (idx !== -1) data.installs[idx] = plan.record;
         if (moved) {
           try {
-            if (replaced) await renameWithRetry(plan.target, stageDir);
-            await renameWithRetry(backupDir, plan.target);
+            if (replaced) await moveDirectoryAcrossDevices(plan.target, stageDir);
+            await moveDirectoryAcrossDevices(backupDir, plan.target);
           } catch (recoveryError) {
             if (!isExpectedOperationError(recoveryError)) throw recoveryError;
             recoveryFailed = true;
@@ -1229,6 +1564,7 @@ permanentlyDeleteTrash: (id: string) => serialize(async () => {
         if (remaining.length) data.pendingTrashDeletes = remaining;
         else delete data.pendingTrashDeletes;
         await write(data, true, undefined, true);
+        await removeSupersededBackups(installs.map((record) => record.backup?.key), data);
       }
       return result;
     }, false),

@@ -9,7 +9,7 @@ export type HttpLocalPort = Pick<typeof Local,
   "createCategory" | "renameCategory" | "deleteCategory" | "assignSkillCategory" | "moveSkillInCategory" |
   "setCategoryEnabled" | "setSkillNote" | "importSkill" | "importUploadedSkill" | "browseDirectories" |
   "createSkill" | "skillDetail" | "userRoots" | "setRootPath" | "addCustomSources" | "updateCustomSource" |
-  "removeCustomSource" | "scanCustomSourceCandidates" | "projectRoots" | "resolveWorkspaceTarget" | "listWorkspaces" | "workspaceSkills">;
+  "removeCustomSource" | "scanCustomSourceCandidates" | "projectRoots" | "projectRootForRecord" | "resolveWorkspaceTarget" | "listWorkspaces" | "workspaceSkills">;
 /** 对话查询工具可用的本地端口：只有快照与详情两个读取口，不含任何写入口。 */
 export type QueryLocalPort = Pick<typeof Local, "state" | "skillDetail">;
 /** 对话写操作工具可用的最小本地端口：不含创建技能、永久删除、改根路径等高危或无关写口。 */

@@ -35,7 +35,14 @@ const validKey = (value) => typeof value === "string" && KEY.test(value) && !val
 const validName = (value) => typeof value === "string" && value.length > 0 && value.length <= 128 && value.trim() === value && value !== "." && value !== ".." && !CONTROL.test(value) && !/[/\\]/.test(value);
 const validRepoPath = (value) => typeof value === "string" && value.length <= 512 && !CONTROL.test(value) && !value.includes("\\") && !value.startsWith("/") && !value.split("/").some((seg) => seg === "..");
 const invalid = (field, detail) => ({ ok: false, reason: INVALID_PARAMS, detail, params: { field } });
-const fail = (reason, detail, params) => ({ ok: false, reason, detail, ...params ? { params } : {} });
+const fail = (reason, detail, params, context) => ({
+  ok: false,
+  ...context?.action ? { action: context.action } : {},
+  ...context?.name ? { name: context.name } : {},
+  reason,
+  detail,
+  ...params ? { params } : {}
+});
 function readObject(args, allowed, tool) {
   if (!plain(args)) return { ok: false, failure: invalid("args", `${tool} \u7684\u53C2\u6570\u5FC5\u987B\u662F\u5BF9\u8C61`) };
   const unknownKey = Object.keys(args).find((key) => !allowed.includes(key));
@@ -188,10 +195,16 @@ function createConfirmGateway(ctx, defaultTimeoutMs = CONFIRM_TIMEOUT_MS) {
   }
   return { ask, dispose };
 }
-function rejection(caught) {
+function rejection(caught, context) {
   if (!isExpectedOperationError(caught)) throw caught;
   const coded = caught;
-  return { ok: false, reason: typeof coded.code === "string" ? coded.code : INVALID_PARAMS, detail: coded.message || String(coded.code) };
+  return {
+    ok: false,
+    ...context?.action ? { action: context.action } : {},
+    ...context?.name ? { name: context.name } : {},
+    reason: typeof coded.code === "string" ? coded.code : INVALID_PARAMS,
+    detail: coded.message || String(coded.code)
+  };
 }
 const text = (value) => typeof value === "string" ? value : "";
 function actionRowMeta(tool, value) {
@@ -202,7 +215,7 @@ function actionRowMeta(tool, value) {
   const resolvedAction = value.action === "install" || value.action === "enable" || value.action === "disable" || value.action === "uninstall" || value.action === "update" || value.action === "rollback" ? value.action : defaultAction;
   if (value.ok === false) {
     const reason = text(value.reason) || INVALID_PARAMS;
-    const isCancelled = reason === CONFIRM_CODES.DENIED || reason === CONFIRM_CODES.CANCELLED || reason === CANCELLED;
+    const isCancelled = reason === CONFIRM_CODES.DENIED || reason === CONFIRM_CODES.CANCELLED || reason === CANCELLED || reason === "error.repo.cancelled" || reason === "error.nacos.cancelled";
     return {
       kind: "action",
       action: resolvedAction,
@@ -247,6 +260,42 @@ function buildActionTools(ctx, ports, options) {
     }
     return { ok: true, workspace: candidate, root: target.root };
   }
+  async function resolveChosenProjectWorkspace(chosenRoot, explicitWs, exec) {
+    const matchesChosen = (resolved) => !chosenRoot.projectRoot || resolved.root.projectRoot === chosenRoot.projectRoot;
+    if (explicitWs !== void 0) {
+      const resolved = await resolveProjectWorkspace(explicitWs, exec);
+      if (!resolved.ok) return resolved;
+      if (!matchesChosen(resolved)) {
+        return { ok: false, failure: fail("error.workspace.unregistered", "\u76EE\u6807\u5DE5\u4F5C\u533A\u4E0E\u9009\u4E2D\u7684\u9879\u76EE\u526F\u672C\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u91CD\u65B0\u53D1\u8D77\u64CD\u4F5C\u3002") };
+      }
+      return resolved;
+    }
+    const candidates = [];
+    const pushUnique = (list) => {
+      if (!list) return;
+      for (const item of list) {
+        if (typeof item === "string" && item.trim() && !candidates.includes(item.trim())) {
+          candidates.push(item.trim());
+        }
+      }
+    };
+    pushUnique(chosenRoot.workspaceCwds);
+    pushUnique(options.projectCwds(exec.agent));
+    pushUnique(options.registeredWorkspaces());
+    let lastFailure;
+    for (const candidate of candidates) {
+      const resolved = await resolveProjectWorkspace(candidate, exec);
+      if (resolved.ok) {
+        if (matchesChosen(resolved)) return resolved;
+      } else if (!lastFailure) {
+        lastFailure = resolved.failure;
+      }
+    }
+    return {
+      ok: false,
+      failure: lastFailure ?? fail("error.workspace.unregistered", "\u76EE\u6807\u9879\u76EE\u5DE5\u4F5C\u533A\u672A\u767B\u8BB0\u6216\u5DF2\u5931\u6548\uFF0C\u8BF7\u786E\u8BA4\u5DE5\u4F5C\u533A\u72B6\u6001\u540E\u91CD\u8BD5\u3002")
+    };
+  }
   async function resolveDestinationRoot(target, explicitWorkspace, exec) {
     if (target === "project") {
       const resolved = await resolveProjectWorkspace(explicitWorkspace, exec);
@@ -289,23 +338,30 @@ function buildActionTools(ctx, ports, options) {
       if (!validRepoPath(path)) return invalid("path", "\u5B89\u88C5\u6280\u80FD\u4ED3\u5E93\u6280\u80FD\u5FC5\u987B\u63D0\u4F9B skills_search \u8FD4\u56DE\u7684 path");
     }
     const signal = combinedSignal(exec.signal);
-    if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88");
+    const fallbackName = source === "enterprise" ? String(name) : typeof path === "string" && path ? path : String(repoId);
+    let skillName = fallbackName;
+    if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88", void 0, { action: "install", name: skillName });
     try {
       const dest = await resolveDestinationRoot(resolvedTarget, workspace, exec);
-      if (!dest.ok) return dest.failure;
-      let skillName = "";
+      if (!dest.ok) return { ...dest.failure, action: "install", name: skillName };
       let sourceDesc = "";
       let fileCount = 0;
+      let confirmedDigest;
+      let confirmedCommit;
+      let confirmedDocHash;
       if (source === "enterprise") {
         const detail = await ports.nacos.detail({ skillName: name, version }, signal);
         skillName = detail.name;
+        confirmedDigest = detail.digest;
         sourceDesc = `\u4F01\u4E1A\u6280\u80FD\u5E93\uFF08\u7248\u672C ${detail.version}${detail.namespaceId ? ` \xB7 ${detail.namespaceId}` : ""}\uFF09`;
         fileCount = detail.files.length;
       } else {
-        if (!ports.gitRepos) return fail("error.repo.disabled", "\u6280\u80FD\u4ED3\u5E93\u529F\u80FD\u5DF2\u505C\u7528");
+        if (!ports.gitRepos) return fail("error.repo.disabled", "\u6280\u80FD\u4ED3\u5E93\u529F\u80FD\u5DF2\u505C\u7528", void 0, { action: "install", name: skillName });
         ports.gitRepos.assertReady();
         const snap = await ports.installations.repositorySnapshotForInstall(repoId, path);
         skillName = snap.skill.name;
+        confirmedCommit = snap.repo.commit;
+        confirmedDocHash = snap.skill.documentHash;
         const shortSha = snap.repo.commit ? snap.repo.commit.slice(0, 7) : "\u672A\u626B\u63CF";
         sourceDesc = `\u6280\u80FD\u4ED3\u5E93 ${snap.repo.owner}/${snap.repo.name}\uFF08${shortSha}${path ? ` \xB7 ${path}` : ""}\uFF09`;
         fileCount = snap.skill.files?.length ?? 1;
@@ -313,7 +369,7 @@ function buildActionTools(ctx, ports, options) {
       const snapshot = await loadSnapshot(exec, dest.workspace);
       const targetView = snapshot.roots.find((root) => root.key === dest.root.key && (resolvedTarget === "project" ? root.scope === "project" : root.scope !== "project"));
       if (targetView?.skills.some((skill) => skill.name.toLowerCase() === skillName.toLowerCase())) {
-        return fail("error.repo.conflict", `\u76EE\u6807\u4F4D\u7F6E\u5DF2\u5B58\u5728\u540C\u540D\u6280\u80FD\u300C${skillName}\u300D\uFF0C\u4E0D\u4F1A\u8986\u76D6\u672C\u5730\u6587\u4EF6\u3002`);
+        return fail("error.repo.conflict", `\u76EE\u6807\u4F4D\u7F6E\u5DF2\u5B58\u5728\u540C\u540D\u6280\u80FD\u300C${skillName}\u300D\uFF0C\u4E0D\u4F1A\u8986\u76D6\u672C\u5730\u6587\u4EF6\u3002`, void 0, { action: "install", name: skillName });
       }
       const verdict = await confirm.ask({
         agent: exec.agent,
@@ -344,8 +400,14 @@ function buildActionTools(ctx, ports, options) {
       let loadedGit;
       if (source === "enterprise") {
         loadedCatalog = await ports.nacos.load({ skillName: name, version }, signal);
+        if (confirmedDigest && loadedCatalog.detail?.digest !== confirmedDigest) {
+          return fail("error.nacos.notFound", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5185\u5BB9\u5728\u786E\u8BA4\u671F\u95F4\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u67E5\u8BE2\u5E76\u786E\u8BA4\u5B89\u88C5\u3002", void 0, { action: "install", name: skillName });
+        }
       } else {
         const freshSnap = await ports.installations.repositorySnapshotForInstall(repoId, path);
+        if (freshSnap.repo.commit !== confirmedCommit || freshSnap.skill.documentHash !== confirmedDocHash || freshSnap.skill.name !== skillName) {
+          return fail("error.repo.invalid", "\u4ED3\u5E93\u6280\u80FD\u7248\u672C\u6216\u5185\u5BB9\u5728\u786E\u8BA4\u671F\u95F4\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u786E\u8BA4\u5B89\u88C5\u3002", void 0, { action: "install", name: skillName });
+        }
         loadedGit = await ports.gitRepos.readCachedSkill(freshSnap.repo, freshSnap.skill, path);
       }
       const committed = await ports.operations.enqueue(async () => {
@@ -374,11 +436,17 @@ function buildActionTools(ctx, ports, options) {
         let enabled = false;
         let enableWarning;
         if (shouldEnable) {
-          const toggleRes = await ports.local.setSkillEnabled(currentRoot, receipt.name, true, log);
-          if (toggleRes && typeof toggleRes === "object" && "ok" in toggleRes && toggleRes.ok === false) {
-            enableWarning = operationRejection(toggleRes).error;
-          } else {
-            enabled = true;
+          try {
+            const toggleRes = await ports.local.setSkillEnabled(currentRoot, receipt.name, true, log);
+            if (toggleRes && typeof toggleRes === "object" && "ok" in toggleRes && toggleRes.ok === false) {
+              enableWarning = operationRejection(toggleRes).error;
+            } else {
+              enabled = true;
+            }
+          } catch (toggleCaught) {
+            if (!isExpectedOperationError(toggleCaught)) throw toggleCaught;
+            const coded = toggleCaught;
+            enableWarning = coded.message || String(coded.code || "\u542F\u7528\u72B6\u6001\u5199\u5165\u5931\u8D25");
           }
         }
         ports.providers.afterWrite();
@@ -398,7 +466,7 @@ function buildActionTools(ctx, ports, options) {
         detail: committed.enableWarning ? `\u6280\u80FD\u300C${committed.receipt.name}\u300D\u5DF2\u5B89\u88C5\u5230${dest.label}\uFF0C\u4F46\u81EA\u52A8\u542F\u7528\u5931\u8D25\uFF08${committed.enableWarning}\uFF09\uFF0C\u5F53\u524D\u4E3A\u505C\u7528\u72B6\u6001\u3002` : committed.enabled ? `\u5DF2\u5B89\u88C5\u5E76\u542F\u7528\u6280\u80FD\u300C${committed.receipt.name}\u300D\uFF08${dest.label}\uFF09\u3002` : `\u5DF2\u5B89\u88C5\u6280\u80FD\u300C${committed.receipt.name}\u300D\uFF08${dest.label}\uFF09\uFF0C\u5F53\u524D\u4FDD\u6301\u505C\u7528\u72B6\u6001\u3002`
       };
     } catch (caught) {
-      return rejection(caught);
+      return rejection(caught, { action: "install", name: skillName });
     }
   }
   async function executeToggle(raw, exec) {
@@ -411,11 +479,16 @@ function buildActionTools(ctx, ports, options) {
     if (workspace !== void 0 && (typeof workspace !== "string" || !workspace.trim() || CONTROL.test(workspace))) {
       return invalid("workspace", "workspace \u5FC5\u987B\u662F\u6709\u6548\u7684\u5DE5\u4F5C\u533A\u8DEF\u5F84");
     }
+    const action = enabled ? "enable" : "disable";
     const signal = combinedSignal(exec.signal);
-    if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88");
+    if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88", void 0, { action, name });
     try {
-      const action = enabled ? "enable" : "disable";
-      const snapshot = await loadSnapshot(exec, typeof workspace === "string" ? workspace.trim() : void 0);
+      const explicitWs = typeof workspace === "string" ? workspace.trim() : void 0;
+      if (explicitWs !== void 0) {
+        const checkedWs = await resolveProjectWorkspace(explicitWs, exec);
+        if (!checkedWs.ok) return { ...checkedWs.failure, action, name };
+      }
+      const snapshot = await loadSnapshot(exec, explicitWs);
       const matches = [];
       for (const root of snapshot.roots) {
         if (source !== void 0 && root.key !== source) continue;
@@ -423,20 +496,28 @@ function buildActionTools(ctx, ports, options) {
         if (hit) matches.push({ root, skill: hit });
       }
       if (!matches.length) {
-        return fail("error.skill.notFound", source ? `\u5728\u6765\u6E90\u300C${source}\u300D\u4E2D\u672A\u627E\u5230\u6280\u80FD\u300C${name}\u300D` : `\u672A\u627E\u5230\u672C\u5730\u6280\u80FD\u300C${name}\u300D`);
+        return fail("error.skill.notFound", source ? `\u5728\u6765\u6E90\u300C${source}\u300D\u4E2D\u672A\u627E\u5230\u6280\u80FD\u300C${name}\u300D` : `\u672A\u627E\u5230\u672C\u5730\u6280\u80FD\u300C${name}\u300D`, void 0, { action, name });
       }
       if (source === void 0 && matches.length > 1) {
         const candidates = matches.map((m) => `${m.root.key}\uFF08${m.root.label}\uFF09`).join("\u3001");
         return fail(AMBIGUOUS, `\u5B58\u5728\u591A\u4E2A\u540C\u540D\u6280\u80FD\u526F\u672C\uFF08${candidates}\uFF09\uFF0C\u8BF7\u660E\u786E\u6307\u5B9A source \u53C2\u6570\u540E\u91CD\u8BD5\u3002`, {
           sources: matches.map((m) => m.root.key)
-        });
+        }, { action, name });
       }
       const chosen = matches[0];
       if (chosen.root.toggleable === false) {
-        return fail("error.root.readonly", `\u6765\u6E90\u300C${chosen.root.label}\u300D\u4E0D\u652F\u6301\u542F\u505C\u64CD\u4F5C`);
+        return fail("error.root.readonly", `\u6765\u6E90\u300C${chosen.root.label}\u300D\u4E0D\u652F\u6301\u542F\u505C\u64CD\u4F5C`, void 0, { action, name: chosen.skill.name });
       }
       if (enabled && chosen.skill.loadable === false) {
-        return fail("error.skill.notLoadable", `\u6280\u80FD\u300C${name}\u300D\u7ED3\u6784\u4E0D\u5B8C\u6574\u6216\u5B58\u5728\u8BCA\u65AD\u5F02\u5E38\uFF0C\u65E0\u6CD5\u542F\u7528`);
+        return fail("error.skill.notLoadable", `\u6280\u80FD\u300C${name}\u300D\u7ED3\u6784\u4E0D\u5B8C\u6574\u6216\u5B58\u5728\u8BCA\u65AD\u5F02\u5E38\uFF0C\u65E0\u6CD5\u542F\u7528`, void 0, { action, name: chosen.skill.name });
+      }
+      let confirmedWorkspace;
+      let confirmedProjectRoot;
+      if (chosen.root.scope === "project") {
+        const proj = await resolveChosenProjectWorkspace(chosen.root, explicitWs, exec);
+        if (!proj.ok) return { ...proj.failure, action, name: chosen.skill.name };
+        confirmedWorkspace = proj.workspace;
+        confirmedProjectRoot = proj.root.projectRoot;
       }
       const currentlyEnabled = chosen.skill.managerEnabled === true;
       if (currentlyEnabled === enabled) {
@@ -479,7 +560,17 @@ function buildActionTools(ctx, ports, options) {
       }
       const result = await ports.operations.enqueue(async () => {
         if (signal.aborted) throw Object.assign(new Error("\u64CD\u4F5C\u5DF2\u53D6\u6D88"), { code: CANCELLED, statusCode: 499 });
-        const root = await resolveRootByKey(chosen.root, exec, typeof workspace === "string" ? workspace.trim() : void 0);
+        let root;
+        if (chosen.root.scope === "project") {
+          const rechecked = await resolveProjectWorkspace(confirmedWorkspace, exec);
+          if (!rechecked.ok) throw Object.assign(new Error(rechecked.failure.detail), { code: rechecked.failure.reason, statusCode: 400 });
+          if (confirmedProjectRoot && rechecked.root.projectRoot !== confirmedProjectRoot) {
+            throw Object.assign(new Error("\u9879\u76EE\u6839\u5728\u786E\u8BA4\u671F\u95F4\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u53D1\u8D77\u542F\u505C"), { code: "error.workspace.unregistered", statusCode: 400 });
+          }
+          root = await resolveRootByKey(chosen.root, exec, explicitWs ?? rechecked.workspace);
+        } else {
+          root = await resolveRootByKey(chosen.root, exec, explicitWs);
+        }
         const res = await ports.local.setSkillEnabled(root, chosen.skill.name, enabled, log);
         if (res && typeof res === "object" && "ok" in res && res.ok === false) {
           const rej = operationRejection(res);
@@ -503,7 +594,7 @@ function buildActionTools(ctx, ports, options) {
         detail: `\u5DF2${enabled ? "\u542F\u7528" : "\u505C\u7528"}\u6280\u80FD\u300C${chosen.skill.name}\u300D\uFF08${chosen.root.label}\uFF09\u3002`
       };
     } catch (caught) {
-      return rejection(caught);
+      return rejection(caught, { action, name });
     }
   }
   async function resolveRootByKey(rootView, exec, explicitWorkspace) {
@@ -528,9 +619,13 @@ function buildActionTools(ctx, ports, options) {
       return invalid("workspace", "workspace \u5FC5\u987B\u662F\u6709\u6548\u7684\u5DE5\u4F5C\u533A\u8DEF\u5F84");
     }
     const signal = combinedSignal(exec.signal);
-    if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88");
+    if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88", void 0, { action: "uninstall", name });
     try {
       const explicitWs = typeof workspace === "string" ? workspace.trim() : void 0;
+      if (explicitWs !== void 0) {
+        const checkedWs = await resolveProjectWorkspace(explicitWs, exec);
+        if (!checkedWs.ok) return { ...checkedWs.failure, action: "uninstall", name };
+      }
       const snapshot = await loadSnapshot(exec, explicitWs);
       const matches = [];
       for (const root of snapshot.roots) {
@@ -539,7 +634,7 @@ function buildActionTools(ctx, ports, options) {
         if (hit) matches.push({ root, skill: hit });
       }
       if (!matches.length) {
-        return fail("error.skill.notFound", source ? `\u5728\u6765\u6E90\u300C${source}\u300D\u4E2D\u672A\u627E\u5230\u6280\u80FD\u300C${name}\u300D` : `\u672A\u627E\u5230\u672C\u5730\u6280\u80FD\u300C${name}\u300D`);
+        return fail("error.skill.notFound", source ? `\u5728\u6765\u6E90\u300C${source}\u300D\u4E2D\u672A\u627E\u5230\u6280\u80FD\u300C${name}\u300D` : `\u672A\u627E\u5230\u672C\u5730\u6280\u80FD\u300C${name}\u300D`, void 0, { action: "uninstall", name });
       }
       const mutableMatches = matches.filter((m) => m.root.mutable === true && m.skill.linked !== true);
       let chosen;
@@ -551,21 +646,23 @@ function buildActionTools(ctx, ports, options) {
         const candidates = mutableMatches.map((m) => `${m.root.key}\uFF08${m.root.label}\uFF09`).join("\u3001");
         return fail(AMBIGUOUS, `\u5B58\u5728\u591A\u4E2A\u53EF\u5378\u8F7D\u7684\u540C\u540D\u526F\u672C\uFF08${candidates}\uFF09\uFF0C\u8BF7\u660E\u786E\u6307\u5B9A source \u53C2\u6570\u540E\u91CD\u8BD5\u3002`, {
           sources: mutableMatches.map((m) => m.root.key)
-        });
+        }, { action: "uninstall", name });
       } else {
         chosen = matches[0];
       }
       if (chosen.root.mutable !== true) {
-        return fail("error.root.readonly", `\u6765\u6E90\u300C${chosen.root.label}\u300D\u4E3A\u53EA\u8BFB\u5916\u90E8\u6765\u6E90\uFF0C\u4E0D\u652F\u6301\u5378\u8F7D\u6216\u4FEE\u6539\u5BF9\u65B9\u6E90\u6587\u4EF6\u3002`);
+        return fail("error.root.readonly", `\u6765\u6E90\u300C${chosen.root.label}\u300D\u4E3A\u53EA\u8BFB\u5916\u90E8\u6765\u6E90\uFF0C\u4E0D\u652F\u6301\u5378\u8F7D\u6216\u4FEE\u6539\u5BF9\u65B9\u6E90\u6587\u4EF6\u3002`, void 0, { action: "uninstall", name: chosen.skill.name });
       }
       if (chosen.skill.linked === true) {
-        return fail("error.skill.linked", `\u6280\u80FD\u300C${chosen.skill.name}\u300D\u4E3A\u5916\u90E8\u76EE\u5F55\u94FE\u63A5\uFF0C\u62D2\u7EDD\u5378\u8F7D\u3002`);
+        return fail("error.skill.linked", `\u6280\u80FD\u300C${chosen.skill.name}\u300D\u4E3A\u5916\u90E8\u76EE\u5F55\u94FE\u63A5\uFF0C\u62D2\u7EDD\u5378\u8F7D\u3002`, void 0, { action: "uninstall", name: chosen.skill.name });
       }
-      let verifiedProjectRoot;
+      let confirmedWorkspace;
+      let confirmedProjectRoot;
       if (chosen.root.scope === "project") {
-        const proj = await resolveProjectWorkspace(explicitWs ?? options.projectCwds(exec.agent)[0] ?? chosen.root.workspaceCwds?.[0], exec);
-        if (!proj.ok) return proj.failure;
-        verifiedProjectRoot = proj.root;
+        const proj = await resolveChosenProjectWorkspace(chosen.root, explicitWs, exec);
+        if (!proj.ok) return { ...proj.failure, action: "uninstall", name: chosen.skill.name };
+        confirmedWorkspace = proj.workspace;
+        confirmedProjectRoot = proj.root.projectRoot;
       }
       const verdict = await confirm.ask({
         agent: exec.agent,
@@ -592,7 +689,29 @@ function buildActionTools(ctx, ports, options) {
       }
       await ports.operations.enqueue(async () => {
         if (signal.aborted) throw Object.assign(new Error("\u64CD\u4F5C\u5DF2\u53D6\u6D88"), { code: CANCELLED, statusCode: 499 });
-        const root = verifiedProjectRoot ?? await resolveRootByKey(chosen.root, exec, explicitWs);
+        let root;
+        if (chosen.root.scope === "project") {
+          const rechecked = await resolveProjectWorkspace(confirmedWorkspace, exec);
+          if (!rechecked.ok) throw Object.assign(new Error(rechecked.failure.detail), { code: rechecked.failure.reason, statusCode: 400 });
+          if (confirmedProjectRoot && rechecked.root.projectRoot !== confirmedProjectRoot) {
+            throw Object.assign(new Error("\u9879\u76EE\u6839\u5728\u786E\u8BA4\u671F\u95F4\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u53D1\u8D77\u5378\u8F7D"), { code: "error.workspace.unregistered", statusCode: 400 });
+          }
+          root = rechecked.root;
+        } else {
+          root = await resolveRootByKey(chosen.root, exec, explicitWs);
+        }
+        const freshSnapshot = await loadSnapshot(exec, explicitWs ?? confirmedWorkspace);
+        const freshRoot = freshSnapshot.roots.find((r) => r.key === chosen.root.key && (chosen.root.scope === "project" ? r.scope === "project" : r.scope !== "project"));
+        const freshSkill = freshRoot?.skills.find((skill) => skill.name === chosen.skill.name);
+        if (!freshRoot || !freshSkill) {
+          throw Object.assign(new Error(`\u6280\u80FD\u300C${chosen.skill.name}\u300D\u5728\u786E\u8BA4\u671F\u95F4\u5DF2\u4E0D\u5B58\u5728`), { code: "error.skill.notFound", statusCode: 404 });
+        }
+        if (freshRoot.mutable !== true) {
+          throw Object.assign(new Error(`\u6765\u6E90\u300C${freshRoot.label}\u300D\u4E3A\u53EA\u8BFB\u6765\u6E90\uFF0C\u62D2\u7EDD\u5378\u8F7D`), { code: "error.root.readonly", statusCode: 400 });
+        }
+        if (freshSkill.linked === true) {
+          throw Object.assign(new Error(`\u6280\u80FD\u300C${freshSkill.name}\u300D\u5728\u786E\u8BA4\u671F\u95F4\u5DF2\u53D8\u4E3A\u5916\u90E8\u76EE\u5F55\u94FE\u63A5\uFF0C\u62D2\u7EDD\u5378\u8F7D`), { code: "error.skill.linked", statusCode: 400 });
+        }
         const res = await ports.installations.trashSkill(root, chosen.skill.name);
         if (res && typeof res === "object" && "ok" in res && res.ok === false) {
           const rej = operationRejection(res);
@@ -612,7 +731,7 @@ function buildActionTools(ctx, ports, options) {
         detail: `\u5DF2\u5C06\u6280\u80FD\u300C${chosen.skill.name}\u300D\u4ECE\u300C${chosen.root.label}\u300D\u79FB\u5165\u56DE\u6536\u7AD9\uFF0C\u53EF\u5728\u6280\u80FD\u7BA1\u7406\u300C\u56DE\u6536\u7AD9\u300D\u6062\u590D\u3002`
       };
     } catch (caught) {
-      return rejection(caught);
+      return rejection(caught, { action: "uninstall", name });
     }
   }
   async function executeUpdate(raw, exec) {
@@ -633,14 +752,15 @@ function buildActionTools(ctx, ports, options) {
       return invalid("workspace", "workspace \u5FC5\u987B\u662F\u6709\u6548\u7684\u5DE5\u4F5C\u533A\u8DEF\u5F84");
     }
     const signal = combinedSignal(exec.signal);
-    if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88");
+    let skillName = path ? String(path) : String(repoId);
+    if (signal.aborted) return fail(CANCELLED, "\u64CD\u4F5C\u5DF2\u53D6\u6D88", void 0, { action: resolvedAction, name: skillName });
     try {
       if (resolvedAction === "update") {
-        if (!ports.gitRepos) return fail("error.repo.disabled", "\u6280\u80FD\u4ED3\u5E93\u529F\u80FD\u5DF2\u505C\u7528");
+        if (!ports.gitRepos) return fail("error.repo.disabled", "\u6280\u80FD\u4ED3\u5E93\u529F\u80FD\u5DF2\u505C\u7528", void 0, { action: resolvedAction, name: skillName });
         ports.gitRepos.assertReady();
       }
       const dest = await resolveDestinationRoot(resolvedTarget, workspace, exec);
-      if (!dest.ok) return dest.failure;
+      if (!dest.ok) return { ...dest.failure, action: resolvedAction, name: skillName };
       const preview = await ports.installations.previewRepositoryUpdate({
         id: repoId,
         path,
@@ -648,6 +768,7 @@ function buildActionTools(ctx, ports, options) {
         ...dest.workspace !== void 0 ? { workspace: dest.workspace } : {},
         rollback: resolvedAction === "rollback"
       });
+      if (preview.name) skillName = preview.name;
       const added = preview.changes.filter((c) => c.kind === "added").length;
       const modified = preview.changes.filter((c) => c.kind === "modified").length;
       const removed = preview.changes.filter((c) => c.kind === "removed").length;
@@ -658,6 +779,8 @@ function buildActionTools(ctx, ports, options) {
       const actionText = resolvedAction === "rollback" ? "\u56DE\u9000\u4E0A\u4E00\u7248" : "\u66F4\u65B0";
       const detailLines = [
         `\u52A8\u4F5C\uFF1A\u6280\u80FD\u4ED3\u5E93\u526F\u672C${actionText}`,
+        `\u6280\u80FD\uFF1A${skillName}`,
+        ...preview.repoLabel ? [`\u4ED3\u5E93\uFF1A${preview.repoLabel}${path ? `\uFF08${path}\uFF09` : "\uFF08\u6839\u76EE\u5F55\uFF09"}`] : [],
         `\u76EE\u6807\uFF1A${dest.label}`,
         `\u76EE\u6807\u63D0\u4EA4\uFF1A${shortSha}`,
         `\u6587\u4EF6\u53D8\u66F4\uFF1A\u65B0\u589E ${added} \xB7 \u4FEE\u6539 ${modified} \xB7 \u5220\u9664 ${removed}`,
@@ -671,7 +794,7 @@ function buildActionTools(ctx, ports, options) {
         question: {
           id: `skills-manager-${resolvedAction}`,
           header: resolvedAction === "rollback" ? "\u56DE\u9000\u6280\u80FD\u786E\u8BA4" : "\u66F4\u65B0\u6280\u80FD\u786E\u8BA4",
-          question: `\u786E\u8BA4${actionText}\u6280\u80FD\u4ED3\u5E93\u526F\u672C\uFF08${path || "\u6839\u76EE\u5F55"}\uFF09\uFF1F`,
+          question: `\u786E\u8BA4${actionText}\u6280\u80FD\u300C${skillName}\u300D\uFF1F`,
           detail: detailLines.join("\n"),
           options: [
             {
@@ -683,7 +806,7 @@ function buildActionTools(ctx, ports, options) {
         }
       });
       if (verdict.decision !== "allow") {
-        return { ok: false, action: resolvedAction, name: path || String(repoId), reason: verdict.code, detail: verdict.detail };
+        return { ok: false, action: resolvedAction, name: skillName, reason: verdict.code, detail: verdict.detail };
       }
       const replaced = await ports.operations.enqueue(async () => {
         if (signal.aborted) throw Object.assign(new Error("\u64CD\u4F5C\u5DF2\u53D6\u6D88"), { code: CANCELLED, statusCode: 499 });
@@ -717,7 +840,7 @@ function buildActionTools(ctx, ports, options) {
         detail: resolvedAction === "rollback" ? `\u5DF2\u5C06\u6280\u80FD\u300C${replaced.name}\u300D\u56DE\u9000\u5230\u63D0\u4EA4 ${replaced.commit ? replaced.commit.slice(0, 7) : "\u4E0A\u4E00\u7248"}\uFF08${dest.label}\uFF09\u3002` : `\u5DF2\u66F4\u65B0\u6280\u80FD\u300C${replaced.name}\u300D\u5230\u63D0\u4EA4 ${replaced.commit ? replaced.commit.slice(0, 7) : "\u6700\u65B0\u7248"}\uFF08${dest.label}\uFF09\uFF0C\u539F\u7248\u672C\u5DF2\u81EA\u52A8\u5907\u4EFD\u3002`
       };
     } catch (caught) {
-      return rejection(caught);
+      return rejection(caught, { action: resolvedAction, name: skillName });
     }
   }
   const outputFor = (tool) => ({

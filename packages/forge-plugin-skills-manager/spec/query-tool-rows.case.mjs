@@ -587,6 +587,18 @@ test('写操作工具行投影（成功/取消/失败）与 git/trash 胶囊导�
   assert.equal(failed.state, 'error');
   assert.equal(failed.detail, '本地文件已变化');
 
+  // B7: skills_update 回退动作显示回退专属标题（中英文及无技能名回退）
+  const rollbackStartZh = queryRowModel('skills_update', 'start', { argsRaw: '{"action":"rollback","name":"demo"}' }, zh);
+  assert.equal(rollbackStartZh.title, '回退技能「demo」');
+  const rollbackStartEn = queryRowModel('skills_update', 'start', { argsRaw: '{"action":"rollback","name":"demo"}' }, en);
+  assert.equal(rollbackStartEn.title, 'Rollback skill “demo”');
+  const rollbackBareZh = queryRowModel('skills_update', 'start', { argsRaw: '{"action":"rollback"}' }, zh);
+  assert.equal(rollbackBareZh.title, '回退技能');
+  const rollbackResultZh = queryRowModel('skills_update', 'result', {
+    meta: { kind: 'action', action: 'rollback', status: 'succeeded', name: 'demo', detail: '已回退到上一版本' },
+  }, zh);
+  assert.equal(rollbackResultZh.title, '回退技能「demo」');
+
   // 胶囊点击：git -> git-repos，trash -> trash
   const entry = await mountEntry(t, [
     { callId: 'c1', tool: 'skills_search', args: {}, isError: false, meta: { kind: 'search', query: '', total: 1, items: [{ name: 'git-reviewer', label: 'corp/repo', where: 'git', repoId: 'r1', path: 'skills/r', state: null }], failed: [] } },

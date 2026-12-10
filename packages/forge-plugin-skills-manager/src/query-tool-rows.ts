@@ -25,6 +25,7 @@ export const queryRowLocales = {
     "actionRow.toggle": "启停技能", "actionRow.toggleTitle": "切换技能「{name}」",
     "actionRow.uninstall": "卸载技能", "actionRow.uninstallTitle": "卸载技能「{name}」",
     "actionRow.update": "更新技能", "actionRow.updateTitle": "更新技能「{name}」",
+    "actionRow.rollback": "回退技能", "actionRow.rollbackTitle": "回退技能「{name}」",
     "actionRow.running": "等待确认或执行中", "actionRow.succeeded": "已完成", "actionRow.cancelled": "已取消", "actionRow.failed": "操作失败",
     "queryEntry.title": "技能管理", "queryEntry.more": "还有 {count} 个未列出",
     "queryEntry.openLocal": "在技能管理中查看 {name}", "queryEntry.openEnterprise": "到「发现技能」查看 {name}",
@@ -44,6 +45,7 @@ export const queryRowLocales = {
     "actionRow.toggle": "Toggle skill", "actionRow.toggleTitle": "Toggle skill “{name}”",
     "actionRow.uninstall": "Uninstall skill", "actionRow.uninstallTitle": "Uninstall skill “{name}”",
     "actionRow.update": "Update skill", "actionRow.updateTitle": "Update skill “{name}”",
+    "actionRow.rollback": "Rollback skill", "actionRow.rollbackTitle": "Rollback skill “{name}”",
     "actionRow.running": "Awaiting confirmation or running", "actionRow.succeeded": "Completed", "actionRow.cancelled": "Cancelled", "actionRow.failed": "Action failed",
     "queryEntry.title": "Skills Manager", "queryEntry.more": "{count} more not listed",
     "queryEntry.openLocal": "Open {name} in Skills Manager", "queryEntry.openEnterprise": "Open {name} in Discover skills",
@@ -200,19 +202,23 @@ export type QueryRowModel =
   | { state: "error"; title: string; status: string; detail: string }
   | { state: "ok"; title: string; summary: string; items: QueryRowItemView[]; more: number; notes: string[]; description: string };
 
-/** 标题只从调用参数取 query 或 name；参数还没到齐或不是对象时标题不带主题。 */
-function subjectOf(block: Record<string, unknown>): string {
+function parsedArgsOf(block: Record<string, unknown>): Record<string, unknown> | null {
   const raw = (plain(block.call) ? text(block.call.argsRaw) : "") || text(block.argsRaw);
-  if (!raw) return "";
-  let parsed: unknown;
+  if (!raw) return null;
   try {
-    parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
+    return plain(parsed) ? parsed : null;
   } catch (caught) {
     // 只吞参数文本不是合法 JSON 这一种情况；此时没有可显示的主题。
     if (!(caught instanceof SyntaxError)) throw caught;
-    return "";
+    return null;
   }
-  if (!plain(parsed)) return "";
+}
+
+/** 标题只从调用参数取 query 或 name；参数还没到齐或不是对象时标题不带主题。 */
+function subjectOf(block: Record<string, unknown>): string {
+  const parsed = parsedArgsOf(block);
+  if (!parsed) return "";
   const value = parsed.query ?? parsed.name ?? parsed.path;
   return typeof value === "string" ? value.trim().slice(0, SUBJECT_MAX) : "";
 }
@@ -233,12 +239,16 @@ export function queryRowModel(toolName: string, phase: QueryRowPhase, block: unk
   const record = plain(block) ? block : {};
   const subject = subjectOf(record);
   if (ACTION_ROW_TOOL_NAMES.includes(toolName)) {
-    const keyBase =
-      toolName === "skills_install" ? "actionRow.install"
-        : toolName === "skills_uninstall" ? "actionRow.uninstall"
-          : toolName === "skills_update" ? "actionRow.update"
-            : "actionRow.toggle";
-    const title = subject ? t(`${keyBase}Title`, { name: subject }) : t(keyBase);
+    const isRollback =
+      toolName === "skills_update" &&
+      ((plain(record.meta) && record.meta.action === "rollback") || parsedArgsOf(record)?.action === "rollback");
+    const [keyBase, titleKey] =
+      toolName === "skills_install" ? ["actionRow.install", "actionRow.installTitle"]
+        : toolName === "skills_uninstall" ? ["actionRow.uninstall", "actionRow.uninstallTitle"]
+          : isRollback ? ["actionRow.rollback", "actionRow.rollbackTitle"]
+            : toolName === "skills_update" ? ["actionRow.update", "actionRow.updateTitle"]
+              : ["actionRow.toggle", "actionRow.toggleTitle"];
+    const title = subject ? t(titleKey, { name: subject }) : t(keyBase);
     if (phase !== "result") {
       return { state: phase === "preparing" ? "preparing" : "running", title, status: t(phase === "preparing" ? "queryRow.preparing" : "actionRow.running") };
     }
@@ -247,7 +257,7 @@ export function queryRowModel(toolName: string, phase: QueryRowPhase, block: unk
       return { state: "error", title, status: t("actionRow.failed"), detail: record.isError === true ? failureText(record) : "" };
     }
     const displayName = text(meta.name) || subject;
-    const resolvedTitle = displayName ? t(`${keyBase}Title`, { name: displayName }) : title;
+    const resolvedTitle = displayName ? t(titleKey, { name: displayName }) : title;
     if (meta.status === "failed") {
       return { state: "error", title: resolvedTitle, status: t("actionRow.failed"), detail: text(meta.detail) || text(meta.reason) };
     }

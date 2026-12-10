@@ -16206,6 +16206,7 @@ var gitReposLocales = {
     "gitRepos.status.modified": "\u672C\u5730\u5DF2\u4FEE\u6539",
     "gitRepos.status.conflict": "\u540C\u540D\u51B2\u7A81",
     "gitRepos.status.invalid": "\u683C\u5F0F\u5F02\u5E38",
+    "gitRepos.status.pending": "\u5F85\u786E\u8BA4",
     "gitRepos.status.unavailable": "\u76EE\u5F55\u6682\u4E0D\u53EF\u7528",
     "gitRepos.noMatch": "\u6CA1\u6709\u5339\u914D\u7684\u4ED3\u5E93\u6280\u80FD\uFF0C\u8BF7\u8C03\u6574\u7B5B\u9009\u6761\u4EF6\u3002",
     "gitRepos.unscanned": "\u5C1A\u672A\u626B\u63CF\u8BE5\u4ED3\u5E93\uFF0C\u70B9\u51FB\u300C\u5237\u65B0\u300D\u62C9\u53D6\u6280\u80FD\u5217\u8868\u3002",
@@ -16279,10 +16280,15 @@ var gitReposLocales = {
     "gitRepos.uninstallDesc": "\u201C{name}\u201D\u5C06\u4ECE\u300C{target}\u300D\u79FB\u5165\u56DE\u6536\u7AD9\uFF0C\u540E\u7EED\u53EF\u5728\u56DE\u6536\u7AD9\u6062\u590D\u5E76\u4FDD\u7559\u4ED3\u5E93\u6765\u6E90\u3002",
     "gitRepos.uninstalling": "\u6B63\u5728\u5378\u8F7D\u2026",
     "gitRepos.uninstalled": "\u5DF2\u5C06\u6280\u80FD {name} \u79FB\u5165\u56DE\u6536\u7AD9\u3002",
+    "gitRepos.clearPending": "\u6E05\u9664\u5F85\u786E\u8BA4\u72B6\u6001",
+    "gitRepos.clearingPending": "\u6B63\u5728\u6E05\u9664\u2026",
+    "gitRepos.pendingCleared": "\u5DF2\u6E05\u9664\u672A\u5B8C\u6210\u7684\u5B89\u88C5\u8BB0\u5F55\uFF0C\u73B0\u5728\u53EF\u4EE5\u91CD\u65B0\u5B89\u88C5\u3002",
+    "gitRepos.pendingRecovered": "\u5DF2\u6838\u5B9E\u6280\u80FD {name} \u5DF2\u5B89\u88C5\uFF0C\u5217\u8868\u5DF2\u5237\u65B0\u3002",
     "gitRepos.retry": "\u91CD\u8BD5",
     "gitRepos.refreshed": "\u5DF2\u5237\u65B0\u4ED3\u5E93 {repo}\u3002",
     "gitRepos.removed": "\u5DF2\u79FB\u9664\u4ED3\u5E93\u8BA2\u9605\u3002",
     "error.repo.disabled": "\u6280\u80FD\u4ED3\u5E93\u529F\u80FD\u5DF2\u901A\u8FC7\u914D\u7F6E\u505C\u7528\u3002",
+    "error.repo.busy": "\u8BE5\u4ED3\u5E93\u6B63\u5728\u5237\u65B0\u4E2D\uFF0C\u8BF7\u7A0D\u5019\u3002",
     "error.repo.config": "\u6280\u80FD\u4ED3\u5E93\u914D\u7F6E\u65E0\u6548\uFF0C\u8BF7\u68C0\u67E5\u8D85\u65F6\u4E0E\u4F53\u79EF\u914D\u989D\u8BBE\u7F6E\u3002",
     "error.repo.url": "\u4ED3\u5E93\u5730\u5740\u65E0\u6548\u3002\u4EC5\u652F\u6301\u5408\u6CD5\u57DF\u540D\u7684 HTTP/HTTPS \u4ED3\u5E93\u5730\u5740\u6216 owner/repo\uFF0C\u4E0D\u652F\u6301 IP\u3001localhost\u3001\u672C\u5730\u8DEF\u5F84\u3001SSH \u6216\u5305\u542B\u51ED\u636E\u7684\u94FE\u63A5\u3002",
     "error.repo.auth": "\u8BE5\u4ED3\u5E93\u9700\u8981\u9274\u6743\u6216\u65E0\u6743\u8BBF\u95EE\uFF0C\u8BF7\u786E\u8BA4\u4ED3\u5E93\u516C\u5F00\u53EF\u8BBF\u95EE\u3002",
@@ -16293,7 +16299,7 @@ var gitReposLocales = {
     "error.repo.timeout": "\u62C9\u53D6\u4ED3\u5E93\u8D85\u65F6\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7F29\u5C0F\u5B50\u76EE\u5F55\u8303\u56F4\u540E\u91CD\u8BD5\u3002",
     "error.repo.tooLarge": "\u4ED3\u5E93\u6216\u6280\u80FD\u4F53\u79EF\u8D85\u51FA\u5B89\u5168\u914D\u989D\u9650\u5236\u3002",
     "error.repo.transientTooLarge": "\u4ED3\u5E93\u4E34\u65F6\u4E0B\u8F7D\u4F53\u79EF\u8D85\u51FA\u5B89\u5168\u914D\u989D\u9650\u5236\u3002",
-    "error.repo.space": "\u53EF\u7528\u78C1\u76D8\u7A7A\u95F4\u4E0D\u8DB3\uFF0C\u5DF2\u4E2D\u6B62\u62C9\u53D6\u3002",
+    "error.repo.disk": "\u53EF\u7528\u78C1\u76D8\u7A7A\u95F4\u4E0D\u8DB3\uFF0C\u5DF2\u4E2D\u6B62\u62C9\u53D6\u3002",
     "error.repo.cancelled": "\u64CD\u4F5C\u5DF2\u53D6\u6D88\uFF1B\u5982\u6D89\u53CA\u672C\u5730\u5199\u5165\u8BF7\u6838\u5BF9\u7ED3\u679C\u3002",
     "error.repo.duplicate": "\u8BE5\u6280\u80FD\u4ED3\u5E93\u5DF2\u6DFB\u52A0\u3002",
     "error.repo.conflict": "\u540C\u540D\u6280\u80FD\u5DF2\u5B58\u5728\uFF0C\u4E0D\u4F1A\u8986\u76D6\u672C\u5730\u6587\u4EF6\u3002",
@@ -16333,6 +16339,7 @@ var gitReposLocales = {
     "gitRepos.status.modified": "Modified locally",
     "gitRepos.status.conflict": "Name conflict",
     "gitRepos.status.invalid": "Invalid",
+    "gitRepos.status.pending": "Pending confirmation",
     "gitRepos.status.unavailable": "Unavailable",
     "gitRepos.noMatch": "No matching repository skills. Adjust your filters.",
     "gitRepos.unscanned": "This repository has not been scanned yet. Click Refresh to fetch its skills.",
@@ -16360,17 +16367,17 @@ var gitReposLocales = {
     "gitRepos.manageTitle": "Manage subscribed repositories",
     "gitRepos.manageEmpty": "No subscribed skill repositories.",
     "gitRepos.detailLoading": "Loading skill instructions and files\u2026",
-    "gitRepos.enableHint": "Installed disabled by default. Enable manually in local skills.",
+    "gitRepos.enableHint": "Installed disabled by default. Enable manually in the Global skills or Project skills tab.",
     "gitRepos.localOnly": "Local changes are never uploaded to the remote repository.",
     "gitRepos.install": "Install locally",
     "gitRepos.installing": "Installing\u2026",
     "gitRepos.installed": "Installed",
     "gitRepos.checkResult": "Check install result",
-    "gitRepos.pending": "Install result is unconfirmed. Check its status or local skills; do not install again.",
+    "gitRepos.pending": "Install result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not install again.",
     "gitRepos.done": "Installed {name}, disabled by default.",
-    "gitRepos.confirmed": "Confirmed that {name} was installed. Check its enabled state in local skills.",
-    "gitRepos.refreshWarning": "Installed and disabled, but local skills could not refresh. Refresh local skills; do not install again.",
-    "gitRepos.confirmedRefreshWarning": "Install confirmed, but local skills could not refresh. Refresh local skills; do not install again.",
+    "gitRepos.confirmed": "Confirmed that {name} was installed. Check its enabled state in the Global skills or Project skills tab.",
+    "gitRepos.refreshWarning": "Installed and disabled, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
+    "gitRepos.confirmedRefreshWarning": "Install confirmed, but the local list could not refresh. Refresh the Global skills or Project skills tab; do not install again.",
     "gitRepos.openGlobal": "Go to global skills",
     "gitRepos.openProject": "Go to project skills",
     "gitRepos.choose": "Install destination",
@@ -16406,10 +16413,15 @@ var gitReposLocales = {
     "gitRepos.uninstallDesc": "\u201C{name}\u201D will be moved from \u201C{target}\u201D to Trash. You can restore it later with its repository provenance.",
     "gitRepos.uninstalling": "Uninstalling\u2026",
     "gitRepos.uninstalled": "Moved {name} to Trash.",
+    "gitRepos.clearPending": "Clear pending state",
+    "gitRepos.clearingPending": "Clearing\u2026",
+    "gitRepos.pendingCleared": "Cleared the incomplete install record. You can install again.",
+    "gitRepos.pendingRecovered": "Confirmed {name} is installed and refreshed the list.",
     "gitRepos.retry": "Retry",
     "gitRepos.refreshed": "Refreshed {repo}.",
     "gitRepos.removed": "Removed repository subscription.",
     "error.repo.disabled": "Skill repositories are disabled by configuration.",
+    "error.repo.busy": "This repository is already refreshing.",
     "error.repo.config": "Invalid skill repository configuration. Check timeout and size quota settings.",
     "error.repo.url": "Invalid repository URL. Only valid domain HTTP/HTTPS URLs or owner/repo shorthand are accepted; IP addresses, localhost, local paths, SSH, and embedded credentials are rejected.",
     "error.repo.auth": "This repository requires authentication or access is denied. Confirm it is publicly accessible.",
@@ -16420,7 +16432,7 @@ var gitReposLocales = {
     "error.repo.timeout": "Repository fetch timed out. Retry or narrow the subdirectory.",
     "error.repo.tooLarge": "Repository or skill exceeds the safety size quota.",
     "error.repo.transientTooLarge": "Temporary repository download exceeds the safety quota.",
-    "error.repo.space": "Insufficient free disk space to fetch repository.",
+    "error.repo.disk": "Insufficient free disk space to fetch repository.",
     "error.repo.cancelled": "Operation cancelled. Check local skills if a write had started.",
     "error.repo.duplicate": "This skill repository has already been added.",
     "error.repo.conflict": "A skill with this name already exists and will not be overwritten.",
@@ -16464,7 +16476,7 @@ function createGitReposUI({
     { className: open ? "dssm-fold-chevron is-open" : "dssm-fold-chevron", viewBox: "0 0 12 12", width: 12, height: 12, "aria-hidden": true },
     h5("path", { d: "M3 4.5L6 7.5L9 4.5", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" })
   );
-  return function useGitReposUI2({ active, t, onInstalled, onNavigate }) {
+  return function useGitReposUI2({ active, pendingMutation, t, onInstalled, onNavigate }) {
     const [listing, setListing] = react2.useState(null);
     const [listLoading, setListLoading] = react2.useState(false);
     const [listError, setListError] = react2.useState(null);
@@ -16505,15 +16517,19 @@ function createGitReposUI({
     const [uninstallTarget, setUninstallTarget] = react2.useState(null);
     const [uninstalling, setUninstalling] = react2.useState(false);
     const [uninstallError, setUninstallError] = react2.useState(null);
+    const [clearingPendingKey, setClearingPendingKey] = react2.useState(null);
     const listEpoch = react2.useRef(0);
     const detailEpoch = react2.useRef(0);
+    const reviewEpoch = react2.useRef(0);
     const installController = react2.useRef(null);
+    const reviewController = react2.useRef(null);
     const mounted = react2.useRef(true);
     react2.useEffect(() => {
       mounted.current = true;
       return () => {
         mounted.current = false;
         installController.current?.abort();
+        reviewController.current?.abort();
         addController.current?.abort();
         for (const controller of refreshControllers.current.values()) controller.abort();
         refreshControllers.current.clear();
@@ -16524,8 +16540,14 @@ function createGitReposUI({
       setListLoading(true);
       setListError(null);
       try {
-        const data = await api("/repos");
-        if (mounted.current && epoch === listEpoch.current) setListing(data);
+        const [data, projects] = await Promise.all([
+          api("/repos"),
+          api("/workspaces").catch(() => null)
+        ]);
+        if (mounted.current && epoch === listEpoch.current) {
+          setListing(data);
+          if (projects?.items) setWorkspaces(projects.items);
+        }
       } catch (caught) {
         if (mounted.current && epoch === listEpoch.current) setListError(translateError2(t, caught));
       } finally {
@@ -16533,8 +16555,21 @@ function createGitReposUI({
       }
     }, [api, t, translateError2]);
     react2.useEffect(() => {
+      if (!pendingMutation) return;
+      reviewEpoch.current++;
+      reviewController.current?.abort();
+      reviewController.current = null;
+      setReviewTarget(null);
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      setUninstallTarget(null);
+      setUninstallError(null);
+    }, [pendingMutation]);
+    react2.useEffect(() => {
       if (!active) {
         installController.current?.abort();
+        reviewController.current?.abort();
         return;
       }
       loadRepos();
@@ -16545,7 +16580,6 @@ function createGitReposUI({
       const epoch = ++detailEpoch.current;
       setDetail(null);
       setRoots([]);
-      setWorkspaces([]);
       setDetailLoading(true);
       setDetailError(null);
       Promise.all([
@@ -16590,6 +16624,14 @@ function createGitReposUI({
     function copyTargetLabel(copy) {
       if (!copy.installedWorkspace) return t("gitRepos.copyGlobal");
       return t("gitRepos.copyProject", { name: workspaceBasename(copy.installedWorkspace) });
+    }
+    function registeredWorkspaceFor(installedWorkspace) {
+      if (!installedWorkspace) return void 0;
+      const matched = workspaces.find((row) => row.available && row.registeredPaths[0] && samePath(row.projectRoot || row.path, installedWorkspace)) || workspaces.find((row) => row.registeredPaths[0] && samePath(row.projectRoot || row.path, installedWorkspace));
+      return matched?.registeredPaths[0] || installedWorkspace;
+    }
+    function pendingCopyKey(repoId, skillPath, installedWorkspace) {
+      return JSON.stringify([repoId, skillPath, installedWorkspace || ""]);
     }
     function stopRepoRefresh(id) {
       const controller = refreshControllers.current.get(id);
@@ -16659,6 +16701,8 @@ function createGitReposUI({
           signal: controller.signal
         });
         if (!mounted.current) return;
+        refreshControllers.current.set(added.id, controller);
+        setRefreshingIds((prev) => ({ ...prev, [added.id]: true }));
         try {
           const refreshed = await api("/repos/refresh", {
             method: "POST",
@@ -16675,6 +16719,17 @@ function createGitReposUI({
         } catch (scanCaught) {
           if (mounted.current && !controller.signal.aborted) {
             setNotice({ text: translateError2(t, scanCaught), warning: true });
+          }
+        } finally {
+          if (refreshControllers.current.get(added.id) === controller) {
+            refreshControllers.current.delete(added.id);
+          }
+          if (mounted.current) {
+            setRefreshingIds((prev) => {
+              const next = { ...prev };
+              delete next[added.id];
+              return next;
+            });
           }
         }
         if (mounted.current) {
@@ -16797,13 +16852,28 @@ function createGitReposUI({
         if (mounted.current) setInstalling(false);
       }
     }
+    function closeReview() {
+      if (applyingUpdate) return;
+      reviewEpoch.current++;
+      reviewController.current?.abort();
+      reviewController.current = null;
+      setReviewTarget(null);
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+    }
     async function openReview(repo, skill, copy, rollback) {
+      reviewController.current?.abort();
+      const controller = new AbortController();
+      reviewController.current = controller;
+      const epoch = ++reviewEpoch.current;
       setReviewTarget({ repo, skill, copy, rollback });
       setPreview(null);
       setPreviewError(null);
       setConfirmOverwrite(false);
       setPreviewLoading(true);
       try {
+        const resolvedWorkspace = registeredWorkspaceFor(copy.installedWorkspace);
         const result = await api("/repos/preview", {
           method: "POST",
           headers,
@@ -16811,15 +16881,23 @@ function createGitReposUI({
             id: repo.id,
             path: skill.path,
             root: "dsh",
-            ...copy.installedWorkspace ? { workspace: copy.installedWorkspace } : {},
+            ...resolvedWorkspace ? { workspace: resolvedWorkspace } : {},
             rollback
-          })
+          }),
+          signal: controller.signal
         });
-        if (mounted.current) setPreview(result);
+        if (mounted.current && epoch === reviewEpoch.current && !controller.signal.aborted) {
+          setPreview(result);
+        }
       } catch (caught) {
-        if (mounted.current) setPreviewError(translateError2(t, caught));
+        if (mounted.current && epoch === reviewEpoch.current && !controller.signal.aborted) {
+          setPreviewError(translateError2(t, caught));
+        }
       } finally {
-        if (mounted.current) setPreviewLoading(false);
+        if (reviewController.current === controller) reviewController.current = null;
+        if (mounted.current && epoch === reviewEpoch.current && !controller.signal.aborted) {
+          setPreviewLoading(false);
+        }
       }
     }
     async function applyReview() {
@@ -16828,6 +16906,7 @@ function createGitReposUI({
       setApplyingUpdate(true);
       setPreviewError(null);
       try {
+        const resolvedWorkspace = registeredWorkspaceFor(reviewTarget.copy.installedWorkspace);
         const endpoint = reviewTarget.rollback ? "/repos/rollback" : "/repos/update";
         await api(endpoint, {
           method: "POST",
@@ -16836,7 +16915,7 @@ function createGitReposUI({
             id: reviewTarget.repo.id,
             path: reviewTarget.skill.path,
             root: "dsh",
-            ...reviewTarget.copy.installedWorkspace ? { workspace: reviewTarget.copy.installedWorkspace } : {},
+            ...resolvedWorkspace ? { workspace: resolvedWorkspace } : {},
             token: preview.token,
             overwrite: preview.localModified ? confirmOverwrite : false
           })
@@ -16846,8 +16925,8 @@ function createGitReposUI({
         const isRollback = reviewTarget.rollback;
         const syncTarget = {
           name: doneName,
-          scope: reviewTarget.copy.installedWorkspace ? "workspace" : "user",
-          workspace: reviewTarget.copy.installedWorkspace || ""
+          scope: resolvedWorkspace ? "workspace" : "user",
+          workspace: resolvedWorkspace || ""
         };
         setReviewTarget(null);
         setPreview(null);
@@ -16865,6 +16944,7 @@ function createGitReposUI({
       setUninstalling(true);
       setUninstallError(null);
       try {
+        const resolvedWorkspace = registeredWorkspaceFor(uninstallTarget.copy.installedWorkspace);
         await api("/repos/uninstall", {
           method: "POST",
           headers,
@@ -16872,15 +16952,15 @@ function createGitReposUI({
             id: uninstallTarget.repo.id,
             path: uninstallTarget.skill.path,
             root: "dsh",
-            ...uninstallTarget.copy.installedWorkspace ? { workspace: uninstallTarget.copy.installedWorkspace } : {}
+            ...resolvedWorkspace ? { workspace: resolvedWorkspace } : {}
           })
         });
         if (!mounted.current) return;
         const removedName = uninstallTarget.skill.name;
         const syncTarget = {
           name: removedName,
-          scope: uninstallTarget.copy.installedWorkspace ? "workspace" : "user",
-          workspace: uninstallTarget.copy.installedWorkspace || ""
+          scope: resolvedWorkspace ? "workspace" : "user",
+          workspace: resolvedWorkspace || ""
         };
         setUninstallTarget(null);
         setNotice({ text: t("gitRepos.uninstalled", { name: removedName }) });
@@ -16890,6 +16970,56 @@ function createGitReposUI({
         if (mounted.current) setUninstallError(translateError2(t, caught));
       } finally {
         if (mounted.current) setUninstalling(false);
+      }
+    }
+    async function clearPendingCopy(repo, skill, copy) {
+      const key = pendingCopyKey(repo.id, skill.path, copy.installedWorkspace);
+      if (clearingPendingKey) return;
+      setClearingPendingKey(key);
+      setDetailError(null);
+      try {
+        const resolvedWorkspace = registeredWorkspaceFor(copy.installedWorkspace);
+        const result = await api("/repos/clear-pending", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id: repo.id,
+            path: skill.path,
+            root: "dsh",
+            ...resolvedWorkspace ? { workspace: resolvedWorkspace } : {}
+          })
+        });
+        if (!mounted.current) return;
+        for (const [pendingKey, entry] of pendingInstalls.entries()) {
+          if (entry.target.name === skill.name && (copy.installedWorkspace ? entry.target.scope === "workspace" && (!resolvedWorkspace || samePath(entry.target.workspace, resolvedWorkspace) || samePath(entry.target.workspace, copy.installedWorkspace)) : entry.target.scope === "user")) {
+            pendingInstalls.delete(pendingKey);
+          }
+        }
+        setOperationRevision((prev) => prev + 1);
+        const isCurrentDetail = selected && selected.repo.id === repo.id && selected.skill.path === skill.path;
+        if (result.recovered) {
+          const syncTarget = {
+            name: result.name || skill.name,
+            scope: resolvedWorkspace ? "workspace" : "user",
+            workspace: resolvedWorkspace || ""
+          };
+          setNotice({ text: t("gitRepos.pendingRecovered", { name: result.name || skill.name }), target: syncTarget });
+          await loadRepos();
+          if (isCurrentDetail) setDetailRevision((prev) => prev + 1);
+          await Promise.resolve(onInstalled?.(syncTarget)).catch(() => void 0);
+        } else {
+          setNotice({ text: t("gitRepos.pendingCleared") });
+          await loadRepos();
+          if (isCurrentDetail) setDetailRevision((prev) => prev + 1);
+        }
+      } catch (caught) {
+        if (mounted.current) {
+          const message = translateError2(t, caught);
+          if (selected && selected.repo.id === repo.id && selected.skill.path === skill.path) setDetailError(message);
+          else setNotice({ text: message, warning: true });
+        }
+      } finally {
+        if (mounted.current) setClearingPendingKey(null);
       }
     }
     function openAddModal() {
@@ -16916,7 +17046,11 @@ function createGitReposUI({
     const normalizedQuery = searchQuery.trim().toLowerCase();
     const filteredRepos = repos.filter((repo) => !repoFilter || repo.id === repoFilter).map((repo) => {
       const skills = repo.skills.filter((skill) => {
-        if (statusFilter && skill.status !== statusFilter) return false;
+        if (statusFilter === "modified") {
+          if (!skill.installations.some((copy) => copy.state === "modified")) return false;
+        } else if (statusFilter && skill.status !== statusFilter) {
+          return false;
+        }
         if (!normalizedQuery) return true;
         return skill.name.toLowerCase().includes(normalizedQuery) || skill.description.toLowerCase().includes(normalizedQuery) || skill.path.toLowerCase().includes(normalizedQuery);
       });
@@ -17120,6 +17254,18 @@ function createGitReposUI({
                             h5(
                               "div",
                               { className: "dssm-git-copy-actions" },
+                              copy.tracked && copy.state === "pending" ? h5(
+                                Button2,
+                                {
+                                  variant: "outline",
+                                  size: "sm",
+                                  disabled: clearingPendingKey === pendingCopyKey(repo.id, skill.path, copy.installedWorkspace),
+                                  onClick: () => clearPendingCopy(repo, skill, copy)
+                                },
+                                t(
+                                  clearingPendingKey === pendingCopyKey(repo.id, skill.path, copy.installedWorkspace) ? "gitRepos.clearingPending" : "gitRepos.clearPending"
+                                )
+                              ) : null,
                               copy.tracked && (copy.updateAvailable || copy.state === "update" || copy.state === "modified") ? h5(
                                 Button2,
                                 { variant: "outline", size: "sm", onClick: () => openReview(repo, skill, copy, false) },
@@ -17328,6 +17474,18 @@ function createGitReposUI({
               "div",
               { className: "dssm-git-footer-actions" },
               uncertain ? h5(Button2, { variant: "outline", size: "sm", disabled: checking, onClick: checkInstallResult }, t("gitRepos.checkResult")) : null,
+              matchedCopy?.tracked && matchedCopy.state === "pending" && !uncertain && !installing ? h5(
+                Button2,
+                {
+                  variant: "outline",
+                  size: "sm",
+                  disabled: clearingPendingKey === pendingCopyKey(selected.repo.id, selected.skill.path, matchedCopy.installedWorkspace),
+                  onClick: () => clearPendingCopy(selected.repo, selected.skill, matchedCopy)
+                },
+                t(
+                  clearingPendingKey === pendingCopyKey(selected.repo.id, selected.skill.path, matchedCopy.installedWorkspace) ? "gitRepos.clearingPending" : "gitRepos.clearPending"
+                )
+              ) : null,
               alreadyInstalled && onNavigate ? h5(
                 Button2,
                 {
@@ -17455,12 +17613,7 @@ function createGitReposUI({
           className: "dssm-git-dialog",
           contentClassName: "dssm-git-dialog-content",
           closeLabel: t("btn.close"),
-          onClose: () => {
-            if (!applyingUpdate) {
-              setReviewTarget(null);
-              setPreview(null);
-            }
-          },
+          onClose: closeReview,
           footer: h5(
             "div",
             { className: "dssm-git-footer" },
@@ -17468,10 +17621,7 @@ function createGitReposUI({
             h5(
               "div",
               { className: "dssm-git-footer-actions" },
-              h5(Button2, { variant: "outline", size: "sm", disabled: applyingUpdate, onClick: () => {
-                setReviewTarget(null);
-                setPreview(null);
-              } }, t("btn.cancel")),
+              h5(Button2, { variant: "outline", size: "sm", disabled: applyingUpdate, onClick: closeReview }, t("btn.cancel")),
               h5(
                 Button2,
                 {
@@ -17564,7 +17714,7 @@ function createGitReposUI({
         uninstallError ? h5("div", { className: "dssm-git-notice is-error", role: "alert" }, uninstallError) : null
       ) : null
     );
-    return { content: content3, openAdd: openAddModal };
+    return { content: content3, openAdd: openAddModal, reload: loadRepos };
   };
 }
 
@@ -17580,6 +17730,8 @@ var managementLocales = {
     "layout.tokens": "Token \u5171\u8BA1",
     "mutation.pending": "\u64CD\u4F5C\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\uFF0C\u8BF7\u5148\u6838\u5BF9\u7ED3\u679C\uFF0C\u4E0D\u8981\u91CD\u590D\u63D0\u4EA4\u3002",
     "mutation.check": "\u6838\u5BF9\u64CD\u4F5C\u7ED3\u679C",
+    "mutation.dismiss": "\u5DF2\u6838\u5B9E\uFF0C\u653E\u5F03\u7B49\u5F85",
+    "mutation.dismissed": "\u5DF2\u89E3\u9664\u7B49\u5F85\u5E76\u5237\u65B0\u5F53\u524D\u72B6\u6001\uFF0C\u8BF7\u6838\u5BF9\u7ED3\u679C\u540E\u518D\u51B3\u5B9A\u662F\u5426\u91CD\u8BD5\u3002",
     "mutation.confirmed": "\u64CD\u4F5C\u5DF2\u786E\u8BA4\uFF0C\u5DF2\u8BFB\u53D6\u5F53\u524D\u72B6\u6001\u3002",
     "mutation.refreshWarning": "\u64CD\u4F5C\u5DF2\u786E\u8BA4\uFF0C\u4F46\u5F53\u524D\u72B6\u6001\u5237\u65B0\u5931\u8D25\u3002\u8BF7\u5237\u65B0\u9875\u9762\u6838\u5BF9\uFF0C\u4E0D\u8981\u91CD\u590D\u63D0\u4EA4\u3002",
     "error.proto.pending": "\u64CD\u4F5C\u7ED3\u679C\u5C1A\u5F85\u786E\u8BA4\u3002",
@@ -17604,6 +17756,8 @@ var managementLocales = {
     "layout.tokens": "Total tokens",
     "mutation.pending": "The operation is awaiting confirmation. Check its result before submitting again.",
     "mutation.check": "Check operation result",
+    "mutation.dismiss": "Dismiss after checking",
+    "mutation.dismissed": "Cleared the pending lock and refreshed current state. Verify the state before retrying.",
     "mutation.confirmed": "The operation is confirmed and current state has been loaded.",
     "mutation.refreshWarning": "The operation is confirmed, but current state could not refresh. Refresh to check it; do not submit again.",
     "error.proto.pending": "The operation is awaiting confirmation.",
@@ -17902,8 +18056,8 @@ var nacosLocales = {
     "nacos.installUnavailable": "Download status unavailable. Check local skills and refresh.",
     "nacos.projectCopies": "Projects ({count})",
     "nacos.checkResult": "Check download result",
-    "nacos.pending": "The download result is unconfirmed. Check its status or local skills; do not download again.",
-    "nacos.confirmed": "Confirmed that {name} was downloaded. Check its current enabled state in local skills.",
+    "nacos.pending": "The download result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not download again.",
+    "nacos.confirmed": "Confirmed that {name} was downloaded. Check its current enabled state in the Global skills or Project skills tab.",
     "nacos.confirmedRefreshWarning": "The download is confirmed, but local skills could not refresh. Refresh to check the current enabled state; do not download again.",
     "nacos.done": "Downloaded {name}, disabled.",
     "nacos.refreshWarning": "Downloaded and disabled, but the local list could not refresh. Refresh the skills page; do not download again.",
@@ -18333,6 +18487,8 @@ var queryRowLocales = {
     "actionRow.uninstallTitle": "\u5378\u8F7D\u6280\u80FD\u300C{name}\u300D",
     "actionRow.update": "\u66F4\u65B0\u6280\u80FD",
     "actionRow.updateTitle": "\u66F4\u65B0\u6280\u80FD\u300C{name}\u300D",
+    "actionRow.rollback": "\u56DE\u9000\u6280\u80FD",
+    "actionRow.rollbackTitle": "\u56DE\u9000\u6280\u80FD\u300C{name}\u300D",
     "actionRow.running": "\u7B49\u5F85\u786E\u8BA4\u6216\u6267\u884C\u4E2D",
     "actionRow.succeeded": "\u5DF2\u5B8C\u6210",
     "actionRow.cancelled": "\u5DF2\u53D6\u6D88",
@@ -18372,6 +18528,8 @@ var queryRowLocales = {
     "actionRow.uninstallTitle": "Uninstall skill \u201C{name}\u201D",
     "actionRow.update": "Update skill",
     "actionRow.updateTitle": "Update skill \u201C{name}\u201D",
+    "actionRow.rollback": "Rollback skill",
+    "actionRow.rollbackTitle": "Rollback skill \u201C{name}\u201D",
     "actionRow.running": "Awaiting confirmation or running",
     "actionRow.succeeded": "Completed",
     "actionRow.cancelled": "Cancelled",
@@ -18485,17 +18643,20 @@ function mergeQuerySkills(results) {
   }
   return { skills, failed, total: Math.max(total, skills.length) };
 }
-function subjectOf(block) {
+function parsedArgsOf(block) {
   const raw = (plain(block.call) ? text7(block.call.argsRaw) : "") || text7(block.argsRaw);
-  if (!raw) return "";
-  let parsed;
+  if (!raw) return null;
   try {
-    parsed = JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return plain(parsed) ? parsed : null;
   } catch (caught) {
     if (!(caught instanceof SyntaxError)) throw caught;
-    return "";
+    return null;
   }
-  if (!plain(parsed)) return "";
+}
+function subjectOf(block) {
+  const parsed = parsedArgsOf(block);
+  if (!parsed) return "";
   const value = parsed.query ?? parsed.name ?? parsed.path;
   return typeof value === "string" ? value.trim().slice(0, SUBJECT_MAX) : "";
 }
@@ -18509,8 +18670,9 @@ function queryRowModel(toolName, phase, block, t) {
   const record = plain(block) ? block : {};
   const subject = subjectOf(record);
   if (ACTION_ROW_TOOL_NAMES.includes(toolName)) {
-    const keyBase = toolName === "skills_install" ? "actionRow.install" : toolName === "skills_uninstall" ? "actionRow.uninstall" : toolName === "skills_update" ? "actionRow.update" : "actionRow.toggle";
-    const title2 = subject ? t(`${keyBase}Title`, { name: subject }) : t(keyBase);
+    const isRollback = toolName === "skills_update" && (plain(record.meta) && record.meta.action === "rollback" || parsedArgsOf(record)?.action === "rollback");
+    const [keyBase, titleKey] = toolName === "skills_install" ? ["actionRow.install", "actionRow.installTitle"] : toolName === "skills_uninstall" ? ["actionRow.uninstall", "actionRow.uninstallTitle"] : isRollback ? ["actionRow.rollback", "actionRow.rollbackTitle"] : toolName === "skills_update" ? ["actionRow.update", "actionRow.updateTitle"] : ["actionRow.toggle", "actionRow.toggleTitle"];
+    const title2 = subject ? t(titleKey, { name: subject }) : t(keyBase);
     if (phase !== "result") {
       return { state: phase === "preparing" ? "preparing" : "running", title: title2, status: t(phase === "preparing" ? "queryRow.preparing" : "actionRow.running") };
     }
@@ -18519,7 +18681,7 @@ function queryRowModel(toolName, phase, block, t) {
       return { state: "error", title: title2, status: t("actionRow.failed"), detail: record.isError === true ? failureText(record) : "" };
     }
     const displayName = text7(meta2.name) || subject;
-    const resolvedTitle = displayName ? t(`${keyBase}Title`, { name: displayName }) : title2;
+    const resolvedTitle = displayName ? t(titleKey, { name: displayName }) : title2;
     if (meta2.status === "failed") {
       return { state: "error", title: resolvedTitle, status: t("actionRow.failed"), detail: text7(meta2.detail) || text7(meta2.reason) };
     }
@@ -19477,14 +19639,19 @@ function createSourceSelect(react2) {
 }
 
 // src/client-operations.ts
-var readOnlyPosts = /* @__PURE__ */ new Set(["/detail", "/browse", "/workspace-skills", "/custom-source-scan", "/nacos/detail", "/nacos/install", "/repos/detail", "/repos/preview", "/repos/refresh", "/repos/install"]);
+var readOnlyPosts = /* @__PURE__ */ new Set(["/detail", "/browse", "/workspace-skills", "/custom-source-scan", "/nacos/detail", "/nacos/install", "/repos/add", "/repos/detail", "/repos/preview", "/repos/refresh", "/repos/install"]);
 function createClientOperations(send) {
   let current = null;
+  let checkedId = null;
   let checking = false;
   const listeners = /* @__PURE__ */ new Set();
+  function notify() {
+    for (const listener of listeners) listener();
+  }
   function update(next) {
     current = next;
-    for (const listener of listeners) listener();
+    if (!next || next.id !== checkedId) checkedId = null;
+    notify();
   }
   async function request(path2, options) {
     if (options?.method?.toUpperCase() !== "POST" || readOnlyPosts.has(path2)) return send(path2, options);
@@ -19509,12 +19676,24 @@ function createClientOperations(send) {
     try {
       const outcome = decodeOperationOutcome(await send(`/operation-status?operationId=${encodeURIComponent(operation.id)}`), (result) => result !== void 0);
       if (outcome.state !== "pending" && current === operation) update(null);
+      else if (outcome.state === "pending" && current === operation && checkedId !== operation.id) {
+        checkedId = operation.id;
+        notify();
+      }
       return outcome;
     } finally {
       checking = false;
     }
   }
-  return { request, confirm, getSnapshot: () => current, subscribe(listener) {
+  function canDismiss() {
+    return !!current && current.phase === "pending" && checkedId === current.id;
+  }
+  function dismiss() {
+    if (!canDismiss()) return false;
+    update(null);
+    return true;
+  }
+  return { request, confirm, canDismiss, dismiss, getSnapshot: () => current, subscribe(listener) {
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
@@ -20805,7 +20984,7 @@ var SourceSelect = createSourceSelect(react);
 var destinationKit = createDestinationKit({ react, SourceSelect, translateError });
 var DestinationPicker = destinationKit.DestinationPicker;
 var useRepositoryUI = createNacosUI({ react, Modal, Input, Button: import_dsh_client_ui_primitives4.Button, SourceSelect, destination: destinationKit, api: callApi, headers: MUTATION_HEADERS, translateError });
-var useGitReposUI = createGitReposUI({ react, Modal, Input, Button: import_dsh_client_ui_primitives4.Button, SourceSelect, destination: destinationKit, api: callApi, headers: MUTATION_HEADERS, translateError, renderBrandIcon: renderRepoBrandIconByUrl });
+var useGitReposUI = createGitReposUI({ react, Modal, Input, Button: import_dsh_client_ui_primitives4.Button, SourceSelect, destination: destinationKit, api: clientMutations.request, headers: MUTATION_HEADERS, translateError, renderBrandIcon: renderRepoBrandIconByUrl });
 var managerNavigation = createManagerNavigation();
 function hostLocale() {
   return localeService?.getLocale?.().active;
@@ -20910,10 +21089,10 @@ function SkillManagerView(props) {
     return clientMutations.request(path2, Object.assign({}, options2, { headers }));
   }
   var ss = react.useState({ loading: true, error: null, data: null }), snapshot = ss[0], setSnapshot = ss[1];
-  var mutationState = react.useState(clientMutations.getSnapshot()), pendingMutation = mutationState[0];
+  var mutationState = react.useState({ snapshot: clientMutations.getSnapshot(), canDismiss: clientMutations.canDismiss() }), pendingMutation = mutationState[0].snapshot, canDismissPending = mutationState[0].canDismiss;
   react.useEffect(function() {
     return clientMutations.subscribe(function() {
-      mutationState[1](clientMutations.getSnapshot());
+      mutationState[1]({ snapshot: clientMutations.getSnapshot(), canDismiss: clientMutations.canDismiss() });
     });
   }, []);
   var bs = react.useState(false), busy = bs[0] || !!pendingMutation, setBusy = bs[1];
@@ -21015,6 +21194,7 @@ function SkillManagerView(props) {
       setBusy(false);
     });
   }
+  var gitReposReloadRef = react.useRef(null);
   async function confirmMutation() {
     setBusy(true);
     try {
@@ -21025,9 +21205,23 @@ function SkillManagerView(props) {
         return;
       }
       const fresh = await refreshConfirmed(selectedWorkspace);
+      if (scope === "git-repos") await gitReposReloadRef.current?.().catch(function() {
+      });
       setResult(fresh ? { ok: true, text: t("mutation.confirmed") } : { ok: false, warning: true, text: t("mutation.refreshWarning") });
     } catch (error) {
       setResult({ ok: false, warning: true, text: t("mutation.pending") + " " + translateError(t, error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function dismissMutation() {
+    if (!clientMutations.dismiss()) return;
+    setBusy(true);
+    try {
+      const fresh = await refreshConfirmed(selectedWorkspace);
+      if (scope === "git-repos") await gitReposReloadRef.current?.().catch(function() {
+      });
+      setResult(fresh ? { ok: true, warning: true, text: t("mutation.dismissed") } : { ok: false, warning: true, text: t("mutation.refreshWarning") });
     } finally {
       setBusy(false);
     }
@@ -22231,10 +22425,12 @@ function SkillManagerView(props) {
   });
   var gitReposUI = useGitReposUI({
     active: scope === "git-repos",
+    pendingMutation: pendingMutation?.phase === "pending",
     t,
     onInstalled: syncInstalledTarget,
     onNavigate: locateSkill
   });
+  gitReposReloadRef.current = gitReposUI.reload;
   var tabItems = ["user", "project", "repositories", "git-repos", "trash"].map(function(value) {
     var text8 = t("scope." + value);
     var count = value === "trash" ? (data.trash || []).length : 0;
@@ -22760,6 +22956,8 @@ function SkillManagerView(props) {
   }, "danger", busy)) }));
   if (pendingMutation) content3.unshift(h4("div", { key: "pending-operation", className: "dssm-feedback dssm-warning", role: "alert" }, t("mutation.pending"), pendingMutation.phase === "pending" ? hostButton(t("mutation.check"), function() {
     void confirmMutation();
+  }, "outline", bs[0]) : null, pendingMutation.phase === "pending" && canDismissPending ? hostButton(t("mutation.dismiss"), function() {
+    void dismissMutation();
   }, "outline", bs[0]) : null));
   return h4("section", { className: "dssm-section" }, content3);
 }

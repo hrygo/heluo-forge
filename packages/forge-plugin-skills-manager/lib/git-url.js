@@ -124,14 +124,6 @@ function extractBlobSubdirectory(rawRest) {
   if (filePath.endsWith("/SKILL.md")) return { ref, subdirectory: filePath.slice(0, -"/SKILL.md".length) };
   throw failure("\u6587\u4EF6\u94FE\u63A5\u4EC5\u652F\u6301\u6307\u5411 SKILL.md\uFF0C\u8BF7\u6539\u4E3A\u4ED3\u5E93\u5730\u5740\u6216\u6280\u80FD\u76EE\u5F55\u94FE\u63A5");
 }
-function decodeSegment(segment) {
-  try {
-    return decodeURIComponent(segment);
-  } catch (caught) {
-    if (caught instanceof URIError) throw failure("\u4ED3\u5E93\u8DEF\u5F84\u7F16\u7801\u65E0\u6548");
-    throw caught;
-  }
-}
 function computeRepoId(source) {
   return createHash("sha256").update(JSON.stringify(source)).digest("hex").slice(0, 24);
 }
@@ -203,10 +195,10 @@ function parseGitRepoUrl(input = {}) {
     let extractedSubdir2 = "";
     if (parts.length > 2) {
       if (parts[2] === "tree" && parts[3]) {
-        extractedRef2 = decodeSegment(parts[3]);
-        extractedSubdir2 = parts.slice(4).map(decodeSegment).join("/");
+        extractedRef2 = parts[3];
+        extractedSubdir2 = parts.slice(4).join("/");
       } else if (parts[2] === "blob" && parts[3]) {
-        const extracted = extractBlobSubdirectory(parts.slice(3).map(decodeSegment).join("/"));
+        const extracted = extractBlobSubdirectory(parts.slice(3).join("/"));
         extractedRef2 = extracted.ref;
         extractedSubdir2 = extracted.subdirectory;
       } else {
@@ -241,23 +233,23 @@ function parseGitRepoUrl(input = {}) {
       targetPath = targetPath.slice(0, idx);
       if (!rest) throw failure("\u4ED3\u5E93\u5206\u652F\u6216\u76EE\u5F55\u94FE\u63A5\u4E0D\u5B8C\u6574");
       if (isBlob) {
-        const extracted = extractBlobSubdirectory(rest.split("/").map(decodeSegment).join("/"));
+        const extracted = extractBlobSubdirectory(rest);
         extractedRef = extracted.ref;
         extractedSubdir = extracted.subdirectory;
       } else {
         const slash = rest.indexOf("/");
         if (slash !== -1) {
-          extractedRef = decodeSegment(rest.slice(0, slash));
-          extractedSubdir = rest.slice(slash + 1).split("/").map(decodeSegment).join("/");
+          extractedRef = rest.slice(0, slash);
+          extractedSubdir = rest.slice(slash + 1);
         } else {
-          extractedRef = decodeSegment(rest);
+          extractedRef = rest;
         }
       }
       break;
     }
   }
   const cleanPath = targetPath.replace(/^\/+|\/+$/g, "");
-  const segments = cleanPath ? cleanPath.split("/").map(decodeSegment) : [];
+  const segments = cleanPath ? cleanPath.split("/") : [];
   if (segments.length < 2) {
     throw failure("\u4ED3\u5E93\u5730\u5740\u5FC5\u987B\u5305\u542B\u7EC4\u7EC7/\u7528\u6237\u540D\u4E0E\u4ED3\u5E93\u540D");
   }
