@@ -349,6 +349,8 @@ test('rmp-sso: parses Set-Cookie with Expires comma and dedupes concurrent force
   assert.equal(r2.ok, true);
   assert.equal(ssoCount, 2, '两次并发 401 刷新应合并为单次 sso 换票');
   assert.deepEqual(forceFlagSeen, [false, true]);
+  assert.equal(await rmp.exchangeTk({ sessionKey: 'u1' }), 'tk-round-2');
+  assert.equal(ssoCount, 2, '并发 401 刷新后的新 _tk 应正常写入缓存，后续请求不再重复换票');
 });
 
 test('preferences & service: aborts preference overwrite on read failure and isolates profileCache by sessionKey', async () => {
@@ -396,4 +398,126 @@ test('preferences & service: aborts preference overwrite on read failure and iso
   assert.equal(bootB.profile.loginCode, 'user-b');
   assert.equal(profileFetchCount, 2);
   svc.dispose();
+});
+
+test('issue #748: rmp-sso decodes caller abort signals independently and prevents stale in-flight tk write-back on clearCache/dispose', async () => {
+  let round = 0;
+  /** @type {Array<{ round: number, signal: AbortSignal | undefined, resolve: Function, reject: Function }>} */
+  const pendingSso = [];
+
+  const rmp = createRmpClient({
+    apiBaseUrl: 'https://dop.corp.example',
+    requestTimeoutMs: 5000,
+    getSsoToken: async () => 'sso-tok',
+    fetchImpl: async (url, init) => {
+      if (url.includes('/rms/api/sso')) {
+        round += 1;
+        const curRound = round;
+        return new Promise((resolve, reject) => {
+          pendingSso.push({ round: curRound, signal: init?.signal, resolve, reject });
+        });
+      }
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{}' };
+    },
+  });
+
+  // 1. 首个调用方 A 的 AbortSignal 取消不影响并发调用方 B，且 B 自行 abort 也立即返回 CONFLICT_BUSY
+  const acA = new AbortController();
+  const acB = new AbortController();
+  const acC = new AbortController();
+  const pA = rmp.exchangeTk({ sessionKey: 'u-abort', signal: acA.signal, requestId: 'req-a' });
+  const pB = rmp.exchangeTk({ sessionKey: 'u-abort', signal: acB.signal, requestId: 'req-b' });
+  const pC = rmp.exchangeTk({ sessionKey: 'u-abort', signal: acC.signal, requestId: 'req-c' });
+
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(pendingSso.length, 1, '三路并发同 sessionKey 应复用单条共享 flight');
+
+  acA.abort();
+  await assert.rejects(() => pA, (err) => err.code === ERROR_CODES.CONFLICT_BUSY);
+  assert.equal(pendingSso[0].signal.aborted, false, '调用方 A 取消不得中止共享 flight');
+
+  acB.abort();
+  await assert.rejects(() => pB, (err) => err.code === ERROR_CODES.CONFLICT_BUSY);
+
+  pendingSso[0].resolve({
+    ok: false,
+    status: 302,
+    headers: { getSetCookie: () => ['_tk=tk-survivor; Max-Age=120'], get: () => '' },
+    text: async () => '',
+  });
+  assert.equal(await pC, 'tk-survivor', '未取消的调用方 C 仍应正常取得 _tk');
+
+  // 2. 换票在途时调用 clearCache(sessionKey) 或 clearCache()：旧换票完成时不得回写污染 tkCache
+  const pOld = rmp.exchangeTk({ sessionKey: 'u-epoch', requestId: 'req-old' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(pendingSso.length, 2);
+
+  rmp.clearCache('u-epoch');
+
+  // 清缓存后立即发起的新请求必须开启第 3 次 /sso，而不是复用被作废的旧 flight
+  const pNew = rmp.exchangeTk({ sessionKey: 'u-epoch', requestId: 'req-new' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(pendingSso.length, 3);
+
+  // 让第 3 次（新请求）先成功写入 tk-fresh，随后第 2 次（旧在途请求）才慢速返回 tk-stale
+  pendingSso[2].resolve({
+    ok: false,
+    status: 302,
+    headers: { getSetCookie: () => ['_tk=tk-fresh; Max-Age=120'], get: () => '' },
+    text: async () => '',
+  });
+  assert.equal(await pNew, 'tk-fresh');
+
+  pendingSso[1].resolve({
+    ok: false,
+    status: 302,
+    headers: { getSetCookie: () => ['_tk=tk-stale; Max-Age=120'], get: () => '' },
+    text: async () => '',
+  });
+  assert.equal(await pOld, 'tk-stale');
+
+  // 缓存中必须依然是 tk-fresh，绝不能被慢速旧响应覆盖成 tk-stale
+  assert.equal(await rmp.exchangeTk({ sessionKey: 'u-epoch' }), 'tk-fresh');
+
+  // 全局 clearCache() 在途时同样拒绝旧响应写入缓存
+  const pGlobalOld = rmp.exchangeTk({ sessionKey: 'u-global', requestId: 'req-g1' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(pendingSso.length, 4);
+  rmp.clearCache();
+  pendingSso[3].resolve({
+    ok: false,
+    status: 302,
+    headers: { getSetCookie: () => ['_tk=tk-global-stale; Max-Age=120'], get: () => '' },
+    text: async () => '',
+  });
+  await pGlobalOld;
+  const pGlobalAfter = rmp.exchangeTk({ sessionKey: 'u-global', requestId: 'req-g2' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(pendingSso.length, 5, '全局 clearCache 后旧在途换票不得写入 tkCache，须重新发起 /sso');
+  pendingSso[4].resolve({
+    ok: false,
+    status: 302,
+    headers: { getSetCookie: () => ['_tk=tk-global-fresh; Max-Age=120'], get: () => '' },
+    text: async () => '',
+  });
+  assert.equal(await pGlobalAfter, 'tk-global-fresh');
+
+  // 3. dispose() 应立刻中止在途共享换票并拒绝写入缓存（支持 fetch 对 abort signal 抛出 AbortError）
+  let disposedSawAbort = false;
+  const rmp2 = createRmpClient({
+    apiBaseUrl: 'https://dop.corp.example',
+    requestTimeoutMs: 5000,
+    getSsoToken: async () => 'sso-tok',
+    fetchImpl: (_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        disposedSawAbort = true;
+        reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+      }, { once: true });
+    }),
+  });
+  const pDisposed = rmp2.exchangeTk({ sessionKey: 'u-dispose', requestId: 'req-disp' });
+  await new Promise((r) => setTimeout(r, 10));
+  rmp2.dispose();
+  assert.equal(disposedSawAbort, true, 'dispose() 应中止在途共享换票请求');
+  await assert.rejects(() => pDisposed, (err) => err.code === ERROR_CODES.CONFLICT_BUSY || err.code === ERROR_CODES.RMP_SSO_EXCHANGE_FAILED);
 });

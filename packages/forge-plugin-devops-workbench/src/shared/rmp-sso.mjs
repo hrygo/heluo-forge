@@ -58,6 +58,41 @@ function linkAbortSignals(outerSignal, timeoutMs) {
   };
 }
 
+function awaitWithSignal(promise, signal, requestId = '') {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(
+      new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, '请求已被调用方取消', {
+        upstream: 'rmp-sso',
+        retryable: false,
+        requestId,
+      }),
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(
+        new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, '请求已被调用方取消', {
+          upstream: 'rmp-sso',
+          retryable: false,
+          requestId,
+        }),
+      );
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /**
  * 从 Fetch Response Headers 提取 `_tk` Cookie 值及有效 TTL（毫秒）。
  * 优先逐条读取 `headers.getSetCookie()`，只提取分号前的 `name=value`，避免 `Expires=Wed, ...` 日期逗号干扰。
@@ -138,6 +173,7 @@ export function createRmpClient(options) {
     fetchImpl = globalThis.fetch,
     now = Date.now,
     ttlMs = DEFAULT_RMP_TK_TTL_MS,
+    disposeSignal = null,
     logger,
   } = options;
 
@@ -146,19 +182,49 @@ export function createRmpClient(options) {
     Math.max(1000, Number.isFinite(ttlMs) ? ttlMs : DEFAULT_RMP_TK_TTL_MS),
   );
 
+  const disposeController = new AbortController();
+  if (disposeSignal) {
+    if (disposeSignal.aborted) {
+      disposeController.abort(disposeSignal.reason);
+    } else {
+      disposeSignal.addEventListener('abort', () => disposeController.abort(disposeSignal.reason), { once: true });
+    }
+  }
+
   /** @type {Map<string, { tk: string, expiresAtMs: number }>} */
   const tkCache = new Map();
   /** @type {Map<string, Promise<string>>} */
   const inFlightExchange = new Map();
   /** @type {Map<string, Promise<string>>} */
   const inFlightForceExchange = new Map();
+  let globalEpoch = 0;
+  /** @type {Map<string, number>} */
+  const sessionEpochs = new Map();
+
+  function epochOf(sessionKey) {
+    return globalEpoch + (sessionEpochs.get(sessionKey) ?? 0);
+  }
 
   function clearCache(sessionKey) {
     if (sessionKey) {
       tkCache.delete(sessionKey);
+      inFlightExchange.delete(sessionKey);
+      inFlightForceExchange.delete(sessionKey);
+      sessionEpochs.set(sessionKey, (sessionEpochs.get(sessionKey) ?? 0) + 1);
     } else {
+      globalEpoch += 1;
       tkCache.clear();
+      inFlightExchange.clear();
+      inFlightForceExchange.clear();
+      sessionEpochs.clear();
     }
+  }
+
+  function dispose() {
+    if (!disposeController.signal.aborted) {
+      disposeController.abort(new Error('RMP_CLIENT_DISPOSED'));
+    }
+    clearCache();
   }
 
   async function exchangeTk({ sessionKey = 'default', forceRefresh = false, signal, requestId = '' } = {}) {
@@ -167,6 +233,9 @@ export function createRmpClient(options) {
     }
     if (typeof fetchImpl !== 'function') {
       throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, '当前运行时缺少 fetch 支持', { upstream: 'rmp-api', requestId });
+    }
+    if (disposeController.signal.aborted) {
+      throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, 'DOP 工作台插件已停用或正在卸载', { upstream: 'rmp-sso', requestId });
     }
 
     if (!forceRefresh) {
@@ -177,16 +246,17 @@ export function createRmpClient(options) {
       }
       tkCache.delete(sessionKey);
       const existingForceFlight = inFlightForceExchange.get(sessionKey);
-      if (existingForceFlight) return existingForceFlight;
+      if (existingForceFlight) return awaitWithSignal(existingForceFlight, signal, requestId);
       const existingFlight = inFlightExchange.get(sessionKey);
-      if (existingFlight) return existingFlight;
+      if (existingFlight) return awaitWithSignal(existingFlight, signal, requestId);
     } else {
       tkCache.delete(sessionKey);
       // 并发 401 强制刷新复用同一条 in-flight，避免缓存踩踏
       const existingForceFlight = inFlightForceExchange.get(sessionKey);
-      if (existingForceFlight) return existingForceFlight;
+      if (existingForceFlight) return awaitWithSignal(existingForceFlight, signal, requestId);
     }
 
+    const capturedEpoch = epochOf(sessionKey);
     const targetMap = forceRefresh ? inFlightForceExchange : inFlightExchange;
     const flight = (async () => {
       const ssoToken = await getSsoToken({ forceRefresh });
@@ -201,7 +271,7 @@ export function createRmpClient(options) {
         token: cleanToken,
       });
 
-      const linked = linkAbortSignals(signal, requestTimeoutMs);
+      const linked = linkAbortSignals(disposeController.signal, requestTimeoutMs);
       try {
         const response = await fetchImpl(url, {
           method: 'GET',
@@ -220,7 +290,9 @@ export function createRmpClient(options) {
           });
         }
 
-        tkCache.set(sessionKey, { tk, expiresAtMs: now() + cookieTtlMs });
+        if (!disposeController.signal.aborted && epochOf(sessionKey) === capturedEpoch) {
+          tkCache.set(sessionKey, { tk, expiresAtMs: now() + cookieTtlMs });
+        }
         logger?.('workbench.rmp.sso_exchange', {
           outcome: forceRefresh ? 'refreshed' : 'exchanged',
           httpStatus: response.status,
@@ -249,14 +321,17 @@ export function createRmpClient(options) {
       }
     })();
 
+    // 确保共享 flight 始终挂有 rejection handler，避免孤儿 flight 触发 unhandledRejection
+    flight.catch(() => {});
     targetMap.set(sessionKey, flight);
-    try {
-      return await flight;
-    } finally {
+    const cleanupFlight = () => {
       if (targetMap.get(sessionKey) === flight) {
         targetMap.delete(sessionKey);
       }
-    }
+    };
+    const safeFinally = flight.finally(cleanupFlight);
+    safeFinally.catch(() => {});
+    return awaitWithSignal(flight, signal, requestId);
   }
 
   async function requestRmp({
@@ -330,7 +405,7 @@ export function createRmpClient(options) {
         const text = await response.text();
 
         if (response.status === 401) {
-          clearCache(sessionKey);
+          tkCache.delete(sessionKey);
           if (attempt === 0) {
             logger?.('workbench.rmp.token_expired_retry', { routeKey, requestId });
             attempt += 1;
@@ -414,6 +489,7 @@ export function createRmpClient(options) {
 
   return Object.freeze({
     clearCache,
+    dispose,
     exchangeTk,
     request: requestRmp,
 

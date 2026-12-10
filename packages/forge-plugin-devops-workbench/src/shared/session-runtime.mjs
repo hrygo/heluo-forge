@@ -163,7 +163,8 @@ export function createSessionRuntime(options) {
   function applyRuntimeConfig(nextCfg, nextOverride) {
     if (rmpClient) {
       try {
-        rmpClient.clearCache();
+        if (typeof rmpClient.dispose === 'function') rmpClient.dispose();
+        else rmpClient.clearCache();
       } catch {
         // ignore
       }
@@ -437,7 +438,8 @@ export function createSessionRuntime(options) {
       }
     }
     profileCache.clear();
-    rmpClient.clearCache();
+    if (typeof rmpClient.dispose === 'function') rmpClient.dispose();
+    else rmpClient.clearCache();
   }
 
   return Object.freeze({
