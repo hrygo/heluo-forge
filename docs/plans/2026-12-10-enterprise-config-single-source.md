@@ -1,0 +1,447 @@
+# 企业配置单一声明与统一载体实施方案
+
+## 文档信息
+
+| 项 | 内容 |
+|---|---|
+| 文档编号 | CORP-DSH-PLAN-041 |
+| 文档名称 | 企业配置单一声明与统一载体实施方案 |
+| 版本 | V0.1 |
+| 文档状态 | 草案 |
+| 密级 | — |
+| 编制 | Agent（代拟） |
+| 负责 | 项目负责人（代拟） |
+| 审核 | 待定 |
+| 批准 | 待定 |
+| 最后更新 | 2026-12-10 |
+| 门禁 | 每个步骤独立验证后合入；步骤 2 至 5 另需目标机的安装、首启与首次企业登录证据 |
+
+规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范）。前序批次与差距编号见 [CI 环境变量统一实施方案](2026-12-09-env-and-private-config-standardization.md)（下称前序计划）。本文记录裁定、目标链路、受影响的路径、步骤与验收，接手前序计划未交付的批次 3 与批次 4。
+
+> 编制依据：2026-12-10 对任务分支 `feat/ci-env-private-config`（提交 `01e50255`）上声明、出包、安装器、桌面壳、底座、各插件与凭据存储的只读核验，以及 `main` 的提交 `d2e22990` 上 #857 对同一批文件的改动。§3 的裁定由任务提出人于 2026-12-10 作出。未触发发布工作流，未在目标机安装，已投放终端的现状未核验。
+>
+> 关联文档：[安装期网络区域判定与消费机制](../architecture/network-zone.md)、[桌面壳设计](../design/services/desktop-shell.md)、[IAM 设计](../design/plugins/forge-iam.md)、[企业底座设计](../design/plugins/forge-enterprise.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储规范](../engineering/sqlite-storage-conventions.md)、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)、[机密客户端接入契约](../contracts/iam-client-auth-isolated.md)、[Nacos 技能契约](../contracts/nacos-skills.md)、[桌面打包计划](2026-11-19-desktop-bundle-packaging.md)。
+
+## 1. 交付目标
+
+**CI 给出的信息只在一个文件里声明键；出包时写进一个配置文件和一份密钥清单；运行时非密钥经底座对象按命名空间读取，密钥经凭据库按引用读取。**
+
+| 交付内容 | 状态 | 步骤 |
+|---|---|---|
+| 声明收拢为一个文件，Nacos 的 5 个键一并登记；工作流映射块与配置文件模板由声明生成 | 未交付 | 1 |
+| 出包写统一配置文件；安装器、桌面壳与站点包改读它；四个侧车文件删除 | 未交付 | 2 |
+| IAM 与底座改读统一配置文件；底座按命名空间公布；CI 取值不再写进补丁行 | 未交付 | 3 |
+| 密钥清单贯通安装器与凭据库；IAM 客户端密钥的流程并入 | 未交付 | 4 |
+| 小原的键展平为 10 个标量；令牌走密钥清单 | 未交付 | 5 |
+
+范围是统一构建产出的员工包，以及它的安装、首启与运行。
+
+不在范围：
+
+- 运行时进程环境变量的命名与改名，见规范 §1.2。
+- 伴随清单 `companions.json` 与 `companions/`（#857）。它记录随包的安装包与摘要，不是 CI 给出的配置。
+- 独立制包器与历史组合包。它们继续向补丁行注入配置；IAM 与各插件继续接受行配置，作为覆盖层，见 §5.3。
+- Nacos 的交付方式。它的 5 个键在步骤 1 收进统一声明，但不并入员工构建，继续作为技能管理器独立包的输入。
+- 包内密钥的加密密钥如何下发（#437）。清单沿用现有的信封，见 §5.4。
+- 市场插件。它没有底座门禁，令牌取自进程环境，另见 [#891](https://github.com/hrygo/heluo-forge/issues/891)。
+
+开工前提：#784 合入 `main`。它交付的规范、前序计划与两个入口的等价是本文的起点。
+
+## 2. 基线差距
+
+| 编号 | 差距 | 实施动作 | 步骤 |
+|---|---|---|---|
+| D1 | 声明分散在三个包的 `src/private-config.mjs` 与 `scripts/lib/` 的三张表里；小原与 Nacos 的 7 个键没有归包 | 声明收拢为一个文件 | 1 |
+| D2 | 工作流映射与配置文件模板手工维护，靠检查器发现漂移 | 两者由声明生成，检查器比对生成物 | 1 |
+| D3 | CI 给出的非密钥有四类落点：插件补丁行、三个桌面侧车文件、区域规则文件 | 一个统一配置文件 | 2 |
+| D4 | 插件从各自的行配置取企业取值，没有按归属的命名空间；测试与模拟要逐个拼行配置 | 底座按命名空间公布，IAM 读同一份文件 | 3 |
+| D5 | 只有 IAM 客户端密钥有交付流程；没有通用的密钥清单，也没有按引用写凭据的管理员命令（规范 G3） | 密钥清单、通用命令，IAM 的流程并入 | 4 |
+| D6 | 小原的两个键取 JSON 值，令牌以明文写在插件包内（规范 G1、G2） | 展平为 10 个标量，令牌走清单 | 5 |
+| D7 | Nacos 的 5 个键留在工具侧名单，不在任何声明里（规范 G1） | 键收进统一声明；交付方式不变 | 1 |
+
+证据位置：`scripts/lib/release-config.mjs`、`scripts/lib/private-bundle.mjs` 的 `injectPatchConfig`、`scripts/build-employee-package.mjs` 的 `buildEmployeePackage`、`services/forge-desktop/src/first-run.mjs` 与 `updater.mjs`、`scripts/init-enterprise-plugin.mjs` 的 `provisionClientSecret`、`packages/forge-enterprise-bundle/src/base.mjs`。
+
+## 3. 裁定记录
+
+| 事项 | 裁定 | 依据与状态 |
+|---|---|---|
+| 扩展对底座的依赖 | 所有扩展都依赖企业底座 | 任务提出人 2026-12-10 确认的原则。不经底座独立运行的回落不再需要 |
+| 信息的分类 | CI 给出的密钥进凭据库，按归属分命名空间；其余进底座对象，按归属分命名空间；没有归属的放顶层 | 任务提出人 2026-12-10。落地形式见 §4 与 §5 |
+| 声明的位置 | 仓库只声明键，全部写在 `services/forge-desktop/enterprise-config.mjs`；取值只在 CI 或仓库外的配置文件里 | 任务提出人 2026-12-10。桌面壳不进 profile，底座运行期不导入声明，只对统一配置文件做结构校验 |
+| IAM 的配置来源 | IAM 直接读统一配置文件；IAM 就绪后底座读同一份文件并公布 `iam` 命名空间 | 任务提出人 2026-12-10。全链路只有一个载体；IAM 的读取方式随步骤 3 写进它的详细设计 |
+| 侧车文件 | 并入统一配置文件，随步骤 2 一次到位 | 任务提出人 2026-12-10 |
+| 工作流映射与配置文件模板 | 两个都由声明生成，检查器校验生成物与声明一致 | 任务提出人 2026-12-10。取代前序计划批次 1 里「模板保持手工维护」的做法 |
+| Nacos 的键 | 不并入员工构建。5 个键收进统一声明，继续作为技能管理器独立包的输入，交付方式不变 | 任务提出人 2026-12-10。规范 §10 第一项的裁定；[Nacos 技能契约](../contracts/nacos-skills.md)已确认的预置要求保持 |
+| 市场插件 | 由 [#891](https://github.com/hrygo/heluo-forge/issues/891) 补齐底座门禁，令牌改走凭据库；不在本文范围 | 任务提出人 2026-12-10。它是唯一不依赖底座的扩展 |
+
+## 4. 目标链路
+
+| 环节 | 做什么 | 产物 |
+|---|---|---|
+| 声明 | 一个文件登记每个键的归属、类别、落点、映射到哪个作业与说明；不含取值 | 键的清单 |
+| 生成 | `node scripts/env-contract.mjs write` 按声明写出工作流的映射块与配置文件模板 | `release-bundle.yml` 的两段映射块、`deploy/private-bundle.env.example` |
+| 出包 | 两个入口按声明解析与校验；非密钥写进统一配置文件；密钥各写一个加密文件并列入密钥清单 | `enterprise-config.json`、`secrets/` |
+| 安装 | 核对摘要；统一配置文件复制到 profile 根目录；按密钥清单写入凭据库后删除密钥文件；探测网络区域并写区域记录 | profile 里的统一配置文件、凭据库记录、区域记录 |
+| 运行 | 桌面壳启动时从校验过的包目录读统一配置文件；IAM 读 profile 里的那一份；底座读同一份并公布各命名空间；插件读底座对象与凭据库 | 底座对象上的命名空间 |
+
+```mermaid
+flowchart LR
+  D["声明<br/>只有键"] -->|生成映射块与模板| W["发布工作流"]
+  D --> B["出包"]
+  W --> B
+  F["发布机配置文件"] --> B
+  B --> P["员工包<br/>enterprise-config.json 与 secrets/"]
+  P -->|启动时从校验过的包目录读取| S["桌面壳"]
+  P -->|安装器复制到 profile| C["profile 里的统一配置文件"]
+  P -->|安装器写入| K["凭据库"]
+  C --> I["IAM"]
+  C --> E["企业底座"]
+  E -->|forgeEnterpriseBase.命名空间| R["插件"]
+  K -->|ctx.credentials| R
+```
+
+CI 给出的每个键按归属落到一处：
+
+| 类别 | 去向 | 运行时的读取入口 |
+|---|---|---|
+| 密钥 | 凭据库。IAM 客户端密钥沿用带绑定的保留记录域，引用名取自 `clientSecretRef`；其余密钥的引用名为 `<命名空间>_<字段>` | `iam-client-secret-source` 端口，或 `ctx.credentials.resolve(引用)` |
+| 有归属的非密钥 | 统一配置文件的 `config.<命名空间>` | `forgeEnterpriseBase.<命名空间>` |
+| 没有归属的非密钥 | 网络区域的两个入口供安装器探测；底座公布的 `network` 取自探测记录，保持现状 | `forgeEnterpriseBase.network` |
+| 只在出包时用的输入 | 命令行参数，不进终端 | 无 |
+| 终端上用户可改的设置 | 插件的行配置，例如 Gitee 的命令行路径与超时 | `apply(ctx, config)` |
+
+## 5. 文件与接口
+
+### 5.1 声明
+
+`services/forge-desktop/enterprise-config.mjs` 导出 `ENTERPRISE_CONFIG`，按命名空间组织。它是纯数据模块，不导入其他包的源码；取值的校验由出包脚本导入所属插件的校验器完成，与现状相同。
+
+| 层级 | 属性 | 含义 |
+|---|---|---|
+| 命名空间 | `owner` | 所属包；没有归属时为空 |
+| 命名空间 | `keys` | 该命名空间声明的键 |
+| 键 | `sensitivity`、`kind`、`required`、`channel`、`description` | 与规范 §4.1 相同 |
+| 键 | `field` | 落点，相对命名空间；安装器读取的键以 `install.` 开头 |
+| 键 | `ref` 或 `refField`、`validate` | 密钥必填，与规范 §4.1 相同 |
+| 键 | `ci`、`reason` | 是否映射进工作流；不映射时写原因 |
+| 键 | `job` | 映射到哪个作业，缺省为员工包作业 |
+| 键 | `example` | 模板里的占位取值，只用 `corp.example` 一类的占位 |
+
+```js
+// services/forge-desktop/enterprise-config.mjs，示意，只列键
+export const ENTERPRISE_CONFIG = Object.freeze({
+  iam: {
+    owner: '@heluo/forge-core-iam',
+    keys: {
+      HELUO_IAM_AUTH_MODE: { field: 'authMode', sensitivity: 'private', kind: 'enum', required: true, description: '…' },
+      HELUO_IAM_CLIENT_SECRET: { refField: 'clientSecretRef', sensitivity: 'secret', kind: 'text', validate: nonEmptySecret, description: '…' },
+    },
+  },
+  desktop: {
+    owner: '@heluo/forge-desktop',
+    keys: { HELUO_DESKTOP_UPDATE_URL: { field: 'update.feedUrl', sensitivity: 'private', kind: 'url', description: '…' } },
+  },
+  network: {
+    owner: null,
+    keys: { HELUO_NETWORK_ZONE_DEV_DOP: { field: 'install.networkZones.dev', sensitivity: 'private', kind: 'url', description: '…' } },
+  },
+});
+```
+
+声明加载时自检，不通过即失败：
+
+- 键名在全部声明中唯一，并符合规范 §3.2。
+- 命名空间是小驼峰，不是底座对象的保留名。
+- 密钥有引用与校验函数；不映射的键写明原因。
+
+并入这一个文件的现有声明：三个包的 `src/private-config.mjs`，`scripts/lib/release-config.mjs` 里的 `BUILD_INPUTS`、`PACKAGE_INPUTS` 与 `LEGACY_RELEASE_KEYS`，以及 `scripts/lib/nacos-release.mjs` 的 `NACOS_ENV_MAP`。后两者改为从声明派生的导出，读取方不变。Nacos 的 5 个键登记在 `nacos` 命名空间下，不映射进工作流，只供独立制包读取。
+
+生成物有两处：
+
+- `.github/workflows/release-bundle.yml` 里两段带注释标记的映射块，分属员工包作业与 Windows 桌面作业。
+- `deploy/private-bundle.env.example` 全文。每个键的说明来自声明。
+
+构建自身的输入（许可证、是否带研发包、伴随包的 npm 源）仍以命令行参数传入。前两个的映射行手写在标记块之外，登记为 Variable；伴随包的 npm 源是内网地址，登记为 Secret，映射行在生成的块里。
+
+### 5.2 统一配置文件
+
+| 位置 | 文件名 | 谁写 | 谁读 |
+|---|---|---|---|
+| 员工包根目录 | `enterprise-config.json` | 统一构建 | 桌面壳（启动时，经整包摘要校验）、安装器、站点包构建 |
+| profile 根目录 | `.heluo-enterprise-config.json` | 安装器 | IAM、企业底座 |
+
+```jsonc
+{
+  "schema": "heluo-enterprise-config/1",
+  "config": {
+    "iam": { "authMode": "confidential", "clientId": "dsh-desktop" },
+    "desktop": {
+      "update": { "feedUrl": "https://update.corp.example/", "channel": "stable" },
+      "presentation": { "iamDisplayName": "集团统一认证" }
+    }
+    // desktop.iam 只在允许内网 HTTP 且有 HTTP 端点时出现
+  },
+  "install": {
+    "networkZones": { "dev": "http://devops.corp.example", "office": "http://devopsbg.corp.example" }
+  }
+}
+```
+
+规则：
+
+- `config` 下的每个命名空间，就是所属插件过去在补丁行里收到的那个对象，字段名与形态不变。`config.iam` 是已经做过 `allowInsecureHttp` 改写之后的运行形态。
+- 没有取值的命名空间与子项不写。密钥的取值不进这个文件，出包时自检。
+- `install` 段只给安装器。网络区域的两个入口写在这里，安装器据此探测并写区域记录，探测算法不变。
+- 两处文件的权限都是 `0600`，包内那份列入 `SHA256SUMS`。安装器先核对它在 `SHA256SUMS` 里的那一行，再复制。
+- 在开发机上模拟企业环境，只需在 profile 根目录放一份合成取值的文件，并用管理员命令把合成密钥写进重定向的凭据库目录（`HELUO_FORGE_STORE_DIRECTORY`）。
+
+### 5.3 底座对象与读取次序
+
+`forgeEnterpriseBase` 在现有的 `contractVersion`、`packageName`、`version`、`profile`、`network` 之外，增加统一配置文件 `config` 段里的每个命名空间。这五个名字是保留名。
+
+底座读 profile 里的统一配置文件，只做结构校验，不对照声明：
+
+- 文件是常规文件，不超过 256 KiB，是 JSON 对象，`schema` 等于 `heluo-enterprise-config/1`。
+- `config` 是对象；命名空间名匹配 `/^[a-z][A-Za-z0-9]*$/` 且不是保留名；每个命名空间是对象，值只含 JSON 标量、数组与对象。
+- 通过时原样公布并深冻结。不通过时不公布任何命名空间，记一条不含取值的日志 `ENTERPRISE_CONFIG_INVALID`。文件不存在时与现在相同，只有身份字段与 `network`。
+
+`contractVersion` 保持 `1`。各门禁行注入的 `forgeEnterpriseBase@0.1.0` 别名随底座的包版本公布，本文不改版本。
+
+读取次序：
+
+- IAM 注入 `profileContext`，读 profile 里的统一配置文件的 `config.iam`，与行配置深合并后交给现有校验器。对象逐层合并，数组与标量整体覆盖。
+- 其余插件读取 `forgeEnterpriseBase.<命名空间>`，与行配置深合并后交给自己的校验器。
+- 行配置里显式写出的字段覆盖统一配置文件里的同名取值。这与现在 profile 级补丁覆盖包内补丁的次序一致；企业取值是否应当优先是另一个决定，本文不改。
+- 文件不存在时各插件按现状运行。文件存在但 IAM 那一段通不过校验时，IAM 拒绝加载，底座随之不公布，与现在行配置非法的结果相同。
+
+`credentials.<命名空间>` 在实现上是引用名的命名空间前缀，不新增接口。IAM 客户端密钥保持在它的保留记录域里，经专用端口读取。
+
+### 5.4 密钥清单与管理员命令
+
+员工包根目录下的 `secrets/` 存放清单与密钥文件，权限都是 `0600`，列入 `SHA256SUMS`：
+
+```jsonc
+// secrets/secrets-delivery.json
+{
+  "schema": "heluo-secrets-delivery/1",
+  "secrets": [
+    {
+      "plugin": "@heluo/forge-core-iam", "namespace": "iam", "ref": "corp-iam-client-secret",
+      "file": "iam-client-secret.txt", "cipher": "aes-256-gcm", "sha256": "…", "bytes": 0,
+      "binding": { "discoveryUrl": "https://iam.corp.example/.well-known/openid-configuration", "clientId": "dsh-desktop", "clientAuthMethod": "client_secret_basic", "previousIssuers": [] }
+    },
+    {
+      "plugin": "@heluo/forge-plugin-xiaoyuan", "namespace": "xiaoyuan", "ref": "xiaoyuan_dev_pulsar_token",
+      "file": "xiaoyuan-dev-pulsar-token.txt", "cipher": "aes-256-gcm", "sha256": "…", "bytes": 0
+    }
+  ]
+}
+```
+
+| 规则 | 内容 |
+|---|---|
+| 清单 | 字段沿用规范 §5.5，另加 `namespace` 与 `cipher`。`binding` 由所属插件解释，IAM 的绑定字段原样放入 |
+| 文件 | 每个密钥一个文件。IAM 的文件名不变，其余为 `<命名空间>-<字段>.txt` |
+| 信封 | 沿用 `heluo-client-secret/2` 的 AES-256-GCM 信封与密钥派生；附加认证数据绑定清单的 schema、插件名与引用名，IAM 另绑定客户端与端点 |
+| 防护范围 | 包内只有密文。解密密钥材料写在安装器里并随包分发，所以它防的是包被解包或转发后的直接读取，不是对持包人的保密。密钥如何另行下发属于 #437 |
+| 写入 | IAM 那一条走现有的 `client-secret set`，含 Discovery 解析、换绑定与失败诊断。其余各条走新增的管理员命令 |
+| 清理 | 写入成功后删除密钥文件；任何失败都保留文件并以错误码中止。系统包安装保留源文件的行为不变 |
+| 兼容 | 没有清单、只有 `client-secret.json` 的旧包按原流程处理 |
+| 标志 | 清单非空即 `secretEmbedded` 为真，`embeddedSecrets` 逐条列出；`clientSecretEmbedded` 只表示 IAM 那一条。站点资格、桌面回执与草稿终检改按清单判断 |
+
+新增管理员命令 `heluo-forge credential set --ref <引用> [--if-unchanged]`：
+
+- 取值只从标准输入读，非空；标准输入是终端时拒绝。
+- 引用名符合凭据存储的规则，即字母、数字与下划线。
+- 与 `client-secret set` 用同一个凭据库目录的解析规则。
+- 它是管理员预置命令，不使用员工身份；插件运行时仍经 `ctx.credentials` 读取。
+
+安装器的 JSON 结论增加 `secrets`，只列引用名与每条的状态。
+
+## 6. 受影响的路径与行为变化
+
+### 6.1 声明与生成物
+
+| 路径 | 变化 |
+|---|---|
+| `services/forge-desktop/enterprise-config.mjs` | 新增，唯一的声明 |
+| `packages/forge-core-iam/src/private-config.mjs`、`packages/forge-plugin-gitee/src/private-config.mjs`、`services/forge-desktop/src/private-config.mjs` | 删除，内容并入声明 |
+| `scripts/lib/release-config.mjs` | 只保留从声明派生的函数与各段的构造函数；三张手工表删除 |
+| `scripts/lib/nacos-release.mjs` | `NACOS_ENV_MAP` 改为从声明派生 |
+| `scripts/env-contract.mjs` | 新增 `write`；`check-template` 并入生成物同步检查 |
+| `scripts/lib/repo-rules.mjs` | `checkReleaseBundleWorkflow` 改为比对生成物，并检查标记块之外没有已声明键的引用 |
+| `.github/workflows/release-bundle.yml` | 两段映射块改为生成物 |
+| `deploy/private-bundle.env.example` | 改为生成物 |
+| `tests/env-contract.test.mjs`、`tests/check-repo.test.mjs`、`tests/employee-skills-boundary.test.mjs` | 断言随声明位置与生成物调整 |
+
+### 6.2 出包、安装器与桌面壳
+
+| 路径 | 变化 |
+|---|---|
+| `scripts/build-employee-package.mjs` | `buildEmployeePackage` 写统一配置文件，停止写四个侧车文件；`addDesktopExtensions` 对区域规则的存在性检查改看统一配置文件 |
+| `scripts/lib/private-bundle.mjs` | 员工构建不再向 `heluo-iam` 与 `heluo-xiaoyuan` 行注入 CI 取值；`injectPatchConfig` 留给独立制包器与历史组合包 |
+| `scripts/init-enterprise-plugin.mjs` | 读包内的统一配置文件并复制到 profile；`readNetworkZoneRules` 改读 `install.networkZones`；`provisionClientSecret` 扩为按清单逐条处理；各条安装分支都调用 |
+| `services/forge-desktop/src/first-run.mjs` | `readDesktopIamPolicy` 与 `readDesktopPresentation` 改读统一配置文件；`inspectEmployeePackage` 的必需覆盖项随之调整 |
+| `services/forge-desktop/src/updater.mjs` | `readUpdateConfig` 改读统一配置文件 |
+| `scripts/build-site-package.mjs` | 更新通道改读统一配置文件；含密钥的判断改按清单 |
+| `scripts/stage-desktop-payload.mjs`、`scripts/write-desktop-receipt.mjs`、`scripts/verify-draft-release.mjs` | 密钥文件的核对改按清单 |
+| `scripts/release-delivery.mjs` | 员工构建经它写 `secrets/`；独立交付流程保持两个文件的形态 |
+
+### 6.3 运行时
+
+| 路径 | 变化 |
+|---|---|
+| `packages/forge-core-iam/src/index.mjs`、`config.mjs` | 注入 `profileContext`；读统一配置文件的 `iam` 段并与行配置深合并 |
+| `packages/forge-enterprise-bundle/src/base.mjs` 与新增的解析模块 | 读统一配置文件，结构校验后公布各命名空间 |
+| `packages/forge-core-iam/bin/heluo-forge.mjs` 与凭据存储包的导出 | 新增 `credential set` |
+| `packages/forge-plugin-xiaoyuan/src/index.mjs`、`config.mjs`、`deployment-environments.mjs`、`store.mjs` | 连接信息改读 `forgeEnterpriseBase.xiaoyuan`；令牌按引用读；删除 `private-environments.json` 与启动时的写入 |
+
+Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现在读底座对象内容的只有 DevOps 与 DevOps 工作台，读的都是 `network.entry`，不受影响。技能管理器在员工包里不带 Nacos 取值，步骤 1 只改它的键名声明位置。
+
+### 6.4 文档
+
+| 文档 | 变化 | 步骤 |
+|---|---|---|
+| `docs/architecture/enterprise-config.md`（CORP-DSH-ARCH-009，新增） | 分类规则、裁定、两处放置、读取次序与防护范围 | 1 |
+| 规范 CORP-DSH-ENG-005 | §1、§4、§5.2 至 §5.5、§6、§7、§8 按本文改写；§10 的待确认项移入本文 §10 | 1 至 5 |
+| [网络区域机制](../architecture/network-zone.md) §5.1 | 判定规则的落点改为统一配置文件的 `install` 段 | 2 |
+| [桌面壳设计](../design/services/desktop-shell.md) §5、§11 | 三个读取方改为一个文件；版本混用的处理 | 2 |
+| [IAM 设计](../design/plugins/forge-iam.md) §5.1、[机密客户端接入契约](../contracts/iam-client-auth-isolated.md) | 配置来源与合并次序；交付文件并入清单 | 3、4 |
+| [企业底座设计](../design/plugins/forge-enterprise.md) §5 | 对象上的命名空间与结构校验 | 3 |
+| [SQLite 存储规范](../engineering/sqlite-storage-conventions.md) §2.1、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md) | 管理员可预置声明中登记的引用；新增读取企业配置一节 | 3、4 |
+| [DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md) | 企业配置经底座命名空间读取的规则与复核项 | 3 |
+| [小原设计](../design/plugins/forge-xiaoyuan.md)、[小原通道契约](../contracts/yxim-dsh-channel.md) | 字段形态 | 5 |
+| [Nacos 技能契约](../contracts/nacos-skills.md) §1.1 | 键名的声明位置改为统一声明；交付方式不变 | 1 |
+| `AGENTS.md` 的「CI 变量」路由、`CONTRIBUTING.md` §7、`docs/README.md`、`docs/design/README.md` §2.2、发布 SOP、`docs/engineering/development-conventions.md` 的工作流权限一段、[桌面打包计划](2026-11-19-desktop-bundle-packaging.md) | 声明位置、新命令、新架构文档的导航 | 1 至 5 |
+
+## 7. 步骤
+
+每个步骤单独提交 PR，基于前一步合入后的 `main`。步骤 2 与步骤 3 之间，IAM 的取值同时存在于统一配置文件与补丁行，两者由同一次构建从同一份已校验的配置写出。两步连续合入，或合并为一个 PR。
+
+### 7.1 步骤 1：声明收拢与生成物
+
+目标是 D1、D2。只改工具链与文档，不改产物。
+
+- [ ] 新增架构文档，写入 §3 的裁定与 §4、§5 的规则。
+- [ ] 新增声明文件；三个包内声明与工具侧的三张表并入。Nacos 的 5 个键登记后不映射进工作流，独立制包读取从声明派生的名单。
+- [ ] `env-contract.mjs write` 写出两段映射块与模板；`check:repo` 比对生成物，并检查标记块之外没有已声明键的引用。
+- [ ] 用例：声明的自检；删去或手改生成物的一行；在标记块之外映射一个已声明的键；手改模板；每个键仍有唯一落点。
+- [ ] 规范按 §6.4 升版，记录声明位置与生成方式。
+
+验证：`pnpm check`；对真实的工作流与模板逐个做变异，检查器全部报错后逐字节还原。
+
+回退：整步回退。映射块与模板的内容和回退前逐字相同。
+
+### 7.2 步骤 2：统一配置文件贯通出包、安装器与桌面壳
+
+目标是 D3。
+
+- [ ] `buildEmployeePackage` 写 `enterprise-config.json`，停止写 `desktop-update.json`、`desktop-iam.json`、`desktop-presentation.json`、`network-zones.json`。
+- [ ] 安装器核对摘要后把统一配置文件复制到 profile 根目录；区域规则改读 `install.networkZones`；各条安装分支都执行。
+- [ ] 桌面壳的三个读取方、站点包的更新通道改读统一配置文件。
+- [ ] 用例：两个入口写出同一份文件；出包写出的文件能被桌面壳原样读回；安装器的复制与摘要核对；区域探测的结果与改动前一致；包内没有四个侧车文件。
+- [ ] 文档按 §6.4 更新。
+
+验证：`pnpm check`；`node --test tests/build-employee-package.test.mjs tests/init-enterprise-plugin.test.mjs tests/build-site-package.test.mjs tests/stage-desktop-payload.test.mjs`；`node --test services/forge-desktop/test/*.test.mjs`；按 `verify-app-regressions` 技能复测员工包首启。
+
+回退：整步回退。已安装的 profile 里多出的统一配置文件没有读取方，不影响运行。
+
+### 7.3 步骤 3：IAM、底座与插件改读
+
+目标是 D4。
+
+- [ ] IAM 注入 `profileContext`，读统一配置文件并与行配置深合并；详细设计写进 IAM 设计 §5.1。
+- [ ] 底座读同一份文件，结构校验后公布各命名空间。
+- [ ] 员工构建停止向 `heluo-iam` 与 `heluo-xiaoyuan` 行注入 CI 取值。
+- [ ] 用例：底座公布全部命名空间并深冻结；保留名与不合法的文件；文件不存在时与现在一致；IAM 的合并次序；带统一配置文件的宿主装配。
+- [ ] 文档按 §6.4 更新。
+
+验证：`pnpm check`；`node --test packages/forge-enterprise-bundle/test/*.test.mjs packages/forge-core-iam/test/*.test.mjs`；`node scripts/run-ci-platform.mjs --suite macos-arm64`；按 `verify-app-regressions` 技能复测首次企业登录。
+
+回退：整步回退。行注入随回退恢复；profile 里的统一配置文件没有读取方。
+
+### 7.4 步骤 4：密钥清单
+
+目标是 D5，即前序计划的批次 3。
+
+- [ ] 员工包增加 `secrets/`；IAM 客户端密钥的独立绑定文件并入清单，绑定字段保留。
+- [ ] 新增 `heluo-forge credential set`，取值只从标准输入读。
+- [ ] 安装器按清单逐条核对、解密、写入、删除；IAM 那一条保留 Discovery 解析、换绑定与失败诊断。
+- [ ] 密钥标志贯通站点资格、Linux 打包、桌面回执与草稿终检。
+- [ ] 出包自检：每个密钥取值的字节不出现在统一配置文件、补丁与 tarball 中。
+- [ ] 文档按 §6.4 更新。
+
+验证：`pnpm check`；`node --test tests/release-delivery.test.mjs tests/init-enterprise-plugin.test.mjs packages/forge-core-credentials-keychain/test/*.test.mjs packages/forge-core-iam/test/*.test.mjs`；按 `verify-app-regressions` 技能复测全新终端安装后的首次企业登录。
+
+回退：整步回退。已写入凭据库的记录保留，不随回退删除。
+
+### 7.5 步骤 5：小原迁移
+
+目标是 D6，即前序计划的批次 4。依赖步骤 4。
+
+- [ ] 声明 `xiaoyuan` 命名空间的 10 个标量键：每个环境的 `API_BASE_URL`、`BROKER_URL`、`PULSAR_NAMESPACE`、`PULSAR_TOKEN`，加 `DEFAULT_ENVIRONMENT` 与 `BOT_NAME`。
+- [ ] 连接信息写入 `config.xiaoyuan`；两个令牌经密钥清单交付，引用名为 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token`。
+- [ ] 插件改读 `forgeEnterpriseBase.xiaoyuan` 与凭据库；删除 `private-environments.json` 与启动时写入凭据库的逻辑。
+- [ ] 与前序计划不同的一点：小原的取值在员工包作业里随统一配置文件与清单一并写出，Windows 桌面作业只负责取 Pulsar SDK 与暂存。这样两份文件只在一处组装。
+- [ ] 未配置任何小原键时不带小原插件；配置了任一键时 8 个必填键必须齐全。
+- [ ] 文档按 §6.4 更新。
+
+验证：`pnpm check`；`node --test tests/stage-desktop-payload.test.mjs packages/forge-plugin-xiaoyuan/test/*.test.mjs`；按 `verify-app-regressions` 技能复测全新安装与升级安装后小原两个环境可用。
+
+回退：整步回退。回退后终端读不到按新引用写入的令牌，需要随包重新交付旧结构。
+
+## 8. 切换与运维
+
+| 对象 | 动作 | 时点 |
+|---|---|---|
+| GitHub 环境里已有的 Secret 与 Variable | 键名不变。小原的两个 JSON 键换成 10 个标量键，由管理员录入 | 步骤 5 合入后首次制包前 |
+| 发布机配置文件 | 换用新生成的模板；旧文件里的键继续有效，小原的两个 JSON 键除外 | 同上 |
+| 安装命令与员工可见的操作 | 不变。安装器照常核对摘要、写入凭据库、删除密钥文件 | 无 |
+| 旧版员工包 | 不迁移，包目录随新版整体替换。壳与包版本不一致时读不到统一配置文件，按未配置处理：更新停用、名称用内置值、只允许 HTTPS | 持续 |
+| 凭据库里小原的旧引用 | 步骤 5 之后不再读取，不自动清除 | 步骤 5 合入后 |
+| 旧 tag 重建 | 使用该 tag 提交上的工作流与脚本，不受影响 | 持续 |
+
+## 9. 验收
+
+| 角色 | 入口 | 动作 | 预期 | 状态 |
+|---|---|---|---|---|
+| 仓库维护者 | `pnpm check` | 手改映射块或模板的一行 | 失败并指出文件 | 随步骤 1 |
+| 仓库维护者 | `pnpm check` | 在标记块之外映射一个已声明的键 | 失败 | 随步骤 1 |
+| 仓库维护者 | `pnpm check` | 声明里出现重名的键、保留的命名空间名或没有引用的密钥 | 声明加载失败 | 随步骤 1 |
+| 发布工程师 | 本地制包演练 | 同一组键分别经环境与配置文件出包 | 两份统一配置文件逐字节相同 | 随步骤 2 |
+| 发布工程师 | 本地制包演练 | 查看出包目录 | 没有四个侧车文件 | 随步骤 2 |
+| 开发者 | 开发机 | 在 profile 根目录放一份合成取值的统一配置文件后启动 Host | 底座对象带出各命名空间；IAM 的生效配置与之相同 | 随步骤 3 |
+| 发布工程师 | 本地制包演练 | 在密钥键里放入合成取值后出包 | 该取值的字节不出现在统一配置文件、补丁与 tarball 中 | 随步骤 4 |
+| 普通员工 | 全新终端安装 | 检查 profile 与安装目录 | profile 根目录有统一配置文件；安装目录里没有密钥文件 | 待目标机 |
+| 普通员工 | 首次启动 | 打开登录页并登录 | 平台名称、允许的内网地址与更新配置与 CI 给出的一致；登录成功 | 待目标机 |
+| 普通员工 | 升级安装 | 用旧版安装后装新版 | IAM 登录可用；小原两个环境可用；区域记录按新规则重新判定 | 待目标机 |
+| 管理员 | Linux DEB | 安装不带密钥的包后预置 | 按清单列出的引用逐个预置后功能可用 | 待目标机 |
+
+前三行的离线用例随步骤 1 落地；标「待目标机」的各项按 `verify-app-regressions` 技能在 Windows、macOS 与 Linux 上取证。
+
+## 10. 开工前须裁定的选择
+
+| 选择 | 建议 | 截止 |
+|---|---|---|
+| 小原展平后的 10 个 Secret 由谁在何时录入（#783 遗留） | 环境管理员在步骤 5 合入后、首次制包前录入 | 步骤 5 开工前 |
+| 小原的取值是否按 §7.5 移到员工包作业组装 | 移。两份文件只在一处组装，Windows 桌面作业只做暂存 | 步骤 5 开工前 |
+
+## 11. 风险与未核实项
+
+| 项 | 影响 | 处置 |
+|---|---|---|
+| IAM 的启动方式要改 | IAM 是核心身份插件，底座要等它就绪 | 读取方式写进详细设计；合并次序、宿主装配与 macOS 平台 CI 覆盖；步骤 2 与 3 连续合入 |
+| #784 尚未合入 | 本文的步骤以它合入后的 `main` 为基线 | 它已于 2026-12-10 对齐到 `main` 的 `d2e22990`：#857 新增的伴随包 npm 源是内网地址，按规范改为环境 Secret，在声明中登记为构建自身的私有输入。合入前，实现叠在它的分支上 |
+| 壳与包版本不一致 | 应用内更新后若两者不同版，读不到统一配置文件 | 按未配置处理，不回落旧文件；在目标机确认应用内更新同时替换两者 |
+| 底座不对照声明校验 | profile 里的文件被改动后会公布任意命名空间 | 与 profile 级补丁是同一个信任边界；IAM 校验自己那一段；安装器复制前核对摘要 |
+| 信封的密钥随安装器分发 | 持包人可以解出密钥 | 文档写明防护范围；另行下发属于 #437 |
+| 生成物改写带 `contents: write` 的工作流 | 该工作流的映射形态受检查器约束 | 生成块保持整行映射；变异用例覆盖手改与块外引用 |
+| 发布工作流未实跑 | 生成的映射块只有离线用例证明 | 首次出包时核对回执列出的键名 |
+| 宿主合并多层补丁的顺序未在上游源码核对 | 行配置覆盖统一配置文件的次序依赖它 | 实机验证时补充证据 |
+| 已投放终端的现状未核验 | 旧版包与新壳的混用窗口不确定 | 随步骤 2 的目标机验收取证 |
+
+## 12. 证据
+
+| 验证 | 命令与范围 | 结果 |
+|---|---|---|
+| 基线 | `pnpm check`，#784 合入后的 `main` | 待步骤 1 开工时记录 |
