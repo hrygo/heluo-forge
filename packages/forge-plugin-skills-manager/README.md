@@ -21,6 +21,7 @@
 | `scripts/` | 构建（`build.mjs`）、生成物一致性检查（`check-generated.mjs`）、SDK 基线校验（`check-sdk.mjs`）、预配置制包（`package.mjs`）与宿主验证脚本 |
 | `compat/` / `spec/` / `test/` | 原生宿主兼容用例、规范级场景用例与包内单元测试 |
 | `cordis.patch.yml` / `docs/packaging.md` | 随包补丁层与预配置制包安装说明 |
+| `docs/DETAIL.zh.md` / `docs/DETAIL.md` | 插件管理中展示的简短介绍（中、英），由 `locale/*.json` 的 `meta.detail` 指向；本 README 是开发手册，不在插件管理中展示 |
 
 ## 功能与来源权限
 

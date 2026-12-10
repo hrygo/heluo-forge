@@ -1,5 +1,15 @@
 # Skills Manager
 
-Browse and manage local Agent Skills by source and scope. Create, import, organize, enable, or disable skills in supported writable locations. Skills discovered in other Agent apps are available to browse and read.
+Manage local Agent Skills in one place, and discover, download and install skills from the enterprise skills library and Git skill repositories.
 
-When the enterprise skills library is configured, search it and download skills to the global DSH scope or a registered project. Downloaded skills start disabled and can be enabled in Skills Manager.
+## Features
+
+- **Local skills**: Browse global and project skills by source; create, import, enable, disable and categorize; restore deleted skills from `Trash`.
+- **Enterprise skills library** (`Discover skills` tab): Search the shared enterprise library and download complete resources to global scope or a registered project.
+- **Git skill repositories** (`Skill repositories` tab): Subscribe to public Git repositories and fetch skills on demand, with update, rollback and uninstall.
+- **Skills in chat**: Query skills from a conversation; install, toggle, uninstall and update run only after approval on a confirmation card.
+
+## Usage
+
+1. Open Skills Manager below **Plugins** in the sidebar or via `Settings → Skills Manager`, and manage existing skills under `Global skills` or `Project skills`.
+2. Find and download a skill under `Discover skills` or `Skill repositories`. Downloads start disabled; enable the skill in its list to use it in chat.

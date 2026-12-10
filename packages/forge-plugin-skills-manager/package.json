@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Local Agent Skill management with the Nacos enterprise library",
+  "description": "Manage local Agent Skills, enterprise and Git skill repositories, and confirmed skill actions in chat",
   "icon": "./assets/icon.svg",
   "engines": {
     "dsh": ">=0.2.2-rc.5"
@@ -20,6 +20,7 @@
     "lib",
     "locale",
     "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
     "assets",
     "cordis.patch.yml",
     "README.md"
