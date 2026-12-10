@@ -543,5 +543,127 @@ test('issue #748: rmp-sso decodes caller abort signals independently and prevent
   await new Promise((r) => setTimeout(r, 10));
   rmp2.dispose();
   assert.equal(disposedSawAbort, true, 'dispose() 应中止在途共享换票请求');
-  await assert.rejects(() => pDisposed, (err) => err.code === ERROR_CODES.CONFLICT_BUSY || err.code === ERROR_CODES.RMP_SSO_EXCHANGE_FAILED);
+  await assert.rejects(() => pDisposed, (err) => err.code === ERROR_CODES.UNAVAILABLE);
+
+  // 4. PR #872 P1 竞态回归：慢速普通换票（inFlightExchange）绝不可覆写 401 强刷（inFlightForceExchange）写入的新 _tk，
+  // 且两个并发 401 仍共享同一条 inFlightForceExchange
+  let fakeNow = 10_000;
+  const seqPending = [];
+  const bizHold = [];
+  const rmpExact = createRmpClient({
+    apiBaseUrl: 'https://dop.corp.example',
+    requestTimeoutMs: 5000,
+    now: () => fakeNow,
+    getSsoToken: async () => 'sso-tok',
+    fetchImpl: async (url, init) => {
+      if (url.includes('/rms/api/sso')) {
+        return new Promise((resolve) => {
+          seqPending.push({ url, resolve });
+        });
+      }
+      const auth = init?.headers?.authorization ?? '';
+      if (auth === 'Bearer tk-seed') {
+        return new Promise((resolve) => {
+          bizHold.push(() => resolve({ ok: false, status: 401, headers: { get: () => 'application/json' }, text: async () => '' }));
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ code: 200, data: { auth } }),
+      };
+    },
+  });
+
+  const pExactSeed = rmpExact.exchangeTk({ sessionKey: 'u-race' });
+  await new Promise((r) => setTimeout(r, 10));
+  seqPending.pop().resolve({
+    ok: false,
+    status: 302,
+    headers: { getSetCookie: () => ['_tk=tk-seed; Max-Age=2'], get: () => '' },
+    text: async () => '',
+  });
+  assert.equal(await pExactSeed, 'tk-seed');
+
+  // R1、R2 在有效期内拿到 tk-seed 并发出业务请求（挂在网络上）
+  const pR1 = rmpExact.request({ path: '/rdp/vpgatway/vrmprovider/rms/api/selectArtInfo', sessionKey: 'u-race' });
+  const pR2 = rmpExact.request({ path: '/rdp/vpgatway/vrmprovider/rms/api/selectArtInfo', sessionKey: 'u-race' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(bizHold.length, 2);
+
+  // 时间推进 5 秒导致 tk-seed 过期；T0：另一普通请求发起慢速普通换票并挂起在 /sso
+  fakeNow += 5000;
+  const pSlowStale = rmpExact.exchangeTk({ sessionKey: 'u-race', requestId: 'slow-normal' });
+  await new Promise((r) => setTimeout(r, 10));
+  const slowSsoEntry = seqPending.pop();
+  assert.ok(slowSsoEntry);
+
+  // T1：R1、R2 同时收到 401，清理 inFlightExchange 并发起共享 401 强刷
+  const ssoBefore401 = seqPending.length;
+  bizHold[0]();
+  bizHold[1]();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(seqPending.length - ssoBefore401, 1, '并发 401 应只触发 1 次共享 inFlightForceExchange');
+  const forceSsoEntry = seqPending.pop();
+
+  // T2：强刷先返回 tk-fresh（覆盖 R1/R2 重试并写入缓存）
+  forceSsoEntry.resolve({
+    ok: false,
+    status: 302,
+    headers: { getSetCookie: () => ['_tk=tk-fresh; Max-Age=120'], get: () => '' },
+    text: async () => '',
+  });
+  const [resR1, resR2] = await Promise.all([pR1, pR2]);
+  assert.equal(resR1.data.auth, 'Bearer tk-fresh');
+  assert.equal(resR2.data.auth, 'Bearer tk-fresh');
+
+  // T3：早先 T0 的慢速普通换票终于返回 tk-stale；绝不可覆写 tkCache 中的 tk-fresh
+  slowSsoEntry.resolve({
+    ok: false,
+    status: 302,
+    headers: { getSetCookie: () => ['_tk=tk-stale; Max-Age=120'], get: () => '' },
+    text: async () => '',
+  });
+  assert.equal(await pSlowStale, 'tk-stale');
+  assert.equal(await rmpExact.exchangeTk({ sessionKey: 'u-race' }), 'tk-fresh', '慢速普通换票绝不能将缓存覆写回 tk-stale');
+
+  // 5. PR #872 P2 回归：未传 signal 的在途 requestRmp 在 dispose() 时立即收到 abort 并拒绝为 UNAVAILABLE；
+  // 且已 dispose() 后调用 requestRmp 直接拒绝 UNAVAILABLE（不发起网络请求）
+  let reqSawAbort = false;
+  let bizFetchCalls = 0;
+  const rmpBizDispose = createRmpClient({
+    apiBaseUrl: 'https://dop.corp.example',
+    requestTimeoutMs: 5000,
+    getSsoToken: async () => 'sso-tok',
+    fetchImpl: (url, init) => {
+      if (url.includes('/rms/api/sso')) {
+        return Promise.resolve({
+          ok: false,
+          status: 302,
+          headers: { getSetCookie: () => ['_tk=tk-biz; Max-Age=120'], get: () => '' },
+          text: async () => '',
+        });
+      }
+      bizFetchCalls += 1;
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reqSawAbort = true;
+          reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        }, { once: true });
+      });
+    },
+  });
+  const pBiz = rmpBizDispose.request({ path: '/rdp/vpgatway/vrmprovider/rms/api/selectArtInfo', sessionKey: 'u-biz-disp' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(bizFetchCalls, 1);
+  rmpBizDispose.dispose();
+  assert.equal(reqSawAbort, true, 'dispose() 必须立即中止未传 signal 的在途 requestRmp 请求');
+  await assert.rejects(() => pBiz, (err) => err.code === ERROR_CODES.UNAVAILABLE);
+
+  await assert.rejects(
+    () => rmpBizDispose.request({ path: '/rdp/vpgatway/vrmprovider/rms/api/selectArtInfo', sessionKey: 'u-biz-disp' }),
+    (err) => err.code === ERROR_CODES.UNAVAILABLE,
+  );
+  assert.equal(bizFetchCalls, 1, '已 dispose() 后调用 requestRmp 不得再发起网络请求');
 });

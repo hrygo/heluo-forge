@@ -26,7 +26,7 @@ function buildUrl(baseUrl, path, query) {
   return url.toString();
 }
 
-function linkAbortSignals(outerSignal, timeoutMs) {
+function linkAbortSignals(outerSignals, timeoutMs) {
   const controller = new AbortController();
   let timedOut = false;
   let outerAborted = false;
@@ -37,14 +37,21 @@ function linkAbortSignals(outerSignal, timeoutMs) {
   }, timeoutMs);
   timer.unref?.();
 
-  const onOuterAbort = () => {
-    outerAborted = true;
-    controller.abort(outerSignal?.reason);
-  };
-
-  if (outerSignal) {
-    if (outerSignal.aborted) onOuterAbort();
-    else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+  const signals = (Array.isArray(outerSignals) ? outerSignals : [outerSignals]).filter(Boolean);
+  const listeners = [];
+  for (const sig of signals) {
+    const onOuterAbort = () => {
+      outerAborted = true;
+      if (!controller.signal.aborted) {
+        controller.abort(sig.reason);
+      }
+    };
+    if (sig.aborted) {
+      onOuterAbort();
+      break;
+    }
+    sig.addEventListener('abort', onOuterAbort, { once: true });
+    listeners.push([sig, onOuterAbort]);
   }
 
   return {
@@ -53,7 +60,9 @@ function linkAbortSignals(outerSignal, timeoutMs) {
     wasOuterAborted: () => outerAborted,
     cleanup() {
       clearTimeout(timer);
-      if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort);
+      for (const [sig, fn] of listeners) {
+        sig.removeEventListener('abort', fn);
+      }
     },
   };
 }
@@ -201,9 +210,34 @@ export function createRmpClient(options) {
   let globalEpoch = 0;
   /** @type {Map<string, number>} */
   const sessionEpochs = new Map();
+  /** @type {Map<string, number>} */
+  const normalEpochs = new Map();
 
   function epochOf(sessionKey) {
     return Math.max(globalEpoch, sessionEpochs.get(sessionKey) ?? 0);
+  }
+
+  function normalEpochOf(sessionKey) {
+    return Math.max(epochOf(sessionKey), normalEpochs.get(sessionKey) ?? 0);
+  }
+
+  // 仅失效普通换票代次与 in-flight 占位，不动 sessionEpochs，避免并发 401 复用同条强刷 flight 时互相作废
+  function invalidateNormalExchange(sessionKey) {
+    tkCache.delete(sessionKey);
+    inFlightExchange.delete(sessionKey);
+    epochSeq += 1;
+    normalEpochs.set(sessionKey, epochSeq);
+  }
+
+  function throwIfDisposed(upstream, requestId, cause) {
+    if (disposeController.signal.aborted) {
+      throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, 'DOP 工作台插件已停用或正在卸载', {
+        upstream,
+        retryable: false,
+        requestId,
+        ...(cause ? { cause } : {}),
+      });
+    }
   }
 
   function clearCache(sessionKey) {
@@ -213,12 +247,14 @@ export function createRmpClient(options) {
       inFlightExchange.delete(sessionKey);
       inFlightForceExchange.delete(sessionKey);
       sessionEpochs.set(sessionKey, epochSeq);
+      normalEpochs.delete(sessionKey);
     } else {
       globalEpoch = epochSeq;
       tkCache.clear();
       inFlightExchange.clear();
       inFlightForceExchange.clear();
       sessionEpochs.clear();
+      normalEpochs.clear();
     }
   }
 
@@ -236,9 +272,7 @@ export function createRmpClient(options) {
     if (typeof fetchImpl !== 'function') {
       throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, '当前运行时缺少 fetch 支持', { upstream: 'rmp-api', requestId });
     }
-    if (disposeController.signal.aborted) {
-      throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, 'DOP 工作台插件已停用或正在卸载', { upstream: 'rmp-sso', requestId });
-    }
+    throwIfDisposed('rmp-sso', requestId);
 
     if (!forceRefresh) {
       const hit = tkCache.get(sessionKey);
@@ -252,16 +286,18 @@ export function createRmpClient(options) {
       const existingFlight = inFlightExchange.get(sessionKey);
       if (existingFlight) return awaitWithSignal(existingFlight, signal, requestId);
     } else {
-      tkCache.delete(sessionKey);
+      invalidateNormalExchange(sessionKey);
       // 并发 401 强制刷新复用同一条 in-flight，避免缓存踩踏
       const existingForceFlight = inFlightForceExchange.get(sessionKey);
       if (existingForceFlight) return awaitWithSignal(existingForceFlight, signal, requestId);
     }
 
     const capturedEpoch = epochOf(sessionKey);
+    const capturedNormalEpoch = normalEpochOf(sessionKey);
     const targetMap = forceRefresh ? inFlightForceExchange : inFlightExchange;
     const flight = (async () => {
       const ssoToken = await getSsoToken({ forceRefresh });
+      throwIfDisposed('rmp-sso', requestId);
       if (typeof ssoToken !== 'string' || ssoToken.trim() === '') {
         logger?.('workbench.rmp.sso_exchange', { outcome: 'failed', httpStatus: 401, requestId });
         throw new WorkbenchError(ERROR_CODES.UNAUTHORIZED, undefined, { upstream: 'rmp-sso', requestId });
@@ -292,7 +328,10 @@ export function createRmpClient(options) {
           });
         }
 
-        if (!disposeController.signal.aborted && epochOf(sessionKey) === capturedEpoch) {
+        const epochStillValid = forceRefresh
+          ? epochOf(sessionKey) === capturedEpoch
+          : normalEpochOf(sessionKey) === capturedNormalEpoch;
+        if (!disposeController.signal.aborted && epochStillValid) {
           tkCache.set(sessionKey, { tk, expiresAtMs: now() + cookieTtlMs });
         }
         logger?.('workbench.rmp.sso_exchange', {
@@ -303,6 +342,7 @@ export function createRmpClient(options) {
         return tk;
       } catch (err) {
         if (err instanceof WorkbenchError) throw err;
+        throwIfDisposed('rmp-sso', requestId, err);
         if (linked.wasOuterAborted()) {
           throw new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, '请求已被调用方取消', {
             upstream: 'rmp-sso',
@@ -350,10 +390,12 @@ export function createRmpClient(options) {
     if (!apiBaseUrl) {
       throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, undefined, { upstream: 'rmp-api', requestId });
     }
+    throwIfDisposed('rmp-api', requestId);
 
     let attempt = 0;
     while (attempt < 2) {
       const tk = await exchangeTk({ sessionKey, forceRefresh: attempt > 0, signal, requestId });
+      throwIfDisposed('rmp-api', requestId);
       const url = buildUrl(apiBaseUrl, path, query);
       const headers = {
         authorization: `Bearer ${tk}`,
@@ -373,13 +415,14 @@ export function createRmpClient(options) {
         init.body = JSON.stringify(jsonBody);
       }
 
-      const linked = linkAbortSignals(signal, requestTimeoutMs);
+      const linked = linkAbortSignals([signal, disposeController.signal], requestTimeoutMs);
       init.signal = linked.signal;
       let response;
       try {
         response = await fetchImpl(url, init);
       } catch (err) {
         linked.cleanup();
+        throwIfDisposed('rmp-api', requestId, err);
         if (linked.wasOuterAborted()) {
           throw new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, '请求已被调用方取消', {
             upstream: 'rmp-api',
@@ -405,9 +448,10 @@ export function createRmpClient(options) {
           });
         }
         const text = await response.text();
+        throwIfDisposed('rmp-api', requestId);
 
         if (response.status === 401) {
-          tkCache.delete(sessionKey);
+          invalidateNormalExchange(sessionKey);
           if (attempt === 0) {
             logger?.('workbench.rmp.token_expired_retry', { routeKey, requestId });
             attempt += 1;
