@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
+import { injectPatchConfig } from '../scripts/lib/private-bundle.mjs';
 import { cliLayout } from '../scripts/lib/cli-registration.mjs';
 import { buildBundle } from '../scripts/build-enterprise-bundle.mjs';
 import { ENGINEERING_INSTALL_RECORD_FILE, INSTALL_RECORD_FILE, SUITE_MEMBER_LINKS, locateDsh, runInit, verifyInstalledFoundation } from '../scripts/init-enterprise-plugin.mjs';
@@ -29,9 +30,34 @@ const skip = actualVersion === requiredVersion ? false : `requires DSH_BIN on ${
 const options = { skip, timeout: 90_000 };
 const runtimePatch = fileURLToPath(new URL('../services/forge-desktop/src/foundation-web.patch.yml', import.meta.url));
 const observerPatch = '- insert:\n    - id: probe-foundation\n      name: ./probe-foundation.mjs\n';
+const profileEnterpriseConfig = '.heluo-enterprise-config.json';
+// The `iam` section of a public-mode file with explicit endpoints, so loading needs no network,
+// and a callback path unlike the schema's default: only a plugin that runs with this very
+// section registers it.
+const fileIam = Object.freeze({
+  issuer: 'https://iam.corp.example',
+  authorizationEndpoint: 'https://iam.corp.example/authorize',
+  tokenEndpoint: 'https://iam.corp.example/token',
+  jwksUri: 'https://iam.corp.example/jwks',
+  clientId: 'dsh-desktop',
+  redirectPath: '/from-file/callback',
+});
+const fileDesktop = { presentation: { iamDisplayName: '集团统一认证' } };
+const unifiedFile = (config) => `${JSON.stringify({ schema: 'heluo-enterprise-config/1', config }, null, 2)}\n`;
+
+/** The same tarball with its patch rewritten: a base built for another carrier of its rows' configuration. */
+function variantOf(t, tarball, rewrite) {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-host-variant-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, basename(tarball));
+  writeFileSync(path, writeBundleTarball(readBundleEntries(tarball, { withContent: true }).map(({ path, content, mode }) => ({
+    path, body: path === 'cordis.patch.yml' ? rewrite(content.toString('utf8')) : content, mode: Number.parseInt(mode, 8),
+  }))));
+  return path;
+}
 
 let bundles;
-function setup(t, { installedBase = true, selectedBase = true, installed = consumers, selected = installed, oldBase = false, disabledIam = false, managed = false, disableHmr = false, existingHooks = false, shadowed = false, directInternal = false, hostProbe = true, profile = 'forgeharnessprobe' } = {}) {
+function setup(t, { installedBase = true, selectedBase = true, installed = consumers, selected = installed, oldBase = false, disabledIam = false, managed = false, disableHmr = false, existingHooks = false, shadowed = false, directInternal = false, hostProbe = true, profile = 'forgeharnessprobe', basePatch, profilePatch = '' } = {}) {
   bundles ??= (() => {
     const output = mkdtempSync(join(tmpdir(), 'forge-host-artifacts-'));
     process.on('exit', () => rmSync(output, { recursive: true, force: true }));
@@ -72,7 +98,10 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   run('--profile', profile, ...(profile === 'web' ? [] : ['--from-default-profile', 'web']), '--dump-config');
   const path = join(dir, 'package.json');
   const original = JSON.parse(readFileSync(path, 'utf8'));
-  const withBase = installedBase ? [bundles[oldBase ? 'older-enterprise' : 'forge-enterprise-bundle'].tarball] : [];
+  const currentBase = basePatch === undefined
+    ? bundles['forge-enterprise-bundle'].tarball
+    : variantOf(t, bundles['forge-enterprise-bundle'].tarball, basePatch);
+  const withBase = installedBase ? [oldBase ? bundles['older-enterprise'].tarball : currentBase] : [];
   const initial = [...withBase, ...installed.map((name) => bundles[name].tarball)];
   if (initial.length > 0) run('plugin', '--profile', profile, 'add', ...initial, '--offline', '--ignore-scripts');
   // 成员行按包名解析；安装器把 link 登记在 optionalDependencies，把解析钉在套件自带
@@ -122,6 +151,7 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
     disableHmr && '- id: hmr\n  disabled: true\n',
     disabledIam && '- id: heluo-iam\n  disabled: true\n',
     hostProbe && observerPatch,
+    profilePatch,
   ].filter(Boolean).join('');
   writeFileSync(join(dir, 'cordis.patch.yml'), patch || '[]\n');
   if (hostProbe) writeFileSync(join(dir, 'probe-foundation.mjs'), readFileSync(new URL('./support/forge-enterprise-host.mjs', import.meta.url)));
@@ -151,14 +181,20 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
       writeFileSync(local, makeHook('local'));
     }
   }
+  // What the last boot wrote to stderr, where the Host and the plugins report a failed activation.
+  const output = { stderr: '' };
   return {
     env, dir, root, profile, bundles, manifest,
+    // The profile's own patch layer, as the fixture wrote it.
+    patch: patch || '[]\n',
     dump: () => run('--profile', profile, '--dump-config').stdout,
     // The profile's isolated pnpm env is offline for both commands; only add accepts these flags.
     plugin: (action, ...args) => run('plugin', '--profile', profile, action, ...args, ...(action === 'add' ? ['--offline', '--ignore-scripts'] : [])),
+    output,
     boot(input = {}, ...overlays) {
       env.FORGE_HOST_INPUT = JSON.stringify(input);
-      run('--profile', profile, ...overlays, '--host', '127.0.0.1', '--port', '0', '--no-open');
+      const result = run('--profile', profile, ...overlays, '--host', '127.0.0.1', '--port', '0', '--no-open');
+      output.stderr = result.stderr;
       assert.ok(existsSync(env.FORGE_HOST_RESULT), 'Host probe ran');
       return JSON.parse(readFileSync(env.FORGE_HOST_RESULT, 'utf8'));
     },
@@ -214,6 +250,125 @@ test('native Host publishes the installer network zone record in the network fie
   assert.deepEqual(office.base.network, { zone: 'office', source: 'install', entries, entry: entries.office });
   writeFileSync(join(fx.dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone: 'lab', entries, detectedAt: '2026-12-08T00:00:00.000Z' }));
   assert.deepEqual(fx.boot().before.base.network, { zone: null, source: 'invalid', entries: null, entry: null });
+});
+
+/** The paths a probe asks the Host about, and what each answered. */
+const PROBE_PATHS = [fileIam.redirectPath, '/iam/callback', '/enterprise/callback', '/own/callback', '/probe-not-a-route'];
+const control = '/probe-not-a-route';
+const namedRow = (patch) => injectPatchConfig(patch, 'heluo-iam', { configFrom: 'unified-file' });
+function observe(fx, ...extra) {
+  const { before, routes } = fx.boot({ probePaths: PROBE_PATHS }, ...extra);
+  const status = Object.fromEntries(routes.map(({ path, status }) => [path, status]));
+  // IAM's callback route answers a GET that carries no code with 400; a path nobody registered
+  // gets the Host's own answer for it.
+  const registered = (path) => status[path] === 400;
+  assert.notEqual(status[control], 400, `the control path is not an IAM route (status ${status[control]})`);
+  return { ...before, status, registered };
+}
+const identityKeys = ['contractVersion', 'network', 'packageName', 'profile', 'version'];
+
+test('native Host: IAM runs with the unified file when its row names it, refuses without it, and a profile row that names it again overrides field by field', options, (t) => {
+  const fx = setup(t, { installed: [], selected: [], basePatch: namedRow });
+  const file = join(fx.dir, profileEnterpriseConfig);
+  const write = (text) => writeFileSync(file, text);
+  // A row of the profile's own patch layer, above the base's.
+  const profileRow = (config) => writeFileSync(join(fx.dir, 'cordis.patch.yml'), `${fx.patch}- id: heluo-iam\n  config:\n${config}`);
+
+  // The row names the file, so the file is required. Without it IAM refuses to load, and the
+  // base, which waits for IAM, publishes nothing: no silent fall-back to the public defaults.
+  const missing = observe(fx);
+  assert.equal(missing.base, null);
+  assert.deepEqual(missing.clients, []);
+  assert.deepEqual(missing.iamRow, { configFrom: 'unified-file' });
+  // The Host reports the failure by the error's message alone; the message names the file and the repair.
+  assert.match(fx.output.stderr, /heluo-iam \(@heluo\/forge-core-iam\): IamError: IAM configuration is invalid: config: this profile carries no \.heluo-enterprise-config\.json; rerun the employee installer/u);
+  assert.match(fx.output.stderr, /heluo-enterprise-base \(@heluo\/forge-enterprise-bundle\): pending \(waiting for service: iam\)/u, 'the base waits for IAM and publishes nothing');
+
+  // With the file, IAM runs with its section and the base publishes every namespace as written.
+  write(unifiedFile({ iam: fileIam, desktop: fileDesktop }));
+  const loaded = observe(fx);
+  assert.equal(loaded.base?.contractVersion, 1);
+  assert.deepEqual(Object.keys(loaded.base).sort(), [...identityKeys, 'desktop', 'iam'].sort());
+  assert.deepEqual(loaded.base.iam, fileIam);
+  assert.deepEqual(loaded.base.desktop, fileDesktop);
+  assert.equal(loaded.registered(fileIam.redirectPath), true, 'the callback route sits where the file puts it');
+  assert.equal(loaded.registered('/iam/callback'), false, "the schema's default does not reach it");
+
+  // A profile row replaces the row's configuration wholesale on this Host. One that names the
+  // file again overrides field by field, and what it spells out wins.
+  profileRow('    configFrom: unified-file\n    redirectPath: /enterprise/callback\n');
+  const overridden = observe(fx);
+  assert.deepEqual(overridden.iamRow, { configFrom: 'unified-file', redirectPath: '/enterprise/callback' });
+  assert.equal(overridden.registered('/enterprise/callback'), true);
+  assert.equal(overridden.registered(fileIam.redirectPath), false);
+  assert.deepEqual(overridden.base.iam, fileIam, 'the base publishes the file, not the row');
+  // One that leaves the marker out turns the row back into the only source there is.
+  profileRow('    redirectPath: /own/callback\n');
+  const rowOnly = observe(fx);
+  assert.deepEqual(rowOnly.iamRow, { redirectPath: '/own/callback' });
+  assert.equal(rowOnly.registered('/own/callback'), true);
+  assert.equal(rowOnly.registered(fileIam.redirectPath), false);
+  assert.deepEqual(rowOnly.base.iam, fileIam, 'what the base publishes still follows the file');
+  writeFileSync(join(fx.dir, 'cordis.patch.yml'), fx.patch);
+
+  // A file IAM cannot run with refuses for the same reason as a missing one.
+  for (const [text, of, reason] of [
+    ['{not json', 'not well-formed', `config: this profile's ${profileEnterpriseConfig} cannot be trusted (invalid); rerun the employee installer`],
+    [unifiedFile({ desktop: fileDesktop }), 'without an iam section', `config: ${profileEnterpriseConfig} carries no iam section; rerun the employee installer`],
+    [unifiedFile({ iam: { ...fileIam, authMode: 'confidential' } }), 'whose iam section does not validate', 'authMode: confidential authentication requires an explicit method and reference'],
+    [unifiedFile({ iam: { ...fileIam, scopes: ['profile'] } }), 'whose iam section does not validate', 'scopes: scopes must include openid'],
+    [unifiedFile({ iam: { ...fileIam, redirectPath: 'callback' } }), 'whose iam section does not validate', 'redirectPath: redirectPath must start with /'],
+  ]) {
+    write(text);
+    const refused = observe(fx);
+    assert.equal(refused.base, null, `a file ${of}`);
+    assert.deepEqual(refused.clients, [], `a file ${of}`);
+    // The reason reaches the console, carried by the message the Host reports.
+    assert.ok(fx.output.stderr.includes(`IamError: IAM configuration is invalid: ${reason}`), `a file ${of}: ${fx.output.stderr}`);
+  }
+});
+
+test('native Host: a row that does not name the file leaves IAM on its row, and the base publishes the file as it is, or nothing from one it cannot trust', options, (t) => {
+  const fx = setup(t);
+  const file = join(fx.dir, profileEnterpriseConfig);
+  const write = (text) => writeFileSync(file, text);
+
+  // The public edition's row carries no marker: IAM never reads the file, however it is configured.
+  write(unifiedFile({ iam: fileIam, desktop: fileDesktop }));
+  const row = observe(fx);
+  assert.equal(row.base?.contractVersion, 1);
+  assert.deepEqual(Object.keys(row.base).sort(), [...identityKeys, 'desktop', 'iam'].sort());
+  assert.deepEqual(row.base.iam, fileIam);
+  assert.deepEqual(row.base.desktop, fileDesktop);
+  assert.equal(row.registered('/iam/callback'), true, "IAM runs on its row's defaults");
+  assert.equal(row.registered(fileIam.redirectPath), false);
+
+  assert.doesNotMatch(fx.output.stderr, /ENTERPRISE_CONFIG_INVALID/u, 'a file the base can trust is not reported');
+
+  // The installer's section is not a namespace and is never published.
+  write(unifiedFile({ iam: fileIam }, { networkZones: { dev: 'http://devops.corp.example' } }));
+  const withInstall = observe(fx);
+  assert.deepEqual(Object.keys(withInstall.base).sort(), [...identityKeys, 'iam'].sort());
+
+  // A file that cannot be trusted withholds every namespace; the identity fields and the
+  // network zone stay, and the base says so on the console: the Host prints no plugin log
+  // record while it starts.
+  for (const [text, reason] of [
+    ['{not json', 'invalid'],
+    [JSON.stringify({ schema: 'heluo-enterprise-config/2', config: { iam: fileIam } }), 'schema'],
+    [unifiedFile({ iam: 'not a namespace' }), 'invalid'],
+    [unifiedFile({ Desktop: fileDesktop }), 'namespace'],
+  ]) {
+    write(text);
+    const untrusted = observe(fx);
+    assert.equal(untrusted.base?.contractVersion, 1, text.slice(0, 50));
+    assert.deepEqual(Object.keys(untrusted.base).sort(), identityKeys, text.slice(0, 50));
+    // (The bare callback the route probe sends is refused and reported by IAM on the same console.)
+    assert.ok(fx.output.stderr.includes(`forge-enterprise-base: ENTERPRISE_CONFIG_INVALID: ${profileEnterpriseConfig} in the profile is not well-formed (${reason}); no namespace is published`), `${text.slice(0, 50)}: ${fx.output.stderr}`);
+  }
+  rmSync(file);
+  assert.deepEqual(Object.keys(observe(fx).base).sort(), identityKeys);
+  assert.doesNotMatch(fx.output.stderr, /ENTERPRISE_CONFIG_INVALID/u);
 });
 
 test('one current base gates every downstream, deduplicates suite members, and withdraws on live dependency loss', options, (t) => {

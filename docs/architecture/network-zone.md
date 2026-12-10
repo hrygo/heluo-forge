@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-008 |
 | 文档名称 | 安装期网络区域判定与消费机制 |
-| 版本 | V0.3.0 |
+| 版本 | V0.3.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -228,7 +228,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 ### 5.4 底座对象 `forgeEnterpriseBase` 的 `network` 字段
 
-企业底座的 `heluo-enterprise-base` 行在装配时读取区域记录，放进 `forgeEnterpriseBase` 的 `network` 字段。`forgeEnterpriseBase` 是底座面向下游的唯一对象：装配门要的就是它，四个身份字段（`contractVersion`、`packageName`、`version`、`profile`）供下游核对底座是否就绪，`network` 是区域结论的唯一出口。
+企业底座的 `heluo-enterprise-base` 行在装配时读取区域记录，放进 `forgeEnterpriseBase` 的 `network` 字段。`forgeEnterpriseBase` 是底座面向下游的唯一对象：装配门要的就是它，四个身份字段（`contractVersion`、`packageName`、`version`、`profile`）供下游核对底座是否就绪，`network` 是区域结论的唯一出口。profile 里有统一配置文件时，对象上另有文件的每个命名空间；它们与区域判定无关，见[企业配置声明与读取机制 §7.2](enterprise-config.md#72-底座对象与读取次序)。
 
 | `network` 的字段 | 取值 | 含义 |
 |---|---|---|
@@ -302,7 +302,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 | 声明的区域不含结论时，对应扩展不写入 | 同上 |
 | 两个键同时给出才写判定规则，只接受 origin；声明了区域而包内没有规则时构建失败，适用区域写入清单 | `tests/build-employee-package.test.mjs`、`tests/env-contract.test.mjs` |
 | 四个桌面目标都暂存可选扩展 | `tests/stage-desktop-payload.test.mjs` |
-| 挂载时底座对象只含四个身份字段和 `network`，`network` 带当前区域的 `entry`；装配门不通过时不登记 | `packages/forge-enterprise-bundle/test/base.test.mjs` |
+| 挂载时底座对象带四个身份字段和 `network`，`network` 带当前区域的 `entry`；没有统一配置文件时对象只有这几项；装配门不通过时不登记 | `packages/forge-enterprise-bundle/test/base.test.mjs` |
 | 记录缺失、有效、不可信三种读取结果 | `packages/forge-enterprise-bundle/test/network.test.mjs` |
 | 已配置的地址原样保留，底座晚到时接上区域入口，撤回时回退 | `packages/forge-plugin-devops/test/config.test.mjs`、`packages/forge-plugin-devops/test/wiring.test.mjs`、`packages/forge-plugin-devops-workbench/test/network-zone.test.mjs` |
 | 安装器以 `NETWORK_ZONE_UNDETERMINED` 退出后，桌面壳提供选择并把选择转成 `--network-zone` | `services/forge-desktop/test/shell-first-run.test.mjs` |

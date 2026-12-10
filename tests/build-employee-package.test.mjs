@@ -61,6 +61,18 @@ function setEnterpriseConfig(directory, file) {
   writeFileSync(sums, `${lines.join('\n')}\n`);
 }
 
+/**
+ * Every IAM value of the fixture, the client secret included. Each is unlike anything a
+ * manifest or a source file could hold for its own reasons, so "the value is absent" is a
+ * real statement; the one scope left out is the standard `openid`, a word of the plugin's own source.
+ */
+const IAM_VALUES = [
+  VALUES.HELUO_IAM_DISCOVERY_URL, VALUES.HELUO_IAM_REVOCATION_ENDPOINT, VALUES.HELUO_IAM_CLIENT_ID,
+  ...VALUES.HELUO_IAM_SCOPES.split(' ').filter((scope) => scope !== 'openid'),
+  VALUES.HELUO_IAM_MANAGED_MODELS_BASE_URL, VALUES.HELUO_IAM_DEFAULT_PROVIDER, VALUES.HELUO_IAM_CLIENT_SECRET_REF,
+  VALUES.HELUO_IAM_CLIENT_SECRET,
+];
+
 /** The four files the unified configuration file replaces: a package never carries one again. */
 const RETIRED_SIDECARS = ['desktop-update.json', 'desktop-iam.json', 'desktop-presentation.json', 'network-zones.json'];
 
@@ -701,22 +713,27 @@ test('the package is complete, self-verifying and carries the configuration wher
     ],
   );
 
-  // Non-secret settings live in the patch layer of the private tarball; the
-  // maker-side HTTP switch becomes the plugin's confidential-client switch.
+  // The private tarball carries no enterprise value at all. Its IAM row keeps the public,
+  // configuration-neutral layer and adds one line: the name of the carrier of the IAM
+  // configuration, the package's unified configuration file (CORP-DSH-ARCH-009 §7.1).
+  // The marker makes that file required where the plugin loads.
   const entries = readBundleEntries(join(output, manifest.packages[0].file), { withContent: true });
   assert.equal(entries.find(({ path }) => path === 'node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs').sha256, manifest.cli.entrySha256);
   const patch = entries.find((entry) => entry.path === 'cordis.patch.yml').content.toString('utf8');
-  assert.ok(patch.includes(VALUES.HELUO_IAM_DISCOVERY_URL));
-  assert.match(patch, /allowInsecureClientAuthHttp: true/);
-  assert.doesNotMatch(patch, /allowInsecureHttp:/);
-  // The client secret does not: it travels as a 0600 file for first-run provisioning.
-  assert.equal(patch.includes(VALUES.HELUO_IAM_CLIENT_SECRET), false);
-  assert.equal(patch.includes(VALUES.HELUO_NACOS_PASSWORD), false);
+  assert.match(patch, /- id: heluo-iam\n\s+name: '@heluo\/forge-core-iam'\n\s+config:\n\s+configFrom: "unified-file"\n/u);
+  assert.doesNotMatch(patch, /authMode:|clientId:|discoveryUrl:|allowInsecureClientAuthHttp:|allowInsecureHttp:/u);
+  // Not in the patch and not in any other file of the tarball: no free-form value, no secret.
+  for (const entry of entries) {
+    for (const value of IAM_VALUES) {
+      assert.equal(entry.content.includes(Buffer.from(value)), false, `${entry.path} carries a configuration value`);
+    }
+  }
   assert.doesNotMatch(patch, /heluo-skills-manager|nacos:/);
 
   // The unified configuration file is the one carrier of the non-secret values. Its IAM
-  // section is the very object the patch row carries, in its run-time shape: every string
-  // of it is in the patch, the maker-side switch is not in it, and no secret is either.
+  // section is the object the plugin's row used to carry, in its run-time shape: the
+  // maker-side HTTP switch has become the plugin's confidential-client switch, and no
+  // secret is in it.
   const unified = enterpriseConfigOf(output);
   // An ordinary package file, readable like the rest of the package: the installer makes the private copy.
   assert.notEqual(statSync(join(output, ENTERPRISE_CONFIG_FILE)).mode & 0o044, 0, 'a root-owned deb payload must stay readable by the account that runs the shell');
@@ -725,11 +742,14 @@ test('the package is complete, self-verifying and carries the configuration wher
   const { allowInsecureHttp, ...runtimeIam } = resolveEmployeeConfig({ env: VALUES }).iam;
   if (runtimeIam.authMode === 'confidential' && allowInsecureHttp === true) runtimeIam.allowInsecureClientAuthHttp = true;
   assert.deepEqual(unified.config.iam, runtimeIam);
-  for (const [field, value] of Object.entries(unified.config.iam)) {
-    if (typeof value === 'string') assert.ok(patch.includes(value), `${field} is in the patch row as well`);
-  }
+  assert.equal(unified.config.iam.allowInsecureClientAuthHttp, true);
   assert.equal(Object.hasOwn(unified.config.iam, 'allowInsecureHttp'), false);
+  assert.equal(Object.hasOwn(unified.config.iam, 'configFrom'), false, 'the marker belongs to the row, not to the file');
   const unifiedText = readFileSync(join(output, ENTERPRISE_CONFIG_FILE), 'utf8');
+  // Every IAM value the build received is in the file, and only there.
+  for (const value of IAM_VALUES.filter((item) => item !== VALUES.HELUO_IAM_CLIENT_SECRET)) {
+    assert.ok(unifiedText.includes(value), 'the unified configuration file carries every IAM value');
+  }
   for (const secret of [VALUES.HELUO_IAM_CLIENT_SECRET, VALUES.HELUO_NACOS_PASSWORD]) assert.equal(unifiedText.includes(secret), false);
   // The shell and the installer read the same file and find nothing configured for them here.
   assert.deepEqual(readDesktopPresentation(output), { iamDisplayName: null });

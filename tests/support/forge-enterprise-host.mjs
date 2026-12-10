@@ -17,6 +17,8 @@ function snapshot(ctx) {
   const audit = policies.find(({ options }) => options.id === 'heluo-policy')?.options.config?.audit;
   return {
     base: ctx.get(base) ?? null,
+    // The IAM row as the patch layers left it.
+    iamRow: entries.find(({ options }) => options.id === 'heluo-iam')?.options.config ?? null,
     protection: ctx.get('forgeManagedProtection') ?? null,
     hmr: ctx.get('hmr') != null,
     policyRows: policies.length,
@@ -41,6 +43,18 @@ export function apply(ctx) {
       if (input.waitForReady) {
         result.credentialsMounted = Boolean(root.get('credentials'));
         result.iamSignedIn = root.get('iam')?.getSession().signedIn ?? null;
+      }
+      if (input.probePaths) {
+        // What the Host itself answers to a GET on each path: IAM's callback route answers a
+        // request that carries no code with 400, a path nobody registered gets the Host's own
+        // answer for it.
+        const origin = root.get('webServer').getOrigin();
+        result.routes = [];
+        for (const path of input.probePaths) {
+          const response = await fetch(`${origin}${path}`);
+          await response.arrayBuffer();
+          result.routes.push({ path, status: response.status });
+        }
       }
       if (input.moveStoreAlias) {
         const { alias, next } = input.moveStoreAlias;

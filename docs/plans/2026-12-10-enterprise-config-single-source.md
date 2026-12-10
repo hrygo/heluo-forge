@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-043 |
 | 文档名称 | 企业配置单一声明与统一载体实施方案 |
-| 版本 | V0.4 |
+| 版本 | V0.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -30,7 +30,7 @@
 |---|---|---|
 | 声明收拢为一个文件，Nacos 的 5 个键一并登记；工作流映射块由声明生成 | 已实现，草稿 PR 待审 | 1 |
 | 出包写统一配置文件；安装器、桌面壳与站点包改读它；四个侧车文件删除 | 已实现，草稿 PR 待审；目标机未验 | 2 |
-| IAM 与底座改读统一配置文件；底座按命名空间公布；CI 取值不再写进补丁行 | 未交付 | 3 |
+| IAM 与底座改读统一配置文件；底座按命名空间公布；IAM 的 CI 取值不再写进补丁行 | 已实现，草稿 PR 待审；目标机未验 | 3 |
 | 密钥清单贯通安装器与凭据库；IAM 客户端密钥的流程并入 | 未交付 | 4 |
 | 小原的键展平为 10 个标量；令牌走密钥清单 | 未交付 | 5 |
 
@@ -280,7 +280,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 | 路径 | 变化 |
 |---|---|
 | `scripts/build-employee-package.mjs` | `buildEmployeePackage` 写统一配置文件，停止写四个侧车文件；`addDesktopExtensions` 对区域规则的存在性检查改看统一配置文件 |
-| `scripts/lib/private-bundle.mjs` | 员工构建不再向 `heluo-iam` 与 `heluo-xiaoyuan` 行注入 CI 取值；`injectPatchConfig` 留给历史组合包，独立制包器的退役见 #901 |
+| `scripts/lib/private-bundle.mjs` | 员工构建不再向 `heluo-iam` 行注入 CI 取值，`heluo-xiaoyuan` 行随步骤 5；`injectPatchConfig` 留给历史组合包，独立制包器的退役见 #901 |
 | `scripts/init-enterprise-plugin.mjs` | 读包内的统一配置文件并复制到 profile；`readNetworkZoneRules` 改读 `install.networkZones`；`provisionClientSecret` 扩为按清单逐条处理；各条安装分支都调用 |
 | `services/forge-desktop/src/first-run.mjs` | `readDesktopIamPolicy` 与 `readDesktopPresentation` 改读统一配置文件；`inspectEmployeePackage` 的必需覆盖项随之调整 |
 | `services/forge-desktop/src/updater.mjs` | `readUpdateConfig` 改读统一配置文件 |
@@ -292,8 +292,10 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 
 | 路径 | 变化 |
 |---|---|
-| `packages/forge-core-iam/src/index.mjs`、`config.mjs` | 注入 `profileContext`；读统一配置文件的 `iam` 段并与行配置深合并 |
-| `packages/forge-enterprise-bundle/src/base.mjs` 与新增的解析模块 | 读统一配置文件，结构校验后公布各命名空间 |
+| `packages/forge-core-iam/src/index.mjs`、`config.mjs` | 注入 `profileContext`；读统一配置文件的 `iam` 段，以原始行配置为覆盖层深合并；新增受校验字段 `configFrom` |
+| `packages/forge-core-iam/src/enterprise-config-file.mjs` | 新增：运行期唯一的读取与解析入口，经子路径 `@heluo/forge-core-iam/enterprise-config` 导出 |
+| `packages/forge-enterprise-bundle/src/namespaces.mjs`、`base.mjs` | 从 IAM 的入口读统一配置文件，结构校验后公布各命名空间并深冻结 |
+| `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs` | `iamConfigCarrier`：员工构建指明 IAM 行以统一配置文件为载体，行里只留 `configFrom`；默认仍是补丁行 |
 | `packages/forge-core-iam/bin/heluo-forge.mjs` 与凭据存储包的导出 | 新增 `credential set` |
 | `packages/forge-plugin-xiaoyuan/src/index.mjs`、`config.mjs`、`deployment-environments.mjs`、`store.mjs` | 连接信息改读 `forgeEnterpriseBase.xiaoyuan`；令牌按引用读；删除 `private-environments.json` 与启动时的写入 |
 
@@ -371,15 +373,28 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 
 目标是 D4。
 
-- [ ] IAM 注入 `profileContext`，读统一配置文件并与行配置深合并；详细设计写进 IAM 设计 §5.1。
-- [ ] 底座读同一份文件，结构校验后公布各命名空间。
-- [ ] 员工构建停止向 `heluo-iam` 与 `heluo-xiaoyuan` 行注入 CI 取值。
-- [ ] 用例：底座公布全部命名空间并深冻结；保留名与不合法的文件；文件不存在时与现在一致；IAM 的合并次序；带统一配置文件的宿主装配。
-- [ ] 文档按 §6.4 更新。
+- [x] IAM 注入 `profileContext`，读统一配置文件并与行配置深合并；详细设计写进 IAM 设计 §5.1。
+- [x] 底座读同一份文件，结构校验后公布各命名空间。
+- [x] 员工构建停止向 `heluo-iam` 行注入 CI 取值。
+- [ ] 员工构建停止向 `heluo-xiaoyuan` 行注入 CI 取值。随步骤 5，见下面的记录。
+- [x] 用例：底座公布全部命名空间并深冻结；保留名与不合法的文件；文件不存在时与现在一致；IAM 的合并次序；带统一配置文件的宿主装配。
+- [x] 文档按 §6.4 更新。
 
-验证：`pnpm check`；`node --test packages/forge-enterprise-bundle/test/*.test.mjs packages/forge-core-iam/test/*.test.mjs`；`node scripts/run-ci-platform.mjs --suite macos-arm64`；按 `verify-app-regressions` 技能复测首次企业登录。
+记录：实现叠在步骤 2 的分支 `feat/enterprise-config-carrier` 上，草稿 PR 以它为基线（见 §11 的 #784 一行）。与原设想不同之处：
 
-回退：整步回退。行注入随回退恢复；profile 里的统一配置文件没有读取方。
+- IAM 的行带一个标记。IAM 的校验器对缺省的配置给出公版默认值；取值搬出补丁行以后，文件缺失会让一台员工终端静默变成公版模式。员工包的 IAM 行因此只写 `configFrom: "unified-file"`。它是 IAM 配置里一个受校验的字段，使文件成为必需：没有文件，或文件没有 `iam` 段，IAM 以 `IAM_CONFIG_INVALID` 拒绝加载。公版与独立制包器的包不带这个字段，IAM 不读文件。
+- 覆盖层是原始行配置，不是 `apply` 的入参。在锁定的宿主上核对：宿主先用插件的 schema 校验行，再把填好了默认值的归一化结果交给 `apply`；拿它盖在文件上，文件里的取值被逐个换成默认值（回调路径回到 `/iam/callback`，认证模式回到 `public`）。离线用例起初把原始行直接传给 `apply`，看不到这一点；用例已改为按宿主的做法挂载。
+- 运行期只有 IAM 一个读取方。原设想由底座新增一个解析模块；实际读取与解析在 IAM 包里，经子路径导出，底座从它导入。底座公布任何内容之前都要等 IAM 就绪，再声明一次文件只会多一处要同步的结构。文件的结构仍在构建脚本、桌面壳、安装器与运行期各声明一份，由契约用例核对一致。
+- profile 级行整段替换。核对确认 §5.3 依赖的次序：后一层补丁给已有的行写 `config` 时，不与包内补丁合并。对 IAM 的后果是 profile 级补丁覆盖字段时须重写 `configFrom`；漏写时这一行成为唯一的来源。这是宿主的现行行为，不在本步改动。
+- 小原行的注入留到步骤 5。小原插件在本步之后仍只读行配置，停掉注入会让它失去配置；上面第三项因此拆成两半。
+- 拒绝加载的原因写进消息。宿主对未激活的条目只报告错误的消息，启动期间不输出插件的 `ctx.logger` 记录；首版把原因写进日志，在真实宿主上看不到。IAM 的消息现在逐项列出字段与固定的原因，文件缺失时带一句重新运行员工安装器；底座的 `ENTERPRISE_CONFIG_INVALID` 写在控制台上。
+- 员工构建经 `iamConfigCarrier` 指明载体。`buildPrivateTarball` 多一个参数，默认仍是补丁行，独立制包器与历史组合包的行为不变（#901）。
+- IAM 静态注入 `profileContext`，激活因此依赖宿主提供它。锁定的 DSH 在启动时提供，宿主装配用例覆盖这一点；仓库里在裸 cordis `Context` 上挂载 IAM 的一条跨包契约用例（`tests/skills-manager-iam.test.mjs`）随之补上这个服务。
+- 两个运行期模块不叫 `enterprise-config.mjs`。仓库有一条守卫：运行时源码里不得出现这个文件名，用来防止导入同名的声明文件。IAM 的读取入口因此叫 `enterprise-config-file.mjs`，底座的叫 `namespaces.mjs`；子路径导出名 `@heluo/forge-core-iam/enterprise-config` 不变。
+
+验证：`pnpm check` 通过，数字见 §12。`tests/forge-enterprise-host.test.mjs` 新增两条，在锁定的 DSH `0.2.2-rc.5` 的隔离 Host 上实跑，数字见 §12；CI 以必需检查运行同一个文件。变异 15 处全部被报出，见 §12。按 `verify-app-regressions` 技能复测首次企业登录尚未进行，真实员工包与企业 IAM 未实测。
+
+回退：整步回退。IAM 行的注入随回退恢复；profile 里的统一配置文件没有读取方。
 
 ### 7.4 步骤 4：密钥清单
 
@@ -430,14 +445,14 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 仓库维护者 | `pnpm check` | 声明里出现重名的键、没有引用的密钥或没有说明的键 | 声明加载失败 | 已由离线用例覆盖（步骤 1） |
 | 管理员 | `node scripts/env-contract.mjs report` | 对照 `release-bundle` 环境里已保存的 Secret 与 Variable 的名字 | 清单上的键都已保存，环境里没有清单之外的 `HELUO_` 键 | 报告的输出已由离线用例覆盖（步骤 1）；环境一侧待管理员核对 |
 | 发布工程师 | 本地制包演练 | 查看出包目录 | 有 `enterprise-config.json`，没有四个侧车文件 | 已由离线用例覆盖（步骤 2）；目标机待验 |
-| 开发者 | 开发机 | 在 profile 根目录放一份合成取值的统一配置文件后启动 Host | 底座对象带出各命名空间；IAM 的生效配置与之相同 | 随步骤 3 |
+| 开发者 | 开发机 | 给 `heluo-iam` 行写 `configFrom: "unified-file"`，在 profile 根目录放一份合成取值的统一配置文件后启动 Host | 底座对象带出各命名空间；IAM 的回调路由与配置取自文件，不被默认值盖掉 | 已由离线用例与锁定宿主上的宿主装配用例覆盖（步骤 3） |
 | 发布工程师 | 本地制包演练 | 在密钥键里放入合成取值后出包 | 该取值的字节不出现在统一配置文件、补丁与 tarball 中 | 随步骤 4 |
 | 普通员工 | 全新终端安装 | 检查 profile 与安装目录 | profile 根目录有统一配置文件；安装目录里没有密钥文件 | 待目标机 |
 | 普通员工 | 首次启动 | 打开登录页并登录 | 平台名称、允许的内网地址与更新配置与 CI 给出的一致；登录成功 | 待目标机 |
 | 普通员工 | 升级安装 | 用旧版安装后装新版 | IAM 登录可用；小原两个环境可用；区域记录按新规则重新判定 | 待目标机 |
 | 管理员 | Linux DEB | 安装不带密钥的包后预置 | 按清单列出的引用逐个预置后功能可用 | 待目标机 |
 
-前三行已随步骤 1 由离线用例覆盖。保留的命名空间名由底座的结构校验拦截，随步骤 3 验证。标「待目标机」的各项按 `verify-app-regressions` 技能在 Windows、macOS 与 Linux 上取证。
+前三行与开发者一行已由离线用例覆盖，后者另有锁定宿主上的宿主装配用例。保留的命名空间名由底座的结构校验拦截，已随步骤 3 由用例验证。标「待目标机」的各项按 `verify-app-regressions` 技能在 Windows、macOS 与 Linux 上取证。
 
 ## 10. 开工前须裁定的选择
 
@@ -450,7 +465,7 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 
 | 项 | 影响 | 处置 |
 |---|---|---|
-| IAM 的启动方式要改 | IAM 是核心身份插件，底座要等它就绪 | 读取方式写进详细设计；合并次序、宿主装配与 macOS 平台 CI 覆盖；步骤 2 与 3 连续合入 |
+| IAM 的启动方式要改 | IAM 是核心身份插件，底座要等它就绪 | 已按此落地：IAM 多注入宿主启动时就提供的 `profileContext`，其余不变；读取方式写进详细设计，合并次序、宿主装配与 macOS 平台套件有用例，见 §12。步骤 2 与 3 连续合入 |
 | #784 尚未合入 | 本文的步骤以它合入后的 `main` 为基线 | 它已于 2026-12-10 对齐到 `main` 的 `d2e22990`：#857 新增的伴随包 npm 源是内网地址，按规范改为环境 Secret，在声明中登记为构建自身的私有输入。合入前，实现叠在它的分支上：步骤 1 的草稿 PR 以 `feat/ci-env-private-config` 为基线，#784 合入后改基到 `main`。步骤 2 起同样叠在前一步的分支上，§7 所说的“基于前一步合入后的 `main`”在 #784 与 #898 合入后兑现：届时各分支依次本地变基，不用网页端的更新分支 |
 | 壳与包版本不一致 | 应用内更新后若两者不同版，读不到统一配置文件 | 按未配置处理，不回落旧文件；在目标机确认应用内更新同时替换两者 |
 | 底座不对照声明校验 | profile 里的文件被改动后会公布任意命名空间 | 与 profile 级补丁是同一个信任边界；IAM 校验自己那一段；安装器复制前核对摘要 |
@@ -458,7 +473,7 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 生成物改写带 `contents: write` 的工作流 | 该工作流的映射形态受检查器约束 | 生成块保持整行映射，映射集合不变；用例与对真实文件的变异覆盖手改与块外引用，见 §12 |
 | 独立制包器与本机文件入口仍在仓库里 | 与「取值只经 CI」并存的第二条制包路径，靠文档与用例约束，不靠代码隔离 | 退役的范围、风险与待裁定见 #901；裁定前统一构建的工作流只带 `--config-from-env`，由用例断言 |
 | 发布工作流未实跑 | 生成的映射块只有离线用例证明 | 首次出包时核对回执列出的键名 |
-| 宿主合并多层补丁的顺序未在上游源码核对 | 行配置覆盖统一配置文件的次序依赖它 | 实机验证时补充证据 |
+| 宿主合并多层补丁的顺序 | 行配置覆盖统一配置文件的次序依赖它 | 已核对：2026-12-11 对照 cordis `4.1.0` 与 `dsh-app-boot` 的源码，并在锁定的 DSH `0.2.2-rc.5` 上实测。后一层补丁整段替换行配置；交给 `apply` 的是填好默认值的归一化结果，原始行在 `ctx.fiber.rawConfig`。步骤 3 的设计据此修正，见 §7.3 的记录 |
 | 已投放终端的现状未核验 | 旧版包与新壳的混用窗口不确定 | 随步骤 2 的目标机验收取证 |
 
 ## 12. 证据
@@ -474,3 +489,8 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 退役一个键 | 从声明里删去一个已映射的键，不重新生成 | `check:repo` 报工作流引用了清单之外的 Secret，并指出映射块的差异所在行 |
 | 步骤 2 全量 | `pnpm check`，步骤 2 的工作树 | 7605 条用例：7565 通过、40 跳过、0 失败；静态检查全部通过，其中 `check:docs` 核对 298 个文件、123 份受控文档；全程 85 秒 |
 | 步骤 2 的变异 | 逐个改动安装器 4 处、构建 3 处、桌面壳 4 处、站点包 2 处、安装器解析器 1 处，共 14 处，每处运行对应的用例文件，随后按 SHA-256 核对还原 | 14 处全部被报出，文件逐字节还原。第一轮有一处没有用例覆盖：换回不带统一配置文件的包重装时，profile 里的旧副本没有被清掉；补上对应用例后复测报出。暴露的缺陷见 §7.2 的记录 |
+| 步骤 3 的宿主装配 | DSH `0.2.2-rc.5` 按 CI 的方式从 `registry.npmjs.org` 装在临时目录；`DSH_HOST_PROBE_REQUIRED=1 node --test tests/host-probe.test.mjs tests/forge-enterprise-host.test.mjs` | 37 条：35 通过、2 失败。失败的两条需要 Go（`spawnSync go ENOENT`），本机未装，与改动无关；新增两条用例之前，同一套件是 35 条中 33 通过、同样两条失败。两条新用例核对文件缺失时拒绝加载、文件就位时按文件运行、profile 级行整段替换、文件不可信时不公布命名空间，以及原因到达控制台 |
+| 宿主对行配置的处理 | 上一行安装里的 cordis `4.1.0` 与 `dsh-app-boot` 源码，加一个最小探针 | 后一层补丁整段替换行配置；`apply` 收到填好默认值的归一化结果；`ctx.fiber.rawConfig` 是原始行；`profileContext` 由宿主在启动时提供；启动期间插件的 `ctx.logger` 记录不进控制台，未激活的条目只报告错误的消息 |
+| 步骤 3 的变异 | 逐个改动 IAM 入口 5 处、IAM 校验器 1 处、IAM 解析 3 处、底座 3 处、构建与交付 3 处，共 15 处，每处运行对应的用例文件，随后按 SHA-256 核对还原；其中 2 处另跑两条宿主装配用例 | 15 处全部被报出，文件逐字节还原。暴露的缺陷见 §7.3 的记录：合并时误用归一化入参，离线用例原先发现不了 |
+| 步骤 3 的平台套件 | `node scripts/run-ci-platform.mjs --suite macos-arm64`，macOS arm64、Node `v24.21.0` | 通过：9 条用例全部通过，0 条因能力跳过，0 条失败；随后对已安装的凭据包做合成 SQLite 往返（轮换与备份）通过。运行前后工作树的 `git status --short` 相同 |
+| 步骤 3 全量 | `pnpm check`，步骤 3 的工作树 | 7619 条用例：7577 通过、42 跳过、0 失败；静态检查全部通过，其中 `check:docs` 核对 298 个文件、123 份受控文档；全程 86 秒。比步骤 2 多出的 2 条跳过是两条新的宿主装配用例：`pnpm check` 不带 `DSH_BIN`，它们在 CI 的宿主探针一步运行 |
