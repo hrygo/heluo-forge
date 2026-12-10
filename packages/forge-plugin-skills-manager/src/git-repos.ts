@@ -205,6 +205,8 @@ interface RunGitOptions {
   quota?: { dir: string; limit: number };
   signal?: AbortSignal;
   allowFileProtocol?: boolean;
+  /** 测试接缝：替换进程启动函数，用于确定性地驱动启动失败。 */
+  launchProcess?: typeof spawn;
 }
 
 export type GitCommandRunner = (args: string[], cwd: string, options: RunGitOptions) => Promise<{ stdout: string; stderr: string }>;
@@ -235,7 +237,8 @@ export function defaultGitRunner(args: string[], cwd: string, options: RunGitOpt
       "-c", "http.lowSpeedTime=30",
       ...args,
     ];
-    const child = spawn(options.gitBinary, hardenedArgs, {
+    const launch = options.launchProcess ?? spawn;
+    const child = launch(options.gitBinary, hardenedArgs, {
       cwd,
       shell: false,
       windowsHide: true,
@@ -256,6 +259,7 @@ export function defaultGitRunner(args: string[], cwd: string, options: RunGitOpt
     let stderr = "";
     let killed = false;
     let aborted = false;
+    let spawnFailed = false;
     let settled = false;
     let childClosed = false;
     let treeKilled = false;
@@ -365,6 +369,10 @@ export function defaultGitRunner(args: string[], cwd: string, options: RunGitOpt
 
     child.on("error", (err: NodeJS.ErrnoException) => {
       childClosed = true;
+      // 未启动成功的进程仍会紧跟一个 "close"（code 为负数或 null）。若在此处之外
+      // 结算该关闭事件，会与下方异步的 cwd 判定竞速，把启动失败误报成
+      // error.repo.network。
+      spawnFailed = true;
       if (aborted) {
         maybeFinishAbort();
         return;
@@ -400,6 +408,8 @@ export function defaultGitRunner(args: string[], cwd: string, options: RunGitOpt
         cleanup();
         return;
       }
+      // 失败原因已由 "error" 判定；这次关闭不携带输出，不能覆盖它。
+      if (spawnFailed) return;
       const stdout = Buffer.concat(stdoutChunks).toString("utf8");
       if (code === 0) finishResolve({ stdout, stderr });
       else finishReject(mapGitError(stderr || stdout));

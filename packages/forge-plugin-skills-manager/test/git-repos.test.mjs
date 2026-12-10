@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { promisify } from 'node:util';
 import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -368,6 +369,41 @@ test('second-pass review regressions: sibling stage preservation, missing cwd er
     await assert.rejects(
       () => client.readCachedSkill(committedRepo, { ...alpha, path: 'skills/gone' }, 'skills/gone'),
       (err) => err?.code === 'error.repo.cacheMissing' && err?.statusCode === 409,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// A process that never started emits "error" and then "close". The failed launch
+// is classified from "error", which inspects the cwd asynchronously; a closure
+// that settled first used to report the same spawn failure as error.repo.network.
+// This drives that ordering deterministically: the fake child closes in the turn
+// the error is emitted, long before the cwd inspection can resolve.
+test('a launch that never started keeps its cwd diagnosis when close follows error', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'forge-git-spawn-'));
+  try {
+    const launchProcess = () => {
+      const child = new EventEmitter();
+      child.pid = undefined;
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      queueMicrotask(() => {
+        child.emit('error', Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT', syscall: 'spawn git' }));
+        child.emit('close', -2);
+      });
+      return child;
+    };
+    const options = { timeoutMs: 5_000, gitBinary: 'git', launchProcess };
+    // Missing cwd: the caller must see the 409 state and not a network failure.
+    await assert.rejects(
+      () => defaultGitRunner(['--version'], join(root, 'vanished-cwd'), options),
+      { code: 'error.repo.state' },
+    );
+    // Intact cwd: ENOENT still means the binary is missing.
+    await assert.rejects(
+      () => defaultGitRunner(['--version'], root, options),
+      { code: 'error.repo.noGit' },
     );
   } finally {
     await rm(root, { recursive: true, force: true });

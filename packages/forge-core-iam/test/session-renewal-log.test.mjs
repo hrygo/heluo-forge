@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { once, on } from 'node:events';
-import { appendFile, link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, link, mkdir, mkdtemp, open, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -111,9 +111,14 @@ function logProcess(home, role) {
   };
 }
 
+// Rotation replaces the name while this helper polls it. POSIX reports that
+// window as ENOENT, Windows as EPERM/EBUSY until the last handle closes, so all
+// of them mean "nothing to read yet" rather than a test failure.
+const TRANSIENT_READ_CODES = new Set(['ENOENT', 'EPERM', 'EBUSY', 'EACCES']);
+
 async function readLog(path) {
   return readFile(path, 'utf8').catch((cause) => {
-    if (cause.code === 'ENOENT') return '';
+    if (TRANSIENT_READ_CODES.has(cause.code)) return '';
     throw cause;
   });
 }
@@ -168,10 +173,18 @@ test('oversized legacy active and archived logs are discarded before appending',
   await writeFile(path, legacy);
   await writeFile(`${path}.1`, legacy);
   const log = createSessionRenewalLogger({ home, maxFileBytes: 512 });
+  // A reader that already holds the log must survive the discard: removing the
+  // name would leave it on the old bytes and, on Windows, also refuse new opens.
+  const reader = await open(path, 'r');
   log('renewal-fired', { renewalId: 1 });
-  const current = await waitFor(1);
-  assert.ok(Buffer.byteLength(current) <= 512);
-  assert.deepEqual(parseRows(current).map((row) => row.renewalId), [1]);
+  try {
+    const current = await waitFor(1);
+    assert.ok(Buffer.byteLength(current) <= 512);
+    assert.deepEqual(parseRows(current).map((row) => row.renewalId), [1]);
+    assert.deepEqual(parseRows(await reader.readFile('utf8')).map((row) => row.renewalId), [1]);
+  } finally {
+    await reader.close();
+  }
   assert.deepEqual((await readdir(directory)).sort(), [name, `${name}${lockSuffix}`]);
 });
 
