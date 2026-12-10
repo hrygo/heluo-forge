@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import {
   Config,
+  DEFAULT_EKB_CONFIG,
   DEFAULTS,
   isLoopbackUrl,
   PLACEHOLDER_API_BASE_URL,
@@ -13,6 +14,7 @@ import {
   validateConfig,
 } from '../src/shared/config.mjs';
 import { createRuntimeConfigStore } from '../src/shared/runtime-config.mjs';
+import { createSessionRuntime } from '../src/shared/session-runtime.mjs';
 
 test('config: undefined / null / {} normalize to DEFAULTS (empty apiBaseUrl, pure iam) and carry corp.example placeholder', () => {
   assert.equal(PLACEHOLDER_API_BASE_URL, 'https://dop.corp.example');
@@ -131,4 +133,106 @@ test('isLoopbackUrl distinguishes loopback endpoints from enterprise domains', (
   assert.equal(isLoopbackUrl('https://corp.example'), false);
   assert.equal(isLoopbackUrl(''), false);
   assert.equal(isLoopbackUrl('not-a-url'), false);
+});
+
+test('config & resolveEnvConfig support optional EKB config, built-in functional DEFAULT_EKB_CONFIG, and 3-layer merge', () => {
+  assert.deepEqual(Object.keys(DEFAULTS), ['enabled', 'apiBaseUrl', 'authMode', 'requestTimeoutMs']);
+  assert.equal(DEFAULT_EKB_CONFIG.tenantId, '741322260231425739');
+  assert.equal(DEFAULT_EKB_CONFIG.appId, 'AIH');
+  assert.deepEqual([...DEFAULT_EKB_CONFIG.requirementKbIds], ['782631951489780631']);
+  assert.deepEqual([...DEFAULT_EKB_CONFIG.architectureKbIds], ['794513712233657097']);
+  assert.equal(DEFAULT_EKB_CONFIG.ipPort, '127.0.0.1:80');
+  assert.equal(DEFAULT_EKB_CONFIG.minScore, 0.35);
+  assert.equal(DEFAULT_EKB_CONFIG.userId, '');
+
+  const validEkb = validateConfig({
+    enabled: true,
+    apiBaseUrl: 'https://dop.corp.example',
+    ekb: {
+      tenantId: '700000000000000100',
+      appId: 'AIH-MOCK',
+      userId: 'svc-mock',
+      requirementKbIds: ['700000000000000101'],
+      architectureKbIds: ['700000000000000102'],
+      ipPort: '127.0.0.1:80',
+      minScore: 0.4,
+    },
+  });
+  assert.equal(validEkb.ekb.tenantId, '700000000000000100');
+  assert.deepEqual([...validEkb.ekb.requirementKbIds], ['700000000000000101']);
+  assert.equal(validEkb.ekb.minScore, 0.4);
+
+  // 局部配置仅传部分字段时，未传字段保持空/undefined，不得提前填充默认值掩盖下层覆写
+  const partialCfg = validateConfig({
+    enabled: true,
+    apiBaseUrl: 'https://dop.corp.example',
+    ekb: { userId: 'override-user' },
+  });
+  assert.equal(partialCfg.ekb.userId, 'override-user');
+  assert.equal(partialCfg.ekb.ipPort, '');
+  assert.equal(partialCfg.ekb.minScore, undefined);
+
+  assert.throws(() => validateConfig({ ekb: { requirementKbIds: ['700000000000000100-700000000000000101'] } }), TypeError);
+  assert.throws(() => validateConfig({ ekb: { tenantId: '*' } }), TypeError);
+  assert.throws(() => validateConfig({ ekb: { secretKey: 'leaked' } }), TypeError);
+  assert.throws(() => validateConfig({ ekb: { minScore: 1.5 } }), TypeError);
+
+  const envParsed = resolveEnvConfig({
+    FORGE_DEVOPS_DOP_ENDPOINT: 'https://dop.corp.example',
+    HELUO_EKB_TENANT_ID: '700000000000000100',
+    HELUO_EKB_APP_ID: 'AIH-MOCK',
+    HELUO_EKB_USER_ID: 'svc-mock',
+    HELUO_EKB_REQ_KB_ID: '700000000000000101,700000000000000103',
+    HELUO_EKB_ARCH_KB_ID: '700000000000000102',
+    HELUO_EKB_IP_PORT: '127.0.0.1:8080',
+    HELUO_EKB_MIN_SCORE: '0.5',
+  });
+  assert.equal(envParsed.ekb.tenantId, '700000000000000100');
+  assert.deepEqual([...envParsed.ekb.requirementKbIds], ['700000000000000101', '700000000000000103']);
+  assert.deepEqual([...envParsed.ekb.architectureKbIds], ['700000000000000102']);
+  assert.equal(envParsed.ekb.minScore, 0.5);
+
+  const partialEnv = resolveEnvConfig({
+    FORGE_DEVOPS_DOP_ENDPOINT: 'https://dop.corp.example',
+    HELUO_EKB_MIN_SCORE: '0.6',
+  });
+  assert.equal(partialEnv.ekb.minScore, 0.6);
+  assert.equal(partialEnv.ekb.ipPort, '');
+
+  const emptyEnv = resolveEnvConfig({ FORGE_DEVOPS_DOP_ENDPOINT: 'https://dop.corp.example' });
+  assert.equal(emptyEnv.ekb, null);
+
+  // 三层合并验证：plugin ekb > env ekb > DEFAULT_EKB_CONFIG，并验证 IAM userId 推导
+  const rtDefault = createSessionRuntime({
+    baseConfig: { enabled: true, apiBaseUrl: 'https://dop.corp.example', authMode: 'iam' },
+    envConfig: emptyEnv,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: 'sub-001', loginCode: 'demo-user' } }),
+      getAccessToken: async () => 'tok',
+    }),
+  });
+  assert.deepEqual(rtDefault.ekbConfig, DEFAULT_EKB_CONFIG);
+  assert.equal(rtDefault.resolveEkbUserId(), 'demo-user');
+  rtDefault.dispose();
+
+  const rtMerged = createSessionRuntime({
+    baseConfig: {
+      enabled: true,
+      apiBaseUrl: 'https://dop.corp.example',
+      authMode: 'iam',
+      ekb: { userId: 'plugin-user' },
+    },
+    envConfig: partialEnv,
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: 'sub-001' } }),
+      getAccessToken: async () => 'tok',
+    }),
+  });
+  assert.equal(rtMerged.ekbConfig.tenantId, DEFAULT_EKB_CONFIG.tenantId);
+  assert.equal(rtMerged.ekbConfig.appId, DEFAULT_EKB_CONFIG.appId);
+  assert.equal(rtMerged.ekbConfig.ipPort, DEFAULT_EKB_CONFIG.ipPort);
+  assert.equal(rtMerged.ekbConfig.minScore, 0.6);
+  assert.equal(rtMerged.ekbConfig.userId, 'plugin-user');
+  assert.equal(rtMerged.resolveEkbUserId(), 'plugin-user');
+  rtMerged.dispose();
 });

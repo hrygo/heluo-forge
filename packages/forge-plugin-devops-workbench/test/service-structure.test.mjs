@@ -147,10 +147,17 @@ test('包对外 exports 完整性与一期公开工具/提示词/前端注册契
     'forge_workbench_rmp_doc_search',
     'forge_workbench_rmp_outline_read',
     'forge_workbench_rmp_section_read',
+    'forge_workbench_kb_search',
+    'forge_workbench_requirement_attachments',
+    'forge_workbench_doc_inspect',
+    'forge_workbench_template_fetch',
+    'forge_workbench_doc_render',
+    'forge_workbench_doc_deliver',
     'forge_workbench_todo_summary',
   ]);
 
   assert.deepEqual(PROMPT_ACTION_KEYS, [
+    'req.clarify.start',
     'req.create.one_sentence',
     'req.clarify.from_doc',
     'req.card.clarify_and_split',

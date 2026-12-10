@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-TOOLS-002 |
 | 文档名称 | DOP 工作台数据、鉴权、工具与离线模拟契约 |
-| 版本 | V0.1.3 |
+| 版本 | V0.2.0 |
 | 文档状态 | 草案 |
 | 密级 | 内部 |
 | 编制 | DSH 平台组（代拟） |
@@ -16,19 +16,20 @@
 | 最后更新 | 2026-12-10 |
 | 门禁 | G1 接口事实与脱敏样本核验；G2 工具与隔离模拟冻结 |
 
-> 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与脱敏 HTTP 探针样本（含 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url` 以及三大进展板卡片跳转映射）定版；RMP `/sso` 令牌同源性待内网联调确认。
+> 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与 2026-11-27、2026-12-03、2026-12-07 多轮内网 HTTP 探针及源码核验（覆盖 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url`、三大进展板卡片跳转映射、需求知识库 RAG 语义检索 `/rdp/vpgatway/aiprovider/api/llm/search`、知识库列表 `status` 筛选、模板实体 `137` 与 `downloadDoc`、企业文档品牌接口 `/aic/api/workbench/doc-brand-profile` 以及 DOP 需求故事分页与附件下载）定版；RDP `/sso` 令牌同源性、RAG 多条命中顶层结构及未来鉴权变更、二期写回接口待内网联调确认。
 >
-> 关联文档：[需求基线](../requirements/requirements-baseline.md)、[总体架构](../architecture/platform-architecture.md)、[DOP 工作台详细设计](../design/plugins/forge-devops-workbench.md)、[企业 DevOps 插件设计](../design/plugins/forge-devops.md)、[工程工具契约](engineering-tools.md)、[dop CLI 规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)、[IAM 隔离开发契约](iam-client-auth-isolated.md)。
+> 关联文档：[需求基线](../requirements/requirements-baseline.md)、[总体架构](../architecture/platform-architecture.md)、[DOP 工作台详细设计](../design/plugins/forge-devops-workbench.md)、[需求多轮澄清与文档交付详设](../design/plugins/forge-devops-workbench-req-clarify.md)、[企业 DevOps 插件设计](../design/plugins/forge-devops.md)、[工程工具契约](engineering-tools.md)、[dop CLI 规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)、[IAM 隔离开发契约](iam-client-auth-isolated.md)。
 
 ## 1. 结论与边界
 
 本契约定义独立扩展包 `@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）一期所需的真实 HTTP 接口路由、双轨 `Authorization` 鉴权协议、数据结构、已有 CLI / 可选 MCP 分层边界、标准化提示词模板以及外网进程外挡板规范。
 
-1. **取数主通道与分域路由**：工作台所有看板与需求/RMP 数据均由 Host 后端直调企业 DOP 服务唯一基准地址（`apiBaseUrl`），按 Path 前缀区分后台域：
+1. **取数主通道与分域路由**：工作台所有看板与需求/RDP 数据均由 Host 后端直调企业 DOP 服务唯一基准地址（`apiBaseUrl`），按 Path 前缀区分后台域（用户界面与提示词对外统一称呼 **DOP** 与 **RDP**，内部同源路由 `/rmp/*`、错误码 `RMP_SSO_EXCHANGE_FAILED` 与工具名 `forge_workbench_rmp_*` 保持向后兼容；平台 UI 文案同时支持由品牌接口 `uiLabels` 动态覆盖）：
    - **DOP 域**：`/uam/api/**`、`/asd/api/**`、`/ppm/api/**`、`/bpm/api/**`、`/odo/api/**`、`/tmp/api/**`；
-   - **RMP 域**：同一 DOP 服务入口下的反向代理路径 `/rdp/vpgatway/**`（无独立域名，不另配 Base URL）。
-2. **认证方式与内网快速切换**：认证方式统一复用 `@heluo/forge-core-iam`（「企业账号（IAM）」），不单独暴露静态凭据模式。公版默认不内置内网域名（示例使用脱敏域名 `https://dop.corp.example`），内网切换按优先级支持四层：`本机连接配置热更新` > `企业包配置 (apiBaseUrl)` > `环境变量 FORGE_DEVOPS_DOP_ENDPOINT` > `安装期判定的网络区域入口`（与 `@heluo/forge-plugin-devops` 复用同一端点和 `FORGE_DEVOPS_TIMEOUT_MS` 超时环境变量）。第四层取 `forgeEnterpriseBase.network` 中当前区域（`dev` 或 `office`）的 DOP 入口 `entry`；区域未判定（无记录或记录不可信）或底座未就绪时不取，等同于未配置。区域结论由企业底座统一判定与公布，工作台不自行探测或派生。判定规则、文件示例与各方读法见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
-3. **工作台简化（取消分队切换）**：经实测核对，DOP 工作台各进展板视角完全由各自 Query 参数与 `myProfile` 驱动，原原型中的分队/小组列表（`/uam/api/team/list`、`/uam/api/group/list`）仅为冗余展开，不参与面板过滤。顶部工作台仅保留「待办[N]▾」与「⚙ 定制」，彻底取消分队下拉框、`squadId` 请求参数与相关状态字段。
+   - **RDP 域**：同一 DOP 服务入口下的反向代理路径 `/rdp/vpgatway/**`（无独立域名，不另配 Base URL）；
+   - **AIC 品牌档案域**：同一入口下的只读接口 `/aic/api/workbench/doc-brand-profile`。
+2. **认证方式与内网快速切换**：认证方式统一复用 `@heluo/forge-core-iam`（「企业账号（IAM）」），不单独暴露静态凭据模式。公版默认不内置内网域名（示例使用脱敏域名 `https://dop.corp.example`），内网切换按优先级支持四层：`本机连接配置热更新` > `企业包配置 (apiBaseUrl)` > `环境变量 FORGE_DEVOPS_DOP_ENDPOINT` > `安装期判定的网络区域入口`（与 `@heluo/forge-plugin-devops` 复用同一端点和 `FORGE_DEVOPS_TIMEOUT_MS` 超时环境变量；知识库直连支持 `ekb` 插件配置与 `HELUO_EKB_*` 环境变量）。第四层取 `forgeEnterpriseBase.network` 中当前区域（`dev` 或 `office`）的 DOP 入口 `entry`；区域未判定（无记录或记录不可信）或底座未就绪时不取，等同于未配置。区域结论由企业底座统一判定与公布，工作台不自行探测或派生。判定规则、文件示例与各方读法见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
+3. **分队下拉框与轻量上下文（`activeTeamId`）**：工作台顶栏提供「待办[N]▾」、分队下拉框与「⚙ 定制」。分队清单直接复用 `GET /uam/api/user/myProfile` 的轻量化投影结果（保留 `id`/`name`/`parentId`/`parentName`/`preferred`/`belongTo`/`asd`/`pcm`，剥离 `roles`/`permissions` 等重型权限数据并推导 `defaultTeamId`），不调用冗余团队接口 `/uam/api/team/list` 与 `/uam/api/group/list`；默认选中默认分队并经 `preferences.activeTeamId` 持久化（继续拒绝遗留 `squadId` / `activeSquadId` / `teamId` 字段），并透传所选 `activeTeam` 供二期跨模块使用。
 4. **零内置 Mock 红线**：与 `@heluo/forge-core-iam` 一致，工作台插件源码（`packages/forge-plugin-devops-workbench/`）**零内置 Mock、零夹具文件、零 Mock 开关**；外网研发与测试通过进程外独立挡板 `scripts/probe/mock-dop-server.mjs` 提供 1:1 真实 HTTP 仿真。
 5. **全流程定位与一期边界**：插件覆盖需求、项目、研发、测试与效能研发全流程；P0 开放顶部待办汇聚、三大进展板及「需求」页签（含需求/故事深读与提示词构造），「项目」「研发」「效能」「测试」四页签留待二期澄清。卡片快捷动作严格只生成标准化工程提示词交由用户二次确认后填入对话草稿箱或剪贴板，不自动调用消息发送，不直写上游平台。
 
@@ -39,7 +40,9 @@
 | 域 | 路径前缀 | 合法请求头与换票要求 | 无效/过期响应（实测） | Host 自动恢复策略 |
 |---|---|---|---|---|
 | **DOP 域** | `/uam\|asd\|ppm\|bpm\|odo\|tmp/api/**` | `Authorization: <token>` **裸格式（严禁加 `Bearer ` 前缀）**；不附加额外自定义网关头 | **HTTP 403**（JSON `{timestamp, status: 403, error: "Forbidden", message: "Access Denied", path}` 或纯文本 `Access Denied`） | 当 IAM 通道启用时静默刷新 Access Token 并至多重试 1 次；仍 403 归一为 `UPSTREAM_AUTH_DENIED` / `UNAUTHORIZED` 引导重登 |
-| **RMP 域** | `/rdp/vpgatway/**` | IAM `AT-` 令牌不能直透；先调 `GET /rdp/vpgatway/vrmprovider/rms/api/sso?page=createRequirement&token=<SSO token>` 获取 302 `Set-Cookie: _tk`（约 12h 有效），再带 **`Authorization: Bearer <_tk>`** 调用业务接口 | **HTTP 401 空响应体**（非 JSON） | 进程内存按账号会话缓存 `_tk`（TTL 上限不超过 11.5h）；任一 RMP 接口返回 401 时立即丢弃 `_tk`、触发 `/sso` 重换并至多重试 1 次 |
+| **RDP 域** | `/rdp/vpgatway/vrmprovider/**` | IAM `AT-` 令牌不能直透；先调 `GET /rdp/vpgatway/vrmprovider/rms/api/sso?page=createRequirement&token=<SSO token>` 获取 302 `Set-Cookie: _tk`（约 12h 有效），再带 **`Authorization: Bearer <_tk>`** 调用业务接口 | **HTTP 401 空响应体**（非 JSON） | 进程内存按账号会话缓存 `_tk`（TTL 上限不超过 11.5h）；任一 RDP 接口返回 401 时立即丢弃 `_tk`、触发 `/sso` 重换并至多重试 1 次 |
+| **RDP AI 域（知识库检索）** | `/rdp/vpgatway/aiprovider/**` | 走同一 DOP 统一网关透出至 `rdp-ai-service`；2026-12-07 生产探针实测当前免鉴权，但契约按“随时可能开启鉴权”设计，客户端保留可选令牌注入点，不得据此视作公开匿名接口 | **HTTP 200 空响应体**（无命中/缺参）或 HTTP 404/401/403 错误体 | 兼容鉴权头可选注入与 401/403 刷新引导；对 200 空响应体归一为合法 0 命中，不误判为网络或解析异常 |
+| **AIC 文档品牌域** | `/aic/api/workbench/doc-brand-profile` | 当前实测免鉴权只读 `GET`，客户端按可选裸 Token 兼容注入 | HTTP 4xx/5xx、超时或 `logo.sha256` 校验不匹配 | 按端点会话周期单飞缓存；异常时静默降级为中性默认档案（`'示例企业'`/`'科技管理部门'`/`'DOP'`/`'RDP'`），绝不阻塞启动或文档生成 |
 
 令牌向 Host 端的获取通道仍按以下 4 级规范隔离管理，严禁将任何上游令牌或 `_tk` 透出给浏览器端 `client.js`：
 
@@ -55,11 +58,12 @@
 
 以下接口清单与字段结构均来自内网真实前端与 HTTP 探针实测验证，供外网正式开发与 `scripts/probe/mock-dop-server.mjs` 挡板 1:1 对齐。
 
-### 3.1 个人档案与个性化偏好（取消分队字段）
+### 3.1 个人档案、企业品牌档案与个性化偏好
 
-| 路由与方法 | 实测返回体与 Host 处理硬约束 | 个人定制持久化结构 |
+| 路由与方法 | 实测返回体与 Host 处理硬约束 | 个人定制持久化与导出摘要 |
 |---|---|---|
-| `GET /uam/api/user/myProfile` | 返回 14 个顶层键（含 `loginCode`、`name`、`dashboardId`、`simulating`、`firstOrg`、`secondOrg`、`roles`、`teams` 等）。实测内网全量响应高达约 **4.77 MB**（`teams` 数组占大头）。**Host 必须在内存中按字段白名单投影**（仅向前端返回 `loginCode`、`name`、`dashboardId`、`simulating` 与必要角色摘要）并做会话期短缓存，**严禁原样转发给浏览器**。`/uam/api/team/list` 与 `/uam/api/group/list` 本插件不调用 | `rolePreset`（`biz_mgr` \| `req_mgr` \| `dev_owner` \| `tech_lead` \| `custom`）、`visibleBoards`、`boardOrder`、`visibleDomains`、`domainOrder`；**不再保存任何 `activeSquadId` / 分队字段** |
+| `GET /uam/api/user/myProfile` | 返回 14 个顶层键（含 `loginCode`、`name`、`dashboardId`、`simulating`、`firstOrg`、`secondOrg`、`roles`、`teams` 等）。实测内网全量响应高达约 **4.77 MB**（`teams` 内嵌 `roles`/`permissions` 占大头）。**Host 必须在内存中按字段白名单投影**：保留 `loginCode`、`name`、`dashboardId`、`simulating`、`teams`（仅 `id`/`name`/`parentId`/`parentName`/`preferred`/`belongTo`/`asd`/`pcm`，上限 100 项，彻底剔除 `roles`/`permissions`）及推导的 `defaultTeamId`（优先 `preferred===true`，次选 `belongTo===true`，再取首项）并做会话期短缓存，**严禁原样转发全量响应给浏览器**。`/uam/api/team/list` 与 `/uam/api/group/list` 本插件不调用 | `rolePreset`（`biz_mgr` \| `req_mgr` \| `dev_owner` \| `tech_lead` \| `custom`）、`visibleBoards`、`boardOrder`、`visibleDomains`、`domainOrder`、`activeTeamId`；继续拒绝 `squadId` / `activeSquadId` / `teamId` 等遗留字段 |
+| `GET /aic/api/workbench/doc-brand-profile` | 返回 `{ code: 200 \| "0", data: { profileVersion, orgName, orgShortName, techDeptName, uiLabels?: { workbenchTitle, dopPlatformName, rdpPlatformName }, logo?: { mimeType, pngBase64, sha256, widthPx, heightPx, extentCx, extentCy, svg }, templates } }`。Host 强校验 PNG 魔数、<=512 KiB 上限及 `sha256` 一致性（篡改或格式非法时仅丢弃 `pngBuffer` 保留文本），超时或失败时静默降级至中性默认值 | 下发至浏览器 `/bootstrap` 的 `brand` 摘要**严格剥离二进制 `pngBuffer`/`pngBase64`/`sha256`**，仅保留 `source`、`profileVersion`、`orgName`、`orgShortName`、`techDeptName`、`uiLabels`、`hasLogoPng` 与 `templates` 文本模式 |
 
 ### 3.2 顶部待办聚合（7 路并行请求）
 
@@ -98,6 +102,20 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 | RMP 单篇大纲树 & 条目列表 | `POST /rdp/vpgatway/vrmprovider/vrm/docArt/getOutlineTree` / `selectArtInfo` | **`application/x-www-form-urlencoded` 表单参数（非 JSON）**：`selectType=1`, `docId`, `associatedSystem`, `currentPage`, `numPerPage` | `data[{ scode, doc_name, parent_id, sname, idoc_id, disp_indx, doc_outline_id, sys_name, sbus_version }]` |
 | RMP 条目正文读取 | `GET /rdp/vpgatway/vrmprovider/vrm/docArt/getTabContent` | Query: `entityid=56&iid=<iid>` | `data{ sname, entityid, html }`；无正文时返回 `<p class="nodata"></p>`，前端与提示词构造器须识别空正文占位 |
 
+#### 3.4.1 需求知识库 RAG、模板与 DOP 需求附件扩展接口契约（2026-12-07 探针补采）
+
+以下接口用于支撑需求多轮澄清、知识库语义检索、需求模板母版按需同步以及 DOP 需求附件读取，协议事实均以 2026-12-03 与 2026-12-07 内网 P0 HTTP 探针及服务端源码核验为依据：
+
+| 用途 | Method & Path | 鉴权与请求约定 | 返回结构、边界坑点与客户端约束 |
+|---|---|---|---|
+| **需求知识库 RAG 语义检索（代理）** | `POST /rdp/vpgatway/aiprovider/api/llm/search` | JSON Body: `{"search": "<查询语句>"}`。无 `topK`/阈值/按系统过滤入参（由服务端库表配置固定控制）；保留可选鉴权头注入点 | 命中返回 15 字段：`query`、`sourceText`（含章节号正文）、`sourceName`、0 起 `sourcePage`、`score: { type: "rerank", value }`、`pageId`、`spaceId`、`spaceTitle`、`filePath`、`fileMdPath`、`pageUrl`、`sourceType`、`knowledgeType`、`category`、`tags`、`attributes`。<br>硬性边界：① **无命中与缺 `search` 参数均返回 `HTTP 200 + 空响应体`**（非 404/空数组），解析器须先判断空体并判为 0 命中；错误路径返回 Spring 标准 404 JSON。② `pageId`/`spaceId`/`pageContentId` 生产为 **18–22 位裸整数**，JS 直接 `JSON.parse()` 会丢精度，解析前须将长整型数值字段转为字符串。③ 兼容数组 `[{...}]`、`{ data: [...] }` 与单对象 `{...}` 三种形态。 |
+| **知识库向量直连检索（EKB）** | `POST /ekb/api/openapi/ai/v1/vector/search` | 默认免 Token（`401/403` 时复用可选会话头重试 1 次）；JSON Body: `{ appId, userId, tenantId, ipPort, query, knowledgeIdList }`（保留 `DEFAULTS` 4 基础字段不变，通过 `DEFAULT_EKB_CONFIG` 内置内网开箱即用的 5 项非敏感功能性默认参数 `tenantId` / `appId` / `requirementKbIds` / `architectureKbIds` / `ipPort` 与 `minScore: 0.35`；`userId` 优先取配置/环境变量并默认动态推导当前 IAM 会话身份，不硬编码个人邮箱；支持插件 `ekb` 与 `HELUO_EKB_*` 逐字段覆写） | ① **返回信封**：成功固定为 `{ code: "1", msg: "", data: [...] }`（同 15 字段结构与 18–22 位大整数防丢失处理）；`ipPort` 缺失报错 `{ code: "0" }`（仅非空存在性校验，非白名单），`appId`/参数错报 `{ code: "0" }`。② **裸 ID 规则**：`knowledgeIdList` 与 `tenantId` 均须传纯数字 ID 串，**禁止传 `<tenantId>-<kbId>` 拼接串**（否则报 `code: "99"` 知识库不存在）。③ **低分噪点过滤**：无命中时仍返回约 `0.002` 低分 chunk，插件按 `minScore`（默认 `0.35`）过滤并按 `topK` 截断；直连失败时（`auto` 模式）自动降级 `/aiprovider/api/llm/search`。 |
+| **知识库文档列表与状态筛选** | `POST /rdp/vpgatway/vrmprovider/rms/newService/listPageByDocVer` | `Bearer <_tk>`；`application/x-www-form-urlencoded` 表单参数：`currentPage`、`numPerPage`、可选筛选 `docName`（模糊）、`docType`（精确）、`systemId`、`demandManager`、`knowledgeBaseStatus`、`folderIds`、`inamerole`、`isnew`、`rang` | 返回 `{ data: { totalRows, resultList[{ scode, iid, doc_ver, sfilename, fileExt, doc_id, idoc_type, docStatus, status, roleName, sys_name, ... }] } }`。<br>**重要纠正**：响应中**不存在 `analysis` 字段**；已解析入向量库可被 RAG 检索的真实口径为 `status == "上架成功"`，对应入参 **`knowledgeBaseStatus=2`**（`0=待上传`、`1=待上架`、`2=上架成功`、`3=下架成功`、`4=上架失败`）；`docStatus` 仅为文档发版状态，勿混用。当 RAG 命中条目 `sourceName` 含双点号后缀（`..docx`）时，客户端规整单点号及去后缀再反查以防漏查。 |
+| **RDP 文档 / 模板原件二进制下载** | `GET /rdp/vpgatway/vrmprovider/rms/api/downloadDoc` | `Bearer <_tk>`；Query: `docId=<docId>`（19 位长数字 ID） | 直接返回 `.docx` 二进制文件流。<br>承担双用途：① 按需（`forceRefresh: true`）拉取实体 `137` 需求模板真实母版（常规成文默认直接走随包脱敏 `*.ooxml-shell.json` 模板壳 + `doc-brand-profile` 品牌档案，`source: 'cached-shell'`，零下载耗时）；② RAG 召回需要展开整篇文档正文时，以 `sourceName` 查 `listPageByDocVer(docName=...)` 取 `doc_id` 后直接下载，无需依赖 `https://ekb.corp.example` 直连出口。 |
+| **需求模板目录（实体 137）与需求条目（实体 56）** | `POST /rdp/vpgatway/vrmprovider/api/all/pageData` | `Bearer <_tk>`；`entityid=137`（需求模板列表）或 `entityid=56&reqCode=<code>`（需求条目） | 模板清单返回 `{ data: { resultList[{ iid, idoc_id, scode, sname, sfilename, ireq_type, ireq_typevpval, istatus, iflagdsp }] } }`。工作台弹窗 `listTemplates()` 与常态获取固定返回语义标识 `business-req-v1.6`、`business-req-initiation-v1.6`（不主动请求实体 `137`），仅显式 `forceOnline: true` / `forceRefresh: true` 时按需拉取在线清单。<br>**避坑约束**：模板 `iid`/`idoc_id` 严禁调用 `getTabContent` 或 `getOutlineTree` 读取模板结构——实测前者恒返回 `<p class="nodata">`，后者返回的是已关联条目的反查树，而非模板章节结构。 |
+| **DOP 需求故事分页** | `GET /asd/api/requirement/<id>/story/paged` | DOP 裸 `Authorization`；Query: `pageSize=<n>` | 数据位于 **`data.items`**（不是 `resultList`）；`totalItems` 包含已删除故事，统计有效数量必须以实拉 `items` 为准。 |
+| **DOP 需求附件列表与二进制下载** | 列表：`GET /asd/api/requirement/<id>/attachment`<br>下载：`GET /asd/api/requirement/<attachmentId>/attachment/download` | DOP 裸 `Authorization`；下载路径参数是列表项的 32 位 UUID **`attachmentId`**（非 `requirementId`），无 Query 参数 | 列表返回 `[{ id, requirementId, fileName, fileSize, type, uploadDate, uploadUser }]`。下载成功返回 HTTP `200` 原始文件流（如 `.doc` OLE2 流）+ 随文件变化的 `Content-Type` + `Content-Disposition: attachment;filename=<URL编码原始文件名>`（无预签名 URL）；附件不存在返回 HTTP `400` `{"error":"Common Exception","message":"附件不存在","status":400}`。 |
+
 ### 3.5 统一错误与降级信封
 
 当工作台局部或全局 HTTP API 查询失败时，后端返回与 [企业工程工具最小契约](engineering-tools.md) 一致的可判别错误信封，严禁伪造空列表掩盖失败：
@@ -132,7 +150,7 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 | ITSM 工单详情页 | `itsmUrl(wjbiid)` | `${apiBaseUrl}/backstage/workflow/serviceApply/applyCopyView?wjbiid=<encodeURIComponent(wjbiid)>` | 优先调 `GET /api/forge-devops-workbench/itsm/open-url` 换取单一实例免密链接，不可用时安全回退本模板 |
 | 流程审批任务页 | `bizFlowUrl(key, taskId)` | `${apiBaseUrl}/dop/asd/<definitionKey>?taskId=<taskId>` | 缺参数时回退 `${apiBaseUrl}/dop/asd/dashboard` |
 | 全局待办中心 | `todoCenterUrl()` | `${apiBaseUrl}/dop/asd/dashboard` | 兜底全局 DOP 工作台中心 |
-| 需求进展 5 阶段节点 | `boardLink('requirement', metric, view, { loginCode })` | `${apiBaseUrl}/dop/asd/listmode?stageId=<pending\|accepted\|reviewed\|in_operation\|released>&from=dashboard&<managerUserId\|businessOwnerUserId>=<loginCode>` | `inOperation` 映射 `stageId=in_operation`；`total`/`abnormal`/`avgAccept`/`avgAnalyze`/`inProgress` 为只读展示指标（返回空串不跳转） |
+| 需求进展进行中总览与 5 阶段节点 | `boardLink('requirement', metric, view, { loginCode })` | `inProgress`：`${apiBaseUrl}/dop/asd/listmode?from=dashboard&<managerUserId\|businessOwnerUserId>=<loginCode>`<br>5 阶段节点：`${apiBaseUrl}/dop/asd/listmode?stageId=<pending\|accepted\|reviewed\|in_operation\|released>&from=dashboard&<managerUserId\|businessOwnerUserId>=<loginCode>` | `inProgress` 与 5 阶段节点按当前视角携带 `managerUserId` / `businessOwnerUserId`；`inOperation` 映射 `stageId=in_operation`；`total`/`abnormal`/`avgAccept`/`avgAnalyze` 无平台目标页，返回空串且 UI 不添加 `.heluo-wb-clickable`、不渲染悬停动效 |
 | 实施进展 · 排期状态 | `boardLink('implementation', 'release.*', view)` | `${apiBaseUrl}/dop/asd/relManage?<processStateId\|progressStatusId>=<val>&personnelId=<1\|2\|3>&personnelValue=<responsible\|creator\|participate>&activeName=person` | `waitReleasing` 映射 `processStateId=approved`，`delayed` 映射 `progressStatusId=delay`，其余 3 项走 `processStateId` |
 | 实施进展 · 故事状态 | `boardLink('implementation', 'story.*', view)` | `${apiBaseUrl}/dop/asd/story?paramName=<progressState\|delayState>&paramValue=<val>&personnelId=<1\|2\|3>&personnelValue=<responsible\|creator\|participate>&activeName=person` | 正常/暂停走 `progressState`，规划延期/实施延期走 `delayState`；`story.total` 返回空串不跳转 |
 | 项目进展阶段节点 | `boardLink('project', stage, view)` | `${apiBaseUrl}/dop/asd/projectManage?stageId=<snake_case_stage>&tabName=<responsible\|participant>` | 9 个阶段节点映射为蛇形小写 `stageId`；`total`/`delay` 返回空串不跳转 |
@@ -142,8 +160,9 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 | 类别 | 通道 / 工具标识 | 载体与来源 | 一期权限 | 用途说明 |
 |---|---|---|---|---|
 | 工作台 UI 聚数主通道 | DOP 19 条 HTTP API（见 §3） | Host `src/shared/dop-client.mjs` + `src/domains/{overview,requirement}/api.mjs` + `src/shared/rmp-sso.mjs` | 一期 P0 只读 | 支撑 7 路待办、三大进展板、「我的需求」「我的用户故事」「RMP 文档检索/大纲/正文」全部面板与提示词上下文 |
-| 工作台只读模型工具 | `forge_workbench_requirement_read`、`forge_workbench_story_read`、`forge_workbench_rmp_doc_search`、`forge_workbench_rmp_outline_read`、`forge_workbench_rmp_section_read`、`forge_workbench_todo_summary` | `@heluo/forge-plugin-devops-workbench` Host `src/tools.mjs`（经 `ctx.tools.register`） | 一期 P0 只读 | 供主对话大模型在用户确认发送提示词后按需深读需求/故事详情、RMP 文档大纲与章节正文（识别 `<p class="nodata"></p>`）及 7 路待办统计；失败返回脱敏 JSON 错误信封，零写上游接口 |
-| 对话框交互式澄清选单 | `ask_user_question` | DSH 内置 `@deepseek-ai/dsh-tool-ask-user` 与 `@deepseek-ai/dsh-client-ui-user-questions` | 对话交互协同 | 工作台提示词显式要求模型对缺失业务口径、阈值与拆分粒度优先发起原生单选/多选推荐卡片，待用户点选提交后再继续产出澄清结论或拆解方案 |
+| 工作台只读与检索交付工具 | 既有 6 个只读工具：`forge_workbench_requirement_read`、`forge_workbench_story_read`、`forge_workbench_rmp_doc_search`、`forge_workbench_rmp_outline_read`、`forge_workbench_rmp_section_read`、`forge_workbench_todo_summary`<br>新增 6 个原子工具：`forge_workbench_kb_search`（EKB 直连/代理双轨）、`forge_workbench_requirement_attachments`、`forge_workbench_doc_inspect`（`.docx`/`.pdf` 分章节文本与内嵌图隔离抽取）、`forge_workbench_template_fetch`（固定语义模板清单/按需同步缓存母版）、`forge_workbench_doc_render`（基于脱敏 OOXML 壳 + 品牌档案确定性套壳渲染，支持 `stage: 'append' \| 'render'` 分段草稿累加并自动交付）、`forge_workbench_doc_deliver`（独立校验与刷新交付卡片） | `@heluo/forge-plugin-devops-workbench` Host `src/tools.mjs`（经 `ctx.tools.register`） | 一期零平台写回 | 在现有需求/故事/RDP 读面之外，补齐 RAG 检索、DOP 需求附件下载、`.docx`/`.pdf` 内嵌图识别抽取、脱敏 OOXML 壳缓存与可选在线模板同步、品牌注入确定性分段/直出成文与校验发布（触发 `turnTail` 交付卡片）；所有平台接口保持只读 |
+| 随包需求澄清 Skill | `req-clarify`（注册名与可见策略：`{ modelInvocable: true, userInvocable: true }`） | `@heluo/forge-plugin-devops-workbench` 随包 `skills/req-clarify/`（含预解析模板静态规范 `references/tpl-business-req-*.md`） | 方法论编排（零写权限） | 开局直接读取预解析静态模板规范（零模板解析调用），按“事实先行 + `grill-me` 封闭澄清 + 拍板后调用 `forge_workbench_doc_render` 确定性成文”执行闭环 |
+| 对话框交互式澄清选单与交付卡片 | 提问：`ask_user_question`<br>产物卡片：`conversation.chat.turnTail` + `fileActions` | DSH 内置 `dsh-tool-ask-user` / `dsh-client-ui-user-questions` 与宿主公开 `turnTail` / `workspaceFiles` / `fileActions` | 对话交互协同 | 多轮澄清与确认书拍板直接复用原生 `ask_user_question` 交互选单；文档生成并调用 `forge_workbench_doc_deliver` 后，由工作台浏览器插件在回复尾部渲染带「下载 Word (.docx)」与「侧边栏预览」按钮的交付卡片（二期预留「保存至需求管理平台」） |
 | 已有 CLI 复用 | `forge_devops_query`、`forge_devops_change_context` | `@heluo/forge-plugin-devops`（`dop`） | 只读启用 | 联合读取故事关联 `systemChanges` 的变更详情、子系统与独立验收要求 |
 | 已有 CLI 复用 | `forge_devops_artifact_write` | `@heluo/forge-plugin-devops`（`dop`） | 本地产物 | 将 AI 生成的需求澄清纪要或方案草稿写入本机隔离工作区产物目录 |
 | 已有 CLI 复用 | `forge_devops_change_update` | `@heluo/forge-plugin-devops`（`dop`） | 默认拒绝 | 需经 `change.clarification.write` 策略与用户确认，一期不从工作台触发 |
@@ -154,12 +173,11 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 
 ## 5. 一期提示词模板契约
 
-工作台右侧 UI 触发的标准化提示词生成动作必须携带显式来源标头、结构化上下文、人机确认边界及澄清交互指引（引导模型按需调用 `forge_workbench_*` 只读工具并通过内置 `ask_user_question` 发起带推荐项的选单澄清，工作台绝不自动发送）：
+工作台右侧 UI 触发的标准化提示词生成动作必须携带显式来源标头、结构化上下文坐标、人机确认边界并指向随包 `req-clarify` Skill 与 `forge_workbench_*` 只读工具（方法论细节留在 `req-clarify` 技能包内按需加载，不把长篇规则硬编码进提示词），工作台绝不自动发送。详见 [需求多轮澄清与文档交付详设](../design/plugins/forge-devops-workbench-req-clarify.md)。
 
 | 场景键 | 触发入口 | 注入上下文来源 | 输出上限与裁剪规则 | 送入对话行为 |
 |---|---|---|---|---|
-| `req.create.one_sentence` | 顶部快捷动作「+ 一句话新建需求」 | 用户一句话输入、`user.displayName`（只读归属）、规范模板 | 输入不超过 2,000 字符；模板指令与输出结构约束固定在 4,000 字符内 | 确认后填入对话草稿箱或剪贴板，不自动发送 |
-| `req.clarify.from_doc` | 顶部快捷动作「已有文档澄清」 | RMP 文档大纲（`getOutlineTree`）+ 选中条目正文（`getTabContent`，过滤 `<p class="nodata"></p>`）或本地上传文件摘录 | 文档注入正文默认上限 16 KiB，超限时按大纲节点分段保留摘要并标注截断 | 展示将带出的文档标题、版本与字节数供用户确认 |
+| `req.clarify.start` | 「需求」页签顶部唯一主入口「需求澄清与编写」 | 目标模板（默认业务需求说明书 V1.6，`templateId`/`templateName`）、用户输入业务诉求（允许空选平台资料，纯文本即一句话需求）、0..N 份已选 RDP 文档坐标及大纲摘要、0..N 个已选 DOP 需求与选中附件 ID；对话框本地附件支持点选/拖拽并随新会话原生自动纳入，不设独立勾选开关 | 业务诉求上限 4,000 字符；平台背景汇总上限 16 KiB，仅注入坐标与关键摘要，具体大纲/正文/RAG 由模型调用工具拉取 | 填入新会话或当前会话草稿箱（不自动 `send()`），弹窗中不配置“导出/标注/保存 RDP”选项 |
 | `req.card.clarify_and_split` | 「我的需求」卡片操作 | `/asd/api/requirement/one/<id>`（77 字段中的核心描述、双负责人与 `reqDocs`） | 仅提取核心业务背景与附件目录，不塞入无关系统/审批冗余字段 | 提示词携带 `reqNo`，引导 Agent 按需深挖 |
 | `story.card.design_and_prep` | 「我的用户故事」卡片操作 | `/asd/api/story/one/<id>`（`requirement` + `systemChanges` + `storyAC`）+ 可选 `/asd/api/sprint/issue/list` 与 `forge_devops_change_context` | 单条故事完整字段与验收准则，附加 `systemChanges` 变更号便于串联查询 | 用户确认后填入草稿箱，支持一键切换/复制到当前对话 |
 
@@ -173,7 +191,7 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
    - 若配置的 `apiBaseUrl` 主机为 `127.0.0.1` 或 `localhost`，UI 仅在顶部渲染只读提示「当前连接本地联调端点」，用以防止本地调试与内网生产混淆，不改变真实请求行为。
 2. **外网进程外独立挡板（`scripts/probe/mock-dop-server.mjs`）**：
    - 位于仓库 `scripts/probe/` 目录下（打包审计规则 [scripts/lib/bundle-rules.mjs](../../scripts/lib/bundle-rules.mjs) 禁止测试与脚本文件进入发布 tarball），完全独立于插件包运行。
-   - 仅使用 Node.js 内置模块实现，强制监听 `127.0.0.1` 本地回环地址，读取 [fixtures/dop-workbench](../../scripts/probe/fixtures/dop-workbench/manifest.json) 二次脱敏夹具，1:1 仿真全部 DOP 裸头+403、RMP `/sso` 换 `_tk`+Bearer+401、form-urlencoded 强校验及 `x-mock-scenario` / `x-mock-fault` 可控故障注入。
+   - 仅使用 Node.js 内置模块实现，强制监听 `127.0.0.1` 本地回环地址，读取 [fixtures/dop-workbench](../../scripts/probe/fixtures/dop-workbench/manifest.json) 二次脱敏夹具，1:1 仿真全部 DOP 裸头+403、RDP `/sso` 换 `_tk`+Bearer+401、form-urlencoded 强校验、`POST /rdp/vpgatway/aiprovider/api/llm/search`（含 18–22 位长整型模拟与 `200 空体` 命中失败语义）、`listPageByDocVer` `knowledgeBaseStatus` 筛选、`api/all/pageData?entityid=137` 模板目录、`rms/api/downloadDoc` 纯净中性空白 `.docx` 流、`/aic/api/workbench/doc-brand-profile`（`示例企业`、`uiLabels` 与动态 204×48 PNG + SHA-256 及 `x-mock-brand-labels` 覆盖）、`/asd/api/requirement/<id>/story/paged` 与 `/attachment` + `/attachment/download`（含 `400 附件不存在` 故障）及 `x-mock-scenario` / `x-mock-fault` 可控故障注入。
    - 外网可与 `scripts/probe/mock-iam-gateway.mjs` 联合启动完成从企业 IAM 登录到工作台看板及提示词生成的完整端到端闭环；进入内网发布时通过 [private-bundle.mjs](../../scripts/lib/private-bundle.mjs) 注入真实企业 `apiBaseUrl`，即可直接联调上线。
 
 ## 7. 夹具脱敏审计规则

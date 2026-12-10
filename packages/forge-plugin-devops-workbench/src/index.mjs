@@ -11,6 +11,7 @@ import { Config, resolveEnvConfig, validateConfig } from './shared/config.mjs';
 import { createWorkbenchHttpApi, toNodeRoute, WORKBENCH_API_PREFIX } from './http.mjs';
 import { createPreferencesStore } from './shared/preferences.mjs';
 import { createRuntimeConfigStore } from './shared/runtime-config.mjs';
+import { registerReqClarifySkill } from './domains/requirement/req-clarify-skill.mjs';
 import { createWorkbenchService } from './service.mjs';
 import { buildWorkbenchTools } from './tools.mjs';
 
@@ -103,6 +104,7 @@ export function apply(ctx, rawConfig = {}) {
   const routeHandler = toNodeRoute(httpApi);
   let mountedWebServer = null;
   let mountedTools = null;
+  let mountedSkills = null;
 
   const mountRoute = (webServer) => {
     if (!webServer || typeof webServer.register !== 'function') return;
@@ -143,6 +145,30 @@ export function apply(ctx, rawConfig = {}) {
       if (mountedTools === toolsSvc) mountedTools = null;
     };
     return unregisterAll;
+  };
+
+  const mountSkills = (skillsSvc) => {
+    if (!skillsSvc || (typeof skillsSvc.registerProvider !== 'function' && typeof skillsSvc.register !== 'function')) {
+      return null;
+    }
+    if (mountedSkills === skillsSvc) return null;
+    mountedSkills = skillsSvc;
+    let handle = null;
+    try {
+      handle = registerReqClarifySkill(skillsSvc, { logger: logEvent });
+    } catch (err) {
+      if (mountedSkills === skillsSvc) mountedSkills = null;
+      warnEvent('workbench.skills.register_failed', { reason: String(err?.message ?? err) });
+      return null;
+    }
+    return () => {
+      try {
+        handle?.dispose?.();
+      } catch {
+        // 忽略重复注销
+      }
+      if (mountedSkills === skillsSvc) mountedSkills = null;
+    };
   };
 
   if (typeof ctx?.inject === 'function') {
@@ -190,6 +216,10 @@ export function apply(ctx, rawConfig = {}) {
       const disposeAll = mountTools(scope.tools);
       return () => disposeAll?.();
     });
+    ctx.inject(['skills'], (scope) => {
+      const disposeSkill = mountSkills(scope.skills);
+      return () => disposeSkill?.();
+    });
   }
 
   const initialWebServer = pickService(ctx, 'webServer');
@@ -202,6 +232,14 @@ export function apply(ctx, rawConfig = {}) {
     const disposeInitialTools = mountTools(initialTools);
     if (typeof disposeInitialTools === 'function' && typeof ctx?.effect === 'function') {
       ctx.effect(() => () => disposeInitialTools());
+    }
+  }
+
+  const initialSkills = pickService(ctx, 'skills');
+  if (initialSkills) {
+    const disposeInitialSkills = mountSkills(initialSkills);
+    if (typeof disposeInitialSkills === 'function' && typeof ctx?.effect === 'function') {
+      ctx.effect(() => () => disposeInitialSkills());
     }
   }
 

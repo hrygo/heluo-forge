@@ -24,6 +24,8 @@ window.__ModuleLoader__.load({
     const REQUEST_HEADER = 'x-forge-workbench-request';
     const SECTION_FORGE_IAM = 'forge-iam';
     const NAV_METHODS = Object.freeze(['openSection', 'selectSection']);
+    const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const DLV_STYLE_ID = 'heluo-forge-devops-workbench-dlv-style';
 
     const CFG_CSS = `
 .heluo-wb-cfg-wrap{
@@ -91,6 +93,13 @@ window.__ModuleLoader__.load({
   font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;cursor:pointer;transition:all .14s;white-space:nowrap;
 }
 .heluo-wb-todo-capsule:hover,.heluo-wb-todo-capsule.open{background:#FEE2E2;border-color:#FCA5A5}
+.heluo-wb-team-select{
+  height:28px;max-width:136px;padding:0 6px;border-radius:8px;border:1px solid var(--wb-border);
+  background:#F8FAFC;color:var(--wb-text);font-size:12px;font-weight:500;cursor:pointer;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:1;min-width:72px;
+}
+.heluo-wb-team-select:focus{outline:none;border-color:var(--wb-blue)}
+.heluo-wb-team-select:disabled{opacity:.65;cursor:not-allowed}
 .heluo-wb-todo-badge{
   background:#DC2626;color:#FFFFFF;font-family:var(--wb-mono);font-size:11px;font-weight:700;
   padding:0 6px;height:17px;line-height:17px;border-radius:99px;
@@ -161,8 +170,8 @@ window.__ModuleLoader__.load({
 .heluo-wb-seg-btn.active{background:#FFFFFF;color:var(--wb-blue);font-weight:700;box-shadow:0 1px 2px rgba(15,23,42,.08)}
 .heluo-wb-kpi-4{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
 .heluo-wb-kpi-lite{border-radius:8px;padding:5px 4px;display:flex;flex-direction:column;align-items:center;transition:all .14s ease}
-.heluo-wb-kpi-lite:hover{background:rgba(59,108,245,.07);transform:translateY(-1px)}
-.heluo-wb-kpi-lite.danger:hover{background:rgba(220,38,38,.07)}
+.heluo-wb-kpi-lite.heluo-wb-clickable:hover{background:rgba(59,108,245,.07);transform:translateY(-1px)}
+.heluo-wb-kpi-lite.danger.heluo-wb-clickable:hover{background:rgba(220,38,38,.07)}
 .heluo-wb-kpi-top{display:inline-flex;align-items:center;gap:4px}
 .heluo-wb-kpi-val{font-family:var(--wb-mono);font-size:14px;font-weight:800;color:var(--wb-text);line-height:1.2}
 .heluo-wb-kpi-lite.danger .heluo-wb-kpi-val{color:var(--wb-red)}
@@ -172,8 +181,8 @@ window.__ModuleLoader__.load({
   width:50px;flex-shrink:0;background:#EBF2FF;border-radius:10px;display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:2px;transition:all .14s ease;
 }
-.heluo-wb-inprog-pill:hover{background:var(--wb-blue);box-shadow:0 3px 10px rgba(59,108,245,.25)}
-.heluo-wb-inprog-pill:hover .heluo-wb-inprog-num,.heluo-wb-inprog-pill:hover .heluo-wb-inprog-txt{color:#FFFFFF}
+.heluo-wb-inprog-pill.heluo-wb-clickable:hover{background:var(--wb-blue);box-shadow:0 3px 10px rgba(59,108,245,.25)}
+.heluo-wb-inprog-pill.heluo-wb-clickable:hover .heluo-wb-inprog-num,.heluo-wb-inprog-pill.heluo-wb-clickable:hover .heluo-wb-inprog-txt{color:#FFFFFF}
 .heluo-wb-inprog-num{font-family:var(--wb-mono);font-size:15px;font-weight:800;color:var(--wb-blue);line-height:1.15}
 .heluo-wb-inprog-txt{font-size:10.5px;font-weight:600;color:var(--wb-blue)}
 .heluo-wb-u-212{
@@ -191,7 +200,7 @@ window.__ModuleLoader__.load({
 }
 .heluo-wb-u-414 .heluo-wb-u-node{min-width:54px;padding:4px 6px}
 .heluo-wb-u-node.lit{background:#EBF2FF;box-shadow:0 2px 6px rgba(59,108,245,.12)}
-.heluo-wb-u-node:hover{background:#E1ECFF;transform:translateY(-1px)}
+.heluo-wb-u-node.heluo-wb-clickable:hover{background:#E1ECFF;transform:translateY(-1px)}
 .heluo-wb-u-node-top{display:inline-flex;align-items:center;gap:3px}
 .heluo-wb-u-node-num{font-family:var(--wb-mono);font-size:13px;font-weight:800;color:#94A3B8;line-height:1.15}
 .heluo-wb-u-node.lit .heluo-wb-u-node-num{color:var(--wb-blue)}
@@ -202,7 +211,7 @@ window.__ModuleLoader__.load({
 .heluo-wb-rail-tile{border-radius:8px;padding:5px 2px;display:flex;flex-direction:column;align-items:center;transition:all .14s ease}
 .heluo-wb-rail-tile.lit{background:#EBF2FF}
 .heluo-wb-rail-tile.lit-warn{background:#FEF2F2}
-.heluo-wb-rail-tile:hover{background:#E1ECFF;transform:translateY(-1px)}
+.heluo-wb-rail-tile.heluo-wb-clickable:hover{background:#E1ECFF;transform:translateY(-1px)}
 .heluo-wb-rail-top{display:inline-flex;align-items:center;gap:3px}
 .heluo-wb-rail-num{font-family:var(--wb-mono);font-size:13.5px;font-weight:800;color:#94A3B8;line-height:1.15}
 .heluo-wb-rail-tile.lit .heluo-wb-rail-num{color:var(--wb-blue)}
@@ -212,7 +221,8 @@ window.__ModuleLoader__.load({
 .heluo-wb-hbar{width:100%;height:6px;border-radius:99px;background:#E2E8F0;overflow:hidden;display:flex;gap:1.5px;margin-bottom:6px}
 .heluo-wb-hb-seg{height:100%;transition:width .25s ease}
 .heluo-wb-hlegend-4{display:grid;grid-template-columns:repeat(4,1fr);gap:3px}
-.heluo-wb-hl-item{border-radius:7px;padding:3px 2px;display:flex;flex-direction:column;align-items:center}
+.heluo-wb-hl-item{border-radius:7px;padding:3px 2px;display:flex;flex-direction:column;align-items:center;transition:all .14s ease}
+.heluo-wb-hl-item.heluo-wb-clickable:hover{background:rgba(59,108,245,.07);transform:translateY(-1px)}
 .heluo-wb-hl-top{display:inline-flex;align-items:center;gap:4px}
 .heluo-wb-hl-dot{width:7px;height:7px;border-radius:99px;flex-shrink:0}
 .heluo-wb-hl-num{font-family:var(--wb-mono);font-size:13px;font-weight:800;color:var(--wb-text);line-height:1.15}
@@ -322,8 +332,123 @@ window.__ModuleLoader__.load({
 .heluo-wb-link:hover{text-decoration:underline}
 .heluo-wb-clickable{cursor:pointer}
 .heluo-wb-clickable:focus-visible{outline:2px solid var(--wb-blue);outline-offset:1px}
+.heluo-wb-quick-single{display:flex}
+.heluo-wb-quick-single .heluo-wb-quick-btn{width:100%}
+.heluo-wb-clarify-chips{display:flex;flex-wrap:wrap;gap:6px}
+.heluo-wb-clarify-chip{
+  display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:7px;font-size:11.5px;font-weight:500;
+  background:var(--wb-blue-soft);color:var(--wb-blue);border:1px solid var(--wb-blue-border);max-width:100%;
+}
+.heluo-wb-clarify-chip button{border:none;background:transparent;color:inherit;cursor:pointer;padding:0 2px;font-size:12px;line-height:1}
+.heluo-wb-clarify-list{max-height:176px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;border:1px solid var(--wb-border);border-radius:8px;padding:6px;background:#FAFBFD}
+.heluo-wb-clarify-row{
+  display:flex;flex-direction:column;gap:5px;padding:6px 8px;border-radius:7px;background:#FFFFFF;border:1px solid var(--wb-border-soft);
+}
+.heluo-wb-clarify-row.checked{border-color:var(--wb-blue-border);background:#F8FAFF}
+.heluo-wb-clarify-sub{padding-left:20px;display:flex;flex-direction:column;gap:3px}
+.heluo-wb-clarify-hint{
+  font-size:11.5px;color:var(--wb-text-muted);line-height:1.45;padding:7px 10px;border-radius:8px;
+  background:#F8FAFC;border:1px dashed var(--wb-border);
+}
+.heluo-wb-clarify-dropzone{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;
+  font-size:12px;color:var(--wb-text-sub);line-height:1.45;padding:12px 14px;border-radius:9px;
+  background:#F8FAFF;border:1.5px dashed #C7D7FE;cursor:pointer;transition:all .15s;
+}
+.heluo-wb-clarify-dropzone:hover,.heluo-wb-clarify-dropzone:focus-visible{
+  border-color:var(--wb-blue);background:#EFF4FF;outline:none;
+}
+.heluo-wb-clarify-dropzone.dragging{
+  border-color:var(--wb-blue);background:#E0EAFF;color:#1D4ED8;box-shadow:0 0 0 2px rgba(59,108,245,.15);
+}
+.heluo-wb-clarify-file-chips{display:flex;flex-wrap:wrap;gap:6px}
+.heluo-wb-clarify-file-chip{
+  display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:6px;
+  background:#F1F5F9;border:1px solid #CBD5E1;font-size:11.5px;color:#334155;max-width:100%;
+}
+.heluo-wb-clarify-file-chip button{
+  border:none;background:none;color:#64748B;cursor:pointer;padding:0;font-size:13px;line-height:1;
+}
+.heluo-wb-clarify-foot{justify-content:space-between;align-items:center}
+.heluo-wb-clarify-foot-left{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.heluo-wb-clarify-foot-actions{display:inline-flex;align-items:center;gap:8px;margin-left:auto}
+.heluo-wb-new-sess-opt{
+  display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--wb-text-sub);cursor:pointer;user-select:none;
+}
+.heluo-wb-new-sess-opt.disabled{opacity:.55;cursor:not-allowed}
+.heluo-wb-help-tip-wrap{position:relative;display:inline-flex;align-items:center}
+.heluo-wb-help-tip{
+  width:16px;height:16px;padding:0;border-radius:999px;border:1px solid #CBD5E1;background:#FFFFFF;
+  color:#64748B;font-size:11px;font-weight:700;line-height:1;display:inline-flex;align-items:center;
+  justify-content:center;cursor:help;transition:all .14s;
+}
+.heluo-wb-help-tip:hover,.heluo-wb-help-tip:focus-visible{border-color:var(--wb-blue);color:var(--wb-blue);background:#EFF4FF;outline:none}
+.heluo-wb-help-bubble{
+  position:absolute;left:0;bottom:calc(100% + 8px);width:240px;padding:7px 10px;border-radius:8px;
+  background:#1E293B;color:#F8FAFC;font-size:11.5px;line-height:1.45;font-weight:400;
+  box-shadow:0 8px 20px rgba(15,23,42,.22);opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .14s ease;z-index:20;
+}
+.heluo-wb-help-tip-wrap:hover .heluo-wb-help-bubble,
+.heluo-wb-help-tip-wrap:focus-within .heluo-wb-help-bubble,
+.heluo-wb-help-tip-wrap.open .heluo-wb-help-bubble{opacity:1;visibility:visible}
 @media (max-width:340px){.heluo-wb-kpi-4{grid-template-columns:repeat(2,minmax(0,1fr))}.heluo-wb-rail-5{grid-template-columns:repeat(3,minmax(0,1fr))}}
 ${CFG_CSS}`;
+
+    const DELIVERABLE_CARD_CSS = `
+.heluo-wb-dlv-wrap{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.heluo-wb-dlv-card{
+  box-sizing:border-box;border:1px solid var(--dsw-alias-border-secondary,#E2E8F0);
+  border-radius:var(--dsw-alias-radius-m,12px);background:var(--dsw-alias-bg-surface,#FFFFFF);
+  padding:12px 14px;display:flex;flex-direction:column;gap:8px;color:var(--dsw-alias-label-primary,#111827);
+  font:13px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",Roboto,sans-serif;
+}
+.heluo-wb-dlv-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.heluo-wb-dlv-title-box{display:flex;align-items:center;gap:8px;min-width:200px;flex:1 1 200px}
+.heluo-wb-dlv-badge-doc{
+  flex:none;width:28px;height:28px;border-radius:8px;background:#EFF6FF;border:1px solid #BFDBFE;
+  color:#2563EB;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;
+}
+.heluo-wb-dlv-title{font-size:13.5px;font-weight:700;color:var(--dsw-alias-label-primary,#111827);word-break:break-word}
+.heluo-wb-dlv-sub{font-size:12px;color:var(--dsw-alias-label-secondary,#6B7280);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.heluo-wb-dlv-pill{
+  font-size:11px;font-weight:600;padding:2px 7px;border-radius:99px;max-width:100%;overflow:hidden;text-overflow:ellipsis;
+  background:#EFF4FF;color:#3B6CF5;border:1px solid #C7D7FE;white-space:nowrap;
+}
+.heluo-wb-dlv-refs{display:flex;flex-wrap:wrap;gap:5px}
+.heluo-wb-dlv-ref{
+  font-size:11px;padding:1.5px 7px;border-radius:5px;background:#F1F5F9;color:#475569;
+  border:1px solid #E2E8F0;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis;
+}
+.heluo-wb-dlv-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:4px;border-top:1px dashed #EEF2F6}
+.heluo-wb-dlv-btn{
+  height:30px;padding:0 12px;border-radius:8px;border:1px solid #CBD5E1;background:#FFFFFF;color:#374151;
+  font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .14s;
+}
+.heluo-wb-dlv-btn:hover:not(:disabled){background:#F8FAFC;border-color:#94A3B8}
+.heluo-wb-dlv-btn.primary{background:#3B6CF5;border-color:#3B6CF5;color:#FFFFFF}
+.heluo-wb-dlv-btn.primary:hover:not(:disabled){background:#2C5BE0}
+.heluo-wb-dlv-btn:disabled{opacity:.55;cursor:not-allowed}
+.heluo-wb-dlv-status{font-size:12px;color:#059669}
+.heluo-wb-dlv-status.err{color:#DC2626}
+.heluo-wb-toolrow{
+  border-radius:8px;border:1px solid var(--dsw-alias-border-secondary,#E2E8F0);
+  background:var(--dsw-alias-bg-surface,#FFFFFF);padding:7px 10px;font-size:12.5px;
+  color:var(--dsw-alias-label-primary,#1F2937);display:flex;flex-direction:column;gap:5px;
+}
+.heluo-wb-toolrow-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.heluo-wb-toolrow-btn{border:none;background:transparent;color:#3B6CF5;font-size:11.5px;cursor:pointer;padding:0 4px}
+`;
+
+    function ensureDeliverableStyle() {
+      if (typeof document === 'undefined' || !document?.head) return;
+      if (typeof document.getElementById === 'function' && document.getElementById(DLV_STYLE_ID)) return;
+      if (typeof document.createElement !== 'function') return;
+      const el = document.createElement('style');
+      el.id = DLV_STYLE_ID;
+      el.textContent = DELIVERABLE_CARD_CSS;
+      document.head.appendChild(el);
+    }
 
     // §2 Locales & Icons
     const zh = {
@@ -644,6 +769,62 @@ ${CFG_CSS}`;
       return val === null || val === undefined || val === '' ? '--' : String(val);
     }
 
+    // §2.5 Brand UI Labels Reactive Store
+    const DEFAULT_BRAND_LABELS = Object.freeze({
+      workbenchTitle: 'DOP 工作台',
+      dopPlatformName: 'DOP',
+      rdpPlatformName: 'RDP',
+    });
+
+    function createBrandStore() {
+      let current = DEFAULT_BRAND_LABELS;
+      const listeners = new Set();
+      return {
+        get: () => current,
+        update(nextLabels) {
+          if (!nextLabels || typeof nextLabels !== 'object') return;
+          const merged = {
+            workbenchTitle: typeof nextLabels.workbenchTitle === 'string' && nextLabels.workbenchTitle.trim()
+              ? nextLabels.workbenchTitle.trim()
+              : current.workbenchTitle,
+            dopPlatformName: typeof nextLabels.dopPlatformName === 'string' && nextLabels.dopPlatformName.trim()
+              ? nextLabels.dopPlatformName.trim()
+              : current.dopPlatformName,
+            rdpPlatformName: typeof nextLabels.rdpPlatformName === 'string' && nextLabels.rdpPlatformName.trim()
+              ? nextLabels.rdpPlatformName.trim()
+              : current.rdpPlatformName,
+          };
+          if (
+            merged.workbenchTitle === current.workbenchTitle
+            && merged.dopPlatformName === current.dopPlatformName
+            && merged.rdpPlatformName === current.rdpPlatformName
+          ) {
+            return;
+          }
+          current = Object.freeze(merged);
+          for (const fn of listeners) {
+            try {
+              fn(current);
+            } catch {
+              // ignore
+            }
+          }
+        },
+        subscribe(fn) {
+          listeners.add(fn);
+          return () => listeners.delete(fn);
+        },
+      };
+    }
+
+    const brandStore = createBrandStore();
+
+    function useBrandLabels() {
+      const [labels, setLabels] = useState(brandStore.get);
+      useEffect(() => brandStore.subscribe(setLabels), []);
+      return labels;
+    }
+
     // §3 Same-Origin HTTP Client
     async function apiRequest(subPath, { method = 'GET', query = null, body = undefined, signal } = {}) {
       const params = new URLSearchParams();
@@ -687,11 +868,44 @@ ${CFG_CSS}`;
       updateConfig: (body, opts = {}) => apiRequest('/config', { ...opts, method: 'PUT', body }),
       getSummary: (query, opts = {}) => apiRequest('/summary', { ...opts, query }),
       getRequirements: (query, opts = {}) => apiRequest('/requirements', { ...opts, query }),
+      listTemplates: (opts = {}) => apiRequest('/templates', opts),
+      listRequirementAttachments: (requirementId, opts = {}) =>
+        apiRequest(`/requirements/${encodeURIComponent(String(requirementId ?? ''))}/attachments`, opts),
       searchRmpDocs: (query, opts = {}) => apiRequest('/rmp/docs', { ...opts, query }),
       getRmpOutline: (query, opts = {}) => apiRequest('/rmp/outline', { ...opts, query }),
       buildPrompt: (body, opts = {}) => apiRequest('/prompt/build', { ...opts, method: 'POST', body }),
       savePreferences: (body, opts = {}) => apiRequest('/preferences', { ...opts, method: 'PUT', body }),
       resolveItsmOpenUrl: (wjbiid, opts = {}) => apiRequest('/itsm/open-url', { ...opts, query: { wjbiid } }),
+      async downloadDeliverableBlob(deliveryId, { signal } = {}) {
+        const fetchFn = globalThis.fetch;
+        if (typeof fetchFn !== 'function') {
+          throw new Error('Browser fetch is unavailable');
+        }
+        const url = `${API_PREFIX}/deliverables/${encodeURIComponent(String(deliveryId ?? ''))}/download`;
+        const init = {
+          method: 'GET',
+          headers: { [REQUEST_HEADER]: '1' },
+          credentials: 'same-origin',
+        };
+        if (signal) init.signal = signal;
+        const res = await fetchFn(url, init);
+        if (!res.ok) {
+          const errJson = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+          const msg = errJson?.error?.message || `HTTP ${res.status}`;
+          const err = new Error(msg);
+          err.code = errJson?.error?.code || 'HTTP_ERROR';
+          err.httpStatus = res.status;
+          throw err;
+        }
+        const blob = typeof res.blob === 'function' ? await res.blob() : null;
+        if (!blob) {
+          throw new Error('响应不支持 Blob 下载');
+        }
+        const contentDisposition = typeof res.headers?.get === 'function'
+          ? (res.headers.get('content-disposition') || '')
+          : '';
+        return { blob, contentDisposition };
+      },
     };
 
     // §4 Host Conversation Draft Bridge
@@ -725,22 +939,96 @@ ${CFG_CSS}`;
       return false;
     }
 
+    function resolveTargetWorkspaceId(workspacesSvc, sessionsSvc, currentSessionId) {
+      const wsList = workspacesSvc?.list?.getSnapshot?.();
+      const items = Array.isArray(wsList?.items) ? wsList.items : [];
+      if (items.length === 0) return null;
+      if (currentSessionId) {
+        const matched = items.find((w) => Array.isArray(w?.sessionIds) && w.sessionIds.includes(currentSessionId));
+        if (matched?.workspaceId) return matched.workspaceId;
+      }
+      const sessById = sessionsSvc?.list?.getSnapshot?.()?.byId ?? {};
+      let bestId = null;
+      let bestTime = Number.NEGATIVE_INFINITY;
+      for (const w of items) {
+        if (!w?.workspaceId) continue;
+        let latest = Number.NEGATIVE_INFINITY;
+        const sids = Array.isArray(w.sessionIds) ? w.sessionIds : [];
+        for (const sid of sids) {
+          const updatedAt = sessById[sid]?.updatedAt;
+          if (Number.isFinite(updatedAt)) latest = Math.max(latest, updatedAt);
+        }
+        if (latest === Number.NEGATIVE_INFINITY && w.createdAt) {
+          const parsed = Date.parse(w.createdAt);
+          if (Number.isFinite(parsed)) latest = parsed;
+        }
+        if (bestId === null || latest > bestTime) {
+          bestId = w.workspaceId;
+          bestTime = latest;
+        }
+      }
+      return bestId ?? items[0]?.workspaceId ?? null;
+    }
+
+    function attachFilesToSession(convSvc, binding, targetSessionId, face, files) {
+      const fileList = Array.isArray(files) ? files.filter(Boolean) : [];
+      if (fileList.length === 0) return { attachedCount: 0, warning: '' };
+      if (!targetSessionId || typeof convSvc?.createDrafts !== 'function' || typeof face?.addAttachments !== 'function') {
+        return {
+          attachedCount: 0,
+          warning: '当前宿主未暴露编程式附件挂载接口，请在输入框中手动拖入这批本地文件。',
+        };
+      }
+      try {
+        const ordinary = binding?.session?.getSnapshot?.()?.subagent == null;
+        const drafts = convSvc.createDrafts(targetSessionId, fileList, ordinary);
+        const ids = Array.isArray(drafts) ? drafts.map((d) => d.id).filter(Boolean) : [];
+        if (ids.length === 0) {
+          return { attachedCount: 0, warning: '未能创建本地文件草稿，请在输入框中手动拖入。' };
+        }
+        const accepted = face.addAttachments(ids);
+        if (!accepted) {
+          convSvc.releaseDraftAttachments?.(drafts);
+          return { attachedCount: 0, warning: '目标会话输入框当前忙碌，请稍后手动拖入附件。' };
+        }
+        return { attachedCount: ids.length, warning: '' };
+      } catch (err) {
+        return {
+          attachedCount: 0,
+          warning: err?.message ? `部分附件未能自动带入（${err.message}），请手动拖入。` : '附件自动带入失败，请手动拖入。',
+        };
+      }
+    }
+
     function resolveDraftBridge(ctxOrOptions, actxArg = null) {
       const isOpts = ctxOrOptions && typeof ctxOrOptions === 'object'
-        && ('ctx' in ctxOrOptions || 'sessionId' in ctxOrOptions || 'conversation' in ctxOrOptions || 'sessions' in ctxOrOptions);
+        && (
+          'ctx' in ctxOrOptions
+          || 'sessionId' in ctxOrOptions
+          || 'conversation' in ctxOrOptions
+          || 'sessions' in ctxOrOptions
+          || 'uiWorkspace' in ctxOrOptions
+          || 'workspaces' in ctxOrOptions
+        );
       const ctx = isOpts ? ctxOrOptions.ctx : ctxOrOptions;
       const convSvc = (isOpts ? ctxOrOptions.conversation : null) ?? ctx?.conversation ?? null;
       const sessSvc = (isOpts ? ctxOrOptions.sessions : null) ?? ctx?.sessions ?? null;
+      const uiWorkspaceSvc = (isOpts ? ctxOrOptions.uiWorkspace : null) ?? ctx?.uiWorkspace ?? ctx?.get?.('uiWorkspace') ?? null;
+      const workspacesSvc = (isOpts ? ctxOrOptions.workspaces : null) ?? ctx?.workspaces ?? ctx?.get?.('workspaces') ?? null;
+      const onNewSessionOpened = isOpts && typeof ctxOrOptions.onNewSessionOpened === 'function'
+        ? ctxOrOptions.onNewSessionOpened
+        : null;
       const sessionId = isOpts ? ctxOrOptions.sessionId : null;
       const resolver = convSvc?.input ?? ctx?.sessionInput ?? null;
 
       let face = null;
+      let currentBinding = null;
       if (resolver && typeof resolver.for === 'function') {
         if (sessionId && typeof sessSvc?.binding === 'function') {
           try {
-            const binding = sessSvc.binding(sessionId);
-            if (binding?.ctx) {
-              face = resolver.for(binding.ctx);
+            currentBinding = sessSvc.binding(sessionId);
+            if (currentBinding?.ctx) {
+              face = resolver.for(currentBinding.ctx);
             }
           } catch {
             face = null;
@@ -759,10 +1047,18 @@ ${CFG_CSS}`;
 
       const canSetDraft = Boolean(face && typeof face.setDraft === 'function');
       const canAppendDraft = Boolean(canSetDraft && typeof face.state?.getSnapshot === 'function');
+      const canOpenNewSession = Boolean(
+        uiWorkspaceSvc
+        && (typeof uiWorkspaceSvc.openWorkspace === 'function' || typeof uiWorkspaceSvc.startSession === 'function'),
+      );
+      const canAttachFiles = Boolean(convSvc && typeof convSvc.createDrafts === 'function');
+
       return {
         canWriteDraft: canSetDraft,
         canAppendDraft,
-        writeDraft(promptText, mode = 'replace') {
+        canOpenNewSession,
+        canAttachFiles,
+        writeDraft(promptText, mode = 'replace', files = []) {
           if (!canSetDraft) return { ok: false, target: 'unsupported' };
           let nextText = String(promptText ?? '');
           if (mode === 'append') {
@@ -776,11 +1072,98 @@ ${CFG_CSS}`;
           }
           // 只写入草稿并聚焦输入框，一期严格绝不自动发送消息
           face.setDraft(nextText);
+          const attOutcome = attachFilesToSession(convSvc, currentBinding, sessionId, face, files);
           if (typeof face.focus === 'function') face.focus();
-          if (typeof face.notify === 'function') {
-            face.notify('info', '已将 DOP 工作台提示词填入草稿箱，请检查确认后手动发送。');
+          // 不调用宿主通知接口写入 info 提示，避免输入栏上方残留无法自动消失的持久状态灰条
+          return {
+            ok: true,
+            target: 'draft',
+            attachedCount: attOutcome.attachedCount,
+            attachmentWarning: attOutcome.warning,
+          };
+        },
+        async writeDraftInNewSession(promptText, files = []) {
+          if (!canOpenNewSession) {
+            return { ok: false, target: 'new-session-unsupported', attachedCount: 0, attachmentWarning: '' };
           }
-          return { ok: true, target: 'draft' };
+          const nextText = String(promptText ?? '');
+          const fileList = Array.isArray(files) ? files.filter(Boolean) : [];
+          if (typeof uiWorkspaceSvc.openWorkspace === 'function') {
+            const targetWorkspaceId = resolveTargetWorkspaceId(workspacesSvc, sessSvc, sessionId);
+            if (!targetWorkspaceId) {
+              if (fileList.length === 0 && typeof uiWorkspaceSvc.startSession === 'function') {
+                uiWorkspaceSvc.startSession(undefined, { prompt: nextText, whenDraftExists: 'replace' });
+                if (onNewSessionOpened) onNewSessionOpened(null);
+                return { ok: true, target: 'new-session', sessionId: null, attachedCount: 0, attachmentWarning: '' };
+              }
+              return {
+                ok: false,
+                target: 'workspace-missing',
+                reason: '未检测到可用工作区，请先在左侧选择工作区，或改用「写入当前会话」/「复制提示词」。',
+                attachedCount: 0,
+                attachmentWarning: '',
+              };
+            }
+            let openedSessionId = null;
+            let attachedCount = 0;
+            let attachmentWarning = '';
+            try {
+              await uiWorkspaceSvc.openWorkspace(targetWorkspaceId, (newSessionId) => {
+                openedSessionId = newSessionId;
+                const binding = typeof sessSvc?.binding === 'function' ? sessSvc.binding(newSessionId) : null;
+                if (typeof resolver?.requestDraftInitialization === 'function' && binding) {
+                  const initStatus = resolver.requestDraftInitialization(binding, {
+                    prompt: nextText,
+                    whenDraftExists: 'replace',
+                  });
+                  if (initStatus === 'blocked') {
+                    throw new Error('新会话草稿初始化被阻塞');
+                  }
+                }
+                const newFace = binding?.ctx && typeof resolver?.for === 'function'
+                  ? resolver.for(binding.ctx)
+                  : null;
+                if (typeof resolver?.requestDraftInitialization !== 'function' && typeof newFace?.setDraft === 'function') {
+                  newFace.setDraft(nextText);
+                }
+                if (fileList.length > 0) {
+                  const attOutcome = attachFilesToSession(convSvc, binding, newSessionId, newFace, fileList);
+                  attachedCount = attOutcome.attachedCount;
+                  attachmentWarning = attOutcome.warning;
+                }
+                if (typeof newFace?.focus === 'function') newFace.focus();
+                // 不调用宿主通知接口写入 info 提示，改为工作台自身 5 秒自动消失横幅提示
+              });
+            } catch (err) {
+              return {
+                ok: false,
+                target: 'new-session-failed',
+                reason: err?.message || '打开新会话失败',
+                attachedCount: 0,
+                attachmentWarning: '',
+              };
+            }
+            if (onNewSessionOpened) onNewSessionOpened(openedSessionId);
+            return {
+              ok: true,
+              target: 'new-session',
+              sessionId: openedSessionId,
+              attachedCount,
+              attachmentWarning,
+            };
+          }
+
+          uiWorkspaceSvc.startSession(undefined, { prompt: nextText, whenDraftExists: 'replace' });
+          if (onNewSessionOpened) onNewSessionOpened(null);
+          return {
+            ok: true,
+            target: 'new-session',
+            sessionId: null,
+            attachedCount: 0,
+            attachmentWarning: fileList.length > 0
+              ? '当前宿主仅支持打开新会话并写入文本，请在输入框中手动拖入本地附件。'
+              : '',
+          };
         },
       };
     }
@@ -809,12 +1192,13 @@ ${CFG_CSS}`;
     // §5 Progress Boards & Top Bar Components
     function makePortalClickProps(url, titleText) {
       const safe = sanitizePortalHref(url);
-      if (!safe) return { title: titleText || undefined };
+      if (!safe) return {};
+      const dopName = brandStore.get().dopPlatformName || 'DOP';
       const trigger = () => openExternalUrl(safe);
       return {
         role: 'button',
         tabIndex: 0,
-        title: titleText ? `${titleText}（点击打开 DOP 页面）` : '点击打开 DOP 页面',
+        title: titleText ? `${titleText}（点击打开 ${dopName} 页面）` : `点击打开 ${dopName} 页面`,
         onClick: trigger,
         onKeyDown: (e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -934,14 +1318,25 @@ ${CFG_CSS}`;
       showTodos,
       onToggleTodos,
       onCloseTodos,
+      onTeamChange,
       onOpenCustomize,
       onRefresh,
       loading,
+      busyAction,
       t,
     }) {
       const isReady = Boolean(bootstrap?.ready);
       const isConfigMissing = bootstrap?.reason === 'CONFIG_MISSING';
       const totalTodos = summary?.todos?.totalCount ?? 0;
+      const teams = Array.isArray(bootstrap?.profile?.teams) ? bootstrap.profile.teams : [];
+      const defaultTeamId = String(bootstrap?.profile?.defaultTeamId ?? '');
+      const selectedTeamId = String(
+        bootstrap?.activeTeam?.id
+        || bootstrap?.preferences?.activeTeamId
+        || defaultTeamId
+        || teams[0]?.id
+        || '',
+      );
       return h(
         'div',
         { className: 'heluo-wb-topbar' },
@@ -967,6 +1362,31 @@ ${CFG_CSS}`;
                 h('span', { style: { fontSize: '10px' } }, '▾'),
               ),
               showTodos && summary ? h(TodosPopover, { summary, onClose: onCloseTodos }) : null,
+            )
+            : null,
+          isReady && teams.length > 0
+            ? h(
+              'select',
+              {
+                className: 'heluo-wb-team-select',
+                'aria-label': '切换分队',
+                'data-testid': 'wb-team-select',
+                value: selectedTeamId,
+                disabled: Boolean(busyAction),
+                title: '切换当前分队（默认选中默认分队）',
+                onChange: (e) => {
+                  if (typeof onTeamChange === 'function') {
+                    onTeamChange(e.target.value);
+                  }
+                },
+              },
+              teams.map((team) =>
+                h(
+                  'option',
+                  { key: team.id, value: team.id },
+                  `${team.name}${team.id === defaultTeamId || team.preferred ? '（默认）' : ''}`,
+                ),
+              ),
             )
             : null,
           bootstrap?.isLoopbackEndpoint
@@ -1803,23 +2223,61 @@ ${CFG_CSS}`;
       );
     }
 
-    function PromptConfirmModal({ result, draftBridge, onClose, onDelivered }) {
+    function formatLocalFileSize(bytes) {
+      const n = Number(bytes);
+      if (!Number.isFinite(n) || n <= 0) return '0 KB';
+      if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+      return `${Math.max(1, Math.round(n / 1024))} KB`;
+    }
+
+    function PromptConfirmModal({
+      result,
+      localFiles = [],
+      onRemoveLocalFile,
+      draftBridge,
+      onClose,
+      onDelivered,
+    }) {
       const [editedPrompt, setEditedPrompt] = useState(result.prompt);
       const [copyFeedback, setCopyFeedback] = useState('');
       const [deliverError, setDeliverError] = useState('');
+      const [delivering, setDelivering] = useState(false);
       const meta = result.meta || {};
+      const fileList = Array.isArray(localFiles) ? localFiles : [];
 
-      const handleDeliverDraft = (mode) => {
+      const handleDeliverCurrentDraft = (mode) => {
         setDeliverError('');
-        const outcome = draftBridge.writeDraft(editedPrompt, mode);
+        const outcome = draftBridge.writeDraft(editedPrompt, mode, fileList);
         if (outcome.ok) {
-          onDelivered('已写入当前会话草稿箱（未自动发送）');
+          const attPart = outcome.attachedCount > 0 ? `并带入 ${outcome.attachedCount} 个附件` : '';
+          const warnPart = outcome.attachmentWarning ? `（注意：${outcome.attachmentWarning}）` : '';
+          onDelivered(`已写入当前会话草稿箱${attPart}（未自动发送）${warnPart}`);
         } else {
           setDeliverError(
             outcome.target === 'append-unsupported'
               ? '当前宿主未暴露草稿读取接口，无法安全追加，请改用「写入草稿」或「复制提示词」。'
               : '写入草稿箱失败，请改用「复制提示词」。',
           );
+        }
+      };
+
+      const handleDeliverNewSession = async () => {
+        if (delivering || typeof draftBridge.writeDraftInNewSession !== 'function') return;
+        setDeliverError('');
+        setDelivering(true);
+        try {
+          const outcome = await draftBridge.writeDraftInNewSession(editedPrompt, fileList);
+          if (outcome.ok) {
+            const attPart = outcome.attachedCount > 0 ? `并带入 ${outcome.attachedCount} 个附件` : '';
+            const warnPart = outcome.attachmentWarning ? `（注意：${outcome.attachmentWarning}）` : '';
+            onDelivered(`已在新会话草稿箱写入提示词${attPart}（未自动发送）${warnPart}`);
+          } else {
+            setDeliverError(outcome.reason || '写入新会话失败，请改用「写入当前会话」或「复制提示词」。');
+          }
+        } catch (err) {
+          setDeliverError(err?.message || '写入新会话失败，请改用「写入当前会话」或「复制提示词」。');
+        } finally {
+          setDelivering(false);
         }
       };
 
@@ -1848,6 +2306,9 @@ ${CFG_CSS}`;
               { className: 'heluo-wb-item-meta' },
               h('span', { className: 'heluo-wb-tag heluo-wb-tag-blue' }, `来源：${meta.sourceSummary || '--'}`),
               h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, `长度：${editedPrompt.length} 字符`),
+              fileList.length > 0
+                ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-green' }, `本地附件：${fileList.length} 个`)
+                : null,
               meta.truncated ? h('span', { className: 'heluo-wb-tag heluo-wb-tag-amber' }, '已触发 16 KiB 截断') : null,
             ),
             meta.warnings?.length > 0
@@ -1859,10 +2320,35 @@ ${CFG_CSS}`;
               value: editedPrompt,
               onChange: (e) => setEditedPrompt(e.target.value),
             }),
+            fileList.length > 0
+              ? h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '5px' }, 'data-testid': 'wb-confirm-local-files' },
+                h('div', { style: { fontSize: '11.5px', color: 'var(--wb-text-sub)', fontWeight: 600 } }, `待同步带入对话框的本地文件（${fileList.length} 个）：`),
+                h(
+                  'div',
+                  { className: 'heluo-wb-clarify-file-chips' },
+                  fileList.map((f, idx) =>
+                    h(
+                      'span',
+                      { key: `${f.name}-${f.size}-${idx}`, className: 'heluo-wb-clarify-file-chip' },
+                      h('span', null, `${f.name} (${formatLocalFileSize(f.size)})`),
+                      typeof onRemoveLocalFile === 'function'
+                        ? h(
+                          'button',
+                          { type: 'button', 'aria-label': `移除 ${f.name}`, onClick: () => onRemoveLocalFile(idx) },
+                          '×',
+                        )
+                        : null,
+                    ),
+                  ),
+                ),
+              )
+              : null,
             copyFeedback ? h('div', { className: 'heluo-wb-banner', style: { margin: 0 } }, copyFeedback) : null,
             deliverError ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 } }, deliverError) : null,
-            !draftBridge.canWriteDraft
-              ? h('div', { className: 'heluo-wb-banner', style: { margin: 0 } }, '当前宿主视图未暴露直写草稿接口，请使用「复制提示词」后粘贴至对话输入框。')
+            !draftBridge.canOpenNewSession && !draftBridge.canWriteDraft
+              ? h('div', { className: 'heluo-wb-banner', style: { margin: 0 } }, '当前宿主视图未暴露直写草稿接口，请使用「复制提示词」后粘贴至新会话输入框。')
               : null,
           ),
           h(
@@ -1870,18 +2356,99 @@ ${CFG_CSS}`;
             { className: 'heluo-wb-modal-foot' },
             h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: onClose }, '取消'),
             h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: handleCopy, 'data-testid': 'wb-copy-prompt-btn' }, '复制提示词'),
-            draftBridge.canWriteDraft && draftBridge.canAppendDraft
-              ? h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: () => handleDeliverDraft('append') }, '追加到草稿')
-              : null,
-            draftBridge.canWriteDraft
-              ? h('button', { type: 'button', className: 'heluo-wb-btn-sm solid', onClick: () => handleDeliverDraft('replace') }, '写入草稿（不自动发送）')
-              : null,
+            draftBridge.canOpenNewSession
+              ? h(
+                React.Fragment,
+                null,
+                draftBridge.canWriteDraft
+                  ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm',
+                      'data-testid': 'wb-deliver-current-btn',
+                      disabled: delivering,
+                      onClick: () => handleDeliverCurrentDraft('replace'),
+                    },
+                    '写入当前会话',
+                  )
+                  : null,
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-btn-sm solid',
+                    'data-testid': 'wb-deliver-new-session-btn',
+                    disabled: delivering,
+                    onClick: handleDeliverNewSession,
+                  },
+                  delivering
+                    ? '正在写入新会话...'
+                    : (fileList.length > 0 ? `写入新会话并带入 ${fileList.length} 个附件（不自动发送）` : '写入新会话（不自动发送）'),
+                ),
+              )
+              : h(
+                React.Fragment,
+                null,
+                draftBridge.canWriteDraft && draftBridge.canAppendDraft
+                  ? h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: () => handleDeliverCurrentDraft('append') }, '追加到草稿')
+                  : null,
+                draftBridge.canWriteDraft
+                  ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'heluo-wb-btn-sm solid',
+                      'data-testid': 'wb-deliver-draft-btn',
+                      onClick: () => handleDeliverCurrentDraft('replace'),
+                    },
+                    '写入草稿（不自动发送）',
+                  )
+                  : null,
+              ),
           ),
         ),
       );
     }
 
     // §6.1 Requirement Domain & Modals
+    const DEFAULT_CLARIFY_TEMPLATE = Object.freeze({
+      templateId: 'business-req-v1.6',
+      name: '（适用需求分析阶段）业务需求说明书V1.6',
+      isDefault: true,
+    });
+    const DEFAULT_CLARIFY_TEMPLATES = Object.freeze([
+      DEFAULT_CLARIFY_TEMPLATE,
+      Object.freeze({
+        templateId: 'business-req-initiation-v1.6',
+        name: '（适用项目立项阶段）业务需求方案V1.6',
+        isDefault: false,
+      }),
+    ]);
+
+    const NON_BUSINESS_REQ_TEMPLATE_RE = /软件需求|详细设计|概要设计|测试方案|software-req|detail-design/iu;
+
+    function clarifyTemplateRank(tpl) {
+      const id = String(tpl?.templateId ?? '');
+      const name = String(tpl?.name ?? '');
+      if (id === 'business-req-v1.6' || /需求分析|业务需求说明书/u.test(name)) return 0;
+      if (id === 'business-req-initiation-v1.6' || /项目立项|立项阶段|业务需求方案/u.test(name)) return 1;
+      return 2;
+    }
+
+    function filterBusinessReqTemplates(rawItems) {
+      const filtered = (Array.isArray(rawItems) ? rawItems : [])
+        .filter((it) => it && it.templateId && !NON_BUSINESS_REQ_TEMPLATE_RE.test(`${String(it.templateId)} ${String(it.name ?? '')}`));
+      if (filtered.length === 0) return [...DEFAULT_CLARIFY_TEMPLATES];
+      const sorted = filtered
+        .map((it, idx) => ({ item: { ...it }, rank: clarifyTemplateRank(it), idx }))
+        .sort((a, b) => (a.rank - b.rank) || (a.idx - b.idx))
+        .map((entry) => entry.item);
+      const firstDefaultIdx = sorted.findIndex((it) => Boolean(it.isDefault));
+      const defaultIdx = firstDefaultIdx >= 0 ? firstDefaultIdx : 0;
+      return sorted.map((it, idx) => ({ ...it, isDefault: idx === defaultIdx }));
+    }
+
     function RequirementDomain({
       reqData,
       subTab,
@@ -1891,12 +2458,13 @@ ${CFG_CSS}`;
       onSearchChange,
       onSearchSubmit,
       onReqListViewChange,
-      onOpenOneSentence,
-      onOpenDocModal,
+      onOpenClarify,
       onTriggerReqAction,
       onTriggerStoryAction,
+      brandLabels = DEFAULT_BRAND_LABELS,
       loading,
     }) {
+      const dopLabel = brandLabels?.dopPlatformName || 'DOP';
       const reqItems = Array.isArray(reqData?.requirements?.items) ? reqData.requirements.items : [];
       const storyItems = Array.isArray(reqData?.stories?.items) ? reqData.stories.items : [];
       const reqTotal = reqData?.requirements?.totalItems ?? reqItems.length;
@@ -1907,26 +2475,16 @@ ${CFG_CSS}`;
         { style: { display: 'flex', flexDirection: 'column', gap: '9px' } },
         h(
           'div',
-          { className: 'heluo-wb-quick-grid' },
+          { className: 'heluo-wb-quick-single' },
           h(
             'button',
             {
               type: 'button',
               className: 'heluo-wb-quick-btn',
-              onClick: onOpenOneSentence,
-              'data-testid': 'wb-one-sentence-btn',
+              onClick: onOpenClarify,
+              'data-testid': 'wb-req-clarify-btn',
             },
-            '+ 一句话新建需求',
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'heluo-wb-quick-btn',
-              onClick: onOpenDocModal,
-              'data-testid': 'wb-doc-clarify-btn',
-            },
-            '已有文档澄清',
+            '需求澄清与编写',
           ),
         ),
         h(
@@ -2053,18 +2611,6 @@ ${CFG_CSS}`;
                       },
                       '需求问答',
                     ),
-                    req.portalUrl
-                      ? h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'heluo-wb-sso-link',
-                          'data-testid': 'wb-open-req-portal',
-                          onClick: () => openExternalUrl(req.portalUrl),
-                        },
-                        'DOP ↗',
-                      )
-                      : null,
                   ),
                 );
               }),
@@ -2128,7 +2674,7 @@ ${CFG_CSS}`;
                         'data-testid': 'wb-open-story-portal',
                         onClick: () => openExternalUrl(st.portalUrl),
                       },
-                      'DOP ↗',
+                      `${dopLabel} ↗`,
                     )
                     : null,
                 ),
@@ -2137,210 +2683,351 @@ ${CFG_CSS}`;
       );
     }
 
-    function OneSentenceModal({ onClose, onGenerate, busy }) {
-      const [idea, setIdea] = useState('');
-      const [err, setErr] = useState('');
-      const handleSubmit = async () => {
-        if (!idea.trim()) {
-          setErr('请输入初步业务想法');
-          return;
-        }
-        setErr('');
-        await onGenerate(idea.trim());
-      };
-      return h(
-        'div',
-        { className: 'heluo-wb-modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': '一句话新建需求' },
-        h(
-          'div',
-          { className: 'heluo-wb-modal' },
-          h(
-            'div',
-            { className: 'heluo-wb-modal-head' },
-            h('span', null, '一句话新建需求'),
-            h('button', { type: 'button', className: 'heluo-wb-modal-close', onClick: onClose, 'aria-label': '关闭' }, '✕'),
-          ),
-          h(
-            'div',
-            { className: 'heluo-wb-modal-body' },
-            h('p', { style: { margin: 0, fontSize: '12.5px', color: 'var(--wb-text-sub)' } }, '描述你想发起的业务诉求（不超过 2,000 字），系统将构造标准化澄清提示词交由你确认后填入对话。'),
-            h('textarea', {
-              className: 'heluo-wb-textarea',
-              maxLength: 2000,
-              placeholder: '例如：需要为企业协同平台新增日终报表导出与异常提醒功能...',
-              value: idea,
-              onChange: (e) => setIdea(e.target.value),
-            }),
-            h('div', { style: { fontSize: '11.5px', color: 'var(--wb-text-muted)' } }, `${idea.length} / 2000 字符`),
-            err ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 } }, err) : null,
-          ),
-          h(
-            'div',
-            { className: 'heluo-wb-modal-foot' },
-            h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: onClose }, '取消'),
-            h('button', { type: 'button', className: 'heluo-wb-btn-sm solid', onClick: handleSubmit, disabled: busy }, busy ? '生成中...' : '生成澄清提示词'),
-          ),
-        ),
-      );
-    }
+    function ReqClarifyModal({
+      initialRequirements = [],
+      canOpenNewSession = true,
+      brandLabels = DEFAULT_BRAND_LABELS,
+      onClose,
+      onBuildPrompt,
+      busy,
+    }) {
+      const rdpLabel = brandLabels?.rdpPlatformName || 'RDP';
+      const dopLabel = brandLabels?.dopPlatformName || 'DOP';
+      const [templates, setTemplates] = useState([...DEFAULT_CLARIFY_TEMPLATES]);
+      const [selectedTplId, setSelectedTplId] = useState(DEFAULT_CLARIFY_TEMPLATE.templateId);
+      const [tplLoading, setTplLoading] = useState(false);
 
-    function DocClarifyModal({ onClose, onBuildPrompt, busy }) {
-      const [mode, setMode] = useState('rmp');
+      const [idea, setIdea] = useState('');
+      const [refTab, setRefTab] = useState('rmp');
+      const [localFiles, setLocalFiles] = useState([]);
+      const [dragActive, setDragActive] = useState(false);
+      const [useNewSession, setUseNewSession] = useState(Boolean(canOpenNewSession));
+      const [showNewSessionTip, setShowNewSessionTip] = useState(false);
+
       const [quickSearch, setQuickSearch] = useState('');
       const [latestOnly, setLatestOnly] = useState(true);
-      const [docs, setDocs] = useState([]);
-      const [selectedDoc, setSelectedDoc] = useState(null);
-      const [outline, setOutline] = useState([]);
-      const [selectedIids, setSelectedIids] = useState([]);
-      const [localFileName, setLocalFileName] = useState('');
-      const [localContent, setLocalContent] = useState('');
+      const [rmpList, setRmpList] = useState([]);
+      const [rmpSearching, setRmpSearching] = useState(false);
+      const [expandedDocId, setExpandedDocId] = useState('');
+      const [outlinesByDoc, setOutlinesByDoc] = useState({});
+
+      const [reqKeyword, setReqKeyword] = useState('');
+      const [reqList, setReqList] = useState(() => (Array.isArray(initialRequirements) ? initialRequirements : []));
+      const [reqSearching, setReqSearching] = useState(false);
+      const [attachmentsByReq, setAttachmentsByReq] = useState({});
+      const [loadingAttReqIds, setLoadingAttReqIds] = useState({});
+
+      const [selectedRmpDocs, setSelectedRmpDocs] = useState([]);
+      const [selectedReqs, setSelectedReqs] = useState([]);
       const [statusErr, setStatusErr] = useState('');
-      const [searching, setSearching] = useState(false);
-      const [localReading, setLocalReading] = useState(false);
-      const searchAbortRef = useRef(null);
-      const searchSeqRef = useRef(0);
+
+      const fileInputRef = useRef(null);
+      const rmpAbortRef = useRef(null);
+      const rmpSeqRef = useRef(0);
+      const reqAbortRef = useRef(null);
+      const reqSeqRef = useRef(0);
       const outlineAbortRef = useRef(null);
       const outlineSeqRef = useRef(0);
-      const fileSeqRef = useRef(0);
 
-      const doSearch = useCallback(async () => {
-        const mySeq = ++searchSeqRef.current;
-        if (searchAbortRef.current) searchAbortRef.current.abort();
+      useEffect(() => {
+        if (Array.isArray(initialRequirements) && initialRequirements.length > 0 && !reqKeyword.trim()) {
+          setReqList((prev) => (prev.length === 0 ? initialRequirements : prev));
+        }
+      }, [initialRequirements, reqKeyword]);
+
+      useEffect(() => {
+        if (!canOpenNewSession) setUseNewSession(false);
+      }, [canOpenNewSession]);
+
+      useEffect(() => {
         const ac = new AbortController();
-        searchAbortRef.current = ac;
-        setSearching(true);
+        setTplLoading(true);
+        workbenchApi.listTemplates({ signal: ac.signal })
+          .then((res) => {
+            if (ac.signal.aborted) return;
+            const items = filterBusinessReqTemplates(res?.items);
+            setTemplates(items);
+            const defItem = items.find((it) => it.isDefault) ?? items[0];
+            setSelectedTplId(String(defItem.templateId));
+          })
+          .catch(() => {
+            // 在线模板不可用时保持内置 V1.6 默认选项
+          })
+          .finally(() => {
+            if (!ac.signal.aborted) setTplLoading(false);
+          });
+        return () => ac.abort();
+      }, []);
+
+      const searchRmp = useCallback(async () => {
+        const mySeq = ++rmpSeqRef.current;
+        if (rmpAbortRef.current) rmpAbortRef.current.abort();
+        const ac = new AbortController();
+        rmpAbortRef.current = ac;
+        setRmpSearching(true);
         setStatusErr('');
         try {
           const res = await workbenchApi.searchRmpDocs({ quickSearch, latestOnly }, { signal: ac.signal });
-          if (mySeq === searchSeqRef.current) {
-            setDocs(Array.isArray(res?.items) ? res.items : []);
+          if (mySeq === rmpSeqRef.current) {
+            setRmpList(Array.isArray(res?.items) ? res.items : []);
           }
         } catch (err) {
-          if (err?.name !== 'AbortError' && mySeq === searchSeqRef.current) {
-            setStatusErr(err.message);
+          if (err?.name !== 'AbortError' && mySeq === rmpSeqRef.current) {
+            setStatusErr(err?.message || `检索 ${rdpLabel} 文档失败`);
           }
         } finally {
-          if (mySeq === searchSeqRef.current) {
-            setSearching(false);
-          }
+          if (mySeq === rmpSeqRef.current) setRmpSearching(false);
         }
-      }, [quickSearch, latestOnly]);
+      }, [quickSearch, latestOnly, rdpLabel]);
+
+      const searchReqs = useCallback(async () => {
+        const mySeq = ++reqSeqRef.current;
+        if (reqAbortRef.current) reqAbortRef.current.abort();
+        const ac = new AbortController();
+        reqAbortRef.current = ac;
+        setReqSearching(true);
+        setStatusErr('');
+        try {
+          const res = await workbenchApi.getRequirements(
+            { view: 'managedByMe', search: reqKeyword.trim() },
+            { signal: ac.signal },
+          );
+          if (mySeq === reqSeqRef.current) {
+            setReqList(Array.isArray(res?.requirements?.items) ? res.requirements.items : []);
+          }
+        } catch (err) {
+          if (err?.name !== 'AbortError' && mySeq === reqSeqRef.current) {
+            setStatusErr(err?.message || `查询 ${dopLabel} 需求失败`);
+          }
+        } finally {
+          if (mySeq === reqSeqRef.current) setReqSearching(false);
+        }
+      }, [reqKeyword, dopLabel]);
 
       useEffect(() => {
-        if (mode !== 'rmp') return undefined;
+        if (refTab !== 'rmp') return undefined;
         const timer = setTimeout(() => {
-          void doSearch();
+          void searchRmp();
         }, 300);
         return () => {
           clearTimeout(timer);
-          if (searchAbortRef.current) searchAbortRef.current.abort();
+          if (rmpAbortRef.current) rmpAbortRef.current.abort();
         };
-      }, [mode, doSearch]);
+      }, [refTab, searchRmp]);
 
       useEffect(() => () => {
+        if (reqAbortRef.current) reqAbortRef.current.abort();
         if (outlineAbortRef.current) outlineAbortRef.current.abort();
       }, []);
 
-      const loadOutline = async (doc) => {
+      const toggleRmpDoc = (doc) => {
+        const id = String(doc?.docid ?? doc?.iid ?? doc?.docId ?? '').trim();
+        if (!id) return;
+        setSelectedRmpDocs((prev) => {
+          if (prev.some((d) => d.docId === id)) {
+            return prev.filter((d) => d.docId !== id);
+          }
+          if (prev.length >= 10) return prev;
+          return [
+            ...prev,
+            {
+              docId: id,
+              docName: String(doc.docname ?? doc.docName ?? doc.name ?? id),
+              docVer: String(doc.docver ?? doc.docVer ?? ''),
+              sections: [],
+            },
+          ];
+        });
+      };
+
+      const toggleRmpSectionsOpen = async (docId) => {
+        if (expandedDocId === docId) {
+          setExpandedDocId('');
+          return;
+        }
+        setExpandedDocId(docId);
+        if (outlinesByDoc[docId]) return;
         const mySeq = ++outlineSeqRef.current;
         if (outlineAbortRef.current) outlineAbortRef.current.abort();
         const ac = new AbortController();
         outlineAbortRef.current = ac;
-        setSelectedDoc(doc);
-        setOutline([]);
-        setSelectedIids([]);
-        setStatusErr('');
         try {
-          const res = await workbenchApi.getRmpOutline({ docId: doc.docid || doc.iid }, { signal: ac.signal });
+          const res = await workbenchApi.getRmpOutline({ docId }, { signal: ac.signal });
           if (mySeq === outlineSeqRef.current) {
-            setOutline(Array.isArray(res?.nodes) ? res.nodes : []);
+            setOutlinesByDoc((prev) => ({ ...prev, [docId]: Array.isArray(res?.nodes) ? res.nodes : [] }));
           }
         } catch (err) {
-          if (err?.name !== 'AbortError' && mySeq === outlineSeqRef.current) {
-            setStatusErr(err.message);
+          if (err?.name !== 'AbortError') {
+            setStatusErr(err?.message || '读取文档章节失败');
           }
         }
       };
 
-      const toggleNode = (nodeId) => {
-        setSelectedIids((prev) => {
-          if (prev.includes(nodeId)) return prev.filter((x) => x !== nodeId);
-          if (prev.length >= 12) return prev;
-          return [...prev, nodeId];
-        });
+      const toggleRmpSectionNode = (docId, node) => {
+        const nodeIid = String(node?.idoc_id ?? node?.doc_outline_id ?? node?.iid ?? '').trim();
+        if (!nodeIid) return;
+        setSelectedRmpDocs((prev) => prev.map((doc) => {
+          if (doc.docId !== docId) return doc;
+          const exists = doc.sections.some((s) => s.iid === nodeIid);
+          if (exists) {
+            return { ...doc, sections: doc.sections.filter((s) => s.iid !== nodeIid) };
+          }
+          if (doc.sections.length >= 12) return doc;
+          return {
+            ...doc,
+            sections: [
+              ...doc.sections,
+              { iid: nodeIid, scode: String(node.scode ?? ''), sname: String(node.sname ?? '') },
+            ],
+          };
+        }));
       };
 
-      const handleLocalFile = (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const mySeq = ++fileSeqRef.current;
-        setLocalFileName(file.name);
-        setLocalContent('');
-        setLocalReading(true);
-        setStatusErr('');
-        const reader = new globalThis.FileReader();
-        reader.onload = () => {
-          if (mySeq !== fileSeqRef.current) return;
-          const text = String(reader.result ?? '').slice(0, 32000);
-          setLocalContent(text);
-          setLocalReading(false);
-        };
-        reader.onerror = () => {
-          if (mySeq !== fileSeqRef.current) return;
-          setLocalReading(false);
-          setStatusErr('读取本地文件失败');
-        };
-        reader.readAsText(file, 'utf-8');
+      const ensureReqAttachments = async (reqId) => {
+        if (!reqId || attachmentsByReq[reqId] || loadingAttReqIds[reqId]) return;
+        setLoadingAttReqIds((prev) => ({ ...prev, [reqId]: true }));
+        try {
+          const res = await workbenchApi.listRequirementAttachments(reqId);
+          setAttachmentsByReq((prev) => ({
+            ...prev,
+            [reqId]: Array.isArray(res?.items) ? res.items : [],
+          }));
+        } catch {
+          setAttachmentsByReq((prev) => ({ ...prev, [reqId]: [] }));
+        } finally {
+          setLoadingAttReqIds((prev) => ({ ...prev, [reqId]: false }));
+        }
       };
 
-      const handleGenerate = async () => {
-        setStatusErr('');
-        if (mode === 'local') {
-          if (localReading) {
-            setStatusErr('本地文件正在读取中，请稍候...');
-            return;
-          }
-          if (!localFileName || !localContent.trim()) {
-            setStatusErr('请先选择一个非空文本或 Markdown 文件');
-            return;
-          }
-          await onBuildPrompt({
-            actionKey: 'req.clarify.from_doc',
-            source: 'local',
-            fileName: localFileName,
-            content: localContent,
-          });
+      const toggleRequirement = (req) => {
+        const reqId = String(req?.requirementId ?? req?.id ?? '').trim();
+        if (!reqId) return;
+        const already = selectedReqs.some((r) => r.requirementId === reqId);
+        if (already) {
+          setSelectedReqs((prev) => prev.filter((r) => r.requirementId !== reqId));
           return;
         }
-        if (!selectedDoc || selectedIids.length === 0) {
-          setStatusErr('请先在 RMP 列表选中文档并勾选至少 1 个章节节点');
+        if (selectedReqs.length >= 10) return;
+        setSelectedReqs((prev) => [
+          ...prev,
+          {
+            requirementId: reqId,
+            no: String(req.requirementNo ?? req.no ?? ''),
+            name: String(req.requirementName ?? req.name ?? reqId),
+            attachments: [],
+          },
+        ]);
+        void ensureReqAttachments(reqId);
+      };
+
+      const toggleReqAttachment = (reqId, att) => {
+        const attId = String(att?.attachmentId ?? att?.id ?? '').trim();
+        if (!attId) return;
+        const fileName = String(att?.fileName ?? att?.name ?? attId);
+        setSelectedReqs((prev) => prev.map((r) => {
+          if (r.requirementId !== reqId) return r;
+          const exists = r.attachments.some((a) => a.attachmentId === attId);
+          if (exists) {
+            return { ...r, attachments: r.attachments.filter((a) => a.attachmentId !== attId) };
+          }
+          if (r.attachments.length >= 8) return r;
+          return { ...r, attachments: [...r.attachments, { attachmentId: attId, fileName }] };
+        }));
+      };
+
+      const selectedTemplate = templates.find((t) => String(t.templateId) === String(selectedTplId))
+        ?? templates[0]
+        ?? DEFAULT_CLARIFY_TEMPLATE;
+      const isInitiationTemplate = String(selectedTemplate.templateId || '').includes('initiation')
+        || String(selectedTemplate.name || '').includes('立项')
+        || String(selectedTemplate.name || '').includes('业务需求方案');
+      const effectiveNewSession = Boolean(useNewSession && canOpenNewSession);
+      const newSessionTipText = canOpenNewSession
+        ? '推荐开启新会话，可避免当前对话历史上下文干扰，需求澄清与文档生成效果更好。'
+        : '当前宿主版本暂不支持自动新建会话，将直接写入当前会话草稿箱。';
+
+      const appendLocalFiles = (rawList) => {
+        const incoming = Array.from(rawList || []).filter((f) => f && typeof f.name === 'string' && f.name.trim() !== '');
+        if (incoming.length === 0) return;
+        const MAX_FILES = 10;
+        const MAX_FILE_BYTES = 20 * 1024 * 1024;
+        const rejectedNames = [];
+        let overCap = false;
+        setLocalFiles((prev) => {
+          const next = [...prev];
+          const seen = new Set(prev.map((x) => `${x.name}::${x.size ?? 0}::${x.lastModified ?? 0}`));
+          for (const f of incoming) {
+            if ((f.size ?? 0) > MAX_FILE_BYTES) {
+              rejectedNames.push(`${f.name}(超过 20 MB)`);
+              continue;
+            }
+            const k = `${f.name}::${f.size ?? 0}::${f.lastModified ?? 0}`;
+            if (seen.has(k)) continue;
+            if (next.length >= MAX_FILES) {
+              overCap = true;
+              break;
+            }
+            seen.add(k);
+            next.push(f);
+          }
+          return next;
+        });
+        if (rejectedNames.length > 0 || overCap) {
+          const msgs = [];
+          if (rejectedNames.length > 0) msgs.push(`已跳过超限文件：${rejectedNames.join('、')}`);
+          if (overCap) msgs.push(`单次最多附加 ${MAX_FILES} 个本地文件`);
+          setStatusErr(msgs.join('；'));
+        } else {
+          setStatusErr('');
+        }
+      };
+
+      const handleSubmit = async () => {
+        setStatusErr('');
+        const trimmedIdea = idea.trim();
+        if (!trimmedIdea && selectedRmpDocs.length === 0 && selectedReqs.length === 0 && localFiles.length === 0) {
+          setStatusErr('请填写业务诉求、选择平台参考资料，或拖入本地文件');
           return;
         }
-        const chosen = outline.filter((n) => selectedIids.includes(String(n.idoc_id || n.doc_outline_id)));
-        await onBuildPrompt({
-          actionKey: 'req.clarify.from_doc',
-          source: 'rmp',
-          docId: selectedDoc.docid || selectedDoc.iid,
-          docName: selectedDoc.docname,
-          docVer: selectedDoc.docver,
-          sections: chosen.map((n) => ({
-            iid: n.idoc_id || n.doc_outline_id,
-            scode: n.scode,
-            sname: n.sname,
-          })),
-        });
+        try {
+          await onBuildPrompt(
+            {
+              actionKey: 'req.clarify.start',
+              templateId: String(selectedTemplate.templateId),
+              templateName: String(selectedTemplate.name),
+              idea: trimmedIdea,
+              rmpDocs: selectedRmpDocs,
+              requirements: selectedReqs,
+              localFiles: localFiles.map((f) => ({
+                name: String(f.name || ''),
+                size: Number.isFinite(Number(f.size)) ? Number(f.size) : 0,
+                type: String(f.type || ''),
+              })),
+            },
+            localFiles,
+            { openNewSession: effectiveNewSession },
+          );
+        } catch (err) {
+          setStatusErr(err?.message || '生成提示词失败');
+        }
       };
 
       return h(
         'div',
-        { className: 'heluo-wb-modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': '已有文档澄清' },
+        {
+          className: 'heluo-wb-modal-backdrop',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': '需求澄清与编写',
+          'data-testid': 'wb-req-clarify-modal',
+        },
         h(
           'div',
           { className: 'heluo-wb-modal' },
           h(
             'div',
             { className: 'heluo-wb-modal-head' },
-            h('span', null, '已有文档澄清'),
+            h('span', null, '需求澄清与编写'),
             h('button', { type: 'button', className: 'heluo-wb-modal-close', onClick: onClose, 'aria-label': '关闭' }, '✕'),
           ),
           h(
@@ -2348,129 +3035,446 @@ ${CFG_CSS}`;
             { className: 'heluo-wb-modal-body' },
             h(
               'div',
-              { className: 'heluo-wb-subtabs' },
+              { className: 'heluo-wb-cfg-field' },
               h(
-                'button',
-                { type: 'button', className: `heluo-wb-subtab${mode === 'rmp' ? ' active' : ''}`, onClick: () => setMode('rmp') },
-                '需求管理平台（RMP）',
+                'label',
+                { className: 'heluo-wb-cfg-label', htmlFor: 'wb-clarify-tpl-select' },
+                h('span', null, '目标文档模板'),
+                tplLoading ? h('span', { className: 'heluo-wb-cfg-hint' }, '加载目录中...') : null,
               ),
               h(
-                'button',
-                { type: 'button', className: `heluo-wb-subtab${mode === 'local' ? ' active' : ''}`, onClick: () => setMode('local') },
-                '本地文件上传',
+                'select',
+                {
+                  id: 'wb-clarify-tpl-select',
+                  className: 'heluo-wb-input',
+                  'data-testid': 'wb-clarify-template-select',
+                  value: String(selectedTplId),
+                  onChange: (e) => setSelectedTplId(e.target.value),
+                },
+                templates.map((tpl) =>
+                  h(
+                    'option',
+                    { key: tpl.templateId, value: String(tpl.templateId) },
+                    `${tpl.name}${tpl.isDefault ? '（默认推荐）' : ''}`,
+                  ),
+                ),
+              ),
+              h(
+                'span',
+                { className: 'heluo-wb-cfg-hint', 'data-testid': 'wb-clarify-template-stage-hint' },
+                isInitiationTemplate
+                  ? '适用新项目立项与整体方案申报（项目概述、总体范围、效益规划等）'
+                  : '适用常规业务需求分析与存量系统功能优化（完整 V1.6 规则、要素与异常处理）',
               ),
             ),
-            statusErr ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 } }, statusErr) : null,
-            mode === 'rmp'
-              ? h(
+            h(
+              'div',
+              { className: 'heluo-wb-cfg-field' },
+              h(
+                'label',
+                { className: 'heluo-wb-cfg-label', htmlFor: 'wb-clarify-idea-input' },
+                h('span', null, '业务诉求 / 澄清说明'),
+                h('span', { className: 'heluo-wb-cfg-hint' }, `${idea.length} / 4000`),
+              ),
+              h('textarea', {
+                id: 'wb-clarify-idea-input',
+                className: 'heluo-wb-textarea',
+                style: { minHeight: '86px' },
+                maxLength: 4000,
+                'data-testid': 'wb-clarify-idea',
+                placeholder: '填写新需求想法或澄清焦点（可不选下方参考资料直接发起“一句话需求”）...',
+                value: idea,
+                onChange: (e) => setIdea(e.target.value),
+              }),
+            ),
+            h(
+              'div',
+              { className: 'heluo-wb-cfg-field' },
+              h(
                 'div',
-                { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
-                h(
+                { className: 'heluo-wb-cfg-label' },
+                h('span', null, '参考资料（可选，支持多来源任意组合）'),
+                h('span', { className: 'heluo-wb-cfg-hint' }, `已选 ${selectedRmpDocs.length + selectedReqs.length} 项`),
+              ),
+              (selectedRmpDocs.length > 0 || selectedReqs.length > 0)
+                ? h(
                   'div',
-                  { style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' } },
-                  h('input', {
-                    type: 'search',
-                    className: 'heluo-wb-input',
-                    style: { flex: 1 },
-                    placeholder: '搜索文档名称或编号...',
-                    value: quickSearch,
-                    onChange: (e) => setQuickSearch(e.target.value),
-                  }),
-                  h(
-                    'label',
-                    { style: { display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px' } },
-                    h('input', { type: 'checkbox', checked: latestOnly, onChange: (e) => setLatestOnly(e.target.checked) }),
-                    '仅最新版',
-                  ),
-                  h('button', { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '30px' }, onClick: doSearch, disabled: searching }, searching ? '检索中...' : '检索'),
-                ),
-                h(
-                  'div',
-                  { style: { maxHeight: '140px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' } },
-                  docs.map((doc) =>
+                  { className: 'heluo-wb-clarify-chips', 'data-testid': 'wb-clarify-selected-chips' },
+                  selectedRmpDocs.map((doc) =>
                     h(
-                      'button',
-                      {
-                        key: doc.docid || doc.code,
-                        type: 'button',
-                        className: 'heluo-wb-btn-sm',
-                        style: {
-                          justifyContent: 'space-between',
-                          height: '30px',
-                          borderColor: selectedDoc?.docid === doc.docid ? '#3B6CF5' : undefined,
-                          background: selectedDoc?.docid === doc.docid ? '#EFF4FF' : '#FFFFFF',
-                        },
-                        onClick: () => loadOutline(doc),
-                      },
-                      h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, `${doc.docname} (v${doc.docver || '--'})`),
+                      'span',
+                      { key: `chip-rmp-${doc.docId}`, className: 'heluo-wb-clarify-chip' },
+                      `${rdpLabel}《${doc.docName}》${doc.sections.length > 0 ? `(${doc.sections.length}章)` : ''}`,
                       h(
-                        'span',
-                        { style: { display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '11px' } },
-                        h('span', { style: { color: 'var(--wb-text-muted)' } }, doc.docstatus || ''),
-                        doc.portalUrl
-                          ? h(
-                            'a',
-                            {
-                              href: sanitizePortalHref(doc.portalUrl) || '#',
-                              target: '_blank',
-                              rel: 'noopener noreferrer',
-                              className: 'heluo-wb-link',
-                              onClick: (e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                openExternalUrl(doc.portalUrl);
-                              },
-                            },
-                            '原文 ↗',
-                          )
-                          : null,
+                        'button',
+                        {
+                          type: 'button',
+                          'aria-label': `移除 ${doc.docName}`,
+                          onClick: () => setSelectedRmpDocs((prev) => prev.filter((x) => x.docId !== doc.docId)),
+                        },
+                        '×',
                       ),
                     ),
                   ),
+                  selectedReqs.map((req) =>
+                    h(
+                      'span',
+                      { key: `chip-req-${req.requirementId}`, className: 'heluo-wb-clarify-chip' },
+                      `${req.no || req.name}${req.attachments.length > 0 ? `(+${req.attachments.length}附件)` : ''}`,
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          'aria-label': `移除 ${req.no || req.name}`,
+                          onClick: () => setSelectedReqs((prev) => prev.filter((x) => x.requirementId !== req.requirementId)),
+                        },
+                        '×',
+                      ),
+                    ),
+                  ),
+                )
+                : null,
+              h(
+                'div',
+                { className: 'heluo-wb-subtabs', role: 'tablist', 'aria-label': '参考资料来源' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    role: 'tab',
+                    'aria-selected': refTab === 'rmp',
+                    'data-testid': 'wb-clarify-reftab-rmp',
+                    className: `heluo-wb-subtab${refTab === 'rmp' ? ' active' : ''}`,
+                    onClick: () => setRefTab('rmp'),
+                  },
+                  `${rdpLabel} 文档 (${selectedRmpDocs.length})`,
                 ),
-                selectedDoc
-                  ? h(
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    role: 'tab',
+                    'aria-selected': refTab === 'req',
+                    'data-testid': 'wb-clarify-reftab-req',
+                    className: `heluo-wb-subtab${refTab === 'req' ? ' active' : ''}`,
+                    onClick: () => setRefTab('req'),
+                  },
+                  `${dopLabel} 需求与附件 (${selectedReqs.length})`,
+                ),
+              ),
+              refTab === 'rmp'
+                ? h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+                  h(
                     'div',
-                    { className: 'heluo-wb-card', style: { background: '#F8FAFC' } },
-                    h('strong', { style: { fontSize: '12px' } }, `已选《${selectedDoc.docname}》大纲（已勾选 ${selectedIids.length}/12）`),
-                    outline.length === 0
-                      ? h('div', { style: { fontSize: '12px', color: 'var(--wb-text-muted)' } }, '暂无章节节点')
-                      : outline.map((node) => {
-                        const nid = String(node.idoc_id || node.doc_outline_id);
+                    { style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' } },
+                    h('input', {
+                      type: 'search',
+                      className: 'heluo-wb-input',
+                      style: { flex: 1 },
+                      placeholder: `检索 ${rdpLabel} 文档名称或编号...`,
+                      value: quickSearch,
+                      onChange: (e) => setQuickSearch(e.target.value),
+                    }),
+                    h(
+                      'label',
+                      { style: { display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px' } },
+                      h('input', { type: 'checkbox', checked: latestOnly, onChange: (e) => setLatestOnly(e.target.checked) }),
+                      '仅最新版',
+                    ),
+                    h(
+                      'button',
+                      { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '30px' }, onClick: searchRmp, disabled: rmpSearching },
+                      rmpSearching ? '检索中...' : '检索',
+                    ),
+                  ),
+                  h(
+                    'div',
+                    { className: 'heluo-wb-clarify-list' },
+                    rmpList.length === 0
+                      ? h('div', { style: { fontSize: '12px', color: 'var(--wb-text-muted)', textAlign: 'center', padding: '12px 0' } }, rmpSearching ? `正在检索 ${rdpLabel} 文档...` : `暂无匹配 ${rdpLabel} 文档`)
+                      : rmpList.map((doc) => {
+                        const docId = String(doc?.docid ?? doc?.iid ?? '');
+                        const picked = selectedRmpDocs.find((d) => d.docId === docId);
+                        const nodes = outlinesByDoc[docId] || [];
                         return h(
-                          'label',
-                          { key: nid, style: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px' } },
-                          h('input', {
-                            type: 'checkbox',
-                            checked: selectedIids.includes(nid),
-                            onChange: () => toggleNode(nid),
-                          }),
-                          h('span', null, `${node.scode || ''} ${node.sname || ''}`),
+                          'div',
+                          { key: docId || doc.code, className: `heluo-wb-clarify-row${picked ? ' checked' : ''}` },
+                          h(
+                            'div',
+                            { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' } },
+                            h(
+                              'label',
+                              { style: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', flex: 1, minWidth: 0, cursor: 'pointer' } },
+                              h('input', {
+                                type: 'checkbox',
+                                checked: Boolean(picked),
+                                onChange: () => toggleRmpDoc(doc),
+                              }),
+                              h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${doc.docname || doc.docName || docId} (v${doc.docver || '--'})`),
+                            ),
+                            picked
+                              ? h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'heluo-wb-btn-sm',
+                                  style: { height: '22px', fontSize: '11px' },
+                                  onClick: () => toggleRmpSectionsOpen(docId),
+                                },
+                                expandedDocId === docId ? '收起章节' : `选章节(${picked.sections.length})`,
+                              )
+                              : null,
+                          ),
+                          picked && expandedDocId === docId
+                            ? h(
+                              'div',
+                              { className: 'heluo-wb-clarify-sub' },
+                              nodes.length === 0
+                                ? h('span', { style: { fontSize: '11.5px', color: 'var(--wb-text-muted)' } }, '正在读取或暂无章节节点（不勾选则全篇参考）')
+                                : nodes.map((node) => {
+                                  const nid = String(node.idoc_id || node.doc_outline_id || '');
+                                  return h(
+                                    'label',
+                                    { key: nid, style: { display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11.5px' } },
+                                    h('input', {
+                                      type: 'checkbox',
+                                      checked: picked.sections.some((s) => s.iid === nid),
+                                      onChange: () => toggleRmpSectionNode(docId, node),
+                                    }),
+                                    h('span', null, `${node.scode || ''} ${node.sname || ''}`),
+                                  );
+                                }),
+                            )
+                            : null,
                         );
                       }),
-                  )
-                  : null,
-              )
-              : h(
-                'div',
-                { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
-                h('input', { type: 'file', accept: '.txt,.md,.markdown,.json,.csv,.html,.xml', onChange: handleLocalFile }),
-                localFileName
-                  ? h(
+                  ),
+                )
+                : h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+                  h(
                     'div',
-                    { style: { fontSize: '12px', color: 'var(--wb-text-sub)' } },
-                    localReading
-                      ? `正在读取《${localFileName}》...`
-                      : `已读取《${localFileName}》（${localContent.length} 字符，注入上限 16 KiB）`,
-                  )
-                  : null,
+                    { style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+                    h('input', {
+                      type: 'search',
+                      className: 'heluo-wb-input',
+                      style: { flex: 1 },
+                      placeholder: `按需求编号或标题筛选 ${dopLabel} 需求...`,
+                      value: reqKeyword,
+                      onChange: (e) => setReqKeyword(e.target.value),
+                      onKeyDown: (e) => {
+                        if (e.key === 'Enter') void searchReqs();
+                      },
+                    }),
+                    h(
+                      'button',
+                      { type: 'button', className: 'heluo-wb-btn-sm', style: { height: '30px' }, onClick: searchReqs, disabled: reqSearching },
+                      reqSearching ? '查询中...' : '筛选',
+                    ),
+                  ),
+                  h(
+                    'div',
+                    { className: 'heluo-wb-clarify-list' },
+                    reqList.length === 0
+                      ? h('div', { style: { fontSize: '12px', color: 'var(--wb-text-muted)', textAlign: 'center', padding: '12px 0' } }, `暂无可选 ${dopLabel} 需求`)
+                      : reqList.map((req) => {
+                        const reqId = String(req?.requirementId ?? req?.id ?? '');
+                        const picked = selectedReqs.find((r) => r.requirementId === reqId);
+                        const atts = attachmentsByReq[reqId];
+                        return h(
+                          'div',
+                          { key: reqId || req.requirementNo, className: `heluo-wb-clarify-row${picked ? ' checked' : ''}` },
+                          h(
+                            'label',
+                            { style: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' } },
+                            h('input', {
+                              type: 'checkbox',
+                              checked: Boolean(picked),
+                              onChange: () => toggleRequirement(req),
+                            }),
+                            h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${req.requirementNo || req.no || ''} ${req.requirementName || req.name || reqId}`),
+                          ),
+                          picked
+                            ? h(
+                              'div',
+                              { className: 'heluo-wb-clarify-sub' },
+                              loadingAttReqIds[reqId]
+                                ? h('span', { style: { fontSize: '11.5px', color: 'var(--wb-text-muted)' } }, '正在读取关联附件...')
+                                : (!atts || atts.length === 0
+                                  ? h('span', { style: { fontSize: '11.5px', color: 'var(--wb-text-muted)' } }, '该需求暂无挂载附件')
+                                  : atts.map((att) => {
+                                    const attId = String(att.attachmentId ?? att.id ?? '');
+                                    return h(
+                                      'label',
+                                      { key: attId, style: { display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11.5px' } },
+                                      h('input', {
+                                        type: 'checkbox',
+                                        checked: picked.attachments.some((a) => a.attachmentId === attId),
+                                        onChange: () => toggleReqAttachment(reqId, att),
+                                      }),
+                                      h('span', null, `附件：${att.fileName || att.name || attId}`),
+                                    );
+                                  })),
+                            )
+                            : null,
+                        );
+                      }),
+                  ),
+                ),
+            ),
+            h(
+              'div',
+              { className: 'heluo-wb-cfg-field' },
+              h(
+                'div',
+                { className: 'heluo-wb-cfg-label' },
+                h('span', null, '本地参考文件 / 原型图（可选）'),
+                h('span', { className: 'heluo-wb-cfg-hint' }, `已选 ${localFiles.length} 个`),
               ),
+              h('input', {
+                ref: fileInputRef,
+                type: 'file',
+                multiple: true,
+                accept: '.doc,.docx,.pdf,.md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.gif,.xlsx,.xls,.csv,.json,.yaml,.yml',
+                style: { display: 'none' },
+                'data-testid': 'wb-clarify-file-input',
+                onChange: (e) => {
+                  appendLocalFiles(e?.target?.files);
+                  if (e?.target) e.target.value = '';
+                },
+              }),
+              h(
+                'div',
+                {
+                  className: `heluo-wb-clarify-dropzone${dragActive ? ' dragging' : ''}`,
+                  role: 'button',
+                  tabIndex: 0,
+                  'data-testid': 'wb-clarify-file-dropzone',
+                  onClick: () => fileInputRef.current?.click?.(),
+                  onKeyDown: (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fileInputRef.current?.click?.();
+                    }
+                  },
+                  onDragEnter: (e) => {
+                    e.preventDefault?.();
+                    e.stopPropagation?.();
+                    setDragActive(true);
+                  },
+                  onDragOver: (e) => {
+                    e.preventDefault?.();
+                    e.stopPropagation?.();
+                    setDragActive(true);
+                  },
+                  onDragLeave: (e) => {
+                    e.preventDefault?.();
+                    e.stopPropagation?.();
+                    setDragActive(false);
+                  },
+                  onDrop: (e) => {
+                    e.preventDefault?.();
+                    e.stopPropagation?.();
+                    setDragActive(false);
+                    appendLocalFiles(e.dataTransfer?.files);
+                  },
+                },
+                h('strong', { style: { color: 'var(--wb-blue)', fontWeight: 600 } }, dragActive ? '松手即可加入本次文件清单' : '点击选择文件或直接拖拽到此处'),
+                h('span', { style: { fontSize: '11.5px', color: 'var(--wb-text-muted)' } }, `支持 Word、PDF、Markdown、界面原型图（生成后自动带入${effectiveNewSession ? '新会话' : '当前会话'}附件栏）`),
+              ),
+              localFiles.length > 0
+                ? h(
+                  'div',
+                  { className: 'heluo-wb-clarify-file-chips', 'data-testid': 'wb-clarify-local-files' },
+                  localFiles.map((file, idx) =>
+                    h(
+                      'span',
+                      { key: `${file.name}-${file.size ?? 0}-${idx}`, className: 'heluo-wb-clarify-file-chip' },
+                      h('span', null, `${file.name} (${formatLocalFileSize(file.size)})`),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          'data-testid': 'wb-clarify-remove-file-btn',
+                          'aria-label': `移除 ${file.name}`,
+                          onClick: (ev) => {
+                            ev.stopPropagation?.();
+                            setLocalFiles((prev) => prev.filter((_, i) => i !== idx));
+                          },
+                        },
+                        '×',
+                      ),
+                    ),
+                  ),
+                )
+                : null,
+            ),
+            statusErr ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 } }, statusErr) : null,
           ),
           h(
             'div',
-            { className: 'heluo-wb-modal-foot' },
-            h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: onClose }, '取消'),
-            h('button', { type: 'button', className: 'heluo-wb-btn-sm solid', onClick: handleGenerate, disabled: busy || localReading }, busy ? '读取正文中...' : (localReading ? '文件读取中...' : '生成澄清提示词')),
+            { className: 'heluo-wb-modal-foot heluo-wb-clarify-foot' },
+            h(
+              'div',
+              { className: 'heluo-wb-clarify-foot-left' },
+              h(
+                'label',
+                {
+                  className: `heluo-wb-new-sess-opt${canOpenNewSession ? '' : ' disabled'}`,
+                  htmlFor: 'wb-clarify-new-session-checkbox',
+                },
+                h('input', {
+                  id: 'wb-clarify-new-session-checkbox',
+                  type: 'checkbox',
+                  'data-testid': 'wb-clarify-new-session-checkbox',
+                  checked: effectiveNewSession,
+                  disabled: !canOpenNewSession || busy,
+                  onChange: (e) => setUseNewSession(Boolean(e?.target?.checked)),
+                }),
+                h('span', null, '开启新会话'),
+              ),
+              h(
+                'span',
+                { className: `heluo-wb-help-tip-wrap${showNewSessionTip ? ' open' : ''}` },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-help-tip',
+                    'data-testid': 'wb-clarify-new-session-tip',
+                    'aria-label': newSessionTipText,
+                    title: newSessionTipText,
+                    onClick: () => setShowNewSessionTip((v) => !v),
+                    onBlur: () => setShowNewSessionTip(false),
+                  },
+                  '?',
+                ),
+                h(
+                  'span',
+                  { role: 'tooltip', className: 'heluo-wb-help-bubble' },
+                  newSessionTipText,
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'heluo-wb-clarify-foot-actions' },
+              h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: onClose }, '取消'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-btn-sm solid',
+                  'data-testid': 'wb-clarify-submit-btn',
+                  onClick: handleSubmit,
+                  disabled: busy,
+                },
+                busy ? '生成中...' : '生成提示词',
+              ),
+            ),
           ),
         ),
       );
@@ -2504,16 +3508,426 @@ ${CFG_CSS}`;
           onSearchChange: ctx.setReqSearch,
           onSearchSubmit: () => ctx.loadAll(),
           onReqListViewChange: ctx.setReqListView,
-          onOpenOneSentence: () => ctx.setShowOneSentence(true),
-          onOpenDocModal: () => ctx.setShowDocModal(true),
+          onOpenClarify: () => ctx.setShowClarifyModal(true),
           onTriggerReqAction: (requirementId, mode) =>
             ctx.handleBuildPrompt({ actionKey: 'req.card.clarify_and_split', requirementId, mode }),
           onTriggerStoryAction: (storyId) =>
             ctx.handleBuildPrompt({ actionKey: 'story.card.design_and_prep', storyId }),
+          brandLabels: ctx.brandLabels,
+          activeTeam: ctx.activeTeam,
           loading: ctx.loading,
         });
       },
     };
+
+    // §6.7 Conversation Deliverables & ToolView
+    const DELIVERABLE_KEY = 'forge-req-deliverables';
+    const DELIVERABLE_TOOL_NAME = 'forge_workbench_doc_deliver';
+    const RENDER_TOOL_NAME = 'forge_workbench_doc_render';
+    const DELIVERABLE_TOOL_NAMES = new Set([DELIVERABLE_TOOL_NAME, RENDER_TOOL_NAME]);
+
+    function formatByteSize(bytes) {
+      const n = Number(bytes ?? 0);
+      if (!Number.isFinite(n) || n <= 0) return '0 B';
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function extractToolResultText(content) {
+      if (typeof content === 'string') return content;
+      if (!Array.isArray(content)) return '';
+      return content
+        .filter((item) => item && item.type === 'text' && typeof item.text === 'string')
+        .map((item) => item.text)
+        .join('');
+    }
+
+    function parseDeliveryPayload(rawText) {
+      if (typeof rawText !== 'string' || rawText.trim() === '') return null;
+      try {
+        const parsed = JSON.parse(rawText);
+        const dlv = parsed?.ok === true ? parsed.delivery : null;
+        if (!dlv || typeof dlv !== 'object') return null;
+        if (typeof dlv.deliveryId !== 'string' || !dlv.deliveryId) return null;
+        if (typeof dlv.fileName !== 'string' || !dlv.fileName) return null;
+        return dlv;
+      } catch {
+        return null;
+      }
+    }
+
+    function parseRenderAppendPayload(rawText) {
+      if (typeof rawText !== 'string' || rawText.trim() === '') return null;
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed?.ok !== true || parsed?.stage !== 'append') return null;
+        if (typeof parsed.draftId !== 'string' || !parsed.draftId) return null;
+        return {
+          draftId: parsed.draftId,
+          docTitle: typeof parsed.docTitle === 'string' ? parsed.docTitle : '',
+          chunkIndex: Number(parsed.chunkIndex) || 1,
+          addedSections: Number(parsed.addedSections) || 0,
+          totalSections: Number(parsed.totalSections) || 0,
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    const forgeReqDeliverablesDefinition = {
+      kind: DELIVERABLE_KEY,
+      match(event) {
+        if (!event || typeof event !== 'object') return null;
+        const turn = event.data?.turn;
+        if (turn === undefined || turn === null) return null;
+        if (event.type === 'turn/start') return { id: String(turn), role: 'start' };
+        if (event.type === 'tool/call') return { id: String(turn), role: 'update' };
+        if (event.type === 'tool/result' && event.surfaceOp === 'append') {
+          return { id: String(turn), role: 'update' };
+        }
+        return null;
+      },
+      start(_context, match) {
+        return {
+          turn: match.event.data.turn,
+          callNames: new Map(),
+          deliveries: [],
+        };
+      },
+      update(context, match) {
+        const event = match.event;
+        const state = context.state;
+        if (event.type === 'tool/call') {
+          const callNames = new Map(state.callNames);
+          callNames.set(String(event.data?.callId ?? ''), String(event.data?.name ?? ''));
+          return { ...state, callNames };
+        }
+        if (event.type !== 'tool/result') return state;
+        const message = event.data?.message;
+        if (!message || message.isError === true) return state;
+        const callId = String(message.source?.callId ?? '');
+        if (!DELIVERABLE_TOOL_NAMES.has(state.callNames.get(callId))) return state;
+        const delivery = parseDeliveryPayload(extractToolResultText(message.content));
+        if (!delivery) return state;
+        const key = delivery.docxPath || delivery.deliveryId;
+        const idx = state.deliveries.findIndex((item) => (item.docxPath || item.deliveryId) === key);
+        const nextDeliveries = idx >= 0
+          ? state.deliveries.map((item, i) => (i === idx ? delivery : item))
+          : [...state.deliveries, delivery];
+        return { ...state, deliveries: nextDeliveries };
+      },
+      buildLocationData(context, scope, previous) {
+        if (scope !== 'turn' || !context.state) return null;
+        if (
+          previous?.kind === 'turn'
+          && previous.turn === context.state.turn
+          && previous.key === DELIVERABLE_KEY
+          && previous.value?.deliveries === context.state.deliveries
+        ) {
+          return previous;
+        }
+        return {
+          kind: 'turn',
+          turn: context.state.turn,
+          key: DELIVERABLE_KEY,
+          value: { deliveries: context.state.deliveries },
+        };
+      },
+    };
+
+    async function downloadDeliverableFile({
+      delivery,
+      sessionId = null,
+      workspaceFiles = null,
+      fileActions = null,
+      downloadBlob = workbenchApi.downloadDeliverableBlob,
+      signal,
+    } = {}) {
+      if (!delivery || !delivery.deliveryId) {
+        throw new Error('缺少有效交付记录标识');
+      }
+      const BlobCtor = globalThis.Blob;
+      const toBlob = (bytes) => (
+        typeof BlobCtor === 'function'
+          ? new BlobCtor([bytes], { type: DOCX_MIME })
+          : { size: bytes.byteLength, type: DOCX_MIME, bytes }
+      );
+
+      // 通道 1：优先走宿主 workspaceFiles.readBytes + fileActions.save
+      if (
+        sessionId
+        && delivery.docxPath
+        && typeof workspaceFiles?.readBytes === 'function'
+        && typeof fileActions?.save === 'function'
+      ) {
+        try {
+          const readRes = await workspaceFiles.readBytes(sessionId, delivery.docxPath, {}, signal);
+          if (readRes?.ok && readRes.value?.data) {
+            const bytes = new Uint8Array(readRes.value.data);
+            const saveOutcome = await fileActions.save(
+              {
+                url: delivery.downloadUrl || `${API_PREFIX}/deliverables/${encodeURIComponent(delivery.deliveryId)}/download`,
+                name: delivery.fileName,
+                mediaType: DOCX_MIME,
+                read: async () => toBlob(bytes),
+              },
+              'download',
+            );
+            if (saveOutcome?.status === 'cancelled') {
+              return { ok: false, cancelled: true, channel: 'workspace-file-actions' };
+            }
+            return { ok: true, channel: 'workspace-file-actions', saveOutcome };
+          }
+        } catch (err) {
+          if (err?.name === 'AbortError') throw err;
+          // 路径未在工作区白名单等情况自动平滑降级同源下载接口
+        }
+      }
+
+      // 通道 2：同源受控 HTTP 二进制下载端点
+      const res = await downloadBlob(delivery.deliveryId, { signal });
+      const blob = res?.blob;
+      if (!blob) {
+        throw new Error('未获取到有效文档二进制流');
+      }
+      if (typeof fileActions?.save === 'function') {
+        const saveOutcome = await fileActions.save(
+          {
+            url: delivery.downloadUrl || `${API_PREFIX}/deliverables/${encodeURIComponent(delivery.deliveryId)}/download`,
+            name: delivery.fileName,
+            mediaType: DOCX_MIME,
+            read: async () => blob,
+          },
+          'download',
+        );
+        if (saveOutcome?.status === 'cancelled') {
+          return { ok: false, cancelled: true, channel: 'same-origin-http' };
+        }
+        return { ok: true, channel: 'same-origin-http', saveOutcome };
+      }
+
+      if (typeof globalThis.URL?.createObjectURL === 'function' && typeof document?.createElement === 'function') {
+        const objUrl = globalThis.URL.createObjectURL(blob);
+        try {
+          const anchor = document.createElement('a');
+          anchor.href = objUrl;
+          anchor.download = delivery.fileName;
+          anchor.style.display = 'none';
+          document.body?.appendChild?.(anchor);
+          anchor.click?.();
+          anchor.remove?.();
+        } finally {
+          globalThis.URL.revokeObjectURL?.(objUrl);
+        }
+      }
+      return { ok: true, channel: 'same-origin-http' };
+    }
+
+    function ReqDeliverableTailCard(props) {
+      const data = props?.turn?.data?.get?.(DELIVERABLE_KEY);
+      const deliveries = Array.isArray(data?.deliveries) ? data.deliveries : [];
+      const [busyId, setBusyId] = useState('');
+      const [statusById, setStatusById] = useState({});
+      const busyRef = useRef(false);
+
+      useEffect(() => {
+        ensureDeliverableStyle();
+      }, []);
+
+      if (deliveries.length === 0) return null;
+
+      const hostSvcs = typeof props?.getDeliverableHostServices === 'function'
+        ? props.getDeliverableHostServices()
+        : {};
+      const workspaceFiles = props?.workspaceFiles ?? hostSvcs?.workspaceFiles ?? null;
+      const fileActions = props?.fileActions ?? hostSvcs?.fileActions ?? null;
+      const downloadBlob = props?.downloadBlob ?? workbenchApi.downloadDeliverableBlob;
+
+      const handleDownload = async (dlv) => {
+        if (busyRef.current) return;
+        busyRef.current = true;
+        setBusyId(dlv.deliveryId);
+        setStatusById((prev) => ({ ...prev, [dlv.deliveryId]: { tone: 'info', text: '' } }));
+        try {
+          const outcome = await downloadDeliverableFile({
+            delivery: dlv,
+            sessionId: props?.sessionId ?? null,
+            workspaceFiles,
+            fileActions,
+            downloadBlob,
+          });
+          setStatusById((prev) => ({
+            ...prev,
+            [dlv.deliveryId]: outcome.cancelled
+              ? { tone: 'info', text: '已取消保存' }
+              : { tone: 'ok', text: '已触发 Word 下载' },
+          }));
+        } catch (err) {
+          setStatusById((prev) => ({
+            ...prev,
+            [dlv.deliveryId]: { tone: 'err', text: err?.message || '下载失败，请重试' },
+          }));
+        } finally {
+          busyRef.current = false;
+          setBusyId('');
+        }
+      };
+
+      return h(
+        'div',
+        { className: 'heluo-wb-dlv-wrap', 'data-testid': 'wb-req-deliverable-list' },
+        deliveries.map((dlv) => {
+          const isBusy = busyId === dlv.deliveryId;
+          const st = statusById[dlv.deliveryId];
+          const refs = [
+            ...(dlv.reqCode ? [`需求:${dlv.reqCode}`] : []),
+            ...(Array.isArray(dlv.sourceRefs) ? dlv.sourceRefs : []),
+          ];
+          const shownRefs = refs.slice(0, 4);
+          const extraRefCount = refs.length - shownRefs.length;
+
+          return h(
+            'div',
+            {
+              key: dlv.deliveryId,
+              className: 'heluo-wb-dlv-card',
+              'data-testid': 'wb-req-deliverable-card',
+              'data-delivery-id': dlv.deliveryId,
+            },
+            h(
+              'div',
+              { className: 'heluo-wb-dlv-head' },
+              h(
+                'div',
+                { className: 'heluo-wb-dlv-title-box' },
+                h('span', { className: 'heluo-wb-dlv-badge-doc', 'aria-hidden': 'true' }, 'W'),
+                h(
+                  'div',
+                  { style: { minWidth: 0, flex: 1 } },
+                  h('div', { className: 'heluo-wb-dlv-title' }, dlv.docTitle || dlv.fileName),
+                  h(
+                    'div',
+                    { className: 'heluo-wb-dlv-sub' },
+                    h('span', null, dlv.fileName),
+                    h('span', null, `· ${formatByteSize(dlv.byteSize)}`),
+                    dlv.sectionCount > 0 ? h('span', null, `· ${dlv.sectionCount} 节`) : null,
+                  ),
+                ),
+              ),
+              dlv.templateName
+                ? h('span', { className: 'heluo-wb-dlv-pill' }, dlv.templateName)
+                : null,
+            ),
+            shownRefs.length > 0
+              ? h(
+                'div',
+                { className: 'heluo-wb-dlv-refs' },
+                shownRefs.map((ref, idx) => h('span', { key: `${dlv.deliveryId}-ref-${idx}`, className: 'heluo-wb-dlv-ref' }, ref)),
+                extraRefCount > 0 ? h('span', { className: 'heluo-wb-dlv-ref' }, `+${extraRefCount}`) : null,
+              )
+              : null,
+            h(
+              'div',
+              { className: 'heluo-wb-dlv-actions' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-dlv-btn primary',
+                  'data-testid': 'wb-dlv-download-btn',
+                  disabled: Boolean(busyId),
+                  onClick: () => void handleDownload(dlv),
+                },
+                isBusy ? '下载中...' : '下载 Word (.docx)',
+              ),
+              typeof props?.openFile === 'function' && dlv.docxPath
+                ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-wb-dlv-btn',
+                    'data-testid': 'wb-dlv-preview-btn',
+                    onClick: () => props.openFile(dlv.docxPath),
+                  },
+                  '侧边栏预览',
+                )
+                : null,
+              st?.text
+                ? h('span', { className: `heluo-wb-dlv-status${st.tone === 'err' ? ' err' : ''}` }, st.text)
+                : null,
+            ),
+          );
+        }),
+      );
+    }
+
+    function ReqDeliverToolRow(props) {
+      const [expanded, setExpanded] = useState(false);
+      useEffect(() => {
+        ensureDeliverableStyle();
+      }, []);
+
+      const block = props?.block ?? {};
+      const toolName = String(props?.toolName || block?.name || DELIVERABLE_TOOL_NAME);
+      const isRenderTool = toolName === RENDER_TOOL_NAME;
+
+      if (props?.phase === 'preparing') {
+        return h(
+          'div',
+          { className: 'heluo-wb-toolrow', 'data-tool': toolName, 'data-state': 'preparing' },
+          h('div', { className: 'heluo-wb-toolrow-head' }, h('span', null, isRenderTool ? '正在按模板套壳渲染需求 Word 文档...' : '正在准备交付需求 Word 文档...')),
+        );
+      }
+
+      const settled = 'kind' in block;
+      const isErr = Boolean(settled && block.isError);
+      const state = !settled ? 'running' : (isErr ? 'error' : 'ok');
+      const rawText = settled ? extractToolResultText(block.content) : '';
+      const dlv = state === 'ok' ? parseDeliveryPayload(rawText) : null;
+      const appendInfo = state === 'ok' && !dlv ? parseRenderAppendPayload(rawText) : null;
+
+      let summaryText = isRenderTool ? '正在按母版样式渲染 .docx 并生成交付卡片...' : '正在校验 .docx 结构并登记交付卡片...';
+      if (state === 'error') {
+        summaryText = `${isRenderTool ? '模板渲染失败' : '交付校验未通过'}：${block.error?.message || rawText || '未知错误'}`;
+      } else if (state === 'ok') {
+        if (dlv) {
+          summaryText = `已生成交付卡片 · 《${dlv.docTitle}》 · ${dlv.templateName || '标准模板'}`;
+        } else if (appendInfo) {
+          summaryText = `已暂存文档草稿（第 ${appendInfo.chunkIndex} 批，+${appendInfo.addedSections} 节，累计 ${appendInfo.totalSections} 节）${appendInfo.docTitle ? ` · 《${appendInfo.docTitle}》` : ''}`;
+        } else {
+          summaryText = isRenderTool ? '已完成模板套壳渲染与交付' : '已完成需求文档交付校验';
+        }
+      }
+
+      return h(
+        'div',
+        { className: 'heluo-wb-toolrow', 'data-tool': toolName, 'data-state': state },
+        h(
+          'div',
+          { className: 'heluo-wb-toolrow-head' },
+          h('span', { style: { color: state === 'error' ? '#DC2626' : undefined } }, summaryText),
+          dlv
+            ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-toolrow-btn',
+                onClick: () => setExpanded((v) => !v),
+              },
+              expanded ? '收起' : '详情',
+            )
+            : null,
+        ),
+        expanded && dlv
+          ? h(
+            'div',
+            { style: { fontSize: '11.5px', color: '#6B7280' } },
+            `文件：${dlv.fileName} · 体积：${formatByteSize(dlv.byteSize)} · 引用来源：${Array.isArray(dlv.sourceRefs) ? dlv.sourceRefs.length : 0} 项`,
+          )
+          : null,
+      );
+    }
 
     // §7 Workbench Root & Fallback Drawer
     function WorkbenchRoot(props) {
@@ -2525,6 +3939,7 @@ ${CFG_CSS}`;
         onCloseFallback,
       } = props;
       const t = useMemo(() => createTranslator(ctx), [ctx]);
+      const brandLabels = useBrandLabels();
       const navToSection = useMemo(() => sectionNavigatorOf(ctx), [ctx]);
 
       const [bootstrap, setBootstrap] = useState(null);
@@ -2537,9 +3952,9 @@ ${CFG_CSS}`;
 
       const [showTodos, setShowTodos] = useState(false);
       const [showCustomize, setShowCustomize] = useState(false);
-      const [showOneSentence, setShowOneSentence] = useState(false);
-      const [showDocModal, setShowDocModal] = useState(false);
+      const [showClarifyModal, setShowClarifyModal] = useState(false);
       const [pendingPrompt, setPendingPrompt] = useState(null);
+      const [pendingLocalFiles, setPendingLocalFiles] = useState([]);
       const [showManualSignInGuide, setShowManualSignInGuide] = useState(false);
 
       const [activeBoardTab, setActiveBoardTab] = useState('requirement');
@@ -2568,6 +3983,12 @@ ${CFG_CSS}`;
         return () => document.removeEventListener('mousedown', onDocDown);
       }, [showTodos]);
 
+      useEffect(() => {
+        if (!notice) return undefined;
+        const timer = setTimeout(() => setNotice(''), 5000);
+        return () => clearTimeout(timer);
+      }, [notice]);
+
       const loadAll = useCallback(async ({ refresh = false } = {}) => {
         const mySeq = ++summarySeqRef.current;
         if (summaryAbortRef.current) summaryAbortRef.current.abort();
@@ -2581,6 +4002,9 @@ ${CFG_CSS}`;
             refresh ? { query: { refresh: '1' }, signal: ac.signal } : { signal: ac.signal },
           );
           if (mySeq !== summarySeqRef.current) return;
+          if (boot?.brand?.uiLabels) {
+            brandStore.update(boot.brand.uiLabels);
+          }
           setBootstrap(boot);
           if (!boot?.ready) {
             setSummary(null);
@@ -2636,10 +4060,34 @@ ${CFG_CSS}`;
           ctx,
           conversation: hostServices.conversation,
           sessions: hostServices.sessions,
+          uiWorkspace: hostServices.uiWorkspace,
+          workspaces: hostServices.workspaces,
           sessionId: resolvedSessionId,
+          onNewSessionOpened: hostServices.openWorkbenchInSession,
         }),
-        [ctx, hostServices.conversation, hostServices.sessions, resolvedSessionId],
+        [
+          ctx,
+          hostServices.conversation,
+          hostServices.sessions,
+          hostServices.uiWorkspace,
+          hostServices.workspaces,
+          resolvedSessionId,
+          hostServices.openWorkbenchInSession,
+        ],
       );
+
+      const handleTeamChange = async (nextTeamId) => {
+        const cleanId = String(nextTeamId ?? '').trim();
+        const teams = Array.isArray(bootstrap?.profile?.teams) ? bootstrap.profile.teams : [];
+        const matchedTeam = teams.find((tItem) => tItem.id === cleanId) ?? null;
+        setBootstrap((prev) => (prev ? { ...prev, activeTeam: matchedTeam, preferences: { ...prev.preferences, activeTeamId: cleanId } } : prev));
+        try {
+          const res = await workbenchApi.savePreferences({ activeTeamId: cleanId });
+          setBootstrap((prev) => (prev ? { ...prev, preferences: res.preferences } : prev));
+        } catch (err) {
+          setGlobalError(err?.message || '切换分队保存失败');
+        }
+      };
 
       const handleSavePreferences = async (patch, { closeAfter = true } = {}) => {
         setBusyAction(true);
@@ -2653,16 +4101,58 @@ ${CFG_CSS}`;
         }
       };
 
-      const handleBuildPrompt = async (payload) => {
+      const handleBuildPrompt = async (payload, rawLocalFiles = []) => {
         setBusyAction(true);
         setGlobalError('');
         try {
           const result = await workbenchApi.buildPrompt(payload);
-          setShowOneSentence(false);
-          setShowDocModal(false);
+          setShowClarifyModal(false);
+          setPendingLocalFiles(Array.isArray(rawLocalFiles) ? rawLocalFiles : []);
           setPendingPrompt(result);
         } catch (err) {
           setGlobalError(err?.message || '生成提示词失败');
+        } finally {
+          setBusyAction(false);
+        }
+      };
+
+      const handleClarifyDirectSubmit = async (payload, rawLocalFiles = [], options = {}) => {
+        setBusyAction(true);
+        setGlobalError('');
+        try {
+          const result = await workbenchApi.buildPrompt(payload);
+          const fileList = Array.isArray(rawLocalFiles) ? rawLocalFiles : [];
+          const preferNewSession = options?.openNewSession !== false && draftBridge.canOpenNewSession;
+          if (preferNewSession) {
+            const out = await draftBridge.writeDraftInNewSession(result.prompt, fileList);
+            setShowClarifyModal(false);
+            if (out.ok) {
+              const attPart = out.attachedCount > 0 ? `并带入 ${out.attachedCount} 个附件` : '';
+              const warnPart = out.attachmentWarning ? `（注意：${out.attachmentWarning}）` : '';
+              setNotice(`已在新会话草稿箱填入提示词${attPart}（未自动发送）${warnPart}`);
+              return;
+            }
+            setPendingLocalFiles(fileList);
+            setPendingPrompt(result);
+            setGlobalError(out.reason || '未能自动新建会话，请在下方确认并复制或写入当前会话');
+            return;
+          }
+          if (draftBridge.canWriteDraft) {
+            const out = draftBridge.writeDraft(result.prompt, 'replace', fileList);
+            setShowClarifyModal(false);
+            if (out.ok) {
+              const attPart = out.attachedCount > 0 ? `并带入 ${out.attachedCount} 个附件` : '';
+              const warnPart = out.attachmentWarning ? `（注意：${out.attachmentWarning}）` : '';
+              setNotice(`已写入当前会话草稿箱${attPart}（未自动发送）${warnPart}`);
+              return;
+            }
+            setPendingLocalFiles(fileList);
+            setPendingPrompt(result);
+            return;
+          }
+          setShowClarifyModal(false);
+          setPendingLocalFiles(fileList);
+          setPendingPrompt(result);
         } finally {
           setBusyAction(false);
         }
@@ -2809,9 +4299,11 @@ ${CFG_CSS}`;
           showTodos,
           onToggleTodos: () => setShowTodos((v) => !v),
           onCloseTodos: () => setShowTodos(false),
+          onTeamChange: handleTeamChange,
           onOpenCustomize: () => setShowCustomize(true),
           onRefresh: () => loadAll({ refresh: true }),
           loading,
+          busyAction,
           t,
         }),
         notice
@@ -2912,9 +4404,11 @@ ${CFG_CSS}`;
                     setReqSearch,
                     loadAll,
                     setReqListView,
-                    setShowOneSentence,
-                    setShowDocModal,
+                    setShowClarifyModal,
                     handleBuildPrompt,
+                    activeTeam: bootstrap?.activeTeam ?? null,
+                    teams: bootstrap?.profile?.teams ?? [],
+                    brandLabels,
                     loading,
                     t,
                   })
@@ -2931,27 +4425,29 @@ ${CFG_CSS}`;
             busy: busyAction,
           })
           : null,
-        showOneSentence
-          ? h(OneSentenceModal, {
-            onClose: () => setShowOneSentence(false),
-            onGenerate: (idea) => handleBuildPrompt({ actionKey: 'req.create.one_sentence', idea }),
-            busy: busyAction,
-          })
-          : null,
-        showDocModal
-          ? h(DocClarifyModal, {
-            onClose: () => setShowDocModal(false),
-            onBuildPrompt: handleBuildPrompt,
+        showClarifyModal
+          ? h(ReqClarifyModal, {
+            initialRequirements: reqData?.requirements?.items || [],
+            canOpenNewSession: draftBridge.canOpenNewSession,
+            brandLabels,
+            onClose: () => setShowClarifyModal(false),
+            onBuildPrompt: handleClarifyDirectSubmit,
             busy: busyAction,
           })
           : null,
         pendingPrompt
           ? h(PromptConfirmModal, {
             result: pendingPrompt,
+            localFiles: pendingLocalFiles,
+            onRemoveLocalFile: (idx) => setPendingLocalFiles((prev) => prev.filter((_, i) => i !== idx)),
             draftBridge,
-            onClose: () => setPendingPrompt(null),
+            onClose: () => {
+              setPendingPrompt(null);
+              setPendingLocalFiles([]);
+            },
             onDelivered: (msg) => {
               setPendingPrompt(null);
+              setPendingLocalFiles([]);
               setNotice(msg);
             },
           })
@@ -2997,24 +4493,16 @@ ${CFG_CSS}`;
       let layoutRef = null;
       let conversationRef = null;
       let sessionsRef = null;
+      let uiWorkspaceRef = null;
+      let workspacesRef = null;
+      let fileActionsRef = null;
+      let workspaceFilesRef = null;
       let footerEntryDisposer = null;
       let hasTopSidebarSlot = false;
       let pendingOpenCleanup = null;
-
-      const getHostServices = () => ({
-        conversation: conversationRef,
-        sessions: sessionsRef,
-        activeSessionId: sidebarRightRef?.mounted?.getSnapshot?.() ?? null,
-      });
-
-      const t = createTranslator(ctx);
-
-      if (typeof ctx?.locale?.register === 'function') {
-        ctx.effect(
-          () => ctx.locale.register(NS, { zh, en }),
-          'forge-devops-workbench: locale',
-        );
-      }
+      let pendingSessionOpenCleanup = null;
+      let keepWorkbenchAcrossNewSessions = false;
+      let lastMountedSessionId = null;
 
       const tryOpenRightTab = () => {
         if (!sidebarRightRef || typeof sidebarRightRef.openTab !== 'function') return false;
@@ -3026,10 +4514,117 @@ ${CFG_CSS}`;
         }
       };
 
+      const openWorkbenchInSession = (targetSessionId = null) => {
+        if (pendingSessionOpenCleanup) {
+          pendingSessionOpenCleanup();
+          pendingSessionOpenCleanup = null;
+        }
+        if (!sidebarRightRef || typeof sidebarRightRef.openTab !== 'function') return false;
+        keepWorkbenchAcrossNewSessions = true;
+
+        const baselineSessionId = lastMountedSessionId;
+        const isTargetAlreadyOpen = (curSid) => {
+          if (targetSessionId && curSid !== targetSessionId) return false;
+          if (!targetSessionId && (!curSid || curSid === baselineSessionId)) return false;
+          const expanded = typeof sidebarRightRef.isExpanded === 'function' ? sidebarRightRef.isExpanded() : true;
+          if (typeof sidebarRightRef.active === 'function') {
+            return sidebarRightRef.active()?.kind === TAB_KIND && expanded;
+          }
+          if (typeof sidebarRightRef.tabsIn === 'function' && curSid) {
+            return (sidebarRightRef.tabsIn(curSid) || []).some((tab) => tab?.kind === TAB_KIND) && expanded;
+          }
+          return false;
+        };
+
+        const tryOpenTarget = () => {
+          if (!sidebarRightRef) return false;
+          const curSid = sidebarRightRef.mounted?.getSnapshot?.() ?? null;
+          if (targetSessionId && curSid !== targetSessionId) return false;
+          if (!targetSessionId && (!curSid || curSid === baselineSessionId)) return false;
+          if (isTargetAlreadyOpen(curSid)) return true;
+          return tryOpenRightTab();
+        };
+
+        if (tryOpenTarget()) return 'tab';
+
+        let settled = false;
+        let unsubMounted = null;
+        let fallbackTimer = null;
+        const retryTimers = [];
+        const cleanupWait = () => {
+          if (typeof unsubMounted === 'function') unsubMounted();
+          for (const tid of retryTimers) clearTimeout(tid);
+          retryTimers.length = 0;
+          if (fallbackTimer) clearTimeout(fallbackTimer);
+          unsubMounted = null;
+          fallbackTimer = null;
+        };
+        pendingSessionOpenCleanup = cleanupWait;
+
+        const attempt = () => {
+          if (settled) return;
+          if (tryOpenTarget()) {
+            settled = true;
+            cleanupWait();
+            if (pendingSessionOpenCleanup === cleanupWait) pendingSessionOpenCleanup = null;
+          }
+        };
+
+        if (typeof sidebarRightRef.mounted?.subscribe === 'function') {
+          unsubMounted = sidebarRightRef.mounted.subscribe(attempt);
+        }
+        for (const delayMs of [25, 70, 150, 280, 480, 800]) {
+          retryTimers.push(setTimeout(attempt, delayMs));
+        }
+        fallbackTimer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            tryOpenTarget();
+            cleanupWait();
+            if (pendingSessionOpenCleanup === cleanupWait) pendingSessionOpenCleanup = null;
+          }
+        }, 1100);
+        return 'tab-pending';
+      };
+
+      const getHostServices = () => ({
+        conversation: conversationRef,
+        sessions: sessionsRef,
+        uiWorkspace: uiWorkspaceRef,
+        workspaces: workspacesRef,
+        activeSessionId: sidebarRightRef?.mounted?.getSnapshot?.() ?? null,
+        openWorkbenchInSession,
+      });
+
+      const getDeliverableHostServices = () => ({
+        fileActions: fileActionsRef,
+        workspaceFiles: workspaceFilesRef,
+      });
+
+      function BoundReqDeliverableTailCard(tailProps) {
+        return h(ReqDeliverableTailCard, {
+          ...tailProps,
+          getDeliverableHostServices,
+        });
+      }
+
+      const t = createTranslator(ctx);
+
+      if (typeof ctx?.locale?.register === 'function') {
+        ctx.effect(
+          () => ctx.locale.register(NS, { zh, en }),
+          'forge-devops-workbench: locale',
+        );
+      }
+
       const openWorkbench = () => {
         if (pendingOpenCleanup) {
           pendingOpenCleanup();
           pendingOpenCleanup = null;
+        }
+        if (pendingSessionOpenCleanup) {
+          pendingSessionOpenCleanup();
+          pendingSessionOpenCleanup = null;
         }
 
         // 若当前停留在全屏面板（如「插件」「自动化任务」），先切回对话视图使右侧栏恢复挂载
@@ -3040,6 +4635,7 @@ ${CFG_CSS}`;
         }
 
         if (tryOpenRightTab()) {
+          keepWorkbenchAcrossNewSessions = true;
           drawerStore.setOpen(false);
           return 'tab';
         }
@@ -3064,6 +4660,7 @@ ${CFG_CSS}`;
             if (settled) return;
             if (tryOpenRightTab()) {
               settled = true;
+              keepWorkbenchAcrossNewSessions = true;
               drawerStore.setOpen(false);
               cleanupWait();
               pendingOpenCleanup = null;
@@ -3081,7 +4678,9 @@ ${CFG_CSS}`;
               settled = true;
               cleanupWait();
               pendingOpenCleanup = null;
-              if (!tryOpenRightTab()) {
+              if (tryOpenRightTab()) {
+                keepWorkbenchAcrossNewSessions = true;
+              } else {
                 drawerStore.setOpen(true);
               }
             }
@@ -3114,41 +4713,63 @@ ${CFG_CSS}`;
 
       function SidebarEntryButton(props) {
         const wide = props?.wide !== false;
+        const brandLabels = useBrandLabels();
+        const label = brandLabels.workbenchTitle || t('entry.buttonLabel');
         return h(
           'button',
           {
             type: 'button',
             className: 'heluo-wb-entry-btn',
-            title: t('entry.buttonTooltip'),
-            'aria-label': t('entry.buttonLabel'),
+            title: `${label}（右侧多页签）`,
+            'aria-label': label,
             'data-testid': 'sidebar-workbench-entry',
             onClick: openWorkbench,
           },
           h(WorkbenchIcon, { size: 16 }),
-          wide ? h('span', null, t('entry.buttonLabel')) : null,
+          wide ? h('span', null, label) : null,
         );
       }
 
       function WorkbenchPaneBody(props) {
+        const paneSessionId = props?.sessionId ?? null;
+        useEffect(() => {
+          if (!paneSessionId) return undefined;
+          keepWorkbenchAcrossNewSessions = true;
+          return () => {
+            const curMounted = sidebarRightRef?.mounted?.getSnapshot?.() ?? null;
+            if (curMounted !== paneSessionId) return;
+            const hasTabsApi = typeof sidebarRightRef?.tabsIn === 'function';
+            const tabs = hasTabsApi ? (sidebarRightRef.tabsIn(paneSessionId) || []) : null;
+            const expanded = typeof sidebarRightRef?.isExpanded === 'function' ? sidebarRightRef.isExpanded() : true;
+            const stillOpen = hasTabsApi
+              ? tabs.some((tab) => tab?.kind === TAB_KIND) && expanded
+              : (sidebarRightRef?.active?.()?.kind === TAB_KIND && expanded);
+            if (!stillOpen) {
+              keepWorkbenchAcrossNewSessions = false;
+            }
+          };
+        }, [paneSessionId]);
         return h(WorkbenchRoot, {
           ctx,
-          sessionId: props?.sessionId ?? null,
+          sessionId: paneSessionId,
           getHostServices,
           fallbackMode: false,
         });
       }
 
       function WorkbenchPaneTitle() {
-        return h('span', null, t('entry.tabTitle'));
+        const brandLabels = useBrandLabels();
+        return h('span', null, brandLabels.workbenchTitle || t('entry.tabTitle'));
       }
 
       function FallbackDrawer() {
         const [isOpen, setIsOpen] = useState(drawerStore.isOpen);
+        const brandLabels = useBrandLabels();
         useEffect(() => drawerStore.subscribe(() => setIsOpen(drawerStore.isOpen())), []);
         if (!isOpen) return null;
         return h(
           'div',
-          { className: 'heluo-wb-drawer-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('entry.tabTitle') },
+          { className: 'heluo-wb-drawer-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': brandLabels.workbenchTitle || t('entry.tabTitle') },
           h(
             'div',
             { className: 'heluo-wb-drawer' },
@@ -3200,7 +4821,7 @@ ${CFG_CSS}`;
                   name: 'sidebar.panellist',
                   id: TAB_KIND,
                   order: 20,
-                  label: () => t('entry.buttonLabel'),
+                  label: () => brandStore.get().workbenchTitle || t('entry.buttonLabel'),
                   locale: NS,
                 },
                 SidebarPanelIcon,
@@ -3273,15 +4894,84 @@ ${CFG_CSS}`;
           };
         });
 
+        ctx.inject(['uiWorkspace'], (scope) => {
+          uiWorkspaceRef = scope.uiWorkspace;
+          return () => {
+            if (uiWorkspaceRef === scope.uiWorkspace) uiWorkspaceRef = null;
+          };
+        });
+
+        ctx.inject(['workspaces'], (scope) => {
+          workspacesRef = scope.workspaces;
+          return () => {
+            if (workspacesRef === scope.workspaces) workspacesRef = null;
+          };
+        });
+
+        ctx.inject(['fileActions'], (scope) => {
+          fileActionsRef = scope.fileActions;
+          return () => {
+            if (fileActionsRef === scope.fileActions) fileActionsRef = null;
+          };
+        });
+
+        ctx.inject(['remote.workspaceFiles'], (scope) => {
+          workspaceFilesRef = scope?.remote?.workspaceFiles ?? scope?.['remote.workspaceFiles'] ?? null;
+          return () => {
+            workspaceFilesRef = null;
+          };
+        });
+
+        ctx.inject(['uiConversation'], (scope) => {
+          const eventReg = scope.uiConversation?.events?.register?.(forgeReqDeliverablesDefinition);
+          const slotsSvc = scope.slots ?? ctx.slots;
+          let disposeTailSlot = null;
+          const disposeToolRowSlots = [];
+          if (typeof slotsSvc?.inject === 'function' && typeof slotsSvc?.register === 'function') {
+            disposeTailSlot = slotsSvc.inject('conversation.chat.turnTail', () => slotsSvc.register(
+              {
+                name: 'conversation.chat.turnTail',
+                id: `${PLUGIN_ID}:req-deliverable`,
+                locale: NS,
+              },
+              BoundReqDeliverableTailCard,
+            ));
+            for (const key of [DELIVERABLE_TOOL_NAME, RENDER_TOOL_NAME]) {
+              const d = slotsSvc.inject('tool.call.toolview', () => slotsSvc.register(
+                {
+                  name: 'tool.call.toolview',
+                  key,
+                  locale: NS,
+                },
+                (rowProps) => h(ReqDeliverToolRow, { ...rowProps, toolName: key }),
+              ));
+              if (typeof d === 'function') disposeToolRowSlots.push(d);
+            }
+          }
+          return () => {
+            if (typeof disposeTailSlot === 'function') disposeTailSlot();
+            for (const d of disposeToolRowSlots) d();
+            if (typeof eventReg === 'function') eventReg();
+          };
+        });
+
         ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
           sidebarRightRef = scope.sidebarRight;
+          lastMountedSessionId = scope.sidebarRight?.mounted?.getSnapshot?.() ?? null;
+          if (lastMountedSessionId && typeof scope.sidebarRight?.tabsIn === 'function') {
+            const initTabs = scope.sidebarRight.tabsIn(lastMountedSessionId) || [];
+            const initExpanded = typeof scope.sidebarRight.isExpanded === 'function' ? scope.sidebarRight.isExpanded() : true;
+            if (initTabs.some((tab) => tab?.kind === TAB_KIND) && initExpanded) {
+              keepWorkbenchAcrossNewSessions = true;
+            }
+          }
           scope.effect(
             () => scope.sidebarRightTabs.register({
               id: PLUGIN_ID,
               kind: TAB_KIND,
               multiple: false,
               priority: 'extension',
-              title: () => t('entry.tabTitle'),
+              title: () => brandStore.get().workbenchTitle || t('entry.tabTitle'),
             }),
             'forge-devops-workbench: right-tab-def',
           );
@@ -3307,7 +4997,30 @@ ${CFG_CSS}`;
             )),
             'forge-devops-workbench: right-tab-title',
           );
+          if (typeof scope.sidebarRight?.mounted?.subscribe === 'function') {
+            scope.effect(
+              () => scope.sidebarRight.mounted.subscribe(() => {
+                const nextSid = scope.sidebarRight.mounted?.getSnapshot?.() ?? null;
+                if (!nextSid || nextSid === lastMountedSessionId) return;
+                const prevSid = lastMountedSessionId;
+                lastMountedSessionId = nextSid;
+                if (!prevSid) return;
+                const hasTabsApi = typeof scope.sidebarRight.tabsIn === 'function';
+                const prevHadTab = hasTabsApi
+                  ? (scope.sidebarRight.tabsIn(prevSid) || []).some((tab) => tab?.kind === TAB_KIND)
+                  : true;
+                const nextTabs = hasTabsApi ? (scope.sidebarRight.tabsIn(nextSid) || []) : [];
+                const nextIsFreshEmpty = nextTabs.length === 0;
+                if (keepWorkbenchAcrossNewSessions && prevHadTab && nextIsFreshEmpty) {
+                  openWorkbenchInSession(nextSid);
+                }
+              }),
+              'forge-devops-workbench: right-tab-follow-session',
+            );
+          }
           return () => {
+            lastMountedSessionId = null;
+            keepWorkbenchAcrossNewSessions = false;
             if (sidebarRightRef === scope.sidebarRight) sidebarRightRef = null;
           };
         });
@@ -3318,9 +5031,13 @@ ${CFG_CSS}`;
           pendingOpenCleanup();
           pendingOpenCleanup = null;
         }
+        if (pendingSessionOpenCleanup) {
+          pendingSessionOpenCleanup();
+          pendingSessionOpenCleanup = null;
+        }
       });
 
-      return { openWorkbench, drawerStore };
+      return { openWorkbench, openWorkbenchInSession, drawerStore };
     }
 
     return {
@@ -3330,11 +5047,18 @@ ${CFG_CSS}`;
       inject,
       apply,
       workbenchApi,
+      filterBusinessReqTemplates,
       resolveDraftBridge,
       sanitizePortalHref,
       openExternalUrl,
       copyTextToClipboard,
+      brandStore,
       WorkbenchRoot,
+      ReqClarifyModal,
+      forgeReqDeliverablesDefinition,
+      ReqDeliverableTailCard,
+      ReqDeliverToolRow,
+      downloadDeliverableFile,
     };
   },
 });

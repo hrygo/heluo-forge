@@ -1,0 +1,121 @@
+[
+  {
+    "kbScope": "requirement",
+    "knowledgeId": "700000000000000101",
+    "query": "结算审批",
+    "filePath": "https://ekb.corp.example/openapi/ai/v1/download/docs?pageId=900719925474099311&pageContentId=900719925474099322",
+    "fileMdPath": "https://ekb.corp.example/openapi/ai/v1/download/docs?pageId=900719925474099311&pageContentId=900719925474099322&pageType=04",
+    "sourceText": "示例企业_组织结算升级_业务需求说明书V1.0\n3 业务功能类需求\n3.2 审批阈值与复核规则\n|场景|规则|备注|\n|---|---|---|\n|单笔大额发起|单笔金额 >= 500000 元须触发双人复核|支持按一级机构配置阈值|\n|敏感数据查询|批量查询需脱敏并记录操作日志|禁止办公网批量导出|",
+    "sourcePage": "0",
+    "sourceType": null,
+    "sourceName": "示例企业_组织结算升级_业务需求说明书_V1.0..docx",
+    "knowledgeType": null,
+    "score": {
+      "type": "rerank",
+      "value": 0.985
+    },
+    "pageId": "900719925474099311",
+    "spaceId": "700000000000000100",
+    "spaceTitle": "需求文档知识库",
+    "attributes": {
+      "a": "a"
+    },
+    "pageUrl": "https://ekb.corp.example/wiki/#/public/spaces/700000000000000100/files/900719925474099311/view",
+    "category": "",
+    "tags": "[]"
+  },
+  {
+    "kbScope": "requirement",
+    "knowledgeId": "700000000000000101",
+    "query": "结算审批",
+    "filePath": "https://ekb.corp.example/openapi/ai/v1/download/docs?pageId=900719925474099511&pageContentId=900719925474099522",
+    "fileMdPath": "https://ekb.corp.example/openapi/ai/v1/download/docs?pageId=900719925474099511&pageContentId=900719925474099522&pageType=04",
+    "sourceText": "示例企业_统一消息通知_软件需求分析及设计说明书\n3 非功能需求分析\n3.4 软硬件及兼容性需求\n兼容国产操作系统与主流浏览器，核心流水保留完整审计追踪记录。",
+    "sourcePage": "2",
+    "sourceType": null,
+    "sourceName": "示例企业_统一消息通知_软件需求分析及设计说明书.docx",
+    "knowledgeType": null,
+    "score": {
+      "type": "rerank",
+      "value": 0.892
+    },
+    "pageId": "900719925474099511",
+    "spaceId": "700000000000000100",
+    "spaceTitle": "需求文档知识库",
+    "attributes": {},
+    "pageUrl": "https://ekb.corp.example/wiki/#/public/spaces/700000000000000100/files/900719925474099511/view",
+    "category": "",
+    "tags": "[]"
+  },
+  {
+    "kbScope": "requirement",
+    "knowledgeId": "700000000000000101",
+    "query": "结算审批",
+    "filePath": "https://ekb.corp.example/openapi/ai/v1/download/docs?pageId=900719925474099611&pageContentId=900719925474099622",
+    "fileMdPath": "https://ekb.corp.example/openapi/ai/v1/download/docs?pageId=900719925474099611&pageContentId=900719925474099622&pageType=04",
+    "sourceText": "低相关性尾部噪点切片示例文本（分值约 0.0021，应由 minScore 阈值过滤）。",
+    "sourcePage": "9",
+    "sourceType": null,
+    "sourceName": "示例企业_尾部噪声片段_参考.docx",
+    "knowledgeType": null,
+    "score": {
+      "type": "rerank",
+      "value": 0.0021
+    },
+    "pageId": "900719925474099611",
+    "spaceId": "700000000000000100",
+    "spaceTitle": "需求文档知识库",
+    "attributes": {},
+    "pageUrl": "https://ekb.corp.example/wiki/#/public/spaces/700000000000000100/files/900719925474099611/view",
+    "category": "",
+    "tags": "[]"
+  },
+  {
+    "kbScope": "architecture",
+    "knowledgeId": "700000000000000102",
+    "query": "接口设计规范",
+    "filePath": "https://ekb.corp.example/openapi/ai/v1/download/docs?pageId=900719925474099711&pageContentId=900719925474099722",
+    "fileMdPath": "https://ekb.corp.example/openapi/ai/v1/download/docs?pageId=900719925474099711&pageContentId=900719925474099722&pageType=04",
+    "sourceText": "示例企业应用接口服务标准V1.11\n4 API设计规范 4.1 总体规范\nURI 格式按 /api/<系统简称>/<模块>/<接口类型>/<对象>/<动作> 分段规范命名。",
+    "sourcePage": "0",
+    "sourceType": null,
+    "sourceName": "示例企业应用接口服务标准V1.11..docx",
+    "knowledgeType": null,
+    "score": {
+      "type": "rerank",
+      "value": 0.971
+    },
+    "pageId": "900719925474099711",
+    "spaceId": "700000000000000100",
+    "spaceTitle": "架构规范知识库",
+    "attributes": {
+      "a": "a"
+    },
+    "pageUrl": "https://ekb.corp.example/wiki/#/public/spaces/700000000000000100/files/900719925474099711/view",
+    "category": "",
+    "tags": "[]"
+  },
+  {
+    "kbScope": "architecture",
+    "knowledgeId": "700000000000000102",
+    "query": "接口设计规范",
+    "filePath": "https://ekb.corp.example/openapi/ai/v1/download/docs?pageId=900719925474099811&pageContentId=900719925474099822",
+    "fileMdPath": "https://ekb.corp.example/openapi/ai/v1/download/docs?pageId=900719925474099811&pageContentId=900719925474099822&pageType=04",
+    "sourceText": "架构库低相关性尾部噪点切片（0.0018）。",
+    "sourcePage": "5",
+    "sourceType": null,
+    "sourceName": "示例企业_架构尾部噪声.docx",
+    "knowledgeType": null,
+    "score": {
+      "type": "rerank",
+      "value": 0.0018
+    },
+    "pageId": "900719925474099811",
+    "spaceId": "700000000000000100",
+    "spaceTitle": "架构规范知识库",
+    "attributes": {},
+    "pageUrl": "https://ekb.corp.example/wiki/#/public/spaces/700000000000000100/files/900719925474099811/view",
+    "category": "",
+    "tags": "[]"
+  }
+]

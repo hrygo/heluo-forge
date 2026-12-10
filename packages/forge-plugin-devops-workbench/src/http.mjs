@@ -130,10 +130,33 @@ async function readRequestBody(req) {
   return { text: Buffer.concat(chunks).toString('utf8'), tooLarge: false };
 }
 
+function buildSafeContentDisposition(fileName) {
+  const cleaned = String(fileName ?? '')
+    .replace(/[\r\n\0"/\\]+/gu, '_')
+    .trim();
+  if (!cleaned) return '';
+  const asciiFallback = cleaned.replace(/[^\x20-\x7e]/gu, '_').replace(/^[._]+$/u, '') || 'download.docx';
+  const encoded = encodeURIComponent(cleaned);
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
+function binaryResponse({ buffer, contentType = 'application/octet-stream', fileName = '', status = 200, extraHeaders = null }) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer ?? '');
+  return {
+    __binary: true,
+    status,
+    buffer: buf,
+    contentType,
+    fileName,
+    extraHeaders,
+  };
+}
+
 function writeResponse(res, result) {
   if (!res) return;
   const headers = isPlainObject(result?.headers) ? result.headers : BASE_HEADERS;
-  const payload = JSON.stringify(result?.body ?? null);
+  const isBinary = Boolean(result?.isBinary && Buffer.isBuffer(result?.body));
+  const payload = isBinary ? result.body : JSON.stringify(result?.body ?? null);
   try {
     if (typeof res.setHeader === 'function') {
       for (const key of Object.keys(headers)) res.setHeader(key, headers[key]);
@@ -231,6 +254,40 @@ function buildCoreRoutes(service) {
   ];
 }
 
+function compileDynamicRoute(route) {
+  const parts = normalizePath(route.path).split('/').filter(Boolean);
+  const paramNames = [];
+  const regexParts = parts.map((seg) => {
+    if (seg.startsWith(':') && seg.length > 1) {
+      paramNames.push(seg.slice(1));
+      return '([^/]+)';
+    }
+    return seg.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  });
+  return {
+    route,
+    paramNames,
+    regex: new RegExp(`^/${regexParts.join('/')}$`, 'u'),
+  };
+}
+
+function matchDynamicRoute(dynamicRoutes, normSub) {
+  for (const item of dynamicRoutes) {
+    const match = item.regex.exec(normSub);
+    if (!match) continue;
+    const pathParams = {};
+    for (let i = 0; i < item.paramNames.length; i += 1) {
+      try {
+        pathParams[item.paramNames[i]] = decodeURIComponent(match[i + 1]);
+      } catch {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '请求路径参数编码无效');
+      }
+    }
+    return { route: item.route, pathParams };
+  }
+  return null;
+}
+
 /**
  * 与具体 HTTP 服务器解耦的工作台同源路由处理器。
  *
@@ -241,13 +298,15 @@ export function createWorkbenchHttpApi(service, options = {}) {
   const getEndpointKind = () => service?.endpointKind ?? 'enterprise';
   const getConnection = typeof options?.getConnection === 'function' ? options.getConnection : undefined;
 
-  const helpers = Object.freeze({ toIntOrDefault, parseJsonBody });
+  const helpers = Object.freeze({ toIntOrDefault, parseJsonBody, binaryResponse });
   const routes = [
     ...buildCoreRoutes(service),
     ...createOverviewRoutes(service, helpers),
     ...createRequirementRoutes(service, helpers),
   ];
-  const routeTable = new Map(routes.map((route) => [route.path, route]));
+  const staticRoutes = routes.filter((r) => !r.path.includes(':'));
+  const dynamicRoutes = routes.filter((r) => r.path.includes(':')).map(compileDynamicRoute);
+  const routeTable = new Map(staticRoutes.map((route) => [route.path, route]));
 
   async function dispatch({ method = 'GET', pathname, params, headers = {}, rawBody = '' }) {
     const endpointKind = getEndpointKind();
@@ -288,7 +347,15 @@ export function createWorkbenchHttpApi(service, options = {}) {
 
       assertRequestHeader(headers);
 
-      const route = routeTable.get(normSub);
+      let route = routeTable.get(normSub);
+      let pathParams = {};
+      if (!route) {
+        const matched = matchDynamicRoute(dynamicRoutes, normSub);
+        if (matched) {
+          route = matched.route;
+          pathParams = matched.pathParams;
+        }
+      }
       if (!route) {
         return failFromError(
           new WorkbenchError(ERROR_CODES.NOT_FOUND, undefined, { httpStatus: 404 }),
@@ -306,7 +373,22 @@ export function createWorkbenchHttpApi(service, options = {}) {
         );
       }
 
-      return ok(await route.handler({ method: upper, params, headers, rawBody, ...helpers }));
+      const out = await route.handler({ method: upper, params, pathParams, headers, rawBody, ...helpers });
+      if (out && out.__binary === true && Buffer.isBuffer(out.buffer)) {
+        const disposition = buildSafeContentDisposition(out.fileName);
+        return {
+          status: out.status ?? 200,
+          isBinary: true,
+          headers: headersOf({
+            'content-type': out.contentType || 'application/octet-stream',
+            'content-length': String(out.buffer.length),
+            ...(disposition ? { 'content-disposition': disposition } : {}),
+            ...(out.extraHeaders ?? {}),
+          }),
+          body: out.buffer,
+        };
+      }
+      return ok(out);
     } catch (err) {
       return failFromError(err, endpointKind);
     }

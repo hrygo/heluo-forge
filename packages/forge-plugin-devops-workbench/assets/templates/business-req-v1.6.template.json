@@ -1,0 +1,742 @@
+{
+  "title": "业务需求说明书（V1.6）",
+  "cover": {
+    "orgPlaceholder": "XXXX业务",
+    "docType": "业务需求说明书"
+  },
+  "revisionTable": {
+    "headers": [
+      "日期",
+      "版本",
+      "章节",
+      "修订内容",
+      "修订人",
+      "审核人"
+    ],
+    "headerFill": "548DD4",
+    "headerColor": "FFFFFF",
+    "emptyRows": 3
+  },
+  "toc": true,
+  "sections": [
+    {
+      "level": 1,
+      "heading": "需求概述"
+    },
+    {
+      "level": 2,
+      "heading": "背景",
+      "paragraphs": [
+        "说明业务立项背景、现状痛点及合规或监管驱动因素。"
+      ]
+    },
+    {
+      "level": 2,
+      "heading": "目标",
+      "tables": [
+        {
+          "headerFill": "BFBFBF",
+          "headers": [
+            "目标项",
+            "目标内容",
+            "目标达成时间"
+          ],
+          "rows": [
+            [
+              "业绩提升",
+              "",
+              ""
+            ],
+            [
+              "质效提升",
+              "",
+              ""
+            ],
+            [
+              "市场评价提升",
+              "",
+              ""
+            ],
+            [
+              "监管合规要求",
+              "",
+              ""
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "level": 2,
+      "heading": "相关方",
+      "tables": [
+        {
+          "headerFill": "F1F1F1",
+          "headers": [
+            "相关方",
+            "职责或分工",
+            "联系人"
+          ]
+        }
+      ]
+    },
+    {
+      "level": 2,
+      "heading": "术语定义",
+      "tables": [
+        {
+          "headerFill": "D7D7D7",
+          "headers": [
+            "业务术语",
+            "缩略语（缩写词）",
+            "术语定义"
+          ]
+        }
+      ]
+    },
+    {
+      "level": 2,
+      "heading": "参考资料",
+      "paragraphs": [
+        "列出关联的历史需求文档、制度依据及参考资料。"
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "业务流程",
+      "paragraphs": [
+        "描述端到端主流程、关键状态流转与角色分工。"
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "功能清单",
+      "tables": [
+        {
+          "headerFill": "D8D8D8",
+          "headers": [
+            "序号",
+            "业务/模块名称",
+            "一级功能名称",
+            "二级功能名称",
+            "涉及渠道",
+            "是否涉及敏感数据"
+          ]
+        }
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "产品范围",
+      "tables": [
+        {
+          "headerFill": "D8D8D8",
+          "headers": [
+            "序号",
+            "可售产品名称",
+            "涉及渠道",
+            "涉及客户"
+          ]
+        }
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "业务功能类需求"
+    },
+    {
+      "level": 2,
+      "heading": "<业务/模块名称>"
+    },
+    {
+      "level": 3,
+      "heading": "<一级功能名称>"
+    },
+    {
+      "level": 4,
+      "heading": "<二级功能名称>"
+    },
+    {
+      "level": 5,
+      "heading": "服务模式属性",
+      "tables": [
+        {
+          "colCount": 3,
+          "matrixRows": [
+            [
+              {
+                "text": "服务模式",
+                "colSpan": 2,
+                "fill": "F1F1F1",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "是否支持",
+                "fill": "F1F1F1",
+                "bold": true,
+                "align": "center"
+              }
+            ],
+            [
+              {
+                "text": "客户服务模式",
+                "rowSpan": 3,
+                "align": "center"
+              },
+              {
+                "text": "个人客户服务模式"
+              },
+              {
+                "text": "是/否"
+              }
+            ],
+            [
+              {
+                "text": "组织客户服务模式"
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "一次性服务模式"
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "内部服务模式",
+                "colSpan": 2,
+                "align": "center"
+              },
+              {
+                "text": ""
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "level": 5,
+      "heading": "业务描述"
+    },
+    {
+      "level": 5,
+      "heading": "业务流程"
+    },
+    {
+      "level": 5,
+      "heading": "操作步骤"
+    },
+    {
+      "level": 5,
+      "heading": "输入输出（关键业务要素）",
+      "tables": [
+        {
+          "headerFill": "D8D8D8",
+          "headers": [
+            "要素位置",
+            "要素名称",
+            "录入/反显",
+            "界面形式",
+            "操作类型",
+            "要素控制要求",
+            "要素定义"
+          ],
+          "rows": [
+            [
+              "基本信息区域",
+              "证件类型",
+              "录入",
+              "下拉列表框",
+              "必输项",
+              "要素码值或条件输入要求等",
+              ""
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "level": 5,
+      "heading": "业务规则"
+    },
+    {
+      "level": 5,
+      "heading": "收费场景",
+      "tables": [
+        {
+          "headerFill": "D7D7D7",
+          "headers": [
+            "序号",
+            "费用描述",
+            "计费规则",
+            "备注说明"
+          ]
+        }
+      ]
+    },
+    {
+      "level": 5,
+      "heading": "凭证要素",
+      "tables": [
+        {
+          "headerFill": "D7D7D7",
+          "headers": [
+            "凭证名称",
+            "打印要素"
+          ]
+        }
+      ]
+    },
+    {
+      "level": 5,
+      "heading": "核算场景",
+      "tables": [
+        {
+          "headerFill": "D7D7D7",
+          "headers": [
+            "序号",
+            "交易场景",
+            "交易场景细分",
+            "备注说明"
+          ]
+        }
+      ]
+    },
+    {
+      "level": 5,
+      "heading": "授权规则"
+    },
+    {
+      "level": 5,
+      "heading": "异常处理"
+    },
+    {
+      "level": 5,
+      "heading": "备注说明"
+    },
+    {
+      "level": 1,
+      "heading": "统计报表类需求"
+    },
+    {
+      "level": 2,
+      "heading": "<业务/模块名称>"
+    },
+    {
+      "level": 3,
+      "heading": "<一级功能名称>"
+    },
+    {
+      "level": 4,
+      "heading": "业务描述"
+    },
+    {
+      "level": 4,
+      "heading": "报表表样",
+      "tables": [
+        {
+          "colCount": 5,
+          "matrixRows": [
+            [
+              {
+                "text": "报表/查询名称"
+              },
+              {
+                "text": "",
+                "colSpan": 4
+              }
+            ],
+            [
+              {
+                "text": "统计频率"
+              },
+              {
+                "text": "",
+                "colSpan": 4
+              }
+            ],
+            [
+              {
+                "text": "时效性"
+              },
+              {
+                "text": "",
+                "colSpan": 4
+              }
+            ],
+            [
+              {
+                "text": "",
+                "fill": "D7D7D7",
+                "bold": true
+              },
+              {
+                "text": "字段名称",
+                "fill": "D7D7D7",
+                "bold": true
+              },
+              {
+                "text": "是否必输",
+                "fill": "D7D7D7",
+                "bold": true
+              },
+              {
+                "text": "字段取值口径",
+                "fill": "D7D7D7",
+                "bold": true
+              },
+              {
+                "text": "备注",
+                "fill": "D7D7D7",
+                "bold": true
+              }
+            ],
+            [
+              {
+                "text": "查询信息",
+                "rowSpan": 2,
+                "align": "center"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "反显内容",
+                "rowSpan": 2,
+                "align": "center"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "数据排序要求"
+              },
+              {
+                "text": "",
+                "colSpan": 4
+              }
+            ],
+            [
+              {
+                "text": "分页要求"
+              },
+              {
+                "text": "",
+                "colSpan": 4
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "level": 4,
+      "heading": "业务规则"
+    },
+    {
+      "level": 1,
+      "heading": "数据埋点类需求"
+    },
+    {
+      "level": 2,
+      "heading": "埋点方案"
+    },
+    {
+      "level": 3,
+      "heading": "指标梳理",
+      "tables": [
+        {
+          "headerFill": "F1F1F1",
+          "headers": [
+            "指标名称",
+            "应用场景",
+            "指标说明",
+            "分析维度",
+            "埋点必要性"
+          ]
+        }
+      ]
+    },
+    {
+      "level": 3,
+      "heading": "事件设计",
+      "tables": [
+        {
+          "caption": "事件表：",
+          "headerFill": "F1F1F1",
+          "headers": [
+            "序号",
+            "事件名称",
+            "属性名",
+            "数据类型",
+            "属性值示例或说明",
+            "触发时机",
+            "对应指标"
+          ]
+        },
+        {
+          "caption": "用户表：",
+          "headerFill": "F1F1F1",
+          "headers": [
+            "属性",
+            "属性值示例",
+            "数据类型"
+          ]
+        }
+      ]
+    },
+    {
+      "level": 1,
+      "heading": "非功能类需求"
+    },
+    {
+      "level": 2,
+      "heading": "安全性要求",
+      "tables": [
+        {
+          "colCount": 5,
+          "matrixRows": [
+            [
+              {
+                "text": "敏感数据安全处理需求",
+                "colSpan": 5,
+                "fill": "F1F1F1",
+                "bold": true,
+                "align": "center"
+              }
+            ],
+            [
+              {
+                "text": "序号",
+                "fill": "F1F1F1",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "评估要点",
+                "fill": "F1F1F1",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "管控要求",
+                "fill": "F1F1F1",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "评估结果",
+                "fill": "F1F1F1",
+                "bold": true,
+                "align": "center"
+              },
+              {
+                "text": "评估结果描述",
+                "fill": "F1F1F1",
+                "bold": true,
+                "align": "center"
+              }
+            ],
+            [
+              {
+                "text": "1",
+                "rowSpan": 3,
+                "align": "center"
+              },
+              {
+                "text": "敏感数据查询",
+                "rowSpan": 3,
+                "align": "center"
+              },
+              {
+                "text": "批量敏感数据查询脱敏。脱敏规则详见敏感数据脱敏规则。"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "单条敏感数据查询具有水印并记录审计日志。"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "批量敏感数据不允许办公网访问。"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "2",
+                "rowSpan": 3,
+                "align": "center"
+              },
+              {
+                "text": "敏感数据导出",
+                "rowSpan": 3,
+                "align": "center"
+              },
+              {
+                "text": "批量敏感数据导出脱敏。脱敏规则详见敏感数据脱敏规则。"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "单条敏感数据导出记录审计日志。"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "批量敏感数据不允许办公网导出。"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "3",
+                "rowSpan": 2,
+                "align": "center"
+              },
+              {
+                "text": "涉及向第三方提供敏感数据",
+                "rowSpan": 2,
+                "align": "center"
+              },
+              {
+                "text": "评估数据安全风险管控情况，向企业信息安全与科技合规归口部门同步评估结论。"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "委托处理的数据操作记录审计日志。"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "level": 2,
+      "heading": "性能要求",
+      "paragraphs": [
+        "仅填写明确业务承载需求（如峰值 TPS、并发人数、响应时间目标）。"
+      ]
+    },
+    {
+      "level": 2,
+      "heading": "易用性要求"
+    },
+    {
+      "level": 2,
+      "heading": "可扩展性要求"
+    },
+    {
+      "level": 1,
+      "heading": "附录"
+    }
+  ],
+  "paragraphs": [
+    "本母版采用中性通用结构与标准样式定义，仅供按需填充，不含具体机构标识或示例业务数据。"
+  ]
+}
