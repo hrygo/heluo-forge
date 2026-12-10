@@ -270,6 +270,205 @@ test('tarball with a separately installed base installs offline, passes closure 
     );
     assert.equal(readFileSync(unknownFile, 'utf8'), unknownBeforeBytes, 'unknown schema bytes must remain untouched');
     await host3.close();
+
+    // 5. Verify installed client.js mounts directory view (main + overlay fallback) and disposes cleanly on teardown (§6.1 Phase 3).
+    const clientBundleSource = readFileSync(join(installedPkgDir, 'client.js'), 'utf8');
+    const loadInstalledClient = () => {
+      let moduleDef = null;
+      const originalWindow = globalThis.window;
+      const originalDocument = globalThis.document;
+      globalThis.window = {
+        __ModuleLoader__: {
+          load(def) { moduleDef = def; },
+        },
+        location: { origin: 'http://localhost' },
+      };
+      globalThis.document = {
+        head: { appendChild() {} },
+        body: {},
+        getElementById: () => null,
+        createElement: () => ({ id: '', textContent: '', setAttribute() {} }),
+      };
+      try {
+        new Function(clientBundleSource)();
+        return moduleDef.factory((id) => {
+          if (id === 'react') {
+            return {
+              createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+              Fragment: Symbol.for('react.fragment'),
+              Component: class Component { constructor(p) { this.props = p; } },
+              useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+              useEffect: () => {},
+              useRef: (v) => ({ current: v }),
+              useCallback: (fn) => fn,
+              useMemo: (fn) => fn(),
+            };
+          }
+          if (id === 'react-dom') return { createPortal: (node) => node };
+          throw new Error(`Unexpected require: ${id}`);
+        });
+      } finally {
+        globalThis.window = originalWindow;
+        globalThis.document = originalDocument;
+      }
+    };
+
+    const installedClient = loadInstalledClient();
+    assert.equal(typeof installedClient?.apply, 'function', 'installed client.js must export apply()');
+
+    // 5a. Primary host with layout.selectPanel mounts sidebar.panellist + main(forge-experts-directory) and tears down cleanly.
+    const activeSlots = new Map();
+    const effectCleanups = [];
+    const primaryCtx = {
+      config: { managementEnabled: true, dispatchEnabled: true },
+      layout: { selectPanel() {} },
+      inject(_deps, fn) { return fn(primaryCtx); },
+      slots: {
+        inject(_slotName, factory) { return factory(); },
+        register(meta, comp) {
+          const key = `${meta.name}:${meta.id ?? meta.panelId ?? ''}`;
+          activeSlots.set(key, { meta, comp });
+          return () => { activeSlots.delete(key); };
+        },
+      },
+      inputTriggers: { registerSource() { return () => {}; } },
+      effect(fn) { effectCleanups.push(fn()); },
+    };
+    installedClient.apply(primaryCtx);
+    assert.ok(activeSlots.has('sidebar.panellist:forge-experts-directory'), 'installed client must mount sidebar.panellist directory entry');
+    assert.ok(activeSlots.has('main:forge-experts-directory'), 'installed client must mount main directory view');
+    for (const dispose of effectCleanups) dispose();
+    assert.equal(activeSlots.size, 0, 'teardown must dispose every registered slot cleanly');
+
+    // 5b. Legacy host without layout.selectPanel falls back to sidebar.footer.action + shell.overlay and tears down cleanly.
+    const legacySlots = new Map();
+    const legacyCleanups = [];
+    const legacyCtx = {
+      config: { managementEnabled: true, dispatchEnabled: false },
+      inject(_deps, fn) { return fn(legacyCtx); },
+      slots: {
+        inject(_slotName, factory) { return factory(); },
+        register(meta, comp) {
+          const key = `${meta.name}:${meta.id ?? meta.panelId ?? ''}`;
+          legacySlots.set(key, { meta, comp });
+          return () => { legacySlots.delete(key); };
+        },
+      },
+      inputTriggers: { registerSource() { return () => {}; } },
+      effect(fn) { legacyCleanups.push(fn()); },
+    };
+    installedClient.apply(legacyCtx);
+    assert.ok(legacySlots.has('sidebar.footer.action:forge-experts-directory-fallback'), 'legacy host must mount sidebar.footer.action trigger');
+    assert.ok(legacySlots.has('shell.overlay:forge-experts-directory-overlay'), 'legacy host must mount shell.overlay fallback');
+    for (const dispose of legacyCleanups) dispose();
+    assert.equal(legacySlots.size, 0, 'legacy teardown must dispose every registered slot cleanly');
+
+    // 6. Verify sequential flag rollback: dispatchEnabled=false closes selection/task routes while keeping directory;
+    //    managementEnabled=false closes all routes while preserving persisted preferences on disk (§6.1 Phase 3).
+    const invokeRoute = async (handler, { method = 'GET', url, headers = {}, body } = {}) => {
+      const chunks = [];
+      const resHeaders = {};
+      const res = {
+        statusCode: 200,
+        headersSent: false,
+        setHeader(k, v) { resHeaders[k.toLowerCase()] = v; },
+        write(chunk) { chunks.push(String(chunk)); },
+        end(chunk) { if (chunk !== undefined) chunks.push(String(chunk)); this.headersSent = true; },
+        on() {},
+      };
+      const req = {
+        method,
+        url,
+        headers,
+        on(ev, cb) {
+          if (ev === 'data' && body !== undefined) cb(Buffer.from(JSON.stringify(body)));
+          if (ev === 'end') cb();
+        },
+      };
+      await handler(req, res);
+      return { statusCode: res.statusCode, headers: resHeaders, body: chunks.join('') };
+    };
+
+    const hostDispatchOff = reinstalledMod.createExpertsHost({
+      config: { managementEnabled: true, dispatchEnabled: false },
+      getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: scope.orgId }),
+      getConnection: () => ({ requestRejection: () => undefined }),
+      openStorageDomain: (spec) => diskStorage.open(spec),
+      resolveDelegraScope: async () => scope,
+      fetchDelegraCatalog: async () => ({ scope, items: [], page: { nextCursor: null, hasMore: false } }),
+      verifyOrgCallable: async () => ({ callableInOrg: true, authContinuityDigest: 'sha256:cont-v1' }),
+      resolveSessionScope: async () => null,
+      checkDelegraSessionScope: async () => ({ scope, scopeVerified: true, results: [] }),
+    });
+    await hostDispatchOff.open();
+    const selClosed = await invokeRoute(hostDispatchOff.handleRequest, {
+      method: 'POST',
+      url: '/api/forge-experts/selections',
+      headers: {
+        'x-forge-experts-request': '1',
+        'content-type': 'application/json',
+        'sec-fetch-site': 'same-origin',
+      },
+      body: { sessionId: 'sess-1', expertId: 'exp-install-1', taskText: 'hi', draftVersion: '1' },
+    });
+    assert.equal(selClosed.statusCode, 404);
+    assert.equal(JSON.parse(selClosed.body).error.code, 'EXPERT_DISPATCH_DISABLED');
+    const catStillOpen = await invokeRoute(hostDispatchOff.handleRequest, {
+      method: 'GET',
+      url: '/api/forge-experts/catalog?view=directory',
+    });
+    assert.equal(catStillOpen.statusCode, 200, 'managementEnabled=true must keep catalog open when dispatchEnabled=false');
+    await hostDispatchOff.close();
+
+    const hostMgmtOff = reinstalledMod.createExpertsHost({
+      config: { managementEnabled: false, dispatchEnabled: false },
+      getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: scope.orgId }),
+      getConnection: () => ({ requestRejection: () => undefined }),
+      openStorageDomain: (spec) => diskStorage.open(spec),
+      resolveDelegraScope: async () => scope,
+      fetchDelegraCatalog: async () => ({ scope, items: [], page: { nextCursor: null, hasMore: false } }),
+      verifyOrgCallable: async () => ({ callableInOrg: true, authContinuityDigest: 'sha256:cont-v1' }),
+      resolveSessionScope: async () => null,
+      checkDelegraSessionScope: async () => ({ scope, scopeVerified: true, results: [] }),
+    });
+    await hostMgmtOff.open();
+    const catClosed = await invokeRoute(hostMgmtOff.handleRequest, {
+      method: 'GET',
+      url: '/api/forge-experts/catalog?view=directory',
+    });
+    assert.equal(catClosed.statusCode, 503);
+    assert.equal(JSON.parse(catClosed.body).error.code, 'EXPERT_MANAGEMENT_DISABLED');
+    const candClosed = await invokeRoute(hostMgmtOff.handleRequest, {
+      method: 'GET',
+      url: '/api/forge-experts/session-candidates?sessionId=sess-1',
+    });
+    assert.equal(candClosed.statusCode, 503);
+    assert.equal(JSON.parse(candClosed.body).error.code, 'EXPERT_MANAGEMENT_DISABLED');
+    await hostMgmtOff.close();
+
+    // Re-enabling managementEnabled still reads back the persisted preference intact.
+    const hostReenabled = reinstalledMod.createExpertsHost({
+      config: { managementEnabled: true, dispatchEnabled: false },
+      getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: scope.orgId }),
+      getConnection: () => ({ requestRejection: () => undefined }),
+      openStorageDomain: (spec) => diskStorage.open(spec),
+      resolveDelegraScope: async () => scope,
+      fetchDelegraCatalog: async () => ({ scope, items: [], page: { nextCursor: null, hasMore: false } }),
+      verifyOrgCallable: async () => ({ callableInOrg: true, authContinuityDigest: 'sha256:cont-v1' }),
+      resolveSessionScope: async () => null,
+      checkDelegraSessionScope: async () => ({ scope, scopeVerified: true, results: [] }),
+    });
+    await hostReenabled.open();
+    const resolvedRe = await hostReenabled.scope.resolveForRequest();
+    const readbackAfterRollback = await hostReenabled.preferences.get({
+      scope: resolvedRe,
+      scopeEpoch: resolvedRe.scopeEpoch,
+      expertId: 'exp-install-1',
+      authContinuityDigest: 'sha256:cont-v1',
+    });
+    assert.equal(readbackAfterRollback.enabled, true, 'preferences must survive managementEnabled rollback and re-enable');
+    assert.equal(readbackAfterRollback.revision, 1);
+    await hostReenabled.close();
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }

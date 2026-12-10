@@ -589,3 +589,100 @@ test('concurrent mentions queries isolate per-session scope transitions while st
 
   await host.close();
 });
+
+test('/session-candidates mirrors /mentions, /catalog?domain= filters, PUT /preferences returns viewVersion, and SSE dual-emits candidates-invalidated (V1.1.0 §6.1 Phase 2)', async () => {
+  const scope = { instanceId: 'inst-1', orgId: 'org-1', issuer: 'https://iam.example.test', subject: 'emp-1', validUntil: '2030-01-01T00:00:00Z' };
+  const storage = new Map();
+  const host = createExpertsHost({
+    config: { managementEnabled: true, dispatchEnabled: true },
+    getConnection: () => ({ requestRejection: () => undefined }),
+    getIamSession: async () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject }),
+    resolveDelegraScope: async () => scope,
+    openStorageDomain: () => ({ table: () => ({ get: (k) => storage.get(k), put: (k, v) => storage.set(k, v) }) }),
+    fetchDelegraCatalog: async () => ({
+      scope,
+      completeness: 'complete',
+      items: [
+        {
+          expertId: 'exp-fin',
+          displayName: '财务专家',
+          domain: 'finance',
+          samplePrompts: [{ id: 'p1', title: '月报', prompt: '生成月报' }],
+          access: { readable: true, callableInOrg: true, authContinuityDigest: 'dig-fin' },
+          availability: { acceptingTasks: 'accepting' },
+        },
+        {
+          expertId: 'exp-hr',
+          displayName: '人力专家',
+          domain: 'hr',
+          access: { readable: true, callableInOrg: true, authContinuityDigest: 'dig-hr' },
+          availability: { acceptingTasks: 'accepting' },
+        },
+      ],
+    }),
+    verifyOrgCallable: async (_s, id) => ({ callableInOrg: true, authContinuityDigest: id === 'exp-fin' ? 'dig-fin' : 'dig-hr' }),
+    resolveSessionScope: async () => ({ delegationScope: 'proj-1' }),
+    checkDelegraSessionScope: async ({ expertIds }) => ({
+      scopeVerified: true,
+      results: expertIds.map((expertId) => ({
+        expertId,
+        callableInScope: true,
+        acceptingTasks: 'accepting',
+        authContinuityDigest: expertId === 'exp-fin' ? 'dig-fin' : 'dig-hr',
+      })),
+    }),
+  });
+  await host.open();
+
+  const sseWrites = [];
+  const sseRes = {
+    destroyed: false,
+    writableEnded: false,
+    setHeader() {},
+    write(chunk) { sseWrites.push(String(chunk)); },
+    end() {},
+    on() {},
+  };
+  await host.handleRequest({ method: 'GET', url: '/api/forge-experts/events', headers: {}, on() {} }, sseRes);
+
+  const catFiltered = await mockHttp(host.handleRequest, {
+    method: 'GET',
+    url: '/api/forge-experts/catalog?view=directory&domain=finance',
+    headers: {},
+  });
+  assert.equal(catFiltered.statusCode, 200);
+  const catBody = JSON.parse(catFiltered.body);
+  assert.equal(catBody.items.length, 1);
+  assert.equal(catBody.items[0].expertId, 'exp-fin');
+  const editToken = catBody.items[0].preference.editToken;
+
+  const putRes = await mockHttp(host.handleRequest, {
+    method: 'PUT',
+    url: '/api/forge-experts/preferences/exp-fin',
+    headers: { 'x-forge-experts-request': '1', 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
+    body: { enabled: true, editToken },
+  });
+  assert.equal(putRes.statusCode, 200);
+  const putBody = JSON.parse(putRes.body);
+  assert.equal(putBody.enabled, true);
+  assert.ok(Number.isInteger(putBody.viewVersion) && putBody.viewVersion >= 2);
+  assert.ok(sseWrites.some((w) => w.includes('"type":"candidates-invalidated"')));
+  assert.ok(sseWrites.some((w) => w.includes('"type":"mentions-invalidated"')));
+
+  const scRes = await mockHttp(host.handleRequest, {
+    method: 'GET',
+    url: '/api/forge-experts/session-candidates?sessionId=sess-1',
+    headers: {},
+  });
+  const mRes = await mockHttp(host.handleRequest, {
+    method: 'GET',
+    url: '/api/forge-experts/mentions?sessionId=sess-1',
+    headers: {},
+  });
+  assert.equal(scRes.statusCode, 200);
+  assert.equal(mRes.statusCode, 200);
+  assert.deepEqual(JSON.parse(scRes.body), JSON.parse(mRes.body));
+  assert.equal(JSON.parse(scRes.body).candidates[0].expertId, 'exp-fin');
+
+  await host.close();
+});

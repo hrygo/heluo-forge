@@ -1,19 +1,41 @@
 {
   "meta": {
     "title": "Expert Agents",
-    "description": "Browse authorized cloud experts and manage who you can @ in chat.",
+    "description": "Browse enterprise-authorized cloud experts, manage personal favorites, and delegate safely in chat.",
     "detail": "docs/DETAIL.md"
   },
   "ui": {
     "sectionTitle": "Expert Agents",
-    "tabDirectory": "Directory",
+    "directoryTitle": "Enterprise Authorized Expert Directory",
+    "directorySubtitle": "Lists experts authorized in your organization. Browsing and pre-selection send nothing until explicit submit and policy check.",
+    "openDirectory": "Open Expert Directory",
+    "backToConversation": "Back to Chat",
+    "tabDirectory": "All Visible",
+    "tabEnabled": "Enabled (Favorites)",
+    "tabDisabled": "Disabled",
     "tabCallable": "My Experts",
+    "domainAll": "All Domains",
     "searchPlaceholder": "Search expert name or responsibility...",
     "enable": "Enable",
     "disable": "Disable",
     "saving": "Saving...",
     "pending": "Pending confirmation",
+    "selectDelegation": "Select Delegation",
+    "fillSamplePrompt": "Use Sample",
+    "samplePromptsTitle": "Sample Prompts",
+    "copySamplePrompt": "Copy Sample",
+    "copyNotice": "Direct draft injection is unavailable in this host. Copy the sample prompt below:",
+    "draftConfirmTitle": "Composer already contains a draft",
+    "draftConfirmMessage": "Choose how to apply the sample prompt. Nothing will be sent automatically:",
+    "draftReplace": "Replace Draft",
+    "draftAppend": "Append to End",
+    "draftCancel": "Cancel",
+    "summonBanner": "Selected delegation: {expertName} · Checked by enterprise policy on send; keep editing or @ local files",
+    "pickerDefaultLabel": "Delegate: None (Local Assistant Only)",
+    "pickerRevokedBanner": "The expert bound to this session was revoked or became unavailable. This session is read-only; start a new session to continue.",
+    "startNewSession": "New Session",
+    "outOfSessionScope": "Unavailable in current session scope",
     "disabledNotice": "Expert agent management is currently disabled.",
-    "dispatchClosedNotice": "Chat @-mention delegation is not enabled in this release."
+    "dispatchClosedNotice": "Cloud expert delegation is not enabled in this release; only directory and preference management are active."
   }
 }

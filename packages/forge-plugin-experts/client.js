@@ -867,6 +867,54 @@ window.__ModuleLoader__.load({
     padding: 0 8px;
   }
 }
+.fexp-dir-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  color: var(--dsw-color-text-primary, inherit);
+  background: var(--dsw-color-bg-primary, inherit);
+}
+.fexp-dir-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.fexp-dir-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--dsw-color-border-subtle, currentColor);
+  border-radius: 10px;
+  background: var(--dsw-color-bg-elevated, transparent);
+}
+.fexp-overlay-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  justify-content: flex-end;
+  background: var(--dsw-color-backdrop, rgba(0, 0, 0, 0.35));
+}
+.fexp-overlay-panel {
+  width: min(760px, 92vw);
+  height: 100%;
+  overflow-y: auto;
+  background: var(--dsw-color-bg-elevated, #ffffff);
+  border-left: 1px solid var(--dsw-color-border-subtle, currentColor);
+  box-shadow: var(--dsw-shadow-overlay, 0 8px 32px rgba(0, 0, 0, 0.2));
+}
+.fexp-summon-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-color-border-accent, currentColor);
+  background: var(--dsw-color-bg-accent-soft, transparent);
+  font-size: 12px;
+}
 `;
 
     // §2 唯一错误码解包（P5：全文件唯一读取口）
@@ -887,19 +935,24 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function fetchCatalog({ view = 'callable', query = '', cursor = null, signal } = {}) {
+    async function fetchCatalog({ view = 'callable', query = '', domain = '', cursor = null, signal } = {}) {
       const params = new URLSearchParams({ view });
       if (query.trim()) params.set('query', query.trim());
+      if (typeof domain === 'string' && domain.trim()) params.set('domain', domain.trim());
       if (cursor) params.set('cursor', cursor);
       const response = await fetch(`${API_BASE}/catalog?${params.toString()}`, signal ? { signal } : undefined);
       return { ok: response.ok, status: response.status, body: await readJson(response) };
     }
 
-    async function fetchMentions({ sessionId, query = '' }) {
+    async function fetchSessionCandidates({ sessionId, query = '' }) {
       const params = new URLSearchParams({ sessionId });
       if (query.trim()) params.set('query', query.trim());
-      const response = await fetch(`${API_BASE}/mentions?${params.toString()}`);
+      const response = await fetch(`${API_BASE}/session-candidates?${params.toString()}`);
       return { ok: response.ok, status: response.status, body: await readJson(response) };
+    }
+
+    function fetchMentions(params) {
+      return fetchSessionCandidates(params);
     }
 
     async function putPreference(expertId, { enabled, editToken }) {
@@ -2388,6 +2441,9 @@ window.__ModuleLoader__.load({
         h('div', { className: 'fexp-header' },
           h('h2', null, '专家智能体'),
           h('p', { className: 'fexp-header-subtitle' }, '浏览企业授权的云端专家，并管理个人对话中可调用的智能体列表。'),
+          typeof props.onOpenDirectory === 'function'
+            ? h('button', { type: 'button', 'data-testid': 'fexp-settings-open-directory', onClick: () => props.onOpenDirectory() }, '前往专家目录')
+            : null,
         ),
         h('section', { className: 'fexp-surface', 'aria-label': '专家智能体配置' },
           h('div', { className: 'fexp-card-header' },
@@ -2505,6 +2561,435 @@ window.__ModuleLoader__.load({
       );
     }
 
+    const ForgeExpertsErrorBoundary = typeof React.Component === 'function'
+      ? class ForgeExpertsErrorBoundary extends React.Component {
+        constructor(props) {
+          super(props);
+          this.state = { hasError: false };
+        }
+        static getDerivedStateFromError() {
+          return { hasError: true };
+        }
+        render() {
+          if (this.state.hasError) {
+            return h('div', { role: 'alert', 'data-testid': 'fexp-error-boundary' }, this.props?.fallbackText ?? '专家组件加载失败，请刷新重试。');
+          }
+          return this.props?.children ?? null;
+        }
+      }
+      : function ForgeExpertsErrorBoundary(props = {}) { return props.children ?? null; };
+
+    function wrapWithErrorBoundary(Component, fallbackText) {
+      if (typeof React.Component !== 'function') return Component;
+      return function WrappedSlot(props) {
+        return h(ForgeExpertsErrorBoundary, { fallbackText }, h(Component, props));
+      };
+    }
+
+    let pendingUnboundSummon = null;
+
+    function createDraftBridge(deps = {}) {
+      const getLayout = typeof deps.getLayout === 'function' ? deps.getLayout : () => null;
+      const getConversation = typeof deps.getConversation === 'function' ? deps.getConversation : () => null;
+      const getSessions = typeof deps.getSessions === 'function' ? deps.getSessions : () => null;
+      const getBindingContext = typeof deps.getBindingContext === 'function' ? deps.getBindingContext : () => null;
+      const resolveInputFace = () => {
+        const conv = getConversation();
+        if (!conv || !conv.input) return null;
+        const ctxBinding = getBindingContext();
+        if (typeof conv.input.for === 'function') {
+          try { return conv.input.for(ctxBinding) ?? null; } catch { return null; }
+        }
+        return conv.input;
+      };
+      const readLiveDraft = (face) => {
+        if (!face) return '';
+        try {
+          if (typeof face.getDraft === 'function') {
+            const v = face.getDraft();
+            return typeof v === 'string' ? v : '';
+          }
+          if (typeof face.getValue === 'function') {
+            const v = face.getValue();
+            return typeof v === 'string' ? v : '';
+          }
+          if (typeof face.draft === 'string') return face.draft;
+          if (typeof face.value === 'string') return face.value;
+        } catch { /* best effort */ }
+        return '';
+      };
+      const closeDirectory = () => {
+        const layout = getLayout();
+        if (layout && typeof layout.selectPanel === 'function') { try { layout.selectPanel(null); } catch { /* best effort */ } }
+        deps.onCloseOverlay?.();
+      };
+      return Object.freeze({
+        getCurrentDraft: () => readLiveDraft(resolveInputFace()),
+        summonExpert: async ({ expert, currentSessionId = null, currentPickerPhase = null, boundExpertId = null, ensureEnabled = null } = {}) => {
+          if (!expert || !expert.expertId) return { ok: false, reason: 'EXPERT_NOT_FOUND' };
+          if (typeof ensureEnabled === 'function') {
+            const enabledResult = await ensureEnabled(expert);
+            if (!enabledResult || enabledResult.ok !== true) return { ok: false, reason: enabledResult?.reason ?? 'EXPERT_ENABLE_FAILED' };
+          }
+          closeDirectory();
+          const normalizedExpert = {
+            expertId: expert.expertId,
+            displayName: expert.displayName ?? expert.expertId,
+            disambiguation: expert.disambiguation ?? null,
+            scopeEpoch: expert.scopeEpoch ?? 0,
+            viewVersion: expert.viewVersion ?? 0,
+          };
+          const face = resolveInputFace();
+          if (currentPickerPhase === PICKER_STATES.LOCKED_BOUND && boundExpertId && boundExpertId !== expert.expertId) {
+            pendingUnboundSummon = normalizedExpert;
+            if (typeof deps.onStartNewSession === 'function') deps.onStartNewSession({ reason: 'cross_expert_summon', expert: normalizedExpert });
+            else getSessions()?.create?.();
+            face?.focus?.();
+            return { ok: true, routedToNewSession: true, expert: normalizedExpert };
+          }
+          if (currentPickerPhase === PICKER_STATES.LOCKED_BOUND && boundExpertId === expert.expertId) {
+            face?.focus?.();
+            return { ok: true, unchangedBound: true, expert: normalizedExpert };
+          }
+          const cleanSid = normalizeCardId(currentSessionId);
+          const controller = cleanSid ? activePickerControllers.get(cleanSid) : null;
+          if (!cleanSid || currentPickerPhase === PICKER_STATES.UNBOUND || !controller || typeof controller.selectExpert !== 'function') {
+            pendingUnboundSummon = normalizedExpert;
+            deps.onPendingSummon?.(normalizedExpert);
+            face?.focus?.();
+            return { ok: true, deferredToSession: true, expert: normalizedExpert };
+          }
+          controller.selectExpert(normalizedExpert);
+          face?.focus?.();
+          return { ok: true, expert: normalizedExpert };
+        },
+        applySamplePrompt: ({ prompt, currentDraft } = {}) => {
+          const text = typeof prompt === 'string' ? prompt : '';
+          if (!text.trim()) return { applied: false, reason: 'EMPTY_SAMPLE' };
+          const face = resolveInputFace();
+          if (!face || typeof face.setDraft !== 'function') {
+            deps.onCopyFallback?.(text);
+            return { applied: false, fallbackCopyText: text };
+          }
+          const existing = typeof currentDraft === 'string' && currentDraft.length > 0
+            ? currentDraft
+            : readLiveDraft(face);
+          if (existing.trim().length > 0) {
+            const applyReplace = () => {
+              face.setDraft(text);
+              face.focus?.();
+              return { applied: true, mode: 'replace' };
+            };
+            const applyAppend = () => {
+              face.setDraft(`${existing}\n${text}`);
+              face.focus?.();
+              return { applied: true, mode: 'append' };
+            };
+            deps.onOpenConfirmModal?.({ prompt: text, currentDraft: existing, onReplace: applyReplace, onAppend: applyAppend });
+            return { applied: false, needsConfirm: true, prompt: text, currentDraft: existing, onReplace: applyReplace, onAppend: applyAppend };
+          }
+          face.setDraft(text);
+          face.focus?.();
+          return { applied: true, mode: 'replace' };
+        },
+        consumePendingSummon: () => {
+          const next = pendingUnboundSummon;
+          pendingUnboundSummon = null;
+          return next;
+        },
+      });
+    }
+
+    function ExpertsDirectoryPanel(props = {}) {
+      ensureForgeExpertsStyles();
+      const [query, setQuery] = React.useState('');
+      const [domain, setDomain] = React.useState('');
+      const [statusFilter, setStatusFilter] = React.useState('all');
+      const [detailExpertId, setDetailExpertId] = React.useState(null);
+      const [pendingConfirm, setPendingConfirm] = React.useState(null);
+      const [copyFallbackText, setCopyFallbackText] = React.useState(null);
+      const [state, setState] = React.useState({
+        phase: 'loading',
+        items: [],
+        domains: [],
+        completeness: 'unknown',
+        scopeEpoch: 0,
+        viewVersion: 0,
+        nextCursor: null,
+        hasMore: false,
+        loadingMore: false,
+        notice: null,
+        savingIds: {},
+      });
+      const requestSeq = React.useRef(0);
+
+      const load = React.useCallback(async (nextQuery = query, nextDomain = domain, opts = {}) => {
+        const { cursor = null, append = false } = opts;
+        const seq = ++requestSeq.current;
+        setState((prev) => ({
+          ...prev,
+          phase: prev.items.length || append ? 'ready' : 'loading',
+          loadingMore: append,
+          notice: append ? prev.notice : null,
+        }));
+        try {
+          const result = await fetchCatalog({
+            view: 'directory',
+            query: nextQuery,
+            domain: nextDomain,
+            ...(cursor ? { cursor } : {}),
+          });
+          if (seq !== requestSeq.current) return;
+          if (!result.ok) {
+            setState((prev) => ({
+              ...prev,
+              phase: append && prev.items.length ? 'ready' : 'error',
+              items: append ? prev.items : [],
+              loadingMore: false,
+              notice: resultNotice(result),
+            }));
+            return;
+          }
+          const incomingItems = Array.isArray(result.body?.items) ? result.body.items : [];
+          const incomingDomains = Array.isArray(result.body?.domains) && result.body.domains.length > 0
+            ? result.body.domains
+            : [...new Set(incomingItems.map((it) => it.domain).filter(Boolean))];
+          const pageNextCursor = typeof result.body?.page?.nextCursor === 'string' && result.body.page.nextCursor.trim()
+            ? result.body.page.nextCursor
+            : null;
+          const pageHasMore = Boolean(result.body?.page?.hasMore && pageNextCursor);
+          setState((prev) => {
+            const mergedItems = append
+              ? [...prev.items, ...incomingItems.filter((it) => !prev.items.some((p) => p.expertId === it.expertId))]
+              : incomingItems;
+            const mergedDomains = append
+              ? [...new Set([...prev.domains, ...incomingDomains])]
+              : incomingDomains;
+            return {
+              ...prev,
+              phase: 'ready',
+              items: mergedItems,
+              domains: mergedDomains,
+              completeness: result.body?.completeness ?? 'unknown',
+              scopeEpoch: result.body?.scopeEpoch ?? prev.scopeEpoch,
+              nextCursor: pageNextCursor,
+              hasMore: pageHasMore,
+              loadingMore: false,
+              viewVersion: result.body?.viewVersion ?? prev.viewVersion,
+              notice: result.body?.completeness && result.body.completeness !== 'complete'
+                ? '当前目录覆盖范围不完整，展示结果仅反映已返回部分。'
+                : null,
+            };
+          });
+        } catch {
+          if (seq !== requestSeq.current) return;
+          setState((prev) => ({ ...prev, phase: append && prev.items.length ? 'ready' : 'error', loadingMore: false, notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE }));
+        }
+      }, [query, domain]);
+
+      React.useEffect(() => {
+        const timer = setTimeout(() => { load(query, domain); }, query ? 200 : 0);
+        return () => clearTimeout(timer);
+      }, [query, domain, load]);
+
+      const enableAndConfirm = async (item) => {
+        if (!item?.access?.callableInOrg) return { ok: false, reason: 'EXPERT_CALL_FORBIDDEN' };
+        if (item.preference?.enabled) return { ok: true };
+        if (!item.preference?.editToken) return { ok: false, reason: 'EXPERT_EDIT_TOKEN_INVALID' };
+        setState((prev) => ({ ...prev, savingIds: { ...prev.savingIds, [item.expertId]: true } }));
+        try {
+          const res = await putPreference(item.expertId, { enabled: true, editToken: item.preference.editToken });
+          if (!res.ok) {
+            setState((prev) => ({ ...prev, notice: resultNotice(res) }));
+            return { ok: false, reason: resultCode(res) };
+          }
+          setState((prev) => ({
+            ...prev,
+            viewVersion: res.body?.viewVersion ?? prev.viewVersion,
+            items: prev.items.map((it) => it.expertId === item.expertId
+              ? { ...it, preference: { ...(it.preference ?? {}), enabled: true, revision: res.body?.revision ?? it.preference?.revision, editToken: res.body?.editToken ?? it.preference?.editToken } }
+              : it),
+          }));
+          return { ok: true };
+        } finally {
+          setState((prev) => {
+            const next = { ...prev.savingIds };
+            delete next[item.expertId];
+            return { ...prev, savingIds: next };
+          });
+        }
+      };
+
+      const togglePreference = async (item) => {
+        if (!item?.access?.callableInOrg || !item?.preference?.editToken || state.savingIds[item.expertId]) return;
+        const nextEnabled = !item.preference.enabled;
+        setState((prev) => ({ ...prev, savingIds: { ...prev.savingIds, [item.expertId]: true }, notice: null }));
+        try {
+          const res = await putPreference(item.expertId, { enabled: nextEnabled, editToken: item.preference.editToken });
+          if (!res.ok) {
+            setState((prev) => ({ ...prev, notice: resultNotice(res) }));
+            return;
+          }
+          await load(query, domain);
+        } finally {
+          setState((prev) => {
+            const next = { ...prev.savingIds };
+            delete next[item.expertId];
+            return { ...prev, savingIds: next };
+          });
+        }
+      };
+
+      const filteredItems = state.items.filter((item) => {
+        if (statusFilter === 'enabled') return item.preference?.enabled === true;
+        if (statusFilter === 'disabled') return item.access?.callableInOrg === true && item.preference?.enabled !== true;
+        return true;
+      });
+      const detailItem = detailExpertId ? state.items.find((it) => it.expertId === detailExpertId) ?? null : null;
+      const bridge = props.draftBridge ?? createDraftBridge();
+
+      const handleSummon = async (item) => {
+        await bridge.summonExpert({
+          expert: { ...item, scopeEpoch: state.scopeEpoch, viewVersion: state.viewVersion },
+          currentSessionId: props.currentSessionId ?? null,
+          currentPickerPhase: props.currentPickerPhase ?? null,
+          boundExpertId: props.boundExpertId ?? null,
+          ensureEnabled: enableAndConfirm,
+        });
+      };
+
+      const handleApplySample = (prompt) => {
+        setCopyFallbackText(null);
+        const explicitDraft = typeof props.getCurrentDraft === 'function'
+          ? props.getCurrentDraft()
+          : (typeof props.currentDraft === 'string' ? props.currentDraft : '');
+        const currentDraft = explicitDraft || (typeof bridge.getCurrentDraft === 'function' ? bridge.getCurrentDraft() : '');
+        const outcome = bridge.applySamplePrompt({ prompt, currentDraft });
+        if (outcome?.needsConfirm) setPendingConfirm(outcome);
+        else if (outcome?.fallbackCopyText) setCopyFallbackText(outcome.fallbackCopyText);
+      };
+
+      return h('div', { className: 'fexp-dir-shell', 'data-testid': 'fexp-directory-panel' },
+        h('div', { className: 'fexp-header' },
+          h('h2', null, '企业授权专家目录'),
+          typeof props.onBack === 'function'
+            ? h('button', { type: 'button', 'data-testid': 'fexp-dir-back', onClick: () => props.onBack() }, '返回对话')
+            : null,
+        ),
+        h('div', { className: 'fexp-toolbar' },
+          h('input', {
+            type: 'search',
+            value: query,
+            placeholder: '搜索专家名称或职责…',
+            'data-testid': 'fexp-dir-search',
+            onChange: (e) => setQuery(e?.target?.value ?? ''),
+          }),
+          state.domains.length > 0
+            ? h('select', {
+              value: domain,
+              'data-testid': 'fexp-dir-domain-filter',
+              onChange: (e) => setDomain(e?.target?.value ?? ''),
+            },
+              h('option', { value: '' }, '全部领域'),
+              ...state.domains.map((d) => h('option', { key: d, value: d }, d)),
+            )
+            : null,
+          h('button', { type: 'button', 'data-testid': 'fexp-dir-filter-all', 'aria-pressed': statusFilter === 'all', onClick: () => setStatusFilter('all') }, '全部可见'),
+          h('button', { type: 'button', 'data-testid': 'fexp-dir-filter-enabled', 'aria-pressed': statusFilter === 'enabled', onClick: () => setStatusFilter('enabled') }, '已启用（常用专家）'),
+          h('button', { type: 'button', 'data-testid': 'fexp-dir-filter-disabled', 'aria-pressed': statusFilter === 'disabled', onClick: () => setStatusFilter('disabled') }, '未启用'),
+        ),
+        state.notice ? h('div', { role: 'status', 'data-testid': 'fexp-dir-notice' }, state.notice) : null,
+        copyFallbackText
+          ? h('div', { role: 'status', 'data-testid': 'fexp-dir-copy-fallback' },
+            h('span', null, '当前宿主不支持自动写入草稿，请复制下方示例提示词：'),
+            h('textarea', { readOnly: true, value: copyFallbackText, 'data-testid': 'fexp-dir-copy-text' }),
+            h('button', {
+              type: 'button',
+              'data-testid': 'fexp-dir-copy-btn',
+              onClick: () => globalThis?.navigator?.clipboard?.writeText?.(copyFallbackText),
+            }, '复制示例'),
+          )
+          : null,
+        pendingConfirm
+          ? h('div', { role: 'dialog', 'data-testid': 'fexp-draft-confirm-modal' },
+            h('p', null, '当前输入框已有草稿内容，请选择处理方式（不会自动发送）：'),
+            h('button', { type: 'button', 'data-testid': 'fexp-draft-replace', onClick: () => { pendingConfirm.onReplace(); setPendingConfirm(null); } }, '替换当前草稿'),
+            h('button', { type: 'button', 'data-testid': 'fexp-draft-append', onClick: () => { pendingConfirm.onAppend(); setPendingConfirm(null); } }, '追加到末尾'),
+            h('button', { type: 'button', 'data-testid': 'fexp-draft-cancel', onClick: () => setPendingConfirm(null) }, '取消'),
+          )
+          : null,
+        h('div', { className: 'fexp-dir-grid', 'data-testid': 'fexp-dir-grid' },
+          ...filteredItems.map((item) => {
+            const row = deriveRowStatus(item);
+            const busy = Boolean(state.savingIds[item.expertId]) || row.pending;
+            return h('div', { key: item.expertId, className: 'fexp-dir-card', 'data-testid': 'fexp-dir-card', 'data-expert-id': item.expertId },
+              h('div', null,
+                h('strong', null, item.displayName),
+                item.disambiguation ? h('span', null, ` · ${item.disambiguation}`) : null,
+                item.domain ? h('span', { 'data-testid': 'fexp-dir-card-domain' }, ` [${item.domain}]`) : null,
+              ),
+              h('div', null, row.callable ? '已获调用权' : '仅查看'),
+              h('div', null, formatSummaryText(item.summary)),
+              h('div', { className: 'fexp-toolbar' },
+                row.callable
+                  ? h('button', {
+                    type: 'button',
+                    'data-testid': 'fexp-dir-toggle',
+                    disabled: busy || !item.preference?.editToken,
+                    onClick: () => togglePreference(item),
+                  }, formatActionLabel(busy, row.enabled))
+                  : null,
+                row.callable
+                  ? h('button', {
+                    type: 'button',
+                    'data-testid': 'fexp-dir-summon',
+                    disabled: busy,
+                    onClick: () => handleSummon(item),
+                  }, '选择委派')
+                  : null,
+                h('button', {
+                  type: 'button',
+                  'data-testid': 'fexp-dir-detail-btn',
+                  onClick: () => setDetailExpertId(item.expertId),
+                }, '详情'),
+              ),
+            );
+          }),
+        ),
+        state.hasMore
+          ? h('div', { className: 'fexp-toolbar', 'data-testid': 'fexp-dir-pagination' },
+            h('span', { 'data-testid': 'fexp-dir-more-notice' }, '仍有更多已授权专家未加载'),
+            h('button', {
+              type: 'button',
+              'data-testid': 'fexp-dir-load-more',
+              disabled: state.loadingMore,
+              onClick: () => load(query, domain, { cursor: state.nextCursor, append: true }),
+            }, state.loadingMore ? '正在加载更多…' : '加载更多'),
+          )
+          : null,
+        detailItem
+          ? h('div', { className: 'fexp-dir-drawer', 'data-testid': 'fexp-dir-detail-drawer' },
+            h('h3', null, detailItem.displayName),
+            h('p', null, formatSummaryText(detailItem.summary)),
+            Array.isArray(detailItem.samplePrompts) && detailItem.samplePrompts.length > 0
+              ? h('div', { 'data-testid': 'fexp-dir-samples' },
+                h('h4', null, '示例提示词'),
+                ...detailItem.samplePrompts.slice(0, 3).map((sp) => h('div', { key: sp.id, 'data-testid': 'fexp-dir-sample-item' },
+                  h('span', null, sp.title),
+                  h('button', {
+                    type: 'button',
+                    'data-testid': 'fexp-dir-fill-sample',
+                    onClick: () => handleApplySample(sp.prompt),
+                  }, '填入示例'),
+                )),
+              )
+              : null,
+            h('button', { type: 'button', 'data-testid': 'fexp-dir-detail-close', onClick: () => setDetailExpertId(null) }, '关闭详情'),
+          )
+          : null,
+      );
+    }
+
     function renderInPortal(node, portalFn) {
       if (typeof portalFn === 'function') return portalFn(node);
       if (typeof document !== 'undefined' && document.body && typeof globalThis !== 'undefined' && typeof globalThis.ReactDOM?.createPortal === 'function') {
@@ -2603,7 +3088,7 @@ window.__ModuleLoader__.load({
         setLoading(true);
         setLoadError(null);
         try {
-          const res = await fetchMentions({ sessionId: targetSessionId, query: '' });
+          const res = await fetchSessionCandidates({ sessionId: targetSessionId, query: '' });
           if (!mountedRef.current || seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId || !checkStreamReady()) return;
           if (!res.ok) {
             setCandidates([]);
@@ -3062,9 +3547,15 @@ window.__ModuleLoader__.load({
           confirmAccepted: (token) => confirmNativeAccepted(token, cleanSessionId, taskScopeRevision),
           confirmRejected: (opts) => confirmNativeRejected(opts, cleanSessionId, taskScopeRevision),
           revokeBound: (notice) => dispatchPicker({ type: 'REVOKE_BOUND', notice }),
+          selectExpert: (expert) => dispatchPicker({ type: 'SELECT_EXPERT', expert }),
           getState: () => pickerRef.current,
           closeMenu: () => dispatchPicker({ type: 'CLOSE_MENU' }),
         };
+        if (cleanSessionId && pendingUnboundSummon && pickerRef.current?.phase === PICKER_STATES.IDLE_LOCAL) {
+          const nextExpert = pendingUnboundSummon;
+          pendingUnboundSummon = null;
+          controller.selectExpert(nextExpert);
+        }
         if (props.controllerRef && typeof props.controllerRef === 'object') {
           props.controllerRef.current = controller;
         }
@@ -3691,7 +4182,7 @@ window.__ModuleLoader__.load({
             handleTurnFinalized(payload);
             return;
           }
-          if (payload.type === 'scope-changed' || payload.type === 'preference-updated' || payload.type === 'mentions-invalidated') {
+          if (payload.type === 'scope-changed' || payload.type === 'preference-updated' || payload.type === 'candidates-invalidated' || payload.type === 'mentions-invalidated') {
             if (payload.type === 'scope-changed') recoveryScope.update(payload.scopeEpoch, { scopeChanged: true });
             notifyPickerInvalidated({ reason: payload.type });
             dropGroup();
@@ -3743,14 +4234,181 @@ window.__ModuleLoader__.load({
       reducePickerState,
       filterAndRankExperts,
       ExpertSessionPicker,
+      ForgeExpertsErrorBoundary,
+      createDraftBridge,
+      ExpertsDirectoryPanel,
+      ExpertsManagementPanel,
       apply(ctx, options = {}) {
         const disposers = [];
         const streamState = { ready: false };
         if (ctx && typeof ctx === 'object') ctxStreamStates.set(ctx, streamState);
+        let layoutRef = null;
+        let conversationRef = null;
+        let sessionsRef = null;
+        let overlayOpen = false;
+        let overlayTriggerEl = null;
+        const overlayListeners = new Set();
+        const setOverlayOpen = (nextOpen, triggerEl = null) => {
+          if (nextOpen && triggerEl) overlayTriggerEl = triggerEl;
+          overlayOpen = Boolean(nextOpen);
+          if (!overlayOpen && overlayTriggerEl && typeof overlayTriggerEl.focus === 'function') {
+            try { overlayTriggerEl.focus(); } catch { /* best effort */ }
+            overlayTriggerEl = null;
+          }
+          for (const listener of overlayListeners) {
+            try { listener(overlayOpen); } catch { /* best effort */ }
+          }
+        };
+        const draftBridge = createDraftBridge({
+          getLayout: () => layoutRef,
+          getConversation: () => conversationRef,
+          getSessions: () => sessionsRef,
+          onCloseOverlay: () => setOverlayOpen(false),
+        });
+        const openDirectory = (triggerEl = null) => {
+          if (layoutRef && typeof layoutRef.selectPanel === 'function') {
+            layoutRef.selectPanel('forge-experts-directory');
+            return;
+          }
+          setOverlayOpen(true, triggerEl);
+        };
+
+        let pluginDisposed = false;
+        const fallbackDisposers = [];
+        const unmountFallbackDirectory = () => {
+          setOverlayOpen(false);
+          for (const fn of fallbackDisposers.splice(0)) {
+            try { fn(); } catch { /* best effort */ }
+          }
+        };
+        const mountFallbackDirectory = () => {
+          if (pluginDisposed || fallbackDisposers.length > 0 || !ctx.slots || typeof ctx.slots.inject !== 'function') return;
+          const FooterFallbackBtn = wrapWithErrorBoundary(() => h('button', {
+            type: 'button',
+            'data-testid': 'fexp-footer-directory-btn',
+            onClick: (e) => openDirectory(e?.currentTarget ?? null),
+          }, '专家目录'), '入口加载失败');
+          const disposeFooter = ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+            name: 'sidebar.footer.action',
+            id: 'forge-experts-directory-fallback',
+            order: 25,
+            label: () => '专家目录',
+          }, FooterFallbackBtn));
+          if (typeof disposeFooter === 'function') fallbackDisposers.push(disposeFooter);
+
+          const OverlayDrawer = wrapWithErrorBoundary((props) => {
+            const [isOpen, setIsOpen] = React.useState(overlayOpen);
+            const drawerRef = React.useRef(null);
+            React.useEffect(() => {
+              overlayListeners.add(setIsOpen);
+              return () => { overlayListeners.delete(setIsOpen); };
+            }, []);
+            const visible = Boolean(isOpen || props?.forceOpen === true);
+            React.useEffect(() => {
+              if (!visible) return undefined;
+              try { drawerRef.current?.focus?.(); } catch { /* best effort */ }
+              const doc = globalThis?.document;
+              if (!doc || typeof doc.addEventListener !== 'function') return undefined;
+              const onDocKeyDown = (e) => {
+                if (e?.key === 'Escape') {
+                  e.preventDefault?.();
+                  setOverlayOpen(false);
+                  props?.onClose?.();
+                }
+              };
+              doc.addEventListener('keydown', onDocKeyDown);
+              return () => {
+                try { doc.removeEventListener?.('keydown', onDocKeyDown); } catch { /* best effort */ }
+              };
+            }, [visible]);
+            if (!visible) return null;
+            return h('div', {
+              ref: drawerRef,
+              className: 'fexp-overlay-backdrop',
+              'data-testid': 'fexp-overlay-drawer',
+              tabIndex: -1,
+              onKeyDown: (e) => {
+                if (e?.key === 'Escape') {
+                  e.preventDefault?.();
+                  setOverlayOpen(false);
+                  props?.onClose?.();
+                }
+              },
+            }, h('div', { className: 'fexp-overlay-panel' }, h(ExpertsDirectoryPanel, {
+              ...(props ?? {}),
+              draftBridge,
+              getCurrentDraft: props?.getCurrentDraft ?? (() => draftBridge.getCurrentDraft()),
+              onBack: () => { setOverlayOpen(false); props?.onClose?.(); },
+            })));
+          }, '专家目录抽屉加载失败');
+          const disposeOverlay = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+            name: 'shell.overlay',
+            id: 'forge-experts-directory-overlay',
+          }, OverlayDrawer));
+          if (typeof disposeOverlay === 'function') fallbackDisposers.push(disposeOverlay);
+        };
+
+        if (typeof ctx?.inject === 'function') {
+          const disposeLayout = ctx.inject(['layout'], (scope) => {
+            layoutRef = scope?.layout ?? null;
+            const localDisposers = [];
+            if (layoutRef && typeof layoutRef.selectPanel === 'function' && ctx.slots && typeof ctx.slots.inject === 'function') {
+              unmountFallbackDirectory();
+              const MainDirectory = wrapWithErrorBoundary((props) => h(ExpertsDirectoryPanel, {
+                ...(props ?? {}),
+                draftBridge,
+                getCurrentDraft: props?.getCurrentDraft ?? (() => draftBridge.getCurrentDraft()),
+                onBack: () => layoutRef?.selectPanel?.(null),
+              }), '专家目录加载失败');
+              const disposeMain = ctx.slots.inject('main', () => ctx.slots.register({
+                name: 'main',
+                key: 'forge-experts-directory',
+                panelId: 'forge-experts-directory',
+              }, MainDirectory));
+              if (typeof disposeMain === 'function') localDisposers.push(disposeMain);
+
+              const PanellistBtn = wrapWithErrorBoundary(() => h('button', {
+                type: 'button',
+                'data-testid': 'fexp-panellist-btn',
+                onClick: () => layoutRef?.selectPanel?.('forge-experts-directory'),
+              }, '专家目录'), '入口加载失败');
+              const disposePanellist = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+                name: 'sidebar.panellist',
+                id: 'forge-experts-directory',
+                order: 25,
+                label: () => '专家智能体',
+              }, PanellistBtn));
+              if (typeof disposePanellist === 'function') localDisposers.push(disposePanellist);
+            }
+            return () => {
+              for (const fn of localDisposers) { try { fn(); } catch { /* best effort */ } }
+              if (layoutRef === (scope?.layout ?? null)) layoutRef = null;
+              if (!pluginDisposed && (!layoutRef || typeof layoutRef.selectPanel !== 'function')) {
+                mountFallbackDirectory();
+              }
+            };
+          });
+          if (typeof disposeLayout === 'function') disposers.push(disposeLayout);
+
+          const disposeConv = ctx.inject(['conversation', 'sessions'], (scope) => {
+            conversationRef = scope?.conversation ?? null;
+            sessionsRef = scope?.sessions ?? null;
+            return () => {
+              if (conversationRef === (scope?.conversation ?? null)) conversationRef = null;
+              if (sessionsRef === (scope?.sessions ?? null)) sessionsRef = null;
+            };
+          });
+          if (typeof disposeConv === 'function') disposers.push(disposeConv);
+        }
+
         if (ctx.slots && typeof ctx.slots.inject === 'function') {
           const dispatchEnabled = options?.dispatchEnabled === true;
           const pickerEnabled = options?.isolatedMentionsPreview === true || dispatchEnabled;
-          const BoundManagementPanel = (props) => h(ExpertsManagementPanel, { ...(props ?? {}), dispatchEnabled });
+          const BoundManagementPanel = wrapWithErrorBoundary((props) => h(ExpertsManagementPanel, {
+            ...(props ?? {}),
+            dispatchEnabled,
+            onOpenDirectory: openDirectory,
+          }), '专家设置加载失败');
           const disposeSection = ctx.slots.inject('settings.section', () => ctx.slots.register({
             name: 'settings.section',
             id: 'forge-experts',
@@ -3759,19 +4417,29 @@ window.__ModuleLoader__.load({
           }, BoundManagementPanel));
           if (typeof disposeSection === 'function') disposers.push(disposeSection);
 
+          if (!layoutRef || typeof layoutRef.selectPanel !== 'function') {
+            mountFallbackDirectory();
+          }
+
           // 异步任务状态与恢复卡片（#247）：按 §9.2 即使停用新委派也保持存量任务权威回查、对账与取消可用。
+          const WrappedTaskCard = wrapWithErrorBoundary(ExpertTaskStatusCard, '任务卡片加载失败');
           const disposeTaskCard = ctx.slots.inject('chat.taskCard', () => ctx.slots.register({
             name: 'chat.taskCard',
             id: 'forge-experts-task-card',
             order: 25,
             label: () => '专家任务状态',
-          }, ExpertTaskStatusCard));
+          }, WrappedTaskCard));
           if (typeof disposeTaskCard === 'function') disposers.push(disposeTaskCard);
 
           // 新建会话非阻塞专家选择器（§3.7）：仅在隔离预览或生产委派启用时注册到模型选择器左侧。
           if (pickerEnabled) {
             const isStreamReady = () => streamState.ready;
-            const BoundExpertPicker = (props) => h(ExpertSessionPicker, { ...(props ?? {}), dispatchEnabled, isStreamReady });
+            const BoundExpertPicker = wrapWithErrorBoundary((props) => h(ExpertSessionPicker, {
+              ...(props ?? {}),
+              dispatchEnabled,
+              isStreamReady,
+              onOpenSettings: props?.onOpenSettings ?? openDirectory,
+            }), '委派选择器加载失败');
             const disposePicker = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
               name: 'conversation.input.right',
               id: 'forge-experts-picker',
@@ -3791,6 +4459,9 @@ window.__ModuleLoader__.load({
         // Cordis collects cleanup through `ctx.effect`; it never emits a
         // `dispose` event, so registering one leaks every slot subscription.
         ctx.effect?.(() => () => {
+          pluginDisposed = true;
+          unmountFallbackDirectory();
+          overlayListeners.clear();
           for (const dispose of disposers.splice(0)) {
             try { dispose(); } catch { /* best effort */ }
           }

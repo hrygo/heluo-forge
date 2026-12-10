@@ -300,3 +300,50 @@ test('catalog separates directory vs callable views, deduplicates in-flight read
   releaseDelayed();
   await assert.rejects(() => delayedPromise, (err) => err.code === 'EXPERT_SCOPE_MISMATCH');
 });
+
+test('catalog passes through optional domain and up to 3 samplePrompts and filters by domain (V1.1.0 §6.1 Phase 2)', async () => {
+  const scope = createScopeManager({
+    getIamSession: async () => ({ state: 'ready', issuer: SCOPE_A.issuer, subject: SCOPE_A.subject }),
+    resolveDelegraScope: async () => SCOPE_A,
+  });
+  const catalog = createCatalogService({
+    resolveScope: () => scope.resolveForRequest(),
+    assertScopeCurrent: (e, s) => scope.assertCurrent(e, s),
+    fetchDelegraCatalog: async () => ({
+      scope: SCOPE_A,
+      completeness: 'complete',
+      items: [
+        {
+          expertId: 'exp-fin',
+          displayName: '财务分析专家',
+          domain: 'finance',
+          samplePrompts: [
+            { id: 's1', title: '月报汇总', prompt: '汇总本月收入支出' },
+            { id: 's2', title: '异常波动', prompt: '排查成本波动' },
+            { id: 's3', title: '预算对比', prompt: '对比实际与预算' },
+            { id: 's4', title: '超出上限', prompt: '第4条应被截断' },
+          ],
+          access: { readable: true, callableInOrg: true, authContinuityDigest: 'd1' },
+          availability: { acceptingTasks: 'accepting' },
+        },
+        {
+          expertId: 'exp-legal',
+          displayName: '合规审查专家',
+          domain: 'legal',
+          access: { readable: true, callableInOrg: true, authContinuityDigest: 'd2' },
+          availability: { acceptingTasks: 'accepting' },
+        },
+      ],
+    }),
+  });
+
+  const all = await catalog.list({ view: 'directory' });
+  assert.deepEqual(all.domains, ['finance', 'legal']);
+  assert.equal(all.items[0].domain, 'finance');
+  assert.equal(all.items[0].samplePrompts.length, 3, 'samplePrompts must be capped at 3');
+  assert.equal(all.items[1].samplePrompts.length, 0);
+
+  const finOnly = await catalog.list({ view: 'directory', domain: 'finance' });
+  assert.equal(finOnly.items.length, 1);
+  assert.equal(finOnly.items[0].expertId, 'exp-fin');
+});
