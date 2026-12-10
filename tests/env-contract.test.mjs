@@ -78,12 +78,15 @@ test('every declared key is well formed and has exactly one landing place', () =
     if (sensitivity === 'secret') {
       assert.ok((ref !== undefined || refField !== undefined) && typeof validate === 'function', `${key}: a secret names its credential reference and validates its value`);
     }
-    if (sensitivity === 'private') assert.equal(field !== undefined, true, `${key}: private configuration lands in a field`);
+    if (sensitivity === 'private' && module !== 'BUILD') assert.equal(field !== undefined, true, `${key}: private configuration lands in a field`);
   }
-  // Nothing secret travels as a variable, and the token is not configuration.
+  // Only public values travel as variables: an intranet address such as the companion
+  // registry is private configuration and reaches the build as a secret.
   for (const key of CI_VARIABLE_KEYS) {
     assert.equal(DECLARED_RELEASE_KEYS.find((entry) => entry.key === key)?.sensitivity, 'public', key);
   }
+  assert.equal(CI_SECRET_KEYS.includes('HELUO_COMPANION_NPM_REGISTRY'), true);
+  assert.equal(CI_VARIABLE_KEYS.includes('HELUO_COMPANION_NPM_REGISTRY'), false);
   assert.equal(isReleaseSecret('GITHUB_TOKEN'), true);
   // The Gitee keys are declared but never mapped: no row in the employee package could carry them.
   assert.equal(isReleaseSecret('HELUO_GITEE_HOST'), false);
@@ -94,8 +97,9 @@ test('every declared key is well formed and has exactly one landing place', () =
 test('the configuration file accepts the declared keys and the legacy ones, nothing else', () => {
   assert.deepEqual([...DECLARED_FILE_KEYS].sort(), [...new Set(FILE_RELEASE_KEYS.filter((key) => !Object.hasOwn(LEGACY_RELEASE_KEYS, key)))].sort());
   assert.equal(new Set(FILE_RELEASE_KEYS).size, FILE_RELEASE_KEYS.length);
-  // The two build inputs are command-line options, not file keys.
+  // The build's inputs are command-line options, not file keys.
   assert.equal(FILE_RELEASE_KEYS.includes('HELUO_PUBLIC_LICENSE'), false);
+  assert.equal(FILE_RELEASE_KEYS.includes('HELUO_COMPANION_NPM_REGISTRY'), false);
 });
 
 test('the release workflow maps exactly the declared CI secrets and reads exactly the declared variables', () => {

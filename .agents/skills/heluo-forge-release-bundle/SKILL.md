@@ -8,7 +8,7 @@ description: 通过 GitHub Actions 的 release-bundle 工作流制作或核对 H
 
 正式员工包及配套制品由 GitHub Actions 的 `release-bundle` 工作流统一生成。推送已批准的 `v*` tag 触发构建。重建时在已核对的 tag 上手动运行同一工作流。按[统一构建验收与恢复](#统一构建验收与恢复)核对构建与草稿。
 
-统一构建由 `employee` 作业组装员工 ZIP。插件、四个桌面作业及草稿终检使用同次运行的来源回执，回执保留 7 天。独立插件取员工包中的企业底座 `@heluo/forge-enterprise-bundle` 和选配的中性研发包，IAM 随底座交付。研发套件的伴随包（当前为 `dsh-plugin-teamflow`）由构建机按仓库变量 `HELUO_COMPANION_NPM_REGISTRY` 指向的 npm 源取包，随 `engineering-plugin/companions/` 入包：该变量为空时构建日志给出告警且产物不含伴随包（可选包不阻断构建），研发套件声明 `required` 伴随包时构建失败。工作流将产物挂到草稿 Release。变量、环境 Secrets、应用内更新和当前实测版本详见[交付计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
+统一构建由 `employee` 作业组装员工 ZIP。插件、四个桌面作业及草稿终检使用同次运行的来源回执，回执保留 7 天。独立插件取员工包中的企业底座 `@heluo/forge-enterprise-bundle` 和选配的中性研发包，IAM 随底座交付。研发套件的伴随包（当前为 `dsh-plugin-teamflow`）由构建机按环境 Secret `HELUO_COMPANION_NPM_REGISTRY` 指向的 npm 源取包，随 `engineering-plugin/companions/` 入包：该源是内网地址，按 [CI 环境变量与私有配置规范](../../../docs/engineering/env-and-private-config-conventions.md)存为 `release-bundle` 环境的 Secret，不存仓库变量；未保存时构建日志给出告警且产物不含伴随包（可选包不阻断构建），研发套件声明 `required` 伴随包时构建失败。工作流将产物挂到草稿 Release。变量、环境 Secrets、应用内更新和当前实测版本详见[交付计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
 
 同一 tag 重建时，工作流按资产名撤下上一轮的站点 ZIP 和回执。员工包与四个桌面作业成功后，`site` 将四端安装包、Windows 块映射和下载页组装为站点 ZIP，与回执一起挂回草稿。配置通道时还生成 Windows 的 `latest.yml`。状态 `download-site-eligible` 可进入内网部署核验。状态 `restricted-draft-only` 含内嵌客户端密钥，站点包和同批资产按受限草稿交付。所有桌面回执的 `clientSecretEmbedded` 须与员工 ZIP 声明一致，含加密密钥的 DEB 同样声明 `true`。 [内网下载站布局和部署](../../../deploy/clients/README.md#内网下载站)
 

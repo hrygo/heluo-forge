@@ -29,11 +29,14 @@ name: release-bundle
 # env-contract.mjs report` lists them and `check:repo` refuses a drift in
 # either direction. Repository settings:
 #   - its deployment branches and tags: restrict to the tag pattern `v*`;
-#   - variables: `HELUO_PUBLIC_LICENSE` (the declared license of the build),
-#     `HELUO_WITH_ENGINEERING` (`true` to add the engineering extension),
+#   - variables: `HELUO_PUBLIC_LICENSE` (the declared license of the build) and
+#     `HELUO_WITH_ENGINEERING` (`true` to add the engineering extension);
+#   - environment secrets: the declared configuration keys, among them
 #     `HELUO_COMPANION_NPM_REGISTRY` (the internal registry the engineering
 #     suite's companion packages are packed from; empty means the build leaves
 #     the optional companions out instead of reaching for a public registry).
+#     An intranet address is private configuration, so it is a secret like the
+#     others and the runner masks it in the log.
 #   Companion tarballs are fetched from that registry at build time and shipped
 #   inside the package: the repository never carries them, and no employee
 #   machine is asked to reach a registry.
@@ -90,7 +93,6 @@ jobs:
         env:
           HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
           WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
-          COMPANION_NPM_REGISTRY: ${{ vars.HELUO_COMPANION_NPM_REGISTRY }}
           PRIVATE_BUILD: ${{ inputs.private_build || '1' }}
           HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
           HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
@@ -127,6 +129,7 @@ jobs:
           HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
           HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
           HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP }}
+          HELUO_COMPANION_NPM_REGISTRY: ${{ secrets.HELUO_COMPANION_NPM_REGISTRY }}
         run: |
           if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
             echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
@@ -135,12 +138,12 @@ jobs:
           options=()
           if [[ "$WITH_ENGINEERING" == 'true' ]]; then
             options+=(--with-engineering)
-            if [[ -n "$COMPANION_NPM_REGISTRY" ]]; then
-              options+=(--companions-npm-registry "$COMPANION_NPM_REGISTRY")
+            if [[ -n "$HELUO_COMPANION_NPM_REGISTRY" ]]; then
+              options+=(--companions-npm-registry "$HELUO_COMPANION_NPM_REGISTRY")
             else
               echo '::warning::HELUO_COMPANION_NPM_REGISTRY is empty; optional companions (Teamflow) are left out of the package.'
             fi
-          elif [[ -n "$COMPANION_NPM_REGISTRY" ]]; then
+          elif [[ -n "$HELUO_COMPANION_NPM_REGISTRY" ]]; then
             echo '::warning::HELUO_COMPANION_NPM_REGISTRY is set but HELUO_WITH_ENGINEERING is not true; ignoring it.'
           fi
           if [[ -n "$PRIVATE_BUILD" ]]; then options+=(--corp "$PRIVATE_BUILD"); fi

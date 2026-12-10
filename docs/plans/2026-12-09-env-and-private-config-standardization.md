@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-040 |
 | 文档名称 | CI 环境变量统一实施方案 |
-| 版本 | V0.3 |
+| 版本 | V0.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -83,12 +83,12 @@
 
 | 事项 | 实施时的处理 | 依据与状态 |
 |---|---|---|
-| 开工顺序 | 独立 PR，直接基于 `main` 实施 | 原建议是等包名重构 [#670](https://github.com/hrygo/heluo-forge/pull/670) 合入后从 `main` 开工；2026-12-09 任务提出人裁定不与 #670 叠加。两支改动同一批文件，后合入的一方需要对齐。#670 先合入（`78b742a9`，修正 `7cef92a1`），本 PR 随后 rebase 到 `main` 的 `50d01d46`：三个声明文件随改名落到 `packages/forge-core-iam`、`packages/forge-plugin-gitee` 与 `services/forge-desktop`，导入路径、独立工具链的文件清单与规范中的包名同步对齐。网络区域判定 [#779](https://github.com/hrygo/heluo-forge/pull/779)（`16a3c6b4`）与画像字段 [#852](https://github.com/hrygo/heluo-forge/pull/852)（`6e9c5102`）随后先合入，本 PR 再 rebase 到 `main` 的 `fa264dab`：#779 映射的两个网络区域键在 `scripts/lib/release-config.mjs` 随构建自身的输入声明，取值写进员工包的 `network-zones.json`，没有插件读取；处置见 §7，复验见 §8 |
+| 开工顺序 | 独立 PR，直接基于 `main` 实施 | 原建议是等包名重构 [#670](https://github.com/hrygo/heluo-forge/pull/670) 合入后从 `main` 开工；2026-12-09 任务提出人裁定不与 #670 叠加。两支改动同一批文件，后合入的一方需要对齐。#670 先合入（`78b742a9`，修正 `7cef92a1`），本 PR 随后 rebase 到 `main` 的 `50d01d46`：三个声明文件随改名落到 `packages/forge-core-iam`、`packages/forge-plugin-gitee` 与 `services/forge-desktop`，导入路径、独立工具链的文件清单与规范中的包名同步对齐。网络区域判定 [#779](https://github.com/hrygo/heluo-forge/pull/779)（`16a3c6b4`）与画像字段 [#852](https://github.com/hrygo/heluo-forge/pull/852)（`6e9c5102`）随后先合入，本 PR 再 rebase 到 `main` 的 `fa264dab`：#779 映射的两个网络区域键在 `scripts/lib/release-config.mjs` 随构建自身的输入声明，取值写进员工包的 `network-zones.json`，没有插件读取；处置见 §7，复验见 §8。研发套件伴随包 [#857](https://github.com/hrygo/heluo-forge/pull/857)（`d2e22990`）随后先合入，本 PR 再 rebase 到 `main` 的 `d2e22990`：#857 让工作流读取仓库变量 `HELUO_COMPANION_NPM_REGISTRY`，本 PR 的守卫要求工作流读取的变量都在声明之内，文本合并后 `check:repo` 报它不在配置清单里。它是内网 npm 源的地址，2026-12-10 任务提出人裁定按规范 §3.3 改为环境 Secret：键在 `scripts/lib/release-config.mjs` 随构建自身的输入声明为私有配置，工作流改读 Secret，构建自身的输入因此可以是 Secret；处置见 §5 与 §7，复验见 §8 |
 | 规范的审核 | 规范以草案随实现一同提交，审核与批准待定 | 原建议是批次 1 开工前完成审核；没有等待 |
 | IAM 的 13 个键是否开放给 CI | 全部开放为可选键，均为私有配置 | 采用原建议 |
 | Gitee 的 5 个键是否开放给 CI | 不开放；声明为不进 CI 并写明原因，员工包构建从两个入口都不读取 | 基线核验的更正：这些键只用于历史组合包，开放后 CI 也用不上 |
 | 桌面更新与登录页显示名是否支持配置文件 | 支持，侧车文件在两个入口都生成 | 采用原建议 |
-| Nacos 的键是否并入员工构建 | 未并入；保留为技能管理器独立包的输入与排除用例 | 待裁定，见规范 §10 |
+| Nacos 的键是否并入员工构建 | 不并入；保留为技能管理器独立包的输入与排除用例 | 任务提出人 2026-12-10 裁定不并入员工构建。交付方式不变，[Nacos 技能契约](../contracts/nacos-skills.md)已确认的预置要求保持 |
 | 配置文件模板是否改为生成物 | 保持手工维护说明文字，键集合由 `check-template` 与 `check:repo` 校验 | 与原计划不同，原因见 §4.1 |
 | 小原的 10 个 Secret 由谁、何时录入 | 未涉及 | 批次 4 开工前裁定 |
 
@@ -100,7 +100,7 @@
 
 目标是规范 §4 与守卫 R1、R3。状态：已交付；小原与 Nacos 的键未归包，见 B5。
 
-- [x] IAM、Gitee 与桌面壳各自的包内新增 `src/private-config.mjs`，导出 `PRIVATE_CONFIG`；统一构建的两个输入与员工包的网络区域入口在 `scripts/lib/release-config.mjs` 声明，后者没有插件读取。Nacos 与小原的 7 个键留在 `LEGACY_RELEASE_KEYS`。
+- [x] IAM、Gitee 与桌面壳各自的包内新增 `src/private-config.mjs`，导出 `PRIVATE_CONFIG`；统一构建的输入与员工包的网络区域入口在 `scripts/lib/release-config.mjs` 声明，后者没有插件读取。Nacos 与小原的 7 个键留在 `LEGACY_RELEASE_KEYS`。
 - [x] `scripts/lib/release-config.mjs` 与 `scripts/lib/private-bundle.mjs` 改为从声明读取，删除 `IAM_ENV_MAP`、`GITEE_ENV_MAP` 与 `RELEASE_CONFIG_KEYS` 的手工表；`NACOS_ENV_MAP` 作为工具侧名单的来源保留。
 - [x] Gitee 校验改为导入插件校验器并按字节绑定，去掉制包器里的镜像常量。
 - [x] `scripts/env-contract.mjs` 提供 `report` 与 `check-template`。
@@ -178,6 +178,7 @@
 | 新增开放的 13 个 IAM 键 | 企业需要时才录入，均为可选；不录入不影响构建 | 合入后按需 |
 | 发布机配置文件 | 显式写出认证模式；需要更新源、自定义登录页名称或网络区域判定时补对应的键 | 合入后首次制包前 |
 | 网络区域的两个 Secret | #779 映射的 `HELUO_NETWORK_ZONE_DEV_DOP` 与 `HELUO_NETWORK_ZONE_OFFICE_DOP` 尚未保存在 `release-bundle` 环境，见 §8。不保存时两者为空，包内没有判定规则，安装器不做网络判定；需要时由管理员录入，两个同时给出 | 按需 |
+| `HELUO_COMPANION_NPM_REGISTRY` | #857 让工作流从仓库变量读取伴随包的 npm 源。内网地址按规范 §3.3 存为 `release-bundle` 环境的 Secret，工作流改读 Secret。仓库里没有保存过同名的仓库变量，见 §8；需要伴随包时由管理员录入，不录入时产物不含可选的伴随包 | 按需 |
 | 旧 tag 重建 | 旧 tag 使用其提交上的工作流与脚本，不受影响 | 持续 |
 | 小原与密钥交付 | 本次不变；切换动作在批次 3、4 开工前补充 | 批次 3、4 开工前 |
 
@@ -203,8 +204,9 @@
 | 开放更多映射键 | 每个映射把一个 Secret 交给构建步骤 | 只开放 IAM 的 13 个键，均为私有配置，不含密钥 |
 | 与 #670 改动同一批文件 | #670 给包和目录改名，已先合入 | 已处理：本 PR rebase 后带上改名，三个声明文件落到新路径，导入路径、独立工具链的文件清单与文档中的包名已同步；rebase 后复跑 `pnpm check`，见 §8 |
 | 与 #779 改动同一批文件 | #779 给工作流映射与制包脚本加了两个网络区域键，已先合入。只做文本合并时这两个键没有声明：环境来源会以 `CONFIG_UNKNOWN_KEY` 拒绝 CI 的制包，工作流守卫与模板校验也会报错 | 已处理：两个键在 `scripts/lib/release-config.mjs` 随构建自身的输入声明，键清单从声明派生，映射守卫、环境来源的未知键检查与模板校验随之覆盖；配置文件入口同样给出。复验见 §8 |
+| 与 #857 改动同一批文件 | #857 让工作流读取仓库变量 `HELUO_COMPANION_NPM_REGISTRY`，已先合入。只做文本合并时这个键没有声明：`check:repo` 报工作流引用了配置清单之外的变量，映射守卫的用例失败 | 已处理：键在 `scripts/lib/release-config.mjs` 随构建自身的输入声明为私有配置，工作流改读环境 Secret；这是任务提出人 2026-12-10 的裁定，见 §3。复验见 §8 |
 | #852 把 `email` 加为合法的画像键 | 用例中以 `email` 作未知键的反例不再被拒绝 | 已处理：反例改为 `dept` |
-| 规范未经审核 | 实现与草案同时变动 | 规范保持草案，审核与批准待定；评审时一并核对 §10 的两个待确认项 |
+| 规范未经审核 | 实现与草案同时变动 | 规范保持草案，审核与批准待定；评审时一并核对 §10 的待确认项 |
 | 宿主合并多层补丁的顺序未在上游源码核对 | 规范 §6.1 的三层遮盖顺序依据仓库内文档与用例 | 实机验证时补充证据 |
 
 ## 8. 证据
@@ -215,9 +217,13 @@
 | 改动后全量 | `pnpm check`，基于 `main` 的任务分支 | 7390 条用例：7351 通过、39 跳过、0 失败，87 秒；静态检查全部通过 |
 | 对齐 #670 后的全量 | `pnpm check`，rebase 到 `main` 的 `50d01d46` 的任务分支 | 7485 条用例：7446 通过、39 跳过、0 失败，101 秒；静态检查全部通过 |
 | 对齐 #779 与 #852 后的全量 | `pnpm check`，rebase 到 `main` 的 `fa264dab` 的任务分支 | 7563 条用例：7523 通过、40 跳过、0 失败，测试 90 秒；静态检查全部通过 |
+| 对齐 #857 后的全量 | `pnpm check`，rebase 到 `main` 的 `d2e22990` 的任务分支 | 7589 条用例：7549 通过、40 跳过、0 失败，96 秒；静态检查全部通过 |
 | 守卫的变异复验（对齐 #670 后） | 改动真实的 `release-bundle.yml` 与配置文件模板共十处，运行 `node scripts/check-repo.mjs` 与 `node scripts/env-contract.mjs check-template`，随后逐字节还原：删去一条映射、映射未声明的键、映射不进 CI 的 Gitee 键、映射只走配置文件的键、停止读取或读取未声明的 Variable、模板漏列、列未声明的键、重复列出、列出尚未归包的键 | 十处全部报错。缺少映射、Variable 与模板的问题点名键名；映射未声明的 Secret 只点名行号 |
 | 守卫与用例的变异复验（对齐 #779 后） | 暂时去掉两个网络区域键的声明，即只做文本合并的结果，运行 #779 的用例与 `node scripts/check-repo.mjs`；对真实的 `release-bundle.yml` 删去一条网络区域映射行、把映射的 Secret 改成拼错的名字，运行 `node scripts/check-repo.mjs`；随后逐字节还原 | 不声明时 #779 的用例失败，`check:repo` 报工作流映射了声明之外的 Secret、模板列出无声明的键；删去映射行报缺少该键的映射，拼错名字报映射了声明之外的 Secret 并点名行号 |
+| 守卫的变异复验（对齐 #857 后） | 对真实的 `release-bundle.yml` 与 `scripts/lib/release-config.mjs` 改动五处，运行 `node scripts/check-repo.mjs`，随后逐字节还原：把映射行改回仓库变量、删去映射行、拼错 Secret 名、在映射行之外再读一次同名变量、不声明这个键 | 五处全部报错。改回仓库变量、读取清单之外的变量与缺少映射点名键名；拼错名字与不声明只点名行号 |
 | 守卫的变异验证 | 逐个改动真实的 `release-bundle.yml` 与配置文件模板，运行 `node scripts/check-repo.mjs` 与 `node scripts/env-contract.mjs check-template`，随后逐字节还原 | 六种变异全部报错并点名键名 |
 | 清单 | `node scripts/env-contract.mjs report` | 已声明 42 个键，工具侧名单 7 个，CI Secret 36 个，CI Variable 2 个 |
 | GitHub 配置 | `gh secret list --env release-bundle`、`gh secret list`、`gh variable list`，只读名称 | 环境里保存了 17 个 Secret，其中 15 个在映射清单内，含 `HELUO_IAM_AUTH_MODE`，另 2 个是小原的键；#779 映射的两个网络区域 Secret 尚未保存；两个 Variable 在仓库级 |
+| 清单（对齐 #857 后） | `node scripts/env-contract.mjs report` | 已声明 43 个键，工具侧名单 7 个，CI Secret 37 个，CI Variable 2 个 |
+| GitHub 配置（对齐 #857 后） | `gh secret list --env release-bundle`、`gh variable list`，只读名称 | 环境里仍是 17 个 Secret。`HELUO_COMPANION_NPM_REGISTRY` 既不在环境 Secret 里，也不在仓库变量里，需要伴随包时由管理员录入 |
 | 发布工作流 | 未触发 | 待验 |

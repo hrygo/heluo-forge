@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V0.3 |
+| 版本 | V0.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -75,7 +75,7 @@
 | 步骤 | 现状 |
 |---|---|
 | 保存 | GitHub 环境 `release-bundle`，工作流有 8 处 `environment: release-bundle` |
-| 映射 | 构建步骤的 `env:` 块整行映射：员工包作业映射 2 个 Variable 与 34 个 Secret，Windows 桌面作业映射 2 个小原 Secret |
+| 映射 | 构建步骤的 `env:` 块整行映射：员工包作业映射 2 个 Variable 与 35 个 Secret，Windows 桌面作业映射 2 个小原 Secret |
 | 提取 | 环境来源按声明提取 IAM 的键，并拒绝未声明的 `HELUO_` 键；桌面更新、登录页显示名、网络区域入口与小原各走自己的提取函数 |
 | 解析 | 环境来源先渲染成 `KEY=VALUE` 文本，再与配置文件走同一个解析器 |
 | 校验 | IAM 与 Gitee 都复用插件的校验器并按字节绑定；小原只检查 JSON 能否解析与必填字段是否齐全 |
@@ -83,7 +83,7 @@
 
 ### 2.2 键目录
 
-共 49 个发布配置键，38 个可以经 CI 传入，其中 2 个是 Variable。表中省略各行的共同前缀。
+共 50 个发布配置键，39 个可以经 CI 传入，其中 2 个是 Variable。表中省略各行的共同前缀。
 
 | 模块 | 键 | 数量 | 类别 | 配置文件 | CI | 落点 |
 |---|---|---|---|---|---|---|
@@ -96,9 +96,9 @@
 | Gitee | `HELUO_GITEE_` 加 `CLI_PATH`、`HOST`、`TIMEOUT_MS`、`AUTH_ENV`、`PERSISTENT_TOKEN` | 5 | 私有配置 | 仅历史组合包 | 否 | `heluo-gitee` 补丁行 |
 | Nacos | `HELUO_NACOS_` 加 `SERVER_URL`、`NAMESPACE_ID`、`USERNAME`、`TIMEOUT_MS`、`PASSWORD` | 5 | 私有配置 4，密钥 1 | 仅独立包 | 否 | 独立包的补丁行或包内文件 |
 | 小原 | `HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG` | 2 | JSON，内含令牌 | 是 | 是 | 插件包内的 `private-environments.json` |
-| 统一构建 | `HELUO_PUBLIC_LICENSE`、`HELUO_WITH_ENGINEERING` | 2 | 普通配置 | 否 | 是 | 命令行参数 |
+| 统一构建 | `HELUO_PUBLIC_LICENSE`、`HELUO_WITH_ENGINEERING`、`HELUO_COMPANION_NPM_REGISTRY` | 3 | 普通配置 2，私有配置 1 | 否 | 是 | 命令行参数 |
 
-Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。这组键只供含 Gitee 行的历史组合包在发布机上出包时使用：员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上。Nacos 的账号密码按 [Nacos 技能契约](../contracts/nacos-skills.md)已确认的要求随技能管理器独立包预置，是本文之前已有的例外，不随本文改动。统一构建的两个输入在两个入口都经命令行参数给出，不写入配置文件。网络区域的两个键由统一构建读给员工包的 `network-zones.json`：安装器在安装时探测两个入口并记录所在网络，插件不读取这两个键，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
+Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。这组键只供含 Gitee 行的历史组合包在发布机上出包时使用：员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上。Nacos 的账号密码按 [Nacos 技能契约](../contracts/nacos-skills.md)已确认的要求随技能管理器独立包预置，是本文之前已有的例外，不随本文改动。统一构建的三个输入在两个入口都经命令行参数给出，不写入配置文件。其中伴随包的 npm 源是内网地址，按 §3.3 存为环境的 Secret，由工作流映射给构建步骤；它在日志里被遮盖，未保存时构建不带可选的伴随包。网络区域的两个键由统一构建读给员工包的 `network-zones.json`：安装器在安装时探测两个入口并记录所在网络，插件不读取这两个键，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
 ### 2.3 差距
 
@@ -135,7 +135,7 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 
 | 种类 | 用于 | 现有 |
 |---|---|---|
-| Secret | 私有配置与密钥 | 其余 36 个 |
+| Secret | 私有配置与密钥 | 其余 37 个 |
 | Variable | 可以公开的取值 | `HELUO_PUBLIC_LICENSE`、`HELUO_WITH_ENGINEERING` |
 
 拿不准时用 Secret。可选键不设 Secret 即为未配置，不需要占位取值；工作流传入的空字符串按未设置处理。
@@ -348,5 +348,6 @@ R2、R4 与 R7 是静态检查，运行时动态拼接的名字检不出。
 
 | 问题 | 需要谁回答 | 截止 |
 |---|---|---|
-| Nacos 的键是否并入员工构建；不并入时保留为独立包的输入 | 项目负责人 | 实施计划批次 3 开工前 |
 | 小原的键展平为 10 个标量键后，Secret 由谁在何时录入 | 项目负责人与环境管理员 | 实施计划批次 4 开工前 |
+
+Nacos 的键是否并入员工构建已由任务提出人于 2026-12-10 裁定为不并入：它们保留为技能管理器独立包的输入，交付方式不变，记录见实施计划 §3。
