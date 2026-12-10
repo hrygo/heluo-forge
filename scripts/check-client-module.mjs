@@ -276,7 +276,7 @@ function checkOne(file) {
       'settings.section.icon',
       'heluo.engineering.tab',
       // `shell.overlay` 对 engineering 也放行：非受管通道的依赖引导是页面级提示，
-      // 与 IAM 的登录横幅同一类接触点（forge-iam/client.js 已占用同一槽位）。
+      // 与 IAM 的登录横幅同一类接触点（packages/forge-core-iam/client.js 已占用同一槽位）。
       // 其它槽位仍按模块区分，不因此放宽。
       ...(isIamModule ? ['shell.overlay', 'settings.launcher'] : ['shell.overlay']),
     ]);

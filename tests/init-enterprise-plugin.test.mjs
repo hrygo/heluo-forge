@@ -3692,7 +3692,7 @@ function seedMarketCompanion(fx, { version }) {
   const tarballPath = join(market, companionTarballName({ name: COMPANION, version }));
   writeFileSync(tarballPath, companionArchive({ version }));
   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-  manifest.dependencies[COMPANION] = `file:${tarballPath}`;
+  manifest.dependencies[COMPANION] = `file:${pathToFileURL(tarballPath).href}`;
   if (!manifest.dsh.profile.bundles.includes(COMPANION)) manifest.dsh.profile.bundles.push(COMPANION);
   writeFileSync(fx.manifestPath, JSON.stringify(manifest));
   const installed = join(fx.profileDir, 'node_modules', COMPANION);
@@ -5099,4 +5099,121 @@ test('声明为必需的伴随包缺失交付清单时，安装停止且不动 p
   assert.deepEqual(fx.packageCalls, []);
   assert.deepEqual(readFileSync(fx.manifestPath), before);
   assert.equal(existsSync(join(fx.home, '.dsh', 'enterprise-archives')), false);
+});
+
+
+test('伴随包：底座单装交付保留已装伴随包，不再拒装', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const declarations = [{ name: COMPANION, version: COMPANION_VERSION, required: false }];
+  const suite = writeFoundationSuite(fx, fx.root, '0.2.0', { companions: declarations });
+  deliverCompanions(fx, suite, declarations);
+  fx.dump(suiteFoundationDump());
+  assert.equal((await fx.run(release, '--engineering', suite.dir)).code, 0);
+
+  // 下一批企业资产不带研发套件：清单必为空，但不能据此认定伴随包被删除。
+  // 套件仍在 profile 里启用，宿主给的有效配置不变。
+  fx.dump(suiteFoundationDump());
+  const outcome = await fx.run(release);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(manifest.dsh.profile.bundles.includes(COMPANION), true);
+  assert.equal(existsSync(join(fx.profileDir, companionInstallRecordFile(COMPANION))), true);
+});
+
+test('伴随包：保留已卸载的研发套件时不写、不选、不核验伴随包', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const declarations = [{ name: COMPANION, version: COMPANION_VERSION, required: false }];
+  const suite = writeFoundationSuite(fx, fx.root, '0.2.0', { companions: declarations });
+  deliverCompanions(fx, suite, declarations);
+  fx.dump(suiteFoundationDump());
+  assert.equal((await fx.run(release, '--engineering', suite.dir)).code, 0);
+
+  // 用户按宿主原生命令卸掉研发套件：依赖、选择与目录都没了，只留套件回执。
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  delete manifest.dependencies[ENGINEERING_PACKAGE];
+  manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((name) => name !== ENGINEERING_PACKAGE);
+  writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+  rmSync(join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/')), { recursive: true, force: true });
+
+  fx.dump(foundationDump());
+  const outcome = await fx.run(release, '--engineering', suite.dir, '--preserve-engineering-state');
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.engineering.status, 'preserved-uninstalled');
+  assert.deepEqual(outcome.result.companions.map(({ action }) => action), ['skipped']);
+  assert.equal(existsSync(join(fx.profileDir, companionInstallRecordFile(COMPANION))), true);
+});
+
+test('伴随包：用户停用的伴随包不阻断重跑，升级后仍保持停用', async (t) => {
+  const fx = foundationFixture(t);
+  const old = writeFoundationRelease(join(fx.root, 'old'));
+  const newer = writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' });
+  const before = [{ name: COMPANION, version: COMPANION_VERSION, required: false }];
+  const after = [{ name: COMPANION, version: '0.3.6', required: false }];
+  const oldSuite = writeFoundationSuite(fx, join(fx.root, 'old'), '0.2.0', { companions: before });
+  deliverCompanions(fx, oldSuite, before);
+  const newSuite = writeFoundationSuite(fx, join(fx.root, 'new'), '0.2.1', { companions: after });
+  deliverCompanions(fx, newSuite, after);
+  fx.dump(suiteFoundationDump());
+  assert.equal((await fx.run(old, '--engineering', oldSuite.dir)).code, 0);
+
+  const profile = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  profile.dsh.profile.bundles = profile.dsh.profile.bundles.filter((name) => name !== COMPANION);
+  writeFileSync(fx.manifestPath, JSON.stringify(profile));
+
+  const repeated = await fx.run(old, '--engineering', oldSuite.dir, '--preserve-engineering-state');
+  assert.equal(repeated.code, 0, JSON.stringify(repeated.result));
+  assert.equal(repeated.result.companions[0].action, 'retained');
+
+  fx.dump(suiteFoundationDump('0.2.1'));
+  const upgraded = await fx.run(newer, '--maintenance', '--engineering', newSuite.dir, '--preserve-engineering-state');
+  assert.equal(upgraded.code, 0, JSON.stringify(upgraded.result));
+  assert.equal(upgraded.result.companions[0].action, 'upgraded');
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.equal(manifest.dsh.profile.bundles.includes(COMPANION), false, 'disabled stays disabled');
+  assert.equal(JSON.parse(readFileSync(join(fx.profileDir, 'node_modules', COMPANION, 'package.json'), 'utf8')).version, '0.3.6');
+  assert.equal(JSON.parse(readFileSync(join(fx.profileDir, companionInstallRecordFile(COMPANION)), 'utf8')).version, '0.3.6');
+});
+
+test('伴随包：required 冲突的提示指向卸载重装，不再指向 --maintenance', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const declarations = [{ name: COMPANION, version: COMPANION_VERSION, required: true }];
+  const suite = writeFoundationSuite(fx, fx.root, '0.2.0', { companions: declarations });
+  deliverCompanions(fx, suite, declarations);
+  seedMarketCompanion(fx, { version: '0.3.4' });
+  fx.dump(suiteFoundationDump());
+
+  const refused = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(refused.result.error?.code, 'COMPANION_VERSION_CONFLICT');
+  // 不能用 /remove/u：`--maintenance` 里同样含 remove 子串。
+  assert.match(refused.result.error.next, / remove /u);
+  assert.doesNotMatch(refused.result.error.next, /--maintenance/u);
+
+  // 非受管安装不因 --maintenance 变得可回滚：提示不该把用户引向这条死路。
+  const stillRefused = await fx.run(release, '--engineering', suite.dir, '--maintenance');
+  assert.equal(stillRefused.result.error?.code, 'ROLLBACK_UNAVAILABLE');
+});
+
+test('伴随包：底座与套件升级时，停用的同版伴随包不参与核验', async (t) => {
+  const fx = foundationFixture(t);
+  const old = writeFoundationRelease(join(fx.root, 'old'));
+  const newer = writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' });
+  const declarations = [{ name: COMPANION, version: COMPANION_VERSION, required: false }];
+  const oldSuite = writeFoundationSuite(fx, join(fx.root, 'old'), '0.2.0', { companions: declarations });
+  deliverCompanions(fx, oldSuite, declarations);
+  const newSuite = writeFoundationSuite(fx, join(fx.root, 'new'), '0.2.1', { companions: declarations });
+  deliverCompanions(fx, newSuite, declarations);
+  fx.dump(suiteFoundationDump());
+  assert.equal((await fx.run(old, '--engineering', oldSuite.dir)).code, 0);
+
+  const profile = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  profile.dsh.profile.bundles = profile.dsh.profile.bundles.filter((name) => name !== COMPANION);
+  writeFileSync(fx.manifestPath, JSON.stringify(profile));
+
+  fx.dump(suiteFoundationDump('0.2.1'));
+  const upgraded = await fx.run(newer, '--maintenance', '--engineering', newSuite.dir, '--preserve-engineering-state');
+  assert.equal(upgraded.code, 0, JSON.stringify(upgraded.result));
+  assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles.includes(COMPANION), false);
 });

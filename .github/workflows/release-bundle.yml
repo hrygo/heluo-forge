@@ -116,11 +116,15 @@ jobs:
             exit 1
           fi
           options=()
-          if [[ "$WITH_ENGINEERING" == 'true' ]]; then options+=(--with-engineering); fi
-          if [[ -n "$COMPANION_NPM_REGISTRY" ]]; then
-            options+=(--companions-npm-registry "$COMPANION_NPM_REGISTRY")
-          else
-            echo '::warning::HELUO_COMPANION_NPM_REGISTRY is empty; optional companions (Teamflow) are left out of the package.'
+          if [[ "$WITH_ENGINEERING" == 'true' ]]; then
+            options+=(--with-engineering)
+            if [[ -n "$COMPANION_NPM_REGISTRY" ]]; then
+              options+=(--companions-npm-registry "$COMPANION_NPM_REGISTRY")
+            else
+              echo '::warning::HELUO_COMPANION_NPM_REGISTRY is empty; optional companions (Teamflow) are left out of the package.'
+            fi
+          elif [[ -n "$COMPANION_NPM_REGISTRY" ]]; then
+            echo '::warning::HELUO_COMPANION_NPM_REGISTRY is set but HELUO_WITH_ENGINEERING is not true; ignoring it.'
           fi
           if [[ -n "$PRIVATE_BUILD" ]]; then options+=(--corp "$PRIVATE_BUILD"); fi
           node scripts/build-employee-package.mjs \

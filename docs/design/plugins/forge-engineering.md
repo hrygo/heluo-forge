@@ -84,14 +84,14 @@ engineering-plugin/
 - `--companions-from <dir>`：目录里已有 `<basename>-<version>.tgz`；
 - `--companions-npm-registry <url>`：构建机执行 `npm pack <name>@<version> --registry <url> --pack-destination <tmp>`。
 
-两者都不给时，套件声明了 `required: true` 的伴随包即失败 `COMPANION_SOURCE_MISSING`；只声明可选伴随包则跳过并在结果里标记 `companionsSkipped`，输出一行「未提供伴随包来源，产物不含伴随包」。打包后按 tgz 内 `package/package.json` 复核 `name`/`version` 与声明一致，否则 `COMPANION_MISMATCH`。仓库与产物目录都不出现 Teamflow 的二进制或源码：伴随包由构建机从内网源取得，只有 tgz 进入交付包。`companions.json` 与伴随 tgz 都进 `SHA256SUMS`，失败清理与 `--allow-dirty`、私有构建号等既有路径一致；构建结果 JSON 的 `companions` 数组为 `[{ name, version, required, sha256, bytes }]`，空数组表示未打包。
+两者都不给时，套件声明了 `required: true` 的伴随包即失败 `COMPANION_SOURCE_MISSING`；只声明可选伴随包则跳过并在结果里标记 `companionsSkipped`，输出一行「未提供伴随包来源，产物不含伴随包」。`--companions-npm-registry` 要求该源对构建机匿名只读可达：本安装器不配置 npm 凭据，需要认证时先走凭据注入方案再启用该参数。发布侧的 `HELUO_COMPANION_NPM_REGISTRY` 只在 `HELUO_WITH_ENGINEERING=true` 时传入构建器，避免「给了来源却没开研发套件」触发参数错误。构建器另有兜底：伴随包非空但未开 `--with-engineering` 时直接 `BAD_ARGUMENT`，不产出「有 `companions.json`、没有套件」的资产。打包后按 tgz 内 `package/package.json` 复核 `name`/`version` 与声明一致，否则 `COMPANION_MISMATCH`。仓库与产物目录都不出现 Teamflow 的二进制或源码：伴随包由构建机从内网源取得，只有 tgz 进入交付包。`companions.json` 与伴随 tgz 都进 `SHA256SUMS`，失败清理与 `--allow-dirty`、私有构建号等既有路径一致；构建结果 JSON 的 `companions` 数组为 `[{ name, version, required, sha256, bytes }]`，空数组表示未打包。
 
 **同事务安装与回执**。安装器在 dry-run 或任何写入之前完成伴随包读取：`companions.json` 与 `bundle-manifest.json` 同级，逐个复核 tgz 的字节数、sha256、归档内 `package/package.json` 的 `name`/`version`，以及与套件声明的版本与 `required` 一致；任何不符都在改 profile 之前失败。
 
 清单缺失与清单不符分开处理。制包机在没有任何来源时会产出一个不含 `companions.json` 的交付（可选声明的合法形态），因此安装器对缺失清单的判定是：全部声明均可选时只记一条警告并跳过伴随包，安装照常完成；只有 `required: true` 的声明缺席才失败 `COMPANION_MANIFEST_MISSING`。清单存在但内容不全、摘要不符或与套件声明不一致，仍一律 fail-closed。
 
 - **暂存**：真正需要写入的伴随 tgz 暂存到 `$DSH_HOME/enterprise-archives/<digest12>/engineering-plugin/companions/`（`digest12` 对桌面安装取归档摘要、对 CLI 安装取套件摘要），profile 依赖写成相对 profile 目录的 `file:` 路径，保证 `archivePathFor` 能定位。
-- **计划**：复用 `planPackageInstall` 的形状与 `selected: true`；伴随包 package.json 必须声明 `dsh.bundle.patch`，否则 `COMPANION_NOT_BUNDLE`——核验要求 profile 的 `dependencies` 与 `dsh.profile.bundles` 同时包含该包。
+- **计划**：复用 `planPackageInstall` 的形状；`selected` 按 profile 现状推导——首次安装或已选时保持 `true`，依赖已在但 `dsh.profile.bundles` 未选（用户停用）时保持 `false`，安装器不替用户重新启用伴随包。伴随包 package.json 必须声明 `dsh.bundle.patch`，否则 `COMPANION_NOT_BUNDLE`——核验要求 profile 的 `dependencies` 与 `dsh.profile.bundles` 同时包含该包。
 - **一次 add**：底座、套件与需要写入的伴随包在同一条 `dsh plugin add` 里安装，没有第二次包操作；回滚与核验沿用同一事务。
 - **回执**：每个伴随包写一份 `.heluo-companion-<sanitize>.json`（`@a/b` → `.heluo-companion-a--b.json`），在该事务核验通过后随其它回执倒序写入；内容复用 schema 1 的 `package`、`version`、`tarballName`、`tarballSha256`、`installedTreeSha256`、`installedAt`、`schema`。
 - **结果**：`runInit` 结果新增 `companions: [{ name, version, required, action, recordFile }]`，人类可读输出逐包一行。
@@ -105,15 +105,16 @@ engineering-plugin/
 | 已安装同版本但无回执（市场通道手工装） | — | `retained` | 不写；只核对依赖与选择对齐，不拿交付摘要判失败 |
 | 已安装但版本不同，`required:true` | 否 | 失败 `COMPANION_VERSION_CONFLICT` | 不写、不改 |
 | 已安装但版本不同，`required:false` | 否 | `retained-version-mismatch` | 不写；输出一行提示保留已安装版本 |
-| 已安装但版本不同 | 是 | `upgraded` | 卸载旧版、安装交付版本并重写回执 |
-| 研发套件保留已卸载状态（`--preserve-engineering-state`） | — | `skipped` | 不写 |
-| 交付未声明，但 profile 仍有该包回执且包还在 | — | 失败 `COMPANION_RECEIPT_UNDELIVERED` | 按 `required:true` 处理，避免无主回执被静默忽略 |
+| 已安装但版本不同，且有受管回执 | 是 | `upgraded` | 卸载旧版、安装交付版本并重写回执 |
+| 已安装但被用户停用（`dsh.profile.bundles` 未选） | — | `retained` 或 `upgraded` | 只按需写入；保留停用，不替用户重新启用 |
+| 研发套件保留已卸载状态（`--preserve-engineering-state`） | — | `skipped` | 不写、不选、不参与核验 |
+| 本次交付带研发套件但未声明该包，profile 仍有它的回执且包还在 | — | 失败 `COMPANION_RECEIPT_UNDELIVERED` | 按 `required:true` 处理，避免无主回执被静默忽略；底座单装（不带研发套件）时不做此判定 |
 
-`--maintenance` 允许自动升级伴随包；伴随包的更新与底座、套件的替换同属一次受管维护，不单独要求额外的确认参数。
+`--maintenance` 允许自动升级伴随包；伴随包的更新与底座、套件的替换同属一次受管维护，不单独要求额外的确认参数。它只接管有受管回执的安装：市场或手工安装的包缺少旧制品归档，`--maintenance` 不会原位替换，需要先按宿主原生命令移除再从交付重装。
 
 **回滚与卸载**。伴随包的计划直接纳入现有恢复流程：`prepareRecovery` 按计划参数化，回滚时把已装版本还原为旧 tgz，并恢复旧回执。Windows 安装包的归档角色改为显式映射：底座 → `enterprise-plugin`，套件 → `engineering-plugin`，伴随包 → `engineering-plugin/companions`，不再按「不是底座就是套件」推断，避免把 Teamflow 归档当成套件角色。安装器不提供独立卸载命令；需要移除时用宿主原生命令 `dsh plugin --profile <profile> remove <package>`，并删除对应的 `.heluo-companion-*.json` 回执。`--preserve-engineering-state` 保留的是「已卸载」这一选择，不代为清理已安装的伴随包。
 
-**非受管通道与「不阻断」边界**。市场或手工安装 Teamflow 的用户不经过本安装器：profile 里可能已有同版本但没有受管回执，或已有另一版本。安装器对此只做版本策略判定，不把「没有回执」当作安装失败，也不删改非受管安装。`required:false` 的版本不一致只提示、不阻断套件安装；`required:true` 的版本冲突在写入前报错，由管理员用 `--maintenance` 升级或改用匹配交付。市场/手动安装套件时的「请自行安装 Teamflow」引导由客户端设置界面负责（`packages/forge-engineering/client.js`），不属于本安装器；引导只提示，不替代受管交付，也不阻断套件启用。
+**非受管通道与「不阻断」边界**。市场或手工安装 Teamflow 的用户不经过本安装器：profile 里可能已有同版本但没有受管回执，或已有另一版本。安装器对此只做版本策略判定，不把「没有回执」当作安装失败，也不删改非受管安装。`required:false` 的版本不一致只提示、不阻断套件安装；`required:true` 的版本冲突在写入前报错：先按宿主原生命令移除该包，再重跑受管交付；或改用匹配交付。市场/手动安装套件时的「请自行安装 Teamflow」引导由客户端设置界面负责（`packages/forge-engineering-bundle/client.js`），不属于本安装器；引导只提示，不替代受管交付，也不阻断套件启用。
 
 **失败码**：
 

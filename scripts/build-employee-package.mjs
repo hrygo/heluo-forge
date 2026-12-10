@@ -736,6 +736,11 @@ export function buildEmployeePackage(input) {
       companions = packed.entries;
       companionsSkipped = packed.skipped;
     }
+    // 伴随包只能与声明它的研发套件同行：没有套件却带 companions.json 的资产
+    // 会让安装器读到一份它装不了的交付。
+    if (companions.length > 0 && input.withEngineering !== true) {
+      fail('BAD_ARGUMENT', 'companions require --with-engineering; refusing an asset without the engineering suite');
+    }
     if (xiaoyuan !== undefined) {
       packages.push(buildDesktopExtension({ root, content, staging, version: delivery.privateVersion, role: 'xiaoyuan', xiaoyuan }));
     }
@@ -872,7 +877,8 @@ function main() {
     desktopPluginsConfig: options.desktopPluginsConfig,
     xiaoyuanEnv: options.xiaoyuanConfigFromEnv ? process.env : undefined,
     companionsFrom: options.companionsFrom,
-    companionsNpmRegistry: options.companionsNpmRegistry,    previousIssuers: options.previousIssuers,
+    companionsNpmRegistry: options.companionsNpmRegistry,
+    previousIssuers: options.previousIssuers,
     allowDirty: options.allowDirty,
   });
   if (options.notes !== undefined) {

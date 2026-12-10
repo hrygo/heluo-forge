@@ -2422,7 +2422,10 @@ function planCompanionInstall(profile, companion, { maintenance }) {
     recordFile: companionInstallRecordFile(companion.name),
     bundle: companion,
   });
-  plan.selected = true;
+  // 与研发套件同口径：已装但被用户停用（依赖在、bundles 未选）时保留停用状态，
+  // 安装器不在升级时替用户重新启用伴随包。
+  const declared = Object.hasOwn(profile.manifest.dependencies ?? {}, companion.name);
+  plan.selected = !declared || (profile.manifest.dsh?.profile?.bundles ?? []).includes(companion.name);
   if (!plan.needsWrite) {
     const verified = plan.identity.identity === 'confirmed';
     // 同版本但无回执（例如市场通道手工安装的 Teamflow）：不写、不改，也不拿
@@ -2435,7 +2438,7 @@ function planCompanionInstall(profile, companion, { maintenance }) {
       throw new InitError(
         'COMPANION_VERSION_CONFLICT',
         `init: 已安装的伴随包 ${companion.name} ${plan.replacing} 与交付版本 ${companion.version} 不同，且该包声明为 required`,
-        `退出目标 DSH 后由管理员用 --maintenance 重跑以原位升级到 ${companion.version}；或改用与本机已安装版本一致、且不自带该伴随包的交付。`,
+        `退出目标 DSH 后执行 dsh plugin --profile ${profile.name} remove ${companion.name} 移除该包并删除 ${companionInstallRecordFile(companion.name)}，再重跑本交付以受管方式安装 ${companion.version}；或改用与本机已安装版本一致、且不自带该伴随包的交付。该包若由市场或手工安装，需先移除再从交付重装，不能原地接管。`,
       );
     }
     return { ...plan, needsWrite: false, replacing: null, action: 'retained-version-mismatch', verified: false, unverified: true };
@@ -4348,14 +4351,18 @@ export async function runInit(input = {}) {
     // 保留不写的不进 `dsh plugin add`，但仍参与 dependencies 与 bundles 对齐核验。
     const companionPlans = preserveUninstalled
       ? companions.map((companion) => ({
+        // 套件保留卸载状态时，伴随包也不写、不选、不参与核验；否则未安装的伴随包
+        // 会被 selected 带进 verifyInstall，让「卸载套件后升级」每次都失败。
         packageName: companion.name, recordFile: companionInstallRecordFile(companion.name), bundle: companion,
-        needsWrite: false, selected: true, action: 'skipped', companion: true,
+        needsWrite: false, selected: false, action: 'skipped', companion: true, unverified: true,
       }))
       : companions.map((companion) => ({
         ...planCompanionInstall(profile, companion, { maintenance: options.maintenance === true }),
         companion: true,
       }));
-    if (foundation !== null && !preserveUninstalled) {
+    // 只有本次交付真的带了研发套件，才能判断「交付未声明的已装伴随包」是否该阻断；
+    // 底座单装（engineering === null）时清单必然为空，不据此拒装。
+    if (engineering !== null && !preserveUninstalled) {
       const covered = new Set(companions.map((companion) => companion.name));
       for (const receipt of profileCompanionReceipts(profile)) {
         if (covered.has(receipt.package)) continue;
