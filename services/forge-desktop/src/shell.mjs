@@ -41,7 +41,10 @@ export { guidanceFor } from './shell/messages.mjs';
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string,
- *   locateEnterpriseAssetsAsync?: Function}} options
+ *   locateEnterpriseAssetsAsync?: Function,
+ *   rendererMaxAutoReloads?: number, rendererWindowMs?: number, rendererBackoffMs?: number[],
+ *   rendererUnresponsiveGraceMs?: number, rendererStatusReloadDelayMs?: number, rendererNow?: Function,
+ *   rendererForcedCrashWaitMs?: number, setTimer?: Function, clearTimer?: Function}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
  */

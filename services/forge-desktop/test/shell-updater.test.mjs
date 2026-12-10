@@ -575,6 +575,42 @@ test('staged optional update adds tray action, stops runtime before spawning ins
   assert.equal(fx.log.at(-1), 'quit');
 });
 
+test('a renderer that ends while the update confirmation is open is reloaded after the user keeps working', async (t) => {
+  const gate = Promise.withResolvers();
+  let applied = false;
+  const updater = readyUpdate('install-nsis', {
+    apply: async () => {
+      applied = true;
+      return { action: 'nsis-install', path: '/tmp/setup.exe' };
+    },
+  });
+  const fx = world(t, { updater, answers: [1], dialogGate: gate.promise });
+  assert.equal((await fx.shell.outcome).started, true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const menu = fx.trays[0].menu;
+  const updateItem = menu.find((item) => item.label?.includes('安装更新 0.3.0'));
+  assert.ok(updateItem, 'tray menu should include staged update action');
+  const page = fx.windows[0].page.webContents;
+  const loads = page.loads.length;
+
+  updateItem.click();
+  await tick();
+  assert.deepEqual(fx.messages.at(-1).buttons, ['退出并安装', '继续工作']);
+  page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  await tick();
+  assert.deepEqual(toldOf(fx, 'renderer.recovery-skipped'), [
+    'warn renderer.recovery-skipped {"reason":"crashed","exitCode":1,"cause":"update"}',
+  ]);
+  assert.equal(applied, false);
+
+  gate.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(applied, false, 'the user kept working');
+  assert.deepEqual(toldOf(fx, 'renderer.recovery-resumed'), ['info renderer.recovery-resumed']);
+  assert.equal(page.loads.length, loads + 1, 'the dead workspace page is reloaded');
+  assert.equal(fx.log.includes('quit'), false);
+});
+
 test('delayed forced update blocks workspace before loading URL even when download fails', async (t) => {
   const updater = {
     checkForUpdates: async () => {

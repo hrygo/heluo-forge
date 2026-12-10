@@ -611,6 +611,8 @@ export function createUpdateController({ electron, options, context, log, now, r
       }
     } finally {
       context.update.updateOperation = false;
+      // A crash during the confirmation waited for this flow; recover it if the app stayed.
+      bridge.resumeRendererRecovery();
     }
   }
 
@@ -691,6 +693,8 @@ export function createUpdateController({ electron, options, context, log, now, r
             await restartWorkspaceAfterUpdate(runtime);
           } else {
             updatePresentation({ allowAutomatic: false });
+            // The service stayed; a renderer crash deferred by this stop can be recovered.
+            bridge.resumeRendererRecovery();
           }
         }).catch(bridge.report);
       }

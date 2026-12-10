@@ -26,6 +26,7 @@ import {
   installerTimings,
   installerVerdict,
   readDiagnosisTarget,
+  rendererCrashRecord,
   statusQuery,
 } from '../src/diagnostic.mjs';
 
@@ -248,6 +249,24 @@ test('the record of a service that failed carries how it ended and the end of wh
   assert.equal(failureRecord({ at: AT, code: 'SPAWN_FAILED', message: 'm', service: silent }), '=== 2026-11-25T12:00:00.000Z 应用未能启动 ===\n错误码：SPAWN_FAILED\n说明：m');
 });
 
+test('the record of a renderer that ended says what ended it and names the workspace by origin only', () => {
+  assert.equal(
+    rendererCrashRecord({ at: AT, code: 'RENDERER_CRASH_LOOP', reason: 'killed', exitCode: 9, origin: 'http://127.0.0.1:30810' }),
+    [
+      '=== 2026-11-25T12:00:00.000Z 工作台页面异常中断 ===',
+      '错误码：RENDERER_CRASH_LOOP',
+      '原因：killed',
+      '退出码：9',
+      '工作台地址：http://127.0.0.1:30810',
+    ].join('\n'),
+  );
+  // A reason Electron did not give, no exit code, no origin: the record still names the code.
+  assert.equal(
+    rendererCrashRecord({ at: AT, code: 'RENDERER_GONE' }),
+    '=== 2026-11-25T12:00:00.000Z 工作台页面异常中断 ===\n错误码：RENDERER_GONE\n原因：unknown',
+  );
+});
+
 test('反向：进日志的服务输出有界，日志这一道口上再抹一次地址参数', () => {
   // The bounds are the contract: the last sixty lines, eight KiB to a stream, six hundred characters to a line.
   const stdout = `${Array.from({ length: 100 }, (_, index) => `line ${index}`).join('\n')}\n`;
@@ -312,6 +331,13 @@ export function statusPageProblems(source) {
   if (/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function\(/u.test(source)) problems.push('the status page must show text only, never markup or code');
   // Nothing from outside, and no capability: the page is the shell's own file.
   if (/<a\b|https?:\/\/|<script[^>]*\bsrc=|preload|require\(/u.test(source)) problems.push('the status page must stay local and without shell capability');
+  // The page's own resources are local; the policy allows its inline style and script, and nothing else.
+  if (!/<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">/u.test(source)) {
+    problems.push('the status page must carry its strict CSP');
+  }
+  if (!/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.shimmer-bar\s*\{[^}]*\banimation:\s*none\b/u.test(source)) {
+    problems.push('the status page must stop the shimmer under prefers-reduced-motion');
+  }
   return problems;
 }
 
@@ -328,6 +354,8 @@ test('状态页约束：读取明细并只以文本显示，无外链、无脚�
     [page.replace("document.getElementById(textId).textContent = text;", "document.getElementById(textId).innerHTML = text;"), /must show text only/],
     [page.replace('</main>', '<a href="https://corp.example/help">帮助</a></main>'), /must stay local/],
     [page.replace('<script>', '<script src="./status.js">'), /must stay local/],
+    [page.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\n/u, ''), /strict CSP/],
+    [page.replace('.shimmer-bar { animation: none; }', '.shimmer-bar { animation: heluoShimmer 1.5s ease-in-out infinite; }'), /stop the shimmer|prefers-reduced-motion/],
   ];
   for (const [variant, pattern] of variants) {
     const problems = statusPageProblems(variant);
