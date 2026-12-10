@@ -529,6 +529,7 @@ test('deliverable: validates valid .docx, enforces security guards (symlink/trav
   const symlinkRuntime = createSessionRuntime({ baseConfig: { enabled: true, apiBaseUrl: '', authMode: 'iam' } });
   const symlinkReg = createDeliverableRegistry({
     runtime: symlinkRuntime,
+    allowedRoots: [tmpRoot],
     fsOps: {
       lstatSync: () => ({ isSymbolicLink: () => true, isFile: () => false, size: 128 }),
     },
@@ -1206,4 +1207,113 @@ test('P2 评审修复回归：模板壳 customXml 脱敏与 XML/GUID 合法性�
   );
   // 浅底普通单元格保持 000000 默认文字颜色
   assert.match(docXml, /<w:color w:val="000000"\/>[\s\S]*?普通浅底单元格/);
+});
+
+test('PR #871 P1/P2 评审回归：deliverable Fail-Closed 白名单、markdownPath 校验与 docRenderer 越界输出拦截', async (t) => {
+  const workDir = mkdtempSync(join(os.tmpdir(), 'wb-dlv-guard-work-'));
+  const outsideDir = mkdtempSync(join(os.tmpdir(), 'wb-dlv-guard-out-'));
+  t.after(() => {
+    rmSync(workDir, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
+  });
+
+  const validBuf = buildMinimalDocxBuffer({
+    title: '安全回归验证文档',
+    headings: [{ level: 1, text: '需求概述' }],
+    paragraphs: ['正文章节内容'],
+  });
+  const insideDocx = join(workDir, 'inside.docx');
+  writeFileSync(insideDocx, validBuf);
+
+  const runtime = createSessionRuntime({ baseConfig: { enabled: true, apiBaseUrl: '', authMode: 'iam' } });
+  t.after(() => runtime.dispose());
+
+  // 1. Fail-Closed：未配置 allowedRoots 或传空数组时必须拒绝交付任何合法 .docx
+  for (const emptyRoots of [undefined, null, []]) {
+    const strictReg = createDeliverableRegistry({ runtime, allowedRoots: emptyRoots });
+    assert.throws(
+      () => strictReg.deliverDocument({ docTitle: '未配白名单', templateName: 'V1.6', docxPath: insideDocx }),
+      (err) => err.code === ERROR_CODES.INVALID_DELIVERABLE,
+    );
+  }
+
+  // 2. markdownPath 校验：越界路径、非法扩展名、超长与符号链接必须拒绝；合法 .md/.markdown 通过
+  const scopedReg = createDeliverableRegistry({ runtime, allowedRoots: [workDir] });
+  const okMd = scopedReg.deliverDocument({
+    docTitle: '合规 Markdown 伴随交付',
+    templateName: 'V1.6',
+    docxPath: insideDocx,
+    markdownPath: join(workDir, 'companion.markdown'),
+  });
+  assert.equal(okMd.ok, true);
+  assert.ok(okMd.delivery.markdownPath.endsWith('companion.markdown'));
+
+  assert.throws(
+    () => scopedReg.deliverDocument({
+      docTitle: '越界 Markdown',
+      templateName: 'V1.6',
+      docxPath: insideDocx,
+      markdownPath: join(outsideDir, 'escape.md'),
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('markdownPath'),
+  );
+  assert.throws(
+    () => scopedReg.deliverDocument({
+      docTitle: '非法后缀 Markdown',
+      templateName: 'V1.6',
+      docxPath: insideDocx,
+      markdownPath: join(workDir, 'bad.txt'),
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('markdownPath'),
+  );
+  assert.throws(
+    () => scopedReg.deliverDocument({
+      docTitle: '超长 Markdown 路径',
+      templateName: 'V1.6',
+      docxPath: insideDocx,
+      markdownPath: `${join(workDir, 'a'.repeat(520))}.md`,
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('markdownPath'),
+  );
+
+  const symMdReg = createDeliverableRegistry({
+    runtime,
+    allowedRoots: [workDir],
+    fsOps: {
+      lstatSync: (p) => (String(p).endsWith('.md')
+        ? { isSymbolicLink: () => true, isFile: () => false, size: 10 }
+        : { isSymbolicLink: () => false, isFile: () => true, size: validBuf.length }),
+      readFileSync: () => validBuf,
+      realpathSync: (p) => p,
+    },
+  });
+  assert.throws(
+    () => symMdReg.deliverDocument({
+      docTitle: '符号链接 Markdown',
+      templateName: 'V1.6',
+      docxPath: insideDocx,
+      markdownPath: join(workDir, 'sym.md'),
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('符号链接'),
+  );
+
+  // 3. docRenderer 配置 allowedRoots 时必须在建目录/写盘前拦截越界 outputPath
+  const tplStore = createTemplateStore({ runtime });
+  const renderer = createDocRenderer({
+    runtime,
+    templateStore: tplStore,
+    deliverableRegistry: scopedReg,
+    allowedRoots: [workDir],
+  });
+  const escapedOutput = join(outsideDir, 'nested-should-not-create', 'evil.docx');
+  await assert.rejects(
+    () => renderer.renderDocument({
+      docTitle: '越界渲染阻断',
+      templateId: 'business-req-v1.6',
+      outputPath: escapedOutput,
+      sections: [{ level: 1, heading: '概述', paragraphs: ['测试正文'] }],
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('outputPath'),
+  );
+  assert.equal(existsSync(join(outsideDir, 'nested-should-not-create')), false, '越界 outputPath 不得提前创建目录或写入磁盘');
 });

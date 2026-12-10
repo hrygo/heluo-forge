@@ -2,6 +2,8 @@
  * 需求域业务编排（我的需求/用户故事、RDP 文档检索与大纲正文读取、四类提示词上下文装配）。
  */
 import { Buffer } from 'node:buffer';
+import os from 'node:os';
+import { join, resolve } from 'node:path';
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from '../../shared/errors.mjs';
 import { MAX_DOC_INJECT_BYTES, stripHtmlToText, truncateUtf8Bytes } from '../../shared/prompt-utils.mjs';
 import { createRequirementApi } from './api.mjs';
@@ -19,9 +21,23 @@ const MAX_RMP_SECTIONS_PER_PROMPT = 12;
 /**
  * 创建需求域服务实例。
  *
- * @param {{ runtime: ReturnType<import('../../shared/session-runtime.mjs').createSessionRuntime>, cliBridge?: object, logger?: Function }} options
+ * @param {{
+ *   runtime: ReturnType<import('../../shared/session-runtime.mjs').createSessionRuntime>,
+ *   cliBridge?: object,
+ *   allowedWorkspaceRoots?: string[] | null,
+ *   extraDeliverableRoots?: string[],
+ *   extraInspectRoots?: string[],
+ *   logger?: Function,
+ * }} options
  */
-export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
+export function createRequirementDomain({
+  runtime,
+  cliBridge = null,
+  allowedWorkspaceRoots = null,
+  extraDeliverableRoots = [],
+  extraInspectRoots = [],
+  logger,
+}) {
   const api = createRequirementApi(
     () => runtime.dopClient,
     () => runtime.rmpClient,
@@ -36,8 +52,44 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     getDopClient: () => runtime.dopClient,
     logger,
   });
+
+  function resolveWorkspaceRoots() {
+    if (Array.isArray(allowedWorkspaceRoots)) {
+      return allowedWorkspaceRoots.map((p) => String(p ?? '').trim()).filter(Boolean).map((p) => resolve(p));
+    }
+    const roots = [];
+    const dshWs = String(process.env.DSH_WORKSPACE_DIR ?? '').trim();
+    if (dshWs && !dshWs.includes('\0')) roots.push(resolve(dshWs));
+    roots.push(resolve(process.cwd()));
+    return [...new Set(roots)];
+  }
+
+  function resolveDshReadonlyRoots() {
+    const rawHome = String(process.env.DSH_HOME ?? '').trim();
+    const dshHome = rawHome && !rawHome.includes('\0') ? resolve(rawHome) : join(os.homedir(), '.dsh');
+    return [
+      join(dshHome, 'attachments'),
+      join(dshHome, 'office-kit', 'outputs'),
+    ];
+  }
+
+  let docRendererRef = null;
+  const deliverableAllowedRoots = () => [
+    ...resolveWorkspaceRoots(),
+    ...(docRendererRef?.getManagedDirs?.() ?? []),
+    ...(Array.isArray(extraDeliverableRoots) ? extraDeliverableRoots : []),
+  ];
+  const inspectAllowedRoots = () => [
+    ...resolveWorkspaceRoots(),
+    ...(attachmentStage.getActiveStageDir() ? [attachmentStage.getActiveStageDir()] : []),
+    ...(docRendererRef?.getManagedDirs?.() ?? []),
+    ...resolveDshReadonlyRoots(),
+    ...(Array.isArray(extraInspectRoots) ? extraInspectRoots : []),
+  ];
+
   const docInspector = createDocInspector({
     runtime,
+    allowedRoots: inspectAllowedRoots,
     logger,
   });
   const templateStore = createTemplateStore({
@@ -47,14 +99,17 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
   });
   const deliverableRegistry = createDeliverableRegistry({
     runtime,
+    allowedRoots: deliverableAllowedRoots,
     logger,
   });
   const docRenderer = createDocRenderer({
     runtime,
     templateStore,
     deliverableRegistry,
+    allowedRoots: deliverableAllowedRoots,
     logger,
   });
+  docRendererRef = docRenderer;
 
   async function getRequirements({ view = 'managedByMe', search = '', pageNum = 1, pageSize = 20 } = {}) {
     runtime.assertActive();

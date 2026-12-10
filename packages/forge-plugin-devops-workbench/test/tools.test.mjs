@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -13,16 +13,23 @@ import { WORKBENCH_TOOLS } from '../src/tools.mjs';
 function useIsolatedConfigPath(t) {
   const prev = process.env.WORKBENCH_CONFIG_PATH;
   const prevDshHome = process.env.DSH_HOME;
+  const prevWorkspace = process.env.DSH_WORKSPACE_DIR;
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'wb-tools-cfg-'));
+  const workspaceDir = join(tmpDir, 'workspace');
+  mkdirSync(workspaceDir, { recursive: true });
   process.env.WORKBENCH_CONFIG_PATH = join(tmpDir, 'workbench-config.json');
   process.env.DSH_HOME = join(tmpDir, 'dsh-home');
+  process.env.DSH_WORKSPACE_DIR = workspaceDir;
   t.after(() => {
     if (prev === undefined) delete process.env.WORKBENCH_CONFIG_PATH;
     else process.env.WORKBENCH_CONFIG_PATH = prev;
     if (prevDshHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = prevDshHome;
+    if (prevWorkspace === undefined) delete process.env.DSH_WORKSPACE_DIR;
+    else process.env.DSH_WORKSPACE_DIR = prevWorkspace;
     rmSync(tmpDir, { recursive: true, force: true });
   });
+  return { tmpDir, workspaceDir };
 }
 
 const MOCK_SERVER_SCRIPT = resolve(
@@ -66,7 +73,7 @@ function parseToolJson(result) {
 }
 
 test('workbench registers 12 read-only, inspect, render & delivery tools via ctx.tools and queries external mock server end-to-end', async (t) => {
-  useIsolatedConfigPath(t);
+  const { workspaceDir } = useIsolatedConfigPath(t);
   const baseUrl = await startMockServer(t);
   const registered = new Map();
   const registeredProviders = [];
@@ -308,8 +315,8 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   assert.equal(tplFetchedOnline.source, 'online');
 
   // 10b. forge_workbench_doc_render（一步母版套壳渲染 + 自动登记交付卡片）
-  const renderDir = mkdtempSync(join(os.tmpdir(), 'wb-tools-render-'));
-  t.after(() => rmSync(renderDir, { recursive: true, force: true }));
+  const renderDir = join(workspaceDir, 'render-out');
+  mkdirSync(renderDir, { recursive: true });
   const renderOutPath = join(renderDir, 'rendered-initiation.docx');
   const renderedRes = parseToolJson(await registered.get('forge_workbench_doc_render').execute({
     docTitle: '端到端套壳渲染业务需求方案',
@@ -386,9 +393,9 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   assert.match(finRes.delivery.deliveryId, /^dlv_[a-f0-9]{24}$/u);
   assert.ok(service.readDeliveryBinary(finRes.delivery.deliveryId).buffer.length > 1000);
 
-  // 10. forge_workbench_doc_deliver（合法 .docx 交付 + 非法路径/扩展名拒绝）
-  const deliverDir = mkdtempSync(join(os.tmpdir(), 'wb-tools-dlv-'));
-  t.after(() => rmSync(deliverDir, { recursive: true, force: true }));
+  // 10. forge_workbench_doc_deliver（合法 .docx 交付 + 非法路径/扩展名拒绝 + 生产态白名单与受信任 exec 边界）
+  const deliverDir = join(workspaceDir, 'deliver-out');
+  mkdirSync(deliverDir, { recursive: true });
   const deliverDocPath = join(deliverDir, 'clarified-spec.docx');
   writeFileSync(
     deliverDocPath,
@@ -417,6 +424,73 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   }));
   assert.equal(dlvBad.ok, false);
   assert.equal(dlvBad.code, 'INVALID_DELIVERABLE');
+
+  // 生产态白名单越界回归：白名单外合法 .docx 对 deliver / inspect / render 一律 fail-closed 拒绝
+  const outsideDir = mkdtempSync(join(os.tmpdir(), 'wb-tools-outside-'));
+  const customWsDir = mkdtempSync(join(os.tmpdir(), 'wb-tools-customws-'));
+  t.after(() => {
+    rmSync(outsideDir, { recursive: true, force: true });
+    rmSync(customWsDir, { recursive: true, force: true });
+  });
+  const outsideDocx = join(outsideDir, 'host-secret.docx');
+  writeFileSync(
+    outsideDocx,
+    buildMinimalDocxBuffer({
+      title: '白名单外敏感文档',
+      headings: [{ level: 1, text: '机密正文' }],
+      paragraphs: ['不应该被读取或交付'],
+    }),
+  );
+
+  const dlvOutside = parseToolJson(await registered.get('forge_workbench_doc_deliver').execute({
+    docTitle: '越界交付应拒绝',
+    templateName: 'V1.6',
+    docxPath: outsideDocx,
+  }));
+  assert.equal(dlvOutside.ok, false);
+  assert.equal(dlvOutside.code, 'INVALID_DELIVERABLE');
+
+  const inspectOutside = parseToolJson(await registered.get('forge_workbench_doc_inspect').execute({
+    filePath: outsideDocx,
+  }));
+  assert.equal(inspectOutside.ok, false);
+  assert.equal(inspectOutside.code, 'BAD_REQUEST');
+
+  const renderOutside = parseToolJson(await registered.get('forge_workbench_doc_render').execute({
+    docTitle: '越界写出应拒绝',
+    templateId: 'business-req-v1.6',
+    outputPath: join(outsideDir, 'forbidden', 'out.docx'),
+    sections: [{ level: 1, heading: '概述', paragraphs: ['正文章节'] }],
+  }));
+  assert.equal(renderOutside.ok, false);
+  assert.equal(renderOutside.code, 'BAD_REQUEST');
+  assert.equal(existsSync(join(outsideDir, 'forbidden')), false);
+
+  // 受信任宿主 exec.cwd：支持会话跨工作区交付并记住 matchedRoot 供后续 HTTP 下载复核
+  const customDocx = join(customWsDir, 'session-spec.docx');
+  writeFileSync(
+    customDocx,
+    buildMinimalDocxBuffer({
+      title: '跨工作区交付文档',
+      headings: [{ level: 1, text: '目标章节' }],
+      paragraphs: ['受信任工作区文档内容'],
+    }),
+  );
+  const dlvTrusted = parseToolJson(await registered.get('forge_workbench_doc_deliver').execute({
+    docTitle: '跨工作区交付文档',
+    templateName: '业务需求说明书（V1.6）',
+    docxPath: customDocx,
+  }, { cwd: customWsDir }));
+  assert.equal(dlvTrusted.ok, true);
+  assert.ok(service.readDeliveryBinary(dlvTrusted.delivery.deliveryId).buffer.length > 500);
+  // 即使通过了其他受信任工作区，无 exec 且在白名单外的路径依然被拒绝
+  const dlvStillOutside = parseToolJson(await registered.get('forge_workbench_doc_deliver').execute({
+    docTitle: '仍越界路径',
+    templateName: 'V1.6',
+    docxPath: outsideDocx,
+  }, { cwd: customWsDir }));
+  assert.equal(dlvStillOutside.ok, false);
+  assert.equal(dlvStillOutside.code, 'INVALID_DELIVERABLE');
 
   // 错误收敛测试：读取不存在的需求不应抛错，返回脱敏 JSON
   const errOut = parseToolJson(await registered.get('forge_workbench_requirement_read').execute({

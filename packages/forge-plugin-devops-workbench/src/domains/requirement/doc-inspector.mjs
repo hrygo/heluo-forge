@@ -32,6 +32,7 @@ import {
   readAllZipEntries,
   splitBodyTopLevelNodes,
 } from './ooxml.mjs';
+import { isWithinAllowedRoots } from './path-guard.mjs';
 
 export const DEFAULT_MAX_INSPECT_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_INSPECT_IMAGES = 24;
@@ -45,30 +46,6 @@ const MAX_PDF_PAGES = 500;
 const ZIP_LOCAL_SIG = 0x04034b50;
 const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-function normalizeRootCompare(p) {
-  return process.platform === 'win32' ? p.toLowerCase() : p;
-}
-
-function isWithinAllowedRoots(realTarget, allowedRoots, realpathFn) {
-  if (!Array.isArray(allowedRoots) || allowedRoots.length === 0) return true;
-  const targetCmp = normalizeRootCompare(realTarget);
-  for (const rawRoot of allowedRoots) {
-    if (typeof rawRoot !== 'string' || rawRoot.trim() === '') continue;
-    let resolvedRoot;
-    try {
-      resolvedRoot = realpathFn(resolve(rawRoot));
-    } catch {
-      resolvedRoot = resolve(rawRoot);
-    }
-    const rootCmp = normalizeRootCompare(resolvedRoot);
-    const prefix = rootCmp.endsWith(sep) ? rootCmp : `${rootCmp}${sep}`;
-    if (targetCmp === rootCmp || targetCmp.startsWith(prefix)) {
-      return true;
-    }
-  }
-  return false;
-}
 
 function detectImageInfo(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 4) {
@@ -1087,8 +1064,10 @@ export function createDocInspector({
   function ensureStageDir() {
     if (activeStageDir && exists(activeStageDir)) return activeStageDir;
     if (stageRootDir) {
-      mkdir(stageRootDir, { recursive: true });
-      activeStageDir = resolve(stageRootDir);
+      const rootResolved = resolve(stageRootDir);
+      mkdir(rootResolved, { recursive: true });
+      // 在共享父目录下创建独占 run-* 子目录，确保清理时绝不误删 stageRootDir 内其他内容
+      activeStageDir = resolve(mkdtemp(join(rootResolved, 'run-')));
     } else {
       activeStageDir = resolve(mkdtemp(join(os.tmpdir(), 'heluo-wb-docimg-')));
     }
@@ -1501,7 +1480,7 @@ export function createDocInspector({
     extractImages = true,
     maxImages: rawMaxImages,
     maxChars: rawMaxChars,
-  } = {}) {
+  } = {}, callOpts = {}) {
     if (runtime?.disposed) {
       throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, 'DOP 工作台插件已停用或正在卸载');
     }
@@ -1534,7 +1513,8 @@ export function createDocInspector({
     } catch {
       realTarget = resolvedPath;
     }
-    if (!isWithinAllowedRoots(realTarget, allowedRoots, realpath)) {
+    const extraRoots = Array.isArray(callOpts?.trustedWorkspaceRoots) ? callOpts.trustedWorkspaceRoots : [];
+    if (!isWithinAllowedRoots(realTarget, allowedRoots, realpath, extraRoots).ok) {
       throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '目标文件路径超出允许访问范围');
     }
 

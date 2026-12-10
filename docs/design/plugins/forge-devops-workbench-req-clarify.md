@@ -188,7 +188,7 @@ export interface DocDeliverArgs {
 - `GET /api/forge-devops-workbench/templates`：返回弹窗模板下拉列表（在线实体 `137` 过滤保留的 2 类业务需求模板，或离线内置 2 份业务需求模板，标注 `source: 'online' | 'bundled'`，默认项为需求分析阶段业务需求说明书 V1.6）。
 - `GET /api/forge-devops-workbench/requirements/:id/attachments`：返回指定原效需求的附件列表，供前端勾选多源参考资料时展开联动勾选具体附件。
 - `POST /api/forge-devops-workbench/prompt/build`（扩展动作 `req.clarify.start`）：校验输入参数 `{ templateId, templateName, idea, rmpDocs[], requirements[], localFiles[] }`；允许仅填诉求、仅选平台资料或仅附带本地文件，四者**不可同时全空**。生成的提示词仅包含模板名称、阶段适用提示、诉求全文、已选平台对象 ID/标题、已选附件 UUID 及已附带本地文件摘要，并显式指示调用 `req-clarify` Skill。
-- `GET /api/forge-devops-workbench/deliverables/:deliveryId/download`：受控下载兜底路由；校验 `deliveryId` 合法存在且对应本地文件未越界篡改后，以 `Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document` 与 RFC 5987 `Content-Disposition: attachment` 流式下发；文件已移走或过期返回 HTTP `404` JSON。
+- `GET /api/forge-devops-workbench/deliverables/:deliveryId/download`：受控下载兜底路由；校验 `deliveryId` 合法存在且对应本地文件未越界篡改后，以 `Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document` 与 RFC 5987 `Content-Disposition: attachment` 流式下发；文件已移走或过期返回 HTTP `404` JSON。注意该路由经 `src/http.mjs` 强制校验同源 `connection` 鉴权与 `x-forge-workbench-request: 1` 请求头，不可直接用于浏览器 `<a href>` 或 `window.open`，调用方须通过 `fetch` 携带请求头拉取 Blob 后下载。
 
 ### 5.3 `req-clarify` Skill 规范（随包 `skills/req-clarify/`）
 

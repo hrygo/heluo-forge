@@ -14,6 +14,7 @@ import os from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { ERROR_CODES, WorkbenchError } from '../../shared/errors.mjs';
 import { renderDocxFromTemplate } from './ooxml.mjs';
+import { isWithinAllowedRoots, resolveAllowedRoots, resolveRealPathPreservingMissingLeaf } from './path-guard.mjs';
 
 const MAX_RENDER_SECTIONS = 250;
 const MAX_ACTIVE_DRAFTS = 12;
@@ -39,6 +40,7 @@ function sanitizeDocxFilename(title) {
  *   templateStore: { resolveTemplateBuffer: Function },
  *   deliverableRegistry: { deliverDocument: Function },
  *   defaultOutputDir?: string | null,
+ *   allowedRoots?: string[] | (() => string[]) | null,
  *   logger?: Function,
  * }} options
  */
@@ -47,6 +49,7 @@ export function createDocRenderer({
   templateStore,
   deliverableRegistry,
   defaultOutputDir = null,
+  allowedRoots = null,
   logger,
 }) {
   /** @type {Set<string>} */
@@ -162,7 +165,7 @@ export function createDocRenderer({
     return clean;
   }
 
-  function resolveSafeOutputPath(rawOutputPath, docTitle) {
+  function resolveSafeOutputPath(rawOutputPath, docTitle, { extraRoots = [] } = {}) {
     const fileName = sanitizeDocxFilename(docTitle);
     if (!rawOutputPath || String(rawOutputPath).trim() === '') {
       if (defaultOutputDir) {
@@ -182,6 +185,15 @@ export function createDocRenderer({
     const resolved = resolve(raw);
     if (extname(resolved).toLowerCase() !== '.docx') {
       throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'outputPath 必须以 .docx 结尾');
+    }
+
+    // 在建目录或写盘前先校验白名单边界，阻断向越界路径建目录或写文件
+    if (allowedRoots !== null || (Array.isArray(extraRoots) && extraRoots.length > 0)) {
+      const candidateReal = resolveRealPathPreservingMissingLeaf(resolved, realpathSync);
+      const check = isWithinAllowedRoots(candidateReal, allowedRoots, realpathSync, extraRoots);
+      if (!check.ok) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'outputPath 超出允许输出目录边界');
+      }
     }
 
     const parent = dirname(resolved);
@@ -226,7 +238,7 @@ export function createDocRenderer({
     }
   }
 
-  async function finalizeRender(params) {
+  async function finalizeRender(params, callOpts = {}) {
     const templateId = String(params.templateId ?? '').trim();
     const tpl = await templateStore.resolveTemplateBuffer({ templateId });
 
@@ -244,7 +256,8 @@ export function createDocRenderer({
       styleProfileOverride: tpl.styleProfile ?? null,
     });
 
-    const outPath = resolveSafeOutputPath(params.outputPath, params.docTitle);
+    const extraRoots = Array.isArray(callOpts?.trustedWorkspaceRoots) ? callOpts.trustedWorkspaceRoots : [];
+    const outPath = resolveSafeOutputPath(params.outputPath, params.docTitle, { extraRoots });
     writeFileSync(outPath, rendered.buffer);
 
     let delivery = null;
@@ -258,7 +271,7 @@ export function createDocRenderer({
         sectionCount: rendered.sectionCount,
         sourceRefs: params.sourceRefs,
         reqCode: params.reqCode,
-      });
+      }, { trustedWorkspaceRoots: extraRoots });
       delivery = dlvRes.delivery;
     }
 
@@ -291,7 +304,7 @@ export function createDocRenderer({
     };
   }
 
-  async function renderDocument(input = {}) {
+  async function renderDocument(input = {}, callOpts = {}) {
     if (runtime?.disposed) {
       throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, 'DOP 工作台插件已停用或正在卸载');
     }
@@ -460,7 +473,7 @@ export function createDocRenderer({
 
       draft.rendering = true;
       try {
-        const res = await finalizeRender(mergedParams);
+        const res = await finalizeRender(mergedParams, callOpts);
         drafts.delete(rawDraftId);
         return res;
       } catch (err) {
@@ -499,12 +512,13 @@ export function createDocRenderer({
       sections: validatedIncoming,
       draftId: '',
       chunksMerged: 1,
-    });
+    }, callOpts);
   }
 
   return Object.freeze({
     renderDocument,
     cleanupTempDirs,
+    getManagedDirs: () => [...managedTempDirs, ...(defaultOutputDir ? [resolve(defaultOutputDir)] : [])],
     get activeDraftCount() {
       return drafts.size;
     },

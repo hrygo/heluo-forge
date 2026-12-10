@@ -242,5 +242,6 @@ export function createAttachmentStage({
     listRequirementAttachments,
     downloadRequirementAttachment,
     cleanupStageDir,
+    getActiveStageDir: () => activeStageDir,
   });
 }

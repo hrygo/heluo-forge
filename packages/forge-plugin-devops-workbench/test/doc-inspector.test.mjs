@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 
@@ -192,6 +192,9 @@ function buildTestPdfBuffer(jpegBuf) {
 test('doc-inspector: 解析 .docx 章节/表格/多格式内嵌图、去重统计、双路径指引及 dispose 清理', async (t) => {
   const workDir = mkdtempSync(join(os.tmpdir(), 'wb-inspect-docx-'));
   const stageDir = join(workDir, 'img-stage');
+  mkdirSync(stageDir, { recursive: true });
+  const keepSibling = join(stageDir, 'keep-sibling.txt');
+  writeFileSync(keepSibling, 'shared-sibling-content', 'utf8');
   t.after(() => rmSync(workDir, { recursive: true, force: true }));
 
   const runtime = createSessionRuntime({ baseConfig: { enabled: true, apiBaseUrl: '', authMode: 'iam' } });
@@ -230,8 +233,10 @@ test('doc-inspector: 解析 .docx 章节/表格/多格式内嵌图、去重统�
   assert.equal(out.sections[2].imageCount, 2);
   const extractedPaths = out.sections.flatMap((s) => s.images.filter((im) => im.extracted).map((im) => im.filePath));
   assert.equal(new Set(extractedPaths).size, 2);
+  const runPrefix = join(resolve(stageDir), 'run-');
   for (const p of extractedPaths) {
     assert.equal(existsSync(p), true);
+    assert.equal(resolve(p).startsWith(runPrefix), true, '提取图片必须落盘于 stageRootDir 下独占 run-* 子目录');
   }
   const pngMeta = out.sections[2].images.find((im) => im.format === 'png');
   assert.equal(pngMeta.widthPx, 6);
@@ -253,10 +258,14 @@ test('doc-inspector: 解析 .docx 章节/表格/多格式内嵌图、去重统�
   assert.equal(countOnly.extractedImageCount, 0);
   assert.equal(countOnly.sections[2].images[0].skippedReason, 'extract_disabled');
 
-  // runtime.dispose() 自动彻底销毁隔离图片目录
-  assert.equal(existsSync(stageDir), true);
+  // runtime.dispose() 仅销毁独占 run-* 子目录，共享父目录及兄弟文件完好保留
+  const firstRunSubDir = join(resolve(stageDir), resolve(extractedPaths[0]).slice(resolve(stageDir).length + 1).split(/[\\/]/u)[0]);
+  assert.equal(existsSync(firstRunSubDir), true);
+  assert.equal(existsSync(keepSibling), true);
   runtime.dispose();
-  assert.equal(existsSync(stageDir), false);
+  assert.equal(existsSync(firstRunSubDir), false, 'run-* 临时子目录应在 dispose 时被删除');
+  assert.equal(existsSync(stageDir), true, '共享 stageRootDir 本身不得被误删');
+  assert.equal(existsSync(keepSibling), true, 'stageRootDir 内兄弟文件不得被误删');
 
   await assert.rejects(
     () => inspector.inspectDocument({ filePath: docxPath }),
@@ -393,6 +402,7 @@ test('doc-inspector: 拒绝 .doc、非文档后缀、符号链接、越界路径
   // 模拟符号链接拒绝
   const symlinkInspector = createDocInspector({
     runtime,
+    allowedRoots: [workDir],
     fsOps: {
       lstatSync: () => ({ isSymbolicLink: () => true, isFile: () => false, size: 10 }),
     },
@@ -401,4 +411,21 @@ test('doc-inspector: 拒绝 .doc、非文档后缀、符号链接、越界路径
     () => symlinkInspector.inspectDocument({ filePath: join(workDir, 'sym.docx') }),
     (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('符号链接'),
   );
+
+  // Fail-Closed：未配置 allowedRoots 或传入空数组时拒绝一切合法文档读取
+  const legitimateDocx = join(workDir, 'legit.docx');
+  writeFileSync(
+    legitimateDocx,
+    writeZipBuffer([
+      { name: '[Content_Types].xml', data: '<Types/>' },
+      { name: 'word/document.xml', data: '<w:document><w:body><w:p><w:r><w:t>hello</w:t></w:r></w:p></w:body></w:document>' },
+    ]),
+  );
+  for (const rootsOpt of [undefined, null, []]) {
+    const unconfigured = createDocInspector({ runtime, allowedRoots: rootsOpt });
+    await assert.rejects(
+      () => unconfigured.inspectDocument({ filePath: legitimateDocx }),
+      (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('超出允许访问范围'),
+    );
+  }
 });

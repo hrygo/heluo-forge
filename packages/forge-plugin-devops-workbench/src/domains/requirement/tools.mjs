@@ -2,6 +2,7 @@
  * 需求域只读模型工具集（需求、用户故事及 RMP 文档只读工具，对齐 CORP-DSH-ENG-003）。
  */
 import { json, TOOL_OUTPUT, toolFailure } from '../../shared/tool-helpers.mjs';
+import { extractTrustedWorkspaceRoots } from './path-guard.mjs';
 
 export const REQUIREMENT_TOOL_NAMES = Object.freeze([
   'forge_workbench_requirement_read',
@@ -297,14 +298,15 @@ export function buildRequirementTools(service) {
         additionalProperties: false,
       },
       output: TOOL_OUTPUT,
-      async execute(args) {
+      async execute(args, exec) {
         try {
+          const trustedWorkspaceRoots = extractTrustedWorkspaceRoots(exec);
           return json(await service.inspectDocument({
             filePath: args?.filePath,
             extractImages: args?.extractImages,
             maxImages: args?.maxImages,
             maxChars: args?.maxChars,
-          }));
+          }, { trustedWorkspaceRoots }));
         } catch (err) {
           return toolFailure('forge_workbench_doc_inspect', err);
         }
@@ -533,8 +535,9 @@ export function buildRequirementTools(service) {
         additionalProperties: false,
       },
       output: TOOL_OUTPUT,
-      async execute(args) {
+      async execute(args, exec) {
         try {
+          const trustedWorkspaceRoots = extractTrustedWorkspaceRoots(exec);
           return json(await service.renderDocument({
             stage: args?.stage,
             draftId: args?.draftId,
@@ -552,7 +555,7 @@ export function buildRequirementTools(service) {
             reqCode: args?.reqCode,
             markdownPath: args?.markdownPath,
             autoDeliver: args?.autoDeliver,
-          }));
+          }, { trustedWorkspaceRoots }));
         } catch (err) {
           return toolFailure('forge_workbench_doc_render', err);
         }
@@ -600,8 +603,9 @@ export function buildRequirementTools(service) {
         additionalProperties: false,
       },
       output: TOOL_OUTPUT,
-      async execute(args) {
+      async execute(args, exec) {
         try {
+          const trustedWorkspaceRoots = extractTrustedWorkspaceRoots(exec);
           return json(await service.deliverDocument({
             docTitle: args?.docTitle,
             templateName: args?.templateName,
@@ -610,7 +614,7 @@ export function buildRequirementTools(service) {
             sectionCount: args?.sectionCount,
             sourceRefs: args?.sourceRefs,
             reqCode: args?.reqCode,
-          }));
+          }, { trustedWorkspaceRoots }));
         } catch (err) {
           return toolFailure('forge_workbench_doc_deliver', err);
         }
