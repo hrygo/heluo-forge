@@ -3,13 +3,14 @@
  * Release configuration contract (CORP-DSH-ENG-005 §4).
  *
  * Every release configuration key is declared once, in
- * `services/forge-desktop/enterprise-config.mjs`. This command shows that contract
- * and keeps what is derived from it in step. It never prints a value: a declaration
- * holds names, kinds and descriptions only, and the template carries placeholders.
+ * `services/forge-desktop/enterprise-config.mjs`, and has exactly one entry: the
+ * `release-bundle` environment of GitHub, where a Secret or a Variable carries the key's
+ * name. This command shows that contract and keeps what is derived from it in step. It
+ * never prints a value: a declaration holds names, kinds and descriptions only.
  *
- *   node scripts/env-contract.mjs report [--json]   list the declared keys and what CI must map
- *   node scripts/env-contract.mjs write             write the workflow mapping blocks and the configuration file template
- *   node scripts/env-contract.mjs check-sync        fail when either differs from the declaration
+ *   node scripts/env-contract.mjs report [--json]   list every key with its description: the administrator's checklist
+ *   node scripts/env-contract.mjs write             write the workflow's mapping blocks
+ *   node scripts/env-contract.mjs check-sync        fail when the mapping blocks differ from the declaration
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -20,7 +21,7 @@ import {
   DECLARED_RELEASE_KEYS,
   LEGACY_RELEASE_KEYS,
 } from './lib/release-config.mjs';
-import { TEMPLATE_PATH, WORKFLOW_PATH, artifactProblems, writeArtifacts } from './lib/release-artifacts.mjs';
+import { WORKFLOW_PATH, writeWorkflow, workflowProblems } from './lib/release-workflow.mjs';
 
 const MODULES = Object.freeze({
   IAM: 'packages/forge-core-iam',
@@ -44,36 +45,42 @@ export function contract() {
   };
 }
 
+/** Where a key's value comes from, in the words the report uses. */
+const sourceOf = (ci, channel, job, reason) => {
+  if (ci === false) return `not in CI: ${reason}`;
+  if (channel === 'variable') return 'Variable';
+  return job === 'desktop-windows' ? 'Secret (desktop-windows job)' : 'Secret';
+};
+
+/** The administrator's checklist: every key, where its value comes from, and what it means. */
 function report() {
-  const { declared, legacy, ci } = contract();
-  const lines = [];
-  lines.push('release configuration contract (names only, never values)');
-  lines.push(`declared keys: ${declared.length}   legacy keys: ${legacy.length}   CI secrets: ${ci.secrets.length}   CI variables: ${ci.variables.length}`);
+  const lines = [
+    'release configuration contract (names only, never values)',
+    'The only entry is the release-bundle environment: save each key as a Secret or a Variable of the same name.',
+    `declared keys: ${DECLARED_RELEASE_KEYS.length}   legacy keys: ${Object.keys(LEGACY_RELEASE_KEYS).length}   CI secrets: ${CI_SECRET_KEYS.length}   CI variables: ${CI_VARIABLE_KEYS.length}`,
+  ];
   let current = '';
-  for (const entry of declared) {
-    if (entry.module !== current) {
-      current = entry.module;
-      lines.push('', `${current} — ${MODULES[current]}`);
+  const row = (key, sensitivity, kind, required, source, description, module) => {
+    if (module !== current) {
+      current = module;
+      lines.push('', `${module} — ${MODULES[module]}`);
     }
-    const source = entry.channel === 'variable' ? 'CI variable' : entry.ci ? 'CI secret' : `file only (${entry.reason})`;
-    lines.push(`  ${entry.key.padEnd(40)} ${entry.sensitivity.padEnd(7)} ${entry.kind.padEnd(8)} ${entry.required ? 'required' : 'optional'}  ${source}`);
+    lines.push(`  ${key.padEnd(40)} ${sensitivity.padEnd(7)} ${kind.padEnd(8)} ${required.padEnd(8)} ${source}`);
+    lines.push(`      ${description}`);
+  };
+  for (const entry of DECLARED_RELEASE_KEYS) {
+    row(entry.key, entry.sensitivity, entry.kind, entry.required ? 'required' : 'optional',
+      sourceOf(entry.ci, entry.channel, entry.job, entry.reason), entry.description, entry.module);
   }
   lines.push('', 'legacy keys — declared with a legacy marker: the value is not a scalar yet, or it is not delivered through a credential reference');
-  for (const entry of legacy) {
-    lines.push(`  ${entry.key.padEnd(40)} ${entry.sensitivity.padEnd(7)} ${entry.ci ? 'CI' : 'file only'}  ${entry.module} — ${MODULES[entry.module]}`);
+  for (const [key, entry] of Object.entries(LEGACY_RELEASE_KEYS)) {
+    row(key, entry.sensitivity, '-', 'optional', sourceOf(entry.ci, 'secret', entry.job, `${entry.module} only`), entry.description, entry.module);
   }
   lines.push('', 'CI secrets the workflow must map:');
-  for (const key of ci.secrets) lines.push(`  ${key}`);
+  for (const key of CI_SECRET_KEYS) lines.push(`  ${key}`);
   lines.push('CI variables the workflow must read:');
-  for (const key of ci.variables) lines.push(`  ${key}`);
+  for (const key of CI_VARIABLE_KEYS) lines.push(`  ${key}`);
   return `${lines.join('\n')}\n`;
-}
-
-function committed() {
-  return {
-    workflow: readFileSync(resolve(WORKFLOW_PATH), 'utf8'),
-    template: readFileSync(resolve(TEMPLATE_PATH), 'utf8'),
-  };
 }
 
 function main(argv) {
@@ -84,16 +91,16 @@ function main(argv) {
     return;
   }
   if (command === 'write') {
-    const changed = writeArtifacts(process.cwd());
+    const changed = writeWorkflow(process.cwd());
     for (const path of changed) console.log(`wrote ${path}`);
     if (changed.length === 0) console.log('already in step with the declaration');
     return;
   }
   if (command === 'check-sync') {
-    const problems = artifactProblems(committed());
+    const problems = workflowProblems(readFileSync(resolve(WORKFLOW_PATH), 'utf8'));
     for (const problem of problems) console.error(`- ${problem}`);
     if (problems.length > 0) process.exitCode = 1;
-    else console.log(`release configuration artifacts: ok (${WORKFLOW_PATH}, ${TEMPLATE_PATH})`);
+    else console.log(`release workflow mapping blocks: ok (${WORKFLOW_PATH})`);
     return;
   }
   console.error('usage: node scripts/env-contract.mjs report [--json] | write | check-sync');

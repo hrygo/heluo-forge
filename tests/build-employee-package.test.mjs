@@ -294,8 +294,8 @@ test('the configuration list is part of the maker schema, in both directions', (
   const known = new Set([...Object.keys(IAM_ENV_MAP), ...SECRET_ENV_KEYS]);
   assert.deepEqual(RELEASE_CONFIG_KEYS.filter((key) => !known.has(key)), []);
   assert.equal(new Set(RELEASE_CONFIG_KEYS).size, RELEASE_CONFIG_KEYS.length);
-  // A key the maker reads but the workflow cannot map is a key only a release machine
-  // can set. The file-only secret pointer is the one declared exception.
+  // A key the maker reads but the workflow cannot map is a key the environment cannot
+  // deliver. The file-only secret pointer is the one declared exception.
   assert.deepEqual(
     [...known].filter((key) => key !== 'HELUO_IAM_CLIENT_SECRET_FILE' && !RELEASE_CONFIG_KEYS.includes(key)),
     [],

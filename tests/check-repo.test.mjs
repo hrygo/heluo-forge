@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { checkRepo } from '../scripts/lib/repo-rules.mjs';
 import { CI_SECRET_KEYS } from '../scripts/lib/release-config.mjs';
-import { mappingBlock } from '../scripts/lib/release-artifacts.mjs';
+import { mappingBlock } from '../scripts/lib/release-workflow.mjs';
 
 const WORKFLOW = `name: check
 on:
@@ -357,8 +357,6 @@ const RELEASE_BUNDLE = releaseBundleWorkflow();
 test('release-bundle is admitted under its narrow conditions and nothing else', () => {
   const root = fixture();
   const path = '.github/workflows/release-bundle.yml';
-  const template = 'deploy/private-bundle.env.example';
-  const committed = readFileSync(join(import.meta.dirname, '..', template), 'utf8');
   const rejected = (text, expected) => {
     write(root, path, text);
     const { errors } = checkRepo(root);
@@ -367,17 +365,13 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     return errors.join('\n');
   };
   try {
-    // The mapping blocks and the configuration file template are generated from one
-    // declaration: the admitted shape carries both.
-    write(root, template, committed);
+    // The mapping blocks are generated from the declaration: the admitted shape is
+    // exactly what it renders. The workflow is the only entry for a value, so nothing
+    // outside it has to be present.
     write(root, path, RELEASE_BUNDLE);
     const accepted = checkRepo(root);
     assert.deepEqual(accepted.errors, []);
     assert.equal(accepted.counts.workflows, 2);
-    // Without the template the pair is incomplete.
-    rmSync(join(root, template));
-    assert.match(checkRepo(root).errors.join('\n'), /private-bundle\.env\.example is missing; run node scripts\/env-contract\.mjs write/u);
-    write(root, template, committed);
     // The runner token is the one admitted secret that is not configuration.
     write(root, path, RELEASE_BUNDLE.replace('GH_TOKEN: ${{ github.token }}', 'GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}'));
     assert.deepEqual(checkRepo(root).errors, []);
@@ -423,8 +417,8 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
       rejected(RELEASE_BUNDLE.replace('HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}',
         `HELUO_NACOS_${key}: \${{ secrets.HELUO_NACOS_${key} }}`), /outside the configuration list/);
     }
-    // The other direction: a declared key without a mapping could only be set from a
-    // release machine, which is what left the explicit-endpoint login mode unbuildable from CI.
+    // The other direction: a declared key without a mapping cannot reach the build,
+    // which is what left the explicit-endpoint login mode unbuildable from CI.
     const dropped = CI_SECRET_KEYS.at(-1);
     const droppedLine = '          ' + dropped + ': ${{ secrets.' + dropped + ' }}\n';
     rejected(releaseBundleWorkflow().replace(droppedLine, ''), new RegExp(`does not map the declared configuration secret ${dropped}`));
@@ -447,10 +441,6 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     // Without its markers a block cannot be told from hand-written mappings.
     rejected(RELEASE_BUNDLE.replace('          # >>> release-config:employee\n', ''), /has no intact generated block for the employee job/);
     rejected(RELEASE_BUNDLE.replace('          # <<< release-config:desktop-windows\n', ''), /has no intact generated block for the desktop-windows job/);
-    // The configuration file template is generated from the same declaration.
-    write(root, template, `${committed}# HELUO_NOT_DECLARED=\n`);
-    rejected(RELEASE_BUNDLE, /private-bundle\.env\.example differs from the declaration at line \d+/);
-    write(root, template, committed);
     // The exception is bound to the one file: the same text under another name is not admitted.
     rmSync(join(root, path));
     write(root, '.github/workflows/other-release.yml', RELEASE_BUNDLE);

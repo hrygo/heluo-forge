@@ -18,7 +18,7 @@
 | `runtime-lock.json` | 锁定 `@deepseek-ai/dsh` 与 `pnpm`（与根 `packageManager` 同版）制品的字节数与 SHA-256；`pnpm` 由内置运行时暂存器统一解包，应用内仅保留一份 |
 | `primary-runtime-lock.json` | 逐字节钉住上游同版本内置运行时载荷（Node.js 与根 `.node-version` 同版、CPython 及 Office Python wheel） |
 | `resources/status.html` / `resources/update.html` | 壳自带零 preload、零外链的本地品牌引导/失败诊断页与更新提示浮层页 |
-| `enterprise-config.mjs` | 企业配置的声明，全仓库只此一份：登记每个发布配置键的归属、类别、落点与说明，只写键不写取值。出包工具链与检查器读取它并生成工作流的映射块与配置文件模板；它不在 `files` 里，不随包分发，壳的运行时也不导入它。见[企业配置声明与读取机制](../../docs/architecture/enterprise-config.md) |
+| `enterprise-config.mjs` | 企业配置的声明，全仓库只此一份：登记每个发布配置键的归属、类别、落点与说明，只写键不写取值。出包工具链与检查器读取它，工作流的映射块由它生成；它不在 `files` 里，不随包分发，壳的运行时也不导入它。见[企业配置声明与读取机制](../../docs/architecture/enterprise-config.md) |
 
 > Electron 二进制与 builder 依赖可通过环境变量 `ELECTRON_MIRROR` / `ELECTRON_BUILDER_BINARIES_MIRROR` 指定镜像源（仅环境配置，不入库）。
 

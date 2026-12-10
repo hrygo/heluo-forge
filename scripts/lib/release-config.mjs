@@ -22,9 +22,6 @@ import { ENTERPRISE_CONFIG } from '../../services/forge-desktop/enterprise-confi
 /** Namespaces that hold declared keys, in the order every list below is built. */
 const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'desktop', 'network', 'nacos', 'build']);
 const MODULE_OF = Object.freeze({ iam: 'IAM', gitee: 'GITEE', desktop: 'DESKTOP', network: 'NETWORK_ZONE', xiaoyuan: 'XIAOYUAN', nacos: 'NACOS', build: 'BUILD' });
-/** Modules whose keys the release machine's configuration file accepts. The Nacos keys
- * come from the skill manager's own configuration file; the build's inputs are options. */
-const FILE_MODULES = Object.freeze(['IAM', 'GITEE', 'DESKTOP', 'NETWORK_ZONE']);
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
 // is a maker-side switch kept in the configuration snapshot and written into the patch
@@ -67,6 +64,9 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
         continue;
       }
       if (entry.job !== undefined && !JOBS.includes(entry.job)) problems.push(`${at}: job ${entry.job}`);
+      // The report is the administrator's only guidance: every key says what it means,
+      // in a legacy shape or not.
+      if (typeof entry.description !== 'string' || entry.description.trim() === '') problems.push(`${at}: description is required`);
       // A key in a legacy shape is listed apart: its value is not a scalar yet, or its
       // delivery does not go through a credential reference.
       if (entry.legacy !== undefined) continue;
@@ -178,12 +178,6 @@ export const NETWORK_ZONE_CONFIG_KEYS = keysOf(({ module }) => module === 'NETWO
 export const XIAOYUAN_RELEASE_CONFIG_KEYS = Object.freeze(
   Object.entries(LEGACY_RELEASE_KEYS).filter(([, entry]) => entry.module === 'XIAOYUAN' && entry.ci).map(([key]) => key),
 );
-
-/** Declared keys the configuration file accepts; the build's own inputs are command-line options. */
-export const DECLARED_FILE_KEYS = keysOf(({ module }) => FILE_MODULES.includes(module));
-
-/** Every `HELUO_` key the configuration file parser accepts. */
-export const FILE_RELEASE_KEYS = Object.freeze([...DECLARED_FILE_KEYS, ...Object.keys(LEGACY_RELEASE_KEYS)]);
 
 /** The runner token: the only secret the workflow may map that is not configuration. */
 export const RELEASE_TOKEN_SECRET = 'GITHUB_TOKEN';
