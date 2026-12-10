@@ -916,7 +916,11 @@ export function createDispatchService(ports) {
     await checkPolicy({
       action: 'expert.followup',
       taskId: cleanTaskId,
-      ...(knownContext ? { expertId: knownContext.expertId, delegationScope: knownContext.delegationScope } : {}),
+      ...(knownContext ? {
+        sessionId: knownContext.originSessionRef,
+        expertId: knownContext.expertId,
+        delegationScope: knownContext.delegationScope,
+      } : {}),
       orgId: scope.orgId,
       payloadDigest,
       taskText: input.taskText,

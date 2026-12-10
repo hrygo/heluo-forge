@@ -201,13 +201,14 @@ export function createExpertsRoutes(ports) {
         }
         const view = url.searchParams.get('view') ?? 'directory';
         const query = url.searchParams.get('query') ?? '';
+        const domain = url.searchParams.get('domain');
         const cursor = url.searchParams.get('cursor');
         const rawLimit = url.searchParams.get('limit');
         const limit = rawLimit ? Number.parseInt(rawLimit, 10) : 50;
         if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
           throw new ExpertsError('EXPERT_REQUEST_INVALID', 'limit must be an integer between 1 and 100');
         }
-        const page = await ports.listCatalog({ view, query, cursor, limit });
+        const page = await ports.listCatalog({ view, query, domain, cursor, limit });
         const enriched = [];
         for (const item of page.items) {
           if (item.access.callableInOrg) {
@@ -226,14 +227,15 @@ export function createExpertsRoutes(ports) {
         return true;
       }
 
-      if (url.pathname === `${API_PREFIX}/mentions`) {
+      if (url.pathname === `${API_PREFIX}/session-candidates` || url.pathname === `${API_PREFIX}/mentions`) {
         if (req.method !== 'GET') {
           methodNotAllowed(res, 'GET');
           return true;
         }
         const sessionId = url.searchParams.get('sessionId') ?? '';
         const query = url.searchParams.get('query') ?? '';
-        const projection = await ports.listMentions({ sessionId, query });
+        const listCandidates = ports.listSessionCandidates ?? ports.listMentions;
+        const projection = await listCandidates({ sessionId, query });
         sendJson(res, 200, projection);
         return true;
       }
@@ -424,7 +426,10 @@ export function createExpertsRoutes(ports) {
             enabled: parsed.data.enabled,
             editToken: parsed.data.editToken,
           });
-          sendJson(res, saved.status === 'pending' ? 202 : 200, saved);
+          const payload = saved.status === 'confirmed' && typeof ports.getViewVersion === 'function'
+            ? { ...saved, viewVersion: Math.max(saved.viewVersion ?? 0, ports.getViewVersion()) }
+            : saved;
+          sendJson(res, saved.status === 'pending' ? 202 : 200, payload);
           return true;
         }
 
