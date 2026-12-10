@@ -1,10 +1,17 @@
 /* XiaoYuan Work Official Design System Tokens for HyperFrames (1920x1080 @ 30fps)
  * Grounded in docs/assets/branding/cyber-long/usage.txt & promo_kit/ui.py
+ * Shared single source of truth for all XiaoYuan Work promo video scenes.
  */
 @font-face {
   font-family: "PingFang SC";
   src: local("PingFang SC"), local("PingFangSC-Regular");
   font-weight: 400;
+}
+
+@font-face {
+  font-family: "PingFang SC";
+  src: local("PingFang SC Medium"), local("PingFangSC-Medium"), local("PingFang SC");
+  font-weight: 500;
 }
 
 @font-face {
@@ -20,37 +27,64 @@
 }
 
 :root {
-  /* Porcelain Studio Canvas */
+  /* Porcelain Studio Canvas & Surfaces */
   --xy-bg-porcelain: #f2f6fc;
   --xy-bg-surface: #ffffff;
+  --xy-bg-subtle: #f8fafc;
+  --xy-bg-muted: #f1f5f9;
   --xy-bg-dark: #070c16;
   --xy-bg-dark-elevated: #090e1a;
 
-  /* Official Brand Palette */
+  /* Official Brand & Semantic Palette */
   --xy-cobalt: #2563eb;
   --xy-cobalt-deep: #1d4ed8;
+  --xy-cobalt-soft: rgba(37, 99, 235, 0.1);
+  --xy-cobalt-border: rgba(37, 99, 235, 0.22);
   --xy-sky: #0ea5e9;
   --xy-aurora-mid: #00d2fe;
   --xy-aurora-cyan: #00f5ff;
   --xy-light-mid: #0284c7;
   --xy-light-end: #0891b2;
   --xy-amber: #f59e0b;
+  --xy-amber-ink: #b45309;
   --xy-emerald: #10b981;
   --xy-emerald-ink: #047857; /* >= 5.4:1 WCAG AA on white */
+  --xy-emerald-soft: rgba(16, 185, 129, 0.12);
 
   /* Ink & Borders */
   --xy-ink-primary: #0f172a;
   --xy-ink-secondary: #475569;
-  --xy-ink-muted: #475569; /* >= 7.5:1 WCAG AA on light surfaces */
+  --xy-ink-muted: #64748b;
   --xy-border-subtle: rgba(15, 23, 42, 0.08);
-  --xy-border-glass: rgba(255, 255, 255, 0.72);
+  --xy-border-strong: rgba(15, 23, 42, 0.14);
+  --xy-border-glass: rgba(255, 255, 255, 0.78);
+
+  /* Unified Desktop Shell & Layout Geometry */
+  --xy-shell-width: 1740px;
+  --xy-shell-height: 910px;
+  --xy-topbar-height: 52px;
+  --xy-sidebar-width: 272px;
+  --xy-drawer-width: 420px;
+
+  /* Radii & Elevation */
+  --xy-radius-shell: 20px;
+  --xy-radius-card: 22px;
+  --xy-radius-panel: 16px;
+  --xy-radius-item: 12px;
+  --xy-radius-pill: 999px;
+  --xy-shadow-shell: 0 28px 72px rgba(15, 23, 42, 0.14);
+  --xy-shadow-card: 0 18px 44px rgba(10, 18, 36, 0.09);
 
   /* Typography: Native PingFang SC + Menlo fallback (zero CJK tofu) */
   --xy-font-sans: "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
-  --xy-font-mono: "Menlo", "PingFang SC", monospace;
+  --xy-font-mono: "Menlo", "SF Mono", "PingFang SC", monospace;
 
-  /* Subtitle Safe Area (reserves y=988..1044 for burn_subtitles.py) */
-  --xy-subtitle-safe-bottom: 108px;
+  /* 1080p Vertical Safe-Band Zoning (Motion/3D Overlays & Subtitles) */
+  --xy-safe-top-y: 52px;
+  --xy-hero-keepout-top: 170px;
+  --xy-hero-keepout-bottom: 845px;
+  --xy-lower-tagline-y: 874px;
+  --xy-subtitle-safe-bottom: 108px; /* Reserves y=988..1044 for burn_subtitles.py */
 }
 
 * {
@@ -84,15 +118,36 @@ body {
 
 /* True VisionOS / macOS Frosted Glass Card */
 .xy-frosted-card {
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.82);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
   border: 1.5px solid var(--xy-border-glass);
-  border-radius: 24px;
+  border-radius: var(--xy-radius-card);
   box-shadow:
-    0 18px 44px rgba(10, 18, 36, 0.09),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    var(--xy-shadow-card),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
   overflow: hidden;
+}
+
+/* Lower-Third Light Frosted Banner (zero color collision with dark subtitle capsule) */
+.xy-lower-banner-light {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 14px 34px;
+  border-radius: var(--xy-radius-pill);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  border: 1.5px solid rgba(37, 99, 235, 0.24);
+  color: var(--xy-ink-primary);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow:
+    0 14px 34px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
 /* Official Gradient CTA Pill (WCAG AA >= 4.5:1 white ink) */
@@ -101,7 +156,7 @@ body {
   align-items: center;
   justify-content: center;
   padding: 12px 28px;
-  border-radius: 999px;
+  border-radius: var(--xy-radius-pill);
   background: linear-gradient(90deg, #1e40af, #0369a1);
   color: #ffffff;
   font-weight: 600;
@@ -110,31 +165,41 @@ body {
     inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
-/* XiaoYuan Work Host Window Shell (1:1 authentic structure) */
+/* XiaoYuan Work Host Window Shell (Real Desktop UI Fidelity) */
 .xy-app-shell {
-  width: 1680px;
-  height: 880px;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.92);
+  width: var(--xy-shell-width);
+  height: var(--xy-shell-height);
+  border-radius: var(--xy-radius-shell);
+  background: rgba(255, 255, 255, 0.95);
   border: 1px solid rgba(15, 23, 42, 0.1);
-  box-shadow: 0 28px 72px rgba(15, 23, 42, 0.14);
+  box-shadow: var(--xy-shadow-shell);
   display: grid;
-  grid-template-rows: 52px 1fr;
+  grid-template-rows: var(--xy-topbar-height) 1fr;
   overflow: hidden;
 }
 
+/* Clean 3-column centered title bar (no redundant bilingual suffix or floating IAM pill) */
 .xy-app-topbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   padding: 0 22px;
-  background: rgba(248, 250, 252, 0.92);
+  background: rgba(248, 250, 252, 0.94);
   border-bottom: 1px solid var(--xy-border-subtle);
+}
+
+.xy-topbar-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--xy-ink-primary);
+  letter-spacing: 0.01em;
+  text-align: center;
 }
 
 .xy-traffic-lights {
   display: flex;
   gap: 8px;
+  align-items: center;
 }
 
 .xy-traffic-dot {
@@ -143,51 +208,170 @@ body {
   border-radius: 50%;
 }
 
-.xy-iam-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 14px;
-  border-radius: 999px;
-  background: rgba(16, 185, 129, 0.12);
-  color: #047857;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.xy-iam-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--xy-emerald);
-}
-
 .xy-app-body {
   display: grid;
-  grid-template-columns: 260px 1fr 380px;
+  grid-template-columns: var(--xy-sidebar-width) 1fr var(--xy-drawer-width);
   height: 100%;
   min-height: 0;
 }
 
 .xy-sidebar {
-  background: #f8fafc;
+  background: var(--xy-bg-subtle);
   border-right: 1px solid var(--xy-border-subtle);
-  padding: 20px 16px;
+  padding: 18px 16px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  min-height: 0;
+}
+
+/* Trimmed official brand lockup sized cleanly (~75% of sidebar inner width) */
+.xy-brand-lockup-wrap {
+  display: flex;
+  align-items: center;
+  padding: 6px 8px 14px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--xy-border-subtle);
+}
+
+.xy-brand-lockup {
+  display: block;
+  width: 204px;
+  height: auto;
+  object-fit: contain;
+  image-rendering: -webkit-optimize-contrast;
+}
+
+/* Crisp inline SVG vector icon slots (replaces rough ASCII symbols like </>) */
+.xy-rail-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.xy-icon-chip {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--xy-cobalt-soft);
+  border: 1px solid var(--xy-cobalt-border);
+  color: var(--xy-cobalt-deep);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 32px;
+}
+
+/* Bottom-left user profile card with organically fused IAM status */
+.xy-user-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--xy-bg-surface);
+  border: 1px solid var(--xy-border-subtle);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+}
+
+.xy-user-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--xy-cobalt), var(--xy-sky));
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 34px;
+}
+
+.xy-user-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.xy-user-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--xy-ink-primary);
+  line-height: 1.2;
+}
+
+.xy-iam-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--xy-emerald-ink);
+  line-height: 1.2;
+}
+
+.xy-iam-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--xy-emerald);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+  flex: 0 0 7px;
 }
 
 .xy-main-stage {
-  padding: 28px 34px;
+  padding: 26px 32px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  background: #ffffff;
+  background: var(--xy-bg-surface);
+  min-height: 0;
 }
 
 .xy-drawer {
-  background: #f8fafc;
+  background: var(--xy-bg-subtle);
   border-left: 1px solid var(--xy-border-subtle);
-  padding: 22px 20px;
+  padding: 20px;
+  min-height: 0;
+}
+
+/* Interactive Desktop Primitives */
+.xy-toggle {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  border-radius: var(--xy-radius-pill);
+  background: #cbd5e1;
+  transition: background 0.2s ease;
+}
+
+.xy-toggle.is-on {
+  background: var(--xy-cobalt);
+}
+
+.xy-toggle-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+}
+
+.xy-cursor {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.28));
+  z-index: 60;
 }
