@@ -25,9 +25,19 @@ const LEGACY_PATH_FRAGMENT_BLOCK = `\n${MARK_START}\ncase ":$PATH:" in\n  *":$HO
 const ZSH_STARTUP = ['.zprofile', '.zshrc'];
 const BASH_LOGIN = ['.bash_profile', '.bash_login', '.profile'];
 const STARTUP_FILES = new Set([...ZSH_STARTUP, ...BASH_LOGIN, '.bashrc']);
+const START_TOLERANCE_MS = 2_000;
+// .NET counts 100 ns from the year 1.
+const TICKS_PER_MS = 10_000n;
+const TICKS_BEFORE_EPOCH = 621_355_968_000_000n;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// A count, so that no locale can reshape what the system answers.
+const STARTED_AT = `
+$process = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $env:HELUO_CLI_PID)
+if ($process) { $process.CreationDate.ToUniversalTime().Ticks }
+`;
 
-function fail(code) {
-  throw Object.assign(new Error(code), { code });
+function fail(code, details) {
+  throw Object.assign(new Error(code), { code, ...(details === undefined ? {} : { details }) });
 }
 
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -101,13 +111,87 @@ function processExists(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error?.code !== 'ESRCH'; }
 }
 
-// Unlinking the dead owner's exact entry lets only one contender remove the
-// directory. A live owner or an ambiguous lock must stay in place.
-function recoverAbandonedLock(lock) {
+/**
+ * When the process holding a process number started, in milliseconds since the
+ * epoch; null when the operating system cannot be asked. A number alone names
+ * whoever holds it now, and Windows hands numbers out again at once.
+ */
+function processStartedAt(pid) {
+  const id = String(pid);
+  try {
+    if (process.platform === 'win32') {
+      const systemRoot = windowsEnv(process.env, 'SYSTEMROOT');
+      if (!/^\d{1,10}$/u.test(id) || !isFullyQualifiedWindowsPath(systemRoot)) return null;
+      const ticks = execFileSync(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(STARTED_AT, 'utf16le').toString('base64')], {
+          env: { ...process.env, HELUO_CLI_PID: id }, windowsHide: true, timeout: 15_000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+        }).trim();
+      return /^\d{1,19}$/u.test(ticks) ? Number((BigInt(ticks) - TICKS_BEFORE_EPOCH) / TICKS_PER_MS) : null;
+    }
+    const started = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', id], {
+      encoding: 'utf8', env: { LC_ALL: 'C', ...(process.env.TZ === undefined ? {} : { TZ: process.env.TZ }) },
+      timeout: 5_000, stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    const match = /^[A-Z][a-z]{2} ([A-Z][a-z]{2}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/u.exec(started);
+    const month = match === null ? -1 : MONTHS.indexOf(match[1]);
+    if (month < 0) return null;
+    return new Date(Number(match[6]), month, Number(match[2]), Number(match[3]), Number(match[4]), Number(match[5])).getTime();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What the single entry of a published lock says about its owner. The owner is
+ * live only while the process holding its number started no later than the
+ * lock: a later process was given the number after the owner was gone. An
+ * unreadable start time keeps the lock where it is.
+ */
+function lockOwner(lock, entry, startedAt) {
+  const owner = /^(\d+)-[0-9a-f-]+$/u.exec(entry);
+  if (owner === null) return { state: 'unrecognized' };
+  const pid = Number(owner[1]);
+  if (!processExists(pid)) return { state: 'exited', pid };
+  const started = startedAt(pid);
+  const createdAt = lstatSync(join(lock, entry)).mtimeMs;
+  return {
+    state: typeof started === 'number' && started > createdAt + START_TOLERANCE_MS ? 'reused' : 'held',
+    pid, startedAt: started, createdAt,
+  };
+}
+
+/** The lock and its owner for a log: a name, a process number and times, never a path. */
+function lockRecord(name, owner) {
+  const when = (label, ms) => (Number.isFinite(ms) ? `，${label} ${new Date(ms).toISOString()}` : '');
+  const { state, pid, startedAt, createdAt } = owner;
+  return {
+    lock: name,
+    ...owner,
+    note: `命令行登记锁 ${name}（${[state, pid === undefined ? '' : `属主进程 ${pid}`,
+      when('启动于', startedAt), when('锁创建于', createdAt)].filter(Boolean).join('，')}）`,
+  };
+}
+
+/** The published lock as it is now, for whoever could not take it. */
+function lockStatus(lock, startedAt) {
+  const name = basename(lock);
+  let owner;
   try {
     const entries = readdirSync(lock);
-    const stale = entries.length === 1 ? /^(\d+)-[0-9a-f-]+$/u.exec(entries[0]) : null;
-    if (stale === null || processExists(Number(stale[1]))) return false;
+    owner = entries.length === 1 ? lockOwner(lock, entries[0], startedAt) : { state: entries.length === 0 ? 'empty' : 'ambiguous' };
+  } catch (error) {
+    owner = { state: error?.code === 'ENOENT' ? 'absent' : 'unreadable' };
+  }
+  return lockRecord(name, owner);
+}
+
+// Unlinking the dead owner's exact entry lets only one contender remove the
+// directory. A live owner or an ambiguous lock must stay in place.
+function recoverAbandonedLock(lock, startedAt) {
+  try {
+    const entries = readdirSync(lock);
+    const owner = entries.length === 1 ? lockOwner(lock, entries[0], startedAt) : null;
+    if (owner?.state !== 'exited' && owner?.state !== 'reused') return false;
     unlinkSync(join(lock, entries[0]));
     rmdirSync(lock);
     return true;
@@ -117,7 +201,13 @@ function recoverAbandonedLock(lock) {
   }
 }
 
-function acquire(root, name) {
+function acquire(root, name, startedAt = processStartedAt) {
+  // Asking costs a system call on Windows, so each process number is asked once.
+  const asked = new Map();
+  const whenStarted = (pid) => {
+    if (!asked.has(pid)) asked.set(pid, startedAt(pid));
+    return asked.get(pid);
+  };
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const lock = join(root, `.${name}.lock`);
   const stage = `${lock}.${randomUUID()}`;
@@ -128,10 +218,11 @@ function acquire(root, name) {
       renameSync(stage, lock);
     } catch (error) {
       if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(error?.code)) throw error;
+      const busy = () => fail('IAM_CLI_REGISTRATION_BUSY', lockStatus(lock, whenStarted));
       try {
-        if (!recoverAbandonedLock(lock)) fail('IAM_CLI_REGISTRATION_BUSY');
+        if (!recoverAbandonedLock(lock, whenStarted)) busy();
         renameSync(stage, lock);
-      } catch { fail('IAM_CLI_REGISTRATION_BUSY'); }
+      } catch { busy(); }
     }
   } finally {
     rmSync(stage, { recursive: true, force: true });
@@ -142,8 +233,8 @@ function acquire(root, name) {
   };
 }
 
-function withLock(root, name, action) {
-  const release = acquire(root, name);
+function withLock(root, name, action, startedAt = processStartedAt) {
+  const release = acquire(root, name, startedAt);
   try { return action(); } finally { release(); }
 }
 
@@ -225,12 +316,12 @@ function withdraw(root, session, requestedDir, { keepRegistryRecord = false } = 
 }
 
 /** Withdraw only the selected target before profile writes. The returned lease spans the install. */
-export function beginCliUpdate({ session, profileDir, env, home = homedir() }) {
+export function beginCliUpdate({ session, profileDir, env, home = homedir(), startedAt = processStartedAt }) {
   assertSession({ session, profileDir });
   const { root } = cliLayout(env, home);
-  const release = acquire(root, session);
+  const release = acquire(root, session, startedAt);
   try {
-    withLock(root, 'registry', () => withdraw(root, session, profileDir));
+    withLock(root, 'registry', () => withdraw(root, session, profileDir), startedAt);
     return release;
   } catch (error) {
     release();
@@ -527,7 +618,7 @@ function checkedNode(node) {
   return realpathSync(node);
 }
 
-function publishRegistration(root, profile, evidence) {
+function publishRegistration(root, profile, evidence, startedAt = processStartedAt) {
   const { session, profileDir } = profile;
   const registration = { ...profile, ...evidence };
   const path = registrationPath(root, session);
@@ -539,7 +630,7 @@ function publishRegistration(root, profile, evidence) {
   if (typeof current?.installId === 'string' && current.installId.trim() !== '' && !current.installId.includes('\0')
       && localBytes !== null && currentBytes.equals(localBytes)
       && Object.entries(registration).every(([key, value]) => current[key] === value)) {
-    recoverAbandonedLock(join(root, '.registry.lock'));
+    recoverAbandonedLock(join(root, '.registry.lock'), startedAt);
     return;
   }
   const contents = json({ ...registration, installId: randomUUID() });
@@ -549,7 +640,7 @@ function publishRegistration(root, profile, evidence) {
     const expected = pinRegistrationRoot(path, currentBytes, current, profile);
     publish(marker, contents, 0o600, localBytes);
     publish(path, contents, 0o600, expected);
-  });
+  }, startedAt);
 }
 
 /**
@@ -580,10 +671,10 @@ function judgedLoginPath({ loginPath, env, loginPathVerified }) {
 }
 
 /** Publish a target only after the employee manifest and installed entry match the install record. */
-export function registerCli({ assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, editPath = editWindowsPath }) {
+export function registerCli({ assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, editPath = editWindowsPath, startedAt = processStartedAt }) {
   assertSession({ session, profileDir });
   const { root, bin, commandPath } = cliLayout(env, home);
-  const release = leaseHeld ? () => {} : acquire(root, session);
+  const release = leaseHeld ? () => {} : acquire(root, session, startedAt);
   try {
     const profile = registrationProfile(session, profileDir);
     if (profile.profileRootIdentity === undefined) fail('IAM_CLI_TARGET_INCOMPATIBLE');
@@ -630,7 +721,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
         if (staged === null) verifyLauncher(commandPath);
         publishRegistration(root, profile, {
           node: runtime, entrySha256: asset.entrySha256, installRecordSha256: digest(installed),
-        });
+        }, startedAt);
 
         const binary = {
           sha256: retained ? installedHash : asset.sha256,
@@ -660,15 +751,15 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
       } finally {
         if (staged !== null) rmSync(staged, { force: true });
       }
-    });
+    }, startedAt);
   } finally { release(); }
 }
 
 /** Remove only this installation's registration and clean shared owned files after the last target. */
-export function unregisterCli({ session, profileDir, env, home = homedir(), expectedNode, editPath = editWindowsPath }) {
+export function unregisterCli({ session, profileDir, env, home = homedir(), expectedNode, editPath = editWindowsPath, startedAt = processStartedAt }) {
   assertSession({ session, profileDir });
   const { root, bin, commandPath } = cliLayout(env, home);
-  const release = acquire(root, session);
+  const release = acquire(root, session, startedAt);
   try {
     return withLock(root, 'launcher', () => {
       if (expectedNode !== undefined) {
@@ -680,7 +771,7 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
       const last = !Object.keys(PROFILE_NAMES).some((name) => name !== session && read(registrationPath(root, name)) !== null);
       // Both copies are required to launch. Keep the last registry record as
       // proof of ownership for the same uninstaller until cleanup succeeds.
-      withLock(root, 'registry', () => withdraw(root, session, profileDir, { keepRegistryRecord: last }));
+      withLock(root, 'registry', () => withdraw(root, session, profileDir, { keepRegistryRecord: last }), startedAt);
       if (!last) return true;
       const ownerPath = join(root, 'launcher.json');
       const owner = objectOf(read(ownerPath));
@@ -695,8 +786,8 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
         }
         rmSync(ownerPath);
       }
-      withLock(root, 'registry', () => withdraw(root, session, profileDir));
+      withLock(root, 'registry', () => withdraw(root, session, profileDir), startedAt);
       return true;
-    });
+    }, startedAt);
   } finally { release(); }
 }
