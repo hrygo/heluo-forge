@@ -405,6 +405,9 @@ test('attachment-stage: downloads .doc (OLE2 flag), enforces maxBytes, rejects i
 
   const stageParent = mkdtempSync(join(os.tmpdir(), 'wb-att-stage-'));
   const stageDir = join(stageParent, 'stage');
+  mkdirSync(stageDir, { recursive: true });
+  const siblingFile = join(stageDir, 'sibling.txt');
+  writeFileSync(siblingFile, 'keep-me');
   t.after(() => rmSync(stageParent, { recursive: true, force: true }));
 
   const runtime = createSessionRuntime({
@@ -425,7 +428,12 @@ test('attachment-stage: downloads .doc (OLE2 flag), enforces maxBytes, rejects i
   assert.equal(dl.ok, true);
   assert.equal(dl.needsDocConvert, true);
   assert.equal(dl.fileName, '方案V1.0.doc');
-  assert.ok(resolve(dl.localPath).startsWith(resolve(stageDir)));
+  const runPrefix = join(resolve(stageDir), 'run-');
+  assert.equal(resolve(dl.localPath).startsWith(runPrefix), true, '附件必须落盘在 stageRootDir 下独占 run-* 子目录');
+  const runSubDir = join(
+    resolve(stageDir),
+    resolve(dl.localPath).slice(resolve(stageDir).length + 1).split(/[\\/]/u)[0],
+  );
   assert.equal(existsSync(dl.localPath), true);
   assert.equal(readFileSync(dl.localPath).length, ole2.length);
 
@@ -443,7 +451,10 @@ test('attachment-stage: downloads .doc (OLE2 flag), enforces maxBytes, rejects i
   );
 
   runtime.dispose();
-  assert.equal(existsSync(stageDir), false);
+  assert.equal(existsSync(dl.localPath), false);
+  assert.equal(existsSync(runSubDir), false, 'run-* 临时子目录应在 dispose 时被清理');
+  assert.equal(existsSync(stageDir), true, '共享 stageRootDir 本体不得被误删');
+  assert.equal(existsSync(siblingFile), true, 'stageRootDir 内兄弟文件不得被误删');
 });
 
 test('template-store: uses cached-shell by default without entity 137/downloadDoc, supports forceRefresh online fetch and local-preset', async (t) => {

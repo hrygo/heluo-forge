@@ -54,7 +54,7 @@ function normalizeSingleLine(raw, maxLen, fieldLabel) {
  */
 export function createDeliverableRegistry({
   runtime,
-  allowedRoots = null,
+  allowedRoots = [],
   fsOps = null,
   logger,
 }) {

@@ -267,28 +267,102 @@ function buildGridCellXml({
   return `<w:tc><w:tcPr>${tcPrParts.join('')}</w:tcPr>${pXmls.join('')}</w:tc>`;
 }
 
-function buildCustomRunPropsFromBase(baseRPrXml, { bold = false, color = '' } = {}) {
-  let inner = String(baseRPrXml ?? '')
+const CT_RPR_ORDER = new Map([
+  'rStyle',
+  'rFonts',
+  'b',
+  'bCs',
+  'i',
+  'iCs',
+  'caps',
+  'smallCaps',
+  'strike',
+  'dstrike',
+  'outline',
+  'shadow',
+  'emboss',
+  'imprint',
+  'noProof',
+  'snapToGrid',
+  'vanish',
+  'webHidden',
+  'color',
+  'spacing',
+  'w',
+  'kern',
+  'position',
+  'sz',
+  'szCs',
+  'highlight',
+  'u',
+  'effect',
+  'bdr',
+  'shd',
+  'fitText',
+  'vertAlign',
+  'rtl',
+  'cs',
+  'em',
+  'lang',
+  'eastAsianLayout',
+  'specVanish',
+  'oMath',
+  'rPrChange',
+].map((tag, idx) => [tag, idx]));
+
+export function buildCustomRunPropsFromBase(baseRPrXml, { bold = false, color = '' } = {}) {
+  const inner = String(baseRPrXml ?? '')
     .replace(/^<w:rPr\b[^>]*>/u, '')
     .replace(/<\/w:rPr>$/u, '');
+  const childRe = /<w:([A-Za-z0-9_]+)\b(?:[^"'>]|"[^"]*"|'[^']*')*\/>|<w:([A-Za-z0-9_]+)\b(?:[^"'>]|"[^"]*"|'[^']*')*>[\s\S]*?<\/w:\2>/gu;
+  const items = [];
   let rFontsXml = '';
-  inner = inner.replace(/<w:rFonts\b[^>]*\/>/gu, (m) => {
-    if (!rFontsXml) rFontsXml = m;
-    return '';
+  let hasSz = false;
+  let seq = 0;
+  let m;
+  while ((m = childRe.exec(inner)) !== null) {
+    const tag = m[1] || m[2];
+    const xml = m[0];
+    if (tag === 'rFonts') {
+      if (!rFontsXml) rFontsXml = xml;
+      continue;
+    }
+    if (tag === 'b' || tag === 'bCs' || tag === 'color') {
+      continue;
+    }
+    if (tag === 'sz') {
+      hasSz = true;
+    }
+    items.push({ tag, xml, seq: seq++ });
+  }
+
+  items.push({
+    tag: 'rFonts',
+    xml: rFontsXml || '<w:rFonts w:ascii="仿宋" w:eastAsia="仿宋" w:hAnsi="仿宋" w:cs="仿宋"/>',
+    seq: seq++,
   });
-  if (!rFontsXml) {
-    rFontsXml = '<w:rFonts w:ascii="仿宋" w:eastAsia="仿宋" w:hAnsi="仿宋" w:cs="仿宋"/>';
+  if (bold) {
+    items.push({ tag: 'b', xml: '<w:b/>', seq: seq++ });
+    items.push({ tag: 'bCs', xml: '<w:bCs/>', seq: seq++ });
   }
-  inner = inner
-    .replace(/<w:color\b[^>]*\/>/gu, '')
-    .replace(/<w:b\b[^>]*\/>/gu, '')
-    .replace(/<w:bCs\b[^>]*\/>/gu, '');
-  if (!inner.includes('<w:sz')) {
-    inner += '<w:sz w:val="21"/><w:szCs w:val="21"/>';
+  if (color) {
+    items.push({ tag: 'color', xml: `<w:color w:val="${escapeXml(color)}"/>`, seq: seq++ });
   }
-  // OOXML CT_RPr schema 顺序：rFonts -> b/bCs -> color -> sz/szCs 等
-  const stylePrefix = `${bold ? '<w:b/><w:bCs/>' : ''}${color ? `<w:color w:val="${escapeXml(color)}"/>` : ''}`;
-  return `<w:rPr>${rFontsXml}${stylePrefix}${inner}</w:rPr>`;
+  if (!hasSz) {
+    items.push({ tag: 'sz', xml: '<w:sz w:val="21"/>', seq: seq++ });
+    items.push({ tag: 'szCs', xml: '<w:szCs w:val="21"/>', seq: seq++ });
+  }
+
+  const fallbackRank = (CT_RPR_ORDER.get('rPrChange') ?? 40) - 0.5;
+  items.sort((a, b) => {
+    const rankA = CT_RPR_ORDER.has(a.tag) ? CT_RPR_ORDER.get(a.tag) : fallbackRank;
+    const rankB = CT_RPR_ORDER.has(b.tag) ? CT_RPR_ORDER.get(b.tag) : fallbackRank;
+    if (rankA !== rankB) return rankA - rankB;
+    return a.seq - b.seq;
+  });
+
+  // OOXML CT_RPr schema sequence 严格排序输出
+  return `<w:rPr>${items.map((it) => it.xml).join('')}</w:rPr>`;
 }
 
 function computeTableColWidths(colCount, tableSpec, totalWidth = 8640) {
@@ -1155,7 +1229,7 @@ function buildRichStylesXml() {
 }
 
 function buildFooterXml() {
-  const rPr = '<w:rPr><w:rFonts w:ascii="宋体" w:eastAsia="宋体" w:hAnsi="宋体" w:cs="宋体"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="000000"/></w:rPr>';
+  const rPr = defaultRunPropertiesXml({ font: '宋体', sz: 18, color: '000000' });
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
     + `<w:ftr xmlns:w="${W_NS}"><w:p><w:pPr><w:jc w:val="center"/>${rPr}</w:pPr>`
     + `<w:r>${rPr}<w:t xml:space="preserve">第 </w:t></w:r>`
@@ -2010,7 +2084,7 @@ function replaceCellTextPreservingStyle(cellXml, newText) {
   const rPrMatch = /<w:rPr\b[^>]*>[\s\S]*?<\/w:rPr>/u.exec(firstRPrRaw)?.[0] ?? '';
   const cleanRPr = rPrMatch
     ? buildCustomRunPropsFromBase(rPrMatch, {
-      bold: /<w:b\b/u.test(rPrMatch),
+      bold: /<w:b(?:\s*\/>|\s+w:val="(?:1|true|on)"\s*\/>)/u.test(rPrMatch),
       color: '000000',
     })
     : defaultRunPropertiesXml({ font: '仿宋', sz: 21, color: '000000' });

@@ -429,3 +429,34 @@ test('doc-inspector: 拒绝 .doc、非文档后缀、符号链接、越界路径
     );
   }
 });
+
+test('doc-inspector: cleanupStageDir 纵深守卫确保绝不误删 stageRootDir 本体及兄弟文件', async (t) => {
+  const workDir = mkdtempSync(join(os.tmpdir(), 'wb-inspect-guard-'));
+  const guardedStageRoot = join(workDir, 'shared-stage-root');
+  mkdirSync(guardedStageRoot, { recursive: true });
+  const keepFile = join(guardedStageRoot, 'important-keep.txt');
+  writeFileSync(keepFile, 'do-not-delete', 'utf8');
+  t.after(() => rmSync(workDir, { recursive: true, force: true }));
+
+  const docxPath = join(workDir, 'guard-images.docx');
+  writeFileSync(docxPath, makeDocxWithRichImages({ pngBuf: makePng(4, 4), jpegBuf: makeMinimalJpeg(8, 8) }));
+
+  const guardedRuntime = createSessionRuntime({ baseConfig: { enabled: true, apiBaseUrl: '', authMode: 'iam' } });
+  const guardedInspector = createDocInspector({
+    runtime: guardedRuntime,
+    allowedRoots: [workDir],
+    stageRootDir: guardedStageRoot,
+    fsOps: {
+      // 模拟 mkdtempSync 异常退化返回父目录本体时，cleanupStageDir 仍必须拦截删除
+      mkdtempSync: () => guardedStageRoot,
+    },
+  });
+
+  const inspected = await guardedInspector.inspectDocument({ filePath: docxPath });
+  assert.equal(inspected.ok, true);
+  assert.ok(inspected.extractedImageCount >= 1);
+
+  guardedRuntime.dispose();
+  assert.equal(existsSync(guardedStageRoot), true, 'cleanupStageDir 绝不得删除 stageRootDir 本体');
+  assert.equal(existsSync(keepFile), true, 'cleanupStageDir 绝不得删除 stageRootDir 内既有文件');
+});

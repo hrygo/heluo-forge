@@ -12,6 +12,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import { createDeliverableRegistry, DOCX_MIME } from '../src/domains/requirement/deliverable.mjs';
 import { createDocRenderer } from '../src/domains/requirement/doc-renderer.mjs';
 import {
+  buildCustomRunPropsFromBase,
   buildMinimalDocxBuffer,
   extractTemplateStyleProfile,
   extractZipEntry,
@@ -1207,6 +1208,67 @@ test('P2 评审修复回归：模板壳 customXml 脱敏与 XML/GUID 合法性�
   );
   // 浅底普通单元格保持 000000 默认文字颜色
   assert.match(docXml, /<w:color w:val="000000"\/>[\s\S]*?普通浅底单元格/);
+
+  // 严格按 ECMA-376 CT_RPr schema 顺序重排含 rStyle/i/iCs/noProof/u/lang 等属性的 run 属性
+  const reorderedRPr = buildCustomRunPropsFromBase(
+    '<w:rPr><w:rStyle w:val="Strong"/><w:i/><w:iCs/><w:noProof/><w:u w:val="single"/><w:lang w:eastAsia="zh-CN"/></w:rPr>',
+    { bold: true, color: '1F4E79' },
+  );
+  assert.equal(
+    reorderedRPr,
+    '<w:rPr><w:rStyle w:val="Strong"/><w:rFonts w:ascii="仿宋" w:eastAsia="仿宋" w:hAnsi="仿宋" w:cs="仿宋"/><w:b/><w:bCs/><w:i/><w:iCs/><w:noProof/><w:color w:val="1F4E79"/><w:sz w:val="21"/><w:szCs w:val="21"/><w:u w:val="single"/><w:lang w:eastAsia="zh-CN"/></w:rPr>',
+    'buildCustomRunPropsFromBase 必须严格按 ECMA-376 CT_RPr sequence 输出',
+  );
+
+  // <w:b w:val="0"/> 在 bold:false 时不得保留或误判为加粗
+  const nonBoldWithFalseAttr = buildCustomRunPropsFromBase(
+    '<w:rPr><w:rFonts w:ascii="宋体" w:eastAsia="宋体"/><w:b w:val="0"/><w:sz w:val="21"/></w:rPr>',
+    { bold: false, color: '000000' },
+  );
+  assert.equal(nonBoldWithFalseAttr.includes('<w:b'), false);
+
+  // buildMinimalDocxBuffer 生成的页脚 color 严格位于 sz 之前
+  const richShell = buildMinimalDocxBuffer({
+    title: '页脚顺序测试',
+    toc: true,
+    sections: [{ level: 1, heading: '概述', paragraphs: ['测试'] }],
+  });
+  const footerXml = extractZipEntry(richShell, 'word/footer1.xml')?.toString('utf8') ?? '';
+  assert.match(footerXml, /<w:color w:val="000000"\/><w:sz w:val="18"\/>/, '页脚 color 必须位于 sz 之前');
+
+  // 端到端通过 renderDocxFromTemplate 验证含斜体/样式引用的 bodyRPr 在深底表单元格中的排列顺序
+  const { buffer: richOrderBuf } = renderDocxFromTemplate(
+    baseShell,
+    {
+      title: 'OOXML CT_RPr 端到端顺序验证',
+      sections: [
+        {
+          level: 1,
+          heading: '复杂格式表格',
+          tables: [
+            {
+              headers: ['条目', '说明'],
+              rows: [
+                [{ text: '高亮行', fill: '1F4E79', bold: true }, '普通列'],
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      styleProfileOverride: {
+        ...baseProfile,
+        bodyRPr: '<w:rPr><w:rStyle w:val="Emphasis"/><w:rFonts w:ascii="仿宋" w:eastAsia="仿宋"/><w:i/><w:lang w:eastAsia="zh-CN"/></w:rPr>',
+      },
+    },
+  );
+  const richDocXml = extractZipEntry(richOrderBuf, 'word/document.xml').toString('utf8');
+  assert.match(
+    richDocXml,
+    /<w:shd[^>]*w:fill="1F4E79"[^>]*\/>[\s\S]*?<w:rPr><w:rStyle w:val="Emphasis"\/><w:rFonts[^>]*\/><w:b\/><w:bCs\/><w:i\/><w:color w:val="FFFFFF"\/><w:sz w:val="21"\/><w:szCs w:val="21"\/><w:lang w:eastAsia="zh-CN"\/><\/w:rPr>/,
+    '端到端深底单元格 CT_RPr 元素顺序必须严格遵守 schema sequence',
+  );
 });
 
 test('PR #871 P1/P2 评审回归：deliverable Fail-Closed 白名单、markdownPath 校验与 docRenderer 越界输出拦截', async (t) => {
@@ -1316,4 +1378,23 @@ test('PR #871 P1/P2 评审回归：deliverable Fail-Closed 白名单、markdownP
     (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('outputPath'),
   );
   assert.equal(existsSync(join(outsideDir, 'nested-should-not-create')), false, '越界 outputPath 不得提前创建目录或写入磁盘');
+
+  // 4. Fail-Closed：未配置 allowedRoots 且未配置 defaultOutputDir 时，即使 autoDeliver:false 也拒绝显式 outputPath
+  const strictRenderer = createDocRenderer({
+    runtime,
+    templateStore: tplStore,
+    deliverableRegistry: scopedReg,
+  });
+  const unconfiguredOut = join(outsideDir, 'unconfigured-no-dir', 'deny.docx');
+  await assert.rejects(
+    () => strictRenderer.renderDocument({
+      docTitle: '未配白名单阻断渲染',
+      templateId: 'business-req-v1.6',
+      outputPath: unconfiguredOut,
+      autoDeliver: false,
+      sections: [{ level: 1, heading: '概述', paragraphs: ['测试正文'] }],
+    }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('outputPath'),
+  );
+  assert.equal(existsSync(join(outsideDir, 'unconfigured-no-dir')), false, '未配置白名单时不得创建输出目录或写入磁盘');
 });

@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import os from 'node:os';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { ERROR_CODES, WorkbenchError } from '../../shared/errors.mjs';
+import { normalizeRootCompare } from './path-guard.mjs';
 
 const DEFAULT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
@@ -99,8 +100,10 @@ export function createAttachmentStage({
   function ensureStageDir() {
     if (activeStageDir && existsSync(activeStageDir)) return activeStageDir;
     if (stageRootDir) {
-      mkdirSync(stageRootDir, { recursive: true });
-      activeStageDir = resolve(stageRootDir);
+      const rootResolved = resolve(stageRootDir);
+      mkdirSync(rootResolved, { recursive: true });
+      // 在共享父目录下创建独占 run-* 子目录，确保清理时绝不误删 stageRootDir 内其他内容
+      activeStageDir = resolve(mkdtempSync(join(rootResolved, 'run-')));
     } else {
       activeStageDir = resolve(mkdtempSync(join(os.tmpdir(), 'heluo-wb-att-')));
     }
@@ -111,6 +114,16 @@ export function createAttachmentStage({
     if (!activeStageDir) return;
     const target = activeStageDir;
     activeStageDir = '';
+    if (stageRootDir) {
+      const rootResolved = resolve(stageRootDir);
+      const targetResolved = resolve(target);
+      const rootCmp = normalizeRootCompare(rootResolved);
+      const targetCmp = normalizeRootCompare(targetResolved);
+      const rootPrefix = rootCmp.endsWith(sep) ? rootCmp : `${rootCmp}${sep}`;
+      if (targetCmp === rootCmp || !targetCmp.startsWith(rootPrefix)) {
+        return;
+      }
+    }
     try {
       rmSync(target, { recursive: true, force: true });
     } catch {

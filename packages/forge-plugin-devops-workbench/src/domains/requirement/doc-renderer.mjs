@@ -11,10 +11,14 @@ import { Buffer } from 'node:buffer';
 import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { ERROR_CODES, WorkbenchError } from '../../shared/errors.mjs';
 import { renderDocxFromTemplate } from './ooxml.mjs';
-import { isWithinAllowedRoots, resolveAllowedRoots, resolveRealPathPreservingMissingLeaf } from './path-guard.mjs';
+import {
+  isWithinAllowedRoots,
+  normalizeRootCompare,
+  resolveRealPathPreservingMissingLeaf,
+} from './path-guard.mjs';
 
 const MAX_RENDER_SECTIONS = 250;
 const MAX_ACTIVE_DRAFTS = 12;
@@ -49,7 +53,7 @@ export function createDocRenderer({
   templateStore,
   deliverableRegistry,
   defaultOutputDir = null,
-  allowedRoots = null,
+  allowedRoots = [],
   logger,
 }) {
   /** @type {Set<string>} */
@@ -187,13 +191,15 @@ export function createDocRenderer({
       throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'outputPath 必须以 .docx 结尾');
     }
 
-    // 在建目录或写盘前先校验白名单边界，阻断向越界路径建目录或写文件
-    if (allowedRoots !== null || (Array.isArray(extraRoots) && extraRoots.length > 0)) {
-      const candidateReal = resolveRealPathPreservingMissingLeaf(resolved, realpathSync);
-      const check = isWithinAllowedRoots(candidateReal, allowedRoots, realpathSync, extraRoots);
-      if (!check.ok) {
-        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'outputPath 超出允许输出目录边界');
-      }
+    // 在建目录或写盘前无条件强制校验 Fail-Closed 白名单边界，阻断向越界路径建目录或写文件
+    const effectiveExtraRoots = [
+      ...(Array.isArray(extraRoots) ? extraRoots : []),
+      ...(defaultOutputDir ? [resolve(defaultOutputDir)] : []),
+    ];
+    const candidateReal = resolveRealPathPreservingMissingLeaf(resolved, realpathSync);
+    const check = isWithinAllowedRoots(candidateReal, allowedRoots, realpathSync, effectiveExtraRoots);
+    if (!check.ok) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'outputPath 超出允许输出目录边界');
     }
 
     const parent = dirname(resolved);
@@ -212,12 +218,16 @@ export function createDocRenderer({
       const parentReal = realpathSync(parent);
       if (existsSync(resolved)) {
         const fileReal = realpathSync(resolved);
-        if (!fileReal.toLowerCase().startsWith(parentReal.toLowerCase())) {
+        const parentCmp = normalizeRootCompare(parentReal);
+        const fileCmp = normalizeRootCompare(fileReal);
+        const parentPrefix = parentCmp.endsWith(sep) ? parentCmp : `${parentCmp}${sep}`;
+        if (!fileCmp.startsWith(parentPrefix)) {
           throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'outputPath 存在越界重定向');
         }
       }
     } catch (err) {
       if (err instanceof WorkbenchError) throw err;
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '无法校验 outputPath 真实路径', { cause: err });
     }
 
     return resolved;

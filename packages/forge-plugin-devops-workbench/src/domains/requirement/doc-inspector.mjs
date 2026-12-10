@@ -32,7 +32,7 @@ import {
   readAllZipEntries,
   splitBodyTopLevelNodes,
 } from './ooxml.mjs';
-import { isWithinAllowedRoots } from './path-guard.mjs';
+import { isWithinAllowedRoots, normalizeRootCompare } from './path-guard.mjs';
 
 export const DEFAULT_MAX_INSPECT_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_INSPECT_IMAGES = 24;
@@ -1041,7 +1041,7 @@ function decodePdfImageToBuffer(imgObj, objects) {
  */
 export function createDocInspector({
   runtime,
-  allowedRoots = null,
+  allowedRoots = [],
   stageRootDir = null,
   maxBytes = DEFAULT_MAX_INSPECT_BYTES,
   maxImages = DEFAULT_MAX_INSPECT_IMAGES,
@@ -1078,6 +1078,16 @@ export function createDocInspector({
     if (!activeStageDir) return;
     const target = activeStageDir;
     activeStageDir = '';
+    if (stageRootDir) {
+      const rootResolved = resolve(stageRootDir);
+      const targetResolved = resolve(target);
+      const rootCmp = normalizeRootCompare(rootResolved);
+      const targetCmp = normalizeRootCompare(targetResolved);
+      const rootPrefix = rootCmp.endsWith(sep) ? rootCmp : `${rootCmp}${sep}`;
+      if (targetCmp === rootCmp || !targetCmp.startsWith(rootPrefix)) {
+        return;
+      }
+    }
     try {
       rm(target, { recursive: true, force: true });
     } catch {
