@@ -11,6 +11,13 @@ export const LIGHT_SYMBOL_COLOR = '#0E2A52';
 export const DARK_SYMBOL_COLOR = '#F1F5F9';
 export const MIN_WINDOW_WIDTH = 960;
 export const MIN_WINDOW_HEIGHT = 640;
+/** The strip along the window's top edge that drags, past the system's own resize border. */
+export const TOP_EDGE_HEIGHT = 12;
+/** The room the macOS sidebar leaves above its first row for the traffic lights. */
+export const SIDEBAR_CLEARANCE = 38;
+
+/** How the sidebar's first child is named to the clearance strip that is as wide as it. */
+const SIDEBAR_ANCHOR = '--heluo-sidebar';
 
 /**
  * Window and view background color matching the active light or dark appearance.
@@ -108,7 +115,12 @@ export function contentBounds({ width, height, barHeight = 0, fullscreen = false
  * remain clickable, and the native overlay controls have clean clearance.
  *
  * - macOS: the traffic lights are top-left, over the sidebar's header, which
- *   is given the room below them;
+ *   is given the room below them. That room, and a strip along the window's
+ *   top edge, drag on every page: a page without a `header` has no drag
+ *   region of its own, and only the system sees the clicks in one — that is
+ *   where its double-click lives (the zoom the system settings name, then
+ *   back). Both strips come before the page's content, so a control inside
+ *   them keeps its own `no-drag`;
  * - Windows: DSH's own layout already reserves the top caption row and creates
  *   its drag strip when `data-windows-titlebar` and
  *   `--dsh-windows-titlebar-height` are present on `<html>` (see
@@ -183,11 +195,37 @@ export function chromeInjectionCss({ platform } = {}) {
   if (platform === 'darwin') {
     rules.push(
       // The host slot wrapper uses display: contents; its first child owns the sidebar layout.
+      // It also names the sidebar, for the width of the clearance strip below.
       '[data-slot="sidebar"] > :first-child {',
-      '  padding-top: 38px !important;',
+      `  padding-top: ${SIDEBAR_CLEARANCE}px !important;`,
+      `  anchor-name: ${SIDEBAR_ANCHOR};`,
       '}',
       '[data-slot="sidebar"] [data-window-drag] {',
       '  -webkit-app-region: drag;',
+      '}',
+      // The window's top edge drags whatever the page lays out there. The page never
+      // aims its own hit testing at the strip.
+      'html::before {',
+      '  content: "";',
+      '  position: fixed;',
+      '  inset: 0 0 auto 0;',
+      `  height: ${TOP_EDGE_HEIGHT}px;`,
+      '  -webkit-app-region: drag;',
+      '  pointer-events: none;',
+      '}',
+      // The room left for the traffic lights stands in for the title bar over the
+      // sidebar, so it drags too. Anchor sizing takes no part in the page's layout and
+      // follows a collapsed sidebar; with no box to measure, the width is invalid and
+      // the strip is nothing.
+      'body::before {',
+      '  content: "";',
+      '  position: fixed;',
+      '  top: 0;',
+      '  left: 0;',
+      `  width: anchor-size(${SIDEBAR_ANCHOR} width);`,
+      `  height: ${SIDEBAR_CLEARANCE}px;`,
+      '  -webkit-app-region: drag;',
+      '  pointer-events: none;',
       '}',
     );
   }

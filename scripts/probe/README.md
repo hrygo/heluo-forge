@@ -174,7 +174,7 @@ node scripts/probe/run-primary-runtime-probe.mjs --app <已打包 .app> --bundle
 services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-chrome-probe.mjs
 ```
 
-须用 Electron 启动（用 `node` 启动将返回退出码 `2`），无需员工包与 `dsh`。核验首启页可见性、无系统标题栏与顶部拖拽、原生窗口控制按钮避让（macOS 侧栏上内边距 38px / Windows 顶栏 ≥138px）、关窗隐藏、托盘恢复/打开日志/无确认退出，以及事件日志脱敏无令牌。设计矩阵见[桌面壳详细设计 §10](../../docs/design/services/desktop-shell.md#10-测试矩阵)。
+须用 Electron 启动（用 `node` 启动将返回退出码 `2`），无需员工包与 `dsh`。核验首启页可见性、无系统标题栏与顶部拖拽、原生窗口控制按钮避让（macOS 侧栏上内边距 38px / Windows 顶栏 ≥138px）、关窗隐藏、托盘恢复/打开日志/无确认退出，以及事件日志脱敏无令牌。macOS 上进程获辅助功能信任时，另以系统鼠标事件双击窗口顶边拖拽带与侧栏避让区，核验窗口缩放并回到原尺寸、拖拽带以下的双击仍到达页面，并单击两条拖拽带里的按钮，核验控件照常可点；信任只询问不弹窗，未获信任时这 7 项标为未询问，退出码不受影响。设计矩阵见[桌面壳详细设计 §10](../../docs/design/services/desktop-shell.md#10-测试矩阵)。
 
 ---
 

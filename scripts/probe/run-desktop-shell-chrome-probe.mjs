@@ -9,14 +9,21 @@
  * It needs no employee package and no dsh. A synthetic package is verified by the shell's own
  * rules, the installer is a stand-in, and the web profile is a loopback page served by a child
  * of this process. What is real is everything this probe is about: the window the system draws,
- * the controls it overlays, what the injected CSS does to a page, closing, the tray, quitting,
- * and the log file that comes out of it. Each fact is read from the main process, never from a
- * stand-in.
+ * the controls it overlays, what the injected CSS does to a page, what the system's own mouse
+ * does to it, closing, the tray, quitting, and the log file that comes out of it. Each fact is
+ * read from the main process, never from a stand-in.
  *
  * The exit code is 0 when every fact holds, 1 when one does not, and 2 when the probe did not
  * get as far as asking. A window is shown for a few seconds, and a tray item with it. Nothing of
  * the user's is touched: the user data, the profile and the package live in one temporary
  * directory, removed when every fact holds.
+ *
+ * The clicks are the system mouse's own, posted into the event stream of macOS, which takes
+ * them only from a process it trusts for Accessibility. Trust is asked for without a prompt,
+ * since a prompt would hold the probe until someone answered: without it those facts are
+ * skipped, and said so, and the exit code is left to the facts that were asked. With it the
+ * window is brought to the front, the pointer double-clicks three points of it and clicks a
+ * button inside each strip, and goes back to where it was.
  *
  * Nothing here awaits the app's readiness at the top level: an ES module that is still being
  * evaluated holds the `ready` event back, so the two would wait for each other for good.
@@ -46,7 +53,7 @@ const load = async (specifier) => {
     stop(`could not load ${specifier}: ${error?.message ?? error}`);
   }
 };
-const [{ createHash, randomUUID }, { spawn }, { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync },
+const [{ createHash, randomUUID }, { spawn, spawnSync }, { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync },
   { tmpdir }, { dirname, join }, { fileURLToPath }] = await Promise.all([
   'node:crypto', 'node:child_process', 'node:fs', 'node:os', 'node:path', 'node:url',
 ].map(load));
@@ -55,7 +62,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repository = join(here, '..', '..');
 const shell = (path) => join(repository, 'services', 'forge-desktop', path);
 const [{ EMPLOYEE_PACKAGE_SCHEMA, locateEnterpriseAssets }, { createShellLog, shellLogDirectory }, { createRuntime },
-  { startShell }, { OVERLAY_HEIGHT }] = await Promise.all([
+  { startShell }, { OVERLAY_HEIGHT, SIDEBAR_CLEARANCE, TOP_EDGE_HEIGHT }] = await Promise.all([
   'src/first-run.mjs', 'src/log.mjs', 'src/runtime.mjs', 'src/shell.mjs', 'src/window-chrome.mjs',
 ].map((path) => load(shell(path))));
 
@@ -72,10 +79,16 @@ mkdirSync(userData, { recursive: true, mode: 0o700 });
 electron.app.setPath('userData', userData);
 
 const facts = [];
+const skipped = [];
 const check = (name, holds, detail) => {
   facts.push({ name, holds: Boolean(holds), detail });
   const said = detail === undefined ? '' : `: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`;
   process.stdout.write(`${holds ? 'ok  ' : 'FAIL'} ${name}${said}\n`);
+};
+/** A fact this run had no way of asking. It is not held, and it is not failed: it is named. */
+const skip = (name, reason) => {
+  skipped.push(name);
+  process.stdout.write(`SKIP ${name}: ${reason}\n`);
 };
 const leave = (code, reason) => {
   clearTimeout(watchdog);
@@ -175,24 +188,41 @@ function employeePackage() {
   return assets;
 }
 
-/** A page shaped like the web client's: a sidebar header under the macOS traffic lights, and a top bar that ends where the Windows caption buttons begin. */
+/**
+ * A page shaped like the web client's: a sidebar header under the macOS traffic lights, a
+ * column with no header of its own, and a top bar that ends where the Windows caption buttons
+ * begin. A button sits inside each strip the shell drags with, and the page keeps the ids of
+ * what it is clicked on.
+ */
 const PAGE = `<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><title>probe workspace</title>
 <style>
   html, body { margin: 0; height: 100%; font: 14px system-ui; color: #0e2a52; background: #f4f8fc; }
   #app { display: flex; height: 100vh; }
   [data-slot="sidebar"] { display: contents; }
-  #sidebar { box-sizing: border-box; width: 220px; border-right: 1px solid #c9d6e3; }
+  #sidebar { position: relative; box-sizing: border-box; width: 220px; border-right: 1px solid #c9d6e3; }
   #sidebar > :first-child { display: flex; flex-direction: column; }
+  #plain { position: relative; box-sizing: border-box; width: 160px; border-right: 1px solid #c9d6e3; }
   main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   header.topbar { box-sizing: border-box; height: 40px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; border-bottom: 1px solid #c9d6e3; }
   button { font: inherit; }
+  #in-clearance { position: absolute; left: 120px; top: 12px; width: 64px; height: 22px; }
+  #in-edge { position: absolute; left: 5px; top: 0; width: 50px; height: 11px; }
 </style>
 <div id="app">
-  <div data-slot="sidebar"><div id="sidebar"><div><button id="first">新建会话</button></div></div></div>
+  <div data-slot="sidebar"><div id="sidebar"><div><button id="first">新建会话</button></div><button id="in-clearance">避让</button></div></div>
+  <section id="plain"><button id="in-edge">边</button><div>最近</div></section>
   <main><header class="topbar" id="topbar"><button id="share">分享</button><button id="more">更多</button></header><div>工作区</div></main>
 </div>
-<script>console.error('probe renderer error marker');</script>
+<script>
+  // What the page itself is told of its mouse: a double-click never reaches it from inside a
+  // drag region, and a control inside one keeps its own clicks.
+  window.probeDoubleClicks = [];
+  addEventListener('dblclick', (event) => window.probeDoubleClicks.push([event.clientX, event.clientY]));
+  window.probeClicks = [];
+  addEventListener('click', (event) => window.probeClicks.push(event.target.id));
+  console.error('probe renderer error marker');
+</script>
 </html>`;
 
 /** The web profile as the shell's entry starts one: this binary as Node, announcing its address, its pipes read by the runtime. */
@@ -272,6 +302,46 @@ function electronInterface() {
     },
   };
 }
+
+/**
+ * Clicks of the system mouse at a point of the screen, and the pointer back where it was.
+ * They are posted into the event stream every mouse goes through, so the window, the drag
+ * regions, the page and the traffic lights each take their own.
+ */
+const MOUSE_CLICKS = [
+  "ObjC.import('CoreGraphics');",
+  "ObjC.import('ApplicationServices');",
+  'function run(argv) {',
+  '  if (!$.AXIsProcessTrusted()) return "not trusted";',
+  '  const x = Number(argv[0]);',
+  '  const y = Number(argv[1]);',
+  '  const home = $.CGEventGetLocation($.CGEventCreate($()));',
+  '  const post = (type, px, py, count) => {',
+  '    const event = $.CGEventCreateMouseEvent($(), type, { x: px, y: py }, $.kCGMouseButtonLeft);',
+  '    if (count) $.CGEventSetIntegerValueField(event, $.kCGMouseEventClickState, count);',
+  '    $.CGEventPost($.kCGHIDEventTap, event);',
+  '  };',
+  '  post($.kCGEventMouseMoved, x, y, 0);',
+  '  delay(0.25);',
+  '  for (let count = 1; count <= Number(argv[2]); count++) {',
+  '    post($.kCGEventLeftMouseDown, x, y, count);',
+  '    delay(0.06);',
+  '    post($.kCGEventLeftMouseUp, x, y, count);',
+  '    delay(0.12);',
+  '  }',
+  '  delay(0.25);',
+  '  post($.kCGEventMouseMoved, home.x, home.y, 0);',
+  '  return "posted";',
+  '}',
+].join('\n');
+const through = (command, args) => spawnSync(command, args, { encoding: 'utf8', timeout: 15_000 });
+/** Whether macOS takes posted mouse events from this process. */
+const systemMouseTrusted = () => through('osascript', ['-l', 'JavaScript', '-e', 'ObjC.import("ApplicationServices"); $.AXIsProcessTrusted()']).stdout.trim() === 'true';
+/** What the system is set to do on a double-click of a title bar; what it does when nothing is set is to zoom. */
+const titleBarDoubleClickAction = () => {
+  const read = through('defaults', ['read', '-g', 'AppleActionOnDoubleClick']);
+  return read.status === 0 ? read.stdout.trim().replace(/^"|"$/g, '') : 'Maximize';
+};
 
 /** What the page says about itself once the shell's CSS is in it. */
 const MEASURE = `(() => {
@@ -384,6 +454,90 @@ async function run() {
     check('system-frame-needs-no-clearance', page.headerPaddingRight === 0 && page.sidebarPaddingTop === 0, { paddingRight: page.headerPaddingRight, paddingTop: page.sidebarPaddingTop });
   }
 
+  // ---- The strip over the sidebar's room for the traffic lights: as wide as the sidebar, and nothing without one. ----
+  if (platform === 'darwin') {
+    const strip = await workspace.executeJavaScript(`(() => {
+      const sidebar = document.querySelector('[data-slot="sidebar"] > :first-child');
+      if (!sidebar) return null;
+      const of = (pseudo) => { const s = getComputedStyle(document.body, pseudo); return { width: s.width, height: s.height, region: s.getPropertyValue('-webkit-app-region').trim() }; };
+      const shown = of('::before');
+      sidebar.style.display = 'none';
+      const withoutBox = of('::before').width;
+      sidebar.style.display = '';
+      return { ...shown, sidebar: getComputedStyle(sidebar).width, withoutBox };
+    })()`);
+    check('the-clearance-strip-is-as-wide-as-the-sidebar', strip !== null && strip.region === 'drag' && strip.width === strip.sidebar && strip.height === `${SIDEBAR_CLEARANCE}px` && strip.withoutBox === '0px', strip);
+  }
+
+  // ---- The system's own mouse on the top edge: a double-click zooms the window, then is back where it was. ----
+  const SIDEBAR_WIDTH = 220;
+  const PLAIN_WIDTH = 160;
+  // Points of the content: the top edge over the column that has no header of its own, and
+  // the sidebar's room for the traffic lights (clear of them).
+  const topEdge = [SIDEBAR_WIDTH + PLAIN_WIDTH / 2, Math.floor(TOP_EDGE_HEIGHT / 2)];
+  const clearance = [SIDEBAR_WIDTH / 2, 20];
+  // And one below the top edge, where the double-click is the page's own.
+  const belowTheEdge = [SIDEBAR_WIDTH + PLAIN_WIDTH / 2, TOP_EDGE_HEIGHT + 12];
+  // A control inside either strip keeps its own clicks: these are the centers of the two the page puts there.
+  const STILL_CLICKS = [
+    ['a-control-in-the-top-edge-still-clicks', 'in-edge', [SIDEBAR_WIDTH + 30, Math.floor(TOP_EDGE_HEIGHT / 2)]],
+    ['a-control-in-the-sidebar-clearance-still-clicks', 'in-clearance', [152, 23]],
+  ];
+  const ZOOMS_THEN_RESTORES = [
+    ['top-edge-double-click-zooms', 'top-edge-double-click-restores', topEdge],
+    ['sidebar-clearance-double-click-zooms', 'sidebar-clearance-double-click-restores', clearance],
+  ];
+  const KEPT = 'below-the-top-edge-the-page-keeps-its-double-click';
+  const skipClicks = (reason) => {
+    for (const [zooms, restores] of ZOOMS_THEN_RESTORES) {
+      skip(zooms, reason);
+      skip(restores, reason);
+    }
+    for (const [name] of STILL_CLICKS) skip(name, reason);
+    skip(KEPT, reason);
+  };
+  let pointer = false;
+  const action = titleBarDoubleClickAction();
+  if (platform !== 'darwin') skipClicks('only macOS is asked for its system mouse here');
+  else if (!systemMouseTrusted()) skipClicks('macOS does not trust this process for Accessibility');
+  else if (['Minimize', 'None'].includes(action)) skipClicks(`the system is set to ${action} on a double-click of a title bar`);
+  else {
+    electron.app.focus({ steal: true });
+    if (await until(() => window.isFocused(), 5_000)) pointer = true;
+    else skipClicks('the window never took the focus: no click was posted');
+  }
+  if (pointer) {
+    await sleep(500);
+    const normal = window.getBounds();
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    /** How the window stands after the system mouse clicks a point of the content; null when the point was not clicked. */
+    const click = async ([x, y], count) => {
+      const area = window.getContentBounds();
+      // Only inside the window this probe opened, and never where the traffic lights are.
+      if (!window.isVisible() || !window.isFocused() || x < 80 || x >= area.width || y < 0 || y >= area.height) return null;
+      const said = through('osascript', ['-l', 'JavaScript', '-e', MOUSE_CLICKS, String(area.x + x), String(area.y + y), String(count)]).stdout.trim();
+      await sleep(700);
+      const bounds = window.getBounds();
+      return { said, maximized: window.isMaximized(), bounds, same: (other) => same(bounds, other) };
+    };
+    for (const [zooms, restores, at] of ZOOMS_THEN_RESTORES) {
+      const zoomed = await click(at, 2);
+      check(zooms, zoomed?.maximized === true, zoomed);
+      const restored = zoomed?.maximized === true ? await click(at, 2) : null;
+      check(restores, restored?.maximized === false && restored.same(normal), restored);
+      // Whatever came of it, the next point starts from the window as it was opened.
+      if (window.isMaximized()) window.unmaximize();
+    }
+    const kept = await click(belowTheEdge, 2);
+    const told = await workspace.executeJavaScript('window.probeDoubleClicks');
+    check(KEPT, kept?.maximized === false && kept.same(normal) && Array.isArray(told) && told.some((at) => same(at, belowTheEdge)), { ...kept, told });
+    for (const [name, id, at] of STILL_CLICKS) {
+      const clicked = await click(at, 1);
+      const clickedOn = await workspace.executeJavaScript('window.probeClicks');
+      check(name, clicked?.same(normal) && Array.isArray(clickedOn) && clickedOn.includes(id), { clicked, clickedOn });
+    }
+  }
+
   // ---- The log follows what happened, and keeps no address whole. ----
   await until(() => logHas('renderer.console'), 5_000);
   for (const [fragment, name] of [
@@ -430,6 +584,7 @@ async function run() {
 
   const failed = facts.filter((fact) => fact.holds === false).length;
   process.stdout.write(`\n${facts.length - failed}/${facts.length} facts hold on ${platform} (${process.arch}), Electron ${process.versions.electron}.\n`);
+  if (skipped.length > 0) process.stdout.write(`${skipped.length} not asked: ${skipped.join(', ')}.\n`);
   leave(failed === 0 ? 0 : 1);
 }
 
