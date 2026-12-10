@@ -95,7 +95,7 @@ IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[
 | 网关新问询 | [DSH 和应用 Agent 调用 AI 网关补充问询函](collaboration/gateway-confirmation-letter.md) | 先说明定制化 DeepSeek Harness 与应用自动调用两类场景，再按 CONF-GW-09—20 询问是否支持；正文面向网关团队；跨函问题对应与协调放在内部说明 §3.1，回函处置见 §3.2；已发出，2026-10-27 收到解答 v1.2，第二轮待发出 |
 | 仓库结构 | [工程仓库结构与长期迭代设计](<engineering/repository-structure-design.md>) | 目录、模块边界、迁移与私有市场分层；已批准实施，业务能力仍按门禁验证 |
 | 开发约定 | [工程开发与发布约定](<engineering/development-conventions.md>) | 分支、提交、测试分层、版本与发布边界 |
-| 插件规范 | [DSH 插件高阶规范](<engineering/dsh-plugin-conventions.md>) | 插件装载形态、分轴与单写者、准入与失败模型、错误码契约、状态机与单一真源 |
+| 插件规范 | [DSH 插件高阶规范](<engineering/dsh-plugin-conventions.md>) | 插件装载形态、分轴与单写者、准入与失败模型、错误码契约、状态机、单一真源与面向用户的详情页规范 |
 | 逐模块设计 | [设计索引](<design/README.md>) | 各扩展包与独立服务的详细设计状态与路径（含实现与验证入口） |
 | Issue 交付调整方案 | [Issue 交付单元与研发职责调整方案](requirements/issue-delivery-adjustment-proposal.md) | 2026-11-03 用户已最终确认交付模型与四项取舍；基线为唯一范围真源，本文记录决定、落实顺序与 Agent 验证事项；SDD 已于 2026-11-03 全量退役 |
 | 企业协作聊天方案 | [Agent 增强的企业聊天产品方案](requirements/enterprise-collaboration-chat-proposal.md) | 草案；单聊与群聊优先互通企业 IM，个人 Agent 提供私有总结；范围入基线与企业接口待确认 |

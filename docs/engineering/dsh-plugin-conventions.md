@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-003 |
 | 文档名称 | DSH 插件高阶规范 |
-| 版本 | V0.2.0 |
+| 版本 | V0.3.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-10 |
 | 门禁 | 每个新插件准入时对照复核 |
 
 > 编制依据：2026-11-06 核对 `packages/forge-core-iam` 的 `client.js`、`src/service.mjs` 与各轴模块、`model-gate.mjs`、`managed-models.mjs`、`README.md`、设计文档 §7.6/§13.1，以及 `test/client-structure.test.mjs`、`test/service-state-structure.test.mjs` 的守卫实现。规则由单一参照实现提炼，未在第二个插件上验证；未实机运行，也未执行远端 CI。
@@ -42,6 +42,7 @@
 | P7 | 单一真源 | 客户端缓存不得反向回写宿主配置 |
 | P8 | 安全边界不因"可禁用"而放宽 | 开关关闭时门禁仍生效；敏感值不进日志与视图 |
 | P9 | 每条要求都要有一条会失败的判据 | 守卫经变异验证会失败；判据不依赖行号 |
+| P10 | 插件详情页简洁且面向用户 | 随包独立提供中英文详情页，首行匹配本地化标题，不含内部实现、开发命令或越界链接 |
 
 ## 3. 逐条规范
 
@@ -173,6 +174,24 @@
 
 参照：`packages/forge-core-iam/test/service-state-structure.test.mjs`、`client-structure.test.mjs`。
 
+### 3.10 P10 插件详情页简洁且面向用户
+
+要求：
+
+- **独立随包文档**：插件清单在 `locale/zh.json` 与 `locale/en.json` 的 `meta` 中分别声明 `title`、`description` 与 `detail`，且 `meta.detail` 指向随包打入（列在 `package.json` 的 `files` 中）的独立用户向详情文档（推荐 `docs/DETAIL.zh.md` 与 `docs/DETAIL.md`）。**不得将 `meta.detail` 指向面向开发者的 `README.md`**。
+- **受众聚焦终端用户**：详情页直接展示在宿主插件列表中，读者是安装和日常使用插件的终端用户，而非研发或审计人员。用通俗、直接的功能与操作语言说明「它能做什么」和「怎么开始用」。
+- **简洁三段式结构**（参照企业底座 `@heluo/forge-enterprise-bundle` 的包介绍信息）：
+  1. 首行一级标题严格匹配同语言 `meta.title`（`# <meta.title>`），紧接一句话概述核心定位与价值。
+  2. `## 主要功能`（英文 `## Features`）：3 条左右紧凑要点，优先标注用户可见的界面入口（如 `设置 → 企业账号`）与直接收益。
+  3. `## 使用方式`（英文 `## Usage`）：2–3 步编号引导，写清启用后的实际操作路径。
+- **内容克制与边界隔离**：整体篇幅保持在一屏内可读完；**严禁**写入内部实现细节（如 Cordis 服务名、`ctx.provide` 标识、补丁行、色值或动效帧参数、内部架构/目录结构、构建打包与单测命令、历史实机验证流水账），**严禁**包含越出包目录的相对链接（如 `../../../docs/design/...`，随包分发后在用户宿主中必然失效）。开发指南、架构边界与验证记录留在包内 `README.md` 或 `docs/design/`。
+
+反例：将 `meta.detail` 指向包含「目录结构 / 构建与打包 / 自动化验证 / 本地人工调试」的 `README.md`；或在 `DETAIL.zh.md` 中大段描述内部令牌实现、验收日期记录与指向仓库设计文档的失效相对路径。
+
+判据：`tests/plugin-display-metadata.test.mjs` 校验每个含 `locale` 的插件包在 `zh`/`en` 下均随包提供 `meta.detail` 且首行严格匹配 `# ${meta.title}`；评审按本条复核 `meta.detail` 不指向 `README.md`、无越界相对链接且内容简洁面向用户。
+
+参照：`packages/forge-enterprise-bundle/docs/DETAIL.zh.md`、`packages/forge-enterprise-bundle/docs/DETAIL.md`、`packages/forge-enterprise-bundle/locale/zh.json`、`packages/forge-enterprise-bundle/locale/en.json`、`tests/plugin-display-metadata.test.mjs`。
+
 ## 4. 复核清单
 
 评审插件改动时按序核对，任一项为否即为不通过：
@@ -186,12 +205,14 @@
 7. 客户端没有反向回写宿主配置。
 8. 可禁用开关没有放宽门禁。
 9. 结构约束有会失败的守卫，未依赖行号。
+10. 插件中英文详情页独立随包、结构简洁面向用户，无内部实现描述、开发命令或越界链接。
 
 ## 5. 待验证
 
-- 本规范由单一参照实现（forge-iam）提炼；第二个插件接入时应逐条对照，并把不成立或需调整的条目回写本文。
+- 本规范 P1–P9 由单一参照实现（forge-iam）提炼；第二个插件接入时应逐条对照，并把不成立或需调整的条目回写本文。
 - P1 的锚点制度尚未在含大量内联样式的插件外验证。
 - P4 的注入模型依赖宿主提供可注入入口；未提供时需要写明替代判据。
+- P10 以企业底座（`@heluo/forge-enterprise-bundle`）详情页为参照；存量插件详情页完成收口后，可将禁止指向 `README.md` 与禁止包外越界链接补入 `tests/plugin-display-metadata.test.mjs` 自动守卫。
 
 ## 6. 关联文档
 
@@ -199,3 +220,5 @@
 - [工程仓库结构与长期迭代设计](<repository-structure-design.md>)：目录与模块边界。
 - [IAM 接入详细设计](<../design/plugins/forge-iam.md>)：SM1–SM4 状态机与模型启用集合。
 - [IAM 包入口说明](../../packages/forge-core-iam/README.md)：参照实现的当前边界与未验证项。
+- [企业底座中文详情页](../../packages/forge-enterprise-bundle/docs/DETAIL.zh.md) / [英文详情页](../../packages/forge-enterprise-bundle/docs/DETAIL.md)：P10 面向用户详情页的参照样例。
+- [插件展示元数据守卫](../../tests/plugin-display-metadata.test.mjs)：`locale` 标题与详情页随包校验。
