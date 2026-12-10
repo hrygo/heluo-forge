@@ -1,0 +1,306 @@
+# 企业配置端到端方案
+
+## 文档信息
+
+| 项 | 内容 |
+|---|---|
+| 文档编号 | CORP-DSH-ARCH-010 |
+| 文档名称 | 企业配置端到端方案 |
+| 版本 | V0.1 |
+| 文档状态 | 草案 |
+| 密级 | — |
+| 编制 | Agent（代拟） |
+| 负责 | 平台组（代拟） |
+| 审核 | 待定 |
+| 批准 | 待定 |
+| 最后更新 | 2026-12-11 |
+| 门禁 | 修改取值入口、统一配置文件的结构、安装器的预置步骤或底座公布命名空间的方式时对照复核；各环节是否已实现以[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)为准 |
+
+> 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
+>
+> 关联文档：[企业配置声明与读取机制](enterprise-config.md)（统一配置文件的结构、读取次序与防护范围只见该文）、[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（键名、分类与守卫）、[安装期网络区域判定与消费机制](network-zone.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[IAM 接入详细设计](../design/plugins/forge-iam.md)、[桌面壳详细设计](../design/services/desktop-shell.md)、[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)（步骤与验收）。
+
+## 1. 结论
+
+企业配置从录入到终端只有一条路。管理员在 GitHub 的 `release-bundle` 环境里按键名保存取值；发布工作流把它们映射给构建步骤；构建按类别把取值分写进两个载体，随员工包交付；安装器把非密钥的载体复制到 profile，把密钥写进系统凭据库；运行时各扩展从企业底座对象上读自己那一段，密钥按引用从凭据库取。
+
+- 仓库里只有一个声明文件登记键名，不含取值。管理员录入时对照的清单由它输出。
+- 非密钥配置只有一个载体，终端上只有一个读取入口：`forgeEnterpriseBase.<命名空间>`。
+- 密钥不进任何随包分发的明文文件，只存在于系统凭据库。
+- 这条链路里声明、映射块与检查器已实现；统一配置文件、密钥清单与运行时读取按步骤落地，哪一环已落地见 §11。
+
+## 2. 范围与非目标
+
+- 范围
+  - 从管理员录入到终端读取的完整链路：配置、CI、制包、安装、运行。
+  - 现有 50 个发布配置键各自的去向，以及命名空间的划分规则。
+- 非目标
+  - 统一配置文件的字段结构、底座的结构校验与防护范围，见[企业配置声明与读取机制](enterprise-config.md)。
+  - 键名规则、数据分类与守卫，见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。
+  - 实施步骤、验收判据与证据，见[实施方案](../plans/2026-12-10-enterprise-config-single-source.md)。
+  - 随公版交付的独立制包器的退役，见 [#901](https://github.com/hrygo/heluo-forge/issues/901)。
+
+## 3. 角色与总览
+
+| 角色 | 做什么 | 在哪里 |
+|---|---|---|
+| 环境管理员 | 照清单录入、轮换 Secret 与 Variable | GitHub 的 `release-bundle` 环境 |
+| 发布 | 推送版本标签，触发统一构建；保护规则要求时批准部署 | GitHub Actions |
+| 统一构建 | 解析、校验、分流，写出员工包 | `release-bundle` 工作流 |
+| 安装器 | 核对包、复制统一配置文件、预置密钥、探测网络区域 | 员工终端 |
+| 企业底座 | 读 profile 里的统一配置文件，按命名空间公布 | DSH 的 profile |
+| 各扩展 | 读 `forgeEnterpriseBase.<命名空间>`，密钥按引用读凭据库 | DSH 的 profile |
+
+```mermaid
+flowchart LR
+  A["环境管理员"] -->|按键名保存| E["release-bundle 环境"]
+  E -->|映射| W["发布工作流"]
+  D["声明<br/>只有键"] -->|生成映射块| W
+  D -->|report 清单| A
+  W --> B["统一构建"]
+  B --> C["enterprise-config.json"]
+  B --> S["secrets/ 密钥清单"]
+  C -->|安装器复制到 profile 根目录| P["profile 里的统一配置文件"]
+  S -->|安装器写入| K["系统凭据库"]
+  P --> I["IAM"]
+  P --> F["企业底座"]
+  F -->|forgeEnterpriseBase.命名空间| X["扩展"]
+  K -->|按引用| X
+```
+
+## 4. 管理员怎么配置
+
+### 4.1 步骤
+
+1. 在仓库根目录运行 `node scripts/env-contract.mjs report`。它列出每个键的名称、类别、是否必填、取值来源与说明，不含取值。
+2. 打开仓库的 Settings → Environments → `release-bundle`，逐个添加 Secret 或 Variable，名字与键名完全一致。一个键对应一个标量取值。
+3. 只保存清单上“Secret”或“Variable”的键。清单上标“not in CI”的键不映射进工作流，保存了也不会被读取。
+4. 在同一个环境里配置保护规则：必需的审批人，以及允许部署的分支与标签（`v*`）。
+
+### 4.2 填写规则
+
+- 私有配置与密钥存为 Secret，可以公开的存为 Variable。清单已经标明每个键用哪一种；拿不准时用 Secret。
+- 必填的键有三个：`HELUO_IAM_AUTH_MODE`、`HELUO_IAM_CLIENT_ID`（Secret）与 `HELUO_PUBLIC_LICENSE`（Variable）。缺任何一个，构建失败并点名该键。
+- 可选的键不保存就是未配置，不需要占位取值。工作流传入的空字符串按未设置处理。
+- 每个键的含义与填写约束就是清单里它下面那一行，来自声明里的 `description`。
+- Secret 保存后读不回。录入前先确认取值的来源仍在；轮换时直接保存新值。
+
+### 4.3 什么时候生效
+
+- 环境里的取值在下一次出包时生效。已安装的终端不随环境变化，要拿到新取值须重新出包并升级。
+- 构建产物里的回执、清单与日志只出现键名，不出现取值。
+
+## 5. CI 怎么工作
+
+入口只有一个：推送 `v*` 标签，或在这样的标签上手动触发。工作流是仓库里唯一带写权限的那个，检查器对它的触发条件、权限与映射形态都有约束。
+
+| 作业 | 做什么 | 读取的取值 |
+|---|---|---|
+| `employee` | 运行统一构建，产出员工包与归档摘要 | 35 个 Secret、2 个 Variable |
+| `plugin` | 从员工包取出企业插件，作为独立资产挂回草稿 | 下游，读草稿里的员工包 |
+| `desktop-windows` | 暂存 Windows 桌面载荷，取 Pulsar SDK | 2 个小原 Secret |
+| `desktop-mac`、`desktop-linux-x64`、`desktop-linux-arm64` | 构建桌面安装包 | 下游 |
+| `site` | 构建内网下载站包 | 下游 |
+| `verify-draft` | 终检草稿上的每一项资产 | 下游 |
+
+- 八个作业都声明 `environment: release-bundle`，只有进入该环境的作业能读到取值。
+- 构建步骤的 `env:` 块整行映射，写成 `键名: ${{ secrets.键名 }}`。映射 Secret 的行是声明生成的块，不手工编辑；`check:repo` 比对它与声明。
+- 构建步骤只带 `--config-from-env`，不读任何配置文件。仓库里没有发布机，也没有配置文件模板。
+- 环境里出现声明不知道的 `HELUO_` 键时，构建报 `CONFIG_UNKNOWN_KEY`。
+- 构建不在 CI 上核验 Discovery，因为 runner 访问不到企业 IAM；回执记为未核验，首次企业登录时验证。
+
+## 6. 制包怎么处理
+
+### 6.1 解析与校验
+
+统一构建把映射后的环境渲染成 `KEY=VALUE` 文本，按声明解析，再用各插件自己的校验器校验。密钥经声明的 `validate` 校验，空值即失败。有问题的键在第一份制品产出之前就被拒绝，报错只点名键名。
+
+### 6.2 按类别分流
+
+| 类别 | 去向 | 运行时的读取入口 |
+|---|---|---|
+| 密钥 | 凭据库。IAM 客户端密钥沿用带绑定的保留记录域，引用名取自 `clientSecretRef`；其余密钥的引用名为 `<命名空间>_<字段>` | `iam-client-secret-source` 端口，或 `ctx.credentials.resolve(引用)` |
+| 有归属的非密钥 | 统一配置文件的 `config.<命名空间>` | `forgeEnterpriseBase.<命名空间>` |
+| 没有归属的非密钥 | 只供安装器使用，写进统一配置文件的 `install` 段 | 安装器 |
+| 只在出包时用的输入 | 命令行参数，不进终端 | 无 |
+| 终端上用户可改的设置 | 插件的行配置，例如 Gitee 的命令行路径与超时 | `apply(ctx, config)` |
+
+判定顺序：是凭据即为密钥；否则不能进入公开仓库的为私有配置；其余为普通配置。
+
+### 6.3 包内布局
+
+```text
+<员工包>/
+  employee-manifest.json          只记键名与密钥标志，不含取值
+  SHA256SUMS
+  enterprise-config.json          非密钥配置，权限 0600
+  secrets/
+    secrets-delivery.json         密钥清单
+    <命名空间>-<字段>.txt          每个密钥一个加密文件，权限 0600
+  enterprise-plugin/              企业底座与内件
+  engineering-plugin/             研发套件（可选）
+  xiaoyuan-plugin/                小原（可选）
+  installer/                      安装器与各平台启动器
+  INSTALL.md
+```
+
+- `enterprise-config.json` 与 `secrets/` 都列入 `SHA256SUMS`。没有取值的命名空间与子项不写。
+- 出包时自检：每个密钥取值的字节不出现在统一配置文件、任何补丁与 tarball 中。
+- 公版制品保持配置中性，由 `assertNeutralPatch` 校验。
+
+## 7. 安装与首启
+
+安装器是随包交付的单文件脚本，只依赖 Node 的内置模块。命令行的员工直接运行它；桌面壳在首启时用自己的执行器调用同一个模块。
+
+1. 核对员工包：清单、摘要清单与每一个列出的文件。任何一处不符都停止，不写 profile。
+2. 安装企业底座与随包的扩展，校验实际装载的版本。
+3. 核对 `enterprise-config.json` 在 `SHA256SUMS` 里的那一行，再把它复制到 profile 根目录，文件名 `.heluo-enterprise-config.json`，权限 `0600`。
+4. 按密钥清单逐条核对、解密，写入系统凭据库；每条写成功后删除对应的文件。任何一步失败都保留文件并以错误码中止，不留下半完成的状态。
+5. 读统一配置文件 `install` 段的两个网络入口，各探测一次，按应答的一方判定所在网络并写区域记录；再按各扩展声明的适用区域决定装不装。包里没有入口时不做判定。
+6. 写安装记录。
+
+Linux 的 deb 包不内嵌密钥，由管理员在目标机上用预置命令逐条写入，命令格式见[企业配置声明与读取机制](enterprise-config.md) §7.3。
+
+## 8. 终端上怎么用
+
+### 8.1 读取入口
+
+| 使用方 | 读什么 | 怎么读 |
+|---|---|---|
+| 企业底座 | profile 根目录的统一配置文件 | 结构校验后原样公布 `config` 段的每个命名空间，并深冻结 |
+| IAM | 同一份文件的 `config.iam` | 与行配置深合并后交给自己的校验器 |
+| 其他扩展 | `forgeEnterpriseBase.<命名空间>` | 与行配置深合并后交给自己的校验器 |
+| 任何扩展的密钥 | 系统凭据库 | `ctx.credentials.resolve(引用)`；配置里只有引用名 |
+| 桌面壳 | 包内的统一配置文件 | 启动时从校验过的包目录读 `config.desktop` |
+
+合并次序：统一配置文件里的取值先，行配置里显式写出的字段覆盖它。这与现在 profile 级补丁覆盖包内补丁的次序一致。
+
+### 8.2 代码怎么写
+
+扩展从底座对象上读自己那一段，不读环境变量，也不读声明。下面的代码是示意，用来说明读取与合并的次序：
+
+```js
+export const inject = ['profileContext', 'forgeEnterpriseBase'];
+
+export async function apply(ctx, rawConfig = {}) {
+  // 底座公布的命名空间与行配置深合并；行配置里显式写出的字段优先。
+  const merged = mergeDeep(ctx.forgeEnterpriseBase.xiaoyuan ?? {}, rawConfig);
+  const parsed = validateConfig(merged);
+  if (parsed.issues) throw new PluginError('CONFIG_INVALID');
+  // 密钥只按引用读，取值不进配置。
+  const token = await ctx.credentials.resolve('xiaoyuan_dev_pulsar_token');
+}
+```
+
+- 所有扩展都依赖企业底座。底座对象上没有自己那一段时，表示该扩展没有企业配置，按各自的未配置状态处理；不回落到别的来源。
+- 运行时源码不从进程环境读取发布配置键，也不导入声明。`check:repo` 扫描这两点。
+- 使用员工身份的功能照旧经 `forge-iam` 校验，与配置的来源无关。
+
+### 8.3 模拟与测试
+
+- 在开发机上模拟企业环境：在 profile 根目录放一份合成取值的 `.heluo-enterprise-config.json`，并用预置命令把合成密钥写进重定向的凭据库目录（`HELUO_FORGE_STORE_DIRECTORY`）。
+- 测试里拼一份底座对象即可，不需要经过出包：各命名空间就是扩展过去在补丁行里收到的那个对象，字段名与形态不变。
+
+## 9. 现有的键放到哪里
+
+### 9.1 对照表
+
+IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段相同。
+
+| 键 | 统一配置文件里的位置 | 必填 | 说明 |
+|---|---|---|---|
+| `HELUO_IAM_AUTH_MODE` | `config.iam.authMode` | 必填 | 认证模式：confidential（企业目标部署必填）或 public（仅兼容无认证换票与刷新的部署） |
+| `HELUO_IAM_CLIENT_AUTH_METHOD` | `config.iam.clientAuthMethod` | 可选 | 客户端认证方法，confidential 必填，须与 IAM 登记的 token_endpoint_auth_method 一致 |
+| `HELUO_IAM_CLIENT_SECRET_REF` | `config.iam.clientSecretRef` | 可选 | 客户端密钥的凭据引用名，confidential 必填；它不是密钥 |
+| `HELUO_IAM_CLIENT_ID` | `config.iam.clientId` | 必填 | 在 IAM 管理台登记的应用 client_id |
+| `HELUO_IAM_DISCOVERY_URL` | `config.iam.discoveryUrl` | 可选 | OIDC Discovery 文档地址（推荐）；设置后不得再设置 `HELUO_IAM_ISSUER` |
+| `HELUO_IAM_ISSUER` | `config.iam.issuer` | 可选 | 受信任的 issuer；仅在显式端点模式下填写 |
+| `HELUO_IAM_AUTHORIZATION_ENDPOINT` | `config.iam.authorizationEndpoint` | 可选 | 授权端点；显式端点模式必填 |
+| `HELUO_IAM_TOKEN_ENDPOINT` | `config.iam.tokenEndpoint` | 可选 | 令牌端点；显式端点模式必填 |
+| `HELUO_IAM_JWKS_URI` | `config.iam.jwksUri` | 可选 | JWKS 地址；显式端点模式必填 |
+| `HELUO_IAM_SCOPES` | `config.iam.scopes` | 可选 | 授权范围，必须包含 openid；IAM 6.0.3 下填 openid profile |
+| `HELUO_IAM_REVOCATION_ENDPOINT` | `config.iam.revocationEndpoint` | 可选 | 访问令牌撤销端点 |
+| `HELUO_IAM_END_SESSION_ENDPOINT` | `config.iam.endSessionEndpoint` | 可选 | RP 全局登出端点 |
+| `HELUO_IAM_USERINFO_ENDPOINT` | `config.iam.userInfoEndpoint` | 可选 | UserInfo 端点 |
+| `HELUO_IAM_PROFILE_FIELDS` | `config.iam.profileFields` | 可选 | UserInfo 字段映射，如 `workNo=work_no,name=pinyin` |
+| `HELUO_IAM_CALLBACK_ADDRESS` | `config.iam.callbackAddress` | 可选 | 回环监听地址，不接受 localhost |
+| `HELUO_IAM_CALLBACK_PORT` | `config.iam.callbackPort` | 可选 | 回环监听端口，0 为系统动态分配 |
+| `HELUO_IAM_REDIRECT_PATH` | `config.iam.redirectPath` | 可选 | 回调路径，默认 `/iam/callback` |
+| `HELUO_IAM_POST_LOGOUT_REDIRECT_URI` | `config.iam.postLogoutRedirectUri` | 可选 | 登出后的回跳地址 |
+| `HELUO_IAM_MANAGED_MODELS_BASE_URL` | `config.iam.managedModels.baseURL` | 可选 | 企业模型网关的 Base URL，通常以 `/v1` 结尾 |
+| `HELUO_IAM_DEFAULT_PROVIDER` | `config.iam.defaultProvider` | 可选 | 默认模型路由的 Provider ID，配置网关时必填 |
+| `HELUO_IAM_DEFAULT_MODEL` | `config.iam.defaultModel` | 可选 | 默认模型 ID |
+| `HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS` | `config.iam.modelStreamIdleTimeoutMs` | 可选 | 企业受管流的空闲超时毫秒数，缺省 630000 |
+| `HELUO_IAM_MODEL_STREAM_MAX_RETRIES` | `config.iam.modelStreamMaxRetries` | 可选 | 流中断的重试上限，缺省 5 |
+| `HELUO_IAM_GATEWAY_CONSOLE_URL` | `config.iam.gatewayConsoleUrl` | 可选 | 企业网关控制台地址 |
+| `HELUO_IAM_GATEWAY_RESOURCE` | `config.iam.gatewayResource` | 可选 | RFC 8707 resource 参数；IAM 6.0.3 不支持，保持不设 |
+
+其余键的去向：
+
+| 键 | 去向 | 说明 |
+|---|---|---|
+| `HELUO_IAM_ALLOW_INSECURE_HTTP` | `config.iam.allowInsecureClientAuthHttp`，另派生 `config.desktop.iam.allowedHttpOrigin` | 前者只在机密模式下为真；后者是桌面壳放行的唯一明文 HTTP 来源，只在允许且存在 HTTP 端点时出现 |
+| `HELUO_IAM_CLIENT_SECRET` | 凭据库记录 `iam-client-secret/<clientSecretRef>` | 不进统一配置文件；随包以加密文件交付，安装时写入 |
+| `HELUO_DESKTOP_UPDATE_URL` | `config.desktop.update.feedUrl` | 桌面更新源地址 |
+| `HELUO_DESKTOP_UPDATE_CHANNEL` | `config.desktop.update.channel` | 更新通道，缺省 stable |
+| `HELUO_DESKTOP_UPDATE_PUBLIC_KEY` | `config.desktop.update.publicKey` | 更新包签名的 Ed25519 公钥 |
+| `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP` | `config.desktop.update.allowInsecureHttp` | 是否接受内网明文更新源；与 IAM 的同名开关相互独立 |
+| `HELUO_IAM_DISPLAY_NAME` | `config.desktop.presentation.iamDisplayName` | 登录页与工具栏上身份平台的名称 |
+| `HELUO_NETWORK_ZONE_DEV_DOP` | `install.networkZones.dev` | 开发测试网的 DOP 入口，只供安装器探测 |
+| `HELUO_NETWORK_ZONE_OFFICE_DOP` | `install.networkZones.office` | 办公网的 DOP 入口，只供安装器探测 |
+| `HELUO_XIAOYUAN_*` | `config.xiaoyuan.<环境>.<字段>`；两个令牌进凭据库，引用名 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token` | 见 §9.2 |
+| `HELUO_GITEE_*`（5 个） | 不进员工包 | 研发套件保持配置中性；Gitee 主机等在目标 profile 上配置 |
+| `HELUO_NACOS_*`（5 个） | 不进员工包 | 技能管理器独立包的输入，交付方式不变 |
+| `HELUO_PUBLIC_LICENSE`、`HELUO_WITH_ENGINEERING`、`HELUO_COMPANION_NPM_REGISTRY` | 命令行参数 | 构建自身的输入，不进终端 |
+
+### 9.2 需要单独说明的键
+
+- **IAM 客户端密钥**：取值只在环境里。出包后它是一个加密文件加一条绑定信息，绑定 issuer、client ID 与认证方法。安装器解密后用 `client-secret set` 写入凭据库的保留记录域，再删除文件。运行时 IAM 经 `iam-client-secret-source` 端口读取，配置里只有引用名。密钥轮换后，已有会话按失效处理，员工重新登录。
+- **内网 HTTP 开关**：`HELUO_IAM_ALLOW_INSECURE_HTTP` 与 `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP` 是两个独立的开关，分别确认。前者在机密模式下同时允许客户端密钥走明文 HTTP，所以它只用于受控内网。
+- **小原**：每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<环境>`，另有两个全局字段 `defaultEnvironment` 与 `botName`。两个 Pulsar 令牌经密钥清单交付，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token`。未配置任何小原键时员工包不带小原插件；配置了任一个时，两个环境各自的必填键必须齐全。
+- **网络区域**：两个入口只给安装器。底座公布的 `network` 来自安装器写下的探测记录，不是统一配置文件里的取值，机制见[安装期网络区域判定与消费机制](network-zone.md)。
+
+## 10. 命名空间怎么划分
+
+一个命名空间对应一个归属：谁的配置，就以谁命名，并登记在这个归属名下。
+
+| 规则 | 做法 |
+|---|---|
+| 按归属划分 | 声明里每个命名空间写明 `owner`，取值是所属包的包名。键的 `field` 相对该命名空间的配置对象 |
+| 归属是插件的 | 命名空间名取包名去掉作用域与 `forge-`、`plugin-`、`core-` 前缀后的部分：`@heluo/forge-core-iam` 对应 `iam`，`@heluo/forge-plugin-xiaoyuan` 对应 `xiaoyuan` |
+| 归属是桌面壳的 | 桌面壳不进 profile，底座在运行期不读声明，所以桌面壳读的字段单列一个命名空间 `desktop`，按读取方分子段：`update`、`presentation`、`iam` |
+| 没有归属的 | 不单设命名空间。只供安装器使用的放进 `install` 段；只在出包时用的经命令行参数传递 |
+| 一个键只属于一个命名空间 | 键名在全部声明中唯一 |
+| 保留名 | `contractVersion`、`packageName`、`version`、`profile`、`network` 是底座对象自己的字段，命名空间不得使用 |
+| 密钥不占字段 | 密钥的落点是凭据库里的一个引用，引用名以命名空间为前缀：`<命名空间>_<字段>` |
+
+现有的命名空间：
+
+| 命名空间 | 归属 | 键数 | 进不进员工包 |
+|---|---|---|---|
+| `iam` | `@heluo/forge-core-iam` | 28 | 进 |
+| `desktop` | `@heluo/forge-desktop` | 5 | 进，由桌面壳读 |
+| `network` | 无 | 2 | 进，只供安装器 |
+| `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 2（展平后 10） | 可选 |
+| `gitee` | `@heluo/forge-plugin-gitee` | 5 | 不进 |
+| `nacos` | `@heluo/forge-plugin-skills-manager` | 5 | 不进 |
+| `build` | 无 | 3 | 不进，构建自身的输入 |
+
+新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下加键并写明说明，运行 `node scripts/env-contract.mjs write` 与 `report`，再运行 `pnpm check`。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
+
+## 11. 实现状态与未验项
+
+本文描述的是目标链路。其中哪些环节已实现、哪些环节现在仍按旧方式运行，只在[企业配置声明与读取机制](enterprise-config.md#9-实现状态) §9 维护一份；该表“未实现”的环节，在落地之前按它“现状”一列描述的方式运行。
+
+与整条链路有关的验证边界：
+
+- 已有的证据都是仓库内可复跑的离线用例，不表示已与企业环境联调或可在生产使用。
+- 发布工作流没有带这些改动实跑。首次出包时核对回执列出的键名。
+- 目标机的安装、首启与首次企业登录未测，按 `verify-app-regressions` 技能在三个平台取证。
+
+## 12. 待确认
+
+| 问题 | 需要谁回答 | 截止 |
+|---|---|---|
+| 小原展平后的 10 个 Secret 由谁在何时录入 | 项目负责人 | 步骤 5 合入后、首次制包前 |
+| 独立制包器与本机文件入口的退役时点（#901） | 项目负责人 | 另行裁定 |
