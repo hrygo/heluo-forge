@@ -155,7 +155,7 @@ curl --fail --include http://iam.forge.test:5599/jwks
 
 两个请求应返回 HTTP 200。Discovery 的 `issuer` 和各 IAM 端点应使用启动时发布的主机名与端口，JWKS 应包含 RS256 公钥。
 
-下面是制作期配置块，字段说明见[私版打包配置模板](../../../deploy/private-bundle.env.example)；也可由 `--print-config` 按当前端口生成。Discovery 提供 issuer 和 IAM 端点，`public` 模式使用无密钥换票。默认回环模式或改用其他端口时，同步修改 Discovery URL 与网关地址。
+下面是制作期配置块，各键的含义见[企业配置声明](../../../services/forge-desktop/enterprise-config.mjs)中对应键的 `description`（仓库根目录运行 `node scripts/env-contract.mjs report` 可列出全部键）；也可由 `--print-config` 按当前端口生成。Discovery 提供 issuer 和 IAM 端点，`public` 模式使用无密钥换票。默认回环模式或改用其他端口时，同步修改 Discovery URL 与网关地址。
 
 ```dotenv
 HELUO_IAM_AUTH_MODE=public

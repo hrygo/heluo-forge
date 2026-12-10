@@ -4,7 +4,7 @@ import { join, relative, resolve, dirname, sep } from 'node:path';
 
 import { checkBundleClosure } from './bundle-rules.mjs';
 import { CI_SECRET_KEYS, CI_VARIABLE_KEYS, isReleaseSecret, runtimeReadsOfReleaseKeys } from './release-config.mjs';
-import { TEMPLATE_PATH, artifactProblems } from './release-artifacts.mjs';
+import { workflowProblems } from './release-workflow.mjs';
 import { HOST_PATH, SECRETS } from './sensitive-patterns.mjs';
 
 const REQUIRED = [
@@ -322,8 +322,8 @@ export function checkReleaseBundleWorkflow(lines) {
     }
   }
   // The mapped set and the declared set are one set. A declared key without a
-  // mapping could only be set from a release machine, and a mapping without a
-  // declaration has no documented landing place (refused above).
+  // mapping cannot reach the build: the environment is the only entry. A mapping
+  // without a declaration has no documented landing place (refused above).
   for (const name of CI_SECRET_KEYS) {
     if (!mappedSecrets.has(name)) problems.push(`${label} does not map the declared configuration secret ${name}`);
   }
@@ -446,6 +446,8 @@ export function checkRepo(root) {
     }
     if (name === RELEASE_BUNDLE_WORKFLOW) {
       errors.push(...checkReleaseBundleWorkflow(text.replace(/\r$/gm, '').split('\n')));
+      // The mapping blocks are generated from the declaration and must equal what it renders.
+      errors.push(...workflowProblems(text).map((problem) => `repo: ${problem}`));
     } else {
       if (!/^permissions:\s*$/m.test(text) || !/^\s+contents:\s*read\s*$/m.test(text)) {
         errors.push(`repo: ${name} must declare permissions with contents: read`);
@@ -496,17 +498,6 @@ export function checkRepo(root) {
         }
       }
     });
-  }
-
-  // The workflow's mapping blocks and the configuration file template are generated
-  // from the same declaration: each must equal what the declaration renders.
-  const bundleWorkflow = join(root, RELEASE_BUNDLE_WORKFLOW);
-  const configTemplate = join(root, TEMPLATE_PATH);
-  if (existsSync(bundleWorkflow)) {
-    errors.push(...artifactProblems({
-      workflow: readFileSync(bundleWorkflow, 'utf8'),
-      template: existsSync(configTemplate) ? readFileSync(configTemplate, 'utf8') : undefined,
-    }).map((problem) => `repo: ${problem}`));
   }
 
   checkBundleClosure(root, errors);

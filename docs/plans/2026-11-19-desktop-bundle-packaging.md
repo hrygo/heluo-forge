@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.12.12 |
+| 版本 | V0.12.13 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -159,7 +159,7 @@
 
 **公开仓 Environment Secrets 配置清单**：值不写入本计划，由打包人员逐键存为 `release-bundle` 环境的 Environment Secrets，不存仓库级 Secrets。只有进入该环境的作业能读取。进入条件按第 6 项核对。下表预留键位、注入位置与约束。
 
-键名只在统一声明 `services/forge-desktop/enterprise-config.mjs` 登记一次；工作流里的映射块与发布机的配置文件模板由它生成，以 `node scripts/env-contract.mjs report` 的输出为准，规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。下表是阅读用的摘要。
+键名只在统一声明 `services/forge-desktop/enterprise-config.mjs` 登记一次；工作流里的映射块由它生成，管理员以 `node scripts/env-contract.mjs report` 的输出为录入清单，规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。下表是阅读用的摘要。
 
 | 键 | 注入位置 | 约束 |
 |---|---|---|

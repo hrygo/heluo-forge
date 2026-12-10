@@ -28,7 +28,12 @@ name: release-bundle
 # one declaration, `services/forge-desktop/enterprise-config.mjs`: `node
 # scripts/env-contract.mjs write` writes them and `check:repo` refuses a
 # difference in either direction. An optional secret that is not set arrives
-# empty and is skipped. Repository settings:
+# empty and is skipped. The environment is the only place a value comes from:
+# there is no release machine and no configuration file in the repository, and
+# the build step reads the mapped environment alone (`--config-from-env`).
+# `node scripts/env-contract.mjs report` lists every key with its description:
+# it is the checklist an administrator saves the keys against. Repository
+# settings:
 #   - its deployment branches and tags: restrict to the tag pattern `v*`;
 #   - variables: `HELUO_PUBLIC_LICENSE` (the declared license of the build) and
 #     `HELUO_WITH_ENGINEERING` (`true` to add the engineering extension);
