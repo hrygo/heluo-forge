@@ -24,7 +24,7 @@ function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-fo
   const win = process.platform === 'win32';
   const env = win ? { LOCALAPPDATA: home, DSH_HOME: join(home, '.dsh') }
     : { PATH: '/usr/bin:/bin', SHELL: '/bin/bash', DSH_HOME: join(home, '.dsh'), XDG_DATA_HOME: join(home, 'data') };
-  const target = win ? 'win32-x64' : `${process.platform}-${process.arch}`;
+  const target = `${process.platform}-${process.arch}`;
   const file = `installer/cli/${target}/heluo-forge${win ? '.exe' : ''}`;
   const entry = '// synthetic IAM CLI entry\n';
   const assetsRoot = join(home, 'employee assets');
@@ -193,6 +193,19 @@ test('unverified desktop login PATH still installs a working absolute command wi
   assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
   assert.match(read(join(f.home, '.bashrc')), /Heluo Forge CLI/u);
   assert.equal(registerCli(desktop).status, 'registered');
+});
+
+test('a platform without a shipped launcher is refused before anything is registered', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop');
+  // Windows ARM64 is such a platform: its native Node asks for win32-arm64.
+  const other = 'win32-x64';
+  const file = `installer/cli/${other}/heluo-forge.exe`;
+  const manifest = json({ schema: 'heluo-employee-package/1', version: '0.1.0', packages: [{ role: 'enterprise', sha256: tgz }],
+    cli: { protocol: 1, entrySha256: hash('// synthetic IAM CLI entry\n'), binaries: [{ target: other, file, sha256: 'c'.repeat(64) }] } });
+  writeFileSync(join(f.assetsRoot, 'employee-manifest.json'), manifest);
+  assert.throws(() => registerCli(desktop), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
+  assert.equal(existsSync(join(f.registry, 'desktop.json')), false);
 });
 
 test('a replacement failing the version check leaves the registered target and launcher usable', { skip: !posix }, (t) => {

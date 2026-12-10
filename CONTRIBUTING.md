@@ -134,7 +134,7 @@ pnpm check
 - **主检查流（[repository checks](.github/workflows/check.yml)）**：在 PR、`main`/`v*` 推送、合并队列及手动触发时运行。分类作业在检出前拒绝 fork PR；纯白名单文档改动走轻量静态检查，代码/配置改动运行 Ubuntu 24.04 双分片与 Linux/Windows 平台校验（仅授予 `contents: read`，Actions 固定完整提交 SHA，Docker 镜像固定 `sha256` digest）。
 - **可选平台兼容性检查**：
   - macOS：在同仓 PR 添加 `ci:macos` 标签，或手动触发 [check-macos.yml](.github/workflows/check-macos.yml)（新提交复测需重贴标签或手动重跑）。
-  - Windows ARM64 / 银河麒麟（Kylin）：分别从 Actions 手动触发 [check-windows-arm64.yml](.github/workflows/check-windows-arm64.yml) 与 [check-kylin.yml](.github/workflows/check-kylin.yml)（可选 `x64`/`arm64`）。
+  - 银河麒麟（Kylin）：从 Actions 手动触发 [check-kylin.yml](.github/workflows/check-kylin.yml)（可选 `x64`/`arm64`）。Windows 只验证 x64，Windows ARM64 不受支持。
 - **敏感扫描与 Issue 校验（[sensitive-attestation](.github/workflows/sensitive-attestation.yml)）**：以 `pull_request_target` 从目标基线校验 PR 正文 Issue 关联与团队公钥签名。注意独立 `sensitive-attestation-verify` 暂不支持 `merge_group`，启用合并队列前须确保其验证路径就绪。
 - **审查状态标签（[pr-review-labels.yml](.github/workflows/pr-review-labels.yml)）**：日常以 GitHub 原生审查状态为准；需同步展示标签时可从默认分支手动触发。
 - **发版构建（[release-bundle.yml](.github/workflows/release-bundle.yml)）**：在推送 `v*` tag 时与全量检查在同一提交上执行；构建产物需经过对应目标平台实机验收。
