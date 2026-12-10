@@ -1,6 +1,6 @@
 ---
 name: produce-promo-video
-description: 端到端制作小原 Work 系列 16:9 电影级宣传片。覆盖选题与分镜脚本创作、防呆板叙事与去 AI 味质感打磨、Google Vids 电影级空镜提示词生成（人工交接点）、双声线配音与毫秒级音画字幕对齐、Apple Keynote 级本地 UI 精绘、Apple Silicon GPU 加速压制与双母带 QA 验收；不用于纯文字文案润色或非视频类设计任务。
+description: 端到端制作小原 Work 系列 16:9 电影级宣传片。覆盖选题与分镜脚本创作、防呆板叙事与去 AI 味质感打磨、Google Vids 电影级空镜提示词生成（人工交接点）、双声线配音与毫秒级音画字幕对齐、HyperFrames/Pillow 真实桌面 UI 精绘、Apple Silicon GPU 加速压制与双母带 QA 验收；不用于纯文字文案润色或非视频类设计任务。
 ---
 
 # 小原 Work 系列宣传片端到端制作
@@ -33,7 +33,7 @@ description: 端到端制作小原 Work 系列 16:9 电影级宣传片。覆盖�
    - **尾句 Slogan 公式**：尾镜口播**严禁以干念双品牌名收尾**（如“小原 Work，小原 Code”）；统一采用 **「系列前缀 + 子品牌名 + 价值 Slogan」**（如“原启新境，小原 Code，让企业研发更从容。”），留出收束余韵。
 5. **严格划分画面制作分工**：
    - **Google Vids（Omni）负责**：人物实拍感办公场景、3D 空间/晶格/光流/安全护盾等电影级宏观空镜。
-   - **本机 `promo_kit` 负责**：所有中文 UI 界面、代码与终端面板、桌面交互动效、毛玻璃信息卡、数据对比条、官方 Logo 徽章与尾板。
+   - **本机 HyperFrames / `promo_kit` 负责**：所有中文 UI 界面、代码与终端面板、桌面交互动效、毛玻璃信息卡、数据对比条、官方 Logo 徽章与尾板。
 6. **配音台词与音色一致性规范**：纯中文、自然有节奏、每条字幕切片严格控制在 26 字以内；旁白与字幕中将内部平台简称展开为顺畅全称（如 `RMP` → `需求管理平台`、`DOP` → `DevOps`），同时在 TTS 输入稿中对易连读英文缩写做空格断词（如 `P R`、`U A T`），字幕与 UI 保持规范写法（`PR`、`UAT`、`AIHUB`）。**默认采用单一稳定主旁白声线**（如 `Charon`）以保证全片音色高度统一；若确需双声线（如主旁白 + 品牌女声亮相/收尾），**严禁将长稿塞入单次多说话人 TTS 调用**（极易产生音色漂移），必须按声线拆分为独立的单人 TTS 调用（如 `*_male.wav` 与 `*_female.wav`）分别检测静音边界后再按时间轴拼接。
 
 ## 阶段 2：Google Vids 电影级空镜方案（唯一人工交接点）
@@ -52,16 +52,17 @@ description: 端到端制作小原 Work 系列 16:9 电影级宣传片。覆盖�
 python3 scripts/promo-kit/sync_audio_srt.py output/<slug>/project.json
 ```
 
-## 阶段 4：封面与 Apple Keynote 级本地场景精绘
+## 阶段 4：封面与 HyperFrames / Pillow 双引擎场景精绘
 
-在 `output/<slug>/scripts/render_scenes.py` 中直接复用 `scripts/promo-kit/promo_kit/`（`engine.py`、`ui.py`、`sfx.py`、`assets.py`），共享物料路径从 `promo_kit.assets` 读取，严格遵守以下 10 条视觉与合成铁律：
+UI/交互/数据类分镜优先采用 **HyperFrames 混合工作流**（`scripts/promo-kit/hf-template/` + `scripts/promo-kit/render_hf.sh`，内置 `hyperframes check --at-transitions` 门禁），静态封面、尾板叠加或纯像素合成复用 `scripts/promo-kit/promo_kit/`（`engine.py`、`ui.py`、`sfx.py`、`assets.py`）。无论采用哪种引擎，均严格遵守以下 11 条视觉与合成铁律：
 
-- **1:1 真实宿主客户端 UX/UI 还原**：严禁凭空发明通用多 Tab 仪表盘壳子。所有页面分镜必须先对照真实客户端与姊妹片参考帧，1:1 还原 **小原 Work** 桌面端真实结构：居中窗口标题 `小原 Work（XiaoYuan Work）` 与右上 `● 企业 IAM · 零信任在线`、左侧边栏（顶部 `小原 Work +AI` Lockup、`工作会话` 蓝色激活指示、`系统与能力` 入口、底部员工账号栏）、中央对话流（右对齐蓝色用户气泡、流内卡片与底部真实输入栏）以及右侧滑出式功能抽屉（如 `DevOps 工作台`）。
+- **真实桌面端 UI 质感与统一 Design Tokens（HTML 分镜强制红线）**：使用 HTML/CSS 渲染分镜时必须符合真实 **小原 Work** 桌面客户端的交互与视觉质感，严禁粗糙线框或通用多 Tab 仪表盘壳子；全片所有分镜必须共用统一 `styles/tokens.css`（统一壳体尺寸、圆角、语义色板、字体栈与安全区变量）。顶部窗口居中标题仅保留规范主品牌名 `小原 Work`（去除啰嗦双语括号）；企业 IAM / 零信任在线状态有机融合进左下角员工账号卡（`.xy-user-card` + `.xy-iam-inline`），不在右上角悬空漂浮独立状态条；官方 PNG Lockup 挂载前须裁剪多余透明留白并按侧栏内宽 `68%–78%`（约 `204px`）清晰呈现；侧栏与抽屉图标统一使用描边一致的内联 SVG（可配 `.xy-icon-chip`），严禁粗糙纯文本 `</>`；下三分之一（`y=760..960`）信息横幅/胶囊必须使用瓷白磨砂浅色样式（`.xy-lower-banner-light`），严禁深海蓝胶囊与底部深色字幕撞色。
+- **动态 3D/AI 空镜防重叠与垂直安全带分区**：在动态 3D 角色登场或推拉运镜空镜上叠加 UI 胶囊/标题前，必须量测全段（含末段拉近放大）主体最大外接框，严格遵守 1080p 垂直安全带分区：顶部眉标（`y=52..116`）、中央主体禁入区（`y=170..845`）、下缘标语带（`y=870..938`）、字幕安全区（`y=988..1044`），并将底部标语入场延迟至暗场/扫光开场过渡落定之后。
 - **4x 超采样抗锯齿（SSAA 4x）**：Pillow 原生 1x `ImageDraw` 在 1080p 画面中存在肉眼可见圆角与图标锯齿。所有圆角卡片、圆/椭圆、单选框、开关拨钮、矢量微图标、鼠标指针与底部字幕胶囊必须以 4x 分辨率绘制后 `Image.Resampling.LANCZOS` 下采样，并配合 LRU 缓存复用。
 - **圆角蒙版严丝合缝裁剪**：卡片顶部强调色条（`top_bar`）、macOS 窗口顶栏、左侧导航栏与深色资源树严禁直接用普通矩形覆盖圆角容器（会导致色条悬浮错缝或角部溢出）；必须先在独立图层合成内部元素，用 4x AA 圆角蒙版（`ImageChops.multiply` / `putalpha`）严格裁剪，最后再把外框描边画在最顶层。
-- **原生字体与 `isascii()` 零豆腐块硬门禁**：只用 `f_bold` / `f_med` / `f_reg`（原生 macOS PingFang SC）与 `f_mono`（Menlo）；**`Menlo` 不含中文字形，凡代码、终端、日志或 Diff 文本必须按 `line.isascii()` 分流**——仅纯 ASCII 使用 `f_mono`，含中文一律回退 `f_reg` / `f_med`；禁用 Unicode 符号，统一用 4x 矢量微图标或官方无损 PNG。
+- **原生字体与 `isascii()` 零豆腐块硬门禁**：只用 `f_bold` / `f_med` / `f_reg`（原生 macOS PingFang SC）与 `f_mono`（Menlo）；**`Menlo` 不含中文字形，凡代码、终端、日志或 Diff 文本必须按 `line.isascii()` 分流**——仅纯 ASCII 使用 `f_mono`，含中文一律回退 `f_reg` / `f_med`；禁用 Unicode 符号，统一用内联 SVG、4x 矢量微图标或官方无损 PNG。
 - **零抖动**：所有推拉缩放用 `subpixel_zoom()`，所有 Vids 变速用 `smooth_retime_frames()`；禁止对文字密集 UI 使用 FFmpeg `zoompan`。
-- **真毛玻璃与圆角扫光遮罩**：所有半透明浮层用 `draw_frosted_card()`（真实高斯模糊底层像素 + `Image.alpha_composite`），严禁直接在 RGBA 画布上覆写半透明填充；在圆角按钮上叠加扫光时，先用 `ImageChops.multiply` 将扫光 alpha 与 4x 圆角遮罩相乘后再合成，避免边角溢出或变暗。
+- **真毛玻璃与圆角扫光遮罩**：所有半透明浮层用 `draw_frosted_card()`（真实高斯模糊底层像素 + `Image.alpha_composite`）或 CSS `backdrop-filter`，严禁直接在 RGBA 画布上覆写半透明填充；在圆角按钮上叠加扫光时，先用 `ImageChops.multiply` 将扫光 alpha 与 4x 圆角遮罩相乘后再合成，避免边角溢出或变暗。
 - **数学精准居中**：所有胶囊、按钮、标签、CTA 文字必须用 `draw_centered_text()` / `draw_centered_v_text()`。
 - **尾板旧元素预擦除与子品牌高亮**：复用 `scripts/promo-kit/assets/outro-family-16x9.png` 时，必须在缩放前先擦除原图底部旧按钮，在 7 图标序列中精准框选高亮当前子品牌，并将新的 `draw_gradient_pill()` 直接烘焙到底图上从第 0 帧同步缩放，严禁延迟淡入导致切镜闪现旧文字。
 - **微信首帧封面**：调用 `render_cover_leadin()` 生成 `E00_cover_1080p.mp4`（0.40s = 7 帧静止封面 + 5 帧溶入首镜）。
@@ -81,10 +82,10 @@ bash scripts/promo-kit/build_master.sh output/<slug>/project.json
 
 ## 阶段 6：自动化 QA 抽帧验收与交付
 
-`build_master.sh` 会自动执行 `ffprobe` 校验并在 `output/<slug>/assets/qa_frames/` 抽取封面帧及每镜 `+0.2s` 切入帧与中点帧；同时对核心高密度 UI 卡片、顶部强调色条与微图标区域导出 **1:1 局部放大裁剪图** 做微观核验。交付前必须逐项确认：
+`build_master.sh` 会自动执行 `ffprobe` 校验并在 `output/<slug>/assets/qa_frames/` 抽取 **封面帧 + 每镜切入帧（`+0.2s` / `+0.4s`）+ 中点帧 + 退出前帧（`-0.3s`）** 三点时序样本；同时对核心高密度 UI 卡片、顶部强调色条与微图标区域导出 **1:1 局部放大裁剪图** 做微观核验。交付前必须逐项确认：
 
 1. `qa_00_cover.png` 为单视觉中心品牌封面（无重复吉祥物、无多胶囊杂乱堆叠），且 `ffprobe` 确认存在 `attached_pic` 封面流、全轨零错解码（`ffmpeg -v error ... -f null -`）。
-2. 所有 `qa_*_entry_*.png` 切镜瞬间无旧底图闪现、无文字重影；尾板子品牌高亮框四边像素对称。
-3. 页面 UI 分镜 1:1 符合真实小原 Work 桌面端布局；所有主标/子品牌图标无误用、无畸变、无禁用词，且旁白与字幕无内部平台简称残留。
-4. 所有中文（含终端、代码与 Diff 面板）锐利无豆腐块，按钮/胶囊/CTA 严格居中，毛玻璃质感干净通透；1:1 局部放大核查确认圆角卡片、顶部强调色条、窗口边框与微图标严丝合缝且无 1x 锯齿。
-5. 字幕位于底部安全区不遮挡主内容，音画、语义微音效与字幕毫秒级同步，双声线无漂移，双母带时长与技术规格完全一致。
+2. 核对全部分镜的 `entry`、`mid`、`exit（-0.3s）` 三帧：切镜瞬间无旧底图闪现、无文字重影，动态 3D/AI 空镜末段放大后无 UI 胶囊撞击主体；尾板子品牌高亮框四边像素对称。
+3. HTML/本地页面 UI 分镜符合真实小原 Work 桌面端质感（顶栏标题简洁、IAM 状态融合左下角、裁剪 Lockup 比例清晰、内联 SVG 图标无粗糙 `</>`）；所有主标/子品牌图标无误用、无畸变、无禁用词，旁白与字幕无内部平台简称残留。
+4. 所有中文（含终端、代码与 Diff 面板）锐利无豆腐块，按钮/胶囊/CTA 严格居中，毛玻璃质感干净通透，下三分之一信息横幅为瓷白磨砂浅色不与底部字幕撞色；1:1 局部放大核查确认圆角卡片、顶部强调色条、窗口边框与微图标严丝合缝且无 1x 锯齿。
+5. 字幕位于底部安全区（`y=988..1044`）不遮挡主内容，音画、语义微音效与字幕毫秒级同步，双声线无漂移，双母带时长与技术规格完全一致。

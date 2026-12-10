@@ -4,7 +4,7 @@
   data-composition-variables='[
     {"id":"brandName","type":"string","label":"产品/子品牌名称","default":"小原 Work"},
     {"id":"headline","type":"string","label":"主标题","default":"一句话找齐授权依据，核对后再发出"},
-    {"id":"subtitle","type":"string","label":"副标题","default":"企业级智能工作台 · 1:1 宿主交互演示"},
+    {"id":"subtitle","type":"string","label":"副标题","default":"企业级智能工作台 · 真实桌面端交互演示"},
     {"id":"duration","type":"number","label":"分镜时长(秒)","default":6}
   ]'
 >
@@ -22,45 +22,64 @@
         justify-content: center;
         padding-bottom: 36px; /* Keep clear of bottom subtitle safe area y=988..1044 */
       }
+      .nav-section-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--xy-ink-muted);
+        padding: 8px 12px 6px;
+        letter-spacing: 0.02em;
+      }
       .nav-item {
-        padding: 11px 14px;
-        border-radius: 12px;
-        font-size: 16px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: var(--xy-radius-item);
+        font-size: 15px;
         font-weight: 500;
         color: var(--xy-ink-secondary);
-        margin-bottom: 6px;
+        margin-bottom: 4px;
       }
       .nav-item.active {
-        background: rgba(37, 99, 235, 0.12);
+        background: var(--xy-cobalt-soft);
         color: var(--xy-cobalt-deep);
         font-weight: 600;
+        box-shadow: inset 3px 0 0 var(--xy-cobalt);
       }
       .chat-bubble {
-        padding: 20px 26px;
-        border-radius: 18px;
-        background: #f1f5f9;
-        font-size: 28px;
-        line-height: 1.45;
-        color: var(--xy-ink-primary);
-        max-width: 860px;
+        align-self: flex-end;
+        padding: 16px 22px;
+        border-radius: 18px 18px 4px 18px;
+        background: linear-gradient(135deg, #2563eb, #1d4ed8);
+        font-size: 22px;
+        line-height: 1.48;
+        color: #ffffff;
+        max-width: 780px;
+        box-shadow: 0 10px 24px rgba(37, 99, 235, 0.22);
       }
       .response-card {
         margin-top: 20px;
         padding: 24px 28px;
         border-radius: 18px;
         border: 1px solid rgba(37, 99, 235, 0.18);
-        background: linear-gradient(180deg, rgba(239, 246, 255, 0.72), rgba(255, 255, 255, 0.96));
+        background: linear-gradient(180deg, rgba(239, 246, 255, 0.72), rgba(255, 255, 255, 0.98));
       }
       .code-line {
         font-family: var(--xy-font-mono);
-        font-size: 18px;
+        font-size: 17px;
         line-height: 1.65;
         color: #1e293b;
+      }
+      .drawer-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 14px;
       }
       .drawer-card {
         padding: 16px 18px;
         border-radius: 14px;
-        background: #ffffff;
+        background: var(--xy-bg-surface);
         border: 1px solid var(--xy-border-subtle);
         margin-top: 12px;
       }
@@ -79,61 +98,113 @@
     >
       <div class="stage-wrap">
         <div id="app-shell" class="xy-app-shell">
+          <!-- Clean 3-column macOS topbar: concise canonical brand name only -->
           <header class="xy-app-topbar" data-layout-ignore>
             <div class="xy-traffic-lights">
               <span class="xy-traffic-dot" style="background: #ff5f57"></span>
               <span class="xy-traffic-dot" style="background: #febc2e"></span>
               <span class="xy-traffic-dot" style="background: #28c840"></span>
             </div>
-            <div id="topbar-title" style="font-size: 16px; font-weight: 600; color: #0f172a">
-              小原 Work（XiaoYuan Work）
-            </div>
-            <div class="xy-iam-badge">
-              <span class="xy-iam-dot"></span>
-              <span>企业 IAM · 零信任在线</span>
-            </div>
+            <div id="topbar-title" class="xy-topbar-title">小原 Work</div>
+            <div></div>
           </header>
 
           <div class="xy-app-body">
             <aside class="xy-sidebar" data-layout-ignore>
               <div>
-                <div style="font-size: 19px; font-weight: 700; margin-bottom: 18px; color: #0f172a">
-                  <span id="brand-label">小原 Work</span>
-                  <span style="color: var(--xy-cobalt); font-size: 14px; margin-left: 6px">✦AI</span>
+                <!-- Tip: When cloning to output/<slug>/hf/, trim transparent PNG margins into ./assets/lockup-horizontal-light.png -->
+                <div class="xy-brand-lockup-wrap">
+                  <img
+                    class="xy-brand-lockup"
+                    src="../../../docs/assets/branding/cyber-long/primary/lockup-horizontal-light.png"
+                    alt="小原 Work"
+                  />
                 </div>
-                <div class="nav-item active">工作会话</div>
-                <div class="nav-item">系统与能力</div>
+
+                <div class="nav-section-label">工作会话</div>
+                <div class="nav-item active">
+                  <svg class="xy-rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  </svg>
+                  <span>CHG-418 退款幂等</span>
+                </div>
+
+                <div class="nav-section-label" style="margin-top: 12px">系统与能力</div>
+                <div class="nav-item">
+                  <svg class="xy-rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <polyline points="16 18 22 12 16 6" />
+                    <polyline points="8 6 2 12 8 18" />
+                  </svg>
+                  <span>DevOps 工作台</span>
+                </div>
+                <div class="nav-item">
+                  <svg class="xy-rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                    <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                  </svg>
+                  <span>AIHUB 插件市场</span>
+                </div>
               </div>
-              <div style="font-size: 14px; color: var(--xy-ink-muted); padding: 10px 12px; border-top: 1px solid var(--xy-border-subtle)">
-                企业员工账号 · 已授权
+
+              <!-- Employee account card with organically fused IAM online status -->
+              <div class="xy-user-card">
+                <div class="xy-user-avatar">张</div>
+                <div class="xy-user-meta">
+                  <div class="xy-user-name">张明 · 平台研发部</div>
+                  <div class="xy-iam-inline">
+                    <span class="xy-iam-dot"></span>
+                    <span>企业 IAM · 零信任在线</span>
+                  </div>
+                </div>
               </div>
             </aside>
 
             <main class="xy-main-stage">
-              <div>
+              <div style="display: flex; flex-direction: column">
                 <div id="user-msg" class="chat-bubble">
                   整理本周项目变更记录，核对测试与审查结论后生成汇报草稿。
                 </div>
 
                 <div id="ai-card" class="response-card">
-                  <div id="card-headline" style="font-size: 30px; font-weight: 700; color: var(--xy-cobalt-deep); margin-bottom: 10px">
+                  <div id="card-headline" style="font-size: 28px; font-weight: 700; color: var(--xy-cobalt-deep); margin-bottom: 10px">
                     一句话找齐授权依据，核对后再发出
                   </div>
-                  <div id="card-subtitle" style="font-size: 20px; color: var(--xy-ink-secondary); margin-bottom: 14px" data-layout-ignore>
-                    企业级智能工作台 · 1:1 宿主交互演示
+                  <div id="card-subtitle" style="font-size: 19px; color: var(--xy-ink-secondary); margin-bottom: 14px" data-layout-ignore>
+                    企业级智能工作台 · 真实桌面端交互演示
                   </div>
                   <div class="code-line" data-layout-ignore>CHG-418 · 78 tests passed · 逐条标明依据</div>
                 </div>
               </div>
 
-              <div style="display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-radius: 16px; border: 1px solid var(--xy-border-subtle); background: #f8fafc" data-layout-ignore>
+              <div
+                style="
+                  display: flex;
+                  align-items: center;
+                  justify-content: space-between;
+                  padding: 14px 18px;
+                  border-radius: 16px;
+                  border: 1px solid var(--xy-border-subtle);
+                  background: var(--xy-bg-subtle);
+                "
+                data-layout-ignore
+              >
                 <span style="font-size: 16px; color: var(--xy-ink-muted)">输入任务指令，或 @ 授权专家协同处理…</span>
                 <span id="cta-pill" class="xy-gradient-pill" style="font-size: 16px; padding: 10px 24px">核对并确认</span>
               </div>
             </main>
 
             <aside id="right-drawer" class="xy-drawer" data-layout-ignore>
-              <div style="font-size: 17px; font-weight: 700; color: var(--xy-ink-primary)">依据与审查抽屉</div>
+              <div class="drawer-header">
+                <span class="xy-icon-chip">
+                  <svg class="xy-rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <polyline points="16 18 22 12 16 6" />
+                    <polyline points="8 6 2 12 8 18" />
+                  </svg>
+                </span>
+                <div style="font-size: 17px; font-weight: 700; color: var(--xy-ink-primary)">DevOps 工作台</div>
+              </div>
               <div class="drawer-card">
                 <div style="font-size: 15px; font-weight: 600; color: var(--xy-cobalt-deep)">授权邮件 · 依据 01</div>
                 <div style="font-size: 14px; color: var(--xy-ink-secondary); margin-top: 6px">核心模块联调通过，待发送确认。</div>
@@ -153,7 +224,7 @@
       const dur = Number(vars.duration || 6);
       const rootEl = document.getElementById("root");
       rootEl.setAttribute("data-duration", String(dur));
-      if (vars.brandName) document.getElementById("brand-label").textContent = vars.brandName;
+      if (vars.brandName) document.getElementById("topbar-title").textContent = vars.brandName;
       if (vars.headline) document.getElementById("card-headline").textContent = vars.headline;
       if (vars.subtitle) document.getElementById("card-subtitle").textContent = vars.subtitle;
 
