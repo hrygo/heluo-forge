@@ -9,7 +9,7 @@ import os, { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareCliBinding } from '../packages/forge-core-credentials-keychain/src/cli-binding.mjs';
-import { beginCliUpdate, cliLayout, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
+import { beginCliUpdate, cliLayout, epochMsOfTicks, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
 import { parseArgs, runInit } from '../scripts/init-enterprise-plugin.mjs';
 
 const posix = ['darwin', 'linux'].includes(process.platform);
@@ -1179,6 +1179,14 @@ function leaseWorld(t) {
   };
 }
 
+test('Windows start times keep their instant on the way from .NET ticks to the epoch', () => {
+  // The same instants, as .NET counts them from the year 1 and as Unix time counts from 1970.
+  assert.equal(epochMsOfTicks('621355968000000000'), Date.UTC(1970, 0, 1));
+  assert.equal(epochMsOfTicks('630822816000000000'), Date.UTC(2000, 0, 1));
+  assert.equal(epochMsOfTicks('639324576000000000'), Date.UTC(2026, 11, 10));
+  assert.equal(epochMsOfTicks('621355968000009999'), Date.UTC(1970, 0, 1), 'ticks under a millisecond are dropped');
+});
+
 test('a registration lock stays with its live owner and says who holds it', (t) => {
   const w = leaseWorld(t);
   const release = w.lease();
@@ -1219,9 +1227,11 @@ test('a registration lock is reclaimed when its process number now belongs to a 
 
 test('a registration lock is kept unless the start time proves the process number was handed out again', (t) => {
   const w = leaseWorld(t);
-  const createdAt = w.publish(process.pid);
-  // Unreadable, older than the lock, or too close to call: whoever holds the number keeps the lock.
-  for (const [startedAt, why] of [[null, 'unreadable'], [createdAt - 60_000, 'older'], [createdAt + 1_500, 'within two seconds of the lock']]) {
+  const createdAt = w.publish(process.pid, 60_000);
+  // Unreadable, older than the lock, too close to call, or later than now: no process started
+  // in the future, so that is no reading at all. Whoever holds the number keeps the lock.
+  for (const [startedAt, why] of [[null, 'unreadable'], [createdAt - 60_000, 'older'],
+    [createdAt + 1_500, 'within two seconds of the lock'], [Date.now() + 60_000, 'later than now']]) {
     assert.throws(() => w.lease({ startedAt: () => startedAt }), { code: 'IAM_CLI_REGISTRATION_BUSY' }, why);
   }
   const release = w.lease({ startedAt: () => createdAt + 2_001 });

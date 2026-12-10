@@ -26,9 +26,9 @@ const ZSH_STARTUP = ['.zprofile', '.zshrc'];
 const BASH_LOGIN = ['.bash_profile', '.bash_login', '.profile'];
 const STARTUP_FILES = new Set([...ZSH_STARTUP, ...BASH_LOGIN, '.bashrc']);
 const START_TOLERANCE_MS = 2_000;
-// .NET counts 100 ns from the year 1.
+// .NET counts 100 ns from the year 1: 1970-01-01 is 621355968000000000 of them.
 const TICKS_PER_MS = 10_000n;
-const TICKS_BEFORE_EPOCH = 621_355_968_000_000n;
+const TICKS_BEFORE_EPOCH = 621_355_968_000_000_000n;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // A count, so that no locale can reshape what the system answers.
 const STARTED_AT = `
@@ -89,6 +89,11 @@ function windowsEnv(env, name) {
 
 const isFullyQualifiedWindowsPath = (path) => win32.isAbsolute(path) && win32.parse(path).root.length > 1;
 
+/** .NET ticks, 100 ns counted from the year 1, as milliseconds since the epoch. */
+export function epochMsOfTicks(ticks) {
+  return Number((BigInt(ticks) - TICKS_BEFORE_EPOCH) / TICKS_PER_MS);
+}
+
 export function cliLayout(env, home, platform = process.platform) {
   if (platform === 'win32') {
     const localAppData = windowsEnv(env, 'LOCALAPPDATA');
@@ -126,7 +131,7 @@ function processStartedAt(pid) {
         ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(STARTED_AT, 'utf16le').toString('base64')], {
           env: { ...process.env, HELUO_CLI_PID: id }, windowsHide: true, timeout: 15_000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
         }).trim();
-      return /^\d{1,19}$/u.test(ticks) ? Number((BigInt(ticks) - TICKS_BEFORE_EPOCH) / TICKS_PER_MS) : null;
+      return /^\d{1,19}$/u.test(ticks) ? epochMsOfTicks(ticks) : null;
     }
     const started = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', id], {
       encoding: 'utf8', env: { LC_ALL: 'C', ...(process.env.TZ === undefined ? {} : { TZ: process.env.TZ }) },
@@ -145,7 +150,8 @@ function processStartedAt(pid) {
  * What the single entry of a published lock says about its owner. The owner is
  * live only while the process holding its number started no later than the
  * lock: a later process was given the number after the owner was gone. An
- * unreadable start time keeps the lock where it is.
+ * unreadable start time keeps the lock where it is, and so does one later than
+ * now: no process started in the future, so that is no reading at all.
  */
 function lockOwner(lock, entry, startedAt) {
   const owner = /^(\d+)-[0-9a-f-]+$/u.exec(entry);
@@ -154,9 +160,10 @@ function lockOwner(lock, entry, startedAt) {
   if (!processExists(pid)) return { state: 'exited', pid };
   const started = startedAt(pid);
   const createdAt = lstatSync(join(lock, entry)).mtimeMs;
+  const read = typeof started === 'number' && started <= Date.now() + START_TOLERANCE_MS;
   return {
-    state: typeof started === 'number' && started > createdAt + START_TOLERANCE_MS ? 'reused' : 'held',
-    pid, startedAt: started, createdAt,
+    state: read && started > createdAt + START_TOLERANCE_MS ? 'reused' : 'held',
+    pid, startedAt: read ? started : null, createdAt,
   };
 }
 
