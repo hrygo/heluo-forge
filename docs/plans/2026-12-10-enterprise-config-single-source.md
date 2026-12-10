@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-043 |
 | 文档名称 | 企业配置单一声明与统一载体实施方案 |
-| 版本 | V0.5 |
+| 版本 | V0.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -31,7 +31,7 @@
 | 声明收拢为一个文件，Nacos 的 5 个键一并登记；工作流映射块由声明生成 | 已实现，草稿 PR 待审 | 1 |
 | 出包写统一配置文件；安装器、桌面壳与站点包改读它；四个侧车文件删除 | 已实现，草稿 PR 待审；目标机未验 | 2 |
 | IAM 与底座改读统一配置文件；底座按命名空间公布；IAM 的 CI 取值不再写进补丁行 | 已实现，草稿 PR 待审；目标机未验 | 3 |
-| 密钥清单贯通安装器与凭据库；IAM 客户端密钥的流程并入 | 未交付 | 4 |
+| 密钥清单贯通安装器与凭据库；IAM 客户端密钥的流程并入 | 已实现，草稿 PR 待审；目标机未验 | 4 |
 | 小原的键展平为 10 个标量；令牌走密钥清单 | 未交付 | 5 |
 
 范围是统一构建产出的员工包，以及它的安装、首启与运行。
@@ -218,7 +218,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 
 ### 5.4 密钥清单与管理员命令
 
-员工包根目录下的 `secrets/` 存放清单与密钥文件，权限都是 `0600`，列入 `SHA256SUMS`：
+员工包根目录下的 `secrets/` 存放清单与密钥文件，都列入 `SHA256SUMS`。密钥文件是 `0600`；清单只有名称、摘要与绑定信息，以普通文件权限写出，Linux 的 deb 以 root 安装它，运行安装器的账号要读得到：
 
 ```jsonc
 // secrets/secrets-delivery.json
@@ -228,7 +228,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
     {
       "plugin": "@heluo/forge-core-iam", "namespace": "iam", "ref": "corp-iam-client-secret",
       "file": "iam-client-secret.txt", "cipher": "aes-256-gcm", "sha256": "…", "bytes": 0,
-      "binding": { "discoveryUrl": "https://iam.corp.example/.well-known/openid-configuration", "clientId": "dsh-desktop", "clientAuthMethod": "client_secret_basic", "previousIssuers": [] }
+      "binding": { "discoveryUrl": "https://iam.corp.example/.well-known/openid-configuration", "issuer": null, "clientId": "dsh-desktop", "clientAuthMethod": "client_secret_basic", "clientSecretRef": "corp-iam-client-secret", "previousIssuers": [] }
     },
     {
       "plugin": "@heluo/forge-plugin-xiaoyuan", "namespace": "xiaoyuan", "ref": "xiaoyuan_dev_pulsar_token",
@@ -245,14 +245,15 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 | 信封 | 沿用 `heluo-client-secret/2` 的 AES-256-GCM 信封与密钥派生；附加认证数据绑定清单的 schema、插件名与引用名，IAM 另绑定客户端与端点 |
 | 防护范围 | 包内只有密文。解密密钥材料写在安装器里并随包分发，所以它防的是包被解包或转发后的直接读取，不是对持包人的保密。密钥如何另行下发属于 #437 |
 | 写入 | IAM 那一条走现有的 `client-secret set`，含 Discovery 解析、换绑定与失败诊断。其余各条走新增的管理员命令 |
-| 清理 | 写入成功后删除密钥文件；任何失败都保留文件并以错误码中止。系统包安装保留源文件的行为不变 |
+| 清理 | 写入成功后删除密钥文件；任何失败都保留失败的那一条及后面的文件，并以错误码中止。Linux 的 deb 保留密文（#833），交付位于系统包内时不删除 |
 | 兼容 | 没有清单、只有 `client-secret.json` 的旧包按原流程处理 |
-| 标志 | 清单非空即 `secretEmbedded` 为真，`embeddedSecrets` 逐条列出；`clientSecretEmbedded` 只表示 IAM 那一条。站点资格、桌面回执与草稿终检改按清单判断 |
+| 标志 | 清单非空即 `secretEmbedded` 为真，`deliveredSecrets` 逐条列出 `<命名空间>.<字段>`；`clientSecretEmbedded` 只表示 IAM 那一条。没有 `secretEmbedded` 的旧包与旧回执按 `clientSecretEmbedded` 判断。站点资格、桌面回执与草稿终检改按清单判断 |
 
 新增管理员命令 `heluo-forge credential set --ref <引用> [--if-unchanged]`：
 
 - 取值只从标准输入读，非空；标准输入是终端时拒绝。
-- 引用名符合凭据存储的规则，即字母、数字与下划线。
+- 引用名符合凭据存储的规则，即字母、数字与下划线，不以数字开头。
+- `--if-unchanged` 在取值与已存的一致时不重写，安装器带这一项调用。
 - 与 `client-secret set` 用同一个凭据库目录的解析规则。
 - 它是管理员预置命令，不使用员工身份；插件运行时仍经 `ctx.credentials` 读取。
 
@@ -285,7 +286,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 | `services/forge-desktop/src/first-run.mjs` | `readDesktopIamPolicy` 与 `readDesktopPresentation` 改读统一配置文件；`inspectEmployeePackage` 的必需覆盖项随之调整 |
 | `services/forge-desktop/src/updater.mjs` | `readUpdateConfig` 改读统一配置文件 |
 | `scripts/build-site-package.mjs` | 更新通道改读统一配置文件；含密钥的判断改按清单 |
-| `scripts/stage-desktop-payload.mjs`、`scripts/write-desktop-receipt.mjs`、`scripts/verify-draft-release.mjs` | 密钥文件的核对改按清单 |
+| `scripts/stage-desktop-payload.mjs`、`scripts/build-desktop-installer.mjs`、`scripts/write-desktop-receipt.mjs`、`scripts/verify-draft-release.mjs`、`scripts/lib/desktop-update-feed.mjs` | 密钥文件的核对改按清单；标志按 `secretEmbedded` 读，没有时按 `clientSecretEmbedded` |
 | `scripts/release-delivery.mjs` | 员工构建经它写 `secrets/` |
 
 ### 6.3 运行时
@@ -313,6 +314,7 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | [企业底座设计](../design/plugins/forge-enterprise.md) §5 | 对象上的命名空间与结构校验 | 3 |
 | [SQLite 存储规范](../engineering/sqlite-storage-conventions.md) §2.1、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md) | 管理员可预置声明中登记的引用；新增读取企业配置一节 | 3、4 |
 | [DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md) | 企业配置经底座命名空间读取的规则与复核项 | 3 |
+| [桌面壳设计](../design/services/desktop-shell.md) §6 与 §7、[集成方案](../architecture/public-enterprise-bundle.md)、发布技能与它的 SOP、[IAM 本地模拟验收指南](../../packages/forge-core-iam/docs/local-mock-testing.md)、[下载站说明](../../deploy/clients/README.md) | 随包交付的密钥按清单处理；Linux DEB 保留密文（#833）之后各处仍写省略密钥文件、回执固定为假，一并改正 | 4 |
 | [小原设计](../design/plugins/forge-xiaoyuan.md)、[小原通道契约](../contracts/yxim-dsh-channel.md) | 字段形态 | 5 |
 | [Nacos 技能契约](../contracts/nacos-skills.md) §1.1 | 键名的声明位置改为统一声明；交付方式不变 | 1 |
 | `AGENTS.md` 的「CI 变量」路由、`CONTRIBUTING.md` §7、`docs/README.md`、`docs/design/README.md` §2.2、发布 SOP、`docs/engineering/development-conventions.md` 的工作流权限一段、[桌面打包计划](2026-11-19-desktop-bundle-packaging.md) | 声明位置、新命令、新架构文档的导航 | 1 至 5 |
@@ -400,14 +402,35 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 
 目标是 D5，即前序计划的批次 3。
 
-- [ ] 员工包增加 `secrets/`；IAM 客户端密钥的独立绑定文件并入清单，绑定字段保留。
-- [ ] 新增 `heluo-forge credential set`，取值只从标准输入读。
-- [ ] 安装器按清单逐条核对、解密、写入、删除；IAM 那一条保留 Discovery 解析、换绑定与失败诊断。
-- [ ] 密钥标志贯通站点资格、Linux 打包、桌面回执与草稿终检。
-- [ ] 出包自检：每个密钥取值的字节不出现在统一配置文件、补丁与 tarball 中。
-- [ ] 文档按 §6.4 更新。
+- [x] 员工包增加 `secrets/`；IAM 客户端密钥的独立绑定文件并入清单，绑定字段保留。
+- [x] 新增 `heluo-forge credential set`，取值只从标准输入读。
+- [x] 安装器按清单逐条核对、解密、写入、删除；IAM 那一条保留 Discovery 解析、换绑定与失败诊断。
+- [x] 密钥标志贯通站点资格、Linux 打包、桌面回执与草稿终检。
+- [x] 出包自检：每个密钥取值的字节不出现在统一配置文件、补丁与 tarball 中。
+- [x] 文档按 §6.4 更新。
 
-验证：`pnpm check`；`node --test tests/release-delivery.test.mjs tests/init-enterprise-plugin.test.mjs packages/forge-core-credentials-keychain/test/*.test.mjs packages/forge-core-iam/test/*.test.mjs`；按 `verify-app-regressions` 技能复测全新终端安装后的首次企业登录。
+记录：实现叠在步骤 3 的分支 `feat/enterprise-config-runtime` 上，草稿 PR 以它为基线（见 §11 的 #784 一行）。与原设想不同之处：
+
+- 标志改名。员工包清单与构建结果多一项 `secretEmbedded`（清单非空即真），逐条列出密钥的列表叫 `deliveredSecrets`。原设想叫它 `embeddedSecrets`，而私版包自述 `heluo-private-release.json` 里已有同名的列表，指内联在 tarball 里的 Nacos 口令，两者不是一回事。`clientSecretEmbedded` 保持只说 IAM 那一条；各道检查按 `secretEmbedded` 判断，没有这一项的旧包与旧回执按 `clientSecretEmbedded`。私版包自述不改：它仍只说 IAM 与 Nacos，公开客户端加其余密钥的包里，它说两个标志都是假，员工包清单说 `secretEmbedded` 为真。
+- 清单文件是普通权限。§5.4 原先写清单与密钥文件都是 `0600`。密钥文件是 `0600`；清单只有名称、摘要与绑定，以普通文件权限写出，理由与步骤 2 的统一配置文件相同。DEB 里的密文由打包工具放开读权限，普通账号读得到：这是从固定版本 `26.0.12` 的打包工具源码读出的，成品里的属主与权限尚未在目标机核对。
+- 列出与解密分开。安装器、Linux 暂存、制包与回执经 `listSecretsDelivery` 只核对不解密，这几处都不需要密钥材料；安装器写凭据库之前才经 `readSecretsDelivery` 解密。清单不可信的原因逐项给出，安装器以 `SECRETS_DELIVERY_INVALID` 停止，不写 profile、不写凭据库，`--dry-run` 同样停止。
+- 独立制包器不变。员工构建经 `secretsCarrier` 指明以清单为载体；独立制包器与历史组合包仍用 tarball 旁的两个文件（#901），不认识其余密钥，描述了就以 `CONFIG_INVALID` 拒绝。
+- 描述密钥的输入先校验。不成形的输入（不是列表、条目不是对象、扩展包名或命名空间不合规、重名、取值为空或超过 16 KiB）在第一份制品产出之前以 `CONFIG_INVALID` 拒绝，只点名键名。
+- 通用写入不标记 IAM 的写入状态。首版在每条通用写入前调用了 `onCredentialWrite`。它标记的是 IAM 客户端凭据已开始写入，安装器据此在写入状态不明时保留维护锁；通用写入是单条、可重跑的事务，失败时状态明确，没有写进去、文件还在。用例报出之后去掉了这一调用，失败按 `SECRET_PROVISION_FAILED` 处理并点名引用。
+- 重跑与系统包。安装成功后文件已删除的条目，重跑时记 `already-removed`，结论同样带 `secrets`。交付位于 Linux DEB 的系统目录时不删除密文（#833，2026-12-09 合入）。
+- 交付里没有 IAM 客户端密钥时，应用重装解回的密文没有确认命令可用。文件留到下一次首启安装，由安装器核对后删除；机制文档 §7.3 写明了这一点。
+- 文档回写。#833 经 #834 合入时只改了代码：桌面壳设计、集成方案、发布技能与它的 SOP、IAM 本地模拟验收指南和下载站说明仍写 DEB 省略密钥文件、回执固定为假，安装器的一条提示语也还在说系统只读安装要用不带密钥的制品。已随本步改正，目标机上的行为仍标为未实测。
+
+变异第一轮有两处没有报出，都在 Linux 暂存：
+
+- 核对 IAM 标志的那一半没有单独的用例。包里只有另一个扩展的密钥却说自己带 IAM 客户端密钥、清单里有 IAM 那一条而包说没带，这两种情形只有它拦得住；原有的用例都被另一半顺带拦下。补了这两种情形。
+- 暂存器里对密钥清单的核对是走不到的代码：`readPrivateRelease` 先一步以 `SECRETS_DELIVERY_INVALID` 拒绝了同一份清单。已删掉，改为把这个拒绝连同它的原因报出来。
+
+同一次核对还发现用例写法有误：`assert.throws(fn, 校验函数, 正则)` 的第三个参数是断言失败时的说明，不参与校验，消息其实从未被检查过。「密钥文件被换掉」那一条也是被通用的摘要盘点拦下的，没有走到对清单的核对。用例已改为同时校验错误码与消息，并另造了一份摘要清单跟着改过的包。
+
+`credential set` 拒绝终端的那一条原先没有用例，因为测试进程的标准输入不是终端。用例现在用一个预加载模块让子进程把标准输入当成终端。
+
+验证：`pnpm check` 通过，数字见 §12。变异 34 处全部被报出，文件逐字节还原，见 §12。按 `verify-app-regressions` 技能复测全新终端安装后的首次企业登录尚未进行，真实员工包、三平台安装与真实 DEB 成品未实测。
 
 回退：整步回退。已写入凭据库的记录保留，不随回退删除。
 
@@ -446,13 +469,15 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 管理员 | `node scripts/env-contract.mjs report` | 对照 `release-bundle` 环境里已保存的 Secret 与 Variable 的名字 | 清单上的键都已保存，环境里没有清单之外的 `HELUO_` 键 | 报告的输出已由离线用例覆盖（步骤 1）；环境一侧待管理员核对 |
 | 发布工程师 | 本地制包演练 | 查看出包目录 | 有 `enterprise-config.json`，没有四个侧车文件 | 已由离线用例覆盖（步骤 2）；目标机待验 |
 | 开发者 | 开发机 | 给 `heluo-iam` 行写 `configFrom: "unified-file"`，在 profile 根目录放一份合成取值的统一配置文件后启动 Host | 底座对象带出各命名空间；IAM 的回调路由与配置取自文件，不被默认值盖掉 | 已由离线用例与锁定宿主上的宿主装配用例覆盖（步骤 3） |
-| 发布工程师 | 本地制包演练 | 在密钥键里放入合成取值后出包 | 该取值的字节不出现在统一配置文件、补丁与 tarball 中 | 随步骤 4 |
+| 发布工程师 | 本地制包演练 | 在密钥键里放入合成取值后出包 | 该取值的字节不出现在统一配置文件、补丁、包内其他文件与 tarball 中；描述密钥的输入不成形时在产出任何制品之前被拒 | 已由离线用例覆盖（步骤 4） |
+| 普通员工 | 全新终端安装，包里带密钥 | 首启后检查安装目录与凭据库 | 安装目录里没有密钥文件；清单列出的引用逐个写进凭据库；写不进去的那一条保留文件并点名引用，重跑时跳过已写入的各条 | 安装器与桌面壳由离线用例覆盖（步骤 4）；目标机待验 |
 | 普通员工 | 全新终端安装 | 检查 profile 与安装目录 | profile 根目录有统一配置文件；安装目录里没有密钥文件 | 待目标机 |
 | 普通员工 | 首次启动 | 打开登录页并登录 | 平台名称、允许的内网地址与更新配置与 CI 给出的一致；登录成功 | 待目标机 |
 | 普通员工 | 升级安装 | 用旧版安装后装新版 | IAM 登录可用；小原两个环境可用；区域记录按新规则重新判定 | 待目标机 |
 | 管理员 | Linux DEB | 安装不带密钥的包后预置 | 按清单列出的引用逐个预置后功能可用 | 待目标机 |
+| 普通员工 | Linux DEB，包里带密钥 | 安装后以普通账号首启 | 密文留在系统包内、普通账号读得到；首启把它写进凭据库；功能可用 | 回执对成品的核对用替身 `dpkg-deb` 覆盖（步骤 4）；真实成品与目标机待验 |
 
-前三行与开发者一行已由离线用例覆盖，后者另有锁定宿主上的宿主装配用例。保留的命名空间名由底座的结构校验拦截，已随步骤 3 由用例验证。标「待目标机」的各项按 `verify-app-regressions` 技能在 Windows、macOS 与 Linux 上取证。
+前三行、开发者一行与两行本地制包演练已由离线用例覆盖，开发者一行另有锁定宿主上的宿主装配用例。保留的命名空间名由底座的结构校验拦截，已随步骤 3 由用例验证。标「待目标机」的各项按 `verify-app-regressions` 技能在 Windows、macOS 与 Linux 上取证。
 
 ## 10. 开工前须裁定的选择
 
@@ -473,6 +498,8 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 生成物改写带 `contents: write` 的工作流 | 该工作流的映射形态受检查器约束 | 生成块保持整行映射，映射集合不变；用例与对真实文件的变异覆盖手改与块外引用，见 §12 |
 | 独立制包器与本机文件入口仍在仓库里 | 与「取值只经 CI」并存的第二条制包路径，靠文档与用例约束，不靠代码隔离 | 退役的范围、风险与待裁定见 #901；裁定前统一构建的工作流只带 `--config-from-env`，由用例断言 |
 | 发布工作流未实跑 | 生成的映射块只有离线用例证明 | 首次出包时核对回执列出的键名 |
+| Linux DEB 保留密文（#833），文档曾与之不符 | 打包人员按文档会把带密文的 DEB 判为异常，或以为 DEB 不能带密钥 | 步骤 4 已回写受影响的文档；成品里密钥文件的属主与权限、普通账号首启入库，待目标机核对 |
+| 包内密钥的加密材料随安装器分发 | 取得员工包或 DEB 的人可以解出密钥 | 机制文档 §7.4 写明防护范围；另行下发属于 #437 |
 | 宿主合并多层补丁的顺序 | 行配置覆盖统一配置文件的次序依赖它 | 已核对：2026-12-11 对照 cordis `4.1.0` 与 `dsh-app-boot` 的源码，并在锁定的 DSH `0.2.2-rc.5` 上实测。后一层补丁整段替换行配置；交给 `apply` 的是填好默认值的归一化结果，原始行在 `ctx.fiber.rawConfig`。步骤 3 的设计据此修正，见 §7.3 的记录 |
 | 已投放终端的现状未核验 | 旧版包与新壳的混用窗口不确定 | 随步骤 2 的目标机验收取证 |
 
@@ -494,3 +521,7 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 步骤 3 的变异 | 逐个改动 IAM 入口 5 处、IAM 校验器 1 处、IAM 解析 3 处、底座 3 处、构建与交付 3 处，共 15 处，每处运行对应的用例文件，随后按 SHA-256 核对还原；其中 2 处另跑两条宿主装配用例 | 15 处全部被报出，文件逐字节还原。暴露的缺陷见 §7.3 的记录：合并时误用归一化入参，离线用例原先发现不了 |
 | 步骤 3 的平台套件 | `node scripts/run-ci-platform.mjs --suite macos-arm64`，macOS arm64、Node `v24.21.0` | 通过：9 条用例全部通过，0 条因能力跳过，0 条失败；随后对已安装的凭据包做合成 SQLite 往返（轮换与备份）通过。运行前后工作树的 `git status --short` 相同 |
 | 步骤 3 全量 | `pnpm check`，步骤 3 的工作树 | 7619 条用例：7577 通过、42 跳过、0 失败；静态检查全部通过，其中 `check:docs` 核对 298 个文件、123 份受控文档；全程 86 秒。比步骤 2 多出的 2 条跳过是两条新的宿主装配用例：`pnpm check` 不带 `DSH_BIN`，它们在 CI 的宿主探针一步运行 |
+| 步骤 4 全量 | `pnpm check`，步骤 4 的工作树 | 7647 条用例：7605 通过、42 跳过、0 失败；静态检查全部通过，其中 `check:docs` 核对 298 个文件、123 份受控文档；全程 87 秒 |
+| 步骤 4 的变异 | 逐个改动安装器 8 处、出包 6 处、桌面壳 5 处、标志读取与工作流 2 处、站点资格 2 处、草稿终检 1 处、DEB 回执 3 处、制包 1 处、Linux 暂存 3 处、凭据存储 1 处、命令行 3 处，共 34 处，每处运行对应的用例文件，随后按 SHA-256 核对还原 | 34 处全部被报出，文件逐字节还原。第一轮有两处没有报出，都在 Linux 暂存；补上的用例与删掉的走不到的核对见 §7.4 的记录 |
+| DEB 回执对成品的核对 | `tests/build-site-package.test.mjs`：一条用替身 `dpkg-deb`，三个平台都运行；一条用真实的 `dpkg-deb`，只在 Linux 运行 | 替身那一条本机通过；真实那一条本机是 macOS，跳过，由 CI 的 Linux 作业运行 |
+| 打包工具对文件权限的处理 | 固定版本 `26.0.12` 的 `builder-util` 源码，`copyOrLinkFile` | 复制文件时把读与执行权限放开给同组与其他用户，目录按默认权限创建。DEB 里暂存时为 `0600` 的密文因此普通账号读得到；这是读源码得出的，成品未实测 |

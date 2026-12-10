@@ -68,7 +68,7 @@ import {
 } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
-import { buildDelivery } from './release-delivery.mjs';
+import { assertNoSecretValues, buildDelivery, deliveredSecrets } from './release-delivery.mjs';
 import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
 import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig, readEnterpriseConfig } from './lib/enterprise-config-file.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
@@ -696,9 +696,14 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  *   repoRoot?: string, license?: string, withEngineering?: boolean, desktopPluginsConfig?: string, xiaoyuanEnv?: object, previousIssuers?: string[],
  *   allowDirty?: boolean, zipCommand?: string,
  *   companionsFrom?: string, companionsNpmRegistry?: string,
+ *   secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function,
  *   buildCliLaunchersImpl?: Function, packCompanionImpl?: Function}} input
- *   The `*Impl` options are injection points for tests.
+ *   The `*Impl` options are injection points for tests. `secrets` are the secrets of
+ *   extensions other than IAM, each by owning package, namespace and field: they travel
+ *   in the package's secrets manifest, one encrypted file each (CORP-DSH-ARCH-009 §7.3).
+ *   They are read here and in the delivery builder, and nowhere else: what the build
+ *   returns and prints names them, never their values.
  */
 export function buildEmployeePackage(input) {
   const root = resolve(input.repoRoot ?? repo);
@@ -717,6 +722,10 @@ export function buildEmployeePackage(input) {
   const networkZones = networkZonesConfigFromEnv(packageInputs);
   const xiaoyuan = readXiaoyuanDeployment(input.desktopPluginsConfig, input.xiaoyuanEnv, output);
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
+  // The secrets too are validated here, before the first build runs: a secret that
+  // cannot be delivered must not cost a build. Their values are kept for the check
+  // the build makes of itself before it packages; they are not used in between.
+  const secretValues = deliveredSecrets(config, { previousIssuers, secrets: input.secrets ?? [] });
   const companionsFrom = input.companionsFrom;
   const companionsNpmRegistry = input.companionsNpmRegistry;
   validateCompanionSources({ withEngineering: input.withEngineering === true, companionsFrom, companionsNpmRegistry });
@@ -752,6 +761,10 @@ export function buildEmployeePackage(input) {
       // The IAM values travel in the package's unified configuration file, written below;
       // the plugin's row only names that file as the carrier (CORP-DSH-ARCH-009 §7.1).
       iamConfigCarrier: 'unified-file',
+      // Secrets travel in the package's secrets manifest: one encrypted file each, the IAM
+      // client secret's binding included (CORP-DSH-ARCH-009 §7.3).
+      secretsCarrier: 'manifest',
+      secrets: input.secrets ?? [],
       embedClientSecret: true,
       withCliGuide: true,
       previousIssuers,
@@ -846,10 +859,19 @@ export function buildEmployeePackage(input) {
       branding: delivery.branding,
       configKeys,
       clientSecretEmbedded: delivery.clientSecretEmbedded,
+      secretEmbedded: delivery.secretEmbedded,
+      deliveredSecrets: delivery.deliveredSecrets,
       discovery: DISCOVERY_NOT_RUN,
     };
     writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), stableJson(result));
 
+    // The build checks itself before it packages: every secret it received, as plaintext,
+    // must be nowhere in what it is about to ship. Below this point only key names are used.
+    assertNoSecretValues({
+      content,
+      secrets: secretValues,
+      listTarballEntries: (tarball) => readBundleEntries(tarball, { withContent: true }),
+    });
     // The delivery builder's list predates the manifest and the engineering directory.
     writeFileSync(join(content, 'SHA256SUMS'), sumsOf(content, filesOf(content).filter((file) => file !== 'SHA256SUMS')));
 
@@ -979,6 +1001,8 @@ function main() {
     cli: result.cli,
     configKeys: result.configKeys,
     clientSecretEmbedded: result.clientSecretEmbedded,
+    secretEmbedded: result.secretEmbedded,
+    deliveredSecrets: result.deliveredSecrets,
   };
   if (options.json) {
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);

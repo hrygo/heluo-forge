@@ -51,7 +51,7 @@ import { execNpm } from './lib/bundle-rules.mjs';
 import { cliLauncherTarget } from './lib/cli-launcher-architecture.mjs';
 import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
 import { stableJson } from './lib/release-support.mjs';
-import { readPrivateRelease } from './init-enterprise-plugin.mjs';
+import { IAM_SECRET_PLUGIN, listSecretsDelivery, readPrivateRelease } from './init-enterprise-plugin.mjs';
 import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH, MANIFEST_FILE, SUMS_FILE, employeePackageHasCli, inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
 import { ASSETS_DIR, DSH_ENTRY_PARTS, PULSAR_SDK_DIR, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
@@ -111,14 +111,27 @@ function stageLinuxEmployeeAssets(source, destination) {
   try {
     release = readPrivateRelease(original.pluginDirectory);
   } catch (error) {
-    fail('ASSETS_INVALID', `cannot verify employee release metadata (${error.code ?? 'UNKNOWN'})`);
+    // An unverifiable secrets manifest is refused there first, with what is wrong with it.
+    if (error?.code === 'SECRETS_DELIVERY_INVALID') {
+      fail('ASSETS_INVALID', `cannot verify the employee package's secrets manifest (${error.reason ?? 'invalid'})`);
+    }
+    fail('ASSETS_INVALID', `cannot verify employee release metadata (${error?.code ?? 'UNKNOWN'})`);
   }
   const embedded = original.manifest.clientSecretEmbedded;
+  // The package's secrets manifest lists every secret it delivers
+  // (CORP-DSH-ARCH-009 §7.3); a package built before it carries the IAM client
+  // secret's two files beside the tarball instead. Which one this is decides
+  // what "agrees" means; the staged copy is shipped as it is either way when
+  // every secret file is encrypted.
+  const delivery = listSecretsDelivery(source);
+  const iamFile = delivery === null ? basename(CLIENT_SECRET_PATH)
+    : delivery.entries.find(({ plugin }) => plugin === IAM_SECRET_PLUGIN)?.file;
   const iamFiles = [CLIENT_SECRET_PATH, CLIENT_SECRET_BINDING_PATH];
   if (embedded !== (release.secret !== null)
-    || (embedded && (original.secretDeliveryDigest === null || release.secret.binding.file !== basename(CLIENT_SECRET_PATH)))
+    || (original.manifest.secretEmbedded ?? embedded) !== (release.secret !== null || release.credentials.length > 0)
+    || (embedded && (original.secretDeliveryDigest === null || release.secret.binding.file !== iamFile))
     || (!embedded && iamFiles.some((file) => lstatSync(join(source, file), { throwIfNoEntry: false }) !== undefined))) {
-    fail('ASSETS_INVALID', 'employee manifest and IAM client secret delivery do not agree');
+    fail('ASSETS_INVALID', 'employee manifest and secret delivery do not agree');
   }
   if (!embedded || release.secret?.encrypted === true) {
     cpSync(source, destination, { recursive: true });

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V0.8 |
+| 版本 | V0.9 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -69,11 +69,11 @@
 | §5.2 工作流映射 | 已实现 | Secret 与 Variable 各自和声明双向相等；映射块由声明生成，`check:repo` 比对生成物与声明；构建步骤只带 `--config-from-env` |
 | §5.3 本机配置文件 | 待退役 | 统一构建在 CI 上不读文件；解析器接受的键与声明逐个对应用例核对；独立制包器与 `HELUO_IAM_CLIENT_SECRET_FILE` 的退役见 issue #901 |
 | §5.4 制包器 | 已实现 | 环境来源拒绝未声明的键；必填由声明决定；IAM 与 Gitee 的校验器都与制品按字节绑定 |
-| §5.5 制品落点 | 部分实现 | 非密钥取值已由统一配置文件承载；仅 IAM 客户端密钥采用交付文件，小原的令牌在插件包内 |
-| §5.6 平台差异 | 已实现 | 无 |
+| §5.5 制品落点 | 部分实现 | 非密钥取值已由统一配置文件承载；密钥由员工包的密钥清单承载，IAM 客户端密钥的绑定并入清单；小原的令牌到步骤 5 仍在插件包内 |
+| §5.6 平台差异 | 已实现 | Linux 的 deb 保留加密的密钥文件（#833）；三平台目标机未实测 |
 | §6.1 配置消费 | 部分实现 | IAM 与企业底座读统一配置文件，底座按命名空间公布；小原到步骤 5 才改读，此前仍只读行配置 |
-| §6.2 密钥消费 | 部分实现 | 小原从包内文件导入凭据，Nacos 从包内文件或环境读取 |
-| §7 守卫 | 部分实现 | R5 只对 IAM 客户端密钥有用例，通用自检随密钥交付清单落地 |
+| §6.2 密钥消费 | 部分实现 | 安装器按密钥清单把密钥写入凭据库，`credential set` 写入一个引用；小原到步骤 5 才经凭据库读取，Nacos 从包内文件或环境读取 |
+| §7 守卫 | 部分实现 | R5 的通用自检覆盖员工包清单交付的密钥；小原的令牌到步骤 5 接入后才受它约束 |
 
 以上“已实现”指仓库内有离线用例，发布工作流尚未带新生成的映射块实跑。
 
@@ -99,7 +99,7 @@
 
 | 模块 | 键 | 数量 | 类别 | CI | 落点 |
 |---|---|---|---|---|---|
-| IAM 登录 | `HELUO_IAM_` 加 `AUTH_MODE`、`ISSUER`、`DISCOVERY_URL`、`REVOCATION_ENDPOINT`、`CLIENT_ID`、`SCOPES`、`CALLBACK_PORT`、`CALLBACK_ADDRESS`、`CLIENT_AUTH_METHOD`、`CLIENT_SECRET_REF`、`CLIENT_SECRET`、`ALLOW_INSECURE_HTTP`、`MANAGED_MODELS_BASE_URL`、`DEFAULT_PROVIDER` | 14 | 私有配置 13，密钥 1 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份；密钥另走交付文件 |
+| IAM 登录 | `HELUO_IAM_` 加 `AUTH_MODE`、`ISSUER`、`DISCOVERY_URL`、`REVOCATION_ENDPOINT`、`CLIENT_ID`、`SCOPES`、`CALLBACK_PORT`、`CALLBACK_ADDRESS`、`CLIENT_AUTH_METHOD`、`CLIENT_SECRET_REF`、`CLIENT_SECRET`、`ALLOW_INSECURE_HTTP`、`MANAGED_MODELS_BASE_URL`、`DEFAULT_PROVIDER` | 14 | 私有配置 13，密钥 1 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份；密钥走员工包的密钥清单 |
 | IAM 其余 | `HELUO_IAM_` 加 `AUTHORIZATION_ENDPOINT`、`TOKEN_ENDPOINT`、`JWKS_URI`、`USERINFO_ENDPOINT`、`END_SESSION_ENDPOINT`、`PROFILE_FIELDS`、`REDIRECT_PATH`、`POST_LOGOUT_REDIRECT_URI`、`GATEWAY_RESOURCE`、`GATEWAY_CONSOLE_URL`、`DEFAULT_MODEL`、`MODEL_STREAM_IDLE_TIMEOUT_MS`、`MODEL_STREAM_MAX_RETRIES` | 13 | 私有配置 | 是 | 统一配置文件的 `config.iam`，运行期由 IAM 读 profile 里那一份 |
 | 登录页显示名 | `HELUO_IAM_DISPLAY_NAME` | 1 | 私有配置 | 是 | 统一配置文件的 `config.desktop.presentation` |
 | IAM 密钥文件 | `HELUO_IAM_CLIENT_SECRET_FILE` | 1 | 密钥 | 否 | 与 `HELUO_IAM_CLIENT_SECRET` 相同；只能经本机文件给出，退役见 issue #901 |
@@ -118,10 +118,10 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 |---|---|---|
 | G1 | 小原的 2 个键与 Nacos 的 5 个键带旧形态标记，不经声明的字段自检；小原的键取 JSON 值 | 小原的键不是一个键对应一个标量 |
 | G2 | 仅 IAM 客户端密钥采用交付文件，小原的令牌随 JSON 写入插件包 | 令牌以明文落在已安装的插件目录 |
-| G3 | 没有通用的密钥交付清单，管理员命令只有 IAM 客户端密钥的专用两条 | 小原与 Nacos 的密钥无法在不内嵌密钥的平台上预置 |
+| G3 | 已关闭：员工包有密钥清单，`credential set` 可以预置任一引用（步骤 4） | 无 |
 | G4 | 小原的取值同时写在统一配置文件与它的补丁行，插件仍只读行配置；IAM 与企业底座已改读统一配置文件 | 小原到步骤 5 才改读 |
 
-G2 至 G4 的处置与步骤见[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)。
+G1、G2 与 G4 的处置与步骤见[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)。
 
 ## 3. 命名与分类
 
@@ -292,13 +292,13 @@ HELUO_IAM_CLIENT_SECRET: {
 | 取值类别 | 落点 | 说明 |
 |---|---|---|
 | 插件的私有配置 | 统一配置文件的 `config.<命名空间>` | 员工包里只有历史组合包与独立制包器的包仍把取值写进插件补丁行的 `config:` |
-| 密钥 | 密钥交付清单与若干 0600 文件 | 每个密钥一个文件 |
+| 密钥 | 员工包根 `secrets/` 下的密钥清单 `secrets-delivery.json`，以及每个密钥一个 `0600` 的加密文件 | 都列入 `SHA256SUMS`。清单只有名称、摘要与绑定信息，权限与其余包内文件相同 |
 | 统一配置文件 | 员工包根的 `enterprise-config.json`，列入 `SHA256SUMS`，权限与其余包内文件相同 | 没有取值的段不写；密钥取值不进这个文件 |
 | 桌面壳读取的配置 | 统一配置文件的 `config.desktop`，分 `update`、`presentation`、`iam` 三段 | 文件缺失或不成形时按未配置处理 |
 | 安装器读取的配置 | 统一配置文件的 `install.networkZones` | 文件不可信时以 `ENTERPRISE_CONFIG_INVALID` 停止安装 |
 | 插件读取的配置 | 统一配置文件的 `config.<命名空间>`；运行期读底座对象上的 `forgeEnterpriseBase.<命名空间>` | 员工包的 IAM 行只写 `configFrom: "unified-file"`，不带取值 |
 | profile 里的配置 | profile 根的 `.heluo-enterprise-config.json`，权限 `0600` | 安装器在安装的成功路径上原样复制 |
-| 构建记录 | `heluo-private-release.json`、`employee-manifest.json` | 只记键名与密钥标志，不含取值 |
+| 构建记录 | `heluo-private-release.json`、`employee-manifest.json` | 只记键名与密钥标志，不含取值。`employee-manifest.json` 的 `secretEmbedded` 与 `deliveredSecrets` 说出包里带了哪些密钥，只有名称 |
 
 密钥交付清单的字段：
 
@@ -306,19 +306,21 @@ HELUO_IAM_CLIENT_SECRET: {
 |---|---|
 | `schema` | 固定为 `heluo-secrets-delivery/1` |
 | `secrets[].plugin` | 声明该密钥的扩展包名 |
+| `secrets[].namespace` | 密钥所属的命名空间 |
+| `secrets[].cipher` | 加密方式，目前只有 `aes-256-gcm` |
 | `secrets[].ref` | 凭据引用名 |
 | `secrets[].file` | 员工包内的文件名，须为简单文件名 |
 | `secrets[].sha256` 与 `secrets[].bytes` | 文件摘要与长度 |
-| `secrets[].binding` | 可选，由所属插件解释的绑定信息，如 IAM 的 issuer、client ID 与认证方法 |
+| `secrets[].binding` | 由所属插件解释的绑定信息，只有 IAM 客户端密钥那一条带：issuer 或 Discovery 地址、client ID、认证方法与引用名 |
 
-IAM 客户端密钥的现有流程并入同一清单，绑定信息保留。小原的两个令牌按同一方式交付，连接信息写入 `heluo-xiaoyuan` 的补丁行，插件包内不再有 `private-environments.json`。
+IAM 客户端密钥的现有流程并入同一清单，绑定信息保留；旧包里 tarball 旁的两个文件仍按原流程处理。小原的两个令牌在步骤 5 按同一方式交付，此前仍随 JSON 写在插件包内。
 
 ### 5.6 平台差异
 
 | 平台 | 密钥交付方式 |
 |---|---|
 | Windows、macOS | 随员工包交付；首次运行时由安装器写入系统凭据库并删除文件 |
-| Linux 的 deb 包 | 不内嵌；由管理员预置 |
+| Linux 的 deb 包 | 保留加密的密钥文件（[#833](https://github.com/hrygo/heluo-forge/issues/833)）：首启时写入系统凭据库，原文件由系统包管理，不删除 |
 | 下载站点 | 含内嵌密钥的包只随受限草稿交付，不上无认证站点 |
 
 ## 6. 消费
@@ -347,6 +349,7 @@ IAM 客户端密钥的现有流程并入同一清单，绑定信息保留。小�
 | 插件自己的服务令牌 | `ctx.credentials.set`、`resolve`、`unset`，以凭据引用为键；配置里只有引用名 |
 | 第三方命令行需要的令牌 | 凭据描述符（`extensionId`、`storageRef`、`envKey`、`allowlistedEnvNames`），由代理在执行边界注入 |
 | 当前登录人与 IAM 访问令牌 | `ctx.iam.getSession()` 与 `ctx.iam.getAccessToken()` |
+| 随员工包交付的密钥 | 安装器按密钥清单逐条写入；管理员在不带密钥的包上用 `heluo-forge credential set --ref <引用>` 预置 |
 
 规则：
 
@@ -362,7 +365,7 @@ IAM 客户端密钥的现有流程并入同一清单，绑定信息保留。小�
 | R2 | 取值只经环境进入构建 | 用例：工作流的构建步骤只带 `--config-from-env`，不读配置文件 |
 | R3 | 清单报告与声明一致 | 用例：`report` 列出每个键与它的 `description`，不列声明之外的键，不含取值 |
 | R4 | 声明的每个键都有读取点 | 声明加载时自检；用例证明每个键到达它的字段 |
-| R5 | 密钥不出现在补丁与插件包 | 用例证明 IAM 客户端密钥不进补丁与回执；对其余密钥的通用自检随密钥交付清单落地 |
+| R5 | 密钥不出现在补丁与插件包 | 用例证明密钥不进补丁与回执。统一构建在打包前自检：每个密钥取值的字节不在 `secrets/` 之外的包内文件与任何 tarball 里，出现即以 `SECRET_EXPOSED` 停止 |
 | R6 | 公版制品配置中性 | `assertNeutralPatch` |
 | R7 | 运行时代码不读取已声明的发布配置键 | `check:repo` 扫描 `packages/*/src` 与 `services/*/src` |
 | R8 | 工作流的映射块与声明一致 | `check:repo`：每个作业的块完整，内容与声明生成的逐行相同，已声明的密钥不在块外被引用 |
@@ -385,7 +388,7 @@ R4 与 R7 是静态检查，运行时动态拼接的名字检不出。R8 比较�
 
 ## 9. 验收
 
-每条对应一个可判定的断言。前七条由离线用例覆盖；第八条对 IAM 客户端密钥有用例，对其余密钥随密钥交付清单补齐；第九条待目标机验证；第十条由离线用例与锁定宿主上的宿主装配用例覆盖。
+每条对应一个可判定的断言。前七条由离线用例覆盖；第八条对员工包清单交付的密钥有用例，小原的令牌在步骤 5 接入；第九条待目标机验证，系统包的 deb 除外，它留在原处的是密文；第十条由离线用例与锁定宿主上的宿主装配用例覆盖。
 
 - 从工作流删去任一映射行，或映射一个未声明的键，`check:repo` 失败。
 - 手改映射块的一行，或在映射块之外引用一个已声明的密钥，`check:repo` 失败并指出文件与行。
@@ -395,5 +398,5 @@ R4 与 R7 是静态检查，运行时动态拼接的名字检不出。R8 比较�
 - IAM 显式端点模式的必填键可以只靠 CI 变量出包。
 - 工作流的构建步骤只带 `--config-from-env`；`report` 列出每个键与它的说明。
 - 任一密钥的取值，其字节不出现在同一次构建的任何补丁与 tarball 中。
-- 全新终端安装完成后，已安装目录中没有含密钥的文件，密钥可由 `ctx.credentials.resolve` 读出。
+- 全新终端安装完成后，已安装目录中没有含密钥的文件（系统包的 deb 除外），密钥可由 `ctx.credentials.resolve` 读出。
 - IAM 的行指明以统一配置文件为载体时，文件缺失则拒绝加载；文件在则生效的取值取自文件，不被校验器的默认值盖掉。

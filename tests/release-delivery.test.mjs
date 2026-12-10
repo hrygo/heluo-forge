@@ -21,7 +21,7 @@ import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { buildConfig, GITEE_VALIDATOR_MODULES, parseEnvConfig, PrivateBundleError } from '../scripts/lib/private-bundle.mjs';
 import { zipDirectory } from '../scripts/lib/release-support.mjs';
-import { readEmbeddedClientSecret } from '../scripts/init-enterprise-plugin.mjs';
+import { readEmbeddedClientSecret, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 
 const TOOL_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -994,6 +994,19 @@ test('--embed-client-secret 允许把客户端密钥写进交付目录，但不�
   const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
   assert.match(guide, /内嵌的 IAM 客户端密钥/u, '安装说明必须讲清密钥随包下发与自动预置');
   assert.equal(guide.includes(secret), false, '安装说明不能出现密钥原文');
+
+  // The standalone maker keeps its two files beside the tarball (#901): it writes no
+  // secrets manifest, and reports only that the IAM client secret is delivered.
+  assert.equal(existsSync(join(output, SECRETS_DIRECTORY)), false);
+  assert.equal(result.clientSecretEmbedded, true);
+  assert.equal(result.secretEmbedded, true);
+  assert.deepEqual(result.deliveredSecrets, ['iam.clientSecret']);
+  // A secret of another extension travels only in the employee package's manifest.
+  expectCode(() => buildDelivery({
+    ...base, embedClientSecret: true, dryRun: true,
+    secrets: [{ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field: 'dev.pulsarToken', value: 'synthetic-pulsar-token-5c8e' }],
+  }), 'CONFIG_INVALID');
+  expectCode(() => buildDelivery({ ...base, embedClientSecret: true, dryRun: true, secretsCarrier: 'inline' }), 'CONFIG_INVALID');
 });
 
 test('--previous-issuer 把历史绑定写进 client-secret.json，供安装器在换环境后更正绑定', (t) => {

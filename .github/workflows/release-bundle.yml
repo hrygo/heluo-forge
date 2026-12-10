@@ -166,14 +166,16 @@ jobs:
             "${options[@]}" > "$RUNNER_TEMP/employee-package.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { archiveSha256, clientSecretEmbedded } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            const { archiveSha256, secretEmbedded, clientSecretEmbedded } = JSON.parse(readFileSync(process.argv[1], "utf8"));
             if (typeof archiveSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(archiveSha256)) throw new Error("Invalid employee archive digest");
-            if (typeof clientSecretEmbedded !== "boolean") throw new Error("Invalid employee credential status");
+            if (typeof clientSecretEmbedded !== "boolean" || (secretEmbedded !== undefined && typeof secretEmbedded !== "boolean")) throw new Error("Invalid employee credential status");
+            // secretEmbedded covers every delivered secret; a build that states only the IAM client secret's flag is judged by it.
+            const embedsSecret = secretEmbedded ?? clientSecretEmbedded;
             // Raw booleans can match a masked configuration Secret.
-            const siteEligibility = clientSecretEmbedded ? "restricted-draft-only" : "download-site-eligible";
+            const siteEligibility = embedsSecret ? "restricted-draft-only" : "download-site-eligible";
             appendFileSync(process.env.GITHUB_OUTPUT, "site_eligibility=" + siteEligibility + "\n");
-            if (clientSecretEmbedded) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a client secret. All artifacts, including the site package, are restricted to this draft and ineligible for download-site deployment.\n");
+            if (embedsSecret) {
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a secret. All artifacts, including the site package, are restricted to this draft and ineligible for download-site deployment.\n");
             }
           ' "$RUNNER_TEMP/employee-package.json"
           unzip -v "$RUNNER_TEMP/employee/heluo-forge-employee-assets.zip" '*/installer/cli/*/heluo-forge*'

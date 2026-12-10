@@ -17,6 +17,19 @@ export const INSTALLER_PATH = 'installer/init-enterprise-plugin.mjs';
 /** Writable deliveries may remove this file after the secret is in the store. */
 export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
 export const CLIENT_SECRET_BINDING_PATH = 'enterprise-plugin/client-secret.json';
+/**
+ * The secrets manifest of an employee package (CORP-DSH-ARCH-009 §7.3): one
+ * encrypted file per delivered secret under `secrets/`, each named by the
+ * manifest. It replaced the two files above, which packages built before it
+ * carry; both are read here. The installer is the one that decrypts.
+ */
+export const SECRETS_DIRECTORY = 'secrets';
+export const SECRETS_DELIVERY_FILE = 'secrets-delivery.json';
+export const SECRETS_DELIVERY_SCHEMA = 'heluo-secrets-delivery/1';
+/** The package of the one delivered secret that is bound to a client and an issuer. */
+const IAM_SECRET_PLUGIN = '@heluo/forge-core-iam';
+const SECRET_FILE_NAME = /^[a-z0-9][a-z0-9.-]*\.txt$/u;
+const SECRETS_MANIFEST_PATH = `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`;
 /** Long enough for a real platform name, short enough for the sign-in toolbar. */
 export const DISPLAY_NAME_MAX_LENGTH = 40;
 // eslint-disable-next-line no-control-regex
@@ -38,6 +51,32 @@ const SHA256 = /^[0-9a-f]{64}$/u;
 const WITHIN_PACKAGE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*\/\/)[^\\:\0\r\n]+$/u;
 
 const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+/**
+ * What the package's secrets manifest names: the paths of the encrypted secret
+ * files under `secrets/`, in the manifest's order, and the IAM client secret's
+ * own entry among them. Names alone. Null when the root carries no manifest or
+ * one that cannot be read; which of the two it is, and whether what it names is
+ * well formed, is for `inspectEmployeePackage` to say.
+ */
+function secretsDeliveryOf(root) {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(join(root, SECRETS_DIRECTORY, SECRETS_DELIVERY_FILE), 'utf8'));
+  } catch {
+    return null;
+  }
+  if (manifest?.schema !== SECRETS_DELIVERY_SCHEMA || !Array.isArray(manifest.secrets)) return null;
+  const files = [];
+  let iam = null;
+  for (const entry of manifest.secrets) {
+    if (typeof entry?.file !== 'string' || !SECRET_FILE_NAME.test(entry.file) || files.includes(entry.file)) continue;
+    files.push(entry.file);
+    // The first entry of the IAM package is the client secret's; the installer refuses a second.
+    if (iam === null && entry.plugin === IAM_SECRET_PLUGIN && typeof entry.ref === 'string') iam = { file: entry.file, ref: entry.ref };
+  }
+  return { files, iam };
+}
 
 /** True when nothing, not even a link, sits at `path`. */
 function absent(path) {
@@ -115,7 +154,7 @@ export function employeePackageHasCli(directory) {
  *
  * @returns {{ok: true, manifest: object, manifestDigest: string, installerPath: string,
  *   pluginDirectory: string, xiaoyuan: {tarballPath: string, version: string, sha256: string} | {invalid: true} | null,
- *   extensions: string[]} | {ok: false, problems: string[]}}
+ *   extensions: string[], secretFiles?: string[]} | {ok: false, problems: string[]}}
  */
 export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = false } = {}) {
   const root = resolve(directory);
@@ -210,13 +249,44 @@ export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = f
   for (const pkg of packages) {
     if (pkg.file !== optionalFile && listed.get(pkg.file) !== pkg.sha256) problems.push(`${pkg.file} is not covered by ${SUMS_FILE} with its manifest digest`);
   }
+  // The secrets manifest names the package's encrypted secret files. The
+  // installer removes each one once its secret is in the store, so a named
+  // file may be gone. Nothing else under `secrets/` may be missing, and no
+  // file may be there that the manifest does not name.
+  const secretFiles = new Set();
+  const secretsDirectory = join(root, SECRETS_DIRECTORY);
+  if (!absent(secretsDirectory)) {
+    if (!regularFileWithin(root, SECRETS_MANIFEST_PATH)) {
+      problems.push(`${SECRETS_MANIFEST_PATH} is missing or not a regular file of the package`);
+    } else if (!listed.has(SECRETS_MANIFEST_PATH)) {
+      problems.push(`${SECRETS_MANIFEST_PATH} is not covered by ${SUMS_FILE}`);
+    } else {
+      const delivery = secretsDeliveryOf(root);
+      if (delivery === null || delivery.files.length === 0) problems.push(`${SECRETS_MANIFEST_PATH} is not a secrets manifest`);
+      for (const file of delivery?.files ?? []) {
+        secretFiles.add(`${SECRETS_DIRECTORY}/${file}`);
+        if (!listed.has(`${SECRETS_DIRECTORY}/${file}`)) problems.push(`${SECRETS_DIRECTORY}/${file} is not covered by ${SUMS_FILE}`);
+      }
+    }
+    let present;
+    try {
+      present = readdirSync(secretsDirectory);
+    } catch {
+      present = [];
+    }
+    for (const name of present) {
+      if (name !== SECRETS_DELIVERY_FILE && !secretFiles.has(`${SECRETS_DIRECTORY}/${name}`)) {
+        problems.push(`${SECRETS_DIRECTORY}/${name} is not named by ${SECRETS_MANIFEST_PATH}`);
+      }
+    }
+  }
   for (const [relative, digest] of listed) {
     if (relative === optionalFile) continue;
     if (!regularFileWithin(root, relative)) {
-      // The client secret is gone once the installer has stored it. Anything
+      // A client secret is gone once the installer has stored it. Anything
       // else must be a regular file of the package: missing is not accepted,
       // and neither is a link that leads out of it.
-      if (relative === CLIENT_SECRET_PATH && absent(join(root, relative))) continue;
+      if ((relative === CLIENT_SECRET_PATH || secretFiles.has(relative)) && absent(join(root, relative))) continue;
       problems.push(`${relative} is missing, or reached through a symbolic link`);
     } else if (digestOf(readFileSync(join(root, relative))) !== digest) problems.push(`${relative} does not match its digest`);
   }
@@ -235,15 +305,23 @@ export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = f
       }
     }
   }
-  const secretDeliveryDigest = manifest.clientSecretEmbedded === true
-    && listed.has(CLIENT_SECRET_PATH) && listed.has(CLIENT_SECRET_BINDING_PATH)
-    ? digestOf(`${listed.get(CLIENT_SECRET_PATH)}\n${listed.get(CLIENT_SECRET_BINDING_PATH)}`)
+  // What identifies the secret delivery of this package: the digests the digest
+  // list gives its files. A package built before the manifest carries the IAM
+  // client secret beside the tarball; a current one carries the manifest and
+  // the files it names. `secretEmbedded` is the current flag, `clientSecretEmbedded`
+  // the one a package built before it states alone.
+  const legacyDelivery = [CLIENT_SECRET_PATH, CLIENT_SECRET_BINDING_PATH].filter((file) => listed.has(file));
+  const deliveryFiles = secretFiles.size === 0 ? legacyDelivery : [SECRETS_MANIFEST_PATH, ...secretFiles];
+  const secretDeliveryDigest = (manifest.secretEmbedded ?? manifest.clientSecretEmbedded) === true && deliveryFiles.length > 0
+    ? digestOf(deliveryFiles.map((file) => listed.get(file)).join('\n'))
     : null;
   return {
     ok: true,
     manifest,
     manifestDigest: digestOf(manifestBytes),
     secretDeliveryDigest,
+    // The encrypted secret files still named by the package, whether or not each is still there.
+    ...(secretFiles.size === 0 ? {} : { secretFiles: [...secretFiles] }),
     installerPath: join(root, INSTALLER_PATH),
     ...(listed.has(CLI_HELPER_PATH) ? { cliRegistrationPath: join(root, CLI_HELPER_PATH) } : {}),
     pluginDirectory: join(root, 'enterprise-plugin'),
@@ -349,9 +427,20 @@ export function isManagedDebSecretSource(directory, {
   if (platform !== 'linux' || typeof resourcesPath !== 'string' || !isAbsolute(resourcesPath) || typeof directory !== 'string') return false;
   const source = resolve(directory);
   if (source !== join(resourcesPath, ASSETS_DIR, 'enterprise-plugin')) return false;
+  // A secret file the package still carries: beside the tarball in a package
+  // built before the secrets manifest, under `secrets/` in a current one. Once
+  // every secret was consumed on a writable delivery there is none, and the
+  // directory says nothing about a system package.
+  const packageRoot = dirname(source);
+  const candidates = [
+    join(source, basename(CLIENT_SECRET_PATH)),
+    ...(secretsDeliveryOf(packageRoot)?.files ?? []).map((file) => join(packageRoot, SECRETS_DIRECTORY, file)),
+  ];
+  const file = candidates.find((path) => stat(path, { throwIfNoEntry: false }) !== undefined);
+  if (file === undefined) return false;
   try {
-    const file = stat(join(source, basename(CLIENT_SECRET_PATH)));
-    if (!file.isFile() || file.uid !== 0 || (file.mode & 0o022) !== 0) return false;
+    const info = stat(file);
+    if (!info.isFile() || info.uid !== 0 || (info.mode & 0o022) !== 0) return false;
     // Every ancestor must resist replacement by an unprivileged user.
     for (let path = source; path !== dirname(path); path = dirname(path)) {
       const entry = stat(path);
@@ -444,14 +533,22 @@ export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion
   return false;
 }
 
-/** Delete a re-extracted copy of the delivery plaintext already consumed by this profile. */
+/**
+ * Delete a re-extracted copy of the secret delivery already consumed by this
+ * profile. The record of the first run says which delivery was consumed; the
+ * plugin's own CLI confirms the IAM client secret is still in the store it was
+ * written to. The other secrets of the same delivery were stored by the same
+ * run, right after that one, and go with it.
+ */
 export async function discardRestoredDeliverySecret({ candidates, markerPath, profile, profileDir, credentialStoreUsesDefaults, scriptExec, signal }) {
   const marker = readFirstRunMarker(markerPath);
   if (marker?.profile !== profile || !SHA256.test(marker.secretDeliveryDigest ?? '')) return;
   const candidate = identifyEmployeePackage({ candidates });
   if (candidate?.manifestDigest !== marker.manifestDigest) return;
-  const path = join(candidate.directory, CLIENT_SECRET_PATH);
-  if (absent(path)) return;
+  const delivery = secretsDeliveryOf(candidate.directory);
+  const path = delivery === null ? join(candidate.directory, CLIENT_SECRET_PATH)
+    : delivery.iam === null ? null : join(candidate.directory, SECRETS_DIRECTORY, delivery.iam.file);
+  if (path === null || absent(path)) return;
   const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
   if (assets.manifestDigest !== marker.manifestDigest || assets.secretDeliveryDigest !== marker.secretDeliveryDigest) {
     fail('IAM_SECRET_DELIVERY_CHANGED', 'the re-extracted IAM delivery differs from the verified delivery already consumed by this profile');
@@ -459,7 +556,9 @@ export async function discardRestoredDeliverySecret({ candidates, markerPath, pr
   if (isManagedDebSecretSource(assets.pluginDirectory)) return;
   if (credentialStoreUsesDefaults !== true || typeof profileDir !== 'string' || typeof scriptExec !== 'function'
     || !SHA256.test(marker.clientSecretScopeDigest ?? '')) return false;
-  const { clientSecretRef } = JSON.parse(readFileSync(join(assets.directory, CLIENT_SECRET_BINDING_PATH), 'utf8'));
+  const clientSecretRef = delivery === null
+    ? JSON.parse(readFileSync(join(assets.directory, CLIENT_SECRET_BINDING_PATH), 'utf8')).clientSecretRef
+    : delivery.iam.ref;
   if (typeof clientSecretRef !== 'string') return false;
   const cli = join(profileDir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   // The verified Host row uses platform defaults. Keep the child on that
@@ -471,6 +570,7 @@ export async function discardRestoredDeliverySecret({ candidates, markerPath, pr
   signal.throwIfAborted();
   if (proof?.code !== 0) return false;
   try {
+    for (const file of delivery?.files ?? []) rmSync(join(assets.directory, SECRETS_DIRECTORY, file), { force: true });
     rmSync(path, { force: true });
     return true;
   } catch {

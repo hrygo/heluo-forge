@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.3 |
+| 版本 | V0.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -146,6 +146,7 @@ flowchart LR
 ```
 
 - `enterprise-config.json` 与 `secrets/` 都列入 `SHA256SUMS`。没有取值的命名空间与子项不写。
+- 密钥清单只有名称、摘要与绑定信息，权限与其余包内文件相同；加密的密钥文件是 `0600`。`employee-manifest.json` 用 `secretEmbedded` 与 `deliveredSecrets` 说出包里带了哪些密钥，只有名称。
 - 包内的 `enterprise-config.json` 与其余包内文件权限相同。Linux 的 deb 以 root 安装它，运行桌面壳的账号必须读得到；复制到 profile 的那一份才是 `0600`。
 - 出包时自检：每个密钥取值的字节不出现在统一配置文件、任何补丁与 tarball 中。
 - 公版制品保持配置中性，由 `assertNeutralPatch` 校验。
@@ -154,14 +155,14 @@ flowchart LR
 
 安装器是随包交付的单文件脚本，只依赖 Node 的内置模块。命令行的员工直接运行它；桌面壳在首启时用自己的执行器调用同一个模块。
 
-1. 核对员工包：清单、摘要清单与每一个列出的文件，`enterprise-config.json` 也在其中。任何一处不符都停止，不写 profile，`--dry-run` 同样停止；统一配置文件读不出、摘要不符或不成形时的错误码是 `ENTERPRISE_CONFIG_INVALID`。
+1. 核对员工包：清单、摘要清单与每一个列出的文件，`enterprise-config.json` 与密钥清单也在其中。任何一处不符都停止，不写 profile，`--dry-run` 同样停止；统一配置文件读不出、摘要不符或不成形时的错误码是 `ENTERPRISE_CONFIG_INVALID`，密钥清单不可信时是 `SECRETS_DELIVERY_INVALID`。
 2. 安装企业底座与随包的扩展，校验实际装载的版本。
 3. 把核对过的 `enterprise-config.json` 原样复制到 profile 根目录，文件名 `.heluo-enterprise-config.json`，权限 `0600`；包里没有该文件时，清掉 profile 里旧的那一份。
-4. 按密钥清单逐条核对、解密，写入系统凭据库；每条写成功后删除对应的文件。任何一步失败都保留文件并以错误码中止，不留下半完成的状态。
+4. 按密钥清单逐条核对、解密，写入系统凭据库：先 IAM 客户端密钥，再其余各条。每条写成功后删除对应的文件。任何一步失败都保留该条及后面的文件并以错误码中止；修复后重跑，已写入的各条跳过。
 5. 读统一配置文件 `install` 段的两个网络入口，各探测一次，按应答的一方判定所在网络并写区域记录；再按各扩展声明的适用区域决定装不装。包里没有入口时不做判定；入口不合规时以 `NETWORK_ZONE_RULES_INVALID` 停止，`--dry-run` 只告警。
 6. 写安装记录。
 
-Linux 的 deb 包不内嵌密钥，由管理员在目标机上用预置命令逐条写入，命令格式见[企业配置声明与读取机制](enterprise-config.md) §7.3。
+Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/heluo-forge/issues/833)）：系统包里的文件不能由运行桌面壳的账号删除，首启把它们写进凭据库之后，原文件留在原处。不带密钥的包在目标机上由管理员用预置命令逐条写入，命令格式见[企业配置声明与读取机制](enterprise-config.md) §7.3。
 
 ## 8. 终端上怎么用
 
@@ -267,7 +268,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 
 ### 9.2 需要单独说明的键
 
-- **IAM 客户端密钥**：取值只在环境里。出包后它是一个加密文件加一条绑定信息，绑定 issuer、client ID 与认证方法。安装器解密后用 `client-secret set` 写入凭据库的保留记录域，再删除文件。运行时 IAM 经 `iam-client-secret-source` 端口读取，配置里只有引用名。密钥轮换后，已有会话按失效处理，员工重新登录。
+- **IAM 客户端密钥**：取值只在环境里。出包后它是密钥清单里的一条，带 issuer、client ID 与认证方法等绑定信息，对应 `secrets/` 下一个加密文件。安装器解密后用 `client-secret set` 写入凭据库的保留记录域，再删除文件。运行时 IAM 经 `iam-client-secret-source` 端口读取，配置里只有引用名。密钥轮换后，已有会话按失效处理，员工重新登录。
 - **内网 HTTP 开关**：`HELUO_IAM_ALLOW_INSECURE_HTTP` 与 `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP` 是两个独立的开关，分别确认。前者在机密模式下同时允许客户端密钥走明文 HTTP，所以它只用于受控内网。
 - **小原**：每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<环境>`，另有两个全局字段 `defaultEnvironment` 与 `botName`。两个 Pulsar 令牌经密钥清单交付，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token`。未配置任何小原键时员工包不带小原插件；配置了任一个时，两个环境各自的必填键必须齐全。
 - **网络区域**：两个入口只给安装器。底座公布的 `network` 来自安装器写下的探测记录，不是统一配置文件里的取值，机制见[安装期网络区域判定与消费机制](network-zone.md)。

@@ -25,8 +25,12 @@ const USAGE = `用法：
   heluo-forge client-secret replace --issuer URL --client-id ID --method METHOD --ref REF
                                      --old-issuer URL --old-client-id ID --old-method METHOD
                                      从标准输入读取密钥，按旧绑定更正同一引用
+  heluo-forge credential set --ref REF [--if-unchanged]
+                                     从标准输入读取一个密钥并写入凭据库的该引用；供管理员为不内嵌密钥的
+                                     安装包预置（--if-unchanged 在取值未变时不重写）
 
-  client-secret 按原始 UTF-8 字节读取密钥。请确保输入与分发的原文一致，包括换行。
+  client-secret 与 credential set 按原始 UTF-8 字节读取密钥，不带换行地读到底。
+  请确保输入与分发的原文一致，包括换行。引用名只接受字母、数字与下划线，且不以数字开头。
 
 环境变量：
   HELUO_FORGE_IAM_URL                 运行中的 DSH 地址（如 http://127.0.0.1:49196）；设置后
@@ -155,6 +159,58 @@ async function provisionClientSecret(operation, args, managedInvocation) {
   return EXIT.OK;
 }
 
+/**
+ * `credential set`: write one reference of the built-in store. It is the administrator's
+ * command for a secret a package lists but does not embed, and the installer's step for a
+ * delivered secret that is not the IAM client's. No employee identity is involved; a plugin
+ * still reads the reference through `ctx.credentials`.
+ */
+async function provisionCredential(args, managedInvocation) {
+  let ref;
+  let preserveIfUnchanged = false;
+  try {
+    const { values, tokens } = parseArgs({
+      args, tokens: true, options: { ref: { type: 'string' }, 'if-unchanged': { type: 'boolean' } },
+    });
+    const seen = new Set();
+    const malformed = tokens.some((token) => token.kind !== 'option' || seen.has(token.name) || !seen.add(token.name));
+    if (!malformed) {
+      ref = values.ref;
+      preserveIfUnchanged = values['if-unchanged'] === true;
+    }
+  } catch {
+    // parseArgs diagnostics can contain argument text.
+  }
+  // The guarded launcher entry is for the IAM client secret alone.
+  if (managedInvocation || !ref?.trim() || process.stdin.isTTY) {
+    process.stderr.write(USAGE);
+    return EXIT.USAGE;
+  }
+  let changed;
+  try {
+    const keychain = await import('@heluo/forge-core-credentials-keychain');
+    if (typeof keychain.setCredential !== 'function') throw Object.assign(new Error('credential writer unavailable'), { code: 'IAM_CREDENTIALS_UNAVAILABLE' });
+    const chunks = [];
+    for await (const chunk of process.stdin) chunks.push(chunk);
+    const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+    if (value.length === 0) {
+      fail('IAM_CREDENTIAL_PROVISION_FAILED', '标准输入缺少密钥内容', false);
+      return EXIT.UNAVAILABLE;
+    }
+    ({ changed } = await keychain.setCredential(ref, value, { ...storeOptions(), preserveIfUnchanged }));
+  } catch (error) {
+    if (error.code === 'KEYCHAIN_REF_INVALID') {
+      process.stderr.write('引用名只接受字母、数字与下划线，且不以数字开头。\n');
+      return EXIT.USAGE;
+    }
+    const detail = safeUnderlyingCode(error);
+    fail('IAM_CREDENTIAL_PROVISION_FAILED', detail ? `无法预置凭据，请核对输入与凭据存储（${detail}）` : '无法预置凭据，请核对输入与凭据存储', false);
+    return EXIT.UNAVAILABLE;
+  }
+  process.stdout.write(preserveIfUnchanged && changed === false ? `凭据未变化，未重写（引用 ${ref}）。\n` : `已预置凭据（引用 ${ref}）。\n`);
+  return EXIT.OK;
+}
+
 function sessionClientSecretBinding(record) {
   const { grant } = classifySessionRecord(record);
   if (grant?.version !== 2) return undefined;
@@ -215,6 +271,7 @@ async function main(argv) {
     const code = await provisionClientSecret(args[1], args.slice(2), managedInvocation);
     return managedInvocation && code === EXIT.USAGE ? MANAGED_USAGE_EXIT : code;
   }
+  if (args[0] === 'credential' && args[1] === 'set') return provisionCredential(args.slice(2), managedInvocation);
   const explicitSession = args[0] === '--session';
   const session = explicitSession ? args[1] : undefined;
   const authArgs = explicitSession ? args.slice(2) : args;
