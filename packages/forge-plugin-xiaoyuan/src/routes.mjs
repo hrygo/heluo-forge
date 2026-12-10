@@ -1,5 +1,4 @@
 import { ChannelError, publicError } from './errors.mjs';
-import { ENVIRONMENTS } from './config.mjs';
 import { populated } from './protocol.mjs';
 
 export const API_PATH = '/api/forge-xiaoyuan';
@@ -7,7 +6,7 @@ const INTENT = 'x-forge-xiaoyuan-request';
 const HTTP_STATUS = Object.freeze({
   BAD_REQUEST: 400, CONFIG_INVALID: 400, AUTH_REQUIRED: 401, FORBIDDEN: 403, SIGN_IN_REQUIRED: 403, WORK_NO_UNAVAILABLE: 403,
   DISABLED: 409, WORKSPACE_UNAVAILABLE: 409, MANUAL_USER_REQUIRED: 409, MANUAL_BINDING_EXISTS: 409, HOST_UNAVAILABLE: 503,
-  STORE_UNAVAILABLE: 503, CREDENTIALS_UNAVAILABLE: 503, BINDING_OFFLINE: 502,
+  STORE_UNAVAILABLE: 503, CREDENTIALS_UNAVAILABLE: 503, NETWORK_ZONE_UNAVAILABLE: 503, BINDING_OFFLINE: 502,
   BINDING_TOKEN_UNAVAILABLE: 503,
   BINDING_REJECTED: 502, BINDING_INVALID: 502, BROKER_OFFLINE: 503, SDK_UNAVAILABLE: 503,
 });
@@ -77,10 +76,9 @@ export function createRoutes(service, getConnection, report) {
         send(response, 200, await service.revoke());
       } else if (path === API_PATH + '/review') {
         send(response, 200, await service.review());
-      } else if (path === API_PATH + '/environment' || path === API_PATH + '/test-connection') {
-        if (Object.keys(data).length !== 1 || !ENVIRONMENTS.includes(data.environment)) throw new ChannelError('BAD_REQUEST');
-        const action = path === API_PATH + '/environment' ? service.selectEnvironment : service.testConnection;
-        send(response, 200, await action(data.environment));
+      } else if (path === API_PATH + '/test-connection') {
+        if (Object.keys(data).length !== 0) throw new ChannelError('BAD_REQUEST');
+        send(response, 200, await service.testConnection());
       } else {
         send(response, 404, { code: 'BAD_REQUEST' });
       }

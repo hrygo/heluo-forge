@@ -1,9 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ENVIRONMENTS, parseEndpoints } from './config.mjs';
+import { parseEndpoints } from './config.mjs';
 import { ChannelError } from './errors.mjs';
 import { isTopic } from './protocol.mjs';
+
+const NETWORK_ENVIRONMENTS = new Map([['dev', 'DEV'], ['office', 'OA']]);
 
 function filesystemError(cause) {
   return typeof cause?.code === 'string' && typeof cause?.syscall === 'string';
@@ -32,31 +34,27 @@ function legacyConnection(config, getInstance) {
   return { connection: { apiBaseUrl: endpoints.apiBaseUrl, brokerUrl: endpoints.brokerUrl, responseTopic } };
 }
 
-export function createConnectionSettings(config, getInstance, getCredentials, report, deployment) {
-  const fallback = config.defaultEnvironment ?? (deployment?.profiles.OA && !deployment.profiles.DEV ? 'OA' : 'DEV');
-  const legacy = deployment ? undefined : legacyConnection(config, getInstance);
-  const profiles = deployment?.profiles ?? (legacy?.connection ? { [fallback]: legacy.connection } : {});
-  const environments = ENVIRONMENTS.filter((id) => config.enabled && profiles[id]);
-  const selectionPath = () => join(getInstance().root, 'environment.json');
-  const selection = readStored(selectionPath, fallback);
-  const activeEnvironment = ENVIRONMENTS.includes(selection.value) ? selection.value : fallback;
-  const selectionCode = selection.code ?? (ENVIRONMENTS.includes(selection.value) ? undefined : 'CONFIG_INVALID');
-  const configured = !selectionCode && environments.includes(activeEnvironment);
-  const activeProfile = configured ? profiles[activeEnvironment] : undefined;
-  const active = activeProfile && {
-    apiBaseUrl: activeProfile.apiBaseUrl,
-    brokerUrl: activeProfile.brokerUrl,
-    responseTopic: deployment ? `persistent://${activeProfile.pulsarNamespace}/aim-yai-bot-response` : activeProfile.responseTopic,
-    ...(deployment && { connectionEnvironment: activeEnvironment, pulsarTokenRef: undefined }),
-  };
-  let savedEnvironment = selectionCode ? undefined : activeEnvironment;
+export function createConnectionSettings(config, getInstance, getCredentials, { deployment, zone } = {}) {
+  const environment = NETWORK_ENVIRONMENTS.get(zone) ?? null;
+  const deployed = config.enabled && environment !== null ? deployment?.profiles[environment] : undefined;
+  const legacy = config.enabled && !deployment ? legacyConnection(config, getInstance) : undefined;
+  const active = deployed ? {
+    apiBaseUrl: deployed.apiBaseUrl,
+    brokerUrl: deployed.brokerUrl,
+    responseTopic: `persistent://${deployed.pulsarNamespace}/aim-yai-bot-response`,
+    connectionEnvironment: environment,
+    pulsarTokenRef: undefined,
+  } : legacy?.connection;
+  const configured = active !== undefined;
+  const code = config.enabled && !configured
+    ? deployment?.code ?? legacy?.code ?? (deployment && environment === null ? 'NETWORK_ZONE_UNAVAILABLE' : undefined)
+    : undefined;
   let startupToken;
 
-  function connectionFor(id) {
+  function requireConnection() {
     if (!config.enabled) throw new ChannelError('DISABLED');
-    if (!environments.includes(id)) throw new ChannelError('CONFIG_INVALID');
-    const { apiBaseUrl, brokerUrl } = profiles[id];
-    return { apiBaseUrl, brokerUrl };
+    if (!active) throw new ChannelError(code ?? 'CONFIG_INVALID');
+    return active;
   }
 
   async function readLegacyToken() {
@@ -71,7 +69,7 @@ export function createConnectionSettings(config, getInstance, getCredentials, re
   }
 
   function activePulsarToken() {
-    if (deployment || !active) return activeProfile?.pulsarToken;
+    if (deployment || !active) return deployed?.pulsarToken;
     // Reconnects use the startup credentials for the legacy deployment.
     startupToken ??= readLegacyToken().catch((cause) => {
       startupToken = undefined;
@@ -80,30 +78,8 @@ export function createConnectionSettings(config, getInstance, getCredentials, re
     return startupToken;
   }
 
-  function select(id) {
-    connectionFor(id);
-    if (id === savedEnvironment) return;
-    const path = selectionPath();
-    const temporary = `${path}.${randomUUID()}.tmp`;
-    try {
-      writeFileSync(temporary, JSON.stringify(id) + '\n', { flag: 'wx', mode: 0o600, flush: true });
-      renameSync(temporary, path);
-      savedEnvironment = id;
-    } catch (cause) {
-      if (!filesystemError(cause)) throw cause;
-      throw new ChannelError('STORE_UNAVAILABLE', { cause });
-    } finally {
-      try { rmSync(temporary, { force: true }); } catch (cause) { report(cause); }
-    }
-  }
-
   return {
-    active, configured, activePulsarToken, connectionFor, select,
-    view() {
-      const environment = savedEnvironment ?? activeEnvironment;
-      const restartRequired = savedEnvironment !== undefined && (environment !== activeEnvironment || Boolean(selectionCode));
-      const code = restartRequired || configured ? undefined : selectionCode ?? deployment?.code ?? legacy?.code;
-      return { environment, activeEnvironment, environments, configured, restartRequired, ...(code && { code }) };
-    },
+    active, configured, activePulsarToken, requireConnection,
+    view: () => ({ environment, configured, ...(code && { code }) }),
   };
 }

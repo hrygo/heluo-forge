@@ -14,11 +14,11 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 
 在桌面打开小原创建的会话后，可继续向原聊天同步桌面输入、追问及最终回复。单独装配并授权云文档插件后，Host 可通过它上传成品。Agent 可调用 `deliver_file` 当场上传，也可用 DSH 原生 `present` 声明成品，由 Host 在轮次完成后上传。模型直接通过 `save_to_cloud_docs` 成功上传时，Host 复用该工具返回的链接。最终回复提供文件显示名和访问地址，供小程序渲染文件卡片。本机 Markdown 链接在手机正文中以普通文字显示。云文档不可用或上传失败时，最终回包提供原因，纯文本交办可独立执行。桌面新建的会话在本地处理。
 
-桌面端和 Web 端共用设置页。选择「开发网」或「办公网」后重启 DSH 切换环境。「测试连接」检查所选环境的绑定服务和 Broker TCP 端口，多地址时显示可达数。工作区、连接手机和解绑也在此页操作。
+桌面端和 Web 端共用设置页。「当前网络」显示企业安装器确定的开发网或办公网。「测试连接」检查当前环境的绑定服务和 Broker TCP 端口，多地址时显示可达数。工作区、连接手机和解绑也在此页操作。 [网络区域判定](../../docs/architecture/network-zone.md#44-运行期插件取用)
 
 建立连接失败时，在开发者工具的「网络」中查看 `POST /api/forge-xiaoyuan/bind` 的响应。`details.stage` 和 `pulsarResult` 给出失败的 SDK 操作与结果，`elapsedMs` 是该操作的耗时，`failedAt` 可用于核对 Broker 日志。Host 使用私有设置解析连接地址、命名空间及令牌。
 
-创建回包生产者超时时，`metadataCheck` 给出复查分区元数据的结果。管理员可按 `failedAt` 和所选环境在 Broker 侧核对路由和应答。
+创建回包生产者超时时，`metadataCheck` 给出复查分区元数据的结果。管理员可按 `failedAt` 和当前环境在 Broker 侧核对路由和应答。
 
 ## 安装与配置
 
@@ -27,7 +27,6 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 | 配置 | 说明 |
 |---|---|
 | `enabled` | 通道开关 |
-| `defaultEnvironment` | 首次启动采用的环境编号。Windows 企业包默认 `OA`，开发 Profile 可采用 `DEV` |
 | `botName` | 此实例机器人的显示名 |
 | `sdkDirectory` | 可选的受信 SDK 绝对路径，目录内含 `node_modules/pulsar-client`。省略时依次使用客户端提供的目录和插件包内目录 |
 | `tlsTrustCertsFilePath` | 可选的受信 CA 文件路径 |
@@ -38,14 +37,14 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 
 ### 开发环境
 
-使用 DSH 默认本地凭据服务时，将值写入仓库外的 `$DSH_HOME/.env`，限制为当前账户读取。使用默认数据目录时是 `~/.dsh/.env`。仅调试开发网时提供第一条。每个值是一行 JSON。
+使用 DSH 默认本地凭据服务时，将值写入仓库外的 `$DSH_HOME/.env`，限制为当前账户读取。使用默认数据目录时是 `~/.dsh/.env`。为安装器判定的区域提供对应配置。每个值是一行 JSON。
 
 ```dotenv
 HELUO_XIAOYUAN_DEV_CONFIG='{"apiBaseUrl":"http://bind-dev.corp.example:8080","brokerUrl":"pulsar://broker-dev.corp.example:6650","pulsarNamespace":"dev-ns","pulsarToken":"replace-with-dev-token"}'
 HELUO_XIAOYUAN_OA_CONFIG='{"apiBaseUrl":"https://bind-oa.corp.example/aim-yai","brokerUrl":"pulsar://broker-oa.corp.example:6650","pulsarNamespace":"office-ns","pulsarToken":"replace-with-office-token"}'
 ```
 
-为开发 Profile 启用 `heluo-xiaoyuan` 后，重启 DSH，在设置页选网络并测试连接。采用企业凭据提供方的开发 Profile 通过 `ctx.credentials` 写入同名配置。集群地址可写成 `pulsar://broker-a.corp.example:6650,broker-b.corp.example:6650`，TLS 使用 `pulsar+ssl://`。
+使用包含网络区域规则的员工包为开发 Profile 初始化区域。启用 `heluo-xiaoyuan` 后，在设置页核对当前网络并测试连接。采用企业凭据提供方的开发 Profile 通过 `ctx.credentials` 写入同名配置。集群地址可写成 `pulsar://broker-a.corp.example:6650,broker-b.corp.example:6650`，TLS 使用 `pulsar+ssl://`。
 
 绑定服务地址 `apiBaseUrl` 可包含网关前缀。探测、取码、查状态和解绑都在该前缀下访问绑定接口。DEV 和 OA 的 `pulsarNamespace` 填命名空间，回包租户固定为 `aim`，已有的 `aim/命名空间` 写法也兼容。
 
@@ -53,7 +52,7 @@ HELUO_XIAOYUAN_OA_CONFIG='{"apiBaseUrl":"https://bind-oa.corp.example/aim-yai","
 
 将同名的两条 JSON 设为 GitHub `release-bundle` 的 Environment Secrets。每条 Secret 的值是对应环境的 JSON。Windows 作业核验员工包来源回执，在装配副本上用 `--xiaoyuan-config-from-env` 生成与企业底座匹配的小原插件包。安装后 Host 将私有配置导入 DSH 凭据服务。含该配置的 Windows 安装包只随草稿 Release 交付，持包者可读取其中的值。 [发布工作流](../../.github/workflows/release-bundle.yml)
 
-本地执行同一企业构建时，可将私有 JSON 文件传给 `--desktop-plugins-config`。文件顶层包含 `DEV`、`OA`，每项的四个字段同上，另可设置 `defaultEnvironment`。将配置文件及成品放在受控的仓库外目录。
+本地执行同一企业构建时，可将私有 JSON 文件传给 `--desktop-plugins-config`。文件顶层包含 `DEV`、`OA`，每项的四个字段同上。将配置文件及成品放在受控的仓库外目录。
 
 Windows x64 构建按锁文件安装 Pulsar npm 依赖，核对 Apache 原生归档和 `pulsar.node` 的摘要后装配。技能管理和专家智能体由 Windows 桌面装配选项单独选择。 [桌面运行时锁文件](../../services/forge-desktop/runtime-lock.json)
 
