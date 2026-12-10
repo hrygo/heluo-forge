@@ -161,9 +161,42 @@ export function createSessionRuntime(options) {
   let rmpClient;
 
   function applyRuntimeConfig(nextCfg, nextOverride) {
-    if (rmpClient) {
+    const nextHasOverride = Boolean(nextOverride);
+    // 已配置的地址原样保留（本机覆写、插件配置、环境变量），没有配置地址时才取网络区域入口。
+    const nextZoneBaseUrl = nextCfg.apiBaseUrl === '' ? networkZoneApiBaseUrl(getNetwork()) : '';
+    const nextEffectiveBaseUrl = nextZoneBaseUrl === '' ? nextCfg.apiBaseUrl : nextZoneBaseUrl;
+    const nextDopClient = createDopClient({
+      apiBaseUrl: nextEffectiveBaseUrl,
+      requestTimeoutMs: nextCfg.requestTimeoutMs,
+      getToken: resolveRawToken,
+      fetchImpl,
+      logger,
+    });
+    const nextRmpClient = createRmpClient({
+      apiBaseUrl: nextEffectiveBaseUrl,
+      requestTimeoutMs: nextCfg.requestTimeoutMs,
+      getSsoToken: resolveRawToken,
+      fetchImpl,
+      now,
+      logger,
+    });
+
+    const prevRmpClient = rmpClient;
+    config = nextCfg;
+    hasConfigOverride = nextHasOverride;
+    zoneBaseUrl = nextZoneBaseUrl;
+    effectiveBaseUrl = nextEffectiveBaseUrl;
+    configSource = zoneBaseUrl !== '' ? 'network-zone' : hasConfigOverride ? 'local-override' : inheritedSource;
+    isLoopbackEndpoint = isLoopbackUrl(effectiveBaseUrl);
+    endpointKind = isLoopbackEndpoint ? 'local-loopback' : 'enterprise';
+    portalLinks = buildPortalLinks(effectiveBaseUrl);
+    dopClient = nextDopClient;
+    rmpClient = nextRmpClient;
+
+    if (prevRmpClient) {
       try {
-        rmpClient.clearCache();
+        if (typeof prevRmpClient.dispose === 'function') prevRmpClient.dispose();
+        else prevRmpClient.clearCache();
       } catch {
         // ignore
       }
@@ -176,30 +209,6 @@ export function createSessionRuntime(options) {
         // ignore
       }
     }
-    config = nextCfg;
-    hasConfigOverride = Boolean(nextOverride);
-    // 已配置的地址原样保留（本机覆写、插件配置、环境变量），没有配置地址时才取网络区域入口。
-    zoneBaseUrl = nextCfg.apiBaseUrl === '' ? networkZoneApiBaseUrl(getNetwork()) : '';
-    effectiveBaseUrl = zoneBaseUrl === '' ? nextCfg.apiBaseUrl : zoneBaseUrl;
-    configSource = zoneBaseUrl !== '' ? 'network-zone' : hasConfigOverride ? 'local-override' : inheritedSource;
-    isLoopbackEndpoint = isLoopbackUrl(effectiveBaseUrl);
-    endpointKind = isLoopbackEndpoint ? 'local-loopback' : 'enterprise';
-    portalLinks = buildPortalLinks(effectiveBaseUrl);
-    dopClient = createDopClient({
-      apiBaseUrl: effectiveBaseUrl,
-      requestTimeoutMs: config.requestTimeoutMs,
-      getToken: resolveRawToken,
-      fetchImpl,
-      logger,
-    });
-    rmpClient = createRmpClient({
-      apiBaseUrl: effectiveBaseUrl,
-      requestTimeoutMs: config.requestTimeoutMs,
-      getSsoToken: resolveRawToken,
-      fetchImpl,
-      now,
-      logger,
-    });
   }
 
   applyRuntimeConfig(config, hasConfigOverride);
@@ -437,7 +446,8 @@ export function createSessionRuntime(options) {
       }
     }
     profileCache.clear();
-    rmpClient.clearCache();
+    if (typeof rmpClient.dispose === 'function') rmpClient.dispose();
+    else rmpClient.clearCache();
   }
 
   return Object.freeze({
