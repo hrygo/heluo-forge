@@ -16,6 +16,37 @@ import { ShellError } from '../src/errors.mjs';
 import { guidanceFor } from '../src/shell.mjs';
 import { TOKEN, ORIGIN, LAUNCH, tick, until, temp, webProfile, stuckProfile, world, told, toldOf, assertPermission } from './helpers/fake-electron.mjs';
 
+/** Let a scheduled reload or a dialog continuation run. */
+const settle = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The shell's clock and timers, advanced a firing at a time: a grace period is not a test's wall clock. */
+function manualClock() {
+  let now = 0;
+  let nextId = 1;
+  const timers = new Map();
+  return {
+    now: () => now,
+    setTimer(fn, ms) {
+      const id = nextId;
+      nextId += 1;
+      timers.set(id, { id, fn, at: now + ms });
+      return { id, unref() { return this; } };
+    },
+    clearTimer(timer) {
+      if (timer !== null && typeof timer === 'object') timers.delete(timer.id);
+    },
+    runNext() {
+      const due = [...timers.values()].sort((left, right) => left.at - right.at)[0];
+      if (due === undefined) return false;
+      timers.delete(due.id);
+      now = due.at;
+      due.fn();
+      return true;
+    },
+    pending: () => timers.size,
+  };
+}
+
 test('the ready workspace main frame can write to the clipboard', async (t) => {
   const load = Promise.withResolvers();
   const fx = world(t, { electron: { workspaceLoad: load.promise } });
@@ -316,7 +347,10 @@ test('a failed start is one line with its code and stage; the first-run log keep
 });
 
 test('what the pages print wrong, and a renderer that is gone, reach the log; their ordinary output does not', async (t) => {
-  const fx = world(t);
+  const clock = manualClock();
+  const fx = world(t, {
+    rendererBackoffMs: [0, 0], setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
   await fx.shell.outcome;
   const workspace = fx.windows[0].page.webContents;
   const print = (details, level, message) => workspace.emit('console-message', details, level, message);
@@ -331,13 +365,18 @@ test('what the pages print wrong, and a renderer that is gone, reach the log; th
   print({}, 1, 'chatter');
   print(undefined, undefined, 'no level at all');
   workspace.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 5 });
+  assert.equal(clock.runNext(), true);
+  await settle(0);
   assert.deepEqual(told(fx).filter((line) => / renderer\./u.test(line)), [
     'error renderer.console {"page":"workspace","text":"Uncaught TypeError: boom"}',
     'warn renderer.console {"page":"workspace","text":"a deprecation"}',
     'error renderer.console {"page":"workspace","text":"from an older Electron"}',
     'warn renderer.console {"page":"workspace","text":"a deprecation from an older Electron"}',
     'error renderer.gone {"page":"workspace","reason":"crashed","exitCode":5}',
+    'info renderer.reload {"code":"RENDERER_CRASHED","reason":"crashed","exitCode":5,"attempt":1,"delayMs":0}',
   ]);
+  assert.equal(workspace.loads.length, 2, 'the page is loaded again');
+  assert.equal(fx.processes.length, 1, 'the service is not restarted');
 
   // While the status page is what the view shows, it is the one named.
   const startup = Promise.withResolvers();
@@ -347,6 +386,273 @@ test('what the pages print wrong, and a renderer that is gone, reach the log; th
   assert.deepEqual(toldOf(early, 'renderer.console'), ['error renderer.console {"page":"status","text":"a missing image"}']);
   startup.resolve({});
   assert.equal((await early.shell.outcome).started, true);
+});
+
+test('a renderer that keeps ending is reloaded twice, then left on the status page with a reload that keeps the service', async (t) => {
+  const root = temp(t);
+  const diagnosticLog = join(root, 'crash.log');
+  const clock = manualClock();
+  const fx = world(t, {
+    rendererBackoffMs: [0, 0], diagnosticLog, setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  const loads = page.loads.length;
+
+  page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 139 });
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  page.emit('render-process-gone', {}, { reason: 'oom', exitCode: 137 });
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.equal(page.loads.length, loads + 2, 'the first two endings reload the page');
+  assert.equal(fx.processes.length, 1, 'the live service is not restarted');
+
+  page.emit('render-process-gone', {}, { reason: 'killed', exitCode: 9 });
+  await settle(0);
+  assert.equal(clock.runNext(), false, 'the third ending schedules no reload');
+  assert.equal(page.loads.length, loads + 2, 'the third ending is not reloaded');
+  const status = page.fileLoads.at(-1);
+  assert.equal(status.query.state, 'failed');
+  assert.equal(status.query.code, 'RENDERER_CRASH_LOOP');
+  assert.equal(status.query.action, 'reload-workspace');
+  assert.equal(fx.messages.length, 0, 'the status page is the account, not a modal quit');
+  const entry = readFileSync(diagnosticLog, 'utf8');
+  assert.match(entry, /工作台页面异常中断/u);
+  assert.match(entry, /错误码：RENDERER_CRASH_LOOP/u);
+  assert.match(entry, /原因：killed/u);
+  assert.match(entry, /退出码：9/u);
+
+  // The page's own address was kept before the status page loaded: a user's reload
+  // returns to it without touching the running service.
+  page.own['did-navigate-in-page'](
+    {}, `${pathToFileURL(resolve('/brand/status.html')).href}#heluo-reload-workspace`, true,
+  );
+  await settle();
+  assert.equal(page.loads.at(-1), LAUNCH);
+  assert.equal(fx.processes.length, 1, 'the live service is still the same one');
+  assert.equal(toldOf(fx, 'renderer.reload').length, 2, 'the user reload does not add an automatic one');
+});
+
+test('a renderer that ends while its page is loading recovers instead of becoming a fatal start failure', async (t) => {
+  const clock = manualClock();
+  const fx = world(t, {
+    rendererBackoffMs: [0, 0], setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  const originalLoad = page.loadURL.bind(page);
+  const blocked = Promise.withResolvers();
+  let loads = 0;
+  page.loadURL = (url) => {
+    loads += 1;
+    return loads === 1 ? blocked.promise : originalLoad(url);
+  };
+
+  page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.equal(loads, 1, 'the auto reload is loading');
+
+  // The replacement renderer ends too, and Chromium rejects the load just before saying so.
+  page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  blocked.reject(Object.assign(new Error('ERR_FAILED'), { code: 'ERR_FAILED', url: LAUNCH }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fx.messages.length, 0, 'no fatal dialog');
+  assert.equal(fx.log.includes('quit'), false);
+
+  assert.equal(clock.runNext(), true, 'the second ending schedules its own reload');
+  await settle(0);
+  assert.equal(loads, 2);
+  assert.equal(page.loads.at(-1), LAUNCH);
+});
+
+test('a crashed page whose service has exited starts the service again instead of reloading a dead address', async (t) => {
+  const clock = manualClock();
+  const fx = world(t, {
+    rendererBackoffMs: [0, 0], setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  for (let index = 0; index < 3; index += 1) {
+    page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+    if (index < 2) assert.equal(clock.runNext(), true);
+    await settle(0);
+  }
+  assert.equal(page.fileLoads.at(-1).query.action, 'reload-workspace');
+  fx.processes[0].exit({ code: 1, signal: null });
+  await settle(30);
+
+  page.own['did-navigate-in-page'](
+    {}, `${pathToFileURL(resolve('/brand/status.html')).href}#heluo-reload-workspace`, true,
+  );
+  await settle(50);
+  assert.equal(fx.processes.length, 2, 'the dead service is started again');
+  assert.equal(page.loads.at(-1), LAUNCH);
+});
+
+test('an unresponsive workbench waits out its grace period, then offers a reload that keeps the service', async (t) => {
+  const clock = manualClock();
+  const fx = world(t, {
+    answers: [1], rendererUnresponsiveGraceMs: 15, setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  const loads = page.loads.length;
+
+  page.emit('unresponsive');
+  assert.equal(clock.pending(), 1, 'one grace period is armed');
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.equal(fx.messages.length, 1);
+  assert.equal(fx.messages[0].message, '工作台页面暂时没有响应');
+  assert.deepEqual(fx.messages[0].buttons, ['继续等待', '重新加载工作台']);
+  await settle(0);
+  assert.equal(page.forcedCrashes, 1, 'the hung renderer is crashed so the reload can start');
+  assert.equal(page.loads.length, loads + 1);
+  assert.equal(fx.processes.length, 1);
+  assert.deepEqual(toldOf(fx, 'renderer.unresponsive-reload'), ['info renderer.unresponsive-reload']);
+});
+
+test('a responsive event before the grace period cancels the prompt', async (t) => {
+  const clock = manualClock();
+  const fx = world(t, {
+    rendererUnresponsiveGraceMs: 15, setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  page.emit('unresponsive');
+  page.emit('responsive');
+  assert.equal(clock.pending(), 0);
+  assert.equal(clock.runNext(), false);
+  assert.equal(fx.messages.length, 0);
+  assert.deepEqual(toldOf(fx, 'renderer.responsive'), ['info renderer.responsive']);
+});
+
+test('choosing to keep waiting arms another grace period and asks again', async (t) => {
+  const clock = manualClock();
+  const fx = world(t, {
+    answers: [0, 1], rendererUnresponsiveGraceMs: 15, setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  const loads = page.loads.length;
+
+  page.emit('unresponsive');
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.equal(fx.messages.length, 1);
+  assert.equal(clock.runNext(), true, 'the second grace period is armed');
+  await settle(0);
+  assert.equal(fx.messages.length, 2, 'the second grace period asks again');
+  await settle(0);
+  assert.equal(page.forcedCrashes, 1);
+  assert.equal(page.loads.length, loads + 1);
+  assert.deepEqual(toldOf(fx, 'renderer.unresponsive-wait'), ['info renderer.unresponsive-wait']);
+});
+
+test('an unresponsive page in the background asks when the window comes back', async (t) => {
+  const clock = manualClock();
+  const fx = world(t, {
+    answers: [1], rendererUnresponsiveGraceMs: 15, setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const [win] = fx.windows;
+  const page = win.page.webContents;
+  const loads = page.loads.length;
+
+  win.focused = false;
+  page.emit('unresponsive');
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.equal(fx.messages.length, 0, 'no prompt while the user is elsewhere');
+  assert.deepEqual(toldOf(fx, 'renderer.unresponsive-pending'), ['info renderer.unresponsive-pending {"graceMs":15}']);
+
+  win.focused = true;
+  win.own.focus();
+  await settle(0);
+  assert.equal(fx.messages.length, 1);
+  assert.equal(fx.messages[0].message, '工作台页面暂时没有响应');
+  await settle(0);
+  assert.equal(page.forcedCrashes, 1);
+  assert.equal(page.loads.length, loads + 1);
+});
+
+test('a page that answers while the unresponsive prompt is open is neither reloaded nor asked again', async (t) => {
+  const gate = Promise.withResolvers();
+  const clock = manualClock();
+  const fx = world(t, {
+    answers: [1], dialogGate: gate.promise, rendererUnresponsiveGraceMs: 15,
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  const loads = page.loads.length;
+
+  page.emit('unresponsive');
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.equal(fx.messages.length, 1, 'the prompt is open');
+
+  page.emit('responsive');
+  gate.resolve();
+  await settle(0);
+  assert.equal(page.forcedCrashes, undefined, 'a healthy renderer is not force-crashed');
+  assert.equal(page.loads.length, loads);
+  assert.deepEqual(toldOf(fx, 'renderer.unresponsive-recovered'), ['info renderer.unresponsive-recovered']);
+  assert.deepEqual(toldOf(fx, 'renderer.responsive'), ['info renderer.responsive']);
+  assert.equal(clock.runNext(), false, 'no second grace period is armed');
+});
+
+test('a forced crash that never reports back stops claiming the next ending', async (t) => {
+  const clock = manualClock();
+  const fx = world(t, {
+    answers: [1], rendererUnresponsiveGraceMs: 15, rendererBackoffMs: [0, 0], rendererForcedCrashWaitMs: 5,
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  const loads = page.loads.length;
+  // A renderer that cannot be crashed: no render-process-gone follows the ask.
+  let crashed = 0;
+  page.forcefullyCrashRenderer = () => { crashed += 1; };
+
+  page.emit('unresponsive');
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.equal(crashed, 1, 'the shell asked the renderer to end');
+  assert.equal(clock.runNext(), true, 'the forced flag expires');
+
+  page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  await settle(0);
+  assert.equal(page.loads.length, loads, 'the next ending is not treated as the forced one');
+  assert.equal(clock.runNext(), true, 'it follows the normal backoff path');
+  await settle(0);
+  assert.equal(page.loads.length, loads + 1);
+});
+
+test('a status page whose renderer ends is reloaded once, not in a loop', async (t) => {
+  // The initial boot is on the status page until the environment resolves.
+  const startup = Promise.withResolvers();
+  const clock = manualClock();
+  const early = world(t, {
+    resolveEnv: () => startup.promise, rendererStatusReloadDelayMs: 0,
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await tick();
+  const earlyPage = early.windows[0].page.webContents;
+  const fileLoads = earlyPage.fileLoads.length;
+  earlyPage.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.equal(earlyPage.fileLoads.length, fileLoads + 1, 'the status page is loaded again');
+  earlyPage.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  await settle(0);
+  assert.equal(clock.runNext(), false);
+  assert.equal(earlyPage.fileLoads.length, fileLoads + 1, 'a second ending is not reloaded');
+  startup.resolve({});
+  await early.shell.outcome;
+  t.after(() => early.processes[0]?.exit());
 });
 
 test('a workspace page that cannot be loaded is told by the error code alone: the address Electron repeats carries the token', async (t) => {

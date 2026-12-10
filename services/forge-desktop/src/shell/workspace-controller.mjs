@@ -128,6 +128,8 @@ export function createWorkspaceController({ electron, options, context, log, now
   function loadWorkspacePage(launch, afterLoad) {
     const { webContents } = context.ui.content;
     const isWorkspace = (url) => classifyTarget(url, { origin: launch.origin }) === 'load';
+    // A renderer ending during this load rejects the load as well; its handler owns recovery.
+    const crashSeq = context.ui.rendererGoneSeq;
     let observing = true;
     let responseCode = null;
 
@@ -162,8 +164,11 @@ export function createWorkspaceController({ electron, options, context, log, now
     function failed(error) {
       if (typeof error?.url === 'string' && !isWorkspace(error.url)) return;
       if (!stopObserving() || context.lifecycle.quitting) return;
+      // A crash already ended this load (or is about to be reported by its own event):
+      // the renderer health path reloads or falls back; this is not a fatal start.
+      if (context.ui.rendererGoneSeq !== crashSeq) return;
       timing.stage('loadMs', pageLoadStart);
-      const failure = context.workspace.runtime.snapshot().failure;
+      const failure = context.workspace.runtime?.snapshot?.().failure ?? null;
       // Electron's error can carry the launch address: only its code is safe to repeat.
       log.warn('workspace.load-failed', { code: error?.code ?? null, runtime: failure?.code ?? null });
       const code = failure?.code ?? 'EXITED';
@@ -172,7 +177,13 @@ export function createWorkspaceController({ electron, options, context, log, now
       if (failure?.code === 'EXITED' || WORKSPACE_CONNECTION_FAILURES.has(error?.code)) {
         void handleWorkspaceStartFailure({ code, message: failure?.message }, true);
       } else {
-        void bridge.report({ code });
+        // Chromium rejects a load just before a renderer crash is reported. Give that
+        // event one turn to arrive; if it does, its handler decides what happens next.
+        const seqAtFailure = context.ui.rendererGoneSeq;
+        setImmediate(() => {
+          if (context.lifecycle.quitting || context.ui.rendererGoneSeq !== seqAtFailure) return;
+          void bridge.report({ code });
+        });
       }
     }
 
@@ -417,7 +428,62 @@ export function createWorkspaceController({ electron, options, context, log, now
     context.workspace.runtime = null;
   }
 
+  /**
+   * Reload the workspace after its renderer ended, or start the service again
+   * when it is gone. A live service keeps running: only its page is loaded
+   * again, so work in progress is not interrupted. The address is the one the
+   * crashed page was on, when it belongs to the trusted origin; otherwise the
+   * origin itself is loaded.
+   */
+  async function reloadWorkspacePage({ href = null, manual = false } = {}) {
+    if (context.lifecycle.quitting || context.firstRun.retrying || context.workspace.reloading
+        || context.ui.content === null || context.ui.content.webContents.isDestroyed?.()
+        || context.update.updateOperation || context.update.updateStopPending) {
+      const reason = context.lifecycle.quitting ? 'quitting'
+        : context.firstRun.retrying ? 'workspace-starting'
+          : context.workspace.reloading ? 'already-reloading'
+            : context.ui.content === null || context.ui.content.webContents.isDestroyed?.() ? 'no-window' : 'update';
+      log.warn('workspace.reload-skipped', { manual, reason });
+      return false;
+    }
+    context.workspace.reloading = true;
+    try {
+      const runtime = context.workspace.runtime;
+      const snapshot = runtime?.snapshot?.() ?? null;
+      if (snapshot?.phase === 'ready' && typeof snapshot.origin === 'string' && snapshot.origin !== '') {
+        const origin = snapshot.origin;
+        const target = typeof href === 'string' && classifyTarget(href, { origin }) === 'load' ? href : `${origin}/`;
+        log.info('workspace.reload', { origin, manual });
+        bridge.enterWorkspace(origin);
+        bridge.workspaceLeft();
+        loadWorkspacePage({ origin, href: target }, () => {
+          bridge.workspacePageLoaded();
+          bridge.updatePresentation();
+          bridge.schedulePeriodicUpdateCheck();
+        });
+        return true;
+      }
+      log.info('workspace.reload-restart', { phase: snapshot?.phase ?? null, manual });
+      if (runtime !== null) {
+        const stopped = await stopRuntimeBounded();
+        if (context.lifecycle.quitting) return false;
+        if (!stopped) {
+          await handleWorkspaceStartFailure({ code: 'EXITED', message: 'the workspace process did not stop for a page reload' }, true);
+          return false;
+        }
+      }
+      context.workspace.runtime = null;
+      context.workspace.runtimeStopAttempted = null;
+      bridge.refreshTray();
+      await bridge.retryWorkspaceStart();
+      return true;
+    } finally {
+      context.workspace.reloading = false;
+    }
+  }
+
   return {
     startWorkspace, stopRuntimeBounded, dropWorkspaceVerification, checkedProfile, releaseRuntime, handleResumeProbe,
+    reloadWorkspacePage,
   };
 }

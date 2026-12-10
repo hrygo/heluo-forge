@@ -31,6 +31,14 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       statusAction: null,
       statusLoad: null,
       statusStep: null,
+      // The query the status page was last loaded with, for a reload after its renderer ends.
+      statusQuery: null,
+      // The workspace address a crashed page was on, for a reload that keeps its route and token.
+      recoveryUrl: null,
+      // A workspace crash whose reload waits for an update operation to end.
+      recoveryPending: false,
+      // A workspace renderer ending that a page load may race; the crash handler owns recovery.
+      rendererGoneSeq: 0,
       diagnosisTarget: null,
       diagnosingLoad: null,
     },
@@ -46,6 +54,8 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       workspaceVerify: null,
       powerProbeInFlight: false,
       portReclaimTried: false,
+      // A page reload after a renderer ended is under way.
+      reloading: false,
     },
 
     // The first-run controller alone: the setup under way and the retries the tray and the status page offer.

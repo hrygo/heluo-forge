@@ -13,10 +13,11 @@
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { diagnosisRecord, externalOpenFailed, failureRecord, firstRunStopped, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
+import { diagnosisRecord, externalOpenFailed, failureRecord, firstRunStopped, installerVerdict, readDiagnosisTarget, rendererCrashRecord, statusQuery } from '../diagnostic.mjs';
 import { closeAction } from '../lifecycle.mjs';
 import { consoleLevel } from '../log.mjs';
 import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
+import { createRendererHealth } from '../renderer-health.mjs';
 import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions, workspaceThemeSyncScript } from '../window-chrome.mjs';
 import { TITLE, guidanceFor } from './messages.mjs';
 
@@ -119,6 +120,7 @@ export function createWindowController({ electron, options, context, log, now, r
     void iamLogin.cancel();
     log.info('window.status', { state: query?.state, ...(query?.code === undefined ? {} : { code: query.code }) });
     context.ui.statusAction = query?.action ?? null;
+    context.ui.statusQuery = query ?? null;
     context.ui.diagnosisTarget = diagnosisTarget;
     if (typeof options.statusPage !== 'string' || context.ui.window === null) return;
     context.ui.trustedOrigin = null;
@@ -160,14 +162,16 @@ export function createWindowController({ electron, options, context, log, now, r
    * with what the web profile printed. The page never carries that output:
    * it names the log.
    *
+   * @param {string} [recordEntry] the log entry, when the failure has a record of its own
+   *   (a renderer that ended after the workspace was in use is not a start that failed)
    * @returns {string} the code shown
    */
-  function showFailure(error, action) {
+  function showFailure(error, action, recordEntry = undefined) {
     const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
     const verdict = code === 'FIRST_RUN_FAILED' ? installerVerdict(error?.details) : null;
-    record(context.workspace.runtime === null
+    record(recordEntry ?? (context.workspace.runtime === null
       ? firstRunStopped({ at: now(), code, verdict, error })
-      : failureRecord({ at: now(), code, message: error?.message, service: context.workspace.runtime.snapshot() }));
+      : failureRecord({ at: now(), code, message: error?.message, service: context.workspace.runtime.snapshot() })));
     // The entry above is the whole account; this is its place in time, and how
     // long the boot's finished stages took.
     log.error('shell.failure', {
@@ -315,6 +319,10 @@ export function createWindowController({ electron, options, context, log, now, r
         void bridge.handleUpdateAction('locate');
       } else if (parsed.hash === '#heluo-reopen-update' && context.ui.statusAction === 'apply-update' && currentUpdatePage) {
         void bridge.handleUpdateAction('reopen');
+      } else if (parsed.hash === '#heluo-reload-workspace' && context.ui.statusAction === 'reload-workspace') {
+        // A user's reload is a fresh start for the crash count.
+        workspaceHealth.reset();
+        void bridge.reloadWorkspacePage({ href: context.ui.recoveryUrl, manual: true });
       } else if (parsed.hash === '#heluo-diagnose') {
         if (context.ui.diagnosisTarget !== null) {
           void runDiagnosis(context.ui.diagnosisTarget);
@@ -326,6 +334,211 @@ export function createWindowController({ electron, options, context, log, now, r
     window.webContents.on('will-redirect', stay);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     const workspace = content.webContents;
+    const setTimer = options.setTimer ?? setTimeout;
+    const clearTimer = options.clearTimer ?? clearTimeout;
+    const healthOptions = {
+      maxAutoReloads: options.rendererMaxAutoReloads ?? 2,
+      windowMs: options.rendererWindowMs ?? 60_000,
+      backoffMs: options.rendererBackoffMs ?? [1_000, 3_000],
+      unresponsiveGraceMs: options.rendererUnresponsiveGraceMs ?? 15_000,
+      // Monotonic: a wall-clock step must not reorder the crashes in the window.
+      now: options.rendererNow ?? (() => performance.now()),
+      setTimer,
+      clearTimer,
+    };
+    // The workspace and the status page keep separate counts: a status page that
+    // ends while the shell recovers must not consume the workspace's attempts,
+    // and the status page itself is reloaded at most once.
+    const workspaceHealth = createRendererHealth({
+      ...healthOptions,
+      onUnresponsiveTimeout: () => { void handleUnresponsiveTimeout(); },
+    });
+    const statusHealth = createRendererHealth({
+      ...healthOptions,
+      maxAutoReloads: 1,
+      backoffMs: [options.rendererStatusReloadDelayMs ?? 500],
+      onUnresponsiveTimeout: () => {},
+    });
+    let reloadTimer = null;
+    // A hung renderer cannot process a navigation; the next ending is the one
+    // the user asked for, and is replaced at once instead of after a backoff.
+    // The timer clears the flag if that ending never arrives.
+    let crashForReload = false;
+    let crashForReloadTimer = null;
+    // The open unresponsive prompt, and a prompt that expired while the window
+    // was unfocused: it is shown when the user returns.
+    let unresponsivePrompt = null;
+    let pendingUnresponsivePrompt = false;
+
+    /** The address the workspace page was on, only when it belongs to the trusted origin. */
+    function workspaceRecoveryUrl() {
+      const url = workspace.getURL?.() ?? '';
+      const origin = context.ui.trustedOrigin;
+      if (typeof url !== 'string' || url === '' || origin === null) return null;
+      return classifyTarget(url, { origin }) === 'load' ? url : null;
+    }
+
+    function scheduleWorkspaceReload(decision) {
+      if (reloadTimer !== null) clearTimer(reloadTimer);
+      reloadTimer = setTimer(() => {
+        reloadTimer = null;
+        // Another state took the window while this reload waited: its own flow decides what is next.
+        if (context.lifecycle.quitting || context.ui.onStatusPage) return;
+        void bridge.reloadWorkspacePage({ href: context.ui.recoveryUrl });
+      }, decision.delayMs);
+      reloadTimer?.unref?.();
+    }
+
+    function handleWorkspaceGone(details) {
+      const reason = details?.reason ?? null;
+      const exitCode = Number.isInteger(details?.exitCode) ? details.exitCode : undefined;
+      const forced = crashForReload;
+      crashForReload = false;
+      if (crashForReloadTimer !== null) {
+        clearTimer(crashForReloadTimer);
+        crashForReloadTimer = null;
+      }
+      // A page that ended is no longer waiting for an unresponsive prompt.
+      unresponsivePrompt = null;
+      pendingUnresponsivePrompt = false;
+      const decision = workspaceHealth.onGone(details);
+      if (decision.action === 'ignore') return;
+      // A page load racing this ending sees the change and leaves recovery here.
+      context.ui.rendererGoneSeq += 1;
+      const crashedUrl = workspaceRecoveryUrl();
+      if (crashedUrl !== null) context.ui.recoveryUrl = crashedUrl;
+      // The page is no longer live: a power recovery or an update must not treat it as one.
+      bridge.workspaceLeft();
+      context.update.updateNotice?.hide();
+      if (context.update.updateOperation || context.update.updateStopPending) {
+        // The update flow owns the window now; the recovery waits for it to end.
+        context.ui.recoveryPending = true;
+        log.warn('renderer.recovery-skipped', { reason, exitCode: exitCode ?? null, cause: 'update' });
+        return;
+      }
+      context.ui.recoveryPending = false;
+      if (forced) {
+        // The user asked for the hung page to be replaced; the ending it caused is that reload.
+        log.info('renderer.reload', {
+          code: decision.code, reason, exitCode: exitCode ?? null, attempt: decision.attempt, delayMs: 0,
+        });
+        void bridge.reloadWorkspacePage({ href: context.ui.recoveryUrl, manual: true });
+        return;
+      }
+      if (decision.action === 'reload') {
+        log.info('renderer.reload', {
+          code: decision.code, reason, exitCode: exitCode ?? null, attempt: decision.attempt, delayMs: decision.delayMs,
+        });
+        scheduleWorkspaceReload(decision);
+        return;
+      }
+      log.error('renderer.crash-loop', { code: decision.code, reason, exitCode: exitCode ?? null, attempt: decision.attempt });
+      showFailure(
+        { code: decision.code, message: `renderer ${reason ?? 'gone'} after ${decision.attempt} crashes` },
+        'reload-workspace',
+        rendererCrashRecord({ at: now(), code: decision.code, reason, exitCode, origin: context.ui.trustedOrigin }),
+      );
+    }
+
+    function handleStatusGone(details) {
+      const reason = details?.reason ?? null;
+      const exitCode = Number.isInteger(details?.exitCode) ? details.exitCode : undefined;
+      const decision = statusHealth.onGone(details);
+      if (decision.action === 'ignore') return;
+      if (decision.action === 'reload') {
+        log.warn('renderer.status-reload', {
+          code: decision.code, reason, exitCode: exitCode ?? null, attempt: decision.attempt, delayMs: decision.delayMs,
+        });
+        const timer = setTimer(() => {
+          if (context.lifecycle.quitting || window.isDestroyed() || !context.ui.onStatusPage) return;
+          // The same query: a failed setup or update must keep its account.
+          showStatus(context.ui.statusQuery ?? { state: 'starting' }, context.ui.diagnosisTarget);
+          log.info('renderer.status-reloaded', { code: decision.code });
+        }, decision.delayMs);
+        timer?.unref?.();
+        return;
+      }
+      log.error('renderer.status-crash-loop', { code: decision.code, reason, exitCode: exitCode ?? null, attempt: decision.attempt });
+    }
+
+    async function handleUnresponsiveTimeout({ foreground = false } = {}) {
+      if (context.lifecycle.quitting || context.ui.onStatusPage || !context.ui.workspaceLoaded || window.isDestroyed()) return;
+      // One prompt at a time; a second expiry belongs to the dialog already open.
+      if (unresponsivePrompt !== null) return;
+      if (!foreground && !window.isFocused()) {
+        // The user is elsewhere: keep the prompt for the moment the window comes back.
+        pendingUnresponsivePrompt = true;
+        log.info('renderer.unresponsive-pending', { graceMs: options.rendererUnresponsiveGraceMs ?? 15_000 });
+        return;
+      }
+      pendingUnresponsivePrompt = false;
+      const prompt = { recovered: false };
+      unresponsivePrompt = prompt;
+      log.warn('renderer.unresponsive-timeout', { graceMs: options.rendererUnresponsiveGraceMs ?? 15_000 });
+      let response;
+      try {
+        ({ response } = await electron.dialog.showMessageBox(window, {
+          type: 'warning',
+          title: TITLE,
+          message: '工作台页面暂时没有响应',
+          detail: '可以继续等待，或重新加载工作台页面。重新加载不会停止正在运行的任务。',
+          buttons: ['继续等待', '重新加载工作台'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        }));
+      } catch {
+        if (unresponsivePrompt === prompt) unresponsivePrompt = null;
+        log.warn('renderer.unresponsive-dialog-failed');
+        return;
+      }
+      // The page may have ended while the dialog was open; that ending owns recovery.
+      if (unresponsivePrompt !== prompt) return;
+      unresponsivePrompt = null;
+      if (context.lifecycle.quitting || context.ui.onStatusPage || !context.ui.workspaceLoaded) return;
+      // The page answered while the prompt was open: neither choice applies to it now.
+      if (prompt.recovered) {
+        log.info('renderer.unresponsive-recovered');
+        return;
+      }
+      if (response === 1) {
+        if (context.firstRun.retrying || context.update.updateOperation || context.update.updateStopPending) {
+          // A start or an update owns the window; its flow decides what comes next.
+          log.warn('renderer.unresponsive-reload-skipped', {
+            cause: context.firstRun.retrying ? 'workspace-starting' : 'update',
+          });
+          return;
+        }
+        workspaceHealth.reset();
+        log.info('renderer.unresponsive-reload');
+        // A hung renderer does not process the next navigation. Crash it first, so
+        // the reload this asks for can start a live renderer; the ending is then
+        // replaced at once by the handler above. If no ending follows, the flag expires.
+        if (typeof workspace.forcefullyCrashRenderer === 'function') {
+          crashForReload = true;
+          crashForReloadTimer = setTimer(() => {
+            crashForReload = false;
+            crashForReloadTimer = null;
+          }, options.rendererForcedCrashWaitMs ?? 5_000);
+          crashForReloadTimer?.unref?.();
+          try {
+            workspace.forcefullyCrashRenderer();
+            return;
+          } catch {
+            crashForReload = false;
+            if (crashForReloadTimer !== null) {
+              clearTimer(crashForReloadTimer);
+              crashForReloadTimer = null;
+            }
+          }
+        }
+        void bridge.reloadWorkspacePage({ href: context.ui.recoveryUrl ?? workspaceRecoveryUrl(), manual: true });
+      } else {
+        log.info('renderer.unresponsive-wait');
+        workspaceHealth.waitAgain();
+      }
+    }
+
     // What a page reports wrong is the log's, from warning up; its ordinary output is not.
     const page = () => (context.ui.onStatusPage ? 'status' : 'workspace');
     workspace.on('console-message', (details, legacyLevel, legacyMessage) => {
@@ -352,7 +565,28 @@ export function createWindowController({ electron, options, context, log, now, r
       if (level !== null && typeof text === 'string') log[level]('renderer.console', { page: page(), text });
     });
     workspace.on('render-process-gone', (_event, details) => {
-      log.error('renderer.gone', { page: page(), reason: details?.reason ?? null, exitCode: details?.exitCode ?? null });
+      const which = page();
+      log.error('renderer.gone', { page: which, reason: details?.reason ?? null, exitCode: details?.exitCode ?? null });
+      if (context.lifecycle.quitting) return;
+      if (which === 'status') handleStatusGone(details);
+      else handleWorkspaceGone(details);
+    });
+    workspace.on('unresponsive', () => {
+      if (context.lifecycle.quitting || context.ui.onStatusPage || !context.ui.workspaceLoaded || window.isDestroyed()) return;
+      // The wait is armed even in the background; the prompt itself waits for focus.
+      if (workspaceHealth.onUnresponsive()) {
+        log.warn('renderer.unresponsive', {
+          graceMs: options.rendererUnresponsiveGraceMs ?? 15_000, focused: window.isFocused(),
+        });
+      }
+    });
+    workspace.on('responsive', () => {
+      // A recovery while the prompt is open makes both of its choices stale.
+      const hadPrompt = unresponsivePrompt !== null;
+      if (hadPrompt) unresponsivePrompt.recovered = true;
+      pendingUnresponsivePrompt = false;
+      const waiting = workspaceHealth.onResponsive();
+      if (waiting || hadPrompt) log.info('renderer.responsive');
     });
     // The one shortcut the shell owns: the update notice, where there is one to open.
     workspace.on('before-input-event', (event, input) => {
@@ -441,6 +675,10 @@ export function createWindowController({ electron, options, context, log, now, r
     window.on('focus', () => {
       syncWindowsChromeState({ focused: true });
       content.webContents.focus();
+      if (pendingUnresponsivePrompt) {
+        pendingUnresponsivePrompt = false;
+        void handleUnresponsiveTimeout({ foreground: true });
+      }
       if (context.update.updateForce && context.update.updateRequiredPhase === 'pending' && bridge.updateModel()?.phase !== 'pending') {
         bridge.updatePresentation();
         return;
@@ -449,7 +687,23 @@ export function createWindowController({ electron, options, context, log, now, r
     });
     window.on('blur', () => syncWindowsChromeState({ focused: false }));
     window.on('hide', () => context.update.updateNotice?.hide());
-    window.on('closed', () => context.update.updateNotice?.close());
+    window.on('closed', () => {
+      if (reloadTimer !== null) {
+        clearTimer(reloadTimer);
+        reloadTimer = null;
+      }
+      if (crashForReloadTimer !== null) {
+        clearTimer(crashForReloadTimer);
+        crashForReloadTimer = null;
+      }
+      crashForReload = false;
+      unresponsivePrompt = null;
+      pendingUnresponsivePrompt = false;
+      context.ui.recoveryPending = false;
+      workspaceHealth.dispose();
+      statusHealth.dispose();
+      context.update.updateNotice?.close();
+    });
     const fullScreenChanged = () => {
       const fullscreen = window.isFullScreen();
       log.debug('window.fullscreen', { on: fullscreen });
@@ -489,11 +743,15 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.statusAction = null;
     context.ui.statusLoad = null;
     context.ui.statusStep = null;
+    context.ui.statusQuery = null;
+    context.ui.recoveryUrl = null;
+    context.ui.recoveryPending = false;
   }
 
   /** The first workspace page has loaded: from here on the window shows the workspace. */
   function workspacePageLoaded() {
     context.ui.workspaceLoaded = true;
+    context.ui.recoveryUrl = null;
   }
 
   /** The workspace service is being recovered after sleep: the page is no longer live. */
@@ -501,8 +759,19 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.workspaceLoaded = false;
   }
 
+  /** An update flow ended without leaving: a crash it deferred is recovered now. */
+  function resumeRendererRecovery() {
+    if (!context.ui.recoveryPending || context.lifecycle.quitting
+        || context.update.updateOperation || context.update.updateStopPending) return;
+    context.ui.recoveryPending = false;
+    // An update page owns the window; its own flow decides what comes next.
+    if (context.ui.onStatusPage) return;
+    log.info('renderer.recovery-resumed');
+    void bridge.reloadWorkspacePage({ href: context.ui.recoveryUrl, manual: true });
+  }
+
   return {
     openWindow, present, reveal, showStatus, showFailure, updateStatusStep, setIamDisplayName,
-    allowHttpOrigin, enterWorkspace, workspacePageLoaded, workspaceLeft,
+    allowHttpOrigin, enterWorkspace, workspacePageLoaded, workspaceLeft, resumeRendererRecovery,
   };
 }
