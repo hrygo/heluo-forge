@@ -65,6 +65,7 @@ export function createWorkbenchService(options = {}) {
     getRuntimeConfig: runtime.getRuntimeConfig,
     updateRuntimeConfig: runtime.updateRuntimeConfig,
     savePreferences: runtime.savePreferences,
+    refreshNetworkZone: runtime.refreshNetworkZone,
     dispose: runtime.dispose,
     resolveItsmPortalUrl: overview.resolveItsmPortalUrl,
     getSummary: overview.getSummary,

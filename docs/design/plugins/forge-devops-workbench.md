@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-028 |
 | 文档名称 | DOP 工作台插件详细设计 |
-| 版本 | V0.2.0 |
+| 版本 | V0.3.1 |
 | 文档状态 | 草案 |
 | 密级 | 内部 |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-10 |
 | 门禁 | G1 接口事实；G2 策略与基线兼容性核验 |
 | 模块状态 | 可用（一期分层重整：`src/shared/` 基础设施 + `src/domains/{overview,requirement}/` 分域隔离 + `// §6.1`–`// §6.6` 前端视图注册表，6 个只读工具、可视化连接配置与实测外链闭环；含隔离候选 DSH 实测，待基线实机与内网 DOP 平台验收） |
 
@@ -91,18 +91,22 @@
 | 配置项 | 类型 | 默认值 | 必填 | 说明 |
 |---|---|---|---|---|
 | `enabled` | `boolean` | `true` | 否 | 控制工作台插件是否向左侧动作槽位与右侧多页签栏注册入口 |
-| `apiBaseUrl` | `string` | `""` | 是（启用时） | 企业 DOP 服务基准地址（示例占位 `https://dop.corp.example`，同时承载 DOP 与 `/rdp/vpgatway/**`）；按「本机连接配置覆写 > 插件配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT`」生效，均缺失则 Fail-Closed 不发起请求 |
+| `apiBaseUrl` | `string` | `""` | 是（启用时） | 企业 DOP 服务基准地址（示例占位 `https://dop.corp.example`，同时承载 DOP 与 `/rdp/vpgatway/**`）；按「本机连接配置覆写 > 插件配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT` > 安装期判定的网络区域入口」生效，四者皆无则 Fail-Closed 不发起请求 |
 | `authMode` | `'iam'` | `'iam'` | 否 | 统一企业认证模式：固定为 `'iam'`（自动复用 `@heluo/forge-core-iam` 会话），拒绝 `credential`/`mock` 模式 |
 | `requestTimeoutMs` | `number` | `10000` | 否 | 单次上游 HTTP API 请求上限毫秒数（1,000–60,000），可复用 `FORGE_DEVOPS_TIMEOUT_MS` 覆盖 |
 
 视觉防混淆提示（非开关）：当 `apiBaseUrl` 主机为 `127.0.0.1` 或 `localhost` 时，`/bootstrap` 响应向前端透出 `isLoopbackEndpoint: true`，UI 顶栏据此渲染只读徽标「当前连接本地联调端点」，不改变插件任何数据请求逻辑。
+
+**网络区域入口**：企业底座把员工安装器在安装时判定的网络区域放在 `forgeEnterpriseBase` 的 `network` 字段上，其中 `entry` 是当前区域（`dev` 或 `office`）已校验的 DOP 入口（[企业账号与模型组合包详细设计 §5.1.8](forge-enterprise.md#518-安装期网络区域记录)）。前三层都没有给出地址时，工作台取 `entry` 作为生效地址，来源记为 `network-zone`，取数、RMP 换票、外链与提示词取数都发往该入口；本机覆写、插件配置或环境变量给出的地址原样优先。区域未判定（无记录或记录不可信）或底座未就绪时保持未配置，按 Fail-Closed 引导，不补默认地址。底座晚于工作台就绪时在它公布区域的那一刻重算生效地址，撤回时回到未配置；区域入口没变不重建客户端。入口只来自底座公布的记录，工作台不派生、不对多个地址竞速，员工令牌只随请求发往该入口。判定规则、各中间文件的示例与各方的读法见[安装期网络区域判定与消费机制](../../architecture/network-zone.md)。
+
+证据：`test/network-zone.test.mjs` 覆盖取值规则（入口的合法性只在底座校验一次）、四层优先级下的实际请求目的地、底座晚到与撤回、环境变量优先；真实双网环境待验。
 
 ### 5.1 浏览器半同源 HTTP 接口面
 
 所有前端请求均由 `client.js` 发往同源 `/api/forge-devops-workbench/*` 端点并强制携带自定义防 CSRF 请求头 `x-forge-workbench-request: 1`：
 
 - `GET /api/forge-devops-workbench/bootstrap`：返回裁剪投影后的个人非敏档案（`loginCode`、`name`、`dashboardId`、`simulating`、角色摘要）、个人定制偏好、当前鉴权状态与 `isLoopbackEndpoint` 提示标识。
-- `GET /api/forge-devops-workbench/config` & `PUT /api/forge-devops-workbench/config`：读取、可视化修改并持久化非敏感连接配置（`apiBaseUrl`、`requestTimeoutMs`）及来源诊断（`configSource`/`inheritedEnvKey`），支持 `{ resetToDefault: true }` 清除覆写、回退至插件配置或环境变量并即时重载内存客户端与缓存。
+- `GET /api/forge-devops-workbench/config` & `PUT /api/forge-devops-workbench/config`：读取、可视化修改并持久化非敏感连接配置（`apiBaseUrl`、`requestTimeoutMs`）及来源诊断（`configSource`/`inheritedEnvKey`/`networkZone`），支持 `{ resetToDefault: true }` 清除覆写、回退至插件配置、环境变量或网络区域入口并即时重载内存客户端与缓存。`configSource` 取 `local-override`、`plugin-config`、`env`、`network-zone` 或 `unconfigured`；`networkZone` 回报底座公布的区域，区域未判定或记录不可信时为空。
 - `GET /api/forge-devops-workbench/itsm/open-url?wjbiid=<id>`：向DOP `/odo/api/online/process/url` 换取单条 ITSM 工单实时免密链接（经 `sanitizePortalUrl` 过滤），失败时安全回退模板 URL。
 - `GET /api/forge-devops-workbench/summary?reqView=manager|business&implView=responsible|participate|creator&projView=responsible|participant&refresh=0|1`：在 Host 并发调 7 路待办与 5 路进展板 API 并聚合返回（含三大进展板各数字与阶段节点的可点击 `links` 映射）；单路超时时在 `partialErrors` 标记局部失败而不崩溃整页。
 - `GET /api/forge-devops-workbench/requirements?view=managedByMe|acceptanceByMe|appliedByMe|participantHasMe&search=<kw>&pageNum=1&pageSize=20`：调用 `commonDashboard/requirement/query`、`issue/myIssue/list` 等返回「我的需求」「我的用户故事」列表。

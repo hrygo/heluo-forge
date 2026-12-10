@@ -1484,6 +1484,7 @@ ${CFG_CSS}`;
         if (configSource === 'local-override') return '本机覆写';
         if (configSource === 'plugin-config') return '企业包预置';
         if (configSource === 'env') return `环境变量 (${inheritedEnvKey || 'FORGE_DEVOPS_DOP_ENDPOINT'})`;
+        if (configSource === 'network-zone') return '网络区域入口（安装时判定）';
         return '未配置';
       })();
 

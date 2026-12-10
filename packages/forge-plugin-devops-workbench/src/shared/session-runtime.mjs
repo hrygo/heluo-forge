@@ -7,7 +7,7 @@
  *   3. 暴露 getBootstrap / getRuntimeConfig / updateRuntimeConfig / savePreferences 及受控端口供 domains 消费，
  *      自身绝不反向导入任何业务域模块。
  */
-import { isLoopbackUrl, PLACEHOLDER_API_BASE_URL, validateConfig } from './config.mjs';
+import { isLoopbackUrl, networkZoneApiBaseUrl, PLACEHOLDER_API_BASE_URL, validateConfig } from './config.mjs';
 import { createDopClient } from './dop-client.mjs';
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from './errors.mjs';
 import { createPreferencesStore, DEFAULT_PREFERENCES } from './preferences.mjs';
@@ -40,6 +40,8 @@ export function createSessionRuntime(options) {
     fetchImpl = globalThis.fetch,
     now = Date.now,
     logger,
+    /** 企业底座快照里的 `network`；底座未就绪时返回 null。 */
+    getNetwork = () => null,
   } = options;
 
   const baseConfig = validateConfig(options.baseConfig ?? options.config);
@@ -71,6 +73,9 @@ export function createSessionRuntime(options) {
   let config = initialOverride ? validateConfig({ ...inheritedConfig, ...initialOverride }) : inheritedConfig;
   let hasConfigOverride = Boolean(initialOverride);
   let configSource = hasConfigOverride ? 'local-override' : inheritedSource;
+  // 生效地址：已配置的地址原样保留；没有配置地址时取当前网络区域的入口（issue #776）。
+  let effectiveBaseUrl = config.apiBaseUrl;
+  let zoneBaseUrl = '';
   let isLoopbackEndpoint = isLoopbackUrl(config.apiBaseUrl);
   let endpointKind = isLoopbackEndpoint ? 'local-loopback' : 'enterprise';
   let portalLinks = buildPortalLinks(config.apiBaseUrl);
@@ -91,7 +96,7 @@ export function createSessionRuntime(options) {
     if (disposed) {
       throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, 'DOP 工作台插件已停用或正在卸载');
     }
-    if (!config.enabled || !config.apiBaseUrl) {
+    if (!config.enabled || !effectiveBaseUrl) {
       throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, undefined, { upstream: 'workbench' });
     }
   }
@@ -105,7 +110,7 @@ export function createSessionRuntime(options) {
   }
 
   function resolveAuthSession({ allowSignedOut = false } = {}) {
-    if (!config.enabled || !config.apiBaseUrl) {
+    if (!config.enabled || !effectiveBaseUrl) {
       if (allowSignedOut) {
         return { ready: false, reason: ERROR_CODES.CONFIG_MISSING, sessionKey: 'unconfigured' };
       }
@@ -173,19 +178,22 @@ export function createSessionRuntime(options) {
     }
     config = nextCfg;
     hasConfigOverride = Boolean(nextOverride);
-    configSource = hasConfigOverride ? 'local-override' : inheritedSource;
-    isLoopbackEndpoint = isLoopbackUrl(config.apiBaseUrl);
+    // 已配置的地址原样保留（本机覆写、插件配置、环境变量），没有配置地址时才取网络区域入口。
+    zoneBaseUrl = nextCfg.apiBaseUrl === '' ? networkZoneApiBaseUrl(getNetwork()) : '';
+    effectiveBaseUrl = zoneBaseUrl === '' ? nextCfg.apiBaseUrl : zoneBaseUrl;
+    configSource = zoneBaseUrl !== '' ? 'network-zone' : hasConfigOverride ? 'local-override' : inheritedSource;
+    isLoopbackEndpoint = isLoopbackUrl(effectiveBaseUrl);
     endpointKind = isLoopbackEndpoint ? 'local-loopback' : 'enterprise';
-    portalLinks = buildPortalLinks(config.apiBaseUrl);
+    portalLinks = buildPortalLinks(effectiveBaseUrl);
     dopClient = createDopClient({
-      apiBaseUrl: config.apiBaseUrl,
+      apiBaseUrl: effectiveBaseUrl,
       requestTimeoutMs: config.requestTimeoutMs,
       getToken: resolveRawToken,
       fetchImpl,
       logger,
     });
     rmpClient = createRmpClient({
-      apiBaseUrl: config.apiBaseUrl,
+      apiBaseUrl: effectiveBaseUrl,
       requestTimeoutMs: config.requestTimeoutMs,
       getSsoToken: resolveRawToken,
       fetchImpl,
@@ -196,12 +204,20 @@ export function createSessionRuntime(options) {
 
   applyRuntimeConfig(config, hasConfigOverride);
 
+  /** 底座晚于工作台就绪（或被撤回）时，用它公布网络区域的那一刻重算生效地址；区域没变则不动。 */
+  function refreshNetworkZone() {
+    if (disposed) return;
+    const next = config.apiBaseUrl === '' ? networkZoneApiBaseUrl(getNetwork()) : '';
+    if (next !== zoneBaseUrl) applyRuntimeConfig(config, hasConfigOverride);
+  }
+
   function getRuntimeConfig() {
+    const net = getNetwork();
     return {
       ok: true,
       config: {
         enabled: config.enabled,
-        apiBaseUrl: config.apiBaseUrl,
+        apiBaseUrl: effectiveBaseUrl,
         authMode: 'iam',
         requestTimeoutMs: config.requestTimeoutMs,
       },
@@ -213,6 +229,7 @@ export function createSessionRuntime(options) {
       hasOverride: hasConfigOverride,
       isLoopbackEndpoint,
       endpointKind,
+      networkZone: typeof net?.zone === 'string' ? net.zone : null,
     };
   }
 
@@ -304,7 +321,7 @@ export function createSessionRuntime(options) {
         ok: true,
         ready: false,
         reason: authState.reason,
-        apiBaseUrl: config.apiBaseUrl,
+        apiBaseUrl: effectiveBaseUrl,
         configSource,
         inheritedEnvKey,
         hasConfigOverride,
@@ -345,7 +362,7 @@ export function createSessionRuntime(options) {
         ready: false,
         reason: profileError.code,
         error: profileError,
-        apiBaseUrl: config.apiBaseUrl,
+        apiBaseUrl: effectiveBaseUrl,
         configSource,
         inheritedEnvKey,
         hasConfigOverride,
@@ -425,7 +442,7 @@ export function createSessionRuntime(options) {
 
   return Object.freeze({
     get apiBaseUrl() {
-      return config.apiBaseUrl;
+      return effectiveBaseUrl;
     },
     get isLoopbackEndpoint() {
       return isLoopbackEndpoint;
@@ -457,6 +474,7 @@ export function createSessionRuntime(options) {
     savePreferences,
     onConfigChange,
     onDispose,
+    refreshNetworkZone,
     dispose,
   });
 }

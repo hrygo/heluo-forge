@@ -20,8 +20,10 @@ import {
   MIN_TIMEOUT_MS,
   SOURCE_TYPES,
   describeRuntimeConfig,
+  networkZoneDopEndpoint,
   resolveRuntimeConfig,
   validateConfigField,
+  withNetworkZoneEndpoint,
 } from '../src/runtime-config.mjs';
 import { createCliRunner } from '../src/cli-runner.mjs';
 
@@ -435,4 +437,41 @@ test('ConfigStandard 与 validateConfigField 结论一致（一份规则，两�
     const objectOk = 'value' in ConfigStandard['~standard'].validate({ [item.field]: item.raw });
     assert.equal(objectOk, fieldOk, `${item.field}=${String(item.raw)}`);
   }
+});
+
+test('网络区域入口（issue #776）：读底座公布并校验过的当前区域入口，只在 endpoint 缺席时补，已配置的地址原样保留', () => {
+  const entries = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
+  // 准入对象 `forgeEnterpriseBase` 的 `network` 字段：`entry` 是当前区域的入口。
+  const zone = (id) => ({ zone: id, source: 'install', entries, entry: entries[id] });
+  assert.equal(networkZoneDopEndpoint(zone('office')), entries.office);
+  assert.equal(networkZoneDopEndpoint(zone('dev')), entries.dev);
+  // 入口的合法性由底座在公布前校验一次（见 forge-enterprise-bundle 的用例）；这里只看有没有入口。
+  // 底座未就绪、区域未判定或没有入口：不猜、不补默认值。
+  for (const undetermined of [
+    null, undefined, {},
+    { zone: null, source: 'none', entries: null, entry: null },
+    { zone: null, source: 'invalid', entries: null, entry: null },
+    { ...zone('office'), entry: null },
+    { ...zone('office'), entry: '' },
+    { ...zone('office'), entry: 42 },
+    { ...zone('office'), entry: { toString: () => entries.office } },
+  ]) {
+    assert.equal(networkZoneDopEndpoint(undetermined), null, JSON.stringify(undetermined));
+  }
+
+  const filled = withNetworkZoneEndpoint({ dopBin: DOP_BIN }, zone('office'));
+  assert.deepEqual(filled, { dopBin: DOP_BIN, dopEndpoint: entries.office });
+  assert.equal(Object.isFrozen(filled), true);
+  assert.deepEqual(withNetworkZoneEndpoint({ dopBin: DOP_BIN, dopEndpoint: '' }, zone('dev')), { dopBin: DOP_BIN, dopEndpoint: entries.dev });
+  // 已给出的地址（挡板、回环，或恰好是某个区域的入口）不受区域影响，入参对象也不被改写。
+  const configured = { dopBin: DOP_BIN, dopEndpoint: 'http://127.0.0.1:5610' };
+  assert.equal(withNetworkZoneEndpoint(configured, zone('office')), configured);
+  assert.deepEqual(configured, { dopBin: DOP_BIN, dopEndpoint: 'http://127.0.0.1:5610' });
+  assert.equal(withNetworkZoneEndpoint({ ...configured, dopEndpoint: entries.dev }, zone('office')).dopEndpoint, entries.dev);
+  // 区域未判定或没有可用配置：原样返回，不凭空造出配置。
+  const bare = { dopBin: DOP_BIN };
+  const undetermined = { zone: null, source: 'none', entries: null, entry: null };
+  assert.equal(withNetworkZoneEndpoint(bare, undetermined), bare);
+  assert.equal(withNetworkZoneEndpoint(bare, null), bare);
+  assert.equal(withNetworkZoneEndpoint(null, zone('office')), null);
 });

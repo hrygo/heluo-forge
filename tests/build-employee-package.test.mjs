@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
-  addWindowsDesktopExtensions,
+  addDesktopExtensions,
   buildEmployeePackage,
   EMPLOYEE_MANIFEST_FILE,
   employeeVersionOf,
@@ -25,7 +25,8 @@ import {
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { readEmbeddedClientSecret } from '../scripts/init-enterprise-plugin.mjs';
 import { buildConfig, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
-import { desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
+import { desktopPresentationConfigFromEnv, desktopUpdateConfigFromEnv, isReleaseSecret, networkZonesConfigFromEnv, NETWORK_ZONE_CONFIG_KEYS, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
+import { readNetworkZoneRules } from '../scripts/init-enterprise-plugin.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
@@ -72,7 +73,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   cpSync(source.output, desktopAssets, { recursive: true });
   const sourceInspection = inspectEmployeePackage(desktopAssets);
   assert.equal(sourceInspection.ok, true);
-  addWindowsDesktopExtensions({
+  addDesktopExtensions({
     root, content: desktopAssets, staging: join(out, 'extensions'), manifest: sourceInspection.manifest,
     xiaoyuanEnv: {
       HELUO_XIAOYUAN_DEV_CONFIG: JSON.stringify(DEV),
@@ -114,7 +115,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
 
   const extensionsOnly = join(out, 'extensions-only');
   cpSync(source.output, extensionsOnly, { recursive: true });
-  addWindowsDesktopExtensions({
+  addDesktopExtensions({
     root, content: extensionsOnly, staging: join(out, 'standard-extensions'),
     manifest: sourceInspection.manifest, withDesktopExtensions: true,
   });
@@ -132,7 +133,7 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   }));
   const toggled = join(out, 'extensions-toggled');
   cpSync(source.output, toggled, { recursive: true });
-  addWindowsDesktopExtensions({
+  addDesktopExtensions({
     root, content: toggled, staging: join(out, 'toggled-extensions'),
     manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: toggledConfig,
   });
@@ -143,6 +144,48 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   const badConfig = join(out, 'desktop-extensions-bad.json');
   writeFileSync(badConfig, JSON.stringify({ schema: 'wrong/1', extensions: [] }));
   assert.throws(() => readDesktopExtensionsConfig(root, badConfig), { code: 'DESKTOP_CONFIG_INVALID' });
+
+  // 适用区域声明（issue #776）：声明写入清单条目；声明了区域而包内没有判定规则时构建失败。
+  for (const [label, zones] of [['office-string', 'office'], ['empty', []], ['unknown-value', ['lab']], ['duplicate', ['dev', 'dev']]]) {
+    const badZones = join(out, `desktop-extensions-bad-zones-${label}.json`);
+    writeFileSync(badZones, JSON.stringify({
+      schema: 'heluo-desktop-extensions/1',
+      extensions: [{ role: 'experts', package: '@heluo/forge-plugin-experts', enabled: true, networkZones: zones }],
+    }));
+    assert.throws(() => readDesktopExtensionsConfig(root, badZones), { code: 'DESKTOP_CONFIG_INVALID' }, label);
+  }
+
+  const zonedConfig = join(out, 'desktop-extensions-zoned.json');
+  writeFileSync(zonedConfig, JSON.stringify({
+    schema: 'heluo-desktop-extensions/1',
+    extensions: [
+      { role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', enabled: true },
+      { role: 'experts', package: '@heluo/forge-plugin-experts', enabled: true, networkZones: ['office'] },
+    ],
+  }));
+  const noRules = join(out, 'extensions-zoned-no-rules');
+  cpSync(source.output, noRules, { recursive: true });
+  assert.throws(() => addDesktopExtensions({
+    root, content: noRules, staging: join(out, 'zoned-staging-no-rules'),
+    manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: zonedConfig,
+  }), { code: 'DESKTOP_CONFIG_INVALID' }, '声明了区域而包内没有判定规则时构建失败');
+
+  const zoned = join(out, 'extensions-zoned');
+  cpSync(source.output, zoned, { recursive: true });
+  writeFileSync(join(zoned, 'network-zones.json'), JSON.stringify({
+    schema: 'heluo-network-zones/1',
+    zones: [{ id: 'dev', dop: 'http://devops.corp.example' }, { id: 'office', dop: 'http://devopsbg.corp.example' }],
+  }));
+  const zonedSums = join(zoned, 'SHA256SUMS');
+  writeFileSync(zonedSums, `${readFileSync(zonedSums, 'utf8').trimEnd()}\n${sha256Of(readFileSync(join(zoned, 'network-zones.json')))}  network-zones.json\n`);
+  addDesktopExtensions({
+    root, content: zoned, staging: join(out, 'zoned-staging'),
+    manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: zonedConfig,
+  });
+  const zonedInspection = inspectEmployeePackage(zoned);
+  assert.equal(zonedInspection.ok, true, zonedInspection.problems?.join('，'));
+  assert.deepEqual(zonedInspection.manifest.packages.find(({ role }) => role === 'experts')?.networkZones, ['office']);
+  assert.equal(Object.hasOwn(zonedInspection.manifest.packages.find(({ role }) => role === 'skills-manager'), 'networkZones'), false, '未声明的条目不带区域字段');
 
   const legacyConfig = join(out, 'legacy-xiaoyuan.json');
   writeFileSync(legacyConfig, JSON.stringify({
@@ -736,6 +779,50 @@ test('平台名写进员工包，并且不改动 IAM 插件配置', (t) => {
   assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes('  desktop-presentation.json'));
   // The IAM patch layer is not the carrier: this configuration has no desktop-iam.json.
   assert.equal(existsSync(join(result.output, 'desktop-iam.json')), false);
+  // 没给网络区域键的包不带规则文件，安装器因此不做网络判定。
+  assert.equal(existsSync(join(result.output, 'network-zones.json')), false);
+  assert.equal(result.configKeys.includes('networkZones'), false);
+});
+
+test('网络区域规则：两个入口同时给出才生效，只接受 origin，写进员工包后能被安装器核对使用', (t) => {
+  const dev = 'http://devops.corp.example/';
+  const office = 'http://devopsbg.corp.example';
+  const rules = {
+    schema: 'heluo-network-zones/1',
+    zones: [{ id: 'dev', dop: 'http://devops.corp.example' }, { id: 'office', dop: 'http://devopsbg.corp.example' }],
+  };
+  assert.equal(networkZonesConfigFromEnv({}), null);
+  assert.equal(networkZonesConfigFromEnv({ HELUO_NETWORK_ZONE_DEV_DOP: '  ', HELUO_NETWORK_ZONE_OFFICE_DOP: '' }), null);
+  assert.deepEqual(networkZonesConfigFromEnv({ HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: office }), rules);
+  // 只给一个入口时区域永远判不出来，按配置错误拒绝而不是出一个判不定的包。
+  // 内嵌凭据的地址用拼接构造：扫描器会把 `scheme://user:pass@host` 字面量当凭据。
+  const withCredentials = ['http://', ['svc-user', 'svc-pass'].join(':'), '@devopsbg.corp.example'].join('');
+  for (const env of [
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev },
+    { HELUO_NETWORK_ZONE_OFFICE_DOP: office },
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: 'http://devopsbg.corp.example/dop' },
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: 'ftp://devopsbg.corp.example' },
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: withCredentials },
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: 'http://devopsbg.corp.example?x=1' },
+    { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: 'http://devops.corp.example' },
+    { HELUO_NETWORK_ZONE_DEV_DOP: 'devops.corp.example', HELUO_NETWORK_ZONE_OFFICE_DOP: office },
+  ]) {
+    assert.throws(() => networkZonesConfigFromEnv(env), (e) => e.code === 'CONFIG_INVALID', JSON.stringify(env));
+  }
+  for (const key of NETWORK_ZONE_CONFIG_KEYS) assert.equal(isReleaseSecret(key), true, key);
+
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-out-');
+  const result = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'package'),
+    env: { ...VALUES, HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: office },
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  assert.deepEqual(JSON.parse(readFileSync(join(result.output, 'network-zones.json'), 'utf8')), rules);
+  assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes('  network-zones.json'));
+  assert.equal(result.configKeys.at(-1), 'networkZones');
+  // 制包写出的文件与安装器的读取规则一致：摘要核对通过，两个入口原样可得。
+  assert.deepEqual(readNetworkZoneRules(result.output), { entries: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' } });
 });
 
 test('内网 http 更新源要有桌面更新自己的显式开关，并把这一决定写进包内更新配置', () => {

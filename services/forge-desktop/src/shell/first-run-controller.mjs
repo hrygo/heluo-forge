@@ -147,6 +147,7 @@ export function createFirstRunController({ electron, options, context, log, now,
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
       loginPath: options.loginPath?.(),
+      networkZone: context.firstRun.selectedNetworkZone,
     }).then(async (outcome) => {
       if (outcome.result.clientSecret === 'pending-discovery') {
         await bridge.checkedProfile();
@@ -183,6 +184,8 @@ export function createFirstRunController({ electron, options, context, log, now,
         if (outcome.result.cli?.status === 'deferred') context.firstRun.deferredCliRepair = true;
         else reportCliOutcome(outcome.result.cli);
       }
+      context.firstRun.pendingNetworkZone = false;
+      context.firstRun.selectedNetworkZone = null;
       return true;
     });
     context.firstRun.firstRunInstall = finishing;
@@ -208,7 +211,9 @@ export function createFirstRunController({ electron, options, context, log, now,
 
   function firstRunFailureAction(error) {
     if (error?.code !== 'FIRST_RUN_FAILED') return 'retry-setup';
-    if (installerVerdict(error?.details)?.code !== 'FOUNDATION_TRANSACTION_LOCKED') return 'retry-setup';
+    const installerCode = installerVerdict(error?.details)?.code;
+    if (installerCode === 'NETWORK_ZONE_UNDETERMINED') return 'select-network-zone';
+    if (installerCode !== 'FOUNDATION_TRANSACTION_LOCKED') return 'retry-setup';
     if (context.firstRun.resetRetryCount >= 2) return 'retry-setup';
     return inspectFoundationLock(environment.resolvedProfileDir()).recoverable ? 'reset-setup' : 'retry-setup';
   }
@@ -241,11 +246,13 @@ export function createFirstRunController({ electron, options, context, log, now,
   }
 
   /** Tray or in-page retry: the same idempotent first run, then the normal start. */
-  async function retryFirstRun() {
+  async function retryFirstRun({ keepNetworkZone = false } = {}) {
     if (context.firstRun.retrying || context.workspace.runtime !== null || context.lifecycle.quitting) return;
     context.firstRun.retrying = true;
     context.firstRun.pendingRetry = false;
     context.firstRun.pendingProfileReset = false;
+    context.firstRun.pendingNetworkZone = false;
+    if (!keepNetworkZone) context.firstRun.selectedNetworkZone = null;
     bridge.refreshTray();
     bridge.showStatus({ state: 'initializing', step: '1' });
     try {
@@ -264,13 +271,20 @@ export function createFirstRunController({ electron, options, context, log, now,
         return;
       }
       const action = firstRunFailureAction(error);
-      context.firstRun.pendingProfileReset = action === 'reset-setup';
-      context.firstRun.pendingRetry = action !== 'reset-setup';
+      offerSetupRecovery(action);
       bridge.refreshTray();
       bridge.showFailure(error, action);
     } finally {
       context.firstRun.retrying = false;
     }
+  }
+
+  /** Status-page user selection when automatic network zone probing was inconclusive. */
+  async function selectNetworkZoneAndRetry(zone) {
+    if (zone !== 'dev' && zone !== 'office') return;
+    if (context.firstRun.retrying || context.workspace.runtime !== null || context.lifecycle.quitting) return;
+    context.firstRun.selectedNetworkZone = zone;
+    await retryFirstRun({ keepNetworkZone: true });
   }
 
   /** Tray or in-page retry for recoverable non-first-run workspace startup failures. */
@@ -294,6 +308,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   /** Which retry follows a failed setup: the desktop profile is reset when the maintenance lock allows it, the setup is retried otherwise. */
   function offerSetupRecovery(action) {
     context.firstRun.pendingProfileReset = action === 'reset-setup';
+    context.firstRun.pendingNetworkZone = action === 'select-network-zone';
     context.firstRun.pendingRetry = action !== 'reset-setup';
   }
 
@@ -311,7 +326,7 @@ export function createFirstRunController({ electron, options, context, log, now,
 
   return {
     requiresFirstRun, performFirstRun, repairCli, reconcileDeferredCli, confirmProfileStart,
-    firstRunFailureAction, retryFirstRun, retryWorkspaceStart, resetAndRetryProfile, offerSetupRecovery,
+    firstRunFailureAction, retryFirstRun, selectNetworkZoneAndRetry, retryWorkspaceStart, resetAndRetryProfile, offerSetupRecovery,
     offerWorkspaceRecovery, withdrawWorkspaceRecovery,
   };
 }

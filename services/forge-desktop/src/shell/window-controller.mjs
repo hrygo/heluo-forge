@@ -294,11 +294,15 @@ export function createWindowController({ electron, options, context, log, now, r
           if (context.ui.statusAction === 'retry-update' && currentUpdatePage && bridge.canRetryUpdate()) {
             void bridge.retryUpdateCheckAndDownload();
           }
-        } else if (context.ui.statusAction === 'retry-setup' && context.firstRun.pendingRetry) {
+        } else if ((context.ui.statusAction === 'retry-setup' || context.ui.statusAction === 'select-network-zone') && context.firstRun.pendingRetry) {
           void bridge.retryFirstRun();
         } else if (context.ui.statusAction === 'retry-workspace' && context.firstRun.pendingWorkspaceRetry) {
           void bridge.retryWorkspaceStart();
         }
+      } else if (parsed.hash === '#heluo-network-zone-office' && context.ui.statusAction === 'select-network-zone' && context.firstRun.pendingNetworkZone) {
+        void bridge.selectNetworkZoneAndRetry('office');
+      } else if (parsed.hash === '#heluo-network-zone-dev' && context.ui.statusAction === 'select-network-zone' && context.firstRun.pendingNetworkZone) {
+        void bridge.selectNetworkZoneAndRetry('dev');
       } else if (parsed.hash === '#heluo-reset-retry' && context.ui.statusAction === 'reset-setup' && context.firstRun.pendingProfileReset) {
         void bridge.resetAndRetryProfile();
       } else if (parsed.hash === '#heluo-apply-update' && context.ui.statusAction === 'apply-update' && currentUpdatePage

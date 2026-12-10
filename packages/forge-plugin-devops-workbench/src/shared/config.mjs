@@ -223,6 +223,19 @@ export function resolveEnvConfig(env = process.env) {
 }
 
 /**
+ * 网络区域入口（issue #776）。企业底座把安装器判定的网络区域放在准入对象 `forgeEnterpriseBase`
+ * 的 `network` 字段上公布，`entry` 是当前区域的 DOP 入口，公布前已校验为 http(s) origin；
+ * 区域未判定或记录不可信时为空串。校验只在底座做一次，本插件不重复、不猜、不补默认值。
+ *
+ * @param {object|null} [network] 准入对象的 `network` 字段
+ * @returns {string}
+ */
+export function networkZoneApiBaseUrl(network) {
+  const entry = network?.entry;
+  return typeof entry === 'string' ? entry : '';
+}
+
+/**
  * Cordis 兼容 Standard-Schema 对象。
  */
 export const Config = Object.freeze({

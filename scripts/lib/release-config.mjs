@@ -60,6 +60,15 @@ export const DESKTOP_UPDATE_CONFIG_KEYS = Object.freeze([
  */
 export const DESKTOP_PRESENTATION_CONFIG_KEYS = Object.freeze(['HELUO_IAM_DISPLAY_NAME']);
 
+/**
+ * Network zone keys (issue #776). The two values are the DOP entries of the
+ * development/test network and of the office network. They travel in the
+ * packaged `network-zones.json`; the installer probes each entry once at
+ * install time, records the zone that answered, and the enterprise base and
+ * the DOP plugins read that record. The IAM plugin never sees the keys.
+ */
+export const NETWORK_ZONE_CONFIG_KEYS = Object.freeze(['HELUO_NETWORK_ZONE_DEV_DOP', 'HELUO_NETWORK_ZONE_OFFICE_DOP']);
+
 /** The runner token: the only secret the workflow may map that is not configuration. */
 export const RELEASE_TOKEN_SECRET = 'GITHUB_TOKEN';
 export const XIAOYUAN_RELEASE_CONFIG_KEYS = Object.freeze(['HELUO_XIAOYUAN_DEV_CONFIG', 'HELUO_XIAOYUAN_OA_CONFIG']);
@@ -70,6 +79,7 @@ export function isReleaseSecret(name) {
     RELEASE_CONFIG_KEYS.includes(name) ||
     DESKTOP_UPDATE_CONFIG_KEYS.includes(name) ||
     DESKTOP_PRESENTATION_CONFIG_KEYS.includes(name) ||
+    NETWORK_ZONE_CONFIG_KEYS.includes(name) ||
     XIAOYUAN_RELEASE_CONFIG_KEYS.includes(name)
   );
 }
@@ -100,6 +110,40 @@ export function desktopPresentationConfigFromEnv(env = {}) {
     throw error;
   }
   return { schema: 'heluo-desktop-presentation/1', iamDisplayName };
+}
+
+/** An entry is an origin only: an absolute http(s) URL without credentials, path, query or fragment. */
+function networkZoneOrigin(raw, key) {
+  const invalid = (detail) => Object.assign(new Error(`${key} ${detail}`), { code: 'CONFIG_INVALID' });
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw invalid('must be a valid absolute URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw invalid('must use http:// or https://');
+  if (parsed.username !== '' || parsed.password !== '') throw invalid('must not contain embedded credentials');
+  if (parsed.pathname !== '/' || parsed.search || parsed.hash) throw invalid('must be an origin: no path, query or fragment');
+  return parsed.origin;
+}
+
+/**
+ * Extract the network zone rules from environment variables, or null when both
+ * keys are unset. The zone is decided by which of the two DOP entries answers,
+ * so both must be given and they must differ; one alone is a configuration
+ * error rather than a package that can never decide.
+ */
+export function networkZonesConfigFromEnv(env = {}) {
+  const given = NETWORK_ZONE_CONFIG_KEYS.filter((key) => typeof env[key] === 'string' && env[key].trim() !== '');
+  if (given.length === 0) return null;
+  if (given.length !== NETWORK_ZONE_CONFIG_KEYS.length) {
+    throw Object.assign(new Error(`${given[0]} needs ${NETWORK_ZONE_CONFIG_KEYS.filter((key) => !given.includes(key)).join(' and ')}`), { code: 'CONFIG_INVALID' });
+  }
+  const [dev, office] = NETWORK_ZONE_CONFIG_KEYS.map((key) => networkZoneOrigin(env[key].trim(), key));
+  if (dev === office) {
+    throw Object.assign(new Error('HELUO_NETWORK_ZONE_DEV_DOP and HELUO_NETWORK_ZONE_OFFICE_DOP must be different entries'), { code: 'CONFIG_INVALID' });
+  }
+  return { schema: 'heluo-network-zones/1', zones: [{ id: 'dev', dop: dev }, { id: 'office', dop: office }] };
 }
 
 /**

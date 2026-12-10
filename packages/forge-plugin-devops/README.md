@@ -57,7 +57,7 @@
 | 配置项（camelCase） | 配置页 | 环境变量（CI / 无界面兜底） | 缺省 | 说明 |
 |---|---|---|---|---|
 | `dopBin` | dop 可执行文件 | `FORGE_DEVOPS_DOP_BIN` | 自动发现 | 完整路径或 PATH 名称；保存校验存在且为普通文件，生效另要求可按本插件方式直接启动 |
-| `dopEndpoint` | —（仅环境/补丁） | `FORGE_DEVOPS_DOP_ENDPOINT` | 留空 | 绝对 `http(s)` 地址，禁止内嵌用户名密码 |
+| `dopEndpoint` | —（仅环境/补丁） | `FORGE_DEVOPS_DOP_ENDPOINT` | 留空 | 绝对 `http(s)` 地址，禁止内嵌用户名密码；留空时取 `forgeEnterpriseBase.network` 中当前区域的 DOP 入口 `entry`，区域未判定则不传 |
 | `sourceType` | —（后端推导） | `FORGE_DEVOPS_SOURCE_TYPE` | 推导 | `dopBin` 解析到可启动可执行文件时推为 `enterprise`，否则 `mock`；显式配置优先 |
 | `timeoutMs` | 超时（毫秒） | `FORGE_DEVOPS_TIMEOUT_MS` | `20000` | 单次 CLI 调用上限，`1000`–`600000` |
 

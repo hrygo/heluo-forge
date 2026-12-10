@@ -6,20 +6,20 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-006 |
 | 文档名称 | 公版插件、企业私有包与官方 DSH 集成方案 |
-| 版本 | V0.10.6 |
+| 版本 | V0.11.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-08 |
-| 门禁 | 轻量集成方案待用户确认。正式员工包统一构建与草稿终检已通过。两段式回退与员工启动器已本地验证。企业接口与目标平台待实测 |
+| 最后更新 | 2026-12-10 |
+| 门禁 | 轻量集成方案待用户确认。正式员工包统一构建与草稿终检已通过。两段式回退与员工启动器已本地验证。安装期网络区域判定、扩展适用区域裁剪与各桌面目标的可选扩展暂存已过离线用例，真实双网探测、三平台安装路径与 Host 回归待取证。企业接口与目标平台待实测 |
 | 交付门禁 | 受管底座和扩展的精确配对、实际挂载、管理保护、替换／回退分别验收；企业 IAM 与目标端待实测 |
 
 > 编制依据：官方宿主集成、IAM 客户端认证和单向底座依赖依据[总体架构 ADR-26、ADR-31、ADR-34](<platform-architecture.md#14-架构决策记录>)。现有实现与验证见[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)；安装回执、本机隔离探针、目标端与企业接口证据分别记账。
 >
-> 关联文档：[需求与场景基线](<../requirements/requirements-baseline.md>)、[总体架构](<platform-architecture.md>)、[企业插件制品源决策](<plugin-registry-source-decision.md>)、[企业组合包设计](<../design/plugins/forge-enterprise.md>)、[IAM 机密认证契约](<../contracts/iam-client-auth-isolated.md>)、[工程开发与发布约定](<../engineering/development-conventions.md>)。
+> 关联文档：[需求与场景基线](<../requirements/requirements-baseline.md>)、[总体架构](<platform-architecture.md>)、[企业插件制品源决策](<plugin-registry-source-decision.md>)、[企业组合包设计](<../design/plugins/forge-enterprise.md>)、[安装期网络区域判定与消费机制](network-zone.md)、[IAM 机密认证契约](<../contracts/iam-client-auth-isolated.md>)、[工程开发与发布约定](<../engineering/development-conventions.md>)。
 
 ## 1. 目标与范围
 
@@ -146,6 +146,8 @@ miniceM 对比并选择以下两条候选：
 集成使用目标 DSH 版本支持的插件管理和 profile 机制，不以插件文件存在代替实际挂载。官方原生 `desktop` profile 由 Electron 管理，员工安装器不将其作为受管入口。历史的 [Desktop 官方文档](<https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.3/apps/desktop/README.md>)给出了 CLI 安装流程，但 2026-11-11 的独立 npm 版 `0.2.1-rc.5` 实测中，针对原生 `desktop` 的 `--dump-config` 与 `plugin add` 均被拒绝。启动器只检测到该 profile 时以 `DESKTOP_PROFILE_UNSUPPORTED` 停止；受管部署使用 Web 或企业桌面发行，不把原生应用内手工安装作为等价路径。现有用户 profile、对话、工作区、非企业设置和个人凭据均须保留；覆盖层使企业必需配置失效时，保留原文件、报告冲突并使受保护能力 fail closed。
 
 **受管企业安装**以员工包初始化器为入口，桌面壳用内嵌 CLI 对独占的 `heluo-desktop` profile 执行同一契约；原生 `desktop` profile 不是这一入口。先核验并选择私版底座，再按 `--engineering` 选择匹配套件。员工包内套件保持配置中性；其非可选 peer 与版本化装配门均固定为**当次私版**底座的精确版本。受管安装不接受同套件与单装 DevOps/Gitee 同时选中。套件补丁层的两条成员行以包名声明；安装器装入套件后把成员名写成指向套件内嵌副本的 `link:` 依赖并重跑一次 profile 安装，使裸名固定在该副本；链接登记在 profile 的 `optionalDependencies`，宿主插件清单只把 `dependencies` 当作已安装插件，成员因此不会重复列为独立插件。底座就绪前复核两条成员名的解析路径与版本，偏离（直装同名包、副本缺失、版本不符）即整组不装入。其他扩展按需交付，不写入底座闭包。套件维护保留已停用的选择。安装器核验实际 DSH 与目标 profile 使用的 pnpm 双版本；终端管理员准备锁定 pnpm 并用于后续启动，桌面壳复用随包载荷。支持归档暂存的桌面安装器将已核验的底座及研发套件 `.tgz` 暂存到 `$DSH_HOME/enterprise-archives/`，以其中的路径安装并支撑后续回退。Linux DEB 与系统只读交付使用未内嵌 IAM 客户端密钥的制品。普通用户可从默认安装目录首启，部署采用保密客户端时由管理员通过凭据接口在首次 IAM 登录前预置。获准在可写交付目录内嵌密钥时，桌面壳在变更 profile 前核对源文件是否可清理，预检失败以 `IAM_SECRET_DELIVERY_NOT_WRITABLE` 停止。安装器入库成功后删除源文件，清理出错时本次安装报告失败。 [Linux DEB 密钥边界](../design/services/desktop-shell.md#6-权限凭据与数据)
+
+**安装期网络区域判定**：同一个员工包投放到办公网与开发测试网，安装器在安装任何插件之前确定终端所在的网络区域，把结论写入 profile，不适用当前区域的随包扩展不装入；企业底座读取该记录，放进 `forgeEnterpriseBase` 的 `network` 字段向下游公布区域和当前区域的入口（[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>)）。判定规则、各中间文件的示例、插件取用方式与各方职责见[安装期网络区域判定与消费机制](network-zone.md)。
 
 完整公版发布器的入口限于企业底座与研发套件。制作其他配置中性的扩展时，通过 `node scripts/build-enterprise-bundle.mjs --entry <forge-package> --version <private-base-version> <output-dir>` 与目标私版底座配对。制品清单和组门同步钉住版本，不复制 IAM 配置。技能管理器私版制作使用 [独立入口的 `--enterprise-version`](../../packages/forge-plugin-skills-manager/docs/packaging.md#2-构建并核验) 指定底座版本；公版扩展与公版对应底座配对。
 

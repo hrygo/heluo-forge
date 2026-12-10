@@ -11,6 +11,7 @@ import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { cliLayout } from '../scripts/lib/cli-registration.mjs';
 import { buildBundle } from '../scripts/build-enterprise-bundle.mjs';
 import { ENGINEERING_INSTALL_RECORD_FILE, INSTALL_RECORD_FILE, SUITE_MEMBER_LINKS, locateDsh, runInit, verifyInstalledFoundation } from '../scripts/init-enterprise-plugin.mjs';
+import { NETWORK_ZONE_RECORD_FILE } from '../packages/forge-enterprise-bundle/src/network.mjs';
 import { createRuntime } from '../services/forge-desktop/src/runtime.mjs';
 
 const base = '@heluo/forge-enterprise-bundle';
@@ -198,6 +199,22 @@ for (const [label, settings] of [
     assert.equal(Boolean(before.base), settings.oldBase === true, 'a different healthy base still waits for matching downstream peers');
   });
 }
+
+test('native Host publishes the installer network zone record in the network field of the one base object', options, (t) => {
+  const fx = setup(t);
+  const entries = { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' };
+  const objectKeys = ['contractVersion', 'network', 'packageName', 'profile', 'version'];
+  const absent = fx.boot().before;
+  assert.equal(absent.base.contractVersion, 1);
+  assert.deepEqual(Object.keys(absent.base).sort(), objectKeys, 'identity fields and the network zone, nothing else');
+  assert.deepEqual(absent.base.network, { zone: null, source: 'none', entries: null, entry: null });
+  // 安装器写出的记录原样公布，底座不改写、不补默认入口；entry 是记录的那个区域的入口。
+  writeFileSync(join(fx.dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone: 'office', entries, detectedAt: '2026-12-08T00:00:00.000Z' }));
+  const office = fx.boot().before;
+  assert.deepEqual(office.base.network, { zone: 'office', source: 'install', entries, entry: entries.office });
+  writeFileSync(join(fx.dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone: 'lab', entries, detectedAt: '2026-12-08T00:00:00.000Z' }));
+  assert.deepEqual(fx.boot().before.base.network, { zone: null, source: 'invalid', entries: null, entry: null });
+});
 
 test('one current base gates every downstream, deduplicates suite members, and withdraws on live dependency loss', options, (t) => {
   const result = setup(t).boot({ reload: 'drop-iam' });

@@ -45,7 +45,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { addWindowsDesktopExtensions } from './build-employee-package.mjs';
+import { addDesktopExtensions } from './build-employee-package.mjs';
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
 import { cliLauncherTarget } from './lib/cli-launcher-architecture.mjs';
@@ -871,8 +871,10 @@ function stagePulsarSdk(source, resources, target, lock) {
 
 export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, pulsarSdk, xiaoyuanEnv, withDesktopExtensions, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
   const resolvedTarget = target ?? defaultStagingTarget();
-  if (withDesktopExtensions && (resolvedTarget !== 'win-x64' || !employeeAssets)) {
-    fail('ASSETS_INVALID', 'desktop extension staging requires Windows x64 employee assets');
+  // Optional desktop extensions are platform-neutral bundles and ship with every
+  // desktop installer target. Only the Xiaoyuan plugin is tied to Windows x64.
+  if (withDesktopExtensions && !employeeAssets) {
+    fail('ASSETS_INVALID', 'desktop extension staging requires employee assets');
   }
   if (xiaoyuanEnv !== undefined && (resolvedTarget !== 'win-x64' || !employeeAssets || !pulsarSdk)) {
     fail('PULSAR_SDK_INVALID', 'Xiaoyuan staging requires Windows x64, employee assets and the Pulsar SDK');
@@ -949,8 +951,8 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
         const inspected = inspectEmployeePackage(destination);
         if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
         if (carriesXiaoyuan && xiaoyuanEnv !== undefined) fail('ASSETS_INVALID', 'select one source for the Xiaoyuan plugin');
-        const buildDir = join(stagingDir, 'windows-extensions');
-        addWindowsDesktopExtensions({ root: repoRoot, content: destination, staging: buildDir,
+        const buildDir = join(stagingDir, 'desktop-extensions');
+        addDesktopExtensions({ root: repoRoot, content: destination, staging: buildDir,
           manifest: inspected.manifest, xiaoyuanEnv, withDesktopExtensions });
         rmSync(buildDir, { recursive: true, force: true });
         const updated = inspectEmployeePackage(destination);

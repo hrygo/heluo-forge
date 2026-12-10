@@ -46,7 +46,7 @@ import { CHANGES_READ_TARGET, CHANGES_ROUTE_PATH, createChangesApi, toChangesRou
 import { PROMPT_ROUTE_PATH, createPromptApi, toPromptRoute } from './prompt-api.mjs';
 import { PROMPT_FIELD, promptTemplateOf, validatePromptTemplate } from './prompt-template.mjs';
 import { createSelfCheckRunner, describeSelfCheck } from './selfcheck.mjs';
-import { ConfigStandard } from './runtime-config.mjs';
+import { ConfigStandard, withNetworkZoneEndpoint } from './runtime-config.mjs';
 import { DEVOPS_CREDENTIAL_DESCRIPTOR, registerDevopsCredential } from './credential-descriptor.mjs';
 
 /**
@@ -102,6 +102,9 @@ export const READER_KEY = 'devopsReader';
 export const FLOW_KEY = 'devopsFlow';
 /** 本插件对外暴露的服务键。 */
 export const SERVICE_KEY = 'devops';
+
+/** 企业底座面向下游的唯一对象；它的 `network` 字段（issue #776）里 `entry` 是当前区域的 DOP 入口，未判定时为 null。 */
+const BASE_SERVICE = 'forgeEnterpriseBase';
 
 /** 本插件自身没有默认配置项；一切来自运行时解析（本文件不复制默认值，避免两处漂移）。 */
 export const DEFAULT_CONFIG = Object.freeze({});
@@ -307,13 +310,19 @@ export function apply(ctx, rawConfig = {}) {
       reader === undefined || isReaderLike(injectedReader) ? null : ctx.provide(READER_KEY, reader);
   };
 
+  /** 准入对象 `forgeEnterpriseBase` 的 `network` 字段；底座未就绪时为 null。 */
+  const networkZoneOf = (source) => (typeof source?.get === 'function' ? source.get(BASE_SERVICE)?.network ?? null : null);
+  let network = networkZoneOf(ctx);
+
   /**
    * 计算下一份读面（**不提交**）。`rebuild` 只在配置/发现真的换了才传：重建流程会换掉
    * runner 的路径解析，重建本身**不**重扫发现（AC-4）。
    */
   const computeFaces = ({ rebuild = false } = {}) => {
     const described = access.describe();
-    const nextConfig = described.ready === true ? mergedRuntimeOf(access.snapshot()) : null;
+    const merged = described.ready === true ? mergedRuntimeOf(access.snapshot()) : null;
+    // 配置与环境变量都没有给出 endpoint 时，取安装器判定的当前网络区域的 DOP 入口。
+    const nextConfig = withNetworkZoneEndpoint(merged, network);
     const nextUnavailable = nextConfig === null ? unavailableOf(described) : null;
     const nextFlow =
       ownedFlow && (rebuild === true || flow === null)
@@ -396,6 +405,30 @@ export function apply(ctx, rawConfig = {}) {
     return access.snapshot();
   };
   syncFaces();
+
+  // 底座晚于本插件就绪（或被撤回）时，用它公布的那一刻重建读面；区域没变则不动。
+  if (typeof ctx.inject === 'function') {
+    ctx.inject([BASE_SERVICE], (scope) => {
+      const next = scope.forgeEnterpriseBase?.network ?? null;
+      if (next !== network) {
+        network = next;
+        try {
+          syncFaces({ rebuild: true });
+        } catch {
+          degradeFaces();
+        }
+      }
+      return () => {
+        if (network !== next) return;
+        network = null;
+        try {
+          syncFaces({ rebuild: true });
+        } catch {
+          degradeFaces();
+        }
+      };
+    });
+  }
 
   /**
    * 就绪视图单点（r16 / D-4）：所有对外快照都经这里加一份 `readiness`。

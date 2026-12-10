@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-009 |
 | 文档名称 | DevOps 接入详细设计 |
-| 版本 | V0.14.0 |
+| 版本 | V0.15.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-10 |
 | 门禁 | G1 |
 | 模块状态 | 可用（四个工具：只读 runner（`change.read` / `change.list`）、上下文卡、受控写回（`change update`）、产物落盘（含 clarify/plan 机检）；新会话编辑器提供变更选择器（只读清单 + 模板插入）；写回默认关闭，企业 dop CLI 未联调，见设计索引 §2.2） |
 
@@ -88,13 +88,17 @@
 | 配置项 | 类型 | 默认值 | 必填 | 说明 |
 |---|---|---|---|---|
 | `dopBin` | string | 自动发现 | 是 | dop 可执行文件路径；页面可编辑。保存只要求「存在且是普通文件」，自动选中、装配准入与就绪证据还要求该入口能按本插件方式直接启动 |
-| `dopEndpoint` | string | 空 | 否 | dop 服务端点；仅环境变量注入，适配器以 `--api-endpoint` 传递，实际是否生效须核验 CLI 版本 |
+| `dopEndpoint` | string | 空 | 否 | dop 服务端点；由补丁层配置或环境变量给出，两者都没有时取安装期判定的网络区域入口（见下），适配器以 `--api-endpoint` 传递，实际是否生效须核验 CLI 版本 |
 | `sourceType` | `dop` | `dop` | 否 | 事实来源类型；由 dop 单独推导，不认 `gh` |
 | `timeoutMs` | number | `60000` | 否 | 单次命令上限；页面可编辑 |
 
 配置页只有两项可编辑（`dopBin`、`timeoutMs`）；其余键由环境变量或推导获得。配置面只有四个键：历史上的 `ghBin` / `ghOwner` 及其环境变量形式不在契约内，加载时被静默忽略——不报错、不产生条目、也不影响就绪判定（老 profile 升级后插件照常激活）。
 
 Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请求，见 [CLI 规格](../../contracts/dop-cli-spec.md)。传入配置并不证明路由已切换；使用目标 CLI 前须核验实际请求目的地，不能把该版本结果推广到其他平台或版本。
+
+**网络区域入口**：企业底座把员工安装器在安装时判定的网络区域放在 `forgeEnterpriseBase` 的 `network` 字段上，其中 `entry` 是当前区域（`dev` 或 `office`）已校验的 DOP 入口（[企业账号与模型组合包详细设计 §5.1.8](forge-enterprise.md#518-安装期网络区域记录)）。三层合并后 `dopEndpoint` 没有值时，本包取 `entry` 并以 `--api-endpoint` 传给 dop；任一配置层或环境变量已给出地址时原样保留，不被区域入口替换。区域未判定（无记录或记录不可信）或底座未就绪时不传该参数，与从前一致，不补默认地址。底座晚于本包就绪时，在它公布区域的那一刻重建读面；底座撤回时回到不带 endpoint 的配置；区域没变不重建。入口只来自底座公布的记录，本包不派生、不对多个地址竞速，员工凭据只随请求发往该入口。传入的 endpoint 是否被 CLI 采用仍受上一段约束。判定规则、各中间文件的示例与各方的读法见[安装期网络区域判定与消费机制](../../architecture/network-zone.md)。
+
+证据：`test/config.test.mjs` 锁定取值与保留规则（入口的合法性只在底座校验一次，见 `forge-enterprise-bundle` 的用例），`test/wiring.test.mjs` 在真实装配下断言假 dop 收到的实参（两个区域、未判定、无底座、环境变量优先、底座晚到与撤回）。真实双网环境与目标 CLI 是否遵从 `--api-endpoint` 待验。
 
 **入口可启动性（r18）**：形态与「能不能启动」的判定由本包 `src/entry-form.mjs`（词表与两谓词）与 `src/entry-resolve.mjs`（沿 npm 包装脚本解析包内原生程序）承担；gitee 的 `gh` 入口各有一份，两者的等价性由根目录 `tests/cli-entry-parity.test.mjs` 逐条比对（同一输入两边同结论，任一侧单独漂移即变红）。保存侧 `isStorableEntry` 宽松（Windows 不限扩展名，`.cmd`/`.ps1`/无后缀 shim 都存得下，不回归 r8 AC-1）；启动侧 `isSpawnableEntry` 严格（Windows 只认原生可执行体，POSIX 要求普通文件 + 执行位）。自动发现只把能启动的入口放进候选：npm 全局安装留下的包装脚本会先沿 shim 文本解析出 `<prefix>\node_modules\<包>\bin\<tool>.exe` 再入候选（并标 `resolvedFrom`），解析不到的进 `rejected` 并在页面上列出；只剩包装脚本时 `ready=false` + `CLI_NOT_FOUND`，指引写明"发现 N 个包装脚本（本插件不经 shell 启动，无法使用）"，绝不静默选中。`readiness` 的 `executable` 证据同样以 `isSpawnableEntry` 判定，包装脚本直接 FAIL，装配期 fail closed。`GET /api/forge-devops/cli` 的候选与拒绝项因此携带 `form`/`resolvedFrom`/`spawnable`，`describeCliAccess()` 仍不输出路径。
 

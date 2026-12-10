@@ -85,6 +85,8 @@ jobs:
           HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
           HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
           HELUO_IAM_DISPLAY_NAME: ${{ secrets.HELUO_IAM_DISPLAY_NAME }}
+          HELUO_NETWORK_ZONE_DEV_DOP: ${{ secrets.HELUO_NETWORK_ZONE_DEV_DOP }}
+          HELUO_NETWORK_ZONE_OFFICE_DOP: ${{ secrets.HELUO_NETWORK_ZONE_OFFICE_DOP }}
           HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
           HELUO_IAM_REVOCATION_ENDPOINT: ${{ secrets.HELUO_IAM_REVOCATION_ENDPOINT }}
           HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_CLIENT_ID }}
@@ -318,7 +320,8 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target mac-arm64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            --with-desktop-extensions
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
@@ -570,7 +573,8 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target linux-x64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            --with-desktop-extensions
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
@@ -685,7 +689,8 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target linux-arm64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            --with-desktop-extensions
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.

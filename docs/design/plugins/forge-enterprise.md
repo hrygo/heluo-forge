@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.12.1 |
+| 版本 | V1.15.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-10 |
 | 门禁 | G2 |
 | 模块状态 | 可用（唯一企业底座；提供共享内件、版本化装配门和受管保护。已在锁定 DSH 隔离 Host 验证挂载和原生管理；真实企业系统与目标终端待验） |
 
@@ -170,7 +170,7 @@ O3 要求企业 IAM 是唯一登录，因此本包在补丁层默认关闭以下
 
 **制品门**：扩展源码直接声明非可选 `@heluo/forge-enterprise-bundle: workspace:*` peer，制品用精确底座版本；底座不打入扩展，不通过 peer 自动选择进 DSH profile。
 
-**装配门**：`heluo-enterprise-base` 注入 `profileContext`、`iam`、`policy`、`credentials`、`iam-atomic-store`。它确认同一 profile 根声明依赖、选择列表中仅一条底座登记、实际根包是当前正在执行的底座包、没有独立直装的底座内件，并由 `iam-atomic-store.verify(credentials) === true` 确认凭据能力，才同时提供 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<version>`。二者共用只读投影 `{ contractVersion: 1, packageName, version, profile }`，不含凭据、会话或管理保护状态。扩展组需同时注入两项；底座或必要服务退出时撤销投影，依赖组停止挂载。清单、dump 中的组与实际装入的子行、Client 路径和工具面分开核验。
+**装配门**：`heluo-enterprise-base` 注入 `profileContext`、`iam`、`policy`、`credentials`、`iam-atomic-store`。它确认同一 profile 根声明依赖、选择列表中仅一条底座登记、实际根包是当前正在执行的底座包、没有独立直装的底座内件，并由 `iam-atomic-store.verify(credentials) === true` 确认凭据能力，才提供 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<version>`。两者是同一个只读对象 `{ contractVersion: 1, packageName, version, profile, network }`：前四个字段是准入所需的身份，`network` 是安装期判定的网络区域；不含凭据、会话或管理保护状态。它是底座面向下游的唯一对象，以后新增给下游的内容都放在这里；`network` 的来源与取值见[安装期网络区域判定与消费机制](../../architecture/network-zone.md#54-底座对象-forgeenterprisebase-的-network-字段)。扩展组需同时注入两项；底座或必要服务退出时撤销投影，依赖组停止挂载。清单、dump 中的组与实际装入的子行、Client 路径和工具面分开核验。
 
 **操作门**：员工是否登录不影响底座服务存在；登录与设置入口可先出现，受保护动作按现有 IAM、策略、凭据、必要审计与服务端授权判定。安装、配置、运行时存在以及业务许可互不替代；独占还需单独核对官方行实际处于禁用状态。
 
@@ -231,6 +231,10 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 通用底座以 `disabled: true` 覆写上游 web 组合里的 `ui-account-notifications` 行（`@deepseek-ai/dsh-client-ui-account-notifications`）。该客户端插件强依赖 `remote.account`（来自 `deepseek-account`）与 `accountUi`（来自 `ui-settings-account`）；在企业底座停用官方账号与账户设置 UI 后，若未一并停用该通知插件，客户端会一直处于 `waiting for activation` 状态并导致「内置插件」设置页同步失败。
 
 这一行不是独立账号、模型或凭据旁路，因此不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定。行带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过。补丁层的形态由 `packages/forge-enterprise-bundle/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明。
+
+#### 5.1.8 安装期网络区域记录
+
+`heluo-enterprise-base` 在装配时读取员工安装器写入 profile 根的 `.heluo-network-zone.json`，放进 `forgeEnterpriseBase` 的 `network` 字段（§5.1.2 装配门）。`forgeEnterpriseBase` 是底座面向下游的唯一对象，`network` 是区域结论的唯一出口。底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门；装配门不通过时不登记。记录格式、`network` 的字段、增加内容的规则，以及安装期的判定、裁剪与下游消费方式见[安装期网络区域判定与消费机制](../../architecture/network-zone.md)。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 
@@ -496,9 +500,11 @@ flowchart TD
 
 ## 实现与验证记录
 
-**实现边界**：企业底座拥有官方行覆盖、内置 IAM 等四个实现成员、压缩预算、`forgeEnterpriseBase` 及版本化服务、受管管理保护；不含研发入口或业务扩展。桌面壳内置运行时的两行条件启用见[验证记录](../verification/desktop-primary-runtime.md)。
+**实现边界**：企业底座拥有官方行覆盖、内置 IAM 等四个实现成员、压缩预算、`forgeEnterpriseBase` 及版本化服务（含安装期网络区域记录的公布）、受管管理保护；不含研发入口或业务扩展。桌面壳内置运行时的两行条件启用见[验证记录](../verification/desktop-primary-runtime.md)。
 
 **验证结果与限制**：锁定 DSH `0.2.2-rc.5` 的本机隔离 Host 探针覆盖底座缺失、未选择、版本错配、依赖不可用、单实例与重载撤出、受管禁用／移除／替换拒绝、官方 O3 行保持停用及可选工程首次启停；旧回执不算保护证明，已有 pnpm hook 保留。以 [Host 回归](../../../tests/forge-enterprise-host.test.mjs) 为复跑入口。历史安装、升级、回滚与品牌渲染证据见 §5、§11，不作为本交付的 GUI 锁定、官方行全目标核验或真实企业登录、续期、撤销和研发接入证据。
+
+**网络区域记录**（§5.1.8）：`packages/forge-enterprise-bundle/test/network.test.mjs` 覆盖记录缺失、有效与不可信三种读取结果，未判定以 `zone: null` 配合 `source: none/invalid` 表达，`entry` 跟随记录的区域；`test/base.test.mjs` 断言挂载时底座对象只含四个身份字段和带 `entry` 的 `network`，装配门不通过时不登记（2026-12-10 本机实跑通过）。同一 Host 回归断言真实底座把三种结果放进 `forgeEnterpriseBase.network`，**尚未在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上复跑**（2026-12-08 的实跑针对的是没有 `entry` 字段的早期形态）。安装器用例覆盖探测矩阵、用户兜底与阻断、记录沿用与重探，以及按员工包清单声明在安装期裁剪不适用区域的扩展（2026-12-09 本机实跑通过）。该证据只说明记录的读取、公布与裁剪逻辑，不代表真实办公网、开发测试网的探测或三平台安装已验证。
 
 ## 准入核对要点
 

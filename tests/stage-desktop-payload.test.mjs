@@ -275,6 +275,86 @@ test('员工资产目录按 ASSETS_DIR 暂存', (t) => {
   assert.equal(record.assets, ASSETS_DIR);
 });
 
+/** A valid employee package: one versioned enterprise plugin and the installer. `plaintextSecret` adds the legacy heluo-client-secret/1 delivery. */
+function employeeAssetsFixture(root, name, { version = '1.2.3', plaintextSecret = false } = {}) {
+  const assets = join(root, name);
+  const tarball = 'enterprise-plugin/forge-enterprise.tgz';
+  const payload = 'enterprise fixture';
+  const secret = 'synthetic client secret for staging';
+  const files = new Map([
+    [tarball, payload],
+    ['installer/init-enterprise-plugin.mjs', 'export {}\n'],
+  ]);
+  if (plaintextSecret) {
+    files.set('enterprise-plugin/iam-client-secret.txt', secret);
+    files.set('enterprise-plugin/client-secret.json', JSON.stringify({
+      schema: 'heluo-client-secret/1', file: 'iam-client-secret.txt', sha256: sha256(secret), bytes: Buffer.byteLength(secret),
+      issuer: 'https://iam.corp.example', clientId: 'fixture', clientAuthMethod: 'client_secret_post', clientSecretRef: 'fixture',
+    }));
+  }
+  const sidecar = JSON.stringify({
+    schema: 'heluo-private-release/1',
+    entry: { name: '@heluo/forge-enterprise-bundle', version },
+    tarball: { name: 'forge-enterprise.tgz', sha256: sha256(payload), bytes: Buffer.byteLength(payload) },
+    config: { secretEmbedded: plaintextSecret, clientSecretEmbedded: plaintextSecret },
+  });
+  files.set('enterprise-plugin/private-release.json', sidecar);
+  files.set('enterprise-plugin/SHA256SUMS', `${sha256(payload)}  forge-enterprise.tgz\n${sha256(sidecar)}  private-release.json\n`);
+  files.set('employee-manifest.json', JSON.stringify({
+    schema: 'heluo-employee-package/1', clientSecretEmbedded: plaintextSecret,
+    packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version, file: tarball, sha256: sha256(payload) }],
+  }));
+  for (const [file, body] of files) {
+    mkdirSync(dirname(join(assets, file)), { recursive: true });
+    writeFileSync(join(assets, file), body);
+  }
+  writeFileSync(join(assets, 'SHA256SUMS'), [...files].map(([file, body]) => `${sha256(body)}  ${file}\n`).join(''));
+  return assets;
+}
+
+test('可选桌面扩展的暂存不限定 Windows：四个目标都越过目标门禁，缺少员工资产时仍拒绝', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const assets = join(root, 'employee');
+  mkdirSync(assets, { recursive: true });
+  writeFileSync(join(assets, 'employee-manifest.json'), '{}\n');
+  const args = { ...stageArgs(root, artifact), employeeAssets: assets };
+  writeFileSync(args.lockPath, `${JSON.stringify(ledger(artifact))}\n`);
+  const { employeeAssets: omitted, ...withoutAssets } = args;
+  assert.throws(() => stagePayload({ ...withoutAssets, target: 'win-x64', withDesktopExtensions: true }),
+    { code: 'ASSETS_INVALID', message: /requires employee assets/u });
+  for (const target of ['mac-arm64', 'win-x64', 'linux-x64', 'linux-arm64']) {
+    // 停在员工包校验上，而不是停在「仅限 Windows x64」的目标门禁上。
+    assert.throws(() => stagePayload({ ...args, target, withDesktopExtensions: true }),
+      (error) => error instanceof StageError && error.code === 'ASSETS_INVALID'
+        && /of the package/u.test(error.message) && !/Windows x64/u.test(error.message), target);
+  }
+});
+
+test('每个桌面目标都把配置启用的可选扩展暂存进员工资产；Linux 剥离明文密钥后追加的扩展同样通过完整校验', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const args = stageArgs(root, artifact);
+  writeFileSync(args.lockPath, `${JSON.stringify(ledger(artifact))}\n`);
+  const staged = join(args.output, 'resources', ASSETS_DIR);
+  const { extensions } = JSON.parse(readFileSync(join(REPO_ROOT, 'services', 'forge-desktop', 'desktop-extensions.json'), 'utf8'));
+  const enabled = extensions.filter(({ enabled: on }) => on).map(({ role }) => role);
+  for (const [target, name, plaintextSecret] of [
+    ['mac-arm64', 'mac', false], ['win-x64', 'win', false], ['linux-x64', 'linux-legacy', true], ['linux-arm64', 'linux', false],
+  ]) {
+    stagePayload({ ...args, target, employeeAssets: employeeAssetsFixture(root, name, { plaintextSecret }), withDesktopExtensions: true });
+    const inspected = inspectEmployeePackage(staged);
+    assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+    assert.deepEqual(inspected.manifest.packages.map(({ role }) => role), ['enterprise', ...enabled], `${target} stages exactly the configured extensions`);
+    assert.deepEqual(inspected.extensions, inspected.manifest.packages.slice(1).map(({ file }) => join(staged, file)), `${target} hands every extension to the installer`);
+    if (plaintextSecret) {
+      assert.equal(existsSync(join(staged, 'enterprise-plugin/iam-client-secret.txt')), false, '追加扩展不带回已剥离的明文密钥');
+      assert.equal(existsSync(join(staged, 'enterprise-plugin/client-secret.json')), false);
+      assert.equal(inspected.manifest.clientSecretEmbedded, false);
+    }
+  }
+});
+
 test('四种桌面载荷都带有对应 CLI，保留员工包完整校验清单', (t) => {
   const root = temp(t);
   const artifact = fixtureTgz(root);
@@ -987,7 +1067,7 @@ test('源码说明文件：写出引擎的包名与版本，以及源码在包�
   assert.equal(officeEngineSourceNotice({ engine: 'x', version: null }).split('\n')[2], '@deepseek-ai/x');
 });
 
-test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制品、只在运行时暂存交接它，按目标裁剪 prebuilds，macOS 产 dmg、Windows 产 exe 与 zip、Linux 产 deb', (t) => {
+test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制品、只在运行时暂存交接它，按目标裁剪 prebuilds，每个桌面安装器都暂存可选扩展，macOS 产 dmg、Windows 产 exe 与 zip、Linux 产 deb', (t) => {
   // The workflow runs only on a tag, behind an approval: a handover it gets wrong would be found late.
   const count = (text, pattern) => (text.match(pattern) ?? []).length;
   // A staged command is a first line ending in a backslash and the lines it is joined to; a one-line call is not a staging.
@@ -1036,6 +1116,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       const jobStagings = commands(block, 'stage-desktop-payload');
       assert.equal(jobStagings.length, 1, `${job.id} must have one payload staging`);
       assert.match(jobStagings[0], new RegExp(`--target ${job.target}\\b`, 'u'), `${job.id} payload target`);
+      assert.match(jobStagings[0], /--with-desktop-extensions/u, `${job.id} stages the optional desktop extensions`);
       const jobRuntimes = commands(block, 'stage-primary-runtime');
       assert.equal(jobRuntimes.length, 1, `${job.id} must have one runtime staging`);
       assert.match(jobRuntimes[0], new RegExp(`--target ${job.target}\\b`, 'u'), `${job.id} runtime target`);

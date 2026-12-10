@@ -1130,3 +1130,65 @@ test('first run passes the original delivery to the installer so provisioning co
   assert.equal(existsSync(join(pkg.directory, SECRET)), false, 'the original delivery secret must be consumed');
   assert.equal(installs[0].desktopArchiveDigest, sha256Of(readFileSync(join(pkg.directory, 'employee-manifest.json'))));
 });
+
+test('NETWORK_ZONE_UNDETERMINED offers select-network-zone and user fallback passes --network-zone', async (t) => {
+  const seenArgv = [];
+  const fx = world(t, {
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host', 'network-zone'],
+      runInit: async ({ argv }) => {
+        seenArgv.push(argv);
+        const zoneFlagIndex = argv.indexOf('--network-zone');
+        if (zoneFlagIndex === -1) {
+          return {
+            code: 1,
+            lines: [],
+            warnings: [],
+            result: { ok: false, error: {
+              code: 'NETWORK_ZONE_UNDETERMINED',
+              message: 'init: 无法自动判定网络区域（dev=dns，office=tcp）',
+              next: '请选择运行环境后重跑',
+            } },
+          };
+        }
+        return {
+          code: 0,
+          lines: [],
+          warnings: [],
+          result: { ok: true, status: 'installed', networkZone: { zone: argv[zoneFlagIndex + 1], recorded: true } },
+        };
+      },
+    }),
+  });
+  assert.equal((await fx.shell.outcome).code, 'FIRST_RUN_FAILED');
+  const page = fx.windows[0].page.webContents;
+  assert.equal(page.fileLoads.at(-1).query.action, 'select-network-zone');
+  assert.equal(page.fileLoads.at(-1).query.installer, 'NETWORK_ZONE_UNDETERMINED');
+
+  const click = (hash) => {
+    const { path, query } = page.fileLoads.at(-1);
+    const url = pathToFileURL(resolve(path));
+    url.search = new URLSearchParams(query).toString();
+    url.hash = hash;
+    page.own['did-navigate-in-page']({}, url.href, true);
+  };
+
+  // 点「重新自动检测」时不应携带 --network-zone。
+  click('#heluo-retry');
+  await tick();
+  await tick();
+  assert.equal(seenArgv.length, 2);
+  assert.equal(seenArgv[1].includes('--network-zone'), false);
+  assert.equal(page.fileLoads.at(-1).query.action, 'select-network-zone');
+
+  // 用户选择办公网后，带 --network-zone office 完成安装并启动工作台。
+  click('#heluo-network-zone-office');
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(seenArgv.length, 3);
+  const idx = seenArgv[2].indexOf('--network-zone');
+  assert.notEqual(idx, -1);
+  assert.equal(seenArgv[2][idx + 1], 'office');
+  assert.equal(page.loads.length, 1);
+});

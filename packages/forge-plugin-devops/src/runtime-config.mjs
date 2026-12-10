@@ -115,6 +115,32 @@ export function hasConfigValue(value) {
   return scalarText(value) !== null;
 }
 
+/**
+ * 网络区域入口（issue #776）。企业底座把安装器判定的网络区域放在准入对象 `forgeEnterpriseBase`
+ * 的 `network` 字段上公布，`entry` 是当前区域的 DOP 入口，公布前已校验为 http(s) origin；
+ * 区域未判定或记录不可信时为 null。校验只在底座做一次，本包不重复、不猜、不补默认值。
+ *
+ * @param {object|null} [network] 准入对象的 `network` 字段
+ * @returns {string|null} 当前区域的 DOP 入口
+ */
+export function networkZoneDopEndpoint(network) {
+  const entry = network?.entry;
+  return typeof entry === 'string' && entry !== '' ? entry : null;
+}
+
+/**
+ * 流程显式配置里的 endpoint 缺席时才取当前区域的入口：配置或环境变量已经给出的地址原样保留
+ * （挡板、回环等自定义地址不受区域影响）。返回值只进流程的显式 config，不打印、不落盘。
+ *
+ * @param {object|null} runtime `resolveRuntimeConfig` 认可的字段对象；`null` 表示没有可用配置
+ * @param {object|null} [network]
+ */
+export function withNetworkZoneEndpoint(runtime, network) {
+  if (runtime === null || typeof runtime !== 'object' || hasConfigValue(runtime.dopEndpoint)) return runtime;
+  const dopEndpoint = networkZoneDopEndpoint(network);
+  return dopEndpoint === null ? runtime : Object.freeze({ ...runtime, dopEndpoint });
+}
+
 /** 只做「有没有值」的判定（去空白后为空 = 未配置）；引号归一化归 `validateConfigField`。 */
 function readText(env, key) {
   const raw = env === null || env === undefined ? undefined : env[key];
