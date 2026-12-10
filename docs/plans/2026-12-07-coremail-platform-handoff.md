@@ -210,7 +210,7 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
    DEB_PATH=$(find "$WORK_DIR/$TARGET" -maxdepth 2 -name '*.deb' -print -quit)
    if [ -n "$DEB_PATH" ]; then
      dpkg-deb -f "$DEB_PATH" Architecture
-     dpkg-deb --contents \"$DEB_PATH\" | grep -E 'iam-client-secret\.txt|client-secret\.json' && exit 1 || true
+     dpkg-deb --contents "$DEB_PATH" | grep -E 'iam-client-secret\.txt|client-secret\.json' && exit 1 || true
      dpkg-deb --fsys-tarfile "$DEB_PATH" \
        | tar -xOf - "./opt/Heluo Forge Enterprise/resources/enterprise-assets/employee-manifest.json" \
        | jq -e '.clientSecretEmbedded == false' >/dev/null

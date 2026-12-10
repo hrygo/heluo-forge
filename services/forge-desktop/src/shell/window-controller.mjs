@@ -435,6 +435,7 @@ export function createWindowController({ electron, options, context, log, now, r
     });
     window.on('close', (event) => {
       void iamLogin.cancel();
+      coremailConnect?.cancel();
       const action = closeAction({ platform, trayAttached: context.menu.tray !== null });
       if (context.firstRun.firstRunInstall === null && context.lifecycle.quitting) return;
       event.preventDefault();
