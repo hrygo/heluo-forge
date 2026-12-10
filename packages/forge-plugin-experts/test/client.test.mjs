@@ -5107,3 +5107,239 @@ test('sidebar.panellist + main registers forge-experts-directory, degrades grace
   assert.equal(triggerFocused, true, 'closing shell.overlay via Esc must restore focus to trigger button');
   for (const d of legacyDisposers) d();
 });
+
+test('PR #883 review fixes: real apply() draft overwrite protection, async layout dedup/restore, document Esc close, and multi-page catalog pagination', async () => {
+  const catalogUrls = [];
+  const effects = [];
+  const docListeners = new Map();
+  const originalDocument = globalThis.document;
+  globalThis.document = {
+    head: { appendChild() {} },
+    body: {},
+    getElementById: () => null,
+    createElement: () => ({ id: '', textContent: '', setAttribute() {} }),
+    addEventListener(type, fn) { docListeners.set(type, fn); },
+    removeEventListener(type, fn) { if (docListeners.get(type) === fn) docListeners.delete(type); },
+  };
+
+  let stateSlots = [];
+  let stateIdx = 0;
+  const mockReact = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    Fragment: Symbol.for('react.fragment'),
+    Component: class Component { constructor(p) { this.props = p; } },
+    useState(init) {
+      const idx = stateIdx++;
+      if (!(idx in stateSlots)) stateSlots[idx] = typeof init === 'function' ? init() : init;
+      const setState = (next) => {
+        stateSlots[idx] = typeof next === 'function' ? next(stateSlots[idx]) : next;
+      };
+      return [stateSlots[idx], setState];
+    },
+    useRef(init) {
+      const idx = stateIdx++;
+      if (!(idx in stateSlots)) stateSlots[idx] = { current: init };
+      return stateSlots[idx];
+    },
+    useCallback: (fn) => fn,
+    useMemo: (fn) => fn(),
+    useEffect(fn) { effects.push(fn); },
+  };
+
+  const fetchImpl = async (url) => {
+    catalogUrls.push(String(url));
+    const parsed = new URL(String(url), 'http://localhost');
+    const cursor = parsed.searchParams.get('cursor');
+    if (cursor === 'cur-page-2') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          scopeEpoch: 1,
+          viewVersion: 2,
+          completeness: 'complete',
+          domains: ['legal'],
+          items: [{
+            expertId: 'exp-2',
+            displayName: '合规专家',
+            domain: 'legal',
+            access: { readable: true, callableInOrg: true, callableReason: 'granted' },
+            availability: { acceptingTasks: 'accepting' },
+            preference: { enabled: true, editToken: 'tok-2' },
+          }],
+          page: { nextCursor: null, hasMore: false },
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        scopeEpoch: 1,
+        viewVersion: 1,
+        completeness: 'complete',
+        domains: ['finance'],
+        items: [{
+          expertId: 'exp-1',
+          displayName: '财务专家',
+          domain: 'finance',
+          access: { readable: true, callableInOrg: true, callableReason: 'granted' },
+          availability: { acceptingTasks: 'accepting' },
+          preference: { enabled: true, editToken: 'tok-1' },
+          samplePrompts: [{ id: 'sp-1', title: '月报汇总', prompt: '请汇总本月经营指标' }],
+        }],
+        page: { nextCursor: 'cur-page-2', hasMore: true },
+      }),
+    };
+  };
+
+  const { exported, restore } = loadClientModule({ fetchImpl, react: mockReact });
+  try {
+    // 1. Delayed async layout injection deduplicates fallback and restores fallback on layout teardown.
+    const activeSlots = new Map();
+    const disposers = [];
+    let deferredLayoutCb = null;
+    let draftValue = '我已经在输入框写了一半的需求';
+    const setDraftCalls = [];
+
+    const asyncCtx = {
+      inject(services, cb) {
+        if (services.includes('layout')) {
+          deferredLayoutCb = cb;
+          return () => {};
+        }
+        if (services.includes('conversation')) {
+          return cb({
+            conversation: {
+              input: {
+                for: () => ({
+                  getDraft: () => draftValue,
+                  setDraft: (v) => { setDraftCalls.push(v); draftValue = v; },
+                  focus: () => {},
+                }),
+              },
+            },
+            sessions: { create() {} },
+          });
+        }
+        return () => {};
+      },
+      slots: {
+        inject(_name, fn) { return fn(); },
+        register(meta, comp) {
+          const key = `${meta.name}:${meta.id ?? meta.panelId ?? ''}`;
+          activeSlots.set(key, { meta, comp });
+          return () => { activeSlots.delete(key); };
+        },
+      },
+      inputTriggers: { registerSource() { return () => {}; } },
+      effect(fn) { disposers.push(fn()); },
+    };
+
+    exported.apply(asyncCtx);
+    assert.equal(activeSlots.has('sidebar.footer.action:forge-experts-directory-fallback'), true, 'fallback mounts before delayed layout arrives');
+    assert.equal(activeSlots.has('shell.overlay:forge-experts-directory-overlay'), true);
+    assert.equal(activeSlots.has('main:forge-experts-directory'), false);
+
+    const unwrap = (el) => {
+      if (el && Array.isArray(el.children) && el.children[0] && typeof el.children[0].type === 'function') {
+        return el.children[0].type(el.children[0].props);
+      }
+      return el;
+    };
+
+    // 2. Document-level Escape closes shell.overlay even when focus stayed on trigger button.
+    let triggerFocused = false;
+    unwrap(activeSlots.get('sidebar.footer.action:forge-experts-directory-fallback').comp()).props.onClick({
+      currentTarget: { focus() { triggerFocused = true; } },
+    });
+    stateSlots = [];
+    stateIdx = 0;
+    effects.length = 0;
+    const overlayTree = unwrap(activeSlots.get('shell.overlay:forge-experts-directory-overlay').comp({ forceOpen: true }));
+    assert.equal(overlayTree.props['data-testid'], 'fexp-overlay-drawer');
+    const cleanups = effects.map((fn) => fn()).filter((fn) => typeof fn === 'function');
+    assert.equal(typeof docListeners.get('keydown'), 'function', 'overlay must attach document keydown listener');
+    docListeners.get('keydown')({ key: 'Escape', preventDefault() {} });
+    assert.equal(triggerFocused, true, 'document Escape must close overlay and restore focus to trigger');
+    for (const c of cleanups) c();
+    assert.equal(docListeners.has('keydown'), false, 'overlay cleanup must remove document keydown listener');
+
+    // 3. When delayed layout becomes ready, fallback is unmounted (zero duplicate directory buttons) and main mounts.
+    const disposeLayoutScope = deferredLayoutCb({ layout: { selectPanel() {} } });
+    assert.equal(activeSlots.has('sidebar.footer.action:forge-experts-directory-fallback'), false, 'delayed layout must unmount fallback footer');
+    assert.equal(activeSlots.has('shell.overlay:forge-experts-directory-overlay'), false, 'delayed layout must unmount fallback overlay');
+    assert.equal(activeSlots.has('sidebar.panellist:forge-experts-directory'), true);
+    assert.equal(activeSlots.has('main:forge-experts-directory'), true);
+
+    // 4. Real apply()-mounted ExpertsDirectoryPanel protects non-empty live draft (P1 fix) and supports multi-page pagination (P2 fix).
+    const mainSlot = activeSlots.get('main:forge-experts-directory');
+    const dirEl = unwrap(mainSlot.comp({}));
+    const dirProps = dirEl.props;
+    assert.equal(dirProps.getCurrentDraft(), '我已经在输入框写了一半的需求', 'apply() must wire live draft reader');
+    const sampleOutcome = dirProps.draftBridge.applySamplePrompt({ prompt: '请汇总本月经营指标' });
+    assert.equal(sampleOutcome.needsConfirm, true, 'non-empty live draft must trigger confirmation instead of silent overwrite');
+    assert.equal(setDraftCalls.length, 0, 'must not overwrite live draft before confirmation');
+    sampleOutcome.onAppend();
+    assert.equal(draftValue, '我已经在输入框写了一半的需求\n请汇总本月经营指标');
+
+    // Render ExpertsDirectoryPanel across page 1 -> click Load More -> page 2 merged cleanly.
+    const findByTestId = (node, id) => {
+      if (!node || typeof node !== 'object') return null;
+      if (node.props?.['data-testid'] === id) return node;
+      const kids = Array.isArray(node.children) ? node.children : [];
+      for (const k of kids) {
+        const hit = findByTestId(k, id);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const countByTestId = (node, id) => {
+      if (!node || typeof node !== 'object') return 0;
+      let count = node.props?.['data-testid'] === id ? 1 : 0;
+      const kids = Array.isArray(node.children) ? node.children : [];
+      for (const k of kids) count += countByTestId(k, id);
+      return count;
+    };
+
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    globalThis.setTimeout = (fn) => { fn(); return 1; };
+    globalThis.clearTimeout = () => {};
+    try {
+      stateSlots = [];
+      stateIdx = 0;
+      effects.length = 0;
+      dirEl.type(dirProps);
+      for (const fn of effects.splice(0)) fn();
+      await new Promise((r) => originalSetTimeout(r, 10));
+
+      stateIdx = 0;
+      const page1Tree = dirEl.type(dirProps);
+      assert.equal(countByTestId(page1Tree, 'fexp-dir-card'), 1);
+      const loadMoreBtn = findByTestId(page1Tree, 'fexp-dir-load-more');
+      assert.ok(loadMoreBtn, 'directory panel must render Load More button when page.hasMore is true');
+
+      await loadMoreBtn.props.onClick();
+      assert.ok(catalogUrls.some((u) => u.includes('cursor=cur-page-2')), 'clicking Load More must request next cursor');
+
+      stateIdx = 0;
+      const page2Tree = dirEl.type(dirProps);
+      assert.equal(countByTestId(page2Tree, 'fexp-dir-card'), 2, 'page 2 must append and merge experts');
+      assert.equal(findByTestId(page2Tree, 'fexp-dir-load-more'), null, 'Load More button must hide when hasMore is false');
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+      globalThis.clearTimeout = originalClearTimeout;
+    }
+
+    // 5. Disposing layout scope restores fallback cleanly; disposing plugin cleans up all slots.
+    disposeLayoutScope();
+    assert.equal(activeSlots.has('main:forge-experts-directory'), false);
+    assert.equal(activeSlots.has('sidebar.footer.action:forge-experts-directory-fallback'), true, 'disposing layout must restore fallback directory');
+    for (const d of disposers) d();
+    assert.equal(activeSlots.size, 0, 'plugin disposal must leave zero mounted slots');
+  } finally {
+    globalThis.document = originalDocument;
+    restore();
+  }
+});

@@ -1638,12 +1638,29 @@ window.__ModuleLoader__.load({
         }
         return conv.input;
       };
+      const readLiveDraft = (face) => {
+        if (!face) return '';
+        try {
+          if (typeof face.getDraft === 'function') {
+            const v = face.getDraft();
+            return typeof v === 'string' ? v : '';
+          }
+          if (typeof face.getValue === 'function') {
+            const v = face.getValue();
+            return typeof v === 'string' ? v : '';
+          }
+          if (typeof face.draft === 'string') return face.draft;
+          if (typeof face.value === 'string') return face.value;
+        } catch { /* best effort */ }
+        return '';
+      };
       const closeDirectory = () => {
         const layout = getLayout();
         if (layout && typeof layout.selectPanel === 'function') { try { layout.selectPanel(null); } catch { /* best effort */ } }
         deps.onCloseOverlay?.();
       };
       return Object.freeze({
+        getCurrentDraft: () => readLiveDraft(resolveInputFace()),
         summonExpert: async ({ expert, currentSessionId = null, currentPickerPhase = null, boundExpertId = null, ensureEnabled = null } = {}) => {
           if (!expert || !expert.expertId) return { ok: false, reason: 'EXPERT_NOT_FOUND' };
           if (typeof ensureEnabled === 'function') {
@@ -1682,7 +1699,7 @@ window.__ModuleLoader__.load({
           face?.focus?.();
           return { ok: true, expert: normalizedExpert };
         },
-        applySamplePrompt: ({ prompt, currentDraft = '' } = {}) => {
+        applySamplePrompt: ({ prompt, currentDraft } = {}) => {
           const text = typeof prompt === 'string' ? prompt : '';
           if (!text.trim()) return { applied: false, reason: 'EMPTY_SAMPLE' };
           const face = resolveInputFace();
@@ -1690,7 +1707,9 @@ window.__ModuleLoader__.load({
             deps.onCopyFallback?.(text);
             return { applied: false, fallbackCopyText: text };
           }
-          const existing = typeof currentDraft === 'string' ? currentDraft : '';
+          const existing = typeof currentDraft === 'string' && currentDraft.length > 0
+            ? currentDraft
+            : readLiveDraft(face);
           if (existing.trim().length > 0) {
             const applyReplace = () => {
               face.setDraft(text);
@@ -1732,40 +1751,75 @@ window.__ModuleLoader__.load({
         completeness: 'unknown',
         scopeEpoch: 0,
         viewVersion: 0,
+        nextCursor: null,
+        hasMore: false,
+        loadingMore: false,
         notice: null,
         savingIds: {},
       });
       const requestSeq = React.useRef(0);
 
-      const load = React.useCallback(async (nextQuery = query, nextDomain = domain) => {
+      const load = React.useCallback(async (nextQuery = query, nextDomain = domain, opts = {}) => {
+        const { cursor = null, append = false } = opts;
         const seq = ++requestSeq.current;
-        setState((prev) => ({ ...prev, phase: prev.items.length ? 'ready' : 'loading', notice: null }));
+        setState((prev) => ({
+          ...prev,
+          phase: prev.items.length || append ? 'ready' : 'loading',
+          loadingMore: append,
+          notice: append ? prev.notice : null,
+        }));
         try {
-          const result = await fetchCatalog({ view: 'directory', query: nextQuery, domain: nextDomain });
+          const result = await fetchCatalog({
+            view: 'directory',
+            query: nextQuery,
+            domain: nextDomain,
+            ...(cursor ? { cursor } : {}),
+          });
           if (seq !== requestSeq.current) return;
           if (!result.ok) {
-            setState((prev) => ({ ...prev, phase: 'error', items: [], notice: resultNotice(result) }));
+            setState((prev) => ({
+              ...prev,
+              phase: append && prev.items.length ? 'ready' : 'error',
+              items: append ? prev.items : [],
+              loadingMore: false,
+              notice: resultNotice(result),
+            }));
             return;
           }
-          const items = Array.isArray(result.body?.items) ? result.body.items : [];
-          const domains = Array.isArray(result.body?.domains) && result.body.domains.length > 0
+          const incomingItems = Array.isArray(result.body?.items) ? result.body.items : [];
+          const incomingDomains = Array.isArray(result.body?.domains) && result.body.domains.length > 0
             ? result.body.domains
-            : [...new Set(items.map((it) => it.domain).filter(Boolean))];
-          setState((prev) => ({
-            ...prev,
-            phase: 'ready',
-            items,
-            domains,
-            completeness: result.body?.completeness ?? 'unknown',
-            scopeEpoch: result.body?.scopeEpoch ?? prev.scopeEpoch,
-            viewVersion: result.body?.viewVersion ?? prev.viewVersion,
-            notice: result.body?.completeness && result.body.completeness !== 'complete'
-              ? '当前目录覆盖范围不完整，展示结果仅反映已返回部分。'
-              : null,
-          }));
+            : [...new Set(incomingItems.map((it) => it.domain).filter(Boolean))];
+          const pageNextCursor = typeof result.body?.page?.nextCursor === 'string' && result.body.page.nextCursor.trim()
+            ? result.body.page.nextCursor
+            : null;
+          const pageHasMore = Boolean(result.body?.page?.hasMore && pageNextCursor);
+          setState((prev) => {
+            const mergedItems = append
+              ? [...prev.items, ...incomingItems.filter((it) => !prev.items.some((p) => p.expertId === it.expertId))]
+              : incomingItems;
+            const mergedDomains = append
+              ? [...new Set([...prev.domains, ...incomingDomains])]
+              : incomingDomains;
+            return {
+              ...prev,
+              phase: 'ready',
+              items: mergedItems,
+              domains: mergedDomains,
+              completeness: result.body?.completeness ?? 'unknown',
+              scopeEpoch: result.body?.scopeEpoch ?? prev.scopeEpoch,
+              nextCursor: pageNextCursor,
+              hasMore: pageHasMore,
+              loadingMore: false,
+              viewVersion: result.body?.viewVersion ?? prev.viewVersion,
+              notice: result.body?.completeness && result.body.completeness !== 'complete'
+                ? '当前目录覆盖范围不完整，展示结果仅反映已返回部分。'
+                : null,
+            };
+          });
         } catch {
           if (seq !== requestSeq.current) return;
-          setState((prev) => ({ ...prev, phase: 'error', notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE }));
+          setState((prev) => ({ ...prev, phase: append && prev.items.length ? 'ready' : 'error', loadingMore: false, notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE }));
         }
       }, [query, domain]);
 
@@ -1842,7 +1896,10 @@ window.__ModuleLoader__.load({
 
       const handleApplySample = (prompt) => {
         setCopyFallbackText(null);
-        const currentDraft = typeof props.getCurrentDraft === 'function' ? props.getCurrentDraft() : (props.currentDraft ?? '');
+        const explicitDraft = typeof props.getCurrentDraft === 'function'
+          ? props.getCurrentDraft()
+          : (typeof props.currentDraft === 'string' ? props.currentDraft : '');
+        const currentDraft = explicitDraft || (typeof bridge.getCurrentDraft === 'function' ? bridge.getCurrentDraft() : '');
         const outcome = bridge.applySamplePrompt({ prompt, currentDraft });
         if (outcome?.needsConfirm) setPendingConfirm(outcome);
         else if (outcome?.fallbackCopyText) setCopyFallbackText(outcome.fallbackCopyText);
@@ -1935,6 +1992,17 @@ window.__ModuleLoader__.load({
             );
           }),
         ),
+        state.hasMore
+          ? h('div', { className: 'fexp-toolbar', 'data-testid': 'fexp-dir-pagination' },
+            h('span', { 'data-testid': 'fexp-dir-more-notice' }, '仍有更多已授权专家未加载'),
+            h('button', {
+              type: 'button',
+              'data-testid': 'fexp-dir-load-more',
+              disabled: state.loadingMore,
+              onClick: () => load(query, domain, { cursor: state.nextCursor, append: true }),
+            }, state.loadingMore ? '正在加载更多…' : '加载更多'),
+          )
+          : null,
         detailItem
           ? h('div', { className: 'fexp-dir-drawer', 'data-testid': 'fexp-dir-detail-drawer' },
             h('h3', null, detailItem.displayName),
@@ -3241,14 +3309,91 @@ window.__ModuleLoader__.load({
           setOverlayOpen(true, triggerEl);
         };
 
+        let pluginDisposed = false;
+        const fallbackDisposers = [];
+        const unmountFallbackDirectory = () => {
+          setOverlayOpen(false);
+          for (const fn of fallbackDisposers.splice(0)) {
+            try { fn(); } catch { /* best effort */ }
+          }
+        };
+        const mountFallbackDirectory = () => {
+          if (pluginDisposed || fallbackDisposers.length > 0 || !ctx.slots || typeof ctx.slots.inject !== 'function') return;
+          const FooterFallbackBtn = wrapWithErrorBoundary(() => h('button', {
+            type: 'button',
+            'data-testid': 'fexp-footer-directory-btn',
+            onClick: (e) => openDirectory(e?.currentTarget ?? null),
+          }, '专家目录'), '入口加载失败');
+          const disposeFooter = ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+            name: 'sidebar.footer.action',
+            id: 'forge-experts-directory-fallback',
+            order: 25,
+            label: () => '专家目录',
+          }, FooterFallbackBtn));
+          if (typeof disposeFooter === 'function') fallbackDisposers.push(disposeFooter);
+
+          const OverlayDrawer = wrapWithErrorBoundary((props) => {
+            const [isOpen, setIsOpen] = React.useState(overlayOpen);
+            const drawerRef = React.useRef(null);
+            React.useEffect(() => {
+              overlayListeners.add(setIsOpen);
+              return () => { overlayListeners.delete(setIsOpen); };
+            }, []);
+            const visible = Boolean(isOpen || props?.forceOpen === true);
+            React.useEffect(() => {
+              if (!visible) return undefined;
+              try { drawerRef.current?.focus?.(); } catch { /* best effort */ }
+              const doc = globalThis?.document;
+              if (!doc || typeof doc.addEventListener !== 'function') return undefined;
+              const onDocKeyDown = (e) => {
+                if (e?.key === 'Escape') {
+                  e.preventDefault?.();
+                  setOverlayOpen(false);
+                  props?.onClose?.();
+                }
+              };
+              doc.addEventListener('keydown', onDocKeyDown);
+              return () => {
+                try { doc.removeEventListener?.('keydown', onDocKeyDown); } catch { /* best effort */ }
+              };
+            }, [visible]);
+            if (!visible) return null;
+            return h('div', {
+              ref: drawerRef,
+              className: 'fexp-overlay-backdrop',
+              'data-testid': 'fexp-overlay-drawer',
+              tabIndex: -1,
+              onKeyDown: (e) => {
+                if (e?.key === 'Escape') {
+                  e.preventDefault?.();
+                  setOverlayOpen(false);
+                  props?.onClose?.();
+                }
+              },
+            }, h('div', { className: 'fexp-overlay-panel' }, h(ExpertsDirectoryPanel, {
+              ...(props ?? {}),
+              draftBridge,
+              getCurrentDraft: props?.getCurrentDraft ?? (() => draftBridge.getCurrentDraft()),
+              onBack: () => { setOverlayOpen(false); props?.onClose?.(); },
+            })));
+          }, '专家目录抽屉加载失败');
+          const disposeOverlay = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+            name: 'shell.overlay',
+            id: 'forge-experts-directory-overlay',
+          }, OverlayDrawer));
+          if (typeof disposeOverlay === 'function') fallbackDisposers.push(disposeOverlay);
+        };
+
         if (typeof ctx?.inject === 'function') {
           const disposeLayout = ctx.inject(['layout'], (scope) => {
             layoutRef = scope?.layout ?? null;
             const localDisposers = [];
             if (layoutRef && typeof layoutRef.selectPanel === 'function' && ctx.slots && typeof ctx.slots.inject === 'function') {
+              unmountFallbackDirectory();
               const MainDirectory = wrapWithErrorBoundary((props) => h(ExpertsDirectoryPanel, {
                 ...(props ?? {}),
                 draftBridge,
+                getCurrentDraft: props?.getCurrentDraft ?? (() => draftBridge.getCurrentDraft()),
                 onBack: () => layoutRef?.selectPanel?.(null),
               }), '专家目录加载失败');
               const disposeMain = ctx.slots.inject('main', () => ctx.slots.register({
@@ -3274,6 +3419,9 @@ window.__ModuleLoader__.load({
             return () => {
               for (const fn of localDisposers) { try { fn(); } catch { /* best effort */ } }
               if (layoutRef === (scope?.layout ?? null)) layoutRef = null;
+              if (!pluginDisposed && (!layoutRef || typeof layoutRef.selectPanel !== 'function')) {
+                mountFallbackDirectory();
+              }
             };
           });
           if (typeof disposeLayout === 'function') disposers.push(disposeLayout);
@@ -3306,48 +3454,7 @@ window.__ModuleLoader__.load({
           if (typeof disposeSection === 'function') disposers.push(disposeSection);
 
           if (!layoutRef || typeof layoutRef.selectPanel !== 'function') {
-            const FooterFallbackBtn = wrapWithErrorBoundary(() => h('button', {
-              type: 'button',
-              'data-testid': 'fexp-footer-directory-btn',
-              onClick: (e) => openDirectory(e?.currentTarget ?? null),
-            }, '专家目录'), '入口加载失败');
-            const disposeFooter = ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-              name: 'sidebar.footer.action',
-              id: 'forge-experts-directory-fallback',
-              order: 25,
-              label: () => '专家目录',
-            }, FooterFallbackBtn));
-            if (typeof disposeFooter === 'function') disposers.push(disposeFooter);
-
-            const OverlayDrawer = wrapWithErrorBoundary((props) => {
-              const [isOpen, setIsOpen] = React.useState(overlayOpen);
-              React.useEffect(() => {
-                overlayListeners.add(setIsOpen);
-                return () => { overlayListeners.delete(setIsOpen); };
-              }, []);
-              if (!isOpen && props?.forceOpen !== true) return null;
-              return h('div', {
-                className: 'fexp-overlay-backdrop',
-                'data-testid': 'fexp-overlay-drawer',
-                tabIndex: -1,
-                onKeyDown: (e) => {
-                  if (e?.key === 'Escape') {
-                    e.preventDefault?.();
-                    setOverlayOpen(false);
-                    props?.onClose?.();
-                  }
-                },
-              }, h('div', { className: 'fexp-overlay-panel' }, h(ExpertsDirectoryPanel, {
-                ...(props ?? {}),
-                draftBridge,
-                onBack: () => { setOverlayOpen(false); props?.onClose?.(); },
-              })));
-            }, '专家目录抽屉加载失败');
-            const disposeOverlay = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-              name: 'shell.overlay',
-              id: 'forge-experts-directory-overlay',
-            }, OverlayDrawer));
-            if (typeof disposeOverlay === 'function') disposers.push(disposeOverlay);
+            mountFallbackDirectory();
           }
 
           // 异步任务状态与恢复卡片（#247）：按 §9.2 即使停用新委派也保持存量任务权威回查、对账与取消可用。
@@ -3388,6 +3495,8 @@ window.__ModuleLoader__.load({
         // Cordis collects cleanup through `ctx.effect`; it never emits a
         // `dispose` event, so registering one leaks every slot subscription.
         ctx.effect?.(() => () => {
+          pluginDisposed = true;
+          unmountFallbackDirectory();
           overlayListeners.clear();
           for (const dispose of disposers.splice(0)) {
             try { dispose(); } catch { /* best effort */ }
