@@ -102,6 +102,56 @@ const PROXY_CREDENTIALS = /(\/\/)[^/@\s]+@/g;
 const redactProxyCredentials = (text) =>
   (typeof text === 'string' && text.length > 0 ? text.replace(PROXY_CREDENTIALS, '$1***@') : text);
 
+/** 替换后的占位符：看得出被脱敏过，但看不出原值（长度也不泄露）。与 Gitee 出口同口径。 */
+const REDACTED = '***';
+
+/**
+ * 凭据变量名（issue #747）：子进程环境里只有这一个键是 DevOps 自身凭据。
+ * 描述符 `allowlistedEnvNames` 同步收口于 credential-descriptor.mjs；出口脱敏按最终
+ * 注入来源收集这一个键的值，不按值形状猜。
+ */
+const CREDENTIAL_ENV_NAMES = Object.freeze(['DEVOPS_API_KEY']);
+
+/** 形状兜底：即使某个来源漏点名，形似令牌串被 CLI 打进错误信息时也要抹掉（与 Gitee 同口径）。 */
+const SECRET_SHAPE = /\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|gitee_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,})\b/g;
+
+/** 归一化待脱敏值：去空、去重、长串在前（短令牌是长令牌子串时先换长串，不漏出长串后缀）。 */
+function normalizeTokens(values) {
+  const seen = [];
+  for (const value of values) {
+    if (typeof value !== 'string' || value.length === 0) continue;
+    if (!seen.includes(value)) seen.push(value);
+  }
+  return seen.sort((left, right) => right.length - left.length);
+}
+
+/** 从一串环境对象里收集凭据键的值（每个来源在被覆盖前各收一份，出口一并抹）。 */
+function collectCredentialValues(...sources) {
+  const values = [];
+  for (const source of sources) {
+    if (source === null || typeof source !== 'object') continue;
+    for (const name of CREDENTIAL_ENV_NAMES) {
+      const value = source[name];
+      if (typeof value === 'string' && value.length > 0) values.push(value);
+    }
+  }
+  return values;
+}
+
+/**
+ * 出口脱敏：注入凭据逐字替换成 `***`（长串优先、split/join 不构造正则），
+ * 再按形状兜底，最后抹代理内嵌凭据。回调与 Promise 两路共用本函数（issue #747）。
+ */
+export function scrubSecrets(text, tokens) {
+  const source = typeof text === 'string'
+    ? text
+    : (text === null || text === undefined ? '' : String(text));
+  if (source.length === 0) return source;
+  let scrubbed = source;
+  for (const token of normalizeTokens(tokens)) scrubbed = scrubbed.split(token).join(REDACTED);
+  return redactProxyCredentials(scrubbed.replace(SECRET_SHAPE, REDACTED));
+}
+
 export function pickAllowlistedEnv(sourceEnv = process.env, allowlist = ENV_ALLOWLIST) {
   if (sourceEnv === null || sourceEnv === undefined || typeof sourceEnv !== 'object') {
     return {};
@@ -188,7 +238,11 @@ function capText(value, limit) {
     ? value
     : (value === null || value === undefined ? '' : String(value));
   if (Buffer.byteLength(text, 'utf8') <= limit) return { text, truncated: false };
-  return { text: Buffer.from(text, 'utf8').subarray(0, limit).toString('utf8'), truncated: true };
+  // 按字节切可能落在多字节序列中间：末尾那个替换字符是“切坏了”，不是数据本身，
+  // 直接丢掉（下游拿到以 U+FFFD 结尾的 JSON 会误判成编码损坏）。与 Gitee 出口同口径。
+  let sliced = Buffer.from(text, 'utf8').subarray(0, limit).toString('utf8');
+  if (sliced.endsWith('\uFFFD')) sliced = sliced.slice(0, -1);
+  return { text: sliced, truncated: true };
 }
 
 /**
@@ -292,7 +346,11 @@ export function createCliRunner({
    */
   async function run(invocation, assertCurrent) {
     const { bin, args } = normalizeInvocation(invocation);
-    const childEnv = { ...pickAllowlistedEnv(processEnv), ...staticOverrides };
+    const pickedEnv = pickAllowlistedEnv(processEnv);
+    const childEnv = { ...pickedEnv, ...staticOverrides };
+    // 出口脱敏的待替换值：三个来源（白名单环境、静态覆盖、按次解析）在被覆盖前各收一份。
+    // 先分别收集再合并，长串优先替换由 normalizeTokens 收口。
+    const credentialValues = collectCredentialValues(pickedEnv, staticOverrides);
 
     if (typeof resolveChildEnv === 'function') {
       assertCurrent?.();
@@ -325,6 +383,9 @@ export function createCliRunner({
         };
       }
       if (resolved !== null && typeof resolved === 'object') {
+        // 先收托管注入的凭据值再合并：合并后 childEnv 里只剩最终注入值，
+        // 被覆盖的旧值若在回显里出现同样要抹（collect 在合并前取原值）。
+        credentialValues.push(...collectCredentialValues(resolved));
         Object.assign(childEnv, pickAllowlistedEnv(resolved));
       }
     }
@@ -344,8 +405,16 @@ export function createCliRunner({
     const outcome = await invoke(execFile, bin, args, options);
     const durationMs = Date.now() - startedAt;
 
+    const exitTokens = credentialValues.length > 0 ? credentialValues : [];
+
     if (outcome.promiseResult !== undefined) {
-      return { ...fromPromiseResult(outcome.promiseResult, maxOutputBytes), durationMs };
+      const promised = fromPromiseResult(outcome.promiseResult, maxOutputBytes);
+      return {
+        ...promised,
+        stdout: scrubSecrets(promised.stdout, exitTokens),
+        stderr: scrubSecrets(promised.stderr, exitTokens),
+        durationMs,
+      };
     }
 
     const { error, stdout, stderr } = outcome;
@@ -354,8 +423,8 @@ export function createCliRunner({
       const err = capText(stderr, maxOutputBytes);
       return {
         exitCode: 0,
-        stdout: redactProxyCredentials(out.text),
-        stderr: redactProxyCredentials(err.text),
+        stdout: scrubSecrets(out.text, exitTokens),
+        stderr: scrubSecrets(err.text, exitTokens),
         durationMs,
         timedOut: false,
         truncated: out.truncated || err.truncated,
@@ -367,8 +436,8 @@ export function createCliRunner({
     const message = typeof error.message === 'string' ? error.message : '';
     return {
       exitCode: exitCodeOf(error),
-      stdout: redactProxyCredentials(out.text),
-      stderr: redactProxyCredentials(err.text.length > 0 ? err.text : message),
+      stdout: scrubSecrets(out.text, exitTokens),
+      stderr: scrubSecrets(err.text.length > 0 ? err.text : message, exitTokens),
       durationMs,
       timedOut: isTimedOut(error),
       truncated: out.truncated || err.truncated,
