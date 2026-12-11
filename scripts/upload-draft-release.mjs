@@ -20,6 +20,7 @@
  * 用法：
  *   GH_TOKEN=<token> node scripts/upload-draft-release.mjs --tag <v-semver> \
  *     --directory <dir> [--repo <owner/name>] [--name <title>] [--notes <file>] \
+ *     [--expect-notes-sha256 <sha256>] \
  *     [--expect-release-id <id>] [--expect-source-asset-id <id>] \
  *     [--expect-source-asset-name <name>] [--prune-tarballs | --prune-site-package] [--json]
  *
@@ -34,14 +35,17 @@
  * `--prune-tarballs` removes `.tgz` assets that this run did not upload: the
  * plugin assets are the only `.tgz` files a draft carries, and one dropped from
  * the build (an engineering extension switched off) must not linger.
- * `--prune-site-package` is for an employee ZIP uploaded alone. A verified
- * rebuild invalidates the old site ZIP and receipt for that same tag.
+ * `--prune-site-package` is for an employee ZIP and its optional provenance
+ * manifest. A verified rebuild invalidates the old site ZIP and receipt for
+ * that same tag.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { canonicalizeReleaseBody, releaseBodySha256 } from './lib/changelog.mjs';
 import { EMPLOYEE_PACKAGE_ZIP, siteArchiveName, versionOfTag } from './lib/desktop-update-feed.mjs';
+import { RELEASE_MANIFEST_FILE } from './lib/release-manifest.mjs';
 
 export const GITHUB_API = 'https://api.github.com';
 /** Release assets are a flat list shown by name: ASCII letters, digits, dot, dash and underscore survive unchanged. */
@@ -63,6 +67,7 @@ export function managedTarballName(packageName, version) {
 }
 const TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+const SHA256 = /^[a-f0-9]{64}$/u;
 const PER_PAGE = 100;
 const MAX_PAGES = 50;
 
@@ -86,6 +91,7 @@ export function parseArguments(argv) {
     repo: undefined,
     name: undefined,
     notes: undefined,
+    expectNotesSha256: undefined,
     expectReleaseId: undefined,
     expectSourceAssetId: undefined,
     expectSourceAssetName: undefined,
@@ -102,6 +108,7 @@ export function parseArguments(argv) {
     ['--expect-source-asset-name', 'expectSourceAssetName'],
     ['--name', 'name'],
     ['--notes', 'notes'],
+    ['--expect-notes-sha256', 'expectNotesSha256'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -134,6 +141,9 @@ export function parseArguments(argv) {
   }
   if (options.expectSourceAssetName !== undefined && !ASSET_NAME.test(options.expectSourceAssetName)) {
     fail('BAD_ARGUMENT', '--expect-source-asset-name must be a plain asset name');
+  }
+  if (options.expectNotesSha256 !== undefined && !SHA256.test(options.expectNotesSha256)) {
+    fail('BAD_ARGUMENT', '--expect-notes-sha256 must be a lowercase SHA-256 digest');
   }
   for (const [flag, key] of [['--expect-release-id', 'expectReleaseId'], ['--expect-source-asset-id', 'expectSourceAssetId']]) {
     if (options[key] === undefined) continue;
@@ -304,8 +314,8 @@ function githubClient({ token, fetchImpl, apiBase, repo, expectedTag }) {
     return snapshot;
   }
 
-  async function updateDraftNotes(id, { name, notes }) {
-    const payload = { body: notes };
+  async function updateDraftNotes(id, { tag, name, notes }) {
+    const payload = { tag_name: tag, draft: true, body: notes };
     if (name !== undefined) payload.name = name;
     const result = await call('PATCH', api(`/releases/${id}`), {
       body: JSON.stringify(payload),
@@ -401,7 +411,12 @@ function requireRebuildDraft(snapshot, releaseId, tag) {
   if (!Number.isSafeInteger(releaseId) || releaseId < 1 || snapshot?.id !== releaseId || snapshot.tag_name !== tag) {
     fail('RELEASE_MISMATCH', `the Release for ${tag} changed before its site assets could be pruned`);
   }
-  if (snapshot.draft !== true) fail('RELEASE_PUBLISHED', `Release ${tag} was published during the employee rebuild`);
+  if (!isDraftRelease(snapshot)) fail('RELEASE_PUBLISHED', `Release ${tag} was published during the employee rebuild`);
+}
+
+/** A real draft has both the flag and no publication timestamp. */
+function isDraftRelease(release) {
+  return release?.draft === true && release?.published_at === null;
 }
 
 function requireRebuiltEmployee(snapshot, assets, ids) {
@@ -439,11 +454,30 @@ export async function uploadDraftRelease(input) {
   if (typeof input.token !== 'string' || input.token.trim() === '') {
     fail('TOKEN_MISSING', 'GH_TOKEN is not set; the upload needs a token with contents: write');
   }
+  let expectedNote = null;
+  if (input.notes !== undefined) {
+    if (typeof input.notes !== 'string' || input.notes.trim() === '') {
+      fail('BAD_ARGUMENT', '--notes must name a non-empty Release body');
+    }
+    if (typeof input.expectNotesSha256 !== 'string' || !SHA256.test(input.expectNotesSha256)) {
+      fail('BAD_ARGUMENT', '--expect-notes-sha256 is required with --notes');
+    }
+    const body = canonicalizeReleaseBody(input.notes);
+    const bodySha256 = releaseBodySha256(body);
+    if (bodySha256 !== input.expectNotesSha256) {
+      fail('NOTES_DIGEST_MISMATCH', `the supplied Release body hashes to ${bodySha256}, expected ${input.expectNotesSha256}`);
+    }
+    expectedNote = { body, bodySha256 };
+  } else if (input.expectNotesSha256 !== undefined) {
+    fail('BAD_ARGUMENT', '--expect-notes-sha256 requires --notes');
+  }
   const assets = listAssets(input.directory);
   let siteNames;
   if (input.pruneSitePackage === true) {
-    if (assets.length !== 1 || assets[0].name !== EMPLOYEE_PACKAGE_ZIP || input.pruneTarballs === true) {
-      fail('BAD_ARGUMENT', '--prune-site-package requires the employee ZIP alone and cannot be combined with --prune-tarballs');
+    const names = assets.map(({ name }) => name);
+    const extra = names.filter((name) => name !== EMPLOYEE_PACKAGE_ZIP && name !== RELEASE_MANIFEST_FILE);
+    if (!names.includes(EMPLOYEE_PACKAGE_ZIP) || extra.length > 0 || input.pruneTarballs === true) {
+      fail('BAD_ARGUMENT', '--prune-site-package requires the employee ZIP and optional Release manifest, and cannot be combined with --prune-tarballs');
     }
     if (versionOfTag(input.tag) === null) fail('TAG_INVALID', 'site pruning requires a canonical release tag');
     const archive = siteArchiveName(input.tag);
@@ -480,13 +514,16 @@ export async function uploadDraftRelease(input) {
   }
   if (release === null) {
     await github.requireTag(input.tag);
-    ({ release, created } = await github.createDraft({ tag: input.tag, name: input.name ?? input.tag, notes: input.notes ?? '' }));
+    ({ release, created } = await github.createDraft({ tag: input.tag, name: input.name ?? input.tag, notes: expectedNote?.body ?? '' }));
   }
-  if (release.draft !== true) {
+  if (!isDraftRelease(release)) {
     fail('RELEASE_PUBLISHED', `Release ${input.tag} is already published; this uploader only replaces the assets of a draft`);
   }
   if (!created && typeof input.notes === 'string' && input.notes.trim() !== '') {
-    release = await github.updateDraftNotes(release.id, { name: input.name, notes: input.notes });
+    release = await github.updateDraftNotes(release.id, { tag: input.tag, name: input.name, notes: expectedNote.body });
+    if (!isDraftRelease(release)) {
+      fail('RELEASE_PUBLISHED', `Release ${input.tag} stopped being a draft while its notes were updated`);
+    }
   }
   let priorSiteAssets;
   if (siteNames !== undefined) {
@@ -499,7 +536,7 @@ export async function uploadDraftRelease(input) {
     for (const [index, asset] of assets.entries()) {
       if (index > 0) {
         const between = await github.getRelease(release.id);
-        if (between.draft !== true) {
+        if (!isDraftRelease(between)) {
           // Publishing part-way through the set leaves the rest of it unwritten
           // on purpose: the remaining assets must not land on a public Release.
           fail('RELEASE_PUBLISHED', `Release ${input.tag} was published between uploads; ${assets.length - index} asset(s) were not attached`);
@@ -517,7 +554,7 @@ export async function uploadDraftRelease(input) {
     // is not this run's to delete from, so the state is read again first.
     let stillDraft = false;
     try {
-      stillDraft = (await github.getRelease(release.id)).draft === true;
+      stillDraft = isDraftRelease(await github.getRelease(release.id));
     } catch {
       stillDraft = false;
     }
@@ -536,13 +573,20 @@ export async function uploadDraftRelease(input) {
   // replaced while the uploads ran, the stale tarballs of the previous build are
   // still the ones that match it, and removing them would leave nothing.
   const afterUpload = await github.getRelease(release.id);
-  if (afterUpload.draft !== true) {
+  if (!isDraftRelease(afterUpload)) {
     // Published between the uploads and now: its assets are not this uploader's
     // to prune any more, so nothing is deleted and the run stops here.
     fail('RELEASE_PUBLISHED', `Release ${input.tag} was published while the assets were attached; nothing was pruned`);
   }
   const drifted = describeSourceProblem(afterUpload.assets, input);
   if (drifted !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, drifted));
+
+  if (expectedNote !== null) {
+    const body = canonicalizeReleaseBody(afterUpload.body);
+    if (body !== expectedNote.body || releaseBodySha256(body) !== expectedNote.bodySha256) {
+      fail('RELEASE_NOTES_MISMATCH', `draft Release ${input.tag} body does not equal the supplied CHANGELOG section`);
+    }
+  }
 
   // Read the Release back: what counts is what is attached now, not what the
   // upload answered. A renamed or dropped asset would otherwise ship silently.
@@ -583,7 +627,7 @@ export async function uploadDraftRelease(input) {
         // Each removal is another window: the set being pruned must still be the
         // set this run read, or the next delete could hit a re-enabled extension.
         const between = await github.getRelease(release.id);
-        if (between.draft !== true) {
+        if (!isDraftRelease(between)) {
           fail('RELEASE_PUBLISHED', `Release ${input.tag} was published while the stale tarballs were removed; ${stale.length - index} were left`);
         }
         const swapped = describeSourceProblem(between.assets, input);
@@ -598,7 +642,7 @@ export async function uploadDraftRelease(input) {
 
 
   const after = await github.getRelease(release.id);
-  if (after.draft !== true) {
+  if (!isDraftRelease(after)) {
     // Publishing made the assets public; they are not this uploader's to remove
     // any more, so the run stops without a rollback.
     fail('RELEASE_PUBLISHED', `Release ${input.tag} was published before the run finished; the assets were attached before that`);
@@ -608,6 +652,12 @@ export async function uploadDraftRelease(input) {
   // the job's own end — the draft can always be edited after this run.
   const driftedLate = describeSourceProblem(after.assets, input);
   if (driftedLate !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, driftedLate));
+  if (expectedNote !== null) {
+    const body = canonicalizeReleaseBody(after.body);
+    if (body !== expectedNote.body || releaseBodySha256(body) !== expectedNote.bodySha256) {
+      fail('RELEASE_NOTES_MISMATCH', `draft Release ${input.tag} body changed while assets were attached`);
+    }
+  }
   const problems = attachedProblems(after, assets, attachedIds);
   if (problems.length > 0) {
     fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${problems.join('\n- ')}`);
@@ -625,7 +675,10 @@ export async function uploadDraftRelease(input) {
     draft: true,
     created,
     assets: assets.map(({ name, bytes }) => ({ name, bytes })),
-    ...(siteNames === undefined ? {} : { employeeAssetId: attachedIds[0] }),
+    ...(expectedNote === null ? {} : { notesSha256: expectedNote.bodySha256 }),
+    ...(siteNames === undefined
+      ? {}
+      : { employeeAssetId: attachedIds[assets.findIndex(({ name }) => name === EMPLOYEE_PACKAGE_ZIP)] }),
   };
 }
 
@@ -641,7 +694,8 @@ async function main() {
     pruneSitePackage: options.pruneSitePackage,
     repo: options.repo ?? process.env.GITHUB_REPOSITORY,
     name: options.name,
-    notes: options.notes === undefined ? '' : readFileSync(resolve(options.notes), 'utf8'),
+    notes: options.notes === undefined ? undefined : readFileSync(resolve(options.notes), 'utf8'),
+    expectNotesSha256: options.expectNotesSha256,
     // The only place the token is read. It is passed in memory and never logged.
     token: process.env.GH_TOKEN,
   });

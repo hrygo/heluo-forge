@@ -607,7 +607,7 @@ function draftOf(release, { draft = true, drop = [], extraAssets = [] } = {}) {
       id += 1;
       return { id, name, size: bytes.length, url: `${API}/repos/${REPO}/releases/assets/${id}`, bytes };
     });
-  return { id: 7, tag_name: TAG, draft, assets: [...assets, ...extraAssets] };
+  return { id: 7, tag_name: TAG, draft, published_at: null, assets: [...assets, ...extraAssets] };
 }
 
 test('从草稿 Release 取件：每个产物按名字取、按 Release 报告的大小核对，回执带 Release id，令牌只发给 API', async (t) => {
@@ -779,6 +779,11 @@ test('草稿 Release 的失败关闭：没有 Release、已发布、令牌缺失
 
   const published = fakeRelease(t);
   await rejects(build(published, fakeGitHub({ releases: [draftOf(published, { draft: false })] })), 'RELEASE_PUBLISHED', /published/u);
+
+  const timestamped = fakeRelease(t);
+  const contradictory = draftOf(timestamped);
+  contradictory.published_at = '2026-12-12T00:00:00Z';
+  await rejects(build(timestamped, fakeGitHub({ releases: [contradictory] })), 'RELEASE_PUBLISHED');
 
   const tokenless = fakeRelease(t);
   await rejects(build(tokenless, fakeGitHub({ releases: [draftOf(tokenless)] }), { token: '' }), 'TOKEN_MISSING', /GH_TOKEN/u);

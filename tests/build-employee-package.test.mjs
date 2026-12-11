@@ -20,10 +20,10 @@ import {
   employeeVersionOf,
   readDesktopExtensionsConfig,
   parseArguments,
-  releaseNotesOf,
   resolveEmployeeConfig,
   xiaoyuanDeclarationProblems,
 } from '../scripts/build-employee-package.mjs';
+import { releaseManifestOf } from '../scripts/lib/release-manifest.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -292,7 +292,8 @@ test('the employee package carries Xiaoyuan when it is configured: connection in
   assert.equal(inspectEmployeePackage(built.output).ok, true);
   // Nothing outside `secrets/` holds a token: not the plugin, not the configuration file, not a list.
   const publicText = [ENTERPRISE_CONFIG_FILE, EMPLOYEE_MANIFEST_FILE, 'SHA256SUMS', plugin.file]
-    .map((file) => readFileSync(join(built.output, file), 'utf8')).join('\n') + patch + releaseNotesOf(built);
+    .map((file) => readFileSync(join(built.output, file), 'utf8')).join('\n') + patch
+    + JSON.stringify(releaseManifestOf(built, { bodySha256: 'a'.repeat(64) }));
   for (const key of XIAOYUAN_TOKENS) assert.equal(publicText.includes(XIAOYUAN[key]), false, key);
   assert.match(publicText, /企业助手/u, 'the bot name is configuration and is in the file');
 
@@ -957,7 +958,9 @@ test('a secret of another extension travels under its own name, beside the IAM c
   // The token is nowhere in the clear: not in a file of the package, not inside a
   // tarball, not in what the build reports.
   assertSecretAbsent(output, PULSAR_TOKEN, 'the token');
-  for (const text of [JSON.stringify(result), releaseNotesOf(result)]) assert.equal(text.includes(PULSAR_TOKEN), false);
+  for (const text of [JSON.stringify(result), JSON.stringify(releaseManifestOf(result, { bodySha256: 'a'.repeat(64) }))]) {
+    assert.equal(text.includes(PULSAR_TOKEN), false);
+  }
   // The guide says where the other secrets are and what the installer does with them.
   const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
   assert.match(guide, /本包的其余密钥也在 secrets\/ 下，各占一个加密文件。安装脚本把它们逐个写进本机凭据库，成功后删除对应文件；任何一条失败都保留文件并以 SECRET_PROVISION_FAILED 结束/u);
@@ -1097,7 +1100,7 @@ test('without the engineering extension the package holds the enterprise plugin 
   );
 });
 
-test('no configuration value reaches the manifest, the release notes or the receipt', (t) => {
+test('no configuration value reaches the manifest, release provenance or the receipt', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-out-');
   const result = buildEmployeePackage({
@@ -1110,7 +1113,7 @@ test('no configuration value reaches the manifest, the release notes or the rece
   });
   const texts = {
     manifest: readFileSync(join(result.output, EMPLOYEE_MANIFEST_FILE), 'utf8'),
-    notes: releaseNotesOf(result),
+    provenance: JSON.stringify(releaseManifestOf(result, { bodySha256: 'a'.repeat(64) })),
     receipt: JSON.stringify(result),
     sums: readFileSync(join(result.output, 'SHA256SUMS'), 'utf8'),
   };
@@ -1119,10 +1122,9 @@ test('no configuration value reaches the manifest, the release notes or the rece
   }
   // Key names are the trace that remains.
   for (const key of ['iam.clientId', 'iam.discoveryUrl', 'iam.clientSecretRef']) {
-    assert.ok(texts.manifest.includes(key) && texts.notes.includes(key), `${key} is missing`);
+    assert.ok(texts.manifest.includes(key) && texts.provenance.includes(key), `${key} is missing`);
   }
-  assert.match(texts.notes, new RegExp(commit));
-  assert.match(texts.notes, /Discovery 预检未在构建时执行/);
+  assert.match(texts.provenance, new RegExp(commit));
 });
 
 test('a configuration the plugins would refuse is refused before anything is built', (t) => {

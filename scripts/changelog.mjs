@@ -4,7 +4,7 @@
  *
  * Subcommands:
  *   node scripts/changelog.mjs check [--file <path>]
- *   node scripts/changelog.mjs extract --tag <vX.Y.Z> [--file <path>] [--fallback-git] [--json]
+ *   node scripts/changelog.mjs extract --tag <vX.Y.Z> --strict [--file <path>] [--output <path>] [--json]
  *   node scripts/changelog.mjs draft [--from <ref>] [--to <ref>] [--include-internal]
  *   node scripts/changelog.mjs release --tag <vX.Y.Z> [--date YYYY-MM-DD] [--file <path>] [--dry-run] [--allow-empty]
  */
@@ -17,10 +17,9 @@ import {
   ChangelogError,
   DEFAULT_REPO_URL,
   draftFromCommits,
-  extractReleaseNotes,
   normalizeVersion,
   promoteUnreleased,
-  renderReleaseChangelogSection,
+  releaseNoteForTag,
   validateChangelog,
 } from './lib/changelog.mjs';
 
@@ -39,10 +38,11 @@ function parseFlags(argv) {
     from: undefined,
     to: 'HEAD',
     repoUrl: DEFAULT_REPO_URL,
-    fallbackGit: false,
     includeInternal: false,
     dryRun: false,
     allowEmpty: false,
+    strict: false,
+    output: undefined,
     json: false,
   };
   const valued = new Map([
@@ -52,12 +52,13 @@ function parseFlags(argv) {
     ['--from', 'from'],
     ['--to', 'to'],
     ['--repo-url', 'repoUrl'],
+    ['--output', 'output'],
   ]);
   const flags = new Map([
-    ['--fallback-git', 'fallbackGit'],
     ['--include-internal', 'includeInternal'],
     ['--dry-run', 'dryRun'],
     ['--allow-empty', 'allowEmpty'],
+    ['--strict', 'strict'],
     ['--json', 'json'],
   ]);
 
@@ -133,31 +134,26 @@ function runCheck(options) {
 
 function runExtract(options) {
   if (!options.tag) fail('BAD_ARGUMENT', '--tag is required');
+  if (options.strict !== true) fail('BAD_ARGUMENT', '--strict is required; draft Release bodies never fall back to commits');
   const file = resolve(options.file);
-  const changelogText = existsSync(file) ? readFileSync(file, 'utf8') : null;
-  const extracted = changelogText ? extractReleaseNotes(changelogText, options.tag) : { found: false, tag: options.tag };
-
-  let fallbackCommits = [];
-  if (!extracted.found && options.fallbackGit) {
-    const prevTag = findPreviousReleaseTag(REPO_ROOT, options.tag);
-    fallbackCommits = listGitCommits(REPO_ROOT, prevTag, options.tag);
-  }
-
-  const markdown = renderReleaseChangelogSection({
-    tag: options.tag,
-    changelogText,
-    fallbackCommits,
-    repoUrl: options.repoUrl,
-  });
+  if (!existsSync(file)) fail('FILE_MISSING', `changelog file not found: ${file}`);
+  const note = releaseNoteForTag(readFileSync(file, 'utf8'), options.tag);
+  const output = options.output === undefined ? undefined : resolve(options.output);
+  if (output !== undefined) writeFileSync(output, note.body, 'utf8');
 
   if (options.json) {
-    process.stdout.write(`${JSON.stringify({ ...extracted, fallbackCount: fallbackCommits.length, markdown }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({
+      tag: note.tag,
+      version: note.version,
+      date: note.date,
+      yanked: note.yanked,
+      bodySha256: note.bodySha256,
+      bodyBytes: Buffer.byteLength(note.body, 'utf8'),
+      ...(output === undefined ? {} : { output }),
+    }, null, 2)}\n`);
     return;
   }
-  if (!markdown) {
-    fail('VERSION_NOT_FOUND', `no changelog entry found for ${options.tag}`);
-  }
-  process.stdout.write(`${markdown}\n`);
+  if (output === undefined) process.stdout.write(note.body);
 }
 
 function runDraft(options) {
@@ -200,7 +196,7 @@ function main() {
     console.log([
       'Usage:',
       '  node scripts/changelog.mjs check [--file <path>]',
-      '  node scripts/changelog.mjs extract --tag <vX.Y.Z> [--file <path>] [--fallback-git] [--json]',
+      '  node scripts/changelog.mjs extract --tag <vX.Y.Z> --strict [--file <path>] [--output <path>] [--json]',
       '  node scripts/changelog.mjs draft [--from <ref>] [--to <ref>] [--include-internal]',
       '  node scripts/changelog.mjs release --tag <vX.Y.Z> [--date YYYY-MM-DD] [--file <path>] [--dry-run] [--allow-empty]',
     ].join('\n'));

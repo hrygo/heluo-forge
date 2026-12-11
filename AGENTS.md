@@ -1,6 +1,6 @@
 # AGENTS.md — Heluo Forge agent 工作约定
 
-> 适用范围：仓库根目录及全部子目录。版本：V1.38。最后更新：2026-12-10。
+> 适用范围：仓库根目录及全部子目录。版本：V1.40。最后更新：2026-12-12。
 >
 > 职责：面向智能编程代理（AI Agent）的任务路由、授权边界、技术纪律、修改约束与验收交付规范（职责边界见[文档总览 §2.1](docs/README.md#21-仓库入口职责)）。项目状态、契约字段、文档元数据规范与命令细节留在各自正文，本文件只保留约束 Agent 行为的核心准则与入口。系统、开发者与当前用户指令优先；与公共约定重叠处从其规定，本文件只写差异。
 
@@ -11,7 +11,7 @@
 - **工程定位**：本仓库是河洛企业级智能研发平台（Heluo Forge）的方案与扩展工程，工程标识 `heluo-forge`；基于 DeepSeek Harness（DSH）宿主运行时构建，**不是 DSH 源码仓库，不修改 DSH 本体，也不创建 fork**。官方发行物可在许可及企业策略允许时原样随企业插件在内部交付，具体路径按官方宿主集成方案核验。REQ-12 与 N7 的 MCP、核心补丁是条件项，未经范围变更批准不实施。
 - **根目录文档受众与职责严格隔离**：
   - **[README.md](README.md)**：**面向外部读者、技术决策者与普通用户的产品宣传向首页**。核心职责是清晰传达**产品定位、终态愿景与当前真实演进阶段**；**严禁将内部开发排障、检查器规则、琐碎测试命令或开发手册写入 README**。
-  - **[CHANGELOG.md](CHANGELOG.md)**：遵循 Keep a Changelog 2.0.0 与 SemVer 2.0.0 的项目变更日志唯一真源，面向用户与维护者记录重要变更并与 GitHub Release Notes 自动联动。
+  - **[CHANGELOG.md](CHANGELOG.md)**：遵循 Keep a Changelog 2.0.0 与 SemVer 2.0.0 的项目变更日志唯一真源；每个待发版本与已发版本都必须先写一段面向用户、说明交互价值的摘要，再列详细变更。Draft Release 正文严格取对应版本章节，不拼接构建溯源或生成摘要。
   - **[CONTRIBUTING.md](CONTRIBUTING.md)**：面向人类贡献者与开发者，承载**环境准备、变更流程、开发手册与详细检查命令表格**（详见 [CONTRIBUTING.md §7](CONTRIBUTING.md#7-检查命令)）。
   - **[SECURITY.md](SECURITY.md)**：面向安全报告者与审计人员，明确漏洞报告渠道、敏感信息防范与支持范围。
   - **本文件 ([AGENTS.md](AGENTS.md))**：面向 AI Agent，规范**任务路由、执行授权、修改纪律与交付闭环**。
@@ -139,7 +139,7 @@
 2. **提交前全量验收**。运行 `pnpm check`，它包含静态检查与自动发现的单元测试。已有同一变更的有效结果可复用。 [变更流程](CONTRIBUTING.md#3-变更流程)
 3. **推送前单独验签**。用 `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD` 校验待推送提交。
 4. **托管检查**。按当前保护规则核对确切 PR head、适用基线与 `gh pr checks <PR号> --required` 的结果。额外平台取证按需选用 `ci:macos` 或对应手动工作流。 `ocr:review` 及其他外部评审触发依 [§2.3](#23-决策授权与审批边界) 执行。 [GitHub Actions 入口](CONTRIBUTING.md#71-github-actions)
-5. **制品与实机**。发版核对同一 tag 提交的全量检查和统一构建终检。用实际制品和普通用户入口验收。目标机模拟 IAM Discovery 时按三端 SOP 使用静态 `hosts` 和合成身份，记录 Discovery、JWKS 及清理结果。真实企业 IAM 在实际服务和网络完成验证后更新状态。 [统一构建](.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复) · [目标机 IAM 模拟 SOP](packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)
+5. **制品与实机**。打版本标签前，按 [CHANGELOG 规范](CONTRIBUTING.md#41-changelog-与-release-notes-联动)完成该版本的用户价值摘要与详细分类条目，并通过 `pnpm check:changelog`；缺少对应版本条目时不得打标签。统一构建只维护 Draft Release，正文必须逐字取自 tag 中对应 CHANGELOG 章节，构建溯源写入独立清单资产；不存在正式发布步骤。发版核对同一 tag 提交的全量检查和统一构建终检。用实际制品和普通用户入口验收。目标机模拟 IAM Discovery 时按三端 SOP 使用静态 `hosts` 和合成身份，记录 Discovery、JWKS 及清理结果。真实企业 IAM 在实际服务和网络完成验证后更新状态。 [统一构建](.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复) · [目标机 IAM 模拟 SOP](packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)
 
 ### 7.2 交付报告规范
 

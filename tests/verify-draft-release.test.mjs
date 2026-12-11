@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { runCli, verifyDraftRelease } from '../scripts/verify-draft-release.mjs';
+import { releaseNoteForTag } from '../scripts/lib/changelog.mjs';
+import { RELEASE_MANIFEST_FILE, RELEASE_MANIFEST_SCHEMA } from '../scripts/lib/release-manifest.mjs';
 import { sha256 } from '../scripts/lib/release-support.mjs';
 import { writeZip } from './fixtures/zip-writer.mjs';
 
@@ -20,6 +22,30 @@ const ENGINEERING = 'heluo-forge-engineering-bundle-1.2.3.tgz';
 const SITE = 'heluo-forge-site-v1.2.3.zip';
 const SITE_RECEIPT = 'heluo-forge-site-v1.2.3.receipt.json';
 const BLOCKMAP = 'heluo-forge-enterprise-1.2.3-setup-x64.exe.blockmap';
+const CHANGELOG = `# Changelog
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/).
+
+## [Unreleased]
+
+本段说明下一个版本尚未发布，当前文件仅用于验证严格提取用户价值摘要。
+
+### Added
+
+- 尚未发布。
+
+## [1.2.3] - 2026-12-12
+
+用户可直接完成升级，并在升级后继续使用原有配置。
+
+### Fixed
+
+- 修复升级提示（#123）。
+
+[Unreleased]: https://github.com/corp-example/heluo-forge/compare/v1.2.3...HEAD
+[1.2.3]: https://github.com/corp-example/heluo-forge/releases/tag/v1.2.3
+`;
+const NOTE = releaseNoteForTag(CHANGELOG, TAG);
 const DESKTOP = [
   'heluo-forge-enterprise-1.2.3-setup-x64.exe',
   'heluo-forge-enterprise-1.2.3-arm64.dmg',
@@ -30,7 +56,7 @@ const DESKTOP = [
 /** `restricted` is the IAM client secret's flag; `secretEmbedded`, when given, is the general one a current package and its receipts also state. */
 function fakeDraft({ restricted = false, secretEmbedded, engineering = true, site = !restricted, xiaoyuan = false, channel = 'stable' } = {}) {
   const flags = { clientSecretEmbedded: restricted, ...(secretEmbedded === undefined ? {} : { secretEmbedded }) };
-  const release = { id: 7, tag_name: TAG, draft: true, assets: [] };
+  const release = { id: 7, tag_name: TAG, body: NOTE.body, draft: true, published_at: null, assets: [] };
   const calls = [];
   const releaseRequests = [];
   const contents = new Map();
@@ -63,10 +89,24 @@ function fakeDraft({ restricted = false, secretEmbedded, engineering = true, sit
   });
   const archive = writeZip([{
     path: 'heluo-forge-employee-assets/employee-manifest.json',
-    content: JSON.stringify({ schema: 'heluo-employee-package/1', tag: TAG, version: TAG.slice(1), source: { commit: COMMIT }, ...flags, packages: pluginFiles }),
+    content: JSON.stringify({
+      schema: 'heluo-employee-package/1', tag: TAG, version: TAG.slice(1),
+      source: { commit: COMMIT }, host: { dshVersion: '0.2.2-rc.5' }, ...flags, packages: pluginFiles, configKeys: [],
+    }),
   }]);
   const employee = add(EMPLOYEE, archive);
   const sourceReceipt = { releaseId: release.id, sourceAssetId: employee.id, archiveSha256: sha256(archive) };
+  add(RELEASE_MANIFEST_FILE, {
+    schema: RELEASE_MANIFEST_SCHEMA,
+    tag: TAG,
+    version: TAG.slice(1),
+    source: { commit: COMMIT, dirty: false, dshVersion: '0.2.2-rc.5' },
+    changelog: { path: 'CHANGELOG.md', bodySha256: NOTE.bodySha256 },
+    employeeArchive: { name: EMPLOYEE, bytes: archive.length, sha256: sha256(archive) },
+    packages: pluginFiles.map(({ name, version, sha256: digest }) => ({ name, version, sha256: digest })),
+    configKeys: [],
+    ...flags,
+  });
   const blockmap = add(BLOCKMAP, 'windows blockmap fixture');
   for (const name of DESKTOP) {
     const asset = add(name, `installer ${name}`);
@@ -103,7 +143,10 @@ function fakeDraft({ restricted = false, secretEmbedded, engineering = true, sit
     assert.equal(init.headers.accept, 'application/octet-stream');
     return new Response(contents.get(asset.id));
   };
-  const input = { tag: TAG, commit: COMMIT, repo: REPO, token: TOKEN, apiBase: API, sourceReceipt, siteResult: site ? 'success' : 'skipped', fetchImpl };
+  const input = {
+    tag: TAG, commit: COMMIT, repo: REPO, token: TOKEN, apiBase: API, sourceReceipt,
+    siteResult: site ? 'success' : 'skipped', fetchImpl, changelogText: CHANGELOG,
+  };
   const remove = (name) => { release.assets = release.assets.filter((asset) => asset.name !== name); };
   return { release, input, calls, releaseRequests, contents, add, find, remove, replaceContents, updateReceipt, run: (overrides) => verifyDraftRelease({ ...input, ...overrides }) };
 }
@@ -120,20 +163,38 @@ test('final gate reads the exact draft and verifies every active asset without d
     env: { GH_TOKEN: TOKEN },
     apiBase: API,
     fetchImpl: fixture.input.fetchImpl,
+    changelogText: CHANGELOG,
     stdout: { write: (line) => output.push(line) },
   });
-  assert.deepEqual(result, { tag: TAG, releaseId: 7, sourceAssetId: fixture.find(EMPLOYEE).id, siteResult: 'success', assetCount: 14 });
+  assert.deepEqual(result, {
+    tag: TAG, releaseId: 7, sourceAssetId: fixture.find(EMPLOYEE).id,
+    siteResult: 'success', assetCount: 15, notesSha256: NOTE.bodySha256,
+  });
   assert.deepEqual(output.map(JSON.parse), [result]);
-  const downloaded = [EMPLOYEE, BLOCKMAP, ...DESKTOP.map((name) => `${name}.receipt.json`), SITE_RECEIPT];
+  const downloaded = [EMPLOYEE, RELEASE_MANIFEST_FILE, BLOCKMAP, ...DESKTOP.map((name) => `${name}.receipt.json`), SITE_RECEIPT];
   assert.equal(fixture.calls[0], `${RELEASE}/7`);
   assert.equal(fixture.calls.at(-1), `${RELEASE}/7`);
   assert.deepEqual(fixture.releaseRequests.at(-1), { redirect: 'error', cache: 'no-store' });
   assert.deepEqual(fixture.calls.slice(1, -1).toSorted(), downloaded.map((name) => `${RELEASE}/assets/${fixture.find(name).id}`).toSorted());
 });
 
+test('the draft Release body and provenance must exactly match the tagged CHANGELOG section', async () => {
+  const changedBody = fakeDraft();
+  changedBody.release.body += '\n\n## 构建溯源\n\n额外内容';
+  await assert.rejects(changedBody.run(), { code: 'RELEASE_NOTES_MISMATCH' });
+
+  const changedManifest = fakeDraft();
+  changedManifest.updateReceipt(RELEASE_MANIFEST_FILE, (manifest) => ({ ...manifest, changelog: { ...manifest.changelog, bodySha256: sha256('other body') } }));
+  await assert.rejects(changedManifest.run(), { code: 'RELEASE_MANIFEST_MISMATCH' });
+
+  const published = fakeDraft();
+  published.release.published_at = '2026-12-12T00:00:00Z';
+  await assert.rejects(published.run(), { code: 'RELEASE_PUBLISHED' });
+});
+
 test('restricted draft without optional assets passes when the site job succeeded', async () => {
   const fixture = fakeDraft({ restricted: true, engineering: false, site: true });
-  assert.equal((await fixture.run({ siteResult: 'success' })).assetCount, 13);
+  assert.equal((await fixture.run({ siteResult: 'success' })).assetCount, 14);
   const embeddedDeb = fakeDraft({ restricted: true });
   embeddedDeb.updateReceipt(`${DESKTOP.find((name) => name.endsWith('.deb'))}.receipt.json`, (receipt) => ({ ...receipt, clientSecretEmbedded: false }));
   await assert.rejects(embeddedDeb.run({ siteResult: 'success' }), { code: 'ASSET_MISMATCH' });
@@ -190,7 +251,7 @@ test('Windows installers containing private Xiaoyuan settings are included in th
 });
 
 test('each required release asset and sidecar is independently required', async () => {
-  for (const name of [ENTERPRISE, ENGINEERING, BLOCKMAP, ...DESKTOP, ...DESKTOP.map((name) => `${name}.receipt.json`), SITE, SITE_RECEIPT]) {
+  for (const name of [RELEASE_MANIFEST_FILE, ENTERPRISE, ENGINEERING, BLOCKMAP, ...DESKTOP, ...DESKTOP.map((name) => `${name}.receipt.json`), SITE, SITE_RECEIPT]) {
     const fixture = fakeDraft();
     fixture.remove(name);
     await assert.rejects(fixture.run(), { code: 'ASSET_MISSING' }, name);
@@ -333,5 +394,5 @@ test('final direct read fails when a required release asset changes during recei
     run: (overrides) => restricted.run({ siteResult: 'success', ...overrides }),
   }, (fixture) => fixture.remove(SITE)), { code: 'ASSET_MISSING' });
   const reordered = fakeDraft();
-  assert.equal((await changeAsLastReceiptIsRead(reordered, ({ release }) => release.assets.reverse())).assetCount, 14);
+  assert.equal((await changeAsLastReceiptIsRead(reordered, ({ release }) => release.assets.reverse())).assetCount, 15);
 });

@@ -1458,7 +1458,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   assert.equal(commands(workflow, 'build-employee-package').length, 1);
   const employee = jobBlock(workflow, 'employee');
   const uploads = [...workflow.matchAll(/      - name: Upload the employee source receipt\n        uses: actions\/upload-artifact@[^\n]+\n        with:\n          name: employee-source-receipt\n          path: \$\{\{ runner\.temp \}\}\/employee-source-receipt\.json\n          if-no-files-found: error\n          retention-days: 7\n          overwrite: true\n/gu)];
-  assert.equal(count(workflow, /uses: actions\/upload-artifact@/gu), 1, 'uploads one metadata-only artifact');
+  assert.equal(count(workflow, /uses: actions\/upload-artifact@/gu), 2, 'uploads the receipt and the bound Release note');
   assert.equal(uploads.length, 1, 'uploads the one receipt file');
   assert.ok(employee.indexOf(uploads[0][0]) > employee.indexOf(commands(employee, 'upload-draft-release')[0]));
   assert.doesNotMatch(workflow, /archive_sha256|\$\{\{ github\.run_attempt \}\}/u);

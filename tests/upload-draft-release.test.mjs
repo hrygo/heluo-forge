@@ -14,6 +14,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { releaseBodySha256 } from '../scripts/lib/changelog.mjs';
+import { RELEASE_MANIFEST_FILE } from '../scripts/lib/release-manifest.mjs';
 import { listAssets, parseArguments, ReleaseUploadError, uploadDraftRelease } from '../scripts/upload-draft-release.mjs';
 
 // Assembled at runtime and deliberately unlike a real token format: the public
@@ -52,7 +54,11 @@ async function rejects(promise, code, pattern) {
  * assert both what reached "GitHub" and what was never sent.
  */
 function fakeGitHub({ releases = [], tags = [TAG], faults = {} } = {}) {
-  const state = { releases: releases.map((release) => ({ assets: [], ...release })), tags: new Set(tags), nextId: 100 };
+  const state = {
+    releases: releases.map((release) => ({ assets: [], published_at: null, ...release })),
+    tags: new Set(tags),
+    nextId: 100,
+  };
   const calls = [];
   const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
   const byId = (id) => state.releases.find((release) => release.id === id);
@@ -85,7 +91,7 @@ function fakeGitHub({ releases = [], tags = [TAG], faults = {} } = {}) {
     }
     if (method === 'POST' && /\/releases$/u.test(path)) {
       if (faults.create !== undefined) {
-        if (faults.racedDraft !== undefined) state.releases.push({ assets: [], ...faults.racedDraft });
+        if (faults.racedDraft !== undefined) state.releases.push({ assets: [], published_at: null, ...faults.racedDraft });
         return json(faults.create, { message: faults.createMessage ?? 'Server Error' });
       }
       const request = JSON.parse(body.toString('utf8'));
@@ -96,6 +102,7 @@ function fakeGitHub({ releases = [], tags = [TAG], faults = {} } = {}) {
         body: request.body,
         draft: request.draft,
         prerelease: request.prerelease,
+        published_at: null,
         assets: [],
         upload_url: uploadUrlOf(state.nextId),
       };
@@ -113,6 +120,8 @@ function fakeGitHub({ releases = [], tags = [TAG], faults = {} } = {}) {
       const patch = JSON.parse(body.toString('utf8'));
       if (patch.name !== undefined) release.name = patch.name;
       if (patch.body !== undefined) release.body = patch.body;
+      if (patch.tag_name !== undefined) release.tag_name = patch.tag_name;
+      if (patch.draft !== undefined) release.draft = patch.draft;
       return json(200, release);
     }
     if (method === 'DELETE' && /\/releases\/assets\/\d+$/u.test(path)) {
@@ -198,15 +207,18 @@ test('employee rebuilds remove only the prior site pair for the same tag after t
   assert.equal(uninvolved.of('DELETE', /\/assets\/5[12]$/u).length, 0);
 });
 
-test('site pruning is available only for an employee ZIP uploaded alone', async (t) => {
+test('site pruning is available only for an employee ZIP and optional Release manifest', async (t) => {
   const github = fakeGitHub({ releases: [rebuildDraft()] });
   const wrong = directory(t, { 'installer.zip': 'bytes' });
   const extra = directory(t, { [EMPLOYEE_ZIP]: 'bytes', 'installer.zip': 'bytes' });
   const employee = directory(t, { [EMPLOYEE_ZIP]: 'bytes' });
+  const employeeWithManifest = directory(t, { [EMPLOYEE_ZIP]: 'bytes', [RELEASE_MANIFEST_FILE]: '{}' });
   await rejects(run(github, wrong, { pruneSitePackage: true }), 'BAD_ARGUMENT');
   await rejects(run(github, extra, { pruneSitePackage: true }), 'BAD_ARGUMENT');
   await rejects(run(github, employee, { pruneSitePackage: true, pruneTarballs: true }), 'BAD_ARGUMENT');
   assert.deepEqual(github.calls, []);
+  const allowed = fakeGitHub({ releases: [rebuildDraft()] });
+  assert.equal((await run(allowed, employeeWithManifest, { pruneSitePackage: true })).employeeAssetId > 0, true);
 });
 
 test('failed or unverified employee uploads preserve the prior site pair', async (t) => {
@@ -282,7 +294,9 @@ test('a new draft is created for an existing tag and every file is attached and 
   const github = fakeGitHub();
   const sums = `${'a'.repeat(64)}  heluo-forge-employee-1.2.3-assets.zip\n`;
   const dir = directory(t, { 'heluo-forge-employee-1.2.3-assets.zip': 'zip-bytes-1234', SHA256SUMS: sums });
-  const result = await run(github, dir, { notes: 'source commit: 0000000000000000000000000000000000000000' });
+  const notes = 'source commit: 0000000000000000000000000000000000000000';
+  const notesSha256 = releaseBodySha256(notes);
+  const result = await run(github, dir, { notes, expectNotesSha256: notesSha256 });
   assert.deepEqual(result, {
     tag: TAG,
     releaseId: 100,
@@ -292,6 +306,7 @@ test('a new draft is created for an existing tag and every file is attached and 
       { name: 'SHA256SUMS', bytes: Buffer.byteLength(sums) },
       { name: 'heluo-forge-employee-1.2.3-assets.zip', bytes: 14 },
     ],
+    notesSha256,
   });
   // The tag is looked up before the draft is created, and never written.
   assert.deepEqual(
@@ -303,7 +318,7 @@ test('a new draft is created for an existing tag and every file is attached and 
   assert.deepEqual(JSON.parse(created[0].body.toString('utf8')), {
     tag_name: TAG,
     name: TAG,
-    body: 'source commit: 0000000000000000000000000000000000000000',
+    body: notes,
     draft: true,
     prerelease: false,
   });
@@ -351,11 +366,59 @@ test('reusing an existing draft with non-empty notes updates the draft Release b
     releases: [{ id: 7, tag_name: TAG, name: TAG, body: 'old notes', draft: true, upload_url: uploadUrlOf(7), assets: [] }],
   });
   const dir = directory(t, { 'a.zip': '01234567' });
-  const result = await run(github, dir, { name: `${TAG} Updated`, notes: '## 更新说明\n\n- synced from CHANGELOG' });
+  const notes = '用户可直接完成升级。\n\n### Fixed\n\n- 修复升级提示。';
+  const result = await run(github, dir, { name: `${TAG} Updated`, notes, expectNotesSha256: releaseBodySha256(notes) });
   assert.equal(result.created, false);
   assert.equal(github.of('PATCH', /\/releases\/7$/u).length, 1);
   assert.equal(github.state.releases[0].name, `${TAG} Updated`);
-  assert.equal(github.state.releases[0].body, '## 更新说明\n\n- synced from CHANGELOG');
+  assert.equal(github.state.releases[0].body, notes);
+  const patch = JSON.parse(github.of('PATCH', /\/releases\/7$/u)[0].body.toString('utf8'));
+  assert.equal(patch.tag_name, TAG);
+  assert.equal(patch.draft, true);
+});
+
+test('a Release body must match its declared digest before any GitHub write', async (t) => {
+  const github = fakeGitHub();
+  const dir = directory(t, { 'a.zip': '01234567' });
+  await rejects(run(github, dir, { notes: 'body without a digest' }), 'BAD_ARGUMENT', /expect-notes-sha256 is required/u);
+  await rejects(
+    run(github, dir, { notes: 'wrong body', expectNotesSha256: releaseBodySha256('expected body') }),
+    'NOTES_DIGEST_MISMATCH',
+  );
+  assert.deepEqual(github.calls, []);
+});
+
+test('a Release with a publication timestamp is refused before any GitHub write', async (t) => {
+  const github = fakeGitHub({
+    releases: [{
+      id: 7, tag_name: TAG, draft: true, published_at: '2026-12-12T00:00:00Z',
+      upload_url: uploadUrlOf(7), assets: [],
+    }],
+  });
+  const dir = directory(t, { 'a.zip': '01234567' });
+  await rejects(run(github, dir), 'RELEASE_PUBLISHED');
+  assert.deepEqual(writes(github), []);
+});
+
+test('a draft body changed after the note update fails the readback', async (t) => {
+  const github = fakeGitHub({
+    releases: [{ id: 7, tag_name: TAG, name: TAG, body: 'old body', draft: true, upload_url: uploadUrlOf(7), assets: [] }],
+  });
+  const dir = directory(t, { 'a.zip': '01234567' });
+  const notes = '用户可直接完成升级。';
+  let patched = false;
+  const fetchImpl = async (url, init = {}) => {
+    const response = await github.fetchImpl(url, init);
+    if (!patched && init.method === 'PATCH' && /\/releases\/7$/u.test(new URL(url).pathname)) {
+      patched = true;
+      github.state.releases[0].body = `${notes}\n\n人工追加内容`;
+    }
+    return response;
+  };
+  await rejects(
+    run(github, dir, { fetchImpl, notes, expectNotesSha256: releaseBodySha256(notes) }),
+    'RELEASE_NOTES_MISMATCH',
+  );
 });
 
 test('the standalone plugin job attaches the guide beside the TGZ on the same draft', { skip: process.platform === 'win32' }, async (t) => {
