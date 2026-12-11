@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseEndpoints } from './config.mjs';
+import { ENVIRONMENT_TOKEN_REFS, parseEndpoints } from './config.mjs';
 import { ChannelError } from './errors.mjs';
 import { isTopic } from './protocol.mjs';
 
@@ -47,7 +47,7 @@ export function createConnectionSettings(config, getInstance, getCredentials, { 
   } : legacy?.connection;
   const configured = active !== undefined;
   const code = config.enabled && !configured
-    ? deployment?.code ?? legacy?.code ?? (deployment && environment === null ? 'NETWORK_ZONE_UNAVAILABLE' : undefined)
+    ? legacy?.code ?? (deployment && environment === null ? 'NETWORK_ZONE_UNAVAILABLE' : undefined)
     : undefined;
   let startupToken;
 
@@ -68,8 +68,22 @@ export function createConnectionSettings(config, getInstance, getCredentials, { 
     return saved.value;
   }
 
-  function activePulsarToken() {
-    if (deployment || !active) return deployed?.pulsarToken;
+  // The token of the environment in use, by reference. It is read for every connection and
+  // not kept from startup, so a token the administrator replaces is the one the next
+  // reconnect uses. A reference that is not provisioned is an error of its own: without a
+  // token the connection would be made with no authentication at all. A token that is not
+  // text or is blank the connector refuses, with the same reason code.
+  async function readDeploymentToken() {
+    const store = getCredentials();
+    if (typeof store?.resolve !== 'function') throw new ChannelError('CREDENTIALS_UNAVAILABLE');
+    const saved = await store.resolve(ENVIRONMENT_TOKEN_REFS[environment]);
+    if (saved === undefined) throw new ChannelError('CREDENTIALS_UNAVAILABLE');
+    return saved.value;
+  }
+
+  // Called only for a connection that is being made, which always has an environment in use.
+  async function activePulsarToken() {
+    if (deployment) return readDeploymentToken();
     // Reconnects use the startup credentials for the legacy deployment.
     startupToken ??= readLegacyToken().catch((cause) => {
       startupToken = undefined;

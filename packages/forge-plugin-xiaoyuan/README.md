@@ -22,37 +22,55 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 
 ## 安装与配置
 
-插件通过 DSH bundle 的 `heluo-xiaoyuan` 行装配，安装时与同一 Profile 内的企业底座版本匹配。Windows 客户端从 `resources/enterprise-assets/xiaoyuan-plugin/` 安装随包版本。首次安装默认关闭，覆盖升级保留同名插件的启停状态。用户在「插件」页开启「小原AI助手」，SDK 从客户端资源目录读取。随独立插件交付的 Apache Pulsar Node SDK `1.18.0` 从插件包内的 `pulsar-sdk` 目录自动定位。
+插件通过 DSH bundle 的 `heluo-xiaoyuan` 行装配，依赖同一 Profile 内版本匹配且已就绪的企业底座。Windows 客户端从 `resources/enterprise-assets/xiaoyuan-plugin/` 安装随包版本。首次安装默认关闭，覆盖升级保留同名插件的启停状态。用户在「插件」页开启「小原AI助手」，SDK 从客户端资源目录读取。随独立插件交付的 Apache Pulsar Node SDK `1.18.0` 从插件包内的 `pulsar-sdk` 目录自动定位。
+
+员工包的企业配置由底座公布，插件的行只写 `enabled: true`。两个环境的连接信息和机器人名称写在员工包的统一配置文件里，安装器把它复制到 Profile 根，底座读出后以 `forgeEnterpriseBase.xiaoyuan` 公布。用哪个环境由安装器判定的网络区域决定，同一个底座对象的 `network.zone` 给出。两个 Pulsar 令牌经员工包的密钥清单交付，安装器按引用 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token` 写入凭据库。插件在每次连接时按引用读取所在区域环境的令牌，启动时不读写凭据库；引用没有预置时连接以 `CREDENTIALS_UNAVAILABLE` 结束。行里写出的字段覆盖命名空间的同名字段。
 
 | 配置 | 说明 |
 |---|---|
 | `enabled` | 通道开关 |
-| `botName` | 此实例机器人的显示名 |
+| `dev` / `oa` | 两个环境的连接信息：`apiBaseUrl`、`brokerUrl`、`pulsarNamespace` 三项齐全。员工包由底座公布的命名空间提供；开发 Profile 写在行里，并要求 Profile 有网络区域记录 |
+| `botName` | 此实例机器人的显示名，必填，最长 256 个字符 |
 | `sdkDirectory` | 可选的受信 SDK 绝对路径，目录内含 `node_modules/pulsar-client`。省略时依次使用客户端提供的目录和插件包内目录 |
 | `tlsTrustCertsFilePath` | 可选的受信 CA 文件路径 |
 | `channel` / `description` / `agent` | 可选渠道、机器人描述和业务标签 |
 | `stateDirectory` | 可选业务数据目录。默认放在 DSH 用户数据目录的 `forge-xiaoyuan` 下 |
 
-已有单环境 Profile 通过原 `apiBaseUrl`、`brokerUrl`、`responseTopic` 和 `pulsarTokenRef` 配置或原保存记录继续连接，直至部署双环境配置。企业接口与协议见[小原AI助手接口契约](../../docs/contracts/yxim-dsh-channel.md)。
+已有单环境 Profile 通过原 `apiBaseUrl`、`brokerUrl`、`responseTopic` 和 `pulsarTokenRef` 配置或原保存记录继续连接，不需要网络区域。环境与单连接是两种写法，不能同时写。旧版企业包把两个环境的连接信息和令牌作为 JSON 存在凭据库的 `HELUO_XIAOYUAN_DEV_CONFIG` 与 `HELUO_XIAOYUAN_OA_CONFIG` 两个引用下，并在行里写出 `defaultEnvironment`；新版不再读取这三处，升级后的终端由新员工包按新引用交付令牌，旧记录留在凭据库。企业接口与协议见[小原AI助手接口契约](../../docs/contracts/yxim-dsh-channel.md)。
 
 ### 开发环境
 
-使用 DSH 默认本地凭据服务时，将值写入仓库外的 `$DSH_HOME/.env`，限制为当前账户读取。使用默认数据目录时是 `~/.dsh/.env`。为安装器判定的区域提供对应配置。每个值是一行 JSON。
+开发 Profile 没有底座公布的命名空间，连接信息写在 `heluo-xiaoyuan` 行里。写出环境就是分网部署，插件按 Profile 的网络区域选用一个环境，区域记录由安装器写入。只调试开发网时只写 `dev`，Profile 的区域须是开发网：
 
-```dotenv
-HELUO_XIAOYUAN_DEV_CONFIG='{"apiBaseUrl":"http://bind-dev.corp.example:8080","brokerUrl":"pulsar://broker-dev.corp.example:6650","pulsarNamespace":"dev-ns","pulsarToken":"replace-with-dev-token"}'
-HELUO_XIAOYUAN_OA_CONFIG='{"apiBaseUrl":"https://bind-oa.corp.example/aim-yai","brokerUrl":"pulsar://broker-oa.corp.example:6650","pulsarNamespace":"office-ns","pulsarToken":"replace-with-office-token"}'
+```yaml
+- id: heluo-xiaoyuan
+  config:
+    enabled: true
+    botName: dev-bot
+    dev:
+      apiBaseUrl: http://bind-dev.corp.example:8080
+      brokerUrl: pulsar://broker-dev.corp.example:6650
+      pulsarNamespace: dev-ns
 ```
 
-使用包含网络区域规则的员工包为开发 Profile 初始化区域。启用 `heluo-xiaoyuan` 后，在设置页核对当前网络并测试连接。采用企业凭据提供方的开发 Profile 通过 `ctx.credentials` 写入同名配置。集群地址可写成 `pulsar://broker-a.corp.example:6650,broker-b.corp.example:6650`，TLS 使用 `pulsar+ssl://`。
+令牌不写进行里。装有企业底座的 Profile 使用底座的凭据库，用 `ctx.credentials.set('xiaoyuan_dev_pulsar_token', 令牌)` 写入，或在已登记命令的终端执行 `heluo-forge credential set --ref xiaoyuan_dev_pulsar_token`。使用 DSH 默认本地凭据服务的 Profile 把它写入仓库外的 `$DSH_HOME/.env`，限制为当前账户读取；使用默认数据目录时是 `~/.dsh/.env`。每行是一个引用名和令牌本身。
+
+```dotenv
+xiaoyuan_dev_pulsar_token=replace-with-dev-token
+xiaoyuan_oa_pulsar_token=replace-with-office-token
+```
+
+启用 `heluo-xiaoyuan` 后重启 DSH，在设置页核对「当前网络」并测试连接。集群地址可写成 `pulsar://broker-a.corp.example:6650,broker-b.corp.example:6650`，TLS 使用 `pulsar+ssl://`。不判定区域时改用上面的单连接写法。
 
 绑定服务地址 `apiBaseUrl` 可包含网关前缀。探测、取码、查状态和解绑都在该前缀下访问绑定接口。DEV 和 OA 的 `pulsarNamespace` 填命名空间，回包租户固定为 `aim`，已有的 `aim/命名空间` 写法也兼容。
 
 ### 企业打包
 
-将同名的两条 JSON 设为 GitHub `release-bundle` 的 Environment Secrets。每条 Secret 的值是对应环境的 JSON。Windows 作业核验员工包来源回执，在装配副本上用 `--xiaoyuan-config-from-env` 生成与企业底座匹配的小原插件包。安装后 Host 将私有配置导入 DSH 凭据服务。含该配置的 Windows 安装包只随草稿 Release 交付，持包者可读取其中的值。 [发布工作流](../../.github/workflows/release-bundle.yml)
+在 GitHub `release-bundle` 环境保存 9 个 Secret，名字与说明以 `node scripts/env-contract.mjs report` 的清单为准：每个环境的 `HELUO_XIAOYUAN_DEV_API_BASE_URL`、`HELUO_XIAOYUAN_DEV_BROKER_URL`、`HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE`、`HELUO_XIAOYUAN_DEV_PULSAR_TOKEN` 与 OA 的对应四个，另加 `HELUO_XIAOYUAN_BOT_NAME`。员工包作业把它们随统一配置文件与密钥清单一并写入员工包：7 个非密钥取值进统一配置文件的 `xiaoyuan` 段，两个令牌进密钥清单，各占一个加密文件。
 
-本地执行同一企业构建时，可将私有 JSON 文件传给 `--desktop-plugins-config`。文件顶层包含 `DEV`、`OA`，每项的四个字段同上。将配置文件及成品放在受控的仓库外目录。
+9 个键都不保存时员工包不带小原插件。保存了任一个（令牌也算）时，7 个非密钥键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名缺失的键。两个令牌可以留空，由管理员在各终端用 `heluo-forge credential set --ref <引用名>` 预置。两个令牌不进统一配置文件，`secrets/` 之外的包内文件都不含它的取值。键的说明与录入清单见[企业配置规范](../../docs/engineering/env-and-private-config-conventions.md)。
+
+Windows 桌面作业不读取任何配置取值：员工包带小原插件时，它按同次运行的员工包暂存结果取 Pulsar SDK 并暂存载荷，否则只暂存。macOS 与 Linux 的桌面载荷不带小原插件，暂存时把插件、它的两个令牌和连接信息从员工包副本里拿掉。带小原令牌的员工包与 Windows 制品只随草稿 Release 交付，按敏感制品管理。 [发布工作流](../../.github/workflows/release-bundle.yml)
 
 Windows x64 构建按锁文件安装 Pulsar npm 依赖，核对 Apache 原生归档和 `pulsar.node` 的摘要后装配。技能管理和专家智能体由 Windows 桌面装配选项单独选择。 [桌面运行时锁文件](../../services/forge-desktop/runtime-lock.json)
 

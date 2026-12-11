@@ -3,6 +3,8 @@
  *
  * `.github/workflows/release-bundle.yml` carries one block per job that maps configuration
  * secrets, each between a `# >>> release-config:<job>` and a `# <<< release-config:<job>` line.
+ * Which jobs those are follows from the declaration: a job with no configuration secret of
+ * its own has no block and reads no value.
  * The blocks are generated from `services/forge-desktop/enterprise-config.mjs` and are not
  * edited by hand: `node scripts/env-contract.mjs write` writes them, and `check:repo` compares
  * the committed workflow with what the declaration generates. A key is declared once and the
@@ -11,12 +13,12 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { ciSecretKeysOf } from './release-config.mjs';
+import { CI_SECRET_KEYS, ciSecretKeysOf, releaseEntryOf } from './release-config.mjs';
 
 export const WORKFLOW_PATH = '.github/workflows/release-bundle.yml';
 export const DECLARATION_PATH = 'services/forge-desktop/enterprise-config.mjs';
-/** The workflow jobs that map configuration secrets, each in one generated block. */
-export const WORKFLOW_JOBS = Object.freeze(['employee', 'desktop-windows']);
+/** The workflow jobs that map configuration secrets, each in one generated block: those the declaration gives a secret to. */
+export const WORKFLOW_JOBS = Object.freeze([...new Set(CI_SECRET_KEYS.map((key) => releaseEntryOf(key)?.job ?? 'employee'))]);
 
 const opener = (job) => `# >>> release-config:${job}`;
 const closer = (job) => `# <<< release-config:${job}`;

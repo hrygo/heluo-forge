@@ -46,6 +46,14 @@ import {
   CLIENT_SECRET_CIPHER,
   CLIENT_SECRET_ENCRYPTED_SCHEMA,
   encryptClientSecretEnvelope,
+  encryptDeliverySecret,
+  IAM_SECRET_PLUGIN,
+  isDeliverySecretEnvelope,
+  listSecretsDelivery,
+  readSecretsDelivery,
+  SECRETS_DELIVERY_FILE,
+  SECRETS_DELIVERY_SCHEMA,
+  SECRETS_DIRECTORY,
   planNetworkZone,
   probeNetworkZones,
   readEmbeddedClientSecret,
@@ -3237,6 +3245,438 @@ test('desktop archive installs from a read-only delivery without an embedded IAM
     assert.deepEqual(fx.packageCalls[0].slice(4), [archive]);
   } finally {
     chmodSync(release.dir, 0o700);
+  }
+});
+
+// ---- secrets manifest (CORP-DSH-ARCH-009 §7.3) -------------------------------------
+
+/** 员工包密钥清单里的两类条目：带绑定字段的 IAM 客户端密钥，与另一个扩展的密钥。 */
+const DELIVERED = Object.freeze({
+  iam: {
+    plugin: '@heluo/forge-core-iam', namespace: 'iam', ref: 'enterprise-oidc', file: 'iam-client-secret.txt', cipher: CLIENT_SECRET_CIPHER,
+    binding: { discoveryUrl: 'https://iam.corp.example/.well-known/openid-configuration', issuer: null, clientId: 'DSH', clientAuthMethod: 'client_secret_post', previousIssuers: [] },
+  },
+  xiaoyuan: {
+    plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', ref: 'xiaoyuan_dev_pulsar_token', file: 'xiaoyuan-dev-pulsar-token.txt', cipher: CLIENT_SECRET_CIPHER,
+  },
+});
+const DELIVERED_VALUES = Object.freeze({ iam: 'corp-secret-value\n', xiaoyuan: 'synthetic-pulsar-token-5c8e-2d1f' });
+const DELIVERED_REFS = { iam: 'enterprise-oidc', xiaoyuan: 'xiaoyuan_dev_pulsar_token' };
+
+function deliveryPath(directory, file) {
+  return join(directory, SECRETS_DIRECTORY, file);
+}
+
+/** 让摘要清单重新认下 `secrets/` 里实际的文件；其余文件的行不动。 */
+function relistSecrets(packageRoot) {
+  const sumsPath = join(packageRoot, 'SHA256SUMS');
+  const directory = join(packageRoot, SECRETS_DIRECTORY);
+  const kept = (existsSync(sumsPath) ? readFileSync(sumsPath, 'utf8') : '').split('\n').filter((line) => line !== '' && !/^[0-9a-f]{64}  secrets\//u.test(line));
+  const lines = [...kept, ...readdirSync(directory).sort().map((name) => `${sha256File(join(directory, name))}  ${SECRETS_DIRECTORY}/${name}`)];
+  writeFileSync(sumsPath, `${lines.join('\n')}\n`);
+}
+
+/**
+ * 往员工包里写密钥清单：包根的 `secrets/` 下每个密钥一个加密文件，加一份清单，都列入
+ * 包内摘要清单。`edit` 在写出之前改写清单对象，用来造出不成形的清单。
+ */
+function writeSecretsDelivery(packageRoot, { names = ['iam'], edit } = {}) {
+  const directory = join(packageRoot, SECRETS_DIRECTORY);
+  mkdirSync(directory, { recursive: true });
+  const secrets = [];
+  for (const name of names) {
+    const sealed = encryptDeliverySecret(Buffer.from(DELIVERED_VALUES[name], 'utf8'), DELIVERED[name]);
+    writeFileSync(join(directory, DELIVERED[name].file), sealed, { mode: 0o600 });
+    secrets.push({ ...structuredClone(DELIVERED[name]), sha256: sha256Of(sealed), bytes: sealed.length });
+  }
+  let manifest = { schema: SECRETS_DELIVERY_SCHEMA, secrets };
+  if (edit !== undefined) manifest = edit(manifest) ?? manifest;
+  const manifestPath = join(directory, SECRETS_DELIVERY_FILE);
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  relistSecrets(packageRoot);
+  return { directory, manifestPath, files: Object.fromEntries(names.map((name) => [name, join(directory, DELIVERED[name].file)])) };
+}
+
+/** 让 sidecar 说出它带不带 IAM 客户端密钥；员工包的清单与它必须一致。 */
+function declareClientSecret(release, embedded) {
+  release.metadata.config.clientSecretEmbedded = embedded;
+  release.metadata.config.secretEmbedded = embedded;
+  writeFileSync(join(release.dir, METADATA_FILE), JSON.stringify(release.metadata));
+}
+
+test('secrets delivery: the manifest is trusted only when the package sums vouch for it and every listed file is as it says', (t) => {
+  const root = tempRoot(t);
+  assert.equal(readSecretsDelivery(join(root, 'missing')), null, 'a package without secrets/ carries no manifest');
+  assert.equal(listSecretsDelivery(join(root, 'missing')), null);
+
+  // 两条都读出来：取值与写入时一致，路径指向包内，IAM 那一条带着绑定字段。
+  const written = writeSecretsDelivery(root, { names: ['iam', 'xiaoyuan'] });
+  const read = readSecretsDelivery(root);
+  assert.deepEqual(read.entries.map(({ plugin, ref, bytes }) => [plugin, ref, bytes.toString('utf8')]), [
+    [IAM_SECRET_PLUGIN, DELIVERED_REFS.iam, DELIVERED_VALUES.iam],
+    ['@heluo/forge-plugin-xiaoyuan', DELIVERED_REFS.xiaoyuan, DELIVERED_VALUES.xiaoyuan],
+  ]);
+  assert.equal(read.entries[0].path, written.files.iam);
+  assert.equal(read.entries[1].path, written.files.xiaoyuan);
+  assert.deepEqual(read.entries[0].binding, { ...DELIVERED.iam.binding, clientSecretRef: DELIVERED_REFS.iam });
+  assert.equal(Object.hasOwn(read.entries[1], 'binding'), false);
+  // 只列不解读的那一步给出同样的条目，字节仍是密文。
+  const listed = listSecretsDelivery(root);
+  assert.deepEqual(listed.entries.map(({ ref, path }) => [ref, path]), read.entries.map(({ ref, path }) => [ref, path]));
+  assert.equal(listed.entries.every(({ bytes }) => isDeliverySecretEnvelope(bytes)), true);
+  assert.equal(listed.entries.some(({ bytes }) => bytes.includes(Buffer.from(DELIVERED_VALUES.xiaoyuan))), false);
+  assert.equal(isDeliverySecretEnvelope(Buffer.from(DELIVERED_VALUES.xiaoyuan)), false);
+
+  // 预置后删掉的文件不算缺损：那一条没有路径，重跑安装不因此拒绝。
+  rmSync(written.files.xiaoyuan);
+  let consumed = readSecretsDelivery(root);
+  assert.deepEqual(consumed.entries.map(({ ref, path, bytes }) => [ref, path, bytes?.toString('utf8')]), [
+    [DELIVERED_REFS.iam, written.files.iam, DELIVERED_VALUES.iam],
+    [DELIVERED_REFS.xiaoyuan, null, undefined],
+  ]);
+  rmSync(written.files.iam);
+  consumed = readSecretsDelivery(root);
+  assert.deepEqual(consumed.entries.map(({ path }) => path), [null, null]);
+
+  // 每一种不可信都有自己的原因；结论里从不带取值。
+  const swap = (directory) => {
+    // 两个密钥文件互换内容，再让清单与摘要清单都认下换过的字节：文件与清单一致，
+    // 但一个密钥文件只能用在清单为它写的那一条上（附加认证数据）。
+    const first = readFileSync(deliveryPath(directory, DELIVERED.iam.file));
+    const second = readFileSync(deliveryPath(directory, DELIVERED.xiaoyuan.file));
+    writeFileSync(deliveryPath(directory, DELIVERED.iam.file), second);
+    writeFileSync(deliveryPath(directory, DELIVERED.xiaoyuan.file), first);
+    const manifest = JSON.parse(readFileSync(deliveryPath(directory, SECRETS_DELIVERY_FILE), 'utf8'));
+    [manifest.secrets[0].sha256, manifest.secrets[1].sha256] = [sha256Of(second), sha256Of(first)];
+    [manifest.secrets[0].bytes, manifest.secrets[1].bytes] = [second.length, first.length];
+    writeFileSync(deliveryPath(directory, SECRETS_DELIVERY_FILE), JSON.stringify(manifest));
+    relistSecrets(directory);
+  };
+  // 每个用例：[原因, 写出之前对清单的改写, 写出之后对包的改动]。
+  const cases = [
+    ['manifest-missing', null, (dir) => rmSync(deliveryPath(dir, SECRETS_DELIVERY_FILE))],
+    ['sums-missing', null, (dir) => rmSync(join(dir, 'SHA256SUMS'))],
+    ['digest-mismatch', null, (dir) => writeFileSync(deliveryPath(dir, SECRETS_DELIVERY_FILE), `${readFileSync(deliveryPath(dir, SECRETS_DELIVERY_FILE), 'utf8')} `)],
+    ['digest-mismatch', null, (dir) => writeFileSync(join(dir, 'SHA256SUMS'), readFileSync(join(dir, 'SHA256SUMS'), 'utf8').replace(/^[0-9a-f]{64}(  secrets\/secrets-delivery\.json)$/mu, `${HEX('0')}$1`))],
+    ['invalid', null, (dir) => { writeFileSync(deliveryPath(dir, SECRETS_DELIVERY_FILE), '{not json'); relistSecrets(dir); }],
+    ['invalid', (manifest) => { manifest.schema = 'heluo-secrets-delivery/2'; }, null],
+    ['invalid', (manifest) => { manifest.secrets = []; }, null],
+    ['invalid', (manifest) => { manifest.secrets = Array.from({ length: 65 }, (_, index) => ({ ...structuredClone(manifest.secrets[1]), ref: `ref_${index}`, file: `file-${index}.txt` })); }, null],
+    ['invalid', (manifest) => { manifest.secrets[1].ref = 'not a ref'; }, null],
+    ['invalid', (manifest) => { manifest.secrets[1].ref = '1leading-digit'; }, null],
+    ['invalid', (manifest) => { manifest.secrets[1].file = '../escape.txt'; }, null],
+    ['invalid', (manifest) => { manifest.secrets[1].file = 'notes.json'; }, null],
+    ['invalid', (manifest) => { manifest.secrets[1].cipher = 'aes-128-gcm'; }, null],
+    ['invalid', (manifest) => { manifest.secrets[1].plugin = 'forge-plugin-xiaoyuan'; }, null],
+    ['invalid', (manifest) => { manifest.secrets[1].namespace = 'XiaoYuan'; }, null],
+    ['invalid', (manifest) => { manifest.secrets[1].binding = { clientId: 'DSH' }; }, null],
+    ['invalid', (manifest) => { manifest.secrets[0].binding = undefined; }, null],
+    ['invalid', (manifest) => { manifest.secrets[0].namespace = 'other'; }, null],
+    ['invalid', (manifest) => { manifest.secrets[0].binding.clientAuthMethod = 'none'; }, null],
+    ['invalid', (manifest) => { manifest.secrets[0].binding.clientId = ''; }, null],
+    ['invalid', (manifest) => { manifest.secrets[0].binding.discoveryUrl = null; }, null],
+    ['invalid', (manifest) => { manifest.secrets[0].binding.previousIssuers = ['file:///etc/passwd']; }, null],
+    ['invalid', (manifest) => { manifest.secrets[1].ref = DELIVERED_REFS.iam; }, null],
+    ['invalid', (manifest) => { manifest.secrets[1] = { ...structuredClone(manifest.secrets[0]), ref: 'another-iam-ref', file: 'another-iam.txt' }; }, null],
+    ['invalid', (manifest) => { manifest.secrets[1].bytes = 0; }, null],
+    ['unlisted-file', null, (dir) => writeFileSync(deliveryPath(dir, 'extra.txt'), 'not listed')],
+    ['unlisted-file', null, (dir) => relistSecrets(writeExtraAndRelist(dir))],
+    ['file-mismatch', null, (dir) => writeFileSync(deliveryPath(dir, DELIVERED.xiaoyuan.file), 'tampered')],
+    // 条目成形而摘要不对，是文件与清单不符，不是清单不成形。
+    ['file-mismatch', (manifest) => { manifest.secrets[1].sha256 = HEX('0'); }, null],
+    ['decrypt-failed', null, swap],
+    ['not-regular-file', null, (dir) => { rmSync(deliveryPath(dir, DELIVERED.xiaoyuan.file)); mkdirSync(deliveryPath(dir, DELIVERED.xiaoyuan.file)); }],
+    ['too-large', null, (dir) => { writeFileSync(deliveryPath(dir, SECRETS_DELIVERY_FILE), readFileSync(deliveryPath(dir, SECRETS_DELIVERY_FILE), 'utf8').padEnd(64 * 1024 + 1)); relistSecrets(dir); }],
+  ];
+  /** 多出来的文件即使列入了摘要清单，也不随清单交付。 */
+  function writeExtraAndRelist(dir) {
+    writeFileSync(deliveryPath(dir, 'extra.txt'), 'not listed');
+    return dir;
+  }
+  cases.forEach(([reason, edit, breakIt], index) => {
+    const dir = join(root, `case-${index}`);
+    mkdirSync(dir, { recursive: true });
+    const written = writeSecretsDelivery(dir, { names: ['iam', 'xiaoyuan'], ...(edit === null ? {} : { edit }) });
+    breakIt?.(dir, written);
+    const listed = listSecretsDelivery(dir);
+    const refused = readSecretsDelivery(dir);
+    // 解不开只在解读时才知道：只列不解读的那一步看到的文件与清单是一致的。
+    if (reason === 'decrypt-failed') assert.equal(listed.entries.length, 2, `case ${index}`);
+    else assert.equal(listed.reason, reason, `case ${index}`);
+    assert.equal(refused.reason, reason, `case ${index}`);
+    assert.equal(Object.hasOwn(refused, 'entries'), false, 'a refused manifest hands out nothing');
+    assert.equal(JSON.stringify(refused).includes(DELIVERED_VALUES.xiaoyuan), false);
+  });
+  // `secrets/` 自己不是目录、清单不是普通文件、链接过来的清单，也都不可信。
+  const asFile = join(root, 'secrets-is-a-file');
+  mkdirSync(asFile, { recursive: true });
+  writeFileSync(join(asFile, SECRETS_DIRECTORY), 'not a directory');
+  assert.equal(readSecretsDelivery(asFile).reason, 'not-a-directory');
+  const asDirectory = join(root, 'manifest-is-a-directory');
+  writeSecretsDelivery(asDirectory);
+  rmSync(deliveryPath(asDirectory, SECRETS_DELIVERY_FILE));
+  mkdirSync(deliveryPath(asDirectory, SECRETS_DELIVERY_FILE));
+  assert.equal(readSecretsDelivery(asDirectory).reason, 'not-regular-file');
+});
+
+test('secrets delivery: the release reader takes every secret from the manifest and refuses a sidecar that disagrees with it', (t) => {
+  const root = tempRoot(t);
+  // 包根下同时有 sidecar（release/）与密钥清单（secrets/）。
+  const release = writeFoundationRelease(root);
+  declareClientSecret(release, true);
+  const written = writeSecretsDelivery(root, { names: ['iam', 'xiaoyuan'] });
+  const read = readPrivateRelease(release.dir);
+  assert.equal(read.secret.encrypted, true);
+  assert.equal(read.secret.path, written.files.iam);
+  assert.deepEqual(read.secret.bytes, Buffer.from(DELIVERED_VALUES.iam));
+  assert.equal(read.secret.binding.schema, SECRETS_DELIVERY_SCHEMA);
+  assert.equal(read.secret.binding.sha256, sha256File(written.files.iam));
+  assert.equal(read.secret.binding.clientSecretRef, DELIVERED_REFS.iam);
+  assert.deepEqual(read.credentials.map(({ ref, path, bytes }) => [ref, path, bytes.toString('utf8')]), [
+    [DELIVERED_REFS.xiaoyuan, written.files.xiaoyuan, DELIVERED_VALUES.xiaoyuan],
+  ]);
+
+  // sidecar 与清单说的不是一回事：两个方向都拒绝。
+  declareClientSecret(release, false);
+  assert.throws(() => readPrivateRelease(release.dir), (error) => error.code === 'SECRET_EMBEDDED' && /密钥清单不一致/u.test(error.message));
+  declareClientSecret(release, true);
+  const withoutIam = join(root, 'without-iam');
+  const onlyOthers = writeFoundationRelease(withoutIam);
+  writeSecretsDelivery(withoutIam, { names: ['xiaoyuan'] });
+  declareClientSecret(onlyOthers, true);
+  assert.throws(() => readPrivateRelease(onlyOthers.dir), (error) => error.code === 'SECRET_EMBEDDED');
+  // 没有 IAM 条目的清单：IAM 那一项为空，其余各条照读。
+  declareClientSecret(onlyOthers, false);
+  const publicRead = readPrivateRelease(onlyOthers.dir);
+  assert.equal(publicRead.secret, null);
+  assert.deepEqual(publicRead.credentials.map(({ ref }) => ref), [DELIVERED_REFS.xiaoyuan]);
+
+  // 清单不可信：在读写 profile 之前就以固定的错误码停止，回显带文件名与原因，不带取值。
+  writeFileSync(written.files.xiaoyuan, 'tampered');
+  assert.throws(() => readPrivateRelease(release.dir), (error) => {
+    assert.equal(error.code, 'SECRETS_DELIVERY_INVALID');
+    assert.match(error.message, new RegExp(`${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}：file-mismatch`));
+    return !JSON.stringify(error).includes(DELIVERED_VALUES.iam);
+  });
+  // 旧交付（绑定文件、没有清单）照旧，没有其余各条。
+  const legacy = writeFoundationRelease(join(root, 'legacy'));
+  addFoundationSecret(legacy);
+  const legacyRead = readPrivateRelease(legacy.dir);
+  assert.equal(legacyRead.secret.binding.clientSecretRef, 'enterprise-oidc');
+  assert.deepEqual(legacyRead.credentials, []);
+});
+
+test('secrets delivery: the installer stores the IAM client secret first and then every other secret, deleting each file it stored', async (t) => {
+  const writes = [];
+  const fx = foundationFixture(t, {
+    fetchImpl: discoveryFixture,
+    scriptExec: async (args, options) => {
+      writes.push({ args, input: Buffer.from(options.input).toString('utf8'), store: options.env.HELUO_FORGE_STORE_DIRECTORY });
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  const release = writeFoundationRelease(fx.root);
+  declareClientSecret(release, true);
+  const delivered = writeSecretsDelivery(fx.root, { names: ['iam', 'xiaoyuan'] });
+  const dryRunLine = 'dry-run：安装完成后会把包内其余 1 个密钥写入本机凭据库，并删除密钥文件';
+
+  // 演练只预告，不写，不删。
+  const rehearsal = await fx.run(release, '--dry-run');
+  assert.equal(rehearsal.code, 0, JSON.stringify(rehearsal.result));
+  assert.ok(rehearsal.lines.includes(dryRunLine), JSON.stringify(rehearsal.lines));
+  assert.equal(writes.length, 0);
+  assert.equal(Object.values(delivered.files).every(existsSync), true);
+
+  const outcome = await fx.run(release);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.clientSecret, 'provisioned');
+  assert.deepEqual(outcome.result.secrets, [
+    { ref: DELIVERED_REFS.iam, status: 'provisioned' },
+    { ref: DELIVERED_REFS.xiaoyuan, status: 'provisioned' },
+  ]);
+  // IAM 那一条走它自己的命令；其余各条经同一个 CLI、同一个执行器与凭据库目录写入，命令行上只有引用名。
+  assert.deepEqual(writes.map(({ args, input }) => [args.slice(1, 3).join(' '), args[args.indexOf('--ref') + 1], input]), [
+    ['client-secret set', DELIVERED_REFS.iam, DELIVERED_VALUES.iam],
+    ['credential set', DELIVERED_REFS.xiaoyuan, DELIVERED_VALUES.xiaoyuan],
+  ]);
+  assert.equal(writes[1].args[0], writes[0].args[0]);
+  assert.ok(writes[1].args.includes('--if-unchanged'));
+  assert.equal(writes[1].store, writes[0].store);
+  assert.ok(outcome.lines.includes(`密钥「${DELIVERED_REFS.xiaoyuan}」：已写入本机凭据库，交付目录内密钥文件已删除`), JSON.stringify(outcome.lines));
+  assert.equal(Object.values(delivered.files).some(existsSync), false, '写进凭据库的文件都删除');
+  assert.equal(JSON.stringify(outcome.result).includes(DELIVERED_VALUES.xiaoyuan), false, '结论只列引用名与状态');
+
+  // 重跑：两条都视为已预置，不再写入；清单与 sidecar 都还在原处。
+  const again = await fx.run(release);
+  assert.equal(again.code, 0, JSON.stringify(again.result));
+  assert.equal(again.result.clientSecret, 'already-removed');
+  assert.deepEqual(again.result.secrets, [
+    { ref: DELIVERED_REFS.iam, status: 'already-removed' },
+    { ref: DELIVERED_REFS.xiaoyuan, status: 'already-removed' },
+  ]);
+  assert.equal(writes.length, 2);
+});
+
+/** 其余密钥的写入被凭据库拒绝的执行器：`mode` 为 `refuse`（非零退出）或 `throw`。 */
+function refusingCredentialExec(mode) {
+  return async (args) => {
+    if (args[1] !== 'credential') return { code: 0, stdout: '', stderr: '' };
+    if (mode === 'throw') throw Object.assign(new Error('spawn failed'), { code: 'ENOENT' });
+    return { code: 4, stdout: '', stderr: 'IAM_CREDENTIAL_PROVISION_FAILED: 无法预置凭据，请核对输入与凭据存储（SQLITE_IOERR）' };
+  };
+}
+
+test('secrets delivery: a secret the store cannot take stops the install, keeps its file and names the reference that failed', async (t) => {
+  let mode = 'refuse';
+  const writes = [];
+  const fx = foundationFixture(t, {
+    fetchImpl: async () => assert.fail('no IAM client secret means nothing to discover'),
+    scriptExec: async (args, options) => {
+      writes.push(Buffer.from(options.input).toString('utf8'));
+      if (mode === null) return { code: 0, stdout: '', stderr: '' };
+      return refusingCredentialExec(mode)(args);
+    },
+  });
+  const release = writeFoundationRelease(fx.root);
+  const delivered = writeSecretsDelivery(fx.root, { names: ['xiaoyuan'] });
+
+  // 命令以非零退出：安装以固定的错误码停止，说清是哪个引用、为什么；文件留在原处。
+  for (const refusal of [['refuse', /（退出码 4）：IAM_CREDENTIAL_PROVISION_FAILED: 无法预置凭据/u], ['throw', /（ENOENT）/u]]) {
+    [mode] = refusal;
+    writes.length = 0;
+    const failed = await fx.run(release);
+    assert.equal(failed.result.error?.code, 'SECRET_PROVISION_FAILED', JSON.stringify(failed.result));
+    assert.match(failed.result.error.message, new RegExp(`init: 写入凭据「${DELIVERED_REFS.xiaoyuan}」失败.*\n?`), refusal[0]);
+    assert.match(failed.result.error.message, refusal[1], refusal[0]);
+    assert.equal(existsSync(delivered.files.xiaoyuan), true, refusal[0]);
+    // 取值只进了命令的标准输入：结论、回显与处理办法里都没有它。
+    for (const text of [JSON.stringify(failed.result), failed.lines.join('\n'), failed.progress.join('\n')]) {
+      assert.equal(text.includes(DELIVERED_VALUES.xiaoyuan), false, refusal[0]);
+    }
+    assert.deepEqual(writes, [DELIVERED_VALUES.xiaoyuan], '失败不重试，修复后由重跑完成');
+  }
+  // 修复后重跑：那一条写入并删除。
+  mode = null;
+  const retried = await fx.run(release);
+  assert.equal(retried.code, 0, JSON.stringify(retried.result));
+  assert.equal(retried.result.clientSecret, 'absent');
+  assert.deepEqual(retried.result.secrets, [{ ref: DELIVERED_REFS.xiaoyuan, status: 'provisioned' }]);
+  assert.equal(existsSync(delivered.files.xiaoyuan), false);
+});
+
+test('secrets delivery: when the IAM client secret was stored just before, a failing secret leaves the recovery for the administrator to confirm', async (t) => {
+  let refuse = true;
+  const fx = foundationFixture(t, {
+    fetchImpl: discoveryFixture,
+    scriptExec: async (args) => (args[1] === 'credential' && refuse ? refusingCredentialExec('refuse')(args) : { code: 0, stdout: '', stderr: '' }),
+  });
+  const release = writeFoundationRelease(fx.root);
+  declareClientSecret(release, true);
+  const delivered = writeSecretsDelivery(fx.root, { names: ['iam', 'xiaoyuan'] });
+  const failed = await fx.run(release);
+  // 错误码与引用名照旧说出是哪一条失败。
+  assert.equal(failed.result.error?.code, 'SECRET_PROVISION_FAILED', JSON.stringify(failed.result));
+  assert.match(failed.result.error.message, new RegExp(`写入凭据「${DELIVERED_REFS.xiaoyuan}」失败`));
+  assert.equal(JSON.stringify(failed.result).includes(DELIVERED_VALUES.iam), false);
+  // IAM 那一条已写入并删除，失败的那一条留在原处。
+  assert.equal(existsSync(delivered.files.iam), false);
+  assert.equal(existsSync(delivered.files.xiaoyuan), true);
+  // 凭据库的写入不能由包回滚撤销：与 IAM 那一条自己失败时一样，恢复结论交给管理员确认。
+  assert.deepEqual(failed.result.rollback, { status: 'unconfirmed', credentials: 'unconfirmed' });
+});
+
+test('secrets delivery: a manifest that cannot be trusted stops the install before anything is written, dry-run included', async (t) => {
+  const network = [];
+  const writes = [];
+  const fx = foundationFixture(t, {
+    fetchImpl: async (url) => {
+      network.push(url);
+      return discoveryFixture();
+    },
+    scriptExec: async () => {
+      writes.push(1);
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  const release = writeFoundationRelease(fx.root);
+  declareClientSecret(release, true);
+  const delivered = writeSecretsDelivery(fx.root, { names: ['iam', 'xiaoyuan'] });
+  writeFileSync(delivered.files.xiaoyuan, 'tampered');
+  for (const flags of [[], ['--dry-run']]) {
+    const outcome = await fx.run(release, ...flags);
+    assert.equal(outcome.code, 1, JSON.stringify(outcome.result));
+    assert.equal(outcome.result.error?.code, 'SECRETS_DELIVERY_INVALID', JSON.stringify(outcome.result));
+    assert.match(outcome.result.error?.message ?? '', new RegExp(`${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}：file-mismatch`));
+  }
+  // sidecar 与清单不一致同样在写入之前停止。
+  rmSync(delivered.files.xiaoyuan);
+  declareClientSecret(release, false);
+  const disagreement = await fx.run(release);
+  assert.equal(disagreement.result.error?.code, 'SECRET_EMBEDDED');
+  assert.deepEqual(network, [], '清单不可信时不做 Discovery');
+  assert.equal(writes.length, 0);
+  assert.deepEqual(fx.packageCalls, [], '清单不可信时不得安装任何插件');
+  assert.equal(existsSync(delivered.files.iam), true);
+});
+
+test('secrets delivery: a package without the IAM client secret has its other secrets provisioned without a Discovery request', async (t) => {
+  const writes = [];
+  const fx = foundationFixture(t, {
+    fetchImpl: async () => assert.fail('no IAM client secret means nothing to discover'),
+    scriptExec: async (args, options) => {
+      writes.push([args.slice(1, 3).join(' '), args[args.indexOf('--ref') + 1], Buffer.from(options.input).toString('utf8')]);
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  const release = writeFoundationRelease(fx.root);
+  const delivered = writeSecretsDelivery(fx.root, { names: ['xiaoyuan'] });
+  const rehearsal = await fx.run(release, '--dry-run');
+  assert.ok(rehearsal.lines.includes('dry-run：安装完成后会把包内其余 1 个密钥写入本机凭据库，并删除密钥文件'), JSON.stringify(rehearsal.lines));
+  assert.equal(rehearsal.lines.some((line) => line.includes('IAM 客户端密钥')), false, '没有 IAM 客户端密钥就不提它');
+  const outcome = await fx.run(release);
+  assert.equal(outcome.result.clientSecret, 'absent');
+  assert.deepEqual(outcome.result.secrets, [{ ref: DELIVERED_REFS.xiaoyuan, status: 'provisioned' }]);
+  assert.deepEqual(writes, [['credential set', DELIVERED_REFS.xiaoyuan, DELIVERED_VALUES.xiaoyuan]]);
+  assert.equal(existsSync(delivered.files.xiaoyuan), false);
+  // 包里一个密钥都没有时，结论与从前的包一样，没有 `secrets` 这一项。
+  const bare = writeFoundationRelease(join(fx.root, 'bare'));
+  fx.deliveries.set(bare.tarballPath, bare);
+  const none = await fx.run(bare);
+  assert.equal(none.result.clientSecret, 'absent');
+  assert.equal(Object.hasOwn(none.result, 'secrets'), false);
+});
+
+test('secrets delivery: a system-managed delivery keeps every secret file after it is stored', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, async (t) => {
+  const writes = [];
+  const fx = foundationFixture(t, {
+    profileName: 'heluo-desktop',
+    fetchImpl: discoveryFixture,
+    scriptExec: async (args, options) => {
+      writes.push([args.slice(1, 3).join(' '), Buffer.from(options.input).toString('utf8')]);
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  const release = { ...writeFoundationRelease(fx.root), desktopArchiveDigest: 'a'.repeat(64) };
+  declareClientSecret(release, true);
+  const delivered = writeSecretsDelivery(fx.root, { names: ['iam', 'xiaoyuan'] });
+  const before = Object.fromEntries(Object.entries(delivered.files).map(([name, path]) => [name, readFileSync(path)]));
+  const archive = desktopArchive(fx, release.desktopArchiveDigest, 'enterprise-plugin', release);
+  fx.deliveries.set(archive, release);
+  fx.useInstaller((input) => runInit({ ...input, desktopArchiveDigest: release.desktopArchiveDigest, retainSecretSource: true }));
+  // 系统包的目录只读：安装器照常读出密钥并写入，只是不删原文件。
+  chmodSync(delivered.directory, 0o555);
+  try {
+    preflightDesktopDelivery(release.dir, { retainSecretSource: true });
+    const outcome = await fx.run(release);
+    assert.equal(outcome.result.status, 'installed', JSON.stringify(outcome.result));
+    assert.deepEqual(writes.map(([command]) => command), ['client-secret set', 'credential set']);
+    assert.equal(Object.values(delivered.files).every((path) => existsSync(path)), true);
+    assert.deepEqual(Object.fromEntries(Object.entries(delivered.files).map(([name, path]) => [name, readFileSync(path)])), before);
+    assert.ok(outcome.lines.some((line) => line.startsWith(`密钥「${DELIVERED_REFS.xiaoyuan}」：`) && line.endsWith('系统包继续管理原交付文件')), JSON.stringify(outcome.lines));
+  } finally {
+    chmodSync(delivered.directory, 0o700);
   }
 });
 

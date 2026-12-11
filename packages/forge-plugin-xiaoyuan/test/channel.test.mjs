@@ -18,12 +18,15 @@ const BOT = 'test-bot';
 const USER = '000007';
 const TOPIC = 'persistent://test/unit/requests';
 const RESPONSE_TOPIC = 'persistent://test/unit/responses';
+// The two environments as the enterprise namespace states them: connection only.
 const DEPLOYMENT = { profiles: {
-  DEV: { apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://127.0.0.1:6650',
-    pulsarNamespace: 'aim/dev', pulsarToken: 'synthetic-dev-token' },
-  OA: { apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://broker-oa.corp.example:6651',
-    pulsarNamespace: 'aim/office', pulsarToken: 'synthetic-oa-token' },
+  DEV: { apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://127.0.0.1:6650', pulsarNamespace: 'aim/dev' },
+  OA: { apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://broker-oa.corp.example:6651', pulsarNamespace: 'aim/office' },
 } };
+// Each environment's Pulsar token is a credential reference the plugin resolves when it connects.
+const TOKENS = Object.freeze({
+  xiaoyuan_dev_pulsar_token: 'synthetic-dev-token', xiaoyuan_oa_pulsar_token: 'synthetic-oa-token',
+});
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const requestId = (id) => '550e8400-e29b-41d4-a716-' + String(id).padStart(12, '0');
 const input = (id, text, conversationId = 'chat', fields = {}) => ({
@@ -141,7 +144,7 @@ async function fixture(t, options = {}) {
   const cancelled = [];
   const interruptedChildren = [];
   const nativeCancelOptions = [];
-  const secrets = new Map();
+  const secrets = new Map(Object.entries(options.deployment ? TOKENS : {}));
   const calls = [];
   const deliveries = [];
   const attempted = [];
@@ -418,7 +421,7 @@ async function fixture(t, options = {}) {
   return {
     get service() { return service; },
     async restart() { await service.close(); return start(); },
-    config, submitted, created, deliveries, attempted, calls, diagnostics, cancelled, heartbeats, heartbeatAttempts,
+    config, submitted, created, deliveries, attempted, calls, diagnostics, cancelled, heartbeats, heartbeatAttempts, secrets,
     directory, submitDesktop, claimDesktop, toolRegistrations, nativeCancelOptions,
     createLocalSession: () => ctx.sessionController.create({ workspaceId: a.id }),
     fileTool: (sessionId) => agentFor(sessionId).tools.get('deliver_file'),
@@ -1323,7 +1326,7 @@ exports.Client = class {
   const [dev] = await connections();
   assert.equal((await connections()).length, 1);
   assert.equal(dev.responseTopic, 'persistent://aim/dev/aim-yai-bot-response');
-  assert.equal(dev.token, DEPLOYMENT.profiles.DEV.pulsarToken);
+  assert.equal(dev.token, TOKENS.xiaoyuan_dev_pulsar_token);
 
   await env.restart();
   await env.tick();
@@ -1333,9 +1336,71 @@ exports.Client = class {
   assert.deepEqual(after.connectionSettings, { environment: 'OA', configured: true });
   const [, oa] = await connections();
   assert.equal(oa.responseTopic, 'persistent://aim/office/aim-yai-bot-response');
-  assert.equal(oa.token, DEPLOYMENT.profiles.OA.pulsarToken);
+  assert.equal(oa.token, TOKENS.xiaoyuan_oa_pulsar_token);
   assert.equal(oa.inputTopic, TOPIC);
   assert.notEqual(oa.subscription, dev.subscription);
+});
+
+test('环境的令牌按引用在每次连接时读取：没有预置就不连，换掉后下一次连接用新的', async (t) => {
+  // 安装区域选定开发网，读的就是开发网那一个引用。
+  const env = await fixture(t, { useInstalledPulsar: true, deployment: DEPLOYMENT, networkZone: 'dev' });
+  const sdkDirectory = join(env.config.sdkDirectory, 'node_modules', 'pulsar-client');
+  const log = join(env.config.sdkDirectory, 'pulsar-tokens.jsonl');
+  await mkdir(sdkDirectory, { recursive: true });
+  await writeFile(join(sdkDirectory, 'package.json'), JSON.stringify({ version: '1.18.0', main: 'index.cjs' }));
+  await writeFile(join(sdkDirectory, 'index.cjs'), `
+const { appendFileSync } = require('node:fs');
+exports.AuthenticationToken = class { constructor({ token }) { this.token = token; } };
+exports.Client = class {
+  constructor({ authentication }) {
+    appendFileSync(${JSON.stringify(log)}, JSON.stringify(authentication?.token) + '\\n');
+    this.closed = new Promise((resolve) => { this.finish = resolve; });
+  }
+  async createProducer({ topic }) { this.responseTopic = topic; return { isConnected: () => true, async send() {} }; }
+  async subscribe({ topic, subscription }) {
+    appendFileSync(${JSON.stringify(log)}, JSON.stringify([this.responseTopic, topic, subscription]) + '\\n');
+    return { isConnected: () => true, receive: async () => { await this.closed; throw new Error('test connection closed'); } };
+  }
+  async close() { this.finish(); }
+};`);
+  const used = async () => (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+
+  // 开发网的令牌没有预置：连不上，也不带着空令牌去连。
+  env.secrets.delete('xiaoyuan_dev_pulsar_token');
+  await env.tick();
+  await env.service.begin('workspace-a');
+  env.confirm();
+  await env.tick();
+  const refused = await env.service.view();
+  assert.equal(refused.online, false);
+  assert.equal(env.diagnostics.some((error) => error.code === 'CREDENTIALS_UNAVAILABLE'), true);
+  await assert.rejects(readFile(log), { code: 'ENOENT' });
+
+  // 预置了空白值同样算没有预置：不带着空令牌去连。
+  env.secrets.set('xiaoyuan_dev_pulsar_token', '   ');
+  await assert.rejects(env.service.begin('workspace-a'), { code: 'CREDENTIALS_UNAVAILABLE' });
+  assert.equal((await env.service.view()).online, false);
+  await assert.rejects(readFile(log), { code: 'ENOENT' });
+
+  // 管理员预置之后连上，用的是凭据库里的那一个；令牌的取值不出现在视图里。
+  env.secrets.set('xiaoyuan_dev_pulsar_token', 'synthetic-replacement');
+  const view = await env.service.begin('workspace-a');
+  assert.equal(view.online, true);
+  const [token, [responseTopic, inputTopic]] = await used();
+  assert.equal(token, 'synthetic-replacement');
+  assert.equal(responseTopic, 'persistent://aim/dev/aim-yai-bot-response');
+  assert.equal(inputTopic, TOPIC);
+  assert.ok(!JSON.stringify(await env.service.view()).includes('synthetic-replacement'));
+
+  // 连上之后轮换令牌：下一次连接读的是新的那一个，不沿用上一次连接读到的。
+  env.secrets.set('xiaoyuan_dev_pulsar_token', 'synthetic-rotated');
+  await env.service.revoke();
+  await env.service.begin('workspace-a');
+  env.confirm();
+  await env.tick();
+  assert.equal((await env.service.view()).online, true);
+  const [rotated] = (await used()).slice(-2);
+  assert.equal(rotated, 'synthetic-rotated');
 });
 
 test('绑定诊断区分后台重试、手动重连和已就绪连接，在线对照无需重新连接', async (t) => {

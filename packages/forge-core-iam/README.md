@@ -14,6 +14,7 @@
 | 使用模拟 IAM 完成本地验证 | [本地模拟验收指南](docs/local-mock-testing.md) |
 | 查询服务、路由、状态机与配置 | [IAM 开发指南](docs/developer-guide.md) |
 | 预置和轮换企业 IAM 客户端密钥 | [管理员预置与轮换](docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥) |
+| 预置一个不随包内嵌的密钥引用 | [预置任一凭据引用](docs/credential-access.md#预置任一凭据引用) |
 | 从常驻入口查找接入示例 | [issue #260](https://github.com/hrygo/heluo-forge/issues/260) |
 
 ## 当前实现
@@ -61,7 +62,7 @@
 
 ### CLI 入口（`bin/heluo-forge.mjs`）
 
-包清单在 `bin.heluo-forge` 导出 `bin/heluo-forge.mjs`，提供只读身份查询（`auth whoami`）、令牌读取/回环桥请求（`auth token`）及管理员客户端密钥预置（`client-secret set|replace`）。终端默认经 `services/forge-cli-launcher` 解析选定安装后调用，用法见[凭据接入指南](docs/credential-access.md)。
+包清单在 `bin.heluo-forge` 导出 `bin/heluo-forge.mjs`，提供只读身份查询（`auth whoami`）、令牌读取/回环桥请求（`auth token`）、管理员客户端密钥预置（`client-secret set|replace`）与通用引用预置（`credential set`）。终端默认经 `services/forge-cli-launcher` 解析选定安装后调用，用法见[凭据接入指南](docs/credential-access.md)。
 
 各轴的修改落在所属模块；`service.mjs` 负责装配，不持有其他模块的业务状态。
 

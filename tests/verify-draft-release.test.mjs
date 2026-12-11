@@ -27,7 +27,9 @@ const DESKTOP = [
   'heluo-forge-enterprise-1.2.3-arm64.deb',
 ];
 
-function fakeDraft({ restricted = false, engineering = true, site = !restricted, xiaoyuan = false } = {}) {
+/** `restricted` is the IAM client secret's flag; `secretEmbedded`, when given, is the general one a current package and its receipts also state. */
+function fakeDraft({ restricted = false, secretEmbedded, engineering = true, site = !restricted, xiaoyuan = false } = {}) {
+  const flags = { clientSecretEmbedded: restricted, ...(secretEmbedded === undefined ? {} : { secretEmbedded }) };
   const release = { id: 7, tag_name: TAG, draft: true, assets: [] };
   const calls = [];
   const releaseRequests = [];
@@ -61,7 +63,7 @@ function fakeDraft({ restricted = false, engineering = true, site = !restricted,
   });
   const archive = writeZip([{
     path: 'heluo-forge-employee-assets/employee-manifest.json',
-    content: JSON.stringify({ schema: 'heluo-employee-package/1', tag: TAG, version: TAG.slice(1), source: { commit: COMMIT }, clientSecretEmbedded: restricted, packages: pluginFiles }),
+    content: JSON.stringify({ schema: 'heluo-employee-package/1', tag: TAG, version: TAG.slice(1), source: { commit: COMMIT }, ...flags, packages: pluginFiles }),
   }]);
   const employee = add(EMPLOYEE, archive);
   const sourceReceipt = { releaseId: release.id, sourceAssetId: employee.id, archiveSha256: sha256(archive) };
@@ -70,7 +72,7 @@ function fakeDraft({ restricted = false, engineering = true, site = !restricted,
     const asset = add(name, `installer ${name}`);
     add(`${name}.receipt.json`, {
       schema: 'heluo-desktop-artifact-receipt/1', fileName: name, bytes: asset.size, sha256: asset.digest.slice(7),
-      clientSecretEmbedded: restricted, employeeSource: sourceReceipt,
+      ...flags, employeeSource: sourceReceipt,
       ...(xiaoyuan && name.endsWith('.exe') && { xiaoyuanConfigEmbedded: true }),
       ...(name === DESKTOP[0] ? { blockmap: { fileName: blockmap.name, bytes: blockmap.size, sha256: blockmap.digest.slice(7) } } : {}),
     });
@@ -137,6 +139,40 @@ test('restricted draft without optional assets passes when the site job succeede
   const extraEngineering = fakeDraft({ engineering: false });
   extraEngineering.add(ENGINEERING, 'stale engineering fixture');
   await assert.rejects(extraEngineering.run(), { code: 'ASSET_UNEXPECTED' });
+});
+
+test('a secret of another extension restricts the draft like the IAM client secret, and every installer must state what the package states', async () => {
+  const debReceipt = `${DESKTOP.find((name) => name.endsWith('.deb'))}.receipt.json`;
+  // Only another extension's secret: the IAM flag is false on the package and on
+  // every installer, and the general flag is true on all of them.
+  const others = fakeDraft({ secretEmbedded: true });
+  assert.equal((await others.run()).siteResult, 'success');
+
+  // An installer that says it carries no secret is not this package's installer.
+  const silent = fakeDraft({ secretEmbedded: true });
+  silent.updateReceipt(debReceipt, (receipt) => ({ ...receipt, secretEmbedded: false }));
+  await assert.rejects(silent.run(), { code: 'ASSET_MISMATCH' });
+  // So is one whose IAM flag differs from the package's, or one that contradicts itself.
+  const iamToo = fakeDraft({ secretEmbedded: true });
+  iamToo.updateReceipt(`${DESKTOP[0]}.receipt.json`, (receipt) => ({ ...receipt, clientSecretEmbedded: true }));
+  await assert.rejects(iamToo.run(), { code: 'ASSET_MISMATCH' });
+  // A receipt written before the general flag states the IAM flag alone; read by
+  // that flag, it says no secret where the package carries one.
+  const before = fakeDraft({ secretEmbedded: true });
+  before.updateReceipt(debReceipt, ({ secretEmbedded: _general, ...receipt }) => receipt);
+  await assert.rejects(before.run(), { code: 'ASSET_MISMATCH' });
+
+  // Both kinds of secret, and none at all: each flag must agree with the package's.
+  const both = fakeDraft({ restricted: true, secretEmbedded: true, site: true });
+  assert.equal((await both.run()).siteResult, 'success');
+  const noSecret = fakeDraft({ secretEmbedded: false });
+  assert.equal((await noSecret.run()).siteResult, 'success');
+
+  // A general flag that is not a boolean fails closed, on the package and on a receipt.
+  await assert.rejects(fakeDraft({ secretEmbedded: 'false' }).run(), { code: 'PACKAGE_INCOMPLETE' });
+  const malformed = fakeDraft();
+  malformed.updateReceipt(debReceipt, (receipt) => ({ ...receipt, secretEmbedded: 'false' }));
+  await assert.rejects(malformed.run(), { code: 'ASSET_MISMATCH' });
 });
 
 test('Windows installers containing private Xiaoyuan settings are included in the site release', async () => {

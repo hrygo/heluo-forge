@@ -39,6 +39,7 @@ import { readManifest, readProductIcons } from './derive-brand-icons.mjs';
 import { readInstallerReceipt } from './lib/desktop-nsis-direct-extract.mjs';
 import { CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA } from './init-enterprise-plugin.mjs';
 import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH } from '../services/forge-desktop/src/first-run.mjs';
+import { isDeliverySecretEnvelope, listSecretsDelivery } from './init-enterprise-plugin.mjs';
 import { ASSETS_DIR, CLI_MAINTENANCE_DIR } from '../services/forge-desktop/src/layout.mjs';
 
 const WIN_ICON = 'app-icon.ico';
@@ -379,6 +380,16 @@ async function main() {
   // Refused here, before anything is packed, when the staged tree is not where electron-builder can match it.
   const { appDir, resourcesDir } = stagedInsideAppDir(resolve(options.appDir ?? join(repoRoot, DEFAULT_APP_DIR)), options.resources);
   if (options.target === 'linux') {
+    // A package with a secrets manifest (CORP-DSH-ARCH-009 §7.3) delivers every
+    // secret as an encrypted file it lists; one file that is not an envelope, or
+    // a manifest that cannot be verified, stops the build here.
+    const delivery = listSecretsDelivery(join(resourcesDir, ASSETS_DIR));
+    if (delivery !== null && delivery.entries === undefined) {
+      fail('ASSETS_INVALID', `the staged employee assets carry a secrets manifest that cannot be verified (${delivery.reason})`);
+    }
+    if (delivery?.entries.some(({ path, bytes }) => path !== null && !isDeliverySecretEnvelope(bytes))) {
+      fail('CLIENT_SECRET_EMBEDDED', 'stage encrypted employee assets for the Linux target before building a DEB');
+    }
     const secretExists = lstatSync(join(resourcesDir, ASSETS_DIR, CLIENT_SECRET_PATH), { throwIfNoEntry: false }) !== undefined;
     const bindingPath = join(resourcesDir, ASSETS_DIR, CLIENT_SECRET_BINDING_PATH);
     const bindingExists = lstatSync(bindingPath, { throwIfNoEntry: false }) !== undefined;

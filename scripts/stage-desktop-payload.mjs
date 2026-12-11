@@ -30,6 +30,9 @@
  *   - licence and notice documents are not staged, wherever in the closure
  *     they lie;
  *   - tray icons must match their expected sizes and the brand manifest ledger;
+ *   - an employee package is staged as it is for Windows x64 alone; every other
+ *     target ships without the Xiaoyuan plugin, whose Pulsar addon is built for
+ *     Windows x64, and what is the plugin's own leaves the staged copy with it;
  *   - the staged layout is re-checked against layout.mjs and swapped into place
  *     atomically only after every gate passes.
  *
@@ -40,7 +43,7 @@
  *     [--max-dsh-bytes <n>] [--max-dsh-files <n>] [--json]
  */
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +54,8 @@ import { execNpm } from './lib/bundle-rules.mjs';
 import { cliLauncherTarget } from './lib/cli-launcher-architecture.mjs';
 import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
 import { stableJson } from './lib/release-support.mjs';
-import { readPrivateRelease } from './init-enterprise-plugin.mjs';
+import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig, readEnterpriseConfig } from './lib/enterprise-config-file.mjs';
+import { IAM_SECRET_PLUGIN, SECRETS_DELIVERY_FILE, SECRETS_DIRECTORY, listSecretsDelivery, readPrivateRelease } from './init-enterprise-plugin.mjs';
 import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH, MANIFEST_FILE, SUMS_FILE, employeePackageHasCli, inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
 import { ASSETS_DIR, DSH_ENTRY_PARTS, PULSAR_SDK_DIR, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
@@ -65,6 +69,11 @@ const OFFICE_KIT_DIR = 'libreoffice-kit';
 const OFFICE_ENGINE_PREFIX = 'libreoffice-kit-';
 const OFFICE_WASM_ENGINE = 'libreoffice-kit-wasm';
 const TOP_PACKAGES_LIMIT = 20;
+const XIAOYUAN_PACKAGE = '@heluo/forge-plugin-xiaoyuan';
+const XIAOYUAN_NAMESPACE = 'xiaoyuan';
+/** Where the employee build puts the Xiaoyuan plugin; a delivered secret's file is a plain name under `secrets/`. */
+const XIAOYUAN_TARBALL = /^xiaoyuan-plugin\/[^/]+\.tgz$/u;
+const DELIVERED_SECRET_FILE = /^[a-z0-9][a-z0-9.-]*\.txt$/u;
 
 const PREBUILD_RULES = Object.freeze({
   'mac-arm64': { os: 'darwin', arches: new Set(['arm64', 'x64+arm64', 'arm64+x64', 'universal']) },
@@ -111,14 +120,27 @@ function stageLinuxEmployeeAssets(source, destination) {
   try {
     release = readPrivateRelease(original.pluginDirectory);
   } catch (error) {
-    fail('ASSETS_INVALID', `cannot verify employee release metadata (${error.code ?? 'UNKNOWN'})`);
+    // An unverifiable secrets manifest is refused there first, with what is wrong with it.
+    if (error?.code === 'SECRETS_DELIVERY_INVALID') {
+      fail('ASSETS_INVALID', `cannot verify the employee package's secrets manifest (${error.reason ?? 'invalid'})`);
+    }
+    fail('ASSETS_INVALID', `cannot verify employee release metadata (${error?.code ?? 'UNKNOWN'})`);
   }
   const embedded = original.manifest.clientSecretEmbedded;
+  // The package's secrets manifest lists every secret it delivers
+  // (CORP-DSH-ARCH-009 §7.3); a package built before it carries the IAM client
+  // secret's two files beside the tarball instead. Which one this is decides
+  // what "agrees" means; the staged copy is shipped as it is either way when
+  // every secret file is encrypted.
+  const delivery = listSecretsDelivery(source);
+  const iamFile = delivery === null ? basename(CLIENT_SECRET_PATH)
+    : delivery.entries.find(({ plugin }) => plugin === IAM_SECRET_PLUGIN)?.file;
   const iamFiles = [CLIENT_SECRET_PATH, CLIENT_SECRET_BINDING_PATH];
   if (embedded !== (release.secret !== null)
-    || (embedded && (original.secretDeliveryDigest === null || release.secret.binding.file !== basename(CLIENT_SECRET_PATH)))
+    || (original.manifest.secretEmbedded ?? embedded) !== (release.secret !== null || release.credentials.length > 0)
+    || (embedded && (original.secretDeliveryDigest === null || release.secret.binding.file !== iamFile))
     || (!embedded && iamFiles.some((file) => lstatSync(join(source, file), { throwIfNoEntry: false }) !== undefined))) {
-    fail('ASSETS_INVALID', 'employee manifest and IAM client secret delivery do not agree');
+    fail('ASSETS_INVALID', 'employee manifest and secret delivery do not agree');
   }
   if (!embedded || release.secret?.encrypted === true) {
     cpSync(source, destination, { recursive: true });
@@ -153,6 +175,91 @@ function stageLinuxEmployeeAssets(source, destination) {
   const inspected = inspectEmployeePackage(destination);
   if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
   return inspected;
+}
+
+/**
+ * Take the Xiaoyuan plugin out of the staged copy of an employee package
+ * (CORP-DSH-ARCH-010 §6.3). The plugin connects through the Pulsar native addon
+ * and the desktop installers carry its Windows x64 build alone, so the other
+ * targets ship without the plugin. What leaves with it is its own: the tarball,
+ * its tokens in the secrets manifest with their files, and its connection in the
+ * unified configuration file. The package's manifest and digest list are brought
+ * in line, and the staged copy is inspected again: what is left must still be a
+ * package the shell can verify.
+ *
+ * @param {string} destination the staged copy of the employee package
+ * @returns {boolean} whether the copy carried the plugin
+ */
+function dropXiaoyuanPlugin(destination) {
+  const manifestPath = join(destination, MANIFEST_FILE);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const plugin = (Array.isArray(manifest.packages) ? manifest.packages : []).find(({ name }) => name === XIAOYUAN_PACKAGE);
+  if (plugin === undefined) return false;
+  // Removed and rewritten files by package path; null takes the file's line out of the digest list.
+  const changed = new Map();
+  const remove = (file) => {
+    rmSync(join(destination, file), { force: true });
+    changed.set(file, null);
+  };
+  // `rmdirSync` refuses a directory that is not empty: one that holds something else stays.
+  const removeDirectoryIfEmpty = (directory) => {
+    try {
+      rmdirSync(directory);
+    } catch (error) {
+      if (error?.code !== 'ENOTEMPTY' && error?.code !== 'ENOENT') throw error;
+    }
+  };
+
+  if (XIAOYUAN_TARBALL.test(plugin.file ?? '')) {
+    remove(plugin.file);
+    removeDirectoryIfEmpty(join(destination, dirname(plugin.file)));
+  }
+
+  const deliveryFile = `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`;
+  const deliveryPath = join(destination, deliveryFile);
+  if (lstatSync(deliveryPath, { throwIfNoEntry: false })?.isFile() === true) {
+    const delivery = JSON.parse(readFileSync(deliveryPath, 'utf8'));
+    const entries = Array.isArray(delivery?.secrets) ? delivery.secrets : [];
+    const kept = entries.filter((entry) => entry?.namespace !== XIAOYUAN_NAMESPACE);
+    for (const entry of entries) {
+      if (entry?.namespace === XIAOYUAN_NAMESPACE && DELIVERED_SECRET_FILE.test(entry.file ?? '')) {
+        remove(`${SECRETS_DIRECTORY}/${entry.file}`);
+      }
+    }
+    if (kept.length === 0) {
+      remove(deliveryFile);
+      removeDirectoryIfEmpty(join(destination, SECRETS_DIRECTORY));
+    } else if (kept.length !== entries.length) {
+      const body = stableJson({ ...delivery, secrets: kept });
+      writeFileSync(deliveryPath, body);
+      changed.set(deliveryFile, body);
+    }
+  }
+
+  const config = readEnterpriseConfig(destination);
+  if (config.status === 'ok' && Object.hasOwn(config.value.config, XIAOYUAN_NAMESPACE)) {
+    const namespaces = Object.fromEntries(Object.entries(config.value.config).filter(([name]) => name !== XIAOYUAN_NAMESPACE));
+    const body = composeEnterpriseConfig({ config: namespaces, install: config.value.install });
+    writeFileSync(join(destination, ENTERPRISE_CONFIG_FILE), body);
+    changed.set(ENTERPRISE_CONFIG_FILE, body);
+  }
+
+  // The package's flags speak for the whole package: no secret of the plugin's is delivered any more.
+  const delivered = Array.isArray(manifest.deliveredSecrets)
+    ? manifest.deliveredSecrets.filter((name) => !String(name).startsWith(`${XIAOYUAN_NAMESPACE}.`))
+    : undefined;
+  const body = stableJson({
+    ...manifest,
+    packages: manifest.packages.filter((pkg) => pkg !== plugin),
+    ...(Array.isArray(manifest.configKeys) ? { configKeys: manifest.configKeys.filter((key) => key !== XIAOYUAN_NAMESPACE) } : {}),
+    ...(delivered === undefined ? {} : { deliveredSecrets: delivered, secretEmbedded: delivered.length > 0 }),
+  });
+  writeFileSync(manifestPath, body);
+  changed.set(MANIFEST_FILE, body);
+  rewriteAssetSums(join(destination, SUMS_FILE), changed);
+  const inspected = inspectEmployeePackage(destination);
+  if (!inspected.ok) fail('ASSETS_INVALID', `without the Xiaoyuan plugin: ${inspected.problems.join('; ')}`);
+  return true;
 }
 
 function parsePositiveInt(raw, flag) {
@@ -199,7 +306,6 @@ export function parseArguments(argv) {
       index += 1;
       continue;
     }
-    if (argument === '--xiaoyuan-config-from-env') { options.xiaoyuanConfigFromEnv = true; continue; }
     if (argument === '--with-desktop-extensions') { options.withDesktopExtensions = true; continue; }
     if (argument === '--json') {
       options.json = true;
@@ -869,15 +975,13 @@ function stagePulsarSdk(source, resources, target, lock) {
   cpSync(source, join(resources, PULSAR_SDK_DIR), { recursive: true });
 }
 
-export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, pulsarSdk, xiaoyuanEnv, withDesktopExtensions, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
+export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, pulsarSdk, withDesktopExtensions, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
   const resolvedTarget = target ?? defaultStagingTarget();
   // Optional desktop extensions are platform-neutral bundles and ship with every
-  // desktop installer target. Only the Xiaoyuan plugin is tied to Windows x64.
+  // desktop installer target. The Xiaoyuan plugin is in the employee package when
+  // the enterprise configured it, and only the Windows x64 target keeps it.
   if (withDesktopExtensions && !employeeAssets) {
     fail('ASSETS_INVALID', 'desktop extension staging requires employee assets');
-  }
-  if (xiaoyuanEnv !== undefined && (resolvedTarget !== 'win-x64' || !employeeAssets || !pulsarSdk)) {
-    fail('PULSAR_SDK_INVALID', 'Xiaoyuan staging requires Windows x64, employee assets and the Pulsar SDK');
   }
   const outputDir = resolve(output);
   const lock = JSON.parse(readFileSync(resolve(lockPath), 'utf8'));
@@ -941,25 +1045,27 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       if (!existsSync(join(source, MANIFEST_FILE))) fail('ASSETS_INVALID', 'employee assets directory carries no employee-manifest.json');
       const destination = join(resources, ASSETS_DIR);
       const rule = PREBUILD_RULES[resolvedTarget];
-      let linuxAssets;
-      if (rule?.os === 'linux') linuxAssets = stageLinuxEmployeeAssets(source, destination);
+      if (rule?.os === 'linux') stageLinuxEmployeeAssets(source, destination);
       else cpSync(source, destination, { recursive: true });
       const { packages } = JSON.parse(readFileSync(join(destination, MANIFEST_FILE), 'utf8'));
-      const carriesXiaoyuan = Array.isArray(packages) && packages.some((pkg) => pkg?.name === '@heluo/forge-plugin-xiaoyuan');
-      if (carriesXiaoyuan && pulsarSdk === undefined) fail('PULSAR_SDK_INVALID', 'the Xiaoyuan plugin requires --pulsar-sdk');
-      if (xiaoyuanEnv !== undefined || withDesktopExtensions) {
+      const carriesXiaoyuan = Array.isArray(packages) && packages.some((pkg) => pkg?.name === XIAOYUAN_PACKAGE);
+      // What is staged is inspected below as it is then, after the plugin has left the copy.
+      if (resolvedTarget !== 'win-x64') dropXiaoyuanPlugin(destination);
+      else if (carriesXiaoyuan && pulsarSdk === undefined) {
+        fail('PULSAR_SDK_INVALID', 'the Xiaoyuan plugin requires --pulsar-sdk');
+      }
+      if (withDesktopExtensions) {
         const inspected = inspectEmployeePackage(destination);
         if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
-        if (carriesXiaoyuan && xiaoyuanEnv !== undefined) fail('ASSETS_INVALID', 'select one source for the Xiaoyuan plugin');
         const buildDir = join(stagingDir, 'desktop-extensions');
         addDesktopExtensions({ root: repoRoot, content: destination, staging: buildDir,
-          manifest: inspected.manifest, xiaoyuanEnv, withDesktopExtensions });
+          manifest: inspected.manifest, withDesktopExtensions });
         rmSync(buildDir, { recursive: true, force: true });
         const updated = inspectEmployeePackage(destination);
         if (!updated.ok) fail('ASSETS_INVALID', updated.problems.join('; '));
       }
       if (employeePackageHasCli(destination)) {
-        const inspected = linuxAssets ?? inspectEmployeePackage(destination);
+        const inspected = inspectEmployeePackage(destination);
         if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
         const cliTarget = rule === undefined ? null : `${rule.os}-${resolvedTarget.split('-').at(-1)}`;
         if (!inspected.manifest.cli.binaries.some(({ target }) => target === cliTarget)) {
@@ -1038,7 +1144,6 @@ async function main() {
     target: options.target,
     brandDir: options.brandDir,
     employeeAssets: options.employeeAssets,
-    xiaoyuanEnv: options.xiaoyuanConfigFromEnv ? process.env : undefined,
     pulsarSdk: options.pulsarSdk,
     withDesktopExtensions: options.withDesktopExtensions,
     lockPath: options.lock ?? join(repoRoot, DEFAULT_LOCK),

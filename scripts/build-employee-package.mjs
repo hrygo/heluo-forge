@@ -22,8 +22,8 @@
  *
  * What it must never do: put a configuration value into the manifest, the
  * release notes, the log or an error. The manifest carries key names only.
- * A secret never enters `enterprise-config.json`: the client secret is carried
- * as a file for first-run provisioning and never enters the patch layer either.
+ * A secret never enters `enterprise-config.json`: every delivered secret is carried as an
+ * encrypted file for first-run provisioning and never enters the patch layer either.
  *
  * The protected environment's approval is the human confirmation of a build;
  * the maker's interactive `--confirm` digest is therefore supplied by this
@@ -35,7 +35,7 @@
  * 用法：
  *   node scripts/build-employee-package.mjs --tag <v-semver> --output <dir> \
  *     (--config <file> | --config-from-env) [--repo-root <dir>] [--license <SPDX>] \
- *     [--with-engineering] [--desktop-plugins-config <file> | --xiaoyuan-config-from-env] \
+ *     [--with-engineering] \
  *     [--companions-from <dir> | --companions-npm-registry <url>] \
  *     [--notes <file>] [--previous-issuer <issuer>]... \
  *     [--allow-dirty] [--json] */
@@ -60,15 +60,11 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  ENVIRONMENTS,
-  ENVIRONMENT_REFS,
-  parseEnvironmentConfig,
-  PRIVATE_ENVIRONMENTS_FILE,
-  validateConfig as validateXiaoyuanConfig,
+  ENTERPRISE_FIELDS, ENVIRONMENT_TOKEN_REFS, validateEnterpriseConfig as validateXiaoyuanEnterprise,
 } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
-import { buildDelivery } from './release-delivery.mjs';
+import { assertNoSecretValues, buildDelivery, deliveredSecrets } from './release-delivery.mjs';
 import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
 import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig, readEnterpriseConfig } from './lib/enterprise-config-file.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
@@ -99,12 +95,15 @@ import { findPreviousReleaseTag, listGitCommits } from './changelog.mjs';
 import { extractReleaseNotes, renderReleaseChangelogSection } from './lib/changelog.mjs';
 import {
   configTextFromEnv,
+  DECLARED_RELEASE_KEYS,
+  deliveredSecretsFromEnv,
   desktopPresentationConfigFromEnv,
   desktopUpdateConfigFromEnv,
   DESKTOP_RELEASE_KEYS,
   NETWORK_ZONE_CONFIG_KEYS,
   networkZonesConfigFromEnv,
   unknownReleaseEnvKeys,
+  XIAOYUAN_CONFIG_KEYS,
 } from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
@@ -209,7 +208,6 @@ export function parseArguments(argv) {
     ['--tag', 'tag'],
     ['--output', 'output'],
     ['--config', 'config'],
-    ['--desktop-plugins-config', 'desktopPluginsConfig'],
     ['--repo-root', 'repoRoot'],
     ['--license', 'license'],
     ['--notes', 'notes'],
@@ -218,7 +216,6 @@ export function parseArguments(argv) {
   ]);
   const FLAGS = {
     '--config-from-env': 'configFromEnv',
-    '--xiaoyuan-config-from-env': 'xiaoyuanConfigFromEnv',
     '--with-engineering': 'withEngineering',
     '--allow-dirty': 'allowDirty',
     '--json': 'json',
@@ -289,15 +286,68 @@ function validateCompanionSources({ withEngineering, companionsFrom, companionsN
   }
 }
 
+const XIAOYUAN_KEYS = DECLARED_RELEASE_KEYS.filter(({ module }) => module === 'XIAOYUAN');
+/**
+ * Problems of the Xiaoyuan keys of a declaration. A key that names a field the plugin's
+ * enterprise namespace does not accept would be written nowhere, and a token the plugin
+ * reads that no key delivers could never be delivered. The other namespaces are checked
+ * where the declaration is aggregated; this one here, because only this build reads it
+ * and so only it loads that plugin's validator.
+ *
+ * @param {Array<{key: string, field?: string, ref?: string}>} entries the declared Xiaoyuan keys
+ * @returns {string[]}
+ */
+export function xiaoyuanDeclarationProblems(entries, fields = ENTERPRISE_FIELDS, tokenRefs = Object.values(ENVIRONMENT_TOKEN_REFS)) {
+  return [
+    ...entries.filter(({ field }) => !fields.includes(field.split('.')[0]))
+      .map(({ key, field }) => `${key} declares a field the Xiaoyuan configuration does not accept: ${field}`),
+    ...tokenRefs.filter((ref) => !entries.some((entry) => entry.ref === ref))
+      .map((ref) => `no declared key delivers the Pulsar token read under ${ref}`),
+  ];
+}
+const xiaoyuanProblems = xiaoyuanDeclarationProblems(XIAOYUAN_KEYS);
+if (xiaoyuanProblems.length > 0) throw new Error(`release configuration declaration:\n- ${xiaoyuanProblems.join('\n- ')}`);
+
+/**
+ * The `xiaoyuan` namespace of the package's unified configuration file, or null when no
+ * Xiaoyuan key is set: the package then carries no Xiaoyuan plugin. Any key set, a token
+ * included, makes the seven keys that are not secrets required: the six connection fields
+ * and the bot name (CORP-DSH-ARCH-010 §9.2). Which of the two environments is in use is
+ * not stated here: the plugin takes it from the network zone the installer determined
+ * (CORP-DSH-ARCH-008 §4.3). The plugin refuses a configuration without a name, so none of
+ * them has a default here. The two tokens travel in the secrets manifest, and an enterprise
+ * may provision their references instead. The plugin's own validator judges the namespace,
+ * so what is written is exactly what it accepts.
+ */
+export function xiaoyuanConfigFromEnv(inputs = {}) {
+  const given = XIAOYUAN_CONFIG_KEYS.filter((key) => typeof inputs[key] === 'string' && inputs[key].trim() !== '');
+  if (given.length === 0 && deliveredSecretsFromEnv(inputs).length === 0) return null;
+  const missing = XIAOYUAN_CONFIG_KEYS.filter((key) => !given.includes(key));
+  if (missing.length > 0) {
+    fail('CONFIG_INVALID', `Xiaoyuan is configured, so its seven keys that are not secrets are required; not set: ${missing.join(', ')}`);
+  }
+  const namespace = {};
+  for (const key of XIAOYUAN_CONFIG_KEYS) {
+    const path = XIAOYUAN_KEYS.find((entry) => entry.key === key).field.split('.');
+    let at = namespace;
+    for (const step of path.slice(0, -1)) at = at[step] ??= {};
+    at[path.at(-1)] = inputs[key].trim();
+  }
+  const checked = validateXiaoyuanEnterprise(namespace);
+  if (checked.issues) fail('CONFIG_INVALID', `invalid Xiaoyuan configuration: ${checked.issues.map(({ path }) => path.join('.')).join(', ')}`);
+  return checked.value;
+}
+
 /**
  * The validated configuration, from a snapshot, a mode-600 file or the mapped
  * environment. Validation is the maker's: a value the plugins would refuse at
  * load time is refused here, by key name, before anything is built.
  *
  * The file and the environment accept the same keys, and both refuse a key no
- * declaration knows. Four groups stay out of the maker's configuration: the
+ * declaration knows. Five groups stay out of the maker's configuration: the
  * desktop keys and the network zone keys, which `packageInputsOf` reads for the
- * package's unified configuration file; the Nacos keys, which belong to the standalone Skill
+ * package's unified configuration file; the Xiaoyuan keys, which fill that file's
+ * `xiaoyuan` namespace and the secrets manifest; the Nacos keys, which belong to the standalone Skill
  * Manager package; and the Gitee keys, which only a bundle with a Gitee row can
  * carry while the employee package ships the engineering suite
  * configuration-neutral. The last two groups are not read by this build from
@@ -349,53 +399,6 @@ function desktopIamConfigFromConfig(config) {
   return null;
 }
 
-function readXiaoyuanDeployment(path, env, output) {
-  if (path !== undefined && env !== undefined) {
-    fail('DESKTOP_CONFIG_INVALID', 'use one Xiaoyuan configuration source');
-  }
-  if (path === undefined && env === undefined) return undefined;
-  let input;
-  try {
-    input = env === undefined ? JSON.parse(readFileSync(path, 'utf8')) : Object.fromEntries(
-      ENVIRONMENTS.map((id) => [id, JSON.parse(env[ENVIRONMENT_REFS[id]])]),
-    );
-  } catch {
-    fail('DESKTOP_CONFIG_INVALID', 'provide valid Xiaoyuan configuration JSON for both environments');
-  }
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    fail('DESKTOP_CONFIG_INVALID', 'the desktop plugin config must be a JSON object');
-  }
-  if (ENVIRONMENTS.some((id) => Object.hasOwn(input, id))) {
-    const fields = [...ENVIRONMENTS, 'defaultEnvironment', 'botName'];
-    const environments = Object.fromEntries(ENVIRONMENTS.map((id) => [id, parseEnvironmentConfig(input[id])]));
-    if (Object.keys(input).some((key) => !fields.includes(key)) || ENVIRONMENTS.some((id) => !environments[id])) {
-      fail('DESKTOP_CONFIG_INVALID', 'provide a binding URL, Pulsar URL, namespace and token for DEV and OA');
-    }
-    const config = { enabled: true, botName: input.botName ?? '河洛 Forge' };
-    if (validateXiaoyuanConfig(config, output).issues) fail('DESKTOP_CONFIG_INVALID', 'invalid Xiaoyuan deployment defaults');
-    return { config, environments };
-  }
-  // Accept the retired upload address in old build inputs. validateXiaoyuanConfig strips it from the patch.
-  const fields = ['apiBaseUrl', 'brokerUrl', 'pulsarNamespace', 'botName', 'channel', 'fileUploadBaseUrl', 'pulsarTokenRef'];
-  if (Object.keys(input).some((key) => !fields.includes(key))
-    || !['apiBaseUrl', 'brokerUrl', 'pulsarNamespace'].every((key) => typeof input[key] === 'string' && input[key].length > 0)
-    || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(input.pulsarNamespace)) {
-    fail('DESKTOP_CONFIG_INVALID', 'provide apiBaseUrl, brokerUrl and a tenant/namespace in pulsarNamespace');
-  }
-  const { pulsarNamespace, ...settings } = input;
-  const checked = validateXiaoyuanConfig({
-    enabled: true,
-    botName: '河洛 Forge',
-    ...settings,
-    responseTopic: `persistent://${pulsarNamespace}/aim-yai-bot-response`,
-  }, output);
-  if (checked.issues) {
-    fail('DESKTOP_CONFIG_INVALID', `invalid Xiaoyuan settings: ${checked.issues.map(({ path: keys }) => keys?.join('.') ?? 'config').join(', ')}`);
-  }
-  const { sdkDirectory, ...deployment } = checked.value;
-  return { config: deployment };
-}
-
 function buildDesktopExtension({ root, content, staging, version, role, packageName, networkZones, xiaoyuan }) {
   // 单体插件层（skills-manager / experts / xiaoyuan）使用 forge-plugin- 前缀；enterprise 角色复用企业底座入口。
   const name = packageName ?? (role === 'enterprise' ? '@heluo/forge-enterprise-bundle' : `@heluo/forge-plugin-${role}`);
@@ -405,20 +408,15 @@ function buildDesktopExtension({ root, content, staging, version, role, packageN
   mkdirSync(directory);
   if (role === 'xiaoyuan') {
     const entries = readBundleEntries(built.tarball, { withContent: true });
+    // The row only says the plugin is on. Every value comes from the package's unified
+    // configuration file and its secrets manifest (CORP-DSH-ARCH-009 §7.2, §7.3).
     const files = entries.map((entry) => ({
       path: entry.path,
       mode: Number.parseInt(entry.mode, 8),
       body: entry.path === 'cordis.patch.yml'
-        ? injectPatchConfig(entry.content.toString('utf8'), 'heluo-xiaoyuan', xiaoyuan.config)
+        ? injectPatchConfig(entry.content.toString('utf8'), 'heluo-xiaoyuan', { enabled: true })
         : entry.content,
     }));
-    if (xiaoyuan.environments) {
-      const manifest = files.find((entry) => entry.path === 'package.json');
-      const parsed = JSON.parse(manifest.body.toString('utf8'));
-      parsed.files.push(PRIVATE_ENVIRONMENTS_FILE);
-      manifest.body = stableJson(parsed);
-      files.push({ path: PRIVATE_ENVIRONMENTS_FILE, body: stableJson(xiaoyuan.environments), mode: 0o600 });
-    }
     writeFileSync(file, writeBundleTarball(files), { mode: 0o600 });
   } else {
     copyFileSync(built.tarball, file);
@@ -438,21 +436,24 @@ function installNetworkZonesOf(content) {
 }
 
 /**
- * Extend the verified copy of the employee assets for a desktop installer.
- * The optional extensions are platform-neutral bundles, so every target stages
- * them; only the Xiaoyuan plugin is bound to Windows x64 by its Pulsar addon.
+ * Extend the verified copy of the employee assets for a desktop installer with the
+ * optional desktop extensions. They are platform-neutral bundles, so every target stages
+ * them. The Xiaoyuan plugin is not added here: it is in the employee package when the
+ * enterprise configured it, and only the Windows x64 target keeps it.
  */
-export function addDesktopExtensions({ root, content, staging, manifest, xiaoyuanEnv, withDesktopExtensions, desktopExtensionsConfig }) {
-  const xiaoyuan = readXiaoyuanDeployment(undefined, xiaoyuanEnv, content);
-  const configured = withDesktopExtensions
-    ? readDesktopExtensionsConfig(root, desktopExtensionsConfig)
-      .filter((entry) => entry.enabled && !manifest.packages.some(({ role: installed }) => installed === entry.role))
-      .map((entry) => ({
-        role: entry.role, packageName: entry.package,
-        ...(entry.networkZones === undefined ? {} : { networkZones: entry.networkZones }),
-      }))
-    : [];
-  if (xiaoyuan) configured.push({ role: 'xiaoyuan', packageName: '@heluo/forge-plugin-xiaoyuan' });
+export function addDesktopExtensions({ root, content, staging, manifest, withDesktopExtensions, desktopExtensionsConfig }) {
+  const entries = withDesktopExtensions ? readDesktopExtensionsConfig(root, desktopExtensionsConfig) : [];
+  // The Xiaoyuan plugin comes with a connection and two tokens. It is in the employee package
+  // when the enterprise configures it; staged here, there would be nothing to connect it to.
+  if (entries.some(({ role }) => role === 'xiaoyuan')) {
+    fail('DESKTOP_CONFIG_INVALID', 'desktop-extensions.json must not list the Xiaoyuan plugin: the employee package carries it');
+  }
+  const configured = entries
+    .filter((entry) => entry.enabled && !manifest.packages.some(({ role: installed }) => installed === entry.role))
+    .map((entry) => ({
+      role: entry.role, packageName: entry.package,
+      ...(entry.networkZones === undefined ? {} : { networkZones: entry.networkZones }),
+    }));
   if (configured.length === 0) return;
   const version = manifest.packages.find(({ role }) => role === 'enterprise').version;
   if (typeof version !== 'string' || version === '') fail('DESKTOP_CONFIG_INVALID', 'the employee package must declare its enterprise base version');
@@ -460,7 +461,7 @@ export function addDesktopExtensions({ root, content, staging, manifest, xiaoyua
   if (configured.some(({ networkZones }) => networkZones !== undefined) && installNetworkZonesOf(content) === null) {
     fail('DESKTOP_CONFIG_INVALID', 'desktop extensions declare network zones but the package carries no network zone entries');
   }
-  const extensions = configured.map(({ role, packageName, networkZones }) => buildDesktopExtension({ root, content, staging, version, role, packageName, networkZones, xiaoyuan }));
+  const extensions = configured.map(({ role, packageName, networkZones }) => buildDesktopExtension({ root, content, staging, version, role, packageName, networkZones }));
   const updated = { ...manifest, packages: [...manifest.packages, ...extensions] };
   const body = stableJson(updated);
   writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), body);
@@ -693,12 +694,19 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  * Build the employee package of a tag.
  *
  * @param {{tag: string, output: string, config?: object, configPath?: string, env?: object,
- *   repoRoot?: string, license?: string, withEngineering?: boolean, desktopPluginsConfig?: string, xiaoyuanEnv?: object, previousIssuers?: string[],
+ *   repoRoot?: string, license?: string, withEngineering?: boolean, previousIssuers?: string[],
  *   allowDirty?: boolean, zipCommand?: string,
  *   companionsFrom?: string, companionsNpmRegistry?: string,
+ *   secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function,
  *   buildCliLaunchersImpl?: Function, packCompanionImpl?: Function}} input
- *   The `*Impl` options are injection points for tests.
+ *   The `*Impl` options are injection points for tests. `secrets` are the secrets of
+ *   extensions other than IAM, each by owning package, namespace and field: they travel
+ *   in the package's secrets manifest, one encrypted file each (CORP-DSH-ARCH-009 §7.3).
+ *   They are read here and in the delivery builder, and nowhere else: what the build
+ *   returns and prints names them, never their values. With a file or an environment as
+ *   the source, the declared secrets of the other extensions are read from it as well
+ *   (the Xiaoyuan Pulsar tokens).
  */
 export function buildEmployeePackage(input) {
   const root = resolve(input.repoRoot ?? repo);
@@ -715,8 +723,18 @@ export function buildEmployeePackage(input) {
   const desktopUpdate = desktopUpdateConfigFromEnv(packageInputs);
   const desktopPresentation = desktopPresentationConfigFromEnv(packageInputs);
   const networkZones = networkZonesConfigFromEnv(packageInputs);
-  const xiaoyuan = readXiaoyuanDeployment(input.desktopPluginsConfig, input.xiaoyuanEnv, output);
+  // The Xiaoyuan namespace and the other extensions' secrets come from the same file or
+  // environment as the IAM configuration, and are refused here, before the first build runs.
+  const xiaoyuan = xiaoyuanConfigFromEnv(packageInputs);
+  const tokens = deliveredSecretsFromEnv(packageInputs);
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
+  // The secrets too are validated here, before the first build runs: a secret that
+  // cannot be delivered must not cost a build. Their values are kept for the check
+  // the build makes of itself before it packages; they are not used in between.
+  // The caller's list stays as given, a bad one included, for the builder to refuse by name.
+  const delivered = tokens.length === 0 ? input.secrets
+    : input.secrets == null ? tokens : [...(Array.isArray(input.secrets) ? input.secrets : [input.secrets]), ...tokens];
+  const secretValues = deliveredSecrets(config, { previousIssuers, secrets: delivered });
   const companionsFrom = input.companionsFrom;
   const companionsNpmRegistry = input.companionsNpmRegistry;
   validateCompanionSources({ withEngineering: input.withEngineering === true, companionsFrom, companionsNpmRegistry });
@@ -752,6 +770,10 @@ export function buildEmployeePackage(input) {
       // The IAM values travel in the package's unified configuration file, written below;
       // the plugin's row only names that file as the carrier (CORP-DSH-ARCH-009 §7.1).
       iamConfigCarrier: 'unified-file',
+      // Secrets travel in the package's secrets manifest: one encrypted file each, the IAM
+      // client secret's binding included (CORP-DSH-ARCH-009 §7.3).
+      secretsCarrier: 'manifest',
+      secrets: delivered,
       embedClientSecret: true,
       withCliGuide: true,
       previousIssuers,
@@ -804,8 +826,8 @@ export function buildEmployeePackage(input) {
     if (companions.length > 0 && input.withEngineering !== true) {
       fail('BAD_ARGUMENT', 'companions require --with-engineering; refusing an asset without the engineering suite');
     }
-    if (xiaoyuan !== undefined) {
-      packages.push(buildDesktopExtension({ root, content, staging, version: delivery.privateVersion, role: 'xiaoyuan', xiaoyuan }));
+    if (xiaoyuan !== null) {
+      packages.push(buildDesktopExtension({ root, content, staging, version: delivery.privateVersion, role: 'xiaoyuan' }));
     }
 
     // One file for every non-secret value (CORP-DSH-ARCH-009 §7.1). `config.iam` comes
@@ -820,6 +842,8 @@ export function buildEmployeePackage(input) {
       config: {
         iam: runtimeIamConfig(config),
         desktop: { update: desktopUpdate, presentation: desktopPresentation, iam: desktopIamConfigFromConfig(config) },
+        // The Xiaoyuan connection, when the enterprise configured it: the plugin reads it from the base object.
+        ...(xiaoyuan === null ? {} : { xiaoyuan }),
       },
       install: { networkZones: networkZones },
     });
@@ -832,7 +856,8 @@ export function buildEmployeePackage(input) {
       buildCliLaunchersImpl: input.buildCliLaunchersImpl,
     });
     // Key names only: `config` is never read below this point.
-    const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones'])];
+    const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones']),
+      ...(xiaoyuan === null ? [] : ['xiaoyuan'])];
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,
       tag: input.tag,
@@ -846,10 +871,19 @@ export function buildEmployeePackage(input) {
       branding: delivery.branding,
       configKeys,
       clientSecretEmbedded: delivery.clientSecretEmbedded,
+      secretEmbedded: delivery.secretEmbedded,
+      deliveredSecrets: delivery.deliveredSecrets,
       discovery: DISCOVERY_NOT_RUN,
     };
     writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), stableJson(result));
 
+    // The build checks itself before it packages: every secret it received, as plaintext,
+    // must be nowhere in what it is about to ship. Below this point only key names are used.
+    assertNoSecretValues({
+      content,
+      secrets: secretValues,
+      listTarballEntries: (tarball) => readBundleEntries(tarball, { withContent: true }),
+    });
     // The delivery builder's list predates the manifest and the engineering directory.
     writeFileSync(join(content, 'SHA256SUMS'), sumsOf(content, filesOf(content).filter((file) => file !== 'SHA256SUMS')));
 
@@ -944,8 +978,6 @@ function main() {
     env: options.configFromEnv ? process.env : undefined,
     license: options.license ?? process.env.HELUO_PUBLIC_LICENSE,
     withEngineering: options.withEngineering,
-    desktopPluginsConfig: options.desktopPluginsConfig,
-    xiaoyuanEnv: options.xiaoyuanConfigFromEnv ? process.env : undefined,
     companionsFrom: options.companionsFrom,
     companionsNpmRegistry: options.companionsNpmRegistry,
     previousIssuers: options.previousIssuers,
@@ -979,6 +1011,8 @@ function main() {
     cli: result.cli,
     configKeys: result.configKeys,
     clientSecretEmbedded: result.clientSecretEmbedded,
+    secretEmbedded: result.secretEmbedded,
+    deliveredSecrets: result.deliveredSecrets,
   };
   if (options.json) {
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);

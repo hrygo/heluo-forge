@@ -130,6 +130,15 @@ jobs:
           HELUO_IAM_GATEWAY_CONSOLE_URL: ${{ secrets.HELUO_IAM_GATEWAY_CONSOLE_URL }}
           HELUO_IAM_GATEWAY_RESOURCE: ${{ secrets.HELUO_IAM_GATEWAY_RESOURCE }}
           HELUO_IAM_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_IAM_ALLOW_INSECURE_HTTP }}
+          HELUO_XIAOYUAN_DEV_API_BASE_URL: ${{ secrets.HELUO_XIAOYUAN_DEV_API_BASE_URL }}
+          HELUO_XIAOYUAN_DEV_BROKER_URL: ${{ secrets.HELUO_XIAOYUAN_DEV_BROKER_URL }}
+          HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE: ${{ secrets.HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE }}
+          HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: ${{ secrets.HELUO_XIAOYUAN_DEV_PULSAR_TOKEN }}
+          HELUO_XIAOYUAN_OA_API_BASE_URL: ${{ secrets.HELUO_XIAOYUAN_OA_API_BASE_URL }}
+          HELUO_XIAOYUAN_OA_BROKER_URL: ${{ secrets.HELUO_XIAOYUAN_OA_BROKER_URL }}
+          HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE: ${{ secrets.HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE }}
+          HELUO_XIAOYUAN_OA_PULSAR_TOKEN: ${{ secrets.HELUO_XIAOYUAN_OA_PULSAR_TOKEN }}
+          HELUO_XIAOYUAN_BOT_NAME: ${{ secrets.HELUO_XIAOYUAN_BOT_NAME }}
           HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
           HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
           HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
@@ -166,14 +175,16 @@ jobs:
             "${options[@]}" > "$RUNNER_TEMP/employee-package.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { archiveSha256, clientSecretEmbedded } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            const { archiveSha256, secretEmbedded, clientSecretEmbedded } = JSON.parse(readFileSync(process.argv[1], "utf8"));
             if (typeof archiveSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(archiveSha256)) throw new Error("Invalid employee archive digest");
-            if (typeof clientSecretEmbedded !== "boolean") throw new Error("Invalid employee credential status");
+            if (typeof clientSecretEmbedded !== "boolean" || (secretEmbedded !== undefined && typeof secretEmbedded !== "boolean")) throw new Error("Invalid employee credential status");
+            // secretEmbedded covers every delivered secret; a build that states only the IAM client secret's flag is judged by it.
+            const embedsSecret = secretEmbedded ?? clientSecretEmbedded;
             // Raw booleans can match a masked configuration Secret.
-            const siteEligibility = clientSecretEmbedded ? "restricted-draft-only" : "download-site-eligible";
+            const siteEligibility = embedsSecret ? "restricted-draft-only" : "download-site-eligible";
             appendFileSync(process.env.GITHUB_OUTPUT, "site_eligibility=" + siteEligibility + "\n");
-            if (clientSecretEmbedded) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a client secret. All artifacts, including the site package, are restricted to this draft and ineligible for download-site deployment.\n");
+            if (embedsSecret) {
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a secret. All artifacts, including the site package, are restricted to this draft and ineligible for download-site deployment.\n");
             }
           ' "$RUNNER_TEMP/employee-package.json"
           unzip -v "$RUNNER_TEMP/employee/heluo-forge-employee-assets.zip" '*/installer/cli/*/heluo-forge*'
@@ -450,8 +461,8 @@ jobs:
             --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+            const { releaseId, sourceAssetId, xiaoyuan } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\nxiaoyuan=" + xiaoyuan + "\n");
           ' "$RUNNER_TEMP/employee-source.json"
       - name: Install the pinned build toolchain
         shell: bash
@@ -476,28 +487,24 @@ jobs:
         id: stage
         shell: bash
         env:
-          # >>> release-config:desktop-windows
-          # Generated from services/forge-desktop/enterprise-config.mjs by `node scripts/env-contract.mjs write`.
-          # Do not edit by hand: declare a key instead. check:repo compares this block with the declaration.
-          HELUO_XIAOYUAN_DEV_CONFIG: ${{ secrets.HELUO_XIAOYUAN_DEV_CONFIG }}
-          HELUO_XIAOYUAN_OA_CONFIG: ${{ secrets.HELUO_XIAOYUAN_OA_CONFIG }}
-          # <<< release-config:desktop-windows
+          XIAOYUAN: ${{ steps.employee-package.outputs.xiaoyuan }}
         run: |
           options=()
-          if [[ -n "$HELUO_XIAOYUAN_DEV_CONFIG" || -n "$HELUO_XIAOYUAN_OA_CONFIG" ]]; then
+          # The Xiaoyuan plugin is bound to Windows x64 by its Pulsar SDK. The employee package
+          # says whether the enterprise configured it, so the SDK is fetched only then. This job
+          # maps no configuration value: the plugin, its connection and its tokens are already
+          # in the employee package the employee job built.
+          if [[ "$XIAOYUAN" == 'true' ]]; then
             sdk="$RUNNER_TEMP/xiaoyuan-pulsar-sdk"
-            (
-              unset HELUO_XIAOYUAN_DEV_CONFIG HELUO_XIAOYUAN_OA_CONFIG
-              mkdir -p "$sdk"
-              cp services/forge-desktop/pulsar-sdk/{package.json,package-lock.json} "$sdk/"
-              (cd "$sdk" && npm ci --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund)
-              archive="$RUNNER_TEMP/pulsar-win-x64.tgz"
-              url="$(node -p 'require("./services/forge-desktop/runtime-lock.json").pulsar.winX64.archiveUrl')"
-              curl --fail --silent --show-error --retry 2 --max-time 180 "$url" -o "$archive"
-              node scripts/prepare-windows-pulsar-sdk.mjs "$sdk" "$archive"
-              (cd "$sdk/node_modules/pulsar-client" && node GenCertFile.js)
-            )
-            options+=(--pulsar-sdk "$sdk" --xiaoyuan-config-from-env)
+            mkdir -p "$sdk"
+            cp services/forge-desktop/pulsar-sdk/{package.json,package-lock.json} "$sdk/"
+            (cd "$sdk" && npm ci --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund)
+            archive="$RUNNER_TEMP/pulsar-win-x64.tgz"
+            url="$(node -p 'require("./services/forge-desktop/runtime-lock.json").pulsar.winX64.archiveUrl')"
+            curl --fail --silent --show-error --retry 2 --max-time 180 "$url" -o "$archive"
+            node scripts/prepare-windows-pulsar-sdk.mjs "$sdk" "$archive"
+            (cd "$sdk/node_modules/pulsar-client" && node GenCertFile.js)
+            options+=(--pulsar-sdk "$sdk")
           fi
           node scripts/stage-desktop-payload.mjs \
             --output "$STAGED_DIR" \

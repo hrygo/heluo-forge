@@ -25,10 +25,12 @@ import { validateGiteeConfig } from '../../packages/forge-plugin-gitee/src/runti
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
 import { NACOS_ENV_MAP, parseNacosConfig, checkNacosRelease, assertNacosReleaseConfig as assertNacosConfig } from './nacos-release.mjs';
 import {
+  DELIVERED_SECRET_KEYS,
   DESKTOP_RELEASE_KEYS,
   GITEE_DECLARATIONS,
   IAM_DECLARATIONS,
   NETWORK_ZONE_CONFIG_KEYS,
+  XIAOYUAN_CONFIG_KEYS,
 } from './release-config.mjs';
 import { readBundleEntries } from './bundle-archive.mjs';
 import { createBundleManifest, serializeBundleManifest, serializeSha256Sums } from './bundle-manifest.mjs';
@@ -90,8 +92,9 @@ export const SECRET_ENV_KEYS = Object.freeze(Object.keys(IAM_DECLARATIONS).filte
 
 const ALL_KEYS = new Set([
   ...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS,
-  // Read from the same configuration file by the employee build, for the package's unified configuration file.
-  ...DESKTOP_RELEASE_KEYS, ...NETWORK_ZONE_CONFIG_KEYS,
+  // Read from the same configuration file by the employee build, for the package's unified
+  // configuration file and its secrets manifest.
+  ...DESKTOP_RELEASE_KEYS, ...NETWORK_ZONE_CONFIG_KEYS, ...XIAOYUAN_CONFIG_KEYS, ...DELIVERED_SECRET_KEYS,
 ]);
 // A key the file parser accepts but this maker writes nowhere belongs to another build step.
 const MAKER_KEYS = new Set([...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS]);
