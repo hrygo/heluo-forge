@@ -23,6 +23,25 @@ Forge 本地回归核验日期为 2026-11-29。Delegra 后端核验日期见对�
 | 独立制品构建、离线安装、重启回读与未知格式保全 | `node --test packages/forge-experts/test/host-install.test.mjs` | 通过 `scripts/build-enterprise-bundle.mjs --entry @heluo/forge-experts` 构建独立 tarball，在隔离目录离线安装并通过 `auditReleaseClosure` 闭包审计；验证启用偏好经卸载重装与重启后完整回读，以及 `schemaVersion: 99` 未知格式文件 fail-closed 且原字节零改动 | 合成宿主 PASS |
 | 建包前宿主预检探针（离线闭包与 Client 槽位） | `FORGE_EXPERTS_TARGET=web node scripts/probe/run-forge-experts-host-preflight.mjs` | 2026-11-25 macOS arm64、DSH `0.2.2-rc.5`，独立合成夹具执行 `PASS=11`、`FAIL=0`。路由与连接使用夹具，存储域走宿主实现 | 合成宿主 PASS，目标端 UI 与企业联调待验 |
 
+## Windows Web 隔离预览回归
+
+2026-12-08 在 Windows、Node `24.21.0`、DSH `0.2.2-rc.5` 上使用当前未提交工作树构建并离线安装插件包，以合成 IAM 对接获准的真实 Delegra 测试组织；委派保持关闭，未提交消息或启动模型任务。本节仅覆盖原生 `inputTriggers` 的隔离预览，不替代生产选择绑定验收。
+
+- 缺陷复现：输入 `@` 显示 CEO 候选，鼠标选中后草稿仍为 `@`。原生预览源的 `onPick` 返回 `undefined`，宿主按契约关闭菜单但不插入文本。
+- 修复：预览源返回宿主支持的 `{ text }`，内容为 `@`、候选展示名及尾部空格；这只是可编辑普通文本，不生成专家引用、`selectionToken` 或委派权限。
+- 回归：新增插入断言在未修实现失败；修复后客户端 71 项通过。专家插件及跨插件回归共 221 项，220 通过、1 跳过、0 失败。实际浏览器验证鼠标选中、键盘 Enter 选中、保留前文及继续编辑均通过。
+- 验证边界：桌面端、真实企业 IAM、原生提交绑定与任务生命周期仍待验收；全量静态检查仍受 Windows 工作区符号链接 `EPERM` 限制，不宣称全仓验收通过。
+
+## 原生委派与真实策略适配回归
+
+2026-12-08 Windows 本地工作树新增原生 `CommandClaim.submit`、`agent/created` / `agent/pre-step` 事件与 `parameters` / `execute` / `output` 工具适配。原生工具卡使用 `tool.call.toolview`，草稿恢复使用 `conversation.composer.dock` 与宿主草稿初始化接口。行首点选绑定正文；附件、未映射项目范围、恢复后缺少员工归属的旧会话拒绝发送。插件运行期间登录后新建的根会话才具有可验证归属，持久化归属恢复仍未实现。
+
+共享 Policy 已登记 `expert.dispatch` / `expert.followup`，使用真实 `policy.executeAction` 包裹实际外发，覆盖身份复核、内容检查、逐次确认及审计；未增加全允许策略。策略确认使用实际工具调用代理，跨会话或缺少可信执行上下文时拒绝；缺少原生依赖时保留管理路由并停用委派工具。客户端、路由及真实 Policy 集成的聚合回归为 91 项通过、0 失败。最终专家、跨插件和补丁层回归为 281 项：280 通过、1 跳过、0 失败；跳过项是未提供 `DSH_BIN` 的可选 CLI 检查。扩大包含运行时路径夹具的回归另有 3 项 Windows 平台失败（符号链接权限与模拟 macOS 可执行位），不宣称全仓通过。
+
+同一工作树构建的企业底座与专家 `.tgz` 已离线安装到 DSH `0.2.2-rc.5`。实机 `--remote --dispatch --smoke` 验证插件路由存活、原生无归属会话返回 `409 EXPERT_SCOPE_UNVERIFIED`、合成 IAM JWT 换票及真实单 CEO 目录；未提交聊天或创建任务。随后恢复预览模式并重新配置本地模型，模型状态为 ready。该实机证据尚不覆盖新会话点选后的实际提交、模型工具调用与 Policy 确认 UI。
+
+当次预检中，使用已换票身份提交未注册专家的诊断请求返回 `503 EXPERT_ISOLATION_UNVERIFIED`，随后核对员工任务与派发意图计数均为 0。这只记录预检时的前置门禁，不代表当前部署状态或私有任务端到端验收结果。
+
 ## 实机与企业联调阻断项（BLOCKED / NOT RUN）
 
 以下验收项依赖目标终端、真实企业 IAM 或部署后实机联调环境，当前环境尚未完成验证：

@@ -8,6 +8,7 @@ import {
 } from '../src/tool.mjs';
 import { apply } from '../src/index.mjs';
 import { ExpertsError } from '../src/errors.mjs';
+import { encodeNativeSelection } from '../src/native-host.mjs';
 
 function makeBridge({ dispatchEnabled = true, overrides = {} } = {}) {
   const calls = {
@@ -398,4 +399,213 @@ test('apply() does not register tools when dispatchEnabled is false', async () =
 
   await apply(ctx, { managementEnabled: true, dispatchEnabled: false });
   assert.deepEqual(registered, []);
+});
+
+test('apply() mounts native DSH events and strict tool contracts without an agentHooks service', async () => {
+  const registered = new Map();
+  const listeners = new Map();
+  const effects = [];
+  const services = new Map([
+    ['webServer', { register: () => () => {} }],
+    ['agents', { get: () => undefined }],
+    ['tools', {
+      register(definition) {
+        assert.equal(typeof definition.execute, 'function');
+        assert.equal(typeof definition.output?.render, 'function');
+        assert.equal(definition.parameters?.type, 'object');
+        assert.equal(definition.handler, undefined);
+        registered.set(definition.name, definition);
+        return () => registered.delete(definition.name);
+      },
+    }],
+    ['storageDomain', {
+      open: async () => ({ table: () => ({ get: () => undefined, put: async () => {} }), close: async () => {} }),
+    }],
+  ]);
+  const ctx = {
+    get: (name) => services.get(name),
+    provide: (name, value) => services.set(name, value),
+    on(name, listener) {
+      listeners.set(name, listener);
+      return () => listeners.delete(name);
+    },
+    effect: (register) => effects.push(register()),
+    logger: { warn() {} },
+  };
+  await apply(ctx, { managementEnabled: true, dispatchEnabled: true });
+  assert.equal(services.get('forgeExperts').dispatchEnabled, true);
+  assert.equal(registered.size, 6);
+  assert.equal(typeof listeners.get('agent/pre-step'), 'function');
+  assert.equal(typeof listeners.get('agent/created'), 'function');
+  for (const dispose of effects.reverse()) await dispose();
+  assert.equal(registered.size, 0);
+  assert.equal(listeners.size, 0);
+});
+
+async function nativeWiringHarness(context, { missing, dispatchEnabled = true } = {}) {
+  const scope = { instanceId: 'instance-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-1' };
+  const agents = new Map();
+  const listeners = new Map();
+  const registered = new Map();
+  const tables = new Map();
+  const effects = [];
+  const policyCalls = [];
+  const sends = [];
+  let routeActive = false;
+  const services = new Map([
+    ['agents', agents],
+    ['iam', { getSession: () => ({ state: 'ready', ...scope }) }],
+    ['connection', { requestRejection: () => undefined }],
+    ['webServer', { register() { routeActive = true; return () => { routeActive = false; }; } }],
+    ['storageDomain', {
+      async open(spec) {
+        return {
+          table(name) {
+            const key = `${spec.name}:${name}`;
+            if (!tables.has(key)) tables.set(key, new Map());
+            const rows = tables.get(key);
+            return { get: (row) => rows.get(row), put: (row, value) => rows.set(row, value) };
+          },
+          close: async () => {},
+        };
+      },
+    }],
+    ['tools', {
+      register(definition) {
+        assert.equal(typeof definition.output?.render, 'function', 'native SDK requires output.render');
+        assert.equal(typeof definition.execute, 'function');
+        assert.equal(definition.parameters?.type, 'object');
+        registered.set(definition.name, definition);
+        return () => registered.delete(definition.name);
+      },
+    }],
+    ['policy', {
+      catalog: new Map([
+        ['expert.dispatch', { action: 'expert.dispatch', target: 'expert', category: 'remote-write' }],
+        ['expert.followup', { action: 'expert.followup', target: 'expert-task', category: 'remote-write' }],
+      ]),
+      async executeAction(commandContext, action, execution, operation) {
+        policyCalls.push({ ctx: commandContext, action, execution });
+        return operation();
+      },
+    }],
+  ]);
+  services.delete(missing);
+  const ctx = {
+    get: (name) => services.get(name),
+    provide: (name, value) => services.set(name, value),
+    on(name, listener) {
+      listeners.set(name, listener);
+      return () => listeners.delete(name);
+    },
+    effect: (register) => effects.push(register()),
+    logger: { warn() {} },
+  };
+  await apply(ctx, {
+    managementEnabled: true,
+    dispatchEnabled,
+    resolveDelegraScope: async () => scope,
+    verifyOrgCallable: async () => ({ callableInOrg: true, authContinuityDigest: 'continuity-1' }),
+    checkDelegraSessionScope: async () => ({
+      scope, scopeVerified: true,
+      results: [{ expertId: 'expert-1', callableInScope: true, acceptingTasks: 'accepting', authContinuityDigest: 'continuity-1' }],
+    }),
+    createDelegraTask: async (input) => { sends.push(input); return { taskId: 'task-1', status: 'queued' }; },
+    createDelegraFollowup: async (input) => { sends.push(input); return { taskId: input.taskId, status: 'queued' }; },
+  });
+  context.after(async () => { for (const dispose of effects.reverse()) await dispose(); });
+  const host = services.get('forgeExperts');
+  async function createAgent(id) {
+    const agent = { id, session: { id, header: { id, isSeeded: false } }, ctx: { name: id } };
+    agents.set(id, agent);
+    await listeners.get('agent/created')({ agent, source: 'startup' });
+    return agent;
+  }
+  async function delegate(agent) {
+    const resolved = await host.scope.resolveForRequest();
+    const preference = await host.preferences.get({ scope: resolved, scopeEpoch: resolved.scopeEpoch, expertId: 'expert-1', authContinuityDigest: 'continuity-1' });
+    if (!preference.enabled) {
+      await host.preferences.setEnabled({ scope: resolved, scopeEpoch: resolved.scopeEpoch, expertId: 'expert-1', enabled: true, editToken: preference.editToken });
+    }
+    const taskText = 'Approved task';
+    const picked = await host.selection.prepare({ sessionId: agent.id, expertId: 'expert-1', taskText, scopeEpoch: resolved.scopeEpoch });
+    const messages = [{ id: 'message-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: encodeNativeSelection({ ...picked, taskText }) }] }];
+    const signal = new AbortController().signal;
+    await listeners.get('agent/pre-step')({ agent, turn: 1, step: 1, messages, signal }, async () => ({ kind: 'enter', messages }));
+    const receipt = await registered.get('forge_experts_delegate').execute({ sessionId: agent.id, selectionToken: picked.selectionToken, taskText }, { agent, signal });
+    await listeners.get('session/event')(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
+    return receipt;
+  }
+  return { host, agents, registered, services, policyCalls, sends, createAgent, delegate, routeActive: () => routeActive };
+}
+
+for (const missing of ['agents', 'tools']) {
+  test(`native dependency ${missing} unavailable preserves management without registering legacy tool schemas`, async (context) => {
+    const harness = await nativeWiringHarness(context, { missing });
+    assert.equal(harness.routeActive(), true);
+    assert.equal(harness.host.managementEnabled, true);
+    assert.equal(harness.host.dispatchEnabled, false);
+    assert.equal(harness.registered.size, 0);
+    await assert.rejects(() => harness.host.tools.delegate({ selectionToken: 'unused', sessionId: 'session-1', taskText: 'task' }), { code: 'EXPERT_DISPATCH_DISABLED' });
+  });
+}
+
+test('native dispatch disabled preserves management without registering unsafe tool schemas', async (context) => {
+  const harness = await nativeWiringHarness(context, { dispatchEnabled: false });
+  assert.equal(harness.routeActive(), true);
+  assert.equal(harness.host.dispatchEnabled, false);
+  assert.equal(harness.registered.size, 0);
+});
+
+test('native policy uses the executing agent context and signal for dispatch and same-session followup', async (context) => {
+  const harness = await nativeWiringHarness(context);
+  const agent = await harness.createAgent('session-1');
+  const receipt = await harness.delegate(agent);
+  const signal = new AbortController().signal;
+  await harness.registered.get('forge_experts_followup').execute({ taskId: receipt.taskId, taskText: 'Approved followup' }, { agent, signal });
+  assert.equal(harness.sends.length, 2);
+  assert.deepEqual(harness.policyCalls.map(({ action }) => action), ['expert.dispatch', 'expert.followup']);
+  for (const call of harness.policyCalls) {
+    assert.equal(call.ctx, agent.ctx);
+    assert.equal(call.execution.agent, agent);
+    assert.equal(call.execution.arguments.sessionId, agent.id);
+  }
+  assert.equal(harness.policyCalls[1].execution.signal, signal);
+});
+
+test('native followup cannot borrow another live session policy context', async (context) => {
+  const harness = await nativeWiringHarness(context);
+  const owner = await harness.createAgent('session-1');
+  const caller = await harness.createAgent('session-2');
+  const receipt = await harness.delegate(owner);
+  await assert.rejects(() => harness.registered.get('forge_experts_followup').execute({ taskId: receipt.taskId, taskText: 'Cross-session followup' }, { agent: caller, signal: new AbortController().signal }), { code: 'EXPERT_POLICY_DENIED' });
+  assert.equal(harness.policyCalls.length, 1);
+  assert.equal(harness.sends.length, 1);
+});
+
+test('native egress without a trusted tool execution cannot resolve policy through an arbitrary session id', async (context) => {
+  const harness = await nativeWiringHarness(context);
+  const owner = await harness.createAgent('session-1');
+  const receipt = await harness.delegate(owner);
+  await assert.rejects(() => harness.host.tools.followup({ taskId: receipt.taskId, taskText: 'Unbound followup' }), { code: 'EXPERT_POLICY_DENIED' });
+  assert.equal(harness.policyCalls.length, 1);
+  assert.equal(harness.sends.length, 1);
+});
+
+test('native policy rejects a context replaced during asynchronous session verification', async (context) => {
+  const harness = await nativeWiringHarness(context);
+  const agent = await harness.createAgent('session-1');
+  const receipt = await harness.delegate(agent);
+  const iam = harness.services.get('iam');
+  const getSession = iam.getSession;
+  let policyContext = agent.ctx;
+  let contextRead = false;
+  Object.defineProperty(agent, 'ctx', { get() { contextRead = true; return policyContext; } });
+  iam.getSession = () => {
+    if (contextRead) policyContext = { name: 'replaced-context' };
+    return getSession();
+  };
+  await assert.rejects(() => harness.registered.get('forge_experts_followup').execute({ taskId: receipt.taskId, taskText: 'Interrupted followup' }, { agent, signal: new AbortController().signal }), { code: 'EXPERT_POLICY_DENIED' });
+  assert.equal(harness.policyCalls.length, 1);
+  assert.equal(harness.sends.length, 1);
 });

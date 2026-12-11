@@ -12,6 +12,12 @@
  * 只说"创建"会让批准评论的人看到错误的操作。
  */
 const LABELS = Object.freeze({
+  'expert.dispatch': {
+    create: { en: 'sending this task to the expert', zh: '向专家发送本次任务' },
+  },
+  'expert.followup': {
+    create: { en: 'sending this followup to the expert task', zh: '向专家任务发送本次追问' },
+  },
   'gitee.pr.write': {
     create: { en: 'creating a pull request', zh: '创建 Pull Request' },
     comment: { en: 'commenting on a Pull Request', zh: '追加 PR 评论' },
@@ -138,10 +144,13 @@ export function confirmationCardCopy({ action, target, args = {}, reason = 'acti
   const category = Object.hasOwn(REASON_LABELS, reason) ? REASON_LABELS[reason].zh : '需要人工复核';
   // 每题的文字必须彼此可区分，否则多原因卡片会变成一模一样的两步。
   const lead = reason === 'content' ? `${category}：` : '';
+  const expertDetail = action === 'expert.dispatch' || action === 'expert.followup'
+    ? `专家：${sanitizeLocator(args.expertId) ?? '未提供'}；组织：${sanitizeLocator(args.orgId) ?? '未提供'}；正文 ${typeof args.taskText === 'string' ? args.taskText.length : 0} 字；只读引用 ${Array.isArray(args.reuseRefs) ? args.reuseRefs.length : 0} 项；内容摘要：${text(args.payloadDigest, 80) ?? '未提供'}。`
+    : '';
   return {
     question: `${lead}允许${what.zh}${branchOf(args)}？`,
     // 标题行已经说了这是什么确认，正文只说用户还需要知道的事：确认后立刻执行，放着不管等于取消。
-    detail: origin === 'subagent' ? SELF.cardChild.zh : SELF.card.zh,
+    detail: `${expertDetail}${origin === 'subagent' ? SELF.cardChild.zh : SELF.card.zh}`,
   };
 }
 

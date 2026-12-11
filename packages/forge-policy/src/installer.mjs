@@ -4,6 +4,7 @@ import { createObservationRuntime } from './observe.mjs';
 
 import { compileCatalog, decideAction, PolicyCatalogError } from './catalog.mjs';
 import { compileContentRules } from './content-rules.mjs';
+import { isExpertEgressAction } from './classify.mjs';
 import { createConfirmationGateway } from './confirm.mjs';
 import { createGate } from './gate.mjs';
 import { createDecisionCache } from './reuse.mjs';
@@ -46,9 +47,23 @@ function isPlainObject(value) {
  * 已认证身份来自 IAM 的只读视图。视图缺席、未登录或状态异常时返回 undefined：
  * 受控写随之拒绝，未登记动作不受影响（不回退到"匿名但放行"）。
  */
-function readActor(ctx) {
+function readActor(ctx, action) {
   const iam = typeof ctx?.get === 'function' ? ctx.get('iam') : undefined;
   if (iam === undefined || iam === null) return undefined;
+  if (isExpertEgressAction(action)) {
+    let session;
+    try {
+      session = iam.getSession?.();
+    } catch {
+      return undefined;
+    }
+    if (session?.status !== 'ready' || session?.signedIn !== true) return undefined;
+    const { issuer, subject } = session.principal ?? {};
+    if (typeof issuer !== 'string' || issuer.trim() === '' || typeof subject !== 'string' || subject.trim() === '') return undefined;
+    const expiresAt = typeof session.accessExpiresAt === 'number' ? session.accessExpiresAt : Date.parse(session.accessExpiresAt);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return undefined;
+    return JSON.stringify([issuer, subject]);
+  }
   let view;
   try {
     view = typeof iam.getView === 'function' ? iam.getView() : undefined;
@@ -242,7 +257,7 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
   };
 
   const pipeline = buildPipeline(config.rules);
-  const getActor = overrides.getActor ?? (() => readActor(ctx));
+  const getActor = overrides.getActor ?? ((_actorCtx, action) => readActor(ctx, action));
   const confirmations = overrides.confirmations ?? createConfirmationGateway({ timeoutMs: config.confirmation.timeoutMs });
   const decisionCache = overrides.decisionCache ?? createDecisionCache();
   // 日志出口：装载诊断与流程规则求值失败共用，走宿主 logger 或覆盖项。
@@ -260,6 +275,7 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
     decisionCache,
     timeoutMs: config.confirmation.timeoutMs,
     maxContentBytes: config.content.maxBytes,
+    expertContentRules: contentRules,
     protectedRoots,
     storeGuard,
   });
@@ -320,7 +336,9 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
   }
 
   // 全关后只留一条 observe-only 诊断：不是拦截，也不写盘。
-  if (isObserveOnly(config.rules)) warn?.(OBSERVE_ONLY_NOTICE);
+  if (isObserveOnly(config.rules)) warn?.([...catalog.keys()].some(isExpertEgressAction)
+    ? `${OBSERVE_ONLY_NOTICE} 专家外发仍强制执行身份、内容检查与逐次人工确认。`
+    : OBSERVE_ONLY_NOTICE);
   // 需要卡片的开关已开、宿主却没有确认通道：装载仍成功，但每次需要卡片的写都会拒绝。
   const injectedChannel = overrides.confirmations !== undefined;
   if ((config.rules.confirmPush === true || config.rules.confirmDopWrite === true) && !injectedChannel && !hasConfirmationChannel(ctx)) {

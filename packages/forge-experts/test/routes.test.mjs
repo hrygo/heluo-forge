@@ -396,6 +396,25 @@ test('routes enforce connection auth, CSRF header, view-only rejection, malforme
   assert.equal(host.routes.clientCount(), 0);
 });
 
+test('native mentions preview is gated independently of production dispatch', async () => {
+  for (const isolatedMentionsPreviewEnabled of [false, true]) {
+    const host = makeHost({ dispatchEnabled: true, isolatedMentionsPreviewEnabled });
+    await host.open();
+    try {
+      const headers = { 'x-dsh-auth': 'ok' };
+      const url = '/api/forge-experts/mentions?sessionId=sess-1';
+      const mentions = await mockHttp(host.handleRequest, { method: 'GET', url, headers });
+      assert.equal(mentions.statusCode, 200);
+      assert.equal(JSON.parse(mentions.body).dispatchEnabled, true);
+      const preview = await mockHttp(host.handleRequest, { method: 'GET', url: `${url}&previewOnly=1`, headers });
+      assert.equal(preview.statusCode, isolatedMentionsPreviewEnabled ? 200 : 404);
+      if (!isolatedMentionsPreviewEnabled) assert.equal(JSON.parse(preview.body).error.code, 'EXPERT_MENTIONS_DISABLED');
+    } finally {
+      await host.close();
+    }
+  }
+});
+
 test('mentions route stays closed by default and enforces three-way intersection plus A -> B -> A version progression when isolated preview is enabled', async () => {
   // Default config: mentions disabled even when managementEnabled is true.
   const closedHost = makeHost({ managementEnabled: true, isolatedMentionsPreviewEnabled: false });

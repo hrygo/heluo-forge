@@ -14,6 +14,8 @@ import { createExpertToolBridge } from './tool.mjs';
 import { API_PREFIX, createExpertsRoutes } from './routes.mjs';
 import { createDelegraClient } from './delegra-client.mjs';
 import { ExpertsError } from './errors.mjs';
+import { createNativeHostAdapter } from './native-host.mjs';
+import { createExpertPolicyAdapter } from './policy-adapter.mjs';
 
 export const name = 'forge-experts';
 // Cordis accepts only a service-name array or a name -> config map. An object
@@ -137,6 +139,7 @@ export function createExpertsHost(ports) {
     isPreferencePending: (params) => preferences.isPending(params),
     checkDelegraSessionScope: ports.checkDelegraSessionScope,
     evaluatePolicy: ports.evaluatePolicy,
+    executeEgress: ports.executeEgress,
     openStorageDomain: ports.openStorageDomain,
     onCorrelationPersistError: ports.onCorrelationPersistError,
     onPendingIndexError: ports.onPendingIndexError,
@@ -175,16 +178,18 @@ export function createExpertsHost(ports) {
   });
 
   const dispatchPorts = Object.freeze({
-    dispatchTask: (body) => dispatch.dispatchTask(body),
+    dispatchTask: (body) => dispatch.dispatchTask(body, { signal: ports.getExecutionContext?.()?.signal }),
     reconcileByRequest: (params) => dispatch.reconcileByRequest(params),
     getTask: (params) => dispatch.getTask(params),
     getTaskResult: (params) => dispatch.getTaskResult(params),
-    followupTask: (params) => dispatch.followupTask(params),
+    followupTask: (params) => dispatch.followupTask(params, { signal: ports.getExecutionContext?.()?.signal }),
     cancelTask: (params) => dispatch.cancelTask(params),
   });
 
   const routes = createExpertsRoutes({
     isManagementEnabled: () => managementEnabled,
+    isDispatchEnabled: () => dispatchEnabled,
+    isIsolatedMentionsPreviewEnabled: () => isolatedMentionsPreviewEnabled,
     getConnection: ports.getConnection,
     resolveScope: () => scope.resolveForRequest(),
     assertScopeCurrent: (epoch, expectedScope) => scope.assertCurrent(epoch, expectedScope),
@@ -267,7 +272,11 @@ export async function apply(ctx, config = {}) {
   const managementEnabled = config?.managementEnabled === true;
   const requestedDispatchEnabled = managementEnabled && config?.dispatchEnabled === true;
   const agentHooks = readService(ctx, 'agentHooks');
-  const hasPreStepHook = Boolean(agentHooks && typeof agentHooks.registerPreStep === 'function');
+  const nativeAdapter = requestedDispatchEnabled && typeof agentHooks?.registerPreStep !== 'function'
+    && typeof ctx.on === 'function' && typeof readService(ctx, 'agents')?.get === 'function'
+    && typeof readService(ctx, 'tools')?.register === 'function'
+    ? createNativeHostAdapter({ ctx }) : null;
+  const hasPreStepHook = Boolean(nativeAdapter || (agentHooks && typeof agentHooks.registerPreStep === 'function'));
   if (requestedDispatchEnabled && !hasPreStepHook && typeof ctx.logger?.warn === 'function') {
     ctx.logger.warn('[forge-experts] agentHooks.registerPreStep unavailable; pre-step turn guard missing, disabling new dispatch');
   }
@@ -314,11 +323,28 @@ export async function apply(ctx, config = {}) {
       }
       throw new ExpertsError('EXPERT_POLICY_DENIED', 'Forge Policy egress gate is not configured; dispatch is fail-closed');
     };
+  const nativePolicy = nativeAdapter ? createExpertPolicyAdapter({
+    getPolicy: () => readService(ctx, 'policy'),
+    resolveAgent: async ({ sessionId }) => {
+      const execution = nativeAdapter.getExecutionContext();
+      const agent = execution?.agent;
+      const policyContext = agent?.ctx;
+      if (!policyContext || execution.signal?.aborted || agent.id !== sessionId
+        || agent.session?.id !== sessionId || agent.session.header?.id !== sessionId
+        || readService(ctx, 'agents')?.get(sessionId) !== agent) return null;
+      await nativeAdapter.resolveSessionScope(sessionId, await host.scope.resolveForRequest());
+      if (execution.signal?.aborted || agent.ctx !== policyContext
+        || readService(ctx, 'agents')?.get(sessionId) !== agent) return null;
+      return { agent, ctx: policyContext };
+    },
+  }) : null;
 
   const host = createExpertsHost({
     config: effectiveConfig,
     delegraClient,
     evaluatePolicy,
+    executeEgress: nativePolicy?.executeEgress,
+    getExecutionContext: nativeAdapter?.getExecutionContext,
     onCorrelationPersistError: ({ requestId, status, message }) => {
       if (typeof ctx.logger?.warn === 'function') {
         ctx.logger.warn('[forge-experts] request correlation update failed', { requestId, status, message });
@@ -367,7 +393,7 @@ export async function apply(ctx, config = {}) {
         }),
     resolveSessionScope: typeof config?.resolveSessionScope === 'function'
       ? config.resolveSessionScope
-      : () => null,
+      : nativeAdapter?.resolveSessionScope ?? (() => null),
     checkDelegraSessionScope: typeof config?.checkDelegraSessionScope === 'function'
       ? config.checkDelegraSessionScope
       : (delegraClient
@@ -422,10 +448,10 @@ export async function apply(ctx, config = {}) {
       if (typeof ctx.logger?.warn === 'function') {
         ctx.logger.warn('[forge-experts] tool registry unavailable; restricted expert tools not registered');
       }
-    } else {
+    } else if (nativeAdapter || typeof agentHooks?.registerPreStep === 'function' || typeof ctx.on !== 'function') {
       try {
         for (const definition of host.tools.getToolDefinitions()) {
-          const dispose = toolRegistry.register(definition);
+          const dispose = nativeAdapter ? nativeAdapter.registerTool(definition) : toolRegistry.register(definition);
           if (typeof dispose === 'function') unregisterTools.push(dispose);
         }
       } catch (error) {
@@ -438,13 +464,15 @@ export async function apply(ctx, config = {}) {
         await host.close().catch(() => {});
         throw error;
       }
+    } else if (typeof ctx.logger?.warn === 'function') {
+      ctx.logger.warn('[forge-experts] native host dependencies unavailable; expert tools not registered');
     }
   }
 
   let unregisterPreStep = null;
   if (host.dispatchEnabled && hasPreStepHook) {
     try {
-      const dispose = agentHooks.registerPreStep(host.prestep);
+      const dispose = nativeAdapter ? nativeAdapter.install(host) : agentHooks.registerPreStep(host.prestep);
       if (typeof dispose === 'function') unregisterPreStep = dispose;
     } catch (error) {
       for (const dispose of unregisterTools) {

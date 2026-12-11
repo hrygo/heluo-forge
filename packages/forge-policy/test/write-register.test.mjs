@@ -46,12 +46,16 @@ const WRITES = [
   'change.clarification.write',
   'gitee.git.push',
   'gitee.review.record',
+  'expert.dispatch',
+  'expert.followup',
 ];
 const CATALOG = WRITES.map((action) => ({ action, target: targetOf(action), category: BUILTIN_ACTIONS.get(action).category }));
 const TOOL = (action) => `forge_${action.replaceAll('.', '_')}`;
 const TOOLS = Object.fromEntries(WRITES.map((action) => [TOOL(action), action]));
 
 function targetOf(action) {
+  if (action === 'expert.dispatch') return 'expert';
+  if (action === 'expert.followup') return 'expert-task';
   if (action === 'change.clarification.write') return 'change';
   if (action === 'gitee.issue.write') return 'issue';
   if (action === 'gitee.pr.write' || action === 'gitee.review.publish' || action === 'gitee.review.record') return 'pull-request';
@@ -108,7 +112,7 @@ test('D1: 设计分类表的每个动作都在策略词表里，且默认决策�
   assert.deepEqual([...BUILTIN_ACTIONS.keys()].sort(), [...documented].sort(), '策略词表与设计分类表必须一一对应');
 });
 
-test('D1: 唯一策略归企业底座，实发目录严格等于六条受控写', () => {
+test('D1: 唯一策略归企业底座，实发目录严格等于八条受控写', () => {
   const base = join(root, 'packages', 'forge-enterprise', 'cordis.patch.yml');
   const policyId = /^\s*- id: ['"]?heluo-policy['"]?[ \t]*(?:#.*)?$/mu;
   const policyName = /^\s*name: ['"]?@heluo\/forge-policy['"]?[ \t]*(?:#.*)?$/mu;
@@ -137,16 +141,18 @@ test('D1: 唯一策略归企业底座，实发目录严格等于六条受控写'
     return { action, target, category };
   });
   const byAction = (a, b) => a.action.localeCompare(b.action);
-  assert.deepEqual(entries.toSorted(byAction), CATALOG.toSorted(byAction), '目录项须与六个写动作及实际分类、目标完全一致');
+  assert.deepEqual(entries.toSorted(byAction), CATALOG.toSorted(byAction), '目录项须与八个写动作及实际分类、目标完全一致');
   assert.match(row, /^ {8}audit:\n {10}sink: memory\n {10}buffer: 1000\n {10}keepDays: 7$/mu);
 });
 
 test('P0: 全关时写动作直接通过，且一次受控调用只记一条初始记录', async () => {
   const host = mount();
-  assert.equal((await host.stage('gitee.issue.write', { target: 'acme/demo!1', changeId: 'CHG-1', body: 'plain text' })).reason, undefined);
+  const args = { target: 'acme/demo!1', changeId: 'CHG-1', body: 'plain text', taskText: 'legacy metadata', reuseRefs: ['ref-1'] };
+  assert.equal((await host.stage('gitee.issue.write', args)).reason, undefined);
   const records = host.policy.auditRecords();
   assert.equal(records.filter((record) => record.phase === 'begin').length, 1);
   assert.equal(records[0].action, 'gitee.issue.write');
+  assert.deepEqual(records[0].params, { ...args, body: '[content]' });
   assert.equal(host.policy.decide({ action: 'gitee.issue.write', target: 'acme/demo!1' }).rule, 'registered-write');
 });
 

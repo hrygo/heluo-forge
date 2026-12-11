@@ -22,14 +22,17 @@
 | `src/catalog.mjs` / `src/delegra-client.mjs` / `src/scope.mjs` | Delegra 专家目录客户端、员工作用域过滤与元数据缓存 |
 | `src/preferences.mjs` / `src/selection.mjs` / `src/mentions.mjs` | 基于 `storageDomain` 的个人启停偏好、已选集合与 `@` 候选投影 |
 | `src/dispatch.mjs` / `src/prestep.mjs` / `src/tool.mjs` | 外发任务委派、前置策略校验与工具封装 |
+| `src/native-host.mjs` / `src/policy-adapter.mjs` | DSH 原生轮次与工具适配，以及包裹实际外发的共享 Policy 执行门禁 |
 | `src/digest.mjs` / `src/errors.mjs` | 摘要计算与脱敏错误码定义 |
 | `client.js` / `cordis.patch.yml` | 浏览器设置页与 `@` 候选单 bundle，以及挂载在底座装配门下的随包补丁层 |
 
 ## 专家外发升级要求
 
-- 启用 `dispatchEnabled` 前，宿主须挂载按外发动作、目标和任务内容裁决的 `forgePolicy.decideEgress`，或在程序化装配时传入等效的 `evaluatePolicy`。仅装配内置通用 `policy.decide` 的部署须先接入显式外发策略。
+- DSH `0.2.2-rc.5` 原生路径使用共享 `policy.executeAction`，对已登记的 `expert.dispatch` 和 `expert.followup` 执行身份复核、内容扫描、逐次人工确认和审计；实际出站操作必须在门禁回调内执行。通用 `policy.decide` 不能替代外发授权。
 - 缺少外发策略时，新建任务和追问返回 `403 EXPERT_POLICY_DENIED`，目录与既有任务仍按各自鉴权条件访问。
 - 准入验收须在目标宿主中使用真实策略实现，验证授权后仅创建一次任务、卸载策略后拒绝新的外发（由 [#244](https://github.com/hrygo/heluo-forge/issues/244) 跟踪）。
+
+原生路径从行首 `@` 菜单点选专家，以 DSH `CommandClaim` 接管本次提交，提交时取得绑定任务正文的一次性凭证，再进入主助手轮次。Host 校验真实用户消息、会话、当前 IAM 身份及正文后，允许受限专家工具执行；普通专家名称文本不授予调用权限。附件与未映射的项目范围拒绝发送。当前原生会话归属仅覆盖插件运行期间、员工登录后新建的根会话；恢复的旧会话没有持久化归属证明时拒绝，须新建会话。桌面端、持久化会话归属及真实 Delegra 执行闭环仍待验收。
 
 ## 本地测试与独立制品构建
 

@@ -12,7 +12,7 @@
 import { isAbsolute, sep } from 'node:path';
 
 import { decideAction } from './catalog.mjs';
-import { CATEGORY, classifyAction } from './classify.mjs';
+import { CATEGORY, classifyAction, isExpertEgressAction } from './classify.mjs';
 import { collectPathCandidates } from './path-sources.mjs';
 import { redactPath } from './audit.mjs';
 import { canonicalize, judgeProtectedPath } from './paths.mjs';
@@ -233,11 +233,13 @@ function subjectOf(toolName, action) {
 // 需要的完整性由 `contentDigest`（参数整体摘要）承担。
 const CONTENT_ARG_KEYS = new Set(['title', 'body', 'description', 'content', 'message', 'comment', 'review', 'summary', 'text', 'diff', 'patch']);
 
-function summarizeArguments(args) {
+function summarizeArguments(action, args) {
   if (args === null || typeof args !== 'object' || Array.isArray(args)) return args ?? {};
+  const expertEgress = isExpertEgressAction(action);
   const summary = {};
   for (const [key, value] of Object.entries(args)) {
-    summary[key] = CONTENT_ARG_KEYS.has(key) ? '[content]' : value;
+    const redact = CONTENT_ARG_KEYS.has(key) || (expertEgress && (key === 'taskText' || key === 'reuseRefs'));
+    summary[key] = redact ? '[content]' : value;
   }
   return summary;
 }
@@ -312,6 +314,7 @@ export function createGate({
   decisionCache,
   timeoutMs = DEFAULT_CONFIRMATION_TIMEOUT_MS,
   maxContentBytes,
+  expertContentRules,
   protectedRoots = [],
   storeGuard = { available: false, roots: [] },
 } = {}) {
@@ -337,7 +340,7 @@ export function createGate({
   /** 内容闸：hard 由调用方拒绝；confirm/soft 只回报，是否弹卡由判定流程决定。 */
   function scanContent(action, args, content) {
     try {
-      const scanned = scanPayloads(contentRules, contentPayloads(action, args, content), {
+      const scanned = scanPayloads(isExpertEgressAction(action) ? expertContentRules ?? contentRules : contentRules, contentPayloads(action, args, content), {
         ...(maxContentBytes === undefined ? {} : { maxBytes: maxContentBytes }),
         ...(content.readable ? { observations: observationsFromContent(content.value) } : {}),
       });
@@ -421,6 +424,7 @@ export function createGate({
    * out-of-scope：不读身份、不写审计、不受审计缺口影响。
    */
   function requiresGate(action) {
+    if (isExpertEgressAction(action)) return true;
     // 目录缺失时不能因为"看起来未登记"就放行：映射到了策略动作就交给门禁，由 admit 报 fail closed。
     // admitOnce 里也判一次同样的条件，但那一步是对外的 fail-closed 结论（带错误码），
     // 这里的判定只决定"要不要进门禁"，两处职责不同，不能合并。
@@ -577,7 +581,7 @@ export function createGate({
     const kind = agentKindOf(exec);
     const operationId = exec?.callId === undefined ? undefined : String(exec.callId);
     // 来源不拒绝写入：子代理需要人确认时由主会话代问（见确认段），只有找不到可代问的根才拒。
-    const actor = normalizeActor(await getActor?.(ctx));
+    const actor = normalizeActor(await getActor?.(ctx, action));
     if (actor === undefined) {
       return deny(IDENTITY_COPY(action));
     }
@@ -594,7 +598,7 @@ export function createGate({
         'POLICY_HUMAN_RECORD',
       );
     }
-    if (!registered && rules?.denyUnknownAction === true && category !== CATEGORY.READ) {
+    if (!registered && (isExpertEgressAction(action) || (rules?.denyUnknownAction === true && category !== CATEGORY.READ))) {
       return denyWithEvidence(
         semanticFields(exec, action, target, meta, {
           rule: 'denyUnknownAction',
@@ -623,7 +627,7 @@ export function createGate({
     // 正文只解析一次：流程闸、内容闸与执行摘要必须看同一份快照。
     // 流程闸打开时要读正文（建 PR 正文、评审正文都在 `exec.content`），
     // 因此不能只在内容闸打开时才解析。
-    const scanning = rules?.contentGate === true;
+    const scanning = isExpertEgressAction(action) || rules?.contentGate === true;
     const needsContent = scanning || rules?.enforceProcessRules === true;
     const content = needsContent ? await resolveContent(exec) : undefined;
     const contentDigest = content !== undefined
@@ -721,6 +725,12 @@ export function createGate({
         summary: `受控写 ${action} 的正文命中不可放行的内容风险`,
       }, CONTENT_HARD_COPY(action, scanned.hard), 'POLICY_CONTENT_HARD');
     }
+    if (isExpertEgressAction(action) && scanned?.skipped.length > 0) {
+      return denyWithEvidence({
+        action, target, tool: exec?.name, actor, operationId, decision: 'deny',
+        rule: 'content-incomplete', contentSkipped, truncated: contentTruncated,
+      }, '专家外发内容未完整扫描，本次发送已拒绝。', 'POLICY_CONTENT_INCOMPLETE');
+    }
     // 确认原因按顺序合并：动作确认在前、内容风险在后，客户端据此走分步表单（D25）。
     const reasons = [];
     if (decision.action === 'confirm') reasons.push('action');
@@ -753,7 +763,7 @@ export function createGate({
       const callId = callIdOf(exec);
       // 读不到正文时摘要只是占位串：两次"读不到"会算出同一个键，这样的决定不能复用，
       // 否则确认过的是一次看不见的正文，重试时同样看不见却会被当作同一份内容放行。
-      const cacheable = content === undefined || content.readable !== false;
+      const cacheable = !isExpertEgressAction(action) && (content === undefined || content.readable !== false);
       const key = cacheable
         ? reuseKeyOf({ tool: exec?.name, callId, action, digest, contentDigest })
         : undefined;
@@ -859,7 +869,7 @@ export function createGate({
         policyVersion: undefined,
         agent: { kind },
         summary: `受控写 ${action}（目标 ${target ?? '(未提供)'}）`,
-        params: summarizeArguments(exec?.arguments ?? {}),
+        params: summarizeArguments(action, exec?.arguments ?? {}),
         contentDigest,
         ...(ruleIds === undefined ? {} : { ruleIds }),
         ...(contentSkipped === undefined ? {} : { contentSkipped }),
@@ -976,7 +986,7 @@ export function createGate({
       }
     }
     if (typeof getActor === 'function') {
-      const current = normalizeActor(await getActor(ctx));
+      const current = normalizeActor(await getActor(ctx, entry.action));
       if (current !== entry.actor) return { reason: 'the IAM identity changed after the call was admitted', rule: 'identity-changed' };
     }
     return undefined;
@@ -1006,7 +1016,7 @@ export function createGate({
       && contentDigestOf(exec) !== entry.contentDigest) {
       return 'the content changed after the call was admitted';
     }
-    if (typeof getActor === 'function' && normalizeActor(getActor(undefined)) !== entry.actor) {
+    if (typeof getActor === 'function' && normalizeActor(getActor(undefined, entry.action)) !== entry.actor) {
       return 'the IAM identity changed after the call was admitted';
     }
     entry.used = true;
@@ -1082,7 +1092,7 @@ function businessDecisionOf(result) {
       await settle(entry, { decision: 'error', rule: 'operation-failed' });
       throw error;
     }
-    const current = normalizeActor(await getActor?.(ctx));
+    const current = normalizeActor(await getActor?.(ctx, action));
     if (typeof getActor === 'function' && current !== entry.actor) {
       await settle(entry, { decision: 'error', rule: 'identity-changed' });
       return { kind: 'error', text: '执行后复验发现 IAM 身份已变化，本次动作结果按失败处理。' };

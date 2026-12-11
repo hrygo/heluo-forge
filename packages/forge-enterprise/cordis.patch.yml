@@ -95,6 +95,8 @@
           - { action: 'gitee.review.publish', target: 'pull-request', category: 'review-write' }
           - { action: 'gitee.git.push', target: 'repository', category: 'remote-write' }
           - { action: 'gitee.review.record', target: 'pull-request', category: 'human-record' }
+          - { action: 'expert.dispatch', target: 'expert', category: 'remote-write' }
+          - { action: 'expert.followup', target: 'expert-task', category: 'remote-write' }
         audit:
           sink: memory
           buffer: 1000

@@ -231,10 +231,13 @@ export function createExpertsRoutes(ports) {
           methodNotAllowed(res, 'GET');
           return true;
         }
+        if (url.searchParams.get('previewOnly') === '1' && !ports.isIsolatedMentionsPreviewEnabled?.()) {
+          throw new ExpertsError('EXPERT_MENTIONS_DISABLED', 'Isolated expert mentions preview is disabled');
+        }
         const sessionId = url.searchParams.get('sessionId') ?? '';
         const query = url.searchParams.get('query') ?? '';
         const projection = await ports.listMentions({ sessionId, query });
-        sendJson(res, 200, projection);
+        sendJson(res, 200, { ...projection, dispatchEnabled: ports.isDispatchEnabled?.() === true });
         return true;
       }
 

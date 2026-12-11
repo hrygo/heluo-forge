@@ -102,7 +102,13 @@ export const BUILTIN_ACTIONS = Object.freeze(new Map([
   ['gitee.review.record', entry('gitee.review.record', H, 'pull-request', 'deny', {
     confirmation: 'none',
   })],
+  ['expert.dispatch', entry('expert.dispatch', P, 'expert', 'confirm', { confirmation: 'each' })],
+  ['expert.followup', entry('expert.followup', P, 'expert-task', 'confirm', { confirmation: 'each' })],
 ]));
+
+export function isExpertEgressAction(action) {
+  return action === 'expert.dispatch' || action === 'expert.followup';
+}
 
 /**
  * @param {string} action

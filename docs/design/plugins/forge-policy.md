@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-003 |
 | 文档名称 | 策略与审计详细设计 |
-| 版本 | V0.18.1 |
+| 版本 | V0.19.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-03 |
+| 最后更新 | 2026-12-08 |
 | 门禁 | G2 |
 | 模块状态 | 可用 |
 
@@ -181,7 +181,7 @@ export interface PolicyDecision {
 
 判定按动作类别给出默认决策，再叠加内容与流程规则；规则语义见[判定模型 §5](../policy-model.md)。动作标识与[工程工具契约 §3.1](../../contracts/engineering-tools.md) 的实现映射同源，不另立命名；`issue.create_or_update`、`pr.create_or_update`、`review.ai.publish`、`review.human.record`、`branch.create`、`commit.record`、`issue.close` 不是运行期标识，按这些名称登记不会生效。
 
-下表是随包内置的动作词表与各自默认决策；**补丁层只登记其中六条写动作**，读动作不进目录（未登记即出闸），`git commit` 不进闸。
+下表是随包内置的动作词表与各自默认决策；**补丁层登记其中八条写动作**，读动作不进目录（未登记即出闸），`git commit` 不进闸。专家外发的身份、内容与逐次确认门禁始终生效，不受七条研发规则开关控制；未登记的专家动作始终拒绝。
 
 | 动作 | 类别 | 默认决策 | 确认方式（开关开启后） |
 |---|---|---|---|
@@ -197,11 +197,14 @@ export interface PolicyDecision {
 | `change.clarification.write` | 研发写 | allow | `confirmDopWrite` 开启后弹确认卡片 |
 | `gitee.git.push` | 远端写 | confirm | `confirmPush` 开启后弹确认卡片；关闭时按注册写放行 |
 | `gitee.review.record` | 人工评审留痕 | deny | Agent 不可发起；宿主在人工确认后写入并记录 IAM subject |
+| `expert.dispatch` | 远端写 | confirm | 始终逐次原生确认；目标为专家，扫描任务正文与只读引用 |
+| `expert.followup` | 远端写 | confirm | 始终逐次原生确认；目标为专家任务，绑定原会话、专家、正文与只读引用 |
 | `git commit` | 本地动作 | 出闸 | 无；首行 `[变更号]` 由 `git-message.mjs` 校验 |
 
 登记语义：
 
 - **未登记即出闸**：目录中没有的动作属于本门禁作用域之外，直接放行、不读身份、不写审计（`out-of-scope`）；`denyUnknownAction` 开启后，未登记的**写动作**改为 `unregistered-action` 硬拒绝，未登记的只读动作仍是 `out-of-scope`。
+- **专家外发**：`expert.dispatch` 与 `expert.followup` 是上述目录外语义的例外，未登记始终拒绝；登记后通过当前 IAM `getSession()` 校验活跃身份与有效期，扫描内置及已验签组织内容规则，再由真实会话的 `userQuestions` 逐次确认。内容扫描失败或不完整、硬命中、确认缺失、取消、卸载及身份变化均阻断执行。确认不复用已结清调用的决定。适配器以 `executeAction` 包裹持久化、最终授权复验和真实出站，正文及引用值不写审计；审计只保留摘要。
 - **默认决策不是批准**：`allow` 只表示"不因动作名本身拒绝"，进入身份与审计两段后才真正放行；内容规则（P2）与受保护路径（P3）已接入并逐次判定，HARD 命中不可被确认提升；流程规则待 #417。
 - **内容与流程规则不在本文复制**：内置规则集、阈值与降级语义见[判定模型 §6、§7](../policy-model.md)；分级阈值与误报只能在真实仓库上评估后冻结。
 - **断言现状**：`packages/forge-policy/test/write-register.test.mjs` 断言本表的动作、类别与默认决策同代码词表逐条一致；`packages/forge-policy/test/apply.test.mjs`、`gate-path.test.mjs`、`execution-lifecycle.test.mjs`、`execution-audit.test.mjs` 覆盖判定、一次性收据、执行前复验与审计字段。

@@ -303,6 +303,8 @@ export function scanPayloads(rules, payloads, options = {}) {
  * 目录之外的动作（不该走到这里）退回全局白名单，宁可多扫也不要漏扫。
  */
 export const CONTENT_FIELDS = Object.freeze({
+  'expert.dispatch': Object.freeze(['taskText', 'reuseRefs[]']),
+  'expert.followup': Object.freeze(['taskText', 'reuseRefs[]']),
   'gitee.issue.write': Object.freeze(['title', 'body']),
   'gitee.pr.write': Object.freeze(['title', 'body']),
   'gitee.review.publish': Object.freeze(['body', 'comment']),

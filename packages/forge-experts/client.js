@@ -272,10 +272,11 @@ window.__ModuleLoader__.load({
       return { ok: response.ok, status: response.status, body: await readJson(response) };
     }
 
-    async function fetchMentions({ sessionId, query = '' }) {
+    async function fetchMentions({ sessionId, query = '', previewOnly = false, signal }) {
       const params = new URLSearchParams({ sessionId });
       if (query.trim()) params.set('query', query.trim());
-      const response = await fetch(`${API_BASE}/mentions?${params.toString()}`);
+      if (previewOnly) params.set('previewOnly', '1');
+      const response = await fetch(`${API_BASE}/mentions?${params.toString()}`, signal ? { signal } : undefined);
       return { ok: response.ok, status: response.status, body: await readJson(response) };
     }
 
@@ -2743,6 +2744,223 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function mountNativeMentionsPreview(ctx) {
+      const entries = new Map();
+      const listeners = new Set();
+      let generation = 0;
+      let connected = true;
+      let disposed = false;
+      const publish = () => { for (const listener of listeners) listener(); };
+      const scope = createScopeTracker(() => {
+        generation += 1;
+        entries.clear();
+        publish();
+      });
+      const isCurrent = (entry) => !disposed && entries.get(entry.sessionId) === entry
+        && entry.generation === generation;
+      const finalize = (payload) => {
+        const entry = entries.get(payload?.sessionId);
+        if (!entry || !isCurrent(entry) || payload.scopeEpoch !== entry.scopeEpoch
+          || !entry.draftRecoveryId || payload.draftRecoveryId !== entry.draftRecoveryId) return;
+        entry.status = payload.status;
+        entry.recoverable = payload.preserveDraft === true && payload.status !== 'acceptance_unknown';
+        entry.notice = payload.notice ?? (entry.recoverable
+          ? '主助手未完成专家委派，原任务草稿可取回后重新选择专家。'
+          : payload.status === 'acceptance_unknown' ? ERROR_NOTICE.EXPERT_ACCEPTANCE_UNKNOWN : '专家委派已提交，请查看任务卡。');
+        entry.settled = payload.status !== 'acceptance_unknown';
+        publish();
+      };
+      const reconciler = createReconcileTrigger();
+      const closeStream = openEventStream((payload) => {
+        if (payload.type === 'ready') {
+          const hostInstanceId = normalizeCardId(payload.hostInstanceId);
+          if (hostInstanceId && hostInstanceId === scope.hostInstanceId && payload.scopeEpoch < scope.epoch) return;
+          connected = true;
+          scope.update(payload.scopeEpoch, { hostInstanceId });
+          reconciler.trigger();
+          if (entries.size > 0) {
+            const pollGeneration = generation;
+            fetchRecentFinalizedTurns().then((result) => {
+              if (disposed || pollGeneration !== generation || !result.ok || result.body?.scopeEpoch !== scope.epoch) return;
+              for (const item of result.body.items ?? []) finalize(item);
+            }).catch(() => {});
+          }
+        } else if (payload.type === 'scope-changed') {
+          scope.update(payload.scopeEpoch, { scopeChanged: true });
+        } else if (payload.type === 'turn-finalized') {
+          finalize(payload);
+        } else if (payload.type === 'task-reconciled') {
+          notifyTaskReconciled(payload);
+        } else if (payload.type === 'mentions-invalidated' || payload.type === 'preference-updated'
+          || payload.type === 'catalog-invalidated') {
+          generation += 1;
+          for (const entry of entries.values()) entry.generation = generation;
+        }
+      }, () => { connected = false; });
+      ctx.inject?.(['inputTriggers'], (triggerCtx) => {
+        const triggers = triggerCtx.get('inputTriggers');
+        const selections = new WeakMap();
+        triggerCtx.effect(() => triggers.registerSource({
+          name: '专家智能体',
+          trigger: '@',
+          async candidates({ sessionId }, { query, quoted, position, signal }) {
+            if (!sessionId || quoted || disposed || !connected) return [];
+            const candidateGeneration = generation;
+            const result = await fetchMentions({ sessionId, query, previewOnly: true, signal });
+            if (!result.ok || signal?.aborted || disposed || !connected || candidateGeneration !== generation) return [];
+            if (result.body?.dispatchEnabled === true && position === 'inline') return [];
+            if (result.body?.dispatchEnabled === true && scope.update(result.body.scopeEpoch)) return [];
+            return (result.body?.candidates ?? []).map((item) => {
+              const candidate = {
+                name: item.expertId,
+                label: item.disambiguation ? `${item.displayName} · ${item.disambiguation}` : item.displayName,
+                ...(item.responsibility ? { description: item.responsibility } : {}),
+              };
+              if (result.body?.dispatchEnabled === true) {
+                selections.set(candidate, {
+                  expertId: item.expertId, sessionId,
+                  scopeEpoch: item.scopeEpoch ?? result.body.scopeEpoch,
+                  viewVersion: item.viewVersion ?? result.body.viewVersion,
+                  generation,
+                });
+              }
+              return candidate;
+            });
+          },
+          onPick({ candidate, session, position } = {}) {
+            const label = candidate?.label || candidate?.name;
+            const selection = candidate && selections.get(candidate);
+            if (selection) {
+              if (disposed || !connected || selection.generation !== generation
+                || position !== 'leading' || session?.sessionId !== selection.sessionId) return undefined;
+              return {
+                claim: {
+                  name: 'forge-experts',
+                  token: `@${selection.expertId} `,
+                  hint: '输入交给专家的任务',
+                  async submit(taskText, actx, attachments = []) {
+                    if (attachments.length > 0) throw new Error('Expert attachments are not supported; remove attachments before sending');
+                    if (typeof taskText !== 'string' || !taskText.trim()) throw new Error('请输入交给专家的任务');
+                    const sessions = actx?.get?.('sessions');
+                    const assertSession = () => {
+                      if (disposed || !connected || selection.generation !== generation
+                        || sessions?.scopeOf?.(actx) !== selection.sessionId) throw new Error(ERROR_NOTICE.EXPERT_SELECTION_INVALID);
+                    };
+                    assertSession();
+                    const conversation = actx?.get?.('conversation');
+                    if (typeof conversation?.send !== 'function') throw new Error('DSH 会话发送服务不可用，任务尚未发送');
+                    if (entries.get(selection.sessionId)?.settled === false) throw new Error(ERROR_NOTICE.EXPERT_ACCEPTANCE_UNKNOWN);
+                    if (!entries.has(selection.sessionId) && entries.size >= 32) throw new Error(ERROR_NOTICE.EXPERT_RATE_LIMITED);
+                    const entry = { sessionId: selection.sessionId, expertId: selection.expertId,
+                      scopeEpoch: selection.scopeEpoch, generation, taskText, actx, settled: false,
+                      status: 'preparing', notice: '正在确认专家与任务，尚未发送。', recoverable: false };
+                    entries.set(selection.sessionId, entry);
+                    publish();
+                    let prepared;
+                    try {
+                      prepared = await postSelectionPrepare({ expertId: selection.expertId,
+                        sessionId: selection.sessionId, scopeEpoch: selection.scopeEpoch,
+                        viewVersion: selection.viewVersion, taskText });
+                      assertSession();
+                      if (!isCurrent(entry)) throw new Error(ERROR_NOTICE.EXPERT_SELECTION_INVALID);
+                      if (!prepared.ok) throw new Error(resultNotice(prepared));
+                      if (!/^[a-f0-9]{48}$/u.test(prepared.body?.selectionToken ?? '')
+                        || prepared.body?.sessionId !== selection.sessionId
+                        || prepared.body?.expertId !== selection.expertId
+                        || prepared.body?.scopeEpoch !== selection.scopeEpoch) throw new Error(ERROR_NOTICE.EXPERT_SELECTION_INVALID);
+                    } catch (error) {
+                      if (isCurrent(entry)) {
+                        entry.settled = true;
+                        entry.status = 'failed';
+                        entry.notice = error.message;
+                        publish();
+                      }
+                      throw error;
+                    }
+                    entry.draftRecoveryId = prepared.body.draftRecoveryId;
+                    entry.status = 'submitting';
+                    entry.notice = '正在提交主助手，等待会话受理。';
+                    publish();
+                    try {
+                      await conversation.send(`<forge-experts-selection token="${prepared.body.selectionToken}">\n${taskText}`);
+                    } catch (error) {
+                      if (isCurrent(entry) && !entry.settled) {
+                        entry.status = 'acceptance_unknown';
+                        entry.notice = ERROR_NOTICE.EXPERT_ACCEPTANCE_UNKNOWN;
+                        publish();
+                      }
+                      throw new Error(ERROR_NOTICE.EXPERT_ACCEPTANCE_UNKNOWN, { cause: error });
+                    }
+                    if (isCurrent(entry) && entry.status === 'submitting') {
+                      entry.status = 'awaiting';
+                      entry.notice = '主助手已受理，等待专家委派；尚未确认云端任务完成。';
+                      publish();
+                    }
+                    return { kind: 'success' };
+                  },
+                },
+              };
+            }
+            return typeof label === 'string' && label ? { text: `@${label} ` } : undefined;
+          },
+        }));
+      });
+      return {
+        rows(sessionId) { const entry = entries.get(sessionId); return entry ? [entry] : []; },
+        subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+        recover(entry) {
+          if (!isCurrent(entry) || !entry.recoverable) return;
+          const sessions = entry.actx?.get?.('sessions');
+          if (sessions?.scopeOf?.(entry.actx) !== entry.sessionId) return;
+          const binding = sessions.binding?.(entry.sessionId);
+          const conversation = entry.actx.get('conversation');
+          if (!binding || typeof conversation?.input?.requestDraftInitialization !== 'function') return;
+          const result = conversation.input.requestDraftInitialization(binding, { prompt: entry.taskText, whenDraftExists: 'append' });
+          if (result === 'applied') {
+            entry.recoverable = false;
+            entry.notice = '原任务已追加至草稿，请重新选择专家后发送。';
+            publish();
+          }
+        },
+        dispose() {
+          disposed = true;
+          entries.clear();
+          closeStream();
+          reconciler.dispose();
+          publish();
+          listeners.clear();
+        },
+      };
+    }
+
+    function NativeSubmissionDock(props, runtime) {
+      const sessionId = typeof props.useSession === 'function'
+        ? props.useSession((snapshot) => snapshot.sessionId) : props.sessionId;
+      const [, setRevision] = React.useState(0);
+      React.useEffect(() => runtime.subscribe(() => setRevision((revision) => revision + 1)), [runtime]);
+      const entries = runtime.rows(sessionId);
+      if (entries.length === 0) return null;
+      return h('div', { 'data-testid': 'fexp-native-status', role: 'status' }, ...entries.map((entry) => h('div', {
+        key: entry.sessionId, 'data-request-status': entry.status,
+      }, h('span', null, entry.notice), entry.recoverable ? h('button', {
+        type: 'button', 'data-testid': 'fexp-native-recover', onClick: () => runtime.recover(entry),
+      }, '取回任务草稿') : null)));
+    }
+
+    function NativeExpertToolCard(props = {}) {
+      if (props.phase !== 'result') return h('div', { role: 'status' }, '主助手正在请求专家委派…');
+      if (props.block?.isError) return h('div', { role: 'status' }, '专家请求未获确认，请查看会话请求状态。');
+      let task = null;
+      for (const part of props.block?.content ?? []) {
+        if (part.type !== 'text') continue;
+        try { task = JSON.parse(part.text); } catch { continue; }
+        if (task && typeof task === 'object' && (normalizeCardId(task.taskId) || normalizeCardId(task.requestId))) break;
+        task = null;
+      }
+      return task ? h(ExpertTaskStatusCard, { initialTask: task })
+        : h('div', { role: 'status' }, '专家请求已返回，未提供可查询的任务号。');
+    }
+
     function mountIsolatedMentionsSource(ctx) {
       return mountMentionsSource(ctx, { enableSelectionBinding: false });
     }
@@ -2766,6 +2984,9 @@ window.__ModuleLoader__.load({
       ExpertSessionPicker,
       apply(ctx, options = {}) {
         const disposers = [];
+        const nativeRuntime = options?.isolatedMentionsPreview !== true && options?.dispatchEnabled !== true
+          ? mountNativeMentionsPreview(ctx) : null;
+        if (nativeRuntime) disposers.push(() => nativeRuntime.dispose());
         const streamState = { ready: false };
         if (ctx && typeof ctx === 'object') ctxStreamStates.set(ctx, streamState);
         if (ctx.slots && typeof ctx.slots.inject === 'function') {
@@ -2781,13 +3002,25 @@ window.__ModuleLoader__.load({
           if (typeof disposeSection === 'function') disposers.push(disposeSection);
 
           // 异步任务状态与恢复卡片（#247）：按 §9.2 即使停用新委派也保持存量任务权威回查、对账与取消可用。
-          const disposeTaskCard = ctx.slots.inject('chat.taskCard', () => ctx.slots.register({
-            name: 'chat.taskCard',
-            id: 'forge-experts-task-card',
-            order: 25,
-            label: () => '专家任务状态',
-          }, ExpertTaskStatusCard));
-          if (typeof disposeTaskCard === 'function') disposers.push(disposeTaskCard);
+          for (const [key, id] of [
+            ['forge_experts.delegate', 'forge-experts-task-card'],
+            ['forge_experts_delegate', 'forge-experts-native-task-card'],
+          ]) {
+            const disposeTaskCard = ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+              name: 'tool.call.toolview',
+              key,
+              id,
+              order: 25,
+              label: () => '专家任务状态',
+            }, NativeExpertToolCard));
+            if (typeof disposeTaskCard === 'function') disposers.push(disposeTaskCard);
+          }
+          if (nativeRuntime) {
+            const disposeDock = ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+              name: 'conversation.composer.dock', id: 'forge-experts-native-status', order: 25,
+            }, (props = {}) => NativeSubmissionDock(props, nativeRuntime)));
+            if (typeof disposeDock === 'function') disposers.push(disposeDock);
+          }
 
           // 新建会话非阻塞专家选择器（§3.7）：仅在隔离预览或生产委派启用时注册到模型选择器左侧。
           if (pickerEnabled) {
@@ -2807,7 +3040,7 @@ window.__ModuleLoader__.load({
         } else if (options?.dispatchEnabled === true) {
           disposers.push(mountProductionMentionsSource(ctx));
         } else {
-          disposers.push(mountTaskReconcileStream());
+          if (!nativeRuntime) disposers.push(mountTaskReconcileStream());
         }
         // Cordis collects cleanup through `ctx.effect`; it never emits a
         // `dispose` event, so registering one leaks every slot subscription.
