@@ -99,15 +99,13 @@
   @media (prefers-reduced-motion: reduce) {
     #update-fill { transition: none; }
     #update-progress[indeterminate] #update-fill { animation: none; width: 100%; opacity: 0.45; }
+    .shimmer-bar { animation: none; }
+    .progress-step, .more summary::before, .btn { transition: none; }
   }
   /* One line whatever it says, so that a report never moves the page it arrives in. */
   #update-progress-detail {
     margin: 0; overflow: hidden; font-size: 13px; color: var(--muted);
     font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .shimmer-bar { animation: none; }
-    .progress-step, .more summary::before, .btn { transition: none; }
   }
   [hidden] { display: none !important; }
   .progress {

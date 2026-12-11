@@ -125,13 +125,20 @@ export function createWorkspaceController({ electron, options, context, log, now
   }
 
   /** Observe the first workspace page even if a late status-page event settles Electron's load promise. */
-  function loadWorkspacePage(launch, afterLoad) {
+  function loadWorkspacePage(launch, afterLoad, onSettled) {
     const { webContents } = context.ui.content;
     const isWorkspace = (url) => classifyTarget(url, { origin: launch.origin }) === 'load';
     // A renderer ending during this load rejects the load as well; its handler owns recovery.
     const crashSeq = context.ui.rendererGoneSeq;
     let observing = true;
+    let settled = false;
     let responseCode = null;
+
+    function settle() {
+      if (settled) return;
+      settled = true;
+      onSettled?.();
+    }
 
     function stopObserving() {
       if (!observing) return false;
@@ -140,6 +147,9 @@ export function createWorkspaceController({ electron, options, context, log, now
       webContents.removeListener('did-finish-load', loaded);
       webContents.removeListener('did-fail-load', navigationFailed);
       webContents.removeListener('destroyed', stopObserving);
+      // Every observed end of this load settles it once: the reload lock held by
+      // the caller is released here, on whichever path ended the observation.
+      settle();
       return true;
     }
 
@@ -149,6 +159,9 @@ export function createWorkspaceController({ electron, options, context, log, now
 
     function loaded() {
       if (responseCode === null || !isWorkspace(webContents.getURL()) || !stopObserving() || context.lifecycle.quitting) return;
+      // The reload lock is held until this page has loaded, not until the load
+      // was merely started: `stopObserving` above settles it, so a second ending
+      // during the load cannot queue another reload behind the first.
       timing.stage('loadMs', pageLoadStart);
       // Chromium can finish loading an HTTP error document on the same origin.
       if (responseCode < 200 || responseCode >= 300) {
@@ -161,8 +174,18 @@ export function createWorkspaceController({ electron, options, context, log, now
       afterLoad();
     }
 
+    const setTimer = options.setTimer ?? setTimeout;
+    const clearTimer = options.clearTimer ?? clearTimeout;
+
     function failed(error) {
       if (typeof error?.url === 'string' && !isWorkspace(error.url)) return;
+      // A load superseded mid-flight (a status page or a forced update took the
+      // view) rejects as ERR_ABORTED: the superseding flow owns what is next,
+      // so this is not a load failure and never escalates to a fatal exit.
+      if (error?.code === 'ERR_ABORTED') {
+        stopObserving();
+        return;
+      }
       if (!stopObserving() || context.lifecycle.quitting) return;
       // A crash already ended this load (or is about to be reported by its own event):
       // the renderer health path reloads or falls back; this is not a fatal start.
@@ -172,18 +195,23 @@ export function createWorkspaceController({ electron, options, context, log, now
       // Electron's error can carry the launch address: only its code is safe to repeat.
       log.warn('workspace.load-failed', { code: error?.code ?? null, runtime: failure?.code ?? null });
       const code = failure?.code ?? 'EXITED';
-      timing.tell(code);
       // Electron's error message can contain the full launch URL. Only the runtime's message is safe to record.
       if (failure?.code === 'EXITED' || WORKSPACE_CONNECTION_FAILURES.has(error?.code)) {
+        timing.tell(code);
         void handleWorkspaceStartFailure({ code, message: failure?.message }, true);
       } else {
-        // Chromium rejects a load just before a renderer crash is reported. Give that
-        // event one turn to arrive; if it does, its handler decides what happens next.
+        // Chromium rejects a load just before a renderer crash is reported, and
+        // that report travels over cross-process IPC: it can land several turns
+        // later. Wait a bounded window for it; if it arrives, its handler decides
+        // what happens next. Only then is a fatal start reported, with the timing
+        // told at that point, not before.
         const seqAtFailure = context.ui.rendererGoneSeq;
-        setImmediate(() => {
+        const timer = setTimer(() => {
           if (context.lifecycle.quitting || context.ui.rendererGoneSeq !== seqAtFailure) return;
+          timing.tell(code);
           void bridge.report({ code });
-        });
+        }, options.rendererCrashArrivalWaitMs ?? 250);
+        timer?.unref?.();
       }
     }
 
@@ -456,11 +484,18 @@ export function createWorkspaceController({ electron, options, context, log, now
         log.info('workspace.reload', { origin, manual });
         bridge.enterWorkspace(origin);
         bridge.workspaceLeft();
+        // The lock stays until the page has loaded (`settle` below), so a second
+        // ending during this load cannot queue another reload. The first-start
+        // completion steps (profile confirmation, login env refresh) run here
+        // too: a crash during the first load recovers through this path, and
+        // skipping them would leave the first start unconfirmed.
         loadWorkspacePage({ origin, href: target }, () => {
+          bridge.confirmProfileStart();
           bridge.workspacePageLoaded();
           bridge.updatePresentation();
           bridge.schedulePeriodicUpdateCheck();
-        });
+          environment.scheduleLoginEnvRefresh();
+        }, () => { context.workspace.reloading = false; });
         return true;
       }
       log.info('workspace.reload-restart', { phase: snapshot?.phase ?? null, manual });

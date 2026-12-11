@@ -112,9 +112,21 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.content?.webContents.focus();
   }
 
+  /**
+   * The pending workspace-recovery state, cleared when the window changes what
+   * it shows. Lives in `openWindow` scope; this hook is its only cleaner outside
+   * a renderer ending. A reload-workspace status page KEEPS `recoveryUrl` (it is
+   * the user's reload target, reachable only through the validated in-page
+   * signal); every other status page drops it, along with any prompt a previous
+   * page left behind. The forced-crash claim and an open prompt are always
+   * dropped: their page is gone.
+   */
+  let clearPendingRecovery = () => {};
+
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
   function showStatus(query, diagnosisTarget = null) {
     if (context.lifecycle.quitting) return;
+    clearPendingRecovery(query?.action !== 'reload-workspace');
     context.ui.workspaceLoaded = false;
     context.update.updateNotice?.hide();
     void iamLogin.cancel();
@@ -370,6 +382,24 @@ export function createWindowController({ electron, options, context, log, now, r
     let unresponsivePrompt = null;
     let pendingUnresponsivePrompt = false;
 
+    // Wired below once the reload helpers exist: a state change (status page or
+    // workspace entry) drops everything a previous page left pending.
+    clearPendingRecovery = (dropRecoveryUrl) => {
+      if (reloadTimer !== null) {
+        clearTimer(reloadTimer);
+        reloadTimer = null;
+      }
+      crashForReload = false;
+      if (crashForReloadTimer !== null) {
+        clearTimer(crashForReloadTimer);
+        crashForReloadTimer = null;
+      }
+      unresponsivePrompt = null;
+      pendingUnresponsivePrompt = false;
+      context.ui.recoveryPending = false;
+      if (dropRecoveryUrl) context.ui.recoveryUrl = null;
+    };
+
     /** The address the workspace page was on, only when it belongs to the trusted origin. */
     function workspaceRecoveryUrl() {
       const url = workspace.getURL?.() ?? '';
@@ -513,12 +543,31 @@ export function createWindowController({ electron, options, context, log, now, r
         log.info('renderer.unresponsive-reload');
         // A hung renderer does not process the next navigation. Crash it first, so
         // the reload this asks for can start a live renderer; the ending is then
-        // replaced at once by the handler above. If no ending follows, the flag expires.
+        // replaced at once by the handler above. If no ending follows within the
+        // wait, the ask must not be dropped silently: fall back to a plain page
+        // reload and re-arm the unresponsive wait, so the page is never left hung
+        // with no prompt and no watchdog.
         if (typeof workspace.forcefullyCrashRenderer === 'function') {
           crashForReload = true;
+          if (crashForReloadTimer !== null) clearTimer(crashForReloadTimer);
           crashForReloadTimer = setTimer(() => {
+            const wasClaimed = crashForReload;
             crashForReload = false;
             crashForReloadTimer = null;
+            if (!wasClaimed || context.lifecycle.quitting || context.ui.onStatusPage
+                || !context.ui.workspaceLoaded || window.isDestroyed()) return;
+            if (context.firstRun.retrying || context.update.updateOperation || context.update.updateStopPending) {
+              log.warn('renderer.unresponsive-reload-skipped', {
+                cause: context.firstRun.retrying ? 'workspace-starting' : 'update',
+              });
+              return;
+            }
+            log.warn('renderer.unresponsive-reload-timeout');
+            void bridge.reloadWorkspacePage({ href: context.ui.recoveryUrl ?? workspaceRecoveryUrl(), manual: true })
+              .then((reloaded) => {
+                if (reloaded === false) workspaceHealth.waitAgain();
+              })
+              .catch(() => workspaceHealth.waitAgain());
           }, options.rendererForcedCrashWaitMs ?? 5_000);
           crashForReloadTimer?.unref?.();
           try {
@@ -700,6 +749,8 @@ export function createWindowController({ electron, options, context, log, now, r
       unresponsivePrompt = null;
       pendingUnresponsivePrompt = false;
       context.ui.recoveryPending = false;
+      // The deferred address may carry the launch token; a closed window keeps nothing.
+      context.ui.recoveryUrl = null;
       workspaceHealth.dispose();
       statusHealth.dispose();
       context.update.updateNotice?.close();
@@ -738,6 +789,8 @@ export function createWindowController({ electron, options, context, log, now, r
 
   /** The workspace is served: the view trusts its origin and is no longer on the status page. */
   function enterWorkspace(origin) {
+    // A healthy entry supersedes any prompt a previous page left pending.
+    clearPendingRecovery(true);
     context.ui.trustedOrigin = origin;
     context.ui.onStatusPage = false;
     context.ui.statusAction = null;
@@ -764,8 +817,13 @@ export function createWindowController({ electron, options, context, log, now, r
     if (!context.ui.recoveryPending || context.lifecycle.quitting
         || context.update.updateOperation || context.update.updateStopPending) return;
     context.ui.recoveryPending = false;
-    // An update page owns the window; its own flow decides what comes next.
-    if (context.ui.onStatusPage) return;
+    // An update page owns the window; its own flow decides what comes next, and
+    // the deferred address (which may carry the launch token) is dropped with it.
+    if (context.ui.onStatusPage) {
+      context.ui.recoveryPending = false;
+      context.ui.recoveryUrl = null;
+      return;
+    }
     log.info('renderer.recovery-resumed');
     void bridge.reloadWorkspacePage({ href: context.ui.recoveryUrl, manual: true });
   }
