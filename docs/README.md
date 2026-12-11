@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-001 |
 | 文档名称 | 文档总览 |
-| 版本 | V1.60.2 |
+| 版本 | V1.60.3 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
@@ -66,12 +66,12 @@
 |---|---|
 | IAM 接入 | `resource` 支持、claims、client 注册、TTL、撤销 |
 | [AI 网关契约](contracts/gateway-contract.md) | 个人访问凭据协同、客户端 `baseUrl`、端点、SSE 与错误语义。各端点发送的字段见 [AI 网关请求头契约](contracts/gateway-request-headers.md) |
-| 银河麒麟验证 | 内核、沙箱、原生模块、浏览器 |
+| 银河麒麟验证 | 内核、沙箱、原生模块、桌面壳 |
 | DevOps CLI 接入 | 系统变更查询契约；澄清/进展受控写的范围、C3 分类及版本/回查待批待验；CLI 不足时另评替代形态 |
 | Gitee CLI 接入 | CLI/双端产物、查询清单、JSON/凭据；常规研发/评审写范围、C3 分类、可信来源及回查待批待验 |
 | 策略与审计 | 规则、`$DSH_HOME` 硬拒绝、客户数据外发确认（C3）、决策 schema、保留期 |
 | 分发与市场 | registry、index、通道、回滚 |
-| 终端打包 | Windows NSIS 安装包、macOS DMG、麒麟 deb/`systemd --user` 与启动脚本 |
+| 终端打包 | Windows NSIS 安装包、macOS DMG、麒麟 deb 与 `systemd --user` 自启动 |
 | 试点推广 | 分批计划、指标采集、支持渠道、退出条件，人数与范围见[需求基线](requirements/requirements-baseline.md#2-范围边界唯一真源) |
 
 IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[客户端认证契约](contracts/iam-client-auth-isolated.md)和[消费隔离契约](contracts/iam-consumer-isolated.md)。终端凭据预置与计划续期的验证范围见[IAM 验证记录](design/verification/forge-iam.md)。历史离线验收见[机密客户端实施记录](plans/2026-11-02-iam-confidential-isolated.md)及[消费隔离实施记录](plans/2026-11-02-iam-consumer-isolated.md)。

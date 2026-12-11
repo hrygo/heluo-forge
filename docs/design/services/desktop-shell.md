@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.7.1 |
+| 版本 | V0.7.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -23,7 +23,7 @@
 
 ## 1. 结论
 
-桌面壳是自有的 Electron 应用。主窗口加载本机 `dsh --profile heluo-desktop`，应用在系统支持时驻留托盘。壳独占 `heluo-desktop` profile，与终端 CLI 共用 `$DSH_HOME` 下的 DSH 工作会话。profile 设置和企业 IAM 授权按运行形态独立保存。壳调用官方 DSH 运行时，管理 dsh 子进程、窗口导航与权限、首启资产装载、企业登录、退出、窗口外观及应用内更新，并把做过的事按时间写进应用数据目录下的事件日志。判断逻辑位于可离线测试的模块，装配层通过注入 Electron 接口接受测试。
+桌面壳是自有的 Electron 应用。主窗口加载本机 `dsh --profile heluo-desktop`，应用在系统支持时驻留托盘。在 profile 上，壳只创建、安装、启动并读写 `heluo-desktop`：profile 设置和企业 IAM 授权独立保存，DSH 工作会话保存在 `$DSH_HOME` 顶层。其他 profile 不读不写。壳调用官方 DSH 运行时，管理 dsh 子进程、窗口导航与权限、首启资产装载、企业登录、退出、窗口外观及应用内更新，并把做过的事按时间写进应用数据目录下的事件日志。判断逻辑位于可离线测试的模块，装配层通过注入 Electron 接口接受测试。
 
 应用随包携带上游的内置运行时：独立 Node.js、pnpm、CPython 与 Office 创作库组成的一份可搬迁载荷。壳对它只做一件事——把它的位置交给 `heluo-desktop` profile；读取、安装与运行都由上游自己的工具完成，企业底座的补丁层只是让上游 `web` 模板里的那两行对这个 profile 生效。
 
@@ -36,8 +36,8 @@
 **目标**
 
 - 自有壳以「小原 Work」呈现窗口、托盘和启动状态，内嵌锁定版 dsh 运行时。
-- 壳独占 `heluo-desktop` profile，与终端 CLI 共用 `$DSH_HOME` 下的 DSH 工作会话。profile 设置和企业 IAM 授权均按运行形态独立保存。
-- web 服务只绑定 `127.0.0.1` 的固定端口 30810，窗口的源跨启动不变；该端口不是终端 `dsh web` 的默认端口 3080，两者可同时运行。工作区只加载本机服务，企业认证在壳控制的独立视图完成。
+- 壳只读写 `heluo-desktop` profile：profile 设置和企业 IAM 授权独立保存，DSH 工作会话保存在 `$DSH_HOME` 顶层。
+- web 服务只绑定 `127.0.0.1` 的固定端口 30810，窗口的源跨启动不变。工作区只加载本机服务，企业认证在壳控制的独立视图完成。
 - 首启校验并装载工作台所需的企业资产。可选小原AI助手的安装结果独立记录。
 - 随包携带内置运行时并交出其位置：员工机器上没有 Node.js 或 Python 时，Office 创作技能与工作区依赖查询照常可用。
 - 内嵌运行时以一个归档文件随包：安装器逐文件写入的数量不随运行时闭包的文件数增长，只与必须落盘的那部分有关。
@@ -52,7 +52,7 @@
 - 不签名、不公证。
 - 企业底座、研发套件与 IAM 凭据由仓库安装器装配。底座核验成功后，壳使用内嵌 DSH 离线安装首启附带插件，工作台所需配置完成后写入首启标记。Windows 交付登记的 `@heluo/forge-plugin-xiaoyuan` 随首启装入 `heluo-desktop`，首次安装保持关闭。
 - 不向 `heluo-desktop` profile 写入 `cordis.patch.yml` 或企业 npm 源 / 索引 preset。是否需要，待计划 P0 第 6 项结论后确定（见 §12）。
-- 不安装、不改动终端的 `web` profile：终端形态的企业插件由员工包内的启动器安装，壳的首启只作用于 `heluo-desktop`。
+- 不安装、不改动、不清理 `heluo-desktop` 之外的 profile。产品只以桌面应用发布（[ADR-38](../../architecture/platform-architecture.md#14-架构决策记录)）；本机 Web 版退役前留在机器上的 `web` profile 及其命令行登记不在壳的范围内。
 
 ## 3. 需求与依赖
 
@@ -80,7 +80,7 @@
 | 运行位置 | 用户本机；子进程为本机 `dsh --profile heluo-desktop` |
 | 目标运行时 | Electron 44.7.0（自承载 Node）+ 锁定版 dsh + 随包 pnpm，dsh 自应用归档 `app.asar` 加载；另随包携带供 agent 使用的内置运行时，它不参与壳自身的运行 |
 | 使用的 seam | dsh 命令行与 stdout 的 launch URL 行；dsh 公开导出的 `runCli({ packageManager })`，包操作所用的 pnpm 由壳指定为载荷的 Node 运行载荷的 `bin/pnpm.mjs`；安装器模块（`runInit` 入口与 `CAPABILITIES` 能力清单，壳带 `--pnpm-from-host`、`--reinstall-on-store-mismatch` 与 `--pnpm-store` 调用）与 `scriptExec`（壳以应用二进制为 Node 运行插件自带的 CLI）；环境变量 `DSH_PRIMARY_RUNTIME`，上游的工具行按它读取内置运行时的位置 |
-| 不修改的核心 | DSH 运行时、`heluo-desktop` 之外的一切 profile（含终端的 `web`）、上游 `apps/desktop` |
+| 不修改的核心 | DSH 运行时、`heluo-desktop` 之外的一切 profile（含上游预设的 `web`）、上游 `apps/desktop` |
 
 每个模块是一份状态的唯一可写所有者，模块之间不互相 import；装配层只装配，跨模块只经参数与回调传递。装配层指 `src/shell.mjs` 与 `src/shell/` 下的控制器：壳内的状态集中在 `context.mjs`，按唯一写入者分组，控制器可以读任何一组，但只写自己的一组，要改另一组的值时经 `bridge` 请所有者动手。控制器只接收注入的 Electron 接口与共享依赖，不引入 `electron`，离线以替身驱动。
 
@@ -108,7 +108,7 @@
 | `src/update-notice-view.mjs`、`resources/update.html` | 右上角本地浮层、独立沙箱、固定操作信号与焦点处理；下载进度的原位告知（只传数字）与更新摘要的纯文本列表 | 下载、停止工作台与安装权限 |
 | `src/shell.mjs` | 装配根：单实例锁、应用事件的接线与启动编排；把共享依赖（Electron 接口、状态、日志、登录服务、环境、耗时记录）交给 `src/shell/` 下的控制器，并让它们经 `bridge` 彼此可达 | 持有或写入状态、业务判断 |
 | `src/shell/context.mjs` | 壳的状态容器：按唯一写入者分组的初始值 | 任何判定；状态的改写（各控制器只写自己的一组） |
-| `src/shell/lifecycle-controller.mjs` | 退出与致命失败：`quit`（先等首启安装、没人读的 profile 核对与命令行修复，最后停 web profile）、`report`、更新交接后的退出；`quitting` 的唯一写入者 | 状态页内的失败呈现、更新策略 |
+| `src/shell/lifecycle-controller.mjs` | 退出与致命失败：`quit`（先等首启安装、没人读的 profile 核对与命令行修复，最后停 `heluo-desktop` 的本机服务）、`report`、更新交接后的退出；`quitting` 的唯一写入者 | 状态页内的失败呈现、更新策略 |
 | `src/shell/first-run-controller.mjs` | 首启与停住后的恢复：员工包校验与安装、首启标记、命令行工具的登记、核对与修复，重试首启、重试工作台与重置桌面配置 | 安装细节（委托安装器）；工作台进程 |
 | `src/shell/workspace-controller.mjs` | 工作台的启动与停止：profile 核对（每次启动一份，与更新答案并行）、运行时的创建、停止与有界等待、启动失败后的原地重试、首个工作台页面的加载 | 更新策略、首启 |
 | `src/shell/window-controller.mjs` | 主窗口与内容视图：开窗、状态页与失败呈现、自愈信号的受理、导航、外链与权限处理器、尺寸与全屏跟随、焦点，以及更新浮层的快捷键入口 | 更新策略；凭据 |
@@ -126,8 +126,8 @@
 | 配置项 | 类型 | 默认值 | 必填 | 说明 |
 |---|---|---|---|---|
 | `bindHost` | string | `127.0.0.1` | 否 | 白名单只有这一个值；其他取值在装配前拒绝 |
-| `profile` | string | `heluo-desktop` | 否 | 固定；壳独占的自定义 profile 名，不与终端的 `web`、官方 Desktop 的 `desktop` 同名 |
-| `port` | 整数 | `30810` | 否 | 固定。窗口的本地存储按源隔离而源含端口，端口固定这些状态才跨启动保留。30810 在 IANA 未分配，低于 Linux 临时端口范围起点 32768，也不是终端 `dsh web` 的默认端口 3080。代价是该端口被占用时壳启动失败（§8） |
+| `profile` | string | `heluo-desktop` | 否 | 固定；壳独占的自定义 profile 名，不与上游预设的 `web`、官方 Desktop 的 `desktop` 同名 |
+| `port` | 整数 | `30810` | 否 | 固定。窗口的本地存储按源隔离而源含端口，端口固定这些状态才跨启动保留。30810 在 IANA 未分配，低于 Linux 临时端口范围起点 32768，也不与上游 `dsh web` 的默认端口 3080 相同。代价是该端口被占用时壳启动失败（§8） |
 | `startTimeoutMs` | 整数 | `60000` | 否 | 等待 launch URL 的上限 |
 | `stopGraceMs` | 整数 | `5000` | 否 | 请求退出到强制终止的间隔 |
 | `outputGraceMs` | 整数 | `1000` | 否 | 进程结束后，裁定启动失败前等待管道里剩余输出的上限 |
@@ -181,11 +181,11 @@ primaryRuntimeVariable(resources)   // { DSH_PRIMARY_RUNTIME: <resources>/primar
                                      // 清单缺失、不可读或目标与本机不符时抛 EMBEDDED_RUNTIME_MISSING
 ```
 
-内置运行时是上游为同一 dsh 版本锁定的载荷，布局为 `primary-runtime/runtime.json` 与 `dependencies/{node,pnpm,python}`。壳不读载荷内部，也不在载荷里拼任何路径：它只在子进程环境里写出上表的变量，上游的 `load_workspace_dependencies` 工具与 Office 技能的配置行按这个变量生效。上游自己只把这两行对名为 `desktop` 的 profile 打开；`@heluo/forge-enterprise-bundle` 的补丁层按 id 覆盖它们，去掉 profile 名这一条限制，其余语义不变。没有这个变量时工具行保持停用、Office 技能指向用户自己的 Python，所以终端的 `web` profile 不受影响。
+内置运行时是上游为同一 dsh 版本锁定的载荷，布局为 `primary-runtime/runtime.json` 与 `dependencies/{node,pnpm,python}`。壳不读载荷内部，也不在载荷里拼任何路径：它只在子进程环境里写出上表的变量，上游的 `load_workspace_dependencies` 工具与 Office 技能的配置行按这个变量生效。上游自己只把这两行对名为 `desktop` 的 profile 打开；`@heluo/forge-enterprise-bundle` 的补丁层按 id 覆盖它们，去掉 profile 名这一条限制，其余语义不变。没有这个变量时工具行保持停用、Office 技能指向用户自己的 Python，所以 `web` profile 保持上游行为。
 
 上游工具的 `root` 配置按平台取值（`packages/forge-enterprise-bundle/cordis.patch.yml`）：Windows 不设，首次被调用时在壳交出的位置上原地使用载荷，不复制——按用户安装的目录用户可写，首次调用也就不必把整个载荷再写一遍；macOS 与 Linux 设为 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`，首次被调用时复制过去并复用到 `runtime.json` 变化，因为 `.app` 包与 deb 的安装目录不该被运行中的解释器写入。这一行由企业补丁层交付，壳不参与。载荷的 pnpm 只解包这一份：agent 的工具行与 dsh 的每次包操作运行的都是它，壳不再另带一份。
 
-插件自带的 CLI 不经这个入口：安装器预置密钥（set、replace、空目录诊断三处）直接运行已安装插件的 `@heluo/forge-core-iam/bin/heluo-forge.mjs`。壳为此另给安装器一个脚本执行器（`embeddedScriptExec`）：以同一应用二进制为 Node 运行该脚本，前面什么都不加——dsh 的入口会把这个脚本的路径读成 profile 名。执行器只放行 profile 目录内路径归一的普通文件，profile 之外、目录与链接一律拒绝；终端单独运行安装器时不传它，行为与原先一致。
+插件自带的 CLI 不经这个入口：安装器预置密钥（set、replace、空目录诊断三处）直接运行已安装插件的 `@heluo/forge-core-iam/bin/heluo-forge.mjs`。壳为此另给安装器一个脚本执行器（`embeddedScriptExec`）：以同一应用二进制为 Node 运行该脚本，前面什么都不加——dsh 的入口会把这个脚本的路径读成 profile 名。执行器只放行 profile 目录内路径归一的普通文件，profile 之外、目录与链接一律拒绝；安装器只由桌面壳调用；未传入该执行器时，它以当前 Node 运行同一脚本。
 
 ```js title="navigation：窗口边界"
 classifyTarget(url, { origin })  // 'load'（本机服务同源）| 'external'（http/https，交系统浏览器）| 'block'
@@ -245,14 +245,14 @@ Linux 的标题栏由系统提供，不注入避让样式。关窗与退出见 �
 | 凭据存储 | forge-credentials-keychain 的 SQLite 值级加密与 0600 密钥文件，不使用系统钥匙串 | 随操作系统用户的应用数据目录（macOS `~/Library/Application Support/HeluoForge`、Windows `%LOCALAPPDATA%\HeluoForge`、Linux `$XDG_DATA_HOME/HeluoForge`），与 `DSH_HOME`、profile 无关 | 见该包失败模式 |
 | 首启标记 | 应用用户数据目录下的 `first-run.json`，记录员工包清单摘要、profile 和内置 DSH 版本 | 直到员工包、profile 或内置 DSH 版本变化 | 标记或实际 profile 缺失时重做首启 |
 | 本机服务进程租约 | 应用用户数据目录下的 `runtime-pid.json`（schema 1，临时文件原子替换，0600），记录壳启动的本机服务进程号、profile、端口与壳可执行文件路径。进程被观察到退出即删除；壳被强杀时文件保留，供下次启动核验遗留进程（§8） | 每次本机服务启动到退出 | 读取失败按无租约处理；写入失败只记受控错误码，不影响启动 |
-| profile 归属 | 壳只创建、安装与启动 `$DSH_HOME/profiles/heluo-desktop`；终端的 `web` 与官方 Desktop 的 `desktop` 不读不写。profile 不存在时由安装器经内嵌运行时从 web 模板创建 | 随 `$DSH_HOME` | 创建失败即 `FIRST_RUN_FAILED`，不进入工作区 |
+| profile 归属 | 壳只创建、安装与启动 `$DSH_HOME/profiles/heluo-desktop`；其他 profile（上游预设的 `web`、官方 Desktop 的 `desktop`）不读不写。profile 不存在时由安装器经内嵌运行时从 web 模板创建 | 随 `$DSH_HOME` | 创建失败即 `FIRST_RUN_FAILED`，不进入工作区 |
 | profile 版本兼容 | 壳以子进程最终采用的 `DSH_HOME` 定位专用 profile。标记记录的 DSH 版本变化或托盘重置时，持该端安装维护锁撤销受管 CLI 登记并归档旧 profile，再由安装器重建。归档前在 profile 同级记录本次恢复的原 profile。首个同源工作台主文档返回 HTTP 2xx 并完成加载后，待确认记录转为已确认，保留所指原归档并轮换其余自动备份。已确认的旧记录仅供回读，后续启动保留后来生成的归档。手动备份及共享数据保留 | 从首次归档到工作台加载成功，恢复记录跨进程保留 | 维护锁忙时保留旧 profile 和首启记录。启动失败或归档记录无法核实时保留备份。`PROFILE_INCOMPATIBLE` 确认子进程退出后，提供托盘「重置桌面配置并重试」。端口冲突、可恢复连接错误和工作台 HTTP 错误走原页重试 |
 | pnpm store 不一致 | `node_modules` 关联到另一 store 时 pnpm 拒绝继续装包（`ERR_PNPM_UNEXPECTED_STORE`）。底座契约 v1 保留现场，要求维护者核对原 store 与制品；仅历史员工包保留受限自愈，在自有 profile 上获授权后才清理依赖目录并重试一次，不清理共享数据 | 随 `$DSH_HOME` | v1 为 `PROFILE_STORE_MISMATCH`；历史修复失败为 `PROFILE_RESET_FAILED` 或 `PROFILE_STORE_MISMATCH` |
 | store 预检 | 壳使用载荷 Node 和 pnpm 在目标 profile 解析 store，探测到时以 `--pnpm-store` 传入。底座契约 v1 在预检或包操作发现 store 不匹配时以 `PROFILE_STORE_MISMATCH` 停止，不清空现有依赖树。历史员工包才可在安装器支持且壳授权时使用 `--reinstall-on-store-mismatch` | 随首启尝试 | 探测不到不是新 profile 的错误；v1 的实际冲突交维护者恢复 |
-| 与终端共享的状态 | 会话（`$DSH_HOME/sessions`）与官方凭据（`$DSH_HOME/.credentials.yaml`）在 `$DSH_HOME` 顶层，同一 `$DSH_HOME` 下的所有 profile 共用；设置与默认模型写入各 profile 自己的 `cordis.patch.yml`，不共用 | 随 `$DSH_HOME` | — |
-| 企业会话在其他 profile 中的可见性 | 企业插件的管控范围是装载它的 profile。同一 `$DSH_HOME` 下不带企业插件的 profile（例如未运行启动器的终端 `web`）能列出壳产生的会话，并在该 profile 里改用它自己的模型续写。合规要求企业会话不出现在其他界面时，壳改用独立的 `DSH_HOME`，代价是不再与终端企业版共用会话（§12） | — | 接受，不处理 |
+| `$DSH_HOME` 下跨 profile 共享的状态 | 会话（`$DSH_HOME/sessions`）与官方凭据（`$DSH_HOME/.credentials.yaml`）在 `$DSH_HOME` 顶层，同一 `$DSH_HOME` 下的所有 profile 共用；设置与默认模型写入各 profile 自己的 `cordis.patch.yml`，不共用 | 随 `$DSH_HOME` | — |
+| 企业会话在其他 profile 中的可见性 | 企业插件的管控范围是装载它的 profile。同一 `$DSH_HOME` 下不带企业插件的 profile（例如员工自行运行的上游 `dsh web`，或本机 Web 版退役前留下的 `web`）能列出壳产生的会话，并在该 profile 里改用它自己的模型续写。合规要求企业会话不出现在其他界面时，壳改用独立的 `DSH_HOME`，代价是不再与终端企业版共用会话（§12） | — | 接受，不处理 |
 | 窗口按源保存的界面状态 | Web 客户端把会话草稿与视图选择（`dsh.conversation.<会话>`）、快捷键覆盖（`dsh.keybindings.v1`）、右侧栏状态、日程的常用时区和终端 shell 选择存在窗口的 `localStorage`，按源隔离而源含端口。壳的端口固定，窗口的源跨启动不变，这些状态得以保留；端口若交由系统分配，每次启动的源都不同，它们会在每次启动时重置（静态阅读内嵌运行时 0.2.1-rc.3 的客户端得出，未实跑）。上游 Desktop 从固定源 `dsh-app://app/` 加载界面，同样不受端口影响 | 随应用数据目录下的窗口会话存储 | — |
-| 日志 | 应用数据目录的 `logs/` 下有两份，都只对其所有者可读写（0600），写不进时照常运行。**首启日志 `first-run.log`**：每次首启尝试的安装器结论（错误码、原因、处理、回显与警告）；本机服务启动失败、或运行中的服务导致应用退出的每一次失败，记错误码、说明、进程的退出码或信号（没有观察到退出时不记），以及 web profile 标准错误与标准输出各自的尾部——每路至多 60 行、8 KiB，单行至多 600 字，空行不留，有省略时首行注明。这段输出只在日志里，状态页给出错误码、指引与日志位置。进日志的输出里任何地址都不带查询串与片段、任何 `token=` 都不带值，运行时快照与日志写入处各抹一次。不记环境变量、客户端密钥。没有地址、也没有 `token=` 在前的值不被识别，本机服务自己打印的其他内容按该服务自身的信任处理。**事件日志 `shell-YYYY-MM-DD.log`**（`log.mjs`）：一行一条，依次是本地时间（带时区偏移）、级别、事件与 `键=值` 字段；按天分文件，日志创建时删除早于最近 7 天的旧文件，只删自己命名的文件。记什么见 §9。每一行都经同一道清洗：地址去查询串与片段、`token=` 去值、折成一行并限长 2000 字；名字含 secret、password、token、cookie、authorization、credential 或 api key 的字段只留名字。`HELUO_DESKTOP_LOG_LEVEL` 取 `debug`、`info`（默认）、`warn` 或 `error`，为 `debug` 时每行同时回显到标准错误。托盘的「打开日志文件夹」打开 `logs/` | 随应用数据 | 写不进时照常运行，不构成启动失败 |
+| 日志 | 应用数据目录的 `logs/` 下有两份，都只对其所有者可读写（0600），写不进时照常运行。**首启日志 `first-run.log`**：每次首启尝试的安装器结论（错误码、原因、处理、回显与警告）；本机服务启动失败、或运行中的服务导致应用退出的每一次失败，记错误码、说明、进程的退出码或信号（没有观察到退出时不记），以及该进程标准错误与标准输出各自的尾部——每路至多 60 行、8 KiB，单行至多 600 字，空行不留，有省略时首行注明。这段输出只在日志里，状态页给出错误码、指引与日志位置。进日志的输出里任何地址都不带查询串与片段、任何 `token=` 都不带值，运行时快照与日志写入处各抹一次。不记环境变量、客户端密钥。没有地址、也没有 `token=` 在前的值不被识别，本机服务自己打印的其他内容按该服务自身的信任处理。**事件日志 `shell-YYYY-MM-DD.log`**（`log.mjs`）：一行一条，依次是本地时间（带时区偏移）、级别、事件与 `键=值` 字段；按天分文件，日志创建时删除早于最近 7 天的旧文件，只删自己命名的文件。记什么见 §9。每一行都经同一道清洗：地址去查询串与片段、`token=` 去值、折成一行并限长 2000 字；名字含 secret、password、token、cookie、authorization、credential 或 api key 的字段只留名字。`HELUO_DESKTOP_LOG_LEVEL` 取 `debug`、`info`（默认）、`warn` 或 `error`，为 `debug` 时每行同时回显到标准错误。托盘的「打开日志文件夹」打开 `logs/` | 随应用数据 | 写不进时照常运行，不构成启动失败 |
 | 渲染进程权限 | Electron 的权限检查和请求使用同一默认拒绝规则。仅应用内容视图的主框架可申请 `clipboard-sanitized-write`，页面须为已完成加载的同源回环工作台或当前壳自带的状态页文件。读取剪贴板、子框架、其他视图与企业认证会话的权限请求均拒绝。引导页、工作台与更新浮层均不配置 preload | 随窗口 | 写入被拒绝时由当前复制入口处理。诊断页选中文本供手动复制 |
 | 员工包的信任模型 | 摘要校验证明包与其写出时一致，不证明来源：清单文件与摘要清单不带签名，能改写包的人同样能改写它们。壳自身的代码与包在同一安装目录、受同一保护，所以完整性由分发渠道与安装位置守护。不做签名验签：验签公钥若随包或随壳交付，不构成外部信任锚；安装包签名与公证是本计划的非目标 | — | 见 §8 |
 | 内网更新源的信任模型 | HTTPS 与清单验签都是可选项：验签公钥未配置时不验签，清单只提供 SHA-512，它与安装包同源，只防损坏、不防冒充；内网 `http://` 由打包人员显式开启并随包记录。两项都不启用时，更新来源的真实性由内网更新站的写权限与网段安全守护——能改写更新站或同网段流量的人，可以向所有检查更新的员工电脑推送任意安装包 | — | 2026-12-02 负责人裁决企业内网采用 `http://` 且不验签，上述风险已知悉；见 [CORP-DSH-PLAN-026 §4.2](<../../plans/2026-11-19-desktop-bundle-packaging.md>) |
@@ -436,8 +436,7 @@ Windows 安装器把应用包直接解到安装目录，每个文件只写一次
 | 企业 npm 源 / 索引 preset 的内容与写入位置 | 平台组（计划 P0 #6） | 首启是否增加 preset 与 profile 级补丁层写入 |
 | 独占 profile `heluo-desktop` 与固定端口的真机表现（含自定义 profile 经内嵌运行时从 web 模板创建、窗口的本地状态跨启动保留） | 平台组 | 现有冒烟证据均取得于共用 `web` profile 时 |
 | 遗留子进程识别与回收在三平台的实机表现：强杀主进程后遗留的 dsh 子进程被下次启动自动回收、第三方程序占用端口时绝不回收并明确提示 | 平台组 | 回收与租约机制只有离线用例；真机表现待回写验证记录 |
-| 同一会话被壳与终端 `dsh web` 同时打开时的行为 | 平台组 | 是否需要提示或保护 |
-| 企业会话可被不带企业插件的终端 `dsh web` 列出并续写（§6） | 项目负责人 | 已接受；合规另有要求时壳改用独立的 `DSH_HOME`，不再与终端企业版共用会话 |
+| 企业会话可被不带企业插件的 profile（员工自行运行的上游 `dsh web`，或本机 Web 版退役前留下的 `web`）列出并续写（§6） | 项目负责人 | 已接受；合规另有要求时壳改用独立的 `DSH_HOME`，不再与同一 `$DSH_HOME` 下的终端 dsh 共用会话 |
 | 内置运行时在 Windows 与 Linux 上的构建与运行 | 平台组（计划 G3、G4） | 两平台的安装包是否携带可用的载荷；目前只有 mac-arm64 在本机构建并运行过 |
 | 包操作改用载荷 Node 与 pnpm 后的跨平台实机表现：Windows 的 `node.exe` 启动、`pnpm store path` 的输出形态、store 预检在两平台的落点 | 平台组（计划 P0 #8、P2） | 统一 pnpm 一轮只有 mac-arm64 冒烟与离线用例；真机首启复测后收口 |
 | 托盘在麒麟桌面环境下的可用性 | 平台组（计划 P4） | 关窗行为 |
