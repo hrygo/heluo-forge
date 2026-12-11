@@ -127,6 +127,10 @@ jobs:
             --arg commit "$FORGE_SOURCE_COMMIT" --arg target "$HELUO_COREMAIL_TARGET" \
             '.archiveSha256 == $sha and .source.commit == $commit and
              .coremail.releaseLockSha256 == $lock and .coremail.target == $target' <<< "$receipt" >/dev/null
+          if [[ "$HELUO_COREMAIL_TARGET" == linux-* ]] && ! jq -e '.clientSecretEmbedded == false' <<< "$receipt" >/dev/null; then
+            echo 'Linux employee ZIP and DEB require clientSecretEmbedded=false. Use a delivery configuration with administrator provisioning.' >&2
+            exit 1
+          fi
           if ! unzip -q "$output.zip" -d "$work/readback" >/dev/null 2>&1; then
             echo 'Employee ZIP could not be extracted for verification.' >&2
             exit 1
@@ -247,21 +251,25 @@ jobs:
           node scripts/stage-primary-runtime.mjs --target "$stage_target" --output "$staged/resources" \
             --pnpm-tgz "$DESKTOP_WORK/pnpm-$pnpm_version.tgz" --dsh-modules "$staged/resources/dsh/node_modules" \
             --version "$FORGE_TAG" --record "$staged/primary-runtime-record.json" "$@"
-          build_desktop() {
-            node scripts/build-desktop-installer.mjs --identity "$EMPLOYEE_ASSETS/branding/app-identity.json" \
-              --resources "$staged/resources" --version "$FORGE_TAG" --output "$DESKTOP_WORK/$1" \
-              --target "$1" --arch "$arch" --json
-          }
-          build_desktop "$platform"
+          node scripts/build-desktop-installer.mjs --identity "$EMPLOYEE_ASSETS/branding/app-identity.json" \
+            --resources "$staged/resources" --version "$FORGE_TAG" --output "$DESKTOP_WORK/$platform" \
+            --target "$platform" --arch "$arch" --json
           publish="$DESKTOP_WORK/publish"
           mkdir -p "$publish"
           case "$platform" in
             mac) mv "$DESKTOP_WORK/mac/"heluo-forge-enterprise-*-arm64.dmg "$publish/" ;;
             win)
-              build_desktop win-dir
+              if [[ ! -f "$DESKTOP_WORK/win/win-unpacked/heluo-forge-enterprise.exe" ]]; then
+                echo 'The NSIS build did not produce the unpacked Windows application.' >&2
+                exit 1
+              fi
+              node --input-type=module -e '
+                import { zipDirectory } from "./scripts/lib/release-support.mjs";
+                const [staging, archive] = process.argv.slice(1);
+                zipDirectory({ staging, name: "win-unpacked", archive });
+              ' "$DESKTOP_WORK/win" "$publish/heluo-forge-enterprise-${FORGE_TAG#v}-win-x64.zip"
               mv "$DESKTOP_WORK/win/"heluo-forge-enterprise-*-setup-*.exe \
-                "$DESKTOP_WORK/win/"heluo-forge-enterprise-*-setup-*.exe.blockmap \
-                "$DESKTOP_WORK/win-dir/"heluo-forge-enterprise-*-win-x64.zip "$publish/"
+                "$DESKTOP_WORK/win/"heluo-forge-enterprise-*-setup-*.exe.blockmap "$publish/"
               ;;
             linux)
               deb=("$DESKTOP_WORK/linux/"heluo-forge-enterprise-*.deb)

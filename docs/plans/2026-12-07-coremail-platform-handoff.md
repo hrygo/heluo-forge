@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-041 |
 | 文档名称 | Coremail 全平台制包与接手交接 |
-| 版本 | V0.2.5 |
+| 版本 | V0.2.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -82,7 +82,7 @@
 | 私有工作流 `target` | 交付形态 | 当前进度与下一项 |
 | --- | --- | --- |
 | `macos-arm64` | Apple Silicon 员工 ZIP、DMG | 私有工作流已有入口；分支曾以本机隔离试装签名构建员工 ZIP，本批仍需交付级签名运行时、同源员工 ZIP 与 DMG。用 Apple Silicon 普通用户核对离线准备、系统首开策略（未签名安装按既有企业内部例外审批策略处置）、本机授权、再启动与整套启停。 |
-| `windows-x64` | 员工 ZIP、NSIS EXE（含 `.blockmap`）、桌面目录 ZIP | 历史通用 Forge 工作流已有实物构建证据；本批需完整 Coremail Windows x64 签名运行时及同源成品。原生核验目标 Windows 版本（若含 Windows 10 须先核对锁定依赖与目标机实测）、Playwright/DSH、`LOCALAPPDATA`/`APPDATA` 路径与启动器、SmartScreen、首次连接及覆盖换版。 |
+| `windows-x64` | 员工 ZIP、NSIS EXE（含 `.blockmap`）、桌面目录 ZIP（直接归档同次 NSIS 构建的 `win-unpacked/`） | 历史通用 Forge 工作流已有实物构建证据；本批需完整 Coremail Windows x64 签名运行时及同源成品。原生核验目标 Windows 版本（若含 Windows 10 须先核对锁定依赖与目标机实测）、Playwright/DSH、`LOCALAPPDATA`/`APPDATA` 路径与启动器、SmartScreen、首次连接及覆盖换版。 |
 | `linux-x64` | 员工 ZIP、`amd64` DEB | 历史通用 Forge DEB 已有实装证据；本批需 Linux x64 签名运行时、浏览器系统依赖与目标机验收。若含银河麒麟 x86_64，须在实际发行版与终端策略下单独实测。 |
 | `linux-arm64` | 员工 ZIP、`arm64` DEB | 本批员工 ZIP 已通过隔离环境合成邮箱的 DSH profile 试装（`v0.1.38-test.2`）；仍需补齐同源 `arm64` DEB 构建、独立 UAT 主机复验、银河麒麟 aarch64 实机与真实企业联调。Ubuntu/Debian 证据按实际发行版归档。 |
 | `windows-arm64-employee-web` | 原生 ARM64 员工 ZIP（经 DSH Web 启动，无 Desktop） | `coremail-employee.workflow.yml` 显式跳过该目标的 `desktop` 作业。截至 `2026-12-07`，上游 Windows 启动器事项 Coremail #119 与草稿 PR #130 仍处于开启状态。须先在正式 Release 核对修复与目标运行时，再在 Windows ARM64 原生实测 Node、浏览器、DSH 与首次连接。 |
@@ -130,7 +130,7 @@ flowchart TD
 | `HELUO_COREMAIL_ACTIONS_READ_TOKEN` | Secret | 具备 `$DELIVERY_REPO` **`Environments: read`** 权限，供 [coremail-actions-input.mjs](../../scripts/lib/coremail-actions-input.mjs) 在进程内按名读取环境 Variables。 |
 | `HELUO_COREMAIL_RELEASE_READ_TOKEN` | Secret | 映射为 `GH_TOKEN` 传入 `Select and lock the release` 步骤（[coremail-release.mjs](../../scripts/lib/coremail-release.mjs)），需具备该私有仓库的 Release 只读权限；不传入 `Make and verify the employee ZIP`。 |
 | `HELUO_COREMAIL_BUILD_INPUT` | Secret（路径） | 指向 runner 本地规范 JSON 文件，必填键与类型：`repositoryId`（正整数）、`targets`（目标名称字符串数组）、`batchStore`（目录路径）、`materialsDirectory`（目录路径，下设 `<target>/forge-closure.json` 及闭包声明文件）、`verifierDirectory`（目录路径，须含 `scripts/lib/coremail-forge-lock.js`、`scripts/lib/coremail-forge-closure.js`、`src/managed/trust.js`）、`trustDirectory`（目录路径，须含不同 SPKI 指纹的 Ed25519 公钥 `release.pem` 与 `enterprise.pem`，以及 `official-index.json`：`{"channel":"development"\|"production","publicKey":"<Ed25519 SPKI PEM>"}`）、`enterpriseProfile`（已签 JSON 文件路径）、`recipientPolicy`（已签策略 JSON 文件路径）。 |
-| `HELUO_EMPLOYEE_CONFIG_FILE` | Secret（路径） | 指向 runner 本地 `0600` 权限 `.env` 私版配置文件（字段对齐 [private-bundle.env.example](../../deploy/private-bundle.env.example)）。[private-bundle.env.example](../../deploy/private-bundle.env.example) 默认将 `HELUO_IAM_CLIENT_SECRET` / `HELUO_IAM_CLIENT_SECRET_FILE` 注释禁用（对应 `clientSecretEmbedded: false`）；若本批决定随包内嵌密钥，须在 `.env` 中显式配置 `HELUO_IAM_CLIENT_SECRET` 或绝对路径 `HELUO_IAM_CLIENT_SECRET_FILE`（因工作流运行在 `working-directory: forge`）。 |
+| `HELUO_EMPLOYEE_CONFIG_FILE` | Secret（路径） | 指向 runner 本地 `0600` 权限 `.env` 私版配置文件（字段对齐 [private-bundle.env.example](../../deploy/private-bundle.env.example)）。`linux-x64` 与 `linux-arm64` 必须省略 `HELUO_IAM_CLIENT_SECRET` 和 `HELUO_IAM_CLIENT_SECRET_FILE`。工作流要求这两个目标的员工 ZIP 回执为 `clientSecretEmbedded: false` 才会上传，派生 DEB 同样由管理员按 §7 预置。若获准在 macOS 或 Windows 随包内嵌密钥，用独立受控批次配置 `HELUO_IAM_CLIENT_SECRET` 或绝对路径 `HELUO_IAM_CLIENT_SECRET_FILE`，并按 §6.3 隔离草稿制品。 |
 
 - **`batchStore` 目录布局与跨阶段约束**：`coremail-release.mjs` 按 `<batchStore>/<tag>/corp.<privateBuild>/<sourceCommit>/` 存放 `candidate.json`、`stage.json`、`release-lock.json` 及 `.coremail-stage-*` 目录。当传入 `approved_lock_sha256`（含 `private` 阶段二及 `private-test` 第 2+ 个目标）时，流程**离线校验 `batchStore` 而不重连 GitHub 下载原件**，因此同批次各作业必须共享同一持久 `batchStore`（迁移 runner 时须原样保留相对目录布局与文件权限）。
 - **草稿发布凭据边界**：`coremail-employee.workflow.yml` 本身不向 `hrygo/heluo-forge` 写入 Release；向 `$FORGE_REPO` 创建与上传草稿 Release 须由具备 `$FORGE_REPO` `contents: write` 权限的获准发布身份在受控终端或独立汇聚作业执行。
@@ -309,7 +309,8 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
 | 现象 | 当场处置动作 | 复工与回退条件 |
 | --- | --- | --- |
 | `Latest`、签名、许可、目标闭包或原生回执不齐 | `Heluo Forge 交付维护者` 冻结该目标，并请 `Coremail 上游` 在 Coremail #84 补齐明确材料；记录具体目标、Release 与缺件。 | 材料补齐后按同锁复验；若版本、闭包、签名输入或批准范围变化，递增 `PRIVATE_BUILD`（或新建批次）重新锁批制包。 |
-| 账单、runner 或目标机权限导致作业未起 | `Heluo Forge 交付维护者` 先核查 Actions 失败注解与 Artifact 保留期，解决账单或调整工作流接入已批准的 `self-hosted` runner；设备提供方补齐实机。 | 未改工作流且原制品未过期时执行 `gh run rerun <run_id> --repo "$DELIVERY_REPO" --failed`；**若修改了工作流（如切换 runner），必须重新执行 `gh workflow run`**（已有 `release-lock.json` 且输入未变时可复用原 `PRIVATE_BUILD` 并传 `approved_lock_sha256`；输入/字节变更时须递增 `PRIVATE_BUILD`）。 |
+| 账单、runner 或目标机权限导致作业未起 | `Heluo Forge 交付维护者` 先核查 Actions 失败注解、`employee` 结论和 Artifact 保留期，解决账单或调整工作流接入已批准的 `self-hosted` runner；设备提供方补齐实机。 | 工作流未变，且仅 `desktop` 失败、同次运行的员工 ZIP 仍可取件时，执行 `gh run rerun <run_id> --repo "$DELIVERY_REPO" --failed`。需要改工作流或原员工 ZIP 已不可用时，按 §6.2 重新 dispatch。已有 `release-lock.json` 且批准输入未变时可复用原 `PRIVATE_BUILD` 并传 `approved_lock_sha256`。若批准输入改变，或需重建已取件的员工 ZIP 且无法保持原字节，须递增 `PRIVATE_BUILD`。 |
+| 首次试装 `employee` 失败，原触发未填写 `approved_lock_sha256` | `Heluo Forge 交付维护者` 按 §6.1 核对该批次是否已写入 `release-lock.json`。已写入时从 Job Summary 回收摘要。若写锁后未生成 Summary，在受控 runner 对该批次的 `release-lock.json` 计算 SHA-256，按下一行命令离线复验后登记并确认摘要。 | 批次尚无锁且工作流未变时可 `gh run rerun <run_id> --repo "$DELIVERY_REPO" --failed`。已有锁时，按 §6.2 的带摘要命令重新 dispatch 同一目标。批准输入未变时保持原 `PRIVATE_BUILD`。原运行的空摘要重跑会报 `COREMAIL_LOCK_EXISTS`。 |
 | `batchStore` 中断残余 `.coremail-stage-*` 阻断重跑 | `Heluo Forge 交付维护者` 确认 runner 无活跃构建进程，先核实 `candidate.json` 与 `stage.json` 状态。 | **仅当 `candidate.json` 与 `stage.json` 均不存在**（`coremail-release.mjs` 报 `the batch contains staged files but has no selection receipt`）时才可移除未索引的 `.coremail-stage-*` 残余；若 `stage.json` 已存在严禁删除其引用的 `.coremail-stage-*` 目录。离线复验命令：`HELUO_COREMAIL_BUILD_MODE=<mode> HELUO_COREMAIL_BUILD_INPUT=<json> HELUO_COREMAIL_RELEASE_LOCK_SHA256=<sha> node scripts/lib/coremail-release.mjs --batch-store <store> --repository-id <id> --tag <tag> --corp <n> --source-commit <commit> --record-lock`。 |
 | 企业探测或 IAM 不可达 | 公开记录仅写脱敏稳定错误码与场景；`企业配置维护者` 在受控环境核对配置值、CA、网络、代理与 `Discovery`。核心 Forge 功能保持可用。 | 目标网络与真实入口复验通过后恢复；签名策略变化时重签企业 profile 并立新锁。 |
 | 安装后底座或邮件重复加载、旧权限仍有效 | `Forge 集成维护者` 记录成品摘要与实际宿主行为，先区分主线（含 PR #729 / `a7561a37`）与旧试装提交，暂停该目标推广。 | 用新制品复验原故障消除；应急恢复可通过切换旧获准制品或关闭邮件插件恢复核心工作区。 |

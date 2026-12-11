@@ -1613,6 +1613,93 @@ test('private desktop packaging accepts an approved test commit and checks the u
   assert.doesNotMatch(runners ?? '', /'ubuntu-24\.04-arm'/u, 'ARM64 DEBs use the x64 runner for bundled fpm');
 });
 
+test('private Windows packaging archives the unpacked application from the NSIS build', { skip: !POSIX }, (t) => {
+  const workflow = readFileSync(join(REPO_ROOT, 'deploy', 'clients', 'coremail-employee.workflow.yml'), 'utf8');
+  const buildStep = workflow.split('      - name: Build the native desktop deliverables\n')[1];
+  const publishStep = /^ {10}publish="\$DESKTOP_WORK\/publish"\n(?:^ {10}.*\n)+/mu.exec(buildStep)?.[0];
+  assert.ok(publishStep, 'desktop deliverable collection commands');
+
+  const root = temp(t);
+  const windows = join(root, 'win');
+  const app = join(windows, 'win-unpacked');
+  const coremail = 'resources/enterprise-assets/components/coremail/manifest.json';
+  const appFile = 'heluo-forge-enterprise.exe';
+  const setup = 'heluo-forge-enterprise-1.2.3-test.1-setup-x64.exe';
+  const archive = 'heluo-forge-enterprise-1.2.3-test.1-win-x64.zip';
+  mkdirSync(join(app, dirname(coremail)), { recursive: true });
+  writeFileSync(join(app, appFile), 'application fixture');
+  writeFileSync(join(app, coremail), 'Coremail fixture');
+  writeFileSync(join(windows, setup), 'installer fixture');
+  writeFileSync(join(windows, `${setup}.blockmap`), 'blockmap fixture');
+
+  const checkBuilderTarget = `build_desktop() {
+    node --input-type=module -e 'import { resolveTargetArch } from "./scripts/build-desktop-installer.mjs";
+      resolveTargetArch(process.argv[1], "x64");' "$1"
+  }\n`;
+  const run = () => execFileSync('bash', ['-eo', 'pipefail', '-c', checkBuilderTarget + publishStep], {
+    cwd: REPO_ROOT, encoding: 'utf8', stdio: 'pipe',
+    env: { ...process.env, DESKTOP_WORK: root, FORGE_TAG: 'v1.2.3-test.1', platform: 'win' },
+  });
+  run();
+  const published = join(root, 'publish');
+  const readArchived = (file) => execFileSync('unzip', ['-p', join(published, archive), `win-unpacked/${file}`], { encoding: 'utf8' });
+  assert.equal(readArchived(appFile), 'application fixture');
+  assert.equal(readArchived(coremail), 'Coremail fixture');
+  assert.equal(readFileSync(join(published, setup), 'utf8'), 'installer fixture');
+  assert.equal(readFileSync(join(published, `${setup}.blockmap`), 'utf8'), 'blockmap fixture');
+});
+
+test('private Linux packaging rejects embedded IAM client secrets before publishing an employee ZIP', { skip: !POSIX }, (t) => {
+  const workflow = readFileSync(join(REPO_ROOT, 'deploy', 'clients', 'coremail-employee.workflow.yml'), 'utf8');
+  const block = workflow.split('      - name: Make and verify the employee ZIP\n')[1];
+  const script = /^        run: \|\n((?:^ {10}.*\n)+)/mu.exec(block)?.[1];
+  assert.ok(script, 'employee ZIP build commands');
+
+  const root = temp(t);
+  const config = join(root, 'test.env');
+  const output = join(root, 'output');
+  const zip = join(root, 'fixture.zip');
+  const lock = '1'.repeat(64);
+  const commit = '2'.repeat(40);
+  const tag = 'v1.2.3-test.1';
+  writeFileSync(config, '');
+
+  function run(target, clientSecretEmbedded) {
+    const bundle = `heluo-forge-${tag}-corp.1-${target}`;
+    const fixture = join(root, bundle);
+    const manifest = { source: { commit }, coremail: { releaseLockSha256: lock, target }, clientSecretEmbedded };
+    const manifestJson = JSON.stringify(manifest);
+    mkdirSync(fixture, { recursive: true });
+    writeFileSync(join(fixture, 'employee-manifest.json'), manifestJson);
+    writeFileSync(join(fixture, 'SHA256SUMS'), `${sha256(manifestJson)}  employee-manifest.json\n`);
+    rmSync(zip, { force: true });
+    execFileSync('zip', ['-rq', zip, bundle], { cwd: root });
+    writeFileSync(output, '');
+    const receipt = JSON.stringify({ ...manifest, archiveSha256: sha256(readFileSync(zip)) });
+    const stub = `node() {
+      [[ "$1" == scripts/build-employee-package.mjs && "$6" == --output ]] || return 1
+      cp "$EMPLOYEE_ZIP_FIXTURE" "$7.zip"
+      printf '%s\\n' "$EMPLOYEE_BUILD_RECEIPT"
+    }\n`;
+    execFileSync('bash', ['-eo', 'pipefail', '-c', stub + script], {
+      cwd: REPO_ROOT, encoding: 'utf8', stdio: 'pipe',
+      env: { ...process.env, FORGE_TAG: tag, FORGE_SOURCE_COMMIT: commit, PRIVATE_BUILD: '1',
+        HELUO_COREMAIL_TARGET: target, HELUO_COREMAIL_RELEASE_LOCK_SHA256: lock, HELUO_PUBLIC_LICENSE: 'Apache-2.0',
+        HELUO_EMPLOYEE_CONFIG_FILE: config, RUNNER_TEMP: root, GITHUB_OUTPUT: output,
+        EMPLOYEE_ZIP_FIXTURE: zip, EMPLOYEE_BUILD_RECEIPT: receipt },
+    });
+  }
+
+  for (const target of ['linux-x64', 'linux-arm64']) {
+    assert.throws(() => run(target, true), { status: 1, stderr: /Linux employee ZIP and DEB require clientSecretEmbedded=false/u });
+    assert.equal(readFileSync(output, 'utf8'), '');
+    run(target, false);
+    assert.match(readFileSync(output, 'utf8'), /archive_sha256=[a-f0-9]{64}/u);
+  }
+  run('windows-x64', true);
+  assert.match(readFileSync(output, 'utf8'), /archive_sha256=[a-f0-9]{64}/u);
+});
+
 /** Kept pure so the mutation below proves the agreement check fails. */
 function pnpmPinProblems(lock, packageManager) {
   const problems = [];
