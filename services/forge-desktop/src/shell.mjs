@@ -3,6 +3,7 @@ import { closeAction } from './lifecycle.mjs';
 import { silentShellLog } from './log.mjs';
 import { assertBindHost } from './loopback.mjs';
 import { createPowerMonitor } from './power-monitor.mjs';
+import { createAssetVerifier } from './shell/asset-verifier.mjs';
 import { createShellContext } from './shell/context.mjs';
 import { createEnvironment } from './shell/environment.mjs';
 import { createFirstRunController } from './shell/first-run-controller.mjs';
@@ -39,13 +40,14 @@ export { guidanceFor } from './shell/messages.mjs';
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
- *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string}} options
+ *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string,
+ *   locateEnterpriseAssetsAsync?: Function}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
  */
 export function startShell(electron, options) {
   const { app } = electron;
-  const { platform, bindHost } = options;
+  const { platform, bindHost, assetsCandidates } = options;
   const log = options.log ?? silentShellLog();
   const now = options.now ?? (() => new Date());
   const elapsedMs = (startedAt) => Math.round(performance.now() - startedAt);
@@ -118,9 +120,16 @@ export function startShell(electron, options) {
   const environment = createEnvironment(options);
   // How long the boot took, stage by stage; told once, when the workspace page has loaded or failed to.
   const timing = createStartupTiming({ log, elapsedMs, envSource: options.envSource });
+  // The employee package, verified once per boot and shared by every controller that needs it.
+  const verifiedAssets = createAssetVerifier({
+    platform,
+    candidates: assetsCandidates,
+    locateAssets: options.locateEnterpriseAssetsAsync,
+    onVerified: (startedAt) => timing.stage('assetsVerifyMs', startedAt),
+  });
   // What one controller may ask of another: the same functions by name, whoever owns them.
   const bridge = {};
-  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, environment, timing, bridge };
+  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, environment, verifiedAssets, timing, bridge };
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),

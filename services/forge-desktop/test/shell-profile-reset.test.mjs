@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { ShellError } from '../src/errors.mjs';
 import { beginCliUpdate } from '../../../scripts/lib/cli-registration.mjs';
 import { identifyEmployeePackage, readFirstRunMarker, writeFirstRunMarker } from '../src/first-run.mjs';
-import { sha256Of, tick, temp, employeePackage, webProfile, stuckProfile, recordingLog, world } from './helpers/fake-electron.mjs';
+import { sha256Of, tick, until, temp, employeePackage, webProfile, stuckProfile, recordingLog, world } from './helpers/fake-electron.mjs';
 
 test('desktop delivery preflight fails before an embedded runtime upgrade archives the old profile', async (t) => {
   const root = temp(t);
@@ -192,7 +192,7 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
   assert.ok(resetItem, 'tray menu should offer profile reset action');
 
   resetItem.click();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await until(() => resetInstallerCalls === 1 && attempts === 2, 'the reset to rebuild and restart the profile');
   assert.equal(resetInstallerCalls, 1);
   assert.equal(attempts, 2);
   assert.equal(readdirSync(join(root2, '.dsh', 'profiles')).some((name) => name.startsWith('heluo-desktop.bak-')), true);
@@ -278,7 +278,7 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
   // Restore valid SHA256SUMS (with secret already consumed) and reset succeeds.
   writeFileSync(join(pkg4.directory, 'SHA256SUMS'), savedSums);
   fxBrokenAssets.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await until(() => resetCalls4 === 1 && attempts4 === 2, 'the restored package to allow the reset');
   assert.equal(resetCalls4, 1);
   assert.equal(attempts4, 2);
 
@@ -331,20 +331,21 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
   });
 
   assert.deepEqual(await fxConsecutive.shell.outcome, { started: false, code: 'PROFILE_INCOMPATIBLE', retryable: true });
+  const resetConsecutive = () => fxConsecutive.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
   // First reset archives original profile and fails startup.
-  fxConsecutive.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  resetConsecutive();
+  await until(() => attempts5 === 2, 'the first reset to fail startup again');
   // Second reset also fails startup; original backup must still exist alongside the second archive.
-  fxConsecutive.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  resetConsecutive();
+  await until(() => attempts5 === 3, 'the second reset to fail startup again');
   const backupsWhileFailing = readdirSync(join(root5, '.dsh', 'profiles')).filter((name) => name.startsWith('heluo-desktop.bak-')).sort();
   assert.equal(backupsWhileFailing.length, 2);
   const originalBackup = backupsWhileFailing.find((name) => readdirSync(join(root5, '.dsh', 'profiles', name)).includes('original.txt'));
   assert.ok(originalBackup, 'original backup should remain after consecutive failed resets');
   assert.equal(readFileSync(join(root5, '.dsh', 'profiles', originalBackup, 'original.txt'), 'utf8'), 'original-profile');
   // Third reset succeeds and rotates older managed backups down to 1, keeping the original backup.
-  fxConsecutive.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  resetConsecutive();
+  await until(() => attempts5 === 4, 'the third reset to start the rebuilt profile');
   const backupsAfterSuccess = readdirSync(join(root5, '.dsh', 'profiles')).filter((name) => name.startsWith('heluo-desktop.bak-'));
   assert.deepEqual(backupsAfterSuccess, [originalBackup]);
   assert.equal(attempts5, 4);
@@ -506,16 +507,22 @@ test('recoverable FOUNDATION_TRANSACTION_LOCKED offers reset-setup and trips cir
   });
 
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
-  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'reset-setup');
+  const page = fx.views[0].webContents;
+  assert.equal(page.fileLoads.at(-1).query.action, 'reset-setup');
 
   // 1st reset via tray menu -> resetRetryCount = 1, still offers reset-setup on failure.
+  let loads = page.fileLoads.length;
   fx.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'reset-setup');
+  await until(() => page.fileLoads.length > loads && page.fileLoads.at(-1).query?.action === 'reset-setup',
+    'the first reset to report its result');
+  assert.equal(page.fileLoads.at(-1).query.action, 'reset-setup');
 
   // 2nd reset via tray menu -> resetRetryCount = 2, 3rd failure trips circuit breaker to retry-setup.
+  loads = page.fileLoads.length;
   fx.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'retry-setup');
+  await until(() => page.fileLoads.length > loads && page.fileLoads.at(-1).query?.action === 'retry-setup',
+    'the second reset to trip the circuit breaker');
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-setup');
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-setup');
   assert.equal(fx.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), false);
 });

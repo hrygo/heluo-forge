@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -59,13 +60,7 @@ const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
  * one that cannot be read; which of the two it is, and whether what it names is
  * well formed, is for `inspectEmployeePackage` to say.
  */
-function secretsDeliveryOf(root) {
-  let manifest;
-  try {
-    manifest = JSON.parse(readFileSync(join(root, SECRETS_DIRECTORY, SECRETS_DELIVERY_FILE), 'utf8'));
-  } catch {
-    return null;
-  }
+function parseSecretsDelivery(manifest) {
   if (manifest?.schema !== SECRETS_DELIVERY_SCHEMA || !Array.isArray(manifest.secrets)) return null;
   const files = [];
   let iam = null;
@@ -76,6 +71,27 @@ function secretsDeliveryOf(root) {
     if (iam === null && entry.plugin === IAM_SECRET_PLUGIN && typeof entry.ref === 'string') iam = { file: entry.file, ref: entry.ref };
   }
   return { files, iam };
+}
+
+function secretsDeliveryOf(root) {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(join(root, SECRETS_DIRECTORY, SECRETS_DELIVERY_FILE), 'utf8'));
+  } catch {
+    return null;
+  }
+  return parseSecretsDelivery(manifest);
+}
+
+/** Asynchronous counterpart of `secretsDeliveryOf()`: the manifest is small, but read off the main thread. */
+async function secretsDeliveryOfAsync(root) {
+  let manifest;
+  try {
+    manifest = JSON.parse(await readFile(join(root, SECRETS_DIRECTORY, SECRETS_DELIVERY_FILE), 'utf8'));
+  } catch {
+    return null;
+  }
+  return parseSecretsDelivery(manifest);
 }
 
 /** True when nothing, not even a link, sits at `path`. */
@@ -112,6 +128,44 @@ function regularFileWithin(root, relative) {
     if (info.isSymbolicLink()) return false;
   }
   return info.isFile();
+}
+
+/** Asynchronous counterpart of `absent()`: a link, a file or a directory is all present. */
+async function absentAsync(path) {
+  try {
+    await lstat(path);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Asynchronous counterpart of `regularFileWithin()` with the same rule: every
+ * component is checked with `lstat`, and a symbolic link anywhere in the path
+ * refuses the file. The file is streamed afterwards, so the same caveat
+ * applies: someone who can write the package can swap it during the check.
+ */
+async function regularFileWithinAsync(root, relative) {
+  let info;
+  let current = root;
+  for (const segment of relative.split('/')) {
+    current = join(current, segment);
+    try {
+      info = await lstat(current);
+    } catch {
+      return false;
+    }
+    if (info.isSymbolicLink()) return false;
+  }
+  return info.isFile();
+}
+
+/** The SHA-256 of a file, read in chunks so a multi-MB archive is never held whole in memory. */
+async function digestFileAsync(filePath) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
 }
 
 function cliBinaries(manifest) {
@@ -156,19 +210,12 @@ export function employeePackageHasCli(directory) {
  *   pluginDirectory: string, xiaoyuan: {tarballPath: string, version: string, sha256: string} | {invalid: true} | null,
  *   extensions: string[], secretFiles?: string[]} | {ok: false, problems: string[]}}
  */
-export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = false } = {}) {
-  const root = resolve(directory);
-  const problems = [];
-  const required = [MANIFEST_FILE, SUMS_FILE, INSTALLER_PATH, RELEASE_SIDECAR];
-  for (const relative of required) {
-    if (!regularFileWithin(root, relative)) problems.push(`${relative} is missing or not a regular file of the package`);
-  }
-  if (problems.length > 0) return { ok: false, problems };
+const REQUIRED_PACKAGE_FILES = [MANIFEST_FILE, SUMS_FILE, INSTALLER_PATH, RELEASE_SIDECAR];
 
+/** The manifest alone: its shape, the plugins it names, and the optional Xiaoyuan archive. */
+function parseEmployeeManifest(manifestBytes) {
   let manifest;
-  let manifestBytes;
   try {
-    manifestBytes = readFileSync(join(root, MANIFEST_FILE));
     manifest = JSON.parse(manifestBytes);
   } catch {
     return { ok: false, problems: [`${MANIFEST_FILE} is not valid JSON`] };
@@ -194,12 +241,15 @@ export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = f
     paths.add(pkg.file);
     names.add(name);
   }
-
   const xiaoyuan = packages.find(({ role, name, file }) =>
     role === 'xiaoyuan' && name === XIAOYUAN_PACKAGE && /^xiaoyuan-plugin\/[^/]+\.tgz$/u.test(file));
-  const optionalFile = allowUnavailableXiaoyuan ? xiaoyuan?.file : undefined;
+  return { ok: true, manifest, packages, engineering, xiaoyuan };
+}
+
+/** The digest list, rejecting malformed lines, paths outside the package and repeats. */
+function parseSumsFile(sumsText, problems) {
   const listed = new Map();
-  for (const line of readFileSync(join(root, SUMS_FILE), 'utf8').split('\n')) {
+  for (const line of sumsText.split('\n')) {
     if (line.trim() === '') continue;
     const match = SUM_LINE.exec(line);
     if (match === null) {
@@ -213,18 +263,85 @@ export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = f
     if (listed.has(match[2])) problems.push(`${match[2]} is listed twice in ${SUMS_FILE}`);
     listed.set(match[2], match[1]);
   }
-  // The digest list cannot list itself; everything else the shell relies on must be in it.
-  const requiredCovered = [...required];
-  if (Object.hasOwn(manifest, 'cli')) {
-    const binaries = cliBinaries(manifest);
-    if (binaries === null) return { ok: false, problems: [`${MANIFEST_FILE} has invalid CLI launcher metadata`] };
-    requiredCovered.push(CLI_HELPER_PATH, ...binaries.map(({ file }) => file));
-    for (const binary of binaries) {
-      if (listed.has(binary.file) && listed.get(binary.file) !== binary.sha256) {
-        problems.push(`${binary.file} does not match its manifest digest`);
-      }
+  return listed;
+}
+
+/** The launcher's files must be covered by the digest list and match the manifest's own digests. */
+function collectCliCoverage(manifest, requiredCovered, listed, problems) {
+  if (!Object.hasOwn(manifest, 'cli')) return { ok: true };
+  const binaries = cliBinaries(manifest);
+  if (binaries === null) return { ok: false, problems: [`${MANIFEST_FILE} has invalid CLI launcher metadata`] };
+  requiredCovered.push(CLI_HELPER_PATH, ...binaries.map(({ file }) => file));
+  for (const binary of binaries) {
+    if (listed.has(binary.file) && listed.get(binary.file) !== binary.sha256) {
+      problems.push(`${binary.file} does not match its manifest digest`);
     }
   }
+  return { ok: true };
+}
+
+/** The digest list cannot list itself; everything else the shell relies on must be in it. */
+function checkCoverage(requiredCovered, packages, optionalFile, listed, problems) {
+  for (const relative of requiredCovered) {
+    if (relative !== SUMS_FILE && !listed.has(relative)) problems.push(`${relative} is not covered by ${SUMS_FILE}`);
+  }
+  for (const pkg of packages) {
+    if (pkg.file !== optionalFile && listed.get(pkg.file) !== pkg.sha256) problems.push(`${pkg.file} is not covered by ${SUMS_FILE} with its manifest digest`);
+  }
+}
+
+function buildInspectedPackage(root, { manifest, manifestBytes, packages, engineering, listed, xiaoyuanAsset, secretFiles }) {
+  // What identifies the secret delivery of this package: the digests the digest
+  // list gives its files. A package built before the manifest carries the IAM
+  // client secret beside the tarball; a current one carries the manifest and
+  // the files it names. `secretEmbedded` is the current flag, `clientSecretEmbedded`
+  // the one a package built before it states alone.
+  const legacyDelivery = [CLIENT_SECRET_PATH, CLIENT_SECRET_BINDING_PATH].filter((file) => listed.has(file));
+  const deliveryFiles = secretFiles.size === 0 ? legacyDelivery : [SECRETS_MANIFEST_PATH, ...secretFiles];
+  const secretDeliveryDigest = (manifest.secretEmbedded ?? manifest.clientSecretEmbedded) === true && deliveryFiles.length > 0
+    ? digestOf(deliveryFiles.map((file) => listed.get(file)).join('\n'))
+    : null;
+  return {
+    ok: true,
+    manifest,
+    manifestDigest: digestOf(manifestBytes),
+    secretDeliveryDigest,
+    // The encrypted secret files still named by the package, whether or not each is still there.
+    ...(secretFiles.size === 0 ? {} : { secretFiles: [...secretFiles] }),
+    installerPath: join(root, INSTALLER_PATH),
+    ...(listed.has(CLI_HELPER_PATH) ? { cliRegistrationPath: join(root, CLI_HELPER_PATH) } : {}),
+    pluginDirectory: join(root, 'enterprise-plugin'),
+    engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
+    xiaoyuan: xiaoyuanAsset,
+    extensions: packages
+      .filter(({ role, name }) => !['enterprise', 'engineering'].includes(role) && name !== XIAOYUAN_PACKAGE)
+      .map(({ file }) => join(root, file)),
+  };
+}
+
+export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = false } = {}) {
+  const root = resolve(directory);
+  const problems = [];
+  for (const relative of REQUIRED_PACKAGE_FILES) {
+    if (!regularFileWithin(root, relative)) problems.push(`${relative} is missing or not a regular file of the package`);
+  }
+  if (problems.length > 0) return { ok: false, problems };
+
+  let manifestBytes;
+  try {
+    manifestBytes = readFileSync(join(root, MANIFEST_FILE));
+  } catch {
+    return { ok: false, problems: [`${MANIFEST_FILE} is not valid JSON`] };
+  }
+  const parsed = parseEmployeeManifest(manifestBytes);
+  if (!parsed.ok) return parsed;
+  const { manifest, packages, engineering, xiaoyuan } = parsed;
+
+  const optionalFile = allowUnavailableXiaoyuan ? xiaoyuan?.file : undefined;
+  const listed = parseSumsFile(readFileSync(join(root, SUMS_FILE), 'utf8'), problems);
+  const requiredCovered = [...REQUIRED_PACKAGE_FILES];
+  const cliCheck = collectCliCoverage(manifest, requiredCovered, listed, problems);
+  if (!cliCheck.ok) return cliCheck;
   if (engineering !== undefined) {
     requiredCovered.push(ENGINEERING_MANIFEST, engineering.file);
     if (!regularFileWithin(root, ENGINEERING_MANIFEST)) {
@@ -305,32 +422,131 @@ export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = f
       }
     }
   }
-  // What identifies the secret delivery of this package: the digests the digest
-  // list gives its files. A package built before the manifest carries the IAM
-  // client secret beside the tarball; a current one carries the manifest and
-  // the files it names. `secretEmbedded` is the current flag, `clientSecretEmbedded`
-  // the one a package built before it states alone.
-  const legacyDelivery = [CLIENT_SECRET_PATH, CLIENT_SECRET_BINDING_PATH].filter((file) => listed.has(file));
-  const deliveryFiles = secretFiles.size === 0 ? legacyDelivery : [SECRETS_MANIFEST_PATH, ...secretFiles];
-  const secretDeliveryDigest = (manifest.secretEmbedded ?? manifest.clientSecretEmbedded) === true && deliveryFiles.length > 0
-    ? digestOf(deliveryFiles.map((file) => listed.get(file)).join('\n'))
-    : null;
-  return {
-    ok: true,
-    manifest,
-    manifestDigest: digestOf(manifestBytes),
-    secretDeliveryDigest,
-    // The encrypted secret files still named by the package, whether or not each is still there.
-    ...(secretFiles.size === 0 ? {} : { secretFiles: [...secretFiles] }),
-    installerPath: join(root, INSTALLER_PATH),
-    ...(listed.has(CLI_HELPER_PATH) ? { cliRegistrationPath: join(root, CLI_HELPER_PATH) } : {}),
-    pluginDirectory: join(root, 'enterprise-plugin'),
-    engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
-    xiaoyuan: xiaoyuanAsset,
-    extensions: packages
-      .filter(({ role, name }) => !['enterprise', 'engineering'].includes(role) && name !== XIAOYUAN_PACKAGE)
-      .map(({ file }) => join(root, file)),
+  return buildInspectedPackage(root, { manifest, manifestBytes, packages, engineering, listed, xiaoyuanAsset, secretFiles });
+}
+
+/**
+ * Asynchronous counterpart of `inspectEmployeePackage()`: the same verdict and
+ * `ASSETS_INVALID` problems, but the digest list is checked with streams and a
+ * bounded number of concurrent reads so the main process keeps rendering.
+ */
+export async function inspectEmployeePackageAsync(directory, { allowUnavailableXiaoyuan = false, concurrency = 4 } = {}) {
+  const root = resolve(directory);
+  const problems = [];
+  const requiredOk = await Promise.all(REQUIRED_PACKAGE_FILES.map((relative) => regularFileWithinAsync(root, relative)));
+  for (let index = 0; index < REQUIRED_PACKAGE_FILES.length; index += 1) {
+    if (!requiredOk[index]) problems.push(`${REQUIRED_PACKAGE_FILES[index]} is missing or not a regular file of the package`);
+  }
+  if (problems.length > 0) return { ok: false, problems };
+
+  let manifestBytes;
+  try {
+    manifestBytes = await readFile(join(root, MANIFEST_FILE));
+  } catch {
+    return { ok: false, problems: [`${MANIFEST_FILE} is not valid JSON`] };
+  }
+  const parsed = parseEmployeeManifest(manifestBytes);
+  if (!parsed.ok) return parsed;
+  const { manifest, packages, engineering, xiaoyuan } = parsed;
+
+  const optionalFile = allowUnavailableXiaoyuan ? xiaoyuan?.file : undefined;
+  const listed = parseSumsFile(await readFile(join(root, SUMS_FILE), 'utf8'), problems);
+  const requiredCovered = [...REQUIRED_PACKAGE_FILES];
+  const cliCheck = collectCliCoverage(manifest, requiredCovered, listed, problems);
+  if (!cliCheck.ok) return cliCheck;
+  if (engineering !== undefined) {
+    requiredCovered.push(ENGINEERING_MANIFEST, engineering.file);
+    if (!(await regularFileWithinAsync(root, ENGINEERING_MANIFEST))) {
+      problems.push(`${ENGINEERING_MANIFEST} is missing or not a regular file of the package`);
+    }
+    if (listed.has(engineering.file) && listed.get(engineering.file) !== engineering.sha256) {
+      problems.push(`${engineering.file} does not match its manifest digest`);
+    }
+  }
+  // The unified configuration file is optional for the shell: a package of a
+  // version without it leaves the shell unconfigured. When it is there, it is
+  // covered like every other file the shell relies on.
+  if (!(await absentAsync(join(root, ENTERPRISE_CONFIG_FILE)))) {
+    requiredCovered.push(ENTERPRISE_CONFIG_FILE);
+    if (!(await regularFileWithinAsync(root, ENTERPRISE_CONFIG_FILE))) {
+      problems.push(`${ENTERPRISE_CONFIG_FILE} is not a regular file of the package`);
+    }
+  }
+  checkCoverage(requiredCovered, packages, optionalFile, listed, problems);
+
+  // The secrets manifest names the package's encrypted secret files. The
+  // installer removes each one once its secret is in the store, so a named
+  // file may be gone. Nothing else under `secrets/` may be missing, and no
+  // file may be there that the manifest does not name.
+  const secretFiles = new Set();
+  const secretsDirectory = join(root, SECRETS_DIRECTORY);
+  if (!(await absentAsync(secretsDirectory))) {
+    if (!(await regularFileWithinAsync(root, SECRETS_MANIFEST_PATH))) {
+      problems.push(`${SECRETS_MANIFEST_PATH} is missing or not a regular file of the package`);
+    } else if (!listed.has(SECRETS_MANIFEST_PATH)) {
+      problems.push(`${SECRETS_MANIFEST_PATH} is not covered by ${SUMS_FILE}`);
+    } else {
+      const delivery = await secretsDeliveryOfAsync(root);
+      if (delivery === null || delivery.files.length === 0) problems.push(`${SECRETS_MANIFEST_PATH} is not a secrets manifest`);
+      for (const file of delivery?.files ?? []) {
+        secretFiles.add(`${SECRETS_DIRECTORY}/${file}`);
+        if (!listed.has(`${SECRETS_DIRECTORY}/${file}`)) problems.push(`${SECRETS_DIRECTORY}/${file} is not covered by ${SUMS_FILE}`);
+      }
+    }
+    let present;
+    try {
+      present = await readdir(secretsDirectory);
+    } catch {
+      present = [];
+    }
+    for (const name of present) {
+      if (name !== SECRETS_DELIVERY_FILE && !secretFiles.has(`${SECRETS_DIRECTORY}/${name}`)) {
+        problems.push(`${SECRETS_DIRECTORY}/${name} is not named by ${SECRETS_MANIFEST_PATH}`);
+      }
+    }
+  }
+
+  // The digest list is checked in its own order with a bounded worker pool; the
+  // first problem of each entry is kept so the verdict matches the synchronous
+  // check exactly.
+  const entries = [...listed.entries()];
+  const entryProblems = new Array(entries.length).fill(null);
+  const limit = Number.isInteger(concurrency) && concurrency > 0 ? concurrency : 4;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < entries.length) {
+      const index = cursor;
+      cursor += 1;
+      const [relative, digest] = entries[index];
+      if (relative === optionalFile) continue;
+      if (!(await regularFileWithinAsync(root, relative))) {
+        if ((relative === CLIENT_SECRET_PATH || secretFiles.has(relative)) && (await absentAsync(join(root, relative)))) continue;
+        entryProblems[index] = `${relative} is missing, or reached through a symbolic link`;
+      } else if ((await digestFileAsync(join(root, relative))) !== digest) {
+        entryProblems[index] = `${relative} does not match its digest`;
+      }
+    }
   };
+  await Promise.all(Array.from({ length: Math.min(limit, entries.length) }, worker));
+  for (const problem of entryProblems) {
+    if (problem !== null) problems.push(problem);
+  }
+  if (problems.length > 0) return { ok: false, problems };
+  let xiaoyuanAsset = null;
+  if (xiaoyuan !== undefined) {
+    const tarballPath = join(root, xiaoyuan.file);
+    xiaoyuanAsset = { tarballPath, version: xiaoyuan.version, sha256: xiaoyuan.sha256 };
+    if (optionalFile !== undefined) {
+      try {
+        if (listed.get(optionalFile) !== xiaoyuan.sha256 || !(await regularFileWithinAsync(root, optionalFile))
+          || (await digestFileAsync(tarballPath)) !== xiaoyuan.sha256) xiaoyuanAsset = { invalid: true };
+      } catch (error) {
+        if (typeof error?.code !== 'string') throw error;
+        xiaoyuanAsset = { invalid: true };
+      }
+    }
+  }
+  return buildInspectedPackage(root, { manifest, manifestBytes, packages, engineering, listed, xiaoyuanAsset, secretFiles });
 }
 
 /**
@@ -388,6 +604,15 @@ export function manifestDigestOf(directory) {
   }
 }
 
+/** Asynchronous counterpart of `manifestDigestOf()`. */
+export async function manifestDigestOfAsync(directory) {
+  try {
+    return digestOf(await readFile(join(resolve(directory), MANIFEST_FILE)));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The package the shell works from: the first candidate that carries an
  * employee package manifest, with the digest of that manifest. Identification
@@ -407,6 +632,16 @@ export function identifyEmployeePackage({ candidates = [] } = {}) {
   return null;
 }
 
+/** Asynchronous counterpart of `identifyEmployeePackage()`. */
+export async function identifyEmployeePackageAsync({ candidates = [] } = {}) {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || candidate === '') continue;
+    const manifestDigest = await manifestDigestOfAsync(candidate);
+    if (manifestDigest !== null) return { directory: resolve(candidate), manifestDigest };
+  }
+  return null;
+}
+
 /**
  * The identified package, verified whole. Without a package there is nothing
  * to initialize the profile from (`ASSETS_NOT_FOUND`); a package that is not
@@ -416,6 +651,18 @@ export function locateEnterpriseAssets({ candidates = [], platform = process.pla
   const identified = identifyEmployeePackage({ candidates });
   if (identified === null) fail('ASSETS_NOT_FOUND', 'no employee package was found');
   const inspected = inspectEmployeePackage(identified.directory, { allowUnavailableXiaoyuan: platform === 'win32' });
+  if (!inspected.ok) fail('ASSETS_INVALID', 'the employee package is not intact', { problems: inspected.problems });
+  return { ...identified, ...inspected };
+}
+
+/** Asynchronous counterpart of `locateEnterpriseAssets()` with the same selection and refusal rules. */
+export async function locateEnterpriseAssetsAsync({ candidates = [], platform = process.platform, concurrency = 4 } = {}) {
+  const identified = await identifyEmployeePackageAsync({ candidates });
+  if (identified === null) fail('ASSETS_NOT_FOUND', 'no employee package was found');
+  const inspected = await inspectEmployeePackageAsync(identified.directory, {
+    allowUnavailableXiaoyuan: platform === 'win32',
+    concurrency,
+  });
   if (!inspected.ok) fail('ASSETS_INVALID', 'the employee package is not intact', { problems: inspected.problems });
   return { ...identified, ...inspected };
 }
@@ -540,7 +787,10 @@ export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion
  * written to. The other secrets of the same delivery were stored by the same
  * run, right after that one, and go with it.
  */
-export async function discardRestoredDeliverySecret({ candidates, markerPath, profile, profileDir, credentialStoreUsesDefaults, scriptExec, signal }) {
+export async function discardRestoredDeliverySecret({
+  candidates, markerPath, profile, profileDir, credentialStoreUsesDefaults, scriptExec, signal,
+  locateAssets = locateEnterpriseAssets,
+}) {
   const marker = readFirstRunMarker(markerPath);
   if (marker?.profile !== profile || !SHA256.test(marker.secretDeliveryDigest ?? '')) return;
   const candidate = identifyEmployeePackage({ candidates });
@@ -549,7 +799,7 @@ export async function discardRestoredDeliverySecret({ candidates, markerPath, pr
   const path = delivery === null ? join(candidate.directory, CLIENT_SECRET_PATH)
     : delivery.iam === null ? null : join(candidate.directory, SECRETS_DIRECTORY, delivery.iam.file);
   if (path === null || absent(path)) return;
-  const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+  const assets = await locateAssets({ candidates: [candidate.directory] });
   if (assets.manifestDigest !== marker.manifestDigest || assets.secretDeliveryDigest !== marker.secretDeliveryDigest) {
     fail('IAM_SECRET_DELIVERY_CHANGED', 'the re-extracted IAM delivery differs from the verified delivery already consumed by this profile');
   }

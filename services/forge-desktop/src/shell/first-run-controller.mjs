@@ -12,10 +12,10 @@
 
 import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
-import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, locateEnterpriseAssets, readDesktopIamPolicy, readFirstRunMarker, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
+import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, readFirstRunMarker, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
 import { TITLE } from './messages.mjs';
 
-export function createFirstRunController({ electron, options, context, log, now, record, environment, bridge }) {
+export function createFirstRunController({ electron, options, context, log, now, record, environment, verifiedAssets, bridge }) {
   const { platform, assetsCandidates, markerPath, profile, embeddedCommand, exec, loadInstaller } = options;
 
   function requiresFirstRun() {
@@ -81,7 +81,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     const repair = Promise.resolve().then(async () => {
       const env = freshEnv ? ((await environment.refreshEnv()) ?? await environment.ensureEnv()) : await environment.ensureEnv();
       const profileDir = environment.resolvedProfileDir();
-      const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+      const assets = await verifiedAssets.verify({ candidates: [candidate.directory], fresh: notify });
       if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
         fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
       }
@@ -116,9 +116,9 @@ export function createFirstRunController({ electron, options, context, log, now,
     if (context.lifecycle.quitting) return false;
     bridge.updateStatusStep(1);
     if (!requiresFirstRun()) return true;
-    const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+    const assets = await verifiedAssets.verify();
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
-    if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(readDesktopIamPolicy(assets.directory).allowedHttpOrigin);
+    if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(verifiedAssets.settings(assets).allowedHttpOrigin);
     bridge.updateStatusStep(2);
     // main.mjs resolves the installer module through a dynamic import: await
     // it, or the profile initializer receives a Promise instead of a module.
@@ -226,7 +226,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     context.firstRun.resetRetryCount += 1;
     try {
       // Verify rebuild assets are intact before moving the existing profile or marker.
-      const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+      const assets = await verifiedAssets.verify({ fresh: true });
       const env = await environment.ensureEnv();
       if (options.preflightDesktopDelivery !== undefined) {
         const installer = await loadInstaller(assets.installerPath);
@@ -254,6 +254,8 @@ export function createFirstRunController({ electron, options, context, log, now,
     context.firstRun.pendingProfileReset = false;
     context.firstRun.pendingNetworkZone = false;
     if (!keepNetworkZone) context.firstRun.selectedNetworkZone = null;
+    // A retry is the user saying the package may have changed: verify it again.
+    verifiedAssets.reset();
     bridge.refreshTray();
     bridge.showStatus({ state: 'initializing', step: '1' });
     try {

@@ -19,10 +19,13 @@ import {
   EMPLOYEE_PACKAGE_SCHEMA,
   firstRunNeeded,
   identifyEmployeePackage,
+  identifyEmployeePackageAsync,
   initializeProfile,
   inspectEmployeePackage,
+  inspectEmployeePackageAsync,
   isManagedDebSecretSource,
   locateEnterpriseAssets,
+  locateEnterpriseAssetsAsync,
   pruneManagedBackups,
   readEmbeddedDshVersion,
   readDesktopIamPolicy,
@@ -208,6 +211,69 @@ test('the first candidate that carries a manifest is the package; a broken one i
   refusedCode(() => locateEnterpriseAssets({ candidates: [broken, join(temp(t), 'absent')] }), 'ASSETS_INVALID');
   refusedCode(() => locateEnterpriseAssets({ candidates: [join(temp(t), 'absent')] }), 'ASSETS_NOT_FOUND');
   refusedCode(() => locateEnterpriseAssets({ candidates: [] }), 'ASSETS_NOT_FOUND');
+});
+
+test('the asynchronous inspection reaches the same verdict and problems as the synchronous one', async (t) => {
+  const same = async (dir, options) => {
+    assert.deepEqual(await inspectEmployeePackageAsync(dir, options), inspectEmployeePackage(dir, options));
+  };
+  const xiaoyuanPackage = (bytes) => {
+    const file = 'xiaoyuan-plugin/xiaoyuan.tgz';
+    return employeePackage(t, {
+      beforeSums: ({ dir: root, put, writeSums, entries }) => {
+        const manifest = JSON.parse(readFileSync(join(root, 'employee-manifest.json'), 'utf8'));
+        manifest.packages.push({ role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', file, version: '1.2.3-corp.1', sha256: sha256Of(bytes) });
+        put(file, bytes);
+        put('employee-manifest.json', JSON.stringify(manifest));
+        writeSums(entries());
+      },
+    });
+  };
+
+  await same(employeePackage(t));
+  const missing = employeePackage(t);
+  rmSync(join(missing, 'installer', 'init-enterprise-plugin.mjs'));
+  await same(missing);
+  const altered = employeePackage(t);
+  writeFileSync(join(altered, TARBALL), 'tampered bytes');
+  await same(altered);
+  const consumed = employeePackage(t, { secret: true });
+  rmSync(join(consumed, SECRET));
+  await same(consumed);
+  const xiaoyuan = xiaoyuanPackage('xiaoyuan bytes');
+  await same(xiaoyuan);
+  await same(xiaoyuan, { allowUnavailableXiaoyuan: true });
+  const damagedXiaoyuan = xiaoyuanPackage('xiaoyuan bytes');
+  writeFileSync(join(damagedXiaoyuan, 'xiaoyuan-plugin/xiaoyuan.tgz'), 'bad bytes');
+  await same(damagedXiaoyuan);
+  await same(damagedXiaoyuan, { allowUnavailableXiaoyuan: true });
+
+  const linked = employeePackage(t);
+  const outside = join(temp(t), 'outside.tgz');
+  writeFileSync(outside, 'tarball bytes');
+  rmSync(join(linked, TARBALL));
+  try {
+    symlinkSync(outside, join(linked, TARBALL));
+    await same(linked);
+  } catch {
+    // Symbolic links are not available on this filesystem; the synchronous test covers the rule there.
+  }
+
+  assert.deepEqual(
+    await identifyEmployeePackageAsync({ candidates: ['', join(temp(t), 'absent'), xiaoyuan] }),
+    identifyEmployeePackage({ candidates: ['', join(temp(t), 'absent'), xiaoyuan] }),
+  );
+  assert.equal(await identifyEmployeePackageAsync({ candidates: ['', join(temp(t), 'absent')] }), null);
+
+  const broken = employeePackage(t);
+  writeFileSync(join(broken, TARBALL), 'tampered');
+  const syncProblem = refusedCode(() => locateEnterpriseAssets({ candidates: [broken], platform: 'darwin' }), 'ASSETS_INVALID');
+  await assert.rejects(locateEnterpriseAssetsAsync({ candidates: [broken], platform: 'darwin' }), (error) => {
+    assert.equal(error.code, 'ASSETS_INVALID');
+    assert.deepEqual(error.details.problems, syncProblem.details.problems);
+    return true;
+  });
+  await assert.rejects(locateEnterpriseAssetsAsync({ candidates: [] }), { code: 'ASSETS_NOT_FOUND' });
 });
 
 test('a listed path that is, or goes through, a symbolic link is refused even when its bytes match', (t) => {

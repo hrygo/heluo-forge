@@ -14,6 +14,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
+import { locateEnterpriseAssetsAsync } from '../src/first-run.mjs';
 import { guidanceFor } from '../src/shell.mjs';
 import { ORIGIN, tick, temp, employeePackage, asInstallerModule, recordingLog, webProfile, world, told, toldOf } from './helpers/fake-electron.mjs';
 
@@ -165,13 +166,11 @@ test('a daily launch begins the update check with the window, checks the profile
       repairCli: async () => { await repairGate.promise; return cli; },
     }),
   });
-  await tick();
-  assert.equal(checks, 1, 'the update check began with the window, before any answer was needed');
+  await settled(() => checks === 1);
   assert.equal(verifications, 1, 'the profile is checked while the update answer is pending');
   assert.equal(daily.processes.length, 0, 'no workspace before both answers are in');
   checkGate.resolve({ status: 'idle', available: null });
-  await tick();
-  await tick();
+  await settled(() => daily.processes.length === 1);
   assert.equal(daily.processes.length, 1, 'the workspace starts while the launcher is still being reconciled');
   assert.equal(checks, 1, 'the answer that began at boot is the start\'s answer: no second request');
   assert.equal(toldOf(daily, 'update.check').length, 1);
@@ -185,6 +184,23 @@ test('a daily launch begins the update check with the window, checks the profile
   assert.equal(Number.isInteger(timing.verifyMs), true, 'the profile check is timed');
   assert.equal(Number.isInteger(timing.updateCheckMs), true, 'the update check is timed');
   assert.equal(timing.firstRunMs, undefined, 'no first run ran');
+});
+
+test('a daily launch verifies the employee package once and says how long that took', async (t) => {
+  const setup = await initializedDesktop(t);
+  let verifications = 0;
+  const daily = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+    updater: idleUpdater(),
+    locateEnterpriseAssetsAsync: async (request) => {
+      verifications += 1;
+      return locateEnterpriseAssetsAsync(request);
+    },
+  });
+  assert.equal((await daily.shell.outcome).started, true);
+  assert.equal(verifications, 1, 'the update settings and the workspace start share one verification');
+  const timing = timingOf(daily);
+  assert.equal(Number.isInteger(timing.assetsVerifyMs), true, 'the package verification is timed apart from the profile check');
 });
 
 test('a first launch checks the profile once after the installer and registers the launcher beside the workspace', async (t) => {
@@ -209,14 +225,13 @@ test('a first launch checks the profile once after the installer and registers t
       repairCli: async () => { repairs += 1; return cli; },
     }),
   });
-  await tick();
+  await settled(() => checks === 1);
   assert.equal(checks, 1, 'the update check is under way while the installer runs');
   assert.equal(verifications.length, 0, 'nothing checks the profile before the installer is done');
   assert.equal(fx.trays[0].menu.some(({ label }) => label === '检查更新'), false, 'no update is offered while setup runs');
   assert.equal(repairs, 0, 'the launcher waits for the record of the first run');
   installGate.resolve();
-  await tick();
-  await tick();
+  await settled(() => fx.processes.length === 1 && repairs === 1 && verifications.length === 1);
   assert.deepEqual(verifications, [false], 'one check, made before the first run is recorded');
   assert.equal(existsSync(setup.markerPath), true);
   assert.equal(repairs, 1, 'the launcher left for later is registered once the record is written');
@@ -258,7 +273,7 @@ test('an update answer the boot asked for long before the start is not the start
     resolveEnv: () => envGate.promise,
     updater: idleUpdater(async () => answers[Math.min(checks++, answers.length - 1)]),
   });
-  await tick();
+  await settled(() => checks === 1);
   assert.equal(checks, 1, 'the boot asked once, with the window');
   // Longer than an answer stays good for: a first run, or a pause before a start.
   clock += 31_000;
@@ -325,15 +340,14 @@ test('leaving while the profile check is under way ends the check instead of wai
       signal.addEventListener('abort', () => resolveWait({ foundation: true }), { once: true });
     }),
   });
-  await tick();
+  await settled(() => signal !== null);
   assert.ok(signal instanceof AbortSignal, 'the check is under way, and the service waits for it');
   assert.equal(signal.aborted, false);
   assert.equal(fx.processes.length, 0);
   // The system's own quit command: the stop must reach the check the service is waiting for.
   const asked = { prevented: false, preventDefault() { asked.prevented = true; } };
   fx.handlers['before-quit'][0](asked);
-  await tick();
-  await tick();
+  await settled(() => fx.log.includes('quit'));
   assert.equal(signal.aborted, true, 'the stop reached the check');
   assert.equal(fx.processes.length, 0, 'no service is started on the way out');
   assert.equal(fx.log.includes('quit'), true, 'the app leaves once the check has answered the stop');
@@ -383,16 +397,15 @@ test('quit waits for an in-flight profile check started before the runtime exist
       return verifyGate.promise;
     },
   });
-  await tick();
+  await settled(() => signal !== null);
   assert.ok(signal instanceof AbortSignal);
   assert.equal(signal.aborted, false);
   fx.handlers['before-quit'][0]({ preventDefault() {} });
-  await tick();
+  await settled(() => signal.aborted);
   assert.equal(signal.aborted, true, 'the stop reached the profile check');
   assert.equal(fx.log.includes('quit'), false, 'quit waits for the aborted profile check to close');
   verifyGate.resolve({ foundation: true });
-  await tick();
-  await tick();
+  await settled(() => fx.log.includes('quit'));
   assert.equal(fx.log.includes('quit'), true, 'quit proceeds once the profile check closes');
   updateGate.resolve({ status: 'idle', available: null });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
@@ -619,14 +632,11 @@ test('a repair asked for while the login shell is being asked again waits for th
   await settled(() => asked > 0);
   assert.equal(asked, 1, 'asked again once the workspace is up');
   repairAction(fx).click();
-  await tick();
-  await tick();
+  await settled(() => repairs.length === 1);
   assert.equal(asked, 1, 'the repair does not ask a second time');
   assert.equal(repairs.length, 1, 'and it waits for the asking under way');
   answer.resolve(fresh);
-  await tick();
-  await tick();
-  await tick();
+  await settled(() => repairs.length === 2);
   assert.deepEqual(repairs.map(({ env }) => env), [started, fresh], 'the repair is given what the shell said');
 });
 
@@ -646,9 +656,7 @@ test('a repair the user asks for hears the login shell again; the reconciliation
   assert.equal(repairs[0].loginPath, '/usr/bin');
   assert.equal(asked, 0, 'and asks nothing for it');
   repairAction(fx).click();
-  await tick();
-  await tick();
-  await tick();
+  await settled(() => repairs.length === 2);
   assert.equal(asked, 1);
   assert.equal(repairs.length, 2);
   assert.equal(repairs[1].env, fresh, 'the repair is made for the terminal as it is now');
