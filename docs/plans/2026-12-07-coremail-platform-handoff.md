@@ -6,14 +6,14 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-041 |
 | 文档名称 | Coremail 全平台制包与接手交接 |
-| 版本 | V0.2.3 |
+| 版本 | V0.2.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | Heluo Forge 交付维护者（拟接手角色） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-11 |
 | 门禁 | 接收人可凭自身权限回读首包并复跑制包。每个目标以已验签运行时、成品实测及再分发记录为放行依据 |
 
 > 编制依据为 2026-12-07 回读的 GitHub Release、Actions、Forge 工单、工作流模板及受控交接回执。
@@ -188,33 +188,51 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
 
 ### 6.3 产物取件、Draft 汇聚、校验与回读
 
-`coremail-employee.workflow.yml` 仅将逐目标成品上传至私有仓 Actions Artifacts（`employee` 作业上传未指定名称的默认 `artifact` 并输出 `archive_id`，文件落在 `<dir>/artifact/heluo-forge-<tag>-corp.<build>-<target>.zip`；`desktop` 作业上传到 `<dir>/desktop-<tag>-corp.<build>-<target>/`），**不生成 `.receipt.json`、不构建 `site` 压缩包、也不直接调用公开单 ZIP 脚本**：[verify-draft-release.mjs](../../scripts/verify-draft-release.mjs) 与 [build-site-package.mjs](../../scripts/build-site-package.mjs) 硬编码单份 `heluo-forge-employee-assets.zip`，[write-desktop-receipt.mjs](../../scripts/write-desktop-receipt.mjs) 依赖 Forge 草稿上的 `source-receipt` JSON（当前私有工作流尚未接入草稿创建故不执行）。按以下流程完成汇聚与终检：
+`coremail-employee.workflow.yml` 将逐目标成品上传至私有仓 Actions Artifacts。`employee` 作业用 `archive: false` 保存原始员工 ZIP，Artifact 名称就是 ZIP 文件名，并输出 `archive_id`。`desktop` 作业把桌面成品归档在 `desktop-<tag>-corp.<build>-<target>` Artifact。公开交付脚本各自依赖 `heluo-forge-employee-assets.zip` 或草稿中的 `source-receipt`，逐目标制品按以下流程汇聚与终检。 [草稿校验](../../scripts/verify-draft-release.mjs) · [站点制包](../../scripts/build-site-package.mjs) · [桌面回执](../../scripts/write-desktop-receipt.mjs)
 
-1. **取件与本地核验**：从每个目标的私有运行下载产物并逐项校验：
+1. **取件与本地核验**：在 Bash 中执行，`WORK_DIR` 使用本批专用的空临时目录。从同一次私有运行按 Artifact ID 下载原始员工 ZIP 并核对摘要，桌面成品单独按名称解包。`gh run download` 会解开 ZIP，员工包应通过 Artifact 下载 API 保留原件。 [Artifact 下载 API](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact)
    ```sh
-   mkdir -p "$WORK_DIR/$TARGET" "$UPLOAD_DIR"
-   gh run download "$RUN_ID" --repo "$DELIVERY_REPO" --dir "$WORK_DIR/$TARGET"
+   mkdir -p "$WORK_DIR/$TARGET" "$UPLOAD_DIR" || exit 1
+   BUNDLE="heluo-forge-${FORGE_TAG}-corp.${PRIVATE_BUILD}-${TARGET}"
+   ZIP_FILE="$WORK_DIR/$TARGET/$BUNDLE.zip"
+   RUN_ARTIFACTS=$(gh api --paginate --slurp "repos/$DELIVERY_REPO/actions/runs/$RUN_ID/artifacts?per_page=100") || exit 1
+   EMPLOYEE_ARTIFACT=$(printf '%s\n' "$RUN_ARTIFACTS" | jq -ce --arg name "$BUNDLE.zip" '
+     [.[].artifacts[] | select(.name == $name and .expired == false)] |
+     if length == 1 then .[0] else error("expected one employee ZIP artifact") end') || exit 1
+   EMPLOYEE_ARTIFACT_ID=$(printf '%s\n' "$EMPLOYEE_ARTIFACT" | jq -er '.id | select(type == "number")') || exit 1
+   EMPLOYEE_DIGEST=$(printf '%s\n' "$EMPLOYEE_ARTIFACT" | jq -er '.digest | capture("^sha256:(?<hex>[a-f0-9]{64})$").hex') || exit 1
+   gh api "repos/$DELIVERY_REPO/actions/artifacts/$EMPLOYEE_ARTIFACT_ID/zip" > "$ZIP_FILE.part" || exit 1
+   printf '%s  %s\n' "$EMPLOYEE_DIGEST" "$ZIP_FILE.part" | sha256sum --status -c - || exit 1
+   mv "$ZIP_FILE.part" "$ZIP_FILE" || exit 1
+   if [ "$TARGET" != windows-arm64-employee-web ]; then
+     DESKTOP_ARTIFACT="desktop-${FORGE_TAG}-corp.${PRIVATE_BUILD}-${TARGET}"
+     gh run download "$RUN_ID" --repo "$DELIVERY_REPO" --name "$DESKTOP_ARTIFACT" \
+       --dir "$WORK_DIR/$TARGET/$DESKTOP_ARTIFACT" || exit 1
+   fi
 
    # 1) 员工 ZIP 完整性与元数据校验（ZIP 内含同名顶层目录）
-   ZIP_FILE="$WORK_DIR/$TARGET/artifact/heluo-forge-${FORGE_TAG}-corp.${PRIVATE_BUILD}-${TARGET}.zip"
-   unzip -t "$ZIP_FILE"
+   unzip -t "$ZIP_FILE" || exit 1
    EXTRACT_DIR="$WORK_DIR/$TARGET/extracted"
-   mkdir -p "$EXTRACT_DIR" && unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
-   BUNDLE_DIR="$EXTRACT_DIR/heluo-forge-${FORGE_TAG}-corp.${PRIVATE_BUILD}-${TARGET}"
-   (cd "$BUNDLE_DIR" && sha256sum --status -c SHA256SUMS)
+   mkdir -p "$EXTRACT_DIR" && unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR" || exit 1
+   BUNDLE_DIR="$EXTRACT_DIR/$BUNDLE"
+   (cd "$BUNDLE_DIR" && sha256sum --status -c SHA256SUMS) || exit 1
    jq -e --arg c "$FORGE_SOURCE_COMMIT" --arg l "$APPROVED_LOCK_SHA256" --arg t "$TARGET" \
      '.source.commit == $c and .coremail.releaseLockSha256 == $l and .coremail.target == $t' \
-     "$BUNDLE_DIR/employee-manifest.json" >/dev/null
+     "$BUNDLE_DIR/employee-manifest.json" >/dev/null || exit 1
 
    # 2) Linux DEB 额外核对包内无密钥（先落包内清单再扫描，读取失败即中止，不吞错误码）
-   DEB_PATH=$(find "$WORK_DIR/$TARGET" -maxdepth 2 -name '*.deb' -print -quit)
-   if [ -n "$DEB_PATH" ]; then
+   if [ "$TARGET" = linux-x64 ] || [ "$TARGET" = linux-arm64 ]; then
+     DEB_PATH=$(find "$WORK_DIR/$TARGET/$DESKTOP_ARTIFACT" -maxdepth 1 -type f -name '*.deb' -print -quit) || exit 1
+     [ -n "$DEB_PATH" ] || { echo "Desktop DEB is missing for $TARGET" >&2; exit 1; }
      dpkg-deb -f "$DEB_PATH" Architecture || { echo "读取 DEB 架构失败: $DEB_PATH" >&2; exit 1; }
      DEB_CONTENTS="$WORK_DIR/$TARGET/deb-contents.txt"
      dpkg-deb --contents "$DEB_PATH" > "$DEB_CONTENTS" \
        || { echo "读取 DEB 包内清单失败: $DEB_PATH" >&2; exit 1; }
      if grep -E 'iam-client-secret\.txt|client-secret\.json' "$DEB_CONTENTS"; then
        echo "DEB 内含 IAM 客户端密钥文件，禁止上传或分发: $DEB_PATH" >&2
+       exit 1
+     elif [ "$?" -ne 1 ]; then
+       echo "DEB 包内清单扫描失败: $DEB_PATH" >&2
        exit 1
      fi
      dpkg-deb --fsys-tarfile "$DEB_PATH" \
@@ -226,10 +244,20 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
    > **受限草稿隔离规则**：凡 `employee-manifest.json` 中 `clientSecretEmbedded` 为 `true` 的制品（含员工 ZIP、macOS DMG 或 Windows NSIS/目录 ZIP 在 `.env` 启用密钥内嵌时），**仅限受控草稿（具备 `$FORGE_REPO` 写权限人员）内部分发，严禁进入内网下载站或公开发布目录**；需要下载站分发的安装形态须使用 `clientSecretEmbedded: false` 的 Linux DEB 或在私有配置中不内嵌密钥改由 §7 管理员预置。
 2. **暂存汇聚、补充 FFmpeg 源码并上传草稿**：若 Coremail 上游提供源码包或获准取得方式，由 `Heluo Forge 交付维护者` 在上传前核对或打包为 `ffmpeg-<ver>-playwright-<build>-<target>-source.zip`（`<ver>` 与 `<build>` 取自对应目标 Playwright FFmpeg 许可/构建记录），并将全部已验成品与 FFmpeg 源码 ZIP 集中复制到 `$UPLOAD_DIR` 后创建或复用草稿上传（支持分批追加与 `--clobber` 覆盖重传；上传前强制校验目标仍为草稿、复用草稿的 `target_commitish` 等于 `$FORGE_SOURCE_COMMIT`，同名 tag 已有已发布 Release 时拒绝上传）：
    ```sh
-   find "$WORK_DIR/$TARGET" -type f \( -name '*.zip' -o -name '*.dmg' -o -name '*.exe' -o -name '*.blockmap' -o -name '*.deb' \) \
-     -exec cp -f {} "$UPLOAD_DIR"/ \;
+   cp -f "$ZIP_FILE" "$UPLOAD_DIR/" || exit 1
+   if [ "$TARGET" != windows-arm64-employee-web ]; then
+     DESKTOP_DIR="$WORK_DIR/$TARGET/$DESKTOP_ARTIFACT"
+     for asset in "$DESKTOP_DIR"/*.zip "$DESKTOP_DIR"/*.dmg "$DESKTOP_DIR"/*.exe "$DESKTOP_DIR"/*.blockmap "$DESKTOP_DIR"/*.deb; do
+       if [ -f "$asset" ]; then cp -f "$asset" "$UPLOAD_DIR/" || exit 1; fi
+     done
+   fi
    # 将对应目标的 ffmpeg-*-source.zip 复制进 "$UPLOAD_DIR"/ 后统一上传：
-   FORGE_DRAFT_ID=$(gh api "repos/$FORGE_REPO/releases" --jq ".[] | select(.tag_name == \"$FORGE_TAG\" and .draft == true) | .id" | head -n 1)
+   forge_draft_id() {
+     release_pages=$(gh api --paginate --slurp "repos/$FORGE_REPO/releases?per_page=100") || return 1
+     printf '%s\n' "$release_pages" | jq -r --arg tag "$FORGE_TAG" \
+       'first(.[][] | select(.tag_name == $tag and .draft == true) | .id) // empty'
+   }
+   FORGE_DRAFT_ID=$(forge_draft_id) || { echo "Cannot list releases for $FORGE_REPO" >&2; exit 1; }
    if [ -n "$FORGE_DRAFT_ID" ]; then
      # 复用草稿：基线必须等于本次源提交，禁止向其它基线的草稿追加产物
      DRAFT_BASE=$(gh api "repos/$FORGE_REPO/releases/$FORGE_DRAFT_ID" --jq '.target_commitish')
@@ -241,17 +269,17 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
        echo "Refusing to overwrite published release $FORGE_TAG" >&2
        exit 1
      fi
-     gh release create "$FORGE_TAG" --repo "$FORGE_REPO" --target "$FORGE_SOURCE_COMMIT" --draft --notes-file "$DRAFT_NOTES"
-     FORGE_DRAFT_ID=$(gh api "repos/$FORGE_REPO/releases" --jq ".[] | select(.tag_name == \"$FORGE_TAG\" and .draft == true) | .id" | head -n 1)
+     gh release create "$FORGE_TAG" --repo "$FORGE_REPO" --target "$FORGE_SOURCE_COMMIT" --draft --notes-file "$DRAFT_NOTES" || exit 1
+     FORGE_DRAFT_ID=$(forge_draft_id) || { echo "Cannot list releases for $FORGE_REPO" >&2; exit 1; }
    fi
    [ -n "$FORGE_DRAFT_ID" ] && [ "$(gh api "repos/$FORGE_REPO/releases/$FORGE_DRAFT_ID" --jq '.draft')" = "true" ] \
      || { echo "Release $FORGE_TAG is not a draft; refusing upload" >&2; exit 1; }
    gh release upload "$FORGE_TAG" "$UPLOAD_DIR"/* --repo "$FORGE_REPO" --clobber
    ```
    （`$DRAFT_NOTES` 按平台列出员工安装包、桌面成品、对应 `ffmpeg-*-source.zip` 名称与 SHA-256，以及未实测边界。）
-3. **固定 ID 回读与验收归档**：读取草稿数字 ID 并按固定 ID 有序回读全部附件（`private` 正式批同时用 `git ls-remote` 核对远端附注 tag 指向；`private-test` 试装标签未推远端时核对草稿 `target_commitish == $FORGE_SOURCE_COMMIT`）：
+3. **固定 ID 回读与验收归档**：沿用上传时的草稿数字 ID 并按该 ID 有序回读全部附件。跨会话回读时从上传记录取得 `FORGE_DRAFT_ID`（`private` 正式批同时用 `git ls-remote` 核对远端附注 tag 指向；`private-test` 试装标签未推远端时核对草稿 `target_commitish == $FORGE_SOURCE_COMMIT`）：
    ```sh
-   FORGE_DRAFT_ID=$(gh api "repos/$FORGE_REPO/releases" --jq ".[] | select(.tag_name == \"$FORGE_TAG\" and .draft == true) | .id" | head -n 1)
+   : "${FORGE_DRAFT_ID:?Set the Release ID recorded at upload}"
    # 仅 formal private 批（已推送附注 tag）执行：
    # git ls-remote --exit-code "https://github.com/$FORGE_REPO.git" "refs/tags/${FORGE_TAG}^{}"
    gh api "repos/$FORGE_REPO/releases/$FORGE_DRAFT_ID" \

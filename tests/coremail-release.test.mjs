@@ -211,12 +211,24 @@ function selectionCli(t) {
         import { setTimeout as sleep } from 'node:timers/promises';
         const config = ${JSON.stringify(settings)};
         let transferStarted = false;
+        const waitForPeer = async (phase) => {
+          writeFileSync(join(config.directory, config.participant + '.ready'), '');
+          const deadline = Date.now() + 5_000;
+          while (!(existsSync(join(config.directory, 'one.ready')) && existsSync(join(config.directory, 'two.ready')))) {
+            if (Date.now() >= deadline) throw new Error('both participants must reach ' + phase);
+            await sleep(10);
+          }
+        };
         globalThis.fetch = async (url, request) => {
           appendFileSync(config.log, url + '\\n');
           if (url === config.api) return Response.json({ id: config.repositoryId, full_name: config.slug });
           if (url === config.api + '/releases/latest') return Response.json(config.releases.at(-1));
           const transfer = config.transfers[url];
           if (transfer !== undefined) {
+            // Both staging processes must reach their first asset request before either receives it.
+            if (config.participant !== undefined && config.stage !== undefined && !transferStarted) {
+              await waitForPeer('the first asset download');
+            }
             transferStarted = true;
             assert.equal(request.method, 'GET');
             assert.ok(request.signal instanceof AbortSignal);
@@ -239,13 +251,8 @@ function selectionCli(t) {
             }) : bytes;
             return new Response(body);
           }
-          if (config.participant !== undefined && (config.stage === undefined || transferStarted)) {
-            writeFileSync(join(config.directory, config.participant + '.ready'), '');
-            const deadline = Date.now() + 5_000;
-            while (!(existsSync(join(config.directory, 'one.ready')) && existsSync(join(config.directory, 'two.ready')))) {
-              if (Date.now() >= deadline) throw new Error('both distinct selections must reach the write race');
-              await sleep(10);
-            }
+          if (config.participant !== undefined && config.stage === undefined) {
+            await waitForPeer('the selection write race');
           }
           const item = transferStarted && url === config.api + '/releases/' + config.afterTransfer?.id
             ? config.afterTransfer
