@@ -16,12 +16,16 @@ import {
   CI_SECRET_KEYS,
   CI_VARIABLE_KEYS,
   DECLARED_RELEASE_KEYS,
+  DELIVERED_SECRET_KEYS,
   DESKTOP_DECLARATIONS,
   GITEE_DECLARATIONS,
   IAM_DECLARATIONS,
   LEGACY_RELEASE_KEYS,
+  XIAOYUAN_CONFIG_KEYS,
+  credentialRefOf,
   ciSecretKeysOf,
   declarationProblems,
+  deliveredSecretsFromEnv,
   desktopPresentationConfigFromEnv,
   desktopUpdateConfigFromEnv,
   fieldProblems,
@@ -76,10 +80,23 @@ test('the declaration passes its own check, and the check refuses each malformat
   assert.deepEqual(declarationProblems(), []);
   assert.deepEqual(fieldProblems(), []);
   const rejected = (config, expected) => assert.match(declarationProblems(config).join('\n'), expected);
-  // Two landing places: the maker would not know which one to write.
-  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { ref: 'iam-issuer' }), /HELUO_IAM_ISSUER: exactly one of field, ref or refField/u);
+  // Two landing places: the maker would not know which one to write. A value that is not a
+  // secret has no credential reference to land in.
+  rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { ref: 'iam-issuer' }), /HELUO_IAM_ISSUER: only a secret lands in a credential reference/u);
   // A private value that names no field lands nowhere.
   rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { field: undefined }), /HELUO_IAM_ISSUER: exactly one of field, ref or refField/u);
+  // A secret delivered by a reference of its own names that reference by the namespace and the
+  // field it fills, and no third landing place: the two must agree, or the installer would write
+  // the token under a name the plugin never reads.
+  const token = 'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN';
+  rejected(declarationWith('xiaoyuan', token, { field: undefined }), new RegExp(`${token}: a reference names the field it fills and no refField`, 'u'));
+  rejected(declarationWith('xiaoyuan', token, { refField: 'dev.pulsarTokenRef' }), new RegExp(`${token}: a reference names the field it fills and no refField`, 'u'));
+  rejected(declarationWith('xiaoyuan', token, { ref: 'dev_token' }), new RegExp(`${token}: the reference must be xiaoyuan_dev_pulsar_token, the namespace and the field`, 'u'));
+  // The build's own inputs are command-line options: a field on one would land nowhere.
+  rejected(declarationWith('build', 'HELUO_COMPANION_NPM_REGISTRY', { field: 'registry' }), /build.HELUO_COMPANION_NPM_REGISTRY: the build's own inputs have no field or reference/u);
+  // A field and a reference at once is the one shape that has both: the reference is the name,
+  // the field only says what it fills.
+  assert.deepEqual(declarationProblems(declarationWith('xiaoyuan', token, { field: 'dev.pulsarToken' })), []);
   // A secret without a validator would be written without being checked.
   rejected(declarationWith('iam', 'HELUO_IAM_CLIENT_SECRET', { validate: undefined }), /HELUO_IAM_CLIENT_SECRET: a secret names its credential reference and validates its value/u);
   // Only a public value travels as a variable.
@@ -90,7 +107,7 @@ test('the declaration passes its own check, and the check refuses each malformat
   // leave a blank line in it, in a legacy shape or not.
   rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { description: '  ' }), /HELUO_IAM_ISSUER: description is required/u);
   rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { description: undefined }), /HELUO_IAM_ISSUER: description is required/u);
-  rejected(declarationWith('xiaoyuan', 'HELUO_XIAOYUAN_DEV_CONFIG', { description: undefined }), /xiaoyuan.HELUO_XIAOYUAN_DEV_CONFIG: description is required/u);
+  rejected(declarationWith('xiaoyuan', 'HELUO_XIAOYUAN_BOT_NAME', { description: undefined }), /xiaoyuan.HELUO_XIAOYUAN_BOT_NAME: description is required/u);
   rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { job: 'site' }), /HELUO_IAM_ISSUER: job site/u);
   rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { sensitivity: 'internal' }), /HELUO_IAM_ISSUER: sensitivity/u);
   rejected(declarationWith('iam', 'HELUO_IAM_ISSUER', { kind: 'object' }), /HELUO_IAM_ISSUER: kind object/u);
@@ -160,7 +177,6 @@ test('the report is the administrator\'s only guidance: every key says what it m
 
 test('the keys still in a legacy shape carry the marker and are listed apart from the declared keys', () => {
   assert.deepEqual(Object.keys(LEGACY_RELEASE_KEYS), [
-    'HELUO_XIAOYUAN_DEV_CONFIG', 'HELUO_XIAOYUAN_OA_CONFIG',
     'HELUO_NACOS_SERVER_URL', 'HELUO_NACOS_NAMESPACE_ID', 'HELUO_NACOS_USERNAME', 'HELUO_NACOS_PASSWORD', 'HELUO_NACOS_TIMEOUT_MS',
   ]);
   for (const key of Object.keys(LEGACY_RELEASE_KEYS)) {
@@ -170,10 +186,10 @@ test('the keys still in a legacy shape carry the marker and are listed apart fro
     assert.equal(LEGACY_RELEASE_KEYS[key].ci, group.keys[key].ci ?? true, key);
     assert.equal(DECLARED_RELEASE_KEYS.some(({ key: declared }) => declared === key), false, `${key} is not a declared key`);
   }
-  // The Xiaoyuan pair is mapped in CI, for the Windows desktop job; the Nacos keys come
-  // from the skill manager's own configuration file.
-  assert.deepEqual(ciSecretKeysOf('desktop-windows'), ['HELUO_XIAOYUAN_DEV_CONFIG', 'HELUO_XIAOYUAN_OA_CONFIG']);
+  // The Nacos keys come from the skill manager's own configuration file and are not mapped.
   assert.equal(CI_SECRET_KEYS.includes('HELUO_NACOS_PASSWORD'), false);
+  // No key is in a legacy JSON shape any more: the two Xiaoyuan documents are ten scalar keys.
+  assert.equal(Object.values(ENTERPRISE_CONFIG).some((group) => Object.values(group.keys).some(({ legacy }) => legacy !== undefined && !group.keys.HELUO_NACOS_SERVER_URL)), false);
   // The Nacos key -> field table of the standalone package is the declaration.
   assert.deepEqual({ ...NACOS_ENV_MAP }, {
     HELUO_NACOS_SERVER_URL: 'serverUrl', HELUO_NACOS_NAMESPACE_ID: 'namespaceId', HELUO_NACOS_USERNAME: 'username',
@@ -183,7 +199,7 @@ test('the keys still in a legacy shape carry the marker and are listed apart fro
 
 test('every declared key is well formed and has exactly one landing place', () => {
   const seen = new Set();
-  for (const { key, module, sensitivity, kind, required, ci, reason, channel, field, ref, refField, validate } of DECLARED_RELEASE_KEYS) {
+  for (const { key, namespace, module, sensitivity, kind, required, ci, reason, channel, field, ref, refField, validate } of DECLARED_RELEASE_KEYS) {
     assert.match(key, /^HELUO_[A-Z0-9_]+$/u, key);
     assert.equal(key.startsWith('HELUO_FORGE_'), false, `${key}: the FORGE_ prefix belongs to run-time environment variables`);
     assert.equal(seen.has(key), false, `${key} is declared twice`);
@@ -193,14 +209,21 @@ test('every declared key is well formed and has exactly one landing place', () =
     assert.equal(typeof required, 'boolean', `${key}: required`);
     assert.ok(['secret', 'variable'].includes(channel), `${key}: channel`);
     if (ci === false) assert.equal(typeof reason, 'string', `${key}: a key the workflow cannot map says why`);
-    // Exactly one of a configuration field, a credential reference, or a reference
-    // named by a field. The build's own inputs are command-line options and have none.
-    if (module !== 'BUILD') {
+    // Exactly one of a configuration field or a reference named by a field. A secret
+    // delivered by a reference of its own states the reference and the field it fills, and
+    // the two must agree. The build's own inputs are command-line options and have none.
+    if (module === 'BUILD') {
+      assert.equal([field, ref, refField].filter((value) => value !== undefined).length, 0, `${key}: the build's own inputs have no field or reference`);
+    } else if (sensitivity === 'secret' && ref !== undefined) {
+      assert.equal(refField, undefined, `${key}: a reference names the field it fills and no refField`);
+      assert.equal(ref, credentialRefOf(namespace, field), `${key}: the reference is the namespace and the field`);
+    } else {
       assert.equal([field, ref, refField].filter((value) => value !== undefined).length, 1, `${key}: field, ref or refField`);
     }
     if (sensitivity === 'secret') {
       assert.ok((ref !== undefined || refField !== undefined) && typeof validate === 'function', `${key}: a secret names its credential reference and validates its value`);
     }
+    if (sensitivity !== 'secret') assert.equal(ref, undefined, `${key}: only a secret lands in a credential reference`);
     if (sensitivity === 'private' && module !== 'BUILD') assert.equal(field !== undefined, true, `${key}: private configuration lands in a field`);
   }
   // Only public values travel as variables: an intranet address such as the companion
@@ -232,9 +255,9 @@ test('the configuration file a local drill still uses accepts what the declarati
   };
   const entries = [...DECLARED_RELEASE_KEYS, ...Object.entries(LEGACY_RELEASE_KEYS).map(([key, entry]) => ({ key, ...entry }))];
   for (const { key, module } of entries) {
-    // Every key that configures a package is read from a file. The build's own inputs
-    // are command-line options, and the Xiaoyuan pair arrives by its own option.
-    assert.equal(accepted(key), module !== 'BUILD' && module !== 'XIAOYUAN', key);
+    // Every key that configures a package is read from a file, the Xiaoyuan keys included.
+    // The build's own inputs are command-line options.
+    assert.equal(accepted(key), module !== 'BUILD', key);
   }
   // A mistyped name is refused by name.
   assert.throws(() => parseEnvConfig('HELUO_IAM_ISSUER_URL=value'), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "HELUO_IAM_ISSUER_URL"/u });
@@ -297,8 +320,8 @@ test('a generated block that drifted from the declaration is reported by line', 
   // A comment written into the block is gone at the next write.
   const commented = WORKFLOW.replace(`${secret}\n`, `${secret}\n          # written by hand\n`);
   assert.deepEqual(workflowProblems(commented), [blockDiffers('employee', lineOf(WORKFLOW, secret) + 1)]);
-  // A key of the Windows job moved into the employee job's block.
-  const foreign = WORKFLOW.replace(`${secret}\n`, `${secret}\n          HELUO_XIAOYUAN_DEV_CONFIG: \${{ secrets.HELUO_XIAOYUAN_DEV_CONFIG }}\n`);
+  // A mapping written in by hand, of a key the workflow does not map.
+  const foreign = WORKFLOW.replace(`${secret}\n`, `${secret}\n          HELUO_IAM_CLIENT_SECRET_FILE: \${{ secrets.HELUO_IAM_CLIENT_SECRET_FILE }}\n`);
   assert.deepEqual(workflowProblems(foreign), [blockDiffers('employee', lineOf(WORKFLOW, secret) + 1)]);
 
   // A declared secret mapped a second time, outside its block, is still one more mapping
@@ -323,11 +346,10 @@ test('a generated block that drifted from the declaration is reported by line', 
   }
   const closer = '          # <<< release-config:employee\n';
   assert.deepEqual(workflowProblems(WORKFLOW.replace(closer, `${closer}${closer}`)), [noBlock('employee')]);
-  // A marker swapped for the other job's breaks both blocks: the other job loses its
-  // opener and this job gains a third marker.
+  // A marker swapped for its pair leaves no intact block either.
   assert.deepEqual(
-    workflowProblems(WORKFLOW.replace('          # >>> release-config:desktop-windows\n', '          # >>> release-config:employee\n')),
-    [noBlock('employee'), noBlock('desktop-windows')],
+    workflowProblems(WORKFLOW.replace('          # >>> release-config:employee\n', '          # <<< release-config:employee\n')),
+    [noBlock('employee')],
   );
 });
 
@@ -358,7 +380,9 @@ test('writing restores a drifted block and leaves the rest of the workflow as it
 });
 
 test('an environment variable no declaration knows is reported by name', () => {
-  assert.deepEqual(unknownReleaseEnvKeys({ HELUO_IAM_CLIENT_ID: 'c', HELUO_GITEE_HOST: 'h', HELUO_XIAOYUAN_OA_CONFIG: '{}', HELUO_NACOS_TIMEOUT_MS: '1', HELUO_NETWORK_ZONE_DEV_DOP: 'http://d' }), []);
+  assert.deepEqual(unknownReleaseEnvKeys({ HELUO_IAM_CLIENT_ID: 'c', HELUO_GITEE_HOST: 'h', HELUO_XIAOYUAN_OA_PULSAR_TOKEN: 't', HELUO_NACOS_TIMEOUT_MS: '1', HELUO_NETWORK_ZONE_DEV_DOP: 'http://d' }), []);
+  // The two JSON documents are gone with their key names: one is reported like any typo.
+  assert.deepEqual(unknownReleaseEnvKeys({ HELUO_XIAOYUAN_DEV_CONFIG: '{}', HELUO_XIAOYUAN_OA_CONFIG: '{}' }), ['HELUO_XIAOYUAN_DEV_CONFIG', 'HELUO_XIAOYUAN_OA_CONFIG']);
   assert.deepEqual(unknownReleaseEnvKeys({ PATH: '/bin', HOME: '/h', GITHUB_TOKEN: 't', CI: 'true' }), []);
   // A run-time variable is not a release key, in either direction.
   assert.deepEqual(unknownReleaseEnvKeys({ HELUO_FORGE_STORE_DIRECTORY: '/s', HELUO_PROFILE: 'p' }), ['HELUO_PROFILE']);
@@ -392,6 +416,43 @@ test('network zone declarations name the entries of the packaged rules', () => {
   for (const { key, field } of declared) {
     assert.equal(zones[field.split('.')[1]], env[key], `${key} does not reach ${field}`);
   }
+});
+
+test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file, the two tokens are delivered by a reference of their own', () => {
+  const xiaoyuan = ENTERPRISE_CONFIG.xiaoyuan;
+  assert.equal(xiaoyuan.owner, '@heluo/forge-plugin-xiaoyuan');
+  assert.deepEqual(Object.keys(xiaoyuan.keys), [
+    'HELUO_XIAOYUAN_DEV_API_BASE_URL', 'HELUO_XIAOYUAN_DEV_BROKER_URL', 'HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE', 'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN',
+    'HELUO_XIAOYUAN_OA_API_BASE_URL', 'HELUO_XIAOYUAN_OA_BROKER_URL', 'HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE', 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN',
+    'HELUO_XIAOYUAN_BOT_NAME',
+  ]);
+  // Every key is mapped into the employee job: the employee package is built once, with the plugin.
+  for (const [key, entry] of Object.entries(xiaoyuan.keys)) {
+    assert.equal(entry.legacy, undefined, key);
+    assert.equal(entry.required, false, key);
+    assert.equal(entry.ci ?? true, true, key);
+    assert.equal(entry.job ?? 'employee', 'employee', key);
+    assert.equal(entry.channel ?? 'secret', 'secret', key);
+    assert.equal(entry.sensitivity, entry.field.endsWith('.pulsarToken') ? 'secret' : 'private', key);
+  }
+  // The two connections and the bot name: the fields of the namespace the base publishes. Which
+  // connection is in use is not a key: the plugin takes it from the network zone.
+  assert.deepEqual(XIAOYUAN_CONFIG_KEYS.map((key) => xiaoyuan.keys[key].field), [
+    'dev.apiBaseUrl', 'dev.brokerUrl', 'dev.pulsarNamespace', 'oa.apiBaseUrl', 'oa.brokerUrl', 'oa.pulsarNamespace', 'botName',
+  ]);
+  // The tokens are the secrets the employee build delivers by a reference of its own.
+  assert.deepEqual(DELIVERED_SECRET_KEYS, ['HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN']);
+  assert.deepEqual(DELIVERED_SECRET_KEYS.map((key) => xiaoyuan.keys[key].ref), ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_oa_pulsar_token']);
+  assert.deepEqual(ciSecretKeysOf('employee'), [...CI_SECRET_KEYS]);
+  // What the build hands the secrets manifest: a key that is set, with its value as written.
+  // A blank key is not set: the reference is left to be provisioned on the terminal.
+  assert.deepEqual(deliveredSecretsFromEnv({
+    HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: 'synthetic-dev-token',
+    HELUO_XIAOYUAN_OA_PULSAR_TOKEN: '   ',
+    HELUO_IAM_CLIENT_SECRET: 'synthetic-client-secret',
+    HELUO_XIAOYUAN_BOT_NAME: 'corp-helper',
+  }), [{ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field: 'dev.pulsarToken', value: 'synthetic-dev-token' }]);
+  assert.deepEqual(deliveredSecretsFromEnv({}), []);
 });
 
 test('no run-time source reads a release configuration key from the environment', () => {

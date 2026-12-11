@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-043 |
 | 文档名称 | 企业配置单一声明与统一载体实施方案 |
-| 版本 | V0.6 |
+| 版本 | V0.8 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -32,7 +32,7 @@
 | 出包写统一配置文件；安装器、桌面壳与站点包改读它；四个侧车文件删除 | 已实现，草稿 PR 待审；目标机未验 | 2 |
 | IAM 与底座改读统一配置文件；底座按命名空间公布；IAM 的 CI 取值不再写进补丁行 | 已实现，草稿 PR 待审；目标机未验 | 3 |
 | 密钥清单贯通安装器与凭据库；IAM 客户端密钥的流程并入 | 已实现，草稿 PR 待审；目标机未验 | 4 |
-| 小原的键展平为 10 个标量；令牌走密钥清单 | 未交付 | 5 |
+| 小原的键展平为 10 个标量；令牌走密钥清单；插件读底座公布的命名空间 | 已实现，草稿 PR 待审；目标机未验 | 5 |
 
 范围是统一构建产出的员工包，以及它的安装、首启与运行。
 
@@ -123,8 +123,8 @@ CI 给出的每个键按归属落到一处：
 | 命名空间 | `owner` | 所属包；没有归属时为空 |
 | 命名空间 | `keys` | 该命名空间声明的键 |
 | 键 | `sensitivity`、`kind`、`required`、`channel`、`description` | 与规范 §4.1 相同 |
-| 键 | `field` | 落点，相对命名空间；安装器读取的键以 `install.` 开头 |
-| 键 | `ref` 或 `refField`、`validate` | 密钥必填，与规范 §4.1 相同 |
+| 键 | `field` | 落点，相对命名空间；安装器读取的键以 `install.` 开头。随员工包交付的密钥也写它，只说明这个密钥填哪个字段，不写进任何文件 |
+| 键 | `ref`（同时写 `field`，引用名为 `<命名空间>_<字段>`）或 `refField`、`validate` | 密钥必填，与规范 §4.1 相同 |
 | 键 | `ci`、`reason` | 是否映射进工作流；不映射时写原因 |
 | 键 | `job` | 映射到哪个作业，缺省为员工包作业 |
 | 键 | `legacy` | 旧形态标记；带标记的键不经字段自检，见下文 |
@@ -137,6 +137,13 @@ export const ENTERPRISE_CONFIG = Object.freeze({
     keys: {
       HELUO_IAM_AUTH_MODE: { field: 'authMode', sensitivity: 'private', kind: 'enum', required: true, description: '…' },
       HELUO_IAM_CLIENT_SECRET: { refField: 'clientSecretRef', sensitivity: 'secret', kind: 'text', validate: nonEmptySecret, description: '…' },
+    },
+  },
+  xiaoyuan: {
+    owner: '@heluo/forge-plugin-xiaoyuan',
+    keys: {
+      HELUO_XIAOYUAN_DEV_API_BASE_URL: { field: 'dev.apiBaseUrl', sensitivity: 'private', kind: 'url', description: '…' },
+      HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: { field: 'dev.pulsarToken', ref: 'xiaoyuan_dev_pulsar_token', sensitivity: 'secret', kind: 'text', validate: nonEmptySecret, description: '…' },
     },
   },
   desktop: {
@@ -159,7 +166,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 
 并入这一个文件的现有声明：三个包的 `src/private-config.mjs`，`scripts/lib/release-config.mjs` 里的 `BUILD_INPUTS`、`PACKAGE_INPUTS` 与 `LEGACY_RELEASE_KEYS`，以及 `scripts/lib/nacos-release.mjs` 的 `NACOS_ENV_MAP`。后两者改为从声明派生的导出，读取方不变。Nacos 的 5 个键登记在 `nacos` 命名空间下，不映射进工作流，只供技能管理器独立包的制包读取。
 
-生成物只有映射块：`.github/workflows/release-bundle.yml` 里两段带注释标记的映射块，分属员工包作业与 Windows 桌面作业。管理员录入时对照的清单由 `node scripts/env-contract.mjs report` 输出，每个键的说明来自声明。
+生成物只有映射块：`.github/workflows/release-bundle.yml` 里带注释标记的映射块，属于声明给了配置密钥的作业。小原的 9 个键归员工包作业之后只有这一段，Windows 桌面作业不再映射任何配置键。管理员录入时对照的清单由 `node scripts/env-contract.mjs report` 输出，每个键的说明来自声明。
 
 构建自身的输入（许可证、是否带研发包、伴随包的 npm 源）仍以命令行参数传入。前两个的映射行手写在标记块之外，登记为 Variable；伴随包的 npm 源是内网地址，登记为 Secret，映射行在生成的块里。
 
@@ -281,7 +288,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 | 路径 | 变化 |
 |---|---|
 | `scripts/build-employee-package.mjs` | `buildEmployeePackage` 写统一配置文件，停止写四个侧车文件；`addDesktopExtensions` 对区域规则的存在性检查改看统一配置文件 |
-| `scripts/lib/private-bundle.mjs` | 员工构建不再向 `heluo-iam` 行注入 CI 取值，`heluo-xiaoyuan` 行随步骤 5；`injectPatchConfig` 留给历史组合包，独立制包器的退役见 #901 |
+| `scripts/lib/private-bundle.mjs` | 员工构建不再向 `heluo-iam` 行注入 CI 取值，`heluo-xiaoyuan` 行只注入 `enabled: true`；`injectPatchConfig` 留给历史组合包，独立制包器的退役见 #901 |
 | `scripts/init-enterprise-plugin.mjs` | 读包内的统一配置文件并复制到 profile；`readNetworkZoneRules` 改读 `install.networkZones`；`provisionClientSecret` 扩为按清单逐条处理；各条安装分支都调用 |
 | `services/forge-desktop/src/first-run.mjs` | `readDesktopIamPolicy` 与 `readDesktopPresentation` 改读统一配置文件；`inspectEmployeePackage` 的必需覆盖项随之调整 |
 | `services/forge-desktop/src/updater.mjs` | `readUpdateConfig` 改读统一配置文件 |
@@ -298,7 +305,8 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 | `packages/forge-enterprise-bundle/src/namespaces.mjs`、`base.mjs` | 从 IAM 的入口读统一配置文件，结构校验后公布各命名空间并深冻结 |
 | `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs` | `iamConfigCarrier`：员工构建指明 IAM 行以统一配置文件为载体，行里只留 `configFrom`；默认仍是补丁行 |
 | `packages/forge-core-iam/bin/heluo-forge.mjs` 与凭据存储包的导出 | 新增 `credential set` |
-| `packages/forge-plugin-xiaoyuan/src/index.mjs`、`config.mjs`、`deployment-environments.mjs`、`store.mjs` | 连接信息改读 `forgeEnterpriseBase.xiaoyuan`；令牌按引用读；删除 `private-environments.json` 与启动时的写入 |
+| `packages/forge-plugin-xiaoyuan/src/index.mjs`、`config.mjs`、`connection-settings.mjs`；`deployment-environments.mjs` 删除 | 连接信息改读 `forgeEnterpriseBase.xiaoyuan`，以原始行配置为覆盖层；令牌在每次连接时按引用读；删除 `private-environments.json` 与启动时的写入 |
+| `scripts/stage-desktop-payload.mjs`、`scripts/stage-release-employee-package.mjs` | 前者只在 Windows x64 保留小原插件，其余目标把插件连同令牌与连接信息从员工包副本里拿掉；后者说出员工包是否带小原插件，供 Windows 作业决定取不取 Pulsar SDK |
 
 Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现在读底座对象内容的只有 DevOps 与 DevOps 工作台，读的都是 `network.entry`，不受影响。技能管理器在员工包里不带 Nacos 取值，步骤 1 只改它的键名声明位置。
 
@@ -315,7 +323,7 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | [SQLite 存储规范](../engineering/sqlite-storage-conventions.md) §2.1、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md) | 管理员可预置声明中登记的引用；新增读取企业配置一节 | 3、4 |
 | [DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md) | 企业配置经底座命名空间读取的规则与复核项 | 3 |
 | [桌面壳设计](../design/services/desktop-shell.md) §6 与 §7、[集成方案](../architecture/public-enterprise-bundle.md)、发布技能与它的 SOP、[IAM 本地模拟验收指南](../../packages/forge-core-iam/docs/local-mock-testing.md)、[下载站说明](../../deploy/clients/README.md) | 随包交付的密钥按清单处理；Linux DEB 保留密文（#833）之后各处仍写省略密钥文件、回执固定为假，一并改正 | 4 |
-| [小原设计](../design/plugins/forge-xiaoyuan.md)、[小原通道契约](../contracts/yxim-dsh-channel.md) | 字段形态 | 5 |
+| [小原设计](../design/plugins/forge-xiaoyuan.md)、小原插件的 README、机制文档 §2、§5、§7、§9、§10，端到端方案 §4 至 §12，规范 §1.3、§2、§4 至 §7，[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md) P11，发布技能的小原一段 | 命名空间与令牌引用的读取方式、10 个键的录入与出包规则、桌面载荷只在 Windows x64 带小原、各项的实现状态；通道契约不涉及配置来源，未改 | 5 |
 | [Nacos 技能契约](../contracts/nacos-skills.md) §1.1 | 键名的声明位置改为统一声明；交付方式不变 | 1 |
 | `AGENTS.md` 的「CI 变量」路由、`CONTRIBUTING.md` §7、`docs/README.md`、`docs/design/README.md` §2.2、发布 SOP、`docs/engineering/development-conventions.md` 的工作流权限一段、[桌面打包计划](2026-11-19-desktop-bundle-packaging.md) | 声明位置、新命令、新架构文档的导航 | 1 至 5 |
 
@@ -438,25 +446,47 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 
 目标是 D6，即前序计划的批次 4。依赖步骤 4。
 
-- [ ] 声明 `xiaoyuan` 命名空间的 10 个标量键：每个环境的 `API_BASE_URL`、`BROKER_URL`、`PULSAR_NAMESPACE`、`PULSAR_TOKEN`，加 `DEFAULT_ENVIRONMENT` 与 `BOT_NAME`。
-- [ ] 连接信息写入 `config.xiaoyuan`；两个令牌经密钥清单交付，引用名为 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token`。
-- [ ] 插件改读 `forgeEnterpriseBase.xiaoyuan` 与凭据库；删除 `private-environments.json` 与启动时写入凭据库的逻辑。
-- [ ] 与前序计划不同的一点：小原的取值在员工包作业里随统一配置文件与清单一并写出，Windows 桌面作业只负责取 Pulsar SDK 与暂存。这样两份文件只在一处组装。
-- [ ] 未配置任何小原键时不带小原插件；配置了任一键时 8 个必填键必须齐全。
-- [ ] 文档按 §6.4 更新。
+- [x] 声明 `xiaoyuan` 命名空间的 9 个标量键：每个环境的 `API_BASE_URL`、`BROKER_URL`、`PULSAR_NAMESPACE`、`PULSAR_TOKEN`，加 `BOT_NAME`。立项时另有 `DEFAULT_ENVIRONMENT`，随 #893 取消，见下方记录。
+- [x] 连接信息写入 `config.xiaoyuan`；两个令牌经密钥清单交付，引用名为 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token`。
+- [x] 插件改读 `forgeEnterpriseBase.xiaoyuan` 与凭据库；删除 `private-environments.json` 与启动时写入凭据库的逻辑。
+- [x] 与前序计划不同的一点：小原的取值在员工包作业里随统一配置文件与清单一并写出，Windows 桌面作业只负责取 Pulsar SDK 与暂存。这样两份文件只在一处组装。
+- [x] 未配置任何小原键时不带小原插件；配置了任一键时 7 个必填键必须齐全。
+- [x] 文档按 §6.4 更新。
 
 验证：`pnpm check`；`node --test tests/stage-desktop-payload.test.mjs packages/forge-plugin-xiaoyuan/test/*.test.mjs`；按 `verify-app-regressions` 技能复测全新安装与升级安装后小原两个环境可用。
 
 回退：整步回退。回退后终端读不到按新引用写入的令牌，需要随包重新交付旧结构。
 
+记录：实现叠在步骤 4 的分支 `feat/enterprise-config-secrets` 上，草稿 PR 以它为基线。与原设想不同之处，以及实现中定下、待项目负责人确认的三点：
+
+- **用哪个环境由安装区域决定，不再有默认环境键。** 实现期间 #893（小原根据安装区域自动选网）合入 `main`：插件按安装器判定的网络区域在 `DEV` 与 `OA` 里选用一个，`defaultEnvironment` 成为行里被丢弃的旧字段，手选环境的接口与 `environment.json` 一并移除。步骤 5 对齐 `main` 时据此调整，两侧在 8 个文件上文本冲突：命名空间从 10 个键减为 9 个，必填的非密钥键从 8 个减为 7 个，`config.xiaoyuan` 只有 `dev`、`oa` 与 `botName`；区域与命名空间由同一个底座对象公布，令牌按所在区域环境的引用读取。
+- **9 个键都映射给员工包作业，Windows 桌面作业不读取任何配置取值**（§10 第二行，按建议实施，待项目负责人确认）。员工包作业一次写出插件、统一配置文件的 `xiaoyuan` 段和密钥清单里的两个令牌。Windows 作业只暂存：同次运行里员工包的暂存步骤多输出一项 `xiaoyuan`，说明包里有没有小原插件，Windows 作业据此决定取不取 Pulsar SDK。工作流的映射块因此只剩员工包作业一段。
+- **7 个必填键是 6 个连接字段加机器人名称，可选的只有两个令牌**。任一个小原键有取值（令牌也算）而 7 个键不齐时，出包以 `CONFIG_INVALID` 停止并点名缺失的键，在第一次构建之前。两个令牌留空或只有空白视为未设置，清单里没有对应条目，由管理员预置引用。插件自己的校验器拒绝没有机器人名称的配置，所以这个键没有缺省值。
+- **只有 Windows x64 的桌面载荷保留小原插件**（待项目负责人确认）。Pulsar 原生库只有 Windows x64 的构建随桌面安装包交付，所以 macOS 与 Linux 的桌面作业暂存时把插件从员工包副本里拿掉：`xiaoyuan-plugin/`、它在密钥清单里的两条与对应文件、统一配置文件的 `xiaoyuan` 段、`employee-manifest.json` 的包条目与 `configKeys`，`SHA256SUMS` 同步改写，拿掉之后剩下的包重新盘点。可选扩展的配置里列了小原插件时拒绝暂存：插件连同连接信息与令牌只由员工包携带。
+- **声明多一种落点写法。** §5.1 原先写密钥用 `ref` 或 `refField`，与非密钥的 `field` 三取一。随员工包交付的密钥有固定的引用名，又要说明它填哪个字段，所以它同时写 `ref` 与 `field`，`field` 不写进任何文件，引用名须等于 `<命名空间>_<字段>`；加载自检核对这一条，非密钥不得落进引用。引用名与文件名的算法从交付脚本移到 `scripts/lib/release-config.mjs`，声明、交付与清单条目用同一处。
+- **宿主先单独校验行。** 员工包里小原的行只写 `enabled: true`，宿主拿插件的 schema 校验这一行时，命名空间还没有合并进来。所以插件的 schema 接受缺 `botName` 的行，合并后的配置在装配时由同一个校验器判定。合并的次序与 IAM 相同：命名空间为底，原始行配置 `ctx.fiber.rawConfig` 为覆盖层，行优先；行里写环境与写单连接是两种写法，同时写出即配置无效。
+- **令牌在每次连接时读。** 插件装配时不读写凭据库；连接时按引用读所在区域环境的令牌，没有预置以 `CREDENTIALS_UNAVAILABLE` 结束，换掉后下一次连接用新的。插件自己不再校验令牌是否为空：连接器本来就拒绝空白令牌，报同一个原因码。
+- **小原字段的核对放在统一构建里。** 声明的字段自检在 `scripts/lib/release-config.mjs`，而它随独立制包器的工具链走，不导入小原插件。小原的 `field` 须是它的命名空间接受的字段、两个令牌引用须有键交付，这两条由统一构建加载时核对，因为只有它读这些键。核对写成一个接受声明条目的函数，用例拿改过的条目调用它。
+- **开发环境的写法变了。** 没有底座公布命名空间的开发 Profile 把连接信息写在行里（`dev`、`oa` 两个对象），写出环境就是分网部署，按 Profile 的网络区域选用一个；只调试一个网络而不判定区域时用单连接写法。令牌按同一引用写进该 Profile 的凭据服务。装有企业底座的 Profile 用底座的凭据库，不读 `$DSH_HOME/.env`；不装底座的 Profile 由宿主默认本地凭据服务从 `$DSH_HOME/.env` 解析同一引用。两点都在锁定的 DSH 上核对过。
+
+变异第一轮有三处没有报出（下列第一条是对齐 `main` 之前的情况；#893 之后 `defaultEnvironment` 是被丢弃的旧字段，那一条断言已撤掉，改为断言带它的旧行照常装配）：
+
+- 插件的 schema 放宽到连非法的默认环境也放行，没有用例拦住。补了一条：行里写出非法的默认环境时 schema 拒绝。
+- 令牌只在第一次连接时读、之后沿用，没有用例拦住。原有的用例只走了「没有预置到预置」，补上了「连上之后换掉令牌，下一次连接用新的」。
+- 没有活动连接时不读令牌的守卫走不到：连接器只在有活动连接时被调用。守卫已删去。
+
+另一处变异报出的是重复的校验：`connection-settings.mjs` 里对空白令牌的拒绝与连接器里的那一条重复，已简化为只读出值，由连接器判定。
+
+验证：`pnpm check` 通过，数字见 §12。变异见 §12，文件逐字节还原。`tests/forge-enterprise-host.test.mjs` 新增两条用例，在锁定的 DSH `0.2.2-rc.5` 上核对小原的装配与两个令牌引用，数字见 §12。对齐 `main` 之后重跑了全量检查、宿主装配与一轮针对区域、命名空间与令牌读取的变异，数字见 §12。按 `verify-app-regressions` 技能复测全新安装与升级安装后小原两个环境可用尚未进行；真实员工包、三种桌面安装包、真实企业服务与目标机未实测。
+
 ## 8. 切换与运维
 
 | 对象 | 动作 | 时点 |
 |---|---|---|
-| GitHub 环境里已有的 Secret 与 Variable | 键名不变。小原的两个 JSON 键换成 10 个标量键，由管理员录入 | 步骤 5 合入后首次制包前 |
+| GitHub 环境里已有的 Secret 与 Variable | 键名不变。小原的两个 JSON 键换成 9 个标量键，由管理员录入；录入之前出包不带小原插件。环境里两条旧 JSON 形态的 Secret 与仓库级的同名 Variable 不再被工作流读取，何时删除另行裁定 | 步骤 5 合入后首次制包前 |
 | 安装命令与员工可见的操作 | 不变。安装器照常核对摘要、写入凭据库、删除密钥文件 | 无 |
 | 旧版员工包 | 不迁移，包目录随新版整体替换。壳与包版本不一致时读不到统一配置文件，按未配置处理：更新停用、名称用内置值、只允许 HTTPS | 持续 |
-| 凭据库里小原的旧引用 | 步骤 5 之后不再读取，不自动清除 | 步骤 5 合入后 |
+| 凭据库里小原的旧引用 | 步骤 5 之后不再读取，不自动清除。升级后的终端由新员工包按新引用交付令牌，或由管理员预置 | 步骤 5 合入后 |
 | 旧 tag 重建 | 使用该 tag 提交上的工作流与脚本，不受影响 | 持续 |
 
 ## 9. 验收
@@ -474,10 +504,14 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 普通员工 | 全新终端安装 | 检查 profile 与安装目录 | profile 根目录有统一配置文件；安装目录里没有密钥文件 | 待目标机 |
 | 普通员工 | 首次启动 | 打开登录页并登录 | 平台名称、允许的内网地址与更新配置与 CI 给出的一致；登录成功 | 待目标机 |
 | 普通员工 | 升级安装 | 用旧版安装后装新版 | IAM 登录可用；小原两个环境可用；区域记录按新规则重新判定 | 待目标机 |
+| 仓库维护者 | 本地制包演练 | 只配置小原的一部分键后出包 | 以 `CONFIG_INVALID` 停止，点名缺失的键，没有产出任何制品 | 已由离线用例覆盖（步骤 5） |
+| 仓库维护者 | 本地制包演练 | 配置全部小原键后出包，再分别暂存 Windows x64 与 macOS、Linux 的桌面载荷 | 连接信息在统一配置文件的 `xiaoyuan` 段，两个令牌在密钥清单，包内其余文件不含令牌取值；Windows x64 保留插件并要求 Pulsar 原生库，macOS 与 Linux 的副本不含插件、令牌与连接信息 | 已由离线用例覆盖（步骤 5） |
+| 开发者 | 开发机 | 员工包里的行只写 `enabled: true`，统一配置文件带 `xiaoyuan` 段，启动 Host | 底座原样公布该段，小原装配并注册管理入口；文件没有该段时装配以 `CONFIG_INVALID` 失败 | 已由离线用例与锁定宿主上的宿主装配用例覆盖（步骤 5） |
+| 管理员 | 终端 | 令牌键留空出包并安装后，用 `heluo-forge credential set` 预置两个引用 | 预置之前小原连接以 `CREDENTIALS_UNAVAILABLE` 结束；预置之后两个环境可用 | 目标机待验 |
 | 管理员 | Linux DEB | 安装不带密钥的包后预置 | 按清单列出的引用逐个预置后功能可用 | 待目标机 |
 | 普通员工 | Linux DEB，包里带密钥 | 安装后以普通账号首启 | 密文留在系统包内、普通账号读得到；首启把它写进凭据库；功能可用 | 回执对成品的核对用替身 `dpkg-deb` 覆盖（步骤 4）；真实成品与目标机待验 |
 
-前三行、开发者一行与两行本地制包演练已由离线用例覆盖，开发者一行另有锁定宿主上的宿主装配用例。保留的命名空间名由底座的结构校验拦截，已随步骤 3 由用例验证。标「待目标机」的各项按 `verify-app-regressions` 技能在 Windows、macOS 与 Linux 上取证。
+标「已由离线用例覆盖」的各行已由离线用例覆盖，两条开发者一行另有锁定宿主上的宿主装配用例。保留的命名空间名由底座的结构校验拦截，已随步骤 3 由用例验证。标「待目标机」的各项按 `verify-app-regressions` 技能在 Windows、macOS 与 Linux 上取证。
 
 ## 10. 开工前须裁定的选择
 
@@ -485,6 +519,10 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 |---|---|---|
 | 小原展平后的 10 个 Secret 由谁在何时录入（#783 遗留） | 环境管理员在步骤 5 合入后、首次制包前录入 | 步骤 5 开工前 |
 | 小原的取值是否按 §7.5 移到员工包作业组装 | 移。两份文件只在一处组装，Windows 桌面作业只做暂存 | 步骤 5 开工前 |
+
+两项按建议实施，待项目负责人确认。代码不依赖录入的时点：10 个 Secret 一个也没有保存时，出包不带小原插件。
+
+实现中另定下一点，同样待项目负责人确认：只有 Windows x64 的桌面载荷保留小原插件，macOS 与 Linux 的桌面作业暂存时把插件从员工包副本里拿掉，见 §7.5 的记录。
 
 ## 11. 风险与未核实项
 
@@ -502,6 +540,8 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 包内密钥的加密材料随安装器分发 | 取得员工包或 DEB 的人可以解出密钥 | 机制文档 §7.4 写明防护范围；另行下发属于 #437 |
 | 宿主合并多层补丁的顺序 | 行配置覆盖统一配置文件的次序依赖它 | 已核对：2026-12-11 对照 cordis `4.1.0` 与 `dsh-app-boot` 的源码，并在锁定的 DSH `0.2.2-rc.5` 上实测。后一层补丁整段替换行配置；交给 `apply` 的是填好默认值的归一化结果，原始行在 `ctx.fiber.rawConfig`。步骤 3 的设计据此修正，见 §7.3 的记录 |
 | 已投放终端的现状未核验 | 旧版包与新壳的混用窗口不确定 | 随步骤 2 的目标机验收取证 |
+| 新包不带小原插件时，已装旧版小原插件的终端升级后是什么状态 | 10 个 Secret 录入之前出的包不带插件；旧版插件与新的底座版本是否匹配、是被暂停还是继续按旧方式运行，没有核验 | 目标机取证；在此之前先录入 10 个 Secret 再出包 |
+| 小原的两个令牌引用在目标终端的预置 | 令牌键留空时，管理员须在每个终端预置两个引用，否则该环境的连接以 `CREDENTIALS_UNAVAILABLE` 结束 | 目标机取证；出包时带上两个令牌则不需要预置 |
 
 ## 12. 证据
 
@@ -524,4 +564,10 @@ Gitee 与 DevOps 的行配置在员工包里本来就是中性的，不改。现
 | 步骤 4 全量 | `pnpm check`，步骤 4 的工作树 | 7647 条用例：7605 通过、42 跳过、0 失败；静态检查全部通过，其中 `check:docs` 核对 298 个文件、123 份受控文档；全程 87 秒 |
 | 步骤 4 的变异 | 逐个改动安装器 8 处、出包 6 处、桌面壳 5 处、标志读取与工作流 2 处、站点资格 2 处、草稿终检 1 处、DEB 回执 3 处、制包 1 处、Linux 暂存 3 处、凭据存储 1 处、命令行 3 处，共 34 处，每处运行对应的用例文件，随后按 SHA-256 核对还原 | 34 处全部被报出，文件逐字节还原。第一轮有两处没有报出，都在 Linux 暂存；补上的用例与删掉的走不到的核对见 §7.4 的记录 |
 | DEB 回执对成品的核对 | `tests/build-site-package.test.mjs`：一条用替身 `dpkg-deb`，三个平台都运行；一条用真实的 `dpkg-deb`，只在 Linux 运行 | 替身那一条本机通过；真实那一条本机是 macOS，跳过，由 CI 的 Linux 作业运行 |
+| 步骤 5 全量 | `pnpm check`，步骤 5 的工作树 | 7659 条用例：7615 通过、44 跳过、0 失败；静态检查全部通过，其中 `check:docs` 核对 298 个文件、123 份受控文档；全程 86 秒。比步骤 4 净多 12 条，其中 2 条是宿主装配用例：`pnpm check` 不带 `DSH_BIN`，它们在本机跳过，在 CI 的宿主探针一步运行 |
+| 步骤 5 的宿主装配 | 同步骤 3 的安装方式；`tests/forge-enterprise-host.test.mjs` 新增两条用例 | 39 条：37 通过、2 失败。失败的两条需要 Go（`spawnSync go ENOENT`），本机未装，与改动无关；新增两条用例之前，同一套件是 37 条中 35 通过、同样两条失败。一条核对小原的装配：只写 `enabled: true` 的行通过宿主的 schema 校验；统一配置文件没有 `xiaoyuan` 段时装配以 `CONFIG_INVALID` 失败、底座不公布该段，有则原样公布、插件注册管理入口；profile 级行整段替换，漏写 `enabled` 即关闭；开发 Profile 在行里写连接信息同样装配；装有底座的 Profile 只从凭据库读到令牌，不读 `$DSH_HOME/.env`。另一条核对不装底座的 Profile 由宿主默认本地凭据服务从 `$DSH_HOME/.env` 解析两个令牌引用 |
+| 步骤 5 的变异 | 逐个改动小原插件 13 处、统一构建 12 处、声明与派生表 9 处、交付脚本 1 处、员工包暂存 1 处、桌面暂存 14 处、发布工作流 3 处，共 53 处，每处运行对应的用例文件，随后把文件按改动前读到的字节写回并核对摘要；另以小原插件的 2 处变异运行两条宿主装配用例 | 53 处全部被报出，2 处针对宿主装配用例的变异也被报出，用时 131 秒。第一轮是 54 处：48 处被报出，4 处存活，2 处因锚点写错没有跑上；存活的三处补了用例或删了代码，一处是重复的校验，修正后第二轮连同没跑上的两处全部报出。文件逐字节还原。第一轮暴露的问题与补上的用例见 §7.5 的记录 |
+| 步骤 5 对齐 `main` 后的全量 | `pnpm check`，并入 `main` 在分叉之后新增的 6 个提交（含 #893）并解决冲突之后的工作树 | 7707 条用例：7663 通过、44 跳过、0 失败；静态检查全部通过，其中 `check:docs` 核对 298 个文件、123 份受控文档；全程 101 秒 |
+| 步骤 5 对齐 `main` 后的宿主装配 | 同步骤 3 的安装方式；同两条用例，小原那条多出区域记录与旧版行的断言 | 39 条：37 通过、2 失败，失败的仍是需要 Go 的那两条。小原那条多核对三点：没有区域记录时装配照常成立；写入安装器的区域记录后，区域与 `xiaoyuan` 段出现在同一个底座对象上；带 `defaultEnvironment` 的旧行照常装配 |
+| 步骤 5 对齐 `main` 后的变异 | 逐个改动小原插件的连接设置 9 处、小原配置 3 处、统一构建 3 处、声明 2 处，共 17 处，每处运行对应的用例文件，随后把文件按改动前读到的字节写回并核对摘要；另以其中 1 处变异运行锁定宿主上的小原装配用例 | 17 处全部被报出，针对宿主用例的那 1 处也被报出，用时 46 秒。文件逐字节还原 |
 | 打包工具对文件权限的处理 | 固定版本 `26.0.12` 的 `builder-util` 源码，`copyOrLinkFile` | 复制文件时把读与执行权限放开给同组与其他用户，目录按默认权限创建。DEB 里暂存时为 `0600` 的密文因此普通账号读得到；这是读源码得出的，成品未实测 |

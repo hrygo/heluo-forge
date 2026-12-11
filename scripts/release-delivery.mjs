@@ -56,6 +56,7 @@ import {
   SUPPORTED_PLATFORMS,
   verifyDiscovery,
 } from './lib/private-bundle.mjs';
+import { credentialRefOf, deliveredSecretFileOf } from './lib/release-config.mjs';
 import { assertOutsideDirectory, sha256, zipDirectory } from './lib/release-support.mjs';
 import {
   CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA, encryptClientSecretEnvelope, encryptDeliverySecret,
@@ -466,9 +467,6 @@ const DELIVERED_SECRET_NAMESPACE = /^[a-z][A-Za-z0-9]*$/u;
 const DELIVERED_SECRET_FIELD = /^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*$/u;
 const DELIVERED_SECRET_MAX_BYTES = 16 * 1024;
 
-/** `dev.pulsarToken` becomes `dev_pulsar_token`: the credential reference is `<namespace>_<field>`. */
-const snakeCase = (text) => text.replace(/\./gu, '_').replace(/([a-z0-9])([A-Z])/gu, '$1_$2').toLowerCase();
-
 /**
  * The secrets a delivery carries: each as the manifest entry it is listed under, its
  * plaintext and the `<namespace>.<field>` name it is reported under. The IAM client secret
@@ -513,10 +511,9 @@ export function deliveredSecrets(config, input) {
     // a value that cannot make a lossless UTF-8 round trip would not be stored as given.
     if (!value.isWellFormed()) fail('CONFIG_INVALID', `secret ${name} is not well-formed UTF-8 text`);
     if (Buffer.byteLength(value, 'utf8') > DELIVERED_SECRET_MAX_BYTES) fail('CONFIG_INVALID', `secret ${name} is too large`);
-    const stem = snakeCase(field);
     secrets.push({
       name,
-      entry: { plugin, namespace, ref: `${namespace}_${stem}`, file: `${namespace}-${stem.replaceAll('_', '-')}.txt`, cipher: CLIENT_SECRET_CIPHER },
+      entry: { plugin, namespace, ref: credentialRefOf(namespace, field), file: deliveredSecretFileOf(namespace, field), cipher: CLIENT_SECRET_CIPHER },
       plaintext: Buffer.from(value, 'utf8'),
     });
   }

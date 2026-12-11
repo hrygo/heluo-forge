@@ -4,21 +4,36 @@ import { fileURLToPath } from 'node:url';
 import { isTopic, populated } from './protocol.mjs';
 
 const CREDENTIAL_REF = /^[A-Za-z_][A-Za-z_0-9]*$/u;
+// `dev` and `oa` are the environments of the enterprise namespace, as the base publishes
+// it (CORP-DSH-ARCH-009 §7.2). The other keys are the row's own settings.
+const ENVIRONMENT_KEYS = Object.freeze(['dev', 'oa']);
 const KEYS = new Set([
   'enabled', 'botName', 'channel', 'description', 'agent',
   'apiBaseUrl', 'brokerUrl', 'responseTopic', 'sdkDirectory', 'stateDirectory',
   'tlsTrustCertsFilePath', 'pulsarTokenRef',
+  ...ENVIRONMENT_KEYS,
 ]);
 const LEGACY_KEYS = new Set(['botId', 'userId', 'iamSubject', 'fileDeliveryTarget', 'fileUploadBaseUrl', 'defaultEnvironment']);
 const CONNECTION_KEYS = new Set(['apiBaseUrl', 'brokerUrl', 'responseNamespace']);
+// What one environment's connection consists of, and the single connection an older row states.
+const CONNECTION_PROFILE_KEYS = Object.freeze(['apiBaseUrl', 'brokerUrl', 'pulsarNamespace']);
+const SINGLE_CONNECTION_KEYS = Object.freeze(['apiBaseUrl', 'brokerUrl', 'responseTopic', 'pulsarTokenRef']);
 const NAMESPACE = /^[A-Za-z0-9_.-]+$/u;
 
 export const ENVIRONMENTS = Object.freeze(['DEV', 'OA']);
-export const ENVIRONMENT_REFS = Object.freeze({
-  DEV: 'HELUO_XIAOYUAN_DEV_CONFIG',
-  OA: 'HELUO_XIAOYUAN_OA_CONFIG',
+export const ENVIRONMENT_CONFIG_KEYS = Object.freeze({ DEV: 'dev', OA: 'oa' });
+/**
+ * Where each environment's Pulsar token is read: a credential reference, `<namespace>_<field>`
+ * (CORP-DSH-ARCH-009 §7.3). A token is never configuration. The employee package delivers it
+ * in its secrets manifest, or an administrator provisions the reference, and the plugin only
+ * reads it here.
+ */
+export const ENVIRONMENT_TOKEN_REFS = Object.freeze({
+  DEV: 'xiaoyuan_dev_pulsar_token',
+  OA: 'xiaoyuan_oa_pulsar_token',
 });
-export const PRIVATE_ENVIRONMENTS_FILE = 'private-environments.json';
+/** The keys of the `xiaoyuan` namespace as the base publishes it: two environments and the bot's name. */
+export const ENTERPRISE_FIELDS = Object.freeze([...ENVIRONMENT_KEYS, 'botName']);
 
 function addressText(value) {
   return typeof value === 'string' && value.length <= 512 && !/[\u0000-\u001f\u007f]/u.test(value);
@@ -79,17 +94,63 @@ export function parseEndpoints(input) {
   return NAMESPACE.test(responseNamespace) ? { ...endpoints, responseNamespace } : undefined;
 }
 
-export function parseEnvironmentConfig(input) {
-  const keys = ['apiBaseUrl', 'brokerUrl', 'pulsarNamespace', 'pulsarToken'];
+/**
+ * One environment's connection as the enterprise namespace states it: the binding service,
+ * the broker and the namespace, and nothing else. The response tenant is always `aim`; a
+ * namespace written without it is read as lying under that tenant.
+ */
+export function parseEnvironmentConnection(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)
-    || Object.keys(input).length !== keys.length || !keys.every((key) => Object.hasOwn(input, key))) return undefined;
+    || Object.keys(input).length !== CONNECTION_PROFILE_KEYS.length
+    || !CONNECTION_PROFILE_KEYS.every((key) => Object.hasOwn(input, key))) return undefined;
   const endpoints = parseEndpoints({ apiBaseUrl: input.apiBaseUrl, brokerUrl: input.brokerUrl });
-  const { pulsarNamespace: namespace, pulsarToken } = input;
-  if (!endpoints || typeof namespace !== 'string'
-    || !populated(pulsarToken) || pulsarToken.length > 8192 || /[\u0000-\u001f\u007f]/u.test(pulsarToken)) return undefined;
-  const pulsarNamespace = namespace.startsWith('aim/') ? namespace : 'aim/' + namespace;
+  if (!endpoints || typeof input.pulsarNamespace !== 'string') return undefined;
+  const pulsarNamespace = input.pulsarNamespace.startsWith('aim/') ? input.pulsarNamespace : 'aim/' + input.pulsarNamespace;
   if (!isTopic(`persistent://${pulsarNamespace}/aim-yai-bot-response`)) return undefined;
-  return { ...endpoints, pulsarNamespace, pulsarToken: pulsarToken.trim() };
+  return { apiBaseUrl: endpoints.apiBaseUrl, brokerUrl: endpoints.brokerUrl, pulsarNamespace };
+}
+
+/**
+ * The enterprise namespace, `forgeEnterpriseBase.xiaoyuan`: each environment's connection
+ * and the bot's name (CORP-DSH-ARCH-010 §9.2). Which environment is in use is not stated
+ * here: the plugin takes it from the network zone the base publishes. Tokens are not among
+ * these fields either. A section that states nothing is not configured.
+ */
+export function validateEnterpriseConfig(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { issues: [{ message: 'Expected the Xiaoyuan configuration object' }] };
+  }
+  const issues = [];
+  const value = {};
+  for (const key of Object.keys(input)) {
+    if (!ENTERPRISE_FIELDS.includes(key)) issues.push({ path: [key], message: 'Unknown enterprise configuration field' });
+  }
+  for (const [id, key] of Object.entries(ENVIRONMENT_CONFIG_KEYS)) {
+    if (input[key] === undefined) continue;
+    const connection = parseEnvironmentConnection(input[key]);
+    if (connection) value[key] = connection;
+    else issues.push({ path: [key], message: `Invalid or incomplete ${id} connection` });
+  }
+  if (input.botName !== undefined) {
+    if (populated(input.botName) && input.botName.length <= 256) value.botName = input.botName;
+    else issues.push({ path: ['botName'], message: 'Invalid bot name' });
+  }
+  return issues.length > 0 ? { issues } : { value };
+}
+
+/**
+ * The enterprise namespace under the raw row: objects merge key by key, an array or a
+ * scalar replaces what is there as a whole, and the row wins. Neither input is changed.
+ * It is the rule the base states for every namespace; IAM applies the same one to its own.
+ */
+export function mergeConfig(base, override) {
+  const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const entries = Object.entries(base ?? {}).filter(([key]) => !Object.hasOwn(override ?? {}, key));
+  for (const [key, value] of Object.entries(override ?? {})) {
+    const current = Object.hasOwn(base ?? {}, key) ? base[key] : undefined;
+    entries.push([key, isObject(current) && isObject(value) ? mergeConfig(current, value) : value]);
+  }
+  return Object.fromEntries(entries);
 }
 
 function packagedSdkDirectory() {
@@ -120,6 +181,18 @@ export function validateConfig(input, bundledSdkDirectory = process.env.HELUO_XI
   field('brokerUrl', input.brokerUrl === undefined || endpoints.brokerUrl !== undefined);
   const environmentOnly = input.apiBaseUrl === undefined && input.brokerUrl === undefined && input.responseTopic === undefined;
   field('responseTopic', environmentOnly || isTopic(input.responseTopic));
+  const environments = {};
+  for (const key of ENVIRONMENT_KEYS) {
+    if (input[key] === undefined) continue;
+    const connection = parseEnvironmentConnection(input[key]);
+    if (connection) environments[key] = connection;
+    else issues.push({ path: [key], message: 'Invalid or incomplete environment connection' });
+  }
+  // The environments and the single connection of an older row are two ways to say where
+  // to connect. Stating both would leave it open which one is meant.
+  if (Object.keys(environments).length > 0 && SINGLE_CONNECTION_KEYS.some((key) => input[key] !== undefined)) {
+    issues.push({ message: 'State the environments or a single connection, not both' });
+  }
   const sdkDirectory = input.sdkDirectory === undefined
     ? bundledSdkDirectory || packagedSdkDirectory()
     : input.sdkDirectory;
@@ -130,10 +203,22 @@ export function validateConfig(input, bundledSdkDirectory = process.env.HELUO_XI
   field('pulsarTokenRef', input.pulsarTokenRef === undefined
     || (typeof input.pulsarTokenRef === 'string' && CREDENTIAL_REF.test(input.pulsarTokenRef)));
   if (issues.length > 0) return { issues };
-  const value = Object.fromEntries(Object.entries(input).filter(([key]) => KEYS.has(key)));
-  return { value: { ...value, ...endpoints, sdkDirectory } };
+  const value = Object.fromEntries(Object.entries(input).filter(([key]) => KEYS.has(key) && !ENVIRONMENT_KEYS.includes(key)));
+  return { value: { ...value, ...environments, ...endpoints, sdkDirectory } };
+}
+
+/**
+ * The row as the Host checks it on its own, before the enterprise namespace is merged under
+ * it: what the row states has to be well formed. The bot's name is the one field the
+ * namespace supplies, so a row without it is not refused here; `validateConfig` judges the
+ * merged configuration when the plugin starts.
+ */
+export function validateRow(input, bundledSdkDirectory = process.env.HELUO_XIAOYUAN_SDK_DIRECTORY) {
+  const parsed = validateConfig(input, bundledSdkDirectory);
+  if (parsed.issues === undefined || !parsed.issues.every((issue) => issue.path?.[0] === 'botName')) return parsed;
+  return { value: input };
 }
 
 export const Config = Object.freeze({
-  '~standard': Object.freeze({ version: 1, vendor: 'heluo', validate: validateConfig }),
+  '~standard': Object.freeze({ version: 1, vendor: 'heluo', validate: validateRow }),
 });

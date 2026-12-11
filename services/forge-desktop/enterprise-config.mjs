@@ -9,7 +9,8 @@
  * 按命名空间组织，每个命名空间写明 `owner`（所属包；没有归属时为 `null`）和它的键：
  *
  * - `sensitivity`：`public` 为普通配置，`private` 为私有配置，`secret` 为密钥。
- * - `field`：取值写入的配置字段，支持点号；密钥用 `ref` 或 `refField` 指出凭据引用。
+ * - `field`：取值写入的配置字段，支持点号。密钥不占字段：它用 `refField` 指出凭据引用名所在的
+ *   字段，或用 `ref` 写明引用名本身，这时 `field` 只说明它填所属插件的哪个字段，不写入任何文件。
  * - `ci`、`channel`：是否映射进发布工作流，以及走 Secret 还是 Variable；`ci` 为 `false` 时写 `reason`。
  * - `job`：映射到工作流的哪个作业，缺省为员工包作业。
  * - `description`：这个键的含义与填写约束，必填；`report` 原样输出，没有它管理员无从录入。
@@ -208,16 +209,55 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
-  // 以下两个命名空间的键还保持旧的形态，带 `legacy` 标记：不经已声明键的字段自检，清单报告
-  // 单独列出。键名仍然只在这里出现一次。
+  // 小原：配置了任一个键（令牌也算），7 个非密钥键就必须齐全（CORP-DSH-ARCH-010 §9.2）；都不配置时
+  // 员工包不带小原插件。两个环境都随包交付，用哪个由安装器判定的网络区域决定
+  // （CORP-DSH-ARCH-008 §4.3），这里没有默认环境。两个令牌可以不随包交付，由管理员用
+  // heluo-forge credential set 按引用预置。
   xiaoyuan: {
     owner: '@heluo/forge-plugin-xiaoyuan',
     keys: {
-      // 展平为 10 个标量键之前保留的形态（CORP-DSH-PLAN-043 步骤 5）：整段 JSON，内含令牌。
-      HELUO_XIAOYUAN_DEV_CONFIG: { legacy: 'json', sensitivity: 'secret', job: 'desktop-windows', description: '小原 DEV 环境的连接信息与令牌（JSON）' },
-      HELUO_XIAOYUAN_OA_CONFIG: { legacy: 'json', sensitivity: 'secret', job: 'desktop-windows', description: '小原 OA 环境的连接信息与令牌（JSON）' },
+      HELUO_XIAOYUAN_DEV_API_BASE_URL: {
+        field: 'dev.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
+        description: '小原 DEV 环境（开发测试网）的绑定服务地址，http 或 https，可带网关前缀，不含账号、查询串或片段',
+      },
+      HELUO_XIAOYUAN_DEV_BROKER_URL: {
+        field: 'dev.brokerUrl', sensitivity: 'private', kind: 'text', required: false,
+        description: '小原 DEV 环境的 Pulsar Broker 地址，pulsar:// 或 pulsar+ssl://，多个地址用逗号分隔，如 pulsar://broker.corp.example:6650',
+      },
+      HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE: {
+        field: 'dev.pulsarNamespace', sensitivity: 'private', kind: 'text', required: false,
+        description: '小原 DEV 环境的 Pulsar 命名空间；回包租户固定为 aim，填命名空间或 aim/命名空间',
+      },
+      HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: {
+        field: 'dev.pulsarToken', ref: 'xiaoyuan_dev_pulsar_token', sensitivity: 'secret', kind: 'text', required: false,
+        validate: nonEmptySecret,
+        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；留空时由管理员预置这个引用',
+      },
+      HELUO_XIAOYUAN_OA_API_BASE_URL: {
+        field: 'oa.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
+        description: '小原 OA 环境（办公网）的绑定服务地址，约束同 DEV',
+      },
+      HELUO_XIAOYUAN_OA_BROKER_URL: {
+        field: 'oa.brokerUrl', sensitivity: 'private', kind: 'text', required: false,
+        description: '小原 OA 环境的 Pulsar Broker 地址，约束同 DEV',
+      },
+      HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE: {
+        field: 'oa.pulsarNamespace', sensitivity: 'private', kind: 'text', required: false,
+        description: '小原 OA 环境的 Pulsar 命名空间，约束同 DEV',
+      },
+      HELUO_XIAOYUAN_OA_PULSAR_TOKEN: {
+        field: 'oa.pulsarToken', ref: 'xiaoyuan_oa_pulsar_token', sensitivity: 'secret', kind: 'text', required: false,
+        validate: nonEmptySecret,
+        description: '小原 OA 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_oa_pulsar_token 写入凭据库；留空时由管理员预置这个引用',
+      },
+      HELUO_XIAOYUAN_BOT_NAME: {
+        field: 'botName', sensitivity: 'private', kind: 'text', required: false,
+        description: '此实例机器人的显示名，最长 256 个字符；配置小原时必填',
+      },
     },
   },
+  // 这个命名空间的键还保持旧的形态，带 `legacy` 标记：不经已声明键的字段自检，清单报告单独
+  // 列出。键名仍然只在这里出现一次。
   nacos: {
     owner: '@heluo/forge-plugin-skills-manager',
     // 只供技能管理器独立包的制包读取，不映射进工作流；账号密码按 Nacos 技能契约已确认的

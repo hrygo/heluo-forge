@@ -348,8 +348,6 @@ ${generatedBlock('employee')}
     runs-on: windows-2025
     steps:
       - name: Stage the desktop payload
-        env:
-${generatedBlock('desktop-windows')}
         run: node scripts/stage-desktop-payload.mjs
 `;
 const RELEASE_BUNDLE = releaseBundleWorkflow();
@@ -400,7 +398,7 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     rejected(inline, /expands a secret inline/);
     rejected(RELEASE_BUNDLE.replace(
       '        run: node scripts/build-employee-package.mjs',
-      '        run: echo ${{ secrets.HELUO_XIAOYUAN_DEV_CONFIG }}',
+      '        run: echo ${{ secrets.HELUO_XIAOYUAN_DEV_PULSAR_TOKEN }}',
     ), /expands a secret inline/);
     // Script text that merely looks like an env block is still script text.
     const script = RELEASE_BUNDLE.replace(
@@ -440,7 +438,7 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     rejected(moved, /line \d+ maps the configuration secret HELUO_IAM_CLIENT_SECRET outside the generated block/);
     // Without its markers a block cannot be told from hand-written mappings.
     rejected(RELEASE_BUNDLE.replace('          # >>> release-config:employee\n', ''), /has no intact generated block for the employee job/);
-    rejected(RELEASE_BUNDLE.replace('          # <<< release-config:desktop-windows\n', ''), /has no intact generated block for the desktop-windows job/);
+    rejected(RELEASE_BUNDLE.replace('          # <<< release-config:employee\n', ''), /has no intact generated block for the employee job/);
     // The exception is bound to the one file: the same text under another name is not admitted.
     rmSync(join(root, path));
     write(root, '.github/workflows/other-release.yml', RELEASE_BUNDLE);

@@ -11,16 +11,18 @@
  * enter a patch layer either: the employee build writes them into the package's unified
  * configuration file, which the shell and the installer read.
  *
- * The Xiaoyuan keys still take a JSON value and the Nacos keys are read from the skill
- * manager's own configuration file. Both groups are declared with a `legacy` marker and
- * are listed apart from the declared keys.
+ * The Nacos keys are read from the skill manager's own configuration file: they are
+ * declared with a `legacy` marker and are listed apart from the declared keys. The Xiaoyuan
+ * keys are declared like the others; its validator is run by the employee build, which is
+ * the only build that reads them (`scripts/build-employee-package.mjs`), so this module
+ * and the standalone toolchain that carries it do not load that plugin.
  */
 import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
 import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 import { ENTERPRISE_CONFIG } from '../../services/forge-desktop/enterprise-config.mjs';
 
 /** Namespaces that hold declared keys, in the order every list below is built. */
-const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'desktop', 'network', 'nacos', 'build']);
+const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'desktop', 'network', 'nacos', 'build']);
 const MODULE_OF = Object.freeze({ iam: 'IAM', gitee: 'GITEE', desktop: 'DESKTOP', network: 'NETWORK_ZONE', xiaoyuan: 'XIAOYUAN', nacos: 'NACOS', build: 'BUILD' });
 
 // `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
@@ -34,6 +36,14 @@ const CHANNELS = ['secret', 'variable'];
 const JOBS = ['employee', 'desktop-windows'];
 const KEY_NAME = /^HELUO_(?!FORGE_)[A-Z0-9_]+$/u;
 const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
+
+/** `dev.pulsarToken` becomes `dev_pulsar_token`: a credential reference is `<namespace>_<field>`. */
+const snakeCase = (text) => text.replaceAll('.', '_').replace(/([a-z0-9])([A-Z])/gu, '$1_$2').toLowerCase();
+
+/** The reference a delivered secret is stored and read under: `<namespace>_<field>` (CORP-DSH-ARCH-009 §7.3). */
+export const credentialRefOf = (namespace, field) => `${namespace}_${snakeCase(field)}`;
+/** The file it travels in under `secrets/`: the reference with dashes. */
+export const deliveredSecretFileOf = (namespace, field) => `${credentialRefOf(namespace, field).replaceAll('_', '-')}.txt`;
 
 /**
  * Problems of the declaration itself, one per line. Pure, so that a test can hand in a
@@ -78,13 +88,26 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
       // Only a public value travels as a variable (CORP-DSH-ENG-005 §3.3).
       if (channel === 'variable' && entry.sensitivity !== 'public') problems.push(`${at}: only a public value travels as a variable`);
       if (entry.ci === false && typeof entry.reason !== 'string') problems.push(`${at}: a key the workflow cannot map says why`);
-      // Exactly one of a configuration field, a credential reference, or a reference
-      // named by a field. The build's own inputs are command-line options and have none.
-      if (namespace !== 'build' && [entry.field, entry.ref, entry.refField].filter((value) => value !== undefined).length !== 1) {
+      // Where the value lands is stated once: a configuration field; a credential reference
+      // named by a field; or a credential reference of its own, which then names the field
+      // of its owner's configuration it fills. The build's own inputs are command-line
+      // options and have none.
+      const stated = [entry.field, entry.ref, entry.refField].filter((value) => value !== undefined);
+      if (namespace === 'build') {
+        if (stated.length !== 0) problems.push(`${at}: the build's own inputs have no field or reference`);
+      } else if (entry.ref !== undefined) {
+        if (entry.field === undefined || entry.refField !== undefined) problems.push(`${at}: a reference names the field it fills and no refField`);
+        else if (entry.ref !== credentialRefOf(namespace, entry.field)) {
+          problems.push(`${at}: the reference must be ${credentialRefOf(namespace, entry.field)}, the namespace and the field`);
+        }
+      } else if (stated.length !== 1) {
         problems.push(`${at}: exactly one of field, ref or refField`);
       }
       if (entry.sensitivity === 'secret' && !((entry.ref !== undefined || entry.refField !== undefined) && typeof entry.validate === 'function')) {
         problems.push(`${at}: a secret names its credential reference and validates its value`);
+      }
+      if (entry.sensitivity !== 'secret' && (entry.ref !== undefined || entry.refField !== undefined)) {
+        problems.push(`${at}: only a secret lands in a credential reference`);
       }
       if (entry.sensitivity === 'private' && namespace !== 'build' && entry.field === undefined) {
         problems.push(`${at}: private configuration lands in a field`);
@@ -97,6 +120,8 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
 /** A key that names a field its owner's configuration does not accept would be written nowhere. */
 export function fieldProblems(config = ENTERPRISE_CONFIG) {
   const problems = [];
+  // The Xiaoyuan fields are checked where that plugin's validator is loaded, in the employee
+  // build: it is the only one that reads them.
   // An entry that is not an object is left to the declaration check, which names it.
   const entries = (namespace) => Object.entries(config[namespace]?.keys ?? {}).filter(([, entry]) => entry !== null && typeof entry === 'object');
   for (const [key, entry] of entries('iam')) {
@@ -124,9 +149,9 @@ const declared = NAMESPACE_ORDER.flatMap((namespace) => Object.entries(ENTERPRIS
 export const DECLARED_RELEASE_KEYS = Object.freeze(declared.map((entry) => Object.freeze(entry)));
 
 /**
- * Keys still in a legacy shape, declared with a `legacy` marker: the Xiaoyuan pair takes
- * a JSON value, the Nacos keys are read from the skill manager's own configuration file.
- * The workflow guard and the contract report see them next to the declared keys.
+ * Keys still in a legacy shape, declared with a `legacy` marker. The Nacos keys are read
+ * from the skill manager's own configuration file. The workflow guard and the contract
+ * report see them next to the declared keys.
  */
 export const LEGACY_RELEASE_KEYS = Object.freeze(Object.fromEntries(Object.entries(ENTERPRISE_CONFIG)
   .flatMap(([namespace, group]) => Object.entries(group.keys ?? {}).map(([key, entry]) => ({ namespace, key, entry })))
@@ -176,22 +201,37 @@ export const DESKTOP_RELEASE_KEYS = Object.freeze([...DESKTOP_UPDATE_CONFIG_KEYS
  */
 export const NETWORK_ZONE_CONFIG_KEYS = keysOf(({ module }) => module === 'NETWORK_ZONE');
 
-export const XIAOYUAN_RELEASE_CONFIG_KEYS = Object.freeze(
-  Object.entries(LEGACY_RELEASE_KEYS).filter(([, entry]) => entry.module === 'XIAOYUAN' && entry.ci).map(([key]) => key),
-);
+/** The Xiaoyuan connection keys: the eight that are not tokens. They fill the package's unified configuration file. */
+export const XIAOYUAN_CONFIG_KEYS = keysOf(({ module, sensitivity }) => module === 'XIAOYUAN' && sensitivity !== 'secret');
+
+/**
+ * Keys that are secrets of an extension other than IAM, each with a fixed reference: the
+ * employee package delivers them in its secrets manifest, one encrypted file each
+ * (CORP-DSH-ARCH-009 §7.3).
+ */
+export const DELIVERED_SECRET_KEYS = keysOf(({ ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined);
+
+/**
+ * The delivered secrets the environment gives, each as the manifest lists it: the owning
+ * package, the namespace, the field it fills and the value, as written. A key that is unset
+ * or blank is left out: an enterprise may provision such a reference instead of delivering it.
+ */
+export function deliveredSecretsFromEnv(env = {}) {
+  return DECLARED_RELEASE_KEYS
+    .filter(({ key, ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined
+      && typeof env[key] === 'string' && env[key].trim() !== '')
+    .map(({ key, namespace, field }) => ({ plugin: ENTERPRISE_CONFIG[namespace].owner, namespace, field, value: env[key] }));
+}
 
 /** The runner token: the only secret the workflow may map that is not configuration. */
 export const RELEASE_TOKEN_SECRET = 'GITHUB_TOKEN';
 
-/** Configuration secrets the workflow must map: declared keys plus the legacy Xiaoyuan pair.
+/** Configuration secrets the workflow must map: the declared keys, the employee package job's.
  * The build's own inputs are among them when their value is private, such as the
  * companion registry. The Gitee keys are declared but never mapped: the employee package
  * ships the engineering suite configuration-neutral, so there is no Gitee row for their
  * values to reach. */
-export const CI_SECRET_KEYS = Object.freeze([
-  ...keysOf(({ ci, channel }) => ci && channel === 'secret'),
-  ...XIAOYUAN_RELEASE_CONFIG_KEYS,
-]);
+export const CI_SECRET_KEYS = keysOf(({ ci, channel }) => ci && channel === 'secret');
 
 /** Configuration variables the workflow must read: the build's public inputs only. */
 export const CI_VARIABLE_KEYS = keysOf(({ channel }) => channel === 'variable');
