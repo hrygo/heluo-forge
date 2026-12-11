@@ -12,7 +12,13 @@ const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
 // Mirrors userinfo.PROFILE_FIELD_KEYS. config.mjs also ships in the standalone
 // maker toolchain, which deliberately carries only the validator closure, so it
 // must not import the UserInfo client; a unit test keeps the two lists equal.
-export const PROFILE_FIELD_KEYS = Object.freeze(['workNo', 'name', 'email']);
+// 内部键（issue #877）与 IAM 实测声明：workNo=工号(employeeNumber)、
+// name=姓名(displayName)、oaAccount=OA 账号(giveName)、email=邮箱(email)、
+// department=部门名称(orgName)、departmentPath=部门路径(orgPath)。
+// IAM 无岗位声明，position 不在白名单内。
+export const PROFILE_FIELD_KEYS = Object.freeze([
+  'workNo', 'name', 'email', 'oaAccount', 'department', 'departmentPath',
+]);
 
 // Single source of truth for the default official host services that prove an
 // official login path is still mounted. exclusive.mjs imports and re-exports

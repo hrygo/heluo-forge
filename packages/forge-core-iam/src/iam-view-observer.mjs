@@ -11,9 +11,13 @@ import { types } from 'node:util';
 const INTERVAL_MS = 2000;
 const STATES = Object.freeze(['unconfigured', 'signed-out', 'authenticating', 'ready', 'expired', 'unreachable', 'error']);
 const VIEW_KEYS = Object.freeze(['state', 'configured', 'signedIn', 'canSignOut', 'canSignIn', 'missing',
-  'error', 'exclusive', 'principal', 'accessExpiresAt', 'gatewayCredential', 'gatewayConsoleUrl']);
+  'error', 'exclusive', 'principal', 'identity', 'accessExpiresAt', 'gatewayCredential', 'gatewayConsoleUrl']);
 const CREDENTIAL_KEYS = Object.freeze(['state', 'ownerSubject', 'deviceLabel', 'enteredAt', 'suggestedExpiry',
   'storage', 'matchesAccount']);
+// 只读显示投影（issue #160 / #877）：仅 profileFields 的内部键，未知键一律拒绝。
+// 与 userinfo.mjs 的 PROFILE_FIELD_KEYS 同源——加键必须两处同改。
+// department=部门名称，departmentPath=部门路径；IAM 无岗位声明，position 不在白名单。
+const IDENTITY_KEYS = Object.freeze(['workNo', 'name', 'email', 'oaAccount', 'department', 'departmentPath']);
 
 export class IamViewError extends Error {
   constructor(code, message) {
@@ -110,13 +114,36 @@ export function projectView(raw) {
   if (typeof exclusive !== 'string') throw invalid('the view has an invalid exclusive');
   const error = stringOrNull(dataOf(raw, 'error'), 'error');
   const principal = stringOrNull(dataOf(raw, 'principal'), 'principal');
+  const identity = projectIdentity(dataOf(raw, 'identity'));
   const accessExpiresAt = stringOrNull(dataOf(raw, 'accessExpiresAt'), 'accessExpiresAt');
   const gatewayConsoleUrl = stringOrNull(dataOf(raw, 'gatewayConsoleUrl'), 'gatewayConsoleUrl');
   const gatewayCredential = projectCredential(dataOf(raw, 'gatewayCredential'));
   return Object.freeze({
     state, configured, signedIn, canSignOut, canSignIn, missing,
-    error, exclusive, principal, accessExpiresAt, gatewayCredential, gatewayConsoleUrl,
+    error, exclusive, principal, identity, accessExpiresAt, gatewayCredential, gatewayConsoleUrl,
   });
+}
+
+/**
+ * 用户画像只读投影。任何非白名单键、非字符串值、空串、getter 属性都整条拒绝：
+ * 画像来自 IAM 响应，宁可整个视图不可用，也不放一个未验证的字段进 UI。
+ */
+function projectIdentity(value) {
+  if (value === null || value === undefined) return null;
+  if (!plainRecord(value)) throw invalid('the view has an invalid identity');
+  const identity = {};
+  for (const key of IDENTITY_KEYS) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (descriptor === undefined) continue;
+    if (!Object.hasOwn(descriptor, 'value') || typeof descriptor.value !== 'string' || descriptor.value.length === 0) {
+      throw invalid('the view has an invalid identity');
+    }
+    identity[key] = descriptor.value;
+  }
+  for (const key of Object.keys(value)) {
+    if (!IDENTITY_KEYS.includes(key)) throw invalid('the view has an invalid identity');
+  }
+  return Object.keys(identity).length === 0 ? null : Object.freeze(identity);
 }
 
 function projectMissing(value) {

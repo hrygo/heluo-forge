@@ -1,10 +1,28 @@
 // UserInfo 只在登录成功后取一次，失败只丢弃画像，不影响登录。
-// 字段映射默认全空：IAM 尚未确认字段名，机制先落地，不显示姓名。
+// 字段映射默认全空：机制先落地，字段名由配置 profileFields 给出。
+//
+// 内部键（issue #160 / #877）与 IAM 实测声明的对应关系（2026-12 企业 IAM 口径）：
+//   workNo         -> employeeNumber  工号
+//   name           -> displayName     姓名
+//   oaAccount      -> giveName        OA 账号
+//   email          -> email           邮箱
+//   department     -> orgName         部门名称，如「审计部」
+//   departmentPath -> orgPath         部门路径，如「示例集团/二级机构/审计部」
+// 上面只是当前 IAM 的取值，代码里不写死任何候选声明名（#433 第 3 项裁决）：
+// 映射全部来自配置 profileFields，IAM 换声明名只改配置。
+// IAM 没有岗位（position）声明，该字段已从 schema 移除，不要再加回来。
+// 头像本次不纳入（外部 URL 加载与 CSP 另立项）。
 import { IamError } from './errors.mjs';
 
-export const PROFILE_FIELD_KEYS = Object.freeze(['workNo', 'name', 'email']);
+export const PROFILE_FIELD_KEYS = Object.freeze([
+  'workNo', 'name', 'email', 'oaAccount', 'department', 'departmentPath',
+]);
 
-const MAX_PROFILE_VALUE = Object.freeze({ workNo: 128, name: 128, email: 254 });
+// 每键独立限长：邮箱按 RFC 5321 留 254；部门路径是多级机构串联，留 512；
+// 其余按显示宽度保守取 128。
+const MAX_PROFILE_VALUE = Object.freeze({
+  workNo: 128, name: 128, email: 254, oaAccount: 128, department: 128, departmentPath: 512,
+});
 
 /** 只保留已知键的字符串值；空映射表示不请求、不投影。 */
 export function normalizeProfileFields(fields) {

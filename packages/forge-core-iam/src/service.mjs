@@ -16,7 +16,8 @@ import { createServiceStore } from './service-store.mjs';
 import { transition } from './state.mjs';
 import { createConsumptionWitness } from './consumption-witness.mjs';
 import { normalizeProfileFields } from './userinfo.mjs';
-import { grantIdentity, safeMessage } from './service-helpers.mjs';
+import { createProfileStore } from './profile-store.mjs';
+import { grantIdentity, safeMessage, sameSessionIdentity } from './service-helpers.mjs';
 import { createCredentialRegistry } from './credential-registry.mjs';
 import { createExtTokenStore } from './ext-token-store.mjs';
 import { createExtTokensService, createCredentialBroker } from './service-ext-tokens.mjs';
@@ -60,6 +61,23 @@ export function createIamService(rawConfig, options = {}) {
   // never supplies it, so the plugin config is the production source and the
   // private template writes the same keys through it.
   const profileFields = normalizeProfileFields(options.profileFields ?? config.profileFields ?? Object.freeze({}));
+  // 画像持久化（issue #877）。测试可注入 options.profileStore；缺省按 DSH 数据
+  // 目录落盘。缓存值只在会话内有效，登出即清，不跨账号残留。
+  const profileStore = options.profileStore ?? createProfileStore();
+  let cachedProfile = null;
+  let cachedProfileIdentity = null;
+  // 已经为哪个会话尝试过读盘：后台同步会反复走同一条采用路径，没有这个标记
+  // 每次同步都要开一次 SQLite，而结果并不会变。
+  let hydratedIdentity = null;
+
+  /** 读面：内存投影优先，其次同一会话的 SQLite 缓存；跨会话一律不返回。 */
+  function readIdentityProfile() {
+    if (!ctx.lastGrant) return undefined;
+    const live = grants.identityProfile;
+    if (live && sameSessionIdentity(live.identity, grantIdentity(ctx.lastGrant))) return { ...live.profile };
+    if (cachedProfile && sameSessionIdentity(cachedProfileIdentity, grantIdentity(ctx.lastGrant))) return { ...cachedProfile };
+    return undefined;
+  }
 
   // Sign-in/out lifetimes: one attempt at a time, and an epoch pair that makes
   // a response belonging to a replaced session unable to publish.
@@ -93,6 +111,8 @@ export function createIamService(rawConfig, options = {}) {
       clearAttempt();
       grants.clearProfile();
     },
+    // 画像读面（issue #877）：由 readIdentityProfile 统一裁决存活与回落。
+    getIdentityProfile: () => readIdentityProfile() ?? null,
   });
 
   // Grants and the protocol caches: created after ctx because it depends on it,
@@ -107,6 +127,59 @@ export function createIamService(rawConfig, options = {}) {
     provider,
     getAuthEpoch: () => authEpoch,
   });
+
+  /**
+   * 登录成功后把画像落盘（issue #877）。写失败只影响缓存，不影响登录成功：
+   * 界面仍能从内存投影读到身份。写入按 issuer+subject 隔离，切换账号不会串号。
+   */
+  async function persistIdentityProfile(grant) {
+    const live = grants.identityProfile;
+    if (!live || !sameSessionIdentity(live.identity, grantIdentity(grant))) return;
+    cachedProfile = { ...live.profile };
+    cachedProfileIdentity = grantIdentity(grant);
+    // 内存与磁盘已是本次会话的最新值，后续同步不必再读盘。
+    hydratedIdentity = cachedProfileIdentity;
+    try {
+      await profileStore.save({ issuer: grant.issuer, subject: grant.subject, profile: live.profile, now: now() });
+    } catch { /* the cached profile still serves the current session */ }
+  }
+
+  /** 登出清理：内存与磁盘都清，下一个账号读不到上一账号的任何字段。 */
+  async function dropIdentityProfile(grant) {
+    cachedProfile = null;
+    cachedProfileIdentity = null;
+    hydratedIdentity = null;
+    if (!grant) return;
+    try { await profileStore.clear({ issuer: grant.issuer, subject: grant.subject }); }
+    catch { /* a stale row cannot leak: reads are bound to the live session */ }
+  }
+
+  /**
+   * 会话恢复时先读缓存立即展示（issue #877），失败静默，等登录刷新覆盖。
+   *
+   * 读回后绑定到当前 grant 的会话身份，让 readIdentityProfile 的四元组判定
+   * 继续把关：缓存来自磁盘，只能证明「这个 issuer+subject 曾经采过」，不能
+   * 证明它属于当前会话，所以绝不写进 grants.identityProfile。
+   *
+   * @returns {Promise<boolean>} 本次是否新绑定了缓存画像（供调用方决定要不要再发一次通知）。
+   */
+  async function hydrateIdentityProfile(grant) {
+    if (!grant) return false;
+    const identity = grantIdentity(grant);
+    // 同一次会话只读一次盘；会话身份变了（重新登录、换账号）才重新读。
+    if (hydratedIdentity && sameSessionIdentity(hydratedIdentity, identity)) return false;
+    hydratedIdentity = identity;
+    try {
+      const stored = await profileStore.load({ issuer: grant.issuer, subject: grant.subject });
+      if (!stored?.profile) return false;
+      // 读盘期间会话可能已被替换：只接受仍属于当前 grant 的结果。
+      if (!sameSessionIdentity(hydratedIdentity, identity)) return false;
+      cachedProfile = { ...stored.profile };
+      cachedProfileIdentity = identity;
+      return true;
+    } catch { /* no cached profile: the live projection or the fallback label applies */ }
+    return false;
+  }
 
 
   // Default-model selection: created before the gateway module because the
@@ -183,6 +256,9 @@ export function createIamService(rawConfig, options = {}) {
     clearObservation: () => { observedPending = null; },
     clearAttempt,
     invalidateConsumption: () => consumptionWitness?.invalidate(),
+    // 画像落盘（issue #877）：登录成功后写入，登出时清理。
+    persistIdentityProfile,
+    dropIdentityProfile,
   });
 
   // The reconciler owns every background adoption. It is created after the
@@ -208,6 +284,8 @@ export function createIamService(rawConfig, options = {}) {
     beginConsumption,
     adoptConsumption,
     resolveToken: () => service.resolveToken(undefined, 'reconcile'),
+    // 会话恢复时先从 SQLite 读缓存（issue #877），登录后由 signin 覆盖。
+    hydrateIdentityProfile,
   });
 
   // Sign-in/out attempt state: the attempt object is the only owner of its
@@ -235,6 +313,8 @@ export function createIamService(rawConfig, options = {}) {
     invalidateConsumption: () => consumptionWitness?.invalidate(),
     beginConsumption,
     adoptConsumption,
+    // 登录成功后把画像写入 SQLite（issue #877）。
+    persistIdentityProfile,
   });
 
   // Absent in real apply: do not inspect private binding readers without opt-in.
@@ -410,13 +490,9 @@ clearGatewayCredential: gateway.clearCredential,
       return { issuer: ctx.lastGrant.issuer, subject: ctx.lastGrant.subject };
     },
 
-    /** Projected UserInfo for future display; empty until IAM confirms fields. */
+    /** Projected UserInfo for display; falls back to the cached profile. */
     getIdentityProfile() {
-      // A profile is only valid for the grant that produced it: every path that
-      // clears or replaces lastGrant hides it, without touching each call site.
-      if (!ctx.lastGrant || !grants.identityProfile) return undefined;
-      if (!isDeepStrictEqual(grants.identityProfile.identity, grantIdentity(ctx.lastGrant))) return undefined;
-      return { ...grants.identityProfile.profile };
+      return readIdentityProfile();
     },
 
     /** Sign-out owns its flight and cleanup order. */
