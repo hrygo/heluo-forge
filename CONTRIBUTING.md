@@ -70,13 +70,21 @@ pnpm check
 
 ---
 
-## 4. 提交信息
+## 4. 提交信息与变更日志
 
 采用简洁的约定式提交（Conventional Commits）：
 
 - **前缀类型**：`feat:`、`fix:`、`docs:`、`refactor:`、`test:`、`chore:`。
 - **内容原则**：标题写清“改了什么”，正文说明“为什么”；不将格式化、重命名与行为变更混在同一提交。
 - **避免 `#` 起头**：由于 `sensitive-scan` 钩子底层使用 `git stripspace --strip-comments`，**以 `#` 开头的行会被整段静默删除**。引用 Issue 请使用内联写法（如 `issue #125`）。
+
+### 4.1 CHANGELOG 与 Release Notes 联动
+
+根目录 [CHANGELOG.md](CHANGELOG.md) 遵循 [Keep a Changelog 2.0.0](https://keepachangelog.com/en/2.0.0/) 与 [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)，作为用户可见变更与 GitHub Release Notes 的唯一真源：
+
+- **日常合入**：用户可见的功能新增、行为变更、弃用/移除、缺陷修复或安全加固，应在 `CHANGELOG.md` 的 `## [Unreleased]` 下补充简明中文条目；也可运行 `pnpm changelog:draft` 从最近标签至今的约定式提交生成草稿。
+- **发版晋升**：打正式版本标签前运行 `pnpm changelog:release -- --tag vX.Y.Z`，将 `Unreleased` 晋升为带 ISO 日期的版本章节并自动更新底部 Compare 链接，再提交并通过 `pnpm check:changelog`（已纳入 `pnpm check`）。
+- **自动联动**：推送 `v*` 标签触发 `release-bundle.yml` 时，`scripts/build-employee-package.mjs` 会自动从 `CHANGELOG.md` 提取对应版本的 `## 更新说明` 并与构建溯源/资产校验表拼接写入 GitHub 草稿 Release 正文；若为预发布测试标签（尚未写入 `CHANGELOG.md`），则自动回退为上一版本至今的约定式提交摘要。
 
 ---
 

@@ -115,6 +115,7 @@ agent-transcripts/
 
 # Parallel agent worktrees (local checkouts, never committed)
 .worktrees/
+.agents/worktrees
 
 # Knowledge graph and local indexes
 .codebase-memory/

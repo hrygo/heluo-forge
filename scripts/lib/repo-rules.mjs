@@ -48,6 +48,7 @@ const TEXT_EXTENSIONS = /\.(?:md|mjs|cjs|js|json|yaml|yml|txt|html|css|ts|tsx|sh
 // cannot land at the root without leaving a deliberate trace in this list.
 export const ROOT_FILES = new Set([
   'README.md',
+  'CHANGELOG.md',
   'AGENTS.md',
   'CONTRIBUTING.md',
   'SECURITY.md',
