@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 /**
  * Keep a Changelog 2.0.0 parser, validator, promoter, and Release Notes bridge.
  *
@@ -103,6 +105,25 @@ function parseCategories(bodyLines) {
   }));
 }
 
+/** Return the first paragraph before the first category heading, outside fenced code blocks. */
+function parseSectionSummary(bodyLines) {
+  let inFence = false;
+  let beforeCategories = null;
+  for (let index = 0; index < bodyLines.length; index += 1) {
+    const line = bodyLines[index];
+    if (/^\s*```/u.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!inFence && /^###\s+/u.test(line)) {
+      beforeCategories = bodyLines.slice(0, index).join('\n').trim();
+      break;
+    }
+  }
+  const intro = beforeCategories ?? bodyLines.join('\n').trim();
+  return intro.split(/\n\s*\n/u)[0]?.trim() ?? '';
+}
+
 /**
  * Parse a Keep a Changelog Markdown document.
  */
@@ -151,6 +172,7 @@ export function parseChangelog(text) {
         line: sections[i].line,
         heading,
         body,
+        summary: parseSectionSummary(bodyLines),
         categories: parseCategories(bodyLines),
       };
       continue;
@@ -165,6 +187,7 @@ export function parseChangelog(text) {
         date: versionMatch[2],
         yanked: Boolean(versionMatch[3]),
         body,
+        summary: parseSectionSummary(bodyLines),
         categories: parseCategories(bodyLines),
       });
       continue;
@@ -240,7 +263,13 @@ export function validateChangelog(text, { requireVersion = true } = {}) {
       errors.push(`CHANGELOG.md:${entry.line}: version [${entry.version}] has an empty body`);
     }
 
+    validateSectionSummary(entry.summary, `[${entry.version}]`, entry.line, errors);
     validateCategories(entry.categories, `[${entry.version}]`, entry.line, errors);
+    if (entry.categories.length === 0) {
+      errors.push(
+        `CHANGELOG.md:${entry.line}: version [${entry.version}] must contain at least one detailed category`,
+      );
+    }
 
     const refUrl = parsed.links.get(entry.version);
     if (!refUrl) {
@@ -251,6 +280,9 @@ export function validateChangelog(text, { requireVersion = true } = {}) {
   }
 
   if (parsed.unreleased !== null) {
+    if (parsed.unreleased.body !== '') {
+      validateSectionSummary(parsed.unreleased.summary, '[Unreleased]', parsed.unreleased.line, errors);
+    }
     validateCategories(parsed.unreleased.categories, '[Unreleased]', parsed.unreleased.line, errors);
     const unreleasedLink = parsed.links.get('Unreleased');
     if (!unreleasedLink) {
@@ -267,6 +299,27 @@ export function validateChangelog(text, { requireVersion = true } = {}) {
   });
 
   return { ok: errors.length === 0, errors, parsed };
+}
+
+function validateSectionSummary(summary, label, sectionLine, errors) {
+  if (summary === '') {
+    errors.push(`CHANGELOG.md:${sectionLine}: ${label} must start with a user-facing value summary paragraph`);
+    return;
+  }
+
+  const paragraphs = summary.split(/\n\s*\n/u).filter((paragraph) => paragraph.trim() !== '');
+  if (paragraphs.length !== 1) {
+    errors.push(`CHANGELOG.md:${sectionLine}: ${label} summary must be exactly one paragraph`);
+  }
+  if (/^(?:#{1,6}\s|>|```|~~~|[-*+]\s|\d+[.)]\s)/mu.test(summary)) {
+    errors.push(
+      `CHANGELOG.md:${sectionLine}: ${label} summary must be plain prose, not a heading, quote, code block, or list`,
+    );
+  }
+  const visibleLength = summary.replace(/[\s`*_[\]()>#-]/gu, '').length;
+  if (visibleLength < 12) {
+    errors.push(`CHANGELOG.md:${sectionLine}: ${label} summary is too short to explain user value`);
+  }
 }
 
 function validateCategories(categories, label, sectionLine, errors) {
@@ -308,6 +361,46 @@ export function extractReleaseNotes(text, tag) {
     yanked: match.yanked,
     body: match.body,
     compareUrl: parsed.links.get(match.version) ?? null,
+  };
+}
+
+/** One line-ending rule for both the CHANGELOG section and the GitHub Release body. */
+export function canonicalizeReleaseBody(text) {
+  return String(text ?? '').replace(/\r\n?/gu, '\n').replace(/^\n+|\n+$/gu, '');
+}
+
+export function releaseBodySha256(text) {
+  return createHash('sha256').update(canonicalizeReleaseBody(text), 'utf8').digest('hex');
+}
+
+/**
+ * Strict source of truth for a draft Release body: exactly one released
+ * CHANGELOG section, with no wrapper, generated provenance, or commit fallback.
+ */
+export function releaseNoteForTag(text, tag) {
+  const checked = validateChangelog(text);
+  if (!checked.ok) {
+    throw new ChangelogError('CHANGELOG_INVALID', `CHANGELOG.md failed validation:\n- ${checked.errors.join('\n- ')}`);
+  }
+  const extracted = extractReleaseNotes(text, tag);
+  if (!extracted.found) {
+    throw new ChangelogError(
+      'CHANGELOG_VERSION_MISSING',
+      `CHANGELOG.md has no released section for ${extracted.tag}; draft Release generation never falls back to commits`,
+    );
+  }
+  const body = canonicalizeReleaseBody(extracted.body);
+  if (body === '') {
+    throw new ChangelogError('CHANGELOG_VERSION_EMPTY', `CHANGELOG.md [${extracted.version}] is empty`);
+  }
+  return {
+    tag: extracted.tag,
+    version: extracted.version,
+    date: extracted.date,
+    yanked: extracted.yanked,
+    body,
+    bodySha256: releaseBodySha256(body),
+    compareUrl: extracted.compareUrl,
   };
 }
 
@@ -461,49 +554,10 @@ export function promoteUnreleased(text, { tag, date, repoUrl = DEFAULT_REPO_URL,
   return `${[...before, ...inserted, ...tail].join('\n').replace(/\n{3,}/gu, '\n\n').trimEnd()}\n`;
 }
 
-/**
- * Render the `## 更新说明` block for GitHub Release notes, linked from `CHANGELOG.md`
- * with an optional git-commit fallback for prerelease/unlisted tags.
- */
-export function renderReleaseChangelogSection({
-  tag,
-  changelogText = null,
-  fallbackCommits = [],
-  repoUrl = DEFAULT_REPO_URL,
-} = {}) {
-  const cleanRepoUrl = repoUrl.replace(/\/+$/u, '');
-  const version = normalizeVersion(tag);
-  if (version === null) return '';
-
-  if (typeof changelogText === 'string' && changelogText.trim() !== '') {
-    const extracted = extractReleaseNotes(changelogText, tag);
-    if (extracted.found) {
-      const links = [
-        `[CHANGELOG.md](${cleanRepoUrl}/blob/${extracted.tag}/CHANGELOG.md)`,
-        ...(extracted.compareUrl ? [`[变更对比](${extracted.compareUrl})`] : []),
-      ];
-      return [
-        '## 更新说明',
-        '',
-        extracted.body,
-        '',
-        `> 变更源：${links.join(' · ')}`,
-      ].join('\n');
-    }
+/** Return only the exact released CHANGELOG body for a draft Release. */
+export function renderReleaseChangelogSection({ tag, changelogText } = {}) {
+  if (typeof changelogText !== 'string' || changelogText.trim() === '') {
+    throw new ChangelogError('CHANGELOG_MISSING', 'CHANGELOG.md is required to generate a draft Release body');
   }
-
-  if (Array.isArray(fallbackCommits) && fallbackCommits.length > 0) {
-    const drafted = draftFromCommits(fallbackCommits);
-    if (drafted !== '') {
-      return [
-        '## 更新说明',
-        '',
-        `> 注：\`CHANGELOG.md\` 尚未收录 \`v${version}\`，以下摘要由上一版本标签至今的约定式提交自动生成。`,
-        '',
-        drafted,
-      ].join('\n');
-    }
-  }
-
-  return '';
+  return releaseNoteForTag(changelogText, tag).body;
 }

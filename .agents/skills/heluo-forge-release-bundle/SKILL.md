@@ -8,7 +8,7 @@ description: 通过 GitHub Actions 的 release-bundle 工作流制作或核对 H
 
 正式员工包及配套制品由 GitHub Actions 的 `release-bundle` 工作流统一生成。推送已批准的 `v*` tag 触发构建。重建时在已核对的 tag 上手动运行同一工作流。按[统一构建验收与恢复](#统一构建验收与恢复)核对构建与草稿。
 
-统一构建由 `employee` 作业组装员工 ZIP。插件、四个桌面作业及草稿终检使用同次运行的来源回执，回执保留 7 天。独立插件取员工包中的企业底座 `@heluo/forge-enterprise-bundle` 和选配的中性研发包，IAM 随底座交付。研发套件的伴随包（当前为 `dsh-plugin-teamflow`）由构建机按环境 Secret `HELUO_COMPANION_NPM_REGISTRY` 指向的 npm 源取包，随 `engineering-plugin/companions/` 入包：该源是内网地址，按 [CI 环境变量与私有配置规范](../../../docs/engineering/env-and-private-config-conventions.md)存为 `release-bundle` 环境的 Secret，不存仓库变量；未保存时构建日志给出告警且产物不含伴随包（可选包不阻断构建），研发套件声明 `required` 伴随包时构建失败。工作流将产物挂到草稿 Release。变量、环境 Secrets、应用内更新和当前实测版本详见[交付计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
+统一构建由 `release-preflight` 从 tag 提交提取 `CHANGELOG.md` 对应版本的正文和 SHA-256，再由 `employee` 作业组装员工 ZIP。插件、四个桌面作业及草稿终检使用同次运行的来源回执，回执保留 7 天。独立插件取员工包中的企业底座 `@heluo/forge-enterprise-bundle` 和选配的中性研发包，IAM 随底座交付。研发套件的伴随包（当前为 `dsh-plugin-teamflow`）由构建机按环境 Secret `HELUO_COMPANION_NPM_REGISTRY` 指向的 npm 源取包，随 `engineering-plugin/companions/` 入包：该源是内网地址，按 [CI 环境变量与私有配置规范](../../../docs/engineering/env-and-private-config-conventions.md)存为 `release-bundle` 环境的 Secret，不存仓库变量；未保存时构建日志给出告警且产物不含伴随包（可选包不阻断构建），研发套件声明 `required` 伴随包时构建失败。工作流只维护草稿 Release，正文逐字等于对应 CHANGELOG 版本正文；构建来源写入 `heluo-forge-release-manifest.json`，不进入正文。工作流没有正式发布步骤。变量、环境 Secrets、应用内更新和当前实测版本详见[交付计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
 
 同一 tag 重建时，工作流按资产名撤下上一轮的站点 ZIP 和回执。员工包与四个桌面作业成功后，`site` 将四端安装包、Windows 块映射和下载页组装为站点 ZIP，与回执一起挂回草稿。配置通道时还生成 Windows 的 `latest.yml`。状态 `download-site-eligible` 可进入内网部署核验。状态 `restricted-draft-only` 含随包交付的密钥（IAM 客户端密钥，或密钥清单里的其余密钥），站点包和同批资产按受限草稿交付。四份桌面回执的 `clientSecretEmbedded` 与 `secretEmbedded` 都与员工 ZIP 的清单一致；Linux DEB 的回执写出前另按成品核对密钥清单与密文文件。 [内网下载站布局和部署](../../../deploy/clients/README.md#内网下载站)
 
@@ -54,7 +54,7 @@ gh run view "$run_id" --repo "$repo" --json workflowName,headBranch,headSha,even
 
 ### 核对草稿与资产
 
-草稿终检以本次 `employee-source-receipt` 的 Release ID、员工 ZIP 资产 ID 和构建 SHA-256 为准，核对 Release 绑定本次 tag 且仍为草稿，并核对员工包清单的 `source.commit`。插件 tgz 的名称和 SHA-256 取自员工包清单。桌面资产应包含 arm64 DMG、Windows x64 NSIS EXE、其 blockmap、Linux amd64 DEB 和 Linux arm64 DEB。四件安装包各配一份 `<资产文件名>.receipt.json`，按回执核对资产名、大小、SHA-256 及密钥状态（`clientSecretEmbedded` 与 `secretEmbedded`）。Windows EXE 回执另记录并绑定同一安装包的 blockmap 文件名、大小与 SHA-256。桌面回执和站点回执的 `employeeSource` 都须与本次员工包来源回执一致。站点 ZIP 与回执均须在同一草稿并经核对，含随包交付密钥的草稿也适用。终检在报告成功前按固定 Release ID 再读一次，确认草稿身份及每件必需资产的 ID、上传状态、大小与 SHA-256 均与已核验快照一致。遇缺件、来源不符、校验失败或核验期间资产变化时停止取件和交付，按运行明细定位并补齐。
+草稿终检以本次 `employee-source-receipt` 的 Release ID、员工 ZIP 资产 ID 和构建 SHA-256 为准，核对 Release 绑定本次 tag、仍为草稿且 `published_at` 为空。终检从同一 tag 的 `CHANGELOG.md` 重新提取对应版本正文，要求 Release 正文规范化后的 SHA-256 完全一致；任何额外标题、构建溯源、资产表或人工文字都判为 `RELEASE_NOTES_MISMATCH`。`heluo-forge-release-manifest.json` 必须把 tag、提交、CHANGELOG 正文摘要、员工 ZIP 和插件包摘要绑定在一起，并核对员工包清单的 `source.commit`。插件 tgz 的名称和 SHA-256 取自员工包清单。桌面资产应包含 arm64 DMG、Windows x64 NSIS EXE、其 blockmap、Linux amd64 DEB 和 Linux arm64 DEB。四件安装包各配一份 `<资产文件名>.receipt.json`，按回执核对资产名、大小、SHA-256 及密钥状态（`clientSecretEmbedded` 与 `secretEmbedded`）。Windows EXE 回执另记录并绑定同一安装包的 blockmap 文件名、大小与 SHA-256。桌面回执和站点回执的 `employeeSource` 都须与本次员工包来源回执一致。站点 ZIP 与回执均须在同一草稿并经核对，含随包交付密钥的草稿也适用。终检在报告成功前按固定 Release ID 再读一次，确认草稿身份、正文摘要及每件必需资产的 ID、上传状态、大小与 SHA-256 均与已核验快照一致。遇缺件、来源不符、正文变化、校验失败或核验期间资产变化时停止取件和交付，按运行明细定位并补齐。
 
 终检按通道或 `v<版本>/` 路径核对站点回执 `files` 中的四件安装包及 Windows 块映射，要求大小和 SHA-256 与草稿的桌面资产一致。具备取件权限后，在受控临时目录解压已核验的站点 ZIP，执行 `sha256sum -c SHA256SUMS`。用仅限验收人员访问的本地静态服务按 `/heluo-forge/` 挂载解压目录，打开下载页并逐件核对下载结果和站点回执。 [下载核对步骤](../../../deploy/clients/README.md#部署与回退步骤目标内网待验)
 
@@ -68,7 +68,7 @@ GH_TOKEN="$(gh auth token)" node scripts/verify-draft-release.mjs \
   --site-result success
 ```
 
-人工修改草稿标题或说明前，先按固定 Release ID 保存资产快照，并核对 `id`、`tag_name`、`draft: true` 和 `published_at: null`。`tag` 与 `release_id` 分别取自本次运行与回执，`repo` 为本次仓库。获准执行修改时，请求显式携带 `tag_name` 与 `draft: true`，保留原说明中的源提交与制品摘要。仅改文本的请求曾使草稿丢失 tag 关联。改完马上以同一 Release ID 回读，与修改前快照比较，并重新解析远端 tag 提交。
+草稿正文必须保持为 tag 中对应 CHANGELOG 章节的原文，不得人工追加构建信息或改写说明。确需更新说明时，只能修改 CHANGELOG、重新执行严格提取，并重跑统一构建和终检。人工修改草稿标题或任何字段前，先按固定 Release ID 保存资产快照，并核对 `id`、`tag_name`、`draft: true` 和 `published_at: null`。`tag` 与 `release_id` 分别取自本次运行与回执，`repo` 为本次仓库。获准执行修改时，请求显式携带 `tag_name` 与 `draft: true`，不得改为正式 Release。改完马上以同一 Release ID 回读，与修改前快照比较，并重新解析远端 tag 提交。
 
 ```sh
 git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/tags/$tag^{}"

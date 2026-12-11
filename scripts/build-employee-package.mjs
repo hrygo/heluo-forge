@@ -21,7 +21,7 @@
  * and records what was built.
  *
  * What it must never do: put a configuration value into the manifest, the
- * release notes, the log or an error. The manifest carries key names only.
+ * log or an error. The manifest carries key names only.
  * A secret never enters `enterprise-config.json`: every delivered secret is carried as an
  * encrypted file for first-run provisioning and never enters the patch layer either.
  *
@@ -37,7 +37,7 @@
  *     (--config <file> | --config-from-env) [--repo-root <dir>] [--license <SPDX>] \
  *     [--with-engineering] \
  *     [--companions-from <dir> | --companions-npm-registry <url>] \
- *     [--notes <file>] [--previous-issuer <issuer>]... \
+ *     [--previous-issuer <issuer>]... \
  *     [--allow-dirty] [--json] */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -91,8 +91,6 @@ import {
   runtimeIamConfig,
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
-import { findPreviousReleaseTag, listGitCommits } from './changelog.mjs';
-import { extractReleaseNotes, renderReleaseChangelogSection } from './lib/changelog.mjs';
 import {
   configTextFromEnv,
   DECLARED_RELEASE_KEYS,
@@ -195,7 +193,6 @@ export function parseArguments(argv) {
     repoRoot: undefined,
     license: undefined,
     withEngineering: false,
-    notes: undefined,
     allowDirty: false,
     previousIssuers: [],
     // Named for the scan rules: a field called `corp` reads as an internal host.
@@ -210,7 +207,6 @@ export function parseArguments(argv) {
     ['--config', 'config'],
     ['--repo-root', 'repoRoot'],
     ['--license', 'license'],
-    ['--notes', 'notes'],
     ['--companions-from', 'companionsFrom'],
     ['--companions-npm-registry', 'companionsNpmRegistry'],
   ]);
@@ -914,60 +910,6 @@ export function buildEmployeePackage(input) {
   }
 }
 
-/**
- * Body for the draft Release: combines curated `CHANGELOG.md` release notes
- * (when available) with build traceability, never exposing configuration values.
- */
-export function releaseNotesOf(result, { changelogText = null, fallbackCommits = [], repoUrl = undefined } = {}) {
-  const changelogSection = renderReleaseChangelogSection({
-    tag: result.tag,
-    changelogText,
-    fallbackCommits,
-    ...(repoUrl === undefined ? {} : { repoUrl }),
-  });
-  return [
-    `# ${result.tag}（草稿）`,
-    '',
-    '由统一构建从 tag 对应的源提交产出；草稿 Release 仅仓库写权限协作者可见。',
-    '',
-    ...(changelogSection ? [changelogSection, ''] : []),
-    '## 构建溯源',
-    '',
-    `- 源提交：\`${result.source.commit}\`${result.source.dirty ? '（含未提交改动，仅限演练，不得分发）' : ''}`,
-    `- 宿主 DSH 版本：\`${result.host.dshVersion}\`（根目录 \`.dsh-version\` 锁定版）`,
-    `- 员工包版本：\`${result.version}\``,
-    '',
-    '## 资产',
-    '',
-    '| 资产 | 字节 | SHA-256 |',
-    '|---|---|---|',
-    `| ${basename(result.archive)} | ${statSync(result.archive).size} | \`${result.archiveSha256}\` |`,
-    '',
-    '## 插件包',
-    '',
-    '| 包 | 版本 | SHA-256 |',
-    '|---|---|---|',
-    ...result.packages.map((pkg) => `| ${pkg.name} | ${pkg.version} | \`${pkg.sha256}\` |`),
-    '',
-    ...(result.companions.length > 0
-      ? [
-          '## 伴随包',
-          '',
-          '| 包 | 版本 | 必需 | 字节 | SHA-256 |',
-          '|---|---|---|---|---|',
-          ...result.companions.map((c) => `| ${c.name} | ${c.version} | ${c.required ? '是' : '否'} | ${c.bytes} | \`${c.sha256}\` |`),
-          '',
-        ]
-      : []),
-    '## 配置键（仅键名）',
-    '',
-    ...result.configKeys.map((key) => `- \`${key}\``),
-    '',
-    '未核验项：Discovery 预检未在构建时执行（runner 访问不到企业 IAM），首次企业登录时一并验证。',
-    '',
-  ].join('\n');
-}
-
 function main() {
   const options = parseArguments(process.argv.slice(2));
   const result = buildEmployeePackage({
@@ -983,18 +925,6 @@ function main() {
     previousIssuers: options.previousIssuers,
     allowDirty: options.allowDirty,
   });
-  if (options.notes !== undefined) {
-    const sourceRoot = resolve(options.repoRoot ?? repo);
-    const changelogPath = join(sourceRoot, 'CHANGELOG.md');
-    const changelogText = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : null;
-    let fallbackCommits = [];
-    if (!changelogText || !extractReleaseNotes(changelogText, result.tag).found) {
-      const prevTag = findPreviousReleaseTag(sourceRoot, result.tag);
-      fallbackCommits = listGitCommits(sourceRoot, prevTag, result.tag);
-    }
-    mkdirSync(dirname(resolve(options.notes)), { recursive: true });
-    writeFileSync(resolve(options.notes), releaseNotesOf(result, { changelogText, fallbackCommits }));
-  }
   if (result.companionsSkipped === true) {
     // Operator-facing notice on stderr: with --json, stdout stays pure JSON.
     process.stderr.write('未提供伴随包来源，产物不含伴随包\n');

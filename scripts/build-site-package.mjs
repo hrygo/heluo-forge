@@ -277,7 +277,9 @@ function githubSource({ token, fetchImpl, apiBase, repo, tag, sourceReceiptPath 
       }
       const release = verified?.release ?? await findRelease();
       if (release === null) fail('RELEASE_MISSING', `tag ${tag} has no Release; the employee job creates the draft, this step never does`);
-      if (release.draft !== true) fail('RELEASE_PUBLISHED', `Release ${tag} is already published; the site package is only built from a draft`);
+      if (release.draft !== true || release.published_at !== null) {
+        fail('RELEASE_PUBLISHED', `Release ${tag} is not an unpublished draft; the site package is only built from a draft`);
+      }
       if (!Number.isSafeInteger(release.id) || release.id <= 0) fail('RELEASE_LOOKUP_FAILED', `Release ${tag} has no usable id`);
       state.releaseId = release.id;
       state.sourceAssetId = verified?.source.id;
