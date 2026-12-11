@@ -20,6 +20,7 @@
 | `cordis.patch.yml` | DSH 底座补丁层：声明官方行禁用、运行时覆写与 7 条底座成员插入 |
 | `src/index.mjs` / `src/base.mjs` | 根模块：发布底座装配服务 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<version>` |
 | `src/network.mjs` | 读取 profile 内的安装期网络区域记录 `.heluo-network-zone.json`，由底座放进 `forgeEnterpriseBase` 的 `network` 字段公布，`entry` 为当前区域已校验的入口 |
+| `src/namespaces.mjs` | 读取 profile 内的统一配置文件 `.heluo-enterprise-config.json`（读取入口来自 IAM 导出的子路径），把 `config` 段的每个命名空间放进 `forgeEnterpriseBase` 的同名字段公布，深冻结；`install` 段不公布 |
 | `src/reflow.mjs` | 官方 7 行回灌检测器 `detectOfficialRowReflow()`，在宿主升级后核验 `dsh --dump-config` |
 | `src/compaction-defaults.mjs` | 为基础压缩器设置 `32,000` token 余量与 `12,000` token 摘要上限（显式配置与按模型覆写优先） |
 | `src/managed-plugins.mjs` / `src/managed-pnpm.mjs` / `src/managed-pnpmfile.mjs` | 受管安装保护：按核验回执限制普通原生管理入口停用/卸载/替换受管底座或重开官方旁路 |
@@ -47,7 +48,7 @@ pnpm --filter @heluo/forge-enterprise-bundle test
 
 - 本包是企业版唯一必装底座，随包预置 IAM、凭据、策略与品牌内件，无需单独再装这些内件。独立 Forge 扩展须在同一 profile 选择精确匹配的底座，不得将底座或策略打入扩展包体。
 - 「已装包、已选择、服务实际挂载、业务授权」相互独立：底座发布 `forgeEnterpriseBase` 及版本化服务后下游扩展才挂载；用户未登录时仅开放登录入口，依赖缺失绝不回落明文凭据、仅 Key 或公网模型。
-- 底座面向下游只公布一个对象 `forgeEnterpriseBase`：四个身份字段，加 `network`（`{ zone, source, entries, entry }`，`zone` 仅在记录有效时为 `dev` 或 `office`，否则为 `null`；`entries` 是两个区域的 DOP 入口，`entry` 是当前区域已校验的入口）。以后新增给下游的内容都放在这个对象上。本包只读取和公布安装器写下的记录，不探测、不派生入口；判定规则、下游取用与安装期裁剪见[安装期网络区域判定与消费机制](../../docs/architecture/network-zone.md)。
+- 底座面向下游只公布一个对象 `forgeEnterpriseBase`：四个身份字段，加 `network`（`{ zone, source, entries, entry }`，`zone` 仅在记录有效时为 `dev` 或 `office`，否则为 `null`；`entries` 是两个区域的 DOP 入口，`entry` 是当前区域已校验的入口），加 profile 里统一配置文件的每个命名空间（原样公布并深冻结；文件不成形时一个也不公布，没有文件时没有命名空间，见[企业配置声明与读取机制](../../docs/architecture/enterprise-config.md#72-底座对象与读取次序)）。以后新增给下游的内容都放在这个对象上。本包只读取和公布安装器写下的记录，不探测、不派生入口；判定规则、下游取用与安装期裁剪见[安装期网络区域判定与消费机制](../../docs/architecture/network-zone.md)。
 - 受管安装保护仅针对锁定宿主与包管理器的常规管理入口（授权维护须使用配套员工安装器或桌面壳），不构成对管理员或同账户进程的隔离；详见[安装与回退](../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)。
 - 内置运行时载荷由桌面壳随包携带，本包只交付使其对 `web` profile 生效的两行覆写；载荷详情见[验证记录](../../docs/design/verification/desktop-primary-runtime.md)。
 - 生产与合规审计须将 `audit.sink` 从默认 `memory` 改为 `file`（按天 JSONL、保留 `keepDays` 天）；组织信封要求持久审计时 `memory` 会被拒（`POLICY_AUDIT_NOT_DURABLE`）。真实企业网关、IAM 与 OS 凭据联动以企业环境实测为准。

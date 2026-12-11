@@ -9,7 +9,7 @@
 | 适用读者 | 开发 DSH Host 插件、同源页面或需要用户身份的 DevOps、Gitee 等命令行工具的开发者 |
 | 可读取的信息 | 发行者、用户标识、登录状态、访问令牌与过期时间 |
 | IAM 的职责 | 登录、会话保存、令牌刷新和退出 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-11 |
 
 先按代码的运行位置选择入口；身份接口返回的快照不含访问令牌。
 
@@ -226,13 +226,40 @@ export async function clearPluginCredential(ctx) {
 }
 ```
 
-凭据值由业务界面或其他受控输入提供，不写入日志或配置文件；未配置时读取返回 `undefined`。单引用写入不等于多个记录的联合提交。IAM 的 access/refresh token、`heluo-iam/session` 和 `heluo-iam/desktop-session` 由 IAM 管理，不通过该示例自行写入；网关个人 Key 使用 `ctx.iam.saveGatewayCredential()` 或企业账号页面，见 [IAM 开发者指南](<developer-guide.md>)。
+凭据值由业务界面或其他受控输入提供，不写入日志或配置文件；未配置时读取返回 `undefined`。管理员在本机预置一个引用用 `heluo-forge credential set`，见[§9](#9-管理员预置与轮换-iam-客户端密钥)。单引用写入不等于多个记录的联合提交。IAM 的 access/refresh token、`heluo-iam/session` 和 `heluo-iam/desktop-session` 由 IAM 管理，不通过该示例自行写入；网关个人 Key 使用 `ctx.iam.saveGatewayCredential()` 或企业账号页面，见 [IAM 开发者指南](<developer-guide.md>)。
 
 ### 3.5 存储与备份边界
 
 业务代码通过上述接口访问身份和凭据，不直接操作存储文件。使用内置凭据组合且目录、命名空间一致时，CLI 与插件读取同一 SQLite 值级加密存储；隔离测试可将 CLI 的 `HELUO_FORGE_STORE_DIRECTORY` 与插件的 `storeDirectory` 指向同一仓库外目录。
 
 以该目录为 `D`，新存储的数据库在 `D/credentials.sqlite`，密钥在同级 `D.keys/keyring.json`，不需要单独配置密钥目录。发现旧位置 `D/keyring.json`、已有数据库缺失密钥或密钥绑定时拒绝使用，保留原物且不自动迁移、绑定或重建。旧 `credentials.json` 和 `credentials.key` 保留且不读取、不迁移，不阻止 SQLite 存储使用；旧版用户需重新登录或录入凭据，已有完整的 SQLite 凭据继续使用。密钥文件本身未加密，同账户进程可以读取；分目录不提供按应用隔离。停用相关进程后的配对备份、恢复和权限边界见[凭据包说明](../../forge-core-credentials-keychain/README.md)。
+
+### 3.6 读取企业配置
+
+发布时给出的企业非密钥配置不在插件的行配置里，也不在环境变量里。安装器把统一配置文件复制到 profile 根目录，企业底座读它，并把每个命名空间公布在 `forgeEnterpriseBase` 上。插件从底座对象读自己那一段，下面的代码是示意：
+
+```js
+export const inject = ['profileContext', 'forgeEnterpriseBase'];
+
+export function apply(ctx, config = {}) {
+  // 宿主交来的 config 已填好 schema 的默认值，不能当覆盖层；
+  // 覆盖层是补丁层写下的原始行配置。
+  const row = ctx.fiber?.rawConfig ?? config;
+  const merged = mergeConfig(ctx.forgeEnterpriseBase.myPlugin ?? {}, row);
+  const settings = validateConfig(merged);   // 插件自己的校验器
+  // 底座对象上没有 myPlugin 这一段，就是没有企业配置：按未配置状态处理，
+  // 不回落到别的来源。
+}
+```
+
+- 不读 `.heluo-enterprise-config.json`，不从 `process.env` 读发布配置键，也不导入声明 `services/forge-desktop/enterprise-config.mjs`。后两点由 `check:repo` 扫描。
+- 覆盖层用 `ctx.fiber.rawConfig`，不用 `apply` 的入参。宿主先用插件的 schema 校验行，再把填好了默认值的归一化结果交给 `apply`；拿它合并，文件里的取值会被逐个换成默认值。没有 fiber 的直接嵌入以入参为行配置。
+- 合并规则是对象逐层合并、数组与标量整体覆盖，行里写出的字段优先。参照实现在 `packages/forge-core-iam/src/enterprise-config-file.mjs` 的 `mergeConfig`。
+- 密钥不在底座对象上，按引用从 `credentials` 读（§3.4），引用名是 `<命名空间>_<字段>`。
+- IAM 是例外：它是运行期唯一读这份文件的插件，读取与解析由本包的 `@heluo/forge-core-iam/enterprise-config` 导出，企业底座从它导入。IAM 的行用 `configFrom: "unified-file"` 指明以文件为载体，见 [IAM 接入详细设计 §5.1](../../../docs/design/plugins/forge-iam.md#51-配置项规范)。
+- 测试里拼一份底座对象即可，不必经过出包：各命名空间就是插件过去在补丁行里收到的那个对象，字段名与形态不变。
+
+结构与读取次序的正文见[企业配置声明与读取机制 §7.2](../../../docs/architecture/enterprise-config.md#72-底座对象与读取次序)。
 
 ---
 
@@ -318,6 +345,26 @@ heluo-forge client-secret replace --issuer https://iam.corp.example \
 
 每次写入产生新的修订版本。公开与机密模式分别使用 V1 和 V2 会话。切换模式、修改方法或引用、轮换密钥后，均须重新登录。若 Host 正在运行，在「设置 → 企业账号」点击「刷新」，等待 Host 重新核验会话，再点击「登录企业账号」。首次部署与每次轮换均须在目标 IAM 核对实际生效时间，以新会话验证计划续期提交成功（`refresh-committed`）并继续处于 `ready`。
 
+### 预置任一凭据引用
+
+除 IAM 客户端密钥外，企业还可以让安装包只列出密钥的引用而不内嵌密钥，由管理员在安装前写入目标机器。`credential set` 为此而设：从标准输入读一个密钥，写入所选端内置凭据组合的一个引用。员工安装器写入包内密钥清单里不属于 IAM 客户端密钥的各条时，用的也是它。
+
+```sh
+heluo-forge credential set --ref xiaoyuan_dev_pulsar_token
+```
+
+在 profile 内的标准安装上，用与上面相同的随包 Node 入口代替 `heluo-forge`。取值的送入方式与 `client-secret set` 相同：由获准的密钥分发工具经管道或重定向送入原始 UTF-8 字节，不进命令参数、环境变量、配置、制品或日志。
+
+| 规则 | 内容 |
+|---|---|
+| 输入 | 只从标准输入读，按原始字节读到底，须非空。标准输入是终端时拒绝 |
+| 引用名 | 字母、数字与下划线，不以数字开头，与 §3.4 的引用名规则相同。员工包为交付的密钥生成的引用名是 `<命名空间>_<字段>`，如 `xiaoyuan_dev_pulsar_token` |
+| 存储位置 | 凭据库目录与命名空间的解析和 `client-secret set` 相同，见[附录 A](#附录-a存储目录与命名空间)。它写的是通用凭据，碰不到 IAM 客户端密钥的记录域 |
+| `--if-unchanged` | 取值与已存的一致时不重写。安装器带这一项调用，从同一份包重装不产生写入 |
+| 身份与锁 | 本机管理命令，不使用员工身份，不经受管写入接口，不取安装维护锁，不改动 IAM 的绑定登记。插件运行时仍经 `ctx.credentials` 按 [§3.4](#34-保存业务插件自己的凭据)读取 |
+| 退出码 | `0` 成功；`64` 用法错误，包括缺 `--ref`、多余或重复的选项、引用名不合规与标准输入是终端；`4` 写入失败，包括标准输入为空与凭据库不可用 |
+| 输出 | 只有一行说明与引用名，不回显取值 |
+
 ## 附录 A：存储目录与命名空间
 
 | 变量 | 默认 | 作用 |
@@ -342,6 +389,7 @@ heluo-forge client-secret replace --issuer https://iam.corp.example \
 | `IAM_HOST_UNREACHABLE` | 退出码 4 | 配置的 DSH 地址连不上 |
 | `IAM_CLIENT_SECRET_BINDING_MISMATCH` | 退出码 4（密钥预置） | 引用已绑定其他 issuer、客户端或认证方法 |
 | `IAM_CLIENT_SECRET_PROVISION_FAILED` | 退出码 4（密钥预置） | 密钥输入、登记参数或本机凭据写入失败 |
+| `IAM_CREDENTIAL_PROVISION_FAILED` | 退出码 4（`credential set`） | 标准输入为空或本机凭据库写入失败 |
 
 ---
 

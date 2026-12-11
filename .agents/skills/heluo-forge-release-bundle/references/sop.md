@@ -27,7 +27,7 @@
 11. IAM 撤销：显式提供访问令牌 D1 撤销端点 `HELUO_IAM_REVOCATION_ENDPOINT`，地址不含查询参数，并核对 GET 回执。标准私版使用默认 `access_token_query`，退出和符合清理条件的失败回调均通过 GET 撤销访问令牌。D1 回执只证明该访问令牌的撤销结果，刷新令牌的撤销仍待核验。制作器的 Discovery 预检只校验地址，运行时仅在存在显式或发现的撤销端点时发出远端请求。
 12. IAM 刷新：插件用同一 token 端点及登记认证方法完成授权码换票与刷新。核对企业端点是否接受所选方法和两种 grant；若刷新使用独立端点，须另行适配和联调。
 
-将本次制包的专用配置保存在仓库外的受控目录。把该文件的实际路径赋给当前 shell 的 `forge_release_config`，运行前由文件所有者核对权限为 `600`。模板仅保留字段和占位值。内网 HTTP 的开关按第 2 项确认。
+将本次制包的专用配置保存在仓库外的受控目录。把该文件的实际路径赋给当前 shell 的 `forge_release_config`，运行前由文件所有者核对权限为 `600`。文件按下节的键名与占位值编写，每个键的含义以 `node scripts/env-contract.mjs report` 的输出为准；仓库不提供配置文件模板。内网 HTTP 的开关按第 2 项确认。
 
 ```sh
 umask 077
@@ -54,7 +54,7 @@ HELUO_IAM_DEFAULT_PROVIDER=<provider id>
 HELUO_IAM_ALLOW_INSECURE_HTTP=<true 仅内网 http 且已确认>
 ```
 
-`HELUO_IAM_SCOPES` 按目标客户端登记显式设置，至少含 `openid`。本项目的 IAM 6.0.3 书面反馈将 `offline_access` 视为可选，模板采用 `openid profile`。更换 IAM 版本或客户端登记策略时，按目标 IAM 确认的范围配置，并实测授权码换票与首轮正常计划续期。未设置该键时，插件使用含 `offline_access` 的默认值。 [IAM 6.0.3 反馈](https://github.com/hrygo/heluo-forge/blob/0c3d62a9150322032dcadf7c869222bfe34e5c93/docs/collaboration/iam-review-feedback.md)
+`HELUO_IAM_SCOPES` 按目标客户端登记显式设置，至少含 `openid`。本项目的 IAM 6.0.3 书面反馈将 `offline_access` 视为可选，上例按 `openid profile` 给出。更换 IAM 版本或客户端登记策略时，按目标 IAM 确认的范围配置，并实测授权码换票与首轮正常计划续期。未设置该键时，插件使用含 `offline_access` 的默认值。 [IAM 6.0.3 反馈](https://github.com/hrygo/heluo-forge/blob/0c3d62a9150322032dcadf7c869222bfe34e5c93/docs/collaboration/iam-review-feedback.md)
 
 IAM 6.0.3 配置将 `HELUO_IAM_GATEWAY_RESOURCE` 留空。`HELUO_IAM_PROFILE_FIELDS` 仅在 IAM 书面确认字段名后填写。该项缺省时，员工可正常登录，账户面板省略姓名。用逗号分隔 `键=claim`，键限 `workNo` 或 `name`，claim 名使用 token 格式。重复键、缺少 `=` 或非法 claim 名会报 `CONFIG_INVALID`。
 
@@ -175,7 +175,7 @@ node node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-
 
 - 官方 DSH 宿主原样使用；不重签、不公证、不修改官方载荷。
 - 工具仅写入声明的配置位置，使用本次指定的仓库外输出目录。必填配置缺失、摘要不符、输出目录非空或未确认时停止。
-- 内嵌 IAM 客户端密钥须显式选择 `release-delivery --embed-client-secret`。交付前核对归档内 `enterprise-plugin/iam-client-secret.txt` 的权限为 `0600`。能读取归档的人可提取明文，含密钥制品仅经获准且按收件人授权的渠道分发。轮换后如需继续内嵌分发，用新密钥重新制包。标准交付由终端管理员单独预置，配置文件使用非秘密引用。
+- 内嵌 IAM 客户端密钥须显式选择 `release-delivery --embed-client-secret`。交付前核对归档内 `enterprise-plugin/iam-client-secret.txt` 是加密信封、权限为 `0600`，旁边的 `client-secret.json` 写明 `heluo-client-secret/2` 与 AES-256-GCM。解密的密钥材料随安装器分发，加密防的是解包后的直接读取；取得交付的人可以解出密钥，含密钥制品仅经获准且按收件人授权的渠道分发。轮换后如需继续内嵌分发，用新密钥重新制包。标准交付由终端管理员单独预置，配置文件使用非秘密引用。
 - 回调端口默认 `0`（系统分配），这是生产形态；固定端口只是 IAM 要求精确登记时的兼容选项，不是交付前提。
 - 本交付只供企业内部使用，不对外分发。
 - 真实 IAM 登录、PKCE、回调、个人 Key、运行期挂载、六平台与企业网络属于企业实测项，本地工具通过不代表企业联调完成。

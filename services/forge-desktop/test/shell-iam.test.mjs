@@ -669,7 +669,7 @@ test('desktop IAM accepts mock HTTP only by explicit opt-in and refuses arbitrar
 });
 
 test('desktop IAM allows only the configured intranet HTTP origin and logs structured failure stages', async (t) => {
-  // 1. Managed desktop-iam.json pins the allowed HTTP origin: matching origin loads, other HTTP origins are refused.
+  // 1. The packaged enterprise configuration file pins the allowed HTTP origin for IAM: matching origin loads, other HTTP origins are refused.
   const intranetUrl = iamAuthorizationUrl('http://iam.corp.example');
   const foreignHttpUrl = iamAuthorizationUrl('http://other.corp.example');
   const allowedIam = iamFetchFixture({ authorizationUrl: intranetUrl });

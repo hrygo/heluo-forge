@@ -1,85 +1,165 @@
 /**
- * Release configuration keys of the unified build (CORP-DSH-PLAN-026 §4.0, CORP-DSH-ENG-005 §4).
+ * Release configuration keys (CORP-DSH-PLAN-026 §4.0, CORP-DSH-ENG-005 §4).
  *
- * Every key is declared by the package that consumes it (`src/private-config.mjs`); this
- * module aggregates those declarations for the maker, `check:repo` and the contract report.
- * No configuration key name is spelled a second time here. The inputs of the build itself
- * are declared below, next to the code that reads them.
+ * Every key is declared once, in `services/forge-desktop/enterprise-config.mjs`. This
+ * module aggregates that declaration for the maker, `check:repo` and the contract
+ * report, and checks the declaration when it loads. No key name and no hand-written
+ * key table lives anywhere else.
  *
  * `HELUO_IAM_CLIENT_SECRET` never enters the patch layer: it travels beside the plugin
  * tarball for first-run provisioning. The desktop keys and the network zone keys never
- * enter a patch layer either: the employee build writes them into the sidecars that the
- * shell and the installer read.
+ * enter a patch layer either: the employee build writes them into the package's unified
+ * configuration file, which the shell and the installer read.
  *
- * The Xiaoyuan keys and the Nacos keys are still listed on the tool side. They join the
- * declarations with the secrets-delivery batches (CORP-DSH-PLAN-042 §4.3, §4.4).
+ * The Nacos keys are read from the skill manager's own configuration file: they are
+ * declared with a `legacy` marker and are listed apart from the declared keys. The Xiaoyuan
+ * keys are declared like the others; its validator is run by the employee build, which is
+ * the only build that reads them (`scripts/build-employee-package.mjs`), so this module
+ * and the standalone toolchain that carries it do not load that plugin.
  */
-import { PRIVATE_CONFIG as IAM } from '../../packages/forge-core-iam/src/private-config.mjs';
-import { PRIVATE_CONFIG as GITEE } from '../../packages/forge-plugin-gitee/src/private-config.mjs';
-import { NACOS_ENV_MAP } from './nacos-release.mjs';
-import { PRIVATE_CONFIG as DESKTOP } from '../../services/forge-desktop/src/private-config.mjs';
+import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
+import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
+import { ENTERPRISE_CONFIG } from '../../services/forge-desktop/enterprise-config.mjs';
 
-/** Inputs of the unified build itself: given as command-line options in both entries.
- * The public ones travel as variables; an intranet address travels as a secret
- * like every other private value (CORP-DSH-ENG-005 §3.3). */
-const BUILD_INPUTS = Object.freeze({
-  HELUO_PUBLIC_LICENSE: {
-    sensitivity: 'public', kind: 'text', required: true, channel: 'variable',
-    description: '公开制品声明的许可证标识',
-  },
-  HELUO_WITH_ENGINEERING: {
-    sensitivity: 'public', kind: 'boolean', required: false, channel: 'variable',
-    description: '员工包是否附带研发扩展包',
-  },
-  HELUO_COMPANION_NPM_REGISTRY: {
-    sensitivity: 'private', kind: 'url', required: false, channel: 'secret',
-    description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包',
-  },
-});
+/** Namespaces that hold declared keys, in the order every list below is built. */
+const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'desktop', 'network', 'nacos', 'build']);
+const MODULE_OF = Object.freeze({ iam: 'IAM', gitee: 'GITEE', desktop: 'DESKTOP', network: 'NETWORK_ZONE', xiaoyuan: 'XIAOYUAN', nacos: 'NACOS', build: 'BUILD' });
+
+// `allowInsecureHttp` is the one IAM field the plugin's configuration does not list: it
+// is a maker-side switch kept in the configuration snapshot and written into the patch
+// as `allowInsecureClientAuthHttp`.
+const IAM_MAKER_FIELDS = new Set(['allowInsecureHttp']);
+
+const SENSITIVITIES = ['public', 'private', 'secret'];
+const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'mapping', 'text'];
+const CHANNELS = ['secret', 'variable'];
+const JOBS = ['employee', 'desktop-windows'];
+const KEY_NAME = /^HELUO_(?!FORGE_)[A-Z0-9_]+$/u;
+const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
+
+/** `dev.pulsarToken` becomes `dev_pulsar_token`: a credential reference is `<namespace>_<field>`. */
+const snakeCase = (text) => text.replaceAll('.', '_').replace(/([a-z0-9])([A-Z])/gu, '$1_$2').toLowerCase();
+
+/** The reference a delivered secret is stored and read under: `<namespace>_<field>` (CORP-DSH-ARCH-009 §7.3). */
+export const credentialRefOf = (namespace, field) => `${namespace}_${snakeCase(field)}`;
+/** The file it travels in under `secrets/`: the reference with dashes. */
+export const deliveredSecretFileOf = (namespace, field) => `${credentialRefOf(namespace, field).replaceAll('_', '-')}.txt`;
 
 /**
- * Inputs of the employee package itself (issue #776). The two values are the DOP
- * entries of the development/test network and of the office network. The employee
- * build writes them into the packaged `network-zones.json`: the installer probes
- * each entry once at install time and records the zone that answered, and the
- * enterprise base and the DOP plugins read that record. No plugin sees the keys,
- * so no package declares them. `field` is where a value lands in that file: the
- * `dop` entry of a zone, by zone id.
+ * Problems of the declaration itself, one per line. Pure, so that a test can hand in a
+ * mutated declaration; this module refuses to load while the real one has any.
  */
-const PACKAGE_INPUTS = Object.freeze({
-  HELUO_NETWORK_ZONE_DEV_DOP: {
-    field: 'zones.dev.dop', sensitivity: 'private', kind: 'url', required: false,
-    description: '开发测试网的 DOP 入口，只接受 http(s) origin；写入员工包的 network-zones.json，安装时各探测一次以判定所在网络',
-  },
-  HELUO_NETWORK_ZONE_OFFICE_DOP: {
-    field: 'zones.office.dop', sensitivity: 'private', kind: 'url', required: false,
-    description: '办公网的 DOP 入口，只接受 http(s) origin；须与开发测试网入口同时给出且不同',
-  },
-});
+export function declarationProblems(config = ENTERPRISE_CONFIG) {
+  const problems = [];
+  const seen = new Set();
+  for (const [namespace, group] of Object.entries(config)) {
+    if (!NAMESPACE_NAME.test(namespace)) problems.push(`namespace ${namespace} must be lower camel case`);
+    if (group === null || typeof group !== 'object') {
+      problems.push(`namespace ${namespace} must be an object with an owner and its keys`);
+      continue;
+    }
+    const keys = Object.entries(group.keys ?? {});
+    // A namespace outside the order would drop its declared keys from every list silently.
+    if (!NAMESPACE_ORDER.includes(namespace) && keys.some(([, entry]) => entry?.legacy === undefined)) {
+      problems.push(`namespace ${namespace} holds declared keys but is not in the declaration order`);
+    }
+    for (const [key, entry] of keys) {
+      const at = `${namespace}.${key}`;
+      if (!KEY_NAME.test(key)) problems.push(`${at}: the key name must be HELUO_<MODULE>_<KEY>, without the FORGE_ prefix`);
+      if (seen.has(key)) problems.push(`${key} is declared twice`);
+      seen.add(key);
+      // Everything below reads the entry's attributes.
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+        problems.push(`${at}: the entry must be an object`);
+        continue;
+      }
+      if (entry.job !== undefined && !JOBS.includes(entry.job)) problems.push(`${at}: job ${entry.job}`);
+      // The report is the administrator's only guidance: every key says what it means,
+      // in a legacy shape or not.
+      if (typeof entry.description !== 'string' || entry.description.trim() === '') problems.push(`${at}: description is required`);
+      // A key in a legacy shape is listed apart: its value is not a scalar yet, or its
+      // delivery does not go through a credential reference.
+      if (entry.legacy !== undefined) continue;
+      if (!SENSITIVITIES.includes(entry.sensitivity)) problems.push(`${at}: sensitivity`);
+      if (!KINDS.includes(entry.kind)) problems.push(`${at}: kind ${entry.kind}`);
+      if (typeof entry.required !== 'boolean') problems.push(`${at}: required must be a boolean`);
+      const channel = entry.channel ?? 'secret';
+      if (!CHANNELS.includes(channel)) problems.push(`${at}: channel`);
+      // Only a public value travels as a variable (CORP-DSH-ENG-005 §3.3).
+      if (channel === 'variable' && entry.sensitivity !== 'public') problems.push(`${at}: only a public value travels as a variable`);
+      if (entry.ci === false && typeof entry.reason !== 'string') problems.push(`${at}: a key the workflow cannot map says why`);
+      // Where the value lands is stated once: a configuration field; a credential reference
+      // named by a field; or a credential reference of its own, which then names the field
+      // of its owner's configuration it fills. The build's own inputs are command-line
+      // options and have none.
+      const stated = [entry.field, entry.ref, entry.refField].filter((value) => value !== undefined);
+      if (namespace === 'build') {
+        if (stated.length !== 0) problems.push(`${at}: the build's own inputs have no field or reference`);
+      } else if (entry.ref !== undefined) {
+        if (entry.field === undefined || entry.refField !== undefined) problems.push(`${at}: a reference names the field it fills and no refField`);
+        else if (entry.ref !== credentialRefOf(namespace, entry.field)) {
+          problems.push(`${at}: the reference must be ${credentialRefOf(namespace, entry.field)}, the namespace and the field`);
+        }
+      } else if (stated.length !== 1) {
+        problems.push(`${at}: exactly one of field, ref or refField`);
+      }
+      if (entry.sensitivity === 'secret' && !((entry.ref !== undefined || entry.refField !== undefined) && typeof entry.validate === 'function')) {
+        problems.push(`${at}: a secret names its credential reference and validates its value`);
+      }
+      if (entry.sensitivity !== 'secret' && (entry.ref !== undefined || entry.refField !== undefined)) {
+        problems.push(`${at}: only a secret lands in a credential reference`);
+      }
+      if (entry.sensitivity === 'private' && namespace !== 'build' && entry.field === undefined) {
+        problems.push(`${at}: private configuration lands in a field`);
+      }
+    }
+  }
+  return problems;
+}
 
-/**
- * Keys still owned by tool-side lists. They are named here so the workflow guard and the
- * contract report see the whole surface, but their shape is not yet declared per package.
- */
-export const LEGACY_RELEASE_KEYS = Object.freeze({
-  HELUO_XIAOYUAN_DEV_CONFIG: { module: 'XIAOYUAN', ci: true, sensitivity: 'secret', description: '小原 DEV 环境的连接信息与令牌（JSON）' },
-  HELUO_XIAOYUAN_OA_CONFIG: { module: 'XIAOYUAN', ci: true, sensitivity: 'secret', description: '小原 OA 环境的连接信息与令牌（JSON）' },
-  ...Object.fromEntries(Object.keys(NACOS_ENV_MAP).map((key) => [key, {
-    module: 'NACOS', ci: false, sensitivity: key === 'HELUO_NACOS_PASSWORD' ? 'secret' : 'private',
-    description: '技能管理器独立包的企业技能库配置；员工构建不读取',
-  }])),
-});
+/** A key that names a field its owner's configuration does not accept would be written nowhere. */
+export function fieldProblems(config = ENTERPRISE_CONFIG) {
+  const problems = [];
+  // The Xiaoyuan fields are checked where that plugin's validator is loaded, in the employee
+  // build: it is the only one that reads them.
+  // An entry that is not an object is left to the declaration check, which names it.
+  const entries = (namespace) => Object.entries(config[namespace]?.keys ?? {}).filter(([, entry]) => entry !== null && typeof entry === 'object');
+  for (const [key, entry] of entries('iam')) {
+    const root = entry.field?.split('.')[0];
+    if (root !== undefined && !CONFIG_FIELDS.includes(root) && !IAM_MAKER_FIELDS.has(root)) {
+      problems.push(`${key} declares a field the IAM configuration does not accept: ${entry.field}`);
+    }
+  }
+  for (const [key, entry] of entries('gitee')) {
+    if (entry.field !== undefined && !GITEE_CONFIG_KEYS.includes(entry.field)) {
+      problems.push(`${key} declares a field the Gitee configuration does not accept: ${entry.field}`);
+    }
+  }
+  return problems;
+}
 
-const declared = [
-  ...Object.entries(IAM).map(([key, entry]) => ({ key, module: 'IAM', channel: 'secret', ci: true, ...entry })),
-  ...Object.entries(GITEE).map(([key, entry]) => ({ key, module: 'GITEE', channel: 'secret', ci: true, ...entry })),
-  ...Object.entries(DESKTOP).map(([key, entry]) => ({ key, module: 'DESKTOP', channel: 'secret', ci: true, ...entry })),
-  ...Object.entries(PACKAGE_INPUTS).map(([key, entry]) => ({ key, module: 'NETWORK_ZONE', channel: 'secret', ci: true, ...entry })),
-  ...Object.entries(BUILD_INPUTS).map(([key, entry]) => ({ key, module: 'BUILD', ci: true, ...entry })),
-];
+const loadProblems = [...declarationProblems(), ...fieldProblems()];
+if (loadProblems.length > 0) throw new Error(`release configuration declaration:\n- ${loadProblems.join('\n- ')}`);
+
+const declared = NAMESPACE_ORDER.flatMap((namespace) => Object.entries(ENTERPRISE_CONFIG[namespace]?.keys ?? {})
+  .filter(([, entry]) => entry.legacy === undefined)
+  .map(([key, entry]) => ({ key, namespace, module: MODULE_OF[namespace], channel: 'secret', ci: true, ...entry })));
 
 /** One record per declared key, in declaration order. */
 export const DECLARED_RELEASE_KEYS = Object.freeze(declared.map((entry) => Object.freeze(entry)));
+
+/**
+ * Keys still in a legacy shape, declared with a `legacy` marker. The Nacos keys are read
+ * from the skill manager's own configuration file. The workflow guard and the contract
+ * report see them next to the declared keys.
+ */
+export const LEGACY_RELEASE_KEYS = Object.freeze(Object.fromEntries(Object.entries(ENTERPRISE_CONFIG)
+  .flatMap(([namespace, group]) => Object.entries(group.keys ?? {}).map(([key, entry]) => ({ namespace, key, entry })))
+  .filter(({ entry }) => entry.legacy !== undefined)
+  .map(({ namespace, key, entry }) => [key, Object.freeze({
+    module: MODULE_OF[namespace], ci: entry.ci ?? true, sensitivity: entry.sensitivity,
+    ...(entry.job === undefined ? {} : { job: entry.job }), description: entry.description,
+  })])));
 
 const keysOf = (predicate) => Object.freeze(DECLARED_RELEASE_KEYS.filter(predicate).map(({ key }) => key));
 
@@ -93,9 +173,9 @@ export const RELEASE_CONFIG_KEYS = keysOf(({ module, field, refField, ci }) => m
  * that the intranet update feed may be plain `http://`. It is a separate switch
  * from `HELUO_IAM_ALLOW_INSECURE_HTTP`: the installers travel on a different
  * chain than IAM credentials, so accepting one in the clear does not accept the
- * other. The switch never reaches the patch layer; it is recorded in the
- * packaged `desktop-update.json` as `allowInsecureHttp: true`, which is what
- * the shell reads at run time.
+ * other. The switch never reaches the patch layer; it is recorded in the update
+ * section of the packaged `enterprise-config.json` as `allowInsecureHttp: true`,
+ * which is what the shell reads at run time.
  */
 export const DESKTOP_UPDATE_CONFIG_KEYS = keysOf(({ key }) => key.startsWith('HELUO_DESKTOP_UPDATE_'));
 
@@ -104,9 +184,9 @@ export const DESKTOP_UPDATE_CONFIG_KEYS = keysOf(({ key }) => key.startsWith('HE
  *
  * The toolbar names the sign-in site: the product default is the built-in
  * name, and an enterprise that runs a differently branded identity platform can
- * rename it here without a code change. The value travels in the packaged
- * `desktop-presentation.json`; the shell reads that file and the IAM plugin
- * never sees the key.
+ * rename it here without a code change. The value travels in the presentation
+ * section of the packaged `enterprise-config.json`; the shell reads it and the
+ * IAM plugin never sees the key.
  */
 export const DESKTOP_PRESENTATION_CONFIG_KEYS = keysOf(({ key }) => key === 'HELUO_IAM_DISPLAY_NAME');
 
@@ -115,36 +195,43 @@ export const DESKTOP_RELEASE_KEYS = Object.freeze([...DESKTOP_UPDATE_CONFIG_KEYS
 
 /**
  * Network zone keys (issue #776): the DOP entries of the development/test network
- * and of the office network. They travel in the packaged `network-zones.json`,
- * which the installer reads before any plugin is installed; no plugin sees them.
+ * and of the office network. They travel in the install section of the packaged
+ * `enterprise-config.json`, which the installer reads before any plugin is
+ * installed; no plugin sees them.
  */
 export const NETWORK_ZONE_CONFIG_KEYS = keysOf(({ module }) => module === 'NETWORK_ZONE');
 
-export const XIAOYUAN_RELEASE_CONFIG_KEYS = Object.freeze(
-  Object.entries(LEGACY_RELEASE_KEYS).filter(([, entry]) => entry.module === 'XIAOYUAN' && entry.ci).map(([key]) => key),
-);
+/** The Xiaoyuan connection keys: the eight that are not tokens. They fill the package's unified configuration file. */
+export const XIAOYUAN_CONFIG_KEYS = keysOf(({ module, sensitivity }) => module === 'XIAOYUAN' && sensitivity !== 'secret');
 
-/** Declared keys the configuration file accepts; the build's own inputs are command-line options. */
-export const DECLARED_FILE_KEYS = keysOf(({ module }) => module !== 'BUILD');
+/**
+ * Keys that are secrets of an extension other than IAM, each with a fixed reference: the
+ * employee package delivers them in its secrets manifest, one encrypted file each
+ * (CORP-DSH-ARCH-009 §7.3).
+ */
+export const DELIVERED_SECRET_KEYS = keysOf(({ ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined);
 
-/** Every `HELUO_` key the configuration file parser accepts. */
-export const FILE_RELEASE_KEYS = Object.freeze([
-  ...keysOf(({ module }) => module !== 'BUILD'),
-  ...Object.keys(LEGACY_RELEASE_KEYS),
-]);
+/**
+ * The delivered secrets the environment gives, each as the manifest lists it: the owning
+ * package, the namespace, the field it fills and the value, as written. A key that is unset
+ * or blank is left out: an enterprise may provision such a reference instead of delivering it.
+ */
+export function deliveredSecretsFromEnv(env = {}) {
+  return DECLARED_RELEASE_KEYS
+    .filter(({ key, ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined
+      && typeof env[key] === 'string' && env[key].trim() !== '')
+    .map(({ key, namespace, field }) => ({ plugin: ENTERPRISE_CONFIG[namespace].owner, namespace, field, value: env[key] }));
+}
 
 /** The runner token: the only secret the workflow may map that is not configuration. */
 export const RELEASE_TOKEN_SECRET = 'GITHUB_TOKEN';
 
-/** Configuration secrets the workflow must map: declared keys plus the legacy Xiaoyuan pair.
+/** Configuration secrets the workflow must map: the declared keys, the employee package job's.
  * The build's own inputs are among them when their value is private, such as the
  * companion registry. The Gitee keys are declared but never mapped: the employee package
  * ships the engineering suite configuration-neutral, so there is no Gitee row for their
  * values to reach. */
-export const CI_SECRET_KEYS = Object.freeze([
-  ...keysOf(({ ci, channel }) => ci && channel === 'secret'),
-  ...XIAOYUAN_RELEASE_CONFIG_KEYS,
-]);
+export const CI_SECRET_KEYS = keysOf(({ ci, channel }) => ci && channel === 'secret');
 
 /** Configuration variables the workflow must read: the build's public inputs only. */
 export const CI_VARIABLE_KEYS = keysOf(({ channel }) => channel === 'variable');
@@ -153,9 +240,24 @@ export function isReleaseSecret(name) {
   return name === RELEASE_TOKEN_SECRET || CI_SECRET_KEYS.includes(name);
 }
 
-/** Every key a declaration or a legacy list knows, whatever entry it arrives through. */
+/** The entry a key was declared with, declared or legacy. */
+export function releaseEntryOf(key) {
+  return DECLARED_RELEASE_KEYS.find((entry) => entry.key === key) ?? LEGACY_RELEASE_KEYS[key];
+}
+
+/** The configuration secrets one workflow job maps; a key without `job` belongs to the employee package job. */
+export const ciSecretKeysOf = (job) => CI_SECRET_KEYS.filter((key) => (releaseEntryOf(key)?.job ?? 'employee') === job);
+
+const declaredDeclarations = (module) => Object.freeze(Object.fromEntries(
+  DECLARED_RELEASE_KEYS.filter((entry) => entry.module === module).map(({ key, ...entry }) => [key, entry]),
+));
+/** The declared entries of one module as the makers read them: key -> entry. */
+export const IAM_DECLARATIONS = declaredDeclarations('IAM');
+export const GITEE_DECLARATIONS = declaredDeclarations('GITEE');
+export const DESKTOP_DECLARATIONS = declaredDeclarations('DESKTOP');
+
+/** Every key a declaration knows, whatever entry it arrives through. */
 const KNOWN_RELEASE_KEYS = new Set([...DECLARED_RELEASE_KEYS.map(({ key }) => key), ...Object.keys(LEGACY_RELEASE_KEYS)]);
-const TEMPLATE_KEY = /^\s*#?\s*(HELUO_[A-Z0-9_]+)=/gmu;
 const ENV_READ = /(?:process\.env(?:\.|\[\s*['"])|os\.(?:Getenv|LookupEnv)\(\s*['"])(HELUO_[A-Z0-9_]+)/gu;
 const DECLARED_KEY_NAMES = new Set(DECLARED_RELEASE_KEYS.map(({ key }) => key));
 
@@ -168,27 +270,6 @@ export function runtimeReadsOfReleaseKeys(text) {
   return [...new Set([...text.matchAll(ENV_READ)].map((match) => match[1]).filter((key) => DECLARED_KEY_NAMES.has(key)))];
 }
 
-/**
- * The configuration file template names exactly the declared file keys: a key it
- * omits cannot be discovered, and a key it lists that no declaration knows cannot
- * be used. Commented-out lines count: they document an optional key.
- */
-export function configTemplateProblems(text) {
-  const listed = [...text.matchAll(TEMPLATE_KEY)].map((match) => match[1]);
-  const seen = new Set();
-  const problems = [];
-  for (const key of listed) {
-    if (seen.has(key)) problems.push(`configuration template lists ${key} more than once`);
-    seen.add(key);
-  }
-  for (const key of listed) {
-    if (!DECLARED_FILE_KEYS.includes(key)) problems.push(`configuration template lists ${key}, which no declaration knows`);
-  }
-  for (const key of DECLARED_FILE_KEYS) {
-    if (!seen.has(key)) problems.push(`configuration template does not list ${key}`);
-  }
-  return problems;
-}
 const RELEASE_KEY = /^HELUO_(?!FORGE_)[A-Z0-9_]+$/u;
 
 /**
@@ -225,7 +306,7 @@ export function desktopPresentationConfigFromEnv(env = {}) {
     error.code = 'CONFIG_INVALID';
     throw error;
   }
-  return { schema: 'heluo-desktop-presentation/1', iamDisplayName };
+  return { iamDisplayName };
 }
 
 /** An entry is an origin only: an absolute http(s) URL without credentials, path, query or fragment. */
@@ -259,7 +340,7 @@ export function networkZonesConfigFromEnv(env = {}) {
   if (dev === office) {
     throw Object.assign(new Error('HELUO_NETWORK_ZONE_DEV_DOP and HELUO_NETWORK_ZONE_OFFICE_DOP must be different entries'), { code: 'CONFIG_INVALID' });
   }
-  return { schema: 'heluo-network-zones/1', zones: [{ id: 'dev', dop: dev }, { id: 'office', dop: office }] };
+  return { dev, office };
 }
 
 /**
@@ -311,7 +392,6 @@ export function desktopUpdateConfigFromEnv(env = {}) {
   const rawPublicKey = env.HELUO_DESKTOP_UPDATE_PUBLIC_KEY;
   const publicKey = typeof rawPublicKey === 'string' && rawPublicKey.trim() !== '' ? rawPublicKey.trim() : undefined;
   return {
-    schema: 'heluo-desktop-update/1',
     feedUrl: parsed.href.replace(/\/+$/u, ''),
     channel,
     ...(publicKey === undefined ? {} : { publicKey }),
@@ -326,9 +406,9 @@ export function desktopUpdateConfigFromEnv(env = {}) {
  *
  * Unset and empty variables are skipped, so a packager who has not configured
  * an optional key needs no placeholder. Only the declared IAM keys are rendered:
- * the desktop and network zone keys go straight into their sidecars, the Gitee
- * and Nacos keys are not read by this build, and an unknown `HELUO_` key is refused by the caller
- * before this runs. A value with a line break becomes a second, malformed line
+ * the desktop and network zone keys go straight into the package's unified
+ * configuration file, the Gitee and Nacos keys are not read by this build, and
+ * an unknown `HELUO_` key is refused by the caller before this runs. A value with a line break becomes a second, malformed line
  * and is refused by the maker's parser under the key's name, never with the value.
  */
 export function configTextFromEnv(env) {

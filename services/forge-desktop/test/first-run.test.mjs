@@ -5,15 +5,17 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 
+import { ENTERPRISE_CONFIG_FILE, ENTERPRISE_CONFIG_SCHEMA } from '../src/enterprise-config-file.mjs';
 import { ShellError } from '../src/errors.mjs';
 import {
   archiveIncompatibleProfile,
   CLIENT_SECRET_PATH,
+  discardRestoredDeliverySecret,
   EMPLOYEE_PACKAGE_SCHEMA,
   firstRunNeeded,
   identifyEmployeePackage,
@@ -26,6 +28,9 @@ import {
   readDesktopIamPolicy,
   readDesktopPresentation,
   readFirstRunMarker,
+  SECRETS_DELIVERY_FILE,
+  SECRETS_DELIVERY_SCHEMA,
+  SECRETS_DIRECTORY,
   verifyProfileForWorkspace,
   writeFirstRunMarker,
 } from '../src/first-run.mjs';
@@ -35,7 +40,7 @@ const ENGINEERING_TARBALL = 'engineering-plugin/heluo-forge-engineering-bundle-1
 const SECRET = CLIENT_SECRET_PATH;
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-test('only the embedded, system-owned Linux delivery retains its IAM source', () => {
+test('only the embedded, system-owned Linux delivery retains its secret source', () => {
   const resourcesPath = resolve('opt', 'Heluo Forge Enterprise', 'resources');
   const source = join(resourcesPath, 'enterprise-assets', 'enterprise-plugin');
   const secret = join(resourcesPath, 'enterprise-assets', CLIENT_SECRET_PATH);
@@ -45,6 +50,10 @@ test('only the embedded, system-owned Linux delivery retains its IAM source', ()
   });
   const options = { platform: 'linux', resourcesPath, stat };
   assert.equal(isManagedDebSecretSource(source, options), true);
+  // A package without any secret file left says nothing: a writable delivery
+  // whose secrets were consumed is not a system package.
+  const consumed = (path) => (path === secret ? undefined : stat(path));
+  assert.equal(isManagedDebSecretSource(source, { ...options, stat: consumed }), false);
   assert.equal(isManagedDebSecretSource(resolve('opt', 'sidecar', 'enterprise-plugin'), options), false);
   assert.equal(isManagedDebSecretSource(source, { ...options, platform: 'darwin' }), false);
   for (const overrides of [{ uid: 1000 }, { mode: 0o775 }, { isDirectory: () => false }]) {
@@ -64,8 +73,23 @@ function temp(t) {
   return root;
 }
 
+/**
+ * The secrets manifest of a current package: one encrypted-looking file per
+ * secret under `secrets/` and the manifest that names them. `iam` is the IAM
+ * client secret's entry, which carries a binding; `xiaoyuan` is another
+ * extension's. What is in the files does not matter to the shell.
+ */
+const DELIVERED = Object.freeze({
+  iam: {
+    plugin: '@heluo/forge-core-iam', namespace: 'iam', ref: 'enterprise-oidc', file: 'iam-client-secret.txt',
+    binding: { discoveryUrl: 'https://iam.corp.example/.well-known/openid-configuration', clientId: 'DSH', clientAuthMethod: 'client_secret_post' },
+  },
+  xiaoyuan: { plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', ref: 'xiaoyuan_dev_pulsar_token', file: 'xiaoyuan-dev-pulsar-token.txt' },
+});
+const deliveredSecretPath = (name) => `${SECRETS_DIRECTORY}/${DELIVERED[name].file}`;
+
 /** An employee package in the shape the unified build writes. */
-function employeePackage(t, { beforeSums, secret = false, engineering = false } = {}) {
+function employeePackage(t, { beforeSums, secret = false, secrets = [], engineering = false } = {}) {
   const dir = temp(t);
   const put = (relative, content) => {
     mkdirSync(dirname(join(dir, relative)), { recursive: true });
@@ -76,6 +100,13 @@ function employeePackage(t, { beforeSums, secret = false, engineering = false } 
   put(TARBALL, 'tarball bytes');
   put('INSTALL.md', '# guide\n');
   if (secret) put(SECRET, 'synthetic client secret');
+  for (const name of secrets) put(deliveredSecretPath(name), `ciphertext of ${name}`);
+  if (secrets.length > 0) {
+    put(`${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`, `${JSON.stringify({
+      schema: SECRETS_DELIVERY_SCHEMA,
+      secrets: secrets.map((name) => ({ ...DELIVERED[name], cipher: 'aes-256-gcm', sha256: sha256Of(`ciphertext of ${name}`), bytes: Buffer.byteLength(`ciphertext of ${name}`) })),
+    }, null, 2)}\n`);
+  }
   const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: '1.2.3-corp.1', file: TARBALL, sha256: sha256Of('tarball bytes') }];
   if (engineering) {
     put('engineering-plugin/bundle-manifest.json', '{"formatVersion":1}\n');
@@ -90,7 +121,8 @@ function employeePackage(t, { beforeSums, secret = false, engineering = false } 
     host: { dshVersion: '0.0.0-fixture' },
     packages,
     configKeys: ['iam.clientId'],
-    clientSecretEmbedded: false,
+    clientSecretEmbedded: secret || secrets.includes('iam'),
+    ...(secret || secrets.length > 0 ? { secretEmbedded: true, deliveredSecrets: secrets.map((name) => `${DELIVERED[name].namespace}.${name === 'iam' ? 'clientSecret' : 'dev.pulsarToken'}`) } : {}),
     discovery: { checked: false, reason: 'not-run' },
   }, null, 2)}\n`);
   const sums = join(dir, 'SHA256SUMS');
@@ -246,6 +278,177 @@ test('the client secret may be gone, because the installer removes it; anything 
     assert.match(inspectEmployeePackage(linked).problems.join('\n'), /iam-client-secret\.txt is missing, or reached through a symbolic link/);
   } catch {
     t.skip('symbolic links cannot be created here');
+  }
+});
+
+test('the secrets manifest names the files the shell lets go; anything else about the secrets directory is refused', (t) => {
+  const problemsOf = (options, mutate) => {
+    const dir = employeePackage(t, options);
+    if (mutate !== undefined) mutate(dir);
+    const inspected = inspectEmployeePackage(dir);
+    return inspected.ok ? [] : inspected.problems.join('\n');
+  };
+  // Intact, with both kinds of secret: the manifest and its files are verified, and the delivery has an identity.
+  const intact = employeePackage(t, { secrets: ['iam', 'xiaoyuan'] });
+  const inspected = inspectEmployeePackage(intact);
+  assert.equal(inspected.ok, true, inspected.problems?.join('\n'));
+  assert.deepEqual(inspected.secretFiles, [deliveredSecretPath('iam'), deliveredSecretPath('xiaoyuan')]);
+  const deliveryDigest = sha256Of([
+    sha256Of(readFileSync(join(intact, `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`))),
+    ...['iam', 'xiaoyuan'].map((name) => sha256Of(`ciphertext of ${name}`)),
+  ].join('\n'));
+  assert.equal(inspected.secretDeliveryDigest, deliveryDigest);
+  // The installer removed one or both secret files: not a broken package, and the same delivery.
+  for (const gone of [['xiaoyuan'], ['iam', 'xiaoyuan']]) {
+    const dir = employeePackage(t, { secrets: ['iam', 'xiaoyuan'] });
+    for (const name of gone) rmSync(join(dir, deliveredSecretPath(name)));
+    const after = inspectEmployeePackage(dir);
+    assert.equal(after.ok, true, after.problems?.join('\n'));
+    assert.equal(after.secretDeliveryDigest, deliveryDigest);
+    assert.deepEqual(after.secretFiles, inspected.secretFiles, 'the names outlive the files');
+  }
+  // The manifest itself gone: a file the digest list covers is missing.
+  assert.match(problemsOf({ secrets: ['iam'] }, (dir) => rmSync(join(dir, SECRETS_DIRECTORY, SECRETS_DELIVERY_FILE))), /secrets\/secrets-delivery\.json is missing, or reached through a symbolic link/u);
+  // Changed after the digest list was made.
+  assert.match(problemsOf({ secrets: ['iam'] }, (dir) => writeFileSync(join(dir, deliveredSecretPath('iam')), 'another ciphertext')), /secrets\/iam-client-secret\.txt does not match its digest/u);
+  assert.match(problemsOf({ secrets: ['iam'] }, (dir) => writeFileSync(join(dir, SECRETS_DIRECTORY, SECRETS_DELIVERY_FILE), '{}\n')), /secrets\/secrets-delivery\.json does not match its digest/u);
+  // A file under `secrets/` that the manifest does not name, listed or not.
+  assert.match(problemsOf({ secrets: ['iam'] }, (dir) => writeFileSync(join(dir, SECRETS_DIRECTORY, 'extra.txt'), 'smuggled')), /secrets\/extra\.txt is not named by secrets\/secrets-delivery\.json/u);
+  // A manifest that is not one, with the digest list made after it was written.
+  for (const text of ['{not json', JSON.stringify({ schema: SECRETS_DELIVERY_SCHEMA, secrets: [] }), JSON.stringify({ schema: 'heluo-secrets-delivery/2', secrets: [] })]) {
+    assert.match(problemsOf({ secrets: ['iam'], beforeSums: ({ put, writeSums, entries }) => {
+      put(`${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`, text);
+      writeSums(entries());
+    } }), /secrets\/secrets-delivery\.json is not a secrets manifest/u, text);
+  }
+  // Not covered by the digest list, or naming a file the list does not cover.
+  assert.match(problemsOf({ secrets: ['iam'], beforeSums: ({ writeSums, entries }) => writeSums(entries().filter(([, file]) => file !== `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`)) }), /secrets\/secrets-delivery\.json is not covered by SHA256SUMS/u);
+  assert.match(problemsOf({ secrets: ['iam'], beforeSums: ({ writeSums, entries }) => writeSums(entries().filter(([, file]) => file !== deliveredSecretPath('iam')))}), /secrets\/iam-client-secret\.txt is not covered by SHA256SUMS/u);
+  // A package of a version without a manifest is not asked for one.
+  assert.deepEqual(problemsOf({}), []);
+});
+
+test('a re-extracted copy of a consumed delivery is removed once the store still holds the IAM client secret; its other secrets go with it', async (t) => {
+  const dir = employeePackage(t, { secrets: ['iam', 'xiaoyuan'] });
+  const originals = Object.fromEntries(['iam', 'xiaoyuan'].map((name) => [name, readFileSync(join(dir, deliveredSecretPath(name)))]));
+  const assets = locateEnterpriseAssets({ candidates: [dir] });
+  const markerPath = join(temp(t), 'state', 'first-run.json');
+  const scopeDigest = 'b'.repeat(64);
+  writeFirstRunMarker(markerPath, {
+    manifestDigest: assets.manifestDigest, profile: 'heluo-desktop', secretDeliveryDigest: assets.secretDeliveryDigest, clientSecretScopeDigest: scopeDigest,
+  });
+  const calls = [];
+  let confirms = true;
+  const discard = () => discardRestoredDeliverySecret({
+    candidates: [dir], markerPath, profile: 'heluo-desktop', profileDir: temp(t), credentialStoreUsesDefaults: true, signal: new AbortController().signal,
+    scriptExec: async (args, options) => {
+      calls.push({ args: args.slice(1), store: options.env.HELUO_FORGE_STORE_DIRECTORY, service: options.env.HELUO_FORGE_KEYCHAIN_SERVICE, prefix: options.env.HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX });
+      return { code: confirms ? 0 : 4 };
+    },
+  });
+  const restore = () => {
+    for (const [name, bytes] of Object.entries(originals)) writeFileSync(join(dir, deliveredSecretPath(name)), bytes);
+  };
+
+  // Consumed: nothing to do, and nothing is asked of the store.
+  for (const name of Object.keys(originals)) rmSync(join(dir, deliveredSecretPath(name)));
+  assert.equal(await discard(), undefined);
+  assert.deepEqual(calls, []);
+
+  // The store cannot confirm the IAM client secret: the copy stays for the administrator to look at.
+  restore();
+  confirms = false;
+  assert.equal(await discard(), false);
+  assert.equal(existsSync(join(dir, deliveredSecretPath('iam'))), true);
+  assert.equal(existsSync(join(dir, deliveredSecretPath('xiaoyuan'))), true);
+
+  // It can: the copy of the whole delivery goes. The reference comes from the manifest.
+  confirms = true;
+  assert.equal(await discard(), true);
+  assert.deepEqual(calls.splice(0).map(({ args }) => args), [
+    ['--verify-delivery-client-secret', 'enterprise-oidc', scopeDigest],
+    ['--verify-delivery-client-secret', 'enterprise-oidc', scopeDigest],
+  ]);
+  assert.equal(existsSync(join(dir, deliveredSecretPath('iam'))), false);
+  assert.equal(existsSync(join(dir, deliveredSecretPath('xiaoyuan'))), false);
+  assert.equal(existsSync(join(dir, SECRETS_DIRECTORY, SECRETS_DELIVERY_FILE)), true, 'the manifest stays: it is what names the delivery');
+  assert.equal(inspectEmployeePackage(dir).ok, true);
+
+  // A copy that differs from the delivery the record names is refused, not removed:
+  // here the IAM file was replaced, and the digest list was made to agree with it.
+  restore();
+  const sums = join(dir, 'SHA256SUMS');
+  const file = deliveredSecretPath('iam');
+  writeFileSync(join(dir, file), 'another ciphertext');
+  writeFileSync(sums, `${readFileSync(sums, 'utf8').split('\n').map((line) => (line.endsWith(`  ${file}`) ? `${sha256Of('another ciphertext')}  ${file}` : line)).join('\n')}`);
+  await assert.rejects(discard(), (error) => error.code === 'IAM_SECRET_DELIVERY_CHANGED');
+  assert.equal(existsSync(join(dir, file)), true);
+});
+
+test('the system-owned Linux source of a secrets manifest delivery is retained', (t) => {
+  const resourcesPath = temp(t);
+  const assets = join(resourcesPath, 'enterprise-assets');
+  const source = join(assets, 'enterprise-plugin');
+  mkdirSync(source, { recursive: true });
+  // The manifest names two secrets; the IAM client secret's file was consumed already.
+  const token = join(assets, deliveredSecretPath('xiaoyuan'));
+  mkdirSync(dirname(token), { recursive: true });
+  writeFileSync(token, 'ciphertext of xiaoyuan');
+  writeFileSync(join(assets, SECRETS_DIRECTORY, SECRETS_DELIVERY_FILE), JSON.stringify({ schema: SECRETS_DELIVERY_SCHEMA, secrets: [DELIVERED.iam, DELIVERED.xiaoyuan] }));
+  // What is on disk decides whether a path exists; what it says about it is the
+  // system's ownership. (An ancestor reached through a link on this test machine
+  // counts as the directory it leads to, as it would be on the installed system.)
+  const of = (uidOf) => (path, options) => {
+    const info = lstatSync(path, options);
+    return info === undefined ? undefined : { uid: uidOf(path), mode: 0o755, isFile: () => info.isFile(), isDirectory: () => !info.isFile() };
+  };
+  assert.equal(isManagedDebSecretSource(source, { platform: 'linux', resourcesPath, stat: of(() => 0) }), true);
+  // The file that is left is an ordinary user's: the package is not the system's to manage.
+  assert.equal(isManagedDebSecretSource(source, { platform: 'linux', resourcesPath, stat: of(() => 1000) }), false);
+  // Every secret consumed: nothing is left to say this is a system package.
+  rmSync(token);
+  assert.equal(isManagedDebSecretSource(source, { platform: 'linux', resourcesPath, stat: of(() => 0) }), false);
+});
+
+test('the enterprise configuration file is optional; when it is there it is a regular file of the package, covered by the sums', (t) => {
+  // A package of a version without the file is intact, and leaves the shell unconfigured.
+  const bare = employeePackage(t);
+  assert.equal(inspectEmployeePackage(bare).ok, true);
+  assert.deepEqual(readDesktopPresentation(bare), { iamDisplayName: null });
+  const file = `${JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: { presentation: { iamDisplayName: '集团统一认证' } } } })}\n`;
+  const covered = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
+    put(ENTERPRISE_CONFIG_FILE, file);
+    writeSums(entries());
+  } });
+  assert.equal(inspectEmployeePackage(covered).ok, true);
+  assert.deepEqual(readDesktopPresentation(covered), { iamDisplayName: '集团统一认证' });
+  // There but not in the sums: the shell would read a value nobody vouched for.
+  const uncovered = employeePackage(t);
+  writeFileSync(join(uncovered, ENTERPRISE_CONFIG_FILE), file);
+  const uncoveredProblems = inspectEmployeePackage(uncovered).problems.join('\n');
+  assert.match(uncoveredProblems, /enterprise-config\.json is not covered by SHA256SUMS/u);
+  // There, in the sums, but altered after the sums were made.
+  const altered = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
+    put(ENTERPRISE_CONFIG_FILE, file);
+    writeSums(entries());
+  } });
+  writeFileSync(join(altered, ENTERPRISE_CONFIG_FILE), file.replace('集团统一认证', '别的名字'));
+  assert.match(inspectEmployeePackage(altered).problems.join('\n'), /enterprise-config\.json does not match its digest/u);
+  // Reached through a symbolic link: refused like every other file the shell relies on.
+  const linked = employeePackage(t);
+  const outside = join(temp(t), 'config.json');
+  writeFileSync(outside, file);
+  let linkedOk = true;
+  try {
+    symlinkSync(outside, join(linked, ENTERPRISE_CONFIG_FILE));
+  } catch {
+    linkedOk = false;
+  }
+  if (!linkedOk) t.skip('symbolic links cannot be created here');
+  else {
+    const sums = join(linked, 'SHA256SUMS');
+    writeFileSync(sums, `${readFileSync(sums, 'utf8')}${sha256Of(file)}  ${ENTERPRISE_CONFIG_FILE}\n`);
+    assert.match(inspectEmployeePackage(linked).problems.join('\n'), /enterprise-config\.json is not a regular file of the package/u);
   }
 });
 
@@ -604,24 +807,40 @@ test('an employee package with engineering-plugin is verified and handed to an i
   ]);
 });
 
-test('readDesktopIamPolicy accepts only an explicit http origin and rejects paths, https or missing schema', (t) => {
+/** Put the desktop sections into a packaged enterprise configuration file. */
+function writeDesktopSections(dir, desktop) {
+  writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop } }));
+}
+
+test('readDesktopIamPolicy accepts only an explicit http origin and rejects paths, https and a section of another shape', (t) => {
   const dir = temp(t);
   assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
+  // The file without the section, and a section without the value: unconfigured.
+  writeDesktopSections(dir, { update: { feedUrl: 'https://update.corp.example/feed' } });
+  assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
+  writeDesktopSections(dir, { iam: {} });
+  assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
 
-  writeFileSync(join(dir, 'desktop-iam.json'), JSON.stringify({ schema: 'heluo-desktop-iam/1', allowedHttpOrigin: 'http://iam.corp.example:8080' }));
+  writeDesktopSections(dir, { iam: { allowedHttpOrigin: 'http://iam.corp.example:8080' } });
   assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: 'http://iam.corp.example:8080' });
 
   const withCredentials = new URL('http://iam.corp.example');
   withCredentials.username = 'user';
   withCredentials.password = 'synthetic';
   for (const bad of [
-    { schema: 'wrong/1', allowedHttpOrigin: 'http://iam.corp.example' },
-    { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: 'https://iam.corp.example' },
-    { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: 'http://iam.corp.example/path' },
-    { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: withCredentials.href },
+    { allowedHttpOrigin: 'https://iam.corp.example' },
+    { allowedHttpOrigin: 'http://iam.corp.example/path' },
+    { allowedHttpOrigin: withCredentials.href },
+    { allowedHttpOrigin: 42 },
+    'http://iam.corp.example:8080',
   ]) {
-    writeFileSync(join(dir, 'desktop-iam.json'), JSON.stringify(bad));
-    assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
+    writeDesktopSections(dir, { iam: bad });
+    assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null }, JSON.stringify(bad));
+  }
+  // A file that is not a well-formed enterprise configuration file leaves the policy unconfigured as well.
+  for (const text of ['{not json', JSON.stringify({ schema: 'wrong/1', config: { desktop: { iam: { allowedHttpOrigin: 'http://iam.corp.example:8080' } } } })]) {
+    writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), text);
+    assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null }, text);
   }
 });
 
@@ -629,20 +848,22 @@ test('readDesktopPresentation keeps only a short, plain platform name and falls 
   const dir = temp(t);
   assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: null });
 
-  writeFileSync(join(dir, 'desktop-presentation.json'), JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: '  集团统一认证  ' }));
+  writeDesktopSections(dir, { presentation: { iamDisplayName: '  集团统一认证  ' } });
   assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: '集团统一认证' });
 
   const tooLong = '一'.repeat(41);
-  for (const bad of [
+  for (const bad of [{}, { iamDisplayName: '   ' }, { iamDisplayName: tooLong }, { iamDisplayName: '企业\u0007认证' }, { iamDisplayName: 7 }, '集团统一认证']) {
+    writeDesktopSections(dir, { presentation: bad });
+    assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: null }, JSON.stringify(bad));
+  }
+  // A file that is not a well-formed enterprise configuration file: the built-in name, never a guess.
+  for (const text of [
     '{not json',
-    JSON.stringify({ schema: 'wrong/1', iamDisplayName: '集团统一认证' }),
-    JSON.stringify({ schema: 'heluo-desktop-presentation/1' }),
-    JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: '   ' }),
-    JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: tooLong }),
-    JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: '企业\u0007认证' }),
+    JSON.stringify({ schema: 'wrong/1', config: { desktop: { presentation: { iamDisplayName: '集团统一认证' } } } }),
+    JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: '集团统一认证' } }),
   ]) {
-    writeFileSync(join(dir, 'desktop-presentation.json'), bad);
-    assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: null });
+    writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), text);
+    assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: null }, text);
   }
   assert.deepEqual(readDesktopPresentation(''), { iamDisplayName: null });
 });

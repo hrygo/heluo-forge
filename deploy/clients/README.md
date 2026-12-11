@@ -74,7 +74,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 示例配置默认监听 `443 ssl` 且全站 `deny all;`。部署前替换 `server_name`、`root` 与证书占位符，在 `deny all;` 前添加授权内网 CIDR 的 `allow` 规则并执行 `nginx -t && nginx -s reload`。配置把 `/heluo-forge/` 映射至原解压目录，同时为现有客户端保留原更新清单和安装包地址。自有静态服务也须把 `/heluo-forge/` 映射到同一解压目录。若制品内置经批准的 `http://` 更新源，须为该源提供对应的 HTTP 监听。 [nginx 示例配置](download-site.nginx.conf)
 
-1. **取件与来源核对**：按[草稿终检步骤](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#核对草稿与资产)回读固定 Release ID，确认站点回执与各桌面回执的 `employeeSource` 与本次员工 ZIP 一致、本地 ZIP 大小/SHA-256 与回执一致，且确认 `clientSecretEmbedded: false` 后进入常规内网部署。
+1. **取件与来源核对**：按[草稿终检步骤](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#核对草稿与资产)回读固定 Release ID，确认站点回执与各桌面回执的 `employeeSource` 与本次员工 ZIP 一致、本地 ZIP 大小/SHA-256 与回执一致，且确认站点回执与各桌面回执都不带密钥（`secretEmbedded: false`；只写了 `clientSecretEmbedded` 的旧回执按它判断）后进入常规内网部署。
 2. **独立目录解压与原子切换**。每次发布（含同 tag 更高 `-corp.N` 重建）均解压到全新目录，通过全量校验后再切换软链。在 Linux 部署主机用实际 tag 替换示例值。`/srv/heluo-releases` 由部署人员预先创建，`/srv/heluo-download` 为指向当前版本的软链。
 
    ```sh
@@ -97,7 +97,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 ### 已知边界
 
 - **协议与真实性**：默认 HTTPS；若显式启用内网 `http://`（`allowInsecureHttp: true`），在无清单验签时须严格控制下载站写权限与网段（`scripts/build-site-package.mjs` 当前不产出 `.sig`，配置 `publicKey` 会报 `UPDATE_SIGNATURE_UNSUPPORTED`，见[打包计划 §4.2](../../docs/plans/2026-11-19-desktop-bundle-packaging.md)）。
-- **密钥资产隔离**：`clientSecretEmbedded: true` 时站点生成器默认报 `CLIENT_SECRET_EMBEDDED`；受限草稿生成的站点包须走受控渠道，`download-site.nginx.conf` 默认对 `heluo-forge-employee-assets.zip` 执行 `deny all;`。
+- **密钥资产隔离**：员工包或任一桌面回执说它随包交付了密钥（`secretEmbedded: true`；旧回执的 `clientSecretEmbedded: true`）时，站点生成器报 `CLIENT_SECRET_EMBEDDED`，不生成无鉴权站点包；受限草稿生成的站点包须走受控渠道，`download-site.nginx.conf` 默认对 `heluo-forge-employee-assets.zip` 执行 `deny all;`。
 - **重建与旧版兼容**：同 tag 递增 `-corp.N` 时应用版本号不变，需人工重装；早于分架构清单的旧版 Linux 客户端会因 `UPDATE_MANIFEST_INVALID` 拒装，需手动升级一次。
 - **示例配置限制**：`download-site.nginx.conf` 未启用 `disable_symlinks` 以支持根路径软链切换；目标环境 nginx 差异仍须实测。
 - **差分与断点续传**：桌面壳对 Windows 安装包发 Range 请求做差分更新与断点续传，续传以更新源对安装包返回 `ETag` 与 `Accept-Ranges: bytes` 为前提（示例配置的 nginx 静态文件默认返回）；更新源不满足时壳自动从头取完整包。目标 nginx 的实际响应头，以及续传、进度与取消的表现待实机验证。

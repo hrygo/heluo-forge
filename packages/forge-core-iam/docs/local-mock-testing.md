@@ -155,7 +155,7 @@ curl --fail --include http://iam.forge.test:5599/jwks
 
 两个请求应返回 HTTP 200。Discovery 的 `issuer` 和各 IAM 端点应使用启动时发布的主机名与端口，JWKS 应包含 RS256 公钥。
 
-下面是制作期配置块，字段说明见[私版打包配置模板](../../../deploy/private-bundle.env.example)；也可由 `--print-config` 按当前端口生成。Discovery 提供 issuer 和 IAM 端点，`public` 模式使用无密钥换票。默认回环模式或改用其他端口时，同步修改 Discovery URL 与网关地址。
+下面是制作期配置块，各键的含义见[企业配置声明](../../../services/forge-desktop/enterprise-config.mjs)中对应键的 `description`（仓库根目录运行 `node scripts/env-contract.mjs report` 可列出全部键）；也可由 `--print-config` 按当前端口生成。Discovery 提供 issuer 和 IAM 端点，`public` 模式使用无密钥换票。默认回环模式或改用其他端口时，同步修改 Discovery URL 与网关地址。
 
 ```dotenv
 HELUO_IAM_AUTH_MODE=public
@@ -199,10 +199,10 @@ MOCK_IAM_INTERACTIVE=1 MOCK_IAM_ACCESS_TTL_SECONDS=90 node scripts/probe/mock-ia
 
 在仅有回环网络的 Linux 测试环境中，用全新的普通用户目录验证 DEB 首启与桌面交互。静态映射写在该环境的 `/etc/hosts`。记录发行版、架构和桌面启动方式。
 
-1. 核对 DEB 的版本、架构和 SHA-256。统一构建制品须与同一发布运行的员工包来源回执一致。用 `dpkg-deb --contents "$deb"` 核对成品省略 `iam-client-secret.txt` 和 `client-secret.json`，并核对 DEB 回执的 `clientSecretEmbedded: false`。独立测试构建记录实际构建环境和提交。用包管理器安装到默认目录 `/opt/Heluo Forge Enterprise`。记录目录与随包交付文件的属主和权限，以及 `dpkg -V heluo-forge-enterprise` 的初始结果。
+1. 核对 DEB 的版本、架构和 SHA-256。统一构建制品须与同一发布运行的员工包来源回执一致。用 `dpkg-deb --contents "$deb"` 核对成品里的密钥交付：员工包带密钥清单时，`secrets/` 下恰有 `secrets-delivery.json` 与它列出的密钥文件，没有清单未列的文件；旧包则是加密的 `iam-client-secret.txt` 与 `client-secret.json` 成对出现，或两者都不在。DEB 回执的 `clientSecretEmbedded` 与 `secretEmbedded` 须与员工 ZIP 的清单一致。DEB 保留密文（[#833](https://github.com/hrygo/heluo-forge/issues/833)），首启入库后文件留在原处。独立测试构建记录实际构建环境和提交。用包管理器安装到默认目录 `/opt/Heluo Forge Enterprise`。记录目录与随包交付文件的属主和权限，以及 `dpkg -V heluo-forge-enterprise` 的初始结果；包里带密钥文件时，以运行桌面壳的普通账号确认读得到 `secrets/` 下的密文。
 2. 按[静态 hosts 示例](#使用静态-hosts-域名)配置回环映射。用 `getent hosts iam.forge.test` 检查示例域名，也用 `getent hosts` 核对待验 Discovery 域名映射前后的结果。
 3. 按[模拟服务步骤](#启动模拟服务)启动测试 IAM 和网关。复测正式 DEB 时，Discovery 夹具按随包配置监听对应回环端口，返回公开 OIDC 元数据和匹配的客户端认证方式。使用匿名 GET 核对 Discovery 和 JWKS，再按实际入口记录请求结果。需要登录时使用合成账号与测试凭据。
-4. 从桌面入口以普通用户启动。观察首启安装完成和内置 DSH 工作台就绪。使用保密客户端的合成测试先按目标员工用户预置测试密钥，再完成首次 IAM 登录。预置命令可用随包的 `/opt/Heluo Forge Enterprise/resources/primary-runtime/dependencies/node/bin/node` 执行。退出后再启动并核对会话复用。复查安装目录与交付文件的属主、权限和 `dpkg -V` 结果。 [管理员预置与轮换](credential-access.md#9-管理员预置与轮换-iam-客户端密钥)
+4. 从桌面入口以普通用户启动。观察首启安装完成和内置 DSH 工作台就绪。保密客户端的密钥随包交付时，首启由安装器自动入库：核对首启日志里的密钥结论，以及凭据库中该引用可解、安装目录里的密文仍在。未随包交付时，先按目标员工用户预置测试密钥，再完成首次 IAM 登录；预置命令可用随包的 `/opt/Heluo Forge Enterprise/resources/primary-runtime/dependencies/node/bin/node` 执行。退出后再启动并核对会话复用。复查安装目录与交付文件的属主、权限和 `dpkg -V` 结果。 [管理员预置与轮换](credential-access.md#9-管理员预置与轮换-iam-客户端密钥)
 5. 在工作台点击以新窗口方式打开的同源链接，核对当前视图、查询参数和片段。复制账号菜单诊断、对话文本和合成 PNG，从系统剪贴板读回。将系统剪贴板的文本和截图分别粘贴到对话输入框，核对文本和图片附件预览。
 6. 记录制品来源、解析结果、Discovery 状态、首启与交互结论，按下节清理测试环境。真实企业 IAM 按[打包计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#v0138-linux-deb-验收)在目标机单独取证。
 

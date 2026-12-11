@@ -24,10 +24,16 @@ name: release-bundle
 # The configuration lives in Environment secrets of the `release-bundle`
 # environment rather than in repository secrets: only the job that receives
 # the mapped inputs can read them. GitHub waits for deployment approval when
-# required reviewers are configured. The mapped set equals the keys the
-# packages declare for CI (`src/private-config.mjs`); `node scripts
-# env-contract.mjs report` lists them and `check:repo` refuses a drift in
-# either direction. Repository settings:
+# required reviewers are configured. The mapped blocks are generated from the
+# one declaration, `services/forge-desktop/enterprise-config.mjs`: `node
+# scripts/env-contract.mjs write` writes them and `check:repo` refuses a
+# difference in either direction. An optional secret that is not set arrives
+# empty and is skipped. The environment is the only place a value comes from:
+# there is no release machine and no configuration file in the repository, and
+# the build step reads the mapped environment alone (`--config-from-env`).
+# `node scripts/env-contract.mjs report` lists every key with its description:
+# it is the checklist an administrator saves the keys against. Repository
+# settings:
 #   - its deployment branches and tags: restrict to the tag pattern `v*`;
 #   - variables: `HELUO_PUBLIC_LICENSE` (the declared license of the build) and
 #     `HELUO_WITH_ENGINEERING` (`true` to add the engineering extension);
@@ -94,42 +100,54 @@ jobs:
           HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
           WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
           PRIVATE_BUILD: ${{ inputs.private_build || '1' }}
+          # >>> release-config:employee
+          # Generated from services/forge-desktop/enterprise-config.mjs by `node scripts/env-contract.mjs write`.
+          # Do not edit by hand: declare a key instead. check:repo compares this block with the declaration.
           HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
-          HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
-          HELUO_IAM_DISPLAY_NAME: ${{ secrets.HELUO_IAM_DISPLAY_NAME }}
-          HELUO_NETWORK_ZONE_DEV_DOP: ${{ secrets.HELUO_NETWORK_ZONE_DEV_DOP }}
-          HELUO_NETWORK_ZONE_OFFICE_DOP: ${{ secrets.HELUO_NETWORK_ZONE_OFFICE_DOP }}
-          HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
-          HELUO_IAM_REVOCATION_ENDPOINT: ${{ secrets.HELUO_IAM_REVOCATION_ENDPOINT }}
-          HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_CLIENT_ID }}
-          HELUO_IAM_SCOPES: ${{ secrets.HELUO_IAM_SCOPES }}
-          HELUO_IAM_CALLBACK_PORT: ${{ secrets.HELUO_IAM_CALLBACK_PORT }}
-          HELUO_IAM_CALLBACK_ADDRESS: ${{ secrets.HELUO_IAM_CALLBACK_ADDRESS }}
-          HELUO_IAM_MANAGED_MODELS_BASE_URL: ${{ secrets.HELUO_IAM_MANAGED_MODELS_BASE_URL }}
-          HELUO_IAM_DEFAULT_PROVIDER: ${{ secrets.HELUO_IAM_DEFAULT_PROVIDER }}
-          HELUO_IAM_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_IAM_ALLOW_INSECURE_HTTP }}
           HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
           HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
           HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
-          # Optional IAM keys. A secret that is not set arrives empty and is skipped.
+          HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_CLIENT_ID }}
+          HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
+          HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
           HELUO_IAM_AUTHORIZATION_ENDPOINT: ${{ secrets.HELUO_IAM_AUTHORIZATION_ENDPOINT }}
           HELUO_IAM_TOKEN_ENDPOINT: ${{ secrets.HELUO_IAM_TOKEN_ENDPOINT }}
           HELUO_IAM_JWKS_URI: ${{ secrets.HELUO_IAM_JWKS_URI }}
-          HELUO_IAM_USERINFO_ENDPOINT: ${{ secrets.HELUO_IAM_USERINFO_ENDPOINT }}
+          HELUO_IAM_SCOPES: ${{ secrets.HELUO_IAM_SCOPES }}
+          HELUO_IAM_REVOCATION_ENDPOINT: ${{ secrets.HELUO_IAM_REVOCATION_ENDPOINT }}
           HELUO_IAM_END_SESSION_ENDPOINT: ${{ secrets.HELUO_IAM_END_SESSION_ENDPOINT }}
+          HELUO_IAM_USERINFO_ENDPOINT: ${{ secrets.HELUO_IAM_USERINFO_ENDPOINT }}
           HELUO_IAM_PROFILE_FIELDS: ${{ secrets.HELUO_IAM_PROFILE_FIELDS }}
+          HELUO_IAM_CALLBACK_ADDRESS: ${{ secrets.HELUO_IAM_CALLBACK_ADDRESS }}
+          HELUO_IAM_CALLBACK_PORT: ${{ secrets.HELUO_IAM_CALLBACK_PORT }}
           HELUO_IAM_REDIRECT_PATH: ${{ secrets.HELUO_IAM_REDIRECT_PATH }}
           HELUO_IAM_POST_LOGOUT_REDIRECT_URI: ${{ secrets.HELUO_IAM_POST_LOGOUT_REDIRECT_URI }}
-          HELUO_IAM_GATEWAY_RESOURCE: ${{ secrets.HELUO_IAM_GATEWAY_RESOURCE }}
-          HELUO_IAM_GATEWAY_CONSOLE_URL: ${{ secrets.HELUO_IAM_GATEWAY_CONSOLE_URL }}
+          HELUO_IAM_MANAGED_MODELS_BASE_URL: ${{ secrets.HELUO_IAM_MANAGED_MODELS_BASE_URL }}
+          HELUO_IAM_DEFAULT_PROVIDER: ${{ secrets.HELUO_IAM_DEFAULT_PROVIDER }}
           HELUO_IAM_DEFAULT_MODEL: ${{ secrets.HELUO_IAM_DEFAULT_MODEL }}
           HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS: ${{ secrets.HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS }}
           HELUO_IAM_MODEL_STREAM_MAX_RETRIES: ${{ secrets.HELUO_IAM_MODEL_STREAM_MAX_RETRIES }}
+          HELUO_IAM_GATEWAY_CONSOLE_URL: ${{ secrets.HELUO_IAM_GATEWAY_CONSOLE_URL }}
+          HELUO_IAM_GATEWAY_RESOURCE: ${{ secrets.HELUO_IAM_GATEWAY_RESOURCE }}
+          HELUO_IAM_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_IAM_ALLOW_INSECURE_HTTP }}
+          HELUO_XIAOYUAN_DEV_API_BASE_URL: ${{ secrets.HELUO_XIAOYUAN_DEV_API_BASE_URL }}
+          HELUO_XIAOYUAN_DEV_BROKER_URL: ${{ secrets.HELUO_XIAOYUAN_DEV_BROKER_URL }}
+          HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE: ${{ secrets.HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE }}
+          HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: ${{ secrets.HELUO_XIAOYUAN_DEV_PULSAR_TOKEN }}
+          HELUO_XIAOYUAN_OA_API_BASE_URL: ${{ secrets.HELUO_XIAOYUAN_OA_API_BASE_URL }}
+          HELUO_XIAOYUAN_OA_BROKER_URL: ${{ secrets.HELUO_XIAOYUAN_OA_BROKER_URL }}
+          HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE: ${{ secrets.HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE }}
+          HELUO_XIAOYUAN_OA_PULSAR_TOKEN: ${{ secrets.HELUO_XIAOYUAN_OA_PULSAR_TOKEN }}
+          HELUO_XIAOYUAN_BOT_NAME: ${{ secrets.HELUO_XIAOYUAN_BOT_NAME }}
           HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
           HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
           HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
           HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP }}
+          HELUO_IAM_DISPLAY_NAME: ${{ secrets.HELUO_IAM_DISPLAY_NAME }}
+          HELUO_NETWORK_ZONE_DEV_DOP: ${{ secrets.HELUO_NETWORK_ZONE_DEV_DOP }}
+          HELUO_NETWORK_ZONE_OFFICE_DOP: ${{ secrets.HELUO_NETWORK_ZONE_OFFICE_DOP }}
           HELUO_COMPANION_NPM_REGISTRY: ${{ secrets.HELUO_COMPANION_NPM_REGISTRY }}
+          # <<< release-config:employee
         run: |
           if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
             echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
@@ -157,14 +175,16 @@ jobs:
             "${options[@]}" > "$RUNNER_TEMP/employee-package.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { archiveSha256, clientSecretEmbedded } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            const { archiveSha256, secretEmbedded, clientSecretEmbedded } = JSON.parse(readFileSync(process.argv[1], "utf8"));
             if (typeof archiveSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(archiveSha256)) throw new Error("Invalid employee archive digest");
-            if (typeof clientSecretEmbedded !== "boolean") throw new Error("Invalid employee credential status");
+            if (typeof clientSecretEmbedded !== "boolean" || (secretEmbedded !== undefined && typeof secretEmbedded !== "boolean")) throw new Error("Invalid employee credential status");
+            // secretEmbedded covers every delivered secret; a build that states only the IAM client secret's flag is judged by it.
+            const embedsSecret = secretEmbedded ?? clientSecretEmbedded;
             // Raw booleans can match a masked configuration Secret.
-            const siteEligibility = clientSecretEmbedded ? "restricted-draft-only" : "download-site-eligible";
+            const siteEligibility = embedsSecret ? "restricted-draft-only" : "download-site-eligible";
             appendFileSync(process.env.GITHUB_OUTPUT, "site_eligibility=" + siteEligibility + "\n");
-            if (clientSecretEmbedded) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a client secret. All artifacts, including the site package, are restricted to this draft and ineligible for download-site deployment.\n");
+            if (embedsSecret) {
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a secret. All artifacts, including the site package, are restricted to this draft and ineligible for download-site deployment.\n");
             }
           ' "$RUNNER_TEMP/employee-package.json"
           unzip -v "$RUNNER_TEMP/employee/heluo-forge-employee-assets.zip" '*/installer/cli/*/heluo-forge*'
@@ -441,8 +461,8 @@ jobs:
             --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+            const { releaseId, sourceAssetId, xiaoyuan } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\nxiaoyuan=" + xiaoyuan + "\n");
           ' "$RUNNER_TEMP/employee-source.json"
       - name: Install the pinned build toolchain
         shell: bash
@@ -467,24 +487,24 @@ jobs:
         id: stage
         shell: bash
         env:
-          HELUO_XIAOYUAN_DEV_CONFIG: ${{ secrets.HELUO_XIAOYUAN_DEV_CONFIG }}
-          HELUO_XIAOYUAN_OA_CONFIG: ${{ secrets.HELUO_XIAOYUAN_OA_CONFIG }}
+          XIAOYUAN: ${{ steps.employee-package.outputs.xiaoyuan }}
         run: |
           options=()
-          if [[ -n "$HELUO_XIAOYUAN_DEV_CONFIG" || -n "$HELUO_XIAOYUAN_OA_CONFIG" ]]; then
+          # The Xiaoyuan plugin is bound to Windows x64 by its Pulsar SDK. The employee package
+          # says whether the enterprise configured it, so the SDK is fetched only then. This job
+          # maps no configuration value: the plugin, its connection and its tokens are already
+          # in the employee package the employee job built.
+          if [[ "$XIAOYUAN" == 'true' ]]; then
             sdk="$RUNNER_TEMP/xiaoyuan-pulsar-sdk"
-            (
-              unset HELUO_XIAOYUAN_DEV_CONFIG HELUO_XIAOYUAN_OA_CONFIG
-              mkdir -p "$sdk"
-              cp services/forge-desktop/pulsar-sdk/{package.json,package-lock.json} "$sdk/"
-              (cd "$sdk" && npm ci --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund)
-              archive="$RUNNER_TEMP/pulsar-win-x64.tgz"
-              url="$(node -p 'require("./services/forge-desktop/runtime-lock.json").pulsar.winX64.archiveUrl')"
-              curl --fail --silent --show-error --retry 2 --max-time 180 "$url" -o "$archive"
-              node scripts/prepare-windows-pulsar-sdk.mjs "$sdk" "$archive"
-              (cd "$sdk/node_modules/pulsar-client" && node GenCertFile.js)
-            )
-            options+=(--pulsar-sdk "$sdk" --xiaoyuan-config-from-env)
+            mkdir -p "$sdk"
+            cp services/forge-desktop/pulsar-sdk/{package.json,package-lock.json} "$sdk/"
+            (cd "$sdk" && npm ci --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund)
+            archive="$RUNNER_TEMP/pulsar-win-x64.tgz"
+            url="$(node -p 'require("./services/forge-desktop/runtime-lock.json").pulsar.winX64.archiveUrl')"
+            curl --fail --silent --show-error --retry 2 --max-time 180 "$url" -o "$archive"
+            node scripts/prepare-windows-pulsar-sdk.mjs "$sdk" "$archive"
+            (cd "$sdk/node_modules/pulsar-client" && node GenCertFile.js)
+            options+=(--pulsar-sdk "$sdk")
           fi
           node scripts/stage-desktop-payload.mjs \
             --output "$STAGED_DIR" \

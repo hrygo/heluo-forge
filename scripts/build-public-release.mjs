@@ -138,9 +138,10 @@ const RELEASE_TOOL_FILES = Object.freeze([
 const TOOL_SKILL_DIRECTORY = '.agents/skills/heluo-forge-release-bundle';
 const TOOL_SKILL_ENTRY = `${TOOL_SKILL_DIRECTORY}/SKILL.md`;
 const TOOL_SKILL_SOP = `${TOOL_SKILL_DIRECTORY}/references/sop.md`;
-// The maker runs the plugins' own config validators and reads each package's key
-// declaration, so the released toolchain must carry their complete local import
-// closure (issue #253). The list lives with the maker, next to the imports it serves.
+// The maker runs the plugins' own config validators and reads the release configuration
+// declaration, so the released toolchain must carry the validators' complete local import
+// closure and that one file (issue #253). The list lives with the maker, next to the
+// imports it serves.
 
 /**
  * Resolve the toolchain file list, failing closed on an incomplete tool tree.

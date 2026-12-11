@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-004 |
 | 文档名称 | SQLite 存储扩展与使用规范 |
-| 版本 | V0.1.2 |
+| 版本 | V0.1.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-20 |
+| 最后更新 | 2026-12-11 |
 | 门禁 | 新增或修改 SQLite 存储时复核 |
 
 > 编制依据：仓库凭据存储与 IAM 源码、测试和[凭据包说明](../../packages/forge-core-credentials-keychain/README.md)，以及 [SQLite 官方文档](https://www.sqlite.org/docs.html)和 [Node.js 24 SQLite API](https://github.com/nodejs/node/blob/v24.21.0/doc/api/sqlite.md)；核验日期为 2026-11-12。本文的业务数据库示例使用内存数据库；现有离线测试与示例不代表目标宿主、企业环境或生产备份恢复已完成验证。
@@ -42,6 +42,8 @@
 引用名只用于避免命名冲突，不是访问控制。获得同一 `ctx.credentials` 服务的同权插件可按引用名读写；该接口不按插件身份隔离凭据。
 
 业务插件通过 `set()`、`resolve()` 和 `unset()` 管理自己的引用，完整示例见[凭据接入指南 §3.4](../../packages/forge-core-iam/docs/credential-access.md#34-保存业务插件自己的凭据)。凭据值由用户界面或其他受控输入提供。引用未配置时 `resolve()` 返回 `undefined`；存储或解密失败会抛错，调用方不得把异常当成“未配置”，更不能自动清空、覆盖或退回明文。凭据、令牌及包含这些值的对象不进入日志、命令参数、提示词或错误输出。单引用操作不构成多条记录的联合事务。
+
+管理员预置不随包内嵌的密钥、员工安装器写入包内交付的密钥时，经凭据包导出的 `setCredential` 写入同一存储的一个通用引用，命令入口是 `heluo-forge credential set`。它与 `set()` 写的是同一类引用：只写一个引用，取值为空或引用名不合规时在打开存储之前拒绝，带 `preserveIfUnchanged` 且取值未变时不写。它写不到下文客户端密钥的记录域。见[凭据接入指南 §9](../../packages/forge-core-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。
 
 内置凭据提供器的常见结果如下；业务接口可能将其映射为自己的错误码：
 

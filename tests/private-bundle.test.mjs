@@ -28,6 +28,7 @@ import {
   buildConfig,
   buildPrivateTarball,
   GITEE_VALIDATOR_MODULES,
+  injectPatchConfig,
   inspectPublicTarball,
   makePrivateBundle,
   parseEnvConfig,
@@ -402,6 +403,58 @@ test('maker changes only the patch, the version and its own metadata', (t) => {
   const sidecar = JSON.parse(readFileSync(join(output, 'private-release.json'), 'utf8'));
   assert.equal(sidecar.tarball.sha256, result.sha256);
   assert.match(readFileSync(join(output, 'SHA256SUMS'), 'utf8'), new RegExp(result.sha256, 'u'));
+});
+
+/** The `key: value` lines of one inserted row's configuration, at the row's own indentation. */
+function rowConfigLines(patch, id) {
+  const lines = patch.split('\n');
+  const start = lines.findIndex((line) => line === `    - id: ${id}`);
+  assert.notEqual(start, -1, `the patch has a row ${id}`);
+  const found = [];
+  for (const line of lines.slice(start + 1)) {
+    // The next row, or the end of the insert list, ends this row; `name:` sits one level above its configuration.
+    if (/^ {0,4}\S/u.test(line)) break;
+    if (/^ {8}[a-zA-Z]+: /u.test(line)) found.push(line);
+  }
+  return found;
+}
+
+test('the IAM configuration rides the patch row unless the build names the unified file as its carrier', (t) => {
+  const root = temp(t);
+  const publicBytes = publicTarball();
+  const input = {
+    entries: readBundleEntries(publicBytes, { withContent: true }),
+    config: buildConfig(parseEnvConfig(ENV.join('\n'))), version: '0.2.0', baseSha256: 'a'.repeat(64),
+  };
+  const inRow = buildPrivateTarball(input);
+  const inFile = buildPrivateTarball({ ...input, iamConfigCarrier: 'unified-file' });
+  // The row names the carrier and nothing else. Every other row is written as before: the
+  // Gitee and the Nacos rows keep their own carriers, and only the IAM block of the layer differs.
+  assert.match(inFile.patch, /- id: heluo-iam\n\s+name: '@heluo\/forge-core-iam'\n\s+config:\n\s+configFrom: "unified-file"\n/u);
+  assert.equal(inFile.patch, injectPatchConfig(inRow.patch, 'heluo-iam', { configFrom: 'unified-file' }));
+  const configured = rowConfigLines(inRow.patch, 'heluo-iam');
+  assert.ok(configured.length >= 5, 'the row-built patch carries the IAM values this comparison needs');
+  const fileTexts = inFile.files.map((file) => Buffer.from(file.body).toString('latin1'));
+  for (const line of configured) {
+    for (const text of fileTexts) assert.equal(text.includes(line), false, `a configuration line reached the tarball: ${line.trim().split(':')[0]}`);
+  }
+  // Nothing else differs: the same version, the same record of which keys were configured, the same changed files.
+  assert.deepEqual(inFile.manifest, inRow.manifest);
+  assert.deepEqual(inFile.metadata, inRow.metadata);
+  assert.deepEqual(inFile.changed, inRow.changed);
+  // An unknown carrier is a configuration error.
+  expectCode(() => buildPrivateTarball({ ...input, iamConfigCarrier: 'file' }), 'CONFIG_INVALID');
+
+  // The maker flow hands the carrier through to the tarball it verifies.
+  const publicPath = join(root, 'public.tgz');
+  writeFileSync(publicPath, publicBytes);
+  const made = makePrivateBundle({
+    publicPath, expectedSha256: inspectPublicTarball(publicPath).sha256, configPath: writeConfig(root, ENV), version: '0.2.0',
+    output: join(root, 'private'), repoRoot: join(root, 'repo-does-not-exist'), iamConfigCarrier: 'unified-file',
+  });
+  const patch = readBundleEntries(made.tarball, { withContent: true }).find((entry) => entry.path === 'cordis.patch.yml').content.toString('utf8');
+  assert.deepEqual(rowConfigLines(patch, 'heluo-iam').map((line) => line.trim()), ['configFrom: "unified-file"']);
+  assert.equal(made.configKeys.length, 15, 'the record of configured keys is the same either way');
 });
 
 test('callback port 0 asks the plugin for an OS-assigned port', (t) => {

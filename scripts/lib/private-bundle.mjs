@@ -20,13 +20,18 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isConfigured, validateConfig } from '../../packages/forge-core-iam/src/config.mjs';
-import { PRIVATE_CONFIG as IAM_PRIVATE_CONFIG } from '../../packages/forge-core-iam/src/private-config.mjs';
-import { PRIVATE_CONFIG as GITEE_PRIVATE_CONFIG } from '../../packages/forge-plugin-gitee/src/private-config.mjs';
 import { validateGiteeConfig } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
 import { NACOS_ENV_MAP, parseNacosConfig, checkNacosRelease, assertNacosReleaseConfig as assertNacosConfig } from './nacos-release.mjs';
-import { DESKTOP_RELEASE_KEYS, NETWORK_ZONE_CONFIG_KEYS } from './release-config.mjs';
+import {
+  DELIVERED_SECRET_KEYS,
+  DESKTOP_RELEASE_KEYS,
+  GITEE_DECLARATIONS,
+  IAM_DECLARATIONS,
+  NETWORK_ZONE_CONFIG_KEYS,
+  XIAOYUAN_CONFIG_KEYS,
+} from './release-config.mjs';
 import { readBundleEntries } from './bundle-archive.mjs';
 import { createBundleManifest, serializeBundleManifest, serializeSha256Sums } from './bundle-manifest.mjs';
 import { writeBundleTarball } from './bundle-write.mjs';
@@ -42,15 +47,14 @@ export const IAM_VALIDATOR_MODULES = Object.freeze(['config.mjs', 'model-options
 export const GITEE_VALIDATOR_MODULES = Object.freeze(['runtime-config.mjs', 'entry-form.mjs']);
 /**
  * Source files the maker loads from outside `scripts/`: the validators it runs and
- * the declarations it reads. The standalone release toolchain must carry all of them,
- * and the public artifacts pair their bundled validators with these copies.
+ * the release configuration declaration it reads. The standalone release toolchain
+ * must carry all of them, and the public artifacts pair their bundled validators
+ * with these copies.
  */
 export const RELEASE_SUPPORT_FILES = Object.freeze([
   ...IAM_VALIDATOR_MODULES.map((name) => `packages/forge-core-iam/src/${name}`),
-  'packages/forge-core-iam/src/private-config.mjs',
   ...GITEE_VALIDATOR_MODULES.map((name) => `packages/forge-plugin-gitee/src/${name}`),
-  'packages/forge-plugin-gitee/src/private-config.mjs',
-  'services/forge-desktop/src/private-config.mjs',
+  'services/forge-desktop/enterprise-config.mjs',
 ]);
 export { NACOS_ENV_MAP, NACOS_RUNTIME_FILE } from './nacos-release.mjs';
 
@@ -72,31 +76,32 @@ const fieldMapOf = (declarations) => Object.freeze(Object.fromEntries(
 ));
 
 /**
- * Enterprise `.env` keys -> IAM patch config keys, derived from the package's own
- * declaration (`packages/forge-core-iam/src/private-config.mjs`).
+ * Enterprise `.env` keys -> IAM patch config keys, derived from the release
+ * configuration declaration (`services/forge-desktop/enterprise-config.mjs`).
  *
  * The table is the schema: an unknown `HELUO_` key is an error, not something
  * silently ignored, because a typo would otherwise ship a bundle that looks
  * configured but runs with public-auth defaults.
  */
-export const IAM_ENV_MAP = fieldMapOf(IAM_PRIVATE_CONFIG);
+export const IAM_ENV_MAP = fieldMapOf(IAM_DECLARATIONS);
 
-export const GITEE_ENV_MAP = fieldMapOf(GITEE_PRIVATE_CONFIG);
+export const GITEE_ENV_MAP = fieldMapOf(GITEE_DECLARATIONS);
 
 /** Secret-bearing names are recognized so the maker can refuse them explicitly. */
-export const SECRET_ENV_KEYS = Object.freeze(Object.keys(IAM_PRIVATE_CONFIG).filter((key) => IAM_PRIVATE_CONFIG[key].sensitivity === 'secret'));
+export const SECRET_ENV_KEYS = Object.freeze(Object.keys(IAM_DECLARATIONS).filter((key) => IAM_DECLARATIONS[key].sensitivity === 'secret'));
 
 const ALL_KEYS = new Set([
   ...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS,
-  // Read from the same configuration file by the employee build, for the package's sidecars.
-  ...DESKTOP_RELEASE_KEYS, ...NETWORK_ZONE_CONFIG_KEYS,
+  // Read from the same configuration file by the employee build, for the package's unified
+  // configuration file and its secrets manifest.
+  ...DESKTOP_RELEASE_KEYS, ...NETWORK_ZONE_CONFIG_KEYS, ...XIAOYUAN_CONFIG_KEYS, ...DELIVERED_SECRET_KEYS,
 ]);
 // A key the file parser accepts but this maker writes nowhere belongs to another build step.
 const MAKER_KEYS = new Set([...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS]);
 const INTEGER_KEYS = new Set(
-  [IAM_PRIVATE_CONFIG, GITEE_PRIVATE_CONFIG].flatMap((declarations) => Object.keys(declarations).filter((key) => declarations[key].kind === 'integer')),
+  [IAM_DECLARATIONS, GITEE_DECLARATIONS].flatMap((declarations) => Object.keys(declarations).filter((key) => declarations[key].kind === 'integer')),
 );
-const BOOLEAN_KEYS = new Set(Object.keys(IAM_PRIVATE_CONFIG).filter((key) => IAM_PRIVATE_CONFIG[key].kind === 'boolean'));
+const BOOLEAN_KEYS = new Set(Object.keys(IAM_DECLARATIONS).filter((key) => IAM_DECLARATIONS[key].kind === 'boolean'));
 const PROFILE_FIELD_KEYS = new Set(['workNo', 'name', 'email']);
 const validatedConfigs = new WeakSet();
 // Mirror the plugin's callbackAddress enum. `auto` tries 127.0.0.1 first and
@@ -383,7 +388,7 @@ export function buildConfig(entries) {
   for (const [envKey, field] of Object.entries(GITEE_ENV_MAP)) {
     const raw = byKey.get(envKey);
     if (raw === undefined) continue;
-    giteeCandidate[field] = GITEE_PRIVATE_CONFIG[envKey].kind === 'list' ? raw.split(/[,\s]+/u).filter(Boolean) : raw;
+    giteeCandidate[field] = GITEE_DECLARATIONS[envKey].kind === 'list' ? raw.split(/[,\s]+/u).filter(Boolean) : raw;
   }
   const verifiedGitee = validateGiteeConfig(giteeCandidate);
   if (verifiedGitee.issues) {
@@ -472,7 +477,7 @@ export function buildConfig(entries) {
   // Report only known field names, never issue messages that may contain values.
   // A key declared as required has no default: a blank or missing value is refused
   // by name instead of producing a bundle that quietly runs without it.
-  for (const declarations of [IAM_PRIVATE_CONFIG, GITEE_PRIVATE_CONFIG]) {
+  for (const declarations of [IAM_DECLARATIONS, GITEE_DECLARATIONS]) {
     for (const [key, entry] of Object.entries(declarations)) {
       if (entry.required === true && byKey.get(key) === undefined) problems.push(`${key} is required`);
     }
@@ -844,13 +849,40 @@ export function assertGiteeValidatorMatches(entries, { toolRoot } = {}) {
 }
 
 /**
+ * The IAM configuration as the plugin receives it at run time, from whichever
+ * carrier brings it: the patch row, or the unified configuration file the employee
+ * package carries. One function makes both, so the two cannot disagree.
+ */
+export function runtimeIamConfig(config) {
+  const { allowInsecureHttp, ...runtimeIam } = config.iam;
+  // Keep the legacy profile key inert at runtime. Only a confidential private
+  // deployment with an explicit maker opt-in may send client secrets over HTTP.
+  if (runtimeIam.authMode === 'confidential' && allowInsecureHttp === true) {
+    runtimeIam.allowInsecureClientAuthHttp = true;
+  }
+  return runtimeIam;
+}
+
+/**
+ * Where the IAM configuration reaches the plugin from. `patch` puts it in the plugin's
+ * row, as the standalone maker does. `unified-file` is the employee build: the values
+ * travel in the package's unified configuration file (CORP-DSH-ARCH-009 §7.1) and the
+ * row only names that file as the carrier, which makes it required where the plugin loads.
+ */
+export const IAM_CONFIG_CARRIERS = Object.freeze(['patch', 'unified-file']);
+
+/**
  * Build the private tarball bytes from public entries.
  *
  * @param {{entries: Array<{path: string, content: Buffer, mode: string}>, version: string,
- *   config: ReturnType<typeof buildConfig>, baseSha256: string, requireVersionChange?: boolean}} input
+ *   config: ReturnType<typeof buildConfig>, baseSha256: string, requireVersionChange?: boolean,
+ *   iamConfigCarrier?: 'patch' | 'unified-file'}} input
  */
-export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true }) {
+export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true, iamConfigCarrier = 'patch' }) {
   requireValidatedConfig(config);
+  if (!IAM_CONFIG_CARRIERS.includes(iamConfigCarrier)) {
+    fail('CONFIG_INVALID', `unknown IAM configuration carrier "${String(iamConfigCarrier)}"`);
+  }
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
     fail('VERSION_INVALID', 'private version must be a semver string with an explicit bump');
   }
@@ -869,12 +901,9 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   const neutral = assertNeutralPatch(patchTexts, { required: requiredRowsForEntry(root.name) });
   if (neutral.length > 0) fail('PUBLIC_TARBALL_INVALID', `public tarball is not configuration-neutral: ${neutral.join('; ')}`);
 
-  const { allowInsecureHttp, ...runtimeIam } = config.iam;
-  // Keep the legacy profile key inert at runtime. Only a confidential private
-  // deployment with an explicit maker opt-in may send client secrets over HTTP.
-  if (runtimeIam.authMode === 'confidential' && allowInsecureHttp === true) {
-    runtimeIam.allowInsecureClientAuthHttp = true;
-  }
+  // With the file as the carrier the row carries no value at all: the tarball keeps
+  // the public, configuration-neutral patch layer and only says where to read.
+  const iamRowConfig = iamConfigCarrier === 'unified-file' ? { configFrom: iamConfigCarrier } : runtimeIamConfig(config);
   // Which layer owns which row is a bundle decision, not this tool's: find the
   // row in whichever patch carries it and rewrite there.
   const ownerOf = (id) => patchEntries.find((entry) => insertedIds(entry.content.toString('utf8')).has(id));
@@ -899,7 +928,7 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   for (const entry of patchEntries) {
     const original = entry.content.toString('utf8');
     let patch = original;
-    if (entry === iamOwner) patch = injectPatchConfig(patch, 'heluo-iam', runtimeIam);
+    if (entry === iamOwner) patch = injectPatchConfig(patch, 'heluo-iam', iamRowConfig);
     if (giteeOwner !== undefined && entry === giteeOwner && hasGiteeConfig) {
       patch = injectPatchConfig(patch, 'heluo-gitee', config.gitee);
     }
@@ -968,7 +997,8 @@ function assertArtifactClosure(bytes, { code, label }) {
  *
  * @param {{publicPath: string, expectedSha256: string, configPath?: string,
  *   config?: ReturnType<typeof buildConfig>, version: string,
- *   output: string, repoRoot?: string, requireVersionChange?: boolean}} input
+ *   output: string, repoRoot?: string, requireVersionChange?: boolean,
+ *   iamConfigCarrier?: 'patch' | 'unified-file'}} input
  */
 export function makePrivateBundle(input) {
   // 校验器可注入：默认就是交付链信任的独立验证器，测试用它证明「成功必须经过校验」。
@@ -1008,6 +1038,7 @@ export function makePrivateBundle(input) {
     config,
     baseSha256: expected,
     requireVersionChange: input.requireVersionChange ?? true,
+    iamConfigCarrier: input.iamConfigCarrier ?? 'patch',
   });
   const scan = scanReleaseFiles(built.files.map((file) => ({ path: file.path, body: file.body })), { publicOnly: false });
   if (scan.length > 0) fail('ARTIFACT_SENSITIVE', `private artifact failed the sensitive scan:\n- ${scan.join('\n- ')}`);
