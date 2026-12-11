@@ -536,13 +536,14 @@ test('the preparation CLI runs the approved closure and keeps Node outside the s
 
   // A signed closure whose offline manifest names an entry outside the
   // staging area is refused before anything is written.
-  const variantRun = (offlineBytes, manifestText) => {
+  const variantRun = (offlineBytes, manifestText, mutate = undefined) => {
     const wrapper = archive('platform-variant-' + sha256(offlineBytes).slice(0, 8), { 'runtime.tgz': offlineBytes });
     const nextPlatform = writeBundleTarball([{ path: 'release-payload.tgz', body: wrapper }]);
     const nextPayload = JSON.parse(JSON.stringify(payload));
     nextPayload.checked.runtime.assets.platform = { bytes: nextPlatform.length, name: 'platform.tgz', sha256: sha256(nextPlatform) };
     nextPayload.checked.runtime.offline = { ...nextPayload.checked.runtime.offline,
       bytes: offlineBytes.length, manifest_sha256: sha256(manifestText), sha256: sha256(offlineBytes) };
+    mutate?.(nextPayload);
     const nextEnvelope = { ...envelope, payload: nextPayload,
       signature: sign(null, Buffer.concat([Buffer.from('Coremail Forge closure v1\0'), Buffer.from(JSON.stringify(nextPayload))]), privateKey).toString('base64') };
     put(join(materials, 'platform.tgz'), nextPlatform);
@@ -555,6 +556,24 @@ test('the preparation CLI runs the approved closure and keeps Node outside the s
   assert.equal(traversal.status, 1, traversal.stdout);
   assert.equal(traversal.stderr.trim(), 'COREMAIL_PREPARATION_FAILED ARCHIVE_PATH_INVALID');
   assert.equal(existsSync(join(home, 'escape')), false);
+  // A signed closure whose offline manifest names a one-segment entry resolves
+  // the application directory to the staging area's parent. In companion mode
+  // the companion archive must not be expanded there, outside the cleanup.
+  const shallowManifest = JSON.stringify({ entry: 'cli.js' });
+  const companionMember = 'companion-payload.txt';
+  const companion = archive('companion-shallow', { [companionMember]: 'companion bytes' });
+  put(join(materials, 'companion.tgz'), companion);
+  put(join(materials, 'manifest.json'), JSON.stringify({ files: [...Object.keys(files), 'companion.tgz'].map((file) => ({ file })) }));
+  const shallow = variantRun(archive('offline-shallow', { 'offline-manifest.json': shallowManifest,
+    ['node_modules/coremail/' + managed]: program }), shallowManifest, (next) => {
+    next.checked.runtime.managed = { ...next.checked.runtime.managed, source: 'companion' };
+    // Keys stay in canonical order so the envelope hash matches the CLI's.
+    next.spec.components = { managed: { artifact: { bytes: companion.length, file: 'companion.tgz', sha256: sha256(companion) } }, node: next.spec.components.node };
+  });
+  assert.equal(shallow.status, 1, shallow.stdout);
+  assert.equal(shallow.stderr.trim(), 'COREMAIL_PREPARATION_FAILED RUNTIME_INVALID');
+  assert.equal(existsSync(join(home, companionMember)), false);
+  put(join(materials, 'manifest.json'), JSON.stringify({ files: Object.keys(files).map((file) => ({ file })) }));
   // The untampered approved closure is back in place for the remaining cases.
   put(join(materials, 'platform.tgz'), platform);
   put(join(materials, 'forge-closure.json'), JSON.stringify(envelope, null, 2));

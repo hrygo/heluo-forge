@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { isCoremailConnectTarget, parseWebTarget } from './navigation.mjs';
+import { isCoremailConnectTarget, parseRequestTarget, parseWebTarget } from './navigation.mjs';
 import { themeBackgroundColor } from './window-chrome.mjs';
 
 const TITLE = '连接企业邮箱';
@@ -109,8 +109,9 @@ export function createDesktopCoremailConnect(electron, options = {}) {
         return;
       }
       // The connect page is served by this machine. Keep it from reaching any
-      // other local service through a subresource or background request.
-      const parsed = parseWebTarget(requestUrl);
+      // other local service through a subresource, background request or
+      // WebSocket; a socket counts as the http(s) origin it upgrades from.
+      const parsed = parseRequestTarget(requestUrl);
       const local = parsed !== null && LOOPBACK.has(parsed.hostname);
       reply({ cancel: Boolean(local && parsed.origin !== expectedOrigin) });
     });

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { constants } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { locateCoremailTrust } from './lib/coremail-trust.mjs';
@@ -100,6 +100,12 @@ async function launchPreparation(materials, area, home, trust, closureSha256, si
   const manifest = runtimeFiles.find(({ path }) => path === 'offline-manifest.json');
   if (manifest?.sha256 !== runtime.offline.manifest_sha256) throw preparationFailure('RUNTIME_CHANGED', 'changed Coremail offline manifest');
   const application = dirname(dirname(memberPath(area, JSON.parse(manifest.content).entry)));
+  // Two levels up from a one-segment entry leave the staging area; the
+  // companion archive would then be written where the cleanup cannot reach.
+  const withinArea = relative(area, application);
+  if (withinArea === '..' || withinArea.startsWith('..' + sep) || isAbsolute(withinArea)) {
+    throw preparationFailure('RUNTIME_INVALID', 'invalid Coremail offline entry');
+  }
   const { managed } = runtime;
   if (managed?.path !== 'scripts/coremail-managed.js') throw preparationFailure('RUNTIME_INVALID', 'unsupported Coremail bootstrap');
   await expand(runtimeFiles, area, signal);

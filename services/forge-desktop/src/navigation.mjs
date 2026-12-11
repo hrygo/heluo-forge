@@ -12,6 +12,30 @@ export function parseWebTarget(target) {
   }
 }
 
+const SOCKET_SCHEMES = new Map([['ws:', 'http:'], ['wss:', 'https:']]);
+
+/**
+ * The origin a subresource request belongs to. A WebSocket carries the
+ * http(s) scheme it upgrades from, so `ws://127.0.0.1:30810` and
+ * `http://127.0.0.1:30810` are one origin; any other scheme has none.
+ */
+export function parseRequestTarget(target) {
+  if (typeof target !== 'string') return null;
+  let url;
+  try {
+    url = new URL(target);
+  } catch {
+    return null;
+  }
+  // Credentials never change the destination, and refusing to parse them
+  // would let a credentialed link slip past the local-service rule.
+  if (url.protocol === 'http:' || url.protocol === 'https:') {
+    return { hostname: url.hostname, origin: url.origin };
+  }
+  const scheme = SOCKET_SCHEMES.get(url.protocol);
+  return scheme === undefined ? null : { hostname: url.hostname, origin: `${scheme}//${url.host}` };
+}
+
 export function isLoopbackLiteral(url) {
   return url.hostname === '127.0.0.1' || url.hostname === '[::1]';
 }

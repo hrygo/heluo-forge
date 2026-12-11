@@ -72,6 +72,12 @@ test('the connection window keeps its own empty session and refuses what it does
   assert.deepEqual(decision('subFrame', 'GET', `${ORIGIN}/coremail/connect#${HASH}`), { cancel: true });
   assert.deepEqual(decision('xhr', 'GET', 'http://127.0.0.1:9999/other-service'), { cancel: true });
   assert.deepEqual(decision('xhr', 'GET', `${ORIGIN}/api/state`), { cancel: false });
+  assert.deepEqual(decision('websocket', 'GET', 'ws://127.0.0.1:9999/socket'), { cancel: true },
+    'a socket to another local service is refused');
+  assert.deepEqual(decision('websocket', 'GET', 'ws://svc:secret@127.0.0.1:9999/socket'), { cancel: true },
+    'embedded credentials do not hide a local destination');
+  assert.deepEqual(decision('websocket', 'GET', `${ORIGIN.replace('http', 'ws')}/socket`), { cancel: false });
+  assert.deepEqual(decision('websocket', 'GET', 'wss://mail.corp.example/socket'), { cancel: false });
 
   const { webContents } = window;
   const navigation = eventOf();
