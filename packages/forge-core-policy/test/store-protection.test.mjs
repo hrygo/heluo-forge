@@ -143,25 +143,32 @@ test('取票通道：CLI、node、npx、shell -c 都命中；whoami 与运行期
   assert.equal(judgeTokenInvocation(bash('H=$(which heluo-forge); "$H" auth token')).hit, false);
 });
 
-test('带前置会话选择的 CLI 和 Windows 启动器仍拦截取票并允许身份查询', () => {
+test('Windows 启动器仍拦截取票并允许身份查询', () => {
   const windowsCli = String.raw`"C:\Program Files\Heluo Forge\HELUO-FORGE.EXE"`;
   for (const command of [
-    'heluo-forge --session desktop auth token --json',
-    'heluo-forge --session "web" auth token',
-    'node bin/heluo-forge.mjs --session desktop auth token',
+    'node bin/heluo-forge.mjs auth token',
     'heluo-forge.exe auth token',
     `${windowsCli} auth token`,
-    `& ${windowsCli} --session desktop auth token --json`,
-    String.raw`.\hElUo-FoRgE.ExE --session web auth token`,
+    `& ${windowsCli} auth token --json`,
   ]) {
     assert.equal(judgeTokenInvocation(bash(command)).hit, true, command);
   }
   for (const command of [
-    'heluo-forge --session web auth whoami --json',
     `${windowsCli} auth whoami`,
-    `& ${windowsCli} --session desktop auth whoami --json`,
-    `echo ${windowsCli} --session desktop auth token --json`,
-    'other-heluo-forge.exe --session web auth token',
+    `& ${windowsCli} auth whoami --json`,
+    `echo ${windowsCli} auth token --json`,
+    'other-heluo-forge.exe auth token',
+  ]) {
+    assert.equal(judgeTokenInvocation(bash(command)).hit, false, command);
+  }
+});
+
+test('已退役的会话选项不按取票调用识别：入口在打开凭据库前返回 64', () => {
+  for (const command of [
+    'heluo-forge --session desktop auth token --json',
+    'heluo-forge --session web auth token',
+    'node bin/heluo-forge.mjs --session desktop auth token',
+    String.raw`.\hElUo-FoRgE.ExE --session web auth token`,
   ]) {
     assert.equal(judgeTokenInvocation(bash(command)).hit, false, command);
   }

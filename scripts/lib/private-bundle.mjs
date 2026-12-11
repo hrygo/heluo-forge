@@ -43,7 +43,7 @@ export const PRIVATE_SCHEMA = 'heluo-private-release/1';
 export const PRIVATE_METADATA_FILE = 'heluo-private-release.json';
 export const TOOL_NAME = 'heluo-forge-release-tools';
 export const TOOL_VERSION = '1.0.0';
-export const SUPPORTED_PLATFORMS = Object.freeze(['windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64']);
+export const SUPPORTED_PLATFORMS = Object.freeze(['windows-x64', 'linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64']);
 export const IAM_VALIDATOR_MODULES = Object.freeze(['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']);
 export const GITEE_VALIDATOR_MODULES = Object.freeze(['runtime-config.mjs', 'entry-form.mjs']);
 /**

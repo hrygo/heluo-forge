@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-006 |
 | 文档名称 | 品牌与外观详细设计 |
-| 版本 | V0.8.0 |
+| 版本 | V0.8.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -34,7 +34,7 @@
 **目标**
 
 - 一处配置换掉产品名、Logo 与主色，双端表现一致。
-- 侧栏品牌名、页面标题和 Web 安装名显示「小原 Work」。首页徽章、浏览器标签页与安装入口共用瓷白底产品主图标。
+- 侧栏品牌名和页面标题显示「小原 Work」。首页徽章与浏览器标签页图标共用瓷白底产品主图标。
 - 深浅色模式下对比度不下降，不影响可读性。
 - 品牌信息缺失时回退上游默认，不出现空 Logo 或空名称；品牌位声明缺失或注册冲突时保留宿主或上游回退，页面身份不受影响。
 
@@ -50,7 +50,7 @@
 |---|---|---|
 | REQ 统一入口与形态 | 支撑 | 用户看到企业品牌 |
 | 验收 A2 安装后可用 | 支撑 | 品牌缺失不影响启动 |
-| [品牌规范 §2](../../architecture/product-brand-and-employee-experience.md#2-命名与文案) | 支撑 | 员工从 Web 侧栏、页面标题、浏览器标签页和安装名识别「小原 Work」 |
+| [品牌规范 §2](../../architecture/product-brand-and-employee-experience.md#2-命名与文案) | 支撑 | 员工从侧栏品牌位、页面标题和图标识别「小原 Work」 |
 
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
 |---|---|---|---|
@@ -69,7 +69,7 @@
 | 形态 | 配置 bundle + Web 客户端插件：品牌 token、主题默认值、品牌位占位与页面身份 |
 | 运行位置 | Host 配置 + 客户端渲染（经 `ctx.slots`） |
 | 目标 DSH 与 SDK | 随目标版本 |
-| 使用的 seam 或服务 | `slots`（`sidebar.brand.mark`、`sidebar.brand.name`、`conversation.hero.brand.mark`、`conversation.hero.frame`）；页面 `<head>`（标题、图标链接、安装名 `meta`）；`ctx.provide('forge-brand')`（只读令牌，当前无宿主消费方） |
+| 使用的 seam 或服务 | `slots`（`sidebar.brand.mark`、`sidebar.brand.name`、`conversation.hero.brand.mark`、`conversation.hero.frame`）；页面 `<head>`（标题、图标链接）；`ctx.provide('forge-brand')`（只读令牌，当前无宿主消费方） |
 | 不修改的核心 | 组件结构、交互逻辑、安全提示组件、页面正文 |
 
 ## 5. 接口与配置
