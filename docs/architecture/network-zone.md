@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-008 |
 | 文档名称 | 安装期网络区域判定与消费机制 |
-| 版本 | V0.2.2 |
+| 版本 | V0.3.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -18,11 +18,11 @@
 
 > 编制依据：[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>) 给出的背景——同一个员工包投放到办公网与开发测试网，部分插件只在其中一个网络运行。实现依据为 2026-12-10 核对的员工安装器、统一构建、企业底座及下游插件代码。仓库锁定的宿主是 DSH `0.2.2-rc.5`，其依赖注入框架为 cordis `4.1.0`。底座对区域记录的发布已在锁定宿主的隔离 Profile 验证。底座与安装器的其他结果见[企业账号与模型组合包详细设计的验证记录](../design/plugins/forge-enterprise.md#实现与验证记录)，真实双网探测与三平台安装待验证。
 >
-> 关联文档：[公版插件、企业私有包与官方 DSH 集成方案](public-enterprise-bundle.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[DevOps 接入详细设计](../design/plugins/forge-devops.md)、[DOP 工作台插件详细设计](../design/plugins/forge-devops-workbench.md)、[桌面安装包与员工包制作方案](../plans/2026-11-19-desktop-bundle-packaging.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)。
+> 关联文档：[企业配置声明与读取机制](enterprise-config.md)、[企业配置端到端方案](enterprise-config-end-to-end.md)、[公版插件、企业私有包与官方 DSH 集成方案](public-enterprise-bundle.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[DevOps 接入详细设计](../design/plugins/forge-devops.md)、[DOP 工作台插件详细设计](../design/plugins/forge-devops-workbench.md)、[桌面安装包与员工包制作方案](../plans/2026-11-19-desktop-bundle-packaging.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)。
 
 ## 1. 结论
 
-员工终端安装后保持同一网络，办公网与开发测试网访问各自的 DOP 入口，因此网络区域只在安装时判定一次。本文确定这条链路的全部环节：员工包携带判定规则，随包扩展是否启用、适用哪个网络在构建输入里声明；员工安装器在安装任何插件之前确定区域，把结论写进 profile，不适用当前区域的扩展不装入；企业底座读取该记录，放进它面向下游的唯一对象 `forgeEnterpriseBase` 的 `network` 字段。插件不读文件，在入口里直接读这个字段。
+员工终端安装后保持同一网络，办公网与开发测试网访问各自的 DOP 入口，因此网络区域只在安装时判定一次。本文确定这条链路的全部环节：员工包的统一配置文件携带判定规则，随包扩展是否启用、适用哪个网络在构建输入里声明；员工安装器在安装任何插件之前确定区域，把结论写进 profile，不适用当前区域的扩展不装入；企业底座读取该记录，放进它面向下游的唯一对象 `forgeEnterpriseBase` 的 `network` 字段。插件不读文件，在入口里直接读这个字段。
 
 安装终态包括自动唯一确定、用户显式选择和阻断。区域结论由企业底座统一承载，是仅适用单一网络的随包扩展得以启用的先决条件。真实双网上的探测与三平台安装路径待验证。
 
@@ -42,7 +42,7 @@
 | 约束 | 事实与影响 |
 |---|---|
 | 两个网络、两个入口 | 办公网与开发测试网各有一个 DOP 入口，终端装完不换网络。适用性因此在安装期一次裁定，运行期不再判定 |
-| 安装器单文件自包含 | 员工安装器只依赖 Node 内置模块，不引用仓库内模块。判定规则与记录的解析在安装器和企业底座包各实现一份，文件名、`schema` 与校验规则相同，由安装器用例核对两侧一致 |
+| 安装器单文件自包含 | 员工安装器只依赖 Node 内置模块，不引用仓库内模块。统一配置文件的结构在构建脚本、桌面壳与安装器各声明一份，由契约用例核对三处一致；区域记录的解析在安装器和企业底座包各实现一份，文件名、`schema` 与校验规则相同，由安装器用例核对两侧一致 |
 | 宿主的服务机制 | 插件经 cordis（DSH 宿主的依赖注入框架）的 `ctx` 按名字取服务。Forge 扩展的装配门要求企业底座先登记 `forgeEnterpriseBase` 及其版本化同名服务，扩展才加载；底座交给下游的内容都在这个对象上（[DSH 插件高阶规范 §3.1](../engineering/dsh-plugin-conventions.md#31-p1-装载形态先定再谈结构)） |
 | 当前配置 | `desktop-extensions.json` 只启用技能管理器，没有扩展声明适用区域。两个入口的真实地址由制包方经发布环境的 Secrets 提供，不写入仓库 |
 
@@ -55,14 +55,14 @@
 | 载体 | 位置 | 写入方 | 读取方 |
 |---|---|---|---|
 | `desktop-extensions.json` | 仓库 `services/forge-desktop/`，是构建输入，不进包 | 工程配置 | 统一构建 |
-| `network-zones.json` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 安装器 |
+| `enterprise-config.json` 的 `install.networkZones` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 安装器 |
 | `employee-manifest.json` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 桌面壳盘点、安装器 |
 | `.heluo-network-zone.json` | profile 根（`<DSH_HOME>/profiles/<名>/`），权限 `0600` | 安装器 | 企业底座 |
 | `forgeEnterpriseBase.network` | 运行期对象字段，不落盘 | 企业底座 | DOP 插件、工作台和小原AI助手 |
 
 ```mermaid
 flowchart LR
-  secrets["发布输入：两个区域的 DOP 入口"] --> rules["network-zones.json"]
+  secrets["发布输入：两个区域的 DOP 入口"] --> rules["enterprise-config.json"]
   cfg["desktop-extensions.json"] --> manifest["employee-manifest.json"]
   rules --> installer["员工安装器：确定区域，裁剪扩展"]
   manifest --> installer
@@ -75,7 +75,7 @@ flowchart LR
 
 ### 4.2 安装期：确定区域
 
-员工安装器在任何插件安装动作开始之前确定区域。先按 `SHA256SUMS` 核对包内的 `network-zones.json`：摘要不符、读不出或内容不合规时以 `NETWORK_ZONE_RULES_INVALID` 阻断安装，`--dry-run` 只告警；包内没有该文件时不判定，其余与没有区域机制时一致，此时指定 `--network-zone` 同样被拒绝。规则可用时按下面的顺序取第一个有结论的来源：
+员工安装器在任何插件安装动作开始之前确定区域。包内的统一配置文件 `enterprise-config.json` 先按 `SHA256SUMS` 核对：读不出、摘要不符或不成形时整包不可信，以 `ENTERPRISE_CONFIG_INVALID` 阻断，`--dry-run` 同样阻断。文件可信后取其中的两个入口：入口不合规时以 `NETWORK_ZONE_RULES_INVALID` 阻断安装，`--dry-run` 只告警；包内没有该文件或没有入口时不判定，其余与没有区域机制时一致，此时指定 `--network-zone` 同样被拒绝。规则可用时按下面的顺序取第一个有结论的来源：
 
 1. **用户指定**：给了 `--network-zone <dev|office>` 时直接采用。
 2. **已有记录**：profile 里已有记录，两个入口与包内规则一致，且没有通过 `--network-zone` 指定别的区域时直接沿用，不再探测。
@@ -128,7 +128,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 安装器命令行和桌面壳首启选择页负责确定安装区域。企业底座读取并公布结论，各插件据此选择自身的连接配置。
 
-- **安装器**（`node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <名> [--network-zone <dev|office>] [--dry-run] [--json]`）：先按 `SHA256SUMS` 核对判定规则，再按 §4.2 确定区域。区域确定后读取清单各扩展条目的 `networkZones`，把不适用当前区域的扩展从本次写入中去掉，随后安装底座与研发套件、写入扩展，成功后写区域记录。包内有判定规则时，`--json` 的结果带 `networkZone` 字段；探测明细以 `http-200`、`http-<状态码>`、`timeout`、`dns`、`tcp`、`error` 等取值描述每个入口。
+- **安装器**（`node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <名> [--network-zone <dev|office>] [--dry-run] [--json]`）：先按 `SHA256SUMS` 核对统一配置文件并取其中的判定规则，再按 §4.2 确定区域。区域确定后读取清单各扩展条目的 `networkZones`，把不适用当前区域的扩展从本次写入中去掉，随后安装底座与研发套件、写入扩展，成功后写区域记录。包内有判定规则时，`--json` 的结果带 `networkZone` 字段；探测明细以 `http-200`、`http-<状态码>`、`timeout`、`dns`、`tcp`、`error` 等取值描述每个入口。
 - **桌面壳**：盘点员工包清单，把企业底座、研发套件与小原AI助手以外的条目对应的归档作为扩展交给安装器。安装器以 `NETWORK_ZONE_UNDETERMINED` 退出时，首启状态页显示「我在办公网」「我在开发测试网」两个选择和「重新自动检测」；用户选择后带 `--network-zone` 重跑安装器，不再探测。桌面壳只在执行安装器的启动路径上获得记录，不执行安装器的启动不补判。
 - **企业底座**：挂载时读取 profile 根的区域记录，放进 `forgeEnterpriseBase` 的 `network` 字段，不探测、不改写。改写记录文件后须重载 profile 才生效。
 - **`@heluo/forge-plugin-devops`**：自身配置合并后 `dopEndpoint` 仍没有值时，取 `network.entry`，调用 dop 时追加 `--api-endpoint <入口>`；配置或环境变量已给出地址时原样保留。底座公布或被撤回时重建读面。传入的入口是否被 dop 采用须核验 CLI 版本（[DevOps 接入详细设计 §5](../design/plugins/forge-devops.md#5-接口与配置)）。
@@ -140,25 +140,29 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 本节的示例共用同一个员工包：技能管理器双网通用，`office-tools` 只在办公网运行，`dev-tools` 只在开发测试网运行。后两个是为说明适用区域而假设的扩展。
 
-### 5.1 判定规则 `network-zones.json`
+### 5.1 判定规则：统一配置文件的 `install.networkZones`
+
+判定规则不是单独的文件，在员工包根的统一配置文件里；文件的整体约定见[企业配置声明与读取机制 §7.1](enterprise-config.md#71-统一配置文件)。
 
 | 项 | 约定 |
 |---|---|
-| 位置 | 员工包根，列入 `SHA256SUMS` |
+| 位置 | 员工包根 `enterprise-config.json` 的 `install.networkZones`；文件列入 `SHA256SUMS` |
 | 写入方 | 统一构建，取值来自发布输入 `HELUO_NETWORK_ZONE_DEV_DOP` 与 `HELUO_NETWORK_ZONE_OFFICE_DOP` |
 | 读取方 | 员工安装器 |
-| 结构 | `schema` 为 `heluo-network-zones/1`；`zones` 为 `dev` 与 `office` 各一项，`dop` 是该区域的 DOP 入口 |
+| 结构 | `networkZones` 下 `dev` 与 `office` 各一个字符串，是该区域的 DOP 入口 |
 | 入口格式 | http(s) origin：绝对的 http 或 https 地址，不带账号、路径、查询串与片段；两个入口互不相同 |
 | 构建失败 | 只给一个键、两个取值相同或取值不是 origin（`CONFIG_INVALID`） |
-| 不写文件 | 两个键都不给；此时任何扩展声明 `networkZones` 都使构建失败（§5.2） |
+| 不写条目 | 两个键都不给；文件照常写出，没有 `install` 段。此时任何扩展声明 `networkZones` 都使构建失败（§5.2） |
 
 ```json
 {
-  "schema": "heluo-network-zones/1",
-  "zones": [
-    { "id": "dev", "dop": "http://devops.corp.example" },
-    { "id": "office", "dop": "http://devopsbg.corp.example" }
-  ]
+  "schema": "heluo-enterprise-config/1",
+  "install": {
+    "networkZones": {
+      "dev": "http://devops.corp.example",
+      "office": "http://devopsbg.corp.example"
+    }
+  }
 }
 ```
 
@@ -224,7 +228,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 ### 5.4 底座对象 `forgeEnterpriseBase` 的 `network` 字段
 
-企业底座的 `heluo-enterprise-base` 行在装配时读取区域记录，放进 `forgeEnterpriseBase` 的 `network` 字段。`forgeEnterpriseBase` 是底座面向下游的唯一对象：装配门要的就是它，四个身份字段（`contractVersion`、`packageName`、`version`、`profile`）供下游核对底座是否就绪，`network` 是区域结论的唯一出口。
+企业底座的 `heluo-enterprise-base` 行在装配时读取区域记录，放进 `forgeEnterpriseBase` 的 `network` 字段。`forgeEnterpriseBase` 是底座面向下游的唯一对象：装配门要的就是它，四个身份字段（`contractVersion`、`packageName`、`version`、`profile`）供下游核对底座是否就绪，`network` 是区域结论的唯一出口。profile 里有统一配置文件时，对象上另有文件的每个命名空间；它们与区域判定无关，见[企业配置声明与读取机制 §7.2](enterprise-config.md#72-底座对象与读取次序)。
 
 | `network` 的字段 | 取值 | 含义 |
 |---|---|---|
@@ -276,7 +280,8 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 | 场景 | 行为 | 使用方应对 |
 |---|---|---|
-| 规则的摘要不符、读不出或内容不合规；包内没有规则却指定了 `--network-zone` | 以 `NETWORK_ZONE_RULES_INVALID` 阻断安装，`--dry-run` 只告警 | 重新取得完整未损坏的交付包；包内没有规则时去掉 `--network-zone` |
+| 统一配置文件读不出、摘要不符或不成形 | 以 `ENTERPRISE_CONFIG_INVALID` 阻断，不写 profile，`--dry-run` 同样阻断 | 重新取得完整的员工包；不要手工替换或修改该文件 |
+| 两个入口不合规；包内没有入口却指定了 `--network-zone` | 以 `NETWORK_ZONE_RULES_INVALID` 阻断安装，`--dry-run` 只告警 | 重新取得完整未损坏的交付包；包内没有入口时去掉 `--network-zone` |
 | 自动判定失败，非交互且未指定，或用户取消 | 以 `NETWORK_ZONE_UNDETERMINED` 退出，退出码 1；未安装任何插件，不写 profile | 确认所在网络后带 `--network-zone` 重跑，或联网后重试；桌面壳显示选择页 |
 | 区域记录写不出来 | 其余安装照常，给出告警，`--json` 回报 `zone: null` 与 `recorded: false` | 检查 profile 目录是否可写后重跑安装器 |
 | profile 里没有记录，或记录不可信 | 服务为 `zone: null`，`source` 为 `none` 或 `invalid` | 属完整性异常，不补默认地址；重跑安装器重新判定 |
@@ -288,15 +293,16 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 | 判据 | 复跑入口 |
 |---|---|
-| 规则只在摘要被 `SHA256SUMS` 佐证、且两个区域命名不同 origin 时才算数 | `tests/init-enterprise-plugin.test.mjs` |
+| 统一配置文件只在摘要被 `SHA256SUMS` 佐证时才算数，文件不可信时安装与演练都在写任何东西之前停止 | `tests/init-enterprise-plugin.test.mjs`、`tests/enterprise-config-file.test.mjs` |
+| 两个区域各命名一个不同的 origin 时规则才算数；文件可信但没有入口时不判定 | `tests/init-enterprise-plugin.test.mjs` |
 | 恰好一个入口应答 200 即取该区域，其余保持未判定 | 同上 |
 | 记录与规则一致时沿用不探测，规则变化后重新探测 | 同上 |
 | 安装失败不留记录；安装器与底座包声明同一份记录格式，安装器写出的记录底座原样读出 | 同上 |
 | 无法判定时在安装任何插件之前阻断，`--network-zone` 或交互选择可以兜底 | 同上 |
 | 声明的区域不含结论时，对应扩展不写入 | 同上 |
-| 两个键同时给出才写判定规则，只接受 origin；声明了区域而包内没有规则时构建失败，适用区域写入清单 | `tests/build-employee-package.test.mjs` |
+| 两个键同时给出才写判定规则，只接受 origin；声明了区域而包内没有规则时构建失败，适用区域写入清单 | `tests/build-employee-package.test.mjs`、`tests/env-contract.test.mjs` |
 | 四个桌面目标都暂存可选扩展 | `tests/stage-desktop-payload.test.mjs` |
-| 挂载时底座对象只含四个身份字段和 `network`，`network` 带当前区域的 `entry`；装配门不通过时不登记 | `packages/forge-enterprise-bundle/test/base.test.mjs` |
+| 挂载时底座对象带四个身份字段和 `network`，`network` 带当前区域的 `entry`；没有统一配置文件时对象只有这几项；装配门不通过时不登记 | `packages/forge-enterprise-bundle/test/base.test.mjs` |
 | 记录缺失、有效、不可信三种读取结果 | `packages/forge-enterprise-bundle/test/network.test.mjs` |
 | 已配置的地址原样保留，底座晚到时接上区域入口，撤回时回退 | `packages/forge-plugin-devops/test/config.test.mjs`、`packages/forge-plugin-devops/test/wiring.test.mjs`、`packages/forge-plugin-devops-workbench/test/network-zone.test.mjs` |
 | 安装器以 `NETWORK_ZONE_UNDETERMINED` 退出后，桌面壳提供选择并把选择转成 `--network-zone` | `services/forge-desktop/test/shell-first-run.test.mjs` |

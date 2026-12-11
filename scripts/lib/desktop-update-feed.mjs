@@ -40,9 +40,18 @@ export function desktopReceiptName(fileName) {
   return `${requireSafeName(fileName, 'fileName')}.receipt.json`;
 }
 
-/** Desktop installers (including encrypted Linux DEB) carry the same client-secret status as the employee ZIP. */
-export function desktopArtifactEmbedsClientSecret(_fileName, employeeClientSecretEmbedded) {
-  return Boolean(employeeClientSecretEmbedded);
+/**
+ * Whether an employee package or a desktop receipt says it carries a secret
+ * (CORP-DSH-ARCH-009 §7.3). `secretEmbedded` speaks for every delivered secret;
+ * a file written before it states the IAM client secret's alone.
+ */
+export function embedsSecret({ secretEmbedded, clientSecretEmbedded } = {}) {
+  return secretEmbedded ?? clientSecretEmbedded;
+}
+
+/** Desktop installers (including the Linux DEB, which keeps the encrypted files) carry the same secrets as the employee ZIP. */
+export function desktopArtifactEmbedsClientSecret(_fileName, employeeSecretEmbedded) {
+  return Boolean(employeeSecretEmbedded);
 }
 
 /** The desktop release artifacts, including the Windows update blockmap. */

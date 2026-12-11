@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
+import { RELEASE_SUPPORT_FILES } from '../scripts/lib/private-bundle.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { baseNameOf, sha256 } from '../scripts/lib/release-support.mjs';
 import { buildPublicRelease, createReleaseSource, releaseToolFiles } from '../scripts/build-public-release.mjs';
@@ -90,8 +91,9 @@ function licensedTree(t, { license = 'Apache-2.0', splitLayers = false, dropRow 
     put(tree.root, `${path}/README.md`, `# ${name} fixture\n`);
     put(tree.root, `${path}/src/index.mjs`, 'export const fixture = true;\n');
   }
-  for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']) {
-    put(tree.root, `packages/forge-core-iam/src/${name}`, readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url)));
+  // The validators and declarations the standalone maker loads have to exist in the source tree.
+  for (const path of RELEASE_SUPPORT_FILES) {
+    put(tree.root, path, readFileSync(join(TOOL_ROOT, path)));
   }
   // Split the internal rows, not the optional R&D suite. Placing the only IAM
   // row in the second declared layer makes the neutrality check span both.
@@ -140,13 +142,11 @@ function expectCode(fn, code) {
  * pattern into the source archive it is scanned from.
  */
 const TOOL_TOKEN = ['ghp', 'syntheticreleasefixturetoken1234'].join('_');
-const IAM_VALIDATOR_FILES = ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']
-  .map((name) => `packages/forge-core-iam/src/${name}`);
 const TOOL_TREE_FILES = [
   '.node-version',
   '.agents/skills/heluo-forge-release-bundle/SKILL.md',
   '.agents/skills/heluo-forge-release-bundle/references/sop.md',
-  ...IAM_VALIDATOR_FILES,
+  ...RELEASE_SUPPORT_FILES,
   'packages/forge-plugin-skills-manager/lib/nacos.js',
   'packages/forge-plugin-skills-manager/docs/packaging.md',
   'scripts/lib/nacos-release.mjs',
@@ -166,9 +166,10 @@ function toolTree(t, { omit } = {}) {
     if (path === omit) continue;
     const full = join(root, path);
     mkdirSync(dirname(full), { recursive: true });
-    // The IAM validator closure is byte-compared against the bundle, so a tool tree
-    // fixture must carry the real modules; every other file only needs to exist.
-    if (path === '.node-version' || path.startsWith('packages/forge-core-iam/src/')) writeFileSync(full, readFileSync(join(TOOL_ROOT, path)));
+    // The validator and declaration closure is byte-compared against the bundle and
+    // imported by the maker, so a tool tree fixture must carry the real files; every
+    // other file only needs to exist.
+    if (path === '.node-version' || RELEASE_SUPPORT_FILES.includes(path)) writeFileSync(full, readFileSync(join(TOOL_ROOT, path)));
     else writeFileSync(full, path.endsWith('.json') ? '{}\n' : '// fixture toolchain\n');
   }
   return root;
@@ -276,10 +277,10 @@ test('builds a configuration-neutral public release from a tagged checkout', (t)
     true,
     'the packager delivery builder must ship with the toolchain',
   );
-  for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']) {
-    const entry = tools.find((item) => item.path === `toolchain/packages/forge-core-iam/src/${name}`);
-    assert.ok(entry, `the standalone maker must include IAM validation dependency ${name}`);
-    assert.deepEqual(entry.content, readFileSync(join(TOOL_ROOT, 'packages/forge-core-iam/src', name)));
+  for (const path of RELEASE_SUPPORT_FILES) {
+    const entry = tools.find((item) => item.path === `toolchain/${path}`);
+    assert.ok(entry, `the standalone maker must include the validator or declaration ${path}`);
+    assert.deepEqual(entry.content, readFileSync(join(TOOL_ROOT, path)));
   }
   for (const path of [
     'packages/forge-plugin-skills-manager/lib/nacos.js', 'packages/forge-plugin-skills-manager/docs/packaging.md', 'scripts/lib/nacos-release.mjs',

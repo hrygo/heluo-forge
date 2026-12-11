@@ -6,19 +6,19 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-003 |
 | 文档名称 | DSH 插件高阶规范 |
-| 版本 | V0.3.0 |
+| 版本 | V0.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-10 |
-| 门禁 | 每个新插件准入时对照复核 |
+| 最后更新 | 2026-12-11 |
+| 门禁 | 每个新插件准入时对照复核；插件读取企业配置或改动配置来源时对照 P11 |
 
-> 编制依据：2026-11-06 核对 `packages/forge-core-iam` 的 `client.js`、`src/service.mjs` 与各轴模块、`model-gate.mjs`、`managed-models.mjs`、`README.md`、设计文档 §7.6/§13.1，以及 `test/client-structure.test.mjs`、`test/service-state-structure.test.mjs` 的守卫实现。规则由单一参照实现提炼，未在第二个插件上验证；未实机运行，也未执行远端 CI。
+> 编制依据：2026-11-06 核对 `packages/forge-core-iam` 的 `client.js`、`src/service.mjs` 与各轴模块、`model-gate.mjs`、`managed-models.mjs`、`README.md`、设计文档 §7.6/§13.1，以及 `test/client-structure.test.mjs`、`test/service-state-structure.test.mjs` 的守卫实现。规则由单一参照实现提炼，未在第二个插件上验证；未实机运行，也未执行远端 CI。2026-12-09 依据 [CI 环境变量与私有配置规范](env-and-private-config-conventions.md)增补复核清单第 11 项，2026-12-10 随[企业配置声明与读取机制](../architecture/enterprise-config.md)把该项的声明位置改为统一声明，2026-12-11 增补 P11 与复核清单第 12 项：依据 IAM 与企业底座在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上的实测，以及 cordis `4.1.0` 与 `dsh-app-boot` 的源码。P11 的宿主行为已实测，按它读取命名空间的第二个插件尚未接入。
 >
-> 关联文档：[工程开发与发布约定](<development-conventions.md>)、[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[文档总览](../README.md)、[项目协作规范](../../AGENTS.md)。
+> 关联文档：[工程开发与发布约定](<development-conventions.md>)、[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[文档总览](../README.md)、[项目协作规范](../../AGENTS.md)、[CI 环境变量与私有配置规范](env-and-private-config-conventions.md)。
 
 ## 1. 定位与效力
 
@@ -43,6 +43,7 @@
 | P8 | 安全边界不因"可禁用"而放宽 | 开关关闭时门禁仍生效；敏感值不进日志与视图 |
 | P9 | 每条要求都要有一条会失败的判据 | 守卫经变异验证会失败；判据不依赖行号 |
 | P10 | 插件详情页简洁且面向用户 | 随包独立提供中英文详情页，首行匹配本地化标题，不含内部实现、开发命令或越界链接 |
+| P11 | 企业配置经底座命名空间读取，覆盖层是原始行配置 | 用例按宿主的做法挂载插件，断言 schema 的默认值盖不掉文件里的取值；真实宿主上断言生效的取值 |
 
 ## 3. 逐条规范
 
@@ -192,6 +193,26 @@
 
 参照：`packages/forge-enterprise-bundle/docs/DETAIL.zh.md`、`packages/forge-enterprise-bundle/docs/DETAIL.md`、`packages/forge-enterprise-bundle/locale/zh.json`、`packages/forge-enterprise-bundle/locale/en.json`、`tests/plugin-display-metadata.test.mjs`。
 
+### 3.11 P11 企业配置经底座命名空间读取，覆盖层是原始行配置
+
+要求：
+
+- 插件的企业非密钥配置从 `forgeEnterpriseBase.<命名空间>` 读取。不读进程环境，不读统一配置文件，也不导入声明；文件在运行期只有 IAM 一个读取方，底座从它导出的子路径导入。
+- 插件自己有配置 schema 时，覆盖层用补丁层写下的原始行配置 `ctx.fiber.rawConfig`，**不用 `apply` 的入参**。宿主先用插件的 schema 校验行，再把填好了默认值的归一化结果交给 `apply`；拿它当覆盖层，文件里的取值会被逐个换成默认值。没有 fiber 的直接嵌入以入参为行配置。
+- 合并结果交给插件自己的校验器。底座只做结构校验，不对命名空间里的取值负责。
+- 底座对象上没有自己那一段，表示没有企业配置，按未配置状态处理，不回落到别的来源。
+- 「文件是必需的」必须可判定时，用插件自己的受校验配置字段表达（IAM 的 `configFrom`），不靠文件是否存在去猜。校验器带默认值的插件，文件缺失时会静默落到默认值。
+- 激活失败的原因写进错误的 `message`，不含取值。宿主对未激活的条目只报告 `message`，启动期间不输出插件的 `ctx.logger` 记录；必须在启动时让人看到的内容走 `message` 或控制台。
+- 后一层补丁给一个已有的行写 `config` 时整段替换。profile 级补丁覆盖这类行的字段时，须重述那个标记字段。
+- 宿主先单独校验行，行必须自己成立。员工包交付的行只写开关时，由命名空间提供的必填字段不能让这一行通不过 schema：小原的行只写 `enabled: true`，它的 schema 接受缺 `botName` 的行，合并后的配置在装配时由同一个校验器判定。profile 级补丁覆盖这类行的字段时，须重述开关。
+- 随员工包交付的密钥在用到它的那一刻经 `ctx.credentials` 按引用读取，不在启动时读入后沿用，也不在启动时写入凭据库。引用没有预置时以固定的原因码拒绝这次使用，不影响装配。
+
+反例：`apply(ctx, config)` 里写 `merge(base.iam ?? {}, config)`。看起来是行配置优先，实际是 schema 的默认值优先：文件里写的 `redirectPath` 被换回默认的 `/iam/callback`。离线用例把原始行直接传给 `apply` 时发现不了，真实宿主上才会出现。
+
+判据：`packages/forge-core-iam/test/enterprise-config.test.mjs` 按宿主的做法挂载插件（行经 schema 归一化后交给 `apply`，原始行挂在 fiber 上），断言文件的取值不被默认值盖掉；`tests/forge-enterprise-host.test.mjs` 在真实宿主上断言回调路由在文件写的路径上，并在文件缺失时断言拒绝加载与消息；`tests/enterprise-config-file.test.mjs` 断言运行期只有 IAM 一个读取方、底座从它的子路径导入。
+
+参照：`packages/forge-core-iam/src/enterprise-config-file.mjs`、`packages/forge-core-iam/src/index.mjs` 的 `rowConfigOf`；规则正文见[企业配置声明与读取机制 §7.2](../architecture/enterprise-config.md#72-底座对象与读取次序)。
+
 ## 4. 复核清单
 
 评审插件改动时按序核对，任一项为否即为不通过：
@@ -206,6 +227,8 @@
 8. 可禁用开关没有放宽门禁。
 9. 结构约束有会失败的守卫，未依赖行号。
 10. 插件中英文详情页独立随包、结构简洁面向用户，无内部实现描述、开发命令或越界链接。
+11. 接收发布配置键的插件在统一声明 `services/forge-desktop/enterprise-config.mjs` 的所属命名空间下登记键名，运行时没有从进程环境读取这些键，也不导入声明。
+12. 读取企业配置的插件从 `forgeEnterpriseBase.<命名空间>` 取值，覆盖层用原始行配置而不是 `apply` 的入参；激活失败的原因在 `message` 里，不含取值。
 
 ## 5. 待验证
 
@@ -213,6 +236,7 @@
 - P1 的锚点制度尚未在含大量内联样式的插件外验证。
 - P4 的注入模型依赖宿主提供可注入入口；未提供时需要写明替代判据。
 - P10 以企业底座（`@heluo/forge-enterprise-bundle`）详情页为参照；存量插件详情页完成收口后，可将禁止指向 `README.md` 与禁止包外越界链接补入 `tests/plugin-display-metadata.test.mjs` 自动守卫。
+- P11 的宿主行为由 IAM、企业底座与小原在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上实测；小原是第一个按它读取命名空间的插件，接入时逐条对照过。之后的插件接入时同样对照。
 
 ## 6. 关联文档
 
@@ -222,3 +246,5 @@
 - [IAM 包入口说明](../../packages/forge-core-iam/README.md)：参照实现的当前边界与未验证项。
 - [企业底座中文详情页](../../packages/forge-enterprise-bundle/docs/DETAIL.zh.md) / [英文详情页](../../packages/forge-enterprise-bundle/docs/DETAIL.md)：P10 面向用户详情页的参照样例。
 - [插件展示元数据守卫](../../tests/plugin-display-metadata.test.mjs)：`locale` 标题与详情页随包校验。
+- [CI 环境变量与私有配置规范](env-and-private-config-conventions.md)：发布配置键的声明、出包入口与守卫。
+- [企业配置声明与读取机制](../architecture/enterprise-config.md)：统一配置文件的结构、底座对象上的命名空间与读取次序（P11）。

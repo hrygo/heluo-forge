@@ -15,7 +15,7 @@ import { SITE_PACKAGE_SCHEMA } from './build-site-package.mjs';
 import { declaredPluginTarballs, downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, readEmployeeZip } from './extract-plugin-assets.mjs';
 import {
   CHANNEL_RE, DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, SITE_INSTALLER_ROLES,
-  desktopArtifactEmbedsClientSecret, desktopReceiptName, installerName, planSite, siteArchiveName, versionOfTag,
+  desktopArtifactEmbedsClientSecret, desktopReceiptName, embedsSecret, installerName, planSite, siteArchiveName, versionOfTag,
 } from './lib/desktop-update-feed.mjs';
 import { GITHUB_API, MANAGED_TARBALL, managedTarballName } from './upload-draft-release.mjs';
 
@@ -42,7 +42,10 @@ function employeeManifest(archive, { tag, version, commit }) {
     fail('PACKAGE_INCOMPLETE', `the employee ZIP must carry one ${EMPLOYEE_MANIFEST_FILE}`);
   }
   const manifest = readJson(manifests[0].content, EMPLOYEE_MANIFEST_FILE, 'PACKAGE_INCOMPLETE');
-  if (manifest?.tag !== tag || manifest.version !== version || typeof manifest.clientSecretEmbedded !== 'boolean') {
+  // `clientSecretEmbedded` speaks for the IAM client secret, `secretEmbedded` for
+  // every delivered secret; a package built before the second states the first alone.
+  if (manifest?.tag !== tag || manifest.version !== version
+    || typeof manifest.clientSecretEmbedded !== 'boolean' || typeof embedsSecret(manifest) !== 'boolean') {
     fail('PACKAGE_INCOMPLETE', 'the employee manifest has an invalid tag, version or site eligibility');
   }
   if (manifest.source?.commit !== commit) {
@@ -233,7 +236,9 @@ export async function verifyDraftRelease(input) {
     const receiptAsset = assets.require(desktopReceiptName(file.name));
     const receipt = await readAssetReceipt(input, receiptAsset);
     if (receipt?.schema !== DESKTOP_RECEIPT_SCHEMA
-      || receipt.clientSecretEmbedded !== desktopArtifactEmbedsClientSecret(file.name, manifest.clientSecretEmbedded)
+      || typeof receipt.clientSecretEmbedded !== 'boolean' || typeof embedsSecret(receipt) !== 'boolean'
+      || embedsSecret(receipt) !== desktopArtifactEmbedsClientSecret(file.name, embedsSecret(manifest))
+      || receipt.clientSecretEmbedded !== manifest.clientSecretEmbedded
       || !matchesEmployeeSource(receipt.employeeSource, input.sourceReceipt)
       || !matchesMetadata(file, receipt.fileName, receipt.bytes, receipt.sha256)) {
       fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the installer and employee source`);

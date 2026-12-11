@@ -548,10 +548,11 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
   const shellLog = log ?? recordingLog();
   // `assets` reuses a package that already exists (typically one a first run consumed).
   const pkg = assets === undefined ? employeePackage(join(root, 'assets'), { version }) : { directory: assets, consumeSecret() {} };
+  // The sign-in toolbar's name travels in the packaged enterprise configuration file.
   if (iamDisplayName !== undefined) {
-    const content = JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName });
-    writeFileSync(join(pkg.directory, 'desktop-presentation.json'), content);
-    appendFileSync(join(pkg.directory, 'SHA256SUMS'), `${sha256Of(content)}  desktop-presentation.json\n`);
+    const content = `${JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { desktop: { presentation: { iamDisplayName } } } })}\n`;
+    writeFileSync(join(pkg.directory, 'enterprise-config.json'), content);
+    appendFileSync(join(pkg.directory, 'SHA256SUMS'), `${sha256Of(content)}  enterprise-config.json\n`);
   }
   const processes = [];
   const installs = [];

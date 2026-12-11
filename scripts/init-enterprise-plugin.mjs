@@ -108,6 +108,20 @@ const EMBEDDED_DELIVERY_KEY_MATERIAL = Buffer.from(
   '68656c756f2d666f7267652d636c69656e742d7365637265742d64656c69766572792d7632',
   'hex',
 );
+/**
+ * 员工包根目录的密钥清单（CORP-DSH-ARCH-009 §7.3）：包里每个密钥一条，IAM 客户端密钥的
+ * 绑定字段也在这里。清单与密钥文件都在 `secrets/` 下；本脚本随包单独交付，结构与文件名
+ * 在这里声明，构建脚本、桌面壳与站点构建各有一份，由仓库的契约用例核对一致。
+ */
+export const SECRETS_DIRECTORY = 'secrets';
+export const SECRETS_DELIVERY_FILE = 'secrets-delivery.json';
+export const SECRETS_DELIVERY_SCHEMA = 'heluo-secrets-delivery/1';
+/** 清单里哪一条是 IAM 客户端密钥：按所属扩展包识别。 */
+export const IAM_SECRET_PLUGIN = '@heluo/forge-core-iam';
+const DELIVERY_SECRET_FILE = /^[a-z0-9][a-z0-9.-]*\.txt$/u;
+const DELIVERY_SECRET_REF = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+const DELIVERY_SECRET_PLUGIN = /^@heluo\/forge-[a-z][a-z0-9-]*$/u;
+const DELIVERY_SECRET_MAX_BYTES = 64 * 1024;
 /** Discovery 文档的超时：企业内网 IAM 通常很快，超过 20 秒视为不可达。 */
 export const DISCOVERY_TIMEOUT_MS = 20_000;
 /** 预置客户端密钥的子进程超时；写本机凭据库只是本地操作。 */
@@ -718,6 +732,157 @@ async function ensurePnpm({ exec, env, platform, lines }) {
   );
 }
 
+/** 清单一条的结构；不成形时返回原因，否则返回规范化后的那一条。 */
+function parseDeliverySecretEntry(raw) {
+  if (!isPlainObject(raw)) return { reason: 'invalid' };
+  const { plugin, namespace, ref, file, cipher, sha256, bytes, binding } = raw;
+  if (typeof plugin !== 'string' || !DELIVERY_SECRET_PLUGIN.test(plugin)) return { reason: 'invalid' };
+  if (typeof namespace !== 'string' || !/^[a-z][A-Za-z0-9]*$/u.test(namespace)) return { reason: 'invalid' };
+  const iam = plugin === IAM_SECRET_PLUGIN;
+  if (typeof ref !== 'string' || !(iam ? /^[a-z][a-z0-9-]*$/u : DELIVERY_SECRET_REF).test(ref)) return { reason: 'invalid' };
+  if (iam && namespace !== 'iam') return { reason: 'invalid' };
+  if (typeof file !== 'string' || !DELIVERY_SECRET_FILE.test(file) || basename(file) !== file) return { reason: 'invalid' };
+  if (cipher !== CLIENT_SECRET_CIPHER) return { reason: 'invalid' };
+  if (!SHA256.test(String(sha256 ?? '')) || !Number.isSafeInteger(bytes) || bytes <= 0) return { reason: 'invalid' };
+  if (!iam) return binding === undefined ? { entry: { plugin, namespace, ref, file, cipher, sha256, bytes } } : { reason: 'invalid' };
+  if (!isPlainObject(binding)) return { reason: 'invalid' };
+  const { discoveryUrl, issuer, clientId, clientAuthMethod, previousIssuers } = binding;
+  if (typeof clientId !== 'string' || clientId === '') return { reason: 'invalid' };
+  if (!['client_secret_basic', 'client_secret_post'].includes(clientAuthMethod)) return { reason: 'invalid' };
+  if (typeof discoveryUrl !== 'string' && typeof issuer !== 'string') return { reason: 'invalid' };
+  // 换 IAM 环境时，同一 ref 在旧交付里可能绑定过别的 issuer；制包人知道旧值，就写进绑定字段。
+  if (previousIssuers !== undefined && !(Array.isArray(previousIssuers) && previousIssuers.every((entry) => {
+    if (typeof entry !== 'string' || !canParseUrl(entry)) return false;
+    const parsed = new URL(entry);
+    return ['https:', 'http:'].includes(parsed.protocol) && parsed.username === '' && parsed.password === '';
+  }))) return { reason: 'invalid' };
+  return {
+    entry: {
+      plugin, namespace, ref, file, cipher, sha256, bytes,
+      binding: { discoveryUrl: discoveryUrl ?? null, issuer: issuer ?? null, clientId, clientAuthMethod, clientSecretRef: ref, previousIssuers: previousIssuers ?? [] },
+    },
+  };
+}
+
+/**
+ * 员工包里的密钥清单，只核对不解读（CORP-DSH-ARCH-009 §7.3）：先按包内 `SHA256SUMS`
+ * 核对清单本身，`secrets/` 里只能有清单与清单列出的文件，每个密钥文件的长度与摘要同
+ * 清单一致。出包后的各道检查只要这一步：它们由此得知包里有哪些密钥，不持有任何取值。
+ * 包里没有 `secrets/` 时返回 null（旧版交付，或不带密钥）；清单不可信或不成形时返回
+ * `{ reason }`；可信时返回 `{ entries }`，每条的 `bytes` 是密文。密钥文件已被预置步骤
+ * 删除时，那一条的 `path` 与 `bytes` 为 null：重跑安装不因此拒绝。
+ */
+export function listSecretsDelivery(packageRoot) {
+  if (typeof packageRoot !== 'string' || packageRoot === '') return null;
+  const root = resolve(packageRoot);
+  const directory = join(root, SECRETS_DIRECTORY);
+  let info;
+  try {
+    info = lstatSync(directory);
+  } catch (error) {
+    return error?.code === 'ENOENT' ? null : { reason: 'unreadable' };
+  }
+  if (!info.isDirectory()) return { reason: 'not-a-directory' };
+  const relative = `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`;
+  const manifestPath = join(directory, SECRETS_DELIVERY_FILE);
+  let manifest;
+  try {
+    const stat = lstatSync(manifestPath);
+    if (!stat.isFile()) return { reason: 'not-regular-file' };
+    if (stat.size > DELIVERY_SECRET_MAX_BYTES) return { reason: 'too-large' };
+    manifest = readFileSync(manifestPath);
+    if (manifest.length !== stat.size) return { reason: 'unreadable' };
+  } catch (error) {
+    return error?.code === 'ENOENT' ? { reason: 'manifest-missing' } : { reason: 'unreadable' };
+  }
+  let sums;
+  try {
+    sums = readFileSync(join(root, 'SHA256SUMS'), 'utf8').split(/\r?\n/u);
+  } catch (error) {
+    return error?.code === 'ENOENT' ? { reason: 'sums-missing' } : { reason: 'unreadable' };
+  }
+  if (!sums.includes(`${createHash('sha256').update(manifest).digest('hex')}  ${relative}`)) return { reason: 'digest-mismatch' };
+  let raw;
+  try {
+    raw = JSON.parse(manifest.toString('utf8'));
+  } catch {
+    return { reason: 'invalid' };
+  }
+  if (!isPlainObject(raw) || raw.schema !== SECRETS_DELIVERY_SCHEMA || !Array.isArray(raw.secrets)
+    || raw.secrets.length === 0 || raw.secrets.length > 64) return { reason: 'invalid' };
+  const entries = [];
+  const refs = new Set();
+  const files = new Set();
+  for (const item of raw.secrets) {
+    const parsed = parseDeliverySecretEntry(item);
+    if (parsed.entry === undefined) return parsed;
+    if (refs.has(parsed.entry.ref) || files.has(parsed.entry.file)) return { reason: 'invalid' };
+    if (parsed.entry.plugin === IAM_SECRET_PLUGIN && entries.some((entry) => entry.plugin === IAM_SECRET_PLUGIN)) return { reason: 'invalid' };
+    refs.add(parsed.entry.ref);
+    files.add(parsed.entry.file);
+    entries.push(parsed.entry);
+  }
+  // `secrets/` 里只有清单与清单列出的文件：多出来的文件不随包交付，也不可信任。
+  let present;
+  try {
+    present = readdirSync(directory);
+  } catch {
+    return { reason: 'unreadable' };
+  }
+  files.add(SECRETS_DELIVERY_FILE);
+  if (present.some((name) => !files.has(name))) return { reason: 'unlisted-file' };
+  for (const entry of entries) {
+    const path = join(directory, entry.file);
+    let bytes;
+    try {
+      const stat = lstatSync(path);
+      if (!stat.isFile()) return { reason: 'not-regular-file' };
+      bytes = readFileSync(path);
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        entry.path = null;
+        entry.bytes = null;
+        continue;
+      }
+      return { reason: 'unreadable' };
+    }
+    if (bytes.length !== entry.bytes || createHash('sha256').update(bytes).digest('hex') !== entry.sha256) return { reason: 'file-mismatch' };
+    entry.path = path;
+    entry.bytes = bytes;
+  }
+  return { entries };
+}
+
+/**
+ * 在 `listSecretsDelivery` 之上逐条解密：安装器把密钥写进凭据库之前用这一步，取值只在
+ * 内存里。清单不可信时原样返回它的原因；文件不是能解开的信封时原因是 `decrypt-failed`。
+ */
+export function readSecretsDelivery(packageRoot) {
+  const listed = listSecretsDelivery(packageRoot);
+  if (listed === null || listed.entries === undefined) return listed;
+  for (const entry of listed.entries) {
+    if (entry.path === null) continue;
+    try {
+      entry.bytes = decryptDeliverySecret(entry.bytes, entry);
+    } catch (error) {
+      if (error instanceof InitError) return { reason: 'decrypt-failed' };
+      throw error;
+    }
+  }
+  return listed;
+}
+
+/** 这份字节是不是一个密钥信封：只看外形，不解密，也不需要密钥材料。 */
+export function isDeliverySecretEnvelope(bytes) {
+  let envelope;
+  try {
+    envelope = JSON.parse(Buffer.isBuffer(bytes) ? bytes.toString('utf8') : String(bytes));
+  } catch {
+    return false;
+  }
+  return hasSecretEnvelopeShape(envelope);
+}
+
 /**
  * 读取并核验私版交付目录：sidecar schema、包名、secret 标记、tgz 文件名/大小/摘要。
  *
@@ -774,7 +939,37 @@ export function readPrivateRelease(directory) {
       || !['nacos.serverUrl', 'nacos.namespaceId', 'nacos.username', 'nacos.password'].every(key => config.keys.includes(key))))) {
     throw new InitError('SECRET_EMBEDDED', 'init: sidecar 的内嵌凭据声明不受支持，拒绝安装', '核对 Nacos 专用只读密码声明与 IAM 客户端密钥绑定文件，重新取得完整交付目录。');
   }
-  const secret = hasClientSecret ? readEmbeddedClientSecret(dir) : null;
+  // 密钥有两个来源。员工包带密钥清单时（CORP-DSH-ARCH-009 §7.3），清单是唯一的来源：
+  // IAM 客户端密钥那一条连同它的绑定字段都在里面，其余各条按引用写入凭据库。
+  // 没有清单的旧交付只可能带 IAM 客户端密钥，按它的绑定文件处理。
+  const delivery = readSecretsDelivery(dirname(dir));
+  if (delivery !== null && delivery.entries === undefined) {
+    throw new InitError(
+      'SECRETS_DELIVERY_INVALID',
+      `init: 员工包的密钥清单不可信（${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}：${delivery.reason}）`,
+      '重新取得完整的交付包；不要手工替换密钥文件或修改密钥清单。',
+      { reason: delivery.reason },
+    );
+  }
+  let secret = null;
+  let credentials = [];
+  if (delivery !== null) {
+    const iam = delivery.entries.find((entry) => entry.plugin === IAM_SECRET_PLUGIN) ?? null;
+    if (hasClientSecret !== (iam !== null)) {
+      throw new InitError('SECRET_EMBEDDED', 'init: sidecar 的内嵌凭据声明与密钥清单不一致，拒绝安装', '核对私版包的自述与员工包的密钥清单，重新取得完整交付包。');
+    }
+    if (iam !== null) {
+      secret = {
+        binding: { schema: SECRETS_DELIVERY_SCHEMA, cipher: iam.cipher, file: iam.file, sha256: iam.sha256, ...iam.binding },
+        path: iam.path,
+        bytes: iam.bytes,
+        encrypted: true,
+      };
+    }
+    credentials = delivery.entries.filter((entry) => entry.plugin !== IAM_SECRET_PLUGIN);
+  } else if (hasClientSecret) {
+    secret = readEmbeddedClientSecret(dir);
+  }
   const tarball = metadata?.tarball;
   if (typeof tarball?.name !== 'string' || tarball.name === '' || tarball.name !== tarball.name.split(/[\\/]/u).pop()) {
     throw new InitError('SIDECAR_INVALID', 'init: sidecar 的 tarball.name 不是简单文件名', '拒绝可能越界的路径；重新取得完整私版交付目录。');
@@ -797,7 +992,7 @@ export function readPrivateRelease(directory) {
   if (digest !== tarball.sha256) {
     throw new InitError('SIDECAR_DIGEST_MISMATCH', `init: ${tarball.name} 摘要与 sidecar 记录不一致`, '重新取得未损坏的制品；sidecar 自证不符时不得继续。');
   }
-  return { dir, metadataPath, metadata, version, tarballName: tarball.name, tarballPath, sha256: digest, bytes, secret };
+  return { dir, metadataPath, metadata, version, tarballName: tarball.name, tarballPath, sha256: digest, bytes, secret, credentials };
 }
 
 /**
@@ -873,26 +1068,23 @@ export function readEngineeringBundle(directory) {
  * @returns {{binding: object, path: string|null, bytes: Buffer|null}}
  */
 function clientSecretBindingAad(binding) {
-  const endpoint = typeof binding?.issuer === 'string' && binding.issuer !== ''
-    ? binding.issuer
-    : String(binding?.discoveryUrl ?? '');
   return Buffer.from(JSON.stringify([
     CLIENT_SECRET_ENCRYPTED_SCHEMA,
     binding?.clientId ?? '',
     binding?.clientAuthMethod ?? '',
     binding?.clientSecretRef ?? '',
-    endpoint,
+    secretEndpoint(binding),
   ]), 'utf8');
 }
 
-export function encryptClientSecretEnvelope(plaintextBytes, binding) {
+function sealEnvelope(plaintextBytes, aad) {
   const input = Buffer.isBuffer(plaintextBytes) ? plaintextBytes : Buffer.from(String(plaintextBytes), 'utf8');
   if (input.length === 0) throw new Error('client secret must not be empty');
   const salt = randomBytes(16);
   const iv = randomBytes(12);
   const key = Buffer.from(hkdfSync('sha256', EMBEDDED_DELIVERY_KEY_MATERIAL, salt, CLIENT_SECRET_ENCRYPTED_SCHEMA, 32));
   const cipher = createCipheriv(CLIENT_SECRET_CIPHER, key, iv);
-  cipher.setAAD(clientSecretBindingAad(binding));
+  cipher.setAAD(aad);
   const ciphertext = Buffer.concat([cipher.update(input), cipher.final()]);
   const tag = cipher.getAuthTag();
   return Buffer.from(`${JSON.stringify({
@@ -905,28 +1097,32 @@ export function encryptClientSecretEnvelope(plaintextBytes, binding) {
   })}\n`, 'utf8');
 }
 
-export function decryptClientSecretEnvelope(envelopeBytes, binding) {
+/** 密钥信封的外形：版本、加密方式与四个定长的十六进制或 base64 字段，不涉及取值。 */
+function hasSecretEnvelopeShape(envelope) {
+  return isPlainObject(envelope)
+    && envelope.v === CLIENT_SECRET_ENVELOPE_VERSION
+    && envelope.alg === CLIENT_SECRET_CIPHER
+    && typeof envelope.salt === 'string' && /^[0-9a-f]{32}$/u.test(envelope.salt)
+    && typeof envelope.iv === 'string' && /^[0-9a-f]{24}$/u.test(envelope.iv)
+    && typeof envelope.tag === 'string' && /^[0-9a-f]{32}$/u.test(envelope.tag)
+    && typeof envelope.ciphertext === 'string' && envelope.ciphertext !== '';
+}
+
+function openEnvelope(envelopeBytes, aad, { malformed, shapeless, tampered, tamperedNext }) {
   let envelope;
   try {
     envelope = JSON.parse(Buffer.isBuffer(envelopeBytes) ? envelopeBytes.toString('utf8') : String(envelopeBytes));
   } catch {
     throw new InitError(
       'SECRET_BUNDLE_DECRYPT_FAILED',
-      'init: 加密的客户端密钥文件不是合法 JSON 信封',
+      `init: ${malformed}`,
       '制品在传输中被改动或损坏；重新取得交付目录，不要手工修改密钥文件。',
     );
   }
-  if (
-    envelope?.v !== CLIENT_SECRET_ENVELOPE_VERSION
-    || envelope?.alg !== CLIENT_SECRET_CIPHER
-    || typeof envelope?.salt !== 'string' || !/^[0-9a-f]{32}$/u.test(envelope.salt)
-    || typeof envelope?.iv !== 'string' || !/^[0-9a-f]{24}$/u.test(envelope.iv)
-    || typeof envelope?.tag !== 'string' || !/^[0-9a-f]{32}$/u.test(envelope.tag)
-    || typeof envelope?.ciphertext !== 'string' || envelope.ciphertext === ''
-  ) {
+  if (!hasSecretEnvelopeShape(envelope)) {
     throw new InitError(
       'SECRET_BUNDLE_DECRYPT_FAILED',
-      'init: 加密的客户端密钥信封格式不受支持或字段损坏',
+      `init: ${shapeless}`,
       '重新取得完整私版交付目录；不要手工修改或降级密钥文件。',
     );
   }
@@ -938,7 +1134,7 @@ export function decryptClientSecretEnvelope(envelopeBytes, binding) {
     if (ciphertext.length === 0) throw new Error('empty ciphertext');
     const key = Buffer.from(hkdfSync('sha256', EMBEDDED_DELIVERY_KEY_MATERIAL, salt, CLIENT_SECRET_ENCRYPTED_SCHEMA, 32));
     const decipher = createDecipheriv(CLIENT_SECRET_CIPHER, key, iv);
-    decipher.setAAD(clientSecretBindingAad(binding));
+    decipher.setAAD(aad);
     decipher.setAuthTag(tag);
     const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     if (plaintext.length === 0) throw new Error('empty plaintext');
@@ -946,10 +1142,55 @@ export function decryptClientSecretEnvelope(envelopeBytes, binding) {
   } catch {
     throw new InitError(
       'SECRET_BUNDLE_DECRYPT_FAILED',
-      'init: 加密的客户端密钥解密校验失败（密文或绑定信息被篡改）',
-      '重新取得完整私版交付目录；不要手工替换密钥文件或修改 client-secret.json。',
+      `init: ${tampered}`,
+      tamperedNext,
     );
   }
+}
+
+export function encryptClientSecretEnvelope(plaintextBytes, binding) {
+  return sealEnvelope(plaintextBytes, clientSecretBindingAad(binding));
+}
+
+export function decryptClientSecretEnvelope(envelopeBytes, binding) {
+  return openEnvelope(envelopeBytes, clientSecretBindingAad(binding), {
+    malformed: '加密的客户端密钥文件不是合法 JSON 信封',
+    shapeless: '加密的客户端密钥信封格式不受支持或字段损坏',
+    tampered: '加密的客户端密钥解密校验失败（密文或绑定信息被篡改）',
+    tamperedNext: '重新取得完整私版交付目录；不要手工替换密钥文件或修改 client-secret.json。',
+  });
+}
+
+/** 绑定里的端点：显式 issuer 优先，否则是 Discovery 地址。 */
+function secretEndpoint(binding) {
+  return typeof binding?.issuer === 'string' && binding.issuer !== ''
+    ? binding.issuer
+    : String(binding?.discoveryUrl ?? '');
+}
+
+/**
+ * 密钥清单一条的附加认证数据：清单的 schema、扩展包名与引用名；IAM 客户端密钥另绑定
+ * 客户端与端点。一个密钥文件因此只能用在清单为它写的那一条上。
+ */
+function deliverySecretAad(entry) {
+  const aad = [SECRETS_DELIVERY_SCHEMA, entry.plugin, entry.ref];
+  if (entry.plugin === IAM_SECRET_PLUGIN) {
+    aad.push(entry.binding?.clientId ?? '', entry.binding?.clientAuthMethod ?? '', secretEndpoint(entry.binding));
+  }
+  return Buffer.from(JSON.stringify(aad), 'utf8');
+}
+
+export function encryptDeliverySecret(plaintextBytes, entry) {
+  return sealEnvelope(plaintextBytes, deliverySecretAad(entry));
+}
+
+export function decryptDeliverySecret(envelopeBytes, entry) {
+  return openEnvelope(envelopeBytes, deliverySecretAad(entry), {
+    malformed: '加密的密钥文件不是合法 JSON 信封',
+    shapeless: '加密的密钥信封格式不受支持或字段损坏',
+    tampered: '加密的密钥解密校验失败（密文、密钥清单或绑定信息被篡改）',
+    tamperedNext: '重新取得完整交付目录；不要手工替换密钥文件或修改密钥清单。',
+  });
 }
 
 export function readEmbeddedClientSecret(dir) {
@@ -1276,7 +1517,11 @@ async function rebindClientSecret({ scriptExec, cli, store, secret, issuer, line
  * @param {{scriptExec?: Function, exec?: Function, profile: object, release: object, lines: string[], fetchImpl?: Function, storeDirectory?: string, onCredentialWrite?: () => void, issuer?: Promise<string>}} input
  * @returns {Promise<{status: 'provisioned'|'already-removed'|'absent'}>}
  */
-export async function provisionClientSecret({ scriptExec, exec, profile, release, lines, fetchImpl = fetch, storeDirectory, onCredentialWrite, retainSecretSource = false, issuer: pendingIssuer }) {
+/**
+ * 预置命令共用的三样：执行器、已安装插件自带的 CLI、预检过的凭据库目录。
+ * 每一条密钥都经同一个 CLI 写入，所以目录只预检一次。
+ */
+async function provisionTarget({ scriptExec, exec, profile, storeDirectory, lines }) {
   if (scriptExec !== undefined && typeof scriptExec !== 'function') {
     throw new InitError(
       'BAD_ARGUMENT',
@@ -1285,13 +1530,6 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
     );
   }
   const runScript = scriptExec ?? ((args, options) => exec(process.execPath, args, options));
-  const secret = release.secret;
-  if (secret === null) return { status: 'absent' };
-  if (secret.path === null) {
-    lines.push('IAM 客户端密钥：交付目录内已无密钥文件，跳过预置（视为已预置；若登录报 IAM_CLIENT_AUTH_UNVERIFIED，请管理员重新下发密钥）。');
-    return { status: 'already-removed' };
-  }
-  const issuer = pendingIssuer == null ? await resolveSecretIssuer(secret.binding, fetchImpl) : await pendingIssuer;
   const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   if (!existsSync(cli)) {
     throw new InitError(
@@ -1314,6 +1552,18 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
       '检查该目录的所有者与权限；不要用 sudo 运行本脚本——sudo 会把记录写进 root 家目录，员工登录时读不到。修复后重跑本脚本。',
     );
   }
+  return { runScript, cli, store };
+}
+
+async function provisionIamClientSecret({ scriptExec, exec, profile, release, lines, fetchImpl = fetch, storeDirectory, onCredentialWrite, retainSecretSource = false, issuer: pendingIssuer }) {
+  const secret = release.secret;
+  if (secret === null) return { status: 'absent' };
+  if (secret.path === null) {
+    lines.push('IAM 客户端密钥：交付目录内已无密钥文件，跳过预置（视为已预置；若登录报 IAM_CLIENT_AUTH_UNVERIFIED，请管理员重新下发密钥）。');
+    return { status: 'already-removed' };
+  }
+  const issuer = pendingIssuer == null ? await resolveSecretIssuer(secret.binding, fetchImpl) : await pendingIssuer;
+  const { runScript, cli, store } = await provisionTarget({ scriptExec, exec, profile, storeDirectory, lines });
   const args = [
     cli, 'client-secret', 'set',
     '--issuer', issuer,
@@ -1380,6 +1630,77 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
     ...(release.desktopArchiveStaged === true && !retainSecretSource ? {
       scopeDigest: createHash('sha256').update(JSON.stringify(scope)).digest('hex'),
     } : {}),
+  };
+}
+
+/**
+ * 把密钥清单里不属于 IAM 客户端密钥的各条写入本机凭据库：每条以 `credential set --ref`
+ * 经标准输入送进已安装插件的 CLI。成功后删除交付目录里的密钥文件；任何一条失败都保留
+ * 它及后面的文件并以错误码中止，不留下半完成的状态。
+ *
+ * @returns {Promise<Array<{ref: string, status: 'provisioned'|'already-removed'}>>}
+ */
+async function provisionDeliveredCredentials({ scriptExec, exec, profile, release, lines, storeDirectory, retainSecretSource = false }) {
+  const entries = release.credentials ?? [];
+  if (entries.length === 0) return [];
+  const results = [];
+  let target;
+  for (const entry of entries) {
+    if (entry.path === null) {
+      lines.push(`密钥「${entry.ref}」：交付目录内已无密钥文件，跳过预置（视为已预置）。`);
+      results.push({ ref: entry.ref, status: 'already-removed' });
+      continue;
+    }
+    target ??= await provisionTarget({ scriptExec, exec, profile, storeDirectory, lines });
+    let result;
+    // 不调用 `onCredentialWrite`：它标记的是 IAM 客户端凭据是否已经开始写入，安装器据此
+    // 在写入状态不明时保留维护锁。这里每一条都是单条事务、可以重跑的写入，失败时状态
+    // 是明确的——没写进去，文件还在——按普通的预置失败处理。
+    try {
+      result = await target.runScript([target.cli, 'credential', 'set', '--ref', entry.ref, '--if-unchanged'], {
+        timeout: PROVISION_TIMEOUT_MS,
+        shell: false,
+        input: entry.bytes,
+        env: { ...process.env, HELUO_FORGE_STORE_DIRECTORY: target.store },
+      });
+    } catch (error) {
+      throw new InitError(
+        'SECRET_PROVISION_FAILED',
+        `init: 写入凭据「${entry.ref}」失败（${error?.code ?? error?.message ?? 'UNKNOWN'}）`,
+        '密钥文件仍保留在交付目录；按提示修复后重跑本脚本即可重新预置。',
+      );
+    }
+    if (result?.code !== 0) {
+      const reason = reasonTail(result);
+      throw new InitError(
+        'SECRET_PROVISION_FAILED',
+        `init: 写入凭据「${entry.ref}」失败（退出码 ${typeof result?.code === 'number' ? result.code : '未知'}）${reason === '' ? '' : `：${reason}`}`,
+        '密钥文件仍保留在交付目录；修复凭据存储（磁盘空间、权限、keyring）后重跑本脚本。',
+      );
+    }
+    if (!retainSecretSource) rmSync(entry.path, { force: true });
+    lines.push(`密钥「${entry.ref}」：已写入本机凭据库，${retainSecretSource ? '系统包继续管理原交付文件' : '交付目录内密钥文件已删除'}`);
+    results.push({ ref: entry.ref, status: 'provisioned' });
+  }
+  return results;
+}
+
+/**
+ * 把交付包里的密钥写进本机 Host 凭据库：先 IAM 客户端密钥，再清单里其余各条。
+ *
+ * IAM 那一条保留了它的全部流程（Discovery 解析、换绑定、失败诊断）。清单里没有其余
+ * 各条时，结论与只有 IAM 客户端密钥时相同；有时多一个 `secrets`，只列引用名与每条的状态。
+ */
+export async function provisionClientSecret(input) {
+  const iam = await provisionIamClientSecret(input);
+  if ((input.release.credentials ?? []).length === 0) return iam;
+  const credentials = await provisionDeliveredCredentials(input);
+  return {
+    ...iam,
+    secrets: [
+      ...(input.release.secret === null ? [] : [{ ref: input.release.secret.binding.clientSecretRef, status: iam.status }]),
+      ...credentials,
+    ],
   };
 }
 
@@ -2876,31 +3197,38 @@ function pathAbsent(path) {
   }
 }
 
-function checkDesktopSecretSource(secret, retainSecretSource) {
-  if (secret?.path == null) return;
+function checkDesktopSecretSource(release, retainSecretSource) {
+  // 交付包里还在的每一个密钥文件都要核对；已预置后删除的那些没有路径。
+  const paths = [release?.secret?.path, ...(release?.credentials ?? []).map((entry) => entry.path)].filter((path) => path != null);
+  if (paths.length === 0) return;
   try {
-    if (!lstatSync(secret.path).isFile()) throw new Error();
+    for (const path of paths) {
+      if (!lstatSync(path).isFile()) throw new Error();
+    }
+    // 系统包管理的来源只读不删：上面的常规文件核对已经做完。
     if (retainSecretSource) return;
-    accessSync(dirname(secret.path), constants.W_OK);
-    if (process.platform === 'win32') {
-      accessSync(secret.path, constants.W_OK);
-      // fs.access cannot test Windows ACLs. Exercise create and delete in the
-      // ordinary inherited ACL before any profile or credential write.
-      const probe = join(dirname(secret.path), `.heluo-write-probe-${randomUUID()}`);
-      writeFileSync(probe, '', { flag: 'wx', mode: 0o600 });
-      unlinkSync(probe);
+    for (const path of paths) {
+      accessSync(dirname(path), constants.W_OK);
+      if (process.platform === 'win32') {
+        accessSync(path, constants.W_OK);
+        // fs.access cannot test Windows ACLs. Exercise create and delete in the
+        // ordinary inherited ACL before any profile or credential write.
+        const probe = join(dirname(path), `.heluo-write-probe-${randomUUID()}`);
+        writeFileSync(probe, '', { flag: 'wx', mode: 0o600 });
+        unlinkSync(probe);
+      }
     }
   } catch {
     throw new InitError(
       'IAM_SECRET_DELIVERY_NOT_WRITABLE',
-      'init: IAM 客户端密钥所在交付目录不可写，预置后无法删除原文件。',
-      '检查可写交付目录的权限后重试。系统只读安装请使用未内嵌 IAM 客户端密钥的制品，由管理员单独预置。',
+      'init: 密钥文件所在交付目录不可写，预置后无法删除原文件。',
+      '检查交付目录的权限后重试。',
     );
   }
 }
 
 export function preflightDesktopDelivery(directory, { retainSecretSource = false } = {}) {
-  checkDesktopSecretSource(readPrivateRelease(directory).secret, retainSecretSource === true);
+  checkDesktopSecretSource(readPrivateRelease(directory), retainSecretSource === true);
 }
 
 // The persistent store is a rollback source for pnpm file: references.
@@ -3792,8 +4120,20 @@ export async function repairCli({ assetsRoot, node, session, profileDir, env = p
 /** profile 内的网络区域记录。企业底座读取同一个文件，文件名在两处各声明一份。 */
 export const NETWORK_ZONE_RECORD_FILE = '.heluo-network-zone.json';
 export const NETWORK_ZONE_RECORD_SCHEMA = 1;
-const NETWORK_ZONE_RULES_FILE = 'network-zones.json';
-const NETWORK_ZONE_RULES_SCHEMA = 'heluo-network-zones/1';
+/**
+ * 员工包根目录的统一配置文件（CORP-DSH-ARCH-009 §7.1）：非密钥配置只有这一个载体。
+ * 本脚本随包单独交付、只依赖 Node 内置模块，所以文件名与结构在这里另声明一份；
+ * 构建脚本、桌面壳与企业底座各有一份，由仓库的契约用例核对一致。
+ */
+export const ENTERPRISE_CONFIG_FILE = 'enterprise-config.json';
+/** 复制到 profile 根目录后的文件名；运行期读 profile 里的这一份。 */
+export const PROFILE_ENTERPRISE_CONFIG_FILE = '.heluo-enterprise-config.json';
+const ENTERPRISE_CONFIG_SCHEMA = 'heluo-enterprise-config/1';
+const ENTERPRISE_CONFIG_MAX_BYTES = 256 * 1024;
+const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
+/** 企业底座对象自己的字段：命名空间不得占用这些名字。 */
+const RESERVED_NAMESPACES = ['contractVersion', 'packageName', 'version', 'profile', 'network'];
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
 export const NETWORK_PROBE_TIMEOUT_MS = 4000;
 /** 员工包清单文件名；适用区域声明写在清单的扩展条目上（issue #776）。 */
@@ -3815,13 +4155,36 @@ function networkOrigin(value) {
 }
 
 /**
- * 员工包里的网络区域规则：每个区域一个 DOP 入口。文件按包内 `SHA256SUMS` 核对后才使用。
- * 包里没有规则时返回 null；文件在但不可信或内容无效时返回 `{ reason }`，调用方按无法判定处理。
+ * 统一配置文件的结构：`config` 下每个命名空间是一个对象，`install` 是一个对象。
+ * 各段取值的校验由各自的读取方负责；结构不成形时返回 null，不猜测、不补默认值。
  */
-export function readNetworkZoneRules(packageRoot) {
+function parseEnterpriseConfigText(text) {
+  if (typeof text !== 'string' || text.length === 0 || Buffer.byteLength(text, 'utf8') > ENTERPRISE_CONFIG_MAX_BYTES) return null;
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(raw) || raw.schema !== ENTERPRISE_CONFIG_SCHEMA) return null;
+  for (const section of [raw.config, raw.install]) {
+    if (section !== undefined && !isPlainObject(section)) return null;
+  }
+  for (const [name, value] of Object.entries(raw.config ?? {})) {
+    if (!NAMESPACE_NAME.test(name) || RESERVED_NAMESPACES.includes(name) || !isPlainObject(value)) return null;
+  }
+  return { config: raw.config ?? {}, install: raw.install ?? {} };
+}
+
+/**
+ * 员工包里的统一配置文件：先按包内 `SHA256SUMS` 核对，再解析。
+ * 包里没有该文件时返回 null（旧版交付）；文件在但不可信或不成形时返回 `{ reason }`；
+ * 可信时返回 `{ bytes, value }`，`bytes` 是原样复制到 profile 的内容。
+ */
+export function readEnterpriseConfigFile(packageRoot) {
   if (typeof packageRoot !== 'string' || packageRoot === '') return null;
   const root = resolve(packageRoot);
-  const path = join(root, NETWORK_ZONE_RULES_FILE);
+  const path = join(root, ENTERPRISE_CONFIG_FILE);
   let stat;
   try {
     stat = lstatSync(path);
@@ -3829,36 +4192,68 @@ export function readNetworkZoneRules(packageRoot) {
     return error?.code === 'ENOENT' ? null : { reason: 'unreadable' };
   }
   if (!stat.isFile()) return { reason: 'not-regular-file' };
-  let sums;
-  let digest;
+  if (stat.size > ENTERPRISE_CONFIG_MAX_BYTES) return { reason: 'too-large' };
   const sumsPath = join(root, 'SHA256SUMS');
+  let bytes;
+  try {
+    bytes = readFileSync(path);
+    if (stat.size !== bytes.length) return { reason: 'unreadable' };
+  } catch {
+    return { reason: 'unreadable' };
+  }
+  let sums;
   try {
     sums = readFileSync(sumsPath, 'utf8').split(/\r?\n/u);
-    digest = sha256File(path);
   } catch {
     return { reason: existsSync(sumsPath) ? 'unreadable' : 'sums-missing' };
   }
-  if (!sums.includes(`${digest}  ${NETWORK_ZONE_RULES_FILE}`)) return { reason: 'digest-mismatch' };
-  let raw;
-  try {
-    raw = JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return { reason: 'invalid' };
-  }
-  if (raw?.schema !== NETWORK_ZONE_RULES_SCHEMA || !Array.isArray(raw.zones) || raw.zones.length !== NETWORK_ZONE_IDS.length) {
-    return { reason: 'invalid' };
-  }
+  if (!sums.includes(`${createHash('sha256').update(bytes).digest('hex')}  ${ENTERPRISE_CONFIG_FILE}`)) return { reason: 'digest-mismatch' };
+  const value = parseEnterpriseConfigText(bytes.toString('utf8'));
+  return value === null ? { reason: 'invalid' } : Object.freeze({ bytes, value });
+}
+
+/**
+ * 员工包里的网络区域规则：统一配置文件 `install` 段的每个区域一个 DOP 入口。
+ * 包里没有该文件或没有条目时返回 null；文件不可信或条目无效时返回 `{ reason }`，
+ * 调用方按无法判定处理。
+ */
+export function readNetworkZoneRules(packageRoot) {
+  const read = readEnterpriseConfigFile(packageRoot);
+  if (read === null) return null;
+  if (read.value === undefined) return { reason: read.reason };
+  const zones = read.value.install.networkZones;
+  if (zones === undefined) return null;
+  if (!isPlainObject(zones) || Object.keys(zones).length !== NETWORK_ZONE_IDS.length) return { reason: 'invalid' };
   const entries = {};
-  for (const zone of raw.zones) {
-    if (zone === null || typeof zone !== 'object' || !NETWORK_ZONE_IDS.includes(zone.id) || Object.hasOwn(entries, zone.id)) {
-      return { reason: 'invalid' };
-    }
-    const origin = networkOrigin(zone.dop);
+  for (const id of NETWORK_ZONE_IDS) {
+    const origin = networkOrigin(zones[id]);
     // 两个区域指向同一个入口时无法区分，按无效规则处理。
     if (origin === null || Object.values(entries).includes(origin)) return { reason: 'invalid' };
-    entries[zone.id] = origin;
+    entries[id] = origin;
   }
   return Object.freeze({ entries: Object.freeze(entries) });
+}
+
+/**
+ * 把核对过的统一配置文件原样复制到 profile 根目录，权限 0600。只在安装成功的路径上调用。
+ * 包里没有该文件时，清掉 profile 里旧的那一份：profile 的配置只来自本次安装的包。
+ */
+export function settleEnterpriseConfig({ profileDir, enterpriseConfig, lines = [] }) {
+  const target = join(resolve(profileDir), PROFILE_ENTERPRISE_CONFIG_FILE);
+  if (enterpriseConfig === null) {
+    if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) rmSync(target, { force: true });
+    return 'absent';
+  }
+  const temporary = `${target}.${process.pid}.tmp`;
+  writeFileSync(temporary, enterpriseConfig.bytes, { mode: 0o600, flag: 'wx' });
+  try {
+    renameSync(temporary, target);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+  lines.push(`企业配置：已把统一配置文件复制到 profile 根目录（${PROFILE_ENTERPRISE_CONFIG_FILE}，0600）`);
+  return 'installed';
 }
 
 /** 读取 profile 内的网络区域记录；缺失或内容不可信一律当作没有记录（返回 null）。 */
@@ -4001,10 +4396,10 @@ export async function resolveNetworkZone({
   if (plan === null || dryRun) return plan;
   if (plan.reason !== undefined) {
     const message = plan.reason === 'rules-missing'
-      ? `init: 当前交付包未包含 ${NETWORK_ZONE_RULES_FILE}，不能指定 --network-zone`
-      : `init: ${NETWORK_ZONE_RULES_FILE} 不可用（${plan.reason}），无法判定网络区域`;
+      ? `init: 员工包的 ${ENTERPRISE_CONFIG_FILE} 未带网络区域条目，不能指定 --network-zone`
+      : `init: 员工包的 ${ENTERPRISE_CONFIG_FILE} 不可用（${plan.reason}），无法判定网络区域`;
     const next = plan.reason === 'rules-missing'
-      ? '去掉 --network-zone 后重跑，或使用包含 network-zones.json 的交付包。'
+      ? '去掉 --network-zone 后重跑，或使用带网络区域条目的员工包。'
       : '重新取得完整未损坏的交付包后重跑。';
     throw new InitError('NETWORK_ZONE_RULES_INVALID', message, next, { reason: plan.reason });
   }
@@ -4032,7 +4427,7 @@ export async function resolveNetworkZone({
 async function settleNetworkZone(plan, { profileDir, dryRun, lines, warnings }) {
   if (plan === null) return null;
   if (plan.reason !== undefined) {
-    warnings.push(`warn: ${NETWORK_ZONE_RULES_FILE} 不可用（${plan.reason}），已忽略网络区域判定。`);
+    warnings.push(`warn: ${ENTERPRISE_CONFIG_FILE} 不可用（${plan.reason}），已忽略网络区域判定。`);
     return { zone: null, recorded: false, reason: plan.reason };
   }
   if (plan.kept) {
@@ -4175,7 +4570,16 @@ export async function runInit(input = {}) {
       exec = (file, args, options) => run(file, args, { ...options, env: { ...env, ...options?.env, DSH_HOME: root } });
     }
     const release = readPrivateRelease(options.release);
-    if (desktopArchiveDigest !== undefined && !options.dryRun) checkDesktopSecretSource(release.secret, retainSecretSource);
+    // 统一配置文件在写任何东西之前核对：它不可信时整包都不可信，不带着它安装。
+    const enterpriseConfig = readEnterpriseConfigFile(dirname(release.dir));
+    if (enterpriseConfig !== null && enterpriseConfig.value === undefined) {
+      throw new InitError(
+        'ENTERPRISE_CONFIG_INVALID',
+        `init: 员工包的统一配置文件不可信（${ENTERPRISE_CONFIG_FILE}：${enterpriseConfig.reason}）`,
+        '重新取得完整的员工包；不要手工替换或修改该文件。',
+      );
+    }
+    if (desktopArchiveDigest !== undefined && !options.dryRun) checkDesktopSecretSource(release, retainSecretSource);
     // Discovery 只依赖交付包里的绑定信息，与写包和核验互不依赖。预检全部通过、即将写包或
     // 核验时提前发出请求，失败仍在写入密钥前以同一个错误码抛出；演练与预检拒绝不访问网络。
     let discovery = null;
@@ -4183,6 +4587,12 @@ export async function runInit(input = {}) {
       if (discovery !== null || options.dryRun || release.secret?.path == null) return;
       discovery = resolveSecretIssuer(release.secret.binding, fetchImpl);
       void discovery.catch(() => {});
+    };
+    /** 演练里说明其余各条密钥的去向；清单里没有它们，或都已预置时什么都不说。 */
+    const pendingSecrets = () => {
+      const pending = (release.credentials ?? []).filter((entry) => entry.path !== null).length;
+      if (pending === 0) return;
+      lines.push(`dry-run：安装完成后会把包内其余 ${pending} 个密钥写入本机凭据库，并删除密钥文件`);
     };
     const engineering = options.engineering === undefined ? null : readEngineeringBundle(options.engineering);
     const digestSource = options.sha256 === undefined ? 'sidecar' : '--sha256';
@@ -4604,7 +5014,12 @@ export async function runInit(input = {}) {
           dryRun: false,
           promptNetworkZone: input.promptNetworkZone,
         }));
-    const networkZone = async (dryRun = false) => settleNetworkZone(resolvedNetworkPlan, { profileDir: profile.dir, dryRun, lines, warnings });
+    // 统一配置文件与区域记录一样，只在安装成功的路径上落进 profile。
+    const networkZone = async (dryRun = false) => {
+      const network = await settleNetworkZone(resolvedNetworkPlan, { profileDir: profile.dir, dryRun, lines, warnings });
+      if (!dryRun) settleEnterpriseConfig({ profileDir: profile.dir, enterpriseConfig, lines });
+      return network;
+    };
     // 环境确定后、任何扩展写入前，按员工包清单声明的适用区域裁剪（issue #776）。
     const extensionWrites = cutExtensionsByNetworkZone(deliveredExtensions, resolvedNetworkPlan, dirname(release.dir));
 
@@ -4612,6 +5027,8 @@ export async function runInit(input = {}) {
       if (options.dryRun) {
         lines.push('dry-run：未执行安装，未写入 profile');
         if (release.secret !== null) lines.push('dry-run：安装完成后会把交付目录内的 IAM 客户端密钥写入本机凭据库，并删除该密钥文件');
+        pendingSecrets();
+        if (enterpriseConfig !== null) lines.push('dry-run：安装完成后会把包内的统一配置文件复制到 profile 根目录');
         lines.push(...verificationPoints(profile, verifiedPackages, foundation));
         const network = await networkZone(true);
         return {
@@ -4679,6 +5096,7 @@ export async function runInit(input = {}) {
           verified: verification.verified,
           ...(foundation === null ? {} : { forgeEnterprise: foundation }),
           clientSecret: secret.status,
+          ...(secret.secrets === undefined ? {} : { secrets: secret.secrets }),
           ...(waitingForIam ? { iamDiscovery: secret.iamDiscovery } : {}),
           ...registration,
           artifact: { ...artifact, identity: enterprisePlan.identity.identity },
@@ -4733,6 +5151,8 @@ export async function runInit(input = {}) {
             : 'dry-run：store 不一致且未获修复授权，将以 PROFILE_STORE_MISMATCH 停止且不改动 profile');
       }
       if (release.secret !== null) lines.push('dry-run：安装完成后会把交付目录内的 IAM 客户端密钥写入本机凭据库，并删除该密钥文件');
+      pendingSecrets();
+      if (enterpriseConfig !== null) lines.push('dry-run：安装完成后会把包内的统一配置文件复制到 profile 根目录');
       lines.push(...verificationPoints(profile, verifiedPackages, foundation));
       const network = await networkZone(true);
       return {
@@ -4828,6 +5248,7 @@ export async function runInit(input = {}) {
           verified: installed.verification.verified,
           forgeEnterprise: foundation,
           clientSecret: installed.secret.status,
+          ...(installed.secret.secrets === undefined ? {} : { secrets: installed.secret.secrets }),
           ...(waitingForIam ? { iamDiscovery: installed.secret.iamDiscovery } : {}),
           ...registration,
           artifact: { ...artifact, identity: installed.identities.get(ENTRY_PACKAGE).identity },
@@ -4968,6 +5389,7 @@ export async function runInit(input = {}) {
     mark('verify');
     const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, issuer: discovery });
     mark('provision');
+    settleEnterpriseConfig({ profileDir: profile.dir, enterpriseConfig, lines });
     const registration = await completeCli();
     if (!deferCli) mark('cli');
     lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
@@ -4983,6 +5405,7 @@ export async function runInit(input = {}) {
         ...(replacing === null ? {} : { previousVersion: replacing }),
         verified: verification.verified,
         clientSecret: secret.status,
+        ...(secret.secrets === undefined ? {} : { secrets: secret.secrets }),
         ...registration,
         artifact: { ...artifact, identity: identity.identity, detail: identity.detail },
         ...(secret.scopeDigest === undefined ? {} : { clientSecretScopeDigest: secret.scopeDigest }),

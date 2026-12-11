@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { checkRepo } from '../scripts/lib/repo-rules.mjs';
+import { CI_SECRET_KEYS } from '../scripts/lib/release-config.mjs';
+import { mappingBlock } from '../scripts/lib/release-workflow.mjs';
 
 const WORKFLOW = `name: check
 on:
@@ -307,8 +309,15 @@ test('workflow without read-only permissions is rejected', () => {
 });
 
 // The unified build is the one workflow that may write to the repository. The
-// fixture is its admitted shape; every case below changes exactly one thing.
-const RELEASE_BUNDLE = `name: release-bundle
+// fixture is its admitted shape, assembled from the live declaration so that a key
+// added to a declaration is mapped here without editing this file; every case below
+// changes exactly one thing.
+const generatedBlock = (job) => [
+  `          # >>> release-config:${job}`,
+  ...mappingBlock(job, '          '),
+  `          # <<< release-config:${job}`,
+].join('\n');
+const releaseBundleWorkflow = () => `name: release-bundle
 on:
   push:
     tags: ['v*']
@@ -327,16 +336,21 @@ jobs:
           persist-credentials: false
       - name: Build the employee package
         env:
-          HELUO_IAM_CLIENT_ID: \${{ secrets.HELUO_IAM_CLIENT_ID }}
-          HELUO_IAM_CLIENT_SECRET: \${{ secrets.HELUO_IAM_CLIENT_SECRET }}
-          HELUO_XIAOYUAN_DEV_CONFIG: \${{ secrets.HELUO_XIAOYUAN_DEV_CONFIG }}
-          HELUO_XIAOYUAN_OA_CONFIG: \${{ secrets.HELUO_XIAOYUAN_OA_CONFIG }}
+          HELUO_PUBLIC_LICENSE: \${{ vars.HELUO_PUBLIC_LICENSE }}
+          WITH_ENGINEERING: \${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
+${generatedBlock('employee')}
         run: node scripts/build-employee-package.mjs
       - name: Attach to the draft Release
         env:
           GH_TOKEN: \${{ github.token }}
         run: node scripts/upload-draft-release.mjs
+  desktop-windows:
+    runs-on: windows-2025
+    steps:
+      - name: Stage the desktop payload
+        run: node scripts/stage-desktop-payload.mjs
 `;
+const RELEASE_BUNDLE = releaseBundleWorkflow();
 
 test('release-bundle is admitted under its narrow conditions and nothing else', () => {
   const root = fixture();
@@ -349,6 +363,9 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     return errors.join('\n');
   };
   try {
+    // The mapping blocks are generated from the declaration: the admitted shape is
+    // exactly what it renders. The workflow is the only entry for a value, so nothing
+    // outside it has to be present.
     write(root, path, RELEASE_BUNDLE);
     const accepted = checkRepo(root);
     assert.deepEqual(accepted.errors, []);
@@ -381,7 +398,7 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     rejected(inline, /expands a secret inline/);
     rejected(RELEASE_BUNDLE.replace(
       '        run: node scripts/build-employee-package.mjs',
-      '        run: echo ${{ secrets.HELUO_XIAOYUAN_DEV_CONFIG }}',
+      '        run: echo ${{ secrets.HELUO_XIAOYUAN_DEV_PULSAR_TOKEN }}',
     ), /expands a secret inline/);
     // Script text that merely looks like an env block is still script text.
     const script = RELEASE_BUNDLE.replace(
@@ -390,14 +407,38 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     );
     rejected(script, /through an env: block/);
     // `with:` inputs are expression expansion, not environment variables.
-    rejected(RELEASE_BUNDLE.replace('        env:\n          HELUO_IAM_CLIENT_ID', '        with:\n          HELUO_IAM_CLIENT_ID'), /through an env: block/);
+    rejected(RELEASE_BUNDLE.replace('        env:\n          HELUO_PUBLIC_LICENSE', '        with:\n          HELUO_PUBLIC_LICENSE'), /through an env: block/);
     // A secret outside the configuration list has no documented injection target.
-    rejected(RELEASE_BUNDLE.replace('secrets.HELUO_IAM_CLIENT_SECRET }}', 'secrets.HELUO_GITEE_HOST }}'), /outside the configuration list/);
+    rejected(RELEASE_BUNDLE.replace('secrets.HELUO_IAM_CLIENT_SECRET }}', 'secrets.HELUO_NOT_DECLARED }}'), /outside the configuration list/);
     // Skill Manager has its own package configuration, outside employee jobs.
     for (const key of ['SERVER_URL', 'NAMESPACE_ID', 'USERNAME', 'PASSWORD', 'TIMEOUT_MS']) {
       rejected(RELEASE_BUNDLE.replace('HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}',
         `HELUO_NACOS_${key}: \${{ secrets.HELUO_NACOS_${key} }}`), /outside the configuration list/);
     }
+    // The other direction: a declared key without a mapping cannot reach the build,
+    // which is what left the explicit-endpoint login mode unbuildable from CI.
+    const dropped = CI_SECRET_KEYS.at(-1);
+    const droppedLine = '          ' + dropped + ': ${{ secrets.' + dropped + ' }}\n';
+    rejected(releaseBundleWorkflow().replace(droppedLine, ''), new RegExp(`does not map the declared configuration secret ${dropped}`));
+    // The same holds for a key a later change mapped: its declaration is what admits it.
+    const zoneLine = '          HELUO_NETWORK_ZONE_DEV_DOP: ${{ secrets.HELUO_NETWORK_ZONE_DEV_DOP }}\n';
+    rejected(releaseBundleWorkflow().replace(zoneLine, ''), /does not map the declared configuration secret HELUO_NETWORK_ZONE_DEV_DOP/);
+    // Variables are declared the same way, whichever expression reads them.
+    rejected(RELEASE_BUNDLE.replace('vars.HELUO_WITH_ENGINEERING', 'vars.WITH_ENGINEERING'), /references a variable outside the configuration list: WITH_ENGINEERING/);
+    rejected(RELEASE_BUNDLE.replace("WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}", 'WITH_ENGINEERING: false'), /does not read the declared configuration variable HELUO_WITH_ENGINEERING/);
+    // The block is generated: a line added by hand is a difference even when the set of
+    // mapped keys is still exactly the declared one.
+    const secretLine = '          HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}\n';
+    rejected(RELEASE_BUNDLE.replace(secretLine, `${secretLine}${secretLine}`), /generated block for the employee job differs from the declaration at line \d+/);
+    // A declared key mapped outside its block is a second, hand-written copy.
+    const moved = RELEASE_BUNDLE.replace(secretLine, '').replace(
+      '          GH_TOKEN: ${{ github.token }}\n',
+      '          GH_TOKEN: ${{ github.token }}\n' + secretLine,
+    );
+    rejected(moved, /line \d+ maps the configuration secret HELUO_IAM_CLIENT_SECRET outside the generated block/);
+    // Without its markers a block cannot be told from hand-written mappings.
+    rejected(RELEASE_BUNDLE.replace('          # >>> release-config:employee\n', ''), /has no intact generated block for the employee job/);
+    rejected(RELEASE_BUNDLE.replace('          # <<< release-config:employee\n', ''), /has no intact generated block for the employee job/);
     // The exception is bound to the one file: the same text under another name is not admitted.
     rmSync(join(root, path));
     write(root, '.github/workflows/other-release.yml', RELEASE_BUNDLE);
@@ -414,6 +455,70 @@ test('any other workflow that declares contents: write is rejected', () => {
     write(root, '.github/workflows/check.yml', WORKFLOW.replace('    runs-on: ubuntu-24.04\n', '    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n'));
     const { errors } = checkRepo(root);
     assert.ok(errors.some((error) => error.includes('must not declare contents: write')), errors.join('\n'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a comment line maps and reads nothing, and a secret is mapped under its own name', () => {
+  const root = fixture();
+  const path = '.github/workflows/release-bundle.yml';
+  const problems = (text) => {
+    write(root, path, text);
+    return checkRepo(root).errors.join('\n');
+  };
+  try {
+    // Documentation may quote an expression: a comment line is not an expansion.
+    const quoted = RELEASE_BUNDLE.replace(
+      'name: release-bundle\n',
+      'name: release-bundle\n# Never expand a secret into script text, as in echo ${{ secrets.HELUO_IAM_CLIENT_SECRET }}.\n',
+    );
+    assert.equal(problems(quoted), '');
+    // The mapping of a variable is hand-written outside the block. Commented out, it
+    // no longer reaches the build, and the declaration still asks for it.
+    const silenced = RELEASE_BUNDLE.replace(
+      "          WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}",
+      "          # WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}",
+    );
+    assert.match(problems(silenced), /does not read the declared configuration variable HELUO_WITH_ENGINEERING/);
+    // A secret mapped under another name reaches the step, but not under the name the build reads.
+    const renamed = releaseBundleWorkflow().replace(
+      '          HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}',
+      '          HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_AUTH_MODE }}',
+    );
+    assert.match(problems(renamed), /line \d+ maps HELUO_IAM_AUTH_MODE as HELUO_IAM_CLIENT_ID; an entry carries its key's own name/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('run-time sources do not read a declared release key, in nested directories too', () => {
+  const root = fixture();
+  // The rule covers the whole `src/` tree of a shipped package, not only its top level.
+  const reading = [
+    'packages/forge-core-iam/src/service.mjs',
+    'packages/forge-core-iam/src/session/renewal.mjs',
+    'services/devops-mcp/src/domains/overview/panel.mjs',
+    'services/devops-mcp/src/domains/requirement/detail/query.ts',
+  ];
+  // Vendored and generated code is not the package's own run time; the runtime's own
+  // variables are not release keys; a test is not run time.
+  const excluded = [
+    'services/devops-mcp/src/pulsar-sdk/client.mjs',
+    'services/devops-mcp/src/domains/lib/bundle.js',
+    'packages/forge-core-iam/src/runtime.mjs',
+    'packages/forge-core-iam/test/service.test.mjs',
+  ];
+  try {
+    for (const file of [...reading, ...excluded]) {
+      const key = file.endsWith('runtime.mjs') ? 'HELUO_FORGE_IAM_MODE' : 'HELUO_IAM_AUTH_MODE';
+      write(root, file, `export const value = process.env[${JSON.stringify(key)}];\n`);
+    }
+    const { errors } = checkRepo(root);
+    const reported = errors.filter((error) => error.includes('reads the release configuration key'));
+    assert.deepEqual(reported, reading.map(
+      (file) => `repo: ${file} reads the release configuration key HELUO_IAM_AUTH_MODE at run time; only the build tools read it`,
+    ));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

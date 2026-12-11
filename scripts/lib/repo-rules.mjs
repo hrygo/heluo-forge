@@ -3,7 +3,14 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, dirname, sep } from 'node:path';
 
 import { checkBundleClosure } from './bundle-rules.mjs';
-import { isReleaseSecret } from './release-config.mjs';
+import {
+  CI_SECRET_KEYS,
+  CI_VARIABLE_KEYS,
+  RELEASE_TOKEN_SECRET,
+  isReleaseSecret,
+  runtimeReadsOfReleaseKeys,
+} from './release-config.mjs';
+import { workflowProblems } from './release-workflow.mjs';
 import { HOST_PATH, SECRETS } from './sensitive-patterns.mjs';
 
 const REQUIRED = [
@@ -39,6 +46,10 @@ const ALLOW_MARKER = 'security-scan: allow';
 // lowercase forms, so skipping them would silently exempt their content from the
 // secret/host-path scan. The `u` flag alone made the extension list case-sensitive.
 const TEXT_EXTENSIONS = /\.(?:md|mjs|cjs|js|json|yaml|yml|txt|html|css|ts|tsx|sh|toml|ini|cfg)$/iu;
+// The run-time sources of a shipped package: its whole `src/` tree, nested directories
+// included. Generated and vendored directories inside that tree are not its own code.
+const RUNTIME_SOURCE = /^(?:packages|services)\/[^/]+\/src\/(?:[^/]+\/)*[^/]+\.(?:mjs|js|ts|go)$/u;
+const VENDORED_DIRECTORY = /\/(?:node_modules|lib|pulsar-sdk)\//u;
 
 // The root is a closed entry surface: the audience-split entry documents, the
 // workspace configuration and the top-level areas below. Reports, audits,
@@ -165,8 +176,9 @@ function workflowFiles(root) {
 export const RELEASE_BUNDLE_WORKFLOW = '.github/workflows/release-bundle.yml';
 const RELEASE_TRIGGERS = ['push:', "tags: ['v*']", 'workflow_dispatch:'];
 const SECRET_REFERENCE = /\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}/gu;
-// A whole line that is one `NAME: ${{ secrets.NAME }}` mapping and nothing else.
-const SECRET_MAPPING = /^\s*[A-Za-z_][A-Za-z0-9_]*:\s*\$\{\{\s*secrets\.[A-Za-z0-9_]+\s*\}\}\s*$/u;
+// A whole line that is one `NAME: ${{ secrets.SECRET }}` mapping and nothing else.
+const SECRET_MAPPING = /^\s*([A-Za-z_][A-Za-z0-9_]*):\s*\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}\s*$/u;
+const VARIABLE_REFERENCE = /\bvars\.([A-Za-z0-9_]+)/gu;
 
 const indentOf = (line) => line.length - line.trimStart().length;
 const isComment = (line) => line.trim().startsWith('#');
@@ -299,21 +311,48 @@ export function checkReleaseBundleWorkflow(lines) {
   // Configuration reaches a step as an environment variable under `env:`, in
   // the configuration list, and nothing more: an expression expanded anywhere
   // else lands in the script text, the command line or the logs.
+  const mappedSecrets = new Set();
+  const referencedVariables = new Set();
   for (const [index, line] of lines.entries()) {
+    // A comment is documentation: it may quote a mapping or an expression without
+    // mapping or reading anything.
+    if (isComment(line)) continue;
+    for (const match of line.matchAll(VARIABLE_REFERENCE)) referencedVariables.add(match[1]);
     const names = [...line.matchAll(SECRET_REFERENCE)];
     if (names.length === 0) continue;
-    if (SECRET_MAPPING.test(line) === false) {
+    const mapping = SECRET_MAPPING.exec(line);
+    if (mapping === null) {
       problems.push(`${label} line ${index + 1} expands a secret inline; map it through an env: entry instead`);
       continue;
     }
-    if (names.some((match) => !isReleaseSecret(match[1]))) {
+    const [, name, secret] = mapping;
+    if (!isReleaseSecret(secret)) {
       problems.push(`${label} line ${index + 1} references a secret outside the configuration list`);
       continue;
     }
+    // An entry carries its key's own name: the build reads the key, not an alias.
+    // The runner token is the one secret admitted under the name its tools read.
+    if (secret !== RELEASE_TOKEN_SECRET && name !== secret) {
+      problems.push(`${label} line ${index + 1} maps ${secret} as ${name}; an entry carries its key's own name`);
+      continue;
+    }
+    mappedSecrets.add(secret);
     const ancestors = ancestorsOf(lines, index);
     if (ancestors[0] !== 'env' || ancestors.includes('run') || ancestors.includes('with')) {
       problems.push(`${label} line ${index + 1} must map secrets through an env: block`);
     }
+  }
+  // The mapped set and the declared set are one set. A declared key without a
+  // mapping cannot reach the build: the environment is the only entry. A mapping
+  // without a declaration has no documented landing place (refused above).
+  for (const name of CI_SECRET_KEYS) {
+    if (!mappedSecrets.has(name)) problems.push(`${label} does not map the declared configuration secret ${name}`);
+  }
+  for (const name of referencedVariables) {
+    if (!CI_VARIABLE_KEYS.includes(name)) problems.push(`${label} references a variable outside the configuration list: ${name}`);
+  }
+  for (const name of CI_VARIABLE_KEYS) {
+    if (!referencedVariables.has(name)) problems.push(`${label} does not read the declared configuration variable ${name}`);
   }
   return problems;
 }
@@ -428,6 +467,8 @@ export function checkRepo(root) {
     }
     if (name === RELEASE_BUNDLE_WORKFLOW) {
       errors.push(...checkReleaseBundleWorkflow(text.replace(/\r$/gm, '').split('\n')));
+      // The mapping blocks are generated from the declaration and must equal what it renders.
+      errors.push(...workflowProblems(text).map((problem) => `repo: ${problem}`));
     } else {
       if (!/^permissions:\s*$/m.test(text) || !/^\s+contents:\s*read\s*$/m.test(text)) {
         errors.push(`repo: ${name} must declare permissions with contents: read`);
@@ -462,6 +503,11 @@ export function checkRepo(root) {
     if (size > 5 * 1024 * 1024) errors.push(`repo: ${path} exceeds 5 MiB`);
     if (!TEXT_EXTENSIONS.test(path)) continue;
     const text = readFileSync(full, 'utf8');
+    if (RUNTIME_SOURCE.test(path) && !VENDORED_DIRECTORY.test(path)) {
+      for (const key of runtimeReadsOfReleaseKeys(text)) {
+        errors.push(`repo: ${path} reads the release configuration key ${key} at run time; only the build tools read it`);
+      }
+    }
     text.split('\n').forEach((line, index) => {
       if (line.includes(ALLOW_MARKER)) return;
       if (HOST_PATH.test(line)) {

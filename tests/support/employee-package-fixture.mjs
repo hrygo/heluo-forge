@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
+import { GITEE_VALIDATOR_MODULES } from '../../scripts/lib/private-bundle.mjs';
 
 export const TOOL_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -97,8 +98,11 @@ function neutralPatch({ skills = false } = {}) {
   ].join('\n');
 }
 
-/** The tarball a real public build produces for `name`: neutral, verifier-matched, closable. */
-export function publicTarball(name = '@heluo/forge-enterprise-bundle', { skills = false, version = '0.1.0', cli = true } = {}) {
+/**
+ * The tarball a real public build produces for `name`: neutral, verifier-matched, closable.
+ * `extra` adds files a test wants to find inside the tarball the build ships.
+ */
+export function publicTarball(name = '@heluo/forge-enterprise-bundle', { skills = false, version = '0.1.0', cli = true, extra = [] } = {}) {
   const manifest = { name, version, license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } };
   return writeBundleTarball([
     { path: 'package.json', body: `${JSON.stringify(manifest, null, 2)}\n` },
@@ -116,6 +120,11 @@ export function publicTarball(name = '@heluo/forge-enterprise-bundle', { skills 
       path: `node_modules/@heluo/forge-core-iam/src/${module}`,
       body: readFileSync(join(TOOL_ROOT, 'packages/forge-core-iam/src', module)),
     })),
+    ...GITEE_VALIDATOR_MODULES.map((module) => ({
+      path: `node_modules/@heluo/forge-plugin-gitee/src/${module}`,
+      body: readFileSync(join(TOOL_ROOT, 'packages/forge-plugin-gitee/src', module)),
+    })),
+    ...extra,
   ]);
 }
 
@@ -169,12 +178,12 @@ export function fakeCliLaunchers({ assetsRoot }) {
  * the tag names, so the stand-in does too; a fixture that shipped `0.1.0` under
  * every tag would hide exactly the drift this versioning rule removes.
  */
-export function fakePublicBuilder({ commit, calls = [], tag, cli }) {
+export function fakePublicBuilder({ commit, calls = [], tag, cli, extra }) {
   return (input) => {
     calls.push(input);
     const name = input.entry ?? '@heluo/forge-enterprise-bundle';
     const version = input.pairedEnterpriseVersion ?? String(input.tag ?? tag ?? 'v0.1.0').replace(/^v/u, '');
-    const bytes = publicTarball(name, { version, cli });
+    const bytes = publicTarball(name, { version, cli, extra });
     const tarballName = `heluo-${name.slice('@heluo/'.length)}-${version}.tgz`;
     mkdirSync(input.output, { recursive: true });
     const tarball = join(input.output, tarballName);

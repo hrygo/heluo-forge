@@ -27,6 +27,8 @@ import {
   patchEntriesOf,
   buildConfig,
   buildPrivateTarball,
+  GITEE_VALIDATOR_MODULES,
+  injectPatchConfig,
   inspectPublicTarball,
   makePrivateBundle,
   parseEnvConfig,
@@ -130,6 +132,10 @@ function publicTarball({ patch, patches, declaredPatches, validatorOverride, omi
       path: `node_modules/@heluo/forge-core-iam/src/${name}`,
       body: name === 'config.mjs' && validatorOverride !== undefined ? validatorOverride : readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url)),
     })),
+    ...GITEE_VALIDATOR_MODULES.map((name) => ({
+      path: `node_modules/@heluo/forge-plugin-gitee/src/${name}`,
+      body: readFileSync(new URL(`../packages/forge-plugin-gitee/src/${name}`, import.meta.url)),
+    })),
   ];
   return writeBundleTarball(files);
 }
@@ -186,6 +192,7 @@ function writeConfig(root, lines) {
 }
 
 const IAM_ENV = [
+  'HELUO_IAM_AUTH_MODE=public',
   'HELUO_IAM_ISSUER=https://iam.corp.example',
   'HELUO_IAM_CLIENT_ID=forge-console',
   'HELUO_IAM_AUTHORIZATION_ENDPOINT=https://iam.corp.example/authorize',
@@ -197,6 +204,8 @@ const IAM_ENV = [
   'HELUO_GITEE_HOST=gitee.corp.example',
   'HELUO_GITEE_TIMEOUT_MS=15000',
 ];
+// The base states public; a test that needs another mode replaces the line instead of adding a second one.
+const WITHOUT_MODE = (lines) => lines.filter((line) => !line.startsWith('HELUO_IAM_AUTH_MODE='));
 
 const NACOS_ENV = [
   'HELUO_NACOS_SERVER_URL=http://nacos.corp.example/nacos',
@@ -396,6 +405,58 @@ test('maker changes only the patch, the version and its own metadata', (t) => {
   assert.match(readFileSync(join(output, 'SHA256SUMS'), 'utf8'), new RegExp(result.sha256, 'u'));
 });
 
+/** The `key: value` lines of one inserted row's configuration, at the row's own indentation. */
+function rowConfigLines(patch, id) {
+  const lines = patch.split('\n');
+  const start = lines.findIndex((line) => line === `    - id: ${id}`);
+  assert.notEqual(start, -1, `the patch has a row ${id}`);
+  const found = [];
+  for (const line of lines.slice(start + 1)) {
+    // The next row, or the end of the insert list, ends this row; `name:` sits one level above its configuration.
+    if (/^ {0,4}\S/u.test(line)) break;
+    if (/^ {8}[a-zA-Z]+: /u.test(line)) found.push(line);
+  }
+  return found;
+}
+
+test('the IAM configuration rides the patch row unless the build names the unified file as its carrier', (t) => {
+  const root = temp(t);
+  const publicBytes = publicTarball();
+  const input = {
+    entries: readBundleEntries(publicBytes, { withContent: true }),
+    config: buildConfig(parseEnvConfig(ENV.join('\n'))), version: '0.2.0', baseSha256: 'a'.repeat(64),
+  };
+  const inRow = buildPrivateTarball(input);
+  const inFile = buildPrivateTarball({ ...input, iamConfigCarrier: 'unified-file' });
+  // The row names the carrier and nothing else. Every other row is written as before: the
+  // Gitee and the Nacos rows keep their own carriers, and only the IAM block of the layer differs.
+  assert.match(inFile.patch, /- id: heluo-iam\n\s+name: '@heluo\/forge-core-iam'\n\s+config:\n\s+configFrom: "unified-file"\n/u);
+  assert.equal(inFile.patch, injectPatchConfig(inRow.patch, 'heluo-iam', { configFrom: 'unified-file' }));
+  const configured = rowConfigLines(inRow.patch, 'heluo-iam');
+  assert.ok(configured.length >= 5, 'the row-built patch carries the IAM values this comparison needs');
+  const fileTexts = inFile.files.map((file) => Buffer.from(file.body).toString('latin1'));
+  for (const line of configured) {
+    for (const text of fileTexts) assert.equal(text.includes(line), false, `a configuration line reached the tarball: ${line.trim().split(':')[0]}`);
+  }
+  // Nothing else differs: the same version, the same record of which keys were configured, the same changed files.
+  assert.deepEqual(inFile.manifest, inRow.manifest);
+  assert.deepEqual(inFile.metadata, inRow.metadata);
+  assert.deepEqual(inFile.changed, inRow.changed);
+  // An unknown carrier is a configuration error.
+  expectCode(() => buildPrivateTarball({ ...input, iamConfigCarrier: 'file' }), 'CONFIG_INVALID');
+
+  // The maker flow hands the carrier through to the tarball it verifies.
+  const publicPath = join(root, 'public.tgz');
+  writeFileSync(publicPath, publicBytes);
+  const made = makePrivateBundle({
+    publicPath, expectedSha256: inspectPublicTarball(publicPath).sha256, configPath: writeConfig(root, ENV), version: '0.2.0',
+    output: join(root, 'private'), repoRoot: join(root, 'repo-does-not-exist'), iamConfigCarrier: 'unified-file',
+  });
+  const patch = readBundleEntries(made.tarball, { withContent: true }).find((entry) => entry.path === 'cordis.patch.yml').content.toString('utf8');
+  assert.deepEqual(rowConfigLines(patch, 'heluo-iam').map((line) => line.trim()), ['configFrom: "unified-file"']);
+  assert.equal(made.configKeys.length, 15, 'the record of configured keys is the same either way');
+});
+
 test('callback port 0 asks the plugin for an OS-assigned port', (t) => {
   const root = temp(t);
   const publicPath = join(root, 'public.tgz');
@@ -580,7 +641,7 @@ test('a confidential private bundle carries only the declared IAM method and ref
   const publicPath = join(root, 'public.tgz');
   writeFileSync(publicPath, publicTarball());
   const configPath = writeConfig(root, [
-    ...ENV,
+    ...WITHOUT_MODE(ENV),
     'HELUO_IAM_AUTH_MODE=confidential',
     'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
     'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
@@ -607,7 +668,7 @@ test('a confidential private bundle carries only the declared IAM method and ref
 });
 
 test('a confidential configuration requires an explicit supported method and record selector', () => {
-  const mode = [...ENV, 'HELUO_IAM_AUTH_MODE=confidential'];
+  const mode = [...WITHOUT_MODE(ENV), 'HELUO_IAM_AUTH_MODE=confidential'];
   const method = 'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_basic';
   const ref = 'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc';
   for (const additions of [[method], [ref], [method, 'HELUO_IAM_CLIENT_SECRET_REF=file:iam-secret']]) {
@@ -667,7 +728,7 @@ test('private patches carry enterprise stream recovery settings as numbers', () 
 
 test('confidential private patches carry the explicit HTTP opt-in for either Discovery protocol', () => {
   const env = [
-    ...ENV.filter((line) => !line.startsWith('HELUO_IAM_ISSUER=')),
+    ...WITHOUT_MODE(ENV).filter((line) => !line.startsWith('HELUO_IAM_ISSUER=')),
     'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
     'HELUO_IAM_AUTH_MODE=confidential',
     'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
@@ -1033,7 +1094,7 @@ test('private metadata distinguishes Nacos and IAM client secrets in every combi
   for (const withNacos of [false, true]) {
     for (const withClientSecret of [false, true]) {
       const config = buildConfig(parseEnvConfig([
-        ...IAM_ENV,
+        ...WITHOUT_MODE(IAM_ENV),
         ...(withNacos ? NACOS_ENV : []),
         'HELUO_IAM_AUTH_MODE=confidential',
         'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.16.0 |
+| 版本 | V3.17.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -14,7 +14,7 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-11 |
-| 门禁 | G0 认领；G1 接入与生命周期契约；G2 双端联调准入 |
+| 门禁 | G0 认领；G1 接入与生命周期契约；G2 双端联调准入；改配置来源、合并次序或 `configFrom` 时对照 §5.1 |
 | 模块状态 | 可用（设计阶段；实现与验证见设计索引 §2.2） |
 
 > **规范基准与安全边界**：本设计依据 DSH 运行环境（基准版本 `0.2.1-rc.2` / `0.2.1-rc.3`）与企业统一认证技术标准编制。系统确立 **O3「企业 IAM 独占登录」** 架构，组合层禁用官方账号体系与公网模型旁路。核心能力包括：`ctx.credentials` 凭据读写与授权记录、`ctx.webServer` 独立回调路由、`dsh-llm-pi-ai` 网关协议适配、`exclusive` 排他性断言及宿主默认模型只读观察。未联调项与跨平台实机差异严格保持隔离，不作为生产就绪断言。
@@ -105,6 +105,7 @@
 | `dsh-llm-pi-ai` | 协议适配 | 随目标 DSH 挂载 | 缺乏模型执行适配器；模型调用无法生效，不影响身份登录 |
 | `dsh-attachment`（`ctx.attachments`） | 基础服务 | 随目标 DSH 挂载 | 无法投影图片输入：历史含图片的请求在发送前被上游以 `UNSUPPORTED_CONTENT` 拒绝，该会话此后无法完成任何请求 |
 | `dsh-agent-default-model` | 只读观察依赖 | 随目标 DSH 挂载 | 缺失时不观察宿主默认模型；用户仍在宿主中选择可用模型 |
+| `profileContext` | 基础服务 | 宿主在启动时提供，随目标 DSH 挂载 | 只在行带 `configFrom: "unified-file"` 时用到：拿不到 profile 目录就找不到统一配置文件，IAM 以 `IAM_CONFIG_INVALID` 拒绝加载。其余行配置不读它 |
 | 企业 IAM OIDC 认证中心 | 外部服务 | 标准 OIDC / RFC 6749 | 未配置或不可达时显示 `unconfigured` / `unreachable` |
 | `@heluo/forge-enterprise-bundle` | 方案协同 | 同批次方案包 | 组合层打入禁用补丁；本包排他性断言检查 `deepseekAccount`，其他官方行与旁路须另行核验 |
 | 网关接入设计 | 方案协同 | 同批次方案 | `forge-gateway` 保留设计与配置入口；当前模型请求与门禁由 IAM 的受控模型运行时承载，凭据探测未实现 |
@@ -220,7 +221,7 @@ flowchart TB
 
 - **扩展形态**：Host 服务插件（Node.js / Cordis） + Client 界面插件（React / Web & Desktop 双端）；
 - **执行宿主**：本机 Host 执行核心鉴权与协议交互；Client 负责界面渲染、用户触发与状态同步；
-- **宿主集成缝**：`ctx.credentials`、`ctx.webServer`、`ctx.connection`、`ctx.settings`、`ctx.slots`、`llm`、`agentDefaultModel`；
+- **宿主集成缝**：`ctx.credentials`、`ctx.webServer`、`ctx.connection`、`ctx.settings`、`ctx.slots`、`llm`、`agentDefaultModel`、`profileContext`（只为定位 profile 根目录的统一配置文件）；
 - **核心独立性**：不修改 DSH 内核，不分发修改版 DSH，官方账号体系仅通过组合层禁用实现隔离。
 
 ### 4.3 官方账号禁用与独占断言
@@ -294,6 +295,8 @@ DSH 内置的 `ctx.authorization` flow 面向“单次凭据唤起与 commit 录
 
 管理员通过[凭据接入指南](../../../packages/forge-core-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)为目标 Host 所用账号与命名空间预置密钥。内置凭据组合读专用加密记录，核对 issuer、clientId、方法和来源。私版保存非秘密引用。
 
+员工包内嵌客户端密钥时，密钥与绑定写在包内的密钥清单里，安装器核对清单后经同一条 `client-secret set` 写入并删除密钥文件；清单的形态、各道检查与 Linux 系统包的差别见[企业配置声明与读取机制 §7.3](../../architecture/enterprise-config.md#73-密钥清单与预置)。包内不内嵌的密钥由管理员按引用预置。
+
 每次写入产生新 revision。模式、方法、引用或 revision 变化后使用新登录，Host 拒绝采用旧会话的 AT 和 RT。已经发出的刷新请求仍遵循原防重放协议。
 
 IAM 回函给出的轮换生效窗口最长为两分钟，既发访问令牌按有效期自然过期。核对服务端生效后再用新凭据登录。目标部署的实际生效和撤销语义由 G1 联调确认。
@@ -342,10 +345,22 @@ IAM 回函给出的轮换生效窗口最长为两分钟，既发访问令牌按�
 | `consumerType` | string | `personal` | 否 | 消费方类型值；个人版固定 `personal`，AIGS 迁移时整体改为目标值 |
 | `exclusiveServices` | string[] | `['deepseekAccount']` | 否 | 必须保持缺席的宿主服务名列表；命中即判 `exclusive-violation` 并告警具体服务名 |
 | `profileFields` | object | 空 | 否 | UserInfo 字段映射，仅接受 `workNo`/`name` 键，值为 claim 名 token；空表示不取画像 |
+| `configFrom` | string | `patch` | 否 | 企业配置的载体：`patch` 只看行配置；`unified-file` 以 profile 根目录统一配置文件的 `iam` 段为底，行配置覆盖其上，文件成为必需。取值与合并次序见表后 |
 
 授权请求恒定携带 `code_challenge` 与 `code_challenge_method=S256`；`pkce`、`pkceMethod`、`codeChallengeMethod`、`disablePkce` 一律按禁止配置项处理，不能通过配置关闭或降级。2026-11-23 答复确认 `S256` 可正常发码、`plain` 与 `S256` 均可用且不强制，并说明**省略该参数时按 `plain` 处理**；因此参数必须显式携带，不能依赖默认值。本实现固定使用 S256，不提供 `plain` 降级。`redirect_uri` 不受服务端校验后，S256 是授权码被转投时唯一有效的防护，见 ADR-33。
 
 含旧配置项 `allowInsecureHttp` 的有效 profile 仍可使用；该项按未知键忽略，不出现在规范化结果中。新配置不得设置该项，调用方不得依赖其开关行为。
+
+**配置来源与合并次序**。IAM 的配置有两个可能的来源：补丁行，以及安装器放在 profile 根目录的统一配置文件（`.heluo-enterprise-config.json`）。行里的 `configFrom` 决定两者的关系，文件的结构见[企业配置声明与读取机制 §7](../../architecture/enterprise-config.md#72-底座对象与读取次序)：
+
+- `patch`（默认）：只看行配置，不读文件。公版与独立制包器的包不带这个字段。
+- `unified-file`：以文件 `config.iam` 段为底，行里写出的字段覆盖其上，合并结果交给本节的校验。对象逐层合并，数组与标量整体覆盖。员工包的 IAM 行只写 `configFrom: "unified-file"`，取值都在文件里。
+- `unified-file` 之下文件是必需的。profile 里没有可读的文件，或文件没有 `iam` 段，IAM 以 `IAM_CONFIG_INVALID` 拒绝加载，不回落到上表的默认值：一台员工终端不能因为文件缺失而变成公版模式。文件在而那一段不合法时同样拒绝，与行配置不合法的结果相同。
+- 覆盖层是补丁层写下的原始行配置（`ctx.fiber.rawConfig`；没有 fiber 的直接嵌入取 `apply` 的入参），不是宿主交给 `apply` 的归一化对象。后者带着上表的默认值，盖在文件上会把文件里的取值换成默认值。
+- 宿主对后一层补丁写的行配置是整段替换。profile 级补丁要覆盖 IAM 的一个字段时，须重写 `configFrom: "unified-file"` 再写出该字段；漏写时这一行成为唯一的来源。
+- 拒绝加载时，`IAM_CONFIG_INVALID` 的消息是 `IAM configuration is invalid:` 加逐项的字段与固定的原因，不含取值；文件缺失时原因带一句重新运行员工安装器。宿主对未激活的条目只报告错误的消息，启动期间不输出插件的日志记录，所以原因写在这里。
+
+IAM 是运行期第一个读这份文件的插件：读取与解析由它导出（`@heluo/forge-core-iam/enterprise-config`），企业底座从这一个入口导入，并在 IAM 就绪后才公布。为此 IAM 注入 `profileContext`，其余宿主服务仍按需动态绑定。
 
 Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷新和撤销 POST 前检查实际端点。HTTP 需要显式开启，刷新在写入 pending 前先行检查。认证和拒绝语义见[客户端认证契约](../../contracts/iam-client-auth-isolated.md)。
 
@@ -490,6 +505,7 @@ export interface IamView {
 - **会话选择**。`heluo-forge [--session web|desktop] auth whoami|token [--json]`。前置选项优先；省略时，`HELUO_IAM_DESKTOP=1` 固定选桌面，其余先校验桌面安装与绑定，未通过才检查 Web。选定后，账号状态、令牌与错误只来自该端；未登录、调用环境冲突或在途绑定失效也不换端。额外参数或非法选项在打开凭据库前返回 64。`whoami` 始终读取本地记录，取票可按配置使用所选端的 Host 桥接。
 - **用户级安装**。命令调用所选安装登记的 Node 和 IAM 脚本。Host 按物理 profile 核对登记，激活时先使旧代号失效。同一 profile 的企业底座和 IAM 就绪且生效策略通过核验后发布回执。Host 正常退出后，有效回执仍可供离线读取。启动器核对安装、配置、策略和数据及密钥目录的物理标识，向子进程传递规范凭据路径。所选端不可用或绑定与调用环境冲突时退出 4，stdout 为空。读取完成后再次校验，采用结果前在登记锁内复核安装、绑定代号和物理目录；执行环境禁止写登记目录时改为不持锁的同等复核。[分发与会话选择方案](../../plans/2026-12-04-iam-cli-distribution.md)
 - **管理写入**。用户级 `client-secret set/replace` 在读取 stdin 前确认当前凭据包提供受管写入接口。读取后持所选端的安装维护锁及 Host 绑定锁，并在写事务内复核安装回执、IAM 入口、所选绑定与物理目录。入口不兼容、接口缺失、提交证据变化或维护锁忙时退出 4，原记录保留。受管入口识别后的语法错误退出 64。
+- **通用引用预置**。`credential set --ref <引用> [--if-unchanged]` 把标准输入的一个密钥写入内置凭据组合的一个引用：管理员用它预置包内不内嵌的密钥，员工安装器用它写入密钥清单里不属于 IAM 客户端密钥的各条。它不使用员工身份，不走受管写入接口，也写不到客户端密钥的记录域；取值为空或标准输入是终端时拒绝，引用名不合规退出 64。`--if-unchanged` 在取值未变时不重写。命令细节见[凭据接入指南 §9](../../../packages/forge-core-iam/docs/credential-access.md#预置任一凭据引用)。
 - **绑定代号更新失败**。无旧代号或能证明旧绑定已不可用时，Host 凭据服务继续挂载，存档守卫继续保护实际数据与密钥目录。旧绑定仍可被采纳时，须持绑定锁撤销由安装器写入的 profile 登记。无法证明旧绑定已停用时，凭据插件以 `KEYCHAIN_CLI_BINDING_REVOKE_FAILED` 中断挂载。受影响的 CLI 退出 4，恢复时修复所选端的登记并重启 Host。修复撤销或不完整的登记时分配新的安装代号，旧回执不再可用。[模块验证](../verification/forge-iam.md) · [凭据插件实现](../../../packages/forge-core-credentials-keychain/src/cli-binding.mjs)
 - **Host 桥接通道**：设置 `HELUO_FORGE_IAM_URL` 后，读取凭据库中的 `HELUO_IAM_BRIDGE_TOKEN` 能力值向 Host 请求令牌，共享 Host 刷新结果。Host 核验 issuer 信任上下文；CLI 回读会话并核对当前令牌与 Host 响应。缺少 `sessionInstanceId` 的会话不被采用；退出 pending、结果未确认或回读不匹配时拒绝返回令牌，Host 不可达不自动改走离线直读；
 - **能力值初始化**：Host 使用受信联合存储在同一条件提交中初始化能力引用和加密内部记录 `heluo-iam/bridge-capability`；并发冲突只允许读取已完成的结果。两者不一致、提交结果未知或凭据绑定失效时拒绝，未知提交不自动重发；
@@ -1137,6 +1153,17 @@ flowchart TD
 - 卸载插件（`fiber.dispose()`）后，`ctx.get('iam')` 立即销毁，纯门禁判定回到拒绝；
 - 注入官方 `deepseekAccount` 时，状态机直接转入 `error`，`checkExclusive` 准确报出独占冲突；
 - 证实插件的挂载与卸载具备完整的生命周期管控。
+
+### 10.6 统一配置文件的宿主装配实测
+
+`tests/forge-enterprise-host.test.mjs` 在锁定的 DSH `0.2.2-rc.5` 上用真实 Host 进程实测，CI 安装同一版本后把它作为必需检查运行：
+
+- IAM 的行写 `configFrom: "unified-file"`、profile 没有文件时，IAM 以 `IAM_CONFIG_INVALID` 拒绝加载，控制台的消息点名文件与处理办法；企业底座停在等待 `iam`，不公布任何内容；
+- 文件就位后，回调路由在文件的 `redirectPath` 上，不在 schema 的默认路径 `/iam/callback` 上；底座对象带出文件里的每个命名空间；
+- profile 级补丁重写标记并写出 `redirectPath` 时，回调路由跟着行走；漏写标记时整行回到行配置；
+- 文件不成形、没有 `iam` 段，或那一段不合法时，IAM 同样拒绝加载。
+
+`test/enterprise-config.test.mjs` 按宿主的做法挂载插件核对合并次序：行经 schema 归一化后交给 `apply`，原始行挂在 fiber 上，文件的取值不被默认值盖掉。以上是仓库内与锁定宿主上的验证，未与企业 IAM 联调。
 
 ---
 

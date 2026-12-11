@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
@@ -24,6 +25,7 @@ import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, norma
 import { adaptInstallerHelpers, adaptInstallSection, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
 import { cliLayout } from '../scripts/lib/cli-registration.mjs';
 import { TRAY_ICON_2X_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { CLIENT_SECRET_CIPHER, encryptDeliverySecret, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
 import { writeAsar } from './support/asar-fixture.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -828,6 +830,53 @@ test('Linux 制包入口拒绝携带 IAM 密钥或绑定文件的暂存资源', 
   }));
   const encryptedRun = spawnSync(process.execPath, args, { encoding: 'utf8' });
   assert.equal(encryptedRun.status, 0, encryptedRun.stderr);
+});
+
+test('Linux 制包入口按密钥清单判断：清单可信且列出的每个文件都是加密信封才放行', (t) => {
+  const root = temp(t);
+  const appDir = join(root, 'app');
+  const resources = join(appDir, 'resources');
+  const assets = join(resources, 'enterprise-assets');
+  const secrets = join(assets, SECRETS_DIRECTORY);
+  const output = join(root, 'out');
+  const args = [
+    join(REPO_ROOT, 'scripts', 'build-desktop-installer.mjs'), '--config-only',
+    '--app-dir', appDir, '--resources', resources, '--output', output,
+    '--identity', identityFile(root), '--version', '1.2.3', '--target', 'linux', '--arch', 'x64',
+  ];
+  const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const entry = {
+    plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', ref: 'xiaoyuan_dev_pulsar_token',
+    file: 'xiaoyuan-dev-pulsar-token.txt', cipher: CLIENT_SECRET_CIPHER,
+  };
+  mkdirSync(secrets, { recursive: true });
+  // 一个只有另一个扩展的密钥、没有 IAM 客户端密钥的包：没有绑定文件可看，只凭清单。
+  const stage = (secretBytes) => {
+    const manifest = `${JSON.stringify({ schema: SECRETS_DELIVERY_SCHEMA, secrets: [{ ...entry, sha256: sha256Of(secretBytes), bytes: secretBytes.length }] }, null, 2)}\n`;
+    writeFileSync(join(secrets, entry.file), secretBytes, { mode: 0o600 });
+    writeFileSync(join(secrets, SECRETS_DELIVERY_FILE), manifest);
+    writeFileSync(join(assets, 'SHA256SUMS'), `${sha256Of(manifest)}  ${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}\n`);
+  };
+  const run = () => spawnSync(process.execPath, args, { encoding: 'utf8' });
+
+  stage(encryptDeliverySecret(Buffer.from('synthetic pulsar token', 'utf8'), entry));
+  const accepted = run();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  rmSync(output, { recursive: true, force: true });
+
+  // 包内摘要清单不认这份清单：不可信，不打包。
+  rmSync(join(assets, 'SHA256SUMS'));
+  const untrusted = run();
+  assert.equal(untrusted.status, 1);
+  assert.match(untrusted.stderr, /^ASSETS_INVALID: .*secrets manifest that cannot be verified \(sums-missing\)/u);
+  assert.equal(existsSync(output), false);
+
+  // 清单可信，但它列出的文件不是加密信封。
+  stage(Buffer.from('synthetic pulsar token', 'utf8'));
+  const plaintext = run();
+  assert.equal(plaintext.status, 1);
+  assert.match(plaintext.stderr, /^CLIENT_SECRET_EMBEDDED/u);
+  assert.equal(existsSync(output), false);
 });
 
 test('参数解析限定目标', () => {

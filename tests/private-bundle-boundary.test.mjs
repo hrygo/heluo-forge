@@ -37,6 +37,7 @@ import { validateGiteeConfig } from '../packages/forge-plugin-gitee/src/runtime-
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import {
   buildConfig,
+  GITEE_VALIDATOR_MODULES,
   inspectPublicTarball,
   makePrivateBundle,
   parseEnvConfig,
@@ -50,6 +51,7 @@ const PUBLIC_VERSION = '0.1.0';
 const ENTRY = '@heluo/forge-enterprise-bundle';
 
 const ENV = [
+  'HELUO_IAM_AUTH_MODE=public',
   'HELUO_IAM_ISSUER=https://iam.corp.example',
   'HELUO_IAM_CLIENT_ID=forge-console',
   'HELUO_IAM_AUTHORIZATION_ENDPOINT=https://iam.corp.example/authorize',
@@ -119,6 +121,10 @@ function publicTarball({ extraFiles = [] } = {}) {
       path: `node_modules/@heluo/forge-core-iam/src/${name}`,
       body: readFileSync(join(repo, 'packages', 'forge-core-iam', 'src', name)),
     })),
+    ...GITEE_VALIDATOR_MODULES.map((name) => ({
+      path: `node_modules/@heluo/forge-plugin-gitee/src/${name}`,
+      body: readFileSync(join(repo, 'packages', 'forge-plugin-gitee', 'src', name)),
+    })),
     ...extraFiles,
   ];
   return writeBundleTarball(files);
@@ -172,25 +178,25 @@ for (const [label, override, makerPattern, pluginRejects] of [
   [
     'a Gitee host that carries a scheme',
     'HELUO_GITEE_HOST=https://gitee.corp.example',
-    /bare hostname/u,
+    /HELUO_GITEE_HOST is rejected by the Gitee plugin/u,
     () => validateGiteeConfig({ host: 'https://gitee.corp.example' }).issues !== undefined,
   ],
   [
     'a Gitee host that carries a path',
     'HELUO_GITEE_HOST=gitee.corp.example/esc-sso',
-    /bare hostname/u,
+    /HELUO_GITEE_HOST is rejected by the Gitee plugin/u,
     () => validateGiteeConfig({ host: 'gitee.corp.example/esc-sso' }).issues !== undefined,
   ],
   [
     'a Gitee CLI path that is a URL',
     'HELUO_GITEE_CLI_PATH=https://gitee.corp.example/bin/cli',
-    /not a URL/u,
+    /不是 URL/u,
     () => validateGiteeConfig({ cliPath: 'https://gitee.corp.example/bin/cli' }).issues !== undefined,
   ],
   [
     'a Gitee CLI wrapper script',
     'HELUO_GITEE_CLI_PATH=gitee.cmd',
-    /wrapper script/u,
+    /包装脚本/u,
     () => validateGiteeConfig({ cliPath: 'gitee.cmd' }).issues !== undefined,
   ],
   [
@@ -532,6 +538,7 @@ test('--json records a discovery check that actually ran', async (t) => {
   const { base } = await discoveryServer(t);
   const input = makerInput(t);
   const configPath = writeConfig(input.root, [
+    'HELUO_IAM_AUTH_MODE=public',
     `HELUO_IAM_DISCOVERY_URL=${base}/.well-known/openid-configuration`,
     'HELUO_IAM_ALLOW_INSECURE_HTTP=true',
     'HELUO_IAM_CLIENT_ID=forge-console',

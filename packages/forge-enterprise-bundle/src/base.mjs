@@ -2,6 +2,8 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { PROFILE_ENTERPRISE_CONFIG_FILE } from '@heluo/forge-core-iam/enterprise-config';
+import { readEnterpriseNamespaces } from './namespaces.mjs';
 import { readNetworkZone } from './network.mjs';
 
 export const BASE_PACKAGE = '@heluo/forge-enterprise-bundle';
@@ -65,7 +67,21 @@ export function mountEnterpriseBase(ctx) {
   // so a dependent admitted by the gate reads it at once and needs no service of its own. With no
   // record, or an untrusted one, zone and entry are null (source none/invalid) and each downstream
   // keeps its own configuration.
-  const status = Object.freeze({ ...selected, network: readNetworkZone(ctx.profileContext.dir) });
+  // The unified enterprise configuration file of the profile (CORP-DSH-ARCH-009 §7.2)
+  // adds one field per namespace to the same object: each extension reads its own
+  // namespace there. A file that cannot be trusted withholds every namespace rather
+  // than part of the configuration; the console names the file and the reason, never a value.
+  // It is the console and not the logger: the Host prints no plugin log record while it
+  // starts (verified on the locked DSH), and the desktop shell keeps the console output.
+  const enterprise = readEnterpriseNamespaces(ctx.profileContext.dir);
+  if (enterprise.status === 'invalid') {
+    console.error(`forge-enterprise-base: ENTERPRISE_CONFIG_INVALID: ${PROFILE_ENTERPRISE_CONFIG_FILE} in the profile is not well-formed (${enterprise.reason}); no namespace is published`);
+  }
+  const status = Object.freeze({
+    ...selected,
+    network: readNetworkZone(ctx.profileContext.dir),
+    ...(enterprise.status === 'ok' ? enterprise.namespaces : {}),
+  });
   // Cordis owns both services: losing a required provider revokes both, which
   // disposes the dependent groups (and with them the Host and Client entries).
   ctx.provide(BASE_SERVICE, status);

@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url';
 
 import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
-import { readPrivateRelease } from '../scripts/init-enterprise-plugin.mjs';
+import { CLIENT_SECRET_CIPHER, encryptDeliverySecret, readPrivateRelease, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
+import { addDesktopExtensions } from '../scripts/build-employee-package.mjs';
 import { pngSize } from '../scripts/derive-brand-icons.mjs';
 import { dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
@@ -103,6 +104,22 @@ function ledger(dsh, { dsh: varied = {} } = {}) {
     schema: 'heluo-desktop-runtime-lock/1',
     dsh: { version: '0.0.0-test', sha256: dsh.sha256, bytes: dsh.bytes.length, ...varied },
   };
+}
+
+/** A stand-in for the locked Pulsar binary distribution: its package manifest and the header of the Windows x64 addon. */
+function pulsarSdk(root, name = 'pulsar-sdk') {
+  const directory = join(root, name);
+  const module = join(directory, 'node_modules', 'pulsar-client');
+  const binding = join(module, 'lib', 'binding');
+  mkdirSync(binding, { recursive: true });
+  writeFileSync(join(module, 'package.json'), JSON.stringify({ name: 'pulsar-client', version: '1.18.0' }));
+  const bytes = Buffer.alloc(80);
+  bytes.writeUInt16LE(0x5a4d, 0);
+  bytes.writeUInt32LE(64, 60);
+  bytes.writeUInt32LE(0x4550, 64);
+  bytes.writeUInt16LE(0x8664, 68);
+  writeFileSync(join(binding, 'pulsar.node'), bytes);
+  return { directory, bytes, digest: sha256(bytes) };
 }
 
 /** Stage the dsh fixture against a ledger written to disk: the matching row, with any field to vary. */
@@ -275,8 +292,13 @@ test('员工资产目录按 ASSETS_DIR 暂存', (t) => {
   assert.equal(record.assets, ASSETS_DIR);
 });
 
-/** A valid employee package: one versioned enterprise plugin and the installer. `plaintextSecret` adds the legacy heluo-client-secret/1 delivery. */
-function employeeAssetsFixture(root, name, { version = '1.2.3', plaintextSecret = false } = {}) {
+/**
+ * A valid employee package: one versioned enterprise plugin and the installer. `plaintextSecret`
+ * adds the legacy heluo-client-secret/1 delivery; `secrets` the secrets manifest a current build
+ * writes; `xiaoyuan` the Xiaoyuan plugin with its connection in the unified configuration file;
+ * `cli` the CLI launchers of every target.
+ */
+function employeeAssetsFixture(root, name, { version = '1.2.3', plaintextSecret = false, secrets = [], xiaoyuan = false, cli = false } = {}) {
   const assets = join(root, name);
   const tarball = 'enterprise-plugin/forge-enterprise.tgz';
   const payload = 'enterprise fixture';
@@ -285,6 +307,39 @@ function employeeAssetsFixture(root, name, { version = '1.2.3', plaintextSecret 
     [tarball, payload],
     ['installer/init-enterprise-plugin.mjs', 'export {}\n'],
   ]);
+  // The Xiaoyuan plugin as the employee build adds it when the enterprise configured it.
+  const xiaoyuanTarball = 'xiaoyuan-plugin/forge-plugin-xiaoyuan.tgz';
+  if (xiaoyuan) {
+    files.set(xiaoyuanTarball, 'xiaoyuan plugin fixture');
+    files.set('enterprise-config.json', JSON.stringify({
+      schema: 'heluo-enterprise-config/1',
+      config: { iam: { issuer: 'https://iam.corp.example' }, xiaoyuan: { botName: 'corp-helper' } },
+    }));
+  }
+  const binaries = cli ? fakeCliLaunchers({ assetsRoot: assets }) : [];
+  if (cli) files.set('installer/cli-registration.mjs', 'export {}\n');
+  // `secrets` names the delivered secrets: `iam` is the IAM client secret, bound
+  // to its client; `xiaoyuan` is the token of another extension.
+  const delivered = secrets.map((name) => {
+    const [entry, value] = name === 'iam'
+      ? [{
+        plugin: '@heluo/forge-core-iam', namespace: 'iam', ref: 'fixture', file: 'iam-client-secret.txt', cipher: CLIENT_SECRET_CIPHER,
+        binding: { issuer: 'https://iam.corp.example', clientId: 'fixture', clientAuthMethod: 'client_secret_post' },
+      }, secret]
+      : [{
+        plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', ref: 'xiaoyuan_dev_pulsar_token', file: 'xiaoyuan-dev-pulsar-token.txt',
+        cipher: CLIENT_SECRET_CIPHER,
+      }, 'synthetic pulsar token for staging'];
+    const sealed = encryptDeliverySecret(Buffer.from(value, 'utf8'), entry);
+    files.set(`${SECRETS_DIRECTORY}/${entry.file}`, sealed);
+    return { entry, value, sealed };
+  });
+  if (delivered.length > 0) {
+    files.set(`${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`, JSON.stringify({
+      schema: SECRETS_DELIVERY_SCHEMA,
+      secrets: delivered.map(({ entry, sealed }) => ({ ...entry, sha256: sha256(sealed), bytes: sealed.length })),
+    }));
+  }
   if (plaintextSecret) {
     files.set('enterprise-plugin/iam-client-secret.txt', secret);
     files.set('enterprise-plugin/client-secret.json', JSON.stringify({
@@ -296,19 +351,32 @@ function employeeAssetsFixture(root, name, { version = '1.2.3', plaintextSecret 
     schema: 'heluo-private-release/1',
     entry: { name: '@heluo/forge-enterprise-bundle', version },
     tarball: { name: 'forge-enterprise.tgz', sha256: sha256(payload), bytes: Buffer.byteLength(payload) },
-    config: { secretEmbedded: plaintextSecret, clientSecretEmbedded: plaintextSecret },
+    // The sidecar is the private bundle's own account: it knows the IAM client
+    // secret, not the secrets the employee package adds around it.
+    config: { secretEmbedded: plaintextSecret || secrets.includes('iam'), clientSecretEmbedded: plaintextSecret || secrets.includes('iam') },
   });
   files.set('enterprise-plugin/private-release.json', sidecar);
   files.set('enterprise-plugin/SHA256SUMS', `${sha256(payload)}  forge-enterprise.tgz\n${sha256(sidecar)}  private-release.json\n`);
   files.set('employee-manifest.json', JSON.stringify({
-    schema: 'heluo-employee-package/1', clientSecretEmbedded: plaintextSecret,
-    packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version, file: tarball, sha256: sha256(payload) }],
+    schema: 'heluo-employee-package/1', clientSecretEmbedded: plaintextSecret || secrets.includes('iam'),
+    // The employee package's flags speak for the whole package.
+    ...(delivered.length === 0 ? {} : {
+      secretEmbedded: true,
+      deliveredSecrets: delivered.map(({ entry: { namespace } }) => (namespace === 'xiaoyuan' ? 'xiaoyuan.dev.pulsarToken' : 'iam.clientSecret')),
+    }),
+    ...(xiaoyuan ? { configKeys: ['iam', 'xiaoyuan'] } : {}),
+    packages: [
+      { role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version, file: tarball, sha256: sha256(payload) },
+      ...(xiaoyuan ? [{ role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', version, file: xiaoyuanTarball, sha256: sha256(files.get(xiaoyuanTarball)) }] : []),
+    ],
+    ...(cli ? { cli: { protocol: 1, entrySha256: sha256('IAM entry'), binaries } } : {}),
   }));
   for (const [file, body] of files) {
     mkdirSync(dirname(join(assets, file)), { recursive: true });
     writeFileSync(join(assets, file), body);
   }
-  writeFileSync(join(assets, 'SHA256SUMS'), [...files].map(([file, body]) => `${sha256(body)}  ${file}\n`).join(''));
+  const sums = [...[...files].map(([file, body]) => `${sha256(body)}  ${file}\n`), ...binaries.map(({ file, sha256: digest }) => `${digest}  ${file}\n`)];
+  writeFileSync(join(assets, 'SHA256SUMS'), sums.join(''));
   return assets;
 }
 
@@ -545,6 +613,192 @@ test('Linux 桌面载荷保留已加密的 heluo-client-secret/2 密钥交付文
   assert.equal(inspected.manifest.clientSecretEmbedded, true);
   assert.equal(readPrivateRelease(inspected.pluginDirectory).secret?.encrypted, true);
   assert.equal(readPrivateRelease(inspected.pluginDirectory).secret?.bytes.toString('utf8'), 'synthetic-client-secret-value');
+});
+
+test('Linux 桌面载荷按密钥清单判断：清单与它列出的加密文件原样暂存，清单不可信或与包的标志不符时不暂存', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const args = stageArgs(root, artifact);
+  writeFileSync(args.lockPath, `${JSON.stringify(ledger(artifact))}\n`);
+  const staged = join(args.output, 'resources', ASSETS_DIR);
+  const xiaoyuan = '@heluo/forge-plugin-xiaoyuan';
+  const secrets = ['iam', 'xiaoyuan'];
+
+  // IAM 客户端密钥与另一个扩展的密钥各一个加密文件，一份清单。
+  stagePayload({ ...args, target: 'linux-x64', employeeAssets: employeeAssetsFixture(root, 'manifest', { secrets }) });
+  let inspected = inspectEmployeePackage(staged);
+  assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+  assert.equal(inspected.manifest.clientSecretEmbedded, true);
+  assert.equal(inspected.manifest.secretEmbedded, true);
+  assert.deepEqual(inspected.secretFiles, [`${SECRETS_DIRECTORY}/iam-client-secret.txt`, `${SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`]);
+  assert.equal(existsSync(join(staged, SECRETS_DIRECTORY, SECRETS_DELIVERY_FILE)), true);
+  // 没有回到 tarball 旁的两个文件：清单形态的包只有 `secrets/`。
+  assert.equal(existsSync(join(staged, 'enterprise-plugin/iam-client-secret.txt')), false);
+  assert.equal(existsSync(join(staged, 'enterprise-plugin/client-secret.json')), false);
+  const release = readPrivateRelease(inspected.pluginDirectory);
+  assert.equal(release.secret?.encrypted, true);
+  assert.equal(release.secret?.bytes.toString('utf8'), 'synthetic client secret for staging');
+  assert.deepEqual(release.credentials.map(({ plugin, ref, bytes }) => [plugin, ref, bytes.toString('utf8')]), [
+    [xiaoyuan, 'xiaoyuan_dev_pulsar_token', 'synthetic pulsar token for staging'],
+  ]);
+
+  // 只有另一个扩展的密钥、没有 IAM 客户端密钥的包，同样原样暂存：IAM 的标志为假，总标志为真。
+  stagePayload({ ...args, target: 'linux-arm64', employeeAssets: employeeAssetsFixture(root, 'others-only', { secrets: ['xiaoyuan'] }) });
+  inspected = inspectEmployeePackage(staged);
+  assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+  assert.equal(inspected.manifest.clientSecretEmbedded, false);
+  assert.equal(inspected.manifest.secretEmbedded, true);
+  assert.deepEqual(inspected.secretFiles, [`${SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`]);
+  assert.equal(readPrivateRelease(inspected.pluginDirectory).secret, null);
+
+  // 改包里的一个文件，并同步它在摘要清单里的那一行：摘要清单仍然认这个包，
+  // 包里的内容却已经不是清单说的那样。
+  const resealed = (name, source, edit) => {
+    const assets = employeeAssetsFixture(root, name, { secrets: source });
+    const sums = join(assets, 'SHA256SUMS');
+    const rehash = (file) => {
+      writeFileSync(sums, `${readFileSync(sums, 'utf8').split('\n').map((line) => (line.endsWith(`  ${file}`) ? `${sha256(readFileSync(join(assets, file)))}  ${file}` : line)).join('\n')}`);
+    };
+    edit(assets, rehash);
+    return assets;
+  };
+  const stagingRefusal = (code, pattern) => (error) => error instanceof StageError && error.code === code && pattern.test(error.message);
+  const stageLinux = (employeeAssets) => stagePayload({ ...args, target: 'linux-x64', employeeAssets });
+
+  // 密钥文件被换掉，摘要清单不知情：盘点就拦下它。
+  const tampered = employeeAssetsFixture(root, 'tampered', { secrets });
+  writeFileSync(join(tampered, SECRETS_DIRECTORY, 'xiaoyuan-dev-pulsar-token.txt'), 'tampered');
+  assert.throws(() => stageLinux(tampered), stagingRefusal('ASSETS_INVALID', /does not match its digest/u));
+
+  // 摘要清单跟着改了：壳的盘点过得去，安装器对密钥清单的核对过不去——文件与清单为它
+  // 记的摘要对不上。不暂存，输出目录不动。
+  const swapped = resealed('swapped', secrets, (assets, rehash) => {
+    const file = `${SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`;
+    writeFileSync(join(assets, file), 'tampered');
+    rehash(file);
+  });
+  assert.equal(inspectEmployeePackage(swapped).ok, true, 'the shell\'s own inspection does not look at what the manifest says about a file');
+  assert.throws(() => stageLinux(swapped), stagingRefusal('ASSETS_INVALID', /cannot verify the employee package's secrets manifest \(file-mismatch\)/u));
+  assert.equal(existsSync(join(args.output, 'resources', SECRETS_DIRECTORY)), false, '输出目录里没有暂存到一半的密钥');
+
+  // 清单自己不成立，例如同一个引用列了两次。
+  const duplicated = resealed('duplicated', secrets, (assets, rehash) => {
+    const file = `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`;
+    const manifest = JSON.parse(readFileSync(join(assets, file), 'utf8'));
+    manifest.secrets.push(manifest.secrets[1]);
+    writeFileSync(join(assets, file), JSON.stringify(manifest));
+    rehash(file);
+  });
+  assert.throws(() => stageLinux(duplicated), stagingRefusal('ASSETS_INVALID', /cannot verify the employee package's secrets manifest \(invalid\)/u));
+
+  // 包的标志与包里的密钥清单说的不是一回事：不暂存。改标志的同时改摘要清单里的那一行，
+  // 每次只错一项。
+  const disagreeing = (name, source, edit) => resealed(name, source, (assets, rehash) => {
+    const file = 'employee-manifest.json';
+    const manifest = JSON.parse(readFileSync(join(assets, file), 'utf8'));
+    edit(manifest);
+    writeFileSync(join(assets, file), JSON.stringify(manifest));
+    rehash(file);
+  });
+  const doNotAgree = (employeeAssets) => assert.throws(() => stageLinux(employeeAssets), stagingRefusal('ASSETS_INVALID', /do not agree/u));
+  // 清单里有 IAM 客户端密钥，包却说没有。
+  doNotAgree(disagreeing('disagreeing', secrets, (manifest) => {
+    delete manifest.secretEmbedded;
+    manifest.clientSecretEmbedded = false;
+  }));
+  // 清单里只有另一个扩展的密钥，IAM 的标志本来就该是假，总标志却说包里没有密钥。
+  doNotAgree(disagreeing('disagreeing-total', ['xiaoyuan'], (manifest) => { manifest.secretEmbedded = false; }));
+  // 清单里只有另一个扩展的密钥，包却说带 IAM 客户端密钥。
+  doNotAgree(disagreeing('disagreeing-iam', ['xiaoyuan'], (manifest) => { manifest.clientSecretEmbedded = true; }));
+  // 清单里有 IAM 客户端密钥，包说带了密钥、却没带 IAM 的那一条。
+  doNotAgree(disagreeing('disagreeing-no-iam', secrets, (manifest) => { manifest.clientSecretEmbedded = false; }));
+});
+
+test('员工包里的小原插件只有 Windows x64 暂存：没有 Pulsar 原生库就不暂存；其余目标把插件、它的令牌和连接信息从暂存副本里拿掉，源目录不动', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const args = stageArgs(root, artifact);
+  const plugin = 'xiaoyuan-plugin/forge-plugin-xiaoyuan.tgz';
+  const devToken = `${SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`;
+  const iamSecret = `${SECRETS_DIRECTORY}/iam-client-secret.txt`;
+  const stagedOf = (output) => join(output, 'resources', ASSETS_DIR);
+
+  // Windows x64：员工包原样暂存，插件、它的令牌与连接信息都在；没有原生库就不暂存，也不留输出。
+  const sdk = pulsarSdk(root);
+  writeFileSync(args.lockPath, JSON.stringify({ ...ledger(artifact), pulsar: { version: '1.18.0', winX64: { nativeSha256: sdk.digest } } }));
+  const source = employeeAssetsFixture(root, 'windows', { secrets: ['iam', 'xiaoyuan'], xiaoyuan: true });
+  const sourceSums = readFileSync(join(source, 'SHA256SUMS'), 'utf8');
+  stagePayload({ ...args, target: 'win-x64', employeeAssets: source, pulsarSdk: sdk.directory });
+  let inspected = inspectEmployeePackage(stagedOf(args.output));
+  assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+  assert.deepEqual(inspected.manifest.packages.map(({ name }) => name), ['@heluo/forge-enterprise-bundle', '@heluo/forge-plugin-xiaoyuan']);
+  assert.deepEqual(inspected.secretFiles, [iamSecret, devToken]);
+  assert.deepEqual(inspected.manifest.configKeys, ['iam', 'xiaoyuan']);
+  assert.equal(readFileSync(join(stagedOf(args.output), 'SHA256SUMS'), 'utf8'), sourceSums, 'Windows x64 stages the package as it is');
+  assert.equal(existsSync(join(args.output, 'resources', 'pulsar-sdk')), true);
+  assert.throws(() => stagePayload({ ...args, output: join(root, 'no-sdk'), target: 'win-x64', employeeAssets: source }), refused('PULSAR_SDK_INVALID'));
+  assert.equal(existsSync(join(root, 'no-sdk')), false);
+
+  // 其余目标：插件带着它自己的东西离开暂存副本——tarball、令牌与它在密钥清单里的条目、连接信息。
+  // 包的清单、标志与摘要清单跟着改，剩下的是壳核对得过的完整员工包。
+  for (const [target, name] of [['mac-arm64', 'mac'], ['linux-x64', 'linux-x64'], ['linux-arm64', 'linux-arm64']]) {
+    const employeeAssets = employeeAssetsFixture(root, name, { secrets: ['iam', 'xiaoyuan'], xiaoyuan: true, cli: true });
+    stagePayload({ ...args, target, employeeAssets });
+    const staged = stagedOf(args.output);
+    const read = (file) => readFileSync(join(staged, file), 'utf8');
+    inspected = inspectEmployeePackage(staged);
+    assert.equal(inspected.ok, true, `${target}: ${inspected.problems?.join('; ')}`);
+    assert.deepEqual(inspected.manifest.packages.map(({ role }) => role), ['enterprise'], `${target} stages no Xiaoyuan plugin`);
+    assert.equal(existsSync(join(staged, 'xiaoyuan-plugin')), false, `${target}: the plugin's directory is gone`);
+    assert.deepEqual(inspected.secretFiles, [iamSecret], `${target}: the IAM client secret stays, the tokens do not`);
+    assert.deepEqual(inspected.manifest.deliveredSecrets, ['iam.clientSecret'], target);
+    assert.equal(inspected.manifest.secretEmbedded, true, target);
+    assert.equal(inspected.manifest.clientSecretEmbedded, true, target);
+    assert.deepEqual(inspected.manifest.configKeys, ['iam'], target);
+    assert.doesNotMatch(read('enterprise-config.json'), /xiaoyuan/u, `${target}: the connection is gone`);
+    assert.match(read('enterprise-config.json'), /iam\.corp\.example/u, `${target}: the other namespaces stay`);
+    const delivery = JSON.parse(read(`${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`));
+    assert.deepEqual(delivery.secrets.map(({ namespace }) => namespace), ['iam'], target);
+    const sums = read('SHA256SUMS');
+    assert.doesNotMatch(sums, /xiaoyuan-plugin\/|xiaoyuan-dev-pulsar-token/u, `${target}: the digest list names nothing that is gone`);
+    assert.match(sums, /  employee-manifest\.json\n/u);
+  }
+
+  // 包里只有小原的令牌、没有 IAM 客户端密钥：插件拿掉之后没有密钥可交付，secrets/ 整个不暂存。
+  stagePayload({ ...args, target: 'linux-x64', employeeAssets: employeeAssetsFixture(root, 'tokens-only', { secrets: ['xiaoyuan'], xiaoyuan: true, cli: true }) });
+  inspected = inspectEmployeePackage(stagedOf(args.output));
+  assert.equal(inspected.ok, true, inspected.problems?.join('; '));
+  assert.equal(existsSync(join(stagedOf(args.output), SECRETS_DIRECTORY)), false);
+  assert.equal(inspected.manifest.secretEmbedded, false);
+  assert.deepEqual(inspected.manifest.deliveredSecrets, []);
+  assert.doesNotMatch(readFileSync(join(stagedOf(args.output), 'enterprise-config.json'), 'utf8'), /xiaoyuan/u);
+
+  // 拿掉插件之后剩下的必须仍是壳核对得过的员工包：原本就核对不过的包（一个文件与摘要清单不符），
+  // 在这一步拒绝，不留到员工的首启。
+  const broken = employeeAssetsFixture(root, 'broken', { secrets: ['iam', 'xiaoyuan'], xiaoyuan: true });
+  writeFileSync(join(broken, 'installer/init-enterprise-plugin.mjs'), 'export const changed = true;\n');
+  assert.throws(() => stagePayload({ ...args, target: 'mac-arm64', employeeAssets: broken }),
+    (error) => error instanceof StageError && error.code === 'ASSETS_INVALID'
+      && /without the Xiaoyuan plugin: installer\/init-enterprise-plugin\.mjs does not match its digest/u.test(error.message));
+
+  // 源目录里的一切都还在。
+  assert.equal(existsSync(join(source, plugin)), true);
+  assert.equal(readFileSync(join(source, 'SHA256SUMS'), 'utf8'), sourceSums);
+});
+
+test('可选扩展的配置里列了小原插件时拒绝暂存：插件连同连接信息和令牌由员工包携带，暂存时无从接入', (t) => {
+  const root = temp(t);
+  const custom = join(root, 'custom');
+  mkdirSync(join(custom, 'services', 'forge-desktop'), { recursive: true });
+  writeFileSync(join(custom, 'services', 'forge-desktop', 'desktop-extensions.json'), JSON.stringify({
+    schema: 'heluo-desktop-extensions/1',
+    extensions: [{ role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', enabled: true }],
+  }));
+  const content = employeeAssetsFixture(root, 'package');
+  assert.throws(() => addDesktopExtensions({
+    root: custom, content, staging: join(root, 'staging'), manifest: inspectEmployeePackage(content).manifest, withDesktopExtensions: true,
+  }), { code: 'DESKTOP_CONFIG_INVALID', message: /must not list the Xiaoyuan plugin/u });
+  assert.equal(existsSync(join(root, 'staging')), false);
 });
 
 test('反向：dsh 的摘要、字节数与台账不符即拒绝，且不动已有输出（fail-closed）', (t) => {
@@ -1104,15 +1358,25 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       assert.ok(toolchain > block.indexOf(employeeStages[0]), `${job.id} verifies the employee source before toolchain setup`);
       assert.doesNotMatch(block, /build-employee-package\.mjs/u);
       const privateKeys = [...block.matchAll(/secrets\.(HELUO_[A-Z_]+)/gu)].map((entry) => entry[1]);
+      // No desktop job maps a configuration value: the employee job built the package, plugin
+      // and tokens included, and each desktop job stages what it receives.
+      assert.deepEqual(privateKeys, [], `${job.id} maps no secret`);
+      const payloadStage = block.split('      - name: Stage the desktop payload\n')[1].split('      - name:')[0];
       if (job.id === 'desktop-windows') {
-        const xiaoyuanKeys = ['HELUO_XIAOYUAN_DEV_CONFIG', 'HELUO_XIAOYUAN_OA_CONFIG'];
-        assert.deepEqual(privateKeys, xiaoyuanKeys);
-        const stage = block.split('      - name: Stage the desktop payload\n')[1].split('      - name:')[0];
-        for (const key of xiaoyuanKeys) assert.ok(stage.includes('secrets.' + key));
-        assert.match(stage, /--xiaoyuan-config-from-env/u);
+        // Windows x64 keeps the Xiaoyuan plugin of a package that carries it. The staging of
+        // the employee package says whether it does, and only then is the Pulsar addon fetched.
+        assert.match(payloadStage, /^        env:\n          XIAOYUAN: \$\{\{ steps\.employee-package\.outputs\.xiaoyuan \}\}\n/mu);
+        const opening = payloadStage.indexOf("if [[ \"$XIAOYUAN\" == 'true' ]]; then\n");
+        assert.notEqual(opening, -1, 'the addon is fetched on what the employee package says');
+        const lines = payloadStage.slice(opening).split('\n          fi\n')[0].split('\n');
+        assert.ok(lines.some((line) => line.includes('prepare-windows-pulsar-sdk.mjs')), 'the addon is prepared inside the condition');
+        assert.equal(lines.at(-1).trim(), 'options+=(--pulsar-sdk "$sdk")', 'the condition ends by handing the addon over');
+        assert.equal(payloadStage.split('--pulsar-sdk').length - 1, 1, '--pulsar-sdk is passed on that condition alone');
+        assert.match(payloadStage, /\n\s+"\$\{options\[@\]\}"\n$/u, 'the staging call receives what the condition decided');
       } else {
-        assert.deepEqual(privateKeys, []);
+        assert.doesNotMatch(payloadStage, /pulsar|XIAOYUAN|xiaoyuan/u, `${job.id} needs no Pulsar addon`);
       }
+      assert.doesNotMatch(block, /--xiaoyuan-config-from-env/u);
       const jobStagings = commands(block, 'stage-desktop-payload');
       assert.equal(jobStagings.length, 1, `${job.id} must have one payload staging`);
       assert.match(jobStagings[0], new RegExp(`--target ${job.target}\\b`, 'u'), `${job.id} payload target`);
