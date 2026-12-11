@@ -147,9 +147,6 @@ export function createWorkspaceController({ electron, options, context, log, now
       webContents.removeListener('did-finish-load', loaded);
       webContents.removeListener('did-fail-load', navigationFailed);
       webContents.removeListener('destroyed', stopObserving);
-      // Every observed end of this load settles it once: the reload lock held by
-      // the caller is released here, on whichever path ended the observation.
-      settle();
       return true;
     }
 
@@ -160,8 +157,9 @@ export function createWorkspaceController({ electron, options, context, log, now
     function loaded() {
       if (responseCode === null || !isWorkspace(webContents.getURL()) || !stopObserving() || context.lifecycle.quitting) return;
       // The reload lock is held until this page has loaded, not until the load
-      // was merely started: `stopObserving` above settles it, so a second ending
-      // during the load cannot queue another reload behind the first.
+      // was merely started: settle here, so a second ending during the load
+      // cannot queue another reload behind the first.
+      settle();
       timing.stage('loadMs', pageLoadStart);
       // Chromium can finish loading an HTTP error document on the same origin.
       if (responseCode < 200 || responseCode >= 300) {
@@ -184,12 +182,16 @@ export function createWorkspaceController({ electron, options, context, log, now
       // so this is not a load failure and never escalates to a fatal exit.
       if (error?.code === 'ERR_ABORTED') {
         stopObserving();
+        settle();
         return;
       }
       if (!stopObserving() || context.lifecycle.quitting) return;
       // A crash already ended this load (or is about to be reported by its own event):
       // the renderer health path reloads or falls back; this is not a fatal start.
-      if (context.ui.rendererGoneSeq !== crashSeq) return;
+      if (context.ui.rendererGoneSeq !== crashSeq) {
+        settle();
+        return;
+      }
       timing.stage('loadMs', pageLoadStart);
       const failure = context.workspace.runtime?.snapshot?.().failure ?? null;
       // Electron's error can carry the launch address: only its code is safe to repeat.
@@ -207,6 +209,7 @@ export function createWorkspaceController({ electron, options, context, log, now
         // told at that point, not before.
         const seqAtFailure = context.ui.rendererGoneSeq;
         const timer = setTimer(() => {
+          settle();
           if (context.lifecycle.quitting || context.ui.rendererGoneSeq !== seqAtFailure) return;
           timing.tell(code);
           void bridge.report({ code });
