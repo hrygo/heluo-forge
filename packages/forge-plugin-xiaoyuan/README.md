@@ -14,7 +14,7 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 
 在桌面打开小原创建的会话后，可继续向原聊天同步桌面输入、追问及最终回复。单独装配并授权云文档插件后，Host 可通过它上传成品。Agent 可调用 `deliver_file` 当场上传，也可用 DSH 原生 `present` 声明成品，由 Host 在轮次完成后上传。模型直接通过 `save_to_cloud_docs` 成功上传时，Host 复用该工具返回的链接。最终回复提供文件显示名和访问地址，供小程序渲染文件卡片。本机 Markdown 链接在手机正文中以普通文字显示。云文档不可用或上传失败时，最终回包提供原因，纯文本交办可独立执行。桌面新建的会话在本地处理。
 
-桌面端和 Web 端共用设置页。「当前网络」显示企业安装器确定的开发网或办公网。「测试连接」检查当前环境的绑定服务和 Broker TCP 端口，多地址时显示可达数。工作区、连接手机和解绑也在此页操作。 [网络区域判定](../../docs/architecture/network-zone.md#44-运行期插件取用)
+桌面端和 Web 端共用设置页。「当前网络」只读显示企业安装器确定的开发网或办公网。未判定且已有分网配置时，「连接环境」默认使用办公网，可切到开发网并在重启 DSH 后生效。「测试连接」检查所示环境的绑定服务和 Broker TCP 端口，也可在重启前测试新选择。工作区、连接手机和解绑也在此页操作。 [网络区域判定](../../docs/architecture/network-zone.md#44-运行期插件取用)
 
 建立连接失败时，在开发者工具的「网络」中查看 `POST /api/forge-xiaoyuan/bind` 的响应。`details.stage` 和 `pulsarResult` 给出失败的 SDK 操作与结果，`elapsedMs` 是该操作的耗时，`failedAt` 可用于核对 Broker 日志。Host 使用私有设置解析连接地址、命名空间及令牌。
 
@@ -37,14 +37,14 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 
 ### 开发环境
 
-使用 DSH 默认本地凭据服务时，将值写入仓库外的 `$DSH_HOME/.env`，限制为当前账户读取。使用默认数据目录时是 `~/.dsh/.env`。为安装器判定的区域提供对应配置。每个值是一行 JSON。
+使用 DSH 默认本地凭据服务时，将值写入仓库外的 `$DSH_HOME/.env`，限制为当前账户读取。使用默认数据目录时是 `~/.dsh/.env`。为需要连接的环境提供对应配置。每个值是一行 JSON。
 
 ```dotenv
 HELUO_XIAOYUAN_DEV_CONFIG='{"apiBaseUrl":"http://bind-dev.corp.example:8080","brokerUrl":"pulsar://broker-dev.corp.example:6650","pulsarNamespace":"dev-ns","pulsarToken":"replace-with-dev-token"}'
 HELUO_XIAOYUAN_OA_CONFIG='{"apiBaseUrl":"https://bind-oa.corp.example/aim-yai","brokerUrl":"pulsar://broker-oa.corp.example:6650","pulsarNamespace":"office-ns","pulsarToken":"replace-with-office-token"}'
 ```
 
-使用包含网络区域规则的员工包为开发 Profile 初始化区域。启用 `heluo-xiaoyuan` 后，在设置页核对当前网络并测试连接。采用企业凭据提供方的开发 Profile 通过 `ctx.credentials` 写入同名配置。集群地址可写成 `pulsar://broker-a.corp.example:6650,broker-b.corp.example:6650`，TLS 使用 `pulsar+ssl://`。
+使用包含网络区域规则的员工包可为开发 Profile 初始化区域。启用 `heluo-xiaoyuan` 后，在设置页核对当前网络并测试连接。未判定时可在设置页手动选择。采用企业凭据提供方的开发 Profile 通过 `ctx.credentials` 写入同名配置。集群地址可写成 `pulsar://broker-a.corp.example:6650,broker-b.corp.example:6650`，TLS 使用 `pulsar+ssl://`。
 
 绑定服务地址 `apiBaseUrl` 可包含网关前缀。探测、取码、查状态和解绑都在该前缀下访问绑定接口。DEV 和 OA 的 `pulsarNamespace` 填命名空间，回包租户固定为 `aim`，已有的 `aim/命名空间` 写法也兼容。
 

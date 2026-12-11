@@ -1,7 +1,6 @@
 const MESSAGES = Object.freeze({
   DISABLED: '小原AI助手通道未启用',
   CONFIG_INVALID: '通道配置缺失或格式不正确',
-  NETWORK_ZONE_UNAVAILABLE: '请通过企业安装器确认网络区域',
   HOST_UNAVAILABLE: '当前 DSH 缺少通道所需的服务',
   SIGN_IN_REQUIRED: '请先在 DSH 登录企业账号',
   WORK_NO_UNAVAILABLE: '当前 DSH 登录没有可用的工号或用户名',
