@@ -63,7 +63,9 @@ test('设置接口仅允许通过 DSH Connection 验证的拥有者', async (t) 
   assert.equal((await post('/test-connection', {}, { ...intent, 'x-test-identity': 'guest' })).status, 403);
   assert.equal((await post('/test-connection', { environment: 'OA' })).status, 400);
   assert.equal((await post('/test-connection', { apiBaseUrl: 'https://bind.corp.example' })).status, 400);
-  assert.equal((await post('/environment', { environment: 'OA' })).status, 404);
+  assert.equal((await post('/environment', { environment: 'OA' }, { ...intent, 'x-test-identity': 'guest' })).status, 403);
+  assert.equal((await post('/environment', { environment: 'other' })).status, 400);
+  assert.equal((await post('/environment', { environment: 'OA', apiBaseUrl: 'https://bind.corp.example' })).status, 400);
   assert.equal((await post('/connection-settings', {})).status, 404);
   assert.equal((await post('/pulsar-token', {})).status, 404);
   assert.deepEqual(probes, []);
@@ -78,6 +80,8 @@ test('设置接口仅允许通过 DSH Connection 验证的拥有者', async (t) 
   assert.equal(mutations, 1);
   assert.deepEqual(await (await post('/bind', manualBinding)).json(), manualBinding);
   assert.equal(mutations, 2);
+  assert.deepEqual(await (await post('/environment', { environment: 'OA' })).json(), { environment: 'OA' });
+  assert.equal(mutations, 3);
 
   assert.equal((await post('/revoke', {}, { ...intent, 'x-test-identity': 'guest' })).status, 403);
   assert.equal((await post('/revoke', {}, { 'x-test-identity': 'owner' })).status, 403);
@@ -649,6 +653,41 @@ test('设置页只读展示当前网络并测试当前连接', async () => {
   await testConnection;
   assert.deepEqual(testingStates, [true, false]);
   assert.deepEqual(requests, [{ url: API_PATH + '/test-connection', body: {} }]);
+});
+
+test('区域未判定时设置页可切换环境并测试待生效的连接', async () => {
+  const code = await readFile(new URL('../client.js', import.meta.url), 'utf8');
+  const requests = [];
+  const views = clientSettingsViews(code, { fetchRequest: async (url, init) => {
+    requests.push({ url, body: JSON.parse(init.body) });
+    return Response.json({ binding: { ok: true }, pulsar: { ok: true } });
+  } });
+  const connectionSettings = { environment: 'OA', configured: true, environments: ['DEV', 'OA'], restartRequired: false };
+  const view = { enabled: true, connectionSettings };
+  const fields = views.connection(views.settings(view).children[0]);
+  const [label, controls] = fields.children[0].children;
+  const select = controls.children[0].children[0];
+  assert.equal(label.children[0], '连接环境');
+  assert.equal(label.props.htmlFor, select.props.id);
+  assert.equal(select.type, 'select');
+  assert.equal(select.props.value, 'OA');
+  assert.deepEqual(select.children.map(({ props, children }) => [props.value, children[0]]), [['DEV', '开发网'], ['OA', '办公网']]);
+  select.props.onChange({ target: { value: 'DEV' } });
+
+  const pending = views.settings({
+    ...view, connectionSettings: { ...connectionSettings, environment: 'DEV', restartRequired: true },
+  });
+  assert.doesNotMatch(JSON.stringify(pending), /绑定状态/u);
+  const pendingFields = views.connection(pending.children[0], { environment: 'OA', binding: { ok: true }, pulsar: { ok: true } });
+  assert.match(JSON.stringify(pendingFields), /重启 DSH 后切换环境/u);
+  assert.doesNotMatch(JSON.stringify(pendingFields), /绑定服务/u);
+  const testButton = pendingFields.children[0].children[1].children[1];
+  assert.equal(testButton.props.disabled, false);
+  await testButton.props.onClick();
+  assert.deepEqual(requests, [
+    { url: API_PATH + '/environment', body: { environment: 'DEV' } },
+    { url: API_PATH + '/test-connection', body: {} },
+  ]);
 });
 
 test('设置页按 Host 准入结果展示手填工号，填写后才能取码', async () => {

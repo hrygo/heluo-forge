@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-008 |
 | 文档名称 | 安装期网络区域判定与消费机制 |
-| 版本 | V0.2.1 |
+| 版本 | V0.2.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-10 |
+| 最后更新 | 2026-12-11 |
 | 门禁 | 进入交付前在真实办公网与开发测试网、三平台安装路径和锁定宿主上取证，判据见 §8；§9 的问题由对应责任方答复 |
 
 > 编制依据：[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>) 给出的背景——同一个员工包投放到办公网与开发测试网，部分插件只在其中一个网络运行。实现依据为 2026-12-10 核对的员工安装器、统一构建、企业底座及下游插件代码。仓库锁定的宿主是 DSH `0.2.2-rc.5`，其依赖注入框架为 cordis `4.1.0`。底座对区域记录的发布已在锁定宿主的隔离 Profile 验证。底座与安装器的其他结果见[企业账号与模型组合包详细设计的验证记录](../design/plugins/forge-enterprise.md#实现与验证记录)，真实双网探测与三平台安装待验证。
@@ -122,18 +122,18 @@ const zone = network?.zone ?? null;   // 'dev'：开发测试网；'office'：�
 const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验的 http(s) origin；未判定为 null
 ```
 
-底座公布的对象在挂载期间不变；底座撤销时宿主卸载依赖它的插件，恢复时重新加载，插件重新读一次就有结论。区域未判定（`zone` 为 `null`）时按未配置处理，不补默认地址，也不自己探测。只运行在单一网络的扩展另在 `desktop-extensions.json` 里声明 `networkZones`，由 §4.3 的安装期裁剪决定它装不装。
+底座公布的对象在挂载期间固定。底座撤销时宿主卸载依赖它的插件，恢复后重新装载并读取区域。区域未判定时，底座提供 `zone: null`，各插件按自身的连接契约处理。只运行在单一网络的扩展在 `desktop-extensions.json` 声明 `networkZones`，由 §4.3 的安装期裁剪决定是否随包安装。
 
 ### 4.5 各方的读法
 
-判定交互只发生在安装器命令行与桌面壳首启选择页。其余各方只读结论，不探测、不询问、不派生：
+安装器命令行和桌面壳首启选择页负责确定安装区域。企业底座读取并公布结论，各插件据此选择自身的连接配置。
 
 - **安装器**（`node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <名> [--network-zone <dev|office>] [--dry-run] [--json]`）：先按 `SHA256SUMS` 核对判定规则，再按 §4.2 确定区域。区域确定后读取清单各扩展条目的 `networkZones`，把不适用当前区域的扩展从本次写入中去掉，随后安装底座与研发套件、写入扩展，成功后写区域记录。包内有判定规则时，`--json` 的结果带 `networkZone` 字段；探测明细以 `http-200`、`http-<状态码>`、`timeout`、`dns`、`tcp`、`error` 等取值描述每个入口。
 - **桌面壳**：盘点员工包清单，把企业底座、研发套件与小原AI助手以外的条目对应的归档作为扩展交给安装器。安装器以 `NETWORK_ZONE_UNDETERMINED` 退出时，首启状态页显示「我在办公网」「我在开发测试网」两个选择和「重新自动检测」；用户选择后带 `--network-zone` 重跑安装器，不再探测。桌面壳只在执行安装器的启动路径上获得记录，不执行安装器的启动不补判。
 - **企业底座**：挂载时读取 profile 根的区域记录，放进 `forgeEnterpriseBase` 的 `network` 字段，不探测、不改写。改写记录文件后须重载 profile 才生效。
 - **`@heluo/forge-plugin-devops`**：自身配置合并后 `dopEndpoint` 仍没有值时，取 `network.entry`，调用 dop 时追加 `--api-endpoint <入口>`；配置或环境变量已给出地址时原样保留。底座公布或被撤回时重建读面。传入的入口是否被 dop 采用须核验 CLI 版本（[DevOps 接入详细设计 §5](../design/plugins/forge-devops.md#5-接口与配置)）。
 - **`@heluo/forge-plugin-devops-workbench`**：本机连接配置、插件配置与环境变量都没有给出地址时，取 `network.entry` 作为生效地址，`configSource` 记为 `network-zone`；`GET /api/forge-devops-workbench/config` 同时回报 `configSource` 与 `networkZone`（[工作台契约](../contracts/devops-workbench-contract.md)）。
-- **`@heluo/forge-plugin-xiaoyuan`**：用 `network.zone` 选择自身的 `DEV` 或 `OA` 配置，设置页只读展示区域并测试当前连接。 [小原AI助手通道设计](../design/plugins/forge-xiaoyuan.md#22-服务地址与连通性测试)
+- **`@heluo/forge-plugin-xiaoyuan`**：按 `network.zone` 选择 `DEV` 或 `OA`，并只读展示区域。未判定时，插件在已提供分网配置的情况下开放连接环境选择，默认办公网。该选择仅供小原AI助手使用。 [小原AI助手通道设计](../design/plugins/forge-xiaoyuan.md#22-服务地址与连通性测试)
 - **CLI、工具与后台任务**：不读上述任何文件。需要区域或入口时由所在插件的 Host 侧按 §4.4 的取法读 `forgeEnterpriseBase.network`，再把结果传给命令行，例如 `--api-endpoint`。
 
 ## 5. 契约
@@ -249,9 +249,9 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 { zone: null, source: 'invalid', entries: null, entry: null }
 ```
 
-底座只读取和公布：不探测、不改写记录，也不因区域结论改变自身装配门。对象在底座挂载时生成，之后改写记录文件须重载 profile 才生效。未判定（`zone` 为 `null`）不是可运行的稳态，而是完整性异常的信号，修复路径是重跑安装器重新判定。记录不含凭据；员工凭据只随请求发往记录内的入口。
+底座在挂载时读取并公布区域记录，按企业底座装配门提供服务。记录更新后须重载 profile 才生效。`zone: null` 表示安装区域未判定，可通过安装器补判。区域记录仅保存安装区域、入口与判定时间，员工凭据按各连接的既有鉴权流程使用。
 
-消费方分两类。双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 只在自身没有配置地址时取 `entry`，区域未判定或底座未就绪时不补默认地址（[DevOps 接入详细设计 §5](../design/plugins/forge-devops.md#5-接口与配置)、[DOP 工作台插件详细设计 §5](../design/plugins/forge-devops-workbench.md#5-接口与配置)）。仅适用单一网络的随包桌面扩展由 §5.2 的声明与 §4.3 的安装期裁剪决定装不装，不在运行期再按区域判断是否启用。
+双网通用的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-devops-workbench` 在自身未配置地址且存在 `entry` 时采用该入口。小原AI助手按 §4.5 的规则选择已部署的连接环境。仅适用单一网络的随包桌面扩展由 §5.2 的声明与 §4.3 的安装期裁剪决定是否安装。 [DevOps 接入详细设计](../design/plugins/forge-devops.md#5-接口与配置) · [DOP 工作台插件详细设计](../design/plugins/forge-devops-workbench.md#5-接口与配置)
 
 **增加内容**：以后底座要交给下游的新内容都加在 `forgeEnterpriseBase` 上，不另起服务名。新字段随底座发布，不需要通知任何插件——需要它的插件在同批版本里直接读，不需要的插件不受影响。插件与底座按精确版本配对，不存在新插件遇到旧底座的情况；字段清单以本节的表为唯一来源，新增字段时先改这张表。改变已有字段的含义或删去字段属于不兼容变更，须另行设计。
 

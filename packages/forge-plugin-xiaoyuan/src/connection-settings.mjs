@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseEndpoints } from './config.mjs';
+import { ENVIRONMENTS, parseEndpoints } from './config.mjs';
 import { ChannelError } from './errors.mjs';
 import { isTopic } from './protocol.mjs';
 
@@ -34,27 +34,35 @@ function legacyConnection(config, getInstance) {
   return { connection: { apiBaseUrl: endpoints.apiBaseUrl, brokerUrl: endpoints.brokerUrl, responseTopic } };
 }
 
-export function createConnectionSettings(config, getInstance, getCredentials, { deployment, zone } = {}) {
-  const environment = NETWORK_ENVIRONMENTS.get(zone) ?? null;
-  const deployed = config.enabled && environment !== null ? deployment?.profiles[environment] : undefined;
+export function createConnectionSettings(config, getInstance, getCredentials, { deployment, zone, report = () => {} } = {}) {
+  const detected = NETWORK_ENVIRONMENTS.get(zone) ?? null;
+  const environments = config.enabled && deployment && detected === null
+    ? ENVIRONMENTS.filter((id) => deployment.profiles[id])
+    : [];
+  const selectionPath = () => join(getInstance().root, 'environment.json');
+  const stored = environments.length > 0 ? readStored(selectionPath, 'OA') : undefined;
+  const activeEnvironment = detected ?? (ENVIRONMENTS.includes(stored?.value) ? stored.value : null);
+  const selectionCode = stored?.code ?? (stored && activeEnvironment === null ? 'CONFIG_INVALID' : undefined);
+  const deployed = config.enabled && activeEnvironment !== null ? deployment?.profiles[activeEnvironment] : undefined;
   const legacy = config.enabled && !deployment ? legacyConnection(config, getInstance) : undefined;
   const active = deployed ? {
     apiBaseUrl: deployed.apiBaseUrl,
     brokerUrl: deployed.brokerUrl,
     responseTopic: `persistent://${deployed.pulsarNamespace}/aim-yai-bot-response`,
-    connectionEnvironment: environment,
+    connectionEnvironment: activeEnvironment,
     pulsarTokenRef: undefined,
   } : legacy?.connection;
   const configured = active !== undefined;
-  const code = config.enabled && !configured
-    ? deployment?.code ?? legacy?.code ?? (deployment && environment === null ? 'NETWORK_ZONE_UNAVAILABLE' : undefined)
-    : undefined;
+  const code = config.enabled && !configured ? selectionCode ?? deployment?.code ?? legacy?.code : undefined;
+  let environment = activeEnvironment;
   let startupToken;
 
-  function requireConnection() {
+  function connectionForTest() {
     if (!config.enabled) throw new ChannelError('DISABLED');
-    if (!active) throw new ChannelError(code ?? 'CONFIG_INVALID');
-    return active;
+    const profile = environments.length > 0 ? deployment.profiles[environment] : active;
+    if (!profile) throw new ChannelError(code ?? 'CONFIG_INVALID');
+    const { apiBaseUrl, brokerUrl } = profile;
+    return { apiBaseUrl, brokerUrl, environment };
   }
 
   async function readLegacyToken() {
@@ -78,8 +86,35 @@ export function createConnectionSettings(config, getInstance, getCredentials, { 
     return startupToken;
   }
 
+  function select(id) {
+    if (!config.enabled) throw new ChannelError('DISABLED');
+    if (detected !== null) throw new ChannelError('FORBIDDEN');
+    if (!environments.includes(id)) throw new ChannelError(deployment?.code ?? 'CONFIG_INVALID');
+    if (id === environment) return;
+
+    const path = selectionPath();
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, JSON.stringify(id) + '\n', { flag: 'wx', mode: 0o600, flush: true });
+      renameSync(temporary, path);
+      environment = id;
+    } catch (cause) {
+      if (!filesystemError(cause)) throw cause;
+      throw new ChannelError('STORE_UNAVAILABLE', { cause });
+    } finally {
+      try { rmSync(temporary, { force: true }); } catch (cause) { report(cause); }
+    }
+  }
+
   return {
-    active, configured, activePulsarToken, requireConnection,
-    view: () => ({ environment, configured, ...(code && { code }) }),
+    active, configured, activePulsarToken, connectionForTest, select,
+    view() {
+      const restartRequired = environment !== activeEnvironment;
+      return {
+        environment, configured,
+        ...(environments.length > 0 && { environments, restartRequired }),
+        ...(!restartRequired && code && { code }),
+      };
+    },
   };
 }

@@ -438,6 +438,7 @@ async function fixture(t, options = {}) {
       ...packet, botId: packet.botId === BOT ? botId : packet.botId,
       userId: packet.userId === USER ? userId : packet.userId,
     })),
+    instanceDirectory: () => createInstance(config, () => profile)().root,
     async databasePath() {
       const getInstance = createInstance(config, () => profile);
       const owner = await requireIdentity(config, () => iam, getInstance);
@@ -1248,35 +1249,69 @@ test('安装判定为办公网时，绑定和测试连接使用办公网配置',
   const office = { ...DEPLOYMENT.profiles.OA, brokerUrl: 'pulsar://127.0.0.1:' + broker.address().port };
   const deployment = { profiles: { ...DEPLOYMENT.profiles, OA: office } };
   const env = await fixture(t, { deployment, networkZone: 'office' });
-  const oldSelection = join(env.directory, 'environment.json');
+  const oldSelection = join(env.instanceDirectory(), 'environment.json');
   await writeFile(oldSelection, '"DEV"\n');
   await env.restart();
   await env.tick();
   assert.deepEqual((await env.service.view()).connectionSettings, { environment: 'OA', configured: true });
   assert.equal(env.calls.at(-1).origin, office.apiBaseUrl);
   assert.equal(env.calls.at(-1).params.userId, USER);
-  assert.deepEqual(await env.service.testConnection(), { binding: { ok: true, httpStatus: 400 }, pulsar: { ok: true } });
+  assert.deepEqual(await env.service.testConnection(), { environment: 'OA', binding: { ok: true, httpStatus: 400 }, pulsar: { ok: true } });
   assert.deepEqual(env.calls.at(-1), {
     origin: office.apiBaseUrl, method: 'GET', path: '/api/chat/bot/binding/status', params: {},
   });
+  await assert.rejects(env.service.selectEnvironment('DEV'), { code: 'FORBIDDEN' });
   assert.equal(await readFile(oldSelection, 'utf8'), '"DEV"\n');
 });
 
-test('区域未判定或缺少对应配置时，分网部署等待配置就绪', async (t) => {
-  const cases = [
-    { networkZone: null, deployment: DEPLOYMENT, environment: null, code: 'NETWORK_ZONE_UNAVAILABLE' },
-    { networkZone: 'office', deployment: { profiles: { DEV: DEPLOYMENT.profiles.DEV } }, environment: 'OA', code: 'CONFIG_INVALID' },
-  ];
-  for (const { networkZone, deployment, environment, code } of cases) {
-    const env = await fixture(t, { deployment, networkZone });
-    await env.tick();
-    const { online, connectionSettings } = await env.service.view();
-    assert.equal(online, false);
-    assert.equal(connectionSettings.environment, environment);
-    assert.equal(connectionSettings.configured, false);
-    await assert.rejects(env.service.testConnection(), { code });
-    assert.deepEqual(env.calls, []);
-  }
+test('区域未判定时默认办公网，手动选择可先测试并在重启后生效', async (t) => {
+  const broker = createTcpServer((socket) => socket.end());
+  await new Promise((resolve) => broker.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => broker.close(resolve)));
+  const dev = { ...DEPLOYMENT.profiles.DEV, brokerUrl: 'pulsar://127.0.0.1:' + broker.address().port };
+  const deployment = { profiles: { ...DEPLOYMENT.profiles, DEV: dev } };
+  const env = await fixture(t, { deployment, networkZone: null });
+  const selection = join(env.instanceDirectory(), 'environment.json');
+  await env.tick();
+  assert.deepEqual((await env.service.view()).connectionSettings, {
+    environment: 'OA', configured: true, environments: ['DEV', 'OA'], restartRequired: false,
+  });
+  assert.equal(env.calls.at(-1).origin, deployment.profiles.OA.apiBaseUrl);
+  await assert.rejects(readFile(selection), { code: 'ENOENT' });
+
+  await mkdir(selection);
+  await assert.rejects(env.service.selectEnvironment('DEV'), { code: 'STORE_UNAVAILABLE' });
+  assert.equal((await env.service.view()).connectionSettings.environment, 'OA');
+  await rm(selection, { recursive: true });
+
+  const switched = await env.service.selectEnvironment('DEV');
+  assert.deepEqual(switched.connectionSettings, {
+    environment: 'DEV', configured: true, environments: ['DEV', 'OA'], restartRequired: true,
+  });
+  assert.equal(JSON.parse(await readFile(selection, 'utf8')), 'DEV');
+  await env.service.begin('workspace-a');
+  assert.equal(env.calls.at(-1).origin, deployment.profiles.OA.apiBaseUrl);
+  assert.deepEqual(await env.service.testConnection(), { environment: 'DEV', binding: { ok: true, httpStatus: 400 }, pulsar: { ok: true } });
+  assert.equal(env.calls.at(-1).origin, dev.apiBaseUrl);
+
+  await env.restart();
+  await env.tick();
+  assert.deepEqual((await env.service.view()).connectionSettings, {
+    environment: 'DEV', configured: true, environments: ['DEV', 'OA'], restartRequired: false,
+  });
+  assert.equal(env.calls.at(-1).origin, dev.apiBaseUrl);
+  assert.equal(env.calls.at(-1).params.userId, USER);
+});
+
+test('已判定的区域缺少对应配置时，分网部署等待配置就绪', async (t) => {
+  const deployment = { profiles: { DEV: DEPLOYMENT.profiles.DEV } };
+  const env = await fixture(t, { deployment, networkZone: 'office' });
+  await env.tick();
+  const { online, connectionSettings } = await env.service.view();
+  assert.equal(online, false);
+  assert.deepEqual(connectionSettings, { environment: 'OA', configured: false });
+  await assert.rejects(env.service.testConnection(), { code: 'CONFIG_INVALID' });
+  assert.deepEqual(env.calls, []);
 });
 
 test('开发网和办公网的回包命名空间、凭据及订阅按安装区域隔离', async (t) => {

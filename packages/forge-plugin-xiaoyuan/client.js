@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     const zh = {
       title: '小原AI助手', workspace: '工作区', choose: '选择工作区',
       connectionEnvironment: '当前网络', DEV: '开发网', OA: '办公网', networkUnknown: '未判定', testConnection: '测试连接',
-      configure: '当前环境尚未配置。', networkUnavailable: '请通过企业安装器确认网络区域。',
+      chooseEnvironment: '连接环境', restart: '重启 DSH 后切换环境。', configure: '当前环境尚未配置。',
       environmentError: '当前环境配置不可用。', storageError: '通道记录不可用。',
       testing: '测试中…', bindingService: '绑定服务', pulsarPort: 'Pulsar TCP 端口',
       reachable: '可达', unreachable: '不可达', unexpectedResponse: '响应异常',
@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
     const en = {
       title: 'XiaoYuan AI Assistant', workspace: 'Workspace', choose: 'Select a workspace',
       connectionEnvironment: 'Current network', DEV: 'Development network', OA: 'Office network', networkUnknown: 'Undetermined', testConnection: 'Test connection',
-      configure: 'The current network has not been provisioned.', networkUnavailable: 'Confirm the network region in the enterprise installer.',
+      chooseEnvironment: 'Connection environment', restart: 'Restart DSH to switch environments.', configure: 'The current network has not been provisioned.',
       environmentError: 'The current network configuration is unavailable.', storageError: 'Channel records are unavailable.',
       testing: 'Testing…', bindingService: 'Binding service', pulsarPort: 'Pulsar TCP port',
       reachable: 'Reachable', unreachable: 'Unreachable', unexpectedResponse: 'Unexpected response',
@@ -62,7 +62,7 @@ window.__ModuleLoader__.load({
       MANUAL_USER_REQUIRED: 'manualUserRequired', MANUAL_BINDING_EXISTS: 'manualBindingExists',
       OUTCOME_UNKNOWN: 'unknown', WORKSPACE_UNAVAILABLE: 'noWorkspace',
       CREDENTIALS_UNAVAILABLE: 'credential', DISABLED: 'disabled', BINDING_OFFLINE: 'offline',
-      BINDING_TOKEN_UNAVAILABLE: 'bindingToken', NETWORK_ZONE_UNAVAILABLE: 'networkUnavailable',
+      BINDING_TOKEN_UNAVAILABLE: 'bindingToken',
       BROKER_OFFLINE: 'offline', CONFIG_INVALID: 'environmentError', STORE_UNAVAILABLE: 'storageError',
     };
     const sectionStyle = { display: 'grid', gap: '12px', justifyItems: 'start', alignContent: 'start' };
@@ -294,23 +294,39 @@ window.__ModuleLoader__.load({
     function ConnectionSettings({ t, settings, busy, act }) {
       const [checks, setChecks] = useState();
       const [testing, setTesting] = useState(false);
-      const { environment, configured, code } = settings;
+      const { environment, environments, restartRequired, configured, code } = settings;
+      const environmentId = 'forge-xiaoyuan-environment';
       const locked = busy || testing;
+      const canTest = environments ? environments.includes(environment) : configured;
       const result = checks?.environment === environment ? checks : undefined;
       const bindingHttpError = result && !result.binding.ok && result.binding.httpStatus;
       return h('div', { className: 'xiaoyuan-connection' },
         h('div', { className: 'xiaoyuan-row' },
-          h('span', null, t('connectionEnvironment')),
+          environments
+            ? h('label', { htmlFor: environmentId }, t('chooseEnvironment'))
+            : h('span', null, t('connectionEnvironment')),
           h('div', { className: 'xiaoyuan-controls' },
-            h('span', null, t(environment ?? 'networkUnknown')),
+            environments ? h('span', { className: 'xiaoyuan-select' },
+              h('select', {
+                id: environmentId, value: environment ?? '', disabled: locked,
+                onChange: (event) => {
+                  setChecks(undefined);
+                  void act('/environment', { environment: event.target.value });
+                },
+              },
+              ...(environment === null ? [h('option', { value: '', disabled: true }, t('networkUnknown'))] : []),
+              ...['DEV', 'OA'].map((id) => h('option', {
+                key: id, value: id, disabled: !environments.includes(id),
+              }, t(id)))),
+            ) : h('span', null, t(environment ?? 'networkUnknown')),
             h('button', {
-              type: 'button', disabled: locked || !configured,
+              type: 'button', disabled: locked || !canTest,
               onClick: async () => {
                 setChecks(undefined);
                 setTesting(true);
                 try {
                   const next = await act('/test-connection');
-                  if (next) setChecks({ environment, ...next });
+                  if (next) setChecks(next);
                 } finally {
                   setTesting(false);
                 }
@@ -318,6 +334,7 @@ window.__ModuleLoader__.load({
             }, t(testing ? 'testing' : 'testConnection')),
           ),
         ),
+        restartRequired && h('p', { role: 'status', className: 'xiaoyuan-hint' }, t('restart')),
         code && h('p', { role: 'alert', className: 'xiaoyuan-hint' }, t(errorMessages[code] ?? 'error')),
         h('div', { role: 'status' },
           result && h('ul', { role: 'list', className: 'xiaoyuan-checks' },
@@ -339,10 +356,11 @@ window.__ModuleLoader__.load({
       const connection = view.connectionSettings;
       const form = connection && h(ConnectionSettings, { t, settings: connection, busy, act });
       const section = { className: 'forge-xiaoyuan-settings', 'aria-label': t('title') };
-      if (!view.enabled || connection?.configured === false) {
+      if (!view.enabled || connection?.configured === false || connection?.restartRequired) {
         return h('section', section,
           form,
-          !connection?.code && h('p', { className: 'xiaoyuan-message' }, t(view.enabled ? 'configure' : 'disabled')),
+          !connection?.code && !connection?.restartRequired
+            && h('p', { className: 'xiaoyuan-message' }, t(view.enabled ? 'configure' : 'disabled')),
           failure && h('p', { role: 'alert', className: 'xiaoyuan-message' }, t(errorMessages[failure] ?? 'error')),
           h('style', null, settingsStyle),
         );
