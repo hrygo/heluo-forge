@@ -12,7 +12,7 @@
  * shell and the installer read.
  *
  * The Xiaoyuan keys and the Nacos keys are still listed on the tool side. They join the
- * declarations with the secrets-delivery batches (CORP-DSH-PLAN-040 §4.3, §4.4).
+ * declarations with the secrets-delivery batches (CORP-DSH-PLAN-042 §4.3, §4.4).
  */
 import { PRIVATE_CONFIG as IAM } from '../../packages/forge-core-iam/src/private-config.mjs';
 import { PRIVATE_CONFIG as GITEE } from '../../packages/forge-plugin-gitee/src/private-config.mjs';
