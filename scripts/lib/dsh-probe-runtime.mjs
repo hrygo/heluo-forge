@@ -17,6 +17,15 @@ export function resolveDshProbeHost({ dsh = 'dsh', searchPath = process.env.PATH
   const cli = realpathSync(command);
   const resources = resolve(dirname(cli), '../../..');
   const archive = join(resources, 'app.asar');
+  const windowsRuntime = join(resources, '..', 'DeepSeek Harness.exe');
+  if (basename(cli).toLowerCase() === 'dsh.cmd' && existsSync(archive) && existsSync(windowsRuntime)) {
+    return {
+      anchor: join(archive, 'dsh', 'package.json'),
+      runtime: realpathSync(windowsRuntime),
+      cliEntry: join(archive, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js'),
+      kind: 'electron-asar',
+    };
+  }
   const macOS = join(resources, '..', 'MacOS');
   if (basename(resources) === 'Resources' && existsSync(archive) && existsSync(macOS)) {
     const executables = readdirSync(macOS)

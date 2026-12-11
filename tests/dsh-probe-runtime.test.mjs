@@ -74,6 +74,19 @@ test('probe host: explicit SDK modules take precedence over CLI discovery', (t) 
   });
 });
 
+test('probe host: packaged Windows CLI resolves the executable and ASAR CLI entry', (t) => {
+  const { file } = fixture(t);
+  const cli = file('DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd');
+  const archive = file('DeepSeek Harness/resources/app.asar');
+  const runtime = file('DeepSeek Harness/DeepSeek Harness.exe');
+  assert.deepEqual(resolveDshProbeHost({ dsh: cli }), {
+    anchor: join(realpathSync(archive), 'dsh', 'package.json'),
+    runtime: realpathSync(runtime),
+    cliEntry: join(realpathSync(archive), 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js'),
+    kind: 'electron-asar',
+  });
+});
+
 test('probe host: missing CLI fails instead of selecting an unrelated SDK', () => {
   assert.throws(() => resolveDshProbeHost({ dsh: 'missing-probe-cli', searchPath: '' }), /DSH executable not found/);
 });
