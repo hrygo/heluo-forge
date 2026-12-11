@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 
+import { ENTERPRISE_CONFIG_FILE, ENTERPRISE_CONFIG_SCHEMA } from '../src/enterprise-config-file.mjs';
 import { ShellError } from '../src/errors.mjs';
 import {
   archiveIncompatibleProfile,
@@ -246,6 +247,48 @@ test('the client secret may be gone, because the installer removes it; anything 
     assert.match(inspectEmployeePackage(linked).problems.join('\n'), /iam-client-secret\.txt is missing, or reached through a symbolic link/);
   } catch {
     t.skip('symbolic links cannot be created here');
+  }
+});
+
+test('the enterprise configuration file is optional; when it is there it is a regular file of the package, covered by the sums', (t) => {
+  // A package of a version without the file is intact, and leaves the shell unconfigured.
+  const bare = employeePackage(t);
+  assert.equal(inspectEmployeePackage(bare).ok, true);
+  assert.deepEqual(readDesktopPresentation(bare), { iamDisplayName: null });
+  const file = `${JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: { presentation: { iamDisplayName: '集团统一认证' } } } })}\n`;
+  const covered = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
+    put(ENTERPRISE_CONFIG_FILE, file);
+    writeSums(entries());
+  } });
+  assert.equal(inspectEmployeePackage(covered).ok, true);
+  assert.deepEqual(readDesktopPresentation(covered), { iamDisplayName: '集团统一认证' });
+  // There but not in the sums: the shell would read a value nobody vouched for.
+  const uncovered = employeePackage(t);
+  writeFileSync(join(uncovered, ENTERPRISE_CONFIG_FILE), file);
+  const uncoveredProblems = inspectEmployeePackage(uncovered).problems.join('\n');
+  assert.match(uncoveredProblems, /enterprise-config\.json is not covered by SHA256SUMS/u);
+  // There, in the sums, but altered after the sums were made.
+  const altered = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
+    put(ENTERPRISE_CONFIG_FILE, file);
+    writeSums(entries());
+  } });
+  writeFileSync(join(altered, ENTERPRISE_CONFIG_FILE), file.replace('集团统一认证', '别的名字'));
+  assert.match(inspectEmployeePackage(altered).problems.join('\n'), /enterprise-config\.json does not match its digest/u);
+  // Reached through a symbolic link: refused like every other file the shell relies on.
+  const linked = employeePackage(t);
+  const outside = join(temp(t), 'config.json');
+  writeFileSync(outside, file);
+  let linkedOk = true;
+  try {
+    symlinkSync(outside, join(linked, ENTERPRISE_CONFIG_FILE));
+  } catch {
+    linkedOk = false;
+  }
+  if (!linkedOk) t.skip('symbolic links cannot be created here');
+  else {
+    const sums = join(linked, 'SHA256SUMS');
+    writeFileSync(sums, `${readFileSync(sums, 'utf8')}${sha256Of(file)}  ${ENTERPRISE_CONFIG_FILE}\n`);
+    assert.match(inspectEmployeePackage(linked).problems.join('\n'), /enterprise-config\.json is not a regular file of the package/u);
   }
 });
 
@@ -604,24 +647,40 @@ test('an employee package with engineering-plugin is verified and handed to an i
   ]);
 });
 
-test('readDesktopIamPolicy accepts only an explicit http origin and rejects paths, https or missing schema', (t) => {
+/** Put the desktop sections into a packaged enterprise configuration file. */
+function writeDesktopSections(dir, desktop) {
+  writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop } }));
+}
+
+test('readDesktopIamPolicy accepts only an explicit http origin and rejects paths, https and a section of another shape', (t) => {
   const dir = temp(t);
   assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
+  // The file without the section, and a section without the value: unconfigured.
+  writeDesktopSections(dir, { update: { feedUrl: 'https://update.corp.example/feed' } });
+  assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
+  writeDesktopSections(dir, { iam: {} });
+  assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
 
-  writeFileSync(join(dir, 'desktop-iam.json'), JSON.stringify({ schema: 'heluo-desktop-iam/1', allowedHttpOrigin: 'http://iam.corp.example:8080' }));
+  writeDesktopSections(dir, { iam: { allowedHttpOrigin: 'http://iam.corp.example:8080' } });
   assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: 'http://iam.corp.example:8080' });
 
   const withCredentials = new URL('http://iam.corp.example');
   withCredentials.username = 'user';
   withCredentials.password = 'synthetic';
   for (const bad of [
-    { schema: 'wrong/1', allowedHttpOrigin: 'http://iam.corp.example' },
-    { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: 'https://iam.corp.example' },
-    { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: 'http://iam.corp.example/path' },
-    { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: withCredentials.href },
+    { allowedHttpOrigin: 'https://iam.corp.example' },
+    { allowedHttpOrigin: 'http://iam.corp.example/path' },
+    { allowedHttpOrigin: withCredentials.href },
+    { allowedHttpOrigin: 42 },
+    'http://iam.corp.example:8080',
   ]) {
-    writeFileSync(join(dir, 'desktop-iam.json'), JSON.stringify(bad));
-    assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
+    writeDesktopSections(dir, { iam: bad });
+    assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null }, JSON.stringify(bad));
+  }
+  // A file that is not a well-formed enterprise configuration file leaves the policy unconfigured as well.
+  for (const text of ['{not json', JSON.stringify({ schema: 'wrong/1', config: { desktop: { iam: { allowedHttpOrigin: 'http://iam.corp.example:8080' } } } })]) {
+    writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), text);
+    assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null }, text);
   }
 });
 
@@ -629,20 +688,22 @@ test('readDesktopPresentation keeps only a short, plain platform name and falls 
   const dir = temp(t);
   assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: null });
 
-  writeFileSync(join(dir, 'desktop-presentation.json'), JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: '  集团统一认证  ' }));
+  writeDesktopSections(dir, { presentation: { iamDisplayName: '  集团统一认证  ' } });
   assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: '集团统一认证' });
 
   const tooLong = '一'.repeat(41);
-  for (const bad of [
+  for (const bad of [{}, { iamDisplayName: '   ' }, { iamDisplayName: tooLong }, { iamDisplayName: '企业\u0007认证' }, { iamDisplayName: 7 }, '集团统一认证']) {
+    writeDesktopSections(dir, { presentation: bad });
+    assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: null }, JSON.stringify(bad));
+  }
+  // A file that is not a well-formed enterprise configuration file: the built-in name, never a guess.
+  for (const text of [
     '{not json',
-    JSON.stringify({ schema: 'wrong/1', iamDisplayName: '集团统一认证' }),
-    JSON.stringify({ schema: 'heluo-desktop-presentation/1' }),
-    JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: '   ' }),
-    JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: tooLong }),
-    JSON.stringify({ schema: 'heluo-desktop-presentation/1', iamDisplayName: '企业\u0007认证' }),
+    JSON.stringify({ schema: 'wrong/1', config: { desktop: { presentation: { iamDisplayName: '集团统一认证' } } } }),
+    JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: '集团统一认证' } }),
   ]) {
-    writeFileSync(join(dir, 'desktop-presentation.json'), bad);
-    assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: null });
+    writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), text);
+    assert.deepEqual(readDesktopPresentation(dir), { iamDisplayName: null }, text);
   }
   assert.deepEqual(readDesktopPresentation(''), { iamDisplayName: null });
 });

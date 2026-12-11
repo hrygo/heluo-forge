@@ -3792,8 +3792,20 @@ export async function repairCli({ assetsRoot, node, session, profileDir, env = p
 /** profile 内的网络区域记录。企业底座读取同一个文件，文件名在两处各声明一份。 */
 export const NETWORK_ZONE_RECORD_FILE = '.heluo-network-zone.json';
 export const NETWORK_ZONE_RECORD_SCHEMA = 1;
-const NETWORK_ZONE_RULES_FILE = 'network-zones.json';
-const NETWORK_ZONE_RULES_SCHEMA = 'heluo-network-zones/1';
+/**
+ * 员工包根目录的统一配置文件（CORP-DSH-ARCH-009 §7.1）：非密钥配置只有这一个载体。
+ * 本脚本随包单独交付、只依赖 Node 内置模块，所以文件名与结构在这里另声明一份；
+ * 构建脚本、桌面壳与企业底座各有一份，由仓库的契约用例核对一致。
+ */
+export const ENTERPRISE_CONFIG_FILE = 'enterprise-config.json';
+/** 复制到 profile 根目录后的文件名；运行期读 profile 里的这一份。 */
+export const PROFILE_ENTERPRISE_CONFIG_FILE = '.heluo-enterprise-config.json';
+const ENTERPRISE_CONFIG_SCHEMA = 'heluo-enterprise-config/1';
+const ENTERPRISE_CONFIG_MAX_BYTES = 256 * 1024;
+const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
+/** 企业底座对象自己的字段：命名空间不得占用这些名字。 */
+const RESERVED_NAMESPACES = ['contractVersion', 'packageName', 'version', 'profile', 'network'];
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
 export const NETWORK_PROBE_TIMEOUT_MS = 4000;
 /** 员工包清单文件名；适用区域声明写在清单的扩展条目上（issue #776）。 */
@@ -3815,13 +3827,36 @@ function networkOrigin(value) {
 }
 
 /**
- * 员工包里的网络区域规则：每个区域一个 DOP 入口。文件按包内 `SHA256SUMS` 核对后才使用。
- * 包里没有规则时返回 null；文件在但不可信或内容无效时返回 `{ reason }`，调用方按无法判定处理。
+ * 统一配置文件的结构：`config` 下每个命名空间是一个对象，`install` 是一个对象。
+ * 各段取值的校验由各自的读取方负责；结构不成形时返回 null，不猜测、不补默认值。
  */
-export function readNetworkZoneRules(packageRoot) {
+function parseEnterpriseConfigText(text) {
+  if (typeof text !== 'string' || text.length === 0 || Buffer.byteLength(text, 'utf8') > ENTERPRISE_CONFIG_MAX_BYTES) return null;
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(raw) || raw.schema !== ENTERPRISE_CONFIG_SCHEMA) return null;
+  for (const section of [raw.config, raw.install]) {
+    if (section !== undefined && !isPlainObject(section)) return null;
+  }
+  for (const [name, value] of Object.entries(raw.config ?? {})) {
+    if (!NAMESPACE_NAME.test(name) || RESERVED_NAMESPACES.includes(name) || !isPlainObject(value)) return null;
+  }
+  return { config: raw.config ?? {}, install: raw.install ?? {} };
+}
+
+/**
+ * 员工包里的统一配置文件：先按包内 `SHA256SUMS` 核对，再解析。
+ * 包里没有该文件时返回 null（旧版交付）；文件在但不可信或不成形时返回 `{ reason }`；
+ * 可信时返回 `{ bytes, value }`，`bytes` 是原样复制到 profile 的内容。
+ */
+export function readEnterpriseConfigFile(packageRoot) {
   if (typeof packageRoot !== 'string' || packageRoot === '') return null;
   const root = resolve(packageRoot);
-  const path = join(root, NETWORK_ZONE_RULES_FILE);
+  const path = join(root, ENTERPRISE_CONFIG_FILE);
   let stat;
   try {
     stat = lstatSync(path);
@@ -3829,36 +3864,68 @@ export function readNetworkZoneRules(packageRoot) {
     return error?.code === 'ENOENT' ? null : { reason: 'unreadable' };
   }
   if (!stat.isFile()) return { reason: 'not-regular-file' };
-  let sums;
-  let digest;
+  if (stat.size > ENTERPRISE_CONFIG_MAX_BYTES) return { reason: 'too-large' };
   const sumsPath = join(root, 'SHA256SUMS');
+  let bytes;
+  try {
+    bytes = readFileSync(path);
+    if (stat.size !== bytes.length) return { reason: 'unreadable' };
+  } catch {
+    return { reason: 'unreadable' };
+  }
+  let sums;
   try {
     sums = readFileSync(sumsPath, 'utf8').split(/\r?\n/u);
-    digest = sha256File(path);
   } catch {
     return { reason: existsSync(sumsPath) ? 'unreadable' : 'sums-missing' };
   }
-  if (!sums.includes(`${digest}  ${NETWORK_ZONE_RULES_FILE}`)) return { reason: 'digest-mismatch' };
-  let raw;
-  try {
-    raw = JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return { reason: 'invalid' };
-  }
-  if (raw?.schema !== NETWORK_ZONE_RULES_SCHEMA || !Array.isArray(raw.zones) || raw.zones.length !== NETWORK_ZONE_IDS.length) {
-    return { reason: 'invalid' };
-  }
+  if (!sums.includes(`${createHash('sha256').update(bytes).digest('hex')}  ${ENTERPRISE_CONFIG_FILE}`)) return { reason: 'digest-mismatch' };
+  const value = parseEnterpriseConfigText(bytes.toString('utf8'));
+  return value === null ? { reason: 'invalid' } : Object.freeze({ bytes, value });
+}
+
+/**
+ * 员工包里的网络区域规则：统一配置文件 `install` 段的每个区域一个 DOP 入口。
+ * 包里没有该文件或没有条目时返回 null；文件不可信或条目无效时返回 `{ reason }`，
+ * 调用方按无法判定处理。
+ */
+export function readNetworkZoneRules(packageRoot) {
+  const read = readEnterpriseConfigFile(packageRoot);
+  if (read === null) return null;
+  if (read.value === undefined) return { reason: read.reason };
+  const zones = read.value.install.networkZones;
+  if (zones === undefined) return null;
+  if (!isPlainObject(zones) || Object.keys(zones).length !== NETWORK_ZONE_IDS.length) return { reason: 'invalid' };
   const entries = {};
-  for (const zone of raw.zones) {
-    if (zone === null || typeof zone !== 'object' || !NETWORK_ZONE_IDS.includes(zone.id) || Object.hasOwn(entries, zone.id)) {
-      return { reason: 'invalid' };
-    }
-    const origin = networkOrigin(zone.dop);
+  for (const id of NETWORK_ZONE_IDS) {
+    const origin = networkOrigin(zones[id]);
     // 两个区域指向同一个入口时无法区分，按无效规则处理。
     if (origin === null || Object.values(entries).includes(origin)) return { reason: 'invalid' };
-    entries[zone.id] = origin;
+    entries[id] = origin;
   }
   return Object.freeze({ entries: Object.freeze(entries) });
+}
+
+/**
+ * 把核对过的统一配置文件原样复制到 profile 根目录，权限 0600。只在安装成功的路径上调用。
+ * 包里没有该文件时，清掉 profile 里旧的那一份：profile 的配置只来自本次安装的包。
+ */
+export function settleEnterpriseConfig({ profileDir, enterpriseConfig, lines = [] }) {
+  const target = join(resolve(profileDir), PROFILE_ENTERPRISE_CONFIG_FILE);
+  if (enterpriseConfig === null) {
+    if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) rmSync(target, { force: true });
+    return 'absent';
+  }
+  const temporary = `${target}.${process.pid}.tmp`;
+  writeFileSync(temporary, enterpriseConfig.bytes, { mode: 0o600, flag: 'wx' });
+  try {
+    renameSync(temporary, target);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+  lines.push(`企业配置：已把统一配置文件复制到 profile 根目录（${PROFILE_ENTERPRISE_CONFIG_FILE}，0600）`);
+  return 'installed';
 }
 
 /** 读取 profile 内的网络区域记录；缺失或内容不可信一律当作没有记录（返回 null）。 */
@@ -4001,10 +4068,10 @@ export async function resolveNetworkZone({
   if (plan === null || dryRun) return plan;
   if (plan.reason !== undefined) {
     const message = plan.reason === 'rules-missing'
-      ? `init: 当前交付包未包含 ${NETWORK_ZONE_RULES_FILE}，不能指定 --network-zone`
-      : `init: ${NETWORK_ZONE_RULES_FILE} 不可用（${plan.reason}），无法判定网络区域`;
+      ? `init: 员工包的 ${ENTERPRISE_CONFIG_FILE} 未带网络区域条目，不能指定 --network-zone`
+      : `init: 员工包的 ${ENTERPRISE_CONFIG_FILE} 不可用（${plan.reason}），无法判定网络区域`;
     const next = plan.reason === 'rules-missing'
-      ? '去掉 --network-zone 后重跑，或使用包含 network-zones.json 的交付包。'
+      ? '去掉 --network-zone 后重跑，或使用带网络区域条目的员工包。'
       : '重新取得完整未损坏的交付包后重跑。';
     throw new InitError('NETWORK_ZONE_RULES_INVALID', message, next, { reason: plan.reason });
   }
@@ -4032,7 +4099,7 @@ export async function resolveNetworkZone({
 async function settleNetworkZone(plan, { profileDir, dryRun, lines, warnings }) {
   if (plan === null) return null;
   if (plan.reason !== undefined) {
-    warnings.push(`warn: ${NETWORK_ZONE_RULES_FILE} 不可用（${plan.reason}），已忽略网络区域判定。`);
+    warnings.push(`warn: ${ENTERPRISE_CONFIG_FILE} 不可用（${plan.reason}），已忽略网络区域判定。`);
     return { zone: null, recorded: false, reason: plan.reason };
   }
   if (plan.kept) {
@@ -4175,6 +4242,15 @@ export async function runInit(input = {}) {
       exec = (file, args, options) => run(file, args, { ...options, env: { ...env, ...options?.env, DSH_HOME: root } });
     }
     const release = readPrivateRelease(options.release);
+    // 统一配置文件在写任何东西之前核对：它不可信时整包都不可信，不带着它安装。
+    const enterpriseConfig = readEnterpriseConfigFile(dirname(release.dir));
+    if (enterpriseConfig !== null && enterpriseConfig.value === undefined) {
+      throw new InitError(
+        'ENTERPRISE_CONFIG_INVALID',
+        `init: 员工包的统一配置文件不可信（${ENTERPRISE_CONFIG_FILE}：${enterpriseConfig.reason}）`,
+        '重新取得完整的员工包；不要手工替换或修改该文件。',
+      );
+    }
     if (desktopArchiveDigest !== undefined && !options.dryRun) checkDesktopSecretSource(release.secret, retainSecretSource);
     // Discovery 只依赖交付包里的绑定信息，与写包和核验互不依赖。预检全部通过、即将写包或
     // 核验时提前发出请求，失败仍在写入密钥前以同一个错误码抛出；演练与预检拒绝不访问网络。
@@ -4604,7 +4680,12 @@ export async function runInit(input = {}) {
           dryRun: false,
           promptNetworkZone: input.promptNetworkZone,
         }));
-    const networkZone = async (dryRun = false) => settleNetworkZone(resolvedNetworkPlan, { profileDir: profile.dir, dryRun, lines, warnings });
+    // 统一配置文件与区域记录一样，只在安装成功的路径上落进 profile。
+    const networkZone = async (dryRun = false) => {
+      const network = await settleNetworkZone(resolvedNetworkPlan, { profileDir: profile.dir, dryRun, lines, warnings });
+      if (!dryRun) settleEnterpriseConfig({ profileDir: profile.dir, enterpriseConfig, lines });
+      return network;
+    };
     // 环境确定后、任何扩展写入前，按员工包清单声明的适用区域裁剪（issue #776）。
     const extensionWrites = cutExtensionsByNetworkZone(deliveredExtensions, resolvedNetworkPlan, dirname(release.dir));
 
@@ -4612,6 +4693,7 @@ export async function runInit(input = {}) {
       if (options.dryRun) {
         lines.push('dry-run：未执行安装，未写入 profile');
         if (release.secret !== null) lines.push('dry-run：安装完成后会把交付目录内的 IAM 客户端密钥写入本机凭据库，并删除该密钥文件');
+        if (enterpriseConfig !== null) lines.push('dry-run：安装完成后会把包内的统一配置文件复制到 profile 根目录');
         lines.push(...verificationPoints(profile, verifiedPackages, foundation));
         const network = await networkZone(true);
         return {
@@ -4733,6 +4815,7 @@ export async function runInit(input = {}) {
             : 'dry-run：store 不一致且未获修复授权，将以 PROFILE_STORE_MISMATCH 停止且不改动 profile');
       }
       if (release.secret !== null) lines.push('dry-run：安装完成后会把交付目录内的 IAM 客户端密钥写入本机凭据库，并删除该密钥文件');
+      if (enterpriseConfig !== null) lines.push('dry-run：安装完成后会把包内的统一配置文件复制到 profile 根目录');
       lines.push(...verificationPoints(profile, verifiedPackages, foundation));
       const network = await networkZone(true);
       return {
@@ -4968,6 +5051,7 @@ export async function runInit(input = {}) {
     mark('verify');
     const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, issuer: discovery });
     mark('provision');
+    settleEnterpriseConfig({ profileDir: profile.dir, enterpriseConfig, lines });
     const registration = await completeCli();
     if (!deferCli) mark('cli');
     lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');

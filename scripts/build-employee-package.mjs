@@ -4,8 +4,10 @@
  *
  * One tagged source commit goes in, one employee package comes out:
  *
- *   - `enterprise-plugin/` — the enterprise plugin tarball with the enterprise
- *     configuration injected into its patch layer, beside the installer
+ *   - `enterprise-config.json` — every non-secret value the build received: the
+ *     IAM and the desktop configuration in their run-time shape, and the network
+ *     zone entries the installer probes. One file for every reader
+ *   - `enterprise-plugin/` — the enterprise plugin tarball, beside the installer
  *   - `engineering-plugin/` — the engineering extension, neutral (`--with-engineering`)
  *     plus `companions.json` and `companions/` when the suite declares companions
  *   - `installer/`, `INSTALL.md` — what the employee runs
@@ -20,8 +22,8 @@
  *
  * What it must never do: put a configuration value into the manifest, the
  * release notes, the log or an error. The manifest carries key names only.
- * The client secret is carried as a file for first-run provisioning and never
- * enters the patch layer.
+ * A secret never enters `enterprise-config.json`: the client secret is carried
+ * as a file for first-run provisioning and never enters the patch layer either.
  *
  * The protected environment's approval is the human confirmation of a build;
  * the maker's interactive `--confirm` digest is therefore supplied by this
@@ -68,6 +70,7 @@ import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
 import { buildDelivery } from './release-delivery.mjs';
 import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
+import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig, readEnterpriseConfig } from './lib/enterprise-config-file.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { writeBundleTarball } from './lib/bundle-write.mjs';
@@ -89,6 +92,7 @@ import {
   planDigest,
   readConfigFile,
   resolveBundleConfig,
+  runtimeIamConfig,
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
 import { findPreviousReleaseTag, listGitCommits } from './changelog.mjs';
@@ -292,8 +296,8 @@ function validateCompanionSources({ withEngineering, companionsFrom, companionsN
  *
  * The file and the environment accept the same keys, and both refuse a key no
  * declaration knows. Four groups stay out of the maker's configuration: the
- * desktop keys and the network zone keys, which `sidecarInputsOf` reads for the
- * package's sidecars; the Nacos keys, which belong to the standalone Skill
+ * desktop keys and the network zone keys, which `packageInputsOf` reads for the
+ * package's unified configuration file; the Nacos keys, which belong to the standalone Skill
  * Manager package; and the Gitee keys, which only a bundle with a Gitee row can
  * carry while the employee package ships the engineering suite
  * configuration-neutral. The last two groups are not read by this build from
@@ -316,12 +320,12 @@ export function resolveEmployeeConfig({ config, configPath, env } = {}) {
 }
 
 /**
- * The release keys of the file or the environment, for the package's sidecars:
- * the files the desktop shell reads and the network zone rules the installer
- * reads. A configuration snapshot carries none: it is already plugin
- * configuration. With neither source the package gets no such file.
+ * The release keys of the file or the environment, for the desktop and the
+ * install sections of the package's unified configuration file. A configuration
+ * snapshot carries none: it is already plugin configuration. With neither source
+ * the package gets no such section.
  */
-function sidecarInputsOf({ configPath, env }) {
+function packageInputsOf({ configPath, env }) {
   if (env !== undefined) return env;
   if (configPath === undefined) return {};
   return Object.fromEntries(
@@ -336,7 +340,7 @@ function desktopIamConfigFromConfig(config) {
     try {
       const url = new URL(candidate);
       if (url.protocol === 'http:') {
-        return { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: url.origin };
+        return { allowedHttpOrigin: url.origin };
       }
     } catch {
       continue;
@@ -427,6 +431,12 @@ function buildDesktopExtension({ root, content, staging, version, role, packageN
   };
 }
 
+/** The network zone entries of the package's unified configuration file: `{ dev, office }`, or null when it carries none. */
+function installNetworkZonesOf(content) {
+  const read = readEnterpriseConfig(content);
+  return read.status === 'ok' && read.value.install.networkZones !== undefined ? read.value.install.networkZones : null;
+}
+
 /**
  * Extend the verified copy of the employee assets for a desktop installer.
  * The optional extensions are platform-neutral bundles, so every target stages
@@ -447,8 +457,8 @@ export function addDesktopExtensions({ root, content, staging, manifest, xiaoyua
   const version = manifest.packages.find(({ role }) => role === 'enterprise').version;
   if (typeof version !== 'string' || version === '') fail('DESKTOP_CONFIG_INVALID', 'the employee package must declare its enterprise base version');
   // 声明了适用区域的扩展需要包内有判定规则可探测（issue #776）；没有规则时区域无法确定，构建即失败。
-  if (configured.some(({ networkZones }) => networkZones !== undefined) && !existsSync(join(content, 'network-zones.json'))) {
-    fail('DESKTOP_CONFIG_INVALID', 'desktop extensions declare network zones but the package carries no network-zones.json');
+  if (configured.some(({ networkZones }) => networkZones !== undefined) && installNetworkZonesOf(content) === null) {
+    fail('DESKTOP_CONFIG_INVALID', 'desktop extensions declare network zones but the package carries no network zone entries');
   }
   const extensions = configured.map(({ role, packageName, networkZones }) => buildDesktopExtension({ root, content, staging, version, role, packageName, networkZones, xiaoyuan }));
   const updated = { ...manifest, packages: [...manifest.packages, ...extensions] };
@@ -701,10 +711,10 @@ export function buildEmployeePackage(input) {
   const config = resolveEmployeeConfig({ config: input.config, configPath: input.configPath, env: input.env });
   // All three come from the same file or environment as the plugin configuration,
   // and a bad value is refused here, before the first build runs.
-  const sidecarInputs = sidecarInputsOf({ configPath: input.configPath, env: input.env });
-  const desktopUpdate = desktopUpdateConfigFromEnv(sidecarInputs);
-  const desktopPresentation = desktopPresentationConfigFromEnv(sidecarInputs);
-  const networkZones = networkZonesConfigFromEnv(sidecarInputs);
+  const packageInputs = packageInputsOf({ configPath: input.configPath, env: input.env });
+  const desktopUpdate = desktopUpdateConfigFromEnv(packageInputs);
+  const desktopPresentation = desktopPresentationConfigFromEnv(packageInputs);
+  const networkZones = networkZonesConfigFromEnv(packageInputs);
   const xiaoyuan = readXiaoyuanDeployment(input.desktopPluginsConfig, input.xiaoyuanEnv, output);
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
   const companionsFrom = input.companionsFrom;
@@ -795,24 +805,22 @@ export function buildEmployeePackage(input) {
       packages.push(buildDesktopExtension({ root, content, staging, version: delivery.privateVersion, role: 'xiaoyuan', xiaoyuan }));
     }
 
-    if (desktopUpdate !== null) {
-      writeFileSync(join(content, 'desktop-update.json'), stableJson(desktopUpdate));
-    }
-    const desktopIam = desktopIamConfigFromConfig(config);
-    if (desktopIam !== null) {
-      writeFileSync(join(content, 'desktop-iam.json'), stableJson(desktopIam));
-    }
-    // The sign-in toolbar's platform name, beside the IAM patch layer: the
-    // shell reads it, the IAM plugin never does.
-    if (desktopPresentation !== null) {
-      writeFileSync(join(content, 'desktop-presentation.json'), stableJson(desktopPresentation));
-    }
-    // The DOP entries of both networks (issue #776): the installer probes them
-    // once at install time and records the zone. The installer checks the file
-    // against SHA256SUMS before using it.
-    if (networkZones !== null) {
-      writeFileSync(join(content, 'network-zones.json'), stableJson(networkZones));
-    }
+    // One file for every non-secret value (CORP-DSH-ARCH-009 §7.1). `config.iam` comes
+    // from the function the patch row's IAM configuration comes from, so the two
+    // carriers cannot disagree. The desktop shell reads `config.desktop`, the
+    // installer probes `install.networkZones` once and records the zone (issue #776).
+    // A section without a value is not written. The file is an ordinary package file,
+    // like the tarball that carries the same values: a Linux deb installs it as root,
+    // and the account that runs the shell has to be able to read it. The profile copy
+    // is the one that is private.
+    const enterpriseConfig = composeEnterpriseConfig({
+      config: {
+        iam: runtimeIamConfig(config),
+        desktop: { update: desktopUpdate, presentation: desktopPresentation, iam: desktopIamConfigFromConfig(config) },
+      },
+      install: { networkZones: networkZones },
+    });
+    writeFileSync(join(content, ENTERPRISE_CONFIG_FILE), enterpriseConfig);
 
     const cli = assembleCliAssets({
       repoRoot: root,

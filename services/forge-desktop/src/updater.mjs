@@ -9,7 +9,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 
-export const UPDATE_CONFIG_FILE = 'desktop-update.json';
+import { ENTERPRISE_CONFIG_FILE, parseEnterpriseConfig } from './enterprise-config-file.mjs';
+
+/** The schema of the update configuration once read and normalized; the packaged file carries its own. */
 export const UPDATE_CONFIG_SCHEMA = 'heluo-desktop-update/1';
 const BASELINE_FILE = 'baseline.json';
 const POLICY_FILE = 'policy.json';
@@ -46,17 +48,16 @@ function updaterError(code, message) {
 /**
  * Validate and normalize an intranet update feed configuration.
  *
- * A feed is `https://` unless plain `http://` has been explicitly accepted. The
- * acceptance can come from the caller or from the packaged configuration itself
- * (`allowInsecureHttp: true`, written by the build once the packager has opted
- * in); only the boolean `true` counts, and it only ever admits `http:`.
+ * The configuration is the `config.desktop.update` section of the packaged
+ * enterprise configuration file. A feed is `https://` unless plain `http://` has
+ * been explicitly accepted. The acceptance can come from the caller or from the
+ * packaged configuration itself (`allowInsecureHttp: true`, written by the build
+ * once the packager has opted in); only the boolean `true` counts, and it only
+ * ever admits `http:`.
  */
 export function validateUpdateConfig(raw, { allowInsecureHttp = false } = {}) {
   if (raw === null || typeof raw !== 'object') {
     throw updaterError('UPDATE_CONFIG_INVALID', 'desktop update config must be an object');
-  }
-  if (raw.schema !== UPDATE_CONFIG_SCHEMA) {
-    throw updaterError('UPDATE_CONFIG_INVALID', `unexpected update config schema: ${String(raw.schema)}`);
   }
   if (typeof raw.feedUrl !== 'string' || raw.feedUrl.trim() === '') {
     throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl is required');
@@ -91,24 +92,26 @@ export function validateUpdateConfig(raw, { allowInsecureHttp = false } = {}) {
 }
 
 /**
- * Read optional `desktop-update.json` from an employee package directory.
- * Returns null if the file does not exist (intranet auto-update disabled).
+ * Read the update configuration (`config.desktop.update`) from the packaged
+ * enterprise configuration file. Returns null when the package carries no file
+ * or no such section (intranet auto-update disabled); a file or a section that
+ * is there but not well-formed is reported, never read as if it were empty.
  */
 export async function readUpdateConfig(packageDir, options = {}) {
   let text;
   try {
-    text = await readFile(join(packageDir, UPDATE_CONFIG_FILE), 'utf8');
+    text = await readFile(join(packageDir, ENTERPRISE_CONFIG_FILE), 'utf8');
   } catch (error) {
     if (error?.code === 'ENOENT') return null;
-    throw updaterError('UPDATE_CONFIG_INVALID', `failed to read ${UPDATE_CONFIG_FILE}: ${error?.message ?? 'unknown'}`);
+    throw updaterError('UPDATE_CONFIG_INVALID', `failed to read ${ENTERPRISE_CONFIG_FILE}: ${error?.message ?? 'unknown'}`);
   }
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw updaterError('UPDATE_CONFIG_INVALID', `${UPDATE_CONFIG_FILE} is not valid JSON`);
+  const parsed = parseEnterpriseConfig(text);
+  if (!parsed.ok) {
+    throw updaterError('UPDATE_CONFIG_INVALID', `${ENTERPRISE_CONFIG_FILE} is not a valid enterprise configuration file (${parsed.reason})`);
   }
-  return validateUpdateConfig(parsed, options);
+  const desktop = parsed.value.config.desktop;
+  if (desktop === undefined || !Object.hasOwn(desktop, 'update')) return null;
+  return validateUpdateConfig(desktop.update, options);
 }
 
 function parseSemver(version) {

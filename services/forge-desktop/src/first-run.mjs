@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { fail } from './errors.mjs';
+import { desktopSection, ENTERPRISE_CONFIG_FILE, readEnterpriseConfig } from './enterprise-config-file.mjs';
 import { ASSETS_DIR } from './layout.mjs';
 
 // Same names as the unified build writes (`scripts/build-employee-package.mjs`
@@ -16,10 +17,6 @@ export const INSTALLER_PATH = 'installer/init-enterprise-plugin.mjs';
 /** Writable deliveries may remove this file after the secret is in the store. */
 export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
 export const CLIENT_SECRET_BINDING_PATH = 'enterprise-plugin/client-secret.json';
-export const DESKTOP_IAM_CONFIG_FILE = 'desktop-iam.json';
-export const DESKTOP_IAM_CONFIG_SCHEMA = 'heluo-desktop-iam/1';
-export const DESKTOP_PRESENTATION_FILE = 'desktop-presentation.json';
-export const DESKTOP_PRESENTATION_SCHEMA = 'heluo-desktop-presentation/1';
 /** Long enough for a real platform name, short enough for the sign-in toolbar. */
 export const DISPLAY_NAME_MAX_LENGTH = 40;
 // eslint-disable-next-line no-control-regex
@@ -198,16 +195,13 @@ export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = f
       problems.push(`${engineering.file} does not match its manifest digest`);
     }
   }
-  if (!absent(join(root, DESKTOP_IAM_CONFIG_FILE))) {
-    requiredCovered.push(DESKTOP_IAM_CONFIG_FILE);
-    if (!regularFileWithin(root, DESKTOP_IAM_CONFIG_FILE)) {
-      problems.push(`${DESKTOP_IAM_CONFIG_FILE} is not a regular file of the package`);
-    }
-  }
-  if (!absent(join(root, DESKTOP_PRESENTATION_FILE))) {
-    requiredCovered.push(DESKTOP_PRESENTATION_FILE);
-    if (!regularFileWithin(root, DESKTOP_PRESENTATION_FILE)) {
-      problems.push(`${DESKTOP_PRESENTATION_FILE} is not a regular file of the package`);
+  // The unified configuration file is optional for the shell: a package of a
+  // version without it leaves the shell unconfigured. When it is there, it is
+  // covered like every other file the shell relies on.
+  if (!absent(join(root, ENTERPRISE_CONFIG_FILE))) {
+    requiredCovered.push(ENTERPRISE_CONFIG_FILE);
+    if (!regularFileWithin(root, ENTERPRISE_CONFIG_FILE)) {
+      problems.push(`${ENTERPRISE_CONFIG_FILE} is not a regular file of the package`);
     }
   }
   for (const relative of requiredCovered) {
@@ -262,19 +256,17 @@ export function inspectEmployeePackage(directory, { allowUnavailableXiaoyuan = f
 }
 
 /**
- * Read optional `desktop-iam.json` from a verified employee package directory.
- * Returns `{ allowedHttpOrigin: null }` when absent or invalid so unconfigured
- * or malformed policies never widen the HTTPS-only boundary.
+ * Read the desktop IAM policy (`config.desktop.iam`) from the packaged enterprise
+ * configuration file. Returns `{ allowedHttpOrigin: null }` when the file, the
+ * section or the value is absent or invalid, so an unconfigured or malformed
+ * policy never widens the HTTPS-only boundary.
  */
 export function readDesktopIamPolicy(directory) {
-  if (typeof directory !== 'string' || directory === '') return { allowedHttpOrigin: null };
-  const path = join(resolve(directory), DESKTOP_IAM_CONFIG_FILE);
-  if (!existsSync(path)) return { allowedHttpOrigin: null };
+  const raw = desktopSection(readEnterpriseConfig(directory), 'iam');
+  if (raw === undefined || typeof raw.allowedHttpOrigin !== 'string') {
+    return { allowedHttpOrigin: null };
+  }
   try {
-    const raw = JSON.parse(readFileSync(path, 'utf8'));
-    if (raw?.schema !== DESKTOP_IAM_CONFIG_SCHEMA || typeof raw?.allowedHttpOrigin !== 'string') {
-      return { allowedHttpOrigin: null };
-    }
     const trimmed = raw.allowedHttpOrigin.trim();
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' || parsed.username !== '' || parsed.password !== ''
@@ -289,25 +281,20 @@ export function readDesktopIamPolicy(directory) {
 }
 
 /**
- * Read optional `desktop-presentation.json` from a verified employee package
- * directory. Returns `{ iamDisplayName: null }` when absent or invalid, so the
- * shell falls back to the product default rather than showing a name it cannot
- * trust.
+ * Read the sign-in toolbar's name (`config.desktop.presentation`) from the
+ * packaged enterprise configuration file. Returns `{ iamDisplayName: null }` when
+ * the file, the section or the value is absent or invalid, so the shell falls
+ * back to the product default rather than showing a name it cannot trust.
  */
 export function readDesktopPresentation(directory) {
-  if (typeof directory !== 'string' || directory === '') return { iamDisplayName: null };
-  try {
-    const raw = JSON.parse(readFileSync(join(resolve(directory), DESKTOP_PRESENTATION_FILE), 'utf8'));
-    if (raw?.schema !== DESKTOP_PRESENTATION_SCHEMA || typeof raw?.iamDisplayName !== 'string') {
-      return { iamDisplayName: null };
-    }
-    const iamDisplayName = raw.iamDisplayName.trim();
-    if (iamDisplayName === '' || iamDisplayName.length > DISPLAY_NAME_MAX_LENGTH) return { iamDisplayName: null };
-    if (DISPLAY_NAME_CONTROL_CHARS.test(iamDisplayName)) return { iamDisplayName: null };
-    return { iamDisplayName };
-  } catch {
+  const raw = desktopSection(readEnterpriseConfig(directory), 'presentation');
+  if (raw === undefined || typeof raw.iamDisplayName !== 'string') {
     return { iamDisplayName: null };
   }
+  const iamDisplayName = raw.iamDisplayName.trim();
+  if (iamDisplayName === '' || iamDisplayName.length > DISPLAY_NAME_MAX_LENGTH) return { iamDisplayName: null };
+  if (DISPLAY_NAME_CONTROL_CHARS.test(iamDisplayName)) return { iamDisplayName: null };
+  return { iamDisplayName };
 }
 
 /**
