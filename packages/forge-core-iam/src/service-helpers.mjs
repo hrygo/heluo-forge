@@ -16,7 +16,7 @@ export const SAFE_MESSAGES = Object.freeze({
   IAM_ATOMIC_STORE_UNVERIFIED: 'credential storage atomicity is not trusted by this composition',
   IAM_GATEWAY_ATOMIC_UNVERIFIED: 'joint gateway credential storage is not trusted by this composition',
   IAM_GATEWAY_LEGACY_READ_ONLY: 'existing gateway credential data is read-only and was not changed',
-  IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED: 'the saved gateway credential is bound to a different target and must be entered again',
+  IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED: 'the saved gateway credential cannot be proven to belong to the current enterprise identity and must be entered again',
   IAM_GATEWAY_URL_MISMATCH: 'the requested gateway address does not match the configured address',
   IAM_GATEWAY_BINDING_INCOMPLETE: 'the gateway credential cannot be bound without a trusted issuer and target address',
   IAM_GATEWAY_CHANGED: 'gateway credential changed before this operation could commit',

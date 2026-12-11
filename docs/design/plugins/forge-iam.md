@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.15.8 |
+| 版本 | V3.16.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-11 |
 | 门禁 | G0 认领；G1 接入与生命周期契约；G2 双端联调准入 |
 | 模块状态 | 可用（设计阶段；实现与验证见设计索引 §2.2） |
 
@@ -543,7 +543,7 @@ DSH 凭据存储 (ctx.credentials)
 │       └── [用途]: 仅供 UAG 模型网关鉴权；由用户独立录入，IAM 不签发、不轮换
 │
 └── GrantRecord (heluo-iam/gateway-credential)
-    └── payload: { version: 2, ownerSubject, deviceLabel, valueDigest, writeOperationId }
+    └── payload: { version: 3, ownerSubject, issuer, baseURL, deviceLabel, valueDigest, writeOperationId }
         └── [用途]: 记录网关 Key 的绑定元数据与写入代际；不存 Key 原文
 ```
 
@@ -558,19 +558,24 @@ DSH 凭据存储 (ctx.credentials)
 | **ID Token** | 仅 `logoutMode=rp` 落盘，其余仅内存验签 | 仅维持至会话退出 | 验签失败直接阻断登录；不向第三方泄露 |
 | **最小主体 Principal** | 内存结构体 `{ issuer, subject }` | 会话运行期 | 严禁向模型上下文注入真实姓名/工号等 PII 数据 |
 | **网关元数据** | `GrantRecord` (`heluo-iam/gateway-credential`) | 随个人访问凭证同步存在 | 换人登录检测属主不匹配时立即阻断网关调用 |
-| **凭据绑定** | 网关元数据内的 `issuer`、`baseURL` 与 `ownerSubject`（记录版本 3） | 与企业配置的权威地址、可信 IAM issuer 及当前主体同生命周期 | 任一项变化或无法证明时进入 `rebind-required`，阻止发送并要求一次性重录；旧 Key 不发往新目标 |
+| **凭据绑定** | 网关元数据内的 `issuer` 与 `ownerSubject`（记录版本 3）；`baseURL` 保存录入时的目标地址 | 与可信 IAM issuer 及当前主体同生命周期 | issuer 变化、记录版本低于 3 或绑定无法证明时进入 `rebind-required`，阻止发送并要求一次性重录；企业配置的网关地址变更不触发重录，已保存的 Key 发往配置的当前地址 |
 
-### 6.2.1 个人访问凭证与目标绑定
+### 6.2.1 个人访问凭证与身份绑定
 
-网关个人访问凭证只有在能证明"它属于哪个目标"时才可使用。绑定的三个锚点全部由 Host 读取，不来自界面输入：
+网关个人访问凭证只有在能证明"它属于哪个身份"时才可使用。绑定的两个锚点全部由 Host 读取，不来自界面输入：
 
 | 锚点 | 来源 | 说明 |
 |---|---|---|
 | 可信 issuer | 归一化配置的 `issuer` 或经校验的发现元数据 | 授权文档与发现地址都不作为 issuer 锚点 |
-| 目标地址 | 企业配置的权威网关地址；未配置时取保存时归一化的地址 | 权威地址存在时，保存请求携带的地址不一致则整单拒绝，不写入该请求里的 Key |
 | 主体 | 当前授权记录的主体 | 换人登录即不匹配，保持既有阻断 |
 
-判定规则：记录版本 3 且三个锚点全部一致才视为已绑定；版本 1/2 的记录无法证明绑定，一律进入 `rebind-required`。绑定不成立时发送路径直接以 `IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED` 拒绝，**不发送、不猜测、不自动迁移**；旧 Key 保留在存储中，只由用户显式重录替换。企业配置从 A 切到 B 再切回 A 时，当前记录绑定的是 B，因此 A 同样需要一次重录，而不是沿用"存储中的某个 Key"。地址复用（同一 URL 背后换了网关实例）无法由本地证明，降级为按运维窗口轮换凭证。
+判定规则：记录版本 3 且两个锚点一致才视为已绑定；版本 1/2 的记录无法证明绑定，一律进入 `rebind-required`。绑定不成立时发送路径直接以 `IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED` 拒绝，**不发送、不猜测、不自动迁移**；旧 Key 保留在存储中，只由用户显式重录替换。重录原因经摘要的 `rebindReason` 交给界面，取值为 `issuer-changed`、`issuer-missing`、`legacy-unbound`、`address-missing`。
+
+网关地址不是绑定锚点（[#910](<https://github.com/hrygo/heluo-forge/issues/910>)）。目标地址只由企业配置决定：配置了权威地址时一律发往该地址，未配置时发往记录中保存的地址。企业把网关迁到新地址后，员工升级即沿用已保存的 Key，不需要重新申请或录入；记录中的地址保留为录入时的值，不因迁移改写，已启用的模型与首选模型按主体保存、不随迁移丢失。迁移不放宽身份绑定：可信 issuer 同时变化时仍进入 `rebind-required`。企业配置从 A 切到 B 再切回 A 的全过程使用同一把 Key。配置权威地址时，保存请求携带的地址与权威地址不一致仍整单拒绝，不写入该请求里的 Key。
+
+重录时凭证原文无法在本机查看（只在创建时展示一次），界面说明具体原因并给出替换路径：企业配置了 `gatewayConsoleUrl` 时，「设置 → 企业账号」的 AI 服务卡片与向导的凭证步骤显示「前往企业 AI 网关创建凭证」入口，员工在控制台重新创建后粘贴保存；未配置时提示前往企业 AI 网关控制台创建。这两个入口只在尚未保存凭证和需要重录时出现。
+
+> 确认记录：项目负责人于 2026-12-11 确认新网关接受旧网关签发的个人访问凭证，个人 Key 的绑定不含网关地址，以支持网关迁移后的平滑升级（issue #910）。该确认的适用范围是网关地址变更；[#226](<https://github.com/hrygo/heluo-forge/issues/226>) 确立的可信 issuer 与主体锚点、保存门禁继续有效。
 
 ### 6.3 值级加密与存储后端
 
@@ -984,7 +989,7 @@ flowchart TD
 | `ENTERPRISE_GATEWAY_FORBIDDEN` | 403、`permission_error`、`PERMISSION` | 403 | 当前账号没有此模型的使用权限，请联系管理员。 |
 | `ENTERPRISE_GATEWAY_CREDENTIAL_SUSPENDED` | `credential_suspended` | 403 | 个人访问凭证已被暂停，请联系管理员。 |
 | `ENTERPRISE_GATEWAY_CREDENTIAL_UNSENDABLE` | 存储值超出 HTTP 头值合法字符集（fetch/Headers 的 ByteString 规则：拒 CR/LF、NUL、DEL、其余控制字符及高于 Latin-1 的字符；TAB 与 Latin-1 放行），发送前本地拦截，不进传输层 | 401 | 保存的网关凭证无法用于发送请求，请重新粘贴网关提供的凭证。 |
-| `IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED` | 记录缺 issuer 或地址、issuer 或权威地址已变化（版本 1/2 记录一律如此） | 409 | 网关地址或企业身份已变更，请重新录入个人访问凭证。 |
+| `IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED` | 记录缺 issuer 或地址、可信 issuer 已变化（版本 1/2 记录一律如此）；企业配置的网关地址变更不属于此列，已保存的 Key 继续发往配置的当前地址 | 409 | 无法确认个人访问凭证属于当前企业身份，请到企业 AI 网关重新创建，并在“设置 → 企业账号”保存。 |
 | `IAM_GATEWAY_URL_MISMATCH` | 保存请求携带的地址与企业配置的权威地址不一致 | 400 | 保存的网关地址与企业配置不一致，本次未保存凭证。 |
 | `IAM_GATEWAY_BINDING_INCOMPLETE` | 缺少可信 issuer 或目标地址，无法建立绑定 | 400 | 缺少可信的企业身份或网关地址，凭证未保存。 |
 | `ENTERPRISE_GATEWAY_IDENTITY_MISMATCH` | `iam_token_mismatch` | 403 | 登录身份与凭证绑定账号不一致，请重新登录后重试。 |

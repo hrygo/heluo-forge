@@ -1999,7 +1999,7 @@ window.__ModuleLoader__.load({
       const gateway = deriveGatewayUi(view?.gatewayCredential);
       if (gateway.unconfigured) return { label: '凭证待配置', banner: '尚未保存个人访问凭证。' };
       if (gateway.ownerMismatch) return { label: '凭据账号不匹配', banner: '个人访问凭证属于其他账号。' };
-      if (gateway.rebindRequired) return { label: '凭证待更新', banner: '网关已变更，请重新录入个人访问凭证。' };
+      if (gateway.rebindRequired) return { label: '凭证待更新', banner: '个人访问凭证需要重新录入。' };
       if (gateway.invalid) return { label: '凭据状态需核对', banner: '个人访问凭证信息需要检查，已保留。' };
       if (!gateway.configured) return { label: '凭据状态需核对', banner: '无法确认个人访问凭证状态。' };
       if (writeState === 'pending') return { label: '凭证待确认', banner: '正在确认个人访问凭证保存结果。' };
@@ -2148,22 +2148,23 @@ window.__ModuleLoader__.load({
     }
 
     // §6 网关状态与徽章
-    // 每种重录原因对应一句具体指引；未知原因保留通用说法。
+    // 每种重录原因对应一句具体指引；未知原因保留通用说法。凭证原文只在创建时
+    // 展示一次、本机无法查看，所以出路一律是到网关控制台重新创建（issue #910）。
+    const REBIND_ACTION = '请到企业 AI 网关重新创建个人访问凭证，再粘贴到下方。';
     const REBIND_NOTICES = Object.freeze({
-      'address-changed': '网关地址已变更，请重新录入个人访问凭证。旧凭证不会发往新的网关地址。',
-      'issuer-changed': '企业身份签发方已变更，请重新录入个人访问凭证。旧凭证不会发往新的签发方。',
-      'legacy-unbound': '该凭证来自旧版本且未记录目标地址，请重新录入个人访问凭证。',
-      'address-missing': '该凭证未记录网关地址，请重新录入个人访问凭证。',
-      'issuer-missing': '该凭证未记录企业身份签发方，请重新录入个人访问凭证。',
+      'issuer-changed': `企业身份签发方已变更，无法确认原凭证属于当前企业身份，原凭证不再发送。${REBIND_ACTION}`,
+      'legacy-unbound': `该凭证来自旧版本，未记录企业身份签发方，无法确认它属于当前企业身份，原凭证不再发送。${REBIND_ACTION}`,
+      'address-missing': `该凭证未记录网关地址，无法确定发送目标，原凭证不再发送。${REBIND_ACTION}`,
+      'issuer-missing': `该凭证未记录企业身份签发方，无法确认它属于当前企业身份，原凭证不再发送。${REBIND_ACTION}`,
     });
     const rebindNotice = reason => REBIND_NOTICES[reason]
-      ?? '网关地址或企业身份已变更，请重新录入个人访问凭证。旧凭证不会发往新的网关地址。';
+      ?? `无法确认原凭证属于当前企业身份，原凭证不再发送。${REBIND_ACTION}`;
     const GATEWAY_STATUS = {
       unknown: { label: '凭据状态尚未确认', badge: 'warn' },
       unconfigured: { label: '未保存', badge: 'idle' },
       configured: { label: '已保存', badge: 'success' },
       'owner-mismatch': { label: '属于其他账号，请核对记录', badge: 'error' },
-      'rebind-required': { label: '网关已变更，请重新录入', badge: 'warn' },
+      'rebind-required': { label: '需重新录入', badge: 'warn' },
       invalid: { label: '记录不一致，已保留', badge: 'error' },
     };
     const statusLabel = state => (STATUS[state] ? STATUS[state].label : '未知状态');
@@ -2449,7 +2450,7 @@ window.__ModuleLoader__.load({
       IAM_GRANT_CONTEXT_MISMATCH: '登录状态已变化，请重新登录。',
       IAM_REFRESH_SUBJECT_MISMATCH: '登录状态已变化，请重新登录。',
       IAM_GATEWAY_KEY_INVALID: '个人访问凭证无法保存，请重新粘贴网关提供的凭证。',
-      IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED: '网关地址或企业身份已变更，请重新录入个人访问凭证。',
+      IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED: '无法确认个人访问凭证属于当前企业身份，请到企业 AI 网关重新创建，并在“设置 → 企业账号”保存。',
       IAM_GATEWAY_URL_MISMATCH: '网关地址与企业配置不一致，凭证未保存。',
       IAM_GATEWAY_BINDING_INCOMPLETE: '缺少可信的企业身份或网关地址，凭证未保存。',
       IAM_GATEWAY_URL_INVALID: '请输入有效的 HTTP 或 HTTPS 网关地址。',
@@ -2995,6 +2996,9 @@ window.__ModuleLoader__.load({
       const { view, gateway, gatewayStatus, gatewayDetails, storageWarning, credential, collapsed, canCollapse } = input;
       const { setCredential, saveCredential, clearCredential, viewBarrier, onToggleExpand } = actions;
       const gatewayUi = deriveGatewayUi(gateway);
+      // A credential the person has to supply: the first one, or the one that
+      // replaces a stored value this device can no longer use (issue #910).
+      const needsCredential = gatewayUi.unconfigured || gatewayUi.rebindRequired;
       const hasDraftChanges = Boolean(credential.value || (credential.baseURL !== undefined && credential.baseURL !== (gateway.baseURL ?? view.modelAccess?.baseURL ?? '')));
       if (collapsed) {
         return h('div', { id: 'fiam-section-gateway', className: 'fiam-card fiam-gateway-ready-bar' },
@@ -3056,15 +3060,14 @@ window.__ModuleLoader__.load({
         gatewayUi.rebindRequired
           ? h('div', { role: 'status', className: 'fiam-unsaved-banner' },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-              h('span', { className: 'fiam-badge fiam-badge-warn' }, '网关已变更'),
+              h('span', { className: 'fiam-badge fiam-badge-warn' }, '需重新录入'),
               h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-primary)' } },
                 rebindNotice(gatewayUi.rebindReason)),
             ),
           ) : null,
-        // 企业配置拥有目标地址时不提供改地址入口：地址由 Host 读取，
-        // 界面输入既改不了真实目标，也会诱导用户以为换了地址就能继续用旧凭证。
-        // Only an authoritative address is not editable. A re-entry without an
-        // enterprise preset still needs the person to type the new address.
+        // 企业配置拥有目标地址时不提供改地址入口：地址由 Host 读取，界面输入改不了真实目标。
+        // Only an authoritative address is not editable. Without an enterprise
+        // preset the person supplies the address the Key is entered for.
         gatewayUi.addressAuthoritative
           ? h('div', { style: { ...fieldLabel } },
             h('span', { style: { fontWeight: 500, fontSize: 13 } }, '网关地址'),
@@ -3106,10 +3109,10 @@ window.__ModuleLoader__.load({
               ? '个人访问凭证已保存且不会显示。保存凭证不代表模型已连接或可用。'
               : gatewayUi.unknown
                 ? '请刷新核实；若仍无法确认，请重新保存个人访问凭证。'
-                : gatewayUi.unconfigured
+                : needsCredential
                   ? '在企业 AI 网关创建个人访问凭证，然后粘贴到下方。'
                   : '请先核对现有凭证；如有疑问，请联系管理员。',
-            gatewayUi.unconfigured && view.gatewayConsoleUrl
+            needsCredential && view.gatewayConsoleUrl
               ? h('div', { style: { marginTop: 4 } },
                 h('a', { href: view.gatewayConsoleUrl, target: '_blank', rel: 'noreferrer' }, '前往企业 AI 网关创建凭证 ↗')
               )
@@ -5968,6 +5971,11 @@ window.__ModuleLoader__.load({
           keyPrincipal ? h('div', { style: muted }, '当前企业账号 ', h('strong', null, keyPrincipal)) : null,
           gatewayUi.unknown
             ? h('div', { role: 'status', 'aria-live': 'polite', style: muted }, '正在核对当前账号的凭证状态。')
+            : null,
+          // Why the stored value cannot simply be entered again: the console
+          // link below is where its replacement comes from (issue #910).
+          gatewayUi.rebindRequired
+            ? h('div', { role: 'status', className: 'fiam-notice fiam-notice-warn' }, rebindNotice(gatewayUi.rebindReason))
             : null,
           h('label', { style: fieldLabel },
             h('span', { style: { fontWeight: 500 } }, '个人访问凭证'),

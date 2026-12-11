@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-006 |
 | 文档名称 | 公版插件、企业私有包与官方 DSH 集成方案 |
-| 版本 | V0.11.1 |
+| 版本 | V0.11.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-10 |
+| 最后更新 | 2026-12-11 |
 | 门禁 | 轻量集成方案待用户确认。正式员工包统一构建与草稿终检已通过。两段式回退与员工启动器已本地验证。安装期网络区域判定、扩展适用区域裁剪与各桌面目标的可选扩展暂存已过离线用例，真实双网探测、三平台安装路径与 Host 回归待取证。企业接口与目标平台待实测 |
 | 交付门禁 | 受管底座和扩展的精确配对、实际挂载、管理保护、替换／回退分别验收；企业 IAM 与目标端待实测 |
 
@@ -35,7 +35,7 @@
 | 安装 | 不要求自建双击安装器；允许企业内成套提供原样官方宿主和插件，或通过官方渠道取得宿主后执行企业初始化；由 miniceM 调研选择 |
 | 签名与公证 | 不重新签名或公证官方宿主；上游载荷来源、实际签名状态及系统信任分别核验，不预设全部平台可用 |
 | 企业 IAM | 目标企业部署显式使用 `authMode=confidential`，预注册授权码与刷新权限，两个 grant 共用 IAM 登记的客户端认证方法，授权码使用 PKCE S256。私版只携带对交付对象可见的非秘密认证元数据 |
-| 个人 Key | 员工首次登录后录入，不进入企业配置或私版；与 issuer / 网关地址绑定的增强另由 [issue #226](<https://github.com/hrygo/heluo-forge/issues/226>) 跟踪 |
+| 个人 Key | 员工首次登录后录入，不进入企业配置或私版；与可信 issuer 和用户的绑定见 [issue #226](<https://github.com/hrygo/heluo-forge/issues/226>)，绑定不含网关地址（ADR-37） |
 | 制包入口与 Skill | 正式制品统一使用 GitHub Actions。两段式回退按工具链的适用平台和权限执行。制作端与员工端既有研发 Skill 按 Agent Skills 标准整理 |
 | 目标平台 | Windows x64 / ARM64、麒麟 x86_64 / ARM64、Apple Silicon macOS（见[需求基线](<../requirements/requirements-baseline.md#21-一期范围>) S9）；目标环境验收由 [issue #123](<https://github.com/hrygo/heluo-forge/issues/123>) 跟踪 |
 
@@ -190,7 +190,7 @@ public / none 是兼容默认值，仅适用于已验证授权码换票与刷新
 
 两种模式均执行 IAM grant、个人 Key 存储和模型 / 工具消费的原子性、可信来源与 fail-closed 门禁。凭据组合和目标平台分别按 [#121](<https://github.com/hrygo/heluo-forge/issues/121>)、[#182](<https://github.com/hrygo/heluo-forge/issues/182>) 核验。
 
-个人 Key 与可信 issuer、用户和规范化网关地址的绑定、旧记录迁移、地址变更提示和 A→B→A 并发处理由 [#226](<https://github.com/hrygo/heluo-forge/issues/226>) 单独跟踪，不作为 #222 的验收条件。在该项完成前不能宣称现有实现已防止旧 Key 向新地址发送；网关地址切换的运行安排须考虑这一已知缺口。
+个人 Key 与可信 issuer、用户的绑定及旧版本记录的处理见 [#226](<https://github.com/hrygo/heluo-forge/issues/226>)。绑定不含网关地址（[ADR-37](platform-architecture.md#14-架构决策记录)）：企业配置的网关地址变更后，已保存的 Key 发往配置的新地址，员工升级不需要重新申请或录入（[#910](<https://github.com/hrygo/heluo-forge/issues/910>)）。
 
 ## 7. 与受控文档的关系
 
@@ -208,7 +208,7 @@ public / none 是兼容默认值，仅适用于已验证授权码换票与刷新
 | 宿主集成 | miniceM 对候选作记录并选定简便方式；本地可重复检查插件实际安装挂载、权限、失败提示和数据保留，不重新签名或公证 |
 | 身份与存储 | 本地核验私版仅含非秘密配置、密钥独立预置、双 grant 认证、S256、issuer、回调与凭据门禁。企业 IAM 和网关另做目标环境联调 |
 | 目标环境 | §1 所列目标的安装、升级、回退及安全检查由 [#123](<https://github.com/hrygo/heluo-forge/issues/123>) 独立验收；缺环境标 BLOCKED，未运行标 NOT RUN |
-| 网关地址绑定 | 由 [#226](<https://github.com/hrygo/heluo-forge/issues/226>) 独立设计、实现和验收，不作为本方案实施 issue 的关闭条件 |
+| 网关地址变更 | 个人 Key 不按网关地址绑定：企业配置的地址变更后，已保存的 Key 发往新地址，员工升级不需要重录（ADR-37、[#910](<https://github.com/hrygo/heluo-forge/issues/910>)）；可信 issuer 与用户绑定由 [#226](<https://github.com/hrygo/heluo-forge/issues/226>) 验收 |
 
 正式员工包构建与草稿资产通过 Actions 终检。公版构建、两段式回退和员工初始化具备本地验证基础。目标终端及真实企业联调继续按目标环境实测，验证状态以[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)为准。
 
