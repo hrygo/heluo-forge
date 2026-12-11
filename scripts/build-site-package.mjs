@@ -2,12 +2,9 @@
 /**
  * Download site package of a release (CORP-DSH-PLAN-026 §4.0).
  *
- * One archive whose root is the intranet download site: unzip it at the site
- * root and every path is where the desktop updater and a browser look for it.
- * The channel directory holds the update manifests and the installers they name,
- * the version directory the employee package and the plugin tarballs, the root
- * the download page and the checksum list (the layout is
- * `scripts/lib/desktop-update-feed.mjs`).
+ * One archive with the download page and checksum list at its root. The four
+ * installers and Windows blockmap share the channel directory (with latest.yml)
+ * or the version directory when the employee package has no update feed.
  *
  * The bytes are the assets the lanes attached to the draft Release of the tag,
  * never rebuilt and never renamed: the SHA-512 in a manifest is the digest of
@@ -18,19 +15,20 @@
  *
  *   - The tag names an existing draft; this step never creates a Release and
  *     never touches a published one (`RELEASE_MISSING`, `RELEASE_PUBLISHED`).
- *   - The Windows exe installer and its blockmap must be on that draft
- *     (`ASSET_MISSING`); a plugin tarball nobody declared is refused
- *     (`ASSET_UNEXPECTED`).
- *   - The employee package names the same tag and declares the tarballs that
- *     are published (`PACKAGE_TAG_MISMATCH`, `PACKAGE_INCOMPLETE`). The channel
+ *   - The four installers, their receipts and the Windows blockmap must be on
+ *     that draft (`ASSET_MISSING`). The receipts bind the installer bytes and
+ *     credential status (`ASSET_MISMATCH`, `PACKAGE_INCOMPLETE`,
+ *     `CLIENT_SECRET_EMBEDDED`).
+ *   - The employee package names the same tag and declares its plugins
+ *     (`PACKAGE_TAG_MISMATCH`, `PACKAGE_INCOMPLETE`). The channel
  *     comes from its `desktop-update.json`; a package without one carries no
  *     feed, and the installers then stay with their version for people to download.
  *   - A download must be exactly as long as the Release reports
  *     (`ASSET_DOWNLOAD_MISMATCH`); the employee package must be a readable zip
  *     (`ARCHIVE_INVALID`).
- *   - A plugin tarball on the release must be the one the employee package
- *     holds: its SHA-256 is the one the package's manifest declares and the one
- *     of the copy inside the package (`PACKAGE_INCOMPLETE`, `ASSET_MISMATCH`).
+ *   - The employee ZIP must contain the plugin tarballs and digests it declares
+ *     (`PACKAGE_INCOMPLETE`). Unexpected managed tarballs on the draft fail
+ *     (`ASSET_UNEXPECTED`).
  *   - Nothing is written into `--output` until the archive is complete, and an
  *     output path that already exists is refused (`OUTPUT_EXISTS`).
  *   - The token is read from GH_TOKEN only. It is never a parameter, and it
@@ -485,15 +483,11 @@ export async function buildSitePackage(input) {
     }
     const plan = planSite({ version, channel });
 
-    // Currently the site holds only the Windows exe installer (and its blockmap).
-    const roles = new Map();
-    for (const role of SITE_INSTALLER_ROLES) roles.set(role, installerName(role, { version }));
     const assets = new Map();
-    for (const [role, fileName] of roles) assets.set(role, await take(fileName));
-    // The Windows desktop lane stages the verified employee package and attaches a receipt binding
-    // `clientSecretEmbedded` to the installer's SHA-256 and byte length.
-    for (const role of SITE_INSTALLER_ROLES.filter((item) => item !== 'blockmap')) {
-      const asset = assets.get(role);
+    for (const role of SITE_INSTALLER_ROLES) assets.set(role, await take(installerName(role, { version })));
+    // Each lane's receipt binds its installer bytes to the credential status.
+    for (const [role, asset] of assets) {
+      if (role === 'blockmap') continue;
       const receiptName = desktopReceiptName(asset.name);
       const receiptAsset = await take(receiptName);
       let receipt;
@@ -508,7 +502,7 @@ export async function buildSitePackage(input) {
       if (receipt.sha256 !== asset.sha256 || receipt.bytes !== asset.bytes) {
         fail('ASSET_MISMATCH', `${receiptName} does not match ${asset.name} on the release`);
       }
-      if (receipt.xiaoyuanConfigEmbedded !== undefined && typeof receipt.xiaoyuanConfigEmbedded !== 'boolean') {
+      if (receipt.xiaoyuanConfigEmbedded !== undefined && (role !== 'exe' || typeof receipt.xiaoyuanConfigEmbedded !== 'boolean')) {
         fail('PACKAGE_INCOMPLETE', `${receiptName} has invalid Xiaoyuan delivery metadata`);
       }
       if (!allowEmbeddedClientSecret && receipt.clientSecretEmbedded === true) {
@@ -535,15 +529,12 @@ export async function buildSitePackage(input) {
     // The site: a hard link is a second name for the same bytes, never another copy.
     const site = join(staging, 'site');
     const placed = [];
-    const place = (role) => {
-      const asset = assets.get(role);
-      const directory = plan.feed.includes(role) ? plan.feedDir : plan.archiveDir;
-      mkdirSync(join(site, directory), { recursive: true });
-      linkSync(asset.path, join(site, directory, asset.name));
-      placed.push({ role, path: `${directory}/${asset.name}`, bytes: asset.bytes, sha256: asset.sha256 });
-    };
-    // Installers live in the feed directory when there is one, and with their version otherwise.
-    for (const role of SITE_INSTALLER_ROLES) place(role);
+    const installerDir = join(site, plan.installersDir);
+    mkdirSync(installerDir, { recursive: true });
+    for (const [role, asset] of assets) {
+      linkSync(asset.path, join(installerDir, asset.name));
+      placed.push({ role, path: `${plan.installersDir}/${asset.name}`, bytes: asset.bytes, sha256: asset.sha256 });
+    }
 
     if (plan.feedDir !== null) {
       const exe = assets.get('exe');
@@ -553,7 +544,6 @@ export async function buildSitePackage(input) {
         { mode: 0o644 },
       );
     }
-    // The blockmap is the updater's, not a person's: the page exposes only the Windows .exe download.
     writeFileSync(
       join(site, 'index.html'),
       renderSiteIndex({

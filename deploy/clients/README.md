@@ -8,7 +8,7 @@
 
 | 文件 | 用途 | 状态 |
 |---|---|---|
-| [download-site.nginx.conf](download-site.nginx.conf) | 内网下载站 nginx 静态服务示例配置（监听 443，默认 `deny all;`） | 代拟；已过 nginx 1.28.0 本机 `nginx -t` 与实测，目标内网待验 |
+| [download-site.nginx.conf](download-site.nginx.conf) | 内网下载站 nginx 静态服务示例配置（监听 443，默认 `deny all;`） | 代拟。已通过 nginx 1.31.8 本机 HTTPS 下载核对，目标内网待验 |
 | [enterprise-plugin-quickstart.md](enterprise-plugin-quickstart.md) | 独立 DSH 宿主 App 集成 Forge 企业插件 TGZ 的接入指南 | 供第三方自有宿主 App 团队接入参考 |
 
 ## 客户端分发矩阵
@@ -33,7 +33,7 @@
 | 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与自启（或 web deb 兜底） | 双架构已有 CI 草稿；目标机安装与首启待验 |
 | 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise-bundle` 与凭据入库 | 已随统一构建产出 |
 | 升级与回退语义 | 异版本先卸载再安装并保留用户数据 | 见下方参数说明；实机未验 |
-| 下载站点包（`heluo-forge-site-<tag>.zip`） | 更新源、版本资产、下载页与 `SHA256SUMS` 随 ZIP 交付 | 已随草稿流水线生成并过终检；目标内网部署待验 |
+| 下载站点包（`heluo-forge-site-<tag>.zip`） | Windows 更新源、四端安装包、下载页与 `SHA256SUMS` 随 ZIP 交付 | 四端布局与链接已通过离线用例，实际 tag 构建与目标内网部署待验 |
 
 ## Windows NSIS 静默安装与升级参数
 
@@ -53,31 +53,46 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ## 内网下载站
 
-统一构建的 `site` 作业在 `employee` 与 `desktop-windows` 完成后，将草稿 Release 上的 Windows EXE 产物组装为 `heluo-forge-site-<tag>.zip` 及回执 `heluo-forge-site-<tag>.receipt.json`（其余端安装包、员工包及插件 TGZ 暂不打包进站点归档）。站点包解压后的目录布局如下：
+统一构建的 `site` 作业等待 `employee` 和四个桌面作业。它核对同次草稿 Release 上的四件安装包、对应回执和 Windows 块映射，再生成 `heluo-forge-site-<tag>.zip` 与 `heluo-forge-site-<tag>.receipt.json`。站点包解压后的目录布局如下。
 
 | 路径 | 内容 | 消费方 |
 |---|---|---|
-| `<通道>/latest.yml` | Windows 更新清单（版本、文件名、SHA-512、大小；可选的更新摘要 `releaseNotes`，当前构建脚本不写入） | 桌面应用启动检查更新 |
-| `<通道>/<安装包>.exe` 及 `.exe.blockmap` | 清单指向的 Windows NSIS 安装包与差分更新块映射 | 桌面应用下载更新 |
-| `index.html` | 本版本「小原 Work」自包含下载页（含核心功能介绍、Windows `.exe` 下载入口、安装与 SHA-256 校验指引；内联样式与图标，无外部网络依赖） | 员工浏览器 |
-| `SHA256SUMS` | 包内全部文件的 SHA-256 校验清单 | 部署与下载核验 |
+| `<通道>/latest.yml` | Windows 更新清单（版本、文件名、SHA-512、大小） | Windows 桌面应用启动检查更新 |
+| `<通道>/heluo-forge-enterprise-<版本>-setup-x64.exe` | Windows x64 NSIS 安装包 | 员工下载、Windows 应用内更新 |
+| `<通道>/heluo-forge-enterprise-<版本>-setup-x64.exe.blockmap` | Windows 差分更新块映射 | Windows 应用内更新 |
+| `<通道>/heluo-forge-enterprise-<版本>-arm64.dmg` | macOS arm64 安装包 | Apple 芯片 Mac 用户下载 |
+| `<通道>/heluo-forge-enterprise-<版本>-amd64.deb` | Linux x64 安装包 | x86_64 终端用户下载 |
+| `<通道>/heluo-forge-enterprise-<版本>-arm64.deb` | Linux arm64 安装包 | aarch64 终端用户下载 |
+| `index.html` | 「小原 Work」自包含下载页，展示四件安装包的文件名、大小、SHA-256 和安装指引 | 员工浏览器 |
+| `SHA256SUMS` | 下载页、安装包、块映射及存在时的更新清单的 SHA-256 | 部署与下载核验 |
 
-- 通道名取自员工包更新配置（缺省 `stable`）；无更新源配置时不建通道目录，Windows EXE 安装包与 `.blockmap` 归入 `v<版本>/`。
-- 更新清单由站点构建脚本对最终文件计算 SHA-512 生成；Windows `.blockmap` 随 NSIS 安装包产出，缺失即构建失败。
+- 通道名取自员工包更新配置，默认 `stable`。无更新源时，四件安装包与块映射归入 `v<版本>/`，目录仅供人工下载。
+- 页面的安装包和 `SHA256SUMS` 链接使用同源站点根路径 `/heluo-forge/`。ZIP 内部路径、回执 `files` 和 `sha256sum -c` 使用解压目录下的相对路径。
+- 下载页提供 Windows x64、macOS arm64 与 Linux 双架构安装包。Windows 双击 `.exe`，按向导选择安装目录。Apple 芯片 Mac 打开 `.dmg`，把「小原 Work」拖入「应用程序」。Linux 选择与终端架构匹配的 `.deb`，在下载目录执行 `sudo apt install ./<文件名>.deb`。管理员按下文完成 IAM 安装准入后，员工使用企业账号登录。
 
-### 部署与回退步骤（未实机验证）
+### 部署与回退步骤（目标内网待验）
 
-示例配置 [download-site.nginx.conf](download-site.nginx.conf) 默认监听 `443 ssl` 且全站 `deny all;`。部署前替换 `server_name`、`root` 与证书占位符，在 `deny all;` 前添加授权内网 CIDR 的 `allow` 规则并执行 `nginx -t && nginx -s reload`（若构建内置了 `http://` 更新源，须同步增加 `listen 80;`）。
+示例配置默认监听 `443 ssl` 且全站 `deny all;`。部署前替换 `server_name`、`root` 与证书占位符，在 `deny all;` 前添加授权内网 CIDR 的 `allow` 规则并执行 `nginx -t && nginx -s reload`。配置把 `/heluo-forge/` 映射至原解压目录，同时为现有客户端保留原更新清单和安装包地址。自有静态服务也须把 `/heluo-forge/` 映射到同一解压目录。若制品内置经批准的 `http://` 更新源，须为该源提供对应的 HTTP 监听。 [nginx 示例配置](download-site.nginx.conf)
 
 1. **取件与来源核对**：按[草稿终检步骤](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#核对草稿与资产)回读固定 Release ID，确认站点回执与各桌面回执的 `employeeSource` 与本次员工 ZIP 一致、本地 ZIP 大小/SHA-256 与回执一致，且确认 `clientSecretEmbedded: false` 后进入常规内网部署。
-2. **独立目录解压与原子切换**：每次发布（含同 tag 更高 `-corp.N` 重建）均解压到全新目录，全量校验通过后再原子切换软链：
+2. **独立目录解压与原子切换**。每次发布（含同 tag 更高 `-corp.N` 重建）均解压到全新目录，通过全量校验后再切换软链。在 Linux 部署主机用实际 tag 替换示例值。`/srv/heluo-releases` 由部署人员预先创建，`/srv/heluo-download` 为指向当前版本的软链。
+
    ```sh
-   RELEASE_DIR=$(mktemp -d /srv/heluo-releases/<tag>-XXXXXX) && chmod 0755 "$RELEASE_DIR"
-   unzip heluo-forge-site-<tag>.zip -d "$RELEASE_DIR"
-   (cd "$RELEASE_DIR" && sha256sum -c SHA256SUMS)
-   ln -sfn "$RELEASE_DIR" /srv/heluo-download
+   (
+     set -e
+     tag=v1.2.3
+     release_dir=$(mktemp -d "/srv/heluo-releases/${tag}-XXXXXX")
+     chmod 0755 "$release_dir"
+     unzip "heluo-forge-site-${tag}.zip" -d "$release_dir"
+     (cd "$release_dir" && sha256sum -c SHA256SUMS)
+     swap_dir=$(mktemp -d /srv/.heluo-download-XXXXXX)
+     ln -s "$release_dir" "$swap_dir/heluo-download"
+     mv -Tf "$swap_dir/heluo-download" /srv/heluo-download
+     rmdir "$swap_dir"
+   )
    ```
-3. **验证与回退**：执行 `curl -I <feedUrl>/<通道>/latest.yml` 确认返回 `200` 且含 `Cache-Control: no-cache`，并用旧版桌面应用验证更新发现；回退时将 `/srv/heluo-download` 软链切回上一已校验目录即可。
+3. **核对下载**：打开 `https://<站点域名>/heluo-forge/`，通过页面分别下载四件安装包。逐件核对大小、SHA-256 和站点回执 `files`。对 `/heluo-forge/index.html` 与 `/heluo-forge/SHA256SUMS` 执行 `curl -I`，确认返回 `200` 并带 `Cache-Control: no-cache`。
+4. **核对更新与回退**：配置通道时，从现有 Windows 客户端配置的更新源请求 `latest.yml`，确认返回 `200` 和 `Cache-Control: no-cache`，并用旧版 Windows 客户端验证更新发现。回退时将 `/srv/heluo-download` 切回上一已校验目录，复核首页与更新源。
 
 ### 已知边界
 

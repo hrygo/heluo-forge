@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { buildSitePackage, parseArguments, runCli, SitePackageError } from '../scripts/build-site-package.mjs';
 import { EMPLOYEE_MANIFEST_FILE } from '../scripts/build-employee-package.mjs';
-import { DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, SITE_INSTALLER_ROLES, desktopReceiptName, installerName, manifestNameFor, siteArchiveName } from '../scripts/lib/desktop-update-feed.mjs';
+import { DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, desktopReceiptName, installerName, manifestNameFor, siteArchiveName } from '../scripts/lib/desktop-update-feed.mjs';
 import { writeDesktopReceipts } from '../scripts/write-desktop-receipt.mjs';
 import { sha256, zipDirectory } from '../scripts/lib/release-support.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
@@ -36,6 +36,7 @@ const RELEASE_DATE = '2026-12-02T03:04:05.000Z';
 const PACKAGE_DIR = 'heluo-forge-employee-assets';
 const ARCHIVE = siteArchiveName(TAG);
 const sha512Of = (bytes) => createHash('sha512').update(bytes).digest('base64');
+const INSTALLERS = INSTALLER_ROLES.filter((role) => role !== 'blockmap');
 
 function directory(t, prefix = 'forge-site-test-') {
   const root = mkdtempSync(join(tmpdir(), prefix));
@@ -150,20 +151,19 @@ test('arguments: a tag and a fresh output are required, the token is never a par
   });
 });
 
-test('离线组装：解压即站点——安装包在更新源目录、其余资产在版本目录，清单由壳的解析器读回，摘要就是包里那份字节的', async (t) => {
+test('离线组装：通道目录收录四端安装包，保留 Windows 更新清单，校验清单与回执覆盖全部文件', async (t) => {
   const release = fakeRelease(t);
   const output = join(release.root, 'site');
   const receipt = await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
   const site = siteFilesOf(join(output, ARCHIVE));
 
-  const feedFiles = SITE_INSTALLER_ROLES.map((kind) => `stable/${release.name(kind)}`);
+  const feedFiles = INSTALLER_ROLES.map((kind) => `stable/${release.name(kind)}`);
   assert.deepEqual(
     [...site.keys()].sort(),
     ['SHA256SUMS', 'index.html', 'stable/latest.yml', ...feedFiles].sort(),
   );
 
-  // Every byte is the lane's byte: only Windows exe and blockmap are packaged.
-  for (const kind of SITE_INSTALLER_ROLES) assert.equal(Buffer.compare(site.get(`stable/${release.name(kind)}`), release.files[release.name(kind)]), 0, `${kind} is copied as it was`);
+  for (const kind of INSTALLER_ROLES) assert.deepEqual(site.get(`stable/${release.name(kind)}`), release.files[release.name(kind)], kind);
 
   // The updater reads this: same name, same digest, same size as the file beside it.
   const win = parseUpdateManifest(String(site.get('stable/latest.yml')), 'win32');
@@ -183,17 +183,18 @@ test('离线组装：解压即站点——安装包在更新源目录、其余�
     assert.equal(digest, sha256(site.get(path)), `${path} digest`);
   }
 
-  // The page links only to the Windows .exe installer and SHA256SUMS, with brand feature intro and zero external assets.
   const html = String(site.get('index.html'));
-  for (const path of feedFiles.filter((path) => !path.endsWith('.blockmap'))) assert.ok(html.includes(`href="${path}"`), `${path} is linked`);
-  assert.equal(html.includes('.blockmap'), false, 'the blockmap is the updater\'s, not a download for a person');
-  assert.equal(html.includes('.zip'), false, 'the download page does not expose any .zip package');
-  assert.ok(html.includes('href="SHA256SUMS"'));
-  assert.ok(html.includes(sha256(release.files[release.name('exe')])), 'page shows the Windows .exe SHA-256 digest');
+  for (const kind of INSTALLERS) {
+    const name = release.name(kind);
+    assert.ok(html.includes(`href="/heluo-forge/stable/${name}"`), `${kind} is linked`);
+    assert.ok(html.includes(sha256(release.files[name])), `${kind} SHA-256 is displayed`);
+  }
+  assert.doesNotMatch(html, /href="[^"]*\.(?:blockmap|zip|tgz)"/u);
+  assert.ok(html.includes('href="/heluo-forge/SHA256SUMS"'));
   assert.match(html, /小原.*Work/u);
   assert.match(html, /小原 Code 核心能力/u);
-  assert.match(html, /stable 通道/u);
-  assert.doesNotMatch(html, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
+  assert.match(html, /本站通道为 stable/u);
+  assert.doesNotMatch(html, /<script|<link(?! rel="icon" )|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
 
   assert.deepEqual(
     { ...receipt, files: receipt.files.length },
@@ -207,6 +208,10 @@ test('离线组装：解压即站点——安装包在更新源目录、其余�
       files: site.size,
     },
   );
+  assert.deepEqual(
+    new Map(receipt.files.map((entry) => [entry.path, entry])),
+    new Map([...site].map(([path, bytes]) => [path, { path, bytes: bytes.length, sha256: sha256(bytes) }])),
+  );
   assert.equal(receipt.archive.sha256, sha256(readFileSync(join(output, ARCHIVE))));
   // The receipt beside the archive carries the digest a transfer can be checked against.
   assert.equal(readFileSync(join(output, 'heluo-forge-site-v1.2.3.receipt.json'), 'utf8'), `${JSON.stringify(receipt, null, 2)}\n`);
@@ -217,16 +222,19 @@ test('员工包未配置更新：没有更新源目录，安装包仍在版本�
   const output = join(release.root, 'site');
   const receipt = await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
   const site = siteFilesOf(join(output, ARCHIVE));
+  const installerDir = `v${VERSION}`;
   assert.equal(receipt.channel, null);
-  assert.equal([...site.keys()].some((path) => path.startsWith('stable/')), false);
-  for (const kind of SITE_INSTALLER_ROLES) assert.equal(site.has(`v${VERSION}/${release.name(kind)}`), true, `${kind} stays downloadable`);
-  assert.equal(site.has(`v${VERSION}/${EMPLOYEE_PACKAGE_ZIP}`), false);
+  assert.deepEqual(
+    [...site.keys()].sort(),
+    ['SHA256SUMS', 'index.html', ...INSTALLER_ROLES.map((kind) => `${installerDir}/${release.name(kind)}`)].sort(),
+  );
   const html = String(site.get('index.html'));
-  assert.ok(html.includes(`href="v${VERSION}/${release.name('exe')}"`), 'no-feed download page links to v<version>/ Windows .exe');
-  assert.equal(html.includes('.zip'), false, 'no-feed download page does not expose any .zip package');
-  assert.match(html, /手动下载更新/u);
-  assert.ok(html.includes('href="SHA256SUMS"'));
-  assert.doesNotMatch(html, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
+  for (const kind of INSTALLERS) assert.ok(html.includes(`href="/heluo-forge/${installerDir}/${release.name(kind)}"`), kind);
+  assert.doesNotMatch(html, /href="[^"]*\.(?:blockmap|zip|tgz)"/u);
+  assert.match(html, /各平台均支持应用内检查更新，使用终端配置的更新源/u);
+  assert.doesNotMatch(html, /本站通道/u);
+  assert.ok(html.includes('href="/heluo-forge/SHA256SUMS"'));
+  assert.doesNotMatch(html, /<script|<link(?! rel="icon" )|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
 });
 
 test('通道目录取自员工包的更新配置，与壳对同一份配置的读法一致：写 beta 就落在 beta/，不写或只写空白按 stable，写得不合规即拒绝', async (t) => {
@@ -241,9 +249,9 @@ test('通道目录取自员工包的更新配置，与壳对同一份配置的�
     const site = siteFilesOf(join(output, ARCHIVE));
     assert.deepEqual(
       [...site.keys()].filter((path) => /^(?:beta|stable)\//u.test(path)).sort(),
-      ['latest.yml', release.name('blockmap'), release.name('exe')].map((path) => `${expected}/${path}`).sort(),
+      ['latest.yml', ...INSTALLER_ROLES.map(release.name)].map((path) => `${expected}/${path}`).sort(),
     );
-    assert.match(site.get('index.html').toString(), new RegExp(`href="${expected}/`, 'u'));
+    assert.ok(site.get('index.html').toString().includes(`href="/heluo-forge/${expected}/`));
   }
 
   for (const update of [
@@ -273,33 +281,27 @@ test('通道目录取自员工包的更新配置，与壳对同一份配置的�
   assert.equal(existsSync(join(signed.root, 'site')), false);
 });
 
-test('其他端安装包、Windows zip 与插件包不进入站点，缺了也照常组装', async (t) => {
+test('站点无需独立插件包和 Windows ZIP，任一安装包、块映射或回执缺失即失败', async (t) => {
   const release = fakeRelease(t, { engineering: false, winZip: false });
-  for (const kind of ['dmg', 'deb-amd64', 'deb-arm64']) {
-    rmSync(join(release.dir, release.name(kind)));
-    rmSync(join(release.dir, desktopReceiptName(release.name(kind))));
-  }
   rmSync(join(release.dir, release.enterprise));
   const output = join(release.root, 'site');
-  const receipt = await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
+  await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
   const site = siteFilesOf(join(output, ARCHIVE));
-  assert.equal(receipt.files.length, site.size);
-  for (const kind of SITE_INSTALLER_ROLES) assert.equal(site.has(`stable/${release.name(kind)}`), true, kind);
+  assert.equal([...site.keys()].some((path) => /\.(?:zip|tgz|receipt\.json)$/u.test(path)), false);
+
+  const required = [...INSTALLER_ROLES.map(release.name), ...INSTALLERS.map((kind) => desktopReceiptName(release.name(kind)))];
+  for (const missing of required) {
+    await t.test(missing, async (t) => {
+      const input = fakeRelease(t);
+      rmSync(join(input.dir, missing));
+      const output = join(input.root, 'site');
+      await rejects(buildSitePackage({ tag: TAG, assetsDir: input.dir, output }), 'ASSET_MISSING', (message) => message.includes(missing));
+      assert.equal(existsSync(output), false);
+    });
+  }
 });
 
-test('离线组装的失败关闭：缺产物、输出已存在、包不对版、包不可读，都不写出任何东西', async (t) => {
-  const missing = [
-    [SITE_INSTALLER_ROLES[0], /setup-x64\.exe\b(?!\.blockmap)/u],
-    [SITE_INSTALLER_ROLES[1], /\.exe\.blockmap/u],
-  ];
-  for (const [kind, pattern] of missing) {
-    const release = fakeRelease(t);
-    rmSync(join(release.dir, release.name(kind)));
-    const output = join(release.root, 'site');
-    await rejects(buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE }), 'ASSET_MISSING', pattern);
-    assert.equal(existsSync(output), false, `${kind}: nothing is written`);
-  }
-
+test('离线组装的失败关闭：输出已存在、包不对版、包不可读，都不写出任何东西', async (t) => {
   // An output that already exists is never written into.
   const exists = fakeRelease(t);
   const output = join(exists.root, 'site');
@@ -401,7 +403,7 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
       fileName,
       sha256: sha256(embeddedAllowed.files[fileName]),
       bytes: embeddedAllowed.files[fileName].length,
-      clientSecretEmbedded: !fileName.endsWith('.deb'),
+      clientSecretEmbedded: true,
     }));
   }
   const allowedReceipt = await buildSitePackage({
@@ -424,19 +426,6 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   });
   assert.equal(privateSiteReceipt.archive.name, `heluo-forge-site-${TAG}.zip`);
   assert.equal(existsSync(join(privateWindows.root, 'site', `heluo-forge-site-${TAG}.zip`)), true);
-
-  // A desktop receipt whose digest does not match the installer on the release is rejected.
-  const staleReceipt = fakeRelease(t);
-  const exeName = staleReceipt.name('exe');
-  writeFileSync(join(staleReceipt.dir, desktopReceiptName(exeName)), JSON.stringify({
-    schema: DESKTOP_RECEIPT_SCHEMA,
-    fileName: exeName,
-    sha256: 'f'.repeat(64),
-    bytes: staleReceipt.files[exeName].length,
-    clientSecretEmbedded: false,
-  }));
-  await rejects(buildSitePackage({ tag: TAG, assetsDir: staleReceipt.dir, output: join(staleReceipt.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_MISMATCH', /does not match/u);
-  assert.equal(existsSync(join(staleReceipt.root, 'site')), false);
 
   // A package that declares no install unit names nothing this package can publish.
   const bare = fakeRelease(t, { manifest: { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, clientSecretEmbedded: false, packages: [] } });
@@ -468,6 +457,27 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
     const release = fakeRelease(t);
     await rejects(buildSitePackage({ tag, assetsDir: release.dir, output: join(release.root, 'site'), releaseDate: RELEASE_DATE }), 'TAG_INVALID', /tag/u);
     assert.equal(existsSync(join(release.root, 'site')), false);
+  }
+});
+
+test('四端安装包的回执独立校验摘要、大小、结构与密钥状态', async (t) => {
+  for (const role of INSTALLERS) {
+    await t.test(role, async (t) => {
+      const release = fakeRelease(t);
+      const path = join(release.dir, desktopReceiptName(release.name(role)));
+      const original = JSON.parse(readFileSync(path, 'utf8'));
+      const output = join(release.root, 'site');
+      for (const [fields, code] of [
+        [{ sha256: 'f'.repeat(64) }, 'ASSET_MISMATCH'],
+        [{ bytes: original.bytes + 1 }, 'ASSET_MISMATCH'],
+        [{ fileName: 'other-installer' }, 'PACKAGE_INCOMPLETE'],
+        [{ clientSecretEmbedded: true }, 'CLIENT_SECRET_EMBEDDED'],
+      ]) {
+        writeFileSync(path, JSON.stringify({ ...original, ...fields }));
+        await rejects(buildSitePackage({ tag: TAG, assetsDir: release.dir, output }), code);
+        assert.equal(existsSync(output), false);
+      }
+    });
   }
 });
 
@@ -532,12 +542,11 @@ test('从草稿 Release 取件：每个产物按名字取、按 Release 报告�
   assert.equal(site.has(ARCHIVE), false);
   assert.equal(site.has('operator-notes.txt'), false);
   const installed = [...site.values()];
-  for (const kind of SITE_INSTALLER_ROLES) {
+  for (const kind of INSTALLER_ROLES) {
     const bytes = release.files[release.name(kind)];
     assert.equal(installed.some((content) => Buffer.compare(content, bytes) === 0), true, `${kind} came from the draft`);
   }
-  // 1 release lookup + employee ZIP + exe + blockmap + exe receipt
-  assert.equal(github.calls.length, 5, 'one lookup, then employee ZIP, exe, blockmap, and exe receipt');
+  assert.equal(github.calls.length, 2 + INSTALLER_ROLES.length + INSTALLERS.length, 'one lookup, employee ZIP, installers, blockmap and installer receipts');
   for (const call of github.calls) {
     assert.equal(call.authorization, `Bearer ${TOKEN}`);
     assert.equal(call.path.startsWith(`/repos/${REPO}/releases`), true);
@@ -596,14 +605,14 @@ test('来源回执固定草稿快照，站点只下载一次员工 ZIP 并复用
     `/repos/${REPO}/releases/${draft.id}`,
     `/repos/${REPO}/releases/assets/${employee.id}`,
   ]);
-  const exeAsset = draft.assets.find(({ name }) => name === release.name('exe'));
-  const blockmapAsset = draft.assets.find(({ name }) => name === release.name('blockmap'));
-  const exeReceiptAsset = draft.assets.find(({ name }) => name === desktopReceiptName(release.name('exe')));
+  const siteAssets = INSTALLER_ROLES.map((role) => draft.assets.find(({ name }) => name === release.name(role)));
+  const desktopReceipts = INSTALLERS.map((role) => draft.assets.find(({ name }) => name === desktopReceiptName(release.name(role))));
   assert.deepEqual(
     paths.slice(1).sort(),
-    [employee, exeAsset, blockmapAsset, exeReceiptAsset].map(({ id }) => `/repos/${REPO}/releases/assets/${id}`).sort(),
+    [employee, ...siteAssets, ...desktopReceipts].map(({ id }) => `/repos/${REPO}/releases/assets/${id}`).sort(),
   );
-  assert.deepEqual(siteFilesOf(join(output, ARCHIVE)).get(`stable/${release.name('exe')}`), exeAsset.bytes);
+  const site = siteFilesOf(join(output, ARCHIVE));
+  for (const { name, bytes } of siteAssets) assert.deepEqual(site.get(`stable/${name}`), bytes);
 });
 
 test('来源回执的 ID 或 ZIP 字节变化时拒绝组装站点，其他资产未读取', async (t) => {
@@ -632,9 +641,9 @@ test('来源回执的 ID 或 ZIP 字节变化时拒绝组装站点，其他资�
 test('站点拒绝旧员工包生成的桌面产物和不匹配的 Windows blockmap', async (t) => {
   const cases = [
     ['desktop receipt missing employeeSource', 'exe', 'employeeSource', undefined, /employee source/u],
-    ['desktop receipt from another employee ZIP asset', 'exe', 'employeeSource', { sourceAssetId: 999 }, /employee source/u],
-    ['desktop receipt from another draft', 'exe', 'employeeSource', { releaseId: 999 }, /employee source/u],
-    ['desktop receipt from another employee ZIP digest', 'exe', 'employeeSource', { archiveSha256: '0'.repeat(64) }, /employee source/u],
+    ['DMG receipt from another employee ZIP asset', 'dmg', 'employeeSource', { sourceAssetId: 999 }, /employee source/u],
+    ['amd64 DEB receipt from another draft', 'deb-amd64', 'employeeSource', { releaseId: 999 }, /employee source/u],
+    ['arm64 DEB receipt from another employee ZIP digest', 'deb-arm64', 'employeeSource', { archiveSha256: '0'.repeat(64) }, /employee source/u],
     ['Windows EXE receipt missing blockmap', 'exe', 'blockmap', undefined, /blockmap/u],
     ['Windows EXE receipt binds another blockmap digest', 'exe', 'blockmap', { sha256: '0'.repeat(64) }, /blockmap/u],
   ];
@@ -728,6 +737,9 @@ test('CLI：--json 把回执写到标准输出；失败时退出码为 1、原�
 });
 
 /** Kept pure so the mutations below prove each agreement fails on its own. */
+const DESKTOP_LANES = ['desktop-mac', 'desktop-windows', 'desktop-linux-x64', 'desktop-linux-arm64'];
+const SITE_NEEDS = ['employee', ...DESKTOP_LANES];
+
 function siteJobProblems(workflow) {
   const problems = [];
   const jobBlock = (text, jobId) => {
@@ -746,7 +758,7 @@ function siteJobProblems(workflow) {
   if (!windowsReceipt?.includes('--employee-manifest "$STAGED_DIR/resources/enterprise-assets/employee-manifest.json"')) {
     problems.push('Windows receipts must read the staged manifest with Xiaoyuan delivery');
   }
-  for (const lane of ['desktop-mac', 'desktop-windows', 'desktop-linux-x64', 'desktop-linux-arm64']) {
+  for (const lane of DESKTOP_LANES) {
     const block = jobBlock(workflow, lane);
     const write = /node scripts\/write-desktop-receipt\.mjs \\\n {12}--source-receipt "\$RUNNER_TEMP\/employee-handoff\/employee-source-receipt\.json"/u;
     if (!write.test(block) || block.search(write) > block.indexOf('node scripts/upload-draft-release.mjs')) {
@@ -755,8 +767,10 @@ function siteJobProblems(workflow) {
   }
   const site = jobBlock(workflow, 'site');
   if (site === '') problems.push('missing job site');
-  const lanes = 'needs: [employee, desktop-windows]';
-  if (!site.includes(`    ${lanes}`)) problems.push(`site ${lanes}`);
+  const needs = /^ {4}needs: \[([^\]]+)\]$/mu.exec(site)?.[1].split(',').map((job) => job.trim());
+  if (needs?.length !== SITE_NEEDS.length || !SITE_NEEDS.every((job) => needs.includes(job))) {
+    problems.push(`site needs: [${SITE_NEEDS.join(', ')}]`);
+  }
   if (/^ {4}if:/mu.test(site)) {
     problems.push('site must always run without an if condition');
   }
@@ -822,7 +836,7 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
   assert.equal(missingStatus.forwarded, undefined);
 });
 
-test('流水线契约：Windows 任务上传 .blockmap，站点任务等待六个作业并按来源回执读取与上传（含变异证明）', () => {
+test('流水线契约：站点等待员工包与四端作业，按来源回执取件与上传（含变异证明）', () => {
   const workflow = readFileSync(join(import.meta.dirname, '..', '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   assert.deepEqual(siteJobProblems(workflow), []);
   const [site] = /\n  site:\n[\s\S]+?(?=\n  [a-zA-Z0-9_-]+:\n|$)/u.exec(workflow);
@@ -834,7 +848,11 @@ test('流水线契约：Windows 任务上传 .blockmap，站点任务等待六�
     ['Windows 回执读取装配前清单', workflow.replace('--employee-manifest "$STAGED_DIR/resources/enterprise-assets/employee-manifest.json"', '--employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json"'), /Windows receipts must read the staged manifest/u],
     ['Windows 不传 blockmap', workflow.replace('.exe.blockmap "$RUNNER_TEMP/upload/"', '.exe.unneeded "$RUNNER_TEMP/upload/"'), /blockmap/u],
     ['桌面回执缺少员工来源', workflow.replace(/(node scripts\/write-desktop-receipt\.mjs \\\n) {12}--source-receipt [^\n]+\n/u, '$1'), /receipts bound to the employee source/u],
-    ['少等一个 lane', workflow.replace('needs: [employee, desktop-windows]', 'needs: [employee]'), /needs/u],
+    ...SITE_NEEDS.map((job) => [
+      `站点未等待 ${job}`,
+      mutateSite(`needs: [${SITE_NEEDS.join(', ')}]`, `needs: [${SITE_NEEDS.filter((item) => item !== job).join(', ')}]`),
+      /needs/u,
+    ]),
     ['站点下载了另一份回执', mutateSite('name: employee-source-receipt', 'name: other-source-receipt'), /use the employee source receipt/u],
     ['站点读取回到按 tag 查找', mutateSite('            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \\\n'), /use the employee source receipt/u],
     ['上传不绑定 Release', mutateSite('            --expect-release-id "$RELEASE_ID" \\\n'), /bound to that Release/u],
@@ -884,6 +902,15 @@ test('nginx 示例对三份更新清单都不缓存：清单位置的正则认�
   assert.match(indexLocation[1], /add_header Cache-Control "no-cache" always;/u);
   assert.match(indexLocation[1], /add_header X-Content-Type-Options nosniff always;/u);
   assert.match(indexLocation[1], /add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline';/u);
+
+  const rewrite = /^\s{4}rewrite (\S+) \/\$1 last;$/mu.exec(conf);
+  assert.ok(rewrite !== null, 'the URL prefix must route through the same locations and access controls');
+  const prefix = new RegExp(rewrite[1], 'u');
+  for (const path of ['/', '/index.html', '/SHA256SUMS', '/stable/latest.yml', '/v1.2.3/installer.deb']) {
+    assert.equal(`/heluo-forge${path}`.replace(prefix, '/$1'), path);
+    assert.equal(prefix.test(path), false);
+  }
+  assert.equal(prefix.test('/heluo-forge/latest.yml'), false, 'the existing feed can itself be named heluo-forge');
 });
 
 test('writeDesktopReceipts binds installer digests, the employee source and the adjacent Windows blockmap', (t) => {

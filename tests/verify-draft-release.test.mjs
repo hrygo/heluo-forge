@@ -27,7 +27,7 @@ const DESKTOP = [
   'heluo-forge-enterprise-1.2.3-arm64.deb',
 ];
 
-function fakeDraft({ restricted = false, engineering = true, site = !restricted, xiaoyuan = false } = {}) {
+function fakeDraft({ restricted = false, engineering = true, site = !restricted, xiaoyuan = false, channel = 'stable' } = {}) {
   const release = { id: 7, tag_name: TAG, draft: true, assets: [] };
   const calls = [];
   const releaseRequests = [];
@@ -79,7 +79,11 @@ function fakeDraft({ restricted = false, engineering = true, site = !restricted,
     const asset = add(SITE, 'site zip fixture');
     add(SITE_RECEIPT, {
       schema: 'heluo-site-package/1', tag: TAG, version: TAG.slice(1), releaseId: release.id, employeeSource: sourceReceipt,
+      channel,
       archive: { name: asset.name, bytes: asset.size, sha256: asset.digest.slice(7) },
+      files: [...DESKTOP.map(find), blockmap].map(({ name, size, digest }) => ({
+        path: `${channel ?? TAG}/${name}`, bytes: size, sha256: digest.slice(7),
+      })),
     });
   }
   const fetchImpl = async (url, init = {}) => {
@@ -237,6 +241,28 @@ test('the EXE receipt binds the matching blockmap name, size and digest', async 
   ]) {
     const fixture = fakeDraft();
     fixture.updateReceipt(`${DESKTOP[0]}.receipt.json`, (receipt) => ({ ...receipt, blockmap: blockmapChange(receipt.blockmap) }));
+    await assert.rejects(fixture.run(), { code: 'ASSET_MISMATCH' });
+  }
+});
+
+test('the site receipt binds the four installers and blockmap to the draft asset metadata', async () => {
+  assert.equal((await fakeDraft({ channel: null }).run()).siteResult, 'success');
+  for (const name of [...DESKTOP, BLOCKMAP]) {
+    const path = `stable/${name}`;
+    const fixture = fakeDraft();
+    fixture.updateReceipt(SITE_RECEIPT, (receipt) => ({ ...receipt, files: receipt.files.filter((file) => file.path !== path) }));
+    await assert.rejects(fixture.run(), { code: 'ASSET_MISMATCH', message: new RegExp(name.replaceAll('.', '\\.'), 'u') });
+  }
+  for (const update of [
+    ({ files }) => ({ files: [...files, files[0]] }),
+    ({ files: [file, ...rest] }) => ({ files: [{ ...file, bytes: file.bytes + 1 }, ...rest] }),
+    ({ files: [file, ...rest] }) => ({ files: [{ ...file, sha256: sha256('wrong installer bytes') }, ...rest] }),
+    ({ files: [file, ...rest] }) => ({ files: [{ ...file, path: file.path.replace('stable/', 'beta/') }, ...rest] }),
+    () => ({ channel: '../other' }),
+    () => ({ files: undefined }),
+  ]) {
+    const fixture = fakeDraft();
+    fixture.updateReceipt(SITE_RECEIPT, (receipt) => ({ ...receipt, ...update(receipt) }));
     await assert.rejects(fixture.run(), { code: 'ASSET_MISMATCH' });
   }
 });
