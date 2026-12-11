@@ -144,13 +144,13 @@ test('renderLinuxManifest：壳按本机架构读回对应的 deb，两个架构
   assert.throws(() => renderLinuxManifest({ version: VERSION, releaseDate: 'not a date', files: { amd64: { fileName: 'a.deb', sha512: 'a==', size: 1 }, arm64: { fileName: 'b.deb', sha512: 'b==', size: 1 } } }), /releaseDate/u);
 });
 
-test('planSite：更新源目录只放 Windows exe 与 blockmap，未启用更新时没有更新源目录', () => {
+test('planSite：四端安装包共用通道目录，只有 Windows 更新清单', () => {
   const withFeed = planSite({ version: VERSION, channel: 'stable' });
   assert.equal(withFeed.archiveDir, 'v0.1.25');
   assert.equal(withFeed.feedDir, 'stable');
   assert.equal(withFeed.installersDir, 'stable');
   assert.deepEqual(withFeed.manifests, ['stable/latest.yml']);
-  assert.deepEqual(withFeed.feed, [...SITE_INSTALLER_ROLES]);
+  assert.deepEqual(withFeed.feed, ['exe', 'blockmap', 'dmg', 'deb-amd64', 'deb-arm64']);
   assert.deepEqual(withFeed.archive, []);
   assert.equal(withFeed.feed.includes('employee'), false, 'the employee package is not an update artifact');
   for (const role of SITE_INSTALLER_ROLES) assert.equal(withFeed.archive.includes(role), false, `${role} is not stored twice`);
@@ -191,58 +191,61 @@ test('renderSums：sha256sum 能直接核对的两空格格式，按路径排序
   assert.throws(() => renderSums([{ path: 'ok.txt', sha256: 'zz' }]), /sha256/u);
 });
 
-test('renderSiteIndex：仅提供 Windows .exe 下载入口与小原 Work 功能介绍，自包含无外链且严格校验输入', () => {
-  const exePath = 'stable/heluo-forge-enterprise-0.1.25-setup-x64.exe';
-  const digest = 'a'.repeat(64);
-  const withFeedHtml = renderSiteIndex({
-    version: VERSION,
-    files: [{ path: exePath, role: 'exe', bytes: 258_000_000, sha256: digest }],
-    feed: true,
-    channel: 'stable',
-    releaseDate: RELEASE_DATE,
-  });
+const downloads = [
+  { role: 'exe', platform: 'Windows x64', mib: 246, hex: 'a' },
+  { role: 'dmg', platform: 'macOS arm64', mib: 313, hex: 'b' },
+  { role: 'deb-amd64', platform: 'Linux x64', mib: 230, hex: 'c' },
+  { role: 'deb-arm64', platform: 'Linux arm64', mib: 221, hex: 'd' },
+];
 
-  // 核心下载入口与元数据
-  assert.ok(withFeedHtml.includes(`href="${exePath}"`), 'Windows .exe download link is present');
-  assert.ok(withFeedHtml.includes('heluo-forge-enterprise-0.1.25-setup-x64.exe'));
-  assert.ok(withFeedHtml.includes('246 MiB'));
-  assert.ok(withFeedHtml.includes(VERSION));
-  assert.ok(withFeedHtml.includes(digest));
-  assert.ok(withFeedHtml.includes('2026-12-02'));
-  assert.ok(withFeedHtml.includes('href="SHA256SUMS"'));
-  assert.match(withFeedHtml, /Get-FileHash\s+\.\\heluo-forge-enterprise-0\.1\.25-setup-x64\.exe\s+-Algorithm\s+SHA256/u);
-  assert.match(withFeedHtml, /sha256sum -c SHA256SUMS/u);
+function downloadFiles(directory) {
+  return downloads.map(({ role, mib, hex }) => ({
+    role,
+    path: `${directory}/${installerName(role, { version: VERSION })}`,
+    bytes: mib * 1024 ** 2,
+    sha256: hex.repeat(64),
+  }));
+}
 
-  // 品牌规范与小原 Code 核心能力介绍（严禁出现「小芳办公」或 .zip 下载入口）
-  assert.match(withFeedHtml, /小原.*Work/u);
-  assert.match(withFeedHtml, /XiaoYuan Work/u);
-  assert.equal(withFeedHtml.includes('小芳办公'), false);
-  assert.match(withFeedHtml, /小原 Code 核心能力/u);
-  assert.match(withFeedHtml, /DOP 工作台/u);
-  assert.match(withFeedHtml, /变更上下文/u);
-  assert.match(withFeedHtml, /Gitee 协同/u);
-  assert.match(withFeedHtml, /Issue 交付/u);
-  assert.match(withFeedHtml, /小原工坊/u);
-  assert.match(withFeedHtml, /小原守护/u);
-  assert.match(withFeedHtml, /stable 通道/u);
-  assert.equal(withFeedHtml.includes('.zip'), false, 'no .zip download entry on page');
-  assert.equal(withFeedHtml.includes('.blockmap'), false, 'no .blockmap link on page');
+test('renderSiteIndex：四端安装包展示文件名、大小及 SHA-256，下载地址使用 /heluo-forge/ 前缀', () => {
+  for (const channel of ['stable', null]) {
+    const files = downloadFiles(channel ?? `v${VERSION}`);
+    const html = renderSiteIndex({ version: VERSION, files, channel, feed: channel !== null, releaseDate: RELEASE_DATE });
+    const hrefs = [...html.matchAll(/href="([^"#][^"]*)"/gu)].map(([, href]) => href);
+    assert.deepEqual(new Set(hrefs), new Set([
+      ...files.map(({ path }) => `/heluo-forge/${path}`),
+      '/heluo-forge/SHA256SUMS',
+    ]));
+    for (const [index, { path, sha256 }] of files.entries()) {
+      assert.ok(html.includes(`href="/heluo-forge/${path}" download`), path);
+      assert.ok(html.includes(path.split('/').at(-1)));
+      assert.ok(html.includes(`${downloads[index].mib} MiB`));
+      assert.ok(html.includes(downloads[index].platform));
+      assert.ok(html.includes(sha256));
+    }
+    assert.match(html, /Get-FileHash\s+\.\\heluo-forge-enterprise-0\.1\.25-setup-x64\.exe\s+-Algorithm\s+SHA256/u);
+    assert.match(html, /shasum -a 256/u);
+    assert.match(html, /sha256sum /u);
+    assert.match(html, /2026-12-02/u);
+    assert.match(html, channel === null ? /手动下载更新/u : /Windows.*stable 通道/u);
+    assert.match(html, /小原.*Work/u);
+    assert.match(html, /XiaoYuan Work/u);
+    assert.match(html, /小原 Code 核心能力/u);
+    assert.match(html, /DOP 工作台/u);
+    assert.match(html, /变更上下文/u);
+    assert.match(html, /Gitee 协同/u);
+    assert.match(html, /Issue 交付/u);
+    assert.match(html, /小原工坊/u);
+    assert.match(html, /小原守护/u);
+    assert.doesNotMatch(html, /小芳办公|<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
+  }
+});
 
-  // 完全自包含：无外链、无脚本、无外部样式表、无内联事件
-  assert.doesNotMatch(withFeedHtml, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
+test('renderSiteIndex：拒绝缺项、重复角色、错架构、越界路径与无效元数据', () => {
+  const files = downloadFiles(`v${VERSION}`);
+  const render = (options) => renderSiteIndex({ version: VERSION, files, ...options });
+  const replace = (entry) => [entry, ...files.slice(1)];
 
-  // 无更新源（v<version>/）模式
-  const noFeedPath = 'v0.1.25/heluo-forge-enterprise-0.1.25-setup-x64.exe';
-  const noFeedHtml = renderSiteIndex({
-    version: VERSION,
-    files: [{ path: noFeedPath, role: 'exe', bytes: 258_000_000 }],
-    feed: false,
-  });
-  assert.ok(noFeedHtml.includes(`href="${noFeedPath}"`));
-  assert.match(noFeedHtml, /手动下载更新/u);
-  assert.doesNotMatch(noFeedHtml, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
-
-  // 非法路径、非 .exe 后缀、XSS 注入与路径穿越一律拒绝
   for (const path of [
     '../escape.exe',
     '/abs.exe',
@@ -253,28 +256,19 @@ test('renderSiteIndex：仅提供 Windows .exe 下载入口与小原 Work 功能
     'v0.1.25/heluo-forge-enterprise-0.1.25-win-x64.zip',
     'stable/heluo-forge-enterprise-0.1.25-setup-x64.exe.blockmap',
   ]) {
-    assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path, role: 'exe', bytes: 1 }] }), /site path/u, path);
+    assert.throws(() => render({ files: replace({ ...files[0], path }) }), /site path/u, path);
   }
 
-  // 非 Windows exe 角色（含 win-zip、dmg、deb、employee、blockmap）一律拒绝
-  for (const role of ['win-zip', 'dmg', 'deb-amd64', 'deb-arm64', 'employee', 'enterprise-plugin', 'engineering-plugin', 'blockmap', 'no-such-role']) {
-    assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x.exe', role, bytes: 1 }] }), /role/u, role);
+  for (const role of ['win-zip', 'employee', 'enterprise-plugin', 'engineering-plugin', 'blockmap', 'no-such-role']) {
+    assert.throws(() => render({ files: replace({ ...files[0], role }) }), /role/u, role);
   }
-
-  // 空数组、多文件、非法字节数、非法 sha256/channel/releaseDate 一律拒绝
-  assert.throws(() => renderSiteIndex({ version: VERSION, files: [] }), /exactly one/u);
-  assert.throws(
-    () => renderSiteIndex({
-      version: VERSION,
-      files: [
-        { path: 'stable/a.exe', role: 'exe', bytes: 1 },
-        { path: 'stable/b.exe', role: 'exe', bytes: 1 },
-      ],
-    }),
-    /exactly one/u,
-  );
-  assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x.exe', role: 'exe', bytes: -1 }] }), /bytes/u);
-  assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x.exe', role: 'exe', bytes: 1, sha256: 'not-hex' }] }), /sha256/u);
-  assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x.exe', role: 'exe', bytes: 1 }], channel: '../bad' }), /channel/u);
-  assert.throws(() => renderSiteIndex({ version: VERSION, files: [{ path: 'v0.1.25/x.exe', role: 'exe', bytes: 1 }], releaseDate: 'not-a-date' }), /releaseDate/u);
+  assert.throws(() => render({ files: files.slice(1) }), /exactly one/u);
+  assert.throws(() => render({ files: replace(files[1]) }), /role/u);
+  assert.throws(() => render({ files: [...files.slice(0, -1), { ...files.at(-1), path: files[2].path }] }), /site path/u);
+  assert.throws(() => render({ files: replace({ ...files[0], bytes: -1 }) }), /bytes/u);
+  for (const sha256 of [undefined, 'not-hex']) {
+    assert.throws(() => render({ files: replace({ ...files[0], sha256 }) }), /sha256/u);
+  }
+  assert.throws(() => render({ channel: '../bad' }), /channel/u);
+  assert.throws(() => render({ releaseDate: 'not-a-date' }), /releaseDate/u);
 });

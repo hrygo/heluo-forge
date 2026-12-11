@@ -14,7 +14,8 @@ import { EMPLOYEE_MANIFEST_FILE } from './build-employee-package.mjs';
 import { SITE_PACKAGE_SCHEMA } from './build-site-package.mjs';
 import { declaredPluginTarballs, downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, readEmployeeZip } from './extract-plugin-assets.mjs';
 import {
-  DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, desktopArtifactEmbedsClientSecret, desktopReceiptName, installerName, siteArchiveName, versionOfTag,
+  CHANNEL_RE, DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, SITE_INSTALLER_ROLES,
+  desktopArtifactEmbedsClientSecret, desktopReceiptName, installerName, planSite, siteArchiveName, versionOfTag,
 } from './lib/desktop-update-feed.mjs';
 import { GITHUB_API, MANAGED_TARBALL, managedTarballName } from './upload-draft-release.mjs';
 
@@ -164,6 +165,24 @@ function matchesEmployeeSource(actual, expected) {
     && actual.sourceAssetId === expected.sourceAssetId && Object.keys(actual).length === 3;
 }
 
+function verifySiteInstallers(receipt, receiptName, desktopAssets) {
+  const { channel, version, files } = receipt;
+  if (!Array.isArray(files) || (channel !== null && (typeof channel !== 'string' || !CHANNEL_RE.test(channel)))) {
+    fail('ASSET_MISMATCH', `${receiptName} has an invalid file list or channel`);
+  }
+  const { installersDir } = planSite({ version, channel });
+  const byPath = new Map(files.map((entry) => [entry?.path, entry]));
+  if (byPath.size !== files.length) fail('ASSET_MISMATCH', `${receiptName} lists duplicate file paths`);
+  for (const role of SITE_INSTALLER_ROLES) {
+    const asset = desktopAssets.get(role);
+    const path = `${installersDir}/${asset.name}`;
+    const entry = byPath.get(path);
+    if (!matchesMetadata(asset, asset.name, entry?.bytes, entry?.sha256)) {
+      fail('ASSET_MISMATCH', `${receiptName} does not bind ${path} to the corresponding draft asset`);
+    }
+  }
+}
+
 function refuseUnexpectedAssets(assets, pluginNames, forbiddenSiteNames) {
   if (assets.some((name) => MANAGED_TARBALL.test(name) && !pluginNames.has(name))) {
     fail('ASSET_UNEXPECTED', 'the draft carries a managed plugin the employee package does not declare');
@@ -207,9 +226,10 @@ export async function verifyDraftRelease(input) {
 
   const siteName = siteArchiveName(input.tag);
   const siteReceiptName = siteName.replace(/\.zip$/u, '.receipt.json');
-  const blockmap = assets.require(installerName('blockmap', { version }));
-  for (const role of INSTALLER_ROLES.filter((role) => role !== 'blockmap')) {
-    const file = assets.require(installerName(role, { version }));
+  const desktopAssets = new Map(INSTALLER_ROLES.map((role) => [role, assets.require(installerName(role, { version }))]));
+  const blockmap = desktopAssets.get('blockmap');
+  for (const [role, file] of desktopAssets) {
+    if (role === 'blockmap') continue;
     const receiptAsset = assets.require(desktopReceiptName(file.name));
     const receipt = await readAssetReceipt(input, receiptAsset);
     if (receipt?.schema !== DESKTOP_RECEIPT_SCHEMA
@@ -245,6 +265,7 @@ export async function verifyDraftRelease(input) {
       || !matchesMetadata(file, receipt.archive?.name, receipt.archive?.bytes, receipt.archive?.sha256)) {
       fail('ASSET_MISMATCH', `${siteReceiptName} does not match the site archive and draft`);
     }
+    verifySiteInstallers(receipt, siteReceiptName, desktopAssets);
   }
   const readback = await readbackRelease(input);
   assets.verifyReadback(readback);

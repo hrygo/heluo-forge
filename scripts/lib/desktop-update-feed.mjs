@@ -2,19 +2,17 @@
  * The download site of one release, and the update feed the desktop shell reads
  * from it (CORP-DSH-PLAN-026 §4.0).
  *
- * The site package is unzipped at the root of the intranet download site, so
- * every path produced here is a path a terminal or a browser then requests:
+ * Paths are relative to the site archive root. The browser links use the
+ * /heluo-forge/ URL prefix, which the static server maps to that same root.
  *
  *   <root>/<channel>/            the feed: what the updater fetches
  *     latest.yml                 Windows: installer name, SHA-512, size
  *     <installer>.exe            the Windows installer the manifest names
  *     <installer>.exe.blockmap   what a Windows terminal diffs against
+ *     <installer>.dmg            macOS arm64
+ *     <installer>.deb            Linux amd64 and arm64
  *   <root>/index.html            the page a person downloads from
  *   <root>/SHA256SUMS            every file of the package, `sha256sum -c` format
- *
- * Currently the site package carries only the Windows exe installer (and its
- * blockmap and `latest.yml` manifest when a feed channel is configured); other
- * platforms, the employee archive and plugin tarballs are omitted for now.
  *
  * The installers exist once. The updater can only fetch a plain file name from
  * its channel directory, so that is where they live whenever the release has a
@@ -47,10 +45,10 @@ export function desktopArtifactEmbedsClientSecret(_fileName, employeeClientSecre
   return Boolean(employeeClientSecretEmbedded);
 }
 
-/** The installers an update downloads, and the Windows blockmap it diffs against. */
+/** The desktop release artifacts, including the Windows update blockmap. */
 export const INSTALLER_ROLES = Object.freeze(['exe', 'blockmap', 'dmg', 'deb-amd64', 'deb-arm64']);
-/** The installer roles currently packaged into the download site archive. */
-export const SITE_INSTALLER_ROLES = Object.freeze(['exe', 'blockmap']);
+/** The download site includes the full desktop artifact matrix. */
+export const SITE_INSTALLER_ROLES = INSTALLER_ROLES;
 /** The assets that are not update artifacts: they live in the version directory of the release. */
 export const ARCHIVE_ROLES = Object.freeze(['employee', 'enterprise-plugin', 'engineering-plugin']);
 /** Present only when the release carries them: the engineering extension is optional in the package. */
@@ -206,8 +204,8 @@ export function renderSums(entries) {
 
 /**
  * The self-contained intranet download page for XiaoYuan Work (小原 Work).
- * Exposes only the Windows `.exe` NSIS installer download entry alongside core
- * capabilities, installation guidance, and SHA-256 verification instructions.
+ * Exposes the four desktop installers with platform-specific guidance and
+ * SHA-256 verification instructions.
  */
 export function renderSiteIndex(options) {
   return renderSiteDownloadPage(options);

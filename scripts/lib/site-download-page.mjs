@@ -6,8 +6,7 @@
  * brand assets (`docs/assets/branding/cyber-long/`):
  * - Zero external network requests (no CDN, no external fonts, no `<script>`,
  *   no `<link>`, no `<iframe>`), safe for air-gapped intranets and strict CSP.
- * - Windows `.exe` installer download entry only (no `.zip`, no other
- *   platforms or plugin tarballs).
+ * - Four installer downloads for Windows x64, macOS arm64 and Linux x64/arm64.
  * - Dual-mode light/dark palette aligned with `docs/assets/branding/cyber-long`,
  *   with flicker-free pure-CSS theme toggle, GPU-composited AI-native effects,
  *   verify tabs, and collapsible SHA-256.
@@ -17,6 +16,13 @@ import { versionFromTag } from './release-support.mjs';
 
 const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;
 const SHA256_RE = /^[0-9a-f]{64}$/u;
+const SITE_PREFIX = '/heluo-forge/';
+const DOWNLOAD_PLATFORMS = new Map([
+  ['exe', { label: 'Windows x64', suffix: '.exe' }],
+  ['dmg', { label: 'macOS arm64', suffix: '.dmg' }],
+  ['deb-amd64', { label: 'Linux x64', suffix: '-amd64.deb' }],
+  ['deb-arm64', { label: 'Linux arm64', suffix: '-arm64.deb' }],
+]);
 
 const BRAND_DIR = new URL('../../docs/assets/branding/cyber-long/', import.meta.url);
 const readDataUri = (relPath, mimeType) =>
@@ -45,16 +51,15 @@ function requireVersion(version) {
   return version;
 }
 
-function requireSiteExePath(path) {
-  // Relative path inside the site package, ending in `.exe`, carrying nothing markup could break out of.
+function requireSiteInstallerPath(path, suffix) {
   if (
     typeof path !== 'string' ||
     !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/u.test(path) ||
     path.includes('..') ||
     path.split('/').some((part) => part === '' || part === '.' || part === '..') ||
-    !path.endsWith('.exe')
+    !path.endsWith(suffix)
   ) {
-    throw new Error(`site path must be a relative .exe path inside the package, got ${JSON.stringify(path)}`);
+    throw new Error(`site path must be relative to the package and end with ${suffix}, got ${JSON.stringify(path)}`);
   }
   return path;
 }
@@ -74,10 +79,6 @@ function formatReleaseDate(releaseDate) {
   }
   return new Date(releaseDate).toISOString().slice(0, 10);
 }
-
-const WINDOWS_ICON_SVG = `<svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-  <path d="M3 5.55 10.35 4.5v7.1H3V5.55Zm8.45-1.2L21 3v8.6h-9.55V4.35ZM3 12.65h7.35v7.1L3 18.7v-6.05Zm8.45 0H21V21l-9.55-1.35v-7Z"/>
-</svg>`;
 
 const THEME_ICON_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
@@ -558,6 +559,7 @@ h1 {
 /* Download Card */
 .download-card {
   position: relative;
+  scroll-margin-top: 84px;
   overflow: hidden;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
@@ -593,14 +595,12 @@ h1 {
 }
 .download-head h2 { margin: 0; font-size: 18px; font-weight: 800; line-height: 1.25; }
 .download-sub { font-size: 12.5px; color: var(--text-subtle); margin-top: 2px; }
-.platform-tag {
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 700;
-  background: var(--accent-soft);
-  color: var(--accent);
-  white-space: nowrap;
+.installer-list {
+  display: grid;
+  gap: 16px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 .download-btn {
   position: relative;
@@ -610,11 +610,11 @@ h1 {
   justify-content: center;
   gap: 10px;
   width: 100%;
-  padding: 15px 18px;
+  padding: 9px 14px;
   border-radius: 13px;
   background: linear-gradient(135deg, var(--accent), #1D4ED8);
   color: #FFFFFF;
-  font-size: 15.5px;
+  font-size: 14px;
   font-weight: 700;
   text-decoration: none;
   box-shadow: 0 10px 24px -8px rgba(37, 99, 235, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25);
@@ -637,22 +637,15 @@ h1 {
 }
 .download-btn:hover::after { transform: translateX(280%); }
 .file-caption {
-  margin: 10px 0 16px;
+  margin: 6px 0 0;
   font-size: 12px;
   color: var(--text-subtle);
+  line-height: 1.45;
+}
+.file-caption code {
+  display: block;
   word-break: break-all;
-  text-align: center;
 }
-.meta-list {
-  margin: 0;
-  padding: 14px 0 0;
-  border-top: 1px solid var(--card-border);
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
-}
-.meta-list dt { font-size: 11.5px; color: var(--text-subtle); margin-bottom: 2px; }
-.meta-list dd { margin: 0; font-size: 13.5px; font-weight: 700; color: var(--text); }
 .update-banner {
   margin-top: 16px;
   padding: 10px 13px;
@@ -663,9 +656,7 @@ h1 {
 .update-banner.auto { background: var(--ok-bg); color: var(--ok-text); }
 .update-banner.manual { background: var(--warn-bg); color: var(--warn-text); }
 .checksum-fold {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--card-border);
+  margin-top: 4px;
   font-size: 12px;
   color: var(--text-muted);
 }
@@ -680,10 +671,7 @@ h1 {
 }
 .checksum-fold summary::-webkit-details-marker { display: none; }
 .checksum-fold-body {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  margin-top: 6px;
 }
 .checksum-fold code {
   display: block;
@@ -933,7 +921,7 @@ footer {
 }
 @media (max-width: 640px) {
   .wrap { padding: 0 16px; }
-  .bento-grid, .workflow-strip, .meta-list { grid-template-columns: 1fr; }
+  .bento-grid, .workflow-strip { grid-template-columns: 1fr; }
   .bento-wide, .bento-third { grid-column: span 1; }
   nav { display: none; }
   .hero { padding-top: 28px; }
@@ -951,27 +939,29 @@ footer {
 
 /**
  * Render the self-contained intranet download page (`index.html`) for
- * 小原 Work (XiaoYuan Work) with a Windows `.exe` installer download entry.
+ * 小原 Work (XiaoYuan Work) with the four desktop installer downloads.
  */
 export function renderSiteDownloadPage({ version, files, feed = false, channel = null, releaseDate = null }) {
   requireVersion(version);
-  if (!Array.isArray(files) || files.length !== 1) {
-    throw new Error('renderSiteIndex requires exactly one Windows .exe installer entry');
+  if (!Array.isArray(files) || files.length !== DOWNLOAD_PLATFORMS.size) {
+    throw new Error('renderSiteIndex requires exactly one installer entry per platform');
   }
-  const [file] = files;
-  if (file?.role !== 'exe') {
-    throw new Error(`renderSiteIndex only supports Windows exe installer role, got ${JSON.stringify(file?.role)}`);
-  }
-  const path = requireSiteExePath(file.path);
-  const fileName = path.slice(path.lastIndexOf('/') + 1);
-  const sizeText = formatBytes(file.bytes);
-
-  let sha256Hex = null;
-  if (file.sha256 !== undefined && file.sha256 !== null) {
+  const installers = new Map();
+  for (const file of files) {
+    const platform = DOWNLOAD_PLATFORMS.get(file?.role);
+    if (platform === undefined || installers.has(file.role)) {
+      throw new Error(`unsupported or duplicate installer role ${JSON.stringify(file?.role)}`);
+    }
+    const path = requireSiteInstallerPath(file.path, platform.suffix);
     if (typeof file.sha256 !== 'string' || !SHA256_RE.test(file.sha256)) {
       throw new Error(`sha256 must be 64 lowercase hex digits, got ${JSON.stringify(file.sha256)}`);
     }
-    sha256Hex = file.sha256;
+    installers.set(file.role, {
+      href: escapeHtml(`${SITE_PREFIX}${path}`),
+      name: escapeHtml(path.slice(path.lastIndexOf('/') + 1)),
+      size: escapeHtml(formatBytes(file.bytes)),
+      sha256: escapeHtml(file.sha256),
+    });
   }
 
   let normalizedChannel = null;
@@ -984,14 +974,23 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
 
   const dateText = formatReleaseDate(releaseDate);
   const safeVersion = escapeHtml(version);
-  const safePath = escapeHtml(path);
-  const safeFileName = escapeHtml(fileName);
-  const safeSize = escapeHtml(sizeText);
+  const releaseText = dateText ? `v${safeVersion} · ${escapeHtml(dateText)}` : `v${safeVersion}`;
+  const installerRows = Array.from(DOWNLOAD_PLATFORMS, ([role, { label }]) => {
+    const { href, name, size, sha256 } = installers.get(role);
+    return `            <li>
+              <a class="download-btn" href="${href}" download>下载 ${escapeHtml(label)}</a>
+              <p class="file-caption"><code>${name}</code><span>${size}</span></p>
+              <details class="checksum-fold">
+                <summary><span>SHA-256</span><span aria-hidden="true">▾</span></summary>
+                <div class="checksum-fold-body"><code>${sha256}</code></div>
+              </details>
+            </li>`;
+  }).join('\n');
 
   const updateStatusClass = feed ? 'auto' : 'manual';
   const updateStatusText = feed
-    ? `支持应用内自动检查更新${normalizedChannel ? `（${escapeHtml(normalizedChannel)} 通道）` : ''}，新版本发布后会自动提醒升级。`
-    : '当前站点为手动更新模式：新版本发布后回到本页下载覆盖安装即可，原有配置会保留。';
+    ? `Windows 支持应用内检查更新${normalizedChannel ? `（${escapeHtml(normalizedChannel)} 通道）` : ''}。macOS 和 Linux 请从本页下载新版。`
+    : '请从本页手动下载更新。';
 
   const workflowCards = WORKFLOW_STEPS.map(
     (step) => `        <div class="workflow-step">
@@ -1015,22 +1014,13 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
         </article>`,
   ).join('\n');
 
-  const shaInlineBlock = sha256Hex
-    ? `              <span>安装包 SHA-256：</span>
-              <code>${escapeHtml(sha256Hex)}</code>`
-    : '';
-
-  const dateMetaItem = dateText
-    ? `            <div><dt>发布日期</dt><dd>${escapeHtml(dateText)}</dd></div>`
-    : `            <div><dt>系统要求</dt><dd>Windows 10 / 11 (x64)</dd></div>`;
-
   return [
     '<!doctype html>',
     '<html lang="zh-CN">',
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>小原 Work v${safeVersion} · 小原 Code Windows 客户端下载</title>`,
+    `<title>小原 Work v${safeVersion} · 桌面客户端下载</title>`,
     `<style>\n${STYLES}\n</style>`,
     '</head>',
     '<body>',
@@ -1048,7 +1038,7 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
     '        </a>',
     '        <div class="nav-right">',
     '          <nav aria-label="页面导航">',
-    '            <a href="#top">立即下载</a>',
+    '            <a href="#installers">立即下载</a>',
     '            <a href="#features">小原 Code 能力</a>',
     '            <a href="#guide">三步上手</a>',
     '          </nav>',
@@ -1062,7 +1052,7 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
     '    </header>',
     '',
     '    <main class="wrap">',
-    '      <section id="download" class="hero" aria-label="Windows 客户端下载">',
+    '      <section id="download" class="hero" aria-label="桌面客户端下载">',
     '        <div>',
     '          <span class="eyebrow">',
     `            <img class="eyebrow-avatar" src="${BRAND_ASSETS.codeIconSmall}" alt="" width="22" height="22" decoding="sync">`,
@@ -1086,36 +1076,20 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
     '          </div>',
     '        </div>',
     '',
-    '        <aside class="download-card" aria-label="Windows 安装包下载入口">',
+    '        <aside id="installers" class="download-card" aria-labelledby="download-title">',
     '          <div class="download-head">',
     '            <div class="download-title-group">',
     `              <img class="download-app-icon" src="${BRAND_ASSETS.appIcon}" alt="小原 Work 图标" width="48" height="48" decoding="sync">`,
     '              <div>',
-    '                <h2>Windows 客户端下载</h2>',
-    '                <div class="download-sub">小原 Work（内置小原 Code）</div>',
+    '                <h2 id="download-title">下载小原 Work</h2>',
+    `                <div class="download-sub">${releaseText}</div>`,
     '              </div>',
     '            </div>',
-    '            <span class="platform-tag">Windows 10/11</span>',
     '          </div>',
-    `          <a class="download-btn" href="${safePath}" download>`,
-    `            ${WINDOWS_ICON_SVG}`,
-    '            <span>立即下载 Windows 版（.exe）</span>',
-    '          </a>',
-    `          <p class="file-caption"><code>${safeFileName}</code></p>`,
-    '          <dl class="meta-list">',
-    `            <div><dt>当前版本</dt><dd>v${safeVersion}</dd></div>`,
-    `            <div><dt>安装包大小</dt><dd>${safeSize}</dd></div>`,
-    dateMetaItem,
-    `            <div><dt>更新方式</dt><dd>${feed ? '支持应用内检查更新' : '手动下载更新'}</dd></div>`,
-    '          </dl>',
+    '          <ul class="installer-list">',
+    installerRows,
+    '          </ul>',
     `          <div class="update-banner ${updateStatusClass}">${updateStatusText}</div>`,
-    '          <details class="checksum-fold">',
-    '            <summary><span>安装包完整性校验（SHA-256）</span><span>展开 ▾</span></summary>',
-    '            <div class="checksum-fold-body">',
-    shaInlineBlock,
-    '              <a href="SHA256SUMS">下载完整校验清单 SHA256SUMS →</a>',
-    '            </div>',
-    '          </details>',
     '        </aside>',
     '      </section>',
     '',
@@ -1134,14 +1108,16 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
     '',
     '      <section id="guide" class="defer-section" aria-labelledby="guide-title">',
     '        <div class="section-head">',
-    '          <h2 id="guide-title">三分钟装好并开始使用</h2>',
-    '          <p>仅需下载 Windows 64 位安装程序（<code>.exe</code>）；老版本直接覆盖安装即可，原有设置与数据都会保留。</p>',
+    '          <h2 id="guide-title">安装与首启</h2>',
     '        </div>',
     '        <div class="guide-grid">',
     '          <div class="panel">',
     '            <h3>快速上手三步走</h3>',
     '            <ol class="steps">',
-    '              <li><span class="step-num">1</span><div><strong>下载并运行安装程序</strong>点击上方按钮下载 <code>.exe</code> 后双击安装（可自定义安装目录）。若系统弹出 SmartScreen 未知发布者提示，点击「更多信息」→「仍要运行」即可。</div></li>',
+    '              <li><span class="step-num">1</span><div><strong>选择系统与架构</strong>',
+    '                Windows x64：双击 <code>.exe</code>，按向导安装，可选择安装目录。<br>',
+    '                macOS arm64：在 Apple 芯片 Mac 上打开 <code>.dmg</code>，把「小原 Work」拖入「应用程序」。<br>',
+    '                Linux：选择与终端架构匹配的 <code>.deb</code>（x64 对应 amd64），在下载目录执行 <code>sudo apt install ./&lt;文件名&gt;.deb</code>。</div></li>',
     '              <li><span class="step-num">2</span><div><strong>用企业账号一键登录</strong>启动「小原 Work」，使用企业统一账号登录并选择已授权的企业模型，即可进入个人工作空间。</div></li>',
     '              <li><span class="step-num">3</span><div><strong>打开小原 Code 开始第一项任务</strong>在「设置 → 企业研发工具」确认 DevOps 与 Gitee 就绪，从右侧工作台挑一条需求或直接说出开发任务，交给小原 Code 陪你推进。</div></li>',
     '            </ol>',
@@ -1151,18 +1127,20 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
     '            <input type="radio" name="verify-os" id="tab-ps" class="tab-radio" checked>',
     '            <input type="radio" name="verify-os" id="tab-sh" class="tab-radio">',
     '            <div class="tab-bar" role="tablist" aria-label="校验终端选择">',
-    '              <label for="tab-ps" class="tab-label">PowerShell（推荐）</label>',
-    '              <label for="tab-sh" class="tab-label">Git Bash · Linux</label>',
+    '              <label for="tab-ps" class="tab-label">Windows</label>',
+    '              <label for="tab-sh" class="tab-label">macOS / Linux</label>',
     '            </div>',
     '            <div class="tab-pane pane-ps">',
-    '              <p class="verify-note">如需在安装前核对文件完整性，可在下载目录打开 PowerShell 执行以下命令，对照 <a href="SHA256SUMS">SHA256SUMS</a> 比对哈希值：</p>',
-    `              <pre class="cmd-block"><code>Get-FileHash .\\${safeFileName} -Algorithm SHA256</code></pre>`,
+    '              <p class="verify-note">在下载目录打开 PowerShell，计算安装包的 SHA-256。</p>',
+    `              <pre class="cmd-block"><code>Get-FileHash .\\${installers.get('exe').name} -Algorithm SHA256</code></pre>`,
     '            </div>',
     '            <div class="tab-pane pane-sh">',
-    '              <p class="verify-note">使用 Git Bash 或 Linux 终端时，保持安装包与 <code>SHA256SUMS</code> 目录结构一致后执行：</p>',
-    '              <pre class="cmd-block"><code>sha256sum -c SHA256SUMS</code></pre>',
+    '              <p class="verify-note">macOS 终端</p>',
+    `              <pre class="cmd-block"><code>shasum -a 256 '${installers.get('dmg').name}'</code></pre>`,
+    '              <p class="verify-note">Linux 终端（将文件名替换为下载的安装包文件名）</p>',
+    `              <pre class="cmd-block"><code>sha256sum '${installers.get('deb-amd64').name}'</code></pre>`,
     '            </div>',
-    '            <p class="verify-note">若校验值不一致，请勿运行安装包；删除后重新下载即可。</p>',
+    `            <p class="verify-note">对照下载入口的摘要或 <a href="${SITE_PREFIX}SHA256SUMS" download>SHA256SUMS</a>。校验值不一致时，请重新下载并校验。</p>`,
     '          </div>',
     '        </div>',
     '      </section>',
@@ -1176,7 +1154,7 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
     '          <span class="footer-ai-star" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2L14.2 9.8L22 12L14.2 14.2L12 22L9.8 14.2L2 12L9.8 9.8Z"/></svg></span>',
     '          <span>小原 Code 研发桌面端</span>',
     '        </div>',
-    '        <span>企业内网分发 · Windows x64 安装包（.exe）</span>',
+    '        <span>企业内网分发 · Windows / macOS / Linux</span>',
     '      </div>',
     '    </footer>',
     '  </div>',

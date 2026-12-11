@@ -753,8 +753,7 @@ jobs:
             --expect-source-asset-id "$SOURCE_ASSET_ID" \
             --expect-source-asset-name heluo-forge-employee-assets.zip
 
-  # One archive whose root is the intranet download site: unzip it at the site
-  # root and every path is where the updater and a browser look for it
+  # One archive with the download page, checksums and four desktop installers
   # (CORP-DSH-PLAN-026 §4.0). The bytes are the assets the lanes attached to
   # this tag's draft, never rebuilt: the SHA-512 in an update manifest is the
   # digest of the installer a terminal downloads. No configuration secret is
@@ -762,7 +761,7 @@ jobs:
   # employee package, which already carries the enterprise configuration.
   site:
     name: download site package (ubuntu-x64)
-    needs: [employee, desktop-windows]
+    needs: [employee, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: release-bundle
