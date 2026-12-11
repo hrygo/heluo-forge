@@ -139,6 +139,53 @@ function collectCredentialValues(...sources) {
 }
 
 /**
+ * 抛错路径专用收集：托管解析器可能先取到新凭据再抛错，并把值写进错误对象字段
+ * 或 `cause` 链。只按凭据键名递归收集字符串值（含 Bearer 前缀剥离），不按值形状猜；
+ * 深度与总量设界，防止恶意错误对象让收集本身失控。
+ */
+function collectErrorCredentialValues(err) {
+  const values = [];
+  const seen = new Set();
+  const credentialKeys = new Set([
+    ...CREDENTIAL_ENV_NAMES.flatMap((name) => [name, name.toLowerCase()]),
+    'authorization',
+    'x-devops-key',
+    'x-api-key',
+    'apikey',
+    'api_key',
+    'token',
+    'access_token',
+  ]);
+  /**
+   * @param {unknown} node
+   * @param {number} depth
+   */
+  function visit(node, depth) {
+    if (node === null || typeof node !== 'object' || depth > 4 || seen.has(node)) return;
+    seen.add(node);
+    if (seen.size > 64) return;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'cause' && value !== null && typeof value === 'object') {
+        visit(value, depth + 1);
+        continue;
+      }
+      if (typeof value !== 'string' || value.length === 0) {
+        if (value !== null && typeof value === 'object') visit(value, depth + 1);
+        continue;
+      }
+      if (!credentialKeys.has(key.toLowerCase())) continue;
+      const bearer = /^Bearer\s+(.+)$/i.exec(value);
+      values.push(bearer ? bearer[1] : value);
+    }
+    // Error 的 cause/message 是不可枚举自有属性，Object.entries 看不到，单独补走。
+    const cause = node.cause;
+    if (cause !== null && typeof cause === 'object') visit(cause, depth + 1);
+  }
+  visit(err, 0);
+  return values;
+}
+
+/**
  * 出口脱敏：注入凭据逐字替换成 `***`（长串优先、split/join 不构造正则），
  * 再按形状兜底，最后抹代理内嵌凭据。回调与 Promise 两路共用本函数（issue #747）。
  */
@@ -369,10 +416,11 @@ export function createCliRunner({
         resolved = await resolveChildEnv();
       } catch (err) {
         const rawMessage = typeof err?.message === 'string' && err.message.length > 0 ? err.message : 'CREDENTIAL_UNAVAILABLE';
+        const failureTokens = [...credentialValues, ...collectErrorCredentialValues(err)];
         return {
           exitCode: null,
           stdout: '',
-          stderr: scrubSecrets(rawMessage, credentialValues),
+          stderr: scrubSecrets(rawMessage, failureTokens),
           durationMs: 0,
           timedOut: false,
           truncated: false,

@@ -383,6 +383,33 @@ test('resolveChildEnv 抛错且错误信息含已注入凭据时 stderr 同样�
   assert.equal(result.stderr.includes(token), false);
 });
 
+test('resolveChildEnv 抛错携带新解析凭据时同样脱敏（含错误对象字段与 cause 链）', async () => {
+  const knownToken = 'synthetic-devops-token-kappa-0010';
+  const freshToken = 'synthetic-managed-token-lambda-0011';
+  const causeToken = 'synthetic-cause-token-mu-0012';
+  const runner = createCliRunner({
+    execFile: () => { throw new Error('不应启动子进程'); },
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: knownToken },
+    resolveChildEnv: async () => {
+      const err = new Error(`托管解析失败 known=${knownToken} fresh=${freshToken} cause=${causeToken}`, {
+        cause: Object.assign(new Error(`上游回显 ${causeToken}`), {
+          DEVOPS_API_KEY: causeToken,
+          headers: { 'x-devops-key': causeToken },
+        }),
+      });
+      err.DEVOPS_API_KEY = freshToken;
+      err.headers = { authorization: `Bearer ${freshToken}` };
+      throw err;
+    },
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.exitCode, null);
+  assert.equal(result.stderr, '托管解析失败 known=*** fresh=*** cause=***');
+  assert.equal(result.stderr.includes(knownToken), false);
+  assert.equal(result.stderr.includes(freshToken), false);
+  assert.equal(result.stderr.includes(causeToken), false);
+});
+
 test('resolveChildEnv 返回 ok:false 且原因含凭据时 stderr 同样脱敏', async () => {
   const token = 'synthetic-devops-token-zeta-0006';
   const managedToken = 'synthetic-managed-token-eta-0007';
