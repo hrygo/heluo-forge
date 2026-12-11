@@ -622,13 +622,72 @@ test('a forced crash that never reports back stops claiming the next ending', as
   await settle(0);
   assert.equal(crashed, 1, 'the shell asked the renderer to end');
   assert.equal(clock.runNext(), true, 'the forced flag expires');
+  await settle(0);
+  // Expiry reloads the page itself (the fallback), so this load is the fallback's,
+  // not the next ending's claim.
+  assert.equal(page.loads.length, loads + 1, 'the expiry falls back to reloading the page');
 
   page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
   await settle(0);
-  assert.equal(page.loads.length, loads, 'the next ending is not treated as the forced one');
+  assert.equal(page.loads.length, loads + 1, 'the next ending is not treated as the forced one');
   assert.equal(clock.runNext(), true, 'it follows the normal backoff path');
   await settle(0);
-  assert.equal(page.loads.length, loads + 1);
+  assert.equal(page.loads.length, loads + 2);
+});
+
+test('a forced crash that never reports back falls back to a plain page reload instead of leaving the page hung', async (t) => {
+  const clock = manualClock();
+  const fx = world(t, {
+    answers: [1], rendererUnresponsiveGraceMs: 15, rendererBackoffMs: [0, 0], rendererForcedCrashWaitMs: 50,
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  const loads = page.loads.length;
+  // A renderer that cannot be crashed: no render-process-gone follows the ask.
+  let crashed = 0;
+  page.forcefullyCrashRenderer = () => { crashed += 1; };
+
+  page.emit('unresponsive');
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.equal(crashed, 1, 'the shell asked the renderer to end');
+  assert.equal(page.loads.length, loads, 'no reload while the forced ending is awaited');
+
+  assert.equal(clock.runNext(), true, 'the forced-crash wait expires');
+  await settle(0);
+  assert.equal(page.loads.length, loads + 1, 'the timeout reloads the page itself instead of dropping the request');
+  assert.deepEqual(toldOf(fx, 'renderer.unresponsive-reload-timeout'), ['warn renderer.unresponsive-reload-timeout'], 'the dropped ask is accounted for');
+});
+
+test('a pending unresponsive prompt does not survive a healthy workspace (re)entry', async (t) => {
+  const clock = manualClock();
+  const fx = world(t, {
+    answers: [1], rendererUnresponsiveGraceMs: 15, setTimer: clock.setTimer, clearTimer: clock.clearTimer, rendererNow: clock.now,
+  });
+  await fx.shell.outcome;
+  const [win] = fx.windows;
+  const page = win.page.webContents;
+  const loads = page.loads.length;
+
+  // Background expiry parks the prompt for window refocus.
+  win.focused = false;
+  page.emit('unresponsive');
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.deepEqual(toldOf(fx, 'renderer.unresponsive-pending'), ['info renderer.unresponsive-pending {"graceMs":15}']);
+
+  // A healthy workspace entry (sleep recovery / update restart) supersedes it.
+  page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  assert.equal(clock.runNext(), true);
+  await settle(0);
+  assert.equal(page.loads.length, loads + 1, 'the healthy page reloaded');
+
+  win.focused = true;
+  win.own.focus();
+  await settle(0);
+  assert.equal(fx.messages.length, 0, 'no stale prompt after refocus');
+  assert.equal(page.forcedCrashes, undefined, 'the healthy page is not force-crashed by a stale ask');
 });
 
 test('a status page whose renderer ends is reloaded once, not in a loop', async (t) => {
@@ -653,6 +712,44 @@ test('a status page whose renderer ends is reloaded once, not in a loop', async 
   startup.resolve({});
   await early.shell.outcome;
   t.after(() => early.processes[0]?.exit());
+});
+
+test('a workspace load superseded mid-flight (ERR_ABORTED) is not escalated into a fatal exit', async (t) => {
+  const startup = Promise.withResolvers();
+  const fx = world(t, { resolveEnv: () => startup.promise });
+  await tick();
+  // The status page or a forced update took the view while this load was in
+  // flight: Electron rejects the superseded load as ERR_ABORTED.
+  fx.windows[0].page.webContents.loadURL = () => Promise.reject(
+    Object.assign(new Error('ERR_ABORTED'), { code: 'ERR_ABORTED', url: LAUNCH }),
+  );
+  startup.resolve({});
+  await fx.shell.outcome;
+  await settle(30);
+  assert.equal(fx.messages.length, 0, 'no fatal dialog');
+  assert.equal(fx.log.includes('quit'), false);
+  assert.deepEqual(fx.processes[0].kills, [], 'the healthy service is not stopped for a superseded load');
+  assert.deepEqual(toldOf(fx, 'workspace.load-failed'), [], 'a superseded load is not a load failure');
+});
+
+test('a renderer ending reported just after its load rejection owns recovery instead of a fatal exit', async (t) => {
+  const startup = Promise.withResolvers();
+  const fx = world(t, { resolveEnv: () => startup.promise });
+  await tick();
+  const page = fx.windows[0].page.webContents;
+  const blocked = Promise.withResolvers();
+  page.loadURL = () => blocked.promise;
+  startup.resolve({});
+  await fx.shell.outcome;
+  blocked.reject(Object.assign(new Error('ERR_FAILED'), { code: 'ERR_FAILED', url: LAUNCH }));
+  await settle(20);
+  // The ending travels over cross-process IPC and lands after the rejection —
+  // later than one event-loop turn, inside the bounded wait.
+  page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  await settle(150);
+  assert.equal(fx.messages.length, 0, 'no fatal dialog');
+  assert.equal(fx.log.includes('quit'), false);
+  assert.ok(toldOf(fx, 'renderer.reload').length >= 1, 'the crash handler scheduled its reload');
 });
 
 test('a workspace page that cannot be loaded is told by the error code alone: the address Electron repeats carries the token', async (t) => {

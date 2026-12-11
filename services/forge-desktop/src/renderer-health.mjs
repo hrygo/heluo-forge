@@ -12,6 +12,12 @@
  * being reloaded forever. An unresponsive page is waited for once; when the
  * grace period passes without a responsive event, the caller is told and may
  * ask again.
+ *
+ * Two endings bypass the retry budget and fall back at once, keeping their own
+ * code: a renderer that could not launch (`launch-failed`) and one whose
+ * integrity check failed (`integrity-failure`). Retrying either only burns the
+ * budget and then misreports the cause as a generic crash loop, hiding the
+ * guidance written for that cause.
  */
 
 /** The stable code for a renderer ending, named after the Electron reason. */
@@ -47,7 +53,7 @@ export function createRendererHealth({
   windowMs = 60_000,
   backoffMs = [1_000, 3_000],
   unresponsiveGraceMs = 15_000,
-  now = () => Date.now(),
+  now = () => performance.now(),
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   onUnresponsiveTimeout = () => {},
@@ -82,6 +88,12 @@ export function createRendererHealth({
     while (crashes.length > 0 && crashes[0] <= cutoff) crashes.shift();
     crashes.push(at);
     const attempt = crashes.length;
+    // A renderer that could not launch or failed its integrity check will not
+    // come back on a reload: fall back at once with its own code, so the
+    // guidance for that cause is what the user sees.
+    if (reason === 'launch-failed' || reason === 'integrity-failure') {
+      return { action: 'fallback', code, reasonCode: code, reason, attempt };
+    }
     if (attempt > maxAutoReloads) {
       return { action: 'fallback', code: RENDERER_CRASH_LOOP, reasonCode: code, reason, attempt };
     }

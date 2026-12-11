@@ -96,6 +96,21 @@ test('a crash older than the window no longer counts', () => {
   assert.equal(health.snapshot().crashes, 2);
 });
 
+test('a renderer that cannot launch or fails integrity falls back at once with its own code', () => {
+  const clock = fakeClock();
+  const health = createRendererHealth({
+    now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    maxAutoReloads: 2, windowMs: 60_000,
+  });
+  // First ending: not retried, and the code is the cause's own, not the loop's.
+  assert.deepEqual(health.onGone({ reason: 'launch-failed' }), {
+    action: 'fallback', code: 'RENDERER_LAUNCH_FAILED', reasonCode: 'RENDERER_LAUNCH_FAILED', reason: 'launch-failed', attempt: 1,
+  });
+  assert.deepEqual(health.onGone({ reason: 'integrity-failure' }), {
+    action: 'fallback', code: 'RENDERER_INTEGRITY_FAILURE', reasonCode: 'RENDERER_INTEGRITY_FAILURE', reason: 'integrity-failure', attempt: 2,
+  });
+});
+
 test('a reset lets the next crash be reloaded again', () => {
   const clock = fakeClock();
   const health = createRendererHealth({
