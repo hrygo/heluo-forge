@@ -296,14 +296,24 @@ function exitCodeOf(error) {
   return null;
 }
 
-function fromPromiseResult(result, limit) {
+/**
+ * 出口封口顺序：先脱敏再截断。先截断会把跨界令牌切成前缀残留，
+ * 而完整值替换认不出半截、形状兜底也不覆盖 DevOps 令牌形态（#926 评审 P2）。
+ * 脱敏后的 `***` 恒短于原令牌，截断只可能切在 `***` 或普通文本上。
+ */
+function sealOutput(value, limit, tokens) {
+  const out = capText(scrubSecrets(value, tokens), limit);
+  return out;
+}
+
+function fromPromiseResult(result, limit, tokens) {
   if (typeof result === 'string') {
-    const out = capText(result, limit);
+    const out = sealOutput(result, limit, tokens);
     return { exitCode: 0, stdout: out.text, stderr: '', timedOut: false, truncated: out.truncated };
   }
   const record = result !== null && typeof result === 'object' ? result : {};
-  const out = capText(record.stdout, limit);
-  const err = capText(record.stderr, limit);
+  const out = sealOutput(record.stdout, limit, tokens);
+  const err = sealOutput(record.stderr, limit, tokens);
   const exitCode = typeof record.exitCode === 'number'
     ? record.exitCode
     : (typeof record.code === 'number' ? record.code : (record.timedOut === true ? null : 0));
@@ -411,36 +421,34 @@ export function createCliRunner({
     const exitTokens = credentialValues.length > 0 ? credentialValues : [];
 
     if (outcome.promiseResult !== undefined) {
-      const promised = fromPromiseResult(outcome.promiseResult, maxOutputBytes);
+      const promised = fromPromiseResult(outcome.promiseResult, maxOutputBytes, exitTokens);
       return {
         ...promised,
-        stdout: scrubSecrets(promised.stdout, exitTokens),
-        stderr: scrubSecrets(promised.stderr, exitTokens),
         durationMs,
       };
     }
 
     const { error, stdout, stderr } = outcome;
     if (error === null || error === undefined) {
-      const out = capText(stdout, maxOutputBytes);
-      const err = capText(stderr, maxOutputBytes);
+      const out = sealOutput(stdout, maxOutputBytes, exitTokens);
+      const err = sealOutput(stderr, maxOutputBytes, exitTokens);
       return {
         exitCode: 0,
-        stdout: scrubSecrets(out.text, exitTokens),
-        stderr: scrubSecrets(err.text, exitTokens),
+        stdout: out.text,
+        stderr: err.text,
         durationMs,
         timedOut: false,
         truncated: out.truncated || err.truncated,
       };
     }
 
-    const out = capText(stdout, maxOutputBytes);
-    const err = capText(stderr, maxOutputBytes);
+    const out = sealOutput(stdout, maxOutputBytes, exitTokens);
+    const err = sealOutput(stderr, maxOutputBytes, exitTokens);
     const message = typeof error.message === 'string' ? error.message : '';
     return {
       exitCode: exitCodeOf(error),
-      stdout: scrubSecrets(out.text, exitTokens),
-      stderr: scrubSecrets(err.text.length > 0 ? err.text : message, exitTokens),
+      stdout: out.text,
+      stderr: err.text.length > 0 ? err.text : scrubSecrets(message, exitTokens),
       durationMs,
       timedOut: isTimedOut(error),
       truncated: out.truncated || err.truncated,

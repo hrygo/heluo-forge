@@ -402,6 +402,42 @@ test('resolveChildEnv 返回 ok:false 且原因含凭据时 stderr 同样脱敏'
   assert.equal(result.stderr.includes(managedToken), false);
 });
 
+test('令牌跨越截断边界时先脱敏再截断，出口不残留令牌前缀', async () => {
+  const token = 'synthetic-devops-token-theta-0008';
+  const filler = 'x'.repeat(20);
+  const tail = 'z'.repeat(20);
+  // 原始长 20 + 6 + 30 + 20 = 76 字节，limit 30 时未修版本切在令牌开头（'key=sy' 残留）必失败；
+  // 脱敏后长 20 + 6 + 3 + 20 = 49 字节，截断落在尾部普通文本上。
+  const { execFile } = fakeExecFile((_call, callback) => {
+    callback(null, `${filler} key=${token} ${tail}`, '');
+  });
+  const runner = createCliRunner({
+    execFile,
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+    maxOutputBytes: 30,
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.truncated, true);
+  assert.equal(result.stdout, `${filler} key=*** z`);
+  assert.equal(result.stdout.includes(token), false);
+  assert.equal(result.stdout.includes(token.slice(0, 4)), false, '截断边界不应残留令牌前缀');
+});
+
+test('Promise 路径令牌跨越截断边界时同样先脱敏再截断', async () => {
+  const token = 'synthetic-devops-token-iota-0009';
+  const filler = 'y'.repeat(20);
+  const tail = 'z'.repeat(20);
+  const runner = createCliRunner({
+    execFile: async () => ({ exitCode: 0, stdout: `${filler} key=${token} ${tail}`, stderr: '' }),
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+    maxOutputBytes: 30,
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.truncated, true);
+  assert.equal(result.stdout, `${filler} key=*** z`);
+  assert.equal(result.stdout.includes(token.slice(0, 4)), false);
+});
+
 test('按字节截断落在多字节字符中间时不残留替换字符', async () => {
   const { execFile } = fakeExecFile((_call, callback) => callback(null, '中文中文', ''));
   const runner = createCliRunner({ execFile, maxOutputBytes: 4 });
