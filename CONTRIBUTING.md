@@ -162,6 +162,7 @@ pnpm check
 
 [洛神工作流](.github/workflows/pr-agent.yml)基于固定的 PR-Agent v0.51.0 镜像加载默认分支的 [仓库审查配置](.pr_agent.toml)，在同仓非草稿 PR 上运行自动评审。评审按原生提供方前缀路由：`opencode_go/<model>` 使用 `OPENCODE_GO_API_KEY` 与探活确认的 `OPENCODE_GO_API_BASE`，`openai/<model>` 使用 `OPENAI_API_KEY`。两家都完成探活后择一为主、另一家为同轮备用，只有健康且已配置的提供方能进入运行。
 
+- **评审超时**。OpenCode Go 正式评审的每次模型请求首轮上限为 240 秒，超时后同模型重试一次，最多等待 60 秒。再次失败时由 PR-Agent 调用已配置的备用模型。评审作业总时限为 10 分钟。
 - **启用与开关**：在 Actions Secrets 配置 `OPENAI_API_KEY` 和/或 `OPENCODE_GO_API_KEY`，并在 Actions Variables 按需配置（除 `PR_AGENT_ENABLED` 外默认均关闭）：
 
   | Actions Variable | 作用 |

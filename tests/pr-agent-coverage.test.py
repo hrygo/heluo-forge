@@ -728,7 +728,7 @@ class NativeBudgetScope(unittest.TestCase):
 
         with coverage["native_budget_scope"](Handler, True):
             result = asyncio.run(Handler()._get_completion(model=self.GO, timeout=180))
-        self.assertEqual(calls, [180, 120])
+        self.assertEqual(calls, [240, 60])
         self.assertEqual(result, ("ok", "stop", None))
 
     def test_go_summary_keeps_the_upstream_single_attempt(self):
@@ -817,17 +817,16 @@ class PinnedPublisherRouting(unittest.TestCase):
         go = "opencode_go/deepseek-v4.1-flash"
         native = "openai/gpt-6.2-sol"
         cases = (
-            ("transient review timeout", True, None, [(go, 180), (go, 120)]),
-            ("persistent review timeout", True, "timeout", [(go, 180), (go, 120), (native, 180)]),
-            ("recovery hits quota", True, "quota", [(go, 180), (go, 120), (native, 180)]),
-            ("recovery never completes", True, "stall", [(go, 0.01), (go, 0.01), (native, 0.01)]),
-            ("summary timeout", False, None, [(go, 180), (native, 180)]),
+            ("transient review timeout", True, None, 180, [(go, 240), (go, 60)]),
+            ("persistent review timeout", True, "timeout", 180, [(go, 240), (go, 60), (native, 180)]),
+            ("recovery hits quota", True, "quota", 180, [(go, 240), (go, 60), (native, 180)]),
+            ("recovery never completes", True, "stall", 0.01, [(go, 240), (go, 0.01), (native, 0.01)]),
+            ("summary timeout", False, None, 180, [(go, 180), (native, 180)]),
         )
         with tempfile.TemporaryDirectory() as temp:
-            for name, review, retry_failure, expected in cases:
+            for name, review, retry_failure, initial_timeout, expected in cases:
                 with self.subTest(name=name):
                     requests = []
-                    initial_timeout = expected[0][1]
                     settings = {"model": go, "fallback_models": [native], "ai_timeout": initial_timeout,
                                 "num_retries": 1, "retry_same_model_on_timeout": False}
                     env = {"OPENAI_API_KEY": "test-native-key", "OPENCODE_GO_API_KEY": "test-go-key",
@@ -882,7 +881,7 @@ class PinnedPublisherRouting(unittest.TestCase):
                         self.assertIs(LiteLLMAIHandler._get_completion, original_completion)
 
                     self.assertEqual([(model, timeout) for chunk, model, timeout in requests if chunk == "fast"],
-                                     [(go, initial_timeout)])
+                                     expected[:1])
                     self.assertEqual([(model, timeout) for chunk, model, timeout in requests if chunk == "slow"],
                                      expected)
 
@@ -932,7 +931,7 @@ class PinnedPublisherRouting(unittest.TestCase):
                         patch.object(StubHandler, "_resolve_output_token_limit", create=True), \
                         patch.object(StubHandler, "_get_completion", complete):
                     coverage["main"]()
-                self.assertEqual(requests, [180, 120] if time_out_first else [180])
+                self.assertEqual(requests, [240, 60] if time_out_first else [240])
                 self.assertFalse(path.exists())
                 self.assertEqual(json.loads(path.with_suffix(".withheld.json").read_text())["reasons"], reasons)
 
@@ -1026,8 +1025,8 @@ class PinnedPublisherRouting(unittest.TestCase):
             result = asyncio.run(handler._get_completion(model="opencode_go/deepseek-v4.1-flash", timeout=180))
         self.assertEqual(result[0], "ok")
         self.assertEqual(calls, [
-            ("opencode_go/deepseek-v4.1-flash", 180),
-            ("opencode_go/deepseek-v4.1-flash", 120),
+            ("opencode_go/deepseek-v4.1-flash", 240),
+            ("opencode_go/deepseek-v4.1-flash", 60),
         ])
 
 if __name__ == "__main__":

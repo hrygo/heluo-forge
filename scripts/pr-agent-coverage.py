@@ -282,7 +282,8 @@ def diff_in_messages(diff, request, review_context="", file_metadata=""):
 
 GO_MODEL_PREFIX = "opencode_go/"
 NATIVE_MODEL_PREFIX = "openai/"
-GO_REVIEW_RETRY_SECONDS = 120
+GO_REVIEW_TIMEOUT_SECONDS = 240
+GO_REVIEW_RETRY_SECONDS = 60
 NATIVE_REVIEW_MAX_OUTPUT_TOKENS = 12000
 NATIVE_REVIEW_REASONING_EFFORT = "medium"
 
@@ -303,7 +304,8 @@ def native_budget_scope(handler_type, review):
         model = str(request.get("model") or "")
         if review and model.startswith(GO_MODEL_PREFIX):
             try:
-                return await complete(handler, **request)
+                async with asyncio.timeout(GO_REVIEW_TIMEOUT_SECONDS):
+                    return await complete(handler, **{**request, "timeout": GO_REVIEW_TIMEOUT_SECONDS})
             except (APITimeoutError, TimeoutError) as timed_out:
                 # One bounded recovery on the same provider; a second failure
                 # hands the request to the fallback model upstream.

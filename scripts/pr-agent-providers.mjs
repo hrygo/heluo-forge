@@ -27,7 +27,7 @@ export const PROVIDERS = [
     keyEnv: 'OPENCODE_GO_API_KEY',
     // The Go gateway rejects requests without a session header.
     sessionHeader: 'x-opencode-session',
-    reviewTimeoutRetrySeconds: 120,
+    reviewTimeoutRetrySeconds: 60,
   },
   {
     id: 'openai',
