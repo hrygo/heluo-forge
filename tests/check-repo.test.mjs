@@ -460,6 +460,38 @@ test('any other workflow that declares contents: write is rejected', () => {
   }
 });
 
+test('run-time sources do not read a declared release key, in nested directories too', () => {
+  const root = fixture();
+  // The rule covers the whole `src/` tree of a shipped package, not only its top level.
+  const reading = [
+    'packages/forge-core-iam/src/service.mjs',
+    'packages/forge-core-iam/src/session/renewal.mjs',
+    'services/devops-mcp/src/domains/overview/panel.mjs',
+    'services/devops-mcp/src/domains/requirement/detail/query.ts',
+  ];
+  // Vendored and generated code is not the package's own run time; the runtime's own
+  // variables are not release keys; a test is not run time.
+  const excluded = [
+    'services/devops-mcp/src/pulsar-sdk/client.mjs',
+    'services/devops-mcp/src/domains/lib/bundle.js',
+    'packages/forge-core-iam/src/runtime.mjs',
+    'packages/forge-core-iam/test/service.test.mjs',
+  ];
+  try {
+    for (const file of [...reading, ...excluded]) {
+      const key = file.endsWith('runtime.mjs') ? 'HELUO_FORGE_IAM_MODE' : 'HELUO_IAM_AUTH_MODE';
+      write(root, file, `export const value = process.env[${JSON.stringify(key)}];\n`);
+    }
+    const { errors } = checkRepo(root);
+    const reported = errors.filter((error) => error.includes('reads the release configuration key'));
+    assert.deepEqual(reported, reading.map(
+      (file) => `repo: ${file} reads the release configuration key HELUO_IAM_AUTH_MODE at run time; only the build tools read it`,
+    ));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('package claimed usable without a manifest is rejected', () => {
   const root = fixture();
   try {

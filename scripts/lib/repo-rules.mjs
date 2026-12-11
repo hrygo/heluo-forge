@@ -40,6 +40,10 @@ const ALLOW_MARKER = 'security-scan: allow';
 // lowercase forms, so skipping them would silently exempt their content from the
 // secret/host-path scan. The `u` flag alone made the extension list case-sensitive.
 const TEXT_EXTENSIONS = /\.(?:md|mjs|cjs|js|json|yaml|yml|txt|html|css|ts|tsx|sh|toml|ini|cfg)$/iu;
+// The run-time sources of a shipped package: its whole `src/` tree, nested directories
+// included. Generated and vendored directories inside that tree are not its own code.
+const RUNTIME_SOURCE = /^(?:packages|services)\/[^/]+\/src\/(?:[^/]+\/)*[^/]+\.(?:mjs|js|ts|go)$/u;
+const VENDORED_DIRECTORY = /\/(?:node_modules|lib|pulsar-sdk)\//u;
 
 // The root is a closed entry surface: the audience-split entry documents, the
 // workspace configuration and the top-level areas below. Reports, audits,
@@ -482,7 +486,7 @@ export function checkRepo(root) {
     if (size > 5 * 1024 * 1024) errors.push(`repo: ${path} exceeds 5 MiB`);
     if (!TEXT_EXTENSIONS.test(path)) continue;
     const text = readFileSync(full, 'utf8');
-    if (/^(?:packages|services)\/[^/]+\/src\/[^/]+\.(?:mjs|js|ts|go)$/u.test(path)) {
+    if (RUNTIME_SOURCE.test(path) && !VENDORED_DIRECTORY.test(path)) {
       for (const key of runtimeReadsOfReleaseKeys(text)) {
         errors.push(`repo: ${path} reads the release configuration key ${key} at run time; only the build tools read it`);
       }
