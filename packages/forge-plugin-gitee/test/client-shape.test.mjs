@@ -240,6 +240,16 @@ test('AC-13/AC-16: apply 用两段式 inject 注册 settings.section（id gitee 
  * 2. 文案与词表                                                              *
  * ------------------------------------------------------------------------- */
 
+/** 轮询等待条件成立（避免依赖固定墙钟睡眠，CI 抖动下更稳）。 */
+async function waitFor(predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return false;
+}
+
 /** 用中文文案表做插值，供界面文案断言使用（缺键回落为键名）。 */
 function zhTranslate() {
   const zh = copyTables().zh;
@@ -872,9 +882,8 @@ test('读请求超时显示超时原因，与不可达区分开（#406）', asyn
     };
     render();
     await runtime.flushEffects();
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    const text = flatten(render()).join('\n');
-    assert.ok(text.includes('GITEE_TIMEOUT'), '超时要有独立原因，不并进 ENDPOINT_UNREACHABLE');
+    const seen = await waitFor(() => flatten(render()).join('\n').includes('GITEE_TIMEOUT'));
+    assert.ok(seen, '超时要有独立原因，不并进 ENDPOINT_UNREACHABLE');
   } finally {
     globalThis.fetch = previousFetch;
     runtime.resetAll();
@@ -920,9 +929,9 @@ test('写请求超时：回执进入待确认并自动回查，草稿保留（#4
   try {
     const tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next');
     findButton(tree, 'action.save').props.onClick();
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    const seen = await waitFor(() => flatten(mount.render()).join('\n').includes('save.pending'));
     const text = flatten(mount.render()).join('\n');
-    assert.ok(text.includes('save.pending'), '写超时要给「待确认」而不是失败或成功');
+    assert.ok(seen, '写超时要给「待确认」而不是失败或成功');
     const draftInput = collectNodes(mount.render()).find(
       (node) => node.type === 'input' && node.props?.id === 'fge-cliPath',
     );

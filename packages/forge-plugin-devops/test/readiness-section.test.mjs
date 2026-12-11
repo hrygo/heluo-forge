@@ -696,11 +696,42 @@ test('成员行用词齐全：屏上不出现 readiness. 原样键（本机覆�
   assert.ok(page.rowDetail('tools').includes('本机覆盖'), page.rowDetail('tools'));
 });
 
+/** 轮询等待条件成立（避免依赖固定墙钟睡眠，CI 抖动下更稳）。 */
+async function waitFor(page, predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await page.flush();
+    if (predicate(page)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return false;
+}
+
 test('三源读取超时显示「超时」而不是「不可达」（#406）', async (t) => {
   const page = await mountReadiness({ responses: [{ hang: true }, { hang: true }, { hang: true }], props: { requestDeadlineMs: 20 } });
   t.after(() => page.unmount());
-  await new Promise((resolve) => setTimeout(resolve, 80));
+  const seen = await waitFor(page, (p) => p.text().includes('超时 · '));
+  assert.ok(seen, '超时要给独立状态词与原因，而不是并进「不可达」');
+});
+
+test('单源超时只影响自己一行，其余两源照常呈现（#406）', async (t) => {
+  const page = await mountReadiness({
+    responses: [{ hang: true }, ok(devopsSnapshot()), ok(giteeBody())],
+    props: { requestDeadlineMs: 20 },
+  });
+  t.after(() => page.unmount());
+  const seen = await waitFor(page, (p) => p.text().includes('超时 · '));
+  assert.ok(seen, '超时行要显示独立状态');
+  const rows = page.rows();
+  assert.ok(rows[0].includes('超时'), 'IAM 源超时时身份行显示超时');
+  assert.ok(!rows[1].includes('超时'), '另两源正常时本机工具行不得被标成超时');
+});
+
+test('卸载时取消三源在途读取，迟到响应不再写状态（#406）', async () => {
+  const page = await mountReadiness({ responses: [{ hang: true }, { hang: true }, { hang: true }], props: { requestDeadlineMs: 5000 } });
   await page.flush();
-  const text = page.text();
-  assert.ok(text.includes('超时 · '), '超时要给独立状态词与原因，而不是并进「不可达」');
+  page.unmount();
+  const signals = page.calls.map((call) => call.init?.signal).filter((signal) => signal !== undefined);
+  assert.equal(signals.length, 3, '三源各发起一次带 signal 的请求');
+  assert.ok(signals.every((signal) => signal.aborted === true), '卸载必须 abort 全部在途请求');
 });

@@ -663,7 +663,7 @@ test('只读态可聚焦可复制，覆盖才进编辑态（AC-7）', () => {
 });
 
 test('保存按钮只在 dirty 时可用；等值噪声不提交', () => {
-  assert.match(SOURCE, /disabled:\s*!dirty \|\| phase === 'saving'/u, '未改动时保存必须禁用');
+  assert.match(SOURCE, /disabled:\s*!dirty \|\| phase !== 'idle'/u, '未改动或保存/回查在途时保存必须禁用');
   assert.match(SOURCE, /function isChanged\(field, value\)/u, '必须判「与用户层现值是否不同」');
   assert.match(SOURCE, /if \(Object\.keys\(fields\)\.length === 0\) return;/u, '无变更时不得发请求');
   assert.match(SOURCE, /const dirty = changed\.length > 0;/u);
@@ -720,6 +720,7 @@ test('静态形态用例与实现同源：端点/头/词表任一处改动都会
 /** 可驱动 hooks 的极简 React：按组件实例路径隔离 slots（useState/useRef/useEffect）。 */
 function createHookReact() {
   const frames = new Map();
+  const cleanups = [];
   let currentFrame = null;
   let dirty = false;
 
@@ -791,9 +792,13 @@ function createHookReact() {
         for (const slot of frame.slots) {
           if (!slot || !slot.pending) continue;
           slot.pending = false;
-          slot.fn();
+          const cleanup = slot.fn();
+          if (typeof cleanup === 'function') cleanups.push(cleanup);
         }
       }
+    },
+    unmount: () => {
+      for (const cleanup of cleanups.splice(0)) cleanup();
     },
     isDirty: () => dirty,
     clearDirty: () => {
@@ -880,6 +885,7 @@ function createPage(props = null) {
 
   return {
     settle,
+    unmount: () => harness.unmount(),
     focusLog,
     text: () => textOf(tree),
     findAll: (predicate) => {

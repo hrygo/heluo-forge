@@ -507,10 +507,15 @@ window.__ModuleLoader__.load({
      * 带截止时间与可取消的 fetch：把「超时 / 卸载取消 / 其它失败」变成三种可区分结果，
      * 而不是都落进同一个 catch（#406 要求两种失败可区分）。
      */
-    async function fetchWithDeadline(url, init, { deadlineMs, abortRef }) {
+    async function fetchWithDeadline(url, init, { deadlineMs, signal = null }) {
       if (typeof AbortController !== 'function') return { kind: 'error', cause: null };
       const controller = new AbortController();
-      if (abortRef) abortRef.current = controller;
+      // 外部（组件卸载）取消要能中止本次请求，同时保留本次自己的截止计时。
+      const onOuterAbort = () => controller.abort('unmount');
+      if (signal !== null) {
+        if (signal.aborted) controller.abort('unmount');
+        else signal.addEventListener('abort', onOuterAbort);
+      }
       const timer = setTimeout(() => controller.abort('deadline'), Math.max(1, deadlineMs));
       try {
         const response = await fetch(url, { ...init, signal: controller.signal });
@@ -522,7 +527,7 @@ window.__ModuleLoader__.load({
         return { kind: 'error', cause: error };
       } finally {
         clearTimeout(timer);
-        if (abortRef && abortRef.current === controller) abortRef.current = null;
+        if (signal !== null) signal.removeEventListener('abort', onOuterAbort);
       }
     }
 
@@ -547,9 +552,10 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         // StrictMode 会先卸载再挂载：清理里置 false，重挂时必须显式置回 true。
         mounted.current = true;
+        // 整个组件生命周期共用一个取消源：卸载时一次 abort，所有在途请求都收到。
+        abortRef.current = typeof AbortController === 'function' ? new AbortController() : null;
         return () => {
           mounted.current = false;
-          // 卸载即换代并取消在途请求：迟到的响应既不能写状态，也不该继续占着连接。
           sessionEpoch.current += 1;
           const controller = abortRef.current;
           abortRef.current = null;
@@ -602,7 +608,7 @@ window.__ModuleLoader__.load({
           const outcome = await fetchWithDeadline(
             url,
             { method: 'GET', headers: READ_HEADERS, credentials: 'same-origin' },
-            { deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0 ? explicitDeadline : deadlineOf(snapshotRef.current), abortRef },
+            { deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0 ? explicitDeadline : deadlineOf(snapshotRef.current), signal: abortRef.current?.signal ?? null },
           );
           if (seq !== readSeq.current || !mounted.current) return; // 迟到或已卸载：都不更新状态
           if (outcome.kind === 'aborted') return; // 卸载取消：静默丢弃
@@ -623,6 +629,7 @@ window.__ModuleLoader__.load({
           if (preserveDrafts.current) {
             preserveDrafts.current = false;
             applySnapshot(body, []); // 不按提交清理：草稿与编辑态都要留给用户确认
+            setSaving({ state: 'pending', at: new Date().toISOString(), applied: null, selfcheck: null });
           } else {
             applySnapshot(body);
           }
@@ -783,13 +790,14 @@ window.__ModuleLoader__.load({
               credentials: 'same-origin',
               body: JSON.stringify({ revision: current.revision, fields }),
             },
-            { deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0 ? explicitDeadline : deadlineOf(snapshotRef.current), abortRef },
+            { deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0 ? explicitDeadline : deadlineOf(snapshotRef.current), signal: abortRef.current?.signal ?? null },
           );
           if (epoch !== sessionEpoch.current || !mounted.current) return; // 迟到或已卸载：不认旧回执
           if (outcome.kind === 'aborted') return; // 卸载取消：不写状态
           if (outcome.kind === 'timeout') {
             // 写请求超时 = 结果未知：不重放、不清草稿，先回查一次再让用户确认。
-            setSaving({ state: 'pending', at: new Date().toISOString(), applied: null, selfcheck: null });
+            // 回查期间保持 rechecking（保存键禁用），回查完成后再转 pending 让用户决定。
+            setSaving({ state: 'rechecking', at: new Date().toISOString(), applied: null, selfcheck: null });
             preserveDrafts.current = true;
             void load();
             return;
@@ -1025,7 +1033,7 @@ window.__ModuleLoader__.load({
                 {
                   type: 'button',
                   className: 'fge-primary',
-                  disabled: !writable || saving.state === 'saving',
+                  disabled: !writable || saving.state === 'saving' || saving.state === 'rechecking',
                   onClick: save,
                 },
                 saving.state === 'saving' ? t('action.saving') : t('action.save'),
@@ -1365,7 +1373,7 @@ window.__ModuleLoader__.load({
     function buildReceipt(t, saving) {
       let saved = null;
       let applied = null;
-      if (saving.state === 'saving') saved = { text: t('action.saving'), error: false };
+      if (saving.state === 'saving' || saving.state === 'rechecking') saved = { text: t('action.saving'), error: false };
       else if (saving.state === 'saved' || saving.state === 'saved-not-applied') saved = { text: t('save.saved'), error: false };
       else if (saving.state === 'conflict') saved = { text: t('save.conflict'), error: true };
       else if (saving.state === 'invalid') saved = { text: t('save.invalid'), error: true };

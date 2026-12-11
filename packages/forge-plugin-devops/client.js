@@ -129,10 +129,15 @@ window.__ModuleLoader__.load({
     }
 
     /** 带截止时间与可取消的 fetch：把「超时 / 卸载取消 / 其它失败」变成三种可区分结果。 */
-    async function fetchWithDeadline(url, init, { deadlineMs, abortRef }) {
+    async function fetchWithDeadline(url, init, { deadlineMs, signal = null }) {
       if (typeof AbortController !== 'function') return { kind: 'error', cause: null };
       const controller = new AbortController();
-      if (abortRef) abortRef.current = controller;
+      // 外部（组件卸载）取消要能中止本次请求，同时保留本次自己的截止计时。
+      const onOuterAbort = () => controller.abort('unmount');
+      if (signal !== null) {
+        if (signal.aborted) controller.abort('unmount');
+        else signal.addEventListener('abort', onOuterAbort);
+      }
       const timer = setTimeout(() => controller.abort('deadline'), Math.max(1, deadlineMs));
       try {
         const response = await fetch(url, { ...init, signal: controller.signal });
@@ -144,7 +149,7 @@ window.__ModuleLoader__.load({
         return { kind: 'error', cause: error };
       } finally {
         clearTimeout(timer);
-        if (abortRef && abortRef.current === controller) abortRef.current = null;
+        if (signal !== null) signal.removeEventListener('abort', onOuterAbort);
       }
     }
 
@@ -1332,11 +1337,11 @@ window.__ModuleLoader__.load({
      * 读一个同源端点：任何失败都收敛成 `{ok:false,status}`，绝不抛（一行坏掉不牵连其它行）。
      * 超时单独标记 `timeout:true`，与「连不上」区分开（#406）。
      */
-    async function readSource(url, { abortRef = null, deadlineMs = null } = {}) {
+    async function readSource(url, { signal = null, deadlineMs = null } = {}) {
       const outcome = await fetchWithDeadline(
         url,
         { headers: READ_HEADERS, cache: 'no-store' },
-        { deadlineMs: Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : requestDeadlineOf(null), abortRef },
+        { deadlineMs: Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : requestDeadlineOf(null), signal },
       );
       if (outcome.kind === 'aborted') return { ok: false, status: 0, body: null, aborted: true };
       if (outcome.kind === 'timeout') return { ok: false, status: 0, body: null, timeout: true };
@@ -1580,9 +1585,10 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         mounted.current = true;
+        // 整个组件生命周期共用一个取消源：卸载时一次 abort，三源并行读都收到。
+        abortRef.current = typeof AbortController === 'function' ? new AbortController() : null;
         return () => {
           mounted.current = false;
-          // 卸载时取消在途读取：三源并行读不该在页面消失后继续占连接（#406）。
           const controller = abortRef.current;
           abortRef.current = null;
           if (controller !== null) controller.abort('unmount');
@@ -1604,9 +1610,9 @@ window.__ModuleLoader__.load({
           ? explicitSourceDeadline
           : null;
         const [iam, devops, gitee] = await Promise.all([
-          readSource(READINESS_ENDPOINTS.iam, { abortRef, deadlineMs: sourceDeadline }),
-          readSource(READINESS_ENDPOINTS.devops, { abortRef, deadlineMs: sourceDeadline }),
-          readSource(READINESS_ENDPOINTS.gitee, { abortRef, deadlineMs: sourceDeadline }),
+          readSource(READINESS_ENDPOINTS.iam, { signal: abortRef.current?.signal ?? null, deadlineMs: sourceDeadline }),
+          readSource(READINESS_ENDPOINTS.devops, { signal: abortRef.current?.signal ?? null, deadlineMs: sourceDeadline }),
+          readSource(READINESS_ENDPOINTS.gitee, { signal: abortRef.current?.signal ?? null, deadlineMs: sourceDeadline }),
         ]);
         if (!mounted.current || token !== readSeq.current) return;
         const fetched = { iam, devops, gitee };
@@ -1810,7 +1816,7 @@ window.__ModuleLoader__.load({
           sourceType: null,
         });
         const result = await readSource(refreshUrl(), {
-          abortRef,
+          signal: abortRef.current?.signal ?? null,
           deadlineMs: Number.isFinite(explicitSourceDeadline) && explicitSourceDeadline > 0 ? explicitSourceDeadline : null,
         });
         if (!mounted.current || token !== checkSeq.current) return;
@@ -2140,9 +2146,10 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         mounted.current = true;
+        // 整个组件生命周期共用一个取消源：卸载时一次 abort，所有在途请求都收到。
+        abortRef.current = typeof AbortController === 'function' ? new AbortController() : null;
         return () => {
           mounted.current = false;
-          // 卸载时取消在途请求：迟到的响应不该继续占连接，也不该写状态（#406）。
           const pending = abortRef.current;
           abortRef.current = null;
           if (pending !== null) pending.abort('unmount');
@@ -2401,13 +2408,13 @@ window.__ModuleLoader__.load({
               headers: REQUEST_HEADERS,
               body: JSON.stringify({ revision: snapshot.revision ?? '', fields }),
             },
-            { deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0 ? explicitDeadline : requestDeadlineOf(snapshot), abortRef },
+            { deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0 ? explicitDeadline : requestDeadlineOf(snapshot), signal: abortRef.current?.signal ?? null },
           );
           if (!mounted.current) return;
           if (outcome.kind === 'aborted') return; // 卸载取消：不写状态
           if (outcome.kind === 'timeout') {
             // 写请求超时 = 结果未知：不重放、不清草稿，先回查一次再让用户确认。
-            setPhase('idle');
+            // 回查期间保持忙碌（load(true) 会进入 checking），避免拿旧 revision 立刻重提。
             pendingRecheck.current = true;
             setNotice({ kind: 'pending', text: t('savePending') });
             void load(true);
@@ -2672,7 +2679,7 @@ window.__ModuleLoader__.load({
                     {
                       type: 'button',
                       className: 'fdv-primary',
-                      disabled: !dirty || phase === 'saving',
+                      disabled: !dirty || phase !== 'idle',
                       onClick: () => void save(),
                     },
                     phase === 'saving' ? t('saving') : t('save'),
