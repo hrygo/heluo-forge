@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-042 |
 | 文档名称 | CI 环境变量统一实施方案 |
-| 版本 | V0.5 |
+| 版本 | V0.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -226,4 +226,5 @@
 | GitHub 配置 | `gh secret list --env release-bundle`、`gh secret list`、`gh variable list`，只读名称 | 环境里保存了 17 个 Secret，其中 15 个在映射清单内，含 `HELUO_IAM_AUTH_MODE`，另 2 个是小原的键；#779 映射的两个网络区域 Secret 尚未保存；两个 Variable 在仓库级 |
 | 清单（对齐 #857 后） | `node scripts/env-contract.mjs report` | 已声明 43 个键，工具侧名单 7 个，CI Secret 37 个，CI Variable 2 个 |
 | GitHub 配置（对齐 #857 后） | `gh secret list --env release-bundle`、`gh variable list`，只读名称 | 环境里仍是 17 个 Secret。`HELUO_COMPANION_NPM_REGISTRY` 既不在环境 Secret 里，也不在仓库变量里，需要伴随包时由管理员录入 |
+| 评审整改（#784 评审的四项 Major） | 三条新用例先在未修版本上运行，再在修复后运行；真实仓库运行 `node scripts/check-repo.mjs` 与 `node scripts/env-contract.mjs check-sync`；`pnpm check` | 三条用例在未修版本各因原缺陷失败，修复后通过。命令放在含空格与中文的路径下，修复前 `report` 与 `check-sync` 没有输出、退出码为 0，修复后 `report` 输出 182 行，`check-sync` 报映射块一致。`src/` 嵌套目录下的直读修复前不报，修复后点名；放宽后的 R7 在真实仓库多扫 43 个嵌套文件，没有直读。注释行修复前被当成映射与内联展开，修复后不计，注释掉的变量映射改报未读取。把已声明的密钥映射到别的变量名，修复前只报映射块不符，修复后点名。Windows 未实跑。`pnpm check` 7790 条用例：7746 通过、44 跳过、0 失败，测试 111 秒；静态检查全部通过 |
 | 发布工作流 | 未触发 | 待验 |
