@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.6 |
+| 版本 | V0.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -33,7 +33,7 @@
 
 - 范围
   - 从管理员录入到终端读取的完整链路：配置、CI、制包、安装、运行。
-  - 现有 50 个发布配置键各自的去向，以及命名空间的划分规则。
+  - 现有 57 个发布配置键各自的去向，以及命名空间的划分规则。
 - 非目标
   - 统一配置文件的字段结构、底座的结构校验与防护范围，见[企业配置声明与读取机制](enterprise-config.md)。
   - 键名规则、数据分类与守卫，见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。
@@ -98,7 +98,7 @@ flowchart LR
 
 | 作业 | 做什么 | 读取的取值 |
 |---|---|---|
-| `employee` | 运行统一构建，产出员工包与归档摘要 | 45 个 Secret、2 个 Variable |
+| `employee` | 运行统一构建，产出员工包与归档摘要 | 44 个 Secret、2 个 Variable |
 | `plugin` | 从员工包取出企业插件，作为独立资产挂回草稿 | 下游，读草稿里的员工包 |
 | `desktop-windows` | 暂存 Windows 桌面载荷；员工包带小原插件时取 Pulsar SDK | 下游，读草稿里的员工包 |
 | `desktop-mac`、`desktop-linux-x64`、`desktop-linux-arm64` | 构建桌面安装包 | 下游 |

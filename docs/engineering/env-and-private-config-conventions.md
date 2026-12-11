@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V0.11 |
+| 版本 | V0.12 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -86,7 +86,7 @@
 | 保存 | GitHub 环境 `release-bundle`，工作流有 8 处 `environment: release-bundle` |
 | 声明 | 全部键登记在 `services/forge-desktop/enterprise-config.mjs`；制包脚本的键表、映射块与清单报告从它派生 |
 | 录入 | 管理员照 `node scripts/env-contract.mjs report` 在环境里逐个保存；Secret 的取值保存后读不回 |
-| 映射 | 构建步骤的 `env:` 块整行映射：员工包作业映射 2 个 Variable 与 45 个 Secret，桌面作业不映射配置键。映射 Secret 的行是生成块 |
+| 映射 | 构建步骤的 `env:` 块整行映射：员工包作业映射 2 个 Variable 与 44 个 Secret，桌面作业不映射配置键。映射 Secret 的行是生成块 |
 | 提取 | 构建步骤只带 `--config-from-env`。环境来源按声明提取 IAM 的键，并拒绝未声明的 `HELUO_` 键；桌面更新、登录页显示名、网络区域入口与小原各走自己的提取函数，落点都取自声明 |
 | 解析 | 环境来源先渲染成 `KEY=VALUE` 文本，再走与配置文件相同的解析器 |
 | 校验 | IAM、Gitee 与小原都复用插件的校验器；IAM 与 Gitee 的校验器与制品按字节绑定 |
