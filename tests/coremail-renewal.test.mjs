@@ -14,11 +14,12 @@ import test from 'node:test';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const privateRelease = JSON.stringify({ coremail: { closureSha256: sha256('closure') } });
 
-test('a lease renewal that needs login releases each receipt once and keeps the repair prompt', { timeout: 10_000 }, async (t) => {
+async function checkLoginRequiredRenewal(t, { cancelDuringRelease = false } = {}) {
   using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-renew-'));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = scratch.path;
-  const execKey = Symbol.for('forge.test.coremail-renew-exec');
+  const scenario = cancelDuringRelease ? 'cancel' : 'repair';
+  const execKey = Symbol.for(`forge.test.coremail-renew-exec.${scenario}`);
   const providerKey = Symbol.for('forge.test.coremail-renew-provider');
   const candidate = { version: '1.2.3', install_id: 'a'.repeat(64) };
   const active = { version: candidate.version, install_id: 'b'.repeat(64) };
@@ -31,8 +32,11 @@ test('a lease renewal that needs login releases each receipt once and keeps the 
   const url = 'http://127.0.0.1:31001/coremail/connect#' + '1'.repeat(64);
   const activations = [];
   const deactivations = [];
+  const releaseOptions = [];
   let renewed = false;
+  let dispose;
   const mounted = Promise.withResolvers();
+  const stopped = Promise.withResolvers();
   globalThis[providerKey] = () => mounted.resolve();
 
   const leaseOf = (request, mailbox) => ({
@@ -45,7 +49,7 @@ test('a lease renewal that needs login releases each receipt once and keeps the 
       client_sha256: installation.clientSha256, [['zy', 'Mail', 'Root'].join('')]: appRoot,
     },
   });
-  globalThis[execKey] = (_node, [_program, action], { timeout, signal }) => {
+  globalThis[execKey] = (_node, [_program, action], { timeout, killSignal }) => {
     const { promise, resolve } = Promise.withResolvers();
     const child = { stdin: { on() {}, end(input) {
       const request = JSON.parse(input);
@@ -62,6 +66,10 @@ test('a lease renewal that needs login releases each receipt once and keeps the 
         renewed = true;
       } else if (action === 'deactivate') {
         deactivations.push(request.activation_request_id);
+        releaseOptions.push({ timeout, killSignal });
+        if (cancelDuringRelease && deactivations.length === 1 && request.activation_request_id === activations[1]) {
+          stopped.resolve(dispose());
+        }
         // Only the receipt of the first, still held lease can be released now.
         if (request.activation_request_id !== activations[0]) {
           return resolve(Promise.reject(Object.assign(new Error('release failed'), { code: 'MANAGED_DEACTIVATE_FAILED' })));
@@ -70,11 +78,8 @@ test('a lease renewal that needs login releases each receipt once and keeps the 
       }
       resolve({ stdout: JSON.stringify({ schema_version: 1, status: 'ready', data }) });
     } } };
-    void timeout;
-    void signal;
     return Object.assign(promise, { child });
   };
-  let dispose;
   t.after(async () => {
     await dispose?.();
     delete globalThis[execKey];
@@ -83,10 +88,10 @@ test('a lease renewal that needs login releases each receipt once and keeps the 
     else process.env.DSH_HOME = previousHome;
   });
 
-  const entry = new URL('../scripts/lib/coremail-host/coremail.mjs?test=renew', import.meta.url);
+  const entry = new URL(`../scripts/lib/coremail-host/coremail.mjs?test=renew-${scenario}`, import.meta.url);
   const imports = new Map([
     ['node:child_process', 'import { promisify } from "node:util"; export function execFile() {} ' +
-      'execFile[promisify.custom] = globalThis[Symbol.for("forge.test.coremail-renew-exec")];'],
+      `execFile[promisify.custom] = globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(execKey))})];`],
     ['../heluo-private-release.json', privateRelease],
     ['../coremail-trust.mjs', 'export const locateCoremailTrust = async () => "approved"'],
     ['./coremail-installation.mjs', 'export const verifyCoremailTree = async () => {}; ' +
@@ -127,10 +132,26 @@ test('a lease renewal that needs login releases each receipt once and keeps the 
     }
     assert.fail('the repair prompt never appeared: ' + JSON.stringify({ activations, deactivations, body: call('GET').body }));
   };
-  const shown = await waitForRepair();
-  assert.equal(shown.setup, true);
-  assert.equal(shown.repair, true);
+  if (cancelDuringRelease) {
+    await stopped.promise;
+  } else {
+    const shown = await waitForRepair();
+    assert.equal(shown.setup, true);
+    assert.equal(shown.repair, true);
+  }
   assert.equal(activations.length, 2, 'the lease is acquired once and renewed once');
-  assert.deepEqual(deactivations, [activations[1], activations[0]],
+  assert.deepEqual(deactivations.map((id) => activations.indexOf(id)), [1, 0],
     'the failed renewal releases its own receipt, and the held one is released once');
+  assert.deepEqual(releaseOptions, [
+    { timeout: 12_500, killSignal: 'SIGKILL' },
+    { timeout: 12_500, killSignal: 'SIGKILL' },
+  ], 'a Coremail worker that does not exit must be terminated at the deactivation deadline');
+}
+
+test('a lease renewal that needs login releases each receipt once and keeps the repair prompt', { timeout: 10_000 }, async (t) => {
+  await checkLoginRequiredRenewal(t);
+});
+
+test('stopping the host during a login-required renewal does not release the same receipt twice', { timeout: 10_000 }, async (t) => {
+  await checkLoginRequiredRenewal(t, { cancelDuringRelease: true });
 });

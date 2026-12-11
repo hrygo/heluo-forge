@@ -1,6 +1,8 @@
 # Coremail 集成验证记录
 
-验收判据见[详细设计](../coremail-bundled-activation.md)与[实施计划](../../plans/2026-12-01-coremail-bundled-activation.md)。
+> 模块实测记录（代拟）。各项结果适用于条目所列的日期、版本和环境。正式制品签发、企业环境联调与目标终端验收按 [S0–S3 门禁](../../plans/2026-12-01-coremail-bundled-activation.md#1-开工交接与放行)取证。
+
+技术判据见[详细设计](../coremail-bundled-activation.md)。
 
 ## 公开仓发布隔离
 
@@ -226,6 +228,8 @@ Node `24.21.0` 的 34 项定向用例通过。隔离变异移除提交门禁、�
 2026-12-02，回环受限的 macOS arm64 官方 DSH 再次运行 `--activation-guards`，耗时 7.24 秒。两个 profile 各通过 16 个场景，新增时钟回拨期间的入口提交拒绝和本次持有权释放。35 项 Node 单测通过，其中时钟回拨后再次提交、以及释放失败需要查证原持有权的两项断言在修复前失败。已撤回的旧入口在时钟恢复后仍关闭。释放失败会保留待查证错误和原异常，由正式组合层消费。
 
 ### 双 profile 的正常 Host 退出
+
+2026-12-11，macOS arm64 与 Node `24.21.0` 上通过 `node --test tests/coremail-renewal.test.mjs packages/forge-enterprise-bundle/test/coremail-component.test.mjs` 复验合成续期。邮箱会话失效时，在线工作区仍显示修复登录提示。宿主在释放未获续期的请求时退出，续期请求和原持有权各释放一次。定向用例同时核对释放命令的 12.5 秒进程预算和强制结束方式。修复前同一退出场景重复释放续期请求。真实 Coremail 进程与目标系统的退出行为按 S2、S3 取证。
 
 `--shared --host-exit` 在两份合成持有权都验证可用后依次向两个 POSIX DSH Host 发送 SIGTERM，要求两个宿主均以退出码 0 结束。组件销毁回调撤销本地授予并归还合成持有权。首个 Host 退出后旧授权访问返回 403。另一个 profile 的受限 Agent 工具、Host 资源和 Client 图仍可用，共享服务 PID 一致。最后一个 Host 退出后共享进程结束，后续连接失败。隔离副本去掉销毁回调时，首端退出后的旧授权返回 200，触发回归失败。
 
