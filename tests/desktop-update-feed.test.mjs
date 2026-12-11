@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -208,11 +209,16 @@ function downloadFiles(directory) {
 }
 
 test('renderSiteIndex：按系统与架构选择安装包，下载地址使用 /heluo-forge/ 前缀', () => {
+  const icon = readFileSync(new URL('../docs/assets/branding/cyber-long/sizes/app-icon-32.png', import.meta.url));
+  const iconHref = `data:image/png;base64,${icon.toString('base64')}`;
+  const iconLink = `<link rel="icon" type="image/png" sizes="32x32" href="${iconHref}">`;
   for (const channel of ['stable', null]) {
     const files = downloadFiles(channel ?? `v${VERSION}`);
     const html = renderSiteIndex({ version: VERSION, files, channel, feed: channel !== null, releaseDate: RELEASE_DATE });
+    assert.ok(html.includes(iconLink), '浏览器标签页使用内嵌的小原 Work 品牌图标');
     const hrefs = [...html.matchAll(/href="([^"#][^"]*)"/gu)].map(([, href]) => href);
     assert.deepEqual(new Set(hrefs), new Set([
+      iconHref,
       ...files.map(({ path }) => `/heluo-forge/${path}`),
       '/heluo-forge/SHA256SUMS',
     ]));
@@ -243,7 +249,7 @@ test('renderSiteIndex：按系统与架构选择安装包，下载地址使用 /
     assert.match(html, /Issue 交付/u);
     assert.match(html, /小原工坊/u);
     assert.match(html, /小原守护/u);
-    assert.doesNotMatch(html, /小芳办公|<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
+    assert.doesNotMatch(html.replace(iconLink, ''), /小芳办公|<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
   }
 });
 

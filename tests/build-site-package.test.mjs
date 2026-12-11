@@ -194,7 +194,7 @@ test('离线组装：通道目录收录四端安装包，保留 Windows 更新�
   assert.match(html, /小原.*Work/u);
   assert.match(html, /小原 Code 核心能力/u);
   assert.match(html, /本站通道为 stable/u);
-  assert.doesNotMatch(html, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
+  assert.doesNotMatch(html, /<script|<link(?! rel="icon" )|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
 
   assert.deepEqual(
     { ...receipt, files: receipt.files.length },
@@ -234,7 +234,7 @@ test('员工包未配置更新：没有更新源目录，安装包仍在版本�
   assert.match(html, /各平台均支持应用内检查更新，使用终端配置的更新源/u);
   assert.doesNotMatch(html, /本站通道/u);
   assert.ok(html.includes('href="/heluo-forge/SHA256SUMS"'));
-  assert.doesNotMatch(html, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
+  assert.doesNotMatch(html, /<script|<link(?! rel="icon" )|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
 });
 
 test('通道目录取自员工包的更新配置，与壳对同一份配置的读法一致：写 beta 就落在 beta/，不写或只写空白按 stable，写得不合规即拒绝', async (t) => {

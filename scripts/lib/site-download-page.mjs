@@ -4,8 +4,8 @@
  *
  * Produces a single static `index.html` with inline CSS and embedded official
  * brand assets (`docs/assets/branding/cyber-long/`):
- * - Zero external network requests (no CDN, no external fonts, no `<script>`,
- *   no `<link>`, no `<iframe>`), safe for air-gapped intranets and strict CSP.
+ * - Zero external network requests (inline CSS, an embedded favicon, no
+ *   `<script>` or `<iframe>`), safe for air-gapped intranets and strict CSP.
  * - Script-free selection of Windows x64, macOS arm64 and Linux x64/arm64.
  * - Dual-mode light/dark palette aligned with `docs/assets/branding/cyber-long`,
  *   with flicker-free pure-CSS theme toggle, GPU-composited AI-native effects,
@@ -29,6 +29,7 @@ const readDataUri = (relPath, mimeType) =>
   `data:${mimeType};base64,${readFileSync(new URL(relPath, BRAND_DIR)).toString('base64')}`;
 
 const BRAND_ASSETS = Object.freeze({
+  favicon: readDataUri('sizes/app-icon-32.png', 'image/png'),
   appIcon: readDataUri('sizes/app-icon-128.png', 'image/png'),
   appIconSmall: readDataUri('sizes/app-icon-64.png', 'image/png'),
   wordmarkLight: readDataUri('primary/wordmark-light.svg', 'image/svg+xml'),
@@ -1068,6 +1069,7 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>小原 Work v${safeVersion} · 桌面客户端下载</title>`,
+    `<link rel="icon" type="image/png" sizes="32x32" href="${BRAND_ASSETS.favicon}">`,
     `<style>\n${STYLES}\n</style>`,
     '</head>',
     '<body>',
