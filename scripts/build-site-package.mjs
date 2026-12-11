@@ -23,8 +23,9 @@
  *     (`ASSET_UNEXPECTED`).
  *   - The employee package names the same tag and declares the tarballs that
  *     are published (`PACKAGE_TAG_MISMATCH`, `PACKAGE_INCOMPLETE`). The channel
- *     comes from its `desktop-update.json`; a package without one carries no
- *     feed, and the installers then stay with their version for people to download.
+ *     comes from the update section of its `enterprise-config.json`; a package
+ *     without one carries no feed, and the installers then stay with their
+ *     version for people to download.
  *   - A download must be exactly as long as the Release reports
  *     (`ASSET_DOWNLOAD_MISMATCH`); the employee package must be a readable zip
  *     (`ARCHIVE_INVALID`).
@@ -57,6 +58,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
+import { ENTERPRISE_CONFIG_FILE, parseEnterpriseConfig } from './lib/enterprise-config-file.mjs';
 import { downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt } from './extract-plugin-assets.mjs';
 import {
   CHANNEL_RE,
@@ -79,8 +81,6 @@ import { ZIP_LIMITS, readZipEntries } from './lib/zip-archive.mjs';
 import { ASSET_NAME, GITHUB_API } from './upload-draft-release.mjs';
 
 export const SITE_PACKAGE_SCHEMA = 'heluo-site-package/1';
-const UPDATE_CONFIG_FILE = 'desktop-update.json';
-const UPDATE_CONFIG_SCHEMA = 'heluo-desktop-update/1';
 const ROLE_ENTRIES = Object.freeze({ enterprise: '@heluo/forge-enterprise-bundle', engineering: '@heluo/forge-engineering-bundle' });
 /** What a plugin tarball of this release is called, whatever declared it. */
 const PLUGIN_TARBALL = /^heluo-forge-(?:enterprise|engineering)-[^/]+\.tgz$/u;
@@ -465,23 +465,29 @@ export async function buildSitePackage(input) {
       if (PLUGIN_TARBALL.test(name) && ![...declared.values()].some((item) => item.fileName === name)) fail('ASSET_UNEXPECTED', `the release carries ${name}, which the employee package does not declare`);
     }
 
+    // The update channel is the `config.desktop.update` section of the employee package's
+    // unified configuration file; a package without one carries no feed.
     let channel = null;
-    const updateEntry = entries.find((entry) => entry.path === `${packageRoot}/${UPDATE_CONFIG_FILE}`);
-    if (updateEntry !== undefined) {
-      let update;
-      try {
-        update = JSON.parse(String(updateEntry.content));
-      } catch {
-        fail('PACKAGE_INCOMPLETE', `${UPDATE_CONFIG_FILE} is not valid JSON`);
+    const configEntry = entries.find((entry) => entry.path === `${packageRoot}/${ENTERPRISE_CONFIG_FILE}`);
+    if (configEntry !== undefined) {
+      const parsed = parseEnterpriseConfig(String(configEntry.content));
+      if (!parsed.ok) {
+        fail('PACKAGE_INCOMPLETE', `${ENTERPRISE_CONFIG_FILE} is not a valid enterprise configuration file (${parsed.reason})`);
       }
-      const declaredChannel = typeof update?.channel === 'string' && update.channel.trim() !== '' ? update.channel.trim() : 'stable';
-      if (update?.schema !== UPDATE_CONFIG_SCHEMA || !CHANNEL_RE.test(declaredChannel)) {
-        fail('PACKAGE_INCOMPLETE', `${UPDATE_CONFIG_FILE} is not a valid ${UPDATE_CONFIG_SCHEMA} update configuration`);
+      const update = parsed.value.config.desktop?.update;
+      if (update !== undefined && (update === null || typeof update !== 'object' || Array.isArray(update))) {
+        fail('PACKAGE_INCOMPLETE', `${ENTERPRISE_CONFIG_FILE} declares a desktop update section that is not an object`);
       }
-      if (update?.publicKey !== undefined && update?.publicKey !== null && (typeof update.publicKey !== 'string' || update.publicKey.trim() !== '')) {
-        fail('UPDATE_SIGNATURE_UNSUPPORTED', `${UPDATE_CONFIG_FILE} configures publicKey, but the site package does not produce .sig manifest signatures`);
+      if (update !== undefined) {
+        const declaredChannel = typeof update.channel === 'string' && update.channel.trim() !== '' ? update.channel.trim() : 'stable';
+        if (!CHANNEL_RE.test(declaredChannel)) {
+          fail('PACKAGE_INCOMPLETE', `${ENTERPRISE_CONFIG_FILE} declares an invalid desktop update channel`);
+        }
+        if (update.publicKey !== undefined && update.publicKey !== null && (typeof update.publicKey !== 'string' || update.publicKey.trim() !== '')) {
+          fail('UPDATE_SIGNATURE_UNSUPPORTED', `${ENTERPRISE_CONFIG_FILE} configures publicKey, but the site package does not produce .sig manifest signatures`);
+        }
+        channel = declaredChannel;
       }
-      channel = declaredChannel;
     }
     const plan = planSite({ version, channel });
 

@@ -57,7 +57,7 @@ async function rejects(promise, code, pattern) {
  * The assets of one release as the lanes leave them: the employee package as a
  * real zip of one directory, the installers as bytes of a recognisable size.
  */
-function fakeRelease(t, { update = true, channel = 'stable', engineering = true, manifest, packageCopy, digest, extraEnterpriseFiles = {} } = {}) {
+function fakeRelease(t, { update = true, channel = 'stable', engineering = true, manifest, packageCopy, digest, extraEnterpriseFiles = {}, configText } = {}) {
   const root = directory(t);
   const name = (kind) => installerName(kind, { version: VERSION });
   const enterprise = `heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`;
@@ -81,13 +81,17 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
     mkdirSync(join(content, 'engineering-plugin'), { recursive: true });
     writeFileSync(join(content, 'engineering-plugin', engineeringName), engineeringBytes);
   }
-  // `update` true: the configuration of a package that has a feed, in `channel`;
-  // an object: that configuration as written, for the cases the shell would refuse.
-  if (update) {
-    const configuration = { schema: 'heluo-desktop-update/1', feedUrl: 'http://update.corp.example/heluo' };
+  // `update` true: the update section of a package that has a feed, in `channel`;
+  // an object: that section as written, for the cases the build would refuse.
+  // `configText` writes the whole file, for the cases where the file itself is at fault.
+  if (configText !== undefined) {
+    writeFileSync(join(content, 'enterprise-config.json'), configText);
+  } else if (update) {
+    const section = { feedUrl: 'http://update.corp.example/heluo' };
     // No channel key at all when the package leaves it to the default.
-    if (channel !== '') configuration.channel = channel;
-    writeFileSync(join(content, 'desktop-update.json'), `${JSON.stringify(update === true ? configuration : update, null, 2)}\n`);
+    if (channel !== '') section.channel = channel;
+    const file = { schema: 'heluo-enterprise-config/1', config: { desktop: { update: update === true ? section : update } } };
+    writeFileSync(join(content, 'enterprise-config.json'), `${JSON.stringify(file, null, 2)}\n`);
   }
   const stagingDirectory = join(root, 'staging');
   mkdirSync(stagingDirectory);
@@ -235,8 +239,8 @@ test('通道目录取自员工包的更新配置，与壳对同一份配置的�
     const output = join(release.root, 'site');
     const receipt = await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
     // The shell's own validator decides which directory a terminal asks; the feed must be where it looks.
-    const configuration = JSON.parse(readFileSync(join(release.root, 'pkg', PACKAGE_DIR, 'desktop-update.json'), 'utf8'));
-    assert.equal(validateUpdateConfig(configuration, { allowInsecureHttp: true }).channel, expected);
+    const file = JSON.parse(readFileSync(join(release.root, 'pkg', PACKAGE_DIR, 'enterprise-config.json'), 'utf8'));
+    assert.equal(validateUpdateConfig(file.config.desktop.update, { allowInsecureHttp: true }).channel, expected);
     assert.equal(receipt.channel, expected);
     const site = siteFilesOf(join(output, ARCHIVE));
     assert.deepEqual(
@@ -247,23 +251,37 @@ test('通道目录取自员工包的更新配置，与壳对同一份配置的�
   }
 
   for (const update of [
-    { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo', channel: 'Release/../x' },
-    { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo', channel: 'beta/other' },
-    { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo', channel: '-beta' },
-    { schema: 'heluo-desktop-update/2', feedUrl: 'https://update.corp.example/heluo' },
-    { feedUrl: 'https://update.corp.example/heluo' },
+    { feedUrl: 'https://update.corp.example/heluo', channel: 'Release/../x' },
+    { feedUrl: 'https://update.corp.example/heluo', channel: 'beta/other' },
+    { feedUrl: 'https://update.corp.example/heluo', channel: '-beta' },
   ]) {
     const wayward = fakeRelease(t, { update });
     assert.throws(() => validateUpdateConfig(update), (error) => error?.code === 'UPDATE_CONFIG_INVALID');
     await rejects(
       buildSitePackage({ tag: TAG, assetsDir: wayward.dir, output: join(wayward.root, 'site'), releaseDate: RELEASE_DATE }),
       'PACKAGE_INCOMPLETE',
-      /update configuration/u,
+      /update channel/u,
     );
   }
+  // A section of another shape, and a file that is not a well-formed enterprise configuration file, are refused alike.
+  for (const [options, pattern] of [
+    [{ update: 'https://update.corp.example/heluo' }, /update section that is not an object/u],
+    [{ configText: '{not json' }, /enterprise configuration file \(invalid\)/u],
+    [{ configText: JSON.stringify({ schema: 'heluo-enterprise-config/2', config: {} }) }, /enterprise configuration file \(schema\)/u],
+  ]) {
+    const wayward = fakeRelease(t, options);
+    await rejects(
+      buildSitePackage({ tag: TAG, assetsDir: wayward.dir, output: join(wayward.root, 'site'), releaseDate: RELEASE_DATE }),
+      'PACKAGE_INCOMPLETE',
+      pattern,
+    );
+  }
+  // A well-formed file that carries no update section: the package has no feed, like a package without the file.
+  const quiet = fakeRelease(t, { configText: JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { iam: { authMode: 'public' } } }) });
+  assert.equal((await buildSitePackage({ tag: TAG, assetsDir: quiet.dir, output: join(quiet.root, 'site'), releaseDate: RELEASE_DATE })).channel, null);
 
   const signed = fakeRelease(t, {
-    update: { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo', publicKey: 'ed25519-test-public-key' },
+    update: { feedUrl: 'https://update.corp.example/heluo', publicKey: 'ed25519-test-public-key' },
   });
   await rejects(
     buildSitePackage({ tag: TAG, assetsDir: signed.dir, output: join(signed.root, 'site'), releaseDate: RELEASE_DATE }),

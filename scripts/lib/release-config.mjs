@@ -8,8 +8,8 @@
  *
  * `HELUO_IAM_CLIENT_SECRET` never enters the patch layer: it travels beside the plugin
  * tarball for first-run provisioning. The desktop keys and the network zone keys never
- * enter a patch layer either: the employee build writes them into the sidecars that the
- * shell and the installer read.
+ * enter a patch layer either: the employee build writes them into the package's unified
+ * configuration file, which the shell and the installer read.
  *
  * The Xiaoyuan keys still take a JSON value and the Nacos keys are read from the skill
  * manager's own configuration file. Both groups are declared with a `legacy` marker and
@@ -148,9 +148,9 @@ export const RELEASE_CONFIG_KEYS = keysOf(({ module, field, refField, ci }) => m
  * that the intranet update feed may be plain `http://`. It is a separate switch
  * from `HELUO_IAM_ALLOW_INSECURE_HTTP`: the installers travel on a different
  * chain than IAM credentials, so accepting one in the clear does not accept the
- * other. The switch never reaches the patch layer; it is recorded in the
- * packaged `desktop-update.json` as `allowInsecureHttp: true`, which is what
- * the shell reads at run time.
+ * other. The switch never reaches the patch layer; it is recorded in the update
+ * section of the packaged `enterprise-config.json` as `allowInsecureHttp: true`,
+ * which is what the shell reads at run time.
  */
 export const DESKTOP_UPDATE_CONFIG_KEYS = keysOf(({ key }) => key.startsWith('HELUO_DESKTOP_UPDATE_'));
 
@@ -159,9 +159,9 @@ export const DESKTOP_UPDATE_CONFIG_KEYS = keysOf(({ key }) => key.startsWith('HE
  *
  * The toolbar names the sign-in site: the product default is the built-in
  * name, and an enterprise that runs a differently branded identity platform can
- * rename it here without a code change. The value travels in the packaged
- * `desktop-presentation.json`; the shell reads that file and the IAM plugin
- * never sees the key.
+ * rename it here without a code change. The value travels in the presentation
+ * section of the packaged `enterprise-config.json`; the shell reads it and the
+ * IAM plugin never sees the key.
  */
 export const DESKTOP_PRESENTATION_CONFIG_KEYS = keysOf(({ key }) => key === 'HELUO_IAM_DISPLAY_NAME');
 
@@ -170,8 +170,9 @@ export const DESKTOP_RELEASE_KEYS = Object.freeze([...DESKTOP_UPDATE_CONFIG_KEYS
 
 /**
  * Network zone keys (issue #776): the DOP entries of the development/test network
- * and of the office network. They travel in the packaged `network-zones.json`,
- * which the installer reads before any plugin is installed; no plugin sees them.
+ * and of the office network. They travel in the install section of the packaged
+ * `enterprise-config.json`, which the installer reads before any plugin is
+ * installed; no plugin sees them.
  */
 export const NETWORK_ZONE_CONFIG_KEYS = keysOf(({ module }) => module === 'NETWORK_ZONE');
 
@@ -265,7 +266,7 @@ export function desktopPresentationConfigFromEnv(env = {}) {
     error.code = 'CONFIG_INVALID';
     throw error;
   }
-  return { schema: 'heluo-desktop-presentation/1', iamDisplayName };
+  return { iamDisplayName };
 }
 
 /** An entry is an origin only: an absolute http(s) URL without credentials, path, query or fragment. */
@@ -299,7 +300,7 @@ export function networkZonesConfigFromEnv(env = {}) {
   if (dev === office) {
     throw Object.assign(new Error('HELUO_NETWORK_ZONE_DEV_DOP and HELUO_NETWORK_ZONE_OFFICE_DOP must be different entries'), { code: 'CONFIG_INVALID' });
   }
-  return { schema: 'heluo-network-zones/1', zones: [{ id: 'dev', dop: dev }, { id: 'office', dop: office }] };
+  return { dev, office };
 }
 
 /**
@@ -351,7 +352,6 @@ export function desktopUpdateConfigFromEnv(env = {}) {
   const rawPublicKey = env.HELUO_DESKTOP_UPDATE_PUBLIC_KEY;
   const publicKey = typeof rawPublicKey === 'string' && rawPublicKey.trim() !== '' ? rawPublicKey.trim() : undefined;
   return {
-    schema: 'heluo-desktop-update/1',
     feedUrl: parsed.href.replace(/\/+$/u, ''),
     channel,
     ...(publicKey === undefined ? {} : { publicKey }),
@@ -366,9 +366,9 @@ export function desktopUpdateConfigFromEnv(env = {}) {
  *
  * Unset and empty variables are skipped, so a packager who has not configured
  * an optional key needs no placeholder. Only the declared IAM keys are rendered:
- * the desktop and network zone keys go straight into their sidecars, the Gitee
- * and Nacos keys are not read by this build, and an unknown `HELUO_` key is refused by the caller
- * before this runs. A value with a line break becomes a second, malformed line
+ * the desktop and network zone keys go straight into the package's unified
+ * configuration file, the Gitee and Nacos keys are not read by this build, and
+ * an unknown `HELUO_` key is refused by the caller before this runs. A value with a line break becomes a second, malformed line
  * and is refused by the maker's parser under the key's name, never with the value.
  */
 export function configTextFromEnv(env) {
