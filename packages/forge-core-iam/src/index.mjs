@@ -5,17 +5,61 @@ import { createCallbackManager } from './callback-listener.mjs';
 import { Config, validateConfig } from './config.mjs';
 import { IamError } from './errors.mjs';
 import { checkExclusive, detectEnvBypass, formatEnvBypassWarning } from './exclusive.mjs';
+import { readEnterpriseConfig, unifiedIamConfig } from './enterprise-config-file.mjs';
 import { createIamRoutes } from './routes.mjs';
 import { createIamService } from './service.mjs';
 
 export const name = 'forge-iam';
 
-// The service can load without credentials or webServer; those capabilities
-// are checked when sign-in/callback actually needs them, so a misconfigured
-// profile fails closed instead of staying pending forever.
-export const inject = [];
+// `profileContext` is where the plugin finds its profile's directory, for the
+// unified enterprise configuration file its row may name as the carrier of its
+// configuration (./enterprise-config-file.mjs). The host provides it before any
+// plugin loads; the enterprise base and its management row inject it the same
+// way. The service still loads without credentials or webServer: those
+// capabilities are checked when sign-in/callback actually needs them, so a
+// misconfigured profile fails closed instead of staying pending forever.
+export const inject = ['profileContext'];
 
 export { Config, IamError, createIamService };
+
+/** The directory of the profile the plugin runs in, or undefined where the host names none. */
+function profileDirOf(ctx) {
+  try {
+    // Injected first, as Cordis requires; the lookup stays for plain embeddings.
+    const profile = ctx.profileContext ?? (typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined);
+    return typeof profile?.dir === 'string' ? profile.dir : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The configuration the row spells out. The Host validates the row with the plugin's
+ * schema and hands `apply` the normalized value, every default filled in: merged over
+ * the file, that value would let the defaults win. The row as the patch layers wrote it
+ * is the fiber's raw configuration. A plain embedding has no fiber and passes the row.
+ */
+function rowConfigOf(ctx, rawConfig) {
+  try {
+    const raw = ctx.fiber?.rawConfig;
+    if (raw !== null && typeof raw === 'object') return raw;
+  } catch { /* No fiber here: the argument is the row. */ }
+  return rawConfig;
+}
+
+/**
+ * The configuration the validator sees. A row that names the unified enterprise
+ * configuration file as its carrier makes that file required (./enterprise-config-file.mjs);
+ * any other row — the public edition, a package of the standalone maker — is
+ * validated as it was handed over.
+ *
+ * @returns {{ config: unknown } | { issues: Array<{ message: string, path: string[] }> }}
+ */
+function enterpriseConfig(ctx, rawConfig) {
+  const row = rowConfigOf(ctx, rawConfig);
+  if (row === null || typeof row !== 'object' || row.configFrom !== 'unified-file') return { config: rawConfig };
+  return unifiedIamConfig(readEnterpriseConfig(profileDirOf(ctx)), row);
+}
 
 /**
  * @param {import('@deepseek-ai/cordis').Context} ctx
@@ -24,9 +68,15 @@ export { Config, IamError, createIamService };
  *   Host passes exactly two arguments, so `env` defaults to `process.env`
  */
 export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
-  const result = validateConfig(rawConfig);
+  const resolved = enterpriseConfig(ctx, rawConfig);
+  const result = 'issues' in resolved ? resolved : validateConfig(resolved.config);
   if ('issues' in result) {
-    throw new IamError('IAM_CONFIG_INVALID', 'IAM configuration is invalid', {
+    // The Host reports a failed activation by the error's message alone — on the console, and
+    // without the stack in the diagnostics the Web UI shows; it prints no plugin log record
+    // while it starts (verified on the locked DSH). The issues name the fields and a fixed
+    // reason each, never a value, so they are what the message carries.
+    const reasons = result.issues.map(({ path, message }) => `${path.join('.') || 'config'}: ${message}`).join('; ');
+    throw new IamError('IAM_CONFIG_INVALID', `IAM configuration is invalid: ${reasons}`, {
       issues: result.issues,
     });
   }

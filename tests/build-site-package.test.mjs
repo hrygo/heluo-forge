@@ -8,11 +8,11 @@
  * covers every file, and nothing is written when anything is off.
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +20,10 @@ import { buildSitePackage, parseArguments, runCli, SitePackageError } from '../s
 import { EMPLOYEE_MANIFEST_FILE } from '../scripts/build-employee-package.mjs';
 import { DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, SITE_INSTALLER_ROLES, desktopReceiptName, installerName, manifestNameFor, siteArchiveName } from '../scripts/lib/desktop-update-feed.mjs';
 import { writeDesktopReceipts } from '../scripts/write-desktop-receipt.mjs';
+import {
+  CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA, encryptClientSecretEnvelope, encryptDeliverySecret, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA,
+  SECRETS_DIRECTORY,
+} from '../scripts/init-enterprise-plugin.mjs';
 import { sha256, zipDirectory } from '../scripts/lib/release-support.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 import { parseUpdateManifest, validateUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
@@ -57,7 +61,7 @@ async function rejects(promise, code, pattern) {
  * The assets of one release as the lanes leave them: the employee package as a
  * real zip of one directory, the installers as bytes of a recognisable size.
  */
-function fakeRelease(t, { update = true, channel = 'stable', engineering = true, manifest, packageCopy, digest, extraEnterpriseFiles = {}, configText } = {}) {
+function fakeRelease(t, { update = true, channel = 'stable', engineering = true, manifest, packageCopy, digest, extraEnterpriseFiles = {}, extraPackageFiles = {}, configText } = {}) {
   const root = directory(t);
   const name = (kind) => installerName(kind, { version: VERSION });
   const enterprise = `heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`;
@@ -76,6 +80,11 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
   writeFileSync(join(content, 'enterprise-plugin', enterprise), packageCopy ?? enterpriseBytes);
   for (const [name, body] of Object.entries(extraEnterpriseFiles)) {
     writeFileSync(join(content, 'enterprise-plugin', name), body);
+  }
+  // `extraPackageFiles` puts files anywhere else in the package, as the secrets directory is.
+  for (const [name, body] of Object.entries(extraPackageFiles)) {
+    mkdirSync(dirname(join(content, name)), { recursive: true });
+    writeFileSync(join(content, name), body);
   }
   if (engineering) {
     mkdirSync(join(content, 'engineering-plugin'), { recursive: true });
@@ -343,19 +352,31 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   await rejects(buildSitePackage({ tag: TAG, assetsDir: embedded.dir, output: join(embedded.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /clientSecretEmbedded/u);
   assert.equal(existsSync(join(embedded.root, 'site')), false);
 
-  // Missing or non-boolean clientSecretEmbedded fails closed.
-  for (const flag of [undefined, 'false', 0]) {
+  // A secret of another extension keeps the package off such a site too: the IAM
+  // client secret's flag alone says nothing about it.
+  const otherSecret = fakeRelease(t, {
+    engineering: false,
+    manifest: {
+      schema: 'heluo-employee-package/1',
+      tag: TAG,
+      version: VERSION,
+      clientSecretEmbedded: false,
+      secretEmbedded: true,
+      deliveredSecrets: ['xiaoyuan.dev.pulsarToken'],
+      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
+    },
+  });
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: otherSecret.dir, output: join(otherSecret.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /secretEmbedded: true/u);
+  assert.equal(existsSync(join(otherSecret.root, 'site')), false);
+
+  // Missing or non-boolean flags fail closed; the general flag may be absent, as it is in a package built before it.
+  const onlyPackage = { role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) };
+  for (const flags of [{ clientSecretEmbedded: undefined }, { clientSecretEmbedded: 'false' }, { clientSecretEmbedded: 0 }, { clientSecretEmbedded: false, secretEmbedded: 'false' }, { clientSecretEmbedded: false, secretEmbedded: 0 }]) {
     const missingFlag = fakeRelease(t, {
       engineering: false,
-      manifest: {
-        schema: 'heluo-employee-package/1',
-        tag: TAG,
-        version: VERSION,
-        ...(flag === undefined ? {} : { clientSecretEmbedded: flag }),
-        packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
-      },
+      manifest: { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, ...flags, packages: [onlyPackage] },
     });
-    await rejects(buildSitePackage({ tag: TAG, assetsDir: missingFlag.dir, output: join(missingFlag.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /boolean clientSecretEmbedded/u);
+    await rejects(buildSitePackage({ tag: TAG, assetsDir: missingFlag.dir, output: join(missingFlag.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /boolean clientSecretEmbedded and secretEmbedded/u);
     assert.equal(existsSync(join(missingFlag.root, 'site')), false);
   }
 
@@ -363,6 +384,15 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   for (const secretFile of ['iam-client-secret.txt', 'client-secret.json']) {
     const smuggled = fakeRelease(t, { extraEnterpriseFiles: { [secretFile]: 'secret-material' } });
     await rejects(buildSitePackage({ tag: TAG, assetsDir: smuggled.dir, output: join(smuggled.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /client secret files/u);
+    assert.equal(existsSync(join(smuggled.root, 'site')), false);
+  }
+  // So is a secrets directory, whatever the flags say: it is where a current package keeps its secrets.
+  for (const extra of [
+    { 'secrets/secrets-delivery.json': '{"schema":"heluo-secrets-delivery/1","secrets":[]}' },
+    { 'secrets/xiaoyuan-dev-pulsar-token.txt': 'ciphertext' },
+  ]) {
+    const smuggled = fakeRelease(t, { extraPackageFiles: extra });
+    await rejects(buildSitePackage({ tag: TAG, assetsDir: smuggled.dir, output: join(smuggled.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /carries secret files under secrets\//u);
     assert.equal(existsSync(join(smuggled.root, 'site')), false);
   }
 
@@ -397,7 +427,43 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
       allowEmbeddedClientSecret: true,
     }),
     'ASSET_MISMATCH',
-    /clientSecretEmbedded/u,
+    /secret status does not match the delivery policy/u,
+  );
+  // A desktop lane that reports another extension's secret is judged by that too.
+  const desktopOtherSecret = fakeRelease(t, {
+    engineering: false,
+    manifest: { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, clientSecretEmbedded: false, packages: [onlyPackage] },
+  });
+  const otherSecretExe = desktopOtherSecret.name('exe');
+  writeFileSync(join(desktopOtherSecret.dir, desktopReceiptName(otherSecretExe)), JSON.stringify({
+    schema: DESKTOP_RECEIPT_SCHEMA,
+    fileName: otherSecretExe,
+    sha256: sha256(desktopOtherSecret.files[otherSecretExe]),
+    bytes: desktopOtherSecret.files[otherSecretExe].length,
+    clientSecretEmbedded: false,
+    secretEmbedded: true,
+  }));
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: desktopOtherSecret.dir, output: join(desktopOtherSecret.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /secretEmbedded: true/u);
+  await rejects(
+    buildSitePackage({ tag: TAG, assetsDir: desktopOtherSecret.dir, output: join(desktopOtherSecret.root, 'site-mismatch'), releaseDate: RELEASE_DATE, allowEmbeddedClientSecret: true }),
+    'ASSET_MISMATCH',
+    /secret status does not match the delivery policy/u,
+  );
+  // A receipt that contradicts itself is not a statement about anything.
+  const contradicting = fakeRelease(t, { engineering: false, manifest: { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, clientSecretEmbedded: false, secretEmbedded: false, packages: [onlyPackage] } });
+  const contradictingExe = contradicting.name('exe');
+  writeFileSync(join(contradicting.dir, desktopReceiptName(contradictingExe)), JSON.stringify({
+    schema: DESKTOP_RECEIPT_SCHEMA,
+    fileName: contradictingExe,
+    sha256: sha256(contradicting.files[contradictingExe]),
+    bytes: contradicting.files[contradictingExe].length,
+    clientSecretEmbedded: true,
+    secretEmbedded: false,
+  }));
+  await rejects(
+    buildSitePackage({ tag: TAG, assetsDir: contradicting.dir, output: join(contradicting.root, 'site'), releaseDate: RELEASE_DATE, allowEmbeddedClientSecret: true }),
+    'ASSET_MISMATCH',
+    /embeds the IAM client secret and no secret/u,
   );
 
   // Explicit opt-in allows building a site package from embedded-secret artifacts for internal draft use.
@@ -814,8 +880,8 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
   const output = join(root, 'output');
   const summary = join(root, 'summary');
   const maskedValue = 'false';
-  const run = (clientSecretEmbedded) => {
-    writeFileSync(manifest, JSON.stringify({ archiveSha256: 'a'.repeat(64), clientSecretEmbedded }));
+  const run = (flags) => {
+    writeFileSync(manifest, JSON.stringify({ archiveSha256: 'a'.repeat(64), ...flags }));
     writeFileSync(output, '');
     writeFileSync(summary, '');
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', program, manifest], {
@@ -828,16 +894,26 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
     return { status: result.status, stderr: result.stderr, forwarded, summary: readFileSync(summary, 'utf8') };
   };
 
-  const withoutSecret = run(false);
+  const eligible = { clientSecretEmbedded: false };
+  const withoutSecret = run(eligible);
   assert.equal(withoutSecret.status, 0, withoutSecret.stderr);
   assert.equal(withoutSecret.forwarded, 'download-site-eligible', 'a Secret set to false must not suppress the eligible site output');
-  const withSecret = run(true);
-  assert.equal(withSecret.status, 0, withSecret.stderr);
-  assert.equal(withSecret.forwarded, 'restricted-draft-only');
-  assert.match(withSecret.summary, /embeds a client secret/u);
-  const missingStatus = run(undefined);
-  assert.equal(missingStatus.status, 1);
-  assert.equal(missingStatus.forwarded, undefined);
+  // The IAM client secret, a secret of another extension, and both: each keeps every artifact in the draft.
+  for (const flags of [{ clientSecretEmbedded: true }, { ...eligible, secretEmbedded: true }, { clientSecretEmbedded: true, secretEmbedded: true }]) {
+    const withSecret = run(flags);
+    assert.equal(withSecret.status, 0, withSecret.stderr);
+    assert.equal(withSecret.forwarded, 'restricted-draft-only', JSON.stringify(flags));
+    assert.match(withSecret.summary, /embeds a secret/u);
+  }
+  // Both flags false, and a package built before the general flag: eligible.
+  for (const flags of [{ ...eligible, secretEmbedded: false }]) {
+    assert.equal(run(flags).forwarded, 'download-site-eligible', JSON.stringify(flags));
+  }
+  for (const flags of [{}, { clientSecretEmbedded: 'false' }, { ...eligible, secretEmbedded: 'false' }, { ...eligible, secretEmbedded: 0 }]) {
+    const missingStatus = run(flags);
+    assert.equal(missingStatus.status, 1, JSON.stringify(flags));
+    assert.equal(missingStatus.forwarded, undefined, JSON.stringify(flags));
+  }
 });
 
 test('流水线契约：Windows 任务上传 .blockmap，站点任务等待六个作业并按来源回执读取与上传（含变异证明）', () => {
@@ -1020,4 +1096,160 @@ test('DEB 回执检查两种架构的成品目录，拒绝 IAM 源文件及绑�
     assert.equal(existsSync(receipt), false);
     rmSync(deb);
   }
+});
+
+/**
+ * A stand-in for `dpkg-deb` on `PATH`: it lists the regular files of a fixture
+ * tree in the layout's own format and streams a tar of that tree. What the real
+ * tool answers from a DEB, this answers from files, on any platform. `refresh`
+ * takes the tree as it is then: call it after changing what the "DEB" carries.
+ */
+function fakeDpkg(t, tree) {
+  const bin = join(directory(t), 'bin');
+  mkdirSync(bin);
+  // The fixtures are named in the script itself: when it is started through `PATH`, `$0` is only the command's name.
+  writeFileSync(join(bin, 'dpkg-deb'), [
+    '#!/bin/bash', 'case "$1" in',
+    `  --contents) cat ${JSON.stringify(join(bin, 'dpkg-deb.listing'))} ;;`,
+    `  --fsys-tarfile) cat ${JSON.stringify(join(bin, 'dpkg-deb.tar'))} ;;`,
+    'esac', '',
+  ].join('\n'), { mode: 0o755 });
+  const refresh = () => {
+    const lines = [];
+    const walk = (dir, prefix) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        if (entry.isDirectory()) walk(join(dir, entry.name), `${prefix}${entry.name}/`);
+        else lines.push(`-rw-r--r-- root/root       ${statSync(join(dir, entry.name)).size} 2026-01-01 00:00 ./${prefix}${entry.name}`);
+      }
+    };
+    walk(tree, '');
+    writeFileSync(join(bin, 'dpkg-deb.listing'), `${lines.join('\n')}\n`);
+    // Without the AppleDouble entries macOS would add for extended attributes.
+    execFileSync('tar', ['-cf', join(bin, 'dpkg-deb.tar'), '-C', tree, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+  };
+  refresh();
+  return { bin, refresh };
+}
+
+test('DEB 回执按密钥清单核对成品：清单与它列出的加密文件原样在包里才放行，多一个、少一个、改一字节或不加密都拒绝', { skip: process.platform === 'win32' }, (t) => {
+  const root = directory(t);
+  const assets = `opt/fixture/resources/enterprise-assets`;
+  const staged = join(root, 'staged');
+  const installed = join(root, 'deb-root', ...assets.split('/'));
+  const uploadDir = join(root, 'upload');
+  mkdirSync(installed, { recursive: true });
+  mkdirSync(uploadDir);
+  const { bin, refresh } = fakeDpkg(t, join(root, 'deb-root'));
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}${process.env.PATH ? `${delimiter}${process.env.PATH}` : ''}`;
+  t.after(() => { process.env.PATH = previousPath; });
+
+  const put = (base, file, body) => {
+    mkdirSync(dirname(join(base, file)), { recursive: true });
+    writeFileSync(join(base, file), body);
+  };
+  const remove = (base, file) => rmSync(join(base, file), { force: true });
+  const iam = {
+    plugin: '@heluo/forge-core-iam', namespace: 'iam', ref: 'enterprise-oidc', file: 'iam-client-secret.txt', cipher: CLIENT_SECRET_CIPHER,
+    binding: { discoveryUrl: 'https://iam.corp.example/.well-known/openid-configuration', clientId: 'DSH', clientAuthMethod: 'client_secret_post', previousIssuers: [] },
+  };
+  const token = { plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', ref: 'xiaoyuan_dev_pulsar_token', file: 'xiaoyuan-dev-pulsar-token.txt', cipher: CLIENT_SECRET_CIPHER };
+  const secretsManifestOf = (entries) => `${JSON.stringify({ schema: SECRETS_DELIVERY_SCHEMA, secrets: entries }, null, 2)}\n`;
+  /** The same secrets in the staged package and in the DEB: each sealed once, so both hold one ciphertext. */
+  const deliver = (entries) => {
+    const listed = entries.map((entry) => {
+      const sealed = encryptDeliverySecret(Buffer.from(`synthetic ${entry.ref}`, 'utf8'), entry);
+      put(staged, `${SECRETS_DIRECTORY}/${entry.file}`, sealed);
+      put(installed, `${SECRETS_DIRECTORY}/${entry.file}`, sealed);
+      return { ...entry, sha256: sha256(sealed), bytes: sealed.length };
+    });
+    const manifest = secretsManifestOf(listed);
+    put(staged, `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`, manifest);
+    put(installed, `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`, manifest);
+    return listed;
+  };
+  const state = (flags) => {
+    const manifestBytes = `${JSON.stringify({ schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, ...flags }, null, 2)}\n`;
+    put(staged, EMPLOYEE_MANIFEST_FILE, manifestBytes);
+    put(installed, EMPLOYEE_MANIFEST_FILE, manifestBytes);
+    return join(staged, EMPLOYEE_MANIFEST_FILE);
+  };
+  const debName = installerName('deb-amd64', { version: VERSION });
+  const deb = join(uploadDir, debName);
+  const receipt = join(uploadDir, desktopReceiptName(debName));
+  put(uploadDir, debName, 'the stand-in dpkg-deb does not open the DEB');
+  const write = (manifest) => {
+    refresh();
+    return writeDesktopReceipts({ employeeManifest: manifest, uploadDir });
+  };
+  const refused = (manifest, pattern) => {
+    rmSync(receipt, { force: true });
+    assert.throws(() => write(manifest), (error) => error?.code !== undefined && pattern.test(`${error.code}: ${error.message}`));
+    assert.equal(existsSync(receipt), false);
+  };
+
+  // IAM 客户端密钥与另一个扩展的密钥：成品原样带着清单与两个加密文件。
+  deliver([iam, token]);
+  let manifest = state({ clientSecretEmbedded: true, secretEmbedded: true, deliveredSecrets: ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken'] });
+  rmSync(receipt, { force: true });
+  const both = write(manifest)[0];
+  assert.equal(both.clientSecretEmbedded, true);
+  assert.equal(both.secretEmbedded, true);
+
+  // 成品里的密钥文件被换成明文：不认。
+  put(installed, `${SECRETS_DIRECTORY}/${token.file}`, 'synthetic xiaoyuan_dev_pulsar_token');
+  refused(manifest, /^CLIENT_SECRET_EMBEDDED: the final DEB carries an unencrypted secret/u);
+  deliver([iam, token]);
+
+  // 成品里多一个清单没有列的文件；或少了清单列出的一个。
+  put(installed, `${SECRETS_DIRECTORY}/extra.txt`, 'smuggled');
+  refused(manifest, /^CLIENT_SECRET_EMBEDDED: the secret files inside the final DEB are not the ones the secrets manifest lists/u);
+  remove(installed, `${SECRETS_DIRECTORY}/extra.txt`);
+  remove(installed, `${SECRETS_DIRECTORY}/${token.file}`);
+  refused(manifest, /^CLIENT_SECRET_EMBEDDED: the secret files inside the final DEB are not the ones the secrets manifest lists/u);
+  deliver([iam, token]);
+
+  // 成品里的清单与暂存的不一致。
+  put(installed, `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`, secretsManifestOf([{ ...iam, ref: 'another-ref' }]));
+  refused(manifest, /^INSTALLER_UNVERIFIED: the secrets manifest inside the final DEB does not match/u);
+  deliver([iam, token]);
+
+  // 成品里同时有清单与 tarball 旁的两个文件。
+  put(installed, 'enterprise-plugin/iam-client-secret.txt', '{"v":2}');
+  refused(manifest, /^CLIENT_SECRET_EMBEDDED: the final DEB carries a secrets manifest and the IAM client secret files beside the tarball/u);
+  remove(installed, 'enterprise-plugin/iam-client-secret.txt');
+
+  // 员工包说它带密钥：成品里有密钥文件却没有清单，或连密钥目录都没有。
+  remove(installed, `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}`);
+  refused(manifest, /^CLIENT_SECRET_EMBEDDED: the final DEB carries secret files and no secrets manifest/u);
+  rmSync(join(installed, SECRETS_DIRECTORY), { recursive: true, force: true });
+  refused(manifest, /^CLIENT_SECRET_EMBEDDED: DEB with secretEmbedded must carry/u);
+  deliver([iam, token]);
+
+  // 员工包说它不带密钥，成品里却有密钥目录。
+  const none = state({ clientSecretEmbedded: false, secretEmbedded: false });
+  refused(none, /^CLIENT_SECRET_EMBEDDED: the final DEB carries a secret delivery file/u);
+
+  // 只有另一个扩展的密钥：IAM 的标志为假，总标志为真。
+  rmSync(join(installed, SECRETS_DIRECTORY), { recursive: true, force: true });
+  rmSync(join(staged, SECRETS_DIRECTORY), { recursive: true, force: true });
+  deliver([token]);
+  manifest = state({ clientSecretEmbedded: false, secretEmbedded: true, deliveredSecrets: ['xiaoyuan.dev.pulsarToken'] });
+  rmSync(receipt, { force: true });
+  const others = write(manifest)[0];
+  assert.equal(others.clientSecretEmbedded, false);
+  assert.equal(others.secretEmbedded, true);
+
+  // 密钥清单之前的包：IAM 客户端密钥的两个文件在 tarball 旁，绑定写明已加密。
+  rmSync(join(installed, SECRETS_DIRECTORY), { recursive: true, force: true });
+  rmSync(join(staged, SECRETS_DIRECTORY), { recursive: true, force: true });
+  const binding = { schema: CLIENT_SECRET_ENCRYPTED_SCHEMA, cipher: CLIENT_SECRET_CIPHER, file: 'iam-client-secret.txt', discoveryUrl: iam.binding.discoveryUrl, clientId: 'DSH', clientAuthMethod: 'client_secret_post', clientSecretRef: 'enterprise-oidc' };
+  const sealedIam = encryptClientSecretEnvelope(Buffer.from('synthetic client secret', 'utf8'), binding);
+  put(installed, 'enterprise-plugin/iam-client-secret.txt', sealedIam);
+  put(installed, 'enterprise-plugin/client-secret.json', JSON.stringify({ ...binding, sha256: sha256(sealedIam), bytes: sealedIam.length }));
+  manifest = state({ clientSecretEmbedded: true });
+  rmSync(receipt, { force: true });
+  assert.equal(write(manifest)[0].secretEmbedded, true, 'a receipt states the general flag even for a package that predates it');
+  put(installed, 'enterprise-plugin/iam-client-secret.txt', 'synthetic client secret');
+  refused(manifest, /^CLIENT_SECRET_EMBEDDED: the final DEB carries an unencrypted IAM client secret/u);
 });

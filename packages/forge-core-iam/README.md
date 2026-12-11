@@ -14,6 +14,7 @@
 | 使用模拟 IAM 完成本地验证 | [本地模拟验收指南](docs/local-mock-testing.md) |
 | 查询服务、路由、状态机与配置 | [IAM 开发指南](docs/developer-guide.md) |
 | 预置和轮换企业 IAM 客户端密钥 | [管理员预置与轮换](docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥) |
+| 预置一个不随包内嵌的密钥引用 | [预置任一凭据引用](docs/credential-access.md#预置任一凭据引用) |
 | 从常驻入口查找接入示例 | [issue #260](https://github.com/hrygo/heluo-forge/issues/260) |
 
 ## 当前实现
@@ -27,7 +28,7 @@
 | 项 | 状态 |
 |---|---|
 | 形态 | Host + Client 插件；Client 使用同源 SSE 共享状态，连接不可用时回退 2 秒轮询；Client Remote/watch 未接 |
-| 配置 | `src/config.mjs`：显式端点/discovery、issuer、clientId、可选 `gatewayResource`/`gatewayConsoleUrl`、redirectUri/callbackPort、超时与安全开关；`scopes` 必须含 `openid`，回调路径不得占用 `/api/forge-iam` |
+| 配置 | `src/config.mjs`：显式端点/discovery、issuer、clientId、可选 `gatewayResource`/`gatewayConsoleUrl`、redirectUri/callbackPort、超时与安全开关；`scopes` 必须含 `openid`，回调路径不得占用 `/api/forge-iam`；`configFrom` 指明企业配置的载体，见[配置来源](#配置来源) |
 | 状态机 | `src/state.mjs`：`unconfigured` / `signed-out` / `authenticating` / `ready` / `expired` / `unreachable` / `error` |
 | 凭据记录 | `src/record.mjs`：公开 V1、机密 V2 会话校验与到期/刷新判定；写入 `credentials` 的 GrantRecord |
 | 凭据适配 | `src/store.mjs`：GrantRecord、网关凭据（`ENTERPRISE_STATIC_KEY` + `kind: grant` 的不透明元数据记录）、锁内 `mutate`、旧镜像清理方法（启动不调用）、官方旧记录检测 |
@@ -61,7 +62,7 @@
 
 ### CLI 入口（`bin/heluo-forge.mjs`）
 
-包清单在 `bin.heluo-forge` 导出 `bin/heluo-forge.mjs`，提供只读身份查询（`auth whoami`）、令牌读取/回环桥请求（`auth token`）及管理员客户端密钥预置（`client-secret set|replace`）。终端默认经 `services/forge-cli-launcher` 解析选定安装后调用，用法见[凭据接入指南](docs/credential-access.md)。
+包清单在 `bin.heluo-forge` 导出 `bin/heluo-forge.mjs`，提供只读身份查询（`auth whoami`）、令牌读取/回环桥请求（`auth token`）、管理员客户端密钥预置（`client-secret set|replace`）与通用引用预置（`credential set`）。终端默认经 `services/forge-cli-launcher` 解析选定安装后调用，用法见[凭据接入指南](docs/credential-access.md)。
 
 各轴的修改落在所属模块；`service.mjs` 负责装配，不持有其他模块的业务状态。
 
@@ -90,9 +91,16 @@
 | 设置页启动器 | `client.js` §15 |
 | 未登录横幅、3 步引导 | `client.js` §16、§16.2、§16.3 |
 | 宿主：配置、状态机、凭据记录 | `src/config.mjs`、`src/state.mjs`、`src/record.mjs`、`src/store.mjs` |
+| 宿主：企业配置的读取入口 | `src/enterprise-config-file.mjs`：解析与读取 profile 根的统一配置文件，经子路径 `@heluo/forge-core-iam/enterprise-config` 导出；企业底座从它导入 |
 | 宿主：登录、令牌、网关与模型业务 | [Host 分轴模块](#host-分轴模块) |
 
 ## 登录边界
+
+### 配置来源
+
+- 行里的 `configFrom` 决定企业配置的载体。`patch`（默认）只看行配置，不读文件；`unified-file` 以 profile 根的统一配置文件（`.heluo-enterprise-config.json`）的 `iam` 段为底，行里写出的字段覆盖其上。员工包的 IAM 行只写 `configFrom: "unified-file"`。
+- `unified-file` 之下文件是必需的。没有文件，或文件没有 `iam` 段，以 `IAM_CONFIG_INVALID` 拒绝加载，不回落到公版默认值；原因逐项写进错误的消息，不含取值。
+- 覆盖层是补丁层写下的原始行配置（`ctx.fiber.rawConfig`），不是宿主交给 `apply` 的归一化对象：后者带着 schema 的默认值。profile 级补丁覆盖字段时须重写 `configFrom`，宿主对行配置是整段替换。
 
 ### 授权与回调
 

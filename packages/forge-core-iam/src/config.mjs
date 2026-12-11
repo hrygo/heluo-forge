@@ -32,6 +32,7 @@ const FORBIDDEN_AUTH_FIELDS = [
 ];
 
 export const CONFIG_FIELDS = [
+  'configFrom',
   'authMode',
   'clientAuthMethod',
   'clientSecretRef',
@@ -100,6 +101,10 @@ export const DEFAULT_CONSUMER_TYPE_HEADER = 'X-Consumer-Type';
 export const DEFAULT_CONSUMER_TYPE = 'personal';
 
 const DEFAULTS = {
+  // Where the enterprise configuration comes from. The employee build writes
+  // `unified-file` into the plugin's row; a profile-level row repeats the
+  // field when it overrides another one.
+  configFrom: 'patch',
   authMode: 'public',
   clientAuthMethod: 'none',
   discoveryUrl: '',
@@ -170,6 +175,13 @@ export function validateConfig(input) {
 
   for (const key of FORBIDDEN_AUTH_FIELDS) {
     if (Object.hasOwn(source, key)) issues.push(issue(key, 'authentication overrides and PKCE switches are not supported'));
+  }
+  if (source.configFrom !== undefined && source.configFrom !== null) {
+    if (!['patch', 'unified-file'].includes(source.configFrom)) {
+      issues.push(issue('configFrom', 'configFrom must be patch or unified-file'));
+    } else {
+      value.configFrom = source.configFrom;
+    }
   }
   const mode = source.authMode === undefined ? 'public' : source.authMode;
   const method = source.clientAuthMethod === undefined ? 'none' : source.clientAuthMethod;

@@ -6,6 +6,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { mountEnterpriseBase } from '../src/base.mjs';
+import { readEnterpriseNamespaces } from '../src/namespaces.mjs';
+import { PROFILE_ENTERPRISE_CONFIG_FILE } from '@heluo/forge-core-iam/enterprise-config';
 import { NETWORK_ZONE_RECORD_FILE } from '../src/network.mjs';
 
 const BASE = '@heluo/forge-enterprise-bundle';
@@ -19,7 +21,7 @@ const UNDETERMINED = { zone: null, source: 'none', entries: null, entry: null };
  * A minimal profile that selects this very package: its node_modules entry is a link to the
  * real package directory, which is how the admission check recognises the running base.
  */
-function selectedProfile(t, { record, admitted = true } = {}) {
+function selectedProfile(t, { record, admitted = true, enterpriseConfig } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'forge-enterprise-mount-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const scope = join(dir, 'node_modules', '@heluo');
@@ -29,14 +31,20 @@ function selectedProfile(t, { record, admitted = true } = {}) {
     dsh: { profile: { bundles: [BASE] } }, dependencies: { [BASE]: '0.0.0' },
   }));
   if (record !== undefined) writeFileSync(join(dir, NETWORK_ZONE_RECORD_FILE), record);
+  if (enterpriseConfig !== undefined) writeFileSync(join(dir, PROFILE_ENTERPRISE_CONFIG_FILE), enterpriseConfig);
   const provided = new Map();
+  // What the base writes to the console's error stream while it mounts.
+  const errors = [];
+  const consoleError = console.error;
+  console.error = (line) => errors.push(String(line));
+  t.after(() => { console.error = consoleError; });
   const ctx = {
     profileContext: { name: 'web', dir },
     credentials: {},
     'iam-atomic-store': { verify: () => admitted },
     provide: (name, value) => provided.set(name, value),
   };
-  return { ctx, provided };
+  return { ctx, provided, errors, dir };
 }
 
 const onlyObject = (provided) => {
@@ -71,6 +79,80 @@ test('base admission: the network zone names the entry of the recorded zone and 
   const untrusted = selectedProfile(t, { record: JSON.stringify({ schema: 1, zone: 'office', entries: { ...ENTRIES, office: 'http://devopsbg.corp.example/dop' }, detectedAt: '2026-12-10T00:00:00.000Z' }) });
   mountEnterpriseBase(untrusted.ctx);
   assert.deepEqual(onlyObject(untrusted.provided).network, { zone: null, source: 'invalid', entries: null, entry: null }, 'an entry that is not an origin withholds both zone and entry');
+});
+
+const NAMESPACES = Object.freeze({
+  iam: { authMode: 'confidential', clientId: 'dsh-desktop', scopes: ['openid'], managedModels: { baseURL: 'https://gw.corp.example/v1' } },
+  desktop: { update: { feedUrl: 'https://update.corp.example/feed' } },
+  xiaoyuan: { botName: 'corp-helper' },
+});
+const enterpriseFile = (extra = {}) => JSON.stringify({
+  schema: 'heluo-enterprise-config/1', config: NAMESPACES, install: { networkZones: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' } }, ...extra,
+});
+
+test("base admission: each namespace of the profile's unified configuration file is one field of the same object, published as it is and frozen", (t) => {
+  const { ctx, provided, errors } = selectedProfile(t, { enterpriseConfig: enterpriseFile() });
+  mountEnterpriseBase(ctx);
+  const base = onlyObject(provided);
+  // The identity fields, the network zone, then every namespace in the file's order.
+  assert.deepEqual(Object.keys(base), ['contractVersion', 'packageName', 'version', 'profile', 'network', ...Object.keys(NAMESPACES)]);
+  for (const [name, section] of Object.entries(NAMESPACES)) {
+    assert.deepEqual(base[name], section, name);
+    assert.equal(Object.isFrozen(base[name]), true, `${name} is frozen`);
+  }
+  // Frozen all the way down: an extension cannot edit what every other extension reads.
+  assert.equal(Object.isFrozen(base.iam.scopes), true);
+  assert.equal(Object.isFrozen(base.iam.managedModels), true);
+  assert.equal(Object.isFrozen(base.desktop.update), true);
+  // The installer's section is not an extension's to read.
+  assert.equal(Object.hasOwn(base, 'install'), false);
+  assert.equal(Object.hasOwn(base, 'networkZones'), false);
+  // The network zone still comes from the installer's record, not from the file.
+  assert.deepEqual(base.network, UNDETERMINED);
+  assert.deepEqual(errors, []);
+});
+
+test('base admission: a file that cannot be trusted withholds every namespace and says why without a value', (t) => {
+  for (const [text, reason] of [
+    ['{not json', 'invalid'],
+    [JSON.stringify({ schema: 'heluo-enterprise-config/2', config: NAMESPACES }), 'schema'],
+    [JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { ...NAMESPACES, network: { zone: 'dev' } } }), 'namespace'],
+    [JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { ...NAMESPACES, iam: 'confidential' } }), 'invalid'],
+  ]) {
+    const { ctx, provided, errors } = selectedProfile(t, { enterpriseConfig: text });
+    mountEnterpriseBase(ctx);
+    const base = onlyObject(provided);
+    assert.deepEqual(Object.keys(base), ['contractVersion', 'packageName', 'version', 'profile', 'network'], text.slice(0, 50));
+    // One line on the console, which the Host prints while it starts.
+    assert.equal(errors.length, 1, text.slice(0, 50));
+    assert.equal(errors[0], `forge-enterprise-base: ENTERPRISE_CONFIG_INVALID: ${PROFILE_ENTERPRISE_CONFIG_FILE} in the profile is not well-formed (${reason}); no namespace is published`, text.slice(0, 50));
+  }
+  // Something else in the file's place is not a file that can be trusted.
+  const notAFile = selectedProfile(t);
+  mkdirSync(join(notAFile.dir, PROFILE_ENTERPRISE_CONFIG_FILE));
+  mountEnterpriseBase(notAFile.ctx);
+  assert.deepEqual(Object.keys(onlyObject(notAFile.provided)), ['contractVersion', 'packageName', 'version', 'profile', 'network']);
+  assert.equal(notAFile.errors[0], `forge-enterprise-base: ENTERPRISE_CONFIG_INVALID: ${PROFILE_ENTERPRISE_CONFIG_FILE} in the profile is not well-formed (not-regular-file); no namespace is published`);
+  // A profile without the file is the public edition: identity fields and the network zone, as before.
+  const bare = selectedProfile(t);
+  mountEnterpriseBase(bare.ctx);
+  assert.deepEqual(Object.keys(onlyObject(bare.provided)), ['contractVersion', 'packageName', 'version', 'profile', 'network']);
+  assert.deepEqual(bare.errors, []);
+});
+
+test('the namespace reader tells absent, invalid and published apart', (t) => {
+  const { dir } = selectedProfile(t);
+  assert.deepEqual(readEnterpriseNamespaces(dir), { status: 'absent' });
+  assert.deepEqual(readEnterpriseNamespaces(''), { status: 'absent' });
+  mkdirSync(join(dir, PROFILE_ENTERPRISE_CONFIG_FILE));
+  assert.deepEqual(readEnterpriseNamespaces(dir), { status: 'invalid', reason: 'not-regular-file' });
+  rmSync(join(dir, PROFILE_ENTERPRISE_CONFIG_FILE), { recursive: true });
+  writeFileSync(join(dir, PROFILE_ENTERPRISE_CONFIG_FILE), enterpriseFile());
+  const read = readEnterpriseNamespaces(dir);
+  assert.equal(read.status, 'ok');
+  assert.deepEqual(read.namespaces, NAMESPACES);
+  assert.equal(Object.isFrozen(read.namespaces) && Object.isFrozen(read.namespaces.iam.scopes), true);
+  assert.equal(Object.hasOwn(read.namespaces, 'install'), false);
 });
 
 test('base admission: when the gate refuses, nothing is published', (t) => {

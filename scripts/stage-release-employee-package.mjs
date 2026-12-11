@@ -2,7 +2,9 @@
 /**
  * Stage the exact employee ZIP built by this release run for a desktop lane.
  * The archive comes from the draft and must match the build's SHA-256
- * before the archive reader sees any bytes.
+ * before the archive reader sees any bytes. What it prints is the Release ID,
+ * the employee ZIP's asset ID, and whether the package carries the Xiaoyuan
+ * plugin: nothing that could hold a configuration value.
  */
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -85,6 +87,7 @@ function requireManifest(members, tag) {
   }
   if (manifest?.schema !== EMPLOYEE_PACKAGE_SCHEMA) fail('PACKAGE_INCOMPLETE', 'the employee manifest has an unexpected schema');
   if (manifest.tag !== tag) fail('PACKAGE_TAG_MISMATCH', 'the employee manifest does not match the requested tag');
+  return manifest;
 }
 
 export async function stageReleaseEmployeePackage(input) {
@@ -98,7 +101,7 @@ export async function stageReleaseEmployeePackage(input) {
     fail('SOURCE_ASSET_INVALID', 'the draft or employee ZIP has no usable ID');
   }
   const members = packageEntries(archive);
-  requireManifest(members, input.tag);
+  const manifest = requireManifest(members, input.tag);
 
   const parent = dirname(output);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -116,7 +119,10 @@ export async function stageReleaseEmployeePackage(input) {
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
-  return { releaseId: release.id, sourceAssetId: source.id };
+  // Whether the employee package carries the Xiaoyuan plugin: the Windows lane then has to
+  // fetch its Pulsar SDK before staging. A name from the manifest, never a configuration value.
+  const xiaoyuan = Array.isArray(manifest.packages) && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-plugin-xiaoyuan');
+  return { releaseId: release.id, sourceAssetId: source.id, xiaoyuan };
 }
 
 export async function runCli({ argv = process.argv.slice(2), env = process.env, stdout = process.stdout, fetchImpl, apiBase } = {}) {

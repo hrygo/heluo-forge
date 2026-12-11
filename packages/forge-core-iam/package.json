@@ -19,6 +19,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./model-gate": "./src/model-gate.mjs",
+    "./enterprise-config": "./src/enterprise-config-file.mjs",
     "./isolated-testing": "./src/isolated-testing.mjs"
   },
   "files": [

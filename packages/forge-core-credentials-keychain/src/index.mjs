@@ -2,9 +2,10 @@ import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { createDefaultBackend } from './backend-registry.mjs';
-import { createKeychainProvider, KeychainProviderError, namespacePrefixes } from './provider.mjs';
+import { createKeychainProvider, KeychainProviderError, namespacePrefixes, validateStorageRef } from './provider.mjs';
 import { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
 import { createIamClientSecretSource, matchesDeliveryClientSecret, readIamSession, storeIamClientSecret } from './iam-client-secret.mjs';
+import { assertCredentialValue } from './text.mjs';
 import { selectDefaultStoreDirectory } from './default-store-directory.mjs';
 import { activeCliPolicyDirectory, cliSessionForProfile, hasReadyCliIam, prepareCliBinding, withCliManagement } from './cli-binding.mjs';
 import { prepareCliStore } from './cli-store-binding.mjs';
@@ -233,6 +234,28 @@ export async function setIamClientSecret(scope, value, options) {
     return setManagedIamClientSecret(scope, value, options, options.cliManagement);
   }
   return writeIamClientSecret(scope, value, options);
+}
+
+/**
+ * Provision one reference of the built-in store: the administrator's command for a
+ * secret that a package delivers but does not embed (CORP-DSH-ARCH-009 §7.3), and
+ * the installer's step for a delivered secret that is not the IAM client's.
+ *
+ * `preserveIfUnchanged` leaves the stored value alone when it is already the one
+ * given, so reinstalling from the same package writes nothing.
+ *
+ * @returns {Promise<{ changed: boolean }>}
+ */
+export async function setCredential(ref, value, { directory, service, accountPrefix, preserveIfUnchanged = false } = {}) {
+  validateStorageRef(ref);
+  assertCredentialValue(value);
+  const { backend } = createDefaultBackend({ directory: storeDirectory(directory) });
+  try {
+    const provider = createKeychainProvider(backend, { service, accountPrefix });
+    if (preserveIfUnchanged && (await provider.resolve(ref))?.value === value) return { changed: false };
+    await provider.set(ref, value);
+    return { changed: true };
+  } finally { await backend.close(); }
 }
 
 /** The user-level launcher requires the guarded port, including during upgrades. */

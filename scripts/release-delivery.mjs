@@ -56,8 +56,12 @@ import {
   SUPPORTED_PLATFORMS,
   verifyDiscovery,
 } from './lib/private-bundle.mjs';
+import { credentialRefOf, deliveredSecretFileOf } from './lib/release-config.mjs';
 import { assertOutsideDirectory, sha256, zipDirectory } from './lib/release-support.mjs';
-import { CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA, encryptClientSecretEnvelope } from './init-enterprise-plugin.mjs';
+import {
+  CLIENT_SECRET_CIPHER, CLIENT_SECRET_ENCRYPTED_SCHEMA, encryptClientSecretEnvelope, encryptDeliverySecret,
+  IAM_SECRET_PLUGIN, SECRETS_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA, SECRETS_DIRECTORY,
+} from './init-enterprise-plugin.mjs';
 
 const INSTALLER_SCRIPT = 'init-enterprise-plugin.mjs';
 const CLI_HELPER = 'cli-registration.mjs';
@@ -458,6 +462,99 @@ ${withCliGuide ? EMPLOYEE_CLI_ROLLBACK : ''}
 - 不要把个人 Key、token 写入任何文件或发给他人。
 ${withCliGuide ? EMPLOYEE_CLI_GUIDE : ''}`;
 
+const DELIVERED_SECRET_PLUGIN = /^@heluo\/forge-[a-z][a-z0-9-]*$/u;
+const DELIVERED_SECRET_NAMESPACE = /^[a-z][A-Za-z0-9]*$/u;
+const DELIVERED_SECRET_FIELD = /^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*$/u;
+const DELIVERED_SECRET_MAX_BYTES = 16 * 1024;
+
+/**
+ * The secrets a delivery carries: each as the manifest entry it is listed under, its
+ * plaintext and the `<namespace>.<field>` name it is reported under. The IAM client secret
+ * comes from the configuration with its binding; `input.secrets` names every other one by
+ * owning plugin, namespace and field. A reference is `<namespace>_<field>` and a file
+ * `<namespace>-<field>.txt` (CORP-DSH-ARCH-009 §7.3). A problem is named by key, never by value.
+ */
+export function deliveredSecrets(config, input) {
+  const secrets = [];
+  if (config.secret !== undefined) {
+    secrets.push({
+      name: 'iam.clientSecret',
+      entry: {
+        plugin: IAM_SECRET_PLUGIN, namespace: 'iam', ref: config.iam.clientSecretRef, file: 'iam-client-secret.txt', cipher: CLIENT_SECRET_CIPHER,
+        binding: {
+          discoveryUrl: config.iam.discoveryUrl ?? null,
+          issuer: config.iam.issuer ?? null,
+          clientId: config.iam.clientId ?? null,
+          clientAuthMethod: config.iam.clientAuthMethod ?? null,
+          clientSecretRef: config.iam.clientSecretRef ?? null,
+          previousIssuers: Array.isArray(input.previousIssuers) ? input.previousIssuers : [],
+        },
+      },
+      plaintext: Buffer.from(config.secret.clientSecret, 'utf8'),
+    });
+  }
+  const delivered = input.secrets ?? [];
+  if (!Array.isArray(delivered)) fail('CONFIG_INVALID', 'secrets must be a list');
+  for (const item of delivered) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      fail('CONFIG_INVALID', 'a delivered secret must name its owning plugin, namespace and field');
+    }
+    const { plugin, namespace, field, value } = item;
+    const name = `${String(namespace)}.${String(field)}`;
+    if (!DELIVERED_SECRET_PLUGIN.test(plugin ?? '') || plugin === IAM_SECRET_PLUGIN
+      || !DELIVERED_SECRET_NAMESPACE.test(namespace ?? '') || !DELIVERED_SECRET_FIELD.test(field ?? '')) {
+      fail('CONFIG_INVALID', `a delivered secret must name its owning plugin, namespace and field (${name})`);
+    }
+    if (secrets.some((secret) => secret.name === name)) fail('CONFIG_INVALID', `secret ${name} is delivered twice`);
+    if (typeof value !== 'string' || value.length === 0) fail('CONFIG_INVALID', `secret ${name} is empty`);
+    // What the store refuses at install time is refused here, where it costs no build:
+    // a value that cannot make a lossless UTF-8 round trip would not be stored as given.
+    if (!value.isWellFormed()) fail('CONFIG_INVALID', `secret ${name} is not well-formed UTF-8 text`);
+    if (Buffer.byteLength(value, 'utf8') > DELIVERED_SECRET_MAX_BYTES) fail('CONFIG_INVALID', `secret ${name} is too large`);
+    secrets.push({
+      name,
+      entry: { plugin, namespace, ref: credentialRefOf(namespace, field), file: deliveredSecretFileOf(namespace, field), cipher: CLIENT_SECRET_CIPHER },
+      plaintext: Buffer.from(value, 'utf8'),
+    });
+  }
+  return secrets;
+}
+
+/**
+ * The build's own check: no plaintext secret is anywhere in what it is about to package —
+ * not in a configuration file, not in a patch, not inside a tarball. The encrypted delivery
+ * files hold ciphertext and are skipped; everything else is searched as it is, and a
+ * tarball again entry by entry.
+ */
+export function assertNoSecretValues({ content, secrets, listTarballEntries }) {
+  const values = secrets.map(({ name, plaintext }) => ({ name, bytes: plaintext }));
+  if (values.length === 0) return;
+  const contains = (bytes, value) => bytes.includes(value.bytes);
+  const walk = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        walk(path);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const relativePath = relative(content, path).split(sep).join('/');
+      if (relativePath.startsWith(`${SECRETS_DIRECTORY}/`)) continue;
+      const bytes = readFileSync(path);
+      for (const value of values) {
+        if (contains(bytes, value)) fail('SECRET_EXPOSED', `the value of ${value.name} appears in ${relativePath}`);
+      }
+      if (!relativePath.endsWith('.tgz')) continue;
+      for (const { path: inner, content: body } of listTarballEntries(path)) {
+        for (const value of values) {
+          if (contains(body, value)) fail('SECRET_EXPOSED', `the value of ${value.name} appears inside ${relativePath} (${inner})`);
+        }
+      }
+    }
+  };
+  walk(content);
+}
+
 /** 统一员工包有平台启动器，单独的私版插件交付继续使用 profile 内入口。 */
 const EMPLOYEE_CLI_GUIDE = `
 ## 查询登录状态
@@ -476,44 +573,56 @@ const EMPLOYEE_CLI_GUIDE = `
 修复需要重新确认绑定时，重启所选产品。
 `;
 
-/** 内嵌客户端密钥时追加到安装说明末尾的章节（未内嵌时整篇不含此段）。 */
-const EMBEDDED_SECRET_NOTE = `
+/**
+ * 员工包里不属于 IAM 客户端密钥的各条密钥（CORP-DSH-ARCH-009 §7.3）：去向与清理。
+ * 安装说明在两种情况下写到它们：IAM 客户端密钥也在包里，或只有它们在包里。
+ */
+function deliveredSecretsNote(subject) {
+  return `${subject}在 ${SECRETS_DIRECTORY}/ 下，各占一个加密文件。安装脚本把它们逐个写进本机凭据库，成功后删除对应文件；任何一条失败都保留文件并以 SECRET_PROVISION_FAILED 结束。`;
+}
+
+/**
+ * 内嵌客户端密钥时追加到安装说明末尾的章节（未内嵌时整篇不含此段）。
+ * `manifest` 是员工包的密钥清单形态；`others` 说包里是否还有别的密钥。
+ */
+function embeddedSecretNote({ manifest, others }) {
+  const file = manifest ? `${SECRETS_DIRECTORY}/iam-client-secret.txt` : 'enterprise-plugin/iam-client-secret.txt';
+  const binding = manifest ? `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}（密钥清单）` : 'client-secret.json';
+  const more = manifest && others ? `\n\n${deliveredSecretsNote('本包的其余密钥也')}` : '';
+  const removed = manifest ? '已删除的密钥文件' : '该文件';
+  return `
 
 ## 关于本包内嵌的 IAM 客户端密钥
 
-本交付包携带企业 IAM 客户端的密钥（enterprise-plugin/iam-client-secret.txt，权限 0600），
-安装脚本会在插件装好之后：
+本交付包携带企业 IAM 客户端的密钥（${file}，权限 0600，加密），安装脚本会在插件装好之后：
 
 1. 读取企业 IAM 的 Discovery 文档，取其中声明的 issuer（不用包内写死的第二个 issuer）；
 2. 执行 client-secret set，把密钥写进本机 Host 凭据库，绑定 issuer / clientId / 认证方式 / 引用名；
-3. 成功后删除 enterprise-plugin/iam-client-secret.txt，失败则保留文件并以
+3. 成功后删除 ${file}，失败则保留文件并以
    IAM_CLIENT_SECRET_PROVISION_FAILED 结束，不会留下“装好了但登录不了”的假成功。
 
-因此员工不需要执行任何与密钥有关的命令。看到 \`IAM 客户端密钥：已写入本机凭据库\` 即可。
+因此员工不需要执行任何与密钥有关的命令。看到 \`IAM 客户端密钥：已写入本机凭据库\` 即可。${more}
 
 ### 换过 IAM 环境时
 
 凭据库要求同一引用（ref）的 issuer / clientId / 认证方式逐字一致。机器上装过旧交付、
 已经预置过旧 issuer 时，set 会被拒绝（退出码 4，底层 IAM_CLIENT_SECRET_BINDING_MISMATCH）。
-本包在 client-secret.json 里带了 previousIssuers（制包时用 --previous-issuer 写入的历史
+本包在 ${binding}里带了 previousIssuers（制包时用 --previous-issuer 写入的历史
 issuer），安装脚本会自动逐个尝试 client-secret replace 把绑定更正到本次 issuer，并打印
 \`原先绑定 … 已更正为 …\`；候选都不匹配时才报 IAM_CLIENT_SECRET_BINDING_CONFLICT，
 并给出可手工执行的 replace 命令。
 
-失败时按提示在失败的那台机器上重跑启动器即可（文件仍在，会重新预置）；也可以手工执行：
+失败时按提示在失败的那台机器上重跑启动器即可（文件仍在，会重新预置）。密钥文件是加密的，
+只有安装脚本能解密；不要把文件内容直接交给别的命令写入。
 
-\`\`\`sh
-node "$DSH_HOME/profiles/web/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs" \
-  client-secret set --issuer <Discovery 文档里的 issuer> --client-id <本包 clientId> \
-  --method client_secret_post --ref <本包 clientSecretRef> < enterprise-plugin/iam-client-secret.txt
-\`\`\`
-
-预置完成后 \`shasum -a 256 -c SHA256SUMS\` 会因该文件已删除而报一行失败，这是预期的；
+预置完成后 \`shasum -a 256 -c SHA256SUMS\` 会因${removed}报失败，这是预期的；
 其余文件必须全部 OK。
 
-安全边界：这是管理员选择的内网交付方式——密钥在交付目录里是明文。分发、拷贝、终端日志与
-备份都应把它当作密钥对待；本机凭据库同样无法阻止同账号进程读取（见凭据存储说明）。
+安全边界：密钥在交付目录里是加密的，解密所需的密钥材料随安装脚本一起分发，所以它防的是
+包被解包或转发后的直接读取，不是对持包人的保密。分发、拷贝、终端日志与备份仍应把它当作
+密钥对待；本机凭据库同样无法阻止同账号进程读取（见凭据存储说明）。
 `;
+}
 
 function launcherFiles() {
   return Object.entries(LAUNCHERS).map(([name, body]) => ({ name, body }));
@@ -525,7 +634,12 @@ function launcherFiles() {
  * @param {{publicPath: string, publicSha256: string, configPath?: string,
  *   config?: ReturnType<typeof import('./lib/private-bundle.mjs').buildConfig>, version: string,
  *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string, withCliGuide?: boolean,
+ *   iamConfigCarrier?: 'patch' | 'unified-file', secretsCarrier?: 'binding-file' | 'manifest',
+ *   secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>,
  *   warn?: (message: string) => void}} input
+ *   `secretsCarrier` is where the IAM client secret's binding travels: `binding-file` (the
+ *   standalone maker) or `manifest` (the employee build, CORP-DSH-ARCH-009 §7.3). `secrets`
+ *   are the secrets other than the IAM client's; they travel only with `manifest`.
  *   `zipCommand` 仅供测试注入（默认当前平台的原生归档器，POSIX 为 `zip`）：打包失败必须什么也不发布。
  *   `warn` 仅供测试注入（默认写 stderr）：清理时跳过别人的产物必须告警，不能静默。
  */
@@ -548,6 +662,22 @@ export function buildDelivery(input) {
     allowSecret: input.embedClientSecret === true,
   });
   const nacosRelease = preflightNacosRelease(readBundleEntries(publicPath, { withContent: true }), config);
+  // 密钥在打包时加密写入交付目录、不进 tgz（插件拒收内联密钥）：安装器装完后在内存中
+  // 解密并写入目标机凭据库，然后按交付形态清理或保留。
+  // 员工构建写密钥清单：`secrets/` 下每个密钥一个加密文件，清单逐条列出，IAM 客户端
+  // 密钥的绑定字段也在清单里。独立制包器沿用 tarball 旁的绑定文件（#901）。
+  // 演练也走这段校验：演练通过而正式打包才被拒，说明预览没有说出全部条件。
+  const secretsCarrier = input.secretsCarrier ?? 'binding-file';
+  if (!['binding-file', 'manifest'].includes(secretsCarrier)) fail('CONFIG_INVALID', `unknown secrets carrier "${String(secretsCarrier)}"`);
+  if (secretsCarrier !== 'manifest' && (input.secrets ?? []).length > 0) {
+    fail('CONFIG_INVALID', 'secrets other than the IAM client secret travel only in the secrets manifest');
+  }
+  const secrets = deliveredSecrets(config, input);
+  // `secretEmbedded` and `deliveredSecrets` say what the package carries, by name.
+  // (The sidecar's own `config.embeddedSecrets` is another list: the secrets inlined
+  // in the tarball, which only the Nacos insert ever had.)
+  const secretEmbedded = secrets.length > 0;
+  const delivered = secrets.map(({ name }) => name);
   const digest = planDigest({
     publicSha256: publicInfo.sha256,
     version: input.version,
@@ -625,16 +755,30 @@ export function buildDelivery(input) {
       output: pluginDir,
       repoRoot: toolRoot,
       ...(input.requireVersionChange === undefined ? {} : { requireVersionChange: input.requireVersionChange }),
+      ...(input.iamConfigCarrier === undefined ? {} : { iamConfigCarrier: input.iamConfigCarrier }),
     });
     const verified = verifyBundle(made.tarball, { manifestPath: join(pluginDir, 'bundle-manifest.json') });
     if (!verified.ok) {
       fail('VERIFY_FAILED', `private artifact failed verification:\n- ${verified.errors.join('\n- ')}`);
     }
 
-    // 客户端密钥在打包时加密写入交付目录、不进 tgz（插件拒收内联密钥）：安装器装完后
-    // 在内存中解密并用 Discovery 的 issuer 写入目标机凭据库，然后按交付形态清理或保留。
     let clientSecretFile = null;
-    if (config.secret !== undefined) {
+    if (secretsCarrier === 'manifest' && secretEmbedded) {
+      const directory = join(content, SECRETS_DIRECTORY);
+      mkdirSync(directory, { recursive: true });
+      const manifest = { schema: SECRETS_DELIVERY_SCHEMA, secrets: [] };
+      for (const { entry, plaintext } of secrets) {
+        const sealed = encryptDeliverySecret(plaintext, entry);
+        const path = join(directory, entry.file);
+        writeFileSync(path, sealed, { mode: 0o600 });
+        chmodSync(path, 0o600);
+        manifest.secrets.push({ ...entry, sha256: sha256(sealed), bytes: sealed.length });
+      }
+      // 清单只有引用名、文件名、摘要与绑定信息，没有密钥：它是普通的包内文件，与统一
+      // 配置文件一样，让运行安装器的账号之外的账号也读得到。
+      writeFileSync(join(directory, SECRETS_DELIVERY_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
+      clientSecretFile = config.secret === undefined ? null : secrets.find(({ entry }) => entry.plugin === IAM_SECRET_PLUGIN).entry.file;
+    } else if (config.secret !== undefined) {
       clientSecretFile = 'iam-client-secret.txt';
       const binding = {
         schema: CLIENT_SECRET_ENCRYPTED_SCHEMA,
@@ -680,7 +824,9 @@ export function buildDelivery(input) {
     const branding = writeBrandingAssets(content, toolRoot, input.version);
     let guide = employeeGuide(input.withCliGuide === true);
     if (clientSecretFile !== null) {
-      guide = `${guide.replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${EMBEDDED_SECRET_NOTE}`;
+      guide = `${guide.replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${embeddedSecretNote({ manifest: secretsCarrier === 'manifest', others: secrets.length > 1 })}`;
+    } else if (secretEmbedded) {
+      guide = `${guide}\n\n## 关于本包内嵌的密钥\n\n${deliveredSecretsNote('本包的密钥')}员工不需要执行任何与密钥有关的命令。\n`;
     }
     writeFileSync(join(content, 'INSTALL.md'), guide);
 
@@ -736,6 +882,8 @@ export function buildDelivery(input) {
       privateVersion: made.version,
       configKeys: made.configKeys,
       clientSecretEmbedded: made.clientSecretEmbedded,
+      secretEmbedded,
+      deliveredSecrets: delivered,
       verified: verified.ok,
       branding,
     };

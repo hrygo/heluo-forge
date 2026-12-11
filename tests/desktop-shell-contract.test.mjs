@@ -14,10 +14,13 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA as BUILT_SCHEMA, buildEmployeePackage } from '../scripts/build-employee-package.mjs';
-import { CAPABILITIES, ENTRY_PACKAGE, parseArgs as installerArgs, isSupportedProfileName, provisionClientSecret, readPrivateRelease, repairCli, resolveDshLaunch, runInit } from '../scripts/init-enterprise-plugin.mjs';
+import {
+  CAPABILITIES, ENTRY_PACKAGE, parseArgs as installerArgs, isSupportedProfileName, provisionClientSecret, readPrivateRelease, readSecretsDelivery,
+  repairCli, resolveDshLaunch, runInit,
+  SECRETS_DELIVERY_FILE as INSTALLER_DELIVERY_FILE, SECRETS_DELIVERY_SCHEMA as INSTALLER_DELIVERY_SCHEMA, SECRETS_DIRECTORY as INSTALLER_SECRETS_DIRECTORY,
+} from '../scripts/init-enterprise-plugin.mjs';
 import { EMBEDDED_ENTRY } from '../services/forge-desktop/src/embedded-cli.mjs';
 import {
-  CLIENT_SECRET_PATH,
   EMPLOYEE_PACKAGE_SCHEMA as SHELL_SCHEMA,
   firstRunNeeded,
   identifyEmployeePackage,
@@ -25,6 +28,9 @@ import {
   inspectEmployeePackage,
   INSTALLER_PATH,
   manifestDigestOf,
+  SECRETS_DELIVERY_FILE as SHELL_DELIVERY_FILE,
+  SECRETS_DELIVERY_SCHEMA as SHELL_DELIVERY_SCHEMA,
+  SECRETS_DIRECTORY as SHELL_SECRETS_DIRECTORY,
   writeFirstRunMarker,
 } from '../services/forge-desktop/src/first-run.mjs';
 import { readDiagnosisTarget } from '../services/forge-desktop/src/diagnostic.mjs';
@@ -32,9 +38,12 @@ import { embeddedExec, embeddedScriptExec } from '../services/forge-desktop/src/
 import { fakeCliLaunchers, fakePublicBuilder, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 
 const TAG = 'v1.2.3';
+const IAM_SECRET_PLUGIN = '@heluo/forge-core-iam';
+/** A secret of an extension other than IAM, as the build receives it. */
+const PULSAR_SECRET = Object.freeze({ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field: 'dev.pulsarToken', value: 'synthetic-pulsar-token-5c8e-2d1f' });
 
 /** An employee package exactly as the unified build writes it. */
-function builtPackage(t, { withEngineering = false } = {}) {
+function builtPackage(t, { withEngineering = false, secrets = [] } = {}) {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-contract-out-');
   return buildEmployeePackage({
@@ -43,9 +52,17 @@ function builtPackage(t, { withEngineering = false } = {}) {
     output: join(out, 'heluo-forge-employee-1.2.3-assets'),
     env: VALUES,
     withEngineering,
+    secrets,
     buildPublicReleaseImpl: fakePublicBuilder({ commit }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
+}
+
+/** The encrypted files of the secrets a built package delivers, read as the installer reads them. */
+function deliveredSecretFiles(output) {
+  const delivery = readSecretsDelivery(output);
+  assert.notEqual(delivery?.entries, undefined, 'the package carries a trusted secrets manifest');
+  return delivery.entries.map(({ plugin, ref, path }) => ({ plugin, ref, path }));
 }
 
 /**
@@ -67,6 +84,16 @@ test('the shell and the build name the package and its installer the same way', 
   assert.equal(typeof runInit, 'function');
 });
 
+test('the shell names the package\'s secrets manifest, its directory and its schema as the build writes them', () => {
+  // The shell ships inside the application and cannot import the build's scripts,
+  // so it declares these names once more; this is where the two declarations meet.
+  assert.equal(SHELL_SECRETS_DIRECTORY, INSTALLER_SECRETS_DIRECTORY);
+  assert.equal(SHELL_DELIVERY_FILE, INSTALLER_DELIVERY_FILE);
+  assert.equal(SHELL_DELIVERY_SCHEMA, INSTALLER_DELIVERY_SCHEMA);
+  // What the build writes under these names is what each side reads back: the
+  // installer's reader and the shell's inspection agree on the same package above.
+});
+
 test('the shell accepts the finished employee package and matches its first-run marker', (t) => {
   for (const withEngineering of [false, true]) {
     const built = builtPackage(t, { withEngineering });
@@ -79,16 +106,25 @@ test('the shell accepts the finished employee package and matches its first-run 
     assert.deepEqual(readFileSync(inspected.installerPath), readFileSync(join(TOOL_ROOT, 'scripts', 'init-enterprise-plugin.mjs')));
     assert.equal(inspected.pluginDirectory, join(built.output, 'enterprise-plugin'));
 
-    // The secret file sits where the shell expects it, by the name the build gives it.
-    assert.equal(existsSync(join(built.output, CLIENT_SECRET_PATH)), true);
+    // The secrets sit where the package's manifest says, each in one encrypted
+    // file, and the shell has verified the manifest against the digest list.
+    const [iam] = deliveredSecretFiles(built.output);
+    assert.equal(iam.plugin, IAM_SECRET_PLUGIN);
+    assert.equal(iam.ref, VALUES.HELUO_IAM_CLIENT_SECRET_REF);
+    assert.equal(iam.path, join(built.output, SHELL_SECRETS_DIRECTORY, 'iam-client-secret.txt'));
+    assert.deepEqual(inspected.secretFiles, [`${SHELL_SECRETS_DIRECTORY}/iam-client-secret.txt`]);
+    assert.equal(typeof inspected.secretDeliveryDigest, 'string');
 
-    // The installer removes the client secret file once the secret is in the
-    // credential store, and treats its absence as done. The shell lets that
-    // one listed file go for the same reason: a first run that completed but
-    // was not recorded can then be run again, instead of blocking every start.
+    // The installer removes each secret file once its secret is in the
+    // credential store, and treats its absence as done. The shell lets the
+    // files the manifest names go for the same reason: a first run that
+    // completed but was not recorded can then be run again, instead of
+    // blocking every start. The delivery keeps its identity.
     const markerPath = join(temp(t, 'forge-contract-state-'), 'first-run.json');
-    rmSync(join(built.output, CLIENT_SECRET_PATH));
-    assert.equal(inspectEmployeePackage(built.output).ok, true);
+    rmSync(iam.path);
+    const consumed = inspectEmployeePackage(built.output);
+    assert.equal(consumed.ok, true, consumed.problems?.join('\n'));
+    assert.equal(consumed.secretDeliveryDigest, inspected.secretDeliveryDigest);
     assert.equal(manifestDigestOf(built.output), inspected.manifestDigest);
     // What the shell identifies as the package is what it just verified.
     assert.deepEqual(identifyEmployeePackage({ candidates: [built.output] }), { directory: built.output, manifestDigest: inspected.manifestDigest });
@@ -199,9 +235,9 @@ const STORE_MISMATCH = [
 test("the shell's first run gets past a profile that another pnpm linked: it has told the installer it owns the profile", async (t) => {
   const built = builtPackage(t);
   const inspected = inspectEmployeePackage(built.output);
-  // No IAM in this test: without the secret file the installer skips provisioning,
-  // the way it does on a second run after a successful one.
-  rmSync(join(built.output, CLIENT_SECRET_PATH));
+  // No secret in this test: without the secret file the installer skips
+  // provisioning, the way it does on a second run after a successful one.
+  for (const { path } of deliveredSecretFiles(built.output)) rmSync(path);
   const { home, electron } = electronStandIn(t, 'forge-contract-foreign-');
   const dshHome = join(home, 'dsh-home');
   const profile = shellProfile();
@@ -280,7 +316,7 @@ test('every installer capability has a matching argument or desktop entry point'
 test('a store the shell has named is compared before any package operation: the mismatch is healed up front, not reacted to', async (t) => {
   const built = builtPackage(t);
   const inspected = inspectEmployeePackage(built.output);
-  rmSync(join(built.output, CLIENT_SECRET_PATH));
+  for (const { path } of deliveredSecretFiles(built.output)) rmSync(path);
   const { home, electron } = electronStandIn(t, 'forge-contract-preflight-');
   const dshHome = join(home, 'dsh-home');
   const profile = shellProfile();
@@ -353,11 +389,22 @@ test('a verified installer failure reports the configured Discovery target to th
   });
 });
 
+/** A stand-in of the plugin's own CLI: it writes down what reached it, on its command line and on stdin. */
+function witnessingCli(t, home, cli) {
+  mkdirSync(dirname(cli), { recursive: true });
+  const witnessed = join(home, 'witness.json');
+  process.env.FORGE_WITNESS = witnessed;
+  t.after(() => { delete process.env.FORGE_WITNESS; });
+  writeFileSync(cli, "import { appendFileSync } from 'node:fs';\nlet stdin = '';\nprocess.stdin.setEncoding('utf8');\nprocess.stdin.on('data', (chunk) => { stdin += chunk; });\nprocess.stdin.on('end', () => { appendFileSync(process.env.FORGE_WITNESS, JSON.stringify({ argv: process.argv.slice(1), stdin, store: process.env.HELUO_FORGE_STORE_DIRECTORY }) + '\\n'); });\n");
+  return witnessed;
+}
+
 test('the provisioning command the shell hands the plugin CLI is that CLI itself, not a dsh command line', async (t) => {
   const built = builtPackage(t);
   const inspected = inspectEmployeePackage(built.output);
   const release = readPrivateRelease(inspected.pluginDirectory);
   assert.notEqual(release.secret, null, 'the package the build produces carries an embedded secret');
+  assert.deepEqual(release.credentials, [], 'and no secret of another extension');
   const secretPath = release.secret.path;
   const secretBytes = release.secret.bytes;
 
@@ -365,12 +412,8 @@ test('the provisioning command the shell hands the plugin CLI is that CLI itself
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const profileDir = join(home, 'profiles', 'web');
   const cli = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
-  mkdirSync(dirname(cli), { recursive: true });
-  // A stand-in of the plugin's own CLI: it writes down what reached it, on its command line and on stdin.
-  const witnessed = join(home, 'witness.json');
-  process.env.FORGE_WITNESS = witnessed;
-  t.after(() => { delete process.env.FORGE_WITNESS; });
-  writeFileSync(cli, "import { appendFileSync } from 'node:fs';\nlet stdin = '';\nprocess.stdin.setEncoding('utf8');\nprocess.stdin.on('data', (chunk) => { stdin += chunk; });\nprocess.stdin.on('end', () => { appendFileSync(process.env.FORGE_WITNESS, JSON.stringify({ argv: process.argv.slice(1), stdin }) + '\\n'); });\n");
+  const witnessed = witnessingCli(t, home, cli);
+  const store = join(home, 'store');
 
   const status = await provisionClientSecret({
     scriptExec: embeddedScriptExec({ command: process.execPath, profileDir, env: {} }),
@@ -378,11 +421,12 @@ test('the provisioning command the shell hands the plugin CLI is that CLI itself
     release,
     lines: [],
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ issuer: 'http://127.0.0.1:18931', token_endpoint_auth_methods_supported: ['client_secret_post'] }) }),
-    storeDirectory: join(home, 'store'),
+    storeDirectory: store,
   });
 
   assert.equal(status.status, 'provisioned');
-  assert.equal(existsSync(secretPath), false, 'provisioned: the plaintext secret file is removed');
+  assert.equal(Object.hasOwn(status, 'secrets'), false, 'a package with the IAM client secret alone concludes as it always did');
+  assert.equal(existsSync(secretPath), false, 'provisioned: the secret file is removed');
   const witness = JSON.parse(readFileSync(witnessed, 'utf8'));
   // The plugin's CLI saw itself first: no dsh entry, no profile name in front of it.
   assert.equal(witness.argv[0], cli);
@@ -392,4 +436,85 @@ test('the provisioning command the shell hands the plugin CLI is that CLI itself
   assert.equal(witness.argv[witness.argv.indexOf('--ref') + 1], release.secret.binding.clientSecretRef);
   // The secret reached the CLI as it was shipped, on stdin, byte for byte.
   assert.equal(witness.stdin, secretBytes.toString());
+  assert.equal(witness.store, store);
+});
+
+test('a secret of another extension reaches the plugin CLI by its reference, after the IAM client secret, through the same executor', async (t) => {
+  const built = builtPackage(t, { secrets: [PULSAR_SECRET] });
+  const inspected = inspectEmployeePackage(built.output);
+  assert.equal(inspected.ok, true, inspected.problems?.join('\n'));
+  assert.deepEqual(inspected.secretFiles, [`${SHELL_SECRETS_DIRECTORY}/iam-client-secret.txt`, `${SHELL_SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`]);
+  assert.deepEqual(inspected.manifest.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken']);
+  const release = readPrivateRelease(inspected.pluginDirectory);
+  assert.notEqual(release.secret, null);
+  assert.deepEqual(release.credentials.map(({ ref }) => ref), ['xiaoyuan_dev_pulsar_token']);
+  const files = [...deliveredSecretFiles(built.output).map(({ path }) => path)];
+
+  const home = mkdtempSync(join(tmpdir(), 'forge-contract-secrets-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const profileDir = join(home, 'profiles', 'web');
+  const cli = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
+  const witnessed = witnessingCli(t, home, cli);
+  const lines = [];
+  const store = join(home, 'store');
+
+  const status = await provisionClientSecret({
+    scriptExec: embeddedScriptExec({ command: process.execPath, profileDir, env: {} }),
+    profile: { dir: profileDir },
+    release,
+    lines,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ issuer: 'http://127.0.0.1:18931', token_endpoint_auth_methods_supported: ['client_secret_post'] }) }),
+    storeDirectory: store,
+  });
+
+  assert.equal(status.status, 'provisioned');
+  assert.deepEqual(status.secrets, [
+    { ref: release.secret.binding.clientSecretRef, status: 'provisioned' },
+    { ref: 'xiaoyuan_dev_pulsar_token', status: 'provisioned' },
+  ]);
+  // Two commands through the one executor, in the one order: the IAM client
+  // secret first, then every other secret by its reference.
+  const witnesses = readFileSync(witnessed, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(witnesses.map(({ argv }) => [argv[0], ...argv.slice(1, 3), argv[argv.indexOf('--ref') + 1]]), [
+    [cli, 'client-secret', 'set', release.secret.binding.clientSecretRef],
+    [cli, 'credential', 'set', 'xiaoyuan_dev_pulsar_token'],
+  ]);
+  assert.ok(witnesses[1].argv.includes('--if-unchanged'));
+  assert.deepEqual(witnesses.map(({ stdin }) => stdin), [VALUES.HELUO_IAM_CLIENT_SECRET, PULSAR_SECRET.value]);
+  // One credential store for both, the one the caller named.
+  assert.deepEqual([...new Set(witnesses.map(({ store: at }) => at))], [store]);
+  assert.equal(files.some(existsSync), false, 'the file of every stored secret is removed');
+  assert.ok(lines.includes(`密钥「xiaoyuan_dev_pulsar_token」：已写入本机凭据库，交付目录内密钥文件已删除`), lines.join('\n'));
+
+  // The shell lets the consumed files go and still identifies the delivery; the installer's reader reports both as consumed.
+  const consumed = inspectEmployeePackage(built.output);
+  assert.equal(consumed.ok, true, consumed.problems?.join('\n'));
+  assert.equal(consumed.secretDeliveryDigest, inspected.secretDeliveryDigest);
+  assert.deepEqual(readSecretsDelivery(built.output).entries.map(({ path }) => path), [null, null]);
+});
+
+test('the shell refuses a secrets directory that is not what its manifest says', (t) => {
+  const problemOf = (mutate) => {
+    const built = builtPackage(t, { secrets: [PULSAR_SECRET] });
+    mutate(built.output);
+    const inspected = inspectEmployeePackage(built.output);
+    assert.equal(inspected.ok, false, 'the package was accepted');
+    return inspected.problems.join('\n');
+  };
+  // A file under `secrets/` that the manifest does not name.
+  assert.match(problemOf((output) => writeFileSync(join(output, SHELL_SECRETS_DIRECTORY, 'extra.txt'), 'smuggled')), /secrets\/extra\.txt is not named by secrets\/secrets-delivery\.json/u);
+  // A secret file altered after the digest list was made.
+  assert.match(problemOf((output) => writeFileSync(join(output, SHELL_SECRETS_DIRECTORY, 'xiaoyuan-dev-pulsar-token.txt'), 'tampered')), /secrets\/xiaoyuan-dev-pulsar-token\.txt does not match its digest/u);
+  // The manifest itself altered.
+  assert.match(problemOf((output) => writeFileSync(join(output, SHELL_SECRETS_DIRECTORY, SHELL_DELIVERY_FILE), '{}\n')), /secrets\/secrets-delivery\.json does not match its digest/u);
+  // The manifest not covered by the digest list.
+  const uncovered = builtPackage(t, { secrets: [PULSAR_SECRET] });
+  const sums = join(uncovered.output, 'SHA256SUMS');
+  writeFileSync(sums, `${readFileSync(sums, 'utf8').trimEnd().split('\n').filter((line) => !line.endsWith(`  ${SHELL_SECRETS_DIRECTORY}/${SHELL_DELIVERY_FILE}`)).join('\n')}\n`);
+  assert.match(inspectEmployeePackage(uncovered.output).problems.join('\n'), /secrets\/secrets-delivery\.json is not covered by SHA256SUMS/u);
+  // A secret file named by the manifest but missing from the digest list.
+  const unlisted = builtPackage(t, { secrets: [PULSAR_SECRET] });
+  const unlistedSums = join(unlisted.output, 'SHA256SUMS');
+  writeFileSync(unlistedSums, `${readFileSync(unlistedSums, 'utf8').trimEnd().split('\n').filter((line) => !line.endsWith(`  ${SHELL_SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`)).join('\n')}\n`);
+  assert.match(inspectEmployeePackage(unlisted.output).problems.join('\n'), /secrets\/xiaoyuan-dev-pulsar-token\.txt is not covered by SHA256SUMS/u);
 });
