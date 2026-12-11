@@ -25,6 +25,8 @@ export async function startMockOidc({
   clientId = 'dsh-desktop',
   subject = 'E1001',
   accessTtl = 3600,
+  accessTokenFormat = 'opaque',
+  accessAudience = clientId,
   clientAuthMethod = 'none',
   clientSecret,
   allowPublicCodeExchange = false,
@@ -37,11 +39,14 @@ export async function startMockOidc({
   host = '127.0.0.1',
   port = 0,
 } = {}) {
+  if (!['opaque', 'jwt'].includes(accessTokenFormat)) throw new Error('Unsupported mock access token format');
+  if (!Number.isInteger(accessTtl) || accessTtl < 1) throw new Error('Mock access token TTL must be a positive integer');
+  if (typeof accessAudience !== 'string' || !accessAudience.trim()) throw new Error('Mock access token audience is required');
   // Mutable at runtime so a test can flip a fault between two worker runs.
   const control = { refreshDelayMs, dropRefreshResponse, revokeAccessMode: 'ok', revokeAccessDelayMs: 0, userInfoMode: 'ok' };
   let lastUserInfo = null;
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'test-key-1', use: 'sig', alg: 'RS256' };
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: accessTokenFormat === 'jwt' ? `test-${randomUUID()}` : 'test-key-1', use: 'sig', alg: 'RS256' };
   const codes = new Map();
   const refreshTokens = new Map();
   const revoked = new Set();
@@ -134,7 +139,7 @@ export async function startMockOidc({
             return json(res, 400, { error: 'invalid_grant' });
           }
           codes.delete(form.get('code'));
-          const access = `access-${++accessCounter}`;
+          const access = issueAccessToken();
           const refresh = `refresh-${randomUUID()}`;
           refreshTokens.set(refresh, { subject });
           accessTokens.set(access, { subject });
@@ -159,8 +164,10 @@ export async function startMockOidc({
             res.destroy();
             return undefined;
           }
+          const access = issueAccessToken();
+          accessTokens.set(access, { subject });
           return json(res, 200, {
-            access_token: `access-${++accessCounter}`,
+            access_token: access,
             token_type: 'Bearer',
             expires_in: accessTtl,
             refresh_token: refresh,
@@ -209,23 +216,37 @@ export async function startMockOidc({
     }
   });
 
-  await new Promise((resolve) => server.listen(port, host, resolve));
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, resolve);
+  });
   const address = server.address();
   issuer = `http://${host}:${address.port}`;
 
+  function issueAccessToken() {
+    accessCounter += 1;
+    if (accessTokenFormat === 'opaque') return `access-${accessCounter}`;
+    const now = Math.floor(Date.now() / 1000);
+    return signJwt({ iss: issuer, sub: subject, aud: accessAudience, iat: now, exp: now + accessTtl, jti: randomUUID() }, 'at+jwt');
+  }
+
+  function signJwt(claims, type = 'JWT') {
+    const header = Buffer.from(JSON.stringify({ alg: 'RS256', kid: jwk.kid, typ: type })).toString('base64url');
+    const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
+    const signature = sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey).toString('base64url');
+    return `${header}.${payload}.${signature}`;
+  }
+
   function signIdToken({ nonce, subject: sub = subject }) {
     const now = Math.floor(Date.now() / 1000);
-    const header = Buffer.from(JSON.stringify({ alg: 'RS256', kid: jwk.kid, typ: 'JWT' })).toString('base64url');
-    const payload = Buffer.from(JSON.stringify({
+    return signJwt({
       iss: issuer,
       sub,
       aud: clientId,
       exp: now + 300,
       iat: now,
       ...(nonce ? { nonce } : {}),
-    })).toString('base64url');
-    const signature = sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey).toString('base64url');
-    return `${header}.${payload}.${signature}`;
+    });
   }
 
   return {

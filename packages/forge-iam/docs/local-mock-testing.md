@@ -23,6 +23,14 @@
 | `IAM_UAT_CALLBACK_PORT` | `0` | 登录回调端口；`0` 表示系统分配，固定端口须为 1024–65535 |
 | `IAM_UAT_GATEWAY` | `http://127.0.0.1:8317/v1` | 预填网关地址；仅支持 `127.0.0.1` 上以 `/v1` 结尾的 HTTP 地址 |
 
+## 与 JWT 验签型下游联调
+
+源码测试服务 `test/support/mock-oidc.mjs` 的 `startMockOidc()` 默认保留不透明 access token；设置 `accessTokenFormat: 'jwt'` 时，授权码和刷新流程均签发 RS256 JWT access token，公钥经 `/jwks` 发布。`accessAudience` 默认等于 `clientId`，可显式指定下游预期值；JWT 包含 `iss`、`sub`、`aud`、`iat`、`exp` 与唯一 `jti`，有效期由 `accessTtl` 控制。ID token 保持独立用途，不替代换票请求中的 access token。
+
+JWT 模式每次启动使用独立密钥与 `kid`；下游须配置受信 issuer、预期 audience 和可访问的 JWKS 地址。源码服务默认只监听回环地址，跨机测试可通过回环 SSH 转发访问公钥，不将模拟签发服务暴露到共享网络。下游员工映射及资源权限需要单独配置；测试身份不复用管理员身份。此模式仅覆盖合成 IAM 与下游的集成，不证明企业 IAM 兼容，也不提供企业撤销或禁用实时同步。
+
+回归入口为 `node --test packages/forge-iam/test/mock-oidc-access-token.test.mjs`，覆盖默认不透明 token、JWT 签名与篡改拒绝、公开 JWKS 不含私钥、刷新及密钥轮换。
+
 ## 启动
 
 在仓库根目录打开终端，执行以下命令并保持终端运行。脚本创建系统临时目录，通过 `git archive HEAD` 制作源码快照，在隔离 profile 安装企业插件，只把凭据存储目录和身份提供方指向隔离副本。`npm install` 可能需要访问已配置的包源。
