@@ -370,6 +370,38 @@ test('Promise 路径的 stdout/stderr 同样脱敏（含字符串结果形态）
   assert.equal(stringResult.stdout, 'out ***');
 });
 
+test('resolveChildEnv 抛错且错误信息含已注入凭据时 stderr 同样脱敏', async () => {
+  const token = 'synthetic-devops-token-epsilon-0005';
+  const runner = createCliRunner({
+    execFile: () => { throw new Error('不应启动子进程'); },
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+    resolveChildEnv: async () => { throw new Error(`托管解析失败 key=${token}`); },
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.exitCode, null);
+  assert.equal(result.stderr, '托管解析失败 key=***');
+  assert.equal(result.stderr.includes(token), false);
+});
+
+test('resolveChildEnv 返回 ok:false 且原因含凭据时 stderr 同样脱敏', async () => {
+  const token = 'synthetic-devops-token-zeta-0006';
+  const managedToken = 'synthetic-managed-token-eta-0007';
+  const runner = createCliRunner({
+    execFile: () => { throw new Error('不应启动子进程'); },
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+    resolveChildEnv: async () => ({
+      ok: false,
+      DEVOPS_API_KEY: managedToken,
+      message: `解析未就绪 key=${token} managed=${managedToken}`,
+    }),
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.exitCode, null);
+  assert.equal(result.stderr, '解析未就绪 key=*** managed=***');
+  assert.equal(result.stderr.includes(token), false);
+  assert.equal(result.stderr.includes(managedToken), false);
+});
+
 test('按字节截断落在多字节字符中间时不残留替换字符', async () => {
   const { execFile } = fakeExecFile((_call, callback) => callback(null, '中文中文', ''));
   const runner = createCliRunner({ execFile, maxOutputBytes: 4 });
