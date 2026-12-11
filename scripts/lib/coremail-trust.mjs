@@ -3,8 +3,11 @@ import { isAbsolute, join, relative } from 'node:path';
 
 export async function locateCoremailTrust(home, override) {
   if (override !== undefined && !isAbsolute(override)) throw new Error('invalid Coremail trust directory');
-  const directory = override ?? join(home, 'trust', 'coremail');
   try {
+    // The home itself may be a symbolic link (on macOS /var is one). Resolve it
+    // first so the trusted directory is compared within one canonical tree.
+    const base = await realpath(home);
+    const directory = override ?? join(base, 'trust', 'coremail');
     const canonical = await realpath(directory);
     if (!(await lstat(canonical)).isDirectory()
         || (override === undefined && relative(directory, canonical) !== '')) {

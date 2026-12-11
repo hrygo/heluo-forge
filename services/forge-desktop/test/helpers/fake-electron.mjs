@@ -100,7 +100,7 @@ export function employeePackage(directory, { version = '1.2.3', cli = false, cli
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, foreground = true, iamFetch } = {}) {
+export function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, foreground = true, iamFetch } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];

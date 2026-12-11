@@ -23,6 +23,9 @@ export function isDesktopIamTarget(target) {
 export function isCoremailConnectTarget(target) {
   const url = parseWebTarget(target);
   if (url === null || url.protocol !== 'http:' || url.hostname !== '127.0.0.1') return false;
+  // The managed connect page is one exact address: loopback with an explicit
+  // port, that path, no query and the one-time hash the host issued.
+  if (url.port === '' || url.search !== '') return false;
   if (url.pathname !== COREMAIL_CONNECT_PATH) return false;
   return /^#[a-f0-9]{64}$/u.test(url.hash);
 }

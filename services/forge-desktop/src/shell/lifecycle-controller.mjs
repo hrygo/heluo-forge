@@ -110,6 +110,8 @@ export function createLifecycleController({ electron, options, context, log, now
    */
   function leaveForUpdate(version) {
     context.lifecycle.quitting = true;
+    void iamLogin.cancel();
+    coremailConnect?.cancel();
     bridge.stopPeriodicUpdateCheck();
     log.info('app.quit', { reason: 'update', version });
     app.quit();

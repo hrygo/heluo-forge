@@ -591,3 +591,38 @@ test('a changed, declared desktop update config is rejected without blocking an 
   assert.deepEqual(updates, [UPDATE_CONFIG]);
   assert.equal(restarted.installs.length, 0);
 });
+
+test('the Coremail connection window only opens over a loaded workspace', { timeout: 5_000 }, async (t) => {
+  const connect = `http://127.0.0.1:43210/coremail/connect#${'a'.repeat(64)}`;
+  const loading = new Promise(() => {});
+  const status = world(t, { electron: { workspaceLoad: loading } });
+  await tick();
+  status.windows[0].page.webContents.emit('will-navigate', { preventDefault() {} }, connect);
+  await tick();
+  assert.equal(status.windows.length, 1, 'a status page opens no connection window');
+  assert.equal(status.sessions.length, 0, 'and asks for no mailbox session');
+
+  const loaded = world(t, {});
+  t.after(() => loaded.processes[0]?.exit());
+  assert.equal((await loaded.shell.outcome).started, true);
+  loaded.windows[0].page.webContents.emit('will-navigate', { preventDefault() {} }, connect);
+  await waitForObservation(() => loaded.windows.length === 2);
+  assert.equal(loaded.windows.length, 2, 'the loaded workspace opens one');
+  assert.ok(loaded.windows[1].options.webPreferences.session);
+});
+
+test('quitting closes the Coremail connection window', { timeout: 5_000 }, async (t) => {
+  const fx = world(t, {});
+  t.after(() => fx.processes[0]?.exit());
+  assert.equal((await fx.shell.outcome).started, true);
+  const connect = `http://127.0.0.1:43210/coremail/connect#${'b'.repeat(64)}`;
+  fx.windows[0].page.webContents.emit('will-navigate', { preventDefault() {} }, connect);
+  await waitForObservation(() => fx.windows.length === 2);
+  const modal = fx.windows.at(-1);
+  fx.answerNext(0);
+  fx.handlers['before-quit'][0]({ preventDefault() {} });
+  await tick();
+  assert.equal(modal.destroyed, true, 'no connection window outlives the quit');
+  fx.processes[0].exit();
+  await tick();
+});

@@ -38,10 +38,9 @@
  *     [--with-engineering] \
  *     [--companions-from <dir> | --companions-npm-registry <url>] \
  *     [--notes <file>] [--previous-issuer <issuer>]... \
- *     [--companions-from <dir> | --companions-npm-registry <url>] \
- *     [--notes <file>] [--previous-issuer <issuer>]... \
  *     [--allow-dirty] [--json] [--coremail-build <trusted-private-recipe.mjs>]
  *   Controlled modes read HELUO_COREMAIL_BUILD_INPUT unless a trusted recipe is supplied.
+ */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {

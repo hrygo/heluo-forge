@@ -10,6 +10,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { readCoremailInstallation, verifyCoremailTree } from '../scripts/lib/coremail-host/coremail-installation.mjs';
+import { locateCoremailTrust } from '../scripts/lib/coremail-trust.mjs';
 
 const target = {
   'darwin-arm64': 'macos-arm64', 'linux-arm64': 'linux-arm64', 'linux-x64': 'linux-x64',
@@ -21,6 +22,19 @@ const privateRelease = JSON.stringify({ coremail: {
   enterpriseProfileContentSha256: sha256('profile'),
   recipientPolicySha256: sha256('policy'),
 } });
+
+test('the trust directory is found through a home that is itself a link', async () => {
+  using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-trust-'));
+  const real = join(scratch.path, 'real-home');
+  const trust = join(real, 'trust', 'coremail');
+  mkdirSync(trust, { recursive: true });
+  const linked = join(scratch.path, 'linked-home');
+  symlinkSync(real, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal(await locateCoremailTrust(linked), realpathSync(trust));
+  assert.equal(await locateCoremailTrust(join(scratch.path, 'missing')), null);
+  assert.equal(await locateCoremailTrust(linked, trust), realpathSync(trust));
+  await assert.rejects(locateCoremailTrust(linked, 'relative/trust'), /invalid Coremail trust directory/u);
+});
 
 test('verification cancels after stat before opening the file stream', async (t) => {
   using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-abort-'));
@@ -259,6 +273,7 @@ test('the first Coremail connection has its own setup deadline', { timeout: 5_00
     node: process.execPath, program: join(scratch.path, 'provider.mjs') };
   const url = 'http://127.0.0.1:31001/coremail/connect#' + '1'.repeat(64);
   const calls = new Map();
+  const releases = [];
   const probed = Promise.withResolvers();
 
   globalThis[execKey] = (_node, [_program, action], { timeout, signal }) => {
@@ -266,6 +281,7 @@ test('the first Coremail connection has its own setup deadline', { timeout: 5_00
     const child = { stdin: { on() {}, end(input) {
       const request = JSON.parse(input);
       calls.set(action, { wireTimeout: request.timeout_ms, processTimeout: timeout, signal, request });
+      if (action === 'deactivate') releases.push({ wireTimeout: request.timeout_ms, processTimeout: timeout });
       const expires_at = Date.now() + 180_000;
       const results = {
         status: { state: 'prepared', candidate_install: candidate },
@@ -342,6 +358,8 @@ test('the first Coremail connection has its own setup deadline', { timeout: 5_00
   await new Promise(setImmediate);
   assert.equal(setup.signal.aborted, true);
   assert.ok(calls.has('deactivate'));
+  // A release carries its own short budget instead of the acquisition default.
+  assert.deepEqual(releases.at(-1), { wireTimeout: 10_000, processTimeout: 12_500 });
 });
 
 test('the signed v2 installation matches the employee package and uses a 32-character build identifier',
@@ -511,9 +529,35 @@ test('the preparation CLI runs the approved closure and keeps Node outside the s
 
   const mismatched = run(sha256('a different approved closure'));
   assert.equal(mismatched.status, 1, mismatched.stdout);
+  assert.equal(mismatched.stderr.trim(), 'COREMAIL_PREPARATION_FAILED CLOSURE_MISMATCH');
   assert.equal(existsSync(observed), false);
   assert.equal(existsSync(persistent), false);
   assert.equal(existsSync(join(directory, 'forge-coremail.json')), false);
+
+  // A signed closure whose offline manifest names an entry outside the
+  // staging area is refused before anything is written.
+  const variantRun = (offlineBytes, manifestText) => {
+    const wrapper = archive('platform-variant-' + sha256(offlineBytes).slice(0, 8), { 'runtime.tgz': offlineBytes });
+    const nextPlatform = writeBundleTarball([{ path: 'release-payload.tgz', body: wrapper }]);
+    const nextPayload = JSON.parse(JSON.stringify(payload));
+    nextPayload.checked.runtime.assets.platform = { bytes: nextPlatform.length, name: 'platform.tgz', sha256: sha256(nextPlatform) };
+    nextPayload.checked.runtime.offline = { ...nextPayload.checked.runtime.offline,
+      bytes: offlineBytes.length, manifest_sha256: sha256(manifestText), sha256: sha256(offlineBytes) };
+    const nextEnvelope = { ...envelope, payload: nextPayload,
+      signature: sign(null, Buffer.concat([Buffer.from('Coremail Forge closure v1\0'), Buffer.from(JSON.stringify(nextPayload))]), privateKey).toString('base64') };
+    put(join(materials, 'platform.tgz'), nextPlatform);
+    put(join(materials, 'forge-closure.json'), JSON.stringify(nextEnvelope, null, 2));
+    return run(sha256(JSON.stringify(nextEnvelope)));
+  };
+  const traversalManifest = JSON.stringify({ entry: '../escape/node_modules/coremail/bin/cli.js' });
+  const traversal = variantRun(archive('offline-traversal', { 'offline-manifest.json': traversalManifest,
+    ['node_modules/coremail/' + managed]: program }), traversalManifest);
+  assert.equal(traversal.status, 1, traversal.stdout);
+  assert.equal(traversal.stderr.trim(), 'COREMAIL_PREPARATION_FAILED ARCHIVE_PATH_INVALID');
+  assert.equal(existsSync(join(home, 'escape')), false);
+  // The untampered approved closure is back in place for the remaining cases.
+  put(join(materials, 'platform.tgz'), platform);
+  put(join(materials, 'forge-closure.json'), JSON.stringify(envelope, null, 2));
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = run();

@@ -117,6 +117,7 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.workspaceLoaded = false;
     context.update.updateNotice?.hide();
     void iamLogin.cancel();
+    coremailConnect?.cancel();
     log.info('window.status', { state: query?.state, ...(query?.code === undefined ? {} : { code: query.code }) });
     context.ui.statusAction = query?.action ?? null;
     context.ui.diagnosisTarget = diagnosisTarget;
@@ -383,7 +384,12 @@ export function createWindowController({ electron, options, context, log, now, r
     const guard = (target) => {
       const action = classifyTarget(target, { origin: context.ui.trustedOrigin ?? undefined });
       if (action === 'coremail-connect') {
-        coremailConnect?.open({ owner: window, url: target });
+        // The connection window belongs to a loaded workspace: a status page,
+        // a quitting app and an update hand-over have none to return to.
+        if (context.ui.workspaceLoaded && !context.ui.onStatusPage && !context.lifecycle.quitting
+            && context.update.updateFeedback?.phase !== 'installing' && !context.update.updateStopPending) {
+          coremailConnect?.open({ owner: window, url: target });
+        }
       } else if (action === 'external') {
         // The origin is the log's; the address may carry a one-time code.
         const origin = originOf(target);

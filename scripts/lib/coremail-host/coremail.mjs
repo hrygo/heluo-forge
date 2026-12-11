@@ -94,7 +94,9 @@ function managedCommand(installation, home, trust) {
   }
   return async (action, fields, signal) => {
     const probing = action === 'probe';
-    const timeout = probing || action === 'begin-setup' ? fields.timeout_ms + PROCESS_GRACE_MS : 50_000;
+    // The caller's budget bounds every action that declares one: a deactivate
+    // during shutdown must not wait out the default a lease acquisition gets.
+    const timeout = Number.isFinite(fields?.timeout_ms) ? fields.timeout_ms + PROCESS_GRACE_MS : 50_000;
     const request = execute(installation.node, [installation.program, action, '--stdin-json', '--agent-json'], {
       env, signal, timeout, killSignal: probing ? 'SIGKILL' : 'SIGTERM',
       maxBuffer: 64 * 1024, windowsHide: true,
@@ -221,7 +223,7 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
     await watcher;
     clearTimeout(timer);
     signal.removeEventListener('abort', stop);
-    if (pending) await command('deactivate', { ...common, setup_request_id: requestId }).catch((error) => {
+    if (pending) await command('deactivate', { ...common, setup_request_id: requestId, timeout_ms: 10_000 }).catch((error) => {
       ctx.logger.warn('[forge-coremail] %s', stableCode(error.code));
     });
   }
@@ -280,21 +282,29 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
     await probe();
     return false;
   }
-  let heldRequest = randomUUID();
+  const initialRequestId = randomUUID();
+  // Only a lease that passed every check is released on the way out; a renewal
+  // that failed before then keeps the receipt this attempt still holds.
+  let heldRequest = null;
   const release = async (id) => {
     await command('deactivate', { ...common, activation_request_id: id, timeout_ms: 10_000 });
+  };
+  const releaseHeld = async () => {
+    const id = heldRequest;
+    heldRequest = null;
+    if (id !== null) await release(id);
   };
   const acquire = async (id, proof, previous) => {
     try {
       const result = await command('activate', { ...common, request_id: id, proof: proof.token, lease_ms: LEASE_MS,
         ...(previous && { renew_grant: previous }),
       }, signal);
-      heldRequest = id;
       if (shared && !sameRef(ref, result.active_install)) throw new Error('invalid Coremail active installation');
       if (shared && agent && result.mailbox === 'login_required') {
         await release(id).catch(() => {});
         throw Object.assign(new Error('Coremail login required'), { code: 'MANAGED_LOGIN_REQUIRED' });
       }
+      heldRequest = id;
       return result;
     } catch (error) {
       // A canceled or timed-out request can have obtained a holder before losing its reply.
@@ -305,7 +315,7 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
     }
   };
   return runManagedActivation({
-    signal, requestId: heldRequest, readScope: currentScope, probe,
+    signal, requestId: initialRequestId, readScope: currentScope, probe,
     async acquire(_scope, proof, { requestId }) {
       const value = await acquire(requestId, proof);
       return { scope, requestId, owned: true, healthy: healthy(value), value,
@@ -371,7 +381,7 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
         await mount?.dispose();
       }
     },
-    release: () => release(heldRequest),
+    release: releaseHeld,
   }).catch((error) => {
     if (shared && agent && (error.code === 'MANAGED_CONSENT_REQUIRED' || error.code === 'MANAGED_LOGIN_REQUIRED') && currentScope()) {
       return connect({ repair: error.code === 'MANAGED_LOGIN_REQUIRED' });
