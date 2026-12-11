@@ -586,6 +586,20 @@ window.__ModuleLoader__.load({
         setReading({ mode: writable ? 'ready' : 'degraded', snapshot, reason: snapshot?.reason ?? null });
       }
 
+      /**
+       * 回查失败时不能把保存态留在 `rechecking`：那会让保存键永久禁用。
+       * 统一收敛为 `pending`（结果仍待确认），并清掉草稿保留标记，下一次刷新回到常规路径。
+       */
+      function settleFailedRecheck() {
+        if (!preserveDrafts.current) return;
+        preserveDrafts.current = false;
+        setSaving((previous) => (
+          previous !== null && previous.state === 'rechecking'
+            ? { state: 'pending', at: new Date().toISOString(), applied: null, selfcheck: null }
+            : previous
+        ));
+      }
+
       async function readJson(response) {
         try {
           return await response.json();
@@ -614,16 +628,21 @@ window.__ModuleLoader__.load({
           if (outcome.kind === 'aborted') return; // 卸载取消：静默丢弃
           if (outcome.kind === 'timeout') {
             setReading({ mode: 'failed', snapshot: null, reason: 'GITEE_TIMEOUT' });
+            settleFailedRecheck();
             return;
           }
           if (outcome.kind !== 'ok') {
             setReading({ mode: 'failed', snapshot: null, reason: 'ENDPOINT_UNREACHABLE' });
+            settleFailedRecheck();
             return;
           }
           const response = outcome.response;
           const body = await readJson(response);
+          // 读响应体（流式解析）期间可能已经有更新的读取或卸载：解析完再判一次。
+          if (seq !== readSeq.current || !mounted.current) return;
           if (body === null || typeof body !== 'object') {
             setReading({ mode: 'failed', snapshot: null, reason: 'GITEE_SNAPSHOT_FAILED' });
+            settleFailedRecheck();
             return;
           }
           if (preserveDrafts.current) {
@@ -636,6 +655,7 @@ window.__ModuleLoader__.load({
         } catch (error) {
           if (seq !== readSeq.current || !mounted.current) return;
           setReading({ mode: 'failed', snapshot: null, reason: error?.name === 'AbortError' ? 'ENDPOINT_UNREACHABLE' : 'ENDPOINT_UNREACHABLE' });
+          settleFailedRecheck();
         }
       }, []);
 

@@ -1516,6 +1516,8 @@ window.__ModuleLoader__.load({
 
     /** 三源全失败时只显示类别：不可达 / 未安装 / 失败，不暴露底层错误文本。 */
     function failureCategory(sources) {
+      // 全部是超时：汇总也要说「超时」，不能因为 status===0 就并进「不可达」。
+      if (sources.every((source) => source.timeout === true)) return READINESS_STATES.timeout;
       if (sources.every((source) => source.status === 0)) return READINESS_STATES.unreachable;
       if (sources.every((source) => source.status === 404)) return READINESS_STATES.missing;
       return READINESS_STATES.fail;

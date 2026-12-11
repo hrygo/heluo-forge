@@ -941,3 +941,34 @@ test('写请求超时：回执进入待确认并自动回查，草稿保留（#4
     mount.teardown();
   }
 });
+
+test('回查失败不把保存态卡在 rechecking，仍可重试（#406 复审）', async () => {
+  const mount = await mountGitee({
+    props: { requestDeadlineMs: 20 },
+    // 首次 GET 正常；写超时后的第一次回查失败；之后的重试恢复。
+    get: (count) => {
+      if (count === 2) throw new Error('endpoint down');
+      return SNAPSHOT;
+    },
+    post: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('deadline');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    }),
+  });
+  try {
+    const tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next');
+    findButton(tree, 'action.save').props.onClick();
+    const failed = await waitFor(() => flatten(mount.render()).join('\n').includes('ENDPOINT_UNREACHABLE'));
+    assert.ok(failed, '回查失败要进入可解释的失败态，而不是一直「保存中」');
+    findButton(mount.render(), 'error.retry').props.onClick();
+    const seen = await waitFor(() => flatten(mount.render()).join('\n').includes('save.pending'));
+    assert.ok(seen, '重试成功后保存态回到「结果待确认」（不是永久保存中）');
+    const saveButton = findButton(mount.render(), 'action.save');
+    assert.equal(saveButton.props.disabled, false, '回查失败后必须允许用户重试');
+  } finally {
+    mount.teardown();
+  }
+});
