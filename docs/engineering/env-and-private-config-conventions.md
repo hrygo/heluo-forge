@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V0.6 |
+| 版本 | V0.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-10 |
+| 最后更新 | 2026-12-11 |
 | 门禁 | 新增、改名或退役发布工作流的 Secret 与 Variable，或修改制包脚本的配置入口时对照复核；改声明后运行 `node scripts/env-contract.mjs write`。各条款的实现状态见 §1.3 |
 
 > 编制依据：2026-12-09 与 2026-12-10 对 `.github/workflows/release-bundle.yml`、统一声明 `services/forge-desktop/enterprise-config.mjs`、`scripts/lib/release-config.mjs`、`scripts/lib/release-workflow.mjs`、`scripts/lib/private-bundle.mjs`、`scripts/lib/nacos-release.mjs`、`scripts/lib/repo-rules.mjs`、`scripts/build-employee-package.mjs`、`scripts/stage-desktop-payload.mjs` 与相关用例的核验，以及随本规范落地的离线用例和对真实文件的变异记录。2026-12-10 项目负责人确认取值入口只有 GitHub CI，没有发布机。未实际触发发布工作流。GitHub 的 Secret 与 Variable 只按名称核对，取值不可读。未核验项：已投放终端的现状、宿主合并多层补丁的顺序（§6.1 依据仓库内文档与用例，未在上游加载器源码中核对）。
@@ -46,7 +46,8 @@
 | 声明 | 登记全部发布配置键的唯一文件 `services/forge-desktop/enterprise-config.mjs`，只写键，不写取值 |
 | 命名空间 | 声明里按归属划分的一组键，如 `iam`、`gitee`、`desktop` |
 | 生成物 | 由声明写出的工作流映射块 |
-| 员工包 | 统一构建产出的交付包，含插件、安装器和侧车文件 |
+| 员工包 | 统一构建产出的交付包，含插件、安装器和统一配置文件 |
+| 统一配置文件 | 员工包根的 `enterprise-config.json`，承载构建收到的全部非密钥取值；安装器把它复制到 profile 根目录 |
 | 公版制品 | 配置中性的公开制品 |
 | 私版制品 | 注入企业配置后仅随受限草稿分发的制品 |
 
@@ -68,7 +69,7 @@
 | §5.2 工作流映射 | 已实现 | Secret 与 Variable 各自和声明双向相等；映射块由声明生成，`check:repo` 比对生成物与声明；构建步骤只带 `--config-from-env` |
 | §5.3 本机配置文件 | 待退役 | 统一构建在 CI 上不读文件；解析器接受的键与声明逐个对应用例核对；独立制包器与 `HELUO_IAM_CLIENT_SECRET_FILE` 的退役见 issue #901 |
 | §5.4 制包器 | 已实现 | 环境来源拒绝未声明的键；必填由声明决定；IAM 与 Gitee 的校验器都与制品按字节绑定 |
-| §5.5 制品落点 | 部分实现 | 仅 IAM 客户端密钥采用交付文件；小原的令牌在插件包内 |
+| §5.5 制品落点 | 部分实现 | 非密钥取值已由统一配置文件承载；仅 IAM 客户端密钥采用交付文件，小原的令牌在插件包内 |
 | §5.6 平台差异 | 已实现 | 无 |
 | §6.1 配置消费 | 已实现 | 无 |
 | §6.2 密钥消费 | 部分实现 | 小原从包内文件导入凭据，Nacos 从包内文件或环境读取 |
@@ -89,7 +90,7 @@
 | 提取 | 构建步骤只带 `--config-from-env`。环境来源按声明提取 IAM 的键，并拒绝未声明的 `HELUO_` 键；桌面更新、登录页显示名、网络区域入口与小原各走自己的提取函数 |
 | 解析 | 环境来源先渲染成 `KEY=VALUE` 文本，再走与配置文件相同的解析器 |
 | 校验 | IAM 与 Gitee 都复用插件的校验器并按字节绑定；小原只检查 JSON 能否解析与必填字段是否齐全 |
-| 落点 | 非密钥写入插件补丁行的 `config:`；桌面更新、显示名与网络区域入口写入侧车文件；IAM 客户端密钥写入独立文件；小原的两个 JSON 写入插件包内的文件 |
+| 落点 | 非密钥写入员工包根的统一配置文件，各插件的那一段同时写入该插件补丁行的 `config:`；IAM 客户端密钥写入独立文件；小原的两个 JSON 写入插件包内的文件 |
 
 ### 2.2 键目录
 
@@ -97,18 +98,18 @@
 
 | 模块 | 键 | 数量 | 类别 | CI | 落点 |
 |---|---|---|---|---|---|
-| IAM 登录 | `HELUO_IAM_` 加 `AUTH_MODE`、`ISSUER`、`DISCOVERY_URL`、`REVOCATION_ENDPOINT`、`CLIENT_ID`、`SCOPES`、`CALLBACK_PORT`、`CALLBACK_ADDRESS`、`CLIENT_AUTH_METHOD`、`CLIENT_SECRET_REF`、`CLIENT_SECRET`、`ALLOW_INSECURE_HTTP`、`MANAGED_MODELS_BASE_URL`、`DEFAULT_PROVIDER` | 14 | 私有配置 13，密钥 1 | 是 | `heluo-iam` 补丁行；密钥另走交付文件 |
-| IAM 其余 | `HELUO_IAM_` 加 `AUTHORIZATION_ENDPOINT`、`TOKEN_ENDPOINT`、`JWKS_URI`、`USERINFO_ENDPOINT`、`END_SESSION_ENDPOINT`、`PROFILE_FIELDS`、`REDIRECT_PATH`、`POST_LOGOUT_REDIRECT_URI`、`GATEWAY_RESOURCE`、`GATEWAY_CONSOLE_URL`、`DEFAULT_MODEL`、`MODEL_STREAM_IDLE_TIMEOUT_MS`、`MODEL_STREAM_MAX_RETRIES` | 13 | 私有配置 | 是 | `heluo-iam` 补丁行 |
-| 登录页显示名 | `HELUO_IAM_DISPLAY_NAME` | 1 | 私有配置 | 是 | `desktop-presentation.json` |
+| IAM 登录 | `HELUO_IAM_` 加 `AUTH_MODE`、`ISSUER`、`DISCOVERY_URL`、`REVOCATION_ENDPOINT`、`CLIENT_ID`、`SCOPES`、`CALLBACK_PORT`、`CALLBACK_ADDRESS`、`CLIENT_AUTH_METHOD`、`CLIENT_SECRET_REF`、`CLIENT_SECRET`、`ALLOW_INSECURE_HTTP`、`MANAGED_MODELS_BASE_URL`、`DEFAULT_PROVIDER` | 14 | 私有配置 13，密钥 1 | 是 | `heluo-iam` 补丁行与统一配置文件的 `config.iam`；密钥另走交付文件 |
+| IAM 其余 | `HELUO_IAM_` 加 `AUTHORIZATION_ENDPOINT`、`TOKEN_ENDPOINT`、`JWKS_URI`、`USERINFO_ENDPOINT`、`END_SESSION_ENDPOINT`、`PROFILE_FIELDS`、`REDIRECT_PATH`、`POST_LOGOUT_REDIRECT_URI`、`GATEWAY_RESOURCE`、`GATEWAY_CONSOLE_URL`、`DEFAULT_MODEL`、`MODEL_STREAM_IDLE_TIMEOUT_MS`、`MODEL_STREAM_MAX_RETRIES` | 13 | 私有配置 | 是 | `heluo-iam` 补丁行与统一配置文件的 `config.iam` |
+| 登录页显示名 | `HELUO_IAM_DISPLAY_NAME` | 1 | 私有配置 | 是 | 统一配置文件的 `config.desktop.presentation` |
 | IAM 密钥文件 | `HELUO_IAM_CLIENT_SECRET_FILE` | 1 | 密钥 | 否 | 与 `HELUO_IAM_CLIENT_SECRET` 相同；只能经本机文件给出，退役见 issue #901 |
-| 桌面更新 | `HELUO_DESKTOP_UPDATE_` 加 `URL`、`CHANNEL`、`PUBLIC_KEY`、`ALLOW_INSECURE_HTTP` | 4 | 私有配置 | 是 | `desktop-update.json` |
-| 网络区域 | `HELUO_NETWORK_ZONE_` 加 `DEV_DOP`、`OFFICE_DOP` | 2 | 私有配置 | 是 | `network-zones.json` |
+| 桌面更新 | `HELUO_DESKTOP_UPDATE_` 加 `URL`、`CHANNEL`、`PUBLIC_KEY`、`ALLOW_INSECURE_HTTP` | 4 | 私有配置 | 是 | 统一配置文件的 `config.desktop.update` |
+| 网络区域 | `HELUO_NETWORK_ZONE_` 加 `DEV_DOP`、`OFFICE_DOP` | 2 | 私有配置 | 是 | 统一配置文件的 `install.networkZones` |
 | Gitee | `HELUO_GITEE_` 加 `CLI_PATH`、`HOST`、`TIMEOUT_MS`、`AUTH_ENV`、`PERSISTENT_TOKEN` | 5 | 私有配置 | 否 | 历史组合包的 `heluo-gitee` 补丁行；不进员工包 |
 | Nacos | `HELUO_NACOS_` 加 `SERVER_URL`、`NAMESPACE_ID`、`USERNAME`、`TIMEOUT_MS`、`PASSWORD` | 5 | 私有配置 4，密钥 1 | 否 | 技能管理器独立包的补丁行或包内文件；不进员工包 |
 | 小原 | `HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG` | 2 | JSON，内含令牌 | 是 | 插件包内的 `private-environments.json` |
 | 统一构建 | `HELUO_PUBLIC_LICENSE`、`HELUO_WITH_ENGINEERING`、`HELUO_COMPANION_NPM_REGISTRY` | 3 | 普通配置 2，私有配置 1 | 是 | 命令行参数 |
 
-Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上，所以工作流不映射这组键。Nacos 的 5 个键不并入员工构建，继续作为技能管理器独立包的输入；它的账号密码按 [Nacos 技能契约](../contracts/nacos-skills.md)已确认的要求随独立包预置，是本文之前已有的例外，不随本文改动。员工包构建不从环境读取这两组键。统一构建的三个输入经命令行参数给出。其中伴随包的 npm 源是内网地址，按 §3.3 存为环境的 Secret，由工作流映射给构建步骤；它在日志里被遮盖，未保存时构建不带可选的伴随包。网络区域的两个键由统一构建读给员工包的 `network-zones.json`：安装器在安装时探测两个入口并记录所在网络，插件不读取这两个键，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
+Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取自用户的凭据库。员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，Gitee 主机配置在目标 profile 上，所以工作流不映射这组键。Nacos 的 5 个键不并入员工构建，继续作为技能管理器独立包的输入；它的账号密码按 [Nacos 技能契约](../contracts/nacos-skills.md)已确认的要求随独立包预置，是本文之前已有的例外，不随本文改动。员工包构建不从环境读取这两组键。统一构建的三个输入经命令行参数给出。其中伴随包的 npm 源是内网地址，按 §3.3 存为环境的 Secret，由工作流映射给构建步骤；它在日志里被遮盖，未保存时构建不带可选的伴随包。网络区域的两个键由统一构建读进员工包统一配置文件的 `install.networkZones`：安装器在安装时探测两个入口并记录所在网络，插件不读取这两个键，机制见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
 ### 2.3 差距
 
@@ -117,7 +118,7 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 | G1 | 小原的 2 个键与 Nacos 的 5 个键带旧形态标记，不经声明的字段自检；小原的键取 JSON 值 | 小原的键不是一个键对应一个标量 |
 | G2 | 仅 IAM 客户端密钥采用交付文件，小原的令牌随 JSON 写入插件包 | 令牌以明文落在已安装的插件目录 |
 | G3 | 没有通用的密钥交付清单，管理员命令只有 IAM 客户端密钥的专用两条 | 小原与 Nacos 的密钥无法在不内嵌密钥的平台上预置 |
-| G4 | CI 取值分散写进插件补丁行与四个侧车文件，没有统一的载体 | 桌面壳、安装器与各插件各读各的，读取方有多个 |
+| G4 | 统一配置文件已承载全部非密钥取值，各插件仍从补丁行读取，两处并存 | 运行期的读取方要到步骤 3 才改读统一配置文件 |
 
 G2 至 G4 的处置与步骤见[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)。
 
@@ -279,7 +280,7 @@ HELUO_IAM_CLIENT_SECRET: {
 | 解析 | 环境来源渲染成 `KEY=VALUE` 文本后走与配置文件相同的解析器；环境中出现未声明的 `HELUO_` 键即失败 |
 | 校验 | 非密钥经插件的 `Config` 校验并做跨字段检查；密钥经声明的 `validate` 校验 |
 | 必填 | 声明中 `required` 为真的键缺失即失败，`HELUO_IAM_AUTH_MODE` 是其中之一 |
-| 写入 | 非密钥写入该插件补丁行的 `config:`，或按归属写入侧车文件；密钥写入密钥交付清单 |
+| 写入 | 非密钥写入员工包根的统一配置文件；各插件的命名空间同时写入该插件补丁行的 `config:`；密钥写入密钥交付清单 |
 | 报错 | 只点名键名，不回显取值 |
 | 自检 | 敏感扫描、闭包校验、独立验包；公版输入必须配置中性 |
 
@@ -291,8 +292,11 @@ HELUO_IAM_CLIENT_SECRET: {
 |---|---|---|
 | 插件的私有配置 | 该插件补丁行的 `config:` | 随私版插件包交付 |
 | 密钥 | 密钥交付清单与若干 0600 文件 | 每个密钥一个文件 |
-| 桌面壳读取的配置 | `desktop-update.json`、`desktop-presentation.json`、`desktop-iam.json` | 随员工包生成 |
-| 安装器读取的配置 | `network-zones.json` | 随员工包生成 |
+| 统一配置文件 | 员工包根的 `enterprise-config.json`，列入 `SHA256SUMS`，权限与其余包内文件相同 | 没有取值的段不写；密钥取值不进这个文件 |
+| 桌面壳读取的配置 | 统一配置文件的 `config.desktop`，分 `update`、`presentation`、`iam` 三段 | 文件缺失或不成形时按未配置处理 |
+| 安装器读取的配置 | 统一配置文件的 `install.networkZones` | 文件不可信时以 `ENTERPRISE_CONFIG_INVALID` 停止安装 |
+| 插件读取的配置 | 统一配置文件的 `config.<命名空间>`，与该插件补丁行的 `config:` 取值相同 | 由同一次提取写出 |
+| profile 里的配置 | profile 根的 `.heluo-enterprise-config.json`，权限 `0600` | 安装器在安装的成功路径上原样复制 |
 | 构建记录 | `heluo-private-release.json`、`employee-manifest.json` | 只记键名与密钥标志，不含取值 |
 
 密钥交付清单的字段：

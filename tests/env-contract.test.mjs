@@ -22,6 +22,7 @@ import {
   LEGACY_RELEASE_KEYS,
   ciSecretKeysOf,
   declarationProblems,
+  desktopPresentationConfigFromEnv,
   desktopUpdateConfigFromEnv,
   fieldProblems,
   isReleaseSecret,
@@ -365,17 +366,17 @@ test('an environment variable no declaration knows is reported by name', () => {
   assert.deepEqual(unknownReleaseEnvKeys({}), []);
 });
 
-test('desktop declarations name the fields of the sidecars the shell reads', () => {
+test('desktop declarations name the fields of the sections the shell reads', () => {
   const update = desktopUpdateConfigFromEnv({
     HELUO_DESKTOP_UPDATE_URL: 'http://update-5e2b.corp.example/feed/',
     HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true',
     HELUO_DESKTOP_UPDATE_CHANNEL: 'canary',
     HELUO_DESKTOP_UPDATE_PUBLIC_KEY: 'synthetic-public-key-5e2b',
   });
-  const presentationFields = ['iamDisplayName'];
-  const sidecarFields = new Set([...Object.keys(update), ...presentationFields]);
+  const presentation = desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: '集团统一认证' });
+  const sectionFields = new Set([...Object.keys(update), ...Object.keys(presentation)]);
   for (const [key, entry] of Object.entries(DESKTOP_DECLARATIONS)) {
-    assert.equal(sidecarFields.has(entry.field), true, `${key} names a field no sidecar carries`);
+    assert.equal(sectionFields.has(entry.field), true, `${key} names a field no desktop section carries`);
   }
 });
 
@@ -385,12 +386,11 @@ test('network zone declarations name the entries of the packaged rules', () => {
   assert.deepEqual(declared.map(({ key }) => key), [...NETWORK_ZONE_CONFIG_KEYS]);
   const origins = { dev: 'http://devops-4c8e.corp.example', office: 'http://devopsbg-4c8e.corp.example' };
   const env = Object.fromEntries(declared.map(({ key, field }) => [key, origins[field.split('.')[1]]]));
-  const { zones } = networkZonesConfigFromEnv(env);
-  assert.equal(zones.length, declared.length);
-  // `zones.<id>.dop` is where a value lands in the packaged `network-zones.json`.
+  const zones = networkZonesConfigFromEnv(env);
+  assert.equal(Object.keys(zones).length, declared.length);
+  // `networkZones.<id>` is where a value lands in the install section of the packaged file.
   for (const { key, field } of declared) {
-    const zone = zones.find(({ id }) => `zones.${id}.dop` === field);
-    assert.equal(zone?.dop, env[key], `${key} does not reach ${field}`);
+    assert.equal(zones[field.split('.')[1]], env[key], `${key} does not reach ${field}`);
   }
 });
 

@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.12.13 |
+| 版本 | V0.12.14 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-10 |
+| 最后更新 | 2026-12-11 |
 | 确认人 | 项目负责人 |
 | 确认日期 | 2026-11-23；2026-12-01；2026-12-02 |
 | 确认事项 | 2026-11-23 确认本计划为实施依据；代码与脚本先于 P0 探针实施，验证后置。2026-12-01 裁决安装包减项：许可与声明文件不随包（裁决时已告知再分发许可对保留许可文本的要求因此未满足）、Office 引擎不带 `sources/` 并在包内写明源码的取得位置、载荷原地使用仅限 Windows、Windows 载荷的标准库打成归档 |
@@ -165,7 +165,7 @@
 |---|---|---|
 | `HELUO_IAM_AUTH_MODE` | `authMode` | 认证模式 |
 | `HELUO_IAM_ISSUER` | 不注入 | 不配置该键：签发方由 Discovery 文档提供；与 `discoveryUrl` 并存时 IAM 插件拒绝 |
-| `HELUO_IAM_DISPLAY_NAME` | 员工包 `desktop-presentation.json` 的 `iamDisplayName`（不入 patch 层） | 登录工具条显示的平台名；缺省为「统一身份认证平台」，最长 40 字符，不得含控制字符；值非法时构建失败 |
+| `HELUO_IAM_DISPLAY_NAME` | 员工包统一配置文件 `enterprise-config.json` 的 `config.desktop.presentation.iamDisplayName`（不入 patch 层） | 登录工具条显示的平台名；缺省为「统一身份认证平台」，最长 40 字符，不得含控制字符；值非法时构建失败 |
 | `HELUO_IAM_DISCOVERY_URL` | `discoveryUrl` | Discovery 文档提供 issuer |
 | `HELUO_IAM_REVOCATION_ENDPOINT` | `revocationEndpoint` | 完整端点地址，不带查询参数；由 IAM 方提供 |
 | `HELUO_IAM_CLIENT_ID` | `clientId` | IAM 登记的客户端标识 |
@@ -178,12 +178,12 @@
 | `HELUO_IAM_CLIENT_AUTH_METHOD` | `clientAuthMethod` | 须与 IAM 登记的认证方法一致 |
 | `HELUO_IAM_CLIENT_SECRET_REF` | `clientSecretRef` | 非秘密引用，标识凭据库中的客户端密钥记录 |
 | `HELUO_IAM_CLIENT_SECRET` | 本机凭据库（不进 patch 层） | 随企业资产交付，壳首启时以 `client-secret set` 写入并删除明文副本 |
-| `HELUO_DESKTOP_UPDATE_URL` | 员工包 `desktop-update.json` 的 `feedUrl`（不入 patch 层） | 绝对地址，默认须为 `https://`；不带账号密码、查询串或 `#`；留空即不启用应用内更新 |
-| `HELUO_DESKTOP_UPDATE_CHANNEL` | `desktop-update.json` 的 `channel` | 缺省 `stable`；须匹配 `^[a-z0-9][a-z0-9-]*$` |
-| `HELUO_DESKTOP_UPDATE_PUBLIC_KEY` | `desktop-update.json` 的 `publicKey` | Ed25519 公钥（SPKI PEM）；留空即不验签，只校验 SHA-512 |
-| `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP` | `desktop-update.json` 的 `allowInsecureHttp`（只对 `http://` 源写入，不入 patch 层） | 只有字面量 `true` 放行 `http://` 更新地址；是独立于 `HELUO_IAM_ALLOW_INSECURE_HTTP` 的开关，接受 IAM 凭据走内网 HTTP 不等于接受安装包走内网 HTTP，反之亦然 |
-| `HELUO_NETWORK_ZONE_DEV_DOP` | 员工包 `network-zones.json` 的 `dev` 区域入口（不入 patch 层） | 开发测试网的 DOP 入口，只接受 http(s) origin；两个键的约束与写出规则见[安装期网络区域判定与消费机制 §5.1](../architecture/network-zone.md#51-判定规则-network-zonesjson) |
-| `HELUO_NETWORK_ZONE_OFFICE_DOP` | 员工包 `network-zones.json` 的 `office` 区域入口（不入 patch 层） | 办公网的 DOP 入口，约束同上 |
+| `HELUO_DESKTOP_UPDATE_URL` | 员工包统一配置文件 `enterprise-config.json` 的 `config.desktop.update.feedUrl`（不入 patch 层） | 绝对地址，默认须为 `https://`；不带账号密码、查询串或 `#`；留空即不启用应用内更新 |
+| `HELUO_DESKTOP_UPDATE_CHANNEL` | 同一文件的 `config.desktop.update.channel` | 缺省 `stable`；须匹配 `^[a-z0-9][a-z0-9-]*$` |
+| `HELUO_DESKTOP_UPDATE_PUBLIC_KEY` | 同一文件的 `config.desktop.update.publicKey` | Ed25519 公钥（SPKI PEM）；留空即不验签，只校验 SHA-512 |
+| `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP` | 同一文件的 `config.desktop.update.allowInsecureHttp`（只对 `http://` 源写入，不入 patch 层） | 只有字面量 `true` 放行 `http://` 更新地址；是独立于 `HELUO_IAM_ALLOW_INSECURE_HTTP` 的开关，接受 IAM 凭据走内网 HTTP 不等于接受安装包走内网 HTTP，反之亦然 |
+| `HELUO_NETWORK_ZONE_DEV_DOP` | 同一文件的 `install.networkZones.dev`，开发测试网的区域入口（不入 patch 层） | 开发测试网的 DOP 入口，只接受 http(s) origin；两个键的约束与写出规则见[安装期网络区域判定与消费机制 §5.1](../architecture/network-zone.md#51-判定规则统一配置文件的-installnetworkzones) |
+| `HELUO_NETWORK_ZONE_OFFICE_DOP` | 同一文件的 `install.networkZones.office`，办公网的区域入口（不入 patch 层） | 办公网的 DOP 入口，约束同上 |
 
 随包桌面扩展的适用区域不在密钥清单，与是否启用一起声明在 `services/forge-desktop/desktop-extensions.json`。启用的可选扩展随全部桌面安装器目标（macOS arm64、Windows x64、Linux x64 与 arm64）暂存，扩展包与平台无关；小原AI助手因 Pulsar 原生库只随 Windows x64 交付。适用区域的声明方式与判定规则见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 

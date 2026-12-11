@@ -20,9 +20,14 @@ import {
   readWindowsInstallScope,
   verifyManifestSignature,
   windowsInstallerSpawnOptions,
-  UPDATE_CONFIG_FILE,
   UPDATE_CONFIG_SCHEMA,
 } from '../src/updater.mjs';
+import { ENTERPRISE_CONFIG_FILE, ENTERPRISE_CONFIG_SCHEMA } from '../src/enterprise-config-file.mjs';
+
+/** Put an update section into the packaged enterprise configuration file, as the build does. */
+function writeUpdateSection(dir, update) {
+  writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: { update } } }));
+}
 
 function tempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'forge-updater-test-'));
@@ -43,41 +48,41 @@ function makeBlockmap(chunks) {
 test('readUpdateConfig returns null when absent and validates strict schema and URL rules', async (t) => {
   const dir = tempDir(t);
   assert.equal(await readUpdateConfig(dir), null);
+  // A package may carry the file for other sections alone: no update section, no update.
+  writeUpdateSection(dir, undefined);
+  writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { iam: { authMode: 'public' } } }));
+  assert.equal(await readUpdateConfig(dir), null);
 
-  writeFileSync(
-    join(dir, UPDATE_CONFIG_FILE),
-    JSON.stringify({ schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'https://update.corp.example/heluo/', channel: 'canary' }),
-  );
+  writeUpdateSection(dir, { feedUrl: 'https://update.corp.example/heluo/', channel: 'canary' });
   assert.deepEqual(await readUpdateConfig(dir), {
     schema: UPDATE_CONFIG_SCHEMA,
     feedUrl: 'https://update.corp.example/heluo',
     channel: 'canary',
   });
 
-  writeFileSync(
-    join(dir, UPDATE_CONFIG_FILE),
-    JSON.stringify({ schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'http://update.corp.example/heluo' }),
-  );
+  writeUpdateSection(dir, { feedUrl: 'http://update.corp.example/heluo' });
   await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
   assert.equal((await readUpdateConfig(dir, { allowInsecureHttp: true })).feedUrl, 'http://update.corp.example/heluo');
 
-  writeFileSync(
-    join(dir, UPDATE_CONFIG_FILE),
-    JSON.stringify({ schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'https://update.corp.example/heluo?a=1' }),
-  );
+  writeUpdateSection(dir, { feedUrl: 'https://update.corp.example/heluo?a=1' });
   await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
 
-  writeFileSync(
-    join(dir, UPDATE_CONFIG_FILE),
-    JSON.stringify({ schema: UPDATE_CONFIG_SCHEMA, feedUrl: ['https://', 'corp-user', '@update.corp.example/heluo'].join('') }),
-  );
+  writeUpdateSection(dir, { feedUrl: ['https://', 'corp-user', '@update.corp.example/heluo'].join('') });
+  await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
+
+  // A file that is not a well-formed enterprise configuration file is never read as if it were empty:
+  // a section of another shape, a broken file and a file of another schema are all refused the same way.
+  writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: { update: 'https://update.corp.example/heluo' } } }));
+  await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
+  writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), '{"schema":"heluo-enterprise-config/1","config":');
+  await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
+  writeFileSync(join(dir, ENTERPRISE_CONFIG_FILE), JSON.stringify({ schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'https://update.corp.example/heluo' }));
   await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
 });
 
 test('包内更新配置自带 allowInsecureHttp: true 时接受 http 更新源；开关缺失或不是布尔 true 仍拒绝', async (t) => {
   const dir = tempDir(t);
-  const write = (extra) =>
-    writeFileSync(join(dir, UPDATE_CONFIG_FILE), JSON.stringify({ schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'http://update.corp.example/heluo', ...extra }));
+  const write = (extra) => writeUpdateSection(dir, { feedUrl: 'http://update.corp.example/heluo', ...extra });
 
   write({ allowInsecureHttp: true });
   assert.deepEqual(await readUpdateConfig(dir), { schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'http://update.corp.example/heluo', channel: 'stable' });

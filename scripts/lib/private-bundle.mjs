@@ -90,7 +90,7 @@ export const SECRET_ENV_KEYS = Object.freeze(Object.keys(IAM_DECLARATIONS).filte
 
 const ALL_KEYS = new Set([
   ...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS,
-  // Read from the same configuration file by the employee build, for the package's sidecars.
+  // Read from the same configuration file by the employee build, for the package's unified configuration file.
   ...DESKTOP_RELEASE_KEYS, ...NETWORK_ZONE_CONFIG_KEYS,
 ]);
 // A key the file parser accepts but this maker writes nowhere belongs to another build step.
@@ -851,6 +851,21 @@ export function assertGiteeValidatorMatches(entries, { toolRoot } = {}) {
  * @param {{entries: Array<{path: string, content: Buffer, mode: string}>, version: string,
  *   config: ReturnType<typeof buildConfig>, baseSha256: string, requireVersionChange?: boolean}} input
  */
+/**
+ * The IAM configuration as the plugin receives it at run time, from whichever
+ * carrier brings it: the patch row here, the unified configuration file in the
+ * employee build. One function makes both, so the two cannot disagree.
+ */
+export function runtimeIamConfig(config) {
+  const { allowInsecureHttp, ...runtimeIam } = config.iam;
+  // Keep the legacy profile key inert at runtime. Only a confidential private
+  // deployment with an explicit maker opt-in may send client secrets over HTTP.
+  if (runtimeIam.authMode === 'confidential' && allowInsecureHttp === true) {
+    runtimeIam.allowInsecureClientAuthHttp = true;
+  }
+  return runtimeIam;
+}
+
 export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true }) {
   requireValidatedConfig(config);
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
@@ -871,12 +886,7 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   const neutral = assertNeutralPatch(patchTexts, { required: requiredRowsForEntry(root.name) });
   if (neutral.length > 0) fail('PUBLIC_TARBALL_INVALID', `public tarball is not configuration-neutral: ${neutral.join('; ')}`);
 
-  const { allowInsecureHttp, ...runtimeIam } = config.iam;
-  // Keep the legacy profile key inert at runtime. Only a confidential private
-  // deployment with an explicit maker opt-in may send client secrets over HTTP.
-  if (runtimeIam.authMode === 'confidential' && allowInsecureHttp === true) {
-    runtimeIam.allowInsecureClientAuthHttp = true;
-  }
+  const runtimeIam = runtimeIamConfig(config);
   // Which layer owns which row is a bundle decision, not this tool's: find the
   // row in whichever patch carries it and rewrite there.
   const ownerOf = (id) => patchEntries.find((entry) => insertedIds(entry.content.toString('utf8')).has(id));
