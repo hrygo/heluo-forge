@@ -207,7 +207,7 @@ function downloadFiles(directory) {
   }));
 }
 
-test('renderSiteIndex：四端安装包展示文件名、大小及 SHA-256，下载地址使用 /heluo-forge/ 前缀', () => {
+test('renderSiteIndex：按系统与架构选择安装包，下载地址使用 /heluo-forge/ 前缀', () => {
   for (const channel of ['stable', null]) {
     const files = downloadFiles(channel ?? `v${VERSION}`);
     const html = renderSiteIndex({ version: VERSION, files, channel, feed: channel !== null, releaseDate: RELEASE_DATE });
@@ -216,6 +216,10 @@ test('renderSiteIndex：四端安装包展示文件名、大小及 SHA-256，下
       ...files.map(({ path }) => `/heluo-forge/${path}`),
       '/heluo-forge/SHA256SUMS',
     ]));
+    assert.match(html, /<legend>操作系统<\/legend>/u);
+    assert.match(html, /<legend>Linux 处理器架构<\/legend>/u);
+    assert.equal([...html.matchAll(/<summary>文件名与 SHA-256<\/summary>/gu)].length, files.length);
+    assert.match(html, /<a href="#guide">安装与校验<\/a>/u);
     for (const [index, { path, sha256 }] of files.entries()) {
       assert.ok(html.includes(`href="/heluo-forge/${path}" download`), path);
       assert.ok(html.includes(path.split('/').at(-1)));
@@ -227,7 +231,9 @@ test('renderSiteIndex：四端安装包展示文件名、大小及 SHA-256，下
     assert.match(html, /shasum -a 256/u);
     assert.match(html, /sha256sum /u);
     assert.match(html, /2026-12-02/u);
-    assert.match(html, channel === null ? /手动下载更新/u : /Windows.*stable 通道/u);
+    assert.match(html, /各平台均支持应用内检查更新，使用终端配置的更新源/u);
+    if (channel === null) assert.doesNotMatch(html, /本站通道/u);
+    else assert.match(html, /本站通道为 stable/u);
     assert.match(html, /小原.*Work/u);
     assert.match(html, /XiaoYuan Work/u);
     assert.match(html, /小原 Code 核心能力/u);

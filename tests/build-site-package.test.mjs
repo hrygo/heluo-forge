@@ -193,7 +193,7 @@ test('离线组装：通道目录收录四端安装包，保留 Windows 更新�
   assert.ok(html.includes('href="/heluo-forge/SHA256SUMS"'));
   assert.match(html, /小原.*Work/u);
   assert.match(html, /小原 Code 核心能力/u);
-  assert.match(html, /stable 通道/u);
+  assert.match(html, /本站通道为 stable/u);
   assert.doesNotMatch(html, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
 
   assert.deepEqual(
@@ -231,7 +231,8 @@ test('员工包未配置更新：没有更新源目录，安装包仍在版本�
   const html = String(site.get('index.html'));
   for (const kind of INSTALLERS) assert.ok(html.includes(`href="/heluo-forge/${installerDir}/${release.name(kind)}"`), kind);
   assert.doesNotMatch(html, /href="[^"]*\.(?:blockmap|zip|tgz)"/u);
-  assert.match(html, /手动下载更新/u);
+  assert.match(html, /各平台均支持应用内检查更新，使用终端配置的更新源/u);
+  assert.doesNotMatch(html, /本站通道/u);
   assert.ok(html.includes('href="/heluo-forge/SHA256SUMS"'));
   assert.doesNotMatch(html, /<script|<link|<iframe|https?:\/\/|\son[a-z]+\s*=/iu);
 });

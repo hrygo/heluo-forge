@@ -6,7 +6,7 @@
  * brand assets (`docs/assets/branding/cyber-long/`):
  * - Zero external network requests (no CDN, no external fonts, no `<script>`,
  *   no `<link>`, no `<iframe>`), safe for air-gapped intranets and strict CSP.
- * - Four installer downloads for Windows x64, macOS arm64 and Linux x64/arm64.
+ * - Script-free selection of Windows x64, macOS arm64 and Linux x64/arm64.
  * - Dual-mode light/dark palette aligned with `docs/assets/branding/cyber-long`,
  *   with flicker-free pure-CSS theme toggle, GPU-composited AI-native effects,
  *   verify tabs, and collapsible SHA-256.
@@ -180,10 +180,6 @@ const LIGHT_VARS = `
   --accent-soft: rgba(37, 99, 235, 0.08);
   --cyan-accent: #0284C7;
   --brand-work: #1D4ED8;
-  --ok-bg: rgba(5, 150, 105, 0.09);
-  --ok-text: #047857;
-  --warn-bg: rgba(217, 119, 6, 0.1);
-  --warn-text: #B45309;
   --code-bg: #EFF4FA;
   --code-border: rgba(14, 42, 82, 0.1);
   --dialog-bg: #FFFFFF;
@@ -220,10 +216,6 @@ const DARK_VARS = `
   --accent-soft: rgba(0, 210, 254, 0.1);
   --cyan-accent: #00D2FE;
   --brand-work: #60A5FA;
-  --ok-bg: rgba(16, 185, 129, 0.13);
-  --ok-text: #34D399;
-  --warn-bg: rgba(245, 158, 11, 0.14);
-  --warn-text: #FBBF24;
   --code-bg: #0B1220;
   --code-border: rgba(148, 163, 184, 0.2);
   --dialog-bg: #0D1424;
@@ -419,10 +411,12 @@ nav a:hover { color: var(--text); text-decoration: none; }
   display: grid;
   grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
   gap: 36px;
-  align-items: start;
+  align-items: stretch;
 }
+.hero-intro { display: flex; flex-direction: column; }
 .eyebrow {
   display: inline-flex;
+  align-self: flex-start;
   align-items: center;
   gap: 8px;
   padding: 4px 12px 4px 5px;
@@ -467,6 +461,7 @@ h1 {
 /* AI Conversation Showcase Card */
 .prompt-showcase {
   position: relative;
+  margin-top: auto;
   background: var(--dialog-bg);
   border: 1px solid var(--dialog-border);
   border-radius: 18px;
@@ -558,17 +553,15 @@ h1 {
 
 /* Download Card */
 .download-card {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   scroll-margin-top: 84px;
-  overflow: hidden;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
   border-radius: 22px;
-  padding: 26px;
-  box-shadow: var(--shadow-card);
-  contain: layout style;
+  padding: 24px;
+  box-shadow: var(--shadow);
 }
-.download-card::before,
 .bento-card.featured::before {
   content: "";
   position: absolute;
@@ -582,107 +575,156 @@ h1 {
 .download-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  margin-bottom: 18px;
 }
-.download-title-group { display: flex; align-items: center; gap: 12px; }
 .download-app-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 13px;
-  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.2);
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
 }
 .download-head h2 { margin: 0; font-size: 18px; font-weight: 800; line-height: 1.25; }
-.download-sub { font-size: 12.5px; color: var(--text-subtle); margin-top: 2px; }
-.installer-list {
-  display: grid;
-  gap: 16px;
-  list-style: none;
-  margin: 0;
+.download-sub { font-size: 12px; color: var(--text-muted); margin-top: 3px; overflow-wrap: anywhere; }
+.download-fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.download-fieldset legend, .download-choice {
+  position: absolute;
+  width: 1px;
+  height: 1px;
   padding: 0;
-}
-.download-btn {
-  position: relative;
+  margin: -1px;
   overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.platform-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  margin: 20px 0 16px;
+  padding: 3px;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: var(--card-subtle);
+}
+.platform-options label, .arch-options label {
   display: flex;
   align-items: center;
   justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.platform-options label { min-height: 38px; }
+#dl-windows:checked ~ .platform-options label[for=dl-windows],
+#dl-macos:checked ~ .platform-options label[for=dl-macos],
+#dl-linux:checked ~ .platform-options label[for=dl-linux] {
+  border-color: var(--card-border);
+  background: var(--card-bg);
+  color: var(--navy);
+  box-shadow: 0 1px 3px var(--card-border);
+}
+.arch-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.arch-options label { min-height: 36px; padding: 0 10px; border-color: var(--card-border); font-size: 12px; }
+#dl-x64:checked ~ .arch-options label[for=dl-x64],
+#dl-arm64:checked ~ .arch-options label[for=dl-arm64] {
+  color: var(--navy);
+  border-color: var(--card-border-hover);
+  background: var(--accent-soft);
+}
+#dl-windows:focus-visible ~ .platform-options label[for=dl-windows],
+#dl-macos:focus-visible ~ .platform-options label[for=dl-macos],
+#dl-linux:focus-visible ~ .platform-options label[for=dl-linux],
+#dl-x64:focus-visible ~ .arch-options label[for=dl-x64],
+#dl-arm64:focus-visible ~ .arch-options label[for=dl-arm64] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.download-panel { display: none; }
+#dl-windows:checked ~ .download-windows,
+#dl-macos:checked ~ .download-macos,
+#dl-linux:checked ~ .download-linux,
+#dl-x64:checked ~ .download-x64,
+#dl-arm64:checked ~ .download-arm64 { display: block; }
+.download-build {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+}
+.download-build h3 { margin: 0; font-size: 16px; line-height: 1.3; }
+.download-size { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.download-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 10px;
-  width: 100%;
-  padding: 9px 14px;
-  border-radius: 13px;
-  background: linear-gradient(135deg, var(--accent), #1D4ED8);
-  color: #FFFFFF;
+  min-height: 42px;
+  padding: 6px 16px;
+  margin: 14px 0 4px;
+  border-radius: 8px;
+  background: #2557D6;
+  color: #FFF;
   font-size: 14px;
   font-weight: 700;
   text-decoration: none;
-  box-shadow: 0 10px 24px -8px rgba(37, 99, 235, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.download-btn::after {
+.download-btn:hover { background: #1B44B6; color: #FFF; text-decoration: none; }
+.download-icon {
+  position: relative;
+  flex: 0 0 14px;
+  height: 15px;
+  background:
+    linear-gradient(currentColor, currentColor) center top / 1.5px 10px no-repeat,
+    linear-gradient(currentColor, currentColor) center bottom / 12px 1.5px no-repeat;
+}
+.download-icon::after {
   content: "";
   position: absolute;
-  inset: 0;
-  width: 45%;
-  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.28) 50%, transparent 80%);
-  transform: translateX(-160%);
-  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
-  pointer-events: none;
+  top: 4px;
+  left: 4px;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
 }
-.download-btn:hover {
-  color: #FFFFFF;
-  text-decoration: none;
-  transform: translateY(-1.5px);
-}
-.download-btn:hover::after { transform: translateX(280%); }
-.file-caption {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: var(--text-subtle);
-  line-height: 1.45;
-}
-.file-caption code {
-  display: block;
-  word-break: break-all;
-}
-.update-banner {
-  margin-top: 16px;
-  padding: 10px 13px;
-  border-radius: 11px;
-  font-size: 12.5px;
-  line-height: 1.55;
-}
-.update-banner.auto { background: var(--ok-bg); color: var(--ok-text); }
-.update-banner.manual { background: var(--warn-bg); color: var(--warn-text); }
-.checksum-fold {
-  margin-top: 4px;
+.download-details {
+  margin-bottom: 12px;
   font-size: 12px;
   color: var(--text-muted);
 }
-.checksum-fold summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--text-muted);
-  list-style: none;
-}
-.checksum-fold summary::-webkit-details-marker { display: none; }
-.checksum-fold-body {
-  margin-top: 6px;
-}
-.checksum-fold code {
+.download-details summary { width: fit-content; padding: 7px 0; cursor: pointer; }
+.download-details dl { margin: 0; }
+.download-details dt { margin-top: 5px; font-weight: 650; }
+.download-details dd { margin: 2px 0 6px; }
+.download-details code {
   display: block;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 5px 7px;
+  border-radius: 5px;
   background: var(--code-bg);
   border: 1px solid var(--code-border);
   font-size: 11px;
   color: var(--text);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
+.download-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--card-border);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.download-footer p { flex: 1 1 14em; margin: 0; }
+.download-channel { display: block; }
+.download-footer a { white-space: nowrap; }
 
 /* Sections */
 section { padding: 40px 0 12px; scroll-margin-top: 84px; }
@@ -925,6 +967,7 @@ footer {
   .bento-wide, .bento-third { grid-column: span 1; }
   nav { display: none; }
   .hero { padding-top: 28px; }
+  .download-card { padding: 18px; }
   h1 { white-space: normal; font-size: clamp(24px, 6.5vw, 32px); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -932,10 +975,25 @@ footer {
   .hero-gradient, .prompt-showcase::before, .prompt-dot::after, .agent-step, .ai-cursor {
     animation: none !important;
   }
-  .download-btn, .download-btn::after, .workflow-step, .bento-card {
+  .workflow-step, .bento-card {
     transition: none !important;
   }
 }`;
+
+function renderInstallerBuild({ label, format, href, name, size, sha256 }, heading = label) {
+  return `              <div class="download-build">
+                <h3>${heading}</h3>
+                <span class="download-size">${format} · ${size}</span>
+              </div>
+              <a class="download-btn" href="${href}" download><span class="download-icon" aria-hidden="true"></span>下载 ${label}</a>
+              <details class="download-details">
+                <summary>文件名与 SHA-256</summary>
+                <dl>
+                  <dt>文件名</dt><dd><code>${name}</code></dd>
+                  <dt>SHA-256</dt><dd><code>${sha256}</code></dd>
+                </dl>
+              </details>`;
+}
 
 /**
  * Render the self-contained intranet download page (`index.html`) for
@@ -957,6 +1015,8 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
       throw new Error(`sha256 must be 64 lowercase hex digits, got ${JSON.stringify(file.sha256)}`);
     }
     installers.set(file.role, {
+      label: platform.label,
+      format: platform.suffix.slice(platform.suffix.lastIndexOf('.')),
       href: escapeHtml(`${SITE_PREFIX}${path}`),
       name: escapeHtml(path.slice(path.lastIndexOf('/') + 1)),
       size: escapeHtml(formatBytes(file.bytes)),
@@ -975,22 +1035,9 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
   const dateText = formatReleaseDate(releaseDate);
   const safeVersion = escapeHtml(version);
   const releaseText = dateText ? `v${safeVersion} · ${escapeHtml(dateText)}` : `v${safeVersion}`;
-  const installerRows = Array.from(DOWNLOAD_PLATFORMS, ([role, { label }]) => {
-    const { href, name, size, sha256 } = installers.get(role);
-    return `            <li>
-              <a class="download-btn" href="${href}" download>下载 ${escapeHtml(label)}</a>
-              <p class="file-caption"><code>${name}</code><span>${size}</span></p>
-              <details class="checksum-fold">
-                <summary><span>SHA-256</span><span aria-hidden="true">▾</span></summary>
-                <div class="checksum-fold-body"><code>${sha256}</code></div>
-              </details>
-            </li>`;
-  }).join('\n');
-
-  const updateStatusClass = feed ? 'auto' : 'manual';
-  const updateStatusText = feed
-    ? `Windows 支持应用内检查更新${normalizedChannel ? `（${escapeHtml(normalizedChannel)} 通道）` : ''}。macOS 和 Linux 请从本页下载新版。`
-    : '请从本页手动下载更新。';
+  const channelStatus = feed && normalizedChannel
+    ? ` <span class="download-channel">本站通道为 ${escapeHtml(normalizedChannel)}。</span>`
+    : '';
 
   const workflowCards = WORKFLOW_STEPS.map(
     (step) => `        <div class="workflow-step">
@@ -1053,7 +1100,7 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
     '',
     '    <main class="wrap">',
     '      <section id="download" class="hero" aria-label="桌面客户端下载">',
-    '        <div>',
+    '        <div class="hero-intro">',
     '          <span class="eyebrow">',
     `            <img class="eyebrow-avatar" src="${BRAND_ASSETS.codeIconSmall}" alt="" width="22" height="22" decoding="sync">`,
     '            <span>小原 Code · 你的企业 AI 研发搭档</span>',
@@ -1078,18 +1125,48 @@ export function renderSiteDownloadPage({ version, files, feed = false, channel =
     '',
     '        <aside id="installers" class="download-card" aria-labelledby="download-title">',
     '          <div class="download-head">',
-    '            <div class="download-title-group">',
-    `              <img class="download-app-icon" src="${BRAND_ASSETS.appIcon}" alt="小原 Work 图标" width="48" height="48" decoding="sync">`,
-    '              <div>',
-    '                <h2 id="download-title">下载小原 Work</h2>',
-    `                <div class="download-sub">${releaseText}</div>`,
-    '              </div>',
+    `            <img class="download-app-icon" src="${BRAND_ASSETS.appIcon}" alt="" width="40" height="40" decoding="sync">`,
+    '            <div>',
+    '              <h2 id="download-title">下载小原 Work</h2>',
+    `              <div class="download-sub">${releaseText}</div>`,
     '            </div>',
     '          </div>',
-    '          <ul class="installer-list">',
-    installerRows,
-    '          </ul>',
-    `          <div class="update-banner ${updateStatusClass}">${updateStatusText}</div>`,
+    '          <fieldset class="download-fieldset">',
+    '            <legend>操作系统</legend>',
+    '            <input class="download-choice" type="radio" name="download-platform" id="dl-windows" checked>',
+    '            <input class="download-choice" type="radio" name="download-platform" id="dl-macos">',
+    '            <input class="download-choice" type="radio" name="download-platform" id="dl-linux">',
+    '            <div class="platform-options">',
+    '              <label for="dl-windows">Windows</label>',
+    '              <label for="dl-macos">macOS</label>',
+    '              <label for="dl-linux">Linux</label>',
+    '            </div>',
+    '            <div class="download-panel download-windows">',
+    renderInstallerBuild(installers.get('exe')),
+    '            </div>',
+    '            <div class="download-panel download-macos">',
+    renderInstallerBuild(installers.get('dmg'), 'Apple 芯片 Mac'),
+    '            </div>',
+    '            <fieldset class="download-fieldset download-panel download-linux">',
+    '              <legend>Linux 处理器架构</legend>',
+    '              <input class="download-choice" type="radio" name="download-arch" id="dl-x64" checked>',
+    '              <input class="download-choice" type="radio" name="download-arch" id="dl-arm64">',
+    '              <div class="arch-options">',
+    '                <label for="dl-x64">x64 (amd64)</label>',
+    '                <label for="dl-arm64">arm64</label>',
+    '              </div>',
+    '              <div class="download-panel download-x64">',
+    renderInstallerBuild(installers.get('deb-amd64')),
+    '              </div>',
+    '              <div class="download-panel download-arm64">',
+    renderInstallerBuild(installers.get('deb-arm64')),
+    '              </div>',
+    '            </fieldset>',
+    '          </fieldset>',
+    '          <div class="download-footer">',
+    `            <p>各平台均支持应用内检查更新，使用终端配置的更新源。${channelStatus}</p>`,
+    '            <a href="#guide">安装与校验</a>',
+    '          </div>',
     '        </aside>',
     '      </section>',
     '',
