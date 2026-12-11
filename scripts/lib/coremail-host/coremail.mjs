@@ -415,7 +415,12 @@ export function apply(ctx) {
           prepared ??= await readCoremailInstallation(home, profile, trust, signal, approved);
           if (prepared && await activate(ctx, agent, sessionId, ownGeneration, signal, home, trust, prepared, publishClient)) continue;
         } catch (error) {
-          if (signal.aborted) return;
+          if (signal.aborted) {
+            if (error.code === 'MANAGED_ACTIVATION_RELEASE_UNCONFIRMED') {
+              ctx.logger.warn('[forge-coremail] %s', 'MANAGED_ACTIVATION_RELEASE_UNCONFIRMED');
+            }
+            return;
+          }
           if (!SILENT.has(error.code)) throw error;
         }
         await sleep(prepared ? RETRY_MS : 5_000, undefined, { signal });

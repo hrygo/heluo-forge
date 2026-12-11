@@ -14,11 +14,12 @@ import test from 'node:test';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const privateRelease = JSON.stringify({ coremail: { closureSha256: sha256('closure') } });
 
-async function checkLoginRequiredRenewal(t, { cancelDuringRelease = false } = {}) {
+async function checkLoginRequiredRenewal(t, scenario) {
+  const cancelDuringRelease = scenario !== 'repair';
+  const failHeldRelease = scenario === 'unconfirmed';
   using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-renew-'));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = scratch.path;
-  const scenario = cancelDuringRelease ? 'cancel' : 'repair';
   const execKey = Symbol.for(`forge.test.coremail-renew-exec.${scenario}`);
   const providerKey = Symbol.for('forge.test.coremail-renew-provider');
   const candidate = { version: '1.2.3', install_id: 'a'.repeat(64) };
@@ -33,6 +34,7 @@ async function checkLoginRequiredRenewal(t, { cancelDuringRelease = false } = {}
   const activations = [];
   const deactivations = [];
   const releaseOptions = [];
+  const warnings = [];
   let renewed = false;
   let dispose;
   const mounted = Promise.withResolvers();
@@ -70,8 +72,8 @@ async function checkLoginRequiredRenewal(t, { cancelDuringRelease = false } = {}
         if (cancelDuringRelease && deactivations.length === 1 && request.activation_request_id === activations[1]) {
           stopped.resolve(dispose());
         }
-        // Only the receipt of the first, still held lease can be released now.
-        if (request.activation_request_id !== activations[0]) {
+        // Renewal cleanup fails, and the unconfirmed case also fails the held lease release.
+        if (request.activation_request_id !== activations[0] || failHeldRelease) {
           return resolve(Promise.reject(Object.assign(new Error('release failed'), { code: 'MANAGED_DEACTIVATE_FAILED' })));
         }
         data = { protocol: installation.protocol, action: 'deactivate' };
@@ -114,7 +116,7 @@ async function checkLoginRequiredRenewal(t, { cancelDuringRelease = false } = {}
     profileContext: { name: 'web' }, agents: { list: () => [agent], get: () => agent },
     connection: { browserPeer: peer, admit: () => ({ peer }) }, on() {},
     webServer: { register({ handler }) { handle = handler; return () => {}; } },
-    logger: { warn: assert.fail }, effect(callback) { dispose = callback(); },
+    logger: { warn(...args) { warnings.push(args); } }, effect(callback) { dispose = callback(); },
   });
   const call = (method, action = '') => {
     const req = { method, url: '/api/forge-coremail/client?session=renew' + action, headers: { 'x-forge-coremail-session': '1' } };
@@ -146,12 +148,17 @@ async function checkLoginRequiredRenewal(t, { cancelDuringRelease = false } = {}
     { timeout: 12_500, killSignal: 'SIGKILL' },
     { timeout: 12_500, killSignal: 'SIGKILL' },
   ], 'a Coremail worker that does not exit must be terminated at the deactivation deadline');
+  assert.deepEqual(warnings, failHeldRelease ? [['[forge-coremail] %s', 'MANAGED_ACTIVATION_RELEASE_UNCONFIRMED']] : []);
 }
 
 test('a lease renewal that needs login releases each receipt once and keeps the repair prompt', { timeout: 10_000 }, async (t) => {
-  await checkLoginRequiredRenewal(t);
+  await checkLoginRequiredRenewal(t, 'repair');
 });
 
 test('stopping the host during a login-required renewal does not release the same receipt twice', { timeout: 10_000 }, async (t) => {
-  await checkLoginRequiredRenewal(t, { cancelDuringRelease: true });
+  await checkLoginRequiredRenewal(t, 'cancel');
+});
+
+test('stopping the host reports an unconfirmed release of the held receipt', { timeout: 10_000 }, async (t) => {
+  await checkLoginRequiredRenewal(t, 'unconfirmed');
 });

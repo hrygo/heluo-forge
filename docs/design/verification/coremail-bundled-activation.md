@@ -229,7 +229,7 @@ Node `24.21.0` 的 34 项定向用例通过。隔离变异移除提交门禁、�
 
 ### 双 profile 的正常 Host 退出
 
-2026-12-11，macOS arm64 与 Node `24.21.0` 上通过 `node --test tests/coremail-renewal.test.mjs packages/forge-enterprise-bundle/test/coremail-component.test.mjs` 复验合成续期。邮箱会话失效时，在线工作区仍显示修复登录提示。宿主在释放未获续期的请求时退出，续期请求和原持有权各释放一次。定向用例同时核对释放命令的 12.5 秒进程预算和强制结束方式。修复前同一退出场景重复释放续期请求。真实 Coremail 进程与目标系统的退出行为按 S2、S3 取证。
+2026-12-11，macOS arm64 与 Node `24.21.0` 上通过 `node --test tests/coremail-renewal.test.mjs packages/forge-enterprise-bundle/test/coremail-component.test.mjs` 复验合成续期。邮箱会话失效时，在线工作区仍显示修复登录提示。宿主在释放未获续期的请求时退出，续期请求和原持有权各释放一次。若原持有权释放未获确认，退出日志记录一次 `MANAGED_ACTIVATION_RELEASE_UNCONFIRMED`，成功释放时保持静默。定向用例同时核对释放命令的 12.5 秒进程预算和强制结束方式。修复前分别复现了重复释放续期请求和关闭时释放异常无日志。真实 Coremail 进程与目标系统的退出行为按 S2、S3 取证。
 
 `--shared --host-exit` 在两份合成持有权都验证可用后依次向两个 POSIX DSH Host 发送 SIGTERM，要求两个宿主均以退出码 0 结束。组件销毁回调撤销本地授予并归还合成持有权。首个 Host 退出后旧授权访问返回 403。另一个 profile 的受限 Agent 工具、Host 资源和 Client 图仍可用，共享服务 PID 一致。最后一个 Host 退出后共享进程结束，后续连接失败。隔离副本去掉销毁回调时，首端退出后的旧授权返回 200，触发回归失败。
 
@@ -398,6 +398,8 @@ macOS 定向测试通过 105 项，跳过只在 Linux 运行的 DEB 封存用例
 2026-12-03 回读公开 CI `46925751183`，确认 runner 的脱敏规则丢弃了跨作业的 ZIP 摘要。私有模板在同一作业内比对制包摘要与 `upload-artifact` 返回的原件摘要。原生 Desktop 依 Artifact ID 取原件，要求 `download-artifact` 在摘要不符时中止。定向回归接受一致摘要，拒绝错摘要和空摘要。 [历史 CI](https://github.com/hrygo/heluo-forge/actions/runs/46925751183) · [下载动作摘要校验](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/action.yml)
 
 从未打标签的 Forge `8f5cb67e` 隔离检出，试装入口创建本地 `v0.0.988-test.1` 标签。复用实际员工制包器和 `v1.23.1` 本机试装闭包生成 ZIP。第二份同提交检出执行桌面解包，员工清单的标签及源提交匹配、全部 47 项摘要一致。回归覆盖正式渠道对本地试装标签的拒绝和试装标签指向其他提交。macOS Bash 3.2 实测旧写法在标签核验失败后仍执行后续语句，显式退出后按预期拒绝。`actionlint` 1.7.12 通过，私有作业实际上传下载仍待验。
+
+2026-12-11 在 macOS Bash 用合成 ZIP 和模拟 GitHub 响应执行 [交接取件与草稿汇聚命令](../../plans/2026-12-07-coremail-platform-handoff.md#63-产物取件draft-汇聚校验与回读)。原始 ZIP 字节和摘要一致，归档内的 ZIP 未进入上传暂存。第二页草稿和新建草稿均把同一数字 ID 传给上传器及回读接口。分页失败、目标已发布、标签或源提交不符时中止。DEB 架构不符、包内清单匹配敏感文件名、`dpkg-deb` 失败但下游仍输出合法 JSON 的三项负向用例均中止。草稿上传器本地测试 41 项通过。私有制品的实际取件、草稿上传和回读待交付环境取证。
 
 ### 员工与桌面构建号
 
