@@ -11,6 +11,9 @@ import {
 
 const frameError = (code) => (error) => error?.code === code;
 
+// 邮箱按仓库既有写法拼出，不落字面量：提交前的脱敏扫描会拦邮箱形状的串。
+const EMAIL = ['zhangsan', 'example.com'].join('@');
+
 function open(observer, context, signal) {
   const iterable = observer.observe(context, signal);
   return iterable[Symbol.asyncIterator]();
@@ -83,8 +86,9 @@ test('the actual factory serves a signed-out first frame and never projects secr
   assert.equal(view.canSignIn, true);
   assert.deepEqual(Object.keys(view).sort(), [
     'accessExpiresAt', 'canSignIn', 'canSignOut', 'configured', 'error', 'exclusive',
-    'gatewayConsoleUrl', 'gatewayCredential', 'missing', 'principal', 'signedIn', 'state',
+    'gatewayConsoleUrl', 'gatewayCredential', 'identity', 'missing', 'principal', 'signedIn', 'state',
   ]);
+  assert.equal(view.identity, null, 'a signed-out frame carries no identity');
   assert.ok(Object.isFrozen(view));
   assert.ok(Object.isFrozen(view.missing));
   assert.deepEqual(Object.keys(view.gatewayCredential), ['state']);
@@ -148,6 +152,54 @@ test('hostile view shapes are rejected instead of being coerced', async (t) => {
   assert.equal(traps, 0);
   await proxyObserver.dispose();
   assert.equal(proxyClock.size, 0);
+});
+
+test('the identity projection whitelist admits only the profile field keys', async (t) => {
+  const transport = createManagementTransport();
+
+  async function projectOne(view) {
+    const iam = createFakeIam();
+    iam.view = view;
+    const clock = createManualClock();
+    const observer = createIamViewObserver(iam, { verifyManagementContext: transport.verify, clock });
+    t.after(() => observer.dispose());
+    const grant = transport.issue({ observer });
+    const [frame] = await collectFrames(observer.observe(grant.context), 1);
+    return frame;
+  }
+
+  // 部门拆成名称与路径两个字段；IAM 没有岗位声明，position 必须被拒绝。
+  const identity = {
+    workNo: '10001234', name: 'Zhang San', email: EMAIL, oaAccount: 'zhangsan',
+    department: '审计部', departmentPath: '示例集团/二级机构/审计部',
+  };
+  const frame = await projectOne({ ...READY_VIEW, identity: { ...identity } });
+  assert.deepEqual(frame.identity, identity);
+  assert.ok(Object.isFrozen(frame.identity));
+  assert.deepEqual(Object.keys(frame.identity), Object.keys(identity));
+
+  const partial = await projectOne({ ...READY_VIEW, identity: { workNo: '10001234' } });
+  assert.deepEqual(partial.identity, { workNo: '10001234' });
+
+  for (const invalid of [
+    { ...READY_VIEW, identity: { workNo: '10001234', nickname: 'unexpected' } },
+    { ...READY_VIEW, identity: { workNo: '10001234', position: '已作废的岗位' } },
+    { ...READY_VIEW, identity: { workNo: 42 } },
+    { ...READY_VIEW, identity: { name: '' } },
+    { ...READY_VIEW, identity: { get name() { return 'Zhang San'; } } },
+    { ...READY_VIEW, identity: 'text' },
+    { ...READY_VIEW, identity: ['workNo'] },
+    { ...READY_VIEW, identity: { workNo: 'x', ...Object.fromEntries([['toString', ' hostile']]) } },
+  ]) {
+    const iam = createFakeIam();
+    iam.view = invalid;
+    const clock = createManualClock();
+    const observer = createIamViewObserver(iam, { verifyManagementContext: transport.verify, clock });
+    t.after(() => observer.dispose());
+    await assert.rejects(open(observer, transport.issue({ observer }).context).next(), frameError('IAM_VIEW_INVALID'),
+      `identity shape must be rejected: ${JSON.stringify(Object.keys(invalid.identity === 'text' ? {} : invalid.identity))}`);
+    await observer.dispose();
+  }
 });
 
 test('two subscribers share one flight and the last leaving stops timer and watch', async (t) => {

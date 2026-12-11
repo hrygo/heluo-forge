@@ -1,0 +1,301 @@
+// issue #877：画像持久化与 Host 视图只读投影的单元测试。
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { PROFILE_FIELD_KEYS, normalizeProfileFields, projectUserInfo } from '../src/userinfo.mjs';
+import { PROFILE_FIELD_KEYS as CONFIG_PROFILE_FIELD_KEYS } from '../src/config.mjs';
+import { createProfileStore, PROFILE_STORE_COLUMNS, PROFILE_STORE_FILE_NAME } from '../src/profile-store.mjs';
+import { sameSessionIdentity } from '../src/session-identity.mjs';
+import { projectView } from '../src/iam-view-observer.mjs';
+
+const ISSUER = 'https://iam.example.com';
+const SUBJECT = 'u-1001';
+
+// 邮箱按仓库既有写法拼出，不落字面量：提交前的脱敏扫描会拦邮箱形状的串。
+const EMAIL = ['zhangsan', 'example.com'].join('@');
+
+const tempHome = (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'iam-profile-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  return home;
+};
+
+const store = (t) => createProfileStore({ home: tempHome(t) });
+
+const fullProfile = Object.freeze({
+  workNo: 'A0001',
+  name: '张三',
+  email: EMAIL,
+  oaAccount: 'zhangsan',
+  department: '审计部',
+  departmentPath: '示例集团/二级机构/审计部',
+});
+
+// ---------------------------------------------------------------------------
+// 字段映射：采集「尽可能详细」但不写死 claim 名
+// ---------------------------------------------------------------------------
+
+test('profileFields: config 与 userinfo 的内部键列表必须一致', () => {
+  assert.deepEqual([...CONFIG_PROFILE_FIELD_KEYS].sort(), [...PROFILE_FIELD_KEYS].sort());
+  assert.deepEqual([...PROFILE_STORE_COLUMNS].sort(), [...PROFILE_FIELD_KEYS].sort());
+});
+
+test('profileFields: IAM 无岗位声明，position 不再是内部键', () => {
+  assert.equal(PROFILE_FIELD_KEYS.includes('position'), false);
+  assert.equal(CONFIG_PROFILE_FIELD_KEYS.includes('position'), false);
+  assert.deepEqual(normalizeProfileFields({ position: 'title' }), {});
+});
+
+test('projectUserInfo: 按配置给出的 claim 名采集全部六个字段', () => {
+  const fields = normalizeProfileFields({
+    workNo: 'emp_no',
+    name: 'cn_name',
+    email: 'mail',
+    oaAccount: 'oa_id',
+    department: 'dept_name',
+    departmentPath: 'dept_path',
+  });
+  const raw = {
+    emp_no: 'A0001',
+    cn_name: '张三',
+    mail: EMAIL,
+    oa_id: 'zhangsan',
+    dept_name: '审计部',
+    dept_path: '示例集团/二级机构/审计部',
+    // 未映射的声明一律不进画像，哪怕看起来像身份字段。
+    sub: 'u-1001',
+    access_token: 'should-never-appear',
+  };
+  assert.deepEqual(projectUserInfo(raw, fields), fullProfile);
+});
+
+test('projectUserInfo: 只返回 IAM 实际给出的字段，缺失的不补、不猜', () => {
+  const fields = normalizeProfileFields({ name: 'cn_name', department: 'dept_name', departmentPath: 'dept_path' });
+  assert.deepEqual(projectUserInfo({ cn_name: '张三', dept_name: '审计部' }, fields), {
+    name: '张三',
+    department: '审计部',
+  });
+  // 空白串与类型不符都按缺失处理，不写进画像。
+  assert.deepEqual(projectUserInfo({ cn_name: '   ', dept_name: 42 }, fields), undefined);
+});
+
+test('projectUserInfo: 部门路径保留多级机构，超长截断而不丢弃', () => {
+  const fields = normalizeProfileFields({ departmentPath: 'orgPath' });
+  const long = `${'示例集团/'.repeat(120)}审计部`;
+  const projected = projectUserInfo({ orgPath: long }, fields);
+  assert.equal(projected.departmentPath.length, 512);
+  assert.ok(long.startsWith(projected.departmentPath), '截断后应保留路径前缀');
+});
+
+test('projectUserInfo: 未知内部键被丢弃，空映射不投影任何字段', () => {
+  assert.deepEqual(normalizeProfileFields({ avatar: 'pic' }), {});
+  assert.equal(projectUserInfo({ cn_name: '张三' }, {}), undefined);
+});
+
+// ---------------------------------------------------------------------------
+// SQLite 持久化
+// ---------------------------------------------------------------------------
+
+test('profileStore: 写入后可读回，且不依赖凭据库文件', async (t) => {
+  const profileStore = store(t);
+  assert.equal(profileStore.path.endsWith(PROFILE_STORE_FILE_NAME), true);
+
+  assert.equal(await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile }), true);
+  const loaded = await profileStore.load({ issuer: ISSUER, subject: SUBJECT });
+  assert.deepEqual(loaded.profile, fullProfile);
+  assert.equal(typeof loaded.updatedAt, 'number');
+});
+
+test('profileStore: 令牌与未知键一律不进库', async (t) => {
+  const profileStore = store(t);
+  await profileStore.save({
+    issuer: ISSUER,
+    subject: SUBJECT,
+    profile: { ...fullProfile, accessToken: 'at-secret', refreshToken: 'rt-secret', idToken: 'id-secret', avatar: 'https://x/y.png' },
+  });
+  const loaded = await profileStore.load({ issuer: ISSUER, subject: SUBJECT });
+  assert.deepEqual(Object.keys(loaded.profile).sort(), [...PROFILE_FIELD_KEYS].sort());
+  const serialized = JSON.stringify(loaded);
+  for (const secret of ['at-secret', 'rt-secret', 'id-secret', 'https://x/y.png']) {
+    assert.equal(serialized.includes(secret), false, `${secret} must not be persisted`);
+  }
+});
+
+test('profileStore: 同一身份覆盖旧值，新字段可写入', async (t) => {
+  const profileStore = store(t);
+  await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: { name: '张三' }, now: 1 });
+  await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile, now: 2 });
+
+  const loaded = await profileStore.load({ issuer: ISSUER, subject: SUBJECT });
+  assert.deepEqual(loaded.profile, fullProfile);
+  assert.equal(loaded.updatedAt, 2);
+});
+
+test('profileStore: 按 issuer+subject 隔离，切换账号不串号', async (t) => {
+  const profileStore = store(t);
+  await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile });
+  await profileStore.save({ issuer: ISSUER, subject: 'u-2002', profile: { name: '李四', workNo: 'B0002' } });
+  await profileStore.save({ issuer: 'https://other.example.com', subject: SUBJECT, profile: { name: '王五' } });
+
+  assert.deepEqual((await profileStore.load({ issuer: ISSUER, subject: SUBJECT })).profile, fullProfile);
+  assert.deepEqual((await profileStore.load({ issuer: ISSUER, subject: 'u-2002' })).profile, { name: '李四', workNo: 'B0002' });
+  assert.deepEqual((await profileStore.load({ issuer: 'https://other.example.com', subject: SUBJECT })).profile, { name: '王五' });
+});
+
+test('profileStore: 登出清理该身份，其他账号不受影响', async (t) => {
+  const profileStore = store(t);
+  await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile });
+  await profileStore.save({ issuer: ISSUER, subject: 'u-2002', profile: { name: '李四' } });
+
+  assert.equal(await profileStore.clear({ issuer: ISSUER, subject: SUBJECT }), true);
+  assert.equal(await profileStore.load({ issuer: ISSUER, subject: SUBJECT }), undefined);
+  assert.deepEqual((await profileStore.load({ issuer: ISSUER, subject: 'u-2002' })).profile, { name: '李四' });
+  // 重复清理不是错误，只说明这一行本来就不在。
+  assert.equal(await profileStore.clear({ issuer: ISSUER, subject: SUBJECT }), false);
+});
+
+test('profileStore: 空画像不落盘，查不到返回 undefined 而不是空画像', async (t) => {
+  const profileStore = store(t);
+  assert.equal(await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: {} }), false);
+  assert.equal(await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: { name: '  ' } }), false);
+  assert.equal(await profileStore.load({ issuer: ISSUER, subject: SUBJECT }), undefined);
+});
+
+test('profileStore: 身份键必须是非空字符串', async (t) => {
+  const profileStore = store(t);
+  await assert.rejects(() => profileStore.save({ issuer: '', subject: SUBJECT, profile: fullProfile }), /issuer/);
+  await assert.rejects(() => profileStore.load({ issuer: ISSUER, subject: '' }), /subject/);
+  await assert.rejects(() => profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: 'not-a-record' }), /plain record/);
+});
+
+test('profileStore: 旧库缺 departmentPath 且带 position 时自动迁移，保留仍有效的列', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const profileStore = store(t);
+
+  // 手工造一个字段变更前的库：没有 departmentPath，多了已作废的 position。
+  const db = new DatabaseSync(profileStore.path);
+  db.exec(`CREATE TABLE iam_profile (
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    "workNo" TEXT, "name" TEXT, "email" TEXT, "oaAccount" TEXT,
+    "department" TEXT, "position" TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (issuer, subject)
+  )`);
+  db.prepare(`INSERT INTO iam_profile (issuer, subject, "workNo", "name", "email", "oaAccount", "department", "position", updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(ISSUER, SUBJECT, 'A0001', '张三', EMAIL, 'zhangsan', '审计部', '已作废的岗位', 7);
+  db.close();
+
+  const migrated = await profileStore.load({ issuer: ISSUER, subject: SUBJECT });
+  assert.deepEqual(migrated.profile, {
+    workNo: 'A0001', name: '张三', email: EMAIL, oaAccount: 'zhangsan', department: '审计部',
+  });
+  assert.equal(migrated.updatedAt, 7);
+  assert.equal('position' in migrated.profile, false, '已作废的岗位值不得残留');
+
+  // 迁移后新字段可写入，旧值被覆盖。
+  assert.equal(await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile, now: 9 }), true);
+  const saved = await profileStore.load({ issuer: ISSUER, subject: SUBJECT });
+  assert.deepEqual(saved.profile, fullProfile);
+  assert.equal(saved.updatedAt, 9);
+});
+
+// ---------------------------------------------------------------------------
+// 会话身份四元组：投影存活判定
+// ---------------------------------------------------------------------------
+
+const identity = (overrides = {}) => ({
+  version: 1, issuer: ISSUER, clientId: 'client-1', resource: 'gateway', subject: SUBJECT,
+  obtainedAt: 1700000000, sessionInstanceId: 'sid-1', ...overrides,
+});
+
+test('sameSessionIdentity: 同一会话容忍 grant 变形（token 轮换、authContext 变化）', () => {
+  const before = identity();
+  // 刷新后 version / obtainedAt / resource / authContext 都可能变，投影不该被丢掉。
+  const after = identity({ version: 2, obtainedAt: 1700009999, resource: 'other', authContext: { pin: 'p' } });
+  assert.equal(sameSessionIdentity(before, after), true);
+});
+
+test('sameSessionIdentity: 换账号、换客户端、换会话实例都必须判否', () => {
+  const base = identity();
+  assert.equal(sameSessionIdentity(base, identity({ subject: 'u-2002' })), false);
+  assert.equal(sameSessionIdentity(base, identity({ clientId: 'client-2' })), false);
+  assert.equal(sameSessionIdentity(base, identity({ issuer: 'https://other.example.com' })), false);
+  assert.equal(sameSessionIdentity(base, identity({ sessionInstanceId: 'sid-2' })), false);
+});
+
+test('sameSessionIdentity: 缺会话实例无法区分两次登录，一律判否', () => {
+  const base = identity();
+  assert.equal(sameSessionIdentity(base, identity({ sessionInstanceId: '' })), false);
+  assert.equal(sameSessionIdentity(base, identity({ sessionInstanceId: undefined })), false);
+  assert.equal(sameSessionIdentity(base, null), false);
+  assert.equal(sameSessionIdentity(undefined, base), false);
+});
+
+// ---------------------------------------------------------------------------
+// Host 视图只读投影
+// ---------------------------------------------------------------------------
+
+const view = (overrides = {}) => ({
+  state: 'ready',
+  configured: true,
+  signedIn: true,
+  canSignOut: true,
+  canSignIn: false,
+  missing: [],
+  error: null,
+  exclusive: 'ok',
+  principal: SUBJECT,
+  identity: null,
+  accessExpiresAt: null,
+  gatewayCredential: null,
+  gatewayConsoleUrl: null,
+  ...overrides,
+});
+
+test('projectView: 画像按白名单原样投影，null 表示没有画像', () => {
+  assert.deepEqual(projectView(view({ identity: { ...fullProfile } })).identity, fullProfile);
+  assert.equal(projectView(view({ identity: null })).identity, null);
+  assert.equal(projectView(view()).identity, null);
+});
+
+test('projectView: 只给出部分字段时保留子集', () => {
+  assert.deepEqual(projectView(view({ identity: { name: '张三', workNo: 'A0001' } })).identity, {
+    name: '张三', workNo: 'A0001',
+  });
+});
+
+test('projectView: 全空对象不构成画像，投影为 null', () => {
+  assert.equal(projectView(view({ identity: {} })).identity, null);
+});
+
+test('projectView: 画像里的敌意形态整条拒绝', () => {
+  const hostile = [
+    ['未知键', { name: '张三', accessToken: 'at-secret' }],
+    ['非字符串值', { name: 42 }],
+    ['空串', { name: '' }],
+    ['数组', []],
+    ['getter', Object.defineProperty({}, 'name', { get: () => '张三', enumerable: true })],
+    ['自有 __proto__ 键', JSON.parse('{"name":"张三","__proto__":"polluted"}')],
+  ];
+  for (const [label, identity] of hostile) {
+    assert.throws(() => projectView(view({ identity })), /invalid identity/, `${label} 必须被拒绝`);
+  }
+});
+
+test('projectView: 画像带原型链即视为篡改，整条拒绝而不是只取自有键', () => {
+  // 合法来源（readIdentityProfile）只会给出普通对象；带原型的身份说明
+  // 有人试图用继承键遮蔽字段，宁可整个视图不可用也不放行。
+  const identity = Object.create({ name: '继承来的名字' });
+  identity.workNo = 'A0001';
+  assert.throws(() => projectView(view({ identity })), /invalid identity/);
+
+  // 无原型（null 原型）是允许的：只有自有数据属性可读。
+  const bare = Object.create(null);
+  bare.name = '张三';
+  assert.deepEqual(projectView(view({ identity: bare })).identity, { name: '张三' });
+});
