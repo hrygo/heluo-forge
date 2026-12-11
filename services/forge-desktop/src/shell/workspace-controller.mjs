@@ -38,7 +38,7 @@ const WORKSPACE_CONNECTION_FAILURES = new Set([
   'ERR_CONNECTION_TIMED_OUT',
 ]);
 
-export function createWorkspaceController({ electron, options, context, log, now, record, environment, timing, bridge }) {
+export function createWorkspaceController({ electron, options, context, log, now, record, environment, verifiedAssets, timing, bridge }) {
   const { platform, assetsCandidates, markerPath, profile, embeddedCommand, verifyWorkspace, createRuntime, spawnProfile } = options;
   const port = typeof options.port === 'string' && options.port !== '' ? options.port : null;
   const runtimePidStore = options.runtimePidStore ?? null;
@@ -305,6 +305,8 @@ export function createWorkspaceController({ electron, options, context, log, now
         const discarded = await discardRestoredDeliverySecret({
           candidates: assetsCandidates, markerPath, profile, profileDir: environment.resolvedProfileDir(),
           credentialStoreUsesDefaults: verified?.credentialStoreUsesDefaults, scriptExec: options.scriptExec, signal,
+          // Reuse the boot's verification instead of hashing the package again.
+          locateAssets: ({ candidates }) => verifiedAssets.verify({ candidates }),
         });
         if (discarded === false) record('覆盖安装的 IAM 交付文件已保留。请管理员核查当前凭据及交付绑定。');
         return verified;

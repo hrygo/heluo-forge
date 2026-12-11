@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
 import { guidanceFor } from '../src/shell.mjs';
-import { TOKEN, ORIGIN, LAUNCH, tick, temp, webProfile, stuckProfile, world, told, toldOf, assertPermission } from './helpers/fake-electron.mjs';
+import { TOKEN, ORIGIN, LAUNCH, tick, until, temp, webProfile, stuckProfile, world, told, toldOf, assertPermission } from './helpers/fake-electron.mjs';
 
 test('the ready workspace main frame can write to the clipboard', async (t) => {
   const load = Promise.withResolvers();
@@ -259,7 +259,7 @@ test('an unconfirmed stop on initial or daily workspace startup only waits once 
         snapshot: () => ({ output: { stderr: 'synthetic service output' } }),
       }),
     });
-    await tick();
+    await until(() => stops === 1, 'the failed startup cleanup');
     assert.equal(stops, 1, 'cleanup starts once when startup fails');
     t.mock.timers.tick(29);
     await tick();

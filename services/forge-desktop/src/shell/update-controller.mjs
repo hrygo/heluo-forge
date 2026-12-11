@@ -12,7 +12,6 @@
 
 import { failureRecord } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
-import { locateEnterpriseAssets, readDesktopIamPolicy, readDesktopPresentation } from '../first-run.mjs';
 import { createUpdateNoticeView } from '../update-notice-view.mjs';
 import { OVERLAY_HEIGHT } from '../window-chrome.mjs';
 import { TITLE } from './messages.mjs';
@@ -42,7 +41,7 @@ function releaseNotesOf(available) {
   return typeof available?.releaseNotes === 'string' && available.releaseNotes !== '' ? available.releaseNotes : null;
 }
 
-export function createUpdateController({ electron, options, context, log, now, record, iamLogin, timing, bridge }) {
+export function createUpdateController({ electron, options, context, log, now, record, iamLogin, verifiedAssets, timing, bridge }) {
   const { assetsCandidates, platform } = options;
 
   /**
@@ -59,10 +58,11 @@ export function createUpdateController({ electron, options, context, log, now, r
         const needsUpdater = context.update.updater === null && typeof options.resolveUpdater === 'function';
         if (context.ui.iamDisplayName === null || context.ui.allowedHttpOrigin === null || needsUpdater) {
           try {
-            const { directory } = locateEnterpriseAssets({ candidates: assetsCandidates });
-            bridge.setIamDisplayName(readDesktopPresentation(directory).iamDisplayName);
-            bridge.allowHttpOrigin(readDesktopIamPolicy(directory).allowedHttpOrigin);
-            if (needsUpdater) context.update.updater = await options.resolveUpdater(directory);
+            const assets = await verifiedAssets.verify();
+            const { iamDisplayName, allowedHttpOrigin } = verifiedAssets.settings(assets);
+            bridge.setIamDisplayName(iamDisplayName);
+            bridge.allowHttpOrigin(allowedHttpOrigin);
+            if (needsUpdater) context.update.updater = await options.resolveUpdater(assets.directory);
           } catch {
             // Optional package settings do not block an already-initialized workspace.
           }

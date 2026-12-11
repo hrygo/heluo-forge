@@ -15,10 +15,10 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { verifyInstalledFoundation } from '../../../scripts/init-enterprise-plugin.mjs';
-import { identifyEmployeePackage, readFirstRunMarker, verifyProfileForWorkspace, writeFirstRunMarker } from '../src/first-run.mjs';
+import { identifyEmployeePackage, locateEnterpriseAssetsAsync, readFirstRunMarker, verifyProfileForWorkspace, writeFirstRunMarker } from '../src/first-run.mjs';
 import { probeIam } from '../src/iam-probe.mjs';
 import { guidanceFor } from '../src/shell.mjs';
-import { LAUNCH, TARBALL, SECRET, sha256Of, tick, temp, employeePackage, webProfile, asInstallerModule, world, assertPermission } from './helpers/fake-electron.mjs';
+import { LAUNCH, TARBALL, SECRET, sha256Of, tick, until, temp, employeePackage, webProfile, asInstallerModule, world, assertPermission } from './helpers/fake-electron.mjs';
 
 function workspaceVerifierFixture(t, contract = 'legacy') {
   const home = temp(t);
@@ -172,8 +172,13 @@ test('a verified desktop install awaiting IAM offers setup retry without claimin
   const diagnosticLog = join(root, 'first-run.log');
   const inputs = [];
   let credentialPending = true;
+  let verifications = 0;
   const fx = world(t, {
     profile: 'heluo-desktop', markerPath, diagnosticLog,
+    locateEnterpriseAssetsAsync: async (request) => {
+      verifications += 1;
+      return locateEnterpriseAssetsAsync(request);
+    },
     loadInstaller: () => ({
       CAPABILITIES: ['pnpm-from-host', 'defer-iam-discovery'],
       FOUNDATION_CONTRACT_VERSION: 1,
@@ -193,6 +198,7 @@ test('a verified desktop install awaiting IAM offers setup retry without claimin
     }),
   });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true });
+  assert.equal(verifications, 1, 'the boot verifies the package once');
   assert.equal(inputs[0].deferIamDiscovery, true);
   const page = fx.windows[0].page.webContents;
   assert.equal(page.fileLoads.at(-1).query.state, 'waiting-iam');
@@ -204,13 +210,14 @@ test('a verified desktop install awaiting IAM offers setup retry without claimin
 
   const retry = () => fx.trays[0].menu.find((item) => item.label === '重试企业配置').click();
   retry();
-  await tick();
-  assert.equal(page.fileLoads.at(-1).query.state, 'waiting-iam');
+  await until(() => page.fileLoads.at(-1).query.state === 'waiting-iam', 'the retried setup to wait for IAM again');
+  assert.equal(verifications, 2, 'a retry verifies the package again instead of trusting the boot answer');
   assert.equal(fx.processes.length, 0);
   assert.equal(existsSync(markerPath), false);
   credentialPending = false;
   retry();
-  await tick();
+  await until(() => fx.processes.length === 1 && existsSync(markerPath), 'the retried setup to finish');
+  assert.equal(verifications, 3);
   assert.equal(inputs.length, 3);
   assert.equal(fx.processes.length, 1);
   assert.equal(existsSync(markerPath), true);
@@ -259,7 +266,7 @@ test('a desktop without a tray can finish setup in the original window after del
   url.search = new URLSearchParams(query).toString();
   url.hash = '#heluo-retry';
   page.own['did-navigate-in-page']({}, url.href, true);
-  await tick();
+  await until(() => page.loads.length === 1, 'the retried setup to reach the workspace');
   assert.deepEqual(fx.windows, [window]);
   assert.deepEqual(page.loads, [LAUNCH]);
   assert.equal(fx.installs.length, 1);
@@ -288,11 +295,11 @@ test('an initialized workspace verifies the package once for presentation and tr
   const first = world(t, { iamDisplayName: '示例认证平台' });
   assert.equal((await first.shell.outcome).started, true);
   const tarball = join(first.pkg.directory, TARBALL);
-  const originalRead = readFileSync;
-  let tarballReads = 0;
-  const read = t.mock.method(fs, 'readFileSync', (file, ...args) => {
-    if (file === tarball) tarballReads++;
-    return originalRead(file, ...args);
+  const originalStream = fs.createReadStream;
+  let tarballStreams = 0;
+  const stream = t.mock.method(fs, 'createReadStream', (file, ...args) => {
+    if (file === tarball) tarballStreams++;
+    return originalStream(file, ...args);
   });
   syncBuiltinESMExports();
 
@@ -300,9 +307,9 @@ test('an initialized workspace verifies the package once for presentation and tr
     const restored = world(t, { assets: first.pkg.directory, markerPath: join(first.root, 'userData', 'first-run.json') });
     assert.equal((await restored.shell.outcome).started, true);
     assert.equal(restored.installs.length, 0);
-    assert.equal(tarballReads, 1, 'the declared archive is hashed once during policy discovery');
+    assert.equal(tarballStreams, 1, 'the declared archive is hashed once per boot, shared by every reader');
   } finally {
-    read.mock.restore();
+    stream.mock.restore();
     syncBuiltinESMExports();
   }
 });
@@ -391,14 +398,14 @@ test('desktop CLI with a manual path stays quiet until the user requests and cop
     assert.equal(action?.enabled, true);
     fx.answerNext(1, 0);
     action.click();
-    await tick();
+    await until(() => fx.messages.length === 1, 'the manual CLI command dialog');
     assert.deepEqual(fx.copies, [], 'closing the dialog leaves the clipboard alone');
     assert.deepEqual(fx.messages[0].buttons, ['复制命令', '关闭']);
     assert.equal(fx.messages[0].detail, '请点「复制命令」，再打开' + terminal + '粘贴运行。');
     assert.equal(fx.messages[0].detail.includes(commandPath), false);
 
     action.click();
-    await tick();
+    await until(() => fx.copies.length === 1, 'the copied manual CLI command');
     assert.deepEqual(fx.copies, [command]);
   }
 });
@@ -489,7 +496,7 @@ test('desktop CLI failures stay quiet during startup and manual repair still rep
   const action = second.trays[0].menu.find(({ label }) => label === '修复命令行工具（暂不可用）');
   assert.equal(action?.enabled, true);
   action.click();
-  await tick();
+  await until(() => second.messages.length === 1, 'the failed repair result');
   assert.equal(second.messages.length, 1);
   assert.equal(second.messages[0].message, '这次没能修好命令行工具');
   assert.match(second.messages[0].detail, /小原 Work 可以照常使用/);
@@ -497,7 +504,7 @@ test('desktop CLI failures stay quiet during startup and manual repair still rep
 
   failRepair = false;
   second.trays[0].menu.find(({ label }) => label === action.label).click();
-  await tick();
+  await until(() => second.messages.length === 2, 'the successful repair result');
   assert.equal(second.messages.length, 2);
   assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair', 'repair', 'repair']);
   assert.equal(second.messages[1].message, '命令行工具可以用了');
@@ -511,6 +518,37 @@ test('desktop CLI failures stay quiet during startup and manual repair still rep
   assert.equal(tampered.messages.length, 0);
   assert.match(readFileSync(diagnosticLog, 'utf8'), /ASSETS_INVALID/);
   assert.equal(calls.length, 4);
+});
+
+test('a manual command-line repair verifies the package again', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const cli = { status: 'registered', session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') };
+  let verifications = 0;
+  const fx = world(t, {
+    assets: pkg.directory, profile: 'heluo-desktop', profileDir, cliNode: join(root, 'resources', 'node'),
+    locateEnterpriseAssetsAsync: async (request) => {
+      verifications += 1;
+      return locateEnterpriseAssetsAsync(request);
+    },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      runInit: async () => {
+        pkg.consumeSecret();
+        return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'deferred' } } };
+      },
+      repairCli: async () => cli,
+    }),
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(verifications, 1, 'the first run verifies the package once');
+  const action = fx.trays[0].menu.find(({ label }) => label?.startsWith('修复命令行工具'));
+  action.click();
+  await until(() => verifications === 2, 'the manual repair to verify the package again');
+  assert.equal(verifications, 2);
+  assert.deepEqual(fx.messages, [], 'a successful manual repair needs no dialog');
 });
 
 test('a desktop without a tray can repair and copy the CLI command from Help without a startup dialog', async (t) => {
@@ -547,7 +585,7 @@ test('a desktop without a tray can repair and copy the CLI command from Help wit
   assert.equal(repair?.enabled, true);
   fx.answerNext(0);
   repair.click();
-  await tick();
+  await until(() => fx.copies.length === 1, 'the copied CLI repair command');
   assert.deepEqual(fx.copies, ["'" + cli.commandPath + "' --version"]);
 });
 
@@ -1058,8 +1096,7 @@ test('IAM failure exposes diagnosis, records DNS timeout, and allows another pro
   const retryUrl = new URL(statusUrl);
   retryUrl.hash = '#heluo-retry';
   page.own['did-navigate-in-page']({}, retryUrl.href, true);
-  await tick();
-  await tick();
+  await until(() => page.loads.length === 1, 'the retried setup to load the workspace');
   assert.equal(page.loads.length, 1);
   page.own['did-navigate-in-page']({}, statusUrl.href, true);
   await tick();
@@ -1097,7 +1134,7 @@ test('a replacement IAM failure page can diagnose while the previous probe is pe
   click('#heluo-diagnose');
   assert.equal(started, 1);
   click('#heluo-retry');
-  await tick();
+  await until(() => page.fileLoads.at(-1).query.diagnose === '1', 'the retried failure page');
   assert.equal(page.fileLoads.at(-1).query.diagnose, '1');
   click('#heluo-diagnose');
   assert.equal(started, 2, 'the replacement page starts a new probe');
@@ -1209,17 +1246,14 @@ test('NETWORK_ZONE_UNDETERMINED offers select-network-zone and user fallback pas
 
   // 点「重新自动检测」时不应携带 --network-zone。
   click('#heluo-retry');
-  await tick();
-  await tick();
+  await until(() => seenArgv.length === 2, 'the automatic network zone detection to run again');
   assert.equal(seenArgv.length, 2);
   assert.equal(seenArgv[1].includes('--network-zone'), false);
   assert.equal(page.fileLoads.at(-1).query.action, 'select-network-zone');
 
   // 用户选择办公网后，带 --network-zone office 完成安装并启动工作台。
   click('#heluo-network-zone-office');
-  await tick();
-  await tick();
-  await tick();
+  await until(() => seenArgv.length === 3 && page.loads.length === 1, 'the office network zone setup to finish');
   assert.equal(seenArgv.length, 3);
   const idx = seenArgv[2].indexOf('--network-zone');
   assert.notEqual(idx, -1);

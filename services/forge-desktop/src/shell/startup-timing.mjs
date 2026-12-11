@@ -34,12 +34,12 @@ export function createStartupTiming({ log, elapsedMs, envSource }) {
   function tell(outcome) {
     if (told || Object.keys(timings).length === 0) return;
     told = true;
-    const { windowReadyMs, envMs, firstRunMs, verifyMs, updateCheckMs, runtimeMs, loadMs } = timings;
+    const { windowReadyMs, envMs, firstRunMs, verifyMs, assetsVerifyMs, updateCheckMs, runtimeMs, loadMs } = timings;
     const source = envSource?.();
     log.info('startup.timing', {
       outcome, bootMs: elapsedMs(bootAt), windowReadyMs, envMs,
       ...(source == null ? {} : { envSource: source }),
-      firstRunMs, verifyMs, updateCheckMs, runtimeMs, loadMs,
+      firstRunMs, verifyMs, assetsVerifyMs, updateCheckMs, runtimeMs, loadMs,
     });
   }
 

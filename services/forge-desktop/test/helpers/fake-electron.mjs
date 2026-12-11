@@ -31,6 +31,19 @@ export const SECRET = 'enterprise-plugin/iam-client-secret.txt';
 export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+/**
+ * Wait for `ready` to become true, polling on the same short turn as the shell
+ * itself. Package verification is asynchronous now, so a test that looks at a
+ * state reached after it waits for that state instead of counting ticks.
+ */
+export async function until(ready, label, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!ready()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${label ?? 'a condition'}`);
+    await tick();
+  }
+}
+
 export function temp(t) {
   const root = mkdtempSync(join(tmpdir(), 'forge-shell-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -542,7 +555,7 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, makeRuntime = createRuntime } = {}) {
+export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -618,6 +631,7 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
     ...(powerUpdateDelayMs === undefined ? {} : { powerUpdateDelayMs }),
     ...(powerNow === undefined ? {} : { powerNow }),
     ...(allowedHttpOrigin === undefined ? {} : { allowedHttpOrigin }),
+    ...(locateEnterpriseAssetsAsync === undefined ? {} : { locateEnterpriseAssetsAsync }),
   });
   return { ...fx, root, pkg, processes, installs, exec, shell, entries: shellLog.entries };
 }
