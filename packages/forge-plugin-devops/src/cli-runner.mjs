@@ -358,10 +358,11 @@ export function createCliRunner({
       try {
         resolved = await resolveChildEnv();
       } catch (err) {
+        const rawMessage = typeof err?.message === 'string' && err.message.length > 0 ? err.message : 'CREDENTIAL_UNAVAILABLE';
         return {
           exitCode: null,
           stdout: '',
-          stderr: typeof err?.message === 'string' && err.message.length > 0 ? err.message : 'CREDENTIAL_UNAVAILABLE',
+          stderr: scrubSecrets(rawMessage, credentialValues),
           durationMs: 0,
           timedOut: false,
           truncated: false,
@@ -373,10 +374,12 @@ export function createCliRunner({
           : typeof resolved.code === 'string' && resolved.code.length > 0
             ? resolved.code
             : 'CREDENTIAL_UNAVAILABLE';
+        // 失败回路同样算出口：已收集的三来源凭据 + 本次 resolved 里可能带的凭据。
+        const failureTokens = [...credentialValues, ...collectCredentialValues(resolved)];
         return {
           exitCode: null,
           stdout: '',
-          stderr: reason,
+          stderr: scrubSecrets(reason, failureTokens),
           durationMs: 0,
           timedOut: false,
           truncated: false,
