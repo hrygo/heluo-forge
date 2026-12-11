@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 
 import { createIamService } from '../src/service.mjs';
 import { createIamRoutes } from '../src/routes.mjs';
+import { createManagedModelRuntime } from '../src/managed-models.mjs';
 import { createGrantStore, createGatewayCredentialStore, GATEWAY_RECORD_KEY, GATEWAY_REF } from '../src/store.mjs';
 import { BINDING_REASONS, evaluateGatewayBinding, resolveTargetBaseURL } from '../src/gateway-binding.mjs';
 import { createAtomicGatewayFixture } from './support/atomic-gateway.mjs';
@@ -27,10 +28,11 @@ const record = extra => ({
 
 // ── 纯判定：每条理由都能被单独触发，绑定成立时没有任何理由 ──────────────
 
-test('a v3 record bound to the same issuer and address is the only bound case (issue #226)', () => {
-  assert.deepEqual(evaluateGatewayBinding({ credential: record(), expectedIssuer: issuer, authoritativeBaseURL: gatewayA }), { bound: true, addressMatches: true });
-  // Without an enterprise preset the saved address is still the anchor.
-  assert.equal(evaluateGatewayBinding({ credential: record(), expectedIssuer: issuer }).bound, true);
+test('a v3 record under the same issuer is the only bound case; the address is not an anchor (issues #226, #910)', () => {
+  assert.deepEqual(evaluateGatewayBinding({ credential: record(), expectedIssuer: issuer }), { bound: true });
+  // A Key entered under another address stays bound: the enterprise
+  // configuration decides where it is sent (issue #910).
+  assert.deepEqual(evaluateGatewayBinding({ credential: record({ baseURL: gatewayB }), expectedIssuer: issuer }), { bound: true });
 });
 
 test('every unprovable binding reports its own reason (issue #226)', () => {
@@ -41,18 +43,17 @@ test('every unprovable binding reports its own reason (issue #226)', () => {
     [record({ issuer: '' }), BINDING_REASONS.ISSUER_MISSING],
     [record({ issuer: 'https://other-iam.corp.example' }), BINDING_REASONS.ISSUER_CHANGED],
     [record({ baseURL: undefined }), BINDING_REASONS.ADDRESS_MISSING],
-    [record({ baseURL: gatewayB }), BINDING_REASONS.ADDRESS_CHANGED],
   ];
   for (const [credential, reason] of cases) {
-    const result = evaluateGatewayBinding({ credential, expectedIssuer: issuer, authoritativeBaseURL: gatewayA });
+    const result = evaluateGatewayBinding({ credential, expectedIssuer: issuer });
     assert.equal(result.bound, false, reason);
     assert.equal(result.reason, reason);
   }
   // A trusted issuer that this instance does not know cannot pin anything.
-  assert.equal(evaluateGatewayBinding({ credential: record(), expectedIssuer: '', authoritativeBaseURL: gatewayA }).reason, BINDING_REASONS.ISSUER_CHANGED);
+  assert.equal(evaluateGatewayBinding({ credential: record(), expectedIssuer: '' }).reason, BINDING_REASONS.ISSUER_CHANGED);
 });
 
-test('the send target is the authoritative address, never the stored one alone (issue #226)', () => {
+test('the send target is the enterprise address whenever one is configured (issue #226)', () => {
   assert.equal(resolveTargetBaseURL({ credentialBaseURL: gatewayB, authoritativeBaseURL: gatewayA }), gatewayA);
   assert.equal(resolveTargetBaseURL({ credentialBaseURL: gatewayA }), gatewayA);
   assert.equal(resolveTargetBaseURL({}), undefined);
@@ -121,18 +122,49 @@ test('a v1 record is invalid and stays read-only instead of being migrated (issu
 
 // ── 服务层：保存门禁、发送目标、重录提示与 A→B→A ──────────────────────
 
-async function serviceWith(t, { managedModels = { baseURL: gatewayA }, fixture = createAtomicGatewayFixture() } = {}) {
+/**
+ * `catalogue` adds a real managed-model runtime over a synthetic model list.
+ * The model gateway is the only network: every request is recorded so a test
+ * can assert the address a stored Key actually travelled to. `trusted` marks the
+ * model-selection store as verified, without which a selection write is refused
+ * before it ever reaches the gateway check.
+ */
+async function serviceWith(t, { managedModels = { baseURL: gatewayA }, fixture = createAtomicGatewayFixture(), catalogue, trusted = false } = {}) {
   await createGrantStore(fixture.credentials).write({
     version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer, clientId: baseConfig.clientId, subject: 'synthetic-subject',
     accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', scope: 'openid',
     obtainedAt: new Date(now - 60000).toISOString(), accessExpiresAt: new Date(now + 3600000).toISOString(),
   });
+  const runtime = {};
+  const gatewayRequests = [];
   const service = createIamService(
     { ...baseConfig, ...(managedModels === null ? {} : { managedModels }) },
-    { credentials: fixture.credentials, now: () => now, ...fixture.options, fetch: async () => { throw new Error('no network permitted'); } },
+    {
+      credentials: fixture.credentials, now: () => now, ...fixture.options, fetch: async () => { throw new Error('no network permitted'); },
+      // A trusted model-selection store: an untrusted one refuses the write
+      // before it ever reaches the gateway check this harness exists to cover.
+      ...(catalogue || trusted ? { verifyAtomicStore: candidate => candidate === fixture.credentials } : {}),
+      ...(catalogue ? { getManagedModelRuntime: () => runtime.model } : {}),
+    },
   );
   t.after(() => service.dispose());
-  return { ...fixture, service };
+  if (catalogue) {
+    // The startup order of a real Host: adopt the stored session and publish
+    // the credential summary before the runtime reads the catalogue.
+    await service.hydrate();
+    await service.loadGatewayCredential({ force: true });
+    runtime.model = createManagedModelRuntime({
+      host: { llm: { registerAdapter() {} }, on() {}, emit() {} },
+      config: { ...baseConfig, defaultProvider: 'enterprise', managedModels },
+      iam: service, async createAdapter() { return {}; }, requestHeaders: async () => ({}),
+      async fetch(url, init) {
+        gatewayRequests.push({ url: String(url), authorization: new Headers(init?.headers).get('authorization') });
+        return Response.json({ data: catalogue.map(id => ({ id })) });
+      },
+    });
+    t.after(() => runtime.model.dispose());
+  }
+  return { ...fixture, service, runtime: runtime.model, gatewayRequests };
 }
 
 test('a save request carrying a different address is rejected and stores nothing (issue #226)', async (t) => {
@@ -182,7 +214,7 @@ test('credential PUT rejects a draft from another account before changing the st
   assert.equal(f.credentials.refs.get(GATEWAY_REF), key);
 });
 
-test('the call target is the authoritative address, and the Key is never sent elsewhere (issue #226)', async (t) => {
+test('the call target is the authoritative address (issue #226)', async (t) => {
   const f = await serviceWith(t);
   await f.service.saveGatewayCredential({ key });
   const connection = await f.service.resolveGatewayConnection();
@@ -190,46 +222,109 @@ test('the call target is the authoritative address, and the Key is never sent el
   assert.equal(connection.key, key);
 });
 
-test('an address switch stops the call instead of sending the old Key to the new gateway (issue #226)', async (t) => {
+// ── 网关迁移：地址不是绑定锚点，已保存的 Key 发往企业配置的当前地址（issue #910） ──
+
+test('a gateway migration keeps the stored Key usable at the new address without re-entry (issue #910)', async (t) => {
   const saved = createAtomicGatewayFixture();
-  const first = await serviceWith(t, { managedModels: { baseURL: gatewayA }, fixture: saved });
+  const first = await serviceWith(t, { fixture: saved });
   await first.service.saveGatewayCredential({ key });
-  // The same stored credentials are now read by an instance configured for B.
+  // The same stored credentials are now read by an instance configured for B:
+  // the enterprise gateway moved, and B still accepts the Keys issued under A.
   const second = await serviceWith(t, { managedModels: { baseURL: gatewayB }, fixture: saved });
-  await assert.rejects(
-    () => second.service.resolveGatewayConnection(),
-    (error) => error.code === 'IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED' && error.details?.reason === BINDING_REASONS.ADDRESS_CHANGED,
-  );
+  const connection = await second.service.resolveGatewayConnection();
+  assert.equal(connection.baseURL, gatewayB);
+  assert.equal(connection.key, key);
   const view = await second.service.loadGatewayCredential({ force: true });
-  assert.equal(view.state, 'rebind-required');
-  assert.equal(view.rebindReason, BINDING_REASONS.ADDRESS_CHANGED);
+  assert.equal(view.state, 'configured');
   assert.equal(view.baseURL, gatewayB);
-  // The Key still exists; it is simply never handed to a different target.
+  assert.equal(view.addressAuthoritative, true);
+  assert.equal(view.rebindReason, undefined);
+  // A migration is a configuration change: the stored record is not rewritten.
+  assert.equal(saved.credentials.records.get(GATEWAY_RECORD_KEY).payload.baseURL, gatewayA);
+  assert.equal(saved.credentials.refs.get(GATEWAY_REF), key);
+  // Replacing the Key stays possible: rotating it at the new gateway re-enters it.
+  const rotated = await second.service.saveGatewayCredential({ key: `${key}-for-b` });
+  assert.equal(rotated.gatewayCredential.state, 'configured');
+  assert.equal((await second.service.resolveGatewayConnection()).key, `${key}-for-b`);
+});
+
+test('the migrated Key travels to the configured address, and only there (issue #910)', async (t) => {
+  const saved = createAtomicGatewayFixture();
+  const first = await serviceWith(t, { fixture: saved });
+  await first.service.saveGatewayCredential({ key });
+  const second = await serviceWith(t, { managedModels: { baseURL: gatewayB }, fixture: saved, catalogue: ['corp-model'] });
+  await second.runtime.ready;
+  assert.ok(second.gatewayRequests.length > 0, 'the catalogue must have been read at the new address');
+  for (const request of second.gatewayRequests) {
+    assert.equal(request.url, `${gatewayB}/models`);
+    assert.equal(request.authorization, `Bearer ${key}`);
+  }
+});
+
+test('after a migration the preferred model still saves for the same person (issue #910)', async (t) => {
+  const saved = createAtomicGatewayFixture();
+  const first = await serviceWith(t, { fixture: saved });
+  await first.service.saveGatewayCredential({ key });
+  const second = await serviceWith(t, { managedModels: { baseURL: gatewayB }, fixture: saved, catalogue: ['corp-model'] });
+  await second.runtime.ready;
+  const { attemptId } = second.service.issueModelPreference('corp-model');
+  const result = await second.service.updateModelOptions(undefined, { defaultModelId: 'corp-model', attemptId });
+  assert.equal(result.persisted, true);
+  assert.equal((await second.service.checkModelPreference(attemptId)).state, 'applied');
+  // Saving a model is not a credential write: the record still carries A.
+  assert.equal(saved.credentials.records.get(GATEWAY_RECORD_KEY).payload.baseURL, gatewayA);
+});
+
+test('the model selection made before a migration is still in effect after it (issue #910)', async (t) => {
+  const saved = createAtomicGatewayFixture();
+  const first = await serviceWith(t, { fixture: saved, trusted: true });
+  await first.service.saveGatewayCredential({ key });
+  await first.service.saveModelSelection({ models: { 'corp-model': {} }, defaultModelId: 'corp-model' });
+  // The upgraded installation starts with the enterprise configuration pointing
+  // at B and the person doing nothing.
+  const second = await serviceWith(t, { managedModels: { baseURL: gatewayB }, fixture: saved, catalogue: ['corp-model'] });
+  await second.runtime.ready;
+  const access = second.runtime.getView();
+  assert.equal(access.state, 'ready', access.error);
+  assert.deepEqual(access.enabled, ['corp-model']);
+  assert.equal(access.defaultModelId, 'corp-model');
+});
+
+test('A → B → A keeps the same Key usable at every step (issue #910)', async (t) => {
+  const saved = createAtomicGatewayFixture();
+  const a = await serviceWith(t, { fixture: saved });
+  await a.service.saveGatewayCredential({ key });
+  const b = await serviceWith(t, { managedModels: { baseURL: gatewayB }, fixture: saved });
+  assert.equal((await b.service.resolveGatewayConnection()).key, key);
+  const back = await serviceWith(t, { fixture: saved });
+  const connection = await back.service.resolveGatewayConnection();
+  assert.equal(connection.baseURL, gatewayA);
+  assert.equal(connection.key, key);
+  // Nothing was re-entered, so the original record is still the stored one.
   assert.equal(saved.credentials.refs.get(GATEWAY_REF), key);
 });
 
-test('A → B → A returns to a usable binding without destroying the earlier record (issue #226)', async (t) => {
+test('a migration does not loosen the identity binding: a changed issuer still stops the migrated Key (issue #910)', async (t) => {
   const saved = createAtomicGatewayFixture();
-  const a = await serviceWith(t, { managedModels: { baseURL: gatewayA }, fixture: saved });
-  await a.service.saveGatewayCredential({ key });
-  const b = await serviceWith(t, { managedModels: { baseURL: gatewayB }, fixture: saved });
-  await assert.rejects(() => b.service.resolveGatewayConnection(), (error) => error.code === 'IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED');
-  // Re-entering the Key for B is the one allowed path forward.
-  const rebind = await b.service.saveGatewayCredential({ key: `${key}-for-b` });
-  assert.equal(rebind.gatewayCredential.state, 'configured');
-  assert.equal((await b.service.resolveGatewayConnection()).baseURL, gatewayB);
-  assert.equal((await b.service.resolveGatewayConnection()).key, `${key}-for-b`);
-  // Rolling the enterprise configuration back to A is itself a switch: the B
-  // record is now bound to B, so A requires its own re-entry rather than silently
-  // reusing whichever Key happens to be stored.
-  const back = await serviceWith(t, { managedModels: { baseURL: gatewayA }, fixture: saved });
-  await assert.rejects(
-    () => back.service.resolveGatewayConnection(),
-    (error) => error.code === 'IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED' && error.details?.reason === BINDING_REASONS.ADDRESS_CHANGED,
+  const first = await serviceWith(t, { fixture: saved });
+  await first.service.saveGatewayCredential({ key });
+  const movedIssuer = 'https://iam-2.corp.example';
+  await createGrantStore(saved.credentials).write({
+    version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer: movedIssuer, clientId: baseConfig.clientId, subject: 'synthetic-subject',
+    accessToken: 'synthetic-access-2', refreshToken: 'synthetic-refresh-2', scope: 'openid',
+    obtainedAt: new Date(now - 60000).toISOString(), accessExpiresAt: new Date(now + 3600000).toISOString(),
+  });
+  const moved = createIamService(
+    { ...baseConfig, issuer: movedIssuer, managedModels: { baseURL: gatewayB } },
+    { credentials: saved.credentials, now: () => now, ...saved.options, fetch: async () => { throw new Error('no network permitted'); } },
   );
-  const again = await back.service.saveGatewayCredential({ key: `${key}-for-a` });
-  assert.equal(again.gatewayCredential.state, 'configured');
-  assert.equal((await back.service.resolveGatewayConnection()).baseURL, gatewayA);
+  t.after(() => moved.dispose());
+  // The address moved and so did the issuer: only the address is forgiven.
+  await assert.rejects(
+    () => moved.resolveGatewayConnection(),
+    (error) => error.code === 'IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED' && error.details?.reason === BINDING_REASONS.ISSUER_CHANGED,
+  );
+  assert.equal(saved.credentials.refs.get(GATEWAY_REF), key);
 });
 
 test('a record written before the binding existed asks for one re-entry and is not sent (issue #226)', async (t) => {
@@ -285,7 +380,7 @@ test('a changed trusted issuer stops the call without touching the stored Key (i
   assert.equal(saved.credentials.refs.get(GATEWAY_REF), key);
 });
 
-test('without an enterprise preset the saved address is the anchor and still binds (issue #226)', async (t) => {
+test('without an enterprise preset the saved address is the target (issue #226)', async (t) => {
   const f = await serviceWith(t, { managedModels: null });
   await assert.rejects(() => f.service.saveGatewayCredential({ key }), (error) => error.code === 'IAM_GATEWAY_BINDING_INCOMPLETE');
   const view = await f.service.saveGatewayCredential({ key, baseURL: gatewayA });

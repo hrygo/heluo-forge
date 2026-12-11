@@ -1087,7 +1087,7 @@ test('a model that cannot stream offers no way to enable it (issue #202 review)'
 });
 
 test('re-entry without an enterprise preset still offers the address field (issue #226 review)', async t => {
-  // A stored Key bound to another address needs the person to type the new one;
+  // A stored Key without a recorded address needs the person to type one;
   // hiding the input would leave no way to complete the re-entry.
   const rebind = {
     ...view,
@@ -1105,10 +1105,12 @@ test('re-entry without an enterprise preset still offers the address field (issu
 });
 
 test('the rebind banner names the actual reason (issue #226 review)', async t => {
+  // An address change is no longer a reason: the Key entered under the old
+  // address is sent to the configured one (issue #910).
   const cases = [
     ['issuer-changed', /签发方已变更/u],
-    ['address-changed', /网关地址已变更/u],
-    ['legacy-unbound', /旧版本且未记录目标地址/u],
+    ['legacy-unbound', /旧版本.*未记录企业身份签发方/u],
+    ['address-missing', /未记录网关地址/u],
   ];
   for (const [reason, pattern] of cases) {
     const rebind = {
@@ -1120,6 +1122,80 @@ test('the rebind banner names the actual reason (issue #226 review)', async t =>
     t.after(() => panel.close());
     assert.match(panel.text(panel.render()), pattern, reason);
   }
+});
+
+// The stored value was shown once when it was created and cannot be read back,
+// so replacing it means creating a new credential at the gateway console.
+const rebindView = (reason, extra = {}) => ({
+  ...view,
+  gatewayConsoleUrl: 'https://uag.corp.example/console',
+  gatewayCredential: {
+    state: 'rebind-required', rebindReason: reason, matchesAccount: true, addressAuthoritative: true,
+    baseURL: 'https://gateway.corp.example/v1', enteredAt: '2030-01-04T01:00:00.000Z', suggestedExpiry: '2030-04-04',
+  },
+  modelAccess: { configured: true, state: 'ready', models: [] },
+  ...extra,
+});
+const consoleLink = (panel, rendered) => nodes(rendered).find((node) => node.type === 'a' && panel.text(node) === '前往企业 AI 网关创建凭证 ↗');
+
+test('the rebind state says how to replace the credential and links the console (issue #910)', async t => {
+  const declared = rebindView('issuer-changed');
+  const panel = await mountPanel(async path => {
+    if (path === '/api/forge-iam/view') return Response.json(declared);
+    throw new Error(`unexpected synthetic request: ${path}`);
+  });
+  t.after(() => panel.close());
+  const rendered = panel.render();
+  const text = panel.text(rendered);
+  // Not an expiry problem and not a support case: the person can finish alone.
+  assert.match(text, /重新创建个人访问凭证/u);
+  assert.doesNotMatch(text, /请联系管理员|请先核对现有凭证/u);
+  const link = consoleLink(panel, rendered);
+  assert.ok(link, 'the console must be one click away');
+  assert.equal(link.props.href, declared.gatewayConsoleUrl);
+  assert.equal(link.props.target, '_blank');
+  assert.equal(link.props.rel, 'noreferrer');
+  // The replacement is submitted on the same card.
+  assert.equal(panel.findButton(rendered, '保存凭据').props.disabled, false);
+});
+
+test('without a configured console link the rebind state still names where a new credential comes from (issue #910)', async t => {
+  const declared = rebindView('legacy-unbound', { gatewayConsoleUrl: null });
+  const panel = await mountPanel(async () => Response.json(declared));
+  t.after(() => panel.close());
+  const rendered = panel.render();
+  assert.equal(consoleLink(panel, rendered), undefined);
+  assert.match(panel.text(rendered), /企业 AI 网关/u);
+  assert.match(panel.text(rendered), /重新创建个人访问凭证/u);
+});
+
+test('the console link is offered only where a credential is missing or must be replaced (issue #910)', async t => {
+  for (const [state, credential] of [
+    ['configured', view.gatewayCredential],
+    ['owner-mismatch', { state: 'owner-mismatch' }],
+    ['invalid', { state: 'invalid' }],
+    ['unknown', { state: 'unknown' }],
+  ]) {
+    const declared = { ...view, gatewayConsoleUrl: 'https://uag.corp.example/console', gatewayCredential: credential };
+    const panel = await mountPanel(async () => Response.json(declared));
+    t.after(() => panel.close());
+    const rendered = panel.render();
+    assert.equal(consoleLink(panel, rendered), undefined, state);
+    assert.doesNotMatch(panel.text(rendered), /重新创建个人访问凭证/u, state);
+  }
+});
+
+test('the model-call refusal for a rebind state says what happened and where to replace the credential (issue #910)', () => {
+  const message = MESSAGES.IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED;
+  // A changed gateway address keeps the Key usable, so the refusal cannot
+  // present an address as the cause.
+  assert.doesNotMatch(message, /网关地址|网关已变更/u);
+  assert.match(message, /企业身份/u);
+  assert.match(message, /重新创建/u);
+  assert.match(message, /设置 → 企业账号/u);
+  // The settings page shows the same sentence for the same code.
+  const row = /IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED: '([^']+)'/u.exec(clientSource);
+  assert.equal(row?.[1], message);
 });
 
 test('an enterprise preset keeps the first configuration address read-only (issue #226 review)', async t => {

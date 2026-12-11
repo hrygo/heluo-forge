@@ -1,15 +1,21 @@
 /**
- * Gateway credential binding (issue #226).
+ * Gateway credential binding (issues #226 and #910).
  *
- * A stored personal Key is only meaningful for the exact target it was entered
- * for. Three facts pin that target, all read by the Host rather than the UI:
+ * A stored personal Key is only meaningful under the identity it was entered
+ * for. Two facts pin that identity, both read by the Host rather than the UI:
  *
- *   - `issuer`      the trusted IAM issuer this deployment authenticates against
- *                   (`config.issuer` or the validated discovery metadata);
- *   - `baseURL`     the normalized gateway address the Key was saved for, which
- *                   must equal the enterprise-configured authoritative address
- *                   whenever that address is configured;
+ *   - `issuer`       the trusted IAM issuer this deployment authenticates against
+ *                    (`config.issuer` or the validated discovery metadata);
  *   - `ownerSubject` the signed-in person who entered it (existing check).
+ *
+ * The gateway address is not a binding anchor. Where a Key is sent is decided by
+ * the enterprise configuration alone (see `resolveTargetBaseURL`), so a gateway
+ * migration — the gateway service reachable under a new address and still
+ * accepting the Keys it issued — is a configuration change that no employee has
+ * to act on: the Key entered under the old address is sent to the new one
+ * (issue #910). A record still has to carry the address it was entered for,
+ * because without an enterprise preset that stored address is the only target
+ * there is.
  *
  * Records written before the binding existed (version 1 and 2) cannot prove any
  * of this, so they are reported as unbound and the Key is never sent until the
@@ -30,7 +36,6 @@ export const BINDING_REASONS = Object.freeze({
   ISSUER_MISSING: 'issuer-missing',
   ISSUER_CHANGED: 'issuer-changed',
   ADDRESS_MISSING: 'address-missing',
-  ADDRESS_CHANGED: 'address-changed',
 });
 
 const nonEmpty = value => typeof value === 'string' && value.length > 0;
@@ -39,37 +44,32 @@ const nonEmpty = value => typeof value === 'string' && value.length > 0;
  * @param {object} input
  * @param {object|undefined} input.credential stored record payload
  * @param {string} [input.expectedIssuer] trusted issuer known to this instance
- * @param {string} [input.authoritativeBaseURL] normalized enterprise address, when configured
- * @returns {{ bound: boolean, reason?: string, addressMatches: boolean }}
+ * @returns {{ bound: boolean, reason?: string }}
  */
 export function evaluateGatewayBinding(input = {}) {
-  const { credential, expectedIssuer, authoritativeBaseURL } = input;
+  const { credential, expectedIssuer } = input;
   if (!credential || typeof credential !== 'object' || Array.isArray(credential)) {
-    return { bound: false, reason: BINDING_REASONS.LEGACY_UNBOUND, addressMatches: false };
+    return { bound: false, reason: BINDING_REASONS.LEGACY_UNBOUND };
   }
-  // A record without the bound version cannot prove issuer or address, even if
-  // the fields were hand-added: the write generation that produced it was not
-  // checked against this binding.
+  // A record without the bound version cannot prove the issuer, even if the
+  // field was hand-added: the write generation that produced it was not checked
+  // against this binding.
   if (credential.version !== BOUND_RECORD_VERSION) {
-    return { bound: false, reason: BINDING_REASONS.LEGACY_UNBOUND, addressMatches: false };
+    return { bound: false, reason: BINDING_REASONS.LEGACY_UNBOUND };
   }
   if (!nonEmpty(credential.issuer)) {
-    return { bound: false, reason: BINDING_REASONS.ISSUER_MISSING, addressMatches: false };
+    return { bound: false, reason: BINDING_REASONS.ISSUER_MISSING };
   }
   if (!nonEmpty(expectedIssuer) || credential.issuer !== expectedIssuer) {
-    return { bound: false, reason: BINDING_REASONS.ISSUER_CHANGED, addressMatches: false };
+    return { bound: false, reason: BINDING_REASONS.ISSUER_CHANGED };
   }
   if (!nonEmpty(credential.baseURL)) {
-    return { bound: false, reason: BINDING_REASONS.ADDRESS_MISSING, addressMatches: false };
+    return { bound: false, reason: BINDING_REASONS.ADDRESS_MISSING };
   }
-  // The enterprise-configured address is the anchor whenever it exists. Without
-  // one (no preset deployment) the saved address is the only anchor there is,
-  // and a change of target can only happen by re-saving, which re-enters the
-  // Key; that limitation is documented rather than papered over.
-  if (nonEmpty(authoritativeBaseURL) && credential.baseURL !== authoritativeBaseURL) {
-    return { bound: false, reason: BINDING_REASONS.ADDRESS_CHANGED, addressMatches: false };
-  }
-  return { bound: true, addressMatches: true };
+  // The stored address belongs to the record; it is not compared. The
+  // enterprise configuration decides the target, and a change of target is not
+  // a reason to ask every employee for the same Key again (issue #910).
+  return { bound: true };
 }
 
 /**

@@ -71,14 +71,11 @@ export function createServiceGateway(env) {
     if (!isCurrent()) return null;
     const signedInSubject = ctx.lastGrant && grants.ownerOf(ctx.lastGrant) === targetStore ? ctx.lastGrant.subject : null;
     const matchesAccount = Boolean(credential.ownerSubject && signedInSubject && credential.ownerSubject === signedInSubject);
-    // Which target does this Key belong to, and can the Host still prove it?
-    const authoritative = preset;
-    const binding = evaluateGatewayBinding({
-      credential: record.credential,
-      expectedIssuer: ctx.knownIssuer(),
-      authoritativeBaseURL: authoritative,
-    });
-    const targetBaseURL = resolveTargetBaseURL({ credentialBaseURL: credential.baseURL, authoritativeBaseURL: authoritative });
+    // Which identity does this Key belong to, and can the Host still prove it?
+    const binding = evaluateGatewayBinding({ credential: record.credential, expectedIssuer: ctx.knownIssuer() });
+    // The address calls will use. The enterprise configuration owns it whenever
+    // it is set, whichever address the Key was entered for (issue #910).
+    const targetBaseURL = resolveTargetBaseURL({ credentialBaseURL: credential.baseURL, authoritativeBaseURL: preset });
     return {
       // Without a session the stored key is still "configured"; it only becomes
       // a mismatch once a different subject is known.
@@ -92,7 +89,7 @@ export function createServiceGateway(env) {
       // change it here at all. The UI must not offer an address editor when the
       // enterprise configuration owns the target.
       baseURL: targetBaseURL ?? null,
-      addressAuthoritative: authoritative !== undefined && authoritative === targetBaseURL,
+      addressAuthoritative: preset !== undefined && preset === targetBaseURL,
       issuer: credential.issuer ?? null,
       ownerSubject: credential.ownerSubject ?? null,
       generation: credential.writeOperationId ?? null,
@@ -481,10 +478,16 @@ export function createServiceGateway(env) {
                 const stored = await provider.gatewayStore.read();
                 assertPreferenceBinding(attempt.binding);
                 const credential = stored.ok && stored.credential;
+                // The stored record must still resolve to the target this
+                // attempt was issued for. That target comes from the enterprise
+                // configuration, so a Key entered before a gateway migration
+                // resolves to the configured address (issue #910).
+                const target = credential
+                  && resolveTargetBaseURL({ credentialBaseURL: credential.baseURL, authoritativeBaseURL: authoritativeBaseURL() });
                 if (!credential || credential.ownerSubject !== attempt.binding.grant.subject
                   || credential.issuer !== attempt.binding.grant.issuer
                   || credential.writeOperationId !== attempt.binding.generation
-                  || credential.baseURL !== attempt.binding.baseURL) throw preferenceChanged();
+                  || target !== attempt.binding.baseURL) throw preferenceChanged();
               },
               onWriteAdmitted() {
                 // An error after admission can mean the commit receipt was lost.
@@ -567,20 +570,17 @@ export function createServiceGateway(env) {
     if (resolved?.invalid || !resolved?.value) {
       throw new IamError('IAM_GATEWAY_CREDENTIAL_REQUIRED', '请保存当前账号的个人访问凭证。');
     }
-    // A Key is only ever sent to the target it was bound to (issue #226). An
-    // unprovable binding — address changed, issuer changed, or a record written
-    // before the binding existed — stops the call instead of guessing, and the
-    // person is asked to re-enter the Key once.
-    const authoritative = authoritativeBaseURL();
-    const binding = evaluateGatewayBinding({
-      credential: record.credential,
-      expectedIssuer: ctx.knownIssuer(),
-      authoritativeBaseURL: authoritative,
-    });
+    // A Key is only ever sent under the identity it was bound to (issue #226).
+    // An unprovable binding — issuer changed, or a record written before the
+    // binding existed — stops the call instead of guessing, and the person is
+    // asked to re-enter the Key once. The address is not part of that proof:
+    // the enterprise configuration decides where a Key is sent, so a gateway
+    // migration keeps every stored Key usable (issue #910).
+    const address = resolveTargetBaseURL({ credentialBaseURL: record.credential.baseURL, authoritativeBaseURL: authoritativeBaseURL() });
+    const binding = evaluateGatewayBinding({ credential: record.credential, expectedIssuer: ctx.knownIssuer() });
     if (!binding.bound) {
       throw new IamError('IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED', safeMessage('IAM_GATEWAY_CREDENTIAL_REBIND_REQUIRED'), { reason: binding.reason });
     }
-    const address = resolveTargetBaseURL({ credentialBaseURL: record.credential.baseURL, authoritativeBaseURL: authoritative });
     if (!address) throw new IamError('IAM_GATEWAY_URL_INVALID', '请先设置网关地址。');
     const baseURL = normalizeGatewayBaseURL(address);
     return { key: resolved.value, baseURL, generation: record.credential.writeOperationId ?? null, subject };

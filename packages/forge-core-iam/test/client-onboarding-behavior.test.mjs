@@ -1167,6 +1167,69 @@ test('SignedOutBanner「继续配置」reopens Onboarding cleanly at step 2 afte
   assert.equal(findBtn('forge-iam-onboarding', '保存并继续').props.disabled, false);
 });
 
+test('a credential that must be replaced is reachable from the banner and explained in the tour (issue #910)', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  const consoleUrl = 'https://uag.corp.example/console';
+  const replaced = { ...configured, gatewayConsoleUrl: consoleUrl, modelAccess: available };
+  let view = {
+    ...configured,
+    gatewayConsoleUrl: consoleUrl,
+    gatewayCredential: {
+      state: 'rebind-required', rebindReason: 'issuer-changed', matchesAccount: true,
+      baseURL: configured.gatewayCredential.baseURL, addressAuthoritative: true,
+    },
+  };
+  const writes = [];
+  const page = await mountPage(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/credential' && init?.method === 'PUT') {
+      writes.push(JSON.parse(init.body));
+      view = replaced;
+      return Response.json({ view });
+    }
+    if (path === '/api/forge-iam/cancel') return Response.json({ view });
+    throw new Error(`unexpected request: ${path}`);
+  });
+  t.after(() => page.close());
+  const tour = 'forge-iam-onboarding';
+  const banner = 'forge-iam-banner';
+  const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
+  const button = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && text(node) === label);
+  // An upgraded installation finished its tour long ago.
+  page.storage.set(markerKey, 'done');
+  page.mount(tour);
+  page.mount(banner);
+  await page.settled();
+
+  // The tour does not interrupt on its own; the banner names the state.
+  assert.equal(page.render(tour), null);
+  assert.match(text(page.render(banner)), /个人访问凭证需要重新录入/u);
+  assert.doesNotMatch(text(page.render(banner)), /网关已变更/u);
+
+  // The tour reads the current view before it opens, so the recall settles.
+  await button(banner, '继续配置').props.onClick();
+  await page.settled();
+  assert.match(text(page.render(tour)), /步骤 2 \/ 3/);
+  // Why the stored value cannot simply be entered again, and where to get one.
+  assert.match(text(page.render(tour)), /签发方已变更/u);
+  assert.match(text(page.render(tour)), /重新创建个人访问凭证/u);
+  const link = nodes(page.render(tour)).find((node) => node.type === 'a' && text(node) === '前往企业 AI 网关创建凭证 ↗');
+  assert.ok(link, 'the console must be reachable from the tour');
+  assert.equal(link.props.href, consoleUrl);
+  assert.equal(link.props.rel, 'noreferrer');
+
+  // The recreated credential is saved for the configured address, and the tour
+  // continues with the preferred model this person already has.
+  nodes(page.render(tour)).find((node) => node.props?.['aria-label'] === '个人访问凭证')
+    .props.onChange({ target: { value: 'uag-recreated' } });
+  await button(tour, '保存并继续').props.onClick();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].key, 'uag-recreated');
+  assert.equal(writes[0].baseURL, configured.gatewayCredential.baseURL);
+  assert.match(text(page.render(tour)), /步骤 3 \/ 3/);
+  assert.ok(button(tour, '开始使用小原 Work'));
+});
+
 for (const confirmed of [true, false]) {
   test(`a shared credential view before the settings receipt ${confirmed ? 'resumes the tour on unlock' : 'keeps the tour blocked when the result is unknown'}`, async (t) => {
     const { mountPage } = await import('./support/client-page.mjs');
