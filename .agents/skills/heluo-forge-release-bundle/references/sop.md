@@ -47,7 +47,7 @@ node node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-
 
 ## 3. 从旧命名包升级
 
-当前交付按 bundle、plugin、core 三层命名。底座与研发套件的包名为 `@heluo/forge-enterprise-bundle` 与 `@heluo/forge-engineering-bundle`，旧交付的 `@heluo/forge-enterprise`、`@heluo/forge-engineering` 是不同的 npm 包；Cordis 行 ID（`heluo-enterprise-base`、`heluo-iam`、`heluo-policy`、`heluo-credentials-keychain`、`heluo-brand`、`forge-devops`、`forge-gitee`、`forge-xiaoyuan`）保持不变。已安装旧包名的 profile 不能直接叠加安装新交付：安装器与 pnpm 只按包名识别已装包，新包名会被视为无关包而非原位升级，旧包连同重复的行 ID 一并留存，导致有效配置校验或底座装配失败。升级按以下前置条件执行，`<p>` 为目标 profile（桌面应用为 `heluo-desktop`，操作前完全退出应用）：
+当前交付按 bundle、plugin、core 三层命名。底座与研发套件的包名为 `@heluo/forge-enterprise-bundle` 与 `@heluo/forge-engineering-bundle`，旧交付的 `@heluo/forge-enterprise`、`@heluo/forge-engineering` 是不同的 npm 包；Cordis 行 ID（`heluo-enterprise-base`、`heluo-iam`、`heluo-policy`、`heluo-credentials-keychain`、`heluo-brand`、`forge-devops`、`heluo-gitee`、`heluo-xiaoyuan`）保持不变。已安装旧包名的 profile 不能直接叠加安装新交付：安装器与 pnpm 只按包名识别已装包，新包名会被视为无关包而非原位升级，旧包连同重复的行 ID 一并留存，导致有效配置校验或底座装配失败。升级按以下前置条件执行，`<p>` 为目标 profile（桌面应用为 `heluo-desktop`，操作前完全退出应用）：
 
 1. 停止占用目标 profile 的 DSH 进程，卸载旧包：`dsh plugin --profile <p> remove @heluo/forge-enterprise` 与 `dsh plugin --profile <p> remove @heluo/forge-engineering`。旧包内嵌成员随包卸载；独立安装的旧插件按实际安装行同样处理。
 2. 用 `dsh --profile <p> --dump-config` 核对旧行 ID 不再出现。无法清理干净或不确定旧安装状态时，按[安装、首启与更新](../../../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)处理。
@@ -82,7 +82,7 @@ node node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-
 
 - 官方 DSH 宿主原样使用；不重签、不公证、不修改官方载荷。
 - 构建只写入声明的配置位置，输出目录须在仓库之外。必填配置缺失或输出目录非空时停止。
-- 构建输入含 IAM 客户端密钥时，资产包以 `0600` 权限携带独立的 `iam-client-secret.txt`，应用首次启动入库成功后删除。能读取归档的人可提取明文，含密钥制品仅经获准且按收件人授权的渠道分发。轮换后如需继续内嵌分发，用新密钥重新构建。Linux DEB 与系统只读安装不含内嵌密钥，由终端管理员单独预置，配置文件使用非秘密引用。
+- 随包交付的密钥只有密文。构建输入含 IAM 客户端密钥或其他密钥时，资产包以 `secrets/` 密钥清单交付：每个密钥一个 `0600` 的加密文件，IAM 客户端密钥 `iam-client-secret.txt` 的绑定并入清单。应用首次启动核对清单并逐条写入本机凭据库，成功后删除密钥文件；受管安装的 Linux DEB 无权改动安装目录，加密文件保留并由系统包继续管理。解密的密钥材料随安装器分发，取得包的人可以解出密钥：含密钥制品仅经获准且按收件人授权的渠道分发。轮换后如需继续随包分发，用新密钥重新构建。未随包交付的密钥由终端管理员按 §2 预置，配置文件使用非秘密引用。 [Linux DEB 密钥边界](../../../../docs/design/services/desktop-shell.md#6-权限凭据与数据)
 - 回调端口默认 `0`（系统分配），这是生产形态；固定端口只是 IAM 要求精确登记时的兼容选项，不是交付前提。
 - 本交付只供企业内部使用，不对外分发。
 - 真实 IAM 登录、PKCE、回调、个人 Key、运行期挂载、目标平台与企业网络属于企业实测项，本地工具通过不代表企业联调完成。

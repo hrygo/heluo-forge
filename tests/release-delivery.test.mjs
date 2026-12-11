@@ -813,6 +813,30 @@ test('内嵌客户端密钥：写进交付目录，但不进插件包、不进 p
   assert.match(guide, /profiles\/heluo-desktop\//u, '手工预置命令指向桌面壳独占的 profile');
   assert.doesNotMatch(guide, /profiles\/web\//u);
   assert.equal(guide.includes(secret), false, '包内说明不能出现密钥原文');
+
+  // 手工预置命令读的是标准输入里的密钥原文。包内的 iam-client-secret.txt 是加密封装，
+  // 把它重定向给命令会写入封装文本：命令报告成功，登录却失败。
+  const command = guide.match(/```sh\n([\s\S]*?)```/u)?.[1] ?? '';
+  assert.match(command, /client-secret set/u, '说明里给出手工预置命令');
+  assert.doesNotMatch(command, /iam-client-secret\.txt/u, '手工预置命令不得把包内封装文件重定向进标准输入');
+  assert.match(command, /< "\$RAW_SECRET_FILE"/u, '密钥原文经标准输入提供');
+  assert.match(guide, /加密封装/u);
+  assert.match(guide, /应用首启页重试/u, '先引导桌面首启重试');
+  assert.ok(guide.indexOf('应用首启页重试') < guide.indexOf('```sh'), '首启重试排在手工预置之前');
+  assert.match(guide, /受管安装的 Linux DEB/u, '说明受管 DEB 的封装文件保留行为');
+  assert.match(command, /--method client_secret_post/u, '手工预置命令使用本包登记的认证方法');
+
+  // 认证方法按包写入，不写死。
+  const basicConfig = `${configPath}.basic`;
+  writeFileSync(basicConfig, readFileSync(withSecret, 'utf8')
+    .replace('HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post', 'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_basic'));
+  chmodSync(basicConfig, 0o600);
+  const basicOutput = join(root, 'delivery-basic');
+  const basicPlan = buildDelivery({ ...base, configPath: basicConfig, output: basicOutput, embedClientSecret: true, dryRun: true });
+  buildDelivery({ ...base, configPath: basicConfig, output: basicOutput, embedClientSecret: true, confirm: basicPlan.digest.slice(0, 16) });
+  const basicGuide = readFileSync(join(basicOutput, 'INSTALL.md'), 'utf8');
+  assert.match(basicGuide, /--method client_secret_basic/u);
+  assert.doesNotMatch(basicGuide, /--method client_secret_post/u);
 });
 
 test('历史 issuer 写进 client-secret.json，供安装器在换环境后更正绑定', (t) => {

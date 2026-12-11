@@ -776,12 +776,16 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
   const release = acquire(root, session, startedAt);
   try {
     return withLock(root, 'launcher', () => {
+      const current = objectOf(read(registrationPath(root, session)));
       if (expectedNode !== undefined) {
-        const current = objectOf(read(registrationPath(root, session)));
         if (typeof current?.node !== 'string' || !equalPath(current.node, checkedNode(expectedNode))) return false;
         profileDir = current.profileDir;
         assertSession({ session, profileDir });
       }
+      // The launcher, PATH fragment and ownership record are shared by every installation.
+      // Without a desktop registration (registry record or local target) they belong to a
+      // legacy install or to nobody, so there is nothing of this app's to clean up.
+      if (current === null && read(join(registrationProfile(session, profileDir).profileDir, TARGET_FILE)) === null) return false;
       // Both copies are required to launch. Keep the registry record as
       // proof of ownership for the same uninstaller until cleanup succeeds.
       withLock(root, 'registry', () => withdraw(root, session, profileDir, { keepRegistryRecord: true }), startedAt);

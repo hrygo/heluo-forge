@@ -334,9 +334,10 @@ function deliveredSecretsNote(subject) {
 
 /**
  * 内嵌客户端密钥时追加到包内说明末尾的章节（未内嵌时整篇不含此段）。
- * `manifest` 是员工包的密钥清单形态；`others` 说包里是否还有别的密钥。
+ * `manifest` 是员工包的密钥清单形态；`others` 说包里是否还有别的密钥；
+ * `method` 是本包登记的客户端认证方法。
  */
-function embeddedSecretNote({ manifest, others }) {
+function embeddedSecretNote({ manifest, others, method }) {
   const file = manifest ? `${SECRETS_DIRECTORY}/iam-client-secret.txt` : 'enterprise-plugin/iam-client-secret.txt';
   const binding = manifest ? `${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}（密钥清单）` : 'client-secret.json';
   const more = manifest && others ? `\n\n${deliveredSecretsNote('本包的其余密钥也')}` : '';
@@ -349,9 +350,10 @@ function embeddedSecretNote({ manifest, others }) {
 应用首次启动时，安装器会在插件装好之后：
 
 1. 读取企业 IAM 的 Discovery 文档，取其中声明的 issuer（不用包内写死的第二个 issuer）；
-2. 执行 client-secret set，把密钥写进本机 Host 凭据库，绑定 issuer / clientId / 认证方式 / 引用名；
+2. 在内存中解密，执行 client-secret set，把密钥写进本机 Host 凭据库，绑定 issuer / clientId / 认证方式 / 引用名；
 3. 成功后删除 ${file}，失败则保留文件并以
    IAM_CLIENT_SECRET_PROVISION_FAILED 结束，不会留下“装好了但登录不了”的假成功。
+   受管安装的 Linux DEB 无权改动安装目录，封装文件在预置后保留在原处，由系统包继续管理。
 
 因此员工不需要执行任何与密钥有关的命令：预置由应用首启完成。${more}
 
@@ -364,19 +366,27 @@ issuer），安装器会自动逐个尝试 client-secret replace 把绑定更正
 \`原先绑定 … 已更正为 …\`；候选都不匹配时才报 IAM_CLIENT_SECRET_BINDING_CONFLICT，
 并给出可手工执行的 replace 命令。
 
-预置未完成时文件保留在包内：连接企业网络后在该机器的应用首启页重试，或由管理员手工执行：
+### 预置未完成时
+
+封装文件保留在安装目录。连接企业网络后，在该机器的应用首启页重试，由应用完成预置。
+
+只有应用无法完成时才手工预置。client-secret set 从标准输入读取密钥的原始字节；安装目录里的
+${file} 是加密封装，不能直接重定向给该命令：写入的会是封装文本，命令报告成功，登录却失败。
+请从获准的凭据渠道取得密钥原文，保存为仅管理员可读的临时文件，经标准输入提供：
 
 \`\`\`sh
 node "$DSH_HOME/profiles/heluo-desktop/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs" \
   client-secret set --issuer <Discovery 文档里的 issuer> --client-id <本包 clientId> \
-  --method client_secret_post --ref <本包 clientSecretRef> < ${file}
+  --method ${method} --ref <本包 clientSecretRef> < "$RAW_SECRET_FILE"
 \`\`\`
 
-预置完成后 \`shasum -a 256 -c SHA256SUMS\` 会因${removed}报失败，这是预期的；
-其余文件必须全部 OK。
+\`RAW_SECRET_FILE\` 指向该临时文件。不要交互输入或回显密钥，不要把密钥放进参数或环境变量；预置后删除临时文件。
 
-安全边界：这是管理员选择的内网交付方式——密钥在交付目录里是明文。分发、拷贝、终端日志与
-备份都应把它当作密钥对待；本机凭据库同样无法阻止同账号进程读取（见凭据存储说明）。
+可写安装目录中，预置完成后封装文件已删除，\`shasum -a 256 -c SHA256SUMS\` 会因${removed}报失败，
+这是预期的；其余文件必须全部 OK。受管安装的 Linux DEB 保留封装文件，校验清单里对应的一行仍然通过。
+
+安全边界：封装的解密材料随安装器分发，能读取安装目录的人可以还原密钥；它防的是包被解包或
+转发后的直接读取，不是对持包人的保密。分发、拷贝、终端日志与备份都应把它当作密钥对待；本机凭据库同样无法阻止同账号进程读取（见凭据存储说明）。
 `}
 
 /**
@@ -514,6 +524,7 @@ export function buildDelivery(input) {
     }
 
     let clientSecretFile = null;
+    const clientSecretMethod = config.secret === undefined ? null : config.iam.clientAuthMethod;
     if (secretsCarrier === 'manifest' && secretEmbedded) {
       const directory = join(content, SECRETS_DIRECTORY);
       mkdirSync(directory, { recursive: true });
@@ -538,7 +549,7 @@ export function buildDelivery(input) {
         discoveryUrl: config.iam.discoveryUrl ?? null,
         issuer: config.iam.issuer ?? null,
         clientId: config.iam.clientId ?? null,
-        clientAuthMethod: config.iam.clientAuthMethod ?? null,
+        clientAuthMethod: clientSecretMethod ?? null,
         clientSecretRef: config.iam.clientSecretRef ?? null,
         previousIssuers: previousIssuers.length === 0 ? [] : previousIssuers,
       };
@@ -570,7 +581,7 @@ export function buildDelivery(input) {
     // 内嵌密钥的包多一节密钥说明；未内嵌时整篇不含该节。
     let guide = packageGuide();
     if (clientSecretFile !== null) {
-      guide = `${guide}${embeddedSecretNote({ manifest: secretsCarrier === 'manifest', others: secrets.length > 1 })}`;
+      guide = `${guide}${embeddedSecretNote({ manifest: secretsCarrier === 'manifest', others: secrets.length > 1, method: clientSecretMethod })}`;
     } else if (secretEmbedded) {
       guide = `${guide}\n\n## 关于本包内嵌的密钥\n\n${deliveredSecretsNote('本包的密钥')}员工不需要执行任何与密钥有关的命令。\n`;
     }

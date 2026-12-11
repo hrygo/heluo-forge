@@ -255,6 +255,37 @@ test('the retired Web session is refused and its leftover registry file is neith
   assert.equal(read(join(f.registry, 'web.json')), stale);
 });
 
+test('unregistering without a desktop registration leaves the shared launcher to the legacy install that owns it', { skip: !posix }, async (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop');
+  const rc = join(f.home, '.bashrc');
+  writeFileSync(rc, '# user config\n');
+  // What a machine with only the retired Web edition looks like: its launcher, PATH
+  // fragment and ownership record are in place, the registry holds a Web record alone.
+  const { commandPath } = registerCli(desktop);
+  const record = JSON.parse(read(join(f.registry, 'desktop.json')));
+  rmSync(join(f.registry, 'desktop.json'));
+  rmSync(join(desktop.profileDir, '.heluo-iam-cli-target.json'));
+  const stale = json({ ...record, session: 'web', profileDir: join(f.home, 'retired', 'profiles', 'web') });
+  writeFileSync(join(f.registry, 'web.json'), stale);
+  const owner = read(join(f.registry, 'launcher.json'));
+
+  assert.equal(unregisterCli(desktop), false, 'nothing is registered for the desktop app');
+  const result = await runInit({ argv: ['--unregister-cli', '--profile', 'heluo-desktop', '--json'], home: f.home, env: f.env });
+  assert.equal(result.code, 0, JSON.stringify(result.result));
+  assert.equal(result.result.status, 'unregister-skipped');
+  assert.equal(existsSync(commandPath), true, 'the launcher of the legacy registration stays');
+  assert.equal(read(join(f.registry, 'launcher.json')), owner);
+  assert.equal(read(join(f.registry, 'web.json')), stale);
+  assert.equal(read(rc).split('# >>> Heluo Forge CLI >>>').length, 2, 'the PATH fragment stays');
+
+  // Once the desktop app has registered, uninstalling it removes the launcher it owns.
+  registerCli(desktop);
+  assert.equal(unregisterCli(desktop), true);
+  assert.equal(existsSync(commandPath), false);
+  assert.equal(read(join(f.registry, 'web.json')), stale);
+});
+
 test('a blank or relative Unix home cannot register CLI files under the working directory', () => {
   for (const platform of ['darwin', 'linux']) {
     for (const home of ['', 'relative-home']) {

@@ -25,7 +25,7 @@
 
 桌面应用只读写自己独占的 `heluo-desktop` profile，不使用也不清理存量 Web 版留下的内容。需要清理时由终端管理员在该终端上处理：
 
-- 命令行登记：在当时的员工包目录执行 `node installer/init-enterprise-plugin.mjs --unregister-cli --profile web`。此后的安装器只管理 `heluo-desktop` profile。
+- 命令行登记：由该终端的原员工账号、使用当时的 `DSH_HOME`（未自定义时为该账号的 `~/.dsh`），在当时的员工包目录执行 `node installer/init-enterprise-plugin.mjs --unregister-cli --profile web`。桌面应用的撤销命令只清理桌面登记，没有桌面登记时不动这部分内容；此后的安装器只管理 `heluo-desktop` profile。
 - `web` profile 里的企业底座与旧交付目录：应用不读取。是否移除由终端管理员决定；移除 profile 前先确认其中没有要保留的 profile 级设置。
 
 ## 计划资产状态
