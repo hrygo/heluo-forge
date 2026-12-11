@@ -36,6 +36,7 @@ test('Coremail retries the current session announcement and releases a supersede
   let dispose;
   let applied;
   let registered;
+  const fibers = new Set();
   function finish(script) {
     if (script.ownerDocument !== document) return;
     registered = script.src;
@@ -69,8 +70,13 @@ test('Coremail retries the current session announcement and releases a supersede
     slots: { inject: () => () => {} }, modules: {
       manifest: { modules: [] }, import: () => ({ inject: [] }), invalidate() { registered = undefined; },
     },
+    registry: fibers,
     logger: { warn: assert.fail }, effect(callback) { dispose = callback(); },
-    plugin() { mounted.resolve(); return { await() {}, dispose() {} }; },
+    plugin(plugin) {
+      fibers.add(plugin);
+      mounted.resolve();
+      return { await() {}, dispose() { fibers.delete(plugin); } };
+    },
   });
   const retry = await firstPoll.promise;
   retry();
@@ -87,6 +93,102 @@ test('Coremail retries the current session announcement and releases a supersede
   await dispose();
   assert.equal(registered, undefined);
 });
+
+for (const failure of ['synchronous', 'asynchronous', 'unconfirmed']) {
+  test(`Coremail checks the old Client after ${failure} cleanup failure`, { timeout: 2_000 }, async () => {
+    const moduleId = 'dsh-coremail';
+    const path = (id) => `/api/dsh-mail/managed-client/${id.repeat(48)}.js`;
+    const active = new Set();
+    const mounts = [];
+    const warnings = [];
+    const cleanup = Promise.withResolvers();
+    let nextPoll = Promise.withResolvers();
+    let applied;
+    let selected = 'a';
+    let notify;
+    let dispose;
+    let oldSlot;
+    let attempts = 0;
+    const error = new Error('synthetic cleanup failure');
+    const React = { useSyncExternalStore: (_subscribe, snapshot) => snapshot(), createElement: () => 'mail slot' };
+    runInNewContext(read('scripts/lib/coremail-host/client.js'), {
+      window: { __ModuleLoader__: { load({ factory }) { applied = factory(() => React); } } },
+      AbortController, AbortSignal, URLSearchParams,
+      document: { createElement: () => ({ remove() {} }), head: { append(script) { script.onload(); } } },
+      setTimeout(callback) { nextPoll.resolve(callback); },
+      clearTimeout() {},
+      fetch(url) {
+        const id = new URL(url, 'https://forge.corp.example').searchParams.get('session');
+        return Response.json({ url: path(id) });
+      },
+    });
+    applied.apply({
+      uiSession: { adapter: { current: {
+        getSnapshot: () => ({ key: selected }), subscribe(listener) { notify = listener; return () => {}; },
+      } } },
+      slots: { inject: () => () => {} },
+      modules: {
+        manifest: { modules: [] },
+        import: () => ({ apply({ slots }) { slots.register({ name: 'conversation.input.left' }, () => null); } }),
+        invalidate(id) { assert.equal(id, moduleId); assert.equal(active.size, 0); },
+      },
+      registry: active,
+      logger: { warn(message) { warnings.push(message); } },
+      effect(callback) { dispose = callback(); },
+      plugin(plugin) {
+        assert.equal(active.size, 0, 'a new Client cannot mount while another is registered');
+        active.add(plugin);
+        mounts.push(selected);
+        const initial = mounts.length === 1;
+        plugin.apply({ effect() {}, slots: {
+          inject() {}, register(_options, component) { if (initial) oldSlot = component; },
+        } });
+        let settled;
+        return {
+          await: () => settled,
+          dispose() {
+            if (!initial) { active.delete(plugin); return; }
+            attempts += 1;
+            if (failure === 'synchronous' && attempts === 1) throw error;
+            if (failure === 'synchronous') { active.delete(plugin); return; }
+            if (attempts > 1) return; // Cordis effect disposal is single-shot.
+            active.delete(plugin); // Cordis unregisters the fiber before the effects finish.
+            settled = cleanup.promise;
+            return cleanup.promise.then(() => { throw error; });
+          },
+        };
+      },
+    });
+
+    await nextPoll.promise;
+    assert.equal(oldSlot({ sessionId: 'a' }), 'mail slot');
+    nextPoll = Promise.withResolvers();
+    selected = 'b';
+    notify();
+    await new Promise(setImmediate);
+    if (failure !== 'synchronous') {
+      assert.deepEqual(mounts, ['a']);
+      if (failure === 'unconfirmed') cleanup.reject(error);
+      else cleanup.resolve();
+    }
+    const retry = await nextPoll.promise;
+    nextPoll = Promise.withResolvers();
+    retry();
+    await nextPoll.promise;
+    assert.ok(warnings.length > 0);
+    if (failure === 'unconfirmed') {
+      selected = 'a';
+      notify();
+      assert.equal(oldSlot({ sessionId: 'a' }), null, 'the retired slot stays closed on return to its session');
+      assert.deepEqual(mounts, ['a']);
+      await assert.rejects(dispose(), error);
+    } else {
+      assert.deepEqual(mounts, ['a', 'b']);
+      assert.equal(attempts, failure === 'synchronous' ? 2 : 1);
+      await dispose();
+    }
+  });
+}
 
 test('Coremail clears pending action and recovers on next poll when action POST fails', { timeout: 2_000 }, async () => {
   let nextPoll = Promise.withResolvers();

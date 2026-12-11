@@ -12,6 +12,28 @@ const WEB_PREFERENCES = Object.freeze({
   devTools: false,
 });
 const LOOPBACK = new Set(['127.0.0.1', '[::1]', 'localhost']);
+const HOST_CHECK_MS = 3_000;
+const HOST_TIMEOUT_MS = 2_000;
+
+async function requestWindow({ workspace, url }, action, expectedStatus, signal) {
+  try {
+    // The workspace session authenticates the control request. The connect
+    // address carries a short-lived capability and belongs only in its header.
+    const endpoint = new URL(`/api/forge-coremail/client?window=${action}`, workspace.origin);
+    const timeout = AbortSignal.timeout(HOST_TIMEOUT_MS);
+    const response = await workspace.session.fetch(endpoint.href, {
+      method: 'POST',
+      credentials: 'include',
+      redirect: 'error',
+      headers: { 'x-forge-coremail-session': '1', 'x-forge-coremail-target': url },
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    void response.body?.cancel().catch(() => {});
+    return response.status === expectedStatus;
+  } catch {
+    return false;
+  }
+}
 
 /** Only the managed local connect page may load in the modal. */
 function isAllowedConnectNavigation(targetUrl, expectedOrigin) {
@@ -30,6 +52,8 @@ export function createDesktopCoremailConnect(electron, options = {}) {
   const platform = options.platform ?? process.platform;
   const onEvent = options.onEvent ?? (() => {});
   let active = null;
+  let pending = null;
+  const cancellations = new Set();
 
   function restoreOwner(owner) {
     try {
@@ -42,6 +66,7 @@ export function createDesktopCoremailConnect(electron, options = {}) {
   /** Turns a closed attempt's session into one that leaves nothing behind. */
   async function discard(attempt) {
     const { session } = attempt;
+    if (!session) return;
     try {
       await session.closeAllConnections();
     } catch {
@@ -56,11 +81,20 @@ export function createDesktopCoremailConnect(electron, options = {}) {
     }
   }
 
-  function close(attempt, reason) {
+  function cancelHost(attempt) {
+    const cancellation = requestWindow(attempt, 'cancel', 202);
+    cancellations.add(cancellation);
+    void cancellation.then(() => cancellations.delete(cancellation));
+  }
+
+  function close(attempt, reason, revoke = false) {
     if (active !== attempt) return;
     active = null;
+    clearTimeout(attempt.checkTimer);
+    attempt.controller.abort();
+    if (revoke) cancelHost(attempt);
     try {
-      if (!attempt.window.isDestroyed()) attempt.window.close();
+      if (attempt.window && !attempt.window.isDestroyed()) attempt.window.destroy();
     } catch {
       // Destroying the window is best effort; the attempt is over either way.
     }
@@ -69,33 +103,71 @@ export function createDesktopCoremailConnect(electron, options = {}) {
     onEvent({ type: 'closed', reason });
   }
 
-  function open({ owner, url }) {
+  function checkWhileOpen(attempt) {
+    attempt.checkTimer = setTimeout(async () => {
+      const verified = await requestWindow(attempt, 'verify', 200, attempt.controller.signal);
+      if (active !== attempt) return;
+      if (!attempt.workspace.isCurrent()) close(attempt, 'cancelled', true);
+      else if (!verified) close(attempt, 'authorization-lost');
+      else checkWhileOpen(attempt);
+    }, HOST_CHECK_MS);
+    attempt.checkTimer.unref?.();
+  }
+
+  async function verifyAndOpen(attempt) {
+    const verified = await requestWindow(attempt, 'verify', 200, attempt.controller.signal);
+    if (pending !== attempt) return;
+    if (!verified) {
+      pending = null;
+      onEvent({ type: 'rejected', reason: 'authorization-unavailable' });
+      return;
+    }
+    if (!attempt.workspace.isCurrent()) {
+      pending = null;
+      cancelHost(attempt);
+      return;
+    }
+    if (active) close(active, 'superseded', true);
+    if (pending !== attempt) return;
+    pending = null;
+    active = attempt;
+    try {
+      show(attempt);
+      checkWhileOpen(attempt);
+    } catch {
+      close(attempt, 'window-unavailable');
+    }
+  }
+
+  function open({ owner, url, workspace }) {
     if (!isCoremailConnectTarget(url)) {
       onEvent({ type: 'rejected', reason: 'invalid-target' });
       return false;
     }
+    if (!workspace) return false;
+    if (active?.url === url && active.workspace.isCurrent() && !active.window.isDestroyed()) {
+      if (active.window.isMinimized()) active.window.restore();
+      active.window.focus();
+      return true;
+    }
+    if (pending?.url === url && pending.workspace.isCurrent()) return true;
+    pending?.controller.abort();
+    const attempt = { owner, url, workspace, controller: new AbortController() };
+    pending = attempt;
+    void verifyAndOpen(attempt);
+    return true;
+  }
+
+  function show(attempt) {
+    const { owner, url } = attempt;
     const expectedOrigin = new URL(url).origin;
-
-    if (active !== null && !active.window.isDestroyed()) {
-      if (active.url === url) {
-        if (active.window.isMinimized()) active.window.restore();
-        active.window.focus();
-        return true;
-      }
-      close(active, 'superseded');
-    }
-
-    let session;
-    try {
-      session = electron.session.fromPartition(`forge-coremail-${randomUUID()}`, { cache: false });
-    } catch (error) {
-      onEvent({ type: 'rejected', reason: 'session-unavailable', ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
-      return false;
-    }
+    const session = electron.session.fromPartition(`forge-coremail-${randomUUID()}`, { cache: false });
+    attempt.session = session;
     const denyDownload = (event) => {
       event.preventDefault();
       onEvent({ type: 'blocked', reason: 'download' });
     };
+    attempt.denyDownload = denyDownload;
     session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.setPermissionCheckHandler(() => false);
     session.setDevicePermissionHandler(() => false);
@@ -117,6 +189,7 @@ export function createDesktopCoremailConnect(electron, options = {}) {
     });
 
     const hasOwner = Boolean(owner && !owner.isDestroyed?.());
+    if (!hasOwner) attempt.owner = null;
     const window = new BrowserWindow({
       parent: hasOwner ? owner : undefined,
       modal: hasOwner && platform !== 'linux',
@@ -131,14 +204,13 @@ export function createDesktopCoremailConnect(electron, options = {}) {
       webPreferences: { ...WEB_PREFERENCES, session },
     });
 
-    const attempt = { window, url, origin: expectedOrigin, session, denyDownload, owner: hasOwner ? owner : null };
-    active = attempt;
+    attempt.window = window;
     const { webContents } = window;
     webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     webContents.on('before-input-event', (event, input) => {
       if (input?.type !== 'keyDown' || input.key !== 'Escape' || input.isAutoRepeat || input.isComposing) return;
       event.preventDefault();
-      close(attempt, 'cancelled');
+      close(attempt, 'cancelled', true);
     });
     for (const [eventName, reason] of [['will-frame-navigate', 'navigation'], ['will-redirect', 'redirect']]) {
       webContents.on(eventName, (event, nextUrl) => {
@@ -170,13 +242,11 @@ export function createDesktopCoremailConnect(electron, options = {}) {
     window.on('ready-to-show', () => {
       if (active === attempt && !window.isDestroyed()) window.show();
     });
-    window.on('closed', () => {
-      if (active !== attempt) return;
-      active = null;
-      restoreOwner(attempt.owner);
-      void discard(attempt);
-      onEvent({ type: 'closed', reason: 'window-closed' });
+    window.on('close', (event) => {
+      event.preventDefault();
+      close(attempt, 'window-closed', true);
     });
+    window.on('closed', () => close(attempt, 'window-closed', true));
 
     onEvent({ type: 'opened', origin: expectedOrigin });
     void webContents.loadURL(url).catch((error) => {
@@ -185,8 +255,18 @@ export function createDesktopCoremailConnect(electron, options = {}) {
       onEvent({ type: 'load-failed', code });
       close(attempt, 'load-failed');
     });
-    return true;
   }
 
-  return { open, cancel: () => { if (active !== null) close(active, 'cancelled'); } };
+  function cancel() {
+    if (pending !== null) {
+      const attempt = pending;
+      pending = null;
+      attempt.controller.abort();
+      cancelHost(attempt);
+    }
+    if (active !== null) close(active, 'cancelled', true);
+    return Promise.all(cancellations);
+  }
+
+  return { open, cancel };
 }

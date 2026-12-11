@@ -25,6 +25,7 @@ const PROBE_MS = process.platform === 'win32' ? 10_000 : 5_000;
 const SETUP_MS = 120_000;
 const PROCESS_GRACE_MS = 2_500;
 const AUTO_RESUME_DEFAULT_MS = 3_000;
+const RELEASE_UNCONFIRMED = 'MANAGED_ACTIVATION_RELEASE_UNCONFIRMED';
 const HINT_NAME = /^[^\u0000-\u001f\u007f]*\S[^\u0000-\u001f\u007f]*$/u;
 const HINT_EMAIL = /^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+\.[^\s@\u0000-\u001f\u007f]+$/u;
 const autoResumeMs = () => {
@@ -55,6 +56,10 @@ const healthy = (lease) => lease.state === 'running' && lease.health === 'health
   && typeof lease.grant === 'string' && lease.grant.length > 0
   && typeof lease.instance?.id === 'string' && lease.instance.id.length > 0
   && Number.isFinite(lease.expires_at) && lease.expires_at > Date.now();
+const releaseConfirmed = (result) => result.state === 'released' && result.revoked === true
+  && (result.stop_state === 'still_in_use' || result.stop_state === 'not_owned'
+    || (result.stop_state === 'stopped' && typeof result.last_exit?.instance_id === 'string'
+      && result.last_exit.instance_id.length > 0 && Number.isSafeInteger(result.last_exit.stopped_at)));
 
 function registerClientEndpoint(ctx, select, readMount) {
   return ctx.webServer.register({ kind: 'exact', path: CLIENT_ENDPOINT, handler(req, res) {
@@ -64,10 +69,25 @@ function registerClientEndpoint(ctx, select, readMount) {
     const admission = ctx.connection.admit(req);
     if ('rejection' in admission) return reject(admission.rejection);
     if (admission.peer !== ctx.connection.browserPeer) return reject(403);
-    const site = req.headers['sec-fetch-site'];
-    if ((site !== undefined && site !== 'same-origin') || req.headers['x-forge-coremail-session'] !== '1') return reject(403);
-    if (req.method !== 'GET' && req.method !== 'POST') return reject(405);
     const query = new URL(req.url, 'http://localhost').searchParams;
+    const windowRequest = query.has('window');
+    const site = req.headers['sec-fetch-site'];
+    // Electron's workspace Session.fetch has no initiator frame and sends `none`.
+    if ((site !== undefined && site !== 'same-origin' && !(windowRequest && site === 'none'))
+        || req.headers['x-forge-coremail-session'] !== '1') return reject(403);
+    if (req.method !== 'GET' && req.method !== 'POST') return reject(405);
+    if (windowRequest) {
+      if (ctx.profileContext.name !== 'heluo-desktop') return reject(403);
+      const action = query.get('window');
+      if (req.method !== 'POST' || query.size !== 1 || (action !== 'verify' && action !== 'cancel')) return reject(400);
+      const mount = readMount();
+      const target = req.headers['x-forge-coremail-target'];
+      const setup = mount?.describe?.();
+      if (typeof target !== 'string' || setup?.url !== target || !mount.current()) return reject(404);
+      if (action === 'verify') return reject(200);
+      mount.closeWindow();
+      return reject(202);
+    }
     const sessions = query.getAll('session');
     const actions = query.getAll('action');
     if (query.has('action') && (req.method !== 'POST' || actions.length !== 1 || !SETUP_ACTIONS.has(actions[0]))) return reject(400);
@@ -94,9 +114,10 @@ function managedCommand(installation, home, trust) {
   }
   return async (action, fields, signal) => {
     const timeout = Number.isFinite(fields?.timeout_ms) ? fields.timeout_ms + PROCESS_GRACE_MS : 50_000;
-    // A deactivate worker has the request budget plus process grace to finish.
+    // Release and reconciliation workers have the request budget plus process grace to finish.
     // Force termination at that deadline so it cannot keep the host open.
-    const killSignal = action === 'probe' || action === 'deactivate' ? 'SIGKILL' : 'SIGTERM';
+    const keyedStatus = action === 'status' && typeof fields?.activation_request_id === 'string';
+    const killSignal = action === 'probe' || action === 'deactivate' || keyedStatus ? 'SIGKILL' : 'SIGTERM';
     const request = execute(installation.node, [installation.program, action, '--stdin-json', '--agent-json'], {
       env, signal, timeout, killSignal,
       maxBuffer: 64 * 1024, windowsHide: true,
@@ -178,6 +199,7 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
   const mount = {
     agent, current,
     describe: () => ({ setup: true, ...(repair ? { repair: true } : {}), ...(link ? { url: link, expiresAt } : pending ? { pending: true } : {}) }),
+    closeWindow: () => finish(true),
     act(action) {
       if (action === 'resume' && !link) return false;
       if (action !== 'connect') {
@@ -253,7 +275,7 @@ async function mountMail(ctx, installation, ref, owner, lease, signal, isActive)
   }, { signal, isActive });
 }
 
-async function activate(ctx, agent, sessionId, generation, signal, home, trust, installation, publishClient) {
+async function activate(ctx, agent, sessionId, generation, signal, home, trust, installation, publishClient, deferRelease) {
   const profile = ctx.profileContext.name;
   const command = managedCommand(installation, home, trust);
   const shared = installation.protocol === 'coremail-managed-v2';
@@ -286,15 +308,32 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
   // A renewal that fails before adoption leaves the previous receipt held for
   // the normal teardown.
   let heldRequest = null;
-  const release = async (id) => {
-    await command('deactivate', { ...common, activation_request_id: id, timeout_ms: 10_000 });
+  const release = async (id, priorFailure) => {
+    const request = { ...common, activation_request_id: id, timeout_ms: 10_000 };
+    try {
+      const result = await command('deactivate', request);
+      if (!shared || releaseConfirmed(result)) return;
+      throw new Error('Coremail did not confirm release');
+    } catch (error) {
+      if (!shared) throw error;
+      deferRelease(async (currentSignal) => {
+        const observed = await command('status', request);
+        if (currentSignal.aborted || !sameRef(ref, observed.active_install)) return false;
+        if (observed.request === 'revoked' && (observed.state === 'running' || observed.state === 'stopped')) return true;
+        if (!['running', 'starting', 'stopping', 'stopped'].includes(observed.state)
+            || !['held', 'pending', 'revoked', 'unknown'].includes(observed.request)) return false;
+        return releaseConfirmed(await command('deactivate', request));
+      });
+      throw Object.assign(new AggregateError(priorFailure ? [priorFailure, error] : [error],
+        'Coremail activation release requires confirmation'), { code: RELEASE_UNCONFIRMED });
+    }
   };
   const releaseHeld = async () => {
     const id = heldRequest;
     heldRequest = null;
     if (id !== null) await release(id);
   };
-  const acquire = async (id, proof, previous) => {
+  const acquire = async (id, proof, { previous, revokeMount } = {}) => {
     let result;
     try {
       result = await command('activate', { ...common, request_id: id, proof: proof.token, lease_ms: LEASE_MS,
@@ -302,15 +341,19 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
       }, signal);
       if (shared && !sameRef(ref, result.active_install)) throw new Error('invalid Coremail active installation');
     } catch (error) {
+      revokeMount?.();
       // A canceled or timed-out request can have obtained a holder before losing its reply.
       if (signal.aborted || !SILENT.has(error.code) || error.code === 'MANAGED_TIMEOUT') {
-        await release(id).catch(() => {}); // The Coremail holder is bounded by its lease if the worker cannot answer.
+        await release(id, error).catch((releaseError) => {
+          if (shared) throw releaseError;
+        });
       }
       throw error;
     }
     if (shared && agent && result.mailbox === 'login_required') {
+      revokeMount?.();
       // Complete this request's cleanup once, even if the host stops during release.
-      await release(id).catch(() => {});
+      await release(id);
       throw Object.assign(new Error('Coremail login required'), { code: 'MANAGED_LOGIN_REQUIRED' });
     }
     heldRequest = id;
@@ -335,6 +378,11 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
       const abortMount = () => {
         clearTimeout(mountDeadline);
         mountLifetime?.abort();
+      };
+      const revokeMount = () => {
+        revoke();
+        abortMount();
+        publishClient(undefined);
       };
       const scheduleMountDeadline = () => {
         clearTimeout(mountDeadline);
@@ -362,7 +410,7 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
           if (!current()) return;
           const proof = await probe();
           if (!proof || !current()) return;
-          const next = await acquire(randomUUID(), proof, value.grant);
+          const next = await acquire(randomUUID(), proof, { previous: value.grant, revokeMount });
           if (!current() || !healthy(next) || !refreshProof(proof)) return;
           const replaced = mount && (next.grant !== value.grant || next.instance.id !== value.instance.id);
           if (replaced) {
@@ -377,14 +425,13 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
           else if (mount) scheduleMountDeadline();
         }
       } finally {
-        revoke();
-        abortMount();
-        publishClient(undefined);
+        revokeMount();
         await mount?.dispose();
       }
     },
     release: releaseHeld,
   }).catch((error) => {
+    if (shared && error.code === RELEASE_UNCONFIRMED) return true;
     if (shared && agent && (error.code === 'MANAGED_CONSENT_REQUIRED' || error.code === 'MANAGED_LOGIN_REQUIRED') && currentScope()) {
       return connect({ repair: error.code === 'MANAGED_LOGIN_REQUIRED' });
     }
@@ -403,6 +450,19 @@ export function apply(ctx) {
   let clientMount;
   let pending = Promise.resolve();
   let generation = 0;
+  const unconfirmed = new Set();
+  const deferRelease = (confirm) => {
+    if (unconfirmed.size === 0) ctx.logger.warn('[forge-coremail] %s', RELEASE_UNCONFIRMED);
+    unconfirmed.add(confirm);
+  };
+  const confirmReleases = async (signal) => {
+    for (const confirm of unconfirmed) {
+      if (signal.aborted) return false;
+      // Keep the original request for the next poll if the service does not confirm it.
+      if (await confirm(signal).catch(() => false)) unconfirmed.delete(confirm);
+    }
+    return !signal.aborted && unconfirmed.size === 0;
+  };
   const environment = realpath(process.env.DSH_HOME ?? join(homedir(), '.dsh'))
     .then(async (home) => [home, await locateCoremailTrust(home, trustOverride)]);
   let prepared;
@@ -412,13 +472,13 @@ export function apply(ctx) {
       if (trust === null) return;
       while (!signal.aborted) {
         try {
-          prepared ??= await readCoremailInstallation(home, profile, trust, signal, approved);
-          if (prepared && await activate(ctx, agent, sessionId, ownGeneration, signal, home, trust, prepared, publishClient)) continue;
+          if (await confirmReleases(signal)) {
+            prepared ??= await readCoremailInstallation(home, profile, trust, signal, approved);
+            if (prepared && await activate(ctx, agent, sessionId, ownGeneration, signal, home, trust, prepared, publishClient, deferRelease)) continue;
+          }
         } catch (error) {
           if (signal.aborted) {
-            if (error.code === 'MANAGED_ACTIVATION_RELEASE_UNCONFIRMED') {
-              ctx.logger.warn('[forge-coremail] %s', 'MANAGED_ACTIVATION_RELEASE_UNCONFIRMED');
-            }
+            if (error.code === RELEASE_UNCONFIRMED) ctx.logger.warn('[forge-coremail] %s', RELEASE_UNCONFIRMED);
             return;
           }
           if (!SILENT.has(error.code)) throw error;

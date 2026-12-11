@@ -70,7 +70,12 @@ window.__ModuleLoader__.load({
     }
 
     // §2. Session-owned slot effects
-    function sessionPlugin(plugin, sessionId, main) {
+    function sessionPlugin(plugin, sessionId, main, signal) {
+      const subscribe = (listener) => {
+        signal.addEventListener('abort', listener, { once: true });
+        return () => signal.removeEventListener('abort', listener);
+      };
+      const isActive = () => !signal.aborted;
       return {
         name: 'coremail-managed-client',
         inject: plugin.inject,
@@ -85,8 +90,9 @@ window.__ModuleLoader__.load({
               register(options, Component) {
                 return slots.register(options, function CoremailSessionEntry(props) {
                   const selected = React.useSyncExternalStore(main.subscribe, main.getSnapshot);
+                  const active = React.useSyncExternalStore(subscribe, isActive);
                   const inSession = options.name !== 'conversation.input.left' || props.sessionId === sessionId;
-                  return selected.key === sessionId && inSession ? React.createElement(Component, props) : null;
+                  return active && selected.key === sessionId && inSession ? React.createElement(Component, props) : null;
                 });
               },
             },
@@ -148,7 +154,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           let selection;
           let mounted;
-          let unloading = Promise.resolve();
+          let unloading;
           let queue = Promise.resolve();
           let setupView = null;
           let expiration;
@@ -186,10 +192,19 @@ window.__ModuleLoader__.load({
           }, SetupEntry));
 
           function unload() {
-            if (!mounted) return unloading;
-            const { fiber } = mounted;
-            mounted = undefined;
-            unloading = Promise.resolve(fiber.dispose()).finally(clearRegistration);
+            if (!mounted || unloading) return unloading ?? Promise.resolve();
+            const { fiber, plugin, controller } = mounted;
+            const removed = () => ctx.registry?.has(plugin) === false;
+            unloading = Promise.resolve().then(async () => {
+              // Cordis can unregister a fiber before its effects finish. Its
+              // single-shot disposer cannot confirm cleanup on a second call.
+              if (removed()) await fiber.await();
+              else await fiber.dispose();
+              if (!removed()) throw new Error('Coremail Client cleanup is incomplete');
+              clearRegistration();
+              mounted = undefined;
+            }).finally(() => { unloading = undefined; });
+            controller.abort();
             return unloading;
           }
 
@@ -206,16 +221,18 @@ window.__ModuleLoader__.load({
               return;
             }
             publishSetup(current, null);
-            if (mounted?.url === url) return;
+            if (mounted?.url === url && !mounted.controller.signal.aborted) return;
             await unload();
             if (selection !== current || ownedByGraph()) return;
             try {
               const loaded = await loadScript(url, current.controller.signal);
               if (!loaded || selection !== current || ownedByGraph()) return;
-              const plugin = await modules.import(MODULE_ID, '', {});
+              const imported = await modules.import(MODULE_ID, '', {});
               if (selection !== current) return;
-              const fiber = ctx.plugin(sessionPlugin(plugin, current.id, main));
-              mounted = { url, fiber };
+              const controller = new AbortController();
+              const plugin = sessionPlugin(imported, current.id, main, controller.signal);
+              const fiber = ctx.plugin(plugin);
+              mounted = { url, fiber, plugin, controller };
               await fiber.await();
               if (fiber.error) throw fiber.error;
             } finally {
@@ -251,7 +268,7 @@ window.__ModuleLoader__.load({
                 // Invalid payloads, script failures, or Cordis errors leave the entry closed.
                 if (action) current.action = undefined;
                 publishSetup(current, null);
-                if (selection === current) await unload().catch(report);
+                if (selection === current && mounted && !mounted.controller.signal.aborted) await unload().catch(report);
                 report();
               } finally {
                 if (selection === current) {
@@ -290,7 +307,7 @@ window.__ModuleLoader__.load({
             unsubscribe();
             select(undefined);
             disposeSetupSlot();
-            return queue.then(() => unloading);
+            return queue.then(unload);
           };
         }, 'Coremail Client session');
       },

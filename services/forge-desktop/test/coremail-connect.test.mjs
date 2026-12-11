@@ -14,16 +14,32 @@ const HASH = 'a'.repeat(64);
 const ORIGIN = 'http://127.0.0.1:30810';
 const CONNECT = `${ORIGIN}/coremail/connect#${HASH}`;
 
-function harness(t) {
+function harness(t, verify = () => 200) {
   const fx = fakeElectron();
   const events = [];
   const owner = new fx.electron.BrowserWindow({ width: 1200, height: 800 });
+  const cancellations = [];
+  const workspace = {
+    origin: 'http://127.0.0.1:43210',
+    isCurrent: () => true,
+    session: {
+      async fetch(url, init) {
+        const target = init.headers['x-forge-coremail-target'];
+        if (new URL(url).searchParams.get('window') === 'verify') {
+          return new Response(null, { status: await verify(target) });
+        }
+        cancellations.push(target);
+        return new Response(null, { status: 202 });
+      },
+    },
+  };
   const modal = createDesktopCoremailConnect(fx.electron, {
     platform: 'darwin',
     onEvent: (event) => events.push(event),
   });
   t.after(() => modal.cancel());
-  return { fx, owner, modal, events };
+  const open = (url = CONNECT) => modal.open({ owner, url, workspace });
+  return { fx, owner, open, events, cancellations };
 }
 
 const eventOf = () => {
@@ -41,8 +57,8 @@ test('the managed connect page is one exact loopback address', () => {
 });
 
 test('the connection window keeps its own empty session and refuses what it does not need', async (t) => {
-  const { fx, owner, modal, events } = harness(t);
-  assert.equal(modal.open({ owner, url: CONNECT }), true);
+  const { fx, owner, open, events, cancellations } = harness(t);
+  assert.equal(open(), true);
   await tick();
   const window = fx.windows.at(-1);
   const [partition] = fx.sessions;
@@ -97,6 +113,7 @@ test('the connection window keeps its own empty session and refuses what it does
   assert.equal(window.destroyed, true);
   assert.equal(owner.focused, true, 'the main window takes the focus back');
   assert.deepEqual(events.at(-1), { type: 'closed', reason: 'completed' });
+  assert.deepEqual(cancellations, [], 'completion leaves the Host free to restore mail');
   assert.equal(partition.connectionsClosed, true);
   assert.equal(partition.storageCleared, true);
   assert.equal(partition.cacheCleared, true);
@@ -104,8 +121,8 @@ test('the connection window keeps its own empty session and refuses what it does
 });
 
 test('Escape closes the window and the main window takes the focus back', async (t) => {
-  const { fx, owner, modal, events } = harness(t);
-  modal.open({ owner, url: CONNECT });
+  const { fx, owner, open, events, cancellations } = harness(t);
+  open();
   await tick();
   const window = fx.windows.at(-1);
   owner.focused = false;
@@ -115,11 +132,12 @@ test('Escape closes the window and the main window takes the focus back', async 
   assert.equal(window.destroyed, true);
   assert.equal(owner.focused, true);
   assert.deepEqual(events.at(-1), { type: 'closed', reason: 'cancelled' });
+  assert.deepEqual(cancellations, [CONNECT]);
 });
 
 test('closing the window by hand also gives the focus back', async (t) => {
-  const { fx, owner, modal, events } = harness(t);
-  modal.open({ owner, url: CONNECT });
+  const { fx, owner, open, events, cancellations } = harness(t);
+  open();
   await tick();
   const window = fx.windows.at(-1);
   owner.focused = false;
@@ -127,11 +145,12 @@ test('closing the window by hand also gives the focus back', async (t) => {
   await tick();
   assert.equal(owner.focused, true);
   assert.deepEqual(events.at(-1), { type: 'closed', reason: 'window-closed' });
+  assert.deepEqual(cancellations, [CONNECT]);
 });
 
 test('a page that cannot load is reported by code and closes the window', async (t) => {
-  const { fx, owner, modal, events } = harness(t);
-  modal.open({ owner, url: CONNECT });
+  const { fx, open, events } = harness(t);
+  open();
   await tick();
   const window = fx.windows.at(-1);
   window.webContents.emit('did-fail-load', {}, -105, 'NAME_NOT_RESOLVED', CONNECT, true);
@@ -141,18 +160,53 @@ test('a page that cannot load is reported by code and closes the window', async 
 });
 
 test('an inexact address opens nothing, and a second address replaces the first window', async (t) => {
-  const { fx, owner, modal, events } = harness(t);
-  assert.equal(modal.open({ owner, url: `${ORIGIN}/coremail/connect?next=1#${HASH}` }), false);
+  const { fx, open, events } = harness(t);
+  assert.equal(open(`${ORIGIN}/coremail/connect?next=1#${HASH}`), false);
   assert.equal(fx.windows.length, 1, 'no window for an address the shell does not own');
   assert.deepEqual(events, [{ type: 'rejected', reason: 'invalid-target' }]);
 
-  assert.equal(modal.open({ owner, url: CONNECT }), true);
+  assert.equal(open(), true);
   await tick();
   const first = fx.windows.at(-1);
-  assert.equal(modal.open({ owner, url: `${ORIGIN}/coremail/connect#${'c'.repeat(64)}` }), true);
+  assert.equal(open(`${ORIGIN}/coremail/connect#${'c'.repeat(64)}`), true);
   await tick();
   assert.equal(first.destroyed, true, 'only one connection window is open at a time');
   assert.deepEqual(events.find((event) => event.type === 'closed'), { type: 'closed', reason: 'superseded' });
   assert.equal(fx.sessions.length, 2, 'each attempt gets its own session');
   assert.notEqual(fx.sessions[0].partition, fx.sessions[1].partition);
+});
+
+test('a Host check from a replaced connection cannot close the current window', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const check = Promise.withResolvers();
+  let firstChecks = 0;
+  const { fx, open, events } = harness(t, (target) => {
+    if (target === CONNECT && ++firstChecks === 2) return check.promise;
+    return 200;
+  });
+  open();
+  await tick();
+  t.mock.timers.tick(3_000);
+  assert.equal(firstChecks, 2, 'the open window is rechecked');
+  open(`${ORIGIN}/coremail/connect#${'c'.repeat(64)}`);
+  await tick();
+  const second = fx.windows.at(-1);
+  check.resolve(204);
+  await tick();
+  assert.equal(second.destroyed, false);
+  assert.equal(events.some(({ reason }) => reason === 'authorization-lost'), false);
+});
+
+test('the connection window closes when the Host no longer recognizes its setup', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let status = 200;
+  const { fx, open, events } = harness(t, () => status);
+  open();
+  await tick();
+  const window = fx.windows.at(-1);
+  status = 204;
+  t.mock.timers.tick(3_000);
+  await tick();
+  assert.equal(window.destroyed, true);
+  assert.deepEqual(events.at(-1), { type: 'closed', reason: 'authorization-lost' });
 });

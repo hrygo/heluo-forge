@@ -592,7 +592,7 @@ test('a changed, declared desktop update config is rejected without blocking an 
   assert.equal(restarted.installs.length, 0);
 });
 
-test('the Coremail connection window only opens over a loaded workspace', { timeout: 5_000 }, async (t) => {
+test('a loaded workspace opens a Coremail window only after the Host verifies the target', { timeout: 5_000 }, async (t) => {
   const connect = `http://127.0.0.1:43210/coremail/connect#${'a'.repeat(64)}`;
   const loading = new Promise(() => {});
   const status = world(t, { electron: { workspaceLoad: loading } });
@@ -602,17 +602,64 @@ test('the Coremail connection window only opens over a loaded workspace', { time
   assert.equal(status.windows.length, 1, 'a status page opens no connection window');
   assert.equal(status.sessions.length, 0, 'and asks for no mailbox session');
 
-  const loaded = world(t, {});
+  const requests = [];
+  const verified = Promise.withResolvers();
+  const loaded = world(t, { electron: { iamFetch(url, init) {
+    requests.push({ url, init });
+    return requests.length === 1 ? new Response(null, { status: 204 }) : verified.promise;
+  } } });
   t.after(() => loaded.processes[0]?.exit());
   assert.equal((await loaded.shell.outcome).started, true);
-  loaded.windows[0].page.webContents.emit('will-navigate', { preventDefault() {} }, connect);
+  const workspace = loaded.windows[0].page.webContents;
+  workspace.emit('will-navigate', { preventDefault() {} }, connect);
+  await waitForObservation(() => requests.length === 1);
+  await tick();
+  assert.equal(loaded.windows.length, 1, 'the Host rejected the request');
+  assert.deepEqual(workspace.open({ url: connect }), { action: 'deny' });
+  await waitForObservation(() => requests.length === 2);
+  assert.equal(loaded.sessions.length, 0, 'the shell has not contacted the target while authorization is pending');
+  const { url, init } = requests[1];
+  assert.equal(String(url), `${ORIGIN}/api/forge-coremail/client?window=verify`);
+  assert.equal(init.method, 'POST');
+  assert.equal(init.credentials, 'include');
+  assert.equal(init.redirect, 'error');
+  assert.equal(init.headers['x-forge-coremail-session'], '1');
+  assert.equal(init.headers['x-forge-coremail-target'], connect);
+  verified.resolve(new Response(null, { status: 200 }));
   await waitForObservation(() => loaded.windows.length === 2);
   assert.equal(loaded.windows.length, 2, 'the loaded workspace opens one');
   assert.ok(loaded.windows[1].options.webPreferences.session);
 });
 
+test('replacing the workspace document discards a pending Coremail open', { timeout: 5_000 }, async (t) => {
+  const connect = `http://127.0.0.1:30810/coremail/connect#${'c'.repeat(64)}`;
+  const verified = Promise.withResolvers();
+  const requests = [];
+  const fx = world(t, { electron: { iamFetch(url, init) {
+    const action = new URL(url).searchParams.get('window');
+    requests.push({ action, target: init.headers['x-forge-coremail-target'] });
+    return action === 'verify' ? verified.promise : new Response(null, { status: 202 });
+  } } });
+  t.after(() => fx.processes[0]?.exit());
+  assert.equal((await fx.shell.outcome).started, true);
+  const workspace = fx.windows[0].page.webContents;
+  workspace.open({ url: connect });
+  await waitForObservation(() => requests.length === 1);
+  workspace.emit('did-start-navigation', { url: `${ORIGIN}/`, isMainFrame: true, isSameDocument: false });
+  verified.resolve(new Response(null, { status: 200 }));
+  await tick();
+  assert.equal(fx.sessions.length, 0);
+  assert.deepEqual(requests, [{ action: 'verify', target: connect }, { action: 'cancel', target: connect }]);
+});
+
 test('quitting closes the Coremail connection window', { timeout: 5_000 }, async (t) => {
-  const fx = world(t, {});
+  const requests = [];
+  const cancelled = Promise.withResolvers();
+  const fx = world(t, { electron: { iamFetch(url, init) {
+    const action = new URL(url).searchParams.get('window');
+    requests.push({ action, target: init.headers['x-forge-coremail-target'] });
+    return action === 'verify' ? new Response(null, { status: 200 }) : cancelled.promise;
+  } } });
   t.after(() => fx.processes[0]?.exit());
   assert.equal((await fx.shell.outcome).started, true);
   const connect = `http://127.0.0.1:43210/coremail/connect#${'b'.repeat(64)}`;
@@ -623,6 +670,11 @@ test('quitting closes the Coremail connection window', { timeout: 5_000 }, async
   fx.handlers['before-quit'][0]({ preventDefault() {} });
   await tick();
   assert.equal(modal.destroyed, true, 'no connection window outlives the quit');
+  assert.deepEqual(requests, [{ action: 'verify', target: connect }, { action: 'cancel', target: connect }]);
+  assert.equal(fx.processes[0].kills.length, 0, 'the Host stays available until the bounded cancellation settles');
+  cancelled.resolve(new Response(null, { status: 202 }));
+  await waitForObservation(() => fx.processes[0].kills.length > 0);
+  assert.ok(fx.processes[0].kills.length > 0);
   fx.processes[0].exit();
   await tick();
 });
