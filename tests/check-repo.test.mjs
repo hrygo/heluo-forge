@@ -460,6 +460,38 @@ test('any other workflow that declares contents: write is rejected', () => {
   }
 });
 
+test('a comment line maps and reads nothing, and a secret is mapped under its own name', () => {
+  const root = fixture();
+  const path = '.github/workflows/release-bundle.yml';
+  const problems = (text) => {
+    write(root, path, text);
+    return checkRepo(root).errors.join('\n');
+  };
+  try {
+    // Documentation may quote an expression: a comment line is not an expansion.
+    const quoted = RELEASE_BUNDLE.replace(
+      'name: release-bundle\n',
+      'name: release-bundle\n# Never expand a secret into script text, as in echo ${{ secrets.HELUO_IAM_CLIENT_SECRET }}.\n',
+    );
+    assert.equal(problems(quoted), '');
+    // The mapping of a variable is hand-written outside the block. Commented out, it
+    // no longer reaches the build, and the declaration still asks for it.
+    const silenced = RELEASE_BUNDLE.replace(
+      "          WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}",
+      "          # WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}",
+    );
+    assert.match(problems(silenced), /does not read the declared configuration variable HELUO_WITH_ENGINEERING/);
+    // A secret mapped under another name reaches the step, but not under the name the build reads.
+    const renamed = releaseBundleWorkflow().replace(
+      '          HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}',
+      '          HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_AUTH_MODE }}',
+    );
+    assert.match(problems(renamed), /line \d+ maps HELUO_IAM_AUTH_MODE as HELUO_IAM_CLIENT_ID; an entry carries its key's own name/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('run-time sources do not read a declared release key, in nested directories too', () => {
   const root = fixture();
   // The rule covers the whole `src/` tree of a shipped package, not only its top level.

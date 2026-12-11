@@ -3,7 +3,13 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, dirname, sep } from 'node:path';
 
 import { checkBundleClosure } from './bundle-rules.mjs';
-import { CI_SECRET_KEYS, CI_VARIABLE_KEYS, isReleaseSecret, runtimeReadsOfReleaseKeys } from './release-config.mjs';
+import {
+  CI_SECRET_KEYS,
+  CI_VARIABLE_KEYS,
+  RELEASE_TOKEN_SECRET,
+  isReleaseSecret,
+  runtimeReadsOfReleaseKeys,
+} from './release-config.mjs';
 import { workflowProblems } from './release-workflow.mjs';
 import { HOST_PATH, SECRETS } from './sensitive-patterns.mjs';
 
@@ -170,8 +176,8 @@ function workflowFiles(root) {
 export const RELEASE_BUNDLE_WORKFLOW = '.github/workflows/release-bundle.yml';
 const RELEASE_TRIGGERS = ['push:', "tags: ['v*']", 'workflow_dispatch:'];
 const SECRET_REFERENCE = /\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}/gu;
-// A whole line that is one `NAME: ${{ secrets.NAME }}` mapping and nothing else.
-const SECRET_MAPPING = /^\s*[A-Za-z_][A-Za-z0-9_]*:\s*\$\{\{\s*secrets\.[A-Za-z0-9_]+\s*\}\}\s*$/u;
+// A whole line that is one `NAME: ${{ secrets.SECRET }}` mapping and nothing else.
+const SECRET_MAPPING = /^\s*([A-Za-z_][A-Za-z0-9_]*):\s*\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}\s*$/u;
 const VARIABLE_REFERENCE = /\bvars\.([A-Za-z0-9_]+)/gu;
 
 const indentOf = (line) => line.length - line.trimStart().length;
@@ -308,18 +314,29 @@ export function checkReleaseBundleWorkflow(lines) {
   const mappedSecrets = new Set();
   const referencedVariables = new Set();
   for (const [index, line] of lines.entries()) {
+    // A comment is documentation: it may quote a mapping or an expression without
+    // mapping or reading anything.
+    if (isComment(line)) continue;
     for (const match of line.matchAll(VARIABLE_REFERENCE)) referencedVariables.add(match[1]);
     const names = [...line.matchAll(SECRET_REFERENCE)];
     if (names.length === 0) continue;
-    if (SECRET_MAPPING.test(line) === false) {
+    const mapping = SECRET_MAPPING.exec(line);
+    if (mapping === null) {
       problems.push(`${label} line ${index + 1} expands a secret inline; map it through an env: entry instead`);
       continue;
     }
-    if (names.some((match) => !isReleaseSecret(match[1]))) {
+    const [, name, secret] = mapping;
+    if (!isReleaseSecret(secret)) {
       problems.push(`${label} line ${index + 1} references a secret outside the configuration list`);
       continue;
     }
-    for (const match of names) mappedSecrets.add(match[1]);
+    // An entry carries its key's own name: the build reads the key, not an alias.
+    // The runner token is the one secret admitted under the name its tools read.
+    if (secret !== RELEASE_TOKEN_SECRET && name !== secret) {
+      problems.push(`${label} line ${index + 1} maps ${secret} as ${name}; an entry carries its key's own name`);
+      continue;
+    }
+    mappedSecrets.add(secret);
     const ancestors = ancestorsOf(lines, index);
     if (ancestors[0] !== 'env' || ancestors.includes('run') || ancestors.includes('with')) {
       problems.push(`${label} line ${index + 1} must map secrets through an env: block`);

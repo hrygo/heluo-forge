@@ -72,8 +72,9 @@ export function workflowProblems(workflow) {
   }
   // A configuration secret mapped anywhere else would be a second, hand-written copy.
   // A secret whose block is missing is reported with that block, not once more here.
+  // A comment may quote a mapping: it maps nothing.
   for (const [index, line] of lines.entries()) {
-    if (inside.has(index)) continue;
+    if (inside.has(index) || line.trim().startsWith('#')) continue;
     for (const match of line.matchAll(SECRET_MAPPING)) {
       const job = WORKFLOW_JOBS.find((candidate) => ciSecretKeysOf(candidate).includes(match[1]));
       if (job !== undefined && !broken.has(job)) problems.push(`${label} line ${index + 1} maps the configuration secret ${match[1]} outside the generated block`);
