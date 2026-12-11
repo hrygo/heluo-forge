@@ -61,7 +61,12 @@ test('login loads UserInfo once with a Bearer token and projects configured fiel
   assert.deepEqual(service.getIdentityProfile(), { workNo: '10001234', name: 'Zhang San', email: ['zhangsan', 'example.com'].join('@') });
   assert.equal(mock.counts.userInfo, 1);
   assert.match(mock.lastUserInfo.authorization, /^Bearer \S+$/);
-  assert.equal(JSON.stringify(view).includes('Zhang San'), false, 'the profile is not in the view yet');
+  // issue #877 起画像进 Host 视图的 identity 白名单投影（左下角展示所需）；
+  // 令牌与未映射声明仍然不得进视图。
+  assert.deepEqual(view.identity, { workNo: '10001234', name: 'Zhang San', email: ['zhangsan', 'example.com'].join('@') });
+  const viewText = JSON.stringify(view);
+  assert.equal(viewText.includes('"sub"'), false, 'raw sub must not reach the view');
+  assert.equal(viewText.includes('Bearer'), false, 'no token may reach the view');
 });
 
 test('no field mapping means no UserInfo request', async (t) => {

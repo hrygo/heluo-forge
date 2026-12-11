@@ -1387,6 +1387,26 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-secondary);
         line-height: 1.2;
       }
+      .fiam-launcher-identity-section {
+        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 82%, transparent);
+        border: 0.5px solid var(--dsw-alias-border-l4, rgba(0, 0, 0, 0.06));
+        border-radius: var(--dsw-radius-md, 10px);
+        padding: 9px 11px;
+        margin-bottom: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .fiam-launcher-identity-value {
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        color: var(--dsw-alias-label-primary);
+        text-align: right;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .fiam-launcher-card-section {
         background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 82%, transparent);
         border: 0.5px solid var(--dsw-alias-border-l4, rgba(0, 0, 0, 0.06));
@@ -1703,6 +1723,68 @@ window.__ModuleLoader__.load({
     }
 
     const NAV_METHODS = Object.freeze(['openSection', 'selectSection']);
+
+    // ---- 左下角身份展示（issue #877）-------------------------------------
+    // 视图里的 identity 来自 Host 白名单投影，只有这六个键；这里再守一次形状，
+    // 免得一个非字符串值把 React 渲染成 "[object Object]" 或直接抛错。
+    // 顺序即展示顺序：部门名称在前，部门路径是它的完整层级放明细区。
+    const IDENTITY_FIELD_LABELS = Object.freeze([
+      ['name', '姓名'],
+      ['workNo', '工号'],
+      ['department', '部门'],
+      ['departmentPath', '部门路径'],
+      ['email', '邮箱'],
+      ['oaAccount', 'OA 账号'],
+    ]);
+
+    function identityFields(view) {
+      const identity = view?.identity;
+      if (identity === null || typeof identity !== 'object' || Array.isArray(identity)) return null;
+      const fields = {};
+      for (const [key] of IDENTITY_FIELD_LABELS) {
+        const value = identity[key];
+        if (typeof value === 'string' && value.trim().length > 0) fields[key] = value.trim();
+      }
+      return Object.keys(fields).length === 0 ? null : fields;
+    }
+
+    /** 主身份：姓名 → 工号 → principal → subject → 占位文案，逐级回退。 */
+    function identityPrimaryName(view) {
+      const fields = identityFields(view);
+      if (fields?.name) return fields.name;
+      if (fields?.workNo) return fields.workNo;
+      const principal = typeof view?.principal === 'string' ? view.principal.trim() : '';
+      if (principal) return principal;
+      const subject = typeof view?.subject === 'string' ? view.subject.trim() : '';
+      if (subject) return subject;
+      return '企业账号';
+    }
+
+    /** 展开态副标题：工号优先，其次部门名称；都没有就返回 null，由调用方回退到状态文案。
+     *  部门路径是多级机构串联，放明细区不进来，免得把副标题撑成两行。 */
+    function identitySummary(view) {
+      const fields = identityFields(view);
+      if (!fields) return null;
+      const parts = [fields.workNo, fields.department].filter(Boolean);
+      return parts.length > 0 ? parts.join(' · ') : null;
+    }
+
+    /** 菜单信息区明细行：只列已采集到的字段，没有就不渲染这一段。 */
+    function identityDetailRows(view) {
+      const fields = identityFields(view);
+      if (!fields) return [];
+      return IDENTITY_FIELD_LABELS
+        .filter(([key]) => fields[key])
+        .map(([key, label]) => ({ key, label, value: fields[key] }));
+    }
+
+    /** 收起态 tooltip 与无障碍名称里附带的明细。 */
+    function identityTooltipDetail(view) {
+      const rows = identityDetailRows(view);
+      if (rows.length === 0) return '';
+      return rows.map((row) => `${row.label} ${row.value}`).join(' · ');
+    }
+    // ---- 身份展示结束 ---------------------------------------------------
 
     function sectionNavigatorOf(ctx) {
       const candidates = [];
@@ -5175,8 +5257,10 @@ window.__ModuleLoader__.load({
       const gwConfigured = writeState === 'idle' && gatewayUi.configured;
       const credentialLabel = writeState === 'pending' ? '正在保存…'
         : writeState === 'unknown' ? '保存结果待核对'
-          : gwConfigured ? '已就绪' : gatewayLabel(gwState, '状态待核对');
-      const principalName = view?.principal || view?.subject || '企业账号';
+            : gwConfigured ? '已就绪' : gatewayLabel(gwState, '状态待核对');
+      const principalName = identityPrimaryName(view);
+      const identitySummaryText = identitySummary(view);
+      const identityRows = identityDetailRows(view);
 
       // Professional Feather/Lucide-style micro SVGs
       const settingsSvg = h('svg', {
@@ -5223,8 +5307,20 @@ window.__ModuleLoader__.load({
               dotSvg(isSignedIn ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)'),
               h('span', null, isSignedIn ? '小原守护 · 企业账号已登录' : '小原守护 · 未登录企业账号'),
             ),
+            // 姓名之外的身份摘要（工号 · 部门）；没有采集到就不占位。
+            identitySummaryText ? h('div', {
+              className: 'fiam-launcher-menu-subtitle',
+              title: identitySummaryText,
+            }, identitySummaryText) : null,
           ),
         ),
+        // 已采集到的身份明细；只列实际拿到的字段，未登录或未采集时整段不渲染。
+        identityRows.length > 0 ? h('div', { className: 'fiam-launcher-identity-section' },
+          ...identityRows.map((row) => h('div', { className: 'fiam-launcher-menu-row', key: row.key },
+            h('span', { className: 'fiam-launcher-menu-label' }, row.label),
+            h('span', { className: 'fiam-launcher-identity-value', title: row.value }, row.value),
+          )),
+        ) : null,
         // Grouped State Overview Section
         h('div', { className: 'fiam-launcher-card-section' },
           h('div', { className: 'fiam-launcher-menu-row' },
@@ -5440,7 +5536,13 @@ window.__ModuleLoader__.load({
       };
 
       const rootClassName = `fiam-launcher-root forge-iam-ui${wide ? '' : ' fiam-launcher-rail'}`;
-      const principalName = view?.principal || view?.subject || '企业账号';
+      const principalName = identityPrimaryName(view);
+      const identitySummaryText = identitySummary(view);
+      const identityDetail = identityTooltipDetail(view);
+      // 收起态只有图标：身份明细只能进 tooltip；展开态另有文字，不重复塞进 title。
+      const launcherTooltip = wide || !identityDetail
+        ? status.tooltip
+        : `${status.tooltip} · ${identityDetail}`;
 
       return h('div', {
         ref: rootRef,
@@ -5452,8 +5554,8 @@ window.__ModuleLoader__.load({
           ref: mainBtnRef,
           type: 'button',
           className: 'fiam-launcher-btn',
-          title: status.tooltip,
-          'aria-label': status.tooltip,
+          title: launcherTooltip,
+          'aria-label': launcherTooltip,
           'aria-haspopup': isSignedIn ? 'dialog' : undefined,
           'aria-expanded': isSignedIn ? menuOpen : undefined,
           onClick: handleMainClick,
@@ -5466,8 +5568,9 @@ window.__ModuleLoader__.load({
             h('span', { className: `fiam-launcher-dot ${status.dotClass}` }),
           ),
           wide ? h('div', { className: 'fiam-launcher-details' },
-            h('span', { className: 'fiam-launcher-title' }, isSignedIn ? principalName : '企业账号'),
-            h('span', { className: 'fiam-launcher-subtitle' }, status.label),
+            h('span', { className: 'fiam-launcher-title', title: isSignedIn ? principalName : undefined },
+              isSignedIn ? principalName : '企业账号'),
+            h('span', { className: 'fiam-launcher-subtitle' }, identitySummaryText && isSignedIn ? identitySummaryText : status.label),
           ) : null,
         ),
         wide ? h('span', { className: 'fiam-launcher-sep', 'aria-hidden': 'true' }) : null,
