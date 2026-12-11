@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-031 |
 | 文档名称 | 小原AI助手通道插件详细设计 |
-| 版本 | V0.29.1 |
+| 版本 | V0.29.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -30,7 +30,7 @@
 
 ## 1. 装载与职责
 
-`@heluo/forge-plugin-xiaoyuan` 由 `cordis.patch.yml` 装配进当前 DSH Profile，桌面端和 Web 端共用「设置 → 小原AI助手」。Host 处理 HTTP 绑定、Pulsar 连接、工作区选择与各聊天的交办队列。Client 显示 Host 快照并提交连接环境选择、连通性测试、扫码和工作区操作。企业交付中的账号、模型与配置由 `@heluo/forge-enterprise-bundle` 提供：插件依赖同一 Profile 内版本匹配且已就绪的底座，连接信息读底座公布的 `forgeEnterpriseBase.xiaoyuan`，所用环境取自底座公布的安装期网络区域；区域未判定时默认办公网，可在设置页选择连接环境。
+`@heluo/forge-plugin-xiaoyuan` 由 `cordis.patch.yml` 装配进 `heluo-desktop` profile，入口是「设置 → 小原AI助手」。Host 处理 HTTP 绑定、Pulsar 连接、工作区选择与各聊天的交办队列。Client 显示 Host 快照并提交连接环境选择、连通性测试、扫码和工作区操作。企业交付中的账号、模型与配置由 `@heluo/forge-enterprise-bundle` 提供：插件依赖同一 Profile 内版本匹配且已就绪的底座，连接信息读底座公布的 `forgeEnterpriseBase.xiaoyuan`，所用环境取自底座公布的安装期网络区域；区域未判定时默认办公网，可在设置页选择连接环境。
 
 Windows 客户端使用随包归档安装小原AI助手。首次安装保持关闭，同名升级保留用户的开关状态和绑定信息。DSH 插件页通过归档中的中英文 `locale` 资源读取名称和描述。 [桌面首启](../services/desktop-shell.md#5-接口与配置)
 

@@ -77,6 +77,10 @@ test('取票调用拒绝发生在 CLI 之前：命令不执行', async () => {
     const { gate } = gateWith(armed(roots));
     for (const [name, command] of [
       ['bash', 'heluo-forge auth token'],
+      ['bash', 'heluo-forge --session desktop auth token --json'],
+      // 存量员工包目录与应用内回退归档里的旧入口：接受 `--session`，取得到令牌。
+      ['bash', 'node "/opt/legacy-employee-package/node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs" --session web auth token'],
+      ['pwsh', String.raw`& "C:\Program Files\Heluo Forge\heluo-forge.exe" auth token --json`],
       ['pwsh', String.raw`& "C:\Program Files\Heluo Forge\heluo-forge.exe" --session desktop auth token --json`],
     ]) {
       let executed = false;
@@ -84,10 +88,10 @@ test('取票调用拒绝发生在 CLI 之前：命令不执行', async () => {
         executed = true;
         return { kind: 'allow' };
       });
-      assert.equal(decision.kind, 'deny', name);
-      assert.equal(decision.code, 'POLICY_IAM_TOKEN_DENIED');
+      assert.equal(decision.kind, 'deny', command);
+      assert.equal(decision.code, 'POLICY_IAM_TOKEN_DENIED', command);
       assert.match(decision.reason, /auth token/u);
-      assert.equal(executed, false);
+      assert.equal(executed, false, command);
     }
   } finally {
     rmSync(base, { recursive: true, force: true });
@@ -117,6 +121,7 @@ test('公开 API 与无关读写照常放行；whoami 不被误伤', async () =>
     const { gate } = gateWith(armed(roots));
     for (const [name, args] of [
       ['bash', { command: 'heluo-forge auth whoami --json' }],
+      ['pwsh', { command: 'heluo-forge.exe auth whoami --json' }],
       ['pwsh', { command: 'heluo-forge.exe --session desktop auth whoami --json' }],
       ['bash', { command: 'heluo-forge auth login --json' }],
       ['read', { file_path: join(base, 'notes.txt') }],
@@ -147,7 +152,9 @@ test('Windows 安装布局：绝对入口允许身份查询，不放宽取票或
   mkdirSync(store, { recursive: true });
   const { gate } = gateWith(armed(storeRootsFrom({ directory: store, keyDirectory: `${store}.keys` })));
   const decide = (command) => gate.preExecute({}, execOf('pwsh', { command }), async () => ({ kind: 'allow' }));
+  assert.equal((await decide(`& "${launcher}" auth whoami --json`)).kind, 'allow');
   assert.equal((await decide(`& "${launcher}" --session desktop auth whoami --json`)).kind, 'allow');
+  assert.equal((await decide(`& "${launcher}" auth token --json`)).code, 'POLICY_IAM_TOKEN_DENIED');
   assert.equal((await decide(`& "${launcher}" --session desktop auth token --json`)).code, 'POLICY_IAM_TOKEN_DENIED');
   const read = await gate.preExecute({}, execOf('read', { file_path: join(store, 'credentials.sqlite') }), async () => ({ kind: 'allow' }));
   assert.equal(read.code, 'POLICY_STORE_ACCESS_DENIED');

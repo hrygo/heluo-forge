@@ -10,7 +10,8 @@
  *   - `enterprise-plugin/` — the enterprise plugin tarball, beside the installer
  *   - `engineering-plugin/` — the engineering extension, neutral (`--with-engineering`)
  *     plus `companions.json` and `companions/` when the suite declares companions
- *   - `installer/`, `INSTALL.md` — what the employee runs
+ *   - `installer/`, `INSTALL.md` — the installer the desktop shell calls on first
+ *     run, and the package note for administrators
  *   - `employee-manifest.json` — source commit, package digests and config key names
  *   - `SHA256SUMS` — every file of the package
  *
@@ -750,9 +751,9 @@ export function buildEmployeePackage(input) {
   const content = join(staging, basename(output));
   mkdirSync(staging, { mode: 0o700 });
   try {
-    // The toolchain (builders, installer, validators) is the checkout this
-    // script runs from; `root` is only the source being built.
-    const publicInput = { root, tag: input.tag, license: input.license, allowDirty: input.allowDirty === true, includeSource: false, toolRoot: repo };
+    // The builders, installer and validators are the checkout this script runs
+    // from; `root` is only the source being built.
+    const publicInput = { root, tag: input.tag, license: input.license, allowDirty: input.allowDirty === true, includeSource: false };
     const built = buildPublic({ ...publicInput, output: join(staging, 'public') });
     const release = readReleaseManifest(built.manifest);
     if (release.tag !== input.tag) fail('TAG_MISMATCH', `the plugin release was built for ${release.tag}, not ${input.tag}`);
@@ -775,7 +776,6 @@ export function buildEmployeePackage(input) {
       secretsCarrier: 'manifest',
       secrets: delivered,
       embedClientSecret: true,
-      withCliGuide: true,
       previousIssuers,
       discovery: DISCOVERY_NOT_RUN,
       zipCommand: input.zipCommand,

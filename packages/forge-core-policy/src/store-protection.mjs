@@ -407,6 +407,8 @@ function scanCommands(text, depth = 0) {
       // 只输出/转写参数的命令：`echo 'Usage: heluo-forge auth token'` 是文档内容，不是取票。
       continue;
     } else if (isCliToken(executable)) {
+      // 旧版入口把 `--session web|desktop` 放在子命令前。当前入口对它返回 64，
+      // 但存量 Web 安装与应用内回退归档里的旧入口仍接受它并取到令牌，取票识别必须保留这种写法。
       const authArgs = args[0] === '--session' && (args[1] === 'web' || args[1] === 'desktop')
         ? args.slice(2)
         : args;
@@ -423,8 +425,10 @@ function scanCommands(text, depth = 0) {
  * 识别命令型参数里的 CLI 取票调用。
  *
  * 覆盖安装后的 `heluo-forge` / `heluo-forge.exe`、`node …/bin/heluo-forge.mjs`、
- * 前置 `--session web|desktop` 及 `npx`、`env`、
- * `sh -c '… heluo-forge auth token'`。不覆盖运行期拼装（`"$(which …)" auth token`）。
+ * 前置 `--session web|desktop` 及 `npx`、`env`、`sh -c '… heluo-forge auth token'`。
+ * 不覆盖运行期拼装（`"$(which …)" auth token`）。
+ * `--session` 已随本机 Web 版退役，当前入口对它返回 64；旧入口随存量安装与回退归档存在，
+ * 所以带该选项的取票调用照旧拦截。
  *
  * @param {{name?: string, arguments?: object}} exec
  * @returns {{hit: false} | {hit: true, executable: string, reason: string}}

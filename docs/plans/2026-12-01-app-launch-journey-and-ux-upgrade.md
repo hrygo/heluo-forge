@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-033 |
 | 文档名称 | 小原办公启动旅程与员工体验实施方案 |
-| 版本 | V0.7.9 |
+| 版本 | V0.8.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-09 |
 | 门禁 | P1 桌面壳秒开、零白闪与原地自愈 → P2 向导品牌化与企业模型首选项 → P3 Windows/macOS 桌面壳和企业环境取证 |
 
 > 编制依据：2026-12-01 核验仓库现状并经 2026-12-02 对抗式设计及源码对照审查复核（`services/forge-desktop/src/{main,shell,window-chrome,diagnostic,first-run,lifecycle}.mjs`、`services/forge-desktop/resources/status.html`、`packages/forge-core-iam/client.js`、`packages/forge-core-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-core-brand/client.js` 及对应测试套件）与 2025–2026 年桌面端 AI 应用启动与首次启用最佳实践调研。**未验项**：Electron 实机冷/热启动耗时、浅/深双模式渲染零白闪、企业内网 OAuth + 强制更新联调与 10 人内测 TTFV 均待对应门禁在真机环境取证，本方案落盘不构成生产就绪声明。
@@ -32,6 +32,8 @@
 4. **工程底线不可突破**：不修改、不 fork DeepSeek Harness（DSH）宿主本体；不向工作台内容页暴露任何 Electron IPC 或文件读写特权；不简化或绕过现有 `enforce` 安全护栏、`stale()` 并发守卫与显式错误码契约。
 
 一期桌面壳面向 Windows 与 Apple Silicon macOS。银河麒麟一期使用本机 Web，麒麟 Electron 安装包属于条件演进。浏览器独立窗口和启动器另按品牌试点清单取证。[需求基线 §2.1](../requirements/requirements-baseline.md#21-一期范围) · [麒麟实机核验单](../assets/pilot/kylin-web-app-polish-checklist.md)
+
+> 2026-12-09 裁决（[#826](https://github.com/hrygo/heluo-forge/issues/826)）：产品仅以带壳桌面应用发布。银河麒麟改为与 Windows、macOS 同源的桌面壳 deb（x86_64 与 aarch64），本机 Web 与启动器退出范围，上段「一期本机 Web」的安排不再执行；范围以[需求基线 §2](../requirements/requirements-baseline.md#21-一期范围) 为准。下文涉及麒麟 Web 与启动器的用例和取证项随之作废，其余桌面壳用例不变。
 
 ---
 
@@ -252,7 +254,7 @@ flowchart LR
 
 3. **真机启动取证与指标采集清单（待实机执行）**
 
-下表的 Electron 壳用例适用于 Windows x64 和 Apple Silicon macOS。原方案列出的银河麒麟 `linux-arm64` / `linux-x64` 壳启动用例随 [PLAN-026](2026-11-19-desktop-bundle-packaging.md) 的条件演进执行。银河麒麟一期本机 Web 按独立的浏览器与启动器清单取证。
+下表的 Electron 壳用例适用于 Windows x64 和 Apple Silicon macOS。原方案列出的银河麒麟 `linux-arm64` / `linux-x64` 壳启动用例随 [PLAN-026](2026-11-19-desktop-bundle-packaging.md) 的条件演进执行。银河麒麟一期本机 Web 按独立的浏览器与启动器清单取证。2026-12-09 起麒麟同属桌面壳（见 §1 裁决说明）：壳启动用例对麒麟同样适用，浏览器与启动器清单不再执行。
 
 | 序号 | 验收项 | 目标平台 | 判定标准 | 当前状态 |
 |---|---|---|---|---|
@@ -315,7 +317,7 @@ UAT-5 以打开向导为起点。需求基线的 30 秒以登录及网关授权�
 
 已受理写入结束但结果未知时的恢复由服务路由回归取证。在途请求和读取失败保持待核对。确认持久首选项与原目标不同后，原票据结束，新选择可以持久化。同账号重新登录后的旧请求、预填网关更新后的草稿和确认恢复后新增归档的保留，由服务路由、向导与桌面壳回归验证。
 
-发行候选的 Windows x64 安装包、一期麒麟本机 Web 与启动器、正常退出后的换版、真实旧版 DSH 制品迁移、系统级首帧耗时与白闪、企业网络下的恢复、真实 IAM 和网关、10 人种子试点按 [issue #585](https://github.com/hrygo/heluo-forge/issues/585) 继续取证。
+发行候选的 Windows x64 安装包、一期麒麟本机 Web 与启动器、正常退出后的换版、真实旧版 DSH 制品迁移、系统级首帧耗时与白闪、企业网络下的恢复、真实 IAM 和网关、10 人种子试点按 [issue #585](https://github.com/hrygo/heluo-forge/issues/585) 继续取证。2026-12-09 起「麒麟本机 Web 与启动器」一项作废，改为麒麟桌面壳 deb 的同等取证。
 
 ### 7.5 桌面应用升级交接与验收
 

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-002 |
 | 文档名称 | 工程开发与发布约定 |
-| 版本 | V0.18.2 |
+| 版本 | V0.18.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -126,7 +126,7 @@
 - Linux x64 执行平台用例、企业组合包摘要核验及真实离线安装。宿主基线、探针及其依赖变化，差异无法确证，或非 PR 全量入口均执行目标 DSH 的 SDK 探针。探针从 npm 安装 `.dsh-version` 指定的版本，核对 CLI 版本并在隔离目录运行。版本查询失败或版本不符使作业失败。Linux ARM64 执行 SQLite 双进程首次写入、中断初始化恢复及凭据包离线安装。[宿主探针](../../scripts/probe/README.md)
 - Windows x64 的凭据和 IAM 套件在两个 Windows Server 2025 runner 上并行，单作业拓扑的采纳以同版本的端到端 P95 对照为门禁。IAM 作业按 `run_windows_git` 补充 Git for Windows 路径与钩子检查。扫描器、钩子、相关测试、共同依赖及差异未知时执行补充检查。补充步骤独立记录结果，必需状态取凭据和 IAM 的主验证结果。
 - 日常 macOS 优先使用本机 `macos-arm64` 套件。[macOS compatibility checks](../../.github/workflows/check-macos.yml) 使用 `contents: read`，手动运行或在同仓 PR 添加 `ci:macos` 时进入 `macos-15`。贴标运行绑定该事件的 PR 合并提交，同一 PR 的后续提交可重新贴标或手动验证。测试步骤上限为 10 分钟并以独立摘要报告通过、告警或实际跳过。日常检查的排队和结论与合并门禁独立。发版的 `desktop-mac` 使用同一套件作为必跑验证。
-- [Windows ARM64 compatibility checks](../../.github/workflows/check-windows-arm64.yml) 独立手动运行，验证原生 ARM Node、实际凭据安装、真 CLI 桥接和端口占用。[Kylin compatibility checks](../../.github/workflows/check-kylin.yml) 手动选择 `architecture`，支持 `x64` 和 `arm64`，默认 `x64`。按选择使用固定摘要容器镜像，核对 `/etc/os-release`、Node 与架构并验证凭据安装和 SQLite。openKylin 容器只提供对应用户态证据，目标桌面环境独立验收。
+- Windows 只在 x64 runner 上取证，Windows ARM64 不受支持（[需求基线](../requirements/requirements-baseline.md) N12），没有对应的兼容检查入口。[Kylin compatibility checks](../../.github/workflows/check-kylin.yml) 手动选择 `architecture`，支持 `x64` 和 `arm64`，默认 `x64`。按选择使用固定摘要容器镜像，核对 `/etc/os-release`、Node 与架构并验证凭据安装和 SQLite。openKylin 容器只提供对应用户态证据，目标桌面环境独立验收。
 - `pull_request_target` 的窄例外是 `.github/workflows/sensitive-attestation.yml`：从 PR 基线加载受信任的 Issue 校验和验签脚本及单一团队公钥，checkout 基线、只 fetch PR 的 Git 对象并校验事件 head，不 checkout、不执行 PR 代码，不读取 secrets，权限为 `contents: read`、`issues: read`、`pull-requests: read`。正文编辑时重新读取并校验当前 PR，Issue 不存在、引用 PR 或 API 失败时拒绝。工作流始终验签，基线缺少或无效公钥时失败；新门禁合入目标基线后生效，并须实测正反例。该上下文名保持不变：`pull_request_target` 工作流由基线加载，改名要先合并再同步切换必需检查，不能一步完成。团队 v2 签名绑定实际扫描的 HEAD tree，远端要求唯一父提交 tree 与签名基线一致并拒绝 v1；基线 tree 改变的 rebase 和普通 amend 须重新扫描签名。旧 `sensitive:scan` / `sensitive:install` 是不同规则格式和路径的 legacy v1，不能满足 v2。Git 仓库内容正常推送，私钥、真实规则与扫描结果不上远端；签名不证明规则有效，也不能防止扫描竞态或恶意持钥人伪造声明。共享 Git common dir 安装、引导与限制见[敏感扫描说明](../../scripts/sensitive-scan/README.md)；工作流合入、远端实测及分支保护配置均须分别取证。
 - `contents: write` 的窄例外是 `.github/workflows/release-bundle.yml`（统一构建，[CORP-DSH-PLAN-026](../plans/2026-11-19-desktop-bundle-packaging.md) §4.0）。检查器只在该工作流同时满足以下条件时放行：触发仅推 `v*` tag 与手动触发；顶层 `permissions` 仅 `contents: write` 一项，且不得声明作业级 `permissions`；每个 `actions/checkout` 写 `persist-credentials: false`，令牌只经环境变量 `GH_TOKEN` 提供给需要读草稿或上传资产的步骤。`secrets` 引用只允许环境变量映射形式，即 `env:` 之下整行为 `NAME: ${{ secrets.NAME }}`，键名限定为统一声明 `services/forge-desktop/enterprise-config.mjs` 中映射进工作流的键（由 `scripts/lib/release-config.mjs` 派生，见[CI 环境变量与私有配置规范](env-and-private-config-conventions.md)）与 `GITHUB_TOKEN`；映射 Secret 的行是声明生成的块，块的内容须与声明逐行相同，已声明的密钥不得在块外被引用；展开进脚本、`run:` 块内形似映射的文本、`with:` 输入、声明之外的键，以及其他任何工作流出现 `contents: write`，均使 `check:repo` 失败。企业配置存为 `release-bundle` 环境的 Environment Secrets，不存仓库级 Secrets：只有进入该环境的作业能读取。进入条件以仓库配置的部署分支限制和必需评审人为准，检查器不校验远端设置。
 - OCR 仅由同仓非草稿 PR 显式添加 `ocr:review` 请求。实时 PR 状态与 head 在检出、报告上传及评论写入前复核。PR 展示标签同步仅接受默认分支手动运行，日志统计发生变更和无需变更的 PR。日常审查状态以 GitHub 原生结果为准。[操作入口](../../CONTRIBUTING.md#71-github-actions) · [OCR 配置](../../CONTRIBUTING.md#91-ocr-pr-自动评审)
@@ -144,7 +144,7 @@
 - `v*` tag 推送在同一提交分别运行 `repository checks` 全量验证和 `release-bundle` 完整制品构建。两条运行均通过后进入交付验收。同 tag 手动重建采用该提交的有效全量记录。需要重验时，在同一 tag 手动运行 `repository checks`。验收分别记录全量检查、草稿终检及目标机安装首启。
 - 桌面作业在安装构建依赖、下载锁定运行时之前核验同一员工 ZIP。Linux 作业从 DEB 暂存载荷排除 IAM 客户端密钥及其绑定文件，核对成品目录后写回执。macOS arm64 的 `desktop-mac` 必跑 `macos-arm64` 定向冒烟。`verify-draft` 要求员工包、独立插件、四端桌面及站点作业均成功，按同运行回执及员工包清单核对草稿、tag、提交、资产与摘要。含内嵌客户端密钥时，站点包和同批资产按受限草稿交付规则处理。终检失败时停止交付。草稿说明或标题修改后按固定 ID 回读核对。重跑尽量复用原员工包字节与锁定工具链。取件、验收与恢复步骤见[统一构建验收与恢复](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复)。
 - 草稿 Release 的保留策略是「保留最近 5 个、其余清理」，由 `scripts/prune-draft-releases.mjs` 执行：默认 dry-run 只列出待删草稿，加 `--apply` 才删除；已发布的 Release 永不在候选内，每次删除前先复核保留名单、再复核待删项自身的 `draft` 与 `published_at`。删除只作用于草稿及其资产，tag 保留。GitHub 的 `DELETE /releases/{id}` 没有条件删除，最后一次读取与请求之间的瞬时发布会连同资产一起被删，这个窗口无法由客户端消除，是以人工执行与默认 dry-run 兜底的已知风险。清理分两步：预览打印计划指纹（仓库、保留数量、每个待删项的 ID、资产签名与说明文本摘要），执行必须带 `--apply --expect-plan <指纹>`，指纹与当前计划不一致时以 `PLAN_CHANGED` 拒绝，不发送任何删除——预览之后新建的草稿会把保留边界往后推，按新计划删除就等于删掉了操作者没确认过的草稿。携带 `-corp.N`（N > 1）的草稿默认保留：它是该 tag 已交付构建号的唯一记录，`check-private-build-number.mjs` 依赖它拒绝降号，删掉就等于抹掉下限；确需删除时用 `--prune-numbered` 显式指定。复核还要求草稿仍绑定原 tag：同一 ID 换绑到别的 tag 时视为计划失效，不删除。带 `Retry-After`、配额耗尽或明确限流措辞的 403 视为限流而非拒绝：记结果未知并停止，不在冷却期继续发写请求。回执只带 ID、tag 与资产名，不带发布说明原文。删除请求发出但响应丢失，或服务端/网关返回 5xx 时，回执记为「结果未知」并停止后续删除，不写成「未删除」；删除之后重新列举一次，仍有超出保留上限的草稿时提示重新预览，不按陈旧清单扩大删除。预览不发写请求，但草稿只对有推送权限的身份可见，空结果不能当成保留策略已满足。2026-11-30 的首次清理把 13 个草稿、8.05 GiB 收敛到 5 个、4.32 GiB。
-- 公版发布与私版制作的两段式流程（`build-public-release`、`make-private-bundle`、`release-delivery`）不再参与统一构建，过渡期保留作路线 B 的回退路径；其中的公版构建步骤仍被统一构建复用为插件包构建与中性校验。
+- 路线 B（员工包 zip 加启动器的自装方式）及其两段式制作流程已退役（[#826](https://github.com/hrygo/heluo-forge/issues/826)）：三平台启动器、`make-private-bundle.mjs`、`release-delivery.mjs` 的独立命令行和公版里的制作工具链压缩包均已删除。统一构建继续复用 `build-public-release.mjs` 的公版构建（插件包构建与中性校验）和 `release-delivery.mjs` 的资产包构建；员工包的 `INSTALL.md` 面向管理员，员工只安装桌面应用。
 - 根工程永不发布；未通过门禁的包不得出现在市场目录。
 
 ### 7.1 DSH 版本的单一真源

@@ -90,10 +90,6 @@ const suites = {
     platform: 'win32', arches: ['x64'], installedCredential: true, tests: windowsCredentials,
   },
   'windows-x64-iam': { platform: 'win32', arches: ['x64'], tests: windowsIam },
-  'windows-arm64': {
-    platform: 'win32', arches: ['arm64'], installedCredential: true,
-    tests: [realCliBridge, casesIn(callbackFile, callbackTaken)],
-  },
   'macos-arm64': {
     platform: 'darwin', arches: ['arm64'], installedCredential: true,
     tests: [
@@ -113,7 +109,7 @@ const suites = {
     platform: 'linux', arches: ['arm64'], openKylin: true, installedCredential: true, tests: [sqliteSmoke],
   },
   'windows-git': {
-    platform: 'win32', arches: ['x64', 'arm64'], windowsGit: true,
+    platform: 'win32', arches: ['x64'], windowsGit: true,
     tests: [
       casesIn('tests/sensitive-scan-windows-paths.test.mjs',
         'Windows case variants enforce ignored and tracked secret checks without 8.3 aliases',

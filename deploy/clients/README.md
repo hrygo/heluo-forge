@@ -1,6 +1,6 @@
 # 双端客户端分发
 
-状态：开发中（已有四端统一构建 CI 草稿包、下载站示例配置与独立 App 集成指南；目标终端安装、签名与真实企业网络验收待完成）。
+状态：开发中（已有四端统一构建 CI 草稿包、下载站示例配置与独立 App 集成指南；目标终端安装、签名与真实企业网络验收待完成）。产品仅以带壳桌面应用发布（2026-12-09 裁决，[需求基线 N11](../../docs/requirements/requirements-baseline.md#22-不做一期)）：本机 Web 版与员工包启动器自装方式已退役。
 
 > 汇总 Windows、macOS 与银河麒麟客户端分发形态、内网下载站部署方案及 IAM 终端安装准入要求。
 
@@ -9,7 +9,7 @@
 | 文件 | 用途 | 状态 |
 |---|---|---|
 | [download-site.nginx.conf](download-site.nginx.conf) | 内网下载站 nginx 静态服务示例配置（监听 443，默认 `deny all;`） | 代拟。已通过 nginx 1.31.8 本机 HTTPS 下载核对，目标内网待验 |
-| [enterprise-plugin-quickstart.md](enterprise-plugin-quickstart.md) | 独立 DSH 宿主 App 集成 Forge 企业插件 TGZ 的接入指南 | 供第三方自有宿主 App 团队接入参考 |
+| [enterprise-plugin-quickstart.md](enterprise-plugin-quickstart.md) | 独立 DSH 宿主 App 集成 Forge 企业插件 TGZ 的接入指南 | 去留待定（[需求基线 §8](../../docs/requirements/requirements-baseline.md#8-待确认)）；裁定前供第三方自有宿主 App 团队接入参考 |
 
 ## 客户端分发矩阵
 
@@ -17,12 +17,16 @@
 |---|---|---|---|
 | Windows x64 | 自建 Electron 桌面壳 NSIS 安装包（`heluo-forge-enterprise-<version>-setup-x64.exe`），内嵌锁定版 dsh 运行时与随包企业资产 | 约 400 人 | 已有 CI 草稿；未签名，VM 与企业终端安装待验 |
 | macOS arm64 / x64 | 同源桌面壳 `.zip` / `.dmg`（未签名、未公证） | 按需交付 | `arm64` 实际 DMG 已安装并打开首启页（IAM Discovery 阻断进入工作区）；`x64` 与工作区验收待测 |
-| 银河麒麟 aarch64 / x86_64 | 同源桌面壳 `.deb`（含 `systemd --user` 单元）；若 Electron 兼容性受阻则回退 `dsh --profile web` + 浏览器方案 | 约 400 台 | 双架构已有 CI 草稿；目标机安装与首启待验 |
+| 银河麒麟 aarch64 / x86_64 | 同源桌面壳 `.deb`（含 `systemd --user` 单元） | 约 400 台 | 双架构已有 CI 草稿；目标机安装与首启待验 |
 
-## Web 浏览器要求
+三个平台均为桌面壳，没有回退交付形态：某平台的 Electron 兼容性或安装受阻时按阻塞上报，见[打包计划 §1](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#1-目标与范围)。
 
-- Web 端建议使用支持 `AbortSignal.any()` 的新版 Chrome 或 Chromium（自 [Chrome 116](https://developer.chrome.com/blog/chrome-116-beta) 起提供，系统要求见[Chrome 官方说明](https://support.google.com/chrome/answer/95346)）；接口可用不代表全功能兼容性已验收。
-- 实测记录：银河麒麟 V10 SP1 aarch64 虚拟机使用 DSH `0.2.1-rc.3` + Chromium `128.0.6613.119` 可正常打开 Web 页面与工作区目录列表；同环境奇安信可信浏览器 `1.0.46402.2` 会报 `AbortSignal.any is not a function`，须切换受支持浏览器。
+## 存量 Web 版安装的处置
+
+桌面应用只读写自己独占的 `heluo-desktop` profile，不使用也不清理存量 Web 版留下的内容。需要清理时由终端管理员在该终端上处理：
+
+- 命令行登记：由该终端的原员工账号、使用当时的 `DSH_HOME`（未自定义时为该账号的 `~/.dsh`），在当时的员工包目录执行 `node installer/init-enterprise-plugin.mjs --unregister-cli --profile web`。桌面应用的撤销命令只清理桌面登记，没有桌面登记时不动这部分内容；此后的安装器只管理 `heluo-desktop` profile。
+- `web` profile 里的企业底座与旧交付目录：应用不读取。是否移除由终端管理员决定；移除 profile 前先确认其中没有要保留的 profile 级设置。
 
 ## 计划资产状态
 
@@ -30,7 +34,7 @@
 |---|---|---|
 | Windows NSIS 安装包与静默参数 | 自助安装与无交互安装 | CI 已产草稿包；VM 与实机未验 |
 | macOS arm64 / x64 安装包与首开引导 | 自助安装（含未签名 Gatekeeper 指引） | `arm64` 已验安装与首启页；工作区、Gatekeeper 与 `x64` 待验，见[打包计划 §4.0](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4) |
-| 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与自启（或 web deb 兜底） | 双架构已有 CI 草稿；目标机安装与首启待验 |
+| 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与自启 | 双架构已有 CI 草稿；目标机安装与首启待验 |
 | 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise-bundle` 与凭据入库 | 已随统一构建产出 |
 | 升级与回退语义 | 异版本先卸载再安装并保留用户数据 | 见下方参数说明；实机未验 |
 | 下载站点包（`heluo-forge-site-<tag>.zip`） | Windows 更新源、四端安装包、下载页与 `SHA256SUMS` 随 ZIP 交付 | 四端布局与链接已通过离线用例，实际 tag 构建与目标内网部署待验 |

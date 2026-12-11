@@ -24,7 +24,7 @@ import {
   NETWORK_ZONE_RECORD_FILE,
   NETWORK_ZONE_IDS,
   companionInstallRecordFile,
-  PROFILE_NAMES,
+  DESKTOP_PROFILE,
   PNPM_FROM_HOST_LINE,
   PNPM_STORE_LINE,
   REINSTALL_LINE,
@@ -123,7 +123,7 @@ function writeRelease(root, { version = '0.1.0', bytes = Buffer.from('fake-tarba
   return { dir, metadata, tarballPath };
 }
 
-function writeProfile(root, { profile = 'desktop', installedVersion = null, dependencies = {}, bundles = [] } = {}) {
+function writeProfile(root, { profile = 'heluo-desktop', installedVersion = null, dependencies = {}, bundles = [] } = {}) {
   const home = join(root, 'home');
   const profileDir = join(home, '.dsh', 'profiles', profile);
   mkdirSync(profileDir, { recursive: true });
@@ -217,7 +217,7 @@ test('parseArgs 接受完整参数并归一化摘要大小写', () => {
     '--release',
     '/tmp/release',
     '--profile',
-    'desktop',
+    'heluo-desktop',
     '--sha256',
     HEX('A'),
     '--dsh',
@@ -226,44 +226,99 @@ test('parseArgs 接受完整参数并归一化摘要大小写', () => {
     '--json',
   ]);
   assert.equal(options.release, '/tmp/release');
-  assert.equal(options.profile, 'desktop');
+  assert.equal(options.profile, 'heluo-desktop');
+  assert.equal(DESKTOP_PROFILE, 'heluo-desktop', '安装器只管理桌面应用独占的 profile');
   assert.equal(options.sha256, HEX('a'));
   assert.equal(options.dsh, '/usr/local/bin/dsh');
   assert.equal(options.dryRun, true);
   assert.equal(options.json, true);
-  assert.deepEqual(PROFILE_NAMES, ['desktop', 'web']);
-  assert.deepEqual(parseArgs(['--profile=web', '--release=/r']).profile, 'web');
-  const auto = parseArgs(['--release', '/r', '--profile', 'auto', '--install-host', '--host-version', '0.2.2-rc.1']);
-  assert.equal(auto.profile, 'auto');
-  assert.equal(auto.installHost, true);
-  assert.equal(auto.hostVersion, '0.2.2-rc.1');
-  assert.equal(parseArgs(['--release', '/r', '--profile', 'auto']).installHost, false);
+  assert.equal(parseArgs(['--profile=heluo-desktop', '--release=/r']).profile, 'heluo-desktop');
+  // 启动器自装已退役：安装宿主的两个参数按未知参数拒绝。
+  for (const flag of ['--install-host', '--host-version=0.2.2-rc.1']) {
+    assert.throws(() => parseArgs(['--release', '/r', '--profile', 'heluo-desktop', flag]), { code: 'BAD_ARGUMENT' }, flag);
+  }
+  assert.equal('installHost' in options, false);
+  assert.equal('hostVersion' in options, false);
+  assert.equal(DEFAULT_HOST_VERSION, readDshVersion(TOOL_ROOT), '默认宿主版本必须等于仓库基线（发行默认宿主检查）');
 });
 
-test('runInit --profile auto --install-host：装宿主、建 web profile、装插件', async (t) => {
+test('parseArgs 只接受 heluo-desktop：web、auto、官方 desktop 与自定义名一律拒绝', () => {
+  for (const name of ['web', 'auto', 'desktop', 'uat', 'uat-2', 'qa1', 'sdk', '../sdk', 'Web', 'heluo-desktop ', '']) {
+    const argv = ['--release', '/r', '--profile', name];
+    const expected = name === '' || name.startsWith('-') ? 'BAD_ARGUMENT' : 'PROFILE_INVALID';
+    assert.throws(() => parseArgs(argv), (error) => error instanceof InitError && error.code === expected, JSON.stringify(argv));
+    assert.throws(() => parseArgs(['--release', '/r', `--profile=${name}`]), (error) => error instanceof InitError, JSON.stringify(name));
+  }
+  // 维护入口同样只认 heluo-desktop。
+  for (const argv of [
+    ['--prepare-desktop-rollback', '--profile', 'web', '--maintenance'],
+    ['--prepare-desktop-rollback', '--maintenance'],
+    ['--unregister-cli', '--profile', 'web'],
+    ['--unregister-cli'],
+  ]) {
+    assert.throws(() => parseArgs(argv), { code: 'BAD_ARGUMENT' }, JSON.stringify(argv));
+  }
+  assert.throws(() => parseArgs(['--release', '/r']), { code: 'BAD_ARGUMENT' }, '缺少 --profile');
+});
+
+test('runInit 对 web、auto 与官方 desktop 目标 fail closed，不改动任何 profile', async (t) => {
   const root = tempRoot(t);
   const { dir } = writeRelease(root);
-  const bin = join(root, 'bin');
-  mkdirSync(bin, { recursive: true });
-  const npm = join(bin, 'npm');
-  writeFileSync(npm, '#!/bin/sh\nexit 0\n');
-  chmodSync(npm, 0o755);
-  const dshPath = join(bin, 'dsh');
-  writeFileSync(join(bin, process.platform === 'win32' ? 'pnpm.exe' : 'pnpm'), process.platform === 'win32' ? '' : '#!/bin/sh\nexit 0\n');
-  if (process.platform !== 'win32') chmodSync(join(bin, 'pnpm'), 0o755);
-  const dshHome = join(root, 'home', '.dsh');
-  const profileDir = join(dshHome, 'profiles', 'web');
+  const dshPath = writeDsh(root);
+  writeProfile(root);
+  const { home, profileDir } = writeProfile(root, { profile: 'web' });
+  const before = readdirSync(profileDir);
+  for (const name of ['web', 'auto', 'desktop']) {
+    const outcome = await runInit({
+      argv: ['--release', dir, '--profile', name, '--dsh', dshPath],
+      env: {},
+      home,
+      exec: async () => assert.fail(`${name} 被拒绝后不得调用 exec`),
+    });
+    assert.equal(outcome.code, 1, name);
+    assert.equal(outcome.result.error.code, 'PROFILE_INVALID', name);
+    assert.match(outcome.result.error.next, /heluo-desktop/u);
+  }
+  assert.deepEqual(readdirSync(profileDir), before, '被拒绝的调用不改动已有 web profile');
+  assert.equal(existsSync(join(home, '.dsh', 'profiles', 'auto')), false);
+  assert.equal(existsSync(join(home, '.dsh', 'profiles', 'desktop')), false);
+});
+
+test('runInit 不再安装官方宿主：PATH 与 --dsh 都没有 dsh 就停下', async (t) => {
+  const root = tempRoot(t);
+  const { dir } = writeRelease(root);
+  const { home, profileDir } = writeProfile(root);
+  const bin = writeBarePath(root);
   const calls = [];
-  const exec = async (command, args) => {
-    calls.push({ command, args });
-    if (command === npm) {
-      writeFileSync(dshPath, '#!/bin/sh\nexit 0\n');
-      chmodSync(dshPath, 0o755);
-      return { code: 0, stdout: 'installed', stderr: '' };
-    }
+  const outcome = await runInit({
+    argv: ['--release', dir, '--profile', 'heluo-desktop'],
+    env: { PATH: bin },
+    home,
+    exec: async (command, args) => {
+      calls.push({ command, args });
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(outcome.code, 1);
+  assert.equal(outcome.result.error.code, 'DSH_MISSING');
+  assert.doesNotMatch(outcome.result.error.next, /--install-host/u);
+  assert.deepEqual(calls, [], '未找到 dsh 时不得执行任何命令，更不得用 npm 安装宿主');
+  assert.deepEqual(readdirSync(profileDir), ['package.json']);
+});
+
+test('runInit 首启时从官方 web 模板创建缺失的 heluo-desktop profile', async (t) => {
+  const root = tempRoot(t);
+  const { dir } = writeRelease(root);
+  const dshPath = writeDsh(root);
+  const home = join(root, 'home');
+  const dshHome = join(home, '.dsh');
+  const profileDir = join(dshHome, 'profiles', 'heluo-desktop');
+  const calls = [];
+  const exec = async (bin, args, options) => {
+    calls.push({ bin, args, options });
     if (args[0] === 'plugin') {
       const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
-      manifest.dependencies = { ...(manifest.dependencies ?? {}), [ENTRY_PACKAGE]: `file:${args[4]}` };
+      manifest.dependencies = { ...manifest.dependencies, [ENTRY_PACKAGE]: `file:${args[4]}` };
       manifest.dsh = { profile: { bundles: [ENTRY_PACKAGE] } };
       writeFileSync(join(profileDir, 'package.json'), JSON.stringify(manifest));
       const installed = join(profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'));
@@ -271,64 +326,39 @@ test('runInit --profile auto --install-host：装宿主、建 web profile、装�
       writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: ENTRY_PACKAGE, version: '0.1.0' }));
       return { code: 0, stdout: 'added', stderr: '' };
     }
-    if (!existsSync(join(profileDir, 'package.json'))) {
+    if (args.includes('--from-default-profile')) {
       mkdirSync(profileDir, { recursive: true });
       writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
-        name: 'dsh-profile-web',
-        private: true,
-        dsh: { profile: { bundles: [] } },
-        dependencies: {},
+        name: 'dsh-profile-heluo-desktop', private: true, dsh: { profile: { bundles: [] } }, dependencies: {},
       }));
     }
     return { code: 0, stdout: JSON.stringify({ plugins: [{ name: ENTRY_PACKAGE }] }), stderr: '' };
   };
   const outcome = await runInit({
-    argv: ['--release', dir, '--profile', 'auto', '--install-host', '--json'],
-    env: { PATH: bin, DSH_HOME: dshHome },
-    home: join(root, 'home'),
+    argv: ['--release', dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--json'],
+    env: { DSH_HOME: dshHome, PATH: writeBarePath(root) },
+    home,
     exec,
   });
   assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
   assert.equal(outcome.result.status, 'installed');
-  assert.equal(outcome.result.profile, 'web');
-  assert.equal(outcome.result.verified.dumpConfig, true);
-  assert.ok(
-    calls.some((call) => call.command === npm && call.args.includes(`@deepseek-ai/dsh@${DEFAULT_HOST_VERSION}`)),
-    '安装命令必须钉住脚本声明的默认宿主版本',
-  );
-  assert.equal(DEFAULT_HOST_VERSION, readDshVersion(TOOL_ROOT), '默认宿主版本必须等于仓库基线（发行默认宿主检查）');
-  assert.ok(calls.some((call) => call.command === dshPath && call.args.join(' ') === '--profile web --dump-config'));
-  assert.ok(calls.some((call) => call.command === dshPath && call.args[0] === 'plugin'));
+  assert.equal(outcome.result.profile, 'heluo-desktop');
+  assert.deepEqual(calls[0].args, ['--profile', 'heluo-desktop', '--from-default-profile', 'web', '--dump-config']);
+  assert.equal(calls[0].options.env.DSH_HOME, dshHome);
+  assert.ok(calls.some((call) => call.args[0] === 'plugin' && call.args[1] === '--profile' && call.args[2] === 'heluo-desktop'));
 });
 
-test('runInit --profile auto 在只有 Desktop profile 时明确拒绝，不误选', async (t) => {
+test('runInit 对缺少 --profile 的调用 fail closed', async (t) => {
   const root = tempRoot(t);
   const { dir } = writeRelease(root);
-  const dshPath = writeDsh(root);
-  writeProfile(root, { profile: 'desktop' });
   const outcome = await runInit({
-    argv: ['--release', dir, '--profile', 'auto', '--dsh', dshPath, '--json'],
+    argv: ['--release', dir, '--dsh', writeDsh(root)],
     env: {},
     home: join(root, 'home'),
-    exec: fakeExec({ profileDir: join(root, 'home', '.dsh', 'profiles', 'desktop') }).exec,
+    exec: async () => assert.fail('缺少 --profile 时不得调用 exec'),
   });
   assert.equal(outcome.code, 1);
-  assert.equal(outcome.result.error.code, 'DESKTOP_PROFILE_UNSUPPORTED');
-  assert.match(outcome.result.error.next, /Desktop/u);
-});
-
-test('runInit 对缺失的 desktop profile 仍 fail closed', async (t) => {
-  const root = tempRoot(t);
-  const { dir } = writeRelease(root);
-  const dshPath = writeDsh(root);
-  const outcome = await runInit({
-    argv: ['--release', dir, '--profile', 'desktop', '--dsh', dshPath],
-    env: {},
-    home: join(root, 'home'),
-    exec: fakeExec({ profileDir: join(root, 'home', '.dsh', 'profiles', 'desktop') }).exec,
-  });
-  assert.equal(outcome.code, 1);
-  assert.equal(outcome.result.error.code, 'PROFILE_MISSING');
+  assert.equal(outcome.result.error.code, 'BAD_ARGUMENT');
 });
 
 test('parseArgs 对缺参、未知参数、非法 profile 与非法摘要 fail-closed', () => {
@@ -337,14 +367,16 @@ test('parseArgs 对缺参、未知参数、非法 profile 与非法摘要 fail-c
     { argv: ['--release', '/r'], code: 'BAD_ARGUMENT' },
     { argv: ['--release', '/r', '--profile'], code: 'BAD_ARGUMENT' },
     { argv: ['--release', '/r', '--profile', '../sdk'], code: 'PROFILE_INVALID' },
-    { argv: ['--release', '/r', '--profile', 'desktop', '--sha256', 'xyz'], code: 'DIGEST_INVALID' },
+    { argv: ['--release', '/r', '--profile', 'heluo-desktop', '--sha256', 'xyz'], code: 'DIGEST_INVALID' },
     { argv: ['--release', '/r', '--bogus'], code: 'BAD_ARGUMENT' },
+    { argv: ['--release', '/r', '--profile', 'heluo-desktop', '--install-host'], code: 'BAD_ARGUMENT' },
+    { argv: ['--release', '/r', '--profile', 'heluo-desktop', '--host-version', '0.2.2-rc.5'], code: 'BAD_ARGUMENT' },
   ];
   for (const { argv, code } of cases) {
     assert.throws(() => parseArgs(argv), (error) => error instanceof InitError && error.code === code, JSON.stringify(argv));
   }
   assert.equal(parseArgs(['--help']).help, true);
-  assert.equal(parseArgs(['--release', '/r', '--profile', 'web']).dryRun, false);
+  assert.equal(parseArgs(['--release', '/r', '--profile', 'heluo-desktop']).dryRun, false);
 });
 
 test('dshHomeOf 以 DSH_HOME 优先，空白回落到 ~/.dsh', () => {
@@ -492,18 +524,22 @@ test('readPrivateRelease 核验 sidecar 与 tgz，逐项 fail-closed', (t) => {
 test('inspectProfile 只读已有 profile，缺失/损坏分别报错', (t) => {
   const root = tempRoot(t);
   assert.throws(
-    () => inspectProfile({ profile: 'desktop', env: { DSH_HOME: join(root, 'home', '.dsh') }, home: join(root, 'home') }),
-    (error) => error.code === 'PROFILE_MISSING' && /Desktop/.test(error.next),
+    () => inspectProfile({ profile: 'heluo-desktop', env: { DSH_HOME: join(root, 'home', '.dsh') }, home: join(root, 'home') }),
+    (error) => error.code === 'PROFILE_MISSING' && /首启/.test(error.next),
   );
   assert.throws(() => inspectProfile({ profile: '../sdk', env: {}, home: root }), (error) => error.code === 'PROFILE_INVALID');
+  // 官方 desktop、web 与自定义名都不是本安装器管理的 profile。
+  for (const name of ['desktop', 'web', 'auto', 'uat']) {
+    assert.throws(() => inspectProfile({ profile: name, env: {}, home: root }), (error) => error.code === 'PROFILE_INVALID', name);
+  }
 
   const { home, manifestPath } = writeProfile(root);
-  const profile = inspectProfile({ profile: 'desktop', env: { DSH_HOME: join(home, '.dsh') }, home });
-  assert.equal(profile.name, 'desktop');
+  const profile = inspectProfile({ profile: 'heluo-desktop', env: { DSH_HOME: join(home, '.dsh') }, home });
+  assert.equal(profile.name, 'heluo-desktop');
   assert.equal(profile.manifestPath, manifestPath);
 
   writeFileSync(manifestPath, '{not json');
-  assert.throws(() => inspectProfile({ profile: 'desktop', env: { DSH_HOME: join(home, '.dsh') }, home }), (error) => error.code === 'PROFILE_INVALID');
+  assert.throws(() => inspectProfile({ profile: 'heluo-desktop', env: { DSH_HOME: join(home, '.dsh') }, home }), (error) => error.code === 'PROFILE_INVALID');
 });
 
 test('runInit 安装成功：argv 逐字、shell:false、L2 核验、mounted=unknown', async (t) => {
@@ -514,7 +550,7 @@ test('runInit 安装成功：argv 逐字、shell:false、L2 核验、mounted=unk
   const { exec, calls } = fakeExec({ profileDir });
 
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--sha256', sha256File(release.tarballPath), '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--sha256', sha256File(release.tarballPath), '--dsh', dshPath],
     env: { DSH_HOME: join(home, '.dsh'), PATH: writePnpm(root) },
     home,
     exec,
@@ -525,14 +561,12 @@ test('runInit 安装成功：argv 逐字、shell:false、L2 核验、mounted=unk
   assert.equal(outcome.result.mounted, 'unknown');
   assert.deepEqual(outcome.result.verified, { exitCode: 0, dumpConfig: true, profileAligned: true });
   assert.equal(outcome.result.artifact.identity, 'confirmed');
-  assert.equal(calls.length, 3, 'desktop 必须先探测 --dump-config 能否命令行核验，再 add，最后核验');
+  assert.equal(calls.length, 2, 'heluo-desktop 是自定义名：先 add，再核验；官方 desktop 的写前探测已随该目标退役');
   assert.equal(calls[0].bin, dshPath);
-  assert.deepEqual(calls[0].args, ['--profile', 'desktop', '--dump-config'], '写入前的可核验性探测');
+  assert.deepEqual(calls[0].args, ['plugin', '--profile', 'heluo-desktop', 'add', release.tarballPath]);
   assert.equal(calls[0].options.shell, false);
-  assert.deepEqual(calls[1].args, ['plugin', '--profile', 'desktop', 'add', release.tarballPath]);
+  assert.deepEqual(calls[1].args, ['--profile', 'heluo-desktop', '--dump-config']);
   assert.equal(calls[1].options.shell, false);
-  assert.deepEqual(calls[2].args, ['--profile', 'desktop', '--dump-config']);
-  assert.equal(calls[2].options.shell, false);
   assert.ok(outcome.lines.some((line) => line.includes('mounted=unknown')));
   assert.ok(outcome.lines.every((line) => !line.includes('secret')));
   // 第 19 条：启动器传入的 --sha256 是同一 tgz 的自算值，必须标成自证，不能冒充独立口径。
@@ -567,15 +601,14 @@ test('缺 pnpm 时用 npm 补装，并把 pnpm 目录注入安装子进程 PATH'
   };
 
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env: { DSH_HOME: join(home, '.dsh'), PATH: bin },
     home,
     exec,
   });
 
   assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.deepEqual(calls[0].args, ['--profile', 'desktop', '--dump-config'], '先探测 desktop 可核验性');
-  assert.deepEqual(calls[1].args, ['install', '-g', 'pnpm']);
+  assert.deepEqual(calls[0].args, ['install', '-g', 'pnpm']);
   const add = calls.find((call) => call.args[0] === 'plugin');
   assert.ok(add !== undefined, '应执行 dsh plugin add');
   assert.ok(add.options.env.PATH.startsWith(`${bin}${process.platform === 'win32' ? ';' : ':'}`));
@@ -595,7 +628,7 @@ test('--pnpm-from-host：PATH 上没有 pnpm 也没有 npm 时照常安装，不
   const { home, profileDir } = writeProfile(root);
   const dshPath = writeDsh(root);
   const env = { DSH_HOME: join(home, '.dsh'), PATH: writeBarePath(root) };
-  const base = ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath];
+  const base = ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath];
 
   // The same machine without the flag: the installer stops for the missing tool, before any install.
   const plain = fakeExec({ profileDir });
@@ -625,7 +658,7 @@ test('--pnpm-from-host 演练：写明工具来源，不执行安装，也不要
   const dshPath = writeDsh(root);
   const { exec, calls } = fakeExec({ profileDir });
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath, '--pnpm-from-host', '--dry-run', '--json'],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--dry-run', '--json'],
     env: { DSH_HOME: join(home, '.dsh'), PATH: writeBarePath(root) },
     home,
     exec,
@@ -637,7 +670,7 @@ test('--pnpm-from-host 演练：写明工具来源，不执行安装，也不要
 });
 
 test('parseArgs：--pnpm-from-host 是布尔开关，缺省关闭，不带值', () => {
-  const base = ['--release', '/r', '--profile', 'web'];
+  const base = ['--release', '/r', '--profile', 'heluo-desktop'];
   assert.equal(parseArgs(base).pnpmFromHost, false);
   assert.equal(parseArgs([...base, '--pnpm-from-host']).pnpmFromHost, true);
   assert.throws(() => parseArgs([...base, '--pnpm-from-host=true']), (error) => error.code === 'BAD_ARGUMENT' && /未知参数/u.test(error.message));
@@ -646,7 +679,7 @@ test('parseArgs：--pnpm-from-host 是布尔开关，缺省关闭，不带值', 
 });
 
 test('parseArgs：--reinstall-on-store-mismatch 是布尔开关，缺省关闭，不带值', () => {
-  const base = ['--release', '/r', '--profile', 'web'];
+  const base = ['--release', '/r', '--profile', 'heluo-desktop'];
   assert.equal(parseArgs(base).reinstallOnStoreMismatch, false);
   assert.equal(parseArgs([...base, '--reinstall-on-store-mismatch']).reinstallOnStoreMismatch, true);
   assert.throws(() => parseArgs([...base, '--reinstall-on-store-mismatch=true']), (error) => error.code === 'BAD_ARGUMENT' && /未知参数/u.test(error.message));
@@ -883,7 +916,7 @@ test('--reinstall-on-store-mismatch 演练：写明修复已获准，不执行�
 });
 
 test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能力清单只列真实存在的参数', () => {
-  const base = ['--release', '/r', '--profile', 'web'];
+  const base = ['--release', '/r', '--profile', 'heluo-desktop'];
   assert.equal(parseArgs(base).pnpmStore, undefined);
   assert.equal(parseArgs([...base, '--pnpm-store', '/store/v10']).pnpmStore, '/store/v10');
   assert.throws(() => parseArgs([...base, '--pnpm-store', 'store/v10']), (error) => error.code === 'BAD_ARGUMENT' && /绝对目录/.test(error.message));
@@ -1030,7 +1063,7 @@ test('包操作失败时结论带出 pnpm 的错误码：错误码在输出前�
     ? { code: 1, stdout: '', stderr: 'Error: ERR_PNPM_FETCH_404\n  help: request failed with status 404\n' }
     : inner.exec(bin, args, options));
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', writeDsh(root), '--pnpm-from-host', '--json'],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', writeDsh(root), '--pnpm-from-host', '--json'],
     env: { DSH_HOME: join(home, '.dsh') },
     home,
     exec: refused,
@@ -1045,7 +1078,7 @@ const CRASH = [
   '\tif (name === "" || name.includes("/")) throw new Error(`dsh: invalid profile name ${JSON.stringify(name)}`);',
   '\t                                                                                                                                ^',
   '',
-  'Error: dsh: invalid profile name "/profiles/web/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs"',
+  'Error: dsh: invalid profile name "/profiles/heluo-desktop/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs"',
   '    at resolveProfileDir (file:///apps/Resources/dsh/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:547:130)',
   '    at loadProfile (file:///apps/Resources/dsh/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:1066:14)',
   '    at async Module.runCli (file:///apps/Resources/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js:253:5)',
@@ -1055,7 +1088,7 @@ const CRASH = [
 
 test('reasonTail：子进程因异常退出时带回真正的报错行，而不是占满末尾的调用栈', () => {
   const reason = reasonTail({ stdout: '', stderr: `${CRASH}\n` });
-  assert.ok(reason.includes('Error: dsh: invalid profile name "/profiles/web/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs"'), reason);
+  assert.ok(reason.includes('Error: dsh: invalid profile name "/profiles/heluo-desktop/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs"'), reason);
   assert.equal(reason.includes('at resolveProfileDir'), false, '调用栈只说明代码位置，不是原因');
   assert.equal(reason.includes('at async Module.runCli'), false);
   assert.equal(reason.includes('index.js:547\n'), false, '源码位置与插入符同样不算');
@@ -1084,14 +1117,14 @@ test('失败的结论带上走到失败为止的回显（progress），供桌面
     const result = await inner.exec(bin, args, options);
     return args[0] === 'plugin' ? { ...result, code: 1, stdout: '', stderr: CRASH } : result;
   };
-  const base = ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath, '--pnpm-from-host'];
+  const base = ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host'];
 
   const structured = await runInit({ argv: [...base, '--json'], env: { DSH_HOME: join(home, '.dsh'), PATH: writeBarePath(root) }, home, exec });
   assert.equal(structured.result.error.code, 'INSTALL_FAILED');
   // With --json nothing is printed as echo, before or now: what the run printed travels beside the verdict.
   assert.deepEqual(structured.lines, []);
   assert.ok(structured.progress[0] === '企业插件初始化');
-  assert.ok(structured.progress.includes(`命令：dsh plugin --profile desktop add ${release.tarballPath}`), '回显停在失败的那条命令上');
+  assert.ok(structured.progress.includes(`命令：dsh plugin --profile heluo-desktop add ${release.tarballPath}`), '回显停在失败的那条命令上');
   assert.equal(structured.progress.some((line) => line.startsWith('核验：')), false, '失败之后的步骤没有回显');
   // The verdict itself now names the error line of the crash.
   assert.match(structured.result.error.message, /Error: dsh: invalid profile name/u);
@@ -1120,7 +1153,7 @@ test('runInit 同版本幂等：只跑 dump-config，不调用 add', async (t) =
   const { exec, calls } = fakeExec({ profileDir });
 
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env: { DSH_HOME: join(home, '.dsh') },
     home,
     exec,
@@ -1146,7 +1179,7 @@ test('runInit 装完但留不下制品证据：结论降级为无法确认，不
   mkdirSync(join(profileDir, '.heluo-enterprise-install.json'), { recursive: true });
 
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec: fakeExec({ profileDir }).exec,
@@ -1168,7 +1201,7 @@ test('runInit 同版本且已安装内容与交付一致：安装时刻证据对
   const env = { DSH_HOME: join(home, '.dsh'), PATH: writePnpm(root) };
 
   const installed = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec: fakeExec({ profileDir }).exec,
@@ -1179,7 +1212,7 @@ test('runInit 同版本且已安装内容与交付一致：安装时刻证据对
 
   const { exec, calls } = fakeExec({ profileDir });
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec,
@@ -1201,7 +1234,7 @@ test('runInit 同路径被换成新内容、版本不变、已安装仍是旧包
   const env = { DSH_HOME: join(home, '.dsh'), PATH: writePnpm(root) };
 
   const installed = await runInit({
-    argv: ['--release', original.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', original.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec: fakeExec({ profileDir }).exec,
@@ -1216,7 +1249,7 @@ test('runInit 同路径被换成新内容、版本不变、已安装仍是旧包
   const { exec, calls } = fakeExec({ profileDir });
 
   const outcome = await runInit({
-    argv: ['--release', replaced.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', replaced.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec,
@@ -1241,7 +1274,7 @@ test('runInit 没有安装时刻证据：file: 路径内容与交付一致也只
   const { exec, calls } = fakeExec({ profileDir });
 
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env: { DSH_HOME: join(home, '.dsh') },
     home,
     exec,
@@ -1264,7 +1297,7 @@ test('runInit 安装后已安装文件被改动：报无法确认而不是 confi
   const env = { DSH_HOME: join(home, '.dsh'), PATH: writePnpm(root) };
 
   const installed = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec: fakeExec({ profileDir }).exec,
@@ -1275,7 +1308,7 @@ test('runInit 安装后已安装文件被改动：报无法确认而不是 confi
   writeFileSync(installedManifest, JSON.stringify({ name: ENTRY_PACKAGE, version: '0.1.0', tampered: true }));
   const { exec } = fakeExec({ profileDir });
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec,
@@ -1295,7 +1328,7 @@ test('runInit 同版本但安装时刻记录的是另一份制品：拒绝并提
   const env = { DSH_HOME: join(home, '.dsh'), PATH: writePnpm(root) };
 
   const installed = await runInit({
-    argv: ['--release', other.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', other.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec: fakeExec({ profileDir }).exec,
@@ -1306,7 +1339,7 @@ test('runInit 同版本但安装时刻记录的是另一份制品：拒绝并提
   const before = readFileSync(manifestPath, 'utf8');
   const { exec, calls } = fakeExec({ profileDir });
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec,
@@ -1320,30 +1353,24 @@ test('runInit 同版本但安装时刻记录的是另一份制品：拒绝并提
   assert.equal(readFileSync(manifestPath, 'utf8'), before);
 });
 
-test('runInit 显式 desktop：宿主拒绝命令行核验时在写入前拒绝', async (t) => {
+test('runInit 拒绝官方 desktop 目标：不探测、不写入，Electron 管理的 profile 字节不变', async (t) => {
   const root = tempRoot(t);
   const release = writeRelease(root);
-  const { home, profileDir, manifestPath } = writeProfile(root, {
+  const { home, manifestPath } = writeProfile(root, {
+    profile: 'desktop',
     installedVersion: '0.0.9',
     dependencies: { [ENTRY_PACKAGE]: 'file:/old/forge-enterprise-0.0.9.tgz' },
     bundles: [ENTRY_PACKAGE],
   });
   const before = readFileSync(manifestPath, 'utf8');
-  const dshPath = writeDsh(root);
-  const { exec, calls } = fakeExec({ profileDir, dumpConfigCode: 1 });
-
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', writeDsh(root)],
     env: { DSH_HOME: join(home, '.dsh'), PATH: writePnpm(root) },
     home,
-    exec,
+    exec: async () => assert.fail('官方 desktop 目标被拒绝后不得调用宿主'),
   });
-
   assert.equal(outcome.code, 1);
-  assert.equal(outcome.result.error.code, 'DESKTOP_PROFILE_UNSUPPORTED');
-  assert.equal(calls.length, 1, '只做一次探测，不得执行 plugin remove/add');
-  assert.deepEqual(calls[0].args, ['--profile', 'desktop', '--dump-config']);
-  assert.ok(calls.every((call) => call.args[0] !== 'plugin'), '不可核验时既不能先装也不能先卸');
+  assert.equal(outcome.result.error.code, 'PROFILE_INVALID');
   assert.equal(readFileSync(manifestPath, 'utf8'), before);
 });
 
@@ -1360,7 +1387,7 @@ test('runInit 异版本：先卸载旧版本再安装本次交付', async (t) =>
   const { exec, calls } = fakeExec({ profileDir });
 
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec,
@@ -1371,9 +1398,9 @@ test('runInit 异版本：先卸载旧版本再安装本次交付', async (t) =>
   assert.equal(outcome.result.previousVersion, '0.0.9');
   assert.ok(outcome.lines.some((line) => line.includes('与交付版本 0.1.0 不同，先卸载再安装')));
   assert.ok(outcome.lines.some((line) => line.includes('旧版本 0.0.9 已移除')));
-  assert.deepEqual(calls.map((call) => call.args[0]), ['--profile', 'plugin', 'plugin', '--profile']);
-  assert.deepEqual(calls[1].args, ['plugin', '--profile', 'desktop', 'remove', ENTRY_PACKAGE], '先卸载旧版本');
-  assert.deepEqual(calls[2].args.slice(0, 4), ['plugin', '--profile', 'desktop', 'add'], '再安装本次交付');
+  assert.deepEqual(calls.map((call) => call.args[0]), ['plugin', 'plugin', '--profile']);
+  assert.deepEqual(calls[0].args, ['plugin', '--profile', 'heluo-desktop', 'remove', ENTRY_PACKAGE], '先卸载旧版本');
+  assert.deepEqual(calls[1].args.slice(0, 4), ['plugin', '--profile', 'heluo-desktop', 'add'], '再安装本次交付');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.dependencies[ENTRY_PACKAGE], `file:${release.tarballPath}`);
   assert.ok(manifest.dsh.profile.bundles.includes(ENTRY_PACKAGE));
@@ -1394,7 +1421,7 @@ test('runInit 卸载旧版本失败：停止且不执行安装，profile 原样'
   const { exec, calls } = fakeExec({ profileDir, removeCode: 7 });
 
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec,
@@ -1405,7 +1432,7 @@ test('runInit 卸载旧版本失败：停止且不执行安装，profile 原样'
   assert.match(outcome.result.error.message, /退出码 7/u);
   assert.match(outcome.result.error.next, /本次未执行安装/u);
   assert.equal(calls.some((call) => call.args[3] === 'add'), false, '卸载失败后不得继续安装');
-  assert.deepEqual(calls.at(-1).args, ['plugin', '--profile', 'desktop', 'remove', ENTRY_PACKAGE]);
+  assert.deepEqual(calls.at(-1).args, ['plugin', '--profile', 'heluo-desktop', 'remove', ENTRY_PACKAGE]);
   assert.equal(readFileSync(manifestPath, 'utf8'), before, '卸载失败不得留下半程改动');
 });
 
@@ -1421,7 +1448,7 @@ test('runInit --dry-run 对异版本只打印卸载与安装计划，零 exec', 
   const before = readFileSync(manifestPath, 'utf8');
 
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath, '--dry-run'],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--dry-run'],
     env: { DSH_HOME: join(home, '.dsh') },
     home,
     exec: async () => assert.fail('dry-run 不得调用 exec'),
@@ -1443,7 +1470,7 @@ test('runInit dependencies 有包但读不出版本：停止且零写入', async
   const dshPath = writeDsh(root);
   const unknownExec = fakeExec({ profileDir: unknown.profileDir });
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env: { DSH_HOME: join(unknown.home, '.dsh') },
     home: unknown.home,
     exec: unknownExec.exec,
@@ -1462,20 +1489,20 @@ test('runInit 摘要口径、缺 dsh、安装失败、核验失败各自分类�
   const env = { DSH_HOME: join(home, '.dsh'), PATH: '' };
 
   const mismatch = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--sha256', HEX('d')],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--sha256', HEX('d')],
     env,
     home,
     exec: async () => assert.fail('不应调用 exec'),
   });
   assert.equal(mismatch.result.error.code, 'DIGEST_MISMATCH');
 
-  const noDsh = await runInit({ argv: ['--release', release.dir, '--profile', 'desktop'], env, home, exec: async () => assert.fail('不应调用 exec') });
+  const noDsh = await runInit({ argv: ['--release', release.dir, '--profile', 'heluo-desktop'], env, home, exec: async () => assert.fail('不应调用 exec') });
   assert.equal(noDsh.result.error.code, 'DSH_MISSING');
 
   const dshPath = writeDsh(root);
   const installFail = fakeExec({ profileDir, installCode: 1 });
   const c1 = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env: { ...env, PATH: writePnpm(root) },
     home,
     exec: installFail.exec,
@@ -1486,7 +1513,7 @@ test('runInit 摘要口径、缺 dsh、安装失败、核验失败各自分类�
 
   const probeOnly = fakeExec({ profileDir });
   const noPnpm = await runInit({
-    argv: ['--release', release.dir, '--profile', 'desktop', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath],
     env,
     home,
     exec: probeOnly.exec,
@@ -1502,7 +1529,7 @@ test('runInit 摘要口径、缺 dsh、安装失败、核验失败各自分类�
   const dshPath2 = writeDsh(root2);
   const verifyFail = fakeExec({ profileDir: second.profileDir, dumpConfig: { includeEntry: false } });
   const c2 = await runInit({
-    argv: ['--release', release2.dir, '--profile', 'desktop', '--dsh', dshPath2],
+    argv: ['--release', release2.dir, '--profile', 'heluo-desktop', '--dsh', dshPath2],
     env: { DSH_HOME: join(second.home, '.dsh'), PATH: writePnpm(root2) },
     home: second.home,
     exec: verifyFail.exec,
@@ -1513,11 +1540,11 @@ test('runInit 摘要口径、缺 dsh、安装失败、核验失败各自分类�
 test('runInit --dry-run 零 exec 并回显命令与核验点', async (t) => {
   const root = tempRoot(t);
   const release = writeRelease(root);
-  const { home } = writeProfile(root, { profile: 'web' });
+  const { home } = writeProfile(root, { profile: 'heluo-desktop' });
   const dshPath = writeDsh(root);
 
   const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'web', '--dry-run', '--dsh', dshPath],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dry-run', '--dsh', dshPath],
     env: { DSH_HOME: join(home, '.dsh') },
     home,
     exec: async () => assert.fail('dry-run 不应调用 exec'),
@@ -1526,8 +1553,8 @@ test('runInit --dry-run 零 exec 并回显命令与核验点', async (t) => {
   assert.equal(outcome.code, 0);
   assert.equal(outcome.result.status, 'dry-run');
   assert.equal(outcome.result.mounted, 'unknown');
-  assert.deepEqual(outcome.result.command, ['plugin', '--profile', 'web', 'add', release.tarballPath]);
-  assert.ok(outcome.lines.some((line) => line.startsWith('命令：dsh plugin --profile web add ')));
+  assert.deepEqual(outcome.result.command, ['plugin', '--profile', 'heluo-desktop', 'add', release.tarballPath]);
+  assert.ok(outcome.lines.some((line) => line.startsWith('命令：dsh plugin --profile heluo-desktop add ')));
   assert.equal(outcome.lines.filter((line) => line.startsWith('核验点：')).length, 3);
   assert.ok(outcome.lines.some((line) => line.includes('未写入 profile')));
 });
@@ -1701,7 +1728,7 @@ test('scriptExec：密钥预置经调用方的执行器运行插件 CLI（args[0
       (error) => error.code === 'BAD_ARGUMENT' && /scriptExec/u.test(error.message),
     );
   }
-  const refused = await runInit({ argv: ['--release', release.dir, '--profile', 'web'], scriptExec: 42, env: {}, home: join(root, 'home') });
+  const refused = await runInit({ argv: ['--release', release.dir, '--profile', 'heluo-desktop'], scriptExec: 42, env: {}, home: join(root, 'home') });
   assert.equal(refused.code, 1);
   assert.equal(refused.result.error.code, 'BAD_ARGUMENT');
   assert.match(refused.result.error.message, /scriptExec/u);
@@ -2050,80 +2077,6 @@ test('既有存储不可用时用空目录诊断区分 IAM_SECRET_STORE_UNHEALTH
   assert.equal(seen[1].env.HELUO_FORGE_STORE_DIRECTORY.startsWith(tmpdir()), true, '诊断使用系统临时目录');
 });
 
-test('parseArgs 接受自定义 profile 名（如 uat），拒绝越界名与保留字', () => {
-  for (const name of ['uat', 'uat-2', 'qa1', 'sdk', 'web', 'auto']) {
-    assert.equal(parseArgs(['--release', '/tmp/release', '--profile', name]).profile, name);
-  }
-  for (const name of ['../evil', 'Uat', 'a/b', '-x', 'auto!']) {
-    assert.throws(
-      () => parseArgs(['--release', '/tmp/release', '--profile', name]),
-      (error) => {
-        assert.equal(error instanceof InitError, true);
-        assert.equal(error.code, 'PROFILE_INVALID', `${JSON.stringify(name)} 期望 PROFILE_INVALID，实际 ${error.code}`);
-        return true;
-      },
-    );
-  }
-});
-
-test('runInit --profile uat 从 web 模板创建自定义 profile 后安装并给出启动命令', async (t) => {
-  const root = tempRoot(t);
-  const { dir, tarballPath } = writeRelease(root);
-  const bin = join(root, 'bin');
-  mkdirSync(bin, { recursive: true });
-  const dshPath = join(bin, 'dsh');
-  writeFileSync(dshPath, '#!/bin/sh\nexit 0\n');
-  chmodSync(dshPath, 0o755);
-  const dshHome = join(root, 'dsh');
-  const profileDir = join(dshHome, 'profiles', 'uat');
-  const calls = [];
-  const exec = async (command, args) => {
-    calls.push({ command, args });
-    if (args[0] === 'plugin') {
-      const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
-      manifest.dependencies = { ...(manifest.dependencies ?? {}), [ENTRY_PACKAGE]: `file:${args[4]}` };
-      manifest.dsh = { profile: { bundles: ['@deepseek-ai/dsh-web-app', ENTRY_PACKAGE] } };
-      writeFileSync(join(profileDir, 'package.json'), JSON.stringify(manifest));
-      const installed = join(profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'));
-      mkdirSync(installed, { recursive: true });
-      writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: ENTRY_PACKAGE, version: '0.1.0' }));
-      return { code: 0, stdout: 'added', stderr: '' };
-    }
-    if (!existsSync(join(profileDir, 'package.json'))) {
-      mkdirSync(profileDir, { recursive: true });
-      writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
-        name: 'dsh-profile-uat',
-        private: true,
-        dsh: { profile: { bundles: ['@deepseek-ai/dsh-web-app'] } },
-        dependencies: {},
-      }));
-    }
-    return {
-      code: 0,
-      stdout: existsSync(join(profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/')))
-        ? JSON.stringify({ plugins: [{ name: ENTRY_PACKAGE }] })
-        : '{}',
-      stderr: '',
-    };
-  };
-  const outcome = await runInit({
-    argv: ['--release', dir, '--profile', 'uat', '--dsh', dshPath],
-    env: { PATH: writePnpm(root), DSH_HOME: dshHome },
-    home: join(root, 'home'),
-    exec,
-  });
-  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
-  assert.equal(outcome.result.profile, 'uat');
-  assert.equal(outcome.result.verified.dumpConfig, true);
-  assert.ok(
-    calls.some((call) => call.args.join(' ') === '--profile uat --from-default-profile web --dump-config'),
-    '自定义 profile 必须由宿主从 shipped web 模板创建，而不是复用 web',
-  );
-  assert.ok(calls.some((call) => call.args.join(' ') === `plugin --profile uat add ${tarballPath}`));
-  assert.match(outcome.lines.join('\n'), /dsh --profile uat/, '启动提示要给出自定义 profile 的启动命令');
-  assert.doesNotMatch(outcome.lines.join('\n'), /终端运行 dsh web（/, '自定义 profile 不能提示 dsh web');
-});
-
 test('readPrivateRelease distinguishes Nacos and IAM declarations and retains legacy IAM binding', t => {
   const keys = ['nacos.serverUrl', 'nacos.namespaceId', 'nacos.username', 'nacos.password'];
   for (const withNacos of [false, true]) {
@@ -2213,7 +2166,7 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   const eng = writeEngineering(root, { version: '0.1.30' });
   const home = join(root, 'home');
   const dshHome = join(home, '.dsh');
-  const profileDir = join(dshHome, 'profiles', 'web');
+  const profileDir = join(dshHome, 'profiles', 'heluo-desktop');
   mkdirSync(profileDir, { recursive: true });
   writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: [] } } }));
 
@@ -2272,7 +2225,7 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   };
 
   const dry = await runInit({
-    argv: ['--release', rel.dir, '--engineering', eng.dir, '--profile', 'web', '--dsh', dshBin, '--pnpm-from-host', '--dry-run', '--json'],
+    argv: ['--release', rel.dir, '--engineering', eng.dir, '--profile', 'heluo-desktop', '--dsh', dshBin, '--pnpm-from-host', '--dry-run', '--json'],
     env: { DSH_HOME: dshHome },
     home,
   });
@@ -2282,7 +2235,7 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   assert.equal(calls.length, 0);
 
   const first = await runInit({
-    argv: ['--release', rel.dir, '--engineering', eng.dir, '--profile', 'web', '--dsh', dshBin, '--pnpm-from-host', '--json'],
+    argv: ['--release', rel.dir, '--engineering', eng.dir, '--profile', 'heluo-desktop', '--dsh', dshBin, '--pnpm-from-host', '--json'],
     env: { DSH_HOME: dshHome },
     home,
     exec,
@@ -2297,7 +2250,7 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
 
   calls.length = 0;
   const second = await runInit({
-    argv: ['--release', rel.dir, '--engineering', eng.dir, '--profile', 'web', '--dsh', dshBin, '--pnpm-from-host', '--json'],
+    argv: ['--release', rel.dir, '--engineering', eng.dir, '--profile', 'heluo-desktop', '--dsh', dshBin, '--pnpm-from-host', '--json'],
     env: { DSH_HOME: dshHome },
     home,
     exec,
@@ -2398,7 +2351,7 @@ function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   ].join('\n');
 }
 
-function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {} } = {}) {
+function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {} } = {}) {
   const root = tempRoot(t);
   const profile = writeProfile(root, { profile: profileName, ...manifestOptions });
   if (scriptExec !== undefined) {
@@ -2423,7 +2376,7 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
   const npmCalls = [];
   const npmLatest = {};
   const cliRecordsAtWrite = [];
-  const cliRecords = [join(registry, `${profileName === 'heluo-desktop' ? 'desktop' : profileName}.json`), join(profile.profileDir, '.heluo-iam-cli-target.json')];
+  const cliRecords = [join(registry, `desktop.json`), join(profile.profileDir, '.heluo-iam-cli-target.json')];
   const deliveries = new Map();
   const rejectNext = new Set();
   let configured = dump;
@@ -2624,7 +2577,7 @@ test('the standalone installer withdraws CLI registrations only after managed ro
   const originalReceipt = readFileSync(receiptPath, 'utf8');
   const originalArchive = readFileSync(old.tarballPath);
   const seedCliRegistration = () => {
-    const record = JSON.stringify({ schema: 1, session: 'web', profileDir: realpathSync.native(fx.profileDir), node: process.execPath,
+    const record = JSON.stringify({ schema: 1, session: 'desktop', profileDir: realpathSync.native(fx.profileDir), node: process.execPath,
       installId: 'old-registration', installRecordSha256: sha256File(receiptPath) });
     mkdirSync(dirname(fx.cliRecords[0]), { recursive: true });
     for (const file of fx.cliRecords) writeFileSync(file, record);
@@ -2671,7 +2624,24 @@ test('the standalone installer withdraws CLI registrations only after managed ro
   assert.deepEqual(fx.cliRecords.map(existsSync), [false, false]);
 });
 
-test('the unified installer registers the CLI after a successful managed first installation', { skip: process.platform === 'win32' }, async (t) => {
+test('the installer registers no CLI unless the shell hands over the package location', async (t) => {
+  const fx = foundationFixture(t);
+  const assetsRoot = join(fx.root, 'employee-assets');
+  fx.useInstaller(await copyEmployeeInstaller(assetsRoot));
+  const release = writeFoundationRelease(assetsRoot, { cliEntry: '// synthetic IAM entry\n', directory: 'enterprise-plugin' });
+  const outcome = await fx.run(release);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.equal(outcome.result.cli, undefined, 'the retired launcher route no longer registers anything implicitly');
+  assert.deepEqual(fx.cliRecords.map(existsSync), [false, false]);
+  // A handover for the retired Web session is not a desktop registration either.
+  fx.useInstaller((input) => runInit({ ...input, cli: { assetsRoot, node: process.execPath, session: 'web' } }));
+  const refused = await fx.run(release);
+  assert.equal(refused.code, 0, JSON.stringify(refused.result));
+  assert.equal(refused.result.cli, undefined);
+  assert.deepEqual(fx.cliRecords.map(existsSync), [false, false]);
+});
+
+test('the installer registers the desktop CLI after a successful managed first installation', { skip: process.platform === 'win32' }, async (t) => {
   const fx = foundationFixture(t);
   const assetsRoot = join(fx.root, 'employee-assets');
   fx.useInstaller(await copyEmployeeInstaller(assetsRoot));
@@ -2690,11 +2660,13 @@ test('the unified installer registers the CLI after a successful managed first i
       binaries: [{ target, file: launcherFile, sha256: sha256File(launcher) }],
     } }));
   writeFileSync(sumsPath, `${readFileSync(sumsPath, 'utf8')}${sha256File(manifestPath)}  employee-manifest.json\n${sha256File(launcher)}  ${launcherFile}\n`);
+  // The shell hands over the package location and its own Node; nothing else enables registration.
+  fx.useInstaller((input) => runInit({ ...input, cli: { assetsRoot, node: process.execPath, session: 'desktop' } }));
   const outcome = await fx.run(release);
   assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
   assert.deepEqual(fx.cliRecordsAtWrite, [[false, false]], 'no registration yet at the package write');
   assert.equal(outcome.result.cli?.status, 'registered');
-  assert.equal(outcome.result.cli.session, 'web');
+  assert.equal(outcome.result.cli.session, 'desktop');
   assert.deepEqual(readFileSync(fx.cliRecords[0]), readFileSync(fx.cliRecords[1]));
   const record = JSON.parse(readFileSync(fx.cliRecords[0], 'utf8'));
   const { dev, ino } = lstatSync(dirname(dirname(fx.profileDir)), { bigint: true });
@@ -2703,12 +2675,13 @@ test('the unified installer registers the CLI after a successful managed first i
   assert.equal(record.installRecordSha256, sha256File(join(fx.profileDir, '.heluo-enterprise-install.json')));
 });
 
-test('a launcher the first run leaves for the shell is registered by the repair as if the installer had done it', { skip: process.platform === 'win32' }, async (t) => {
+test('a CLI registration the first run defers is completed by the repair as if the installer had done it', { skip: process.platform === 'win32' }, async (t) => {
   const fx = foundationFixture(t);
   const assetsRoot = join(fx.root, 'employee-assets');
   await copyEmployeeInstaller(assetsRoot);
   const installer = await import(pathToFileURL(join(assetsRoot, 'installer', 'init-enterprise-plugin.mjs')));
-  fx.useInstaller((input) => installer.runInit({ ...input, deferCli: true }));
+  const cli = { assetsRoot, node: process.execPath, session: 'desktop' };
+  fx.useInstaller((input) => installer.runInit({ ...input, cli, deferCli: true }));
   const cliEntry = '// synthetic IAM entry\n';
   const release = writeFoundationRelease(assetsRoot, { cliEntry, directory: 'enterprise-plugin' });
   const target = `${process.platform}-${process.arch}`;
@@ -2729,7 +2702,7 @@ test('a launcher the first run leaves for the shell is registered by the repair 
   assert.deepEqual(deferred.result.cli, { status: 'deferred' });
   assert.deepEqual(fx.cliRecords.map(existsSync), [false, false], 'the installer itself registered nothing');
   // What the shell does while the workspace starts: the installer's own repair, on the evidence the run left.
-  const registered = await installer.repairCli({ assetsRoot, node: process.execPath, session: 'web', profileDir: fx.profileDir, env: fx.env, home: fx.home });
+  const registered = await installer.repairCli({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home });
   assert.equal(registered.status, 'registered');
   assert.deepEqual(readFileSync(fx.cliRecords[0]), readFileSync(fx.cliRecords[1]));
   const record = JSON.parse(readFileSync(fx.cliRecords[0], 'utf8'));
@@ -2870,8 +2843,9 @@ test('managed desktop Xiaoyuan refuses requests outside verified desktop profile
       exec: () => assert.fail('invalid desktop maintenance inputs must not execute DSH'),
     });
     assert.equal(result.code, 1);
-    assert.equal(result.result.error.code, 'BAD_ARGUMENT');
-    assert.match(result.result.error.message, /小原AI助手随包装配/u);
+    // 非 heluo-desktop 的目标在解析参数时就被拒绝，走不到装配参数的校验。
+    assert.equal(result.result.error.code, profile === 'heluo-desktop' ? 'BAD_ARGUMENT' : 'PROFILE_INVALID');
+    if (profile === 'heluo-desktop') assert.match(result.result.error.message, /小原AI助手随包装配/u);
   }
 });
 
@@ -3219,13 +3193,14 @@ test('system DEB desktop setup provisions its read-only IAM source without chang
   }
 });
 
-test('terminal profile cannot request retention of the system delivery IAM source', async (t) => {
+test('retention of the system delivery IAM source requires the verified desktop archive digest', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
   const source = addFoundationSecret(release);
-  fx.useInstaller((input) => runInit({ ...input, desktopArchiveDigest: 'a'.repeat(64), retainSecretSource: true }));
+  fx.useInstaller((input) => runInit({ ...input, retainSecretSource: true }));
   const outcome = await fx.run(release);
   assert.equal(outcome.result.error?.code, 'BAD_ARGUMENT');
+  assert.match(outcome.result.error.message, /系统安装包/u);
   assert.equal(existsSync(source), true);
   assert.deepEqual(fx.packageCalls, []);
 });
@@ -3739,7 +3714,7 @@ for (const operation of ['first install', 'same version']) {
     assert.deepEqual(existsSync(receipt) ? readFileSync(receipt) : null, previous);
     if (operation === 'same version') assert.equal(fx.packageCalls.length, 1);
     assert.equal(existsSync(secret), true);
-    assert.equal(existsSync(join(dirname(fx.profileDir), '.web.heluo-foundation-lock')), true);
+    assert.equal(existsSync(join(dirname(fx.profileDir), '.heluo-desktop.heluo-foundation-lock')), true);
     assert.equal((await fx.run(release)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
   });
 }
@@ -3752,7 +3727,7 @@ test('foundation recovery: missing credential exit verdict cannot prove successf
   assert.equal(outcome.result.error?.code, 'IAM_CLIENT_SECRET_PROVISION_FAILED');
   assert.deepEqual(outcome.result.rollback, { status: 'unconfirmed', credentials: 'unconfirmed' });
   assert.equal(existsSync(secret), true);
-  assert.equal(existsSync(join(dirname(fx.profileDir), '.web.heluo-foundation-lock')), true);
+  assert.equal(existsSync(join(dirname(fx.profileDir), '.heluo-desktop.heluo-foundation-lock')), true);
 });
 
 for (const operation of ['first install', 'upgrade', 'same version']) {
@@ -3787,7 +3762,7 @@ for (const operation of ['first install', 'upgrade', 'same version']) {
     assert.deepEqual(readFileSync(fx.manifestPath), before);
     assert.deepEqual(existsSync(receipt) ? readFileSync(receipt) : null, previous);
     assert.equal(existsSync(secret), true);
-    assert.equal(existsSync(join(dirname(fx.profileDir), '.web.heluo-foundation-lock')), false);
+    assert.equal(existsSync(join(dirname(fx.profileDir), '.heluo-desktop.heluo-foundation-lock')), false);
 
     discoveryDown = false;
     const retry = await run();
@@ -4002,7 +3977,7 @@ test('foundation recovery: changing an unchanged-plan base tree cannot report re
   assert.equal(refusal.result.error?.code, 'FOUNDATION_RECEIPT_UNVERIFIED');
   assert.deepEqual(readFileSync(fx.manifestPath), before, 'selection and dependency restoration alone do not prove the tree');
   assert.deepEqual(refusal.result.rollback, { status: 'unconfirmed' });
-  assert.equal(existsSync(join(dirname(fx.profileDir), '.web.heluo-foundation-lock')), true);
+  assert.equal(existsSync(join(dirname(fx.profileDir), '.heluo-desktop.heluo-foundation-lock')), true);
 });
 
 test('foundation install source: a new write must record the current delivery, not another file with identical bytes', async (t) => {
@@ -4046,17 +4021,17 @@ test('workspace gate requires both native start rows to await the enterprise bas
   assert.throws(() => verifyFoundationDump(dump.replace('dsh-host-webserver', 'other-module'), options), { code: 'VERIFY_FAILED' });
 });
 
-test('foundation v1 never replaces an existing custom profile directory without a manifest', async (t) => {
+test('foundation v1 never replaces an existing heluo-desktop directory without a manifest', async (t) => {
   const root = tempRoot(t);
   const release = writeFoundationRelease(root);
   const dshHome = join(root, 'dsh-home');
-  const target = join(dshHome, 'profiles', 'company');
+  const target = join(dshHome, 'profiles', 'heluo-desktop');
   mkdirSync(target, { recursive: true });
   const userNote = join(target, 'keep.txt');
   writeFileSync(userNote, 'employee-owned');
   const calls = [];
   const result = await runInit({
-    argv: ['--release', release.dir, '--profile', 'company', '--dsh', writeDsh(root), '--pnpm-from-host'],
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', writeDsh(root), '--pnpm-from-host'],
     env: { DSH_HOME: dshHome },
     exec: async (_bin, args) => {
       calls.push(args);
@@ -4064,15 +4039,18 @@ test('foundation v1 never replaces an existing custom profile directory without 
     },
   });
   assert.equal(result.result.error?.code, 'PROFILE_INVALID');
+  assert.match(result.result.error.message, /缺少 package\.json/u);
+  // 只核对宿主；既不从 web 模板重建，也不删除或改写目录里的内容。
   assert.deepEqual(calls, [['--version']]);
   assert.equal(readFileSync(userNote, 'utf8'), 'employee-owned');
-  assert.equal(existsSync(join(dshHome, 'profiles', '.company.heluo-foundation-lock')), false);
+  assert.equal(existsSync(join(target, 'package.json')), false);
+  assert.equal(existsSync(join(dshHome, 'profiles', '.heluo-desktop.heluo-foundation-lock')), false);
 });
 
 test('foundation v1 refuses concurrent maintenance and direct private members before changes', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
-  const lock = join(dirname(fx.profileDir), '.web.heluo-foundation-lock');
+  const lock = join(dirname(fx.profileDir), '.heluo-desktop.heluo-foundation-lock');
   mkdirSync(lock);
   assert.equal((await fx.run(release)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
   assert.equal(existsSync(lock), true, 'do not release a lock owned by another process');
@@ -4299,12 +4277,14 @@ test('desktop maintenance moves a retained Foundation reference when adding Engi
 
 test('desktop rollback preparation is reserved for stopped heluo-desktop maintenance', () => {
   assert.throws(() => parseArgs(['--prepare-desktop-rollback', '--profile', 'heluo-desktop']), { code: 'BAD_ARGUMENT' });
-  assert.throws(() => parseArgs(['--prepare-desktop-rollback', '--profile', 'web', '--maintenance']), { code: 'BAD_ARGUMENT' });
+  const accepted = parseArgs(['--prepare-desktop-rollback', '--profile', 'heluo-desktop', '--maintenance']);
+  assert.equal(accepted.prepareDesktopRollback, true);
+  assert.equal(accepted.maintenance, true);
   assert.throws(() => parseArgs(['--prepare-desktop-rollback', '--profile', 'heluo-desktop', '--maintenance', '--release', '/other']), { code: 'BAD_ARGUMENT' });
 });
 
 test('foundation suite: preserve-engineering-state is a reported boolean capability', () => {
-  const input = ['--release', '/bundle', '--profile', 'web', '--engineering', '/suite'];
+  const input = ['--release', '/bundle', '--profile', 'heluo-desktop', '--engineering', '/suite'];
   assert.equal(parseArgs([...input, '--preserve-engineering-state']).preserveEngineeringState, true);
   assert.equal(parseArgs(input).preserveEngineeringState, false);
   assert.throws(() => parseArgs([...input, '--preserve-engineering-state=false']), { code: 'BAD_ARGUMENT' });
@@ -4537,7 +4517,7 @@ test('toolchain: dry-run reports the command without touching the profile', asyn
   assert.equal(dry.result.status, 'dry-run');
   assert.equal(dry.result.toolchain.status, 'dry-run');
   assert.deepEqual(dry.result.toolchain.command, [
-    'plugin', '--profile', 'web', 'add',
+    'plugin', '--profile', 'heluo-desktop', 'add',
     '--allow-build=@cli-tools/iam', '--allow-build=@cli-tools/dop', '--allow-build=@cli-tools/gh',
     '@cli-tools/iam', '@cli-tools/dop', '@cli-tools/gh',
   ]);
@@ -4623,7 +4603,7 @@ test('toolchain: PATH 上的 npm 全局安装落后时原地更新，不另装 p
 test('foundation lock reclaims stale crashed owner but preserves unconfirmed recovery lock', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
-  const lock = join(dirname(fx.profileDir), '.web.heluo-foundation-lock');
+  const lock = join(dirname(fx.profileDir), '.heluo-desktop.heluo-foundation-lock');
   mkdirSync(lock);
   writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: 99999999, startedAt: new Date().toISOString() }));
   const reclaimed = await fx.run(release);
@@ -4638,7 +4618,7 @@ test('foundation lock reclaims stale crashed owner but preserves unconfirmed rec
   addFoundationSecret(failingRelease);
   const failed = await failingFx.run(failingRelease);
   assert.equal(failed.result.error?.code, 'IAM_CLIENT_SECRET_PROVISION_FAILED');
-  const retainedLock = join(dirname(failingFx.profileDir), '.web.heluo-foundation-lock');
+  const retainedLock = join(dirname(failingFx.profileDir), '.heluo-desktop.heluo-foundation-lock');
   assert.equal(existsSync(join(retainedLock, 'recovery.json')), true);
   assert.equal(existsSync(join(retainedLock, 'owner.json')), false);
   assert.equal((await failingFx.run(failingRelease)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
@@ -4695,7 +4675,7 @@ test('IAM_CLI_REGISTRATION_BUSY: 形态没有 CLI 登记时首启继续、登记
   const refused = await registered.run(release2);
   assert.equal(refused.code, 1);
   assert.equal(refused.result.error.code, 'IAM_CLI_REGISTRATION_BUSY');
-  assert.equal(refused.result.error.message, '选定形态正在安装或撤销 CLI 登记。');
+  assert.equal(refused.result.error.message, '桌面会话正在安装或撤销 CLI 登记。');
   assert.equal(registered.packageCalls.length, 0, '未改动插件');
   assert.match(refused.progress.join('\n'), /命令行登记锁 \.desktop\.lock（held，属主进程 \d+/u);
 });
@@ -4817,7 +4797,7 @@ test('verifyInstalledFoundation 并行执行宿主版本与有效配置检查，
   const seen = [];
   let dumpSettled = false;
   const pending = verifyInstalledFoundation({
-    profile: 'web',
+    profile: 'heluo-desktop',
     dsh: writeDsh(fx.root),
     env: fx.env,
     exec: async (_bin, args) => {
@@ -4854,7 +4834,7 @@ test('verifyInstalledFoundation 并行执行宿主版本与有效配置检查，
 test('foundation lock reclaims released leftover, same-process orphan owner, and stale empty lock', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
-  const lock = join(dirname(fx.profileDir), '.web.heluo-foundation-lock');
+  const lock = join(dirname(fx.profileDir), '.heluo-desktop.heluo-foundation-lock');
 
   // 1. released.json leftover (e.g., Windows transient AV hold on rmdir)
   mkdirSync(lock, { recursive: true });
@@ -4898,7 +4878,7 @@ test('foundation lock reports FOUNDATION_LOCK_FAILED instead of FOUNDATION_TRANS
 test('foundation lock preserves released.json marker if directory removal fails during reclaim', async (t) => {
   const fx = foundationFixture(t);
   const release = writeFoundationRelease(fx.root);
-  const lock = join(dirname(fx.profileDir), '.web.heluo-foundation-lock');
+  const lock = join(dirname(fx.profileDir), '.heluo-desktop.heluo-foundation-lock');
   mkdirSync(lock, { recursive: true });
   writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: 99999999, startedAt: new Date().toISOString() }));
   // Simulate an external hold/entry keeping rmdirSync from removing the lock dir.
@@ -4952,11 +4932,12 @@ test('readEmbeddedClientSecret 支持 heluo-client-secret/2 加密信封并在�
   assert.throws(() => readEmbeddedClientSecret(dir), { code: 'SECRET_BUNDLE_DECRYPT_FAILED' });
 });
 
-test('--reinstall-without-rollback rejects non-heluo-desktop or missing --maintenance', async (t) => {
+test('--reinstall-without-rollback requires the desktop profile and --maintenance', async (t) => {
   const fx = foundationFixture(t, { profileName: 'web' });
   const release = writeFoundationRelease(fx.root);
+  // The installer serves the desktop app only: another profile is refused before its options are read.
   const nonDesktop = await fx.run(release, '--maintenance', '--reinstall-without-rollback');
-  assert.equal(nonDesktop.result.error?.code, 'BAD_ARGUMENT');
+  assert.equal(nonDesktop.result.error?.code, 'PROFILE_INVALID');
 
   const desktopFx = foundationFixture(t, { profileName: 'heluo-desktop' });
   const desktopRelease = writeFoundationRelease(desktopFx.root);

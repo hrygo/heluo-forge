@@ -143,22 +143,44 @@ test('取票通道：CLI、node、npx、shell -c 都命中；whoami 与运行期
   assert.equal(judgeTokenInvocation(bash('H=$(which heluo-forge); "$H" auth token')).hit, false);
 });
 
-test('带前置会话选择的 CLI 和 Windows 启动器仍拦截取票并允许身份查询', () => {
+test('Windows 启动器仍拦截取票并允许身份查询', () => {
+  const windowsCli = String.raw`"C:\Program Files\Heluo Forge\HELUO-FORGE.EXE"`;
+  for (const command of [
+    'node bin/heluo-forge.mjs auth token',
+    'heluo-forge.exe auth token',
+    `${windowsCli} auth token`,
+    `& ${windowsCli} auth token --json`,
+  ]) {
+    assert.equal(judgeTokenInvocation(bash(command)).hit, true, command);
+  }
+  for (const command of [
+    `${windowsCli} auth whoami`,
+    `& ${windowsCli} auth whoami --json`,
+    `echo ${windowsCli} auth token --json`,
+    'other-heluo-forge.exe auth token',
+  ]) {
+    assert.equal(judgeTokenInvocation(bash(command)).hit, false, command);
+  }
+});
+
+test('已退役的会话选项仍按取票调用识别：旧入口随存量安装与回退归档存在', () => {
+  // 当前入口对 `--session` 返回 64。存量 Web 安装与应用内回退归档里的旧入口仍接受前置的
+  // `--session web|desktop` 并取到令牌，所以这种写法不能从取票识别里去掉。
   const windowsCli = String.raw`"C:\Program Files\Heluo Forge\HELUO-FORGE.EXE"`;
   for (const command of [
     'heluo-forge --session desktop auth token --json',
     'heluo-forge --session "web" auth token',
     'node bin/heluo-forge.mjs --session desktop auth token',
-    'heluo-forge.exe auth token',
-    `${windowsCli} auth token`,
     `& ${windowsCli} --session desktop auth token --json`,
     String.raw`.\hElUo-FoRgE.ExE --session web auth token`,
+    // 按路径调用旧入口：存量员工包目录里的入口脚本与启动器。
+    'node "/opt/legacy-employee-package/node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs" --session web auth token',
+    '/opt/legacy-employee-package/heluo-forge --session desktop auth token --json',
   ]) {
     assert.equal(judgeTokenInvocation(bash(command)).hit, true, command);
   }
   for (const command of [
     'heluo-forge --session web auth whoami --json',
-    `${windowsCli} auth whoami`,
     `& ${windowsCli} --session desktop auth whoami --json`,
     `echo ${windowsCli} --session desktop auth token --json`,
     'other-heluo-forge.exe --session web auth token',

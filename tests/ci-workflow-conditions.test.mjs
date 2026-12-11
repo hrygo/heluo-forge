@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import test from 'node:test';
 
 const workflow = readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8');
 const macosWorkflow = readFileSync(new URL('../.github/workflows/check-macos.yml', import.meta.url), 'utf8');
-const windowsArmWorkflow = readFileSync(new URL('../.github/workflows/check-windows-arm64.yml', import.meta.url), 'utf8');
 const kylinWorkflow = readFileSync(new URL('../.github/workflows/check-kylin.yml', import.meta.url), 'utf8');
 
 test('ordinary PRs and main pushes do not start the optional Mac workflow', () => {
@@ -137,17 +136,9 @@ test('native conditions keep three required context names and skip same-repo non
   assert.match(aggregate, /run: test "\$CREDENTIALS_RESULT" = success && test "\$IAM_RESULT" = success/u);
 });
 
-test('openKylin and Windows ARM64 accept only manual requests on the selected architecture', () => {
-  for (const definition of [windowsArmWorkflow, kylinWorkflow]) {
-    const events = definition.split('on:\n')[1].split('\npermissions:')[0];
-    assert.deepEqual(events.match(/^  [\w-]+:/gmu), ['  workflow_dispatch:']);
-  }
-  assert.equal(jobsOf(windowsArmWorkflow).size, 1);
-  const windows = jobsOf(windowsArmWorkflow).get('native-win32-arm64');
-  assert.equal(field(windows, 'runs-on'), 'windows-11-arm');
-  assert.match(windows, /run: node scripts\/run-ci-platform\.mjs --suite windows-arm64/u);
-  assert.match(windows, /working-directory: services\/forge-cli-launcher\n\s+env:\n\s+GOARCH: amd64\n\s+CGO_ENABLED: '0'\n\s+run: go test -v \.\/\.\.\./u);
-  assert.match(windows, /run: node --test tests\/iam-cli-registration\.test\.mjs/u);
+test('openKylin accepts only manual requests on the selected architecture', () => {
+  const events = kylinWorkflow.split('on:\n')[1].split('\npermissions:')[0];
+  assert.deepEqual(events.match(/^  [\w-]+:/gmu), ['  workflow_dispatch:']);
   assert.equal(jobsOf(kylinWorkflow).size, 2);
   for (const architecture of ['x64', 'arm64']) {
     const id = `kylin-linux-${architecture}`;
@@ -157,6 +148,20 @@ test('openKylin and Windows ARM64 accept only manual requests on the selected ar
     assert.match(job, new RegExp(`run: node scripts/run-ci-platform.mjs --suite openkylin-${architecture}`, 'u'));
     assert.equal(expressionValue(resolveIf(kylinWorkflow, job), { architecture }), true);
     assert.equal(expressionValue(resolveIf(kylinWorkflow, job), { architecture: 'other' }), false);
+  }
+});
+
+test('Windows ARM64 is unsupported: no workflow is dedicated to it or runs on it', () => {
+  const directory = new URL('../.github/workflows/', import.meta.url);
+  const windowsArm64 = /windows-\S*arm|\bWindows\b[^\n]*\bARM64\b|\bARM64\b[^\n]*\bWindows\b/iu;
+  const definitions = readdirSync(directory).filter((name) => /\.ya?ml$/u.test(name))
+    .map((name) => [name, readFileSync(new URL(name, directory), 'utf8')]);
+  assert.ok(definitions.length > 1);
+  for (const [name, definition] of definitions) {
+    assert.equal(windowsArm64.test(name), false, name);
+    for (const [index, line] of definition.split('\n').entries()) {
+      if (/^\s*runs-on:/u.test(line)) assert.equal(windowsArm64.test(line), false, `${name}:${index + 1}`);
+    }
   }
 });
 

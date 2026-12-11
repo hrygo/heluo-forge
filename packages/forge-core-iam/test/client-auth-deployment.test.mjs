@@ -10,7 +10,7 @@ import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { apply as applyCredentials } from '@heluo/forge-core-credentials-keychain';
 import { apply as applyIam } from '../src/index.mjs';
-import { GRANT_KEY } from '../src/store.mjs';
+import { DESKTOP_GRANT_KEY, GRANT_KEY } from '../src/store.mjs';
 import { authorization, signIn } from './support/client-auth-service.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
 
@@ -32,7 +32,9 @@ async function command(directory, args, input) {
   return { code, stdout, stderr };
 }
 
-async function deployment(t, { method, authMode, useDiscovery = false, wrapSecretSource } = {}) {
+// `desktop` runs the Host in the presentation the desktop shell selects: the
+// product CLI reads that session only, so a test pairing the two needs it.
+async function deployment(t, { method, authMode, useDiscovery = false, wrapSecretSource, desktop = false } = {}) {
   const mock = await startMockOidc({
     clientAuthMethod: method, clientSecret: secret, allowPublicCodeExchange: authMode === 'public', accessTtl: 60,
   });
@@ -97,12 +99,13 @@ async function deployment(t, { method, authMode, useDiscovery = false, wrapSecre
   stopIam = applyIam(context, {
     ...endpoints, clientId: mock.clientId, callbackPort: 0, refreshSkewSeconds: 1,
     ...(authMode === 'confidential' ? { authMode, clientAuthMethod: method, clientSecretRef: ref, allowInsecureClientAuthHttp: true } : {}),
-  });
+  }, desktop ? { env: { HELUO_IAM_DESKTOP: '1' } } : undefined);
+  const grantKey = desktop ? DESKTOP_GRANT_KEY : GRANT_KEY;
   const service = services.get('iam');
   const args = ['client-secret', 'set', '--issuer', mock.issuer, '--client-id', mock.clientId, '--method', method, '--ref', ref];
   return {
     service, mock, events, args, storeDirectory, credentials: services.get('credentials'),
-    readGrant: async () => (await services.get('credentials').readRecord(GRANT_KEY))?.payload,
+    readGrant: async () => (await services.get('credentials').readRecord(grantKey))?.payload,
     setSecret: (input, commandArgs = args) => command(storeDirectory, commandArgs, input),
     auth: (...commandArgs) => command(storeDirectory, ['auth', ...commandArgs]),
     async renew() {
@@ -539,7 +542,7 @@ test('client secret commands diagnose invalid arguments and empty input without 
 
 for (const method of ['client_secret_basic', 'client_secret_post']) {
   test(`the confidential Host uses ${method} with HTTP Discovery and completes scheduled renewal`, async (t) => {
-    const app = await deployment(t, { method, authMode: 'confidential', useDiscovery: true });
+    const app = await deployment(t, { method, authMode: 'confidential', useDiscovery: true, desktop: true });
     await assert.rejects(() => app.service.startSignIn(), { code: 'IAM_CLIENT_AUTH_UNVERIFIED' });
     assert.equal(app.mock.counts.authorize, 0);
     assert.equal(app.mock.counts.token, 0);
@@ -601,7 +604,7 @@ for (const method of ['client_secret_basic', 'client_secret_post']) {
 }
 
 test('reinstalling with --if-unchanged preserves the client secret revision and active session', async (t) => {
-  const app = await deployment(t, { method: 'client_secret_post', authMode: 'confidential', useDiscovery: true });
+  const app = await deployment(t, { method: 'client_secret_post', authMode: 'confidential', useDiscovery: true, desktop: true });
   assert.equal((await app.setSecret(secret, [...app.args, '--if-unchanged'])).code, 0);
   await signIn(app);
   const first = await app.readGrant();
