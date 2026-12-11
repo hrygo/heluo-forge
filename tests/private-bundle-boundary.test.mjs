@@ -11,21 +11,23 @@
  *  - item 14: "outside the checkout" is a path-component question, not a string
  *    prefix question, and it is answered on resolved symlinks so a link back
  *    into the checkout cannot launder an in-repo output path.
- *  - item 15: the direct maker entry must not report success for an artifact the
- *    existing closure verifier already rejects.
+ *  - item 15: the maker must not report success for an artifact the existing
+ *    closure verifier already rejects.
  *
- * Item 10 is asserted here too, at the entry-point boundary: the preview a
- * packager pastes into a ticket must carry keys and verdicts, never the
- * enterprise issuer or endpoint values.
+ * The boundary is asserted twice: on the library, and at the entry the unified
+ * employee build goes through (`buildDelivery` of `scripts/release-delivery.mjs`).
+ * It used to be asserted through the retired second-stage maker CLI.
+ *
+ * Item 10 is asserted here too, at that entry: the plan a reviewer reads must
+ * carry keys and verdicts, never the enterprise issuer or endpoint values.
  *
  * Review findings F1 and F4 (same two files) are covered at the end: the
  * artifact gate must refuse private key material by content and by name across
- * every extension, and the structured output must say whether the discovery
- * check ran instead of leaving "verified" and "skipped" indistinguishable.
+ * every extension. F4's other half -- the receipt says whether the discovery
+ * check ran -- lives with the unified build, which is the only writer of that
+ * receipt now (tests/build-employee-package.test.mjs).
  */
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
-import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -34,6 +36,7 @@ import { fileURLToPath } from 'node:url';
 
 import { validateConfig } from '../packages/forge-core-iam/src/config.mjs';
 import { validateGiteeConfig } from '../packages/forge-plugin-gitee/src/runtime-config.mjs';
+import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import {
   buildConfig,
@@ -46,10 +49,8 @@ import {
 import { assertOutsideDirectory, scanReleaseFiles } from '../scripts/lib/release-support.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const CLI = join(repo, 'scripts', 'make-private-bundle.mjs');
 const PUBLIC_VERSION = '0.1.0';
 const ENTRY = '@heluo/forge-enterprise-bundle';
-
 const ENV = [
   'HELUO_IAM_AUTH_MODE=public',
   'HELUO_IAM_ISSUER=https://iam.corp.example',
@@ -157,6 +158,12 @@ function makerInput(t, { extraFiles = [] } = {}) {
   };
 }
 
+/** The same input in the shape the delivery builder takes (it names the digest differently). */
+function deliveryInput(input, extra = {}) {
+  const { root, expectedSha256, ...rest } = input;
+  return { ...rest, publicSha256: expectedSha256, output: join(root, 'delivery'), ...extra };
+}
+
 // --- item 7: the maker speaks the plugins' real contract --------------------
 
 test('the config the maker writes is accepted by the plugins that load it', () => {
@@ -227,28 +234,20 @@ for (const [label, override, makerPattern, pluginRejects] of [
   });
 }
 
-// --- item 10: the preview echoes verdicts, not enterprise values ----------
+// --- item 10: the plan echoes verdicts, not enterprise values ----------
 
-test('the CLI preview carries keys and the redacted verdict, never a configured value', (t) => {
+test('the plan carries keys and the redacted verdict, never a configured value', (t) => {
   const input = makerInput(t);
-  const run = spawnSync(process.execPath, [
-    CLI,
-    '--public', input.publicPath,
-    '--public-sha256', input.expectedSha256,
-    '--config', input.configPath,
-    '--version', input.version,
-    '--output', join(input.root, 'private'),
-    '--repo-root', join(input.root, 'repo-does-not-exist'),
-    '--skip-discovery-check',
-  ], { encoding: 'utf8' });
-  // Without --confirm the run stops after printing the plan, which is the text
-  // that ends up in tickets and assistant transcripts.
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stderr, /CONFIRM_REQUIRED/u);
-  assert.equal(run.stderr.includes('corp.example'), false, 'the preview must not echo a configured value');
-  assert.match(run.stderr, /"loginReady": true/u);
-  assert.match(run.stderr, /"checked": false/u);
-  assert.equal(run.stdout, '');
+  const { plan } = buildDelivery(deliveryInput(input, { dryRun: true }));
+  const text = JSON.stringify(plan);
+  assert.equal(text.includes('corp.example'), false, 'the plan must not echo a configured value');
+  assert.equal(plan.configValues, 'redacted');
+  assert.equal(plan.loginReady, true);
+  // "Not run" is recorded as such, so it can never read as "verified".
+  assert.deepEqual(plan.discovery, { checked: false, reason: 'not-run' });
+  const output = join(input.root, 'delivery');
+  assert.equal(existsSync(output), false);
+  assert.equal(existsSync(`${output}.zip`), false);
 });
 
 // --- item 14: the boundary is a path question, not a prefix question -------
@@ -302,23 +301,27 @@ test('a sibling directory whose name starts with dots is a legal output', (t) =>
   assert.equal(existsSync(result.tarball), true);
 });
 
-test('the direct maker CLI refuses an in-checkout output with a coded refusal', (t) => {
+/** A checkout the delivery builder can be pointed at: the two modules it copies must exist. */
+function fakeCheckout(parent) {
+  const checkout = join(parent, 'repo');
+  mkdirSync(join(checkout, 'scripts', 'lib'), { recursive: true });
+  for (const file of ['init-enterprise-plugin.mjs', 'lib/cli-registration.mjs']) {
+    writeFileSync(join(checkout, 'scripts', file), readFileSync(join(repo, 'scripts', file)));
+  }
+  return checkout;
+}
+
+test('the delivery builder refuses an output that only a lexical check would call outside', (t) => {
   const input = makerInput(t);
-  const checkout = join(input.root, 'repo');
-  mkdirSync(checkout, { recursive: true });
-  const run = spawnSync(process.execPath, [
-    CLI,
-    '--public', input.publicPath,
-    '--public-sha256', input.expectedSha256,
-    '--config', input.configPath,
-    '--version', input.version,
-    '--output', join(checkout, '..secret'),
-    '--repo-root', checkout,
-    '--skip-discovery-check',
-  ], { encoding: 'utf8' });
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stderr, /OUTPUT_INSIDE_REPO/u);
-  assert.equal(existsSync(join(checkout, '..secret')), false);
+  const checkout = fakeCheckout(input.root);
+  const build = (output) => buildDelivery(deliveryInput(input, { output, toolRoot: checkout, dryRun: true }));
+  expectCode(() => build(join(checkout, '..secret')), 'OUTPUT_INSIDE_REPO');
+  assert.equal(existsSync(join(checkout, '..secret')), false, 'a refused run must not create the output');
+
+  const link = join(input.root, 'link');
+  symlinkSync(checkout, link, 'dir');
+  expectCode(() => build(join(link, 'out')), 'OUTPUT_INSIDE_REPO');
+  assert.equal(existsSync(join(checkout, 'out')), false);
 });
 
 // --- item 15: success is reported only after the artifact verifier agrees ---
@@ -353,35 +356,18 @@ test('the maker refuses a public tarball that fails the artifact closure check',
   assert.equal(existsSync(output), false, 'a refused run must not leave a private artifact');
 });
 
-test('the direct maker CLI refuses a public tarball the verifier rejects', (t) => {
+test('the delivery builder refuses a public tarball the closure verifier rejects', (t) => {
   const root = temp(t);
   const publicPath = join(root, 'public.tgz');
   writeFileSync(publicPath, tarballMissingRecordedAddon());
-  const digest = inspectPublicTarball(publicPath).sha256;
-  const output = join(root, 'private');
-  const args = [
-    CLI,
-    '--public', publicPath,
-    '--public-sha256', digest,
-    '--config', writeConfig(root),
-    '--version', '0.2.0',
-    '--output', output,
-    '--repo-root', join(root, 'repo-does-not-exist'),
-    '--skip-discovery-check',
-  ];
-  // The maker asks for the plan digest before writing, so the refusal has to be
+  const input = { root, publicPath, expectedSha256: inspectPublicTarball(publicPath).sha256, configPath: writeConfig(root), version: '0.2.0' };
+  const output = join(root, 'delivery');
+  // The builder asks for the plan digest before writing, so the refusal has to be
   // reached with a confirmed plan: preview, read the digest, then run for real.
-  const preview = spawnSync(process.execPath, args, { encoding: 'utf8' });
-  assert.equal(preview.status, 1, preview.stdout + preview.stderr);
-  assert.match(preview.stderr, /CONFIRM_REQUIRED/u);
-  const planDigest = /"planDigest": "([0-9a-f]{64})"/u.exec(preview.stderr)?.[1];
-  assert.ok(planDigest !== undefined, preview.stderr);
-  assert.equal(preview.stdout, '');
-
-  const run = spawnSync(process.execPath, [...args, '--confirm', planDigest.slice(0, 16)], { encoding: 'utf8' });
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stderr, /PUBLIC_INCOMPLETE/u);
-  assert.equal(existsSync(output), false);
+  const { digest } = buildDelivery(deliveryInput(input, { dryRun: true }));
+  expectCode(() => buildDelivery(deliveryInput(input, { confirm: digest.slice(0, 16) })), 'PUBLIC_INCOMPLETE');
+  assert.equal(existsSync(output), false, 'a refused run must not leave a package behind');
+  assert.equal(existsSync(`${output}.zip`), false);
 });
 
 test('a successful run reports the verified artifact, not just a digest match', (t) => {
@@ -461,7 +447,7 @@ test('keystores and the credential names that were already refused stay refused'
   }
 });
 
-// The gate scans the tool sources it ships with: a pattern that matches its own
+// The gate also scans the release scripts: a pattern that matches its own
 // definition would fail the public build instead of catching a secret.
 test('the gate does not match the tool sources that define it', () => {
   for (const path of ['scripts/lib/release-support.mjs', 'scripts/lib/sensitive-patterns.mjs']) {
@@ -482,106 +468,4 @@ test('a lone armor header is not key material and does not trip the gate', () =>
 // in this file must not read as a leak themselves.
 test('this file\'s own fixtures stay shippable under the gate it ships', () => {
   assert.deepEqual(scanReleaseFiles([{ path: 'tests/private-bundle-boundary.test.mjs', body: readFileSync(join(repo, 'tests/private-bundle-boundary.test.mjs')) }]), []);
-});
-
-// --- F4: the output says whether the discovery check ran -------------------
-
-function runCliAsync(args) {
-  return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', rejectRun);
-    child.on('close', (status) => resolveRun({ status, stdout, stderr }));
-  });
-}
-
-/** Start a local discovery document so the check can really run in a test. */
-async function discoveryServer(t) {
-  const state = { base: '' };
-  const server = createServer((request, response) => {
-    if (request.url !== '/.well-known/openid-configuration') {
-      response.writeHead(404).end();
-      return;
-    }
-    response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({
-      issuer: state.base,
-      authorization_endpoint: `${state.base}/authorize`,
-      token_endpoint: `${state.base}/token`,
-      jwks_uri: `${state.base}/jwks`,
-    }));
-  });
-  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
-  t.after(() => server.close());
-  const { port } = server.address();
-  state.base = `http://127.0.0.1:${port}`;
-  return state;
-}
-
-function cliArgs(input, configPath, output, extra = []) {
-  return [
-    CLI,
-    '--public', input.publicPath,
-    '--public-sha256', input.expectedSha256,
-    '--config', configPath,
-    '--version', input.version,
-    '--output', output,
-    '--repo-root', join(input.root, 'repo-does-not-exist'),
-    ...extra,
-  ];
-}
-
-test('--json records a discovery check that actually ran', async (t) => {
-  const { base } = await discoveryServer(t);
-  const input = makerInput(t);
-  const configPath = writeConfig(input.root, [
-    'HELUO_IAM_AUTH_MODE=public',
-    `HELUO_IAM_DISCOVERY_URL=${base}/.well-known/openid-configuration`,
-    'HELUO_IAM_ALLOW_INSECURE_HTTP=true',
-    'HELUO_IAM_CLIENT_ID=forge-console',
-    'HELUO_IAM_SCOPES=openid profile',
-    'HELUO_IAM_CALLBACK_PORT=53682',
-    'HELUO_IAM_CALLBACK_ADDRESS=127.0.0.1',
-    ...ENV.filter(line => line.startsWith('HELUO_NACOS_')),
-  ]);
-  const output = join(input.root, 'private');
-  const args = cliArgs(input, configPath, output);
-
-  const preview = await runCliAsync(args);
-  const planDigest = /"planDigest": "([0-9a-f]{64})"/u.exec(preview.stderr)?.[1];
-  assert.ok(planDigest !== undefined, preview.stderr);
-  assert.match(preview.stderr, /^discovery: verified$/mu);
-
-  const run = await runCliAsync([...args, '--json', '--confirm', planDigest.slice(0, 16)]);
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  const result = JSON.parse(run.stdout);
-  assert.deepEqual(result.discovery, { required: true, checked: true, skipped: false, reason: null });
-  assert.equal(existsSync(join(output, 'bundle-manifest.json')), true);
-});
-
-test('--json records an explicitly skipped discovery check with its reason', async (t) => {
-  const input = makerInput(t);
-  const output = join(input.root, 'private');
-  const args = cliArgs(input, input.configPath, output, ['--skip-discovery-check']);
-
-  const preview = await runCliAsync(args);
-  const planDigest = /"planDigest": "([0-9a-f]{64})"/u.exec(preview.stderr)?.[1];
-  assert.ok(planDigest !== undefined, preview.stderr);
-  assert.match(preview.stderr, /^discovery: skipped \(skipped by --skip-discovery-check\)$/mu);
-
-  const run = await runCliAsync([...args, '--json', '--confirm', planDigest.slice(0, 16)]);
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  const result = JSON.parse(run.stdout);
-  assert.equal(result.discovery.skipped, true);
-  assert.equal(result.discovery.checked, false);
-  assert.equal(result.discovery.required, true);
-  assert.equal(typeof result.discovery.reason, 'string');
-  assert.notEqual(result.discovery.reason, '');
-  // The pre-existing contract fields keep their names.
-  for (const key of ['output', 'tarball', 'sha256', 'version', 'base', 'changed', 'configKeys', 'manifest', 'release', 'verified']) {
-    assert.equal(key in result, true, `result.${key} must stay in the JSON contract`);
-  }
 });
