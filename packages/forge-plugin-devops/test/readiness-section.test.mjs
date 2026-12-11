@@ -695,3 +695,12 @@ test('成员行用词齐全：屏上不出现 readiness. 原样键（本机覆�
   assert.ok(!/readiness\.[A-Za-z]/u.test(rendered), `屏上出现未翻译的键：${rendered.match(/readiness\.[A-Za-z.]+/u)}`);
   assert.ok(page.rowDetail('tools').includes('本机覆盖'), page.rowDetail('tools'));
 });
+
+test('三源读取超时显示「超时」而不是「不可达」（#406）', async (t) => {
+  const page = await mountReadiness({ responses: [{ hang: true }, { hang: true }, { hang: true }], props: { requestDeadlineMs: 20 } });
+  t.after(() => page.unmount());
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  await page.flush();
+  const text = page.text();
+  assert.ok(text.includes('超时 · '), '超时要给独立状态词与原因，而不是并进「不可达」');
+});

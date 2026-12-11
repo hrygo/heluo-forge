@@ -828,7 +828,7 @@ const walkTree = (tree, visit) => {
 };
 
 /** 把 client.js 的根组件跑起来：渲染 → 效果 → 微任务/定时器排空 → 直到不再 setState。 */
-function createPage() {
+function createPage(props = null) {
   const harness = createHookReact();
   const client = loadClient(harness.react);
   const focusLog = [];
@@ -862,7 +862,7 @@ function createPage() {
   const settle = async () => {
     for (let pass = 0; pass < 60; pass += 1) {
       harness.beginRender();
-      tree = expand(client.module.DevopsSection({ t: tZh }));
+      tree = expand(client.module.DevopsSection({ t: tZh, ...(props ?? {}) }));
       harness.runEffects();
       await drain();
       if (!harness.isDirty()) return;
@@ -1381,4 +1381,38 @@ test('超时行说清单位：按毫秒填，默认值示例与提示一致', ()
   assert.match(tZh('field.timeoutMs.default'), /^20000/u, `默认值示例要用毫秒：${tZh('field.timeoutMs.default')}`);
   assert.match(en['field.timeoutMs'], /ms/u);
   assert.match(en['field.timeoutMs.default'], /^20000/u);
+});
+
+test('保存请求超时：提示结果待确认并回查，草稿保留（#406）', async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    calls.push({ url: String(url), method });
+    if (method === 'POST') {
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          const error = new Error('deadline');
+          error.name = 'AbortError';
+          reject(error);
+        });
+      });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => snapshotOf() });
+  };
+  try {
+    const page = createPage({ requestDeadlineMs: 20 });
+    await page.settle();
+    await page.click(page.button(tZh('action.takeOver')));
+    await page.change(page.inputWithValue(PATH_DOP), PATH_NEW);
+    await page.blur(page.inputWithValue(PATH_NEW));
+    await page.click(page.byClass('fdv-primary')[0]);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await page.settle();
+    assert.ok(page.text().includes(tZh('savePending')), '写超时要提示「结果待确认」');
+    assert.equal(page.inputWithValue(PATH_NEW).props.value, PATH_NEW, '草稿必须保留');
+    assert.ok(calls.filter((call) => call.method === 'GET').length >= 2, '超时后要回查一次');
+  } finally {
+    globalThis.fetch = original;
+  }
 });

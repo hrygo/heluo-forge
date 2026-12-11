@@ -561,7 +561,7 @@ const tick = async () => {
  * 装一次分区：GET 同步回 `SNAPSHOT`，POST 交给用例控制（要复现"回包还没到"的窗口）。
  * `render()` 重新执行组件——假 hooks 不做调度，状态变化后要手动再渲染一遍。
  */
-async function mountGitee({ post, translate, get }) {
+async function mountGitee({ post, translate, get, props = null } = {}) {
   const calls = [];
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -575,7 +575,7 @@ async function mountGitee({ post, translate, get }) {
   runtime.resetAll();
   const render = () => {
     runtime.reset();
-    return CLIENT.module.GiteeSection({ t });
+    return CLIENT.module.GiteeSection({ t, ...(props ?? {}) });
   };
   let tree = render();
   await runtime.flushEffects();
@@ -851,5 +851,84 @@ test('自检失败按原因给不同文案，不暴露 stderr 明细（#754）',
     } finally {
       mount.teardown();
     }
+  }
+});
+
+test('读请求超时显示超时原因，与不可达区分开（#406）', async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => {
+      const error = new Error('deadline');
+      error.name = 'AbortError';
+      reject(error);
+    });
+  });
+  try {
+    runtime.resetAll();
+    const t = zhTranslate();
+    const render = () => {
+      runtime.reset();
+      return CLIENT.module.GiteeSection({ t, requestDeadlineMs: 20 });
+    };
+    render();
+    await runtime.flushEffects();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const text = flatten(render()).join('\n');
+    assert.ok(text.includes('GITEE_TIMEOUT'), '超时要有独立原因，不并进 ENDPOINT_UNREACHABLE');
+  } finally {
+    globalThis.fetch = previousFetch;
+    runtime.resetAll();
+  }
+});
+
+test('卸载时取消在途读取，迟到响应不再写状态（#406）', async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => {
+      const error = new Error('aborted');
+      error.name = 'AbortError';
+      reject(error);
+    });
+  });
+  try {
+    runtime.resetAll();
+    const t = zhTranslate();
+    runtime.reset();
+    CLIENT.module.GiteeSection({ t, requestDeadlineMs: 5000 });
+    await runtime.flushEffects();
+    runtime.unmount();
+    const before = runtime.stateSnapshot();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(runtime.stateSnapshot(), before, '卸载取消后不得再 setState');
+  } finally {
+    globalThis.fetch = previousFetch;
+    runtime.resetAll();
+  }
+});
+
+test('写请求超时：回执进入待确认并自动回查，草稿保留（#406）', async () => {
+  const mount = await mountGitee({
+    props: { requestDeadlineMs: 20 },
+    post: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('deadline');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    }),
+  });
+  try {
+    const tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next');
+    findButton(tree, 'action.save').props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const text = flatten(mount.render()).join('\n');
+    assert.ok(text.includes('save.pending'), '写超时要给「待确认」而不是失败或成功');
+    const draftInput = collectNodes(mount.render()).find(
+      (node) => node.type === 'input' && node.props?.id === 'fge-cliPath',
+    );
+    assert.equal(draftInput?.props.value, '/opt/gitee/bin/gh-next', '草稿必须保留，便于用户确认后重试');
+    assert.ok(mount.calls.filter((call) => call.method === 'GET').length >= 2, '超时后要回查一次');
+  } finally {
+    mount.teardown();
   }
 });

@@ -233,6 +233,7 @@ window.__ModuleLoader__.load({
       'save.conflict': '保存冲突 · 配置已在别处修改，请刷新后重试（草稿已保留）',
       'save.invalid': '保存被拒 · 请按字段提示修正',
       'save.unavailable': '无法保存 · 本机配置面不可用',
+      'save.pending': '结果待确认 · 写请求超时，已重新读取配置核对；草稿已保留',
       'save.nochange': '没有需要保存的改动',
       'footer.declaration': '本页只显示本机可见性，不代表业务授权。',
       'unavailable.title': '本机配置面不可用',
@@ -331,6 +332,7 @@ window.__ModuleLoader__.load({
       'save.conflict': 'Save conflict · the configuration changed elsewhere; refresh and retry (draft kept)',
       'save.invalid': 'Save rejected · fix the fields below',
       'save.unavailable': 'Cannot save · the local configuration surface is unavailable',
+      'save.pending': 'Result pending · the write timed out; the configuration was re-read for reconciliation; draft kept',
       'save.nochange': 'Nothing to save',
       'footer.declaration': 'This page only shows local visibility; it does not represent business authorization.',
       'unavailable.title': 'Local configuration surface unavailable',
@@ -485,8 +487,49 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** 请求截止时间：以后端配置的 CLI 预算为准，加少量开销并限幅（#406）。 */
+    const REQUEST_DEADLINE_MARGIN_MS = 3000;
+    const REQUEST_DEADLINE_MIN_MS = 5000;
+    const REQUEST_DEADLINE_MAX_MS = 120000;
+    const DEFAULT_CLI_BUDGET_MS = 20000;
+
+    function budgetOf(snapshot) {
+      const raw = Number(snapshot?.entries?.timeoutMs?.value);
+      return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_CLI_BUDGET_MS;
+    }
+
+    function deadlineOf(snapshot) {
+      const withMargin = budgetOf(snapshot) + REQUEST_DEADLINE_MARGIN_MS;
+      return Math.min(Math.max(withMargin, REQUEST_DEADLINE_MIN_MS), REQUEST_DEADLINE_MAX_MS);
+    }
+
+    /**
+     * 带截止时间与可取消的 fetch：把「超时 / 卸载取消 / 其它失败」变成三种可区分结果，
+     * 而不是都落进同一个 catch（#406 要求两种失败可区分）。
+     */
+    async function fetchWithDeadline(url, init, { deadlineMs, abortRef }) {
+      if (typeof AbortController !== 'function') return { kind: 'error', cause: null };
+      const controller = new AbortController();
+      if (abortRef) abortRef.current = controller;
+      const timer = setTimeout(() => controller.abort('deadline'), Math.max(1, deadlineMs));
+      try {
+        const response = await fetch(url, { ...init, signal: controller.signal });
+        return { kind: 'ok', response };
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return { kind: controller.signal.reason === 'unmount' ? 'aborted' : 'timeout' };
+        }
+        return { kind: 'error', cause: error };
+      } finally {
+        clearTimeout(timer);
+        if (abortRef && abortRef.current === controller) abortRef.current = null;
+      }
+    }
+
     function GiteeSection(props) {
       const t = props?.t ?? ((key) => key);
+      // 宿主/用例可显式给一个更紧的截止时间（默认按配置里的 CLI 预算推算）。
+      const explicitDeadline = Number(props?.requestDeadlineMs);
       const [reading, setReading] = React.useState({ mode: 'loading', snapshot: null, reason: null });
       const [staged, setStaged] = React.useState({});
       const [errors, setErrors] = React.useState({});
@@ -497,14 +540,20 @@ window.__ModuleLoader__.load({
       const snapshotRef = React.useRef(null);
       const readSeq = React.useRef(0);
       const sessionEpoch = React.useRef(0);
+      const abortRef = React.useRef(null);
+      // 写请求超时后的一次回查必须保留草稿：回查只是核对结果，不是"用户提交成功"。
+      const preserveDrafts = React.useRef(false);
 
       React.useEffect(() => {
         // StrictMode 会先卸载再挂载：清理里置 false，重挂时必须显式置回 true。
         mounted.current = true;
         return () => {
           mounted.current = false;
-          // 卸载即换代：在途保存的回执到达后必须被丢弃，不得再 setState。
+          // 卸载即换代并取消在途请求：迟到的响应既不能写状态，也不该继续占着连接。
           sessionEpoch.current += 1;
+          const controller = abortRef.current;
+          abortRef.current = null;
+          if (controller !== null) controller.abort('unmount');
         };
       }, []);
 
@@ -550,14 +599,33 @@ window.__ModuleLoader__.load({
         setReading((previous) => (previous.snapshot === null ? { mode: 'loading', snapshot: null, reason: null } : previous));
         const url = CLI_ENDPOINT;
         try {
-          const response = await fetch(url, { method: 'GET', headers: READ_HEADERS, credentials: 'same-origin' });
-          const body = await readJson(response);
+          const outcome = await fetchWithDeadline(
+            url,
+            { method: 'GET', headers: READ_HEADERS, credentials: 'same-origin' },
+            { deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0 ? explicitDeadline : deadlineOf(snapshotRef.current), abortRef },
+          );
           if (seq !== readSeq.current || !mounted.current) return; // 迟到或已卸载：都不更新状态
+          if (outcome.kind === 'aborted') return; // 卸载取消：静默丢弃
+          if (outcome.kind === 'timeout') {
+            setReading({ mode: 'failed', snapshot: null, reason: 'GITEE_TIMEOUT' });
+            return;
+          }
+          if (outcome.kind !== 'ok') {
+            setReading({ mode: 'failed', snapshot: null, reason: 'ENDPOINT_UNREACHABLE' });
+            return;
+          }
+          const response = outcome.response;
+          const body = await readJson(response);
           if (body === null || typeof body !== 'object') {
             setReading({ mode: 'failed', snapshot: null, reason: 'GITEE_SNAPSHOT_FAILED' });
             return;
           }
-          applySnapshot(body);
+          if (preserveDrafts.current) {
+            preserveDrafts.current = false;
+            applySnapshot(body, []); // 不按提交清理：草稿与编辑态都要留给用户确认
+          } else {
+            applySnapshot(body);
+          }
         } catch (error) {
           if (seq !== readSeq.current || !mounted.current) return;
           setReading({ mode: 'failed', snapshot: null, reason: error?.name === 'AbortError' ? 'ENDPOINT_UNREACHABLE' : 'ENDPOINT_UNREACHABLE' });
@@ -707,14 +775,28 @@ window.__ModuleLoader__.load({
         setSaving({ state: 'saving', at: null, applied: null });
         setErrors({});
         try {
-          const response = await fetch(CLI_ENDPOINT, {
-            method: 'POST',
-            headers: REQUEST_HEADERS,
-            credentials: 'same-origin',
-            body: JSON.stringify({ revision: current.revision, fields }),
-          });
-          const body = await readJson(response);
+          const outcome = await fetchWithDeadline(
+            CLI_ENDPOINT,
+            {
+              method: 'POST',
+              headers: REQUEST_HEADERS,
+              credentials: 'same-origin',
+              body: JSON.stringify({ revision: current.revision, fields }),
+            },
+            { deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0 ? explicitDeadline : deadlineOf(snapshotRef.current), abortRef },
+          );
           if (epoch !== sessionEpoch.current || !mounted.current) return; // 迟到或已卸载：不认旧回执
+          if (outcome.kind === 'aborted') return; // 卸载取消：不写状态
+          if (outcome.kind === 'timeout') {
+            // 写请求超时 = 结果未知：不重放、不清草稿，先回查一次再让用户确认。
+            setSaving({ state: 'pending', at: new Date().toISOString(), applied: null, selfcheck: null });
+            preserveDrafts.current = true;
+            void load();
+            return;
+          }
+          if (outcome.kind !== 'ok') throw outcome.cause ?? new Error('REQUEST_FAILED');
+          const response = outcome.response;
+          const body = await readJson(response);
           if (response.status === 409) {
             setSaving({ state: 'conflict', at: new Date().toISOString(), applied: null });
             return; // 保留 staged：草稿不能因为冲突被清掉
@@ -1288,6 +1370,7 @@ window.__ModuleLoader__.load({
       else if (saving.state === 'conflict') saved = { text: t('save.conflict'), error: true };
       else if (saving.state === 'invalid') saved = { text: t('save.invalid'), error: true };
       else if (saving.state === 'unavailable') saved = { text: t('save.unavailable'), error: true };
+      else if (saving.state === 'pending') saved = { text: t('save.pending'), error: false };
 
       if (saving.applied !== null && saving.applied !== undefined) {
         applied = saving.applied.ok === true
