@@ -73,8 +73,19 @@ export function createWorkbenchService(options = {}) {
     searchRmpDocs: requirement.searchRmpDocs,
     getRmpOutline: requirement.getRmpOutline,
     readRequirementDetail: requirement.readRequirementDetail,
+    readRequirementStories: requirement.readRequirementStories,
     readStoryDetail: requirement.readStoryDetail,
     readRmpSection: requirement.readRmpSection,
+    searchKnowledgeBase: requirement.searchKnowledgeBase,
+    listKnowledgeDocs: requirement.listKnowledgeDocs,
+    listRequirementAttachments: requirement.listRequirementAttachments,
+    downloadRequirementAttachment: requirement.downloadRequirementAttachment,
+    inspectDocument: requirement.inspectDocument,
+    listTemplates: requirement.listTemplates,
+    fetchTemplate: requirement.fetchTemplate,
+    renderDocument: requirement.renderDocument,
+    deliverDocument: requirement.deliverDocument,
+    readDeliveryBinary: requirement.readDeliveryBinary,
     buildPrompt,
     _internal: {
       get dopClient() {
@@ -84,6 +95,7 @@ export function createWorkbenchService(options = {}) {
         return runtime.rmpClient;
       },
       cliBridge,
+      requirementInternals: requirement._internal,
       preferencesStore: runtime.preferencesStore,
       runtimeConfigStore: runtime.runtimeConfigStore,
     },

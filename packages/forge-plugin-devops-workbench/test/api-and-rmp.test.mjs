@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
 
+import {
+  DEFAULT_BRAND_PROFILE,
+  DEFAULT_BRAND_UI_LABELS,
+  createBrandProfileClient,
+  getPublicBrandSummary,
+  parseBrandProfileResponse,
+} from '../src/shared/brand-profile.mjs';
 import { validateConfig } from '../src/shared/config.mjs';
 import { createDopClient } from '../src/shared/dop-client.mjs';
 import { ERROR_CODES } from '../src/shared/errors.mjs';
-import { createPreferencesStore } from '../src/shared/preferences.mjs';
+import { createPreferencesStore, validatePreferencesPatch } from '../src/shared/preferences.mjs';
 import { createRmpClient, extractTkCookie } from '../src/shared/rmp-sso.mjs';
 import { sanitizeTrustedPortalUrl } from '../src/shared/url-safety.mjs';
 import { createOverviewApi } from '../src/domains/overview/api.mjs';
@@ -75,8 +85,14 @@ test('DOP adapter sends bare Authorization header, projects myProfile, and refre
   assert.equal(tokenCalls, 2);
   assert.ok(profile.loginCode);
   assert.ok(profile.name);
-  // 确保 4.77 MB 全量 teams 等未投影键被彻底剔除
-  assert.equal('teams' in profile, false);
+  // 保留轻量化 teams 投影与默认分队标识，并彻底剥离 roles/permissions 等重型嵌套权限数据
+  assert.equal(Array.isArray(profile.teams), true);
+  assert.equal(profile.teams.length, 2);
+  assert.equal(profile.defaultTeamId, 'team-mock-001');
+  for (const team of profile.teams) {
+    assert.equal('roles' in team, false);
+    assert.equal('permissions' in team, false);
+  }
 
   // IAM 刷新 1 次后仍 403 -> UPSTREAM_AUTH_DENIED
   let failRefreshCalls = 0;
@@ -175,7 +191,19 @@ test('service aggregates 7-channel todos, 3 boards (incl. null avgDays), exclusi
   assert.equal(boot.ok, true);
   assert.equal(boot.ready, true);
   assert.equal(boot.isLoopbackEndpoint, true);
-  assert.equal('teams' in boot.profile, false);
+  assert.equal(Array.isArray(boot.profile.teams), true);
+  assert.equal(boot.profile.teams.length, 2);
+  assert.equal(boot.profile.defaultTeamId, 'team-mock-001');
+  assert.equal(boot.activeTeam?.id, 'team-mock-001');
+  assert.equal(boot.brand?.orgShortName, '示例企业');
+  assert.equal(boot.brand?.hasLogoPng, true);
+  assert.equal('pngBase64' in (boot.brand ?? {}), false);
+  assert.equal('pngBuffer' in (boot.brand ?? {}), false);
+
+  await svc.savePreferences({ activeTeamId: 'team-mock-002' });
+  const bootSwitched = await svc.getBootstrap();
+  assert.equal(bootSwitched.activeTeam?.id, 'team-mock-002');
+  assert.equal(bootSwitched.preferences?.activeTeamId, 'team-mock-002');
 
   // 正常视角：reqView=business 时两个 average*Days 为 null
   const summaryBiz = await svc.getSummary({
@@ -238,7 +266,7 @@ test('service aggregates 7-channel todos, 3 boards (incl. null avgDays), exclusi
     (err) => err.code === ERROR_CODES.BAD_REQUEST,
   );
 
-  // 运行时 3 层内网切换：env -> local-override (https://dop.corp.example) -> resetToDefault 回退到 env
+  // 运行时 3 层内网切换：env (FORGE_DEVOPS_DOP_ENDPOINT) -> local-override (https://dop.corp.example) -> resetToDefault 回退到 env
   const svcFromEnv = createWorkbenchService({
     baseConfig: validateConfig({}),
     envConfig: { apiBaseUrl: baseUrl, matchedEnvKey: 'FORGE_DEVOPS_DOP_ENDPOINT' },
@@ -666,4 +694,99 @@ test('issue #748: rmp-sso decodes caller abort signals independently and prevent
     (err) => err.code === ERROR_CODES.UNAVAILABLE,
   );
   assert.equal(bizFetchCalls, 1, '已 dispose() 后调用 requestRmp 不得再发起网络请求');
+});
+
+test('preferences: accepts activeTeamId and continues rejecting squadId/activeSquadId/teamId', () => {
+  const accepted = validatePreferencesPatch({ activeTeamId: 'team-mock-002' });
+  assert.equal(accepted.activeTeamId, 'team-mock-002');
+
+  for (const badKey of ['squadId', 'activeSquadId', 'teamId']) {
+    assert.throws(
+      () => validatePreferencesPatch({ [badKey]: 'team-mock-001' }),
+      (err) => err.code === ERROR_CODES.BAD_REQUEST,
+    );
+  }
+  assert.throws(
+    () => validatePreferencesPatch({ activeTeamId: 'bad\nid' }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST,
+  );
+});
+
+function buildTestPngBuffer() {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const chunk = (type, data) => {
+    const tBuf = Buffer.from(type, 'ascii');
+    const len = Buffer.allocUnsafe(4);
+    len.writeUInt32BE(data.length, 0);
+    const crc = Buffer.allocUnsafe(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([tBuf, data])) >>> 0, 0);
+    return Buffer.concat([len, tBuf, data, crc]);
+  };
+  const ihdr = Buffer.from([0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0]);
+  const raw = Buffer.from([0, 1, 2, 3, 4, 5, 6, 0, 7, 8, 9, 10, 11, 12]);
+  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('brand-profile: parses code 200/0, verifies PNG SHA-256, degrades silently on tamper/fault, and strips binaries', async () => {
+  const validPng = buildTestPngBuffer();
+  const validSha = createHash('sha256').update(validPng).digest('hex');
+
+  const parsed200 = parseBrandProfileResponse({
+    code: 200,
+    data: {
+      profileVersion: 'v2',
+      orgName: '测试企业全称',
+      orgShortName: '测试企',
+      techDeptName: '测试研发中心',
+      uiLabels: { workbenchTitle: '测试工作台', dopPlatformName: 'TDOP', rdpPlatformName: 'TRDP' },
+      logo: { pngBase64: validPng.toString('base64'), sha256: validSha, widthPx: 204, heightPx: 48 },
+    },
+  });
+  assert.equal(parsed200.source, 'aic');
+  assert.equal(parsed200.orgShortName, '测试企');
+  assert.equal(parsed200.techDeptName, '测试研发中心');
+  assert.equal(parsed200.uiLabels.rdpPlatformName, 'TRDP');
+  assert.equal(parsed200.logo.pngBuffer?.equals(validPng), true);
+
+  const summary = getPublicBrandSummary(parsed200);
+  assert.equal(summary.hasLogoPng, true);
+  assert.equal('pngBase64' in summary, false);
+  assert.equal('pngBuffer' in summary, false);
+  assert.equal('logo' in summary, false);
+
+  const parsedZero = parseBrandProfileResponse({
+    code: '0',
+    data: { orgShortName: '零码企业', logo: { pngBase64: validPng.toString('base64'), sha256: validSha } },
+  });
+  assert.equal(parsedZero.source, 'aic');
+  assert.equal(parsedZero.orgShortName, '零码企业');
+
+  // 篡改 sha256 或非 PNG 头部：保留合法文字但丢弃非法 pngBuffer
+  const tamperedSha = parseBrandProfileResponse({
+    code: 200,
+    data: {
+      orgShortName: '篡改企',
+      logo: { pngBase64: validPng.toString('base64'), sha256: '0'.repeat(64) },
+    },
+  });
+  assert.equal(tamperedSha.logo.pngBuffer, null);
+  assert.equal(tamperedSha.orgShortName, '篡改企');
+
+  const fakePng = parseBrandProfileResponse({
+    code: 200,
+    data: {
+      orgShortName: '非图企',
+      logo: { pngBase64: Buffer.from('not-a-png-payload-1234567890').toString('base64') },
+    },
+  });
+  assert.equal(fakePng.logo.pngBuffer, null);
+
+  // 客户端网络异常 / 503 时静默降级至 DEFAULT_BRAND_PROFILE
+  const errClient = createBrandProfileClient({
+    getApiBaseUrl: () => 'http://127.0.0.1:5610',
+    fetchImpl: async () => ({ ok: false, status: 503, text: async () => 'unavailable' }),
+  });
+  const degraded = await errClient.loadBrandProfile();
+  assert.equal(degraded, DEFAULT_BRAND_PROFILE);
+  assert.deepEqual({ ...degraded.uiLabels }, { ...DEFAULT_BRAND_UI_LABELS });
 });

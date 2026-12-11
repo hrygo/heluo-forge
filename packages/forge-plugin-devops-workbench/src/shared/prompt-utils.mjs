@@ -4,6 +4,7 @@
 import { Buffer } from 'node:buffer';
 
 export const MAX_ONE_SENTENCE_CHARS = 2000;
+export const MAX_CLARIFY_IDEA_CHARS = 4000;
 export const MAX_DOC_INJECT_BYTES = 16 * 1024;
 export const NODATA_HTML_RE = /^\s*<p\s+class=["']nodata["']\s*>\s*<\/p>\s*$/iu;
 

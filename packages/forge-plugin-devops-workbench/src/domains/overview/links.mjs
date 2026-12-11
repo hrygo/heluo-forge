@@ -82,6 +82,16 @@ export function buildOverviewLinks(join) {
       if (!cleanMetric) return '';
 
       if (boardKey === 'requirement') {
+        if (cleanMetric === 'inProgress') {
+          const params = new URLSearchParams();
+          params.set('from', 'dashboard');
+          const loginCode = String(options?.loginCode ?? '').trim();
+          if (loginCode) {
+            const roleParam = view === 'business' ? 'businessOwnerUserId' : 'managerUserId';
+            params.set(roleParam, loginCode);
+          }
+          return join(`/dop/asd/listmode?${params.toString()}`);
+        }
         const stageId = REQ_STAGE_MAP[cleanMetric];
         if (!stageId) return '';
         const params = new URLSearchParams();

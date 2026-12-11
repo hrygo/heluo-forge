@@ -88,6 +88,30 @@ export function createRequirementApi(getDopOrPorts, getRmpArg) {
       });
     },
 
+    async getRequirementStoriesPaged({ id, pageSize = 50, signal, requestId } = {}) {
+      const cleanId = String(id ?? '').trim();
+      if (cleanId === '') {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少需求标识 requirementId', { requestId });
+      }
+      const raw = await dop().requestDop({
+        method: 'GET',
+        path: `/asd/api/requirement/${encodeURIComponent(cleanId)}/story/paged`,
+        query: { pageSize },
+        routeKey: 'requirements.storiesPaged',
+        signal,
+        requestId,
+      });
+      const items = Array.isArray(raw?.data?.items)
+        ? raw.data.items
+        : (Array.isArray(raw?.items) ? raw.items : []);
+      return {
+        ...raw,
+        items,
+        fetchedCount: items.length,
+        reportedTotalItems: Number(raw?.data?.totalItems ?? raw?.totalItems ?? items.length),
+      };
+    },
+
     getStoryOne({ id, signal, requestId } = {}) {
       const cleanId = String(id ?? '').trim();
       if (cleanId === '') {

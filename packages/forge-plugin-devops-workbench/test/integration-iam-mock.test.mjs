@@ -135,7 +135,14 @@ test('end-to-end Host plugin + webServer HTTP loop against external mock-dop-ser
   assert.equal(bootJson.isLoopbackEndpoint, true);
   assert.equal(bootJson.capabilities.devopsAvailable, true);
   assert.equal(bootJson.capabilities.giteeAvailable, true);
-  assert.equal('teams' in bootJson.profile, false);
+  assert.equal(Array.isArray(bootJson.profile.teams), true);
+  assert.equal(bootJson.profile.teams.length, 2);
+  assert.equal('roles' in bootJson.profile.teams[0], false);
+  assert.equal('permissions' in bootJson.profile.teams[0], false);
+  assert.equal(bootJson.activeTeam?.id, 'team-mock-001');
+  assert.equal(bootJson.brand?.orgShortName, '示例企业');
+  assert.equal(bootJson.brand?.hasLogoPng, true);
+  assert.equal('pngBase64' in (bootJson.brand ?? {}), false);
   assert.equal(refreshCount, 1);
 
   // 2. /summary（7 路待办 + 3 大进展板）

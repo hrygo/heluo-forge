@@ -14,6 +14,48 @@ export const ENV_KEYS = Object.freeze({
   requestTimeoutMs: Object.freeze(['FORGE_DEVOPS_TIMEOUT_MS']),
 });
 
+export const EKB_ENV_KEYS = Object.freeze({
+  tenantId: 'HELUO_EKB_TENANT_ID',
+  appId: 'HELUO_EKB_APP_ID',
+  userId: 'HELUO_EKB_USER_ID',
+  requirementKbIds: 'HELUO_EKB_REQ_KB_ID',
+  architectureKbIds: 'HELUO_EKB_ARCH_KB_ID',
+  ipPort: 'HELUO_EKB_IP_PORT',
+  minScore: 'HELUO_EKB_MIN_SCORE',
+});
+
+export const DEFAULT_EKB_IP_PORT = '127.0.0.1:80';
+export const DEFAULT_EKB_MIN_SCORE = 0.35;
+export const DEFAULT_EKB_CONFIG = Object.freeze({
+  tenantId: '741322260231425739',
+  appId: 'AIH',
+  userId: '',
+  requirementKbIds: Object.freeze(['782631951489780631']),
+  architectureKbIds: Object.freeze(['794513712233657097']),
+  ipPort: DEFAULT_EKB_IP_PORT,
+  minScore: DEFAULT_EKB_MIN_SCORE,
+});
+
+const NUMERIC_ID_RE = /^\d{6,30}$/u;
+const EKB_ALLOWED_KEYS = new Set([
+  'tenantId',
+  'appId',
+  'userId',
+  'requirementKbIds',
+  'architectureKbIds',
+  'ipPort',
+  'minScore',
+]);
+const EKB_FORBIDDEN_KEYS = new Set([
+  'token',
+  'accessKey',
+  'secretKey',
+  'secret',
+  'password',
+  'apiKey',
+  'authorization',
+]);
+
 export const CONFIG_FIELDS = Object.freeze([
   'enabled',
   'apiBaseUrl',
@@ -47,9 +89,109 @@ const FORBIDDEN_KEYS = new Set([
   'password',
 ]);
 
-const ALLOWED_SET = new Set([...CONFIG_FIELDS, 'authMode']);
+const ALLOWED_SET = new Set([...CONFIG_FIELDS, 'authMode', 'ekb']);
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function parseKbIdList(rawValue, pathName, issues) {
+  const arr = Array.isArray(rawValue)
+    ? rawValue
+    : (typeof rawValue === 'string'
+      ? rawValue.split(',').map((s) => s.trim()).filter(Boolean)
+      : null);
+  if (!arr) {
+    issues.push(issue(pathName, `${pathName} must be an array of numeric knowledge base ID strings`));
+    return [];
+  }
+  const normalized = [];
+  for (const item of arr) {
+    const str = String(item ?? '').trim();
+    if (!NUMERIC_ID_RE.test(str)) {
+      issues.push(issue(pathName, `${pathName} entries must be pure numeric IDs (6-30 digits, do not join tenantId with '-')`));
+      continue;
+    }
+    if (!normalized.includes(str)) normalized.push(str);
+  }
+  return Object.freeze(normalized);
+}
+
+function validateEkbConfigResult(rawEkb) {
+  const issues = [];
+  if (!isPlainObject(rawEkb)) {
+    issues.push(issue('ekb', 'ekb config must be a plain object'));
+    return { issues };
+  }
+  for (const key of Object.keys(rawEkb)) {
+    if (EKB_FORBIDDEN_KEYS.has(key)) {
+      issues.push(issue(`ekb.${key}`, `forbidden ekb config field: ${key}`));
+    } else if (!EKB_ALLOWED_KEYS.has(key)) {
+      issues.push(issue(`ekb.${key}`, `unknown ekb config field: ${key}`));
+    }
+  }
+
+  let tenantId = '';
+  if (rawEkb.tenantId !== undefined && rawEkb.tenantId !== null && String(rawEkb.tenantId).trim() !== '') {
+    tenantId = String(rawEkb.tenantId).trim();
+    if (!NUMERIC_ID_RE.test(tenantId)) {
+      issues.push(issue('ekb.tenantId', 'ekb.tenantId must be a 6-30 digit numeric string'));
+    }
+  }
+
+  let appId = '';
+  if (rawEkb.appId !== undefined && rawEkb.appId !== null && String(rawEkb.appId).trim() !== '') {
+    appId = String(rawEkb.appId).trim();
+    if (appId.length > 64) {
+      issues.push(issue('ekb.appId', 'ekb.appId must not exceed 64 characters'));
+    }
+  }
+
+  let userId = '';
+  if (rawEkb.userId !== undefined && rawEkb.userId !== null && String(rawEkb.userId).trim() !== '') {
+    userId = String(rawEkb.userId).trim();
+    if (userId.length > 128) {
+      issues.push(issue('ekb.userId', 'ekb.userId must not exceed 128 characters'));
+    }
+  }
+
+  const requirementKbIds = rawEkb.requirementKbIds !== undefined && rawEkb.requirementKbIds !== null
+    ? parseKbIdList(rawEkb.requirementKbIds, 'ekb.requirementKbIds', issues)
+    : Object.freeze([]);
+
+  const architectureKbIds = rawEkb.architectureKbIds !== undefined && rawEkb.architectureKbIds !== null
+    ? parseKbIdList(rawEkb.architectureKbIds, 'ekb.architectureKbIds', issues)
+    : Object.freeze([]);
+
+  let ipPort = '';
+  if (rawEkb.ipPort !== undefined && rawEkb.ipPort !== null && String(rawEkb.ipPort).trim() !== '') {
+    ipPort = String(rawEkb.ipPort).trim();
+    if (ipPort.length > 128) {
+      issues.push(issue('ekb.ipPort', 'ekb.ipPort must not exceed 128 characters'));
+    }
+  }
+
+  let minScore;
+  if (rawEkb.minScore !== undefined && rawEkb.minScore !== null && rawEkb.minScore !== '') {
+    const scoreNum = Number(rawEkb.minScore);
+    if (!Number.isFinite(scoreNum) || scoreNum < 0 || scoreNum > 1) {
+      issues.push(issue('ekb.minScore', 'ekb.minScore must be a finite number between 0 and 1'));
+    } else {
+      minScore = scoreNum;
+    }
+  }
+
+  if (issues.length > 0) return { issues };
+  return {
+    value: Object.freeze({
+      tenantId,
+      appId,
+      userId,
+      requirementKbIds,
+      architectureKbIds,
+      ipPort,
+      minScore,
+    }),
+  };
+}
 
 /**
  * 判定给定基准 URL 是否指向本机回环地址（仅用于 UI 渲染只读防混淆提示，不改变取数行为）。
@@ -144,15 +286,30 @@ export function validateConfigResult(raw) {
     issues.push(issue('requestTimeoutMs', 'requestTimeoutMs must be an integer between 1000 and 60000'));
   }
 
+  let validatedEkb;
+  if (input.ekb !== undefined && input.ekb !== null) {
+    const ekbRes = validateEkbConfigResult(input.ekb);
+    if ('issues' in ekbRes) {
+      issues.push(...ekbRes.issues);
+    } else {
+      validatedEkb = ekbRes.value;
+    }
+  }
+
   if (issues.length > 0) return { issues };
 
+  const baseNormalized = {
+    enabled,
+    apiBaseUrl,
+    authMode: 'iam',
+    requestTimeoutMs,
+  };
+  if (validatedEkb) {
+    baseNormalized.ekb = validatedEkb;
+  }
+
   return {
-    value: Object.freeze({
-      enabled,
-      apiBaseUrl,
-      authMode: 'iam',
-      requestTimeoutMs,
-    }),
+    value: Object.freeze(baseNormalized),
   };
 }
 
@@ -213,12 +370,45 @@ export function resolveEnvConfig(env = process.env) {
     invalidEnvKeys.push(key);
   }
 
+  const ekbDraft = {};
+  const ekbValidKeys = [];
+  for (const [field, envKey] of Object.entries(EKB_ENV_KEYS)) {
+    const raw = src[envKey];
+    if (typeof raw !== 'string' || raw.trim() === '') continue;
+    const trimmed = raw.trim();
+    const candidate = {};
+    if (field === 'requirementKbIds' || field === 'architectureKbIds') {
+      candidate[field] = trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+    } else if (field === 'minScore') {
+      candidate[field] = Number(trimmed);
+    } else {
+      candidate[field] = trimmed;
+    }
+    const check = validateEkbConfigResult(candidate);
+    if ('issues' in check) {
+      invalidEnvKeys.push(envKey);
+    } else {
+      ekbDraft[field] = check.value[field];
+      ekbValidKeys.push(envKey);
+    }
+  }
+
+  let ekb = null;
+  if (ekbValidKeys.length > 0) {
+    const mergedEkb = validateEkbConfigResult(ekbDraft);
+    if ('value' in mergedEkb) {
+      ekb = mergedEkb.value;
+      matchedEnvKeys.push(...ekbValidKeys);
+    }
+  }
+
   return Object.freeze({
     apiBaseUrl,
     requestTimeoutMs,
     matchedEnvKey,
     matchedEnvKeys: Object.freeze(matchedEnvKeys),
     invalidEnvKeys: Object.freeze(invalidEnvKeys),
+    ekb,
   });
 }
 

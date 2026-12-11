@@ -9,6 +9,7 @@ import { ERROR_CODES, WorkbenchError } from '../../shared/errors.mjs';
 import {
   ASK_USER_QUESTION_GUIDE,
   formatPerson,
+  MAX_CLARIFY_IDEA_CHARS,
   MAX_DOC_INJECT_BYTES,
   MAX_ONE_SENTENCE_CHARS,
   stripHtmlToText,
@@ -16,11 +17,165 @@ import {
 } from '../../shared/prompt-utils.mjs';
 
 export const REQUIREMENT_PROMPT_ACTION_KEYS = Object.freeze([
+  'req.clarify.start',
   'req.create.one_sentence',
   'req.clarify.from_doc',
   'req.card.clarify_and_split',
   'story.card.design_and_prep',
 ]);
+
+function buildClarifyStartPrompt(input) {
+  const idea = String(input.idea ?? '').trim();
+  if (idea.length > MAX_CLARIFY_IDEA_CHARS) {
+    throw new WorkbenchError(
+      ERROR_CODES.BAD_REQUEST,
+      `业务诉求描述不能超过 ${MAX_CLARIFY_IDEA_CHARS} 个字符`,
+    );
+  }
+  const rmpDocs = Array.isArray(input.rmpDocs) ? input.rmpDocs.filter((d) => d && typeof d === 'object') : [];
+  const requirements = Array.isArray(input.requirements)
+    ? input.requirements.filter((r) => r && typeof r === 'object')
+    : [];
+  const localFiles = Array.isArray(input.localFiles)
+    ? input.localFiles
+      .filter((f) => (typeof f === 'string' && f.trim() !== '') || (f && typeof f === 'object' && String(f.name ?? '').trim() !== ''))
+      .slice(0, 10)
+      .map((f) => {
+        if (typeof f === 'string') return { name: f.trim(), size: null };
+        const n = Number(f.size);
+        return {
+          name: String(f.name ?? '').trim(),
+          size: Number.isFinite(n) && n >= 0 ? n : null,
+        };
+      })
+    : [];
+
+  if (idea === '' && rmpDocs.length === 0 && requirements.length === 0 && localFiles.length === 0) {
+    throw new WorkbenchError(
+      ERROR_CODES.BAD_REQUEST,
+      '请至少填写业务诉求、选择平台参考资料，或拖入本地文件',
+    );
+  }
+
+  const templateId = String(input.templateId ?? '').trim() || 'business-req-v1.6';
+  const templateName = String(input.templateName ?? '').trim() || '（适用需求分析阶段）业务需求说明书V1.6';
+  const ownerName = String(input.ownerName ?? '').trim() || '当前用户';
+
+  const warnings = [];
+  const cappedRmp = rmpDocs.slice(0, 10);
+  if (rmpDocs.length > 10) warnings.push('单次提示词最多携带前 10 份 RDP 文档坐标，其余未写入');
+  const cappedReqs = requirements.slice(0, 10);
+  if (requirements.length > 10) warnings.push('单次提示词最多携带前 10 条 DOP 需求坐标，其余未写入');
+
+  const refLines = [];
+  for (const doc of cappedRmp) {
+    const docId = String(doc.docId ?? doc.docid ?? doc.iid ?? '').trim();
+    const docName = String(doc.docName ?? doc.docname ?? doc.name ?? '').trim() || docId || '未命名 RDP 文档';
+    const docVer = String(doc.docVer ?? doc.docver ?? '').trim();
+    const verLabel = docVer ? ` (版本 ${docVer})` : '';
+    const idLabel = docId ? ` [docId: ${docId}]` : '';
+    const secs = Array.isArray(doc.sections)
+      ? doc.sections.map((s) => `${s?.scode ?? ''} ${s?.sname ?? ''}`.trim() || String(s?.iid ?? '')).filter(Boolean)
+      : [];
+    const secLabel = secs.length > 0 ? `；选定章节：${secs.slice(0, 8).join('、')}` : '';
+    refLines.push(`- [RDP 文档] 《${docName}》${verLabel}${idLabel}${secLabel}`);
+  }
+
+  for (const req of cappedReqs) {
+    const reqId = String(req.requirementId ?? req.id ?? '').trim();
+    const reqNo = String(req.requirementNo ?? req.no ?? '').trim();
+    const reqName = String(req.requirementName ?? req.name ?? '').trim();
+    const titlePart = [reqNo, reqName].filter(Boolean).join(' ') || reqId || '未命名 DOP 需求';
+    const idPart = reqId ? ` [requirementId: ${reqId}]` : '';
+    const atts = Array.isArray(req.attachments) ? req.attachments.filter((a) => a && typeof a === 'object') : [];
+    const attNames = atts
+      .slice(0, 8)
+      .map((a) => {
+        const fid = String(a.attachmentId ?? a.id ?? '').trim();
+        const fname = String(a.fileName ?? a.name ?? '').trim() || fid;
+        return fid ? `${fname}(attachmentId:${fid})` : fname;
+      })
+      .filter(Boolean);
+    const attPart = attNames.length > 0 ? `；关联附件：${attNames.join('、')}` : '';
+    refLines.push(`- [DOP 需求] ${titlePart}${idPart}${attPart}`);
+  }
+
+  const localFileLines = localFiles.map((f) => {
+    const kb = f.size !== null ? ` (${Math.max(1, Math.round(f.size / 1024))} KB)` : '';
+    return `- [本地附件] ${f.name}${kb}`;
+  });
+
+  const rawRefText = refLines.join('\n');
+  const cappedRefs = rawRefText
+    ? truncateUtf8Bytes(rawRefText, MAX_DOC_INJECT_BYTES)
+    : { text: '', truncated: false };
+  if (cappedRefs.truncated) {
+    warnings.push('参考资料坐标摘要超过 16 KiB 上限，已安全截断');
+  }
+
+  const isInitiation = templateId.includes('initiation') || templateName.includes('立项') || templateName.includes('业务需求方案');
+  const stageHint = isInitiation
+    ? '（项目立项阶段：侧重立项背景、建设目标、实施必要性、分系统总体范围、容灾/安全与业务/管理效益双表）'
+    : '（需求分析阶段：侧重存量优化/新功能完整流程、规则要素、收费凭证核算、敏感数据评估与异常边界）';
+  const staticSpecFile = isInitiation
+    ? 'references/tpl-business-req-initiation-v1.6.md'
+    : 'references/tpl-business-req-v1.6.md';
+
+  const parts = [
+    '[来源：DOP 工作台 · 需求澄清与编写]',
+    `发起人（只读归属）：${ownerName}`,
+    `目标文档模板：《${templateName}》（templateId: ${templateId}）${stageHint}`,
+    `预解析模板规范：请直接读取 req-clarify 技能随附静态规范 \`${staticSpecFile}\`（已预置完整标题树、表头列与检查清单，无需调用工具再解析模板）。`,
+    '',
+    '请加载 `req-clarify` 技能，围绕我的诉求与上下文材料开展“并行拉取现状与静读规范 -> 多轮封闭澄清 -> 确认书拍板 -> 母版套壳成文并交付”高效闭环：',
+    '1. 优先并行读取已勾选的平台参考资料与对话附件，按本地模板静态规范对齐骨架；',
+    '   - 先做主题相关性筛选，仅当平台参考文档/需求与我的诉求主题明确相关时才读取正文章节与下载附件，无关材料严禁写入项目背景、正文与 sourceRefs（被排除材料仅在确认书对话提及，严禁把被排除的文档/附件名写入最终 Word；业务正文禁止抄写底层源码路径）；',
+    '   - 解析本地或下载的 `.docx` / `.pdf` 文档时优先调用 `forge_workbench_doc_inspect` 抽取文字与内嵌图片（老旧 `.doc` 先调 `office_convert`）；若附带独立截图或文档解出内嵌图片且当前模型支持图像输入，请按需调 `read_image` 提取页面/流程要点；若当前模型不支持读图，先在首轮澄清明确说明「文档某节含图未识别，当前模型不支持图片识别，请切换支持图片的模型或直接补充核心元素」再继续（无需强求高保真）；',
+    '2. 知识库检索（`forge_workbench_kb_search`）聚焦精准查询，最多 1~2 次，避免重复冗余检索；禁止向固定业务模板调用 `getTabContent`/`getOutlineTree`；',
+    '3. 通过 `ask_user_question` 以高信息密度合并开展 2~3 轮封闭式澄清（每轮 3~5 题）并输出《需求理解确认书》拍板后，勿在思考中预写全文，按模板规范组装 `sections`（含 `diagrams`: `architecture` / `flowchart` / `wireframe`）调用 **`forge_workbench_doc_render`** 成文交付：完整长文档请拆为 2~3 批串行调用（前 1~2 批传 `stage: "append"` 获取 `draftId`，末批传同 `draftId` 与 `stage: "render"`、`autoDeliver: true` 合并生成 `.docx` 并发布交付卡片；短文档可单次直出）；',
+    '4. 重要纪律：`forge_workbench_doc_render` 返回 `ok: true` 即已完成动态目录重建、书签绑定与母版样式封包，**严禁事后再调用 `office_convert`、`office_render`、`pwsh`、Word COM 或 LibreOffice 二次转图或拆包复查**，直接向用户简洁交付结果。',
+    '',
+    `【业务诉求】\n${idea || '（请结合所选平台参考资料与本对话附件进行梳理并澄清完善）'}`,
+    '',
+    `【已选平台参考资料坐标】\n${cappedRefs.text || '（无平台参考资料；本次以自由诉求及对话框附件为主）'}`,
+  ];
+
+  if (localFileLines.length > 0) {
+    parts.push('', `【已附带本地文件（随本对话附件一并提交）】\n${localFileLines.join('\n')}`);
+  }
+
+  parts.push(
+    '',
+    '约束：一期保持平台只读，未经明确授权不得调用写接口修改需求管理平台或 DOP 单据。',
+  );
+
+  const prompt = parts.join('\n');
+  const sourceCount = cappedRmp.length + cappedReqs.length;
+  const summaryParts = [`模板《${templateName}》`];
+  if (sourceCount > 0) summaryParts.push(`${sourceCount} 份平台资料`);
+  if (localFiles.length > 0) summaryParts.push(`${localFiles.length} 个本地附件`);
+  const titleHint = idea ? idea.slice(0, 18) : (localFiles[0]?.name || templateName).slice(0, 18);
+
+  return {
+    ok: true,
+    prompt,
+    meta: {
+      promptKind: 'req.clarify.start',
+      title: `需求澄清 · ${titleHint}`,
+      sourceSummary: summaryParts.join(' + '),
+      templateId,
+      templateName,
+      docCount: sourceCount,
+      localFileCount: localFiles.length,
+      byteLength: Buffer.byteLength(prompt, 'utf8'),
+      charLength: prompt.length,
+      truncated: cappedRefs.truncated,
+      emptySections: [],
+      warnings,
+      deliveryNote: '请核对提示词与已附带本地附件，确认写入新会话后按需检查再手动发送。',
+    },
+  };
+}
 
 function buildOneSentencePrompt(input) {
   const idea = String(input.idea ?? '').trim();
@@ -109,7 +264,7 @@ function buildFromDocPrompt(input) {
     ? `\n\n[注：文档正文超出 16 KiB 上限，已安全截断保留前 ${capped.byteLength} 字节；其余章节可在对话中按需继续读取]`
     : '';
   const emptyNotice = emptySections.length > 0
-    ? `\n[注：以下所选 RMP 章节暂无正文内容（nodata）：${emptySections.join('、')}]`
+    ? `\n[注：以下所选 RDP 章节暂无正文内容（nodata）：${emptySections.join('、')}]`
     : '';
 
   if (emptySections.length > 0) {
@@ -125,7 +280,7 @@ function buildFromDocPrompt(input) {
     : `【已注入文档上下文】\n（所选节点均为无正文占位，请结合文档标题《${docName}》展开缺失检查）${emptyNotice}`;
 
   const prompt = [
-    `[来源：DOP 工作台 · 已有文档澄清（${origin === 'local' ? '本地上传' : 'RMP'}）]`,
+    `[来源：DOP 工作台 · 已有文档澄清（${origin === 'local' ? '本地上传' : 'RDP'}）]`,
     `文档名称：《${docName}》${verSuffix}`,
     '',
     '请对照企业需求模板规范，针对下列已加载文档上下文开展缺口体检与多轮澄清（如需核对关联单据或补充章节正文，可按需调用 forge_workbench_rmp_outline_read / forge_workbench_rmp_section_read / forge_workbench_requirement_read）：',
@@ -146,7 +301,7 @@ function buildFromDocPrompt(input) {
     meta: {
       promptKind: 'req.clarify.from_doc',
       title: `文档澄清 · ${docName.slice(0, 24)}`,
-      sourceSummary: `${origin === 'local' ? '本地文档' : 'RMP 文档'}《${docName}》${verSuffix}`,
+      sourceSummary: `${origin === 'local' ? '本地文档' : 'RDP 文档'}《${docName}》${verSuffix}`,
       docCount: 1,
       byteLength: Buffer.byteLength(prompt, 'utf8'),
       charLength: prompt.length,
@@ -198,13 +353,13 @@ function buildRequirementCardPrompt(input) {
 
   const taskInstruction = mode === 'qa'
     ? [
-      `请基于需求 ${reqNo}（${reqName}）以上上下文开展定向问答梳理（如需进一步查看需求全貌或关联 RMP 文档正文，请调用 forge_workbench_requirement_read、forge_workbench_rmp_doc_search、forge_workbench_rmp_outline_read 与 forge_workbench_rmp_section_read）：`,
+      `请基于需求 ${reqNo}（${reqName}）以上上下文开展定向问答梳理（如需进一步查看需求全貌或关联 RDP 文档正文，请调用 forge_workbench_requirement_read、forge_workbench_rmp_doc_search、forge_workbench_rmp_outline_read 与 forge_workbench_rmp_section_read）：`,
       '1. 提炼核心业务流程、渠道范围、参数阈值口径与异常边界；',
       '2. 若文档或字段存在缺口需我确认，调用 ask_user_question 列出选项供我在对话框点选，严禁编造缺失参数；',
       '3. 对齐后总结需核验的安全与合规要点。',
     ]
     : [
-      `请围绕需求 ${reqNo}（${reqName}）协助澄清并拆解用户故事（先按需调用 forge_workbench_requirement_read 及关联 RMP 文档工具 forge_workbench_rmp_outline_read / forge_workbench_rmp_section_read 读取完整背景与章节内容）：`,
+      `请围绕需求 ${reqNo}（${reqName}）协助澄清并拆解用户故事（先按需调用 forge_workbench_requirement_read 及关联 RDP 文档工具 forge_workbench_rmp_outline_read / forge_workbench_rmp_section_read 读取完整背景与章节内容）：`,
       '1. 对照背景、描述与文档中的规则/阈值/渠道/合规口径缺口，先通过 ask_user_question 弹出候选选项卡片让我直接在对话框点选对齐；',
       '2. 口径对齐后按企业用户故事颗粒度拆解任务清单，标注需要联动「安全」或「合规」评审的故事及理由；',
       '3. 输出可审阅的故事拆分预览表供我确认。',
@@ -339,6 +494,7 @@ export function buildRequirementPrompt(spec) {
     throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '提示词构造参数必须为对象');
   }
   const key = spec.actionKey;
+  if (key === 'req.clarify.start') return buildClarifyStartPrompt(spec);
   if (key === 'req.create.one_sentence') return buildOneSentencePrompt(spec);
   if (key === 'req.clarify.from_doc') return buildFromDocPrompt(spec);
   if (key === 'req.card.clarify_and_split') return buildRequirementCardPrompt(spec);

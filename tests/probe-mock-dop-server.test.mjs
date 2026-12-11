@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
+import http from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -276,12 +279,17 @@ test('mock-dop-server 完整仿真 DOP 双轨鉴权、7 路待办、三大进展
   );
   assert.equal((await tabNode3Empty.json()).data.html, '<p class="nodata"></p>');
 
-  // 5.1 仿真 DOP HTML 页面（用于外链直接弹出浏览器示意，全面对齐内网真实路由）
+  // 5.1 仿真 DOP HTML 页面（含根路径 / 200 连通探测及外链/进展板路由示意）
   for (const pagePath of [
+    '/',
     '/dop/asd/requirement?id=a6524d93122e4aab96022254da0c05cf',
     '/dop/asd/storyDetail?id=STORY-MOCK-1004',
     '/backstage/workflow/serviceApply/applyCopyView?wjbiid=WJBI-MOCK-01',
     '/dop/asd/dashboard',
+    '/dop/asd/listmode?stageId=in_operation&from=dashboard',
+    '/dop/asd/relManage?processStateId=approved&activeName=person',
+    '/dop/asd/story?paramName=progressState&paramValue=normal',
+    '/dop/asd/projectManage?stageId=new_create&tabName=responsible',
     '/rdp/',
   ]) {
     const htmlRes = await fetch(`${base}${pagePath}`);
@@ -309,4 +317,256 @@ test('mock-dop-server 完整仿真 DOP 双轨鉴权、7 路待办、三大进展
   });
   assert.equal(rateLimited.status, 429);
   assert.equal(rateLimited.headers.get('retry-after'), '2');
+
+  // 7. P0 需求澄清扩展路由（RAG 搜索 / 知识库 status=2 / 模板 137 / downloadDoc / 故事分页 / 附件下载）
+  const ragEmpty = await fetch(`${base}/rdp/vpgatway/aiprovider/api/llm/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ search: 'NOMATCH' }),
+  });
+  assert.equal(ragEmpty.status, 200);
+  assert.equal(await ragEmpty.text(), '');
+
+  const ragMissingParam = await fetch(`${base}/rdp/vpgatway/aiprovider/api/llm/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(ragMissingParam.status, 200);
+  assert.equal(await ragMissingParam.text(), '');
+
+  const ragHitRaw = await fetch(`${base}/rdp/vpgatway/aiprovider/api/llm/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-mock-rag-shape': 'array' },
+    body: JSON.stringify({ search: '组织结算' }),
+  });
+  assert.equal(ragHitRaw.status, 200);
+  const ragHitText = await ragHitRaw.text();
+  assert.ok(ragHitText.includes('"pageId":900719925474099311'), '挡板应输出裸18位整型以便真测字符串化解析');
+
+  const rag404 = await fetch(`${base}/rdp/vpgatway/aiprovider/api/llm/searchX`, { method: 'POST' });
+  assert.equal(rag404.status, 404);
+
+  const kbStatus2Res = await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/newService/listPageByDocVer`, {
+    method: 'POST',
+    headers: { ...rmpHeaders, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ knowledgeBaseStatus: '2', currentPage: '1', numPerPage: '10' }),
+  });
+  assert.equal(kbStatus2Res.status, 200);
+  const kbStatus2Json = await kbStatus2Res.json();
+  assert.equal(kbStatus2Json.data.resultList.length, 2);
+  assert.ok(kbStatus2Json.data.resultList.every((row) => row.status === '上架成功' && !('analysis' in row)));
+
+  const tpl137Res = await fetch(`${base}/rdp/vpgatway/vrmprovider/api/all/pageData?entityid=137`, {
+    method: 'POST',
+    headers: { ...rmpHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(tpl137Res.status, 200);
+  const tpl137Json = await tpl137Res.json();
+  assert.equal(tpl137Json.data.resultList.length, 4);
+
+  const downloadTplRes = await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/downloadDoc?docId=ID-MOCK-7593`, {
+    headers: rmpHeaders,
+  });
+  assert.equal(downloadTplRes.status, 200);
+  const downloadTplBuf = Buffer.from(await downloadTplRes.arrayBuffer());
+  assert.equal(downloadTplBuf.subarray(0, 4).toString('hex'), '504b0304');
+
+  const downloadInitTplRes = await fetch(`${base}/rdp/vpgatway/vrmprovider/rms/api/downloadDoc?docId=ID-MOCK-7600`, {
+    headers: rmpHeaders,
+  });
+  assert.equal(downloadInitTplRes.status, 200);
+  const downloadInitTplBuf = Buffer.from(await downloadInitTplRes.arrayBuffer());
+  assert.equal(downloadInitTplBuf.subarray(0, 4).toString('hex'), '504b0304');
+
+  const storiesPaged = await (
+    await fetch(`${base}/asd/api/requirement/a6524d93122e4aab96022254da0c05cf/story/paged?pageSize=20`, { headers: dopHeaders })
+  ).json();
+  assert.equal(storiesPaged.data.items.length, 2);
+  assert.equal(storiesPaged.data.totalItems, 5);
+
+  const req1009Res = await (
+    await fetch(`${base}/asd/api/requirement/one/a6524d93122e4aab96022254da0c05cf`, { headers: dopHeaders })
+  ).json();
+  assert.equal(req1009Res.no, 'REQ-MOCK-1009');
+
+  const req1005ById = await (
+    await fetch(`${base}/asd/api/requirement/one/dc2cb51273ff489cada9fe06f7a9bb17`, { headers: dopHeaders })
+  ).json();
+  assert.equal(req1005ById.id, 'dc2cb51273ff489cada9fe06f7a9bb17');
+  assert.equal(req1005ById.no, 'REQ-MOCK-1005');
+  assert.notEqual(req1005ById.name, req1009Res.name);
+  assert.notEqual(req1005ById.backGround, req1009Res.backGround);
+
+  const req1005ByNo = await (
+    await fetch(`${base}/asd/api/requirement/one/REQ-MOCK-1005`, { headers: dopHeaders })
+  ).json();
+  assert.equal(req1005ByNo.id, 'dc2cb51273ff489cada9fe06f7a9bb17');
+  assert.equal(req1005ByNo.no, 'REQ-MOCK-1005');
+
+  const req1006Res = await (
+    await fetch(`${base}/asd/api/requirement/one/4ad274004f5e4a84a5218cca3b43571f`, { headers: dopHeaders })
+  ).json();
+  assert.equal(req1006Res.id, '4ad274004f5e4a84a5218cca3b43571f');
+  assert.equal(req1006Res.no, 'REQ-MOCK-1006');
+
+  const req1007Res = await (
+    await fetch(`${base}/asd/api/requirement/one/2166ff03c7124b459b8ea96d6bbd22f6`, { headers: dopHeaders })
+  ).json();
+  assert.equal(req1007Res.id, '2166ff03c7124b459b8ea96d6bbd22f6');
+  assert.equal(req1007Res.no, 'REQ-MOCK-1007');
+
+  const reqUnknownRes = await fetch(`${base}/asd/api/requirement/one/REQ-NONEXISTENT-9999`, { headers: dopHeaders });
+  assert.equal(reqUnknownRes.status, 400);
+
+  const attList = await (
+    await fetch(`${base}/asd/api/requirement/a6524d93122e4aab96022254da0c05cf/attachment`, { headers: dopHeaders })
+  ).json();
+  assert.equal(attList.length, 2);
+
+  const att1005List = await (
+    await fetch(`${base}/asd/api/requirement/dc2cb51273ff489cada9fe06f7a9bb17/attachment`, { headers: dopHeaders })
+  ).json();
+  assert.equal(att1005List.length, 2);
+  assert.equal(att1005List[0].requirementId, 'dc2cb51273ff489cada9fe06f7a9bb17');
+
+  const attUnknownRes = await fetch(`${base}/asd/api/requirement/REQ-NONEXISTENT-9999/attachment`, { headers: dopHeaders });
+  assert.equal(attUnknownRes.status, 400);
+
+  const attDocRes = await fetch(`${base}/asd/api/requirement/${attList[0].id}/attachment/download`, { headers: dopHeaders });
+  assert.equal(attDocRes.status, 200);
+  assert.match(attDocRes.headers.get('content-disposition') ?? '', /^attachment;filename=/u);
+  const attDocBuf = Buffer.from(await attDocRes.arrayBuffer());
+  assert.equal(attDocBuf.subarray(0, 8).toString('hex'), 'd0cf11e0a1b11ae1');
+
+  const attNopeRes = await fetch(`${base}/asd/api/requirement/NOPE/attachment/download`, { headers: dopHeaders });
+  assert.equal(attNopeRes.status, 400);
+  assert.equal((await attNopeRes.json()).message, '附件不存在');
+
+  // 8. EKB 直连向量检索挡板接口校验（免 _tk、缺 ipPort 错、无效库 code 99、18 位大整数、NOMATCH 低分切片）
+  const ekbHitRes = await fetch(`${base}/ekb/api/openapi/ai/v1/vector/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      appId: 'AIH-MOCK',
+      userId: 'svc-mock',
+      tenantId: '700000000000000100',
+      ipPort: '127.0.0.1:80',
+      query: '结算审批',
+      knowledgeIdList: ['700000000000000101'],
+    }),
+  });
+  assert.equal(ekbHitRes.status, 200);
+  const ekbHitText = await ekbHitRes.text();
+  assert.ok(ekbHitText.includes('"pageId":900719925474099311'));
+  const ekbHitParsed = JSON.parse(ekbHitText);
+  assert.equal(ekbHitParsed.code, '1');
+  assert.equal(ekbHitParsed.data.length, 3);
+
+  const ekbBadKb = await (await fetch(`${base}/ekb/api/openapi/ai/v1/vector/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      appId: 'AIH-MOCK',
+      userId: 'svc-mock',
+      tenantId: '700000000000000100',
+      ipPort: '127.0.0.1:80',
+      query: '结算',
+      knowledgeList: ['700000000000000100-700000000000000101'],
+    }),
+  })).json();
+  assert.equal(ekbBadKb.code, '99');
+
+  const ekbNoIp = await (await fetch(`${base}/ekb/api/openapi/ai/v1/vector/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      appId: 'AIH-MOCK',
+      userId: 'svc-mock',
+      tenantId: '700000000000000100',
+      query: '结算',
+      knowledgeIdList: ['700000000000000101'],
+    }),
+  })).json();
+  assert.equal(ekbNoIp.code, '0');
+
+  const ekbLowOnly = await (await fetch(`${base}/ekb/api/openapi/ai/v1/vector/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      appId: 'AIH-MOCK',
+      userId: 'svc-mock',
+      tenantId: '700000000000000100',
+      ipPort: '127.0.0.1:80',
+      query: 'NOMATCH',
+      knowledgeIdList: ['700000000000000101'],
+    }),
+  })).json();
+  assert.equal(ekbLowOnly.code, '1');
+  assert.equal(ekbLowOnly.data.length, 1);
+  assert.ok(ekbLowOnly.data[0].score.value < 0.05);
+
+  const ekbDefaultReq = await (await fetch(`${base}/ekb/api/openapi/ai/v1/vector/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      appId: 'AIH',
+      userId: 'heluo-forge',
+      tenantId: '741322260231425739',
+      ipPort: '127.0.0.1:80',
+      query: '结算审批',
+      knowledgeIdList: ['782631951489780631'],
+    }),
+  })).json();
+  assert.equal(ekbDefaultReq.code, '1');
+  assert.equal(ekbDefaultReq.data.length, 3);
+
+  const ekbDefaultArch = await (await fetch(`${base}/ekb/api/openapi/ai/v1/vector/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      appId: 'AIH',
+      userId: 'heluo-forge',
+      tenantId: '741322260231425739',
+      ipPort: '127.0.0.1:80',
+      query: '接口规范',
+      knowledgeIdList: ['794513712233657097'],
+    }),
+  })).json();
+  assert.equal(ekbDefaultArch.code, '1');
+  assert.equal(ekbDefaultArch.data.length, 2);
+
+  // 9. 企业文档品牌接口（免鉴权 200、PNG + SHA-256 一致、uiLabels、templates 及 x-mock-brand-labels 覆盖）
+  const brandRes = await fetch(`${base}/aic/api/workbench/doc-brand-profile`);
+  assert.equal(brandRes.status, 200);
+  const brandJson = await brandRes.json();
+  assert.equal(brandJson.code, 200);
+  assert.equal(brandJson.data?.orgShortName, '示例企业');
+  assert.deepEqual(brandJson.data?.uiLabels, {
+    workbenchTitle: 'DOP 工作台',
+    dopPlatformName: 'DOP',
+    rdpPlatformName: 'RDP',
+  });
+  const logoBuf = Buffer.from(brandJson.data?.logo?.pngBase64 ?? '', 'base64');
+  assert.equal(logoBuf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(createHash('sha256').update(logoBuf).digest('hex'), brandJson.data?.logo?.sha256);
+  assert.ok(brandJson.data?.templates?.['business-req-v1.6']);
+  assert.ok(brandJson.data?.templates?.['business-req-initiation-v1.6']);
+
+  const asciiBrandHeader = JSON.stringify({
+    orgShortName: '覆写企业',
+    uiLabels: { workbenchTitle: '自定义工作台', dopPlatformName: 'DOP2', rdpPlatformName: 'RDP2' },
+  }).replace(/[^\x00-\x7f]/gu, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+  const overrideRes = await fetch(`${base}/aic/api/workbench/doc-brand-profile`, {
+    headers: {
+      'x-mock-brand-labels': asciiBrandHeader,
+    },
+  });
+  assert.equal(overrideRes.status, 200);
+  const overrideJson = await overrideRes.json();
+  assert.equal(overrideJson.data?.orgShortName, '覆写企业');
+  assert.equal(overrideJson.data?.uiLabels?.workbenchTitle, '自定义工作台');
+  assert.equal(overrideJson.data?.uiLabels?.rdpPlatformName, 'RDP2');
 });

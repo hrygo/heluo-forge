@@ -202,5 +202,41 @@
     "source": "intranet-corpus-resanitized",
     "bytes": 203,
     "note": "ITSM 详情换票跳链 GET /odo/api/online/process/url?wjbiid=...（已二次脱敏至本地挡板域）"
+  },
+  {
+    "file": "rdp_kb_search_hit.json",
+    "source": "synthetic-p0-20261207",
+    "bytes": 2327,
+    "note": "RDP 需求知识库 RAG 语义检索 POST /rdp/vpgatway/aiprovider/api/llm/search 命中样本（15字段，含18位长ID占位）"
+  },
+  {
+    "file": "rdp_kb_listPageByDocVer.json",
+    "source": "synthetic-p0-20261207",
+    "bytes": 3202,
+    "note": "RDP 知识库文档列表 POST .../rms/newService/listPageByDocVer（含 status=上架成功/待上架/待上传，无 analysis 字段）"
+  },
+  {
+    "file": "rdp_template_137_list.json",
+    "source": "synthetic-p0-20261207",
+    "bytes": 3075,
+    "note": "RDP 需求文档模板目录 POST .../api/all/pageData?entityid=137（业务需求V1.6/软件需求/详细设计）"
+  },
+  {
+    "file": "asd_requirement_attachments.json",
+    "source": "synthetic-p0-20261207",
+    "bytes": 720,
+    "note": "原效需求附件列表 GET /asd/api/requirement/{id}/attachment（含 .doc 与 .docx）"
+  },
+  {
+    "file": "asd_requirement_stories_paged.json",
+    "source": "synthetic-p0-20261207",
+    "bytes": 749,
+    "note": "原效需求故事分页 GET /asd/api/requirement/{id}/story/paged（data.items 口径，totalItems 含已删除项）"
+  },
+  {
+    "file": "ekb_direct_search_hit.json",
+    "source": "synthetic-p0-20261207-v2",
+    "bytes": 4653,
+    "note": "EKB 直连向量检索 POST /ekb/api/openapi/ai/v1/vector/search 中性脱敏样本（覆盖需求库/架构库、0.002低分噪点及..docx文件名）"
   }
 ]

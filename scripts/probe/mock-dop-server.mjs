@@ -9,18 +9,71 @@
  *   - 强校验 commonDashboard 4 个互斥布尔视角参数与 getOutlineTree 的 form-urlencoded 提交格式；
  *   - 支持 x-mock-scenario=empty 与 x-mock-fault（401/403/429/503/delay:<ms>）。
  */
-import { randomBytes } from 'node:crypto';
+import { Buffer } from 'node:buffer';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
+import { buildMinimalDocxBuffer } from '../../packages/forge-plugin-devops-workbench/src/domains/requirement/ooxml.mjs';
 
 const DEFAULT_PORT = 5610;
 const DEFAULT_TOKENS = Object.freeze(['mock-dop-token']);
 const DEFAULT_FIXTURES_DIR = fileURLToPath(new URL('./fixtures/dop-workbench', import.meta.url));
+const WORKBENCH_TEMPLATES_DIR = fileURLToPath(
+  new URL('../../packages/forge-plugin-devops-workbench/assets/templates', import.meta.url),
+);
 const TK_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FAULT_DELAY_MS = 5000;
+
+function pngChunk(type, data) {
+  const typeBuf = Buffer.from(type, 'ascii');
+  const lenBuf = Buffer.allocUnsafe(4);
+  lenBuf.writeUInt32BE(data.length, 0);
+  const crcBuf = Buffer.allocUnsafe(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])) >>> 0, 0);
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+function buildNeutralMockLogoPng(width = 204, height = 48) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = Buffer.allocUnsafe(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const stride = 1 + width * 3;
+  const raw = Buffer.allocUnsafe(stride * height);
+  for (let y = 0; y < height; y += 1) {
+    const rowOff = y * stride;
+    raw[rowOff] = 0; // filter none
+    for (let x = 0; x < width; x += 1) {
+      const px = rowOff + 1 + x * 3;
+      raw[px] = 0x3b;
+      raw[px + 1] = 0x6c;
+      raw[px + 2] = 0xf5;
+    }
+  }
+
+  const buf = Buffer.concat([
+    sig,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+  return {
+    pngBase64: buf.toString('base64'),
+    sha256: createHash('sha256').update(buf).digest('hex'),
+  };
+}
+
+const MOCK_BRAND_LOGO = buildNeutralMockLogoPng(204, 48);
 
 const EXCLUSIVE_REQ_VIEWS = Object.freeze([
   'managedByMe',
@@ -181,12 +234,104 @@ function isDopDomain(pathname) {
 }
 
 function isRmpDomain(pathname) {
-  return pathname.startsWith('/rdp/vpgatway/');
+  return pathname.startsWith('/rdp/vpgatway/') || pathname.startsWith('/ekb/');
 }
 
 function selectByKey(mapping, value, fallbackKey) {
   const key = mapping[value] ?? fallbackKey;
   return key;
+}
+
+const KB_STATUS_BY_CODE = Object.freeze({
+  '0': '待上传',
+  '1': '待上架',
+  '2': '上架成功',
+  '3': '下架成功',
+  '4': '上架失败',
+});
+
+const OLE2_MAGIC_PREFIX = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+
+function buildSampleDocxForDocId(docId) {
+  if (docId === 'ID-MOCK-7593') {
+    const specFile = join(WORKBENCH_TEMPLATES_DIR, 'business-req-v1.6.template.json');
+    if (existsSync(specFile)) {
+      return buildMinimalDocxBuffer(JSON.parse(readFileSync(specFile, 'utf8')));
+    }
+    return buildMinimalDocxBuffer({
+      title: '示例企业_XX业务_业务需求说明书V1.6',
+      headings: [
+        { level: 1, text: '需求概述' },
+        { level: 2, text: '背景' },
+        { level: 1, text: '业务功能类需求' },
+      ],
+      paragraphs: ['本模板为外网挡板合成的 V1.6 标准空白结构示例。'],
+    });
+  }
+  if (docId === 'ID-MOCK-7600') {
+    const specFile = join(WORKBENCH_TEMPLATES_DIR, 'business-req-initiation-v1.6.template.json');
+    if (existsSync(specFile)) {
+      return buildMinimalDocxBuffer(JSON.parse(readFileSync(specFile, 'utf8')));
+    }
+    return buildMinimalDocxBuffer({
+      title: '示例企业_XX项目_业务需求方案V1.6',
+      headings: [
+        { level: 1, text: '需求概述' },
+        { level: 2, text: '背景' },
+        { level: 1, text: '业务效益目标' },
+      ],
+      paragraphs: ['本模板为外网挡板合成的项目立项阶段业务需求方案 V1.6 空白结构示例。'],
+    });
+  }
+  if (docId === 'ID-MOCK-7598') {
+    return buildMinimalDocxBuffer({
+      title: '示例企业_XX项目_软件需求分析及设计说明书',
+      headings: [
+        { level: 1, text: '需求概述' },
+        { level: 2, text: '背景' },
+        { level: 2, text: '建设目标' },
+        { level: 1, text: '总体项目范围' },
+        { level: 1, text: '非功能性需求' },
+      ],
+      paragraphs: ['软件需求说明书空白模板示例。'],
+    });
+  }
+  if (docId === 'ID-MOCK-7596') {
+    return buildMinimalDocxBuffer({
+      title: '示例企业_XX项目_详细设计说明书',
+      headings: [
+        { level: 1, text: '前言' },
+        { level: 1, text: '系统结构' },
+        { level: 2, text: '功能需求' },
+        { level: 1, text: '子系统1' },
+      ],
+      paragraphs: ['详细设计说明书空白模板示例。'],
+    });
+  }
+  return buildMinimalDocxBuffer({
+    title: `知识库需求文档_${docId}`,
+    headings: [
+      { level: 1, text: '需求概述' },
+      { level: 2, text: '业务背景与目标' },
+      { level: 1, text: '业务功能类需求' },
+      { level: 2, text: '审批阈值与复核规则' },
+      { level: 1, text: '非功能类需求' },
+      { level: 2, text: '安全性要求' },
+    ],
+    paragraphs: [
+      '单笔大额交易金额 >= 500000 元须触发双人复核；支持按一级机构配置阈值。',
+      '批量敏感数据查询须执行脱敏与水印审计，禁止办公网批量导出。',
+    ],
+  });
+}
+
+function sendBinary(res, status, buffer, extraHeaders = {}) {
+  res.writeHead(status, {
+    'content-length': String(buffer.length),
+    'cache-control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(buffer);
 }
 
 /**
@@ -237,6 +382,125 @@ export function createMockDopServer(options = {}) {
     const data = fixtures.get(name);
     if (data === undefined) throw new Error(`Missing mock fixture: ${name}`);
     return clone(data);
+  };
+
+  const MOCK_REQUIREMENT_COPY = Object.freeze({
+    'REQ-MOCK-1005': {
+      backGround: '<p>示例需求背景：当前跨部门业务流程与审批节点配置口径分散，缺少统一标准化管控台账，导致日常运维与合规核对成本较高。</p>',
+      description: '<p>示例需求描述：1）梳理标准化流程模板与状态流转规则；2）统一审批节点授权配置与操作留痕口径；3）支持现有单据按只读基线比对差异。</p>',
+      reqBenefit: '<p>统一跨部门业务流程标准，降低手工核对与返工成本约 30%。</p>',
+      reqDocs: [
+        {
+          docCode: 'DOC-MOCK-1002',
+          docId: '90001002',
+          docName: '示例业务需求规格说明书_1.0.0',
+          docVer: '1.2.0',
+        },
+      ],
+    },
+    'REQ-MOCK-1006': {
+      backGround: '<p>示例需求背景：既有流程审批链路存在重复录入与多口径校验问题，亟需通过标准化模板收口分支逻辑与异常处理规则。</p>',
+      description: '<p>示例需求描述：1）收敛常规流程申请与复核分支；2）明确异常驳回与超时升级策略；3）提供流程变更追溯与合规审计日志。</p>',
+      reqBenefit: '<p>压缩常规流程流转耗时，消除多头校验造成的口径偏差。</p>',
+      reqDocs: [
+        {
+          docCode: 'DOC-MOCK-1003',
+          docId: '90001003',
+          docName: '示例业务需求规格说明书_1.0.0',
+          docVer: '2.0.0',
+        },
+      ],
+    },
+    'REQ-MOCK-1007': {
+      backGround: '<p>示例需求背景：参与类待办需求在受理阶段缺乏统一基线模板，业务口径变更缺少结构化追踪视图。</p>',
+      description: '<p>示例需求描述：1）建立需求受理前核心业务要素预检清单；2）规范跨团队协同评审结论回填格式；3）保留版本演进审计记录。</p>',
+      reqBenefit: '<p>缩短受理前口径对齐周期，提升跨团队协同效率。</p>',
+      reqDocs: [
+        {
+          docCode: 'DOC-MOCK-1001',
+          docId: '90001001',
+          docName: '示例业务需求规格说明书_1.0.0',
+          docVer: '1.1.0',
+        },
+      ],
+    },
+    'REQ-MOCK-1008': {
+      backGround: '<p>示例需求背景：实施阶段中长期流程优化事项缺乏分级追踪指标与阶段复盘统计口径。</p>',
+      description: '<p>示例需求描述：1）统一实施中需求的状态变更检查点；2）支持按渠道与业务域汇总异常挂起项；3）输出阶段性流程标准化达成报告。</p>',
+      reqBenefit: '<p>强化实施过程透明度与标准化执行落地率。</p>',
+      reqDocs: [
+        {
+          docCode: 'DOC-MOCK-1002',
+          docId: '90001002',
+          docName: '示例业务需求规格说明书_1.0.0',
+          docVer: '1.2.0',
+        },
+      ],
+    },
+  });
+
+  const safeDecodeParam = (raw) => {
+    try {
+      return decodeURIComponent(String(raw ?? '')).trim();
+    } catch {
+      return '';
+    }
+  };
+
+  const resolveRequirementDetail = (rawId) => {
+    const key = safeDecodeParam(rawId);
+    if (!key || key === 'NOPE') return null;
+
+    const base = getFixture('requirement_one.json');
+    const lowerKey = key.toLowerCase();
+    if (String(base.id ?? '').toLowerCase() === lowerKey || String(base.no ?? '').toLowerCase() === lowerKey) {
+      return base;
+    }
+
+    const managed = getFixture('commonDashboard_requirement_managed.json');
+    const participant = getFixture('commonDashboard_requirement_participant.json');
+    const pool = [
+      ...(Array.isArray(managed?.items) ? managed.items : []),
+      ...(Array.isArray(participant?.items) ? participant.items : []),
+    ];
+    const matched = pool.find(
+      (item) =>
+        String(item?.requirementId ?? '').toLowerCase() === lowerKey ||
+        String(item?.requirementNo ?? '').toLowerCase() === lowerKey,
+    );
+    if (!matched) return null;
+
+    const overrideCopy = MOCK_REQUIREMENT_COPY[matched.requirementNo] ?? {};
+    const detail = clone(base);
+    detail.id = matched.requirementId;
+    detail.no = matched.requirementNo;
+    detail.name = matched.requirementName;
+    if (matched.stage) detail.stage = matched.stage;
+    if (matched.state) detail.state = matched.state;
+    if (detail.archInfo && typeof detail.archInfo === 'object') {
+      detail.archInfo.requirementId = matched.requirementId;
+    }
+    if (matched.managerUser && detail.manager) {
+      detail.manager.loginCode = matched.managerUser.loginCode ?? detail.manager.loginCode;
+      detail.manager.name = matched.managerUser.name ?? detail.manager.name;
+    }
+    if (matched.businessOwnerUser && detail.businessOwner) {
+      detail.businessOwner.loginCode = matched.businessOwnerUser.loginCode ?? detail.businessOwner.loginCode;
+      detail.businessOwner.name = matched.businessOwnerUser.name ?? detail.businessOwner.name;
+    }
+    if (matched.archManagerUser && detail.archManager) {
+      detail.archManager.loginCode = matched.archManagerUser.loginCode ?? detail.archManager.loginCode;
+      detail.archManager.name = matched.archManagerUser.name ?? detail.archManager.name;
+    }
+    if (matched.projectManager && detail.projectManager) {
+      detail.projectManager.loginCode = matched.projectManager.loginCode ?? detail.projectManager.loginCode;
+      detail.projectManager.name = matched.projectManager.name ?? detail.projectManager.name;
+    }
+    if (overrideCopy.backGround) detail.backGround = overrideCopy.backGround;
+    if (overrideCopy.description) detail.description = overrideCopy.description;
+    if (overrideCopy.reqBenefit) detail.reqBenefit = overrideCopy.reqBenefit;
+    if (Array.isArray(overrideCopy.reqDocs)) detail.reqDocs = clone(overrideCopy.reqDocs);
+    return detail;
   };
 
   const handleDopRequest = async (req, res, url, emptyScenario) => {
@@ -394,10 +658,11 @@ export function createMockDopServer(options = {}) {
 
     if (req.method === 'GET' && pathname.startsWith('/asd/api/requirement/one/')) {
       const id = pathname.slice('/asd/api/requirement/one/'.length);
-      if (!id || id === 'NOPE') {
+      const detail = resolveRequirementDetail(id);
+      if (!detail) {
         return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '数据不存在', status: 400 });
       }
-      return sendJson(res, 200, getFixture('requirement_one.json'));
+      return sendJson(res, 200, detail);
     }
 
     if (req.method === 'GET' && (pathname.startsWith('/asd/api/story/one/') || pathname === '/asd/api/story/info')) {
@@ -450,6 +715,76 @@ export function createMockDopServer(options = {}) {
       return sendJson(res, 200, getFixture('asd_story_reqItem_query.json'));
     }
 
+    if (req.method === 'GET' && /^\/asd\/api\/requirement\/([^/]+)\/story\/paged$/u.test(pathname)) {
+      const m = /^\/asd\/api\/requirement\/([^/]+)\/story\/paged$/u.exec(pathname);
+      const id = decodeURIComponent(m[1]);
+      if (!id || id === 'NOPE') {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '数据不存在', status: 400 });
+      }
+      const payload = getFixture('asd_requirement_stories_paged.json');
+      if (emptyScenario && payload.data) {
+        payload.data.items = [];
+      }
+      return sendJson(res, 200, payload);
+    }
+
+    if (req.method === 'GET' && /^\/asd\/api\/requirement\/([^/]+)\/attachment$/u.test(pathname)) {
+      const m = /^\/asd\/api\/requirement\/([^/]+)\/attachment$/u.exec(pathname);
+      const detail = resolveRequirementDetail(m[1]);
+      if (!detail) {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '数据不存在', status: 400 });
+      }
+      if (emptyScenario) {
+        return sendJson(res, 200, []);
+      }
+      const list = getFixture('asd_requirement_attachments.json');
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (item && typeof item === 'object') {
+            item.requirementId = detail.id;
+          }
+        }
+      }
+      return sendJson(res, 200, list);
+    }
+
+    if (req.method === 'GET' && /^\/asd\/api\/requirement\/([^/]+)\/attachment\/download$/u.test(pathname)) {
+      const m = /^\/asd\/api\/requirement\/([^/]+)\/attachment\/download$/u.exec(pathname);
+      const attachmentId = decodeURIComponent(m[1]);
+      if (attachmentId === 'OVERSIZE' || req.headers['x-mock-oversize'] === '1') {
+        const big = Buffer.alloc(128 * 1024, 0x41);
+        return sendBinary(res, 200, big, {
+          'content-type': 'application/octet-stream',
+          'content-disposition': 'attachment;filename=oversize.bin',
+        });
+      }
+      const list = getFixture('asd_requirement_attachments.json');
+      const matched = Array.isArray(list) ? list.find((item) => item.id === attachmentId) : null;
+      if (!matched) {
+        return sendJson(res, 400, { error: 'Common Exception', message: '附件不存在', status: 400 });
+      }
+      const encodedName = encodeURIComponent(matched.fileName);
+      if (matched.fileName.toLowerCase().endsWith('.doc')) {
+        const docBuf = Buffer.concat([OLE2_MAGIC_PREFIX, Buffer.from('MOCK-LEGACY-DOC-CONTENT', 'utf8'), Buffer.alloc(512)]);
+        return sendBinary(res, 200, docBuf, {
+          'content-type': 'application/msword;charset=UTF-8',
+          'content-disposition': `attachment;filename=${encodedName}`,
+        });
+      }
+      const docxBuf = buildMinimalDocxBuffer({
+        title: matched.fileName,
+        headings: [
+          { level: 1, text: '接口字段补充说明' },
+          { level: 2, text: '请求与响应口径' },
+        ],
+        paragraphs: ['本文件为原效需求 .docx 附件挡板合成流。'],
+      });
+      return sendBinary(res, 200, docxBuf, {
+        'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'content-disposition': `attachment;filename=${encodedName}`,
+      });
+    }
+
     // --- Domain: phase2 reserved（项目 / 研发 / 效能 / 测试四域待采契约路由占位） ---
     return sendJson(res, 404, { error: 'Not Found', path: pathname });
   };
@@ -477,8 +812,170 @@ export function createMockDopServer(options = {}) {
       });
     }
 
+    if (pathname.startsWith('/rdp/vpgatway/aiprovider/')) {
+      if (req.method === 'POST' && pathname === '/rdp/vpgatway/aiprovider/api/llm/search') {
+        if (req.headers['x-mock-rag-auth'] === 'required') {
+          const auth = String(req.headers.authorization ?? '');
+          if (!auth.startsWith('Bearer ') || auth.slice(7).trim() === '') {
+            return sendJson(res, 401, { status: 401, error: 'Unauthorized', message: 'Token required', path: pathname });
+          }
+        }
+        const rawBody = await readBody(req);
+        const body = parseJsonSafe(rawBody);
+        const q = body && typeof body.search === 'string' ? body.search.trim() : '';
+        if (emptyScenario || !q || q.includes('NOMATCH')) {
+          return sendEmpty(res, 200);
+        }
+        const hits = getFixture('rdp_kb_search_hit.json');
+        const prepared = hits.map((item) => ({ ...item, query: q }));
+        const shape = String(req.headers['x-mock-rag-shape'] ?? 'single').trim();
+        let payload;
+        if (shape === 'array') payload = prepared;
+        else if (shape === 'wrapped') payload = { data: prepared };
+        else payload = prepared[0];
+        // 将 18 位测试 ID 字符串还原成裸大整数，真测 JS 大整数防精度丢失能力
+        const text = JSON.stringify(payload).replace(/"(900719925474099\d{3})"/gu, '$1');
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'content-length': String(Buffer.byteLength(text)),
+        });
+        return res.end(text);
+      }
+      return sendJson(res, 404, {
+        timestamp: '2026-12-07T03:56:10.411+00:00',
+        status: 404,
+        error: 'Not Found',
+        path: pathname.slice('/rdp/vpgatway/aiprovider'.length) || pathname,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/ekb/api/openapi/ai/v1/vector/search') {
+      if (req.headers['x-mock-ekb-auth'] === 'required') {
+        const auth = String(req.headers.authorization ?? '');
+        if (!auth.startsWith('Bearer ') || auth.slice(7).trim() === '') {
+          return sendJson(res, 401, { status: 401, error: 'Unauthorized', message: 'Token required', path: pathname });
+        }
+      }
+      const rawBody = await readBody(req);
+      const body = parseJsonSafe(rawBody) ?? {};
+      const ipPort = String(body.ipPort ?? '').trim();
+      if (!ipPort) {
+        return sendJson(res, 200, { code: '0', msg: 'ip不存在。' });
+      }
+      const appId = String(body.appId ?? '').trim();
+      if (!appId || appId === 'WRONG') {
+        return sendJson(res, 200, { code: '0', msg: `AppId不存在 ：【${appId}】。` });
+      }
+      const tenantId = String(body.tenantId ?? '').trim();
+      if (!/^\d{6,30}$/u.test(tenantId)) {
+        return sendJson(res, 200, { code: '0', msg: 'tenantId参数格式错误。' });
+      }
+      const rawKbList = Array.isArray(body.knowledgeIdList)
+        ? body.knowledgeIdList
+        : (Array.isArray(body.knowledgeList) ? body.knowledgeList : []);
+      const validMockKbScopes = new Map([
+        ['782631951489780631', 'requirement'],
+        ['700000000000000101', 'requirement'],
+        ['794513712233657097', 'architecture'],
+        ['700000000000000102', 'architecture'],
+      ]);
+      const kbIds = rawKbList.map((id) => String(id ?? '').trim()).filter(Boolean);
+      if (kbIds.length === 0 || kbIds.some((id) => !validMockKbScopes.has(id))) {
+        return sendJson(res, 200, { code: '99', msg: '知识库不存在。' });
+      }
+      const requestedScopes = new Set(kbIds.map((id) => validMockKbScopes.get(id)));
+
+      const q = typeof body.query === 'string' ? body.query.trim() : '';
+      const rawHits = getFixture('ekb_direct_search_hit.json');
+      const scopedHits = rawHits.filter((item) => requestedScopes.has(item.kbScope));
+      const lowOnly = emptyScenario || !q || q.includes('NOMATCH') || req.headers['x-mock-ekb-empty'] === '1';
+      const selected = lowOnly
+        ? scopedHits.filter((item) => Number(item?.score?.value ?? 1) < 0.05)
+        : scopedHits;
+      const cleaned = selected.map((item) => {
+        const { kbScope: _ks, knowledgeId: _ki, ...rest } = item;
+        return { ...rest, query: q || item.query };
+      });
+      const text = JSON.stringify({ code: '1', msg: '', data: cleaned }).replace(/"(900719925474099\d{3})"/gu, '$1');
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-length': String(Buffer.byteLength(text)),
+      });
+      return res.end(text);
+    }
+
+    if (pathname.startsWith('/ekb/')) {
+      return sendJson(res, 404, { error: 'Not Found', path: pathname });
+    }
+
     if (!isValidTkBearer(req.headers.authorization)) {
       return sendEmpty(res, 401);
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/newService/listPageByDocVer') {
+      const raw = await readBody(req);
+      const ctype = String(req.headers['content-type'] ?? '').toLowerCase();
+      let params;
+      if (ctype.includes('application/json') && raw.trim() !== '') {
+        const j = parseJsonSafe(raw) ?? {};
+        params = new URLSearchParams(Object.entries(j).map(([k, v]) => [k, String(v ?? '')]));
+      } else {
+        params = new URLSearchParams(raw);
+      }
+      const payload = getFixture('rdp_kb_listPageByDocVer.json');
+      if (emptyScenario && payload.data) {
+        payload.data.resultList = [];
+        payload.data.totalRows = 0;
+        return sendJson(res, 200, payload);
+      }
+      let list = Array.isArray(payload.data?.resultList) ? payload.data.resultList : [];
+      const kbStatusCode = params.get('knowledgeBaseStatus');
+      if (kbStatusCode !== null && kbStatusCode !== '') {
+        const expectedLabel = KB_STATUS_BY_CODE[kbStatusCode];
+        list = expectedLabel ? list.filter((it) => it.status === expectedLabel) : [];
+      }
+      const docName = (params.get('docName') ?? '').trim().toLowerCase();
+      if (docName !== '') {
+        list = list.filter((it) => String(it.sfilename ?? '').toLowerCase().includes(docName));
+      }
+      const docType = (params.get('docType') ?? '').trim();
+      if (docType !== '') {
+        list = list.filter((it) => String(it.idoc_type ?? '') === docType);
+      }
+      payload.data.resultList = list;
+      payload.data.totalRows = list.length;
+      return sendJson(res, 200, payload);
+    }
+
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/api/all/pageData') {
+      await readBody(req);
+      const entityid = String(searchParams.get('entityid') ?? '');
+      if (entityid === '137') {
+        const payload = getFixture('rdp_template_137_list.json');
+        if (emptyScenario && payload.data) {
+          payload.data.resultList = [];
+          payload.data.totalRows = 0;
+        }
+        return sendJson(res, 200, payload);
+      }
+      return sendJson(res, 200, { timestamp: '2026-12-07 10:35:00', infocode: 'VP000000', data: { resultList: [], totalRows: 0 }, status: 200 });
+    }
+
+    if (req.method === 'GET' && pathname === '/rdp/vpgatway/vrmprovider/rms/api/downloadDoc') {
+      const docId = String(searchParams.get('docId') ?? '').trim();
+      if (!docId) {
+        return sendJson(res, 400, { status: 400, infocode: 'VP400004', msg: 'Missing docId' });
+      }
+      if (docId === 'NOPE') {
+        return sendJson(res, 404, { status: 404, error: 'Not Found', path: pathname });
+      }
+      const buf = buildSampleDocxForDocId(docId);
+      return sendBinary(res, 200, buf, {
+        'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'content-disposition': `attachment;filename=${encodeURIComponent(`${docId}.docx`)}`,
+      });
     }
 
     if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/api/listAllTodoTask') {
@@ -560,15 +1057,16 @@ export function createMockDopServer(options = {}) {
     if (req.method !== 'GET') return false;
 
     if (pathname === '/dop/asd/requirement' || pathname.startsWith('/dop/requirement/')) {
-      const reqOne = getFixture('requirement_one.json');
       const rawId = pathname === '/dop/asd/requirement'
-        ? (searchParams.get('id') || reqOne.id)
-        : decodeURIComponent(pathname.slice('/dop/requirement/'.length) || reqOne.id);
+        ? (searchParams.get('id') || '')
+        : safeDecodeParam(pathname.slice('/dop/requirement/'.length));
+      const reqOne = resolveRequirementDetail(rawId) ?? getFixture('requirement_one.json');
+      const displayId = rawId || reqOne.id;
       const html = renderPortalPage({
         title: `${reqOne.no} · ${reqOne.name}`,
         badge: `${reqOne.stage?.name ?? '实施中'} / ${reqOne.state?.name ?? '正常'}`,
         rows: [
-          ['需求 ID / 编号', `${rawId} / ${reqOne.no}`],
+          ['需求 ID / 编号', `${displayId} / ${reqOne.no}`],
           ['需求经理', reqOne.manager?.name ?? '--'],
           ['业务负责人', reqOne.businessOwner?.name ?? '--'],
           ['计划上线时间', reqOne.onlineDate ?? '--'],
@@ -644,13 +1142,31 @@ export function createMockDopServer(options = {}) {
       return true;
     }
 
-    if (pathname === '/dop/asd/dashboard' || pathname === '/dop/todo') {
+    if (pathname === '/' || pathname === '/dop/asd/dashboard' || pathname === '/dop/todo') {
       const html = renderPortalPage({
         title: 'DOP 平台 · 全局工作台中心示意页',
         badge: '仪表盘与待办汇聚',
         rows: [
           ['路由确认', pathname],
           ['说明', '外网挡板示意页：内网环境将直接打开企业DOP 平台对应页面'],
+        ],
+      });
+      sendHtml(res, 200, html);
+      return true;
+    }
+
+    if (
+      pathname === '/dop/asd/listmode'
+      || pathname === '/dop/asd/relManage'
+      || pathname === '/dop/asd/story'
+      || pathname === '/dop/asd/projectManage'
+    ) {
+      const html = renderPortalPage({
+        title: `DOP 平台 · 进展板列表筛选示意页 (${pathname})`,
+        badge: '筛选列表路由',
+        rows: [
+          ['路由确认', `${pathname}${url.search}`],
+          ['说明', '外网挡板示意页：对应进展板点击后的筛选列表页面'],
         ],
       });
       sendHtml(res, 200, html);
@@ -683,6 +1199,84 @@ export function createMockDopServer(options = {}) {
       }
 
       const emptyScenario = req.headers['x-mock-scenario'] === 'empty';
+
+      if (req.method === 'GET' && url.pathname === '/aic/api/workbench/doc-brand-profile') {
+        let orgShortName = '示例企业';
+        let techDeptName = '示例部门1';
+        let uiLabels = {
+          workbenchTitle: 'DOP 工作台',
+          dopPlatformName: 'DOP',
+          rdpPlatformName: 'RDP',
+        };
+        const rawOverride = String(req.headers['x-mock-brand-labels'] ?? '').trim();
+        if (rawOverride) {
+          try {
+            const parsed = JSON.parse(rawOverride);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              if (typeof parsed.orgShortName === 'string' && parsed.orgShortName.trim()) {
+                orgShortName = parsed.orgShortName.trim();
+              }
+              if (typeof parsed.techDeptName === 'string' && parsed.techDeptName.trim()) {
+                techDeptName = parsed.techDeptName.trim();
+              }
+              const labelSource = parsed.uiLabels && typeof parsed.uiLabels === 'object' ? parsed.uiLabels : parsed;
+              uiLabels = {
+                workbenchTitle: typeof labelSource.workbenchTitle === 'string' && labelSource.workbenchTitle.trim()
+                  ? labelSource.workbenchTitle.trim()
+                  : uiLabels.workbenchTitle,
+                dopPlatformName: typeof labelSource.dopPlatformName === 'string' && labelSource.dopPlatformName.trim()
+                  ? labelSource.dopPlatformName.trim()
+                  : uiLabels.dopPlatformName,
+                rdpPlatformName: typeof labelSource.rdpPlatformName === 'string' && labelSource.rdpPlatformName.trim()
+                  ? labelSource.rdpPlatformName.trim()
+                  : uiLabels.rdpPlatformName,
+              };
+            }
+          } catch {
+            // 忽略非法测试头
+          }
+        }
+        return sendJson(res, 200, {
+          code: 200,
+          total: 0,
+          message: 'success',
+          data: {
+            profileVersion: 'mock-2026-12-09',
+            orgName: orgShortName,
+            orgShortName,
+            techDeptName,
+            uiLabels,
+            logo: {
+              mimeType: 'image/png',
+              pngBase64: MOCK_BRAND_LOGO.pngBase64,
+              sha256: MOCK_BRAND_LOGO.sha256,
+              widthPx: 204,
+              heightPx: 48,
+              extentCx: 1943100,
+              extentCy: 457200,
+              svg: null,
+            },
+            templates: {
+              'business-req-v1.6': {
+                fileNamePrefix: orgShortName,
+                coverTitlePattern: '{orgShortName}_{subject}_业务需求说明书V1.6',
+                coverHeaderTitlePattern: '{orgShortName}{subject}',
+                coverDocTypeLabel: '业务需求说明书V1.6',
+                textOverrides: {
+                  techDeptPlaceholder: techDeptName,
+                },
+              },
+              'business-req-initiation-v1.6': {
+                fileNamePrefix: orgShortName,
+                coverTitlePattern: '{orgShortName}_{subject}_业务需求方案V1.6',
+                coverHeaderTitlePattern: '{orgShortName}{subject}',
+                coverDocTypeLabel: '业务需求方案V1.6',
+                textOverrides: {},
+              },
+            },
+          },
+        });
+      }
 
       if (isDopDomain(url.pathname)) return await handleDopRequest(req, res, url, emptyScenario);
       if (isRmpDomain(url.pathname)) return await handleRmpRequest(req, res, url, emptyScenario);

@@ -21,6 +21,7 @@ const REQUIRED_ANCHORS = Object.freeze([
   '// §6.4 Efficiency Domain (Phase 2 Reserved)',
   '// §6.5 Testing Domain (Phase 2 Reserved)',
   '// §6.6 Domain View Registry',
+  '// §6.7 Conversation Deliverables & ToolView',
   '// §7 Workbench Root & Fallback Drawer',
   '// §8 Cordis Client Registration',
 ]);
@@ -67,7 +68,7 @@ function createReactStub(hooksRuntime = null) {
   };
 }
 
-function loadClientModule(source, { hooksRuntime = null, fetchImpl = null } = {}) {
+function loadClientModule(source, { hooksRuntime = null, fetchImpl = null, sandboxExtras = null } = {}) {
   let loaded = null;
   const reactStub = createReactStub(hooksRuntime);
   const openedUrls = [];
@@ -87,9 +88,11 @@ function loadClientModule(source, { hooksRuntime = null, fetchImpl = null } = {}
     globalThis: undefined,
     URL,
     URLSearchParams,
+    Blob,
     AbortController,
     setTimeout,
     clearTimeout,
+    ...(sandboxExtras ?? {}),
   };
   sandbox.globalThis = sandbox;
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
@@ -199,21 +202,53 @@ test('client.js static guard: single-file, zero mock/squad/auto-send, and struct
   assert.equal(/^\s*import\s+/mu.test(source), false);
   assert.equal(/^\s*export\s+/mu.test(source), false);
 
-  // 所有必需结构锚点存在
+  // 所有必需结构锚点存在，且 §6.7 归属符号完整
   const checkAnchors = (code) => {
     for (const anchor of REQUIRED_ANCHORS) {
       assert.equal(code.includes(anchor), true, `Missing structural anchor: ${anchor}`);
     }
+    const start67 = code.indexOf('// §6.7 Conversation Deliverables & ToolView');
+    const start7 = code.indexOf('// §7 Workbench Root & Fallback Drawer');
+    assert.ok(start67 >= 0 && start7 > start67, '§6.7 必须位于 §7 之前');
+    const section67 = code.slice(start67, start7);
+    for (const sym of ['forgeReqDeliverablesDefinition', 'ReqDeliverableTailCard', 'ReqDeliverToolRow']) {
+      assert.equal(section67.includes(sym), true, `§6.7 区块缺少核心符号: ${sym}`);
+    }
   };
   checkAnchors(source);
 
-  // 变异测试：破坏任一锚点必须失败
+  // 变异测试：破坏锚点或符号归属必须失败
   const mutated = source.replace('// §4 Host Conversation Draft Bridge', '// broken');
   assert.throws(() => checkAnchors(mutated), /Missing structural anchor/);
+  const mutatedSym = source.replace('function ReqDeliverToolRow(', 'function OtherRow(');
+  assert.throws(() => checkAnchors(mutatedSym), /§6\.7 区块缺少核心符号/);
 
   // 绝不允许在客户端调用消息发送接口
   assert.equal(/\.submit\s*\(/u.test(source), false, 'client.js must never call submit()');
   assert.equal(/conversation\.send\s*\(/u.test(source), false, 'client.js must never call conversation.send()');
+
+  // 产品红线：单入口极简弹窗（双业需模板 + 支持点击/拖拽选本地文件同步带入新会话）+ 禁自发消息 + 禁二期写入按钮
+  assert.equal(source.includes('wb-one-sentence-btn'), false, '旧入口 wb-one-sentence-btn 应已合并移除');
+  assert.equal(source.includes('wb-doc-clarify-btn'), false, '旧入口 wb-doc-clarify-btn 应已合并移除');
+  assert.equal(source.includes('wb-clarify-file-dropzone'), true, '缺少本地文件拖拽/点选框 wb-clarify-file-dropzone');
+  assert.equal(source.includes('wb-clarify-file-input'), true, '缺少本地文件选择控件 wb-clarify-file-input');
+  assert.equal(source.includes('wb-req-clarify-btn'), true, '需求页签顶部应保留单入口 wb-req-clarify-btn');
+  assert.equal(source.includes('wb-req-clarify-modal'), true, '缺少极简启动弹窗 wb-req-clarify-modal');
+  assert.equal(source.includes('\u4fdd\u5b58\u81f3\u9700\u6c42\u7ba1\u7406\u5e73\u53f0'), false, '一期交付卡片不应暴露二期写入按钮');
+
+  // 需求卡片保留左上角需求编号直跳链接，不再在右下角重复渲染 DOP ↗ 按钮
+  assert.equal(source.includes('wb-open-req-portal'), false, '需求卡片右下角不应保留重复的 DOP 跳转按钮');
+  assert.equal(source.includes('sanitizePortalHref(req.portalUrl)'), true, '需求卡片左上角编号仍应保留安全外链跳转');
+
+  // UI 文案与 CSS hover 门禁：禁硬编码「原效」及禁止行业占位词，进展板悬停严格限定于 .heluo-wb-clickable:hover
+  assert.equal(source.includes('\u793a\u4f8b\u94f6\u884c'), false, 'client.js 不得包含禁用行业占位词');
+  assert.equal(source.includes('原效'), false, 'client.js 用户界面文案必须统一使用 DOP / brandStore 动态标签，严禁出现原效');
+  for (const hoverCls of ['.heluo-wb-kpi-lite', '.heluo-wb-inprog-pill', '.heluo-wb-u-node', '.heluo-wb-rail-tile', '.heluo-wb-hl-item']) {
+    const bareRe = new RegExp(`${hoverCls.replace('.', '\\.')}:hover\\b`, 'u');
+    const safeRe = new RegExp(`${hoverCls.replace('.', '\\.')}\\.heluo-wb-clickable:hover\\b`, 'u');
+    assert.equal(bareRe.test(source), false, `CSS 中 ${hoverCls} 不得使用裸 :hover`);
+    assert.equal(safeRe.test(source), true, `CSS 中 ${hoverCls} 必须严格限定在 .heluo-wb-clickable:hover`);
+  }
 
   // 扫描包内全部源码与清单：严禁内置 Mock、分队开关、或非允许测试文件
   const filesToScan = [
@@ -737,4 +772,1752 @@ test('client.js UI & i18n guard: no duplicate CFG_CSS style tag, nested locale p
   const treeConfigMissing = renderExpanded(ctxWithSettings);
   assert.ok(findByTestId(treeConfigMissing, 'wb-connection-settings'), 'CONFIG_MISSING 态应展示连接配置表单');
   assert.ok(findByTestId(treeConfigMissing, 'wb-customize-btn'), 'CONFIG_MISSING 态保留定制入口');
+});
+
+test('波次 3：ReqClarifyModal 支持 2 份业务需求模板、点击/拖拽选本地文件、多源组合与「生成提示词」', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const slots = [];
+  const effects = [];
+  let cursor = 0;
+
+  const hooksRuntime = {
+    useState(init) {
+      const idx = cursor++;
+      if (!(idx in slots)) slots[idx] = typeof init === 'function' ? init() : init;
+      return [slots[idx], (upd) => { slots[idx] = typeof upd === 'function' ? upd(slots[idx]) : upd; }];
+    },
+    useRef(init) {
+      const idx = cursor++;
+      if (!(idx in slots)) slots[idx] = { current: init };
+      return slots[idx];
+    },
+    useEffect(fn) {
+      effects.push(fn);
+    },
+    useCallback(fn) {
+      return fn;
+    },
+    useMemo(fn) {
+      return fn();
+    },
+  };
+
+  const fetchCalls = [];
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime,
+    fetchImpl: async (url) => {
+      fetchCalls.push(url);
+      if (url.includes('/templates')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            items: [
+              { templateId: 'software-req-v1', name: 'XX项目_软件需求分析及设计说明书', isDefault: false },
+              { templateId: 'business-req-initiation-v1.6', name: '（适用项目立项阶段）业务需求方案V1.6', isDefault: false },
+              { templateId: 'business-req-v1.6', name: '（适用需求分析阶段）业务需求说明书V1.6', isDefault: true },
+              { templateId: 'detail-design-v1', name: 'XX项目_详细设计说明书', isDefault: false },
+            ],
+          }),
+        };
+      }
+      if (url.includes('/attachments')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            items: [{ attachmentId: 'att-uuid-1', fileName: '补充方案.docx' }],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, items: [] }),
+      };
+    },
+  });
+
+  function findByTestId(node, targetId) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findByTestId(item, targetId);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.props?.['data-testid'] === targetId) return node;
+    if (typeof node.type === 'function') return findByTestId(node.type(node.props ?? {}), targetId);
+    if (node.children) return findByTestId(node.children, targetId);
+    return null;
+  }
+
+  function findAllFileInputs(node, acc = []) {
+    if (!node || typeof node !== 'object') return acc;
+    if (Array.isArray(node)) {
+      for (const item of node) findAllFileInputs(item, acc);
+      return acc;
+    }
+    if (node.type === 'input' && node.props?.type === 'file') acc.push(node);
+    if (node.children) findAllFileInputs(node.children, acc);
+    return acc;
+  }
+
+  const builtCalls = [];
+  const renderModal = (modalOverrides = {}) => {
+    cursor = 0;
+    effects.length = 0;
+    return plugin.ReqClarifyModal({
+      initialRequirements: [{ requirementId: 'req-uuid-1', requirementNo: 'REQ-MOCK-1009', requirementName: '跨境汇款优化' }],
+      onClose: () => {},
+      onBuildPrompt: async (payload, rawFiles, options) => { builtCalls.push({ payload, rawFiles, options }); },
+      busy: false,
+      ...modalOverrides,
+    });
+  };
+
+  // filterBusinessReqTemplates 直接验证：纯非业需或空数组均自动回退内置 2 份业务需求模板
+  const filteredOnlyNonBiz = plugin.filterBusinessReqTemplates([
+    { templateId: 'software-req-x', name: 'XX项目_软件需求分析及设计说明书' },
+    { templateId: 'detail-design-x', name: 'XX项目_详细设计说明书' },
+  ]);
+  assert.equal(filteredOnlyNonBiz.length, 2);
+  assert.equal(filteredOnlyNonBiz[0].templateId, 'business-req-v1.6');
+  assert.equal(filteredOnlyNonBiz[1].templateId, 'business-req-initiation-v1.6');
+
+  const tree1 = renderModal();
+  for (const eff of effects) eff();
+  await new Promise((r) => setTimeout(r, 10));
+
+  const tree2 = renderModal();
+  assert.ok(findByTestId(tree2, 'wb-req-clarify-modal'));
+  const tplSelect = findByTestId(tree2, 'wb-clarify-template-select');
+  assert.ok(tplSelect);
+  assert.equal(tplSelect.children.flat().length, 2, '前端防御过滤后模板下拉框应仅保留 2 个业务需求模板');
+  assert.equal(tplSelect.children.flat()[0].props.value, 'business-req-v1.6', '需求分析阶段应排在首位');
+  assert.equal(tplSelect.children.flat()[1].props.value, 'business-req-initiation-v1.6', '项目立项阶段应排在次位');
+  assert.ok(findByTestId(tree2, 'wb-clarify-template-stage-hint'));
+  assert.ok(findByTestId(tree2, 'wb-clarify-file-dropzone'));
+  const newSessCheckbox = findByTestId(tree2, 'wb-clarify-new-session-checkbox');
+  assert.ok(newSessCheckbox, '页脚应提供「开启新会话」复选框');
+  assert.equal(newSessCheckbox.props.checked, true, '默认应勾选「开启新会话」');
+  assert.equal(newSessCheckbox.props.disabled, false);
+  const newSessTip = findByTestId(tree2, 'wb-clarify-new-session-tip');
+  assert.ok(newSessTip, '「开启新会话」旁应提供小圆圈问号提示');
+  assert.ok(String(newSessTip.props.title || '').includes('新会话'), '问号提示应解释推荐开启新会话原因');
+  const fileInputs = findAllFileInputs(tree2);
+  assert.equal(fileInputs.length, 1, '应提供 1 个隐藏原生 <input type="file"> 供点击弹窗选文件');
+  assert.ok(fetchCalls.some((u) => u.includes('/templates')), '打开弹窗应加载模板列表');
+
+  // 按钮文案简化为「生成提示词」
+  const submitEmptyBtn = findByTestId(tree2, 'wb-clarify-submit-btn');
+  assert.equal(submitEmptyBtn.children.flat().join(''), '生成提示词');
+
+  // 1. 全空拦截提交
+  await submitEmptyBtn.props.onClick();
+  assert.equal(builtCalls.length, 0, '未填诉求、未选资料且未拖入本地文件时应阻止提交');
+
+  // 2. 点击选文件 + 拖拽文件加入并验证移除/仅文件即可提交
+  const mockLocalDoc = { name: '原型流程.pdf', size: 4096, lastModified: 1001, type: 'application/pdf' };
+  const mockLocalPng = { name: '界面截图.png', size: 2048, lastModified: 1002, type: 'image/png' };
+  fileInputs[0].props.onChange({ target: { files: [mockLocalDoc], value: 'fake' } });
+  const treeDrop = renderModal();
+  findByTestId(treeDrop, 'wb-clarify-file-dropzone').props.onDrop({
+    preventDefault() {},
+    stopPropagation() {},
+    dataTransfer: { files: [mockLocalPng] },
+  });
+  const treeWithFiles = renderModal();
+  const filesChipWrap = findByTestId(treeWithFiles, 'wb-clarify-local-files');
+  assert.ok(filesChipWrap && filesChipWrap.children.flat().length === 2, '应展示已选/拖拽的 2 个本地文件芯片');
+
+  // 仅本地文件（不填文字诉求、不选平台资料）即可合法提交
+  await findByTestId(treeWithFiles, 'wb-clarify-submit-btn').props.onClick();
+  assert.equal(builtCalls.length, 1);
+  assert.equal(builtCalls[0].payload.localFiles.length, 2);
+  assert.equal(builtCalls[0].payload.localFiles[0].name, '原型流程.pdf');
+  assert.equal(builtCalls[0].rawFiles.length, 2);
+  assert.strictEqual(builtCalls[0].rawFiles[1], mockLocalPng);
+  assert.equal(builtCalls[0].options?.openNewSession, true);
+
+  // 移除第 2 个本地文件 + 填写自由诉求 + 切换立项模板提交
+  const removeBtn = findByTestId(treeWithFiles, 'wb-clarify-remove-file-btn');
+  removeBtn.props.onClick({ stopPropagation() {} });
+  findByTestId(treeWithFiles, 'wb-clarify-template-select').props.onChange({ target: { value: 'business-req-initiation-v1.6' } });
+  findByTestId(treeWithFiles, 'wb-clarify-idea').props.onChange({ target: { value: '新建组织客户协同处理立项方案' } });
+  const tree3 = renderModal();
+  await findByTestId(tree3, 'wb-clarify-submit-btn').props.onClick();
+  assert.equal(builtCalls.length, 2);
+  assert.equal(builtCalls[1].payload.actionKey, 'req.clarify.start');
+  assert.equal(builtCalls[1].payload.templateId, 'business-req-initiation-v1.6');
+  assert.equal(builtCalls[1].payload.idea, '新建组织客户协同处理立项方案');
+  assert.equal(builtCalls[1].payload.localFiles.length, 1);
+
+  // 3. 切换到原效需求标签并勾选需求触发附件拉取与提交
+  const reqTabBtn = findByTestId(tree3, 'wb-clarify-reftab-req');
+  reqTabBtn.props.onClick();
+  const tree4 = renderModal();
+  function findCheckboxes(node, acc = []) {
+    if (!node || typeof node !== 'object') return acc;
+    if (Array.isArray(node)) {
+      for (const item of node) findCheckboxes(item, acc);
+      return acc;
+    }
+    if (node.type === 'input' && node.props?.type === 'checkbox') acc.push(node);
+    if (node.children) findCheckboxes(node.children, acc);
+    return acc;
+  }
+  const boxes1 = findCheckboxes(tree4);
+  assert.ok(boxes1.length >= 1, '应展示预载的原效需求复选框');
+  boxes1[0].props.onChange();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(fetchCalls.some((u) => u.includes('/requirements/req-uuid-1/attachments')), '勾选需求时应按需加载附件列表');
+
+  const tree5 = renderModal();
+  const boxes2 = findCheckboxes(tree5);
+  assert.ok(boxes2.length >= 2, '加载附件后应显示附件复选框');
+  boxes2[1].props.onChange();
+  const tree5Updated = renderModal();
+  // 取消勾选「开启新会话」，验证提交选项同步变为 openNewSession: false
+  findByTestId(tree5Updated, 'wb-clarify-new-session-checkbox').props.onChange({ target: { checked: false } });
+  const tree6 = renderModal();
+  assert.equal(findByTestId(tree6, 'wb-clarify-new-session-checkbox').props.checked, false);
+  await findByTestId(tree6, 'wb-clarify-submit-btn').props.onClick();
+  assert.equal(builtCalls.length, 3);
+  assert.equal(builtCalls[2].payload.requirements.length, 1);
+  assert.equal(builtCalls[2].payload.requirements[0].attachments[0].attachmentId, 'att-uuid-1');
+  assert.equal(builtCalls[2].options?.openNewSession, false);
+
+  // 宿主不支持新建会话时，勾选框禁用且为未勾选
+  const treeNoNewSess = renderModal({ canOpenNewSession: false });
+  const disabledNewSessBox = findByTestId(treeNoNewSess, 'wb-clarify-new-session-checkbox');
+  assert.equal(disabledNewSessBox.props.checked, false);
+  assert.equal(disabledNewSessBox.props.disabled, true);
+  void tree1;
+});
+
+test('resolveDraftBridge 支持通过 uiWorkspace.openWorkspace 新建会话写入提示词并挂载本地附件（绝不自动发送）', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const { plugin } = loadClientModule(source);
+
+  const openCalls = [];
+  const initCalls = [];
+  const createDraftCalls = [];
+  const addAttCalls = [];
+  const notifyCalls = [];
+  let focusCalls = 0;
+  let sendCalls = 0;
+
+  const newActx = { isNewSessionActx: true };
+  const fakeFile = { name: '业务规则.docx', size: 1024 };
+  const openedSessionCallbacks = [];
+
+  const bridge = plugin.resolveDraftBridge({
+    ctx: { get: () => null },
+    sessionId: 'sess-old',
+    onNewSessionOpened(sid) {
+      openedSessionCallbacks.push(sid);
+    },
+    workspaces: {
+      list: {
+        getSnapshot: () => ({
+          phase: 'ready',
+          items: [
+            { workspaceId: 'ws-alpha', sessionIds: ['sess-other'] },
+            { workspaceId: 'ws-target', sessionIds: ['sess-old'] },
+          ],
+        }),
+      },
+    },
+    sessions: {
+      list: { getSnapshot: () => ({ phase: 'ready', byId: {} }) },
+      binding(id) {
+        return {
+          ctx: id === 'sess-new-1' ? newActx : {},
+          session: { getSnapshot: () => ({ subagent: null }) },
+        };
+      },
+    },
+    uiWorkspace: {
+      async openWorkspace(wsId, beforeOpen) {
+        openCalls.push(wsId);
+        beforeOpen('sess-new-1');
+      },
+    },
+    conversation: {
+      send() {
+        sendCalls += 1;
+      },
+      createDrafts(sid, files, ordinary) {
+        createDraftCalls.push({ sid, files, ordinary });
+        return files.map((f, i) => ({ id: `draft-${i}`, file: f }));
+      },
+      input: {
+        requestDraftInitialization(binding, opts) {
+          initCalls.push({ binding, opts });
+          return 'applied';
+        },
+        for(actx) {
+          assert.equal(actx, newActx);
+          return {
+            addAttachments(ids) {
+              addAttCalls.push(ids);
+              return true;
+            },
+            focus() {
+              focusCalls += 1;
+            },
+            notify(level, msg) {
+              notifyCalls.push({ level, msg });
+            },
+          };
+        },
+      },
+    },
+  });
+
+  assert.equal(bridge.canOpenNewSession, true);
+  assert.equal(bridge.canAttachFiles, true);
+
+  const out = await bridge.writeDraftInNewSession('新会话澄清提示词正文', [fakeFile]);
+  assert.equal(out.ok, true);
+  assert.equal(out.target, 'new-session');
+  assert.equal(out.sessionId, 'sess-new-1');
+  assert.equal(out.attachedCount, 1);
+  assert.equal(out.attachmentWarning, '');
+  assert.deepEqual(openCalls, ['ws-target']);
+  assert.equal(initCalls.length, 1);
+  assert.deepEqual({ ...initCalls[0].opts }, { prompt: '新会话澄清提示词正文', whenDraftExists: 'replace' });
+  assert.equal(createDraftCalls.length, 1);
+  assert.equal(createDraftCalls[0].sid, 'sess-new-1');
+  assert.equal(createDraftCalls[0].ordinary, true);
+  assert.deepEqual(addAttCalls.map((a) => [...a]), [['draft-0']]);
+  assert.equal(focusCalls, 1);
+  assert.equal(notifyCalls.length, 0, '不得调用宿主 notify(info) 产生持久灰条');
+  assert.equal(sendCalls, 0, '绝不允许自动发送新会话消息');
+  assert.deepEqual(openedSessionCallbacks, ['sess-new-1'], '新建会话写入成功后应回调通知宿主保持右侧工作台开启');
+
+  // 缺少 uiWorkspace 时安全报告不支持而不抛错
+  const fallbackBridge = plugin.resolveDraftBridge({ ctx: {} });
+  assert.equal(fallbackBridge.canOpenNewSession, false);
+  const resUnsupported = await fallbackBridge.writeDraftInNewSession('abc', []);
+  assert.deepEqual({ ...resUnsupported }, { ok: false, target: 'new-session-unsupported', attachedCount: 0, attachmentWarning: '' });
+});
+
+test('波次 3：§6.7 事件折叠器、turnTail 交付卡片、双通道下载与可选服务生命周期', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const injectedStyles = [];
+  const fakeHead = { appendChild: (el) => injectedStyles.push(el) };
+  const fakeAnchor = { clickCount: 0, href: '', download: '', style: {}, click() { this.clickCount += 1; }, remove() {} };
+  const fakeDoc = {
+    head: fakeHead,
+    body: { appendChild() {} },
+    getElementById: (id) => injectedStyles.find((s) => s.id === id) ?? null,
+    createElement: (tag) => (tag === 'a' ? fakeAnchor : { id: '', textContent: '' }),
+  };
+
+  const hooksSlots = [];
+  let hookIdx = 0;
+  const hooksEffects = [];
+  const hooksRuntime = {
+    useState(init) {
+      const idx = hookIdx++;
+      if (!(idx in hooksSlots)) hooksSlots[idx] = typeof init === 'function' ? init() : init;
+      return [hooksSlots[idx], (upd) => { hooksSlots[idx] = typeof upd === 'function' ? upd(hooksSlots[idx]) : upd; }];
+    },
+    useRef(init) {
+      const idx = hookIdx++;
+      if (!(idx in hooksSlots)) hooksSlots[idx] = { current: init };
+      return hooksSlots[idx];
+    },
+    useEffect(fn) {
+      hooksEffects.push(fn);
+    },
+    useCallback(fn) {
+      return fn;
+    },
+    useMemo(fn) {
+      return fn();
+    },
+  };
+
+  const httpDownloadCalls = [];
+  const objectUrls = [];
+  const SandboxURL = class extends URL {};
+  SandboxURL.createObjectURL = () => {
+    const u = 'blob:mock-1';
+    objectUrls.push(u);
+    return u;
+  };
+  SandboxURL.revokeObjectURL = () => {};
+
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime,
+    sandboxExtras: {
+      document: fakeDoc,
+      URL: SandboxURL,
+    },
+    fetchImpl: async (url, init) => {
+      httpDownloadCalls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "attachment; filename=\"doc.docx\"; filename*=UTF-8''doc.docx" },
+        blob: async () => new Blob(['PK-DOCX-BYTES'], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }),
+      };
+    },
+  });
+
+  // 1. 验证 apply() 注入 uiConversation / fileActions / remote.workspaceFiles 及完整清理
+  const regEvents = [];
+  const baseCtx = createFakeClientContext({ withSidebarRight: false, withDraftFace: false });
+  const origInject = baseCtx.inject;
+  const injectCleanupCalls = [];
+  baseCtx.inject = (deps, cb) => {
+    if (deps.includes('uiConversation')) {
+      const d = cb({
+        slots: baseCtx.slots,
+        uiConversation: {
+          events: {
+            register(def) {
+              regEvents.push(def);
+              return () => { regEvents.length = 0; };
+            },
+          },
+        },
+      });
+      injectCleanupCalls.push(d);
+      return d;
+    }
+    if (deps.includes('fileActions')) {
+      const d = cb({ fileActions: { save: async () => ({ status: 'saved', path: 'C:/tmp/out.docx' }) } });
+      injectCleanupCalls.push(d);
+      return d;
+    }
+    if (deps.includes('remote.workspaceFiles')) {
+      const d = cb({ remote: { workspaceFiles: { readBytes: async () => ({ ok: true, value: { data: [80, 75] } }) } } });
+      injectCleanupCalls.push(d);
+      return d;
+    }
+    return origInject(deps, cb);
+  };
+
+  plugin.apply(baseCtx);
+  assert.equal(regEvents.length, 1);
+  assert.equal(regEvents[0].kind, 'forge-req-deliverables');
+  const tailSlot = baseCtx.registeredSlots.find((s) => s.meta.name === 'conversation.chat.turnTail');
+  assert.ok(tailSlot, '应注册 conversation.chat.turnTail 交付卡片');
+  const toolSlot = baseCtx.registeredSlots.find((s) => s.meta.name === 'tool.call.toolview' && s.meta.key === 'forge_workbench_doc_deliver');
+  assert.ok(toolSlot, '应注册 forge_workbench_doc_deliver 的 toolview 摘要');
+  const renderToolSlot = baseCtx.registeredSlots.find((s) => s.meta.name === 'tool.call.toolview' && s.meta.key === 'forge_workbench_doc_render');
+  assert.ok(renderToolSlot, '应注册 forge_workbench_doc_render 的 toolview 摘要');
+
+  // 2. 驱动 forgeReqDeliverablesDefinition 状态折叠器（含去重、isError 忽略、其他工具忽略）
+  const def = plugin.forgeReqDeliverablesDefinition;
+  const mStart = def.match({ type: 'turn/start', data: { turn: 7 } });
+  let state = def.start({}, { event: { type: 'turn/start', data: { turn: 7 } }, ...mStart });
+  state = def.update({ state }, { event: { type: 'tool/call', data: { turn: 7, callId: 'c1', name: 'forge_workbench_kb_search' } } });
+  state = def.update({ state }, { event: { type: 'tool/result', surfaceOp: 'append', data: { turn: 7, message: { source: { callId: 'c1' }, isError: false, content: [{ type: 'text', text: '{"ok":true}' }] } } } });
+  assert.equal(state.deliveries.length, 0, '非交付工具结果不得触发交付卡片');
+
+  state = def.update({ state }, { event: { type: 'tool/call', data: { turn: 7, callId: 'c2', name: 'forge_workbench_doc_deliver' } } });
+  state = def.update({ state }, { event: { type: 'tool/result', surfaceOp: 'append', data: { turn: 7, message: { source: { callId: 'c2' }, isError: true, content: [{ type: 'text', text: '{"ok":false}' }] } } } });
+  assert.equal(state.deliveries.length, 0, '失败的交付结果不得展示卡片');
+
+  const sampleDelivery = {
+    deliveryId: 'dlv_0123456789abcdef01234567',
+    docTitle: '组织结算批量导出需求说明书',
+    fileName: '组织结算批量导出需求说明书.docx',
+    templateName: '业务需求说明书（V1.6）',
+    docxPath: 'D:/workspace/doc.docx',
+    byteSize: 36461,
+    sectionCount: 41,
+    reqCode: 'REQ-MOCK-1009',
+    sourceRefs: ['REQ-MOCK-1009', '《结算参考规范》'],
+  };
+  state = def.update({ state }, { event: { type: 'tool/call', data: { turn: 7, callId: 'c3', name: 'forge_workbench_doc_deliver' } } });
+  state = def.update({ state }, {
+    event: {
+      type: 'tool/result',
+      surfaceOp: 'append',
+      data: {
+        turn: 7,
+        message: { source: { callId: 'c3' }, isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, delivery: sampleDelivery }) }] },
+      },
+    },
+  });
+  const loc1 = def.buildLocationData({ state }, 'turn');
+  const locSame = def.buildLocationData({ state }, 'turn', loc1);
+  assert.equal(locSame, loc1, '状态未变时 buildLocationData 必须返回同一引用');
+  assert.equal(loc1.value.deliveries.length, 1);
+
+  // 分段草稿 stage="append" 中间结果不得提前生成空白交付卡片
+  state = def.update({ state }, { event: { type: 'tool/call', data: { turn: 7, callId: 'c3-append', name: 'forge_workbench_doc_render' } } });
+  state = def.update({ state }, {
+    event: {
+      type: 'tool/result',
+      surfaceOp: 'append',
+      data: {
+        turn: 7,
+        message: {
+          source: { callId: 'c3-append' },
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify({ ok: true, stage: 'append', draftId: 'dft_1234567890abcdef', docTitle: '组织结算批量导出需求说明书', chunkIndex: 1, addedSections: 3, totalSections: 3 }) }],
+        },
+      },
+    },
+  });
+  assert.equal(state.deliveries.length, 1, 'stage=append 不应新增交付卡片');
+
+  // 同路径经 forge_workbench_doc_render 再次交付应同样覆盖去重
+  const sampleDeliveryUpdated = { ...sampleDelivery, deliveryId: 'dlv_fedcba9876543210fedcba98', byteSize: 40000 };
+  state = def.update({ state }, { event: { type: 'tool/call', data: { turn: 7, callId: 'c4', name: 'forge_workbench_doc_render' } } });
+  state = def.update({ state }, {
+    event: {
+      type: 'tool/result',
+      surfaceOp: 'append',
+      data: {
+        turn: 7,
+        message: { source: { callId: 'c4' }, isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, delivery: sampleDeliveryUpdated }) }] },
+      },
+    },
+  });
+  assert.equal(state.deliveries.length, 1);
+  assert.equal(state.deliveries[0].deliveryId, 'dlv_fedcba9876543210fedcba98');
+
+  // 3. 渲染 turnTail 卡片：空 turn 返回 null；有交付则渲染两按钮并支持预览与单飞防重入下载
+  const emptyTree = plugin.ReqDeliverableTailCard({ turn: { data: new Map() } });
+  assert.equal(emptyTree, null);
+
+  function findByTestId(node, targetId) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findByTestId(item, targetId);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.props?.['data-testid'] === targetId) return node;
+    if (typeof node.type === 'function') return findByTestId(node.type(node.props ?? {}), targetId);
+    if (node.children) return findByTestId(node.children, targetId);
+    return null;
+  }
+
+  const openedFiles = [];
+  const turnDataMap = new Map([[loc1.key, { deliveries: state.deliveries }]]);
+  const renderCard = (overrideSvcs = null) => {
+    hookIdx = 0;
+    hooksEffects.length = 0;
+    const boundEl = tailSlot.component({
+      turn: { data: turnDataMap },
+      sessionId: 'sess-1',
+      openFile: (p) => openedFiles.push(p),
+      ...(overrideSvcs ?? {}),
+    });
+    const innerEl = typeof boundEl?.type === 'function' ? boundEl.type(boundEl.props ?? {}) : boundEl;
+    return typeof innerEl?.type === 'function' ? innerEl.type(innerEl.props ?? {}) : innerEl;
+  };
+
+  const cardTree = renderCard();
+  for (const eff of hooksEffects) eff();
+  assert.equal(injectedStyles.length, 1, '交付样式表应幂等注入 1 次');
+  const dlvCss = String(injectedStyles[0]?.textContent ?? '');
+  assert.ok(dlvCss.includes('min-width:200px;flex:1 1 200px'), '窄栏时标题容器不得退缩为 0px 挤扁文字');
+  assert.ok(dlvCss.includes('max-width:100%;overflow:hidden;text-overflow:ellipsis'), '长模板徽标不得撑破卡片行宽');
+  assert.ok(findByTestId(cardTree, 'wb-req-deliverable-card'));
+  const cardText = JSON.stringify(cardTree);
+  assert.equal(cardText.includes('\u4fdd\u5b58\u81f3\u9700\u6c42\u7ba1\u7406\u5e73\u53f0'), false);
+
+  const previewBtn = findByTestId(cardTree, 'wb-dlv-preview-btn');
+  previewBtn.props.onClick();
+  assert.deepEqual(openedFiles, ['D:/workspace/doc.docx']);
+
+  // 4. 下载通道 1（workspaceFiles + fileActions）与单飞防重入 + 通道 1 失败自动降级通道 2（同源 HTTP + 自定义头）
+  const dlBtn = findByTestId(cardTree, 'wb-dlv-download-btn');
+  const pSlow1 = dlBtn.props.onClick();
+  const pSlow2 = dlBtn.props.onClick();
+  await Promise.all([pSlow1, pSlow2]);
+  assert.equal(httpDownloadCalls.length, 0, '通道 1 成功时不应发 HTTP 兜底请求');
+
+  // 通道 1 失败降级通道 2（带 x-forge-workbench-request: 1）
+  const fallbackRes = await plugin.downloadDeliverableFile({
+    delivery: state.deliveries[0],
+    sessionId: 'sess-1',
+    workspaceFiles: { readBytes: async () => ({ ok: false }) },
+    fileActions: null,
+  });
+  assert.equal(fallbackRes.ok, true);
+  assert.equal(fallbackRes.channel, 'same-origin-http');
+  assert.equal(httpDownloadCalls.length, 1);
+  assert.equal(httpDownloadCalls[0].init.headers['x-forge-workbench-request'], '1');
+  assert.equal(fakeAnchor.clickCount, 1);
+  assert.equal(objectUrls.length, 1);
+
+  // 5. ReqDeliverToolRow 四态渲染验证
+  hookIdx = 0;
+  const rPrep = plugin.ReqDeliverToolRow({ phase: 'preparing' });
+  assert.equal(rPrep.props['data-state'], 'preparing');
+  hookIdx = 0;
+  const rRun = plugin.ReqDeliverToolRow({ phase: 'started', block: { phase: 'start', callId: 'c3' } });
+  assert.equal(rRun.props['data-state'], 'running');
+  hookIdx = 0;
+  const rErr = plugin.ReqDeliverToolRow({ phase: 'started', block: { kind: 'tool-result', isError: true, error: { message: '格式错误' }, content: [] } });
+  assert.equal(rErr.props['data-state'], 'error');
+  hookIdx = 0;
+  const rOk = plugin.ReqDeliverToolRow({
+    phase: 'started',
+    block: { kind: 'tool-result', isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, delivery: state.deliveries[0] }) }] },
+  });
+  assert.equal(rOk.props['data-state'], 'ok');
+  hookIdx = 0;
+  const rAppend = plugin.ReqDeliverToolRow({
+    phase: 'started',
+    toolName: 'forge_workbench_doc_render',
+    block: {
+      kind: 'tool-result',
+      isError: false,
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          ok: true,
+          stage: 'append',
+          draftId: 'dft_1234567890abcdef',
+          docTitle: '组织结算批量导出需求说明书',
+          chunkIndex: 1,
+          addedSections: 3,
+          totalSections: 3,
+        }),
+      }],
+    },
+  });
+  assert.equal(rAppend.props['data-state'], 'ok');
+  assert.ok(JSON.stringify(rAppend).includes('已暂存文档草稿（第 1 批，+3 节，累计 3 节） · 《组织结算批量导出需求说明书》'));
+
+  for (const fn of injectCleanupCalls) fn?.();
+  assert.equal(regEvents.length, 0);
+  assert.equal(tailSlot.disposed, true);
+  assert.equal(toolSlot.disposed, true);
+  assert.equal(renderToolSlot.disposed, true);
+});
+
+function createTreeHooksHarness() {
+  const fiberMap = new Map();
+  let activePath = 'root';
+  let hookIndex = 0;
+  let pendingEffects = [];
+
+  function ensureFiber(path) {
+    if (!fiberMap.has(path)) {
+      fiberMap.set(path, { hooks: [], cleanups: [] });
+    }
+    return fiberMap.get(path);
+  }
+
+  const hooksRuntime = {
+    useState(init) {
+      const fiber = ensureFiber(activePath);
+      const idx = hookIndex++;
+      if (!(idx in fiber.hooks)) {
+        fiber.hooks[idx] = typeof init === 'function' ? init() : init;
+      }
+      const setState = (upd) => {
+        fiber.hooks[idx] = typeof upd === 'function' ? upd(fiber.hooks[idx]) : upd;
+      };
+      return [fiber.hooks[idx], setState];
+    },
+    useRef(init) {
+      const fiber = ensureFiber(activePath);
+      const idx = hookIndex++;
+      if (!(idx in fiber.hooks)) {
+        fiber.hooks[idx] = { current: init };
+      }
+      return fiber.hooks[idx];
+    },
+    useEffect(fn, deps) {
+      const fiber = ensureFiber(activePath);
+      const idx = hookIndex++;
+      const prev = fiber.hooks[idx];
+      const depsChanged = !prev || !Array.isArray(deps) || !Array.isArray(prev.deps)
+        || deps.length !== prev.deps.length
+        || deps.some((d, i) => !Object.is(d, prev.deps[i]));
+      if (depsChanged) {
+        fiber.hooks[idx] = { deps: Array.isArray(deps) ? [...deps] : null };
+        pendingEffects.push({ path: activePath, idx, fn });
+      }
+    },
+    useCallback(fn) {
+      return fn;
+    },
+    useMemo(fn, deps) {
+      const fiber = ensureFiber(activePath);
+      const idx = hookIndex++;
+      const prev = fiber.hooks[idx];
+      if (
+        prev
+        && Array.isArray(deps)
+        && Array.isArray(prev.deps)
+        && deps.length === prev.deps.length
+        && deps.every((d, i) => Object.is(d, prev.deps[i]))
+      ) {
+        return prev.value;
+      }
+      const value = fn();
+      fiber.hooks[idx] = { deps: Array.isArray(deps) ? [...deps] : null, value };
+      return value;
+    },
+  };
+
+  function expandElement(el, path, visitedPaths) {
+    if (el == null || typeof el === 'boolean' || typeof el === 'string' || typeof el === 'number') {
+      return el;
+    }
+    if (Array.isArray(el)) {
+      return el.map((child, idx) => expandElement(child, `${path}.${idx}`, visitedPaths));
+    }
+    if (typeof el.type === 'function') {
+      const compName = el.type.name || 'Comp';
+      const nextPath = `${path}/${compName}`;
+      visitedPaths.add(nextPath);
+      activePath = nextPath;
+      hookIndex = 0;
+      const rendered = el.type(el.props ?? {});
+      return expandElement(rendered, nextPath, visitedPaths);
+    }
+    const nextChildren = Array.isArray(el.children)
+      ? el.children.map((c, idx) => expandElement(c, `${path}.${idx}`, visitedPaths))
+      : [];
+    return { ...el, children: nextChildren };
+  }
+
+  function renderTree(rootEl) {
+    pendingEffects = [];
+    const visitedPaths = new Set();
+    const expanded = expandElement(rootEl, 'root', visitedPaths);
+    for (const [path, fiber] of [...fiberMap.entries()]) {
+      if (!visitedPaths.has(path)) {
+        for (const cleanup of fiber.cleanups) {
+          if (typeof cleanup === 'function') cleanup();
+        }
+        fiberMap.delete(path);
+      }
+    }
+    for (const eff of pendingEffects) {
+      const fiber = fiberMap.get(eff.path);
+      if (!fiber) continue;
+      const prevCleanup = fiber.cleanups[eff.idx];
+      if (typeof prevCleanup === 'function') prevCleanup();
+      fiber.cleanups[eff.idx] = eff.fn();
+    }
+    return expanded;
+  }
+
+  function unmountAll() {
+    for (const fiber of fiberMap.values()) {
+      for (const cleanup of fiber.cleanups) {
+        if (typeof cleanup === 'function') cleanup();
+      }
+    }
+    fiberMap.clear();
+  }
+
+  return { hooksRuntime, renderTree, unmountAll };
+}
+
+function findNodeByTestId(node, targetId) {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findNodeByTestId(item, targetId);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (node.props?.['data-testid'] === targetId) return node;
+  if (node.children) return findNodeByTestId(node.children, targetId);
+  return null;
+}
+
+test('点击「生成提示词」一步直达写入新/当前会话草稿箱，不再跳转二次确认页（仅失败时兜底打开）', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+
+  const workspaceItems = [{ workspaceId: 'ws-main', sessionIds: ['sess-1'] }];
+  const openCalls = [];
+  const initCalls = [];
+  const draftCalls = [];
+  const notifyCalls = [];
+  let sendCalls = 0;
+  let buildPromptCount = 0;
+
+  let mountedSession = 'sess-1';
+  const openTabCalls = [];
+
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: treeHarness.hooksRuntime,
+    fetchImpl: async (url) => {
+      if (url.includes('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement'],
+              visibleDomains: ['requirement'],
+              domainOrder: ['requirement'],
+            },
+          }),
+        };
+      }
+      if (url.includes('/summary')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, boards: {}, todos: {} }) };
+      }
+      if (url.includes('/requirements')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, requirements: { items: [], totalItems: 0 }, stories: { items: [], totalItems: 0 } }) };
+      }
+      if (url.includes('/templates')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            items: [
+              { templateId: 'business-req-v1.6', name: '（适用需求分析阶段）业务需求说明书V1.6', isDefault: true },
+              { templateId: 'business-req-initiation-v1.6', name: '（适用项目立项阶段）业务需求方案V1.6', isDefault: false },
+            ],
+          }),
+        };
+      }
+      if (url.includes('/prompt/build')) {
+        buildPromptCount += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            prompt: `生成的澄清提示词 #${buildPromptCount}`,
+            meta: { title: '需求澄清与编写', sourceSummary: '自由诉求' },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: false, withDraftFace: false });
+  const origInject = ctx.inject;
+  ctx.inject = (deps, cb) => {
+    if (deps.includes('sidebarRight') && deps.includes('sidebarRightTabs')) {
+      return cb({
+        ...ctx,
+        sidebarRight: {
+          mounted: { getSnapshot: () => mountedSession, subscribe: () => () => {} },
+          openTab(kind) { openTabCalls.push({ sessionId: mountedSession, kind }); },
+        },
+        sidebarRightTabs: { register: () => () => {} },
+      });
+    }
+    if (deps.includes('uiWorkspace')) {
+      return cb({
+        uiWorkspace: {
+          async openWorkspace(wsId, beforeOpen) {
+            openCalls.push(wsId);
+            mountedSession = 'sess-new-direct';
+            beforeOpen('sess-new-direct');
+          },
+        },
+      });
+    }
+    if (deps.includes('workspaces')) {
+      return cb({
+        workspaces: {
+          list: { getSnapshot: () => ({ phase: 'ready', items: workspaceItems }) },
+        },
+      });
+    }
+    if (deps.includes('conversation') && deps.includes('sessions')) {
+      return cb({
+        sessions: {
+          list: { getSnapshot: () => ({ phase: 'ready', byId: {} }) },
+          binding: (sid) => ({ ctx: { sid }, session: { getSnapshot: () => ({ subagent: null }) } }),
+        },
+        conversation: {
+          send() { sendCalls += 1; },
+          input: {
+            requestDraftInitialization(binding, opts) {
+              initCalls.push({ sid: binding.ctx.sid, opts });
+              return 'applied';
+            },
+            for(actx) {
+              return {
+                setDraft(text) { draftCalls.push({ sid: actx.sid, text }); },
+                focus() {},
+                notify(level, msg) { notifyCalls.push({ level, msg }); },
+              };
+            },
+          },
+        },
+      });
+    }
+    return origInject(deps, cb);
+  };
+
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  assert.ok(tabSlot);
+
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: mountedSession }));
+
+  // 首轮加载完成
+  rerender();
+  await new Promise((r) => setTimeout(r, 15));
+  let tree = rerender();
+
+  // 1. 打开弹窗 -> 保持默认勾选「开启新会话」-> 点击「生成提示词」一步直达新会话且保持打开右侧工作台
+  findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
+  tree = rerender();
+  await new Promise((r) => setTimeout(r, 15));
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-req-clarify-modal'));
+  findNodeByTestId(tree, 'wb-clarify-idea').props.onChange({ target: { value: '一步直达新会话诉求' } });
+  tree = rerender();
+  await findNodeByTestId(tree, 'wb-clarify-submit-btn').props.onClick();
+  tree = rerender();
+
+  assert.equal(findNodeByTestId(tree, 'wb-req-clarify-modal'), null, '一步直达后应关闭澄清弹窗');
+  assert.equal(findNodeByTestId(tree, 'wb-copy-prompt-btn'), null, '一步直达成功后不得弹出二次确认弹窗');
+  assert.equal(findNodeByTestId(tree, 'wb-deliver-new-session-btn'), null);
+  assert.deepEqual(openCalls, ['ws-main']);
+  assert.equal(initCalls.length, 1);
+  assert.equal(initCalls[0].sid, 'sess-new-direct');
+  assert.ok(openTabCalls.some((c) => c.sessionId === 'sess-new-direct' && c.kind === 'forge-devops-workbench'));
+  assert.equal(notifyCalls.length, 0, '新会话写入不得触发宿主 notify(info) 持久灰条');
+  assert.equal(sendCalls, 0);
+
+  // 2. 再次打开弹窗 -> 取消勾选「开启新会话」-> 一步直达写入当前会话草稿箱，仍不跳二次确认页
+  findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
+  tree = rerender();
+  await new Promise((r) => setTimeout(r, 15));
+  tree = rerender();
+  findNodeByTestId(tree, 'wb-clarify-new-session-checkbox').props.onChange({ target: { checked: false } });
+  findNodeByTestId(tree, 'wb-clarify-idea').props.onChange({ target: { value: '写入当前会话诉求' } });
+  tree = rerender();
+  await findNodeByTestId(tree, 'wb-clarify-submit-btn').props.onClick();
+  tree = rerender();
+
+  assert.equal(findNodeByTestId(tree, 'wb-req-clarify-modal'), null);
+  assert.equal(findNodeByTestId(tree, 'wb-copy-prompt-btn'), null, '写入当前会话后同样不应弹出二次确认页');
+  assert.equal(draftCalls.length, 1);
+  assert.equal(draftCalls[0].sid, 'sess-new-direct');
+  assert.equal(notifyCalls.length, 0, '当前会话写入不得触发宿主 notify(info) 持久灰条');
+  assert.equal(sendCalls, 0);
+
+  // 3. 工作区缺失导致新会话写入失败时，安全回退到二次确认弹窗供复制兜底
+  workspaceItems.length = 0;
+  findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
+  tree = rerender();
+  await new Promise((r) => setTimeout(r, 15));
+  tree = rerender();
+  findNodeByTestId(tree, 'wb-clarify-new-session-checkbox').props.onChange({ target: { checked: true } });
+  findNodeByTestId(tree, 'wb-clarify-idea').props.onChange({ target: { value: '失败回退测试' } });
+  tree = rerender();
+  await findNodeByTestId(tree, 'wb-clarify-submit-btn').props.onClick();
+  tree = rerender();
+
+  assert.ok(findNodeByTestId(tree, 'wb-copy-prompt-btn'), '直写失败时应安全回退二次确认弹窗提供复制能力');
+  treeHarness.unmountAll();
+});
+
+test('新会话自动保持右侧 DOP 工作台开启：+ 新会话跟随、延迟 adopt 重试、尊重同会话主动关闭', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: treeHarness.hooksRuntime,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, ready: false, reason: 'UNAUTHORIZED' }) }),
+  });
+
+  let mountedSession = 'sess-1';
+  let expanded = true;
+  let adoptRejectRemaining = 0;
+  const mountedListeners = new Set();
+  const tabsBySession = new Map([
+    ['sess-1', [{ kind: 'forge-devops-workbench' }]],
+    ['sess-2', []],
+    ['sess-3', []],
+    ['sess-history', [{ kind: 'preview-doc' }]],
+    ['sess-4', []],
+  ]);
+  const openTabCalls = [];
+
+  const ctx = createFakeClientContext({ withSidebarRight: false, withDraftFace: false });
+  const origInject = ctx.inject;
+  ctx.inject = (deps, cb) => {
+    if (deps.includes('sidebarRight') && deps.includes('sidebarRightTabs')) {
+      return cb({
+        ...ctx,
+        sidebarRight: {
+          mounted: {
+            getSnapshot: () => mountedSession,
+            subscribe(fn) {
+              mountedListeners.add(fn);
+              return () => mountedListeners.delete(fn);
+            },
+          },
+          isExpanded: () => expanded,
+          tabsIn: (sid) => tabsBySession.get(sid) || [],
+          active: () => (tabsBySession.get(mountedSession) || []).find((t) => t.kind === 'forge-devops-workbench') ?? null,
+          openTab(kind) {
+            if (adoptRejectRemaining > 0) {
+              adoptRejectRemaining -= 1;
+              throw new Error('store not adopted');
+            }
+            openTabCalls.push({ sessionId: mountedSession, kind });
+            const arr = tabsBySession.get(mountedSession) || [];
+            if (!arr.some((t) => t.kind === kind)) {
+              arr.push({ kind });
+              tabsBySession.set(mountedSession, arr);
+            }
+          },
+        },
+        sidebarRightTabs: { register: () => () => {} },
+      });
+    }
+    return origInject(deps, cb);
+  };
+
+  const mounted = plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  assert.ok(tabSlot);
+
+  // 先在 sess-1 渲染工作台
+  treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-1' }));
+
+  const switchSession = (nextSid) => {
+    mountedSession = nextSid;
+    for (const fn of [...mountedListeners]) fn();
+  };
+
+  // 场景 1：点击 + 新会话切到空白 sess-2 -> 自动保持打开工作台，且不误弹抽屉
+  switchSession('sess-2');
+  assert.deepEqual(openTabCalls, [{ sessionId: 'sess-2', kind: 'forge-devops-workbench' }]);
+  assert.equal(mounted.drawerStore.isOpen(), false);
+  treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-2' }));
+
+  // 场景 2：切到 sess-3 时前两次 openTab 抛尚未 adopt 错误 -> 短重试自动成功且不误弹抽屉
+  adoptRejectRemaining = 2;
+  switchSession('sess-3');
+  await new Promise((r) => setTimeout(r, 120));
+  assert.deepEqual(openTabCalls, [
+    { sessionId: 'sess-2', kind: 'forge-devops-workbench' },
+    { sessionId: 'sess-3', kind: 'forge-devops-workbench' },
+  ]);
+  assert.equal(mounted.drawerStore.isOpen(), false);
+  treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-3' }));
+
+  // 场景 3：切到已有其他右侧页签的历史会话 sess-history -> 不强行插入工作台
+  switchSession('sess-history');
+  assert.equal(openTabCalls.length, 2);
+
+  // 场景 4：回到 sess-3，用户在同会话主动关闭工作台页签（同会话 unmount 且 tabsIn 清空）后再切空白新会话 sess-4 -> 不强弹
+  switchSession('sess-3');
+  treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-3' }));
+  tabsBySession.set('sess-3', []);
+  expanded = false;
+  treeHarness.unmountAll();
+  expanded = true;
+  switchSession('sess-4');
+  assert.equal(openTabCalls.length, 2, '用户同会话主动关闭工作台后切新会话不应再强制弹出');
+  assert.equal(mounted.drawerStore.isOpen(), false);
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});
+
+test('TopBar 分队选择、进展板悬停收敛、动态 brandStore 与无 URL 静态 KPI 门禁', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+  const savedPrefs = [];
+
+  const mockBoot = {
+    ok: true,
+    ready: true,
+    isLoopbackEndpoint: false,
+    profile: {
+      loginCode: '000001',
+      name: '示例用户1',
+      defaultTeamId: 'team-mock-001',
+      teams: [
+        { id: 'team-mock-001', name: '示例分队1（研发一组）', preferred: true, belongTo: true },
+        { id: 'team-mock-002', name: '示例分队2（开发二组）', preferred: false, belongTo: false },
+      ],
+    },
+    activeTeam: { id: 'team-mock-001', name: '示例分队1（研发一组）' },
+    brand: {
+      orgShortName: '动态企业',
+      uiLabels: { workbenchTitle: '动态工作台', dopPlatformName: '动态DOP', rdpPlatformName: '动态RDP' },
+    },
+    preferences: {
+      rolePreset: 'req_mgr',
+      visibleBoards: ['requirement'],
+      boardOrder: ['requirement'],
+      visibleDomains: ['requirement'],
+      domainOrder: ['requirement'],
+      activeTeamId: '',
+    },
+  };
+
+  const mockSummary = {
+    ok: true,
+    todos: { totalCount: 1, categories: {} },
+    boards: {
+      requirement: {
+        progress: { total: 10, unAnalyzedCount: 1, notAcceptedCount: 0, notCompleteAcceptanceCount: 0, averageAcceptDays: 2, averageAnalyzeDays: 4 },
+        inProgress: { progressTotal: 5, pending: 1, accepted: 2, reviewed: 1, inOperation: 1, released: 0 },
+        links: {
+          total: '',
+          abnormal: '',
+          avgAccept: '',
+          avgAnalyze: '',
+          inProgress: 'https://dop.corp.example/dop/asd/listmode?from=dashboard&managerUserId=000001',
+          pending: '',
+          accepted: 'https://dop.corp.example/dop/asd/listmode?stageId=accepted',
+        },
+        errors: [],
+      },
+    },
+  };
+
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: treeHarness.hooksRuntime,
+    fetchImpl: async (url, init) => {
+      if (url.includes('/bootstrap')) {
+        return { ok: true, status: 200, json: async () => mockBoot };
+      }
+      if (url.includes('/summary')) {
+        return { ok: true, status: 200, json: async () => mockSummary };
+      }
+      if (url.includes('/requirements')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, requirements: { items: [] }, stories: { items: [] } }) };
+      }
+      if (url.includes('/preferences') && init?.method === 'PUT') {
+        const body = JSON.parse(init.body);
+        savedPrefs.push(body);
+        mockBoot.preferences = { ...mockBoot.preferences, ...body };
+        if (typeof body.activeTeamId === 'string' && body.activeTeamId) {
+          const hit = mockBoot.profile.teams.find((t) => t.id === body.activeTeamId);
+          if (hit) mockBoot.activeTeam = { id: hit.id, name: hit.name };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true, preferences: mockBoot.preferences }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, items: [] }) };
+    },
+  });
+
+  // 默认 brandStore 文案检查
+  assert.deepEqual({ ...plugin.brandStore.get() }, {
+    workbenchTitle: 'DOP 工作台',
+    dopPlatformName: 'DOP',
+    rdpPlatformName: 'RDP',
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+  plugin.apply(ctx);
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-brand-1' }));
+
+  rerender();
+  await new Promise((r) => setTimeout(r, 20));
+  let tree = rerender();
+
+  // 1. brandStore 动态跟随 bootstrap.brand.uiLabels 更新
+  assert.deepEqual({ ...plugin.brandStore.get() }, {
+    workbenchTitle: '动态工作台',
+    dopPlatformName: '动态DOP',
+    rdpPlatformName: '动态RDP',
+  });
+
+  // 2. TopBar 分队选择器默认选中 defaultTeamId 并持久化 activeTeamId
+  const teamSelect = findNodeByTestId(tree, 'wb-team-select');
+  assert.ok(teamSelect, '存在分队时必须渲染 TopBar 分队下拉框 wb-team-select');
+  assert.equal(teamSelect.props.value, 'team-mock-001');
+  teamSelect.props.onChange({ target: { value: 'team-mock-002' } });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(savedPrefs, [{ activeTeamId: 'team-mock-002' }]);
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-team-select').props.value, 'team-mock-002');
+
+  // 3. 非可点击 KPI 不带 heluo-wb-clickable 且无 title/onClick；inProgress 带 heluo-wb-clickable 与 onClick
+  const totalKpi = findNodeByTestId(tree, 'wb-kpi-req-total');
+  assert.ok(totalKpi);
+  assert.equal(String(totalKpi.props.className).includes('heluo-wb-clickable'), false);
+  assert.equal(totalKpi.props.title, undefined);
+  assert.equal(totalKpi.props.onClick, undefined);
+
+  function findByClass(node, cls) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findByClass(item, cls);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (String(node.props?.className ?? '').split(/\s+/u).includes(cls)) return node;
+    return node.children ? findByClass(node.children, cls) : null;
+  }
+  const inprogPill = findByClass(tree, 'heluo-wb-inprog-pill');
+  assert.ok(inprogPill);
+  assert.equal(String(inprogPill.props.className).includes('heluo-wb-clickable'), true);
+  assert.equal(typeof inprogPill.props.onClick, 'function');
+
+  // 4. ReqClarifyModal 页签标题随 brandStore 动态更新
+  findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
+  tree = rerender();
+  await new Promise((r) => setTimeout(r, 15));
+  tree = rerender();
+  const modalNode = findNodeByTestId(tree, 'wb-req-clarify-modal');
+  assert.ok(modalNode);
+  const modalText = JSON.stringify(modalNode);
+  assert.ok(modalText.includes('动态RDP 文档'));
+  assert.ok(modalText.includes('动态DOP 需求与附件'));
+  assert.equal(modalText.includes('原效'), false);
+
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});
+
+test('client avoids persistent host notify(info) and auto-dismisses workbench notice banner', () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const codeOnly = source.replace(/^\s*\/\/.*$/gmu, '');
+  assert.equal(/\.notify\(\s*['"]info['"]/u.test(codeOnly), false, '不得再调用宿主 notify(info) 防止持久灰条残留');
+  assert.match(source, /if\s*\(!notice\)\s*return undefined;\s*[\r\n]+\s*const timer = setTimeout\(\(\)\s*=>\s*setNotice\(''\),\s*5000\);/u);
+  assert.match(source, /return\s*\(\)\s*=>\s*clearTimeout\(timer\);/u);
+});
+
+test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domain picker in CustomPreferencesModal, and keeps connection settings silent when ready', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const treeHarness = createTreeHooksHarness();
+
+  const { plugin } = loadClientModule(source, {
+    hooksRuntime: treeHarness.hooksRuntime,
+    fetchImpl: async (url) => {
+      if (url.includes('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            ready: true,
+            isLoopbackEndpoint: false,
+            profile: { loginCode: '000001', name: '示例用户1', defaultTeamId: '', teams: [] },
+            preferences: {
+              rolePreset: 'req_mgr',
+              visibleBoards: ['requirement'],
+              boardOrder: ['requirement', 'implementation', 'project'],
+              // 模拟历史持久化仍含全部 5 域的情况
+              visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+              domainOrder: ['project', 'requirement', 'dev', 'efficiency', 'test'],
+              activeTeamId: '',
+            },
+          }),
+        };
+      }
+      if (url.includes('/summary')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, todos: { totalCount: 0, categories: {} }, boards: {} }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, requirements: { items: [] }, stories: { items: [] }, items: [] }) };
+    },
+  });
+
+  const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+  plugin.apply(ctx);
+
+  // 绝不向宿主 settings.section 注册多余配置表单
+  assert.equal(ctx.registeredSlots.some((s) => s.meta.name === 'settings.section'), false, '不应向宿主 settings.section 注册多余卡片');
+
+  const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-757' }));
+  await new Promise((r) => setTimeout(r, 20));
+  const tree = treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-757' }));
+
+  const findByClass = (node, cls) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findByClass(item, cls);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (String(node.props?.className ?? '').split(/\s+/u).includes(cls)) return node;
+    return node.children ? findByClass(node.children, cls) : null;
+  };
+
+  // 即使历史偏好带 5 个域，一期单域可用时隐藏 .heluo-wb-tabs，也不渲染二期占位卡
+  assert.equal(findByClass(tree, 'heluo-wb-tabs'), null, '仅单一已实现域时应隐藏域页签栏 .heluo-wb-tabs');
+  assert.equal(JSON.stringify(tree).includes('二期待澄清'), false, '主界面不得露出二期空占位域');
+  assert.equal(findNodeByTestId(tree, 'wb-connection-settings'), null, '正常就绪态保持连接配置静默，不展开表单');
+  assert.ok(findNodeByTestId(tree, 'wb-req-clarify-btn'), '单域直接展示需求域内容');
+
+  // 定制弹窗不应渲染「领域页签显示与排序」及二期空占位域勾选
+  const modalTree = treeHarness.renderTree({
+    type: plugin.CustomPreferencesModal,
+    props: {
+      initialPrefs: {
+        rolePreset: 'req_mgr',
+        visibleBoards: ['requirement'],
+        boardOrder: ['requirement', 'implementation', 'project'],
+        visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+        domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+      },
+      onClose: () => {},
+      onSave: async (next) => next,
+      onConfigUpdated: () => {},
+      busy: false,
+    },
+    children: [],
+  });
+  const modalStr = JSON.stringify(modalTree);
+  assert.equal(modalStr.includes('领域页签显示与排序'), false, '单域时不渲染未实现领域页签勾选排序区');
+  for (const label of ['项目', '研发', '效能', '测试']) {
+    assert.equal(modalStr.includes(`"${label}"`), false, `定制弹窗不应展示未实现域选项: ${label}`);
+  }
+
+  treeHarness.unmountAll();
+  for (const disposer of ctx.effects) {
+    if (typeof disposer === 'function') disposer();
+  }
+});
+
+test('issue #753: all modals, FallbackDrawer, and TodosPopover support Escape (with busy guard), backdrop mousedown close, Tab focus trap, and focus restoration', () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const docListeners = new Map();
+  const focusCounts = new Map();
+  let triggerFocusCount = 0;
+  const triggerBtn = {
+    dataset: { testid: 'wb-todos-btn' },
+    focus() {
+      triggerFocusCount += 1;
+      fakeDoc.activeElement = triggerBtn;
+    },
+    closest: (sel) => (sel === '[data-testid="wb-todos-btn"]' ? triggerBtn : null),
+  };
+
+  const fakeDoc = {
+    activeElement: triggerBtn,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    dispatchKey(key, shiftKey = false) {
+      let prevented = false;
+      let stopped = false;
+      const evt = {
+        key,
+        shiftKey,
+        preventDefault() { prevented = true; },
+        stopPropagation() { stopped = true; },
+      };
+      for (const fn of [...(docListeners.get('keydown') || [])]) fn(evt);
+      return { prevented, stopped };
+    },
+    dispatchMouseDown(target) {
+      for (const fn of [...(docListeners.get('mousedown') || [])]) fn({ target });
+    },
+  };
+
+  const makeFocusableEl = (id) => ({
+    id,
+    hidden: false,
+    getAttribute: () => null,
+    focus() {
+      focusCounts.set(id, (focusCounts.get(id) ?? 0) + 1);
+      fakeDoc.activeElement = this;
+    },
+  });
+
+  function findFirstBackdrop(node) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const it of node) {
+        const hit = findFirstBackdrop(it);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    const cls = String(node.props?.className ?? '');
+    if (cls.includes('heluo-wb-modal-backdrop') || cls.includes('heluo-wb-drawer-backdrop')) return node;
+    return node.children ? findFirstBackdrop(node.children) : null;
+  }
+
+  function findFirstDialogBox(node) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const it of node) {
+        const hit = findFirstDialogBox(it);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    const cls = String(node.props?.className ?? '');
+    if (cls === 'heluo-wb-modal' || cls === 'heluo-wb-drawer' || cls === 'heluo-wb-todo-pop') return node;
+    return node.children ? findFirstDialogBox(node.children) : null;
+  }
+
+  function createRefAwareHarness(mockFocusables = []) {
+    const inner = createTreeHooksHarness();
+    const containerNode = {
+      hidden: false,
+      contains: (t) => mockFocusables.includes(t) || t === containerNode,
+      focus() {
+        focusCounts.set('__container__', (focusCounts.get('__container__') ?? 0) + 1);
+        fakeDoc.activeElement = containerNode;
+      },
+      querySelectorAll: () => mockFocusables,
+    };
+    const origUseRef = inner.hooksRuntime.useRef;
+    let firstContainerRefAssigned = false;
+    return {
+      hooksRuntime: {
+        ...inner.hooksRuntime,
+        useRef(init) {
+          const r = origUseRef(init);
+          if (!firstContainerRefAssigned && init === null) {
+            firstContainerRefAssigned = true;
+            r.current = containerNode;
+          }
+          return r;
+        },
+      },
+      renderTree(el) {
+        firstContainerRefAssigned = false;
+        return inner.renderTree(el);
+      },
+      unmountAll: inner.unmountAll,
+      containerNode,
+    };
+  }
+
+  const verifyModalA11y = (name, renderFactory, { supportsBusyProp = true } = {}) => {
+    const firstBtn = makeFocusableEl(`${name}-first`);
+    const lastBtn = makeFocusableEl(`${name}-last`);
+    const harness = createRefAwareHarness([firstBtn, lastBtn]);
+    const { plugin } = loadClientModule(source, {
+      hooksRuntime: harness.hooksRuntime,
+      sandboxExtras: { document: fakeDoc },
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, items: [] }) }),
+    });
+
+    let closeCount = 0;
+    const prevTriggerCount = triggerFocusCount;
+    fakeDoc.activeElement = triggerBtn;
+
+    // 1. 挂载即聚焦首控件
+    const tree = harness.renderTree(renderFactory(plugin, { onClose: () => { closeCount += 1; }, busy: false }));
+    assert.strictEqual(fakeDoc.activeElement, firstBtn, `${name} 打开应自动聚焦首个可聚焦控件`);
+
+    // 2. Tab 焦点循环（末尾 Tab -> 首位；首位 Shift+Tab -> 末尾）
+    fakeDoc.activeElement = lastBtn;
+    const tabRes = fakeDoc.dispatchKey('Tab', false);
+    assert.equal(tabRes.prevented, true);
+    assert.strictEqual(fakeDoc.activeElement, firstBtn, `${name} 末控件按 Tab 应循环回首控件`);
+
+    const shiftTabRes = fakeDoc.dispatchKey('Tab', true);
+    assert.equal(shiftTabRes.prevented, true);
+    assert.strictEqual(fakeDoc.activeElement, lastBtn, `${name} 首控件按 Shift+Tab 应循环到末控件`);
+
+    // 3. 点击弹窗主体不关闭；点击遮罩空白处（target === currentTarget）触发关闭
+    const backdrop = findFirstBackdrop(tree);
+    const dialogBox = findFirstDialogBox(tree);
+    assert.ok(backdrop && typeof backdrop.props?.onMouseDown === 'function', `${name} 遮罩必须绑定 onMouseDown`);
+    assert.equal(dialogBox?.props?.tabIndex, -1, `${name} 容器必须设置 tabIndex: -1`);
+    backdrop.props.onMouseDown({ target: dialogBox, currentTarget: backdrop });
+    assert.equal(closeCount, 0, `${name} 点击主体内部不得关闭`);
+    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop });
+    assert.equal(closeCount, 1, `${name} 点击遮罩空白处应关闭`);
+
+    // 4. Escape 触发关闭并 stopPropagation
+    const escRes = fakeDoc.dispatchKey('Escape');
+    assert.equal(escRes.prevented, true);
+    assert.equal(escRes.stopped, true);
+    assert.equal(closeCount, 2, `${name} 按 Escape 应触发关闭`);
+
+    // 5. busy 状态下 Escape 与遮罩点击均应保护忽略
+    if (supportsBusyProp) {
+      const busyTree = harness.renderTree(renderFactory(plugin, { onClose: () => { closeCount += 1; }, busy: true }));
+      const busyBackdrop = findFirstBackdrop(busyTree);
+      fakeDoc.dispatchKey('Escape');
+      busyBackdrop.props.onMouseDown({ target: busyBackdrop, currentTarget: busyBackdrop });
+      assert.equal(closeCount, 2, `${name} 在 busy=true 期间不得被 Escape 或遮罩误关`);
+    }
+
+    // 6. 卸载归还焦点至触发元素
+    harness.unmountAll();
+    assert.ok(triggerFocusCount > prevTriggerCount, `${name} 关闭卸载后应将焦点归还给触发元素`);
+    assert.strictEqual(fakeDoc.activeElement, triggerBtn);
+  };
+
+  // 逐一验证全部 3 个 Modal：CustomPreferencesModal / PromptConfirmModal / ReqClarifyModal
+  verifyModalA11y('CustomPreferencesModal', (plugin, { onClose, busy }) => ({
+    type: plugin.CustomPreferencesModal,
+    props: {
+      initialPrefs: {
+        rolePreset: 'req_mgr',
+        visibleBoards: ['requirement'],
+        boardOrder: ['requirement'],
+        visibleDomains: ['requirement'],
+        domainOrder: ['requirement'],
+      },
+      onClose,
+      onSave: async (p) => p,
+      onConfigUpdated: () => {},
+      busy,
+    },
+    children: [],
+  }));
+
+  verifyModalA11y('PromptConfirmModal', (plugin, { onClose }) => ({
+    type: plugin.PromptConfirmModal,
+    props: {
+      result: { prompt: 'hello', meta: { title: 't', sourceSummary: 's', truncated: false, warnings: [] } },
+      localFiles: [],
+      draftBridge: { canOpenNewSession: false, canWriteDraft: false },
+      onClose,
+      onDelivered: () => {},
+    },
+    children: [],
+  }), { supportsBusyProp: false });
+
+  // 验证 PromptConfirmModal 内部 delivering=true 提交态时禁止 Escape 与遮罩关闭
+  {
+    const confirmFirst = makeFocusableEl('confirm-first');
+    const confirmHarness = createRefAwareHarness([confirmFirst]);
+    const { plugin } = loadClientModule(source, {
+      hooksRuntime: confirmHarness.hooksRuntime,
+      sandboxExtras: { document: fakeDoc },
+    });
+    let closeCount = 0;
+    let resolveDeliver = null;
+    const renderConfirm = () => confirmHarness.renderTree({
+      type: plugin.PromptConfirmModal,
+      props: {
+        result: { prompt: 'hello', meta: { title: 't', sourceSummary: 's', truncated: false, warnings: [] } },
+        localFiles: [],
+        draftBridge: {
+          canOpenNewSession: true,
+          canWriteDraft: true,
+          writeDraftInNewSession: () => new Promise((r) => { resolveDeliver = r; }),
+        },
+        onClose: () => { closeCount += 1; },
+        onDelivered: () => {},
+      },
+      children: [],
+    });
+    const tree1 = renderConfirm();
+    const deliverBtn = findNodeByTestId(tree1, 'wb-deliver-new-session-btn');
+    const pendingClick = deliverBtn.props.onClick();
+    const busyTree = renderConfirm();
+    const busyBackdrop = findFirstBackdrop(busyTree);
+    fakeDoc.dispatchKey('Escape');
+    busyBackdrop.props.onMouseDown({ target: busyBackdrop, currentTarget: busyBackdrop });
+    assert.equal(closeCount, 0, 'PromptConfirmModal 提交中 (delivering=true) 不得被 Escape 或遮罩误关');
+    resolveDeliver({ ok: true, attachedCount: 0, attachmentWarning: '' });
+    void pendingClick;
+    confirmHarness.unmountAll();
+  }
+
+  verifyModalA11y('ReqClarifyModal', (plugin, { onClose, busy }) => ({
+    type: plugin.ReqClarifyModal,
+    props: {
+      initialRequirements: [],
+      canOpenNewSession: true,
+      onClose,
+      onBuildPrompt: async () => {},
+      busy,
+    },
+    children: [],
+  }));
+
+  // 2. 验证 TodosPopover：Escape 关闭 + 外部点击（非触发按钮）关闭 + 焦点归还触发按钮 wb-todos-btn
+  {
+    const todoFirst = makeFocusableEl('todo-close');
+    const harness = createRefAwareHarness([todoFirst]);
+    const { plugin } = loadClientModule(source, {
+      hooksRuntime: harness.hooksRuntime,
+      sandboxExtras: { document: fakeDoc },
+    });
+    let closeCount = 0;
+    const beforeTriggerFocus = triggerFocusCount;
+    fakeDoc.activeElement = triggerBtn;
+
+    const popTree = harness.renderTree({
+      type: plugin.TodosPopover,
+      props: { summary: { todos: { totalCount: 0, categories: {} } }, onClose: () => { closeCount += 1; } },
+      children: [],
+    });
+    const popBox = findFirstDialogBox(popTree);
+    assert.equal(popBox?.props?.tabIndex, -1);
+    assert.strictEqual(fakeDoc.activeElement, todoFirst, 'TodosPopover 打开应移入焦点');
+
+    fakeDoc.dispatchKey('Escape');
+    assert.equal(closeCount, 1, 'TodosPopover 按 Escape 应关闭');
+
+    // 点外部按钮（wb-todos-btn）交由按钮自身 toggle，不重复触发 onClose；点其他空白区域应关闭
+    fakeDoc.dispatchMouseDown(triggerBtn);
+    assert.equal(closeCount, 1);
+    fakeDoc.dispatchMouseDown({ closest: () => null });
+    assert.equal(closeCount, 2, 'TodosPopover 点击外部空白区域应关闭');
+
+    harness.unmountAll();
+    assert.ok(triggerFocusCount > beforeTriggerFocus, 'TodosPopover 关闭后焦点应归还 wb-todos-btn');
+    assert.strictEqual(fakeDoc.activeElement, triggerBtn);
+  }
+
+  // 3. 验证 FallbackDrawer（shell.overlay 抽屉）：打开聚焦、Escape 关闭、点击抽屉遮罩关闭、关闭归还焦点
+  {
+    const drawerFirst = makeFocusableEl('drawer-first');
+    const drawerHarness = createRefAwareHarness([drawerFirst]);
+    const { plugin } = loadClientModule(source, {
+      hooksRuntime: drawerHarness.hooksRuntime,
+      sandboxExtras: { document: fakeDoc },
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, ready: false, reason: 'UNAUTHORIZED' }) }),
+    });
+    const ctxB = createFakeClientContext({ withSidebarRight: false, withDraftFace: false });
+    const mountedB = plugin.apply(ctxB);
+    const overlaySlot = ctxB.registeredSlots.find((s) => s.meta.name === 'shell.overlay');
+    assert.ok(overlaySlot);
+
+    fakeDoc.activeElement = triggerBtn;
+    const beforeDrawerFocus = triggerFocusCount;
+    mountedB.openWorkbench();
+    assert.equal(mountedB.drawerStore.isOpen(), true);
+    const drawerTree = drawerHarness.renderTree({ type: overlaySlot.component, props: {}, children: [] });
+    const drawerBackdrop = findFirstBackdrop(drawerTree);
+    assert.ok(drawerBackdrop && typeof drawerBackdrop.props?.onMouseDown === 'function', 'FallbackDrawer 遮罩必须绑定 onMouseDown');
+    assert.strictEqual(fakeDoc.activeElement, drawerFirst, 'FallbackDrawer 打开时应聚焦抽屉内部');
+
+    fakeDoc.dispatchKey('Escape');
+    assert.equal(mountedB.drawerStore.isOpen(), false, 'FallbackDrawer 按 Escape 应关闭');
+    drawerHarness.renderTree({ type: overlaySlot.component, props: {}, children: [] });
+    assert.ok(triggerFocusCount > beforeDrawerFocus, 'FallbackDrawer 关闭后应归还焦点');
+
+    // 重新打开后测遮罩点击关闭
+    mountedB.openWorkbench();
+    const drawerTree2 = drawerHarness.renderTree({ type: overlaySlot.component, props: {}, children: [] });
+    const backdrop2 = findFirstBackdrop(drawerTree2);
+    backdrop2.props.onMouseDown({ target: backdrop2, currentTarget: backdrop2 });
+    assert.equal(mountedB.drawerStore.isOpen(), false, 'FallbackDrawer 点击遮罩应关闭');
+
+    drawerHarness.unmountAll();
+    for (const disposer of ctxB.effects) {
+      if (typeof disposer === 'function') disposer();
+    }
+  }
+});
+
+test('P2 评审修复回归：appendLocalFiles 批处理下同步设置超限错误，writeDraftInNewSession 未触发回调不得报假成功', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+
+  // 1. 模拟 React 18 异步批处理：setLocalFiles(updater) 时不立即执行 updater，验证仍能同步提示超限/超个数错误
+  let cursor = 0;
+  const slots = [];
+  let deferredSetters = [];
+  const batchingHooks = {
+    useState(init) {
+      const idx = cursor++;
+      if (!(idx in slots)) slots[idx] = typeof init === 'function' ? init() : init;
+      return [
+        slots[idx],
+        (upd) => {
+          if (typeof upd === 'function') deferredSetters.push(() => { slots[idx] = upd(slots[idx]); });
+          else slots[idx] = upd;
+        },
+      ];
+    },
+    useRef(init) {
+      const idx = cursor++;
+      if (!(idx in slots)) slots[idx] = { current: init };
+      return slots[idx];
+    },
+    useEffect() {},
+    useCallback(fn) { return fn; },
+    useMemo(fn) { return fn(); },
+  };
+  const { plugin: batchPlugin } = loadClientModule(source, { hooksRuntime: batchingHooks });
+  const renderBatchModal = () => {
+    cursor = 0;
+    return batchPlugin.ReqClarifyModal({
+      initialRequirements: [],
+      canOpenNewSession: true,
+      onClose: () => {},
+      onBuildPrompt: async () => {},
+      busy: false,
+    });
+  };
+  const findById = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const it of node) {
+        const hit = findById(it, id);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.props?.['data-testid'] === id) return node;
+    if (typeof node.type === 'function') return findById(node.type(node.props ?? {}), id);
+    return node.children ? findById(node.children, id) : null;
+  };
+  const tree0 = renderBatchModal();
+  const dz = findById(tree0, 'wb-clarify-file-dropzone');
+  const oversized = { name: 'huge.pdf', size: 25 * 1024 * 1024, lastModified: 1, type: 'application/pdf' };
+  const validFiles = Array.from({ length: 11 }, (_, i) => ({
+    name: `f${i}.md`,
+    size: 1024,
+    lastModified: i + 10,
+    type: 'text/markdown',
+  }));
+  dz.props.onDrop({
+    preventDefault() {},
+    stopPropagation() {},
+    dataTransfer: { files: [oversized, ...validFiles] },
+  });
+  for (const flush of deferredSetters.splice(0)) flush();
+  const treeErr = renderBatchModal();
+  const errBanner = JSON.stringify(treeErr);
+  assert.ok(errBanner.includes('已跳过超限文件：huge.pdf(超过 20 MB)'), '批处理下仍应立即提示超大文件被跳过');
+  assert.ok(errBanner.includes('单次最多附加 10 个本地文件'), '批处理下仍应立即提示超过 10 个文件上限');
+
+  // 2. writeDraftInNewSession：当 openWorkspace resolve 但未触发回调时，必须返回失败
+  const { plugin } = loadClientModule(source);
+  const bridgeMissed = plugin.resolveDraftBridge({
+    ctx: {},
+    sessionId: 'sess-cur',
+    workspaces: {
+      list: { getSnapshot: () => ({ phase: 'ready', items: [{ workspaceId: 'ws-1', sessionIds: ['sess-cur'] }] }) },
+    },
+    sessions: { list: { getSnapshot: () => ({ byId: {} }) }, binding: () => ({}) },
+    uiWorkspace: {
+      async openWorkspace() {
+        // 故意不调用回调
+      },
+    },
+    conversation: {
+      input: { requestDraftInitialization() {}, for: () => ({ setDraft() {} }) },
+    },
+  });
+  const missedOut = await bridgeMissed.writeDraftInNewSession('test prompt', []);
+  assert.equal(missedOut.ok, false);
+  assert.equal(missedOut.target, 'new-session-callback-missed');
 });

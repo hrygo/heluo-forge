@@ -1,15 +1,23 @@
 /**
- * 需求域同源 HTTP 路由表：`/requirements`、`/rmp/docs`、`/rmp/outline`。
+ * 需求域同源 HTTP 路由表：`/requirements`、`/requirements/:id/attachments`、
+ * `/rmp/docs`、`/rmp/outline`、`/templates`、`/deliverables/:deliveryId/download`。
  */
 
 /**
  * 声明需求域路由。
  *
- * @param {{ getRequirements: Function, searchRmpDocs: Function, getRmpOutline: Function }} service
- * @param {{ toIntOrDefault: Function }} helpers
+ * @param {{
+ *   getRequirements: Function,
+ *   searchRmpDocs: Function,
+ *   getRmpOutline: Function,
+ *   listTemplates: Function,
+ *   listRequirementAttachments: Function,
+ *   readDeliveryBinary: Function,
+ * }} service
+ * @param {{ toIntOrDefault: Function, binaryResponse: Function }} helpers
  */
 export function createRequirementRoutes(service, helpers) {
-  const { toIntOrDefault } = helpers;
+  const { toIntOrDefault, binaryResponse } = helpers;
 
   return [
     {
@@ -22,6 +30,16 @@ export function createRequirementRoutes(service, helpers) {
           search: params?.get('search') || '',
           pageNum: toIntOrDefault(params?.get('pageNum'), 1, 1, 200),
           pageSize: toIntOrDefault(params?.get('pageSize'), 20, 1, 100),
+        });
+      },
+    },
+    {
+      path: '/requirements/:id/attachments',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler({ pathParams }) {
+        return service.listRequirementAttachments({
+          requirementId: pathParams?.id || '',
         });
       },
     },
@@ -49,6 +67,27 @@ export function createRequirementRoutes(service, helpers) {
           associatedSystem: params?.get('associatedSystem') || '',
           currentPage: toIntOrDefault(params?.get('currentPage'), 1, 1, 200),
           numPerPage: toIntOrDefault(params?.get('numPerPage'), 100, 1, 500),
+        });
+      },
+    },
+    {
+      path: '/templates',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler() {
+        return service.listTemplates();
+      },
+    },
+    {
+      path: '/deliverables/:deliveryId/download',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler({ pathParams }) {
+        const bin = await service.readDeliveryBinary(pathParams?.deliveryId || '');
+        return binaryResponse({
+          buffer: bin.buffer,
+          contentType: bin.contentType,
+          fileName: bin.fileName,
         });
       },
     },

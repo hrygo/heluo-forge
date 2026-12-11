@@ -1,11 +1,19 @@
 /**
- * 需求域业务编排（我的需求/用户故事、RMP 文档检索与大纲正文读取、四类提示词上下文装配）。
+ * 需求域业务编排（我的需求/用户故事、RDP 文档检索与大纲正文读取、四类提示词上下文装配）。
  */
 import { Buffer } from 'node:buffer';
+import os from 'node:os';
+import { join, resolve } from 'node:path';
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from '../../shared/errors.mjs';
 import { MAX_DOC_INJECT_BYTES, stripHtmlToText, truncateUtf8Bytes } from '../../shared/prompt-utils.mjs';
 import { createRequirementApi } from './api.mjs';
+import { createAttachmentStage } from './attachment-stage.mjs';
+import { createDeliverableRegistry } from './deliverable.mjs';
+import { createDocInspector } from './doc-inspector.mjs';
+import { createDocRenderer } from './doc-renderer.mjs';
+import { createKbApi } from './kb-api.mjs';
 import { buildRequirementPrompt, REQUIREMENT_PROMPT_ACTION_KEYS } from './prompts.mjs';
+import { createTemplateStore } from './template-store.mjs';
 
 const MAX_LOCAL_CONTENT_BYTES = 32 * 1024;
 const MAX_RMP_SECTIONS_PER_PROMPT = 12;
@@ -13,13 +21,95 @@ const MAX_RMP_SECTIONS_PER_PROMPT = 12;
 /**
  * 创建需求域服务实例。
  *
- * @param {{ runtime: ReturnType<import('../../shared/session-runtime.mjs').createSessionRuntime>, cliBridge?: object, logger?: Function }} options
+ * @param {{
+ *   runtime: ReturnType<import('../../shared/session-runtime.mjs').createSessionRuntime>,
+ *   cliBridge?: object,
+ *   allowedWorkspaceRoots?: string[] | null,
+ *   extraDeliverableRoots?: string[],
+ *   extraInspectRoots?: string[],
+ *   logger?: Function,
+ * }} options
  */
-export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
+export function createRequirementDomain({
+  runtime,
+  cliBridge = null,
+  allowedWorkspaceRoots = null,
+  extraDeliverableRoots = [],
+  extraInspectRoots = [],
+  logger,
+}) {
   const api = createRequirementApi(
     () => runtime.dopClient,
     () => runtime.rmpClient,
   );
+  const kbApi = createKbApi({
+    runtime,
+    getRmpClient: () => runtime.rmpClient,
+    logger,
+  });
+  const attachmentStage = createAttachmentStage({
+    runtime,
+    getDopClient: () => runtime.dopClient,
+    logger,
+  });
+
+  function resolveWorkspaceRoots() {
+    if (Array.isArray(allowedWorkspaceRoots)) {
+      return allowedWorkspaceRoots.map((p) => String(p ?? '').trim()).filter(Boolean).map((p) => resolve(p));
+    }
+    const roots = [];
+    const dshWs = String(process.env.DSH_WORKSPACE_DIR ?? '').trim();
+    if (dshWs && !dshWs.includes('\0')) roots.push(resolve(dshWs));
+    roots.push(resolve(process.cwd()));
+    return [...new Set(roots)];
+  }
+
+  function resolveDshReadonlyRoots() {
+    const rawHome = String(process.env.DSH_HOME ?? '').trim();
+    const dshHome = rawHome && !rawHome.includes('\0') ? resolve(rawHome) : join(os.homedir(), '.dsh');
+    return [
+      join(dshHome, 'attachments'),
+      join(dshHome, 'office-kit', 'outputs'),
+    ];
+  }
+
+  let docRendererRef = null;
+  const deliverableAllowedRoots = () => [
+    ...resolveWorkspaceRoots(),
+    ...(docRendererRef?.getManagedDirs?.() ?? []),
+    ...(Array.isArray(extraDeliverableRoots) ? extraDeliverableRoots : []),
+  ];
+  const inspectAllowedRoots = () => [
+    ...resolveWorkspaceRoots(),
+    ...(attachmentStage.getActiveStageDir() ? [attachmentStage.getActiveStageDir()] : []),
+    ...(docRendererRef?.getManagedDirs?.() ?? []),
+    ...resolveDshReadonlyRoots(),
+    ...(Array.isArray(extraInspectRoots) ? extraInspectRoots : []),
+  ];
+
+  const docInspector = createDocInspector({
+    runtime,
+    allowedRoots: inspectAllowedRoots,
+    logger,
+  });
+  const templateStore = createTemplateStore({
+    runtime,
+    getRmpClient: () => runtime.rmpClient,
+    logger,
+  });
+  const deliverableRegistry = createDeliverableRegistry({
+    runtime,
+    allowedRoots: deliverableAllowedRoots,
+    logger,
+  });
+  const docRenderer = createDocRenderer({
+    runtime,
+    templateStore,
+    deliverableRegistry,
+    allowedRoots: deliverableAllowedRoots,
+    logger,
+  });
+  docRendererRef = docRenderer;
 
   async function getRequirements({ view = 'managedByMe', search = '', pageNum = 1, pageSize = 20 } = {}) {
     runtime.assertActive();
@@ -27,10 +117,10 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
 
     const tracked = runtime.trackController();
     const signal = tracked.controller.signal;
-    const portalLinks = runtime.portalLinks;
-    const endpointKind = runtime.endpointKind;
 
     try {
+      const portalLinks = runtime.portalLinks;
+      const endpointKind = runtime.endpointKind;
       // 提前校验 view（由 api.queryRequirements 统一维护白名单规则）并并发拉取故事列表
       const reqPromise = api.queryRequirements({ view, search, pageNum, pageSize, signal });
       const [reqSettled, storySettled] = await Promise.allSettled([
@@ -98,8 +188,8 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     runtime.assertActive();
     const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
     const tracked = runtime.trackController();
-    const portalLinks = runtime.portalLinks;
     try {
+      const portalLinks = runtime.portalLinks;
       let raw;
       // 仅按需求号精确关联查询时走 listRelDocByReqCode；若同时传入关键词则走全文/最新版检索并透传 reqCode 过滤
       if (reqCode && !quickSearch) {
@@ -185,7 +275,14 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     try {
       let promptResult;
 
-      if (actionKey === 'req.create.one_sentence') {
+      if (actionKey === 'req.clarify.start') {
+        const profile = await runtime.loadCachedProfile(authState.sessionKey, { signal }).catch(() => null);
+        promptResult = buildRequirementPrompt({
+          ...input,
+          actionKey,
+          ownerName: input.ownerName || profile?.name || '当前用户',
+        });
+      } else if (actionKey === 'req.create.one_sentence') {
         const profile = await runtime.loadCachedProfile(authState.sessionKey, { signal }).catch(() => null);
         promptResult = buildRequirementPrompt({
           actionKey,
@@ -211,7 +308,7 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
             ? input.sections
             : (Array.isArray(input.sectionIids) ? input.sectionIids.map((iid) => ({ iid })) : []);
           if (!docId || requestedSections.length === 0) {
-            throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '请指定 RMP 文档 docId 与至少 1 个章节节点');
+            throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '请指定 RDP 文档 docId 与至少 1 个章节节点');
           }
           const limitedSections = requestedSections.slice(0, MAX_RMP_SECTIONS_PER_PROMPT);
           const warnings = [];
@@ -297,8 +394,8 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     runtime.assertActive();
     await runtime.resolveAuthSession({ allowSignedOut: false });
     const tracked = runtime.trackController();
-    const portalLinks = runtime.portalLinks;
     try {
+      const portalLinks = runtime.portalLinks;
       const req = await api.getRequirementOne({ id: requirementId, signal: tracked.controller.signal });
       return {
         ok: true,
@@ -337,8 +434,8 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     await runtime.resolveAuthSession({ allowSignedOut: false });
     const tracked = runtime.trackController();
     const signal = tracked.controller.signal;
-    const portalLinks = runtime.portalLinks;
     try {
+      const portalLinks = runtime.portalLinks;
       const story = await api.getStoryOne({ id: storyId, signal });
       const sprintId = story?.sprint?.id ?? story?.sprintId ?? '';
       const [sprintSettled, reqItemsSettled] = await Promise.allSettled([
@@ -405,13 +502,54 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     }
   }
 
+  async function readRequirementStories({ requirementId, pageSize = 50 } = {}) {
+    runtime.assertActive();
+    runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    try {
+      const res = await api.getRequirementStoriesPaged({
+        id: requirementId,
+        pageSize,
+        signal: tracked.controller.signal,
+      });
+      return {
+        ok: true,
+        requirementId: String(requirementId),
+        fetchedCount: res.fetchedCount,
+        reportedTotalItems: res.reportedTotalItems,
+        items: res.items,
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
   return Object.freeze({
     getRequirements,
     searchRmpDocs,
     getRmpOutline,
     readRequirementDetail,
+    readRequirementStories,
     readStoryDetail,
     readRmpSection,
+    searchKnowledgeBase: kbApi.searchKnowledgeBase,
+    listKnowledgeDocs: kbApi.listKnowledgeDocs,
+    listRequirementAttachments: attachmentStage.listRequirementAttachments,
+    downloadRequirementAttachment: attachmentStage.downloadRequirementAttachment,
+    inspectDocument: docInspector.inspectDocument,
+    listTemplates: templateStore.listTemplates,
+    fetchTemplate: templateStore.fetchTemplate,
+    renderDocument: docRenderer.renderDocument,
+    deliverDocument: deliverableRegistry.deliverDocument,
+    readDeliveryBinary: deliverableRegistry.readDeliveryBinary,
     buildPrompt,
+    _internal: Object.freeze({
+      kbApi,
+      attachmentStage,
+      docInspector,
+      templateStore,
+      docRenderer,
+      deliverableRegistry,
+    }),
   });
 }

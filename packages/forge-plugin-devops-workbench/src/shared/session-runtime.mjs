@@ -7,7 +7,18 @@
  *   3. 暴露 getBootstrap / getRuntimeConfig / updateRuntimeConfig / savePreferences 及受控端口供 domains 消费，
  *      自身绝不反向导入任何业务域模块。
  */
-import { isLoopbackUrl, networkZoneApiBaseUrl, PLACEHOLDER_API_BASE_URL, validateConfig } from './config.mjs';
+import {
+  DEFAULT_EKB_CONFIG,
+  isLoopbackUrl,
+  networkZoneApiBaseUrl,
+  PLACEHOLDER_API_BASE_URL,
+  validateConfig,
+} from './config.mjs';
+import {
+  createBrandProfileClient,
+  DEFAULT_BRAND_PROFILE,
+  getPublicBrandSummary,
+} from './brand-profile.mjs';
 import { createDopClient } from './dop-client.mjs';
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from './errors.mjs';
 import { createPreferencesStore, DEFAULT_PREFERENCES } from './preferences.mjs';
@@ -71,6 +82,27 @@ export function createSessionRuntime(options) {
 
   const initialOverride = runtimeConfigStore?.readOverride?.() ?? null;
   let config = initialOverride ? validateConfig({ ...inheritedConfig, ...initialOverride }) : inheritedConfig;
+  const effectiveEkbConfig = (() => {
+    const baseEkb = baseConfig.ekb ?? null;
+    const envEkb = envConfig?.ekb ?? null;
+    const reqIds = baseEkb?.requirementKbIds?.length
+      ? baseEkb.requirementKbIds
+      : (envEkb?.requirementKbIds?.length ? envEkb.requirementKbIds : DEFAULT_EKB_CONFIG.requirementKbIds);
+    const archIds = baseEkb?.architectureKbIds?.length
+      ? baseEkb.architectureKbIds
+      : (envEkb?.architectureKbIds?.length ? envEkb.architectureKbIds : DEFAULT_EKB_CONFIG.architectureKbIds);
+    return Object.freeze({
+      tenantId: baseEkb?.tenantId || envEkb?.tenantId || DEFAULT_EKB_CONFIG.tenantId,
+      appId: baseEkb?.appId || envEkb?.appId || DEFAULT_EKB_CONFIG.appId,
+      userId: baseEkb?.userId || envEkb?.userId || DEFAULT_EKB_CONFIG.userId,
+      requirementKbIds: Object.freeze([...reqIds]),
+      architectureKbIds: Object.freeze([...archIds]),
+      ipPort: baseEkb?.ipPort || envEkb?.ipPort || DEFAULT_EKB_CONFIG.ipPort,
+      minScore: Number.isFinite(baseEkb?.minScore)
+        ? baseEkb.minScore
+        : (Number.isFinite(envEkb?.minScore) ? envEkb.minScore : DEFAULT_EKB_CONFIG.minScore),
+    });
+  })();
   let hasConfigOverride = Boolean(initialOverride);
   let configSource = hasConfigOverride ? 'local-override' : inheritedSource;
   // 生效地址：已配置的地址原样保留；没有配置地址时取当前网络区域的入口（issue #776）。
@@ -159,6 +191,14 @@ export function createSessionRuntime(options) {
 
   let dopClient;
   let rmpClient;
+  const brandClient = createBrandProfileClient({
+    getApiBaseUrl: () => effectiveBaseUrl,
+    getOptionalToken: () => resolveOptionalToken(),
+    requestTimeoutMs: () => config.requestTimeoutMs,
+    fetchImpl,
+    now,
+    logger,
+  });
 
   function applyRuntimeConfig(nextCfg, nextOverride) {
     const nextHasOverride = Boolean(nextOverride);
@@ -201,6 +241,7 @@ export function createSessionRuntime(options) {
         // ignore
       }
     }
+    brandClient.clearCache();
     profileCache.clear();
     for (const listener of configChangeListeners) {
       try {
@@ -313,6 +354,29 @@ export function createSessionRuntime(options) {
     };
   }
 
+  function resolveActiveTeam(profile, preferences) {
+    const teams = Array.isArray(profile?.teams) ? profile.teams : [];
+    if (teams.length === 0) return null;
+    const pickedId = typeof preferences?.activeTeamId === 'string' ? preferences.activeTeamId.trim() : '';
+    if (pickedId) {
+      const matched = teams.find((t) => t.id === pickedId);
+      if (matched) return matched;
+    }
+    const defaultId = typeof profile?.defaultTeamId === 'string' ? profile.defaultTeamId.trim() : '';
+    if (defaultId) {
+      const def = teams.find((t) => t.id === defaultId);
+      if (def) return def;
+    }
+    return teams[0] ?? null;
+  }
+
+  async function loadBrandProfile({ refresh = false, signal } = {}) {
+    if (disposed || !config.enabled || !effectiveBaseUrl) {
+      return DEFAULT_BRAND_PROFILE;
+    }
+    return brandClient.loadBrandProfile({ refresh, signal });
+  }
+
   async function getBootstrap({ refresh = false } = {}) {
     if (disposed) {
       throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, 'DOP 工作台插件已停用');
@@ -325,7 +389,10 @@ export function createSessionRuntime(options) {
     const authState = resolveAuthSession({ allowSignedOut: true });
 
     if (!authState.ready) {
-      const prefs = await preferencesStore.get('default').catch(() => DEFAULT_PREFERENCES);
+      const [prefs, brandProfile] = await Promise.all([
+        preferencesStore.get('default').catch(() => DEFAULT_PREFERENCES),
+        loadBrandProfile({ refresh }).catch(() => DEFAULT_BRAND_PROFILE),
+      ]);
       return {
         ok: true,
         ready: false,
@@ -339,6 +406,8 @@ export function createSessionRuntime(options) {
         authMode: 'iam',
         authState: authState.reason === ERROR_CODES.CONFIG_MISSING ? 'unconfigured' : 'signed_out',
         profile: null,
+        activeTeam: null,
+        brand: getPublicBrandSummary(brandProfile),
         preferences: prefs,
         capabilities,
       };
@@ -347,8 +416,21 @@ export function createSessionRuntime(options) {
     const tracked = trackController();
     let profile = null;
     let profileError = null;
+    let brandProfile = DEFAULT_BRAND_PROFILE;
     try {
-      profile = await loadCachedProfile(authState.sessionKey, { refresh, signal: tracked.controller.signal });
+      const [profRes, brandRes] = await Promise.allSettled([
+        loadCachedProfile(authState.sessionKey, { refresh, signal: tracked.controller.signal }),
+        loadBrandProfile({ refresh, signal: tracked.controller.signal }),
+      ]);
+      if (profRes.status === 'fulfilled') {
+        profile = profRes.value;
+      } else {
+        const env = toErrorEnvelope(profRes.reason, { endpointKind });
+        profileError = env.error;
+      }
+      if (brandRes.status === 'fulfilled' && brandRes.value) {
+        brandProfile = brandRes.value;
+      }
     } catch (err) {
       const env = toErrorEnvelope(err, { endpointKind });
       profileError = env.error;
@@ -357,7 +439,13 @@ export function createSessionRuntime(options) {
     }
 
     const userKey = await resolvePreferenceUserKey(authState, { profile, fetchIfMissing: false });
-    const preferences = await preferencesStore.get(userKey);
+    const rawPreferences = await preferencesStore.get(userKey);
+    const activeTeam = resolveActiveTeam(profile, rawPreferences);
+    const effectiveTeamId = activeTeam?.id ?? rawPreferences.activeTeamId ?? '';
+    const preferences = effectiveTeamId !== rawPreferences.activeTeamId
+      ? Object.freeze({ ...rawPreferences, activeTeamId: effectiveTeamId })
+      : rawPreferences;
+    const brand = getPublicBrandSummary(brandProfile);
 
     logger?.('workbench.bootstrap.loaded', {
       authMode: 'iam',
@@ -380,6 +468,8 @@ export function createSessionRuntime(options) {
         authMode: 'iam',
         authState: profileError.code === ERROR_CODES.UPSTREAM_AUTH_DENIED ? 'denied' : 'degraded',
         profile: null,
+        activeTeam: null,
+        brand,
         preferences,
         capabilities,
       };
@@ -389,7 +479,7 @@ export function createSessionRuntime(options) {
       ok: true,
       ready: true,
       reason: null,
-      apiBaseUrl: config.apiBaseUrl,
+      apiBaseUrl: effectiveBaseUrl,
       configSource,
       inheritedEnvKey,
       hasConfigOverride,
@@ -398,6 +488,8 @@ export function createSessionRuntime(options) {
       authMode: 'iam',
       authState: 'ready',
       profile,
+      activeTeam,
+      brand,
       preferences,
       capabilities,
     };
@@ -446,13 +538,49 @@ export function createSessionRuntime(options) {
       }
     }
     profileCache.clear();
+    brandClient.clearCache();
     if (typeof rmpClient.dispose === 'function') rmpClient.dispose();
     else rmpClient.clearCache();
+  }
+
+  function resolveEkbUserId() {
+    if (effectiveEkbConfig.userId) return effectiveEkbConfig.userId;
+    const auth = resolveAuthSession({ allowSignedOut: true });
+    if (auth.ready) {
+      const p = auth.session?.principal;
+      const fromSession = String(
+        p?.email || p?.preferred_username || p?.loginCode || p?.subject || auth.session?.subject || '',
+      ).trim();
+      if (fromSession) return fromSession;
+      const cachedProfile = profileCache.get(auth.sessionKey)?.profile;
+      const fromProfile = String(cachedProfile?.loginCode ?? '').trim();
+      if (fromProfile) return fromProfile;
+    }
+    return 'heluo-forge';
+  }
+
+  async function resolveOptionalToken() {
+    try {
+      const auth = resolveAuthSession({ allowSignedOut: true });
+      if (!auth.ready) return '';
+      return await resolveRawToken();
+    } catch {
+      return '';
+    }
   }
 
   return Object.freeze({
     get apiBaseUrl() {
       return effectiveBaseUrl;
+    },
+    get configuredApiBaseUrl() {
+      return config.apiBaseUrl;
+    },
+    get requestTimeoutMs() {
+      return config.requestTimeoutMs;
+    },
+    get ekbConfig() {
+      return effectiveEkbConfig;
     },
     get isLoopbackEndpoint() {
       return isLoopbackEndpoint;
@@ -472,6 +600,10 @@ export function createSessionRuntime(options) {
     get disposed() {
       return disposed;
     },
+    fetchImpl,
+    resolveEkbUserId,
+    resolveOptionalToken,
+    loadBrandProfile,
     preferencesStore,
     runtimeConfigStore,
     assertActive,

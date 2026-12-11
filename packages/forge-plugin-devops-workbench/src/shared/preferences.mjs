@@ -2,8 +2,8 @@
  * DOP 工作台个人定制偏好持久化与校验（CORP-DSH-DESIGN-028 §4.1 & §6）。
  *
  * 严格约束：
- *   1. 无任何分队/小组字段（拒绝 squadId / activeSquadId / teamId）；
- *   2. 只持久化 rolePreset 与三大进展板、五大领域页签的显隐与排序，绝不混存凭据或业务正文。
+ *   1. 拒绝遗留 squadId / activeSquadId / groupId 与任何凭据字段，仅允许个人布局与所选分队标识 activeTeamId；
+ *   2. 只持久化 rolePreset、三大进展板/五大领域页签的显隐与排序及 activeTeamId，绝不混存凭据或业务正文。
  */
 import { ERROR_CODES, WorkbenchError } from './errors.mjs';
 
@@ -14,25 +14,25 @@ export const ROLE_PRESETS = Object.freeze({
   biz_mgr: Object.freeze({
     visibleBoards: ['requirement', 'project'],
     boardOrder: ['requirement', 'project', 'implementation'],
-    visibleDomains: ['requirement', 'project', 'test'],
+    visibleDomains: ['requirement'],
     domainOrder: ['requirement', 'project', 'test', 'dev', 'efficiency'],
   }),
   req_mgr: Object.freeze({
     visibleBoards: ['requirement', 'implementation', 'project'],
     boardOrder: ['requirement', 'implementation', 'project'],
-    visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+    visibleDomains: ['requirement'],
     domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
   }),
   dev_owner: Object.freeze({
     visibleBoards: ['implementation', 'requirement', 'project'],
     boardOrder: ['implementation', 'requirement', 'project'],
-    visibleDomains: ['requirement', 'dev', 'test', 'project', 'efficiency'],
+    visibleDomains: ['requirement'],
     domainOrder: ['requirement', 'dev', 'test', 'project', 'efficiency'],
   }),
   tech_lead: Object.freeze({
     visibleBoards: ['project', 'implementation', 'requirement'],
     boardOrder: ['project', 'implementation', 'requirement'],
-    visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+    visibleDomains: ['requirement'],
     domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
   }),
   custom: null,
@@ -44,8 +44,9 @@ export const DEFAULT_PREFERENCES = Object.freeze({
   rolePreset: 'req_mgr',
   visibleBoards: Object.freeze(['requirement', 'implementation', 'project']),
   boardOrder: Object.freeze(['requirement', 'implementation', 'project']),
-  visibleDomains: Object.freeze(['requirement', 'project', 'dev', 'efficiency', 'test']),
+  visibleDomains: Object.freeze(['requirement']),
   domainOrder: Object.freeze(['requirement', 'project', 'dev', 'efficiency', 'test']),
+  activeTeamId: '',
 });
 
 const ALLOWED_PATCH_KEYS = new Set([
@@ -54,6 +55,7 @@ const ALLOWED_PATCH_KEYS = new Set([
   'boardOrder',
   'visibleDomains',
   'domainOrder',
+  'activeTeamId',
 ]);
 
 const FORBIDDEN_PATCH_KEYS = new Set([
@@ -135,6 +137,7 @@ export function validatePreferencesPatch(input, base = DEFAULT_PREFERENCES) {
   let boardOrder = [...(base.boardOrder ?? DEFAULT_PREFERENCES.boardOrder)];
   let visibleDomains = [...(base.visibleDomains ?? DEFAULT_PREFERENCES.visibleDomains)];
   let domainOrder = [...(base.domainOrder ?? DEFAULT_PREFERENCES.domainOrder)];
+  let activeTeamId = typeof base.activeTeamId === 'string' ? base.activeTeamId : DEFAULT_PREFERENCES.activeTeamId;
 
   if (input.rolePreset !== undefined) {
     if (!VALID_ROLE_PRESETS.includes(input.rolePreset)) {
@@ -162,6 +165,16 @@ export function validatePreferencesPatch(input, base = DEFAULT_PREFERENCES) {
   if (input.domainOrder !== undefined) {
     domainOrder = normalizeOrder(input.domainOrder, DOMAIN_KEYS, 'domainOrder');
   }
+  if (input.activeTeamId !== undefined) {
+    if (typeof input.activeTeamId !== 'string') {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'activeTeamId 必须为字符串');
+    }
+    const cleanTeamId = input.activeTeamId.trim();
+    if (cleanTeamId.length > 128 || /[\r\n\0]/u.test(cleanTeamId)) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, 'activeTeamId 格式或长度不合法');
+    }
+    activeTeamId = cleanTeamId;
+  }
 
   return Object.freeze({
     rolePreset,
@@ -169,6 +182,7 @@ export function validatePreferencesPatch(input, base = DEFAULT_PREFERENCES) {
     boardOrder,
     visibleDomains,
     domainOrder,
+    activeTeamId,
   });
 }
 
