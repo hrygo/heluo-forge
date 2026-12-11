@@ -213,7 +213,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   xiaoyuan: {
     owner: '@heluo/forge-plugin-xiaoyuan',
     keys: {
-      // 展平为 10 个标量键之前保留的形态（CORP-DSH-PLAN-041 步骤 5）：整段 JSON，内含令牌。
+      // 展平为 10 个标量键之前保留的形态（CORP-DSH-PLAN-043 步骤 5）：整段 JSON，内含令牌。
       HELUO_XIAOYUAN_DEV_CONFIG: { legacy: 'json', sensitivity: 'secret', job: 'desktop-windows', description: '小原 DEV 环境的连接信息与令牌（JSON）' },
       HELUO_XIAOYUAN_OA_CONFIG: { legacy: 'json', sensitivity: 'secret', job: 'desktop-windows', description: '小原 OA 环境的连接信息与令牌（JSON）' },
     },
