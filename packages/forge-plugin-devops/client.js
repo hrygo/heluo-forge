@@ -531,6 +531,7 @@ window.__ModuleLoader__.load({
       'error.pathLength': '路径太长（上限 4096 个字符），请确认没有粘进整段日志',
       'error.timeout': '请输入 1000–600000 之间的整数（毫秒）',
       'error.load': '无法读取命令行位置',
+      'error.readTimeout': '读取超时：端点没有在截止时间内返回',
       load: '正在读取命令行位置',
       save: '保存',
       saving: '保存中…',
@@ -781,6 +782,7 @@ window.__ModuleLoader__.load({
       'error.pathLength': 'Path is too long (4096 chars max); check you did not paste a log block',
       'error.timeout': 'Enter an integer between 1000 and 600000 (ms)',
       'error.load': 'Cannot read command-line locations',
+      'error.readTimeout': 'Read timed out: the endpoint did not return before its deadline',
       load: 'Reading command-line locations',
       save: 'Save',
       saving: 'Saving…',
@@ -2230,18 +2232,23 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function readCli(refresh) {
+      async function readCli(refresh, { signal = null, deadlineMs = null } = {}) {
+        const outcome = await fetchWithDeadline(
+          refresh ? refreshUrl() : CLI_ENDPOINT,
+          { headers: READ_HEADERS, cache: 'no-store' },
+          { deadlineMs: Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : requestDeadlineOf(null), signal },
+        );
+        if (outcome.kind === 'aborted') return { ok: false, aborted: true, reason: t('error.load') };
+        if (outcome.kind === 'timeout') return { ok: false, timeout: true, reason: t('error.readTimeout') };
+        if (outcome.kind !== 'ok') return { ok: false, reason: t('error.load') };
         try {
-          const response = await fetch(refresh ? refreshUrl() : CLI_ENDPOINT, {
-            headers: READ_HEADERS,
-            cache: 'no-store',
-          });
+          const response = outcome.response;
           const body = await readJson(response);
           if (!response.ok) return { ok: false, reason: errorCode(body) ?? `HTTP ${response.status}` };
           if (!body || typeof body !== 'object' || !body.entries) return { ok: false, reason: t('error.load') };
           return { ok: true, snapshot: body };
-        } catch (error) {
-          return { ok: false, reason: error && error.message ? error.message : t('error.load') };
+        } catch {
+          return { ok: false, reason: t('error.load') };
         }
       }
 
@@ -2249,10 +2256,17 @@ window.__ModuleLoader__.load({
       async function load(refresh) {
         setPhase(refresh ? 'checking' : 'loading');
         if (!refresh) setSteady(false);
-        const result = await readCli(refresh);
-        if (!mounted.current) return;
+        const result = await readCli(refresh, {
+          signal: abortRef.current?.signal ?? null,
+          deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
+            ? explicitDeadline
+            : requestDeadlineOf(snapshotRef.current),
+        });
+        if (!mounted.current || result.aborted === true) return;
         setPhase('idle');
         if (!result.ok) {
+          // 回查没有拿到结果：不能让「待确认」标记留到下一次成功刷新时误报。
+          pendingRecheck.current = false;
           if (snapshotRef.current) {
             setNotice({ kind: 'failed', text: t('saveFailed', { reason: result.reason }) });
             return;

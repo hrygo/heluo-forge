@@ -809,6 +809,16 @@ function createHookReact() {
 }
 
 /** i18n：真实文案（zh），占位符按 t(key, params) 插值；缺键返回 `MISSING:key` 便于定位。 */
+/** 轮询等待条件成立（避免依赖固定墙钟睡眠，CI 抖动下更稳）。 */
+async function waitFor(predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return false;
+}
+
 const tZh = (key, params) => {
   const template = zh[key];
   if (typeof template !== 'string') return `MISSING:${key}`;
@@ -1413,11 +1423,103 @@ test('保存请求超时：提示结果待确认并回查，草稿保留（#406�
     await page.change(page.inputWithValue(PATH_DOP), PATH_NEW);
     await page.blur(page.inputWithValue(PATH_NEW));
     await page.click(page.byClass('fdv-primary')[0]);
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    const pendingSeen = await waitFor(async () => {
+      await page.settle();
+      return page.text().includes(tZh('savePending'));
+    });
     await page.settle();
-    assert.ok(page.text().includes(tZh('savePending')), '写超时要提示「结果待确认」');
+    assert.ok(pendingSeen, '写超时要提示「结果待确认」');
     assert.equal(page.inputWithValue(PATH_NEW).props.value, PATH_NEW, '草稿必须保留');
     assert.ok(calls.filter((call) => call.method === 'GET').length >= 2, '超时后要回查一次');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('配置读取超时给出超时原因，不并进读取失败（#406 复审）', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (_url, init = {}) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => {
+      const error = new Error('deadline');
+      error.name = 'AbortError';
+      reject(error);
+    });
+  });
+  try {
+    const page = await createPage({ requestDeadlineMs: 20 });
+    await page.settle();
+    const seen = await waitFor(async () => {
+      await page.settle();
+      return page.text().includes(tZh('error.readTimeout'));
+    });
+    await page.settle();
+    assert.ok(seen, '读超时要给独立的超时原因');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('卸载时取消配置读取（#406 复审）', async () => {
+  const original = globalThis.fetch;
+  let signal = null;
+  globalThis.fetch = (_url, init = {}) => {
+    signal = init.signal ?? null;
+    return new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    });
+  };
+  try {
+    const page = await createPage({ requestDeadlineMs: 5000 });
+    await page.settle();
+    page.unmount();
+    assert.equal(signal?.aborted, true, '组件卸载必须 abort 在途读取');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('写超时后回查失败：保存恢复可用，且不把「待确认」留到下一次刷新（#406 复审）', async () => {
+  const original = globalThis.fetch;
+  let getCount = 0;
+  let recheckFails = true;
+  globalThis.fetch = (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    if (method === 'POST') {
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          const error = new Error('deadline');
+          error.name = 'AbortError';
+          reject(error);
+        });
+      });
+    }
+    getCount += 1;
+    if (getCount >= 2 && recheckFails) return Promise.reject(new Error('endpoint down'));
+    return Promise.resolve({ ok: true, status: 200, json: async () => snapshotOf() });
+  };
+  try {
+    const page = await createPage({ requestDeadlineMs: 20 });
+    await page.settle();
+    await page.click(page.button(tZh('action.takeOver')));
+    await page.change(page.inputWithValue(PATH_DOP), PATH_NEW);
+    await page.blur(page.inputWithValue(PATH_NEW));
+    await page.click(page.byClass('fdv-primary')[0]);
+    const failed = await waitFor(async () => {
+      await page.settle();
+      return page.text().includes(tZh('saveFailed', { reason: 'endpoint down' })) || page.text().includes(tZh('saveFailed', { reason: tZh('error.load') }));
+    });
+    await page.settle();
+    assert.ok(failed, '回查失败要进入可解释的失败态');
+    assert.equal(page.byClass('fdv-primary')[0].props.disabled, false, '回查失败后保存必须恢复可用');
+    // 回查失败后 pendingRecheck 不能残留：下一次成功刷新回到常规提示。
+    recheckFails = false;
+    await page.click(page.button(tZh('action.check')));
+    await page.settle();
+    assert.ok(!page.text().includes(tZh('savePending')), '成功后不得把「结果待确认」补显出来');
   } finally {
     globalThis.fetch = original;
   }

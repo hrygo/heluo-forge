@@ -735,3 +735,22 @@ test('卸载时取消三源在途读取，迟到响应不再写状态（#406）'
   assert.equal(signals.length, 3, '三源各发起一次带 signal 的请求');
   assert.ok(signals.every((signal) => signal.aborted === true), '卸载必须 abort 全部在途请求');
 });
+
+test('卸载后迟到响应不再写状态（#406 复审）', async () => {
+  const iam = deferred();
+  const devops = deferred();
+  const gitee = deferred();
+  const page = await mountReadiness({
+    responses: [iam.promise, devops.promise, gitee.promise],
+    props: { requestDeadlineMs: 5000 },
+  });
+  await page.flush();
+  const before = page.text();
+  page.unmount();
+  iam.resolve(ok(iamBody()));
+  devops.resolve(ok(devopsSnapshot()));
+  gitee.resolve(ok(giteeBody()));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await page.flush();
+  assert.equal(page.text(), before, '卸载后到达的响应不得改变页面状态');
+});

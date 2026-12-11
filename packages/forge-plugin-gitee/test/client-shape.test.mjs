@@ -907,8 +907,8 @@ test('卸载时取消在途读取，迟到响应不再写状态（#406）', asyn
     await runtime.flushEffects();
     runtime.unmount();
     const before = runtime.stateSnapshot();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.equal(runtime.stateSnapshot(), before, '卸载取消后不得再 setState');
+    const changed = await waitFor(() => runtime.stateSnapshot() !== before, 300);
+    assert.equal(changed, false, '卸载取消后不得再 setState');
   } finally {
     globalThis.fetch = previousFetch;
     runtime.resetAll();
@@ -930,7 +930,6 @@ test('写请求超时：回执进入待确认并自动回查，草稿保留（#4
     const tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next');
     findButton(tree, 'action.save').props.onClick();
     const seen = await waitFor(() => flatten(mount.render()).join('\n').includes('save.pending'));
-    const text = flatten(mount.render()).join('\n');
     assert.ok(seen, '写超时要给「待确认」而不是失败或成功');
     const draftInput = collectNodes(mount.render()).find(
       (node) => node.type === 'input' && node.props?.id === 'fge-cliPath',
@@ -970,5 +969,84 @@ test('回查失败不把保存态卡在 rechecking，仍可重试（#406 复审�
     assert.equal(saveButton.props.disabled, false, '回查失败后必须允许用户重试');
   } finally {
     mount.teardown();
+  }
+});
+
+test('乱序响应：先发后到的旧快照不得覆盖新快照（#406 复审）', async () => {
+  const previousFetch = globalThis.fetch;
+  const pending = [];
+  let calls = 0;
+  globalThis.fetch = (_url, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => SNAPSHOT });
+    }
+    return new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        reject(error);
+      });
+      pending.push(resolve);
+    });
+  };
+  const snapshotWith = (path) => {
+    const snapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+    snapshot.entries.cliPath = { ...snapshot.entries.cliPath, override: path, value: path, path };
+    return { ok: true, status: 200, json: async () => snapshot };
+  };
+  try {
+    runtime.resetAll();
+    const t = (key) => key;
+    const render = () => {
+      runtime.reset();
+      return CLIENT.module.GiteeSection({ t });
+    };
+    render();
+    await runtime.flushEffects(); // 首次 GET 立即返回，页面进入可交互态
+    findButton(render(), 'action.refresh').props.onClick(); // 第二次 GET（新）
+    findButton(render(), 'action.refresh').props.onClick(); // 第三次 GET（更新）
+    await waitFor(() => pending.length >= 2);
+    pending[1](snapshotWith('/opt/new/gh')); // 后发先回
+    await tick();
+    pending[0](snapshotWith('/opt/old/gh')); // 先发后回
+    await tick();
+    const text = flatten(render()).join('\n');
+    assert.ok(text.includes('/opt/new/gh'), '新快照必须保留');
+    assert.ok(!text.includes('/opt/old/gh'), '旧快照不得覆盖新快照');
+  } finally {
+    globalThis.fetch = previousFetch;
+    runtime.resetAll();
+  }
+});
+
+test('请求截止按配置预算推算并限幅（#406 复审）', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const cases = [
+    [1000, 5000, '低于下限按 5s 起算'],
+    [20000, 23000, '默认预算 + 3s'],
+    [600000, 120000, '超出上限按 120s 封顶'],
+  ];
+  for (const [budget, expected, label] of cases) {
+    const snapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+    snapshot.entries.timeoutMs = { ...snapshot.entries.timeoutMs, value: budget };
+    const mount = await mountGitee({ get: () => snapshot });
+    const delays = [];
+    globalThis.setTimeout = (_fn, ms) => {
+      delays.push(ms);
+      return 0;
+    };
+    globalThis.clearTimeout = () => {};
+    try {
+      // 首次读之后快照已带预算，再刷新一次才按配置预算计算截止时间。
+      findButton(mount.render(), 'action.refresh').props.onClick();
+      await tick();
+      assert.ok(delays.includes(expected), `${label}：期望 ${expected}ms，实际 ${delays.join(',')}`);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+      mount.teardown();
+    }
   }
 });
