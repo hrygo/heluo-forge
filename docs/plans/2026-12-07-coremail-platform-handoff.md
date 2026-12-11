@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-041 |
 | 文档名称 | Coremail 全平台制包与接手交接 |
-| 版本 | V0.2.4 |
+| 版本 | V0.2.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -224,7 +224,11 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
    if [ "$TARGET" = linux-x64 ] || [ "$TARGET" = linux-arm64 ]; then
      DEB_PATH=$(find "$WORK_DIR/$TARGET/$DESKTOP_ARTIFACT" -maxdepth 1 -type f -name '*.deb' -print -quit) || exit 1
      [ -n "$DEB_PATH" ] || { echo "Desktop DEB is missing for $TARGET" >&2; exit 1; }
-     dpkg-deb -f "$DEB_PATH" Architecture || { echo "读取 DEB 架构失败: $DEB_PATH" >&2; exit 1; }
+     DEB_ARCH=$(dpkg-deb -f "$DEB_PATH" Architecture) || { echo "读取 DEB 架构失败: $DEB_PATH" >&2; exit 1; }
+     case "$TARGET:$DEB_ARCH" in
+       linux-x64:amd64|linux-arm64:arm64) ;;
+       *) echo "DEB 架构 $DEB_ARCH 与 $TARGET 不匹配" >&2; exit 1 ;;
+     esac
      DEB_CONTENTS="$WORK_DIR/$TARGET/deb-contents.txt"
      dpkg-deb --contents "$DEB_PATH" > "$DEB_CONTENTS" \
        || { echo "读取 DEB 包内清单失败: $DEB_PATH" >&2; exit 1; }
@@ -235,14 +239,15 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
        echo "DEB 包内清单扫描失败: $DEB_PATH" >&2
        exit 1
      fi
-     dpkg-deb --fsys-tarfile "$DEB_PATH" \
-       | tar -xOf - "./opt/Heluo Forge Enterprise/resources/enterprise-assets/employee-manifest.json" \
-       | jq -e '.clientSecretEmbedded == false' >/dev/null \
+     (set -o pipefail
+       dpkg-deb --fsys-tarfile "$DEB_PATH" \
+         | tar -xOf - "./opt/Heluo Forge Enterprise/resources/enterprise-assets/employee-manifest.json" \
+         | jq -e '.clientSecretEmbedded == false' >/dev/null) \
        || { echo "DEB 内 employee-manifest.json 抽取失败或 clientSecretEmbedded 不为 false: $DEB_PATH" >&2; exit 1; }
    fi
    ```
    > **受限草稿隔离规则**：凡 `employee-manifest.json` 中 `clientSecretEmbedded` 为 `true` 的制品（含员工 ZIP、macOS DMG 或 Windows NSIS/目录 ZIP 在 `.env` 启用密钥内嵌时），**仅限受控草稿（具备 `$FORGE_REPO` 写权限人员）内部分发，严禁进入内网下载站或公开发布目录**；需要下载站分发的安装形态须使用 `clientSecretEmbedded: false` 的 Linux DEB 或在私有配置中不内嵌密钥改由 §7 管理员预置。
-2. **暂存汇聚、补充 FFmpeg 源码并上传草稿**：若 Coremail 上游提供源码包或获准取得方式，由 `Heluo Forge 交付维护者` 在上传前核对或打包为 `ffmpeg-<ver>-playwright-<build>-<target>-source.zip`（`<ver>` 与 `<build>` 取自对应目标 Playwright FFmpeg 许可/构建记录），并将全部已验成品与 FFmpeg 源码 ZIP 集中复制到 `$UPLOAD_DIR` 后创建或复用草稿上传（支持分批追加与 `--clobber` 覆盖重传；上传前强制校验目标仍为草稿、复用草稿的 `target_commitish` 等于 `$FORGE_SOURCE_COMMIT`，同名 tag 已有已发布 Release 时拒绝上传）：
+2. **暂存汇聚、补充 FFmpeg 源码并上传草稿**：若 Coremail 上游提供源码包或获准取得方式，由 `Heluo Forge 交付维护者` 在上传前核对或打包为 `ffmpeg-<ver>-playwright-<build>-<target>-source.zip`（`<ver>` 与 `<build>` 取自对应目标 Playwright FFmpeg 许可/构建记录），并将全部已验成品与 FFmpeg 源码 ZIP 集中复制到 `$UPLOAD_DIR`。上传器使用受控环境提供的 `GH_TOKEN`，支持在同一草稿中分批追加和重传。交付维护者按同一 tag 串行执行汇聚、回读和正式发布，回读完成前保持草稿状态。 [草稿上传器](../../scripts/upload-draft-release.mjs)
    ```sh
    cp -f "$ZIP_FILE" "$UPLOAD_DIR/" || exit 1
    if [ "$TARGET" != windows-arm64-employee-web ]; then
@@ -258,13 +263,8 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
        'first(.[][] | select(.tag_name == $tag and .draft == true) | .id) // empty'
    }
    FORGE_DRAFT_ID=$(forge_draft_id) || { echo "Cannot list releases for $FORGE_REPO" >&2; exit 1; }
-   if [ -n "$FORGE_DRAFT_ID" ]; then
-     # 复用草稿：基线必须等于本次源提交，禁止向其它基线的草稿追加产物
-     DRAFT_BASE=$(gh api "repos/$FORGE_REPO/releases/$FORGE_DRAFT_ID" --jq '.target_commitish')
-     [ "$DRAFT_BASE" = "$FORGE_SOURCE_COMMIT" ] \
-       || { echo "Draft $FORGE_TAG targets $DRAFT_BASE, expected $FORGE_SOURCE_COMMIT" >&2; exit 1; }
-   else
-     # 同名 tag 已有非草稿 Release 时一律拒绝，禁止用 --clobber 覆盖已发布资产
+   if [ -z "$FORGE_DRAFT_ID" ]; then
+     # 同名 tag 已有非草稿 Release 时中止，不创建另一份草稿。
      if gh release view "$FORGE_TAG" --repo "$FORGE_REPO" >/dev/null 2>&1; then
        echo "Refusing to overwrite published release $FORGE_TAG" >&2
        exit 1
@@ -272,11 +272,15 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
      gh release create "$FORGE_TAG" --repo "$FORGE_REPO" --target "$FORGE_SOURCE_COMMIT" --draft --notes-file "$DRAFT_NOTES" || exit 1
      FORGE_DRAFT_ID=$(forge_draft_id) || { echo "Cannot list releases for $FORGE_REPO" >&2; exit 1; }
    fi
-   [ -n "$FORGE_DRAFT_ID" ] && [ "$(gh api "repos/$FORGE_REPO/releases/$FORGE_DRAFT_ID" --jq '.draft')" = "true" ] \
-     || { echo "Release $FORGE_TAG is not a draft; refusing upload" >&2; exit 1; }
-   gh release upload "$FORGE_TAG" "$UPLOAD_DIR"/* --repo "$FORGE_REPO" --clobber
+   : "${FORGE_DRAFT_ID:?Draft Release ID is missing}"
+   DRAFT_SNAPSHOT=$(gh api "repos/$FORGE_REPO/releases/$FORGE_DRAFT_ID") || exit 1
+   printf '%s\n' "$DRAFT_SNAPSHOT" | jq -e --arg tag "$FORGE_TAG" --arg commit "$FORGE_SOURCE_COMMIT" \
+     '.draft == true and .tag_name == $tag and .target_commitish == $commit' >/dev/null \
+     || { echo "Draft $FORGE_DRAFT_ID does not match $FORGE_TAG at $FORGE_SOURCE_COMMIT" >&2; exit 1; }
+   node scripts/upload-draft-release.mjs --tag "$FORGE_TAG" --repo "$FORGE_REPO" \
+     --expect-release-id "$FORGE_DRAFT_ID" --directory "$UPLOAD_DIR" --json || exit 1
    ```
-   （`$DRAFT_NOTES` 按平台列出员工安装包、桌面成品、对应 `ffmpeg-*-source.zip` 名称与 SHA-256，以及未实测边界。）
+   `$UPLOAD_DIR` 只存放本批已核验的待上传普通文件。上传器逐件将文件读入内存，需为最大单件及请求缓冲预留内存。上传期间保留本地原件供回读和重传。`$DRAFT_NOTES` 按平台列出员工安装包、桌面成品、对应 `ffmpeg-*-source.zip` 名称与 SHA-256，以及未实测边界。
 3. **固定 ID 回读与验收归档**：沿用上传时的草稿数字 ID 并按该 ID 有序回读全部附件。跨会话回读时从上传记录取得 `FORGE_DRAFT_ID`（`private` 正式批同时用 `git ls-remote` 核对远端附注 tag 指向；`private-test` 试装标签未推远端时核对草稿 `target_commitish == $FORGE_SOURCE_COMMIT`）：
    ```sh
    : "${FORGE_DRAFT_ID:?Set the Release ID recorded at upload}"
@@ -285,7 +289,7 @@ gh workflow run forge-employee-package.yml --repo "$DELIVERY_REPO" --ref "$DELIV
    gh api "repos/$FORGE_REPO/releases/$FORGE_DRAFT_ID" \
      --jq '{id,tag_name,target_commitish,draft,published_at,assets:(.assets|sort_by(.id)|[.[]|{id,name,size,state,digest}])}'
    ```
-   每份受控交接回执固定包含：`Forge commit`、私有工作流/运行 ID 与次数、`PRIVATE_BUILD`、目标（`target`）、上游 Release ID 与标签提交、制品锁与闭包 SHA-256、企业配置摘要、Asset ID / 大小 / SHA-256、实际 OS/架构与测试用户角色、操作与耗时、可公开稳定错误码、验收结论及回退件与回退责任方。脱敏存档至受控目录，公开工单仅写目标、版本、状态与受控编号。
+   核对草稿状态、tag 和源提交，再与本批清单逐项比对附件名称、字节数和 SHA-256。若 API 未提供摘要，按 Asset ID 取回原件计算。缺件、换件或状态变化时停止分发。每份受控交接回执固定包含：`Forge commit`、私有工作流/运行 ID 与次数、`PRIVATE_BUILD`、目标（`target`）、上游 Release ID 与标签提交、制品锁与闭包 SHA-256、企业配置摘要、Asset ID / 大小 / SHA-256、实际 OS/架构与测试用户角色、操作与耗时、可公开稳定错误码、验收结论及回退件与回退责任方。脱敏存档至受控目录，公开工单仅写目标、版本、状态与受控编号。
 
 ## 7. 逐目标的成品验收与端末实操
 
