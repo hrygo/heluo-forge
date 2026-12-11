@@ -5,7 +5,19 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -531,6 +543,31 @@ test('the command lists every key, reports a drifted block, writes the block, an
   const usage = run(['check-template'], root);
   assert.equal(usage.status, 1);
   assert.match(usage.stderr, /usage: node scripts\/env-contract\.mjs report \[--json\] \| write \| check-sync/u);
+});
+
+test('the command runs from a path with a space and non-ASCII characters in it', (t) => {
+  // The entry guard compares the path the command was invoked by with the module's own.
+  // A file URL keeps a space percent-encoded, so a guard that compares against the URL
+  // made every command exit 0 without a word: `check-sync` passed without checking.
+  // The path starts from the real one: the temporary directory may lie behind a symlink
+  // (`/var` on macOS), and the loader resolves the entry to its real location.
+  const spaced = mkdtempSync(join(realpathSync(tmpdir()), '发布 contract '));
+  t.after(() => rmSync(spaced, { recursive: true, force: true }));
+  // The real command at the spaced path, with the repository's own library behind it.
+  const entry = join(spaced, 'scripts', 'env-contract.mjs');
+  mkdirSync(dirname(entry), { recursive: true });
+  copyFileSync(join(REPO, 'scripts', 'env-contract.mjs'), entry);
+  symlinkSync(join(REPO, 'scripts', 'lib'), join(spaced, 'scripts', 'lib'), 'junction');
+  const run = (...args) => spawnSync(process.execPath, [entry, ...args], { cwd: REPO, encoding: 'utf8' });
+  const report = run('report');
+  assert.equal(report.status, 0, report.stderr);
+  assert.match(report.stdout, /^release configuration contract \(names only, never values\)/u);
+  const synced = run('check-sync');
+  assert.equal(synced.status, 0, synced.stderr);
+  assert.equal(synced.stdout.trim(), 'release workflow mapping blocks: ok (.github/workflows/release-bundle.yml)');
+  const usage = run('check-template');
+  assert.equal(usage.status, 1);
+  assert.match(usage.stderr, /^usage: node scripts\/env-contract\.mjs report \[--json\] \| write \| check-sync/u);
 });
 
 test('the contract report lists every key and no value', () => {

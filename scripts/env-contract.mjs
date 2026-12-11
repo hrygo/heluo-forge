@@ -14,6 +14,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   CI_SECRET_KEYS,
@@ -107,7 +108,10 @@ function main(argv) {
   process.exitCode = 1;
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
+// The guard compares paths, not the module's URL: a file URL keeps a space
+// percent-encoded and puts a slash before a Windows drive letter, and a command
+// that compares against it exits 0 without running anything.
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     main(process.argv.slice(2));
   } catch (error) {
