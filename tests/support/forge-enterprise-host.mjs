@@ -19,6 +19,8 @@ function snapshot(ctx) {
     base: ctx.get(base) ?? null,
     // The IAM row as the patch layers left it.
     iamRow: entries.find(({ options }) => options.id === 'heluo-iam')?.options.config ?? null,
+    // The Xiaoyuan row the same way: what the patch layers left it, which is what the plugin merges under the namespace.
+    xiaoyuanRow: entries.find(({ options }) => options.id === 'heluo-xiaoyuan')?.options.config ?? null,
     protection: ctx.get('forgeManagedProtection') ?? null,
     hmr: ctx.get('hmr') != null,
     policyRows: policies.length,
@@ -43,6 +45,16 @@ export function apply(ctx) {
       if (input.waitForReady) {
         result.credentialsMounted = Boolean(root.get('credentials'));
         result.iamSignedIn = root.get('iam')?.getSession().signedIn ?? null;
+      }
+      if (input.setCredentials) {
+        // What an administrator or the installer writes through the credential service.
+        const credentials = root.get('credentials');
+        for (const [ref, value] of input.setCredentials) await credentials.set(ref, value);
+      }
+      if (input.resolveRefs) {
+        // Whether the Host's credential service holds each reference: a presence, never a value.
+        const credentials = root.get('credentials');
+        result.resolved = Object.fromEntries(await Promise.all(input.resolveRefs.map(async (ref) => [ref, (await credentials.resolve(ref))?.value !== undefined])));
       }
       if (input.probePaths) {
         // What the Host itself answers to a GET on each path: IAM's callback route answers a

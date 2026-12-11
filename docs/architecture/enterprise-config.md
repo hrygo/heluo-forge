@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-009 |
 | 文档名称 | 企业配置声明与读取机制 |
-| 版本 | V0.6 |
+| 版本 | V0.8 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -16,8 +16,9 @@
 | 最后更新 | 2026-12-11 |
 | 门禁 | 新增或修改发布配置键、统一配置文件与密钥清单的结构、底座公布命名空间的方式时对照复核；各环节是否已实现以 §9 为准 |
 
-> 编制依据：[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)（CORP-DSH-PLAN-043）记录的裁定与基线差距，以及 2026-12-10 对统一构建、员工安装器、桌面壳、企业底座、IAM 与各插件的现行代码的核验。取值入口只有 GitHub CI、没有发布机，是项目负责人 2026-12-10 确认的。声明、生成物与检查器有离线用例，并对真实文件做过变异记录；统一配置文件在出包、安装器、桌面壳与站点包这一段有离线用例；运行期的读取有离线用例，并在锁定的 DSH `0.2.2-rc.5` 上核对过宿主装配，§7.2 所列的宿主行为以那次核对为据。密钥清单在出包、安装器、桌面壳、Linux 暂存、桌面回执与站点资格各段有离线用例，其中 deb 成品的回执检查用替身完成；小原的迁移尚未实现，见 §9。未触发发布工作流，未在目标机验证，已投放终端的现状未核验。
->> 关联文档：[企业配置端到端方案](enterprise-config-end-to-end.md)（从管理员录入到终端读取的完整链路与逐键去向）、[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)、[安装期网络区域判定与消费机制](network-zone.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[IAM 接入详细设计](../design/plugins/forge-iam.md)、[桌面壳详细设计](../design/services/desktop-shell.md)、[公版插件、企业私有包与官方 DSH 集成方案](public-enterprise-bundle.md)、[Nacos 技能契约](../contracts/nacos-skills.md)。
+> 编制依据：[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)（CORP-DSH-PLAN-043）记录的裁定与基线差距，以及 2026-12-10 对统一构建、员工安装器、桌面壳、企业底座、IAM 与各插件的现行代码的核验。取值入口只有 GitHub CI、没有发布机，是项目负责人 2026-12-10 确认的。声明、生成物与检查器有离线用例，并对真实文件做过变异记录；统一配置文件在出包、安装器、桌面壳与站点包这一段有离线用例；运行期的读取有离线用例，并在锁定的 DSH `0.2.2-rc.5` 上核对过宿主装配，§7.2 所列的宿主行为以那次核对为据。密钥清单在出包、安装器、桌面壳、Linux 暂存、桌面回执与站点资格各段有离线用例，其中 deb 成品的回执检查用替身完成；小原读自己命名空间、按引用读令牌的做法在出包、桌面暂存与锁定宿主上核对过。未触发发布工作流，未在目标机验证，已投放终端的现状未核验。
+>
+> 关联文档：[企业配置端到端方案](enterprise-config-end-to-end.md)（从管理员录入到终端读取的完整链路与逐键去向）、[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)、[安装期网络区域判定与消费机制](network-zone.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[IAM 接入详细设计](../design/plugins/forge-iam.md)、[桌面壳详细设计](../design/services/desktop-shell.md)、[公版插件、企业私有包与官方 DSH 集成方案](public-enterprise-bundle.md)、[Nacos 技能契约](../contracts/nacos-skills.md)。
 
 ## 1. 结论
 
@@ -76,7 +77,7 @@
 | `desktop` | `@heluo/forge-desktop` | 5 | 桌面更新源的 4 个键，加登录页显示名 `HELUO_IAM_DISPLAY_NAME` |
 | `network` | 无 | 2 | 开发测试网与办公网的 DOP 入口 |
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 连接参数，不映射进工作流 |
-| `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 2 | 两个环境的连接信息与令牌，仍是 JSON 取值 |
+| `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 两个环境各 3 个连接键，加机器人名称；另有两个 Pulsar 令牌，经密钥清单交付 |
 | `nacos` | `@heluo/forge-plugin-skills-manager` | 5 | 技能管理器独立包的输入，不映射进工作流 |
 | `build` | 无 | 3 | 构建自身的输入，经命令行参数传入 |
 
@@ -91,8 +92,8 @@
 | `sensitivity` | 键 | 是 | `public` 为普通配置，`private` 为私有配置，`secret` 为密钥 |
 | `kind` | 键 | 是 | `url`、`host`、`path`、`integer`、`boolean`、`enum`、`list`、`mapping`、`text` 之一 |
 | `required` | 键 | 是 | 缺失是否导致构建失败 |
-| `field` | 键 | 非密钥必填 | 落点，相对命名空间的配置字段路径，支持点号。构建自身的输入是命令行参数，没有这一项 |
-| `ref` 或 `refField` | 键 | 密钥必填 | 凭据引用名，或指出引用来自哪个字段 |
+| `field` | 键 | 非密钥必填 | 落点，相对命名空间的配置字段路径，支持点号。带固定引用的密钥也写它，说明这个密钥填所属插件配置的哪个字段，这时它不写进任何文件。构建自身的输入是命令行参数，没有这一项 |
+| `ref` 或 `refField` | 键 | 密钥必填 | 凭据引用名，或指出引用来自哪个字段。写 `ref` 时须同时写 `field`，引用名须等于 `<命名空间>_<字段>` |
 | `validate` | 键 | 密钥必填 | 取值校验函数。非密钥由所属插件的 `Config` 校验，不在此重复 |
 | `ci` | 键 | 否 | 是否映射进发布工作流，缺省为 `true` |
 | `channel` | 键 | 否 | `secret` 或 `variable`，缺省为 `secret`。只有普通配置可以是 `variable` |
@@ -101,7 +102,7 @@
 | `description` | 键 | 是 | 这个键的含义与填写约束。清单报告原样输出，管理员录入时读的就是它 |
 | `legacy` | 键 | 否 | 仍按旧形态交付的标记，值写明形态。见 §5.4 |
 
-同一个键的 `field`、`ref`、`refField` 三者只出现一个。带 `legacy` 标记的键不要求这些属性。
+落点只说一次，有三种写法：非密钥写 `field`；密钥的引用名来自所属插件配置的某个字段时写 `refField`；密钥有固定的引用名时写 `ref`，并同时用 `field` 说明它填哪个字段。引用名是 `<命名空间>_<字段>`，字段逐段转为小写并用下划线连接，出包据此生成清单条目，插件按同一个名字读取。构建自身的输入三者都不写。带 `legacy` 标记的键不要求这些属性。
 
 ### 5.3 自检
 
@@ -111,8 +112,8 @@
 - 键名符合规范 §3.2，并在全部命名空间里唯一。
 - 每个键都有说明，带旧形态标记的键也不例外。
 - 已声明的键写全类别、类型、是否必填与渠道；渠道为 `variable` 的必须是普通配置；不映射的键写明原因；作业名是两个已知作业之一。
-- 密钥有引用和校验函数；私有配置有落点字段。
-- IAM 与 Gitee 的 `field` 是所属插件的 `Config` 接受的字段。IAM 另接受制包器开关 `allowInsecureHttp`，它在补丁里改写为 `allowInsecureClientAuthHttp`。
+- 密钥有引用和校验函数；非密钥不落进引用；私有配置有落点字段。带 `ref` 的密钥同时写 `field`、不写 `refField`，引用名等于 `<命名空间>_<字段>`。
+- IAM 与 Gitee 的 `field` 是所属插件的 `Config` 接受的字段。IAM 另接受制包器开关 `allowInsecureHttp`，它在补丁里改写为 `allowInsecureClientAuthHttp`。小原的 `field` 是底座为它公布的 `xiaoyuan` 命名空间的字段，这一项由统一构建加载时核对：只有它读这些键，独立制包器的工具链因此不必带上小原插件。
 
 ### 5.4 旧形态标记
 
@@ -120,7 +121,6 @@
 
 | 形态 | 键 | 现状 | 去向 |
 |---|---|---|---|
-| `json` | 小原的 `HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG` | 取值是一段 JSON，内含令牌，映射给 Windows 桌面作业 | 展平为 10 个标量键，令牌走密钥清单 |
 | `standalone-package` | Nacos 的 5 个键 | 技能管理器独立包的输入，不映射进工作流 | 保持不变 |
 
 Nacos 的键与字段对照表由声明派生。
@@ -131,7 +131,7 @@ Nacos 的键与字段对照表由声明派生。
 
 | 生成物 | 位置 | 内容 |
 |---|---|---|
-| 映射块 | `.github/workflows/release-bundle.yml`，每个作业一段 | 起止各一行标记 `# >>> release-config:<作业>` 与 `# <<< release-config:<作业>`，中间是两行生成说明和每个键一行 `键名: ${{ secrets.键名 }}`，按声明次序排列 |
+| 映射块 | `.github/workflows/release-bundle.yml`，每个映射配置密钥的作业一段；现在只有员工包作业 | 起止各一行标记 `# >>> release-config:<作业>` 与 `# <<< release-config:<作业>`，中间是两行生成说明和每个键一行 `键名: ${{ secrets.键名 }}`，按声明次序排列 |
 
 映射块收录 `ci` 为真、`channel` 为 `secret` 的键。Variable 的映射行、手动触发的输入和 `GH_TOKEN` 手写在标记块之外。仓库里没有配置文件模板：`node scripts/env-contract.mjs report` 列出每个键、取值来源与说明，是管理员录入时对照的清单。
 
@@ -139,7 +139,7 @@ Nacos 的键与字段对照表由声明派生。
 
 | 判据 | 失败时的提示 |
 |---|---|
-| 每个作业有一段完整的映射块：起止标记各一行，先后有序 | 没有完整的生成块，写出应恢复的两行标记 |
+| 声明给了配置密钥的每个作业有一段完整的映射块：起止标记各一行，先后有序 | 没有完整的生成块，写出应恢复的两行标记 |
 | 映射块的内容与声明生成的逐行相同 | 指出差异所在的行，提示运行 `write` |
 | 已声明的密钥不在映射块之外被引用 | 指出那一行把哪个键映射在生成块之外 |
 | 映射的 Secret 集合与读取的 Variable 集合各自与声明双向相等 | 点名缺失或多出的键 |
@@ -148,7 +148,7 @@ Nacos 的键与字段对照表由声明派生。
 
 ## 7. 载体与读取
 
-本章确定统一配置文件、底座对象与密钥清单的结构和规则。声明、统一配置文件从出包到运行期读取的这一段已有实现；密钥清单与小原按步骤 4、5 落地，现状见 §9。
+本章确定统一配置文件、底座对象与密钥清单的结构和规则。各节的实现与验证范围见 §9。
 
 ### 7.1 统一配置文件
 
@@ -167,6 +167,11 @@ Nacos 的键与字段对照表由声明派生。
     "desktop": {
       "update": { "feedUrl": "https://update.corp.example/", "channel": "stable" },
       "presentation": { "iamDisplayName": "集团统一认证" }
+    },
+    "xiaoyuan": {
+      "dev": { "apiBaseUrl": "https://bind-dev.corp.example", "brokerUrl": "pulsar://broker-dev.corp.example:6650", "pulsarNamespace": "aim/dev-ns" },
+      "oa": { "apiBaseUrl": "https://bind-oa.corp.example", "brokerUrl": "pulsar+ssl://broker-oa.corp.example:6651", "pulsarNamespace": "aim/oa-ns" },
+      "botName": "corp-helper"
     }
   },
   "install": {
@@ -177,6 +182,7 @@ Nacos 的键与字段对照表由声明派生。
 
 - `config` 下的每个命名空间，是所属插件过去在补丁行里收到的那个对象，字段名与形态不变。`config.iam` 是做过 `allowInsecureHttp` 改写之后的运行形态。`config.desktop` 下分 `update`、`presentation`、`iam` 三段，分别是更新源、登录页显示名和桌面壳放行的明文 HTTP 来源；最后一段只在允许内网 HTTP 且有 HTTP 端点时出现。
 - 没有取值的命名空间与子项不写。密钥的取值不进这个文件，出包时自检每个密钥取值的字节都不在其中。
+- `config.xiaoyuan` 是小原的命名空间：两个环境各自的连接信息，加机器人名称；用哪个环境由底座公布的网络区域决定。企业没有配置小原时没有这一段，员工包也不带小原插件。两个 Pulsar 令牌不在其中，它们是密钥清单里的 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.oa.pulsarToken`。
 - `install` 段只给安装器。网络区域的两个入口写在这里，安装器据此探测并写区域记录，探测算法见[安装期网络区域判定与消费机制](network-zone.md)。
 - 包内那份与其余包内文件权限相同，并列入 `SHA256SUMS`：Linux 的 deb 以 root 安装它，运行桌面壳的账号要读得到。profile 里那份权限 `0600`。
 - 安装器在写任何东西之前核对包内那份在 `SHA256SUMS` 里的那一行：读不出、摘要不符或不成形时以 `ENTERPRISE_CONFIG_INVALID` 停止，`--dry-run` 同样停止。核对通过后，在安装的成功路径上把它原样复制到 profile 根目录；包里没有该文件时，清掉 profile 里旧的那一份。
@@ -208,9 +214,10 @@ Nacos 的键与字段对照表由声明派生。
 - IAM 的行用 `configFrom` 指明企业配置的载体，取值 `patch`（默认）或 `unified-file`。`patch` 表示只看行配置、不读文件：公版与独立制包器的包不带这个字段。`unified-file` 表示以文件为底：员工包里的 IAM 行只写 `configFrom: "unified-file"`，不带取值。
 - `unified-file` 使文件成为必需。profile 里没有这份文件，或文件的 `config` 里没有 `iam` 段，IAM 以 `IAM_CONFIG_INVALID` 拒绝加载，不回落到校验器的默认值。员工终端不会因为文件缺失而落到公版模式。
 - 文件可用时，IAM 以文件的 `config.iam` 为底，上面覆盖原始行配置，交给现有校验器。对象逐层合并，数组与标量整体覆盖。覆盖层是原始行配置而不是 `apply` 的入参：入参带着 schema 的默认值，盖在文件上会把文件里的取值逐个换成默认值。没有 fiber 的直接嵌入以入参为行配置。
-- 其余扩展读取 `forgeEnterpriseBase.<命名空间>`，同样以原始行配置为覆盖层，交给自己的校验器，原因相同。小原在步骤 5 改读，此前仍只读行配置。
+- 其余扩展读取 `forgeEnterpriseBase.<命名空间>`，同样以原始行配置为覆盖层，交给自己的校验器，原因相同。小原是第一个这样读的插件：员工包里它的行只写 `enabled: true`，连接信息与机器人名称都来自命名空间。宿主先单独校验这一行，所以小原的 schema 接受没有 `botName` 的行，这个字段由命名空间提供；合并后的配置在装配时由同一个校验器判定。
 - 文件存在而 IAM 那一段通不过校验时，IAM 拒绝加载，底座随之不公布，与行配置非法的结果相同。
 - profile 级补丁要覆盖 IAM 的一个字段时，写出的行整段替换包内的行：须重写 `configFrom: "unified-file"`，再写出要覆盖的字段。漏写标记，这一行就成了唯一的来源，IAM 按行配置运行。
+- profile 级补丁要覆盖小原的一个字段时同理：写出的行须重写 `enabled: true`，再写出要覆盖的字段。漏写 `enabled`，这一行就让插件处于关闭状态。
 
 行配置仍是各插件的覆盖层，不被取消：终端上用户可改的设置写在 profile 级补丁里。
 
@@ -270,7 +277,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 
 ### 7.4 防护范围
 
-下表是这套机制完整落地后的防护范围。在此之前，小原的令牌仍是插件包内的明文，见 §9。
+下表是这套机制的防护范围。
 
 | 威胁 | 是否防护 | 依靠什么 |
 |---|---|---|
@@ -303,6 +310,9 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 密钥写不进凭据库 | IAM 那一条按它自己的错误码处理；其余各条以 `SECRET_PROVISION_FAILED` 中止并点名引用名。失败的那一条及后面的文件保留，修复后重跑，已写入的各条跳过。IAM 客户端密钥已经写入之后才失败的，凭据库的写入无法由包回滚撤销，恢复结论交管理员确认，与 IAM 那一条自己失败时相同 |
 | 出包时发现密钥取值出现在包内别处 | 统一构建以 `SECRET_EXPOSED` 停止，点名密钥与文件，什么也不发布 |
 | 凭据引用未配置 | 相关功能拒绝，给出固定的原因码 |
+| 小原的行已启用，而统一配置文件没有 `xiaoyuan` 段 | 小原装配以 `CONFIG_INVALID` 失败，宿主在控制台报出；底座照常公布其余命名空间，其他扩展不受影响 |
+| 小原某个环境的令牌引用没有预置 | 该环境的连接以 `CREDENTIALS_UNAVAILABLE` 结束，设置页给出原因码；启动与装配不受影响。预置引用后下一次连接即用新的令牌 |
+| 配置了小原的一部分键 | 统一构建以 `CONFIG_INVALID` 停止，点名缺失的键，在第一次构建之前；任何制品都不产出 |
 
 ## 9. 实现状态
 
@@ -312,11 +322,11 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 |---|---|---|
 | 声明、自检与派生表 | 已实现，离线验证 | 三个包内的声明与工具侧的三张表并入一个文件；加载自检有用例 |
 | 映射块与同步检查 | 已实现，离线验证 | 映射集合不变；对真实文件做过变异记录；发布工作流未实跑 |
-| 统一配置文件贯通出包、安装器与桌面壳 | 已实现，离线验证 | 步骤 2。统一构建在员工包根写 `enterprise-config.json`，不再写四个按文件分开的配置文件；安装器核对摘要后复制到 profile 根；桌面壳与站点包构建读其中的桌面段。IAM 的 CI 取值已不再写进补丁行；小原的取值到步骤 5 仍写进行里；真实员工包与三平台安装未实测 |
+| 统一配置文件贯通出包、安装器与桌面壳 | 已实现，离线验证 | 步骤 2。统一构建在员工包根写 `enterprise-config.json`，不再写四个按文件分开的配置文件；安装器核对摘要后复制到 profile 根；桌面壳与站点包构建读其中的桌面段。IAM 的 CI 取值已不再写进补丁行，小原的取值也不写；真实员工包与三平台安装未实测 |
 | IAM 与底座改读统一配置文件 | 已实现，离线与锁定宿主验证 | 步骤 3。IAM 持有运行期唯一的读取入口，员工包的 IAM 行只写 `configFrom: "unified-file"`；底座在对象上公布文件里的每个命名空间并深冻结。`tests/forge-enterprise-host.test.mjs` 在锁定的 DSH `0.2.2-rc.5` 上核对：文件就位时 IAM 按文件运行、回调路由在文件写的路径上；文件缺失、不可信或那一段不合法时 IAM 拒绝加载、底座不公布；profile 级行整段替换。真实企业 IAM 未联调 |
-| 小原读自己的命名空间 | 未实现 | 步骤 5。小原仍只读行配置；密钥清单已就绪，两个令牌等步骤 5 接入 |
+| 小原读自己的命名空间，令牌按引用读取 | 已实现，离线与锁定宿主验证 | 步骤 5。小原按底座公布的网络区域选用环境，把底座公布的 `xiaoyuan` 与原始行配置合并后交给自己的校验器；两个令牌在每次连接时经 `ctx.credentials` 按引用读取，启动时不读写凭据库；插件包内不再有 `private-environments.json`。`tests/forge-enterprise-host.test.mjs` 在锁定的 DSH `0.2.2-rc.5` 上核对：只写 `enabled: true` 的行通过宿主的 schema 校验；文件没有 `xiaoyuan` 段时装配以 `CONFIG_INVALID` 失败，有则原样公布、插件注册管理入口；profile 级行整段替换；没有区域记录时装配照常成立，写入记录后区域与 `xiaoyuan` 段出现在同一个底座对象上；带 `defaultEnvironment` 的旧行照常装配；开发 Profile 在行里写连接信息同样装配；装有底座的 Profile 只从凭据库读到令牌，不读 `$DSH_HOME/.env`。真实企业服务与目标机未联调 |
 | 密钥清单与 `credential set` | 已实现，离线验证 | 步骤 4。员工包以 `secrets/` 清单交付密钥，IAM 客户端密钥的绑定并入清单；安装器核对清单、逐条解密写入并删除，旧包按原流程；`credential set` 写入一个引用；出包自检、桌面壳、Linux 暂存与制包、桌面回执、站点资格、草稿终检与工作流按清单判断。独立制包器仍用 tarball 旁的两个文件（#901）。deb 成品的回执检查用替身在本地验证，真实 `dpkg-deb` 由 CI 的 Linux 作业运行；目标机未实测 |
-| 小原的键展平 | 未实现 | 步骤 5。两个键仍取 JSON 值，令牌在插件包内 |
+| 小原的键展平与桌面暂存 | 已实现，离线验证 | 步骤 5。`xiaoyuan` 命名空间是 9 个标量键，全部映射进员工包作业：统一构建把 7 个非密钥键写进 `config.xiaoyuan`，两个令牌写进密钥清单，缺键以 `CONFIG_INVALID` 在第一次构建之前停止。Windows 桌面作业不读取任何配置取值，员工包带小原插件时才取 Pulsar SDK；Windows x64 的桌面载荷保留插件并要求原生库，macOS 与 Linux 的暂存副本不含插件、令牌与连接信息。发布工作流未实跑，三种桌面安装包未实测 |
 | 目标机的安装、首启与首次企业登录 | 待验证 | 步骤 2 起按 `verify-app-regressions` 技能在三个平台取证 |
 
 ## 10. 验收
@@ -324,6 +334,8 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 判据、角色与各项所属的步骤见实施方案 §9。与声明和生成物有关的三项已有离线用例：手改映射块的一行，`pnpm check` 失败并指出文件；在映射块之外引用一个已声明的密钥，`pnpm check` 失败；声明里出现重名的键、没有引用的密钥、没有说明的键或所属插件不接受的字段，声明加载失败。
 
 运行期读取在锁定宿主上的判据由 `tests/forge-enterprise-host.test.mjs` 覆盖，CI 安装同一版本的 DSH 后以必需检查运行：IAM 的行指明文件为载体时，没有文件则底座不公布任何内容，有文件则 IAM 的回调路由在文件写的路径上而不是 schema 的默认路径上；profile 级补丁重写标记后逐字段覆盖，漏写标记则整行回到行配置；文件不可信时底座只公布身份字段与 `network`。IAM 的合并次序另见 `packages/forge-core-iam/test/enterprise-config.test.mjs`，它按宿主的做法挂载插件：行经 schema 归一化后交给 `apply`，原始行挂在 fiber 上。
+
+小原在锁定宿主上的判据同在 `tests/forge-enterprise-host.test.mjs`：只写 `enabled: true` 的行通过宿主的 schema 校验；统一配置文件没有 `xiaoyuan` 段时装配以 `CONFIG_INVALID` 失败、底座不公布该段，有则原样公布、插件注册管理入口；profile 级行整段替换，漏写 `enabled` 即关闭，带 `defaultEnvironment` 的旧行照常装配；区域记录与 `xiaoyuan` 段出现在同一个底座对象上；不装企业底座的 Profile 由宿主默认本地凭据服务从 `$DSH_HOME/.env` 解析两个令牌引用。出包与暂存的判据是离线用例：`tests/build-employee-package.test.mjs` 核对 7 个非密钥键写进 `config.xiaoyuan`、两个令牌进密钥清单、插件的行只写 `enabled: true`、包内其余文件不含令牌取值、缺键时在第一次构建之前停止；`tests/stage-desktop-payload.test.mjs` 核对 Windows x64 保留插件并要求原生库、其余目标把插件连同令牌与连接信息拿掉后包仍可核对，以及工作流里没有任何桌面作业映射配置密钥；`tests/env-contract.test.mjs` 核对 9 个键的落点、两个令牌的引用名，以及清单与工作流映射块随之生成。
 
 与统一配置文件在包内这一段有关的判据同样只有离线用例：`tests/enterprise-config-file.test.mjs` 核对构建脚本、桌面壳与安装器对同一个文件的接受范围一致；`tests/build-employee-package.test.mjs` 核对出包写出的内容不含密钥取值、两个取值入口写出同一份文件、包内不再有按文件分开的配置；`tests/init-enterprise-plugin.test.mjs` 核对文件不可信时在写任何东西之前停止、安装成功后原样复制；`services/forge-desktop/test/first-run.test.mjs` 与 `updater.test.mjs` 核对桌面壳的读取与拒绝。
 

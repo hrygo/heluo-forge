@@ -180,7 +180,7 @@ test('the build, the desktop shell, the installer and the run time name the same
     fileOf(),
     fileOf({ iam: { authMode: 'confidential', scopes: ['openid'], profileFields: { name: 'name' } } }),
     fileOf({ desktop: DESKTOP }),
-    fileOf({ iam: { authMode: 'public' }, xiaoyuan: { defaultEnvironment: 'dev' } }, { networkZones: NETWORK_ZONES }),
+    fileOf({ iam: { authMode: 'public' }, xiaoyuan: { botName: 'corp-helper' } }, { networkZones: NETWORK_ZONES }),
     atLimit,
   ];
   const refused = [

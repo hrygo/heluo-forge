@@ -84,7 +84,7 @@ test('base admission: the network zone names the entry of the recorded zone and 
 const NAMESPACES = Object.freeze({
   iam: { authMode: 'confidential', clientId: 'dsh-desktop', scopes: ['openid'], managedModels: { baseURL: 'https://gw.corp.example/v1' } },
   desktop: { update: { feedUrl: 'https://update.corp.example/feed' } },
-  xiaoyuan: { defaultEnvironment: 'dev' },
+  xiaoyuan: { botName: 'corp-helper' },
 });
 const enterpriseFile = (extra = {}) => JSON.stringify({
   schema: 'heluo-enterprise-config/1', config: NAMESPACES, install: { networkZones: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' } }, ...extra,

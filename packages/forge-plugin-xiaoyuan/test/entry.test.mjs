@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
@@ -8,8 +9,10 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { ENVIRONMENT_REFS, parseEndpoints, validateConfig } from '../src/config.mjs';
-import { loadDeploymentEnvironments } from '../src/deployment-environments.mjs';
+import {
+  ENTERPRISE_FIELDS, ENVIRONMENT_TOKEN_REFS, parseEndpoints, validateConfig, validateEnterpriseConfig, validateRow,
+} from '../src/config.mjs';
+import { apply, inject, resolveConfig } from '../src/index.mjs';
 import { createConnectionSettings } from '../src/connection-settings.mjs';
 import { API_PATH, createRoutes } from '../src/routes.mjs';
 import { createPulsarConnector, probePulsar } from '../src/pulsar.mjs';
@@ -99,6 +102,152 @@ test('启用前检验通道地址、部署配置与凭据引用', () => {
   assert.deepEqual(broken.issues.filter((issue) => issue.path).map((issue) => issue.path[0]),
     ['botName', 'apiBaseUrl', 'brokerUrl', 'responseTopic', 'sdkDirectory', 'pulsarTokenRef']);
   assert.ok(!JSON.stringify(broken).includes(apiUrl.password));
+  // The row alone may lack the bot's name: the enterprise namespace supplies it. Everything
+  // else the row gets wrong is still refused before the namespace is merged.
+  // SDK 目录同理：运行时由桌面壳给出。其余写错的地方在合并之前就拒绝。
+  const row = (input) => validateRow({ sdkDirectory: resolve('pulsar-sdk'), ...input });
+  assert.deepEqual(row({ enabled: true }), { value: { enabled: true, sdkDirectory: resolve('pulsar-sdk') } });
+  assert.deepEqual(row({ enabled: true, botName: 'DSH' }), validateConfig({ enabled: true, botName: 'DSH', sdkDirectory: resolve('pulsar-sdk') }));
+  assert.deepEqual(row({ enabled: false }).value, { enabled: false });
+  assert.deepEqual(row({ enabled: true, brokerUrl: 'http://corp.example' }).issues.map(({ path }) => path), [['botName'], ['brokerUrl'], ['responseTopic']]);
+  assert.deepEqual(row({ enabled: true, botName: 'DSH', dev: { apiBaseUrl: 'https://bind.corp.example' } }).issues.map(({ path }) => path), [['dev']]);
+  // 旧包写进行里的默认环境不再被读取：行照常加载，这个字段被丢掉。用哪个环境由安装区域决定。
+  assert.deepEqual(row({ enabled: true, botName: 'DSH', defaultEnvironment: 'OA' }), { value: { enabled: true, botName: 'DSH', sdkDirectory: resolve('pulsar-sdk') } });
+  assert.deepEqual(validateConfig({ enabled: true, botName: 'DSH', sdkDirectory: resolve('pulsar-sdk'), defaultEnvironment: 'UAT' }).value,
+    { enabled: true, botName: 'DSH', sdkDirectory: resolve('pulsar-sdk') }, 'a value that is not DEV or OA is dropped the same way');
+});
+
+test('两个环境的连接信息和单连接是两种写法，同时出现、连接不完整或把令牌写进配置都拒绝', () => {
+  const dev = {
+    apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://broker-dev.corp.example:6650', pulsarNamespace: 'dev-ns',
+  };
+  const oa = { apiBaseUrl: 'https://bind-oa.corp.example/aim-yai', brokerUrl: 'pulsar+ssl://broker-oa.corp.example', pulsarNamespace: 'aim/office' };
+  const full = (input) => validateConfig({ enabled: true, botName: 'DSH', sdkDirectory: resolve('pulsar-sdk'), dev, oa, ...input }, resolve('pulsar-sdk'));
+  const issuesOf = (input) => full(input).issues?.map(({ path, message }) => path?.join('.') ?? message);
+  // 不带租户的命名空间归到 aim 下，带了就照写；配置里只有连接信息。
+  const { value } = full({});
+  assert.equal(value.dev.pulsarNamespace, 'aim/dev-ns');
+  assert.equal(value.oa.pulsarNamespace, 'aim/office');
+  assert.deepEqual(Object.keys(value.dev).sort(), ['apiBaseUrl', 'brokerUrl', 'pulsarNamespace']);
+  assert.deepEqual(issuesOf({ dev: { ...dev, pulsarToken: 'synthetic-token' } }), ['dev']);
+  assert.deepEqual(issuesOf({ dev: { apiBaseUrl: dev.apiBaseUrl, brokerUrl: dev.brokerUrl } }), ['dev']);
+  assert.deepEqual(issuesOf({ apiBaseUrl: 'https://bind.corp.example' }),
+    ['responseTopic', 'State the environments or a single connection, not both']);
+  assert.deepEqual(issuesOf({ pulsarTokenRef: 'deployment_ref' }), ['State the environments or a single connection, not both']);
+  assert.deepEqual(issuesOf({ prod: dev }), ['Unknown channel configuration field']);
+  // 只有一个环境时照常接受；关闭的通道不读连接信息。
+  assert.equal(full({ dev: undefined }).value.oa.pulsarNamespace, 'aim/office');
+  assert.deepEqual(validateConfig({ enabled: false, dev: 'not-a-connection' }), { value: { enabled: false } });
+});
+
+test('企业配置的命名空间由出包侧按同一规则校验：只认两个环境与机器人名称', () => {
+  assert.deepEqual([...ENTERPRISE_FIELDS], ['dev', 'oa', 'botName']);
+  const dev = {
+    apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://broker-dev.corp.example:6650', pulsarNamespace: 'dev-ns',
+  };
+  const oa = { apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar://broker-oa.corp.example:6650', pulsarNamespace: 'office-ns' };
+  assert.deepEqual(validateEnterpriseConfig({}), { value: {} });
+  assert.deepEqual(validateEnterpriseConfig({ dev, oa, botName: '测试助手' }), { value: {
+    dev: { ...dev, pulsarNamespace: 'aim/dev-ns' }, oa: { ...oa, pulsarNamespace: 'aim/office-ns' }, botName: '测试助手',
+  } });
+  const pathsOf = (input) => validateEnterpriseConfig(input).issues?.map(({ path }) => path.join('.'));
+  for (const pulsarNamespace of ['other/office', 'aim/office/extra', '', 'ns with space']) {
+    assert.deepEqual(pathsOf({ oa: { ...oa, pulsarNamespace } }), ['oa'], pulsarNamespace);
+  }
+  assert.deepEqual(pathsOf({ dev: { ...dev, pulsarToken: 'synthetic-token' } }), ['dev']);
+  assert.deepEqual(pathsOf({ dev: { ...dev, apiBaseUrl: 'ftp://bind-dev.corp.example' } }), ['dev']);
+  assert.deepEqual(pathsOf({ dev: { ...dev, brokerUrl: 'https://broker-dev.corp.example:6650' } }), ['dev']);
+  assert.deepEqual(pathsOf({ token: 'synthetic-token' }), ['token']);
+  // 哪个环境在用不由配置说：命名空间里写了默认环境也是不认识的字段。
+  assert.deepEqual(pathsOf({ defaultEnvironment: 'OA' }), ['defaultEnvironment']);
+  assert.deepEqual(pathsOf({ botName: ' ' }), ['botName']);
+  assert.deepEqual(pathsOf({ botName: 'x'.repeat(257) }), ['botName']);
+  assert.ok(validateEnterpriseConfig(null).issues.length === 1);
+});
+
+const ENTERPRISE = Object.freeze({
+  dev: {
+    apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://broker-dev.corp.example:6650', pulsarNamespace: 'aim/dev',
+  },
+  oa: {
+    apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://broker-oa.corp.example:6651', pulsarNamespace: 'aim/office',
+  },
+  botName: '企业助手',
+});
+const DEV_TOKEN = 'synthetic-dev-token';
+const OA_TOKEN = 'synthetic-oa-token';
+
+test('插件把底座公布的命名空间与原始行配置合并：行里写出的字段优先，宿主交给 apply 的配置不当覆盖层', () => {
+  assert.deepEqual(Object.values(ENVIRONMENT_TOKEN_REFS), ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_oa_pulsar_token']);
+  // The SDK directory is the desktop shell's to provide; it is the same in every case below.
+  const sdk = resolve('pulsar-sdk');
+  const whole = resolveConfig({ namespace: ENTERPRISE, hostConfig: { enabled: true }, row: { enabled: true, sdkDirectory: sdk } });
+  assert.deepEqual(whole.deployment, { profiles: { DEV: ENTERPRISE.dev, OA: ENTERPRISE.oa } });
+  assert.equal(whole.value.botName, '企业助手');
+  // 旧包写进行里的默认环境被丢掉：两个环境都在，用哪个由安装区域决定。
+  assert.equal(Object.hasOwn(whole.value, 'defaultEnvironment'), false);
+
+  // 行里写出的字段逐个盖上去：全局字段整体替换，环境里的一个字段盖一个字段。
+  const overridden = resolveConfig({ namespace: ENTERPRISE, row: {
+    enabled: true, sdkDirectory: sdk, botName: '本机助手', defaultEnvironment: 'OA', dev: { brokerUrl: 'pulsar://local-broker.corp.example:6650' },
+  } });
+  assert.equal(overridden.value.botName, '本机助手');
+  assert.equal(Object.hasOwn(overridden.value, 'defaultEnvironment'), false);
+  assert.deepEqual(overridden.value.dev, { apiBaseUrl: ENTERPRISE.dev.apiBaseUrl, brokerUrl: 'pulsar://local-broker.corp.example:6650', pulsarNamespace: 'aim/dev' });
+  assert.deepEqual(overridden.value.oa, ENTERPRISE.oa);
+  assert.deepEqual(overridden.deployment.profiles.OA, ENTERPRISE.oa);
+
+  // 有 fiber 时只读原始行配置：宿主交给 apply 的那份带着 schema 的默认值，盖上去会让文件的取值失效。
+  const fromHostConfig = resolveConfig({ namespace: ENTERPRISE, hostConfig: { enabled: true, botName: '默认名', dev: { apiBaseUrl: 'http://127.0.0.1' } }, row: { enabled: true, sdkDirectory: sdk } });
+  assert.equal(fromHostConfig.value.botName, '企业助手');
+  assert.equal(fromHostConfig.value.dev.apiBaseUrl, ENTERPRISE.dev.apiBaseUrl);
+  // 没有 fiber 的直接嵌入以入参为行配置。
+  assert.equal(resolveConfig({ namespace: ENTERPRISE, hostConfig: { enabled: true, sdkDirectory: sdk, botName: '本机助手' } }).value.botName, '本机助手');
+
+  // 底座对象上没有这一段：没有企业配置，不回落到别的来源。
+  const plain = resolveConfig({ hostConfig: { enabled: true, sdkDirectory: sdk, botName: 'DSH', responseTopic: 'persistent://test/unit/responses' } });
+  assert.equal(plain.value.botName, 'DSH');
+  assert.equal(plain.deployment, undefined);
+  assert.throws(() => resolveConfig({ hostConfig: { enabled: true, sdkDirectory: sdk } }), { code: 'CONFIG_INVALID' });
+  // 配置不成立、行里同时写了环境与单连接，都在启动时拒绝。
+  const on = { enabled: true, sdkDirectory: sdk };
+  assert.throws(() => resolveConfig({ namespace: { ...ENTERPRISE, oa: { apiBaseUrl: 'https://bind-oa.corp.example' } }, row: on }), { code: 'CONFIG_INVALID' });
+  assert.throws(() => resolveConfig({ namespace: { ...ENTERPRISE, token: DEV_TOKEN }, row: on }), { code: 'CONFIG_INVALID' });
+  assert.throws(() => resolveConfig({ namespace: ENTERPRISE, row: { ...on, pulsarTokenRef: 'a_ref' } }), { code: 'CONFIG_INVALID' });
+  // 关闭的通道不带环境；令牌的取值不进配置。
+  assert.deepEqual(resolveConfig({ namespace: ENTERPRISE, row: { enabled: false } }), { value: { enabled: false }, deployment: undefined });
+  assert.equal(JSON.stringify(whole).includes(DEV_TOKEN), false);
+});
+
+test('装配时只读配置，不写凭据库；两个令牌在连接时才按引用读', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'xiaoyuan-apply-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  assert.ok(inject.includes('forgeEnterpriseBase') && inject.includes('credentials'));
+  const reads = [];
+  const writes = [];
+  const routes = [];
+  const ctx = {
+    fiber: { rawConfig: { enabled: true, sdkDirectory: root } },
+    forgeEnterpriseBase: { xiaoyuan: ENTERPRISE },
+    workspaceRegistry: { get: () => undefined, list: () => [] },
+    sessionController: {},
+    sessions: {},
+    webServer: { register: (route) => { routes.push(route); return () => {}; } },
+    effect: (fn) => fn(),
+    get(name) {
+      if (name === 'profileContext') return { home: root, dir: join(root, 'profile') };
+      if (name === 'credentials') return {
+        resolve: async (ref) => { reads.push(ref); return { value: ref === ENVIRONMENT_TOKEN_REFS.DEV ? DEV_TOKEN : OA_TOKEN }; },
+        set: async (ref) => { writes.push(ref); },
+      };
+      return undefined;
+    },
+  };
+  await apply(ctx, { enabled: true, botName: '宿主给的默认名' });
+  assert.deepEqual(routes.map(({ path }) => path), ['/api/forge-xiaoyuan']);
+  assert.deepEqual(reads, [], 'startup does not read a token');
+  assert.deepEqual(writes, [], 'startup writes no credential');
+  assert.equal(existsSync(join(root, 'profile', 'private-environments.json')), false);
 });
 
 test('旧版文件交付配置在加载时丢弃，通道仍可启用', () => {
@@ -227,38 +376,6 @@ test('旧版保存的 Pulsar Token 仍按 Broker 隔离，部署凭据仍可使�
   tokens.set('deployment_ref', 'synthetic-deployed');
   await (await connect('persistent://test/unit/requests')).close();
   assert.equal(authentication.token, 'synthetic-deployed');
-});
-
-test('企业私有配置经 DSH 凭据服务装配两套环境，统一使用 aim 租户', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'xiaoyuan-private-environments-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const seed = join(root, 'private-environments.json');
-  const DEV = {
-    apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar+ssl://broker-dev.corp.example',
-    pulsarNamespace: 'aim/dev', pulsarToken: 'synthetic-dev-token',
-  };
-  const OA = {
-    apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://broker-oa.corp.example',
-    pulsarNamespace: 'aim/office', pulsarToken: 'synthetic-oa-token',
-  };
-  const stored = new Map();
-  const writes = [];
-  const credentials = {
-    resolve: (ref) => stored.has(ref) ? { value: stored.get(ref) } : undefined,
-    set: (ref, value) => { writes.push(ref); stored.set(ref, value); },
-  };
-  assert.equal(await loadDeploymentEnvironments(credentials, seed), undefined);
-  stored.set(ENVIRONMENT_REFS.DEV, JSON.stringify(DEV));
-  assert.deepEqual(await loadDeploymentEnvironments(credentials, seed), { profiles: { DEV } });
-  assert.deepEqual(writes, []);
-  await writeFile(seed, JSON.stringify({ DEV, OA: { ...OA, pulsarNamespace: 'office' } }));
-  assert.deepEqual(await loadDeploymentEnvironments(credentials, seed), { profiles: { DEV, OA } });
-  assert.deepEqual(await loadDeploymentEnvironments(credentials, seed), { profiles: { DEV, OA } });
-  assert.deepEqual(writes, [ENVIRONMENT_REFS.OA]);
-  for (const pulsarNamespace of ['other/office', 'aim/office/extra']) {
-    await writeFile(seed, JSON.stringify({ DEV, OA: { ...OA, pulsarNamespace } }));
-    assert.deepEqual(await loadDeploymentEnvironments(credentials, seed), { profiles: {}, code: 'CONFIG_INVALID' });
-  }
 });
 
 test('连通性探测区分绑定接口响应和 Pulsar TCP 可达性', async () => {

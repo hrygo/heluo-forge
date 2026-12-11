@@ -22,12 +22,14 @@ import {
   parseArguments,
   releaseNotesOf,
   resolveEmployeeConfig,
+  xiaoyuanDeclarationProblems,
 } from '../scripts/build-employee-package.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { buildConfig, GITEE_ENV_MAP, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, resolveBundleConfig, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
 import {
+  DECLARED_RELEASE_KEYS,
   desktopPresentationConfigFromEnv,
   desktopUpdateConfigFromEnv,
   GITEE_DECLARATIONS as GITEE_PRIVATE_CONFIG,
@@ -43,6 +45,7 @@ import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
 import { fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 import { inspectEmployeePackage, readDesktopIamPolicy, readDesktopPresentation } from '../services/forge-desktop/src/first-run.mjs';
+import { ENTERPRISE_FIELDS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 
 /** The unified configuration file of a built package, parsed. */
 const enterpriseConfigOf = (output) => {
@@ -76,25 +79,8 @@ const IAM_VALUES = [
 /** The four files the unified configuration file replaces: a package never carries one again. */
 const RETIRED_SIDECARS = ['desktop-update.json', 'desktop-iam.json', 'desktop-presentation.json', 'network-zones.json'];
 
-test('Windows private package keeps Xiaoyuan environment credentials private and drops the retired upload settings', (t) => {
-  const { root, commit } = sourceRepo(t);
-  const out = temp(t, 'forge-private-xiaoyuan-');
-  const DEV = {
-    apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://dev.corp.example:6650',
-    pulsarNamespace: 'dev-only', pulsarToken: 'synthetic-dev-credential',
-  };
-  const OA = {
-    apiBaseUrl: 'https://bind-oa.corp.example/gateway/aim-yai', brokerUrl: 'pulsar+ssl://oa.corp.example:6651',
-    pulsarNamespace: 'oa-only', pulsarToken: 'synthetic-oa-credential',
-  };
-  const options = {
-    repoRoot: root, tag: 'v1.2.3', output: join(out, 'employee'), env: VALUES,
-    buildPublicReleaseImpl: fakePublicBuilder({ commit }),
-    buildCliLaunchersImpl: fakeCliLaunchers,
-  };
-  expectCode(() => buildEmployeePackage({
-    ...options, xiaoyuanEnv: { HELUO_XIAOYUAN_DEV_CONFIG: JSON.stringify(DEV) },
-  }), 'DESKTOP_CONFIG_INVALID');
+// The plugin packages the desktop extensions and the Xiaoyuan plugin are built from.
+function copyPluginSources(root) {
   mkdirSync(join(root, 'packages', 'forge-enterprise-bundle'), { recursive: true });
   cpSync(join(TOOL_ROOT, 'packages', 'forge-enterprise-bundle', 'package.json'),
     join(root, 'packages', 'forge-enterprise-bundle', 'package.json'));
@@ -107,53 +93,35 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
       cpSync(join(source, name), join(destination, name), { recursive: true });
     }
   }
-  const source = buildEmployeePackage(options);
-  const manifestFile = join(source.output, EMPLOYEE_MANIFEST_FILE);
-  const originalManifest = readFileSync(manifestFile);
-  const originalSums = readFileSync(join(source.output, 'SHA256SUMS'));
-  const desktopAssets = join(out, 'desktop-assets');
-  cpSync(source.output, desktopAssets, { recursive: true });
-  const sourceInspection = inspectEmployeePackage(desktopAssets);
+}
+
+/** The nine Xiaoyuan keys as an administrator saves them: seven that are not secrets and two tokens. */
+const XIAOYUAN = Object.freeze({
+  HELUO_XIAOYUAN_DEV_API_BASE_URL: 'https://bind-dev.corp.example',
+  HELUO_XIAOYUAN_DEV_BROKER_URL: 'pulsar://dev.corp.example:6650',
+  HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE: 'dev-only',
+  HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: 'synthetic-dev-credential',
+  HELUO_XIAOYUAN_OA_API_BASE_URL: 'https://bind-oa.corp.example/gateway/aim-yai',
+  HELUO_XIAOYUAN_OA_BROKER_URL: 'pulsar+ssl://oa.corp.example:6651',
+  HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE: 'oa-only',
+  HELUO_XIAOYUAN_OA_PULSAR_TOKEN: 'synthetic-oa-credential',
+  HELUO_XIAOYUAN_BOT_NAME: '企业助手',
+});
+const XIAOYUAN_TOKENS = ['HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN'];
+
+test('optional desktop extensions are staged on demand and declare their network zones in the manifest', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-private-extensions-');
+  copyPluginSources(root);
+  const source = buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, 'employee'), env: VALUES,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  assert.deepEqual(source.packages.map(({ role }) => role), ['enterprise'], 'no Xiaoyuan plugin when no Xiaoyuan key is set');
+  const sourceInspection = inspectEmployeePackage(source.output);
   assert.equal(sourceInspection.ok, true);
-  addDesktopExtensions({
-    root, content: desktopAssets, staging: join(out, 'extensions'), manifest: sourceInspection.manifest,
-    xiaoyuanEnv: {
-      HELUO_XIAOYUAN_DEV_CONFIG: JSON.stringify(DEV),
-      HELUO_XIAOYUAN_OA_CONFIG: JSON.stringify(OA),
-    },
-  });
-  const staged = inspectEmployeePackage(desktopAssets);
-  assert.equal(staged.ok, true, staged.problems?.join('，'));
-  assert.deepEqual(staged.manifest.packages.map(({ role }) => role), ['enterprise', 'xiaoyuan']);
-  assert.deepEqual(readFileSync(manifestFile), originalManifest);
-  assert.deepEqual(readFileSync(join(source.output, 'SHA256SUMS')), originalSums);
-  const plugin = staged.manifest.packages.find((entry) => entry.role === 'xiaoyuan');
-  assert.equal(plugin.version, sourceInspection.manifest.packages.find(({ role }) => role === 'enterprise').version);
-  const entries = readBundleEntries(join(desktopAssets, plugin.file), { withContent: true });
-  const pluginManifest = JSON.parse(entries.find(({ path }) => path === 'package.json').content);
-  assert.equal(pluginManifest.peerDependencies['@heluo/forge-enterprise-bundle'], plugin.version);
-  assert.equal(pluginManifest.exports['./package.json'], './package.json');
-  assert.equal(pluginManifest.exports['./locale/*.json'], './locale/*.json');
-  for (const [language, title] of [['zh', '小原AI助手'], ['en', 'XiaoYuan AI Assistant']]) {
-    const locale = entries.find(({ path }) => path === `locale/${language}.json`);
-    assert.ok(locale, `Missing plugin display metadata for ${language}`);
-    const { meta } = JSON.parse(locale.content);
-    assert.equal(meta.title, title);
-    assert.match(meta.description, /\S/u);
-    const detail = entries.find(({ path }) => path === meta.detail);
-    assert.ok(detail, `Missing plugin details for ${language}`);
-    assert.equal(detail.content.toString('utf8').split('\n', 1)[0], `# ${title}`);
-  }
-  const seed = entries.find(({ path }) => path === 'private-environments.json');
-  assert.equal(parseInt(seed.mode, 8), 0o600);
-  assert.deepEqual(JSON.parse(seed.content.toString('utf8')), {
-    DEV: { ...DEV, pulsarNamespace: 'aim/dev-only' },
-    OA: { ...OA, pulsarNamespace: 'aim/oa-only' },
-  });
-  const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
-  const publicMetadata = patch + readFileSync(join(desktopAssets, EMPLOYEE_MANIFEST_FILE), 'utf8') + releaseNotesOf(source);
-  assert.doesNotMatch(patch, /defaultEnvironment/u);
-  for (const secret of [...Object.values(DEV), ...Object.values(OA)]) assert.ok(!publicMetadata.includes(secret));
+  assert.equal(enterpriseConfigOf(source.output).config.xiaoyuan, undefined);
 
   const extensionsOnly = join(out, 'extensions-only');
   cpSync(source.output, extensionsOnly, { recursive: true });
@@ -228,18 +196,131 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
   assert.deepEqual(zonedInspection.manifest.packages.find(({ role }) => role === 'experts')?.networkZones, ['office']);
   assert.equal(Object.hasOwn(zonedInspection.manifest.packages.find(({ role }) => role === 'skills-manager'), 'networkZones'), false, '未声明的条目不带区域字段');
 
-  const legacyConfig = join(out, 'legacy-xiaoyuan.json');
-  writeFileSync(legacyConfig, JSON.stringify({
-    apiBaseUrl: DEV.apiBaseUrl, brokerUrl: DEV.brokerUrl, pulsarNamespace: 'fixture/dev-only',
-    fileUploadBaseUrl: 'https://legacy-files.corp.example',
-  }));
-  const legacy = buildEmployeePackage({ ...options, output: join(out, 'legacy'), desktopPluginsConfig: legacyConfig });
-  assert.deepEqual(legacy.packages.map(({ role }) => role), ['enterprise', 'xiaoyuan']);
-  const legacyPlugin = legacy.packages.find(({ role }) => role === 'xiaoyuan');
-  const legacyEntries = readBundleEntries(join(legacy.output, legacyPlugin.file), { withContent: true });
-  const legacyPatch = legacyEntries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
-  assert.match(legacyPatch, /responseTopic: "persistent:\/\/fixture\/dev-only\/aim-yai-bot-response"/u);
-  assert.doesNotMatch(legacyPatch, /fileDeliveryTarget|fileUploadBaseUrl|legacy-files\.corp\.example/u);
+  // Xiaoyuan is never one of the optional extensions: the employee package carries it or not.
+  const withXiaoyuan = join(out, 'extensions-xiaoyuan');
+  cpSync(source.output, withXiaoyuan, { recursive: true });
+  addDesktopExtensions({
+    root, content: withXiaoyuan, staging: join(out, 'xiaoyuan-staging'),
+    manifest: sourceInspection.manifest, withDesktopExtensions: true,
+  });
+  assert.deepEqual(inspectEmployeePackage(withXiaoyuan).manifest.packages.map(({ role }) => role), ['enterprise', 'skills-manager']);
+});
+
+test('the employee package carries Xiaoyuan when it is configured: connection in the unified file, tokens in the secrets manifest, the row only on', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-private-xiaoyuan-');
+  copyPluginSources(root);
+  const build = (name, env) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), env,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+
+  // Any key set makes the seven keys that are not secrets required; a token alone counts as
+  // set too. Both are refused before the first build runs, naming the keys, never a value.
+  for (const [env, pattern] of [
+    [{ HELUO_XIAOYUAN_BOT_NAME: '企业助手' }, /seven keys that are not secrets are required; not set: HELUO_XIAOYUAN_DEV_API_BASE_URL/u],
+    // The bot name is one of the seven: the plugin refuses a configuration without a name,
+    // so it has no default here. Which environment is in use is not a key at all; the
+    // plugin takes it from the network zone.
+    [{ ...XIAOYUAN, HELUO_XIAOYUAN_BOT_NAME: ' ' }, /seven keys that are not secrets are required; not set: HELUO_XIAOYUAN_BOT_NAME/u],
+    [{ HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: 'synthetic-dev-credential' }, /seven keys that are not secrets are required/u],
+    [{ HELUO_XIAOYUAN_DEV_BROKER_URL: 'pulsar://dev.corp.example:6650' }, /seven keys that are not secrets are required/u],
+    // Complete, but not something the plugin accepts.
+    [{ ...XIAOYUAN, HELUO_XIAOYUAN_OA_BROKER_URL: 'https://oa.corp.example:6651' }, /invalid Xiaoyuan configuration: oa/u],
+    // A blank value counts as not set; one that is merely too long is the plugin's to refuse.
+    [{ ...XIAOYUAN, HELUO_XIAOYUAN_BOT_NAME: 'x'.repeat(257) }, /invalid Xiaoyuan configuration: botName/u],
+  ]) {
+    const calls = [];
+    expectCode(() => buildEmployeePackage({
+      repoRoot: root, tag: 'v1.2.3', output: join(out, 'refused'), env: { ...VALUES, ...env },
+      buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
+    }), 'CONFIG_INVALID', pattern);
+    assert.equal(calls.length, 0, 'refused before the first build');
+  }
+
+  // A value is written trimmed: what an administrator pastes with surrounding whitespace is the value itself.
+  const built = build('employee', { ...VALUES, ...XIAOYUAN, HELUO_XIAOYUAN_BOT_NAME: ' 企业助手 ' });
+  assert.deepEqual(built.packages.map(({ role }) => role), ['enterprise', 'xiaoyuan']);
+  // What the plugin reads from the base object: both connections, the namespace under the
+  // `aim` tenant, and the name. Which connection is in use is left to the network zone.
+  assert.deepEqual(enterpriseConfigOf(built.output).config.xiaoyuan, {
+    dev: {
+      apiBaseUrl: XIAOYUAN.HELUO_XIAOYUAN_DEV_API_BASE_URL, brokerUrl: XIAOYUAN.HELUO_XIAOYUAN_DEV_BROKER_URL, pulsarNamespace: 'aim/dev-only',
+    },
+    oa: {
+      apiBaseUrl: XIAOYUAN.HELUO_XIAOYUAN_OA_API_BASE_URL, brokerUrl: XIAOYUAN.HELUO_XIAOYUAN_OA_BROKER_URL, pulsarNamespace: 'aim/oa-only',
+    },
+    botName: '企业助手',
+  });
+  assert.ok(built.configKeys.includes('xiaoyuan'));
+  const plugin = built.packages.find((entry) => entry.role === 'xiaoyuan');
+  assert.equal(plugin.version, built.packages.find(({ role }) => role === 'enterprise').version);
+  const entries = readBundleEntries(join(built.output, plugin.file), { withContent: true });
+  const pluginManifest = JSON.parse(entries.find(({ path }) => path === 'package.json').content);
+  assert.equal(pluginManifest.peerDependencies['@heluo/forge-enterprise-bundle'], plugin.version);
+  assert.equal(pluginManifest.exports['./package.json'], './package.json');
+  assert.equal(pluginManifest.exports['./locale/*.json'], './locale/*.json');
+  // What the Host lists the plugin by: a title, a description and a detail page in each language.
+  for (const [language, title] of [['zh', '小原AI助手'], ['en', 'XiaoYuan AI Assistant']]) {
+    const locale = entries.find(({ path }) => path === `locale/${language}.json`);
+    assert.ok(locale, `Missing plugin display metadata for ${language}`);
+    const { meta } = JSON.parse(locale.content);
+    assert.equal(meta.title, title);
+    assert.match(meta.description, /\S/u);
+    const detail = entries.find(({ path }) => path === meta.detail);
+    assert.ok(detail, `Missing plugin details for ${language}`);
+    assert.equal(detail.content.toString('utf8').split('\n', 1)[0], `# ${title}`);
+  }
+  // The row says the plugin is on and carries nothing else; no file inside the plugin holds a value.
+  const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
+  assert.match(patch, /config:\s*\n\s+enabled: true\s*$/u);
+  assert.doesNotMatch(patch, /botName|defaultEnvironment|apiBaseUrl|brokerUrl|pulsarNamespace|synthetic-/u);
+  assert.equal(entries.some(({ path }) => path === 'private-environments.json'), false);
+  assert.equal(pluginManifest.files.includes('private-environments.json'), false);
+  // The two tokens travel in the secrets manifest under the references the plugin reads.
+  const delivery = readSecretsDelivery(built.output);
+  assert.deepEqual(delivery.entries.map(({ plugin: owner, namespace, ref, file }) => [owner, namespace, ref, file]), [
+    ['@heluo/forge-core-iam', 'iam', VALUES.HELUO_IAM_CLIENT_SECRET_REF, 'iam-client-secret.txt'],
+    ['@heluo/forge-plugin-xiaoyuan', 'xiaoyuan', 'xiaoyuan_dev_pulsar_token', 'xiaoyuan-dev-pulsar-token.txt'],
+    ['@heluo/forge-plugin-xiaoyuan', 'xiaoyuan', 'xiaoyuan_oa_pulsar_token', 'xiaoyuan-oa-pulsar-token.txt'],
+  ]);
+  assert.equal(delivery.entries[1].bytes.toString('utf8'), XIAOYUAN.HELUO_XIAOYUAN_DEV_PULSAR_TOKEN);
+  assert.equal(delivery.entries[2].bytes.toString('utf8'), XIAOYUAN.HELUO_XIAOYUAN_OA_PULSAR_TOKEN);
+  assert.equal(built.secretEmbedded, true);
+  assert.deepEqual(built.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken', 'xiaoyuan.oa.pulsarToken']);
+  assert.equal(inspectEmployeePackage(built.output).ok, true);
+  // Nothing outside `secrets/` holds a token: not the plugin, not the configuration file, not a list.
+  const publicText = [ENTERPRISE_CONFIG_FILE, EMPLOYEE_MANIFEST_FILE, 'SHA256SUMS', plugin.file]
+    .map((file) => readFileSync(join(built.output, file), 'utf8')).join('\n') + patch + releaseNotesOf(built);
+  for (const key of XIAOYUAN_TOKENS) assert.equal(publicText.includes(XIAOYUAN[key]), false, key);
+  assert.match(publicText, /企业助手/u, 'the bot name is configuration and is in the file');
+
+  // Tokens the enterprise does not deliver: the connection is written and the plugin is
+  // shipped just the same; the administrator provisions the two references.
+  const { HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: dev, HELUO_XIAOYUAN_OA_PULSAR_TOKEN: oa, ...connection } = XIAOYUAN;
+  const provisioned = build('provisioned', { ...VALUES, ...connection, HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: '', HELUO_XIAOYUAN_OA_PULSAR_TOKEN: '   ' });
+  assert.deepEqual(provisioned.packages.map(({ role }) => role), ['enterprise', 'xiaoyuan']);
+  assert.deepEqual(enterpriseConfigOf(provisioned.output).config.xiaoyuan, enterpriseConfigOf(built.output).config.xiaoyuan);
+  assert.deepEqual(provisioned.deliveredSecrets, ['iam.clientSecret']);
+  assert.deepEqual(readSecretsDelivery(provisioned.output).entries.map(({ ref }) => ref), [VALUES.HELUO_IAM_CLIENT_SECRET_REF]);
+});
+
+test('the Xiaoyuan keys are held to the plugin where they are read: a field its namespace does not accept, or a token reference no key delivers, is a problem of the declaration', () => {
+  const entries = DECLARED_RELEASE_KEYS.filter(({ module }) => module === 'XIAOYUAN');
+  assert.deepEqual(xiaoyuanDeclarationProblems(entries), []);
+  const renamed = entries.map((entry) => (entry.key === 'HELUO_XIAOYUAN_BOT_NAME' ? { ...entry, field: 'robotName' } : entry));
+  assert.deepEqual(xiaoyuanDeclarationProblems(renamed), [
+    'HELUO_XIAOYUAN_BOT_NAME declares a field the Xiaoyuan configuration does not accept: robotName',
+  ]);
+  // No key delivers a token the plugin reads: whichever key is missing, the reference is named.
+  const withoutOa = entries.filter(({ key }) => key !== 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN');
+  assert.deepEqual(xiaoyuanDeclarationProblems(withoutOa), ['no declared key delivers the Pulsar token read under xiaoyuan_oa_pulsar_token']);
+  const otherReference = entries.map((entry) => (entry.key === 'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN' ? { ...entry, ref: 'dev_token' } : entry));
+  assert.deepEqual(xiaoyuanDeclarationProblems(otherReference), ['no declared key delivers the Pulsar token read under xiaoyuan_dev_pulsar_token']);
+  // The plugin's own list is the other half: a token it reads under a reference no key names.
+  assert.deepEqual(xiaoyuanDeclarationProblems(entries, ENTERPRISE_FIELDS, ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_uat_pulsar_token']),
+    ['no declared key delivers the Pulsar token read under xiaoyuan_uat_pulsar_token']);
 });
 
 const TAG = 'v1.2.3';

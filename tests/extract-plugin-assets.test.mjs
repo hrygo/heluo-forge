@@ -176,7 +176,7 @@ test('desktop staging reads the exact current employee asset and expands it bene
   const github = fakeGitHub({ releases: [draftWith(bytes, { extraAssets: [otherAsset] })] });
   const lines = [];
 
-  const expected = { releaseId: 7, sourceAssetId: 42 };
+  const expected = { releaseId: 7, sourceAssetId: 42, xiaoyuan: false };
   assert.deepEqual(await stage(output, bytes, { github, stdout: { write: (value) => lines.push(value) } }), expected);
   assert.deepEqual(lines, [`${JSON.stringify(expected)}\n`]);
   assert.deepEqual(readdirSync(output).sort(), [EMPLOYEE_MANIFEST_FILE, 'enterprise-plugin']);
@@ -186,6 +186,29 @@ test('desktop staging reads the exact current employee asset and expands it bene
     assert.equal(statSync(output).mode & 0o777, 0o700);
     assert.equal(statSync(join(output, EMPLOYEE_MANIFEST_FILE)).mode & 0o777, 0o600);
   }
+});
+
+test('desktop staging says whether the employee package carries the Xiaoyuan plugin, from its manifest', async (t) => {
+  // The Windows lane fetches the Pulsar SDK only when this is true; the manifest says it by name.
+  const tarball = 'forge-xiaoyuan-1.2.3-corp.1.tgz';
+  const bytes = Buffer.from('xiaoyuan plugin tarball\n');
+  const { bytes: archive } = employeePackage(t, {
+    packages: [...packagesOf(), {
+      role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', version: '1.2.3-corp.1', file: `xiaoyuan-plugin/${tarball}`, sha256: sha256(bytes),
+    }],
+    bytes: { [tarball]: bytes },
+  });
+  const staged = await stage(join(directory(t), 'employee', 'heluo-forge-employee-assets'), archive);
+  assert.equal(staged.xiaoyuan, true);
+  // Another package is not it, whatever role or directory it is listed under: the stager
+  // demands the Pulsar SDK for this name and for no other.
+  const { bytes: other } = employeePackage(t, {
+    packages: [...packagesOf(), {
+      role: 'xiaoyuan', name: '@heluo/forge-plugin-skills-manager', version: '1.2.3-corp.1', file: `xiaoyuan-plugin/${tarball}`, sha256: sha256(bytes),
+    }],
+    bytes: { [tarball]: bytes },
+  });
+  assert.equal((await stage(join(directory(t), 'employee', 'heluo-forge-employee-assets'), other)).xiaoyuan, false);
 });
 
 test('plugin and desktop CLIs use the same build receipt when the draft is absent from the release list', async (t) => {
