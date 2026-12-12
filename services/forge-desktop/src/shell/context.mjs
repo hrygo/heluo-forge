@@ -7,12 +7,15 @@
 import { windowChrome } from '../window-chrome.mjs';
 
 /**
- * @param {{platform: string, dark: boolean, allowedHttpOrigin: string|null, updater: object|null}} shell
+ * @param {{platform: string, dark: boolean, allowedHttpOrigin: string|null, updater: object|null, driver?: object|null}} shell
  *   `allowedHttpOrigin` and `updater` are the package's optional settings; null without them
  * @returns {object} the state, one group per controller
  */
-export function createShellContext({ platform, dark, allowedHttpOrigin, updater }) {
+export function createShellContext({ platform, dark, allowedHttpOrigin, updater, driver = null }) {
   return {
+    driverMode: driver?.mode ?? 'workspace-fusion',
+    appMeta: driver?.appMeta ?? null,
+
     // The lifecycle controller alone: whether the app is on its way out.
     lifecycle: { quitting: false, powerMonitor: null },
 
