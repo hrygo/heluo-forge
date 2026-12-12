@@ -123,7 +123,8 @@ test('createAuthBroker loopback enforces Host, token, suspended state, and error
   });
 
   const info = await broker.start();
-  assert.equal(info.transport, 'loopback');
+  assert.equal(info.transport, 'loopback-http');
+  assert.equal(info.brokerUrl, `${HTTP_SCHEME}127.0.0.1:45123`);
   assert.equal(info.address.port, 45123);
 
   try {
@@ -236,6 +237,7 @@ test('createAuthBroker UDS transport prepares directory, handles requests, and c
   try {
     const info = await broker.start();
     assert.equal(info.transport, 'uds');
+    assert.equal(info.socketPath, socketPath);
     assert.equal(info.address, socketPath);
 
     const res = await mockHttp.dispatch({

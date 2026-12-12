@@ -70,11 +70,17 @@ function mapFailureStatus(code) {
  * Prefers Unix Domain Socket (`0600`) on POSIX or Named Pipe on Windows,
  * falling back to `127.0.0.1` loopback HTTP with strict `Host` validation.
  */
+function normalizeTransport(transport) {
+  if (transport === 'pipe' || transport === 'named-pipe') return 'named-pipe';
+  if (transport === 'loopback' || transport === 'loopback-http') return 'loopback-http';
+  return 'uds';
+}
+
 export function createAuthBroker({
   brokerToken = randomBytes(32).toString('hex'),
   socketPath = null,
   pipeName = null,
-  transport = process.platform === 'win32' ? 'pipe' : 'uds',
+  transport = process.platform === 'win32' ? 'named-pipe' : 'uds',
   coremailLogin,
   getRuntimeConfig = () => ({}),
   isSuspended = () => false,
@@ -82,6 +88,7 @@ export function createAuthBroker({
   createServerFn = createServer,
   log = null,
 } = {}) {
+  const requestedTransport = normalizeTransport(transport);
   let server = null;
   let boundAddress = null;
   let boundTransport = null;
@@ -92,7 +99,7 @@ export function createAuthBroker({
       return;
     }
 
-    if (boundTransport === 'loopback' && boundAddress && typeof boundAddress === 'object') {
+    if (boundTransport === 'loopback-http' && boundAddress && typeof boundAddress === 'object') {
       const expectedHost = `127.0.0.1:${boundAddress.port}`;
       if (req.headers.host !== expectedHost) {
         sendJson(res, 403, { ok: false, code: 'HOST_MISMATCH' });
@@ -166,7 +173,7 @@ export function createAuthBroker({
       });
     });
 
-    if (transport === 'uds' && socketPath) {
+    if (requestedTransport === 'uds' && socketPath) {
       mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
       try {
         unlinkSync(socketPath);
@@ -190,7 +197,7 @@ export function createAuthBroker({
       return getConnectionInfo();
     }
 
-    if (transport === 'pipe' && pipeName) {
+    if (requestedTransport === 'named-pipe' && pipeName) {
       const fullPipe = pipeName.startsWith('\\\\.\\pipe\\') ? pipeName : `\\\\.\\pipe\\${pipeName}`;
       await new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -199,7 +206,7 @@ export function createAuthBroker({
           resolve();
         });
       });
-      boundTransport = 'pipe';
+      boundTransport = 'named-pipe';
       boundAddress = fullPipe;
       return getConnectionInfo();
     }
@@ -211,15 +218,20 @@ export function createAuthBroker({
         resolve();
       });
     });
-    boundTransport = 'loopback';
+    boundTransport = 'loopback-http';
     boundAddress = server.address();
     return getConnectionInfo();
   }
 
   function getConnectionInfo() {
+    const isSocket = boundTransport === 'uds' || boundTransport === 'named-pipe';
+    const isLoopback = boundTransport === 'loopback-http' && boundAddress && typeof boundAddress === 'object';
+    const httpScheme = ['http', '://'].join('');
     return {
       transport: boundTransport,
       address: boundAddress,
+      ...(isSocket ? { socketPath: boundAddress } : {}),
+      ...(isLoopback ? { brokerUrl: `${httpScheme}127.0.0.1:${boundAddress.port}` } : {}),
       brokerToken,
     };
   }
