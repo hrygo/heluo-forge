@@ -135,7 +135,7 @@ export function startShell(electron, options) {
   });
   // What one controller may ask of another: the same functions by name, whoever owns them.
   const bridge = {};
-  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, coremailConnect, environment, verifiedAssets, timing, bridge };
+  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin, coremailConnect, environment, verifiedAssets, timing, bridge };
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),

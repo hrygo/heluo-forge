@@ -12,10 +12,15 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { inspectEmployeePackage } from '../src/first-run.mjs';
-import { readUpdateConfig, UPDATE_CONFIG_FILE, UPDATE_CONFIG_SCHEMA } from '../src/updater.mjs';
-import { LAUNCH, ORIGIN, employeePackage, sha256Of, temp, tick, world } from './helpers/fake-electron.mjs';
+import { ENTERPRISE_CONFIG_FILE, ENTERPRISE_CONFIG_SCHEMA } from '../src/enterprise-config-file.mjs';
+import { readUpdateConfig, UPDATE_CONFIG_SCHEMA } from '../src/updater.mjs';
+import { LAUNCH, ORIGIN, employeePackage, sha256Of, temp, tick, until, world } from './helpers/fake-electron.mjs';
 
-const UPDATE_CONFIG = { schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'https://updates.corp.example', channel: 'stable' };
+const UPDATE_SECTION = { feedUrl: 'https://updates.corp.example', channel: 'stable' };
+const UPDATE_CONFIG = { schema: UPDATE_CONFIG_SCHEMA, ...UPDATE_SECTION };
+/** The packaged enterprise configuration file with the update section the build writes. */
+const enterpriseConfigFile = (update = UPDATE_SECTION) =>
+  JSON.stringify({ schema: ENTERPRISE_CONFIG_SCHEMA, config: { desktop: { update } } });
 
 function readyUpdate(action, { currentVersion = '0.2.0', target = '0.3.0', force = false, open, apply } = {}) {
   const available = { version: target, force };
@@ -55,7 +60,7 @@ test('unusable Coremail files do not stop the desktop workspace, update discover
       const markerPath = join(root, '用户 配置', 'first-run.json');
       const pkg = employeePackage(join(root, '员工 制品'), {
         extraFiles: {
-          [UPDATE_CONFIG_FILE]: JSON.stringify(UPDATE_CONFIG),
+          [ENTERPRISE_CONFIG_FILE]: enterpriseConfigFile(),
           'components/coremail/manifest.json': '{"schema":"heluo-coremail-component/1"}\n',
           [payload]: original,
         },
@@ -161,7 +166,8 @@ test('Coremail integrity starts once after loading the workspace and gates runti
   });
   let outcome;
   void fx.shell.outcome.then((result) => { outcome = result; });
-  await tick();
+  // Package verification is asynchronous: wait for the workspace view rather than for a tick.
+  await until(() => (fx.views[0]?.webContents.loads.length ?? 0) > 0, 'the workspace view load');
   assert.deepEqual(fx.views[0].webContents.loads, [LAUNCH]);
   assert.equal(attempts.length, 0);
   fx.windows[0].hide();
@@ -573,7 +579,7 @@ test('a changed, declared desktop update config is rejected without blocking an 
   const root = temp(t);
   const markerPath = join(root, 'userData', 'first-run.json');
   const pkg = employeePackage(join(root, 'assets'), {
-    extraFiles: { [UPDATE_CONFIG_FILE]: JSON.stringify(UPDATE_CONFIG) },
+    extraFiles: { [ENTERPRISE_CONFIG_FILE]: enterpriseConfigFile() },
   });
   const updates = [];
   const resolveUpdater = async (directory) => {
@@ -585,7 +591,7 @@ test('a changed, declared desktop update config is rejected without blocking an 
   assert.equal((await first.shell.outcome).started, true);
   assert.deepEqual(updates, [UPDATE_CONFIG]);
 
-  writeFileSync(join(pkg.directory, UPDATE_CONFIG_FILE), JSON.stringify({ ...UPDATE_CONFIG, channel: 'changed' }));
+  writeFileSync(join(pkg.directory, ENTERPRISE_CONFIG_FILE), enterpriseConfigFile({ ...UPDATE_SECTION, channel: 'changed' }));
   const restarted = world(t, options);
   assert.equal((await restarted.shell.outcome).started, true);
   assert.deepEqual(updates, [UPDATE_CONFIG]);

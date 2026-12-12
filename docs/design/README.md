@@ -49,7 +49,7 @@
 
 [小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)（CORP-DSH-DESIGN-030）贯通桌面和本机 Web 入口、企业身份与模型启用、异常续接和首项任务验收。
 
-[Coremail 完整套件随包交付与自动激活设计](coremail-bundled-activation.md)（CORP-DSH-DESIGN-032）定义企业制品随包交付、受控制品锁与后台静默激活接缝；[Coremail 与企业 IAM 登录融合体验设计](coremail-iam-login-fusion.md)（CORP-DSH-DESIGN-033）在此基础上明确 `zy-mail` 自身本地会话维护与保活不变项，定义桌面壳内嵌受控模态窗承载首登与会话失效修复登录、一步拉起及完成后自动关闭与恢复，均按 [issue #565](https://github.com/hrygo/heluo-forge/issues/565) 跟踪。
+[Coremail 完整套件随包交付与自动激活设计](coremail-bundled-activation.md)（CORP-DSH-DESIGN-034）定义企业制品随包交付、受控制品锁与后台静默激活接缝；[Coremail 与企业 IAM 登录融合体验设计](coremail-iam-login-fusion.md)（CORP-DSH-DESIGN-033）在此基础上明确 `zy-mail` 自身本地会话维护与保活不变项，定义桌面壳内嵌受控模态窗承载首登与会话失效修复登录、一步拉起及完成后自动关闭与恢复，均按 [issue #565](https://github.com/hrygo/heluo-forge/issues/565) 跟踪。
 
 [IAM 机密客户端认证设计](iam-confidential-isolated.md)覆盖 Host 受信来源、终端密钥预置和授权隔离；[机密认证契约](../contracts/iam-client-auth-isolated.md)定义配置与接口，[官方宿主集成方案](../architecture/public-enterprise-bundle.md#6-iam个人-key-与升级)定义私版配置边界。目标企业部署使用机密认证，实际登记、计划续期与目标终端安装仍须分别验收。
 

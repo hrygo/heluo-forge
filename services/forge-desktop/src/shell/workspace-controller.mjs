@@ -356,7 +356,7 @@ export function createWorkspaceController({ electron, options, context, log, now
           candidates: assetsCandidates, markerPath, profile, profileDir: environment.resolvedProfileDir(),
           credentialStoreUsesDefaults: verified?.credentialStoreUsesDefaults, scriptExec: options.scriptExec, signal,
           // Reuse the boot's verification instead of hashing the package again.
-          locateAssets: ({ candidates }) => verifiedAssets.verify({ candidates }),
+          locateAssets: ({ candidates, deferCoremail }) => verifiedAssets.verify({ candidates, deferCoremail }),
         });
         if (discarded === false) record('覆盖安装的 IAM 交付文件已保留。请管理员核查当前凭据及交付绑定。');
         return verified;

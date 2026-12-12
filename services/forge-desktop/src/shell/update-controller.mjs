@@ -58,7 +58,7 @@ export function createUpdateController({ electron, options, context, log, now, r
         const needsUpdater = context.update.updater === null && typeof options.resolveUpdater === 'function';
         if (context.ui.iamDisplayName === null || context.ui.allowedHttpOrigin === null || needsUpdater) {
           try {
-            const assets = await verifiedAssets.verify();
+            const assets = await verifiedAssets.verify({ deferCoremail: true });
             const { iamDisplayName, allowedHttpOrigin } = verifiedAssets.settings(assets);
             bridge.setIamDisplayName(iamDisplayName);
             bridge.allowHttpOrigin(allowedHttpOrigin);

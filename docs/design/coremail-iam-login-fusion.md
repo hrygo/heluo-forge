@@ -22,7 +22,7 @@
 
 > 2026-12-09 真机只读核验确认了目标企业邮箱系统的登录形态、Cookie 与本地存储特征及设备信任机制；原始核验记录与真实主机名保留在受控记录，本文仅保留脱敏后的架构约束。
 >
-> 关联文档：[Coremail 完整套件随包交付与自动激活设计](coremail-bundled-activation.md)（CORP-DSH-DESIGN-032）、[小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)（CORP-DSH-DESIGN-030）、[IAM 机密客户端认证设计](iam-confidential-isolated.md)、[桌面壳设计](services/desktop-shell.md)、[Forge 工作项](https://github.com/hrygo/heluo-forge/issues/565)。
+> 关联文档：[Coremail 完整套件随包交付与自动激活设计](coremail-bundled-activation.md)（CORP-DSH-DESIGN-034）、[小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)（CORP-DSH-DESIGN-030）、[IAM 机密客户端认证设计](iam-confidential-isolated.md)、[桌面壳设计](services/desktop-shell.md)、[Forge 工作项](https://github.com/hrygo/heluo-forge/issues/565)。
 
 ## 1. 背景、已核验约束与不变项
 

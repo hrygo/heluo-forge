@@ -81,7 +81,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     const repair = Promise.resolve().then(async () => {
       const env = freshEnv ? ((await environment.refreshEnv()) ?? await environment.ensureEnv()) : await environment.ensureEnv();
       const profileDir = environment.resolvedProfileDir();
-      const assets = await verifiedAssets.verify({ candidates: [candidate.directory], fresh: notify });
+      const assets = await verifiedAssets.verify({ candidates: [candidate.directory], fresh: notify, deferCoremail: true });
       if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
         fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
       }
@@ -116,7 +116,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     if (context.lifecycle.quitting) return false;
     bridge.updateStatusStep(1);
     if (!requiresFirstRun()) return true;
-    const assets = await verifiedAssets.verify();
+    const assets = await verifiedAssets.verify({ deferCoremail: true });
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(verifiedAssets.settings(assets).allowedHttpOrigin);
     bridge.updateStatusStep(2);

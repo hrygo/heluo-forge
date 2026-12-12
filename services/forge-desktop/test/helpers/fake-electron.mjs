@@ -15,7 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { EMPLOYEE_PACKAGE_SCHEMA } from '../../src/first-run.mjs';
-import { UPDATE_CONFIG_FILE } from '../../src/updater.mjs';
+import { ENTERPRISE_CONFIG_FILE } from '../../src/enterprise-config-file.mjs';
 // `shell.mjs` loads the sign-in when it is first asked for. Existing cases start from it
 // already loaded, so that a click opens its window within a turn; an ask that finds it
 // missing is covered by the cases that hold its loading back.
@@ -78,7 +78,7 @@ export function employeePackage(directory, { version = '1.2.3', cli = false, cli
     schema: EMPLOYEE_PACKAGE_SCHEMA,
     version,
     packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${version}-corp.1`, file: TARBALL, sha256: sha256Of('tarball bytes') }],
-    configKeys: Object.hasOwn(extraFiles, UPDATE_CONFIG_FILE) ? ['iam.clientId', 'desktopUpdate'] : ['iam.clientId'],
+    configKeys: Object.hasOwn(extraFiles, ENTERPRISE_CONFIG_FILE) ? ['iam.clientId', 'desktopUpdate'] : ['iam.clientId'],
     clientSecretEmbedded: true,
     ...(launcher === null ? {} : { cli: launcher }),
   }, null, 2)}\n`);
