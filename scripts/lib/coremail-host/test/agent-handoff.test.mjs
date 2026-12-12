@@ -463,3 +463,76 @@ test('T-20 & mail-panel-bridge: manual copy box fallback and edge-deduped sync +
 
   bridge.dispose();
 });
+
+test("review fixes: safe-integer emailId, post-clipboard revoke check, inFlight lock race, and bridge sync retry", async () => {
+  const mod = loadClientModule();
+  const posted = [];
+  const iframeWindow = { postMessage: (msg, origin) => posted.push({ msg, origin }) };
+  let active = true;
+  let resolveClipboard;
+  const controller = mod.__createAgentHandoffController({
+    getIframeWindow: () => iframeWindow,
+    getTargetOrigin: () => ORIGIN,
+    isActive: () => active,
+    layout: { selectPanel: () => {} },
+    sidebarRight: { mounted: { getSnapshot: () => null, subscribe: () => () => {} } },
+    conversation: { input: {} },
+    writeClipboard: () => new Promise((r) => { resolveClipboard = r; }),
+    scheduleTimer: (fn, ms) => setTimeout(fn, Math.min(ms, 10)),
+  });
+
+  // [38] Non-safe-integer emailId is ignored, attachmentId number is kept
+  controller.handleMessage({
+    origin: ORIGIN,
+    source: iframeWindow,
+    data: {
+      protocol: "heluo-dsh-mail/v1",
+      type: "handoffToAgent",
+      requestId: "req-meta",
+      sourceKind: "email",
+      prompt: "test",
+      meta: { emailId: 1.5, attachmentId: 7 },
+    },
+  });
+  assert.equal(controller.getLastMailContext(), null);
+
+  // [35] & [34]: Revoke while clipboard write is pending, then immediately start a new handoff
+  await new Promise((r) => setTimeout(r, 40));
+  active = false;
+  controller.revoke();
+  active = true;
+  // Start a second handoff before first writeClipboard resolves
+  controller.handleMessage({
+    origin: ORIGIN,
+    source: iframeWindow,
+    data: {
+      protocol: "heluo-dsh-mail/v1",
+      type: "handoffToAgent",
+      requestId: "req-2",
+      sourceKind: "email",
+      prompt: "second",
+    },
+  });
+  assert.equal(controller.isInFlight(), true);
+  // Resolving stale clipboard must NOT clear inFlight of req-2 or show toast
+  resolveClipboard();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(controller.isInFlight(), true);
+  controller.dispose();
+
+  // [37] pushSync does not cache lastSidebarCollapsed when postToIframe returns false
+  const bridgePosted = [];
+  let mounted = false;
+  const bridge = createMailPanelBridge({
+    getIframeWindow: () => (mounted ? { postMessage: (m, o) => bridgePosted.push({ m, o }) } : null),
+    getTargetOrigin: () => ORIGIN,
+    isActive: () => true,
+    doc: { querySelector: () => ({ getAttribute: () => "collapsed" }) },
+  });
+  assert.equal(bridge.pushSync({ force: false }), false);
+  mounted = true;
+  assert.equal(bridge.pushSync({ force: false }), true);
+  assert.equal(bridgePosted.length, 1);
+  assert.equal(bridgePosted[0].m.hostSidebarCollapsed, true);
+  bridge.dispose();
+});
