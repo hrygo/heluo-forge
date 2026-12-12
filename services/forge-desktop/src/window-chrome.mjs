@@ -327,3 +327,65 @@ export function chromeInjectionScript({ platform, fullscreen = false, maximized 
     workspaceThemeSyncScript(),
   ].join('\n');
 }
+
+/**
+ * Script injected into the standalone Coremail desktop WebContentsView (`?embed=desktop`)
+ * so macOS traffic-light clearance (`78px` windowed / `0px` fullscreen) and Windows
+ * Window Controls Overlay (`geometrychange` guarded by `wco?.visible && rect.width > 0`,
+ * fallback `140px`, capped `240px`, `0px` when fullscreen/inactive) stay synchronized
+ * with `--embed-top-clearance: 0px`.
+ *
+ * @param {{platform?: string, fullscreen?: boolean}} [options]
+ * @returns {string | null}
+ */
+export function standaloneChromeInjectionScript({ platform, fullscreen = false } = {}) {
+  if (platform !== 'darwin' && platform !== 'win32') return null;
+  const isFullscreen = Boolean(fullscreen);
+  if (platform === 'darwin') {
+    return [
+      '(() => {',
+      '  const root = document.documentElement;',
+      '  if (!root) return;',
+      "  root.dataset.platform = 'darwin';",
+      "  root.style.setProperty('--embed-top-clearance', '0px');",
+      "  root.style.setProperty('--desktop-caption-right-clearance', '0px');",
+      `  root.style.setProperty('--desktop-traffic-light-left-clearance', '${isFullscreen ? 0 : 78}px');`,
+      '})();',
+    ].join('\n');
+  }
+  return [
+    '(() => {',
+    '  const root = document.documentElement;',
+    '  if (!root) return;',
+    "  root.dataset.platform = 'win32';",
+    "  root.style.setProperty('--embed-top-clearance', '0px');",
+    "  root.style.setProperty('--desktop-traffic-light-left-clearance', '0px');",
+    `  const isFullscreen = ${isFullscreen};`,
+    '  const applyCaptionClearance = () => {',
+    '    if (isFullscreen) {',
+    "      root.style.setProperty('--desktop-caption-right-clearance', '0px');",
+    '      return;',
+    '    }',
+    '    const wco = navigator?.windowControlsOverlay;',
+    '    if (wco && typeof wco.getTitlebarAreaRect === "function") {',
+    '      if (wco.visible) {',
+    '        const rect = wco.getTitlebarAreaRect();',
+    '        if (rect && rect.width > 0) {',
+    '          const right = Math.max(0, Math.min(240, Math.round(window.innerWidth - rect.right)));',
+    "          root.style.setProperty('--desktop-caption-right-clearance', `${right}px`);",
+    '          return;',
+    '        }',
+    '      }',
+    "      root.style.setProperty('--desktop-caption-right-clearance', '0px');",
+    '      return;',
+    '    }',
+    "    root.style.setProperty('--desktop-caption-right-clearance', '140px');",
+    '  };',
+    '  applyCaptionClearance();',
+    '  if (!window.__heluoWcoObserved && navigator?.windowControlsOverlay?.addEventListener) {',
+    '    window.__heluoWcoObserved = true;',
+    "    navigator.windowControlsOverlay.addEventListener('geometrychange', applyCaptionClearance);",
+    '  }',
+    '})();',
+  ].join('\n');
+}
