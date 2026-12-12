@@ -612,3 +612,78 @@ test('CLI exits non-zero on failure and zero on success', async () => {
     rmSync(bad, { recursive: true, force: true });
   }
 });
+
+
+// 零 DSH 共享内核：不适用 @heluo/forge-* 与 engines.dsh 规则，
+// 但必须反向证明零 DSH、零原生 keychain，且保留 README/test/files 结构。
+function sharedCorePackage(root, manifest = {}, readme = '# @heluo/iam-core\n\n状态：可用\n') {
+  write(
+    root,
+    'packages/iam-core/package.json',
+    `${JSON.stringify(
+      {
+        name: '@heluo/iam-core',
+        version: '0.1.0',
+        private: true,
+        type: 'module',
+        files: ['src'],
+        scripts: { test: 'node --test' },
+        ...manifest,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  write(root, 'packages/iam-core/README.md', readme);
+  write(root, 'packages/iam-core/src/index.mjs', 'export {};\n');
+}
+
+test('zero-DSH shared core package is accepted', () => {
+  const root = fixture();
+  try {
+    sharedCorePackage(root);
+    const { errors } = checkRepo(root);
+    assert.deepEqual(errors.filter((error) => error.includes('iam-core')), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('shared core declaring engines.dsh is rejected', () => {
+  const root = fixture();
+  try {
+    sharedCorePackage(root, { engines: { dsh: '>=1.0.0 <2' } });
+    const { errors } = checkRepo(root);
+    assert.ok(
+      errors.some((error) => error.includes('iam-core') && error.includes('must not declare engines.dsh')),
+      errors.join('\n'),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('shared core depending on the DSH kernel or keychain is rejected', () => {
+  const root = fixture();
+  try {
+    sharedCorePackage(root, { dependencies: { '@deepseek-ai/dsh': '^1.0.0', keytar: '^7.9.0' } });
+    const { errors } = checkRepo(root);
+    assert.ok(errors.some((error) => error.includes('must not depend on @deepseek-ai/dsh')), errors.join('\n'));
+    assert.ok(errors.some((error) => error.includes('must not depend on keytar')), errors.join('\n'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('shared core without README is rejected', () => {
+  const root = fixture();
+  try {
+    sharedCorePackage(root);
+    rmSync(join(root, 'packages/iam-core/README.md'));
+    const { errors } = checkRepo(root);
+    assert.ok(errors.some((error) => error.includes('packages/iam-core has no README.md')), errors.join('\n'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
