@@ -215,6 +215,10 @@ export function createPowerMonitor({
     isSuspended: () => suspended,
     retrySseRecovery: () => {
       if (!disposed && !suspended) {
+        if (sseTimer !== null) {
+          clearTimer(sseTimer);
+          sseTimer = null;
+        }
         sseEpoch += 1;
         scheduleSseRecovery(0, 0);
       }

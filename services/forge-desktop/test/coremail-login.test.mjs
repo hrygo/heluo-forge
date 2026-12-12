@@ -66,6 +66,7 @@ function makeElectronMock({ probeScriptHandler, cookies = [] } = {}) {
       this.opts = opts;
       this._destroyed = false;
       this._focused = false;
+      this.bounds = null;
       this.webContents = new MockWebContents();
       this.contentView = {
         children: [],
@@ -74,6 +75,7 @@ function makeElectronMock({ probeScriptHandler, cookies = [] } = {}) {
       windows.push(this);
     }
     isDestroyed() { return this._destroyed; }
+    getContentSize() { return [this.opts.width, this.opts.height]; }
     isMinimized() { return false; }
     restore() {}
     focus() { this._focused = true; }
@@ -89,6 +91,7 @@ function makeElectronMock({ probeScriptHandler, cookies = [] } = {}) {
       this.opts = opts;
       this.webContents = new MockWebContents();
     }
+    setBounds(b) { this.bounds = b; }
   }
 
   return {
@@ -245,4 +248,45 @@ test('silent mode times out cleanly with AUTH_TIMEOUT', async () => {
   });
   assert.deepEqual(outcome, { ok: false, code: 'AUTH_TIMEOUT' });
   assert.equal(windows[0].isDestroyed(), true);
+});
+
+test("interactive does not coalesce onto silent, sets WebContentsView bounds on resize, and allows about:blank subframes", async () => {
+  const { electron, windows } = makeElectronMock({
+    probeScriptHandler: () => ({
+      href: "https://mail.corp.example/coremail/index.jsp",
+      smsVisible: false,
+      mailReady: false,
+      loginFormVisible: false,
+      authEntries: [],
+    }),
+  });
+  const login = createDesktopCoremailLogin(electron, { probeIntervalMs: 500, silentTimeoutMs: 5_000 });
+  const pSilent = login.runSilent({
+    coremailUrl: "https://mail.corp.example/coremail/",
+    accountHash: "aabbccdd1122",
+  });
+  const pInteractive = login.runInteractive({
+    coremailUrl: "https://mail.corp.example/coremail/",
+    accountHash: "aabbccdd1122",
+  });
+
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(windows.length, 2);
+  const view = windows[1].contentView.children[0];
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 520, height: 660 });
+  windows[1].opts.width = 640;
+  windows[1].opts.height = 720;
+  windows[1].emit("resize");
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 640, height: 720 });
+
+  let prevented = false;
+  view.webContents.emit("will-frame-navigate", { isMainFrame: false, url: "about:blank", preventDefault: () => { prevented = true; } }, "about:blank");
+  assert.equal(prevented, false);
+  view.webContents.emit("will-frame-navigate", { isMainFrame: false, url: "https://evil.example/", preventDefault: () => { prevented = true; } }, "https://evil.example/");
+  assert.equal(prevented, true);
+
+  login.cancelAll();
+  const [r1, r2] = await Promise.all([pSilent, pInteractive]);
+  assert.equal(r1.code, "AUTH_CANCELLED");
+  assert.equal(r2.code, "AUTH_CANCELLED");
 });
