@@ -40,16 +40,23 @@ export function createAssetVerifier({
 } = {}) {
   let cached = null;
 
-  /** The verified package, from this boot's single verification when it is the same one. */
-  async function verify({ candidates: requested = candidates, fresh = false } = {}) {
+  /**
+   * The verified package, from this boot's single verification when it is the same one.
+   *
+   * `deferCoremail` verifies the core package and the structure of the digest list
+   * while leaving the `components/coremail/` payload to the Coremail preparation
+   * step (issue #565). A deferred answer is not a full one, so it is cached apart:
+   * a later whole-package ask verifies the files again.
+   */
+  async function verify({ candidates: requested = candidates, fresh = false, deferCoremail = false } = {}) {
     const identified = await identifyAssets({ candidates: requested });
     if (identified === null) fail('ASSETS_NOT_FOUND', 'no employee package was found');
-    const key = keyOf(identified.directory, identified.manifestDigest);
+    const key = `${keyOf(identified.directory, identified.manifestDigest)}\0${deferCoremail ? 'deferred' : 'whole'}`;
     if (!fresh && cached?.key === key) return cached.promise;
     const startedAt = performance.now();
     const entry = { key, promise: null, settings: null };
     entry.promise = Promise.resolve()
-      .then(() => locateAssets({ candidates: [identified.directory], platform }))
+      .then(() => locateAssets({ candidates: [identified.directory], platform, deferCoremail }))
       .then(
         (assets) => {
           onVerified(startedAt);
@@ -72,8 +79,10 @@ export function createAssetVerifier({
    * first run's read of the same file do not parse it twice.
    */
   function settings(assets) {
-    const key = keyOf(assets.directory, assets.manifestDigest);
-    if (cached?.key === key) {
+    // The settings do not depend on the verification scope: a deferred answer of
+    // the same package can serve them as well as a whole one.
+    const probe = `${keyOf(assets.directory, assets.manifestDigest)}\0`;
+    if (cached !== null && cached.key.startsWith(probe)) {
       cached.settings ??= Object.freeze({
         iamDisplayName: readDesktopPresentation(assets.directory).iamDisplayName,
         allowedHttpOrigin: readDesktopIamPolicy(assets.directory).allowedHttpOrigin,

@@ -197,6 +197,9 @@ export function entryProblems(main, cli, layout) {
   // The embedded runtime is loaded from inside the archive; both readers look for it there.
   if (!/dshEntry: join\(resources, \.\.\.APP_ARCHIVE_PARTS, \.\.\.DSH_ENTRY_PARTS\)/u.test(cli)) problems.push('the embedded runtime entry must be looked for inside the archive');
   if (!/const DSH_ENTRY = join\(process\.resourcesPath, \.\.\.APP_ARCHIVE_PARTS, \.\.\.DSH_ENTRY_PARTS\);/u.test(main)) problems.push('main.mjs must look for the embedded runtime entry inside the archive');
+  if (!/preflightCoremail: \(\{ signal \}\) => runCoremailRuntimePreflight\(\{ nodeEntry: RUNTIME_NODE, signal \}\)/u.test(main)) {
+    problems.push('Coremail preflight must use the bundled Node and the shell cancellation signal');
+  }
   // The entries' paths are the layout's, never spelled out here.
   if (!/\{ APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts \} from '\.\/layout\.mjs'/u.test(main)) {
     problems.push('main.mjs must read the resource paths from layout.mjs');
@@ -249,6 +252,7 @@ test('入口契约反向：绕过壳的入口、内联路径、入口内引用 e
     [main.replace('{ APP_ARCHIVE_PARTS, ASSETS_DIR,', '{ ASSETS_DIR,'), cli, layout, /must read the resource paths from layout\.mjs/],
     [main, cli, layout.replace('export const APP_ARCHIVE_PARTS', 'export const ARCHIVE_PARTS'), /must export APP_ARCHIVE_PARTS/],
     [main.replace('join(process.resourcesPath, ...APP_ARCHIVE_PARTS, ...DSH_ENTRY_PARTS)', "join(process.resourcesPath, 'app.asar', ...DSH_ENTRY_PARTS)"), cli, layout, /not be inlined/],
+    [main.replace('runCoremailRuntimePreflight({ nodeEntry: RUNTIME_NODE, signal })', 'runCoremailRuntimePreflight({ nodeEntry: process.execPath })'), cli, layout, /Coremail preflight must use/],
     [main, cli.replace('install = installPhysicalPaths, load = loadEntry', 'load = loadEntry'), layout, /must install the physical path layer/],
     [
       main,

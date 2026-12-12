@@ -166,6 +166,8 @@ const keysOf = (predicate) => Object.freeze(DECLARED_RELEASE_KEYS.filter(predica
 /** IAM keys the employee build reads from the environment: every field key plus the client secret. */
 export const RELEASE_CONFIG_KEYS = keysOf(({ module, field, refField, ci }) => module === 'IAM' && (field !== undefined || refField !== undefined) && ci);
 
+export const DESKTOP_UPDATE_CONFIG_FILE = 'desktop-update.json';
+
 /**
  * Desktop shell update feed keys (not part of the IAM plugin patch layer).
  *

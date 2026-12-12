@@ -36,7 +36,7 @@ import { readBundleEntries } from './bundle-archive.mjs';
 import { createBundleManifest, serializeBundleManifest, serializeSha256Sums } from './bundle-manifest.mjs';
 import { writeBundleTarball } from './bundle-write.mjs';
 import { parsePatchBlocks } from './patch-layer-blocks.mjs';
-import { assertOutsideDirectory, atomicWrite, parseDigest, safeRelativePath, scanReleaseFiles, scanText, sha256, stableJson } from './release-support.mjs';
+import { assertOutsideDirectory, atomicWrite, parseDigest, safeRelativePath, scanReleaseFiles, scanText, sha256, SHA256, stableJson } from './release-support.mjs';
 
 export const PRIVATE_SCHEMA = 'heluo-private-release/1';
 export const PRIVATE_METADATA_FILE = 'heluo-private-release.json';
@@ -58,6 +58,17 @@ export const RELEASE_SUPPORT_FILES = Object.freeze([
 ]);
 export { NACOS_ENV_MAP, NACOS_RUNTIME_FILE } from './nacos-release.mjs';
 
+const COREMAIL_ROW = { id: 'heluo-coremail', name: '@heluo/forge-enterprise-bundle' };
+const COREMAIL_ENTRY = './src/coremail-entry.mjs';
+const COREMAIL_MODULE = './src/coremail.mjs';
+const COREMAIL_MODULE_FILES = {
+  'coremail-trust.mjs': './coremail-trust.mjs',
+  'src/coremail.mjs': './coremail-host/coremail.mjs',
+  'src/coremail-installation.mjs': './coremail-host/coremail-installation.mjs',
+  'src/coremail-client.js': './coremail-host/client.js',
+  'src/coremail-archive.mjs': './bundle-archive.mjs',
+};
+
 export class PrivateBundleError extends Error {
   constructor(code, message, details = undefined) {
     super(message);
@@ -74,6 +85,20 @@ const fail = (code, message, details) => {
 const fieldMapOf = (declarations) => Object.freeze(Object.fromEntries(
   Object.entries(declarations).filter(([, entry]) => entry.field !== undefined).map(([key, entry]) => [key, entry.field]),
 ));
+/** The redacted, verified Coremail inputs shared by confirmation and the private artifact. */
+export function coremailReleaseOf(input) {
+  if (input === undefined) return undefined;
+  const { releaseLockSha256, target, closureSha256, enterpriseProfileSha256,
+    enterpriseProfileContentSha256, recipientPolicySha256 } = input ?? {};
+  if (![releaseLockSha256, closureSha256, enterpriseProfileSha256, enterpriseProfileContentSha256, recipientPolicySha256]
+    .every((digest) => typeof digest === 'string' && SHA256.test(digest))
+    || target === 'windows-arm64'
+    || !(SUPPORTED_PLATFORMS.includes(target) || target === 'windows-arm64-employee-web')) {
+    fail('COREMAIL_BUILD_INVALID', 'Coremail confirmation requires the verified release lock, target, closure, profile and recipient policy');
+  }
+  return { releaseLockSha256, target, closureSha256, enterpriseProfileSha256,
+    enterpriseProfileContentSha256, recipientPolicySha256 };
+}
 
 /**
  * Enterprise `.env` keys -> IAM patch config keys, derived from the release
@@ -669,14 +694,21 @@ export function declaredPatchEntriesOf(entries, root = membersOf(entries).root) 
   return declaredPatchPaths(root).map(path => entries.find(entry => entry.path === path));
 }
 
+function insertBlockRows({ lines }, block) {
+  if (/^\s*- insert:\s*(?:#.*)?$/u.test(lines[block.start])) {
+    return parsePatchBlocks(lines.slice(block.start + 1, block.end).join('\n'));
+  }
+}
+
 export function skillsPatchEntry(entries) {
   const matches = [];
   for (const entry of declaredPatchEntriesOf(entries)) {
     const text = entry.content.toString('utf8');
     const parsed = parsePatchBlocks(text);
     for (const block of parsed.blocks) {
-      const insertion = /^\s*- insert:\s*(?:#.*)?$/u.test(parsed.lines[block.start]);
-      const rows = insertion ? parsePatchBlocks(parsed.lines.slice(block.start + 1, block.end).join('\n')) : { lines: parsed.lines, blocks: [block] };
+      const inserted = insertBlockRows(parsed, block);
+      const insertion = inserted !== undefined;
+      const rows = inserted ?? { lines: parsed.lines, blocks: [block] };
       const visit = (level, row) => {
         const direct = level.lines.slice(row.start, row.end).filter(line => new RegExp(`^ {${row.indent + 2}}\\S`, 'u').test(line));
         if (row.id === 'heluo-skills-manager') {
@@ -727,6 +759,11 @@ export function assertNeutralPatch(input, { required = ['heluo-iam'] } = {}) {
   const seen = new Set();
   const ownerOfId = new Map();
   for (const [index, text] of texts.entries()) {
+    const parsed = parsePatchBlocks(text);
+    const isCoremail = (row) => row.id === COREMAIL_ROW.id || row.name === `${COREMAIL_ROW.name}/coremail`;
+    if (parsed.blocks.some((block) => isCoremail(block) || insertBlockRows(parsed, block)?.blocks.some(isCoremail))) {
+      problems.push(`public bundle cannot declare the "${COREMAIL_ROW.id}" activation row`);
+    }
     const ids = insertedIds(text);
     for (const id of ids) {
       // 同一行出现在两层时归属不明：注入只会落在第一处，另一处留空 config 反而可能覆盖回去。
@@ -876,13 +913,14 @@ export const IAM_CONFIG_CARRIERS = Object.freeze(['patch', 'unified-file']);
  *
  * @param {{entries: Array<{path: string, content: Buffer, mode: string}>, version: string,
  *   config: ReturnType<typeof buildConfig>, baseSha256: string, requireVersionChange?: boolean,
- *   iamConfigCarrier?: 'patch' | 'unified-file'}} input
+ *   iamConfigCarrier?: 'patch' | 'unified-file', coremail?: ReturnType<typeof coremailReleaseOf>}} input
  */
-export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true, iamConfigCarrier = 'patch' }) {
+export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true, iamConfigCarrier = 'patch', coremail }) {
   requireValidatedConfig(config);
   if (!IAM_CONFIG_CARRIERS.includes(iamConfigCarrier)) {
     fail('CONFIG_INVALID', `unknown IAM configuration carrier "${String(iamConfigCarrier)}"`);
   }
+  const coremailRelease = coremailReleaseOf(coremail);
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
     fail('VERSION_INVALID', 'private version must be a semver string with an explicit bump');
   }
@@ -900,6 +938,14 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   const patchTexts = patchEntries.map((entry) => entry.content.toString('utf8'));
   const neutral = assertNeutralPatch(patchTexts, { required: requiredRowsForEntry(root.name) });
   if (neutral.length > 0) fail('PUBLIC_TARBALL_INVALID', `public tarball is not configuration-neutral: ${neutral.join('; ')}`);
+  if (root.exports?.['./coremail'] !== undefined
+      || entries.some(({ path }) => path === COREMAIL_ENTRY.slice(2) || Object.hasOwn(COREMAIL_MODULE_FILES, path))) {
+    fail('PUBLIC_TARBALL_INVALID', 'public tarball already ships private Coremail modules');
+  }
+  if (coremailRelease && (!entries.some(({ path }) => path === 'src/managed-activation.mjs')
+      || root.name !== '@heluo/forge-enterprise-bundle' || root.exports?.['./client'] !== undefined || root.dsh?.client !== undefined)) {
+    fail('PUBLIC_TARBALL_INVALID', 'the Coremail module requires the Forge enterprise bundle');
+  }
 
   // With the file as the carrier the row carries no value at all: the tarball keeps
   // the public, configuration-neutral patch layer and only says where to read.
@@ -943,6 +989,14 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   // layer that carries the IAM row.
   const patch = injectedPatches.get(iamOwner.path);
   const manifest = { ...root, version };
+  if (coremailRelease) {
+    // DSH discovers the browser bundle from an active package-root Loader entry.
+    manifest.main = COREMAIL_ENTRY;
+    manifest.exports = { ...root.exports, '.': COREMAIL_ENTRY, './coremail': COREMAIL_MODULE, './client': './src/coremail-client.js' };
+    if (Array.isArray(root.files)) manifest.files = [...root.files, 'coremail-trust.mjs'];
+    manifest.dsh = { ...root.dsh, client: { platform: 'web', immediately: true,
+      inject: ['modules', 'uiSession', 'slots', 'locale'], external: ['react'] } };
+  }
   // The manifest is generated after the version bump, so its member map must
   // match the rewritten package.json rather than the public base version.
   const releaseMembers = { ...members, [root.name]: version };
@@ -952,6 +1006,7 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     base: { version: root.version, tarballSha256: baseSha256 },
     tool: { name: TOOL_NAME, version: TOOL_VERSION },
     config: { keys: config.keys, secretEmbedded: nacosRelease.secretEmbedded || config.secret !== undefined, clientSecretEmbedded: config.secret !== undefined, embeddedSecrets: nacosRelease.embeddedSecrets },
+    ...(coremailRelease ? { coremail: coremailRelease } : {}),
   };
 
   const replaced = new Map([
@@ -959,6 +1014,21 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     ...[...rewrittenLayers].map(([path, text]) => [path, Buffer.from(text, 'utf8')]),
     [PRIVATE_METADATA_FILE, Buffer.from(stableJson(metadata), 'utf8')],
   ]);
+  if (coremailRelease) {
+    replaced.set(COREMAIL_ENTRY.slice(2), Buffer.from(`import { apply as mountEnterpriseBase } from './index.mjs';
+import * as coremail from './coremail.mjs';
+
+export * from './index.mjs';
+
+export function apply(ctx) {
+  mountEnterpriseBase(ctx);
+  ctx.plugin({ ...coremail, inject: ['forgeEnterpriseBase', ...coremail.inject] });
+}
+`));
+    for (const [path, source] of Object.entries(COREMAIL_MODULE_FILES)) {
+      replaced.set(path, readFileSync(new URL(source, import.meta.url)));
+    }
+  }
   const changed = [...replaced.keys()].sort();
   const files = entries.map((entry) => {
     const body = replaced.get(entry.path) ?? entry.content;
@@ -998,7 +1068,7 @@ function assertArtifactClosure(bytes, { code, label }) {
  * @param {{publicPath: string, expectedSha256: string, configPath?: string,
  *   config?: ReturnType<typeof buildConfig>, version: string,
  *   output: string, repoRoot?: string, requireVersionChange?: boolean,
- *   iamConfigCarrier?: 'patch' | 'unified-file'}} input
+ *   iamConfigCarrier?: 'patch' | 'unified-file', coremail?: ReturnType<typeof coremailReleaseOf>}} input
  */
 export function makePrivateBundle(input) {
   // 校验器可注入：默认就是交付链信任的独立验证器，测试用它证明「成功必须经过校验」。
@@ -1039,6 +1109,7 @@ export function makePrivateBundle(input) {
     baseSha256: expected,
     requireVersionChange: input.requireVersionChange ?? true,
     iamConfigCarrier: input.iamConfigCarrier ?? 'patch',
+    coremail: input.coremail,
   });
   const scan = scanReleaseFiles(built.files.map((file) => ({ path: file.path, body: file.body })), { publicOnly: false });
   if (scan.length > 0) fail('ARTIFACT_SENSITIVE', `private artifact failed the sensitive scan:\n- ${scan.join('\n- ')}`);
@@ -1063,6 +1134,7 @@ export function makePrivateBundle(input) {
     base: built.metadata.base,
     tool: built.metadata.tool,
     config: built.metadata.config,
+    ...(built.metadata.coremail ? { coremail: built.metadata.coremail } : {}),
     changed: built.changed,
     tarball: { name: tarName, sha256: digest, bytes: built.tar.length },
     manifestSha256: sha256(Buffer.from(manifestText, 'utf8')),
@@ -1103,6 +1175,7 @@ export function makePrivateBundle(input) {
     configKeys: built.metadata.config.keys,
     secretEmbedded: built.metadata.config.secretEmbedded,
     clientSecretEmbedded: built.metadata.config.clientSecretEmbedded,
+    ...(built.metadata.coremail ? { coremail: built.metadata.coremail } : {}),
     manifest: join(output, 'bundle-manifest.json'),
     release: join(output, 'private-release.json'),
     verified: true,
@@ -1110,12 +1183,14 @@ export function makePrivateBundle(input) {
 }
 
 /** Plan digest binds confirmation to the actual inputs without exposing values. */
-export function planDigest({ publicSha256, version, config, platforms }) {
+export function planDigest({ publicSha256, version, config, platforms, coremail }) {
+  const coremailRelease = coremailReleaseOf(coremail);
   const canonical = JSON.stringify({
     publicSha256,
     version,
     config,
     platforms: [...platforms].sort(),
+    ...(coremailRelease ? { coremail: coremailRelease } : {}),
   });
   return sha256(Buffer.from(canonical, 'utf8'));
 }
