@@ -92,7 +92,7 @@ const COREMAIL_DOWNLOAD_PATTERNS = [
 export function isAllowedCoremailDownload(target, { trustedOrigin } = {}) {
   const url = parseWebTarget(target);
   if (url === null) return false;
-  if (typeof trustedOrigin === 'string' && trustedOrigin !== '' && url.origin !== trustedOrigin) {
+  if (typeof trustedOrigin !== 'string' || trustedOrigin === '' || url.origin !== trustedOrigin) {
     return false;
   }
   return COREMAIL_DOWNLOAD_PATTERNS.some((pattern) => pattern.test(url.pathname));

@@ -152,7 +152,8 @@ export function createDesktopCoremailLogin(electron, options = {}) {
     }
 
     const safeHash = sanitizeAccountHash(accountHash, accountHint);
-    const existing = inFlightByAccount.get(safeHash);
+    const flightKey = `${safeHash}:${mode}`;
+    const existing = inFlightByAccount.get(flightKey);
     if (existing) {
       if (mode === 'interactive' && existing.mode === 'interactive' && existing.window && !existing.window.isDestroyed?.()) {
         if (existing.window.isMinimized?.()) existing.window.restore?.();
@@ -182,13 +183,13 @@ export function createDesktopCoremailLogin(electron, options = {}) {
       sessionKeyPresent,
       signal,
     }).finally(() => {
-      if (inFlightByAccount.get(safeHash) === attempt) {
-        inFlightByAccount.delete(safeHash);
+      if (inFlightByAccount.get(flightKey) === attempt) {
+        inFlightByAccount.delete(flightKey);
       }
       activeAttempts.delete(attempt);
     });
 
-    inFlightByAccount.set(safeHash, attempt);
+    inFlightByAccount.set(flightKey, attempt);
     activeAttempts.add(attempt);
     return attempt.promise;
   }
@@ -319,6 +320,13 @@ export function createDesktopCoremailLogin(electron, options = {}) {
         },
       });
       window.contentView.addChildView(view);
+      const layoutView = () => {
+        if (!window || window.isDestroyed?.()) return;
+        const [width = 520, height = 660] = window.getContentSize?.() ?? [];
+        view.setBounds?.({ x: 0, y: 0, width, height });
+      };
+      window.on?.("resize", layoutView);
+      layoutView();
       webContents = view.webContents;
     } else {
       webContents = window.webContents;
@@ -328,6 +336,7 @@ export function createDesktopCoremailLogin(electron, options = {}) {
 
     for (const eventName of ['will-frame-navigate', 'will-redirect']) {
       webContents.on?.(eventName, (event, nextUrl) => {
+        if (event?.isMainFrame === false && (nextUrl ?? event?.url) === 'about:blank') return;
         const parsed = parseWebTarget(nextUrl ?? event?.url);
         if (parsed !== null && parsed.origin === expectedOrigin) return;
         event?.preventDefault?.();

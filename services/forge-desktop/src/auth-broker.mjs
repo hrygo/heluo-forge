@@ -164,7 +164,7 @@ export function createAuthBroker({
 
   async function start() {
     if (server !== null) return getConnectionInfo();
-    server = createServerFn((req, res) => {
+    const candidateServer = createServerFn((req, res) => {
       void handleRequest(req, res).catch((err) => {
         log?.warn?.('auth-broker.request-error', { code: err?.code ?? null });
         if (!res.headersSent) {
@@ -181,9 +181,9 @@ export function createAuthBroker({
         // Ignore missing stale socket.
       }
       await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(socketPath, () => {
-          server.removeListener('error', reject);
+        candidateServer.once('error', reject);
+        candidateServer.listen(socketPath, () => {
+          candidateServer.removeListener('error', reject);
           resolve();
         });
       });
@@ -192,6 +192,7 @@ export function createAuthBroker({
       } catch {
         // Ignore on platforms where chmod on sockets is unsupported.
       }
+      server = candidateServer;
       boundTransport = 'uds';
       boundAddress = socketPath;
       return getConnectionInfo();
@@ -200,26 +201,28 @@ export function createAuthBroker({
     if (requestedTransport === 'named-pipe' && pipeName) {
       const fullPipe = pipeName.startsWith('\\\\.\\pipe\\') ? pipeName : `\\\\.\\pipe\\${pipeName}`;
       await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(fullPipe, () => {
-          server.removeListener('error', reject);
+        candidateServer.once('error', reject);
+        candidateServer.listen(fullPipe, () => {
+          candidateServer.removeListener('error', reject);
           resolve();
         });
       });
+      server = candidateServer;
       boundTransport = 'named-pipe';
       boundAddress = fullPipe;
       return getConnectionInfo();
     }
 
     await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', () => {
-        server.removeListener('error', reject);
+      candidateServer.once('error', reject);
+      candidateServer.listen(0, '127.0.0.1', () => {
+        candidateServer.removeListener('error', reject);
         resolve();
       });
     });
+    server = candidateServer;
     boundTransport = 'loopback-http';
-    boundAddress = server.address();
+    boundAddress = candidateServer.address();
     return getConnectionInfo();
   }
 
