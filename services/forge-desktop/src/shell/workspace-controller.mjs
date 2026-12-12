@@ -420,8 +420,12 @@ export function createWorkspaceController({ electron, options, context, log, now
         if (activeConcurrencyController === concurrencyController) activeConcurrencyController = null;
       }
       if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
-      if (verdict?.status === 'cancelled' || verdict?.status === 'blocked') {
-        return { started: false, code: verdict.code ?? 'CONCURRENCY_BLOCKED' };
+      if (verdict?.status === 'cancelled' || verdict?.status === 'blocked' || verdict?.status === 'conflict') {
+        return {
+          started: false,
+          code: verdict.code ?? (verdict.status === 'conflict' ? 'CONCURRENCY_CONFLICT' : 'CONCURRENCY_BLOCKED'),
+          ...(verdict.existing ? { existing: verdict.existing } : {}),
+        };
       }
     }
     await reclaimLeaseOrphan();
