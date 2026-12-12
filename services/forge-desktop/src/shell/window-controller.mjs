@@ -365,23 +365,24 @@ export function createWindowController({ electron, options, context, log, now, r
       bridge.revealUpdateNotice();
     });
     workspace.on('will-frame-navigate', (event) => {
+      if (isDesktopIamTarget(event.url)) {
+        event.preventDefault();
+        const origin = context.ui.trustedOrigin;
+        if (context.lifecycle.quitting || context.update.updateFeedback?.phase === 'installing' || context.update.updateStopPending
+            || context.ui.onStatusPage || origin === null
+            || event.url !== `${origin}${DESKTOP_IAM_SIGN_IN_PATH}` || event.isMainFrame !== true
+            || !event.frame || event.frame !== workspace.mainFrame || event.initiator !== event.frame
+            || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
+        iamLogin.open({ owner: window, workspace, origin, displayName: context.ui.iamDisplayName ?? undefined });
+        return;
+      }
       if (event.isMainFrame === false) {
         const targetUrl = event.url;
         if (!isAllowedSubframeNavigation(targetUrl, { origin: context.ui.trustedOrigin })) {
           event.preventDefault();
           log.warn('navigation.subframe-blocked', { origin: originOf(targetUrl) });
         }
-        return;
       }
-      if (!isDesktopIamTarget(event.url)) return;
-      event.preventDefault();
-      const origin = context.ui.trustedOrigin;
-      if (context.lifecycle.quitting || context.update.updateFeedback?.phase === 'installing' || context.update.updateStopPending
-          || context.ui.onStatusPage || origin === null
-          || event.url !== `${origin}${DESKTOP_IAM_SIGN_IN_PATH}` || event.isMainFrame !== true
-          || !event.frame || event.frame !== workspace.mainFrame || event.initiator !== event.frame
-          || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
-      iamLogin.open({ owner: window, workspace, origin, displayName: context.ui.iamDisplayName ?? undefined });
     });
     workspace.on('destroyed', () => {
       void iamLogin.cancel();
