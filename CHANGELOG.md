@@ -33,6 +33,7 @@
 ### Fixed
 
 - 修复 CI 环境下 git 启动竞态条件与 IAM 日志轮转偶发失败问题（#897）。
+- `@heluo/forge-plugin-devops` 补齐告警框内边距度量常量，生成 CSS 不再出现 `undefinedpx`（#749）。
 
 ## [0.2.7] - 2026-12-10
 

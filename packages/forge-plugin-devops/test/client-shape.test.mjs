@@ -321,6 +321,14 @@ test('浏览器分支：有 document 时样式 effect 返回 disposer，不抛 I
     else globalThis.document = previousDocument;
   }
   assert.equal(created.length, 1, '首挂载必须真的挂上一个样式 tag');
+  // issue #749：样式文本来自 METRICS 模板插值，未定义的度量键会生成 `undefinedpx`
+  // 之类非法声明并被浏览器整条丢弃（告警框内边距坍缩）。守卫：真实生成的 CSS
+  // 不得出现 undefined/NaN，且告警类规则必须带正常 padding。
+  const cssText = created[0].textContent;
+  assert.equal(cssText.includes('undefined'), false, '生成 CSS 不得出现 undefined（METRICS 键缺失）');
+  assert.equal(cssText.includes('NaN'), false, '生成 CSS 不得出现 NaN');
+  assert.match(cssText, /\.fdv-unavailable\{[^}]*padding:\d+(?:\.\d+)?px \d+(?:\.\d+)?px/u, '不可用告警必须有正常内边距');
+  assert.match(cssText, /\.fdv-cred-alert\{[^}]*padding:\d+(?:\.\d+)?px \d+(?:\.\d+)?px/u, '凭据告警必须有正常内边距');
   const styles = applied.effects.find((effect) => effect.label === 'forge-devops: styles');
   assert.ok(styles, '样式 effect 必须注册');
   assert.equal(typeof styles.dispose, 'function', 'effect 返回值必须是 disposer（宿主靠它卸载）');
