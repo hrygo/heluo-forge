@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { windowBounds } from './iam-window-size.mjs';
 import { isLegacyIamAuthorization, isLoopbackLiteral, parseWebTarget, permissionAllowed } from './navigation.mjs';
+import { rendererGoneCode } from './renderer-health.mjs';
 import { DARK_BACKGROUND, LIGHT_BACKGROUND, themeBackgroundColor } from './window-chrome.mjs';
 
 const TITLE = '企业账号登录';
@@ -557,7 +558,10 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       contents.on('will-frame-navigate', guardNavigation);
       contents.on('will-redirect', guardNavigation);
       contents.on('render-process-gone', (_event, details) => {
-        const goneCode = details?.reason ? `RENDERER_${details.reason}` : 'RENDERER_GONE';
+        // A clean exit is a process swap (an IdP redirect can do that), not a
+        // failed sign-in: the replacement renderer carries on loading.
+        if (details?.reason === 'clean-exit') return;
+        const goneCode = rendererGoneCode(details?.reason);
         finish('failed', `企业认证页面异常退出（${goneCode}），请重试。`, {
           stage: 'page-load',
           code: goneCode,

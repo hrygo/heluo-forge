@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>小原 Work</title>
 <style>
   :root {
@@ -98,6 +99,8 @@
   @media (prefers-reduced-motion: reduce) {
     #update-fill { transition: none; }
     #update-progress[indeterminate] #update-fill { animation: none; width: 100%; opacity: 0.45; }
+    .shimmer-bar { animation: none; }
+    .progress-step, .more summary::before, .btn { transition: none; }
   }
   /* One line whatever it says, so that a report never moves the page it arrives in. */
   #update-progress-detail {
@@ -430,6 +433,11 @@
           ? '请把诊断信息发给管理员。管理员修好后，再点「重试」。'
           : retrySummary,
       }],
+      ['reload-workspace', {
+        label: '重新加载工作台',
+        title: '工作台页面意外中断',
+        summary: '重新加载不会中断正在运行的任务；如果再次中断，请把诊断信息发给管理员。',
+      }],
       ['retry-update', {
         label: '重试下载更新',
         summary: query.get('updateNeedsPackage') === '1' ? '安装包需要重新下载。' : '请检查网络连接后重试下载更新。',
@@ -510,7 +518,8 @@
       retryBtn.hidden = false;
       const targetHash = action === 'apply-update'
         ? (updatePrimary === 'exit' ? '#heluo-exit-update' : '#heluo-apply-update')
-        : (action === 'reset-setup' ? '#heluo-reset-retry' : '#heluo-retry');
+        : (action === 'reset-setup' ? '#heluo-reset-retry'
+          : action === 'reload-workspace' ? '#heluo-reload-workspace' : '#heluo-retry');
       retryBtn.addEventListener('click', () => triggerShellSignal(targetHash));
     }
     const reopenUpdate = query.get('updateReopen') === '1';

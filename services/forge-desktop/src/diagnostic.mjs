@@ -172,6 +172,24 @@ export function failureRecord({ at, code, message, service }) {
 }
 
 /**
+ * A renderer that ended while the app was running. This is not a start that
+ * failed: the page was already in use, so the entry says what Electron saw end
+ * it, and names the workspace by its origin only — a page address can carry the
+ * launch token.
+ *
+ * @param {{at: Date, code: string, reason?: string|null, exitCode?: number, origin?: string|null}} input
+ */
+export function rendererCrashRecord({ at, code, reason, exitCode, origin }) {
+  return [
+    `=== ${stamp(at)} 工作台页面异常中断 ===`,
+    `错误码：${code}`,
+    `原因：${oneLine(reason ?? 'unknown')}`,
+    ...(Number.isInteger(exitCode) ? [`退出码：${exitCode}`] : []),
+    ...(typeof origin === 'string' && origin !== '' ? [`工作台地址：${origin}`] : []),
+  ].join('\n');
+}
+
+/**
  * What a conflict on the shell's fixed port turned out to be, for the log: the
  * kind of occupant and what the shell did about it. The command line of any
  * third-party process is never part of it — only the kind and the process id.

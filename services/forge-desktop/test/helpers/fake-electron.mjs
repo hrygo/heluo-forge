@@ -98,7 +98,7 @@ export function employeePackage(directory, { version = '1.2.3', cli = false, cli
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, foreground = true, iamFetch } = {}) {
+function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
@@ -110,7 +110,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   const externals = [];
   const opened = [];
   const ipc = {};
-  let answers = [];
+  let answers = [...dialogAnswers];
 
   /** What the shell uses of a page's web contents: what it loads, what it is told, and what it asks for. */
   class Page extends EventEmitter {
@@ -149,6 +149,11 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     close() {
       this.destroyed = true;
       this.emit('destroyed');
+    }
+    forcefullyCrashRenderer() {
+      this.forcedCrashes ??= 0;
+      this.forcedCrashes += 1;
+      this.emit('render-process-gone', {}, { reason: 'killed', exitCode: null });
     }
     setWindowOpenHandler(handler) {
       this.open = handler;
@@ -417,6 +422,8 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
         messages.push(args.at(-1));
         // No display, or a dialog that fails: what the shell must survive.
         if (dialogFails) throw new Error('showMessageBox failed');
+        // A test can hold a dialog open while the page changes underneath it.
+        if (dialogGate !== undefined) await dialogGate;
         return { response: answers.length === 0 ? 1 : answers.shift() };
       },
     },
@@ -555,8 +562,12 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime } = {}) {
-  const fx = fakeElectron(electron);
+export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer } = {}) {
+  const fx = fakeElectron({
+    ...electron,
+    ...(answers === undefined ? {} : { answers }),
+    ...(dialogGate === undefined ? {} : { dialogGate }),
+  });
   const root = temp(t);
   const shellLog = log ?? recordingLog();
   // `assets` reuses a package that already exists (typically one a first run consumed).
@@ -632,6 +643,15 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
     ...(powerNow === undefined ? {} : { powerNow }),
     ...(allowedHttpOrigin === undefined ? {} : { allowedHttpOrigin }),
     ...(locateEnterpriseAssetsAsync === undefined ? {} : { locateEnterpriseAssetsAsync }),
+    ...(rendererMaxAutoReloads === undefined ? {} : { rendererMaxAutoReloads }),
+    ...(rendererWindowMs === undefined ? {} : { rendererWindowMs }),
+    ...(rendererBackoffMs === undefined ? {} : { rendererBackoffMs }),
+    ...(rendererUnresponsiveGraceMs === undefined ? {} : { rendererUnresponsiveGraceMs }),
+    ...(rendererStatusReloadDelayMs === undefined ? {} : { rendererStatusReloadDelayMs }),
+    ...(rendererNow === undefined ? {} : { rendererNow }),
+    ...(rendererForcedCrashWaitMs === undefined ? {} : { rendererForcedCrashWaitMs }),
+    ...(setTimer === undefined ? {} : { setTimer }),
+    ...(clearTimer === undefined ? {} : { clearTimer }),
   });
   return { ...fx, root, pkg, processes, installs, exec, shell, entries: shellLog.entries };
 }
