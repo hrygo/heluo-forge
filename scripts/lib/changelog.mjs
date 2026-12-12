@@ -53,7 +53,7 @@ export function isRealIsoDate(value) {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-/** Compare two SemVer strings: returns >0 if left > right, <0 if left < right, 0 if equal. */
+/** Compare two SemVer strings per SemVer 2.0.0 §11: returns >0 if left > right, <0 if left < right, 0 if equal. */
 export function compareSemver(left, right) {
   const a = SEMVER_CORE.exec(left);
   const b = SEMVER_CORE.exec(right);
@@ -67,7 +67,23 @@ export function compareSemver(left, right) {
   if (preA === undefined && preB === undefined) return 0;
   if (preA === undefined) return 1;
   if (preB === undefined) return -1;
-  return preA < preB ? -1 : preA > preB ? 1 : 0;
+  const partsA = preA.split('.');
+  const partsB = preB.split('.');
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i += 1) {
+    if (i >= partsA.length) return -1;
+    if (i >= partsB.length) return 1;
+    const idA = partsA[i];
+    const idB = partsB[i];
+    if (idA === idB) continue;
+    const numA = /^\d+$/u.test(idA);
+    const numB = /^\d+$/u.test(idB);
+    if (numA && numB) return Number(idA) < Number(idB) ? -1 : 1;
+    if (numA) return -1;
+    if (numB) return 1;
+    return idA < idB ? -1 : 1;
+  }
+  return 0;
 }
 
 /** Strip trailing reference-link definitions from a section's body lines. */
@@ -79,17 +95,29 @@ function trimLinkFooter(lines) {
   return result;
 }
 
+function updateFenceState(line, activeFence) {
+  const match = /^\s*(`{3,}|~{3,})/u.exec(line);
+  if (!match) return { toggled: false, fence: activeFence };
+  const marker = match[1];
+  if (activeFence === null) return { toggled: true, fence: { char: marker[0], length: marker.length } };
+  if (marker[0] === activeFence.char && marker.length >= activeFence.length && /^\s*$/u.test(line.slice(match[0].length))) {
+    return { toggled: true, fence: null };
+  }
+  return { toggled: false, fence: activeFence };
+}
+
 function parseCategories(bodyLines) {
   const categories = [];
   let current = null;
-  let inFence = false;
+  let fence = null;
   for (const line of bodyLines) {
-    if (/^\s*```/u.test(line)) {
-      inFence = !inFence;
+    const next = updateFenceState(line, fence);
+    fence = next.fence;
+    if (next.toggled) {
       if (current) current.lines.push(line);
       continue;
     }
-    if (!inFence) {
+    if (fence === null) {
       const heading = /^###\s+(.+?)\s*$/u.exec(line);
       if (heading) {
         current = { name: heading[1], lines: [] };
@@ -105,23 +133,23 @@ function parseCategories(bodyLines) {
   }));
 }
 
-/** Return the first paragraph before the first category heading, outside fenced code blocks. */
-function parseSectionSummary(bodyLines) {
-  let inFence = false;
+/** Return the intro paragraphs before the first category heading, outside fenced code blocks. */
+function parseSectionIntro(bodyLines) {
+  let fence = null;
   let beforeCategories = null;
   for (let index = 0; index < bodyLines.length; index += 1) {
     const line = bodyLines[index];
-    if (/^\s*```/u.test(line)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (!inFence && /^###\s+/u.test(line)) {
+    const next = updateFenceState(line, fence);
+    fence = next.fence;
+    if (next.toggled) continue;
+    if (fence === null && /^###\s+/u.test(line)) {
       beforeCategories = bodyLines.slice(0, index).join('\n').trim();
       break;
     }
   }
   const intro = beforeCategories ?? bodyLines.join('\n').trim();
-  return intro.split(/\n\s*\n/u)[0]?.trim() ?? '';
+  const paragraphs = intro === '' ? [] : intro.split(/\n\s*\n/u).map((p) => p.trim()).filter(Boolean);
+  return { summary: paragraphs[0] ?? '', extraParagraphs: paragraphs.slice(1) };
 }
 
 /**
@@ -134,14 +162,12 @@ export function parseChangelog(text) {
   const h1Lines = [];
   const sections = [];
 
-  let inFence = false;
+  let fence = null;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    if (/^\s*```/u.test(line)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
+    const next = updateFenceState(line, fence);
+    fence = next.fence;
+    if (next.toggled || fence !== null) continue;
     if (/^#\s+/u.test(line)) {
       h1Lines.push({ line: index + 1, text: line });
     } else if (/^##\s+/u.test(line)) {
@@ -168,11 +194,13 @@ export function parseChangelog(text) {
     const heading = sections[i].heading;
 
     if (UNRELEASED_HEADING.test(heading)) {
+      const { summary, extraParagraphs } = parseSectionIntro(bodyLines);
       unreleased = {
         line: sections[i].line,
         heading,
         body,
-        summary: parseSectionSummary(bodyLines),
+        summary,
+        extraParagraphs,
         categories: parseCategories(bodyLines),
       };
       continue;
@@ -180,6 +208,7 @@ export function parseChangelog(text) {
 
     const versionMatch = VERSION_HEADING.exec(heading);
     if (versionMatch) {
+      const { summary, extraParagraphs } = parseSectionIntro(bodyLines);
       versions.push({
         line: sections[i].line,
         heading,
@@ -187,7 +216,8 @@ export function parseChangelog(text) {
         date: versionMatch[2],
         yanked: Boolean(versionMatch[3]),
         body,
-        summary: parseSectionSummary(bodyLines),
+        summary,
+        extraParagraphs,
         categories: parseCategories(bodyLines),
       });
       continue;
@@ -263,7 +293,7 @@ export function validateChangelog(text, { requireVersion = true } = {}) {
       errors.push(`CHANGELOG.md:${entry.line}: version [${entry.version}] has an empty body`);
     }
 
-    validateSectionSummary(entry.summary, `[${entry.version}]`, entry.line, errors);
+    validateSectionSummary(entry, `[${entry.version}]`, entry.line, errors);
     validateCategories(entry.categories, `[${entry.version}]`, entry.line, errors);
     if (entry.categories.length === 0) {
       errors.push(
@@ -281,7 +311,7 @@ export function validateChangelog(text, { requireVersion = true } = {}) {
 
   if (parsed.unreleased !== null) {
     if (parsed.unreleased.body !== '') {
-      validateSectionSummary(parsed.unreleased.summary, '[Unreleased]', parsed.unreleased.line, errors);
+      validateSectionSummary(parsed.unreleased, '[Unreleased]', parsed.unreleased.line, errors);
     }
     validateCategories(parsed.unreleased.categories, '[Unreleased]', parsed.unreleased.line, errors);
     const unreleasedLink = parsed.links.get('Unreleased');
@@ -301,20 +331,20 @@ export function validateChangelog(text, { requireVersion = true } = {}) {
   return { ok: errors.length === 0, errors, parsed };
 }
 
-function validateSectionSummary(summary, label, sectionLine, errors) {
+function validateSectionSummary(section, label, sectionLine, errors) {
+  const { summary, extraParagraphs = [] } = section;
   if (summary === '') {
     errors.push(`CHANGELOG.md:${sectionLine}: ${label} must start with a user-facing value summary paragraph`);
     return;
   }
 
-  const paragraphs = summary.split(/\n\s*\n/u).filter((paragraph) => paragraph.trim() !== '');
-  if (paragraphs.length !== 1) {
-    errors.push(`CHANGELOG.md:${sectionLine}: ${label} summary must be exactly one paragraph`);
-  }
   if (/^(?:#{1,6}\s|>|```|~~~|[-*+]\s|\d+[.)]\s)/mu.test(summary)) {
     errors.push(
       `CHANGELOG.md:${sectionLine}: ${label} summary must be plain prose, not a heading, quote, code block, or list`,
     );
+  }
+  if (extraParagraphs.some((paragraph) => !/^>/u.test(paragraph))) {
+    errors.push(`CHANGELOG.md:${sectionLine}: ${label} summary must be exactly one paragraph`);
   }
   const visibleLength = summary.replace(/[\s`*_[\]()>#-]/gu, '').length;
   if (visibleLength < 12) {

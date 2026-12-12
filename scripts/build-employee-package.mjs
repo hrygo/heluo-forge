@@ -910,6 +910,25 @@ export function buildEmployeePackage(input) {
   }
 }
 
+export function employeePackageSummary(result) {
+  return {
+    tag: result.tag,
+    version: result.version,
+    source: result.source,
+    host: result.host,
+    output: result.output,
+    archive: result.archive,
+    archiveSha256: result.archiveSha256,
+    packages: result.packages,
+    companions: result.companions,
+    cli: result.cli,
+    configKeys: result.configKeys,
+    clientSecretEmbedded: result.clientSecretEmbedded,
+    secretEmbedded: result.secretEmbedded,
+    deliveredSecrets: result.deliveredSecrets,
+  };
+}
+
 function main() {
   const options = parseArguments(process.argv.slice(2));
   const result = buildEmployeePackage({
@@ -929,21 +948,7 @@ function main() {
     // Operator-facing notice on stderr: with --json, stdout stays pure JSON.
     process.stderr.write('未提供伴随包来源，产物不含伴随包\n');
   }
-  const summary = {
-    tag: result.tag,
-    version: result.version,
-    source: result.source,
-    output: result.output,
-    archive: result.archive,
-    archiveSha256: result.archiveSha256,
-    packages: result.packages,
-    companions: result.companions,
-    cli: result.cli,
-    configKeys: result.configKeys,
-    clientSecretEmbedded: result.clientSecretEmbedded,
-    secretEmbedded: result.secretEmbedded,
-    deliveredSecrets: result.deliveredSecrets,
-  };
+  const summary = employeePackageSummary(result);
   if (options.json) {
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
   } else {

@@ -9,6 +9,7 @@ import {
   ChangelogError,
   KEEP_A_CHANGELOG_URL,
   SEMVER_URL,
+  compareSemver,
   parseChangelog,
   validateChangelog,
   extractReleaseNotes,
@@ -201,3 +202,28 @@ test('repository CHANGELOG.md passes strict validation', () => {
   const result = validateChangelog(content);
   assert.equal(result.ok, true, result.errors.join('\n'));
 });
+
+test('compareSemver orders numeric and alphanumeric pre-release identifiers per SemVer 2.0.0', () => {
+  assert.ok(compareSemver('1.0.0-rc.10', '1.0.0-rc.2') > 0);
+  assert.ok(compareSemver('1.0.0-1', '1.0.0-alpha') < 0);
+  assert.ok(compareSemver('1.0.0-alpha.1', '1.0.0-alpha') > 0);
+  assert.ok(compareSemver('1.0.0', '1.0.0-rc.1') > 0);
+});
+
+test('validateChangelog rejects extra non-blockquote intro paragraphs and ignores tilde code fences', () => {
+  const multiParagraph = SAMPLE_CHANGELOG.replace(
+    'Users can install the engineering suite with its companion workflow and keep desktop behavior aligned with their system theme.',
+    'Users can install the engineering suite with its companion workflow and keep desktop behavior aligned with their system theme.\n\nSecond unheaded paragraph that should not be ignored.',
+  );
+  const multiResult = validateChangelog(multiParagraph);
+  assert.equal(multiResult.ok, false);
+  assert.ok(multiResult.errors.some((error) => error.includes('summary must be exactly one paragraph')));
+
+  const withTildeFence = SAMPLE_CHANGELOG.replace(
+    '- Auto-install companion plugin with engineering suite (#857).',
+    '- Auto-install companion plugin with engineering suite (#857).\n\n~~~markdown\n### NotACategory\n## [9.9.9] - 2026-12-31\n~~~',
+  );
+  const tildeResult = validateChangelog(withTildeFence);
+  assert.equal(tildeResult.ok, true, tildeResult.errors.join('\n'));
+});
+

@@ -70,7 +70,7 @@ function fakeDraft({ restricted = false, secretEmbedded, engineering = true, sit
   };
   const replaceContents = (name, body) => {
     const asset = find(name);
-    const bytes = Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+    const bytes = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
     contents.set(asset.id, bytes);
     asset.size = bytes.length;
     asset.digest = `sha256:${sha256(bytes)}`;
@@ -396,3 +396,40 @@ test('final direct read fails when a required release asset changes during recei
   const reordered = fakeDraft();
   assert.equal((await changeAsLastReceiptIsRead(reordered, ({ release }) => release.assets.reverse())).assetCount, 15);
 });
+
+test('release manifest companions must match the employee manifest companions', async () => {
+  const companion = { name: 'dsh-plugin-teamflow', version: '1.2.3', required: false, bytes: 9, sha256: sha256('companion') };
+  const fixture = fakeDraft();
+  const archive = writeZip([{
+    path: 'heluo-forge-employee-assets/employee-manifest.json',
+    content: JSON.stringify({
+      schema: 'heluo-employee-package/1', tag: TAG, version: TAG.slice(1),
+      source: { commit: COMMIT }, host: { dshVersion: '0.2.2-rc.5' }, clientSecretEmbedded: false,
+      packages: fixture.find(EMPLOYEE) && [
+        { role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: '1.2.3-corp.1', file: `enterprise-plugin/${ENTERPRISE}`, sha256: fixture.find(ENTERPRISE).digest.slice(7) },
+        { role: 'engineering', name: '@heluo/forge-engineering-bundle', version: '1.2.3', file: `engineering-plugin/${ENGINEERING}`, sha256: fixture.find(ENGINEERING).digest.slice(7) },
+      ],
+      companions: [companion],
+      configKeys: [],
+    }),
+  }]);
+  const employee = fixture.replaceContents(EMPLOYEE, archive);
+  fixture.input.sourceReceipt = { releaseId: fixture.release.id, sourceAssetId: employee.id, archiveSha256: sha256(archive) };
+  for (const name of DESKTOP) {
+    fixture.updateReceipt(`${name}.receipt.json`, (receipt) => ({ ...receipt, employeeSource: fixture.input.sourceReceipt }));
+  }
+  fixture.updateReceipt(SITE_RECEIPT, (receipt) => ({ ...receipt, employeeSource: fixture.input.sourceReceipt }));
+  fixture.updateReceipt(RELEASE_MANIFEST_FILE, (manifest) => ({
+    ...manifest,
+    employeeArchive: { name: EMPLOYEE, bytes: archive.length, sha256: sha256(archive) },
+    companions: [companion],
+  }));
+  assert.equal((await fixture.run()).siteResult, 'success');
+
+  fixture.updateReceipt(RELEASE_MANIFEST_FILE, (manifest) => ({
+    ...manifest,
+    companions: [{ ...companion, sha256: sha256('tampered companion') }],
+  }));
+  await assert.rejects(fixture.run(), { code: 'RELEASE_MANIFEST_MISMATCH' });
+});
+
