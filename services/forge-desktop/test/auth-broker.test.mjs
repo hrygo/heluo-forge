@@ -273,7 +273,7 @@ test('importSessionToBackend sends x-coremail-session-import-token to /api/auth/
   const result = await importSessionToBackend({
     origin,
     sessionImportToken: 'import-secret-123',
-    payload: { sid: 'SID_1', cookieString: 'Coremail.sid=SID_1' },
+    payload: { sid: 'SID_1', cookieString: 'Coremail.sid=SID_1', extractedAccount: ALICE_EMAIL },
     fetchFn: fakeFetch,
   });
 
@@ -282,6 +282,17 @@ test('importSessionToBackend sends x-coremail-session-import-token to /api/auth/
   assert.equal(captured.length, 1);
   assert.equal(captured[0].url, `${origin}/api/auth/session-import`);
   assert.equal(captured[0].init.headers['x-coremail-session-import-token'], 'import-secret-123');
+  assert.equal(JSON.parse(captured[0].init.body).verifiedAccount, ALICE_EMAIL);
+});
+
+test('createAuthBroker rejects unknown transport values fail-closed', () => {
+  assert.throws(
+    () => createAuthBroker({
+      transport: 'websocket',
+      coremailLogin: { async open() { return { ok: false }; } },
+    }),
+    (err) => err instanceof TypeError && err.code === 'INVALID_AUTH_BROKER_TRANSPORT',
+  );
 });
 
 test("createAuthBroker leaves server unset when listen fails so start() can retry", async () => {
