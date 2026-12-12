@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-CONTRACT-021 |
 | 文档名称 | 研发套件 CLI 工具链契约 |
-| 版本 | V1.1.0 |
+| 版本 | V1.2.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-07 |
+| 最后更新 | 2026-12-10 |
 | 门禁 | 安装器单测与 `pnpm check`；三平台实机待联调 |
 
 > 编制依据：依据[研发套件设计](../design/plugins/forge-engineering.md)、[DOP CLI 规格](dop-cli-spec.md)、[Gitee CLI 规格](gh-cli-spec.md)与员工包安装器现有安装流程编制。三个 CLI 的包内原生程序布局、真实 registry 认证与三平台实机安装待联调核验。
@@ -40,15 +40,16 @@
 
 - 安装/更新 `@heluo/forge-engineering-bundle`（含已有安装的每次重跑）时执行；
 - 仅当目标 profile 不是 Electron 独占的 `desktop`；`web`、`heluo-desktop` 与普通自管 profile 均适用；
-- `--dry-run`、`--preserve-engineering-state`、`--preserve-native-engineering` 不执行安装，只在结论里给出将执行的命令或“复用”结论。
+- `--dry-run` 不执行安装，只在结论里给出将执行的命令或“复用”结论；
+- `--preserve-engineering-state` 下安装器不接管 profile：保留同版原生安装（`preserved-native`）或保留已卸载状态（`preserved-uninstalled`）时都不安装、不更新工具链，也不改写 `.heluo-cli-toolchain.json`。
 
 ### 2.2 决策顺序
 
 安装器逐工具按下列顺序判断，命中即停止：
 
 1. **显式环境变量**：`forge-devops` 的 `FORGE_DEVOPS_DOP_BIN` 指向可启动入口时直接复用；
-2. **PATH**：按 PATH 顺序查找 `iam`、`dop`、`gh`，Windows 接受 `.exe`/`.cmd`/`.ps1`/`.bat`，并把 `.cmd`/`.ps1` 壳解析到包内原生程序；
-3. **profile 安装**：仅当上述两处都没有该工具的可用入口时，才在目标 profile 安装对应包。
+2. **PATH**：按 PATH 顺序查找 `iam`、`dop`、`gh`，Windows 接受 `.exe`/`.cmd`/`.ps1`/`.bat`（候选顺序 `.exe` 先于 `.cmd`），并把 `.cmd`/`.ps1` 壳解析到包内原生程序；入口还必须通过 §2.3 的身份校验才算命中；
+3. **profile 安装**：仅当上述两处都没有该工具的入口时，才在目标 profile 安装对应包；PATH 上有同名但身份未确认的入口时不另装，按 §2.3 告警并记 `degraded`。
 
 因此同一工具不会既装进 profile、又出现在 PATH。工具链安装只针对“缺失集合”，命令形如：
 
@@ -68,21 +69,34 @@ dsh plugin --profile <profile> add \
 
 ### 2.3 已有 PATH 入口的复用与更新
 
-- 入口可启动：直接复用，不装 profile；
-- 入口属于 npm 全局安装的 `@cli-tools/<tool>` 且版本落后：先查 `npm view <pkg> version`，再执行 `npm install -g <pkg>@latest` 原地更新；更新失败保留原入口并告警，不制造第二份；
-- 入口不能启动（壳解析失败、缺原生程序）：不再另装，按 `degraded` 告警并请用户修复或移除该入口；
-- 上一版安装器装进 profile、本次 PATH 已能提供的副本：以 `.heluo-cli-toolchain.json` 中 `source="profile"` 为凭据，执行 `dsh plugin remove` 删除，确保只剩一处。
+PATH 上的同名文件不天然等于企业 CLI。安装器按以下证据逐项确认归属，命中一条即可：
+
+- `realpath(entry)` 落在 `node_modules/@cli-tools/<tool>/` 包目录内，记 `identity="verified"`、`evidence="package-dir"`；
+- 包装脚本引用 `@cli-tools/<tool>`，记 `evidence="wrapper"`；
+- `--version` 输出带企业标记 `iam-cli`、`dop-cli`、`gitee-cli` 或包名，记 `evidence="version"`。
+
+处置：
+
+- 身份确认、`--version` 可启动、能解析出版本且不低于 §2.5 的已取证版本：直接复用，不装 profile；
+- 身份确认且属于 npm 全局安装的 `@cli-tools/<tool>`、版本落后：先查 `npm view <pkg> version`，再执行 `npm install -g <pkg>@latest` 原地更新；更新失败保留原入口并告警，不制造第二份；
+- 身份确认但属于非 npm 全局入口且版本落后：只告警请用户手动升级，不自动改写该入口；
+- 身份未确认（如 PATH 上的 GitHub CLI `gh`）：不按就绪复用，也不另装 profile 副本（避免两份并存），以 `degraded` 告警并请用户移除/替换该入口或设置显式路径；
+- 入口不能启动（壳解析失败、缺原生程序）：同样不再另装，按 `degraded` 告警并请用户修复或移除该入口；
+- 上一版安装器装进 profile、本次 PATH 已能提供就绪入口的副本：以 `.heluo-cli-toolchain.json` 中 `source="profile"` 为凭据，执行 `dsh plugin remove` 删除，确保只剩一处；移除失败记 `degraded`，不得报告 `installed`。
 
 ### 2.4 平台
 
-Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinstall` 放入包内（如 `node_modules/@cli-tools/dop/bin/dop.exe`）；npm/pnpm 在 `node_modules/.bin` 留下的 `.cmd`/`.ps1` 壳不可直接以 `shell:false` 启动，运行期必须解析到包内原生程序。
+Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinstall` 放入包内（如 `node_modules/@cli-tools/dop/bin/dop.exe`）；npm/pnpm 在 `node_modules/.bin` 留下的 `.cmd`/`.ps1` 壳不可直接以 `shell:false` 启动，运行期必须解析到包内原生程序。安装器的 PATH 候选与运行期的 profile 候选都按 `.exe`、`.cmd`、`.ps1`/`.bat`、无后缀的顺序查找，优先选中可直接启动的原生程序。
 
 ### 2.5 核验
 
 对最终选中的入口逐包读取版本，并以 `--version` 探测（超时 10 秒、`shell:false`、不传令牌）：
 
-- 探测成功：记 `probe.ok=true` 与首行输出；
-- 入口是 Windows 包装脚本（`.cmd`/`.ps1`/`.bat`）或找不到：记 `entry=null`、`probe.ok=false`，不把壳当可用入口。
+- 探测成功：记 `probe.ok=true`、退出码与首行输出；
+- 身份证据按 §2.3 记为 `identity`/`evidence`，确认不了归属时记 `identity="foreign"`；
+- 已取证版本下限：`@cli-tools/dop` 为 `1.0.4`、`@cli-tools/gh` 为 `1.0.6`（`@cli-tools/iam` 尚无取证版本）；低于下限的复用入口记 `ready=false` 并告警；
+- 就绪：仅当身份已确认、`--version` 退出 0、能解析出版本且不低于下限时记 `ready=true`；单个 `probe.ok=true` 不构成就绪证据；
+- 入口是 Windows 包装脚本（`.cmd`/`.ps1`/`.bat`）且解析不到包内原生程序：记 `entry=null`、`probe.ok=false`、`ready=false`，不把壳当可用入口。
 
 ## 3. 安装证据
 
@@ -98,15 +112,21 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
       "version": "1.0.4",
       "source": "path",
       "entry": "C:\\npm-global\\node_modules\\@cli-tools\\dop\\bin\\dop.exe",
-      "probe": { "ok": true, "code": 0, "output": "1.0.4" }
+      "identity": "verified",
+      "evidence": "package-dir",
+      "probe": { "ok": true, "code": 0, "output": "dop version dop-cli 1.0.4" },
+      "ready": true
     }
   },
-  "updatedAt": "2026-12-07T00:00:00.000Z"
+  "updatedAt": "2026-12-10T00:00:00.000Z"
 }
 ```
 
 - `source`：`path`（复用 PATH）、`env`（显式环境变量）、`profile`（本次装入 profile）；
-- `status`：`installed`（本次有写入/更新/移除）、`unchanged`（全部复用且版本未变）、`degraded`（安装或探测失败）；
+- `identity`：`verified`（企业 CLI 身份已确认）、`foreign`（PATH 上有同名入口但确认不了归属）、`explicit`（显式环境变量指定，按用户选择复用）、`profile`（本次装入 profile）；
+- `evidence`：`package-dir`、`wrapper`、`version`、`environment`、`install` 或 `none`，与 `identity` 一起构成归属证据；
+- `ready`：该入口是否可当作就绪工具；只有身份、可启动与版本三项都成立才为 `true`，`probe.ok` 单独为 `true` 不代表就绪；
+- `status`：`installed`（本次有写入/更新/移除，含来源从 `path`/`env` 变为 `profile` 或 profile 版本变化）、`unchanged`（全部复用且本次无写入）、`degraded`（安装、身份确认、探测或移除失败，或存在 `ready=false`）；
 - `degraded` 时附 `error: { code, message }`；记录不含令牌、不含 registry 凭据；
 - 该文件可缺失或损坏：下次安装视为无记录并重写。
 
@@ -122,12 +142,13 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 
 1. **显式配置**：`forge-devops` 的 `dopBin`、`forge-gitee` 的 `cliPath`（配置页/覆盖层/环境变量）；
 2. **PATH**：既有自动发现；
-3. **profile 工具链**：仅当 PATH 没有可启动入口时，才使用 `<profile>/node_modules/.bin/dop`、`<profile>/node_modules/.bin/gh`（含 Windows `.cmd`/`.exe` 候选），交给各包现有的 shim/原生入口解析。
+3. **profile 工具链**：仅当 PATH 没有可启动入口时，才使用 `<profile>/node_modules/.bin/dop`、`<profile>/node_modules/.bin/gh`（Windows 候选 `.exe` 先于 `.cmd`），交给各包现有的 shim/原生入口解析。
 
 约束：
 
 - 只读 `node_modules/.bin` 与包内清单，不起子进程、不写盘；
 - 解析失败回落到下一层，不把不可启动的包装脚本当作可用入口；
+- 运行期的 PATH 自动发现沿用既有行为，不执行安装器的包归属校验；PATH 上是同名外部工具时，安装器在回执与告警中记 `degraded`，运行期按实际命令结果报告错误；
 - 入口缺失或不可启动时，插件按既有错误码如实报告（`forge-devops` 的 `CONFIG_MISSING`/不可用信封、`forge-gitee` 的 `cliPath.reason`/`SPAWN_FAILED`），套件其他功能不受影响。
 
 ## 6. 身份边界
@@ -138,6 +159,6 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 
 ## 7. 验收
 
-- 安装器单测：PATH 命中不装 profile、缺失才装、旧版 npm 全局更新、profile 副本清理、`degraded` 不阻断、回执字段、dry-run 不写盘、重跑幂等；
+- 安装器单测：PATH 命中不装 profile、缺失才装、旧版 npm 全局更新、profile 副本清理、身份未确认（外部 `gh`）不就绪也不另装、`--version` 企业标记确认归属、低于已取证版本不按就绪复用、来源从 PATH 变为 profile 记 `installed`、移除失败记 `degraded`、保留原生安装不写工具链、`degraded` 不阻断、回执字段、dry-run 不写盘、重跑幂等；
 - `pnpm check`；
-- 三平台实机：全新安装、PATH 已有旧版、PATH 已有新版、registry 不可达、`postinstall` 失败、PATH 与 profile 并存时只保留一处。
+- 三平台实机：全新安装、PATH 已有旧版、PATH 已有新版、PATH 上是同名外部工具、registry 不可达、`postinstall` 失败、PATH 与 profile 并存时只保留一处。

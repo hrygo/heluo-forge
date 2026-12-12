@@ -248,12 +248,16 @@ function runtimeConfigOf(snapshot) {
  * profile 工具链里的 `gh` 入口：安装器把 `@cli-tools/gh` 装进 profile 的普通依赖，
  * pnpm 在 `node_modules/.bin` 留壳/链接，交给 `resolveCliEntry` 的 shim 解析拿原生程序。
  * 显式 `cliPath`（页面/覆盖层）优先；这里只在没有显式值时作为默认值的候选。
+ * `profileContext` 是**扁平**服务：目录就在 `profileContext.dir`（宿主 `dsh-app-boot` / `dsh-cua`
+ * 都是这样取的），不要再往下找一层 `profile`。
  */
 function profileGiteeBin(ctx) {
   const profileContext = typeof ctx?.get === 'function' ? ctx.get('profileContext') : undefined;
-  const dir = profileContext?.profile?.dir;
+  const dir = profileContext?.dir;
   if (typeof dir !== 'string' || dir === '') return null;
-  const names = process.platform === 'win32' ? ['gh.cmd', 'gh.exe', 'gh'] : ['gh'];
+  // 与安装器 executableNamesOf() 一致：Windows 先认可直接 shell:false 启动的 .exe，
+  // 再退回 npm 包装脚本；包装脚本由运行期入口解析继续剥壳。
+  const names = process.platform === 'win32' ? ['gh.exe', 'gh.cmd', 'gh'] : ['gh'];
   for (const name of names) {
     const candidate = join(dir, 'node_modules', '.bin', name);
     try {
