@@ -2332,3 +2332,35 @@ test('a session that ends mid-call keeps its own diagnostic code, distinct from 
   const rows = readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
   assert.ok(rows.every(row => row.detailCode !== 'MODEL_RUNTIME_DISPOSED'), 'a signed-out session is not a disposed runtime');
 });
+
+test('dispose 后非 Disposed 拒绝的失败保留真实诊断码：prepare 期间服务停止不吞 SERVER 原因 (issue #895)', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'forge-iam-disposed-race-diagnostics-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const log = join(home, 'logs', 'forge-iam-model-failures.jsonl');
+  // The backend prepare crosses the dispose boundary: preparation is in flight
+  // when the runtime stops, then the gateway answers with its own failure.
+  // That failure is evidence about the gateway, not about the local service
+  // stopping, so its diagnostic code must survive disposal.
+  let runtime;
+  const f = fixture({
+    diagnoseFailure: createModelFailureLogger({ home }),
+    createAdapter: async () => ({
+      async resolveModel(provider, model) { return { provider, id: model, name: model }; },
+      async prepareCall() {
+        await runtime.dispose();
+        throw Object.assign(new Error('synthetic gateway failure'), { code: 'SERVER' });
+      },
+      async *stream() { yield { type: 'finish', reason: { kind: 'stop' } }; },
+    }),
+  });
+  runtime = f.runtime;
+  await f.runtime.ready;
+
+  await assert.rejects(f.adapter.prepareCall('enterprise', 'enterprise-chat'), { code: 'SERVER' });
+  const rows = readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+  const raced = rows.find(row => row.code === 'ENTERPRISE_GATEWAY_UNAVAILABLE');
+  assert.ok(raced, `expected a real-cause diagnostic row, got: ${JSON.stringify(rows)}`);
+  assert.equal(raced.detailCode, 'SERVER');
+  assert.match(raced.message, /不可用|无法连接|网络/u);
+  assert.ok(rows.every(row => row.detailCode !== 'MODEL_RUNTIME_DISPOSED'), 'a gateway failure racing disposal is not a disposed refusal');
+});
