@@ -6,17 +6,19 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-041 |
 | 文档名称 | Coremail 全平台制包与接手交接 |
-| 版本 | V0.2.6 |
+| 版本 | V0.2.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | Heluo Forge 交付维护者（拟接手角色） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-11 |
+| 最后更新 | 2026-12-12 |
 | 门禁 | 接收人可凭自身权限回读首包并复跑制包。每个目标以已验签运行时、成品实测及再分发记录为放行依据 |
 
 > 编制依据为 2026-12-07 回读的 GitHub Release、Actions、Forge 工单、工作流模板及受控交接回执。
+>
+> **当前状态（2026-12-12）**：交接基线（随包 Coremail 完整套件、受控制品锁、静默激活与 IAM 登录融合）曾作为 [PR #729](https://github.com/hrygo/heluo-forge/pull/729) 以 squash 方式合入 `main`，随后经 [PR #941](https://github.com/hrygo/heluo-forge/pull/941) 撤回：该批工作跨多仓、多波次，`main` 在全部完成前不承载其内容。Forge 侧交接工作统一从 `codex/coremail-platform-handoff` 拉出并合并回该分支，由该分支的总 PR 一次性进入 `main`；该分支已设保护（禁删除、禁 force-push），总 PR 以草稿常驻，全部工作完成前不合并。
 >
 > 关联文档按用途引用。范围以[需求基线 §2](../requirements/requirements-baseline.md#2-范围边界唯一真源)为准，行为和验收细节见[模块设计](../design/coremail-bundled-activation.md)与[实施计划](2026-12-01-coremail-bundled-activation.md#1-开工交接与放行)（`CORP-DSH-PLAN-040`）。私有制包参数见[部署资产说明](../../deploy/README.md#coremail-员工包私有构建)与[员工包工作流模板](../../deploy/clients/coremail-employee.workflow.yml)，桌面包装、首启和更新参考[桌面成套打包计划](2026-11-19-desktop-bundle-packaging.md#1-目标与范围)及[公开草稿交付 SOP](../../.agents/skills/heluo-forge-release-bundle/SKILL.md)。
 
