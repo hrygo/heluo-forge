@@ -36,6 +36,10 @@ export async function startMockOidc({
   // Bind a routable interface so a second machine (VM) can run the real flow.
   host = '127.0.0.1',
   port = 0,
+  // Replaces the default UserInfo body entirely (issue #877 uses the enterprise
+  // shape). `sub` is always added back from the token, so a caller cannot make
+  // the mock answer for a different subject than the one it issued.
+  userInfoClaims = null,
 } = {}) {
   // Mutable at runtime so a test can flip a fault between two worker runs.
   const control = { refreshDelayMs, dropRefreshResponse, revokeAccessMode: 'ok', revokeAccessDelayMs: 0, userInfoMode: 'ok' };
@@ -87,6 +91,9 @@ export async function startMockOidc({
         const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : '';
         if (!accessTokens.has(token)) { res.writeHead(401); res.end(); return; }
         const { subject } = accessTokens.get(token);
+        // An explicit claim set lets a test pin the exact IAM contract it asserts
+        // against without disturbing the default shape other suites rely on.
+        if (userInfoClaims) return json(res, 200, { sub: subject, ...userInfoClaims });
         return json(res, 200, {
           sub: subject, work_no: '10001234', pinyin: 'Zhang San', mail: ['zhangsan', 'example.com'].join('@'),
           employeeNumber: '10001234', name: 'Zhang San', email: ['zhangsan', 'example.com'].join('@'),

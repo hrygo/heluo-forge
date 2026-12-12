@@ -23,6 +23,7 @@ export function createSignOut(env) {
   const {
     config, loginPresentation, ctx, provider, grants, gateway, token, fetchImpl, getBridgeAtomicStore, verifyBridgeAtomicStore,
     bumpAuthEpoch, clearObservation, clearAttempt, invalidateConsumption,
+    dropIdentityProfile,
   } = env;
   const bridgeScope = loginPresentation === 'desktop' ? DESKTOP_BRIDGE_SCOPE : BRIDGE_SCOPE;
 
@@ -75,6 +76,8 @@ export function createSignOut(env) {
     checkDisposed();
     const unknownSignOut = (remote) => {
       checkDisposed();
+      // 登出结果未知时也要清画像（issue #877）：账号可能已被撤销，缓存不得残留。
+      void dropIdentityProfile?.(ctx.lastGrant);
       ctx.lastGrant = null;
       grants.clearProfile();
       ctx.error = 'IAM_CREDENTIALS_CLEAR_FAILED';
@@ -295,6 +298,9 @@ export function createSignOut(env) {
     checkDisposed();
     logoutTarget = null;
     ctx.sessionAuthentication = null;
+    // 确认登出：清掉内存投影与 SQLite 里的该账号画像（issue #877），
+    // 下一个账号读不到上一账号的任何字段。
+    await dropIdentityProfile?.(grant ?? ctx.lastGrant);
     grants.clearProfile();
     // Three states stay distinct: confirmed, rejected, and unconfirmed.
     const nextError = revocation === 'failed' ? 'IAM_REVOCATION_FAILED'

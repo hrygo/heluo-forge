@@ -129,6 +129,9 @@ export function createView(state, details = {}) {
     error: details.error ?? null,
     exclusive: details.exclusive ?? 'ok',
     principal: details.principal ?? null,
+    // 用户画像只读投影（issue #877）。键与 iam-view-observer 的 IDENTITY_KEYS
+    // 同源；此处只做透传，白名单与类型校验由 observer 负责。
+    identity: details.identity ?? null,
     sessionBinding: details.sessionBinding ?? null,
     accessExpiresAt: details.accessExpiresAt ?? null,
     // Whether this session can still renew itself without a fresh sign-in.

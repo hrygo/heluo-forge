@@ -22,6 +22,8 @@ export function createReconciler(env) {
     ctx, provider, grants, gateway, token, now, monotonic,
     configured, hasSignInAttempt, isSigningOut, getAuthEpoch, getObservation, setObservation, rememberPendingSignOut,
     getPublications, bumpPublications, beginConsumption, adoptConsumption, resolveToken, logRenewal,
+    // 画像读盘端口（issue #877）：会话恢复时把已缓存的用户信息带回视图。
+    hydrateIdentityProfile,
   } = env;
   // A discovery-only process resolves the document issuer at most once. The
   // shared promise also makes concurrent cold syncs wait for the same fetch
@@ -459,6 +461,14 @@ export function createReconciler(env) {
         || previousRefreshExpiry !== (ctx.lastGrant.refreshExpiresAt ?? null)
         || previousRefreshToken !== (ctx.lastGrant.refreshToken ?? null)
         || (previousGrant?.refreshOperation?.state === 'rejected') !== (marker?.state === 'rejected')) ctx.notify();
+      // 会话已发布，此时把已缓存的画像带进视图（issue #877）。读盘是异步的，
+      // 期间会话可能已被替换，所以只在仍是本次发布的那份 grant 时才通知一次。
+      if (hydrateIdentityProfile && ctx.lastGrant === record.grant) {
+        const adopted = record.grant;
+        void hydrateIdentityProfile(adopted).then((hydrated) => {
+          if (hydrated && ctx.lastGrant === adopted && !ctx.disposed) ctx.notify();
+        }).catch(() => {});
+      }
       const renewAt = retry?.renewAt != null && isDeepStrictEqual(retry.grant, record.grant) ? retry.renewAt : null;
       // A cold observer can confirm an unsent attempt with no saved timer.
       if (restored && (renewAt === null || renewAt <= now()) && isCurrent()) {

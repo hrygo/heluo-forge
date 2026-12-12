@@ -35,6 +35,9 @@ export function createServiceState(env) {
     scheduleRenewal,
     clearPendingObservation,
     onFailReset,
+    // 画像读取端口（issue #877）：装配点决定从哪里取（内存投影或 SQLite 缓存），
+    // 本模块只负责把它放进视图，不关心来源。
+    getIdentityProfile,
   } = env;
 
   let exclusive = options.exclusive ?? { ok: true };
@@ -124,6 +127,7 @@ export function createServiceState(env) {
       error: current === state ? error : null,
       exclusive: exclusive.ok ? 'ok' : (exclusive.reason ?? 'exclusive-violation'),
       principal: summary.principal ?? null,
+      identity: getIdentityProfile?.() ?? null,
       sessionBinding: modelPreferenceSessionBinding(lastGrant),
       accessExpiresAt: summary.accessExpiresAt ?? null,
       renewal: lastGrant ? (renewable ? 'available' : 'unavailable') : 'none',
