@@ -29,7 +29,7 @@ const originOf = (target) => {
   }
 };
 
-export function createWindowController({ electron, options, context, log, now, record, iamLogin, timing, bridge }) {
+export function createWindowController({ electron, options, context, log, now, record, iamLogin, coremailConnect, timing, bridge }) {
   const { platform } = options;
   // The IAM connectivity probe is loaded when a diagnosis is first run.
   const probeIam = options.probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
@@ -117,6 +117,7 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.workspaceLoaded = false;
     context.update.updateNotice?.hide();
     void iamLogin.cancel();
+    coremailConnect?.cancel();
     log.info('window.status', { state: query?.state, ...(query?.code === undefined ? {} : { code: query.code }) });
     context.ui.statusAction = query?.action ?? null;
     context.ui.diagnosisTarget = diagnosisTarget;
@@ -352,6 +353,7 @@ export function createWindowController({ electron, options, context, log, now, r
       if (level !== null && typeof text === 'string') log[level]('renderer.console', { page: page(), text });
     });
     workspace.on('render-process-gone', (_event, details) => {
+      coremailConnect?.cancel();
       log.error('renderer.gone', { page: page(), reason: details?.reason ?? null, exitCode: details?.exitCode ?? null });
     });
     // The one shortcut the shell owns: the update notice, where there is one to open.
@@ -373,18 +375,38 @@ export function createWindowController({ electron, options, context, log, now, r
           || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
       iamLogin.open({ owner: window, workspace, origin, displayName: context.ui.iamDisplayName ?? undefined });
     });
-    workspace.on('destroyed', () => void iamLogin.cancel());
-    // The local web profile loads in this view. Ordinary external web links
-    // go to the system browser and legacy IAM authorization links are blocked.
+    workspace.on('destroyed', () => {
+      void iamLogin.cancel();
+      coremailConnect?.cancel();
+    });
+    workspace.on('did-start-navigation', (event) => {
+      if (event.isMainFrame && !event.isSameDocument
+          && classifyTarget(event.url, { origin: context.ui.trustedOrigin }) === 'load') coremailConnect?.cancel();
+    });
+    const canOpenCoremail = (origin) => origin !== null && context.ui.trustedOrigin === origin
+      && context.ui.workspaceLoaded && !context.ui.onStatusPage && !context.lifecycle.quitting
+      && !window.isDestroyed() && !workspace.isDestroyed()
+      && context.update.updateFeedback?.phase !== 'installing' && !context.update.updateStopPending
+      && originOf(workspace.getURL()) === origin;
+    // The local web profile loads in this view. Managed Coremail connect
+    // opens in an isolated desktop modal, ordinary external links go to
+    // the system browser, and legacy IAM authorization links are blocked.
     const guard = (target) => {
-      const action = classifyTarget(target, { origin: context.ui.trustedOrigin ?? undefined });
-      if (action === 'external') {
+      const origin = context.ui.trustedOrigin;
+      const action = classifyTarget(target, { origin: origin ?? undefined });
+      if (action === 'coremail-connect') {
+        if (canOpenCoremail(origin)) {
+          coremailConnect?.open({ owner: window, url: target, workspace: {
+            origin, session: workspace.session, isCurrent: () => canOpenCoremail(origin) && !workspace.isLoadingMainFrame?.(),
+          } });
+        }
+      } else if (action === 'external') {
         // The origin is the log's; the address may carry a one-time code.
-        const origin = originOf(target);
-        log.info('external.open', { origin });
+        const externalOrigin = originOf(target);
+        log.info('external.open', { origin: externalOrigin });
         const logOpenFailure = (error) => {
           record(externalOpenFailed({ at: now(), target, error }));
-          log.warn('external.open-failed', { origin, ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
+          log.warn('external.open-failed', { origin: externalOrigin, ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
         };
         try {
           void Promise.resolve(electron.shell.openExternal(target)).catch(logOpenFailure);
@@ -429,6 +451,7 @@ export function createWindowController({ electron, options, context, log, now, r
     });
     window.on('close', (event) => {
       void iamLogin.cancel();
+      coremailConnect?.cancel();
       const action = closeAction({ platform, trayAttached: context.menu.tray !== null });
       if (context.firstRun.firstRunInstall === null && context.lifecycle.quitting) return;
       event.preventDefault();
@@ -499,6 +522,7 @@ export function createWindowController({ electron, options, context, log, now, r
   /** The workspace service is being recovered after sleep: the page is no longer live. */
   function workspaceLeft() {
     context.ui.workspaceLoaded = false;
+    coremailConnect?.cancel();
   }
 
   return {
