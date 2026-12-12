@@ -589,7 +589,7 @@ window.__ModuleLoader__.load({
             title: typeof data.meta.title === 'string' ? sanitizeTitle(data.meta.title) : '',
             ...(Number.isSafeInteger(data.meta.emailId) ? { emailId: data.meta.emailId } : {}),
             ...(typeof data.meta.threadId === 'string' ? { threadId: data.meta.threadId } : {}),
-            ...(typeof data.meta.attachmentId === 'number' ? { attachmentId: data.meta.attachmentId } : {}),
+            ...(Number.isSafeInteger(data.meta.attachmentId) && data.meta.attachmentId > 0 ? { attachmentId: data.meta.attachmentId } : {}),
           }
           : {};
 
