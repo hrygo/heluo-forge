@@ -28,6 +28,9 @@ importers:
       '@heluo/forge-core-credentials-keychain':
         specifier: workspace:*
         version: link:../forge-core-credentials-keychain
+      '@heluo/iam-core':
+        specifier: workspace:*
+        version: link:../iam-core
 
   packages/forge-core-policy: {}
 
@@ -156,6 +159,8 @@ importers:
       react:
         specifier: '>=18'
         version: 18.3.1
+
+  packages/iam-core: {}
 
   services/forge-cli-launcher: {}
 

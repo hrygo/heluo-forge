@@ -128,9 +128,10 @@ function publicTarball({ patch, patches, declaredPatches, validatorOverride, omi
     { path: 'src/index.mjs', body: 'export const fixture = true;\n' },
     { path: 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js',
       body: readFileSync(new URL('../packages/forge-plugin-skills-manager/lib/nacos.js', import.meta.url)) },
+    // IAM 校验器实现随零 DSH 共享内核发行（forge-core-iam 只保留再导出壳）。
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].filter((name) => name !== omitValidator).map((name) => ({
-      path: `node_modules/@heluo/forge-core-iam/src/${name}`,
-      body: name === 'config.mjs' && validatorOverride !== undefined ? validatorOverride : readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url)),
+      path: `node_modules/@heluo/iam-core/src/${name}`,
+      body: name === 'config.mjs' && validatorOverride !== undefined ? validatorOverride : readFileSync(new URL(`../packages/iam-core/src/${name}`, import.meta.url)),
     })),
     ...GITEE_VALIDATOR_MODULES.map((name) => ({
       path: `node_modules/@heluo/forge-plugin-gitee/src/${name}`,
@@ -154,7 +155,7 @@ test('maker rejects a public bundle with a different or missing IAM validator', 
 
 test('IAM validator comparison accepts LF and CRLF without accepting changed bytes', (t) => {
   const root = temp(t);
-  const config = readFileSync(new URL('../packages/forge-core-iam/src/config.mjs', import.meta.url));
+  const config = readFileSync(new URL('../packages/iam-core/src/config.mjs', import.meta.url));
   const crlf = Buffer.from(config.toString('utf8').replace(/\r?\n/gu, '\r\n'));
   const publicPath = join(root, 'public-crlf.tgz');
   writeFileSync(publicPath, publicTarball({ validatorOverride: crlf }));
@@ -163,11 +164,11 @@ test('IAM validator comparison accepts LF and CRLF without accepting changed byt
   makePrivateBundle({ publicPath, expectedSha256: inspected.sha256, configPath: writeConfig(root, ENV), version: '0.2.0', output });
   assert.equal(existsSync(output), true);
 
-  const localDirectory = join(root, 'tool', 'packages', 'forge-core-iam', 'src');
+  const localDirectory = join(root, 'tool', 'packages', 'iam-core', 'src');
   mkdirSync(localDirectory, { recursive: true });
   const entries = readBundleEntries(publicTarball(), { withContent: true });
   for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']) {
-    const source = readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url), 'utf8');
+    const source = readFileSync(new URL(`../packages/iam-core/src/${name}`, import.meta.url), 'utf8');
     writeFileSync(join(localDirectory, name), source.replace(/\r?\n/gu, '\r\n'));
   }
   assert.doesNotThrow(() => assertIamValidatorMatches(entries, { toolRoot: join(root, 'tool') }));

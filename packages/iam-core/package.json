@@ -1,0 +1,36 @@
+{
+  "name": "@heluo/iam-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "description": "Zero-DSH enterprise OIDC + PKCE IAM core shared by workspace and standalone desktop modes",
+  "scripts": {
+    "test": "node --test"
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./package.json": "./package.json",
+    "./callback-listener": "./src/callback-listener.mjs",
+    "./client-auth": "./src/client-auth.mjs",
+    "./config": "./src/config.mjs",
+    "./error-contract": "./src/error-contract.mjs",
+    "./errors": "./src/errors.mjs",
+    "./header-contract": "./src/header-contract.mjs",
+    "./http-url": "./src/http-url.mjs",
+    "./loopback": "./src/loopback.mjs",
+    "./model-options": "./src/model-options.mjs",
+    "./oidc": "./src/oidc.mjs",
+    "./record": "./src/record.mjs",
+    "./session-identity": "./src/session-identity.mjs",
+    "./session-read": "./src/session-read.mjs",
+    "./standalone-session": "./src/standalone-session.mjs",
+    "./state": "./src/state.mjs",
+    "./token-store": "./src/token-store.mjs",
+    "./userinfo": "./src/userinfo.mjs"
+  }
+}

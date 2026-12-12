@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, dirname, sep } from 'node:path';
 
 import { checkBundleClosure } from './bundle-rules.mjs';
+import { SHARED_CORE_FORBIDDEN_DEPENDENCIES, SHARED_CORE_PACKAGES } from './shared-core-packages.mjs';
 import {
   CI_SECRET_KEYS,
   CI_VARIABLE_KEYS,
@@ -405,6 +406,35 @@ export function checkRepo(root) {
     errors.push('repo: .node-version must contain one exact version');
   }
 
+  /**
+   * 零 DSH 共享内核的清单不变量：反向断言比通用 bundle 规则更严格——
+   * 一旦出现 engines.dsh 或 DSH/keychain 直接依赖，就说明它已不能脱离宿主装入独立态包。
+   * @param {string} group
+   * @param {string} name
+   * @param {Record<string, any>} meta
+   */
+  function sharedCoreManifestErrors(group, name, meta) {
+    const label = `${group}/${name}`;
+    const errors = [];
+    if (meta.engines?.dsh !== undefined) {
+      errors.push(`repo: ${label}/package.json must not declare engines.dsh (shared core must stay zero-DSH)`);
+    }
+    if (meta.name !== `@heluo/${name}`) {
+      errors.push(`repo: ${label}/package.json name must be @heluo/${name}`);
+    }
+    if (!Array.isArray(meta.files) || meta.files.length === 0) {
+      errors.push(`repo: ${label}/package.json must declare a non-empty files list`);
+    }
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+      for (const dep of Object.keys(meta[field] ?? {})) {
+        if (SHARED_CORE_FORBIDDEN_DEPENDENCIES.test(dep)) {
+          errors.push(`repo: ${label}/package.json must not depend on ${dep} (shared core must stay zero-DSH and keychain-free)`);
+        }
+      }
+    }
+    return errors;
+  }
+
   for (const group of ['packages', 'services']) {
     const dir = join(root, group);
     if (!existsSync(dir)) continue;
@@ -430,7 +460,11 @@ export function checkRepo(root) {
           errors.push(`repo: ${group}/${entry.name}/package.json is not valid JSON`);
         }
         if (meta) {
-          if (!meta.engines?.dsh) errors.push(`repo: ${group}/${entry.name}/package.json must declare engines.dsh`);
+          if (group === 'packages' && SHARED_CORE_PACKAGES.has(entry.name)) {
+            errors.push(...sharedCoreManifestErrors(group, entry.name, meta));
+          } else if (!meta.engines?.dsh) {
+            errors.push(`repo: ${group}/${entry.name}/package.json must declare engines.dsh`);
+          }
           if (!meta.scripts?.test) errors.push(`repo: ${group}/${entry.name}/package.json must define a test script`);
           if (meta.private !== true) errors.push(`repo: ${group}/${entry.name}/package.json must set "private": true until publication is approved`);
           if (!/状态：可用/.test(text)) {

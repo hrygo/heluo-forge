@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { ARCHIVE_LIMITS, readBundleEntries, summarizeBundle } from './lib/bundle-archive.mjs';
 import { ENTERPRISE_BASE, ENGINEERING_SUITE, INTERNAL_MEMBERS, embeddedSuiteEntries, exactEnterpriseVersion, forgeDependencyErrors, forgePackageRole, hasEnterpriseContract } from './lib/forge-dependency-rules.mjs';
 import { enterpriseGroupErrors } from './lib/forge-gate-rules.mjs';
+import { SHARED_CORE_PACKAGE_NAMES } from './lib/shared-core-packages.mjs';
 import { createBundleManifest, diffBundleManifest, parseBundleManifest } from './lib/bundle-manifest.mjs';
 import { auditPackagedNativeResources, describeNativeFindings, NATIVE_CHECKSUMS } from './lib/native-resources.mjs';
 
@@ -63,8 +64,18 @@ function inspectBundle(entries) {
       .map(({ dir, pkg }) => [dir.slice('node_modules/'.length, -1), pkg]));
     const bundled = Array.isArray(root.bundledDependencies) ? root.bundledDependencies : [];
     const requested = Object.keys(root.dependencies ?? {});
+    // 零 DSH 共享内核可随包体发行，但不属于必须声明的内部成员（它挂在 IAM 成员之下）。
+    const sharedCore = SHARED_CORE_PACKAGE_NAMES;
     for (const name of new Set([...packed.keys(), ...bundled, ...requested])) {
-      if (!expectedMembers.includes(name)) errors.push(`package.json: unexpected bundled member ${name}`);
+      if (!expectedMembers.includes(name) && !sharedCore.has(name)) errors.push(`package.json: unexpected bundled member ${name}`);
+    }
+    for (const name of sharedCore) {
+      if (!packed.has(name)) continue;
+      // 共享内核由成员的依赖关系带入包体，不要求根清单重复声明；一旦声明就必须精确且被 bundled。
+      const declared = root.dependencies?.[name];
+      if (declared !== undefined && (!bundled.includes(name) || !exactEnterpriseVersion(declared) || packed.get(name).version !== declared)) {
+        errors.push(`package.json: shared core ${name} must be declared with an exact version and bundled`);
+      }
     }
     for (const name of expectedMembers) {
       const member = packed.get(name);

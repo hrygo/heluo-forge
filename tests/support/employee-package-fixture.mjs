@@ -117,8 +117,8 @@ export function publicTarball(name = '@heluo/forge-enterprise-bundle', { skills 
       body: readFileSync(join(TOOL_ROOT, 'packages/forge-plugin-skills-manager/lib/nacos.js')),
     }] : []),
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((module) => ({
-      path: `node_modules/@heluo/forge-core-iam/src/${module}`,
-      body: readFileSync(join(TOOL_ROOT, 'packages/forge-core-iam/src', module)),
+      path: `node_modules/@heluo/iam-core/src/${module}`,
+      body: readFileSync(join(TOOL_ROOT, 'packages/iam-core/src', module)),
     })),
     ...GITEE_VALIDATOR_MODULES.map((module) => ({
       path: `node_modules/@heluo/forge-plugin-gitee/src/${module}`,

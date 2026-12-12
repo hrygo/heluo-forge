@@ -489,7 +489,8 @@ test('the standalone toolchain carries every validator and the declaration the m
   // The declaration is one file at the shell's root: no per-package key table ships any more.
   assert.equal(RELEASE_SUPPORT_FILES.includes(DECLARATION_PATH), true);
   assert.equal(RELEASE_SUPPORT_FILES.some((path) => path.endsWith('/private-config.mjs')), false);
-  assert.equal(RELEASE_SUPPORT_FILES.includes(`packages/forge-core-iam/src/${IAM_VALIDATOR_MODULES[0]}`), true);
+  // IAM 校验器实现已随零 DSH 共享内核迁到 packages/iam-core。
+  assert.equal(RELEASE_SUPPORT_FILES.includes(`packages/iam-core/src/${IAM_VALIDATOR_MODULES[0]}`), true);
   for (const name of GITEE_VALIDATOR_MODULES) assert.equal(RELEASE_SUPPORT_FILES.includes(`packages/forge-plugin-gitee/src/${name}`), true);
   // The build tools read the declaration alone: no run-time source imports it.
   const importers = runtimeSources().filter((file) => /enterprise-config\.mjs/u.test(readFileSync(file, 'utf8')));
