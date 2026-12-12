@@ -116,6 +116,43 @@ window.__ModuleLoader__.load({
      * r15「企业研发」汇总面（AC-2 / AC-3 / AC-10）                        *
      * ------------------------------------------------------------------ */
 
+    /** 请求截止：以后端配置的 CLI 预算为准，加少量开销并限幅（#406）。 */
+    const REQUEST_DEADLINE_MARGIN_MS = 3000;
+    const REQUEST_DEADLINE_MIN_MS = 5000;
+    const REQUEST_DEADLINE_MAX_MS = 120000;
+    const DEFAULT_CLI_BUDGET_MS = 20000;
+
+    function requestDeadlineOf(snapshot) {
+      const raw = Number(snapshot?.entries?.timeoutMs?.value);
+      const budget = Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_CLI_BUDGET_MS;
+      return Math.min(Math.max(budget + REQUEST_DEADLINE_MARGIN_MS, REQUEST_DEADLINE_MIN_MS), REQUEST_DEADLINE_MAX_MS);
+    }
+
+    /** 带截止时间与可取消的 fetch：把「超时 / 卸载取消 / 其它失败」变成三种可区分结果。 */
+    async function fetchWithDeadline(url, init, { deadlineMs, signal = null }) {
+      if (typeof AbortController !== 'function') return { kind: 'error', cause: null };
+      const controller = new AbortController();
+      // 外部（组件卸载）取消要能中止本次请求，同时保留本次自己的截止计时。
+      const onOuterAbort = () => controller.abort('unmount');
+      if (signal !== null) {
+        if (signal.aborted) controller.abort('unmount');
+        else signal.addEventListener('abort', onOuterAbort);
+      }
+      const timer = setTimeout(() => controller.abort('deadline'), Math.max(1, deadlineMs));
+      try {
+        const response = await fetch(url, { ...init, signal: controller.signal });
+        return { kind: 'ok', response };
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return { kind: controller.signal.reason === 'unmount' ? 'aborted' : 'timeout' };
+        }
+        return { kind: 'error', cause: error };
+      } finally {
+        clearTimeout(timer);
+        if (signal !== null) signal.removeEventListener('abort', onOuterAbort);
+      }
+    }
+
     /** 汇总面读的三个同源端点：一个失败只影响自己那一行（AC-2 的四组反例）。 */
     const READINESS_ENDPOINTS = Object.freeze({
       iam: '/api/forge-iam/view',
@@ -133,6 +170,7 @@ window.__ModuleLoader__.load({
       authenticating: 'authenticating',
       expired: 'expired',
       unreachable: 'unreachable',
+      timeout: 'timeout',
       unknown: 'unknown',
       missing: 'missing',
       unconfigured: 'unconfigured',
@@ -493,11 +531,13 @@ window.__ModuleLoader__.load({
       'error.pathLength': '路径太长（上限 4096 个字符），请确认没有粘进整段日志',
       'error.timeout': '请输入 1000–600000 之间的整数（毫秒）',
       'error.load': '无法读取命令行位置',
+      'error.readTimeout': '读取超时：端点没有在截止时间内返回',
       load: '正在读取命令行位置',
       save: '保存',
       saving: '保存中…',
       'saveFailed': '保存失败：{reason}',
       saveFailedStale: '配置已被其它窗口改动 · 刷新后重试',
+      savePending: '结果待确认 · 保存请求超时，已重新读取配置核对；草稿已保留',
       'unavailable.title': '这里暂时不能保存',
       'unavailable.body': '当前 profile 没有挂载配置面（settings / config-editor）。',
       'unavailable.envHint': '可以改用环境变量：',
@@ -544,6 +584,9 @@ window.__ModuleLoader__.load({
       'readiness.state.authenticating': '登录中',
       'readiness.state.expired': '过期',
       'readiness.state.unreachable': '不可达',
+      'readiness.state.timeout': '超时',
+      'readiness.reason.timeout': '请求超过截止时间仍未返回',
+      'readiness.next.timeout': '稍后重试，或检查本机端点是否被占用',
       'readiness.state.unknown': '未知',
       'readiness.state.missing': '未安装',
       'readiness.state.unconfigured': '未配置',
@@ -739,11 +782,13 @@ window.__ModuleLoader__.load({
       'error.pathLength': 'Path is too long (4096 chars max); check you did not paste a log block',
       'error.timeout': 'Enter an integer between 1000 and 600000 (ms)',
       'error.load': 'Cannot read command-line locations',
+      'error.readTimeout': 'Read timed out: the endpoint did not return before its deadline',
       load: 'Reading command-line locations',
       save: 'Save',
       saving: 'Saving…',
       'saveFailed': 'Save failed: {reason}',
       saveFailedStale: 'Changed in another window · refresh and retry',
+      savePending: 'Result pending · the save timed out; the configuration was re-read for reconciliation; draft kept',
       'unavailable.title': 'Saving is unavailable here',
       'unavailable.body': 'This profile mounts no configuration surface (settings / config-editor).',
       'unavailable.envHint': 'Environment variables still work:',
@@ -790,6 +835,9 @@ window.__ModuleLoader__.load({
       'readiness.state.authenticating': 'signing in',
       'readiness.state.expired': 'expired',
       'readiness.state.unreachable': 'unreachable',
+      'readiness.state.timeout': 'timeout',
+      'readiness.reason.timeout': 'the request did not return before its deadline',
+      'readiness.next.timeout': 'retry later, or check whether the local endpoint is busy',
       'readiness.state.unknown': 'unknown',
       'readiness.state.missing': 'not installed',
       'readiness.state.unconfigured': 'not configured',
@@ -1287,12 +1335,22 @@ window.__ModuleLoader__.load({
      * r15「企业研发」汇总面（AC-2 / AC-3 / AC-10）                        *
      * ------------------------------------------------------------------ */
 
-    /** 读一个同源端点：任何失败都收敛成 `{ok:false,status}`，绝不抛（一行坏掉不牵连其它行）。 */
-    async function readSource(url) {
+    /**
+     * 读一个同源端点：任何失败都收敛成 `{ok:false,status}`，绝不抛（一行坏掉不牵连其它行）。
+     * 超时单独标记 `timeout:true`，与「连不上」区分开（#406）。
+     */
+    async function readSource(url, { signal = null, deadlineMs = null } = {}) {
+      const outcome = await fetchWithDeadline(
+        url,
+        { headers: READ_HEADERS, cache: 'no-store' },
+        { deadlineMs: Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : requestDeadlineOf(null), signal },
+      );
+      if (outcome.kind === 'aborted') return { ok: false, status: 0, body: null, aborted: true };
+      if (outcome.kind === 'timeout') return { ok: false, status: 0, body: null, timeout: true };
+      if (outcome.kind !== 'ok') return { ok: false, status: 0, body: null };
       try {
-        const response = await fetch(url, { headers: READ_HEADERS, cache: 'no-store' });
-        const body = await readJsonBody(response);
-        return { ok: response.ok, status: response.status, body };
+        const body = await readJsonBody(outcome.response);
+        return { ok: outcome.response.ok, status: outcome.response.status, body };
       } catch {
         return { ok: false, status: 0, body: null };
       }
@@ -1301,6 +1359,7 @@ window.__ModuleLoader__.load({
     /** 端点不可用时的状态词：404 = 未安装（AC-7），其它 = 不可达。 */
     function sourceState(source) {
       if (source.ok) return null;
+      if (source.timeout === true) return READINESS_STATES.timeout;
       return source.status === 404 ? READINESS_STATES.missing : READINESS_STATES.unreachable;
     }
 
@@ -1459,6 +1518,8 @@ window.__ModuleLoader__.load({
 
     /** 三源全失败时只显示类别：不可达 / 未安装 / 失败，不暴露底层错误文本。 */
     function failureCategory(sources) {
+      // 全部是超时：汇总也要说「超时」，不能因为 status===0 就并进「不可达」。
+      if (sources.every((source) => source.timeout === true)) return READINESS_STATES.timeout;
       if (sources.every((source) => source.status === 0)) return READINESS_STATES.unreachable;
       if (sources.every((source) => source.status === 404)) return READINESS_STATES.missing;
       return READINESS_STATES.fail;
@@ -1466,6 +1527,7 @@ window.__ModuleLoader__.load({
 
     function toneOf(state) {
       if (state === READINESS_STATES.configured || state === READINESS_STATES.signedIn || state === READINESS_STATES.keyVerified || state === READINESS_STATES.pass) return 'ok';
+      if (state === READINESS_STATES.timeout) return 'warn';
       if (state === READINESS_STATES.fail || state === READINESS_STATES.missing || state === READINESS_STATES.expired
         || state === READINESS_STATES.signedOutUnknown || state === READINESS_STATES.keyUnverified) return 'warn';
       return 'quiet';
@@ -1509,6 +1571,9 @@ window.__ModuleLoader__.load({
       const requestSeq = React.useRef(0);
       // 当前显示的 DevOps 读面由哪一次请求建立；`?refresh=1` 与三源刷新共用这一序。
       const devopsFaceSeq = React.useRef(0);
+      const abortRef = React.useRef(null);
+      // 宿主/用例可显式给一个更紧的截止时间（默认按 CLI 预算推算）。
+      const explicitSourceDeadline = Number(props?.requestDeadlineMs);
 
       function commitReading(next) {
         const value = typeof next === 'function' ? next(readingRef.current) : next;
@@ -1524,8 +1589,13 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         mounted.current = true;
+        // 整个组件生命周期共用一个取消源：卸载时一次 abort，三源并行读都收到。
+        abortRef.current = typeof AbortController === 'function' ? new AbortController() : null;
         return () => {
           mounted.current = false;
+          const controller = abortRef.current;
+          abortRef.current = null;
+          if (controller !== null) controller.abort('unmount');
         };
       }, []);
 
@@ -1540,10 +1610,13 @@ window.__ModuleLoader__.load({
         requestSeq.current = seq;
         const previous = readingRef.current.sources;
         commitReading({ mode: previous ? 'refreshing' : 'loading', sources: previous, reason: null });
+        const sourceDeadline = Number.isFinite(explicitSourceDeadline) && explicitSourceDeadline > 0
+          ? explicitSourceDeadline
+          : null;
         const [iam, devops, gitee] = await Promise.all([
-          readSource(READINESS_ENDPOINTS.iam),
-          readSource(READINESS_ENDPOINTS.devops),
-          readSource(READINESS_ENDPOINTS.gitee),
+          readSource(READINESS_ENDPOINTS.iam, { signal: abortRef.current?.signal ?? null, deadlineMs: sourceDeadline }),
+          readSource(READINESS_ENDPOINTS.devops, { signal: abortRef.current?.signal ?? null, deadlineMs: sourceDeadline }),
+          readSource(READINESS_ENDPOINTS.gitee, { signal: abortRef.current?.signal ?? null, deadlineMs: sourceDeadline }),
         ]);
         if (!mounted.current || token !== readSeq.current) return;
         const fetched = { iam, devops, gitee };
@@ -1746,7 +1819,10 @@ window.__ModuleLoader__.load({
           evidence: null,
           sourceType: null,
         });
-        const result = await readSource(refreshUrl());
+        const result = await readSource(refreshUrl(), {
+          signal: abortRef.current?.signal ?? null,
+          deadlineMs: Number.isFinite(explicitSourceDeadline) && explicitSourceDeadline > 0 ? explicitSourceDeadline : null,
+        });
         if (!mounted.current || token !== checkSeq.current) return;
         setBusy(false);
         const at = new Date().toISOString();
@@ -2067,11 +2143,20 @@ window.__ModuleLoader__.load({
       const nodes = React.useRef({});
       const nodeRefs = React.useRef({});
       const pendingFocus = React.useRef('');
+      // 宿主/用例可显式给一个更紧的截止时间（默认按配置里的 CLI 预算推算）。
+      const explicitDeadline = Number(props?.requestDeadlineMs);
+      const abortRef = React.useRef(null);
+      const pendingRecheck = React.useRef(false);
 
       React.useEffect(() => {
         mounted.current = true;
+        // 整个组件生命周期共用一个取消源：卸载时一次 abort，所有在途请求都收到。
+        abortRef.current = typeof AbortController === 'function' ? new AbortController() : null;
         return () => {
           mounted.current = false;
+          const pending = abortRef.current;
+          abortRef.current = null;
+          if (pending !== null) pending.abort('unmount');
         };
       }, []);
 
@@ -2147,18 +2232,23 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function readCli(refresh) {
+      async function readCli(refresh, { signal = null, deadlineMs = null } = {}) {
+        const outcome = await fetchWithDeadline(
+          refresh ? refreshUrl() : CLI_ENDPOINT,
+          { headers: READ_HEADERS, cache: 'no-store' },
+          { deadlineMs: Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : requestDeadlineOf(null), signal },
+        );
+        if (outcome.kind === 'aborted') return { ok: false, aborted: true, reason: t('error.load') };
+        if (outcome.kind === 'timeout') return { ok: false, timeout: true, reason: t('error.readTimeout') };
+        if (outcome.kind !== 'ok') return { ok: false, reason: t('error.load') };
         try {
-          const response = await fetch(refresh ? refreshUrl() : CLI_ENDPOINT, {
-            headers: READ_HEADERS,
-            cache: 'no-store',
-          });
+          const response = outcome.response;
           const body = await readJson(response);
           if (!response.ok) return { ok: false, reason: errorCode(body) ?? `HTTP ${response.status}` };
           if (!body || typeof body !== 'object' || !body.entries) return { ok: false, reason: t('error.load') };
           return { ok: true, snapshot: body };
-        } catch (error) {
-          return { ok: false, reason: error && error.message ? error.message : t('error.load') };
+        } catch {
+          return { ok: false, reason: t('error.load') };
         }
       }
 
@@ -2166,10 +2256,17 @@ window.__ModuleLoader__.load({
       async function load(refresh) {
         setPhase(refresh ? 'checking' : 'loading');
         if (!refresh) setSteady(false);
-        const result = await readCli(refresh);
-        if (!mounted.current) return;
+        const result = await readCli(refresh, {
+          signal: abortRef.current?.signal ?? null,
+          deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0
+            ? explicitDeadline
+            : requestDeadlineOf(snapshotRef.current),
+        });
+        if (!mounted.current || result.aborted === true) return;
         setPhase('idle');
         if (!result.ok) {
+          // 回查没有拿到结果：不能让「待确认」标记留到下一次成功刷新时误报。
+          pendingRecheck.current = false;
           if (snapshotRef.current) {
             setNotice({ kind: 'failed', text: t('saveFailed', { reason: result.reason }) });
             return;
@@ -2188,7 +2285,12 @@ window.__ModuleLoader__.load({
         setSteady(refresh && unchanged);
         if (refresh) setCheckedAt(new Date().toISOString());
         setReceipt(null);
-        setNotice(null);
+        if (pendingRecheck.current) {
+          pendingRecheck.current = false;
+          setNotice({ kind: 'pending', text: t('savePending') });
+        } else {
+          setNotice(null);
+        }
       }
 
       /**
@@ -2315,13 +2417,28 @@ window.__ModuleLoader__.load({
         setPhase('saving');
         setNotice(null);
         try {
-          const response = await fetch(CLI_ENDPOINT, {
-            method: 'POST',
-            headers: REQUEST_HEADERS,
-            body: JSON.stringify({ revision: snapshot.revision ?? '', fields }),
-          });
-          const body = await readJson(response);
+          const outcome = await fetchWithDeadline(
+            CLI_ENDPOINT,
+            {
+              method: 'POST',
+              headers: REQUEST_HEADERS,
+              body: JSON.stringify({ revision: snapshot.revision ?? '', fields }),
+            },
+            { deadlineMs: Number.isFinite(explicitDeadline) && explicitDeadline > 0 ? explicitDeadline : requestDeadlineOf(snapshot), signal: abortRef.current?.signal ?? null },
+          );
           if (!mounted.current) return;
+          if (outcome.kind === 'aborted') return; // 卸载取消：不写状态
+          if (outcome.kind === 'timeout') {
+            // 写请求超时 = 结果未知：不重放、不清草稿，先回查一次再让用户确认。
+            // 回查期间保持忙碌（load(true) 会进入 checking），避免拿旧 revision 立刻重提。
+            pendingRecheck.current = true;
+            setNotice({ kind: 'pending', text: t('savePending') });
+            void load(true);
+            return;
+          }
+          if (outcome.kind !== 'ok') throw outcome.cause ?? new Error('REQUEST_FAILED');
+          const response = outcome.response;
+          const body = await readJson(response);
           setPhase('idle');
           if (response.ok && body && body.snapshot) {
             applySnapshot(body.snapshot);
@@ -2578,7 +2695,7 @@ window.__ModuleLoader__.load({
                     {
                       type: 'button',
                       className: 'fdv-primary',
-                      disabled: !dirty || phase === 'saving',
+                      disabled: !dirty || phase !== 'idle',
                       onClick: () => void save(),
                     },
                     phase === 'saving' ? t('saving') : t('save'),

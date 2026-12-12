@@ -127,6 +127,14 @@ export async function mountReadiness({ responses = [], props = {}, file } = {}) 
     assert.ok(entry !== undefined, `意外的第 ${index} 个请求：${url}`);
     const resolved = typeof entry === 'function' ? await entry() : await entry;
     if (resolved && resolved.networkError === true) throw new TypeError('fetch failed');
+    // 超时用例：请求挂起，直到组件按截止时间 abort（signal 事件）才以 AbortError 结束。
+    if (resolved && resolved.hang === true) {
+      await new Promise((_resolve, reject) => {
+        const fail = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        if (init.signal?.aborted === true) return fail();
+        init.signal?.addEventListener('abort', fail);
+      });
+    }
     return {
       ok: resolved.status >= 200 && resolved.status < 300,
       status: resolved.status,
