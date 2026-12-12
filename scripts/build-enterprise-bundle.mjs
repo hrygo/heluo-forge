@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST_PEERS, peerDependencyErrors } from './lib/bundle-rules.mjs';
 import { enterpriseGroupErrors } from './lib/forge-gate-rules.mjs';
+import { SHARED_CORE_PACKAGE_NAMES } from './lib/shared-core-packages.mjs';
 import { ENTERPRISE_BASE, exactEnterpriseVersion, forgeDependencyErrors, forgePackageRole, forgeReleaseRootError } from './lib/forge-dependency-rules.mjs';
 import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { rewriteArchiveModes } from './lib/bundle-write.mjs';
@@ -102,7 +103,10 @@ export function buildBundle({ root = repo, entry = DEFAULT_ENTRY, destination, v
       }
       const deps = Object.entries(manifest.dependencies ?? {});
       for (const [dep, spec] of deps) {
-        if (!dep.startsWith('@heluo/forge-') || typeof spec !== 'string' || spec !== 'workspace:*') fail(`${name} has unclosed runtime dependency ${dep}`);
+        // 同仓运行时依赖只有两类：DSH bundle（@heluo/forge-*）与零 DSH 共享内核（@heluo/iam-core 等）。
+        // 两类都必须以 workspace:* 引用，并随包体一起打包。
+        const localMember = dep.startsWith('@heluo/forge-') || SHARED_CORE_PACKAGE_NAMES.has(dep);
+        if (!localMember || typeof spec !== 'string' || spec !== 'workspace:*') fail(`${name} has unclosed runtime dependency ${dep}`);
         if (!sources.has(dep)) fail(`missing workspace member ${dep}`);
       }
       if (!Array.isArray(manifest.files) || manifest.files.length === 0) fail(`${name} must declare release files`);

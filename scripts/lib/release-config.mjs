@@ -17,7 +17,7 @@
  * the only build that reads them (`scripts/build-employee-package.mjs`), so this module
  * and the standalone toolchain that carries it do not load that plugin.
  */
-import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
+import { CONFIG_FIELDS } from '../../packages/iam-core/src/config.mjs';
 import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 import { ENTERPRISE_CONFIG } from '../../services/forge-desktop/enterprise-config.mjs';
 

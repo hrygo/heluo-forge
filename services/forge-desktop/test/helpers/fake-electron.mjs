@@ -20,6 +20,7 @@ import { ENTERPRISE_CONFIG_FILE } from '../../src/enterprise-config-file.mjs';
 // already loaded, so that a click opens its window within a turn; an ask that finds it
 // missing is covered by the cases that hold its loading back.
 import '../../src/iam-login.mjs';
+import { createDshWorkspaceDriver } from '../../drivers/dsh-workspace-driver.mjs';
 import { LOG_LEVELS } from '../../src/log.mjs';
 import { createRuntime } from '../../src/runtime.mjs';
 import { startShell } from '../../src/shell.mjs';
@@ -583,24 +584,22 @@ export function world(t, {
   const processes = [];
   const installs = [];
   const exec = () => {};
-  const shell = startShell(fx.electron, {
+  const resolvedMarkerPath = markerPath ?? join(root, 'userData', 'first-run.json');
+  const resolvedAssetsCandidates = candidates ?? [pkg.directory];
+  const driver = createDshWorkspaceDriver({
     platform: electron.platform ?? 'linux',
-    assetsCandidates: candidates ?? [pkg.directory],
-    markerPath: markerPath ?? join(root, 'userData', 'first-run.json'),
-    iamWindowSizePath,
+    assetsCandidates: resolvedAssetsCandidates,
+    markerPath: resolvedMarkerPath,
+    ...(diagnosticLog === undefined ? {} : { diagnosticLog }),
     profile,
     ...(profileDir === undefined ? {} : { profileDir }),
     ...(resolveProfileDir === undefined ? {} : { resolveProfileDir }),
     ...(dshVersion === undefined ? {} : { dshVersion }),
-    bindHost,
+    ...(preflight === undefined ? {} : { preflight }),
     embeddedCommand: '/apps/electron',
     cliNode,
     loginPathVerified,
     loginPath,
-    ...(resolveEnv === undefined ? { env: { PATH: '/usr/bin' } } : { resolveEnv }),
-    ...(envSource === undefined ? {} : { envSource }),
-    ...(refreshEnv === undefined ? {} : { refreshEnv }),
-    ...(envRefreshDelayMs === undefined ? {} : { envRefreshDelayMs }),
     exec,
     scriptExec,
     loadInstaller: loadInstaller ?? (() => asInstallerModule(installer ?? (async (input) => {
@@ -621,6 +620,25 @@ export function world(t, {
     ...(port === undefined ? {} : { port }),
     ...(runtimePidStore === undefined ? {} : { runtimePidStore }),
     ...(orphanReclaim === undefined ? {} : { orphanReclaim }),
+    ...(verifyCoremailPayload === undefined ? {} : { verifyCoremailPayload }),
+    ...(preflightCoremail === undefined ? {} : { preflightCoremail }),
+    ...(prepareCoremail === undefined ? {} : { prepareCoremail }),
+    ...(resolveUpdater === undefined ? {} : { resolveUpdater }),
+    ...(prepareDesktopRollback === undefined ? {} : { prepareDesktopRollback }),
+    ...(probeLocalService === undefined ? {} : { probeLocalService }),
+  });
+  const shell = startShell(fx.electron, {
+    platform: electron.platform ?? 'linux',
+    assetsCandidates: resolvedAssetsCandidates,
+    driver,
+    iamWindowSizePath,
+    ...(profileDir === undefined ? {} : { profileDir }),
+    ...(resolveProfileDir === undefined ? {} : { resolveProfileDir }),
+    bindHost,
+    ...(resolveEnv === undefined ? { env: { PATH: '/usr/bin' } } : { resolveEnv }),
+    ...(envSource === undefined ? {} : { envSource }),
+    ...(refreshEnv === undefined ? {} : { refreshEnv }),
+    ...(envRefreshDelayMs === undefined ? {} : { envRefreshDelayMs }),
     trayIcon: '/apps/tray.png',
     statusPage: '/brand/status.html',
     updatePage,
@@ -629,20 +647,13 @@ export function world(t, {
     log: shellLog,
     ...(appVersion === undefined ? {} : { appVersion }),
     ...(updater === undefined ? {} : { updater }),
-    ...(resolveUpdater === undefined ? {} : { resolveUpdater }),
     ...(spawnInstaller === undefined ? {} : { spawnInstaller }),
-    ...(preflight === undefined ? {} : { preflight }),
-    ...(verifyCoremailPayload === undefined ? {} : { verifyCoremailPayload }),
-    ...(preflightCoremail === undefined ? {} : { preflightCoremail }),
-    ...(prepareCoremail === undefined ? {} : { prepareCoremail }),
     failureStopWaitMs,
     ...(diagnosticLog === undefined ? {} : { diagnosticLog }),
     ...(now === undefined ? {} : { now }),
     ...(probeIam === undefined ? {} : { probeIam }),
     allowMockIam,
-    ...(prepareDesktopRollback === undefined ? {} : { prepareDesktopRollback }),
     ...(updateCheckIntervalMs === undefined ? {} : { updateCheckIntervalMs }),
-    ...(probeLocalService === undefined ? {} : { probeLocalService }),
     ...(powerProbeDelayMs === undefined ? {} : { powerProbeDelayMs }),
     ...(powerUpdateDelayMs === undefined ? {} : { powerUpdateDelayMs }),
     ...(powerNow === undefined ? {} : { powerNow }),

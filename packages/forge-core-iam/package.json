@@ -42,6 +42,7 @@
     "heluo-forge": "./bin/heluo-forge.mjs"
   },
   "dependencies": {
-    "@heluo/forge-core-credentials-keychain": "workspace:*"
+    "@heluo/forge-core-credentials-keychain": "workspace:*",
+    "@heluo/iam-core": "workspace:*"
   }
 }
