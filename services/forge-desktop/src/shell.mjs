@@ -39,7 +39,8 @@ export { guidanceFor } from './shell/messages.mjs';
  *   runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
- *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
+ *   pnpmStore?: Function, verifyCoremailPayload?: Function, preflightCoremail?: Function, prepareCoremail?: Function,
+ *   profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string,
  *   locateEnterpriseAssetsAsync?: Function}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
@@ -57,57 +58,62 @@ export function startShell(electron, options) {
     return typeof options.diagnosticLog === 'string' && options.diagnosticLog !== '' ? appendDiagnostic(options.diagnosticLog, text) : false;
   }
 
-  // The sign-in is loaded when it is first asked for, and shared across asks.
-  let iamLogin = null;
-  let iamLoginLoading = null;
-  let signInEpoch = 0;
-
-  function loadIamLogin() {
-    if (iamLoginLoading !== null) return iamLoginLoading;
-    const loading = import('./iam-login.mjs').then(async ({ createDesktopIamLogin }) => {
-      iamLogin = createDesktopIamLogin(electron, {
-        allowMockIam: options.allowMockIam,
-        platform,
-        // The window's last user-chosen size: a missing or unreadable record is no
-        // preference, and a write that fails is reported once and changes nothing
-        // about the sign-in.
-        windowSize: typeof options.iamWindowSizePath === 'string' && options.iamWindowSizePath !== ''
-          ? (await import('./iam-window-size.mjs')).createIamWindowSizeStore({
-            path: options.iamWindowSizePath,
-            onError: (code) => log.warn('iam.windowSize', { code }),
-          })
-          : null,
-        // How a sign-in ended is for the log; of the addresses it went through,
-        // only a verified target's origin is told.
-        onEvent: ({ type, ...detail }) => log.info('iam.login', { event: type, ...detail }),
-        getAllowedHttpOrigin: () => context.ui.allowedHttpOrigin,
-        onDiagnostic: (entry) => record(iamLoginRecord({ at: now(), ...entry })),
+  function createLazyModal(loadFactory, failureEvent) {
+    let instance = null;
+    let loading = null;
+    let epoch = 0;
+    const load = () => {
+      if (loading !== null) return loading;
+      loading = loadFactory().then((modal) => {
+        instance = modal;
+        return modal;
+      }).catch((error) => {
+        loading = null;
+        throw error;
       });
-      return iamLogin;
-    });
-    iamLoginLoading = loading.catch((error) => {
-      iamLoginLoading = null;
-      throw error;
-    });
-    return iamLoginLoading;
+      return loading;
+    };
+    return {
+      open(input) {
+        if (instance !== null) {
+          instance.open(input);
+          return;
+        }
+        const at = epoch;
+        void load().then((modal) => {
+          if (at === epoch && !context.lifecycle.quitting) modal.open(input);
+        }, (error) => log.error(failureEvent, { ...(typeof error?.code === 'string' ? { code: error.code } : {}) }));
+      },
+      cancel() {
+        epoch += 1;
+        return instance?.cancel();
+      },
+    };
   }
 
-  function openIamLogin(input) {
-    if (iamLogin !== null) {
-      iamLogin.open(input);
-      return;
-    }
-    const epoch = signInEpoch;
-    void loadIamLogin()
-      .then((login) => {
-        if (epoch === signInEpoch) login.open(input);
-      }, (error) => log.error('iam.login-load-failed', { ...(typeof error?.code === 'string' ? { code: error.code } : {}) }));
-  }
+  const iamLogin = createLazyModal(() => import('./iam-login.mjs').then(async ({ createDesktopIamLogin }) => createDesktopIamLogin(electron, {
+    allowMockIam: options.allowMockIam,
+    platform,
+    // The window's last user-chosen size: a missing or unreadable record is no
+    // preference, and a write that fails is reported once and changes nothing
+    // about the sign-in.
+    windowSize: typeof options.iamWindowSizePath === 'string' && options.iamWindowSizePath !== ''
+      ? (await import('./iam-window-size.mjs')).createIamWindowSizeStore({
+        path: options.iamWindowSizePath,
+        onError: (code) => log.warn('iam.windowSize', { code }),
+      })
+      : null,
+    // How a sign-in ended is for the log; of the addresses it went through,
+    // only a verified target's origin is told.
+    onEvent: ({ type, ...detail }) => log.info('iam.login', { event: type, ...detail }),
+    getAllowedHttpOrigin: () => context.ui.allowedHttpOrigin,
+    onDiagnostic: (entry) => record(iamLoginRecord({ at: now(), ...entry })),
+  })), 'iam.login-load-failed');
 
-  function cancelIamLogin() {
-    signInEpoch += 1;
-    return iamLogin?.cancel();
-  }
+  const coremailConnect = createLazyModal(() => import('./coremail-connect.mjs').then(({ createDesktopCoremailConnect }) => createDesktopCoremailConnect(electron, {
+    platform,
+    onEvent: ({ type, ...detail }) => log.info('coremail.connect', { event: type, ...detail }),
+  })), 'coremail.connect-load-failed');
 
   // The shell's state, one group per controller: a controller writes only its own group and asks the owner for any other change.
   const context = createShellContext({
@@ -129,7 +135,7 @@ export function startShell(electron, options) {
   });
   // What one controller may ask of another: the same functions by name, whoever owns them.
   const bridge = {};
-  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin: { open: openIamLogin, cancel: cancelIamLogin }, environment, verifiedAssets, timing, bridge };
+  const shared = { electron, options, context, log, now, record, elapsedMs, iamLogin, coremailConnect, environment, verifiedAssets, timing, bridge };
   // The controllers, each made with the same shared dependencies; what each one returns is what the others may ask of it.
   Object.assign(bridge,
     createLifecycleController(shared),
@@ -236,12 +242,13 @@ export function startShell(electron, options) {
         needed = resolvedNeeded;
         bridge.showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
+      let assets = null;
       let cliRepairPromise = null;
       if (needed) {
         const firstRunStart = performance.now();
-        const ready = await bridge.performFirstRun();
+        assets = await bridge.performFirstRun();
         timing.stage('firstRunMs', firstRunStart);
-        if (!ready && !context.lifecycle.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
+        if (!assets && !context.lifecycle.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
         // A launcher the first run left for later is registered while the workspace starts.
         cliRepairPromise = bridge.reconcileDeferredCli();
       } else {
@@ -249,7 +256,7 @@ export function startShell(electron, options) {
         cliRepairPromise = bridge.repairCli();
       }
       if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
-      const launch = await bridge.startWorkspace({ advanceStep: needed });
+      const launch = await bridge.startWorkspace({ advanceStep: needed, assets: assets ?? undefined });
       if (cliRepairPromise !== null) await cliRepairPromise;
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       if (launch.started === false) return launch;
