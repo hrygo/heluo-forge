@@ -303,3 +303,173 @@ test('子进程输出里的代理内嵌凭据被脱敏', async () => {
   assert.equal(result.stderr.includes('svc-user'), false);
   assert.equal(result.stderr.includes('svc-pass'), false);
 });
+
+test('子进程回显注入的 DEVOPS_API_KEY 时出口逐字脱敏（回调路径）', async () => {
+  const token = 'synthetic-devops-token-alpha-0001';
+  const { execFile } = fakeExecFile((_call, callback) => {
+    callback(null, `key=${token}`, `failed with ${token}`);
+  });
+  const runner = createCliRunner({
+    execFile,
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: ['change', 'view', 'ARD1', '--json'] });
+  assert.equal(result.stdout, 'key=***');
+  assert.equal(result.stderr, 'failed with ***');
+  assert.equal(result.stdout.includes(token), false);
+  assert.equal(result.stderr.includes(token), false);
+});
+
+test('多来源注入的凭据全部收集且长串优先替换（不漏出长串后缀）', async () => {
+  const shortToken = 'synthetic-short-token';
+  const longToken = 'synthetic-short-token-and-more-suffix';
+  const { execFile, calls } = fakeExecFile((_call, callback) => {
+    callback(null, `long=${longToken} short=${shortToken}`, '');
+  });
+  const runner = createCliRunner({
+    execFile,
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: shortToken },
+    env: { DEVOPS_API_KEY: longToken },
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: ['change', 'view', 'ARD1', '--json'] });
+  assert.equal(calls[0].options.env.DEVOPS_API_KEY, longToken, '静态覆盖项是实际注入值');
+  assert.equal(result.stdout, 'long=*** short=***');
+});
+
+test('resolveChildEnv 注入的托管凭据回显时同样在出口脱敏', async () => {
+  const managedToken = 'synthetic-managed-token-beta-0002';
+  const { execFile, calls } = fakeExecFile((_call, callback) => {
+    callback(null, `managed=${managedToken}`, `echo ${managedToken}`);
+  });
+  const runner = createCliRunner({
+    execFile,
+    processEnv: { PATH: '/usr/bin' },
+    resolveChildEnv: async () => ({ DEVOPS_API_KEY: managedToken }),
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: ['change', 'view', 'ARD1', '--json'] });
+  assert.equal(calls[0].options.env.DEVOPS_API_KEY, managedToken, '托管凭据确实注入子进程');
+  assert.equal(result.stdout, 'managed=***');
+  assert.equal(result.stderr, 'echo ***');
+});
+
+test('Promise 路径的 stdout/stderr 同样脱敏（含字符串结果形态）', async () => {
+  const token = 'synthetic-devops-token-gamma-0003';
+  const objectRunner = createCliRunner({
+    execFile: async () => ({ exitCode: 0, stdout: `out ${token}`, stderr: `err ${token}` }),
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+  });
+  const objectResult = await objectRunner.run({ bin: 'dop', args: [] });
+  assert.equal(objectResult.stdout, 'out ***');
+  assert.equal(objectResult.stderr, 'err ***');
+
+  const stringRunner = createCliRunner({
+    execFile: async () => `out ${token}`,
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+  });
+  const stringResult = await stringRunner.run({ bin: 'dop', args: [] });
+  assert.equal(stringResult.stdout, 'out ***');
+});
+
+test('resolveChildEnv 抛错且错误信息含已注入凭据时 stderr 同样脱敏', async () => {
+  const token = 'synthetic-devops-token-epsilon-0005';
+  const runner = createCliRunner({
+    execFile: () => { throw new Error('不应启动子进程'); },
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+    resolveChildEnv: async () => { throw new Error(`托管解析失败 key=${token}`); },
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.exitCode, null);
+  assert.equal(result.stderr, '托管解析失败 key=***');
+  assert.equal(result.stderr.includes(token), false);
+});
+
+test('resolveChildEnv 抛错携带新解析凭据时同样脱敏（含错误对象字段与 cause 链）', async () => {
+  const knownToken = 'synthetic-devops-token-kappa-0010';
+  const freshToken = 'synthetic-managed-token-lambda-0011';
+  const causeToken = 'synthetic-cause-token-mu-0012';
+  const runner = createCliRunner({
+    execFile: () => { throw new Error('不应启动子进程'); },
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: knownToken },
+    resolveChildEnv: async () => {
+      const err = new Error(`托管解析失败 known=${knownToken} fresh=${freshToken} cause=${causeToken}`, {
+        cause: Object.assign(new Error(`上游回显 ${causeToken}`), {
+          DEVOPS_API_KEY: causeToken,
+          headers: { 'x-devops-key': causeToken },
+        }),
+      });
+      err.DEVOPS_API_KEY = freshToken;
+      err.headers = { authorization: `Bearer ${freshToken}` };
+      throw err;
+    },
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.exitCode, null);
+  assert.equal(result.stderr, '托管解析失败 known=*** fresh=*** cause=***');
+  assert.equal(result.stderr.includes(knownToken), false);
+  assert.equal(result.stderr.includes(freshToken), false);
+  assert.equal(result.stderr.includes(causeToken), false);
+});
+
+test('resolveChildEnv 返回 ok:false 且原因含凭据时 stderr 同样脱敏', async () => {
+  const token = 'synthetic-devops-token-zeta-0006';
+  const managedToken = 'synthetic-managed-token-eta-0007';
+  const runner = createCliRunner({
+    execFile: () => { throw new Error('不应启动子进程'); },
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+    resolveChildEnv: async () => ({
+      ok: false,
+      DEVOPS_API_KEY: managedToken,
+      message: `解析未就绪 key=${token} managed=${managedToken}`,
+    }),
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.exitCode, null);
+  assert.equal(result.stderr, '解析未就绪 key=*** managed=***');
+  assert.equal(result.stderr.includes(token), false);
+  assert.equal(result.stderr.includes(managedToken), false);
+});
+
+test('令牌跨越截断边界时先脱敏再截断，出口不残留令牌前缀', async () => {
+  const token = 'synthetic-devops-token-theta-0008';
+  const filler = 'x'.repeat(20);
+  const tail = 'z'.repeat(20);
+  // 原始长 20 + 6 + 30 + 20 = 76 字节，limit 30 时未修版本切在令牌开头（'key=sy' 残留）必失败；
+  // 脱敏后长 20 + 6 + 3 + 20 = 49 字节，截断落在尾部普通文本上。
+  const { execFile } = fakeExecFile((_call, callback) => {
+    callback(null, `${filler} key=${token} ${tail}`, '');
+  });
+  const runner = createCliRunner({
+    execFile,
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+    maxOutputBytes: 30,
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.truncated, true);
+  assert.equal(result.stdout, `${filler} key=*** z`);
+  assert.equal(result.stdout.includes(token), false);
+  assert.equal(result.stdout.includes(token.slice(0, 4)), false, '截断边界不应残留令牌前缀');
+});
+
+test('Promise 路径令牌跨越截断边界时同样先脱敏再截断', async () => {
+  const token = 'synthetic-devops-token-iota-0009';
+  const filler = 'y'.repeat(20);
+  const tail = 'z'.repeat(20);
+  const runner = createCliRunner({
+    execFile: async () => ({ exitCode: 0, stdout: `${filler} key=${token} ${tail}`, stderr: '' }),
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+    maxOutputBytes: 30,
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.truncated, true);
+  assert.equal(result.stdout, `${filler} key=*** z`);
+  assert.equal(result.stdout.includes(token.slice(0, 4)), false);
+});
+
+test('按字节截断落在多字节字符中间时不残留替换字符', async () => {
+  const { execFile } = fakeExecFile((_call, callback) => callback(null, '中文中文', ''));
+  const runner = createCliRunner({ execFile, maxOutputBytes: 4 });
+  const result = await runner.run({ bin: 'gh', args: [] });
+  assert.equal(result.truncated, true);
+  assert.equal(result.stdout, '中');
+  assert.equal(result.stdout.includes('\uFFFD'), false, '截断边界不应残留 U+FFFD');
+});
