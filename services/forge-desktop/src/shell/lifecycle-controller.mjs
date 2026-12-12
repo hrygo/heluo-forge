@@ -32,6 +32,7 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor?.dispose();
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
+    bridge.stopConcurrencyReconcile?.();
     await Promise.all([iamLogin.cancel(), coremailConnect?.cancel()]);
     // The Coremail check reads the package; it is ended before the app leaves.
     const stoppingCoremail = bridge.stopCoremailTask();
@@ -42,10 +43,11 @@ export function createLifecycleController({ electron, options, context, log, now
       await bridge.stopRuntimeBounded();
     }
     try {
+      const productName = context.appMeta?.productName ?? '小原 Work';
       const { response } = await electron.dialog.showMessageBox({
         type: 'error',
         title: TITLE,
-        message: '小原 Work 没能打开',
+        message: `${productName} 没能打开`,
         detail: guidanceFor(code) ?? guidanceFor('UNKNOWN'),
         buttons: bridge.hasLogDirectory() ? ['关闭', '打开日志文件夹'] : ['关闭'],
         cancelId: 0,
@@ -78,6 +80,7 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor?.dispose();
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
+    bridge.stopConcurrencyReconcile?.();
     await Promise.all([iamLogin.cancel(), coremailConnect?.cancel()]);
     if (finishing !== null) {
       try {
@@ -108,6 +111,7 @@ export function createLifecycleController({ electron, options, context, log, now
    */
   function leaveForUpdate(version) {
     context.lifecycle.quitting = true;
+    bridge.stopConcurrencyReconcile?.();
     void iamLogin.cancel();
     coremailConnect?.cancel();
     bridge.stopPeriodicUpdateCheck();

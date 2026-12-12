@@ -25,6 +25,7 @@ import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory }
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
 import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
+import { createDshWorkspaceDriver } from '../drivers/dsh-workspace-driver.mjs';
 import { createOrphanReclaimer } from './orphan-reclaim.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
@@ -272,24 +273,14 @@ async function main() {
     const env = requireResolvedEnv();
     return embeddedExec({ command: process.execPath, entry: EMBEDDED_ENTRY, env })(...args);
   };
-  await startShell(electron, {
-    platform: process.platform,
+  const markerPath = join(USER_DATA, 'first-run.json');
+  const diagnosticLog = diagnosticLogPath(USER_DATA);
+  const driver = createDshWorkspaceDriver({
     assetsCandidates,
-    markerPath: join(USER_DATA, 'first-run.json'),
-    // Where the authentication window's last user-chosen size is remembered.
-    iamWindowSizePath: join(USER_DATA, 'iam-window-size.json'),
-    // The first run and every reported failure are written here; the status page names the file.
-    diagnosticLog: diagnosticLogPath(USER_DATA),
-    // What the shell did and when, beside that file.
-    log: SHELL_LOG,
-    appVersion: electron.app.getVersion(),
+    markerPath,
+    diagnosticLog,
     profile: PROFILE,
-    resolveProfileDir: profileDirectory,
     dshVersion: readEmbeddedDshVersion(RUNTIME_LOCK),
-    bindHost: BIND_HOST,
-    // The embedded runtime is where the installer put it, and every package
-    // operation runs the pnpm of the bundled runtime. Said here, that is an
-    // explanation; found missing later, each is a service that leaves at once.
     preflight: () => {
       if (!existsSync(DSH_ENTRY)) fail('EMBEDDED_RUNTIME_MISSING', 'the embedded runtime entry is missing');
       if (!existsSync(RUNTIME_NODE) || !existsSync(RUNTIME_PNPM)) fail('EMBEDDED_RUNTIME_MISSING', 'the bundled runtime entry the package operations run from is missing');
@@ -298,24 +289,11 @@ async function main() {
     cliNode: RUNTIME_NODE,
     loginPathVerified: () => loginPathVerified,
     loginPath: () => loginPath,
-    // Where the login shell's part of the environment came from in this start, for the log.
-    envSource: () => envSource,
-    resolveEnv: async () => {
-      resolvedEnv = await environmentForChildren();
-      return resolvedEnv;
-    },
-    refreshEnv,
-    // The installer may run only the embedded runtime: this binary as Node, through the shell's entry,
-    // which hands dsh the bundled pnpm for every package operation. The plugin's own CLI — the secret
-    // provisioning commands — runs through the script executor instead: dsh would read that script's
-    // path as a profile name, so nothing of dsh is put in front of it.
     exec,
     scriptExec: (...args) => {
       const env = requireResolvedEnv();
       return embeddedScriptExec({ command: process.execPath, profileDir: profileDirectory(env), env })(...args);
     },
-    // The whole installer module, not just its entry: the first run reads from
-    // it what the installer is able to accept before handing anything over.
     loadInstaller,
     preflightDesktopDelivery: (installer, directory) => {
       if (typeof installer.preflightDesktopDelivery !== 'function') {
@@ -323,16 +301,10 @@ async function main() {
       }
       installer.preflightDesktopDelivery(directory, { retainSecretSource: isManagedDebSecretSource(directory) });
     },
-    // The store the bundled pnpm resolves for the shell's profile, asked of
-    // that pnpm once per first-run attempt in the setting the package
-    // operations will see. A store it cannot name is simply not handed over:
-    // the installer then meets a mismatching store the reactive way.
     pnpmStore: () => {
       const env = requireResolvedEnv();
       return resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd: profileDirectory(env), env });
     },
-    // The packaged shell owns revalidation. First run provides no cancellation
-    // (quit waits for the transaction); its read-only commands still wait for close.
     verifyWorkspace: (signal = new AbortController().signal) => {
       const env = requireResolvedEnv();
       return verifyProfileForWorkspace({
@@ -354,12 +326,6 @@ async function main() {
     port: PORT,
     runtimePidStore,
     orphanReclaim,
-    trayIcon: TRAY_ICON,
-    statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
-    updatePage: join(process.resourcesPath, ...UPDATE_PAGE_PARTS),
-    updateStatePath: join(USER_DATA, 'updates', 'notice.json'),
-    allowMockIam: process.env.HELUO_DESKTOP_IAM_MOCK === '1',
-    probeIam: async (url) => (await import('./iam-probe.mjs')).probeIam(url),
     probeLocalService,
     resolveUpdater,
     prepareDesktopRollback: async () => {
@@ -393,6 +359,33 @@ async function main() {
         fail('UPDATE_ROLLBACK_PREPARE_FAILED', error?.message ?? 'failed to prepare desktop rollback archives');
       }
     },
+  });
+  await startShell(electron, {
+    platform: process.platform,
+    assetsCandidates,
+    driver,
+    // Where the authentication window's last user-chosen size is remembered.
+    iamWindowSizePath: join(USER_DATA, 'iam-window-size.json'),
+    // The first run and every reported failure are written here; the status page names the file.
+    diagnosticLog,
+    // What the shell did and when, beside that file.
+    log: SHELL_LOG,
+    appVersion: electron.app.getVersion(),
+    resolveProfileDir: profileDirectory,
+    bindHost: BIND_HOST,
+    // Where the login shell's part of the environment came from in this start, for the log.
+    envSource: () => envSource,
+    resolveEnv: async () => {
+      resolvedEnv = await environmentForChildren();
+      return resolvedEnv;
+    },
+    refreshEnv,
+    trayIcon: TRAY_ICON,
+    statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
+    updatePage: join(process.resourcesPath, ...UPDATE_PAGE_PARTS),
+    updateStatePath: join(USER_DATA, 'updates', 'notice.json'),
+    allowMockIam: process.env.HELUO_DESKTOP_IAM_MOCK === '1',
+    probeIam: async (url) => (await import('./iam-probe.mjs')).probeIam(url),
     spawnInstaller: async (installerPath, args) => {
       const { windowsInstallerSpawnOptions } = await import('./updater.mjs');
       return new Promise((resolve, reject) => {
