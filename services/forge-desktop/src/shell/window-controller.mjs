@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { diagnosisRecord, externalOpenFailed, failureRecord, firstRunStopped, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { closeAction } from '../lifecycle.mjs';
 import { consoleLevel } from '../log.mjs';
-import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
+import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isAllowedCoremailDownload, isAllowedSubframeNavigation, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
 import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions, workspaceThemeSyncScript } from '../window-chrome.mjs';
 import { TITLE, guidanceFor } from './messages.mjs';
 
@@ -365,6 +365,14 @@ export function createWindowController({ electron, options, context, log, now, r
       bridge.revealUpdateNotice();
     });
     workspace.on('will-frame-navigate', (event) => {
+      if (event.isMainFrame === false) {
+        const targetUrl = event.url;
+        if (!isAllowedSubframeNavigation(targetUrl, { origin: context.ui.trustedOrigin })) {
+          event.preventDefault();
+          log.warn('navigation.subframe-blocked', { origin: originOf(targetUrl) });
+        }
+        return;
+      }
       if (!isDesktopIamTarget(event.url)) return;
       event.preventDefault();
       const origin = context.ui.trustedOrigin;
@@ -442,12 +450,32 @@ export function createWindowController({ electron, options, context, log, now, r
       ? parseShellPageUrl(url, options.statusPage) !== null
       : context.ui.workspaceLoaded && classifyTarget(url, { origin: context.ui.trustedOrigin }) === 'load';
     const allowsPermission = (contents, permission, details) => contents === workspace
-      && !context.lifecycle.quitting && permissionAllowed(permission, details, isTrustedClipboardPage);
+      && !context.lifecycle.quitting
+      && permissionAllowed(permission, details, isTrustedClipboardPage, { trustedOrigin: context.ui.trustedOrigin });
     electron.session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
       callback(allowsPermission(contents, permission, details));
     });
     electron.session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
       return allowsPermission(contents, permission, details);
+    });
+    const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+    const downloadSession = workspace.session ?? electron.session.defaultSession;
+    downloadSession?.on?.('will-download', (event, item, webContents) => {
+      if (webContents && webContents !== workspace) return;
+      const downloadUrl = item?.getURL?.() ?? '';
+      const origin = context.ui.trustedOrigin;
+      if (!context.ui.workspaceLoaded || context.lifecycle.quitting || !isAllowedCoremailDownload(downloadUrl, { trustedOrigin: origin })) {
+        event?.preventDefault?.();
+        item?.cancel?.();
+        log.warn('download.blocked', { origin: originOf(downloadUrl) });
+        return;
+      }
+      const totalBytes = Number(item?.getTotalBytes?.() ?? 0);
+      if (totalBytes > MAX_DOWNLOAD_BYTES) {
+        event?.preventDefault?.();
+        item?.cancel?.();
+        log.warn('download.size-exceeded', { totalBytes, limit: MAX_DOWNLOAD_BYTES });
+      }
     });
     window.on('close', (event) => {
       void iamLogin.cancel();
