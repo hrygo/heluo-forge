@@ -11,6 +11,7 @@ import {
   computeAccountHash,
   COREMAIL_STANDALONE_PORTS,
   createCoremailStandaloneDriver,
+  createEmbeddedIamAdapter,
   selectStandalonePort,
   validatePublicProfile,
 } from '../drivers/coremail-standalone-driver.mjs';
@@ -110,15 +111,20 @@ test('T-02/T-03/T-07: validatePublicProfile, computeAccountHash, stdin handshake
   // Driver spawnRuntime stdin handshake & onIamRevoked
   let writtenStdin = '';
   let killedSignal = null;
+  let spawnedArgs = null;
   const driver = createCoremailStandaloneDriver({
     publicProfile: profile,
     backendEntry: '/mock/backend.mjs',
-    spawnProcess: () => ({
-      pid: 4321,
-      stdin: { end: (chunk) => { writtenStdin = chunk; } },
-      kill: (sig) => { killedSignal = sig; },
-    }),
+    spawnProcess: (_exe, args) => {
+      spawnedArgs = args;
+      return {
+        pid: 4321,
+        stdin: { end: (chunk) => { writtenStdin = chunk; } },
+        kill: (sig) => { killedSignal = sig; },
+      };
+    },
   });
+  assert.equal(driver.appMeta.upgradeGuid, '8a7b4f1c-5f63-4c28-9f11-c04e3a110001');
   driver.spawnRuntime({
     handshake: {
       shellId: 'coremail-standalone',
@@ -129,6 +135,7 @@ test('T-02/T-03/T-07: validatePublicProfile, computeAccountHash, stdin handshake
       sessionKey: null,
     },
   });
+  assert.deepEqual(spawnedArgs, ['/mock/backend.mjs', 'serve', '--port', '30812', '--no-open', '--stdin-handshake']);
   const parsed = JSON.parse(writtenStdin.trim());
   assert.equal(parsed.shellId, 'coremail-standalone');
   assert.equal(parsed.localApiToken, 'loc');
@@ -320,6 +327,61 @@ test('T-16 standalone: standaloneChromeInjectionScript sets darwin & win32 safe-
 
   const winFallback = runScript(standaloneChromeInjectionScript({ platform: 'win32', fullscreen: false }), { wco: null });
   assert.equal(winFallback.props.get('--desktop-caption-right-clearance'), '140px');
+});
+
+test('createEmbeddedIamAdapter adapts @heluo/iam-core standalone session API', async () => {
+  let cancelled = false;
+  let signedOut = false;
+  let disposed = false;
+  let hydrated = false;
+  let rejectCompletion;
+  const session = {
+    async hydrate() {
+      hydrated = true;
+      return { state: 'ready', canonicalEmail: ALICE_EMAIL.toLowerCase() };
+    },
+    view() {
+      return { state: hydrated ? 'ready' : 'signed-out', canonicalEmail: ALICE_EMAIL.toLowerCase() };
+    },
+    async beginSignIn() {
+      return {
+        authorizationUrl: `${HTTPS_SCHEME}iam.corp.example/auth`,
+        redirectUri: `${HTTP_SCHEME}127.0.0.1:38400/callback`,
+        waitForCompletion: () => new Promise((_resolve, reject) => {
+          rejectCompletion = reject;
+        }),
+        async cancel() {
+          cancelled = true;
+          rejectCompletion(new Error('IAM_ATTEMPT_CANCELLED'));
+        },
+      };
+    },
+    async ensureValidToken() {
+      return 'access-tok-1';
+    },
+    async signOut() {
+      signedOut = true;
+      return { state: 'ok' };
+    },
+    async dispose() {
+      disposed = true;
+    },
+  };
+
+  const adapter = createEmbeddedIamAdapter({ iamCore: session });
+  const signInPromise = adapter.beginSignIn();
+  await new Promise((r) => setTimeout(r, 10));
+  await adapter.cancelSignIn();
+  await assert.rejects(() => signInPromise, /IAM_ATTEMPT_CANCELLED/);
+  assert.equal(cancelled, true);
+
+  const status = await adapter.getStatus();
+  assert.equal(status.state, 'ready');
+  assert.equal(await adapter.ensureValidToken(), 'access-tok-1');
+  await adapter.signOut();
+  assert.equal(signedOut, true);
+  await adapter.dispose();
+  assert.equal(disposed, true);
 });
 
 test('PR-07 hardening: lazy publicProfilePath, undefined mainFrame guard, child exit ordering, lock/server guards, WCO fullscreen toggle, and runtime entry checks', async () => {
