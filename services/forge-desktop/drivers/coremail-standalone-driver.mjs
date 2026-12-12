@@ -74,28 +74,101 @@ export function computeAccountHash(tenantEnv, canonicalAccountEmail) {
 /**
  * Zero-DSH `IamAuthAdapter` for standalone mode, delegating directly to `@heluo/iam-core`.
  */
-export function createEmbeddedIamAdapter({ iamCore, tokenStore, publicProfile, getPublicProfile }) {
+export function createEmbeddedIamAdapter({ iamCore, tokenStore, publicProfile, getPublicProfile, openExternalUrl } = {}) {
   const resolveProfile = () => (typeof getPublicProfile === 'function' ? getPublicProfile() : publicProfile);
-  return {
-    mode: 'embedded-iam-core',
-    async beginSignIn() {
-      if (typeof iamCore?.signIn !== 'function') {
-        throw Object.assign(new Error('iamCore.signIn is unavailable'), { code: 'IAM_CORE_UNAVAILABLE' });
-      }
+  let activeSession = null;
+  let activeAttempt = null;
+
+  function resolveSession() {
+    if (activeSession) return activeSession;
+    if (typeof iamCore?.beginSignIn === 'function') {
+      activeSession = iamCore;
+      return activeSession;
+    }
+    const factory = typeof iamCore === 'function'
+      ? iamCore
+      : (typeof iamCore?.createStandaloneIamSession === 'function' ? iamCore.createStandaloneIamSession : null);
+    if (factory) {
       const profile = resolveProfile();
-      return iamCore.signIn({
+      activeSession = factory({
         issuer: profile.iam.issuer,
         clientId: profile.iam.clientId,
         scopes: profile.iam.scopes,
-        loopbackPortRange: profile.iam.loopbackPortRange,
-        tokenStore,
-      });
+        callbackPort: profile.iam.loopbackPortRange?.[0],
+      }, { tokenStore });
+      return activeSession;
+    }
+    return null;
+  }
+
+  return {
+    mode: 'embedded-iam-core',
+    async beginSignIn({ openExternalUrl: overrideOpenUrl } = {}) {
+      const session = resolveSession();
+      if (session) {
+        const attempt = await session.beginSignIn({
+          openExternalUrl: overrideOpenUrl ?? openExternalUrl,
+        });
+        activeAttempt = attempt ?? null;
+        if (typeof attempt?.waitForCompletion === 'function') {
+          try {
+            return await attempt.waitForCompletion();
+          } finally {
+            if (activeAttempt === attempt) activeAttempt = null;
+          }
+        }
+        return attempt;
+      }
+      if (typeof iamCore?.signIn === 'function') {
+        const profile = resolveProfile();
+        return iamCore.signIn({
+          issuer: profile.iam.issuer,
+          clientId: profile.iam.clientId,
+          scopes: profile.iam.scopes,
+          loopbackPortRange: profile.iam.loopbackPortRange,
+          tokenStore,
+        });
+      }
+      throw Object.assign(new Error('iamCore.beginSignIn is unavailable'), { code: 'IAM_CORE_UNAVAILABLE' });
     },
     async cancelSignIn() {
+      if (typeof activeAttempt?.cancel === 'function') {
+        const attempt = activeAttempt;
+        activeAttempt = null;
+        await attempt.cancel();
+        return;
+      }
       await iamCore?.cancelSignIn?.();
     },
     async getStatus() {
+      const session = resolveSession();
+      if (session) {
+        if (typeof session.hydrate === 'function' && session.view?.()?.state === 'signed-out') {
+          await session.hydrate();
+        }
+        return typeof session.view === 'function' ? session.view() : { state: 'signed-out' };
+      }
       return (await iamCore?.getStatus?.({ tokenStore })) ?? { state: 'signed-out' };
+    },
+    async ensureValidToken(opts) {
+      const session = resolveSession();
+      if (typeof session?.ensureValidToken === 'function') {
+        return session.ensureValidToken(opts);
+      }
+      throw Object.assign(new Error('iamCore.ensureValidToken is unavailable'), { code: 'IAM_CORE_UNAVAILABLE' });
+    },
+    async signOut(opts) {
+      const session = resolveSession();
+      if (typeof session?.signOut === 'function') {
+        return session.signOut(opts);
+      }
+      await iamCore?.signOut?.(opts);
+    },
+    async dispose() {
+      activeAttempt = null;
+      const session = activeSession;
+      activeSession = null;
+      await session?.dispose?.();
     },
   };
 }
@@ -247,7 +320,7 @@ export function createCoremailStandaloneDriver(options = {}) {
     appMeta: {
       appId: appMeta.appId ?? 'com.heluo.coremail.desktop',
       productName: appMeta.productName ?? 'Coremail 邮件客户端',
-      upgradeGuid: appMeta.upgradeGuid ?? '8a7b4f1c-5f63-4c28-9f11-coremail0001',
+      upgradeGuid: appMeta.upgradeGuid ?? '8a7b4f1c-5f63-4c28-9f11-c04e3a110001',
       userDataDirName: appMeta.userDataDirName ?? 'CoremailDesktop',
     },
     iamAuthAdapter,
@@ -329,7 +402,7 @@ export function createCoremailStandaloneDriver(options = {}) {
       }
       activeLocalToken = handshake.localApiToken;
       const port = activePort ?? COREMAIL_STANDALONE_PORTS[0];
-      const args = [backendEntry, '--port', String(port), '--embed', 'desktop'];
+      const args = [backendEntry, 'serve', '--port', String(port), '--no-open', '--stdin-handshake'];
       const child = spawnProcess(nodeExecutable, args, {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
