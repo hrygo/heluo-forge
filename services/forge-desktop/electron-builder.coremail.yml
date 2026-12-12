@@ -1,0 +1,73 @@
+appId: com.heluo.coremail.desktop
+productName: Coremail 邮件客户端
+artifactName: coremail-desktop-${version}-${os}-${arch}.${ext}
+asar: true
+compression: maximum
+directories:
+  output: dist-coremail
+  buildResources: resources
+files:
+  - from: .
+    filter:
+      - package.json
+      - src/**/*
+      - "!src/shell/dsh-*"
+      - drivers/coremail-standalone-driver.mjs
+      - "!drivers/dsh-workspace-driver.mjs"
+      - resources/**/*
+      - "!**/dsh/**"
+      - "!**/dsh-*"
+      - "!**/dsh-*/**"
+      - "!**/forge-dsh/**"
+      - "!**/@cordisjs/**"
+      - "!**/cordis*/**"
+      - "!**/forge-core-iam/**"
+      - "!**/forge-core-credentials-keychain/**"
+      - "!**/playwright*/**"
+      - "!**/ms-playwright/**"
+      - "!**/chromium-*/**"
+      - "!**/chrome-headless-shell/**"
+extraResources:
+  - from: resources/coremail-runtime
+    to: coremail-runtime
+  - from: resources/node24-runtime
+    to: node24-runtime
+  - from: resources/public-profile.json
+    to: public-profile.json
+  - from: resources/product-manifest.json
+    to: product-manifest.json
+mac:
+  category: public.app-category.productivity
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  guid: 8a7b4f1c-5f63-4c28-9f11-c04e3a110001
+linux:
+  category: Office;Email
+  target:
+    - target: AppImage
+      arch:
+        - x64
+        - arm64
+    - target: deb
+      arch:
+        - x64
+        - arm64

@@ -55,14 +55,15 @@ export function createUpdateController({ electron, options, context, log, now, r
   function prepareUpdater() {
     if (context.update.updaterReady === null) {
       context.update.updaterReady = Promise.resolve().then(async () => {
-        const needsUpdater = context.update.updater === null && typeof options.resolveUpdater === 'function';
+        const resolveUpdater = options.driver?.resolveUpdater ?? options.resolveUpdater;
+        const needsUpdater = context.update.updater === null && typeof resolveUpdater === 'function';
         if (context.ui.iamDisplayName === null || context.ui.allowedHttpOrigin === null || needsUpdater) {
           try {
             const assets = await verifiedAssets.verify({ deferCoremail: true });
             const { iamDisplayName, allowedHttpOrigin } = verifiedAssets.settings(assets);
             bridge.setIamDisplayName(iamDisplayName);
             bridge.allowHttpOrigin(allowedHttpOrigin);
-            if (needsUpdater) context.update.updater = await options.resolveUpdater(assets.directory);
+            if (needsUpdater) context.update.updater = await resolveUpdater(assets.directory);
           } catch {
             // Optional package settings do not block an already-initialized workspace.
           }
@@ -655,7 +656,7 @@ export function createUpdateController({ electron, options, context, log, now, r
           await iamLogin.cancel();
           stopped = await bridge.stopRuntimeBounded((completion) => { lateStop = completion; });
           if (!stopped) fail('UPDATE_STOP_FAILED', 'the workspace is still running');
-          if (options.prepareDesktopRollback !== undefined) await options.prepareDesktopRollback();
+          if (typeof options.driver?.onUpdatePrepare === 'function') await options.driver.onUpdatePrepare();
         },
         spawnInstaller: options.spawnInstaller && ((...args) => {
           beginInstall();

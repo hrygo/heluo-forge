@@ -10,6 +10,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { dirname, join } from 'node:path';
 
 import { ENTERPRISE_BASE, forgeDependencyErrors, patchMemberName, forgePackageRole } from './forge-dependency-rules.mjs';
+import { SHARED_CORE_PACKAGE_NAMES, SHARED_CORE_PACKAGES } from './shared-core-packages.mjs';
 
 const LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepare'];
 
@@ -339,6 +340,8 @@ export function checkBundleClosure(root, errors) {
   const known = new Set([...manifests.values()].map((pkg) => pkg.name).filter((name) => typeof name === 'string'));
 
   for (const [name, pkg] of manifests) {
+    // 零 DSH 共享内核不是 DSH bundle：不参与闭包/装配校验，其不变量由 checkRepo 反向断言。
+    if (SHARED_CORE_PACKAGES.has(name)) continue;
     const label = `packages/${name}`;
     const base = join(packagesDir, name);
     checkManifestShape(label, pkg, errors);
@@ -384,7 +387,9 @@ export function auditTarball({ label, manifest, packed }) {
     if (manifest.dependencies?.[name] === undefined || !paths.has(`node_modules/${name}/package.json`)) {
       errors.push(`bundle: ${label} tarball is missing bundled member ${name}`);
     }
-    if (!name.startsWith('@heluo/forge-')) errors.push(`bundle: ${label} tarball must not bundle external/kernel package ${name}`);
+    if (!name.startsWith('@heluo/forge-') && !SHARED_CORE_PACKAGE_NAMES.has(name)) {
+      errors.push(`bundle: ${label} tarball must not bundle external/kernel package ${name}`);
+    }
   }
   const hasDir = (dir) => [...paths.keys()].some((path) => path.startsWith(`${dir}/`));
   const requirePacked = (value, where) => {
@@ -455,7 +460,8 @@ export function auditReleaseClosure(base, { allowInstalledBinLinks = false, plat
     errors.push(...forgeDependencyErrors(`bundle: release ${pkg.name}`, pkg, { root: dir === base }));
     for (const [name, spec] of Object.entries(pkg.dependencies ?? {})) {
       const member = join(rootModules, name);
-      if (!name.startsWith('@heluo/forge-') || typeof spec !== 'string' || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u.test(spec)) {
+      const localMember = name.startsWith('@heluo/forge-') || SHARED_CORE_PACKAGE_NAMES.has(name);
+      if (!localMember || typeof spec !== 'string' || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u.test(spec)) {
         errors.push(`bundle: release ${pkg.name} has unclosed runtime dependency ${name} (${spec})`);
         continue;
       }
