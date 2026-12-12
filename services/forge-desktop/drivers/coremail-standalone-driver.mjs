@@ -74,18 +74,20 @@ export function computeAccountHash(tenantEnv, canonicalAccountEmail) {
 /**
  * Zero-DSH `IamAuthAdapter` for standalone mode, delegating directly to `@heluo/iam-core`.
  */
-export function createEmbeddedIamAdapter({ iamCore, tokenStore, publicProfile }) {
+export function createEmbeddedIamAdapter({ iamCore, tokenStore, publicProfile, getPublicProfile }) {
+  const resolveProfile = () => (typeof getPublicProfile === 'function' ? getPublicProfile() : publicProfile);
   return {
     mode: 'embedded-iam-core',
     async beginSignIn() {
       if (typeof iamCore?.signIn !== 'function') {
         throw Object.assign(new Error('iamCore.signIn is unavailable'), { code: 'IAM_CORE_UNAVAILABLE' });
       }
+      const profile = resolveProfile();
       return iamCore.signIn({
-        issuer: publicProfile.iam.issuer,
-        clientId: publicProfile.iam.clientId,
-        scopes: publicProfile.iam.scopes,
-        loopbackPortRange: publicProfile.iam.loopbackPortRange,
+        issuer: profile.iam.issuer,
+        clientId: profile.iam.clientId,
+        scopes: profile.iam.scopes,
+        loopbackPortRange: profile.iam.loopbackPortRange,
         tokenStore,
       });
     },
@@ -144,7 +146,7 @@ export function attachLocalApiTokenInjector({
   const filter = { urls: [`${expectedOrigin}/*`] };
   const listener = (details, callback) => {
     const mainFrame = typeof getMainFrame === 'function' ? getMainFrame() : null;
-    const isMainFrame = mainFrame !== null && details?.frame === mainFrame;
+    const isMainFrame = mainFrame != null && details?.frame === mainFrame;
     if (!isMainFrame) {
       callback({ requestHeaders: details.requestHeaders });
       return;
@@ -192,6 +194,34 @@ export function createCoremailStandaloneDriver(options = {}) {
   let activeChild = null;
   let activeLock = null;
 
+  async function stopActiveChild(timeoutMs = 5_000) {
+    const child = activeChild;
+    activeChild = null;
+    if (!child) return;
+    const exitPromise = child.exited && typeof child.exited.then === 'function'
+      ? child.exited
+      : typeof child.once === 'function'
+        ? new Promise((resolve) => child.once('exit', resolve))
+        : null;
+    if (typeof child.kill === 'function') {
+      child.kill('SIGTERM');
+    }
+    if (exitPromise) {
+      let timer;
+      const timedOut = await Promise.race([
+        exitPromise.then(() => false, () => false),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(true), timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+      clearTimeout(timer);
+      if (timedOut && typeof child.kill === 'function') {
+        try { child.kill('SIGKILL'); } catch {}
+      }
+    }
+  }
+
   function loadProfile() {
     if (loadedProfile) return loadedProfile;
     if (!publicProfilePath || !existsSync(publicProfilePath)) {
@@ -203,11 +233,11 @@ export function createCoremailStandaloneDriver(options = {}) {
   }
 
   const iamAuthAdapter = options.iamAuthAdapter ?? (
-    loadedProfile || iamCore
+    loadedProfile || publicProfilePath || iamCore
       ? createEmbeddedIamAdapter({
         iamCore,
         tokenStore,
-        publicProfile: loadedProfile ?? { iam: { issuer: '', clientId: '', scopes: ['openid'], loopbackPortRange: [38400, 38420] } },
+        getPublicProfile: loadProfile,
       })
       : null
   );
@@ -224,7 +254,7 @@ export function createCoremailStandaloneDriver(options = {}) {
 
     async preflight() {
       loadProfile();
-      if (backendEntry && !existsSync(backendEntry)) {
+      if (!backendEntry || !existsSync(backendEntry)) {
         throw Object.assign(new Error('Coremail backend entry missing'), { code: 'COREMAIL_RUNTIME_MISSING' });
       }
       // Verify `node:sqlite` availability without touching Playwright.
@@ -291,6 +321,12 @@ export function createCoremailStandaloneDriver(options = {}) {
       if (!handshake.localApiToken) {
         throw Object.assign(new Error('localApiToken is required in standalone mode'), { code: 'LOCAL_API_TOKEN_MISSING' });
       }
+      if (!backendEntry) {
+        throw Object.assign(new Error('Coremail backend entry missing'), { code: 'COREMAIL_RUNTIME_MISSING' });
+      }
+      if (typeof spawnProcess !== 'function') {
+        throw Object.assign(new Error('spawnProcess is unavailable'), { code: 'SPAWN_PROCESS_UNAVAILABLE' });
+      }
       activeLocalToken = handshake.localApiToken;
       const port = activePort ?? COREMAIL_STANDALONE_PORTS[0];
       const args = [backendEntry, '--port', String(port), '--embed', 'desktop'];
@@ -335,18 +371,14 @@ export function createCoremailStandaloneDriver(options = {}) {
 
     async onIamRevoked(_reason) {
       await abortInFlightAuth();
-      if (activeChild && typeof activeChild.kill === 'function') {
-        activeChild.kill('SIGTERM');
-      }
+      await stopActiveChild();
       activeLock?.release();
       activeLock = null;
     },
 
     async onUpdatePrepare() {
       await abortInFlightAuth();
-      if (activeChild && typeof activeChild.kill === 'function') {
-        activeChild.kill('SIGTERM');
-      }
+      await stopActiveChild();
       await performWalCheckpoint();
       await prepareRollbackSnapshot();
       activeLock?.release();
@@ -355,9 +387,7 @@ export function createCoremailStandaloneDriver(options = {}) {
 
     async cleanUninstall({ removeUserData = false } = {}) {
       await abortInFlightAuth();
-      if (activeChild && typeof activeChild.kill === 'function') {
-        activeChild.kill('SIGTERM');
-      }
+      await stopActiveChild();
       activeLock?.release();
       activeLock = null;
       if (installDir && existsSync(installDir)) {
@@ -370,7 +400,11 @@ export function createCoremailStandaloneDriver(options = {}) {
       if (removeUserData === true && dataDir && existsSync(dataDir)) {
         rmSync(dataDir, { recursive: true, force: true });
       }
-      return { removedInstall: Boolean(installDir), removedState: Boolean(stateDir), removedUserData: removeUserData === true };
+      return {
+        removedInstall: Boolean(installDir) && !existsSync(installDir),
+        removedState: Boolean(stateDir) && !existsSync(stateDir),
+        removedUserData: removeUserData === true && Boolean(dataDir) && !existsSync(dataDir),
+      };
     },
 
     generateTokens() {
