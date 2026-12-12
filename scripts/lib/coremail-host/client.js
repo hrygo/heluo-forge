@@ -695,6 +695,7 @@ window.__ModuleLoader__.load({
             sidebarRight: ctx.sidebarRight ?? null,
             conversation: ctx.conversation ?? null,
             sessions: ctx.sessions ?? null,
+            bridge: ctx.mailPanelBridge ?? ctx.bridge ?? null,
           });
           const onWindowMessage = (event) => {
             handoffController.handleMessage(event);
