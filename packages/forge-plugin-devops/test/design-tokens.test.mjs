@@ -70,6 +70,14 @@ test('forge-devops CSS adopts IAM card/button/input/state tokens without legacy 
   );
 });
 
+test('injected CSS contains no undefined/NaN from METRICS interpolation (#749)', () => {
+  const css = captureInjectedCss();
+  assert.ok(css.length > 0, 'ensureStyle should populate stylesheet content');
+  assert.doesNotMatch(css, /\bundefined\b|\bNaN\b/u, 'CSS 模板插值不得产出 undefined/NaN（未定义的 METRICS 键会静默生成非法声明）');
+  assert.match(css, /\.fdv-unavailable\{[^}]*padding:10px 12px/u, '.fdv-unavailable 的 noticePad 必须解析为 10px 12px');
+  assert.match(css, /\.fdv-cred-alert\{[^}]*padding:10px 12px/u, '.fdv-cred-alert 的 noticePad 必须解析为 10px 12px');
+});
+
 test('ReadinessSection renders card surface, icon avatar, and bordered secondary action buttons', async () => {
   const ok = (body) => ({ ok: true, status: 200, body });
   const mounted = await mountReadiness({

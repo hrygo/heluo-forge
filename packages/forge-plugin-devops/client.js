@@ -241,6 +241,8 @@ window.__ModuleLoader__.load({
       footerGapTop: 14,
       buttonHeight: 32,
       compactButtonHeight: 26,
+      noticePadY: 10,
+      noticePadX: 12,
       separator: 0.5,
       tagHeight: 20,
       tagSize: 11,
