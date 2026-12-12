@@ -66,9 +66,10 @@ function publicTarball({ managedActivation = false } = {}) {
     ...(managedActivation ? [{ path: 'src/managed-activation.mjs', body: 'export function runManagedActivation() {}\n' }] : []),
     { path: 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js',
       body: readFileSync(new URL('../packages/forge-plugin-skills-manager/lib/nacos.js', import.meta.url)) },
+    // IAM 校验器实现随零 DSH 共享内核发行，夹具按其实际落位提供。
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((name) => ({
-      path: `node_modules/@heluo/forge-core-iam/src/${name}`,
-      body: readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url)),
+      path: `node_modules/@heluo/iam-core/src/${name}`,
+      body: readFileSync(new URL(`../packages/iam-core/src/${name}`, import.meta.url)),
     })),
     ...GITEE_VALIDATOR_MODULES.map((name) => ({
       path: `node_modules/@heluo/forge-plugin-gitee/src/${name}`,

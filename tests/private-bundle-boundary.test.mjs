@@ -118,8 +118,8 @@ function publicTarball({ extraFiles = [] } = {}) {
     { path: 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js',
       body: readFileSync(new URL('../packages/forge-plugin-skills-manager/lib/nacos.js', import.meta.url)) },
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((name) => ({
-      path: `node_modules/@heluo/forge-core-iam/src/${name}`,
-      body: readFileSync(join(repo, 'packages', 'forge-core-iam', 'src', name)),
+      path: `node_modules/@heluo/iam-core/src/${name}`,
+      body: readFileSync(join(repo, 'packages', 'iam-core', 'src', name)),
     })),
     ...GITEE_VALIDATOR_MODULES.map((name) => ({
       path: `node_modules/@heluo/forge-plugin-gitee/src/${name}`,

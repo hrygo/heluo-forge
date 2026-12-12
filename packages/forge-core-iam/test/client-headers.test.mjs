@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import manifest from '../package.json' with { type: 'json' };
 import {
   applyEnterpriseHeaders,
@@ -26,6 +26,8 @@ async function importInstalledIam(ownerDir) {
   await mkdir(iamDir, { recursive: true });
   await writeFile(join(iamDir, 'package.json'), JSON.stringify({ ...manifest, version: '1.2.3' }));
   await cp(new URL('../src/', import.meta.url), join(iamDir, 'src'), { recursive: true });
+  const iamCoreLink = join(ownerDir, 'node_modules', '@heluo', 'iam-core');
+  await symlink(fileURLToPath(new URL('../../iam-core/', import.meta.url)), iamCoreLink, 'dir').catch(() => {});
   return import(pathToFileURL(join(iamDir, 'src', 'managed-models.mjs')).href);
 }
 
