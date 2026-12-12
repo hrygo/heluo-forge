@@ -323,7 +323,7 @@ async function cancelHost({ session, origin }) {
   }
 }
 
-function createDefaultHttpIamAdapter() {
+export function createDefaultHttpIamAdapter() {
   return {
     mode: 'dsh-http',
     async beginSignIn({ workspaceSession, origin }) {

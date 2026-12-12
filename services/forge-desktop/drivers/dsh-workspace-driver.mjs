@@ -35,59 +35,9 @@ import {
   writeFirstRunMarker,
 } from '../src/first-run.mjs';
 
-const API_PREFIX = '/api/forge-iam';
-const HOST_TIMEOUT_MS = 30_000;
-const CANCEL_TIMEOUT_MS = 5_000;
-const SETTLED_HOST_STATES = new Set(['unconfigured', 'signed-out', 'ready', 'expired', 'unreachable', 'error']);
+import { createDefaultHttpIamAdapter } from '../src/iam-login.mjs';
 
-async function postHostIam(session, origin, action, timeout) {
-  return session.fetch(new URL(`${API_PREFIX}/${action}`, origin).href, {
-    method: 'POST',
-    credentials: 'include',
-    redirect: 'error',
-    headers: {
-      'content-type': 'application/json',
-      'x-forge-iam-request': '1',
-      'x-forge-iam-desktop': '1',
-    },
-    body: '{}',
-    signal: AbortSignal.timeout(timeout),
-  });
-}
-
-/**
- * Default `IamAuthAdapter` for DSH workspace mode: proxies sign-in and cancel
- * requests to the embedded DSH Host's `/api/forge-iam/*` endpoints.
- */
-export function createDshHttpIamAdapter() {
-  return {
-    mode: 'dsh-http',
-    async beginSignIn({ workspaceSession, origin }) {
-      const response = await postHostIam(workspaceSession, origin, 'sign-in', HOST_TIMEOUT_MS);
-      let result = null;
-      let bodyInvalid = false;
-      try {
-        result = await response.json();
-      } catch {
-        bodyInvalid = true;
-      }
-      return { ok: response.ok, httpStatus: response.status, bodyInvalid, result };
-    },
-    async cancelSignIn({ workspaceSession, origin }) {
-      try {
-        const response = await postHostIam(workspaceSession, origin, 'cancel', CANCEL_TIMEOUT_MS);
-        if (!response.ok) {
-          await response.body?.cancel();
-          return null;
-        }
-        const view = (await response.json())?.view;
-        return SETTLED_HOST_STATES.has(view?.state) ? view : null;
-      } catch {
-        return null;
-      }
-    },
-  };
-}
+export { createDefaultHttpIamAdapter as createDshHttpIamAdapter };
 
 /**
  * Create a `RuntimeDriver` for the DSH workspace-fusion shell (小原 Work).
@@ -97,7 +47,6 @@ export function createDshHttpIamAdapter() {
  */
 export function createDshWorkspaceDriver(options = {}) {
   const {
-    platform = process.platform,
     assetsCandidates = [],
     markerPath,
     profile,
@@ -128,7 +77,7 @@ export function createDshWorkspaceDriver(options = {}) {
     appMeta = {},
   } = options;
 
-  const iamAuthAdapter = options.iamAuthAdapter ?? createDshHttpIamAdapter();
+  const iamAuthAdapter = options.iamAuthAdapter ?? createDefaultHttpIamAdapter();
 
   return {
     mode: 'workspace-fusion',
