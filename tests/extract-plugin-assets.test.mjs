@@ -148,6 +148,7 @@ function draftWith(archive, { draft = true, extraAssets = [] } = {}) {
     id: 7,
     tag_name: TAG,
     draft,
+    published_at: null,
     assets: [
       { id: 42, name: EMPLOYEE_ZIP, size: archive.length, url: `${API}/repos/${REPO}/releases/assets/42`, bytes: archive },
       ...extraAssets,
@@ -250,6 +251,7 @@ test('plugin and desktop CLIs use the same build receipt when the draft is absen
     for (const [release, code] of [
       [{ ...draftWith(bytes), tag_name: 'v1.2.4' }, 'RELEASE_MISMATCH'],
       [draftWith(bytes, { draft: false }), 'RELEASE_PUBLISHED'],
+      [{ ...draftWith(bytes), published_at: '2026-12-12T00:00:00Z' }, 'RELEASE_PUBLISHED'],
       [{ ...draftWith(bytes), id: 8 }, 'RELEASE_MISSING'],
     ]) {
       const drifted = fakeGitHub({ releases: [release], faults: { hiddenFromList: true } });

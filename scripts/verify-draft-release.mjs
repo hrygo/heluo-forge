@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 /**
  * Verify the completed release-bundle draft against the source receipt of this
- * workflow run. Only the employee ZIP, small JSON sidecars and Windows blockmap
- * are downloaded. The other assets are checked against GitHub's asset digest.
- * A final direct read confirms the verified assets still belong to the draft.
+ * workflow run. The gate also recomputes the CHANGELOG version body from the
+ * tagged checkout and requires the draft body to match it exactly. Only the
+ * employee ZIP, small JSON sidecars and Windows blockmap are downloaded. The
+ * other assets are checked against GitHub's asset digest. A final direct read
+ * confirms the verified body and assets still belong to the draft.
  */
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -17,8 +21,12 @@ import {
   CHANNEL_RE, DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, SITE_INSTALLER_ROLES,
   desktopArtifactEmbedsClientSecret, desktopReceiptName, embedsSecret, installerName, planSite, siteArchiveName, versionOfTag,
 } from './lib/desktop-update-feed.mjs';
+import { canonicalizeReleaseBody, releaseBodySha256, releaseNoteForTag } from './lib/changelog.mjs';
+import { RELEASE_MANIFEST_FILE, RELEASE_MANIFEST_SCHEMA } from './lib/release-manifest.mjs';
 import { GITHUB_API, MANAGED_TARBALL, managedTarballName } from './upload-draft-release.mjs';
 
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const CHANGELOG_PATH = resolve(REPO_ROOT, 'CHANGELOG.md');
 const COMMIT_SHA = /^[a-f0-9]{40}$/u;
 const GITHUB_SHA256 = /^sha256:[a-f0-9]{64}$/u;
 const MAX_RECEIPT_BYTES = 64 * 1024;
@@ -122,7 +130,9 @@ async function readbackRelease(input) {
   if (release?.id !== releaseId || release.tag_name !== input.tag) {
     fail('RELEASE_MISMATCH', 'the draft Release identity changed during verification');
   }
-  if (release.draft !== true) fail('RELEASE_PUBLISHED', 'the Release was published during verification');
+  if (release.draft !== true || release.published_at !== null) {
+    fail('RELEASE_PUBLISHED', 'the Release was published during verification');
+  }
   if (!Array.isArray(release.assets)) fail('RELEASE_LOOKUP_FAILED', 'the draft Release readback has no asset list');
   return release;
 }
@@ -168,6 +178,52 @@ function matchesEmployeeSource(actual, expected) {
     && actual.sourceAssetId === expected.sourceAssetId && Object.keys(actual).length === 3;
 }
 
+function verifyReleaseBody(release, expected, phase) {
+  const body = canonicalizeReleaseBody(release?.body);
+  if (body !== expected.body || releaseBodySha256(body) !== expected.bodySha256) {
+    fail('RELEASE_NOTES_MISMATCH', `the draft Release body does not match CHANGELOG.md [${expected.version}] ${phase}`);
+  }
+}
+
+function sameEntryList(actual, expected, fields) {
+  if (!Array.isArray(actual) || actual.length !== expected.length) return false;
+  const sortKey = (entry) => `${String(entry?.name ?? '')}@${String(entry?.version ?? '')}`;
+  const left = [...actual].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  const right = [...expected].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  return left.every((entry, index) => entry !== null && typeof entry === 'object'
+    && fields.every((field) => entry[field] === right[index][field]));
+}
+
+function verifyReleaseManifest(releaseManifest, { expectedNote, input, source, employeeArchive, employeeManifest }) {
+  if (releaseManifest?.schema !== RELEASE_MANIFEST_SCHEMA || releaseManifest.tag !== input.tag
+    || releaseManifest.version !== expectedNote.version || releaseManifest.source?.commit !== input.commit
+    || releaseManifest.source?.dirty !== false || releaseManifest.source?.dshVersion !== employeeManifest?.host?.dshVersion
+    || releaseManifest.changelog?.path !== 'CHANGELOG.md'
+    || releaseManifest.changelog?.bodySha256 !== expectedNote.bodySha256
+    || releaseManifest.employeeArchive?.name !== source.name
+    || releaseManifest.employeeArchive?.bytes !== employeeArchive?.length
+    || releaseManifest.employeeArchive?.sha256 !== input.sourceReceipt.archiveSha256
+    || releaseManifest.clientSecretEmbedded !== employeeManifest.clientSecretEmbedded
+    || embedsSecret(releaseManifest) !== embedsSecret(employeeManifest)
+    || JSON.stringify(releaseManifest.configKeys) !== JSON.stringify(employeeManifest.configKeys)
+    || !Array.isArray(releaseManifest.packages)) {
+    fail('RELEASE_MANIFEST_MISMATCH', 'the draft Release manifest does not bind its tag, source, CHANGELOG body and employee archive');
+  }
+  const expectedPackages = employeeManifest.packages.map(({ name, version, sha256 }) => ({ name, version, sha256 }));
+  if (!sameEntryList(releaseManifest.packages, expectedPackages, ['name', 'version', 'sha256'])) {
+    fail('RELEASE_MANIFEST_MISMATCH', 'the draft Release manifest package list does not match the employee manifest');
+  }
+  const expectedCompanions = (employeeManifest.companions ?? []).map(({ name, version, required, bytes, sha256 }) => ({
+    name, version, required, bytes, sha256,
+  }));
+  const actualCompanions = releaseManifest.companions === undefined && expectedCompanions.length === 0
+    ? []
+    : releaseManifest.companions;
+  if (!sameEntryList(actualCompanions, expectedCompanions, ['name', 'version', 'required', 'bytes', 'sha256'])) {
+    fail('RELEASE_MANIFEST_MISMATCH', 'the draft Release manifest companion list does not match the employee manifest');
+  }
+}
+
 function verifySiteInstallers(receipt, receiptName, desktopAssets) {
   const { channel, version, files } = receipt;
   if (!Array.isArray(files) || (channel !== null && (typeof channel !== 'string' || !CHANNEL_RE.test(channel)))) {
@@ -205,8 +261,26 @@ export async function verifyDraftRelease(input) {
   if (input.siteResult !== 'success' && input.siteResult !== 'skipped') {
     fail('BAD_ARGUMENT', '--site-result must be success or skipped');
   }
-  const { release, source, archive } = await downloadDraftEmployeePackage({ ...input, sourceAsset: EMPLOYEE_PACKAGE_ZIP });
-  const manifest = employeeManifest(archive, { tag: input.tag, version, commit: input.commit });
+  let changelogText = input.changelogText;
+  if (changelogText === undefined) {
+    let checkedOutCommit;
+    try {
+      checkedOutCommit = execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {
+      fail('SOURCE_CHECKOUT_UNKNOWN', 'cannot prove which commit supplied CHANGELOG.md');
+    }
+    if (checkedOutCommit !== input.commit) {
+      fail('SOURCE_CHECKOUT_MISMATCH', 'check out the verified tag commit before reading CHANGELOG.md');
+    }
+    changelogText = readFileSync(CHANGELOG_PATH, 'utf8');
+  }
+  const expectedNote = releaseNoteForTag(changelogText, input.tag);
+  const { release, source, archive: employeeArchive } = await downloadDraftEmployeePackage({ ...input, sourceAsset: EMPLOYEE_PACKAGE_ZIP });
+  if (release.draft !== true || release.published_at !== null) {
+    fail('RELEASE_PUBLISHED', 'the Release must remain a draft with no publication timestamp');
+  }
+  verifyReleaseBody(release, expectedNote, 'on the first read');
+  const manifest = employeeManifest(employeeArchive, { tag: input.tag, version, commit: input.commit });
 
   const assets = requiredAssets(release);
   if (assets.require(source.name).digest !== `sha256:${input.sourceReceipt.archiveSha256}`) {
@@ -218,6 +292,10 @@ export async function verifyDraftRelease(input) {
     fail('PACKAGE_INCOMPLETE', 'the employee manifest declares a plugin more than once');
   }
   const pluginNames = new Set(plugins.map((entry) => entry.name));
+  verifyReleaseManifest(
+    await readAssetReceipt(input, assets.require(RELEASE_MANIFEST_FILE)),
+    { expectedNote, input, source, employeeArchive, employeeManifest: manifest },
+  );
   for (const { name, package: packageName, version: packageVersion, sha256: digest } of plugins) {
     if (name !== managedTarballName(packageName, packageVersion)) {
       fail('PACKAGE_INCOMPLETE', 'the employee manifest declares a noncanonical plugin asset name');
@@ -273,12 +351,20 @@ export async function verifyDraftRelease(input) {
     verifySiteInstallers(receipt, siteReceiptName, desktopAssets);
   }
   const readback = await readbackRelease(input);
+  verifyReleaseBody(readback, expectedNote, 'during the final readback');
   assets.verifyReadback(readback);
   refuseUnexpectedAssets(readback.assets.map((asset) => asset?.name), pluginNames, forbiddenSiteNames);
-  return { tag: input.tag, releaseId: release.id, sourceAssetId: source.id, siteResult: input.siteResult, assetCount: assets.count };
+  return {
+    tag: input.tag,
+    releaseId: release.id,
+    sourceAssetId: source.id,
+    siteResult: input.siteResult,
+    assetCount: assets.count,
+    notesSha256: expectedNote.bodySha256,
+  };
 }
 
-export async function runCli({ argv = process.argv.slice(2), env = process.env, stdout = process.stdout, fetchImpl, apiBase } = {}) {
+export async function runCli({ argv = process.argv.slice(2), env = process.env, stdout = process.stdout, fetchImpl, apiBase, changelogText } = {}) {
   let values;
   try {
     ({ values } = parseArgs({
@@ -297,6 +383,7 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
   const result = await verifyDraftRelease({
     tag: values.tag, commit: values.commit, repo: values.repo ?? env.GITHUB_REPOSITORY, token: env.GH_TOKEN,
     sourceReceipt: readEmployeeSourceReceipt(values['source-receipt']), siteResult: values['site-result'], fetchImpl, apiBase,
+    ...(changelogText === undefined ? {} : { changelogText }),
   });
   stdout.write(`${JSON.stringify(result)}\n`);
   return result;

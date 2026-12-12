@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 /**
  * Keep a Changelog 2.0.0 parser, validator, promoter, and Release Notes bridge.
  *
@@ -51,7 +53,7 @@ export function isRealIsoDate(value) {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-/** Compare two SemVer strings: returns >0 if left > right, <0 if left < right, 0 if equal. */
+/** Compare two SemVer strings per SemVer 2.0.0 §11: returns >0 if left > right, <0 if left < right, 0 if equal. */
 export function compareSemver(left, right) {
   const a = SEMVER_CORE.exec(left);
   const b = SEMVER_CORE.exec(right);
@@ -65,7 +67,23 @@ export function compareSemver(left, right) {
   if (preA === undefined && preB === undefined) return 0;
   if (preA === undefined) return 1;
   if (preB === undefined) return -1;
-  return preA < preB ? -1 : preA > preB ? 1 : 0;
+  const partsA = preA.split('.');
+  const partsB = preB.split('.');
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i += 1) {
+    if (i >= partsA.length) return -1;
+    if (i >= partsB.length) return 1;
+    const idA = partsA[i];
+    const idB = partsB[i];
+    if (idA === idB) continue;
+    const numA = /^\d+$/u.test(idA);
+    const numB = /^\d+$/u.test(idB);
+    if (numA && numB) return Number(idA) < Number(idB) ? -1 : 1;
+    if (numA) return -1;
+    if (numB) return 1;
+    return idA < idB ? -1 : 1;
+  }
+  return 0;
 }
 
 /** Strip trailing reference-link definitions from a section's body lines. */
@@ -77,17 +95,29 @@ function trimLinkFooter(lines) {
   return result;
 }
 
+function updateFenceState(line, activeFence) {
+  const match = /^\s*(`{3,}|~{3,})/u.exec(line);
+  if (!match) return { toggled: false, fence: activeFence };
+  const marker = match[1];
+  if (activeFence === null) return { toggled: true, fence: { char: marker[0], length: marker.length } };
+  if (marker[0] === activeFence.char && marker.length >= activeFence.length && /^\s*$/u.test(line.slice(match[0].length))) {
+    return { toggled: true, fence: null };
+  }
+  return { toggled: false, fence: activeFence };
+}
+
 function parseCategories(bodyLines) {
   const categories = [];
   let current = null;
-  let inFence = false;
+  let fence = null;
   for (const line of bodyLines) {
-    if (/^\s*```/u.test(line)) {
-      inFence = !inFence;
+    const next = updateFenceState(line, fence);
+    fence = next.fence;
+    if (next.toggled) {
       if (current) current.lines.push(line);
       continue;
     }
-    if (!inFence) {
+    if (fence === null) {
       const heading = /^###\s+(.+?)\s*$/u.exec(line);
       if (heading) {
         current = { name: heading[1], lines: [] };
@@ -103,6 +133,25 @@ function parseCategories(bodyLines) {
   }));
 }
 
+/** Return the intro paragraphs before the first category heading, outside fenced code blocks. */
+function parseSectionIntro(bodyLines) {
+  let fence = null;
+  let beforeCategories = null;
+  for (let index = 0; index < bodyLines.length; index += 1) {
+    const line = bodyLines[index];
+    const next = updateFenceState(line, fence);
+    fence = next.fence;
+    if (next.toggled) continue;
+    if (fence === null && /^###\s+/u.test(line)) {
+      beforeCategories = bodyLines.slice(0, index).join('\n').trim();
+      break;
+    }
+  }
+  const intro = beforeCategories ?? bodyLines.join('\n').trim();
+  const paragraphs = intro === '' ? [] : intro.split(/\n\s*\n/u).map((p) => p.trim()).filter(Boolean);
+  return { summary: paragraphs[0] ?? '', extraParagraphs: paragraphs.slice(1) };
+}
+
 /**
  * Parse a Keep a Changelog Markdown document.
  */
@@ -113,14 +162,12 @@ export function parseChangelog(text) {
   const h1Lines = [];
   const sections = [];
 
-  let inFence = false;
+  let fence = null;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    if (/^\s*```/u.test(line)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
+    const next = updateFenceState(line, fence);
+    fence = next.fence;
+    if (next.toggled || fence !== null) continue;
     if (/^#\s+/u.test(line)) {
       h1Lines.push({ line: index + 1, text: line });
     } else if (/^##\s+/u.test(line)) {
@@ -147,10 +194,13 @@ export function parseChangelog(text) {
     const heading = sections[i].heading;
 
     if (UNRELEASED_HEADING.test(heading)) {
+      const { summary, extraParagraphs } = parseSectionIntro(bodyLines);
       unreleased = {
         line: sections[i].line,
         heading,
         body,
+        summary,
+        extraParagraphs,
         categories: parseCategories(bodyLines),
       };
       continue;
@@ -158,6 +208,7 @@ export function parseChangelog(text) {
 
     const versionMatch = VERSION_HEADING.exec(heading);
     if (versionMatch) {
+      const { summary, extraParagraphs } = parseSectionIntro(bodyLines);
       versions.push({
         line: sections[i].line,
         heading,
@@ -165,6 +216,8 @@ export function parseChangelog(text) {
         date: versionMatch[2],
         yanked: Boolean(versionMatch[3]),
         body,
+        summary,
+        extraParagraphs,
         categories: parseCategories(bodyLines),
       });
       continue;
@@ -240,7 +293,13 @@ export function validateChangelog(text, { requireVersion = true } = {}) {
       errors.push(`CHANGELOG.md:${entry.line}: version [${entry.version}] has an empty body`);
     }
 
+    validateSectionSummary(entry, `[${entry.version}]`, entry.line, errors);
     validateCategories(entry.categories, `[${entry.version}]`, entry.line, errors);
+    if (entry.categories.length === 0) {
+      errors.push(
+        `CHANGELOG.md:${entry.line}: version [${entry.version}] must contain at least one detailed category`,
+      );
+    }
 
     const refUrl = parsed.links.get(entry.version);
     if (!refUrl) {
@@ -251,6 +310,9 @@ export function validateChangelog(text, { requireVersion = true } = {}) {
   }
 
   if (parsed.unreleased !== null) {
+    if (parsed.unreleased.body !== '') {
+      validateSectionSummary(parsed.unreleased, '[Unreleased]', parsed.unreleased.line, errors);
+    }
     validateCategories(parsed.unreleased.categories, '[Unreleased]', parsed.unreleased.line, errors);
     const unreleasedLink = parsed.links.get('Unreleased');
     if (!unreleasedLink) {
@@ -267,6 +329,27 @@ export function validateChangelog(text, { requireVersion = true } = {}) {
   });
 
   return { ok: errors.length === 0, errors, parsed };
+}
+
+function validateSectionSummary(section, label, sectionLine, errors) {
+  const { summary, extraParagraphs = [] } = section;
+  if (summary === '') {
+    errors.push(`CHANGELOG.md:${sectionLine}: ${label} must start with a user-facing value summary paragraph`);
+    return;
+  }
+
+  if (/^(?:#{1,6}\s|>|```|~~~|[-*+]\s|\d+[.)]\s)/mu.test(summary)) {
+    errors.push(
+      `CHANGELOG.md:${sectionLine}: ${label} summary must be plain prose, not a heading, quote, code block, or list`,
+    );
+  }
+  if (extraParagraphs.some((paragraph) => !/^>/u.test(paragraph))) {
+    errors.push(`CHANGELOG.md:${sectionLine}: ${label} summary must be exactly one paragraph`);
+  }
+  const visibleLength = summary.replace(/[\s`*_[\]()>#-]/gu, '').length;
+  if (visibleLength < 12) {
+    errors.push(`CHANGELOG.md:${sectionLine}: ${label} summary is too short to explain user value`);
+  }
 }
 
 function validateCategories(categories, label, sectionLine, errors) {
@@ -308,6 +391,46 @@ export function extractReleaseNotes(text, tag) {
     yanked: match.yanked,
     body: match.body,
     compareUrl: parsed.links.get(match.version) ?? null,
+  };
+}
+
+/** One line-ending rule for both the CHANGELOG section and the GitHub Release body. */
+export function canonicalizeReleaseBody(text) {
+  return String(text ?? '').replace(/\r\n?/gu, '\n').replace(/^\n+|\n+$/gu, '');
+}
+
+export function releaseBodySha256(text) {
+  return createHash('sha256').update(canonicalizeReleaseBody(text), 'utf8').digest('hex');
+}
+
+/**
+ * Strict source of truth for a draft Release body: exactly one released
+ * CHANGELOG section, with no wrapper, generated provenance, or commit fallback.
+ */
+export function releaseNoteForTag(text, tag) {
+  const checked = validateChangelog(text);
+  if (!checked.ok) {
+    throw new ChangelogError('CHANGELOG_INVALID', `CHANGELOG.md failed validation:\n- ${checked.errors.join('\n- ')}`);
+  }
+  const extracted = extractReleaseNotes(text, tag);
+  if (!extracted.found) {
+    throw new ChangelogError(
+      'CHANGELOG_VERSION_MISSING',
+      `CHANGELOG.md has no released section for ${extracted.tag}; draft Release generation never falls back to commits`,
+    );
+  }
+  const body = canonicalizeReleaseBody(extracted.body);
+  if (body === '') {
+    throw new ChangelogError('CHANGELOG_VERSION_EMPTY', `CHANGELOG.md [${extracted.version}] is empty`);
+  }
+  return {
+    tag: extracted.tag,
+    version: extracted.version,
+    date: extracted.date,
+    yanked: extracted.yanked,
+    body,
+    bodySha256: releaseBodySha256(body),
+    compareUrl: extracted.compareUrl,
   };
 }
 
@@ -461,49 +584,10 @@ export function promoteUnreleased(text, { tag, date, repoUrl = DEFAULT_REPO_URL,
   return `${[...before, ...inserted, ...tail].join('\n').replace(/\n{3,}/gu, '\n\n').trimEnd()}\n`;
 }
 
-/**
- * Render the `## 更新说明` block for GitHub Release notes, linked from `CHANGELOG.md`
- * with an optional git-commit fallback for prerelease/unlisted tags.
- */
-export function renderReleaseChangelogSection({
-  tag,
-  changelogText = null,
-  fallbackCommits = [],
-  repoUrl = DEFAULT_REPO_URL,
-} = {}) {
-  const cleanRepoUrl = repoUrl.replace(/\/+$/u, '');
-  const version = normalizeVersion(tag);
-  if (version === null) return '';
-
-  if (typeof changelogText === 'string' && changelogText.trim() !== '') {
-    const extracted = extractReleaseNotes(changelogText, tag);
-    if (extracted.found) {
-      const links = [
-        `[CHANGELOG.md](${cleanRepoUrl}/blob/${extracted.tag}/CHANGELOG.md)`,
-        ...(extracted.compareUrl ? [`[变更对比](${extracted.compareUrl})`] : []),
-      ];
-      return [
-        '## 更新说明',
-        '',
-        extracted.body,
-        '',
-        `> 变更源：${links.join(' · ')}`,
-      ].join('\n');
-    }
+/** Return only the exact released CHANGELOG body for a draft Release. */
+export function renderReleaseChangelogSection({ tag, changelogText } = {}) {
+  if (typeof changelogText !== 'string' || changelogText.trim() === '') {
+    throw new ChangelogError('CHANGELOG_MISSING', 'CHANGELOG.md is required to generate a draft Release body');
   }
-
-  if (Array.isArray(fallbackCommits) && fallbackCommits.length > 0) {
-    const drafted = draftFromCommits(fallbackCommits);
-    if (drafted !== '') {
-      return [
-        '## 更新说明',
-        '',
-        `> 注：\`CHANGELOG.md\` 尚未收录 \`v${version}\`，以下摘要由上一版本标签至今的约定式提交自动生成。`,
-        '',
-        drafted,
-      ].join('\n');
-    }
-  }
-
-  return '';
+  return releaseNoteForTag(changelogText, tag).body;
 }

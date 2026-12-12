@@ -371,8 +371,8 @@ export async function downloadDraftEmployeePackage(input) {
   if (sourceReceipt !== undefined && (release.id !== sourceReceipt.releaseId || release.tag_name !== input.tag)) {
     fail('RELEASE_MISMATCH', 'the employee source receipt does not match the requested draft Release');
   }
-  if (release.draft !== true) {
-    fail('RELEASE_PUBLISHED', `Release ${input.tag} is already published; the employee package must come from a draft`);
+  if (release.draft !== true || release.published_at !== null) {
+    fail('RELEASE_PUBLISHED', `Release ${input.tag} is not an unpublished draft; the employee package must come from a draft`);
   }
   const source = sourceAssetOf(release, input.sourceAsset);
   if (sourceReceipt !== undefined && source.id !== sourceReceipt.sourceAssetId) {

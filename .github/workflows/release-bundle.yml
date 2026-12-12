@@ -64,11 +64,62 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release-preflight:
+    name: validate draft Release note (ubuntu-x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      notes_sha256: ${{ steps.note.outputs.sha256 }}
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          show-progress: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Refuse anything but an approved tag commit
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != 'tag' ]]; then
+            echo 'release-bundle must be dispatched on a tag, not a branch.' >&2
+            exit 1
+          fi
+          main_ref="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}' 2>/dev/null || git rev-parse --verify 'origin/main^{commit}')"
+          if ! git merge-base --is-ancestor HEAD "$main_ref"; then
+            echo 'The tag commit is not reachable from the protected main branch.' >&2
+            exit 1
+          fi
+      - name: Extract the exact CHANGELOG version body
+        id: note
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-note"
+          node scripts/changelog.mjs check
+          node scripts/changelog.mjs extract \
+            --tag "$GITHUB_REF_NAME" \
+            --strict \
+            --output "$RUNNER_TEMP/release-note/release-note.md" \
+            --json > "$RUNNER_TEMP/release-note/release-note.json"
+          sha="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const value = JSON.parse(readFileSync(process.argv[1], "utf8")); if (!/^[a-f0-9]{64}$/u.test(value.bodySha256)) throw new Error("invalid Release body digest"); process.stdout.write(value.bodySha256);' "$RUNNER_TEMP/release-note/release-note.json")"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+      - name: Upload the bound Release note
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-note
+          path: ${{ runner.temp }}/release-note
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
   employee:
     name: employee package (ubuntu-x64)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release-bundle
+    needs: release-preflight
     outputs:
       site_eligibility: ${{ steps.build.outputs.site_eligibility }}
     steps:
@@ -94,6 +145,11 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
+      - name: Download the bound Release note
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-note
+          path: ${{ runner.temp }}/release-note
       - name: Build the employee package
         id: build
         env:
@@ -170,7 +226,6 @@ jobs:
             --config-from-env \
             --license "$HELUO_PUBLIC_LICENSE" \
             --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --notes "$RUNNER_TEMP/release-notes.md" \
             --json \
             "${options[@]}" > "$RUNNER_TEMP/employee-package.json"
           node --input-type=module -e '
@@ -188,8 +243,12 @@ jobs:
             }
           ' "$RUNNER_TEMP/employee-package.json"
           unzip -v "$RUNNER_TEMP/employee/heluo-forge-employee-assets.zip" '*/installer/cli/*/heluo-forge*'
-          # Only the archive is an asset: the Release body comes from the notes file.
+          # The archive and provenance manifest are assets; the Release body is only the bound CHANGELOG section.
           mkdir -p "$RUNNER_TEMP/upload"
+          node scripts/write-release-manifest.mjs \
+            --package "$RUNNER_TEMP/employee-package.json" \
+            --note "$RUNNER_TEMP/release-note/release-note.json" \
+            --output "$RUNNER_TEMP/upload/heluo-forge-release-manifest.json"
           mv "$RUNNER_TEMP/employee/heluo-forge-employee-assets.zip" "$RUNNER_TEMP/upload/"
       - name: Attach the package to the draft Release
         env:
@@ -199,7 +258,8 @@ jobs:
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
             --repo "$GITHUB_REPOSITORY" \
-            --notes "$RUNNER_TEMP/release-notes.md" \
+            --notes "$RUNNER_TEMP/release-note/release-note.md" \
+            --expect-notes-sha256 "${{ needs.release-preflight.outputs.notes_sha256 }}" \
             --prune-site-package \
             --json > "$RUNNER_TEMP/employee-upload.json"
           node --input-type=module -e '

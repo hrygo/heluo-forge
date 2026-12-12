@@ -82,9 +82,24 @@ pnpm check
 
 根目录 [CHANGELOG.md](CHANGELOG.md) 遵循 [Keep a Changelog 2.0.0](https://keepachangelog.com/en/2.0.0/) 与 [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)，作为用户可见变更与 GitHub Release Notes 的唯一真源：
 
-- **日常合入**：用户可见的功能新增、行为变更、弃用/移除、缺陷修复或安全加固，应在 `CHANGELOG.md` 的 `## [Unreleased]` 下补充简明中文条目；也可运行 `pnpm changelog:draft` 从最近标签至今的约定式提交生成草稿。
-- **发版晋升**：打正式版本标签前运行 `pnpm changelog:release -- --tag vX.Y.Z`，将 `Unreleased` 晋升为带 ISO 日期的版本章节并自动更新底部 Compare 链接，再提交并通过 `pnpm check:changelog`（已纳入 `pnpm check`）。
-- **自动联动**：推送 `v*` 标签触发 `release-bundle.yml` 时，`scripts/build-employee-package.mjs` 会自动从 `CHANGELOG.md` 提取对应版本的 `## 更新说明` 并与构建溯源/资产校验表拼接写入 GitHub 草稿 Release 正文；若为预发布测试标签（尚未写入 `CHANGELOG.md`），则自动回退为上一版本至今的约定式提交摘要。
+- **章节摘要**：`## [Unreleased]` 和非空的已发布版本章节，都必须在首个 `###` 分类前独占一段面向用户的中文摘要。摘要说明用户在真实场景中获得了什么能力、原有交互如何改善、哪些成本或风险被消除；不得只复述提交类型、模块名、实现细节或内部工程指标。该段是一段连续正文，不是列表、引用、标题或代码块。
+- **详细条目**：摘要之后按 `Added`、`Changed`、`Deprecated`、`Removed`、`Fixed`、`Security` 分类列出可核验的变更。条目应写清用户可感知的行为、适用场景、兼容性或迁移影响，并尽量关联 Issue/PR；摘要不能替代详细条目。
+- **日常合入**：用户可见的功能新增、行为变更、弃用/移除、缺陷修复或安全加固，应在 `CHANGELOG.md` 的 `## [Unreleased]` 下补充摘要和详细中文条目；也可运行 `pnpm changelog:draft` 从最近标签至今的约定式提交生成分类草稿，但草稿不能代替人工撰写的摘要与面向用户的条目。
+- **发版晋升**：打版本标签前，先将 `Unreleased` 摘要和详细条目按最终发布内容定稿，再运行 `pnpm changelog:release -- --tag vX.Y.Z`，将 `Unreleased` 晋升为带 ISO 日期的版本章节并自动更新底部 Compare 链接；提交后必须通过 `pnpm check:changelog`（已纳入 `pnpm check`）。tag 缺少对应章节、摘要或分类条目时，预检必须失败，不得使用提交摘要替代。
+- **严格正文**：推送 `v*` 标签触发 `release-bundle.yml` 时，预检从 tag 提交的 `CHANGELOG.md` 提取对应版本正文，计算规范化 SHA-256，并只把这段正文写入 Draft Release。正文不添加 `## 更新说明`、构建溯源、资产表或 Compare 链接；构建来源、员工包摘要和配置键名写入独立的 `heluo-forge-release-manifest.json` 资产。
+- **Draft-only**：工作流只创建或更新 Draft Release，所有写请求显式保持 `draft:true`，终检要求 `published_at:null`。制品只挂在草稿上，不进入公开下载站或正式 Release；Draft Release 的可见范围由仓库权限控制，仅仓库 `write` 成员可见。
+
+版本章节以“用户价值摘要 + 详细分类条目”组成，可参照以下结构：
+
+```markdown
+## [1.2.3] - 2026-12-12
+
+用户可在同一工作流中完成跨端交付，并直接从升级提示进入迁移向导，减少手工配置与中断。
+
+### Added
+
+- 新增……，用户可……（#123）。
+```
 
 ---
 
