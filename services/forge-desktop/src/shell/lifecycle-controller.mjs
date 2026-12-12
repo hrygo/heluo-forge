@@ -32,6 +32,7 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor?.dispose();
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
+    bridge.stopConcurrencyReconcile?.();
     await Promise.all([iamLogin.cancel(), coremailConnect?.cancel()]);
     // The Coremail check reads the package; it is ended before the app leaves.
     const stoppingCoremail = bridge.stopCoremailTask();
@@ -79,6 +80,7 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor?.dispose();
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
+    bridge.stopConcurrencyReconcile?.();
     await Promise.all([iamLogin.cancel(), coremailConnect?.cancel()]);
     if (finishing !== null) {
       try {
@@ -109,6 +111,7 @@ export function createLifecycleController({ electron, options, context, log, now
    */
   function leaveForUpdate(version) {
     context.lifecycle.quitting = true;
+    bridge.stopConcurrencyReconcile?.();
     void iamLogin.cancel();
     coremailConnect?.cancel();
     bridge.stopPeriodicUpdateCheck();

@@ -276,12 +276,10 @@ async function main() {
   const markerPath = join(USER_DATA, 'first-run.json');
   const diagnosticLog = diagnosticLogPath(USER_DATA);
   const driver = createDshWorkspaceDriver({
-    platform: process.platform,
     assetsCandidates,
     markerPath,
     diagnosticLog,
     profile: PROFILE,
-    resolveProfileDir: profileDirectory,
     dshVersion: readEmbeddedDshVersion(RUNTIME_LOCK),
     preflight: () => {
       if (!existsSync(DSH_ENTRY)) fail('EMBEDDED_RUNTIME_MISSING', 'the embedded runtime entry is missing');

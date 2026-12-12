@@ -48,6 +48,7 @@ export function createWorkspaceController({ electron, options, context, log, now
   const port = typeof driver?.port === 'string' && driver.port !== '' ? driver.port : null;
   const runtimePidStore = driver?.runtimePidStore ?? null;
   const orphanReclaim = driver?.orphanReclaim ?? null;
+  let activeConcurrencyController = null;
 
   /**
    * The read-only check of the installed profile, once for the workspace start at
@@ -280,6 +281,10 @@ export function createWorkspaceController({ electron, options, context, log, now
     return task.running;
   }
 
+  function stopConcurrencyReconcile() {
+    activeConcurrencyController?.abort();
+  }
+
   /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
   async function startWorkspace({ advanceStep = false, checkedUpdate, assets = identifyEmployeePackage({ candidates: assetsCandidates }) } = {}) {
     await environment.ensureEnv();
@@ -314,7 +319,16 @@ export function createWorkspaceController({ electron, options, context, log, now
     context.workspace.runtimeStopAttempted = null;
     if (typeof driver?.reconcileConcurrency === 'function') {
       const concurrencyController = new AbortController();
-      const verdict = await driver.reconcileConcurrency(concurrencyController.signal);
+      activeConcurrencyController = concurrencyController;
+      const timeoutTimer = setTimeout(() => concurrencyController.abort(), options.concurrencyTimeoutMs ?? 15_000);
+      timeoutTimer.unref?.();
+      let verdict;
+      try {
+        verdict = await driver.reconcileConcurrency(concurrencyController.signal);
+      } finally {
+        clearTimeout(timeoutTimer);
+        if (activeConcurrencyController === concurrencyController) activeConcurrencyController = null;
+      }
       if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
       if (verdict?.status === 'cancelled' || verdict?.status === 'blocked') {
         return { started: false, code: verdict.code ?? 'CONCURRENCY_BLOCKED' };
@@ -459,6 +473,6 @@ export function createWorkspaceController({ electron, options, context, log, now
 
   return {
     startWorkspace, stopRuntimeBounded, dropWorkspaceVerification, checkedProfile, releaseRuntime, handleResumeProbe,
-    stopCoremailTask,
+    stopCoremailTask, stopConcurrencyReconcile,
   };
 }
