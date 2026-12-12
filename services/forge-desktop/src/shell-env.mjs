@@ -12,10 +12,6 @@ import { PRIMARY_RUNTIME_VARIABLE, PULSAR_SDK_DIR } from './layout.mjs';
 // payload the app did not ship.
 const PULSAR_SDK_VARIABLE = 'HELUO_XIAOYUAN_SDK_DIRECTORY';
 const SHELL_OWNED = new Set(['NODE_OPTIONS', 'NODE_PATH', 'ELECTRON_RUN_AS_NODE', PRIMARY_RUNTIME_VARIABLE, PULSAR_SDK_VARIABLE]);
-const COREMAIL_PREPARATION_VARIABLES = [
-  'COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA',
-  'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP',
-];
 const VARIABLE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/u;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
@@ -369,16 +365,4 @@ export function createLoginEnvironment({
       return startup === null ? null : asked(startup, signal);
     },
   };
-}
-
-/** Keep the installed preparation entry on its own environment contract. */
-export function coremailPreparationEnvironment(env, platform = process.platform) {
-  const normalize = platform === 'win32' ? (name) => name.toUpperCase() : (name) => name;
-  const allowed = new Map(COREMAIL_PREPARATION_VARIABLES.map((name) => [normalize(name), name]));
-  const result = {};
-  for (const [name, value] of Object.entries(env)) {
-    const variable = allowed.get(normalize(name));
-    if (variable !== undefined && typeof value === 'string') result[variable] = value;
-  }
-  return result;
 }

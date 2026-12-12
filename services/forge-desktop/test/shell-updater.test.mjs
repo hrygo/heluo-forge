@@ -584,16 +584,10 @@ test('delayed forced update blocks workspace before loading URL even when downlo
     downloadUpdate: async () => ({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } }),
     applyUpdate: async () => ({ action: 'silent-install' }),
   };
-  const coremail = [];
-  const fx = world(t, {
-    updater,
-    verifyCoremailPayload: async () => { coremail.push('integrity'); return { status: 'passed' }; },
-    preflightCoremail: async () => { coremail.push('runtime'); return null; },
-  });
+  const fx = world(t, { updater });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(fx.processes.length, 0, 'dsh workspace must never start before forced update passes');
-  assert.deepEqual(coremail, []);
   assert.equal(fx.windows[0].page.webContents.urlLoads ?? undefined, undefined);
   const lastFileLoad = fx.windows[0].page.webContents.fileLoads.at(-1);
   assert.ok(lastFileLoad, 'status page must block workspace when forced update download fails');

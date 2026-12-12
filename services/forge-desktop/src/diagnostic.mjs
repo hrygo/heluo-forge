@@ -1,7 +1,6 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { COREMAIL_RUNTIME_REASON, isCoremailRuntimeReady } from './coremail-runtime.mjs';
 import { repeatable } from './launch-url.mjs';
 import { parseWebTarget } from './navigation.mjs';
 
@@ -30,10 +29,6 @@ const OUTPUT_LINE = 600;
 const OUTPUT_CUT = '…（更早的输出已省略）';
 
 const BLANKS = /\s+/gu;
-const COREMAIL_INTEGRITY_REASONS = new Set([
-  'COMPONENT_LAYOUT_INVALID', 'COMPONENT_CHECKSUM_INVALID', 'COMPONENT_DIGEST_MISMATCH', 'COMPONENT_READ_FAILED',
-]);
-const COREMAIL_PREFLIGHT_REASONS = new Set(Object.values(COREMAIL_RUNTIME_REASON));
 
 /** One line of text: line breaks and runs of blanks folded, nothing else changed. */
 const oneLine = (text) => String(text ?? '').replace(BLANKS, ' ').trim();
@@ -75,29 +70,6 @@ const stepTimings = (timings) => {
 const stamp = (at) => (at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : String(at));
 
 const section = (title, items) => (items.length === 0 ? '' : [`${title}：`, ...items.map((item) => `  ${item}`)].join('\n'));
-
-/** Only the integrity outcome and an allowlisted reason belong in diagnostics. */
-export function coremailIntegrityRecord(result) {
-  const summary = result?.status === 'passed'
-    ? { status: 'passed' }
-    : { status: 'failed', reason: COREMAIL_INTEGRITY_REASONS.has(result?.reason) ? result.reason : 'COMPONENT_LAYOUT_INVALID' };
-  return `Coremail 制品完整性 ${JSON.stringify(summary)}`;
-}
-
-/** Only fixed codes or bounded version numbers from the optional runtime check. */
-export function coremailRuntimeRecord(result) {
-  const summary = isCoremailRuntimeReady(result)
-    ? { status: 'passed', node: result.node, sqlite: result.sqlite }
-    : { status: 'failed', reason: COREMAIL_PREFLIGHT_REASONS.has(result?.reason) ? result.reason : COREMAIL_RUNTIME_REASON.probeFailed };
-  return `Coremail 运行时预检 ${JSON.stringify(summary)}`;
-}
-
-export function coremailPreparationRecord(result) {
-  const summary = result?.status === 'staged'
-    ? { status: 'staged' }
-    : { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' };
-  return `Coremail 离线准备 ${JSON.stringify(summary)}`;
-}
 
 /**
  * The installer's verdict as the shell repeats it: the code it stopped with,

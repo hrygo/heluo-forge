@@ -1,17 +1,16 @@
 /**
  * `electron-builder` afterPack hook. On every platform it checks the packed
- * runtime and bundled Coremail files against what was staged. It then removes
- * Electron's own licences and notices outside the archive. On macOS it prunes
+ * runtime against what was staged, so a build whose archive is not the staged
+ * tree fails here; then it makes sure no licence or notice document is left
+ * outside the archive, removing Electron's own; on macOS it then prunes
  * unwanted `.lproj` locale directories inside `Electron Framework.framework`
  * and `Contents/Resources` and writes the localized application name.
  *
  * `electron-builder` 26 looks for `*.lproj` in `Contents/Resources`, while
  * Electron 44 stores them inside `Electron Framework.framework/Versions/A/Resources`.
  */
-import { createHash } from 'node:crypto';
-import { constants, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { lstat, open, readdir } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 
 import { ArchiveError, verifyRuntimeArchive } from './desktop-archive.mjs';
 import { DSH_DIR } from './desktop-payload.mjs';
@@ -23,8 +22,6 @@ const KEEP_SET = new Set(KEEP_MAC_LPROJ);
 const MAC_DISPLAY_LOCALES = ['en.lproj', 'zh_CN.lproj', 'zh_TW.lproj'];
 /** What is handed over as its manifest describes it and is not the licence rule's, by its directory under the resources. */
 const HANDED_OVER = Object.freeze([ASSETS_DIR, TRAY_ICON_PARTS[0]]);
-const COREMAIL_PARTS = [ASSETS_DIR, 'components', 'coremail'];
-const VERIFIED_READ = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 /** How many of the licence documents still packed are named. */
 const SHOWN = 5;
 
@@ -146,78 +143,6 @@ export function verifyPackedRuntime(context) {
   return verifyRuntimeArchive({ archivePath: join(resources, ...APP_ARCHIVE_PARTS), resourcesDir, requireFoundationShell: true });
 }
 
-async function componentFiles(resources, boundary = resources) {
-  const resourcePath = relative(boundary, resources);
-  const resourceParts = resourcePath === '' ? [] : resourcePath.split(sep);
-  if (isAbsolute(resourcePath) || resourceParts[0] === '..') throw new Error('resources outside the app');
-  let root = boundary;
-  for (const part of ['', ...resourceParts]) {
-    root = join(root, part);
-    if (!(await lstat(root)).isDirectory()) throw new Error('invalid resource directory');
-  }
-  for (const part of COREMAIL_PARTS) {
-    root = join(root, part);
-    const entry = await lstat(root).catch((error) => {
-      if (error.code === 'ENOENT') return undefined;
-      throw error;
-    });
-    if (entry === undefined) return null;
-    if (!entry.isDirectory()) throw new Error('invalid component directory');
-  }
-  const files = new Map();
-  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-    if (entry.isDirectory()) continue;
-    if (!entry.isFile()) throw new Error('invalid component file');
-    const path = join(entry.parentPath, entry.name);
-    files.set(relative(root, path).split(sep).join('/'), path);
-  }
-  if (!files.has('manifest.json')) throw new Error('missing component manifest');
-  return files;
-}
-
-async function fingerprint(path) {
-  const entry = await lstat(path, { bigint: true });
-  if (!entry.isFile()) throw new Error('invalid component file');
-  const handle = await open(path, VERIFIED_READ);
-  try {
-    const opened = await handle.stat({ bigint: true });
-    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino || opened.size !== entry.size) {
-      throw new Error('changed component file');
-    }
-    const hash = createHash('sha256');
-    let bytes = 0;
-    for await (const chunk of handle.createReadStream({ autoClose: false })) {
-      bytes += chunk.length;
-      if (BigInt(bytes) > entry.size) throw new Error('changed component file');
-      hash.update(chunk);
-    }
-    if (BigInt(bytes) !== entry.size) throw new Error('changed component file');
-    return { bytes, sha256: hash.digest('hex') };
-  } finally {
-    await handle.close();
-  }
-}
-
-/** Compare the one external component directory as copied into Desktop resources. */
-export async function verifyPackedCoremail(resourcesDir, resources, appOutDir = resources) {
-  try {
-    const [staged, packed] = await Promise.all([componentFiles(resourcesDir), componentFiles(resources, appOutDir)]);
-    if (staged === null && packed === null) return null;
-    if (staged === null || packed === null || staged.size !== packed.size) throw new Error('different component files');
-    let bytes = 0;
-    for (const [name, stagePath] of staged) {
-      const packedPath = packed.get(name);
-      if (packedPath === undefined) throw new Error('missing packed file');
-      const [before, after] = await Promise.all([fingerprint(stagePath), fingerprint(packedPath)]);
-      if (before.bytes !== after.bytes || before.sha256 !== after.sha256) throw new Error('different component bytes');
-      bytes += after.bytes;
-    }
-    return { files: packed.size, bytes };
-  } catch {
-    throw new ArchiveError('COREMAIL_PAYLOAD_MISMATCH', 'packed Coremail files could not be matched to their staged bytes');
-  }
-}
-
 /**
  * No licence or notice document outside the archive.
  *
@@ -276,21 +201,18 @@ export const LICENCES_REMOVED_PREFIX = 'heluo-licences-removed ';
 
 export async function afterPack(context) {
   const archive = verifyPackedRuntime(context);
-  const { resourcesDir, resources } = packedResources(context);
-  const coremail = await verifyPackedCoremail(resourcesDir, resources, context.appOutDir);
   console.log(`${ARCHIVE_VERIFIED_PREFIX}${JSON.stringify(archive)}`);
-  const licences = removeLicencesOutsideArchive(context.appOutDir, resources);
+  const licences = removeLicencesOutsideArchive(context.appOutDir, packedResources(context).resources);
   console.log(`${LICENCES_REMOVED_PREFIX}${JSON.stringify(licences)}`);
-  const summary = { archive, licences, ...(coremail === null ? {} : { coremail }) };
-  if (context.electronPlatformName !== 'darwin') return summary;
+  if (context.electronPlatformName !== 'darwin') return { archive, licences };
   const product = context?.packager?.appInfo?.productFilename;
-  if (typeof product !== 'string' || product === '') return summary;
+  if (typeof product !== 'string' || product === '') return { archive, licences };
   const appBundle = join(context.appOutDir, `${product}.app`);
   // The bundle is the packager's to create: absent, there is nothing to prune.
-  if (!existsSync(appBundle)) return summary;
+  if (!existsSync(appBundle)) return { archive, licences };
   const { heluoDisplayName, heluoDisplayNameEn } = context.packager.config.extraMetadata ?? {};
   writeMacDisplayName(join(appBundle, 'Contents'), product, heluoDisplayName, heluoDisplayNameEn);
-  return { ...summary, ...pruneMacLocales(appBundle) };
+  return { archive, licences, ...pruneMacLocales(appBundle) };
 }
 
 export default afterPack;

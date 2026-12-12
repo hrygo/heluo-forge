@@ -9,10 +9,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -35,11 +35,10 @@ function temp(t, prefix = 'forge-delivery-test-') {
   return root;
 }
 
-function neutralPatch({ managedActivation = false } = {}) {
+function neutralPatch() {
   return [
     '# fixture composition',
     '- insert:',
-    ...(managedActivation ? ['    - id: heluo-enterprise-base', "      name: '@heluo/forge-enterprise-bundle'"] : []),
     '    - id: heluo-iam',
     "      name: '@heluo/forge-core-iam'",
     '    - id: heluo-gitee',
@@ -55,15 +54,14 @@ function neutralPatch({ managedActivation = false } = {}) {
   ].join('\n');
 }
 
-function publicTarball({ managedActivation = false } = {}) {
+function publicTarball() {
   return writeBundleTarball([
     {
       path: 'package.json',
       body: `${JSON.stringify({ name: '@heluo/forge-enterprise-bundle', version: '0.1.0', license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }, null, 2)}\n`,
     },
-    { path: 'cordis.patch.yml', body: neutralPatch({ managedActivation }) },
+    { path: 'cordis.patch.yml', body: neutralPatch() },
     { path: 'README.md', body: '# fixture\n' },
-    ...(managedActivation ? [{ path: 'src/managed-activation.mjs', body: 'export function runManagedActivation() {}\n' }] : []),
     { path: 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js',
       body: readFileSync(new URL('../packages/forge-plugin-skills-manager/lib/nacos.js', import.meta.url)) },
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((name) => ({
@@ -77,10 +75,10 @@ function publicTarball({ managedActivation = false } = {}) {
   ]);
 }
 
-function fixture(t, options) {
+function fixture(t) {
   const root = temp(t);
   const publicPath = join(root, 'public.tgz');
-  const bytes = publicTarball(options);
+  const bytes = publicTarball();
   writeFileSync(publicPath, bytes);
   const configPath = join(root, 'enterprise.env');
   writeFileSync(
@@ -136,54 +134,6 @@ test('delivery plan distinguishes Nacos password from an explicitly embedded IAM
     assert.deepEqual(result.plan.embeddedSecrets, ['nacos.password']);
     assert.doesNotMatch(JSON.stringify(result.plan), /synthetic-client-secret|synthetic-password/);
   }
-});
-
-test('Coremail confirmation binds the approved inputs recorded in the written private artifact', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t, { managedActivation: true });
-  const output = join(root, 'delivery');
-  const coremail = {
-    releaseLockSha256: 'a'.repeat(64),
-    target: 'macos-arm64',
-    closureSha256: 'e'.repeat(64),
-    enterpriseProfileSha256: 'b'.repeat(64),
-    enterpriseProfileContentSha256: 'f'.repeat(64),
-    recipientPolicySha256: 'c'.repeat(64),
-  };
-  const input = { publicPath, publicSha256: sha256, configPath, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT, coremail };
-  expectCode(() => buildDelivery({ ...input, coremail: { ...coremail, closureSha256: undefined }, dryRun: true }),
-    'COREMAIL_BUILD_INVALID');
-  const preview = buildDelivery({ ...input, dryRun: true });
-  for (const field of Object.keys(coremail)) {
-    const changed = { ...coremail, [field]: field === 'target' ? 'windows-x64' : 'd'.repeat(64) };
-    assert.notEqual(buildDelivery({ ...input, coremail: changed, dryRun: true }).digest, preview.digest, field);
-    expectCode(() => buildDelivery({ ...input, coremail: changed, confirm: preview.digest }), 'CONFIRM_MISMATCH');
-    assert.equal(existsSync(output), false);
-    assert.equal(existsSync(`${output}.zip`), false);
-  }
-  const delivered = buildDelivery({ ...input, confirm: preview.digest });
-  const entries = readBundleEntries(readFileSync(delivered.privateTarball), { withContent: true });
-  assert.deepEqual(preview.plan.coremail, coremail);
-  const { name, exports, dsh } = JSON.parse(entries.find(({ path }) => path === 'package.json').content);
-  const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
-  assert.match(patch, new RegExp(`- id: heluo-enterprise-base\\n +name: '${name}'\\n`, 'u'));
-  assert.equal([...patch.matchAll(new RegExp(`^ +name: '${name}'$`, 'gmu'))].length, 1);
-  assert.equal(dsh.client.platform, 'web');
-  const entry = entries.find(({ path }) => path === exports['.'].slice(2));
-  assert.match(entry.content.toString('utf8'), /mountEnterpriseBase\(ctx\);\s*ctx\.plugin\(\{ \.\.\.coremail, inject: \['forgeEnterpriseBase', \.\.\.coremail\.inject\] \}\);/u);
-  const host = entries.find(({ path }) => path === exports['./coremail'].slice(2));
-  assert.match(host.content.toString('utf8'), /from '\.\.\/heluo-private-release\.json' with \{ type: 'json' \}/u);
-  assert.deepEqual(JSON.parse(entries.find(({ path }) => path === 'heluo-private-release.json').content).coremail, coremail);
-  assert.deepEqual(JSON.parse(readFileSync(join(dirname(delivered.privateTarball), 'private-release.json'))).coremail, coremail);
-
-  for (const name of ['install-macos.command', 'install-linux.sh']) {
-    const launcher = readFileSync(join(output, 'installer', name), 'utf8');
-    assert.match(launcher, /--profile "\$\{HELUO_PROFILE:-web\}" --install-host/u);
-  }
-  const windows = readFileSync(join(output, 'installer', 'install-windows.cmd'), 'utf8');
-  assert.match(windows, /if not defined HELUO_PROFILE set "HELUO_PROFILE=web"/u);
-  assert.match(windows, /--profile "%HELUO_PROFILE%" --install-host/u);
-  const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
-  assert.match(guide.split('## 安装前')[0], /Coremail 目标为 `macos-arm64`。.*macOS.*`installer\/install-macos\.command`/u);
 });
 
 test('dry-run prints the redacted plan and writes nothing', (t) => {
@@ -731,143 +681,6 @@ function packageDelivery({ publicPath, configPath, sha256 }, output, extra = {})
   const plan = buildDelivery({ ...base, dryRun: true, ...extra });
   return buildDelivery({ ...base, confirm: plan.digest.slice(0, 16), ...extra });
 }
-
-test('employee Windows launcher checks the actual Coremail runtime', async (t) => {
-  const input = fixture(t);
-  const delivery = join(input.root, 'delivery');
-  // Use the validated snapshot like buildEmployeePackage; the file entry point requires POSIX permissions.
-  const config = buildConfig(parseEnvConfig(readFileSync(input.configPath, 'utf8')));
-  const built = packageDelivery(input, delivery, { config });
-  assert.equal(built.written, true);
-  assert.equal(readFileSync(built.archive).subarray(0, 4).toString('latin1'), ZIP_MAGIC);
-
-  // On the native runner, start with the archive that the packager hands to the employee.
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
-  const employee = join(input.root, '员工 包');
-  if (process.platform === 'win32') {
-    const extracted = join(input.root, 'extracted');
-    mkdirSync(extracted);
-    execFileSync(join(systemRoot, 'System32', 'tar.exe'), ['-xf', built.archive, '-C', extracted], { timeout: 15_000 });
-    renameSync(join(extracted, basename(delivery)), employee);
-  } else {
-    renameSync(delivery, employee);
-  }
-  const installer = join(employee, 'installer');
-  const launcher = join(installer, 'install-windows.cmd');
-  assert.match(readFileSync(launcher, 'utf8'), /\r\n/u);
-  assert.deepEqual(readFileSync(join(installer, 'init-enterprise-plugin.mjs')),
-    readFileSync(join(TOOL_ROOT, 'scripts', 'init-enterprise-plugin.mjs')));
-  const component = join(employee, 'components', 'coremail');
-  mkdirSync(component, { recursive: true });
-  // Layout markers only. The fixture has no Coremail binaries or configuration.
-  writeFileSync(join(employee, 'employee-manifest.json'), '{}');
-  writeFileSync(join(component, 'manifest.json'), '{}');
-  const asset = join(component, 'payload.bin');
-  writeFileSync(asset, 'original');
-  const sums = join(employee, 'SHA256SUMS');
-  const checksum = (member, bytes) => createHash('sha256').update(bytes).digest('hex') + '  ' + member;
-  writeFileSync(sums, [
-    readFileSync(sums, 'utf8').trimEnd(),
-    checksum('components/coremail/manifest.json', '{}'),
-    checksum('components/coremail/payload.bin', 'original'),
-    '',
-  ].join('\n'));
-
-  await t.test('execute the packaged cmd on native Windows', { skip: process.platform !== 'win32' }, async () => {
-    assert.match(process.versions.node, /^24\./u);
-    assert.ok(process.release.lts);
-    const { DatabaseSync } = await import('node:sqlite');
-    const database = new DatabaseSync(':memory:');
-    const sqlite = database.prepare('SELECT sqlite_version() AS version').get().version;
-    database.close();
-
-    const bin = join(input.root, 'fixture bin');
-    const cwd = join(input.root, 'outside package');
-    mkdirSync(bin);
-    mkdirSync(cwd);
-    const entry = '@heluo/forge-enterprise-bundle';
-    const version = built.privateVersion;
-    const tarball = join(employee, 'enterprise-plugin', basename(built.privateTarball));
-    writeFileSync(join(bin, 'dsh.cmd'), '@node "%~dp0\\fixture-dsh.js" %*\r\n');
-    writeFileSync(join(bin, 'fixture-dsh.js'), [
-      "const assert = require('node:assert/strict');",
-      "const { realpathSync, writeFileSync } = require('node:fs');",
-      "const argv = process.argv.slice(2);",
-      "assert.deepEqual(argv, ['--profile', 'web', '--dump-config']);",
-      "writeFileSync(process.env.FORGE_TEST_DSH_TRACE, JSON.stringify({ argv, node: realpathSync(process.execPath) }), { flag: 'wx' });",
-      'console.log(JSON.stringify({ plugins: [{ name: ' + JSON.stringify(entry) + ' }] }));',
-    ].join('\n'));
-    // If the DSH fixture is missed, a real npm must never be reached.
-    writeFileSync(join(bin, 'npm.cmd'), '@node "%~dp0\\no-npm.js" %*\r\n');
-    writeFileSync(join(bin, 'no-npm.js'), 'process.exit(86);');
-
-    const systemBin = join(systemRoot, 'System32');
-    const cmd = join(systemBin, 'cmd.exe');
-    for (const [name, bytes, nodeOptions, runtimeLine] of [
-      ['sqlite', 'original', '', `Coremail 运行时预检通过（Node ${process.versions.node}，SQLite ${sqlite}）。`],
-      ['no-sqlite', 'original', '--no-experimental-sqlite', 'Coremail 运行时预检失败（SQLITE_UNAVAILABLE）。'],
-      ['digest-mismatch', 'tampered', '--no-experimental-sqlite', 'Coremail 运行时预检失败（COMPONENT_DIGEST_MISMATCH）。'],
-    ]) {
-      writeFileSync(asset, bytes);
-      const home = join(input.root, name);
-      const logDir = join(home, 'temp');
-      const dshHome = join(home, 'dsh-home');
-      const profile = join(dshHome, 'profiles', 'web');
-      const profileFile = join(profile, 'package.json');
-      const installed = join(profile, 'node_modules', ...entry.split('/'));
-      const traceFile = join(home, 'dsh-trace.json');
-      mkdirSync(logDir, { recursive: true });
-      mkdirSync(installed, { recursive: true });
-
-      const manifest = JSON.stringify({
-        dependencies: { [entry]: 'file:' + tarball },
-        dsh: { profile: { bundles: [entry] } },
-      });
-      const installedManifest = JSON.stringify({ name: entry, version });
-      writeFileSync(profileFile, manifest);
-      writeFileSync(join(installed, 'package.json'), installedManifest);
-
-      const result = spawnSync(cmd, ['/d', '/v:off', '/s', '/c', '""%FORGE_TEST_LAUNCHER%""'], {
-        cwd,
-        // cmd receives one fixed, quoted command. The generated path is passed via the environment.
-        windowsVerbatimArguments: true,
-        windowsHide: true,
-        input: '\r\n', // Release the launcher's final pause, then close stdin.
-        encoding: 'utf8',
-        timeout: 15_000,
-        env: {
-          SystemRoot: systemRoot,
-          ComSpec: cmd,
-          PATH: [bin, dirname(process.execPath), systemBin].join(delimiter),
-          PATHEXT: '.EXE;.CMD;.BAT',
-          HOME: home,
-          USERPROFILE: home,
-          DSH_HOME: dshHome,
-          TEMP: logDir,
-          TMP: logDir,
-          HELUO_PROFILE: 'web',
-          NODE_OPTIONS: nodeOptions,
-          FORGE_TEST_LAUNCHER: launcher,
-          FORGE_TEST_DSH_TRACE: traceFile,
-        },
-      });
-
-      assert.ifError(result.error);
-      const logFile = join(logDir, 'heluo-enterprise-install.log');
-      assert.ok(existsSync(logFile), `launcher did not write its log: ${result.stdout}${result.stderr}`);
-      const log = readFileSync(logFile, 'utf8');
-      assert.match(result.stdout, /\[heluo\] OK: plugin installed into profile "web" and verified locally\./u, log);
-      assert.match(log, /核验：L1 退出码 0；L2 --dump-config/u);
-      assert.deepEqual(log.split(/\r?\n/u).filter((line) => line.startsWith('Coremail 运行时预检')), [runtimeLine]);
-      assert.deepEqual(JSON.parse(readFileSync(traceFile, 'utf8')), {
-        argv: ['--profile', 'web', '--dump-config'],
-        node: realpathSync(process.execPath),
-      });
-      assert.equal(readFileSync(profileFile, 'utf8'), manifest);
-      assert.equal(readFileSync(join(installed, 'package.json'), 'utf8'), installedManifest);
-    }
-  });
-});
 
 test('zip failure publishes nothing, so a retry is not blocked by OUTPUT_EXISTS', (t) => {
   const { root, publicPath, configPath, sha256 } = fixture(t);
