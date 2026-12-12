@@ -16,6 +16,9 @@ files:
       - "!drivers/dsh-workspace-driver.mjs"
       - resources/**/*
       - "!**/dsh/**"
+      - "!**/dsh-*"
+      - "!**/dsh-*/**"
+      - "!**/forge-dsh/**"
       - "!**/@cordisjs/**"
       - "!**/cordis*/**"
       - "!**/forge-core-iam/**"
@@ -56,7 +59,7 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
-  guid: 8a7b4f1c-5f63-4c28-9f11-coremail0001
+  guid: 8a7b4f1c-5f63-4c28-9f11-c04e3a110001
 linux:
   category: Office;Email
   target:
