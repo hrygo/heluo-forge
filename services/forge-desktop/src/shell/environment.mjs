@@ -87,7 +87,8 @@ export function createEnvironment(options) {
   }
 
   function resolvedProfileDir() {
-    const directory = (resolvedEnv === null ? undefined : options.resolveProfileDir?.(resolvedEnv)) ?? options.profileDir;
+    const resolver = options.resolveProfileDir ?? options.driver?.resolveProfileDir;
+    const directory = (resolvedEnv === null ? undefined : resolver?.(resolvedEnv)) ?? options.profileDir ?? options.driver?.profileDir;
     return typeof directory === 'string' && directory !== '' ? resolve(directory) : directory;
   }
 

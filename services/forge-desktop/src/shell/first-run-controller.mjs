@@ -1,35 +1,28 @@
 /**
- * The first run, and what gets a stopped shell past the stop: the employee
- * package checked and installed, the record written once the profile is, the
- * command-line tool registered quietly and repaired on request, and the
- * retries the tray and the status page offer — the setup again, the workspace
- * again, or an incompatible desktop profile archived and rebuilt.
+ * The first run, and what gets a stopped shell past the stop: delegated to the
+ * active `RuntimeDriver` (`driver`), while keeping the shell's state machine
+ * (`context.firstRun`, `context.cli`), tray/status updates, and retry flows in
+ * this controller.
  *
  * Assembled by `shell.mjs` with the Electron interface, the shell's state
  * (`context.mjs`) and a `bridge` to the other controllers; this controller
  * writes only the `firstRun` and `cli` groups of the state.
  */
 
-import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
-import { fail } from '../errors.mjs';
-import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, readFirstRunMarker, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
 import { TITLE } from './messages.mjs';
 
 export function createFirstRunController({ electron, options, context, log, now, record, environment, verifiedAssets, bridge }) {
-  const { platform, assetsCandidates, markerPath, profile, embeddedCommand, exec, loadInstaller } = options;
+  const { platform, driver } = options;
 
-  function requiresFirstRun(current = identifyEmployeePackage({ candidates: assetsCandidates })) {
-    return firstRunNeeded({
-      markerPath,
-      manifestDigest: current?.manifestDigest ?? null,
-      profile,
-      dshVersion: options.dshVersion,
-      profileDir: environment.resolvedProfileDir(),
-    });
+  function requiresFirstRun(current) {
+    if (typeof driver?.requiresFirstRun === 'function') {
+      return driver.requiresFirstRun(environment.resolvedProfileDir(), current);
+    }
+    return false;
   }
 
   function reportCliOutcome(outcome, { notify = false, note = '' } = {}) {
-    const status = outcome?.status === 'registered' && platform !== 'win32' && options.loginPathVerified?.() === false
+    const status = outcome?.status === 'registered' && platform !== 'win32' && driver?.loginPathVerified?.() === false
       ? 'path-manual' : outcome?.status;
     if (status === 'registered'
       || (status === 'path-manual' && typeof outcome.commandPath === 'string' && outcome.commandPath !== '')) {
@@ -38,7 +31,6 @@ export function createFirstRunController({ electron, options, context, log, now,
       const code = typeof outcome?.code === 'string' && /^(?:IAM_CLI_[A-Z0-9_]{1,60}|ASSETS_INVALID)$/u.test(outcome.code)
         ? outcome.code : 'IAM_CLI_TARGET_INCOMPATIBLE';
       context.cli.cliOutcome = { status: 'unavailable', code };
-      // The helper's account of a busy lock names it, its owner and their times, never a path.
       record([`=== ${now().toISOString()} 命令行工具未启用 (${code}) ===`, note].filter(Boolean).join('\n'));
     }
     bridge.refreshTray();
@@ -47,10 +39,11 @@ export function createFirstRunController({ electron, options, context, log, now,
     const windows = platform === 'win32';
     const terminal = windows ? 'PowerShell' : '终端';
     const canCopy = reportedStatus === 'path-manual';
+    const productName = context.appMeta?.productName ?? '小原 Work';
     const messages = {
       registered: ['命令行工具可以用了', `请打开新的${terminal}，输入 heluo-forge --version 检查。`],
       'path-manual': ['命令行工具已安装', `请点「复制命令」，再打开${terminal}粘贴运行。`],
-      unavailable: ['这次没能修好命令行工具', '小原 Work 可以照常使用。稍后可再试，如果仍然失败，请联系管理员。'],
+      unavailable: ['这次没能修好命令行工具', `${productName} 可以照常使用。稍后可再试，如果仍然失败，请联系管理员。`],
     };
     const [message, detail] = messages[reportedStatus];
     void electron.dialog.showMessageBox({
@@ -62,7 +55,6 @@ export function createFirstRunController({ electron, options, context, log, now,
       cancelId: canCopy ? 1 : 0,
     }).then(({ response }) => {
       if (!canCopy || response !== 0) return;
-      // PowerShell treats typographic single quotes as delimiters too.
       const command = windows
         ? `& '${commandPath.replace(/['\u2018-\u201b]/gu, (quote) => quote.repeat(2))}'`
         : `'${commandPath.replaceAll("'", "'\\''")}'`;
@@ -73,24 +65,23 @@ export function createFirstRunController({ electron, options, context, log, now,
   function repairCli({ notify = false, freshEnv = notify } = {}) {
     if (context.lifecycle.quitting || context.firstRun.firstRunInstall !== null) return;
     if (context.cli.cliRepair !== null) return context.cli.cliRepair;
-    const candidate = identifyEmployeePackage({ candidates: assetsCandidates });
-    if (candidate === null || !employeePackageHasCli(candidate.directory)) {
+    const candidate = driver?.hasCliLauncher?.() ?? null;
+    if (candidate === null) {
       if (notify) reportCliOutcome({ code: 'ASSETS_INVALID' }, { notify });
       return;
     }
     const repair = Promise.resolve().then(async () => {
       const env = freshEnv ? ((await environment.refreshEnv()) ?? await environment.ensureEnv()) : await environment.ensureEnv();
       const profileDir = environment.resolvedProfileDir();
-      const assets = await verifiedAssets.verify({ candidates: [candidate.directory], fresh: notify, deferCoremail: true });
-      if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
-        fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
-      }
-      const installer = await loadInstaller(assets.installerPath);
-      if (context.lifecycle.quitting) return;
-      const outcome = await repairProfileCli({
-        assets, installer, env, profileDir, cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
-        loginPath: options.loginPath?.(),
+      const outcome = await driver.repairCli({
+        candidate,
+        env,
+        profileDir,
+        verifiedAssets,
+        fresh: notify,
+        isQuitting: () => context.lifecycle.quitting,
       });
+      if (context.lifecycle.quitting || outcome === null) return;
       reportCliOutcome(outcome, { notify });
     }).catch((error) => {
       reportCliOutcome({ code: error?.code }, { notify, note: typeof error?.details?.note === 'string' ? error.details.note : '' });
@@ -110,89 +101,51 @@ export function createFirstRunController({ electron, options, context, log, now,
     return repairCli();
   }
 
-  /** The installer-driven part: verify the package, install, record the run. */
+  /** The driver-driven first run: verify, install/authorize, record the run. */
   async function performFirstRun() {
     const resolvedEnv = await environment.ensureEnv();
     if (context.lifecycle.quitting) return false;
     bridge.updateStatusStep(1);
     if (!requiresFirstRun()) return true;
-    const assets = await verifiedAssets.verify({ deferCoremail: true });
-    log.info('first-run.begin', { package: assets.manifest?.version ?? null });
-    if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(verifiedAssets.settings(assets).allowedHttpOrigin);
-    bridge.updateStatusStep(2);
-    // main.mjs resolves the installer module through a dynamic import: await
-    // it, or the profile initializer receives a Promise instead of a module.
-    const installer = await loadInstaller(assets.installerPath);
-    if (context.lifecycle.quitting) return;
-    options.preflightDesktopDelivery?.(installer, assets.pluginDirectory);
-    // Resolve pnpm before archiving so quit during that probe leaves the old
-    // profile in place.
-    const pnpmStore = typeof options.pnpmStore === 'function' ? await options.pnpmStore() : undefined;
-    if (context.lifecycle.quitting) return;
-    const profileDir = environment.resolvedProfileDir();
-    const recordedDshVersion = readFirstRunMarker(markerPath)?.dshVersion;
-    const canRebuild = typeof profileDir === 'string' && profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '';
-    const needsRebuild = canRebuild && typeof recordedDshVersion === 'string' && recordedDshVersion !== '' && recordedDshVersion !== options.dshVersion;
-    if (!needsRebuild) invalidatePreviousFirstRunMarker(markerPath, assets.manifestDigest);
-    if (canRebuild) {
-      if (needsRebuild) {
-        await archiveProfileForRebuild({
-          assets, env: resolvedEnv, profileDir, markerPath, now, canArchive: () => !context.lifecycle.quitting,
-        });
-        if (context.lifecycle.quitting) return;
-      }
+    if (typeof driver?.prepareFirstRun !== 'function' || typeof driver?.executeFirstRun !== 'function') {
+      return typeof driver?.performFirstRun === 'function'
+        ? driver.performFirstRun({ electron, options, context, log, now, record, environment, verifiedAssets, bridge })
+        : true;
     }
-    // The installer is about to change the profile: any check made before it is spent.
-    bridge.dropWorkspaceVerification();
-    const finishing = initializeProfile({
-      assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
-      cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
-      loginPath: options.loginPath?.(),
+
+    const prepared = await driver.prepareFirstRun({
+      resolvedEnv,
+      profileDir: environment.resolvedProfileDir(),
+      verifiedAssets,
+      bridge,
+      log,
+      now,
+      isQuitting: () => context.lifecycle.quitting,
+    });
+    if (!prepared || context.lifecycle.quitting) return false;
+
+    if (context.ui.allowedHttpOrigin === null) {
+      bridge.allowHttpOrigin(verifiedAssets.settings(prepared.assets).allowedHttpOrigin);
+    }
+    bridge.updateStatusStep(2);
+
+    const finishing = driver.executeFirstRun({
+      assets: prepared.assets,
+      installer: prepared.installer,
+      resolvedEnv,
+      resolvedPnpmStore: prepared.pnpmStore,
       networkZone: context.firstRun.selectedNetworkZone,
-    }).then(async (outcome) => {
-      if (outcome.result.clientSecret === 'pending-discovery') {
-        await bridge.checkedProfile();
-        const verdict = installerVerdict(outcome.result.iamDiscovery);
-        context.firstRun.pendingRetry = true;
-        record(firstRunDone({ at: now(), outcome }));
-        log.info('first-run.waiting-iam', { code: verdict.code });
-        bridge.refreshTray();
-        const query = statusQuery({ state: 'waiting-iam', code: verdict.code, verdict, log: options.diagnosticLog, action: 'retry-setup' });
-        bridge.showStatus(query, readDiagnosisTarget({ reason: verdict.reason }));
-        return false;
-      }
-      // Recheck the installed profile before recording setup. Quit waits for this
-      // check together with the installer, rather than leaving an independent child.
-      // The answer stays for the workspace start that follows: nothing changes the
-      // profile in between, so that start does not check a second time.
-      await bridge.checkedProfile();
-      const secretDeliveryDigest = outcome.result.clientSecret === 'provisioned' ? assets.secretDeliveryDigest : null;
-      if (writeFirstRunMarker(markerPath, {
-        manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, secretDeliveryDigest,
-        clientSecretScopeDigest: outcome.result.clientSecretScopeDigest,
-      }) === null) {
-        fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
-      }
-      record(firstRunDone({ at: now(), outcome }));
-      const timings = installerTimings(outcome?.result?.timings);
-      // The installer's own account is the first-run log's; here is only how it ended and how long its steps took.
-      log.info('first-run.done', {
-        code: outcome?.code, status: outcome?.result?.status ?? 'UNKNOWN',
-        ...(timings === undefined ? {} : { timings }),
-      });
-      if (assets.manifest.cli !== undefined) {
-        // A launcher the installer left for later is registered while the workspace starts.
-        if (outcome.result.cli?.status === 'deferred') context.firstRun.deferredCliRepair = true;
-        else reportCliOutcome(outcome.result.cli);
-      }
-      context.firstRun.pendingNetworkZone = false;
-      context.firstRun.selectedNetworkZone = null;
-      return true;
+      bridge,
+      record,
+      log,
+      now,
+      context,
+      reportCliOutcome,
     });
     context.firstRun.firstRunInstall = finishing;
     try {
       const ready = await finishing;
-      return ready ? assets : false;
+      return ready ? prepared.assets : false;
     } finally {
       context.firstRun.firstRunInstall = null;
     }
@@ -200,44 +153,34 @@ export function createFirstRunController({ electron, options, context, log, now,
 
   function confirmProfileStart() {
     context.firstRun.resetRetryCount = 0;
-    confirmProfileBackup(environment.resolvedProfileDir());
-    if (typeof options.dshVersion !== 'string' || options.dshVersion === '') return;
-    const marker = readFirstRunMarker(markerPath);
-    if (marker === null || (typeof marker.dshVersion === 'string' && marker.dshVersion !== '')) return;
-    try {
-      writeFirstRunMarker(markerPath, { ...marker, dshVersion: options.dshVersion });
-    } catch {
-      // A legacy compatible marker can be backfilled on a subsequent startup.
-    }
+    driver?.confirmProfileStart?.(environment.resolvedProfileDir());
   }
 
   function firstRunFailureAction(error) {
-    if (error?.code !== 'FIRST_RUN_FAILED') return 'retry-setup';
-    const installerCode = installerVerdict(error?.details)?.code;
-    if (installerCode === 'NETWORK_ZONE_UNDETERMINED') return 'select-network-zone';
-    if (installerCode !== 'FOUNDATION_TRANSACTION_LOCKED') return 'retry-setup';
-    if (context.firstRun.resetRetryCount >= 2) return 'retry-setup';
-    return inspectFoundationLock(environment.resolvedProfileDir()).recoverable ? 'reset-setup' : 'retry-setup';
+    if (typeof driver?.firstRunFailureAction === 'function') {
+      return driver.firstRunFailureAction(error, {
+        profileDir: environment.resolvedProfileDir(),
+        resetRetryCount: context.firstRun.resetRetryCount,
+      });
+    }
+    return 'retry-setup';
   }
 
-  /** Tray-driven reset when the local profile has plugins incompatible with the embedded dsh runtime. */
+  /** Tray-driven reset when the local profile has plugins incompatible with the embedded runtime. */
   async function resetAndRetryProfile() {
     if (!context.firstRun.pendingProfileReset || context.firstRun.retrying || context.lifecycle.quitting || context.workspace.runtime !== null) return;
     context.firstRun.pendingProfileReset = false;
     context.firstRun.resetRetryCount += 1;
     try {
-      // Verify rebuild assets are intact before moving the existing profile or marker.
-      const assets = await verifiedAssets.verify({ fresh: true });
       const env = await environment.ensureEnv();
-      if (options.preflightDesktopDelivery !== undefined) {
-        const installer = await loadInstaller(assets.installerPath);
-        if (context.lifecycle.quitting) return;
-        options.preflightDesktopDelivery(installer, assets.pluginDirectory);
-      }
-      await archiveProfileForRebuild({
-        assets, env, profileDir: environment.resolvedProfileDir(), markerPath, clearRecoveryLock: true, now, canArchive: () => !context.lifecycle.quitting,
+      const ok = await driver?.resetProfile?.({
+        verifiedAssets,
+        env,
+        profileDir: environment.resolvedProfileDir(),
+        now,
+        isQuitting: () => context.lifecycle.quitting,
       });
-      if (context.lifecycle.quitting) return;
+      if (!ok || context.lifecycle.quitting) return;
     } catch (error) {
       context.firstRun.pendingProfileReset = true;
       bridge.refreshTray();
@@ -255,7 +198,6 @@ export function createFirstRunController({ electron, options, context, log, now,
     context.firstRun.pendingProfileReset = false;
     context.firstRun.pendingNetworkZone = false;
     if (!keepNetworkZone) context.firstRun.selectedNetworkZone = null;
-    // A retry is the user saying the package may have changed: verify it again.
     verifiedAssets.reset();
     bridge.refreshTray();
     bridge.showStatus({ state: 'initializing', step: '1' });
@@ -264,7 +206,6 @@ export function createFirstRunController({ electron, options, context, log, now,
       if (context.lifecycle.quitting) return;
       const assets = await performFirstRun();
       if (!assets || context.lifecycle.quitting) return;
-      // A launcher left for later is registered while the workspace starts, as after a first run at boot.
       const repair = reconcileDeferredCli();
       await bridge.startWorkspace({ advanceStep: true, assets });
       if (repair !== null) await repair;

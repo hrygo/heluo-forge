@@ -323,6 +323,26 @@ async function cancelHost({ session, origin }) {
   }
 }
 
+function createDefaultHttpIamAdapter() {
+  return {
+    mode: 'dsh-http',
+    async beginSignIn({ workspaceSession, origin }) {
+      const response = await post(workspaceSession, origin, 'sign-in', HOST_TIMEOUT_MS);
+      let result = null;
+      let bodyInvalid = false;
+      try {
+        result = await response.json();
+      } catch {
+        bodyInvalid = true;
+      }
+      return { ok: response.ok, httpStatus: response.status, bodyInvalid, result };
+    },
+    async cancelSignIn({ workspaceSession, origin }) {
+      return cancelHost({ session: workspaceSession, origin });
+    },
+  };
+}
+
 /**
  * The enterprise sign-in of the shell. `onEvent` is told what came of an
  * attempt and little of where it went: `{ type: 'open' }` when the window is
@@ -333,7 +353,7 @@ async function cancelHost({ session, origin }) {
  * it. `windowSize` is `{ load(), save({ width, height }) }` or null; a failed
  * save there never changes the attempt.
  */
-export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, onEvent = () => {}, onDiagnostic = null, platform = process.platform, windowSize = null } = {}) {
+export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, authAdapter = createDefaultHttpIamAdapter(), onEvent = () => {}, onDiagnostic = null, platform = process.platform, windowSize = null } = {}) {
   let active = null;
   let unconfirmedCancellation = null;
 
@@ -622,7 +642,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         if (unconfirmedCancellation) {
           // Host reuses a still-pending authorization. Confirm cancellation
           // before a new view can request fresh authorization.
-          if (await cancelHost(unconfirmedCancellation) === null) {
+          if (await authAdapter.cancelSignIn(unconfirmedCancellation) === null) {
             finish('cancelUnconfirmed');
             return;
           }
@@ -630,23 +650,16 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
           if (reason !== undefined) return;
         }
         requested = true;
-        const response = await post(workspaceSession, origin, 'sign-in', HOST_TIMEOUT_MS);
-        let result = null;
-        let bodyInvalid = false;
-        try {
-          result = await response.json();
-        } catch {
-          bodyInvalid = true;
-        }
+        const { ok, httpStatus, bodyInvalid, result } = await authAdapter.beginSignIn({ workspaceSession, origin });
         if (reason !== undefined) return;
-        if (!response.ok) {
+        if (!ok) {
           onEvent({ type: 'host-error', code: typeof result?.error?.code === 'string' ? result.error.code : null });
-          const errorCode = typeof result?.error?.code === 'string' && result.error.code !== '' ? result.error.code : `HTTP_${response.status}`;
+          const errorCode = typeof result?.error?.code === 'string' && result.error.code !== '' ? result.error.code : `HTTP_${httpStatus}`;
           const mapped = HOST_LOGIN_NOTICES.get(errorCode);
           finish('failed', mapped ?? `企业账号登录未完成（${errorCode}）。请重试，如仍失败请联系管理员。`, {
             stage: 'host-sign-in-response',
             code: errorCode,
-            httpStatus: response.status,
+            httpStatus,
           });
           return;
         }
@@ -654,7 +667,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
           finish('failed', '企业账号登录未完成（HOST_INVALID_JSON）。请重试，如仍失败请联系管理员。', {
             stage: 'host-sign-in-response',
             code: 'HOST_INVALID_JSON',
-            httpStatus: response.status,
+            httpStatus,
           });
           return;
         }
@@ -718,8 +731,8 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         if (requested && reason !== 'success') {
           // A close while sign-in is in flight waits for that request before the
           // Host cancel. A new click cannot race this cancel against its attempt.
-          const context = { session: workspaceSession, origin };
-          const view = await cancelHost(context);
+          const context = { workspaceSession, origin };
+          const view = await authAdapter.cancelSignIn(context);
           unconfirmedCancellation = view === null ? context : null;
           if (reason === 'timeout' && view?.state === 'ready') notice = undefined;
           if (reason === 'timeout' && view?.state === 'error' && view.error !== 'IAM_ATTEMPT_EXPIRED') {

@@ -42,10 +42,11 @@ export function createLifecycleController({ electron, options, context, log, now
       await bridge.stopRuntimeBounded();
     }
     try {
+      const productName = context.appMeta?.productName ?? '小原 Work';
       const { response } = await electron.dialog.showMessageBox({
         type: 'error',
         title: TITLE,
-        message: '小原 Work 没能打开',
+        message: `${productName} 没能打开`,
         detail: guidanceFor(code) ?? guidanceFor('UNKNOWN'),
         buttons: bridge.hasLogDirectory() ? ['关闭', '打开日志文件夹'] : ['关闭'],
         cancelId: 0,

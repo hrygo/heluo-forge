@@ -24,31 +24,32 @@ import { createWorkspaceController } from './shell/workspace-controller.mjs';
 export { guidanceFor } from './shell/messages.mjs';
 
 /**
- * Assemble the shell on an Electron interface: first run, then the web profile,
- * then the window and the tray that show it. Every decision is made by the
- * modules above; this file only connects them, and tells `log` what it
- * connected, in the order it happened.
+ * Assemble the shell on an Electron interface and a `RuntimeDriver` (`options.driver`):
+ * first run, then the web profile, then the window and the tray that show it.
+ * Every decision is made by the controllers and the injected driver; this file
+ * only connects them, and tells `log` what it connected, in the order it happened.
  *
  * The Electron interface is passed in, so the wiring is tested against a stand-in.
  *
  * @param {{app: object, BrowserWindow: Function, WebContentsView: Function, ipcMain: object, Tray?: Function,
  *   Menu: object, nativeImage: object, screen?: object, session: object, shell: object, dialog: object}} electron
- * @param {{platform: string, assetsCandidates: string[], markerPath: string, profile: string, bindHost: string,
- *   embeddedCommand: string, env?: object, resolveEnv?: Function, exec: Function, loadInstaller: Function, preflightDesktopDelivery?: Function,
- *   createRuntime: Function, spawnProfile: Function, verifyWorkspace?: (signal?: AbortSignal) => Promise<{foundation: boolean}>,
- *   runtimeOptions?: object, trayIcon?: string,
- *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
- *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
- *   pnpmStore?: Function, verifyCoremailPayload?: Function, preflightCoremail?: Function, prepareCoremail?: Function,
- *   profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
- *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string,
+ * @param {{platform: string, assetsCandidates: string[], bindHost: string, driver: object,
+ *   env?: object, resolveEnv?: Function, envSource?: Function, refreshEnv?: Function, envRefreshDelayMs?: number,
+ *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function,
+ *   trayIcon?: string, statusPage?: string, updatePage?: string, updateStatePath?: string,
+ *   updater?: object, updateCheckIntervalMs?: number, updateProcessRunning?: Function,
+ *   spawnInstaller?: Function, applyZipUpdate?: Function, showInFolder?: Function,
+ *   powerProbeDelayMs?: number, powerUpdateDelayMs?: number, powerNow?: Function,
+ *   setTimer?: Function, clearTimer?: Function,
+ *   probeIam?: Function, allowMockIam?: boolean, allowedHttpOrigin?: string,
+ *   iamAuthAdapter?: object, iamWindowSizePath?: string, log?: object, appVersion?: string,
  *   locateEnterpriseAssetsAsync?: Function}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
  */
 export function startShell(electron, options) {
   const { app } = electron;
-  const { platform, bindHost, assetsCandidates } = options;
+  const { platform, bindHost, assetsCandidates, driver } = options;
   const log = options.log ?? silentShellLog();
   const now = options.now ?? (() => new Date());
   const elapsedMs = (startedAt) => Math.round(performance.now() - startedAt);
@@ -93,6 +94,7 @@ export function startShell(electron, options) {
 
   const iamLogin = createLazyModal(() => import('./iam-login.mjs').then(async ({ createDesktopIamLogin }) => createDesktopIamLogin(electron, {
     allowMockIam: options.allowMockIam,
+    authAdapter: options.iamAuthAdapter ?? driver?.iamAuthAdapter,
     platform,
     // The window's last user-chosen size: a missing or unreadable record is no
     // preference, and a write that fails is reported once and changes nothing
@@ -121,6 +123,7 @@ export function startShell(electron, options) {
     dark: Boolean(electron.nativeTheme?.shouldUseDarkColors),
     allowedHttpOrigin: options.allowedHttpOrigin ?? null,
     updater: options.updater ?? null,
+    driver,
   });
   // The login shell's environment, resolved once and shared by every stage that starts something.
   const environment = createEnvironment(options);
@@ -207,14 +210,15 @@ export function startShell(electron, options) {
   async function boot() {
     timing.begin();
     // First, so that a boot that stops anywhere below is placed after a start that was reached.
+    const dshMeta = driver?.appMeta?.dshVersion;
     log.info('app.start', {
       version: options.appVersion ?? null,
       platform,
       chrome: context.ui.chrome.frameless ? context.ui.chrome.controls : 'system',
-      ...(typeof options.dshVersion === 'string' ? { dsh: options.dshVersion } : {}),
+      ...(typeof dshMeta === 'string' ? { dsh: dshMeta } : {}),
     });
     // What the app needs in order to exist at all, before anything is touched.
-    options.preflight?.();
+    await driver?.preflight?.();
     assertBindHost(bindHost);
     let needed = bridge.requiresFirstRun();
     // The interface exists from the first moment; a bare default profile must
