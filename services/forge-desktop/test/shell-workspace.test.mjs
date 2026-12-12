@@ -721,3 +721,98 @@ test('a lease that cannot be written is reported once and the workspace starts',
   assert.equal((await fx.shell.outcome).started, true);
   assert.equal(toldOf(fx, 'runtime.pid-lease-unwritable').length, 1);
 });
+
+test('when the host exits after the workspace loaded, the shell offers a retry instead of reconnecting forever', async (t) => {
+  const root = temp(t);
+  const diagnosticLog = join(root, 'runtime-exit.log');
+  const at = new Date('2026-12-10T06:45:23.939Z');
+  const first = webProfile();
+  const replacement = webProfile();
+  let spawns = 0;
+  const fx = world(t, {
+    diagnosticLog,
+    now: () => at,
+    spawnProfile: () => {
+      spawns += 1;
+      fx.processes.push(spawns === 1 ? first : replacement);
+      return spawns === 1 ? first.handle : replacement.handle;
+    },
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+
+  // The host service dies while the workspace page is live (issue #895).
+  first.exit({ code: 0, signal: 'SIGTERM' });
+  await tick();
+  await tick();
+
+  const failed = page.fileLoads.at(-1)?.query;
+  assert.equal(failed?.state, 'failed', 'the window leaves the dead workspace for the status page');
+  assert.equal(failed?.code, 'EXITED');
+  assert.equal(failed?.action, 'retry-workspace');
+  assert.match(failed?.remedy ?? '', /断开|重试/, 'the page says the local service disconnected and offers the retry');
+  assert.equal(fx.messages.length, 0, 'no modal: the app stays for a retry');
+  assert.equal(fx.log.includes('quit'), false);
+
+  // The diagnostic record carries how the host left and the redacted tail of
+  // what it printed, so the shutdown's cause can be read afterwards.
+  const entry = readFileSync(diagnosticLog, 'utf8');
+  assert.match(entry, /=== 2026-12-10T06:45:23\.939Z 应用未能启动 ===\n错误码：EXITED/u);
+  assert.match(entry, /退出码：0/u);
+  assert.match(entry, /本机服务标准输出（尾部）：\n {2}dsh web:/u);
+  assert.equal(entry.includes(TOKEN), false, 'the launch token never reaches the diagnostic log');
+
+  // Clicking retry starts a fresh host in place.
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  await tick();
+  await tick();
+  assert.equal(spawns, 2, 'the retry spawns a new host');
+  assert.equal((await fx.shell.outcome).started, true);
+});
+
+test('when the host exits while the window is tucked away, the shell recovers in place without showing a failure page', async (t) => {
+  const first = webProfile();
+  const replacement = webProfile();
+  let spawns = 0;
+  const fx = world(t, {
+    spawnProfile: () => {
+      spawns += 1;
+      return spawns === 1 ? first.handle : replacement.handle;
+    },
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+  window.hide();
+
+  first.exit({ code: 1, signal: null });
+  await tick();
+  await tick();
+  await tick();
+
+  assert.equal(spawns, 2, 'a new host starts in place');
+  assert.equal(page.fileLoads.some(({ query }) => query?.code === 'EXITED'), false, 'no failure page over a hidden window');
+  assert.equal(toldOf(fx, 'runtime.exit-hidden-recovering').length, 1);
+  assert.equal(fx.log.includes('quit'), false);
+});
+
+test('a host exit before the workspace page loaded is left to the load path', async (t) => {
+  const load = Promise.withResolvers();
+  const profile = stuckProfile({ stdout: [`dsh web: ${LAUNCH}\n`], stderr: ['synthetic host exit\n'] });
+  const fx = world(t, {
+    electron: { workspaceLoad: load.promise },
+    spawnProfile: () => profile.handle,
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+
+  // The host exits while the first page is still loading: the load path owns
+  // the failure, so no second failure page is shown over it.
+  profile.exit({ code: 1, signal: null });
+  await tick();
+  await tick();
+  assert.equal(page.fileLoads.some(({ query }) => query?.code === 'EXITED' && query?.action === 'retry-workspace'), false);
+});

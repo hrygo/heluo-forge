@@ -15,7 +15,7 @@ const adapterDetailCodes = {
 };
 const known = new Set([
   ...SELF_CODES, ...Object.keys(USER_CODE_BY_INTERNAL), ...Object.keys(ERROR_STATUS), ...Object.values(adapterDetailCodes),
-  'SERVER', 'TRANSPORT', 'STREAM_CLOSED', 'TIMEOUT',
+  'SERVER', 'TRANSPORT', 'STREAM_CLOSED', 'TIMEOUT', 'MODEL_RUNTIME_DISPOSED',
 ]);
 const stages = new Set(['local', 'adapter-initialization']);
 const digest = value => typeof value === 'string' && value.length > 0

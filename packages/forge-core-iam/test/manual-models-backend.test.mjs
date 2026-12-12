@@ -151,6 +151,31 @@ test('service-state: 不可恢复或网关未就绪时 modelAccess.manualTruncat
   assert.equal(view.modelAccess.manualTruncated, 0);
 });
 
+test('service-state: a session-state published after disposal carries reason disposed (issue #895)', () => {
+  const rows = [];
+  const ss = createServiceState({
+    config: { issuer: 'https://iam.corp.example', clientId: 'c1', defaultProvider: 'enterprise', defaultModel: '' },
+    options: {},
+    configured: true,
+    now: () => Date.now(),
+    monotonic: () => 0,
+    logRenewal: (event, fields) => rows.push({ event, fields }),
+    getGatewaySummary: () => ({ state: 'unconfigured', matchesAccount: false }),
+    getMetadataIssuer: () => 'https://iam.corp.example',
+    scheduleReconcile: () => {},
+    scheduleRenewal: () => {},
+    clearPendingObservation: () => {},
+    onFailReset: () => {},
+  });
+  ss.publish('SIGN_IN_SUCCESS');
+  ss.disposed = true;
+  ss.state = 'signed-out';
+  ss.notify();
+  const published = rows.filter(row => row.event === 'session-state');
+  assert.equal(published.at(-1).fields.reason, 'disposed');
+  assert.equal(published.at(-1).fields.state, 'signed-out');
+});
+
 function makeRuntime({ gatewayModels = [], savedRecord: initialRecord, catalogStatus = 200, readThrows = false, iam: injectedIam } = {}) {
   const state = {
     adapterBuilds: 0,
