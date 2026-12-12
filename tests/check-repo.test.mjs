@@ -324,6 +324,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+env:
+  HELUO_COREMAIL_BUILD_MODE: rehearsal
 concurrency:
   group: release-bundle-\${{ github.ref }}
 jobs:
@@ -370,6 +372,10 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     const accepted = checkRepo(root);
     assert.deepEqual(accepted.errors, []);
     assert.equal(accepted.counts.workflows, 2);
+    const rehearsal = '  HELUO_COREMAIL_BUILD_MODE: rehearsal';
+    rejected(RELEASE_BUNDLE.replace(rehearsal, '  HELUO_COREMAIL_BUILD_MODE: private'), /must use the top-level public rehearsal mode/);
+    rejected(RELEASE_BUNDLE.replace('        env:\n', '        env:\n          HELUO_COREMAIL_BUILD_MODE: private\n'), /must use the top-level public rehearsal mode/);
+    rejected(RELEASE_BUNDLE.replace('          HELUO_IAM_CLIENT_ID:', '          HELUO_COREMAIL_PROBE_URL: ${{ vars.HELUO_COREMAIL_PROBE_URL }}\n          HELUO_IAM_CLIENT_ID:'), /must not reference a controlled Coremail variable/);
     // The runner token is the one admitted secret that is not configuration.
     write(root, path, RELEASE_BUNDLE.replace('GH_TOKEN: ${{ github.token }}', 'GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}'));
     assert.deepEqual(checkRepo(root).errors, []);

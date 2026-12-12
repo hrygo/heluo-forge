@@ -6,7 +6,7 @@
  * 只依赖 `node:` 内置模块，不 import 仓库内任何模块，也不依赖源码工作区结构。把本文件
  * 与私版交付目录一起拷到员工机即可运行。
  *
- * 包操作一律走官方 CLI（execFile、shell:false、固定 argv），安装后记录 tgz 摘要和实际
+ * 核心包操作一律走官方 CLI（execFile、shell:false、固定 argv），安装后记录 tgz 摘要和实际
  * 已安装目录摘要。同版本重跑不改包及安装证据。缺失的 profile 只经官方 web 模板创建，
  * 不替换已有目录；脚本不启动或重启宿主、不改用户补丁和 profile 清单。旧交付保留既有的
  * --reinstall-on-store-mismatch 修复行为；底座 v1 不清空 node_modules。若交付声明内嵌
@@ -25,6 +25,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from 'node:crypto';
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstat, mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -5465,17 +5466,273 @@ async function promptTerminalNetworkZone({ probes }) {
   }
 }
 
+const COREMAIL_PREFIX = 'components/coremail/';
+const COREMAIL_MANIFEST = COREMAIL_PREFIX + 'manifest.json';
+const COREMAIL_LAUNCHER = 'installer/prepare-coremail.mjs';
+export const COREMAIL_LAUNCHER_FILES = Object.freeze([
+  COREMAIL_LAUNCHER,
+  'installer/lib/bundle-archive.mjs',
+  'installer/lib/coremail-trust.mjs',
+]);
+// The controlled maker writes these pins into the employee installer itself.
+const COREMAIL_LAUNCHER_PINS = null;
+const EMPLOYEE_SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
+const EMPLOYEE_MEMBER = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\/\/)(?!.*\/$)[^\\:\0\r\n]+$/u;
+const PACKAGE_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+/** Use the packaged script and the verified installation command to locate the delivery. */
+function employeePackageRoot(tarball) {
+  const installer = dirname(fileURLToPath(import.meta.url));
+  if (basename(installer) !== 'installer') return undefined;
+  const root = realpathSync(dirname(installer));
+  const suppliedRelease = dirname(tarball);
+  if (relative(join(root, 'enterprise-plugin'), realpathSync(suppliedRelease)) !== '' ||
+      !lstatSync(suppliedRelease).isDirectory() ||
+      !lstatSync(join(root, 'installer')).isDirectory() ||
+      !lstatSync(join(root, 'employee-manifest.json'), { throwIfNoEntry: false })?.isFile()) return undefined;
+  return root;
+}
+
+function coremailDirectoryExists(root) {
+  let directory = root;
+  for (const part of ['components', 'coremail']) {
+    directory = join(directory, part);
+    const entry = lstatSync(directory, { throwIfNoEntry: false });
+    if (entry === undefined) return false;
+    if (!entry.isDirectory()) throw new Error('invalid component directory');
+  }
+  return true;
+}
+
+// The employee installer is shipped as a single file. Keep its checksum format
+// aligned with the Desktop verifier in services/forge-desktop/src/first-run.mjs.
+function employeeChecksums(content) {
+  const checksums = new Map();
+  for (const line of content.split('\n')) {
+    if (line.trim() === '') continue;
+    const match = EMPLOYEE_SUM_LINE.exec(line);
+    if (match === null) return null;
+    const [, digest, member] = match;
+    if (!EMPLOYEE_MEMBER.test(member) || isAbsolute(member) || checksums.has(member)) return null;
+    if (member.toLowerCase().startsWith(COREMAIL_PREFIX) && !member.startsWith(COREMAIL_PREFIX)) return null;
+    checksums.set(member, digest);
+  }
+  return checksums;
+}
+
+const samePackageIdentity = (a, b) => a.dev === b.dev && a.ino === b.ino;
+
+async function readPackageFile(root, member, read) {
+  const parts = member.split('/');
+  const name = parts.pop();
+  const ancestors = [root];
+  let directory = root.path;
+  for (const part of parts) {
+    directory = join(directory, part);
+    const entry = await lstat(directory, { bigint: true });
+    if (!entry.isDirectory()) throw new Error('invalid package directory');
+    ancestors.push({ path: directory, entry });
+  }
+  const path = join(directory, name);
+  const entry = await lstat(path, { bigint: true });
+  if (!entry.isFile()) throw new Error('invalid package file');
+  const handle = await open(path, PACKAGE_READ_FLAGS);
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile() || !samePackageIdentity(opened, entry)) {
+      throw new Error('replaced package file');
+    }
+    // Recheck the path before consuming bytes. The preparation adapter
+    // verifies the signature and approval.
+    for (const ancestor of ancestors) {
+      const current = await lstat(ancestor.path, { bigint: true });
+      if (!current.isDirectory() || !samePackageIdentity(current, ancestor.entry)) {
+        throw new Error('replaced package directory');
+      }
+    }
+    const current = await lstat(path, { bigint: true });
+    if (!current.isFile() || !samePackageIdentity(current, opened)) {
+      throw new Error('replaced package file');
+    }
+    return await read(handle);
+  } finally {
+    await handle.close();
+  }
+}
+
+function packageFileDigest(root, member) {
+  return readPackageFile(root, member, async (handle) => {
+    const hash = createHash('sha256');
+    for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+    return hash.digest('hex');
+  });
+}
+
+async function verifyEmployeeCoremail(directory) {
+  const root = { path: directory, entry: await lstat(directory, { bigint: true }) };
+  if (!root.entry.isDirectory()) throw new Error('invalid package directory');
+  const exists = coremailDirectoryExists(directory);
+  if (exists && !lstatSync(join(directory, COREMAIL_MANIFEST), { throwIfNoEntry: false })?.isFile()) {
+    return { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
+  }
+  let checksums;
+  try {
+    const sums = await readPackageFile(root, 'SHA256SUMS', (handle) => handle.readFile('utf8'));
+    checksums = employeeChecksums(sums);
+  } catch (error) {
+    if (!exists && error?.code === 'ENOENT') return { status: 'absent' };
+    return { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
+  }
+  if (checksums === null) return { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
+  const listed = new Map([...checksums].filter(([member]) => member.startsWith(COREMAIL_PREFIX)));
+  if (!exists) {
+    return listed.size === 0 ? { status: 'absent' } : { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
+  }
+  if (!listed.has(COREMAIL_MANIFEST)) return { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
+
+  for (const [member, expected] of listed) {
+    const actual = await packageFileDigest(root, member);
+    if (actual !== expected) return { status: 'failed', reason: 'COMPONENT_DIGEST_MISMATCH' };
+  }
+  return { status: 'passed' };
+}
+
+async function checkEmployeeCoremail(install) {
+  if (install.profile !== 'web' || !['installed', 'already-installed'].includes(install.status)) return undefined;
+  let directory;
+  try {
+    directory = employeePackageRoot(install.command.at(-1));
+    if (directory === undefined) return undefined;
+    const integrity = await verifyEmployeeCoremail(directory);
+    if (integrity.status === 'absent') return undefined;
+    if (integrity.status === 'failed') return { runtime: integrity };
+  } catch {
+    return { runtime: { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' } };
+  }
+  return { directory, runtime: await checkCoremailRuntime() };
+}
+
+/** Check the actual Node running the employee CLI before any independent preparation. */
+async function checkCoremailRuntime() {
+  const node = process.versions.node;
+  if (!node.startsWith('24.') || !process.release.lts) {
+    return { status: 'failed', reason: 'NODE_24_LTS_REQUIRED' };
+  }
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const database = new DatabaseSync(':memory:');
+    try {
+      database.exec('CREATE TABLE probe (value TEXT NOT NULL)');
+      database.prepare('INSERT INTO probe VALUES (?)').run('forge-probe');
+      const row = database.prepare('SELECT value, sqlite_version() AS version FROM probe').get();
+      if (row?.value !== 'forge-probe' || typeof row.version !== 'string' || row.version === '') {
+        throw new Error('SQLite did not return the probe row');
+      }
+      return { status: 'passed', node, sqlite: row.version };
+    } finally {
+      database.close();
+    }
+  } catch {
+    return { status: 'failed', reason: 'SQLITE_UNAVAILABLE' };
+  }
+}
+
+async function prepareEmployeeCoremail(prepareCoremail, context) {
+  try {
+    const result = await prepareCoremail(context);
+    if (result?.status === 'staged') return { status: 'staged' };
+  } catch {
+    // Adapter details may contain private paths or policy data.
+  }
+  return { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' };
+}
+
+/** Run the pinned preparation code from a private copy of the bytes just checked. */
+export async function preparePackagedCoremail({ directory, dshHome, profile, env, node = process.execPath, signal }) {
+  const failed = { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' };
+  if (COREMAIL_LAUNCHER_PINS === null) return failed;
+  const { files, config: { enterpriseProfileSha256, recipientPolicySha256, closureSha256 } } = COREMAIL_LAUNCHER_PINS;
+
+  let scratch;
+  try {
+    const root = { path: directory, entry: await lstat(directory, { bigint: true }) };
+    const sums = await readPackageFile(root, 'SHA256SUMS', (handle) => handle.readFile('utf8'));
+    const checksums = employeeChecksums(sums);
+    scratch = await mkdtemp(join(tmpdir(), 'heluo-coremail-preparer-'));
+    await mkdir(join(scratch, 'installer', 'lib'), { recursive: true, mode: 0o700 });
+    for (const member of COREMAIL_LAUNCHER_FILES) {
+      const pinned = files[member];
+      if (checksums?.get(member) !== pinned.sha256) return failed;
+      const contents = await readPackageFile(root, member, async (handle) => {
+        const chunks = [];
+        // The inclusive end also reads one extra byte if the file is too long.
+        for await (const chunk of handle.createReadStream({ autoClose: false, end: pinned.bytes })) {
+          chunks.push(chunk);
+        }
+        return Buffer.concat(chunks);
+      });
+      if (contents.length !== pinned.bytes || createHash('sha256').update(contents).digest('hex') !== pinned.sha256) return failed;
+      await writeFile(join(scratch, member), contents, { flag: 'wx', mode: 0o600 });
+    }
+    signal?.throwIfAborted();
+
+    const launcher = join(scratch, COREMAIL_LAUNCHER);
+    const allowed = ['COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP'];
+    const childEnv = Object.fromEntries(allowed.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
+    return await new Promise((resolve) => {
+      execFile(node, [launcher, directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256, closureSha256],
+        { env: childEnv, signal, timeout: 145_000, maxBuffer: 8192, windowsHide: true },
+        (error, stdout) => resolve(error === null && stdout.trim() === 'staged'
+          ? { status: 'staged' } : failed));
+    });
+  } catch {
+    // Missing, invalid or changed package files leave preparation closed.
+    return failed;
+  } finally {
+    if (scratch !== undefined) await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  }
+}
+
 /**
  * CLI 入口：`--json` 只输出结构化结论，其余情况逐行输出回显；返回进程退出码。
+ * 受控组合层可注入 `prepareCoremail({ directory, profile, profileDirectory, artifact })`。
+ * 适配器须独立验签并核对实际制品与 profile，再完成离线准备和持久化单独的正式回执后返回
+ * `{ status: 'staged' }`。受控员工包复用离线准备启动器，使用独立配置的企业信任锚。
  */
-export async function main(argv = [], env = process.env) {
+export async function main(argv = [], env = process.env, { prepareCoremail } = {}) {
+  const home = homedir();
   const interactive = !argv.includes('--json') && Boolean(process.stdin?.isTTY) && Boolean(process.stdout?.isTTY);
   const outcome = await runInit({
     argv,
     env,
-    home: homedir(),
+    home,
     ...(interactive ? { promptNetworkZone: promptTerminalNetworkZone } : {}),
   });
+  const install = outcome.result;
+  const checked = await checkEmployeeCoremail(install);
+  const runtime = checked?.runtime;
+  if (runtime !== undefined) {
+    install.coremailRuntime = runtime;
+    outcome.lines.push(runtime.status === 'passed'
+      ? `Coremail 运行时预检通过（Node ${runtime.node}，SQLite ${runtime.sqlite}）。`
+      : `Coremail 运行时预检失败（${runtime.reason}）。`);
+  }
+  const dshHome = dshHomeOf(env, home);
+  const prepare = prepareCoremail ?? (checked?.directory && COREMAIL_LAUNCHER_PINS !== null
+    ? ({ directory, profile }) => preparePackagedCoremail({ directory, dshHome, profile, env }) : undefined);
+  if (runtime?.status === 'passed' && install.artifact.identity === 'confirmed' && typeof prepare === 'function') {
+    const preparation = await prepareEmployeeCoremail(prepare, {
+      directory: checked.directory,
+      profile: install.profile,
+      profileDirectory: join(dshHome, 'profiles', install.profile),
+      artifact: { version: install.entry.version, sha256: install.artifact.sha256 },
+    });
+    install.coremailPreparation = preparation;
+    outcome.lines.push(preparation.status === 'staged'
+      ? 'Coremail 离线准备完成。'
+      : `Coremail 离线准备失败（${preparation.reason}）。`);
+  }
+
   if (argv.includes('--json')) {
     process.stdout.write(`${JSON.stringify(outcome.result)}\n`);
   } else {
