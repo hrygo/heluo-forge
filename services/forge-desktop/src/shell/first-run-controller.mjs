@@ -18,10 +18,10 @@ import { TITLE } from './messages.mjs';
 export function createFirstRunController({ electron, options, context, log, now, record, environment, verifiedAssets, bridge }) {
   const { platform, assetsCandidates, markerPath, profile, embeddedCommand, exec, loadInstaller } = options;
 
-  function requiresFirstRun(current = identifyEmployeePackage({ candidates: assetsCandidates })) {
+  function requiresFirstRun() {
     return firstRunNeeded({
       markerPath,
-      manifestDigest: current?.manifestDigest ?? null,
+      manifestDigest: identifyEmployeePackage({ candidates: assetsCandidates })?.manifestDigest ?? null,
       profile,
       dshVersion: options.dshVersion,
       profileDir: environment.resolvedProfileDir(),
@@ -81,7 +81,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     const repair = Promise.resolve().then(async () => {
       const env = freshEnv ? ((await environment.refreshEnv()) ?? await environment.ensureEnv()) : await environment.ensureEnv();
       const profileDir = environment.resolvedProfileDir();
-      const assets = await verifiedAssets.verify({ candidates: [candidate.directory], fresh: notify, deferCoremail: true });
+      const assets = await verifiedAssets.verify({ candidates: [candidate.directory], fresh: notify });
       if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
         fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
       }
@@ -116,7 +116,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     if (context.lifecycle.quitting) return false;
     bridge.updateStatusStep(1);
     if (!requiresFirstRun()) return true;
-    const assets = await verifiedAssets.verify({ deferCoremail: true });
+    const assets = await verifiedAssets.verify();
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(verifiedAssets.settings(assets).allowedHttpOrigin);
     bridge.updateStatusStep(2);
@@ -191,8 +191,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     });
     context.firstRun.firstRunInstall = finishing;
     try {
-      const ready = await finishing;
-      return ready ? assets : false;
+      return await finishing;
     } finally {
       context.firstRun.firstRunInstall = null;
     }
@@ -262,11 +261,11 @@ export function createFirstRunController({ electron, options, context, log, now,
     try {
       await environment.ensureEnv();
       if (context.lifecycle.quitting) return;
-      const assets = await performFirstRun();
-      if (!assets || context.lifecycle.quitting) return;
+      const ready = await performFirstRun();
+      if (!ready || context.lifecycle.quitting) return;
       // A launcher left for later is registered while the workspace starts, as after a first run at boot.
       const repair = reconcileDeferredCli();
-      await bridge.startWorkspace({ advanceStep: true, assets });
+      await bridge.startWorkspace({ advanceStep: true });
       if (repair !== null) await repair;
     } catch (error) {
       if (context.lifecycle.quitting) return;

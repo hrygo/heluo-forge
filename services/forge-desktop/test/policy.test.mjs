@@ -10,7 +10,7 @@ import { addressInUse, findLaunchUrl } from '../src/launch-url.mjs';
 import { closeAction } from '../src/lifecycle.mjs';
 import { LOOPBACK_HOST, loopbackUrl } from '../src/loopback.mjs';
 import { classifyTarget, permissionAllowed } from '../src/navigation.mjs';
-import { childEnvironment, coremailPreparationEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv, readLoginEnvironment } from '../src/shell-env.mjs';
+import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv, readLoginEnvironment } from '../src/shell-env.mjs';
 
 // A process token in an announcement. Its absence from every refusal is asserted.
 const TOKEN = 'process-token-7f3a9c';
@@ -163,22 +163,6 @@ test('a child gets the login shell variables over the GUI ones, a longer PATH an
     SystemRoot: 'C:\\Windows',
   });
   assert.deepEqual(childEnvironment({ PATH: '/usr/bin' }, {}, { prepend: ['', undefined] }), { PATH: '/usr/bin' });
-});
-
-test('Coremail receives only its installer environment with canonical Windows keys', () => {
-  const gui = {
-    Path: 'C:\\Windows', SystemRoot: 'C:\\Windows', AppData: 'D:\\Redirected Roaming',
-    LocalAppData: 'D:\\Redirected Local', COREMAIL_MANAGED_TRUST_DIR: 'C:\\approved',
-  };
-  const env = childEnvironment(gui, { DSH_HOME: 'D:\\dsh', LOGIN_SHELL_SETTING: 'fixture' },
-    { prepend: ['C:\\app\\bin'], delimiter: ';' });
-  assert.deepEqual(coremailPreparationEnvironment(env, 'win32'), {
-    PATH: 'C:\\app\\bin;C:\\Windows', SystemRoot: 'C:\\Windows',
-    APPDATA: 'D:\\Redirected Roaming', LOCALAPPDATA: 'D:\\Redirected Local',
-    COREMAIL_MANAGED_TRUST_DIR: 'C:\\approved',
-  });
-  assert.deepEqual(coremailPreparationEnvironment({ HOME: '/profiles/someone', path: '/local/bin' }, 'linux'),
-    { HOME: '/profiles/someone' });
 });
 
 test('closing the window hides it where the app stays reachable and quits elsewhere', () => {

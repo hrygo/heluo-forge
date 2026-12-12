@@ -42,8 +42,6 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
     workspace: {
       runtime: null,
       runtimeStopAttempted: null,
-      // The Coremail check that begins with the workspace page, kept until it settles.
-      coremailTask: null,
       // The read-only check of the installed profile, kept for the workspace start at hand.
       workspaceVerify: null,
       powerProbeInFlight: false,
