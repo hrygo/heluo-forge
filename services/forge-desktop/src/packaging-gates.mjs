@@ -8,7 +8,7 @@ export const FORBIDDEN_STANDALONE_DSH_RE =
   /(^|[\\/])(dsh|cordis|@cordisjs|forge-dsh|forge-core-iam|forge-core-credentials-keychain)([\\/]|$|[.\-_])/i;
 
 export const FORBIDDEN_PLAYWRIGHT_RE =
-  /(^|[\\/])(playwright-core|playwright|ms-playwright|chromium-\d+|chrome-headless-shell)([\\/]|$|[.\-_])/i;
+  /(^|[\\/])(@playwright|playwright-core|playwright|ms-playwright|chromium-\d+|chrome-headless-shell)([\\/]|$|[.\-_])/i;
 
 function collectDependencyNames(packageJson) {
   if (!packageJson || typeof packageJson !== 'object') return [];
