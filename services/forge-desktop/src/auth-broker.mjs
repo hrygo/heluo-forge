@@ -71,9 +71,15 @@ function mapFailureStatus(code) {
  * falling back to `127.0.0.1` loopback HTTP with strict `Host` validation.
  */
 function normalizeTransport(transport) {
+  if (transport === undefined || transport === null || transport === '') {
+    return process.platform === 'win32' ? 'named-pipe' : 'uds';
+  }
+  if (transport === 'uds') return 'uds';
   if (transport === 'pipe' || transport === 'named-pipe') return 'named-pipe';
   if (transport === 'loopback' || transport === 'loopback-http') return 'loopback-http';
-  return 'uds';
+  throw Object.assign(new TypeError(`Unsupported AuthBroker transport: ${String(transport)}`), {
+    code: 'INVALID_AUTH_BROKER_TRANSPORT',
+  });
 }
 
 export function createAuthBroker({
@@ -269,6 +275,14 @@ export async function importSessionToBackend({
   fetchFn = globalThis.fetch,
 }) {
   const endpoint = new URL('/api/auth/session-import', origin);
+  const verifiedAccount = typeof payload?.verifiedAccount === 'string' && payload.verifiedAccount.trim()
+    ? payload.verifiedAccount.trim()
+    : (typeof payload?.extractedAccount === 'string' && payload.extractedAccount.trim()
+      ? payload.extractedAccount.trim()
+      : undefined);
+  const bodyPayload = verifiedAccount && payload?.verifiedAccount !== verifiedAccount
+    ? { ...payload, verifiedAccount }
+    : payload;
   const response = await fetchFn(endpoint.href, {
     method: 'POST',
     headers: {
@@ -276,7 +290,7 @@ export async function importSessionToBackend({
       host: endpoint.host,
       'x-coremail-session-import-token': sessionImportToken,
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(bodyPayload),
   });
   const body = await response.json().catch(() => null);
   return { ok: response.ok, status: response.status, body };
