@@ -882,8 +882,9 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   const DISPOSED_MESSAGE = '本地服务已停止，请求已中断。';
   const reportFailure = (request, cause, code, stage, transport) => {
     try {
-      const detailCode = disposed ? DISPOSED_DETAIL_CODE : cause?.code ?? code;
-      const message = disposed ? DISPOSED_MESSAGE : MESSAGES[code] ?? MESSAGES.ENTERPRISE_GATEWAY_CALL_FAILED;
+      const isDisposedRefusal = disposed && code === 'ENTERPRISE_MODELS_UNAVAILABLE';
+      const detailCode = isDisposedRefusal ? DISPOSED_DETAIL_CODE : cause?.code ?? code;
+      const message = isDisposedRefusal ? DISPOSED_MESSAGE : MESSAGES[code] ?? MESSAGES.ENTERPRISE_GATEWAY_CALL_FAILED;
       diagnoseFailure?.({ detailCode, code, message, stage, request, ...(transport ? { transport } : {}) });
     } catch { /* diagnostics never change the answer */ }
   };
