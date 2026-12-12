@@ -3,10 +3,12 @@ import { Buffer } from 'node:buffer';
 import test from 'node:test';
 
 import { validateConfig } from '../src/shared/config.mjs';
+import { createRequirementDomain } from '../src/domains/requirement/service.mjs';
 import { ERROR_CODES } from '../src/shared/errors.mjs';
 import { createWorkbenchHttpApi, toNodeRoute, WORKBENCH_API_PREFIX, WORKBENCH_REQUEST_HEADER } from '../src/http.mjs';
 import { buildPortalLinks, sanitizePortalUrl } from '../src/portal-links.mjs';
 import { buildWorkbenchPrompt, MAX_DOC_INJECT_BYTES, stripHtmlToText } from '../src/prompt-builder.mjs';
+import { createSessionRuntime } from '../src/shared/session-runtime.mjs';
 
 test('prompt-builder: stripHtmlToText recognizes nodata placeholder and plain HTML', () => {
   const empty = stripHtmlToText('<p class="nodata"></p>');
@@ -405,4 +407,63 @@ test('http adapter: enforces DSH connection guard (401 / 403 / 503 / pass) along
   const rMissingConn = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
   assert.equal(rMissingConn.status, 503);
   assert.equal(rMissingConn.body.error.code, ERROR_CODES.UNAVAILABLE);
+});
+
+test('requirement service: oversize local content is byte-capped with warning, not rejected (issue #751)', async (t) => {
+  // 复现 issue #751：超过约 11,000 字的中文文件（UTF-8 约 60 KiB）旧实现直接抛 BAD_REQUEST，
+  // 用户在界面里无法调整。新行为：按字节边界截断到 32 KiB 并在 warnings 中说明，
+  // 下层 16 KiB 注入截断不变。
+  const runtime = createSessionRuntime({
+    baseConfig: { enabled: true, apiBaseUrl: 'http://127.0.0.1:5610', authMode: 'iam' },
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+  });
+  t.after(() => runtime.dispose());
+  const domain = createRequirementDomain({ runtime });
+
+  const bigContent = '中'.repeat(20000);
+  assert.ok(Buffer.byteLength(bigContent, 'utf8') > 32 * 1024);
+  const big = await domain.buildPrompt({
+    actionKey: 'req.clarify.from_doc',
+    source: 'local',
+    fileName: 'big.md',
+    content: bigContent,
+  });
+  assert.equal(big.meta.truncated, true, '超限后下层 16 KiB 注入截断生效');
+  assert.ok(
+    big.meta.warnings.some((w) => w.includes('32 KiB') && w.includes('已截取')),
+    `warnings 应说明已截取前 32 KiB，实际：${JSON.stringify(big.meta.warnings)}`,
+  );
+
+  // 字节边界：32 KiB 落在多字节字符中间时不切半（截断后无替换字符且字节数不超上限）
+  const edgeContent = `${'a'.repeat(32 * 1024 - 1)}中文后续内容继续填充以超过上限`;
+  assert.ok(Buffer.byteLength(edgeContent, 'utf8') > 32 * 1024);
+  const edge = await domain.buildPrompt({
+    actionKey: 'req.clarify.from_doc',
+    source: 'local',
+    fileName: 'edge.txt',
+    content: edgeContent,
+  });
+  // 截取提示经 warnings 透传（与超限主用例一致），不进入 prompt 正文
+  assert.ok(edge.meta.warnings.some((w) => w.includes('已截取')), JSON.stringify(edge.meta.warnings));
+  // 精确断言截断字节数：32767 个 'a' 后紧跟首个中文字符，32 KiB 落在其字节中间，
+  // 正确实现须回退整个中文字符，实际截取 32767 字节。
+  // （仅查 prompt 正文无 U+FFFD 不足以证明：下层 16 KiB 注入截断会把约 32 KiB 处的替换字符挡在可见范围外。）
+  assert.ok(
+    edge.meta.warnings.some((w) => w.includes('32767 字节')),
+    `edge warnings 应含精确截取字节数 32767，实际：${JSON.stringify(edge.meta.warnings)}`,
+  );
+  assert.equal(edge.prompt.includes('\uFFFD'), false, '截断边界不应残留替换字符');
+
+  // 限内内容行为不变：无截取警告
+  const small = await domain.buildPrompt({
+    actionKey: 'req.clarify.from_doc',
+    source: 'local',
+    fileName: 'small.md',
+    content: '# 背景\n需要支持批量导出报表。',
+  });
+  assert.equal(small.meta.truncated, false);
+  assert.equal(small.meta.warnings.some((w) => w.includes('已截取')), false);
 });
