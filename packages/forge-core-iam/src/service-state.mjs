@@ -156,7 +156,12 @@ export function createServiceState(env) {
     }
     const snapshot = view();
     if (logRenewal && (publishedState !== state || publishedError !== error)) {
-      logRenewal('session-state', { previousState: publishedState, state, code: error, ...renewalDeadlines(lastGrant) });
+      // A transition published after disposal is lifecycle cleanup, not a
+      // sign-out: say so in the record, or it reads as a session expiring.
+      logRenewal('session-state', {
+        previousState: publishedState, state, code: error, ...renewalDeadlines(lastGrant),
+        ...(disposed ? { reason: 'disposed' } : {}),
+      });
       publishedState = state;
       publishedError = error;
     }

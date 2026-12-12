@@ -875,8 +875,18 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     try { logFailure?.(safeDetail, code); } catch { /* diagnostics never change the answer */ }
   };
   const diagnosed = new WeakSet();
+  // A disposed runtime is the local service stopping under the call, not the
+  // enterprise model layer failing: the user still sees the shared code, but
+  // the diagnostic record says which one it was and drops the config advice.
+  const DISPOSED_DETAIL_CODE = 'MODEL_RUNTIME_DISPOSED';
+  const DISPOSED_MESSAGE = '本地服务已停止，请求已中断。';
   const reportFailure = (request, cause, code, stage, transport) => {
-    try { diagnoseFailure?.({ detailCode: cause?.code ?? code, code, message: MESSAGES[code] ?? MESSAGES.ENTERPRISE_GATEWAY_CALL_FAILED, stage, request, ...(transport ? { transport } : {}) }); } catch { /* diagnostics never change the answer */ }
+    try {
+      const isDisposedRefusal = disposed && code === 'ENTERPRISE_MODELS_UNAVAILABLE';
+      const detailCode = isDisposedRefusal ? DISPOSED_DETAIL_CODE : cause?.code ?? code;
+      const message = isDisposedRefusal ? DISPOSED_MESSAGE : MESSAGES[code] ?? MESSAGES.ENTERPRISE_GATEWAY_CALL_FAILED;
+      diagnoseFailure?.({ detailCode, code, message, stage, request, ...(transport ? { transport } : {}) });
+    } catch { /* diagnostics never change the answer */ }
   };
   const failed = (request, cause, code, stage, transport, message) => {
     reportFailure(request, cause, code, stage, transport);
