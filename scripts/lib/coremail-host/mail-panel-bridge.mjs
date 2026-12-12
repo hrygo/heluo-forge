@@ -55,10 +55,9 @@ export function createMailPanelBridge({
     if (!force && lastSidebarCollapsed === collapsed) {
       return false;
     }
-    lastSidebarCollapsed = collapsed;
     const rawClearance = getTopClearancePx();
     const topClearancePx = isValidClearance(rawClearance) ? rawClearance : 0;
-    return postToIframe({
+    const sent = postToIframe({
       protocol: COREMAIL_BRIDGE_PROTOCOL,
       type: 'sync',
       theme: getTheme() === 'dark' ? 'dark' : 'light',
@@ -69,6 +68,8 @@ export function createMailPanelBridge({
         agentHandoff: true,
       },
     });
+    if (sent) lastSidebarCollapsed = collapsed;
+    return sent;
   }
 
   function setPendingReturnContext(context) {
