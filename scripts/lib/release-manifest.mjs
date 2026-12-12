@@ -12,6 +12,9 @@ export function releaseManifestOf(result, note) {
   if (typeof note?.bodySha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(note.bodySha256)) {
     throw new Error('release note metadata has no valid bodySha256');
   }
+  if (typeof result?.host?.dshVersion !== 'string' || result.host.dshVersion.trim() === '') {
+    throw new Error('employee package result has no valid host.dshVersion');
+  }
   const bytes = statSync(result.archive).size;
   return {
     schema: RELEASE_MANIFEST_SCHEMA,
@@ -32,7 +35,7 @@ export function releaseManifestOf(result, note) {
       sha256: result.archiveSha256,
     },
     packages: result.packages.map(({ name, version, sha256 }) => ({ name, version, sha256 })),
-    companions: result.companions.map(({ name, version, required, bytes: companionBytes, sha256 }) => ({
+    companions: (result.companions ?? []).map(({ name, version, required, bytes: companionBytes, sha256 }) => ({
       name,
       version,
       required,

@@ -185,6 +185,15 @@ function verifyReleaseBody(release, expected, phase) {
   }
 }
 
+function sameEntryList(actual, expected, fields) {
+  if (!Array.isArray(actual) || actual.length !== expected.length) return false;
+  const sortKey = (entry) => `${String(entry?.name ?? '')}@${String(entry?.version ?? '')}`;
+  const left = [...actual].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  const right = [...expected].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  return left.every((entry, index) => entry !== null && typeof entry === 'object'
+    && fields.every((field) => entry[field] === right[index][field]));
+}
+
 function verifyReleaseManifest(releaseManifest, { expectedNote, input, source, employeeArchive, employeeManifest }) {
   if (releaseManifest?.schema !== RELEASE_MANIFEST_SCHEMA || releaseManifest.tag !== input.tag
     || releaseManifest.version !== expectedNote.version || releaseManifest.source?.commit !== input.commit
@@ -201,8 +210,17 @@ function verifyReleaseManifest(releaseManifest, { expectedNote, input, source, e
     fail('RELEASE_MANIFEST_MISMATCH', 'the draft Release manifest does not bind its tag, source, CHANGELOG body and employee archive');
   }
   const expectedPackages = employeeManifest.packages.map(({ name, version, sha256 }) => ({ name, version, sha256 }));
-  if (JSON.stringify(releaseManifest.packages) !== JSON.stringify(expectedPackages)) {
+  if (!sameEntryList(releaseManifest.packages, expectedPackages, ['name', 'version', 'sha256'])) {
     fail('RELEASE_MANIFEST_MISMATCH', 'the draft Release manifest package list does not match the employee manifest');
+  }
+  const expectedCompanions = (employeeManifest.companions ?? []).map(({ name, version, required, bytes, sha256 }) => ({
+    name, version, required, bytes, sha256,
+  }));
+  const actualCompanions = releaseManifest.companions === undefined && expectedCompanions.length === 0
+    ? []
+    : releaseManifest.companions;
+  if (!sameEntryList(actualCompanions, expectedCompanions, ['name', 'version', 'required', 'bytes', 'sha256'])) {
+    fail('RELEASE_MANIFEST_MISMATCH', 'the draft Release manifest companion list does not match the employee manifest');
   }
 }
 
