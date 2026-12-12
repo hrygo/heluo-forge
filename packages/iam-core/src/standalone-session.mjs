@@ -76,7 +76,9 @@ export function createStandaloneIamSession(rawConfig = {}, {
   let currentError = null;
   let cachedMetadata = null;
   let activeAttempt = null;
+  let signInStarting = false;
   let refreshFlight = null;
+  let sessionGeneration = 0;
   let callbackManager = null;
 
   function view() {
@@ -168,10 +170,16 @@ export function createStandaloneIamSession(rawConfig = {}, {
       timeoutMs,
     });
 
+    if (attempt.cancelled) {
+      throw new IamError('IAM_ATTEMPT_CANCELLED', 'IAM sign-in attempt was cancelled');
+    }
     if (!token.idToken) {
       throw new IamError('IAM_ID_TOKEN_INVALID', 'ID token is required');
     }
     const jwks = await fetchJson(attempt.metadata.jwksUri, { fetchImpl, timeoutMs });
+    if (attempt.cancelled) {
+      throw new IamError('IAM_ATTEMPT_CANCELLED', 'IAM sign-in attempt was cancelled');
+    }
     const claims = verifyIdToken(token.idToken, {
       jwks,
       issuer: attempt.metadata.issuer,
@@ -197,13 +205,17 @@ export function createStandaloneIamSession(rawConfig = {}, {
       }
     }
 
+    if (attempt.cancelled) {
+      throw new IamError('IAM_ATTEMPT_CANCELLED', 'IAM sign-in attempt was cancelled');
+    }
+
     const obtainedMs = now();
     const grant = {
       version: 1,
       issuer: attempt.metadata.issuer,
       subject: claims.sub,
       clientId: config.clientId,
-      refreshToken: token.refreshToken ?? randomToken(32),
+      ...(token.refreshToken ? { refreshToken: token.refreshToken } : {}),
       scope: token.scope ?? config.scopes.join(' '),
       obtainedAt: new Date(obtainedMs).toISOString(),
       accessToken: token.accessToken,
@@ -237,11 +249,18 @@ export function createStandaloneIamSession(rawConfig = {}, {
     if (!configured) {
       throw new IamError('IAM_UNCONFIGURED', 'IAM configuration is incomplete', { missing });
     }
-    if (activeAttempt) {
+    if (activeAttempt || signInStarting) {
       throw new IamError('IAM_ATTEMPT_IN_PROGRESS', 'An IAM sign-in attempt is already active');
     }
 
-    const metadata = await ensureMetadata();
+    signInStarting = true;
+    let metadata;
+    try {
+      metadata = await ensureMetadata();
+    } finally {
+      signInStarting = false;
+    }
+
     const pkce = createPkce();
     const state = randomToken(32);
     const nonce = randomToken(32);
@@ -253,6 +272,11 @@ export function createStandaloneIamSession(rawConfig = {}, {
       rejectCompletion = reject;
     });
 
+    let responseDoneResolve;
+    const responseDone = new Promise((resolve) => {
+      responseDoneResolve = resolve;
+    });
+
     const attempt = {
       owner,
       metadata,
@@ -261,6 +285,32 @@ export function createStandaloneIamSession(rawConfig = {}, {
       nonce,
       redirectUri: config.redirectUri || '',
       cancelled: false,
+      rejectCompletion,
+      onCallback: async (req, res) => {
+        try {
+          const result = await completeCallback(req.url ?? '/', attempt);
+          res.statusCode = 200;
+          res.setHeader('content-type', 'text/html; charset=utf-8');
+          res.end('<!doctype html><html><body><p>Sign-in completed. You can close this window.</p></body></html>');
+          responseDoneResolve();
+          if (activeAttempt === attempt) activeAttempt = null;
+          await callbackManager?.release(owner, responseDone);
+          settleCompletion(result);
+        } catch (error) {
+          res.statusCode = 400;
+          res.setHeader('content-type', 'text/plain; charset=utf-8');
+          res.end('Sign-in failed');
+          responseDoneResolve();
+          if (activeAttempt === attempt) activeAttempt = null;
+          await callbackManager?.release(owner, responseDone);
+          if (!attempt.cancelled) {
+            currentState = 'error';
+            currentError = error?.code ?? 'IAM_AUTHORIZATION_ERROR';
+            notify();
+          }
+          rejectCompletion(error);
+        }
+      },
     };
     activeAttempt = attempt;
 
@@ -271,11 +321,6 @@ export function createStandaloneIamSession(rawConfig = {}, {
       notify();
     }
 
-    let responseDoneResolve;
-    const responseDone = new Promise((resolve) => {
-      responseDoneResolve = resolve;
-    });
-
     if (!callbackManager) {
       callbackManager = callbackManagerFactory({
         port: typeof config.callbackPort === 'number' ? config.callbackPort : 0,
@@ -283,29 +328,14 @@ export function createStandaloneIamSession(rawConfig = {}, {
         path: config.redirectPath,
         responseTimeoutMs: timeoutMs,
         handler: async (req, res) => {
-          try {
-            const result = await completeCallback(req.url ?? '/', attempt);
-            res.statusCode = 200;
-            res.setHeader('content-type', 'text/html; charset=utf-8');
-            res.end('<!doctype html><html><body><p>Sign-in completed. You can close this window.</p></body></html>');
-            responseDoneResolve();
-            if (activeAttempt === attempt) activeAttempt = null;
-            await callbackManager?.release(owner, responseDone);
-            settleCompletion(result);
-          } catch (error) {
+          const current = activeAttempt;
+          if (!current?.onCallback) {
             res.statusCode = 400;
             res.setHeader('content-type', 'text/plain; charset=utf-8');
-            res.end('Sign-in failed');
-            responseDoneResolve();
-            if (activeAttempt === attempt) activeAttempt = null;
-            await callbackManager?.release(owner, responseDone);
-            if (!attempt.cancelled) {
-              currentState = 'error';
-              currentError = error?.code ?? 'IAM_AUTHORIZATION_ERROR';
-              notify();
-            }
-            rejectCompletion(error);
+            res.end('No active sign-in attempt');
+            return;
           }
+          await current.onCallback(req, res);
         },
       });
     }
@@ -333,7 +363,18 @@ export function createStandaloneIamSession(rawConfig = {}, {
     });
 
     if (typeof openExternalUrl === 'function') {
-      await openExternalUrl(authorizationUrl);
+      try {
+        await openExternalUrl(authorizationUrl);
+      } catch (error) {
+        attempt.cancelled = true;
+        if (activeAttempt === attempt) activeAttempt = null;
+        responseDoneResolve();
+        await callbackManager?.release(owner);
+        currentState = 'error';
+        currentError = error?.code ?? 'IAM_AUTHORIZATION_ERROR';
+        notify();
+        throw error;
+      }
     }
 
     const cancel = async () => {
@@ -377,6 +418,7 @@ export function createStandaloneIamSession(rawConfig = {}, {
     }
     if (refreshFlight) return refreshFlight;
 
+    const flightGen = sessionGeneration;
     refreshFlight = (async () => {
       try {
         const metadata = await ensureMetadata();
@@ -388,6 +430,9 @@ export function createStandaloneIamSession(rawConfig = {}, {
           fetchImpl,
           timeoutMs,
         });
+        if (sessionGeneration !== flightGen || !currentGrant) {
+          throw new IamError('IAM_REAUTH_REQUIRED', 'IAM session was signed out during refresh');
+        }
         const obtainedMs = now();
         const updated = {
           ...currentGrant,
@@ -407,6 +452,9 @@ export function createStandaloneIamSession(rawConfig = {}, {
         notify();
         return updated.accessToken;
       } catch (error) {
+        if (sessionGeneration !== flightGen) {
+          throw error;
+        }
         if (isTransientNetworkError(error)) {
           currentState = 'unreachable';
           currentError = error.code;
@@ -430,6 +478,7 @@ export function createStandaloneIamSession(rawConfig = {}, {
   }
 
   async function signOut({ revokeRemote = true } = {}) {
+    sessionGeneration += 1;
     const previous = currentGrant;
     currentGrant = null;
     currentProfile = null;
@@ -461,8 +510,10 @@ export function createStandaloneIamSession(rawConfig = {}, {
   }
 
   async function dispose() {
+    sessionGeneration += 1;
     if (activeAttempt) {
       activeAttempt.cancelled = true;
+      activeAttempt.rejectCompletion?.(new IamError('IAM_ATTEMPT_CANCELLED', 'IAM session was disposed'));
       activeAttempt = null;
     }
     await callbackManager?.close();

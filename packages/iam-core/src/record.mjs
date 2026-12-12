@@ -9,7 +9,6 @@ const REQUIRED_STRINGS = [
   'issuer',
   'subject',
   'clientId',
-  'refreshToken',
   'scope',
   'obtainedAt',
 ];
@@ -17,7 +16,7 @@ const REQUIRED_STRINGS = [
 // `resource` is optional from V1 on: the gateway uses a UAG personal credential
 // instead of an IAM audience. Older grants keep their value; it is compared only
 // when configuration still asks for one.
-const OPTIONAL_STRINGS = ['accessToken', 'accessExpiresAt', 'refreshExpiresAt', 'idToken', 'resource'];
+const OPTIONAL_STRINGS = ['refreshToken', 'accessToken', 'accessExpiresAt', 'refreshExpiresAt', 'idToken', 'resource'];
 
 function isNonEmptyString(value) {
   return typeof value === 'string' && value.length > 0;
@@ -201,7 +200,7 @@ export function isRefreshUsable(grant, now = Date.now()) {
  */
 export function summarizeGrant(grant) {
   return {
-    signedIn: Boolean(grant?.refreshToken),
+    signedIn: Boolean(grant?.refreshToken || grant?.accessToken),
     principal: grant?.subject ?? null,
     issuer: grant?.issuer ?? null,
     accessExpiresAt: grant?.accessExpiresAt ?? null,
