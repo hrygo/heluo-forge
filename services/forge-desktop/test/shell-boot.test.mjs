@@ -453,7 +453,7 @@ test('beforeStart aborts an in-flight profile check when the runtime passes an a
 test('powerMonitor keeps healthy workspace undisturbed, recovers dead service without stealing focus, and triggers catch-up update check after long sleep', async (t) => {
   const setup = await initializedDesktop(t);
   let clockMs = 1_000_000;
-  let probeAlive = true;
+  let probeAliveFn = () => true;
   let updateChecks = 0;
   const intervalMs = 60_000;
 
@@ -467,7 +467,7 @@ test('powerMonitor keeps healthy workspace undisturbed, recovers dead service wi
     powerProbeDelayMs: 15,
     powerUpdateDelayMs: 30,
     powerNow: () => clockMs,
-    probeLocalService: async () => probeAlive,
+    probeLocalService: async () => probeAliveFn(),
     spawnProfile: () => {
       const proc = webProfile();
       const origKill = proc.handle.kill;
@@ -509,9 +509,11 @@ test('powerMonitor keeps healthy workspace undisturbed, recovers dead service wi
   assert.equal(updateChecks, 2, 'long sleep triggers catch-up update check');
 
   // Hide window to tray, simulate dead dsh + short sleep: recovers without stealing focus.
+  // The exit is seen before the sleep ends, so the exit path recovers first;
+  // the probe then judges the recovered host, which a real probe finds alive.
   fx.windows[0].hide();
   const showsBefore = fx.windows[0].shows ?? 0;
-  probeAlive = false;
+  probeAliveFn = () => processes.length > 1;
   processes[0].exit({ code: 1, signal: null });
   fx.electron.powerMonitor.emit('suspend');
   clockMs += 5_000;
@@ -521,7 +523,12 @@ test('powerMonitor keeps healthy workspace undisturbed, recovers dead service wi
   await new Promise((resolveWait) => setTimeout(resolveWait, 80));
 
   assert.equal(processes.length, 2, 'dead service triggers retryWorkspaceStart');
-  assert.ok(toldOf(fx, 'power.workspace-recovering').length >= 1);
+  // Either the exit path (seen before the probe) or the resume probe recovers;
+  // the probe-only route is covered by its own case below.
+  assert.ok(
+    toldOf(fx, 'runtime.exit-hidden-recovering').length + toldOf(fx, 'power.workspace-recovering').length >= 1,
+    'a recovery path ran',
+  );
   assert.equal(fx.windows[0].shows, showsBefore, 'recovery does not steal focus from hidden window');
   assert.equal(fx.windows[0].isVisible(), false);
 
@@ -533,6 +540,56 @@ test('powerMonitor keeps healthy workspace undisturbed, recovers dead service wi
   assert.ok(toldOf(fx, 'app.quit').some((line) => line.includes('"reason":"os-shutdown"')));
   assert.equal(fx.electron.powerMonitor.listenerCount('resume'), 0);
   assert.equal(fx.electron.powerMonitor.listenerCount('shutdown'), 0);
+});
+
+test('a host that dies while the resume probe is judging it is recovered by the probe, not twice', async (t) => {
+  const setup = await initializedDesktop(t);
+  const gate = Promise.withResolvers();
+  let probes = 0;
+
+  const processes = [];
+  const fx = world(t, {
+    assets: setup.pkg.directory,
+    profile: setup.profile,
+    profileDir: setup.profileDir,
+    markerPath: setup.markerPath,
+    powerProbeDelayMs: 0,
+    probeLocalService: async () => {
+      probes += 1;
+      await gate.promise;
+      return false;
+    },
+    spawnProfile: () => {
+      const proc = webProfile();
+      processes.push(proc);
+      return proc.handle;
+    },
+    updater: idleUpdater(),
+  });
+
+  assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+  assert.equal(processes.length, 1);
+
+  // Resume: the probe starts judging the live host and waits on the gate.
+  fx.electron.powerMonitor.emit('resume');
+  await new Promise((resolveWait, reject) => {
+    const deadline = setTimeout(() => reject(new Error('the probe never started')), 5_000);
+    const timer = setInterval(() => {
+      if (probes !== 1) return;
+      clearInterval(timer);
+      clearTimeout(deadline);
+      resolveWait();
+    }, 1);
+  });
+
+  // The host dies mid-probe: the exit path stands down, the probe recovers.
+  processes[0].exit({ code: 1, signal: null });
+  gate.resolve();
+  await new Promise((resolveWait) => setTimeout(resolveWait, 80));
+
+  assert.equal(processes.length, 2, 'exactly one recovery');
+  assert.ok(toldOf(fx, 'power.workspace-recovering').length >= 1, 'the probe owned the recovery');
+  assert.equal(toldOf(fx, 'runtime.exit-hidden-recovering').length, 0, 'the exit path did not also recover');
 });
 
 /** The startup timing line of `fx`, read as its fields. */

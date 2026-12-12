@@ -2296,3 +2296,39 @@ test('an unwritten explicit default can be saved by retrying the same selection'
   assert.equal(f.selectionWrites, 1);
   assert.deepEqual(f.selection, { defaultModelId: 'model-b', models: { ...original.models, 'model-b': {} } });
 });
+
+test('a call refused because the runtime was disposed is diagnosable as such, without changing the user code (issue #895)', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'forge-iam-disposed-diagnostics-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const log = join(home, 'logs', 'forge-iam-model-failures.jsonl');
+  const f = fixture({ diagnoseFailure: createModelFailureLogger({ home }) });
+  await f.runtime.ready;
+  await f.runtime.dispose();
+
+  const denied = await chunks(f.adapter.stream({ ...options, messages: [{ role: 'user', content: 'test' }] }));
+  // The user-facing contract is unchanged: one shared code, one shared shape.
+  assert.equal(denied.at(-1).reason.failure.code, 'ENTERPRISE_MODELS_UNAVAILABLE');
+  // The diagnostic record, though, separates "the local service stopped"
+  // from "the enterprise model layer is broken", and carries no config advice.
+  const rows = readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+  const disposed = rows.find(row => row.detailCode === 'MODEL_RUNTIME_DISPOSED');
+  assert.ok(disposed, `expected a MODEL_RUNTIME_DISPOSED row, got: ${JSON.stringify(rows)}`);
+  assert.equal(disposed.code, 'ENTERPRISE_MODELS_UNAVAILABLE');
+  assert.doesNotMatch(disposed.message, /管理员|配置/u);
+});
+
+test('a session that ends mid-call keeps its own diagnostic code, distinct from a disposed runtime (issue #895)', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'forge-iam-session-diagnostics-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const log = join(home, 'logs', 'forge-iam-model-failures.jsonl');
+  const f = fixture({ diagnoseFailure: createModelFailureLogger({ home }) });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+
+  f.change({ state: 'signed-out', principal: null });
+  await tick();
+  const denied = await chunks(f.adapter.stream({ ...options, messages: [{ role: 'user', content: 'test' }] }));
+  assert.equal(denied.at(-1).reason.failure.code, 'IAM_LOGIN_REQUIRED');
+  const rows = readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.ok(rows.every(row => row.detailCode !== 'MODEL_RUNTIME_DISPOSED'), 'a signed-out session is not a disposed runtime');
+});

@@ -188,6 +188,54 @@ export function createWorkspaceController({ electron, options, context, log, now
     webContents.loadURL(launch.href).then(loaded, failed);
   }
 
+  /**
+   * The running host left on its own while the workspace page was live: the
+   * page's client only ever reconnects, so without this the window waits
+   * forever on a service that is gone. The failure is shown in place with
+   * the workspace retry (issue #895); exits the shell asked for itself —
+   * quitting, an update, a retry under way, a first run or a sleep probe —
+   * and exits before the first page loaded, which the load path owns, never
+   * reach here.
+   */
+  function handleRuntimeExitAfterReady() {
+    if (
+      !context.ui.workspaceLoaded
+      || context.lifecycle.quitting
+      || context.update.updateOperation
+      || context.firstRun.retrying
+      || context.firstRun.firstRunInstall !== null
+      || context.workspace.powerProbeInFlight
+    ) {
+      return;
+    }
+    // A window the user tucked away is not interrupted: recover in place, as
+    // the sleep probe does, instead of putting a failure page in front of a
+    // tray-hidden app. A recovery that fails again lands on the same failure
+    // page through the ordinary start path.
+    const win = context.ui.window;
+    const tuckedAway = context.ui.windowPresented && win !== null && !win.isDestroyed?.() && !win.isVisible();
+    if (tuckedAway) {
+      log.warn('runtime.exit-hidden-recovering');
+      context.workspace.runtime = null;
+      context.workspace.runtimeStopAttempted = null;
+      bridge.workspaceLeft();
+      void bridge.retryWorkspaceStart();
+      return;
+    }
+    const failure = context.workspace.runtime?.snapshot?.()?.failure;
+    // `showFailure` reads the runtime's snapshot for the diagnostic record,
+    // so the dead reference is released only after the failure is shown;
+    // the retry is offered with it still held, as on a failed start. The
+    // process has already exited, so there is nothing to stop.
+    bridge.workspaceLeft();
+    bridge.offerWorkspaceRecovery(false);
+    const code = bridge.showFailure({ code: failure?.code ?? 'EXITED', message: failure?.message }, 'retry-workspace');
+    context.workspace.runtime = null;
+    context.workspace.runtimeStopAttempted = null;
+    bridge.refreshTray();
+    return code;
+  }
+
   function reportOrphanOutcome(outcome) {
     if (outcome === null || outcome === undefined) return;
     const { status, source, pid } = outcome;
@@ -321,7 +369,10 @@ export function createWorkspaceController({ electron, options, context, log, now
         options.runtimeOptions?.onEvent?.(event);
         const { type, ...detail } = event;
         log.info(`runtime.${type}`, detail);
-        if (type === 'exit') runtimePidStore?.clear?.();
+        if (type === 'exit') {
+          runtimePidStore?.clear?.();
+          handleRuntimeExitAfterReady();
+        }
       },
     });
     let launch;
@@ -376,7 +427,11 @@ export function createWorkspaceController({ electron, options, context, log, now
     }
     context.workspace.powerProbeInFlight = true;
     try {
-      const runtimePhase = context.workspace.runtime?.snapshot?.()?.phase ?? null;
+      // The runtime this probe judges. A host that left on its own is already
+      // recovered by the exit path above, which swaps in a new runtime: the
+      // probe's verdict belongs to the dead one and must not recover again.
+      const probedRuntime = context.workspace.runtime;
+      const runtimePhase = probedRuntime?.snapshot?.()?.phase ?? null;
       let alive = runtimePhase === 'ready';
       if (alive && typeof options.probeLocalService === 'function') {
         try {
@@ -389,6 +444,7 @@ export function createWorkspaceController({ electron, options, context, log, now
       if (
         alive
         || !context.ui.workspaceLoaded
+        || context.workspace.runtime !== probedRuntime
         || context.lifecycle.quitting
         || context.firstRun.retrying
         || context.update.updateOperation
