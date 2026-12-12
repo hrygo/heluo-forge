@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -86,7 +86,7 @@ function licensedTree(t, { license = 'Apache-2.0', splitLayers = false, dropRow 
     const path = `packages/${name.slice('@heluo/'.length)}`;
     put(tree.root, `${path}/package.json`, {
       name, version: VERSION, type: 'module', main: './src/index.mjs', files: ['src', 'README.md'], license,
-      ...(name === IAM_ROW[1] ? { dependencies: { [MEMBER]: 'workspace:*' } } : {}),
+      ...(name === IAM_ROW[1] ? { dependencies: { [MEMBER]: 'workspace:*', '@heluo/iam-core': 'workspace:*' } } : {}),
     });
     put(tree.root, `${path}/README.md`, `# ${name} fixture\n`);
     put(tree.root, `${path}/src/index.mjs`, 'export const fixture = true;\n');
@@ -95,6 +95,16 @@ function licensedTree(t, { license = 'Apache-2.0', splitLayers = false, dropRow 
   for (const path of RELEASE_SUPPORT_FILES) {
     put(tree.root, path, readFileSync(join(TOOL_ROOT, path)));
   }
+  // 零 DSH 共享内核是 IAM 成员的运行时依赖，随企业包体一起发行。
+  const coreRoot = join(TOOL_ROOT, 'packages/iam-core');
+  put(tree.root, 'packages/iam-core/package.json', {
+    name: '@heluo/iam-core', version: VERSION, private: true, type: 'module', license,
+    files: ['src', 'README.md'], scripts: { test: 'node --test' },
+  });
+  for (const file of readdirSync(join(coreRoot, 'src'))) {
+    put(tree.root, `packages/iam-core/src/${file}`, readFileSync(join(coreRoot, 'src', file)));
+  }
+  put(tree.root, 'packages/iam-core/README.md', readFileSync(join(coreRoot, 'README.md')));
   // Split the internal rows, not the optional R&D suite. Placing the only IAM
   // row in the second declared layer makes the neutrality check span both.
   const baseRows = BASE_ROWS.filter(([id]) => id !== dropRow);
@@ -231,7 +241,12 @@ test('every package in the artifact carries the version the tag names', (t) => {
     if (match === null) continue;
     shipped.set(match[1] ?? manifest.entry.name, JSON.parse(String(entry.content)).version);
   }
-  assert.deepEqual([...shipped.keys()].sort(), [ENTRY, ...INTERNAL].sort(), 'only the base and its four internal members ship');
+  // 除底座与四个内部成员外，零 DSH 共享内核随 IAM 成员的运行时依赖一起发行。
+  assert.deepEqual(
+    [...shipped.keys()].sort(),
+    [ENTRY, ...INTERNAL, '@heluo/iam-core'].sort(),
+    'only the base, its four internal members and the zero-DSH shared core ship',
+  );
   for (const [name, version] of shipped) assert.equal(version, '2.5.0', `${name} kept ${version}`);
 
   // The sidecar records the same version for the entry and every member, or the
@@ -377,7 +392,7 @@ test('refuses a dirty checkout', (t) => {
 
 test('refuses to publish a toolchain with a different IAM runtime validator', (t) => {
   const tree = taggedTree(t);
-  writeFileSync(join(tree.root, 'packages/forge-core-iam/src/config.mjs'), 'export const different = true;\n');
+  writeFileSync(join(tree.root, 'packages/iam-core/src/config.mjs'), 'export const different = true;\n');
   commitAll(tree.root, 'change the fixture validator');
   git(tree.root, ['tag', '-f', `v${VERSION}`]);
   const destination = output(t);
@@ -577,7 +592,7 @@ test('refuses a tool tree missing a required script, tool version, skill or SOP'
     '.agents/skills/heluo-forge-release-bundle/references/sop.md',
     'scripts/release-delivery.mjs',
     'scripts/derive-brand-icons.mjs',
-    'packages/forge-core-iam/src/config.mjs',
+    'packages/iam-core/src/config.mjs',
     'packages/forge-plugin-skills-manager/docs/packaging.md',
     'packages/forge-plugin-skills-manager/lib/nacos.js',
     'scripts/lib/nacos-release.mjs',
