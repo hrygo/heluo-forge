@@ -282,6 +282,7 @@ window.__ModuleLoader__.load({
         if (signal.aborted || !isActive()) return 'revoked';
         try {
           await writeClipboard(prompt);
+          if (signal.aborted || !isActive()) return 'revoked';
           showToast('对话输入框暂不可用，已复制到剪贴板');
           return 'clipboard';
         } catch {
@@ -538,8 +539,10 @@ window.__ModuleLoader__.load({
           showToast(feedback);
           postResult(requestId, { ok: true, delivery: 'draft', mode: chosenMode });
         } finally {
-          if (activeAbort === abortController) activeAbort = null;
-          inFlight = false;
+          if (activeAbort === abortController) {
+            activeAbort = null;
+            inFlight = false;
+          }
         }
       }
 
@@ -584,7 +587,7 @@ window.__ModuleLoader__.load({
         const meta = isPlainObject(data.meta)
           ? {
             title: typeof data.meta.title === 'string' ? sanitizeTitle(data.meta.title) : '',
-            ...(typeof data.meta.emailId === 'number' ? { emailId: data.meta.emailId } : {}),
+            ...(Number.isSafeInteger(data.meta.emailId) ? { emailId: data.meta.emailId } : {}),
             ...(typeof data.meta.threadId === 'string' ? { threadId: data.meta.threadId } : {}),
             ...(typeof data.meta.attachmentId === 'number' ? { attachmentId: data.meta.attachmentId } : {}),
           }
