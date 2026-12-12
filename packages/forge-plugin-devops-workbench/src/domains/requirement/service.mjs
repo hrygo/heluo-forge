@@ -292,15 +292,20 @@ export function createRequirementDomain({
       } else if (actionKey === 'req.clarify.from_doc') {
         if (input.source === 'local') {
           const rawContent = String(input.content ?? '');
-          if (Buffer.byteLength(rawContent, 'utf8') > MAX_LOCAL_CONTENT_BYTES) {
-            throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '本地文档传入摘录不得超过 32 KiB');
-          }
+          // Issue #751：超 32 KiB 不再直接拒绝——前端/调用方即便按字节截断外的内容
+          // 只要走本入口都应能生成提示词。改为字节边界截断到上限并以 warnings
+          // 透传（与 Issue 期望“已自动截取前 32 KiB”对齐），下层 16 KiB 注入截断不变。
+          const cappedLocal = truncateUtf8Bytes(rawContent, MAX_LOCAL_CONTENT_BYTES);
+          const localWarnings = cappedLocal.truncated
+            ? [`本地文档超过 32 KiB，已截取前 ${cappedLocal.byteLength} 字节用于生成提示词；完整文件请通过会话附件带入`]
+            : [];
           promptResult = buildRequirementPrompt({
             actionKey,
             source: 'local',
             docName: input.docName || input.fileName,
             docVer: input.docVer || '',
-            content: rawContent,
+            content: cappedLocal.text,
+            warnings: localWarnings,
           });
         } else {
           const docId = String(input.docId ?? '').trim();
