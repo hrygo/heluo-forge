@@ -268,3 +268,12 @@ function trustedSystemTool(...segments) {
   const sysRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
   return join(sysRoot, 'System32', ...segments);
 }
+
+/**
+ * Guard preventing `orphan-reclaim` from signalling a live process that owns
+ * (or is the active backend child of) an active Layer 3 coexistence lock.
+ */
+export function isHeldByLiveCoexistenceLock({ pid, metadata }) {
+  if (!Number.isSafeInteger(pid) || !metadata || typeof metadata !== 'object') return false;
+  return metadata.pid === pid || metadata.runtimePid === pid;
+}
