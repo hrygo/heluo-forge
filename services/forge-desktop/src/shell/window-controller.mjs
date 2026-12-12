@@ -476,7 +476,16 @@ export function createWindowController({ electron, options, context, log, now, r
         event?.preventDefault?.();
         item?.cancel?.();
         log.warn('download.size-exceeded', { totalBytes, limit: MAX_DOWNLOAD_BYTES });
+        return;
       }
+      item?.on?.('updated', () => {
+        const receivedBytes = Number(item?.getReceivedBytes?.() ?? 0);
+        const updatedTotal = Number(item?.getTotalBytes?.() ?? 0);
+        if (receivedBytes > MAX_DOWNLOAD_BYTES || updatedTotal > MAX_DOWNLOAD_BYTES) {
+          item?.cancel?.();
+          log.warn('download.size-exceeded', { receivedBytes, totalBytes: updatedTotal, limit: MAX_DOWNLOAD_BYTES });
+        }
+      });
     });
     window.on('close', (event) => {
       void iamLogin.cancel();

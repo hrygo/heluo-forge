@@ -283,3 +283,31 @@ test('importSessionToBackend sends x-coremail-session-import-token to /api/auth/
   assert.equal(captured[0].url, `${origin}/api/auth/session-import`);
   assert.equal(captured[0].init.headers['x-coremail-session-import-token'], 'import-secret-123');
 });
+
+test("createAuthBroker leaves server unset when listen fails so start() can retry", async () => {
+  let attempt = 0;
+  const broker = createAuthBroker({
+    transport: "loopback",
+    createServerFn: () => {
+      const s = new EventEmitter();
+      s.listen = (_port, _host, cb) => {
+        attempt += 1;
+        if (attempt === 1) {
+          queueMicrotask(() => s.emit("error", new Error("EADDRINUSE")));
+        } else {
+          queueMicrotask(() => cb?.());
+        }
+        return s;
+      };
+      s.address = () => ({ address: "127.0.0.1", port: 49999 });
+      s.close = (cb) => queueMicrotask(() => cb?.());
+      return s;
+    },
+    coremailLogin: { async open() { return { ok: false }; } },
+  });
+  await assert.rejects(() => broker.start(), /EADDRINUSE/);
+  const info = await broker.start();
+  assert.equal(info.transport, "loopback-http");
+  assert.equal(info.address.port, 49999);
+  await broker.stop();
+});

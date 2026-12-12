@@ -189,3 +189,38 @@ test('createPowerMonitor tracks isSuspended and retries SSE recovery with expone
 
   monitor.dispose();
 });
+
+test("isAllowedCoremailDownload fails closed when trustedOrigin is missing or empty", () => {
+  assert.equal(isAllowedCoremailDownload(TRUSTED_ORIGIN + "/api/attachments/att-1/download"), false);
+  assert.equal(isAllowedCoremailDownload(TRUSTED_ORIGIN + "/api/attachments/att-1/download", { trustedOrigin: "" }), false);
+  assert.equal(isAllowedCoremailDownload(TRUSTED_ORIGIN + "/api/attachments/att-1/download", { trustedOrigin: null }), false);
+});
+
+test("retrySseRecovery clears existing pending timer before scheduling a new one", () => {
+  const emitter = new EventEmitter();
+  let timerSeq = 0;
+  const cleared = [];
+  const timers = new Map();
+  const monitor = createPowerMonitor({
+    powerMonitor: emitter,
+    setTimer: (fn, ms) => {
+      const id = ++timerSeq;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimer: (id) => {
+      cleared.push(id);
+      timers.delete(id);
+    },
+    sseBackoffMs: [100, 200],
+    onResumeSseRecover: async () => false,
+  });
+  emitter.emit("suspend");
+  emitter.emit("resume");
+  assert.equal(timers.size, 1);
+  const firstId = [...timers.keys()][0];
+  monitor.retrySseRecovery();
+  assert.deepEqual(cleared, [firstId]);
+  assert.equal(timers.size, 1);
+  monitor.dispose();
+});
