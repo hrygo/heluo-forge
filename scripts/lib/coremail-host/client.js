@@ -137,10 +137,536 @@ window.__ModuleLoader__.load({
       };
     }
 
-    // §4. Main-session selection and Client lifetime
+    // §4. Agent handoff controller (CORP-DSH-DESIGN-032H)
+    const COREMAIL_PANEL_ID = 'coremail-host';
+    const HANDOFF_PROTOCOL = 'heluo-dsh-mail/v1';
+    const HANDOFF_SOURCE_KINDS = new Set(['email', 'thread', 'attachment', 'all_attachments', 'daily_schedule']);
+    const MAX_HANDOFF_PROMPT_CHARS = 16_384;
+    const MAX_HANDOFF_TITLE_CHARS = 120;
+    const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069]/gu;
+    const MOUNT_RETRY_DELAYS_MS = [30, 80, 160, 300, 500];
+    const MOUNT_HARD_TIMEOUT_MS = 800;
+    const TOAST_DISMISS_MS = 3_500;
+
+    function stripBidi(text) {
+      return String(text ?? '').replace(BIDI_CONTROL_RE, '');
+    }
+
+    function sanitizeTitle(raw) {
+      return stripBidi(raw).trim().slice(0, MAX_HANDOFF_TITLE_CHARS);
+    }
+
+    function isPlainObject(value) {
+      return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    function readDraftFromFace(face) {
+      const candidates = [
+        face?.state?.getSnapshot?.()?.draft,
+        face?.getDraft?.(),
+        face?.getValue?.(),
+        face?.draft,
+        face?.value,
+      ];
+      for (const candidate of candidates) {
+        if (typeof candidate === 'string') {
+          return { canReadDraft: true, existing: candidate };
+        }
+      }
+      return { canReadDraft: false, existing: '' };
+    }
+
+    function resolveComposerFace({ sidebarRight, conversation, sessions }) {
+      const activeSessionId = sidebarRight?.mounted?.getSnapshot?.() ?? null;
+      if (typeof conversation?.input?.for === 'function' && activeSessionId) {
+        const binding = sessions?.binding?.(activeSessionId);
+        if (binding?.ctx) {
+          const face = conversation.input.for(binding.ctx);
+          if (typeof face?.setDraft === 'function') {
+            return { face, activeSessionId };
+          }
+        }
+      }
+      if (typeof conversation?.input?.setDraft === 'function') {
+        return { face: conversation.input, activeSessionId };
+      }
+      return { face: null, activeSessionId };
+    }
+
+    function createAgentHandoffController({
+      getIframeWindow = () => null,
+      getTargetOrigin = () => (typeof window !== 'undefined' ? window.location.origin : ''),
+      isActive = () => true,
+      layout = null,
+      sidebarRight = null,
+      conversation = null,
+      sessions = null,
+      bridge = null,
+      writeClipboard = async (text) => navigator.clipboard.writeText(text),
+      scheduleTimer = setTimeout,
+      cancelTimer = clearTimeout,
+      requestFrame = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame
+        : (cb) => scheduleTimer(cb, 16),
+      cancelFrame = typeof cancelAnimationFrame === 'function'
+        ? cancelAnimationFrame
+        : (id) => cancelTimer(id),
+    } = {}) {
+      let disposed = false;
+      let inFlight = false;
+      let lastMailContext = null;
+      let overlayState = null;
+      let toastTimer = null;
+      let activeAbort = null;
+      const overlayListeners = new Set();
+
+      function emitOverlay(next) {
+        overlayState = next;
+        for (const listener of overlayListeners) listener();
+      }
+
+      function clearToastTimer() {
+        if (toastTimer !== null) {
+          cancelTimer(toastTimer);
+          toastTimer = null;
+        }
+      }
+
+      function postToIframe(payload) {
+        const targetWindow = getIframeWindow();
+        const targetOrigin = getTargetOrigin();
+        if (!targetWindow || typeof targetWindow.postMessage !== 'function' || !targetOrigin) return false;
+        targetWindow.postMessage(payload, targetOrigin);
+        return true;
+      }
+
+      function postResult(requestId, result) {
+        postToIframe({
+          protocol: HANDOFF_PROTOCOL,
+          type: 'handoffToAgentResult',
+          requestId,
+          ...result,
+        });
+      }
+
+      function returnToMail() {
+        layout?.selectPanel?.(COREMAIL_PANEL_ID);
+        if (lastMailContext?.emailId != null) {
+          bridge?.navigateToMail?.({ emailId: lastMailContext.emailId });
+        }
+        clearToastTimer();
+        if (overlayState?.kind === 'toast') {
+          emitOverlay(null);
+        }
+      }
+
+      function showToast(message) {
+        clearToastTimer();
+        emitOverlay({
+          kind: 'toast',
+          message,
+          canReturnToMail: true,
+          onReturnToMail: returnToMail,
+          onDismiss: () => {
+            clearToastTimer();
+            if (overlayState?.kind === 'toast') emitOverlay(null);
+          },
+        });
+        toastTimer = scheduleTimer(() => {
+          toastTimer = null;
+          if (overlayState?.kind === 'toast') emitOverlay(null);
+        }, TOAST_DISMISS_MS);
+      }
+
+      async function fallbackToClipboardOrBox(prompt, { signal }) {
+        if (signal.aborted || !isActive()) return 'revoked';
+        try {
+          await writeClipboard(prompt);
+          showToast('对话输入框暂不可用，已复制到剪贴板');
+          return 'clipboard';
+        } catch {
+          if (signal.aborted || !isActive()) return 'revoked';
+          return await new Promise((resolve) => {
+            const onAbort = () => {
+              if (overlayState?.kind === 'manual_copy') emitOverlay(null);
+              resolve('revoked');
+            };
+            signal.addEventListener('abort', onAbort, { once: true });
+            emitOverlay({
+              kind: 'manual_copy',
+              prompt,
+              onClose: () => {
+                signal.removeEventListener('abort', onAbort);
+                emitOverlay(null);
+                resolve('manual_closed');
+              },
+            });
+          });
+        }
+      }
+
+      function askConflictChoice({ canReadDraft, existing, title }, signal) {
+        return new Promise((resolve) => {
+          if (signal.aborted || !isActive()) {
+            resolve('revoked');
+            return;
+          }
+          const onAbort = () => {
+            if (overlayState?.kind === 'confirm') emitOverlay(null);
+            resolve('revoked');
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          emitOverlay({
+            kind: 'confirm',
+            canReadDraft,
+            canAppendDraft: canReadDraft,
+            title: sanitizeTitle(title),
+            existingPreview: stripBidi(existing).slice(0, 120),
+            onChoose: (choice) => {
+              signal.removeEventListener('abort', onAbort);
+              emitOverlay(null);
+              resolve(choice);
+            },
+          });
+        });
+      }
+
+      function waitForComposerFace(signal) {
+        return new Promise((resolve) => {
+          if (signal.aborted || !isActive()) {
+            resolve({ status: 'revoked', face: null });
+            return;
+          }
+          const timers = [];
+          let rafId = null;
+          let unsubMount = null;
+          let sessionCreateAttempted = false;
+          let settled = false;
+
+          const finish = (outcome) => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener('abort', onAbort);
+            if (rafId !== null) cancelFrame(rafId);
+            for (const t of timers) cancelTimer(t);
+            unsubMount?.();
+            resolve(outcome);
+          };
+
+          const onAbort = () => finish({ status: 'revoked', face: null });
+          signal.addEventListener('abort', onAbort, { once: true });
+
+          const attempt = async () => {
+            if (settled) return;
+            if (signal.aborted || !isActive()) {
+              finish({ status: 'revoked', face: null });
+              return;
+            }
+            const resolved = resolveComposerFace({ sidebarRight, conversation, sessions });
+            if (resolved.face) {
+              finish({ status: 'ready', face: resolved.face });
+              return;
+            }
+            if (!resolved.activeSessionId && !sessionCreateAttempted && typeof sessions?.create === 'function') {
+              sessionCreateAttempted = true;
+              try {
+                await Promise.resolve(sessions.create());
+              } catch {
+                // Ignore session creation errors and continue waiting for mount.
+              }
+              if (settled) return;
+              if (signal.aborted || !isActive()) {
+                finish({ status: 'revoked', face: null });
+                return;
+              }
+              const retryResolved = resolveComposerFace({ sidebarRight, conversation, sessions });
+              if (retryResolved.face) {
+                finish({ status: 'ready', face: retryResolved.face });
+              }
+            }
+          };
+
+          unsubMount = sidebarRight?.mounted?.subscribe?.(() => { void attempt(); }) ?? null;
+          rafId = requestFrame(() => {
+            rafId = null;
+            void attempt();
+          });
+          for (const delay of MOUNT_RETRY_DELAYS_MS) {
+            timers.push(scheduleTimer(() => { void attempt(); }, delay));
+          }
+          timers.push(scheduleTimer(() => {
+            finish({ status: 'timeout', face: null });
+          }, MOUNT_HARD_TIMEOUT_MS));
+        });
+      }
+
+      async function runHandoff(requestId, prompt, meta) {
+        const abortController = new AbortController();
+        activeAbort = abortController;
+        const { signal } = abortController;
+
+        try {
+          let chosenMode = null;
+          const initialResolved = resolveComposerFace({ sidebarRight, conversation, sessions });
+          if (initialResolved.face) {
+            const draftInfo = readDraftFromFace(initialResolved.face);
+            if (!draftInfo.canReadDraft || draftInfo.existing.trim().length > 0) {
+              postToIframe({
+                protocol: HANDOFF_PROTOCOL,
+                type: 'handoffToAgentAck',
+                requestId,
+                status: 'awaiting_confirmation',
+              });
+              const choice = await askConflictChoice({
+                canReadDraft: draftInfo.canReadDraft,
+                existing: draftInfo.existing,
+                title: meta.title ?? '',
+              }, signal);
+              if (choice === 'revoked' || !isActive() || signal.aborted) {
+                postResult(requestId, { ok: false, delivery: 'rejected', reason: 'GRANT_REVOKED' });
+                return;
+              }
+              if (choice === 'cancel') {
+                postResult(requestId, { ok: false, delivery: 'cancelled', reason: 'USER_CANCELLED' });
+                return;
+              }
+              if (choice === 'clipboard') {
+                const fb = await fallbackToClipboardOrBox(prompt, { signal });
+                if (fb === 'revoked') {
+                  postResult(requestId, { ok: false, delivery: 'rejected', reason: 'GRANT_REVOKED' });
+                } else {
+                  postResult(requestId, { ok: true, delivery: 'clipboard_fallback' });
+                }
+                return;
+              }
+              chosenMode = choice === 'append' && draftInfo.canReadDraft ? 'append' : 'replace';
+            } else {
+              chosenMode = 'replace';
+              postToIframe({
+                protocol: HANDOFF_PROTOCOL,
+                type: 'handoffToAgentAck',
+                requestId,
+                status: 'accepted',
+              });
+            }
+          } else {
+            postToIframe({
+              protocol: HANDOFF_PROTOCOL,
+              type: 'handoffToAgentAck',
+              requestId,
+              status: 'accepted',
+            });
+          }
+
+          if (!isActive() || signal.aborted) {
+            postResult(requestId, { ok: false, delivery: 'rejected', reason: 'GRANT_REVOKED' });
+            return;
+          }
+
+          lastMailContext = meta.emailId != null || meta.threadId
+            ? { emailId: meta.emailId, threadId: meta.threadId }
+            : null;
+          layout?.selectPanel?.(null);
+
+          const waitResult = await waitForComposerFace(signal);
+          if (waitResult.status === 'revoked' || !isActive() || signal.aborted) {
+            postResult(requestId, { ok: false, delivery: 'rejected', reason: 'GRANT_REVOKED' });
+            return;
+          }
+          if (!waitResult.face) {
+            const fb = await fallbackToClipboardOrBox(prompt, { signal });
+            if (fb === 'revoked') {
+              postResult(requestId, { ok: false, delivery: 'rejected', reason: 'GRANT_REVOKED' });
+            } else {
+              postResult(requestId, {
+                ok: true,
+                delivery: 'clipboard_fallback',
+                reason: 'COMPOSER_UNAVAILABLE',
+              });
+            }
+            return;
+          }
+
+          const face = waitResult.face;
+          const postMountDraft = readDraftFromFace(face);
+          if (chosenMode === null) {
+            if (!postMountDraft.canReadDraft || postMountDraft.existing.trim().length > 0) {
+              const choice = await askConflictChoice({
+                canReadDraft: postMountDraft.canReadDraft,
+                existing: postMountDraft.existing,
+                title: meta.title ?? '',
+              }, signal);
+              if (choice === 'revoked' || !isActive() || signal.aborted) {
+                postResult(requestId, { ok: false, delivery: 'rejected', reason: 'GRANT_REVOKED' });
+                return;
+              }
+              if (choice === 'cancel') {
+                showToast('已取消填入草稿');
+                postResult(requestId, { ok: false, delivery: 'cancelled', reason: 'USER_CANCELLED' });
+                return;
+              }
+              if (choice === 'clipboard') {
+                const fb = await fallbackToClipboardOrBox(prompt, { signal });
+                if (fb === 'revoked') {
+                  postResult(requestId, { ok: false, delivery: 'rejected', reason: 'GRANT_REVOKED' });
+                } else {
+                  postResult(requestId, { ok: true, delivery: 'clipboard_fallback' });
+                }
+                return;
+              }
+              chosenMode = choice === 'append' && postMountDraft.canReadDraft ? 'append' : 'replace';
+            } else {
+              chosenMode = 'replace';
+            }
+          }
+
+          if (!isActive() || signal.aborted) {
+            postResult(requestId, { ok: false, delivery: 'rejected', reason: 'GRANT_REVOKED' });
+            return;
+          }
+
+          const nextText = chosenMode === 'append' && postMountDraft.canReadDraft
+            ? `${postMountDraft.existing.replace(/\s+$/u, '')}\n\n${prompt}`
+            : prompt;
+
+          face.setDraft(nextText);
+          face.persistDraft?.();
+          face.focus?.();
+
+          const feedback = '已将邮件分析指令填入草稿箱，请确认目标会话并审阅后手动发送';
+          face.notify?.('info', feedback);
+          showToast(feedback);
+          postResult(requestId, { ok: true, delivery: 'draft', mode: chosenMode });
+        } finally {
+          if (activeAbort === abortController) activeAbort = null;
+          inFlight = false;
+        }
+      }
+
+      function handleMessage(event) {
+        if (disposed) return false;
+        const targetOrigin = getTargetOrigin();
+        const iframeWindow = getIframeWindow();
+        if (!targetOrigin || event?.origin !== targetOrigin || event?.source !== iframeWindow) {
+          return false;
+        }
+        const data = event?.data;
+        if (!data || data.protocol !== HANDOFF_PROTOCOL || data.type !== 'handoffToAgent') {
+          return false;
+        }
+
+        const boundedRequestId = typeof data.requestId === 'string' ? data.requestId.slice(0, 64) : '';
+        if (!isActive()) {
+          postResult(boundedRequestId, { ok: false, delivery: 'rejected', reason: 'GRANT_REVOKED' });
+          return true;
+        }
+
+        const validId = typeof data.requestId === 'string'
+          && data.requestId.trim().length > 0
+          && data.requestId.length <= 64;
+        const validKind = HANDOFF_SOURCE_KINDS.has(data.sourceKind);
+        const validPrompt = typeof data.prompt === 'string' && data.prompt.trim().length > 0;
+        if (!validId || !validKind || !validPrompt) {
+          postResult(boundedRequestId, { ok: false, delivery: 'rejected', reason: 'INVALID_PAYLOAD' });
+          return true;
+        }
+
+        if (data.prompt.length > MAX_HANDOFF_PROMPT_CHARS) {
+          postResult(data.requestId, { ok: false, delivery: 'rejected', reason: 'PAYLOAD_TOO_LARGE' });
+          return true;
+        }
+
+        if (inFlight) {
+          postResult(data.requestId, { ok: false, delivery: 'rejected', reason: 'DUPLICATE_IN_FLIGHT' });
+          return true;
+        }
+
+        const meta = isPlainObject(data.meta)
+          ? {
+            title: typeof data.meta.title === 'string' ? sanitizeTitle(data.meta.title) : '',
+            ...(typeof data.meta.emailId === 'number' ? { emailId: data.meta.emailId } : {}),
+            ...(typeof data.meta.threadId === 'string' ? { threadId: data.meta.threadId } : {}),
+            ...(typeof data.meta.attachmentId === 'number' ? { attachmentId: data.meta.attachmentId } : {}),
+          }
+          : {};
+
+        inFlight = true;
+        void runHandoff(data.requestId, data.prompt, meta);
+        return true;
+      }
+
+      function revoke() {
+        activeAbort?.abort();
+        activeAbort = null;
+        clearToastTimer();
+        lastMailContext = null;
+        bridge?.clearPendingReturnContext?.();
+        emitOverlay(null);
+        inFlight = false;
+      }
+
+      function dispose() {
+        if (disposed) return;
+        disposed = true;
+        revoke();
+        overlayListeners.clear();
+      }
+
+      return {
+        handleMessage,
+        revoke,
+        dispose,
+        returnToMail,
+        subscribeOverlay: (listener) => {
+          overlayListeners.add(listener);
+          return () => { overlayListeners.delete(listener); };
+        },
+        getOverlaySnapshot: () => overlayState,
+        isInFlight: () => inFlight,
+        getLastMailContext: () => lastMailContext,
+      };
+    }
+
+    function handoffOverlayComponent(controller) {
+      const h = React.createElement;
+      return function CoremailHandoffOverlay() {
+        const view = React.useSyncExternalStore(controller.subscribeOverlay, controller.getOverlaySnapshot);
+        if (!view) return null;
+        if (view.kind === 'toast') {
+          return h('div', { role: 'status', 'data-coremail-handoff-toast': '1' },
+            h('span', null, view.message),
+            view.canReturnToMail && h('button', { type: 'button', onClick: view.onReturnToMail }, '返回邮件'),
+            h('button', { type: 'button', onClick: view.onDismiss }, '关闭'));
+        }
+        if (view.kind === 'manual_copy') {
+          return h('div', { role: 'dialog', 'aria-modal': 'true', 'data-coremail-manual-copy': '1' },
+            h('p', null, '剪贴板不可用，请手动复制以下提示词：'),
+            h('textarea', { readOnly: true, value: view.prompt, autoFocus: true }),
+            h('button', { type: 'button', onClick: view.onClose }, '关闭'));
+        }
+        if (view.kind === 'confirm') {
+          return h('div', { role: 'dialog', 'aria-modal': 'true', 'data-coremail-handoff-confirm': '1' },
+            h('p', null, view.canReadDraft ? '当前对话已有未发送草稿' : '无法检测当前草稿内容，继续将覆盖现有输入'),
+            view.title && h('p', null, view.title),
+            view.canReadDraft && view.existingPreview && h('p', null, view.existingPreview),
+            view.canReadDraft
+              ? h(React.Fragment, null,
+                h('button', { type: 'button', onClick: () => view.onChoose('replace') }, '替换'),
+                h('button', { type: 'button', onClick: () => view.onChoose('append') }, '追加'))
+              : h(React.Fragment, null,
+                h('button', { type: 'button', onClick: () => view.onChoose('replace') }, '确认覆盖'),
+                h('button', { type: 'button', onClick: () => view.onChoose('clipboard') }, '复制到剪贴板')),
+            h('button', { type: 'button', onClick: () => view.onChoose('cancel') }, '取消'));
+        }
+        return null;
+      };
+    }
+
+    // §5. Main-session selection and Client lifetime
     return {
       name: '@heluo/forge-enterprise-bundle',
       inject: ['modules', 'uiSession', 'slots', 'locale'],
+      __createAgentHandoffController: createAgentHandoffController,
       apply(ctx) {
         const main = ctx.uiSession?.adapter.current;
         const modules = ctx.modules;
@@ -159,6 +685,26 @@ window.__ModuleLoader__.load({
           let setupView = null;
           let expiration;
           const setupListeners = new Set();
+
+          const handoffController = createAgentHandoffController({
+            getIframeWindow: () => (typeof document !== 'undefined'
+              ? document.querySelector?.('iframe[data-coremail-panel]')?.contentWindow ?? null
+              : null),
+            isActive: () => Boolean(mounted && !mounted.controller.signal.aborted),
+            layout: ctx.layout ?? null,
+            sidebarRight: ctx.sidebarRight ?? null,
+            conversation: ctx.conversation ?? null,
+            sessions: ctx.sessions ?? null,
+          });
+          const onWindowMessage = (event) => {
+            handoffController.handleMessage(event);
+          };
+          if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('message', onWindowMessage);
+          }
+          const disposeOverlaySlot = ctx.slots?.inject?.('shell.overlay', () => ctx.slots.register({
+            name: 'shell.overlay', id: 'coremail-agent-handoff', order: 50,
+          }, handoffOverlayComponent(handoffController))) ?? (() => {});
 
           function publishSetup(current, state) {
             if (selection !== current) return;
@@ -192,6 +738,7 @@ window.__ModuleLoader__.load({
           }, SetupEntry));
 
           function unload() {
+            handoffController.revoke();
             if (!mounted || unloading) return unloading ?? Promise.resolve();
             const { fiber, plugin, controller } = mounted;
             const removed = () => ctx.registry?.has(plugin) === false;
@@ -304,6 +851,11 @@ window.__ModuleLoader__.load({
           const unsubscribe = main.subscribe(sync);
           sync();
           return () => {
+            if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+              window.removeEventListener('message', onWindowMessage);
+            }
+            handoffController.dispose();
+            disposeOverlaySlot();
             unsubscribe();
             select(undefined);
             disposeSetupSlot();
