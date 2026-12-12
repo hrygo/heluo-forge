@@ -112,6 +112,7 @@ test('T-02/T-03/T-07: validatePublicProfile, computeAccountHash, stdin handshake
   let killedSignal = null;
   const driver = createCoremailStandaloneDriver({
     publicProfile: profile,
+    backendEntry: '/mock/backend.mjs',
     spawnProcess: () => ({
       pid: 4321,
       stdin: { end: (chunk) => { writtenStdin = chunk; } },
@@ -319,4 +320,199 @@ test('T-16 standalone: standaloneChromeInjectionScript sets darwin & win32 safe-
 
   const winFallback = runScript(standaloneChromeInjectionScript({ platform: 'win32', fullscreen: false }), { wco: null });
   assert.equal(winFallback.props.get('--desktop-caption-right-clearance'), '140px');
+});
+
+test('PR-07 hardening: lazy publicProfilePath, undefined mainFrame guard, child exit ordering, lock/server guards, WCO fullscreen toggle, and runtime entry checks', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hf-pr07-hardening-'));
+  try {
+    // [40] Lazy publicProfilePath resolution via iamAuthAdapter.beginSignIn()
+    const profilePath = join(dir, 'public-profile.json');
+    let signInIssuer = '';
+    const lazyDriver = createCoremailStandaloneDriver({
+      publicProfilePath: profilePath,
+      iamCore: {
+        async signIn(opts) {
+          signInIssuer = opts.issuer;
+          return { ok: true };
+        },
+      },
+    });
+    writeFileSync(profilePath, JSON.stringify(makePublicProfile()));
+    await lazyDriver.iamAuthAdapter.beginSignIn();
+    assert.equal(signInIssuer, `${HTTPS_SCHEME}iam.corp.example`);
+
+    // [41] attachLocalApiTokenInjector must not inject when getMainFrame() returns undefined
+    let registeredListener = null;
+    attachLocalApiTokenInjector({
+      session: { webRequest: { onBeforeSendHeaders: (_f, l) => { registeredListener = l; } } },
+      expectedOrigin: `${HTTP_SCHEME}127.0.0.1:30812`,
+      localApiToken: 'tok-local-123',
+      getMainFrame: () => undefined,
+    });
+    let injected = null;
+    registeredListener({ frame: undefined, requestHeaders: { accept: '*/*' } }, (r) => { injected = r.requestHeaders; });
+    assert.equal(injected['x-coremail-local-token'], undefined);
+
+    // [42] stopActiveChild awaits SIGTERM exit before performWalCheckpoint and rmSync
+    const events = [];
+    const installDir = join(dir, 'install');
+    const stateDir = join(dir, 'state');
+    const dataDir = join(dir, 'data');
+    mkdirSync(installDir, { recursive: true });
+    mkdirSync(stateDir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+
+    const childEmitter = new EventEmitter();
+    childEmitter.pid = 5678;
+    childEmitter.stdin = { end: () => {} };
+    childEmitter.kill = (sig) => {
+      events.push(`kill:${sig}`);
+      setTimeout(() => {
+        events.push('child:exit');
+        childEmitter.emit('exit', 0);
+      }, 20);
+    };
+
+    const lifecycleDriver = createCoremailStandaloneDriver({
+      publicProfile: makePublicProfile(),
+      installDir,
+      stateDir,
+      dataDir,
+      backendEntry: '/mock/backend.mjs',
+      spawnProcess: () => childEmitter,
+      performWalCheckpoint: async () => { events.push('wal-checkpoint'); },
+      prepareRollbackSnapshot: async () => { events.push('rollback-snapshot'); },
+    });
+    lifecycleDriver.spawnRuntime({
+      handshake: { shellId: 'coremail-standalone', localApiToken: 'tok-1' },
+    });
+    await lifecycleDriver.onUpdatePrepare();
+    assert.deepEqual(events, ['kill:SIGTERM', 'child:exit', 'wal-checkpoint', 'rollback-snapshot']);
+
+    const uninstallRes = await lifecycleDriver.cleanUninstall({ removeUserData: false });
+    assert.equal(uninstallRes.removedInstall, true);
+    assert.equal(uninstallRes.removedState, true);
+    assert.equal(uninstallRes.removedUserData, false);
+
+    // [43] acquireCoexistenceLock requires tryLock function and closes fd if tryLock throws
+    assert.throws(
+      () => acquireCoexistenceLock({ dataDir, metadata: { holder: 'coremail-standalone' } }),
+      /tryLock function is required/u,
+    );
+    assert.throws(
+      () => acquireCoexistenceLock({
+        dataDir,
+        metadata: { holder: 'coremail-standalone' },
+        tryLock: () => { throw new Error('flock failed'); },
+      }),
+      /flock failed/u,
+    );
+
+    // [44] & [46] createControlServer retry after listen() error + 400/413 error propagation + closeAllConnections
+    let attempt = 0;
+    let activeListener = null;
+    let closedAll = false;
+    const ctrl = createControlServer({
+      transport: 'loopback',
+      controlToken: 'secret-ctrl',
+      createServerFn: (fn) => {
+        activeListener = fn;
+        attempt += 1;
+        const srv = new EventEmitter();
+        srv.address = () => ({ address: '127.0.0.1', port: 49998 });
+        srv.closeAllConnections = () => { closedAll = true; };
+        srv.close = (cb) => queueMicrotask(() => cb?.());
+        srv.listen = (...args) => {
+          if (attempt === 1) {
+            queueMicrotask(() => srv.emit('error', new Error('EADDRINUSE')));
+          } else {
+            queueMicrotask(() => args.find((a) => typeof a === 'function')?.());
+          }
+          return srv;
+        };
+        return srv;
+      },
+    });
+    await assert.rejects(() => ctrl.start(), /EADDRINUSE/u);
+    const info = await ctrl.start();
+    assert.equal(info.transport, 'loopback');
+
+    async function callCtrlWithBody(bodyChunks) {
+      const req = new EventEmitter();
+      req.method = 'POST';
+      req.url = '/control/focus';
+      req.headers = { 'x-coremail-control-token': 'secret-ctrl' };
+      req.destroy = () => {};
+      let status = 0;
+      const chunks = [];
+      let done;
+      const p = new Promise((r) => { done = r; });
+      const res = {
+        headersSent: false,
+        writeHead(c) { status = c; this.headersSent = true; },
+        end(b) { if (b) chunks.push(Buffer.from(b)); done(); },
+      };
+      activeListener(req, res);
+      queueMicrotask(() => {
+        for (const c of bodyChunks) req.emit('data', Buffer.from(c));
+        req.emit('end');
+      });
+      await p;
+      return { status, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
+    }
+
+    const badJson = await callCtrlWithBody(['{bad']);
+    assert.equal(badJson.status, 400);
+    assert.equal(badJson.body.code, 'INVALID_JSON');
+
+    const tooLarge = await callCtrlWithBody([Buffer.alloc(17 * 1024, 'a')]);
+    assert.equal(tooLarge.status, 413);
+    assert.equal(tooLarge.body.code, 'PAYLOAD_TOO_LARGE');
+
+    await ctrl.stop();
+    assert.equal(closedAll, true);
+
+    // [45] standaloneChromeInjectionScript updates fullscreen state on geometrychange
+    let geomHandler = null;
+    const props = new Map();
+    const sandbox = {
+      document: {
+        documentElement: {
+          dataset: {},
+          style: { setProperty: (k, v) => props.set(k, v) },
+        },
+      },
+      navigator: {
+        windowControlsOverlay: {
+          visible: true,
+          getTitlebarAreaRect: () => ({ x: 0, y: 0, width: 1120, right: 1120 }),
+          addEventListener: (evt, fn) => { if (evt === 'geometrychange') geomHandler = fn; },
+        },
+      },
+      window: { innerWidth: 1280 },
+    };
+    vm.runInNewContext(standaloneChromeInjectionScript({ platform: 'win32', fullscreen: false }), sandbox);
+    assert.equal(props.get('--desktop-caption-right-clearance'), '160px');
+    sandbox.window.__heluoWcoFullscreen = true;
+    geomHandler();
+    assert.equal(props.get('--desktop-caption-right-clearance'), '0px');
+
+    // [47] preflight() and spawnRuntime() guard missing backendEntry and spawnProcess
+    const missingDriver = createCoremailStandaloneDriver({ publicProfile: makePublicProfile() });
+    await assert.rejects(() => missingDriver.preflight(), (err) => err.code === 'COREMAIL_RUNTIME_MISSING');
+    assert.throws(
+      () => missingDriver.spawnRuntime({ handshake: { shellId: 'coremail-standalone', localApiToken: 'tok' } }),
+      (err) => err.code === 'COREMAIL_RUNTIME_MISSING',
+    );
+    const noSpawnDriver = createCoremailStandaloneDriver({
+      publicProfile: makePublicProfile(),
+      backendEntry: '/mock/backend.mjs',
+    });
+    assert.throws(
+      () => noSpawnDriver.spawnRuntime({ handshake: { shellId: 'coremail-standalone', localApiToken: 'tok' } }),
+      (err) => err.code === 'SPAWN_PROCESS_UNAVAILABLE',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
