@@ -448,6 +448,13 @@ test('requirement service: oversize local content is byte-capped with warning, n
   });
   // 截取提示经 warnings 透传（与超限主用例一致），不进入 prompt 正文
   assert.ok(edge.meta.warnings.some((w) => w.includes('已截取')), JSON.stringify(edge.meta.warnings));
+  // 精确断言截断字节数：32767 个 'a' 后紧跟首个中文字符，32 KiB 落在其字节中间，
+  // 正确实现须回退整个中文字符，实际截取 32767 字节。
+  // （仅查 prompt 正文无 U+FFFD 不足以证明：下层 16 KiB 注入截断会把约 32 KiB 处的替换字符挡在可见范围外。）
+  assert.ok(
+    edge.meta.warnings.some((w) => w.includes('32767 字节')),
+    `edge warnings 应含精确截取字节数 32767，实际：${JSON.stringify(edge.meta.warnings)}`,
+  );
   assert.equal(edge.prompt.includes('\uFFFD'), false, '截断边界不应残留替换字符');
 
   // 限内内容行为不变：无截取警告
