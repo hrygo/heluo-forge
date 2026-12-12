@@ -79,10 +79,63 @@ export function classifyTarget(target, { origin } = {}) {
   return url.origin === origin ? 'load' : 'external';
 }
 
-/** Only clipboard writes from a trusted main-frame document are eligible. */
-export function permissionAllowed(permission, details, isTrustedPage) {
-  return permission === 'clipboard-sanitized-write'
-    && details?.isMainFrame === true
-    && typeof details.requestingUrl === 'string'
-    && isTrustedPage?.(details.requestingUrl) === true;
+const COREMAIL_DOWNLOAD_PATTERNS = [
+  /^\/(?:api\/dsh-mail\/app\/)?api\/attachments\/[^/]+\/download$/u,
+  /^\/(?:api\/dsh-mail\/app\/)?api\/emails\/[^/]+\/attachments\/archive$/u,
+  /^\/(?:api\/dsh-mail\/app\/)?api\/files\/content$/u,
+];
+
+/**
+ * Only the 3 streaming Coremail download endpoints (direct or via the DSH
+ * `/api/dsh-mail/app/` proxy prefix) on the trusted origin are permitted.
+ */
+export function isAllowedCoremailDownload(target, { trustedOrigin } = {}) {
+  const url = parseWebTarget(target);
+  if (url === null) return false;
+  if (typeof trustedOrigin !== 'string' || trustedOrigin === '' || url.origin !== trustedOrigin) {
+    return false;
+  }
+  return COREMAIL_DOWNLOAD_PATTERNS.some((pattern) => pattern.test(url.pathname));
+}
+
+const SANDBOX_EMAIL_SCHEMES = new Set(['about:blank', 'about:srcdoc']);
+
+/**
+ * Subframe navigation guard: allows same-origin workspace frames and
+ * sandboxed email body documents (`about:blank`, `about:srcdoc`, `data:`, `blob:`)
+ * while blocking cross-origin or privileged frame hijacks.
+ */
+export function isAllowedSubframeNavigation(target, { origin } = {}) {
+  if (typeof target !== 'string' || target === '') return false;
+  if (SANDBOX_EMAIL_SCHEMES.has(target) || target.startsWith('data:') || target.startsWith('blob:')) {
+    return true;
+  }
+  const url = parseWebTarget(target);
+  if (url === null) return false;
+  return typeof origin === 'string' && origin !== '' && url.origin === origin;
+}
+
+function isDshWorkspaceFrame(requestingUrl, trustedOrigin) {
+  if (typeof requestingUrl !== 'string' || typeof trustedOrigin !== 'string' || trustedOrigin === '') return false;
+  const url = parseWebTarget(requestingUrl);
+  if (url === null || url.origin !== trustedOrigin) return false;
+  return url.pathname === '/api/dsh-mail/app' || url.pathname.startsWith('/api/dsh-mail/app/');
+}
+
+/**
+ * Only clipboard writes from a trusted main-frame document (or a verified
+ * same-origin `/api/dsh-mail/app/` fusion workspace frame) are eligible.
+ * Sandboxed email body frames (`about:blank`, `about:srcdoc`, `data:`, `blob:`)
+ * are unconditionally denied.
+ */
+export function permissionAllowed(permission, details, isTrustedPage, { trustedOrigin } = {}) {
+  if (permission !== 'clipboard-sanitized-write') return false;
+  if (typeof details?.requestingUrl !== 'string') return false;
+  if (details.isMainFrame === true) {
+    return isTrustedPage?.(details.requestingUrl) === true;
+  }
+  if (typeof trustedOrigin === 'string' && trustedOrigin !== '') {
+    return isDshWorkspaceFrame(details.requestingUrl, trustedOrigin);
+  }
+  return false;
 }

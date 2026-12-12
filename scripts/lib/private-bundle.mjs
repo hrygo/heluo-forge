@@ -19,7 +19,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { isConfigured, validateConfig } from '../../packages/forge-core-iam/src/config.mjs';
+import { isConfigured, validateConfig } from '../../packages/iam-core/src/config.mjs';
 import { validateGiteeConfig } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
@@ -52,7 +52,8 @@ export const GITEE_VALIDATOR_MODULES = Object.freeze(['runtime-config.mjs', 'ent
  * with these copies.
  */
 export const RELEASE_SUPPORT_FILES = Object.freeze([
-  ...IAM_VALIDATOR_MODULES.map((name) => `packages/forge-core-iam/src/${name}`),
+  // IAM 校验器实现在零 DSH 共享内核里；forge-core-iam 只保留再导出壳。
+  ...IAM_VALIDATOR_MODULES.map((name) => `packages/iam-core/src/${name}`),
   ...GITEE_VALIDATOR_MODULES.map((name) => `packages/forge-plugin-gitee/src/${name}`),
   'services/forge-desktop/enterprise-config.mjs',
 ]);
@@ -874,7 +875,7 @@ function assertValidatorMatches(entries, { toolRoot, packageName, modules, code,
 /** Bind the maker's IAM validation code to the runtime inside the public artifact. */
 export function assertIamValidatorMatches(entries, { toolRoot } = {}) {
   assertValidatorMatches(entries, {
-    toolRoot, packageName: 'forge-core-iam', modules: IAM_VALIDATOR_MODULES, code: 'IAM_VALIDATOR_MISMATCH', label: 'IAM runtime validator',
+    toolRoot, packageName: 'iam-core', modules: IAM_VALIDATOR_MODULES, code: 'IAM_VALIDATOR_MISMATCH', label: 'IAM runtime validator',
   });
 }
 
