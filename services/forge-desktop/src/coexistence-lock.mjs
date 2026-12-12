@@ -71,23 +71,10 @@ export function acquireCoexistenceLock({
   const lockPath = join(dataDir, INSTANCE_LOCK_FILENAME);
   const metaPath = join(dataDir, INSTANCE_METADATA_FILENAME);
 
-  const fd = openSync(lockPath, 'a+', 0o600);
-  const acquired = typeof tryLock === 'function' ? Boolean(tryLock(fd, lockPath)) : true;
-  if (!acquired) {
-    try {
-      closeSync(fd);
-    } catch {
-      // Ignore close errors.
-    }
-    return {
-      acquired: false,
-      lockPath,
-      metaPath,
-      existing: readCoexistenceMetadata(dataDir),
-      release() {},
-    };
+  if (typeof tryLock !== 'function') {
+    throw new TypeError('tryLock function is required');
   }
-
+  const fd = openSync(lockPath, 'a+', 0o600);
   const record = {
     schema_version: 2,
     holder: metadata.holder,
@@ -100,7 +87,23 @@ export function acquireCoexistenceLock({
     controlSocketPath: metadata.controlSocketPath ?? null,
     controlToken: metadata.controlToken ?? null,
   };
-  writeMetadataAtomic(metaPath, record);
+  try {
+    const acquired = Boolean(tryLock(fd, lockPath));
+    if (!acquired) {
+      try { closeSync(fd); } catch {}
+      return {
+        acquired: false,
+        lockPath,
+        metaPath,
+        existing: readCoexistenceMetadata(dataDir),
+        release() {},
+      };
+    }
+    writeMetadataAtomic(metaPath, record);
+  } catch (error) {
+    try { closeSync(fd); } catch {}
+    throw error;
+  }
 
   let released = false;
   return {
@@ -182,7 +185,12 @@ export function createControlServer({
       return;
     }
 
-    await readJsonBody(req).catch(() => ({}));
+    try {
+      await readJsonBody(req);
+    } catch (err) {
+      sendJson(res, err?.status ?? 400, { ok: false, code: err?.code ?? 'INVALID_JSON' });
+      return;
+    }
 
     if (req.url === '/control/focus') {
       await onFocus();
@@ -210,7 +218,7 @@ export function createControlServer({
 
   async function start() {
     if (server !== null) return getConnectionInfo();
-    server = createServerFn((req, res) => {
+    const candidateServer = createServerFn((req, res) => {
       void handleRequest(req, res).catch(() => {
         if (!res.headersSent) {
           sendJson(res, 500, { ok: false, code: 'INTERNAL_ERROR' });
@@ -226,9 +234,9 @@ export function createControlServer({
         // Ignore missing stale socket.
       }
       await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(socketPath, () => {
-          server.removeListener('error', reject);
+        candidateServer.once('error', reject);
+        candidateServer.listen(socketPath, () => {
+          candidateServer.removeListener('error', reject);
           resolve();
         });
       });
@@ -237,6 +245,7 @@ export function createControlServer({
       } catch {
         // Ignore.
       }
+      server = candidateServer;
       boundTransport = 'uds';
       boundAddress = socketPath;
       return getConnectionInfo();
@@ -245,26 +254,28 @@ export function createControlServer({
     if (transport === 'pipe' && pipeName) {
       const fullPipe = pipeName.startsWith('\\\\.\\pipe\\') ? pipeName : `\\\\.\\pipe\\${pipeName}`;
       await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(fullPipe, () => {
-          server.removeListener('error', reject);
+        candidateServer.once('error', reject);
+        candidateServer.listen(fullPipe, () => {
+          candidateServer.removeListener('error', reject);
           resolve();
         });
       });
+      server = candidateServer;
       boundTransport = 'pipe';
       boundAddress = fullPipe;
       return getConnectionInfo();
     }
 
     await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', () => {
-        server.removeListener('error', reject);
+      candidateServer.once('error', reject);
+      candidateServer.listen(0, '127.0.0.1', () => {
+        candidateServer.removeListener('error', reject);
         resolve();
       });
     });
+    server = candidateServer;
     boundTransport = 'loopback';
-    boundAddress = server.address();
+    boundAddress = candidateServer.address();
     return getConnectionInfo();
   }
 
@@ -280,7 +291,9 @@ export function createControlServer({
     if (server === null) return;
     const current = server;
     server = null;
-    await new Promise((resolve) => current.close(() => resolve()));
+    const closed = new Promise((resolve) => current.close(() => resolve()));
+    current.closeAllConnections?.();
+    await closed;
     if (boundTransport === 'uds' && typeof boundAddress === 'string') {
       try {
         unlinkSync(boundAddress);
