@@ -10,9 +10,8 @@
  * writes only the `runtime` group of the state.
  */
 
-import { isCoremailRuntimeReady } from '../coremail-runtime.mjs';
-import { coremailIntegrityRecord, coremailPreparationRecord, coremailRuntimeRecord, portConflictRecord } from '../diagnostic.mjs';
-import { discardRestoredDeliverySecret, identifyEmployeePackage, verifyCoremailPayload } from '../first-run.mjs';
+import { portConflictRecord } from '../diagnostic.mjs';
+import { identifyEmployeePackage } from '../first-run.mjs';
 import { classifyTarget } from '../navigation.mjs';
 import { titleBarOverlayOptions } from '../window-chrome.mjs';
 
@@ -40,10 +39,15 @@ const WORKSPACE_CONNECTION_FAILURES = new Set([
 ]);
 
 export function createWorkspaceController({ electron, options, context, log, now, record, environment, verifiedAssets, timing, bridge }) {
-  const { platform, assetsCandidates, markerPath, profile, embeddedCommand, verifyWorkspace, createRuntime, spawnProfile } = options;
-  const port = typeof options.port === 'string' && options.port !== '' ? options.port : null;
-  const runtimePidStore = options.runtimePidStore ?? null;
-  const orphanReclaim = options.orphanReclaim ?? null;
+  const { platform, assetsCandidates, driver } = options;
+  const verifyWorkspace = driver?.verifyWorkspace;
+  const createRuntime = driver?.createRuntime ?? options.createRuntime;
+  const runtimeOptions = driver?.runtimeOptions ?? options.runtimeOptions;
+  const profile = driver?.profile;
+  const embeddedCommand = driver?.embeddedCommand;
+  const port = typeof driver?.port === 'string' && driver.port !== '' ? driver.port : null;
+  const runtimePidStore = driver?.runtimePidStore ?? null;
+  const orphanReclaim = driver?.orphanReclaim ?? null;
 
   /**
    * The read-only check of the installed profile, once for the workspace start at
@@ -261,35 +265,10 @@ export function createWorkspaceController({ electron, options, context, log, now
    * wait for it.
    */
   function startCoremailTask(directory) {
-    if (!directory || context.lifecycle.quitting || context.workspace.coremailTask !== null || typeof options.preflightCoremail !== 'function') return;
+    if (!directory || context.lifecycle.quitting || context.workspace.coremailTask !== null || !driver?.canRunCoremailTask?.()) return;
     const controller = new AbortController();
     const { signal } = controller;
-    let failedStageRecord = coremailIntegrityRecord;
-    const running = Promise.resolve().then(async () => {
-      if (signal.aborted) return;
-      const verify = options.verifyCoremailPayload ?? verifyCoremailPayload;
-      const integrity = await verify(directory, { signal });
-      if (signal.aborted || integrity === null || integrity?.status === 'absent') return;
-      record(coremailIntegrityRecord(integrity));
-      if (integrity?.status !== 'passed') return;
-
-      failedStageRecord = coremailRuntimeRecord;
-      const runtime = await options.preflightCoremail({ signal });
-      if (signal.aborted || runtime === null) return;
-      record(coremailRuntimeRecord(runtime));
-      if (profile !== 'heluo-desktop' || !isCoremailRuntimeReady(runtime) || typeof options.prepareCoremail !== 'function') return;
-
-      failedStageRecord = coremailPreparationRecord;
-      const preparation = await options.prepareCoremail(directory, { signal });
-      if (!signal.aborted) record(coremailPreparationRecord(preparation));
-    }).catch(() => {
-      if (signal.aborted) return;
-      try {
-        record(failedStageRecord());
-      } catch {
-        // A diagnostic failure must also leave the task settled for shutdown.
-      }
-    });
+    const running = Promise.resolve().then(() => driver.runCoremailTask(directory, { signal, record }));
     context.workspace.coremailTask = { controller, running };
   }
 
@@ -333,11 +312,19 @@ export function createWorkspaceController({ electron, options, context, log, now
     }
 
     context.workspace.runtimeStopAttempted = null;
+    if (typeof driver?.reconcileConcurrency === 'function') {
+      const concurrencyController = new AbortController();
+      const verdict = await driver.reconcileConcurrency(concurrencyController.signal);
+      if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
+      if (verdict?.status === 'cancelled' || verdict?.status === 'blocked') {
+        return { started: false, code: verdict.code ?? 'CONCURRENCY_BLOCKED' };
+      }
+    }
     await reclaimLeaseOrphan();
     if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
     const runtimeStart = performance.now();
     context.workspace.runtime = createRuntime({
-      ...options.runtimeOptions,
+      ...runtimeOptions,
       beforeStart: async (signal) => {
         // The runtime's stop still ends the check, as it did when the runtime ran the check itself.
         const abort = () => check?.controller.abort();
@@ -352,23 +339,25 @@ export function createWorkspaceController({ electron, options, context, log, now
         if (outcome !== undefined && !outcome.ok) throw outcome.error;
         signal.throwIfAborted();
         const verified = outcome?.value;
-        const discarded = await discardRestoredDeliverySecret({
-          candidates: assetsCandidates, markerPath, profile, profileDir: environment.resolvedProfileDir(),
-          credentialStoreUsesDefaults: verified?.credentialStoreUsesDefaults, scriptExec: options.scriptExec, signal,
-          // Reuse the boot's verification instead of hashing the package again.
-          locateAssets: ({ candidates, deferCoremail }) => verifiedAssets.verify({ candidates, deferCoremail }),
-        });
-        if (discarded === false) record('覆盖安装的 IAM 交付文件已保留。请管理员核查当前凭据及交付绑定。');
+        if (typeof driver?.discardRestoredDeliverySecret === 'function') {
+          const discarded = await driver.discardRestoredDeliverySecret({
+            verified,
+            profileDir: environment.resolvedProfileDir(),
+            verifiedAssets,
+            signal,
+          });
+          if (discarded === false) record('覆盖安装的 IAM 交付文件已保留。请管理员核查当前凭据及交付绑定。');
+        }
         return verified;
       },
       spawn: (foundation) => {
-        const handle = spawnProfile(foundation);
+        const handle = driver.spawnRuntime({ foundation });
         writeRuntimeLease(handle);
         return handle;
       },
       // What the runtime saw, in the order it saw it; the launch address is not among it.
       onEvent: (event) => {
-        options.runtimeOptions?.onEvent?.(event);
+        runtimeOptions?.onEvent?.(event);
         const { type, ...detail } = event;
         log.info(`runtime.${type}`, detail);
         if (type === 'exit') runtimePidStore?.clear?.();
@@ -429,9 +418,9 @@ export function createWorkspaceController({ electron, options, context, log, now
     try {
       const runtimePhase = context.workspace.runtime?.snapshot?.()?.phase ?? null;
       let alive = runtimePhase === 'ready';
-      if (alive && typeof options.probeLocalService === 'function') {
+      if (alive && typeof driver?.probeHealth === 'function') {
         try {
-          alive = Boolean(await options.probeLocalService());
+          alive = Boolean(await driver.probeHealth());
         } catch {
           alive = false;
         }
