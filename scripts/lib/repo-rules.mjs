@@ -4,13 +4,10 @@ import { join, relative, resolve, dirname, sep } from 'node:path';
 
 import { checkBundleClosure } from './bundle-rules.mjs';
 import {
-  CI_SECRET_KEYS,
-  CI_VARIABLE_KEYS,
+  RELEASE_CONFIG_SECRET,
   RELEASE_TOKEN_SECRET,
-  isReleaseSecret,
   runtimeReadsOfReleaseKeys,
 } from './release-config.mjs';
-import { workflowProblems } from './release-workflow.mjs';
 import { HOST_PATH, SECRETS } from './sensitive-patterns.mjs';
 
 const REQUIRED = [
@@ -258,6 +255,24 @@ function stepKeys(lines, index) {
   return keys;
 }
 
+/** The lines of the step that owns `index`, from its opening list item, script text included. */
+function stepLines(lines, index) {
+  let open = index;
+  for (let cursor = index; cursor >= 0; cursor -= 1) {
+    if (/^\s*-\s/u.test(lines[cursor])) {
+      open = cursor;
+      break;
+    }
+  }
+  const base = indentOf(lines[open]);
+  const text = [];
+  for (let cursor = open; cursor < lines.length; cursor += 1) {
+    if (cursor > open && lines[cursor].trim() !== '' && indentOf(lines[cursor]) <= base) break;
+    text.push(lines[cursor]);
+  }
+  return text;
+}
+
 /** Keys enclosing the line at `index`, nearest first, each the last line above that is indented less. */
 function ancestorsOf(lines, index) {
   const keys = [];
@@ -308,16 +323,20 @@ export function checkReleaseBundleWorkflow(lines) {
     }
   }
 
-  // Configuration reaches a step as an environment variable under `env:`, in
-  // the configuration list, and nothing more: an expression expanded anywhere
-  // else lands in the script text, the command line or the logs.
-  const mappedSecrets = new Set();
-  const referencedVariables = new Set();
+  // The configuration reaches the workflow as one Secret, the release configuration
+  // document: mapped under `env:` by the step that stages it, and nowhere else. Expanded
+  // anywhere else it lands in the script text, the command line or the logs. No variable
+  // carries configuration: a variable is plain text, in the settings and in the log.
+  const stageCommand = `scripts/env-contract.mjs stage`;
+  const buildCommand = 'scripts/build-employee-package.mjs';
+  let staged = 0;
   for (const [index, line] of lines.entries()) {
     // A comment is documentation: it may quote a mapping or an expression without
     // mapping or reading anything.
     if (isComment(line)) continue;
-    for (const match of line.matchAll(VARIABLE_REFERENCE)) referencedVariables.add(match[1]);
+    for (const match of line.matchAll(VARIABLE_REFERENCE)) {
+      problems.push(`${label} line ${index + 1} reads the variable ${match[1]}; configuration comes from the ${RELEASE_CONFIG_SECRET} Secret alone`);
+    }
     const names = [...line.matchAll(SECRET_REFERENCE)];
     if (names.length === 0) continue;
     const mapping = SECRET_MAPPING.exec(line);
@@ -326,33 +345,44 @@ export function checkReleaseBundleWorkflow(lines) {
       continue;
     }
     const [, name, secret] = mapping;
-    if (!isReleaseSecret(secret)) {
-      problems.push(`${label} line ${index + 1} references a secret outside the configuration list`);
-      continue;
-    }
-    // An entry carries its key's own name: the build reads the key, not an alias.
     // The runner token is the one secret admitted under the name its tools read.
-    if (secret !== RELEASE_TOKEN_SECRET && name !== secret) {
-      problems.push(`${label} line ${index + 1} maps ${secret} as ${name}; an entry carries its key's own name`);
+    if (secret === RELEASE_TOKEN_SECRET) continue;
+    if (secret !== RELEASE_CONFIG_SECRET) {
+      problems.push(`${label} line ${index + 1} maps ${secret}; the only configuration secret is ${RELEASE_CONFIG_SECRET}`);
       continue;
     }
-    mappedSecrets.add(secret);
+    if (name !== secret) {
+      problems.push(`${label} line ${index + 1} maps ${secret} as ${name}; an entry carries the key's own name`);
+      continue;
+    }
+    staged += 1;
     const ancestors = ancestorsOf(lines, index);
     if (ancestors[0] !== 'env' || ancestors.includes('run') || ancestors.includes('with')) {
-      problems.push(`${label} line ${index + 1} must map secrets through an env: block`);
+      problems.push(`${label} line ${index + 1} must map the secret through an env: block`);
+    }
+    // The document is read by the staging step alone; the build gets the file it wrote.
+    const step = stepLines(lines, index).filter((text) => !isComment(text)).join('\n');
+    if (!step.includes(stageCommand)) {
+      problems.push(`${label} line ${index + 1}: the step that maps ${RELEASE_CONFIG_SECRET} must run ${stageCommand}`);
+    }
+    if (step.includes(buildCommand)) {
+      problems.push(`${label} line ${index + 1}: the build must not run in the step that maps ${RELEASE_CONFIG_SECRET}`);
     }
   }
-  // The mapped set and the declared set are one set. A declared key without a
-  // mapping cannot reach the build: the environment is the only entry. A mapping
-  // without a declaration has no documented landing place (refused above).
-  for (const name of CI_SECRET_KEYS) {
-    if (!mappedSecrets.has(name)) problems.push(`${label} does not map the declared configuration secret ${name}`);
-  }
-  for (const name of referencedVariables) {
-    if (!CI_VARIABLE_KEYS.includes(name)) problems.push(`${label} references a variable outside the configuration list: ${name}`);
-  }
-  for (const name of CI_VARIABLE_KEYS) {
-    if (!referencedVariables.has(name)) problems.push(`${label} does not read the declared configuration variable ${name}`);
+  if (staged !== 1) problems.push(`${label} must map the ${RELEASE_CONFIG_SECRET} Secret exactly once`);
+  // The build reads the staged document and maps no key of its own: an environment or a
+  // file of its own would be a second entry beside the one Secret.
+  const build = lines.findIndex((line) => !isComment(line) && line.includes(buildCommand));
+  if (build === -1) {
+    problems.push(`${label} does not run ${buildCommand}`);
+  } else {
+    const flags = lines.slice(build, build + 8).filter((text) => /^\s*-{1,2}[A-Za-z]/u.test(text));
+    if (flags.some((text) => /^\s*--config(?:-from-env)?(?:\s|$)/u.test(text))) {
+      problems.push(`${label} line ${build + 1}: the build must read the staged document with --config-json, not the environment or a file of its own`);
+    }
+    if (!flags.some((text) => /^\s*--config-json\s/u.test(text))) {
+      problems.push(`${label} line ${build + 1}: the build must read the staged document with --config-json`);
+    }
   }
   return problems;
 }
@@ -467,8 +497,6 @@ export function checkRepo(root) {
     }
     if (name === RELEASE_BUNDLE_WORKFLOW) {
       errors.push(...checkReleaseBundleWorkflow(text.replace(/\r$/gm, '').split('\n')));
-      // The mapping blocks are generated from the declaration and must equal what it renders.
-      errors.push(...workflowProblems(text).map((problem) => `repo: ${problem}`));
     } else {
       if (!/^permissions:\s*$/m.test(text) || !/^\s+contents:\s*read\s*$/m.test(text)) {
         errors.push(`repo: ${name} must declare permissions with contents: read`);

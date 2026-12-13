@@ -18,8 +18,9 @@ import {
   buildEmployeePackage,
   EMPLOYEE_MANIFEST_FILE,
   employeeVersionOf,
-  readDesktopExtensionsConfig,
+  judgeReleaseConfiguration,
   parseArguments,
+  readReleaseConfiguration,
   resolveEmployeeConfig,
   xiaoyuanDeclarationProblems,
 } from '../scripts/build-employee-package.mjs';
@@ -30,15 +31,18 @@ import { basename, join } from 'node:path';
 import { buildConfig, GITEE_ENV_MAP, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, resolveBundleConfig, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
 import {
   DECLARED_RELEASE_KEYS,
+  DESKTOP_EXTENSION_REGISTRY,
   desktopPresentationConfigFromEnv,
   desktopUpdateConfigFromEnv,
   GITEE_DECLARATIONS as GITEE_PRIVATE_CONFIG,
   IAM_DECLARATIONS as IAM_PRIVATE_CONFIG,
-  isReleaseSecret,
   networkZonesConfigFromEnv,
   NETWORK_ZONE_CONFIG_KEYS,
   RELEASE_CONFIG_KEYS,
+  RELEASE_DOCUMENT_KEYS,
+  releaseConfigFromJsonText,
 } from '../scripts/lib/release-config.mjs';
+import { desktopExtensionZonesKey } from '../services/forge-desktop/enterprise-config.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
@@ -54,15 +58,15 @@ const enterpriseConfigOf = (output) => {
   return parsed.value;
 };
 
-/** Put a unified configuration file into a package copy and give it its line in `SHA256SUMS`. */
-function setEnterpriseConfig(directory, file) {
-  const text = typeof file === 'string' ? file : `${JSON.stringify(file, null, 2)}\n`;
-  writeFileSync(join(directory, ENTERPRISE_CONFIG_FILE), text);
-  const sums = join(directory, 'SHA256SUMS');
-  const lines = readFileSync(sums, 'utf8').trimEnd().split('\n').filter((entry) => entry.slice(66) !== ENTERPRISE_CONFIG_FILE);
-  lines.push(`${sha256Of(Buffer.from(text))}  ${ENTERPRISE_CONFIG_FILE}`);
-  writeFileSync(sums, `${lines.join('\n')}\n`);
+/** The release configuration document as the staging step hands it to the build: a mode-600 file. */
+function writeDocument(t, values, { text } = {}) {
+  const file = join(temp(t, 'forge-employee-document-'), 'release-config.json');
+  writeFileSync(file, text ?? `${JSON.stringify(values, null, 2)}\n`, { mode: 0o600 });
+  return file;
 }
+
+/** The document an administrator saves for these values: the keys it can carry, and no other. */
+const documentOf = (values) => Object.fromEntries(Object.entries(values).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key)));
 
 /**
  * Every IAM value of the fixture, the client secret included. Each is unlike anything a
@@ -113,97 +117,81 @@ test('optional desktop extensions are staged on demand and declare their network
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-private-extensions-');
   copyPluginSources(root);
-  const source = buildEmployeePackage({
-    repoRoot: root, tag: 'v1.2.3', output: join(out, 'employee'), env: VALUES,
-    buildPublicReleaseImpl: fakePublicBuilder({ commit }),
-    buildCliLaunchersImpl: fakeCliLaunchers,
+  const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers };
+  const build = (name, configuration) => buildEmployeePackage({
+    repoRoot: root, tag: 'v1.2.3', output: join(out, name), env: { ...VALUES, ...configuration }, ...builds,
   });
-  assert.deepEqual(source.packages.map(({ role }) => role), ['enterprise'], 'no Xiaoyuan plugin when no Xiaoyuan key is set');
-  const sourceInspection = inspectEmployeePackage(source.output);
-  assert.equal(sourceInspection.ok, true);
-  assert.equal(enterpriseConfigOf(source.output).config.xiaoyuan, undefined);
+  /** What a desktop job does with a built package: it stages what the package declares, and nothing else. */
+  const stage = (source, name) => {
+    const content = join(out, name);
+    cpSync(source.output, content, { recursive: true });
+    addDesktopExtensions({
+      root, content, staging: join(out, `${name}-staging`), manifest: inspectEmployeePackage(source.output).manifest, withDesktopExtensions: true,
+    });
+    const inspection = inspectEmployeePackage(content);
+    assert.equal(inspection.ok, true, inspection.problems?.join('，'));
+    return inspection;
+  };
+  const roles = (inspection) => inspection.manifest.packages.map(({ role }) => role);
+  const dev = 'http://devops.corp.example';
+  const office = 'http://devopsbg.corp.example';
+  const rules = { HELUO_NETWORK_ZONE_DEV_DOP: dev, HELUO_NETWORK_ZONE_OFFICE_DOP: office };
+  const expertsZones = desktopExtensionZonesKey('experts');
+  const skillsZones = desktopExtensionZonesKey('skills-manager');
 
-  const extensionsOnly = join(out, 'extensions-only');
-  cpSync(source.output, extensionsOnly, { recursive: true });
-  addDesktopExtensions({
-    root, content: extensionsOnly, staging: join(out, 'standard-extensions'),
-    manifest: sourceInspection.manifest, withDesktopExtensions: true,
-  });
-  const standard = inspectEmployeePackage(extensionsOnly);
-  assert.equal(standard.ok, true, standard.problems?.join('，'));
-  assert.deepEqual(standard.manifest.packages.map(({ role }) => role), ['enterprise', 'skills-manager']);
+  // No extension key in the configuration: the package declares none, and a desktop job stages none.
+  const none = build('none', {});
+  assert.deepEqual(enterpriseConfigOf(none.output).install, {});
+  assert.equal(none.configKeys.includes('desktopExtensions'), false);
+  assert.deepEqual(none.packages.map(({ role }) => role), ['enterprise'], 'no Xiaoyuan plugin when no Xiaoyuan key is set');
+  assert.equal(enterpriseConfigOf(none.output).config.xiaoyuan, undefined);
+  assert.deepEqual(roles(stage(none, 'none-staged')), ['enterprise']);
 
-  const toggledConfig = join(out, 'desktop-extensions-enabled.json');
-  writeFileSync(toggledConfig, JSON.stringify({
-    schema: 'heluo-desktop-extensions/1',
-    extensions: [
-      { role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', enabled: true },
-      { role: 'experts', package: '@heluo/forge-plugin-experts', enabled: true },
-    ],
-  }));
-  const toggled = join(out, 'extensions-toggled');
-  cpSync(source.output, toggled, { recursive: true });
-  addDesktopExtensions({
-    root, content: toggled, staging: join(out, 'toggled-extensions'),
-    manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: toggledConfig,
-  });
-  const toggledInspection = inspectEmployeePackage(toggled);
-  assert.equal(toggledInspection.ok, true, toggledInspection.problems?.join('，'));
-  assert.deepEqual(toggledInspection.manifest.packages.map(({ role }) => role), ['enterprise', 'skills-manager', 'experts']);
-
-  const badConfig = join(out, 'desktop-extensions-bad.json');
-  writeFileSync(badConfig, JSON.stringify({ schema: 'wrong/1', extensions: [] }));
-  assert.throws(() => readDesktopExtensionsConfig(root, badConfig), { code: 'DESKTOP_CONFIG_INVALID' });
-
-  // 适用区域声明（issue #776）：声明写入清单条目；声明了区域而包内没有判定规则时构建失败。
-  for (const [label, zones] of [['office-string', 'office'], ['empty', []], ['unknown-value', ['lab']], ['duplicate', ['dev', 'dev']]]) {
-    const badZones = join(out, `desktop-extensions-bad-zones-${label}.json`);
-    writeFileSync(badZones, JSON.stringify({
-      schema: 'heluo-desktop-extensions/1',
-      extensions: [{ role: 'experts', package: '@heluo/forge-plugin-experts', enabled: true, networkZones: zones }],
-    }));
-    assert.throws(() => readDesktopExtensionsConfig(root, badZones), { code: 'DESKTOP_CONFIG_INVALID' }, label);
+  // Which extensions ship is the enterprise's choice in the configuration. The build writes it
+  // into the package, in the order of the list, and the desktop job follows the package.
+  assert.deepEqual(DESKTOP_EXTENSION_REGISTRY.map(({ role }) => role), ['skills-manager', 'experts']);
+  const standard = build('standard', { HELUO_DESKTOP_EXTENSIONS: 'skills-manager' });
+  assert.deepEqual(enterpriseConfigOf(standard.output).install, { desktopExtensions: [{ role: 'skills-manager' }] });
+  assert.ok(standard.configKeys.includes('desktopExtensions'));
+  assert.deepEqual(roles(stage(standard, 'standard-staged')), ['enterprise', 'skills-manager']);
+  const toggled = build('toggled', { HELUO_DESKTOP_EXTENSIONS: 'experts, skills-manager' });
+  assert.deepEqual(enterpriseConfigOf(toggled.output).install, { desktopExtensions: [{ role: 'experts' }, { role: 'skills-manager' }] });
+  const toggledInspection = stage(toggled, 'toggled-staged');
+  assert.deepEqual(roles(toggledInspection), ['enterprise', 'experts', 'skills-manager']);
+  for (const entry of toggledInspection.manifest.packages.slice(1)) {
+    assert.equal(Object.hasOwn(entry, 'networkZones'), false, '未声明的条目不带区域字段');
   }
 
-  const zonedConfig = join(out, 'desktop-extensions-zoned.json');
-  writeFileSync(zonedConfig, JSON.stringify({
-    schema: 'heluo-desktop-extensions/1',
-    extensions: [
-      { role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', enabled: true },
-      { role: 'experts', package: '@heluo/forge-plugin-experts', enabled: true, networkZones: ['office'] },
-    ],
-  }));
-  const noRules = join(out, 'extensions-zoned-no-rules');
-  cpSync(source.output, noRules, { recursive: true });
-  assert.throws(() => addDesktopExtensions({
-    root, content: noRules, staging: join(out, 'zoned-staging-no-rules'),
-    manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: zonedConfig,
-  }), { code: 'DESKTOP_CONFIG_INVALID' }, '声明了区域而包内没有判定规则时构建失败');
-
-  const zoned = join(out, 'extensions-zoned');
-  cpSync(source.output, zoned, { recursive: true });
-  // The rules travel in the unified configuration file; the copy the build made carries none.
-  setEnterpriseConfig(zoned, {
-    ...JSON.parse(readFileSync(join(zoned, ENTERPRISE_CONFIG_FILE), 'utf8')),
-    install: { networkZones: { dev: 'http://devops.corp.example', office: 'http://devopsbg.corp.example' } },
+  // 适用区域声明（issue #776）：区域由文档自己的键给出，随包声明，清单条目带区域。
+  const zoned = build('zoned', { HELUO_DESKTOP_EXTENSIONS: 'experts, skills-manager', [expertsZones]: 'office', ...rules });
+  assert.deepEqual(enterpriseConfigOf(zoned.output).install, {
+    networkZones: { dev, office },
+    desktopExtensions: [{ role: 'experts', networkZones: ['office'] }, { role: 'skills-manager' }],
   });
-  addDesktopExtensions({
-    root, content: zoned, staging: join(out, 'zoned-staging'),
-    manifest: sourceInspection.manifest, withDesktopExtensions: true, desktopExtensionsConfig: zonedConfig,
-  });
-  const zonedInspection = inspectEmployeePackage(zoned);
-  assert.equal(zonedInspection.ok, true, zonedInspection.problems?.join('，'));
+  const zonedInspection = stage(zoned, 'zoned-staged');
   assert.deepEqual(zonedInspection.manifest.packages.find(({ role }) => role === 'experts')?.networkZones, ['office']);
   assert.equal(Object.hasOwn(zonedInspection.manifest.packages.find(({ role }) => role === 'skills-manager'), 'networkZones'), false, '未声明的条目不带区域字段');
 
-  // Xiaoyuan is never one of the optional extensions: the employee package carries it or not.
-  const withXiaoyuan = join(out, 'extensions-xiaoyuan');
-  cpSync(source.output, withXiaoyuan, { recursive: true });
-  addDesktopExtensions({
-    root, content: withXiaoyuan, staging: join(out, 'xiaoyuan-staging'),
-    manifest: sourceInspection.manifest, withDesktopExtensions: true,
-  });
-  assert.deepEqual(inspectEmployeePackage(withXiaoyuan).manifest.packages.map(({ role }) => role), ['enterprise', 'skills-manager']);
+  // A bad switch is refused by name, before anything is built.
+  const calls = [];
+  for (const [configuration, code, pattern] of [
+    [{ HELUO_DESKTOP_EXTENSIONS: 'skills-manager, tools' }, 'CONFIG_INVALID', /HELUO_DESKTOP_EXTENSIONS lists tools, which is not a registered desktop extension/u],
+    [{ HELUO_DESKTOP_EXTENSIONS: 'experts,experts' }, 'CONFIG_INVALID', /HELUO_DESKTOP_EXTENSIONS lists experts twice/u],
+    // A zone key counts only for an extension the list names.
+    [{ HELUO_DESKTOP_EXTENSIONS: 'skills-manager', [expertsZones]: 'office' }, 'CONFIG_INVALID', /HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES is set, but HELUO_DESKTOP_EXTENSIONS does not list experts/u],
+    [{ HELUO_DESKTOP_EXTENSIONS: 'skills-manager', [skillsZones]: 'dev, intranet' }, 'CONFIG_INVALID', /HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES must list dev, office or both/u],
+    // 区域要靠包内的判定规则才能确定：没有判定入口时出包即拒绝，不留到桌面作业才发现。
+    [{ HELUO_DESKTOP_EXTENSIONS: 'experts', [expertsZones]: 'office' }, 'DESKTOP_CONFIG_INVALID', /HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES limits experts to networks, but the configuration gives no network zone entries/u],
+    // Xiaoyuan is not one of the optional extensions: the employee package carries it or not.
+    [{ HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan' }, 'CONFIG_INVALID', /HELUO_DESKTOP_EXTENSIONS lists xiaoyuan, which is not a registered desktop extension/u],
+  ]) {
+    assert.throws(() => buildEmployeePackage({
+      repoRoot: root, tag: 'v1.2.3', output: join(out, 'refused'), env: { ...VALUES, ...configuration },
+      buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
+    }), (error) => error.code === code && pattern.test(error.message), pattern.source);
+  }
+  assert.equal(calls.length, 0, 'refused before the first build');
+  assert.equal(existsSync(join(out, 'refused')), false);
 });
 
 test('the employee package carries Xiaoyuan when it is configured: connection in the unified file, tokens in the secrets manifest, the row only on', (t) => {
@@ -383,6 +371,7 @@ test('arguments demand a tag, an output and exactly one configuration source', (
   const base = ['--tag', TAG, '--output', 'out'];
   assert.equal(parseArguments([...base, '--config', 'enterprise.env']).config, 'enterprise.env');
   assert.equal(parseArguments([...base, '--config-from-env']).configFromEnv, true);
+  assert.equal(parseArguments([...base, '--config-json', 'release-config.json']).configJson, 'release-config.json');
   assert.deepEqual(parseArguments([...base, '--config', 'e.env', '--previous-issuer', 'https://old', '--previous-issuer', 'https://older']).previousIssuers, [
     'https://old',
     'https://older',
@@ -391,6 +380,8 @@ test('arguments demand a tag, an output and exactly one configuration source', (
   expectCode(() => parseArguments(['--tag', TAG]), 'BAD_ARGUMENT', /--output is required/);
   expectCode(() => parseArguments(base), 'BAD_ARGUMENT', /exactly one of --config/);
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--config-from-env']), 'BAD_ARGUMENT', /exactly one of --config/);
+  expectCode(() => parseArguments([...base, '--config', 'e.env', '--config-json', 'c.json']), 'BAD_ARGUMENT', /exactly one of --config/);
+  expectCode(() => parseArguments([...base, '--config-from-env', '--config-json', 'c.json']), 'BAD_ARGUMENT', /exactly one of --config/);
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--config-stdin']), 'BAD_ARGUMENT', /unknown argument --config-stdin/);
   assert.equal(parseArguments([...base, '--config', 'e.env']).privateBuild, 1);
   assert.equal(parseArguments([...base, '--config', 'e.env', '--corp', '3']).privateBuild, 3);
@@ -415,7 +406,7 @@ test('the configuration list is part of the maker schema, in both directions', (
     [],
   );
   // The Gitee keys are the maker's too, but no row in the employee package could carry them.
-  assert.deepEqual(Object.keys(GITEE_ENV_MAP).filter((key) => isReleaseSecret(key)), []);
+  assert.deepEqual(Object.keys(GITEE_ENV_MAP).filter((key) => RELEASE_DOCUMENT_KEYS.includes(key)), []);
 });
 
 // One valid value for every IAM and Gitee key. Explicit-endpoint mode is the only form
@@ -461,6 +452,11 @@ test('every configuration key reaches its field, from the environment and from a
   const discovery = resolveEmployeeConfig({ env: VALUES });
   // The same lines in a mode-600 file give the same configuration.
   assert.deepEqual(resolveEmployeeConfig({ configPath: writeEnvFile(t, EVERY_KEY) }), explicit);
+  // So do the same keys in a release configuration document, which also states the build's license.
+  assert.deepEqual(
+    readReleaseConfiguration({ document: releaseConfigFromJsonText(JSON.stringify({ ...documentOf(EVERY_KEY), HELUO_PUBLIC_LICENSE: 'UNLICENSED' })) }).config,
+    explicit,
+  );
 
   for (const key of RELEASE_CONFIG_KEYS) {
     const entry = DECLARED[key];
@@ -606,7 +602,7 @@ test('an issuer alone cannot complete a login; the explicit endpoints make it on
 test('a key no declaration knows is refused from the environment, as it always was from a file', (t) => {
   for (const key of ['HELUO_IAM_DISCOVERY_UR', 'HELUO_GITEE_HOSTNAME', 'HELUO_DESKTOP_UPDATE_URLS', 'HELUO_NOTHING']) {
     expectCode(() => resolveEmployeeConfig({ env: { ...VALUES, [key]: 'x' } }), 'CONFIG_UNKNOWN_KEY', new RegExp(`unknown configuration key in the environment: ${key}`));
-    assert.equal(isReleaseSecret(key), false);
+    assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), false);
   }
   // A runtime variable is not a release key: the FORGE_ prefix belongs to the terminal.
   assert.equal(resolveEmployeeConfig({ env: { ...VALUES, HELUO_FORGE_STORE_DIRECTORY: '/unused' } }).iam.clientId, VALUES.HELUO_IAM_CLIENT_ID);
@@ -1263,7 +1259,7 @@ test('sign-in 平台名默认缺省，值受长度与控制字符约束，并作
   assert.deepEqual(desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: ' 集团统一认证 ' }), { iamDisplayName: '集团统一认证' });
   assert.throws(() => desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: '一'.repeat(41) }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(() => desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: 'a\u0007b' }), (e) => e.code === 'CONFIG_INVALID');
-  assert.equal(isReleaseSecret('HELUO_IAM_DISPLAY_NAME'), true);
+  assert.equal(RELEASE_DOCUMENT_KEYS.includes('HELUO_IAM_DISPLAY_NAME'), true);
 });
 
 test('平台名写进员工包的统一配置文件，并且不改动 IAM 插件配置', (t) => {
@@ -1309,7 +1305,7 @@ test('网络区域规则：两个入口同时给出才生效，只接受 origin�
   ]) {
     assert.throws(() => networkZonesConfigFromEnv(env), (e) => e.code === 'CONFIG_INVALID', JSON.stringify(env));
   }
-  for (const key of NETWORK_ZONE_CONFIG_KEYS) assert.equal(isReleaseSecret(key), true, key);
+  for (const key of NETWORK_ZONE_CONFIG_KEYS) assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), true, key);
 
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-out-');
@@ -1450,13 +1446,13 @@ test('内网 http 更新源要有桌面更新自己的显式开关，并把这�
     () => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'ftp://update.corp.example/feed', HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true' }),
     (e) => e.code === 'CONFIG_INVALID',
   );
-  // 键在统一构建配置清单内：工作流才能以 Secret 映射它。
-  assert.equal(isReleaseSecret('HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP'), true);
-  // 统一构建只在员工包作业注入配置，桌面作业复用该包。
+  // 键在发布配置文档的键清单内：工作流才能经那一个 Secret 把它交给统一构建。
+  assert.equal(RELEASE_DOCUMENT_KEYS.includes('HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP'), true);
+  // 文档只在员工包作业落地：工作流不单独命名这个键，桌面作业复用该包。
   const workflow = readFileSync(join(TOOL_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
-  const mapped = workflow.match(/^\s+HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: \$\{\{ secrets\.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP \}\}$/gmu) ?? [];
-  assert.equal(mapped.length, 1, 'only the employee build maps the switch');
-  assert.equal(workflow.match(/^(\s+)HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP:/mu)[1], '          ', 'mapped as an environment entry of the build step');
+  assert.equal(workflow.includes('HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP'), false, 'the workflow names no configuration key: they travel in the document');
+  const document = JSON.stringify({ HELUO_DESKTOP_UPDATE_URL: intranet.HELUO_DESKTOP_UPDATE_URL, HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true' });
+  assert.equal(releaseConfigFromJsonText(document).HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP, 'true');
 });
 
 test('构建写出的更新配置能被壳原样读回：内网 http 源经开关放行，https 源照旧，没有开关时两侧都拒绝', async (t) => {
@@ -1696,4 +1692,164 @@ test('伴随包来源参数只与 --with-engineering 搭配，且两者互斥', 
   expectCode(() => parseArguments([...base, '--with-engineering', '--companions-npm-registry', 'ftp://npm.corp.example']), 'BAD_ARGUMENT', /http\(s\) URL/u);
   assert.equal(parseArguments([...base, '--with-engineering', '--companions-from', 'dir']).companionsFrom, 'dir');
   assert.equal(parseArguments([...base, '--with-engineering', '--companions-npm-registry', 'https://npm.corp.example']).companionsNpmRegistry, 'https://npm.corp.example');
+});
+
+test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALUE 文件与环境出包，写出同一个包', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-document-');
+  // Every section the document carries, at once: IAM, the desktop shell, the network zones and
+  // the extension switches.
+  const configuration = {
+    ...VALUES,
+    HELUO_DESKTOP_UPDATE_URL: 'https://update-5e2b.corp.example/feed/',
+    HELUO_DESKTOP_UPDATE_CHANNEL: 'canary',
+    HELUO_IAM_DISPLAY_NAME: '集团统一认证',
+    HELUO_NETWORK_ZONE_DEV_DOP: 'http://devops-4c8e.corp.example/',
+    HELUO_NETWORK_ZONE_OFFICE_DOP: 'http://devopsbg-4c8e.corp.example',
+    HELUO_DESKTOP_EXTENSIONS: 'experts, skills-manager',
+    [desktopExtensionZonesKey('experts')]: 'office',
+  };
+  const calls = [];
+  const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers };
+  // The document states the license under its own key; the other two sources take it as an option.
+  const sources = {
+    document: { configJson: writeDocument(t, { ...documentOf(configuration), HELUO_PUBLIC_LICENSE: 'Apache-2.0' }) },
+    file: { configPath: writeEnvFile(t, configuration), license: 'Apache-2.0' },
+    environment: { env: configuration, license: 'Apache-2.0' },
+  };
+  const built = {};
+  for (const [name, source] of Object.entries(sources)) {
+    built[name] = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, name), ...source, ...builds });
+    assert.equal(inspectEmployeePackage(built[name].output).ok, true, name);
+  }
+  assert.deepEqual(calls.map((call) => call.license), ['Apache-2.0', 'Apache-2.0', 'Apache-2.0']);
+  // One file carries every non-secret value: from the document it is the same file, byte for byte.
+  // The extension plan and the zone rules are in it, under `install`, as the desktop jobs read them.
+  const fileOf = (result) => readFileSync(join(result.output, ENTERPRISE_CONFIG_FILE), 'utf8');
+  assert.deepEqual(enterpriseConfigOf(built.document.output).install, {
+    networkZones: { dev: 'http://devops-4c8e.corp.example', office: 'http://devopsbg-4c8e.corp.example' },
+    desktopExtensions: [{ role: 'experts', networkZones: ['office'] }, { role: 'skills-manager' }],
+  });
+  assert.equal(fileOf(built.document), fileOf(built.file));
+  assert.equal(fileOf(built.document), fileOf(built.environment));
+  // The secret travels sealed, so its file is never twice the same bytes: what it holds is.
+  const secrets = (result) => readSecretsDelivery(result.output).entries
+    .map(({ plugin, namespace, ref, file, bytes }) => [plugin, namespace, ref, file, bytes.toString('utf8')]);
+  assert.deepEqual(secrets(built.document), [[
+    '@heluo/forge-core-iam', 'iam', VALUES.HELUO_IAM_CLIENT_SECRET_REF, 'iam-client-secret.txt', VALUES.HELUO_IAM_CLIENT_SECRET,
+  ]]);
+  for (const name of ['file', 'environment']) {
+    assert.deepEqual(secrets(built.document), secrets(built[name]), name);
+    assert.deepEqual(built.document.configKeys, built[name].configKeys, name);
+    assert.deepEqual(built.document.packages.map(({ role }) => role), built[name].packages.map(({ role }) => role), name);
+  }
+  // The Nacos keys are the one difference between the sources: the other two carry them and
+  // ignore them, the document refuses them. None of the three packages holds one.
+  for (const result of Object.values(built)) {
+    for (const key of Object.keys(NACOS_ENV_MAP)) assert.equal(fileOf(result).includes(VALUES[key]), false);
+  }
+});
+
+test('统一构建自身的输入也只来自文档：许可、研发套件与伴随包源由文档的键给出，再以选项给出即拒绝', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-document-inputs-');
+  const base = documentOf(VALUES);
+  const stated = { ...base, HELUO_PUBLIC_LICENSE: 'Apache-2.0' };
+  const suite = { name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true };
+  const build = (name, document, extra = {}) => {
+    const calls = [];
+    const result = buildEmployeePackage({
+      repoRoot: root, tag: TAG, output: join(out, name), configJson: writeDocument(t, document),
+      buildPublicReleaseImpl: builderWithCompanions({ commit, calls, companions: [suite] }),
+      buildCliLaunchersImpl: fakeCliLaunchers, ...extra,
+    });
+    return { result, calls };
+  };
+  // The license is a decision the document has to state: there is no default.
+  expectCode(() => build('no-license', base), 'CONFIG_INVALID', /HELUO_PUBLIC_LICENSE is not set/u);
+  const plain = build('plain', stated);
+  assert.deepEqual(plain.calls.map((call) => call.license), ['Apache-2.0'], 'the builder is asked for the stated license');
+  assert.deepEqual(plain.result.packages.map(({ role }) => role), ['enterprise'], 'the engineering suite ships only when the document says so');
+  assert.deepEqual(plain.result.companions, []);
+  // The suite, and with it the companions, come from keys of the same document.
+  const packed = [];
+  const engineering = build('engineering', {
+    ...stated, HELUO_WITH_ENGINEERING: 'true', HELUO_COMPANION_NPM_REGISTRY: 'https://npm.corp.example/repository/npm',
+  }, {
+    packCompanionImpl: (declaration, { registry, destination }) => {
+      packed.push({ declaration, registry });
+      writeFileSync(join(destination, companionTarballName(declaration)), companionBytes(declaration));
+    },
+  });
+  assert.deepEqual(engineering.calls.map((call) => [call.license, call.entry ?? ENTRY]), [['Apache-2.0', ENTRY], ['Apache-2.0', ENGINEERING]]);
+  assert.deepEqual(engineering.result.packages.map(({ role }) => role), ['enterprise', 'engineering']);
+  assert.deepEqual(packed.map(({ declaration: { name, version, required }, registry }) => ({ name, version, required, registry })), [
+    { ...suite, registry: 'https://npm.corp.example/repository/npm' },
+  ]);
+  assert.deepEqual(engineering.result.companions.map(({ name, required }) => ({ name, required })), [{ name: TEAMFLOW, required: true }]);
+  // Stated wrongly, each is refused by name before anything is built; the parser's own words,
+  // which quote the value, are not the message.
+  for (const [document, pattern] of [
+    [{ ...stated, HELUO_WITH_ENGINEERING: 'yes' }, /^HELUO_WITH_ENGINEERING must be true or false$/u],
+    [{ ...stated, HELUO_WITH_ENGINEERING: 'false', HELUO_COMPANION_NPM_REGISTRY: 'https://npm.corp.example' }, /^HELUO_COMPANION_NPM_REGISTRY is set, but HELUO_WITH_ENGINEERING is not true$/u],
+    [{ ...stated, HELUO_WITH_ENGINEERING: 'true', HELUO_COMPANION_NPM_REGISTRY: 'ftp://npm-7f3a.corp.example' }, /^HELUO_COMPANION_NPM_REGISTRY must be an http\(s\) URL$/u],
+  ]) {
+    const calls = [];
+    assert.throws(() => buildEmployeePackage({
+      repoRoot: root, tag: TAG, output: join(out, 'refused'), configJson: writeDocument(t, document),
+      buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
+    }), (error) => error.code === 'CONFIG_INVALID' && pattern.test(error.message), pattern.source);
+    assert.deepEqual(calls, []);
+  }
+  assert.deepEqual(readdirSync(out).sort(), ['engineering', 'engineering.zip', 'plain', 'plain.zip'], 'a refused build leaves nothing behind');
+
+  // The document is the whole configuration: the same decisions given as options beside it
+  // would be a second opinion on what the package ships.
+  const document = writeDocument(t, { ...stated, HELUO_WITH_ENGINEERING: 'false' });
+  const beside = (extra) => () => buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'beside'), configJson: document,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers, ...extra,
+  });
+  for (const extra of [{ license: 'MIT' }, { withEngineering: true }, { companionsNpmRegistry: 'https://npm.corp.example' }]) {
+    expectCode(beside(extra), 'BAD_ARGUMENT', /do not pass them as options beside --config-json/u);
+  }
+  assert.equal(existsSync(join(out, 'beside')), false);
+  // A directory of companion tarballs is a handover path, not a value: it stays, and it needs
+  // the suite in the document.
+  const from = temp(t, 'forge-companions-from-');
+  writeFileSync(join(from, companionTarballName(suite)), companionBytes());
+  assert.deepEqual(build('handed-over', { ...stated, HELUO_WITH_ENGINEERING: 'true' }, { companionsFrom: from }).result.companions.map(({ name }) => name), [TEAMFLOW]);
+  expectCode(() => build('handed-without-suite', stated, { companionsFrom: from }), 'BAD_ARGUMENT',
+    /--companions-from and --companions-npm-registry require --with-engineering \(or HELUO_WITH_ENGINEERING in the release configuration document\)/u);
+});
+
+test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏取值按键名拒绝，不回显取值，也不触发构建', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-document-private-');
+  const file = writeDocument(t, { ...documentOf(VALUES), HELUO_PUBLIC_LICENSE: 'UNLICENSED' });
+  chmodSync(file, 0o644);
+  expectCode(() => judgeReleaseConfiguration({ configJson: file }), 'CONFIG_PERMISSIONS', /chmod 600/u);
+  chmodSync(file, 0o600);
+  judgeReleaseConfiguration({ configJson: file });
+  // A directory, or nothing at all, where the file should be is refused the same way as for --config.
+  const directory = temp(t, 'forge-employee-document-directory-');
+  expectCode(() => judgeReleaseConfiguration({ configJson: directory }), 'CONFIG_INVALID', /must be a regular file/u);
+  expectCode(() => judgeReleaseConfiguration({ configJson: join(out, 'absent.json') }), 'CONFIG_UNREADABLE', /cannot read configuration file/u);
+
+  const calls = [];
+  const clientId = 'client-$(whoami)-5b2e';
+  assert.throws(() => buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'refused'),
+    configJson: writeDocument(t, { ...documentOf(VALUES), HELUO_PUBLIC_LICENSE: 'UNLICENSED', HELUO_IAM_CLIENT_ID: clientId }),
+    buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
+  }), (error) => {
+    assert.equal(error.code, 'CONFIG_INVALID');
+    assert.match(error.message, /HELUO_IAM_CLIENT_ID/u);
+    // The refusal names the key: neither the bad value nor any other value of the document is repeated.
+    const said = `${error.message} ${JSON.stringify(error.details ?? null)}`;
+    for (const value of [clientId, ...FREE_FORM]) assert.equal(said.includes(value), false);
+    return true;
+  });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(readdirSync(out), []);
 });

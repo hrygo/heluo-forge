@@ -1,12 +1,12 @@
 # 终端交付与配置参考 SOP
 
-正式员工包由 GitHub Actions 的 `release-bundle` 工作流生成。日常制包、草稿验收和失败恢复按[统一构建验收与恢复](../SKILL.md#统一构建验收与恢复)执行。本文承接统一构建之外的两类工作：企业配置键的取值约束（写入 `release-bundle` 环境的 Secrets，或本地演练用的配置文件），以及桌面应用终端上由管理员执行的密钥预置、轮换与升级。
+正式员工包由 GitHub Actions 的 `release-bundle` 工作流生成。日常制包、草稿验收和失败恢复按[统一构建验收与恢复](../SKILL.md#统一构建验收与恢复)执行。本文承接统一构建之外的两类工作：企业配置键的取值约束（写进 `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG`，它是一份 JSON 文档；或本地演练用的配置文件），以及桌面应用终端上由管理员执行的密钥预置、轮换与升级。
 
 员工包 zip 加启动器的自装方式、公版的二次制作与配套工具链已于 2026-12-09 退役，本文不再包含相关步骤。员工只安装桌面应用，企业插件由应用首次启动时装入独占的 `heluo-desktop` profile。 [集成方案 §4](../../../../docs/architecture/public-enterprise-bundle.md#42-官方宿主与企业插件的低成本集成)
 
 ## 1. 企业配置键与取值约束
 
-配置按 `KEY=VALUE` 作为数据解析：不使用 `export`、命令替换、变量展开或反引号，未登记的键报 `CONFIG_UNKNOWN_KEY`。本地演练使用仓库外权限为 `600` 的专用文件，由 `build-employee-package.mjs --config` 读取。每个键的含义以 `node scripts/env-contract.mjs report` 的输出为准；仓库不提供配置文件模板。逐项约束：
+配置按 `KEY=VALUE` 作为数据解析：不使用 `export`、命令替换、变量展开或反引号，未登记的键报 `CONFIG_UNKNOWN_KEY`。本地演练使用仓库外权限为 `600` 的专用文件，由 `build-employee-package.mjs --config` 读取。每个键的含义以 `node scripts/env-contract.mjs report` 的输出为准；仓库不提供配置文件模板，`node scripts/env-contract.mjs template` 输出的是发布配置文档的骨架，供统一构建的取值入口使用，不是这里说的文件。逐项约束：
 
 1. IAM issuer：只在不用 Discovery、改用显式端点时必填；`https://` 绝对地址，不带 query/fragment，企业内网只有 http 时先说明明文风险并取得明确确认后才允许 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。配置 Discovery URL 时不要提供 issuer：issuer 以文档声明为准，构建拒绝两者并存。
 2. Discovery URL：由管理员提供，不自行推定实际地址。构建不在 runner 上预检 Discovery（runner 访问不到企业 IAM），回执记为未核验；文档声明的 `issuer` 与端点由应用首次启动及首次企业登录验证。

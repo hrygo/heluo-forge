@@ -1,18 +1,18 @@
 /**
  * 企业配置的声明（CORP-DSH-ENG-005 §4，CORP-DSH-ARCH-009）。
  *
- * 这是发布配置键的唯一来源：制包器的键表、工作流的映射块与清单报告都从这里派生，别处
- * 不再抄一份。这里只写名称、类型、落点与说明，不写取值。取值只有一个入口：GitHub 的
- * `release-bundle` 环境，Secret 与 Variable 的名字就是键名；管理员照
- * `node scripts/env-contract.mjs report` 的输出录入，每个键的说明就是下面的 `description`。
+ * 这是发布配置的唯一来源：键表、发布配置文档的模板与清单报告都从这里派生，别处不再抄一份。
+ * 这里只写名称、类型、落点与说明，不写取值。取值只有一个入口：GitHub `release-bundle` 环境的
+ * Secret `HELUO_RELEASE_CONFIG`，它是一份 JSON 文档，键名就是下面声明的键名，值是字符串。管理员照
+ * `node scripts/env-contract.mjs report` 的说明，在 `template` 生成的骨架上填写；每个键的说明就是
+ * 下面的 `description`。
  *
  * 按命名空间组织，每个命名空间写明 `owner`（所属包；没有归属时为 `null`）和它的键：
  *
  * - `sensitivity`：`public` 为普通配置，`private` 为私有配置，`secret` 为密钥。
  * - `field`：取值写入的配置字段，支持点号。密钥不占字段：它用 `refField` 指出凭据引用名所在的
  *   字段，或用 `ref` 写明引用名本身，这时 `field` 只说明它填所属插件的哪个字段，不写入任何文件。
- * - `ci`、`channel`：是否映射进发布工作流，以及走 Secret 还是 Variable；`ci` 为 `false` 时写 `reason`。
- * - `job`：映射到工作流的哪个作业，缺省为员工包作业。
+ * - `ci`：是否接受它从发布配置文档给出；为 `false` 时写 `reason`。
  * - `description`：这个键的含义与填写约束，必填；`report` 原样输出，没有它管理员无从录入。
  * - `legacy`：仍按旧形态交付的键，不经已声明键的字段自检，清单报告单独列出；这里写出旧形态。
  *
@@ -24,8 +24,21 @@ export const ENTERPRISE_CONFIG_SCHEMA = 'heluo-enterprise-config/1';
 /** 密钥的取值必须是非空字符串，且不含空字节。 */
 const nonEmptySecret = (value) => typeof value === 'string' && value.length > 0 && !value.includes('\0');
 
-// Gitee 整组键共用一个不映射的原因：它们同进同退。
+// Gitee 整组键共用一个不从文档给出的原因：它们同进同退。
 const GITEE_NOT_IN_CI = '员工包里的研发套件保持配置中性，底座没有 Gitee 行；只供含 Gitee 行的历史组合包经独立制包器出包时使用';
+
+/**
+ * 可随员工包交付的桌面扩展，以及实现它的包。是否启用、适用哪个网络是企业的取值，不在这里：
+ * 它经 `HELUO_DESKTOP_EXTENSIONS` 与各扩展的区域键给出（`desktop` 命名空间）。小原不在此列，
+ * 它随自己的连接配置进员工包。
+ */
+const DESKTOP_EXTENSIONS = Object.freeze([
+  Object.freeze({ role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager' }),
+  Object.freeze({ role: 'experts', package: '@heluo/forge-plugin-experts' }),
+]);
+
+/** 扩展的区域键：`skills-manager` 对应 `HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES`。 */
+export const desktopExtensionZonesKey = (role) => `HELUO_DESKTOP_EXTENSION_${role.replaceAll('-', '_').toUpperCase()}_ZONES`;
 
 export const ENTERPRISE_CONFIG = Object.freeze({
   iam: {
@@ -49,7 +62,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
       HELUO_IAM_CLIENT_SECRET_FILE: {
         refField: 'clientSecretRef', sensitivity: 'secret', kind: 'path', required: false, validate: nonEmptySecret,
-        ci: false, reason: '统一构建只从 CI 环境读取，密钥经 HELUO_IAM_CLIENT_SECRET 给出；这个键读的是本机上的另一个文件，只供独立制包器使用',
+        ci: false, reason: '统一构建在 CI 上只读发布配置文档，密钥经 HELUO_IAM_CLIENT_SECRET 给出；这个键读的是本机上的另一个文件，只供独立制包器使用',
         description: '与 HELUO_IAM_CLIENT_SECRET 是同一个密钥，取值是保存它的另一个 0600 文件的路径，两者只能设其中一个',
       },
       HELUO_IAM_CLIENT_ID: {
@@ -148,7 +161,16 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   },
   desktop: {
     owner: '@heluo/forge-desktop',
+    extensions: DESKTOP_EXTENSIONS,
     keys: {
+      HELUO_DESKTOP_EXTENSIONS: {
+        field: 'desktopExtensions', sensitivity: 'private', kind: 'list', required: false,
+        description: `随员工包交付的桌面扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：${DESKTOP_EXTENSIONS.map(({ role }) => role).join('、')}；不填时员工包不带桌面扩展`,
+      },
+      ...Object.fromEntries(DESKTOP_EXTENSIONS.map(({ role }) => [desktopExtensionZonesKey(role), {
+        field: 'desktopExtensions', sensitivity: 'private', kind: 'list', required: false,
+        description: `${role} 只适用的网络：dev、office 或两者，逗号分隔，不填即双网通用；只在 HELUO_DESKTOP_EXTENSIONS 列有 ${role} 时有效`,
+      }])),
       HELUO_DESKTOP_UPDATE_URL: {
         field: 'feedUrl', sensitivity: 'private', kind: 'url', required: false,
         description: '桌面更新源地址，必须是 https；内网 http 需同时设 HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true',
@@ -260,8 +282,8 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   // 列出。键名仍然只在这里出现一次。
   nacos: {
     owner: '@heluo/forge-plugin-skills-manager',
-    // 只供技能管理器独立包的制包读取，不映射进工作流；账号密码按 Nacos 技能契约已确认的
-    // 要求预置在独立包里。不并入员工构建是 2026-12-10 的裁定。
+    // 只供技能管理器独立包的制包读取，不进发布配置文档；账号密码按 Nacos 技能契约已确认的
+    // 要求预置在独立包里。不并入员工构建。
     keys: {
       HELUO_NACOS_SERVER_URL: {
         field: 'serverUrl', legacy: 'standalone-package', sensitivity: 'private', ci: false,
@@ -287,19 +309,18 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   },
   build: {
     owner: null,
-    // 构建自身的输入经命令行参数给出。公开的走 Variable；内网地址与其他私有配置一样走
-    // Secret（CORP-DSH-ENG-005 §3.3）。
+    // 构建自身的输入：本地演练经命令行参数给出，CI 从发布配置文档读取。它们没有配置字段。
     keys: {
       HELUO_PUBLIC_LICENSE: {
-        sensitivity: 'public', kind: 'text', required: true, channel: 'variable',
+        sensitivity: 'public', kind: 'text', required: true,
         description: '公开制品声明的许可证标识',
       },
       HELUO_WITH_ENGINEERING: {
-        sensitivity: 'public', kind: 'boolean', required: false, channel: 'variable',
-        description: '员工包是否附带研发扩展包',
+        sensitivity: 'public', kind: 'boolean', required: false,
+        description: '员工包是否附带研发扩展包：true 或 false，不填为 false',
       },
       HELUO_COMPANION_NPM_REGISTRY: {
-        sensitivity: 'private', kind: 'url', required: false, channel: 'secret',
+        sensitivity: 'private', kind: 'url', required: false,
         description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包',
       },
     },

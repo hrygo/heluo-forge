@@ -138,9 +138,10 @@ pnpm check
 | `node --test services/market-index/test/*.test.mjs` | 单独验证市场索引校验器 |
 | `node scripts/run-ci-platform.mjs --suite macos-arm64` | 在 Apple Silicon（macOS）开发机上按锁定 Node 版本验证凭据、IAM 回调与离线安装 |
 | `node scripts/sensitive-scan/verify.mjs --base <rev> --head <rev>` | 使用团队公钥验证敏感扫描 attestation（私钥与真实规则不上远端） |
-| `node scripts/env-contract.mjs report` | 列出声明的发布配置键、取值来源、每个键的说明，以及工作流应映射的 Secret、Variable（只列名称）；管理员录入时对照它 |
-| `node scripts/env-contract.mjs write` | 按声明 `services/forge-desktop/enterprise-config.mjs` 写出工作流的映射块；改声明后运行，生成物不手工编辑 |
-| `node scripts/env-contract.mjs check-sync` | 校验映射块同声明一致，`check:repo` 含同一项检查；规则见[CI 环境变量规范](docs/engineering/env-and-private-config-conventions.md) |
+| `node scripts/env-contract.mjs report` | 列出声明的发布配置键、类别、是否必填、发布配置文档是否携带与每个键的说明，末尾是桌面扩展登记表（只列名称）；管理员录入与改声明时对照它 |
+| `node scripts/env-contract.mjs template [--required]` | 输出发布配置文档的骨架：每个可携带的键一行，必填的三个键标 `<required>`；只有键名，不含取值 |
+| `node scripts/env-contract.mjs validate <file>` | 用构建自己的规则核对一份发布配置文档，只输出键的数量与被拒绝的键名；保存为 Secret 之前运行 |
+| `node scripts/env-contract.mjs stage --output <file>` | 供 `release-bundle` 工作流的暂存步骤使用：读 Secret、校验、登记遮盖并写出 `0600` 文件；规则见[CI 环境变量规范](docs/engineering/env-and-private-config-conventions.md) |
 
 > [!TIP]
 > 修改检查器自身规则时，需同时补充正反向测试用例，避免规则失效。

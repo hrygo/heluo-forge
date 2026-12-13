@@ -13,7 +13,7 @@
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-11 |
+| 最后更新 | 2026-12-13 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -96,7 +96,7 @@ IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[
 | 仓库结构 | [工程仓库结构与长期迭代设计](<engineering/repository-structure-design.md>) | 目录、模块边界、迁移与私有市场分层；已批准实施，业务能力仍按门禁验证 |
 | 开发约定 | [工程开发与发布约定](<engineering/development-conventions.md>) | 分支、提交、测试分层、版本与发布边界 |
 | 插件规范 | [DSH 插件高阶规范](<engineering/dsh-plugin-conventions.md>) | 插件装载形态、分轴与单写者、准入与失败模型、错误码契约、状态机、单一真源与面向用户的详情页规范 |
-| CI 变量 | [CI 环境变量与私有配置规范](<engineering/env-and-private-config-conventions.md>) | 发布工作流的 Secret 与 Variable 的命名、声明、出包与插件消费；草案，条款实现状态见其 §1.3，落地步骤见[实施计划](<plans/2026-12-09-env-and-private-config-standardization.md>)与[企业配置单一声明与统一载体实施方案](<plans/2026-12-10-enterprise-config-single-source.md>) |
+| 发布配置 | [CI 环境变量与私有配置规范](<engineering/env-and-private-config-conventions.md>) | 发布配置键的命名与声明、发布配置文档、出包与插件消费；草案，条款实现状态见其 §1.3，落地步骤见[实施计划](<plans/2026-12-09-env-and-private-config-standardization.md>)、[企业配置单一声明与统一载体实施方案](<plans/2026-12-10-enterprise-config-single-source.md>)与[发布配置单一 Secret 实施方案](<plans/2026-12-13-release-config-single-secret.md>) |
 | 逐模块设计 | [设计索引](<design/README.md>) | 各扩展包与独立服务的详细设计状态与路径（含实现与验证入口） |
 | Issue 交付调整方案 | [Issue 交付单元与研发职责调整方案](requirements/issue-delivery-adjustment-proposal.md) | 2026-11-03 用户已最终确认交付模型与四项取舍；基线为唯一范围真源，本文记录决定、落实顺序与 Agent 验证事项；SDD 已于 2026-11-03 全量退役 |
 | 企业协作聊天方案 | [Agent 增强的企业聊天产品方案](requirements/enterprise-collaboration-chat-proposal.md) | 草案；单聊与群聊优先互通企业 IM，个人 Agent 提供私有总结；范围入基线与企业接口待确认 |

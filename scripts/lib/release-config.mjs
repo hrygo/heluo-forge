@@ -6,6 +6,12 @@
  * report, and checks the declaration when it loads. No key name and no hand-written
  * key table lives anywhere else.
  *
+ * The values reach the employee build from one of three sources: the mapped environment
+ * of a local rehearsal, a `KEY=VALUE` file, or the release configuration document, which
+ * is the value of the `HELUO_RELEASE_CONFIG` Secret and the only source the workflow
+ * uses. All three become the same record of keys and strings, so every rule below judges
+ * them alike.
+ *
  * `HELUO_IAM_CLIENT_SECRET` never enters the patch layer: it travels beside the plugin
  * tarball for first-run provisioning. The desktop keys and the network zone keys never
  * enter a patch layer either: the employee build writes them into the package's unified
@@ -19,7 +25,7 @@
  */
 import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
 import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
-import { ENTERPRISE_CONFIG } from '../../services/forge-desktop/enterprise-config.mjs';
+import { desktopExtensionZonesKey, ENTERPRISE_CONFIG } from '../../services/forge-desktop/enterprise-config.mjs';
 
 /** Namespaces that hold declared keys, in the order every list below is built. */
 const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'desktop', 'network', 'nacos', 'build']);
@@ -32,8 +38,6 @@ const IAM_MAKER_FIELDS = new Set(['allowInsecureHttp']);
 
 const SENSITIVITIES = ['public', 'private', 'secret'];
 const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'mapping', 'text'];
-const CHANNELS = ['secret', 'variable'];
-const JOBS = ['employee', 'desktop-windows'];
 const KEY_NAME = /^HELUO_(?!FORGE_)[A-Z0-9_]+$/u;
 const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
 
@@ -44,6 +48,44 @@ const snakeCase = (text) => text.replaceAll('.', '_').replace(/([a-z0-9])([A-Z])
 export const credentialRefOf = (namespace, field) => `${namespace}_${snakeCase(field)}`;
 /** The file it travels in under `secrets/`: the reference with dashes. */
 export const deliveredSecretFileOf = (namespace, field) => `${credentialRefOf(namespace, field).replaceAll('_', '-')}.txt`;
+
+/** The key that lists the desktop extensions an employee package carries. */
+export const DESKTOP_EXTENSIONS_KEY = 'HELUO_DESKTOP_EXTENSIONS';
+const ROLE_NAME = /^[a-z0-9][a-z0-9-]*$/u;
+const EXTENSION_ZONE_KEY = /^HELUO_DESKTOP_EXTENSION_[A-Z0-9_]+_ZONES$/u;
+
+/**
+ * Problems of the desktop extension registry: an extension is a role with the package that
+ * implements it, each has a zone key of its own, and no zone key is left without a role.
+ */
+function extensionProblems(group) {
+  const keys = Object.keys(group.keys ?? {});
+  const extensions = group.extensions;
+  if (!Array.isArray(extensions) || extensions.length === 0) return ['desktop.extensions must list the desktop extensions an employee package can carry'];
+  const problems = [];
+  if (!keys.includes(DESKTOP_EXTENSIONS_KEY)) problems.push(`desktop.keys must declare ${DESKTOP_EXTENSIONS_KEY}`);
+  const roles = new Set();
+  const packages = new Set();
+  for (const entry of extensions) {
+    if (entry === null || typeof entry !== 'object' || typeof entry.role !== 'string' || !ROLE_NAME.test(entry.role) || entry.role === 'xiaoyuan') {
+      problems.push('desktop.extensions: a role is lower case with dashes, and Xiaoyuan is configured by its own keys');
+      continue;
+    }
+    if (typeof entry.package !== 'string' || !entry.package.startsWith('@heluo/forge-')) {
+      problems.push(`desktop.extensions: ${entry.role} must name the package that implements it`);
+    } else if (packages.has(entry.package)) {
+      problems.push(`desktop.extensions: ${entry.package} implements two roles`);
+    }
+    if (roles.has(entry.role)) problems.push(`desktop.extensions: ${entry.role} is registered twice`);
+    roles.add(entry.role);
+    packages.add(entry.package);
+    if (!keys.includes(desktopExtensionZonesKey(entry.role))) problems.push(`desktop.extensions: ${entry.role} has no ${desktopExtensionZonesKey(entry.role)}`);
+  }
+  for (const key of keys.filter((name) => EXTENSION_ZONE_KEY.test(name))) {
+    if (![...roles].some((role) => desktopExtensionZonesKey(role) === key)) problems.push(`desktop.${key}: no registered extension has this role`);
+  }
+  return problems;
+}
 
 /**
  * Problems of the declaration itself, one per line. Pure, so that a test can hand in a
@@ -73,7 +115,6 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
         problems.push(`${at}: the entry must be an object`);
         continue;
       }
-      if (entry.job !== undefined && !JOBS.includes(entry.job)) problems.push(`${at}: job ${entry.job}`);
       // The report is the administrator's only guidance: every key says what it means,
       // in a legacy shape or not.
       if (typeof entry.description !== 'string' || entry.description.trim() === '') problems.push(`${at}: description is required`);
@@ -83,15 +124,10 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
       if (!SENSITIVITIES.includes(entry.sensitivity)) problems.push(`${at}: sensitivity`);
       if (!KINDS.includes(entry.kind)) problems.push(`${at}: kind ${entry.kind}`);
       if (typeof entry.required !== 'boolean') problems.push(`${at}: required must be a boolean`);
-      const channel = entry.channel ?? 'secret';
-      if (!CHANNELS.includes(channel)) problems.push(`${at}: channel`);
-      // Only a public value travels as a variable (CORP-DSH-ENG-005 §3.3).
-      if (channel === 'variable' && entry.sensitivity !== 'public') problems.push(`${at}: only a public value travels as a variable`);
-      if (entry.ci === false && typeof entry.reason !== 'string') problems.push(`${at}: a key the workflow cannot map says why`);
+      if (entry.ci === false && typeof entry.reason !== 'string') problems.push(`${at}: a key the document cannot carry says why`);
       // Where the value lands is stated once: a configuration field; a credential reference
       // named by a field; or a credential reference of its own, which then names the field
-      // of its owner's configuration it fills. The build's own inputs are command-line
-      // options and have none.
+      // of its owner's configuration it fills. The build's own inputs have none.
       const stated = [entry.field, entry.ref, entry.refField].filter((value) => value !== undefined);
       if (namespace === 'build') {
         if (stated.length !== 0) problems.push(`${at}: the build's own inputs have no field or reference`);
@@ -113,6 +149,7 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
         problems.push(`${at}: private configuration lands in a field`);
       }
     }
+    if (namespace === 'desktop') problems.push(...extensionProblems(group));
   }
   return problems;
 }
@@ -143,7 +180,7 @@ if (loadProblems.length > 0) throw new Error(`release configuration declaration:
 
 const declared = NAMESPACE_ORDER.flatMap((namespace) => Object.entries(ENTERPRISE_CONFIG[namespace]?.keys ?? {})
   .filter(([, entry]) => entry.legacy === undefined)
-  .map(([key, entry]) => ({ key, namespace, module: MODULE_OF[namespace], channel: 'secret', ci: true, ...entry })));
+  .map(([key, entry]) => ({ key, namespace, module: MODULE_OF[namespace], ci: true, ...entry })));
 
 /** One record per declared key, in declaration order. */
 export const DECLARED_RELEASE_KEYS = Object.freeze(declared.map((entry) => Object.freeze(entry)));
@@ -157,8 +194,7 @@ export const LEGACY_RELEASE_KEYS = Object.freeze(Object.fromEntries(Object.entri
   .flatMap(([namespace, group]) => Object.entries(group.keys ?? {}).map(([key, entry]) => ({ namespace, key, entry })))
   .filter(({ entry }) => entry.legacy !== undefined)
   .map(({ namespace, key, entry }) => [key, Object.freeze({
-    module: MODULE_OF[namespace], ci: entry.ci ?? true, sensitivity: entry.sensitivity,
-    ...(entry.job === undefined ? {} : { job: entry.job }), description: entry.description,
+    module: MODULE_OF[namespace], ci: entry.ci ?? true, sensitivity: entry.sensitivity, description: entry.description,
   })])));
 
 const keysOf = (predicate) => Object.freeze(DECLARED_RELEASE_KEYS.filter(predicate).map(({ key }) => key));
@@ -190,8 +226,13 @@ export const DESKTOP_UPDATE_CONFIG_KEYS = keysOf(({ key }) => key.startsWith('HE
  */
 export const DESKTOP_PRESENTATION_CONFIG_KEYS = keysOf(({ key }) => key === 'HELUO_IAM_DISPLAY_NAME');
 
+/** The desktop extensions an employee package can carry: each role with the package that implements it. */
+export const DESKTOP_EXTENSION_REGISTRY = Object.freeze(ENTERPRISE_CONFIG.desktop.extensions.map((entry) => Object.freeze({ ...entry })));
+/** The keys that configure the desktop extensions: the list of those enabled, then a zone key per registered role. */
+export const DESKTOP_EXTENSION_CONFIG_KEYS = Object.freeze([DESKTOP_EXTENSIONS_KEY, ...DESKTOP_EXTENSION_REGISTRY.map(({ role }) => desktopExtensionZonesKey(role))]);
+
 /** Every desktop key: read from the configuration file as well as from the environment. */
-export const DESKTOP_RELEASE_KEYS = Object.freeze([...DESKTOP_UPDATE_CONFIG_KEYS, ...DESKTOP_PRESENTATION_CONFIG_KEYS]);
+export const DESKTOP_RELEASE_KEYS = Object.freeze([...DESKTOP_UPDATE_CONFIG_KEYS, ...DESKTOP_PRESENTATION_CONFIG_KEYS, ...DESKTOP_EXTENSION_CONFIG_KEYS]);
 
 /**
  * Network zone keys (issue #776): the DOP entries of the development/test network
@@ -226,27 +267,24 @@ export function deliveredSecretsFromEnv(env = {}) {
 /** The runner token: the only secret the workflow may map that is not configuration. */
 export const RELEASE_TOKEN_SECRET = 'GITHUB_TOKEN';
 
-/** Configuration secrets the workflow must map: the declared keys, the employee package job's.
- * The build's own inputs are among them when their value is private, such as the
- * companion registry. The Gitee keys are declared but never mapped: the employee package
- * ships the engineering suite configuration-neutral, so there is no Gitee row for their
- * values to reach. */
-export const CI_SECRET_KEYS = keysOf(({ ci, channel }) => ci && channel === 'secret');
+/** The one Secret of the `release-bundle` environment: the release configuration document, as JSON text. */
+export const RELEASE_CONFIG_SECRET = 'HELUO_RELEASE_CONFIG';
 
-/** Configuration variables the workflow must read: the build's public inputs only. */
-export const CI_VARIABLE_KEYS = keysOf(({ channel }) => channel === 'variable');
+/**
+ * Keys the release configuration document may carry: every declared key the CI can give. The Gitee
+ * keys are declared but never carried: the employee package ships the engineering suite
+ * configuration-neutral, so there is no Gitee row for their values to reach.
+ */
+export const RELEASE_DOCUMENT_KEYS = keysOf(({ ci }) => ci);
 
-export function isReleaseSecret(name) {
-  return name === RELEASE_TOKEN_SECRET || CI_SECRET_KEYS.includes(name);
-}
+const DOCUMENT_KEY_SET = new Set(RELEASE_DOCUMENT_KEYS);
+/** Why a declared key cannot come from the document, for the refusal that names it. */
+const NOT_FROM_CI = new Map(DECLARED_RELEASE_KEYS.filter(({ ci }) => !ci).map(({ key, reason }) => [key, reason]));
 
 /** The entry a key was declared with, declared or legacy. */
 export function releaseEntryOf(key) {
   return DECLARED_RELEASE_KEYS.find((entry) => entry.key === key) ?? LEGACY_RELEASE_KEYS[key];
 }
-
-/** The configuration secrets one workflow job maps; a key without `job` belongs to the employee package job. */
-export const ciSecretKeysOf = (job) => CI_SECRET_KEYS.filter((key) => (releaseEntryOf(key)?.job ?? 'employee') === job);
 
 const declaredDeclarations = (module) => Object.freeze(Object.fromEntries(
   DECLARED_RELEASE_KEYS.filter((entry) => entry.module === module).map(({ key, ...entry }) => [key, entry]),
@@ -279,6 +317,116 @@ const RELEASE_KEY = /^HELUO_(?!FORGE_)[A-Z0-9_]+$/u;
  */
 export function unknownReleaseEnvKeys(env = {}) {
   return Object.keys(env).filter((key) => RELEASE_KEY.test(key) && !KNOWN_RELEASE_KEYS.has(key)).sort();
+}
+
+const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Error(message), { code });
+
+/**
+ * Parse the release configuration document: the value of `HELUO_RELEASE_CONFIG`.
+ *
+ * A JSON object of the keys the employee build reads, each with a string value. A blank value
+ * is left out, as an unset variable was. Another shape, an unknown key or a key the document
+ * cannot carry is refused by name. A malformed document is reported by its position alone:
+ * the parser's own message quotes the text around the fault, and that text holds credentials.
+ *
+ * @returns {Record<string, string>} the keys that are set, in declaration order.
+ */
+export function releaseConfigFromJsonText(text) {
+  let document;
+  try {
+    document = JSON.parse(text);
+  } catch (error) {
+    const at = /line (\d+) column (\d+)/u.exec(error?.message ?? '');
+    throw configInvalid(`the release configuration is not valid JSON${at === null ? '' : ` (line ${at[1]}, column ${at[2]})`}`);
+  }
+  if (document === null || typeof document !== 'object' || Array.isArray(document)) {
+    throw configInvalid('the release configuration must be a JSON object of keys and string values');
+  }
+  for (const [key, value] of Object.entries(document)) {
+    if (RELEASE_KEY.test(key) === false || !KNOWN_RELEASE_KEYS.has(key)) {
+      throw configInvalid(`unknown configuration key in the release configuration: ${key} (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');
+    }
+    if (!DOCUMENT_KEY_SET.has(key)) {
+      throw configInvalid(`${key} cannot come from the release configuration: ${NOT_FROM_CI.get(key) ?? 'the employee build does not read it'}`);
+    }
+    if (typeof value !== 'string') throw configInvalid(`${key} must be a string`);
+    if (/[\r\n\0]/u.test(value)) throw configInvalid(`${key} must be a single line`);
+  }
+  return Object.fromEntries(RELEASE_DOCUMENT_KEYS
+    .filter((key) => typeof document[key] === 'string' && document[key].trim() !== '')
+    .map((key) => [key, document[key]]));
+}
+
+const NETWORKS = Object.freeze(['dev', 'office']);
+
+const splitList = (text) => text.split(',').map((item) => item.trim()).filter((item) => item !== '');
+
+/** `dev, office` in the network order, or a refusal that names the key. */
+function networkZonesOf(key, raw) {
+  const zones = splitList(raw);
+  if (zones.some((zone) => !NETWORKS.includes(zone)) || new Set(zones).size !== zones.length) {
+    throw configInvalid(`${key} must list dev, office or both, at most once each`);
+  }
+  return NETWORKS.filter((network) => zones.includes(network));
+}
+
+/**
+ * The desktop extensions the configuration enables, each with the networks it runs in when its
+ * zone key is set, or null when none is enabled. The employee package declares this very list in
+ * its unified configuration file (`install.desktopExtensions`). A zone key counts only for an
+ * extension the list names: one set for another role is a configuration error, not a value to keep.
+ */
+export function desktopExtensionsConfigFromEnv(source = {}) {
+  const enabled = [];
+  const raw = source[DESKTOP_EXTENSIONS_KEY];
+  for (const role of typeof raw === 'string' ? splitList(raw) : []) {
+    if (!DESKTOP_EXTENSION_REGISTRY.some((entry) => entry.role === role)) {
+      throw configInvalid(`${DESKTOP_EXTENSIONS_KEY} lists ${role}, which is not a registered desktop extension (registered: ${DESKTOP_EXTENSION_REGISTRY.map(({ role: name }) => name).join(', ')})`);
+    }
+    if (enabled.includes(role)) throw configInvalid(`${DESKTOP_EXTENSIONS_KEY} lists ${role} twice`);
+    enabled.push(role);
+  }
+  const extensions = [];
+  for (const { role } of DESKTOP_EXTENSION_REGISTRY) {
+    const key = desktopExtensionZonesKey(role);
+    const zones = source[key];
+    if (typeof zones !== 'string' || zones.trim() === '') {
+      if (!enabled.includes(role)) continue;
+      extensions.push({ role });
+      continue;
+    }
+    if (!enabled.includes(role)) throw configInvalid(`${key} is set, but ${DESKTOP_EXTENSIONS_KEY} does not list ${role}`);
+    extensions.push({ role, networkZones: networkZonesOf(key, zones) });
+  }
+  // The list's order is the package's: an extension's zone key does not move it.
+  extensions.sort((left, right) => enabled.indexOf(left.role) - enabled.indexOf(right.role));
+  return enabled.length === 0 ? null : extensions;
+}
+
+/**
+ * The desktop extensions an employee package declares it carries (`install.desktopExtensions`),
+ * each resolved to its package, or null when it declares none. The section is judged here,
+ * where the registered roles are known; nothing that stages an extension guesses a package.
+ */
+export function desktopExtensionsFromInstall(value) {
+  if (value === undefined) return null;
+  const invalid = (reason) => configInvalid(`install.desktopExtensions ${reason}`, 'DESKTOP_CONFIG_INVALID');
+  if (!Array.isArray(value) || value.length === 0) throw invalid('must be a non-empty array');
+  const seen = new Set();
+  return value.map((item) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) throw invalid('must list an object per extension');
+    const registered = DESKTOP_EXTENSION_REGISTRY.find(({ role }) => role === item.role);
+    if (registered === undefined) throw invalid(`lists an extension that is not registered: ${String(item.role)}`);
+    if (seen.has(item.role)) throw invalid(`lists ${item.role} twice`);
+    if (Object.keys(item).some((field) => !['role', 'networkZones'].includes(field))) throw invalid(`may only carry role and networkZones (${item.role})`);
+    seen.add(item.role);
+    if (item.networkZones === undefined) return { role: item.role, packageName: registered.package };
+    const zones = item.networkZones;
+    if (!Array.isArray(zones) || zones.length === 0 || zones.some((zone) => !NETWORKS.includes(zone)) || new Set(zones).size !== zones.length) {
+      throw invalid(`has invalid network zones for ${item.role}: dev, office or both, at most once each`);
+    }
+    return { role: item.role, packageName: registered.package, networkZones: NETWORKS.filter((network) => zones.includes(network)) };
+  });
 }
 
 const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;

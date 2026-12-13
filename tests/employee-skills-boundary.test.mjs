@@ -5,7 +5,7 @@ import { resolveEmployeeConfig } from '../scripts/build-employee-package.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
-import { isReleaseSecret } from '../scripts/lib/release-config.mjs';
+import { RELEASE_DOCUMENT_KEYS, RELEASE_TOKEN_SECRET, releaseConfigFromJsonText } from '../scripts/lib/release-config.mjs';
 import { parsePackageConfig } from '../packages/forge-plugin-skills-manager/scripts/package.mjs';
 import { publicTarball, sha256Of, VALUES } from './support/employee-package-fixture.mjs';
 
@@ -35,14 +35,29 @@ test('employee environment ignores unrelated Nacos fields even when incomplete o
   }
 });
 
-test('employee release workflow and its secret allowlist exclude every Nacos field', () => {
+test('the release configuration document excludes every Nacos field', () => {
+  // One Secret carries the whole document, so the workflow names no configuration key at all.
+  // A Nacos field is declared, but the document cannot carry it: written into the document, it
+  // is refused by name. A field nobody declared is refused the same way.
   const workflow = readFileSync(new URL('../.github/workflows/release-bundle.yml', import.meta.url), 'utf8');
+  const refuses = (key, code) => {
+    const text = JSON.stringify({ HELUO_IAM_CLIENT_ID: VALUES.HELUO_IAM_CLIENT_ID, [key]: VALUES[key] ?? 'synthetic' });
+    assert.throws(() => releaseConfigFromJsonText(text), (error) => {
+      assert.equal(error.code, code);
+      assert.ok(error.message.includes(key), 'the refusal names the key');
+      for (const value of Object.values(VALUES)) assert.equal(error.message.includes(value), false, 'the refusal quotes no value');
+      return true;
+    }, key);
+  };
   for (const key of Object.keys(NACOS_ENV_MAP)) {
-    assert.equal(isReleaseSecret(key), false, key);
+    assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), false, key);
     assert.equal(workflow.includes(key), false, key);
+    refuses(key, 'CONFIG_INVALID');
   }
-  assert.equal(isReleaseSecret('HELUO_IAM_CLIENT_SECRET'), true);
-  assert.equal(isReleaseSecret('GITHUB_TOKEN'), true);
+  refuses('HELUO_NACOS_TYPO', 'CONFIG_UNKNOWN_KEY');
+  assert.equal(RELEASE_DOCUMENT_KEYS.includes('HELUO_IAM_CLIENT_SECRET'), true);
+  // The runner token authenticates the upload; it is not configuration and has no document key.
+  assert.equal(RELEASE_DOCUMENT_KEYS.includes(RELEASE_TOKEN_SECRET), false);
 });
 
 test('standalone Skill Manager still requires and preserves its Nacos preset', () => {

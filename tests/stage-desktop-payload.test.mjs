@@ -296,9 +296,12 @@ test('员工资产目录按 ASSETS_DIR 暂存', (t) => {
  * A valid employee package: one versioned enterprise plugin and the installer. `plaintextSecret`
  * adds the legacy heluo-client-secret/1 delivery; `secrets` the secrets manifest a current build
  * writes; `xiaoyuan` the Xiaoyuan plugin with its connection in the unified configuration file;
- * `cli` the CLI launchers of every target.
+ * `desktopExtensions` the optional desktop extensions the employee build declared in the same
+ * file (`install.desktopExtensions`); `cli` the CLI launchers of every target.
  */
-function employeeAssetsFixture(root, name, { version = '1.2.3', plaintextSecret = false, secrets = [], xiaoyuan = false, cli = false } = {}) {
+function employeeAssetsFixture(root, name, {
+  version = '1.2.3', plaintextSecret = false, secrets = [], xiaoyuan = false, desktopExtensions, cli = false,
+} = {}) {
   const assets = join(root, name);
   const tarball = 'enterprise-plugin/forge-enterprise.tgz';
   const payload = 'enterprise fixture';
@@ -309,11 +312,13 @@ function employeeAssetsFixture(root, name, { version = '1.2.3', plaintextSecret 
   ]);
   // The Xiaoyuan plugin as the employee build adds it when the enterprise configured it.
   const xiaoyuanTarball = 'xiaoyuan-plugin/forge-plugin-xiaoyuan.tgz';
-  if (xiaoyuan) {
-    files.set(xiaoyuanTarball, 'xiaoyuan plugin fixture');
+  if (xiaoyuan) files.set(xiaoyuanTarball, 'xiaoyuan plugin fixture');
+  const config = xiaoyuan ? { iam: { issuer: 'https://iam.corp.example' }, xiaoyuan: { botName: 'corp-helper' } } : undefined;
+  if (config !== undefined || desktopExtensions !== undefined) {
     files.set('enterprise-config.json', JSON.stringify({
       schema: 'heluo-enterprise-config/1',
-      config: { iam: { issuer: 'https://iam.corp.example' }, xiaoyuan: { botName: 'corp-helper' } },
+      ...(config === undefined ? {} : { config }),
+      ...(desktopExtensions === undefined ? {} : { install: { desktopExtensions } }),
     }));
   }
   const binaries = cli ? fakeCliLaunchers({ assetsRoot: assets }) : [];
@@ -364,7 +369,11 @@ function employeeAssetsFixture(root, name, { version = '1.2.3', plaintextSecret 
       secretEmbedded: true,
       deliveredSecrets: delivered.map(({ entry: { namespace } }) => (namespace === 'xiaoyuan' ? 'xiaoyuan.dev.pulsarToken' : 'iam.clientSecret')),
     }),
-    ...(xiaoyuan ? { configKeys: ['iam', 'xiaoyuan'] } : {}),
+    // Key names only: the employee build lists the desktop extensions under the same key whether
+    // they sit in `config` or in `install`.
+    ...((xiaoyuan || desktopExtensions !== undefined)
+      ? { configKeys: [...(xiaoyuan ? ['iam', 'xiaoyuan'] : []), ...(desktopExtensions === undefined ? [] : ['desktopExtensions'])] }
+      : {}),
     packages: [
       { role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version, file: tarball, sha256: sha256(payload) },
       ...(xiaoyuan ? [{ role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', version, file: xiaoyuanTarball, sha256: sha256(files.get(xiaoyuanTarball)) }] : []),
@@ -399,21 +408,23 @@ test('可选桌面扩展的暂存不限定 Windows：四个目标都越过目标
   }
 });
 
-test('每个桌面目标都把配置启用的可选扩展暂存进员工资产；Linux 剥离明文密钥后追加的扩展同样通过完整校验', (t) => {
+test('每个桌面目标都把员工包声明的可选扩展暂存进员工资产；Linux 剥离明文密钥后追加的扩展同样通过完整校验', (t) => {
   const root = temp(t);
   const artifact = fixtureTgz(root);
   const args = stageArgs(root, artifact);
   writeFileSync(args.lockPath, `${JSON.stringify(ledger(artifact))}\n`);
   const staged = join(args.output, 'resources', ASSETS_DIR);
-  const { extensions } = JSON.parse(readFileSync(join(REPO_ROOT, 'services', 'forge-desktop', 'desktop-extensions.json'), 'utf8'));
-  const enabled = extensions.filter(({ enabled: on }) => on).map(({ role }) => role);
+  // What the employee build wrote when the configuration enabled both extensions: a role each,
+  // never a package, which only the registry names. The desktop job stages what the package
+  // declares and makes no choice of its own.
+  const desktopExtensions = [{ role: 'skills-manager' }, { role: 'experts' }];
   for (const [target, name, plaintextSecret] of [
     ['mac-arm64', 'mac', false], ['win-x64', 'win', false], ['linux-x64', 'linux-legacy', true], ['linux-arm64', 'linux', false],
   ]) {
-    stagePayload({ ...args, target, employeeAssets: employeeAssetsFixture(root, name, { plaintextSecret }), withDesktopExtensions: true });
+    stagePayload({ ...args, target, employeeAssets: employeeAssetsFixture(root, name, { plaintextSecret, desktopExtensions }), withDesktopExtensions: true });
     const inspected = inspectEmployeePackage(staged);
     assert.equal(inspected.ok, true, inspected.problems?.join('; '));
-    assert.deepEqual(inspected.manifest.packages.map(({ role }) => role), ['enterprise', ...enabled], `${target} stages exactly the configured extensions`);
+    assert.deepEqual(inspected.manifest.packages.map(({ role }) => role), ['enterprise', 'skills-manager', 'experts'], `${target} stages exactly the declared extensions`);
     assert.deepEqual(inspected.extensions, inspected.manifest.packages.slice(1).map(({ file }) => join(staged, file)), `${target} hands every extension to the installer`);
     if (plaintextSecret) {
       assert.equal(existsSync(join(staged, 'enterprise-plugin/iam-client-secret.txt')), false, '追加扩展不带回已剥离的明文密钥');
@@ -421,6 +432,11 @@ test('每个桌面目标都把配置启用的可选扩展暂存进员工资产�
       assert.equal(inspected.manifest.clientSecretEmbedded, false);
     }
   }
+  // A package that declares none ships none, though the job asks for the extensions.
+  stagePayload({ ...args, target: 'mac-arm64', employeeAssets: employeeAssetsFixture(root, 'none-declared'), withDesktopExtensions: true });
+  const bare = inspectEmployeePackage(staged);
+  assert.equal(bare.ok, true, bare.problems?.join('; '));
+  assert.deepEqual(bare.manifest.packages.map(({ role }) => role), ['enterprise']);
 });
 
 test('四种桌面载荷都带有对应 CLI，保留员工包完整校验清单', (t) => {
@@ -786,18 +802,12 @@ test('员工包里的小原插件只有 Windows x64 暂存：没有 Pulsar 原�
   assert.equal(readFileSync(join(source, 'SHA256SUMS'), 'utf8'), sourceSums);
 });
 
-test('可选扩展的配置里列了小原插件时拒绝暂存：插件连同连接信息和令牌由员工包携带，暂存时无从接入', (t) => {
+test('员工包声明的可选扩展只能是登记过的角色：小原插件不在其中，它连同连接信息和令牌由员工包携带，暂存时无从接入', (t) => {
   const root = temp(t);
-  const custom = join(root, 'custom');
-  mkdirSync(join(custom, 'services', 'forge-desktop'), { recursive: true });
-  writeFileSync(join(custom, 'services', 'forge-desktop', 'desktop-extensions.json'), JSON.stringify({
-    schema: 'heluo-desktop-extensions/1',
-    extensions: [{ role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', enabled: true }],
-  }));
-  const content = employeeAssetsFixture(root, 'package');
+  const content = employeeAssetsFixture(root, 'package', { desktopExtensions: [{ role: 'xiaoyuan' }] });
   assert.throws(() => addDesktopExtensions({
-    root: custom, content, staging: join(root, 'staging'), manifest: inspectEmployeePackage(content).manifest, withDesktopExtensions: true,
-  }), { code: 'DESKTOP_CONFIG_INVALID', message: /must not list the Xiaoyuan plugin/u });
+    root: REPO_ROOT, content, staging: join(root, 'staging'), manifest: inspectEmployeePackage(content).manifest, withDesktopExtensions: true,
+  }), { code: 'DESKTOP_CONFIG_INVALID', message: /install\.desktopExtensions lists an extension that is not registered: xiaoyuan/u });
   assert.equal(existsSync(join(root, 'staging')), false);
 });
 
