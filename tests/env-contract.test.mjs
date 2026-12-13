@@ -40,7 +40,6 @@ import {
   declarationProblems,
   deliveredSecretsFromEnv,
   desktopExtensionsConfigFromEnv,
-  desktopExtensionsFromInstall,
   desktopPresentationConfigFromEnv,
   desktopUpdateConfigFromEnv,
   fieldProblems,
@@ -63,6 +62,7 @@ const LIVE_WORKFLOW = WORKFLOW.split('\n').filter((line) => !line.trim().startsW
 const COMMAND = join(REPO, 'scripts/env-contract.mjs');
 const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'mapping', 'text'];
 const REQUIRED_KEYS = ['HELUO_IAM_AUTH_MODE', 'HELUO_IAM_CLIENT_ID', 'HELUO_PUBLIC_LICENSE'];
+const ROLES = new Set(DESKTOP_EXTENSION_REGISTRY.map(({ role }) => role));
 const NACOS_KEYS = Object.keys(NACOS_ENV_MAP);
 
 /** A document the build accepts: the fixture's values, without the Nacos keys a document cannot carry. */
@@ -111,9 +111,9 @@ function declarationWith(namespace, key, patch) {
   return { ...ENTERPRISE_CONFIG, [namespace]: { ...ENTERPRISE_CONFIG[namespace], keys: { ...keys, [key]: { ...keys[key], ...patch } } } };
 }
 
-/** The real declaration with the desktop namespace's registry or keys replaced. */
-function declarationWithDesktop(patch) {
-  return { ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, ...patch } };
+/** The real declaration with the build namespace's registry or keys replaced. */
+function declarationWithBuild(patch) {
+  return { ...ENTERPRISE_CONFIG, build: { ...ENTERPRISE_CONFIG.build, ...patch } };
 }
 
 test('the declaration passes its own check, and the check refuses each malformation', () => {
@@ -172,31 +172,37 @@ test('the declaration passes its own check, and the check refuses each malformat
   assert.deepEqual(fieldProblems(declarationWith('iam', 'HELUO_IAM_ISSUER', { field: 'allowInsecureHttp' })), []);
 });
 
-test('the desktop extension registry is well formed, and every extension has its two keys', () => {
-  const registered = ENTERPRISE_CONFIG.desktop.extensions;
-  assert.deepEqual(declarationProblems(declarationWithDesktop({ extensions: [] })), ['desktop.extensions must list the desktop extensions an employee package can carry']);
-  assert.match(declarationProblems(declarationWithDesktop({ extensions: undefined })).join('\n'), /desktop\.extensions must list/u);
-  const one = (extensions) => declarationProblems(declarationWithDesktop({ extensions })).join('\n');
-  assert.match(one([{ role: 'Skills_Manager', package: '@heluo/forge-plugin-skills-manager' }]), /desktop\.extensions: a role is lower case with dashes/u);
-  assert.match(one([{ role: 7, package: '@heluo/forge-plugin-skills-manager' }]), /desktop\.extensions: a role is lower case with dashes/u);
-  // Xiaoyuan is configured by its own namespace and travels with its connection: it is not a role.
-  assert.match(one([{ role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan' }]), /Xiaoyuan is configured by its own keys/u);
-  assert.match(one([{ role: 'tools', package: 'forge-plugin-tools' }]), /desktop\.extensions: tools must name the package that implements it/u);
-  assert.match(one([{ role: 'tools', package: undefined }]), /desktop\.extensions: tools must name the package that implements it/u);
-  assert.match(one([...registered, { role: 'experts', package: '@heluo/forge-plugin-other' }]), /desktop\.extensions: experts is registered twice/u);
-  assert.match(one([...registered, { role: 'other', package: '@heluo/forge-plugin-experts' }]), /desktop\.extensions: @heluo\/forge-plugin-experts implements two roles/u);
-  // An extension without its zone key could not be limited to a network.
-  assert.match(one([...registered, { role: 'tools', package: '@heluo/forge-plugin-tools' }]), /desktop\.extensions: tools has no HELUO_DESKTOP_EXTENSION_TOOLS_ZONES/u);
+test('the desktop extension registry is well formed: every plugin besides the enterprise base is one role, with its two keys', () => {
+  const registered = ENTERPRISE_CONFIG.build.extensions;
+  assert.deepEqual(declarationProblems(declarationWithBuild({ extensions: [] })), ['build.extensions must list the extensions an employee package can carry besides the enterprise base']);
+  assert.match(declarationProblems(declarationWithBuild({ extensions: undefined })).join('\n'), /build\.extensions must list/u);
+  const one = (extensions) => declarationProblems(declarationWithBuild({ extensions })).join('\n');
+  assert.match(one([{ role: 'Skills_Manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true }]), /build\.extensions: a role is lower case with dashes/u);
+  assert.match(one([{ role: 7, package: '@heluo/forge-plugin-skills-manager', zoneKey: true }]), /build\.extensions: a role is lower case with dashes/u);
+  assert.match(one([{ role: 'tools', package: 'forge-plugin-tools', zoneKey: true }]), /build\.extensions: tools must name the package that implements it/u);
+  assert.match(one([{ role: 'tools', package: undefined, zoneKey: true }]), /build\.extensions: tools must name the package that implements it/u);
+  assert.match(one([...registered, { role: 'experts', package: '@heluo/forge-plugin-other', zoneKey: true }]), /build\.extensions: experts is registered twice/u);
+  assert.match(one([...registered, { role: 'other', package: '@heluo/forge-plugin-experts', zoneKey: true }]), /build\.extensions: @heluo\/forge-plugin-experts implements two roles/u);
+  assert.match(one([...registered, { role: 'tools', package: '@heluo/forge-plugin-tools', zoneKey: 'yes' }]), /build\.extensions: tools has a zoneKey that is not true or false/u);
+  // An extension that can be limited to a network needs its zone key; one that cannot takes none.
+  assert.match(one([...registered, { role: 'tools', package: '@heluo/forge-plugin-tools', zoneKey: true }]), /build\.extensions: tools has no HELUO_DESKTOP_EXTENSION_TOOLS_ZONES/u);
+  assert.match(one(registered.map((entry) => (entry.role === 'experts' ? { ...entry, zoneKey: false } : entry))), /build\.HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES: experts is not limited to networks and takes no zone key/u);
   // A zone key without its extension in the registry names a role the package could never carry.
-  assert.match(one(registered.slice(0, 1)), /desktop\.HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES: no registered extension has this role/u);
-  const withoutList = Object.fromEntries(Object.entries(ENTERPRISE_CONFIG.desktop.keys).filter(([key]) => key !== 'HELUO_DESKTOP_EXTENSIONS'));
-  assert.match(declarationProblems(declarationWithDesktop({ keys: withoutList })).join('\n'), /desktop\.keys must declare HELUO_DESKTOP_EXTENSIONS/u);
-  // The real registry names a workspace package for each role, and a zone key for each.
-  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_KEYS, ['HELUO_DESKTOP_EXTENSIONS', ...registered.map(({ role }) => desktopExtensionZonesKey(role))]);
+  assert.match(one(registered.slice(0, 2)), /build\.HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES: no registered extension has this role/u);
+  const withoutList = Object.fromEntries(Object.entries(ENTERPRISE_CONFIG.build.keys).filter(([key]) => key !== 'HELUO_DESKTOP_EXTENSIONS'));
+  assert.match(declarationProblems(declarationWithBuild({ keys: withoutList })).join('\n'), /build\.keys must declare HELUO_DESKTOP_EXTENSIONS/u);
+  // The real registry: everything the package can carry besides the enterprise base, each a workspace
+  // package, and a zone key for each one that can be limited to networks.
+  assert.deepEqual(DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, zoneKey }) => [role, packageName, zoneKey]), [
+    ['engineering', '@heluo/forge-engineering-bundle', false],
+    ['xiaoyuan', '@heluo/forge-plugin-xiaoyuan', false],
+    ['skills-manager', '@heluo/forge-plugin-skills-manager', true],
+    ['experts', '@heluo/forge-plugin-experts', true],
+  ]);
+  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_KEYS, ['HELUO_DESKTOP_EXTENSIONS', ...registered.filter(({ zoneKey }) => zoneKey).map(({ role }) => desktopExtensionZonesKey(role))]);
   for (const { role, package: packageName } of registered) {
     const manifest = join(REPO, 'packages', packageName.slice('@heluo/'.length), 'package.json');
     assert.equal(existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).name === packageName, true, `${packageName} is a workspace package`);
-    assert.equal(ENTERPRISE_CONFIG.desktop.keys[desktopExtensionZonesKey(role)].field, 'desktopExtensions', role);
   }
   assert.equal(desktopExtensionZonesKey('skills-manager'), 'HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES');
 });
@@ -288,10 +294,13 @@ test('every declared key is well formed and has exactly one landing place', () =
     if (sensitivity !== 'secret') assert.equal(ref, undefined, `${key}: only a secret lands in a credential reference`);
     if (sensitivity === 'private' && module !== 'BUILD') assert.equal(field !== undefined, true, `${key}: private configuration lands in a field`);
   }
-  // The document is the one entry, so it carries the build's own inputs, public or private.
-  for (const key of ['HELUO_PUBLIC_LICENSE', 'HELUO_WITH_ENGINEERING', 'HELUO_COMPANION_NPM_REGISTRY', 'HELUO_IAM_CLIENT_SECRET']) {
+  // The document is the one entry, so it carries the build's own inputs, public or private: the
+  // license, the extension list (which stands for the engineering suite too) and the companion registry.
+  for (const key of ['HELUO_PUBLIC_LICENSE', 'HELUO_DESKTOP_EXTENSIONS', 'HELUO_COMPANION_NPM_REGISTRY', 'HELUO_IAM_CLIENT_SECRET']) {
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), true, key);
   }
+  // The engineering suite has no switch of its own any more: it is one role of the extension list.
+  assert.equal(RELEASE_DOCUMENT_KEYS.includes('HELUO_WITH_ENGINEERING'), false);
   // The Gitee keys have no row in the employee package to reach, the file variant of the
   // client secret and the Nacos keys are the standalone tools' alone: none comes from the document.
   for (const key of [...Object.keys(GITEE_DECLARATIONS), 'HELUO_IAM_CLIENT_SECRET_FILE', 'HELUO_NACOS_PASSWORD']) {
@@ -317,9 +326,12 @@ test('the configuration file a local drill still uses accepts what the declarati
   const entries = [...DECLARED_RELEASE_KEYS, ...Object.entries(LEGACY_RELEASE_KEYS).map(([key, entry]) => ({ key, ...entry }))];
   for (const { key, module } of entries) {
     // Every key that configures a package is read from a file, the Xiaoyuan keys included.
-    // The build's own inputs are command-line options.
-    assert.equal(accepted(key), module !== 'BUILD', key);
+    // The build's own inputs are command-line options, except the extension list and its zone keys:
+    // they decide what the package carries, so a local drill gives them like any package key.
+    assert.equal(accepted(key), module !== 'BUILD' || DESKTOP_EXTENSION_CONFIG_KEYS.includes(key), key);
   }
+  assert.deepEqual(DESKTOP_EXTENSION_CONFIG_KEYS.filter((key) => DECLARED_RELEASE_KEYS.find((entry) => entry.key === key)?.module === 'BUILD'),
+    DESKTOP_EXTENSION_CONFIG_KEYS, 'the extension list and its zone keys are the build\'s own keys');
   // A mistyped name is refused by name.
   assert.throws(() => parseEnvConfig('HELUO_IAM_ISSUER_URL=value'), { code: 'CONFIG_UNKNOWN_KEY', message: /unknown key "HELUO_IAM_ISSUER_URL"/u });
 });
@@ -386,7 +398,10 @@ test('a key the document cannot carry is refused by name, and never with a value
   refused({ ...documentOf(), HELUO_NACOS_PASSWORD: 'synthetic-nacos-sentinel-b6d1' }, 'CONFIG_INVALID', /HELUO_NACOS_PASSWORD cannot come from the release configuration/u);
   // Values are strings: a number, a boolean, a nested object and null are refused for the key.
   refused({ ...documentOf(), HELUO_IAM_CALLBACK_PORT: 17321 }, 'CONFIG_INVALID', /^HELUO_IAM_CALLBACK_PORT must be a string$/u);
-  refused({ ...documentOf(), HELUO_WITH_ENGINEERING: true }, 'CONFIG_INVALID', /HELUO_WITH_ENGINEERING must be a string/u);
+  refused({ ...documentOf(), HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: true }, 'CONFIG_INVALID', /^HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP must be a string$/u);
+  // The engineering suite has no switch of its own any more: the old one is a typo like any other,
+  // so a suite nobody switched off cannot quietly leave the package.
+  refused({ ...documentOf(), HELUO_WITH_ENGINEERING: 'true' }, 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING/u);
   refused({ ...documentOf(), HELUO_XIAOYUAN_DEV_API_BASE_URL: { url: 'https://xiaoyuan-1c4f.corp.example' } }, 'CONFIG_INVALID', /HELUO_XIAOYUAN_DEV_API_BASE_URL must be a string/u);
   refused({ ...documentOf(), HELUO_DESKTOP_UPDATE_URL: null }, 'CONFIG_INVALID', /HELUO_DESKTOP_UPDATE_URL must be a string/u);
   refused({ ...documentOf(), HELUO_IAM_SCOPES: 'openid\nprofile-2b7e' }, 'CONFIG_INVALID', /HELUO_IAM_SCOPES must be a single line/u);
@@ -419,8 +434,8 @@ test('desktop declarations name the fields of the sections the shell reads', () 
     HELUO_DESKTOP_UPDATE_PUBLIC_KEY: 'synthetic-public-key-5e2b',
   });
   const presentation = desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: '集团统一认证' });
-  // The extensions land in the install section of the same file, beside the zone entries.
-  const sectionFields = new Set([...Object.keys(update), ...Object.keys(presentation), 'desktopExtensions']);
+  // The shell's own settings land in the desktop section of the same file.
+  const sectionFields = new Set([...Object.keys(update), ...Object.keys(presentation)]);
   for (const [key, entry] of Object.entries(DESKTOP_DECLARATIONS)) {
     assert.equal(sectionFields.has(entry.field), true, `${key} names a field no desktop section carries`);
   }
@@ -453,41 +468,17 @@ test('which desktop extensions ship, and in which networks, is the enterprise\'s
   assert.deepEqual(desktopExtensionsConfigFromEnv({ [list]: 'experts, skills-manager', [skills]: 'office, dev', [experts]: 'office' }),
     [{ role: 'experts', networkZones: ['office'] }, { role: 'skills-manager', networkZones: ['dev', 'office'] }]);
   const refused = (source, expected) => assert.throws(() => desktopExtensionsConfigFromEnv(source), (caught) => caught.code === 'CONFIG_INVALID' && expected.test(caught.message));
-  refused({ [list]: 'skills-manager, tools' }, /HELUO_DESKTOP_EXTENSIONS lists tools, which is not a registered desktop extension \(registered: skills-manager, experts\)/u);
+  refused({ [list]: 'skills-manager, tools' }, /HELUO_DESKTOP_EXTENSIONS lists tools, which is not a registered desktop extension \(registered: engineering, xiaoyuan, skills-manager, experts\)/u);
   refused({ [list]: 'skills-manager,skills-manager' }, /HELUO_DESKTOP_EXTENSIONS lists skills-manager twice/u);
   // A zone key counts only for an extension the list names.
   refused({ [list]: 'skills-manager', [experts]: 'dev' }, /HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES is set, but HELUO_DESKTOP_EXTENSIONS does not list experts/u);
   refused({ [experts]: 'dev' }, /HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES is set, but HELUO_DESKTOP_EXTENSIONS does not list experts/u);
   refused({ [list]: 'skills-manager', [skills]: 'dev, intranet' }, /HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES must list dev, office or both, at most once each/u);
   refused({ [list]: 'skills-manager', [skills]: 'dev,dev' }, /HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES must list dev, office or both/u);
-  // Xiaoyuan is not a role: it is configured by its own nine keys.
-  refused({ [list]: 'xiaoyuan' }, /HELUO_DESKTOP_EXTENSIONS lists xiaoyuan, which is not a registered desktop extension/u);
-});
-
-test('the extensions a package declares are resolved through the registry, or refused', () => {
-  const skills = desktopExtensionZonesKey('skills-manager');
-  const experts = desktopExtensionZonesKey('experts');
-  assert.equal(desktopExtensionsFromInstall(undefined), null);
-  assert.deepEqual(desktopExtensionsFromInstall([{ role: 'skills-manager', networkZones: ['office'] }, { role: 'experts' }]), [
-    { role: 'skills-manager', packageName: '@heluo/forge-plugin-skills-manager', networkZones: ['office'] },
-    { role: 'experts', packageName: '@heluo/forge-plugin-experts' },
-  ]);
-  const refused = (value, expected) => assert.throws(() => desktopExtensionsFromInstall(value), (caught) => caught.code === 'DESKTOP_CONFIG_INVALID' && expected.test(caught.message));
-  for (const empty of [[], 'skills-manager', null]) refused(empty, /install\.desktopExtensions must be a non-empty array/u);
-  refused([[{ role: 'experts' }]], /install\.desktopExtensions must list an object per extension/u);
-  refused([{ role: 'tools', package: '@heluo/forge-plugin-tools' }], /install\.desktopExtensions lists an extension that is not registered: tools/u);
-  // The package is the registry's: a file that brings its own name has no say.
-  refused([{ role: 'skills-manager', package: '@heluo/forge-plugin-other' }], /install\.desktopExtensions may only carry role and networkZones/u);
-  refused([{ role: 'experts' }, { role: 'experts' }], /install\.desktopExtensions lists experts twice/u);
-  refused([{ role: 'experts', networkZones: [] }], /install\.desktopExtensions has invalid network zones for experts/u);
-  refused([{ role: 'experts', networkZones: ['office', 'intranet'] }], /install\.desktopExtensions has invalid network zones for experts: dev, office or both/u);
-  refused([{ role: 'experts', networkZones: ['office', 'office'] }], /install\.desktopExtensions has invalid network zones for experts/u);
-  // Zones leave in the network order, whichever way round the file listed them.
-  assert.deepEqual(desktopExtensionsFromInstall([{ role: 'experts', networkZones: ['office', 'dev'] }]),
-    [{ role: 'experts', packageName: '@heluo/forge-plugin-experts', networkZones: ['dev', 'office'] }]);
-  // What the configuration gives is what the package declares: the same list, read back unchanged.
-  const plan = desktopExtensionsConfigFromEnv({ HELUO_DESKTOP_EXTENSIONS: 'experts, skills-manager', [skills]: 'dev,office', [experts]: 'office' });
-  assert.deepEqual(desktopExtensionsFromInstall(plan).map(({ role, networkZones }) => ({ role, ...(networkZones === undefined ? {} : { networkZones }) })), plan);
+  // The engineering suite and Xiaoyuan are roles like the others, and are never limited to a network.
+  assert.deepEqual(desktopExtensionsConfigFromEnv({ [list]: 'engineering, xiaoyuan' }), [{ role: 'engineering' }, { role: 'xiaoyuan' }]);
+  assert.equal(desktopExtensionZonesKey('engineering') in ENTERPRISE_CONFIG.build.keys, false);
+  assert.equal(desktopExtensionZonesKey('xiaoyuan') in ENTERPRISE_CONFIG.build.keys, false);
 });
 
 test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file, the two tokens are delivered by a reference of their own', () => {
@@ -514,8 +505,8 @@ test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file
   // The tokens are the secrets the employee build delivers by a reference of its own.
   assert.deepEqual(DELIVERED_SECRET_KEYS, ['HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN']);
   assert.deepEqual(DELIVERED_SECRET_KEYS.map((key) => xiaoyuan.keys[key].ref), ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_oa_pulsar_token']);
-  // What the build hands the secrets manifest: a key that is set, with its value as written.
-  // A blank key is not set: the reference is left to be provisioned on the terminal.
+  // What the build hands the secrets manifest: a key that is set, with its value as written. A blank
+  // key is not set; a Xiaoyuan plugin the list names is then refused by the employee build, key by key.
   assert.deepEqual(deliveredSecretsFromEnv({
     HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: 'synthetic-dev-token',
     HELUO_XIAOYUAN_OA_PULSAR_TOKEN: '   ',
@@ -596,8 +587,10 @@ test('the command judges a document with the build\'s own rules and prints no va
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, expected);
     // Every value of the document is absent from what was printed, and so is its text as a whole.
+    // A role of the extension list is a name from the registry, printed like a key's: the refusal
+    // of a listed extension with keys missing names it.
     for (const value of Object.values(source)) {
-      if (typeof value === 'string' && value.trim().length >= 8) {
+      if (typeof value === 'string' && value.trim().length >= 8 && !ROLES.has(value.trim())) {
         assert.equal((result.stdout + result.stderr).includes(value.trim()), false, `a value of ${value.length} characters was printed`);
       }
     }
@@ -607,9 +600,16 @@ test('the command judges a document with the build\'s own rules and prints no va
   refused({ ...documentOf(), HELUO_NACOS_PASSWORD: 'synthetic-nacos-sentinel-88ad' }, /CONFIG_INVALID: HELUO_NACOS_PASSWORD cannot come from the release configuration/u);
   // The build's: a required key the document leaves out, and a value its validator refuses.
   refused(documentOf({ HELUO_PUBLIC_LICENSE: '' }), /CONFIG_INVALID: HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision/u);
-  refused(documentOf({ HELUO_WITH_ENGINEERING: 'yes' }), /CONFIG_INVALID: HELUO_WITH_ENGINEERING must be true or false/u);
+  // The engineering suite's old switch is gone: a document that still carries it is refused by name,
+  // so a suite nobody switched off cannot quietly leave the package.
+  refused(documentOf({ HELUO_WITH_ENGINEERING: 'true' }), /CONFIG_UNKNOWN_KEY: unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING/u);
   refused(documentOf({ HELUO_COMPANION_NPM_REGISTRY: 'registry-4d1e.corp.example' }), /CONFIG_INVALID: HELUO_COMPANION_NPM_REGISTRY must be an http\(s\) URL/u);
-  refused(documentOf({ HELUO_COMPANION_NPM_REGISTRY: 'https://registry-4d1e.corp.example/' }), /CONFIG_INVALID: HELUO_COMPANION_NPM_REGISTRY is set, but HELUO_WITH_ENGINEERING is not true/u);
+  refused(documentOf({ HELUO_COMPANION_NPM_REGISTRY: 'https://registry-4d1e.corp.example/' }), /CONFIG_INVALID: HELUO_COMPANION_NPM_REGISTRY is set, but HELUO_DESKTOP_EXTENSIONS does not list engineering/u);
+  refused(documentOf({ HELUO_COMPANION_NPM_REGISTRY: 'https://registry-4d1e.corp.example/', HELUO_DESKTOP_EXTENSIONS: 'skills-manager' }),
+    /CONFIG_INVALID: HELUO_COMPANION_NPM_REGISTRY is set, but HELUO_DESKTOP_EXTENSIONS does not list engineering/u);
+  // Xiaoyuan is listed, or its keys are set: one without the other is refused, naming the keys.
+  refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan' }), /CONFIG_INVALID: HELUO_DESKTOP_EXTENSIONS lists xiaoyuan, so its nine keys are required; not set: HELUO_XIAOYUAN_DEV_API_BASE_URL/u);
+  refused(documentOf({ HELUO_XIAOYUAN_BOT_NAME: 'corp-helper' }), /CONFIG_INVALID: HELUO_XIAOYUAN_BOT_NAME is set, but HELUO_DESKTOP_EXTENSIONS does not list xiaoyuan/u);
   refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'tools' }), /CONFIG_INVALID: HELUO_DESKTOP_EXTENSIONS lists tools, which is not a registered desktop extension/u);
   refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'experts', HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES: 'dev' }),
     /DESKTOP_CONFIG_INVALID: HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES limits experts to networks, but the configuration gives no network zone entries/u);
@@ -643,7 +643,7 @@ test('staging reads the Secret, masks each value and writes the document for the
   const output = join(root, 'staged', 'release-config.json');
   mkdirSync(dirname(output));
   const summary = join(root, 'summary.md');
-  const source = documentOf({ HELUO_WITH_ENGINEERING: 'true', HELUO_DESKTOP_EXTENSIONS: 'skills-manager' });
+  const source = documentOf({ HELUO_DESKTOP_EXTENSIONS: 'engineering, skills-manager' });
   const run = (document, extra = {}) => spawnSync(process.execPath, [COMMAND, 'stage', '--output', output], {
     cwd: REPO, encoding: 'utf8', env: { ...process.env, [RELEASE_CONFIG_SECRET]: document, ...extra },
   });

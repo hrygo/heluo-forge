@@ -53,7 +53,7 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
       pulsarNamespace: dev-ns
 ```
 
-使用包含网络区域规则的员工包可为开发 Profile 初始化区域。令牌不写进行里。装有企业底座的 Profile 使用底座的凭据库，用 `ctx.credentials.set('xiaoyuan_dev_pulsar_token', 令牌)` 写入，或在已登记命令的终端执行 `heluo-forge credential set --ref xiaoyuan_dev_pulsar_token`。使用 DSH 默认本地凭据服务的 Profile 把它写入仓库外的 `$DSH_HOME/.env`，限制为当前账户读取；使用默认数据目录时是 `~/.dsh/.env`。每行是一个引用名和令牌本身。
+使用包含网络区域规则的员工包可为开发 Profile 初始化区域。令牌不写进行里。装有企业底座的 Profile 使用底座的凭据库：随员工包交付的令牌由安装器写入，没有供人执行的预置命令；开发调试用 `ctx.credentials.set('xiaoyuan_dev_pulsar_token', 令牌)` 写入。使用 DSH 默认本地凭据服务的 Profile 把它写入仓库外的 `$DSH_HOME/.env`，限制为当前账户读取；使用默认数据目录时是 `~/.dsh/.env`。每行是一个引用名和令牌本身。
 
 ```dotenv
 xiaoyuan_dev_pulsar_token=replace-with-dev-token
@@ -68,11 +68,11 @@ xiaoyuan_oa_pulsar_token=replace-with-office-token
 
 小原的 9 个键写进发布配置文档，也就是 GitHub `release-bundle` 环境 Secret `HELUO_RELEASE_CONFIG` 的取值。键名与说明以 `node scripts/env-contract.mjs report` 的清单为准：每个环境的 `HELUO_XIAOYUAN_DEV_API_BASE_URL`、`HELUO_XIAOYUAN_DEV_BROKER_URL`、`HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE`、`HELUO_XIAOYUAN_DEV_PULSAR_TOKEN` 与 OA 的对应四个，另加 `HELUO_XIAOYUAN_BOT_NAME`。员工包作业把它们随统一配置文件与密钥清单一并写入员工包：7 个非密钥取值进统一配置文件的 `xiaoyuan` 段，两个令牌进密钥清单，各占一个加密文件。
 
-9 个键都不写时员工包不带小原插件。写了任一个（令牌也算）时，7 个非密钥键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名缺失的键。两个令牌可以留空，由管理员在各终端用 `heluo-forge credential set --ref <引用名>` 预置。两个令牌不进统一配置文件，`secrets/` 之外的包内文件都不含它的取值。键的说明与录入步骤见[企业配置规范](../../docs/engineering/env-and-private-config-conventions.md)。
+小原是桌面扩展的一个角色。发布配置文档的 `HELUO_DESKTOP_EXTENSIONS` 列出 `xiaoyuan` 时员工包带小原插件，这时 9 个键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名缺失的键；没有列出时这 9 个键一个也不能写。两个令牌只随员工包交付，由安装器写入凭据库，没有供管理员预置的命令。两个令牌不进统一配置文件，`secrets/` 之外的包内文件都不含它的取值。键的说明与录入步骤见[企业配置规范](../../docs/engineering/env-and-private-config-conventions.md)。
 
 Windows 桌面作业不读取任何配置取值：员工包带小原插件时，它按同次运行的员工包暂存结果取 Pulsar SDK 并暂存载荷，否则只暂存。macOS 与 Linux 的桌面载荷不带小原插件，暂存时把插件、它的两个令牌和连接信息从员工包副本里拿掉。带小原令牌的员工包与 Windows 制品只随草稿 Release 交付，按敏感制品管理。 [发布工作流](../../.github/workflows/release-bundle.yml)
 
-Windows x64 构建按锁文件安装 Pulsar npm 依赖，核对 Apache 原生归档和 `pulsar.node` 的摘要后装配。技能管理和专家智能体由 Windows 桌面装配选项单独选择。 [桌面运行时锁文件](../../services/forge-desktop/runtime-lock.json)
+Windows x64 构建按锁文件安装 Pulsar npm 依赖，核对 Apache 原生归档和 `pulsar.node` 的摘要后装配。技能管理和专家智能体是否随包，由发布配置文档的扩展列表决定，与小原同一个列表。 [桌面运行时锁文件](../../services/forge-desktop/runtime-lock.json)
 
 Host 在实例数据目录生成并保存 `botId`，重启时复用。企业登录有效时，`userId` 优先取当前工号。工号不可用时使用 DSH 左下角显示的登录用户名。设置页会显示本次采用的值，扫码者在小原AI助手的 `userId` 须与之相同。只有当前 Profile 未装配企业账号组件时才开放手填工号。所有账号标识均保留前导零。
 

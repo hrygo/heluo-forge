@@ -5,14 +5,18 @@
  * One tagged source commit goes in, one employee package comes out:
  *
  *   - `enterprise-config.json` — every non-secret value the build received: the
- *     IAM and the desktop configuration in their run-time shape, and the network
- *     zone entries the installer probes. One file for every reader
+ *     IAM, the Xiaoyuan and the desktop configuration in their run-time shape, and
+ *     the network zone entries the installer probes. One file for every reader
  *   - `enterprise-plugin/` — the enterprise plugin tarball, beside the installer
- *   - `engineering-plugin/` — the engineering extension, neutral (`--with-engineering`)
- *     plus `companions.json` and `companions/` when the suite declares companions
+ *   - `engineering-plugin/` — the engineering suite when it is listed
+ *     (`HELUO_DESKTOP_EXTENSIONS`), plus `companions.json` and `companions/` when
+ *     the suite declares companions
+ *   - `<role>-plugin/` — every other extension the list names, built here as well:
+ *     an extension reaches a terminal only inside this package, built once
  *   - `installer/`, `INSTALL.md` — the installer the desktop shell calls on first
  *     run, and the package note for administrators
- *   - `employee-manifest.json` — source commit, package digests and config key names
+ *   - `employee-manifest.json` — source commit, one row per plugin it carries
+ *     (with the networks an extension is limited to), and config key names
  *   - `SHA256SUMS` — every file of the package
  *
  * The package is assembled from the source tree by the existing gates: the
@@ -36,16 +40,16 @@
  * 用法：
  *   node scripts/build-employee-package.mjs --tag <v-semver> --output <dir> \
  *     (--config <file> | --config-from-env | --config-json <file>) [--repo-root <dir>] [--license <SPDX>] \
- *     [--with-engineering] \
  *     [--companions-from <dir> | --companions-npm-registry <url>] \
  *     [--previous-issuer <issuer>]... \
  *     [--allow-dirty] [--json]
  *
  * The release workflow hands the configuration over as a document (`--config-json <file>`): the
  * value of the `HELUO_RELEASE_CONFIG` Secret, which `env-contract.mjs stage` judged and wrote.
- * It is the one source that also gives the build's own inputs — the license, the engineering
- * suite and the companion registry — under their declared keys (`scripts/lib/release-config.mjs`).
- * A local rehearsal passes the same keys through the environment or a `KEY=VALUE` file. */
+ * It is the one source that also gives the build's own inputs — the license, the extensions
+ * (hence the engineering suite) and the companion registry — under their declared keys
+ * (`scripts/lib/release-config.mjs`). A local rehearsal passes the same keys through the
+ * environment or a `KEY=VALUE` file. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -73,7 +77,7 @@ import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
 import { assertNoSecretValues, buildDelivery, deliveredSecrets } from './release-delivery.mjs';
 import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
-import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig, readEnterpriseConfig } from './lib/enterprise-config-file.mjs';
+import { ENTERPRISE_CONFIG_FILE, composeEnterpriseConfig } from './lib/enterprise-config-file.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { writeBundleTarball } from './lib/bundle-write.mjs';
@@ -103,13 +107,13 @@ import {
   DECLARED_RELEASE_KEYS,
   deliveredSecretsFromEnv,
   desktopExtensionsConfigFromEnv,
-  desktopExtensionsFromInstall,
+  desktopExtensionZonesKey,
   desktopPresentationConfigFromEnv,
   desktopUpdateConfigFromEnv,
-  DESKTOP_EXTENSION_CONFIG_KEYS,
   DESKTOP_RELEASE_KEYS,
   NETWORK_ZONE_CONFIG_KEYS,
   networkZonesConfigFromEnv,
+  registeredExtension,
   releaseConfigFromJsonText,
   unknownReleaseEnvKeys,
   XIAOYUAN_CONFIG_KEYS,
@@ -159,7 +163,6 @@ export function parseArguments(argv) {
     configFromEnv: false,
     repoRoot: undefined,
     license: undefined,
-    withEngineering: false,
     allowDirty: false,
     previousIssuers: [],
     // Named for the scan rules: a field called `corp` reads as an internal host.
@@ -180,7 +183,6 @@ export function parseArguments(argv) {
   ]);
   const FLAGS = {
     '--config-from-env': 'configFromEnv',
-    '--with-engineering': 'withEngineering',
     '--allow-dirty': 'allowDirty',
     '--json': 'json',
   };
@@ -222,21 +224,21 @@ export function parseArguments(argv) {
   if (sources.length !== 1) {
     fail('BAD_ARGUMENT', 'give exactly one of --config <file>, --config-from-env and --config-json <file>');
   }
-  validateCompanionSources(options);
+  validateCompanionSources({ companionsFrom: options.companionsFrom, companionsNpmRegistry: options.companionsNpmRegistry });
   return options;
 }
 
 /**
  * Companion sources only exist beside the engineering suite: the enterprise
  * tarball never declares companions, so the flags are meaningless (and a sign
- * of a mistyped command) without `--with-engineering`.
+ * of a mistyped command) without the suite in the extension list.
+ *
+ * The list is known once the configuration is read, so `parseArguments` calls this
+ * without `withEngineering` and judges the rest; the build calls it again with it.
  */
 function validateCompanionSources({ withEngineering, companionsFrom, companionsNpmRegistry }) {
   if (companionsFrom !== undefined && companionsNpmRegistry !== undefined) {
     fail('BAD_ARGUMENT', 'give at most one of --companions-from and --companions-npm-registry');
-  }
-  if (withEngineering !== true && (companionsFrom !== undefined || companionsNpmRegistry !== undefined)) {
-    fail('BAD_ARGUMENT', '--companions-from and --companions-npm-registry require --with-engineering (or HELUO_WITH_ENGINEERING in the release configuration document)');
   }
   if (companionsNpmRegistry !== undefined) {
     let url;
@@ -248,6 +250,9 @@ function validateCompanionSources({ withEngineering, companionsFrom, companionsN
     if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
       fail('BAD_ARGUMENT', '--companions-npm-registry must be an http(s) URL');
     }
+  }
+  if (withEngineering === false && (companionsFrom !== undefined || companionsNpmRegistry !== undefined)) {
+    fail('BAD_ARGUMENT', '--companions-from and --companions-npm-registry require the engineering suite (HELUO_DESKTOP_EXTENSIONS must list engineering)');
   }
 }
 
@@ -274,22 +279,36 @@ const xiaoyuanProblems = xiaoyuanDeclarationProblems(XIAOYUAN_KEYS);
 if (xiaoyuanProblems.length > 0) throw new Error(`release configuration declaration:\n- ${xiaoyuanProblems.join('\n- ')}`);
 
 /**
- * The `xiaoyuan` namespace of the package's unified configuration file, or null when no
- * Xiaoyuan key is set: the package then carries no Xiaoyuan plugin. Any key set, a token
- * included, makes the seven keys that are not secrets required: the six connection fields
- * and the bot name (CORP-DSH-ARCH-010 §9.2). Which of the two environments is in use is
- * not stated here: the plugin takes it from the network zone the installer determined
- * (CORP-DSH-ARCH-008 §4.3). The plugin refuses a configuration without a name, so none of
- * them has a default here. The two tokens travel in the secrets manifest, and an enterprise
- * may provision their references instead. The plugin's own validator judges the namespace,
- * so what is written is exactly what it accepts.
+ * The `xiaoyuan` namespace of the package's unified configuration file, or null when the
+ * extension list does not name Xiaoyuan: the package then carries no Xiaoyuan plugin, and
+ * none of its nine keys may be set. Listed, all nine are required: the six connection fields,
+ * the bot name and the two tokens (CORP-DSH-ARCH-010 §9.2). A token reaches a terminal only
+ * as the package delivers it, so one left blank could never be supplied later. Which of the
+ * two environments is in use is not stated here: the plugin takes it from the network zone
+ * the installer determined (CORP-DSH-ARCH-008 §4.3). The plugin refuses a configuration
+ * without a name, so none of them has a default here. The plugin's own validator judges the
+ * namespace, so what is written is exactly what it accepts.
+ *
+ * `secrets` are the delivered secrets a caller hands over beside the keys. A token among them fills
+ * its key's field, and is under the same rule: it needs the list to name Xiaoyuan.
+ *
+ * @param {Record<string, string>} inputs the release keys that were set
+ * @param {{listed?: boolean, secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>}} [options]
  */
-export function xiaoyuanConfigFromEnv(inputs = {}) {
-  const given = XIAOYUAN_CONFIG_KEYS.filter((key) => typeof inputs[key] === 'string' && inputs[key].trim() !== '');
-  if (given.length === 0 && deliveredSecretsFromEnv(inputs).length === 0) return null;
-  const missing = XIAOYUAN_CONFIG_KEYS.filter((key) => !given.includes(key));
+export function xiaoyuanConfigFromEnv(inputs = {}, { listed = false, secrets = [] } = {}) {
+  const handed = Array.isArray(secrets) ? secrets : [];
+  // Whether a key is given, by its own value or by a handed-over secret that fills its field.
+  const given = ({ key, field }) => (typeof inputs[key] === 'string' && inputs[key].trim() !== '')
+    || handed.some((secret) => secret?.namespace === 'xiaoyuan' && secret?.field === field);
+  if (!listed) {
+    // No key and no handed-over secret of Xiaoyuan has a row to reach.
+    const stray = XIAOYUAN_KEYS.find(given);
+    if (stray !== undefined) fail('CONFIG_INVALID', `${stray.key} is set, but HELUO_DESKTOP_EXTENSIONS does not list xiaoyuan`);
+    return null;
+  }
+  const missing = XIAOYUAN_KEYS.filter((entry) => !given(entry)).map(({ key }) => key);
   if (missing.length > 0) {
-    fail('CONFIG_INVALID', `Xiaoyuan is configured, so its seven keys that are not secrets are required; not set: ${missing.join(', ')}`);
+    fail('CONFIG_INVALID', `HELUO_DESKTOP_EXTENSIONS lists xiaoyuan, so its nine keys are required; not set: ${missing.join(', ')}`);
   }
   const namespace = {};
   for (const key of XIAOYUAN_CONFIG_KEYS) {
@@ -358,14 +377,18 @@ function packageInputsOf({ configPath, env }) {
  * mode-600 file (`configJson`); `env-contract.mjs` hands the same keys over already parsed
  * (`document`), to judge them without a build. Either way they reach the readers as the same
  * record of keys and strings as the environment does. The document is also the one source that
- * gives the build its own inputs; they are returned under `inputs`.
+ * gives the build its license and companion registry; they are returned under `inputs`, with
+ * whether the engineering suite ships, which every source states the same way: the list names it.
  *
+ * @param {{config?: object, configPath?: string, configJson?: string, env?: object,
+ *   document?: Record<string, string>, secrets?: Array<object>}} [source] `secrets` are the delivered
+ *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null,
- *   networkZones: object|null, desktopExtensions: object[]|null, xiaoyuan: object|null,
- *   tokens: object[], document: Record<string, string>|undefined, inputs: {license?: string,
- *   withEngineering: boolean, companionsNpmRegistry?: string}}}
+ *   networkZones: object|null, desktopExtensions: Array<{role: string, networkZones?: string[]}>|null,
+ *   xiaoyuan: object|null, tokens: object[], document: Record<string, string>|undefined,
+ *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
  */
-export function readReleaseConfiguration({ config, configPath, configJson, env, document: parsed } = {}) {
+export function readReleaseConfiguration({ config, configPath, configJson, env, document: parsed, secrets = [] } = {}) {
   const document = configJson === undefined ? parsed : releaseConfigFromJsonText(readConfigFile(resolve(configJson)));
   const source = document === undefined ? { config, configPath, env } : { env: document };
   const pluginConfig = resolveEmployeeConfig(source);
@@ -373,20 +396,21 @@ export function readReleaseConfiguration({ config, configPath, configJson, env, 
   const desktopUpdate = desktopUpdateConfigFromEnv(packageInputs);
   const desktopPresentation = desktopPresentationConfigFromEnv(packageInputs);
   const networkZones = networkZonesConfigFromEnv(packageInputs);
-  // Which desktop extensions ship, and in which networks, is the enterprise's choice.
+  // Which extensions ship besides the enterprise base, and in which networks, is the enterprise's
+  // choice: one list for all of them. The engineering suite and Xiaoyuan are two of its roles.
   const desktopExtensions = desktopExtensionsConfigFromEnv(packageInputs);
-  const xiaoyuan = xiaoyuanConfigFromEnv(packageInputs);
+  const lists = (role) => desktopExtensions?.some(({ role: listed }) => listed === role) ?? false;
+  const xiaoyuan = xiaoyuanConfigFromEnv(packageInputs, { listed: lists('xiaoyuan'), secrets });
   const tokens = deliveredSecretsFromEnv(packageInputs);
   // networkZones 声明扩展只运行在哪个网络（issue #776）：区域要靠包内的判定规则才能确定，
   // 配置里没有判定入口时区域永远定不下来，在这里拒绝。
   const zoned = desktopExtensions?.find(({ networkZones: zones }) => zones !== undefined);
   if (zoned !== undefined && networkZones === null) {
-    const key = DESKTOP_EXTENSION_CONFIG_KEYS.find((candidate) => candidate.endsWith(`${zoned.role.replaceAll('-', '_').toUpperCase()}_ZONES`));
-    fail('DESKTOP_CONFIG_INVALID', `${key} limits ${zoned.role} to networks, but the configuration gives no network zone entries`);
+    fail('DESKTOP_CONFIG_INVALID', `${desktopExtensionZonesKey(zoned.role)} limits ${zoned.role} to networks, but the configuration gives no network zone entries`);
   }
   return {
     config: pluginConfig, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, tokens,
-    document, inputs: buildInputsOfDocument(document),
+    document, inputs: buildInputsOfDocument(document, lists('engineering')),
   };
 }
 
@@ -396,15 +420,14 @@ export function judgeReleaseConfiguration(source) {
 }
 
 /**
- * The build's own inputs as the document gives them. A rehearsal passes them as options instead
- * and has no document. Each refusal names the key, never the value.
+ * The build's own inputs: whether the engineering suite ships comes from the extension list of
+ * every source alike; the license and the companion registry come from the document alone, and
+ * a rehearsal passes them as options. Each refusal names the key, never the value.
  */
-function buildInputsOfDocument(document) {
-  if (document === undefined) return { withEngineering: false };
+function buildInputsOfDocument(document, withEngineering) {
+  if (document === undefined) return { withEngineering };
   const license = document.HELUO_PUBLIC_LICENSE;
   if (license === undefined) fail('CONFIG_INVALID', 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision');
-  const engineering = document.HELUO_WITH_ENGINEERING;
-  if (engineering !== undefined && engineering !== 'true' && engineering !== 'false') fail('CONFIG_INVALID', 'HELUO_WITH_ENGINEERING must be true or false');
   const registry = document.HELUO_COMPANION_NPM_REGISTRY;
   if (registry !== undefined) {
     let parsed = null;
@@ -414,11 +437,11 @@ function buildInputsOfDocument(document) {
       // Refused below by the key's name: the parser's error carries the value.
     }
     if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) fail('CONFIG_INVALID', 'HELUO_COMPANION_NPM_REGISTRY must be an http(s) URL');
-    if (engineering !== 'true') fail('CONFIG_INVALID', 'HELUO_COMPANION_NPM_REGISTRY is set, but HELUO_WITH_ENGINEERING is not true');
+    if (!withEngineering) fail('CONFIG_INVALID', 'HELUO_COMPANION_NPM_REGISTRY is set, but HELUO_DESKTOP_EXTENSIONS does not list engineering');
   }
   return {
     license,
-    withEngineering: engineering === 'true',
+    withEngineering,
     ...(registry === undefined ? {} : { companionsNpmRegistry: registry }),
   };
 }
@@ -439,10 +462,13 @@ function desktopIamConfigFromConfig(config) {
   return null;
 }
 
-function buildDesktopExtension({ root, content, staging, version, role, packageName, networkZones, xiaoyuan }) {
-  // 单体插件层（skills-manager / experts / xiaoyuan）使用 forge-plugin- 前缀；enterprise 角色复用企业底座入口。
-  const name = packageName ?? (role === 'enterprise' ? '@heluo/forge-enterprise-bundle' : `@heluo/forge-plugin-${role}`);
-  const built = buildBundle({ root, entry: name, destination: join(staging, role), version, enterpriseBaseVersion: version });
+/**
+ * Build one extension of the registry into `<role>-plugin/` and return its row of the employee
+ * manifest. `role` names the package through the registry. The engineering suite is not built
+ * here: its companions and its paired base version are the suite's own.
+ */
+function buildDesktopExtension({ root, content, staging, version, role, packageName, networkZones }) {
+  const built = buildBundle({ root, entry: packageName, destination: join(staging, role), version, enterpriseBaseVersion: version });
   const directory = join(content, `${role}-plugin`);
   const file = join(directory, basename(built.tarball));
   mkdirSync(directory);
@@ -462,52 +488,11 @@ function buildDesktopExtension({ root, content, staging, version, role, packageN
     copyFileSync(built.tarball, file);
   }
   const verification = verifyBundle(file);
-  if (!verification.ok) fail('DESKTOP_PLUGIN_INVALID', `${name} failed bundle verification`);
+  if (!verification.ok) fail('DESKTOP_PLUGIN_INVALID', `${packageName} failed bundle verification`);
   return {
-    role, name, version, file: relative(content, file).split(sep).join('/'), sha256: sha256OfFile(file),
+    role, name: packageName, version, file: relative(content, file).split(sep).join('/'), sha256: sha256OfFile(file),
     ...(networkZones === undefined ? {} : { networkZones }),
   };
-}
-
-/** The network zone entries of the package's unified configuration file: `{ dev, office }`, or null when it carries none. */
-function installNetworkZonesOf(content) {
-  const read = readEnterpriseConfig(content);
-  return read.status === 'ok' && read.value.install.networkZones !== undefined ? read.value.install.networkZones : null;
-}
-
-/**
- * Extend the verified copy of the employee assets for a desktop installer with the
- * desktop extensions the package declares. They are platform-neutral bundles, so every
- * target stages them. Which ones ship, and in which networks, was decided when the
- * package was built from the enterprise's configuration and written to the package's
- * unified configuration file (`install.desktopExtensions`); a desktop job reads no
- * configuration of its own. The Xiaoyuan plugin is not one of them: it is in the
- * employee package when the enterprise configured it, and only the Windows x64 target
- * keeps it.
- */
-export function addDesktopExtensions({ root, content, staging, manifest, withDesktopExtensions }) {
-  const read = withDesktopExtensions ? readEnterpriseConfig(content) : { status: 'absent' };
-  // Each role names its package through the registry; an unknown role is refused there.
-  const entries = read.status === 'ok' ? desktopExtensionsFromInstall(read.value.install.desktopExtensions) : null;
-  const configured = (entries ?? [])
-    .filter(({ role }) => !manifest.packages.some(({ role: installed }) => installed === role));
-  if (configured.length === 0) return;
-  const version = manifest.packages.find(({ role }) => role === 'enterprise').version;
-  if (typeof version !== 'string' || version === '') fail('DESKTOP_CONFIG_INVALID', 'the employee package must declare its enterprise base version');
-  // 声明了适用区域的扩展需要包内有判定规则可探测（issue #776）；没有规则时区域无法确定，构建即失败。
-  if (configured.some(({ networkZones }) => networkZones !== undefined) && installNetworkZonesOf(content) === null) {
-    fail('DESKTOP_CONFIG_INVALID', 'desktop extensions declare network zones but the package carries no network zone entries');
-  }
-  const extensions = configured.map(({ role, packageName, networkZones }) => buildDesktopExtension({ root, content, staging, version, role, packageName, networkZones }));
-  const updated = { ...manifest, packages: [...manifest.packages, ...extensions] };
-  const body = stableJson(updated);
-  writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), body);
-
-  const sums = join(content, 'SHA256SUMS');
-  const lines = readFileSync(sums, 'utf8').trimEnd().split('\n').map((line) =>
-    line.slice(66) === EMPLOYEE_MANIFEST_FILE ? `${sha256(body)}  ${EMPLOYEE_MANIFEST_FILE}` : line);
-  lines.push(...extensions.map(({ file, sha256: digest }) => `${digest}  ${file}`));
-  writeFileSync(sums, lines.join('\n') + '\n');
 }
 
 function readReleaseManifest(path) {
@@ -731,7 +716,7 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  * Build the employee package of a tag.
  *
  * @param {{tag: string, output: string, config?: object, configPath?: string, configJson?: string, env?: object,
- *   repoRoot?: string, license?: string, withEngineering?: boolean, previousIssuers?: string[],
+ *   repoRoot?: string, license?: string, previousIssuers?: string[],
  *   allowDirty?: boolean, zipCommand?: string,
  *   companionsFrom?: string, companionsNpmRegistry?: string,
  *   secrets?: Array<{plugin: string, namespace: string, field: string, value: string}>,
@@ -743,8 +728,9 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  *   They are read here and in the delivery builder, and nowhere else: what the build
  *   returns and prints names them, never their values. With a file, an environment or a
  *   document as the source, the declared secrets of the other extensions are read from it
- *   as well (the Xiaoyuan Pulsar tokens). A document also gives the license, the
- *   engineering suite and the companion registry, under their declared keys.
+ *   as well (the Xiaoyuan Pulsar tokens). A document also gives the license and the
+ *   companion registry, under their declared keys. Which extensions ship, the engineering
+ *   suite included, comes from `HELUO_DESKTOP_EXTENSIONS` whatever the source.
  */
 export function buildEmployeePackage(input) {
   const root = resolve(input.repoRoot ?? repo);
@@ -757,15 +743,16 @@ export function buildEmployeePackage(input) {
   // judges the workflow's document with the same function, before the build starts.
   const {
     config, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, tokens, inputs,
-  } = readReleaseConfiguration({ config: input.config, configPath: input.configPath, configJson: input.configJson, env: input.env });
+  } = readReleaseConfiguration({ config: input.config, configPath: input.configPath, configJson: input.configJson, env: input.env, secrets: input.secrets });
   // A document is the whole configuration. With one as the source, the build's own inputs come
   // from it alone: the caller's would be a second opinion on what the package ships.
-  if (input.configJson !== undefined && (input.license !== undefined || input.withEngineering === true || input.companionsNpmRegistry !== undefined)) {
-    fail('BAD_ARGUMENT', 'a release configuration document gives the license, the engineering suite and the companion registry itself (HELUO_PUBLIC_LICENSE, HELUO_WITH_ENGINEERING, HELUO_COMPANION_NPM_REGISTRY): do not pass them as options beside --config-json');
+  if (input.configJson !== undefined && (input.license !== undefined || input.companionsNpmRegistry !== undefined)) {
+    fail('BAD_ARGUMENT', 'a release configuration document gives the license and the companion registry itself (HELUO_PUBLIC_LICENSE, HELUO_COMPANION_NPM_REGISTRY): do not pass them as options beside --config-json');
   }
-  // With the other sources the caller gives them; there is no document to defer to.
+  // With the other sources the caller gives the license; there is no document to defer to.
   const license = input.license ?? inputs.license;
-  const withEngineering = input.withEngineering === true || inputs.withEngineering === true;
+  // The engineering suite is an extension like the others: it ships when the list names it.
+  const withEngineering = inputs.withEngineering;
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
   // The secrets too are validated here, before the first build runs: a secret that
   // cannot be delivered must not cost a build. Their values are kept for the check
@@ -827,52 +814,53 @@ export function buildEmployeePackage(input) {
         sha256: delivery.privateSha256,
       },
     ];
-    // Engineering stays configuration-neutral, but its manifest and Loader
-    // gate must identify the exact private base shipped in this employee package.
-    if (withEngineering) {
-      const engineering = buildPublic({ ...publicInput, entry: ENGINEERING_ENTRY,
-        pairedEnterpriseVersion: delivery.privateVersion, output: join(staging, 'engineering') });
-      const engineeringRelease = readReleaseManifest(engineering.manifest);
-      if (engineeringRelease.entry.name !== ENGINEERING_ENTRY || engineeringRelease.entry.version !== delivery.privateVersion) {
-        fail('SOURCE_INVALID', 'the engineering artifact does not match the private enterprise base version');
+    // Every extension the list names is built here, once, and becomes a row of the manifest in
+    // the order of the list. Whatever a terminal receives comes out of this package: a desktop
+    // job stages what the package carries and builds nothing.
+    for (const { role, networkZones } of desktopExtensions ?? []) {
+      // Engineering stays configuration-neutral, but its manifest and Loader gate must
+      // identify the exact private base shipped in this employee package.
+      if (role === 'engineering') {
+        const engineering = buildPublic({ ...publicInput, entry: ENGINEERING_ENTRY,
+          pairedEnterpriseVersion: delivery.privateVersion, output: join(staging, 'engineering') });
+        const engineeringRelease = readReleaseManifest(engineering.manifest);
+        if (engineeringRelease.entry.name !== ENGINEERING_ENTRY || engineeringRelease.entry.version !== delivery.privateVersion) {
+          fail('SOURCE_INVALID', 'the engineering artifact does not match the private enterprise base version');
+        }
+        const tarballName = basename(engineering.tarball);
+        mkdirSync(join(content, 'engineering-plugin'));
+        for (const name of [tarballName, 'bundle-manifest.json']) {
+          copyFileSync(join(engineering.output, name), join(content, 'engineering-plugin', name));
+        }
+        packages.push({
+          role: 'engineering',
+          name: ENGINEERING_ENTRY,
+          version: engineeringRelease.entry.version,
+          file: `engineering-plugin/${tarballName}`,
+          sha256: engineeringRelease.artifact.sha256,
+        });
+        const packed = packCompanions({
+          engineeringTarball: engineering.tarball,
+          staging,
+          content,
+          from: companionsFrom,
+          registry: companionsNpmRegistry,
+          packCompanion: input.packCompanionImpl ?? packCompanionFromRegistry,
+        });
+        companions = packed.entries;
+        companionsSkipped = packed.skipped;
+        continue;
       }
-      const tarballName = basename(engineering.tarball);
-      mkdirSync(join(content, 'engineering-plugin'));
-      for (const name of [tarballName, 'bundle-manifest.json']) {
-        copyFileSync(join(engineering.output, name), join(content, 'engineering-plugin', name));
-      }
-      packages.push({
-        role: 'engineering',
-        name: ENGINEERING_ENTRY,
-        version: engineeringRelease.entry.version,
-        file: `engineering-plugin/${tarballName}`,
-        sha256: engineeringRelease.artifact.sha256,
-      });
-      const packed = packCompanions({
-        engineeringTarball: engineering.tarball,
-        staging,
-        content,
-        from: companionsFrom,
-        registry: companionsNpmRegistry,
-        packCompanion: input.packCompanionImpl ?? packCompanionFromRegistry,
-      });
-      companions = packed.entries;
-      companionsSkipped = packed.skipped;
-    }
-    // 伴随包只能与声明它的研发套件同行：没有套件却带 companions.json 的资产
-    // 会让安装器读到一份它装不了的交付。
-    if (companions.length > 0 && !withEngineering) {
-      fail('BAD_ARGUMENT', 'companions require --with-engineering; refusing an asset without the engineering suite');
-    }
-    if (xiaoyuan !== null) {
-      packages.push(buildDesktopExtension({ root, content, staging, version: delivery.privateVersion, role: 'xiaoyuan' }));
+      packages.push(buildDesktopExtension({
+        root, content, staging, version: delivery.privateVersion, role, packageName: registeredExtension(role), networkZones,
+      }));
     }
 
     // One file for every non-secret value (CORP-DSH-ARCH-009 §7.1). `config.iam` comes
     // from the same function that puts the IAM configuration in the patch row when the
     // row is the carrier; here the row names this file instead and carries no value. The desktop shell reads `config.desktop`, the
-    // installer probes `install.networkZones` once and records the zone (issue #776), and the
-    // desktop jobs stage the extensions `install.desktopExtensions` lists.
+    // installer probes `install.networkZones` once and records the zone (issue #776), and
+    // reads the extensions, and the networks each is limited to, from the manifest's rows.
     // A section without a value is not written. The file is an ordinary package file,
     // like the tarball that carries the same values: a Linux deb installs it as root,
     // and the account that runs the shell has to be able to read it. The profile copy
@@ -881,10 +869,10 @@ export function buildEmployeePackage(input) {
       config: {
         iam: runtimeIamConfig(config),
         desktop: { update: desktopUpdate, presentation: desktopPresentation, iam: desktopIamConfigFromConfig(config) },
-        // The Xiaoyuan connection, when the enterprise configured it: the plugin reads it from the base object.
+        // The Xiaoyuan connection, when the list names it: the plugin reads it from the base object.
         ...(xiaoyuan === null ? {} : { xiaoyuan }),
       },
-      install: { networkZones, desktopExtensions },
+      install: { networkZones },
     });
     writeFileSync(join(content, ENTERPRISE_CONFIG_FILE), enterpriseConfig);
 
@@ -894,9 +882,10 @@ export function buildEmployeePackage(input) {
       enterpriseTarball: delivery.privateTarball,
       buildCliLaunchersImpl: input.buildCliLaunchersImpl,
     });
-    // Key names only: `config` is never read below this point.
+    // Key names only: `config` is never read below this point. Which extensions ship is
+    // said by the rows above, each with its role.
     const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones']),
-      ...(desktopExtensions === null ? [] : ['desktopExtensions']), ...(xiaoyuan === null ? [] : ['xiaoyuan'])];
+      ...(xiaoyuan === null ? [] : ['xiaoyuan'])];
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,
       tag: input.tag,
@@ -983,7 +972,6 @@ function main() {
     env: options.configFromEnv ? process.env : undefined,
     // A document gives the license under its own key; the other sources leave it to the option or the environment.
     license: options.license ?? (options.configJson === undefined ? process.env.HELUO_PUBLIC_LICENSE : undefined),
-    withEngineering: options.withEngineering,
     companionsFrom: options.companionsFrom,
     companionsNpmRegistry: options.companionsNpmRegistry,
     previousIssuers: options.previousIssuers,

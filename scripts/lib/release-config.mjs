@@ -27,6 +27,9 @@ import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
 import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 import { desktopExtensionZonesKey, ENTERPRISE_CONFIG } from '../../services/forge-desktop/enterprise-config.mjs';
 
+/** The name of an extension's zone key: `skills-manager` gives `HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES`. */
+export { desktopExtensionZonesKey };
+
 /** Namespaces that hold declared keys, in the order every list below is built. */
 const NAMESPACE_ORDER = Object.freeze(['iam', 'gitee', 'xiaoyuan', 'desktop', 'network', 'nacos', 'build']);
 const MODULE_OF = Object.freeze({ iam: 'IAM', gitee: 'GITEE', desktop: 'DESKTOP', network: 'NETWORK_ZONE', xiaoyuan: 'XIAOYUAN', nacos: 'NACOS', build: 'BUILD' });
@@ -55,34 +58,40 @@ const ROLE_NAME = /^[a-z0-9][a-z0-9-]*$/u;
 const EXTENSION_ZONE_KEY = /^HELUO_DESKTOP_EXTENSION_[A-Z0-9_]+_ZONES$/u;
 
 /**
- * Problems of the desktop extension registry: an extension is a role with the package that
- * implements it, each has a zone key of its own, and no zone key is left without a role.
+ * Problems of the extension registry: an extension is a role with the package that implements it, one
+ * that can be limited to networks has a zone key of its own, and no zone key is left without its role.
  */
 function extensionProblems(group) {
   const keys = Object.keys(group.keys ?? {});
   const extensions = group.extensions;
-  if (!Array.isArray(extensions) || extensions.length === 0) return ['desktop.extensions must list the desktop extensions an employee package can carry'];
+  if (!Array.isArray(extensions) || extensions.length === 0) return ['build.extensions must list the extensions an employee package can carry besides the enterprise base'];
   const problems = [];
-  if (!keys.includes(DESKTOP_EXTENSIONS_KEY)) problems.push(`desktop.keys must declare ${DESKTOP_EXTENSIONS_KEY}`);
+  if (!keys.includes(DESKTOP_EXTENSIONS_KEY)) problems.push(`build.keys must declare ${DESKTOP_EXTENSIONS_KEY}`);
   const roles = new Set();
   const packages = new Set();
   for (const entry of extensions) {
-    if (entry === null || typeof entry !== 'object' || typeof entry.role !== 'string' || !ROLE_NAME.test(entry.role) || entry.role === 'xiaoyuan') {
-      problems.push('desktop.extensions: a role is lower case with dashes, and Xiaoyuan is configured by its own keys');
+    if (entry === null || typeof entry !== 'object' || typeof entry.role !== 'string' || !ROLE_NAME.test(entry.role)) {
+      problems.push('build.extensions: a role is lower case with dashes');
       continue;
     }
     if (typeof entry.package !== 'string' || !entry.package.startsWith('@heluo/forge-')) {
-      problems.push(`desktop.extensions: ${entry.role} must name the package that implements it`);
+      problems.push(`build.extensions: ${entry.role} must name the package that implements it`);
     } else if (packages.has(entry.package)) {
-      problems.push(`desktop.extensions: ${entry.package} implements two roles`);
+      problems.push(`build.extensions: ${entry.package} implements two roles`);
     }
-    if (roles.has(entry.role)) problems.push(`desktop.extensions: ${entry.role} is registered twice`);
+    if (roles.has(entry.role)) problems.push(`build.extensions: ${entry.role} is registered twice`);
     roles.add(entry.role);
     packages.add(entry.package);
-    if (!keys.includes(desktopExtensionZonesKey(entry.role))) problems.push(`desktop.extensions: ${entry.role} has no ${desktopExtensionZonesKey(entry.role)}`);
+    if (entry.zoneKey !== undefined && typeof entry.zoneKey !== 'boolean') problems.push(`build.extensions: ${entry.role} has a zoneKey that is not true or false`);
+    const zoneKey = desktopExtensionZonesKey(entry.role);
+    if (entry.zoneKey === false) {
+      if (keys.includes(zoneKey)) problems.push(`build.${zoneKey}: ${entry.role} is not limited to networks and takes no zone key`);
+    } else if (!keys.includes(zoneKey)) {
+      problems.push(`build.extensions: ${entry.role} has no ${zoneKey}`);
+    }
   }
   for (const key of keys.filter((name) => EXTENSION_ZONE_KEY.test(name))) {
-    if (![...roles].some((role) => desktopExtensionZonesKey(role) === key)) problems.push(`desktop.${key}: no registered extension has this role`);
+    if (![...roles].some((role) => desktopExtensionZonesKey(role) === key)) problems.push(`build.${key}: no registered extension has this role`);
   }
   return problems;
 }
@@ -149,7 +158,7 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
         problems.push(`${at}: private configuration lands in a field`);
       }
     }
-    if (namespace === 'desktop') problems.push(...extensionProblems(group));
+    if (namespace === 'build') problems.push(...extensionProblems(group));
   }
   return problems;
 }
@@ -226,10 +235,17 @@ export const DESKTOP_UPDATE_CONFIG_KEYS = keysOf(({ key }) => key.startsWith('HE
  */
 export const DESKTOP_PRESENTATION_CONFIG_KEYS = keysOf(({ key }) => key === 'HELUO_IAM_DISPLAY_NAME');
 
-/** The desktop extensions an employee package can carry: each role with the package that implements it. */
-export const DESKTOP_EXTENSION_REGISTRY = Object.freeze(ENTERPRISE_CONFIG.desktop.extensions.map((entry) => Object.freeze({ ...entry })));
-/** The keys that configure the desktop extensions: the list of those enabled, then a zone key per registered role. */
-export const DESKTOP_EXTENSION_CONFIG_KEYS = Object.freeze([DESKTOP_EXTENSIONS_KEY, ...DESKTOP_EXTENSION_REGISTRY.map(({ role }) => desktopExtensionZonesKey(role))]);
+/**
+ * The extensions an employee package can carry besides the enterprise base: each role with the
+ * package that implements it, and whether it can be limited to networks.
+ */
+export const DESKTOP_EXTENSION_REGISTRY = Object.freeze(ENTERPRISE_CONFIG.build.extensions.map((entry) => Object.freeze({ zoneKey: true, ...entry })));
+/**
+ * The keys that decide which extensions an employee package carries: the list, then a zone key per
+ * registered extension that can be limited to networks.
+ */
+export const DESKTOP_EXTENSION_CONFIG_KEYS = Object.freeze([DESKTOP_EXTENSIONS_KEY,
+  ...DESKTOP_EXTENSION_REGISTRY.filter(({ zoneKey }) => zoneKey).map(({ role }) => desktopExtensionZonesKey(role))]);
 
 /** Every desktop key: read from the configuration file as well as from the environment. */
 export const DESKTOP_RELEASE_KEYS = Object.freeze([...DESKTOP_UPDATE_CONFIG_KEYS, ...DESKTOP_PRESENTATION_CONFIG_KEYS, ...DESKTOP_EXTENSION_CONFIG_KEYS]);
@@ -242,7 +258,7 @@ export const DESKTOP_RELEASE_KEYS = Object.freeze([...DESKTOP_UPDATE_CONFIG_KEYS
  */
 export const NETWORK_ZONE_CONFIG_KEYS = keysOf(({ module }) => module === 'NETWORK_ZONE');
 
-/** The Xiaoyuan connection keys: the eight that are not tokens. They fill the package's unified configuration file. */
+/** The Xiaoyuan connection keys: the seven that are not tokens. They fill the package's unified configuration file. */
 export const XIAOYUAN_CONFIG_KEYS = keysOf(({ module, sensitivity }) => module === 'XIAOYUAN' && sensitivity !== 'secret');
 
 /**
@@ -255,7 +271,7 @@ export const DELIVERED_SECRET_KEYS = keysOf(({ ci, sensitivity, ref }) => ci && 
 /**
  * The delivered secrets the environment gives, each as the manifest lists it: the owning
  * package, the namespace, the field it fills and the value, as written. A key that is unset
- * or blank is left out: an enterprise may provision such a reference instead of delivering it.
+ * or blank is left out: a secret reaches a terminal only as the package delivers it.
  */
 export function deliveredSecretsFromEnv(env = {}) {
   return DECLARED_RELEASE_KEYS
@@ -371,10 +387,11 @@ function networkZonesOf(key, raw) {
 }
 
 /**
- * The desktop extensions the configuration enables, each with the networks it runs in when its
- * zone key is set, or null when none is enabled. The employee package declares this very list in
- * its unified configuration file (`install.desktopExtensions`). A zone key counts only for an
- * extension the list names: one set for another role is a configuration error, not a value to keep.
+ * The extensions the configuration enables, each with the networks it runs in when its zone key
+ * is set, or null when none is enabled. They become rows of the employee package's manifest, in the
+ * order of the list. A zone key counts only for an extension the list names: one set for another
+ * role is a configuration error, not a value to keep. An extension that is not limited to networks
+ * has no zone key and always runs in both.
  */
 export function desktopExtensionsConfigFromEnv(source = {}) {
   const enabled = [];
@@ -387,12 +404,11 @@ export function desktopExtensionsConfigFromEnv(source = {}) {
     enabled.push(role);
   }
   const extensions = [];
-  for (const { role } of DESKTOP_EXTENSION_REGISTRY) {
+  for (const { role, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
     const key = desktopExtensionZonesKey(role);
-    const zones = source[key];
+    const zones = zoneKey ? source[key] : undefined;
     if (typeof zones !== 'string' || zones.trim() === '') {
-      if (!enabled.includes(role)) continue;
-      extensions.push({ role });
+      if (enabled.includes(role)) extensions.push({ role });
       continue;
     }
     if (!enabled.includes(role)) throw configInvalid(`${key} is set, but ${DESKTOP_EXTENSIONS_KEY} does not list ${role}`);
@@ -403,31 +419,8 @@ export function desktopExtensionsConfigFromEnv(source = {}) {
   return enabled.length === 0 ? null : extensions;
 }
 
-/**
- * The desktop extensions an employee package declares it carries (`install.desktopExtensions`),
- * each resolved to its package, or null when it declares none. The section is judged here,
- * where the registered roles are known; nothing that stages an extension guesses a package.
- */
-export function desktopExtensionsFromInstall(value) {
-  if (value === undefined) return null;
-  const invalid = (reason) => configInvalid(`install.desktopExtensions ${reason}`, 'DESKTOP_CONFIG_INVALID');
-  if (!Array.isArray(value) || value.length === 0) throw invalid('must be a non-empty array');
-  const seen = new Set();
-  return value.map((item) => {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) throw invalid('must list an object per extension');
-    const registered = DESKTOP_EXTENSION_REGISTRY.find(({ role }) => role === item.role);
-    if (registered === undefined) throw invalid(`lists an extension that is not registered: ${String(item.role)}`);
-    if (seen.has(item.role)) throw invalid(`lists ${item.role} twice`);
-    if (Object.keys(item).some((field) => !['role', 'networkZones'].includes(field))) throw invalid(`may only carry role and networkZones (${item.role})`);
-    seen.add(item.role);
-    if (item.networkZones === undefined) return { role: item.role, packageName: registered.package };
-    const zones = item.networkZones;
-    if (!Array.isArray(zones) || zones.length === 0 || zones.some((zone) => !NETWORKS.includes(zone)) || new Set(zones).size !== zones.length) {
-      throw invalid(`has invalid network zones for ${item.role}: dev, office or both, at most once each`);
-    }
-    return { role: item.role, packageName: registered.package, networkZones: NETWORKS.filter((network) => zones.includes(network)) };
-  });
-}
+/** The package that implements a role of the registry. The role was judged where the list was read. */
+export const registeredExtension = (role) => DESKTOP_EXTENSION_REGISTRY.find((entry) => entry.role === role)?.package;
 
 const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;
 /** Long enough for a real platform name, short enough for the toolbar. */

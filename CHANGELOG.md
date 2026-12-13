@@ -8,7 +8,7 @@
 
 ## [Unreleased]
 
-本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，并在 IAM 网关迁移后继续使用原有个人凭证；同时降低并发登录与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。发布配置改为环境里的一份 JSON 文档，制包方新增配置项不再需要修改工作流。
+本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，并在 IAM 网关迁移后继续使用原有个人凭证；同时降低并发登录与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。发布配置改为环境里的一份 JSON 文档，制包方新增配置项不再需要修改工作流；随员工包交付的扩展在文档里用一个列表指定，每个扩展只构建一次。
 
 ### Added
 
@@ -24,10 +24,13 @@
 - `forge-plugin-devops-workbench` 重构 RMP SSO singleflight 取消解耦与缓存代次管理，避免并发请求互相取消导致登录态失效（#872）。
 - `forge-core-iam` 个人访问凭证不再按网关地址绑定（ADR-37）：企业迁移 AI 网关地址后，已保存的凭证继续用于新地址，员工升级无需重新申请或录入，已启用模型与首选模型保留；需要重录时界面说明原因并提供网关控制台入口（#910）。
 - 发布配置的取值入口改为 `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG`，取值是一份 JSON 文档（ADR-39）：工作流只映射这一个 Secret，由暂存步骤校验后交给统一构建，新增发布配置键只改声明。桌面扩展是否随包、适用哪个网络并入同一份文档，由企业的配置决定；首次出包前须先保存该 Secret，文档里用 `HELUO_DESKTOP_EXTENSIONS` 指定随包的扩展（#783）。
+- 随员工包交付的插件除企业底座外统一归桌面扩展（ADR-40）：研发套件与小原并入扩展登记表，是否随包只看发布配置文档的 `HELUO_DESKTOP_EXTENSIONS`；每个列出的扩展由员工包作业构建一次并随员工包交付，桌面作业只搬运核对。终端的插件资产只含企业底座。首次用新构建出包前须在文档里写出要随包的扩展，要带研发套件写 `engineering`（#955）。
 
 ### Removed
 
 - 删除工作流里逐键映射的配置块及其生成与同步检查（`node scripts/env-contract.mjs write`、`check-sync`），以及仓库内的桌面扩展开关文件 `services/forge-desktop/desktop-extensions.json`（#783）。
+- 删除仓库变量 `HELUO_WITH_ENGINEERING` 及出包参数 `--with-engineering`、桌面暂存参数 `--with-desktop-extensions`；员工包统一配置文件不再写 `install.desktopExtensions`，扩展与适用网络只在员工包清单的行上（#955）。
+- 删除管理员命令 `heluo-forge credential set`：不是 IAM 客户端密钥的密钥只随员工包交付，由安装器写入；小原随包时两个令牌必须随包给出，不再支持留空后由管理员在各终端预置。`heluo-forge client-secret set|replace` 不变（#956）。
 
 ### Removed
 

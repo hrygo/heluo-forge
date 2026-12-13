@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -87,6 +88,7 @@ import {
   NETWORK_ZONE_RECORD_FILE as BASE_NETWORK_ZONE_RECORD_FILE,
   parseNetworkZoneRecord,
 } from '../packages/forge-enterprise-bundle/src/network.mjs';
+import { openCredentialReader } from '@heluo/forge-core-credentials-keychain';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/init-enterprise-plugin.mjs', import.meta.url));
 const TOOL_ROOT = dirname(dirname(SCRIPT));
@@ -3267,6 +3269,8 @@ const DELIVERED = Object.freeze({
 });
 const DELIVERED_VALUES = Object.freeze({ iam: 'corp-secret-value\n', xiaoyuan: 'synthetic-pulsar-token-5c8e-2d1f' });
 const DELIVERED_REFS = { iam: 'enterprise-oidc', xiaoyuan: 'xiaoyuan_dev_pulsar_token' };
+/** 安装器写入其余密钥时，命令行上紧跟 CLI 的那个词：插件 CLI 写入交付密钥的内部入口。 */
+const DELIVER_SECRET_ARG = '--deliver-secret';
 
 function deliveryPath(directory, file) {
   return join(directory, SECRETS_DIRECTORY, file);
@@ -3499,10 +3503,11 @@ test('secrets delivery: the installer stores the IAM client secret first and the
     { ref: DELIVERED_REFS.iam, status: 'provisioned' },
     { ref: DELIVERED_REFS.xiaoyuan, status: 'provisioned' },
   ]);
-  // IAM 那一条走它自己的命令；其余各条经同一个 CLI、同一个执行器与凭据库目录写入，命令行上只有引用名。
-  assert.deepEqual(writes.map(({ args, input }) => [args.slice(1, 3).join(' '), args[args.indexOf('--ref') + 1], input]), [
-    ['client-secret set', DELIVERED_REFS.iam, DELIVERED_VALUES.iam],
-    ['credential set', DELIVERED_REFS.xiaoyuan, DELIVERED_VALUES.xiaoyuan],
+  // IAM 那一条走它自己的命令；其余各条经同一个 CLI 的内部入口、同一个执行器与凭据库目录写入，
+  // 命令行上只有引用名。
+  assert.deepEqual(writes.map(({ args, input }) => [args[1], args[args.indexOf('--ref') + 1], input]), [
+    ['client-secret', DELIVERED_REFS.iam, DELIVERED_VALUES.iam],
+    [DELIVER_SECRET_ARG, DELIVERED_REFS.xiaoyuan, DELIVERED_VALUES.xiaoyuan],
   ]);
   assert.equal(writes[1].args[0], writes[0].args[0]);
   assert.ok(writes[1].args.includes('--if-unchanged'));
@@ -3525,7 +3530,7 @@ test('secrets delivery: the installer stores the IAM client secret first and the
 /** 其余密钥的写入被凭据库拒绝的执行器：`mode` 为 `refuse`（非零退出）或 `throw`。 */
 function refusingCredentialExec(mode) {
   return async (args) => {
-    if (args[1] !== 'credential') return { code: 0, stdout: '', stderr: '' };
+    if (args[1] !== DELIVER_SECRET_ARG) return { code: 0, stdout: '', stderr: '' };
     if (mode === 'throw') throw Object.assign(new Error('spawn failed'), { code: 'ENOENT' });
     return { code: 4, stdout: '', stderr: 'IAM_CREDENTIAL_PROVISION_FAILED: 无法预置凭据，请核对输入与凭据存储（SQLITE_IOERR）' };
   };
@@ -3573,7 +3578,7 @@ test('secrets delivery: when the IAM client secret was stored just before, a fai
   let refuse = true;
   const fx = foundationFixture(t, {
     fetchImpl: discoveryFixture,
-    scriptExec: async (args) => (args[1] === 'credential' && refuse ? refusingCredentialExec('refuse')(args) : { code: 0, stdout: '', stderr: '' }),
+    scriptExec: async (args) => (args[1] === DELIVER_SECRET_ARG && refuse ? refusingCredentialExec('refuse')(args) : { code: 0, stdout: '', stderr: '' }),
   });
   const release = writeFoundationRelease(fx.root);
   declareClientSecret(release, true);
@@ -3629,7 +3634,7 @@ test('secrets delivery: a package without the IAM client secret has its other se
   const fx = foundationFixture(t, {
     fetchImpl: async () => assert.fail('no IAM client secret means nothing to discover'),
     scriptExec: async (args, options) => {
-      writes.push([args.slice(1, 3).join(' '), args[args.indexOf('--ref') + 1], Buffer.from(options.input).toString('utf8')]);
+      writes.push([args[1], args[args.indexOf('--ref') + 1], Buffer.from(options.input).toString('utf8')]);
       return { code: 0, stdout: '', stderr: '' };
     },
   });
@@ -3641,7 +3646,7 @@ test('secrets delivery: a package without the IAM client secret has its other se
   const outcome = await fx.run(release);
   assert.equal(outcome.result.clientSecret, 'absent');
   assert.deepEqual(outcome.result.secrets, [{ ref: DELIVERED_REFS.xiaoyuan, status: 'provisioned' }]);
-  assert.deepEqual(writes, [['credential set', DELIVERED_REFS.xiaoyuan, DELIVERED_VALUES.xiaoyuan]]);
+  assert.deepEqual(writes, [[DELIVER_SECRET_ARG, DELIVERED_REFS.xiaoyuan, DELIVERED_VALUES.xiaoyuan]]);
   assert.equal(existsSync(delivered.files.xiaoyuan), false);
   // 包里一个密钥都没有时，结论与从前的包一样，没有 `secrets` 这一项。
   const bare = writeFoundationRelease(join(fx.root, 'bare'));
@@ -3649,6 +3654,73 @@ test('secrets delivery: a package without the IAM client secret has its other se
   const none = await fx.run(bare);
   assert.equal(none.result.clientSecret, 'absent');
   assert.equal(Object.hasOwn(none.result, 'secrets'), false);
+});
+
+test('secrets delivery: the command line the installer builds is one the real CLI accepts, and the secret lands in the store it named', { skip: process.platform === 'win32' }, async (t) => {
+  // 安装器随包单独分发，引不到 CLI 的模块：入口参数两边各写一次。这里不用替身执行器应答——
+  // 安装器照常拼出命令行，由真的子进程运行仓库里真实的 CLI，写进真的凭据库。
+  const realCli = join(TOOL_ROOT, 'packages', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
+  const fx = foundationFixture(t, {
+    fetchImpl: async () => assert.fail('no IAM client secret means nothing to discover'),
+    afterAdd: (profile) => {
+      // 夹具装好企业底座时写下的 CLI 替身，换成指向仓库里真实 CLI 的链接。
+      const fixture = join(profile.profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), bundledCliEntry);
+      rmSync(fixture, { force: true });
+      symlinkSync(realCli, fixture);
+    },
+    scriptExec: (args, options) => new Promise((resolveRun, reject) => {
+      const { input, ...rest } = options;
+      const child = spawn(args[0], args.slice(1), { ...rest, stdio: ['pipe', 'pipe', 'pipe'] });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+      child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+      child.on('error', reject);
+      child.on('close', (code) => resolveRun({ code, stdout, stderr }));
+      child.stdin.end(input);
+    }),
+  });
+  const release = writeFoundationRelease(fx.root);
+  const delivered = writeSecretsDelivery(fx.root, { names: ['xiaoyuan'] });
+  const outcome = await fx.run(release);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.deepEqual(outcome.result.secrets, [{ ref: DELIVERED_REFS.xiaoyuan, status: 'provisioned' }]);
+  assert.equal(existsSync(delivered.files.xiaoyuan), false, '写进凭据库的密钥文件删除');
+  // 取值按交付时的原样进了安装器指定的凭据库。
+  const reader = await openCredentialReader({ directory: join(fx.root, 'fixture-credentials') });
+  t.after(() => reader.close());
+  assert.equal((await reader.resolve(DELIVERED_REFS.xiaoyuan))?.value, DELIVERED_VALUES.xiaoyuan);
+  for (const text of [JSON.stringify(outcome.result), outcome.lines.join('\n')]) {
+    assert.equal(text.includes(DELIVERED_VALUES.xiaoyuan), false, '结论里只有引用名');
+  }
+});
+
+test('secrets delivery: a secret that is not delivered has no command to supply it — the old manual entry is refused and writes nothing', { skip: process.platform === 'win32' }, async (t) => {
+  // 管理员预置的入口已收掉：`credential set` 是一条不认识的命令。安装器与 CLI 同在一个员工包里，
+  // 这里同样运行真实的 CLI。
+  const realCli = join(TOOL_ROOT, 'packages', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
+  const store = tempRoot(t);
+  const refused = (args, input) => new Promise((resolveRun) => {
+    const child = spawn(process.execPath, [realCli, ...args], { env: { ...process.env, HELUO_FORGE_STORE_DIRECTORY: store }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+    child.on('close', (code) => resolveRun({ code, stdout, stderr }));
+    child.stdin.end(input);
+  });
+  for (const args of [
+    ['credential', 'set', '--ref', DELIVERED_REFS.xiaoyuan], ['credential', 'set', '--ref', DELIVERED_REFS.xiaoyuan, '--if-unchanged'],
+  ]) {
+    const result = await refused(args, DELIVERED_VALUES.xiaoyuan);
+    assert.equal(result.code, 64, `${args.join(' ')}: ${result.stderr}`);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /用法/u);
+    // 用法里不再列出这条命令，也不回显取值。
+    assert.doesNotMatch(result.stderr, /credential set/u, args.join(' '));
+    assert.doesNotMatch(result.stderr, /xiaoyuan|synthetic-pulsar/u, args.join(' '));
+  }
+  await assert.rejects(readFile(join(store, 'credentials.sqlite')), { code: 'ENOENT' });
 });
 
 test('secrets delivery: a system-managed delivery keeps every secret file after it is stored', {
@@ -3659,7 +3731,7 @@ test('secrets delivery: a system-managed delivery keeps every secret file after 
     profileName: 'heluo-desktop',
     fetchImpl: discoveryFixture,
     scriptExec: async (args, options) => {
-      writes.push([args.slice(1, 3).join(' '), Buffer.from(options.input).toString('utf8')]);
+      writes.push([args[1], Buffer.from(options.input).toString('utf8')]);
       return { code: 0, stdout: '', stderr: '' };
     },
   });
@@ -3676,7 +3748,7 @@ test('secrets delivery: a system-managed delivery keeps every secret file after 
     preflightDesktopDelivery(release.dir, { retainSecretSource: true });
     const outcome = await fx.run(release);
     assert.equal(outcome.result.status, 'installed', JSON.stringify(outcome.result));
-    assert.deepEqual(writes.map(([command]) => command), ['client-secret set', 'credential set']);
+    assert.deepEqual(writes.map(([command]) => command), ['client-secret', DELIVER_SECRET_ARG]);
     assert.equal(Object.values(delivered.files).every((path) => existsSync(path)), true);
     assert.deepEqual(Object.fromEntries(Object.entries(delivered.files).map(([name, path]) => [name, readFileSync(path)])), before);
     assert.ok(outcome.lines.some((line) => line.startsWith(`密钥「${DELIVERED_REFS.xiaoyuan}」：`) && line.endsWith('系统包继续管理原交付文件')), JSON.stringify(outcome.lines));

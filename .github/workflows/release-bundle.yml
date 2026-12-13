@@ -38,14 +38,19 @@ name: release-bundle
 #   - its deployment branches and tags: restrict to the tag pattern `v*`;
 #   - environment secret: `HELUO_RELEASE_CONFIG`, among whose keys are
 #     `HELUO_PUBLIC_LICENSE` (the declared license of the build),
-#     `HELUO_WITH_ENGINEERING` (`true` to add the engineering extension),
-#     `HELUO_DESKTOP_EXTENSIONS` (the desktop extensions the package carries) and
+#     `HELUO_DESKTOP_EXTENSIONS` (the extensions the package carries besides the
+#     enterprise base: `engineering` adds the engineering suite, `xiaoyuan` the
+#     Xiaoyuan plugin, `skills-manager` and `experts` their plugins) and
 #     `HELUO_COMPANION_NPM_REGISTRY` (the internal registry the engineering
 #     suite's companion packages are packed from; empty means the build leaves
 #     the optional companions out instead of reaching for a public registry).
 #   Companion tarballs are fetched from that registry at build time and shipped
 #   inside the package: the repository never carries them, and no employee
 #   machine is asked to reach a registry.
+#
+# The install unit alone becomes an asset of its own. An extension, the
+# engineering suite included, travels only inside the employee package and the
+# desktop installers made from it; the desktop jobs copy it and build nothing.
 on:
   push:
     tags: ['v*']
@@ -376,8 +381,7 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target mac-arm64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --with-desktop-extensions
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
@@ -512,7 +516,6 @@ jobs:
             --dsh-tgz "$DSH_TGZ" \
             --target win-x64 \
             --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --with-desktop-extensions \
             "${options[@]}"
       - name: Stage the bundled runtime
         shell: bash
@@ -630,8 +633,7 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target linux-x64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --with-desktop-extensions
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
@@ -747,8 +749,7 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target linux-arm64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --with-desktop-extensions
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.

@@ -6,7 +6,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,6 +57,44 @@ export const FREE_FORM = Object.freeze(
     'HELUO_NACOS_PASSWORD',
   ].map((key) => VALUES[key]),
 );
+
+/** The nine Xiaoyuan keys as an administrator saves them: seven that are not secrets and two tokens. */
+export const XIAOYUAN = Object.freeze({
+  HELUO_XIAOYUAN_DEV_API_BASE_URL: 'https://bind-dev.corp.example',
+  HELUO_XIAOYUAN_DEV_BROKER_URL: 'pulsar://dev.corp.example:6650',
+  HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE: 'dev-only',
+  HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: 'synthetic-dev-credential',
+  HELUO_XIAOYUAN_OA_API_BASE_URL: 'https://bind-oa.corp.example/gateway/aim-yai',
+  HELUO_XIAOYUAN_OA_BROKER_URL: 'pulsar+ssl://oa.corp.example:6651',
+  HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE: 'oa-only',
+  HELUO_XIAOYUAN_OA_PULSAR_TOKEN: 'synthetic-oa-credential',
+  HELUO_XIAOYUAN_BOT_NAME: '企业助手',
+});
+export const XIAOYUAN_TOKENS = Object.freeze(['HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN']);
+/** The configuration that lists Xiaoyuan and gives the seven keys that are not tokens. */
+export const XIAOYUAN_LISTED = Object.freeze({
+  HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan',
+  ...Object.fromEntries(Object.entries(XIAOYUAN).filter(([key]) => !XIAOYUAN_TOKENS.includes(key))),
+});
+
+/**
+ * The source of the extensions the employee build turns into `<role>-plugin/`, copied into a
+ * source fixture: each plugin with the files its manifest says it ships.
+ */
+export function copyExtensionSources(root) {
+  mkdirSync(join(root, 'packages', 'forge-enterprise-bundle'), { recursive: true });
+  cpSync(join(TOOL_ROOT, 'packages', 'forge-enterprise-bundle', 'package.json'),
+    join(root, 'packages', 'forge-enterprise-bundle', 'package.json'));
+  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan']) {
+    const source = join(TOOL_ROOT, 'packages', slug);
+    const destination = join(root, 'packages', slug);
+    const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
+    mkdirSync(destination, { recursive: true });
+    for (const name of [...manifest.files, 'package.json']) {
+      cpSync(join(source, name), join(destination, name), { recursive: true });
+    }
+  }
+}
 
 export function temp(t, prefix) {
   const root = mkdtempSync(join(tmpdir(), prefix));

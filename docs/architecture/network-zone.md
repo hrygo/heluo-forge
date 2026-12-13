@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-008 |
 | 文档名称 | 安装期网络区域判定与消费机制 |
-| 版本 | V0.4.0 |
+| 版本 | V0.5.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -16,7 +16,7 @@
 | 最后更新 | 2026-12-13 |
 | 门禁 | 进入交付前在真实办公网与开发测试网、三平台安装路径和锁定宿主上取证，判据见 §8；§9 的问题由对应责任方答复 |
 
-> 编制依据：[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>) 给出的背景——同一个员工包投放到办公网与开发测试网，部分插件只在其中一个网络运行。实现依据为 2026-12-10 核对的员工安装器、统一构建、企业底座及下游插件代码；随包扩展是否启用、适用哪个网络的入口于 2026-12-13 并入发布配置文档（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）。仓库锁定的宿主是 DSH `0.2.2-rc.5`，其依赖注入框架为 cordis `4.1.0`。底座对区域记录的发布已在锁定宿主的隔离 Profile 验证。底座与安装器的其他结果见[企业账号与模型组合包详细设计的验证记录](../design/plugins/forge-enterprise.md#实现与验证记录)，真实双网探测与三平台安装待验证。
+> 编制依据：[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>) 给出的背景——同一个员工包投放到办公网与开发测试网，部分插件只在其中一个网络运行。实现依据为 2026-12-10 核对的员工安装器、统一构建、企业底座及下游插件代码；随包扩展是否启用、适用哪个网络的入口于 2026-12-13 并入发布配置文档（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；除企业底座外随包交付的插件都归桌面扩展、由员工包作业各构建一次，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)，[ADR-40](platform-architecture.md#14-架构决策记录)）。仓库锁定的宿主是 DSH `0.2.2-rc.5`，其依赖注入框架为 cordis `4.1.0`。底座对区域记录的发布已在锁定宿主的隔离 Profile 验证。底座与安装器的其他结果见[企业账号与模型组合包详细设计的验证记录](../design/plugins/forge-enterprise.md#实现与验证记录)，真实双网探测与三平台安装待验证。
 >
 > 关联文档：[企业配置声明与读取机制](enterprise-config.md)、[企业配置端到端方案](enterprise-config-end-to-end.md)、[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)、[公版插件、企业私有包与官方 DSH 集成方案](public-enterprise-bundle.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[DevOps 接入详细设计](../design/plugins/forge-devops.md)、[DOP 工作台插件详细设计](../design/plugins/forge-devops-workbench.md)、[桌面安装包与员工包制作方案](../plans/2026-11-19-desktop-bundle-packaging.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)。
 
@@ -56,15 +56,14 @@
 | 载体 | 位置 | 写入方 | 读取方 |
 |---|---|---|---|
 | `enterprise-config.json` 的 `install.networkZones` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 安装器 |
-| `enterprise-config.json` 的 `install.desktopExtensions` | 员工包根，列入 `SHA256SUMS` | 统一构建 | 桌面作业暂存扩展时 |
-| `employee-manifest.json` | 员工包根，列入 `SHA256SUMS` | 统一构建，桌面作业暂存扩展时追加条目 | 桌面壳盘点、安装器 |
+| `employee-manifest.json` | 员工包根，列入 `SHA256SUMS` | 统一构建：每个列出的扩展一行，带它适用的区域 | 桌面壳盘点、安装器 |
 | `.heluo-network-zone.json` | profile 根（`<DSH_HOME>/profiles/<名>/`），权限 `0600` | 安装器 | 企业底座 |
 | `forgeEnterpriseBase.network` | 运行期对象字段，不落盘 | 企业底座 | DOP 插件、工作台和小原AI助手 |
 
 ```mermaid
 flowchart LR
-  document["发布配置文档：两个区域的 DOP 入口，启用的扩展与各自的区域"] --> rules["enterprise-config.json"]
-  rules -->|install.desktopExtensions| manifest["employee-manifest.json"]
+  document["发布配置文档：两个区域的 DOP 入口，随包的扩展与各自的适用区域"] -->|区域的 DOP 入口| rules["enterprise-config.json"]
+  document -->|扩展列表与区域键| manifest["employee-manifest.json"]
   rules --> installer["员工安装器：确定区域，裁剪扩展"]
   manifest --> installer
   installer -->|成功路径写入| record[".heluo-network-zone.json"]
@@ -173,10 +172,10 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 | 键 | 取值 | 含义 |
 |---|---|---|
-| `HELUO_DESKTOP_EXTENSIONS` | 逗号分隔的角色列表，取值只能取自声明里的登记表（`desktop.extensions`），每个角色至多一次 | 列出的扩展随员工包交付，次序就是包里的次序；不写时不带任何可选扩展 |
+| `HELUO_DESKTOP_EXTENSIONS` | 逗号分隔的角色列表，取值只能取自声明里的登记表（`build.extensions`），每个角色至多一次 | 列出的扩展随员工包交付，次序就是包里的次序；不写时员工包只带企业底座 |
 | `HELUO_DESKTOP_EXTENSION_<角色>_ZONES` | `dev`、`office`，或两者以逗号分隔，各至多一次 | 该扩展只适用的网络，不写或留空即双网通用。只对列表里有的角色有效：列表里没有这个角色时写了即构建失败 |
 
-角色与实现它的包在登记表里，不是取值。现在登记了 `skills-manager`（`@heluo/forge-plugin-skills-manager`）与 `experts`（`@heluo/forge-plugin-experts`）。小原不在登记表里：它随自己的连接配置进员工包，两个网络的连接都在包里，按区域选用，不走安装期裁剪。
+角色与实现它的包在登记表里，不是取值。除企业底座外，随员工包交付的插件都是桌面扩展，现在登记了研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager`（`@heluo/forge-plugin-skills-manager`）与专家 `experts`（`@heluo/forge-plugin-experts`）。研发套件与小原在两个网络都运行，没有区域键：小原两个网络的连接都在包里，按区域选用，不走安装期裁剪。
 
 发布配置文档里的一段。`office-tools` 与 `dev-tools` 是为说明适用区域而假设的扩展，这里假定它们已经登记：
 
@@ -188,22 +187,9 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 }
 ```
 
-统一构建校验这些键，把结论写进员工包统一配置文件的 `install.desktopExtensions`：一项一个启用的扩展，只有 `role` 与可选的 `networkZones`。没有启用任何扩展时没有这一项。声明了区域而文档没有给两个入口时构建失败（`DESKTOP_CONFIG_INVALID`），因为区域永远定不下来。
+统一构建校验这些键，把列出的每个扩展各构建一次，结论写进员工包清单的条目：一项一个扩展，带 `role` 与可选的 `networkZones`，次序是列表的次序。声明了区域而文档没有给两个入口时构建失败（`DESKTOP_CONFIG_INVALID`），因为区域永远定不下来。这一结论不进任何配置文件：员工包作业已经把扩展构建进包，桌面作业照包原样暂存，不再判断。
 
-```json
-{
-  "schema": "heluo-enterprise-config/1",
-  "install": {
-    "desktopExtensions": [
-      { "role": "skills-manager" },
-      { "role": "office-tools", "networkZones": ["office"] },
-      { "role": "dev-tools", "networkZones": ["dev"] }
-    ]
-  }
-}
-```
-
-桌面作业暂存扩展时读这一项：按登记表取包名，把 `networkZones` 原样写进它给 `employee-manifest.json`（`heluo-employee-package/1`）追加的条目；没有声明的条目没有该字段。一项带了别的字段、角色没有登记，或区域不是 `dev`、`office` 时以 `DESKTOP_CONFIG_INVALID` 停止暂存。清单的相关条目如下，尖括号代表实际的摘要与归档文件名：
+员工包清单（`heluo-employee-package/1`）的相关条目如下，包名取自登记表，`networkZones` 照文档原样写入，没有声明的条目没有该字段；尖括号代表实际的摘要与归档文件名：
 
 ```json
 {
@@ -316,7 +302,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 | 无法判定时在安装任何插件之前阻断，`--network-zone` 或交互选择可以兜底 | 同上 |
 | 声明的区域不含结论时，对应扩展不写入 | 同上 |
 | 两个键同时给出才写判定规则，只接受 origin；声明了区域而没有判定规则时构建失败，适用区域写入清单 | `tests/build-employee-package.test.mjs`、`tests/env-contract.test.mjs` |
-| 扩展开关与区域键从发布配置文档读取，写进统一配置文件的 `install.desktopExtensions`；四个桌面目标照它暂存，包没有声明时不暂存 | `tests/build-employee-package.test.mjs`、`tests/stage-desktop-payload.test.mjs` |
+| 扩展列表与区域键从发布配置文档读取，列出的扩展各构建一次并写进员工包清单；四个桌面目标照包原样暂存，不构建 | `tests/build-employee-package.test.mjs`、`tests/stage-desktop-payload.test.mjs` |
 | 挂载时底座对象带四个身份字段和 `network`，`network` 带当前区域的 `entry`；没有统一配置文件时对象只有这几项；装配门不通过时不登记 | `packages/forge-enterprise-bundle/test/base.test.mjs` |
 | 记录缺失、有效、不可信三种读取结果 | `packages/forge-enterprise-bundle/test/network.test.mjs` |
 | 已配置的地址原样保留，底座晚到时接上区域入口，撤回时回退 | `packages/forge-plugin-devops/test/config.test.mjs`、`packages/forge-plugin-devops/test/wiring.test.mjs`、`packages/forge-plugin-devops-workbench/test/network-zone.test.mjs` |

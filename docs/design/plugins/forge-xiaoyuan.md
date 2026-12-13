@@ -6,13 +6,13 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-031 |
 | 文档名称 | 小原AI助手通道插件详细设计 |
-| 版本 | V0.29.2 |
+| 版本 | V0.30.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-11 |
+| 最后更新 | 2026-12-13 |
 | 门禁 | G1 对端报文、身份映射、SDK 与装配取证。G2 企业链路与目标平台联调 |
 | 确认人 | 项目负责人（当前用户） |
 | 文件交付与桌面同步确认范围 | 2026-11-26，限小原AI助手创建的 DSH 会话，复用 `input`、`interaction`、`result`。文件列表随最终回包交付。 |
@@ -99,9 +99,9 @@ Host 通过 `SetThreadExecutionState` 持有系统空闲抑制，目标实机在
 
 Host 挂载时读取 `forgeEnterpriseBase.network.zone`。`dev` 使用 `DEV`，`office` 使用 `OA`。未判定且已提供分网配置时，Host 使用本 Profile 已保存的选择，首次使用默认办公网。所用环境缺少连接配置时，通道等待配置就绪。 [安装期网络区域判定](../../architecture/network-zone.md#44-运行期插件取用)
 
-每个环境包含绑定服务地址、Pulsar 地址、命名空间和 Pulsar 令牌。连接信息是配置，令牌是凭据，两者分开交付。员工包把两个环境的连接信息和机器人名称写在统一配置文件的 `xiaoyuan` 段，企业底座读出后以 `forgeEnterpriseBase.xiaoyuan` 公布，插件的行只写 `enabled: true`。两个令牌经员工包的密钥清单交付，安装器按引用 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token` 写入凭据库；没有随包交付的引用由管理员预置。配置里不写采用哪个环境：两个环境随包交付，用哪个由网络区域决定。
+每个环境包含绑定服务地址、Pulsar 地址、命名空间和 Pulsar 令牌。连接信息是配置，令牌是凭据，两者分开交付。员工包把两个环境的连接信息和机器人名称写在统一配置文件的 `xiaoyuan` 段，企业底座读出后以 `forgeEnterpriseBase.xiaoyuan` 公布，插件的行只写 `enabled: true`。两个令牌经员工包的密钥清单交付，安装器按引用 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token` 写入凭据库；这是两个引用唯一的来源，没有供管理员预置的命令。小原是桌面扩展的一个角色：发布配置文档的 `HELUO_DESKTOP_EXTENSIONS` 列出 `xiaoyuan` 时员工包带小原插件，它的 9 个键必须齐全；没有列出时这 9 个键一个也不能写。配置里不写采用哪个环境：两个环境随包交付，用哪个由网络区域决定。
 
-Host 装配时把底座公布的命名空间与原始行配置合并后交给自己的校验器：对象逐键合并，数组与标量整体替换，行里写出的字段优先。没有命名空间的行必须自己写全。每次连接时经 `ctx.credentials` 按引用读取当前环境的令牌，启动时不读写凭据库；引用没有预置时连接以 `CREDENTIALS_UNAVAILABLE` 结束，换掉令牌后下一次连接用新的。开发 Profile 没有底座公布的命名空间，连接信息直接写在行里，写出环境时同样按 Profile 的网络区域选用一个，令牌按同一引用写入该 Profile 的凭据服务。员工包内的令牌是密文，连接信息是明文，整个包按敏感制品管理。开发网和办公网的绑定地址均可使用 HTTP 或 HTTPS。地址可以包含网关路径前缀，探测、取码、查状态和解绑均保留该前缀。Pulsar 支持单地址和同一协议的 Broker 列表。DEV 和 OA 的回包 Topic 采用 `persistent://aim/<命名空间>/aim-yai-bot-response`。配置填命名空间，也兼容已保存的 `aim/命名空间`。请求 Topic 由绑定状态接口下发。带小原插件的员工包只有 Windows x64 的桌面载荷保留它：Pulsar 原生库只有 Windows x64 的构建随桌面安装包交付，macOS 与 Linux 暂存时把插件、它的令牌与连接信息从员工包副本里拿掉。 [插件配置说明](../../../packages/forge-plugin-xiaoyuan/README.md#安装与配置) [企业配置端到端方案](../../architecture/enterprise-config-end-to-end.md)
+Host 装配时把底座公布的命名空间与原始行配置合并后交给自己的校验器：对象逐键合并，数组与标量整体替换，行里写出的字段优先。没有命名空间的行必须自己写全。每次连接时经 `ctx.credentials` 按引用读取当前环境的令牌，启动时不读写凭据库；凭据库里没有这个引用时连接以 `CREDENTIALS_UNAVAILABLE` 结束，令牌更新后下一次连接用新的。开发 Profile 没有底座公布的命名空间，连接信息直接写在行里，写出环境时同样按 Profile 的网络区域选用一个，令牌按同一引用写入该 Profile 的凭据服务。员工包内的令牌是密文，连接信息是明文，整个包按敏感制品管理。开发网和办公网的绑定地址均可使用 HTTP 或 HTTPS。地址可以包含网关路径前缀，探测、取码、查状态和解绑均保留该前缀。Pulsar 支持单地址和同一协议的 Broker 列表。DEV 和 OA 的回包 Topic 采用 `persistent://aim/<命名空间>/aim-yai-bot-response`。配置填命名空间，也兼容已保存的 `aim/命名空间`。请求 Topic 由绑定状态接口下发。带小原插件的员工包只有 Windows x64 的桌面载荷保留它：Pulsar 原生库只有 Windows x64 的构建随桌面安装包交付，macOS 与 Linux 暂存时把插件、它的令牌与连接信息从员工包副本里拿掉。 [插件配置说明](../../../packages/forge-plugin-xiaoyuan/README.md#安装与配置) [企业配置端到端方案](../../architecture/enterprise-config-end-to-end.md)
 
 已有单环境部署在尚未提供新版环境配置时沿用原 Profile 的显式地址、保存记录与凭据。环境与单连接是两种写法，同时写出时配置无效。旧版企业包在凭据库的 `HELUO_XIAOYUAN_DEV_CONFIG` 与 `HELUO_XIAOYUAN_OA_CONFIG` 两个引用下保存含令牌的 JSON，随插件包携带 `private-environments.json`，并在 Profile 层的行里写出 `defaultEnvironment`；当前版本不读取这三处，行里的这个字段被丢弃，升级后的终端由新员工包按新引用交付令牌。旧设置保存的命名空间只替换原回包 Topic 的命名空间段，租户沿用该 Topic 的原值。DEV 和 OA 的数据、绑定和订阅按环境与身份隔离。设置接口提供选中的环境、配置状态，以及可选择的环境和待重启状态。
 

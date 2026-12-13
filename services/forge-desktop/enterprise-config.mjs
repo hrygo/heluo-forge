@@ -28,14 +28,21 @@ const nonEmptySecret = (value) => typeof value === 'string' && value.length > 0 
 const GITEE_NOT_IN_CI = '员工包里的研发套件保持配置中性，底座没有 Gitee 行；只供含 Gitee 行的历史组合包经独立制包器出包时使用';
 
 /**
- * 可随员工包交付的桌面扩展，以及实现它的包。是否启用、适用哪个网络是企业的取值，不在这里：
- * 它经 `HELUO_DESKTOP_EXTENSIONS` 与各扩展的区域键给出（`desktop` 命名空间）。小原不在此列，
- * 它随自己的连接配置进员工包。
+ * 企业底座之外随员工包交付的扩展，以及实现它的包。研发套件、小原、技能管理与专家都在这里，
+ * 彼此只有一类：桌面扩展。是否启用、适用哪个网络是企业的取值，不在这里：它经
+ * `HELUO_DESKTOP_EXTENSIONS` 与各扩展的区域键给出（`build` 命名空间）。
+ *
+ * `zoneKey: false` 的扩展不按网络限区，没有区域键：研发套件在两个网络都装，小原按网络区域
+ * 选环境，而不是只在一个网络里装。
  */
 const DESKTOP_EXTENSIONS = Object.freeze([
-  Object.freeze({ role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager' }),
-  Object.freeze({ role: 'experts', package: '@heluo/forge-plugin-experts' }),
+  Object.freeze({ role: 'engineering', package: '@heluo/forge-engineering-bundle', zoneKey: false }),
+  Object.freeze({ role: 'xiaoyuan', package: '@heluo/forge-plugin-xiaoyuan', zoneKey: false }),
+  Object.freeze({ role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true }),
+  Object.freeze({ role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true }),
 ]);
+const ZONED_EXTENSIONS = DESKTOP_EXTENSIONS.filter(({ zoneKey }) => zoneKey);
+const EXTENSION_ROLES = DESKTOP_EXTENSIONS.map(({ role }) => role).join('、');
 
 /** 扩展的区域键：`skills-manager` 对应 `HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES`。 */
 export const desktopExtensionZonesKey = (role) => `HELUO_DESKTOP_EXTENSION_${role.replaceAll('-', '_').toUpperCase()}_ZONES`;
@@ -161,16 +168,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   },
   desktop: {
     owner: '@heluo/forge-desktop',
-    extensions: DESKTOP_EXTENSIONS,
     keys: {
-      HELUO_DESKTOP_EXTENSIONS: {
-        field: 'desktopExtensions', sensitivity: 'private', kind: 'list', required: false,
-        description: `随员工包交付的桌面扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：${DESKTOP_EXTENSIONS.map(({ role }) => role).join('、')}；不填时员工包不带桌面扩展`,
-      },
-      ...Object.fromEntries(DESKTOP_EXTENSIONS.map(({ role }) => [desktopExtensionZonesKey(role), {
-        field: 'desktopExtensions', sensitivity: 'private', kind: 'list', required: false,
-        description: `${role} 只适用的网络：dev、office 或两者，逗号分隔，不填即双网通用；只在 HELUO_DESKTOP_EXTENSIONS 列有 ${role} 时有效`,
-      }])),
       HELUO_DESKTOP_UPDATE_URL: {
         field: 'feedUrl', sensitivity: 'private', kind: 'url', required: false,
         description: '桌面更新源地址，必须是 https；内网 http 需同时设 HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true',
@@ -231,10 +229,9 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
-  // 小原：配置了任一个键（令牌也算），7 个非密钥键就必须齐全（CORP-DSH-ARCH-010 §9.2）；都不配置时
-  // 员工包不带小原插件。两个环境都随包交付，用哪个由安装器判定的网络区域决定
-  // （CORP-DSH-ARCH-008 §4.3），这里没有默认环境。两个令牌可以不随包交付，由管理员用
-  // heluo-forge credential set 按引用预置。
+  // 小原随包的条件只有一个：HELUO_DESKTOP_EXTENSIONS 列了它。列了，九个键（两个令牌在内）就必须
+  // 齐全（CORP-DSH-ARCH-010 §9.2）；没列，一个键都不能设。两个环境都随包交付，用哪个由安装器判定的
+  // 网络区域决定（CORP-DSH-ARCH-008 §4.3），这里没有默认环境。令牌只能随包交付：没有管理员预置。
   xiaoyuan: {
     owner: '@heluo/forge-plugin-xiaoyuan',
     keys: {
@@ -253,7 +250,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: {
         field: 'dev.pulsarToken', ref: 'xiaoyuan_dev_pulsar_token', sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；留空时由管理员预置这个引用',
+        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；HELUO_DESKTOP_EXTENSIONS 列有 xiaoyuan 时必填',
       },
       HELUO_XIAOYUAN_OA_API_BASE_URL: {
         field: 'oa.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
@@ -270,11 +267,11 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       HELUO_XIAOYUAN_OA_PULSAR_TOKEN: {
         field: 'oa.pulsarToken', ref: 'xiaoyuan_oa_pulsar_token', sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原 OA 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_oa_pulsar_token 写入凭据库；留空时由管理员预置这个引用',
+        description: '小原 OA 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_oa_pulsar_token 写入凭据库；HELUO_DESKTOP_EXTENSIONS 列有 xiaoyuan 时必填',
       },
       HELUO_XIAOYUAN_BOT_NAME: {
         field: 'botName', sensitivity: 'private', kind: 'text', required: false,
-        description: '此实例机器人的显示名，最长 256 个字符；配置小原时必填',
+        description: '此实例机器人的显示名，最长 256 个字符；HELUO_DESKTOP_EXTENSIONS 列有 xiaoyuan 时必填',
       },
     },
   },
@@ -309,19 +306,25 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   },
   build: {
     owner: null,
-    // 构建自身的输入：本地演练经命令行参数给出，CI 从发布配置文档读取。它们没有配置字段。
+    // 构建自身的输入：它们决定出什么包，不进任何文件。CI 从发布配置文档读取，本地演练经环境或
+    // KEY=VALUE 文件给出同一组键。扩展登记表也在这里：键只列出角色，登记表说出每个角色是哪个包。
+    extensions: DESKTOP_EXTENSIONS,
     keys: {
       HELUO_PUBLIC_LICENSE: {
         sensitivity: 'public', kind: 'text', required: true,
         description: '公开制品声明的许可证标识',
       },
-      HELUO_WITH_ENGINEERING: {
-        sensitivity: 'public', kind: 'boolean', required: false,
-        description: '员工包是否附带研发扩展包：true 或 false，不填为 false',
+      HELUO_DESKTOP_EXTENSIONS: {
+        sensitivity: 'private', kind: 'list', required: false,
+        description: `随员工包交付的扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：${EXTENSION_ROLES}；不填时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它的九个键必须齐全`,
       },
+      ...Object.fromEntries(ZONED_EXTENSIONS.map(({ role }) => [desktopExtensionZonesKey(role), {
+        sensitivity: 'private', kind: 'list', required: false,
+        description: `${role} 只适用的网络：dev、office 或两者，逗号分隔，不填即双网通用；只在 HELUO_DESKTOP_EXTENSIONS 列有 ${role} 时有效`,
+      }])),
       HELUO_COMPANION_NPM_REGISTRY: {
         sensitivity: 'private', kind: 'url', required: false,
-        description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包',
+        description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 HELUO_DESKTOP_EXTENSIONS 列有 engineering 时有效',
       },
     },
   },

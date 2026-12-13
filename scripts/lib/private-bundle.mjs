@@ -93,8 +93,8 @@ export const SECRET_ENV_KEYS = Object.freeze(Object.keys(IAM_DECLARATIONS).filte
 
 const ALL_KEYS = new Set([
   ...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS,
-  // Read from the same configuration file by the employee build, for the package's unified
-  // configuration file and its secrets manifest.
+  // Read from the same configuration file by the employee build: for the package's unified
+  // configuration file, its secrets manifest, and the extensions it carries.
   ...DESKTOP_RELEASE_KEYS, ...NETWORK_ZONE_CONFIG_KEYS, ...XIAOYUAN_CONFIG_KEYS, ...DELIVERED_SECRET_KEYS,
 ]);
 // A key the file parser accepts but this maker writes nowhere belongs to another build step.

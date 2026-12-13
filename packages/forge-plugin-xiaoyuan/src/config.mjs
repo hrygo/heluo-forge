@@ -25,8 +25,8 @@ export const ENVIRONMENT_CONFIG_KEYS = Object.freeze({ DEV: 'dev', OA: 'oa' });
 /**
  * Where each environment's Pulsar token is read: a credential reference, `<namespace>_<field>`
  * (CORP-DSH-ARCH-009 §7.3). A token is never configuration. The employee package delivers it
- * in its secrets manifest, or an administrator provisions the reference, and the plugin only
- * reads it here.
+ * in its secrets manifest — the only way it reaches a terminal — and its installer writes the
+ * reference; the plugin only reads it here.
  */
 export const ENVIRONMENT_TOKEN_REFS = Object.freeze({
   DEV: 'xiaoyuan_dev_pulsar_token',

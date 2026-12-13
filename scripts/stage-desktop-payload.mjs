@@ -32,14 +32,16 @@
  *   - tray icons must match their expected sizes and the brand manifest ledger;
  *   - an employee package is staged as it is for Windows x64 alone; every other
  *     target ships without the Xiaoyuan plugin, whose Pulsar addon is built for
- *     Windows x64, and what is the plugin's own leaves the staged copy with it;
+ *     Windows x64, and what is the plugin's own leaves the staged copy with it.
+ *     The extensions the package carries travel inside it, built once by the
+ *     employee job: this step builds none and changes nothing else about it;
  *   - the staged layout is re-checked against layout.mjs and swapped into place
  *     atomically only after every gate passes.
  *
  * 用法：
  *   node scripts/stage-desktop-payload.mjs --output <dir> --dsh-tgz <path.tgz> \
  *     [--target <mac-arm64|mac-x64|win-x64|linux-x64|linux-arm64>] [--brand-dir <dir>] \
- *     [--employee-assets <dir>] [--with-desktop-extensions] [--pulsar-sdk <dir>] [--lock <runtime-lock.json>]
+ *     [--employee-assets <dir>] [--pulsar-sdk <dir>] [--lock <runtime-lock.json>] \
  *     [--max-dsh-bytes <n>] [--max-dsh-files <n>] [--json]
  */
 import { createHash } from 'node:crypto';
@@ -48,7 +50,6 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { addDesktopExtensions } from './build-employee-package.mjs';
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
 import { cliLauncherTarget } from './lib/cli-launcher-architecture.mjs';
@@ -306,7 +307,6 @@ export function parseArguments(argv) {
       index += 1;
       continue;
     }
-    if (argument === '--with-desktop-extensions') { options.withDesktopExtensions = true; continue; }
     if (argument === '--json') {
       options.json = true;
       continue;
@@ -975,14 +975,10 @@ function stagePulsarSdk(source, resources, target, lock) {
   cpSync(source, join(resources, PULSAR_SDK_DIR), { recursive: true });
 }
 
-export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, pulsarSdk, withDesktopExtensions, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
+export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, pulsarSdk, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
   const resolvedTarget = target ?? defaultStagingTarget();
-  // Optional desktop extensions are platform-neutral bundles and ship with every
-  // desktop installer target. The Xiaoyuan plugin is in the employee package when
-  // the enterprise configured it, and only the Windows x64 target keeps it.
-  if (withDesktopExtensions && !employeeAssets) {
-    fail('ASSETS_INVALID', 'desktop extension staging requires employee assets');
-  }
+  // An employee package carries its extensions, built once by the employee job. This step copies
+  // it and verifies the copy as it is then, after the Xiaoyuan plugin has left it where it must.
   const outputDir = resolve(output);
   const lock = JSON.parse(readFileSync(resolve(lockPath), 'utf8'));
   // dsh first: an incomplete handover is reported one artifact at a time, in the order the layout lists them.
@@ -1054,19 +1050,10 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       else if (carriesXiaoyuan && pulsarSdk === undefined) {
         fail('PULSAR_SDK_INVALID', 'the Xiaoyuan plugin requires --pulsar-sdk');
       }
-      if (withDesktopExtensions) {
-        const inspected = inspectEmployeePackage(destination);
-        if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
-        const buildDir = join(stagingDir, 'desktop-extensions');
-        addDesktopExtensions({ root: repoRoot, content: destination, staging: buildDir,
-          manifest: inspected.manifest, withDesktopExtensions });
-        rmSync(buildDir, { recursive: true, force: true });
-        const updated = inspectEmployeePackage(destination);
-        if (!updated.ok) fail('ASSETS_INVALID', updated.problems.join('; '));
-      }
+      // What is staged is inspected as it is then: the copy must still be a package the shell can verify.
+      const inspected = inspectEmployeePackage(destination);
+      if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
       if (employeePackageHasCli(destination)) {
-        const inspected = inspectEmployeePackage(destination);
-        if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
         const cliTarget = rule === undefined ? null : `${rule.os}-${resolvedTarget.split('-').at(-1)}`;
         if (!inspected.manifest.cli.binaries.some(({ target }) => target === cliTarget)) {
           fail('ASSETS_INVALID', 'employee assets carry no CLI launcher for the desktop target');
@@ -1145,7 +1132,6 @@ async function main() {
     brandDir: options.brandDir,
     employeeAssets: options.employeeAssets,
     pulsarSdk: options.pulsarSdk,
-    withDesktopExtensions: options.withDesktopExtensions,
     lockPath: options.lock ?? join(repoRoot, DEFAULT_LOCK),
     repoRoot,
     maxDshBytes: options.maxDshBytes,

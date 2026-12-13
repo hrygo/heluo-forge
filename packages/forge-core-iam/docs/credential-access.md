@@ -9,7 +9,7 @@
 | 适用读者 | 开发 DSH Host 插件、同源页面或需要用户身份的 DevOps、Gitee 等命令行工具的开发者 |
 | 可读取的信息 | 发行者、用户标识、登录状态、访问令牌与过期时间 |
 | IAM 的职责 | 登录、会话保存、令牌刷新和退出 |
-| 最后更新 | 2026-12-11 |
+| 最后更新 | 2026-12-13 |
 
 先按代码的运行位置选择入口；身份接口返回的快照不含访问令牌。
 
@@ -224,7 +224,7 @@ export async function clearPluginCredential(ctx) {
 }
 ```
 
-凭据值由业务界面或其他受控输入提供，不写入日志或配置文件；未配置时读取返回 `undefined`。管理员在本机预置一个引用用 `heluo-forge credential set`，见[§9](#9-管理员预置与轮换-iam-客户端密钥)。单引用写入不等于多个记录的联合提交。IAM 的 access/refresh token、`heluo-iam/session` 和 `heluo-iam/desktop-session` 由 IAM 管理，不通过该示例自行写入；网关个人 Key 使用 `ctx.iam.saveGatewayCredential()` 或企业账号页面，见 [IAM 开发者指南](<developer-guide.md>)。
+凭据值由业务界面或其他受控输入提供，不写入日志或配置文件；未配置时读取返回 `undefined`。随员工包交付的令牌由安装器经 CLI 的内部入口写入，没有供管理员预置通用引用的命令，见[§9](#9-管理员预置与轮换-iam-客户端密钥)。单引用写入不等于多个记录的联合提交。IAM 的 access/refresh token、`heluo-iam/session` 和 `heluo-iam/desktop-session` 由 IAM 管理，不通过该示例自行写入；网关个人 Key 使用 `ctx.iam.saveGatewayCredential()` 或企业账号页面，见 [IAM 开发者指南](<developer-guide.md>)。
 
 ### 3.5 存储与备份边界
 
@@ -343,15 +343,11 @@ heluo-forge client-secret replace --issuer https://iam.corp.example \
 
 每次写入产生新的修订版本。公开与机密模式分别使用 V1 和 V2 会话。切换模式、修改方法或引用、轮换密钥后，均须重新登录。若 Host 正在运行，在「设置 → 企业账号」点击「刷新」，等待 Host 重新核验会话，再点击「登录企业账号」。首次部署与每次轮换均须在目标 IAM 核对实际生效时间，以新会话验证计划续期提交成功（`refresh-committed`）并继续处于 `ready`。
 
-### 预置任一凭据引用
+### 员工包交付的其余密钥
 
-除 IAM 客户端密钥外，企业还可以让安装包只列出密钥的引用而不内嵌密钥，由管理员在安装前写入目标机器。`credential set` 为此而设：从标准输入读一个密钥，写入所选端内置凭据组合的一个引用。员工安装器写入包内密钥清单里不属于 IAM 客户端密钥的各条时，用的也是它。
+除 IAM 客户端密钥外，员工包还交付其他扩展的密钥，目前是小原的两个 Pulsar 令牌。这类密钥只随员工包交付：出包时写进包内的密钥清单，每个密钥一个加密文件；安装器核对清单后，经已安装插件 CLI 的内部入口把每一条写入所选端内置凭据组合的一个引用，再删除文件。没有供管理员预置这类引用的命令：原先的 `credential set` 已收掉，按未知命令拒绝（退出码 64，不写任何东西）；「安装包只列出引用、不内嵌密钥、由管理员在安装前写入」的形态不再提供。
 
-```sh
-heluo-forge credential set --ref xiaoyuan_dev_pulsar_token
-```
-
-在 profile 内的标准安装上，用与上面相同的随包 Node 入口代替 `heluo-forge`。取值的送入方式与 `client-secret set` 相同：由获准的密钥分发工具经管道或重定向送入原始 UTF-8 字节，不进命令参数、环境变量、配置、制品或日志。
+内部入口 `--deliver-secret` 只供安装器调用：它不在 CLI 的用法里列出，不作为给人使用的命令维护，也不承诺跨版本稳定。安装器与它调用的 CLI 同在一个员工包里，随同一个版本交付。取值由安装器经标准输入送入，按原始 UTF-8 字节读到底，不进命令参数、环境变量、配置、制品或日志。
 
 | 规则 | 内容 |
 |---|---|
@@ -359,7 +355,7 @@ heluo-forge credential set --ref xiaoyuan_dev_pulsar_token
 | 引用名 | 字母、数字与下划线，不以数字开头，与 §3.4 的引用名规则相同。员工包为交付的密钥生成的引用名是 `<命名空间>_<字段>`，如 `xiaoyuan_dev_pulsar_token` |
 | 存储位置 | 凭据库目录与命名空间的解析和 `client-secret set` 相同，见[附录 A](#附录-a存储目录与命名空间)。它写的是通用凭据，碰不到 IAM 客户端密钥的记录域 |
 | `--if-unchanged` | 取值与已存的一致时不重写。安装器带这一项调用，从同一份包重装不产生写入 |
-| 身份与锁 | 本机管理命令，不使用员工身份，不经受管写入接口，不取安装维护锁，不改动 IAM 的绑定登记。插件运行时仍经 `ctx.credentials` 按 [§3.4](#34-保存业务插件自己的凭据)读取 |
+| 身份与锁 | 不使用员工身份，不经受管写入接口，不取安装维护锁，不改动 IAM 的绑定登记。插件运行时仍经 `ctx.credentials` 按 [§3.4](#34-保存业务插件自己的凭据)读取 |
 | 退出码 | `0` 成功；`64` 用法错误，包括缺 `--ref`、多余或重复的选项、引用名不合规与标准输入是终端；`4` 写入失败，包括标准输入为空与凭据库不可用 |
 | 输出 | 只有一行说明与引用名，不回显取值 |
 
@@ -387,7 +383,7 @@ heluo-forge credential set --ref xiaoyuan_dev_pulsar_token
 | `IAM_HOST_UNREACHABLE` | 退出码 4 | 配置的 DSH 地址连不上 |
 | `IAM_CLIENT_SECRET_BINDING_MISMATCH` | 退出码 4（密钥预置） | 引用已绑定其他 issuer、客户端或认证方法 |
 | `IAM_CLIENT_SECRET_PROVISION_FAILED` | 退出码 4（密钥预置） | 密钥输入、登记参数或本机凭据写入失败 |
-| `IAM_CREDENTIAL_PROVISION_FAILED` | 退出码 4（`credential set`） | 标准输入为空或本机凭据库写入失败 |
+| `IAM_CREDENTIAL_PROVISION_FAILED` | 退出码 4（安装器写入交付密钥） | 标准输入为空或本机凭据库写入失败 |
 
 ---
 

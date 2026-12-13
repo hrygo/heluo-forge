@@ -18,6 +18,8 @@
 
 规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范），本文记录裁定、受影响的路径、步骤、切换与验收。配置在包与终端上的载体不变，见[企业配置声明与读取机制](../architecture/enterprise-config.md)（下称机制文档）与[企业配置单一声明与统一载体实施方案](2026-12-10-enterprise-config-single-source.md)（CORP-DSH-PLAN-043）。
 
+并入同一任务分支的后续变更由[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)（CORP-DSH-PLAN-045，[ADR-40](../architecture/platform-architecture.md#14-架构决策记录)）记录：研发套件与小原并入扩展登记表，仓库变量 `HELUO_WITH_ENGINEERING` 由文档的 `HELUO_DESKTOP_EXTENSIONS` 里的一项 `engineering` 取代；员工包不再写 `install.desktopExtensions`，列出的扩展由员工包作业各构建一次、随包交付，终端的插件资产只有企业底座。§3 第二项裁定、§4「落点」、§5.3、§5.4、§6、§7.2 第 2 步、§8.2 至 §8.3 与 §9 里涉及研发套件开关、包内扩展声明与小原键的描述是当时的记录；管理员切换以 PLAN-045 §8.2 为准。
+
 > 编制依据：2026-12-13 在任务分支 `feat/release-config-single-json-secret`（基于 `main` 的 `f5748c8b`）上的实现与核验，核验对象是声明、文档解析、暂存命令、统一构建、桌面暂存、发布工作流与仓库守卫。§3 的三项裁定由项目负责人于 2026-12-13 作出（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](../architecture/platform-architecture.md#14-架构决策记录)）。§8 的环境现状于 2026-12-13 经 GitHub CLI 只读核对，只取名字，不读取值。发布工作流没有带暂存步骤与真实的 Secret 实跑；目标机未验证。
 >
 > 关联文档：[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)、[企业配置声明与读取机制](../architecture/enterprise-config.md)、[企业配置端到端方案](../architecture/enterprise-config-end-to-end.md)、[安装期网络区域判定与消费机制](../architecture/network-zone.md)、[桌面安装包与员工包制作方案](2026-11-19-desktop-bundle-packaging.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)。

@@ -264,6 +264,8 @@
 
 **口径变化（2026-12-13）**：企业配置改为 `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG`，取值是一份 JSON 文档，由项目负责人确认（[ADR-39](../architecture/platform-architecture.md#14-架构决策记录)）。§4.0 第 4 项「配置注入」、第 9 项「公开仓写权限边界」与配置清单里关于配置如何保存与注入的描述是当时的记录，现行规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)与 [CORP-DSH-PLAN-044](2026-12-13-release-config-single-secret.md)。其中有一项与上段不同，尚待项目负责人确认：员工包作业的暂存步骤把文档在作业期间写成一个 `0600` 文件，构建只读这个文件，构建的子进程因此不再继承配置；上段的口径是配置值只存在于构建进程内存。
 
+**口径变化（2026-12-13，桌面扩展并入统一通道）**：研发套件归桌面扩展，与小原、技能管理器、专家智能体同在一张登记表里，由发布配置文档的 `HELUO_DESKTOP_EXTENSIONS` 决定是否随包；每个列出的扩展由员工包作业各构建一次，随员工包交付，终端的插件资产只有企业底座。§4.0 第 5 项与第 11 项里「按需加入企业资产的中性 tgz」「可选的中性研发扩展 tgz」、配置清单里的仓库变量 `HELUO_WITH_ENGINEERING`，以及现状里清理「只认 `heluo-forge-enterprise-*` 与 `heluo-forge-engineering-*`」的描述是当时的记录；现行规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)与 [CORP-DSH-PLAN-045](2026-12-13-desktop-extensions-single-lane.md)。
+
 **GB 出口判据**：`release-bundle` 统一构建通过 `pnpm check` 并完成首次推 tag 远端实测（含环境审批与 Secrets 读取） + forge-brand 双端外观覆盖实测通过（含缺失回退）+ 外层派生资产经 manifest 校验 + 安全提示 / 审批 / 审计入口未被品牌化隐藏。外层图标派生失败时仅外层材料回退中性命名，不阻塞插件级品牌化。
 
 ### 4.3 P2 壳工程核心实现与 Windows x64 打包（G2）

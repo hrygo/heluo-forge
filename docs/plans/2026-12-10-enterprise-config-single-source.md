@@ -20,6 +20,8 @@
 
 步骤 1 里的映射块生成与同步检查，以及 §5.1 与 §6.1 描述的 `channel`、`job` 两个属性，已由[发布配置单一 Secret 实施方案](2026-12-13-release-config-single-secret.md)（CORP-DSH-PLAN-044）取代：取值改由环境里的一个 Secret、一份发布配置文档给出，工作流不再逐键映射。本文其余步骤不受影响，正文保留为当时的记录。
 
+步骤 4 新增的管理员命令 `heluo-forge credential set` 与步骤 5 里「令牌留空出包、由管理员预置引用」的形态，已由[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)（CORP-DSH-PLAN-045）取代：不是 IAM 客户端密钥的密钥只随员工包交付，由安装器经插件 CLI 的内部入口写入，`credential set` 按未知命令拒绝；小原是否随包改由文档的 `HELUO_DESKTOP_EXTENSIONS` 决定，列出时 9 个键必须齐全。§5.4 的命令说明、§7.4 第 2 项、§7.5 里令牌可选的描述，以及 §9 验收矩阵里「令牌键留空出包、用 `credential set` 预置」与「安装不带密钥的包后预置」两行是当时的记录，不再适用。
+
 > 编制依据：2026-12-10 对任务分支 `feat/ci-env-private-config`（提交 `01e50255`）上声明、出包、安装器、桌面壳、底座、各插件与凭据存储的只读核验，以及 `main` 的提交 `d2e22990` 上 #857 对同一批文件的改动。§3 的裁定由任务提出人于 2026-12-10 作出，其中取值入口与独立制包器两项在同日步骤 1 首版之后作出。未触发发布工作流，未在目标机安装，已投放终端的现状未核验。
 >
 > 关联文档：[企业配置声明与读取机制](../architecture/enterprise-config.md)、[安装期网络区域判定与消费机制](../architecture/network-zone.md)、[桌面壳设计](../design/services/desktop-shell.md)、[IAM 设计](../design/plugins/forge-iam.md)、[企业底座设计](../design/plugins/forge-enterprise.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储规范](../engineering/sqlite-storage-conventions.md)、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)、[机密客户端接入契约](../contracts/iam-client-auth-isolated.md)、[Nacos 技能契约](../contracts/nacos-skills.md)、[桌面打包计划](2026-11-19-desktop-bundle-packaging.md)。

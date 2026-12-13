@@ -53,7 +53,12 @@ const DESKTOP = [
   'heluo-forge-enterprise-1.2.3-arm64.deb',
 ];
 
-/** `restricted` is the IAM client secret's flag; `secretEmbedded`, when given, is the general one a current package and its receipts also state. */
+/**
+ * `restricted` is the IAM client secret's flag; `secretEmbedded`, when given, is the general one a
+ * current package and its receipts also state. `engineering` carries the suite inside the package,
+ * as every extension travels: a row of both manifests and no asset of its own. `inPackage` adds
+ * other extensions the package carries.
+ */
 function fakeDraft({ restricted = false, secretEmbedded, engineering = true, site = !restricted, xiaoyuan = false, channel = 'stable', inPackage = [] } = {}) {
   const flags = { clientSecretEmbedded: restricted, ...(secretEmbedded === undefined ? {} : { secretEmbedded }) };
   const release = { id: 7, tag_name: TAG, body: NOTE.body, draft: true, published_at: null, assets: [] };
@@ -81,15 +86,15 @@ function fakeDraft({ restricted = false, secretEmbedded, engineering = true, sit
     replaceContents(name, update(JSON.parse(contents.get(asset.id))));
   };
   const find = (name) => release.assets.find((asset) => asset.name === name);
-  const roles = engineering ? ['enterprise', 'engineering'] : ['enterprise'];
-  const pluginFiles = roles.map((role) => {
-    const fileName = role === 'enterprise' ? ENTERPRISE : ENGINEERING;
-    const asset = add(fileName, `${role} tgz fixture`);
-    return { role, name: `@heluo/forge-${role}-bundle`, version: role === 'enterprise' ? '1.2.3-corp.1' : '1.2.3', file: `${role}-plugin/${fileName}`, sha256: asset.digest.slice(7) };
-  });
-  // An extension that stays inside the package: a row of the employee manifest and of the Release
-  // manifest, and no asset of its own on the draft.
-  pluginFiles.push(...inPackage.map(({ role, name }) => ({ role, name, version: '1.2.3', file: `${role}-plugin/carried.tgz`, sha256: 'c'.repeat(64) })));
+  const installUnit = add(ENTERPRISE, 'enterprise tgz fixture');
+  // The install unit is the one standalone asset. An extension, the engineering suite included,
+  // is a row of both manifests and reaches a terminal only inside the package.
+  const engineeringDigest = 'b'.repeat(64);
+  const pluginFiles = [
+    { role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: '1.2.3-corp.1', file: `enterprise-plugin/${ENTERPRISE}`, sha256: installUnit.digest.slice(7) },
+    ...(engineering ? [{ role: 'engineering', name: '@heluo/forge-engineering-bundle', version: '1.2.3', file: `engineering-plugin/${ENGINEERING}`, sha256: engineeringDigest }] : []),
+    ...inPackage.map(({ role, name }) => ({ role, name, version: '1.2.3', file: `${role}-plugin/${role}.tgz`, sha256: 'c'.repeat(64) })),
+  ];
   const archive = writeZip([{
     path: 'heluo-forge-employee-assets/employee-manifest.json',
     content: JSON.stringify({
@@ -171,7 +176,7 @@ test('final gate reads the exact draft and verifies every active asset without d
   });
   assert.deepEqual(result, {
     tag: TAG, releaseId: 7, sourceAssetId: fixture.find(EMPLOYEE).id,
-    siteResult: 'success', assetCount: 15, notesSha256: NOTE.bodySha256,
+    siteResult: 'success', assetCount: 14, notesSha256: NOTE.bodySha256,
   });
   assert.deepEqual(output.map(JSON.parse), [result]);
   const downloaded = [EMPLOYEE, RELEASE_MANIFEST_FILE, BLOCKMAP, ...DESKTOP.map((name) => `${name}.receipt.json`), SITE_RECEIPT];
@@ -196,13 +201,16 @@ test('the draft Release body and provenance must exactly match the tagged CHANGE
 });
 
 test('an extension that stays inside the package is part of both manifests and is not an asset', async () => {
-  // The Xiaoyuan plugin travels inside the employee package (CORP-DSH-ARCH-010 §6.3): the gate reads
-  // its row, requires no tarball of it on the draft, and still binds it to the Release manifest.
-  const carried = { role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan' };
-  assert.equal((await fakeDraft({ inPackage: [carried] }).run()).siteResult, 'success');
-  const unbound = fakeDraft({ inPackage: [carried] });
-  unbound.updateReceipt(RELEASE_MANIFEST_FILE, (manifest) => ({ ...manifest, packages: manifest.packages.filter(({ name }) => name !== carried.name) }));
-  await assert.rejects(unbound.run(), { code: 'RELEASE_MANIFEST_MISMATCH' });
+  // The engineering suite and the Xiaoyuan plugin travel inside the employee package
+  // (CORP-DSH-ARCH-010 §6.3): the gate reads their rows, requires no tarball of them on the
+  // draft, and still binds each to the Release manifest.
+  const carried = [{ role: 'engineering', name: '@heluo/forge-engineering-bundle' }, { role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan' }];
+  assert.equal((await fakeDraft({ engineering: false, inPackage: carried }).run()).siteResult, 'success');
+  for (const extension of carried) {
+    const unbound = fakeDraft({ engineering: false, inPackage: carried });
+    unbound.updateReceipt(RELEASE_MANIFEST_FILE, (manifest) => ({ ...manifest, packages: manifest.packages.filter(({ name }) => name !== extension.name) }));
+    await assert.rejects(unbound.run(), { code: 'RELEASE_MANIFEST_MISMATCH' }, extension.role);
+  }
 });
 
 test('restricted draft without optional assets passes when the site job succeeded', async () => {
@@ -214,9 +222,15 @@ test('restricted draft without optional assets passes when the site job succeede
   await assert.rejects(fixture.run({ siteResult: 'skipped' }), { code: 'SITE_RESULT_MISMATCH' });
   await assert.rejects(fakeDraft({ restricted: true, engineering: false, site: false }).run({ siteResult: 'success' }), { code: 'ASSET_MISSING' });
   await assert.rejects(fixture.run({ siteResult: 'failure' }), { code: 'BAD_ARGUMENT' });
-  const extraEngineering = fakeDraft({ engineering: false });
-  extraEngineering.add(ENGINEERING, 'stale engineering fixture');
-  await assert.rejects(extraEngineering.run(), { code: 'ASSET_UNEXPECTED' });
+  // A tarball of an extension on the draft is a leftover of an earlier build, whether or not the
+  // package carries that extension: an extension is never an asset.
+  for (const engineering of [true, false]) {
+    for (const name of [ENGINEERING, 'heluo-forge-plugin-skills-manager-1.2.3.tgz']) {
+      const stray = fakeDraft({ engineering });
+      stray.add(name, 'stale extension fixture');
+      await assert.rejects(stray.run(), { code: 'ASSET_UNEXPECTED' }, name);
+    }
+  }
 });
 
 test('a secret of another extension restricts the draft like the IAM client secret, and every installer must state what the package states', async () => {
@@ -264,7 +278,8 @@ test('Windows installers containing private Xiaoyuan settings are included in th
 });
 
 test('each required release asset and sidecar is independently required', async () => {
-  for (const name of [RELEASE_MANIFEST_FILE, ENTERPRISE, ENGINEERING, BLOCKMAP, ...DESKTOP, ...DESKTOP.map((name) => `${name}.receipt.json`), SITE, SITE_RECEIPT]) {
+  // The install unit is the one tarball every draft carries; an extension's is never required.
+  for (const name of [RELEASE_MANIFEST_FILE, ENTERPRISE, BLOCKMAP, ...DESKTOP, ...DESKTOP.map((name) => `${name}.receipt.json`), SITE, SITE_RECEIPT]) {
     const fixture = fakeDraft();
     fixture.remove(name);
     await assert.rejects(fixture.run(), { code: 'ASSET_MISSING' }, name);
@@ -407,7 +422,7 @@ test('final direct read fails when a required release asset changes during recei
     run: (overrides) => restricted.run({ siteResult: 'success', ...overrides }),
   }, (fixture) => fixture.remove(SITE)), { code: 'ASSET_MISSING' });
   const reordered = fakeDraft();
-  assert.equal((await changeAsLastReceiptIsRead(reordered, ({ release }) => release.assets.reverse())).assetCount, 15);
+  assert.equal((await changeAsLastReceiptIsRead(reordered, ({ release }) => release.assets.reverse())).assetCount, 14);
 });
 
 test('release manifest companions must match the employee manifest companions', async () => {
@@ -420,7 +435,7 @@ test('release manifest companions must match the employee manifest companions', 
       source: { commit: COMMIT }, host: { dshVersion: '0.2.2-rc.5' }, clientSecretEmbedded: false,
       packages: fixture.find(EMPLOYEE) && [
         { role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: '1.2.3-corp.1', file: `enterprise-plugin/${ENTERPRISE}`, sha256: fixture.find(ENTERPRISE).digest.slice(7) },
-        { role: 'engineering', name: '@heluo/forge-engineering-bundle', version: '1.2.3', file: `engineering-plugin/${ENGINEERING}`, sha256: fixture.find(ENGINEERING).digest.slice(7) },
+        { role: 'engineering', name: '@heluo/forge-engineering-bundle', version: '1.2.3', file: `engineering-plugin/${ENGINEERING}`, sha256: 'b'.repeat(64) },
       ],
       companions: [companion],
       configKeys: [],

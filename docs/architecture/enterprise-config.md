@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-009 |
 | 文档名称 | 企业配置声明与读取机制 |
-| 版本 | V0.9 |
+| 版本 | V0.10 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -16,7 +16,7 @@
 | 最后更新 | 2026-12-13 |
 | 门禁 | 新增或修改发布配置键、登记可交付的桌面扩展、发布配置文档与暂存步骤、统一配置文件与密钥清单的结构、底座公布命名空间的方式时对照复核；各环节是否已实现以 §9 为准 |
 
-> 编制依据：[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)（CORP-DSH-PLAN-043）记录的裁定与基线差距，以及 2026-12-10 对统一构建、员工安装器、桌面壳、企业底座、IAM 与各插件的现行代码的核验；[发布配置单一 Secret 实施方案](../plans/2026-12-13-release-config-single-secret.md)（CORP-DSH-PLAN-044）记录的裁定、步骤与切换。取值入口只有 GitHub CI、没有发布机，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[ADR-39](platform-architecture.md#14-架构决策记录)）。声明、发布配置文档、暂存步骤与检查器有离线用例，并对真实文件做过变异记录；统一配置文件在出包、安装器、桌面壳与站点包这一段有离线用例；运行期的读取有离线用例，并在锁定的 DSH `0.2.2-rc.5` 上核对过宿主装配，§7.2 所列的宿主行为以那次核对为据。密钥清单在出包、安装器、桌面壳、Linux 暂存、桌面回执与站点资格各段有离线用例，其中 deb 成品的回执检查用替身完成；小原读自己命名空间、按引用读令牌的做法在出包、桌面暂存与锁定宿主上核对过。未触发发布工作流，未在目标机验证，已投放终端的现状未核验。
+> 编制依据：[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)（CORP-DSH-PLAN-043）记录的裁定与基线差距，以及 2026-12-10 对统一构建、员工安装器、桌面壳、企业底座、IAM 与各插件的现行代码的核验；[发布配置单一 Secret 实施方案](../plans/2026-12-13-release-config-single-secret.md)（CORP-DSH-PLAN-044）记录的裁定、步骤与切换。取值入口只有 GitHub CI、没有发布机，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[ADR-39](platform-architecture.md#14-架构决策记录)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[ADR-40](platform-architecture.md#14-架构决策记录)，[随包插件统一归桌面扩展实施方案](../plans/2026-12-13-desktop-extensions-single-lane.md)，CORP-DSH-PLAN-045）。声明、发布配置文档、暂存步骤与检查器有离线用例，并对真实文件做过变异记录；统一配置文件在出包、安装器、桌面壳与站点包这一段有离线用例；运行期的读取有离线用例，并在锁定的 DSH `0.2.2-rc.5` 上核对过宿主装配，§7.2 所列的宿主行为以那次核对为据。密钥清单在出包、安装器、桌面壳、Linux 暂存、桌面回执与站点资格各段有离线用例，其中 deb 成品的回执检查用替身完成；小原读自己命名空间、按引用读令牌的做法在出包、桌面暂存与锁定宿主上核对过。未触发发布工作流，未在目标机验证，已投放终端的现状未核验。
 >
 > 关联文档：[企业配置端到端方案](enterprise-config-end-to-end.md)（从管理员录入到终端读取的完整链路与逐键去向）、[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)、[安装期网络区域判定与消费机制](network-zone.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[IAM 接入详细设计](../design/plugins/forge-iam.md)、[桌面壳详细设计](../design/services/desktop-shell.md)、[公版插件、企业私有包与官方 DSH 集成方案](public-enterprise-bundle.md)、[Nacos 技能契约](../contracts/nacos-skills.md)。
 
@@ -31,7 +31,7 @@
 - 范围
   - 发布配置键的声明、发布配置文档与对应的检查。
   - 统一配置文件的结构、两处放置、读取次序与合并规则。
-  - 密钥清单的结构、管理员预置命令与防护范围。
+  - 密钥清单的结构、写入入口与防护范围。
   - 企业底座对象上命名空间的公布方式。
 - 非目标
   - 运行时进程环境变量的命名与改名。它们用 `HELUO_FORGE_` 前缀，与发布配置键的边界见规范 §3.4。
@@ -60,11 +60,11 @@
 | 密钥 | 凭据库。IAM 客户端密钥沿用带绑定的保留记录域，引用名取自 `clientSecretRef`；其余密钥的引用名为 `<命名空间>_<字段>` | `iam-client-secret-source` 端口，或 `ctx.credentials.resolve(引用)` |
 | 有归属的非密钥 | 统一配置文件的 `config.<命名空间>` | `forgeEnterpriseBase.<命名空间>` |
 | 没有归属的非密钥 | 网络区域的两个入口只供安装器探测；底座公布的 `network` 取自探测记录 | `forgeEnterpriseBase.network` |
-| 桌面扩展开关 | 统一配置文件的 `install.desktopExtensions`，只供桌面作业暂存扩展时读取 | 无 |
-| 只在出包时用的输入 | 文档的三个构建键，由构建读取，不进终端 | 无 |
+| 扩展列表与区域键 | 员工包清单 `employee-manifest.json` 的 `packages` 行，说出哪些扩展随包、各自适用的网络；不进任何配置文件 | 无 |
+| 只在出包时用的输入 | 文档的两个构建键，由构建读取，不进终端 | 无 |
 | 终端上用户可改的设置 | 插件的行配置 | `apply(ctx, config)` |
 
-`credentials.<命名空间>` 是引用名的命名空间前缀，不新增接口。普通配置只有两个，都是构建自身的输入。类别只决定取值能出现在哪里，不决定它怎么保存：经文档传入的取值都在同一个 Secret 里。
+`credentials.<命名空间>` 是引用名的命名空间前缀，不新增接口。普通配置只有一个，是构建自身的许可证标识。类别只决定取值能出现在哪里，不决定它怎么保存：经文档传入的取值都在同一个 Secret 里。
 
 ## 5. 声明
 
@@ -75,16 +75,16 @@
 | 命名空间 | 归属 | 键数 | 说明 |
 |---|---|---|---|
 | `iam` | `@heluo/forge-core-iam` | 28 | 认证模式、端点发现、客户端凭据与模型网关 |
-| `desktop` | `@heluo/forge-desktop` | 8 | 桌面更新源的 4 个键，登录页显示名 `HELUO_IAM_DISPLAY_NAME`，加桌面扩展开关的 3 个键；另有扩展登记表 |
+| `desktop` | `@heluo/forge-desktop` | 5 | 桌面更新源的 4 个键，加登录页显示名 `HELUO_IAM_DISPLAY_NAME` |
 | `network` | 无 | 2 | 开发测试网与办公网的 DOP 入口 |
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 连接参数，不进发布配置文档 |
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 两个环境各 3 个连接键，加机器人名称；另有两个 Pulsar 令牌，经密钥清单交付 |
 | `nacos` | `@heluo/forge-plugin-skills-manager` | 5 | 技能管理器独立包的输入，带旧形态标记，不进发布配置文档 |
-| `build` | 无 | 3 | 构建自身的输入，由构建从发布配置文档读取 |
+| `build` | 无 | 5 | 构建自身的两个输入，加扩展列表与两个区域键；另有扩展登记表。都由构建从发布配置文档读取 |
 
 登录页显示名由桌面壳读取，所以归 `desktop`：它写在统一配置文件的 `config.desktop.presentation` 里，IAM 插件看不到这个键。Gitee 的 5 个键只供含 Gitee 行的历史组合包经独立制包器出包时使用，员工包里的研发套件保持配置中性，所以不进发布配置文档。
 
-`desktop` 命名空间另有一张登记表 `extensions`：可随员工包交付的桌面扩展，每项写角色与实现它的包，现在是 `skills-manager` 与 `experts`。是否启用、适用哪个网络是企业的取值，经文档里的键给出（`HELUO_DESKTOP_EXTENSIONS` 与每个角色一个区域键）；角色与包名的对应不是取值，所以留在声明里。小原不在登记表里：它随自己的连接配置进员工包。
+`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写角色、实现它的包与能否限定网络，现在是研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager` 与专家 `experts`。哪些随包、各自适用哪个网络是企业的取值，经文档里的键给出（`HELUO_DESKTOP_EXTENSIONS`，以及可以限定网络的每个角色一个区域键）；角色与包名的对应不是取值，所以留在声明里。
 
 ### 5.2 属性
 
@@ -181,16 +181,15 @@ Nacos 的键与字段对照表由声明派生。
     }
   },
   "install": {
-    "networkZones": { "dev": "http://devops.corp.example", "office": "http://devopsbg.corp.example" },
-    "desktopExtensions": [{ "role": "skills-manager" }, { "role": "experts", "networkZones": ["office"] }]
+    "networkZones": { "dev": "http://devops.corp.example", "office": "http://devopsbg.corp.example" }
   }
 }
 ```
 
 - `config` 下的每个命名空间，是所属插件过去在补丁行里收到的那个对象，字段名与形态不变。`config.iam` 是做过 `allowInsecureHttp` 改写之后的运行形态。`config.desktop` 下分 `update`、`presentation`、`iam` 三段，分别是更新源、登录页显示名和桌面壳放行的明文 HTTP 来源；最后一段只在允许内网 HTTP 且有 HTTP 端点时出现。
 - 没有取值的命名空间与子项不写。密钥的取值不进这个文件，出包时自检每个密钥取值的字节都不在其中。
-- `config.xiaoyuan` 是小原的命名空间：两个环境各自的连接信息，加机器人名称；用哪个环境由底座公布的网络区域决定。企业没有配置小原时没有这一段，员工包也不带小原插件。两个 Pulsar 令牌不在其中，它们是密钥清单里的 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.oa.pulsarToken`。
-- `install` 段只给安装器与桌面作业，运行期没有读取方。网络区域的两个入口写在这里，安装器据此探测并写区域记录，探测算法见[安装期网络区域判定与消费机制](network-zone.md)。随包的桌面扩展也写在这里：一项一个扩展，只有 `role` 与可选的 `networkZones`，次序是文档里 `HELUO_DESKTOP_EXTENSIONS` 的次序；包名不写，桌面作业按登记表取。企业没有启用任何扩展时没有这一项。
+- `config.xiaoyuan` 是小原的命名空间：两个环境各自的连接信息，加机器人名称；用哪个环境由底座公布的网络区域决定。扩展列表没有列出小原时没有这一段，员工包也不带小原插件。两个 Pulsar 令牌不在其中，它们是密钥清单里的 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.oa.pulsarToken`。
+- `install` 段只给安装器，运行期没有读取方。网络区域的两个入口写在这里，安装器据此探测并写区域记录，探测算法见[安装期网络区域判定与消费机制](network-zone.md)。哪些扩展随包、各自适用哪个网络不在这里：它们是员工包清单 `packages` 的行，一项一个扩展，带 `role` 与可选的 `networkZones`，次序是文档里 `HELUO_DESKTOP_EXTENSIONS` 的次序；包名不写，按登记表取。
 - 包内那份与其余包内文件权限相同，并列入 `SHA256SUMS`：Linux 的 deb 以 root 安装它，运行桌面壳的账号要读得到。profile 里那份权限 `0600`。
 - 安装器在写任何东西之前核对包内那份在 `SHA256SUMS` 里的那一行：读不出、摘要不符或不成形时以 `ENTERPRISE_CONFIG_INVALID` 停止，`--dry-run` 同样停止。核对通过后，在安装的成功路径上把它原样复制到 profile 根目录；包里没有该文件时，清掉 profile 里旧的那一份。
 - 文件的结构在四处各声明一份：构建脚本、桌面壳、安装器与运行期。前三处导入不了构建脚本的模块；运行期只有 IAM 包里的一个读取方（§7.2），底座从它导入。文件名、`schema`、大小上限与接受范围由仓库的契约用例核对一致，各段取值由各自的读取方校验。
@@ -261,11 +260,11 @@ IAM 拒绝加载时，原因写在错误的消息里：`IAM configuration is inv
 | 标志的读法 | 各道检查按 `secretEmbedded` 判断；没有这一项的旧包与旧回执按 `clientSecretEmbedded`。私版包自述 `heluo-private-release.json` 里的 `embeddedSecrets` 是另一个列表，指内联在 tarball 里的 Nacos 口令，与密钥清单无关 |
 | 核对 | 安装器先按包内 `SHA256SUMS` 核对清单本身；`secrets/` 里只能有清单与清单列出的文件，每个文件的长度与摘要同清单一致。核对通过后才逐条解密 |
 | 信封 | 沿用 `heluo-client-secret/2` 的 AES-256-GCM 信封与密钥派生。附加认证数据绑定清单的 schema、扩展包名与引用名，IAM 另绑定客户端与端点。一个密钥文件只能用在清单为它写的那一条上 |
-| 写入 | IAM 那一条走现有的 `client-secret set`，含 Discovery 解析、换绑定与失败诊断；其余各条在其后走 `heluo-forge credential set --ref <引用> --if-unchanged`，经同一个执行器写入同一个凭据库目录 |
+| 写入 | IAM 那一条走现有的 `client-secret set`，含 Discovery 解析、换绑定与失败诊断；其余各条在其后走已安装插件 CLI 的内部入口 `--deliver-secret --ref <引用> --if-unchanged`，经同一个执行器写入同一个凭据库目录 |
 | 清理 | 每条写入成功后删除对应文件。任何失败都保留失败的那一条及后面的文件，并以错误码中止；重跑时已写入的各条视为已预置 |
 | 兼容 | 没有清单、只有 `client-secret.json` 的旧包按原流程处理。清单在时它是唯一的来源，两种形态不混用 |
 
-`credential set` 的取值只从标准输入读，须非空；标准输入是终端时拒绝。引用名符合凭据存储的规则，凭据库目录的解析与 `client-secret set` 相同。它是管理员预置命令，不使用员工身份；扩展运行时仍经 `ctx.credentials` 读取。
+内部入口的取值只从标准输入读，须非空；标准输入是终端时拒绝。引用名符合凭据存储的规则，凭据库目录的解析与 `client-secret set` 相同。它是安装器专用的入口，不在用法里列出，不使用员工身份。没有供管理员预置这类引用的命令：不是 IAM 客户端密钥的密钥只随员工包交付，包里没有的引用在终端上无处补写。扩展运行时仍经 `ctx.credentials` 读取。
 
 出包时，统一构建在打包之前自检：每个密钥取值的字节不出现在 `secrets/` 之外的任何包内文件里，也不出现在任何 tarball 的任何条目里。出现即以 `SECRET_EXPOSED` 停止，点名密钥与文件，什么也不发布。描述一个密钥的输入不成形时以 `CONFIG_INVALID` 拒绝，只点名键名，在第一份制品产出之前。
 
@@ -311,7 +310,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 文档里的取值不是字符串、带换行，或通不过所属读取方的校验 | 暂存步骤停止，点名键，不回显取值。错误码是各读取方自己的：绝大多数是 `CONFIG_INVALID`，扩展限定了网络而文档没给网络区域入口是 `DESKTOP_CONFIG_INVALID` |
 | 文档缺必填的键 | 暂存步骤以 `CONFIG_INVALID` 停止，点名键；`HELUO_PUBLIC_LICENSE` 也是必填 |
 | 暂存要写出的文件已存在 | 暂存步骤失败，不覆盖已有文件 |
-| 包内统一配置文件的 `install.desktopExtensions` 不成形：带了别的字段、角色没有登记，或区域不是 `dev`、`office` | 桌面作业以 `DESKTOP_CONFIG_INVALID` 停止暂存，点名条目 |
+| 扩展列表不成形：列了登记表之外的角色、重复列出，区域键给了没有列出的角色，或区域不是 `dev`、`office` | 暂存步骤以 `CONFIG_INVALID` 停止，点名键或角色 |
 | 统一配置文件结构不合法 | 底座不公布任何命名空间，在控制台记一行 `ENTERPRISE_CONFIG_INVALID`，不含取值 |
 | 统一配置文件不存在 | IAM 的行不带 `configFrom: "unified-file"`（公版、独立制包器的包）时，底座只公布身份字段与 `network`，各扩展按未配置运行 |
 | IAM 的行指明以文件为载体，而文件不存在、不可信或没有 `iam` 段 | IAM 以 `IAM_CONFIG_INVALID` 拒绝加载，消息点名文件并提示重新运行员工安装器；底座随之不公布。不会落到公版模式 |
@@ -326,8 +325,8 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 出包时发现密钥取值出现在包内别处 | 统一构建以 `SECRET_EXPOSED` 停止，点名密钥与文件，什么也不发布 |
 | 凭据引用未配置 | 相关功能拒绝，给出固定的原因码 |
 | 小原的行已启用，而统一配置文件没有 `xiaoyuan` 段 | 小原装配以 `CONFIG_INVALID` 失败，宿主在控制台报出；底座照常公布其余命名空间，其他扩展不受影响 |
-| 小原某个环境的令牌引用没有预置 | 该环境的连接以 `CREDENTIALS_UNAVAILABLE` 结束，设置页给出原因码；启动与装配不受影响。预置引用后下一次连接即用新的令牌 |
-| 配置了小原的一部分键 | 统一构建以 `CONFIG_INVALID` 停止，点名缺失的键，在第一次构建之前；任何制品都不产出 |
+| 小原某个环境的令牌引用在凭据库里不存在 | 该环境的连接以 `CREDENTIALS_UNAVAILABLE` 结束，设置页给出原因码；启动与装配不受影响。这个引用只随员工包交付并由安装器写入，没有补写的命令 |
+| 扩展列表列出小原而它的键不全，或没有列出却有它的键 | 统一构建以 `CONFIG_INVALID` 停止，点名键，在第一次构建之前；任何制品都不产出 |
 
 ## 9. 实现状态
 
@@ -340,9 +339,9 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 统一配置文件贯通出包、安装器与桌面壳 | 已实现，离线验证 | 步骤 2。统一构建在员工包根写 `enterprise-config.json`，不再写四个按文件分开的配置文件；安装器核对摘要后复制到 profile 根；桌面壳与站点包构建读其中的桌面段。IAM 的 CI 取值已不再写进补丁行，小原的取值也不写；真实员工包与三平台安装未实测 |
 | IAM 与底座改读统一配置文件 | 已实现，离线与锁定宿主验证 | 步骤 3。IAM 持有运行期唯一的读取入口，员工包的 IAM 行只写 `configFrom: "unified-file"`；底座在对象上公布文件里的每个命名空间并深冻结。`tests/forge-enterprise-host.test.mjs` 在锁定的 DSH `0.2.2-rc.5` 上核对：文件就位时 IAM 按文件运行、回调路由在文件写的路径上；文件缺失、不可信或那一段不合法时 IAM 拒绝加载、底座不公布；profile 级行整段替换。真实企业 IAM 未联调 |
 | 小原读自己的命名空间，令牌按引用读取 | 已实现，离线与锁定宿主验证 | 步骤 5。小原按底座公布的网络区域选用环境，把底座公布的 `xiaoyuan` 与原始行配置合并后交给自己的校验器；两个令牌在每次连接时经 `ctx.credentials` 按引用读取，启动时不读写凭据库；插件包内不再有 `private-environments.json`。`tests/forge-enterprise-host.test.mjs` 在锁定的 DSH `0.2.2-rc.5` 上核对：只写 `enabled: true` 的行通过宿主的 schema 校验；文件没有 `xiaoyuan` 段时装配以 `CONFIG_INVALID` 失败，有则原样公布、插件注册管理入口；profile 级行整段替换；没有区域记录时装配照常成立，写入记录后区域与 `xiaoyuan` 段出现在同一个底座对象上；带 `defaultEnvironment` 的旧行照常装配；开发 Profile 在行里写连接信息同样装配；装有底座的 Profile 只从凭据库读到令牌，不读 `$DSH_HOME/.env`。真实企业服务与目标机未联调 |
-| 密钥清单与 `credential set` | 已实现，离线验证 | 步骤 4。员工包以 `secrets/` 清单交付密钥，IAM 客户端密钥的绑定并入清单；安装器核对清单、逐条解密写入并删除，旧包按原流程；`credential set` 写入一个引用；出包自检、桌面壳、Linux 暂存与制包、桌面回执、站点资格、草稿终检与工作流按清单判断。独立制包器仍用 tarball 旁的两个文件（#901）。deb 成品的回执检查用替身在本地验证，真实 `dpkg-deb` 由 CI 的 Linux 作业运行；目标机未实测 |
+| 密钥清单与写入入口 | 已实现，离线验证 | 步骤 4。员工包以 `secrets/` 清单交付密钥，IAM 客户端密钥的绑定并入清单；安装器核对清单、逐条解密写入并删除，旧包按原流程；安装器经已安装插件 CLI 的内部入口 `--deliver-secret` 写入一个引用，没有供管理员预置这类引用的命令。出包自检、桌面壳、Linux 暂存与制包、桌面回执、站点资格、草稿终检与工作流按清单判断。独立制包器仍用 tarball 旁的两个文件（#901）。deb 成品的回执检查用替身在本地验证，真实 `dpkg-deb` 由 CI 的 Linux 作业运行；目标机未实测 |
 | 小原的键展平与桌面暂存 | 已实现，离线验证 | 步骤 5。`xiaoyuan` 命名空间是 9 个标量键，全部由发布配置文档给出：统一构建把 7 个非密钥键写进 `config.xiaoyuan`，两个令牌写进密钥清单，缺键以 `CONFIG_INVALID` 在第一次构建之前停止。桌面作业不读取任何配置取值，员工包带小原插件时才取 Pulsar SDK；Windows x64 的桌面载荷保留插件并要求原生库，macOS 与 Linux 的暂存副本不含插件、令牌与连接信息。发布工作流未实跑，三种桌面安装包未实测 |
-| 桌面扩展开关并入文档 | 已实现，离线验证 | CORP-DSH-PLAN-044。哪些扩展随包、各自适用哪个网络由文档的键给出，统一构建把结论写进统一配置文件的 `install.desktopExtensions`，桌面作业照包暂存。`tests/build-employee-package.test.mjs` 核对开关、区域、每一类坏取值在第一次构建之前被拒绝，以及出包到暂存两步读的是同一个形状；`tests/stage-desktop-payload.test.mjs` 核对四个目标照包声明暂存、包没有声明时不暂存。发布工作流未实跑 |
+| 随包插件统一归桌面扩展 | 已实现，离线验证 | CORP-DSH-PLAN-044、CORP-DSH-PLAN-045。哪些扩展随包、各自适用哪个网络由文档的键给出，研发套件与小原是登记表里的角色；统一构建把每个列出的扩展各构建一次，写进员工包清单的行，终端资产只有企业底座，桌面作业照包原样暂存。`tests/build-employee-package.test.mjs` 核对登记表、列表、区域与每一类坏取值在第一次构建之前被拒绝；`tests/stage-desktop-payload.test.mjs` 核对四个目标照包暂存、自己不构建；`tests/extract-plugin-assets.test.mjs` 与 `tests/verify-draft-release.test.mjs` 核对扩展不作为资产发布、草稿上残留的扩展 tarball 被拒绝。发布工作流未实跑 |
 | 目标机的安装、首启与首次企业登录 | 待验证 | 步骤 2 起按 `verify-app-regressions` 技能在三个平台取证 |
 
 ## 10. 验收

@@ -61,8 +61,8 @@ async function rejects(promise, code, pattern) {
 /**
  * The assets of one release as the lanes leave them: the employee package as a
  * real zip of one directory, the installers as bytes of a recognisable size.
- * `inPackage` adds extensions that stay inside the package: a row of its manifest
- * and the tarball beside it, and no asset of their own.
+ * `engineering` and `inPackage` add extensions that stay inside the package: a
+ * row of its manifest and the tarball beside it, and no asset of their own.
  */
 function fakeRelease(t, { update = true, channel = 'stable', engineering = true, manifest, packageCopy, digest, extraEnterpriseFiles = {}, extraPackageFiles = {}, configText, inPackage = [] } = {}) {
   const root = directory(t);
@@ -128,7 +128,6 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
     [name('deb-amd64')]: Buffer.alloc(2000, 'A'),
     [name('deb-arm64')]: Buffer.alloc(2500, 'R'),
   };
-  if (engineering) files[engineeringName] = engineeringBytes;
   for (const kind of INSTALLER_ROLES.filter((role) => role !== 'blockmap')) {
     const fileName = name(kind);
     const bytes = files[fileName];
@@ -548,10 +547,18 @@ test('离线组装的失败关闭：输出已存在、包不对版、包不可�
   writeFileSync(join(broken.dir, EMPLOYEE_PACKAGE_ZIP), 'not a zip');
   await rejects(buildSitePackage({ tag: TAG, assetsDir: broken.dir, output: join(broken.root, 'site'), releaseDate: RELEASE_DATE }), 'ARCHIVE_INVALID', /zip/u);
 
-  // A plugin tarball nobody declared must not slip in if already present on the release.
+  // A tarball of an extension on the release is refused, whether or not the package carries that
+  // extension: an extension reaches a terminal only inside the package.
+  const carried = fakeRelease(t);
+  writeFileSync(join(carried.dir, carried.engineeringName), 'engineering tarball bytes');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: carried.dir, output: join(carried.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_UNEXPECTED', /engineering/u);
   const undeclared = fakeRelease(t, { engineering: false });
   writeFileSync(join(undeclared.dir, undeclared.engineeringName), 'engineering tarball bytes');
   await rejects(buildSitePackage({ tag: TAG, assetsDir: undeclared.dir, output: join(undeclared.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_UNEXPECTED', /engineering/u);
+  const otherExtension = fakeRelease(t);
+  const skillsManager = 'heluo-forge-plugin-skills-manager-1.2.3.tgz';
+  writeFileSync(join(otherExtension.dir, skillsManager), 'skill manager tarball bytes');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: otherExtension.dir, output: join(otherExtension.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_UNEXPECTED', /skills-manager/u);
 
   // A package that disagrees with itself: the copy inside is not what its manifest's digest describes.
   const tampered = fakeRelease(t, { packageCopy: Buffer.from('another build of the enterprise tarball') });

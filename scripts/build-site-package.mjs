@@ -20,7 +20,10 @@
  *     credential status (`ASSET_MISMATCH`, `PACKAGE_INCOMPLETE`,
  *     `CLIENT_SECRET_EMBEDDED`).
  *   - The employee package names the same tag and declares its plugins
- *     (`PACKAGE_TAG_MISMATCH`, `PACKAGE_INCOMPLETE`). The channel
+ *     (`PACKAGE_TAG_MISMATCH`, `PACKAGE_INCOMPLETE`): the install unit and the
+ *     extensions it carries. Only the install unit may also lie on the draft as
+ *     a tarball; any other plugin tarball there is refused (`ASSET_UNEXPECTED`).
+ *     The channel
  *     comes from the update section of its `enterprise-config.json`; a package
  *     without one carries no feed, and the installers then stay with their
  *     version for people to download.
@@ -57,7 +60,8 @@ import { fileURLToPath } from 'node:url';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
 import { ENTERPRISE_CONFIG_FILE, parseEnterpriseConfig } from './lib/enterprise-config-file.mjs';
-import { downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, XIAOYUAN_ENTRY } from './extract-plugin-assets.mjs';
+import { downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt } from './extract-plugin-assets.mjs';
+import { DESKTOP_EXTENSION_REGISTRY } from './lib/release-config.mjs';
 import {
   CHANNEL_RE,
   DESKTOP_RECEIPT_SCHEMA,
@@ -77,13 +81,19 @@ import {
 } from './lib/desktop-update-feed.mjs';
 import { sha256 } from './lib/release-support.mjs';
 import { ZIP_LIMITS, readZipEntries } from './lib/zip-archive.mjs';
-import { ASSET_NAME, GITHUB_API } from './upload-draft-release.mjs';
+import { ASSET_NAME, GITHUB_API, MANAGED_TARBALL } from './upload-draft-release.mjs';
 
 export const SITE_PACKAGE_SCHEMA = 'heluo-site-package/1';
-/** Every row the employee manifest may hold: the install unit, the optional standalone engineering asset, and the Xiaoyuan plugin, which travels inside the package. */
-const ROLE_ENTRIES = Object.freeze({ enterprise: '@heluo/forge-enterprise-bundle', engineering: '@heluo/forge-engineering-bundle', xiaoyuan: XIAOYUAN_ENTRY });
-/** What a plugin tarball of this release is called, whatever declared it. */
-const PLUGIN_TARBALL = /^heluo-forge-(?:enterprise|engineering)-[^/]+\.tgz$/u;
+/**
+ * Every row the employee manifest may hold: the install unit, then each registered desktop
+ * extension under its role. An extension travels inside the package; only the install unit may
+ * also lie on the Release as an asset of its own.
+ */
+const ROLE_ENTRIES = Object.freeze({
+  enterprise: '@heluo/forge-enterprise-bundle',
+  ...Object.fromEntries(DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName }) => [role, packageName])),
+});
+const STANDALONE_ROLES = Object.freeze(['enterprise']);
 const PER_PAGE = 100;
 const MAX_PAGES = 50;
 
@@ -437,7 +447,7 @@ export async function buildSitePackage(input) {
     }
     // The Xiaoyuan connection is private configuration: it keeps the package off an unauthenticated
     // site as an embedded secret does, and rides the restricted channel under the same switch.
-    if (!allowEmbeddedClientSecret && Array.isArray(manifest.packages) && manifest.packages.some((pkg) => pkg?.name === XIAOYUAN_ENTRY)) {
+    if (!allowEmbeddedClientSecret && Array.isArray(manifest.packages) && manifest.packages.some((pkg) => pkg?.role === 'xiaoyuan')) {
       fail('PRIVATE_XIAOYUAN_CONFIG_EMBEDDED', 'employee assets with private Xiaoyuan configuration are draft-only');
     }
     if (!allowEmbeddedClientSecret && embedsSecret(manifest) !== false) {
@@ -452,7 +462,7 @@ export async function buildSitePackage(input) {
     }
     const declared = new Map();
     for (const pkg of manifest.packages) {
-      if (pkg?.role !== 'enterprise' && pkg?.role !== 'engineering' && pkg?.role !== 'xiaoyuan') {
+      if (!Object.hasOwn(ROLE_ENTRIES, pkg?.role ?? '')) {
         fail('PACKAGE_UNEXPECTED', `${pkg?.role ?? '(no role)'} is not a package of this release`);
       }
       if (declared.has(pkg.role)) fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_MANIFEST_FILE} declares ${pkg.role} twice`);
@@ -470,9 +480,11 @@ export async function buildSitePackage(input) {
       declared.set(pkg.role, { fileName: parts[1], sha256: digest });
     }
     if (!declared.has('enterprise')) fail('PACKAGE_INCOMPLETE', `the employee package declares no ${ROLE_ENTRIES.enterprise} install unit`);
-    // A plugin tarball on the release that the package does not declare is not this release's to publish.
+    // A plugin tarball on the Release is this release's to publish only as the standalone install
+    // unit. An extension's tarball is never an asset, whoever put it there.
+    const standalone = STANDALONE_ROLES.flatMap((role) => (declared.has(role) ? [declared.get(role).fileName] : []));
     for (const name of source.names()) {
-      if (PLUGIN_TARBALL.test(name) && ![...declared.values()].some((item) => item.fileName === name)) fail('ASSET_UNEXPECTED', `the release carries ${name}, which the employee package does not declare`);
+      if (MANAGED_TARBALL.test(name) && !standalone.includes(name)) fail('ASSET_UNEXPECTED', `the release carries ${name}, which is not a standalone asset of this release`);
     }
 
     // The update channel is the `config.desktop.update` section of the employee package's

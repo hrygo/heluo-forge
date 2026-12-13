@@ -53,7 +53,7 @@ export function contract() {
     })),
     legacy: Object.entries(LEGACY_RELEASE_KEYS).map(([key, { module, ci, sensitivity }]) => ({ key, module, ci, sensitivity })),
     document: [...RELEASE_DOCUMENT_KEYS],
-    desktopExtensions: DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName }) => ({ role, package: packageName })),
+    desktopExtensions: DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, zoneKey }) => ({ role, package: packageName, zoneKey })),
   };
 }
 
@@ -89,8 +89,10 @@ function report() {
   for (const [key, entry] of Object.entries(LEGACY_RELEASE_KEYS)) {
     row(key, entry.sensitivity, '-', 'optional', 'not in CI: the employee build does not read it', entry.description, entry.module);
   }
-  lines.push('', `desktop extension registry — the roles ${DESKTOP_EXTENSION_CONFIG_KEYS[0]} may list; each has a zone key of its own`);
-  for (const { role, package: packageName } of DESKTOP_EXTENSION_REGISTRY) lines.push(`  ${role.padEnd(16)} ${packageName}`);
+  lines.push('', `desktop extension registry — the roles ${DESKTOP_EXTENSION_CONFIG_KEYS[0]} may list. Everything the package carries besides the enterprise base is one of these; the employee package builds it and no desktop job builds it again.`);
+  for (const { role, package: packageName, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
+    lines.push(`  ${role.padEnd(16)} ${packageName.padEnd(40)} ${zoneKey ? `zone key: ${DESKTOP_EXTENSION_CONFIG_KEYS.find((key) => key.endsWith(`_${role.replaceAll('-', '_').toUpperCase()}_ZONES`))}` : 'runs in both networks'}`);
+  }
   return `${lines.join('\n')}\n`;
 }
 
