@@ -40,7 +40,7 @@ export { guidanceFor } from './shell/messages.mjs';
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
- *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, log?: object, appVersion?: string,
+ *   probeIam?: Function, allowMockIam?: boolean, iamWindowSizePath?: string, windowStatePath?: string, log?: object, appVersion?: string,
  *   locateEnterpriseAssetsAsync?: Function,
  *   rendererMaxAutoReloads?: number, rendererWindowMs?: number, rendererBackoffMs?: number[],
  *   rendererUnresponsiveGraceMs?: number, rendererStatusReloadDelayMs?: number, rendererNow?: Function,

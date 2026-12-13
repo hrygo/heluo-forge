@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { temp, tick, world } from './helpers/fake-electron.mjs';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function statePath(dir) {
+  return join(dir, 'window-state.json');
+}
+
+function readState(path) {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+test('a dragged or resized window is written after the debounce, and immediately on hide', async (t) => {
+  const dir = temp(t);
+  const path = statePath(dir);
+  const fx = world(t, { windowStatePath: path, electron: { platform: 'win32' } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+  assert.equal(window.options.x, 320);
+  assert.equal(window.options.y, 140);
+
+  window.position = { x: 200, y: 100 };
+  window.size = [1100, 700];
+  window.own.move();
+  window.own.resize();
+  // Still inside the 300ms debounce: nothing is on disk yet.
+  assert.throws(() => readFileSync(path, 'utf8'), { code: 'ENOENT' });
+  window.hide();
+  assert.deepEqual(readState(path), { schema: 1, x: 200, y: 100, width: 1100, height: 700, maximized: false });
+
+  // The cleared timer does not write a second time over the flushed record.
+  await sleep(350);
+  assert.deepEqual(readState(path), { schema: 1, x: 200, y: 100, width: 1100, height: 700, maximized: false });
+});
+
+test('maximizing does not overwrite the remembered normal bounds, and unmaximizing restores them', async (t) => {
+  const dir = temp(t);
+  const path = statePath(dir);
+  const fx = world(t, { windowStatePath: path, electron: { platform: 'win32' } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+
+  window.position = { x: 150, y: 90 };
+  window.size = [1200, 750];
+  // The drag lands before the maximize, as the OS reports it.
+  window.own.move();
+  window.own.resize();
+  window.maximize();
+  window.own.maximize();
+  assert.deepEqual(readState(path), { schema: 1, x: 150, y: 90, width: 1200, height: 750, maximized: true });
+
+  // What the display shows while maximized is not the user's normal geometry.
+  window.position = { x: 0, y: 0 };
+  window.size = [1920, 1040];
+  window.own.resize();
+  await tick();
+  assert.deepEqual(readState(path), { schema: 1, x: 150, y: 90, width: 1200, height: 750, maximized: true });
+
+  window.position = { x: 150, y: 90 };
+  window.size = [1200, 750];
+  window.unmaximize();
+  window.own.unmaximize();
+  assert.deepEqual(readState(path), { schema: 1, x: 150, y: 90, width: 1200, height: 750, maximized: false });
+});
+
+test('a remembered maximized window reopens maximized over its normal bounds', async (t) => {
+  const dir = temp(t);
+  const path = statePath(dir);
+  writeFileSync(path, `${JSON.stringify({ schema: 1, x: 120, y: 90, width: 1400, height: 900, maximized: true })}\n`);
+  const fx = world(t, { windowStatePath: path, electron: { platform: 'win32' } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+
+  assert.deepEqual(
+    { x: window.options.x, y: window.options.y, width: window.options.width, height: window.options.height },
+    { x: 120, y: 90, width: 1400, height: 900 },
+  );
+  assert.equal(window.isMaximized(), true);
+  // Maximized before the first show.
+  assert.equal(window.shows >= 1, true);
+  assert.equal(window.maximized, true);
+});
+
+test('a window left on a display that is unplugged returns to the primary work area', async (t) => {
+  const dir = temp(t);
+  const path = statePath(dir);
+  const secondary = { x: -1920, y: 0, width: 1920, height: 1080 };
+  const fx = world(t, {
+    windowStatePath: path,
+    electron: { platform: 'win32', displays: [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }, { workArea: secondary }] },
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+
+  window.position = { x: -1800, y: 60 };
+  window.size = [1280, 800];
+  fx.setDisplays([{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }]);
+  assert.deepEqual(window.setBoundsCalls, [{ x: 320, y: 140, width: 1280, height: 800 }]);
+});
+
+test('on linux the remembered size is restored but the position is left to the window manager', async (t) => {
+  const dir = temp(t);
+  const path = statePath(dir);
+  writeFileSync(path, `${JSON.stringify({ schema: 1, x: 500, y: 300, width: 1100, height: 700, maximized: false })}\n`);
+  const fx = world(t, { windowStatePath: path, electron: { platform: 'linux' } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+
+  assert.equal(window.options.width, 1100);
+  assert.equal(window.options.height, 700);
+  assert.equal(Object.hasOwn(window.options, 'x'), false);
+  assert.equal(Object.hasOwn(window.options, 'y'), false);
+});
+
+test('a corrupt window-state record starts the window at the default and never blocks the boot', async (t) => {
+  const dir = temp(t);
+  const path = statePath(dir);
+  writeFileSync(path, '{"schema":1,"x":');
+  const fx = world(t, { windowStatePath: path, electron: { platform: 'win32' } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+
+  assert.deepEqual(
+    { x: window.options.x, y: window.options.y, width: window.options.width, height: window.options.height },
+    { x: 320, y: 140, width: 1280, height: 800 },
+  );
+});
