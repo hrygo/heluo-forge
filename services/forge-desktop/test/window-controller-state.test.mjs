@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -33,8 +33,12 @@ test('a dragged or resized window is written after the debounce, and immediately
   window.hide();
   assert.deepEqual(readState(path), { schema: 1, x: 200, y: 100, width: 1100, height: 700, maximized: false });
 
-  // The cleared timer does not write a second time over the flushed record.
+  // The cleared timer does not write a second time over the flushed record:
+  // the atomic replace swaps in a fresh inode, so the same inode after the
+  // debounce window proves there was no second write.
+  const inode = statSync(path).ino;
   await sleep(350);
+  assert.equal(statSync(path).ino, inode);
   assert.deepEqual(readState(path), { schema: 1, x: 200, y: 100, width: 1100, height: 700, maximized: false });
 });
 
@@ -81,8 +85,11 @@ test('a remembered maximized window reopens maximized over its normal bounds', a
     { x: 120, y: 90, width: 1400, height: 900 },
   );
   assert.equal(window.isMaximized(), true);
-  // Maximized before the first show.
+  // Maximized before the first show, in call order, so the first frame the
+  // user sees is already the restored maximized window.
   assert.equal(window.shows >= 1, true);
+  assert.ok(window.calls.indexOf('maximize') >= 0, 'maximize was called');
+  assert.ok(window.calls.indexOf('maximize') < window.calls.indexOf('show'), 'maximize precedes the first show');
   assert.equal(window.maximized, true);
 });
 

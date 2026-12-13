@@ -111,21 +111,37 @@ export function resolveInitialBounds({ saved = null, displays = [], primaryDispl
   const floorWidth = Math.min(minWidth, fallbackArea.width);
   const floorHeight = Math.min(minHeight, fallbackArea.height);
   const wanted = {
-    width: clamp(positive(saved?.width) ?? defaultWidth, floorWidth, fallbackArea.width),
-    height: clamp(positive(saved?.height) ?? defaultHeight, floorHeight, fallbackArea.height),
+    width: positive(saved?.width) ?? defaultWidth,
+    height: positive(saved?.height) ?? defaultHeight,
   };
-  const visible = saved !== null && typeof saved === 'object'
-    && isWindowVisible({ x: saved.x, y: saved.y, width: wanted.width, height: wanted.height }, areas.length > 0 ? areas : [fallbackArea]);
-  if (!visible) {
+  // The saved place is judged with the size the window would really be shown
+  // at on each display: clamped into that display, never pre-clamped to the
+  // primary — a window wider than the primary but at home on a wider
+  // secondary must neither shrink nor be judged by a flattering overlap.
+  const candidates = [];
+  if (saved !== null && typeof saved === 'object') {
+    for (const area of areas.length > 0 ? areas : [fallbackArea]) {
+      const onArea = {
+        width: clamp(wanted.width, Math.min(floorWidth, area.width), area.width),
+        height: clamp(wanted.height, Math.min(floorHeight, area.height), area.height),
+      };
+      if (isVisibleOn({ x: saved.x, y: saved.y, ...onArea }, area)) candidates.push(onArea);
+    }
+  }
+  if (candidates.length === 0) {
+    const width = clamp(wanted.width, floorWidth, fallbackArea.width);
+    const height = clamp(wanted.height, floorHeight, fallbackArea.height);
     return {
-      x: fallbackArea.x + Math.floor((fallbackArea.width - wanted.width) / 2),
-      y: fallbackArea.y + Math.floor((fallbackArea.height - wanted.height) / 2),
-      width: wanted.width,
-      height: wanted.height,
+      x: fallbackArea.x + Math.floor((fallbackArea.width - width) / 2),
+      y: fallbackArea.y + Math.floor((fallbackArea.height - height) / 2),
+      width,
+      height,
       maximized: saved?.maximized === true,
     };
   }
-  return { x: saved.x, y: saved.y, width: wanted.width, height: wanted.height, maximized: saved.maximized === true };
+  // The first display the saved geometry is visible on wins, with its own
+  // clamped size; the overall widest fit would move it to another display.
+  return { x: saved.x, y: saved.y, ...candidates[0], maximized: saved.maximized === true };
 }
 
 /**

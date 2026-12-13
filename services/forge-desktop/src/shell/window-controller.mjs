@@ -18,7 +18,7 @@ import { closeAction } from '../lifecycle.mjs';
 import { consoleLevel } from '../log.mjs';
 import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
 import { createRendererHealth } from '../renderer-health.mjs';
-import { createWindowStateStore, isWindowVisible, resolveInitialBounds } from '../window-state.mjs';
+import { WINDOW_STATE_DEFAULT, createWindowStateStore, isWindowVisible, resolveInitialBounds } from '../window-state.mjs';
 import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions, workspaceThemeSyncScript } from '../window-chrome.mjs';
 import { TITLE, guidanceFor } from './messages.mjs';
 
@@ -294,13 +294,9 @@ export function createWindowController({ electron, options, context, log, now, r
     // What the window was last left as, placed on the displays that are
     // connected now; off-screen it falls back to the primary work area.
     const { areas, primary } = displayWorkAreas();
-    let saved = null;
-    try {
-      saved = windowStateStore.load();
-    } catch {
-      log.warn('window.state-error', { code: 'WINDOW_STATE_UNREADABLE' });
-      saved = null;
-    }
+    // The store reads a missing or malformed record as no memory and never
+    // throws, so a bad geometry file can never block the boot.
+    const saved = windowStateStore.load();
     // On Linux the window manager owns placement (Wayland included): the
     // size and the maximized flag are restored, the position is not.
     const { width, height, x, y, maximized } = resolveInitialBounds({
@@ -309,7 +305,7 @@ export function createWindowController({ electron, options, context, log, now, r
       primaryDisplay: primary,
       minWidth: chrome.window.minWidth,
       minHeight: chrome.window.minHeight,
-    }) ?? { width: 1280, height: 800, x: undefined, y: undefined, maximized: false };
+    }) ?? { width: WINDOW_STATE_DEFAULT.width, height: WINDOW_STATE_DEFAULT.height, x: undefined, y: undefined, maximized: false };
     const window = new electron.BrowserWindow({
       ...chrome.window,
       ...(platform === 'linux' ? {} : { x, y }),
@@ -789,7 +785,11 @@ export function createWindowController({ electron, options, context, log, now, r
     });
     // The normal geometry is the only thing ever remembered: what the window
     // covers while maximized, minimized or fullscreen is the display's, not
-    // the user's, and must not overwrite it.
+    // the user's, and must not overwrite it. On Linux x/y are the resolution
+    // centre, not a user choice, but they still stand in for the normal
+    // bounds until the first real move or resize: they are what lets a
+    // maximize before any move persist its flag, and Linux ignores them on
+    // the next boot anyway.
     lastNormalBounds = { x, y, width, height };
     // Track the normal geometry as it changes, not only when it is written:
     // a maximize straight after a drag must keep the dragged bounds.
@@ -835,8 +835,10 @@ export function createWindowController({ electron, options, context, log, now, r
       }
     });
     window.on('move', () => {
-      rememberNormalBounds();
-      scheduleWindowStateSave();
+      if (!window.isMaximized?.() && !window.isMinimized?.() && !window.isFullScreen?.()) {
+        rememberNormalBounds();
+        scheduleWindowStateSave();
+      }
     });
     window.on('close', flushWindowState);
     window.on('hide', flushWindowState);
@@ -847,7 +849,8 @@ export function createWindowController({ electron, options, context, log, now, r
       }
     });
     // A display going away, or a resolution change, that leaves the window
-    // entirely off-screen brings it back to the primary work area (centered).
+    // with no usable overlap or no grabbable top edge brings it back to the
+    // primary work area (centered), the same test as at start-up.
     const relocateIfOffScreen = () => {
       if (window.isDestroyed() || window.isMaximized?.() || window.isFullScreen?.()) return;
       const now = displayWorkAreas();
@@ -869,6 +872,10 @@ export function createWindowController({ electron, options, context, log, now, r
     if (typeof electron.screen?.on === 'function') {
       electron.screen.on('display-removed', relocateIfOffScreen);
       electron.screen.on('display-metrics-changed', relocateIfOffScreen);
+      window.on('closed', () => {
+        electron.screen.removeListener?.('display-removed', relocateIfOffScreen);
+        electron.screen.removeListener?.('display-metrics-changed', relocateIfOffScreen);
+      });
     }
     // Restored maximized over its normal geometry, before it is first shown.
     if (maximized) window.maximize?.();

@@ -221,6 +221,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     show() {
       this.visible = true;
       this.shows = (this.shows ?? 0) + 1;
+      (this.calls ??= []).push('show');
     }
     destroy() {
       this.visible = false;
@@ -295,6 +296,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     maximize() {
       this.maximized = true;
+      (this.calls ??= []).push('maximize');
     }
     unmaximize() {
       this.maximized = false;
@@ -392,6 +394,11 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     getDisplayMatching: () => ({ workArea: primaryArea() }),
     on: (event, handler) => {
       (screenListeners[event] ??= []).push(handler);
+    },
+    removeListener: (event, handler) => {
+      const handlers = screenListeners[event] ?? [];
+      const index = handlers.indexOf(handler);
+      if (index >= 0) handlers.splice(index, 1);
     },
   };
   const electron = {

@@ -48,6 +48,31 @@ test('unplugging that display brings the window back to the primary, keeping its
   );
 });
 
+test('a wider secondary display keeps a window wider than the primary at its saved size', () => {
+  const wide = { x: 1920, y: 0, width: 3440, height: 1440 };
+  assert.deepEqual(
+    resolveInitialBounds({ saved: { x: 2000, y: 100, width: 3000, height: 1000, maximized: false }, displays: [PRIMARY, wide], primaryDisplay: PRIMARY }),
+    { x: 2000, y: 100, width: 3000, height: 1000, maximized: false },
+  );
+});
+
+test('a saved size clamped to the display it lands on is restored there', () => {
+  assert.deepEqual(
+    resolveInitialBounds({ saved: { x: -1800, y: 60, width: 4000, height: 900, maximized: false }, displays: [PRIMARY, LEFT], primaryDisplay: PRIMARY }),
+    { x: -1800, y: 60, width: 1920, height: 900, maximized: false },
+  );
+});
+
+test('a saved size that only fits once the window really sits on a display falls back', () => {
+  // On the left display the clamped window would hang from x=-3800 with only a
+  // sliver reachable; the saved place is judged with the size it would really
+  // be shown at, not with a pre-clamp that flatters the overlap either way.
+  assert.deepEqual(
+    resolveInitialBounds({ saved: { x: -3800, y: 60, width: 4000, height: 900, maximized: false }, displays: [PRIMARY, LEFT], primaryDisplay: PRIMARY }),
+    { x: 0, y: 90, width: 1920, height: 900, maximized: false },
+  );
+});
+
 test('a remembered size larger than the work area is clamped into it', () => {
   assert.deepEqual(
     resolveInitialBounds({ saved: { x: 100, y: 80, width: 4000, height: 3000, maximized: false }, displays: [PRIMARY], primaryDisplay: PRIMARY }),
