@@ -57,7 +57,7 @@ import { fileURLToPath } from 'node:url';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
 import { ENTERPRISE_CONFIG_FILE, parseEnterpriseConfig } from './lib/enterprise-config-file.mjs';
-import { downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt } from './extract-plugin-assets.mjs';
+import { downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, XIAOYUAN_ENTRY } from './extract-plugin-assets.mjs';
 import {
   CHANNEL_RE,
   DESKTOP_RECEIPT_SCHEMA,
@@ -80,7 +80,8 @@ import { ZIP_LIMITS, readZipEntries } from './lib/zip-archive.mjs';
 import { ASSET_NAME, GITHUB_API } from './upload-draft-release.mjs';
 
 export const SITE_PACKAGE_SCHEMA = 'heluo-site-package/1';
-const ROLE_ENTRIES = Object.freeze({ enterprise: '@heluo/forge-enterprise-bundle', engineering: '@heluo/forge-engineering-bundle' });
+/** Every row the employee manifest may hold: the install unit, the optional standalone engineering asset, and the Xiaoyuan plugin, which travels inside the package. */
+const ROLE_ENTRIES = Object.freeze({ enterprise: '@heluo/forge-enterprise-bundle', engineering: '@heluo/forge-engineering-bundle', xiaoyuan: XIAOYUAN_ENTRY });
 /** What a plugin tarball of this release is called, whatever declared it. */
 const PLUGIN_TARBALL = /^heluo-forge-(?:enterprise|engineering)-[^/]+\.tgz$/u;
 const PER_PAGE = 100;
@@ -434,7 +435,9 @@ export async function buildSitePackage(input) {
     if (typeof manifest.clientSecretEmbedded !== 'boolean' || typeof embedsSecret(manifest) !== 'boolean') {
       fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_MANIFEST_FILE} must declare boolean clientSecretEmbedded and secretEmbedded`);
     }
-    if (Array.isArray(manifest.packages) && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-plugin-xiaoyuan')) {
+    // The Xiaoyuan connection is private configuration: it keeps the package off an unauthenticated
+    // site as an embedded secret does, and rides the restricted channel under the same switch.
+    if (!allowEmbeddedClientSecret && Array.isArray(manifest.packages) && manifest.packages.some((pkg) => pkg?.name === XIAOYUAN_ENTRY)) {
       fail('PRIVATE_XIAOYUAN_CONFIG_EMBEDDED', 'employee assets with private Xiaoyuan configuration are draft-only');
     }
     if (!allowEmbeddedClientSecret && embedsSecret(manifest) !== false) {
@@ -449,7 +452,7 @@ export async function buildSitePackage(input) {
     }
     const declared = new Map();
     for (const pkg of manifest.packages) {
-      if (pkg?.role !== 'enterprise' && pkg?.role !== 'engineering') {
+      if (pkg?.role !== 'enterprise' && pkg?.role !== 'engineering' && pkg?.role !== 'xiaoyuan') {
         fail('PACKAGE_UNEXPECTED', `${pkg?.role ?? '(no role)'} is not a package of this release`);
       }
       if (declared.has(pkg.role)) fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_MANIFEST_FILE} declares ${pkg.role} twice`);

@@ -54,7 +54,7 @@ const DESKTOP = [
 ];
 
 /** `restricted` is the IAM client secret's flag; `secretEmbedded`, when given, is the general one a current package and its receipts also state. */
-function fakeDraft({ restricted = false, secretEmbedded, engineering = true, site = !restricted, xiaoyuan = false, channel = 'stable' } = {}) {
+function fakeDraft({ restricted = false, secretEmbedded, engineering = true, site = !restricted, xiaoyuan = false, channel = 'stable', inPackage = [] } = {}) {
   const flags = { clientSecretEmbedded: restricted, ...(secretEmbedded === undefined ? {} : { secretEmbedded }) };
   const release = { id: 7, tag_name: TAG, body: NOTE.body, draft: true, published_at: null, assets: [] };
   const calls = [];
@@ -87,6 +87,9 @@ function fakeDraft({ restricted = false, secretEmbedded, engineering = true, sit
     const asset = add(fileName, `${role} tgz fixture`);
     return { role, name: `@heluo/forge-${role}-bundle`, version: role === 'enterprise' ? '1.2.3-corp.1' : '1.2.3', file: `${role}-plugin/${fileName}`, sha256: asset.digest.slice(7) };
   });
+  // An extension that stays inside the package: a row of the employee manifest and of the Release
+  // manifest, and no asset of its own on the draft.
+  pluginFiles.push(...inPackage.map(({ role, name }) => ({ role, name, version: '1.2.3', file: `${role}-plugin/carried.tgz`, sha256: 'c'.repeat(64) })));
   const archive = writeZip([{
     path: 'heluo-forge-employee-assets/employee-manifest.json',
     content: JSON.stringify({
@@ -190,6 +193,16 @@ test('the draft Release body and provenance must exactly match the tagged CHANGE
   const published = fakeDraft();
   published.release.published_at = '2026-12-12T00:00:00Z';
   await assert.rejects(published.run(), { code: 'RELEASE_PUBLISHED' });
+});
+
+test('an extension that stays inside the package is part of both manifests and is not an asset', async () => {
+  // The Xiaoyuan plugin travels inside the employee package (CORP-DSH-ARCH-010 §6.3): the gate reads
+  // its row, requires no tarball of it on the draft, and still binds it to the Release manifest.
+  const carried = { role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan' };
+  assert.equal((await fakeDraft({ inPackage: [carried] }).run()).siteResult, 'success');
+  const unbound = fakeDraft({ inPackage: [carried] });
+  unbound.updateReceipt(RELEASE_MANIFEST_FILE, (manifest) => ({ ...manifest, packages: manifest.packages.filter(({ name }) => name !== carried.name) }));
+  await assert.rejects(unbound.run(), { code: 'RELEASE_MANIFEST_MISMATCH' });
 });
 
 test('restricted draft without optional assets passes when the site job succeeded', async () => {

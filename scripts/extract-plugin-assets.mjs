@@ -6,7 +6,9 @@
  * step publishes the install unit as an asset of its own, so a terminal can be
  * served the plugin without downloading and unpacking the whole package. The
  * neutral engineering extension is republished the same way when the employee
- * package contains it.
+ * package contains it. An extension that travels inside the package, as the
+ * Xiaoyuan plugin does, stays there: its row makes the package no less one this
+ * step can publish from.
  *
  * The bytes are never rebuilt here: they are the bytes the employee package
  * carries, so the digest the Release notes list is the digest of the attached
@@ -23,7 +25,9 @@
  *     would silently pick another lane's archive the day one ships a `.zip`.
  *   - Only the install unit and the optional engineering extension are exported
  *     (`PACKAGE_UNEXPECTED`): the distribution boundary is a contract, and a
- *     manifest row the plan does not cover must not become a public asset.
+ *     manifest row the plan does not cover must not become a public asset. A
+ *     row the plan does cover may also stay inside the package; it is then no
+ *     asset at all.
  *   - Every published tarball must be declared by the employee manifest that
  *     travels inside the same package, and its bytes must match that manifest's
  *     SHA-256 (`PACKAGE_INCOMPLETE`, `ASSET_DIGEST_MISMATCH`). A truncated or
@@ -54,8 +58,13 @@ import { ASSET_NAME, GITHUB_API, managedTarballName } from './upload-draft-relea
 
 export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise-bundle';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
-/** What may become a standalone asset. Anything else stays inside the package. */
+export const XIAOYUAN_ENTRY = '@heluo/forge-plugin-xiaoyuan';
+/** What may become a standalone asset of the draft Release. */
 export const EXPORTABLE_ENTRIES = Object.freeze([ENTERPRISE_ENTRY, ENGINEERING_ENTRY]);
+/** What the employee package carries without its tarball ever becoming an asset of the Release. */
+export const IN_PACKAGE_ENTRIES = Object.freeze([XIAOYUAN_ENTRY]);
+/** The declared rows that are standalone assets; the other rows stay inside the package. */
+export const standalonePluginTarballs = (declared) => declared.filter(({ package: packageName }) => EXPORTABLE_ENTRIES.includes(packageName));
 /** `<role>-plugin/<tarball>.tgz`: the layout the employee package builds. */
 export const PLUGIN_DIRECTORY = /^[a-z][a-z0-9-]*-plugin$/u;
 const TARBALL = /^[A-Za-z0-9][A-Za-z0-9._-]*\.tgz$/u;
@@ -278,8 +287,8 @@ export function declaredPluginTarballs(manifest) {
     fail('PACKAGE_INCOMPLETE', `the employee package carries no ${ENTERPRISE_ENTRY} install unit`);
   }
   for (const entry of declared) {
-    if (!EXPORTABLE_ENTRIES.includes(entry.package)) {
-      fail('PACKAGE_UNEXPECTED', `${entry.package} is not a standalone asset of this release; expected ${EXPORTABLE_ENTRIES.join(' and ')}`);
+    if (!EXPORTABLE_ENTRIES.includes(entry.package) && !IN_PACKAGE_ENTRIES.includes(entry.package)) {
+      fail('PACKAGE_UNEXPECTED', `${entry.package} is not a standalone asset of this release, nor an extension the employee package carries; expected ${EXPORTABLE_ENTRIES.join(' and ')}`);
     }
   }
   return declared;
@@ -396,7 +405,7 @@ export function readEmployeeZip(archive) {
   }
 }
 
-/** Publish the plugin tarballs of the draft's employee package into `output`. */
+/** Publish the plugin tarballs of the draft's employee package that are standalone assets into `output`. */
 export async function extractPluginAssets(input) {
   const output = resolve(input.output);
   checkOutput(output);
@@ -421,7 +430,8 @@ export async function extractPluginAssets(input) {
     // digests match its own manifest — and would otherwise ship the wrong version.
     fail('PACKAGE_TAG_MISMATCH', `the employee package belongs to tag ${String(manifest?.tag ?? '(none)')}, not ${input.tag}`);
   }
-  const declared = declaredPluginTarballs(manifest);
+  // Every row is judged above; only a standalone asset is published.
+  const declared = standalonePluginTarballs(declaredPluginTarballs(manifest));
 
   const byPath = new Map(entries.map((entry) => [entry.path, entry]));
   const assets = [];

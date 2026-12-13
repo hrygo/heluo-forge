@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 
 import { EMPLOYEE_MANIFEST_FILE } from './build-employee-package.mjs';
 import { SITE_PACKAGE_SCHEMA } from './build-site-package.mjs';
-import { declaredPluginTarballs, downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, readEmployeeZip } from './extract-plugin-assets.mjs';
+import { declaredPluginTarballs, downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, readEmployeeZip, standalonePluginTarballs } from './extract-plugin-assets.mjs';
 import {
   CHANNEL_RE, DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, SITE_INSTALLER_ROLES,
   desktopArtifactEmbedsClientSecret, desktopReceiptName, embedsSecret, installerName, planSite, siteArchiveName, versionOfTag,
@@ -287,10 +287,12 @@ export async function verifyDraftRelease(input) {
     fail('ASSET_MISMATCH', `${source.name} upload metadata does not match the employee source receipt`);
   }
 
-  const plugins = declaredPluginTarballs(manifest);
-  if (new Set(plugins.map((entry) => entry.package)).size !== plugins.length) {
+  const declared = declaredPluginTarballs(manifest);
+  if (new Set(declared.map((entry) => entry.package)).size !== declared.length) {
     fail('PACKAGE_INCOMPLETE', 'the employee manifest declares a plugin more than once');
   }
+  // Only a standalone asset has a tarball of its own on the draft; the other declared rows travel inside the package.
+  const plugins = standalonePluginTarballs(declared);
   const pluginNames = new Set(plugins.map((entry) => entry.name));
   verifyReleaseManifest(
     await readAssetReceipt(input, assets.require(RELEASE_MANIFEST_FILE)),

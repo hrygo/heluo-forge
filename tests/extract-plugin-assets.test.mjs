@@ -462,6 +462,29 @@ test('the neutral engineering extension is published when the package carries it
   assert.deepEqual(result.assets.map((asset) => asset.name).sort(), [ENGINEERING_TARBALL, ENTERPRISE_TARBALL].sort());
 });
 
+test('a package that carries the Xiaoyuan plugin still publishes the standalone assets', async (t) => {
+  // The Xiaoyuan plugin is in the employee package when the enterprise configured it
+  // (CORP-DSH-ARCH-010 §6.3). It never becomes a standalone asset, and its row must not
+  // stop the install unit from being published.
+  const xiaoyuanTarball = 'heluo-forge-plugin-xiaoyuan-1.2.3.tgz';
+  const xiaoyuanBytes = tarballOf('@heluo/forge-plugin-xiaoyuan', '1.2.3');
+  const xiaoyuan = {
+    role: 'xiaoyuan',
+    name: '@heluo/forge-plugin-xiaoyuan',
+    version: '1.2.3',
+    file: `xiaoyuan-plugin/${xiaoyuanTarball}`,
+    sha256: sha256(xiaoyuanBytes),
+  };
+  const root = directory(t);
+  const { bytes } = employeePackage(t, { packages: [...packagesOf(), xiaoyuan], bytes: { [xiaoyuanTarball]: xiaoyuanBytes } });
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+
+  const result = await extract({ output, fetchImpl: github.fetchImpl });
+  assert.deepEqual(result.assets.map((asset) => asset.name), [ENTERPRISE_TARBALL]);
+  assert.deepEqual(readdirSync(output), [ENTERPRISE_TARBALL]);
+});
+
 test('a tarball whose own package.json disagrees with the manifest is refused', async (t) => {
   // The manifest and the digest agree — this is a hand-built package, and the
   // manifest inside it is the attacker's. Only the tarball's own name catches it.
