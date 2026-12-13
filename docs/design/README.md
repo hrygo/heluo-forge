@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.54.2 |
+| 版本 | V0.54.3 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-08 |
+| 最后更新 | 2026-12-13 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -55,6 +55,8 @@
 
 策略判定横跨策略引擎、内容规则与组织策略分发，单独成文：[策略判定模型设计](policy-model.md)（CORP-DSH-DESIGN-020；动作分类 + 内容规则 + 流程规则 + 身份与证据五轴，目录只登记六条写动作、读动作出闸，内容/流程/路径/确认各由独立开关控制且默认全关，`gitee.git.push` 与 DOP 状态流转在开关开启后经问答卡片确认，`gitee.review.record` 不由 Agent 发起；内容规则 ≤30 条正则、不做语义分析；流程事实源不可用时跳过并记 `unevaluated`）。组织策略以包内 `policy/` 数据目录的签名信封随包下发（[策略与审计详细设计 §5.1.4](plugins/forge-policy.md#514-组织策略数据目录2026-11-16)）：ed25519 验签、不设有效期、随补丁版本更新，不单独成数据包（签发权与发版权同在平台组，拆包的生命周期成本高于收益）。需求基线口径已按本文同步修订（V3.3.0，2026-11-20）：写动作按分类默认开放，拦截由八条独立开关逐条开启；范围票据已取消，确认走宿主问答卡片。
 [DSH 客户端标识（UA）方案设计](client-identification.md)（CORP-DSH-DESIGN-015）定义 Heluo 发行版本头与宿主默认 UA 的装配，字段清单见 [AI 网关请求头契约](../contracts/gateway-request-headers.md)。
+
+[客户端数据采集与 Harness 可观测性技术设计](client-data-collection.md)（CORP-DSH-DESIGN-035）确立「网关既有头聚合 + 桌面壳零依赖公共采集内核 + DSH Harness 只读采集器」三层架构，适配三网与 Coremail 融合/公网独立双形态，覆盖已安装插件与 Skills 资产盘点、工具链就绪态及执行效能聚合，按 [issue #949](https://github.com/hrygo/heluo-forge/issues/949) 分波次跟踪（Wave 0 #950 / Wave 1 #951 / Wave 2 #952）。
 
 企业底座独立交付账号和模型功能。Web 与企业桌面可按需启用研发套件，依赖同一 profile 的匹配底座；DevOps 与 Gitee 的凭据设置位于各自面板。见[企业设置菜单统一与 Token 收敛详细设计](enterprise-menu-and-token-unification.md)。
 
