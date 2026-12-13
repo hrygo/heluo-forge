@@ -204,6 +204,12 @@ test('T-09: dual-file coexistence lock, Control Server, and orphan-reclaim prote
     createServerFn: (fn) => { listener = fn; return mockServer; },
     onFocus: async () => { focused += 1; },
     onReleaseCoremail: async () => { released += 1; return { ok: true }; },
+    onAttachInfo: async () => ({
+      holder: 'coremail-standalone',
+      port: 30812,
+      entryUrl: `${HTTP_SCHEME}127.0.0.1:30812/?embed=dsh`,
+      localApiToken: 'loc-tok',
+    }),
   });
   await ctrl.start();
 
@@ -232,6 +238,11 @@ test('T-09: dual-file coexistence lock, Control Server, and orphan-reclaim prote
   assert.equal(focused, 1);
   assert.equal((await callCtrl('/control/release-coremail', 'secret-ctrl')).status, 200);
   assert.equal(released, 1);
+  assert.equal((await callCtrl('/control/attach-info', 'wrong')).status, 401);
+  const attachRes = await callCtrl('/control/attach-info', 'secret-ctrl');
+  assert.equal(attachRes.status, 200);
+  assert.equal(attachRes.body.port, 30812);
+  assert.equal(attachRes.body.localApiToken, 'loc-tok');
   await ctrl.stop();
 });
 
@@ -574,6 +585,217 @@ test('PR-07 hardening: lazy publicProfilePath, undefined mainFrame guard, child 
       () => noSpawnDriver.spawnRuntime({ handshake: { shellId: 'coremail-standalone', localApiToken: 'tok' } }),
       (err) => err.code === 'SPAWN_PROCESS_UNAVAILABLE',
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Three-network rules: public pure-Coremail profile (no IAM) & getAttachInfo, and dev zone skips Coremail activation', async () => {
+  const purePublicProfile = validatePublicProfile({
+    schema_version: 1,
+    tenantEnv: 'prod',
+    networkProfile: 'public',
+    coremail: {
+      webOrigin: `${HTTPS_SCHEME}mail.corp.example`,
+      allowedAuthOrigins: [`${HTTPS_SCHEME}mail.corp.example`],
+    },
+    updater: {
+      feedUrl: `${HTTPS_SCHEME}update.corp.example/coremail`,
+      verifyPublicKey: 'BASE64_ED25519_KEY',
+    },
+  });
+  assert.equal(purePublicProfile.iam, undefined);
+
+  const driver = createCoremailStandaloneDriver({
+    publicProfile: purePublicProfile,
+    backendEntry: '/mock/backend.mjs',
+    spawnProcess: () => ({
+      pid: 7788,
+      stdin: { end: () => {} },
+      kill: () => {},
+    }),
+  });
+  assert.equal(driver.iamAuthAdapter, null);
+  assert.equal(driver.getAttachInfo(), null);
+
+  driver.spawnRuntime({
+    handshake: {
+      shellId: 'coremail-standalone',
+      localApiToken: 'loc-pure-1',
+    },
+  });
+  const attachInfo = driver.getAttachInfo({
+    authBroker: { transport: 'uds', socketPath: '/tmp/broker.sock', brokerToken: 'b-1' },
+  });
+  assert.deepEqual(attachInfo, {
+    holder: 'coremail-standalone',
+    port: 30812,
+    origin: `${HTTP_SCHEME}127.0.0.1:30812`,
+    entryUrl: `${HTTP_SCHEME}127.0.0.1:30812/?embed=dsh`,
+    localApiToken: 'loc-pure-1',
+    authBroker: { transport: 'uds', socketPath: '/tmp/broker.sock', brokerToken: 'b-1' },
+  });
+
+  const { createDshWorkspaceDriver } = await import('../drivers/dsh-workspace-driver.mjs');
+  let verifiedCalled = 0;
+  const devDriver = createDshWorkspaceDriver({
+    profile: 'heluo-desktop',
+    preflightCoremail: async () => ({ status: 'ready' }),
+    verifyCoremailPayload: async () => {
+      verifiedCalled += 1;
+      return { status: 'passed' };
+    },
+    getNetworkZone: () => 'dev',
+  });
+  assert.equal(devDriver.canRunCoremailTask(), false);
+  await devDriver.runCoremailTask('/mock/dir', {
+    signal: new AbortController().signal,
+    record: () => {
+      throw new Error('should not record in dev zone');
+    },
+  });
+  assert.equal(verifiedCalled, 0);
+
+  const officeDriver = createDshWorkspaceDriver({
+    profile: 'heluo-desktop',
+    preflightCoremail: async () => ({ status: 'ready' }),
+    getNetworkZone: () => 'office',
+  });
+  assert.equal(officeDriver.canRunCoremailTask(), true);
+});
+
+test('coremail-main: resolveCoremailBackendEntry and startStandaloneCoremailApp pure-Coremail boot + packaging gate', async () => {
+  const { resolveCoremailBackendEntry, startStandaloneCoremailApp } = await import('../src/coremail-main.mjs');
+  const { scanStandaloneBundle } = await import('../src/packaging-gates.mjs');
+
+  const gate = scanStandaloneBundle({
+    filePaths: ['package.json', 'src/coremail-main.mjs', 'drivers/coremail-standalone-driver.mjs'],
+    packageJson: { name: '@heluo/forge-desktop' },
+  });
+  assert.equal(gate.ok, true);
+
+  const dir = mkdtempSync(join(tmpdir(), 'hf-coremail-main-'));
+  try {
+    const resourcesPath = join(dir, 'resources');
+    const runtimeDir = join(resourcesPath, 'coremail-runtime', 'bin');
+    const userData = join(dir, 'user-data');
+    const dataDir = join(dir, 'data');
+    mkdirSync(runtimeDir, { recursive: true });
+    mkdirSync(userData, { recursive: true });
+
+    const backendScript = join(runtimeDir, 'mail-cli.js');
+    writeFileSync(backendScript, '// mock backend\n');
+    writeFileSync(join(resourcesPath, 'coremail-runtime', 'package.json'), JSON.stringify({
+      name: 'coremail-runtime',
+      bin: { 'mail-cli': 'bin/mail-cli.js' },
+    }));
+    writeFileSync(join(resourcesPath, 'public-profile.json'), JSON.stringify({
+      schema_version: 1,
+      tenantEnv: 'prod',
+      networkProfile: 'public',
+      coremail: {
+        webOrigin: `${HTTPS_SCHEME}mail.corp.example`,
+        allowedAuthOrigins: [`${HTTPS_SCHEME}mail.corp.example`],
+      },
+      updater: {
+        feedUrl: `${HTTPS_SCHEME}update.corp.example/coremail`,
+        verifyPublicKey: 'BASE64_ED25519_KEY',
+      },
+    }));
+
+    assert.equal(resolveCoremailBackendEntry(join(resourcesPath, 'coremail-runtime')), backendScript);
+
+    let loadedUrl = '';
+    const app = new EventEmitter();
+    app.getPath = () => userData;
+    app.getVersion = () => '1.0.0';
+    app.requestSingleInstanceLock = () => true;
+    app.quit = () => {};
+
+    class MockBrowserWindow {
+      constructor() {
+        this.webContents = {
+          mainFrame: { id: 'main' },
+          session: { webRequest: { onBeforeSendHeaders: () => {} } },
+        };
+      }
+      isDestroyed() { return false; }
+      isMinimized() { return false; }
+      async loadURL(url) { loadedUrl = url; }
+    }
+
+    let spawnStdin = '';
+    const mockControlServer = {
+      start: async () => ({ transport: 'uds', address: join(userData, 'control.sock'), controlToken: 'ctrl-1' }),
+      stop: async () => {},
+    };
+    const mockAuthBroker = {
+      start: async () => ({ transport: 'uds', socketPath: join(userData, 'broker.sock'), brokerToken: 'brk-1' }),
+      stop: async () => {},
+    };
+
+    const driver = createCoremailStandaloneDriver({
+      publicProfilePath: join(resourcesPath, 'public-profile.json'),
+      installDir: dir,
+      stateDir: userData,
+      dataDir,
+      backendEntry: backendScript,
+      isPortAvailable: async () => true,
+      fetchFn: async () => ({ ok: true }),
+      spawnProcess: () => ({
+        pid: 9101,
+        stdin: { end: (c) => { spawnStdin = c; } },
+        kill: () => {},
+      }),
+    });
+
+    const originalFetch = globalThis.fetch;
+    let importCalled = false;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith('/api/auth/session-import')) {
+        importCalled = true;
+        assert.equal(JSON.parse(init.body).verifiedAccount, ALICE_EMAIL.toLowerCase());
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    try {
+      const outcome = await startStandaloneCoremailApp(
+        { app, BrowserWindow: MockBrowserWindow, nativeTheme: { shouldUseDarkColors: false }, session: {} },
+        {
+          resourcesPath,
+          userData,
+          dataDir,
+          driver,
+          controlServer: mockControlServer,
+          authBroker: mockAuthBroker,
+          coremailLogin: {
+            runInteractive: async () => ({
+              ok: true,
+              sid: 'sid-pure-1',
+              cookieString: 'Coremail=sid-pure-1',
+              extractedAccount: ALICE_EMAIL,
+            }),
+            cancelAll: () => {},
+          },
+        },
+      );
+      assert.equal(outcome.started, true);
+      assert.equal(outcome.port, 30812);
+      assert.equal(outcome.canonicalAccountEmail, ALICE_EMAIL.toLowerCase());
+      assert.equal(loadedUrl, `${HTTP_SCHEME}127.0.0.1:30812/?embed=desktop`);
+      assert.equal(importCalled, true);
+      const handshake = JSON.parse(spawnStdin.trim());
+      assert.equal(handshake.shellId, 'coremail-standalone');
+      assert.equal(handshake.canonicalAccountEmail, ALICE_EMAIL.toLowerCase());
+      const meta = readCoexistenceMetadata(dataDir);
+      assert.equal(meta.holder, 'coremail-standalone');
+      assert.equal(meta.controlToken, 'ctrl-1');
+      await outcome.cleanup();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
