@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-035 |
 | 文档名称 | 客户端数据采集与 Harness 可观测性技术设计 |
-| 版本 | V0.1.0 |
+| 版本 | V0.1.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -212,17 +212,22 @@ CREATE TABLE IF NOT EXISTS telemetry_meta (
 | `harness.policy.gate` | `policyRuleId`（规则枚举）、`action`（`allow`/`warn`/`block`）、`count` | 量化 `forge-core-policy` 敏感目录保护（`#867`）与代码规范软闸（`#914`）拦截频次与误报率，绝不记录路径或代码 |
 | `harness.agent.delegation` | `targetType`（`expert`/`subagent`/`coremail-handoff`）、`outcome`（`ok`/`timeout`/`error`/`cancelled`）、`durationMsP50Bucket` | 衡量 Delegra 专家调度与 Coremail「交给 Agent」端到端成功率 |
 
-## 6. 桌面壳与 Coremail 双形态事件契约
+## 6. 基础安装、桌面壳与 Coremail 双形态事件契约
 
 | 领域 | 事件名 | 核心受控字段 |
 | --- | --- | --- |
-| **首启与安装** | `app.first_run.outcome` | `networkZone`, `appMode` (`forge`/`coremail-standalone`), `resultCode`, `stepTimingsMs`（复用 `diagnostic.mjs`） |
+| **基础安装与终端画像** | `app.install.detected` | 每版本首次启动触发一次：`installKind` (`fresh`/`upgrade`/`reinstall`/`downgrade`), `packageType` (`dmg`/`nsis`/`portable-zip`/`deb`), `installScope` (`user`/`system`), `distributionChannel` (`production`/`private-test`), `osDistro` (`macos-15`/`win10`/`win11`/`ubuntu-24.04`/`kylin-v10` 等受控枚举), `arch` (`arm64`/`x64`), `ramGbBucket` (`<8G`/`8-16G`/`16-32G`/`>32G`), `bundledDshVersion`（`public` 独立端为 `none`）, `clientSecretEmbedded`（boolean） |
+| **冷启动与留存基线** | `app.launch.ready` | 每日首启或冷启聚合：`appMode`, `coldStartMs`, `installAgeDaysBucket` (`d1`/`d7`/`d30`/`d30+`), `autoLaunchEnabled` |
+| **回退与卸载** | `app.install.rollback` / `app.install.uninstall` | `appMode`, `packageType`, `fromVersion`, `toVersion`, `reasonCode`（由 `--prepare-desktop-rollback` 与 Windows NSIS 卸载入口显式触发；macOS 拖废纸篓与 Linux `dpkg -r` 不做侵入式拦截，由服务端按 `installId` 30 天沉默期推算流失率） |
+| **企业配置初始化** | `app.first_run.outcome` | `networkZone`, `appMode` (`forge`/`coremail-standalone`), `resultCode`, `stepTimingsMs`（复用 `diagnostic.mjs`） |
 | **稳定性** | `app.stability.incident` | `appMode`, `kind` (`renderer_crash`/`unresponsive`/`port_conflict`/`orphan_reclaimed`), `recoveryOutcome`, `uptimeSec` |
 | **升级漏斗** | `app.update.lifecycle` | `fromVersion`, `toVersion`, `stage` (`check`/`download`/`apply`/`rollback`), `resultCode`, `durationMs` |
 | **认证与网络** | `iam.auth.outcome` / `network.zone.resolved` | `networkZone`, `resolutionSource` (`auto`/`user`/`cached`), `stage`, `errorCode`, `httpStatus`, `durationMs` |
 | **Coremail 生命周期** | `coremail.lifecycle` | `appMode`, `runtimeOwnership` (`owner`/`attached`), `stage` (`preflight`/`stage`/`activate`/`login`/`repair`/`revoke`), `resultCode`, `durationMs` |
 | **Coremail 活跃** | `coremail.session.heartbeat` | `appMode`, `panelOpenCount`, `agentHandoffCount`, `attachmentDownloadCount`（经 `heluo-dsh-mail/v1` 桥日聚合整数） |
 | **诊断自助化** | `diagnostic.bundle.exported` | `appMode`, `trigger` (`manual`/`error_prompt`), `includedLogsCount` |
+
+> **基础安装隐私边界**：`app.install.detected` 严禁采集主机名、MAC 地址、硬盘/主板序列号、精确安装目录路径或系统用户名；硬件信息仅允许分桶枚举。
 
 ## 7. 安全、隐私红线与失败模式
 
