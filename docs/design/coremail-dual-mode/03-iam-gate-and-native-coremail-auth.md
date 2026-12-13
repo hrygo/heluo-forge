@@ -19,18 +19,17 @@
 
 ---
 
-## 1. 闭环 2：企业 IAM 强门禁、续期、撤销与多账号隔离回路
+## 1. 闭环 2：身份门禁、续期、撤销与多账号隔离回路
 
-Coremail XT5 无企业 IAM 单点登录，但企业侧要求**必须先通过企业 IAM 身份门禁才允许解锁本机邮件工作台与同步**，且任何情况下不允许本地态绕过（Fail-Closed）。
+- **内网（`dev`）**：企业 IAM 可通但 Coremail 邮件不可达，小原 Work **不激活邮件模块**。
+- **办公网（`office`）融合态**：Coremail XT5 无企业 IAM 单点登录，小原 Work 强制要求**先通过企业 IAM 身份门禁（`DshHttpIamAdapter`）才允许解锁本机邮件工作台与同步**，且任何情况下不允许本地态绕过（Fail-Closed）。
+- **公网（`public`）独立 APP 态**：公网企业 IAM 不可达，**不使用 IAM 统一登录**，移除 `@heluo/iam-core` 运行时强门禁依赖；应用启动后直接进入**纯 Coremail 登录门禁**（由 `coremail-login.mjs` 隔离窗完成账号密码 + 2FA 认证），并以 Coremail 实测规范化邮箱计算 `prod-<accountHash>` 定位 `accounts/prod-<accountHash>/`（确保与办公网融合态同邮箱无缝衔接同一本地库）。
 
-### 1.1 零 DSH 企业 IAM 适配架构（`@heluo/iam-core` 与 `IamAuthAdapter`）
+### 1.1 融合态 `IamAuthAdapter` 与公网独立态纯 Coremail 门禁
 
-既有 `services/forge-desktop/src/iam-login.mjs` 依赖 DSH Host HTTP 接口（`/api/forge-iam/sign-in`、`/cancel`），而 `packages/forge-core-iam` 是 DSH 插件。为在公网独立包中严格保持零 DSH / 零 Cordis，采用以下适配架构：
-1. **共享内核抽离与 `TokenStore` 解耦（`@heluo/iam-core`）**：Phase 0 从 `packages/forge-core-iam` 抽离零 DSH 的纯 Node/Electron 包 `@heluo/iam-core`。`packages/iam-core/package.json` 必须**零 `engines.dsh` 且零 `@heluo/forge-core-credentials-keychain` 直接依赖**，仅封装 OIDC Discovery、Authorization Code + PKCE S256、临时 Loopback 回调监听、令牌刷新/撤销探针与可插拔 `TokenStore` 接口。
-2. **双态适配器（`IamAuthAdapter`）**：`iam-login.mjs` 保留同一隔离模态窗 UI 与安全策略，通过注入 `IamAuthAdapter` 解耦认证后端：
-   - 小原 Work 融合态使用 `DshHttpIamAdapter`（复用 DSH Host `/api/forge-iam/*`，`packages/forge-core-iam` 继续绑定 `@heluo/forge-core-credentials-keychain`）；
-   - 公网独立 APP 态使用 `EmbeddedIamAdapter`（直调 `@heluo/iam-core`，通过 Electron `safeStorage` 实现 `TokenStore`，完全脱离 DSH 与 native keychain 依赖）。
-3. **跨平台密钥存储与 Linux 无 `libsecret` 降级**：独立态优先使用 `electron.safeStorage` 加密落盘（`0600`，底层自动对接 macOS Keychain / Windows DPAPI / Linux Secret Service）；在精简 Linux 桌面缺失 `libsecret` / `kwallet` 导致 `safeStorage.isEncryptionAvailable() === false` 时，IAM 令牌与 Coremail 会话均降级为**仅内存会话模式**（退出即清、下次重启需重登）并在界面显式提示，**严禁静默明文落盘任何刷新令牌或活体 `sid`**。
+1. **小原 Work 融合态（`DshHttpIamAdapter`）**：`iam-login.mjs` 经 `DshHttpIamAdapter` 复用 DSH Host `/api/forge-iam/*`，`packages/forge-core-iam` 继续绑定 `@heluo/forge-core-credentials-keychain`。
+2. **公网独立 APP 态（`iamAuthAdapter: null`，纯 Coremail 门禁）**：跳过企业 IAM 阶段，`public-profile.json` 无需配置 `iam` 段；启动即检验或拉起 `coremail-login.mjs` 原生隔离窗完成 Coremail 认证，再按实测邮箱绑定 `accounts/prod-<accountHash>/` 与 `persist:coremail-auth-<accountHash>`。
+3. **跨平台密钥存储与 Linux 无 `libsecret` 降级**：独立态优先使用 `electron.safeStorage` 加密落盘（`0600`，底层自动对接 macOS Keychain / Windows DPAPI / Linux Secret Service）；在精简 Linux 桌面缺失 `libsecret` / `kwallet` 导致 `safeStorage.isEncryptionAvailable() === false` 时，Coremail 会话降级为**仅内存会话模式**（退出即清、下次重启需重登）并在界面显式提示，**严禁静默明文落盘任何活体 `sid` 或 Cookie**。
 
 ```mermaid
 flowchart TD

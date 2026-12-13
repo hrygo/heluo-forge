@@ -40,23 +40,27 @@
 ## 1. 问题陈述、目标边界与总体结论
 
 ### 1.1 问题陈述
-企业邮件客户端需同时覆盖两类差异显著的终端场景：一类是内网（`dev`）与办公网（`office`）已部署小原 Work 桌面壳的办公终端，要求邮件作为一级工作台与 DSH 无缝融合；另一类是居家、出差等公网干净电脑，无法且严禁部署 DSH 运行时，但仍需强制企业 IAM 身份门禁、零终端双击即用、防浏览器插件窃取与低维护成本。此外，现有桌面安装包若捆绑独立 Playwright Chromium 会带来约 150 MB 压缩 / 500 MB 解压的冗余体积与二次签名公证负担。
+企业邮件客户端需同时覆盖三类网络与两类终端形态：
+1. **内网（`dev`）**：企业 IAM 可通，但邮件服务不可达，桌面壳**不激活邮件模块**（仅保障底座 IAM 与研发工作台正常）。
+2. **办公网（`office`）**：企业 IAM 与邮件服务均可达，邮件作为一级工作台以**融合形态**嵌入小原 Work 桌面壳（DSH）。
+3. **公网（`public`）**：企业 IAM 不可达，**不使用 IAM 统一登录**，邮件以**独立桌面 APP 形态**存在（零 DSH、纯 Coremail 账号门禁），并需支持与本机原生 DSH（含 mail 插件工作台）复用同一后端以及通过 CLI + Skill 保持全部常驻 Agent 能力。
 
 ### 1.2 目标与非目标
 - **目标**：
-  1. 以单一公共桌面壳底座（`desktop-shell-core`，复用率 ~75%–80%）与可插拔 `RuntimeDriver` 同时交付小原 Work 内置融合态与公网独立 APP 态，并零回退兼容传统 CLI/Web。
-  2. 在 Phase 0 从 `packages/forge-core-iam` 抽离零 DSH 共享包 `@heluo/iam-core`，保证公网独立包在零 DSH / 零 Cordis 前提下具备等价的企业 IAM Fail-Closed 门禁能力。
-  3. 桌面双态彻底移除 Playwright Chromium 闭包，由 Electron 内置 Chromium 驱动 `coremail-login.mjs` 持久化隔离窗与 `AuthBroker` 统一承担首登、2FA 与后台隐藏静默续期。
-  4. 形成 7 条覆盖启动、认证、交互、共存、更新回退卸载与三网切换的零堵点闭环及可追溯验收矩阵。
+  1. 以单一公共桌面壳底座（`desktop-shell-core`，复用率 ~75%–80%）与可插拔 `RuntimeDriver` 同时交付小原 Work 内置融合态（`office` 激活、`dev` 不激活邮件）与公网独立 APP 态（`public` 纯 Coremail 门禁），并零回退兼容传统 CLI/Web。
+  2. 公网独立 APP 态不使用企业 IAM 统一登录，移除独立包的 `@heluo/iam-core` 运行时强门禁依赖，由 `coremail-login.mjs` 承担 Coremail 原生隔离认证与 2FA，并以实测规范化邮箱生成 `prod-<accountHash>` 业务目录。
+  3. 桌面双态彻底移除 Playwright Chromium 闭包，由 Electron 内置 Chromium 驱动 `coremail-login.mjs` 持久化隔离窗与 `AuthBroker` 统一承担首登、2FA 与后台隐藏静默续期；原生 DSH mail 插件工作台与本机 CLI + Skill 可通过受控本机通道复用运行中的独立 APP 后端与活体会话。
+  4. 形成 7 条覆盖启动、认证、交互、共存复用、更新回退卸载与三网切换的零堵点闭环及可追溯验收矩阵。
 - **非目标**：
-  1. 不对 Coremail XT5 服务端实施单点登录改造，保留「企业 IAM 门禁 + Coremail 隔离认证」双层模型。
-  2. 不引入 Rust/Tauri 第二套桌面技术栈，不承诺在纯离线无 IAM 授权态下放行历史邮件。
+  1. 不对 Coremail XT5 服务端实施单点登录改造；办公网保留「IAM 门禁 + Coremail 隔离认证」双层模型，公网采用「纯 Coremail 隔离认证」单层门禁。
+  2. 不引入 Rust/Tauri 第二套桌面技术栈；办公网融合态不承诺在无 IAM 授权态下放行历史邮件。
   3. 不打破 `CORP-DSH-ARCH-008` 约束，不做内网/办公网与公网之间的静默回退切换。
 
 ### 1.3 总体结论与已锁定决策
 
-1. **公网独立形态锁定（选项 A，已拍板）**：复用 `forge-desktop` 公共底座构建零 DSH 的独立 Electron 桌面应用，直接加载 `http://127.0.0.1:<port>/?embed=desktop`，与小原 Work 内置融合态实现零终端、零第三方浏览器插件干扰、原生托盘与安全下载的等价体验；详见 [子方案 1](coremail-dual-mode/01-form-selection-and-tco.md)。
-2. **桌面双态彻底去 Playwright（已采纳优化）**：邮件后端 `api-session.js` 本身是纯 `fetch()` 实现；桌面双态均复用 Electron 内置 Chromium，通过 `coremail-login.mjs`（持久化隔离分区 `persist:coremail-auth-<accountHash>`）与本机 `AuthBroker` 统一承接交互首登/2FA 与后台隐藏窗静默续期。**双桌面安装包均剔除 Playwright Chromium 闭包**，公网独立安装包由 ~300–340 MB 降至 **~160–190 MB**（解压少 ~500 MB），小原 Work 同步减重 ~150 MB；Playwright 仅在纯 CLI/无壳模式作为可选降级动态加载保留。
+1. **公网独立形态与纯 Coremail 门禁锁定（已拍板）**：复用 `forge-desktop` 公共底座构建零 DSH 的独立 Electron 桌面应用，直接加载 `http://127.0.0.1:<port>/?embed=desktop`。因公网 IAM 不可达，独立 APP **不使用 IAM 统一登录**，启动即进入 Coremail 原生隔离认证门禁（`coremail-login.mjs`），认证成功后以 Coremail 规范化邮箱定位 `accounts/prod-<accountHash>/`；详见 [子方案 1](coremail-dual-mode/01-form-selection-and-tco.md) 与 [子方案 3](coremail-dual-mode/03-iam-gate-and-native-coremail-auth.md)。
+2. **原生 DSH 插件工作台与 CLI/Skill 协同锁定（已拍板）**：独立 APP 运行时通过 `instance-lock.json` 与受控本地通道向本机原生 DSH（mail 插件工作台）及 Coremail CLI 暴露复用能力——原生 DSH 工作台可直接发现并代理/挂载运行中的独立 APP 后端（无需停服接管），CLI + Skill 则直接复用桌面壳活体会话与 `AuthBroker` 续期能力，在无 Playwright 环境下保持全部常驻 Agent 能力。
+3. **桌面双态彻底去 Playwright（已采纳优化）**：邮件后端 `api-session.js` 本身是纯 `fetch()` 实现；桌面双态均复用 Electron 内置 Chromium，通过 `coremail-login.mjs`（持久化隔离分区 `persist:coremail-auth-<accountHash>`）与本机 `AuthBroker` 统一承接交互首登/2FA 与后台隐藏窗静默续期。**双桌面安装包均剔除 Playwright Chromium 闭包**，公网独立安装包由 ~300–340 MB 降至 **~160–190 MB**（解压少 ~500 MB），小原 Work 同步减重 ~150 MB；Playwright 仅在纯 CLI/无壳且无运行中桌面壳时作为可选降级动态加载保留。
 3. **三类目录中文规范隔离**：严格区分「应用程序只读安装目录」「独立桌面壳运行状态与日志目录」「Coremail 用户业务数据目录（按 `<tenantEnv>-<accountHash>` 分环境与账号隔离，确保同租户 `office` 与 `public` 无缝衔接同一本地库）」，升级整包原子替换、双壳状态与认证分区物理隔离、卸载绝不擅自删除用户历史邮件；详见 [子方案 2](coremail-dual-mode/02-shell-core-and-runtime-driver.md)。
 4. **7 条端到端零堵点闭环**：覆盖冷启动/端口容错、IAM 强门禁/多账号隔离、Coremail 原生隔离窗首登与静默续期、嵌入态交互/安全/休眠自愈、同机双形态并发锁、自动更新/WAL/回退/干净卸载及三网切换，确保每个正常与异常分支均落入可诊断、可恢复或安全终止的明确终态。
 
@@ -123,7 +127,7 @@
 | 闭环编号 | 闭环名称 | 覆盖的关键异常与边界 | 详设落点 |
 | --- | --- | --- | --- |
 | 闭环 1 | 冷启动、单实例、端口与进程容错 | 多开唤醒、验签/探针失败诊断、先 IAM 后共存协调再清理真孤儿、独立态端口顺移与 `PORT_POOL_EXHAUSTED`、启动超时双阶段强收口 | [子方案 2 §4](coremail-dual-mode/02-shell-core-and-runtime-driver.md#4-闭环-1冷启动单实例端口与进程容错回路) |
-| 闭环 2 | 企业 IAM 强门禁、续期、撤销与多账号隔离 | 零 DSH `@heluo/iam-core`（含可插拔 `TokenStore`）、Fail-Closed 断网分诊、登录窗中途取消端口回收、`<tenantEnv>-<accountHash>` 账号库与认证分区隔离、运行期撤权即时熔断 | [子方案 3 §1](coremail-dual-mode/03-iam-gate-and-native-coremail-auth.md#1-闭环-2企业-iam-强门禁续期撤销与多账号隔离回路) |
+| 闭环 2 | 企业 IAM 强门禁、续期、撤销与多账号隔离 | 零 DSH `@heluo/iam-core`（含可插拔 `TokenStore`）、Fail-Closed 断网分诊、登录窗中途取消端口回收、`<tenantEnv>-<accountHash>` 账号库与认证分区隔离、运行期撤权即时熔断 | [子方案 3 §1](coremail-dual-mode/03-iam-gate-and-native-coremail-auth.md#1-闭环-2身份门禁续期撤销与多账号隔离回路) |
 | 闭环 3 | Coremail 原生隔离窗首登、2FA 与后台静默续期 | 零明文密码经手、后端唯一加密落盘（`api-session.<shellId>.json`）、UDS/Named Pipe 鉴权 `AuthBroker`、主进程单点并发合并、隐藏窗免短信续期与主进程 CDP 弹窗拦截、30 天信任到期平滑升级 2FA | [子方案 3 §2](coremail-dual-mode/03-iam-gate-and-native-coremail-auth.md#2-闭环-3coremail-原生隔离窗首登2fa-与后台静默续期回路零-playwright) |
 | 闭环 4 | 嵌入态/桌面态前端交互、安全隔离与休眠自愈 | 同源租约代理与独立态 `localApiToken` 回环防护、`?embed=` 保活、双向握手、外链防覆盖、3 类流式下载白名单、主帧剪贴板校验、休眠唤醒 SSE 重连 | [子方案 4 §1–§4](coremail-dual-mode/04-workspace-fusion-and-web-security.md) |
 | 闭环 5 | 同机共存与跨进程并发锁 | 双壳运行状态与认证分区物理隔离、双文件排他锁（`instance.lock` + `instance-lock.json`）+ 鉴权本地控制通道（`focus` / `release-coremail`）、一键切换或安全接管 | [子方案 5 §1](coremail-dual-mode/05-coexistence-lifecycle-and-cross-network.md#1-闭环-5同机共存与跨进程并发锁回路) |

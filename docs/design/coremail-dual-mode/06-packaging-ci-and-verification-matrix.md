@@ -25,14 +25,14 @@
 
 | 构建维度 | 产物一：小原 Work（融合态） | 产物二：公网独立邮件 APP（独立态） |
 | --- | --- | --- |
-| **驱动入口** | `DshWorkspaceDriver` | `CoremailStandaloneDriver` |
-| **随包载荷** | Electron 44.7.0 + `desktop-shell-core` + `@heluo/iam-core` + Node 24 LTS + 嵌入式 DSH 运行时 + Coremail 离线运行时（含 `webui/dist`） | Electron 44.7.0 + `desktop-shell-core` + `@heluo/iam-core` + Node 24 LTS + Coremail 离线运行时（含 `webui/dist`） |
-| **严禁包含项（构建门禁）** | **严禁包含 Playwright Chromium 浏览器二进制目录** | **严禁包含任何 DSH / Cordis 文件**，且**严禁包含 Playwright Chromium 浏览器二进制目录** |
+| **驱动入口** | `DshWorkspaceDriver`（`src/main.mjs`） | `CoremailStandaloneDriver`（`src/coremail-main.mjs`） |
+| **随包载荷** | Electron 44.7.0 + `desktop-shell-core` + `@heluo/iam-core` + Node 24 LTS + 嵌入式 DSH 运行时 + Coremail 离线运行时（含 `webui/dist`） | Electron 44.7.0 + `desktop-shell-core` + `coremail-login.mjs`（纯 Coremail 登录，无 IAM 统一登录）+ Node 24 LTS + Coremail 离线运行时（含 `webui/dist`） |
+| **严禁包含项（构建门禁）** | **严禁包含 Playwright Chromium 浏览器二进制目录** | **严禁包含任何 DSH / Cordis / IAM 统一登录插件文件**，且**严禁包含 Playwright Chromium 浏览器二进制目录** |
 | **安装包体积目标** | 相比旧方案减重 ~150 MB（解压少 ~500 MB） | **~160–190 MB**（单平台全量安装器） |
 | **签名、公证与更新源** | 复用既有企业证书与内网/办公网更新源 | 复用同一企业证书，发布至独立公网更新源与独立 Ed25519 公钥清单 |
 
 ### 1.1 构建期自动化门禁校验（CI 强制阻断）
-1. **零 DSH 载荷检查（独立包）**：扫描独立包解压文件树（兼容 POSIX `/` 与 Windows `\` 分隔符）与 `package.json` 依赖树，命中正则 `/(^|[\\/])(dsh|cordis|@cordisjs|forge-dsh|forge-core-iam|forge-core-credentials-keychain)([\\/]|$|[.\-_])/i` 即直接阻断发布；并内置 CI 规则单测夹具，断言 `packages/dsh-mail/client.js`、`src/managed/dsh-host.js`、`dsh-workspace-driver.mjs` 被拦截，而 `@heluo/iam-core` 与 `coremail-standalone-driver` 放行；
+1. **零 DSH 载荷检查（独立包）**：扫描独立包解压文件树（兼容 POSIX `/` 与 Windows `\` 分隔符）与 `package.json` 依赖树，命中正则 `/(^|[\\/])(dsh|cordis|@cordisjs|forge-dsh|forge-core-iam|forge-core-credentials-keychain)([\\/]|$|[.\-_])/i` 即直接阻断发布；并内置 CI 规则单测夹具，断言 `packages/dsh-mail/client.js`、`src/managed/dsh-host.js`、`dsh-workspace-driver.mjs` 被拦截，而 `coremail-main.mjs` 与 `coremail-standalone-driver.mjs` 放行；
 2. **零 Playwright Chromium 检查（双包）**：扫描两款产物文件树，命中正则 `/(^|[\\/])(playwright-core|playwright|ms-playwright|chromium-\d+|chrome-headless-shell)([\\/]|$|[.\-_])/i` 即直接阻断发布；
 3. **跨仓契约与命名校验**：校验 `product-manifest.json` 签名完整性、`public-profile.json` Schema 合法性、`pnpm check`、文档规范检查与敏感/禁用关键字扫描全绿。
 
@@ -65,6 +65,6 @@
 
 | 验收环境 | 终端前提 | 必验端到端主链路 |
 | --- | --- | --- |
-| **内网（`dev`）实机** | 安装小原 Work 融合包（零 Playwright 闭包） | IAM 登录 → `coremail-host` 一级导航 → 壳内原生隔离窗首登/2FA → 收发信与三类流式附件下载 → 模拟会话过期触发隐藏窗免短信静默续期 → IAM 登出即时熔断 |
-| **办公网（`office`）实机** | 安装小原 Work 融合包 + 同机安装公网独立邮件包 | 验证融合态全链路 + 同机双应用共存协调（`focus` / `release-coremail` 不杀 DSH）+ 休眠唤醒 SSE 自愈 |
-| **干净公网电脑（`public`）实机** | **零 DSH、零 Node、零 Python、零 Playwright** 的干净 macOS / Windows / Linux 终端 | 双击安装公网独立邮件包（核验体积 ~160–190 MB 与零 DSH）→ `@heluo/iam-core` 公网 IAM 登录 → 原生隔离窗首登/2FA → 离线/在线收发信 → 自动更新回退与干净卸载（验证保留业务数据选项生效） |
+| **内网（`dev`）实机** | 安装小原 Work 融合包（零 Playwright 闭包） | IAM 登录与研发工作台正常；确认 `network.zone === 'dev'` 时**不激活邮件模块**（无报错、无邮件引导弹窗、无后台邮件拉起） |
+| **办公网（`office`）实机** | 安装小原 Work 融合包 + 同机安装公网独立邮件包 | IAM 登录 → `coremail-host` 一级导航融合态全链路（首登/2FA、三类下载、隐藏窗静默续期、IAM 撤权即时熔断）+ 休眠唤醒 SSE 自愈 + 同机双应用共存协调（`focus` / `release-coremail` 不杀 DSH） |
+| **干净公网电脑（`public`）实机** | **零 DSH、零 Node、零 Python、零 Playwright** 的干净 macOS / Windows / Linux 终端（以及同机安装原生 DSH + mail 插件场景） | 双击安装公网独立邮件包（核验体积 ~160–190 MB 与零 DSH）→ **不使用 IAM**，直接进入纯 Coremail 原生隔离窗首登/2FA → 以 Coremail 邮箱定位 `accounts/prod-<accountHash>/` → 离线/在线收发信与静默续期 → 原生 DSH mail 插件工作台发现并复用独立 APP 后端 + CLI/Skill 复用桌面壳会话执行常驻 Agent 能力 → 自动更新回退与干净卸载 |
