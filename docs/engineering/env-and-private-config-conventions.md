@@ -287,6 +287,7 @@ HELUO_IAM_CLIENT_SECRET: {
 | 构建 | 运行 `node scripts/build-employee-package.mjs --config-json "$RUNNER_TEMP/release-config.json"` | 只读暂存写出的文件。不带 `--config` 与 `--config-from-env`，也不带 `--license`、`--with-engineering` 与 `--companions-npm-registry`：这三项是文档里的键，与文档同时给出时构建拒绝 |
 
 - 暂存步骤是唯一读到整份文档的进程。构建步骤的环境里没有配置取值。
+- 文档在作业期间以 `0600` 文件存在于 runner 的临时目录，随作业的 runner 销毁；它不进任何制品与 Actions artifact。这改变了此前「配置值只存在于构建进程内存」的口径，换来的是构建步骤及其子进程（包管理器、编译器、打包工具）的环境里没有任何配置取值。
 - 除 runner 令牌 `GITHUB_TOKEN` 外，工作流不映射其他 Secret；不读取任何 Variable。
 - 不在 `run:`、`with:` 或条件表达式里直接展开 Secret。注释可以引用映射行与表达式：注释不是展开。
 - 映射后的值不参与版本号、文件名与提交信息。
