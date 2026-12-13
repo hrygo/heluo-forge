@@ -38,14 +38,16 @@ export function validatePublicProfile(profile) {
   if (profile.networkProfile !== 'public') {
     throw Object.assign(new Error('Invalid networkProfile in public-profile.json'), { code: 'PUBLIC_PROFILE_INVALID' });
   }
-  if (!profile.iam || !isHttpsUrl(profile.iam.issuer) || typeof profile.iam.clientId !== 'string' || !profile.iam.clientId) {
-    throw Object.assign(new Error('Invalid iam config in public-profile.json'), { code: 'PUBLIC_PROFILE_INVALID' });
-  }
-  if (!Array.isArray(profile.iam.scopes) || profile.iam.scopes.length === 0) {
-    throw Object.assign(new Error('Invalid iam.scopes in public-profile.json'), { code: 'PUBLIC_PROFILE_INVALID' });
-  }
-  if (!Array.isArray(profile.iam.loopbackPortRange) || profile.iam.loopbackPortRange.length !== 2) {
-    throw Object.assign(new Error('Invalid iam.loopbackPortRange in public-profile.json'), { code: 'PUBLIC_PROFILE_INVALID' });
+  if (profile.iam !== undefined) {
+    if (!profile.iam || !isHttpsUrl(profile.iam.issuer) || typeof profile.iam.clientId !== 'string' || !profile.iam.clientId) {
+      throw Object.assign(new Error('Invalid iam config in public-profile.json'), { code: 'PUBLIC_PROFILE_INVALID' });
+    }
+    if (!Array.isArray(profile.iam.scopes) || profile.iam.scopes.length === 0) {
+      throw Object.assign(new Error('Invalid iam.scopes in public-profile.json'), { code: 'PUBLIC_PROFILE_INVALID' });
+    }
+    if (!Array.isArray(profile.iam.loopbackPortRange) || profile.iam.loopbackPortRange.length !== 2) {
+      throw Object.assign(new Error('Invalid iam.loopbackPortRange in public-profile.json'), { code: 'PUBLIC_PROFILE_INVALID' });
+    }
   }
   if (!profile.coremail || !isHttpsUrl(profile.coremail.webOrigin) || !Array.isArray(profile.coremail.allowedAuthOrigins)) {
     throw Object.assign(new Error('Invalid coremail config in public-profile.json'), { code: 'PUBLIC_PROFILE_INVALID' });
@@ -305,15 +307,15 @@ export function createCoremailStandaloneDriver(options = {}) {
     return loadedProfile;
   }
 
-  const iamAuthAdapter = options.iamAuthAdapter ?? (
-    loadedProfile || publicProfilePath || iamCore
+  const iamAuthAdapter = options.iamAuthAdapter !== undefined
+    ? options.iamAuthAdapter
+    : (iamCore && (loadedProfile?.iam || publicProfilePath)
       ? createEmbeddedIamAdapter({
         iamCore,
         tokenStore,
         getPublicProfile: loadProfile,
       })
-      : null
-  );
+      : null);
 
   return {
     mode: 'coremail-standalone',
@@ -402,6 +404,7 @@ export function createCoremailStandaloneDriver(options = {}) {
       }
       activeLocalToken = handshake.localApiToken;
       const port = activePort ?? COREMAIL_STANDALONE_PORTS[0];
+      activePort = port;
       const args = [backendEntry, 'serve', '--port', String(port), '--no-open', '--stdin-handshake'];
       const child = spawnProcess(nodeExecutable, args, {
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -414,6 +417,19 @@ export function createCoremailStandaloneDriver(options = {}) {
         activeLock?.updateMetadata({ runtimePid: child.pid, port });
       }
       return child;
+    },
+
+    getAttachInfo({ authBroker = null } = {}) {
+      if (!activeChild || !activePort || !activeLocalToken) return null;
+      const origin = `${HTTP_SCHEME}127.0.0.1:${activePort}`;
+      return {
+        holder: 'coremail-standalone',
+        port: activePort,
+        origin,
+        entryUrl: `${origin}/?embed=dsh`,
+        localApiToken: activeLocalToken,
+        ...(authBroker ? { authBroker } : {}),
+      };
     },
 
     parseLaunchUrl(stdoutLines) {

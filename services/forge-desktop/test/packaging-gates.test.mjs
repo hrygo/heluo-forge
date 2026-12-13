@@ -155,14 +155,16 @@ test('runPackagingGateCheck scans unpacked directories, app.asar archives, symli
   }
 });
 
-test('electron-builder.coremail.yml configures isolated appId, valid UUIDv4 nsis.guid, and zero-DSH/zero-Playwright filters', () => {
+test('electron-builder.coremail.yml configures isolated appId, coremail-main entry, valid UUIDv4 nsis.guid, and zero-DSH/zero-Playwright filters', () => {
   const yml = readFileSync(join(PKG_ROOT, 'electron-builder.coremail.yml'), 'utf8');
   assert.match(yml, /appId:\s*com\.heluo\.coremail\.desktop/u);
+  assert.match(yml, /main:\s*src\/coremail-main\.mjs/u);
   assert.match(yml, /drivers\/coremail-standalone-driver\.mjs/u);
   assert.match(yml, /!drivers\/dsh-workspace-driver\.mjs/u);
   assert.match(yml, /!\*\*\/forge-dsh\/\*\*/u);
   assert.match(yml, /!\*\*\/dsh-\*/u);
   assert.match(yml, /!\*\*\/@cordisjs\/\*\*/u);
+  assert.match(yml, /!\*\*\/@heluo\/iam-core\/\*\*/u);
   assert.match(yml, /!\*\*\/playwright\*\/\*\*/u);
   assert.match(yml, /!\*\*\/ms-playwright\/\*\*/u);
   assert.match(yml, /guid:\s*[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/iu);

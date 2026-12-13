@@ -3,6 +3,8 @@ productName: Coremail 邮件客户端
 artifactName: coremail-desktop-${version}-${os}-${arch}.${ext}
 asar: true
 compression: maximum
+extraMetadata:
+  main: src/coremail-main.mjs
 directories:
   output: dist-coremail
   buildResources: resources
@@ -23,6 +25,8 @@ files:
       - "!**/cordis*/**"
       - "!**/forge-core-iam/**"
       - "!**/forge-core-credentials-keychain/**"
+      - "!**/@heluo/iam-core/**"
+      - "!**/iam-core/**"
       - "!**/playwright*/**"
       - "!**/ms-playwright/**"
       - "!**/chromium-*/**"

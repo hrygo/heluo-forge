@@ -321,6 +321,14 @@ async function main() {
     },
     preflightCoremail: ({ signal }) => runCoremailRuntimePreflight({ nodeEntry: RUNTIME_NODE, signal }),
     prepareCoremail: (directory, { signal }) => prepareCoremail(directory, requireResolvedEnv(), signal),
+    getNetworkZone: () => {
+      try {
+        const zoneFile = join(profileDirectory(requireResolvedEnv()), '.heluo-network-zone.json');
+        return JSON.parse(readFileSync(zoneFile, 'utf8'))?.zone ?? null;
+      } catch {
+        return null;
+      }
+    },
     createRuntime,
     spawnProfile: (foundation) => spawnProfile(requireResolvedEnv())(foundation),
     port: PORT,

@@ -74,6 +74,7 @@ export function createDshWorkspaceDriver(options = {}) {
     prepareDesktopRollback,
     resolveUpdater,
     diagnosticLog,
+    getNetworkZone = null,
     appMeta = {},
   } = options;
 
@@ -303,10 +304,14 @@ export function createDshWorkspaceDriver(options = {}) {
     },
 
     canRunCoremailTask() {
-      return typeof preflightCoremail === 'function';
+      if (typeof preflightCoremail !== 'function') return false;
+      const zone = typeof getNetworkZone === 'function' ? getNetworkZone() : null;
+      return zone !== 'dev';
     },
 
     async runCoremailTask(directory, { signal, record }) {
+      const zone = typeof getNetworkZone === 'function' ? getNetworkZone() : null;
+      if (zone === 'dev') return;
       let failedStageRecord = coremailIntegrityRecord;
       try {
         if (signal.aborted) return;

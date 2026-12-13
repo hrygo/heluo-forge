@@ -166,6 +166,7 @@ export function createControlServer({
   transport = process.platform === 'win32' ? 'pipe' : 'uds',
   onFocus = async () => {},
   onReleaseCoremail = async () => {},
+  onAttachInfo = async () => null,
   createServerFn = createServer,
 } = {}) {
   let server = null;
@@ -174,7 +175,10 @@ export function createControlServer({
   let releaseInProgress = false;
 
   async function handleRequest(req, res) {
-    if (req.method !== 'POST' || (req.url !== '/control/focus' && req.url !== '/control/release-coremail')) {
+    if (
+      req.method !== 'POST'
+      || (req.url !== '/control/focus' && req.url !== '/control/release-coremail' && req.url !== '/control/attach-info')
+    ) {
       sendJson(res, 404, { ok: false, code: 'NOT_FOUND' });
       return;
     }
@@ -195,6 +199,16 @@ export function createControlServer({
     if (req.url === '/control/focus') {
       await onFocus();
       sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (req.url === '/control/attach-info') {
+      const info = await onAttachInfo();
+      if (!info || typeof info !== 'object') {
+        sendJson(res, 503, { ok: false, code: 'ATTACH_UNAVAILABLE' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, ...info });
       return;
     }
 
