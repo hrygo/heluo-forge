@@ -18,7 +18,7 @@ const json = (value) => JSON.stringify(value) + '\n';
 const read = (file) => readFileSync(file, 'utf8');
 const tgz = 'a'.repeat(64);
 
-function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-forge cli/1') {
+function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-forge cli/1', prologue = '') {
   const home = mkdtempSync(join(tmpdir(), 'forge-cli-registration-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const win = process.platform === 'win32';
@@ -36,7 +36,7 @@ function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-fo
       cwd: launcher, env: { ...process.env, GOARCH: 'amd64', CGO_ENABLED: '0' }, timeout: 120_000,
     });
   } else {
-    writeFileSync(binary, `#!/bin/sh\n# ${build}\nprintf '${cliVersion}\\n'\n`);
+    writeFileSync(binary, `#!/bin/sh\n# ${build}\n${prologue}printf '${cliVersion}\\n'\n`);
   }
   const cli = readFileSync(binary);
   const manifest = json({ schema: 'heluo-employee-package/1', version, packages: [{ role: 'enterprise', sha256: tgz }],
@@ -218,6 +218,13 @@ test('a replacement failing the version check leaves the registered target and l
   assert.deepEqual(readFileSync(commandPath), f.cli);
   assert.equal(read(join(f.registry, 'desktop.json')), registration);
   assert.equal(registerCli(desktop).status, 'registered');
+});
+
+test('a launcher that needs longer than five seconds to answer its version is still accepted', { skip: !posix }, (t) => {
+  // The check keeps a launcher that cannot run out of the shared command path. A healthy one
+  // can still be slow to start under load: on a loaded machine one was refused at five seconds.
+  const f = fixture(t, '0.1.0', 'slow to start', 'heluo-forge cli/1', 'sleep 6\n');
+  assert.equal(registerCli(f.profile('desktop')).status, 'registered');
 });
 
 test('Linux launcher ownership does not follow the XDG data home of the calling installer', {

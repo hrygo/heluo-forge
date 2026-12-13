@@ -153,6 +153,7 @@ G-C 在同一条任务分支上先行修复（提交 `38b6afb2`）：终端资�
 | `packages/forge-core-iam/bin/heluo-forge.mjs` | `credential set` 换成内部入口 `--deliver-secret` |
 | `scripts/init-enterprise-plugin.mjs` | 写入交付密钥改调内部入口 |
 | `.github/workflows/release-bundle.yml` | 四个桌面作业不再带扩展开关的参数 |
+| `scripts/lib/cli-registration.mjs` | 命令行登记核对启动器 `--version` 的超时从 5 秒放宽到 15 秒；这是验证中发现的缺陷，见 §11 |
 | 规范、机制文档、端到端方案、网络区域机制、平台架构 ADR-40、模块设计、包 README 与本文 | 按 ADR-40 改写 |
 
 使用上的变化：
@@ -252,10 +253,10 @@ G-C 在同一条任务分支上先行修复（提交 `38b6afb2`）：终端资�
 | `node --test --test-name-pattern="secrets delivery" tests/init-enterprise-plugin.test.mjs` | 10 项通过。其中一条在真实的插件 CLI 上核对安装器拼出的命令行，一条核对 `credential set` 被拒绝且不写任何东西 |
 | `node scripts/stage-desktop-payload.mjs --with-desktop-extensions` | `BAD_ARGUMENT: unknown argument` |
 | `node scripts/env-contract.mjs report` | 列出 54 个声明键、5 个 legacy 键、48 个可携带键与四个角色的登记表，不含任何取值 |
-| `pnpm check` | 通过：7861 项，7817 通过、0 失败、44 跳过，约 100 秒 |
+| `pnpm check` | 通过：7862 项，7818 通过、0 失败、44 跳过，约 100 秒。放宽命令行登记核对启动器的超时之后连跑两次通过 |
 | `pnpm check:docs`、`pnpm check:repo`、`pnpm check:changelog`、`git diff --check` | 通过 |
 
-同一工作区连续三次 `pnpm check` 中有一次失败：`tests/iam-cli-registration.test.mjs` 的一条用例在启动器 `--version` 的 5000 毫秒超时处停止，其余两次通过。该文件与它依赖的登记脚本本次没有改动，单独运行三次都通过；这是全量并发下贴近超时的一次抖动，没有为此改动用例。
+验证中发现并修正的一处缺陷：同一工作区连续三次 `pnpm check` 中有一次失败，`tests/iam-cli-registration.test.mjs` 的一条用例停在命令行登记核对启动器 `--version` 的 5000 毫秒超时上，报 `IAM_CLI_TARGET_INCOMPATIBLE`。启动器在用例里只是一个打印版本号的脚本，停顿的根因没有查到。核对的超时从 5 秒放宽到 15 秒，与同模块其他子进程调用一致，并补了一条回归用例：启动器 6 秒后才回答版本，仍被接受；该用例在未修的超时下以同一个错误码失败。
 
 新旧 CLI 的对照在同一台开发机上完成：改动前的 CLI（`38b6afb2`）接受 `credential set`，退出 0，凭据库文件被创建；改动后的 CLI 对同一命令行退出 64，用法里没有这个命令，凭据库没有被创建。对照用的是隔离目录与合成值。
 
