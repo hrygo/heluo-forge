@@ -94,12 +94,13 @@ CI      出包：地址写进员工包的配置文件，令牌加密放进密钥
 
 ### 开发者：声明要哪些键
 
-键只在 [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 声明一次，放在插件自己的命名空间下，每个键写 `description`，管理员照它录入。命名空间在发布配置文档的 `plugin` 部分里占一段，键的 `field` 就是它在段里的路径：下面这个键在文档里是 `plugin.notice.apiBaseUrl`。这一段就是插件的配置：出包时去掉密钥，原样写进员工包的统一配置文件，文档里写什么名字，插件配置里就叫什么。
+键只在 [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 声明一次，放在插件自己的命名空间下，每个键写 `description`，管理员照它录入。命名空间在发布配置文档的 `plugin` 部分里占一段，键的 `field` 就是它在段里的路径：下面这个键在文档里是 `plugin.notice.apiBaseUrl`。这一段就是插件的配置：出包时去掉各分组里的 `secrets`，原样写进员工包的统一配置文件，文档里写什么名字，插件配置里就叫什么。命名空间可以写一句 `description`，说明这一段是什么。
 
 ```js
 notice: {
   owner: '@heluo/forge-plugin-notice',
   under: 'plugin',
+  description: '服务公告：在设置页查看企业发布的当前公告',
   keys: {
     HELUO_NOTICE_API_BASE_URL: {
       field: 'apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
@@ -113,18 +114,18 @@ notice: {
 - 新命名空间写 `under: 'plugin'`：插件的段都在文档的 `plugin` 部分，通用的取值才放 `common`。段名缺省就是命名空间名，也就是插件的角色名。命名空间名只能写小驼峰，角色名带连字符时（如 `skills-manager`）给命名空间另写 `section: '<角色名>'`。路径与 `field` 不同时给键写 `path`。
 - `description` 里提到别的键时写它在文档里的路径，如 `common.build.desktopExtensions`。管理员在 `report` 的清单里读到的就是这一行。
 - `required: true` 只表示文档任何时候都必须带这个键，比如 IAM 的认证模式。只在列出插件时才必填的键写 `required: false`，把条件写进 `description`，由出包脚本里那段函数判定（见下一小节）。
-- 密钥声明成 `sensitivity: 'secret'` 并给出 `ref`。它随员工包的密钥清单交付，由安装器写进凭据库，出包脚本按声明通用处理，不用另写代码。仓库里没有供管理员手工预置密钥的命令。
-- 地址或令牌分网络时（两个网络都装、各有各的取值），在插件自己的配置里按网络分组，键的 `field` 写成 `dev.apiBaseUrl`、`office.apiBaseUrl`：文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同，不设映射。网络名用 `dev` 与 `office`，与网络判定入口、扩展的区域同名。两个网络的取值都随包交付，插件运行时按 `network.zone` 选。小原的声明就是这样：`plugin.xiaoyuan.dev.apiBaseUrl` 与 `plugin.xiaoyuan.office.apiBaseUrl`。
+- 密钥声明成 `sensitivity: 'secret'`，写 `path` 与 `validate`，不写 `field`。路径放在所属分组的 `secrets` 之下：属于插件整体的写 `secrets.<名字>`，属于某个网络的写 `<网络>.secrets.<名字>`，与它所属的那一组放在一起；`secrets` 只放密钥。引用名不用写，由路径推出：去掉 `secrets`，前面加命名空间并转成小写下划线，`secrets.apiToken` 就是 `notice_api_token`。密钥随员工包的密钥清单交付，由安装器写进凭据库，出包脚本按声明通用处理，不用另写代码。仓库里没有供管理员手工预置密钥的命令。插件的配置里不能有一个叫 `secrets` 的字段要从文档里取：这个名字留给了密钥。
+- 地址或令牌分网络时（两个网络都装、各有各的取值），在插件自己的配置里按网络分组，键的 `field` 写成 `dev.apiBaseUrl`、`office.apiBaseUrl`：文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同，不设映射。网络名用 `dev` 与 `office`，与网络判定入口、扩展的区域同名。两个网络的取值都随包交付，插件运行时按 `network.zone` 选。小原的声明就是这样：`plugin.xiaoyuan.dev.apiBaseUrl` 与 `plugin.xiaoyuan.office.apiBaseUrl`。分网络的令牌各放在那个网络的 `secrets` 里，如小原的 `plugin.xiaoyuan.dev.secrets.pulsarToken` 与 `plugin.xiaoyuan.office.secrets.pulsarToken`。
 - 「列出这个扩展时某些键必须给出」的判定要自己写，目前只有[小原插件](../../../packages/forge-plugin-xiaoyuan/package.json)（`@heluo/forge-plugin-xiaoyuan`）一份可参照。
-- 改完声明运行 `node scripts/env-contract.mjs report` 核对清单。工作流与守卫不用改。
+- 改完声明运行 `node scripts/env-contract.mjs report` 核对清单，再运行 `node scripts/env-contract.mjs types > docs/contracts/release-config.d.ts` 重新生成入库的类型声明，否则用例失败。工作流与守卫不用改。
 
 ### 开发者：让出包脚本把这一段交给插件的校验器
 
-在 [build-employee-package.mjs](../../../scripts/build-employee-package.mjs) 里加一段：用 `releaseSectionOf(inputs, 'notice')` 把这一段原样取出来（取出来的段没有密钥），交给插件自己的校验器核对，再交给 `composeEnterpriseConfig`。不按键拼装。照同一文件里的 `xiaoyuanConfigFromEnv` 写，例子里有一份写全的。报错里照旧写键名：文档来源的构建在读取入口把键名换成文档里的路径，管理员看到的已经是 `plugin.notice.apiBaseUrl`，不用在这段里转换。
+在 [build-employee-package.mjs](../../../scripts/build-employee-package.mjs) 里加一段：用 `releaseSectionOf(inputs, 'notice')` 把这一段原样取出来（取出来的段没有 `secrets`），交给插件自己的校验器核对，再交给 `composeEnterpriseConfig`。不按键拼装。照同一文件里的 `xiaoyuanConfigFromEnv` 写，例子里有一份写全的。报错里照旧写键名：文档来源的构建在读取入口把键名换成文档里的路径，管理员看到的已经是 `plugin.notice.apiBaseUrl`，不用在这段里转换。
 
 ### 管理员：填值并保存
 
-1. `node scripts/env-contract.mjs template > <仓库外的文件>` 得到分两部分的骨架，在 `plugin` 部分这个插件的段里对照 `report` 填写，文件权限设为 `0600`。
+1. `node scripts/env-contract.mjs template > <仓库外的文件>` 得到分两部分的骨架，在 `plugin` 部分这个插件的段里对照 `report` 填写，文件权限设为 `0600`。整份文档长什么样，看入库的类型声明 [release-config.d.ts](../../../docs/contracts/release-config.d.ts)。
 2. 把插件的角色写进 `common.build` 段的 `desktopExtensions`，必填的键填齐。要它只在某些网络装，再填 `common.build.extensionZones.<角色>`；没有区域的插件（`zoneKey: false`）不能填，声明里没有这个键。
 3. `node scripts/env-contract.mjs validate <文件>` 输出 `none refused`。它用的就是出包的规则，下表的情况在这一步就会报出来，报的是文档里的路径。
 4. `gh secret set HELUO_RELEASE_CONFIG --env release-bundle -R <仓库> < <文件>`，并把文档副本留在仓库之外。步骤的正文见[配置规范 §5.1](../../../docs/engineering/env-and-private-config-conventions.md#51-github-环境)。
@@ -138,9 +139,10 @@ notice: {
 | 没列，却填了它的键 | `CONFIG_INVALID`，点名的路径 |
 | 填了区域，却没有两个网络判定入口 | `DESKTOP_CONFIG_INVALID`，点名区域 |
 | 写了声明里没有的部分、段或路径，或仍按旧的写法（平铺的键名，或把段直接放在顶层） | `CONFIG_UNKNOWN_KEY`，点名写错的部分、段或路径 |
+| 把令牌写在 `secrets` 之外，如直接写在网络的分组里 | `CONFIG_UNKNOWN_KEY`，点名写错的路径 |
 
 - Secret 保存后读不回。保存前把文档副本留在仓库外，以后在副本上改。
-- 令牌只能放在这里随包交付，包里没有的引用在终端上无处补写。
+- 令牌只能放在这里随包交付，包里没有的引用在终端上无处补写。令牌写在所属分组的 `secrets` 里，与它所属的那一组放在一起；写在别处是未知路径。
 
 ## 怎么取：插件运行时怎么拿到值
 
@@ -178,7 +180,7 @@ export async function apply(ctx, hostConfig = {}) {
 const token = (await ctx.credentials.resolve('notice_api_token'))?.value;
 ```
 
-引用名是固定的：命名空间加字段名，在声明的 `ref` 里写死。
+引用名是固定的，由密钥在文档里的路径推出：命名空间，加它去掉 `secrets` 后的名字，转成小写下划线。`plugin.notice.secrets.apiToken` 的引用名是 `notice_api_token`。
 
 **三条不能做的事**：不读环境变量，不自己读配置文件，不在运行时导入声明文件。环境变量只在出包时由出包脚本读；配置文件由 IAM 与企业底座读，底座读完把各插件那一段公布出来；声明文件只有出包与录入的脚本在用。插件绕过它们自己去找值，值的来源就说不清了。
 
@@ -191,7 +193,7 @@ const token = (await ctx.credentials.resolve('notice_api_token'))?.value;
 ## 验证
 
 1. 包内测试：`pnpm --filter <包名> test`。
-2. 声明与出包：`node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs`。
+2. 声明与出包：改了声明先运行 `node scripts/env-contract.mjs types > docs/contracts/release-config.d.ts`，再运行 `node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs`。
 3. 需要在真实宿主上看装载与就绪时，把包加进 [隔离宿主用例的包列表](../../../tests/support/forge-enterprise-host.mjs)，跑 `tests/forge-enterprise-host.test.mjs`。
 4. 全量：`pnpm check`。涉及随包运行时、首启或系统交互时，再按 [verify-app-regressions](../verify-app-regressions/SKILL.md)补对应平台的实测。
 5. 文档：模块验证记录放 `docs/design/verification/`，在设计索引 §2.2 加一行，同步文档清单与[仓库结构设计](../../../docs/engineering/repository-structure-design.md)里的包表。

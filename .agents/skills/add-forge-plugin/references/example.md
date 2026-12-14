@@ -150,19 +150,20 @@ Object.freeze({ role: 'notice', package: '@heluo/forge-plugin-notice', zoneKey: 
 
 ### 开发者：声明两个键
 
-在 `services/forge-desktop/enterprise-config.mjs` 里加命名空间 `notice`，写 `under: 'plugin'`。它在发布配置文档的 `plugin` 部分里占一段，键的 `field` 就是它在段里的路径（`plugin.notice.apiBaseUrl`、`plugin.notice.apiToken`）。地址是普通配置，令牌是密钥：
+在 `services/forge-desktop/enterprise-config.mjs` 里加命名空间 `notice`，写 `under: 'plugin'`。它在发布配置文档的 `plugin` 部分里占一段，键的 `field` 就是它在段里的路径（`plugin.notice.apiBaseUrl`）。令牌是密钥，不占字段：写 `path` 放进段里的 `secrets`，文档里是 `plugin.notice.secrets.apiToken`。地址是普通配置，令牌是密钥：
 
 ```js
 notice: {
   owner: '@heluo/forge-plugin-notice',
   under: 'plugin',
+  description: '服务公告：在设置页查看企业发布的当前公告',
   keys: {
     HELUO_NOTICE_API_BASE_URL: {
       field: 'apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
       description: '公告服务的根地址，如 https://notice.corp.example；common.build.desktopExtensions 列有 notice 时必填',
     },
     HELUO_NOTICE_API_TOKEN: {
-      field: 'apiToken', ref: 'notice_api_token', sensitivity: 'secret', kind: 'text', required: false,
+      path: 'secrets.apiToken', sensitivity: 'secret', kind: 'text', required: false,
       validate: nonEmptySecret,
       description: '公告服务的访问令牌；随员工包以加密文件交付，安装时按引用 notice_api_token 写入凭据库；common.build.desktopExtensions 列有 notice 时必填',
     },
@@ -174,7 +175,7 @@ notice: {
 
 两个键都写 `required: false`。`required: true` 的意思是文档任何时候都必须带这个键；这两个只在列出 `notice` 时才必填，条件写在说明里，由下一小节的函数判定。
 
-令牌不用再写出包代码：带 `ref` 的密钥由 `deliveredSecretsFromEnv` 按声明通用处理。这一段原样进统一配置文件，进之前先过插件自己的校验器，见下一小节。改完运行 `node scripts/env-contract.mjs report`，清单里应当出现 `plugin.notice` 段的 `plugin.notice.apiBaseUrl` 与 `plugin.notice.apiToken`，以及 `common.build` 段的 `common.build.extensionZones.notice`。
+令牌不用再写出包代码：密钥由 `deliveredSecretsFromEnv` 按声明通用处理，密钥清单里的条目是 `notice.apiToken`，引用名 `notice_api_token` 由路径推出，不用写。这一段去掉 `secrets` 后原样进统一配置文件，进之前先过插件自己的校验器，见下一小节。改完运行 `node scripts/env-contract.mjs report`，清单里应当出现 `plugin.notice` 段的 `plugin.notice.apiBaseUrl` 与 `plugin.notice.secrets.apiToken`，以及 `common.build` 段的 `common.build.extensionZones.notice`。再运行 `node scripts/env-contract.mjs types > docs/contracts/release-config.d.ts`，入库的类型声明里就多出 `notice` 一段。
 
 ### 开发者：让出包脚本把这一段交给插件的校验器
 
@@ -223,7 +224,7 @@ export function noticeConfigFromEnv(inputs = {}, { listed = false, secrets = [] 
          "extensionZones": { "notice": "office" }
        }
      },
-     "plugin": { "notice": { "apiBaseUrl": "https://notice.corp.example", "apiToken": "<仓库外填写>" } }
+     "plugin": { "notice": { "apiBaseUrl": "https://notice.corp.example", "secrets": { "apiToken": "<仓库外填写>" } } }
    }
    ```
 
@@ -240,6 +241,7 @@ export function noticeConfigFromEnv(inputs = {}, { listed = false, secrets = [] 
 | 没列出 `notice`，却写了它的地址或令牌 | `CONFIG_INVALID`，点名的路径 |
 | 写了 `common.build.extensionZones.notice`，却没有两个网络判定入口 | `DESKTOP_CONFIG_INVALID`，点名区域 |
 | 写了声明里没有的部分、段或路径，或仍按旧的写法（平铺的键名，或把段直接放在顶层） | `CONFIG_UNKNOWN_KEY`，点名写错的部分、段或路径 |
+| 把令牌写在 `secrets` 之外，如直接写 `plugin.notice.apiToken` | `CONFIG_UNKNOWN_KEY`，点名写错的路径 |
 
 ## 怎么取（插件运行时）
 
@@ -261,7 +263,7 @@ export async function apply(ctx, hostConfig = {}) {
 
 `mergeConfig` 与 `validateConfig` 是插件自己配置模块里的函数；`hostConfig` 是宿主调 `apply` 时传入的这一行配置。
 
-这个插件只在办公网装，不用按网络选地址。地址分网络时（两个网络都装、各有各的地址），在插件自己的配置里按网络分组，键的 `field` 写成 `dev.apiBaseUrl`、`office.apiBaseUrl`，文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同。两个网络的取值都随包交付，运行时用 `ctx.get('forgeEnterpriseBase')?.network?.zone` 选，说明见 [SKILL.md](../SKILL.md)「怎么取」，现成的例子是小原插件 `packages/forge-plugin-xiaoyuan`。
+这个插件只在办公网装，不用按网络选地址。地址分网络时（两个网络都装、各有各的地址），在插件自己的配置里按网络分组，键的 `field` 写成 `dev.apiBaseUrl`、`office.apiBaseUrl`，文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同。分网络的令牌各放在那个网络的 `secrets` 里，声明写 `dev.secrets.apiToken` 与 `office.secrets.apiToken`，文档里是 `plugin.notice.dev.secrets.apiToken` 与 `plugin.notice.office.secrets.apiToken`，引用名是 `notice_dev_api_token` 与 `notice_office_api_token`。两个网络的取值都随包交付，运行时用 `ctx.get('forgeEnterpriseBase')?.network?.zone` 选，说明见 [SKILL.md](../SKILL.md)「怎么取」，现成的例子是小原插件 `packages/forge-plugin-xiaoyuan`。
 
 ### 取令牌
 
@@ -272,7 +274,7 @@ const token = (await ctx.credentials.resolve('notice_api_token'))?.value;
 if (typeof token !== 'string' || token.trim() === '') throw new NoticeError('NOTICE_CREDENTIALS_UNAVAILABLE');
 ```
 
-引用名 `notice_api_token` 就是声明里 `ref` 写的那个。
+引用名 `notice_api_token` 由密钥在文档里的路径推出：命名空间 `notice`，加 `secrets.apiToken` 去掉 `secrets` 后的名字转成小写下划线。声明里不用写，插件按这个名字读。
 
 ### 开发时没有员工包
 
@@ -299,6 +301,7 @@ if (typeof token !== 'string' || token.trim() === '') throw new NoticeError('NOT
 ```sh
 pnpm --filter @heluo/forge-plugin-notice test
 node scripts/env-contract.mjs report
+node scripts/env-contract.mjs types > docs/contracts/release-config.d.ts
 node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs
 pnpm check
 ```
