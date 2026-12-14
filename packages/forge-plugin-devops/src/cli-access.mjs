@@ -107,7 +107,7 @@ function sameLayer(left, right) {
  * @param {() => number} [options.now] 时钟（发现预算用；用例注入假时钟）
  * @param {object|null} [options.configEditor] 宿主 `ctx.get('configEditor')`；缺失即只读
  * @param {string} [options.entryId] 本插件在 profile 补丁里的条目 id
- * @param {string|null} [options.profileBin] profile 工具链里的 `@cli-tools/dop` 入口（`node_modules/.bin` 壳或原生路径）；
+ * @param {string|null|(() => string|null)} [options.profileBin] profile 工具链里的 `@zyfp-cli/dop` 入口（`node_modules/.bin` 壳或原生路径）；
  *   仅在显式配置与环境变量都没有 `dopBin` 时作为 PATH 之后的兜底，优先级：显式配置 > PATH > profile
  * @returns {{
  *   entryId: string,
@@ -132,6 +132,7 @@ export function createCliAccess(options = {}) {
   const resolvedPlatform = typeof platform === 'string' && platform !== '' ? platform : process.platform;
   const resolvedEnv = isPlainObject(env) ? env : process.env;
   const resolvedFs = isPlainObject(fs) || (fs !== null && typeof fs === 'object') ? fs : NODE_FS;
+  const resolveProfileBin = typeof profileBin === 'function' ? profileBin : () => profileBin;
   const clock = typeof now === 'function' ? now : Date.now;
   const editor = isPlainObject(configEditor) || (configEditor !== null && typeof configEditor === 'object')
     ? configEditor
@@ -161,16 +162,17 @@ export function createCliAccess(options = {}) {
         fs: resolvedFs,
         now: clock,
       });
-      // 员工包安装器只在 PATH 上没有可用 `dop` 时才把 `@cli-tools/dop` 装进 profile。
+      // 员工包安装器只在 PATH 上没有可用 `dop` 时才把 `@zyfp-cli/dop` 装进 profile。
       // 因此 profile 入口只作为 PATH 的兜底，追加在发现结果末尾；PATH 命中时绝不插队，
       // 避免同一台机器上两个版本、两条路径同时生效。解析失败（shim 读不出来、缺原生程序）
       // 就不把不可启动的壳当成命中。
-      if (profileBin !== null && isPlainObject(result) && isPlainObject(result.dop) && !hasExplicitBin()) {
-        const resolved = resolveEntry({ tool: 'dop', value: profileBin });
+      const activeProfileBin = resolveProfileBin();
+      if (activeProfileBin !== null && isPlainObject(result) && isPlainObject(result.dop) && !hasExplicitBin()) {
+        const resolved = resolveEntry({ tool: 'dop', value: activeProfileBin });
         if (resolved.ok === true) {
           result.dop.found = [
             ...(Array.isArray(result.dop.found) ? result.dop.found : []),
-            { path: resolved.path, tier: 'candidate-dir', resolvedFrom: profileBin, form: resolved.form },
+            { path: resolved.path, tier: 'candidate-dir', resolvedFrom: activeProfileBin, form: resolved.form },
           ];
         }
       }

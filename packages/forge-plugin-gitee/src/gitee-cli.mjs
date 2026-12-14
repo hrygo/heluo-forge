@@ -819,6 +819,43 @@ export function createGiteeRunner({
   return Object.freeze({ run, runGit, credentialStatus, describe });
 }
 
+/**
+ * 受控包管理命令执行出口（企业 CLI 安装器专用）：与 `run()` 共用唯一 `nodeExecFile` 站点，
+ * 不经 shell 拼串，返回退出码与输出摘要。
+ */
+export async function runPackageCommand(bin, args, options = {}) {
+  const execOptions = {
+    encoding: 'utf8',
+    maxBuffer: 2 * 1024 * 1024,
+    shell: false,
+    windowsHide: true,
+    ...(typeof options.cwd === 'string' && options.cwd !== '' ? { cwd: options.cwd } : {}),
+    ...(options.env && typeof options.env === 'object' ? { env: options.env } : {}),
+    ...(typeof options.timeout === 'number' ? { timeout: options.timeout } : {}),
+    ...(options.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
+  };
+  const outcome = await invoke(nodeExecFile, bin, args, execOptions);
+  const error = outcome.error;
+  if (error) {
+    return {
+      code: typeof error.code === 'number' ? error.code : 1,
+      errorCode: typeof error.code === 'string' ? error.code : null,
+      killed: error.killed === true,
+      stdout: String(outcome.stdout ?? ''),
+      stderr: String(outcome.stderr ?? ''),
+      message: String(error.message ?? ''),
+    };
+  }
+  return {
+    code: 0,
+    errorCode: null,
+    killed: false,
+    stdout: String(outcome.stdout ?? ''),
+    stderr: String(outcome.stderr ?? ''),
+    message: '',
+  };
+}
+
 function buildResult(outcome, maxOutputBytes, durationMs) {
   const { error, stdout, stderr } = outcome;
   const out = capText(stdout, maxOutputBytes);

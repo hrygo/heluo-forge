@@ -35,6 +35,8 @@ window.__ModuleLoader__.load({
      * 两条 POST 必须能用不同的门禁约束（GET 永不触发执行，见宿主 `toNodeRoute`）。
      */
     const SELFCHECK_ENDPOINT = `${CLI_ENDPOINT}/selfcheck`;
+    /** 一键安装端点：沿用现有企业 CLI 安装流程安装 `@zyfp-cli/dop`。 */
+    const INSTALL_ENDPOINT = `${CLI_ENDPOINT}/install`;
     /** 企业账号统一托管的扩展凭据同源端点。 */
     const IAM_EXT_CREDENTIALS_ENDPOINT = '/api/forge-iam/ext-credentials';
     const IAM_EXT_CREDENTIAL_ENDPOINT = `${IAM_EXT_CREDENTIALS_ENDPOINT}/devops`;
@@ -270,6 +272,8 @@ window.__ModuleLoader__.load({
 .fdv-title{margin:0;font-size:${METRICS.titleSize}px;font-weight:${METRICS.titleWeight};line-height:${METRICS.titleLine}px;color:var(--dsw-alias-label-primary)}
 .fdv-intro{margin:0;font-size:${METRICS.introSize}px;line-height:${METRICS.introLine}px;color:var(--dsw-alias-label-secondary)}
 .fdv-status{box-sizing:border-box;display:flex;align-items:center;gap:${METRICS.statusGap}px;min-height:${METRICS.statusHeight}px;padding:${METRICS.headGap}px ${METRICS.statusPadX}px;border-radius:${METRICS.radiusMd};background:var(--dsw-alias-bg-layer-2);border:${METRICS.separator}px solid var(--dsw-alias-border-l4);font-size:${METRICS.hintSize}px;line-height:${METRICS.hintLine}px}
+.fdv-status-actions{margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
+.fdv-install-error{margin:4px 0 0;font-size:${METRICS.hintSize}px;line-height:${METRICS.hintLine}px;color:var(--dsw-alias-state-error-primary)}
 .fdv-status-ready{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 22%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 7%,transparent)}
 .fdv-status-missing{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 24%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 8%,transparent)}
 .fdv-status-unavailable{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 24%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent)}
@@ -449,6 +453,11 @@ window.__ModuleLoader__.load({
       'action.refresh': '刷新',
       'action.check': '检查',
       'action.check.busy': '检查中…',
+      'action.install': '安装',
+      'action.retry': '重试',
+      'install.busy': '安装中…',
+      'install.progress': '正在安装 @zyfp-cli/dop…',
+      'install.failedGeneric': '安装失败，请检查企业内网源配置后重试',
       'entry.dop': 'dop 可执行文件',
       'entry.placeholder': '粘贴 {tool} 的完整路径',
       'entry.placeholder.reset': '保存后自动发现',
@@ -695,6 +704,11 @@ window.__ModuleLoader__.load({
       'action.refresh': 'Refresh',
       'action.check': 'Check',
       'action.check.busy': 'Checking…',
+      'action.install': 'Install',
+      'action.retry': 'Retry',
+      'install.busy': 'Installing…',
+      'install.progress': 'Installing @zyfp-cli/dop…',
+      'install.failedGeneric': 'Install failed, please check your internal npm registry and retry',
       'entry.dop': 'dop executable',
       'entry.placeholder': 'Paste the full path to {tool}',
       'entry.placeholder.reset': 'Resolved on save',
@@ -1068,13 +1082,13 @@ window.__ModuleLoader__.load({
 
     /** 状态行：唯一结论 + 全页唯一全局动作（重新自动发现）。 */
     function StatusLine(props) {
-      const { tone, text } = props;
-      // 状态行只讲「现在怎样」一句话；重新发现已由回执区的「检查」承担，不再挂第二个按钮。
+      const { tone, text, actions = null } = props;
       return h(
         'div',
         { className: `fdv-status fdv-status-${tone}` },
         h('span', { className: 'fdv-dot', 'aria-hidden': 'true' }),
         h('span', { className: 'fdv-status-text', role: 'status', 'aria-live': 'polite', title: text }, text),
+        actions ? h('span', { className: 'fdv-status-actions' }, actions) : null,
       );
     }
 
@@ -2060,6 +2074,8 @@ window.__ModuleLoader__.load({
       // 启动自检（r18）：结论只描述"这一次点击"，入口一变就作废（`applySnapshot` 里清空）。
       const [selfCheck, setSelfCheck] = React.useState(null);
       const [selfCheckPhase, setSelfCheckPhase] = React.useState('idle');
+      const [installPhase, setInstallPhase] = React.useState('idle');
+      const [installError, setInstallError] = React.useState(null);
 
       const mounted = React.useRef(true);
       const snapshotRef = React.useRef(null);
@@ -2113,6 +2129,10 @@ window.__ModuleLoader__.load({
         // 入口换了（保存/刷新/重扫）→ 上一次自检结论不再描述当前入口，直接作废而不是留在屏上骗人。
         // 迟到的响应也走同一口径：回包时用 `entryPathOf('dopBin')` 与发起时的值比对（见 runSelfCheck）。
         setSelfCheck(null);
+        if (snapshot?.ready === true) {
+          setInstallPhase('idle');
+          setInstallError(null);
+        }
         const writable = !(snapshot.writable && snapshot.writable.ok === false);
         setView({ mode: writable ? 'form' : 'degraded', snapshot, reason: snapshot.reason ?? null });
       }
@@ -2201,6 +2221,35 @@ window.__ModuleLoader__.load({
        * 200 只表示"自检跑完了"，入口能不能用看报告里的 `ok`/`reason`；失败也走同一条通道，
        * 不再有"HTTP 失败 = 入口坏"的混淆。
        */
+      async function runInstall() {
+        if (installPhase === 'installing') return;
+        setInstallPhase('installing');
+        setInstallError(null);
+        try {
+          const response = await fetch(INSTALL_ENDPOINT, {
+            method: 'POST',
+            headers: REQUEST_HEADERS,
+            body: '{}',
+          });
+          const body = await readJson(response);
+          if (!mounted.current) return;
+          if (body && typeof body === 'object' && body.snapshot && typeof body.snapshot === 'object') {
+            applySnapshot(body.snapshot);
+          }
+          if (response.ok === true && body && body.ok === true) {
+            setInstallPhase('idle');
+            setInstallError(null);
+            return;
+          }
+          setInstallPhase('failed');
+          setInstallError(typeof body?.message === 'string' && body.message !== '' ? body.message : t('install.failedGeneric'));
+        } catch {
+          if (!mounted.current) return;
+          setInstallPhase('failed');
+          setInstallError(t('install.failedGeneric'));
+        }
+      }
+
       async function runSelfCheck() {
         if (selfCheckPhase === 'running' || entryDraftDirty()) return;
         // 记下这次检查的是哪条入口：等待期间用户可能保存/重扫到别的入口，
@@ -2377,6 +2426,7 @@ window.__ModuleLoader__.load({
       const dirty = changed.length > 0;
 
       function statusView() {
+        if (installPhase === 'installing') return { tone: 'idle', text: t('install.progress') };
         if (view.mode === 'loading' || phase === 'checking') return { tone: 'idle', text: t('status.checking') };
         if (view.mode === 'error') return { tone: 'unavailable', text: t('status.unavailable', { reason: view.reason ?? t('error.load') }) };
         if (!snapshot || snapshot.ready !== true) {
@@ -2387,6 +2437,25 @@ window.__ModuleLoader__.load({
       }
 
       const status = statusView();
+      const canInstall = (view.mode === 'form' || view.mode === 'degraded')
+        && (!snapshot || snapshot.ready !== true)
+        && originOf('dopBin') === 'missing';
+      const statusActions = canInstall || installPhase === 'installing'
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'fdv-btn',
+              disabled: installPhase === 'installing' || phase === 'saving',
+              onClick: () => void runInstall(),
+            },
+            installPhase === 'installing'
+              ? t('install.busy')
+              : installPhase === 'failed'
+                ? t('action.retry')
+                : t('action.install'),
+          )
+        : null;
 
       /** 超时按人类单位展示（字段值仍是毫秒）：20000 → 「20 秒（默认）」，覆盖值 → 「45 秒」。 */
       function timeoutText(field, ms) {
@@ -2434,7 +2503,10 @@ window.__ModuleLoader__.load({
 
       const children = [
         cardHeader,
-        h(StatusLine, { key: 'status', t, tone: status.tone, text: status.text }),
+        h(StatusLine, { key: 'status', t, tone: status.tone, text: status.text, actions: statusActions }),
+        installPhase === 'failed' && installError
+          ? h('p', { key: 'installError', className: 'fdv-install-error', role: 'alert' }, installError)
+          : null,
       ];
 
       if (view.mode === 'loading') {
@@ -2566,9 +2638,9 @@ window.__ModuleLoader__.load({
                     {
                       type: 'button',
                       className: 'fdv-btn fdv-btn-md',
-                      disabled: phase === 'checking',
+                      disabled: phase === 'checking' || installPhase === 'installing',
                       onClick: () => {
-                        if (phase !== 'checking') void load(true);
+                        if (phase !== 'checking' && installPhase !== 'installing') void load(true);
                       },
                     },
                     phase === 'checking' ? t('action.check.busy') : t('action.check'),
@@ -2578,7 +2650,7 @@ window.__ModuleLoader__.load({
                     {
                       type: 'button',
                       className: 'fdv-primary',
-                      disabled: !dirty || phase === 'saving',
+                      disabled: !dirty || phase === 'saving' || installPhase === 'installing',
                       onClick: () => void save(),
                     },
                     phase === 'saving' ? t('saving') : t('save'),

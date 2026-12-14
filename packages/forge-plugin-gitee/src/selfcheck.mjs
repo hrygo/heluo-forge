@@ -35,8 +35,16 @@ export const SELFCHECK_REASONS = Object.freeze({
   SPAWN_FAILED: 'spawn-failed',
   TIMED_OUT: 'timed-out',
   NONZERO_EXIT: 'nonzero-exit',
+  NOT_GITEE_CLI: 'not-gitee-cli',
   OK: 'ok',
 });
+
+/** 识别官方 GitHub CLI 输出（与 Gitee CLI `gh version gitee-cli ...` 区分）。 */
+export function isGitHubCliOutput(text) {
+  const value = typeof text === 'string' ? text : '';
+  if (/gitee-cli/iu.test(value)) return false;
+  return /github\.com\/cli\/cli/iu.test(value) || /^gh version \d+\.\d+\.\d+\s+\(\d{4}-\d{2}-\d{2}\)/imu.test(value);
+}
 
 /** 单行摘要：去掉空行与控制字符，截到 `SELFCHECK_OUTPUT_LIMIT`。 */
 function summarize(text) {
@@ -93,13 +101,16 @@ export function createSelfCheck({ run, now = Date.now, timeoutMs = SELFCHECK_TIM
     const outcome = await run({ bin, args: [...SELFCHECK_ARGS], purpose: 'selfcheck' });
     const exitCode = typeof outcome?.exitCode === 'number' ? outcome.exitCode : null;
     const timedOut = outcome?.timedOut === true;
+    const isGitHubCli = !timedOut && exitCode === 0 && isGitHubCliOutput(outcome?.stdout);
     const reason = timedOut
       ? SELFCHECK_REASONS.TIMED_OUT
       : exitCode === null
         ? SELFCHECK_REASONS.SPAWN_FAILED
-        : exitCode === 0
-          ? SELFCHECK_REASONS.OK
-          : SELFCHECK_REASONS.NONZERO_EXIT;
+        : exitCode !== 0
+          ? SELFCHECK_REASONS.NONZERO_EXIT
+          : isGitHubCli
+            ? SELFCHECK_REASONS.NOT_GITEE_CLI
+            : SELFCHECK_REASONS.OK;
     const ok = reason === SELFCHECK_REASONS.OK;
     return Object.freeze({
       contract: SELFCHECK_CONTRACT,

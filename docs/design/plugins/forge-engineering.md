@@ -213,6 +213,6 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号
 
 **设计与接入边界**：套件只依赖同一 profile 已选择且实际挂载的匹配底座；受管安装只选择套件或对应单装之一，不禁用官方行。
 
-**CLI 工具链**：套件运行所需的 `@cli-tools/iam`、`@cli-tools/dop`、`@cli-tools/gh` 由员工包安装器在安装/更新套件时准备，坚持单版本、单路径：先看显式环境变量与 PATH，已有可用入口就复用（识别为 npm 全局安装且落后时原地更新），只有缺失的工具才以 `dsh plugin add --allow-build` 装入目标 profile（每次取 registry 最新版）；PATH 后来出现时移除安装器装过的 profile 副本。不写入套件 `dependencies`/`bundledDependencies`，不进入 `dsh.profile.bundles`。运行期按「显式配置 > PATH > profile `node_modules/.bin`」定位入口；工具链缺失或安装失败只降级为工具不可用，不阻断套件安装。契约见[研发套件 CLI 工具链契约](../../contracts/engineering-cli-toolchain.md)。
+**CLI 工具链**：套件运行所需的 `@zyfp-cli/iam`、`@zyfp-cli/dop`、`@zyfp-cli/gh` 由员工包安装器在安装/更新套件时准备，坚持单版本、单路径：先看显式环境变量与 PATH，已有可用入口就复用（识别为 npm 全局安装且落后时原地更新），只有缺失的工具才以 `dsh plugin add --allow-build` 装入目标 profile（每次取 registry 最新版）；PATH 后来出现时移除安装器装过的 profile 副本。不写入套件 `dependencies`/`bundledDependencies`，不进入 `dsh.profile.bundles`。运行期按「显式配置 > PATH > profile `node_modules/.bin`」定位入口；工具链缺失或安装失败只降级为工具不可用，不阻断套件安装。契约见[研发套件 CLI 工具链契约](../../contracts/engineering-cli-toolchain.md)。
 
 **准入关注点**：双端、真实 DevOps/Gitee CLI 与企业 OSS 凭据库、`ai-publish`/`human-review` 业务行、角色 preset 粒度。

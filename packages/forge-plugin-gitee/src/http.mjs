@@ -35,6 +35,9 @@ export const GITEE_CONFIG_ROUTE = `${GITEE_API_PREFIX}/config`;
 /** 启动自检端点：保存后与页面「重新检测」共用；只跑固定的 `--version`。 */
 export const GITEE_SELFCHECK_ROUTE = `${GITEE_CONFIG_ROUTE}/selfcheck`;
 
+/** 一键安装端点：沿用现有企业 CLI 安装流程安装 `@zyfp-cli/gh` 并刷新快照。 */
+export const GITEE_INSTALL_ROUTE = `${GITEE_CONFIG_ROUTE}/install`;
+
 /** 写操作的预检头（值只有"在不在"的意义）。 */
 export const GITEE_REQUEST_HEADER = 'x-forge-gitee-request';
 
@@ -197,13 +200,14 @@ function parseBody(rawBody) {
  * @returns {{handleGet: (request?: object) => object, handlePost: (request?: object) => Promise<object>}}
  */
 export function createGiteeApi(options = {}) {
-  const { access = null, snapshot = null, now = Date.now, selfcheck = null } = options ?? {};
+  const { access = null, snapshot = null, now = Date.now, selfcheck = null, install = null } = options ?? {};
   const clock = typeof now === 'function' ? now : Date.now;
   const source = typeof snapshot === 'function' ? snapshot : null;
   const canRead = source !== null || (isPlainObject(access) && typeof access.snapshot === 'function');
   const canSave = isPlainObject(access) && typeof access.save === 'function';
   const readSnapshot = source !== null ? source : (request) => access.snapshot(request);
   const canSelfCheck = isPlainObject(selfcheck) && typeof selfcheck.check === 'function';
+  const installer = typeof install === 'function' ? install : null;
 
   /**
    * 用快照里的 cliPath 解析事实跑一次自检。只认解析出的 `bin`，不接受调用方传路径：
@@ -235,18 +239,23 @@ export function createGiteeApi(options = {}) {
   function handleGet(request = {}) {
     if (!canRead) return fail(503, GITEE_ACCESS_REASONS.UNAVAILABLE, '配置面尚未装配，无法读取 Gitee 配置');
     const refresh = refreshFlag(request?.query);
+    const onError = (error) => fail(
+      500,
+      CODES.SNAPSHOT_FAILED,
+      '读取 Gitee 配置失败，请刷新重试',
+      null,
+      null,
+      failureDetailOf(error, refresh),
+    );
     try {
-      return ok(readSnapshot({ refresh }), stamp());
+      const value = readSnapshot({ refresh });
+      if (value !== null && typeof value === 'object' && typeof value.then === 'function') {
+        return value.then((resolved) => ok(resolved, stamp()), onError);
+      }
+      return ok(value, stamp());
     } catch (error) {
       // 不拼 error.message：fs / YAML 的错误消息里可能带绝对路径（AC-12）。
-      return fail(
-        500,
-        CODES.SNAPSHOT_FAILED,
-        '读取 Gitee 配置失败，请刷新重试',
-        null,
-        null,
-        failureDetailOf(error, refresh),
-      );
+      return onError(error);
     }
   }
 
@@ -338,7 +347,36 @@ export function createGiteeApi(options = {}) {
     return ok({ ok: true, selfcheck: report, snapshot: snapshotValue }, stamp());
   }
 
-  return Object.freeze({ handleGet, handlePost, handleSelfCheck });
+  async function handleInstall(request = {}) {
+    if (installer === null) {
+      return fail(503, GITEE_ACCESS_REASONS.UNAVAILABLE, '安装入口尚未装配');
+    }
+    const token = headerValue(request?.headers, GITEE_REQUEST_HEADER);
+    if (token !== '1' && token !== 'true') {
+      return fail(400, CODES.BAD_REQUEST, `缺少同源请求头 ${GITEE_REQUEST_HEADER}: 1`);
+    }
+    let outcome;
+    try {
+      outcome = await installer();
+    } catch {
+      return fail(500, CODES.SNAPSHOT_FAILED, '安装执行失败，请重试');
+    }
+    if (isPlainObject(outcome) && outcome.ok === true) {
+      return ok(outcome, stamp());
+    }
+    return ok(
+      {
+        ok: false,
+        code: typeof outcome?.code === 'string' ? outcome.code : 'GITEE_INSTALL_FAILED',
+        message: typeof outcome?.message === 'string' && outcome.message !== '' ? outcome.message : '安装失败，请重试',
+        ...(isPlainObject(outcome?.snapshot) ? { snapshot: outcome.snapshot } : {}),
+        ...(isPlainObject(outcome?.selfcheck) ? { selfcheck: outcome.selfcheck } : {}),
+      },
+      stamp(),
+    );
+  }
+
+  return Object.freeze({ handleGet, handlePost, handleSelfCheck, handleInstall });
 }
 
 /** 收集 Node 请求体（有上限）。返回 `{ text, tooLarge }`；非流对象退化为空体。 */
@@ -410,7 +448,12 @@ export function toNodeRoute(api, options = {}) {
     try {
       const { pathname, params } = splitRequestUrl(req?.url);
 
-      if (pathname === normalizeRoutePath(GITEE_SELFCHECK_ROUTE)) {
+      if (pathname === normalizeRoutePath(GITEE_INSTALL_ROUTE)) {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        result = method === 'POST'
+          ? await api.handleInstall({ headers: isPlainObject(req?.headers) ? req.headers : {} })
+          : fail(405, CODES.METHOD_NOT_ALLOWED, '安装只支持 POST', null, { allow: 'POST' });
+      } else if (pathname === normalizeRoutePath(GITEE_SELFCHECK_ROUTE)) {
         const method = String(req?.method ?? 'GET').toUpperCase();
         result = method === 'POST'
           ? await api.handleSelfCheck({ headers: isPlainObject(req?.headers) ? req.headers : {} })

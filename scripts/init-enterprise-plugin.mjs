@@ -141,9 +141,9 @@ export const HOST_INSTALL_TIMEOUT_MS = 600_000;
  * 名称与契约 `docs/contracts/engineering-cli-toolchain.md` 同源。
  */
 export const CLI_TOOLCHAIN = Object.freeze([
-  Object.freeze({ packageName: '@cli-tools/iam', tool: 'iam', envKey: null }),
-  Object.freeze({ packageName: '@cli-tools/dop', tool: 'dop', envKey: 'FORGE_DEVOPS_DOP_BIN' }),
-  Object.freeze({ packageName: '@cli-tools/gh', tool: 'gh', envKey: null }),
+  Object.freeze({ packageName: '@zyfp-cli/iam', tool: 'iam', envKey: null }),
+  Object.freeze({ packageName: '@zyfp-cli/dop', tool: 'dop', envKey: 'FORGE_DEVOPS_DOP_BIN' }),
+  Object.freeze({ packageName: '@zyfp-cli/gh', tool: 'gh', envKey: null }),
 ]);
 
 /** 工具链安装证据：写在 profile 目录，与插件安装回执分离，避免改动既有回执字节。 */
@@ -3830,7 +3830,7 @@ function shimNativeEntryOf(file, tool) {
   } catch {
     return null;
   }
-  const match = /node_modules[\\/](@cli-tools[\\/][^\\/"'\s]+)[\\/]/u.exec(text);
+  const match = /node_modules[\\/](@(?:cli-tools|zyfp-cli)[\\/][^\\/"'\s]+)[\\/]/u.exec(text);
   if (match === null) return null;
   const packageSegment = match[1].split(/[\\/]/u).join(sep);
   return [join(dirname(file), 'node_modules', packageSegment, 'bin', `${tool}.exe`), join(dirname(file), 'node_modules', packageSegment, 'bin', tool)]

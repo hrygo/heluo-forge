@@ -26,9 +26,9 @@
 
 | 包名 | CLI | 作用 |
 |---|---|---|
-| `@cli-tools/iam` | `iam` | 企业统一身份认证；DOP 与 Gitee 的用户认证由它统一完成 |
-| `@cli-tools/dop` | `dop` | 变更流程 |
-| `@cli-tools/gh` | `gh` | Gitee 代码托管 |
+| `@zyfp-cli/iam` | `iam` | 企业统一身份认证；DOP 与 Gitee 的用户认证由它统一完成 |
+| `@zyfp-cli/dop` | `dop` | 变更流程 |
+| `@zyfp-cli/gh` | `gh` | Gitee 代码托管 |
 
 本契约只规定**安装与定位**，并坚持**单版本、单路径**：员工机上一个 CLI 只保留一处生效入口，不为同一工具同时维护 profile 副本与 PATH 副本。三个包不是 DSH 插件模块，不写入 `@heluo/forge-engineering-bundle` 的 `dependencies`/`bundledDependencies`，也不进入 `dsh.profile.bundles`。
 
@@ -54,8 +54,8 @@
 
 ```text
 dsh plugin --profile <profile> add \
-  --allow-build=@cli-tools/dop \
-  @cli-tools/dop
+  --allow-build=@zyfp-cli/dop \
+  @zyfp-cli/dop
 ```
 
 约束：
@@ -69,13 +69,13 @@ dsh plugin --profile <profile> add \
 ### 2.3 已有 PATH 入口的复用与更新
 
 - 入口可启动：直接复用，不装 profile；
-- 入口属于 npm 全局安装的 `@cli-tools/<tool>` 且版本落后：先查 `npm view <pkg> version`，再执行 `npm install -g <pkg>@latest` 原地更新；更新失败保留原入口并告警，不制造第二份；
+- 入口属于 npm 全局安装的 `@zyfp-cli/<tool>` 且版本落后：先查 `npm view <pkg> version`，再执行 `npm install -g <pkg>@latest` 原地更新；更新失败保留原入口并告警，不制造第二份；
 - 入口不能启动（壳解析失败、缺原生程序）：不再另装，按 `degraded` 告警并请用户修复或移除该入口；
 - 上一版安装器装进 profile、本次 PATH 已能提供的副本：以 `.heluo-cli-toolchain.json` 中 `source="profile"` 为凭据，执行 `dsh plugin remove` 删除，确保只剩一处。
 
 ### 2.4 平台
 
-Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinstall` 放入包内（如 `node_modules/@cli-tools/dop/bin/dop.exe`）；npm/pnpm 在 `node_modules/.bin` 留下的 `.cmd`/`.ps1` 壳不可直接以 `shell:false` 启动，运行期必须解析到包内原生程序。
+Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinstall` 放入包内（如 `node_modules/@zyfp-cli/dop/bin/dop.exe`）；npm/pnpm 在 `node_modules/.bin` 留下的 `.cmd`/`.ps1` 壳不可直接以 `shell:false` 启动，运行期必须解析到包内原生程序。
 
 ### 2.5 核验
 
@@ -92,12 +92,12 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 {
   "schema": 1,
   "status": "installed",
-  "command": ["plugin", "--profile", "web", "add", "--allow-build=@cli-tools/dop", "@cli-tools/dop"],
+  "command": ["plugin", "--profile", "web", "add", "--allow-build=@zyfp-cli/dop", "@zyfp-cli/dop"],
   "packages": {
-    "@cli-tools/dop": {
+    "@zyfp-cli/dop": {
       "version": "1.0.4",
       "source": "path",
-      "entry": "C:\\npm-global\\node_modules\\@cli-tools\\dop\\bin\\dop.exe",
+      "entry": "C:\\npm-global\\node_modules\\@zyfp-cli\\dop\\bin\\dop.exe",
       "probe": { "ok": true, "code": 0, "output": "1.0.4" }
     }
   },

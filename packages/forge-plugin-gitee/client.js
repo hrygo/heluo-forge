@@ -23,6 +23,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'gitee';
     const CLI_ENDPOINT = '/api/forge-gitee/config';
+    const INSTALL_ENDPOINT = `${CLI_ENDPOINT}/install`;
     /** 企业账号统一托管的扩展凭据同源端点。 */
     const IAM_EXT_CREDENTIALS_ENDPOINT = '/api/forge-iam/ext-credentials';
     const IAM_EXT_CREDENTIAL_ENDPOINT = `${IAM_EXT_CREDENTIALS_ENDPOINT}/gitee`;
@@ -196,6 +197,7 @@ window.__ModuleLoader__.load({
       'field.host': '服务地址与凭据',
       'value.inherited': '沿用公共值',
       'value.detected': '已自动找到 {tool}',
+      'value.missing': '未找到 {tool}',
       'value.timeoutDefault': '{seconds} 秒（默认）',
       'value.timeout': '{seconds} 秒',
       'value.host': '由企业统一分发，无需在此修改（可在下方按需指定独立凭据）',
@@ -203,6 +205,11 @@ window.__ModuleLoader__.load({
       'card.action.auto': '改为自动',
       'card.action.edit': '修改',
       'card.action.done': '完成',
+      'card.action.install': '安装',
+      'card.action.retry': '重试',
+      'card.action.installing': '安装中…',
+      'install.progress': '正在安装 @zyfp-cli/gh…',
+      'install.failedGeneric': '安装失败，请检查企业内网源配置后重试',
       'field.cliPath.hint': '保存后生效；本页不判后缀，运行期失败会说明原因。',
       'field.cliPath.restoreHint': '保存后只删除本键的本机覆盖，其它键不动。',
       'field.cliPath.resolved': '运行时会启动 {bin}',
@@ -226,6 +233,7 @@ window.__ModuleLoader__.load({
       'save.check.spawnFailed': '无法启动 · 程序起不来（检查路径与权限）',
       'save.check.timedOut': '无法启动 · 8 秒内没有响应',
       'save.check.nonzeroExit': '无法启动 · 版本命令非零退出',
+      'save.check.notGiteeCli': '无法启动 · 当前路径是 GitHub CLI，而非 Gitee CLI',
       'save.untouched': '未改动',
       'save.saved': '已保存',
       'save.applied': '运行时已应用',
@@ -294,6 +302,7 @@ window.__ModuleLoader__.load({
       'field.host': 'Service endpoint and credentials',
       'value.inherited': 'Uses the shared value',
       'value.detected': 'Auto-detected {tool}',
+      'value.missing': '{tool} not found',
       'value.timeoutDefault': '{seconds} s (default)',
       'value.timeout': '{seconds} s',
       'value.host': 'Distributed by the enterprise (configure a custom override token below if needed)',
@@ -301,6 +310,11 @@ window.__ModuleLoader__.load({
       'card.action.auto': 'Use automatic',
       'card.action.edit': 'Change',
       'card.action.done': 'Done',
+      'card.action.install': 'Install',
+      'card.action.retry': 'Retry',
+      'card.action.installing': 'Installing…',
+      'install.progress': 'Installing @zyfp-cli/gh…',
+      'install.failedGeneric': 'Install failed, please check your internal npm registry and retry',
       'field.cliPath.hint': 'Takes effect after saving; this page does not judge the file suffix — runtime failures explain themselves.',
       'field.cliPath.restoreHint': 'Saving only removes the local override of this key.',
       'field.cliPath.resolved': 'Runs {bin} at call time',
@@ -324,6 +338,7 @@ window.__ModuleLoader__.load({
       'save.check.spawnFailed': 'Cannot start · the program failed to launch (check path and permissions)',
       'save.check.timedOut': 'Cannot start · no response within 8s',
       'save.check.nonzeroExit': 'Cannot start · the version command exited non-zero',
+      'save.check.notGiteeCli': 'Cannot start · found GitHub CLI instead of Gitee CLI',
       'save.untouched': 'No changes',
       'save.saved': 'Saved',
       'save.applied': 'Applied at runtime',
@@ -491,6 +506,8 @@ window.__ModuleLoader__.load({
       const [staged, setStaged] = React.useState({});
       const [errors, setErrors] = React.useState({});
       const [saving, setSaving] = React.useState({ state: 'idle', at: null, applied: null, selfcheck: null });
+      const [installPhase, setInstallPhase] = React.useState('idle');
+      const [installError, setInstallError] = React.useState(null);
       const [editing, setEditing] = React.useState({});
       const [notice, setNotice] = React.useState(null);
       const mounted = React.useRef(true);
@@ -526,6 +543,10 @@ window.__ModuleLoader__.load({
           setStaged((previous) => withoutKeys(previous, submittedKeys));
           setEditing((previous) => withoutKeys(previous, submittedKeys));
           setErrors((previous) => withoutKeys(previous, submittedKeys));
+        }
+        if (snapshot?.entries?.cliPath?.spawnable === true) {
+          setInstallPhase('idle');
+          setInstallError(null);
         }
         const writable = !(snapshot?.writable && snapshot.writable.ok === false);
         setReading({ mode: writable ? 'ready' : 'degraded', snapshot, reason: snapshot?.reason ?? null });
@@ -608,7 +629,10 @@ window.__ModuleLoader__.load({
           return { text: t('value.timeoutDefault', { seconds: secondsOf(entry.value) }), own: false };
         }
         if (field === 'cliPath' && entry.origin === 'default') {
-          return { text: t('value.detected', { tool: entry.tool ?? 'gh' }), own: false };
+          if (entry.spawnable === true) {
+            return { text: t('value.detected', { tool: entry.tool ?? 'gh' }), own: false };
+          }
+          return { text: t('value.missing', { tool: entry.tool ?? 'gh' }), own: false };
         }
         return { text: t('value.inherited'), own: false };
       }
@@ -629,6 +653,7 @@ window.__ModuleLoader__.load({
         }
         const reason = entry.reason;
         if (reason === null || reason === undefined || reason === '') return null;
+        if (entry.origin === 'default' && reason === 'not-found') return null;
         const keyOf = {
           'not-found': 'field.cliPath.reason.notFound',
           'wrapper-entry': 'field.cliPath.reason.wrapper',
@@ -678,6 +703,37 @@ window.__ModuleLoader__.load({
           delete next[field];
           return next;
         });
+      }
+
+      async function runInstall() {
+        if (installPhase === 'installing') return;
+        const epoch = sessionEpoch.current;
+        setInstallPhase('installing');
+        setInstallError(null);
+        try {
+          const response = await fetch(INSTALL_ENDPOINT, {
+            method: 'POST',
+            headers: REQUEST_HEADERS,
+            credentials: 'same-origin',
+            body: '{}',
+          });
+          const body = await readJson(response);
+          if (epoch !== sessionEpoch.current || !mounted.current) return;
+          if (body?.snapshot !== null && typeof body?.snapshot === 'object') {
+            applySnapshot(body.snapshot);
+          }
+          if (response.ok === true && body?.ok === true) {
+            setInstallPhase('idle');
+            setInstallError(null);
+            return;
+          }
+          setInstallPhase('failed');
+          setInstallError(typeof body?.message === 'string' && body.message !== '' ? body.message : t('install.failedGeneric'));
+        } catch {
+          if (epoch !== sessionEpoch.current || !mounted.current) return;
+          setInstallPhase('failed');
+          setInstallError(t('install.failedGeneric'));
+        }
       }
 
       async function save() {
@@ -807,7 +863,7 @@ window.__ModuleLoader__.load({
        */
       function renderFieldCard(field) {
         // 保存期间锁住编辑：否则回包会与"刚敲进去的草稿"抢同一份状态，而回包只认旧快照。
-        const locked = !writable || saving.state === 'saving';
+        const locked = !writable || saving.state === 'saving' || installPhase === 'installing';
         const local = localOf(field);
         const isEditing = editing[field] === true;
         const shown = cardValueOf(field);
@@ -848,6 +904,27 @@ window.__ModuleLoader__.load({
                 },
               },
               field === 'cliPath' ? t('card.action.manual') : t('card.action.edit'),
+            ),
+          );
+        }
+        const entry = entryOf(field);
+        const canInstallCli = field === 'cliPath' && !isEditing && entry.origin === 'default' && entry.spawnable !== true;
+        if (canInstallCli || (field === 'cliPath' && installPhase === 'installing')) {
+          actions.push(
+            h(
+              'button',
+              {
+                key: 'install',
+                type: 'button',
+                className: 'fge-btn',
+                disabled: installPhase === 'installing' || saving.state === 'saving',
+                onClick: () => void runInstall(),
+              },
+              installPhase === 'installing'
+                ? t('card.action.installing')
+                : installPhase === 'failed'
+                  ? t('card.action.retry')
+                  : t('card.action.install'),
             ),
           );
         }
@@ -895,6 +972,12 @@ window.__ModuleLoader__.load({
             field === 'cliPath' && pendingRestore && !isEditing
               ? h('span', { className: 'fge-hint' }, t('field.cliPath.restoreHint'))
               : null,
+            field === 'cliPath' && installPhase === 'installing'
+              ? h('span', { className: 'fge-hint', role: 'status', 'aria-live': 'polite' }, t('install.progress'))
+              : null,
+            field === 'cliPath' && installPhase === 'failed' && installError
+              ? h('p', { className: 'fge-hint fge-hint-error', role: 'alert' }, installError)
+              : null,
             field === 'cliPath' ? cliPathFacts() : null,
           ),
           h('div', { className: 'fge-card-actions' }, actions),
@@ -937,13 +1020,13 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'fge-footer-actions' },
-              h('button', { type: 'button', className: 'fge-btn fge-btn-md', onClick: () => load() }, t('action.refresh')),
+              h('button', { type: 'button', className: 'fge-btn fge-btn-md', disabled: installPhase === 'installing', onClick: () => load() }, t('action.refresh')),
               h(
                 'button',
                 {
                   type: 'button',
                   className: 'fge-primary',
-                  disabled: !writable || saving.state === 'saving',
+                  disabled: !writable || saving.state === 'saving' || installPhase === 'installing',
                   onClick: save,
                 },
                 saving.state === 'saving' ? t('action.saving') : t('action.save'),
@@ -1306,6 +1389,7 @@ window.__ModuleLoader__.load({
           'spawn-failed': 'save.check.spawnFailed',
           'timed-out': 'save.check.timedOut',
           'nonzero-exit': 'save.check.nonzeroExit',
+          'not-gitee-cli': 'save.check.notGiteeCli',
         }[reason] ?? 'save.check.spawnFailed';
         const version = typeof report.output === 'string' && report.output !== '' ? report.output : '—';
         check = { text: t(keyOf, { version }), error: reason !== 'ok' };

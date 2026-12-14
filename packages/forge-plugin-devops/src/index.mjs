@@ -48,6 +48,7 @@ import { PROMPT_FIELD, promptTemplateOf, validatePromptTemplate } from './prompt
 import { createSelfCheckRunner, describeSelfCheck } from './selfcheck.mjs';
 import { ConfigStandard, withNetworkZoneEndpoint } from './runtime-config.mjs';
 import { DEVOPS_CREDENTIAL_DESCRIPTOR, registerDevopsCredential } from './credential-descriptor.mjs';
+import { createCliInstaller } from './cli-install.mjs';
 
 /**
  * 本包自己的版本投影（TECHNICAL §3.5）：读自己的 `package.json`，**只**用来给页面页脚显示
@@ -238,9 +239,9 @@ function assertPolicyReadActions(policy) {
  */
 function profileCliBinOf(ctx, tool) {
   const profileContext = typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined;
-  const dir = profileContext?.profile?.dir;
+  const dir = profileContext?.dir ?? profileContext?.profile?.dir;
   if (typeof dir !== 'string' || dir === '') return null;
-  const names = process.platform === 'win32' ? [`${tool}.cmd`, `${tool}.exe`, tool] : [tool];
+  const names = process.platform === 'win32' ? [`${tool}.exe`, `${tool}.cmd`, tool] : [tool];
   for (const name of names) {
     const candidate = join(dir, 'node_modules', '.bin', name);
     try {
@@ -266,7 +267,7 @@ export function apply(ctx, rawConfig = {}) {
   const access = createCliAccess({
     config,
     configEditor: isEditorLike(configEditor) ? configEditor : null,
-    profileBin: profileCliBinOf(ctx, 'dop'),
+    profileBin: () => profileCliBinOf(ctx, 'dop'),
   });
   // 合并结果只以**显式 config** 的形式交给流程（`normalizeResolution` 的"显式优先"语义不变）：
   // 解析不到就显式给空环境，流程侧不得再自己读一次进程环境（单一真源，避免两处各合并一次）。
@@ -505,6 +506,15 @@ export function apply(ctx, rawConfig = {}) {
   // 启动自检（r18）：用户点击才跑，固定 `--version`、短超时、不经 shell。
   // 装配期、发现、`describe()` 都不会碰它——打开设置页不该产生外部执行。
   const selfCheckRunner = createSelfCheckRunner();
+  const installCli = createCliInstaller({
+    ctx,
+    onInstalled: async () => {
+      const snap = withReadiness(refreshSnapshot());
+      if (snap?.ready !== true) return { snapshot: snap, selfcheck: null };
+      const sc = await service.selfCheck();
+      return { snapshot: snap, selfcheck: sc };
+    },
+  });
   const cliApi = createCliApi({
     access,
     // 自检器的输入是**已解析**的入口与解析结论：解析阶段已判定起不来的入口不必真跑一次。
@@ -513,6 +523,7 @@ export function apply(ctx, rawConfig = {}) {
     snapshot: ({ refresh } = {}) => withReadiness(refresh === true ? refreshSnapshot() : access.snapshot()),
     // 保存走 service 端口：只有它知道"写成功后要重建读面"，也才有 `applied` 可透传（§3.4）。
     save: (options) => service.saveCliConfig(options),
+    install: installCli,
   });
   const cliRoute = toNodeRoute(cliApi);
   // 会话起始变更选择器（r19）读的是**同一条只读链路**：同一策略门禁、同一适配器、同一原因词表。

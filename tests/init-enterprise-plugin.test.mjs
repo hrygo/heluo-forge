@@ -2226,8 +2226,8 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   const calls = [];
   const exec = async (_file, args) => {
     calls.push(args);
-    if (_file.includes('@cli-tools') && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
-    if (args[0] === 'plugin' && args.includes('@cli-tools/iam')) {
+    if ((_file.includes('@cli-tools') || _file.includes('@zyfp-cli')) && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
+    if (args[0] === 'plugin' && args.includes('@zyfp-cli/iam')) {
       writeToolchain(profileDir);
       return { code: 0, stdout: '', stderr: '' };
     }
@@ -2292,8 +2292,8 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   assert.equal(first.result.engineering.status, 'installed');
   assert.equal(first.result.engineering.artifact.identity, 'confirmed');
   assert.equal(existsSync(join(profileDir, ENGINEERING_INSTALL_RECORD_FILE)), true);
-  assert.equal(calls.filter((a) => a[0] === 'plugin' && a[3] === 'add' && !a.includes('@cli-tools/iam')).length, 2);
-  assert.equal(calls.filter((a) => a[0] === 'plugin' && a.includes('@cli-tools/iam')).length, 1);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && a[3] === 'add' && !a.includes('@zyfp-cli/iam')).length, 2);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && a.includes('@zyfp-cli/iam')).length, 1);
 
   calls.length = 0;
   const second = await runInit({
@@ -2306,8 +2306,8 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   assert.equal(second.result.status, 'already-installed');
   assert.equal(second.result.engineering.status, 'already-installed');
   assert.equal(second.result.engineering.artifact.identity, 'confirmed');
-  assert.equal(calls.filter((a) => a[0] === 'plugin' && !a.includes('@cli-tools/iam')).length, 0);
-  assert.equal(calls.filter((a) => a[0] === 'plugin' && a.includes('@cli-tools/iam')).length, 1);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && !a.includes('@zyfp-cli/iam')).length, 0);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && a.includes('@zyfp-cli/iam')).length, 1);
 });
 
 const pinnedPnpm = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).packageManager.split('@')[1].split('+')[0];
@@ -2316,7 +2316,7 @@ const foundationMetadata = { contractVersion: 1, verifiedDsh: DEFAULT_HOST_VERSI
 const bundledCliEntry = 'node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs';
 
 /** 工具链包名与探测用 bin 名；与安装器 CLI_TOOLCHAIN 同源。 */
-const TOOLCHAIN_FIXTURE = [['@cli-tools/iam', 'iam'], ['@cli-tools/dop', 'dop'], ['@cli-tools/gh', 'gh']];
+const TOOLCHAIN_FIXTURE = [['@zyfp-cli/iam', 'iam'], ['@zyfp-cli/dop', 'dop'], ['@zyfp-cli/gh', 'gh']];
 
 /** 在 profile 里伪造三个企业 CLI 包（普通依赖，不进 bundle 选择）。 */
 function writeToolchain(profileDir, { version = '1.0.0' } = {}) {
@@ -2436,11 +2436,11 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
       npmCalls.push(args);
       return { code: 0, stdout: '', stderr: '' };
     }
-    if (bin.includes('@cli-tools') && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
+    if ((bin.includes('@cli-tools') || bin.includes('@zyfp-cli')) && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
     if (args[0] === '--version') return { code: 0, stdout: `${hostVersion}\n`, stderr: '' };
     if (args[0] === 'plugin') {
       if (args[3] === '--version') return { code: 0, stdout: `${pnpmVersion}\n`, stderr: '' };
-      if (args[3] === 'add' && args.includes('@cli-tools/iam')) {
+      if (args[3] === 'add' && args.includes('@zyfp-cli/iam')) {
         toolchainCalls.push(args);
         if (rejectNext.delete('toolchain')) return { code: 1, stdout: '', stderr: 'simulated toolchain refusal' };
         writeToolchain(profile.profileDir);
@@ -2500,7 +2500,7 @@ function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_
       beforeRemove(profile);
       const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
       for (const name of args.slice(4)) {
-        if (name.startsWith('@cli-tools/')) {
+        if (name.startsWith('@cli-tools/') || name.startsWith('@zyfp-cli/')) {
           rmSync(join(profile.profileDir, 'node_modules', ...name.split('/')), { recursive: true, force: true });
           delete manifest.dependencies[name];
           continue;
@@ -4210,8 +4210,8 @@ test('legacy desktop 0.1.34 first overwrite can roll back both plugins and then 
   assert.deepEqual(forgeDependencies, { [ENTRY_PACKAGE]: `file:${oldCache}`, [ENGINEERING_PACKAGE]: `file:${suiteCache}` });
   assert.deepEqual(rolledBack.optionalDependencies, SUITE_MEMBER_LINKS, '成员固定只登记在 optionalDependencies，不冒充独立插件');
   // 工具链与插件回滚解耦：插件失败不卸载已经装好的 CLI，避免把“升级失败”扩大成“工具不可用”。
-  assert.deepEqual(Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@cli-tools/'))), {
-    '@cli-tools/iam': '1.0.0', '@cli-tools/dop': '1.0.0', '@cli-tools/gh': '1.0.0',
+  assert.deepEqual(Object.fromEntries(Object.entries(rolledBack.dependencies).filter(([name]) => name.startsWith('@cli-tools/') || name.startsWith('@zyfp-cli/'))), {
+    '@zyfp-cli/iam': '1.0.0', '@zyfp-cli/dop': '1.0.0', '@zyfp-cli/gh': '1.0.0',
   });
   assert.deepEqual(rolledBack.dsh, JSON.parse(oldProfile).dsh);
   assert.deepEqual(receipts.map((path) => readFileSync(path)), oldReceipts);
@@ -4483,18 +4483,18 @@ test('toolchain: engineering install brings the three enterprise CLIs as plain d
   assert.equal(first.result.toolchain.status, 'installed');
   assert.deepEqual(fx.toolchainCalls.map((args) => args.slice(3)), [[
     'add',
-    '--allow-build=@cli-tools/iam',
-    '--allow-build=@cli-tools/dop',
-    '--allow-build=@cli-tools/gh',
-    '@cli-tools/iam',
-    '@cli-tools/dop',
-    '@cli-tools/gh',
+    '--allow-build=@zyfp-cli/iam',
+    '--allow-build=@zyfp-cli/dop',
+    '--allow-build=@zyfp-cli/gh',
+    '@zyfp-cli/iam',
+    '@zyfp-cli/dop',
+    '@zyfp-cli/gh',
   ]]);
   const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
   assert.equal(record.schema, 1);
   assert.equal(record.status, 'installed');
-  assert.equal(record.packages['@cli-tools/iam'].version, '1.0.0');
-  assert.deepEqual(record.packages['@cli-tools/gh'].probe, { ok: true, code: 0, output: '1.0.0' });
+  assert.equal(record.packages['@zyfp-cli/iam'].version, '1.0.0');
+  assert.deepEqual(record.packages['@zyfp-cli/gh'].probe, { ok: true, code: 0, output: '1.0.0' });
   assert.equal(first.result.engineering.status, 'installed');
 
   const second = await fx.run(release, '--engineering', suite.dir);
@@ -4538,8 +4538,8 @@ test('toolchain: dry-run reports the command without touching the profile', asyn
   assert.equal(dry.result.toolchain.status, 'dry-run');
   assert.deepEqual(dry.result.toolchain.command, [
     'plugin', '--profile', 'web', 'add',
-    '--allow-build=@cli-tools/iam', '--allow-build=@cli-tools/dop', '--allow-build=@cli-tools/gh',
-    '@cli-tools/iam', '@cli-tools/dop', '@cli-tools/gh',
+    '--allow-build=@zyfp-cli/iam', '--allow-build=@zyfp-cli/dop', '--allow-build=@zyfp-cli/gh',
+    '@zyfp-cli/iam', '@zyfp-cli/dop', '@zyfp-cli/gh',
   ]);
   assert.deepEqual(fx.toolchainCalls, []);
 });
@@ -4596,7 +4596,7 @@ test('toolchain: PATH 后来出现时移除安装器装过的 profile 副本', a
   const second = await fx.run(release, '--engineering', suite.dir);
   assert.equal(second.code, 0, JSON.stringify(second.result));
   assert.equal(fx.toolchainCalls.filter((args) => args[3] === 'add').length, 1, 'PATH 命中后不再安装');
-  assert.ok(fx.packageCalls.some((args) => args[3] === 'remove' && args.includes('@cli-tools/dop')), '应移除 profile 副本');
+  assert.ok(fx.packageCalls.some((args) => args[3] === 'remove' && args.includes('@zyfp-cli/dop')), '应移除 profile 副本');
   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   for (const [name] of TOOLCHAIN_FIXTURE) assert.equal(manifest.dependencies[name], undefined);
   const record = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-cli-toolchain.json'), 'utf8'));
@@ -4609,15 +4609,15 @@ test('toolchain: PATH 上的 npm 全局安装落后时原地更新，不另装 p
   const suite = writeFoundationSuite(fx, join(fx.root, 'update-suite'));
   fx.dump(suiteFoundationDump('0.2.0'));
   fx.env.PATH = writePathToolchain(fx.root);
-  fx.npmLatest['@cli-tools/dop'] = '2.0.0';
+  fx.npmLatest['@zyfp-cli/dop'] = '2.0.0';
 
   const outcome = await fx.run(release, '--engineering', suite.dir);
   assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
   assert.deepEqual(fx.toolchainCalls, []);
-  assert.ok(fx.npmCalls.some((args) => args[0] === 'install' && args[1] === '-g' && args[2] === '@cli-tools/dop@latest'), '应原地更新 npm 全局安装');
+  assert.ok(fx.npmCalls.some((args) => args[0] === 'install' && args[1] === '-g' && args[2] === '@zyfp-cli/dop@latest'), '应原地更新 npm 全局安装');
   assert.equal(outcome.result.toolchain.status, 'installed');
   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
-  assert.equal(manifest.dependencies['@cli-tools/dop'], undefined, '不得在 profile 再装一份');
+  assert.equal(manifest.dependencies['@zyfp-cli/dop'], undefined, '不得在 profile 再装一份');
 });
 
 test('foundation lock reclaims stale crashed owner but preserves unconfirmed recovery lock', async (t) => {

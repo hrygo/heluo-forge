@@ -48,7 +48,8 @@ import { join } from 'node:path';
 import { ENTRY_FS, GITEE_CONFIG_KEYS, GITEE_ENTRY_ID, GITEE_ORIGINS, GITEE_PAGE_HINT, GITEE_REBUILD_REASON, createGiteeAccess } from './config-access.mjs';
 import { runtimeBinOf } from './cli-entry.mjs';
 import { GITEE_API_PREFIX, GITEE_CONFIG_ROUTE, createGiteeApi, toNodeRoute } from './http.mjs';
-import { createSelfCheck } from './selfcheck.mjs';
+import { SELFCHECK_REASONS, createSelfCheck } from './selfcheck.mjs';
+import { createCliInstaller } from './cli-install.mjs';
 import { createGiteeAdapter } from './gitee-adapter.mjs';
 import { createGiteeRunner, detectPersistentToken } from './gitee-cli.mjs';
 import {
@@ -245,15 +246,15 @@ function runtimeConfigOf(snapshot) {
  * 变量：解构出来的引用会永远指向装配那一刻的旧配置，AC-9 的"保存后立刻生效"就是这样失效的。
  */
 /**
- * profile 工具链里的 `gh` 入口：安装器把 `@cli-tools/gh` 装进 profile 的普通依赖，
+ * profile 工具链里的 `gh` 入口：安装器把 `@zyfp-cli/gh` 装进 profile 的普通依赖，
  * pnpm 在 `node_modules/.bin` 留壳/链接，交给 `resolveCliEntry` 的 shim 解析拿原生程序。
  * 显式 `cliPath`（页面/覆盖层）优先；这里只在没有显式值时作为默认值的候选。
  */
 function profileGiteeBin(ctx) {
   const profileContext = typeof ctx?.get === 'function' ? ctx.get('profileContext') : undefined;
-  const dir = profileContext?.profile?.dir;
+  const dir = profileContext?.dir ?? profileContext?.profile?.dir;
   if (typeof dir !== 'string' || dir === '') return null;
-  const names = process.platform === 'win32' ? ['gh.cmd', 'gh.exe', 'gh'] : ['gh'];
+  const names = process.platform === 'win32' ? ['gh.exe', 'gh.cmd', 'gh'] : ['gh'];
   for (const name of names) {
     const candidate = join(dir, 'node_modules', '.bin', name);
     try {
@@ -274,7 +275,7 @@ function hasExplicitCliPath(snapshot, config) {
   return config !== null && typeof config === 'object' && typeof config.cliPath === 'string' && config.cliPath.trim() !== '';
 }
 
-function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = null }) {
+function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = null, rejectedPathBins = null }) {
   const resolveChildEnv = ctx === null
     ? null
     : async () => {
@@ -314,30 +315,38 @@ function buildFaces({ policy, resolved, ctx = null, access = null, profileBin = 
   // PATH 上没有可用 `gh` 时才兜底。这样用户自己更新 PATH 里的 CLI 后，Forge 不会继续
   // 指着 profile 里的旧副本。
   let cliPath = resolved.cliPath;
-  if (profileBin !== null) {
-    const pathFacts = runtimeBinOf({
-      cliPath: resolved.cliPath,
-      platform: process.platform,
-      env: process.env,
-      fs: ENTRY_FS,
-      tool: 'gh',
-    });
-    if (pathFacts.entry?.ok !== true) cliPath = profileBin;
-  }
-  const entryFacts = runtimeBinOf({
-    cliPath,
+  const pathFacts = runtimeBinOf({
+    cliPath: resolved.cliPath,
     platform: process.platform,
     env: process.env,
     fs: ENTRY_FS,
     tool: 'gh',
   });
-  const cliBin = entryFacts.bin;
+  const pathRejected = pathFacts.entry?.ok === true && rejectedPathBins !== null && rejectedPathBins.has(pathFacts.entry.bin);
+  const pathUsable = pathFacts.entry?.ok === true && !pathRejected;
+  if (profileBin !== null && !pathUsable) {
+    cliPath = profileBin;
+  }
+  const entryFacts = cliPath === resolved.cliPath
+    ? pathFacts
+    : runtimeBinOf({
+        cliPath,
+        platform: process.platform,
+        env: process.env,
+        fs: ENTRY_FS,
+        tool: 'gh',
+      });
+  const finalRejected = entryFacts.entry?.ok === true && rejectedPathBins !== null && rejectedPathBins.has(entryFacts.entry.bin);
+  const adoptedEntry = finalRejected
+    ? Object.freeze({ ok: false, reason: 'not-found', form: null })
+    : entryFacts.entry;
+  const cliBin = finalRejected ? resolved.cliPath : entryFacts.bin;
   // 页面与调用共用同一份入口事实（r18 评审 R4）：装配期解析出来的这条就是快照里显示的那条，
   // 直到显式刷新/重建再重新解析。否则两次重建之间安装面变化时，页面会指着另一个程序。
   if (access !== null && typeof access.adoptEntryFacts === 'function') {
     // 快照按“用户配的值”缓存入口事实（`path` 仍是配置值，`bin` 才是运行期程序）；
     // profile 兜底时 `cliPath` 与配置值不同，必须用 `resolved.cliPath` 作键才能命中。
-    access.adoptEntryFacts(resolved.cliPath, entryFacts.entry);
+    access.adoptEntryFacts(resolved.cliPath, adoptedEntry);
   }
   const adapter = createGiteeAdapter({
     runner,
@@ -536,12 +545,16 @@ export function apply(ctx, rawConfig = {}) {
   // 生效层非法时这里就抛出 `GITEE_CONFIG_INVALID`：装上了却用默认值跑，是更坏的失败。
   const initialSnapshot = access.snapshot();
   const initialConfig = runtimeConfigOf(initialSnapshot) ?? config;
+  const rejectedPathBins = new Set();
+  const verifiedPathBins = new Set();
+
   let faces = buildFaces({
     policy,
     resolved: initialConfig === config ? resolved : resolveGiteeConfig({ config: initialConfig, env: process.env }),
     ctx,
     access,
     profileBin: hasExplicitCliPath(initialSnapshot, initialConfig) ? null : profileGiteeBin(ctx),
+    rejectedPathBins,
   });
 
   /** 重建读面：`refresh` 让 access 重读磁盘并重新合并，再重建 runner / 两个适配器 / 门禁。 */
@@ -553,6 +566,7 @@ export function apply(ctx, rawConfig = {}) {
     faces = buildFaces({
       policy, resolved: next, ctx, access,
       profileBin: hasExplicitCliPath(refreshed, merged) ? null : profileGiteeBin(ctx),
+      rejectedPathBins,
     });
     return previous;
   }
@@ -688,8 +702,47 @@ export function apply(ctx, rawConfig = {}) {
       return createSelfCheck({ run: (invocation) => face.runner.run(invocation), now: () => Date.now() }).check(entry);
     },
   });
+  const verifyCliSnapshot = async ({ refresh = false } = {}) => {
+    if (refresh === true) {
+      verifiedPathBins.clear();
+      rejectedPathBins.clear();
+    }
+    let snap = refreshSnapshot({ refresh });
+    const entry = snap?.entries?.cliPath;
+    if (entry?.origin === 'default' && entry?.spawnable === true && typeof entry.bin === 'string' && entry.bin !== '') {
+      const marker = /node_modules[\\/]@(?:zyfp-cli|cli-tools)[\\/]gh(?:[\\/]|$)/iu;
+      if (!marker.test(entry.bin) && !verifiedPathBins.has(entry.bin)) {
+        const sc = await selfcheck.check({ bin: entry.bin, form: entry.form, spawnable: true });
+        const output = typeof sc.output === 'string' ? sc.output.trim() : '';
+        const notGitee = sc.reason === SELFCHECK_REASONS.NOT_GITEE_CLI
+          || (sc.ok === true && output !== '' && !/gitee-cli/iu.test(output));
+        if (notGitee) {
+          rejectedPathBins.add(entry.bin);
+          rebuildFaces();
+          snap = access.snapshot();
+        } else if (sc.ok === true) {
+          verifiedPathBins.add(entry.bin);
+        }
+      }
+    }
+    return snap;
+  };
+  const installCli = createCliInstaller({
+    ctx,
+    onInstalled: async () => {
+      const snap = await verifyCliSnapshot({ refresh: true });
+      const entry = snap?.entries?.cliPath ?? null;
+      const sc = await selfcheck.check({
+        bin: typeof entry?.bin === 'string' ? entry.bin : null,
+        form: typeof entry?.form === 'string' ? entry.form : null,
+        spawnable: entry?.spawnable === true ? true : entry?.spawnable === false ? false : undefined,
+      });
+      return { snapshot: snap, selfcheck: sc };
+    },
+  });
   const giteeApi = createGiteeApi({
     selfcheck,
+    install: installCli,
     // 端点走 service 的保存端口，而不是 `access.save`：只有 service 知道"写成功后要重建读面"，
     // 也才有 `applied` 可透传（AC-8：保存 / 应用 / 检查是三个独立结论）。
     access: {
@@ -698,7 +751,7 @@ export function apply(ctx, rawConfig = {}) {
       describe: () => access.describe(),
       save: (options) => service.saveGiteeConfig(options),
     },
-    snapshot: (request) => refreshSnapshot({ refresh: request?.refresh === true }),
+    snapshot: (request) => verifyCliSnapshot({ refresh: request?.refresh === true }),
   });
   const giteeRoute = toNodeRoute(giteeApi);
   let disposeRoute = null;

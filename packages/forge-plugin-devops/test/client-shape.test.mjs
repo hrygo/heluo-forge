@@ -397,7 +397,7 @@ test('端点：GET+POST /api/forge-devops/cli，刷新参只在 GET 上', () => 
     // r18：启动自检是 `/cli/selfcheck`（`SELFCHECK_ENDPOINT = `${CLI_ENDPOINT}/selfcheck``），
     // 它同样派生自同一个端点常量；页面不得为它另写一份路径字面量。
     assert.ok(
-      /CLI_ENDPOINT/u.test(url) || url === 'SELFCHECK_ENDPOINT' || url === 'CHANGES_ENDPOINT' || url === 'url',
+      /CLI_ENDPOINT/u.test(url) || url === 'SELFCHECK_ENDPOINT' || url === 'INSTALL_ENDPOINT' || url === 'CHANGES_ENDPOINT' || url === 'url',
       `所有请求都必须基于端点常量，实际：${url}`,
     );
     assert.ok(!url.includes('http://') && !url.includes('https://'), '只允许同源相对路径，不得外连');

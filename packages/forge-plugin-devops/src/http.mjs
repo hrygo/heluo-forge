@@ -38,6 +38,11 @@ export const CLI_REQUEST_HEADER = 'x-forge-devops-request';
  */
 export const CLI_SELFCHECK_PATH = `${CLI_ROUTE_PATH}/selfcheck`;
 
+/**
+ * 安装端点：`POST` 一次 = 沿用现有企业 CLI 安装流程安装 `@zyfp-cli/dop` 并刷新快照。
+ */
+export const CLI_INSTALL_PATH = `${CLI_ROUTE_PATH}/install`;
+
 /** 请求体形状：只认这两个顶层键，多一个就 400（不猜"也许他想写 revision"）。 */
 const BODY_KEYS = Object.freeze(['revision', 'fields']);
 
@@ -200,7 +205,7 @@ export function parseBody(rawBody) {
  * @returns {{handleGet: (request?: object) => object, handlePost: (request?: object) => Promise<object>}}
  */
 export function createCliApi(options = {}) {
-  const { access = null, snapshot = null, save = null, selfCheck = null, now = Date.now } = options ?? {};
+  const { access = null, snapshot = null, save = null, selfCheck = null, install = null, now = Date.now } = options ?? {};
   const clock = typeof now === 'function' ? now : Date.now;
   const source = typeof snapshot === 'function' ? snapshot : null;
   const canRead = source !== null || (isPlainObject(access) && typeof access.snapshot === 'function');
@@ -208,6 +213,7 @@ export function createCliApi(options = {}) {
   const canSave = saver !== null;
   const readSnapshot = source !== null ? source : (request) => access.snapshot(request);
   const checker = typeof selfCheck === 'function' ? selfCheck : null;
+  const installer = typeof install === 'function' ? install : null;
 
   function stamp() {
     const value = clock();
@@ -325,7 +331,36 @@ export function createCliApi(options = {}) {
     return ok({ ok: true, selfcheck: report }, stamp());
   }
 
-  return Object.freeze({ handleGet, handlePost, handleSelfCheck });
+  async function handleInstall(request = {}) {
+    if (installer === null) {
+      return fail(503, CLI_REASONS.UNAVAILABLE, '安装入口尚未装配');
+    }
+    const token = headerValue(request?.headers, CLI_REQUEST_HEADER);
+    if (token !== '1' && token !== 'true') {
+      return fail(400, CODES.BAD_REQUEST, `缺少同源请求头 ${CLI_REQUEST_HEADER}: 1`);
+    }
+    let outcome;
+    try {
+      outcome = await installer();
+    } catch {
+      return fail(500, CODES.SNAPSHOT_FAILED, '安装执行失败，请重试');
+    }
+    if (isPlainObject(outcome) && outcome.ok === true) {
+      return ok(outcome, stamp());
+    }
+    return ok(
+      {
+        ok: false,
+        code: typeof outcome?.code === 'string' ? outcome.code : 'CLI_INSTALL_FAILED',
+        message: typeof outcome?.message === 'string' && outcome.message !== '' ? outcome.message : '安装失败，请重试',
+        ...(isPlainObject(outcome?.snapshot) ? { snapshot: outcome.snapshot } : {}),
+        ...(isPlainObject(outcome?.selfcheck) ? { selfcheck: outcome.selfcheck } : {}),
+      },
+      stamp(),
+    );
+  }
+
+  return Object.freeze({ handleGet, handlePost, handleSelfCheck, handleInstall });
 }
 
 /** 收集 Node 请求体（有上限）。返回 `{ text, tooLarge }`；非流对象退化为空体。 */
@@ -393,13 +428,24 @@ export function toNodeRoute(api, options = {}) {
   const trimmed = normalizeRoutePath(routePath);
   // 前缀注册时两条路径都会进来：`/cli`（读/保存）与 `/cli/selfcheck`（启动自检）。
   const selfCheckPath = normalizeRoutePath(`${trimmed}/selfcheck`);
+  const installPath = normalizeRoutePath(`${trimmed}/install`);
 
   return async function handleForgeDevopsCliRequest(req, res) {
     let result;
     try {
       const { pathname, params } = splitRequestUrl(req?.url);
 
-      if (pathname === selfCheckPath) {
+      if (pathname === installPath) {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        if (method === 'POST') {
+          const body = await readRequestBody(req);
+          result = body.tooLarge
+            ? fail(400, CODES.BAD_REQUEST, '请求体过大')
+            : await api.handleInstall({ headers: isPlainObject(req?.headers) ? req.headers : {}, rawBody: body.text });
+        } else {
+          result = fail(405, CODES.METHOD_NOT_ALLOWED, '安装只支持 POST', null, { allow: 'POST' });
+        }
+      } else if (pathname === selfCheckPath) {
         const method = String(req?.method ?? 'GET').toUpperCase();
         if (method === 'POST') {
           const body = await readRequestBody(req);
