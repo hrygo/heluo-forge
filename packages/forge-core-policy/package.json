@@ -18,6 +18,7 @@
     "./classify": "./src/classify.mjs",
     "./config": "./src/config.mjs",
     "./confirm": "./src/confirm.mjs",
+    "./connection-admission": "./src/connection-admission.mjs",
     "./content-rules": "./src/content-rules.mjs",
     "./delegation": "./src/delegation.mjs",
     "./gate": "./src/gate.mjs",

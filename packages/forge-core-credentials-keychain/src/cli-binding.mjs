@@ -481,9 +481,11 @@ export function cliSessionForProfile(profile) {
  * Parse the launcher's `--patch` overlays.
  * 当前基线的 `profileContext` 只发布 `overlayPaths`（路径），不再是已解析的行；
  * 覆盖层内容仍要用于桌面就绪效果与已挂载补丁的比对，因此在这里按宿主自己的加载器解析。
+ * 宿主实际加载的是启动时快照，所以每份 overlay 在解析前后都必须通过 `input(path, bootTime)`：
+ * 启动后被改写的文件（mtime/ctime 不早于 bootTime）或其字节在读取中变化，都按不可读拒绝。
  * @returns parsed rows, or `null` when the paths cannot be trusted or read.
  */
-function overlayRows(profile, resolution) {
+function overlayRows(profile, resolution, bootTime) {
   const paths = profile.overlayPaths;
   if (paths === undefined) return [];
   if (!Array.isArray(paths) || !paths.every((path) => typeof path === 'string' && isAbsolute(path))) return null;
@@ -491,7 +493,13 @@ function overlayRows(profile, resolution) {
   const host = hostResolution(profile, resolution);
   if (host === null) return null;
   try {
-    return paths.flatMap((file) => host.boot.loadOverlayPatches('dsh', file));
+    return paths.flatMap((file) => {
+      const before = input(file, bootTime);
+      if (before === null) throw new Error('CLI binding overlay is missing');
+      const rows = host.boot.loadOverlayPatches('dsh', file);
+      if (!input(file, bootTime)?.equals(before)) throw new Error('CLI binding overlay changed during Host startup');
+      return rows;
+    });
   } catch {
     return null;
   }
@@ -504,7 +512,7 @@ export function prepareCliBinding(profile, {
 } = {}) {
   const session = cliSessionForProfile(profile);
   if (session === null) return null;
-  const overlays = overlayRows(profile, resolution);
+  const overlays = overlayRows(profile, resolution, bootTime);
   if (overlays === null) {
     onUnavailable?.('overlay-unreadable');
     return null;

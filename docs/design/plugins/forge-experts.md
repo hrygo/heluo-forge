@@ -51,7 +51,7 @@
 | Delegra | 部署于云端的企业专家管理与执行服务（Paperclip 运行时），持有专家目录、授权事实、接单状态与任务生命周期 |
 | Forge Policy / HITL | 本机外发策略门禁（`forgePolicy.decideEgress`）与本机人工确认（Human-in-the-Loop），触发需求基线 C1–C4 数据出境规则时须先取得一次性 `confirmationToken` |
 | `storageDomain` | DSH 宿主提供的版本化本地存储服务（JSON 原子替换后端），本插件通过 `defineDomain` 声明 `forge_experts` v1 域保存个人启停偏好 |
-| `managementEnabled` / `dispatchEnabled` | 插件 Host 配置开关，默认值均为 `false`。前者控制目录与偏好路由开放；后者依赖前者及 `agentHooks.registerPreStep` 就绪，控制真实委派提交开放 |
+| `managementEnabled` / `dispatchEnabled` | 插件 Host 配置开关，默认值均为 `false`。前者控制目录与偏好路由开放；后者依赖前者及宿主提供的前置轮次守卫接缝就绪，控制真实委派提交开放（当前发行宿主均无该接缝，保持 fail-closed 关闭） |
 | P1–P9 守卫 | [DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md) 定义的插件结构约束：P1 单产物 `client.js`、P2 Host 纯装配与业务轴零交叉导入、P5 单一错误码解包入口（`.body?.error?.code` 仅 1 处）、P6 显式状态机、P7 Host 为单一真源、P8 同源与 CSRF 校验、P9 变异证明 |
 | `#243`–`#247` | 跟踪议题：`#243` 云端专家实施总览与范围裁决；`#244` Delegra 员工身份与目录授权契约；`#245` DSH 原生提交绑定与草稿恢复接缝；`#246` 本插件目录与选角交付；`#247` 主助手委派与异步结果对账 |
 
@@ -109,6 +109,7 @@ Delegra 持有专家目录、权限、接单状态、共享实例托管与任务
 4. **`@` 候选下线与 `#245` 提交拦截接缝（关键工程约束）**：经核查现有 `packages/forge-plugin-experts/client.js`（第 2421、2548 行），当前原生 `prepareSubmit` 回调仅暴露于 `inputTriggers.registerSource` 的 `sourceSpec.prepareSubmit`。因此下线 `@` 专家候选采用**双轨接缝策略**：
    - **目标路径（Track A）**：在 `#245` 取证确认目标 DSH 发行物暴露独立于 `inputTriggers` 的原生提交拦截 API 后，完全移除 `inputTriggers.registerSource` 调用，由 `ComposerSubmitBridge` 直接绑定该独立接口。
    - **过渡路径（Track B，若 `dsh-v0.2.1-rc.3` 暂不提供独立提交拦截 API）**：保留无候选提交适配器，仅挂载 `prepareSubmit` 钩子而不向 `@` 补全菜单返回任何候选组（`query` 恒返回空数组且不注册可见标签），确保输入框 `@` 对文件/会话引用零干扰，同时不断开 `#245` 发送拦截链；待宿主开放独立提交接口后立即切换至 Track A。
+   - **当前宿主实测（2026-12-15）**：DSH `0.2.1-rc.3`、`0.2.2-rc.5`、`0.3.0-rc.1`、`0.3.0-rc.2` 的发布源码均没有 `agentHooks` / `registerPreStep`，也没有 `inputTriggers` 的 `prepareSubmit` / `onDraftRecovery`；Track B 接线在这些版本上不成立。宿主只提供 `agent/pre-step` 与 `tools/pre-execute` 事件，尚不存在经证实的独立提交拦截接口。`dispatchEnabled: true` 的装配会按 fail-closed 停用新派发并告警，目录、设置与既有任务可访问；事件模型适配完成前不得宣称新派发可用。
 
 | 接入面 | 核验依据 | 目标发行物验收 |
 | --- | --- | --- |
@@ -147,7 +148,7 @@ flowchart LR
 | `src/mentions.mjs` | 业务轴 | 原 `@` 候选投影模块；V1.1.0 保留文件名以维持 P2 轴边界，语义复用为**会话可选专家计算服务**（服务 `/session-candidates` 与 `/mentions` 兼容别名） |
 | `src/selection.mjs` | 业务轴 | 管理单次 `selectionToken` 签发、服务端载荷摘要绑定（`payloadDigest`）与 TTL 过期清理 |
 | `src/dispatch.mjs` | 业务轴 | 执行 `POST /tasks`、追问、取消、对账、待对账索引持久化与**逐轮 `evaluatePolicy` / HITL 门禁** |
-| `src/prestep.mjs` | 业务轴 | 注册于 `agentHooks.registerPreStep`，执行每轮单次委派守卫、轮次结算与 `draftRecoveryId` 缓冲 |
+| `src/prestep.mjs` | 业务轴 | 每轮单次委派守卫、轮次结算与 `draftRecoveryId` 缓冲；尚未接入宿主 `agent/pre-step` 事件，装配时 fail-closed 停用新派发 |
 | `src/tool.mjs` | 业务轴 | 面向主助手注册受限专家工具定义（委派禁用时仅暴露回查/对账/取消工具） |
 | `src/delegra-client.mjs` | 业务轴 | 封装 Delegra HTTP 客户端与 IAM audience 凭据交换 |
 | `src/routes.mjs` | 业务轴 | 同源路由、连接鉴权、CSRF 头校验、SSE 广播；V1.1.0 新增 `GET /session-candidates` 与 `GET /catalog?domain=` |
@@ -253,7 +254,7 @@ flowchart LR
 
 | 风险类别 | 具体风险与边界限制 | 缓解与兜底措施 |
 | --- | --- | --- |
-| 宿主接缝风险（`#245`） | `dsh-v0.2.1-rc.3` 若未暴露独立于 `inputTriggers` 的 `prepareSubmit` 接口，直接删除 `inputTriggers.registerSource` 会切断发送拦截 | 执行 §3.1 双轨策略：未获证 Track A 前使用 Track B 无候选提交适配器，并由 `structure.test.mjs` 断言 `@` 候选返回为空 |
+| 宿主接缝风险（`#245`） | DSH `0.2.1-rc.3` 至 `0.3.0-rc.2` 未暴露 `agentHooks.registerPreStep` 或 `inputTriggers.prepareSubmit`，现有接线在该等宿主上不成立 | 装配检测不到守卫即 fail-closed 停用新派发并告警，目录与既有任务保持可访问；`agent/pre-step` + `tools/pre-execute` 事件模型适配是后续工作 |
 | 安全与合规风险（C1–C4） | 绑定会话第 2 轮追问新增敏感文件或重放旧 `selectionToken` 可能导致绕过 HITL | 每轮追问（`POST /followups`）强制重跑 `decideEgress`；`selectionToken` 与 `confirmationToken` 服务端强绑定 `payloadDigest` 且 TTL `<= 60s` 单次消耗 |
 | 网络与 SSE 稳定性风险 | 企业 VPN 切换、休眠或代理 60s 超时引发 SSE 瞬断，若直接置 `SELECTION_STALE` 会阻断正常发送 | 将指数退避 + 抖动重连留在 `EventStreamHub` 传输层；仅服务端权威失效事件或 `POST /selections` 拒绝才触发 `SELECTION_STALE` |
 | 上游契约不确定性（`#244`） | Delegra 若暂不提供 `domain` 或 `samplePrompts` 字段，可能阻塞目录 UI | 将两者定义为可选展示字段，缺失时自动隐藏对应 UI 区块，不作为 V1.1.0 交付前置阻塞 |

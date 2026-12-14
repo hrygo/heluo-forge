@@ -231,10 +231,16 @@ export const CODE_LITERAL_EXCEPTIONS = Object.freeze({
     versions: ['0.3.2', '0.3.3'],
     reason: 'Teamflow 宿主历史版本说明，不是 DSH 基线。',
   },
-  'pnpm-workspace.yaml': {
-    versions: ['0.3.0-rc.2'],
-    reason: 'pnpm 11 的 minimumReleaseAgeExclude 必须写字面版本，用于放行同批 0.3.0 子包在最小发布龄内解析；随基线更新。',
-  },
+});
+
+/**
+ * 必须写字面版本、但只能等于 `.dsh-version` 当前基线的代码位置。
+ * 与 CODE_LITERAL_EXCEPTIONS 不同，这里不登记固定版本：等于基线才放行，漂移即
+ * code-forbidden，因此升级基线时必须同步这份声明（pnpm 11 的
+ * minimumReleaseAgeExclude 只能写具体版本号，不能写范围）。
+ */
+export const BASELINE_LITERAL_FILES = Object.freeze({
+  'pnpm-workspace.yaml': 'pnpm 11 的 minimumReleaseAgeExclude 必须写字面版本，用于放行同批 DSH 子包在最小发布龄内解析；只放行等于 .dsh-version 的版本。',
 });
 /** 发行默认宿主字面量的放行说明：等于基线才放行，漂移即 code-forbidden。 */
 const RELEASE_DEFAULT_REASON = '交付包默认宿主版本：由 checkReleaseDefaults 断言必须等于基线';
@@ -451,7 +457,10 @@ export function listCodeOccurrences(root = process.cwd(), baseline = readDshVers
         // 发行默认宿主的字面量只认基线本身：等于基线放行，漂移则落到 code-forbidden 被 check 拦下。
         const releaseDefault =
           match[0] === baseline && RELEASE_DEFAULT_HOSTS.some((spot) => spot.file === rel);
-        const exceptionReason = literalAllowed ? literalNote.reason : releaseDefault ? RELEASE_DEFAULT_REASON : null;
+        const baselineLiteral = match[0] === baseline && Object.hasOwn(BASELINE_LITERAL_FILES, rel);
+        const exceptionReason = literalAllowed ? literalNote.reason
+          : releaseDefault ? RELEASE_DEFAULT_REASON
+            : baselineLiteral ? BASELINE_LITERAL_FILES[rel] : null;
         if (exceptionReason !== null) kind = 'code-exception';
         else if (lockfileLine) {
           if (match[0] !== baseline && !lockfileDshKey) continue;

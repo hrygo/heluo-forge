@@ -1442,3 +1442,20 @@ test('callback and bridge admit the same loopback peers with the bridge capabili
   const res = await call(handler, 'POST', '/api/forge-iam/bridge/token', {}, undefined, '127.8.9.10');
   assert.equal(res.statusCode, 401, 'a loopback caller still needs the capability');
 });
+
+test('a malformed 0.3.0 Connection peer fails closed before any IAM operation', async () => {
+  let operations = 0;
+  for (const peer of [null, undefined, false, 0, '', 'synthetic', [], true]) {
+    for (const getConnection of [
+      () => ({ admit: () => ({ peer }) }),
+      () => ({ authentication: { authenticate: () => ({ peer }) } }),
+      () => ({ connection: { admit: () => ({ peer }) } }),
+    ]) {
+      const handler = routes(service({ getView: () => { operations += 1; return view; } }), { getConnection });
+      const res = await call(handler, 'GET', '/api/forge-iam/view', { host: '127.0.0.1:4567' });
+      assert.equal(res.statusCode, 503, `peer ${String(peer)}`);
+      assert.equal(res.json().error.code, 'IAM_CONNECTION_UNAVAILABLE');
+    }
+  }
+  assert.equal(operations, 0);
+});

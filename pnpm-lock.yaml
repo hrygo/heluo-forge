@@ -28,6 +28,9 @@ importers:
       '@heluo/forge-core-credentials-keychain':
         specifier: workspace:*
         version: link:../forge-core-credentials-keychain
+      '@heluo/forge-core-policy':
+        specifier: workspace:*
+        version: link:../forge-core-policy
 
   packages/forge-core-policy: {}
 

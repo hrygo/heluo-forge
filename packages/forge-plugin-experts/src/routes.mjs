@@ -2,6 +2,7 @@
  * Same-origin HTTP routes and SSE invalidation stream for @heluo/forge-plugin-experts (P2 / P5 / P8).
  */
 import { randomUUID } from 'node:crypto';
+import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 import { ExpertsError, serializeError } from './errors.mjs';
 
 export const API_PREFIX = '/api/forge-experts';
@@ -86,71 +87,6 @@ function decodePathSegment(rawSegment, label) {
     throw new ExpertsError('EXPERT_REQUEST_INVALID', `Invalid ${label}`);
   }
   return decoded;
-}
-
-function connectionRejection(req, getConnection) {
-  let host;
-  try {
-    host = typeof getConnection === 'function' ? getConnection() : undefined;
-  } catch {
-    host = undefined;
-  }
-  if (!host || typeof host !== 'object') return 503;
-  try {
-    const headers = req?.headers ?? {};
-    // 新版宿主：connection.admit 同时应用 Host/Origin 来源策略与凭据校验，
-    // 回答 { peer } 或 { rejection }；仅做凭据校验的 authentication 子服务
-    // 不含来源策略，只作回退。
-    let admit = typeof host.admit === 'function' ? host.admit : undefined;
-    if (!admit) {
-      let connection;
-      try {
-        connection = host.connection;
-      } catch {
-        connection = undefined;
-      }
-      try {
-        admit = connection && typeof connection.admit === 'function' ? (request) => connection.admit(request) : undefined;
-      } catch {
-        admit = undefined;
-      }
-    }
-    if (admit) {
-      const admission = admit({ headers, method: req?.method, url: req?.url });
-      if (admission && typeof admission.then === 'function') {
-        Promise.resolve(admission).catch(() => {});
-        return 503;
-      }
-      if (!admission || typeof admission !== 'object') return 503;
-      if ('peer' in admission) return undefined;
-      return admission.rejection === 401 || admission.rejection === 403 ? admission.rejection : 503;
-    }
-    // 旧版宿主：Connection 直接给出拒绝状态，undefined 即放行。
-    let legacy;
-    try {
-      legacy = typeof host.requestRejection === 'function' ? host : undefined;
-    } catch {
-      // 新版宿主 的严格注入代理拒绝读取未声明的 requestRejection。
-      legacy = undefined;
-    }
-    if (legacy) {
-      const result = legacy.requestRejection({ headers });
-      return result === undefined || result === 401 || result === 403 ? result : 503;
-    }
-    // 新版宿主：connection.authentication 凭据校验器回答 { peer } 或 { rejection }。
-    const authentication = host.authentication ?? host['connection.authentication'];
-    if (!authentication || typeof authentication.authenticate !== 'function') return 503;
-    const admission = authentication.authenticate({ headers, method: req?.method, url: req?.url });
-    if (admission && typeof admission.then === 'function') {
-      Promise.resolve(admission).catch(() => {});
-      return 503;
-    }
-    if (!admission || typeof admission !== 'object') return 503;
-    if ('peer' in admission) return undefined;
-    return admission.rejection === 401 || admission.rejection === 403 ? admission.rejection : 503;
-  } catch {
-    return 503;
-  }
 }
 
 function requireRoutePort(req, res, { method, mutation = false, portFn, disabledCode, disabledMessage }) {
