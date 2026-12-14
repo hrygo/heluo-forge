@@ -21,6 +21,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -65,6 +66,35 @@ const PYTHON_PRUNED_FILES = [
   'DLLs/tcl86t.dll',
   'DLLs/tk86t.dll',
 ];
+const PYTHON_PRUNED_POSIX_DIRS = [
+  'include',
+  'lib/tcl9',
+  'lib/tcl9.0',
+  'lib/tk9.0',
+  'lib/itcl4.3.8',
+  'lib/thread3.0.6',
+  'lib/python3.12/idlelib',
+  'lib/python3.12/lib2to3',
+  'lib/python3.12/turtledemo',
+  'lib/python3.12/tkinter',
+];
+const PYTHON_PRUNED_DARWIN_FILES = [
+  'lib/libtcl9.0.dylib',
+  'lib/libtcl9tk9.0.dylib',
+  'lib/python3.12/lib-dynload/_tkinter.cpython-312-darwin.so',
+];
+const PYTHON_PRUNED_LINUX_FILES = {
+  x64: [
+    'lib/libtcl9.0.so',
+    'lib/libtcl9tk9.0.so',
+    'lib/python3.12/lib-dynload/_tkinter.cpython-312-x86_64-linux-gnu.so',
+  ],
+  arm64: [
+    'lib/libtcl9.0.so',
+    'lib/libtcl9tk9.0.so',
+    'lib/python3.12/lib-dynload/_tkinter.cpython-312-aarch64-linux-gnu.so',
+  ],
+};
 const PRUNED_FILE = 'left out of the payload\n';
 
 const refused = (code) => (error) => typeof error?.code === 'string' && error.code === code;
@@ -150,6 +180,20 @@ function fixture(t, { smoke = false, python = 'ok', numpy, native, extraWheel } 
   symlinkSync('python3.12', join(pythonSource, 'bin', 'python'));
   symlinkSync('python3.12', join(pythonSource, 'bin', 'python3'));
   writeFileSync(join(pythonSource, 'lib', 'python3.12', 'os.py'), '# stand-in standard library\n');
+  if (platform === 'darwin') writeFileSync(join(pythonSource, 'lib', 'libpython3.12.dylib'), 'standin libpython\n');
+  else if (platform === 'linux') {
+    writeFileSync(join(pythonSource, 'lib', 'libpython3.12.so.1.0'), 'standin libpython\n');
+    writeFileSync(join(pythonSource, 'lib', 'libpython3.so'), 'standin libpython3\n');
+  }
+  const posixFiles = platform === 'darwin' ? PYTHON_PRUNED_DARWIN_FILES : (PYTHON_PRUNED_LINUX_FILES[arch] ?? []);
+  for (const directory of PYTHON_PRUNED_POSIX_DIRS) {
+    mkdirSync(join(pythonSource, ...directory.split('/')), { recursive: true });
+    writeFileSync(join(pythonSource, ...directory.split('/'), 'standin.txt'), PRUNED_FILE);
+  }
+  for (const file of posixFiles) {
+    mkdirSync(dirname(join(pythonSource, ...file.split('/'))), { recursive: true });
+    writeFileSync(join(pythonSource, ...file.split('/')), PRUNED_FILE);
+  }
   // Each distribution ships a licence beside its program; none of them travels with the payload.
   writeFileSync(join(pythonSource, 'LICENSE.txt'), 'Python License\n');
   const pythonArchive = `cpython-${PYTHON_VERSION}+20260901-standin-install_only_stripped.tar.gz`;
@@ -526,7 +570,7 @@ test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 b
   assert.equal(existsSync(withoutBridge.f.payload), false, 'a refused staging leaves no payload');
 });
 
-test('Windows 解释器带着而载荷用不到的目录与文件不随包：先逐个核对再删除，缺一个或有一个名不符实即停且一个都不删；别的平台不动（正反向）', (t) => {
+test('Windows、macOS 与 Linux 解释器带着而载荷用不到的目录与文件不随包：先逐个核对再删除，缺一个或有一个名不符实即停且一个都不删；未知平台不动（正反向）', (t) => {
   const build = (directories, files = PYTHON_PRUNED_FILES) => {
     const python = join(temp(t), 'python');
     mkdirSync(join(python, 'Lib'), { recursive: true });
@@ -590,13 +634,78 @@ test('Windows 解释器带着而载荷用不到的目录与文件不随包：先
     }
   }
 
-  // The other platforms are staged as upstream lays them out.
-  for (const platform of ['darwin', 'linux']) {
-    const other = build(PYTHON_PRUNED_DIRS);
-    assert.deepEqual(prunePythonRuntime(other, platform), []);
-    assert.equal(existsSync(at(other, 'tcl', 'file.txt')), true, platform);
-    assert.equal(existsSync(at(other, PYTHON_PRUNED_FILES[0])), true, platform);
+  // POSIX platforms (`darwin` and `linux` x64/arm64) also fail-closed prune Tcl/Tk 9.0, GUI stdlib, headers, and _tkinter.
+  const buildPosix = (platform, arch, directories = PYTHON_PRUNED_POSIX_DIRS, files = platform === 'darwin' ? PYTHON_PRUNED_DARWIN_FILES : PYTHON_PRUNED_LINUX_FILES[arch]) => {
+    const python = join(temp(t), `python-${platform}-${arch}`);
+    mkdirSync(join(python, 'bin'), { recursive: true });
+    mkdirSync(join(python, 'lib', 'python3.12', 'lib-dynload'), { recursive: true });
+    writeFileSync(join(python, 'bin', 'python3.12'), '#!/bin/sh\n');
+    writeFileSync(join(python, 'lib', 'python3.12', 'os.py'), '# the standard library itself\n');
+    writeFileSync(join(python, 'lib', 'python3.12', 'lib-dynload', '_ssl.so'), 'kept\n');
+    if (platform === 'darwin') {
+      writeFileSync(join(python, 'lib', 'libpython3.12.dylib'), 'kept-libpython\n');
+    } else {
+      writeFileSync(join(python, 'lib', 'libpython3.12.so.1.0'), 'kept-libpython\n');
+      writeFileSync(join(python, 'lib', 'libpython3.so'), 'kept-libpython3\n');
+      mkdirSync(join(python, 'share', 'terminfo'), { recursive: true });
+      writeFileSync(join(python, 'share', 'terminfo', 'xterm'), 'terminfo\n');
+    }
+    for (const directory of directories) {
+      mkdirSync(join(python, ...directory.split('/')), { recursive: true });
+      writeFileSync(join(python, ...directory.split('/'), 'file.txt'), 'x'.repeat(10));
+    }
+    for (const file of files) {
+      mkdirSync(dirname(join(python, ...file.split('/'))), { recursive: true });
+      writeFileSync(join(python, ...file.split('/')), 'x'.repeat(10));
+    }
+    return python;
+  };
+
+  for (const [platform, arch, keptFiles, missingDir, missingFile] of [
+    ['darwin', 'arm64', ['lib/libpython3.12.dylib'], 'lib/tk9.0', 'lib/libtcl9tk9.0.dylib'],
+    ['darwin', 'x64', ['lib/libpython3.12.dylib'], 'lib/tcl9.0', 'lib/python3.12/lib-dynload/_tkinter.cpython-312-darwin.so'],
+    ['linux', 'x64', ['lib/libpython3.12.so.1.0', 'lib/libpython3.so', 'share/terminfo/xterm'], 'lib/tk9.0', 'lib/python3.12/lib-dynload/_tkinter.cpython-312-x86_64-linux-gnu.so'],
+    ['linux', 'arm64', ['lib/libpython3.12.so.1.0', 'lib/libpython3.so', 'share/terminfo/xterm'], 'lib/tcl9', 'lib/python3.12/lib-dynload/_tkinter.cpython-312-aarch64-linux-gnu.so'],
+  ]) {
+    const posixFiles = platform === 'darwin' ? PYTHON_PRUNED_DARWIN_FILES : PYTHON_PRUNED_LINUX_FILES[arch];
+    const posixListed = [...PYTHON_PRUNED_POSIX_DIRS, ...posixFiles];
+    const okTree = buildPosix(platform, arch);
+    assert.deepEqual(prunePythonRuntime(okTree, platform, arch), posixListed.map((path) => ({ path, files: 1, bytes: 10 })));
+    for (const path of posixListed) assert.equal(existsSync(at(okTree, path)), false, `${platform}-${arch}: ${path} pruned`);
+    for (const kept of [...keptFiles, 'lib/python3.12/os.py', 'lib/python3.12/lib-dynload/_ssl.so', 'bin/python3.12']) {
+      assert.equal(existsSync(at(okTree, kept)), true, `${platform}-${arch}: ${kept} preserved`);
+    }
+
+    const noDir = buildPosix(platform, arch, PYTHON_PRUNED_POSIX_DIRS.filter((path) => path !== missingDir), posixFiles);
+    assert.throws(() => prunePythonRuntime(noDir, platform, arch), (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes(`python/${missingDir} directory`));
+    for (const path of posixListed.filter((p) => p !== missingDir)) assert.equal(existsSync(at(noDir, path)), true);
+
+    const noFile = buildPosix(platform, arch, PYTHON_PRUNED_POSIX_DIRS, posixFiles.filter((path) => path !== missingFile));
+    assert.throws(() => prunePythonRuntime(noFile, platform, arch), (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes(`python/${missingFile} file`));
+    for (const path of posixListed.filter((p) => p !== missingFile)) assert.equal(existsSync(at(noFile, path)), true);
+
+    if (POSIX) {
+      const symlinked = buildPosix(platform, arch, PYTHON_PRUNED_POSIX_DIRS, posixFiles.filter((path) => path !== missingFile));
+      writeFileSync(join(symlinked, 'link-target'), 'x\n');
+      symlinkSync(join(symlinked, 'link-target'), at(symlinked, missingFile));
+      assert.throws(() => prunePythonRuntime(symlinked, platform, arch), (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes(`python/${missingFile} file`));
+      for (const path of posixListed) assert.equal(existsSync(at(symlinked, path)), true);
+    }
   }
+
+  // Wrong Linux arch archive is refused fail-closed before deleting anything.
+  const wrongArch = buildPosix('linux', 'arm64');
+  assert.throws(
+    () => prunePythonRuntime(wrongArch, 'linux', 'x64'),
+    (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes('_tkinter.cpython-312-x86_64-linux-gnu.so'),
+  );
+  assert.equal(existsSync(at(wrongArch, 'include/file.txt')), true);
+
+  // Unknown platforms are left untouched.
+  const other = build(PYTHON_PRUNED_DIRS);
+  assert.deepEqual(prunePythonRuntime(other, 'freebsd', 'x64'), []);
+  assert.equal(existsSync(at(other, 'tcl', 'file.txt')), true);
+  assert.equal(existsSync(at(other, PYTHON_PRUNED_FILES[0])), true);
 });
 
 test('只有解释器进入载荷：Node.js 发行包里的其余成员不随包，许可证也在其中', { skip: !POSIX }, async (t) => {
@@ -840,10 +949,11 @@ function workflowProblems(workflow) {
     for (const flag of [`--target ${target}`, '--output "$STAGED_DIR/resources"', '--pnpm-tgz "$PNPM_TGZ"', '--dsh-modules "$STAGED_DIR/resources/dsh/node_modules"', '--version "$GITHUB_REF_NAME"']) {
       if (commands.length === 1 && !commands[0].command.includes(flag)) problems.push(`${name}: the staging must pass ${flag}`);
     }
-    // The standard library archive is packed on Windows only: there the runner is the payload's own platform, and
-    // the installer writes what the payload holds file by file.
-    if (commands.length === 1 && commands[0].command.includes('--stdlib-archive') !== (name === 'desktop-windows')) {
-      problems.push(`${name}: ${name === 'desktop-windows' ? 'the Windows staging must pack the standard library with --stdlib-archive' : 'only the Windows staging packs the standard library'}`);
+    // The standard library archive is packed on native runners (`desktop-mac`, `desktop-windows`, `desktop-linux-x64`),
+    // while cross-built `desktop-linux-arm64` runs on x64 and keeps loose stdlib.
+    const expectsStdlibArchive = name === 'desktop-mac' || name === 'desktop-windows' || name === 'desktop-linux-x64';
+    if (commands.length === 1 && commands[0].command.includes('--stdlib-archive') !== expectsStdlibArchive) {
+      problems.push(`${name}: ${expectsStdlibArchive ? 'native staging must pack the standard library with --stdlib-archive' : 'cross-built staging must not pass --stdlib-archive'}`);
     }
   }
   return problems;
@@ -859,13 +969,15 @@ test('反向：流水线里运行时暂缺的任何一环都被识别（变异�
   const variants = [
     ['the lock is not compared with upstream', workflow.replace('      - name: Verify the pinned runtime lock against upstream\n        run: node scripts/stage-primary-runtime.mjs --verify-lock\n', ''), /desktop-mac: the pinned lock must be compared with upstream/u],
     ['the Windows job builds the wrong payload', workflow.replace(/(stage-primary-runtime\.mjs[^\n]*\n\s+)--target win-x64/u, '$1--target linux-x64'), /desktop-windows: the staging must pass --target win-x64/u],
-    ['the macOS job stages before the dsh closure', workflow.replace(/(      - name: Stage the desktop payload\n        run: \|\n(?:[^\n]*\n)*?)(      - name: Stage the bundled runtime\n        run: \|\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json"\n)/u, '$2$1'), /desktop-mac: the bundled runtime must be staged after the dsh closure/u],
-    ['the runtime is not staged at all', workflow.replace(/      - name: Stage the bundled runtime\n        run: \|\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json"\n/u, ''), /desktop-mac: exactly one staging/u],
+    ['the macOS job stages before the dsh closure', workflow.replace(/(      - name: Stage the desktop payload\n        run: \|\n(?:[^\n]*\n)*?)(      - name: Stage the bundled runtime\n        run: \|\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json"(?: \\\n[^\n]*--stdlib-archive)?\n)/u, '$2$1'), /desktop-mac: the bundled runtime must be staged after the dsh closure/u],
+    ['the runtime is not staged at all', workflow.replace(/      - name: Stage the bundled runtime\n        run: \|\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json"(?: \\\n[^\n]*--stdlib-archive)?\n/u, ''), /desktop-mac: exactly one staging/u],
     ['the payload is staged outside the app directory', workflow.replaceAll('echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged"', 'echo "STAGED_DIR=$RUNNER_TEMP/staged"'), /desktop-mac: the payload must be staged inside the app directory/u],
     ['only one Linux job stages outside the app directory', workflow.replace(/(  desktop-linux-arm64:\n(?:[^\n]*\n)*?[^\S\n]*)echo "STAGED_DIR=\$GITHUB_WORKSPACE\/services\/forge-desktop\/\.staged"/u, '$1echo "STAGED_DIR=$RUNNER_TEMP/staged"'), /desktop-linux-arm64: the payload must be staged inside the app directory/u],
     ['the installer is built from somewhere else', workflow.replace('--resources "$STAGED_DIR/resources"', '--resources "$RUNNER_TEMP/staged/resources"'), /desktop-mac: the installer must be built from the staged payload/u],
-    ['the Windows job leaves the standard library loose', workflow.replace(/(primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /desktop-windows: the Windows staging must pack the standard library with --stdlib-archive/u],
-    ['the macOS job packs the standard library too', workflow.replace(/(  desktop-mac:\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json")\n/u, '$1 \\\n            --stdlib-archive\n'), /desktop-mac: only the Windows staging packs the standard library/u],
+    ['the Windows job leaves the standard library loose', workflow.replace(/(  desktop-windows:\n[\s\S]*?primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /desktop-windows: native staging must pack the standard library with --stdlib-archive/u],
+    ['the macOS job leaves the standard library loose', workflow.replace(/(  desktop-mac:\n[\s\S]*?primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /desktop-mac: native staging must pack the standard library with --stdlib-archive/u],
+    ['the Linux x64 job leaves the standard library loose', workflow.replace(/(  desktop-linux-x64:\n[\s\S]*?primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /desktop-linux-x64: native staging must pack the standard library with --stdlib-archive/u],
+    ['the Linux arm64 cross-build job passes --stdlib-archive', workflow.replace(/(  desktop-linux-arm64:\n[\s\S]*?primary-runtime-record\.json")\n/u, '$1 \\\n            --stdlib-archive\n'), /desktop-linux-arm64: cross-built staging must not pass --stdlib-archive/u],
   ];
   for (const [label, variant, pattern] of variants) {
     assert.notEqual(variant, workflow, `${label}: the mutation must change the workflow`);
@@ -885,12 +997,13 @@ test('反向：Windows 上的 tar 必须带 --force-local——GNU tar 把 `C:` 
   }
 });
 
-test('Windows site-packages 裁剪开发用件：去掉头文件、类型桩、导入库与 Cython 声明并同步更新 RECORD，保留运行时代码、许可证与元数据；非 Windows 保持原样', (t) => {
+test('全平台 site-packages 裁剪开发用件：去掉头文件、类型桩、导入库与 Cython 声明并同步更新 RECORD，保留运行时代码、许可证与元数据', (t) => {
   const root = temp(t);
   const setupTree = (dir) => {
     const files = [
       ['numpy/__init__.py', 'pass\n'],
       ['numpy/core.cp312-win_amd64.pyd', 'pyd'],
+      ['numpy/core.cpython-312-darwin.so', 'so'],
       ['numpy/include/numpy/arrayobject.h', 'h'],
       ['numpy/include/numpy/arrayobject.hpp', 'hpp'],
       ['numpy/__init__.pyi', 'pyi'],
@@ -916,34 +1029,36 @@ test('Windows site-packages 裁剪开发用件：去掉头文件、类型桩、�
     }
   };
 
-  const winSite = join(root, 'win-site');
-  setupTree(winSite);
-  const pruned = pruneSitePackagesDevFiles(winSite, 'win32');
-  // A header is a header whatever it is named: `LICENSE.h` goes with the others, and its row with it.
-  assert.equal(pruned.files, 8);
-  assert.equal(pruned.bytes, 1 + 3 + 3 + 3 + 3 + 3 + 3 + 'license-like-ext'.length);
-  for (const gone of [
-    'numpy/include/numpy/arrayobject.h',
-    'numpy/include/numpy/arrayobject.hpp',
-    'numpy/__init__.pyi',
-    'numpy/core/lib/npymath.lib',
-    'numpy/__init__.pxd',
-    'numpy/core.pxi',
-    'numpy/core.pyx',
-    'numpy/LICENSE.h',
-  ]) {
-    assert.equal(existsSync(join(winSite, ...gone.split('/'))), false, `${gone} should be pruned`);
+  for (const platform of ['win32', 'darwin', 'linux']) {
+    const siteDir = join(root, `${platform}-site`);
+    setupTree(siteDir);
+    const pruned = pruneSitePackagesDevFiles(siteDir, platform);
+    // A header is a header whatever it is named: `LICENSE.h` goes with the others, and its row with it.
+    assert.equal(pruned.files, 8, platform);
+    assert.equal(pruned.bytes, 1 + 3 + 3 + 3 + 3 + 3 + 3 + 'license-like-ext'.length, platform);
+    for (const gone of [
+      'numpy/include/numpy/arrayobject.h',
+      'numpy/include/numpy/arrayobject.hpp',
+      'numpy/__init__.pyi',
+      'numpy/core/lib/npymath.lib',
+      'numpy/__init__.pxd',
+      'numpy/core.pxi',
+      'numpy/core.pyx',
+      'numpy/LICENSE.h',
+    ]) {
+      assert.equal(existsSync(join(siteDir, ...gone.split('/'))), false, `${platform}: ${gone} should be pruned`);
+    }
+    for (const kept of [
+      'numpy/__init__.py',
+      'numpy/core.cp312-win_amd64.pyd',
+      'numpy/core.cpython-312-darwin.so',
+      'numpy-2.0.0.dist-info/METADATA',
+    ]) {
+      assert.equal(existsSync(join(siteDir, ...kept.split('/'))), true, `${platform}: ${kept} must stay`);
+    }
+    const record = readFileSync(join(siteDir, 'numpy-2.0.0.dist-info', 'RECORD'), 'utf8');
+    assert.equal(record, 'numpy/__init__.py,sha256=a,5\n', platform);
   }
-  for (const kept of ['numpy/__init__.py', 'numpy/core.cp312-win_amd64.pyd', 'numpy-2.0.0.dist-info/METADATA']) {
-    assert.equal(existsSync(join(winSite, ...kept.split('/'))), true, `${kept} must stay`);
-  }
-  const record = readFileSync(join(winSite, 'numpy-2.0.0.dist-info', 'RECORD'), 'utf8');
-  assert.equal(record, 'numpy/__init__.py,sha256=a,5\n');
-
-  const macSite = join(root, 'mac-site');
-  setupTree(macSite);
-  assert.deepEqual(pruneSitePackagesDevFiles(macSite, 'darwin'), { files: 0, bytes: 0 });
-  assert.equal(existsSync(join(macSite, 'numpy/__init__.pyi')), true);
 });
 
 test('许可与声明文件不进载荷：按文件名判定，代码不动，wheel 的 RECORD 同步；解释器、Node 与 pnpm 自带的许可也一样', { skip: !POSIX }, async (t) => {
@@ -1051,10 +1166,29 @@ test('标准库的纯 Python 打成一个归档：venv 与 ensurepip 之外的�
   // Every entry carries one fixed time: an archive stamped with the time of packing differs from one packed a second later.
   const stamps = execFileSync(HOST_PYTHON, ['-I', '-c', 'import sys, zipfile; print(sorted({entry.date_time for entry in zipfile.ZipFile(sys.argv[1]).infolist()}))', first.archive], { encoding: 'utf8' }).trim();
   assert.equal(stamps, '[(1980, 1, 1, 0, 0, 0)]');
-  // The same inputs give the same archive, whatever directory the packing ran in.
+  // Same inputs give the same archive, whatever directory the packing ran in.
   const again = build();
   packStdlibArchive({ python: again.python, stdlib: again.stdlib, interpreter: join(again.python, 'bin', 'python3.12'), scratch: join(again.python, 'scratch'), run: answering(again.archive) });
   assert.equal(sha256Hex(readFileSync(again.archive)), sha256Hex(readFileSync(first.archive)));
+
+  // When `python` sits under a symlinked directory (such as `/var/folders` -> `/private/var/folders` on macOS),
+  // an interpreter reporting the realpath-resolved `sys.path` entry still matches `python` and writes inside it.
+  const realBase = join(temp(t), 'real-base');
+  const linkBase = join(temp(t), 'link-base');
+  const linkedPython = join(linkBase, 'python');
+  mkdirSync(join(realBase, 'python'), { recursive: true });
+  symlinkSync(realBase, linkBase);
+  const linkedStdlib = standInStdlib(linkedPython);
+  const realArchivePath = join(realpathSync(realBase), 'python', 'lib', 'python312.zip');
+  const viaSymlink = packStdlibArchive({
+    python: linkedPython,
+    stdlib: linkedStdlib,
+    interpreter: join(linkedPython, 'bin', 'python3.12'),
+    scratch: join(linkedPython, 'scratch'),
+    run: answering(realArchivePath),
+  });
+  assert.equal(viaSymlink.archive, join(linkedPython, 'lib', 'python312.zip'));
+  assert.equal(existsSync(viaSymlink.archive), true);
 
   // The host's Python imports from the archive without compiling: with bytecode beside every module, nothing is
   // compiled at import, in a time zone other than the one the packing ran in.
