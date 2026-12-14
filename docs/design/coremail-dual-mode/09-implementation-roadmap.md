@@ -122,4 +122,4 @@ flowchart LR
 | **跨仓协议版本漂移** | 上游 `webui/dist` 与 `HeLuoForge` 宿主未同步升级 | `heluo-dsh-mail/v1` 所有新增字段（`hostSidebarCollapsed`、`capabilities.agentHandoff`、`handoffToAgent*`）均保持向后兼容可选语义，旧宿主自动无损退回剪贴板与默认列宽 |
 | **独立包误带 DSH 或 Playwright 闭包** | 依赖传递引入 `@cordisjs`、`forge-core-iam` 或 `playwright-core` | Wave 2 PR-08 在 CI 构建后直接扫描解压文件树与 `package.json` 依赖树，命中即阻断发布 |
 | **大库更新/切换账号中途被强杀导致 WAL 损坏** | 停服超时过短 | 统一遵循两级超时（`5s` 展示 WAL checkpoint 进度，`30s` 硬上限），并通过 `boot-watchdog.json` 在连续 2 次启动失败时自动回退 |
-| **同机双包并发写同一本地 SQLite 库** | 办公网用户同时打开小原 Work 与公网独立 APP | 仅在通过 IAM 门禁后协调 `<HOME>/.coremail-local/instance.lock` + `instance-lock.json` 与 Control Socket（`focus` / `release-coremail` 不杀 DSH） |
+| **同机双包并发写同一本地 SQLite 库** | 办公网用户同时打开小原 Work 与公网独立 APP | 融合态通过 IAM 门禁后协调 `<HOME>/.coremail-local/instance.lock` + `instance-lock.json` 与 Control Socket（`focus` / `release-coremail` 不杀 DSH）；原生 DSH `dsh-mail` 插件与 CLI 则通过 `POST /control/attach-info` 直接挂载复用独立端，不触发停服接管 |

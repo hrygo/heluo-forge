@@ -112,6 +112,8 @@ flowchart TD
 
 | 切换场景 | 行为闭环与数据衔接 |
 | --- | --- |
-| **公司办公网（`office`）→ 回家公网（`public`）** | 小原 Work 探测到企业内网不可达后，展示清晰的区域网络诊断，**不静默切往公网**；员工打开公网独立邮件 APP，通过公网 IAM 认证后因两壳共享同一 `tenantEnv`（`prod`）与 `canonicalAccountEmail`，**精准命中同一 `accounts/prod-<accountHash>/` SQLite 邮件库与附件缓存**，实现无缝历史库衔接（各自写入独立的 `api-session.<shellId>.json` 互不冲突） |
+| **内网（`dev`）** | IAM 可通但邮件服务不可达；小原 Work 探测 `network.zone === 'dev'` 后**不激活邮件模块**，不触发邮件后台准备或登录引导 |
+| **公司办公网（`office`）→ 回家公网（`public`）** | 小原 Work 探测到企业内网不可达后，展示清晰的区域网络诊断，**不静默切往公网**；员工打开公网独立邮件 APP，**不经过 IAM 统一登录**，直接由 `coremail-login.mjs` 完成纯 Coremail 登录，并以实测规范化邮箱生成 `prod-<accountHash>`，**精准命中同一 `accounts/prod-<accountHash>/` SQLite 邮件库与附件缓存**，实现无缝历史库衔接（各自写入独立的 `api-session.<shellId>.json` 互不冲突） |
+| **公网：原生 DSH（mail 插件工作台）与独立邮件 APP 协同** | 若公网独立邮件 APP 正在运行，本机原生 DSH 的 mail 插件工作台与 CLI 通过 `instance-lock.json` 与受控本地通道（`POST /control/attach-info`）**直接发现并复用运行中的独立 APP 后端及 `AuthBroker`**，无需停服接管，保持全部常驻 Agent 能力 |
 | **公网 → 回到公司内网/办公网** | 若公网独立邮件 APP 仍在后台运行，员工打开小原 Work 时触发闭环 5 共存协调，点击「安全接管」即经本地控制通道完成优雅停服与 WAL checkpoint，无缝切回小原 Work 内置融合态 |
 | **双壳设备信任延续与单端 `sid` 自动恢复** | 两款桌面壳各自维护独立的 `persist:coremail-auth-<accountHash>` 分区，互不干扰；若企业 Coremail 服务端存在单端 `sid` 互踢策略，切换至另一桌面壳后，新接管壳自动通过自身持久化分区执行一次隐藏窗静默续期，在 30 天设备信任期内无感自动恢复 |
