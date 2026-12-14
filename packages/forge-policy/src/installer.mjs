@@ -39,6 +39,20 @@ function hasConfirmationChannel(ctx) {
 // 不能再靠一个默认 `$DSH_HOME/**` 把"工作区内九类"覆盖掉或静默缩小。
 const DEFAULT_PROTECTED_PATHS = Object.freeze([]);
 
+function readExpertActor(ctx) {
+  try {
+    const session = ctx?.get?.('iam')?.getSession?.();
+    if (session?.status !== 'ready' || session.signedIn !== true) return undefined;
+    const { issuer, subject } = session.principal ?? {};
+    if (typeof issuer !== 'string' || !issuer.trim() || typeof subject !== 'string' || !subject.trim()) return undefined;
+    const expiresAt = typeof session.accessExpiresAt === 'number' ? session.accessExpiresAt : Date.parse(session.accessExpiresAt);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return undefined;
+    return JSON.stringify([issuer, subject]);
+  } catch {
+    return undefined;
+  }
+}
+
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -47,23 +61,9 @@ function isPlainObject(value) {
  * 已认证身份来自 IAM 的只读视图。视图缺席、未登录或状态异常时返回 undefined：
  * 受控写随之拒绝，未登记动作不受影响（不回退到"匿名但放行"）。
  */
-function readActor(ctx, action) {
+function readActor(ctx) {
   const iam = typeof ctx?.get === 'function' ? ctx.get('iam') : undefined;
   if (iam === undefined || iam === null) return undefined;
-  if (isExpertEgressAction(action)) {
-    let session;
-    try {
-      session = iam.getSession?.();
-    } catch {
-      return undefined;
-    }
-    if (session?.status !== 'ready' || session?.signedIn !== true) return undefined;
-    const { issuer, subject } = session.principal ?? {};
-    if (typeof issuer !== 'string' || issuer.trim() === '' || typeof subject !== 'string' || subject.trim() === '') return undefined;
-    const expiresAt = typeof session.accessExpiresAt === 'number' ? session.accessExpiresAt : Date.parse(session.accessExpiresAt);
-    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return undefined;
-    return JSON.stringify([issuer, subject]);
-  }
   let view;
   try {
     view = typeof iam.getView === 'function' ? iam.getView() : undefined;
@@ -257,7 +257,7 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
   };
 
   const pipeline = buildPipeline(config.rules);
-  const getActor = overrides.getActor ?? ((_actorCtx, action) => readActor(ctx, action));
+  const getActor = overrides.getActor ?? (() => readActor(ctx));
   const confirmations = overrides.confirmations ?? createConfirmationGateway({ timeoutMs: config.confirmation.timeoutMs });
   const decisionCache = overrides.decisionCache ?? createDecisionCache();
   // 日志出口：装载诊断与流程规则求值失败共用，走宿主 logger 或覆盖项。
@@ -275,7 +275,10 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
     decisionCache,
     timeoutMs: config.confirmation.timeoutMs,
     maxContentBytes: config.content.maxBytes,
-    expertContentRules: contentRules,
+    expertEgress: {
+      contentRules,
+      getActor: overrides.getActor ?? (() => readExpertActor(ctx)),
+    },
     protectedRoots,
     storeGuard,
   });

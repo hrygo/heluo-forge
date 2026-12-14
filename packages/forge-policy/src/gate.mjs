@@ -298,6 +298,7 @@ function toolAction(tools, toolName) {
 /**
  * @param {{catalog: Map, rules?: object, pipeline?: readonly object[], audit: object,
  *   tools?: object | Map, getActor?: Function, onDecision?: Function, now?: () => number,
+ *   expertEgress?: { getActor: Function, contentRules: ReturnType<typeof compileContentRules>['rules'] },
  *   confirmations?: {ask: Function}, decisionCache?: object, timeoutMs?: number}} options
  */
 export function createGate({
@@ -314,7 +315,7 @@ export function createGate({
   decisionCache,
   timeoutMs = DEFAULT_CONFIRMATION_TIMEOUT_MS,
   maxContentBytes,
-  expertContentRules,
+  expertEgress,
   protectedRoots = [],
   storeGuard = { available: false, roots: [] },
 } = {}) {
@@ -322,6 +323,7 @@ export function createGate({
   const storeStage = stages.some((entry) => entry.stage === STAGE.STORE);
   // 内置规则集随包编译一次；v1 不接受自定义规则（D49），组织规则留到后续阶段。
   const contentRules = compileContentRules().rules;
+  const actorFor = (action) => isExpertEgressAction(action) ? expertEgress?.getActor ?? getActor : getActor;
   const clock = now ?? (() => Date.now());
   const approved = new WeakMap();
   const admitting = new WeakSet();
@@ -340,7 +342,8 @@ export function createGate({
   /** 内容闸：hard 由调用方拒绝；confirm/soft 只回报，是否弹卡由判定流程决定。 */
   function scanContent(action, args, content) {
     try {
-      const scanned = scanPayloads(isExpertEgressAction(action) ? expertContentRules ?? contentRules : contentRules, contentPayloads(action, args, content), {
+      const rulesForAction = isExpertEgressAction(action) ? expertEgress?.contentRules ?? contentRules : contentRules;
+      const scanned = scanPayloads(rulesForAction, contentPayloads(action, args, content), {
         ...(maxContentBytes === undefined ? {} : { maxBytes: maxContentBytes }),
         ...(content.readable ? { observations: observationsFromContent(content.value) } : {}),
       });
@@ -581,7 +584,7 @@ export function createGate({
     const kind = agentKindOf(exec);
     const operationId = exec?.callId === undefined ? undefined : String(exec.callId);
     // 来源不拒绝写入：子代理需要人确认时由主会话代问（见确认段），只有找不到可代问的根才拒。
-    const actor = normalizeActor(await getActor?.(ctx, action));
+    const actor = normalizeActor(await actorFor(action)?.(ctx));
     if (actor === undefined) {
       return deny(IDENTITY_COPY(action));
     }
@@ -985,8 +988,9 @@ export function createGate({
         return { reason: 'the content changed before the call started', rule: 'content-changed' };
       }
     }
-    if (typeof getActor === 'function') {
-      const current = normalizeActor(await getActor(ctx, entry.action));
+    const readActor = actorFor(entry.action);
+    if (typeof readActor === 'function') {
+      const current = normalizeActor(await readActor(ctx));
       if (current !== entry.actor) return { reason: 'the IAM identity changed after the call was admitted', rule: 'identity-changed' };
     }
     return undefined;
@@ -1016,7 +1020,8 @@ export function createGate({
       && contentDigestOf(exec) !== entry.contentDigest) {
       return 'the content changed after the call was admitted';
     }
-    if (typeof getActor === 'function' && normalizeActor(getActor(undefined, entry.action)) !== entry.actor) {
+    const readActor = actorFor(entry.action);
+    if (typeof readActor === 'function' && normalizeActor(readActor(undefined)) !== entry.actor) {
       return 'the IAM identity changed after the call was admitted';
     }
     entry.used = true;
@@ -1092,8 +1097,9 @@ function businessDecisionOf(result) {
       await settle(entry, { decision: 'error', rule: 'operation-failed' });
       throw error;
     }
-    const current = normalizeActor(await getActor?.(ctx, action));
-    if (typeof getActor === 'function' && current !== entry.actor) {
+    const readActor = actorFor(entry.action);
+    const current = normalizeActor(await readActor?.(ctx));
+    if (typeof readActor === 'function' && current !== entry.actor) {
       await settle(entry, { decision: 'error', rule: 'identity-changed' });
       return { kind: 'error', text: '执行后复验发现 IAM 身份已变化，本次动作结果按失败处理。' };
     }
