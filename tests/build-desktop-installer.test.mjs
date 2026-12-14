@@ -1067,8 +1067,11 @@ test('安装器直接解到安装目录：用 7za.exe 替代 Nsis7z，覆盖宏�
   for (const gone of ['Nsis7z::Extract', 'heluoCountFiles', '7z-out', 'CopyFiles', 'RMDir']) assert.equal(macro.includes(gone), false, `${gone} must not be present`);
   assert.equal(macro.trimEnd().endsWith('!macroend'), true);
   assert.equal(macro.includes('ClearErrors'), true, 'the error flag is cleared before the call');
-  assert.equal(macro.includes('Pop $R0\n  Pop $R1'), true, 'exit code and output are popped from nsExec::ExecToStack');
+  assert.equal(macro.includes('Pop $R0\n    Pop $R1'), true, 'exit code and output are popped from nsExec::ExecToStack');
   assert.equal(macro.includes('${if} $R0 != "0"'), true, 'checks string exit code so non-zero and launch errors ("error"/"timeout") both fail');
+  assert.equal(macro.includes('Sleep 1000'), true, 'retries transient file locks before prompting');
+  assert.equal(macro.includes('MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(decompressionFailed)$\\n$\\n[$R0] $R1" /SD IDCANCEL IDRETRY'), true, 'surfaces 7za exit code and output with Retry/Cancel and silent Cancel default');
+  assert.equal(macro.includes('Missing extracted files in $INSTDIR'), true, 'surfaces missing target files when 7za exits 0 without writing expected entries');
   assert.equal(macro.includes('${ifnot} ${FileExists} "$INSTDIR\\${APP_EXECUTABLE_FILENAME}"'), true, 'the application has to be on disk afterwards');
   assert.equal(macro.includes('${FileExists} "$INSTDIR\\resources\\app.asar"'), true, 'and so has the archive its code lives in');
 
