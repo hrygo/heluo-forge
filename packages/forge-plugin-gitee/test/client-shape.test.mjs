@@ -240,6 +240,16 @@ test('AC-13/AC-16: apply 用两段式 inject 注册 settings.section（id gitee 
  * 2. 文案与词表                                                              *
  * ------------------------------------------------------------------------- */
 
+/** 轮询等待条件成立（避免依赖固定墙钟睡眠，CI 抖动下更稳）。 */
+async function waitFor(predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return false;
+}
+
 /** 用中文文案表做插值，供界面文案断言使用（缺键回落为键名）。 */
 function zhTranslate() {
   const zh = copyTables().zh;
@@ -561,7 +571,7 @@ const tick = async () => {
  * 装一次分区：GET 同步回 `SNAPSHOT`，POST 交给用例控制（要复现"回包还没到"的窗口）。
  * `render()` 重新执行组件——假 hooks 不做调度，状态变化后要手动再渲染一遍。
  */
-async function mountGitee({ post, translate, get }) {
+async function mountGitee({ post, translate, get, props = null } = {}) {
   const calls = [];
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -575,7 +585,7 @@ async function mountGitee({ post, translate, get }) {
   runtime.resetAll();
   const render = () => {
     runtime.reset();
-    return CLIENT.module.GiteeSection({ t });
+    return CLIENT.module.GiteeSection({ t, ...(props ?? {}) });
   };
   let tree = render();
   await runtime.flushEffects();
@@ -849,6 +859,193 @@ test('自检失败按原因给不同文案，不暴露 stderr 明细（#754）',
       const text = flatten(mount.render()).join('\n');
       assert.ok(text.includes(expected[index]), `${reason} 要有对应文案`);
     } finally {
+      mount.teardown();
+    }
+  }
+});
+
+test('读请求超时显示超时原因，与不可达区分开（#406）', async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => {
+      const error = new Error('deadline');
+      error.name = 'AbortError';
+      reject(error);
+    });
+  });
+  try {
+    runtime.resetAll();
+    const t = zhTranslate();
+    const render = () => {
+      runtime.reset();
+      return CLIENT.module.GiteeSection({ t, requestDeadlineMs: 20 });
+    };
+    render();
+    await runtime.flushEffects();
+    const seen = await waitFor(() => flatten(render()).join('\n').includes('GITEE_TIMEOUT'));
+    assert.ok(seen, '超时要有独立原因，不并进 ENDPOINT_UNREACHABLE');
+  } finally {
+    globalThis.fetch = previousFetch;
+    runtime.resetAll();
+  }
+});
+
+test('卸载时取消在途读取，迟到响应不再写状态（#406）', async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => {
+      const error = new Error('aborted');
+      error.name = 'AbortError';
+      reject(error);
+    });
+  });
+  try {
+    runtime.resetAll();
+    const t = zhTranslate();
+    runtime.reset();
+    CLIENT.module.GiteeSection({ t, requestDeadlineMs: 5000 });
+    await runtime.flushEffects();
+    runtime.unmount();
+    const before = runtime.stateSnapshot();
+    const changed = await waitFor(() => runtime.stateSnapshot() !== before, 300);
+    assert.equal(changed, false, '卸载取消后不得再 setState');
+  } finally {
+    globalThis.fetch = previousFetch;
+    runtime.resetAll();
+  }
+});
+
+test('写请求超时：回执进入待确认并自动回查，草稿保留（#406）', async () => {
+  const mount = await mountGitee({
+    props: { requestDeadlineMs: 20 },
+    post: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('deadline');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    }),
+  });
+  try {
+    const tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next');
+    findButton(tree, 'action.save').props.onClick();
+    const seen = await waitFor(() => flatten(mount.render()).join('\n').includes('save.pending'));
+    assert.ok(seen, '写超时要给「待确认」而不是失败或成功');
+    const draftInput = collectNodes(mount.render()).find(
+      (node) => node.type === 'input' && node.props?.id === 'fge-cliPath',
+    );
+    assert.equal(draftInput?.props.value, '/opt/gitee/bin/gh-next', '草稿必须保留，便于用户确认后重试');
+    assert.ok(mount.calls.filter((call) => call.method === 'GET').length >= 2, '超时后要回查一次');
+  } finally {
+    mount.teardown();
+  }
+});
+
+test('回查失败不把保存态卡在 rechecking，仍可重试（#406 复审）', async () => {
+  const mount = await mountGitee({
+    props: { requestDeadlineMs: 20 },
+    // 首次 GET 正常；写超时后的第一次回查失败；之后的重试恢复。
+    get: (count) => {
+      if (count === 2) throw new Error('endpoint down');
+      return SNAPSHOT;
+    },
+    post: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('deadline');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    }),
+  });
+  try {
+    const tree = await stageCliPath(mount, '/opt/gitee/bin/gh-next');
+    findButton(tree, 'action.save').props.onClick();
+    const failed = await waitFor(() => flatten(mount.render()).join('\n').includes('ENDPOINT_UNREACHABLE'));
+    assert.ok(failed, '回查失败要进入可解释的失败态，而不是一直「保存中」');
+    findButton(mount.render(), 'error.retry').props.onClick();
+    const seen = await waitFor(() => flatten(mount.render()).join('\n').includes('save.pending'));
+    assert.ok(seen, '重试成功后保存态回到「结果待确认」（不是永久保存中）');
+    const saveButton = findButton(mount.render(), 'action.save');
+    assert.equal(saveButton.props.disabled, false, '回查失败后必须允许用户重试');
+  } finally {
+    mount.teardown();
+  }
+});
+
+test('乱序响应：先发后到的旧快照不得覆盖新快照（#406 复审）', async () => {
+  const previousFetch = globalThis.fetch;
+  const pending = [];
+  let calls = 0;
+  globalThis.fetch = (_url, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => SNAPSHOT });
+    }
+    return new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        reject(error);
+      });
+      pending.push(resolve);
+    });
+  };
+  const snapshotWith = (path) => {
+    const snapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+    snapshot.entries.cliPath = { ...snapshot.entries.cliPath, override: path, value: path, path };
+    return { ok: true, status: 200, json: async () => snapshot };
+  };
+  try {
+    runtime.resetAll();
+    const t = (key) => key;
+    const render = () => {
+      runtime.reset();
+      return CLIENT.module.GiteeSection({ t });
+    };
+    render();
+    await runtime.flushEffects(); // 首次 GET 立即返回，页面进入可交互态
+    findButton(render(), 'action.refresh').props.onClick(); // 第二次 GET（新）
+    findButton(render(), 'action.refresh').props.onClick(); // 第三次 GET（更新）
+    await waitFor(() => pending.length >= 2);
+    pending[1](snapshotWith('/opt/new/gh')); // 后发先回
+    await tick();
+    pending[0](snapshotWith('/opt/old/gh')); // 先发后回
+    await tick();
+    const text = flatten(render()).join('\n');
+    assert.ok(text.includes('/opt/new/gh'), '新快照必须保留');
+    assert.ok(!text.includes('/opt/old/gh'), '旧快照不得覆盖新快照');
+  } finally {
+    globalThis.fetch = previousFetch;
+    runtime.resetAll();
+  }
+});
+
+test('请求截止按配置预算推算并限幅（#406 复审）', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const cases = [
+    [1000, 5000, '低于下限按 5s 起算'],
+    [20000, 23000, '默认预算 + 3s'],
+    [600000, 120000, '超出上限按 120s 封顶'],
+  ];
+  for (const [budget, expected, label] of cases) {
+    const snapshot = JSON.parse(JSON.stringify(SNAPSHOT));
+    snapshot.entries.timeoutMs = { ...snapshot.entries.timeoutMs, value: budget };
+    const mount = await mountGitee({ get: () => snapshot });
+    const delays = [];
+    globalThis.setTimeout = (_fn, ms) => {
+      delays.push(ms);
+      return 0;
+    };
+    globalThis.clearTimeout = () => {};
+    try {
+      // 首次读之后快照已带预算，再刷新一次才按配置预算计算截止时间。
+      findButton(mount.render(), 'action.refresh').props.onClick();
+      await tick();
+      assert.ok(delays.includes(expected), `${label}：期望 ${expected}ms，实际 ${delays.join(',')}`);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
       mount.teardown();
     }
   }

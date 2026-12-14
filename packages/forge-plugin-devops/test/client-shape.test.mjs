@@ -663,7 +663,7 @@ test('只读态可聚焦可复制，覆盖才进编辑态（AC-7）', () => {
 });
 
 test('保存按钮只在 dirty 时可用；等值噪声不提交', () => {
-  assert.match(SOURCE, /disabled:\s*!dirty \|\| phase === 'saving'/u, '未改动时保存必须禁用');
+  assert.match(SOURCE, /disabled:\s*!dirty \|\| phase !== 'idle'/u, '未改动或保存/回查在途时保存必须禁用');
   assert.match(SOURCE, /function isChanged\(field, value\)/u, '必须判「与用户层现值是否不同」');
   assert.match(SOURCE, /if \(Object\.keys\(fields\)\.length === 0\) return;/u, '无变更时不得发请求');
   assert.match(SOURCE, /const dirty = changed\.length > 0;/u);
@@ -720,6 +720,7 @@ test('静态形态用例与实现同源：端点/头/词表任一处改动都会
 /** 可驱动 hooks 的极简 React：按组件实例路径隔离 slots（useState/useRef/useEffect）。 */
 function createHookReact() {
   const frames = new Map();
+  const cleanups = [];
   let currentFrame = null;
   let dirty = false;
 
@@ -791,9 +792,13 @@ function createHookReact() {
         for (const slot of frame.slots) {
           if (!slot || !slot.pending) continue;
           slot.pending = false;
-          slot.fn();
+          const cleanup = slot.fn();
+          if (typeof cleanup === 'function') cleanups.push(cleanup);
         }
       }
+    },
+    unmount: () => {
+      for (const cleanup of cleanups.splice(0)) cleanup();
     },
     isDirty: () => dirty,
     clearDirty: () => {
@@ -804,6 +809,16 @@ function createHookReact() {
 }
 
 /** i18n：真实文案（zh），占位符按 t(key, params) 插值；缺键返回 `MISSING:key` 便于定位。 */
+/** 轮询等待条件成立（避免依赖固定墙钟睡眠，CI 抖动下更稳）。 */
+async function waitFor(predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return false;
+}
+
 const tZh = (key, params) => {
   const template = zh[key];
   if (typeof template !== 'string') return `MISSING:${key}`;
@@ -828,7 +843,7 @@ const walkTree = (tree, visit) => {
 };
 
 /** 把 client.js 的根组件跑起来：渲染 → 效果 → 微任务/定时器排空 → 直到不再 setState。 */
-function createPage() {
+function createPage(props = null) {
   const harness = createHookReact();
   const client = loadClient(harness.react);
   const focusLog = [];
@@ -862,7 +877,7 @@ function createPage() {
   const settle = async () => {
     for (let pass = 0; pass < 60; pass += 1) {
       harness.beginRender();
-      tree = expand(client.module.DevopsSection({ t: tZh }));
+      tree = expand(client.module.DevopsSection({ t: tZh, ...(props ?? {}) }));
       harness.runEffects();
       await drain();
       if (!harness.isDirty()) return;
@@ -880,6 +895,7 @@ function createPage() {
 
   return {
     settle,
+    unmount: () => harness.unmount(),
     focusLog,
     text: () => textOf(tree),
     findAll: (predicate) => {
@@ -1381,4 +1397,130 @@ test('超时行说清单位：按毫秒填，默认值示例与提示一致', ()
   assert.match(tZh('field.timeoutMs.default'), /^20000/u, `默认值示例要用毫秒：${tZh('field.timeoutMs.default')}`);
   assert.match(en['field.timeoutMs'], /ms/u);
   assert.match(en['field.timeoutMs.default'], /^20000/u);
+});
+
+test('保存请求超时：提示结果待确认并回查，草稿保留（#406）', async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    calls.push({ url: String(url), method });
+    if (method === 'POST') {
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          const error = new Error('deadline');
+          error.name = 'AbortError';
+          reject(error);
+        });
+      });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => snapshotOf() });
+  };
+  try {
+    const page = createPage({ requestDeadlineMs: 20 });
+    await page.settle();
+    await page.click(page.button(tZh('action.takeOver')));
+    await page.change(page.inputWithValue(PATH_DOP), PATH_NEW);
+    await page.blur(page.inputWithValue(PATH_NEW));
+    await page.click(page.byClass('fdv-primary')[0]);
+    const pendingSeen = await waitFor(async () => {
+      await page.settle();
+      return page.text().includes(tZh('savePending'));
+    });
+    await page.settle();
+    assert.ok(pendingSeen, '写超时要提示「结果待确认」');
+    assert.equal(page.inputWithValue(PATH_NEW).props.value, PATH_NEW, '草稿必须保留');
+    assert.ok(calls.filter((call) => call.method === 'GET').length >= 2, '超时后要回查一次');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('配置读取超时给出超时原因，不并进读取失败（#406 复审）', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (_url, init = {}) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => {
+      const error = new Error('deadline');
+      error.name = 'AbortError';
+      reject(error);
+    });
+  });
+  try {
+    const page = await createPage({ requestDeadlineMs: 20 });
+    await page.settle();
+    const seen = await waitFor(async () => {
+      await page.settle();
+      return page.text().includes(tZh('error.readTimeout'));
+    });
+    await page.settle();
+    assert.ok(seen, '读超时要给独立的超时原因');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('卸载时取消配置读取（#406 复审）', async () => {
+  const original = globalThis.fetch;
+  let signal = null;
+  globalThis.fetch = (_url, init = {}) => {
+    signal = init.signal ?? null;
+    return new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    });
+  };
+  try {
+    const page = await createPage({ requestDeadlineMs: 5000 });
+    await page.settle();
+    page.unmount();
+    assert.equal(signal?.aborted, true, '组件卸载必须 abort 在途读取');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('写超时后回查失败：保存恢复可用，且不把「待确认」留到下一次刷新（#406 复审）', async () => {
+  const original = globalThis.fetch;
+  let getCount = 0;
+  let recheckFails = true;
+  globalThis.fetch = (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    if (method === 'POST') {
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          const error = new Error('deadline');
+          error.name = 'AbortError';
+          reject(error);
+        });
+      });
+    }
+    getCount += 1;
+    if (getCount >= 2 && recheckFails) return Promise.reject(new Error('endpoint down'));
+    return Promise.resolve({ ok: true, status: 200, json: async () => snapshotOf() });
+  };
+  try {
+    const page = await createPage({ requestDeadlineMs: 20 });
+    await page.settle();
+    await page.click(page.button(tZh('action.takeOver')));
+    await page.change(page.inputWithValue(PATH_DOP), PATH_NEW);
+    await page.blur(page.inputWithValue(PATH_NEW));
+    await page.click(page.byClass('fdv-primary')[0]);
+    const failed = await waitFor(async () => {
+      await page.settle();
+      return page.text().includes(tZh('saveFailed', { reason: 'endpoint down' })) || page.text().includes(tZh('saveFailed', { reason: tZh('error.load') }));
+    });
+    await page.settle();
+    assert.ok(failed, '回查失败要进入可解释的失败态');
+    assert.equal(page.byClass('fdv-primary')[0].props.disabled, false, '回查失败后保存必须恢复可用');
+    // 回查失败后 pendingRecheck 不能残留：下一次成功刷新回到常规提示。
+    recheckFails = false;
+    await page.click(page.button(tZh('action.check')));
+    await page.settle();
+    assert.ok(!page.text().includes(tZh('savePending')), '成功后不得把「结果待确认」补显出来');
+  } finally {
+    globalThis.fetch = original;
+  }
 });
