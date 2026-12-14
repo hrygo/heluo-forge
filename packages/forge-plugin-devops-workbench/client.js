@@ -58,7 +58,7 @@ window.__ModuleLoader__.load({
 }
 .heluo-wb-cfg-btn:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover);border-color:var(--dsw-alias-border-l2)}
 .heluo-wb-cfg-btn.solid{background:var(--dsw-alias-button-primary-fill);border-color:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}
-.heluo-wb-cfg-btn.solid:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover);border-color:var(--dsw-alias-button-primary-hover)}
+.heluo-wb-cfg-btn.solid:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover);border-color:var(--dsw-alias-button-primary-hover);color:var(--dsw-alias-label-primary-foreground)}
 .heluo-wb-cfg-btn:focus-visible,.heluo-wb-cfg-seg-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .heluo-wb-cfg-btn:disabled{opacity:.52;cursor:not-allowed}
 .heluo-wb-cfg-msg{padding:7px 10px;border-radius:var(--dsw-radius-md,8px);font-size:12px;line-height:1.45}
@@ -159,6 +159,7 @@ window.__ModuleLoader__.load({
 }
 .heluo-wb-prog-pill:hover{background:var(--wb-blue-soft);color:var(--wb-text)}
 .heluo-wb-prog-pill.active{background:var(--dsw-alias-button-primary-fill);color:var(--wb-on-primary);box-shadow:0 2px 6px color-mix(in srgb,var(--wb-blue) 24%,transparent)}
+.heluo-wb-prog-pill.active:hover{background:var(--wb-blue-hover);color:var(--wb-on-primary)}
 .heluo-wb-prog-collapse{
   height:24px;padding:0 7px;border-radius:var(--dsw-radius-sm,6px);border:none;background:transparent;color:var(--wb-text-muted);
   font-size:11.5px;cursor:pointer;white-space:nowrap;
@@ -185,30 +186,29 @@ window.__ModuleLoader__.load({
   width:50px;flex-shrink:0;background:var(--wb-blue-soft);border-radius:var(--dsw-radius-lg,10px);display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:2px;transition:all .14s ease;
 }
-.heluo-wb-inprog-pill.heluo-wb-clickable:hover{background:var(--dsw-alias-button-primary-fill);box-shadow:0 3px 10px color-mix(in srgb,var(--wb-blue) 25%,transparent)}
-.heluo-wb-inprog-pill.heluo-wb-clickable:hover .heluo-wb-inprog-num,.heluo-wb-inprog-pill.heluo-wb-clickable:hover .heluo-wb-inprog-txt{color:var(--wb-on-primary)}
 .heluo-wb-inprog-num{font-family:var(--wb-mono);font-size:15px;font-weight:800;color:var(--wb-blue);line-height:1.15}
 .heluo-wb-inprog-txt{font-size:10.5px;font-weight:600;color:var(--wb-blue)}
 .heluo-wb-u-212{
   flex:1;min-width:0;position:relative;display:grid;grid-template-columns:1fr 1fr 78px;grid-template-rows:1fr 1fr;
   gap:10px 8px;align-items:center;padding:2px 4px;
 }
-.heluo-wb-u-414{
-  width:100%;position:relative;display:grid;grid-template-columns:repeat(4,1fr) 64px;grid-template-rows:1fr 1fr;
-  gap:10px 4px;align-items:center;padding:2px 0;
+.heluo-wb-s-333{
+  width:100%;position:relative;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,auto);
+  gap:14px 10px;align-items:center;padding:4px 16px;
 }
 .heluo-wb-u-rail{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 .heluo-wb-u-node{
-  position:relative;z-index:1;border-radius:var(--dsw-radius-md,8px);padding:4px 10px;width:fit-content;min-width:68px;justify-self:center;
+  position:relative;z-index:1;border-radius:var(--dsw-radius-md,8px);padding:5px 10px;width:fit-content;min-width:68px;justify-self:center;
   background:var(--wb-surface);border:1px solid var(--wb-border-soft);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:all .14s ease;
 }
-.heluo-wb-u-414 .heluo-wb-u-node{min-width:54px;padding:4px 6px}
-.heluo-wb-u-node.lit{background:var(--wb-blue-soft);border-color:var(--wb-blue-border);box-shadow:0 2px 6px color-mix(in srgb,var(--wb-blue) 12%,transparent)}
-.heluo-wb-u-node.heluo-wb-clickable:hover{background:color-mix(in srgb,var(--wb-blue) 16%,transparent);transform:translateY(-1px)}
+.heluo-wb-s-333 .heluo-wb-u-node{min-width:76px;padding:6px 9px}
+.heluo-wb-proj-foot{font-size:10.5px;color:var(--wb-text-light);line-height:1.35;padding-left:2px}
+.heluo-wb-u-node.lit{background:color-mix(in srgb,var(--wb-blue) 12%,var(--wb-surface));border-color:var(--wb-blue-border);box-shadow:0 2px 6px color-mix(in srgb,var(--wb-blue) 12%,transparent)}
+.heluo-wb-u-node.heluo-wb-clickable:hover{background:color-mix(in srgb,var(--wb-blue) 18%,var(--wb-surface));transform:translateY(-1px)}
 .heluo-wb-u-node-top{display:inline-flex;align-items:center;gap:3px}
 .heluo-wb-u-node-num{font-family:var(--wb-mono);font-size:13px;font-weight:800;color:var(--wb-idle);line-height:1.15}
 .heluo-wb-u-node.lit .heluo-wb-u-node-num{color:var(--wb-blue)}
-.heluo-wb-u-node-name{font-size:10px;color:var(--wb-text-muted);white-space:nowrap;margin-top:2px}
+.heluo-wb-u-node-name{font-size:11px;color:var(--wb-text-muted);white-space:nowrap;margin-top:2px}
 .heluo-wb-u-node.lit .heluo-wb-u-node-name{color:var(--wb-text);font-weight:600}
 .heluo-wb-impl-lbl{font-size:11px;font-weight:600;color:var(--wb-text-muted);margin-bottom:5px;display:flex;align-items:center;justify-content:space-between}
 .heluo-wb-rail-5{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
@@ -289,7 +289,7 @@ window.__ModuleLoader__.load({
 .heluo-wb-btn-sm.primary{background:var(--wb-blue-soft);border-color:var(--wb-blue-border);color:var(--wb-blue);font-weight:600}
 .heluo-wb-btn-sm.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-fill);border-color:var(--dsw-alias-button-primary-fill);color:var(--wb-on-primary)}
 .heluo-wb-btn-sm.solid,.heluo-wb-btn-primary{background:var(--dsw-alias-button-primary-fill);border-color:var(--dsw-alias-button-primary-fill);color:var(--wb-on-primary);font-weight:600}
-.heluo-wb-btn-sm.solid:hover:not(:disabled),.heluo-wb-btn-primary:hover:not(:disabled){background:var(--wb-blue-hover);border-color:var(--wb-blue-hover)}
+.heluo-wb-btn-sm.solid:hover:not(:disabled),.heluo-wb-btn.heluo-wb-btn-primary:hover:not(:disabled),.heluo-wb-btn-primary:hover:not(:disabled){background:var(--wb-blue-hover);border-color:var(--wb-blue-hover);color:var(--wb-on-primary)}
 .heluo-wb-btn-sm:disabled,.heluo-wb-btn:disabled{opacity:.52;cursor:not-allowed}
 .heluo-wb-card{border:1px solid var(--wb-border);border-radius:var(--dsw-radius-lg,10px);background:var(--wb-surface);padding:12px;display:flex;flex-direction:column;gap:8px}
 .heluo-wb-card-hdr{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
@@ -438,7 +438,7 @@ ${CFG_CSS}`;
 }
 .heluo-wb-dlv-btn:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover);border-color:var(--dsw-alias-border-l2)}
 .heluo-wb-dlv-btn.primary{background:var(--dsw-alias-button-primary-fill);border-color:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
-.heluo-wb-dlv-btn.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover);border-color:var(--dsw-alias-button-primary-hover)}
+.heluo-wb-dlv-btn.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover);border-color:var(--dsw-alias-button-primary-hover);color:var(--dsw-alias-label-primary-foreground)}
 .heluo-wb-dlv-btn:focus-visible,.heluo-wb-toolrow-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .heluo-wb-dlv-btn:disabled{opacity:.55;cursor:not-allowed}
 .heluo-wb-dlv-status{font-size:12px;color:var(--dsw-alias-state-success-primary)}
@@ -763,13 +763,15 @@ ${CFG_CSS}`;
     };
 
     const DOMAIN_TABS = [
-      { key: 'requirement', label: '需求', phase1: true },
-      { key: 'project', label: '项目', phase1: false },
-      { key: 'dev', label: '研发', phase1: false },
-      { key: 'efficiency', label: '效能', phase1: false },
-      { key: 'test', label: '测试', phase1: false },
+      { key: 'requirement', label: '需求', phase1: true, exposed: true },
+      { key: 'project', label: '项目', phase1: false, exposed: false },
+      { key: 'dev', label: '研发', phase1: false, exposed: true },
+      { key: 'test', label: '测试', phase1: false, exposed: false },
+      { key: 'delivery', label: '交付', phase1: false, exposed: true },
+      { key: 'insight', label: '洞察', phase1: false, exposed: true },
     ];
     const IMPLEMENTED_DOMAINS = Object.freeze(DOMAIN_TABS.filter((d) => d.phase1).map((d) => d.key));
+    const EXPOSED_DOMAINS = Object.freeze(DOMAIN_TABS.filter((d) => d.exposed).map((d) => d.key));
 
     const ROLE_LABELS = {
       req_mgr: '需求经理',
@@ -1592,8 +1594,8 @@ ${CFG_CSS}`;
           h(
             'div',
             {
-              className: `heluo-wb-inprog-pill${links.inProgress ? ' heluo-wb-clickable' : ''}`,
-              ...makePortalClickProps(links.inProgress, '进行中需求'),
+              className: 'heluo-wb-inprog-pill',
+              'data-testid': 'wb-kpi-req-inprogress',
             },
             h('span', { className: 'heluo-wb-inprog-num' }, formatNullable(ip?.progressTotal)),
             h('span', { className: 'heluo-wb-inprog-txt' }, '进行中'),
@@ -1801,7 +1803,7 @@ ${CFG_CSS}`;
                 ...makePortalClickProps(links.total, '项目总数'),
               },
               h(DuotoneIcon, { name: 'folderProj', tone: 'blue' }),
-              h('span', null, '总数'),
+              h('span', null, '项目总数'),
               h('strong', { style: { color: 'var(--wb-blue)', fontFamily: 'var(--wb-mono)', fontSize: '13.5px' } }, formatNullable(totalProj)),
             ),
             h(
@@ -1812,7 +1814,7 @@ ${CFG_CSS}`;
                 ...makePortalClickProps(links.delay, '延期项目'),
               },
               h(DuotoneIcon, { name: 'flame', tone: delayCount > 0 ? 'red' : 'muted' }),
-              h('span', null, '延期'),
+              h('span', null, '延期数'),
               h('strong', { style: { fontFamily: 'var(--wb-mono)', fontSize: '13.5px' } }, formatNullable(p?.delayNum)),
             ),
           ),
@@ -1831,24 +1833,35 @@ ${CFG_CSS}`;
           : null,
         h(
           'div',
-          { className: 'heluo-wb-u-414' },
+          { className: 'heluo-wb-s-333' },
           h(
             'svg',
-            { className: 'heluo-wb-u-rail', viewBox: '0 0 360 106', preserveAspectRatio: 'none', 'aria-hidden': 'true' },
-            h('path', { d: 'M 36 25 H 302 C 322 25 332 37 332 53 C 332 69 322 81 302 81 H 36', stroke: 'var(--wb-blue-border)', strokeWidth: 1.6, fill: 'none', strokeLinecap: 'round' }),
-            h('polyline', { points: '148,21.5 153,25 148,28.5', stroke: 'var(--wb-blue)', strokeWidth: 1.7, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }),
-            h('polyline', { points: '153,77.5 148,81 153,84.5', stroke: 'var(--wb-blue)', strokeWidth: 1.7, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+            { className: 'heluo-wb-u-rail', viewBox: '0 0 360 180', preserveAspectRatio: 'none', 'aria-hidden': 'true' },
+            h('path', {
+              d: 'M 66 28 H 342 C 351 28 355 40 355 59 C 355 78 351 90 342 90 H 18 C 9 90 5 102 5 121 C 5 140 9 152 18 152 H 294',
+              stroke: 'var(--wb-blue-border)',
+              strokeWidth: 1.6,
+              fill: 'none',
+              strokeLinecap: 'round',
+            }),
+            h('polyline', { points: '121,24.5 126,28 121,31.5', stroke: 'var(--wb-blue)', strokeWidth: 1.7, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+            h('polyline', { points: '235,24.5 240,28 235,31.5', stroke: 'var(--wb-blue)', strokeWidth: 1.7, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+            h('polyline', { points: '240,86.5 235,90 240,93.5', stroke: 'var(--wb-blue)', strokeWidth: 1.7, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+            h('polyline', { points: '126,86.5 121,90 126,93.5', stroke: 'var(--wb-blue)', strokeWidth: 1.7, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+            h('polyline', { points: '121,148.5 126,152 121,155.5', stroke: 'var(--wb-blue)', strokeWidth: 1.7, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+            h('polyline', { points: '235,148.5 240,152 235,155.5', stroke: 'var(--wb-blue)', strokeWidth: 1.7, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }),
           ),
           pNode(p?.newCreateNum, '新建', 'filePlus', { gridColumn: '1', gridRow: '1' }, links.newCreate),
-          pNode(p?.requirementAnalysisNum, '需分', 'searchDoc', { gridColumn: '2', gridRow: '1' }, links.requirementAnalysis),
-          pNode(p?.projectApplicationNum, '立项', 'clipboard', { gridColumn: '3', gridRow: '1' }, links.projectApplication),
-          pNode(p?.projectPlanningNum, '规划', 'compass', { gridColumn: '4', gridRow: '1' }, links.projectPlanning),
-          pNode(p?.designAndDevelopmentNum, '设研', 'codeBox', { gridColumn: '5', gridRow: '1 / 3', justifySelf: 'center', width: '60px' }, links.designAndDevelopment),
-          pNode(p?.releaseNum, '投产', 'flag', { gridColumn: '1', gridRow: '2' }, links.release),
-          pNode(p?.regressionTestingNum, '回测', 'repeat', { gridColumn: '2', gridRow: '2' }, links.regressionTesting),
-          pNode(p?.acceptanceTestingNum, '验测', 'checkCircle', { gridColumn: '3', gridRow: '2' }, links.acceptanceTesting),
-          pNode(p?.systemTestingNum, '系测', 'flask', { gridColumn: '4', gridRow: '2' }, links.systemTesting),
+          pNode(p?.requirementAnalysisNum, '需求分析', 'searchDoc', { gridColumn: '2', gridRow: '1' }, links.requirementAnalysis),
+          pNode(p?.projectApplicationNum, '立项申请', 'clipboard', { gridColumn: '3', gridRow: '1' }, links.projectApplication),
+          pNode(p?.projectPlanningNum, '项目规划', 'compass', { gridColumn: '3', gridRow: '2' }, links.projectPlanning),
+          pNode(p?.designAndDevelopmentNum, '设计开发', 'codeBox', { gridColumn: '2', gridRow: '2' }, links.designAndDevelopment),
+          pNode(p?.systemTestingNum, '系统测试', 'flask', { gridColumn: '1', gridRow: '2' }, links.systemTesting),
+          pNode(p?.acceptanceTestingNum, '验收测试', 'checkCircle', { gridColumn: '1', gridRow: '3' }, links.acceptanceTesting),
+          pNode(p?.regressionTestingNum, '回归测试', 'repeat', { gridColumn: '2', gridRow: '3' }, links.regressionTesting),
+          pNode(p?.releaseNum, '投产实施', 'flag', { gridColumn: '3', gridRow: '3' }, links.release),
         ),
+        h('div', { className: 'heluo-wb-proj-foot' }, '*以上数据统计已排除最终状态下（完成、关闭）的项目'),
       );
     }
 
@@ -2170,18 +2183,18 @@ ${CFG_CSS}`;
           const next = checked
             ? Array.from(new Set([...prev.visibleDomains, key]))
             : prev.visibleDomains.filter((k) => k !== key);
-          if (next.length === 0) return prev;
+          if (!next.some((k) => EXPOSED_DOMAINS.includes(k))) return prev;
           return { ...prev, rolePreset: 'custom', visibleDomains: next };
         });
       };
 
       const moveDomain = (key, delta) => {
         setPrefs((prev) => {
-          const visibleImplementedOrder = prev.domainOrder.filter((k) => IMPLEMENTED_DOMAINS.includes(k));
-          const curIdx = visibleImplementedOrder.indexOf(key);
+          const visibleExposedOrder = prev.domainOrder.filter((k) => EXPOSED_DOMAINS.includes(k));
+          const curIdx = visibleExposedOrder.indexOf(key);
           const targetIdx = curIdx + delta;
-          if (curIdx < 0 || targetIdx < 0 || targetIdx >= visibleImplementedOrder.length) return prev;
-          const neighborKey = visibleImplementedOrder[targetIdx];
+          if (curIdx < 0 || targetIdx < 0 || targetIdx >= visibleExposedOrder.length) return prev;
+          const neighborKey = visibleExposedOrder[targetIdx];
           const fullIdx = prev.domainOrder.indexOf(key);
           const fullTargetIdx = prev.domainOrder.indexOf(neighborKey);
           if (fullIdx < 0 || fullTargetIdx < 0) return prev;
@@ -2287,7 +2300,7 @@ ${CFG_CSS}`;
                     ),
                   ),
                 ),
-                IMPLEMENTED_DOMAINS.length > 1
+                EXPOSED_DOMAINS.length > 1
                   ? h(
                     'div',
                     null,
@@ -2295,7 +2308,7 @@ ${CFG_CSS}`;
                     h(
                       'div',
                       { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
-                      prefs.domainOrder.filter((key) => IMPLEMENTED_DOMAINS.includes(key)).map((key, idx, list) => {
+                      prefs.domainOrder.filter((key) => EXPOSED_DOMAINS.includes(key)).map((key, idx, list) => {
                         const meta = DOMAIN_TABS.find((d) => d.key === key);
                         return h(
                           'div',
@@ -2309,6 +2322,7 @@ ${CFG_CSS}`;
                             { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 500 } },
                             h('input', {
                               type: 'checkbox',
+                              'data-testid': `wb-cfg-domain-toggle-${key}`,
                               checked: prefs.visibleDomains.includes(key),
                               onChange: (e) => toggleDomain(key, e.target.checked),
                             }),
@@ -2317,8 +2331,8 @@ ${CFG_CSS}`;
                           h(
                             'div',
                             { style: { display: 'flex', gap: '4px' } },
-                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === 0, onClick: () => moveDomain(key, -1) }, '↑'),
-                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === list.length - 1, onClick: () => moveDomain(key, 1) }, '↓'),
+                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', 'data-testid': `wb-cfg-domain-up-${key}`, disabled: idx === 0, onClick: () => moveDomain(key, -1) }, '↑'),
+                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', 'data-testid': `wb-cfg-domain-down-${key}`, disabled: idx === list.length - 1, onClick: () => moveDomain(key, 1) }, '↓'),
                           ),
                         );
                       }),
@@ -3626,20 +3640,35 @@ ${CFG_CSS}`;
     }
 
     // §6.2 Project Domain (Phase 2 Reserved)
-    // 二期「项目」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.6 注册 project。
+    // 二期「项目」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.7 注册 project。
 
     // §6.3 Dev Domain (Phase 2 Reserved)
-    // 二期「研发」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.6 注册 dev。
+    // 二期「研发」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.7 注册 dev。
 
-    // §6.4 Efficiency Domain (Phase 2 Reserved)
-    // 二期「效能」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.6 注册 efficiency。
+    // §6.4 Testing Domain (Phase 2 Reserved)
+    // 二期「测试」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.7 注册 test。
 
-    // §6.5 Testing Domain (Phase 2 Reserved)
-    // 二期「测试」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.6 注册 test。
+    // §6.5 Delivery (CICD) Domain (Phase 2 Reserved)
+    // 二期「交付（CICD）」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.7 注册 delivery。
 
-    // §6.6 Domain View Registry
-    function renderPhase2Placeholder(t) {
-      return h('div', { className: 'heluo-wb-card', 'data-testid': 'wb-phase2-placeholder' }, t('status.phase2Notice'));
+    // §6.6 Insight Domain (Phase 2 Reserved)
+    // 二期「洞察」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.7 注册 insight。
+
+    // §6.7 Domain View Registry
+    function renderPhase2Placeholder(t, domainMeta) {
+      return h(
+        'div',
+        { className: 'heluo-wb-card', 'data-testid': 'wb-phase2-placeholder', 'data-domain-key': domainMeta?.key || '' },
+        domainMeta?.label
+          ? h(
+            'div',
+            { className: 'heluo-wb-card-hdr' },
+            h('span', { className: 'heluo-wb-card-title' }, domainMeta.label),
+            h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, '规划建设中'),
+          )
+          : null,
+        h('div', { style: { fontSize: '12.5px', color: 'var(--wb-text-muted)', lineHeight: 1.55 } }, t('status.phase2Notice')),
+      );
     }
 
     const DOMAIN_VIEW_RENDERERS = {
@@ -3665,7 +3694,7 @@ ${CFG_CSS}`;
       },
     };
 
-    // §6.7 Conversation Deliverables & ToolView
+    // §6.8 Conversation Deliverables & ToolView
     const DELIVERABLE_KEY = 'forge-req-deliverables';
     const DELIVERABLE_TOOL_NAME = 'forge_workbench_doc_deliver';
     const RENDER_TOOL_NAME = 'forge_workbench_doc_render';
@@ -4194,8 +4223,8 @@ ${CFG_CSS}`;
         rolePreset: 'req_mgr',
         visibleBoards: ['requirement', 'implementation', 'project'],
         boardOrder: ['requirement', 'implementation', 'project'],
-        visibleDomains: ['requirement'],
-        domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+        visibleDomains: ['requirement', 'dev', 'delivery', 'insight'],
+        domainOrder: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
       };
 
       const hostServices = typeof getHostServices === 'function' ? getHostServices() : {};
@@ -4393,18 +4422,20 @@ ${CFG_CSS}`;
       };
 
       const orderedVisibleBoards = prefs.boardOrder.filter((k) => prefs.visibleBoards.includes(k));
-      const implementedVisibleDomains = prefs.domainOrder.filter(
-        (k) => IMPLEMENTED_DOMAINS.includes(k) && prefs.visibleDomains.includes(k),
+      const exposedVisibleDomains = prefs.domainOrder.filter(
+        (k) => EXPOSED_DOMAINS.includes(k) && prefs.visibleDomains.includes(k),
       );
-      const orderedVisibleDomains = implementedVisibleDomains.length > 0
-        ? implementedVisibleDomains
-        : [...IMPLEMENTED_DOMAINS];
+      const orderedVisibleDomains = exposedVisibleDomains.length > 0
+        ? exposedVisibleDomains
+        : [...EXPOSED_DOMAINS];
       const effectiveBoardTab = orderedVisibleBoards.includes(activeBoardTab)
         ? activeBoardTab
         : (orderedVisibleBoards[0] || null);
       const effectiveDomain = orderedVisibleDomains.includes(activeDomain)
         ? activeDomain
         : (orderedVisibleDomains[0] || 'requirement');
+      const effectiveDomainMeta = DOMAIN_TABS.find((d) => d.key === effectiveDomain)
+        || { key: effectiveDomain, label: effectiveDomain, phase1: false };
 
       const renderActiveBoard = () => {
         if (effectiveBoardTab === 'requirement') {
@@ -4534,6 +4565,7 @@ ${CFG_CSS}`;
                         type: 'button',
                         role: 'tab',
                         'aria-selected': effectiveDomain === key,
+                        'data-testid': `wb-domain-tab-${key}`,
                         title: meta.phase1 ? meta.label : `${meta.label}（二期待澄清）`,
                         className: `heluo-wb-tab${effectiveDomain === key ? ' active' : ''}`,
                         onClick: () => setActiveDomain(key),
@@ -4564,7 +4596,7 @@ ${CFG_CSS}`;
                     loading,
                     t,
                   })
-                  : renderPhase2Placeholder(t),
+                  : renderPhase2Placeholder(t, effectiveDomainMeta),
               ),
             )
             : null),
@@ -5206,6 +5238,7 @@ ${CFG_CSS}`;
       PLUGIN_ID,
       TAB_KIND,
       IMPLEMENTED_DOMAINS,
+      EXPOSED_DOMAINS,
       inject,
       apply,
       workbenchApi,

@@ -1,15 +1,16 @@
 # DOP Workbench
 
-Connect to the enterprise DOP delivery workbench in DeepSeek Harness to view cross-platform to-dos, track progress across requirements, releases, and projects, and collaborate through the full R&D lifecycle right in chat.
+Open the enterprise DOP delivery workbench in the right sidebar to track cross-platform to-dos and progress boards, run multi-turn requirement clarification, and deliver template-based Word documents directly from chat.
 
-## Key Capabilities
+## Features
 
-- **To-Do Aggregation & Progress Boards**: Aggregates 7 to-do channels together with Requirement, Implementation, and Project progress boards, with direct links back to DOP pages.
-- **Full-Lifecycle R&D Delivery**: Covers requirements, projects, development, testing, and efficiency domains. Phase 1 highlights one-sentence requirement drafting, RMP outline & section inspection, and guided user-story splitting into the unsent chat draft box.
-- **Unified Enterprise IAM & Quick Intranet Switching**: Authenticates automatically via Enterprise Account (IAM) with zero separate tokens. Switch to your intranet DOP endpoint via private-bundle defaults, shared `FORGE_DEVOPS_DOP_ENDPOINT` (and `FORGE_DEVOPS_TIMEOUT_MS`), or the Connection Settings panel below. When the employee package detected the office or development network at install time, a workbench with no configured address uses the DOP entry of the current network.
+- **To-Do Aggregation & Progress Boards**: Consolidates 7 to-do channels alongside Requirement, Implementation, and Project progress boards; filter by team or role view and open valid stages or work items directly on the platform.
+- **Guided Clarification & Word Delivery**: Launch "Clarify & Draft Requirement" to select a business requirement template, attach RDP documents, DOP requirements/attachments, or local Word/PDF/Markdown/wireframe files into a fresh session draft box, and deliver formatted `.docx` outputs via the chat tail card with one-click download and sidebar preview.
+- **Six-Domain Lifecycle Roadmap**: Designed across requirements, projects, development, testing, delivery (CI/CD), and insights. The workbench currently displays four tabs—Requirements, Development, Delivery, and Insights (customizable under Customize)—with Phase 1 delivering full Overview boards and Requirement domain capabilities (including 12 workbench tools) and remaining domains rolling out progressively.
+- **Unified Enterprise IAM & Intranet Switching**: Authenticates automatically via Enterprise Account (IAM) without static tokens. Supports enterprise defaults, install-time network-zone detection, and live endpoint switching under Connection Settings.
 
 ## Usage
 
-1. Click **DOP Workbench** in the top-left sidebar to open the right-hand tab.
-2. Set `FORGE_DEVOPS_DOP_ENDPOINT` or enter your DOP base URL under Connection Settings and click Save. With an enterprise employee package whose installer already detected the current network, no configuration is needed; if the workbench still reports a missing address, ask your administrator to rerun the installer.
-3. Ensure you are signed in under Settings → Enterprise Account (IAM).
+1. Click **DOP Workbench** in the top-left sidebar to open the panel on the right; new conversations keep the workbench open automatically.
+2. If a service address is required, set `FORGE_DEVOPS_DOP_ENDPOINT` or save your DOP URL under Connection Settings (automatically pre-filled when the enterprise installer detected your network zone).
+3. Sign in under Settings → Enterprise Account (IAM) if prompted. Platform queries stay read-only, and generated prompts are placed into the draft box without auto-sending.

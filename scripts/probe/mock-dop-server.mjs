@@ -785,7 +785,7 @@ export function createMockDopServer(options = {}) {
       });
     }
 
-    // --- Domain: phase2 reserved（项目 / 研发 / 效能 / 测试四域待采契约路由占位） ---
+    // --- Domain: phase2 reserved（项目 / 研发 / 测试 / 交付 / 洞察五域待采契约路由占位） ---
     return sendJson(res, 404, { error: 'Not Found', path: pathname });
   };
 
@@ -1048,7 +1048,7 @@ export function createMockDopServer(options = {}) {
       return sendJson(res, 200, payload);
     }
 
-    // --- Domain: phase2 reserved（项目 / 研发 / 效能 / 测试四域待采契约路由占位） ---
+    // --- Domain: phase2 reserved（项目 / 研发 / 测试 / 交付 / 洞察五域待采契约路由占位） ---
     return sendJson(res, 404, { error: 'Not Found', path: pathname });
   };
 

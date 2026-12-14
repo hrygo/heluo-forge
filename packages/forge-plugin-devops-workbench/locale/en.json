@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DOP Workbench",
-    "description": "To-dos and progress boards across requirements, projects, development, testing and efficiency.",
+    "description": "To-dos, progress boards, guided requirement clarification and Word delivery across requirements, projects, dev, testing, delivery and insights.",
     "detail": "docs/DETAIL.en.md"
   },
   "plugin": {

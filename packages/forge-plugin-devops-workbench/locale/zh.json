@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DOP 工作台",
-    "description": "覆盖需求、项目、研发、测试与效能的待办和进展看板。",
+    "description": "汇聚待办与三大进展看板，支持需求多轮澄清与模板化 Word 交付，覆盖需求、项目、研发、测试、交付与洞察。",
     "detail": "docs/DETAIL.zh.md"
   },
   "plugin": {

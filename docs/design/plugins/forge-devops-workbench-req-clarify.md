@@ -13,7 +13,7 @@
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-10 |
+| 最后更新 | 2026-12-14 |
 | 门禁 | G1 接口与模板契约核验；G2 宿主交付卡片与内网实机联调验收 |
 | 模块状态 | 已实现（本地离线 63 项单测/守卫测试与 2 项挡板测试全绿；已完成基于脱敏 22-part `*.ooxml-shell.json` 与 `doc-brand-profile` PNG/文本注入的端到端模板渲染、动态 TOC 重建、原生 `flowchart`/`architecture`/`wireframe` 三类图示、`.docx`/`.pdf` 分章节文本与内嵌图隔离抽取及 `forge_workbench_doc_render` 分段草稿累加渲染机制验证；5 场景多轮离线评测及前期基于 OpenCode Go `deepseek-v4.1-flash` 的实机多轮澄清评测已通过；内网真实 DOP/RDP/知识库/AIC 品牌接口与双端实机验收待验） |
 
@@ -96,7 +96,7 @@
 | `assets/templates/*.template.json` 与 `*.ooxml-shell.json` | 随包明文母版规格与脱敏壳资源 | 2 份明文 UTF-8 业务需求中性结构规格（`business-req-v1.6.template.json` 41 标题 14 表、`business-req-initiation-v1.6.template.json` 12 标题 5 表）+ 2 份 22-part 原版脱敏 OOXML 模板壳（`*.ooxml-shell.json`，含合法闭合 `documentShell`、占位标签、`styleProfile` 表列宽指纹及 1×1 透明占位 PNG，零真实机构词与图片二进制） |
 | `src/domains/requirement/{tools,prompts,routes,service}.mjs` | 需求域对外聚合接口 | 扩展 6 个新增原子 Tool（含 `forge_workbench_doc_inspect` 与 `forge_workbench_doc_render`）、升级 `req.clarify.start` 引导读取预解析模板规范、挂载 `/templates`、`/requirements/:id/attachments`、`/deliverables/:deliveryId/download` 路由 |
 | `src/index.mjs` | Host 顶层装配入口 | `inject` 维持 `[]`；以动态可选绑定探测并挂载 `skills` 服务，并在插件卸载时联动清理暂存附件目录与交付索引 |
-| `client.js` | Browser 单文件 UI（P1） | 保持零相对 ESM 导入与 `// §1`–`// §8`；将 `// §6.1` 与 `// §5.5` 收敛为「需求澄清与编写」单入口弹窗；新增 `// §6.7` 锚点注册 `forge-req-deliverables` 事件投影、`conversation.chat.turnTail` 交付卡片与 `tool.call.toolview` 过程行 |
+| `client.js` | Browser 单文件 UI（P1） | 保持零相对 ESM 导入与 `// §1`–`// §8`；将 `// §6.1` 与 `// §5.5` 收敛为「需求澄清与编写」单入口弹窗；新增 `// §6.8` 锚点注册 `forge-req-deliverables` 事件投影、`conversation.chat.turnTail` 交付卡片与 `tool.call.toolview` 过程行 |
 
 ## 5. 接口与配置
 
@@ -216,7 +216,7 @@ export interface DocDeliverArgs {
      - **本地参考文件 / 原型图（可选）**：提供统一拖拽区（`wb-clarify-file-dropzone`）及隐藏原生文件选择器（`wb-clarify-file-input`），支持直接拖入或点击弹出系统选择对话框选取本地 Word、PDF、Markdown、界面原型图，展示文件芯片并支持单独移除。
    - 弹窗页脚左侧提供默认勾选的 **`☑ 开启新会话`** 复选框（`wb-clarify-new-session-checkbox`）及小圆圈问号 **`?`** 提示（`wb-clarify-new-session-tip`，悬停/聚焦/点击展示说明：推荐开启新会话以避免旧对话历史干扰，生成效果更好；宿主不支持自动新建会话时自动禁用并提示写入当前会话），右侧主按钮文案为 **「生成提示词」**；弹窗内**不渲染**「导出 Word / 标注需求条目 / 保存至需求管理平台」等交付勾选项。点击「生成提示词」后**一步直达**写入目标会话草稿箱（默认通过宿主 `uiWorkspace.openWorkspace` + `conversation.input.requestDraftInitialization` + `conversation.createDrafts`/`addAttachments` 在全新干净会话中写入提示词并挂载本地附件；取消勾选时写入当前会话草稿箱）并关闭弹窗，**严格不自动 `send()`**；仅当直写失败（如工作区未选定）或宿主未暴露直写接口时，才回退弹出确认框供复制提示词兜底（需求/故事卡片动作仍保留预览确认框）。
    - **新会话自动保持右侧 DOP 工作台开启**：针对宿主 `sidebarRight` 的单会话隔离（per-session）绑定机制，`apply(ctx)` 顶层维护会话工作台跟随状态与安全重试句柄；无论通过弹窗新建会话还是用户点击左侧栏「+ 新会话」进入空白新会话，均通过 `sidebarRight.mounted` 监听并温和重试调用 `openTab('forge-devops-workbench')` 为新会话自动打开 DOP 工作台（切回已有其他页签的历史会话或同会话手动关闭后再切会话时不强弹，且超时不误弹抽屉）。
-2. **对话流专属交付卡片（`client.js` `// §6.7`）**：
+2. **对话流专属交付卡片（`client.js` `// §6.8`）**：
    - 在 `apply(ctx)` 阶段安全检测 `ctx.uiConversation?.events?.register` 是否存在；存在时注册 `kind: 'forge-req-deliverables'` 的 Turn 折叠器：同时识别同一 Turn 内工具名为 `forge_workbench_doc_render` 或 `forge_workbench_doc_deliver` 且 `isError !== true` 的 `tool/result`，解析其中的 `{ ok: true, delivery }` 结构放入该 Turn 数据（同路径自动去重）；
    - 向 `conversation.chat.turnTail` 注册列表卡片 `ForgeReqDeliverableCard`（`id: '@heluo/forge-plugin-devops-workbench:req-deliverable'`）：
      - 仅当当前 Turn 存在有效 `delivery` 记录时渲染，位于最终回复正文正下方、消息动作页脚上方，复用宿主圆角、边框与字体变量；
@@ -302,7 +302,7 @@ flowchart TD
 |---|---|---|
 | 文档与仓库规则 | 本详设与契约编号唯一性、元数据、内部锚点、表格列宽与零敏感扫描验证 | `pnpm check:docs`、`pnpm check:repo`、`pnpm check:version` |
 | 后端单元与安全边界测试 | `kb-api`（`200 空体` 判空、18 位长整型字符串保真、数组/包装/单对象兼容）、`attachment-stage`（路径防穿越、20 MiB 截断、`400` 错误映射、`dispose()` 清理）、`template-store`（OOXML `Heading1~5` 解析、离线母版回退）、`deliverable`（非 `.docx`/伪造 ZIP/越界拦截）、`req-clarify-skill`（frontmatter 校验、幂等装配、缺 `skills` 安全降级） | `node --test "packages/forge-plugin-devops-workbench/test/*.test.mjs"` |
-| 结构守卫与变异防线 | 更新 `test/service-structure.test.mjs` 与 `test/client-structure.test.mjs`：单向依赖守卫、装配点零业务状态、`client.js` 零相对导入与 `// §6.7` 锚点符号归属校验及对应变异必败断言 | `node --test packages/forge-plugin-devops-workbench/test/service-structure.test.mjs packages/forge-plugin-devops-workbench/test/client-structure.test.mjs` |
+| 结构守卫与变异防线 | 更新 `test/service-structure.test.mjs` 与 `test/client-structure.test.mjs`：单向依赖守卫、装配点零业务状态、`client.js` 零相对导入与 `// §6.8` 锚点符号归属校验及对应变异必败断言 | `node --test packages/forge-plugin-devops-workbench/test/service-structure.test.mjs packages/forge-plugin-devops-workbench/test/client-structure.test.mjs` |
 | 独立挡板集成测试 | 扩展 `scripts/probe/mock-dop-server.mjs` 与纯合成脱敏夹具，验证 `/aiprovider/api/llm/search`、`listPageByDocVer?knowledgeBaseStatus=2`、`entityid=137` 模板列表、`downloadDoc` 中性 `.docx` 流、`/story/paged` 与 `/attachment/download` 全链路协议仿真 | `node --test tests/probe-mock-dop-server.test.mjs` |
 | 产物与敏感扫描 | 验证发布 tarball 携带 `skills/` 与纯净明文 `assets/templates/*.template.json`，同时零泄漏 `scripts/probe/`、`test/`、内网域名及敏感图片；校验敏感扫描团队词库零命中、零二进制阻断 | `node scripts/audit-tarball.mjs` 与团队敏感词库只读检查 |
 | 真实宿主与多轮自动化评测 | 在隔离 `DSH_HOME` 启动 DSH Web + 本地代理/真实推理模型 + `mock-dop-server.mjs` 验证完整交互闭环；同时通过 `scripts/probe/run-req-clarify-eval.mjs`（支持 `--offline` 5 场景评分校验与 `--live` 多轮工具调用闭环评测，覆盖动态 TOC 清理、相关性隔离、多模态降级与双原生图示产出）持续回归验证 | `node scripts/probe/run-req-clarify-eval.mjs --offline` / `--live` 与隔离浏览器实测清单 |
@@ -326,5 +326,5 @@ flowchart TD
 
 1. **波次 1 · 挡板契约底座与 3 个只读原子 Tool（已落地并离线验收）**：扩展 `mock-dop-server.mjs` 与纯合成脱敏夹具（覆盖 RAG 搜索含 200 空体与 18 位长整型、`listPageByDocVer` `knowledgeBaseStatus=2`、`entityid=137`、`.docx` 流与 DOP 需求附件流），落地 `kb-api.mjs`、`attachment-stage.mjs`、`template-store.mjs` 及对应 3 个只读 Tool 与单测。
 2. **波次 2 · 随包预解析模板规范、脱敏 OOXML 模板壳、动态目录与原生图示引擎（已落地并离线验收）**：按最新官方 2 份业务需求模板产出全量脱敏明文 `.template.json` 规格（需求分析 9 章 41 标题 14 表 + 项目立项 7 章 12 标题 5 表）、22-part 脱敏 OOXML 壳 `*.ooxml-shell.json`（`source: 'cached-shell'`）与静态预解析参考 `tpl-business-req-v1.6.md` / `tpl-business-req-initiation-v1.6.md`，升级 `ooxml.mjs` 支持动态重构 TOC 目录缓存与正文 `_TocWb*` 书签绑定以及原生可编辑 `flowchart`/`wireframe` 图示渲染（`sections[].diagrams`）、`template-store.mjs`（常态零下载解析 + `forceRefresh: true` 在线刷新）、新增 `brand-profile.mjs`（`/aic/api/workbench/doc-brand-profile`）、`doc-renderer.mjs`（`forge_workbench_doc_render`）以及 `deliverable.mjs`（`forge_workbench_doc_deliver`）和对应单测；并已验证随包壳结合官方 PNG 渲染的 22 部件完整性、目录无旧占位符残留与双图渲染能力。
-3. **波次 3 · 工作台单入口极简弹窗、动态平台称呼、多模态分层与 `turnTail` 下载卡片（已落地并离线验收）**：工作台需求页签收口为单入口「需求澄清与编写」弹窗（固定双语义业务需求模板 + 支持点击/拖拽本地文件 + 默认勾选「开启新会话」与 `?` 说明提示 + 「生成提示词」一步直达写入草稿箱与原生附件 + 新会话自动保持右侧工作台开启，草稿提示改由工作台自身 5 秒自消横幅提示且不触发宿主持久灰条），弹窗与工作台全局统一采用 `DOP`/`RDP`（经 `brandStore` 响应 `uiLabels`），强化 `req-clarify` 首轮并行取证、无关材料隔离、纯文本多模态降级与禁用产后二次复查规范，同步新增 `/templates`、`/requirements/:id/attachments`、`/deliverables/:deliveryId/download` 路由与 `// §6.7` 交付卡片及守卫用例。
+3. **波次 3 · 工作台单入口极简弹窗、动态平台称呼、多模态分层与 `turnTail` 下载卡片（已落地并离线验收）**：工作台需求页签收口为单入口「需求澄清与编写」弹窗（固定双语义业务需求模板 + 支持点击/拖拽本地文件 + 默认勾选「开启新会话」与 `?` 说明提示 + 「生成提示词」一步直达写入草稿箱与原生附件 + 新会话自动保持右侧工作台开启，草稿提示改由工作台自身 5 秒自消横幅提示且不触发宿主持久灰条），弹窗与工作台全局统一采用 `DOP`/`RDP`（经 `brandStore` 响应 `uiLabels`），强化 `req-clarify` 首轮并行取证、无关材料隔离、纯文本多模态降级与禁用产后二次复查规范，同步新增 `/templates`、`/requirements/:id/attachments`、`/deliverables/:deliveryId/download` 路由与 `// §6.8` 交付卡片及守卫用例。
 4. **波次 4 · 隔离真机与自动化多轮澄清评测（已落地外网实测，内网实机待验）**：已完成 5 场景离线评测集与基于 OpenCode Go `deepseek-v4.1-flash` + 独立挡板的多轮实机澄清自动化验证（覆盖一句话新需求、无关参考材料隔离、图文多模态入参及 `flowchart`+`wireframe` 双图生成，所有目标案例均 100/100 通过且产后零冗余检查）；前期基线亦在隔离 DSH `0.2.2-rc.5` Web 跑通真浏览器全链路闭环；内网真实 DOP/RDP/知识库/AIC 品牌接口及 Windows/银河麒麟桌面端双端实机验收尚待内网环境复测完成。
