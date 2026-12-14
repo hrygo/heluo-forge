@@ -152,6 +152,31 @@ test('运行时台账是发行默认宿主：等于基线放行，漂移即 code
   }
 });
 
+test('pnpm-workspace 版本字面量只放行等于基线的版本，不写死基线', () => {
+  const root = fixtureRoot();
+  try {
+    const file = join(root, 'pnpm-workspace.yaml');
+    writeFileSync(file, [
+      'minimumReleaseAgeExclude:',
+      `  - '@deepseek-ai/dsh-brand@${BASELINE}'`,
+      `  - '@deepseek-ai/dsh-llm@${BASELINE}'`,
+      '',
+    ].join('\n'));
+    let rows = listCodeOccurrences(root, BASELINE).filter((row) => row.file === 'pnpm-workspace.yaml');
+    assert.ok(rows.length > 0);
+    assert.ok(rows.every((row) => row.kind === 'code-exception'), JSON.stringify(rows));
+    writeFileSync(file, [
+      'minimumReleaseAgeExclude:',
+      `  - '@deepseek-ai/dsh-brand@${sibling(BASELINE)}'`,
+      '',
+    ].join('\n'));
+    rows = listCodeOccurrences(root, BASELINE).filter((row) => row.file === 'pnpm-workspace.yaml');
+    assert.ok(rows.length > 0);
+    assert.ok(rows.every((row) => row.kind === 'code-forbidden'), JSON.stringify(rows));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 test('readDshVersion 读单一真源，且形状合法', () => {
   assert.match(BASELINE, DSH_VERSION_SHAPE);
   assert.equal(readDshVersion(ROOT), BASELINE);

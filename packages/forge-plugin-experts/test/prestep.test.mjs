@@ -380,6 +380,30 @@ test('apply() disables new dispatch tools when dispatchEnabled is true and agent
   assert.ok(registeredTools.includes('forge_experts.cancel'), 'cancel tool remains available (§9.2)');
 });
 
+test('dispatch stays fail-closed on the rc.2 event-only host until agent/pre-step wiring exists', async () => {
+  const warnings = [];
+  const registeredTools = [];
+  const listeners = new Map();
+  let providedHost = null;
+  const ctx = {
+    on(name, listener) { listeners.set(name, listener); return () => listeners.delete(name); },
+    get(serviceName) {
+      if (serviceName === 'webServer') return { register: () => () => {} };
+      if (serviceName === 'tools') {
+        return { register(def) { registeredTools.push(def.name); return () => {}; } };
+      }
+      return undefined;
+    },
+    provide(name, value) { if (name === 'forgeExperts') providedHost = value; },
+    effect() {},
+    logger: { warn(msg) { warnings.push(msg); } },
+  };
+  await apply(ctx, { managementEnabled: true, dispatchEnabled: true });
+  assert.equal(listeners.size, 0, 'the current host has agent/pre-step but this adapter has not claimed it yet');
+  assert.equal(providedHost.dispatchEnabled, false);
+  assert.ok(!registeredTools.includes('forge_experts.delegate'));
+  assert.ok(warnings.some((m) => m.includes('agentHooks.registerPreStep unavailable')));
+});
 test('delegated turn finalizing past TTL preserves delegatedTaskId and never prompts user to resend (#484)', async () => {
   let clock = 1_700_000_000_000;
   const activeScope = makeScope();

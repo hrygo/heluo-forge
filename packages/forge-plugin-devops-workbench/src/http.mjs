@@ -8,6 +8,7 @@
  *   4. 仅维护公共基础路由与各领域 `routes.mjs` 注册表，各域互不冲突。
  */
 import { Buffer } from 'node:buffer';
+import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 import { ERROR_CODES, WorkbenchError, toErrorEnvelope } from './shared/errors.mjs';
 import { createOverviewRoutes } from './domains/overview/routes.mjs';
 import { createRequirementRoutes } from './domains/requirement/routes.mjs';
@@ -186,82 +187,6 @@ function toIntOrDefault(val, fallback, min = 1, max = 200) {
   return n;
 }
 
-/**
- * 复用 DSH Connection 同源鉴权（与 @heluo/forge-core-iam 一致，CORP-DSH-DESIGN-028 / CORP-DSH-ENG-003 P3）。
- * Connection seam 为同步契约：宿主未注册 connection、非同步返回或抛出异常时一律 fail-closed 返回 503，
- * 绝不仅凭可伪造的自定义请求头放行。
- *
- * @param {unknown} headers
- * @param {(() => object | undefined) | undefined} getConnection
- * @returns {401 | 403 | 503 | undefined}
- */
-function connectionRejection(headers, getConnection) {
-  let host;
-  try {
-    host = typeof getConnection === 'function' ? getConnection() : undefined;
-  } catch {
-    return 503;
-  }
-  try {
-    if (!host || typeof host !== 'object') return 503;
-    const requestHeaders = isPlainObject(headers) ? headers : {};
-    // 新版宿主：connection.admit 同时应用 Host/Origin 来源策略与凭据校验，
-    // 回答 { peer } 或 { rejection }；仅做凭据校验的 authentication 子服务
-    // 不含来源策略，只作回退。
-    let admit = typeof host.admit === 'function' ? host.admit : undefined;
-    if (!admit) {
-      let connection;
-      try {
-        connection = host.connection;
-      } catch {
-        connection = undefined;
-      }
-      try {
-        admit = connection && typeof connection.admit === 'function' ? (request) => connection.admit(request) : undefined;
-      } catch {
-        admit = undefined;
-      }
-    }
-    if (admit) {
-      const admission = admit({ headers: requestHeaders });
-      if (admission && typeof admission.then === 'function') {
-        Promise.resolve(admission).catch(() => {});
-        return 503;
-      }
-      if (!admission || typeof admission !== 'object') return 503;
-      if ('peer' in admission) return undefined;
-      return admission.rejection === 401 || admission.rejection === 403 ? admission.rejection : 503;
-    }
-    // 旧版宿主：Connection 直接给出拒绝状态，undefined 即放行。
-    let legacy;
-    try {
-      legacy = typeof host.requestRejection === 'function' ? host : undefined;
-    } catch {
-      // 新版宿主 的严格注入代理拒绝读取未声明的 requestRejection。
-      legacy = undefined;
-    }
-    if (legacy) {
-      const result = legacy.requestRejection({ headers: requestHeaders });
-      if (result === undefined || result === 401 || result === 403) return result;
-      if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
-      return 503;
-    }
-    // 新版宿主：connection.authentication 凭据校验器回答 { peer } 或 { rejection }。
-    const authentication = host.authentication ?? host['connection.authentication'];
-    if (!authentication || typeof authentication.authenticate !== 'function') return 503;
-    const admission = authentication.authenticate({ headers: requestHeaders });
-    if (admission && typeof admission.then === 'function') {
-      Promise.resolve(admission).catch(() => {});
-      return 503;
-    }
-    if (!admission || typeof admission !== 'object') return 503;
-    if ('peer' in admission) return undefined;
-    return admission.rejection === 401 || admission.rejection === 403 ? admission.rejection : 503;
-  } catch {
-    return 503;
-  }
-}
-
 function buildCoreRoutes(service) {
   return [
     {
@@ -365,7 +290,7 @@ export function createWorkbenchHttpApi(service, options = {}) {
     const normSub = normalizePath(subPath);
 
     try {
-      const connRejected = connectionRejection(headers, getConnection);
+      const connRejected = connectionRejection({ headers, method }, getConnection);
       if (connRejected === 401) {
         return failFromError(
           new WorkbenchError(ERROR_CODES.UNAUTHORIZED, '未通过宿主同源会话鉴权', {

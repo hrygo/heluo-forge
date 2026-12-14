@@ -755,3 +755,18 @@ test('/session-candidates mirrors /mentions, /catalog?domain= filters, PUT /pref
 
   await host.close();
 });
+
+test('0.3.0 畸形 peer 准入结果 fail-closed 且不进入业务', async () => {
+  for (const peer of [null, undefined, false, 0, '', 'synthetic', [], true]) {
+    const host = makeHost({ managementEnabled: true, getConnection: () => ({ admit: () => ({ peer }) }) });
+    await host.open();
+    try {
+      const res = await mockHttp(host.handleRequest, {
+        method: 'GET', url: '/api/forge-experts/catalog?view=directory', headers: { 'x-dsh-auth': 'ok' },
+      });
+      assert.equal(res.statusCode, 503, `peer ${String(peer)}`);
+    } finally {
+      await host.close();
+    }
+  }
+});

@@ -27,6 +27,7 @@
   "exports": {
     ".": "./src/index.mjs",
     "./compaction-defaults": "./src/compaction-defaults.mjs",
+    "./connection-admission": "./src/connection-admission.mjs",
     "./compaction-defaults/icon": "./icon.svg",
     "./managed-plugins": "./src/managed-plugins.mjs",
     "./managed-plugins/icon": "./icon.svg",

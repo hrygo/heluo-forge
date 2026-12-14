@@ -510,3 +510,23 @@ test('requirement service: oversize local content is byte-capped with warning, n
   assert.equal(small.meta.truncated, false);
   assert.equal(small.meta.warnings.some((w) => w.includes('已截取')), false);
 });
+
+test('http adapter: malformed connection admission peers fail closed before a route', async () => {
+  const stubService = {
+    endpointKind: 'enterprise',
+    async getRuntimeConfig() { throw new Error('a rejected request must not reach the route'); },
+  };
+  const headers = { [WORKBENCH_REQUEST_HEADER]: '1' };
+  for (const peer of [null, undefined, false, 0, '', 'synthetic', [], true]) {
+    for (const getConnection of [
+      () => ({ admit: () => ({ peer }) }),
+      () => ({ authentication: { authenticate: () => ({ peer }) } }),
+      () => ({ connection: { admit: () => ({ peer }) } }),
+    ]) {
+      const api = createWorkbenchHttpApi(stubService, { getConnection });
+      const res = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+      assert.equal(res.status, 503, `peer ${String(peer)}`);
+      assert.equal(res.body.error.code, ERROR_CODES.UNAVAILABLE);
+    }
+  }
+});

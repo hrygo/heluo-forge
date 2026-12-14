@@ -596,6 +596,22 @@ test('managed Desktop accepts only the fixed parsed readiness overlay', (t) => {
   assert.equal(f.hasReceipt(), false);
 });
 
+test('a Desktop overlay modified after Host startup cannot authorize a CLI binding', (t) => {
+  const f = fixture(t, 'heluo-desktop');
+  const overlays = [
+    { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', inject: ['webStartup', 'forgeEnterpriseBase'] },
+    { id: 'web-runtime', name: '@deepseek-ai/dsh-web-app', inject: ['webStartup', 'forgeEnterpriseBase'] },
+  ];
+  const file = f.writeOverlays(overlays);
+  const profile = { ...f.profile, overlayPaths: [file] };
+  const options = { ...f.options, desktop: true };
+  assert.equal(typeof prepareCliBinding(profile, options), 'function', 'unchanged startup snapshot is accepted');
+  const afterBoot = new Date(options.bootTime + 500);
+  utimesSync(file, afterBoot, afterBoot);
+  assert.equal(prepareCliBinding(profile, options), null, 'an overlay rewritten after startup must not be re-parsed as the Host snapshot');
+  assert.equal(f.hasReceipt(), false);
+});
+
 test('profile-installed non-official bundles are fingerprinted and reject unsafe patches', (t) => {
   const f = fixture(t, 'heluo-desktop');
   const expertsName = '@heluo/forge-plugin-experts';
@@ -697,6 +713,8 @@ test('editable patches reject parsed expression nodes', (t) => {
 test('an unsupported overlay logs a sanitized CLI binding diagnostic warning', async (t) => {
   const f = fixture(t);
   f.profile.overlayPaths.push(f.writeOverlays([{ id: 'extra-fixture', config: { path: f.profile.patchPath } }]));
+  // 夹具文件晚于进程启动创建；把宿主启动时刻对齐到夹具的 bootTime，让 overlay 仍属于启动快照。
+  t.mock.getter(performance, 'timeOrigin', () => f.options.bootTime);
   const { ctx, services, warnings } = hostContext(f.profile, f.resolution);
   const close = apply(ctx, memoryConfig());
   try {

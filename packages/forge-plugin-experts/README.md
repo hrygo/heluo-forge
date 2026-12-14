@@ -30,7 +30,7 @@
 - 启用 `dispatchEnabled` 前，宿主须挂载按外发动作、目标和任务内容裁决的 `forgePolicy.decideEgress`，或在程序化装配时传入等效的 `evaluatePolicy`。仅装配内置通用 `policy.decide` 的部署须先接入显式外发策略。
 - 缺少外发策略时，新建任务和追问返回 `403 EXPERT_POLICY_DENIED`，目录与既有任务仍按各自鉴权条件访问。
 - 准入验收须在目标宿主中使用真实策略实现，验证授权后仅创建一次任务、卸载策略后拒绝新的外发（由 [#244](https://github.com/hrygo/heluo-forge/issues/244) 跟踪）。
-- 当前基线移除了 `agentHooks` 服务与 `registerPreStep`，pre-step 改为 `agent/pre-step` 事件。插件在检测不到 pre-step 守卫时按 fail-closed 停用新派发，目录与既有任务仍可访问；向事件模型的适配单独跟踪。
+- **当前基线的派发接缝状态**：DSH `0.2.1-rc.3`、`0.2.2-rc.5`、`0.3.0-rc.1`、`0.3.0-rc.2` 的发布源码都没有 `agentHooks` / `registerPreStep`，也没有 `inputTriggers` 的 `prepareSubmit` / `onDraftRecovery`，因此本包依赖的守卫接缝在这些版本上均不成立。`dispatchEnabled: true` 的装配会按 fail-closed 停用新派发并告警，目录、设置与既有任务仍可访问；这不是本次基线升级引入的回归。宿主现只提供 `agent/pre-step` 与 `tools/pre-execute` 事件，事件模型适配完成前不得宣称新派发可用。
 
 ## 本地测试与独立制品构建
 
