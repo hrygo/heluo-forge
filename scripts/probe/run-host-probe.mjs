@@ -9,7 +9,9 @@
  * 等探针写出拟定结果后再关闭 stdin，让宿主自行退出。
  *
  * 用法：node scripts/probe/run-host-probe.mjs
- *   环境：DSH_BIN（默认 dsh）、DSH_HOST_PROBE_PROFILE（默认 sdk）
+ *   环境：DSH_BIN（默认 dsh）、DSH_HOST_PROBE_PROFILE（默认 sdk）、
+ *         DSH_HOST_PROBE_ONLY（逗号分隔的检查 id，只核对这几项；用于
+ *         desktop/web profile 上收集单项证据，其余检查依赖 sdk 的装配）
  * 退出码：0 全部通过；1 有失败项；2 探针未产出结果或环境不具备。
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -81,7 +83,10 @@ writeFileSync(fixturePatch, [
   '- insert:', '    - id: probe-credentials', `      name: '${pathToFileURL(fixtureModule).href}'`, '',
 ].join('\n'));
 const runtimeArgs = disableOfficial ? [...patchArgs, '--patch', fixturePatch] : patchArgs;
-const command = `${dsh} --profile ${profile} ${runtimeArgs.join(' ')}`;
+// web profile 的应用参数放在 profile 之后：随机端口 + 不打开浏览器，
+// 避免和本机常驻的 Web 服务抢 3080，也不会在探针运行时弹出窗口。
+const appArgs = profile === 'web' ? ['--port', '0', '--no-open'] : [];
+const command = `${dsh} --profile ${profile} ${[...runtimeArgs, ...appArgs].join(' ')}`;
 console.log(`probe: ${harness} | node ${process.version} | ${process.platform}-${process.arch}`);
 console.log(`probe: ${command}  (cwd ${dir})`);
 
@@ -90,7 +95,7 @@ const TIMEOUT_MS = 180_000;
 
 /** 保持 stdin 打开直到探针写出结果，再让宿主退出。 */
 async function runHarness() {
-  const child = spawn(dsh, ['--profile', profile, ...runtimeArgs], {
+  const child = spawn(dsh, ['--profile', profile, ...runtimeArgs, ...appArgs], {
     cwd: dir,
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
@@ -158,15 +163,32 @@ const entriesOf = (text) => {
 };
 const baseEntries = entriesOf(baseText);
 const patchedEntries = entriesOf(patchedText);
+// 补丁层自己 disabled 的既有行（含带 name 守卫的客户端行）也是预期改动；
+// 只按 OFFICIAL_ROWS 比对会把它们误报成"被意外改动的既有行"（web 组合即如此）。
+const bundleDisabledIds = (() => {
+  const ids = [];
+  let current;
+  for (const line of readFileSync(bundlePatch, 'utf8').split('\n')) {
+    const matched = /^- id: (.+?)\s*$/u.exec(line);
+    if (matched !== null) {
+      current = matched[1];
+      continue;
+    }
+    if (line.trim() === '') {
+      current = undefined;
+      continue;
+    }
+    if (current !== undefined && /^  disabled: true$/u.test(line)) ids.push(current);
+  }
+  return ids;
+})();
 const composition = officialIds.map((id) => {
   const present = baseEntries.has(id);
   const disabledInPatched = (patchedEntries.get(id) ?? []).includes('disabled: true');
   const warned = patchedWarnings.includes(`entry "${id}" not found`);
   return { id, presentInProfile: present, disabledInPatched, warnedWhenAbsent: !present && warned };
 });
-const compositionOk = composition.every((entry) =>
-  entry.presentInProfile ? entry.disabledInPatched : entry.warnedWhenAbsent,
-);
+let compositionOk = true;
 
 // 行级独立性：打上补丁后 disabled 状态发生变化的行必须**只有**被补丁命中的那些行。
 const isDisabled = (entries, id) => (entries.get(id) ?? []).some((line) => line === 'disabled: true');
@@ -174,7 +196,12 @@ const stateOf = (entries, id) => (entries.has(id) ? isDisabled(entries, id) : un
 const changedRows = [...new Set([...baseEntries.keys(), ...patchedEntries.keys()])].filter(
   (id) => stateOf(baseEntries, id) !== stateOf(patchedEntries, id),
 );
-const matchedIds = composition.filter((entry) => entry.presentInProfile).map((entry) => entry.id);
+const matchedIds = [
+  ...new Set([
+    ...composition.filter((entry) => entry.presentInProfile).map((entry) => entry.id),
+    ...bundleDisabledIds.filter((id) => baseEntries.has(id) && patchedEntries.has(id)),
+  ]),
+];
 // 补丁自己 insert 的新行是预期新增；除"命中行"与"新增行"外，任何既有行都不许变状态。
 const addedRows = [...patchedEntries.keys()].filter((id) => !baseEntries.has(id));
 const unexpectedRows = changedRows.filter((id) => !matchedIds.includes(id) && !addedRows.includes(id));
@@ -200,7 +227,14 @@ console.log(
     ? 'probe: ctx.tools.execute shape unrecorded'
     : `probe: ctx.tools.execute shape kind=${shape.kind} keys=[${(shape.keys ?? []).join(',')}] resultsLength=${shape.resultsLength ?? 'n/a'}${shape.threw ? ` threw=${shape.threw}` : ''}`,
 );
-for (const check of report.checks ?? []) {
+// profile 适配运行：desktop/web 组合与 sdk 的装配不同，同一份检查不能整体套用；
+const only = (process.env.DSH_HOST_PROBE_ONLY ?? '')
+  .split(',')
+  .map((id) => id.trim())
+  .filter((id) => id !== '');
+const selectedChecks = only.length === 0 ? (report.checks ?? []) : (report.checks ?? []).filter((check) => only.includes(check.id));
+if (only.length > 0) console.log(`probe: 只核对 ${only.join(', ')}（其余检查仍写入 evidence）`);
+for (const check of selectedChecks) {
   console.log(`${check.ok ? 'ok  ' : 'FAIL'} ${check.id}`);
   if (!check.ok) console.log(`     ${JSON.stringify(check.detail)}`);
 }
@@ -208,26 +242,39 @@ for (const item of report.blocked ?? []) {
   console.log(`blocked ${item.id}: ${item.reason}`);
   console.log(`     ${JSON.stringify(item.evidence)}`);
 }
-console.log('probe: 官方行禁用（组合层，--dump-config 对照）');
-for (const entry of composition) {
-  const satisfied = entry.presentInProfile ? entry.disabledInPatched : entry.warnedWhenAbsent;
-  const state = entry.presentInProfile
-    ? `disabled: true ${entry.disabledInPatched ? '已落地' : '未落地'}`
-    : `profile 中不存在，警告 ${entry.warnedWhenAbsent ? '已出现' : '缺失'}`;
-  console.log(`${satisfied ? 'ok  ' : 'FAIL'} ${entry.id}: ${state}`);
+// 基线对照运行（DSH_HOST_PROBE_DISABLE_OFFICIAL=0，不加载企业组合包）只用于确认
+// "未打补丁的 profile 确实带着启用中的官方行"：组合层与回灌断言以补丁在场为前提，此时不成立，整段跳过。
+let reflowOk = true;
+if (disableOfficial) {
+  console.log('probe: 官方行禁用（组合层，--dump-config 对照）');
+  for (const entry of composition) {
+    const satisfied = entry.presentInProfile ? entry.disabledInPatched : entry.warnedWhenAbsent;
+    const state = entry.presentInProfile
+      ? `disabled: true ${entry.disabledInPatched ? '已落地' : '未落地'}`
+      : `profile 中不存在，警告 ${entry.warnedWhenAbsent ? '已出现' : '缺失'}`;
+    console.log(`${satisfied ? 'ok  ' : 'FAIL'} ${entry.id}: ${state}`);
+  }
+  compositionOk = composition.every((entry) =>
+    entry.presentInProfile ? entry.disabledInPatched : entry.warnedWhenAbsent,
+  );
+  console.log(`probe: composition ${compositionOk ? 'ok' : 'FAIL'}`);
+  // #13 AC8：官方行回灌检测。基线与打补丁后的 dump 文本分别喂给检测器：
+  // 补丁缺失（= 升级后未重新应用）时，启用中的官方行必须被认出来。
+  const baseReflow = detectOfficialRowReflow({ observed: rowsFromDump(baseText) });
+  const patchedReflow = detectOfficialRowReflow({ observed: rowsFromDump(patchedText) });
+  reflowOk = baseReflow.ok === false && baseReflow.reflowed.length > 0 && patchedReflow.ok === true;
+  console.log(
+    `probe: 回灌检测 ${reflowOk ? 'ok' : 'FAIL'}（未应用补丁时认出启用中的官方行 ${baseReflow.reflowed.join(', ') || '无'}；应用后回灌 ${patchedReflow.reflowed.length} 行，缺席 ${patchedReflow.absent.join(', ') || '无'}）`,
+  );
+} else {
+  console.log('probe: 基线对照运行，组合层与回灌断言跳过（未加载企业组合包）');
 }
-console.log(`probe: composition ${compositionOk ? 'ok' : 'FAIL'}`);
-// #13 AC8：官方行回灌检测。基线与打补丁后的 dump 文本分别喂给检测器：
-// 补丁缺失（= 升级后未重新应用）时，启用中的官方行必须被认出来。
-const baseReflow = detectOfficialRowReflow({ observed: rowsFromDump(baseText) });
-const patchedReflow = detectOfficialRowReflow({ observed: rowsFromDump(patchedText) });
-const reflowOk = baseReflow.ok === false && baseReflow.reflowed.length > 0 && patchedReflow.ok === true;
-console.log(
-  `probe: 回灌检测 ${reflowOk ? 'ok' : 'FAIL'}（未应用补丁时认出启用中的官方行 ${baseReflow.reflowed.join(', ') || '无'}；应用后回灌 ${patchedReflow.reflowed.length} 行，缺席 ${patchedReflow.absent.join(', ') || '无'}）`,
-);
 console.log(
   `probe: 行级独立性 ${independenceOk ? 'ok' : 'FAIL'}（命中 ${matchedIds.length} 行，补丁新增 ${addedRows.length} 行，被意外改动的既有行：${unexpectedRows.join(', ') || '无'}）`,
 );
-console.log(`probe: ${report.passed}/${report.checks?.length ?? 0} checks passed, ${report.blocked?.length ?? 0} blocked${report.crashed ? ` (crashed: ${report.crashed})` : ''}`);
+const selectedFailed = selectedChecks.filter((check) => !check.ok).length;
+console.log(
+  `probe: ${selectedChecks.length - selectedFailed}/${selectedChecks.length} checks passed, ${report.blocked?.length ?? 0} blocked${report.crashed ? ` (crashed: ${report.crashed})` : ''}`,
+);
 console.log(`probe: evidence kept at ${out}`);
-process.exit(report.failed === 0 && report.crashed === undefined && compositionOk && independenceOk && reflowOk ? 0 : 1);
+process.exit(selectedFailed === 0 && report.crashed === undefined && compositionOk && independenceOk && reflowOk ? 0 : 1);

@@ -359,6 +359,7 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 |---|---|
 | 离线用例 `packages/forge-enterprise-bundle/test/reflow.test.mjs`（9 项） | 官方行（四个登录/模型行 + 官方明文凭据 `credentials`）全禁用 → 通过；重新启用 → 逐行报回灌并单列缺席；只有 `credentials` 重新启用也报回灌（#125 回归）；状态未知按回灌；无关行不影响；非法输入报错而非默默通过；dump 解析只认行级（2 空格缩进）的 `disabled:` 字段与 `#` 注释边界；行 `config:` 内嵌套的 `disabled: true` **不算**该行被禁用（2026-10-24 独立审查发现此处会伪造 `ok:true`，已收紧并加回归用例）。清单只维护在 `OFFICIAL_ROWS`，宿主探针、安装演练与禁用层探针都从它取值，不再各留一份副本 |
 | 宿主探针（`dsh 0.2.1-rc.2`，profile `sdk`） | 基线 dump（= 升级后未重新应用补丁的形态）：认出 3 行启用 → 报回灌；打补丁后：回灌 0 行、缺席 1 行。驱动段 `probe: 回灌检测 ok`，探针 28/28 通过、2 blocked |
+| 宿主探针（`dsh 0.3.0-rc.1`，profile `web`，2026-12-14，macOS arm64） | 运行时模型面：基线运行（不加载企业组合包）可见官方模型提供方（`official-rows-runtime-model-surface-baseline` ok）；加载组合包后运行时官方提供方为 0（`official-rows-runtime-model-surface` ok），同轮 `--dump-config` 组合层、回灌检测与行级独立性均 ok。命令见下方 |
 
 **组合层序与整体替换实测（#37 AC1，2026-10-24，远程 MacBook，公有 DSH `0.2.1-rc.2`，profile `probe-custom`）**：同一行 id 在四层写不同值时，优先级从低到高是**组合包 patch → profile 级 `cordis.patch.yml` → home 级 `$DSH_HOME/cordis.patch.yml` → 启动参数 `--patch`（多个按参数顺序）**，后层覆盖前层，dump 用 `patched by …` 注释保留来源链且无覆盖警告。`config` 是**整个对象替换、不是按字段深合并**：profile 层一旦写 `config`，组合包里该行的其余字段在最终配置中不再存在。`--dump-default-config` 与 `--patch` 互斥（`error: --dump-default-config prints the bundle layers and takes no --patch`）。
 
@@ -374,7 +375,16 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 **注意**：同一套检查若在 agent 的受限沙箱里跑，会因禁止 `listen` 与拦截子进程输出而失败（`listen EPERM`、CLI 输出为空），那是执行环境限制，不是仓库缺陷；复跑要在沙箱外用普通 SSH 会话。这条经验同样说明了"远端任务的退出码"必须与"任务是怎么跑的"一起读。
 
-**未验**：`desktop` profile 本机不存在同名 profile，其行 id 未核验；运行时"官方模型不可选、`DEEPSEEK_API_KEY` 不构成旁路"需要接了官方模型行的 desktop/web 运行时——探针 profile 的 LLM 提供方在禁用前后都是 0 个（基线对照同样为 0），因此该项在探针里以 `blocked` 记录，不用"0 个提供方"冒充已证明；当前正在使用的 GUI profile 未用补丁重启（会打断会话）。**禁用实验失败即暂停 O3**，不 patch 内核。
+**未验**：`desktop` profile 本机不存在同名 profile，其行 id 未核验；企业网关下的模型可用性与 `DEEPSEEK_API_KEY` 旁路的实际行为仍需企业环境实测（本机探针只证明组合包让官方提供方在运行时不可见）。当前正在使用的 GUI profile 未用补丁重启（会打断会话）。**禁用实验失败即暂停 O3**，不 patch 内核。
+
+web profile 的运行时模型面取证命令（`DSH_HOST_PROBE_DISABLE_OFFICIAL=0` 为基线对照，`=1` 加载企业组合包；两者都只核对模型面一项，其余检查依赖 `sdk` 的装配）：
+
+```bash
+env -u DSH_HOME DSH_HOST_PROBE_PROFILE=web DSH_HOST_PROBE_DISABLE_OFFICIAL=0 \
+  DSH_HOST_PROBE_ONLY=official-rows-runtime-model-surface-baseline node scripts/probe/run-host-probe.mjs
+env -u DSH_HOME DSH_HOST_PROBE_PROFILE=web DSH_HOST_PROBE_DISABLE_OFFICIAL=1 \
+  DSH_HOST_PROBE_ONLY=official-rows-runtime-model-surface node scripts/probe/run-host-probe.mjs
+```
 
 ## 6. 权限、凭据与数据
 
