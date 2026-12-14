@@ -19,12 +19,11 @@ import { TITLE } from './messages.mjs';
 const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
 /**
- * How old the answer of the update check that began at boot may be when a
- * workspace start reads it. An answer that waited through a first run or a long
- * pause says nothing about now: a forced update published in that time must
- * still stop the start, so the start asks again.
+ * How old a completed successful update prefetch (`idle` or `available`) may be
+ * when a continuous workspace start reads it. Settled failure answers are never
+ * reused across pauses so a newly reachable forced update still stops launch.
  */
-const UPDATE_PREFETCH_MAX_AGE_MS = 30_000;
+const UPDATE_PREFETCH_MAX_AGE_MS = 120_000;
 
 const PACKAGE_ACTIONS = {
   'install-nsis': ['install', '安装更新'],
@@ -115,9 +114,24 @@ export function createUpdateController({ electron, options, context, log, now, r
     // start asks again.
     const prefetched = context.update.updatePrefetch;
     context.update.updatePrefetch = null;
-    const checked = await (prefetched !== null && performance.now() - prefetched.at <= UPDATE_PREFETCH_MAX_AGE_MS
-      ? prefetched.promise
-      : requestUpdateCheck());
+    let checked;
+    if (prefetched === null) {
+      checked = await requestUpdateCheck();
+    } else if (prefetched.settledAt === null) {
+      checked = await (performance.now() - prefetched.at <= UPDATE_PREFETCH_MAX_AGE_MS
+        ? prefetched.promise
+        : requestUpdateCheck());
+    } else {
+      let prior = null;
+      try {
+        prior = await prefetched.promise;
+      } catch {
+        prior = null;
+      }
+      const reusable = (prior?.status === 'idle' || prior?.status === 'available')
+        && performance.now() - prefetched.settledAt <= UPDATE_PREFETCH_MAX_AGE_MS;
+      checked = reusable ? prior : await requestUpdateCheck();
+    }
     const force = checked?.available?.force;
     log.info('update.check', {
       status: checked?.status ?? null,
@@ -710,8 +724,18 @@ export function createUpdateController({ electron, options, context, log, now, r
 
   /** The check that began with the window: its answer is kept for the workspace start to consult. */
   function prefetchUpdateCheck() {
-    context.update.updatePrefetch = { at: performance.now(), promise: requestUpdateCheck() };
-    void context.update.updatePrefetch.promise.catch(() => {});
+    const entry = { at: performance.now(), settledAt: null, promise: null };
+    entry.promise = requestUpdateCheck().then(
+      (checked) => { entry.settledAt = performance.now(); return checked; },
+      (error) => { entry.settledAt = performance.now(); throw error; },
+    );
+    context.update.updatePrefetch = entry;
+    void entry.promise.catch(() => {});
+  }
+
+  /** Discard any pre-boot update verdict before waiting on interactive recovery or retry. */
+  function clearUpdatePrefetch() {
+    context.update.updatePrefetch = null;
   }
 
   /** A workspace start has consulted the updater: update actions are offered from here on. */
@@ -725,7 +749,7 @@ export function createUpdateController({ electron, options, context, log, now, r
   }
 
   return {
-    prepareUpdater, prefetchUpdateCheck, offerUpdateActions, checkBeforeWorkspace, stageDownloadedUpdate,
+    prepareUpdater, prefetchUpdateCheck, clearUpdatePrefetch, offerUpdateActions, checkBeforeWorkspace, stageDownloadedUpdate,
     stopPeriodicUpdateCheck, schedulePeriodicUpdateCheck, runUpdateCheck, updateModel, canShowUpdateNotice,
     refreshUpdateNotice, updatePresentation, canRetryUpdate, retryUpdateCheckAndDownload, handleUpdateAction,
     revealUpdateNotice, packageActionLabel, pushUpdateProgress, endUpdateDownload,

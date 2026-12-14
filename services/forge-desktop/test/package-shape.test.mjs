@@ -304,3 +304,8 @@ test('profile 契约反向：共用 web、占用 desktop、不声明 profile、�
     assert.match(problems.join('\n'), pattern);
   }
 });
+
+test('桌面入口使用随包纯 Node (RUNTIME_NODE) 执行插件凭据 CLI 且不注入 ELECTRON_RUN_AS_NODE', async () => {
+  const main = await readFile(join(PKG_ROOT, 'src', 'main.mjs'), 'utf8');
+  assert.match(main, /embeddedScriptExec\(\{\s*command:\s*RUNTIME_NODE,\s*profileDir:\s*profileDirectory\(env\),\s*env,\s*electronAsNode:\s*false\s*\}\)/u);
+});

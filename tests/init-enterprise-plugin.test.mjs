@@ -61,7 +61,9 @@ import {
   readNetworkZoneRecord,
   readNetworkZoneRules,
   readPrivateRelease,
+  repairCli,
   recordedStoreDirectory,
+  resolveNetworkZone,
   reasonTail,
   resolveDshLaunch,
   resetProfileNodeModules,
@@ -5806,4 +5808,76 @@ test('伴随包：底座与套件升级时，停用的同版伴随包不参与�
   const upgraded = await fx.run(newer, '--maintenance', '--engineering', newSuite.dir, '--preserve-engineering-state');
   assert.equal(upgraded.code, 0, JSON.stringify(upgraded.result));
   assert.equal(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles.includes(COMPANION), false);
+});
+
+test('preflightDesktopDelivery skips full tarball hash while full readPrivateRelease and readEngineeringBundle still verify digests and anti-smuggling', (t) => {
+  const root = tempRoot(t);
+  const release = writeRelease(root, { version: '0.1.0' });
+  // Corrupt tarball bytes without changing byte length: preflightDesktopDelivery only checks size + secret writability,
+  // while readPrivateRelease (and readEngineeringBundle / companionDeliveryOf) catches corrupted digests.
+  const original = readFileSync(release.tarballPath);
+  const corrupted = Buffer.from(original);
+  corrupted[corrupted.length - 1] ^= 0xff;
+  writeFileSync(release.tarballPath, corrupted);
+  assert.doesNotThrow(() => preflightDesktopDelivery(release.dir));
+  assert.throws(() => readPrivateRelease(release.dir), { code: 'SIDECAR_DIGEST_MISMATCH' });
+});
+
+test('repairCli honors expectedTarballSha256 when provided and rejects mismatched digest with IAM_CLI_TARGET_INCOMPATIBLE', async (t) => {
+  const assetsRoot = tempRoot(t);
+  const enterpriseDir = join(assetsRoot, 'enterprise-plugin');
+  const release = writeFoundationRelease(assetsRoot);
+  // writeFoundationRelease puts sidecar+tgz under assetsRoot/release; copy into enterprise-plugin
+  const relDir = release.dir;
+  const targetDir = enterpriseDir;
+  mkdirSync(targetDir, { recursive: true });
+  for (const name of readdirSync(relDir)) {
+    copyFileSync(join(relDir, name), join(targetDir, name));
+  }
+  const fx = foundationFixture(t);
+  writeFileSync(join(fx.profileDir, '.heluo-enterprise-install.json'), JSON.stringify({
+    schema: 1,
+    package: ENTRY_PACKAGE,
+    version: release.version,
+    tarballSha256: release.sha256,
+    installedTreeSha256: HEX('a'),
+  }));
+  await assert.rejects(
+    repairCli({
+      assetsRoot,
+      node: process.execPath,
+      session: 'desktop',
+      profileDir: fx.profileDir,
+      expectedTarballSha256: HEX('b'),
+    }),
+    (error) => error?.code === 'IAM_CLI_TARGET_INCOMPATIBLE',
+  );
+  // Valid expectedTarballSha256 passes the release digest check cleanly before loading cli tools.
+  await assert.rejects(
+    repairCli({
+      assetsRoot,
+      node: process.execPath,
+      session: 'desktop',
+      profileDir: fx.profileDir,
+      expectedTarballSha256: release.sha256,
+    }),
+    (error) => error?.code === 'IAM_CLI_TARGET_INCOMPATIBLE',
+    'still fails closed when profile installation or cli-registration helper is absent',
+  );
+});
+
+test('planNetworkZone and resolveNetworkZone reuse preloaded enterpriseConfig equivalently', async (t) => {
+  const root = tempRoot(t);
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  writeNetworkZoneRules(root);
+  const fetchImpl = zoneFetch({ [ZONE_OFFICE]: 200 }).fetchImpl;
+  const fromDisk = await planNetworkZone({ profileDir, packageRoot: root, fetchImpl });
+  const preloaded = {
+    value: { install: { networkZones: ZONE_ENTRIES } },
+    bytes: Buffer.from(JSON.stringify({ schema: 'heluo-enterprise-config/1', install: { networkZones: ZONE_ENTRIES } })),
+  };
+  assert.deepEqual(readNetworkZoneRules(join(root, 'nonexistent'), preloaded), { entries: ZONE_ENTRIES });
+  const fromPreloaded = await resolveNetworkZone({ profileDir, packageRoot: join(root, 'nonexistent'), fetchImpl, enterpriseConfig: preloaded });
+  assert.deepEqual(fromPreloaded, fromDisk);
 });

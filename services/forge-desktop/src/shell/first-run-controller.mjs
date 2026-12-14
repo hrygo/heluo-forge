@@ -151,6 +151,7 @@ export function createFirstRunController({ electron, options, context, log, now,
       networkZone: context.firstRun.selectedNetworkZone,
     }).then(async (outcome) => {
       if (outcome.result.clientSecret === 'pending-discovery') {
+        bridge.clearUpdatePrefetch?.();
         await bridge.checkedProfile();
         const verdict = installerVerdict(outcome.result.iamDiscovery);
         context.firstRun.pendingRetry = true;
@@ -222,6 +223,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   /** Tray-driven reset when the local profile has plugins incompatible with the embedded dsh runtime. */
   async function resetAndRetryProfile() {
     if (!context.firstRun.pendingProfileReset || context.firstRun.retrying || context.lifecycle.quitting || context.workspace.runtime !== null) return;
+    bridge.clearUpdatePrefetch?.();
     context.firstRun.pendingProfileReset = false;
     context.firstRun.resetRetryCount += 1;
     try {
@@ -249,6 +251,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   /** Tray or in-page retry: the same idempotent first run, then the normal start. */
   async function retryFirstRun({ keepNetworkZone = false } = {}) {
     if (context.firstRun.retrying || context.workspace.runtime !== null || context.lifecycle.quitting) return;
+    bridge.clearUpdatePrefetch?.();
     context.firstRun.retrying = true;
     context.firstRun.pendingRetry = false;
     context.firstRun.pendingProfileReset = false;
@@ -263,10 +266,11 @@ export function createFirstRunController({ electron, options, context, log, now,
       if (context.lifecycle.quitting) return;
       const ready = await performFirstRun();
       if (!ready || context.lifecycle.quitting) return;
-      // A launcher left for later is registered while the workspace starts, as after a first run at boot.
-      const repair = reconcileDeferredCli();
-      await bridge.startWorkspace({ advanceStep: true });
-      if (repair !== null) await repair;
+      const launch = await bridge.startWorkspace({ advanceStep: true });
+      if (launch !== null && launch.started !== false && !context.lifecycle.quitting) {
+        const repair = reconcileDeferredCli();
+        if (repair !== null && repair !== undefined) await repair;
+      }
     } catch (error) {
       if (context.lifecycle.quitting) return;
       if (context.workspace.runtime !== null) {
@@ -286,6 +290,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   async function selectNetworkZoneAndRetry(zone) {
     if (zone !== 'dev' && zone !== 'office') return;
     if (context.firstRun.retrying || context.workspace.runtime !== null || context.lifecycle.quitting) return;
+    bridge.clearUpdatePrefetch?.();
     context.firstRun.selectedNetworkZone = zone;
     await retryFirstRun({ keepNetworkZone: true });
   }
@@ -293,6 +298,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   /** Tray or in-page retry for recoverable non-first-run workspace startup failures. */
   async function retryWorkspaceStart() {
     if (context.firstRun.retrying || context.workspace.runtime !== null || context.lifecycle.quitting) return;
+    bridge.clearUpdatePrefetch?.();
     context.firstRun.retrying = true;
     context.firstRun.pendingWorkspaceRetry = false;
     bridge.refreshTray();
@@ -310,6 +316,7 @@ export function createFirstRunController({ electron, options, context, log, now,
 
   /** Which retry follows a failed setup: the desktop profile is reset when the maintenance lock allows it, the setup is retried otherwise. */
   function offerSetupRecovery(action) {
+    bridge.clearUpdatePrefetch?.();
     context.firstRun.pendingProfileReset = action === 'reset-setup';
     context.firstRun.pendingNetworkZone = action === 'select-network-zone';
     context.firstRun.pendingRetry = action !== 'reset-setup';
