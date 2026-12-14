@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-019 |
 | 文档名称 | 企业研发工具套件详细设计 |
-| 版本 | V1.3.0 |
+| 版本 | V1.3.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-09 |
+| 最后更新 | 2026-12-14 |
 | 门禁 | G2：包体与锁定版隔离 Host 装配已验证，伴随包（Teamflow）交付与安装离线验证；真实企业 CLI、系统凭据、内网伴随包源与双端 GUI 待联调 |
 | 模块状态 | 可用（研发设置、Issue 交付 Skill、DevOps 与 Gitee、伴随包 Teamflow 交付与受管安装；须在同一 profile 先选择精确匹配的企业底座；验证见 §7） |
 
@@ -23,7 +23,7 @@
 
 ## 1. 结论
 
-`@heluo/forge-engineering-bundle`（**企业研发工具套件 / Enterprise Engineering Suite**）是独立打包、按需选择的研发扩展。它用于 Web 与企业桌面，要求同一 profile 中版本精确匹配、已选择且实际挂载的 [企业底座 `@heluo/forge-enterprise-bundle`](forge-enterprise.md)。具备插件管理权限的用户可在「设置 → 插件」按需启用套件。员工包可只交付底座；底座不依赖套件。
+`@heluo/forge-engineering-bundle`（**企业研发工具套件 / Enterprise Engineering Suite**）是独立打包、按需选择的研发扩展。它用于小原 Work 桌面应用，要求同一 profile 中版本精确匹配、已选择且实际挂载的 [企业底座 `@heluo/forge-enterprise-bundle`](forge-enterprise.md)。具备插件管理权限的用户可在「设置 → 插件」按需启用套件。员工包可只交付底座；底座不依赖套件。
 
 本包承担三项职责：
 

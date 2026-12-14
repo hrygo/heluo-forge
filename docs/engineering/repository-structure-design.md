@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-001 |
 | 文档名称 | 工程仓库结构与长期迭代设计 |
-| 版本 | V1.0.1 |
+| 版本 | V1.0.2 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-14 |
 | 门禁 | 工程整理已获准并完成；业务能力仍按 G0—G3 验证 |
 | 交付门禁 | 工程整理验收见 §4.8；业务能力按 G0–G3 分别验证 |
 | 确认人 | 项目负责人 |
@@ -126,7 +126,7 @@ heluo-forge/
 | 包名 | 代码位置 | 形态与边界 | 后续详细设计位置 |
 |---|---|---|---|
 | `@heluo/forge-enterprise-bundle` | `packages/forge-enterprise-bundle/` | umbrella bundle；组合、角色 preset、默认依赖，不重复实现各插件 | `docs/design/plugins/forge-enterprise.md` |
-| `@heluo/forge-engineering-bundle` | `packages/forge-engineering-bundle/` | Web 与企业桌面的可选研发套件；依赖同一 profile 的匹配底座，装配研发设置、交付 Skill 与工具 | `docs/design/plugins/forge-engineering.md` |
+| `@heluo/forge-engineering-bundle` | `packages/forge-engineering-bundle/` | 桌面应用的可选研发套件；依赖同一 profile 的匹配底座，装配研发设置、交付 Skill 与工具 | `docs/design/plugins/forge-engineering.md` |
 | `@heluo/forge-core-iam` | `packages/forge-core-iam/` | Host + Client；授权流程、令牌 broker 与账户 UI | `docs/design/plugins/forge-iam.md` |
 | `@heluo/forge-gateway` | `packages/forge-gateway/` | 网关接入配置；不是服务端 AI 网关实现 | `docs/design/plugins/forge-gateway.md` |
 | `@heluo/forge-core-policy` | `packages/forge-core-policy/` | Host 策略、执行前门禁与决策审计 | `docs/design/plugins/forge-policy.md` |
