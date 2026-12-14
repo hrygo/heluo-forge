@@ -30,15 +30,12 @@
 
 ### Removed
 
-- 删除工作流里逐键映射的配置块及其生成与同步检查（`node scripts/env-contract.mjs write`、`check-sync`），以及仓库内的桌面扩展开关文件 `services/forge-desktop/desktop-extensions.json`（#783）。
-- 删除仓库变量 `HELUO_WITH_ENGINEERING` 及出包参数 `--with-engineering`、桌面暂存参数 `--with-desktop-extensions`；员工包统一配置文件不再写 `install.desktopExtensions`，扩展与适用网络只在员工包清单的行上（#955）。
-- 删除管理员命令 `heluo-forge credential set`：不是 IAM 客户端密钥的密钥只随员工包交付，由安装器写入；小原随包时两个令牌必须随包给出，不再支持留空后由管理员在各终端预置。`heluo-forge client-secret set|replace` 不变（#956）。
-
-### Removed
-
 - 移除本机 Web 版本适配，产品仅以带壳桌面应用发布（ADR-38）：员工包 zip 加启动器的自装方式与两段式制作流程退役，三平台终端验收完成前没有回退形态；品牌包不再接管 Web 应用清单（#826）。
 - `heluo-forge` 命令行入口删除 `--session` 选项，只读取桌面会话，带该选项的调用退出码为 64；安装器 `init-enterprise-plugin.mjs` 只接受 `heluo-desktop` profile，删除 `--install-host` 与 `--host-version`，命令行登记只保留桌面会话（#826）。
 - 删除 Windows ARM64 支持：兼容检查工作流与 `windows-arm64` 套件移除，Windows 只在 x64 取证（#826）。
+- 删除工作流里逐键映射的配置块及其生成与同步检查（`node scripts/env-contract.mjs write`、`check-sync`），以及仓库内的桌面扩展开关文件 `services/forge-desktop/desktop-extensions.json`（#783）。
+- 删除仓库变量 `HELUO_WITH_ENGINEERING` 及出包参数 `--with-engineering`、桌面暂存参数 `--with-desktop-extensions`；员工包统一配置文件不再写 `install.desktopExtensions`，扩展与适用网络只在员工包清单的行上（#955）。
+- 删除管理员命令 `heluo-forge credential set`：不是 IAM 客户端密钥的密钥只随员工包交付，由安装器写入；小原随包时两个令牌必须随包给出，不再支持留空后由管理员在各终端预置。`heluo-forge client-secret set|replace` 不变（#956）。
 
 ### Fixed
 
