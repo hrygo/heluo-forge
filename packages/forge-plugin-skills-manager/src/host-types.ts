@@ -129,6 +129,13 @@ export interface HostContext {
             }) => () => void;
         };
         requestRejection?: (request: unknown) => number | undefined;
+        authentication?: {
+            authenticate?: (request: {
+                headers: Record<string, string | string[] | undefined>;
+                method?: string;
+                url?: string;
+            }) => { peer: unknown } | { rejection: 401 | 403 | 503 } | undefined;
+        };
     };
     logger: {
         warn: (message: string) => void;

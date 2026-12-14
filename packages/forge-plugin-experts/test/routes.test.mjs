@@ -52,6 +52,7 @@ function mockHttp(handler, { method, url, headers = {}, body = null }) {
 function makeHost({
   managementEnabled = true, isolatedMentionsPreviewEnabled = false, dispatchEnabled = false,
   sessionScopes = null, checkDelegraSessionScope = null, readIamOrg, beforeResolveDelegraScope,
+  getConnection,
 } = {}) {
   const data = new Map();
   const scope = { instanceId: 'inst-1', orgId: 'org-a', issuer: 'https://iam.example', subject: 'emp-1', validUntil: '2027-01-01T00:00:00Z' };
@@ -60,11 +61,11 @@ function makeHost({
   return createExpertsHost({
     config: { managementEnabled, isolatedMentionsPreviewEnabled, dispatchEnabled },
     getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: readIamOrg?.() }),
-    getConnection: () => ({
+    getConnection: getConnection ?? (() => ({
       requestRejection({ headers }) {
         return headers?.['x-dsh-auth'] === 'ok' ? undefined : 401;
       },
-    }),
+    })),
     // Mirrors `storageDomain.open(spec) -> Domain` with `domain.table(name) -> KvTable`
     // (get/put), i.e. the shape the DSH host actually hands a plugin.
     openStorageDomain: async () => ({
@@ -308,6 +309,28 @@ test('management disabled by default returns 503 EXPERT_MANAGEMENT_DISABLED', as
   });
   assert.equal(res.statusCode, 503);
   assert.equal(JSON.parse(res.body).error.code, 'EXPERT_MANAGEMENT_DISABLED');
+});
+
+test('0.3.0 的 connection.authentication 校验器放行 peer 并传递 rejection', async () => {
+  const host = makeHost({
+    managementEnabled: true,
+    getConnection: () => ({
+      authentication: {
+        authenticate: ({ headers }) => (headers?.['x-dsh-auth'] === 'ok'
+          ? { peer: { id: 'synthetic' } }
+          : { rejection: 401 }),
+      },
+    }),
+  });
+  await host.open();
+  const denied = await mockHttp(host.handleRequest, { method: 'GET', url: '/api/forge-experts/catalog?view=directory' });
+  assert.equal(denied.statusCode, 401);
+  const admitted = await mockHttp(host.handleRequest, {
+    method: 'GET',
+    url: '/api/forge-experts/catalog?view=directory',
+    headers: { 'x-dsh-auth': 'ok' },
+  });
+  assert.equal(admitted.statusCode, 200);
 });
 
 test('routes enforce connection auth, CSRF header, view-only rejection, malformed expertId 422, PUT persistence, header settlement readback, and SSE invalidation', async () => {

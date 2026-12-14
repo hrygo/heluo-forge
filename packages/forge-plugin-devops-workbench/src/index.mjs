@@ -77,6 +77,19 @@ export function apply(ctx, rawConfig = {}) {
   let giteeRef = pickService(ctx, 'gitee', warnEvent);
   let connectionRef = pickService(ctx, 'connection', warnEvent);
   let networkRef = pickService(ctx, BASE_SERVICE, warnEvent)?.network ?? null;
+  // 新版宿主 把同源鉴权拆成 connection.authentication 子服务；严格注入代理
+  // 要求显式注入后才能读取，旧版宿主 没有该子服务时保持 null 走旧守卫。
+  let authenticationRef = null;
+  if (typeof ctx?.inject === 'function') {
+    try {
+      ctx.inject(['connection.authentication'], (host) => {
+        authenticationRef = host['connection.authentication'];
+        return () => { authenticationRef = null; };
+      });
+    } catch {
+      authenticationRef = null;
+    }
+  }
 
   const preferencesStore = createPreferencesStore();
   const runtimeConfigStore = createRuntimeConfigStore();
@@ -99,7 +112,15 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   const httpApi = createWorkbenchHttpApi(service, {
-    getConnection: () => connectionRef ?? pickService(ctx, 'connection'),
+    getConnection: () => {
+      const connection = connectionRef ?? pickService(ctx, 'connection');
+      try {
+        if (connection && typeof connection.requestRejection === 'function') return connection;
+      } catch {
+        // 新版宿主的严格代理拒绝读取未注入的 requestRejection。
+      }
+      return { connection, authentication: authenticationRef };
+    },
   });
   const routeHandler = toNodeRoute(httpApi);
   let mountedWebServer = null;

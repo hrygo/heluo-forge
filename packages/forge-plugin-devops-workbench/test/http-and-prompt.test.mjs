@@ -388,6 +388,25 @@ test('http adapter: enforces DSH connection guard (401 / 403 / 503 / pass) along
   assert.equal(rThrow.status, 503);
   assert.equal(rThrow.body.error.code, ERROR_CODES.UNAVAILABLE);
 
+  // 0.3.0：connection.authentication 凭据校验器回答 { peer } / { rejection }
+  api = createWorkbenchHttpApi(stubService, {
+    getConnection: () => ({ authentication: { authenticate: () => ({ peer: { id: 'synthetic' } }) } }),
+  });
+  const rPeer = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+  assert.equal(rPeer.status, 200);
+
+  api = createWorkbenchHttpApi(stubService, {
+    getConnection: () => ({ authentication: { authenticate: () => ({ rejection: 401 }) } }),
+  });
+  const rVerifier401 = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+  assert.equal(rVerifier401.status, 401);
+  assert.equal(rVerifier401.body.error.code, ERROR_CODES.UNAUTHORIZED);
+
+  api = createWorkbenchHttpApi(stubService, { getConnection: () => ({ authentication: {} }) });
+  const rNoVerifier = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+  assert.equal(rNoVerifier.status, 503);
+  assert.equal(rNoVerifier.body.error.code, ERROR_CODES.UNAVAILABLE);
+
   // 显式返回 undefined 时放行
   api = createWorkbenchHttpApi(stubService, {
     getConnection: () => ({ requestRejection: () => undefined }),

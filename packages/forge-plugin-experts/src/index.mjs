@@ -284,6 +284,15 @@ export async function apply(ctx, config = {}) {
     }
     return null;
   };
+  // 新版宿主 把同源鉴权拆成 connection.authentication 子服务；严格注入代理
+  // 要求显式注入后才能读取，旧版宿主 没有该子服务时保持 undefined 走旧守卫。
+  let connectionAuthentication;
+  if (typeof ctx?.inject === 'function') {
+    ctx.inject(['connection.authentication'], (host) => {
+      connectionAuthentication = host['connection.authentication'];
+      return () => { connectionAuthentication = undefined; };
+    });
+  }
   const delegraTarget = typeof config?.delegraTarget === 'string' ? config.delegraTarget.trim() : '';
   const delegraBaseUrl = typeof config?.delegraBaseUrl === 'string' ? config.delegraBaseUrl.trim() : '';
   const delegraOrgId = typeof config?.delegraOrgId === 'string' ? config.delegraOrgId.trim() : '';
@@ -338,7 +347,15 @@ export async function apply(ctx, config = {}) {
       }
       return iam.getSession();
     },
-    getConnection: () => readService(ctx, 'connection'),
+    getConnection: () => {
+      const connection = readService(ctx, 'connection');
+      try {
+        if (connection && typeof connection.requestRejection === 'function') return connection;
+      } catch {
+        // 新版宿主的严格代理拒绝读取未注入的 requestRejection。
+      }
+      return { connection, authentication: connectionAuthentication };
+    },
     openStorageDomain: (spec) => {
       const storage = readService(ctx, 'storageDomain');
       if (!storage || typeof storage.open !== 'function') {

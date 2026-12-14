@@ -471,6 +471,45 @@ test('the management API fails closed when Connection is unavailable', async () 
   assert.equal(reads, 0);
 });
 
+test('the management API admits a request the 0.3.0 Connection verifier accepts', async () => {
+  let reads = 0;
+  const handler = routes(service({ getView: () => { reads += 1; return view; } }), {
+    getConnection: () => ({
+      connection: undefined,
+      authentication: { authenticate: () => ({ peer: { id: 'synthetic' } }) },
+    }),
+  });
+  const res = await call(handler, 'GET', '/api/forge-iam/view', { host: '127.0.0.1:4567' });
+  assert.equal(res.statusCode, 200);
+  assert.equal(reads, 1);
+});
+
+test('the 0.3.0 Connection verifier rejection is passed through', async () => {
+  const handler = routes(service(), {
+    getConnection: () => ({ authentication: { authenticate: () => ({ rejection: 401 }) } }),
+  });
+  const res = await call(handler, 'GET', '/api/forge-iam/view');
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.json().error.code, 'IAM_UNAUTHENTICATED');
+});
+
+test('a failing or missing 0.3.0 Connection verifier fails closed', async () => {
+  const rejecting = routes(service(), {
+    getConnection: () => ({ authentication: { authenticate: () => ({ rejection: 503 }) } }),
+  });
+  const unavailable = await call(rejecting, 'GET', '/api/forge-iam/view');
+  assert.equal(unavailable.statusCode, 503);
+  assert.equal(unavailable.json().error.code, 'IAM_CONNECTION_UNAVAILABLE');
+  const bare = routes(service(), { getConnection: () => ({ authentication: {} }) });
+  const missing = await call(bare, 'GET', '/api/forge-iam/view');
+  assert.equal(missing.statusCode, 503);
+  const asynchronous = routes(service(), {
+    getConnection: () => ({ authentication: { authenticate: () => Promise.resolve({ peer: { id: 'x' } }) } }),
+  });
+  const asyncRes = await call(asynchronous, 'GET', '/api/forge-iam/view');
+  assert.equal(asyncRes.statusCode, 503);
+});
+
 test('a throwing Connection check fails closed', async () => {
   const handler = routes(service(), {
     getConnection: () => ({ requestRejection() { throw new Error('boom'); } }),

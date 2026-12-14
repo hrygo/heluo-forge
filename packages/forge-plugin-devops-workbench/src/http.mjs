@@ -196,18 +196,40 @@ function toIntOrDefault(val, fallback, min = 1, max = 200) {
  * @returns {401 | 403 | 503 | undefined}
  */
 function connectionRejection(headers, getConnection) {
-  let connection;
+  let host;
   try {
-    connection = typeof getConnection === 'function' ? getConnection() : undefined;
+    host = typeof getConnection === 'function' ? getConnection() : undefined;
   } catch {
     return 503;
   }
   try {
-    if (!connection || typeof connection.requestRejection !== 'function') return 503;
-    const result = connection.requestRejection({ headers: isPlainObject(headers) ? headers : {} });
-    if (result === undefined || result === 401 || result === 403) return result;
-    if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
-    return 503;
+    if (!host || typeof host !== 'object') return 503;
+    const requestHeaders = isPlainObject(headers) ? headers : {};
+    // 旧版宿主：Connection 直接给出拒绝状态，undefined 即放行。
+    let legacy;
+    try {
+      legacy = typeof host.requestRejection === 'function' ? host : undefined;
+    } catch {
+      // 新版宿主 的严格注入代理拒绝读取未声明的 requestRejection。
+      legacy = undefined;
+    }
+    if (legacy) {
+      const result = legacy.requestRejection({ headers: requestHeaders });
+      if (result === undefined || result === 401 || result === 403) return result;
+      if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
+      return 503;
+    }
+    // 新版宿主：connection.authentication 凭据校验器回答 { peer } 或 { rejection }。
+    const authentication = host.authentication ?? host['connection.authentication'];
+    if (!authentication || typeof authentication.authenticate !== 'function') return 503;
+    const admission = authentication.authenticate({ headers: requestHeaders });
+    if (admission && typeof admission.then === 'function') {
+      Promise.resolve(admission).catch(() => {});
+      return 503;
+    }
+    if (!admission || typeof admission !== 'object') return 503;
+    if ('peer' in admission) return undefined;
+    return admission.rejection === 401 || admission.rejection === 403 ? admission.rejection : 503;
   } catch {
     return 503;
   }
