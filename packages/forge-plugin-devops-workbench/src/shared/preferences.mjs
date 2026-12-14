@@ -3,37 +3,40 @@
  *
  * 严格约束：
  *   1. 拒绝遗留 squadId / activeSquadId / groupId 与任何凭据字段，仅允许个人布局与所选分队标识 activeTeamId；
- *   2. 只持久化 rolePreset、三大进展板/五大领域页签的显隐与排序及 activeTeamId，绝不混存凭据或业务正文。
+ *   2. 只持久化 rolePreset、三大进展板/六大领域页签的显隐与排序及 activeTeamId，绝不混存凭据或业务正文。
  */
 import { ERROR_CODES, WorkbenchError } from './errors.mjs';
 
 export const BOARD_KEYS = Object.freeze(['requirement', 'implementation', 'project']);
-export const DOMAIN_KEYS = Object.freeze(['requirement', 'project', 'dev', 'efficiency', 'test']);
+export const DOMAIN_KEYS = Object.freeze(['requirement', 'project', 'dev', 'test', 'delivery', 'insight']);
+export const LEGACY_DOMAIN_ALIASES = Object.freeze({
+  efficiency: 'insight',
+});
 
 export const ROLE_PRESETS = Object.freeze({
   biz_mgr: Object.freeze({
     visibleBoards: ['requirement', 'project'],
     boardOrder: ['requirement', 'project', 'implementation'],
     visibleDomains: ['requirement'],
-    domainOrder: ['requirement', 'project', 'test', 'dev', 'efficiency'],
+    domainOrder: ['requirement', 'project', 'test', 'dev', 'delivery', 'insight'],
   }),
   req_mgr: Object.freeze({
     visibleBoards: ['requirement', 'implementation', 'project'],
     boardOrder: ['requirement', 'implementation', 'project'],
     visibleDomains: ['requirement'],
-    domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+    domainOrder: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
   }),
   dev_owner: Object.freeze({
     visibleBoards: ['implementation', 'requirement', 'project'],
     boardOrder: ['implementation', 'requirement', 'project'],
     visibleDomains: ['requirement'],
-    domainOrder: ['requirement', 'dev', 'test', 'project', 'efficiency'],
+    domainOrder: ['requirement', 'dev', 'delivery', 'test', 'project', 'insight'],
   }),
   tech_lead: Object.freeze({
     visibleBoards: ['project', 'implementation', 'requirement'],
     boardOrder: ['project', 'implementation', 'requirement'],
     visibleDomains: ['requirement'],
-    domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+    domainOrder: ['requirement', 'project', 'dev', 'delivery', 'insight', 'test'],
   }),
   custom: null,
 });
@@ -45,7 +48,7 @@ export const DEFAULT_PREFERENCES = Object.freeze({
   visibleBoards: Object.freeze(['requirement', 'implementation', 'project']),
   boardOrder: Object.freeze(['requirement', 'implementation', 'project']),
   visibleDomains: Object.freeze(['requirement']),
-  domainOrder: Object.freeze(['requirement', 'project', 'dev', 'efficiency', 'test']),
+  domainOrder: Object.freeze(['requirement', 'project', 'dev', 'test', 'delivery', 'insight']),
   activeTeamId: '',
 });
 
@@ -72,7 +75,11 @@ const FORBIDDEN_PATCH_KEYS = new Set([
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-function normalizeOrder(list, validPool, fieldName) {
+function resolveAlias(item, aliases) {
+  return aliases && Object.prototype.hasOwnProperty.call(aliases, item) ? aliases[item] : item;
+}
+
+function normalizeOrder(list, validPool, fieldName, aliases = null) {
   if (!Array.isArray(list)) {
     throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `${fieldName} 必须为数组`);
   }
@@ -80,12 +87,16 @@ function normalizeOrder(list, validPool, fieldName) {
   const seen = new Set();
   const out = [];
   for (const item of list) {
-    if (typeof item !== 'string' || !poolSet.has(item)) {
+    if (typeof item !== 'string') {
       throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `${fieldName} 包含未定义标识: ${String(item)}`);
     }
-    if (!seen.has(item)) {
-      seen.add(item);
-      out.push(item);
+    const mapped = resolveAlias(item, aliases);
+    if (!poolSet.has(mapped)) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `${fieldName} 包含未定义标识: ${String(item)}`);
+    }
+    if (!seen.has(mapped)) {
+      seen.add(mapped);
+      out.push(mapped);
     }
   }
   for (const fallback of validPool) {
@@ -94,7 +105,7 @@ function normalizeOrder(list, validPool, fieldName) {
   return out;
 }
 
-function normalizeSubset(list, validPool, fieldName, minCount = 0) {
+function normalizeSubset(list, validPool, fieldName, minCount = 0, aliases = null) {
   if (!Array.isArray(list)) {
     throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `${fieldName} 必须为数组`);
   }
@@ -102,12 +113,16 @@ function normalizeSubset(list, validPool, fieldName, minCount = 0) {
   const seen = new Set();
   const out = [];
   for (const item of list) {
-    if (typeof item !== 'string' || !poolSet.has(item)) {
+    if (typeof item !== 'string') {
       throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `${fieldName} 包含未定义标识: ${String(item)}`);
     }
-    if (!seen.has(item)) {
-      seen.add(item);
-      out.push(item);
+    const mapped = resolveAlias(item, aliases);
+    if (!poolSet.has(mapped)) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `${fieldName} 包含未定义标识: ${String(item)}`);
+    }
+    if (!seen.has(mapped)) {
+      seen.add(mapped);
+      out.push(mapped);
     }
   }
   if (out.length < minCount) {
@@ -135,8 +150,19 @@ export function validatePreferencesPatch(input, base = DEFAULT_PREFERENCES) {
   let rolePreset = base.rolePreset ?? DEFAULT_PREFERENCES.rolePreset;
   let visibleBoards = [...(base.visibleBoards ?? DEFAULT_PREFERENCES.visibleBoards)];
   let boardOrder = [...(base.boardOrder ?? DEFAULT_PREFERENCES.boardOrder)];
-  let visibleDomains = [...(base.visibleDomains ?? DEFAULT_PREFERENCES.visibleDomains)];
-  let domainOrder = [...(base.domainOrder ?? DEFAULT_PREFERENCES.domainOrder)];
+  let visibleDomains = normalizeSubset(
+    base.visibleDomains ?? DEFAULT_PREFERENCES.visibleDomains,
+    DOMAIN_KEYS,
+    'visibleDomains',
+    1,
+    LEGACY_DOMAIN_ALIASES,
+  );
+  let domainOrder = normalizeOrder(
+    base.domainOrder ?? DEFAULT_PREFERENCES.domainOrder,
+    DOMAIN_KEYS,
+    'domainOrder',
+    LEGACY_DOMAIN_ALIASES,
+  );
   let activeTeamId = typeof base.activeTeamId === 'string' ? base.activeTeamId : DEFAULT_PREFERENCES.activeTeamId;
 
   if (input.rolePreset !== undefined) {
@@ -160,10 +186,10 @@ export function validatePreferencesPatch(input, base = DEFAULT_PREFERENCES) {
     boardOrder = normalizeOrder(input.boardOrder, BOARD_KEYS, 'boardOrder');
   }
   if (input.visibleDomains !== undefined) {
-    visibleDomains = normalizeSubset(input.visibleDomains, DOMAIN_KEYS, 'visibleDomains', 1);
+    visibleDomains = normalizeSubset(input.visibleDomains, DOMAIN_KEYS, 'visibleDomains', 1, LEGACY_DOMAIN_ALIASES);
   }
   if (input.domainOrder !== undefined) {
-    domainOrder = normalizeOrder(input.domainOrder, DOMAIN_KEYS, 'domainOrder');
+    domainOrder = normalizeOrder(input.domainOrder, DOMAIN_KEYS, 'domainOrder', LEGACY_DOMAIN_ALIASES);
   }
   if (input.activeTeamId !== undefined) {
     if (typeof input.activeTeamId !== 'string') {

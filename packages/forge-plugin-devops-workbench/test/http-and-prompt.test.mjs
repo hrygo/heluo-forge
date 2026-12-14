@@ -142,19 +142,13 @@ test('portal-links: builds safe http/https URLs aligned with internal DOP routes
   assert.equal(links.bizFlowUrl('', ''), 'http://127.0.0.1:5610/dop/asd/dashboard');
   assert.equal(links.todoCenterUrl(), 'http://127.0.0.1:5610/dop/asd/dashboard');
 
-  // 需求进展板：进行中总览与 5 个进行中阶段可点，总览按视角切分 managerUserId / businessOwnerUserId；其余 KPI 不可点
+  // 需求进展板：仅 5 个进行中阶段节点可点，进行中总览与其余 KPI 均不可点返回空串
   assert.equal(links.boardLink('requirement', 'total', 'manager', { loginCode: '000001' }), '');
   assert.equal(links.boardLink('requirement', 'abnormal', 'manager', { loginCode: '000001' }), '');
   assert.equal(links.boardLink('requirement', 'avgAccept', 'manager', { loginCode: '000001' }), '');
   assert.equal(links.boardLink('requirement', 'avgAnalyze', 'manager', { loginCode: '000001' }), '');
-  assert.equal(
-    links.boardLink('requirement', 'inProgress', 'manager', { loginCode: '000001' }),
-    'http://127.0.0.1:5610/dop/asd/listmode?from=dashboard&managerUserId=000001',
-  );
-  assert.equal(
-    links.boardLink('requirement', 'inProgress', 'business', { loginCode: '000001' }),
-    'http://127.0.0.1:5610/dop/asd/listmode?from=dashboard&businessOwnerUserId=000001',
-  );
+  assert.equal(links.boardLink('requirement', 'inProgress', 'manager', { loginCode: '000001' }), '');
+  assert.equal(links.boardLink('requirement', 'inProgress', 'business', { loginCode: '000001' }), '');
   assert.equal(
     links.boardLink('requirement', 'inOperation', 'manager', { loginCode: '000001' }),
     'http://127.0.0.1:5610/dop/asd/listmode?stageId=in_operation&from=dashboard&managerUserId=000001',

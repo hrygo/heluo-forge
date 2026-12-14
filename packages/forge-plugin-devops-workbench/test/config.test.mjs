@@ -16,6 +16,7 @@ import {
 import {
   DEFAULT_PREFERENCES,
   DOMAIN_KEYS,
+  LEGACY_DOMAIN_ALIASES,
   ROLE_PRESETS,
   validatePreferencesPatch,
 } from '../src/shared/preferences.mjs';
@@ -243,23 +244,38 @@ test('config & resolveEnvConfig support optional EKB config, built-in functional
   rtMerged.dispose();
 });
 
-test('issue #757: preferences defaults & presets expose only implemented requirement domain while keeping 5-domain schema compatibility', () => {
-  assert.deepEqual([...DOMAIN_KEYS], ['requirement', 'project', 'dev', 'efficiency', 'test']);
+test('issue #757: preferences defaults & presets expose only implemented requirement domain while keeping 6-domain schema and legacy efficiency migration', () => {
+  assert.deepEqual([...DOMAIN_KEYS], ['requirement', 'project', 'dev', 'test', 'delivery', 'insight']);
+  assert.equal(LEGACY_DOMAIN_ALIASES.efficiency, 'insight');
   assert.deepEqual([...DEFAULT_PREFERENCES.visibleDomains], ['requirement']);
-  assert.deepEqual([...DEFAULT_PREFERENCES.domainOrder], ['requirement', 'project', 'dev', 'efficiency', 'test']);
+  assert.deepEqual([...DEFAULT_PREFERENCES.domainOrder], ['requirement', 'project', 'dev', 'test', 'delivery', 'insight']);
 
   for (const presetKey of ['biz_mgr', 'req_mgr', 'dev_owner', 'tech_lead']) {
     assert.deepEqual(ROLE_PRESETS[presetKey].visibleDomains, ['requirement'], `${presetKey} 默认仅展示已实现的 requirement 域`);
-    assert.equal(ROLE_PRESETS[presetKey].domainOrder.length, 5, `${presetKey} 保留 5 域排序兼容二期扩展`);
+    assert.equal(ROLE_PRESETS[presetKey].domainOrder.length, 6, `${presetKey} 保留 6 域排序兼容二期扩展`);
   }
 
-  // 向后兼容读取历史存储的 5 域偏好，切换到角色预设时自动收敛到已实现域
+  // 向后兼容读取历史 5 域偏好：efficiency 静默映射为 insight，并自动去重且补齐新域 delivery
   const legacyLoaded = validatePreferencesPatch({
     rolePreset: 'custom',
-    visibleDomains: ['requirement', 'project', 'dev'],
+    visibleDomains: ['requirement', 'efficiency', 'insight'],
     domainOrder: ['dev', 'requirement', 'project', 'test', 'efficiency'],
   });
-  assert.deepEqual(legacyLoaded.visibleDomains, ['requirement', 'project', 'dev']);
+  assert.deepEqual(legacyLoaded.visibleDomains, ['requirement', 'insight']);
+  assert.deepEqual(legacyLoaded.domainOrder, ['dev', 'requirement', 'project', 'test', 'insight', 'delivery']);
+
+  // 对已经含旧域名的 base 仅更新 activeTeamId 时，同样完成平滑归一化
+  const patchedTeamOnly = validatePreferencesPatch({ activeTeamId: 'team-01' }, {
+    rolePreset: 'custom',
+    visibleDomains: ['requirement', 'efficiency'],
+    domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+    activeTeamId: '',
+  });
+  assert.deepEqual(patchedTeamOnly.visibleDomains, ['requirement', 'insight']);
+  assert.deepEqual(patchedTeamOnly.domainOrder, ['requirement', 'project', 'dev', 'insight', 'test', 'delivery']);
+  assert.equal(patchedTeamOnly.activeTeamId, 'team-01');
+
+  assert.throws(() => validatePreferencesPatch({ visibleDomains: ['requirement', 'unknown'] }), /未定义标识/);
 
   const switchedToPreset = validatePreferencesPatch({ rolePreset: 'dev_owner' }, legacyLoaded);
   assert.deepEqual(switchedToPreset.visibleDomains, ['requirement']);

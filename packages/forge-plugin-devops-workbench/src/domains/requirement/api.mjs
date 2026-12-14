@@ -1,6 +1,6 @@
 /**
  * 需求域（需求列表 / 需求与故事详情 / 迭代条目 / RMP 文档检索与大纲正文）API 适配器。
- * 二期新增领域（project / dev / efficiency / testing）可直接参照本模块结构扩展。
+ * 二期新增领域（project / dev / test / delivery / insight）可直接参照本模块结构扩展。
  */
 import { ERROR_CODES, WorkbenchError } from '../../shared/errors.mjs';
 

@@ -18,10 +18,11 @@ const REQUIRED_ANCHORS = Object.freeze([
   '// §6.1 Requirement Domain & Modals',
   '// §6.2 Project Domain (Phase 2 Reserved)',
   '// §6.3 Dev Domain (Phase 2 Reserved)',
-  '// §6.4 Efficiency Domain (Phase 2 Reserved)',
-  '// §6.5 Testing Domain (Phase 2 Reserved)',
-  '// §6.6 Domain View Registry',
-  '// §6.7 Conversation Deliverables & ToolView',
+  '// §6.4 Testing Domain (Phase 2 Reserved)',
+  '// §6.5 Delivery (CICD) Domain (Phase 2 Reserved)',
+  '// §6.6 Insight Domain (Phase 2 Reserved)',
+  '// §6.7 Domain View Registry',
+  '// §6.8 Conversation Deliverables & ToolView',
   '// §7 Workbench Root & Fallback Drawer',
   '// §8 Cordis Client Registration',
 ]);
@@ -202,17 +203,17 @@ test('client.js static guard: single-file, zero mock/squad/auto-send, and struct
   assert.equal(/^\s*import\s+/mu.test(source), false);
   assert.equal(/^\s*export\s+/mu.test(source), false);
 
-  // 所有必需结构锚点存在，且 §6.7 归属符号完整
+  // 所有必需结构锚点存在，且 §6.8 归属符号完整
   const checkAnchors = (code) => {
     for (const anchor of REQUIRED_ANCHORS) {
       assert.equal(code.includes(anchor), true, `Missing structural anchor: ${anchor}`);
     }
-    const start67 = code.indexOf('// §6.7 Conversation Deliverables & ToolView');
+    const start68 = code.indexOf('// §6.8 Conversation Deliverables & ToolView');
     const start7 = code.indexOf('// §7 Workbench Root & Fallback Drawer');
-    assert.ok(start67 >= 0 && start7 > start67, '§6.7 必须位于 §7 之前');
-    const section67 = code.slice(start67, start7);
+    assert.ok(start68 >= 0 && start7 > start68, '§6.8 必须位于 §7 之前');
+    const section68 = code.slice(start68, start7);
     for (const sym of ['forgeReqDeliverablesDefinition', 'ReqDeliverableTailCard', 'ReqDeliverToolRow']) {
-      assert.equal(section67.includes(sym), true, `§6.7 区块缺少核心符号: ${sym}`);
+      assert.equal(section68.includes(sym), true, `§6.8 区块缺少核心符号: ${sym}`);
     }
   };
   checkAnchors(source);
@@ -221,7 +222,7 @@ test('client.js static guard: single-file, zero mock/squad/auto-send, and struct
   const mutated = source.replace('// §4 Host Conversation Draft Bridge', '// broken');
   assert.throws(() => checkAnchors(mutated), /Missing structural anchor/);
   const mutatedSym = source.replace('function ReqDeliverToolRow(', 'function OtherRow(');
-  assert.throws(() => checkAnchors(mutatedSym), /§6\.7 区块缺少核心符号/);
+  assert.throws(() => checkAnchors(mutatedSym), /§6\.8 区块缺少核心符号/);
 
   // 绝不允许在客户端调用消息发送接口
   assert.equal(/\.submit\s*\(/u.test(source), false, 'client.js must never call submit()');
@@ -243,12 +244,27 @@ test('client.js static guard: single-file, zero mock/squad/auto-send, and struct
   // UI 文案与 CSS hover 门禁：禁硬编码「原效」及禁止行业占位词，进展板悬停严格限定于 .heluo-wb-clickable:hover
   assert.equal(source.includes('\u793a\u4f8b\u94f6\u884c'), false, 'client.js 不得包含禁用行业占位词');
   assert.equal(source.includes('原效'), false, 'client.js 用户界面文案必须统一使用 DOP / brandStore 动态标签，严禁出现原效');
-  for (const hoverCls of ['.heluo-wb-kpi-lite', '.heluo-wb-inprog-pill', '.heluo-wb-u-node', '.heluo-wb-rail-tile', '.heluo-wb-hl-item']) {
+  for (const hoverCls of ['.heluo-wb-kpi-lite', '.heluo-wb-u-node', '.heluo-wb-rail-tile', '.heluo-wb-hl-item']) {
     const bareRe = new RegExp(`${hoverCls.replace('.', '\\.')}:hover\\b`, 'u');
     const safeRe = new RegExp(`${hoverCls.replace('.', '\\.')}\\.heluo-wb-clickable:hover\\b`, 'u');
     assert.equal(bareRe.test(source), false, `CSS 中 ${hoverCls} 不得使用裸 :hover`);
     assert.equal(safeRe.test(source), true, `CSS 中 ${hoverCls} 必须严格限定在 .heluo-wb-clickable:hover`);
   }
+  assert.equal(/\.heluo-wb-inprog-pill(?:\.heluo-wb-clickable)?:hover\b/u.test(source), false, '进行中汇总胶囊不得定义悬停态');
+  const uNodeLitRule = source.match(/\.heluo-wb-u-node\.lit\{[^}]+\}/u)?.[0] ?? '';
+  const uNodeHoverRule = source.match(/\.heluo-wb-u-node\.heluo-wb-clickable:hover\{[^}]+\}/u)?.[0] ?? '';
+  assert.match(uNodeLitRule, /background:color-mix\(in srgb,var\(--wb-blue\) \d+%,var\(--wb-surface\)\)/u, 'U 型流点亮节点必须使用基于 --wb-surface 的不透明实色背景以防透视');
+  assert.doesNotMatch(uNodeLitRule, /background:var\(--wb-blue-soft\)/u);
+  assert.match(uNodeHoverRule, /background:color-mix\(in srgb,var\(--wb-blue\) \d+%,var\(--wb-surface\)\)/u, 'U 型流悬停节点必须使用基于 --wb-surface 的不透明实色背景以防透视');
+
+  const btnPrimaryHoverRule = source.match(/\.heluo-wb-btn-sm\.solid:hover:not\(:disabled\),\.heluo-wb-btn\.heluo-wb-btn-primary:hover:not\(:disabled\),\.heluo-wb-btn-primary:hover:not\(:disabled\)\{[^}]+\}/u)?.[0] ?? '';
+  assert.match(btnPrimaryHoverRule, /color:var\(--wb-on-primary\)/u, '主按钮悬停态必须显式声明对比前景色');
+  const cfgSolidHoverRule = source.match(/\.heluo-wb-cfg-btn\.solid:hover:not\(:disabled\)\{[^}]+\}/u)?.[0] ?? '';
+  assert.match(cfgSolidHoverRule, /color:var\(--dsw-alias-label-primary-foreground\)/u, '配置实心主按钮悬停态必须显式声明前景色');
+  const dlvPrimaryHoverRule = source.match(/\.heluo-wb-dlv-btn\.primary:hover:not\(:disabled\)\{[^}]+\}/u)?.[0] ?? '';
+  assert.match(dlvPrimaryHoverRule, /color:var\(--dsw-alias-label-primary-foreground\)/u, '交付卡片主按钮悬停态必须显式声明前景色');
+  const progActiveHoverRule = source.match(/\.heluo-wb-prog-pill\.active:hover\{[^}]+\}/u)?.[0] ?? '';
+  assert.match(progActiveHoverRule, /color:var\(--wb-on-primary\)/u, '进展板激活胶囊悬停态必须显式声明前景色');
 
   // 扫描包内全部源码与清单：严禁内置 Mock、分队开关、或非允许测试文件
   const filesToScan = [
@@ -383,7 +399,13 @@ test('client.js 还原极简双色轻轨原型样式并严守零原型假数据�
     assert.ok(clientSource.includes(`'${iconKey}'`), `缺少双色微图标 ${iconKey}`);
   }
   assert.ok(clientSource.includes('heluo-wb-u-212'), '缺少需求进展 2+1+2 U 型流');
-  assert.ok(clientSource.includes('heluo-wb-u-414'), '缺少项目进展 4+1+4 U 型流');
+  assert.ok(clientSource.includes('heluo-wb-s-333'), '缺少项目进展 3×3 蛇形 S 型流');
+  for (const fullStage of ['新建', '需求分析', '立项申请', '项目规划', '设计开发', '系统测试', '验收测试', '回归测试', '投产实施']) {
+    assert.ok(clientSource.includes(`'${fullStage}'`), `项目进展缺少完整阶段名: ${fullStage}`);
+  }
+  for (const abbrStage of ['需分', '设研', '系测', '验测', '回测']) {
+    assert.equal(clientSource.includes(`'${abbrStage}'`), false, `项目进展不应再使用简写阶段名: ${abbrStage}`);
+  }
   assert.ok(clientSource.includes('heluo-wb-u-rail'), '缺少 SVG U 型导轨');
   assert.ok(clientSource.includes('<polyline') || clientSource.includes("h('polyline'"), '缺少 SVG 流向箭头');
   assert.ok(clientSource.includes('heluo-wb-rail-5') && clientSource.includes('heluo-wb-hbar'), '缺少实施进展 5 列轻轨与故事健康度彩条');
@@ -417,7 +439,7 @@ test('client.js 还原极简双色轻轨原型样式并严守零原型假数据�
   const enLocale = JSON.parse(readFileSync(join(PKG_DIR, 'locale', 'en.json'), 'utf8'));
   assert.equal(zhLocale.meta?.title, 'DOP 工作台');
   assert.equal(zhLocale.meta?.detail, 'docs/DETAIL.zh.md');
-  for (const kw of ['需求', '项目', '研发', '测试', '效能']) {
+  for (const kw of ['需求', '项目', '研发', '测试', '交付', '洞察']) {
     assert.ok(zhLocale.meta?.description?.includes(kw), `meta.description 应包含全流程关键词: ${kw}`);
   }
   assert.equal(enLocale.meta?.title, 'DOP Workbench');
@@ -1107,7 +1129,7 @@ test('resolveDraftBridge 支持通过 uiWorkspace.openWorkspace 新建会话写�
   assert.deepEqual({ ...resUnsupported }, { ok: false, target: 'new-session-unsupported', attachedCount: 0, attachmentWarning: '' });
 });
 
-test('波次 3：§6.7 事件折叠器、turnTail 交付卡片、双通道下载与可选服务生命周期', async () => {
+test('波次 3：§6.8 事件折叠器、turnTail 交付卡片、双通道下载与可选服务生命周期', async () => {
   const source = readFileSync(CLIENT_PATH, 'utf8');
   const injectedStyles = [];
   const fakeHead = { appendChild: (el) => injectedStyles.push(el) };
@@ -1886,7 +1908,7 @@ test('TopBar 分队选择、进展板悬停收敛、动态 brandStore 与无 URL
           abnormal: '',
           avgAccept: '',
           avgAnalyze: '',
-          inProgress: 'https://dop.corp.example/dop/asd/listmode?from=dashboard&managerUserId=000001',
+          inProgress: '',
           pending: '',
           accepted: 'https://dop.corp.example/dop/asd/listmode?stageId=accepted',
         },
@@ -1954,7 +1976,7 @@ test('TopBar 分队选择、进展板悬停收敛、动态 brandStore 与无 URL
   tree = rerender();
   assert.equal(findNodeByTestId(tree, 'wb-team-select').props.value, 'team-mock-002');
 
-  // 3. 非可点击 KPI 不带 heluo-wb-clickable 且无 title/onClick；inProgress 带 heluo-wb-clickable 与 onClick
+  // 3. 非可点击 KPI 与进行中胶囊均不带 heluo-wb-clickable 且无 title/onClick；5 阶段节点（如已受理）仍带 heluo-wb-clickable 与 onClick
   const totalKpi = findNodeByTestId(tree, 'wb-kpi-req-total');
   assert.ok(totalKpi);
   assert.equal(String(totalKpi.props.className).includes('heluo-wb-clickable'), false);
@@ -1973,10 +1995,30 @@ test('TopBar 分队选择、进展板悬停收敛、动态 brandStore 与无 URL
     if (String(node.props?.className ?? '').split(/\s+/u).includes(cls)) return node;
     return node.children ? findByClass(node.children, cls) : null;
   }
-  const inprogPill = findByClass(tree, 'heluo-wb-inprog-pill');
+  function findByTitlePrefix(node, prefix) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findByTitlePrefix(item, prefix);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (typeof node.props?.title === 'string' && node.props.title.startsWith(prefix)) return node;
+    return node.children ? findByTitlePrefix(node.children, prefix) : null;
+  }
+  const inprogPill = findNodeByTestId(tree, 'wb-kpi-req-inprogress');
   assert.ok(inprogPill);
-  assert.equal(String(inprogPill.props.className).includes('heluo-wb-clickable'), true);
-  assert.equal(typeof inprogPill.props.onClick, 'function');
+  assert.equal(inprogPill, findByClass(tree, 'heluo-wb-inprog-pill'));
+  assert.equal(String(inprogPill.props.className).includes('heluo-wb-clickable'), false);
+  assert.equal(inprogPill.props.title, undefined);
+  assert.equal(inprogPill.props.onClick, undefined);
+  assert.equal(inprogPill.props.role, undefined);
+
+  const acceptedNode = findByTitlePrefix(tree, '需求进展 · 已受理');
+  assert.ok(acceptedNode, '带有效外链的已受理节点应保留可点击属性');
+  assert.equal(String(acceptedNode.props.className).includes('heluo-wb-clickable'), true);
+  assert.equal(typeof acceptedNode.props.onClick, 'function');
 
   // 4. ReqClarifyModal 页签标题随 brandStore 动态更新
   findNodeByTestId(tree, 'wb-req-clarify-btn').props.onClick();
@@ -2023,9 +2065,9 @@ test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domai
               rolePreset: 'req_mgr',
               visibleBoards: ['requirement'],
               boardOrder: ['requirement', 'implementation', 'project'],
-              // 模拟历史持久化仍含全部 5 域的情况
-              visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
-              domainOrder: ['project', 'requirement', 'dev', 'efficiency', 'test'],
+              // 模拟历史持久化仍含全部旧域或新 6 域的情况
+              visibleDomains: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
+              domainOrder: ['project', 'requirement', 'dev', 'test', 'delivery', 'insight'],
               activeTeamId: '',
             },
           }),
@@ -2062,7 +2104,7 @@ test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domai
     return node.children ? findByClass(node.children, cls) : null;
   };
 
-  // 即使历史偏好带 5 个域，一期单域可用时隐藏 .heluo-wb-tabs，也不渲染二期占位卡
+  // 即使历史偏好带多域，一期单域可用时隐藏 .heluo-wb-tabs，也不渲染二期占位卡
   assert.equal(findByClass(tree, 'heluo-wb-tabs'), null, '仅单一已实现域时应隐藏域页签栏 .heluo-wb-tabs');
   assert.equal(JSON.stringify(tree).includes('二期待澄清'), false, '主界面不得露出二期空占位域');
   assert.equal(findNodeByTestId(tree, 'wb-connection-settings'), null, '正常就绪态保持连接配置静默，不展开表单');
@@ -2076,8 +2118,8 @@ test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domai
         rolePreset: 'req_mgr',
         visibleBoards: ['requirement'],
         boardOrder: ['requirement', 'implementation', 'project'],
-        visibleDomains: ['requirement', 'project', 'dev', 'efficiency', 'test'],
-        domainOrder: ['requirement', 'project', 'dev', 'efficiency', 'test'],
+        visibleDomains: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
+        domainOrder: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
       },
       onClose: () => {},
       onSave: async (next) => next,
@@ -2088,7 +2130,7 @@ test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domai
   });
   const modalStr = JSON.stringify(modalTree);
   assert.equal(modalStr.includes('领域页签显示与排序'), false, '单域时不渲染未实现领域页签勾选排序区');
-  for (const label of ['项目', '研发', '效能', '测试']) {
+  for (const label of ['项目', '研发', '测试', '交付', '洞察']) {
     assert.equal(modalStr.includes(`"${label}"`), false, `定制弹窗不应展示未实现域选项: ${label}`);
   }
 

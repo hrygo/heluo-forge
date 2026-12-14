@@ -13,7 +13,7 @@
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-10 |
+| 最后更新 | 2026-12-14 |
 | 门禁 | G1 接口事实与脱敏样本核验；G2 工具与隔离模拟冻结 |
 
 > 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与 2026-11-27、2026-12-03、2026-12-07 多轮内网 HTTP 探针及源码核验（覆盖 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url`、三大进展板卡片跳转映射、需求知识库 RAG 语义检索 `/rdp/vpgatway/aiprovider/api/llm/search`、知识库列表 `status` 筛选、模板实体 `137` 与 `downloadDoc`、企业文档品牌接口 `/aic/api/workbench/doc-brand-profile` 以及 DOP 需求故事分页与附件下载）定版；RDP `/sso` 令牌同源性、RAG 多条命中顶层结构及未来鉴权变更、二期写回接口待内网联调确认。
@@ -31,7 +31,7 @@
 2. **认证方式与内网快速切换**：认证方式统一复用 `@heluo/forge-core-iam`（「企业账号（IAM）」），不单独暴露静态凭据模式。公版默认不内置内网域名（示例使用脱敏域名 `https://dop.corp.example`），内网切换按优先级支持四层：`本机连接配置热更新` > `企业包配置 (apiBaseUrl)` > `环境变量 FORGE_DEVOPS_DOP_ENDPOINT` > `安装期判定的网络区域入口`（与 `@heluo/forge-plugin-devops` 复用同一端点和 `FORGE_DEVOPS_TIMEOUT_MS` 超时环境变量；知识库直连支持 `ekb` 插件配置与 `HELUO_EKB_*` 环境变量）。第四层取 `forgeEnterpriseBase.network` 中当前区域（`dev` 或 `office`）的 DOP 入口 `entry`；区域未判定（无记录或记录不可信）或底座未就绪时不取，等同于未配置。区域结论由企业底座统一判定与公布，工作台不自行探测或派生。判定规则、文件示例与各方读法见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 3. **分队下拉框与轻量上下文（`activeTeamId`）**：工作台顶栏提供「待办[N]▾」、分队下拉框与「⚙ 定制」。分队清单直接复用 `GET /uam/api/user/myProfile` 的轻量化投影结果（保留 `id`/`name`/`parentId`/`parentName`/`preferred`/`belongTo`/`asd`/`pcm`，剥离 `roles`/`permissions` 等重型权限数据并推导 `defaultTeamId`），不调用冗余团队接口 `/uam/api/team/list` 与 `/uam/api/group/list`；默认选中默认分队并经 `preferences.activeTeamId` 持久化（继续拒绝遗留 `squadId` / `activeSquadId` / `teamId` 字段），并透传所选 `activeTeam` 供二期跨模块使用。
 4. **零内置 Mock 红线**：与 `@heluo/forge-core-iam` 一致，工作台插件源码（`packages/forge-plugin-devops-workbench/`）**零内置 Mock、零夹具文件、零 Mock 开关**；外网研发与测试通过进程外独立挡板 `scripts/probe/mock-dop-server.mjs` 提供 1:1 真实 HTTP 仿真。
-5. **全流程定位与一期边界**：插件覆盖需求、项目、研发、测试与效能研发全流程；P0 开放顶部待办汇聚、三大进展板及「需求」页签（含需求/故事深读与提示词构造），「项目」「研发」「效能」「测试」四页签留待二期澄清。卡片快捷动作严格只生成标准化工程提示词交由用户二次确认后填入对话草稿箱或剪贴板，不自动调用消息发送，不直写上游平台。
+5. **全流程定位与一期边界**：插件覆盖需求、项目、研发、测试、交付（CICD）与洞察研发全流程；一期开放顶部待办汇聚、三大进展板及「需求」页签（含需求多轮澄清、本地参考解析与 Word 文档交付），「项目」「研发」「测试」「交付」「洞察」五页签留待二期按域澄清接入（历史偏好 `efficiency` 静默映射为 `insight`）。卡片快捷动作严格只生成标准化工程提示词交由用户确定后填入对话草稿箱或剪贴板，不自动调用消息发送，不直写上游平台。
 
 ## 2. 双轨鉴权与 HTTP Authorization 链路契约
 
@@ -150,7 +150,7 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 | ITSM 工单详情页 | `itsmUrl(wjbiid)` | `${apiBaseUrl}/backstage/workflow/serviceApply/applyCopyView?wjbiid=<encodeURIComponent(wjbiid)>` | 优先调 `GET /api/forge-devops-workbench/itsm/open-url` 换取单一实例免密链接，不可用时安全回退本模板 |
 | 流程审批任务页 | `bizFlowUrl(key, taskId)` | `${apiBaseUrl}/dop/asd/<definitionKey>?taskId=<taskId>` | 缺参数时回退 `${apiBaseUrl}/dop/asd/dashboard` |
 | 全局待办中心 | `todoCenterUrl()` | `${apiBaseUrl}/dop/asd/dashboard` | 兜底全局 DOP 工作台中心 |
-| 需求进展进行中总览与 5 阶段节点 | `boardLink('requirement', metric, view, { loginCode })` | `inProgress`：`${apiBaseUrl}/dop/asd/listmode?from=dashboard&<managerUserId\|businessOwnerUserId>=<loginCode>`<br>5 阶段节点：`${apiBaseUrl}/dop/asd/listmode?stageId=<pending\|accepted\|reviewed\|in_operation\|released>&from=dashboard&<managerUserId\|businessOwnerUserId>=<loginCode>` | `inProgress` 与 5 阶段节点按当前视角携带 `managerUserId` / `businessOwnerUserId`；`inOperation` 映射 `stageId=in_operation`；`total`/`abnormal`/`avgAccept`/`avgAnalyze` 无平台目标页，返回空串且 UI 不添加 `.heluo-wb-clickable`、不渲染悬停动效 |
+| 需求进展 5 阶段节点 | `boardLink('requirement', metric, view, { loginCode })` | 5 阶段节点：`${apiBaseUrl}/dop/asd/listmode?stageId=<pending\|accepted\|reviewed\|in_operation\|released>&from=dashboard&<managerUserId\|businessOwnerUserId>=<loginCode>` | 5 阶段节点按当前视角携带 `managerUserId` / `businessOwnerUserId`；`inOperation` 映射 `stageId=in_operation`；`inProgress`/`total`/`abnormal`/`avgAccept`/`avgAnalyze` 无平台目标页，返回空串且 UI 不添加 `.heluo-wb-clickable`、不渲染悬停动效 |
 | 实施进展 · 排期状态 | `boardLink('implementation', 'release.*', view)` | `${apiBaseUrl}/dop/asd/relManage?<processStateId\|progressStatusId>=<val>&personnelId=<1\|2\|3>&personnelValue=<responsible\|creator\|participate>&activeName=person` | `waitReleasing` 映射 `processStateId=approved`，`delayed` 映射 `progressStatusId=delay`，其余 3 项走 `processStateId` |
 | 实施进展 · 故事状态 | `boardLink('implementation', 'story.*', view)` | `${apiBaseUrl}/dop/asd/story?paramName=<progressState\|delayState>&paramValue=<val>&personnelId=<1\|2\|3>&personnelValue=<responsible\|creator\|participate>&activeName=person` | 正常/暂停走 `progressState`，规划延期/实施延期走 `delayState`；`story.total` 返回空串不跳转 |
 | 项目进展阶段节点 | `boardLink('project', stage, view)` | `${apiBaseUrl}/dop/asd/projectManage?stageId=<snake_case_stage>&tabName=<responsible\|participant>` | 9 个阶段节点映射为蛇形小写 `stageId`；`total`/`delay` 返回空串不跳转 |
@@ -169,7 +169,7 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 | 已有 CLI 复用 | `forge_gitee_*`（只读查询与评审判定） | `@heluo/forge-plugin-gitee`（`gh`） | 只读启用 | 核查待评审 PR/MR 与代码库上下文；写与 push 保持默认拒绝 |
 | 已有鉴权复用 | `heluo-forge auth whoami` / `token` | `@heluo/forge-core-iam` CLI 与 `ctx.iam` | 只读/刷新 | 为工作台 API 适配器与调试脚本提供统一会话判态与 Access Token |
 | 对话 Agent 可选扩展 | DOP MCP Server | DSH 原生 `dsh-mcp-client` | 可选独立配置 | 供用户在将提示词填入对话并发送后，主对话大模型按需补充调用，不作为工作台看板轮询后端 |
-| 待定 / 二期候选 | 新建需求/流转写 API 及 `project` / `dev` / `eff` / `test` 四页签接口 | DOP API / 各领域平台 | 一期禁用 | 涉及写回平台与二期四个未定页签，需经需求澄清与策略 G2 审批后单列契约 |
+| 待定 / 二期候选 | 新建需求/流转写 API 及 `project` / `dev` / `test` / `delivery` / `insight` 五页签接口 | DOP API / 各领域平台 | 一期禁用 | 涉及写回平台与二期五个未定页签，需经需求澄清与策略 G2 审批后单列契约 |
 
 ## 5. 一期提示词模板契约
 
