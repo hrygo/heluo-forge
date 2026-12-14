@@ -1,6 +1,6 @@
 ---
 name: add-forge-plugin
-description: 指导在 Heluo Forge 仓库从零接入一个随员工包交付的 DSH 插件，并带一个从头到尾的例子：定类、设计准入、包骨架、代码规范、配置键与密钥、扩展登记表、显示信息、验证与 PR。用户提到新增插件、新接入一个插件、加一个扩展、让插件随员工包或桌面安装包交付、给插件加内网地址或令牌这类配置、把新插件登记进包里时使用，即使没有明说“新增插件”；不用于修改既有插件、桌面宿主集成、制包发版或缺陷回归。
+description: 指导在 Heluo Forge 仓库从零接入一个随员工包交付的 DSH 插件，并带一个从头到尾的例子：怎么接、怎么放、怎么取，以及设计准入、包骨架、代码规范、配置键与密钥、扩展登记表、显示信息、验证与 PR。用户提到新增插件、新接入一个插件、加一个扩展、让插件随员工包或桌面安装包交付、给插件加内网地址或令牌这类配置、把新插件登记进包里时使用，即使没有明说“新增插件”；不用于修改既有插件、桌面宿主集成、制包发版或缺陷回归。
 ---
 # 接入一个随员工包交付的插件
 
@@ -8,16 +8,34 @@ description: 指导在 Heluo Forge 仓库从零接入一个随员工包交付的
 
 从零新增一个 `@heluo/forge-*` 插件，让它随员工包或桌面安装包到达员工终端。修改既有插件或桌面宿主集成走 [implement-forge-integration](../implement-forge-integration/SKILL.md)。
 
-先读一遍 [例子](references/example.md)：它用一个假想的 `@heluo/forge-plugin-notice` 把下面每一步落到具体文件上。例子里的地址、令牌和包都是占位，仓库里没有这个包。
+接入要回答三个问题，本文按这个顺序讲：
 
-## 先定它属于哪一类
+- **怎么接**：插件代码放在哪、在哪登记，它才会进员工包。开发者做。
+- **怎么放**：内网地址、令牌这些值由谁放在哪里。开发者说清要哪些键，管理员填值。
+- **怎么取**：插件运行时怎么拿到这些值。开发者写几行代码，其余由出包、安装器和企业底座完成。
 
-- 企业底座的内件（身份、策略、凭据、品牌）不独立发行，也不走这里。
-- 随员工包交付的扩展按本文走。企业底座之外，能进员工包的只有这一类。
-- 不随包的工具或服务放 `services/`。
-- 业务范围以[需求基线 §2](../../../docs/requirements/requirements-baseline.md#2-范围边界唯一真源)为准，不新增未批准的范围。
+第一次接入先读[例子](references/example.md)：它用一个假想的 `@heluo/forge-plugin-notice` 把每一步落到具体文件上。例子里的地址、令牌和包都是占位，仓库里没有这个包。
 
-## 按顺序做完
+## 先认识四样东西
+
+| 名字 | 是什么 | 在哪 |
+|---|---|---|
+| 企业底座 | 每个员工包必带的基础插件，提供登录、权限、凭据等能力，其他插件都依赖它 | [packages/forge-enterprise-bundle](../../../packages/forge-enterprise-bundle/package.json) |
+| 扩展登记表 | 仓库里的一张表，写明除企业底座以外哪些插件可以随包。不在表里的插件进不了员工包 | [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 里的 `DESKTOP_EXTENSIONS` |
+| 发布配置文档 | 一份 JSON，写明这次带哪些插件，以及各插件要的地址、令牌。管理员维护 | GitHub 环境 `release-bundle` 的 Secret `HELUO_RELEASE_CONFIG` |
+| 员工包 | 出包的产物，含企业底座、要带的插件和配置 | Draft Release 上的员工 ZIP 和桌面安装包 |
+
+```text
+开发者  写插件 → 在登记表登记 → 声明它要哪些配置键 → 提 PR
+管理员  在发布配置文档里列出这个插件、填上值 → 保存 Secret
+CI      出包：地址写进员工包的配置文件，令牌加密放进密钥清单
+员工    安装：安装器把配置文件放到 profile，把令牌写进系统凭据库 → 在「设置 → 插件」开启
+插件    运行时从企业底座公布的对象上读地址，从凭据库读令牌
+```
+
+## 怎么接：让插件有资格进员工包
+
+先确认它属于这一类。企业底座之外，能进员工包的只有这一类。底座的内件（身份、策略、凭据、品牌）不独立发行；不随包的工具或服务放 `services/`；业务范围以[需求基线 §2](../../../docs/requirements/requirements-baseline.md#2-范围边界唯一真源)为准，不新增未批准的范围。
 
 ### 1. 设计准入
 
@@ -34,7 +52,7 @@ description: 指导在 Heluo Forge 仓库从零接入一个随员工包交付的
 
 - `package.json` 写 `private: true`、`engines.dsh`、`test` 脚本与 `dsh.bundle.patch`，不声明安装期脚本。
 - 企业底座是必选的 peer，源码里写 `workspace:*`。出包时它被钉成精确底座版本，[依赖规则](../../../scripts/lib/forge-dependency-rules.mjs)会检查每个带 `dsh` 字段的 `@heluo/forge-*` 包。
-- [cordis.patch.yml](../../../packages/forge-plugin-experts/cordis.patch.yml) 的行放进声明 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<精确底座版本>` 的 `cordis:group`，默认关闭，不复制底座内件。
+- [cordis.patch.yml](../../../packages/forge-plugin-experts/cordis.patch.yml) 的行放进声明 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<精确底座版本>` 的 `cordis:group`，默认关闭，不复制底座内件。钉的是仓库里企业底座当前的版本号，出包时构建按 tag 版本改写。
 - README 写 `状态：可用`、能力边界与未验项。
 - 包之间只用 `workspace:` 引用，不相对路径导入别的包的源码。
 
@@ -43,13 +61,40 @@ description: 指导在 Heluo Forge 仓库从零接入一个随员工包交付的
 读[DSH 插件高阶规范](../../../docs/engineering/dsh-plugin-conventions.md)的 P1–P11，交付前逐条过[复核清单](../../../docs/engineering/dsh-plugin-conventions.md#4-复核清单)。最容易出问题的是这几条：
 
 - 用到员工身份、员工会话的功能必须经底座的 `forge-iam` 取身份并校验；IAM 缺失、停用或未就绪时入口必须拒绝。配置、缓存和第三方 CLI 的凭据都不能替代它。
-- 企业配置从底座对象读，读法见下一节。不读环境变量，不读统一配置文件，不在运行时导入声明。
+- 企业配置从底座对象读，读法见「怎么取」。不读环境变量，不读统一配置文件，不在运行时导入声明。
 - 自己的凭据经 `ctx.credentials` 保存，见[凭据接入指南 §3.4](../../../packages/forge-core-iam/docs/credential-access.md#34-保存业务插件自己的凭据)；凭据不进日志、视图和错误体。
 - 每个对外能力先判准入，拒绝分支都要有用例；对外失败映射到固定错误码；每条结构要求落成会失败的测试。
 
-### 4. 配置键与密钥
+### 4. 登记表与出包
 
-插件需要内网地址、令牌这类由 CI 给出的值时才做这一节。键只在 [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 声明一次，放在插件自己的命名空间下，每个键写 `description`，管理员照它录入：
+没有登记的包不进员工包。完整步骤见[实施方案 §6](../../../docs/plans/2026-12-13-desktop-extensions-single-lane.md#6-新增一个扩展时改哪里)。
+
+1. 在 [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 的 `DESKTOP_EXTENSIONS` 加一行 `{ role, package, zoneKey }`。
+   - `zoneKey: false`：不按网络限区，没有区域键，列出来就在两个网络都装。管理员只把它列进 `HELUO_DESKTOP_EXTENSIONS`。
+   - `zoneKey: true`：可以限定只在某些网络装，声明自动多出一个区域键 `HELUO_DESKTOP_EXTENSION_<角色>_ZONES`（角色名大写，连字符换成下划线）。管理员不填区域键就是两个网络都装；要限定就填 `dev`、`office` 或两者。
+2. 同步两处测试：[出包用例](../../../tests/build-employee-package.test.mjs)的第一条用例断言整张登记表；[测试夹具](../../../tests/support/employee-package-fixture.mjs)的 `copyExtensionSources` 里加上包目录名。
+3. 能用 [buildBundle](../../../scripts/build-enterprise-bundle.mjs) 按包名出包的插件不用改出包脚本。确有特殊处理时在扩展循环里加分支，并在 PR 里说明为什么不能靠扩展点。
+4. 带只在某个平台可用的原生库时，在 [stage-desktop-payload.mjs](../../../scripts/stage-desktop-payload.mjs)写明哪些桌面载荷保留它。
+5. 管理员填了区域键时，文档里必须同时有两个网络判定入口（见「怎么放」），否则出包以 `DESKTOP_CONFIG_INVALID` 拒绝。
+
+不要为它另开仓库变量、命令行参数或构建作业，仓库检查会拒绝。终端资产自动只有企业底座，草稿清理与终检按登记表认包，这两处不用管。
+
+### 5. 员工看得到的部分
+
+- `locale/zh.json` 与 `locale/en.json` 写 `meta.title`、`description`、`detail`，两种语言的键结构一致。
+- `meta.detail` 指向随包的 `docs/DETAIL.zh.md` 与 `docs/DETAIL.md`，不能指向 README。首行是 `# <meta.title>`，不能有越出包目录的相对链接。内容按[插件规范 P10](../../../docs/engineering/dsh-plugin-conventions.md#310-p10-插件详情页简洁且面向用户)写三段，读者是员工。
+- `icon.svg` 与登记的品牌资产逐字节一致，规则见[品牌设计](../../../docs/design/plugins/forge-brand.md)。
+- 这两处由 [plugin-display-metadata](../../../tests/plugin-display-metadata.test.mjs)与 [brand-assets-closure](../../../tests/brand-assets-closure.test.mjs)两个用例守着。
+
+做完这些，插件只是可以进包。这次出包带不带它，由管理员在发布配置文档里决定，见下一节。
+
+## 怎么放：把值放到该放的地方
+
+插件需要内网地址、令牌这类由 CI 给出的值时才做这一节。值只有一个去处：GitHub 环境 `release-bundle` 的 Secret `HELUO_RELEASE_CONFIG`，每次出包都从它取值。
+
+### 开发者：声明要哪些键
+
+键只在 [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 声明一次，放在插件自己的命名空间下，每个键写 `description`，管理员照它录入：
 
 ```js
 notice: {
@@ -64,49 +109,83 @@ notice: {
 ```
 
 - 新命名空间要同时登记进 [release-config.mjs](../../../scripts/lib/release-config.mjs) 的 `NAMESPACE_ORDER` 与 `MODULE_OF`，否则声明加载失败。
-- 在 [build-employee-package.mjs](../../../scripts/build-employee-package.mjs) 里加一段，把键按 `field` 拼成命名空间对象，用插件自己的校验器核对，再交给 `composeEnterpriseConfig`。照 `xiaoyuanConfigFromEnv` 写。
+- `required: true` 只表示文档任何时候都必须带这个键，比如 IAM 的认证模式。只在列出插件时才必填的键写 `required: false`，把条件写进 `description`，由出包脚本里那段函数判定（见下一小节）。
 - 密钥声明成 `sensitivity: 'secret'` 并给出 `ref`。它随员工包的密钥清单交付，由安装器写进凭据库，出包脚本按声明通用处理，不用另写代码。仓库里没有供管理员手工预置密钥的命令。
-- 「列出这个扩展时某些键必须给出」的判定要自己写，目前只有小原一份可参照。
+- 地址分网络时，每个网络声明一个键，字段写成 `dev.apiBaseUrl`、`oa.apiBaseUrl` 这样的路径，出包时都写进命名空间，插件运行时按 `network.zone` 选。小原的声明就是这样。
+- 「列出这个扩展时某些键必须给出」的判定要自己写，目前只有[小原插件](../../../packages/forge-plugin-xiaoyuan/package.json)（`@heluo/forge-plugin-xiaoyuan`）一份可参照。
 - 改完声明运行 `node scripts/env-contract.mjs report` 核对清单。工作流与守卫不用改。
 
-Host 侧这样读，参照 [forge-plugin-xiaoyuan 的入口](../../../packages/forge-plugin-xiaoyuan/src/index.mjs)：
+### 开发者：让出包脚本把键拼成插件的那一段
+
+在 [build-employee-package.mjs](../../../scripts/build-employee-package.mjs) 里加一段，把键按 `field` 拼成命名空间对象，用插件自己的校验器核对，再交给 `composeEnterpriseConfig`。照同一文件里的 `xiaoyuanConfigFromEnv` 写，例子里有一份写全的；字段带路径的键要拼成嵌套对象，小原那段有现成写法。
+
+### 管理员：填值并保存
+
+1. `node scripts/env-contract.mjs template > <仓库外的文件>` 得到骨架，对照 `report` 填写，文件权限设为 `0600`。
+2. 把插件的角色写进 `HELUO_DESKTOP_EXTENSIONS`，必填的键填齐。要它只在某些网络装，再填它的区域键；没有区域键的插件（`zoneKey: false`）不能填，声明里没有这个键。
+3. `node scripts/env-contract.mjs validate <文件>` 输出 `none refused`。它用的就是出包的规则，下表的情况在这一步就会报出来。
+4. `gh secret set HELUO_RELEASE_CONFIG --env release-bundle -R <仓库> < <文件>`，并把文档副本留在仓库之外。步骤的正文见[配置规范 §5.1](../../../docs/engineering/env-and-private-config-conventions.md#51-github-环境)。
+
+限定网络靠两种键配合。区域键（如 `HELUO_DESKTOP_EXTENSION_NOTICE_ZONES`）说明这个插件只在哪些网络装。网络判定入口 `HELUO_NETWORK_ZONE_DEV_DOP` 与 `HELUO_NETWORK_ZONE_OFFICE_DOP` 是开发网、办公网各一个内网入口，安装器各探测一次，按应答的一方判定终端在哪个网络。填了区域键就必须两个入口都填。
+
+| 文档里写成 | 结果 |
+|---|---|
+| 没有列出这个插件 | 不随包，也没有提示 |
+| 列了，必填的键没填 | `CONFIG_INVALID`，点名缺的键 |
+| 没列，却填了它的键 | `CONFIG_INVALID`，点名的键 |
+| 填了区域键，却没有两个网络判定入口 | `DESKTOP_CONFIG_INVALID`，点名区域键 |
+| 写了声明里没有的键 | `CONFIG_UNKNOWN_KEY`，点名的键 |
+
+- Secret 保存后读不回。保存前把文档副本留在仓库外，以后在副本上改。
+- 令牌只能放在这里随包交付，包里没有的引用在终端上无处补写。
+
+## 怎么取：插件运行时怎么拿到值
+
+值从 CI 到插件经过四步，前三步不用插件操心：
+
+| 步骤 | 谁做 | 发生了什么 |
+|---|---|---|
+| 1 | CI 出包 | 地址写进员工包的 `enterprise-config.json`；令牌加密后放进密钥清单 |
+| 2 | 安装器 | 把配置文件复制到 profile 目录；把令牌解密后写进系统凭据库 |
+| 3 | 企业底座 | 启动时读配置文件，把每个插件那一段原样公布出来 |
+| 4 | 插件 | 从企业底座公布的对象上读自己那一段；令牌从凭据库读 |
+
+第 4 步的代码参照小原插件：读地址在 [src/index.mjs](../../../packages/forge-plugin-xiaoyuan/src/index.mjs)，按网络选地址在 [src/service.mjs](../../../packages/forge-plugin-xiaoyuan/src/service.mjs)，取令牌在 [src/connection-settings.mjs](../../../packages/forge-plugin-xiaoyuan/src/connection-settings.mjs)。地址这样取：
 
 ```js
-export const inject = ['credentials', 'forgeEnterpriseBase'];
+export const inject = ['credentials', 'forgeEnterpriseBase']; // 用到别的服务再加
 
 export async function apply(ctx, hostConfig = {}) {
-  const base = ctx.forgeEnterpriseBase;
-  const row = ctx.fiber?.rawConfig ?? hostConfig; // 原始行配置覆盖命名空间的同名字段
+  const base = ctx.forgeEnterpriseBase;            // 企业底座公布的对象
+  const row = ctx.fiber?.rawConfig ?? hostConfig;   // 这一行的原始配置，优先级更高
   const config = validate(merge(base?.notice ?? {}, row)).value;
   const zone = ctx.get('forgeEnterpriseBase')?.network?.zone; // 'dev'、'office'，未判定时为 null
 }
 ```
 
+`merge` 与 `validate` 是插件自己配置模块里的函数，小原的在 [src/config.mjs](../../../packages/forge-plugin-xiaoyuan/src/config.mjs)，叫 `mergeConfig` 与 `validateConfig`。`hostConfig` 是宿主调 `apply` 时传入的这一行配置。
+
 - 命名空间缺失时按未配置处理，不回落到别的来源。
-- 覆盖层用 `ctx.fiber?.rawConfig`。`apply` 的入参是 schema 填过默认值的结果，拿它当覆盖层会把文件里的值逐个盖成默认值。
-- 令牌在用到的那一刻读：`await ctx.credentials.resolve(ref)`。不要在启动时读入后一直沿用。
-- 分网络的地址两个都随包，按 `network.zone` 选。读取次序的正文见[机制文档 §7.2](../../../docs/architecture/enterprise-config.md#72-底座对象与读取次序)。
+- 覆盖层优先取 `ctx.fiber?.rawConfig`。宿主传入的 `hostConfig` 已经按插件声明的配置格式填过默认值，行里没写的字段在里面是默认值，拿它当覆盖层会把文件里的值逐个盖成默认值。
+- 地址分网络时两个都随包（声明时每个网络一个键），运行时按 `network.zone` 选。读取次序的正文见[机制文档 §7.2](../../../docs/architecture/enterprise-config.md#72-底座对象与读取次序)。
 
-### 5. 登记表与出包
+令牌这样取，用到的那一刻才读，不在启动时读入后一直沿用：
 
-没有登记的包不进员工包。完整步骤见[实施方案 §6](../../../docs/plans/2026-12-13-desktop-extensions-single-lane.md#6-新增一个扩展时改哪里)。
+```js
+const token = (await ctx.credentials.resolve('notice_api_token'))?.value;
+```
 
-1. 在 `enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS` 加一行 `{ role, package, zoneKey }`。`zoneKey: false` 表示不按网络限区：没有区域键，列出来就在两个网络都装。`zoneKey: true` 表示可以限定网络，声明会自动多出一个区域键。
-2. 同步两处测试：[出包用例](../../../tests/build-employee-package.test.mjs)的第一条用例断言整张登记表；[测试夹具](../../../tests/support/employee-package-fixture.mjs)的 `copyExtensionSources` 里加上包目录名。
-3. 能用 `buildBundle` 按包名出包的插件不用改出包脚本。确有特殊处理时在扩展循环里加分支，并在 PR 里说明为什么不能靠扩展点。
-4. 带只在某个平台可用的原生库时，在 [stage-desktop-payload.mjs](../../../scripts/stage-desktop-payload.mjs)写明哪些桌面载荷保留它。
-5. 声明可限区并写了区域键时，文档里必须同时有网络判定规则，否则出包被拒绝。
+引用名是固定的：命名空间加字段名，在声明的 `ref` 里写死。
 
-不要为它另开仓库变量、命令行参数或构建作业，仓库检查会拒绝。终端资产自动只有企业底座，草稿清理与终检按登记表认包，这两处不用管。
+**三条不能做的事**：不读环境变量，不自己读配置文件，不在运行时导入声明文件。环境变量只在出包时由出包脚本读；配置文件由 IAM 与企业底座读，底座读完把各插件那一段公布出来；声明文件只有出包与录入的脚本在用。插件绕过它们自己去找值，值的来源就说不清了。
 
-### 6. 用户可见的部分
+**开发调试时没有员工包**：开发 profile 没有底座公布的命名空间，把地址直接写在插件自己那一行，走的是同一段读取代码的覆盖层。令牌用合成值，写法见例子「开发时没有员工包」一节。
 
-- `locale/zh.json` 与 `locale/en.json` 写 `meta.title`、`description`、`detail`，两种语言的键结构一致。
-- `meta.detail` 指向随包的 `docs/DETAIL.zh.md` 与 `docs/DETAIL.md`，不能指向 README。首行是 `# <meta.title>`，不能有越出包目录的相对链接。内容按[插件规范 P10](../../../docs/engineering/dsh-plugin-conventions.md#310-p10-插件详情页简洁且面向用户)写三段，读者是员工。
-- `icon.svg` 与登记的品牌资产逐字节一致，规则见[品牌设计](../../../docs/design/plugins/forge-brand.md)。
-- 这两处由 [plugin-display-metadata](../../../tests/plugin-display-metadata.test.mjs)与 [brand-assets-closure](../../../tests/brand-assets-closure.test.mjs)两个用例守着。
+## 员工怎么用
 
-### 7. 验证
+安装带这个插件的员工包或桌面安装包，在 DSH「设置 → 插件」里按 `meta.title` 找到它，读详情页，再开启。
+
+## 验证
 
 1. 包内测试：`pnpm --filter <包名> test`。
 2. 声明与出包：`node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs`。
@@ -114,15 +193,9 @@ export async function apply(ctx, hostConfig = {}) {
 4. 全量：`pnpm check`。涉及随包运行时、首启或系统交互时，再按 [verify-app-regressions](../verify-app-regressions/SKILL.md)补对应平台的实测。
 5. 文档：模块验证记录放 `docs/design/verification/`，在设计索引 §2.2 加一行，同步文档清单与[仓库结构设计](../../../docs/engineering/repository-structure-design.md)里的包表。
 
-### 8. 提交与 PR
+## 提交与 PR
 
 走 [prepare-forge-pr](../prepare-forge-pr/SKILL.md)。随发布交付的包都取 tag 版本，不用手工改版本号。
-
-## 另外两方要做的事
-
-**管理员启用**：把角色写进发布配置文档的 `HELUO_DESKTOP_EXTENSIONS`，必填的键填齐，`node scripts/env-contract.mjs validate <文件>` 通过后重新保存 Secret，步骤见[配置规范 §5.1](../../../docs/engineering/env-and-private-config-conventions.md#51-github-环境)。没写就不会随包，也不会有提示。
-
-**员工使用**：安装带这个插件的员工包或桌面安装包后，在 DSH「设置 → 插件」里按 `meta.title` 找到它，读详情页，再开启。
 
 ## 最容易漏的三处
 
