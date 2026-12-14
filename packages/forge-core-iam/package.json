@@ -6,7 +6,7 @@
   "icon": "./icon.svg",
   "description": "Enterprise IAM sign-in, AI gateway credentials, and enterprise model catalog management for Heluo Forge",
   "engines": {
-    "dsh": ">=0.2.2-rc.5"
+    "dsh": ">=0.3.0-rc.1"
   },
   "scripts": {
     "test": "node --test"

@@ -499,15 +499,20 @@ test('CLI check/report：排除 Paperclip 本地工作副本，仍检查相近�
 test('CLI check：清单只放行 engines.dsh 的值，下限断言会拦跨基础版本与高于基线', () => {
   const below = previousCandidate(BASELINE);
   const base = BASELINE.replace(/^v/i, '').split('-')[0];
-  const otherBase = base.replace(/(\d+)$/, (digit) => String(Number(digit) - 1));
-  withCorpus(
-    { files: { 'packages/demo/package.json': `{"name":"demo","engines":{"dsh":">=${otherBase}"}}\n` } },
-    (root) => {
-      const result = runCli(root, ['check']);
-      assert.equal(result.status, 1, '不同基础版本且未登记例外必须失败');
-      assert.match(result.stderr, /ENGINE_FLOOR_EXCEPTIONS/);
-    },
-  );
+  // 同发布线内更低的基础版本只在补丁号大于 0 时存在（x.y.0 预发布没有更低的同线基础版本）。
+  const sameLineLowerBase = Number(base.split('.')[2]) > 0
+    ? base.replace(/(\d+)$/u, (digit) => String(Number(digit) - 1))
+    : null;
+  if (sameLineLowerBase !== null) {
+    withCorpus(
+      { files: { 'packages/demo/package.json': `{"name":"demo","engines":{"dsh":">=${sameLineLowerBase}"}}\n` } },
+      (root) => {
+        const result = runCli(root, ['check']);
+        assert.equal(result.status, 1, '不同基础版本且未登记例外必须失败');
+        assert.match(result.stderr, /ENGINE_FLOOR_EXCEPTIONS/);
+      },
+    );
+  }
   withCorpus(
     { files: { 'packages/demo/package.json': `{"name":"demo","engines":{"dsh":">=${otherLine(BASELINE)}"}}\n` } },
     (root) => {

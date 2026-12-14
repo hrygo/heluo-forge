@@ -6,7 +6,7 @@
   "description": "Point the DSH plugin market at the enterprise registry and enforce install policy",
   "icon": "./icon.svg",
   "engines": {
-    "dsh": ">=0.2.0"
+    "dsh": ">=0.3.0-rc.1"
   },
   "scripts": {
     "test": "node --test"

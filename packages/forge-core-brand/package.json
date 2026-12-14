@@ -6,7 +6,7 @@
   "description": "XiaoYuan Work brand token bundle: product name, logo, accent and theme defaults with fail-open fallbacks",
   "icon": "./icon.svg",
   "engines": {
-    "dsh": ">=0.2.2-rc.5"
+    "dsh": ">=0.3.0-rc.1"
   },
   "scripts": {
     "test": "node --test"
@@ -50,6 +50,6 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-client-ui-slots": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1"
   }
 }

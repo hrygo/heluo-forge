@@ -366,8 +366,8 @@ test('仓库台账：内嵌副本与上游逐字节一致，Node 与 .node-versi
     assert.match(artifact.nodeSha256, /^[0-9a-f]{64}$/u);
     assert.match(artifact.pythonSha256, /^[0-9a-f]{64}$/u);
   }
-  assert.equal(lock.wheels.length, 9, 'the pure wheels are shared by every target');
-  assert.equal(Object.keys(lock.pythonPackages).length, 13);
+  assert.equal(lock.wheels.length, 10, 'the pure wheels are shared by every target');
+  assert.equal(Object.keys(lock.pythonPackages).length, 14);
   for (const name of ['numpy', 'pandas']) assert.equal(typeof lock.pythonPackages[name], 'string', `${name} is declared, so its test suite can be pruned`);
 
   // A lock edited by hand cannot pass for upstream's, whichever field is touched.
@@ -394,12 +394,12 @@ test('仓库台账：内嵌副本与上游逐字节一致，Node 与 .node-versi
 test('lockedArchives：下载清单按上游构建器的方式推导', () => {
   const lock = readPinnedLock(JSON.parse(readFileSync(LEDGER_PATH, 'utf8')));
   const archives = lockedArchives(lock, 'mac-arm64');
-  assert.equal(archives.length, 15, 'one Node.js archive, one CPython archive, four target wheels, nine shared wheels');
+  assert.equal(archives.length, 16, 'one Node.js archive, one CPython archive, four target wheels, ten shared wheels');
   assert.equal(archives[0].url, `https://nodejs.org/dist/v${lock.nodeVersion}/node-v${lock.nodeVersion}-darwin-arm64.tar.gz`);
   assert.equal(archives[0].sha256, lock.targets['mac-arm64'].nodeSha256);
   assert.equal(archives[1].url, `https://github.com/astral-sh/python-build-standalone/releases/download/${lock.pythonRelease}/cpython-${lock.pythonVersion}%2B${lock.pythonRelease}-aarch64-apple-darwin-install_only_stripped.tar.gz`);
   assert.equal(archives[1].sha256, lock.targets['mac-arm64'].pythonSha256);
-  assert.equal(archives.filter((archive) => archive.kind === 'wheel').length, 13);
+  assert.equal(archives.filter((archive) => archive.kind === 'wheel').length, 14);
   assert.equal(new Set(archives.map((archive) => archive.name)).size, archives.length, 'no two archives share a name');
   assert.throws(() => lockedArchives(lock, 'mac-arm'), refused('BAD_TARGET'));
 });
