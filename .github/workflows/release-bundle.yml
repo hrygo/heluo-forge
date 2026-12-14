@@ -447,7 +447,8 @@ jobs:
             --pnpm-tgz "$PNPM_TGZ" \
             --dsh-modules "$STAGED_DIR/resources/dsh/node_modules" \
             --version "$GITHUB_REF_NAME" \
-            --record "$STAGED_DIR/primary-runtime-record.json"
+            --record "$STAGED_DIR/primary-runtime-record.json" \
+            --stdlib-archive
       - name: Build the desktop application bundle
         run: |
           node scripts/build-desktop-installer.mjs \
@@ -700,7 +701,8 @@ jobs:
             --pnpm-tgz "$PNPM_TGZ" \
             --dsh-modules "$STAGED_DIR/resources/dsh/node_modules" \
             --version "$GITHUB_REF_NAME" \
-            --record "$STAGED_DIR/primary-runtime-record.json"
+            --record "$STAGED_DIR/primary-runtime-record.json" \
+            --stdlib-archive
       - name: Build the Linux deb installer
         run: |
           node scripts/build-desktop-installer.mjs \
@@ -810,6 +812,7 @@ jobs:
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
+          # Cross-built on x64 ubuntu-24.04; --stdlib-archive requires executing the target interpreter.
           node scripts/stage-primary-runtime.mjs \
             --target linux-arm64 \
             --output "$STAGED_DIR/resources" \

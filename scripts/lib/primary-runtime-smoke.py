@@ -35,11 +35,21 @@ PRUNED_DLLS = (
     "tcl86t.dll",
     "tk86t.dll",
 )
+# What the POSIX (`darwin` and `linux`) interpreters carry and the payload leaves out as directories.
+PRUNED_POSIX_DIRS = (
+    "include",
+    "lib/tcl9",
+    "lib/tcl9.0",
+    "lib/tk9.0",
+    "lib/itcl4.3.8",
+    "lib/thread3.0.6",
+)
 # What the archive check imports to see it at work: the modules a script written against the payload's libraries commonly reaches.
 ARCHIVE_MODULES = (
     "argparse", "asyncio", "cProfile", "ctypes", "doctest", "email", "email.mime", "http.client", "inspect", "json",
-    "logging", "logging.handlers", "multiprocessing", "pdb", "pstats", "pydoc", "shelve", "ssl", "sqlite3", "tomllib",
-    "traceback", "unittest", "urllib.request", "venv", "xml.etree.ElementTree", "xmlrpc.client", "zipfile",
+    "logging", "logging.handlers", "multiprocessing", "pdb", "pstats", "pydoc", "shelve", "ssl", "sqlite3", "sysconfig",
+    "tomllib", "traceback", "unittest", "urllib.request", "venv", "xml.etree.ElementTree", "xmlrpc.client", "zipfile",
+    "zoneinfo",
 )
 
 
@@ -124,18 +134,36 @@ def check_libraries():
 
 
 def check_pruned():
-    """On Windows the interpreter carries no Tcl/Tk and none of the modules that only serve it, and none of CPython's
-    own test extensions: the staging left them out, and everything above ran without them. Elsewhere the payload is
-    staged as upstream lays it out."""
+    """The staged interpreter carries no Tcl/Tk, none of the GUI/Python 2 stdlib modules, and no headers or
+    CPython test extensions: the staging left them out, and everything above ran without them."""
     import importlib.util
 
-    if sys.platform != "win32":
+    if sys.platform == "win32":
+        root = Path(sys.executable).parent
+        for name in ("tcl", "include", "libs"):
+            assert not (root / name).exists(), root / name
+        for name in PRUNED_DLLS:
+            assert not (root / "DLLs" / name).exists(), name
+    elif sys.platform == "darwin":
+        root = Path(sys.executable).parent.parent
+        for rel in PRUNED_POSIX_DIRS:
+            assert not (root / rel).exists(), root / rel
+        for rel in (
+            "lib/libtcl9.0.dylib",
+            "lib/libtcl9tk9.0.dylib",
+            "lib/python3.12/lib-dynload/_tkinter.cpython-312-darwin.so",
+        ):
+            assert not (root / rel).exists(), root / rel
+    elif sys.platform == "linux":
+        root = Path(sys.executable).parent.parent
+        for rel in PRUNED_POSIX_DIRS:
+            assert not (root / rel).exists(), root / rel
+        for rel in ("lib/libtcl9.0.so", "lib/libtcl9tk9.0.so"):
+            assert not (root / rel).exists(), root / rel
+        assert not any((root / "lib/python3.12/lib-dynload").glob("_tkinter*.so"))
+    else:
         return
-    root = Path(sys.executable).parent
-    for name in ("tcl", "include", "libs"):
-        assert not (root / name).exists(), root / name
-    for name in PRUNED_DLLS:
-        assert not (root / "DLLs" / name).exists(), name
+
     for name in ("tkinter", "idlelib", "lib2to3", "turtledemo"):
         assert importlib.util.find_spec(name) is None, name
 
