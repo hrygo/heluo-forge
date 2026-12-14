@@ -12,9 +12,6 @@
  * 按命名空间组织，每个命名空间写明 `owner`（所属包；没有归属时为 `null`）和它的键：
  *
  * - `under`：这个命名空间的段在文档的哪一部分，必填：通用的写 `common`，属于插件的写 `plugin`。
- * - `networks`：键的取值随网络变化时写它，可省略：把网络的名称（`dev`、`office`）映射到插件配置里环境的前缀。
- *   这样的键在每个网络下都要声明，成套出现；文档里写在 `plugin.<命名空间>.<网络>.<字段>`。两个网络的值都
- *   随包交付，插件按安装器判定的网络选用，参照小原。
  * - `section`：这个命名空间在文档里的段名，可省略，默认同命名空间名。
  * - `sensitivity`：`public` 为普通配置，`private` 为私有配置，`secret` 为密钥。
  * - `field`：取值写入的配置字段，支持点号。密钥不占字段：它用 `refField` 指出凭据引用名所在的
@@ -247,12 +244,11 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   // 小原随包的条件只有一个：文档 build 段的 desktopExtensions 列了它。列了，九个键（两个令牌在内）就必须
   // 齐全（CORP-DSH-ARCH-010 §9.2）；没列，一个键都不能设。两个环境都随包交付，用哪个由安装器判定的
   // 网络区域决定（CORP-DSH-ARCH-008 §4.3），这里没有默认环境。令牌只能随包交付：没有管理员预置。
+  // 这一段原样进统一配置文件的 xiaoyuan 命名空间，只去掉两个令牌：段里的名字就是插件配置里的名字，
+  // 两个环境按网络叫 dev 与 office。
   xiaoyuan: {
     owner: '@heluo/forge-plugin-xiaoyuan',
     under: 'plugin',
-    // 连接信息与令牌随网络不同：文档里在 dev 与 office 之下，值都随包交付，插件按安装器判定的网络选用。
-    // `networks` 把网络的名称映射到插件配置里环境的前缀；随网络变化的键在每个网络下都要声明。
-    networks: { dev: 'dev', office: 'oa' },
     keys: {
       HELUO_XIAOYUAN_DEV_API_BASE_URL: {
         field: 'dev.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
@@ -271,22 +267,22 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         validate: nonEmptySecret,
         description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan 时必填',
       },
-      HELUO_XIAOYUAN_OA_API_BASE_URL: {
-        field: 'oa.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
-        description: '小原 OA 环境（办公网）的绑定服务地址，约束同 DEV',
+      HELUO_XIAOYUAN_OFFICE_API_BASE_URL: {
+        field: 'office.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
+        description: '小原办公网（OA 环境）的绑定服务地址，约束同 DEV',
       },
-      HELUO_XIAOYUAN_OA_BROKER_URL: {
-        field: 'oa.brokerUrl', sensitivity: 'private', kind: 'text', required: false,
-        description: '小原 OA 环境的 Pulsar Broker 地址，约束同 DEV',
+      HELUO_XIAOYUAN_OFFICE_BROKER_URL: {
+        field: 'office.brokerUrl', sensitivity: 'private', kind: 'text', required: false,
+        description: '小原办公网的 Pulsar Broker 地址，约束同 DEV',
       },
-      HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE: {
-        field: 'oa.pulsarNamespace', sensitivity: 'private', kind: 'text', required: false,
-        description: '小原 OA 环境的 Pulsar 命名空间，约束同 DEV',
+      HELUO_XIAOYUAN_OFFICE_PULSAR_NAMESPACE: {
+        field: 'office.pulsarNamespace', sensitivity: 'private', kind: 'text', required: false,
+        description: '小原办公网的 Pulsar 命名空间，约束同 DEV',
       },
-      HELUO_XIAOYUAN_OA_PULSAR_TOKEN: {
-        field: 'oa.pulsarToken', ref: 'xiaoyuan_oa_pulsar_token', sensitivity: 'secret', kind: 'text', required: false,
+      HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN: {
+        field: 'office.pulsarToken', ref: 'xiaoyuan_office_pulsar_token', sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原 OA 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_oa_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan 时必填',
+        description: '小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan 时必填',
       },
       HELUO_XIAOYUAN_BOT_NAME: {
         field: 'botName', sensitivity: 'private', kind: 'text', required: false,

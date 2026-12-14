@@ -64,13 +64,13 @@ export const XIAOYUAN = Object.freeze({
   HELUO_XIAOYUAN_DEV_BROKER_URL: 'pulsar://dev.corp.example:6650',
   HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE: 'dev-only',
   HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: 'synthetic-dev-credential',
-  HELUO_XIAOYUAN_OA_API_BASE_URL: 'https://bind-oa.corp.example/gateway/aim-yai',
-  HELUO_XIAOYUAN_OA_BROKER_URL: 'pulsar+ssl://oa.corp.example:6651',
-  HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE: 'oa-only',
-  HELUO_XIAOYUAN_OA_PULSAR_TOKEN: 'synthetic-oa-credential',
+  HELUO_XIAOYUAN_OFFICE_API_BASE_URL: 'https://bind-oa.corp.example/gateway/aim-yai',
+  HELUO_XIAOYUAN_OFFICE_BROKER_URL: 'pulsar+ssl://oa.corp.example:6651',
+  HELUO_XIAOYUAN_OFFICE_PULSAR_NAMESPACE: 'oa-only',
+  HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN: 'synthetic-oa-credential',
   HELUO_XIAOYUAN_BOT_NAME: '企业助手',
 });
-export const XIAOYUAN_TOKENS = Object.freeze(['HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN']);
+export const XIAOYUAN_TOKENS = Object.freeze(['HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN']);
 /** The configuration that lists Xiaoyuan and gives the seven keys that are not tokens. */
 export const XIAOYUAN_LISTED = Object.freeze({
   HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan',

@@ -41,6 +41,7 @@ import {
   RELEASE_DOCUMENT_KEYS,
   releaseConfigFromJsonText,
   releaseDocumentOf,
+  releaseSectionOf,
 } from '../scripts/lib/release-config.mjs';
 import { desktopExtensionZonesKey } from '../services/forge-desktop/enterprise-config.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
@@ -187,7 +188,7 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
 
   // Not listed, the package carries no Xiaoyuan plugin, so none of its keys may be set: a token
   // set here would reach no terminal, as nothing would deliver it.
-  for (const key of ['HELUO_XIAOYUAN_BOT_NAME', 'HELUO_XIAOYUAN_DEV_API_BASE_URL', 'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN']) {
+  for (const key of ['HELUO_XIAOYUAN_BOT_NAME', 'HELUO_XIAOYUAN_DEV_API_BASE_URL', 'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN']) {
     const calls = [];
     expectCode(() => build('refused', { [key]: XIAOYUAN[key] }, { calls }), 'CONFIG_INVALID',
       new RegExp(`^${key} is set, but HELUO_DESKTOP_EXTENSIONS does not list xiaoyuan$`, 'u'));
@@ -205,9 +206,9 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
     // A token reaches a terminal only as the package delivers it, and no administrator
     // supplies a reference afterwards: a blank token is refused like any missing key.
     [{ ...LISTED, ...XIAOYUAN, HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: '' }, /nine keys are required; not set: HELUO_XIAOYUAN_DEV_PULSAR_TOKEN$/u],
-    [{ ...LISTED, ...XIAOYUAN, HELUO_XIAOYUAN_OA_PULSAR_TOKEN: '   ' }, /nine keys are required; not set: HELUO_XIAOYUAN_OA_PULSAR_TOKEN$/u],
+    [{ ...LISTED, ...XIAOYUAN, HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN: '   ' }, /nine keys are required; not set: HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN$/u],
     // Complete, but not something the plugin accepts.
-    [{ ...LISTED, ...XIAOYUAN, HELUO_XIAOYUAN_OA_BROKER_URL: 'https://oa.corp.example:6651' }, /invalid Xiaoyuan configuration: oa/u],
+    [{ ...LISTED, ...XIAOYUAN, HELUO_XIAOYUAN_OFFICE_BROKER_URL: 'https://oa.corp.example:6651' }, /invalid Xiaoyuan configuration: office/u],
     // A blank value counts as not set; one that is merely too long is the plugin's to refuse.
     [{ ...LISTED, ...XIAOYUAN, HELUO_XIAOYUAN_BOT_NAME: 'x'.repeat(257) }, /invalid Xiaoyuan configuration: botName/u],
   ]) {
@@ -225,11 +226,24 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
     dev: {
       apiBaseUrl: XIAOYUAN.HELUO_XIAOYUAN_DEV_API_BASE_URL, brokerUrl: XIAOYUAN.HELUO_XIAOYUAN_DEV_BROKER_URL, pulsarNamespace: 'aim/dev-only',
     },
-    oa: {
-      apiBaseUrl: XIAOYUAN.HELUO_XIAOYUAN_OA_API_BASE_URL, brokerUrl: XIAOYUAN.HELUO_XIAOYUAN_OA_BROKER_URL, pulsarNamespace: 'aim/oa-only',
+    office: {
+      apiBaseUrl: XIAOYUAN.HELUO_XIAOYUAN_OFFICE_API_BASE_URL, brokerUrl: XIAOYUAN.HELUO_XIAOYUAN_OFFICE_BROKER_URL, pulsarNamespace: 'aim/oa-only',
     },
     botName: '企业助手',
   });
+  // The namespace is the plugin's section of the document as it was written, group for group and
+  // name for name, without its two tokens: nothing is assembled from the keys. The plugin's
+  // validator is the only change on the way, putting the namespace under the `aim` tenant.
+  const section = releaseSectionOf({ ...XIAOYUAN, HELUO_XIAOYUAN_BOT_NAME: ' 企业助手 ' }, 'xiaoyuan');
+  assert.deepEqual(Object.keys(section), ['dev', 'office', 'botName']);
+  const { dev: devConnection, office: officeConnection, ...named } = section;
+  assert.deepEqual(enterpriseConfigOf(built.output).config.xiaoyuan, {
+    ...named, dev: { ...devConnection, pulsarNamespace: `aim/${devConnection.pulsarNamespace}` }, office: { ...officeConnection, pulsarNamespace: `aim/${officeConnection.pulsarNamespace}` },
+  });
+  for (const key of XIAOYUAN_TOKENS) {
+    assert.equal(JSON.stringify(section).includes(XIAOYUAN[key]), false, `${key} does not travel in the section`);
+    assert.equal(releaseSectionOf({ [key]: XIAOYUAN[key] }, 'xiaoyuan'), undefined, `${key} alone makes no section`);
+  }
   assert.ok(built.configKeys.includes('xiaoyuan'));
   const plugin = built.packages.find((entry) => entry.role === 'xiaoyuan');
   assert.equal(plugin.version, built.packages.find(({ role }) => role === 'enterprise').version);
@@ -260,12 +274,12 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   assert.deepEqual(delivery.entries.map(({ plugin: owner, namespace, ref, file }) => [owner, namespace, ref, file]), [
     ['@heluo/forge-core-iam', 'iam', VALUES.HELUO_IAM_CLIENT_SECRET_REF, 'iam-client-secret.txt'],
     ['@heluo/forge-plugin-xiaoyuan', 'xiaoyuan', 'xiaoyuan_dev_pulsar_token', 'xiaoyuan-dev-pulsar-token.txt'],
-    ['@heluo/forge-plugin-xiaoyuan', 'xiaoyuan', 'xiaoyuan_oa_pulsar_token', 'xiaoyuan-oa-pulsar-token.txt'],
+    ['@heluo/forge-plugin-xiaoyuan', 'xiaoyuan', 'xiaoyuan_office_pulsar_token', 'xiaoyuan-office-pulsar-token.txt'],
   ]);
   assert.equal(delivery.entries[1].bytes.toString('utf8'), XIAOYUAN.HELUO_XIAOYUAN_DEV_PULSAR_TOKEN);
-  assert.equal(delivery.entries[2].bytes.toString('utf8'), XIAOYUAN.HELUO_XIAOYUAN_OA_PULSAR_TOKEN);
+  assert.equal(delivery.entries[2].bytes.toString('utf8'), XIAOYUAN.HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN);
   assert.equal(built.secretEmbedded, true);
-  assert.deepEqual(built.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken', 'xiaoyuan.oa.pulsarToken']);
+  assert.deepEqual(built.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);
   assert.equal(inspectEmployeePackage(built.output).ok, true);
   // Nothing outside `secrets/` holds a token: not the plugin, not the configuration file, not a list.
   const publicText = [ENTERPRISE_CONFIG_FILE, EMPLOYEE_MANIFEST_FILE, 'SHA256SUMS', plugin.file]
@@ -277,15 +291,15 @@ test('the employee package carries Xiaoyuan when the list names it: connection i
   // A token may also be handed over beside the keys, as the build receives a delivered secret:
   // it fills its key's field and travels exactly as a key's value does. Without the list it has
   // no row to reach, and is refused like a key.
-  const { HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: dev, HELUO_XIAOYUAN_OA_PULSAR_TOKEN: oa, ...connection } = XIAOYUAN;
+  const { HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: dev, HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN: office, ...connection } = XIAOYUAN;
   const tokenOf = (field, value) => ({ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field, value });
-  const tokens = [tokenOf('dev.pulsarToken', dev), tokenOf('oa.pulsarToken', oa)];
+  const tokens = [tokenOf('dev.pulsarToken', dev), tokenOf('office.pulsarToken', office)];
   const handed = build('handed', { ...LISTED, ...connection }, { secrets: tokens });
   assert.deepEqual(handed.packages.map(({ role }) => role), ['enterprise', 'xiaoyuan']);
   assert.deepEqual(enterpriseConfigOf(handed.output).config.xiaoyuan, enterpriseConfigOf(built.output).config.xiaoyuan);
   assert.deepEqual(handed.deliveredSecrets, built.deliveredSecrets);
   assert.deepEqual(readSecretsDelivery(handed.output).entries.map(({ ref, bytes }) => [ref, bytes.toString('utf8')]), [
-    [VALUES.HELUO_IAM_CLIENT_SECRET_REF, VALUES.HELUO_IAM_CLIENT_SECRET], ['xiaoyuan_dev_pulsar_token', dev], ['xiaoyuan_oa_pulsar_token', oa],
+    [VALUES.HELUO_IAM_CLIENT_SECRET_REF, VALUES.HELUO_IAM_CLIENT_SECRET], ['xiaoyuan_dev_pulsar_token', dev], ['xiaoyuan_office_pulsar_token', office],
   ]);
   const calls = [];
   expectCode(() => build('handed-unlisted', {}, { secrets: tokens, calls }), 'CONFIG_INVALID',
@@ -301,8 +315,8 @@ test('the Xiaoyuan keys are held to the plugin where they are read: a field its 
     'HELUO_XIAOYUAN_BOT_NAME declares a field the Xiaoyuan configuration does not accept: robotName',
   ]);
   // No key delivers a token the plugin reads: whichever key is missing, the reference is named.
-  const withoutOa = entries.filter(({ key }) => key !== 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN');
-  assert.deepEqual(xiaoyuanDeclarationProblems(withoutOa), ['no declared key delivers the Pulsar token read under xiaoyuan_oa_pulsar_token']);
+  const withoutOa = entries.filter(({ key }) => key !== 'HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN');
+  assert.deepEqual(xiaoyuanDeclarationProblems(withoutOa), ['no declared key delivers the Pulsar token read under xiaoyuan_office_pulsar_token']);
   const otherReference = entries.map((entry) => (entry.key === 'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN' ? { ...entry, ref: 'dev_token' } : entry));
   assert.deepEqual(xiaoyuanDeclarationProblems(otherReference), ['no declared key delivers the Pulsar token read under xiaoyuan_dev_pulsar_token']);
   // The plugin's own list is the other half: a token it reads under a reference no key names.
@@ -884,7 +898,7 @@ const PULSAR_TOKEN = 'synthetic-pulsar-token-5c8e-2d1f';
 const OA_PULSAR_TOKEN = 'synthetic-oa-pulsar-token-8f2a-6b4d';
 const pulsarSecretOf = (field, value) => Object.freeze({ plugin: XIAOYUAN_PLUGIN, namespace: 'xiaoyuan', field, value });
 const PULSAR_SECRET = pulsarSecretOf('dev.pulsarToken', PULSAR_TOKEN);
-const OA_PULSAR_SECRET = pulsarSecretOf('oa.pulsarToken', OA_PULSAR_TOKEN);
+const OA_PULSAR_SECRET = pulsarSecretOf('office.pulsarToken', OA_PULSAR_TOKEN);
 const PULSAR_SECRETS = [PULSAR_SECRET, OA_PULSAR_SECRET];
 
 /**
@@ -919,7 +933,7 @@ test('a secret of another extension travels under its own name, beside the IAM c
   // the ones a gate reads.)
   const manifest = JSON.parse(readFileSync(join(output, EMPLOYEE_MANIFEST_FILE), 'utf8'));
   assert.equal(manifest.secretEmbedded, true);
-  assert.deepEqual(manifest.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken', 'xiaoyuan.oa.pulsarToken']);
+  assert.deepEqual(manifest.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);
   assert.equal(result.secretEmbedded, manifest.secretEmbedded);
   assert.deepEqual(result.deliveredSecrets, manifest.deliveredSecrets);
 
@@ -928,11 +942,11 @@ test('a secret of another extension travels under its own name, beside the IAM c
   const directory = join(output, SECRETS_DIRECTORY);
   assert.deepEqual(
     readdirSync(directory).sort(),
-    [SECRETS_DELIVERY_FILE, 'iam-client-secret.txt', 'xiaoyuan-dev-pulsar-token.txt', 'xiaoyuan-oa-pulsar-token.txt'].sort(),
+    [SECRETS_DELIVERY_FILE, 'iam-client-secret.txt', 'xiaoyuan-dev-pulsar-token.txt', 'xiaoyuan-office-pulsar-token.txt'].sort(),
   );
   const deliveryText = readFileSync(join(directory, SECRETS_DELIVERY_FILE), 'utf8');
   const delivery = JSON.parse(deliveryText);
-  assert.deepEqual(delivery.secrets.map(({ ref }) => ref), [VALUES.HELUO_IAM_CLIENT_SECRET_REF, 'xiaoyuan_dev_pulsar_token', 'xiaoyuan_oa_pulsar_token']);
+  assert.deepEqual(delivery.secrets.map(({ ref }) => ref), [VALUES.HELUO_IAM_CLIENT_SECRET_REF, 'xiaoyuan_dev_pulsar_token', 'xiaoyuan_office_pulsar_token']);
   const [iam, xiaoyuan] = delivery.secrets;
   // IAM alone carries a binding: its record is bound to the client and the issuer.
   // Another extension's secret is identified by the manifest entry alone.
@@ -952,7 +966,7 @@ test('a secret of another extension travels under its own name, beside the IAM c
     [
       ['@heluo/forge-core-iam', VALUES.HELUO_IAM_CLIENT_SECRET_REF, VALUES.HELUO_IAM_CLIENT_SECRET],
       [XIAOYUAN_PLUGIN, 'xiaoyuan_dev_pulsar_token', PULSAR_TOKEN],
-      [XIAOYUAN_PLUGIN, 'xiaoyuan_oa_pulsar_token', OA_PULSAR_TOKEN],
+      [XIAOYUAN_PLUGIN, 'xiaoyuan_office_pulsar_token', OA_PULSAR_TOKEN],
     ],
   );
 
@@ -983,11 +997,11 @@ test('a package without the IAM client secret can still carry the other secrets'
   // The IAM flag keeps its meaning; the general one is what a gate has to read.
   assert.equal(result.clientSecretEmbedded, false);
   assert.equal(result.secretEmbedded, true);
-  assert.deepEqual(result.deliveredSecrets, ['xiaoyuan.dev.pulsarToken', 'xiaoyuan.oa.pulsarToken']);
+  assert.deepEqual(result.deliveredSecrets, ['xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);
   assert.deepEqual(readdirSync(join(output, SECRETS_DIRECTORY)).sort(),
-    [SECRETS_DELIVERY_FILE, 'xiaoyuan-dev-pulsar-token.txt', 'xiaoyuan-oa-pulsar-token.txt'].sort());
+    [SECRETS_DELIVERY_FILE, 'xiaoyuan-dev-pulsar-token.txt', 'xiaoyuan-office-pulsar-token.txt'].sort());
   assert.deepEqual(readSecretsDelivery(output).entries.map(({ ref, bytes }) => [ref, bytes.toString('utf8')]),
-    [['xiaoyuan_dev_pulsar_token', PULSAR_TOKEN], ['xiaoyuan_oa_pulsar_token', OA_PULSAR_TOKEN]]);
+    [['xiaoyuan_dev_pulsar_token', PULSAR_TOKEN], ['xiaoyuan_office_pulsar_token', OA_PULSAR_TOKEN]]);
   const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
   assert.match(guide, /## 关于本包内嵌的密钥\n\n本包的密钥在 secrets\/ 下，各占一个加密文件。安装脚本把它们逐个写进本机凭据库，成功后删除对应文件；任何一条失败都保留文件并以 SECRET_PROVISION_FAILED 结束。员工不需要执行任何与密钥有关的命令/u);
   assert.doesNotMatch(guide, /## 关于本包内嵌的 IAM 客户端密钥/u);
@@ -1002,7 +1016,7 @@ test('the build checks itself: a secret in the clear anywhere in the package sto
   // Xiaoyuan is listed and gives all nine keys: the two tokens travel like any key's value.
   const env = {
     ...VALUES, HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan', ...XIAOYUAN,
-    HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: PULSAR_TOKEN, HELUO_XIAOYUAN_OA_PULSAR_TOKEN: OA_PULSAR_TOKEN,
+    HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: PULSAR_TOKEN, HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN: OA_PULSAR_TOKEN,
   };
   const build = (secrets, buildPublicReleaseImpl) => buildEmployeePackage({
     repoRoot: root, tag: TAG, output, env, secrets, buildPublicReleaseImpl, buildCliLaunchersImpl: fakeCliLaunchers,

@@ -42,7 +42,7 @@ test('setCredential stores one reference where the plugin and the reader find it
   assert.notDeepEqual(await envelope(), stored);
   assert.deepEqual(await setCredential(REF, 'synthetic-replacement', options), { changed: true });
   // A reference of its own: the second one is stored beside the first.
-  assert.deepEqual(await setCredential('xiaoyuan_oa_pulsar_token', 'synthetic-other', options), { changed: true });
+  assert.deepEqual(await setCredential('xiaoyuan_office_pulsar_token', 'synthetic-other', options), { changed: true });
   assert.equal((await envelope()).length, 2);
 
   // What the administrator provisioned is what a plugin reads through `ctx.credentials`,
@@ -52,7 +52,7 @@ test('setCredential stores one reference where the plugin and the reader find it
   t.after(() => dispose());
   const credentials = ctx.provided.get('credentials');
   assert.deepEqual(await credentials.resolve(REF), { value: 'synthetic-replacement', source: 'file' });
-  assert.deepEqual(await credentials.resolve('xiaoyuan_oa_pulsar_token'), { value: 'synthetic-other', source: 'file' });
+  assert.deepEqual(await credentials.resolve('xiaoyuan_office_pulsar_token'), { value: 'synthetic-other', source: 'file' });
   await dispose();
   const reader = await openCredentialReader(options);
   t.after(() => reader.close());

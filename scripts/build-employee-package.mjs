@@ -117,8 +117,8 @@ import {
   networkZonesConfigFromEnv,
   registeredExtension,
   releaseConfigFromJsonText,
+  releaseSectionOf,
   unknownReleaseEnvKeys,
-  XIAOYUAN_CONFIG_KEYS,
 } from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
@@ -288,8 +288,12 @@ if (xiaoyuanProblems.length > 0) throw new Error(`release configuration declarat
  * as the package delivers it, so one left blank could never be supplied later. Which of the
  * two environments is in use is not stated here: the plugin takes it from the network zone
  * the installer determined (CORP-DSH-ARCH-008 §4.3). The plugin refuses a configuration
- * without a name, so none of them has a default here. The plugin's own validator judges the
- * namespace, so what is written is exactly what it accepts.
+ * without a name, so none of them has a default here.
+ *
+ * The namespace is the plugin's section of the document as the administrator wrote it, without
+ * its tokens (CORP-DSH-ARCH-009 §7.1): nothing is assembled key by key, and the names in the
+ * section are the names of the plugin's own configuration. The plugin's own validator judges
+ * it, so what is written is exactly what it accepts.
  *
  * `secrets` are the delivered secrets a caller hands over beside the keys. A token among them fills
  * its key's field, and is under the same rule: it needs the list to name Xiaoyuan.
@@ -312,13 +316,7 @@ export function xiaoyuanConfigFromEnv(inputs = {}, { listed = false, secrets = [
   if (missing.length > 0) {
     fail('CONFIG_INVALID', `HELUO_DESKTOP_EXTENSIONS lists xiaoyuan, so its nine keys are required; not set: ${missing.join(', ')}`);
   }
-  const namespace = {};
-  for (const key of XIAOYUAN_CONFIG_KEYS) {
-    const path = XIAOYUAN_KEYS.find((entry) => entry.key === key).field.split('.');
-    let at = namespace;
-    for (const step of path.slice(0, -1)) at = at[step] ??= {};
-    at[path.at(-1)] = inputs[key].trim();
-  }
+  const namespace = releaseSectionOf(inputs, 'xiaoyuan');
   const checked = validateXiaoyuanEnterprise(namespace);
   if (checked.issues) fail('CONFIG_INVALID', `invalid Xiaoyuan configuration: ${checked.issues.map(({ path }) => path.join('.')).join(', ')}`);
   return checked.value;
@@ -886,7 +884,8 @@ export function buildEmployeePackage(input) {
       config: {
         iam: runtimeIamConfig(config),
         desktop: { update: desktopUpdate, presentation: desktopPresentation, iam: desktopIamConfigFromConfig(config) },
-        // The Xiaoyuan connection, when the list names it: the plugin reads it from the base object.
+        // The plugin's section of the document as it was written, without its tokens, when the
+        // list names it: the plugin reads it from the base object.
         ...(xiaoyuan === null ? {} : { xiaoyuan }),
       },
       install: { networkZones },

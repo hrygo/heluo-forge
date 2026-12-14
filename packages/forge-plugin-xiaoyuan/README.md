@@ -24,12 +24,12 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 
 插件通过 DSH bundle 的 `heluo-xiaoyuan` 行装配，依赖同一 Profile 内版本匹配且已就绪的企业底座。Windows 客户端从 `resources/enterprise-assets/xiaoyuan-plugin/` 安装随包版本。首次安装默认关闭，覆盖升级保留同名插件的启停状态。用户在「插件」页开启「小原AI助手」，SDK 从客户端资源目录读取。随独立插件交付的 Apache Pulsar Node SDK `1.18.0` 从插件包内的 `pulsar-sdk` 目录自动定位。
 
-员工包的企业配置由底座公布，插件的行只写 `enabled: true`。两个环境的连接信息和机器人名称写在员工包的统一配置文件里，安装器把它复制到 Profile 根，底座读出后以 `forgeEnterpriseBase.xiaoyuan` 公布。用哪个环境由安装器判定的网络区域决定，同一个底座对象的 `network.zone` 给出。两个 Pulsar 令牌经员工包的密钥清单交付，安装器按引用 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token` 写入凭据库。插件在每次连接时按引用读取所在区域环境的令牌，启动时不读写凭据库；引用没有预置时连接以 `CREDENTIALS_UNAVAILABLE` 结束。行里写出的字段覆盖命名空间的同名字段。
+员工包的企业配置由底座公布，插件的行只写 `enabled: true`。两个环境的连接信息和机器人名称写在员工包的统一配置文件里，安装器把它复制到 Profile 根，底座读出后以 `forgeEnterpriseBase.xiaoyuan` 公布。用哪个环境由安装器判定的网络区域决定，同一个底座对象的 `network.zone` 给出。两个 Pulsar 令牌经员工包的密钥清单交付，安装器按引用 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_office_pulsar_token` 写入凭据库。插件在每次连接时按引用读取所在区域环境的令牌，启动时不读写凭据库；引用没有预置时连接以 `CREDENTIALS_UNAVAILABLE` 结束。行里写出的字段覆盖命名空间的同名字段。
 
 | 配置 | 说明 |
 |---|---|
 | `enabled` | 通道开关 |
-| `dev` / `oa` | 两个环境的连接信息：`apiBaseUrl`、`brokerUrl`、`pulsarNamespace` 三项齐全。员工包由底座公布的命名空间提供；开发 Profile 写在行里。用哪个环境由网络区域记录决定，没有记录时默认办公网并可在设置页选择 |
+| `dev` / `office` | 两个网络的连接信息，键名就是网络名（`office` 即 OA 环境）：`apiBaseUrl`、`brokerUrl`、`pulsarNamespace` 三项齐全。员工包由底座公布的命名空间提供；开发 Profile 写在行里。用哪个环境由网络区域记录决定，没有记录时默认办公网并可在设置页选择 |
 | `botName` | 此实例机器人的显示名，必填，最长 256 个字符 |
 | `sdkDirectory` | 可选的受信 SDK 绝对路径，目录内含 `node_modules/pulsar-client`。省略时依次使用客户端提供的目录和插件包内目录 |
 | `tlsTrustCertsFilePath` | 可选的受信 CA 文件路径 |
@@ -57,7 +57,7 @@ DSH 发起模型追问、工具审批、应用授权或计划审阅时，Host �
 
 ```dotenv
 xiaoyuan_dev_pulsar_token=replace-with-dev-token
-xiaoyuan_oa_pulsar_token=replace-with-office-token
+xiaoyuan_office_pulsar_token=replace-with-office-token
 ```
 
 启用 `heluo-xiaoyuan` 后重启 DSH，在设置页核对「当前网络」并测试连接。区域已判定时只读展示；未判定而写了两个环境时默认办公网，可在设置页选择连接环境，重启 DSH 后生效。集群地址可写成 `pulsar://broker-a.corp.example:6650,broker-b.corp.example:6650`，TLS 使用 `pulsar+ssl://`。只调试一个网络时用上面的单连接写法。
@@ -66,7 +66,7 @@ xiaoyuan_oa_pulsar_token=replace-with-office-token
 
 ### 企业打包
 
-小原的 9 个键写进发布配置文档，也就是 GitHub `release-bundle` 环境 Secret `HELUO_RELEASE_CONFIG` 的取值。它们在文档 `plugin` 部分的 `xiaoyuan` 段，路径与说明以 `node scripts/env-contract.mjs report` 的清单为准：`plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.dev.brokerUrl`、`plugin.xiaoyuan.dev.pulsarNamespace`、`plugin.xiaoyuan.dev.pulsarToken`，`plugin.xiaoyuan.office.apiBaseUrl`、`plugin.xiaoyuan.office.brokerUrl`、`plugin.xiaoyuan.office.pulsarNamespace`、`plugin.xiaoyuan.office.pulsarToken`，另加 `plugin.xiaoyuan.botName`。文档里的两个网络按安装器的叫法写 `dev` 与 `office`，`office` 就是插件的 OA 环境；两个网络的取值都随包交付，用哪个由安装器判定的网络决定。员工包作业把它们随统一配置文件与密钥清单一并写入员工包：7 个非密钥取值进统一配置文件的 `xiaoyuan` 段，两个令牌进密钥清单，各占一个加密文件。
+小原的 9 个键写进发布配置文档，也就是 GitHub `release-bundle` 环境 Secret `HELUO_RELEASE_CONFIG` 的取值。它们在文档 `plugin` 部分的 `xiaoyuan` 段，路径与说明以 `node scripts/env-contract.mjs report` 的清单为准：`plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.dev.brokerUrl`、`plugin.xiaoyuan.dev.pulsarNamespace`、`plugin.xiaoyuan.dev.pulsarToken`，`plugin.xiaoyuan.office.apiBaseUrl`、`plugin.xiaoyuan.office.brokerUrl`、`plugin.xiaoyuan.office.pulsarNamespace`、`plugin.xiaoyuan.office.pulsarToken`，另加 `plugin.xiaoyuan.botName`。文档的 `plugin.xiaoyuan` 段去掉两个令牌后原样是统一配置文件的 `xiaoyuan` 段，两个网络在文档、统一配置文件和插件配置里都叫 `dev` 与 `office`，`office` 即 OA 环境；两个网络的取值都随包交付，用哪个由安装器判定的网络决定。员工包作业把它们随统一配置文件与密钥清单一并写入员工包：7 个非密钥取值进统一配置文件的 `xiaoyuan` 段，两个令牌进密钥清单，各占一个加密文件。
 
 小原是桌面扩展的一个角色。发布配置文档 `common.build` 段的 `desktopExtensions` 列出 `xiaoyuan` 时员工包带小原插件，这时 9 个键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名缺失的键；没有列出时这 9 个键一个也不能写。两个令牌只随员工包交付，由安装器写入凭据库，没有供管理员预置的命令。两个令牌不进统一配置文件，`secrets/` 之外的包内文件都不含它的取值。键的说明与录入步骤见[企业配置规范](../../docs/engineering/env-and-private-config-conventions.md)。
 

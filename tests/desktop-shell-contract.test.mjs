@@ -44,7 +44,7 @@ const pulsarSecretOf = (field, value) => Object.freeze({ plugin: '@heluo/forge-p
 /** The two tokens of Xiaoyuan: the extension is delivered whole, both tokens or none. */
 const PULSAR_SECRETS = Object.freeze([
   pulsarSecretOf('dev.pulsarToken', 'synthetic-pulsar-token-5c8e-2d1f'),
-  pulsarSecretOf('oa.pulsarToken', 'synthetic-oa-pulsar-token-7b3e-9a51'),
+  pulsarSecretOf('office.pulsarToken', 'synthetic-oa-pulsar-token-7b3e-9a51'),
 ]);
 
 /**
@@ -465,12 +465,12 @@ test('a secret of another extension reaches the plugin CLI by its reference, aft
   assert.deepEqual(inspected.secretFiles, [
     `${SHELL_SECRETS_DIRECTORY}/iam-client-secret.txt`,
     `${SHELL_SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`,
-    `${SHELL_SECRETS_DIRECTORY}/xiaoyuan-oa-pulsar-token.txt`,
+    `${SHELL_SECRETS_DIRECTORY}/xiaoyuan-office-pulsar-token.txt`,
   ]);
-  assert.deepEqual(inspected.manifest.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken', 'xiaoyuan.oa.pulsarToken']);
+  assert.deepEqual(inspected.manifest.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);
   const release = readPrivateRelease(inspected.pluginDirectory);
   assert.notEqual(release.secret, null);
-  assert.deepEqual(release.credentials.map(({ ref }) => ref), ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_oa_pulsar_token']);
+  assert.deepEqual(release.credentials.map(({ ref }) => ref), ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_office_pulsar_token']);
   const files = [...deliveredSecretFiles(built.output).map(({ path }) => path)];
 
   const home = mkdtempSync(join(tmpdir(), 'forge-contract-secrets-'));
@@ -494,7 +494,7 @@ test('a secret of another extension reaches the plugin CLI by its reference, aft
   assert.deepEqual(status.secrets, [
     { ref: release.secret.binding.clientSecretRef, status: 'provisioned' },
     { ref: 'xiaoyuan_dev_pulsar_token', status: 'provisioned' },
-    { ref: 'xiaoyuan_oa_pulsar_token', status: 'provisioned' },
+    { ref: 'xiaoyuan_office_pulsar_token', status: 'provisioned' },
   ]);
   // One command per secret through the one executor, in the one order: the IAM client
   // secret first, then every other secret through the CLI's installer entry, by its reference.
@@ -502,14 +502,14 @@ test('a secret of another extension reaches the plugin CLI by its reference, aft
   assert.deepEqual(witnesses.map(({ argv }) => [argv[0], ...argv.slice(1, 3), argv[argv.indexOf('--ref') + 1]]), [
     [cli, 'client-secret', 'set', release.secret.binding.clientSecretRef],
     [cli, '--deliver-secret', '--ref', 'xiaoyuan_dev_pulsar_token'],
-    [cli, '--deliver-secret', '--ref', 'xiaoyuan_oa_pulsar_token'],
+    [cli, '--deliver-secret', '--ref', 'xiaoyuan_office_pulsar_token'],
   ]);
   for (const witness of witnesses.slice(1)) assert.ok(witness.argv.includes('--if-unchanged'));
   assert.deepEqual(witnesses.map(({ stdin }) => stdin), [VALUES.HELUO_IAM_CLIENT_SECRET, ...PULSAR_SECRETS.map(({ value }) => value)]);
   // One credential store for all of them, the one the caller named.
   assert.deepEqual([...new Set(witnesses.map(({ store: at }) => at))], [store]);
   assert.equal(files.some(existsSync), false, 'the file of every stored secret is removed');
-  for (const ref of ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_oa_pulsar_token']) {
+  for (const ref of ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_office_pulsar_token']) {
     assert.ok(lines.includes(`密钥「${ref}」：已写入本机凭据库，交付目录内密钥文件已删除`), lines.join('\n'));
   }
 

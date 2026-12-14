@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-044 |
 | 文档名称 | 发布配置单一 Secret 实施方案 |
-| 版本 | V0.4 |
+| 版本 | V0.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -20,7 +20,7 @@
 
 并入同一任务分支的后续变更由[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)（CORP-DSH-PLAN-045，[ADR-40](../architecture/platform-architecture.md#14-架构决策记录)）记录：研发套件与小原并入扩展登记表，仓库变量 `HELUO_WITH_ENGINEERING` 由文档的扩展列表里的一项 `engineering` 取代；员工包不再写 `install.desktopExtensions`，列出的扩展由员工包作业各构建一次、随包交付，终端的插件资产只有企业底座。§3 第二项裁定、§4「落点」、§5.3、§5.4、§6、§7.2 第 2 步、§8.2 至 §8.3 与 §9 里涉及研发套件开关、包内扩展声明与小原键的描述是当时的记录；管理员切换以 PLAN-045 §8.2 为准。
 
-发布配置文档的形状由 §12 与 §13 记录：2026-12-14 项目负责人确认文档按插件分组（[#966](https://github.com/hrygo/heluo-forge/issues/966)），同日又指示往上一级分成 `common` 与 `plugin` 两部分。§3 第一项裁定里的「每个键在文档里占一项」自此指每个键在所属部分的段里占一个路径。§4「暂存」、§5.1、§5.2、§5.3、§6、§8.2、§8.4、§9 与 §10 里以 `HELUO_` 键名描述文档的句子，是文档还平铺时的记录；现状以 §13 与规范 §4.3 为准，§12 记录的是分成两部分之前的那一步。§14 记录随网络变化的键按网络名分组：小原的办公网在文档里自此写作 `office`，§12.3 与 §13.3 示意里的 `oa` 是那两步的写法。
+发布配置文档的形状由 §12 与 §13 记录：2026-12-14 项目负责人确认文档按插件分组（[#966](https://github.com/hrygo/heluo-forge/issues/966)），同日又指示往上一级分成 `common` 与 `plugin` 两部分。§3 第一项裁定里的「每个键在文档里占一项」自此指每个键在所属部分的段里占一个路径。§4「暂存」、§5.1、§5.2、§5.3、§6、§8.2、§8.4、§9 与 §10 里以 `HELUO_` 键名描述文档的句子，是文档还平铺时的记录；现状以 §13 与规范 §4.3 为准，§12 记录的是分成两部分之前的那一步。§14 记录插件的段原样传递：小原的办公网在文档与插件配置里自此都叫 `office`，§12.3 与 §13.3 示意里的 `oa` 是那两步的写法。
 
 > 编制依据：2026-12-13 在任务分支 `feat/release-config-single-json-secret`（基于 `main` 的 `f5748c8b`）上的实现与核验，核验对象是声明、文档解析、暂存命令、统一构建、桌面暂存、发布工作流与仓库守卫。§3 的三项裁定由项目负责人于 2026-12-13 作出（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](../architecture/platform-architecture.md#14-架构决策记录)）。§8 的环境现状于 2026-12-13 经 GitHub CLI 只读核对，只取名字，不读取值。发布工作流没有带暂存步骤与真实的 Secret 实跑；目标机未验证。
 >
@@ -459,60 +459,56 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 
 回退：整步回退。文档还没有保存过，回退不需要迁移。
 
-## 14. 随网络变化的键按网络名分组
+## 14. 插件的段原样传递
 
-2026-12-14 的变更，紧接 §13，记录裁定、做法、受影响的路径、验收与证据。规范正文见规范 §1.1、§2.2、§3.2、§4.1 与 §4.3。
+2026-12-14 的变更，紧接 §13，记录裁定、做法、受影响的路径、验收与证据。规范正文见规范 §2.2、§3.2、§5.4 与 §9。
 
 ### 14.1 起因
 
-项目负责人提出：`plugin` 里的变量应支持 `dev` 与 `office` 两种配置，并问是否应拆成两个配置文件。Agent 的意见是不拆。网络在安装时才判定，出包时不知道包会装到哪个网络，一个员工包必须带两个网络的取值；拆成两份文档，两个网络共用的取值要写两遍，出包也要跑两次，还会重开 ADR-39 的「一个 Secret」。可行的做法是把「取值随网络变化」定为 `plugin` 里的通用规则，参照小原：小原的配置本来就有两个环境的连接信息与令牌，都随包交付，插件按底座公布的 `network.zone` 选用一个。
+项目负责人提出：`plugin` 里的变量应支持 `dev` 与 `office` 两种配置，并问是否应拆成两个配置文件。Agent 的意见是不拆：网络在安装时才判定，一个员工包必须带两个网络的取值。同日先落了第一步（`245f6c6c`）：按「参考小原来实现」，在声明里加 `networks`，把网络名映射到小原配置里环境的前缀。项目负责人看过小原这一段从文档到插件的交接后认为仍然太复杂，指示直接用这份 JSON 传递，并在两种命名里选定小原改叫 `office`。第一步的映射与自检随本步整体撤掉，没有与原样传递并存。
 
 ### 14.2 裁定
 
-项目负责人于 2026-12-14 指示（[#966](https://github.com/hrygo/heluo-forge/issues/966)）：「可以参考小原来实现」。适用范围同 §12.2。原话没有细说的地方按下面的理解落实，已在交付时向项目负责人说明：
+项目负责人于 2026-12-14 裁定（[#966](https://github.com/hrygo/heluo-forge/issues/966)）：
 
-1. 文档里的网络名用安装器的叫法 `dev` 与 `office`，与网络判定入口、扩展的区域键是同一组名称。小原的配置把办公网的环境叫 `oa`，对应关系由声明记下，插件的配置、统一配置文件与密钥清单里的名字不改。原话也可以读成「照小原现有的 `dev`、`oa` 写」；那样文档里同一个网络会有两个名字，所以没有采用。
-2. 谁选用：插件在运行时按安装器判定的网络选用，与小原现在的做法相同。底座不代为解析；现在只有小原一个使用方，不预建公共辅助，第三个使用方出现时再抽取。
-3. 成套是对声明而言：命名空间在 `networks` 里列了哪些网络，同一字段就在每个网络下都有一个键。取值是否必填仍由各插件自己的出包规则决定，小原仍是列出即九个键齐全。
-4. `common` 里的键暂不随网络变化：现在没有这样的取值。机制不禁止，出现实际需要时在对应命名空间上写 `networks` 即可。
+1. 插件的段原样传递，文档不拆分：`plugin.<角色>` 这一段去掉密钥后，就是员工包统一配置文件里的 `config.<命名空间>`，段里的名字就是插件配置里的名字，出包脚本不再把段拆成逐个键再拼回去。
+2. 小原办公网的配置键改叫 `office`：整份文档统一用 `dev`、`office`，与网络判定入口、扩展的区域键同名。
+
+适用范围同 §12.2。原话没有细说的地方按下面的理解落实，已在交付时向项目负责人说明：
+
+- IAM 的段保持自己的读取函数，不原样传递：`allowInsecureHttp` 是出包开关，客户端密钥要带绑定信息进密钥清单，它的校验器读的是键，且与制品按字节绑定。`common` 部分不变：`build` 是出包自己的输入，`desktop` 与 `networkZones` 本来就是原样搬运。
+- 令牌、令牌的引用与清单条目跟着改名（`xiaoyuan_office_pulsar_token`）；环境在小原内部仍叫 `OA`，界面上的名称不变。
+- 照旧名 `oa` 写的配置在启动时被拒绝，不悄悄忽略，也不兼容两种写法。
 
 ### 14.3 做法
 
-- 声明：命名空间多一个可选属性 `networks`，把网络名对应到插件配置里环境的前缀。小原写 `networks: { dev: 'dev', office: 'oa' }`，九个键的 `field` 不变。
-- 文档：以某个前缀开头的键把前缀换成网络名。小原办公网的四个键由 `plugin.xiaoyuan.oa.*` 改为 `plugin.xiaoyuan.office.*`，开发测试网的四个不变。§13.3 的示意里 `xiaoyuan` 段自此写成：
-
-```json
-"xiaoyuan": {
-  "botName": "<仓库外填写>",
-  "dev": { "apiBaseUrl": "https://dev.corp.example", "pulsarToken": "<仓库外填写>" },
-  "office": { "apiBaseUrl": "https://oa.corp.example", "pulsarToken": "<仓库外填写>" }
-}
-```
-
-- 读取不变：文档展开成键记录后仍是 `HELUO_XIAOYUAN_OA_*` 四个键，统一配置文件写 `config.xiaoyuan.oa`，密钥清单的引用名仍是 `xiaoyuan_oa_pulsar_token`，插件照旧按 `network.zone` 选用。
-- 声明自检，加载时执行：`networks` 是对象；网络名只有 `dev` 与 `office`；前缀是非空的单词，两个网络不共用；同一字段在每个网络下都有键；两个网络的键 `sensitivity` 与 `ci` 相同。
-- `template`、`report`、步骤摘要与拒绝报错都按网络名书写。`report --json` 的段带 `networks`，随网络变化的键带 `network`，schema 升为 `heluo-release-config-contract/4`。
-- 照插件自己的环境名写 `plugin.xiaoyuan.oa.*`，作为未知路径拒绝，报错点名 `plugin.xiaoyuan.oa`。
-- 同 §12：Secret 尚未保存，改名不涉及迁移，CI 不需要迁移。
+- 取段：`releaseSectionOf(record, namespace)` 给出一个命名空间的全部非密钥键按路径组成的对象，值去掉首尾空白，空白键不算；带固定引用的密钥不在其中，它走密钥清单。出包脚本用 `releaseSectionOf(inputs, 'xiaoyuan')` 取小原的段，交给小原自己的校验器，逐键拼装的代码删除。小原的九键规则（列出即齐全，没列出即一个不能写）不变。
+- 小原插件：企业命名空间与行配置里办公网的键由 `oa` 改为 `office`，令牌引用改为 `xiaoyuan_office_pulsar_token`；密钥清单的条目是 `xiaoyuan.office.pulsarToken`，文件是 `xiaoyuan-office-pulsar-token.txt`。
+- 声明：小原办公网的四个键改名为 `HELUO_XIAOYUAN_OFFICE_*`，字段是 `office.*`。文档路径仍是 `plugin.xiaoyuan.office.*`，与第一步相同。
+- 撤掉第一步的机制：命名空间上的 `networks` 与五项自检、`RELEASE_NETWORKS`、段表的 `networks` 与叶子的 `network`；结构化结果回到 `heluo-release-config-contract/3` 的形状。
+- 保留：声明（管理员的清单、骨架、日志遮盖、未知键的拒绝仍靠它）、键记录（环境变量与本机 `KEY=VALUE` 文件两个本地演练入口、IAM 的校验器仍读它）。两个入口经「键记录渲染回文档」取到同一个段。
+- 同 §12：Secret 尚未保存，CI 上没有已录入的文档要迁移。至 v0.2.9 的版本里没有按引用交付的小原令牌，改名不涉及已发布的包。
 
 ### 14.4 受影响的路径
 
 | 路径 | 变化 |
 |---|---|
-| `services/forge-desktop/enterprise-config.mjs` | 说明增加 `networks`；小原命名空间写 `networks` |
-| `scripts/lib/release-config.mjs` | 导出 `RELEASE_NETWORKS`；段表的路径按网络名写，叶子带 `network`，段带 `networks`；声明自检增加五项 |
-| `scripts/env-contract.mjs` | 结构化结果带 `networks` 与 `network`，schema 升为 `/4`；清单说明增加一行 |
-| `tests/env-contract.test.mjs` | 骨架、契约与文档的断言改为 `office`；新增旧路径的拒绝与五项自检的用例 |
-| 规范、机制文档、端到端方案、网络区域机制、ADR-39、小原设计与 README、CHANGELOG、制包技能 | 写明规则、属性与新的路径 |
+| `scripts/lib/release-config.mjs` | 新增 `releaseSectionOf`；撤掉 `networks` 的全部逻辑 |
+| `scripts/build-employee-package.mjs` | 小原的命名空间改为取段，删除逐键拼装 |
+| `services/forge-desktop/enterprise-config.mjs` | 小原办公网的四个键改名；撤掉 `networks` |
+| `scripts/env-contract.mjs` | 结构化结果回到 `/3`；清单说明写明插件段原样传递 |
+| `packages/forge-plugin-xiaoyuan/src/config.mjs` 及其用例、README | 办公网的键与令牌引用改名；旧名被拒绝 |
+| `tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/desktop-shell-contract.test.mjs`、`tests/forge-enterprise-host.test.mjs`、测试夹具 | 改用新键名与引用；新增取段与原样写入的断言 |
+| 规范、机制文档、端到端方案、ADR-39、小原设计、CHANGELOG、制包技能 | 写明原样传递与新的名字 |
 | 接入技能 `add-forge-plugin` 及其例子 | 在叠放的分支上随本次改动更新 |
 
 ### 14.5 验收
 
-- 文档里小原办公网的四个键在 `plugin.xiaoyuan.office.*`，开发测试网的四个在 `plugin.xiaoyuan.dev.*`；骨架、清单与结构化结果一致。
-- 手写文档里 `office` 下的取值展开成 `HELUO_XIAOYUAN_OA_*`；同一记录渲染回文档时仍写 `office`。
+- 文档里 `plugin.xiaoyuan` 段去掉两个令牌后，逐组同名地成为统一配置文件里的 `config.xiaoyuan`；经小原的校验器只多出 `aim/` 租户前缀。
+- 取段：值去掉首尾空白，空白键不算，两个令牌不在段里，别的命名空间的键不进来；声明里没有的命名空间没有段。
+- 小原插件：办公网的键是 `office`，令牌引用是 `xiaoyuan_office_pulsar_token`；命名空间或行配置里写 `oa` 在启动时以 `CONFIG_INVALID` 拒绝。
 - 照 `oa` 写进文档的路径作为未知路径拒绝，报错不回显取值。
-- 声明自检拒绝：`networks` 不是对象、网络名不在 `dev` 与 `office` 之内、前缀带点或为空、两个网络共用前缀、一个字段缺少某个网络的键、两个网络的键类别或文档携带不同。
-- 小原插件代码、统一配置文件与密钥清单里的名字不变，出包的校验与装配不变。
+- 密钥清单的条目与安装器写入的引用是新名字；三个来源出包写出同一个包（既有用例不变）。
 
 ### 14.6 证据
 
@@ -520,31 +516,32 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 
 | 命令 | 结果 |
 |---|---|
-| `node --test tests/env-contract.test.mjs` | 23 个用例全部通过 |
-| `node --test tests/build-employee-package.test.mjs` | 47 个用例全部通过，用例未改 |
-| `node --test tests/employee-skills-boundary.test.mjs` | 4 个用例全部通过，用例未改 |
-| 变异：某个网络缺键也被接受 | 失败 1 个，恢复后通过 |
-| 变异：网络名不在 `dev`、`office` 之内也被接受 | 失败 1 个，恢复后通过 |
-| 变异：两个网络共用一个前缀也被接受 | 失败 1 个，恢复后通过 |
-| 变异：路径照字段的前缀写，不换网络名 | 失败 7 个，恢复后通过 |
-| 变异：两个网络的键类别不同也被接受 | 失败 1 个，恢复后通过 |
-| 变异：`networks` 不是对象也被接受 | 失败 1 个，恢复后通过 |
-| 变异：前缀带点、前缀为空也被接受 | 各失败 1 个，恢复后通过 |
-| 变异：结构化结果不带键的 `network`、不带段的 `networks`、schema 不升 | 各失败 1 个，恢复后通过 |
-| 变异：声明里小原不写 `networks`、把两个网络对调 | 各失败 8 个与 7 个，恢复后通过 |
-| 变异：路径对但叶子不带 `network`、段不带 `networks` | 各失败 2 个，恢复后通过 |
+| `node --test tests/env-contract.test.mjs` | 24 个用例全部通过 |
+| `node --test tests/build-employee-package.test.mjs tests/employee-skills-boundary.test.mjs tests/desktop-shell-contract.test.mjs` | 62 个用例全部通过 |
+| `pnpm -s --filter @heluo/forge-plugin-xiaoyuan test` | 109 个用例全部通过，约 2 秒 |
+| 变异：取段不去掉首尾空白 | 失败 2 个，恢复后通过 |
+| 变异：令牌留在段里 | 失败 3 个，恢复后通过 |
+| 变异：空白键也写进段 | 失败 1 个，恢复后通过 |
+| 变异：空段返回对象而不是无 | 失败 2 个，恢复后通过 |
+| 变异：声明里没有的命名空间也取到小原的段 | 首轮存活，补一条断言后失败 1 个，恢复后通过 |
+| 变异：出包不跑插件的校验器 | 失败 1 个，恢复后通过 |
+| 变异：把令牌写回统一配置文件的段 | 失败 7 个，恢复后通过 |
+| 变异：小原仍接受 `oa` 这个键 | 失败 3 个，恢复后通过 |
+| 变异：小原办公网的配置键仍是 `oa` | 失败 2 个，恢复后通过 |
+| 变异：令牌引用保留旧名 | 失败 1 个，恢复后通过 |
 | `node scripts/check-skills.mjs`、`pnpm -s check:docs`、`pnpm -s check:repo`、`pnpm -s check:changelog`、`git diff --check` | 全部通过 |
-| `pnpm check` | 通过：静态检查全部通过；单元测试 7862 个，7818 通过，0 失败，44 个按环境跳过，约 108 秒。跑完之后只补写了本表的后两行，补写后重跑 `check:docs`、`check:repo` 与 `git diff --check` |
+| `pnpm check` | 通过：静态检查全部通过；单元测试 7863 个，7819 通过，0 失败，44 个按环境跳过，约 109 秒。跑完之后只补写了本表的后两行，补写后重跑 `check:docs`、`check:repo` 与 `git diff --check` |
 
-十五项变异各改坏一处，跑三个用例文件，再原样恢复并核对被改文件的 SHA-256；其中三项在补写证据前重跑，结论相同。
+十项变异各改坏一处，跑对应的用例文件，再原样恢复并核对被改文件的 SHA-256。
 
-未做的事：同 §12.6。
+未做的事：同 §12.6。目标机上用新名字走一遍安装、首启与小原连接未做。
 
 ### 14.7 风险与回退
 
 | 项 | 说明 | 应对 |
 |---|---|---|
-| 四处理解 | 网络名用 `dev`、`office` 而不是照小原写 `oa`，由插件自己选用，成套只约束声明，`common` 暂不随网络变化，是 §14.2 的四处理解 | 项目负责人另有说法时改对应的一处：命名是声明里的 `networks`，其余是规则的范围；没有已保存的文档要迁移 |
+| 开发 Profile 的行配置 | 行里写着 `oa:` 的开发 Profile 升级后启动即报 `CONFIG_INVALID` | 改成 `office:`；报错是响亮的，不会悄悄丢掉办公网的连接 |
+| IAM 仍是逐键读取 | 只有 IAM 一个例外，规则在规范 §5.4 写明 | IAM 的校验器与制品按字节绑定，另立任务再评估，不并入本步 |
 | 同 §12.7 | 与 `main` 的合并冲突、文档的版本号 | 同 §12.7；本分支的版本号再各进一位 |
 
-回退：整步回退。文档还没有保存过，回退不需要迁移。
+回退：整步回退。文档还没有保存过，旧引用没有随已发布的版本交付过，回退不需要迁移。

@@ -25,7 +25,7 @@ const DEPLOYMENT = { profiles: {
 } };
 // Each environment's Pulsar token is a credential reference the plugin resolves when it connects.
 const TOKENS = Object.freeze({
-  xiaoyuan_dev_pulsar_token: 'synthetic-dev-token', xiaoyuan_oa_pulsar_token: 'synthetic-oa-token',
+  xiaoyuan_dev_pulsar_token: 'synthetic-dev-token', xiaoyuan_office_pulsar_token: 'synthetic-oa-token',
 });
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const requestId = (id) => '550e8400-e29b-41d4-a716-' + String(id).padStart(12, '0');
@@ -1371,7 +1371,7 @@ exports.Client = class {
   assert.deepEqual(after.connectionSettings, { environment: 'OA', configured: true });
   const [, oa] = await connections();
   assert.equal(oa.responseTopic, 'persistent://aim/office/aim-yai-bot-response');
-  assert.equal(oa.token, TOKENS.xiaoyuan_oa_pulsar_token);
+  assert.equal(oa.token, TOKENS.xiaoyuan_office_pulsar_token);
   assert.equal(oa.inputTopic, TOPIC);
   assert.notEqual(oa.subscription, dev.subscription);
 });
@@ -1417,7 +1417,7 @@ exports.Client = class {
   const [office] = await connections();
   assert.equal((await connections()).length, 1);
   assert.equal(office.responseTopic, 'persistent://aim/office/aim-yai-bot-response');
-  assert.equal(office.token, TOKENS.xiaoyuan_oa_pulsar_token);
+  assert.equal(office.token, TOKENS.xiaoyuan_office_pulsar_token);
 
   await env.restart();
   await env.tick();

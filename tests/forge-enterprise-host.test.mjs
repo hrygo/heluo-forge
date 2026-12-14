@@ -386,7 +386,7 @@ test('native Host: a row that does not name the file leaves IAM on its row, and 
 /** The `xiaoyuan` namespace of a unified file, as the employee build writes it from the nine keys. */
 const fileXiaoyuan = Object.freeze({
   dev: { apiBaseUrl: 'https://bind-dev.corp.example', brokerUrl: 'pulsar://broker-dev.corp.example:6650', pulsarNamespace: 'aim/dev-ns' },
-  oa: { apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://broker-oa.corp.example:6651', pulsarNamespace: 'aim/oa-ns' },
+  office: { apiBaseUrl: 'https://bind-oa.corp.example', brokerUrl: 'pulsar+ssl://broker-oa.corp.example:6651', pulsarNamespace: 'aim/oa-ns' },
   botName: 'corp-helper',
 });
 const xiaoyuanApi = '/api/forge-xiaoyuan';
@@ -478,9 +478,9 @@ test('native Host: the Xiaoyuan plugin runs on a row that only says it is on, ov
   // The two tokens are references of the profile's credential service, named as the plugin
   // reads them. With the enterprise base installed they come from that store alone, where
   // the installer writes them: nothing is read from `$DSH_HOME/.env` here.
-  const refs = ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_oa_pulsar_token'];
+  const refs = ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_office_pulsar_token'];
   const none = Object.fromEntries(refs.map((ref) => [ref, false]));
-  const devOnly = { xiaoyuan_dev_pulsar_token: true, xiaoyuan_oa_pulsar_token: false };
+  const devOnly = { xiaoyuan_dev_pulsar_token: true, xiaoyuan_office_pulsar_token: false };
   writeFileSync(join(fx.env.DSH_HOME, '.env'), 'xiaoyuan_dev_pulsar_token=replace-with-dev-token\n');
   assert.deepEqual(fx.boot({ waitForReady: true, resolveRefs: refs }).resolved, none);
   assert.deepEqual(fx.boot({ waitForReady: true, setCredentials: [['xiaoyuan_dev_pulsar_token', 'synthetic-dev-token']], resolveRefs: refs }).resolved, devOnly);
@@ -491,11 +491,11 @@ test('native Host: the default local credential service resolves the Xiaoyuan to
   // A profile without the enterprise base keeps the Host's own credential service: a
   // development terminal supplies a reference from `$DSH_HOME/.env`, one line per reference.
   const fx = setup(t, { installedBase: false, selectedBase: false, installed: [], selected: [] });
-  const refs = ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_oa_pulsar_token'];
+  const refs = ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_office_pulsar_token'];
   const resolved = () => fx.boot({ waitForReady: true, resolveRefs: refs }).resolved;
-  assert.deepEqual(resolved(), { xiaoyuan_dev_pulsar_token: false, xiaoyuan_oa_pulsar_token: false });
+  assert.deepEqual(resolved(), { xiaoyuan_dev_pulsar_token: false, xiaoyuan_office_pulsar_token: false });
   writeFileSync(join(fx.env.DSH_HOME, '.env'), 'xiaoyuan_dev_pulsar_token=replace-with-dev-token\n');
-  assert.deepEqual(resolved(), { xiaoyuan_dev_pulsar_token: true, xiaoyuan_oa_pulsar_token: false });
+  assert.deepEqual(resolved(), { xiaoyuan_dev_pulsar_token: true, xiaoyuan_office_pulsar_token: false });
 });
 
 test('one current base gates every downstream, deduplicates suite members, and withdraws on live dependency loss', options, (t) => {
