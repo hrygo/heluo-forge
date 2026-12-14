@@ -96,7 +96,7 @@ README 写明 `状态：可用`、能力边界与未验项。`test/package-shape
 
 ### 3. 在登记表加一行
 
-只在办公网装，所以 `zoneKey: true`。在 `services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS` 加一行（两个网络都装的插件写 `zoneKey: false`，后面管理员就不填区域键和网络判定入口）：
+只在办公网装，所以 `zoneKey: true`。在 `services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS` 加一行（两个网络都装的插件写 `zoneKey: false`，后面管理员就不填区域和网络判定入口）：
 
 ```js
 Object.freeze({ role: 'notice', package: '@heluo/forge-plugin-notice', zoneKey: true }),
@@ -146,11 +146,11 @@ Object.freeze({ role: 'notice', package: '@heluo/forge-plugin-notice', zoneKey: 
 
 ## 怎么放
 
-这个插件要两样值：公告服务地址和访问令牌。两者都只有一个去处：GitHub 环境 `release-bundle` 的 Secret `HELUO_RELEASE_CONFIG`，它是一份 JSON 文档，每次出包都从它取值。开发者先说清要哪些键，管理员再填值。
+这个插件要两样值：公告服务地址和访问令牌。两者都只有一个去处：GitHub 环境 `release-bundle` 的 Secret `HELUO_RELEASE_CONFIG`，它是一份按插件分段的 JSON 文档，每次出包都从它取值。开发者先说清要哪些键，管理员再填值。
 
 ### 开发者：声明两个键
 
-在 `services/forge-desktop/enterprise-config.mjs` 里加命名空间。地址是普通配置，令牌是密钥：
+在 `services/forge-desktop/enterprise-config.mjs` 里加命名空间 `notice`。它就是发布配置文档里的段名，键的 `field` 就是它在段里的路径（`notice.apiBaseUrl`、`notice.apiToken`）。地址是普通配置，令牌是密钥：
 
 ```js
 notice: {
@@ -158,12 +158,12 @@ notice: {
   keys: {
     HELUO_NOTICE_API_BASE_URL: {
       field: 'apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
-      description: '公告服务的根地址，如 https://notice.corp.example；HELUO_DESKTOP_EXTENSIONS 列有 notice 时必填',
+      description: '公告服务的根地址，如 https://notice.corp.example；build.desktopExtensions 列有 notice 时必填',
     },
     HELUO_NOTICE_API_TOKEN: {
       field: 'apiToken', ref: 'notice_api_token', sensitivity: 'secret', kind: 'text', required: false,
       validate: nonEmptySecret,
-      description: '公告服务的访问令牌；随员工包以加密文件交付，安装时按引用 notice_api_token 写入凭据库；HELUO_DESKTOP_EXTENSIONS 列有 notice 时必填',
+      description: '公告服务的访问令牌；随员工包以加密文件交付，安装时按引用 notice_api_token 写入凭据库；build.desktopExtensions 列有 notice 时必填',
     },
   },
 },
@@ -173,7 +173,7 @@ notice: {
 
 两个键都写 `required: false`。`required: true` 的意思是文档任何时候都必须带这个键；这两个只在列出 `notice` 时才必填，条件写在说明里，由下一小节的函数判定。
 
-令牌不用再写出包代码：带 `ref` 的密钥由 `deliveredSecretsFromEnv` 按声明通用处理。地址要进命名空间，得在出包脚本里拼，见下一小节。改完运行 `node scripts/env-contract.mjs report`，清单里应当出现这两个键和 `notice` 的区域键。
+令牌不用再写出包代码：带 `ref` 的密钥由 `deliveredSecretsFromEnv` 按声明通用处理。地址要进命名空间，得在出包脚本里拼，见下一小节。改完运行 `node scripts/env-contract.mjs report`，清单里应当出现 `notice` 段的 `notice.apiBaseUrl` 与 `notice.apiToken`，以及 `build` 段的 `build.extensionZones.notice`。
 
 ### 开发者：让出包脚本把地址拼进去
 
@@ -206,35 +206,37 @@ export function noticeConfigFromEnv(inputs = {}, { listed = false, secrets = [] 
 
 调用处与 `xiaoyuanConfigFromEnv` 相邻，形如 `noticeConfigFromEnv(packageInputs, { listed: lists('notice'), secrets })`。最后在 `composeEnterpriseConfig` 的 `config` 里加上 `notice` 一段。
 
+上面报错里写的是键名，不用改成路径：管理员经发布配置文档出包时，读取入口把键名换成文档里的路径，看到的是 `notice.apiBaseUrl is set, but build.desktopExtensions does not list notice`。本地演练走环境变量或 `KEY=VALUE` 文件，看到的仍是键名。
+
 ### 管理员：填值并保存
 
-1. 没有现成的文档时，`node scripts/env-contract.mjs template > <仓库外的文件>` 得到骨架；已经有文档，就在仓库外的那份副本上改。文件权限设为 `0600`。
-2. 把 `notice` 写进 `HELUO_DESKTOP_EXTENSIONS`，并加上与它有关的键。文档里原有的其他键照旧，这里只列这个例子用到的：
+1. 没有现成的文档时，`node scripts/env-contract.mjs template > <仓库外的文件>` 得到按插件分段的骨架；已经有文档，就在仓库外的那份副本上改。文件权限设为 `0600`。
+2. 把 `notice` 写进 `build` 段的 `desktopExtensions`，在 `notice` 段填上它的两个键。文档里原有的其他段照旧，这里只列这个例子用到的：
 
    ```json
    {
-     "HELUO_DESKTOP_EXTENSIONS": "engineering, skills-manager, notice",
-     "HELUO_DESKTOP_EXTENSION_NOTICE_ZONES": "office",
-     "HELUO_NETWORK_ZONE_DEV_DOP": "http://devops.corp.example",
-     "HELUO_NETWORK_ZONE_OFFICE_DOP": "http://devopsbg.corp.example",
-     "HELUO_NOTICE_API_BASE_URL": "https://notice.corp.example",
-     "HELUO_NOTICE_API_TOKEN": "<仓库外填写>"
+     "networkZones": { "dev": "http://devops.corp.example", "office": "http://devopsbg.corp.example" },
+     "build": {
+       "desktopExtensions": "engineering, skills-manager, notice",
+       "extensionZones": { "notice": "office" }
+     },
+     "notice": { "apiBaseUrl": "https://notice.corp.example", "apiToken": "<仓库外填写>" }
    }
    ```
 
-   与网络有关的是三个键，作用不同。`HELUO_DESKTOP_EXTENSION_NOTICE_ZONES` 是 `notice` 的区域键，说明它只在办公网装。`HELUO_NETWORK_ZONE_DEV_DOP` 与 `HELUO_NETWORK_ZONE_OFFICE_DOP` 是网络判定入口，开发网、办公网各一个，安装器各探测一次，按应答的一方判定终端在哪个网络。填了区域键就必须两个入口都填。
+   与网络有关的是三处，作用不同。`build.extensionZones.notice` 是 `notice` 的区域，说明它只在办公网装。`networkZones.dev` 与 `networkZones.office` 是网络判定入口，开发网、办公网各一个，安装器各探测一次，按应答的一方判定终端在哪个网络。填了区域就必须两个入口都填。
 
-3. `node scripts/env-contract.mjs validate <文件>`，确认输出 `none refused`。它用的就是出包的规则，下表的写错在这一步就会报出来。
+3. `node scripts/env-contract.mjs validate <文件>`，确认输出 `none refused`。它用的就是出包的规则，下表的写错在这一步就会报出来，报的是文档里的路径。
 4. `gh secret set HELUO_RELEASE_CONFIG --env release-bundle -R <仓库> < <文件>`。Secret 保存后读不回，文档副本继续留在仓库之外。
 5. 下一次出包时生效。核对员工包清单 `employee-manifest.json` 的 `packages` 里有 `notice` 一行。
 
-| 文档写成 | 结果 |
+| 文档里写成 | 结果 |
 |---|---|
 | 没有列出 `notice` | 不随包，也没有提示 |
-| 列出 `notice`，地址或令牌没填 | `CONFIG_INVALID`，点名缺的键 |
-| 没列出 `notice`，却写了它的地址或令牌 | `CONFIG_INVALID`，点名的键 |
-| 写了 `HELUO_DESKTOP_EXTENSION_NOTICE_ZONES`，却没有两个网络判定入口 | `DESKTOP_CONFIG_INVALID`，点名区域键 |
-| 写了声明里没有的键 | `CONFIG_UNKNOWN_KEY`，点名的键 |
+| 列出 `notice`，地址或令牌没填 | `CONFIG_INVALID`，点名缺的路径 |
+| 没列出 `notice`，却写了它的地址或令牌 | `CONFIG_INVALID`，点名的路径 |
+| 写了 `build.extensionZones.notice`，却没有两个网络判定入口 | `DESKTOP_CONFIG_INVALID`，点名区域 |
+| 写了声明里没有的段或路径，或仍按旧的平铺写法写键名 | `CONFIG_UNKNOWN_KEY`，点名写错的段或路径 |
 
 ## 怎么取（插件运行时）
 
