@@ -504,10 +504,13 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
           getBridgeSecret: () => service.bridgeCapability().catch(() => undefined),
           getConnection: () => currentConnection,
         });
+        // 当前基线的 Web 路由默认要求认证（未带凭据先被 401 拦下），而登录与回调必须匿名可达；
+        // 鉴权由处理链自己的会话与 CSRF 校验负责，因此这里显式声明 anonymous。
         const offApi = host.webServer.register({
           kind: 'prefix',
           path: '/api/forge-iam',
           handler: routes,
+          auth: 'anonymous',
         });
         // A fixed-port listener owns the callback; registering it here too
         // would expose a second address IAM never registered.
@@ -515,6 +518,7 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
           kind: 'exact',
           path: result.value.redirectPath,
           handler: routes,
+          auth: 'anonymous',
         });
         return () => {
           offApi?.();

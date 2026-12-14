@@ -323,7 +323,7 @@ function bundleInputs(profile, dir, bundles, host, bootTime) {
   return { inputs, patches };
 }
 
-function inputsOf(profile, dir, host, bootTime) {
+function inputsOf(profile, dir, host, bootTime, overlays) {
   const home = dirname(dirname(dir));
   const manifestPath = join(dir, 'package.json');
   const manifest = input(manifestPath, bootTime);
@@ -354,7 +354,7 @@ function inputsOf(profile, dir, host, bootTime) {
       [rootPath, sha256(root)],
       ...layers.inputs,
     ]),
-    patchesWithoutHome: [...layers.patches, ...profilePatches, ...profile.overlays],
+    patchesWithoutHome: [...layers.patches, ...profilePatches, ...overlays],
   };
 }
 
@@ -369,7 +369,8 @@ function useMountedGeneratedIds(expected, mounted) {
 }
 
 function matchesMountedPatches(context, profile, host, patches) {
-  const root = context?.root ?? context;
+  // Cordis 4.2 起 `ctx.root` 需 inject 才能取；传入的上下文本身已能沿父链解析服务（get）。
+  const root = context;
   const mounted = root?.get('loader')?.resolve?.('include')?.options;
   const rootURL = pathToFileURL(join(profile.dir, ROOT));
   if (mounted?.name !== 'cordis:include' || mounted.config?.path !== rootURL.href) return false;
@@ -476,6 +477,26 @@ export function cliSessionForProfile(profile) {
   return null;
 }
 
+/**
+ * Parse the launcher's `--patch` overlays.
+ * 当前基线的 `profileContext` 只发布 `overlayPaths`（路径），不再是已解析的行；
+ * 覆盖层内容仍要用于桌面就绪效果与已挂载补丁的比对，因此在这里按宿主自己的加载器解析。
+ * @returns parsed rows, or `null` when the paths cannot be trusted or read.
+ */
+function overlayRows(profile, resolution) {
+  const paths = profile.overlayPaths;
+  if (paths === undefined) return [];
+  if (!Array.isArray(paths) || !paths.every((path) => typeof path === 'string' && isAbsolute(path))) return null;
+  if (paths.length === 0) return [];
+  const host = hostResolution(profile, resolution);
+  if (host === null) return null;
+  try {
+    return paths.flatMap((file) => host.boot.loadOverlayPatches('dsh', file));
+  } catch {
+    return null;
+  }
+}
+
 /** Capture the selected Host's sources before publishing its credential services. */
 export function prepareCliBinding(profile, {
   desktop = process.env.HELUO_IAM_DESKTOP === '1', entry = ownEntry, bootTime = performance.timeOrigin,
@@ -483,6 +504,11 @@ export function prepareCliBinding(profile, {
 } = {}) {
   const session = cliSessionForProfile(profile);
   if (session === null) return null;
+  const overlays = overlayRows(profile, resolution);
+  if (overlays === null) {
+    onUnavailable?.('overlay-unreadable');
+    return null;
+  }
   const targetPath = join(profile.dir, TARGET);
   const activationPath = join(profile.dir, ACTIVATION);
   const lock = bindingLease(profile.dir);
@@ -535,7 +561,7 @@ export function prepareCliBinding(profile, {
   } finally {
     release?.();
   }
-  if (desktop !== (session === 'desktop') || !allowedOverlays(profile.overlays, desktop)) {
+  if (desktop !== (session === 'desktop') || !allowedOverlays(overlays, desktop)) {
     onUnavailable?.('session-or-overlay-mismatch');
     return null;
   }
@@ -556,7 +582,7 @@ export function prepareCliBinding(profile, {
       onUnavailable?.('host-resolution-unavailable');
       return null;
     }
-    inputs = inputsOf(profile, dir, host, bootTime);
+    inputs = inputsOf(profile, dir, host, bootTime, overlays);
   } catch {
     onUnavailable?.('inputs-unverified');
     return null;
@@ -573,7 +599,7 @@ export function prepareCliBinding(profile, {
     try {
       const install = input(installPath);
       if (!isCurrent() || install === null || sha256(install) !== target.installRecordSha256
-          || !isDeepStrictEqual(inputsOf(profile, dir, host)?.digests, inputs.digests)) return false;
+          || !isDeepStrictEqual(inputsOf(profile, dir, host, bootTime, overlays)?.digests, inputs.digests)) return false;
       const home = dirname(dirname(dir));
       if (inputs.digests[join(home, PATCH)] === null && statSync(home).mtimeMs >= bootTime
           && !matchesMountedPatches(context, profile, host, inputs.patchesWithoutHome)) return false;

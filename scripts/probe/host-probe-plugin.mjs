@@ -874,11 +874,28 @@ export function apply(ctx) {
               scopeFacts.childObserved = true;
             }));
 
+            // 当前基线起子代理启动必须选定已注册的模型路由，而本 profile 禁用了全部官方模型行。
+            // 只在这次激活期间注册一条最小探针适配器：子代理能真正创建并跑完一轮，
+            // 结束后立即注销，不影响其它检查对模型面的观测。
+            const probeAdapter = llmService?.registerAdapter?.(['probe-host'], {
+              providerInfo: (provider) => ({ id: provider, name: 'Host probe' }),
+              providerRetryPolicy: () => undefined,
+              resolveModel: (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 8192 } }),
+              listModels: async () => [{ id: 'probe-model', name: 'probe-model' }],
+              async *stream() {
+                yield { type: 'block-start', index: 0, blockType: 'text' };
+                yield { type: 'text-delta', index: 0, text: 'probe' };
+                yield { type: 'block-end', index: 0, block: { type: 'text', text: 'probe' } };
+                yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 } };
+                yield { type: 'finish', reason: { kind: 'stop' } };
+              },
+            });
             const activation = await subagents.startActivation({
               provider: 'fork',
               label: 'probe-fork-child',
               parent: agent,
               childId,
+              agentOptions: { provider: 'probe-host', model: 'probe-model' },
               prompt: [{ type: 'text', text: 'probe: 只验证委派路径，不要求模型执行' }],
               cwd: dir,
               signal: AbortSignal.timeout(20_000),
@@ -897,6 +914,7 @@ export function apply(ctx) {
               };
             } finally {
               await activation.dispose();
+              probeAdapter?.();
             }
           } finally {
             for (const dispose of cleanup.reverse()) dispose();

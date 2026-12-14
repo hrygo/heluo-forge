@@ -14,7 +14,22 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots';
+// 0.3.0 起 ui-slots 以 Client 插件包发布：`/client` 是宿主模块加载器格式的浏览器 bundle，
+// 没有 ESM 导出。按宿主同样的方式经 `window.__ModuleLoader__` 加载，取真实 SlotCore。
+let slotCoreModule;
+const previousWindow = globalThis.window;
+globalThis.window = {
+  __ModuleLoader__: {
+    load: ({ factory }) => { slotCoreModule = factory(() => { throw new Error('ui-slots bundle 不应 require 运行时依赖'); }); },
+  },
+};
+try {
+  await import('@deepseek-ai/dsh-client-ui-slots/client');
+} finally {
+  if (previousWindow === undefined) delete globalThis.window;
+  else globalThis.window = previousWindow;
+}
+const { SlotCore } = slotCoreModule;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = join(here, '..');

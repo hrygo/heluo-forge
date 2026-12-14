@@ -94,14 +94,21 @@ function fixture(t, name = 'web') {
     node: process.execPath, entrySha256: hash('fixture'), installId: 'fixture-install', installRecordSha256: hash(releaseRecord),
   };
   writeFileSync(target, JSON.stringify(registration));
-  const profile = { name, dir, home, patchPath, installAnchor, overlays: [], startedBundles: bundles };
+  let overlayCount = 0;
+  // 当前基线起 profile 只发布 `--patch` 覆盖文件路径，覆盖层内容由宿主加载器解析；夹具按同一契约落盘。
+  const writeOverlays = (rows) => {
+    const file = join(dir, `overlay-${overlayCount++}.json`);
+    writeFileSync(file, JSON.stringify(rows));
+    return file;
+  };
+  const profile = { name, dir, home, patchPath, installAnchor, overlayPaths: [], startedBundles: bundles };
   const binding = { directory: join(home, 'store'), service: 'fixture-service', accountPrefix: 'fixture-prefix', policyDirectory: writePolicy(enterprise) };
   binding.store = prepareCliStore(binding.directory);
   const mountedInclude = { id: 'include', name: 'cordis:include', config: { path: pathToFileURL(join(dir, 'cordis.yml')).href } };
   const loader = { resolve: (id) => id === 'include' ? { options: mountedInclude } : undefined };
   const context = { get: (key) => key === 'loader' ? loader : undefined };
   const options = { entry, desktop: false, bootTime: Date.now() + 1000, resolution, context };
-  return { home, profile, entry, hasReceipt, receiptPath, target, activation, registration, binding, writeManifest, options, resolution, mountedInclude };
+  return { home, profile, entry, hasReceipt, receiptPath, target, activation, registration, binding, writeManifest, writeOverlays, options, resolution, mountedInclude };
 }
 
 test('managed Host receipt captures the mounted namespace and tracks missing and present inputs', (t) => {
@@ -244,7 +251,7 @@ test('overlays and stale files revoke the offline binding without selecting a di
   const f = fixture(t);
   const { options } = f;
   assert.equal(prepareCliBinding(f.profile, options)(f.binding), true);
-  assert.equal(prepareCliBinding({ ...f.profile, overlays: [{}] }, options), null);
+  assert.equal(prepareCliBinding({ ...f.profile, overlayPaths: [f.writeOverlays([{}])] }, options), null);
   assert.equal(f.hasReceipt(), false);
   const publish = prepareCliBinding(f.profile, options);
   writeFileSync(f.profile.patchPath, '# edited after startup\n[]\n');
@@ -262,7 +269,7 @@ test('a later Host activation supersedes a prepared but unpublished binding', (t
   const f = fixture(t);
   const { options } = f;
   const prepared = prepareCliBinding(f.profile, options);
-  assert.equal(prepareCliBinding({ ...f.profile, overlays: [{}] }, options), null);
+  assert.equal(prepareCliBinding({ ...f.profile, overlayPaths: [f.writeOverlays([{}])] }, options), null);
   assert.equal(prepared(f.binding), false);
   assert.equal(f.hasReceipt(), false);
 
@@ -299,8 +306,10 @@ test('a config changed between DSH reading it and credential activation cannot a
   assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
 });
 
-function hostContext(profile) {
+function hostContext(profile, resolution) {
   const services = new Map([['profileContext', profile]]);
+  // 宿主在真实进程里总会发布解析结果，覆盖层路径要靠它定位加载器；夹具按同一形状补齐。
+  if (resolution !== undefined) services.set('pluginPackages', { resolution });
   const warnings = [];
   const ctx = {
     get: (key) => services.get(key),
@@ -577,7 +586,7 @@ test('managed Desktop accepts only the fixed parsed readiness overlay', (t) => {
     { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', inject: ['webStartup', 'forgeEnterpriseBase'] },
     { id: 'web-runtime', name: '@deepseek-ai/dsh-web-app', inject: ['webStartup', 'forgeEnterpriseBase'] },
   ];
-  const prepare = (overlay) => prepareCliBinding({ ...f.profile, overlays: overlay }, { ...f.options, desktop: true });
+  const prepare = (rows) => prepareCliBinding({ ...f.profile, overlayPaths: [f.writeOverlays(rows)] }, { ...f.options, desktop: true });
   const publish = prepare(overlays);
   assert.equal(typeof publish, 'function');
   assert.equal(publish(f.binding), true);
@@ -607,7 +616,7 @@ test('profile-installed non-official bundles are fingerprinted and reject unsafe
     { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', inject: ['webStartup', 'forgeEnterpriseBase'] },
     { id: 'web-runtime', name: '@deepseek-ai/dsh-web-app', inject: ['webStartup', 'forgeEnterpriseBase'] },
   ];
-  const prepare = () => prepareCliBinding({ ...f.profile, overlays }, { ...f.options, desktop: true });
+  const prepare = () => prepareCliBinding({ ...f.profile, overlayPaths: [f.writeOverlays(overlays)] }, { ...f.options, desktop: true });
   const publish = prepare();
   assert.equal(typeof publish, 'function');
   assert.equal(publish(f.binding), true);
@@ -687,8 +696,8 @@ test('editable patches reject parsed expression nodes', (t) => {
 
 test('an unsupported overlay logs a sanitized CLI binding diagnostic warning', async (t) => {
   const f = fixture(t);
-  f.profile.overlays.push({ id: 'extra-fixture', config: { path: f.profile.patchPath } });
-  const { ctx, services, warnings } = hostContext(f.profile);
+  f.profile.overlayPaths.push(f.writeOverlays([{ id: 'extra-fixture', config: { path: f.profile.patchPath } }]));
+  const { ctx, services, warnings } = hostContext(f.profile, f.resolution);
   const close = apply(ctx, memoryConfig());
   try {
     assert.ok(services.has('credentials'));

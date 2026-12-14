@@ -48,8 +48,10 @@ export async function apply(ctx, hostConfig = {}) {
   };
   const service = createService(ctx, value, { report, keepAwake: createKeepAwake({ report }), deployment });
   ctx.effect(() => {
+    // 当前基线的 Web 路由默认要求认证；本插件的处理器自行校验请求来源与令牌（无权时 401/403），
+    // 显式声明 anonymous 才能让这层校验保持原语义，而不是被宿主在处理器之前拦成 401。
     const unregister = ctx.webServer.register({
-      kind: 'prefix', path: API_PATH, handler: createRoutes(service, () => ctx.connection, report),
+      kind: 'prefix', path: API_PATH, handler: createRoutes(service, () => ctx.connection, report), auth: 'anonymous',
     });
     service.start();
     return async () => {
