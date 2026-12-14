@@ -6,6 +6,9 @@
 // 表只存 profileFields 投影出的字符串字段与元数据；写入前按
 // PROFILE_FIELD_KEYS 白名单过滤，任何令牌、授权码、原始 UserInfo 响应都
 // 进不来。身份键为 issuer + subject，切换账号即换行，不会串号展示。
+//
+// 采集时使用的 claim 映射记录在 claims_json 列：恢复会话按当前映射逐键
+// 核对，claim 变了对应缓存即失效（评审 P2），旧值不进视图。
 import { writeFileSync } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -23,6 +26,47 @@ const MAX_IDENTITY_PART = 512;
 // 画像列与 PROFILE_FIELD_KEYS 一一对应；加键必须同时改这两处，
 // 否则新字段会被静默丢弃（测试按此断言）。
 const PROFILE_COLUMNS = Object.freeze([...PROFILE_FIELD_KEYS]);
+
+/**
+ * 画像库 schema 版本（评审 P2）。真源是 PRAGMA user_version，不碰 SQLite
+ * 内部的 schema_version。只有明确登记过的旧格式才允许迁移；版本未知或高于
+ * 当前支持范围时停止读写，保留文件并抛出可识别的 ProfileStoreVersionError，
+ * 不做删库重建或静默降级（docs/engineering/sqlite-storage-conventions.md §5）。
+ */
+const SCHEMA_VERSION = 1;
+
+// 当前版本的完整列布局。带版本戳的库必须逐列吻合，否则同样视为未知格式。
+const CURRENT_LAYOUT = Object.freeze(['issuer', 'subject', ...PROFILE_COLUMNS, 'claims_json', 'updated_at']);
+
+// 明确支持的旧格式（无版本戳）。逐个登记：登记过的迁移到当前布局，
+// 只搬仍存在的列；没登记过的（包括带未知列的）一律拒绝，避免「打开一次
+// 就删掉新版列」这类数据损失。
+const KNOWN_PAST_LAYOUTS = [
+  // 评审基线（9418beb）写出的库：六键、无 claims_json、无版本戳。
+  ['issuer', 'subject', ...PROFILE_COLUMNS, 'updated_at'],
+  // 评审基线之前的草稿：带已作废的 position 列。
+  ['issuer', 'subject', 'workNo', 'name', 'email', 'oaAccount', 'department', 'position', 'updated_at'],
+  // 更早的三键草稿。
+  ['issuer', 'subject', 'workNo', 'name', 'email', 'updated_at'],
+];
+
+/** 画像库版本不可识别：文件已保留，调用方应停写并提示升级程序。 */
+export class ProfileStoreVersionError extends Error {
+  constructor(message, details = {}) {
+    super(message);
+    this.name = 'ProfileStoreVersionError';
+    this.code = 'IAM_PROFILE_STORE_VERSION';
+    this.details = details;
+  }
+}
+
+function tableColumns(db) {
+  return db.prepare('PRAGMA table_info(iam_profile)').all().map((row) => row.name);
+}
+
+function sameLayout(actual, expected) {
+  return actual.length === expected.length && expected.every((name) => actual.includes(name));
+}
 
 /** 只接受非空字符串；身份键长度受限，避免把异常输入写进索引。 */
 function identityPart(value, label) {
@@ -85,45 +129,66 @@ async function withDatabase(path, write) {
 }
 
 function ensureSchema(db) {
+  const { user_version: version } = db.prepare('PRAGMA user_version').get();
+  const exists = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'iam_profile'`).get();
+  if (!exists) {
+    createCurrentLayout(db);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    return;
+  }
+  if (version > SCHEMA_VERSION) {
+    // 较新版本写出的库：停止读写，保留文件，由调用方决定如何处理。
+    throw new ProfileStoreVersionError('profile store was written by a newer version', { version, supported: SCHEMA_VERSION });
+  }
+  if (version === SCHEMA_VERSION) {
+    // 带当前版本戳但列布局不符：同样按未知格式处理，不得改写。
+    const actual = tableColumns(db);
+    if (!sameLayout(actual, CURRENT_LAYOUT)) {
+      throw new ProfileStoreVersionError('profile store layout does not match its version stamp', { version, actual });
+    }
+    return;
+  }
+  // 无版本戳的旧库：只迁移明确登记过的旧布局。
+  const actual = tableColumns(db);
+  if (!KNOWN_PAST_LAYOUTS.some((layout) => sameLayout(actual, layout))) {
+    throw new ProfileStoreVersionError('unknown profile store layout', { version: 0, actual });
+  }
+  migrateLegacy(db, actual);
+  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+}
+
+function createCurrentLayout(db) {
   const columns = PROFILE_COLUMNS.map((key) => `"${key}" TEXT`).join(', ');
-  db.exec(`CREATE TABLE IF NOT EXISTS iam_profile (
+  db.exec(`CREATE TABLE iam_profile (
     issuer TEXT NOT NULL,
     subject TEXT NOT NULL,
     ${columns},
+    claims_json TEXT,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (issuer, subject)
   )`);
-  migrateSchema(db);
 }
 
 /**
- * 字段白名单变更后的表迁移。
- *
- * CREATE TABLE IF NOT EXISTS 对已存在的表是空操作：旧库少了 departmentPath 列，
- * 后续 INSERT 会直接报 no such column；旧库多出的 position 列则会把已作废的
- * 岗位值留在库里（PII 残留）。这里按 PRAGMA table_info 比对实际列，不一致就
- * 在同一个事务里重建表，只搬还在白名单内的列。
- *
- * 画像是 UserInfo 的本地缓存，删掉的列不再属于契约，不做保留。
+ * 已登记旧格式到当前布局的迁移：同事务内重建表，只搬两侧都有的列。
+ * 画像是 UserInfo 的本地缓存，删掉的列不再属于契约，不做保留；旧库没有
+ * claims_json，迁过来的行 claims 为空，恢复路径会按「无法核验」处理。
  */
-function migrateSchema(db) {
-  const actual = db.prepare('PRAGMA table_info(iam_profile)').all().map((row) => row.name);
-  const expected = ['issuer', 'subject', ...PROFILE_COLUMNS, 'updated_at'];
-  if (actual.length === expected.length && expected.every((name) => actual.includes(name))) return;
-
+function migrateLegacy(db, actual) {
   const columns = PROFILE_COLUMNS.map((key) => `"${key}" TEXT`).join(', ');
   const carried = PROFILE_COLUMNS.filter((key) => actual.includes(key)).map((key) => `"${key}"`);
   db.exec(`CREATE TABLE iam_profile_migrated (
     issuer TEXT NOT NULL,
     subject TEXT NOT NULL,
     ${columns},
+    claims_json TEXT,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (issuer, subject)
   )`);
   if (carried.length > 0) {
     const list = carried.join(', ');
-    db.exec(`INSERT INTO iam_profile_migrated (issuer, subject, ${list}, updated_at)
-      SELECT issuer, subject, ${list}, updated_at FROM iam_profile`);
+    db.exec(`INSERT INTO iam_profile_migrated (issuer, subject, ${list}, claims_json, updated_at)
+      SELECT issuer, subject, ${list}, NULL, updated_at FROM iam_profile`);
   }
   db.exec('DROP TABLE iam_profile');
   db.exec('ALTER TABLE iam_profile_migrated RENAME TO iam_profile');
@@ -144,6 +209,29 @@ function profileValues(profile) {
   return values;
 }
 
+/** claim 映射序列化：只留键名为已知画像键的字符串值，供恢复时逐键核对。 */
+function claimsJson(claims) {
+  if (claims === undefined || claims === null) return null;
+  if (typeof claims !== 'object' || Array.isArray(claims)) {
+    throw new TypeError('claims must be a plain record when provided');
+  }
+  const known = {};
+  for (const key of PROFILE_COLUMNS) {
+    const value = claims[key];
+    if (value !== undefined) known[key] = value;
+  }
+  return JSON.stringify(known);
+}
+
+function parseClaimsJson(raw) {
+  if (typeof raw !== 'string' || raw.length === 0) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    return parsed;
+  } catch { return undefined; }
+}
+
 export function createProfileStore({
   home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'),
   path = join(resolve(home), DB_FILE_NAME),
@@ -151,34 +239,39 @@ export function createProfileStore({
   return {
     path,
 
-    /** 登录成功或重新登录时写入/更新；同一身份覆盖旧值。 */
-    async save({ issuer, subject, profile, now = Date.now() }) {
+    /** 登录成功或重新登录时写入/更新；同一身份覆盖旧值。claims 是采集时用的键→claim 映射。 */
+    async save({ issuer, subject, profile, claims, now = Date.now() }) {
       const row = identityPart(issuer, 'issuer');
       const who = identityPart(subject, 'subject');
       if (profile === null || typeof profile !== 'object' || Array.isArray(profile)) {
         throw new TypeError('profile must be a plain record');
       }
       const values = profileValues(profile);
+      const storedClaims = claimsJson(claims);
       if (Object.values(values).every((value) => value === null)) return false;
       const placeholders = PROFILE_COLUMNS.map(() => '?').join(', ');
       const assignments = PROFILE_COLUMNS.map((key) => `"${key}" = excluded."${key}"`).join(', ');
       await withDatabase(path, (db) => {
         ensureSchema(db);
-        db.prepare(`INSERT INTO iam_profile (issuer, subject, ${PROFILE_COLUMNS.map((k) => `"${k}"`).join(', ')}, updated_at)
-          VALUES (?, ?, ${placeholders}, ?)
-          ON CONFLICT (issuer, subject) DO UPDATE SET ${assignments}, updated_at = excluded.updated_at`)
-          .run(row, who, ...PROFILE_COLUMNS.map((key) => values[key]), now);
+        db.prepare(`INSERT INTO iam_profile (issuer, subject, ${PROFILE_COLUMNS.map((k) => `"${k}"`).join(', ')}, claims_json, updated_at)
+          VALUES (?, ?, ${placeholders}, ?, ?)
+          ON CONFLICT (issuer, subject) DO UPDATE SET ${assignments}, claims_json = excluded.claims_json, updated_at = excluded.updated_at`)
+          .run(row, who, ...PROFILE_COLUMNS.map((key) => values[key]), storedClaims, now);
       });
       return true;
     },
 
-    /** 重启恢复会话时先读缓存立即展示；查不到返回 undefined，不伪造空画像。 */
+    /**
+     * 重启恢复会话时先读缓存立即展示；查不到返回 undefined，不伪造空画像。
+     * claims 是落盘时登记的键→claim 映射，供恢复按当前映射逐键核对；旧格式
+     * 迁移来的行 claims 为 undefined，由调用方按无法核验处理。
+     */
     async load({ issuer, subject }) {
       const row = identityPart(issuer, 'issuer');
       const who = identityPart(subject, 'subject');
       return withDatabase(path, (db) => {
         ensureSchema(db);
-        const record = db.prepare(`SELECT ${PROFILE_COLUMNS.map((k) => `"${k}"`).join(', ')}, updated_at
+        const record = db.prepare(`SELECT ${PROFILE_COLUMNS.map((k) => `"${k}"`).join(', ')}, claims_json, updated_at
           FROM iam_profile WHERE issuer = ? AND subject = ?`).get(row, who);
         if (!record) return undefined;
         const profile = {};
@@ -187,7 +280,11 @@ export function createProfileStore({
           if (typeof value === 'string' && value.length > 0) profile[key] = value;
         }
         if (Object.keys(profile).length === 0) return undefined;
-        return Object.freeze({ profile: Object.freeze(profile), updatedAt: record.updated_at });
+        return Object.freeze({
+          profile: Object.freeze(profile),
+          claims: parseClaimsJson(record.claims_json),
+          updatedAt: record.updated_at,
+        });
       });
     },
 
@@ -206,3 +303,4 @@ export function createProfileStore({
 
 export const PROFILE_STORE_FILE_NAME = DB_FILE_NAME;
 export const PROFILE_STORE_COLUMNS = PROFILE_COLUMNS;
+export const PROFILE_STORE_SCHEMA_VERSION = SCHEMA_VERSION;

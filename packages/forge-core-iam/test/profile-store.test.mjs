@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { PROFILE_FIELD_KEYS, normalizeProfileFields, projectUserInfo } from '../src/userinfo.mjs';
 import { PROFILE_FIELD_KEYS as CONFIG_PROFILE_FIELD_KEYS } from '../src/config.mjs';
-import { createProfileStore, PROFILE_STORE_COLUMNS, PROFILE_STORE_FILE_NAME } from '../src/profile-store.mjs';
+import { createProfileStore, ProfileStoreVersionError, PROFILE_STORE_COLUMNS, PROFILE_STORE_FILE_NAME } from '../src/profile-store.mjs';
 import { sameSessionIdentity } from '../src/session-identity.mjs';
 import { projectView } from '../src/iam-view-observer.mjs';
 
@@ -298,4 +298,123 @@ test('projectView: 画像带原型链即视为篡改，整条拒绝而不是只�
   const bare = Object.create(null);
   bare.name = '张三';
   assert.deepEqual(projectView(view({ identity: bare })).identity, { name: '张三' });
+});
+
+// ---------------------------------------------------------------------------
+// schema 版本保护（评审 P2）：未知或较新版本保留文件、返回可处理错误
+// ---------------------------------------------------------------------------
+
+const rawDb = async (path, setup) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path);
+  setup(db);
+  db.close();
+};
+
+const fileBytes = async (path) => {
+  const { readFile } = await import('node:fs/promises');
+  return readFile(path);
+};
+
+test('profileStore: 新建库带版本戳，且版本真源是 user_version', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const profileStore = store(t);
+  await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile, now: 5 });
+  const db = new DatabaseSync(profileStore.path);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
+  db.close();
+});
+
+test('profileStore: claims 与画像一起登记并可读回', async (t) => {
+  const profileStore = store(t);
+  await profileStore.save({
+    issuer: ISSUER, subject: SUBJECT, profile: fullProfile,
+    claims: { workNo: 'employeeNumber', name: 'displayName' }, now: 5,
+  });
+  const stored = await profileStore.load({ issuer: ISSUER, subject: SUBJECT });
+  assert.deepEqual(stored.claims, { workNo: 'employeeNumber', name: 'displayName' });
+  // 未登记 claims 的写入落库为空，读回 undefined，由恢复路径按无法核验处理。
+  await profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile, now: 6 });
+  const unnamed = await profileStore.load({ issuer: ISSUER, subject: SUBJECT });
+  assert.equal(unnamed.claims, undefined);
+});
+
+test('profileStore: 较新版本的画像库保留原样并抛可识别错误', async (t) => {
+  const profileStore = store(t);
+  // 造一个「未来版本」的库：当前布局 + 更高的版本戳 + 新列里有值。
+  await rawDb(profileStore.path, (db) => {
+    db.exec(`CREATE TABLE iam_profile (
+      issuer TEXT NOT NULL, subject TEXT NOT NULL,
+      "workNo" TEXT, "name" TEXT, "email" TEXT, "oaAccount" TEXT,
+      "department" TEXT, "departmentPath" TEXT, claims_json TEXT,
+      "future_field" TEXT,
+      updated_at INTEGER NOT NULL, PRIMARY KEY (issuer, subject)
+    )`);
+    db.prepare(`INSERT INTO iam_profile (issuer, subject, "workNo", claims_json, "future_field", updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(ISSUER, SUBJECT, 'A0001', '{}', '新版字段值', 7);
+    db.exec('PRAGMA user_version = 2');
+  });
+  const bytes = await fileBytes(profileStore.path);
+
+  for (const call of [
+    () => profileStore.load({ issuer: ISSUER, subject: SUBJECT }),
+    () => profileStore.save({ issuer: ISSUER, subject: SUBJECT, profile: fullProfile, now: 8 }),
+    () => profileStore.clear({ issuer: ISSUER, subject: SUBJECT }),
+  ]) {
+    await assert.rejects(call, (cause) => cause instanceof ProfileStoreVersionError
+      && cause.code === 'IAM_PROFILE_STORE_VERSION');
+  }
+  // 文件原样保留：字节未变，新版列的值仍在。
+  assert.deepEqual(await fileBytes(profileStore.path), bytes);
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(profileStore.path);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(db.prepare('SELECT "future_field" FROM iam_profile').get().future_field, '新版字段值');
+  db.close();
+});
+
+test('profileStore: 无版本戳的未知布局同样拒绝，不改文件', async (t) => {
+  const profileStore = store(t);
+  await rawDb(profileStore.path, (db) => {
+    // 列集合不在登记过的旧格式里：可能是别的工具写的，也可能是未登记的新版。
+    db.exec(`CREATE TABLE iam_profile (
+      issuer TEXT NOT NULL, subject TEXT NOT NULL,
+      "workNo" TEXT, "name" TEXT, "email" TEXT,
+      "given_name" TEXT, "display_name" TEXT,
+      updated_at INTEGER NOT NULL, PRIMARY KEY (issuer, subject)
+    )`);
+    db.prepare(`INSERT INTO iam_profile (issuer, subject, "workNo", "display_name", updated_at)
+      VALUES (?, ?, ?, ?, ?)`).run(ISSUER, SUBJECT, 'A0001', '张三', 7);
+  });
+  const bytes = await fileBytes(profileStore.path);
+  await assert.rejects(
+    () => profileStore.load({ issuer: ISSUER, subject: SUBJECT }),
+    (cause) => cause instanceof ProfileStoreVersionError && cause.code === 'IAM_PROFILE_STORE_VERSION',
+  );
+  assert.deepEqual(await fileBytes(profileStore.path), bytes);
+});
+
+test('profileStore: 评审基线的无版本六键库迁移后值保留、claims 为空', async (t) => {
+  // 这是在评审基线（9418beb）上跑过的员工机器会有的库：六键、无 claims_json、
+  // 无版本戳。属于明确登记的旧格式，迁移后旧值继续可用。
+  const profileStore = store(t);
+  await rawDb(profileStore.path, (db) => {
+    db.exec(`CREATE TABLE iam_profile (
+      issuer TEXT NOT NULL, subject TEXT NOT NULL,
+      "workNo" TEXT, "name" TEXT, "email" TEXT, "oaAccount" TEXT,
+      "department" TEXT, "departmentPath" TEXT,
+      updated_at INTEGER NOT NULL, PRIMARY KEY (issuer, subject)
+    )`);
+    db.prepare(`INSERT INTO iam_profile (issuer, subject, "workNo", "name", "email", "oaAccount", "department", "departmentPath", updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(ISSUER, SUBJECT, 'A0001', '张三', EMAIL, 'zhangsan', '审计部', '示例集团/二级机构/审计部', 7);
+  });
+  const stored = await profileStore.load({ issuer: ISSUER, subject: SUBJECT });
+  assert.deepEqual(stored.profile, fullProfile);
+  assert.equal(stored.updatedAt, 7);
+  assert.equal(stored.claims, undefined, '旧库没有 claim 登记，恢复路径应按无法核验处理');
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(profileStore.path);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1, '迁移完成后补上版本戳');
+  db.close();
 });

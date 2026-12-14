@@ -1069,7 +1069,7 @@ test('profile fields map claim names into the iam config', () => {
 });
 
 test('profile fields refuse unknown keys, missing pairs and non-token claims', () => {
-  for (const value of ['dept=department', 'workNo', 'workNo=work no', 'name=pinyin=extra', '=work_no']) {
+  for (const value of ['title=title', 'workNo', 'workNo=work no', 'name=pinyin=extra', '=work_no']) {
     const entries = parseEnvConfig([...ENV, `plugin.iam.profileFields=${value}`].join('\n'));
     expectCode(() => buildConfig(entries), 'CONFIG_INVALID');
   }
@@ -1090,6 +1090,27 @@ test('the shipped profile mapping passes the plugin schema', () => {
   const result = validateConfig({ ...iam });
   assert.equal('issues' in result, false, JSON.stringify(result.issues ?? []));
   assert.deepEqual(result.value.profileFields, { name: 'pinyin', workNo: 'work_no', email: 'mail' });
+});
+
+test('the six-key profile mapping (#877) passes the maker and the plugin schema', () => {
+  // 评审 P1：制包入口必须接受与本 PR 字段口径一致的全部六键，否则员工包
+  // 无法按 issue #877 生成配置。claim 名沿用 2026-12 企业 IAM 实测口径。
+  const entries = parseEnvConfig([...ENV,
+    // 单行逗号分隔：键=claim 对。claim 名沿用 2026-12 企业 IAM 实测口径。
+    'plugin.iam.profileFields=workNo=employeeNumber,name=displayName,email=email,'
+      + 'oaAccount=giveName,department=orgName,departmentPath=orgPath',
+  ].join('\n'));
+  const { iam } = buildConfig(entries);
+  assert.deepEqual(iam.profileFields, {
+    workNo: 'employeeNumber', name: 'displayName', email: 'email',
+    oaAccount: 'giveName', department: 'orgName', departmentPath: 'orgPath',
+  });
+  const result = validateConfig({ ...iam });
+  assert.equal('issues' in result, false, JSON.stringify(result.issues ?? []));
+  assert.deepEqual(result.value.profileFields, {
+    workNo: 'employeeNumber', name: 'displayName', email: 'email',
+    oaAccount: 'giveName', department: 'orgName', departmentPath: 'orgPath',
+  });
 });
 
 test('private metadata distinguishes Nacos and IAM client secrets in every combination', t => {

@@ -409,16 +409,27 @@ export function createSignIn(env) {
       if (!isCurrent()) throw interrupted();
       grants.rememberAuthentication(authentication, grant);
       if (current.metadata.userInfoEndpoint) await grants.loadIdentityProfile(grant);
-      // 画像落盘（issue #877）：写失败不阻断登录，界面仍读内存投影。
-      await persistIdentityProfile?.(grant);
       if (!isCurrent()) throw interrupted();
       clearAttempt(responseDone);
       ctx.publish('SIGN_IN_SUCCESS');
       adoptConsumption(consumption, grant);
       if (!current.metadata.userInfoEndpoint && config.discoveryUrl) {
         // Discovery of optional profile data does not consume the login deadline.
-        void grants.loadIdentityProfile(grant).then(() => persistIdentityProfile?.(grant));
+        // 画像就绪且会话仍有效时补发一次视图更新（评审 P2）：UserInfo 由
+        // Discovery 补齐时首个 ready 帧还没有画像，已经连接的订阅停在旧帧；
+        // 采集落盘成功后 notify 一次，订阅即可换到带身份的新帧。
+        void grants.loadIdentityProfile(grant)
+          .then(() => persistIdentityProfile?.(grant))
+          .then(() => {
+            if (!ctx.disposed && ctx.lastGrant === grant && ctx.state === 'ready'
+              && grants.identityProfile?.profile) ctx.notify();
+          })
+          .catch(() => { /* the next background sync carries the profile instead */ });
       }
+      // 画像落盘安排在成功发布之后（评审 P2）：SQLite 锁等待不得消耗登录
+      // 尝试的剩余时间。persistIdentityProfile 在写入时刻自行校验会话仍有效，
+      // 会话已被替换或登出时不写盘、不更新缓存。
+      void persistIdentityProfile?.(grant);
       return ctx.view();
     } catch (cause) {
       const guardPreventedWrite = guardRejection && cause === guardRejection;

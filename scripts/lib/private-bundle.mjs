@@ -88,7 +88,10 @@ const FILE_KEYS = new Set(FILE_RELEASE_KEYS);
 // A key of the file this maker writes nowhere belongs to another build step: it writes
 // IAM, Gitee and Nacos, the client secret included.
 const MAKER_KEYS = new Set([...Object.keys(IAM_ENTRIES), ...Object.keys(GITEE_ENTRIES), ...Object.keys(NACOS_KEYS)]);
-const PROFILE_FIELD_KEYS = new Set(['workNo', 'name', 'email']);
+// Mirrors userinfo.PROFILE_FIELD_KEYS in the plugin config (#877). The maker
+// ships standalone, so it carries its own copy: keep the two lists in sync when
+// a key is added, or the maker refuses a mapping the plugin would accept.
+const PROFILE_FIELD_KEYS = new Set(['workNo', 'name', 'email', 'oaAccount', 'department', 'departmentPath']);
 const validatedConfigs = new WeakSet();
 // Mirror the plugin's callbackAddress enum. `auto` tries 127.0.0.1 first and
 // only falls back to ::1 when that family is missing; a pinned literal is used
@@ -279,7 +282,7 @@ export function buildConfig(source) {
         const key = pair.slice(0, at);
         const claim = pair.slice(at + 1);
         if (!PROFILE_FIELD_KEYS.has(key)) {
-          problems.push(`${path} key ${key} must be workNo, name or email`);
+          problems.push(`${path} key ${key} must be one of ${[...PROFILE_FIELD_KEYS].join(', ')}`);
           break;
         }
         if (Object.hasOwn(mapping, key)) {
