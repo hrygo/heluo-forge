@@ -22,10 +22,10 @@
  *     and `<resources>/pnpm` are the same bytes unpacked the same way;
  *   - the layout helpers are the ones in the staged dsh closure, so the payload
  *     is laid out the way the locked dsh reads it;
- *   - on Windows, what the interpreter carries but nothing in the payload runs
- *     is left out (the Tcl/Tk toolkit with tkinter, IDLE and the turtle demo,
- *     lib2to3, the headers and import libraries, and the extension modules of
- *     CPython's own test suite); a listed directory or file the archive does
+ *   - what the interpreter carries that nothing in the payload runs is left out
+ *     (the Tcl/Tk toolkit with tkinter, IDLE and the turtle demo, lib2to3, the
+ *     headers, and on Windows also the import libraries and the extension modules
+ *     of CPython's own test suite); a listed directory or file the archive does
  *     not carry stops the staging;
  *   - licence and notice documents are not staged, wherever in the payload
  *     they lie, and the wheels' RECORDs say so;
@@ -61,6 +61,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -107,13 +108,11 @@ const HELPER_EXPORTS = ['copyPrimaryRuntime', 'parsePrimaryRuntime', 'primaryRun
 const PRUNED_DISTRIBUTIONS = ['numpy', 'pandas'];
 
 /**
- * What the Windows interpreter carries that nothing in the payload runs, left
- * out of the staged Python: the Tcl/Tk toolkit and the modules that only serve
- * it (tkinter, IDLE, the turtle demo), the converter of Python 2 sources, and
- * what compiling a C extension needs (headers and import libraries), which
- * takes a compiler the payload does not carry. Over a thousand of them are
- * Tcl/Tk data files: an installer writes each one. The other platforms are
- * staged as upstream lays them out.
+ * What the interpreter carries that nothing in the payload runs, left out of
+ * the staged Python: the Tcl/Tk toolkit and the modules that only serve it
+ * (tkinter, IDLE, the turtle demo), the converter of Python 2 sources, and what
+ * compiling a C extension needs (headers and import libraries), which takes a
+ * compiler the payload does not carry.
  */
 const PYTHON_PRUNED_WINDOWS_DIRS = Object.freeze(['tcl', 'include', 'libs', 'Lib/idlelib', 'Lib/lib2to3', 'Lib/turtledemo', 'Lib/tkinter']);
 
@@ -139,7 +138,46 @@ const PYTHON_PRUNED_WINDOWS_FILES = Object.freeze([
 ]);
 
 /**
- * Extensions under Windows `site-packages` that nothing in the payload reads at
+ * What the POSIX (`darwin` and `linux`) standalone CPython archives carry that
+ * nothing in the payload runs: C headers, the Tcl/Tk 9.0 toolkit and its
+ * extensions (`itcl`, `thread`), and the stdlib packages serving GUI/Python 2
+ * migration (`idlelib`, `lib2to3`, `turtledemo`, `tkinter`). `share/terminfo`
+ * and `lib/python3.12/config-3.12-*` stay untouched.
+ */
+const PYTHON_PRUNED_POSIX_DIRS = Object.freeze([
+  'include',
+  'lib/tcl9',
+  'lib/tcl9.0',
+  'lib/tk9.0',
+  'lib/itcl4.3.8',
+  'lib/thread3.0.6',
+  'lib/python3.12/idlelib',
+  'lib/python3.12/lib2to3',
+  'lib/python3.12/turtledemo',
+  'lib/python3.12/tkinter',
+]);
+
+const PYTHON_PRUNED_DARWIN_FILES = Object.freeze([
+  'lib/libtcl9.0.dylib',
+  'lib/libtcl9tk9.0.dylib',
+  'lib/python3.12/lib-dynload/_tkinter.cpython-312-darwin.so',
+]);
+
+const PYTHON_PRUNED_LINUX_FILES = Object.freeze({
+  x64: Object.freeze([
+    'lib/libtcl9.0.so',
+    'lib/libtcl9tk9.0.so',
+    'lib/python3.12/lib-dynload/_tkinter.cpython-312-x86_64-linux-gnu.so',
+  ]),
+  arm64: Object.freeze([
+    'lib/libtcl9.0.so',
+    'lib/libtcl9tk9.0.so',
+    'lib/python3.12/lib-dynload/_tkinter.cpython-312-aarch64-linux-gnu.so',
+  ]),
+});
+
+/**
+ * Extensions under `site-packages` that nothing in the payload reads at
  * runtime: C/C++ headers, PEP 561 type stubs, Windows import libraries, and
  * Cython declarations/sources.
  */
@@ -523,30 +561,41 @@ function isRegularFile(path) {
   return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
 }
 
+function pythonPrunedEntries(platform, arch) {
+  if (platform === 'win32') return { dirs: PYTHON_PRUNED_WINDOWS_DIRS, files: PYTHON_PRUNED_WINDOWS_FILES };
+  if (platform === 'darwin') return { dirs: PYTHON_PRUNED_POSIX_DIRS, files: PYTHON_PRUNED_DARWIN_FILES };
+  if (platform === 'linux' && PYTHON_PRUNED_LINUX_FILES[arch] !== undefined) {
+    return { dirs: PYTHON_PRUNED_POSIX_DIRS, files: PYTHON_PRUNED_LINUX_FILES[arch] };
+  }
+  return null;
+}
+
 /**
- * Leave what the Windows interpreter carries but nothing in the payload runs
- * out of the staged Python (`PYTHON_PRUNED_WINDOWS_DIRS` and
- * `PYTHON_PRUNED_WINDOWS_FILES`). Every listed path is checked to be what its
- * list says before any is removed: one that is missing, or is something else,
- * means the lists describe another archive, and staging stops instead of
- * shipping a payload nobody described. A link is neither: removing it would
- * leave the tree it points to, which the record would count as removed.
+ * Leave what the interpreter carries but nothing in the payload runs out of the
+ * staged Python (`PYTHON_PRUNED_*_DIRS` and `PYTHON_PRUNED_*_FILES`). Every
+ * listed path is checked to be what its list says before any is removed: one
+ * that is missing, or is something else, means the lists describe another
+ * archive, and staging stops instead of shipping a payload nobody described. A
+ * link is neither: removing it would leave the tree it points to, which the
+ * record would count as removed.
  *
  * @param {string} python the staged interpreter's directory, `dependencies/python`
- * @param {string} platform the payload's platform, `process.platform` of the target
+ * @param {string} [platform] the payload's platform, `process.platform` of the target
+ * @param {string} [arch] the payload's architecture, `process.arch` of the target
  * @returns {Array<{path: string, files: number, bytes: number}>} what was removed, in the lists' order
- * @throws {RuntimeStageError} `ARCHIVE_LAYOUT_INVALID` when the platform is Windows and a listed path is not what its list says
+ * @throws {RuntimeStageError} `ARCHIVE_LAYOUT_INVALID` when a listed path is not what its list says
  */
-export function prunePythonRuntime(python, platform = process.platform) {
-  if (platform !== 'win32') return [];
+export function prunePythonRuntime(python, platform = process.platform, arch = process.arch) {
+  const plan = pythonPrunedEntries(platform, arch);
+  if (plan === null) return [];
   const at = (path) => join(python, ...path.split('/'));
   const listed = [
-    ...PYTHON_PRUNED_WINDOWS_DIRS.map((path) => ({ path, kind: 'directory' })),
-    ...PYTHON_PRUNED_WINDOWS_FILES.map((path) => ({ path, kind: 'file' })),
+    ...plan.dirs.map((path) => ({ path, kind: 'directory' })),
+    ...plan.files.map((path) => ({ path, kind: 'file' })),
   ];
   const unfit = listed.find(({ path, kind }) => (kind === 'directory' ? isDirectory(at(path)) : isRegularFile(at(path))) === false);
   if (unfit !== undefined) {
-    fail('ARCHIVE_LAYOUT_INVALID', `the python archive carries no python/${unfit.path} ${unfit.kind}: the list of what is left out of the Windows payload describes another archive`);
+    fail('ARCHIVE_LAYOUT_INVALID', `the python archive carries no python/${unfit.path} ${unfit.kind}: the list of what is left out of the ${platform} payload describes another archive`);
   }
   return listed.map(({ path, kind }) => {
     const target = at(path);
@@ -562,16 +611,16 @@ function fileExtension(name) {
 }
 
 /**
- * Remove Windows `site-packages` development-only files (headers, type stubs,
- * import libraries, and Cython declarations/sources) and keep `*.dist-info/RECORD`
- * consistent with what remains.
+ * Remove `site-packages` development-only files (headers, type stubs, import
+ * libraries, and Cython declarations/sources) across all platforms and keep
+ * `*.dist-info/RECORD` consistent with what remains.
  *
  * @param {string} sitePackages path to `site-packages`
- * @param {string} [platform] target platform
+ * @param {string} [_platform] target platform (kept for call-site compatibility)
  * @returns {{files: number, bytes: number}}
  */
-export function pruneSitePackagesDevFiles(sitePackages, platform = process.platform) {
-  if (platform !== 'win32' || !isDirectory(sitePackages)) return { files: 0, bytes: 0 };
+export function pruneSitePackagesDevFiles(sitePackages, _platform = process.platform) {
+  if (!isDirectory(sitePackages)) return { files: 0, bytes: 0 };
   const removedPaths = new Set();
   let files = 0;
   let bytes = 0;
@@ -711,13 +760,30 @@ export function packStdlibArchive({ python, stdlib, interpreter, scratch, run = 
   if (location === '' || !isAbsolute(location)) {
     fail('STDLIB_ARCHIVE_LOCATION_UNKNOWN', `the interpreter names no standard library archive on sys.path: it said ${JSON.stringify(location)}`);
   }
-  const archive = resolve(location);
-  const home = resolve(python);
+  const rawArchive = resolve(location);
+  const canonical = (target) => {
+    try {
+      return realpathSync(target);
+    } catch {
+      const parent = dirname(target);
+      if (parent !== target && existsSync(parent)) {
+        try {
+          return join(realpathSync(parent), basename(target));
+        } catch {
+          return resolve(target);
+        }
+      }
+      return resolve(target);
+    }
+  };
+  const canonicalHome = canonical(python);
+  const canonicalArchive = canonical(rawArchive);
   // Windows names a path with either case of its drive letter and of its letters: what is compared is one case.
   const folded = (path) => (process.platform === 'win32' ? path.toLowerCase() : path);
-  if (!folded(archive).startsWith(`${folded(home)}${sep}`)) {
-    fail('STDLIB_ARCHIVE_LOCATION_UNKNOWN', `the interpreter looks for its standard library archive outside the payload's Python: ${archive}`);
+  if (!folded(canonicalArchive).startsWith(`${folded(canonicalHome)}${sep}`)) {
+    fail('STDLIB_ARCHIVE_LOCATION_UNKNOWN', `the interpreter looks for its standard library archive outside the payload's Python: ${rawArchive}`);
   }
+  const archive = join(resolve(python), relative(canonicalHome, canonicalArchive));
   if (existsSync(archive)) fail('STDLIB_ARCHIVE_LOCATION_UNKNOWN', `the payload already carries a standard library archive: ${archive}`);
   let packed;
   try {
@@ -950,7 +1016,7 @@ export async function stagePrimaryRuntime({
     const dependencies = join(payload, 'dependencies');
     stageNode(archives.find((archive) => archive.kind === 'node'), dependencies, platform);
     stagePython(archives.find((archive) => archive.kind === 'python'), dependencies);
-    const prunedPython = prunePythonRuntime(join(dependencies, 'python'), platform);
+    const prunedPython = prunePythonRuntime(join(dependencies, 'python'), platform, arch);
     const bundled = stagePnpm(pnpm.bytes, dependencies, platform, arch, pnpm.version);
 
     const digest = payloadDigest({ target, lock, pnpmVersion: bundled.version, archives });
