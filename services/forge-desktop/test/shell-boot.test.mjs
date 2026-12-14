@@ -412,15 +412,25 @@ test('quit waits for an in-flight profile check started before the runtime exist
 
   // A hung verifier does not block quit indefinitely.
   const hungUpdate = Promise.withResolvers();
+  let hungSignal = null;
   const hung = world(t, {
     assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
     failureStopWaitMs: 30,
     updater: idleUpdater(() => hungUpdate.promise),
-    verifyWorkspace: () => new Promise(() => {}),
+    verifyWorkspace: (given) => {
+      hungSignal = given;
+      return new Promise(() => {});
+    },
   });
-  await tick();
+  // The check is under way before the app is asked to leave, so it is the bound that lets quit go on.
+  await settled(() => hungSignal !== null);
+  assert.equal(hungSignal.aborted, false);
   hung.handlers['before-quit'][0]({ preventDefault() {} });
-  await new Promise((resolveWait) => setTimeout(resolveWait, 60));
+  await settled(() => hungSignal.aborted);
+  assert.equal(hungSignal.aborted, true, 'the stop reached the hung profile check');
+  // Quit is waited for like every other outcome, never timed against the bound with a fixed sleep:
+  // a loaded machine can start that bound later than the sleep ends.
+  await settled(() => hung.log.includes('quit'));
   assert.equal(hung.log.includes('quit'), true, 'quit proceeds after the bounded wait');
   hungUpdate.resolve({ status: 'idle', available: null });
   assert.deepEqual(await hung.shell.outcome, { started: false, code: 'STOPPED' });
