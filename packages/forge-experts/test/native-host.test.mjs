@@ -6,7 +6,7 @@ import { createSelectionService } from '../src/selection.mjs';
 import { createExpertToolBridge } from '../src/tool.mjs';
 import { ExpertsError } from '../src/errors.mjs';
 
-function makeHarness({ send, prepareTurn } = {}) {
+function makeHarness({ send, prepareTurn, storageDomain } = {}) {
   let scope = { instanceId: 'inst-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-a', scopeEpoch: 1 };
   let signedIn = true;
   const agents = new Map();
@@ -18,6 +18,7 @@ function makeHarness({ send, prepareTurn } = {}) {
   const ctx = {
     get(name) {
       return {
+        storageDomain,
         agents,
         iam: { getSession: async () => ({ status: 'ready', signedIn, principal: { issuer: scope.issuer, subject: scope.subject } }) },
         tools: {
@@ -128,10 +129,32 @@ test('new root ownership is verified at creation; reads never adopt resumed or p
   const agent = await harness.createAgent();
   assert.deepEqual(await harness.adapter.resolveSessionScope(agent.id, harness.getScope()), { delegationScope: 'org:org-1' });
   const resumed = await harness.createAgent('resumed', { source: 'resume' });
+  assert.deepEqual(await harness.adapter.resolveMentionScope(resumed.id, harness.getScope()),
+    { delegationScope: 'org:org-1', readOnly: true });
   await assert.rejects(harness.pick(resumed), { code: 'EXPERT_SCOPE_UNVERIFIED' });
   harness.agents.set('preexisting', { id: 'preexisting', session: { id: 'preexisting', header: { id: 'preexisting' } } });
   await assert.rejects(harness.adapter.resolveSessionScope('preexisting', harness.getScope()), { code: 'EXPERT_SCOPE_UNVERIFIED' });
   await assert.rejects(harness.adapter.resolveSessionScope('absent', harness.getScope()), { code: 'EXPERT_SCOPE_UNVERIFIED' });
+});
+
+test('reopening a verified session restores only its original employee and creation time', async () => {
+  const records = new Map();
+  const storageDomain = { open: async ({ tables }) => ({ table: () => ({
+    get: (key) => records.get(key),
+    put: (key, value) => records.set(key, tables.owners.valueSchema.parse(value)),
+  }) }) };
+  const first = makeHarness({ storageDomain });
+  const header = { createdAt: 1234 };
+  await first.createAgent('saved', { header });
+  first.dispose();
+  const second = makeHarness({ storageDomain });
+  const restored = await second.createAgent('saved', { header, source: 'resume' });
+  assert.equal((await second.pick(restored)).sessionId, 'saved');
+  second.changeScope({ subject: 'employee-b' });
+  await assert.rejects(second.adapter.resolveMentionScope('saved', second.getScope()), { code: 'EXPERT_SCOPE_MISMATCH' });
+  await assert.rejects(second.pick(restored), { code: 'EXPERT_SCOPE_MISMATCH' });
+  const reused = await second.createAgent('saved', { header: { createdAt: 5678 }, source: 'resume' });
+  await assert.rejects(second.pick(reused), { code: 'EXPERT_SCOPE_UNVERIFIED' });
 });
 
 test('verified root sessions use organization scope; unknown project contexts never widen to organization', async () => {

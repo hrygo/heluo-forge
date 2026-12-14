@@ -167,7 +167,7 @@ test('native expert pick claims the real DSH submit and binds the exact draft be
   }
 });
 
-function nativeSubmitHarness({ send = async () => {}, prepare = null } = {}) {
+function nativeSubmitHarness({ send = async () => {}, prepare = null, readOnly = false } = {}) {
   const requests = [];
   const eventSources = [];
   const registered = [];
@@ -204,7 +204,7 @@ function nativeSubmitHarness({ send = async () => {}, prepare = null } = {}) {
     fetchImpl: async (url, options = {}) => {
       requests.push({ url: String(url), options });
       if (String(url).includes('/mentions?')) return Response.json({
-        dispatchEnabled: true, scopeEpoch: 3, viewVersion: 7,
+        dispatchEnabled: !readOnly, readOnly, scopeEpoch: 3, viewVersion: 7,
         candidates: [{ expertId: 'ceo', displayName: 'CEO' }],
       });
       if (String(url).endsWith('/selections')) return prepare ? prepare() : Response.json({
@@ -231,7 +231,7 @@ function nativeSubmitHarness({ send = async () => {}, prepare = null } = {}) {
     effect(registerEffect) { const dispose = registerEffect(); if (typeof dispose === 'function') effects.push(dispose); },
   });
   return {
-    ...loaded, requests, eventSources, registered, actx, restored,
+    ...loaded, requests, eventSources, registered, actx, restored, source,
     setSession(value) { sessionId = value; },
     async pick() {
       const [candidate] = await source.candidates({ sessionId: 'session-1' }, { query: '', position: 'leading' });
@@ -253,6 +253,16 @@ function findClientNodes(node, predicate, found = []) {
   for (const child of node.children ?? []) findClientNodes(child, predicate, found);
   return found;
 }
+
+test('unverified legacy sessions show experts without inserting a misleading mention or claiming submit', async () => {
+  const harness = nativeSubmitHarness({ readOnly: true });
+  try {
+    const session = { sessionId: 'session-1' };
+    const [candidate] = await harness.source.candidates(session, { query: '', position: 'leading' });
+    assert.match(candidate.label, /CEO.*新建会话/u);
+    assert.equal(harness.source.onPick({ candidate, session, position: 'leading' }), undefined);
+  } finally { harness.dispose(); }
+});
 
 test('native submit verifies actual scope before preparing and after asynchronous preparation', async () => {
   let finishPrepare;

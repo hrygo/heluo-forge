@@ -237,7 +237,7 @@ export function createExpertsRoutes(ports) {
         const sessionId = url.searchParams.get('sessionId') ?? '';
         const query = url.searchParams.get('query') ?? '';
         const projection = await ports.listMentions({ sessionId, query });
-        sendJson(res, 200, { ...projection, dispatchEnabled: ports.isDispatchEnabled?.() === true });
+        sendJson(res, 200, { ...projection, dispatchEnabled: !projection.readOnly && ports.isDispatchEnabled?.() === true });
         return true;
       }
 
