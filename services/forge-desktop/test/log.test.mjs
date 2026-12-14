@@ -11,15 +11,19 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  DEFAULT_MAX_FILE_BYTES,
+  DEFAULT_MAX_ROTATIONS,
   DEFAULT_RETAIN_DAYS,
   LOG_DIRECTORY_PARTS,
   LOG_LEVELS,
   captureProcessFailures,
   consoleLevel,
   createShellLog,
+  isShellLogFileName,
   localStamp,
   shellLogDirectory,
   shellLogFileName,
+  shellLogRotatedFileName,
   silentShellLog,
 } from '../src/log.mjs';
 
@@ -297,4 +301,142 @@ test('the level of a page\'s console message is read from the event or from the 
   assert.equal(consoleLevel({}, 7), null);
   assert.equal(consoleLevel({}, 'no level'), null);
   assert.deepEqual([...LOG_LEVELS], ['debug', 'info', 'warn', 'error']);
+});
+
+/** The rotation step of one of this log's own names; a day's own file is step 0. */
+const rotationOf = (name) => {
+  const match = /^shell-\d{4}-\d{2}-\d{2}\.(\d{1,3})\.log$/u.exec(name);
+  return match === null ? 0 : Number(match[1]);
+};
+/** This log's own files in `directory`, oldest first: by day, and within a day the oldest copy first. */
+function chronological(directory) {
+  return readdirSync(directory).filter(isShellLogFileName).sort((a, b) => {
+    const byDay = a.slice(6, 16).localeCompare(b.slice(6, 16));
+    return byDay !== 0 ? byDay : rotationOf(b) - rotationOf(a);
+  });
+}
+/** What each line says, without the time it said it, over every file this log owns, oldest first. */
+const saidAcross = (directory) => chronological(directory).flatMap((name) => said(join(directory, name)));
+
+test('a shell that is never restarted still removes the expired days when it crosses midnight', (t) => {
+  const directory = join(temp(t), 'logs');
+  mkdirSync(directory);
+  const put = (name) => writeFileSync(join(directory, name), 'old\n');
+  put('shell-2026-11-20.log');
+  put('shell-2026-11-28.log');
+  put('shell-2026-12-03.log');
+  put('first-run.log');
+  put('shell-notes.txt');
+  let time = at('2026-12-04-23-59-59-999');
+  // Created on the 4th: the retention runs once, and the files of the kept days stay.
+  const log = createShellLog({ directory, now: () => time });
+  assert.deepEqual(readdirSync(directory).sort(), ['first-run.log', 'shell-2026-11-28.log', 'shell-2026-12-03.log', 'shell-notes.txt'].sort());
+  log.info('app.start');
+  // Two days pass while the app stays up; nothing is removed until a new day's file is opened.
+  time = at('2026-12-06-00-00-00-000');
+  assert.deepEqual(readdirSync(directory).sort(), ['first-run.log', 'shell-2026-11-28.log', 'shell-2026-12-03.log', 'shell-2026-12-04.log', 'shell-notes.txt'].sort());
+  log.info('app.quit');
+  assert.deepEqual(readdirSync(directory).sort(), ['first-run.log', 'shell-2026-12-03.log', 'shell-2026-12-04.log', 'shell-2026-12-06.log', 'shell-notes.txt'].sort(),
+    'crossing midnight applies the retention again: what is older than the kept days goes');
+  assert.equal(readFileSync(join(directory, 'first-run.log'), 'utf8'), 'old\n', 'another log\'s file is never touched');
+  assert.equal(readFileSync(join(directory, 'shell-notes.txt'), 'utf8'), 'old\n');
+  assert.deepEqual(said(join(directory, 'shell-2026-12-06.log')), [' INFO  app.quit']);
+
+  // A log that was told not to prune does not prune on a new day either.
+  const kept = join(temp(t), 'logs');
+  mkdirSync(kept);
+  writeFileSync(join(kept, 'shell-2025-01-01.log'), 'old\n');
+  let quiet = at('2026-12-04-23-00-00-000');
+  const silent = createShellLog({ directory: kept, now: () => quiet, prune: false });
+  silent.info('app.start');
+  quiet = at('2026-12-05-01-00-00-000');
+  silent.info('app.quit');
+  assert.deepEqual(readdirSync(kept).sort(), ['shell-2025-01-01.log', 'shell-2026-12-04.log', 'shell-2026-12-05.log']);
+});
+
+test('a day\'s file is rotated once it would pass maxFileBytes, keeping maxRotations copies of it and nothing else', (t) => {
+  const directory = join(temp(t), 'logs');
+  const time = at('2026-12-04-10-00-00-000');
+  assert.equal(DEFAULT_MAX_FILE_BYTES, 10 * 1024 * 1024);
+  assert.equal(DEFAULT_MAX_ROTATIONS, 3);
+  const log = createShellLog({ directory, now: () => time, maxFileBytes: 200, maxRotations: 2 });
+  const written = [];
+  for (let index = 0; index < 12; index += 1) {
+    log.info('event', { index });
+    written.push(` INFO  event index=${index}`);
+  }
+  // No file of this log grew past the limit, and only the copies asked for exist.
+  assert.deepEqual(chronological(directory), ['shell-2026-12-04.2.log', 'shell-2026-12-04.1.log', 'shell-2026-12-04.log']);
+  for (const name of readdirSync(directory)) {
+    assert.ok(statSync(join(directory, name)).size <= 200, `${name} stays within the limit`);
+  }
+  // What is kept is the newest end of what was written, in order, with the newest line in the day's own file.
+  const kept = saidAcross(directory);
+  assert.ok(kept.length > 0 && kept.length < written.length, 'the oldest lines were dropped');
+  assert.deepEqual(kept, written.slice(-kept.length));
+  assert.deepEqual(said(join(directory, 'shell-2026-12-04.log')).at(-1), written.at(-1));
+  assert.ok(kept.join('\n').includes('index=11'), 'the last line written is kept');
+
+  // A rotation touches only this log's own copies: a stranger's file beside them is left alone.
+  const guarded = join(temp(t), 'logs');
+  mkdirSync(guarded);
+  writeFileSync(join(guarded, 'shell-2026-12-04.1.log.bak'), 'not ours\n');
+  writeFileSync(join(guarded, 'first-run.log'), 'another log\n');
+  const careful = createShellLog({ directory: guarded, now: () => time, maxFileBytes: 200, maxRotations: 1 });
+  for (let index = 0; index < 12; index += 1) careful.info('event', { index });
+  assert.deepEqual(readdirSync(guarded).sort(), ['first-run.log', 'shell-2026-12-04.1.log', 'shell-2026-12-04.1.log.bak', 'shell-2026-12-04.log'].sort());
+  assert.equal(readFileSync(join(guarded, 'shell-2026-12-04.1.log.bak'), 'utf8'), 'not ours\n');
+  assert.equal(readFileSync(join(guarded, 'first-run.log'), 'utf8'), 'another log\n');
+
+  // No copies wanted: the file is truncated instead, and the line is still written.
+  const truncated = join(temp(t), 'logs');
+  const bare = createShellLog({ directory: truncated, now: () => time, maxFileBytes: 200, maxRotations: 0 });
+  for (let index = 0; index < 12; index += 1) bare.info('event', { index });
+  assert.deepEqual(readdirSync(truncated), ['shell-2026-12-04.log']);
+  assert.deepEqual(said(join(truncated, 'shell-2026-12-04.log')), [' INFO  event index=11']);
+  assert.ok(statSync(join(truncated, 'shell-2026-12-04.log')).size <= 200);
+});
+
+test('the expired days take their rotated copies with them, and only this log\'s own names are removed', (t) => {
+  const directory = join(temp(t), 'logs');
+  mkdirSync(directory);
+  const put = (name) => writeFileSync(join(directory, name), 'old\n');
+  put('shell-2026-11-20.log');
+  put('shell-2026-11-20.1.log');
+  put('shell-2026-11-20.2.log');
+  put('shell-2026-11-26.1.log');
+  put('shell-2026-11-26.log');
+  put('shell-2026-11-27.1.log');
+  put('shell-2026-11-27.log');
+  put('shell-2026-12-04.1.log');
+  put('shell-2026-12-04.log');
+  put('shell-2026-12-04.0.log');
+  put('shell-2026-12-04.10x.log');
+  put('shell-2026-12-04.log.1');
+  put('first-run.1.log');
+  put('shell-notes.txt');
+  const log = createShellLog({ directory, now: () => at('2026-12-04-10-00-00-000'), prune: false });
+  assert.deepEqual(log.prune().sort(), [
+    'shell-2026-11-20.1.log', 'shell-2026-11-20.2.log', 'shell-2026-11-20.log',
+    'shell-2026-11-26.1.log', 'shell-2026-11-26.log',
+  ].sort());
+  assert.deepEqual(readdirSync(directory).sort(), [
+    'first-run.1.log', 'shell-2026-11-27.1.log', 'shell-2026-11-27.log', 'shell-2026-12-04.0.log', 'shell-2026-12-04.10x.log',
+    'shell-2026-12-04.1.log', 'shell-2026-12-04.log', 'shell-2026-12-04.log.1', 'shell-notes.txt',
+  ].sort());
+});
+
+test('a name is one of this log\'s own files only when it is a day\'s file or a rotated copy of one', () => {
+  const day = at('2026-12-04-10-00-00-000');
+  assert.equal(shellLogFileName(day), 'shell-2026-12-04.log');
+  assert.equal(shellLogRotatedFileName(day, 1), 'shell-2026-12-04.1.log');
+  for (const name of ['shell-2026-12-04.log', 'shell-2026-12-04.1.log', 'shell-2026-12-04.12.log', 'shell-2026-12-04.123.log']) {
+    assert.equal(isShellLogFileName(name), true, name);
+  }
+  for (const name of [
+    'shell-2026-1-1.log', 'shell-2026-12-04.0.log', 'shell-2026-12-04.1234.log', 'shell-2026-12-04.log.1', 'shell-2026-12-04.1.log.bak',
+    'shell-2026-12-04.txt', 'first-run.log', 'first-run.1.log', 'shell-notes.txt', 'shell-2026-12-04.1.log/', '', undefined, null, 42,
+  ]) {
+    assert.equal(isShellLogFileName(name), false, String(name));
+  }
 });

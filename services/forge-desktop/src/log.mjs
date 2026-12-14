@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { repeatable } from './launch-url.mjs';
@@ -22,8 +22,14 @@ export const LOG_LEVELS = Object.freeze(['debug', 'info', 'warn', 'error']);
 export const LOG_DIRECTORY_PARTS = Object.freeze(['logs']);
 /** How many days before today are kept; the default of `retainDays`. */
 export const DEFAULT_RETAIN_DAYS = 7;
+/** How large one day's file may become before it is rotated; the default of `maxFileBytes`. */
+export const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** How many rotated copies of a day's file are kept beside it; the default of `maxRotations`. */
+export const DEFAULT_MAX_ROTATIONS = 3;
 
-const FILE_NAME = /^shell-(\d{4}-\d{2}-\d{2})\.log$/u;
+// A day's file and the rotated copies beside it: `shell-YYYY-MM-DD.log`,
+// `shell-YYYY-MM-DD.1.log` … — and nothing else in the directory.
+const FILE_NAME = /^shell-(\d{4}-\d{2}-\d{2})(?:\.[1-9]\d{0,2})?\.log$/u;
 const NAME = /^[A-Za-z0-9_.-]{1,64}$/u;
 const SECRET_NAME = /secret|password|passwd|token|cookie|authorization|credential|api[-_]?key/iu;
 const BLANKS = /\s+/gu;
@@ -41,6 +47,16 @@ const shiftDays = (date, days) => new Date(date.getFullYear(), date.getMonth(), 
 /** The name of the file of `date`'s day. */
 export function shellLogFileName(date) {
   return `shell-${dayOf(date)}.log`;
+}
+
+/** The name of the `index`-th rotated copy of a day's file: `shell-YYYY-MM-DD.1.log` and so on. */
+export function shellLogRotatedFileName(date, index) {
+  return `shell-${dayOf(date)}.${index}.log`;
+}
+
+/** Whether `name` is one of this log's own files: a day's file or a rotated copy of one. */
+export function isShellLogFileName(name) {
+  return typeof name === 'string' && FILE_NAME.test(name);
 }
 
 /** The logs' directory under an application's user data directory. */
@@ -105,31 +121,88 @@ function fieldsOf(fields) {
  * leave right after an event, and what was written last is then the account
  * of why. A line that cannot be written is not a failure of the application.
  *
+ * What the log keeps is bounded in both directions. In time: files of days
+ * before the last `retainDays` are removed when the log is created and again
+ * whenever a new day's file is opened, so a shell that stays up for weeks
+ * still honours the retention. In size: a day's file that would grow past
+ * `maxFileBytes` is rotated to `shell-YYYY-MM-DD.1.log` and the copies before
+ * it move one step on, `maxRotations` of them kept, so a runaway loop of
+ * events cannot fill the disk.
+ *
  * With `echo` the same line also goes to a terminal (stderr unless a function
  * is given), whether or not the file took it.
  *
  * @param {{directory?: string, level?: string, now?: Function, echo?: Function|boolean,
- *   retainDays?: number, prune?: boolean}} [options]
+ *   retainDays?: number, prune?: boolean, maxFileBytes?: number, maxRotations?: number}} [options]
  *   `level` is the lowest level kept and falls back to `info` when it is not one of `LOG_LEVELS`.
- *   Files of days before the last `retainDays` are removed when the log is created.
+ *   Files of days before the last `retainDays` are removed when the log is created and on every new day.
+ *   A day's file is rotated once it would pass `maxFileBytes`, keeping `maxRotations` rotated copies.
  */
-export function createShellLog({ directory, level = 'info', now = () => new Date(), echo, retainDays = DEFAULT_RETAIN_DAYS, prune = true } = {}) {
+export function createShellLog({
+  directory, level = 'info', now = () => new Date(), echo,
+  retainDays = DEFAULT_RETAIN_DAYS, prune = true,
+  maxFileBytes = DEFAULT_MAX_FILE_BYTES, maxRotations = DEFAULT_MAX_ROTATIONS,
+} = {}) {
   const asked = LOG_LEVELS.indexOf(level);
   const threshold = asked === -1 ? LOG_LEVELS.indexOf('info') : asked;
   const toStderr = (line) => process.stderr.write(`${line}\n`);
   const echoLine = typeof echo === 'function' ? echo : echo === true ? toStderr : null;
+  const sizeLimit = Number.isFinite(maxFileBytes) && maxFileBytes > 0 ? Math.trunc(maxFileBytes) : DEFAULT_MAX_FILE_BYTES;
+  const rotations = Number.isFinite(maxRotations) ? Math.max(0, Math.trunc(maxRotations)) : DEFAULT_MAX_ROTATIONS;
   let day = null;
   let file = null;
   let directoryReady = false;
+  /** The bytes in `file` as this log last knew them; null until it has looked. */
+  let size = null;
 
   /** The file of the day of `at`: a new day is a new file, without the log being told. */
   function target(at) {
     const today = dayOf(at);
-    if (today !== day) {
-      day = today;
-      file = join(directory, shellLogFileName(at));
+    if (today === day) return { file, rolled: false };
+    const first = day === null;
+    day = today;
+    file = join(directory, shellLogFileName(at));
+    size = null;
+    return { file, rolled: !first };
+  }
+
+  /** How large `file` is; what was written since the last look is counted in memory, not read back. */
+  function currentSize() {
+    if (size === null) {
+      try {
+        size = statSync(file).size;
+      } catch {
+        size = 0;
+      }
     }
-    return file;
+    return size;
+  }
+
+  /**
+   * `file` becomes its first rotated copy and the copies before it move one
+   * step on; the oldest is dropped. Only files of this log's own name are
+   * renamed or removed. A rotation that cannot be done is not a failure of the
+   * application: the line is written to the file as it is.
+   */
+  function rotate(at) {
+    try {
+      const rotated = (index) => join(directory, shellLogRotatedFileName(at, index));
+      if (rotations === 0) {
+        unlinkSync(file);
+      } else {
+        for (let index = rotations; index >= 1; index -= 1) {
+          const from = index === 1 ? file : rotated(index - 1);
+          try {
+            renameSync(from, rotated(index));
+          } catch {
+            // Nothing to move on: the copy is not there yet.
+          }
+        }
+      }
+      size = 0;
+    } catch {
+      size = null;
+    }
   }
 
   function write(name, event, fields) {
@@ -146,10 +219,19 @@ export function createShellLog({ directory, level = 'info', now = () => new Date
             mkdirSync(directory, { recursive: true, mode: 0o700 });
             directoryReady = true;
           }
-          appendFileSync(target(at), `${line}\n`, { mode: 0o600 });
+          const { file: path, rolled } = target(at);
+          // A shell that is never restarted crosses midnight on its own: the retention is applied
+          // again whenever a new day's file is opened, so old days do not pile up while the app stays up.
+          if (prune && rolled) removeExpired();
+          const entry = `${line}\n`;
+          const bytes = Buffer.byteLength(entry);
+          if (currentSize() + bytes > sizeLimit) rotate(at);
+          appendFileSync(path, entry, { mode: 0o600 });
+          size = (size ?? 0) + bytes;
           kept = true;
         } catch {
           directoryReady = false;
+          size = null;
         }
       }
     }
@@ -189,7 +271,7 @@ export function createShellLog({ directory, level = 'info', now = () => new Date
     /** Where the files are, for whoever shows the way there; undefined when nothing is kept. */
     directory,
     /** The file of the current day, or null when nothing is kept. */
-    path: () => (directory === undefined ? null : target(now())),
+    path: () => (directory === undefined ? null : join(directory, shellLogFileName(now()))),
     prune: removeExpired,
   };
   for (const [index, name] of LOG_LEVELS.entries()) {

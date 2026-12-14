@@ -536,6 +536,7 @@ export function createWindowController({ electron, options, context, log, now, r
         'reload-workspace',
         rendererCrashRecord({ at: now(), code: decision.code, reason, exitCode, origin: context.ui.trustedOrigin }),
       );
+      bridge.refreshTray();
     }
 
     function handleStatusGone(details) {

@@ -53,6 +53,53 @@ export function createTrayController({ electron, options, context, log, bridge }
     }
   }
 
+  /** The version this shell is, as it is written beside the product's name. */
+  function versionLabel() {
+    const version = typeof options.appVersion === 'string' ? options.appVersion.trim().replace(/^v/u, '') : '';
+    return version === '' ? '' : ` v${version}`;
+  }
+
+  function workspaceUnready() {
+    return context.firstRun.pendingWorkspaceRetry
+      || (context.ui.onStatusPage && context.ui.statusAction === 'reload-workspace');
+  }
+
+  /**
+   * What the shell is doing right now, in the user's words: the first line of
+   * the tray menu says it, and it cannot be clicked.
+   */
+  function statusSummary() {
+    const state = context.lifecycle.quitting ? '正在退出'
+      : context.ui.workspaceLoaded ? '运行中'
+        : (context.firstRun.firstRunInstall !== null || context.firstRun.pendingRetry || context.firstRun.pendingProfileReset) ? '初始化中'
+          : workspaceUnready() ? '工作台未就绪'
+            : '启动中';
+    return `${TITLE}${versionLabel()} · ${state}`;
+  }
+
+  /**
+   * What the tray icon says when it is hovered: what there is to know, in one
+   * line, or just the product's name when there is nothing.
+   */
+  function trayToolTip(model) {
+    const version = model?.version ? ` v${String(model.version).replace(/^v/u, '')}` : '';
+    switch (model?.phase) {
+      case 'available':
+      case 'ready': return `${TITLE} — 有可用更新${version}`;
+      case 'downloading': return `${TITLE} — 正在下载更新${version}`;
+      case 'opened':
+      case 'installing':
+      case 'pending': return `${TITLE} — 等待安装更新${version}`;
+      case 'download-error':
+      case 'apply-error':
+      case 'open-error': return `${TITLE} — 更新未完成`;
+      default: break;
+    }
+    if (context.firstRun.pendingProfileReset || context.firstRun.pendingRetry) return `${TITLE} — 需要处理配置`;
+    if (workspaceUnready()) return `${TITLE} — 工作台未就绪`;
+    return TITLE;
+  }
+
   /** Keep the tray in sync with update and recovery availability. */
   function refreshTray() {
     const model = bridge.updateModel();
@@ -98,6 +145,8 @@ export function createTrayController({ electron, options, context, log, bridge }
     // Where the logs are, when there are any: whoever is asked for them can be told "the tray".
     const logs = hasLogDirectory() ? [{ label: '打开日志文件夹', click: openLogDirectory }] : [];
     const template = [
+      { label: statusSummary(), enabled: false },
+      divider,
       { label: '显示窗口', click: bridge.reveal },
       ...(actions.length > 0 ? [divider] : []),
       ...actions,
@@ -108,13 +157,14 @@ export function createTrayController({ electron, options, context, log, bridge }
     ];
     const menu = electron.Menu.buildFromTemplate(template);
     if (context.menu.tray !== null) {
+      context.menu.tray.setToolTip(trayToolTip(model));
       context.menu.tray.setContextMenu(menu);
       return;
     }
     if (typeof electron.Tray === 'function' && options.trayIcon !== undefined) {
       try {
         const tray = new electron.Tray(electron.nativeImage.createFromPath(options.trayIcon));
-        tray.setToolTip(TITLE);
+        tray.setToolTip(trayToolTip(model));
         tray.setContextMenu(menu);
         tray.on('click', bridge.reveal);
         context.menu.tray = tray;
