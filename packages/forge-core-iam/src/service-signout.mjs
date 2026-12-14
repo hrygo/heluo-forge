@@ -74,10 +74,14 @@ export function createSignOut(env) {
       if (ctx.disposed) throw new IamError('IAM_DISPOSED', 'IAM service is disposed');
     };
     checkDisposed();
+    // 已核验的待登出账号（评审 P2）。撤销请求发出前 ctx.lastGrant 已被置空，
+    // unknownSignOut 只有靠这份快照才能定位要清理的 SQLite 画像行；核验失败
+    // 的路径拿不到可信身份，保持 null，不删任何人的画像。
+    let verifiedPending = null;
     const unknownSignOut = (remote) => {
       checkDisposed();
       // 登出结果未知时也要清画像（issue #877）：账号可能已被撤销，缓存不得残留。
-      void dropIdentityProfile?.(ctx.lastGrant);
+      void dropIdentityProfile?.(verifiedPending);
       ctx.lastGrant = null;
       grants.clearProfile();
       ctx.error = 'IAM_CREDENTIALS_CLEAR_FAILED';
@@ -124,6 +128,8 @@ export function createSignOut(env) {
       grants.assertGrantBinding(grant);
       if (expectedIssuer) grants.assertGrantContext(grant, expectedIssuer);
     } catch { return unknownSignOut(); }
+    // 绑定与 issuer 上下文都已核验：从这行起，unknownSignOut 才会清理落盘画像。
+    verifiedPending = grant;
     const handoff = ownedRefresh?.(targetStore, targetCredentials);
     // Waiting for our flight must not retarget logout to a concurrently
     // installed login, even when the subject is identical.

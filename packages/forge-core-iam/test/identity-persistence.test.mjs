@@ -271,3 +271,103 @@ test('视图里的画像不含任何令牌字段', async (t) => {
   assert.deepEqual(Object.keys(identity).sort(), [...Object.keys(EXPECTED_PROFILE)].sort());
   assert.doesNotMatch(JSON.stringify(identity), /token|secret|Bearer/iu);
 });
+
+// ---------------------------------------------------------------------------
+// 评审 P2 追加：写入时机、撤销未知、Discovery 补齐的视图更新
+// ---------------------------------------------------------------------------
+
+test('画像写入安排在登录成功发布之后，SQLite 等待不再消耗登录时限', async (t) => {
+  const mock = await startIam();
+  t.after(() => mock.close());
+  const home = tempHome(t);
+  const inner = createProfileStore({ home });
+  // 用闸门挂起写入：若实现仍 await 落盘，handleCallback 会永远等不到完成。
+  let releaseSave;
+  const gate = new Promise((resolve) => { releaseSave = resolve; });
+  const order = [];
+  const profileStore = {
+    ...inner,
+    save: async (args) => {
+      order.push('save-start');
+      await gate;
+      const out = await inner.save(args);
+      order.push('save-done');
+      return out;
+    },
+  };
+  const service = newService(configFor(mock), { credentials: new MemoryCredentials(), profileFields: FIELDS, profileStore });
+  t.after(() => service.dispose());
+
+  assert.equal((await signIn(service)).state, 'ready');
+  // 登录回调已在写入仍被挂起时完成：发布先于落盘。
+  assert.deepEqual(order, ['save-start']);
+  releaseSave();
+  await settle();
+  assert.deepEqual(order, ['save-start', 'save-done']);
+  assert.ok(await inner.load({ issuer: mock.issuer, subject: 'E1001' }), '挂起解除后写入正常完成');
+});
+
+test('撤销结果未知时同样清理落盘画像', async (t) => {
+  const mock = await startIam();
+  t.after(() => mock.close());
+  const home = tempHome(t);
+  const profileStore = createProfileStore({ home });
+  const service = newService(configFor(mock), { credentials: new MemoryCredentials(), profileFields: FIELDS, profileStore });
+  t.after(() => service.dispose());
+
+  assert.equal((await signIn(service)).state, 'ready');
+  await settle();
+  assert.ok(await profileStore.load({ issuer: mock.issuer, subject: 'E1001' }));
+
+  mock.control.revokeAccessMode = 'unconfirmed';
+  let outcome;
+  try {
+    outcome = await service.signOut();
+    assert.equal(outcome.revocation, 'unknown');
+  } catch (cause) {
+    assert.equal(cause.code, 'IAM_CREDENTIALS_CLEAR_FAILED', '撤销未确认不得按成功处理');
+  }
+  await settle();
+
+  assert.equal(await profileStore.load({ issuer: mock.issuer, subject: 'E1001' }), undefined,
+    '撤销结果未知也必须清掉落盘画像：账号可能已被撤销');
+  assert.equal(service.getView().identity, null);
+});
+
+test('Discovery 补齐画像后补发视图更新，首个 ready 帧不带画像', async (t) => {
+  const mock = await startIam();
+  t.after(() => mock.close());
+  const home = tempHome(t);
+  const profileStore = createProfileStore({ home });
+  // 核心端点全部显式给出：attempt 的 metadata 不含 userinfo_endpoint，
+  // UserInfo 只能由 Discovery 在回调后补齐（评审 P2 的场景）。
+  const config = validateConfig({
+    ...mock.endpoints,
+    discoveryUrl: `${mock.issuer}/.well-known/openid-configuration`,
+    clientId: mock.clientId,
+    redirectUri: 'http://127.0.0.1:4567/iam/callback',
+    refreshSkewSeconds: 60,
+    attemptTimeoutSeconds: 30,
+    httpTimeoutMs: 5000,
+  }).value;
+  const service = newService(config, { credentials: new MemoryCredentials(), profileFields: FIELDS, profileStore });
+  t.after(() => service.dispose());
+
+  const controller = new AbortController();
+  const frames = [];
+  const reader = (async () => {
+    try { for await (const view of service.watch(controller.signal)) frames.push(view); } catch { /* aborted */ }
+  })();
+
+  assert.equal((await signIn(service)).state, 'ready');
+  await new Promise((resolve) => { setTimeout(resolve, 80); });
+  controller.abort();
+  await reader;
+
+  assert.equal(mock.counts.userInfo, 1, 'UserInfo 由 Discovery 补齐后仍恰好请求一次');
+  const readyFrames = frames.filter((view) => view.state === 'ready');
+  assert.ok(readyFrames.length >= 2, 'ready 之后应有画像补发的更新帧');
+  assert.equal(readyFrames[0].identity, null, '首个 ready 帧画像为空');
+  assert.deepEqual(readyFrames[readyFrames.length - 1].identity, EXPECTED_PROFILE,
+    '已连接的订阅能换到带画像的新帧');
+});

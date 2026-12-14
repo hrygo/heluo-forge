@@ -131,16 +131,26 @@ export function createIamService(rawConfig, options = {}) {
   /**
    * 登录成功后把画像落盘（issue #877）。写失败只影响缓存，不影响登录成功：
    * 界面仍能从内存投影读到身份。写入按 issuer+subject 隔离，切换账号不会串号。
+   *
+   * 写入可能被安排到成功发布之后（评审 P2：SQLite 锁等待不得消耗登录时限），
+   * 所以写入时刻再校验一次会话仍有效——被替换的会话既不写盘也不更新缓存。
    */
   async function persistIdentityProfile(grant) {
+    if (!grant) return;
+    const identity = grantIdentity(grant);
+    if (!ctx.lastGrant || !sameSessionIdentity(grantIdentity(ctx.lastGrant), identity)) return;
     const live = grants.identityProfile;
-    if (!live || !sameSessionIdentity(live.identity, grantIdentity(grant))) return;
+    if (!live || !sameSessionIdentity(live.identity, identity)) return;
     cachedProfile = { ...live.profile };
-    cachedProfileIdentity = grantIdentity(grant);
+    cachedProfileIdentity = identity;
     // 内存与磁盘已是本次会话的最新值，后续同步不必再读盘。
-    hydratedIdentity = cachedProfileIdentity;
+    hydratedIdentity = identity;
     try {
-      await profileStore.save({ issuer: grant.issuer, subject: grant.subject, profile: live.profile, now: now() });
+      await profileStore.save({
+        issuer: grant.issuer, subject: grant.subject, profile: live.profile,
+        // 登记采集时用的键→claim 映射：恢复会话按它逐键核对，claim 变更即失效。
+        claims: profileFields, now: now(),
+      });
     } catch { /* the cached profile still serves the current session */ }
   }
 
@@ -161,6 +171,10 @@ export function createIamService(rawConfig, options = {}) {
    * 继续把关：缓存来自磁盘，只能证明「这个 issuer+subject 曾经采过」，不能
    * 证明它属于当前会话，所以绝不写进 grants.identityProfile。
    *
+   * 恢复按当前 profileFields 逐键过滤（评审 P2）：只留当前仍映射、且落盘
+   * 时登记的 claim 与现在一致的键。清空映射、删键或更换 claim 后，对应旧值
+   * 一律不进视图；迁移来的旧行没有 claim 登记，整体视为无法核验。
+   *
    * @returns {Promise<boolean>} 本次是否新绑定了缓存画像（供调用方决定要不要再发一次通知）。
    */
   async function hydrateIdentityProfile(grant) {
@@ -174,7 +188,14 @@ export function createIamService(rawConfig, options = {}) {
       if (!stored?.profile) return false;
       // 读盘期间会话可能已被替换：只接受仍属于当前 grant 的结果。
       if (!sameSessionIdentity(hydratedIdentity, identity)) return false;
-      cachedProfile = { ...stored.profile };
+      const restored = {};
+      for (const [key, value] of Object.entries(stored.profile)) {
+        const claim = profileFields[key];
+        if (claim === undefined || stored.claims?.[key] !== claim) continue;
+        restored[key] = value;
+      }
+      if (Object.keys(restored).length === 0) return false;
+      cachedProfile = restored;
       cachedProfileIdentity = identity;
       return true;
     } catch { /* no cached profile: the live projection or the fallback label applies */ }
