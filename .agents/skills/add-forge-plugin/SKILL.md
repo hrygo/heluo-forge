@@ -114,7 +114,7 @@ notice: {
 - `description` 里提到别的键时写它在文档里的路径，如 `common.build.desktopExtensions`。管理员在 `report` 的清单里读到的就是这一行。
 - `required: true` 只表示文档任何时候都必须带这个键，比如 IAM 的认证模式。只在列出插件时才必填的键写 `required: false`，把条件写进 `description`，由出包脚本里那段函数判定（见下一小节）。
 - 密钥声明成 `sensitivity: 'secret'` 并给出 `ref`。它随员工包的密钥清单交付，由安装器写进凭据库，出包脚本按声明通用处理，不用另写代码。仓库里没有供管理员手工预置密钥的命令。
-- 地址分网络时，每个网络声明一个键，字段写成 `dev.apiBaseUrl`、`oa.apiBaseUrl` 这样的路径，出包时都写进命名空间，插件运行时按 `network.zone` 选。小原的声明就是这样，它在文档里是 `plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.oa.apiBaseUrl`。
+- 地址或令牌分网络时（两个网络都装、各有各的取值），在命名空间上写 `networks`，把网络名对应到插件配置里环境的前缀，每个网络声明一个键。写 `networks: { dev: 'dev', office: 'office' }` 时，字段 `dev.apiBaseUrl` 与 `office.apiBaseUrl` 在文档里是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`。两个网络的取值都随包交付，插件运行时按 `network.zone` 选。网络名只有 `dev` 与 `office`，同一个字段要在每个网络下都声明，类别相同。小原的声明就是这样：它把办公网的环境叫 `oa`，所以写 `networks: { dev: 'dev', office: 'oa' }`，文档里是 `plugin.xiaoyuan.dev.apiBaseUrl` 与 `plugin.xiaoyuan.office.apiBaseUrl`。
 - 「列出这个扩展时某些键必须给出」的判定要自己写，目前只有[小原插件](../../../packages/forge-plugin-xiaoyuan/package.json)（`@heluo/forge-plugin-xiaoyuan`）一份可参照。
 - 改完声明运行 `node scripts/env-contract.mjs report` 核对清单。工作流与守卫不用改。
 
@@ -170,7 +170,7 @@ export async function apply(ctx, hostConfig = {}) {
 
 - 命名空间缺失时按未配置处理，不回落到别的来源。
 - 覆盖层优先取 `ctx.fiber?.rawConfig`。宿主传入的 `hostConfig` 已经按插件声明的配置格式填过默认值，行里没写的字段在里面是默认值，拿它当覆盖层会把文件里的值逐个盖成默认值。
-- 地址分网络时两个都随包（声明时每个网络一个键），运行时按 `network.zone` 选。读取次序的正文见[机制文档 §7.2](../../../docs/architecture/enterprise-config.md#72-底座对象与读取次序)。
+- 地址分网络时两个都随包（声明时每个网络一个键，见「怎么放」），运行时按 `network.zone` 选。读取次序的正文见[机制文档 §7.2](../../../docs/architecture/enterprise-config.md#72-底座对象与读取次序)。
 
 令牌这样取，用到的那一刻才读，不在启动时读入后一直沿用：
 

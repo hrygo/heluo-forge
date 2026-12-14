@@ -261,7 +261,7 @@ export async function apply(ctx, hostConfig = {}) {
 
 `mergeConfig` 与 `validateConfig` 是插件自己配置模块里的函数；`hostConfig` 是宿主调 `apply` 时传入的这一行配置。
 
-这个插件只在办公网装，不用按网络选地址。地址分网络时（两个网络都装、各有各的地址），每个网络声明一个键，运行时用 `ctx.get('forgeEnterpriseBase')?.network?.zone` 选，说明见 [SKILL.md](../SKILL.md)「怎么取」，现成的例子是小原插件 `packages/forge-plugin-xiaoyuan`。
+这个插件只在办公网装，不用按网络选地址。地址分网络时（两个网络都装、各有各的地址），在命名空间上写 `networks`，把网络名 `dev`、`office` 对到插件配置里环境的前缀，每个网络声明一个键；文档里按网络名写，是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`。运行时用 `ctx.get('forgeEnterpriseBase')?.network?.zone` 选，说明见 [SKILL.md](../SKILL.md)「怎么取」，现成的例子是小原插件 `packages/forge-plugin-xiaoyuan`，它把办公网的环境叫 `oa`，由 `networks` 对应。
 
 ### 取令牌
 
