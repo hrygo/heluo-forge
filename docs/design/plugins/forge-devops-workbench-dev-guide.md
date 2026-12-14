@@ -40,12 +40,12 @@
 
 | 业务域 | 规范 `domainKey` | 后端目录 `src/domains/<domain>/` | 前端 `client.js` 锚点 | 同源 HTTP 路由前缀 | 模型工具前缀 | 动作键前缀 | 当前状态 |
 |---|---|---|---|---|---|---|---|
-| 需求 | `requirement` | `requirement/` | `// §6.1 Requirement Domain & Modals` | `/requirements*`、`/rmp/*`、`/templates`、`/deliverables/*` | `forge_workbench_requirement_*` / `story_*` / `rmp_*` / `kb_*` / `doc_*` / `template_*` | `req.*` / `story.*` | 一期已实现（`phase1: true`） |
-| 项目 | `project` | `project/` | `// §6.2 Project Domain (Phase 2 Reserved)` | `/project/*` | `forge_workbench_project_*` | `project.*` | 二期保留（`phase1: false`） |
-| 研发 | `dev` | `dev/` | `// §6.3 Dev Domain (Phase 2 Reserved)` | `/dev/*` | `forge_workbench_dev_*` | `dev.*` | 二期规划（`phase1: false`） |
-| 测试 | `test` | `test/` | `// §6.4 Testing Domain (Phase 2 Reserved)` | `/test/*` | `forge_workbench_test_*` | `test.*` | 二期保留（`phase1: false`） |
-| 交付（CICD） | `delivery` | `delivery/` | `// §6.5 Delivery (CICD) Domain (Phase 2 Reserved)` | `/delivery/*` | `forge_workbench_delivery_*` | `delivery.*` | 二期新增（`phase1: false`） |
-| 洞察 | `insight` | `insight/` | `// §6.6 Insight Domain (Phase 2 Reserved)` | `/insight/*` | `forge_workbench_insight_*` | `insight.*` | 二期新增，承接 `efficiency`（`phase1: false`） |
+| 需求 | `requirement` | `requirement/` | `// §6.1 Requirement Domain & Modals` | `/requirements*`、`/rmp/*`、`/templates`、`/deliverables/*` | `forge_workbench_requirement_*` / `story_*` / `rmp_*` / `kb_*` / `doc_*` / `template_*` | `req.*` / `story.*` | 一期已实现（`phase1: true, exposed: true`） |
+| 项目 | `project` | `project/` | `// §6.2 Project Domain (Phase 2 Reserved)` | `/project/*` | `forge_workbench_project_*` | `project.*` | 二期保留、页签暂隐藏（`phase1: false, exposed: false`） |
+| 研发 | `dev` | `dev/` | `// §6.3 Dev Domain (Phase 2 Reserved)` | `/dev/*` | `forge_workbench_dev_*` | `dev.*` | 二期规划、已开放页签占位（`phase1: false, exposed: true`） |
+| 测试 | `test` | `test/` | `// §6.4 Testing Domain (Phase 2 Reserved)` | `/test/*` | `forge_workbench_test_*` | `test.*` | 二期保留、页签暂隐藏（`phase1: false, exposed: false`） |
+| 交付（CICD） | `delivery` | `delivery/` | `// §6.5 Delivery (CICD) Domain (Phase 2 Reserved)` | `/delivery/*` | `forge_workbench_delivery_*` | `delivery.*` | 二期新增、已开放页签占位（`phase1: false, exposed: true`） |
+| 洞察 | `insight` | `insight/` | `// §6.6 Insight Domain (Phase 2 Reserved)` | `/insight/*` | `forge_workbench_insight_*` | `insight.*` | 二期新增、已开放页签占位，承接 `efficiency`（`phase1: false, exposed: true`） |
 
 > 公共总览域 `src/domains/overview/` 负责顶部 7 路待办与三大进展板（`/summary`、`/itsm/open-url`、`forge_workbench_todo_summary`），属于跨全工作台公共概览能力，不计入 6 个底部/页签业务域。
 
@@ -86,7 +86,7 @@
    - 样式追加至 `// §1 Constants & Styles`（或本域容器内前缀 `.heluo-wb-<domain>-*`），严禁硬编码 Hex/`rgba()`，必须复用 `--wb-*` / `--dsw-*` 变量；
    - 视图组件、卡片、过滤器及本域专属弹窗全部写入对应的 `// §6.x` 独占分区，弹窗/抽屉必须接入 `// §5.5` 的 `useDialogA11y` 与 `createBackdropMouseDown`；
    - 在 `// §6.7 Domain View Registry` 的 `DOMAIN_VIEW_RENDERERS` 注册 `<domain>(ctx) { ... }`；
-   - 仅当该域完成闭环验收准备对外上线时，将 `DOMAIN_TABS` 中对应项置为 `phase1: true`（或等价已实现标志），并同步在 `src/shared/preferences.mjs` 的 `DEFAULT_PREFERENCES` / `ROLE_PRESETS` 按业务需求开放默认展示。
+   - 仅当该域完成闭环验收准备对外上线时，将 `DOMAIN_TABS` 中对应项置为 `phase1: true, exposed: true`（需要提前展示占位页签的域可单独设置 `exposed: true`），并同步在 `src/shared/preferences.mjs` 的 `DEFAULT_VISIBLE_DOMAINS` / `ROLE_PRESETS` 按业务需求开放默认展示。
 6. **同步本地化、详情页与模块设计文档**：
    - 更新 `packages/forge-plugin-devops-workbench/locale/zh.json` 与 `locale/en.json`；
    - 如向用户开放了新域交互，同步修订面向终端员工的一屏详情页 `docs/DETAIL.zh.md` 与 `docs/DETAIL.en.md`（必须满足 P10，严禁出现开发命令或包外相对链接）；
@@ -94,7 +94,7 @@
 7. **补齐域测试与更新自动化结构守卫**：
    - 新增独立测试 `packages/forge-plugin-devops-workbench/test/domain-<domain>.test.mjs`；
    - 按实际新增工具/动作键/导出同步更新 `test/service-structure.test.mjs`；
-   - 按实际新增前端组件与 `IMPLEMENTED_DOMAINS` 变更同步更新 `test/client-structure.test.mjs` 与 `test/design-tokens.test.mjs`；
+   - 按实际新增前端组件与 `IMPLEMENTED_DOMAINS` / `EXPOSED_DOMAINS` 变更同步更新 `test/client-structure.test.mjs` 与 `test/design-tokens.test.mjs`；
    - 确保 `test/config.test.mjs` 对 6 域 `DOMAIN_KEYS` 与历史 `efficiency -> insight` 迁移继续全绿。
 8. **本地挡板与桌面实机走查**：连接外网独立挡板 `mock-dop-server.mjs` + `mock-iam-gateway.mjs`，在小原 Work Web 或桌面端真机验证页签切换、深浅色主题、弹窗焦点键盘操作与报错降级提示。
 9. **运行全仓门禁**：确认包内单测、跨仓元数据与挡板测试、`node --run check:static` 及 `pnpm check` 全量通过。

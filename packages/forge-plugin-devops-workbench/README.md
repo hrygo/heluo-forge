@@ -2,7 +2,7 @@
 
 状态：可用（本地实现、离线单测与进程外脱敏挡板已覆盖；目标企业 DOP / RDP / 知识库 / AIC 品牌接口与多端实机验收见[工作台设计](../../docs/design/plugins/forge-devops-workbench.md)与[实现与验证记录](../../docs/design/plugins/forge-devops-workbench.md#实现与验证记录)）。
 
-> 河洛（Heluo Forge）企业 DOP 研发协同工作台扩展：面向需求、项目、研发、测试、交付（CICD）与洞察 6 大业务域；当前开放总览看板与需求域，支持 7 路待办与三大进展板、多轮需求澄清、知识库双轨 RAG、本地参考文档/原型图解析、模板化 Word（`.docx`）交付卡片，以及 12 个工作台模型工具。
+> 河洛（Heluo Forge）企业 DOP 研发协同工作台扩展：面向需求、项目、研发、测试、交付（CICD）与洞察 6 大业务域；当前开放总览看板，并在工作台默认展示「需求、研发、交付、洞察」4 个领域页签（「需求」域已完整实现，支持 7 路待办与三大进展板、多轮需求澄清、知识库双轨 RAG、本地参考文档/原型图解析、模板化 Word `.docx` 交付卡片及 12 个工作台模型工具；研发/交付/洞察展示二期只读占位卡，项目与测试暂隐藏并保留在 6 域 schema 中）。
 
 ## 核心能力与概览
 
@@ -23,12 +23,12 @@
 | `src/service.mjs` | 无状态薄装配服务门面（P2）：零可变状态变量，协调 `session-runtime` 与各业务域实例 |
 | `src/http.mjs` | 同源 HTTP 路由聚合器（前缀 `/api/forge-devops-workbench`，强制 `x-forge-workbench-request: 1` 头、`no-store`、`nosniff`、零 CORS、128 KiB 请求体上限） |
 | `src/tools.mjs` / `portal-links.mjs` / `prompt-builder.mjs` | 面向大模型的 12 个工具聚合入口、安全外链构造入口与 5 类标准化提示词路由分派表 |
-| `src/shared/` | 运行时中枢与基础设施：`config.mjs`（含四层端点与 `ekb` 双轨配置）、`runtime-config.mjs`、`preferences.mjs`（6 域 schema 与历史 `efficiency -> insight` 迁移）、`session-runtime.mjs`、`dop-client.mjs`、`rmp-sso.mjs`（单飞换票与代次防脏回写）、`brand-profile.mjs`（`/aic/api/workbench/doc-brand-profile` 品牌图片校验与 `uiLabels`）、`cli-bridge.mjs`、`errors.mjs`、`url-safety.mjs`、`prompt-utils.mjs`、`tool-helpers.mjs` |
+| `src/shared/` | 运行时中枢与基础设施：`config.mjs`（含四层端点与 `ekb` 双轨配置）、`runtime-config.mjs`、`preferences.mjs`（6 域 schema、默认展示 `requirement`/`dev`/`delivery`/`insight`、历史 `efficiency -> insight` 迁移及旧单域内置预设升级）、`session-runtime.mjs`、`dop-client.mjs`、`rmp-sso.mjs`（单飞换票与代次防脏回写）、`brand-profile.mjs`（`/aic/api/workbench/doc-brand-profile` 品牌图片校验与 `uiLabels`）、`cli-bridge.mjs`、`errors.mjs`、`url-safety.mjs`、`prompt-utils.mjs`、`tool-helpers.mjs` |
 | `src/domains/overview/` | 总览业务域：7 路待办与三大进展板聚合（`api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`） |
 | `src/domains/requirement/` | 需求业务域：需求/故事查询、`kb-api.mjs`（EKB 直连与 RDP AI 代理双轨 RAG）、`attachment-stage.mjs`、`doc-inspector.mjs`（`.docx`/`.pdf` 分章节解析与内嵌图隔离抽取）、`template-store.mjs`、`ooxml.mjs`、`doc-renderer.mjs`、`deliverable.mjs`、`path-guard.mjs`、`req-clarify-skill.mjs`、`links.mjs`、`prompts.mjs`、`service.mjs`、`routes.mjs`、`tools.mjs` |
 | `skills/req-clarify/` | 随包需求澄清 Skill（`SKILL.md` 及 `references/*.md` 预解析 V1.6 模板静态规范与封闭式澄清规则） |
 | `assets/templates/` | 2 份业务需求明文结构规格（`*.template.json`）与 2 份 22-part 脱敏原版 OOXML 模板壳（`*.ooxml-shell.json`） |
-| `client.js` | Web 客户端单文件 bundle（零相对 ESM 导入、`// §1`–`// §8` 区块划分、`// §6.1`–`// §6.6` 6 域分区、`// §6.7` 视图注册表、`// §6.8` 对话交付卡片与 `tool.call.toolview`、`brandStore` 与 `useDialogA11y` 无障碍 Hook） |
+| `client.js` | Web 客户端单文件 bundle（零相对 ESM 导入、`// §1`–`// §8` 区块划分、`// §6.1`–`// §6.6` 6 域分区、`IMPLEMENTED_DOMAINS`/`EXPOSED_DOMAINS` 开放「需求/研发/交付/洞察」四页签、`// §6.7` 视图注册表、`// §6.8` 对话交付卡片与 `tool.call.toolview`、`brandStore` 与 `useDialogA11y` 无障碍 Hook） |
 | `locale/` & `docs/` | 中英文界面语言包（`zh.json` / `en.json`）与用户向单屏详情页（`docs/DETAIL.zh.md` / `docs/DETAIL.en.md`） |
 | `cordis.patch.yml` | 随包补丁层（经 `heluo-devops-workbench-gate` 挂入底座装配门） |
 | `test/` | 包内单元测试、文档渲染验证、结构隔离守卫（`service-structure.test.mjs` / `client-structure.test.mjs`）与设计 Token 门禁（`design-tokens.test.mjs`） |

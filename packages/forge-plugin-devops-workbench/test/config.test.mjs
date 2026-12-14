@@ -15,9 +15,11 @@ import {
 } from '../src/shared/config.mjs';
 import {
   DEFAULT_PREFERENCES,
+  DEFAULT_VISIBLE_DOMAINS,
   DOMAIN_KEYS,
   LEGACY_DOMAIN_ALIASES,
   ROLE_PRESETS,
+  createPreferencesStore,
   validatePreferencesPatch,
 } from '../src/shared/preferences.mjs';
 import { createRuntimeConfigStore } from '../src/shared/runtime-config.mjs';
@@ -244,15 +246,20 @@ test('config & resolveEnvConfig support optional EKB config, built-in functional
   rtMerged.dispose();
 });
 
-test('issue #757: preferences defaults & presets expose only implemented requirement domain while keeping 6-domain schema and legacy efficiency migration', () => {
+test('workbench domain preferences expose requirement/dev/delivery/insight by default while keeping 6-domain schema, legacy efficiency migration, and preset store upgrade', async () => {
   assert.deepEqual([...DOMAIN_KEYS], ['requirement', 'project', 'dev', 'test', 'delivery', 'insight']);
   assert.equal(LEGACY_DOMAIN_ALIASES.efficiency, 'insight');
-  assert.deepEqual([...DEFAULT_PREFERENCES.visibleDomains], ['requirement']);
+  assert.deepEqual([...DEFAULT_VISIBLE_DOMAINS], ['requirement', 'dev', 'delivery', 'insight']);
+  assert.deepEqual([...DEFAULT_PREFERENCES.visibleDomains], ['requirement', 'dev', 'delivery', 'insight']);
   assert.deepEqual([...DEFAULT_PREFERENCES.domainOrder], ['requirement', 'project', 'dev', 'test', 'delivery', 'insight']);
 
   for (const presetKey of ['biz_mgr', 'req_mgr', 'dev_owner', 'tech_lead']) {
-    assert.deepEqual(ROLE_PRESETS[presetKey].visibleDomains, ['requirement'], `${presetKey} 默认仅展示已实现的 requirement 域`);
-    assert.equal(ROLE_PRESETS[presetKey].domainOrder.length, 6, `${presetKey} 保留 6 域排序兼容二期扩展`);
+    assert.deepEqual(
+      ROLE_PRESETS[presetKey].visibleDomains,
+      ['requirement', 'dev', 'delivery', 'insight'],
+      `${presetKey} 默认展示需求、研发、交付、洞察四域`,
+    );
+    assert.equal(ROLE_PRESETS[presetKey].domainOrder.length, 6, `${presetKey} 保留 6 域排序兼容全周期扩展`);
   }
 
   // 向后兼容读取历史 5 域偏好：efficiency 静默映射为 insight，并自动去重且补齐新域 delivery
@@ -278,5 +285,24 @@ test('issue #757: preferences defaults & presets expose only implemented require
   assert.throws(() => validatePreferencesPatch({ visibleDomains: ['requirement', 'unknown'] }), /未定义标识/);
 
   const switchedToPreset = validatePreferencesPatch({ rolePreset: 'dev_owner' }, legacyLoaded);
-  assert.deepEqual(switchedToPreset.visibleDomains, ['requirement']);
+  assert.deepEqual(switchedToPreset.visibleDomains, ['requirement', 'dev', 'delivery', 'insight']);
+
+  // 持久化存储读取：早期单域收敛期保存的内置预设自动升级至最新 4 域，custom 手工选择原样保留
+  const persisted = new Map([
+    ['user-preset', { rolePreset: 'req_mgr', visibleDomains: ['requirement'], activeTeamId: 'team-01' }],
+    ['user-custom', { rolePreset: 'custom', visibleDomains: ['requirement'], activeTeamId: 'team-02' }],
+  ]);
+  const store = createPreferencesStore({
+    storage: {
+      get: async (k) => persisted.get(k) ?? null,
+      set: async (k, val) => { persisted.set(k, val); },
+    },
+  });
+  const upgradedPreset = await store.get('user-preset');
+  assert.deepEqual(upgradedPreset.visibleDomains, ['requirement', 'dev', 'delivery', 'insight']);
+  assert.equal(upgradedPreset.activeTeamId, 'team-01');
+
+  const preservedCustom = await store.get('user-custom');
+  assert.deepEqual(preservedCustom.visibleDomains, ['requirement']);
+  assert.equal(preservedCustom.activeTeamId, 'team-02');
 });

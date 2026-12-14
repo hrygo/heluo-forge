@@ -763,14 +763,15 @@ ${CFG_CSS}`;
     };
 
     const DOMAIN_TABS = [
-      { key: 'requirement', label: '需求', phase1: true },
-      { key: 'project', label: '项目', phase1: false },
-      { key: 'dev', label: '研发', phase1: false },
-      { key: 'test', label: '测试', phase1: false },
-      { key: 'delivery', label: '交付', phase1: false },
-      { key: 'insight', label: '洞察', phase1: false },
+      { key: 'requirement', label: '需求', phase1: true, exposed: true },
+      { key: 'project', label: '项目', phase1: false, exposed: false },
+      { key: 'dev', label: '研发', phase1: false, exposed: true },
+      { key: 'test', label: '测试', phase1: false, exposed: false },
+      { key: 'delivery', label: '交付', phase1: false, exposed: true },
+      { key: 'insight', label: '洞察', phase1: false, exposed: true },
     ];
     const IMPLEMENTED_DOMAINS = Object.freeze(DOMAIN_TABS.filter((d) => d.phase1).map((d) => d.key));
+    const EXPOSED_DOMAINS = Object.freeze(DOMAIN_TABS.filter((d) => d.exposed).map((d) => d.key));
 
     const ROLE_LABELS = {
       req_mgr: '需求经理',
@@ -2182,18 +2183,18 @@ ${CFG_CSS}`;
           const next = checked
             ? Array.from(new Set([...prev.visibleDomains, key]))
             : prev.visibleDomains.filter((k) => k !== key);
-          if (next.length === 0) return prev;
+          if (!next.some((k) => EXPOSED_DOMAINS.includes(k))) return prev;
           return { ...prev, rolePreset: 'custom', visibleDomains: next };
         });
       };
 
       const moveDomain = (key, delta) => {
         setPrefs((prev) => {
-          const visibleImplementedOrder = prev.domainOrder.filter((k) => IMPLEMENTED_DOMAINS.includes(k));
-          const curIdx = visibleImplementedOrder.indexOf(key);
+          const visibleExposedOrder = prev.domainOrder.filter((k) => EXPOSED_DOMAINS.includes(k));
+          const curIdx = visibleExposedOrder.indexOf(key);
           const targetIdx = curIdx + delta;
-          if (curIdx < 0 || targetIdx < 0 || targetIdx >= visibleImplementedOrder.length) return prev;
-          const neighborKey = visibleImplementedOrder[targetIdx];
+          if (curIdx < 0 || targetIdx < 0 || targetIdx >= visibleExposedOrder.length) return prev;
+          const neighborKey = visibleExposedOrder[targetIdx];
           const fullIdx = prev.domainOrder.indexOf(key);
           const fullTargetIdx = prev.domainOrder.indexOf(neighborKey);
           if (fullIdx < 0 || fullTargetIdx < 0) return prev;
@@ -2299,7 +2300,7 @@ ${CFG_CSS}`;
                     ),
                   ),
                 ),
-                IMPLEMENTED_DOMAINS.length > 1
+                EXPOSED_DOMAINS.length > 1
                   ? h(
                     'div',
                     null,
@@ -2307,7 +2308,7 @@ ${CFG_CSS}`;
                     h(
                       'div',
                       { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
-                      prefs.domainOrder.filter((key) => IMPLEMENTED_DOMAINS.includes(key)).map((key, idx, list) => {
+                      prefs.domainOrder.filter((key) => EXPOSED_DOMAINS.includes(key)).map((key, idx, list) => {
                         const meta = DOMAIN_TABS.find((d) => d.key === key);
                         return h(
                           'div',
@@ -2321,6 +2322,7 @@ ${CFG_CSS}`;
                             { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 500 } },
                             h('input', {
                               type: 'checkbox',
+                              'data-testid': `wb-cfg-domain-toggle-${key}`,
                               checked: prefs.visibleDomains.includes(key),
                               onChange: (e) => toggleDomain(key, e.target.checked),
                             }),
@@ -2329,8 +2331,8 @@ ${CFG_CSS}`;
                           h(
                             'div',
                             { style: { display: 'flex', gap: '4px' } },
-                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === 0, onClick: () => moveDomain(key, -1) }, '↑'),
-                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', disabled: idx === list.length - 1, onClick: () => moveDomain(key, 1) }, '↓'),
+                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', 'data-testid': `wb-cfg-domain-up-${key}`, disabled: idx === 0, onClick: () => moveDomain(key, -1) }, '↑'),
+                            h('button', { type: 'button', className: 'heluo-wb-btn-sm', 'data-testid': `wb-cfg-domain-down-${key}`, disabled: idx === list.length - 1, onClick: () => moveDomain(key, 1) }, '↓'),
                           ),
                         );
                       }),
@@ -3653,8 +3655,20 @@ ${CFG_CSS}`;
     // 二期「洞察」域视图组件与专属弹窗占位：请仅在此区块编写并在 §6.7 注册 insight。
 
     // §6.7 Domain View Registry
-    function renderPhase2Placeholder(t) {
-      return h('div', { className: 'heluo-wb-card', 'data-testid': 'wb-phase2-placeholder' }, t('status.phase2Notice'));
+    function renderPhase2Placeholder(t, domainMeta) {
+      return h(
+        'div',
+        { className: 'heluo-wb-card', 'data-testid': 'wb-phase2-placeholder', 'data-domain-key': domainMeta?.key || '' },
+        domainMeta?.label
+          ? h(
+            'div',
+            { className: 'heluo-wb-card-hdr' },
+            h('span', { className: 'heluo-wb-card-title' }, domainMeta.label),
+            h('span', { className: 'heluo-wb-tag heluo-wb-tag-gray' }, '规划建设中'),
+          )
+          : null,
+        h('div', { style: { fontSize: '12.5px', color: 'var(--wb-text-muted)', lineHeight: 1.55 } }, t('status.phase2Notice')),
+      );
     }
 
     const DOMAIN_VIEW_RENDERERS = {
@@ -4209,7 +4223,7 @@ ${CFG_CSS}`;
         rolePreset: 'req_mgr',
         visibleBoards: ['requirement', 'implementation', 'project'],
         boardOrder: ['requirement', 'implementation', 'project'],
-        visibleDomains: ['requirement'],
+        visibleDomains: ['requirement', 'dev', 'delivery', 'insight'],
         domainOrder: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
       };
 
@@ -4408,18 +4422,20 @@ ${CFG_CSS}`;
       };
 
       const orderedVisibleBoards = prefs.boardOrder.filter((k) => prefs.visibleBoards.includes(k));
-      const implementedVisibleDomains = prefs.domainOrder.filter(
-        (k) => IMPLEMENTED_DOMAINS.includes(k) && prefs.visibleDomains.includes(k),
+      const exposedVisibleDomains = prefs.domainOrder.filter(
+        (k) => EXPOSED_DOMAINS.includes(k) && prefs.visibleDomains.includes(k),
       );
-      const orderedVisibleDomains = implementedVisibleDomains.length > 0
-        ? implementedVisibleDomains
-        : [...IMPLEMENTED_DOMAINS];
+      const orderedVisibleDomains = exposedVisibleDomains.length > 0
+        ? exposedVisibleDomains
+        : [...EXPOSED_DOMAINS];
       const effectiveBoardTab = orderedVisibleBoards.includes(activeBoardTab)
         ? activeBoardTab
         : (orderedVisibleBoards[0] || null);
       const effectiveDomain = orderedVisibleDomains.includes(activeDomain)
         ? activeDomain
         : (orderedVisibleDomains[0] || 'requirement');
+      const effectiveDomainMeta = DOMAIN_TABS.find((d) => d.key === effectiveDomain)
+        || { key: effectiveDomain, label: effectiveDomain, phase1: false };
 
       const renderActiveBoard = () => {
         if (effectiveBoardTab === 'requirement') {
@@ -4549,6 +4565,7 @@ ${CFG_CSS}`;
                         type: 'button',
                         role: 'tab',
                         'aria-selected': effectiveDomain === key,
+                        'data-testid': `wb-domain-tab-${key}`,
                         title: meta.phase1 ? meta.label : `${meta.label}（二期待澄清）`,
                         className: `heluo-wb-tab${effectiveDomain === key ? ' active' : ''}`,
                         onClick: () => setActiveDomain(key),
@@ -4579,7 +4596,7 @@ ${CFG_CSS}`;
                     loading,
                     t,
                   })
-                  : renderPhase2Placeholder(t),
+                  : renderPhase2Placeholder(t, effectiveDomainMeta),
               ),
             )
             : null),
@@ -5221,6 +5238,7 @@ ${CFG_CSS}`;
       PLUGIN_ID,
       TAB_KIND,
       IMPLEMENTED_DOMAINS,
+      EXPOSED_DOMAINS,
       inject,
       apply,
       workbenchApi,

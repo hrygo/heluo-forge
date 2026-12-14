@@ -251,20 +251,22 @@ test('client.js static guard: single-file, zero mock/squad/auto-send, and struct
     assert.equal(safeRe.test(source), true, `CSS 中 ${hoverCls} 必须严格限定在 .heluo-wb-clickable:hover`);
   }
   assert.equal(/\.heluo-wb-inprog-pill(?:\.heluo-wb-clickable)?:hover\b/u.test(source), false, '进行中汇总胶囊不得定义悬停态');
-  const uNodeLitRule = source.match(/\.heluo-wb-u-node\.lit\{[^}]+\}/u)?.[0] ?? '';
-  const uNodeHoverRule = source.match(/\.heluo-wb-u-node\.heluo-wb-clickable:hover\{[^}]+\}/u)?.[0] ?? '';
-  assert.match(uNodeLitRule, /background:color-mix\(in srgb,var\(--wb-blue\) \d+%,var\(--wb-surface\)\)/u, 'U 型流点亮节点必须使用基于 --wb-surface 的不透明实色背景以防透视');
-  assert.doesNotMatch(uNodeLitRule, /background:var\(--wb-blue-soft\)/u);
-  assert.match(uNodeHoverRule, /background:color-mix\(in srgb,var\(--wb-blue\) \d+%,var\(--wb-surface\)\)/u, 'U 型流悬停节点必须使用基于 --wb-surface 的不透明实色背景以防透视');
+  const extractRuleBody = (selectorRe) => source.match(new RegExp(`${selectorRe.source}\\s*\\{([^}]+)\\}`, 'u'))?.[1] ?? '';
+  const uNodeLitBody = extractRuleBody(/\.heluo-wb-u-node\.lit/);
+  const uNodeHoverBody = extractRuleBody(/\.heluo-wb-u-node\.heluo-wb-clickable:hover/);
+  const opaqueMixRe = /(?:^|;)\s*background\s*:\s*color-mix\(\s*in srgb\s*,\s*var\(--wb-blue\)\s+\d+%\s*,\s*var\(--wb-surface\)\s*\)/u;
+  assert.match(uNodeLitBody, opaqueMixRe, 'U 型流点亮节点必须使用基于 --wb-surface 的不透明实色背景以防透视');
+  assert.doesNotMatch(uNodeLitBody, /(?:^|;)\s*background\s*:\s*var\(--wb-blue-soft\)\s*(?:;|$)/u);
+  assert.match(uNodeHoverBody, opaqueMixRe, 'U 型流悬停节点必须使用基于 --wb-surface 的不透明实色背景以防透视');
 
-  const btnPrimaryHoverRule = source.match(/\.heluo-wb-btn-sm\.solid:hover:not\(:disabled\),\.heluo-wb-btn\.heluo-wb-btn-primary:hover:not\(:disabled\),\.heluo-wb-btn-primary:hover:not\(:disabled\)\{[^}]+\}/u)?.[0] ?? '';
-  assert.match(btnPrimaryHoverRule, /color:var\(--wb-on-primary\)/u, '主按钮悬停态必须显式声明对比前景色');
-  const cfgSolidHoverRule = source.match(/\.heluo-wb-cfg-btn\.solid:hover:not\(:disabled\)\{[^}]+\}/u)?.[0] ?? '';
-  assert.match(cfgSolidHoverRule, /color:var\(--dsw-alias-label-primary-foreground\)/u, '配置实心主按钮悬停态必须显式声明前景色');
-  const dlvPrimaryHoverRule = source.match(/\.heluo-wb-dlv-btn\.primary:hover:not\(:disabled\)\{[^}]+\}/u)?.[0] ?? '';
-  assert.match(dlvPrimaryHoverRule, /color:var\(--dsw-alias-label-primary-foreground\)/u, '交付卡片主按钮悬停态必须显式声明前景色');
-  const progActiveHoverRule = source.match(/\.heluo-wb-prog-pill\.active:hover\{[^}]+\}/u)?.[0] ?? '';
-  assert.match(progActiveHoverRule, /color:var\(--wb-on-primary\)/u, '进展板激活胶囊悬停态必须显式声明前景色');
+  const btnPrimaryHoverBody = extractRuleBody(/\.heluo-wb-btn-sm\.solid:hover:not\(:disabled\)\s*,\s*\.heluo-wb-btn\.heluo-wb-btn-primary:hover:not\(:disabled\)\s*,\s*\.heluo-wb-btn-primary:hover:not\(:disabled\)/);
+  assert.match(btnPrimaryHoverBody, /(?:^|;)\s*color\s*:\s*var\(--wb-on-primary\)/u, '主按钮悬停态必须显式声明对比前景色');
+  const cfgSolidHoverBody = extractRuleBody(/\.heluo-wb-cfg-btn\.solid:hover:not\(:disabled\)/);
+  assert.match(cfgSolidHoverBody, /(?:^|;)\s*color\s*:\s*var\(--dsw-alias-label-primary-foreground\)/u, '配置实心主按钮悬停态必须显式声明前景色');
+  const dlvPrimaryHoverBody = extractRuleBody(/\.heluo-wb-dlv-btn\.primary:hover:not\(:disabled\)/);
+  assert.match(dlvPrimaryHoverBody, /(?:^|;)\s*color\s*:\s*var\(--dsw-alias-label-primary-foreground\)/u, '交付卡片主按钮悬停态必须显式声明前景色');
+  const progActiveHoverBody = extractRuleBody(/\.heluo-wb-prog-pill\.active:hover/);
+  assert.match(progActiveHoverBody, /(?:^|;)\s*color\s*:\s*var\(--wb-on-primary\)/u, '进展板激活胶囊悬停态必须显式声明前景色');
 
   // 扫描包内全部源码与清单：严禁内置 Mock、分队开关、或非允许测试文件
   const filesToScan = [
@@ -1908,7 +1910,7 @@ test('TopBar 分队选择、进展板悬停收敛、动态 brandStore 与无 URL
           abnormal: '',
           avgAccept: '',
           avgAnalyze: '',
-          inProgress: '',
+          inProgress: 'https://dop.corp.example/dop/asd/listmode?stageId=inProgress',
           pending: '',
           accepted: 'https://dop.corp.example/dop/asd/listmode?stageId=accepted',
         },
@@ -2045,13 +2047,19 @@ test('client avoids persistent host notify(info) and auto-dismisses workbench no
   assert.match(source, /return\s*\(\)\s*=>\s*clearTimeout\(timer\);/u);
 });
 
-test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domain picker in CustomPreferencesModal, and keeps connection settings silent when ready', async () => {
+test('exposes requirement/dev/delivery/insight domain tabs, hides project/test, renders safe phase-2 placeholders, and preserves full 6-domain order in CustomPreferencesModal', async () => {
   const source = readFileSync(CLIENT_PATH, 'utf8');
   const treeHarness = createTreeHooksHarness();
+  const memoHooksRuntime = {
+    ...treeHarness.hooksRuntime,
+    useCallback: (fn, deps) => treeHarness.hooksRuntime.useMemo(() => fn, deps),
+  };
+  const fetchUrls = [];
 
   const { plugin } = loadClientModule(source, {
-    hooksRuntime: treeHarness.hooksRuntime,
+    hooksRuntime: memoHooksRuntime,
     fetchImpl: async (url) => {
+      fetchUrls.push(url);
       if (url.includes('/bootstrap')) {
         return {
           ok: true,
@@ -2065,9 +2073,9 @@ test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domai
               rolePreset: 'req_mgr',
               visibleBoards: ['requirement'],
               boardOrder: ['requirement', 'implementation', 'project'],
-              // 模拟历史持久化仍含全部旧域或新 6 域的情况
+              // 模拟历史持久化仍含全部 6 域的情况，验证仅露出开放的 4 域
               visibleDomains: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
-              domainOrder: ['project', 'requirement', 'dev', 'test', 'delivery', 'insight'],
+              domainOrder: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
               activeTeamId: '',
             },
           }),
@@ -2080,6 +2088,9 @@ test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domai
     },
   });
 
+  assert.deepEqual([...plugin.IMPLEMENTED_DOMAINS], ['requirement']);
+  assert.deepEqual([...plugin.EXPOSED_DOMAINS], ['requirement', 'dev', 'delivery', 'insight']);
+
   const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
   plugin.apply(ctx);
 
@@ -2087,9 +2098,10 @@ test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domai
   assert.equal(ctx.registeredSlots.some((s) => s.meta.name === 'settings.section'), false, '不应向宿主 settings.section 注册多余卡片');
 
   const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
-  treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-757' }));
+  const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-757' }));
+  rerender();
   await new Promise((r) => setTimeout(r, 20));
-  const tree = treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-757' }));
+  let tree = rerender();
 
   const findByClass = (node, cls) => {
     if (!node || typeof node !== 'object') return null;
@@ -2104,40 +2116,97 @@ test('issue #757: hides unimplemented phase-2 domain tabs, omits redundant domai
     return node.children ? findByClass(node.children, cls) : null;
   };
 
-  // 即使历史偏好带多域，一期单域可用时隐藏 .heluo-wb-tabs，也不渲染二期占位卡
-  assert.equal(findByClass(tree, 'heluo-wb-tabs'), null, '仅单一已实现域时应隐藏域页签栏 .heluo-wb-tabs');
-  assert.equal(JSON.stringify(tree).includes('二期待澄清'), false, '主界面不得露出二期空占位域');
-  assert.equal(findNodeByTestId(tree, 'wb-connection-settings'), null, '正常就绪态保持连接配置静默，不展开表单');
-  assert.ok(findNodeByTestId(tree, 'wb-req-clarify-btn'), '单域直接展示需求域内容');
+  // 页签栏应展示且仅展示 需求、研发、交付、洞察 4 域，隐藏项目与测试
+  const tabsBar = findByClass(tree, 'heluo-wb-tabs');
+  assert.ok(tabsBar, '开放 4 域时必须渲染域页签栏 .heluo-wb-tabs');
+  const tabLabels = (tabsBar.children?.flat?.() ?? []).map((btn) => btn.children?.flat?.().join?.('') ?? '');
+  assert.deepEqual(tabLabels, ['需求', '研发', '交付', '洞察']);
+  assert.equal(findNodeByTestId(tree, 'wb-domain-tab-project'), null, '应继续隐藏未开放的 project 页签');
+  assert.equal(findNodeByTestId(tree, 'wb-domain-tab-test'), null, '应继续隐藏未开放的 test 页签');
 
-  // 定制弹窗不应渲染「领域页签显示与排序」及二期空占位域勾选
-  const modalTree = treeHarness.renderTree({
-    type: plugin.CustomPreferencesModal,
-    props: {
-      initialPrefs: {
-        rolePreset: 'req_mgr',
-        visibleBoards: ['requirement'],
-        boardOrder: ['requirement', 'implementation', 'project'],
-        visibleDomains: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
-        domainOrder: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
-      },
-      onClose: () => {},
-      onSave: async (next) => next,
-      onConfigUpdated: () => {},
-      busy: false,
-    },
-    children: [],
-  });
-  const modalStr = JSON.stringify(modalTree);
-  assert.equal(modalStr.includes('领域页签显示与排序'), false, '单域时不渲染未实现领域页签勾选排序区');
-  for (const label of ['项目', '研发', '测试', '交付', '洞察']) {
-    assert.equal(modalStr.includes(`"${label}"`), false, `定制弹窗不应展示未实现域选项: ${label}`);
+  assert.equal(findNodeByTestId(tree, 'wb-connection-settings'), null, '正常就绪态保持连接配置静默，不展开表单');
+  assert.ok(findNodeByTestId(tree, 'wb-req-clarify-btn'), '默认激活需求域内容');
+
+  // 点击切换 研发 / 交付 / 洞察 页签应渲染对应二期占位卡片且不触发新的上游查询
+  const fetchesBeforeSwitch = fetchUrls.length;
+  for (const [key, label] of [['dev', '研发'], ['delivery', '交付'], ['insight', '洞察']]) {
+    const tabBtn = findNodeByTestId(tree, `wb-domain-tab-${key}`);
+    assert.ok(tabBtn, `缺少域页签 wb-domain-tab-${key}`);
+    tabBtn.props.onClick();
+    tree = rerender();
+    const placeholder = findNodeByTestId(tree, 'wb-phase2-placeholder');
+    assert.ok(placeholder, `切换到 ${key} 域应渲染 wb-phase2-placeholder`);
+    assert.equal(placeholder.props['data-domain-key'], key);
+    const placeholderText = JSON.stringify(placeholder);
+    assert.ok(placeholderText.includes(label));
+    assert.ok(placeholderText.includes('二期待澄清'));
   }
+  assert.equal(fetchUrls.length, fetchesBeforeSwitch, '切换未实现域页签不得发起上游请求');
+
+  // 点回需求页签恢复需求域正文
+  findNodeByTestId(tree, 'wb-domain-tab-requirement').props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-req-clarify-btn'));
 
   treeHarness.unmountAll();
   for (const disposer of ctx.effects) {
     if (typeof disposer === 'function') disposer();
   }
+
+  // 定制弹窗：展示 4 个开放域显隐与排序，隐藏项目/测试，至少保留 1 个开放域且不破坏完整 6 域排序
+  const modalHarness = createTreeHooksHarness();
+  const savedSnapshots = [];
+  const { plugin: modalPlugin } = loadClientModule(source, { hooksRuntime: modalHarness.hooksRuntime });
+  const renderModal = () => modalHarness.renderTree({
+    type: modalPlugin.CustomPreferencesModal,
+    props: {
+      initialPrefs: {
+        rolePreset: 'req_mgr',
+        visibleBoards: ['requirement'],
+        boardOrder: ['requirement', 'implementation', 'project'],
+        // 刻意混入被隐藏的 project，验证不会导致开放域全部取消勾选
+        visibleDomains: ['requirement', 'project', 'dev'],
+        domainOrder: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
+      },
+      onClose: () => {},
+      onSave: async (next) => {
+        savedSnapshots.push(next);
+        return next;
+      },
+      onConfigUpdated: () => {},
+      busy: false,
+    },
+    children: [],
+  });
+
+  let modalTree = renderModal();
+  const modalStr = JSON.stringify(modalTree);
+  assert.equal(modalStr.includes('领域页签显示与排序'), true);
+  for (const label of ['需求', '研发', '交付', '洞察']) {
+    assert.equal(modalStr.includes(`"${label}"`), true, `定制弹窗应展示开放域选项: ${label}`);
+  }
+  for (const hiddenLabel of ['项目', '测试']) {
+    assert.equal(modalStr.includes(`"${hiddenLabel}"`), false, `定制弹窗不应展示隐藏域选项: ${hiddenLabel}`);
+  }
+
+  // 取消勾选 dev（剩余开放域 requirement），再尝试取消最后 1 个开放域 requirement 应被拒绝
+  findNodeByTestId(modalTree, 'wb-cfg-domain-toggle-dev').props.onChange({ target: { checked: false } });
+  modalTree = renderModal();
+  assert.equal(findNodeByTestId(modalTree, 'wb-cfg-domain-toggle-dev').props.checked, false);
+
+  findNodeByTestId(modalTree, 'wb-cfg-domain-toggle-requirement').props.onChange({ target: { checked: false } });
+  modalTree = renderModal();
+  assert.equal(findNodeByTestId(modalTree, 'wb-cfg-domain-toggle-requirement').props.checked, true, '至少须保留 1 个开放域');
+
+  // 上移 dev（从开放域第 2 项移到第 1 项），应仅在完整 6 域 domainOrder 中与 requirement 交换，不丢失隐藏域 project/test
+  findNodeByTestId(modalTree, 'wb-cfg-domain-up-dev').props.onClick();
+  modalTree = renderModal();
+  const saveBtn = findByClass(modalTree, 'solid');
+  await saveBtn.props.onClick();
+  assert.equal(savedSnapshots.length, 1);
+  assert.deepEqual([...savedSnapshots[0].domainOrder], ['dev', 'project', 'requirement', 'test', 'delivery', 'insight']);
+
+  modalHarness.unmountAll();
 });
 
 test('issue #753: all modals, FallbackDrawer, and TodosPopover support Escape (with busy guard), backdrop mousedown close, Tab focus trap, and focus restoration', () => {

@@ -3,12 +3,13 @@
  *
  * 严格约束：
  *   1. 拒绝遗留 squadId / activeSquadId / groupId 与任何凭据字段，仅允许个人布局与所选分队标识 activeTeamId；
- *   2. 只持久化 rolePreset、三大进展板/六大领域页签的显隐与排序及 activeTeamId，绝不混存凭据或业务正文。
+ *   2. 只持久化 rolePreset、三大进展板/六大领域页签的显隐与排序（默认展示 requirement / dev / delivery / insight）及 activeTeamId，绝不混存凭据或业务正文。
  */
 import { ERROR_CODES, WorkbenchError } from './errors.mjs';
 
 export const BOARD_KEYS = Object.freeze(['requirement', 'implementation', 'project']);
 export const DOMAIN_KEYS = Object.freeze(['requirement', 'project', 'dev', 'test', 'delivery', 'insight']);
+export const DEFAULT_VISIBLE_DOMAINS = Object.freeze(['requirement', 'dev', 'delivery', 'insight']);
 export const LEGACY_DOMAIN_ALIASES = Object.freeze({
   efficiency: 'insight',
 });
@@ -17,25 +18,25 @@ export const ROLE_PRESETS = Object.freeze({
   biz_mgr: Object.freeze({
     visibleBoards: ['requirement', 'project'],
     boardOrder: ['requirement', 'project', 'implementation'],
-    visibleDomains: ['requirement'],
+    visibleDomains: [...DEFAULT_VISIBLE_DOMAINS],
     domainOrder: ['requirement', 'project', 'test', 'dev', 'delivery', 'insight'],
   }),
   req_mgr: Object.freeze({
     visibleBoards: ['requirement', 'implementation', 'project'],
     boardOrder: ['requirement', 'implementation', 'project'],
-    visibleDomains: ['requirement'],
+    visibleDomains: [...DEFAULT_VISIBLE_DOMAINS],
     domainOrder: ['requirement', 'project', 'dev', 'test', 'delivery', 'insight'],
   }),
   dev_owner: Object.freeze({
     visibleBoards: ['implementation', 'requirement', 'project'],
     boardOrder: ['implementation', 'requirement', 'project'],
-    visibleDomains: ['requirement'],
+    visibleDomains: [...DEFAULT_VISIBLE_DOMAINS],
     domainOrder: ['requirement', 'dev', 'delivery', 'test', 'project', 'insight'],
   }),
   tech_lead: Object.freeze({
     visibleBoards: ['project', 'implementation', 'requirement'],
     boardOrder: ['project', 'implementation', 'requirement'],
-    visibleDomains: ['requirement'],
+    visibleDomains: [...DEFAULT_VISIBLE_DOMAINS],
     domainOrder: ['requirement', 'project', 'dev', 'delivery', 'insight', 'test'],
   }),
   custom: null,
@@ -47,7 +48,7 @@ export const DEFAULT_PREFERENCES = Object.freeze({
   rolePreset: 'req_mgr',
   visibleBoards: Object.freeze(['requirement', 'implementation', 'project']),
   boardOrder: Object.freeze(['requirement', 'implementation', 'project']),
-  visibleDomains: Object.freeze(['requirement']),
+  visibleDomains: DEFAULT_VISIBLE_DOMAINS,
   domainOrder: Object.freeze(['requirement', 'project', 'dev', 'test', 'delivery', 'insight']),
   activeTeamId: '',
 });
@@ -213,6 +214,28 @@ export function validatePreferencesPatch(input, base = DEFAULT_PREFERENCES) {
 }
 
 /**
+ * 将早期单域收敛期保存的内置预设偏好平滑升级为最新预设展示域；
+ * custom 手工定制保持用户原选择不覆盖。
+ *
+ * @param {object} stored
+ */
+function migrateStoredPreferences(stored) {
+  if (!isPlainObject(stored)) return stored;
+  const preset = typeof stored.rolePreset === 'string' && stored.rolePreset !== 'custom'
+    ? ROLE_PRESETS[stored.rolePreset]
+    : null;
+  if (
+    preset
+    && Array.isArray(stored.visibleDomains)
+    && stored.visibleDomains.length === 1
+    && stored.visibleDomains[0] === 'requirement'
+  ) {
+    return { ...stored, visibleDomains: [...preset.visibleDomains] };
+  }
+  return stored;
+}
+
+/**
  * 创建个人定制偏好存储。
  * 默认使用进程内存 Map 按 userKey 隔离；支持注入可选 storage（get/set）对接宿主持久化。
  */
@@ -225,7 +248,7 @@ export function createPreferencesStore({ storage = null } = {}) {
       try {
         const stored = await storage.get(key);
         if (isPlainObject(stored)) {
-          return validatePreferencesPatch(stored, DEFAULT_PREFERENCES);
+          return validatePreferencesPatch(migrateStoredPreferences(stored), DEFAULT_PREFERENCES);
         }
       } catch (err) {
         if (throwOnError) {
