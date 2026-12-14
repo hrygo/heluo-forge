@@ -139,7 +139,7 @@ test('the base patch disables official access, generic model configuration and l
   // A disabled row carries nothing else: there is no config left to run it with.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    ['agent-preset-registry', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-account-notifications', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
+    ['compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-account-notifications', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
     '顶层行只覆盖声明的官方停用项、内置运行时与压缩预算的启动依赖',
   );
 });
@@ -269,17 +269,17 @@ test('反向：内置运行时两行的任何一处改动都被识别，并说�
   assert.deepEqual(evaluate(expressionOf(inPlaceEverywhere, 'workspace-dependencies', 'root'), PAYLOAD, 'darwin'), IN_PLACE_ROOT, 'an app bundle would be written into by the interpreters it carries');
 });
 
-test('the Basic compaction engine and preset registry wait for Loader without requiring the budget plugin', async () => {
+test('the Basic compaction engine takes its ordering from the base service, not from a Loader barrier', async () => {
   const text = await read(BASE_PATCH);
   const rows = topRows(text);
+  // 宿主升级后已无旧版的 loader await 屏障：继续注入会让该行永久 pending（实测）。
+  // 预算钩子必须先于引擎挂载，因此让引擎依赖底座服务；底座在预算行之后挂载并提供该服务。
   assert.deepEqual(rows.get('compaction-basic'), [
     "name: '@deepseek-ai/dsh-compaction-basic'",
-    'inject: { loader: { await: true } }',
+    "inject: ['forgeEnterpriseBase']",
   ]);
-  assert.deepEqual(rows.get('agent-preset-registry'), [
-    "name: '@deepseek-ai/dsh-agent-preset-registry'",
-    'inject: { loader: { await: true } }',
-  ]);
+  assert.equal(rows.has('agent-preset-registry'), false, '预设注册器不需要启动屏障，注入 await 会让它永久 pending');
+  assert.doesNotMatch(text, /await: true/u, '当前宿主的模板不再使用 loader await 屏障');
   assert.match(text, /^ {4}- id: heluo-compaction-defaults\n {6}name: '@heluo\/forge-enterprise-bundle\/compaction-defaults'\n {6}config:\n {8}headroomTokens: 32000\n {8}maxTokens: 12000$/mu);
 });
 

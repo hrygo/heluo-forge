@@ -9,7 +9,7 @@
  * A built-in credential backend in a new temporary directory contains only synthetic
  * fixture data. That proves provider binding, not enterprise IAM or target storage.
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -147,6 +147,54 @@ async function loaderYaml(host) {
   return (text) => parseEntryYaml(text) ?? [];
 }
 
+/**
+ * 真实 Web 组合启动：演练的 Loader 检查直接挂载行，看不到“在真实启动中永久 pending”的行
+ * （宿主升级后已无旧版 loader await 屏障，继续注入会让预设注册器与压缩引擎永久等待）。
+ * 观察点是启动公告行与“did not activate”告警；两者同时满足才算组合可用。
+ */
+async function bootInstalledWebComposition(tarball) {
+  const bootProfile = 'forgebundleboot';
+  const bootDir = join(dshHome, 'profiles', bootProfile);
+  mkdirSync(bootDir, { recursive: true });
+  writeFileSync(join(bootDir, 'package.json'), `${JSON.stringify({
+    name: bootProfile,
+    private: true,
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } },
+  }, null, 2)}\n`);
+  execFileSync(dsh, ['plugin', '--profile', bootProfile, 'add', tarball, '--offline', '--ignore-scripts'], {
+    cwd: bootDir, env: isolatedEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const child = spawn(dsh, ['--profile', bootProfile, '--port', '0', '--no-open'], {
+    cwd: bootDir, env: isolatedEnv, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  const collect = (chunk) => { output += chunk; };
+  child.stdout.on('data', collect);
+  child.stderr.on('data', collect);
+  const closed = new Promise((settle) => child.once('close', settle));
+  child.once('error', (error) => { output += `\nspawn error: ${error.message}`; });
+  const deadline = setTimeout(() => child.kill('SIGTERM'), 120_000);
+  try {
+    await new Promise((settle) => {
+      const poll = setInterval(() => {
+        if (!output.includes('dsh web: ')) return;
+        clearInterval(poll);
+        // 告警块先于公告行打印；留一点时间让尾部输出刷完再判定。
+        setTimeout(settle, 1_500);
+      }, 100);
+      closed.then(() => { clearInterval(poll); settle(); });
+    });
+  } finally {
+    clearTimeout(deadline);
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    await closed;
+  }
+  const inactive = output.split('\n').filter((line) => /\): (?:pending|failed)/u.test(line));
+  record('web-composition-boots-with-every-row-active', output.includes('dsh web: ') && inactive.length === 0, {
+    announcement: output.includes('dsh web: '), inactive: inactive.slice(0, 8),
+  });
+}
+
 async function probeCompactionDefaults(host, profileRows) {
   const load = name => import(pathToFileURL(host.resolve(name)).href);
   const [{ Context }, { default: Loader }, { default: Group }, { createScope }] =
@@ -164,8 +212,16 @@ async function probeCompactionDefaults(host, profileRows) {
   const rootCompaction = startup.find(row => row.name === compactionName);
   const registry = startup.find(row => row.name === registryName);
   if (profile === 'sdk' && !rootCompaction) throw new Error('installed sdk lacks a root Basic compaction entry');
-  if (!startup.length || startup.some(row => row.inject?.loader?.await !== true)) {
-    throw new Error(`installed ${profile} lacks Loader readiness for compaction startup`);
+  // 升级后宿主已无旧版的 loader await 屏障：继续注入会让该行永久 pending，预设与压缩链全断。
+  // 预算钩子必须先于引擎挂载，所以引擎改为依赖底座服务；底座在预算行之后挂载并提供该服务。
+  if (!startup.length || startup.some(row => row.inject?.loader !== undefined)) {
+    throw new Error(`installed ${profile} still declares the retired Loader barrier`);
+  }
+  const ordered = (row) => Array.isArray(row.inject)
+    ? row.inject.includes('forgeEnterpriseBase')
+    : row.inject?.forgeEnterpriseBase !== undefined;
+  if (rootCompaction && !ordered(rootCompaction)) {
+    throw new Error('installed sdk root compaction does not wait for the enterprise base service');
   }
   const presetRows = registry ? profileRows.filter(row => row.name === '@deepseek-ai/dsh-agent-preset' && !row.disabled) : [];
   if (registry && !presetRows.some(row => row.config.id === registry.config.default)) {
@@ -185,7 +241,7 @@ async function probeCompactionDefaults(host, profileRows) {
       const baseUrl = pathToFileURL(host.resolve('@deepseek-ai/dsh/package.json')).href;
       await ctx.plugin(Loader, { baseUrl }).await();
       ctx.loader.builtins.group = Group;
-      for (const name of ['llm', 'tokenMeter', 'sessions', 'agents']) ctx.provide(name, {});
+      for (const name of ['llm', 'tokenMeter', 'sessions', 'agents', 'forgeEnterpriseBase']) ctx.provide(name, {});
       ctx.provide('sessionProjections', { register: () => ({}) });
       const rows = structuredClone([...startup, ...compactionPresets, { ...budgetRow, name: budgetUrl, ...overrides }]);
       await ctx.loader.root.update(rows);
@@ -572,6 +628,8 @@ try {
     ...auditReleaseClosure(skillsManagerDir, { allowInstalledBinLinks: true }),
   ];
   record('installed-final-tarball-closure', closure.length === 0, { errors: closure, isolatedEmptyStore: true, registryUnreachable: true });
+  // Web 组合的真实启动回归：只会在真实引导里暴露的 pending 行。
+  if (profile === 'web') await bootInstalledWebComposition(first.tarball);
   pinInstalledSuite('install');
   const installedIamCli = join(enterpriseDir, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   const provision = spawnSync('node', [

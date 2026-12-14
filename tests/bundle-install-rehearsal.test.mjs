@@ -61,9 +61,9 @@ test('rehearsal composition checks retain brand and skills and reject missing or
 });
 
 for (const profile of profiles) {
-  test(`the bundle install/upgrade/uninstall/rollback rehearsal passes (${profile})`, { skip, timeout: 300_000 }, () => {
+  test(`the bundle install/upgrade/uninstall/rollback rehearsal passes (${profile})`, { skip, timeout: 360_000 }, () => {
     const output = execFileSync(process.execPath, [script], {
-      encoding: 'utf8', timeout: 240_000, env: { ...process.env, DSH_HOST_PROBE_PROFILE: profile },
+      encoding: 'utf8', timeout: 300_000, env: { ...process.env, DSH_HOST_PROBE_PROFILE: profile },
     });
     assert.match(output, /install-v1-with-patch-and-workspace-intact/);
     assert.match(output, /installed-patch-disables-official-rows/);
@@ -81,6 +81,7 @@ for (const profile of profiles) {
       }
     }
     assert.match(output, /install-real-loader-instantiates-members/);
+    if (profile === 'web') assert.match(output, /^ok +web-composition-boots-with-every-row-active$/mu);
     assert.match(output, /installed-skill-candidate-shape/);
     assert.match(output, /installed-skill-get-by-candidate/);
     assert.match(output, /installed-patch-independent-manager-and-policy-union/);

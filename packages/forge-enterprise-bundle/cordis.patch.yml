@@ -72,14 +72,14 @@
   config:
     pythonEnvironment: !!js "process.env.DSH_PRIMARY_RUNTIME ? 'workspace-dependencies' : 'user'"
 
-# Loader 完成本轮挂载后，独立 profile 的根压缩器与 Web 的预设注册器才启动。
+# 压缩预算由下方 heluo-compaction-defaults 的全局 internal/config 钩子补默认值，因此它必须
+# 先于引擎挂载。宿主升级后已无旧版的 loader await 屏障（继续注入会让该行永久 pending），
+# 改为对底座服务的有序依赖：预算行在底座之前挂载并装好钩子，底座随后 ctx.provide 该服务，
+# 引擎等到服务可用才初始化，读到的就是合并后的预算。
 # compaction-basic 的包名同时限定 src/compaction-defaults.mjs 的匹配范围。
 - id: compaction-basic
   name: '@deepseek-ai/dsh-compaction-basic'
-  inject: { loader: { await: true } }
-- id: agent-preset-registry
-  name: '@deepseek-ai/dsh-agent-preset-registry'
-  inject: { loader: { await: true } }
+  inject: ['forgeEnterpriseBase']
 
 # 企业底座独占共享策略目录与审计。应用层只消费 policy，不插入第二份。
 - insert:
