@@ -7,7 +7,7 @@
 | 包名 | `@heluo/forge-engineering-bundle` |
 | 设计文档 | [CORP-DSH-DESIGN-019](../../docs/design/plugins/forge-engineering.md) |
 | 兼容 DSH | 见包清单 `engines.dsh`；实际可用与受管保护以锁定宿主验证为准 |
-| 定位 | Web 与企业桌面的可选研发套件；依赖同一 profile 已选择并实际挂载的精确匹配[企业底座](../forge-enterprise-bundle/README.md)，不禁用官方账号、模型或凭据行 |
+| 定位 | 桌面应用的可选研发套件；依赖同一 profile 已选择并实际挂载的精确匹配[企业底座](../forge-enterprise-bundle/README.md)，不禁用官方账号、模型或凭据行 |
 | 状态 | 状态：可用（条款包加载、适用性选择、预算约束、五类开关判定、UI 工作台容器与补丁层已有离线单元测试验证；DevOps（DOP）与 Gitee 成员各自携带离线测试与本地探针证据；企业生产服务端、真实 `dop`/`gh` 密钥链与双端宿主 GUI 联调仍待实机验证） |
 
 ## 组合与能力

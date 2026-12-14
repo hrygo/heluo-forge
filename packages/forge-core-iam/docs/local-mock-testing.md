@@ -166,9 +166,7 @@ HELUO_IAM_ALLOW_INSECURE_HTTP=true
 
 如果测试包需要预置模拟网关，设置 `HELUO_IAM_MANAGED_MODELS_BASE_URL`、`HELUO_IAM_DEFAULT_PROVIDER=enterprise` 和 `HELUO_IAM_DEFAULT_MODEL`。网关的发布地址由 `MOCK_GATEWAY_HOSTNAME`、`MOCK_GATEWAY_PORT` 和 `MOCK_GATEWAY_PREFIX` 决定，`--print-config` 输出的 base URL 已包含三者；使用主机名时按上一节加入静态 hosts 映射，监听仍在回环地址。模型清单由 `MOCK_GATEWAY_MODELS` 提供，`/models` 返回全部条目，对话请求的 `model` 原样回显，默认模型取清单首项。
 
-1. 运行测试交付包的启动器安装插件，启动 DSH 并打开测试入口。
-2. 在向导中发起模拟登录。浏览器从模拟 IdP 返回配置的回调地址后，向导应显示登录完成。回调端口为 `0` 时由系统分配。
-3. 如需验证模拟网关，录入非空测试 Key。模型列表应出现 `mock-chat-1`，发送消息应收到模拟回复。
+测试交付包是桌面包：安装后首次启动时应用自行装入企业插件，登录在应用内完成，步骤见[桌面内登录与业务浏览器会话](#桌面内登录与业务浏览器会话)。回调端口为 `0` 时由系统分配。如需验证模拟网关，录入非空测试 Key；模型列表应出现 `mock-chat-1`，发送消息应收到模拟回复。
 
 ### 桌面内登录与业务浏览器会话
 

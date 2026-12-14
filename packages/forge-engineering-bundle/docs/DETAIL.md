@@ -1,6 +1,6 @@
 # Engineering Suite
 
-An optional suite for Web and Forge Desktop that brings together DevOps changes, Gitee repositories, and issue delivery. Install and enable the exact matching Enterprise Foundation base in the same profile first. It includes enterprise sign-in; no separate IAM installation is needed.
+An optional suite for the XiaoYuan Work desktop app that brings together DevOps changes, Gitee repositories, and issue delivery. Install and enable the exact matching Enterprise Foundation base in the same profile first. It includes enterprise sign-in; no separate IAM installation is needed.
 
 ## Features
 
