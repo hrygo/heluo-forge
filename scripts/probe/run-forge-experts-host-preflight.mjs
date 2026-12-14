@@ -25,14 +25,13 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { auditReleaseClosure, npmLaunch } from '../lib/bundle-rules.mjs';
+import { auditReleaseClosure, execNpm } from '../lib/bundle-rules.mjs';
 import { ENTERPRISE_BASE } from '../lib/forge-dependency-rules.mjs';
 import { enterpriseGroupErrors } from '../lib/forge-gate-rules.mjs';
 import { parsePatchBlocks } from '../lib/patch-layer-blocks.mjs';
 import { resolveDshProbeHost } from '../lib/dsh-probe-runtime.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const buildNode = process.env.FORGE_EXPERTS_PROBE_NODE ?? process.execPath;
 const builderScript = resolve(repo, 'scripts/build-enterprise-bundle.mjs');
 const targetVersion = readFileSync(join(repo, '.dsh-version'), 'utf8').trim();
 const EXPERTS = '@heluo/forge-experts';
@@ -437,7 +436,7 @@ export async function apply(ctx, config = {}) {
 function buildPreflightTarball(id, entry, source) {
   const destination = join(artifactDir, entry.split('/')[1]);
   const run = spawnSync(
-    buildNode,
+    process.execPath,
     [builderScript, '--root', source, '--entry', entry, destination],
     { cwd: workDir, env: { ...isolatedEnv, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }, encoding: 'utf8', timeout: 60_000 },
   );
@@ -479,9 +478,8 @@ function installTarballsOffline({ experts, enterpriseBase }) {
   mkdirSync(installDir, { recursive: true });
   writeFileSync(join(installDir, 'package.json'), '{"name":"forge-experts-preflight-profile","private":true}\n');
   try {
-    const { command, prefix } = npmLaunch(buildNode);
-    execFileSync(command,
-      [...prefix, '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', 'install', enterpriseBase.tarball, experts.tarball],
+    execNpm(
+      ['--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', 'install', enterpriseBase.tarball, experts.tarball],
       { cwd: installDir, env: isolatedEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 },
     );
   } catch (error) {
@@ -858,24 +856,10 @@ function readGitStatus() {
   }
 }
 
-function runTargetCli(args, timeout) {
-  let desktop;
-  try {
-    desktop = resolveDshProbeHost({ dsh: dshBin });
-  } catch {
-    desktop = null;
-  }
-  const useElectron = Boolean(desktop?.cliEntry);
-  return spawnSync(useElectron ? desktop.runtime : dshBin, useElectron ? ['--expose-internals', desktop.cliEntry, ...args] : args, {
-    cwd: workDir,
-    env: useElectron ? { ...isolatedEnv, ELECTRON_RUN_AS_NODE: '1' } : isolatedEnv,
-    encoding: 'utf8',
-    timeout,
-  });
-}
-
 function composeTargetProfile({ experts, enterpriseBase }) {
-  const run = (...args) => runTargetCli(args, 60_000);
+  const run = (...args) => spawnSync(dshBin, args, {
+    cwd: workDir, env: isolatedEnv, encoding: 'utf8', timeout: 60_000,
+  });
   const succeeded = (stage, result) => {
     if (result.status === 0) return true;
     record(stage, 'FAIL', { exitCode: result.status, error: result.error?.message, stderr: result.stderr?.trim() });
@@ -955,7 +939,7 @@ async function main() {
       const child = spawnSync(
         probeHost.runtime,
         ['--expose-internals', fileURLToPath(import.meta.url), ...process.argv.slice(2)],
-        { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', FORGE_EXPERTS_PROBE_NODE: buildNode }, stdio: 'inherit' },
+        { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit' },
       );
       reentered = true;
       process.exitCode = child.status ?? 2;
@@ -1007,7 +991,7 @@ async function main() {
   await verifyClientSingleBundleContract(installedPkgDir);
 
   // Step 4: Locate target DSH CLI & verify profile dump-config composition
-  const versionRun = runTargetCli(['--version'], 20_000);
+  const versionRun = spawnSync(dshBin, ['--version'], { cwd: workDir, env: isolatedEnv, encoding: 'utf8', timeout: 20_000 });
   if (versionRun.error || versionRun.status !== 0) {
     record('dsh-cli-available', 'BLOCKED', {
       dshBin,
