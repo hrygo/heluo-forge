@@ -305,19 +305,32 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   const profile = ctx.get('profileContext');
-  const publishCliBinding = prepareCliBinding(profile, {
-    context: ctx,
-    resolution: ctx.get('pluginPackages')?.resolution,
-    onUnavailable: (reason) => {
-      const repair = reason === 'registration-withdrawn' ? '请修复命令行登记并重新启动对应 Host。'
-        : reason === 'activation-unavailable' ? '请检查绑定文件位置并重新启动对应 Host。'
-          : reason === 'target-missing' ? '未发现命令行登记文件，请重启对应 Host 或从小原 Work 修复命令行工具。'
-            : reason === 'target-invalid' ? '命令行登记文件无效，请从小原 Work 修复命令行工具或重启应用。'
-              : reason === 'target-changed' ? '命令行登记文件已变化，请重启对应 Host。'
-                : '请检查 Host 配置、扩展包补丁或重启对应 Host。';
-      try { ctx.logger?.warn?.(`CLI 绑定未启用（${reason}），Host 凭据服务继续运行。${repair}`); } catch { /* Reporting must not prevent Host startup. */ }
-    },
-  });
+  // 当前基线 把非必需行的激活失败降级为启动告警；"CLI 绑定无法确认失效" 必须阻止 Host 启动
+  // （否则旧绑定可能继续授权命令读取），所以按 fail-loud 语义交给进程级处理器终止。
+  const failLoud = (error) => {
+    // 真实宿主由 app-boot 安装 Loader；只有它才具备进程级 fail-loud 处理器。
+    // 单元测试直接调用 apply，没有 Loader，保持同步抛出即可。
+    if (ctx.get('loader') !== undefined) setImmediate(() => { throw error; });
+    throw error;
+  };
+  let publishCliBinding;
+  try {
+    publishCliBinding = prepareCliBinding(profile, {
+      context: ctx,
+      resolution: ctx.get('pluginPackages')?.resolution,
+      onUnavailable: (reason) => {
+        const repair = reason === 'registration-withdrawn' ? '请修复命令行登记并重新启动对应 Host。'
+          : reason === 'activation-unavailable' ? '请检查绑定文件位置并重新启动对应 Host。'
+            : reason === 'target-missing' ? '未发现命令行登记文件，请重启对应 Host 或从小原 Work 修复命令行工具。'
+              : reason === 'target-invalid' ? '命令行登记文件无效，请从小原 Work 修复命令行工具或重启应用。'
+                : reason === 'target-changed' ? '命令行登记文件已变化，请重启对应 Host。'
+                  : '请检查 Host 配置、扩展包补丁或重启对应 Host。';
+        try { ctx.logger?.warn?.(`CLI 绑定未启用（${reason}），Host 凭据服务继续运行。${repair}`); } catch { /* Reporting must not prevent Host startup. */ }
+      },
+    });
+  } catch (error) {
+    failLoud(error);
+  }
   const result = validateConfig(rawConfig);
   if ('issues' in result) {
     throw new KeychainProviderError('KEYCHAIN_CONFIG_INVALID', 'keychain provider config is invalid', {

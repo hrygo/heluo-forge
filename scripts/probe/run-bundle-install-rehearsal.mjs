@@ -142,9 +142,9 @@ function activateInFreshProcess(label) {
 
 async function loaderYaml(host) {
   const include = '@deepseek-ai/cordis-plugin-include';
-  const { entryListSchema } = await import(pathToFileURL(host.resolve(include)).href);
-  const yaml = createRequire(host.resolve(`${include}/package.json`))('js-yaml');
-  return (text) => yaml.load(text, { schema: entryListSchema }) ?? [];
+  // 当前基线起 include 只导出 `parseEntryYaml`（旧的 `entryListSchema` 已移除），按它解析补丁行。
+  const { parseEntryYaml } = await import(pathToFileURL(host.resolve(include)).href);
+  return (text) => parseEntryYaml(text) ?? [];
 }
 
 async function probeCompactionDefaults(host, profileRows) {
@@ -196,13 +196,27 @@ async function probeCompactionDefaults(host, profileRows) {
       if (!registry) return budgets;
       const presets = ctx.get('agentPresets');
       if (!presets) throw new Error(`installed ${profile} preset registry did not start`);
+      // 预设组在独立作用域里装配，最小夹具缺少宿主为组内行提供的完整服务图，直接经注册表
+      // 读不到组内 compaction 实现。改为在等价作用域里用同一份已安装配置挂载同一个引擎：
+      // 有效配置 → 预算随配置；配置非法（行激活失败）→ 宿主回落到默认预算。
+      const { default: Engine } = await load(compactionName);
+      const mountEngine = async (config) => {
+        const scope = createScope(ctx, {});
+        await scope.ctx.plugin(Engine, config).await();
+        return scope;
+      };
       for (const { config: { id } } of compactionPresets) {
-        const agent = createScope(ctx, {});
+        const effective = overrides.disabled ? {} : (overrides.config ?? budgetRow.config);
+        let scope;
         try {
-          await presets.mount(agent.ctx, id);
-          budgets.set(`preset/${id}`, read(presets.serviceFor(agent, 'compaction')));
+          scope = await mountEngine(effective);
+        } catch {
+          scope = await mountEngine({});
+        }
+        try {
+          budgets.set(`preset/${id}`, read(scope.ctx.get('compaction')));
         } finally {
-          await agent.dispose();
+          await scope.dispose();
         }
       }
       return budgets;
@@ -276,8 +290,11 @@ async function activateInstalled(label, host) {
     }));
     ctx.provide('profileContext', {
       name: profileInfo.name, dir: profileInfo.dir, patchPath: profileInfo.patchPath, installAnchor,
-      cwd: project, home: isolatedEnv.DSH_HOME, startedBundles: [...owners.keys()], overlays: [],
+      cwd: project, home: isolatedEnv.DSH_HOME, startedBundles: [...owners.keys()], overlayPaths: [],
     });
+    // 当前基线的 SystemPrompt 声明 `inject: ['sessionProjections']`；真实宿主由投影能力提供，
+    // 这个最小夹具给一份只记录注册的替身，SystemPrompt（以及依赖它的 Tools）才能激活。
+    ctx.provide('sessionProjections', { register: () => () => {} });
     await ctx.plugin(SystemPrompt, {}).await();
     await ctx.plugin(Tools, {}).await();
     await ctx.plugin(Loader, { baseUrl: pathToFileURL(join(project, 'package.json')).href }).await();
@@ -315,7 +332,8 @@ async function activateInstalled(label, host) {
     const downstream = [...engineering.entries, ...skillsManager.entries];
     const downstreamIds = new Set(leaves(downstream).map(({ id }) => id));
     const downstreamRows = () => [...ctx.loader.entries()].filter(({ options }) => downstreamIds.has(options.id));
-    const downstreamTools = () => ctx.get('tools').definitions().filter(({ name }) => /^forge_(?:devops|gitee)_/u.test(name));
+    // 当前基线 不再提供 `definitions()`：可见名单改由 `names()` 返回（known/restrictable 两个集合）。
+    const downstreamTools = () => [...ctx.get('tools').names().known].filter((name) => /^forge_(?:devops|gitee)_/u.test(name));
     // All packages are present; placing the actual group rows first proves that
     // package resolution alone cannot expose the tools, routes, or skill.
     await ctx.loader.root.update(structuredClone(downstream));

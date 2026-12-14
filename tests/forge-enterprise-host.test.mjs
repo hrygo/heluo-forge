@@ -398,6 +398,7 @@ test('native Host: the Xiaoyuan plugin runs on a row that only says it is on, ov
     const { before, routes } = fx.boot({ probePaths: [xiaoyuanApi, control] });
     const status = Object.fromEntries(routes.map(({ path, status }) => [path, status]));
     // The plugin's route refuses a bare GET with 403; a path nobody registered gets the Host's own answer.
+    // 插件路由按 0.3.0 语义显式匿名注册，因此未授权请求仍到达处理器并得到它自己的 403。
     assert.notEqual(status[control], 403);
     return { ...before, registered: status[xiaoyuanApi] === 403 };
   };

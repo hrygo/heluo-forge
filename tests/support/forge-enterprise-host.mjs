@@ -38,7 +38,8 @@ export function apply(ctx) {
     const path = process.env.FORGE_HOST_RESULT;
     try {
       await ctx.loader.await();
-      const root = ctx.root;
+      // Cordis 4.2 起 `ctx.root` 需 inject 才可取；本插件只需读服务，直接用自身上下文解析（get 沿父链查找）。
+      const root = ctx;
       const input = JSON.parse(process.env.FORGE_HOST_INPUT);
       if (input.waitForReady) await new Promise(resolve => root.get('appReady').onReady(resolve));
       const result = { before: snapshot(root) };
