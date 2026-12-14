@@ -488,7 +488,7 @@ test('desktop CLI failures stay quiet during startup and manual repair still rep
   });
   assert.equal((await second.shell.outcome).started, true);
   assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair']);
-  assert.deepEqual(calls[1].input, { ...cli, profileDir, env: repairEnv });
+  assert.deepEqual(calls[1].input, { ...cli, profileDir, env: repairEnv, expectedTarballSha256: sha256Of('tarball bytes') });
   assert.deepEqual({ firstLaunch: first.messages.length, nextLaunch: second.messages.length }, { firstLaunch: 0, nextLaunch: 0 });
   const diagnostic = readFileSync(diagnosticLog, 'utf8');
   assert.match(diagnostic, /IAM_CLI_TARGET_UNAVAILABLE/);
