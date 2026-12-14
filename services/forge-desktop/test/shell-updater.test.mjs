@@ -8,6 +8,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -15,6 +16,7 @@ import { pathToFileURL } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
 import { createUpdateNoticeState } from '../src/update-notice-state.mjs';
+import { createUpdater } from '../src/updater.mjs';
 import { ORIGIN, LAUNCH, tick, temp, employeePackage, world, toldOf, desktopLogin, iamNavigation, iamFetchFixture } from './helpers/fake-electron.mjs';
 
 function readyUpdate(action, { currentVersion = '0.2.0', target = '0.3.0', force = false, open, apply } = {}) {
@@ -1297,4 +1299,83 @@ test('leaving the application ends the download under way', { timeout: 20_000 },
   await tick();
   assert.equal(updater.handed.signal.aborted, true);
   assert.equal(fx.log.at(-1), 'quit');
+});
+
+test('persisted forced update blocks workspace across offline restarts, missing updater config, and offline retries until lifted', async (t) => {
+  const root = temp(t);
+  const cacheDir = join(root, 'updates');
+  const updateStatePath = join(cacheDir, 'notice.json');
+  const payload = Buffer.from('forced-installer-payload');
+  const sha512 = createHash('sha512').update(payload).digest('base64');
+  let feedMode = 'forced';
+  const makeUpdater = ({ currentVersion = '0.1.0', downloadFail = true } = {}) => createUpdater({
+    currentVersion,
+    platform: 'win32',
+    resolveNsisScope: async () => '/currentuser',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir,
+    fetchText: async () => {
+      if (feedMode === 'offline') throw new Error('ECONNREFUSED');
+      if (feedMode === 'lifted') return 'version: 0.1.0\npath: setup-0.1.0.exe\nsha512: ' + sha512 + '\n';
+      return `version: 0.6.0\npath: setup-0.6.0.exe\nsha512: ${sha512}\nminSupportedVersion: 0.6.0\n`;
+    },
+    fetchBuffer: async () => { throw new Error('no blockmap'); },
+    downloadFile: async (_url, dest) => {
+      if (downloadFail) throw new Error('ECONNREFUSED');
+      writeFileSync(dest, payload);
+    },
+  });
+
+  const waitForLoad = async (page, predicate) => {
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline) {
+      const last = page.fileLoads.at(-1);
+      if (last && predicate(last)) return last;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    return page.fileLoads.at(-1);
+  };
+
+  // 1. Online forced update persists policy.json and blocks workspace when download fails.
+  const fx1 = world(t, { updater: makeUpdater({ downloadFail: true }), updateStatePath, appVersion: '0.1.0' });
+  assert.deepEqual(await fx1.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.equal(fx1.processes.length, 0);
+
+  // 2. Offline restart still blocks workspace and keeps retry-update even after retrying while offline.
+  feedMode = 'offline';
+  const fx2 = world(t, { updater: makeUpdater({ downloadFail: true }), updateStatePath, appVersion: '0.1.0' });
+  assert.deepEqual(await fx2.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.equal(fx2.processes.length, 0);
+  const page2 = fx2.windows[0].page.webContents;
+  assert.equal((await waitForLoad(page2, (l) => l.query.action === 'retry-update')).query.action, 'retry-update');
+  page2.own['did-navigate-in-page']({}, `${page2.getURL()}#heluo-retry`, true);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(fx2.processes.length, 0);
+  assert.equal(page2.fileLoads.at(-1).query.code, 'UPDATE_REQUIRED');
+  assert.equal((await waitForLoad(page2, (l) => l.query.action === 'retry-update')).query.action, 'retry-update');
+
+  // 3. Even if update config / resolver returns null on restart, persisted policy.json still blocks entry.
+  const fxMissingConfig = world(t, { resolveUpdater: async () => null, updateStatePath, appVersion: '0.1.0' });
+  assert.deepEqual(await fxMissingConfig.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.equal(fxMissingConfig.processes.length, 0);
+  assert.equal((await waitForLoad(fxMissingConfig.windows[0].page.webContents, (l) => l.query.action === 'retry-update')).query.action, 'retry-update');
+
+  // 4. After downloading the forced package while online, an offline restart allows installing the verified local package.
+  feedMode = 'forced';
+  const downloader = makeUpdater({ downloadFail: false });
+  await downloader.checkForUpdates();
+  assert.equal((await downloader.downloadUpdate()).status, 'ready');
+  feedMode = 'offline';
+  const fxCachedOffline = world(t, { updater: makeUpdater({ downloadFail: true }), updateStatePath, appVersion: '0.1.0' });
+  assert.deepEqual(await fxCachedOffline.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.equal(fxCachedOffline.processes.length, 0);
+  const readyLoad = await waitForLoad(fxCachedOffline.windows[0].page.webContents, (l) => l.query.action === 'apply-update');
+  assert.equal(readyLoad.query.action, 'apply-update');
+  assert.equal(readyLoad.query.updatePhase, 'ready');
+
+  // 5. A trusted manifest lifting the requirement allows workspace entry.
+  feedMode = 'lifted';
+  const fxLifted = world(t, { updater: makeUpdater({ downloadFail: true }), updateStatePath, appVersion: '0.1.0' });
+  assert.equal((await fxLifted.shell.outcome).started, true);
+  assert.equal(fxLifted.processes.length, 1);
 });

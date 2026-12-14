@@ -1765,6 +1765,7 @@ function verificationPoints(profile, packages = [ENTRY_PACKAGE], foundation = nu
 /** 安装时刻留存的制品证据文件名；只放在 profile 目录下，不进 profile 清单。 */
 export const INSTALL_RECORD_FILE = '.heluo-enterprise-install.json';
 export const ENGINEERING_INSTALL_RECORD_FILE = '.heluo-engineering-install.json';
+export const ENGINEERING_STATE_FILE = '.heluo-engineering-state.json';
 const XIAOYUAN_INSTALL_RECORD = '.heluo-xiaoyuan-install.json';
 const XIAOYUAN_PENDING_SELECTION = '.heluo-xiaoyuan-pending-selection.json';
 
@@ -3152,15 +3153,66 @@ function archivePathFor(profile, spec) {
     ? resolve(profile.dir, spec.slice(5)) : null;
 }
 
-function originalReceipt(profile, plan) {
-  const path = installRecordPath(profile, plan.recordFile);
+function readRawProfileFile(path, unavailableMessage) {
   try {
     if (!lstatSync(path).isFile()) throw new Error();
     return readFileSync(path);
   } catch (error) {
     if (error?.code === 'ENOENT') return null;
-    throw new InitError('RECEIPT_UNAVAILABLE', `init: 无法安全读取 ${plan.packageName} 的安装证据`, '请管理员核对 profile 的记录文件；本次不覆盖该文件。');
+    throw new InitError('RECEIPT_UNAVAILABLE', unavailableMessage, '请管理员核对 profile 的记录文件；本次不覆盖该文件。');
   }
+}
+
+function originalReceipt(profile, plan) {
+  return readRawProfileFile(installRecordPath(profile, plan.recordFile), `init: 无法安全读取 ${plan.packageName} 的安装证据`);
+}
+
+function originalEngineeringState(profile) {
+  return readRawProfileFile(join(profile.dir, ENGINEERING_STATE_FILE), `init: 无法安全读取 ${ENGINEERING_PACKAGE} 的用户选择记录`);
+}
+
+function readEngineeringState(profile) {
+  const bytes = originalEngineeringState(profile);
+  if (bytes === null) return { bytes: null, state: null };
+  try {
+    const parsed = JSON.parse(bytes);
+    if (parsed?.schema === 1 && parsed.package === ENGINEERING_PACKAGE
+      && (parsed.state === 'installed' || parsed.state === 'uninstalled')
+      && (parsed.source === 'managed' || parsed.source === 'native')) {
+      return { bytes, state: parsed };
+    }
+  } catch {
+    // Corrupted selection state is treated as absent; receipt checks remain fail-closed.
+  }
+  return { bytes, state: null };
+}
+
+function writeEngineeringState(profile, { state, source }) {
+  writeAtomicContents(
+    join(profile.dir, ENGINEERING_STATE_FILE),
+    `${JSON.stringify({ schema: 1, package: ENGINEERING_PACKAGE, state, source, updatedAt: new Date().toISOString() }, null, 2)}\n`,
+  );
+}
+
+function hasSuiteMemberLinks(profile) {
+  return ENGINEERING_MEMBERS.some((member) => profile.manifest?.optionalDependencies?.[member] === SUITE_MEMBER_LINKS[member]
+    || profile.manifest?.dependencies?.[member] === SUITE_MEMBER_LINKS[member]);
+}
+
+function hasExistingFoundationContract(profile) {
+  if (installedManifestOf(profile)?.forgeEnterprise !== undefined) return true;
+  if (existsSync(foundationLockPath(profile))) return true;
+  const receiptPath = installRecordPath(profile, INSTALL_RECORD_FILE);
+  if (lstatSync(receiptPath, { throwIfNoEntry: false })?.isFile()) {
+    const record = readInstallRecord(profile, ENTRY_PACKAGE, INSTALL_RECORD_FILE);
+    if (record === null || record.forgeEnterprise !== undefined) return true;
+  }
+  if (existsSync(join(profile.dir, XIAOYUAN_INSTALL_RECORD))
+    || existsSync(join(profile.dir, ENGINEERING_STATE_FILE))
+    || profileCompanionReceipts(profile).length > 0) {
+    return true;
+  }
+  return false;
 }
 
 function pathAbsent(path) {
@@ -3297,8 +3349,10 @@ function preservesUninstalledEngineering(profile, { allowCorruptReceiptReset = f
   if (!Array.isArray(selection.bundles)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
   try {
     if (!installationAbsent(profile, selection, ENGINEERING_PACKAGE)) return false;
+    const { state } = readEngineeringState(profile);
+    if (state !== null) return true;
     const bytes = originalReceipt(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE });
-    if (bytes === null) return false;
+    if (bytes === null) return hasSuiteMemberLinks(profile);
     if (validHistoricalEngineeringReceipt(bytes)) return true;
     if (allowCorruptReceiptReset) {
       const receiptPath = installRecordPath(profile, ENGINEERING_INSTALL_RECORD_FILE);
@@ -3310,6 +3364,30 @@ function preservesUninstalledEngineering(profile, { allowCorruptReceiptReset = f
     if (error instanceof InitError) throw error;
   }
   throw recoveryUnavailable(ENGINEERING_PACKAGE);
+}
+
+function canReuseNativeSuite(profile, { engineering, releaseVersion, enterprisePlan, hasCompanionWrites, preserveEngineering, engState, lines }) {
+  if (!preserveEngineering || enterprisePlan.needsWrite || hasCompanionWrites) return null;
+  if (!Object.hasOwn(profile.manifest.dependencies ?? {}, ENGINEERING_PACKAGE)) return null;
+  if (installedVersionOf(profile, ENGINEERING_PACKAGE) !== engineering.version) return null;
+  const receiptBytes = originalReceipt(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE });
+  if (receiptBytes !== null) {
+    const receipt = readInstallRecord(profile, ENGINEERING_PACKAGE, ENGINEERING_INSTALL_RECORD_FILE);
+    const recognizedOldReceipt = receipt !== null
+      && validHistoricalEngineeringReceipt(receiptBytes)
+      && (receipt.version !== engineering.version || engState.state?.state === 'uninstalled' || engState.state?.source === 'native');
+    if (!recognizedOldReceipt) return null;
+  }
+  if (!grantsFoundationPeer(installedManifestOf(profile, ENGINEERING_PACKAGE), releaseVersion)) {
+    throw verifyFailure(`原生安装的 ${ENGINEERING_PACKAGE} 不依赖底座 ${releaseVersion}`);
+  }
+  lines.push(receiptBytes === null
+    ? '研发扩展：保留同版原生安装与选择，本次不生成套件安装证据'
+    : '研发扩展：识别历史旧回执并保留合法原生重装与选择，本次不生成套件安装证据');
+  return {
+    selected: (profile.manifest.dsh?.profile?.bundles ?? []).includes(ENGINEERING_PACKAGE),
+    fromHistoricalReceipt: receiptBytes !== null,
+  };
 }
 
 // The original file: reference can disappear when Finder replaces an older
@@ -3568,13 +3646,62 @@ function verifyRetainedPackage(profile, plan, selection, foundation, { requireAr
   }
 }
 
-async function installFoundation({ activePlans, recovery, extensionWrites = [], xiaoyuanPlan = null, standalone = [], packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines }) {
+function restoreBytes(path, bytes) {
+  if (bytes === null) {
+    if (existsSync(path)) unlinkSync(path);
+  } else {
+    writeAtomicContents(path, bytes);
+  }
+}
+
+async function verifyUnmodifiedBeforeWrite({
+  profile, activePlans, recovery, extensionWrites, before, manifestAtEntry, readDump, oldDump, foundation, published,
+  engineeringStateAtEntry, credentialStateUnknown,
+}) {
+  if (published.length > 0 || credentialStateUnknown) return false;
+  for (const item of recovery) {
+    if (item.path === null) {
+      if (!pathAbsent(installedPackageDir(profile, item.plan.packageName))) return false;
+      continue;
+    }
+    archiveManifest(item.path, item.plan.packageName, item.record.version, item.record.tarballSha256);
+    if (installedVersionOf(profile, item.plan.packageName) !== item.record.version
+      || installedTreeSha256(installedPackageDir(profile, item.plan.packageName)) !== item.record.installedTreeSha256) {
+      return false;
+    }
+  }
+  for (const ext of extensionWrites) {
+    const name = ext.manifest.name;
+    if (!Object.hasOwn(before.dependencies, name) && !pathAbsent(installedPackageDir(profile, name))) return false;
+  }
+  const currentBytes = readFileSync(profile.manifestPath);
+  if (!currentBytes.equals(manifestAtEntry)) return false;
+  const current = profileSelection(profile);
+  if (!restoredSelectionMatches(profile, before, current, recovery)) return false;
+  if (recovery.some(({ plan, receiptBytes }) => !isDeepStrictEqual(originalReceipt(profile, plan), receiptBytes))) return false;
+  if (!isDeepStrictEqual(originalEngineeringState(profile), engineeringStateAtEntry)) return false;
+  for (const plan of activePlans) {
+    if (plan.unverified === true) continue;
+    if (!plan.needsWrite) verifyRetainedPackage(profile, plan, current, foundation, { requireArchive: true });
+  }
+  if (await readDump() !== oldDump) return false;
+  return true;
+}
+
+async function installFoundation({
+  activePlans, recovery, extensionWrites = [], xiaoyuanPlan = null, standalone = [], packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
+  nextEngineeringState = null,
+}) {
   // 回滚要把清单还原成进入本次安装时的字节：成员 link 的重建会重排键序与缩进。
   const manifestAtEntry = readFileSync(profile.manifestPath);
+  const engineeringStateAtEntry = originalEngineeringState(profile);
+  let engineeringStateUpdated = false;
   const identities = new Map();
   const published = [];
   let credentialStateUnknown = false;
   let xiaoyuanMerged = xiaoyuanPlan?.stagedBundle !== undefined && xiaoyuanPlan.code === undefined;
+  let initialAddAttempted = false;
+  let initialAddSucceeded = false;
   const add = ['plugin', '--profile', profile.name, 'add'];
   try {
     // Give native pnpm the complete peer set in a single package operation.
@@ -3589,12 +3716,14 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
       '--offline',
       '--ignore-scripts',
     ];
+    initialAddAttempted = true;
     let install = await packageStep(installArgs, 'INSTALL_FAILED');
     if (install.code !== 0 && xiaoyuanMerged) {
       xiaoyuanMerged = false;
       xiaoyuanPlan.preinstalled = false;
       install = await packageStep([...baseInstallArgs, '--offline', '--ignore-scripts'], 'INSTALL_FAILED');
     }
+    initialAddSucceeded = install.code === 0;
     if (install.code !== 0) {
       throw new InitError('INSTALL_FAILED', `init: dsh plugin add 失败（退出码 ${install.code}）`, '停止目标 DSH，并检查宿主包管理日志后重试。');
     }
@@ -3668,12 +3797,33 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
       published.push(item);
       recordAtomic(profile, plan, `${JSON.stringify(record, null, 2)}\n`);
     }
+    if (nextEngineeringState !== null) {
+      engineeringStateUpdated = true;
+      writeEngineeringState(profile, nextEngineeringState);
+    }
     for (const plan of activePlans) identities.set(plan.packageName, plan.identity ?? { identity: 'confirmed' });
     // Provision last: a keychain write/rebind plus delivery-file cleanup is
     // not reversible by package rollback, and no evidence write follows it.
     const secret = await provision(() => { credentialStateUnknown = true; });
     return { verification, secret, identities };
   } catch (error) {
+    if (initialAddAttempted && !initialAddSucceeded && error instanceof InitError && error.code === 'PROFILE_STORE_MISMATCH') {
+      let unmodified = false;
+      try {
+        unmodified = await verifyUnmodifiedBeforeWrite({
+          profile, activePlans, recovery, extensionWrites, before, manifestAtEntry, readDump, oldDump, foundation, published,
+          engineeringStateAtEntry, credentialStateUnknown,
+        });
+      } catch {
+        unmodified = false;
+      }
+      if (unmodified) {
+        error.rollback = { status: 'restored' };
+        error.next = `首次写入被 store 不一致拒绝，已核验原包树、原归档、选择、回执和有效配置均未改变，可直接纠正存储目录后重试。${error.next}`;
+        lines.push('恢复：首次写入被 store 不一致拒绝，已核验原状态未变，跳过多余重装');
+        throw error;
+      }
+    }
     let restored = true;
     if (xiaoyuanPlan !== null) xiaoyuanPlan.preinstalled = false;
     const xiaoyuanExtraRestore = xiaoyuanMerged && xiaoyuanPlan.rollbackSource !== undefined
@@ -3718,12 +3868,14 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
     }
     for (const { plan, receiptBytes } of published) {
       try {
-        if (receiptBytes === null) {
-          const target = installRecordPath(profile, plan.recordFile);
-          if (existsSync(target)) unlinkSync(target);
-        } else {
-          recordAtomic(profile, plan, receiptBytes);
-        }
+        restoreBytes(installRecordPath(profile, plan.recordFile), receiptBytes);
+      } catch {
+        restored = false;
+      }
+    }
+    if (engineeringStateUpdated) {
+      try {
+        restoreBytes(join(profile.dir, ENGINEERING_STATE_FILE), engineeringStateAtEntry);
       } catch {
         restored = false;
       }
@@ -3731,7 +3883,8 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
     try {
       const current = profileSelection(profile);
       if (!restoredSelectionMatches(profile, before, current, recovery, xiaoyuanExtraRestore) || await readDump() !== oldDump
-        || recovery.some(({ plan, receiptBytes }) => !isDeepStrictEqual(originalReceipt(profile, plan), receiptBytes))) restored = false;
+        || recovery.some(({ plan, receiptBytes }) => !isDeepStrictEqual(originalReceipt(profile, plan), receiptBytes))
+        || !isDeepStrictEqual(originalEngineeringState(profile), engineeringStateAtEntry)) restored = false;
       for (const plan of activePlans) {
         if (plan.unverified === true) continue;
         if (!plan.needsWrite) verifyRetainedPackage(profile, plan, current, foundation, { requireArchive: true });
@@ -4852,6 +5005,9 @@ export async function runInit(input = {}) {
     if (foundation !== null && !options.dryRun) releaseLock = acquireFoundationLock(target);
     if (profileExists(profileName, { env, home })) {
       profile = inspectProfile({ profile: profileName, env, home });
+      if (foundation === null && hasExistingFoundationContract(profile)) {
+        throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
+      }
     } else {
       // Native --from-default-profile replaces an existing directory. An absent
       // manifest does not prove that it is safe to replace (or delete) one.
@@ -4860,6 +5016,9 @@ export async function runInit(input = {}) {
         throw new InitError('PROFILE_INVALID', `init: profile「${profileName}」目录已存在但缺少 package.json`, '保留现有目录和其中的数据；请管理员修复原 profile 后重试。');
       } catch (error) {
         if (error?.code !== 'ENOENT') throw error;
+      }
+      if (foundation === null && existsSync(foundationLockPath(target))) {
+        throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
       }
       if (options.dryRun) {
         plannedProfileCreate = true;
@@ -4918,31 +5077,13 @@ export async function runInit(input = {}) {
     }
 
     const enterprisePlan = planPackageInstall(profile, { packageName: ENTRY_PACKAGE, recordFile: INSTALL_RECORD_FILE, bundle: release });
+    const engState = foundation !== null ? readEngineeringState(profile) : { bytes: null, state: null };
     const preserveEngineering = foundation !== null && engineering !== null && options.preserveEngineeringState;
     const preserveUninstalled = preserveEngineering && preservesUninstalledEngineering(profile, {
       allowCorruptReceiptReset: options.reinstallWithoutRollback && !options.dryRun,
       warnings,
     });
     if (preserveUninstalled) lines.push('研发扩展：保留已卸载状态，本次不安装、不选择');
-    const suitePlan = engineering === null || preserveUninstalled
-      ? null
-      : planPackageInstall(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE, bundle: engineering });
-    const suiteDeclared = Object.hasOwn(profile.manifest.dependencies ?? {}, ENGINEERING_PACKAGE);
-    if (foundation !== null && suitePlan !== null) {
-      suitePlan.selected = !suiteDeclared || (profile.manifest.dsh?.profile?.bundles ?? []).includes(ENGINEERING_PACKAGE);
-    }
-    // A repeat desktop setup can bring matching assets without taking ownership
-    // of a native add. This exception never applies to a package write or to a
-    // present but unverifiable receipt; selected suites still pass verifyInstall.
-    const preserveNative = preserveEngineering && !enterprisePlan.needsWrite && suitePlan !== null && !suitePlan.needsWrite
-      && suiteDeclared && originalReceipt(profile, suitePlan) === null;
-    if (preserveNative) {
-      if (!grantsFoundationPeer(installedManifestOf(profile, ENGINEERING_PACKAGE), release.version)) {
-        throw verifyFailure(`原生安装的 ${ENGINEERING_PACKAGE} 不依赖底座 ${release.version}`);
-      }
-      lines.push('研发扩展：保留同版原生安装与选择，本次不生成套件安装证据');
-    }
-    const engineeringPlan = preserveNative ? null : suitePlan;
     // 伴随包沿用同一事务窗口：真正 needsWrite 的只有未安装/需升级/需换制品的那几个，
     // 保留不写的不进 `dsh plugin add`，但仍参与 dependencies 与 bundles 对齐核验。
     const companionPlans = preserveUninstalled
@@ -4956,6 +5097,21 @@ export async function runInit(input = {}) {
         ...planCompanionInstall(profile, companion, { maintenance: options.maintenance === true }),
         companion: true,
       }));
+    const hasCompanionWrites = companionPlans.some((plan) => plan.needsWrite);
+    const suiteDeclared = Object.hasOwn(profile.manifest.dependencies ?? {}, ENGINEERING_PACKAGE);
+    const nativeSuite = engineering === null || preserveUninstalled
+      ? null
+      : canReuseNativeSuite(profile, {
+        engineering, releaseVersion: release.version, enterprisePlan, hasCompanionWrites, preserveEngineering, engState, lines,
+      });
+    const preserveNative = nativeSuite !== null;
+    const suitePlan = engineering === null || preserveUninstalled || preserveNative
+      ? null
+      : planPackageInstall(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE, bundle: engineering });
+    if (foundation !== null && suitePlan !== null) {
+      suitePlan.selected = !suiteDeclared || (profile.manifest.dsh?.profile?.bundles ?? []).includes(ENGINEERING_PACKAGE);
+    }
+    const engineeringPlan = preserveNative ? null : suitePlan;
     // 只有本次交付真的带了研发套件，才能判断「交付未声明的已装伴随包」是否该阻断；
     // 底座单装（engineering === null）时清单必然为空，不据此拒装。
     if (engineering !== null && !preserveUninstalled) {
@@ -5003,10 +5159,6 @@ export async function runInit(input = {}) {
       companionsCleanup: `伴随包随 profile 的依赖与选择移除：退出 DSH 后执行 dsh plugin --profile ${profile.name} remove <包名>，并删除 profiles/${profile.name}/.heluo-companion-<包名>.json 回执。`,
     });
     const replacing = enterprisePlan.replacing;
-    if (foundation === null && (installedManifestOf(profile)?.forgeEnterprise !== undefined
-      || readInstallRecord(profile)?.forgeEnterprise !== undefined)) {
-      throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
-    }
     // 环境判定必须在任何插件安装动作之前完成（issue #776）；dry-run 只读演练不阻断。
     // 判定先于下面每一个计划：小原与其它扩展一样按清单声明的区域裁剪，计划要看到最终的区域（issue #993）。
     const resolvedNetworkPlan = foundation === null
@@ -5121,6 +5273,9 @@ export async function runInit(input = {}) {
 
     // 环境确定后、任何扩展写入前，按员工包清单声明的适用区域裁剪（issue #776）。
     const extensionWrites = cutExtensionsByNetworkZone(deliveredExtensions, resolvedNetworkPlan, dirname(release.dir));
+    if (nativeSuite?.fromHistoricalReceipt && (xiaoyuanPlan?.needsInstall || extensionWrites.length > 0)) {
+      throw new InitError('FOUNDATION_RECEIPT_UNVERIFIED', `init: ${ENGINEERING_PACKAGE} 存在旧安装回执，不能在同次写包流程中按原生重装复用`, '请先清理旧回执或提供与当前交付一致的安装证据，再执行本次维护。');
+    }
     const anyWrite = activePlans.some((plan) => plan.needsWrite) || (foundation !== null && extensionWrites.length > 0);
     // 新增的扩展在 add 之后才进入 bundles；先把它纳入安装后门禁核验的集合。
     standalone = [...new Set([
@@ -5145,9 +5300,29 @@ export async function runInit(input = {}) {
       engineering: {
         entry: { name: ENGINEERING_PACKAGE, version: engineering.version },
         status: preserveNative ? 'preserved-native' : 'preserved-uninstalled',
-        selected: preserveNative ? suitePlan.selected : false,
+        selected: preserveNative ? nativeSuite.selected : false,
       },
     } : null;
+    const nextEngineeringState = foundation === null
+      ? null
+      : preserveUninstalled
+        ? {
+          state: 'uninstalled',
+          source: engState.state?.source
+            ?? (originalReceipt(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE }) !== null
+              ? 'managed' : 'native'),
+        }
+        : preserveNative
+          ? { state: 'installed', source: 'native' }
+          : engineeringPlan !== null
+            ? { state: 'installed', source: 'managed' }
+            : (suiteDeclared && engState.bytes === null
+              ? {
+                state: 'installed',
+                source: originalReceipt(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE }) !== null
+                  ? 'managed' : 'native',
+              }
+              : null);
     const cliOptions = employeeCliSettings(cliSettings);
     let cliFailure;
     const unavailableCli = (error) => {
@@ -5295,6 +5470,7 @@ export async function runInit(input = {}) {
       }
       const xiaoyuan = await completeXiaoyuan();
       const network = await networkZone();
+      if (nextEngineeringState !== null) writeEngineeringState(profile, nextEngineeringState);
       const waitingForIam = secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');
@@ -5467,6 +5643,7 @@ export async function runInit(input = {}) {
       const installed = await installFoundation({
         activePlans, recovery, extensionWrites, xiaoyuanPlan, standalone, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
         verify: timed('verify', verify), readDump, oldDump: rollbackDump, provision: timed('provision', provision), foundation, lines,
+        nextEngineeringState,
       });
       // 工具链放在插件安装成功之后：插件失败回滚时不留工具链半成品；成功后再保证工具就绪。
       if (toolchainWanted) {
@@ -5479,6 +5656,7 @@ export async function runInit(input = {}) {
       }
       const xiaoyuan = await completeXiaoyuan();
       const network = await networkZone();
+      if (nextEngineeringState !== null) writeEngineeringState(profile, nextEngineeringState);
       const waitingForIam = installed.secret.status === 'pending-discovery';
       const registration = waitingForIam ? {} : await completeCli();
       if (!waitingForIam && !deferCli) mark('cli');

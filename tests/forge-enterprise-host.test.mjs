@@ -853,6 +853,50 @@ test('real offline suite lifecycle: native uninstall is preserved by an automati
   await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
 });
 
+test('real offline suite lifecycle: native uninstall stays uninstalled and native reinstall with old receipt reuses cleanly (#671)', options, async (t) => {
+  const fixture = setup(t, { profile: heluoDesktop, installedBase: false, selectedBase: false, installed: [], hostProbe: false });
+  const older = materializeDelivery(fixture, 'older-enterprise');
+  const newer = materializeDelivery(fixture, 'forge-enterprise-bundle');
+  const oldSuite = materializeDelivery(fixture, 'older-engineering', true);
+  const newSuite = materializeDelivery(fixture, 'forge-engineering-bundle', true);
+  const name = '@heluo/forge-engineering-bundle';
+  const receipt = join(fixture.dir, ENGINEERING_INSTALL_RECORD_FILE);
+  const selected = () => JSON.parse(readFileSync(join(fixture.dir, 'package.json')));
+
+  // 1. Managed 0.0.9 -> native remove (leaves old receipt) -> upgrade base -> native add new suite -> repeat setup reuses without fabricating receipt.
+  assert.equal((await runEmployeeInit(fixture, older, '--engineering', oldSuite)).code, 0);
+  const historical = readFileSync(receipt);
+  fixture.plugin('remove', name);
+  const preserve = ['--engineering', newSuite, '--preserve-engineering-state'];
+  const upgraded = await runEmployeeInit(fixture, newer, '--maintenance', ...preserve);
+  assert.equal(upgraded.result.engineering?.status, 'preserved-uninstalled');
+
+  fixture.plugin('add', fixture.bundles['forge-engineering-bundle'].tarball);
+  assert.equal((await runEmployeeInit(fixture, newer)).result.status, 'already-installed');
+  await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
+
+  const reused = await runEmployeeInit(fixture, newer, ...preserve);
+  assert.equal(reused.code, 0, JSON.stringify(reused.result));
+  assert.equal(reused.result.status, 'already-installed');
+  assert.deepEqual(reused.result.engineering, {
+    entry: { name, version: fixture.bundles['forge-engineering-bundle'].manifest.version },
+    status: 'preserved-native',
+    selected: true,
+  });
+  assert.deepEqual(readFileSync(receipt), historical, 'must not fabricate a receipt for native reinstall');
+
+  // 2. Native remove of that native reinstall stays uninstalled on repeat setup with assets.
+  fixture.plugin('remove', name);
+  const afterUninstall = await runEmployeeInit(fixture, newer, ...preserve);
+  assert.equal(afterUninstall.code, 0, JSON.stringify(afterUninstall.result));
+  assert.deepEqual(afterUninstall.result.engineering, {
+    entry: { name, version: fixture.bundles['forge-engineering-bundle'].manifest.version },
+    status: 'preserved-uninstalled',
+    selected: false,
+  });
+  assert.equal(Object.hasOwn(selected().dependencies, name), false);
+});
+
 async function verifyNativeDesktopIdentity(fixture, dir, registration, receipt) {
   const env = { ...fixture.env, LOCALAPPDATA: join(fixture.root, 'local-app-data') };
   delete env.HELUO_IAM_DESKTOP;

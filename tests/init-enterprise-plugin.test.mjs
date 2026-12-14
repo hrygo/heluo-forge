@@ -19,6 +19,7 @@ import {
   CLIENT_SECRET_SCHEMA,
   ENGINEERING_INSTALL_RECORD_FILE,
   ENGINEERING_PACKAGE,
+  ENGINEERING_STATE_FILE,
   ENTERPRISE_CONFIG_FILE,
   PROFILE_ENTERPRISE_CONFIG_FILE,
   METADATA_FILE,
@@ -6885,4 +6886,220 @@ test('retireUnmatchedExtensions 为 true 但未传 extensions 数组时，保留
   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   assert.equal(manifest.dsh.profile.bundles.includes('@heluo/forge-plugin-egm'), true);
   assert.equal(Object.hasOwn(manifest.dependencies ?? {}, '@heluo/forge-plugin-egm'), true);
+});
+
+test('issue #671 item 2: legacy release refuses existing Foundation v1 before staging archives or altering profile', async (t) => {
+  const fx = foundationFixture(t);
+  const v1 = writeFoundationRelease(join(fx.root, 'v1'));
+  assert.equal((await fx.run(v1)).code, 0);
+
+  const beforeManifest = readFileSync(fx.manifestPath);
+  const beforeReceipt = readFileSync(join(fx.profileDir, '.heluo-enterprise-install.json'));
+  const legacy = writeRelease(join(fx.root, 'legacy'), { version: '0.1.0' });
+  const dshPath = join(fx.root, 'bin', process.platform === 'win32' ? 'dsh.exe' : 'dsh');
+  const digest = 'c'.repeat(64);
+  const refused = await fx.run(legacy, '--maintenance', '--reinstall-without-rollback', '--preserve-engineering-state');
+  assert.equal(refused.code, 1);
+  assert.equal(refused.result.error?.code, 'FOUNDATION_CONTRACT_UNVERIFIED');
+  assert.deepEqual(readFileSync(fx.manifestPath), beforeManifest);
+  assert.deepEqual(readFileSync(join(fx.profileDir, '.heluo-enterprise-install.json')), beforeReceipt);
+
+  // Even with desktopArchiveDigest, legacy release must reject before staging anything into enterprise-archives.
+  fx.deliveries.set(legacy.tarballPath, legacy);
+  const stagedRefused = await runInit({
+    argv: ['--release', legacy.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--json'],
+    env: fx.env,
+    home: fx.home,
+    desktopArchiveDigest: digest,
+    exec: async () => assert.fail('legacy refusal on v1 must not run host commands'),
+  });
+  assert.equal(stagedRefused.code, 1);
+  assert.equal(stagedRefused.result.error?.code, 'FOUNDATION_CONTRACT_UNVERIFIED');
+  assert.equal(existsSync(join(fx.env.DSH_HOME, 'enterprise-archives', digest.slice(0, 12))), false);
+});
+
+test('issue #671 item 3: engineering user choice decouples from receipt across native uninstall and historical-receipt native reinstall', async (t) => {
+  // Part A: Native suite observed by init -> user uninstalls -> repeat init with --engineering --preserve-engineering-state stays uninstalled.
+  const fxA = foundationFixture(t);
+  const baseA = writeFoundationRelease(join(fxA.root, 'baseA'));
+  const suiteA = writeFoundationSuite(fxA, join(fxA.root, 'suiteA'));
+  assert.equal((await fxA.run(baseA)).code, 0);
+
+  const manifestA = JSON.parse(readFileSync(fxA.manifestPath, 'utf8'));
+  manifestA.dependencies[ENGINEERING_PACKAGE] = `file:${suiteA.tarballPath}`;
+  manifestA.dsh.profile.bundles.push(ENGINEERING_PACKAGE);
+  writeFileSync(fxA.manifestPath, JSON.stringify(manifestA));
+  const suiteDirA = join(fxA.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+  mkdirSync(suiteDirA, { recursive: true });
+  writeFileSync(join(suiteDirA, 'package.json'), JSON.stringify(suiteA.manifest));
+  for (const member of ['devops', 'gitee']) {
+    const copy = join(suiteDirA, 'node_modules', '@heluo', `forge-plugin-${member}`);
+    mkdirSync(join(copy, 'src'), { recursive: true });
+    writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
+    writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version: '0.2.0' }));
+  }
+  fxA.dump(suiteFoundationDump());
+  const observedNative = await fxA.run(baseA, '--engineering', suiteA.dir, '--preserve-engineering-state');
+  assert.equal(observedNative.code, 0, JSON.stringify(observedNative.result));
+  assert.equal(observedNative.result.engineering?.status, 'preserved-native');
+  assert.equal(existsSync(join(fxA.profileDir, ENGINEERING_INSTALL_RECORD_FILE)), false);
+  assert.equal(JSON.parse(readFileSync(join(fxA.profileDir, ENGINEERING_STATE_FILE), 'utf8')).state, 'installed');
+
+  // Native uninstall removes suite from dependencies/bundles/node_modules; no managed receipt ever existed.
+  const afterRemoveA = JSON.parse(readFileSync(fxA.manifestPath, 'utf8'));
+  delete afterRemoveA.dependencies[ENGINEERING_PACKAGE];
+  afterRemoveA.dsh.profile.bundles = afterRemoveA.dsh.profile.bundles.filter((n) => n !== ENGINEERING_PACKAGE);
+  writeFileSync(fxA.manifestPath, JSON.stringify(afterRemoveA));
+  rmSync(suiteDirA, { recursive: true, force: true });
+  fxA.dump(foundationDump());
+
+  const repeatAfterNativeUninstall = await fxA.run(baseA, '--engineering', suiteA.dir, '--preserve-engineering-state');
+  assert.equal(repeatAfterNativeUninstall.code, 0, JSON.stringify(repeatAfterNativeUninstall.result));
+  assert.deepEqual(repeatAfterNativeUninstall.result.engineering, {
+    entry: { name: ENGINEERING_PACKAGE, version: '0.2.0' },
+    status: 'preserved-uninstalled',
+    selected: false,
+  });
+  assert.equal(existsSync(suiteDirA), false, 'must not reinstall suite after native uninstall');
+
+  // Part B: Managed 0.2.0 -> uninstall leaving 0.2.0 receipt -> base upgrade to 0.2.1 -> native reinstall 0.2.1 -> repeat init reuses without FOUNDATION_RECEIPT_UNVERIFIED.
+  const fxB = foundationFixture(t);
+  const oldBase = writeFoundationRelease(join(fxB.root, 'old'));
+  const newBase = writeFoundationRelease(join(fxB.root, 'new'), { version: '0.2.1' });
+  const oldSuite = writeFoundationSuite(fxB, join(fxB.root, 'old'), '0.2.0');
+  const newSuite = writeFoundationSuite(fxB, join(fxB.root, 'new'), '0.2.1');
+  fxB.dump(suiteFoundationDump('0.2.0'));
+  assert.equal((await fxB.run(oldBase, '--engineering', oldSuite.dir)).code, 0);
+  const oldSuiteReceiptPath = join(fxB.profileDir, ENGINEERING_INSTALL_RECORD_FILE);
+  const oldSuiteReceiptBytes = readFileSync(oldSuiteReceiptPath);
+
+  // User uninstalls old managed suite (old receipt remains on disk).
+  const uninstalledB = JSON.parse(readFileSync(fxB.manifestPath, 'utf8'));
+  delete uninstalledB.dependencies[ENGINEERING_PACKAGE];
+  uninstalledB.dsh.profile.bundles = uninstalledB.dsh.profile.bundles.filter((n) => n !== ENGINEERING_PACKAGE);
+  writeFileSync(fxB.manifestPath, JSON.stringify(uninstalledB));
+  rmSync(join(fxB.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/')), { recursive: true, force: true });
+  fxB.dump(foundationDump('0.2.0'));
+  fxB.dump(foundationDump('0.2.1'));
+  const upgradedBase = await fxB.run(newBase, '--maintenance', '--engineering', newSuite.dir, '--preserve-engineering-state');
+  assert.equal(upgradedBase.code, 0, JSON.stringify(upgradedBase.result));
+  assert.equal(upgradedBase.result.engineering?.status, 'preserved-uninstalled');
+
+  // User natively reinstalls matching 0.2.1 suite (without touching old 0.2.0 receipt).
+  const manifestB = JSON.parse(readFileSync(fxB.manifestPath, 'utf8'));
+  manifestB.dependencies[ENGINEERING_PACKAGE] = `file:${join(fxB.root, 'native-0.2.1.tgz')}`;
+  manifestB.dsh.profile.bundles.push(ENGINEERING_PACKAGE);
+  writeFileSync(fxB.manifestPath, JSON.stringify(manifestB));
+  const suiteDirB = join(fxB.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+  mkdirSync(suiteDirB, { recursive: true });
+  writeFileSync(join(suiteDirB, 'package.json'), JSON.stringify(newSuite.manifest));
+  for (const member of ['devops', 'gitee']) {
+    const copy = join(suiteDirB, 'node_modules', '@heluo', `forge-plugin-${member}`);
+    mkdirSync(join(copy, 'src'), { recursive: true });
+    writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
+    writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version: '0.2.1' }));
+  }
+  fxB.dump(suiteFoundationDump('0.2.1'));
+
+  await fxB.verify();
+  const repeatWithAssets = await fxB.run(newBase, '--engineering', newSuite.dir, '--preserve-engineering-state');
+  assert.equal(repeatWithAssets.code, 0, JSON.stringify(repeatWithAssets.result));
+  assert.equal(repeatWithAssets.result.status, 'already-installed');
+  assert.deepEqual(repeatWithAssets.result.engineering, {
+    entry: { name: ENGINEERING_PACKAGE, version: '0.2.1' },
+    status: 'preserved-native',
+    selected: true,
+  });
+  assert.deepEqual(readFileSync(oldSuiteReceiptPath), oldSuiteReceiptBytes, 'must not fabricate or overwrite receipt');
+});
+
+test('issue #671 item 4: ERR_PNPM_UNEXPECTED_STORE on first write verifies unchanged state, skips redundant reinstall, and allows retry', async (t) => {
+  const fx = foundationFixture(t);
+  const old = writeFoundationRelease(join(fx.root, 'old'));
+  const newer = writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' });
+  assert.equal((await fx.run(old)).code, 0);
+
+  let storeMismatch = true;
+  let dumpState = foundationDump('0.2.0');
+  const packageCalls = [];
+  const dshPath = join(fx.root, 'bin', process.platform === 'win32' ? 'dsh.exe' : 'dsh');
+  const lockPath = join(dirname(fx.profileDir), `.${basename(fx.profileDir)}.heluo-foundation-lock`);
+  const execWithStoreMismatch = async (_bin, args) => {
+    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
+    if (args[0] === 'plugin') {
+      if (args[3] === '--version') return { code: 0, stdout: `${pinnedPnpm}\n`, stderr: '' };
+      packageCalls.push(args);
+      if (args[3] === 'add' && storeMismatch) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'ERR_PNPM_UNEXPECTED_STORE  Unexpected store location',
+        };
+      }
+      if (args[3] === 'add') {
+        const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+        const delivery = fx.deliveries.get(args[4]);
+        manifest.dependencies[ENTRY_PACKAGE] = `file:${args[4]}`;
+        const installed = join(fx.profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'));
+        mkdirSync(installed, { recursive: true });
+        writeFileSync(join(installed, 'package.json'), JSON.stringify(delivery.manifest));
+        writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+        dumpState = foundationDump('0.2.1');
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    return { code: 0, stdout: dumpState, stderr: '' };
+  };
+
+  fx.deliveries.set(newer.tarballPath, newer);
+  const failed = await runInit({
+    argv: ['--release', newer.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--maintenance', '--json'],
+    env: fx.env,
+    home: fx.home,
+    exec: execWithStoreMismatch,
+  });
+  assert.equal(failed.code, 1);
+  assert.equal(failed.result.error?.code, 'PROFILE_STORE_MISMATCH');
+  assert.deepEqual(failed.result.rollback, { status: 'restored' });
+  assert.equal(packageCalls.length, 1, 'must not issue redundant remove/reinstall when first write fails with unmodified state');
+  assert.equal(existsSync(lockPath), false, 'maintenance lock must be released once unmodified state is verified');
+
+  // Retrying after fixing pnpm store succeeds cleanly without FOUNDATION_TRANSACTION_LOCKED.
+  storeMismatch = false;
+  const retried = await runInit({
+    argv: ['--release', newer.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--maintenance', '--json'],
+    env: fx.env,
+    home: fx.home,
+    exec: execWithStoreMismatch,
+  });
+  assert.equal(retried.code, 0, JSON.stringify(retried.result));
+  assert.equal(retried.result.status, 'installed');
+
+  // Negative case: if dump-config or profile state changed/unclear on ERR_PNPM_UNEXPECTED_STORE, lock MUST remain retained.
+  const fxUnclear = foundationFixture(t);
+  const oldU = writeFoundationRelease(join(fxUnclear.root, 'old'));
+  const newU = writeFoundationRelease(join(fxUnclear.root, 'new'), { version: '0.2.1' });
+  assert.equal((await fxUnclear.run(oldU)).code, 0);
+  fxUnclear.deliveries.set(newU.tarballPath, newU);
+  let dumps = 0;
+  const lockPathU = join(dirname(fxUnclear.profileDir), `.${basename(fxUnclear.profileDir)}.heluo-foundation-lock`);
+  const unclearFailed = await runInit({
+    argv: ['--release', newU.dir, '--profile', 'heluo-desktop', '--dsh', join(fxUnclear.root, 'bin', process.platform === 'win32' ? 'dsh.exe' : 'dsh'), '--pnpm-from-host', '--maintenance', '--json'],
+    env: fxUnclear.env,
+    home: fxUnclear.home,
+    exec: async (_bin, args) => {
+      if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
+      if (args[0] === 'plugin') {
+        if (args[3] === '--version') return { code: 0, stdout: `${pinnedPnpm}\n`, stderr: '' };
+        if (args[3] === 'add') return { code: 1, stdout: '', stderr: 'ERR_PNPM_UNEXPECTED_STORE' };
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      dumps += 1;
+      return { code: 0, stdout: dumps === 1 ? foundationDump('0.2.0') : 'drifted-dump', stderr: '' };
+    },
+  });
+  assert.equal(unclearFailed.code, 1);
+  assert.equal(unclearFailed.result.rollback?.status, 'unconfirmed');
+  assert.equal(existsSync(lockPathU), true, 'unclear state after ERR_PNPM_UNEXPECTED_STORE must retain maintenance lock');
 });

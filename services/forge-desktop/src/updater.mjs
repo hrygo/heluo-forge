@@ -888,24 +888,72 @@ async function pruneCacheDir(cacheDir, keepNames = []) {
   }
 }
 
-async function readForcePolicy(cacheDir, { feedUrl, channel }) {
-  if (!cacheDir) return null;
+/** Whether a persisted force policy still requires upgrading from `currentVersion`. */
+export function isForcePolicyActive(policy, currentVersion) {
+  if (!policy || parseSemver(currentVersion) === null) return false;
+  if (typeof policy.minSupportedVersion === 'string' && parseSemver(policy.minSupportedVersion) !== null
+    && compareSemver(policy.minSupportedVersion, currentVersion) > 0) {
+    return true;
+  }
+  if (policy.forceUpdate === true && typeof policy.targetVersion === 'string'
+    && parseSemver(policy.targetVersion) !== null && compareSemver(policy.targetVersion, currentVersion) > 0) {
+    return true;
+  }
+  return false;
+}
+
+function normalizePersistedArtifact(raw) {
+  if (typeof raw?.path !== 'string' || typeof raw?.sha512 !== 'string') return {};
+  const sha512 = raw.sha512.trim();
+  if (sha512 === '') return {};
+  try {
+    return {
+      path: assertSafeArtifactName(raw.path),
+      sha512,
+      size: typeof raw.size === 'number' && Number.isFinite(raw.size) && raw.size >= 0 ? raw.size : 0,
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function readForcePolicy(cacheDir, { feedUrl, channel } = {}) {
+  if (typeof cacheDir !== 'string' || cacheDir === '') return null;
   try {
     const raw = JSON.parse(await readFile(join(cacheDir, POLICY_FILE), 'utf8'));
-    if (raw?.feedUrl === feedUrl && raw?.channel === channel && typeof raw?.targetVersion === 'string') {
-      return raw;
-    }
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (typeof raw.feedUrl !== 'string' || raw.feedUrl === '' || typeof raw.channel !== 'string' || raw.channel === '') return null;
+    if (feedUrl !== undefined && raw.feedUrl !== feedUrl) return null;
+    if (channel !== undefined && raw.channel !== channel) return null;
+    if (typeof raw.targetVersion !== 'string' || parseSemver(raw.targetVersion) === null) return null;
+    const minSupportedVersion = typeof raw.minSupportedVersion === 'string' && parseSemver(raw.minSupportedVersion) !== null
+      ? raw.minSupportedVersion
+      : null;
+    return {
+      feedUrl: raw.feedUrl,
+      channel: raw.channel,
+      targetVersion: raw.targetVersion,
+      minSupportedVersion,
+      forceUpdate: raw.forceUpdate === true,
+      ...normalizePersistedArtifact(raw),
+    };
   } catch {
     // No persisted force policy.
   }
   return null;
 }
 
+/** Read a persisted force policy from `cacheDir` only when it still requires upgrading `currentVersion`. */
+export async function readActiveForcePolicy(cacheDir, { currentVersion, feedUrl, channel } = {}) {
+  const policy = await readForcePolicy(cacheDir, { feedUrl, channel });
+  return isForcePolicyActive(policy, currentVersion) ? policy : null;
+}
+
 async function writeForcePolicy(cacheDir, policy) {
-  if (!cacheDir) return;
+  if (typeof cacheDir !== 'string' || cacheDir === '') return;
   try {
     await mkdir(cacheDir, { recursive: true });
-    await writeFile(join(cacheDir, POLICY_FILE), JSON.stringify(policy));
+    await writeJson(join(cacheDir, POLICY_FILE), policy);
   } catch {
     // Best-effort persistence.
   }
@@ -993,10 +1041,7 @@ export function createUpdater({
   }
 
   function isForcedByPolicy(policy) {
-    if (!policy) return false;
-    if (policy.minSupportedVersion && compareSemver(policy.minSupportedVersion, currentVersion) > 0) return true;
-    if (policy.forceUpdate === true && compareSemver(policy.targetVersion, currentVersion) > 0) return true;
-    return false;
+    return isForcePolicyActive(policy, currentVersion);
   }
 
   async function checkForUpdates() {
@@ -1023,24 +1068,44 @@ export function createUpdater({
       }
 
       const hasNewer = compareSemver(manifest.version, currentVersion) > 0;
-      const force =
-        hasNewer &&
-        (manifest.forceUpdate === true ||
-          (manifest.minSupportedVersion !== null && compareSemver(manifest.minSupportedVersion, currentVersion) > 0));
+      const belowMinSupported = manifest.minSupportedVersion !== null
+        && compareSemver(manifest.minSupportedVersion, currentVersion) > 0;
+      const force = belowMinSupported || (hasNewer && manifest.forceUpdate === true);
 
       if (force) {
         await writeForcePolicy(cacheDir, {
           feedUrl,
           channel,
-          targetVersion: manifest.version,
+          targetVersion: hasNewer ? manifest.version : manifest.minSupportedVersion,
           minSupportedVersion: manifest.minSupportedVersion,
           forceUpdate: manifest.forceUpdate,
+          ...(hasNewer ? { path: manifest.path, sha512: manifest.sha512, size: manifest.size } : {}),
         });
       } else {
         await clearForcePolicy(cacheDir);
       }
 
       if (!hasNewer) {
+        if (belowMinSupported) {
+          return setState({
+            status: 'available',
+            available: {
+              version: manifest.minSupportedVersion,
+              path: '',
+              sha512: '',
+              size: 0,
+              forceUpdate: manifest.forceUpdate === true,
+              minSupportedVersion: manifest.minSupportedVersion,
+              force: true,
+              downloadUrl: null,
+              blockmapUrl: null,
+            },
+            error: {
+              code: 'UPDATE_MANIFEST_INVALID',
+              message: 'update feed version does not satisfy minSupportedVersion',
+            },
+          });
+        }
         const storedBaseline = await readBaseline(cacheDir);
         await pruneCacheDir(cacheDir, [
           storedBaseline?.installerPath ? basename(storedBaseline.installerPath) : null,
@@ -1064,9 +1129,9 @@ export function createUpdater({
           status: 'available',
           available: {
             version: persisted.targetVersion,
-            path: '',
-            sha512: '',
-            size: 0,
+            path: persisted.path ?? '',
+            sha512: persisted.sha512 ?? '',
+            size: persisted.size ?? 0,
             forceUpdate: persisted.forceUpdate === true,
             minSupportedVersion: persisted.minSupportedVersion ?? null,
             force: true,
@@ -1219,6 +1284,16 @@ export function createUpdater({
     if (state.status !== 'available' || !state.available) {
       throw updaterError('UPDATE_NOT_AVAILABLE', 'no available update to download');
     }
+    if (cacheDir && state.available.path && state.available.sha512) {
+      const cachedTarget = join(cacheDir, state.available.path);
+      try {
+        await verifyLocalPackage(cachedTarget, state.available.sha512);
+        await discardPart(cachedTarget);
+        return packageReady(cachedTarget, null);
+      } catch {
+        // Fall through to remote fetch when cached bytes are absent or corrupted.
+      }
+    }
     if (!state.available.downloadUrl || !state.available.path) {
       return setState({
         status: 'error',
@@ -1237,16 +1312,9 @@ export function createUpdater({
     const targetPath = join(cacheDir, state.available.path);
     try {
       await mkdir(cacheDir, { recursive: true });
-      // Only reuse bytes that match the manifest validated by the current check.
-      try {
-        await verifyLocalPackage(targetPath, state.available.sha512);
-        await discardPart(targetPath);
-        return packageReady(targetPath, null);
-      } catch {
-        await unlink(targetPath).catch((error) => {
-          if (error?.code !== 'ENOENT') throw error;
-        });
-      }
+      await unlink(targetPath).catch((error) => {
+        if (error?.code !== 'ENOENT') throw error;
+      });
       if (state.available.size > 0) {
         const stats = await checkDiskSpace(cacheDir).catch(() => null);
         if (stats && BigInt(stats.bavail) * BigInt(stats.bsize) < BigInt(state.available.size)) {

@@ -10,6 +10,8 @@
  * writes only the `update` group of the state.
  */
 
+import { dirname } from 'node:path';
+
 import { failureRecord } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
 import { createUpdateNoticeView } from '../update-notice-view.mjs';
@@ -106,9 +108,65 @@ export function createUpdateController({ electron, options, context, log, now, r
     return context.update.updateInFlight;
   }
 
+  async function persistedForceOutcome() {
+    if (typeof options.updateStatePath !== 'string' || options.updateStatePath === ''
+      || typeof options.appVersion !== 'string' || options.appVersion === '') {
+      return null;
+    }
+    const { readActiveForcePolicy } = await import('../updater.mjs');
+    const policy = await readActiveForcePolicy(dirname(options.updateStatePath), { currentVersion: options.appVersion });
+    if (policy === null) return null;
+    return {
+      status: 'available',
+      available: {
+        version: policy.targetVersion,
+        path: policy.path ?? '',
+        sha512: policy.sha512 ?? '',
+        size: policy.size ?? 0,
+        forceUpdate: policy.forceUpdate === true,
+        minSupportedVersion: policy.minSupportedVersion ?? null,
+        force: true,
+        fromPersistedPolicy: true,
+        downloadUrl: null,
+        blockmapUrl: null,
+      },
+      error: { code: 'UPDATE_OFFLINE', message: 'update configuration is unavailable while forced update policy is active' },
+    };
+  }
+
+  function applyForcedBeforeWorkspace(checked) {
+    context.update.updateVersion = checked.available.version ?? null;
+    context.update.updateNotes = releaseNotesOf(checked.available);
+    context.update.updateForce = true;
+    context.update.updateOfferRequired = true;
+    context.update.updateReady = false;
+    bridge.showStatus({
+      state: 'failed',
+      code: 'UPDATE_REQUIRED',
+      reason: `当前版本过低，正在下载强制更新 ${context.update.updateVersion ?? ''}`.trim(),
+    });
+    bridge.refreshTray();
+  }
+
   async function checkBeforeWorkspace() {
+    if (context.lifecycle.quitting) return null;
     const updater = context.update.updater;
-    if (!updater || context.lifecycle.quitting) return null;
+    if (!updater) {
+      const persisted = await persistedForceOutcome();
+      if (persisted !== null) {
+        log.info('update.check', { status: 'available', version: persisted.available.version, code: persisted.error.code });
+        applyForcedBeforeWorkspace(persisted);
+        return persisted;
+      }
+      if (context.update.updateForce) {
+        return {
+          status: 'available',
+          available: { version: context.update.updateVersion, force: true },
+          error: { code: 'UPDATE_CHECK_FAILED' },
+        };
+      }
+      return null;
+    }
     // The check that began at boot is this start's answer while it is new, whether
     // it is still under way or already in; an older one is left behind and the
     // start asks again.
@@ -138,26 +196,25 @@ export function createUpdateController({ electron, options, context, log, now, r
       ...(checked?.available?.version === undefined ? {} : { version: checked.available.version }),
       ...(checked?.error == null ? {} : { code: checked.error.code ?? null }),
     });
-    if (checked?.status !== 'available' || typeof force !== 'boolean' || context.lifecycle.quitting) return checked;
+    if (context.lifecycle.quitting) return checked;
+    if (checked?.status !== 'available' || typeof force !== 'boolean') return checked;
     context.update.updateVersion = checked.available.version ?? null;
     context.update.updateNotes = releaseNotesOf(checked.available);
     context.update.updateForce = force;
     context.update.updateOfferRequired = force;
     if (context.update.updateForce) {
-      context.update.updateReady = false;
-      bridge.showStatus({
-        state: 'failed',
-        code: 'UPDATE_REQUIRED',
-        reason: `当前版本过低，正在下载强制更新 ${context.update.updateVersion ?? ''}`.trim(),
-      });
-      bridge.refreshTray();
+      applyForcedBeforeWorkspace(checked);
     }
     return checked;
   }
 
   async function stageDownloadedUpdate() {
     const updater = context.update.updater;
-    if (!updater || context.lifecycle.quitting) return;
+    if (context.lifecycle.quitting) return;
+    if (!updater) {
+      if (context.update.updateForce) updateDownloadFailed('UPDATE_CHECK_FAILED');
+      return;
+    }
     // The signal ends the download if the application leaves meanwhile; the updater's own `cancelDownload` ends it from the notice.
     const controller = new AbortController();
     context.update.updateAbort = controller;
@@ -504,6 +561,12 @@ export function createUpdateController({ electron, options, context, log, now, r
     if (required) bridge.showStatus({ state: 'failed', code: 'UPDATE_REQUIRED', reason: '正在检查强制更新。' });
     bridge.refreshTray();
     try {
+      if (required && context.update.updater === null) {
+        verifiedAssets.reset();
+        context.update.updaterReady = null;
+        await prepareUpdater();
+        if (context.update.updater) offerUpdateActions();
+      }
       const checked = required ? await checkBeforeWorkspace() : await requestUpdateCheck();
       if (context.lifecycle.quitting) return;
       if (!required) {

@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 
+import { writeBundleTarball } from '../../../scripts/lib/bundle-write.mjs';
+
 import { ENTERPRISE_CONFIG_FILE, ENTERPRISE_CONFIG_SCHEMA } from '../src/enterprise-config-file.mjs';
 import { ShellError } from '../src/errors.mjs';
 import {
@@ -1441,4 +1443,111 @@ test('hasRetiredEnterpriseProfile detects pre-Foundation profiles only when the 
     dsh: { profile: { bundles: ['@heluo/forge-enterprise-bundle'] } },
   }));
   assert.equal(hasRetiredEnterpriseProfile(mixedProfile), false);
+});
+
+test('initializeProfile refuses historical employee packages before writing when profile already has Foundation v1', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'heluo-first-run-v1-guard-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { DSH_HOME: join(root, '.dsh') };
+  const profileDir = join(env.DSH_HOME, 'profiles', 'heluo-desktop');
+  const pkgDir = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise-bundle');
+  mkdirSync(pkgDir, { recursive: true });
+  const originalManifest = JSON.stringify({
+    name: '@heluo/forge-enterprise-bundle',
+    version: '0.2.0',
+    forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5', verifiedPnpm: '11.28.5' },
+  });
+  const originalReceipt = JSON.stringify({
+    schema: 1,
+    package: '@heluo/forge-enterprise-bundle',
+    version: '0.2.0',
+    tarballSha256: 'a'.repeat(64),
+    installedTreeSha256: 'b'.repeat(64),
+    forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5', verifiedPnpm: '11.28.5' },
+  });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: ['@heluo/forge-enterprise-bundle'] } } }));
+  writeFileSync(join(pkgDir, 'package.json'), originalManifest);
+  writeFileSync(join(profileDir, '.heluo-enterprise-install.json'), originalReceipt);
+
+  const assets = inspectEmployeePackage(employeePackage(t));
+  let called = false;
+  await assert.rejects(
+    initializeProfile({
+      assets,
+      installer: {
+        CAPABILITIES: ['pnpm-from-host'],
+        runInit: async () => {
+          called = true;
+          return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+        },
+      },
+      env,
+      exec: async () => ({ code: 0 }),
+      profile: 'heluo-desktop',
+      profileDir,
+      dsh: '/apps/electron',
+    }),
+    (error) => error.code === 'FIRST_RUN_FAILED' && error.details?.code === 'FOUNDATION_CONTRACT_UNVERIFIED',
+  );
+  assert.equal(called, false, 'legacy installer must not run against an existing Foundation v1 profile');
+
+  // Even a v1-capable installer is refused before runInit when the incoming bundle tarball lacks forgeEnterprise.
+  const legacyTgzBytes = writeBundleTarball([
+    { path: 'package.json', body: JSON.stringify({ name: '@heluo/forge-enterprise-bundle', version: '0.1.0' }) },
+  ]);
+  const legacyArchiveName = 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz';
+  writeFileSync(
+    join(assets.pluginDirectory, 'private-release.json'),
+    JSON.stringify({ schema: 'heluo-private-release/1', tarball: { name: legacyArchiveName } }),
+  );
+  writeFileSync(join(assets.pluginDirectory, legacyArchiveName), legacyTgzBytes);
+  await assert.rejects(
+    initializeProfile({
+      assets,
+      installer: {
+        CAPABILITIES: ['pnpm-from-host', 'maintenance'],
+        FOUNDATION_CONTRACT_VERSION: 1,
+        DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+        runInit: async () => {
+          called = true;
+          return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+        },
+      },
+      env,
+      exec: async () => ({ code: 0 }),
+      profile: 'heluo-desktop',
+      profileDir,
+      dsh: '/apps/electron',
+    }),
+    (error) => error.code === 'FIRST_RUN_FAILED' && error.details?.code === 'FOUNDATION_CONTRACT_UNVERIFIED',
+  );
+  assert.equal(called, false, 'legacy bundle archive must be refused before invoking runInit');
+  assert.equal(readFileSync(join(pkgDir, 'package.json'), 'utf8'), originalManifest);
+  assert.equal(readFileSync(join(profileDir, '.heluo-enterprise-install.json'), 'utf8'), originalReceipt);
+
+  // Legitimate historical profile (no forgeEnterprise anywhere) still succeeds with legacy installer.
+  const legacyEnv = { DSH_HOME: join(root, '.dsh-legacy') };
+  const legacyProfileDir = join(legacyEnv.DSH_HOME, 'profiles', 'heluo-desktop');
+  const legacyPkgDir = join(legacyProfileDir, 'node_modules', '@heluo', 'forge-enterprise-bundle');
+  mkdirSync(legacyPkgDir, { recursive: true });
+  writeFileSync(join(legacyProfileDir, 'package.json'), JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: ['@heluo/forge-enterprise-bundle'] } } }));
+  writeFileSync(join(legacyPkgDir, 'package.json'), JSON.stringify({ name: '@heluo/forge-enterprise-bundle', version: '0.1.0' }));
+  let legacyRan = false;
+  const legacyDone = await initializeProfile({
+    assets,
+    installer: {
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        legacyRan = true;
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed', foundationStatus: 'legacy-release' } };
+      },
+    },
+    env: legacyEnv,
+    exec: async () => ({ code: 0 }),
+    profile: 'heluo-desktop',
+    profileDir: legacyProfileDir,
+    dsh: '/apps/electron',
+  });
+  assert.equal(legacyRan, true);
+  assert.equal(legacyDone.result.status, 'installed');
 });
