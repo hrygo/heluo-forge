@@ -284,13 +284,20 @@ export async function apply(ctx, config = {}) {
     }
     return null;
   };
-  // 新版宿主 把同源鉴权拆成 connection.authentication 子服务；严格注入代理
-  // 要求显式注入后才能读取，旧版宿主 没有该子服务时保持 undefined 走旧守卫。
+  // 新版宿主把来源策略与凭据校验收进 connection.admit，内部读取
+  // connection.authentication 子服务；严格注入代理要求同一作用域声明两者。
+  // 旧版宿主没有该子服务时保持 undefined 走旧守卫。
   let connectionAuthentication;
+  let connectionAdmit;
   if (typeof ctx?.inject === 'function') {
-    ctx.inject(['connection.authentication'], (host) => {
+    ctx.inject(['connection', 'connection.authentication'], (host) => {
       connectionAuthentication = host['connection.authentication'];
-      return () => { connectionAuthentication = undefined; };
+      const connection = host.connection;
+      connectionAdmit = typeof connection?.admit === 'function' ? (request) => connection.admit(request) : undefined;
+      return () => {
+        connectionAuthentication = undefined;
+        connectionAdmit = undefined;
+      };
     });
   }
   const delegraTarget = typeof config?.delegraTarget === 'string' ? config.delegraTarget.trim() : '';
@@ -354,7 +361,7 @@ export async function apply(ctx, config = {}) {
       } catch {
         // 新版宿主的严格代理拒绝读取未注入的 requestRejection。
       }
-      return { connection, authentication: connectionAuthentication };
+      return { connection, authentication: connectionAuthentication, admit: connectionAdmit };
     },
     openStorageDomain: (spec) => {
       const storage = readService(ctx, 'storageDomain');

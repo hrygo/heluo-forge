@@ -129,6 +129,12 @@ export interface HostContext {
             }) => () => void;
         };
         requestRejection?: (request: unknown) => number | undefined;
+        /** Newer Hosts: Host/Origin source policy plus credential verification. */
+        admit?: (request: {
+            headers: Record<string, string | string[] | undefined>;
+            method?: string;
+            url?: string;
+        }) => { peer: unknown } | { rejection: 401 | 403 | 503 } | undefined;
         authentication?: {
             authenticate?: (request: {
                 headers: Record<string, string | string[] | undefined>;

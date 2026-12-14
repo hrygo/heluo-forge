@@ -77,17 +77,25 @@ export function apply(ctx, rawConfig = {}) {
   let giteeRef = pickService(ctx, 'gitee', warnEvent);
   let connectionRef = pickService(ctx, 'connection', warnEvent);
   let networkRef = pickService(ctx, BASE_SERVICE, warnEvent)?.network ?? null;
-  // 新版宿主 把同源鉴权拆成 connection.authentication 子服务；严格注入代理
-  // 要求显式注入后才能读取，旧版宿主 没有该子服务时保持 null 走旧守卫。
+  // 新版宿主把来源策略与凭据校验收进 connection.admit，内部读取
+  // connection.authentication 子服务；严格注入代理要求同一作用域声明两者。
+  // 旧版宿主没有该子服务时保持 null 走旧守卫。
   let authenticationRef = null;
+  let admitRef = null;
   if (typeof ctx?.inject === 'function') {
     try {
-      ctx.inject(['connection.authentication'], (host) => {
+      ctx.inject(['connection', 'connection.authentication'], (host) => {
         authenticationRef = host['connection.authentication'];
-        return () => { authenticationRef = null; };
+        const connection = host.connection;
+        admitRef = typeof connection?.admit === 'function' ? (request) => connection.admit(request) : null;
+        return () => {
+          authenticationRef = null;
+          admitRef = null;
+        };
       });
     } catch {
       authenticationRef = null;
+      admitRef = null;
     }
   }
 
@@ -119,7 +127,7 @@ export function apply(ctx, rawConfig = {}) {
       } catch {
         // 新版宿主的严格代理拒绝读取未注入的 requestRejection。
       }
-      return { connection, authentication: authenticationRef };
+      return { connection, authentication: authenticationRef, admit: admitRef };
     },
   });
   const routeHandler = toNodeRoute(httpApi);

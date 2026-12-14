@@ -333,6 +333,52 @@ test('0.3.0 的 connection.authentication 校验器放行 peer 并传递 rejecti
   assert.equal(admitted.statusCode, 200);
 });
 
+test('0.3.0 的 connection.admit 同时应用来源策略与凭据校验', async () => {
+  let admittedHeaders;
+  const host = makeHost({
+    managementEnabled: true,
+    getConnection: () => ({
+      connection: {
+        admit({ headers }) {
+          admittedHeaders = headers;
+          return headers?.['x-dsh-auth'] === 'ok' ? { peer: { id: 'synthetic' } } : { rejection: 401 };
+        },
+      },
+    }),
+  });
+  await host.open();
+  const denied = await mockHttp(host.handleRequest, { method: 'GET', url: '/api/forge-experts/catalog?view=directory' });
+  assert.equal(denied.statusCode, 401);
+  const admitted = await mockHttp(host.handleRequest, {
+    method: 'GET',
+    url: '/api/forge-experts/catalog?view=directory',
+    headers: { 'x-dsh-auth': 'ok' },
+  });
+  assert.equal(admitted.statusCode, 200);
+  assert.equal(admittedHeaders['x-dsh-auth'], 'ok');
+});
+
+test('0.3.0 的 connection.admit 异步或抛错时 fail-closed', async () => {
+  const asynchronous = makeHost({
+    managementEnabled: true,
+    getConnection: () => ({ connection: { admit: () => Promise.resolve({ peer: { id: 'async' } }) } }),
+  });
+  await asynchronous.open();
+  const asyncRes = await mockHttp(asynchronous.handleRequest, {
+    method: 'GET', url: '/api/forge-experts/catalog?view=directory', headers: { 'x-dsh-auth': 'ok' },
+  });
+  assert.equal(asyncRes.statusCode, 503);
+  const throwing = makeHost({
+    managementEnabled: true,
+    getConnection: () => ({ connection: { admit() { throw new Error('boom'); } } }),
+  });
+  await throwing.open();
+  const throwRes = await mockHttp(throwing.handleRequest, {
+    method: 'GET', url: '/api/forge-experts/catalog?view=directory', headers: { 'x-dsh-auth': 'ok' },
+  });
+  assert.equal(throwRes.statusCode, 503);
+});
+
 test('routes enforce connection auth, CSRF header, view-only rejection, malformed expertId 422, PUT persistence, header settlement readback, and SSE invalidation', async () => {
   const host = makeHost({ managementEnabled: true });
   await host.open();

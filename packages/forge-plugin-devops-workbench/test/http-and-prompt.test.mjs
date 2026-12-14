@@ -407,6 +407,36 @@ test('http adapter: enforces DSH connection guard (401 / 403 / 503 / pass) along
   assert.equal(rNoVerifier.status, 503);
   assert.equal(rNoVerifier.body.error.code, ERROR_CODES.UNAVAILABLE);
 
+  // 0.3.0 正式入口：connection.admit 同时应用来源策略与凭据校验
+  let admittedHeaders;
+  api = createWorkbenchHttpApi(stubService, {
+    getConnection: () => ({
+      connection: {
+        admit({ headers: seen }) {
+          admittedHeaders = seen;
+          return { peer: { id: 'synthetic' } };
+        },
+      },
+    }),
+  });
+  const rAdmit = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+  assert.equal(rAdmit.status, 200);
+  assert.equal(admittedHeaders[WORKBENCH_REQUEST_HEADER], '1');
+
+  api = createWorkbenchHttpApi(stubService, {
+    getConnection: () => ({ connection: { admit: () => ({ rejection: 403 }) } }),
+  });
+  const rAdmit403 = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+  assert.equal(rAdmit403.status, 403);
+  assert.equal(rAdmit403.body.error.code, ERROR_CODES.FORBIDDEN);
+
+  api = createWorkbenchHttpApi(stubService, {
+    getConnection: () => ({ connection: { admit: () => Promise.resolve({ peer: { id: 'async' } }) } }),
+  });
+  const rAdmitAsync = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+  assert.equal(rAdmitAsync.status, 503);
+  assert.equal(rAdmitAsync.body.error.code, ERROR_CODES.UNAVAILABLE);
+
   // 显式返回 undefined 时放行
   api = createWorkbenchHttpApi(stubService, {
     getConnection: () => ({ requestRejection: () => undefined }),

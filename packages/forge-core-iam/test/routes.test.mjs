@@ -518,6 +518,46 @@ test('a throwing Connection check fails closed', async () => {
   assert.equal(res.statusCode, 503);
 });
 
+test('the management API prefers the 0.3.0 Connection admission', async () => {
+  let seen;
+  const handler = routes(service(), {
+    getConnection: () => ({
+      admit(request) {
+        seen = request;
+        return { peer: { id: 'synthetic' } };
+      },
+      connection: { admit() { throw new Error('raw connection must not run when the bound admit answers'); } },
+      authentication: { authenticate: () => { throw new Error('authentication must not run'); } },
+    }),
+  });
+  const res = await call(handler, 'GET', '/api/forge-iam/view', { host: '127.0.0.1:4567' });
+  assert.equal(res.statusCode, 200);
+  assert.equal(seen.headers.host, '127.0.0.1:4567');
+});
+
+test('the 0.3.0 Connection admission rejection is passed through', async () => {
+  const handler = routes(service(), {
+    getConnection: () => ({ connection: { admit: () => ({ rejection: 403 }) } }),
+  });
+  const res = await call(handler, 'GET', '/api/forge-iam/view');
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.json().error.code, 'IAM_UNAUTHENTICATED');
+});
+
+test('an unavailable 0.3.0 Connection admission fails closed', async () => {
+  const throwing = routes(service(), {
+    getConnection: () => ({ connection: { admit() { throw new Error('boom'); } } }),
+  });
+  const thrown = await call(throwing, 'GET', '/api/forge-iam/view');
+  assert.equal(thrown.statusCode, 503);
+  const asynchronous = routes(service(), {
+    getConnection: () => ({ connection: { admit: () => Promise.resolve({ peer: { id: 'async' } }) } }),
+  });
+  const asyncRes = await call(asynchronous, 'GET', '/api/forge-iam/view');
+  assert.equal(asyncRes.statusCode, 503);
+  assert.equal(asyncRes.json().error.code, 'IAM_CONNECTION_UNAVAILABLE');
+});
+
 test('a throwing Connection method getter is unavailable before any IAM operation', async () => {
   let operations = 0;
   const connection = Object.defineProperty({}, 'requestRejection', {
