@@ -578,7 +578,7 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 - 声明：小原两个令牌的路径改为 `dev.secrets.pulsarToken` 与 `office.secrets.pulsarToken`，IAM 客户端密钥改为 `secrets.clientSecret`，它的文件变体改为 `secrets.clientSecretFile`；密钥不再写 `field` 与 `ref`。五个携带取值的命名空间各加一句 `description`。
 - 辅助模块 `scripts/lib/release-config.mjs`：自检改为「密钥在所属分组的 `secrets` 之下，不占字段，不写引用名，有校验函数；不是密钥的键有落点，不写在 `secrets` 之下」，并拒绝引用名相撞；聚合声明键时为引用名由路径推出的密钥补出 `field` 与 `ref`，密钥清单与出包脚本照旧读这两个属性；段表按书写次序列出键，每个分组的 `secrets` 最后；`releaseSectionOf` 按路径跳过 `secrets`。
 - 命令 `scripts/env-contract.mjs`：新增 `types`，输出一个接口 `ReleaseConfig`，是与骨架同形的一棵树，每个键带它的 `description`，必填的三个键没有问号，段上写明它是什么；入库为 `docs/contracts/release-config.d.ts`。`report` 说出它的位置与生成命令。
-- 用例：自检的每条拒绝、取段、骨架的次序、旧位置被拒；入库的类型声明与命令的输出逐字一致，键集合与说明逐个核对，并用 TypeScript 的解析器确认语法。
+- 用例：自检的每条拒绝、取段、骨架的次序、旧位置被拒；入库的类型声明与命令的输出逐字一致，键集合与说明逐个核对，并用 TypeScript 的解析器确认语法。段上的标题：命名空间写了 `description` 就写说明与归属，没写只写归属，两者都没有不写；`types` 为此可以传入段表。
 - 不变：密钥清单的条目（`xiaoyuan.dev.pulsarToken`、`xiaoyuan.office.pulsarToken`、`iam.clientSecret`）、凭据引用与加密文件名，插件读取令牌的代码，安装器与交付脚本。
 
 ### 15.4 受影响的路径
@@ -625,10 +625,11 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 | 变异：允许不是密钥的键写 `refField` | 失败 1 个，恢复后通过 |
 | 变异：不检查命名空间的 `description` | 失败 1 个，恢复后通过 |
 | 变异：去掉 `types` 子命令 | 失败 2 个，恢复后通过 |
+| 变异：类型声明里没有说明的段，标题只剩带括号的包名 | 失败 1 个，恢复后通过 |
 | `node scripts/check-skills.mjs`、`pnpm -s check:docs`、`pnpm -s check:repo`、`pnpm -s check:changelog`、`git diff --check` | 全部通过 |
-| `pnpm check` | 通过：静态检查全部通过；单元测试 7864 个，7820 通过，0 失败，44 个按环境跳过，约 93 秒。跑完之后只补写了本表的后两行，补写后重跑 `check:docs`、`check:repo` 与 `git diff --check` |
+| `pnpm check` | 通过：静态检查全部通过；单元测试 7864 个，7820 通过，0 失败，44 个按环境跳过，约 93 秒。接入技能的例子试跑后发现，命名空间不写 `description` 时类型声明的段上只剩带括号的包名，补上「没写的只写归属」之后全量再跑一次通过，约 93 秒；跑完之后只补写了本表的后三行，补写后重跑 `check:docs`、`check:repo` 与 `git diff --check` |
 
-十六项变异各改坏一处，跑对应的用例文件，再原样恢复并核对被改文件的 SHA-256。
+十七项变异各改坏一处，跑对应的用例文件，再原样恢复并核对被改文件的 SHA-256。
 
 未做的事：同 §12.6。目标机上用新的文档走一遍安装、首启与小原连接未做；类型声明没有与真实的 IDE 核对悬停提示，只由解析器确认了语法。
 

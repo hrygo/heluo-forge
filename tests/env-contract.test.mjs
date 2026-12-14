@@ -1117,6 +1117,11 @@ test('the shape of the document is one TypeScript declaration, generated from th
     assert.equal(lines[opening - 1], `    /** ${description}${owner === null ? '' : `（${owner}）`} */`);
     assert.equal(sectionLeaves.some(({ ci }) => ci), true);
   }
+  // A namespace that says nothing is titled by its owner alone, and one that owns nothing by no line.
+  const untitled = types({ sections: RELEASE_DOCUMENT_SECTIONS.map((section) => ({ ...section, description: undefined })) }).split('\n');
+  const bare = RELEASE_DOCUMENT_SECTIONS.find((section) => section.namespace === 'desktop').owner;
+  assert.equal(untitled[untitled.indexOf('    desktop?: {') - 1], `    /** ${bare} */`);
+  assert.equal(untitled[untitled.indexOf('    networkZones?: {') - 1], '    };');
   assert.match(text, new RegExp(`^ \\* 由 \`node scripts/env-contract\\.mjs types\` 从声明 \`services/forge-desktop/enterprise-config\\.mjs\` 生成，不手改：$`, 'mu'));
   assert.ok(text.includes(TYPES_PATH));
 });

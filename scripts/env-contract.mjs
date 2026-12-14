@@ -96,8 +96,12 @@ const SECRETS_TITLE = '这个分组的密钥：不进包内配置文件，随员
  * declaration and checked in under `docs/contracts/`, for the administrator and the developer to
  * read; nothing is type-checked with it, since the Secret is JSON and `validate` judges a value.
  * Only the two parts are named types: the rest is one tree, so it reads like the JSON it describes.
+ * A section is titled by what the declaration says it is, then by what owns it; a namespace that
+ * says nothing is titled by its owner alone.
+ *
+ * @param {{sections?: typeof RELEASE_DOCUMENT_SECTIONS}} [options] the sections to declare; a test hands in others
  */
-export function types() {
+export function types({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
   const lines = [
     '/**',
     ' * 发布配置文档的形状（CORP-DSH-ENG-005 §4）。',
@@ -140,11 +144,11 @@ export function types() {
   };
   for (const part of RELEASE_DOCUMENT_PARTS) {
     lines.push(`  ${comment(PART_TITLES[part])}`, `  ${part}?: {`);
-    for (const { name, leaves, description, owner } of RELEASE_DOCUMENT_SECTIONS.filter((section) => section.under === part)) {
+    for (const { name, leaves, description, owner } of sections.filter((section) => section.under === part)) {
       // A section with nothing the document may carry is not in the document, so not in its shape.
       const carried = leaves.filter(({ ci }) => ci);
       if (carried.length === 0) continue;
-      const title = [description, owner === null ? null : `（${owner}）`].filter(Boolean).join('');
+      const title = description === undefined ? owner ?? '' : `${description}${owner === null ? '' : `（${owner}）`}`;
       if (title !== '') lines.push(`    ${comment(title)}`);
       lines.push(`    ${propertyName(name)}?: {`);
       emit(carried, 0, 3);
