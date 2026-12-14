@@ -1113,7 +1113,13 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
   if (cli === null || typeof installer.repairCli !== 'function') {
     fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the employee package cannot repair its desktop CLI registration');
   }
-  return installer.repairCli({ ...cli, profileDir, env });
+  const enterprise = assets?.manifest?.packages?.find((entry) => entry?.role === 'enterprise');
+  return installer.repairCli({
+    ...cli,
+    profileDir,
+    env,
+    ...(typeof enterprise?.sha256 === 'string' ? { expectedTarballSha256: enterprise.sha256 } : {}),
+  });
 }
 
 /**

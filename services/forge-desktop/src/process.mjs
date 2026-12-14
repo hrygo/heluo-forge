@@ -129,17 +129,20 @@ function profileScriptProblem(profileDir, script) {
  *
  * @param {{command: string, profileDir: string, env?: object, spawn?: Function}} input
  */
-export function embeddedScriptExec({ command, profileDir, env = {}, spawn: spawnImpl = nodeSpawn }) {
+export function embeddedScriptExec({ command, profileDir, env = {}, electronAsNode = true, spawn: spawnImpl = nodeSpawn }) {
   return (args, options = {}) => {
     const script = Array.isArray(args) && typeof args[0] === 'string' ? args[0] : '';
     if (profileScriptProblem(profileDir, script) !== null) {
       return Promise.resolve({ code: 1, stdout: '', stderr: 'the embedded runtime runs only a script of the profile it initializes' });
     }
+    const childEnv = { ...env, ...options.env };
+    if (electronAsNode) childEnv.ELECTRON_RUN_AS_NODE = '1';
+    else delete childEnv.ELECTRON_RUN_AS_NODE;
     return runCommand(command, args, {
       timeout: options.timeout,
       cwd: options.cwd,
       input: options.input,
-      env: { ...env, ...options.env, ELECTRON_RUN_AS_NODE: '1' },
+      env: childEnv,
       spawn: spawnImpl,
     });
   };

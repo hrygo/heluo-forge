@@ -448,13 +448,26 @@ export function sha256File(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
+const TARBALL_BYTES = Symbol('tarballBytes');
+
+function withTarballBytes(record, bytes) {
+  Object.defineProperty(record, TARBALL_BYTES, { value: bytes });
+  return record;
+}
+
 // The employee installer ships as one Node file. Inspect the metadata actually inside the
 // digest-checked archive, without extracting files, running scripts, or trusting the sidecar
 // to say whether the archive opts into the Foundation contract.
-function readTarPackageManifest(path, expectedSha256 = null) {
-  if (!statSync(path).isFile() || statSync(path).size > 32 * 1024 * 1024) throw new Error();
-  const bytes = readFileSync(path);
-  if (expectedSha256 !== null && createHash('sha256').update(bytes).digest('hex') !== expectedSha256) throw new Error();
+function readTarPackageManifest(path, expectedSha256 = null, preloadedBytes = null) {
+  let bytes;
+  if (preloadedBytes instanceof Uint8Array) {
+    if (preloadedBytes.length > 32 * 1024 * 1024) throw new Error();
+    bytes = preloadedBytes;
+  } else {
+    if (!statSync(path).isFile() || statSync(path).size > 32 * 1024 * 1024) throw new Error();
+    bytes = readFileSync(path);
+    if (expectedSha256 !== null && createHash('sha256').update(bytes).digest('hex') !== expectedSha256) throw new Error();
+  }
   const tar = gunzipSync(bytes, { maxOutputLength: 128 * 1024 * 1024 });
   const text = (start, size) => tar.toString('utf8', start, start + size).split('\0', 1)[0];
   let manifest;
@@ -489,9 +502,9 @@ function readTarPackageManifest(path, expectedSha256 = null) {
   throw new Error();
 }
 
-function archiveManifest(path, packageName, version, sha256) {
+function archiveManifest(path, packageName, version, sha256, preloadedBytes = null) {
   try {
-    const manifest = readTarPackageManifest(path, sha256);
+    const manifest = readTarPackageManifest(path, sha256, preloadedBytes);
     if (manifest.name === packageName && manifest.version === version) return manifest;
   } catch {
     // Do not print archive contents or parser errors (configuration can contain secrets).
@@ -850,7 +863,7 @@ export function isDeliverySecretEnvelope(bytes) {
  * @returns {{dir: string, metadataPath: string, metadata: object, version: string,
  *   tarballName: string, tarballPath: string, sha256: string, bytes: number}}
  */
-export function readPrivateRelease(directory) {
+export function readPrivateRelease(directory, { verifyTarball = true, readSecrets = true } = {}) {
   const dir = resolve(directory);
   let stats;
   try {
@@ -899,33 +912,35 @@ export function readPrivateRelease(directory) {
   // 密钥有两个来源。员工包带密钥清单时（CORP-DSH-ARCH-009 §7.3），清单是唯一的来源：
   // IAM 客户端密钥那一条连同它的绑定字段都在里面，其余各条按引用写入凭据库。
   // 没有清单的旧交付只可能带 IAM 客户端密钥，按它的绑定文件处理。
-  const delivery = readSecretsDelivery(dirname(dir));
-  if (delivery !== null && delivery.entries === undefined) {
-    throw new InitError(
-      'SECRETS_DELIVERY_INVALID',
-      `init: 员工包的密钥清单不可信（${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}：${delivery.reason}）`,
-      '重新取得完整的交付包；不要手工替换密钥文件或修改密钥清单。',
-      { reason: delivery.reason },
-    );
-  }
   let secret = null;
   let credentials = [];
-  if (delivery !== null) {
-    const iam = delivery.entries.find((entry) => entry.plugin === IAM_SECRET_PLUGIN) ?? null;
-    if (hasClientSecret !== (iam !== null)) {
-      throw new InitError('SECRET_EMBEDDED', 'init: sidecar 的内嵌凭据声明与密钥清单不一致，拒绝安装', '核对私版包的自述与员工包的密钥清单，重新取得完整交付包。');
+  if (readSecrets) {
+    const delivery = readSecretsDelivery(dirname(dir));
+    if (delivery !== null && delivery.entries === undefined) {
+      throw new InitError(
+        'SECRETS_DELIVERY_INVALID',
+        `init: 员工包的密钥清单不可信（${SECRETS_DIRECTORY}/${SECRETS_DELIVERY_FILE}：${delivery.reason}）`,
+        '重新取得完整的交付包；不要手工替换密钥文件或修改密钥清单。',
+        { reason: delivery.reason },
+      );
     }
-    if (iam !== null) {
-      secret = {
-        binding: { schema: SECRETS_DELIVERY_SCHEMA, cipher: iam.cipher, file: iam.file, sha256: iam.sha256, ...iam.binding },
-        path: iam.path,
-        bytes: iam.bytes,
-        encrypted: true,
-      };
+    if (delivery !== null) {
+      const iam = delivery.entries.find((entry) => entry.plugin === IAM_SECRET_PLUGIN) ?? null;
+      if (hasClientSecret !== (iam !== null)) {
+        throw new InitError('SECRET_EMBEDDED', 'init: sidecar 的内嵌凭据声明与密钥清单不一致，拒绝安装', '核对私版包的自述与员工包的密钥清单，重新取得完整交付包。');
+      }
+      if (iam !== null) {
+        secret = {
+          binding: { schema: SECRETS_DELIVERY_SCHEMA, cipher: iam.cipher, file: iam.file, sha256: iam.sha256, ...iam.binding },
+          path: iam.path,
+          bytes: iam.bytes,
+          encrypted: true,
+        };
+      }
+      credentials = delivery.entries.filter((entry) => entry.plugin !== IAM_SECRET_PLUGIN);
+    } else if (hasClientSecret) {
+      secret = readEmbeddedClientSecret(dir);
     }
-    credentials = delivery.entries.filter((entry) => entry.plugin !== IAM_SECRET_PLUGIN);
-  } else if (hasClientSecret) {
-    secret = readEmbeddedClientSecret(dir);
   }
   const tarball = metadata?.tarball;
   if (typeof tarball?.name !== 'string' || tarball.name === '' || tarball.name !== tarball.name.split(/[\\/]/u).pop()) {
@@ -941,15 +956,27 @@ export function readPrivateRelease(directory) {
   if (!existsSync(tarballPath)) {
     throw new InitError('TARBALL_MISSING', `init: 交付目录缺少 ${tarball.name}`, '重新取得完整私版交付目录；不要移动或改名 tgz。');
   }
-  const bytes = statSync(tarballPath).size;
-  if (bytes !== tarball.bytes) {
-    throw new InitError('TARBALL_MISMATCH', `init: ${tarball.name} 大小与 sidecar 记录不一致`, '重新取得未损坏的制品；不要拼接或截断 tgz。');
+  let raw = null;
+  let bytes;
+  let digest = tarball.sha256;
+  if (verifyTarball) {
+    raw = readFileSync(tarballPath);
+    bytes = raw.length;
+    if (bytes !== tarball.bytes) {
+      throw new InitError('TARBALL_MISMATCH', `init: ${tarball.name} 大小与 sidecar 记录不一致`, '重新取得未损坏的制品；不要拼接或截断 tgz。');
+    }
+    digest = createHash('sha256').update(raw).digest('hex');
+    if (digest !== tarball.sha256) {
+      throw new InitError('SIDECAR_DIGEST_MISMATCH', `init: ${tarball.name} 摘要与 sidecar 记录不一致`, '重新取得未损坏的制品；sidecar 自证不符时不得继续。');
+    }
+  } else {
+    bytes = statSync(tarballPath).size;
+    if (bytes !== tarball.bytes) {
+      throw new InitError('TARBALL_MISMATCH', `init: ${tarball.name} 大小与 sidecar 记录不一致`, '重新取得未损坏的制品；不要拼接或截断 tgz。');
+    }
   }
-  const digest = sha256File(tarballPath);
-  if (digest !== tarball.sha256) {
-    throw new InitError('SIDECAR_DIGEST_MISMATCH', `init: ${tarball.name} 摘要与 sidecar 记录不一致`, '重新取得未损坏的制品；sidecar 自证不符时不得继续。');
-  }
-  return { dir, metadataPath, metadata, version, tarballName: tarball.name, tarballPath, sha256: digest, bytes, secret, credentials };
+  const result = { dir, metadataPath, metadata, version, tarballName: tarball.name, tarballPath, sha256: digest, bytes, secret, credentials };
+  return raw === null ? result : withTarballBytes(result, raw);
 }
 
 /**
@@ -998,15 +1025,16 @@ export function readEngineeringBundle(directory) {
   if (!existsSync(tarballPath)) {
     throw new InitError('ENGINEERING_TARBALL_MISSING', `init: 研发扩展目录缺少 ${tarball.name}`, '重新取得完整员工交付包；不要移动或改名 tgz。');
   }
-  const bytes = statSync(tarballPath).size;
+  const raw = readFileSync(tarballPath);
+  const bytes = raw.length;
   if (bytes !== tarball.bytes) {
     throw new InitError('ENGINEERING_TARBALL_MISMATCH', `init: ${tarball.name} 大小与清单记录不一致`, '重新取得未损坏的制品；不要拼接或截断 tgz。');
   }
-  const digest = sha256File(tarballPath);
+  const digest = createHash('sha256').update(raw).digest('hex');
   if (digest !== tarball.sha256) {
     throw new InitError('ENGINEERING_DIGEST_MISMATCH', `init: ${tarball.name} 摘要与清单记录不一致`, '重新取得未损坏的制品；清单自证不符时不得继续。');
   }
-  return { dir, metadataPath, metadata, version, tarballName: tarball.name, tarballPath, sha256: digest, bytes };
+  return withTarballBytes({ dir, metadataPath, metadata, version, tarballName: tarball.name, tarballPath, sha256: digest, bytes }, raw);
 }
 
 /**
@@ -2590,7 +2618,7 @@ function companionDeliveryOf(engineering, { warn = () => {} } = {}) {
         '制品已损坏或被替换；重新取得员工交付包后重试，不要就地修补摘要。',
       );
     }
-    const packageManifest = archiveManifest(tarballPath, name, version, tarball.sha256);
+    const packageManifest = archiveManifest(tarballPath, name, version, tarball.sha256, bytes);
     if (typeof packageManifest?.dsh?.bundle?.patch !== 'string') {
       throw new InitError(
         'COMPANION_NOT_BUNDLE',
@@ -2598,7 +2626,7 @@ function companionDeliveryOf(engineering, { warn = () => {} } = {}) {
         `更换为声明 bundle 补丁的伴随包；profile 的 dependencies 与 dsh.profile.bundles 必须同时包含它，否则核验不会通过。`,
       );
     }
-    return { name, version, required, tarballName: expectedName, tarballPath, sha256: tarball.sha256, bytes: tarball.bytes, packageManifest };
+    return withTarballBytes({ name, version, required, tarballName: expectedName, tarballPath, sha256: tarball.sha256, bytes: tarball.bytes, packageManifest }, bytes);
   });
   const delivered = new Map(bundles.map((bundle) => [bundle.name, bundle]));
   for (const declaration of declared) {
@@ -3109,7 +3137,7 @@ function checkDesktopSecretSource(release, retainSecretSource) {
 }
 
 export function preflightDesktopDelivery(directory, { retainSecretSource = false } = {}) {
-  checkDesktopSecretSource(readPrivateRelease(directory), retainSecretSource === true);
+  checkDesktopSecretSource(readPrivateRelease(directory, { verifyTarball: false }), retainSecretSource === true);
 }
 
 // The persistent store is a rollback source for pnpm file: references.
@@ -3130,8 +3158,11 @@ function stageDesktopArchive(dshHome, digest, component, bundle) {
       if (!info.isFile()) throw new Error();
       if (info.size === bundle.bytes && sha256File(target) === bundle.sha256) return target;
     }
-    const bytes = readFileSync(bundle.tarballPath);
-    if (createHash('sha256').update(bytes).digest('hex') !== bundle.sha256) throw new Error();
+    let bytes = bundle[TARBALL_BYTES];
+    if (!(bytes instanceof Uint8Array)) {
+      bytes = readFileSync(bundle.tarballPath);
+      if (createHash('sha256').update(bytes).digest('hex') !== bundle.sha256) throw new Error();
+    }
     const temp = `${target}.${randomUUID()}.tmp`;
     try {
       writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx' });
@@ -3980,9 +4011,13 @@ function cliLockNote(error) {
 }
 
 /** Reconcile the launcher without installing packages, using the same artifact evidence as init. */
-export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null }) {
-  const release = readPrivateRelease(join(assetsRoot, 'enterprise-plugin'));
-  if (artifactIdentityOf({ dir: profileDir }, release).identity !== 'confirmed') {
+export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, expectedTarballSha256 = null }) {
+  const trustExpectedDigest = typeof expectedTarballSha256 === 'string' && SHA256.test(expectedTarballSha256);
+  const release = trustExpectedDigest
+    ? readPrivateRelease(join(assetsRoot, 'enterprise-plugin'), { verifyTarball: false, readSecrets: false })
+    : readPrivateRelease(join(assetsRoot, 'enterprise-plugin'));
+  if ((trustExpectedDigest && release.sha256 !== expectedTarballSha256)
+      || artifactIdentityOf({ dir: profileDir }, release).identity !== 'confirmed') {
     throw Object.assign(new Error('installed artifact does not match the employee package'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
   }
   const { registerCli } = await loadCliTools(assetsRoot);
@@ -4096,8 +4131,8 @@ export function readEnterpriseConfigFile(packageRoot) {
  * 包里没有该文件或没有条目时返回 null；文件不可信或条目无效时返回 `{ reason }`，
  * 调用方按无法判定处理。
  */
-export function readNetworkZoneRules(packageRoot) {
-  const read = readEnterpriseConfigFile(packageRoot);
+export function readNetworkZoneRules(packageRoot, preloadedEnterpriseConfig = undefined) {
+  const read = preloadedEnterpriseConfig === undefined ? readEnterpriseConfigFile(packageRoot) : preloadedEnterpriseConfig;
   if (read === null) return null;
   if (read.value === undefined) return { reason: read.reason };
   const zones = read.value.install.networkZones;
@@ -4241,8 +4276,8 @@ function cutExtensionsByNetworkZone(extensions, plan, packageRoot) {
  * 读取规则与已有记录，必要时探测一次。只读：安装流程在成功路径上才调用 `settleNetworkZone`
  * 落盘，失败的安装因此不会留下记录。包里没有规则时返回 null。
  */
-export async function planNetworkZone({ profileDir, packageRoot, fetchImpl = fetch, timeoutMs = NETWORK_PROBE_TIMEOUT_MS, networkZone } = {}) {
-  const rules = readNetworkZoneRules(packageRoot);
+export async function planNetworkZone({ profileDir, packageRoot, fetchImpl = fetch, timeoutMs = NETWORK_PROBE_TIMEOUT_MS, networkZone, enterpriseConfig } = {}) {
+  const rules = readNetworkZoneRules(packageRoot, enterpriseConfig);
   if (rules === null) return networkZone === undefined ? null : { reason: 'rules-missing' };
   if (!('entries' in rules)) return { reason: rules.reason };
   const record = readNetworkZoneRecord(profileDir);
@@ -4270,8 +4305,9 @@ export async function resolveNetworkZone({
   networkZone,
   dryRun = false,
   promptNetworkZone,
+  enterpriseConfig,
 } = {}) {
-  const plan = await planNetworkZone({ profileDir, packageRoot, fetchImpl, timeoutMs, networkZone });
+  const plan = await planNetworkZone({ profileDir, packageRoot, fetchImpl, timeoutMs, networkZone, enterpriseConfig });
   if (plan === null || dryRun) return plan;
   if (plan.reason !== undefined) {
     const message = plan.reason === 'rules-missing'
@@ -4482,12 +4518,12 @@ export async function runInit(input = {}) {
         '确认制品未损坏，或从可信渠道重新取得摘要；不按 sidecar 自证放行。',
       );
     }
-    release.packageManifest = archiveManifest(release.tarballPath, ENTRY_PACKAGE, release.version, release.sha256);
+    release.packageManifest = archiveManifest(release.tarballPath, ENTRY_PACKAGE, release.version, release.sha256, release[TARBALL_BYTES]);
     const foundation = foundationOf(release.packageManifest);
     // 伴随包只随受管组合安装：它的回执、回滚与核验都复用底座事务。
     let companions = [];
     if (foundation !== null && engineering !== null) {
-      engineering.packageManifest = archiveManifest(engineering.tarballPath, ENGINEERING_PACKAGE, engineering.version, engineering.sha256);
+      engineering.packageManifest = archiveManifest(engineering.tarballPath, ENGINEERING_PACKAGE, engineering.version, engineering.sha256, engineering[TARBALL_BYTES]);
       if (!grantsFoundationPeer(engineering.packageManifest, release.version)) {
         throw new InitError('EXTENSION_VERSION_MISMATCH', 'init: 研发套件不依赖此次交付的企业底座版本', '请取得同批构建且版本匹配的企业底座与研发套件。');
       }
@@ -4828,7 +4864,7 @@ export async function runInit(input = {}) {
       if (deferCli) return { cli: { status: 'deferred' } };
       if (cliFailure !== undefined) return { cli: cliFailure };
       try {
-        const registered = await repairCli({ ...cliOptions, profileDir: profile.dir, env, home, leaseHeld: releaseCliLease !== undefined });
+        const registered = await repairCli({ ...cliOptions, profileDir: profile.dir, env, home, leaseHeld: releaseCliLease !== undefined, expectedTarballSha256: release.sha256 });
         if (registered.status === 'path-manual') warnings.push('命令行工具可能需要用完整路径运行。可在托盘或「帮助」菜单选择「修复命令行工具」。');
         else lines.push('命令行工具已登记。首次启动桌面应用后，新终端可查询登录状态。');
         return { cli: registered };
@@ -4853,7 +4889,7 @@ export async function runInit(input = {}) {
     const resolvedNetworkPlan = foundation === null
       ? null
       : (options.dryRun
-        ? await planNetworkZone({ profileDir: profile.dir, packageRoot: dirname(release.dir), fetchImpl, networkZone: options.networkZone }).catch(() => ({ reason: 'failed' }))
+        ? await planNetworkZone({ profileDir: profile.dir, packageRoot: dirname(release.dir), fetchImpl, networkZone: options.networkZone, enterpriseConfig }).catch(() => ({ reason: 'failed' }))
         : await resolveNetworkZone({
           profileDir: profile.dir,
           packageRoot: dirname(release.dir),
@@ -4861,6 +4897,7 @@ export async function runInit(input = {}) {
           networkZone: options.networkZone,
           dryRun: false,
           promptNetworkZone: input.promptNetworkZone,
+          enterpriseConfig,
         }));
     // 统一配置文件与区域记录一样，只在安装成功的路径上落进 profile。
     const networkZone = async (dryRun = false) => {

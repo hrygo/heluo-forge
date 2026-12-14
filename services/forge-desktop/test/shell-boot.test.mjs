@@ -275,8 +275,8 @@ test('an update answer the boot asked for long before the start is not the start
   });
   await settled(() => checks === 1);
   assert.equal(checks, 1, 'the boot asked once, with the window');
-  // Longer than an answer stays good for: a first run, or a pause before a start.
-  clock += 31_000;
+  // Longer than an answer stays good for: a long pause before a start.
+  clock += 121_000;
   envGate.resolve({ PATH: '/usr/bin' });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
   assert.equal(checks, 2, 'the start asked again: a forced update published meanwhile still stops it');
@@ -640,7 +640,7 @@ test('the timing line says where the login shell\u2019s part of the environment 
 test('a start that used the kept answer of the login shell asks it again once the workspace is up, a moment later and once', async (t) => {
   const asked = [];
   const { fx } = await keptAnswerDesktop(t, {
-    envRefreshDelayMs: 0,
+    envRefreshDelayMs: 50,
     refreshEnv: async () => { asked.push(toldOf(fx, 'workspace.loaded').length); return { PATH: '/usr/bin:/later/bin' }; },
   });
   assert.equal((await fx.shell.outcome).started, true);
@@ -718,4 +718,154 @@ test('a repair the user asks for hears the login shell again; the reconciliation
   assert.equal(repairs.length, 2);
   assert.equal(repairs[1].env, fresh, 'the repair is made for the terminal as it is now');
   assert.equal(repairs[1].loginPath, '/opt/tools/bin:/usr/bin');
+});
+
+test('a continuous boot taking 45s reuses a successful idle update prefetch without re-checking', async (t) => {
+  const setup = await initializedDesktop(t);
+  let clock = 1_000;
+  t.mock.method(performance, 'now', () => clock);
+  const envGate = Promise.withResolvers();
+  let checks = 0;
+  const fx = world(t, {
+    assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath,
+    resolveEnv: () => envGate.promise,
+    updater: idleUpdater(async () => { checks += 1; return { status: 'idle', available: null }; }),
+  });
+  await settled(() => checks === 1);
+  clock += 45_000;
+  envGate.resolve({ PATH: '/usr/bin' });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(checks, 1, 'successful continuous boot within 120s reuses boot prefetch');
+});
+
+test('a settled error update prefetch is never reused across a boot pause, while an in-flight failure avoids double wait', async (t) => {
+  // Case 1: settled error before checkBeforeWorkspace -> must re-check so newly reachable force update still blocks.
+  const settledSetup = await initializedDesktop(t);
+  let settledChecks = 0;
+  const settledEnv = Promise.withResolvers();
+  const answers = [
+    { status: 'error', error: { code: 'ERR_OFFLINE' } },
+    { status: 'available', available: { version: '2.0.0', force: true } },
+  ];
+  const fxSettled = world(t, {
+    assets: settledSetup.pkg.directory, profile: settledSetup.profile, profileDir: settledSetup.profileDir, markerPath: settledSetup.markerPath,
+    resolveEnv: () => settledEnv.promise,
+    updater: idleUpdater(async () => answers[Math.min(settledChecks++, answers.length - 1)]),
+  });
+  await settled(() => settledChecks === 1);
+  settledEnv.resolve({ PATH: '/usr/bin' });
+  assert.deepEqual(await fxSettled.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.equal(settledChecks, 2, 'already-settled error prefetch is discarded before workspace launch');
+
+  // Case 2: still in flight when checkBeforeWorkspace arrives -> awaits once without issuing a duplicate timed-out check.
+  const inFlightSetup = await initializedDesktop(t);
+  let inFlightChecks = 0;
+  const checkGate = Promise.withResolvers();
+  const fxInFlight = world(t, {
+    assets: inFlightSetup.pkg.directory, profile: inFlightSetup.profile, profileDir: inFlightSetup.profileDir, markerPath: inFlightSetup.markerPath,
+    updater: idleUpdater(async () => { inFlightChecks += 1; return checkGate.promise; }),
+  });
+  await settled(() => inFlightChecks === 1);
+  checkGate.resolve({ status: 'error', error: { code: 'ERR_TIMEOUT' } });
+  assert.equal((await fxInFlight.shell.outcome).started, true);
+  assert.equal(inFlightChecks, 1, 'in-flight check settles once and is not retried back-to-back');
+});
+
+test('interactive pause (waiting-iam / retry) clears updatePrefetch so retry checks again', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'));
+  const markerPath = join(root, 'first-run.json');
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  let checks = 0;
+  let discoverable = false;
+  const fx = world(t, {
+    assets: pkg.directory, profile: 'heluo-desktop', profileDir, markerPath,
+    updater: idleUpdater(async () => {
+      checks += 1;
+      if (checks === 1) return { status: 'idle', available: null };
+      return { status: 'available', available: { version: '2.0.0', force: true } };
+    }),
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'defer-iam-discovery'],
+      FOUNDATION_CONTRACT_VERSION: 1,
+      DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+      runInit: async () => {
+        const baseResult = {
+          ok: true, profile: 'heluo-desktop', status: 'installed',
+          artifact: { identity: 'confirmed' }, verified: { foundation: true, dumpConfig: true, profileAligned: true },
+          forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' },
+        };
+        if (!discoverable) {
+          return {
+            code: 0, lines: [], warnings: [],
+            result: { ...baseResult, clientSecret: 'pending-discovery', iamDiscovery: { code: 'IAM_DISCOVERY_FAILED', message: 'offline' } },
+          };
+        }
+        pkg.consumeSecret();
+        return { code: 0, lines: [], warnings: [], result: { ...baseResult, clientSecret: 'provisioned' } };
+      },
+    }),
+  });
+  await settled(() => checks === 1);
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true });
+  assert.equal(checks, 1);
+
+  discoverable = true;
+  fx.trays[0].menu.find(({ label }) => label === '重试企业配置').click();
+  await settled(() => fx.messages.length === 0 && checks === 2);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(checks, 2, 'retry after waiting-iam clears stale prefetch and performs a fresh update check');
+  assert.equal(fx.processes.length, 0, 'forced update still blocks after retry');
+});
+
+test('daily repairCli and first-run reconcileDeferredCli run after workspace starts and are skipped when workspace fails or hits UPDATE_REQUIRED', async (t) => {
+  const dailySetup = await initializedDesktop(t);
+  const order = [];
+  const daily = world(t, {
+    assets: dailySetup.pkg.directory, profile: dailySetup.profile, profileDir: dailySetup.profileDir, markerPath: dailySetup.markerPath, cliNode: dailySetup.cliNode,
+    updater: idleUpdater(),
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      runInit: async () => assert.fail('daily start must not run init'),
+      repairCli: async () => {
+        order.push({ event: 'repair', workspaceLoaded: toldOf(daily, 'workspace.loaded').length });
+        return { status: 'registered', session: 'desktop', commandPath: join(dailySetup.root, 'bin', 'heluo-forge') };
+      },
+    }),
+  });
+  assert.equal((await daily.shell.outcome).started, true);
+  assert.deepEqual(order, [{ event: 'repair', workspaceLoaded: 1 }]);
+
+  const firstRunSetup = freshDesktop(t);
+  const firstOrder = [];
+  const firstRun = world(t, {
+    assets: firstRunSetup.pkg.directory, profile: firstRunSetup.profile, profileDir: firstRunSetup.profileDir, markerPath: firstRunSetup.markerPath, cliNode: firstRunSetup.cliNode,
+    updater: idleUpdater(),
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'defer-cli'],
+      runInit: async () => {
+        firstRunSetup.pkg.consumeSecret();
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed', cli: { status: 'deferred' } } };
+      },
+      repairCli: async () => {
+        firstOrder.push({ event: 'reconcile', workspaceLoaded: toldOf(firstRun, 'workspace.loaded').length });
+        return { status: 'registered', session: 'desktop', commandPath: join(firstRunSetup.root, 'bin', 'heluo-forge') };
+      },
+    }),
+  });
+  assert.equal((await firstRun.shell.outcome).started, true);
+  assert.deepEqual(firstOrder, [{ event: 'reconcile', workspaceLoaded: 1 }]);
+
+  const blockedSetup = await initializedDesktop(t);
+  let blockedRepairs = 0;
+  const blocked = world(t, {
+    assets: blockedSetup.pkg.directory, profile: blockedSetup.profile, profileDir: blockedSetup.profileDir, markerPath: blockedSetup.markerPath, cliNode: blockedSetup.cliNode,
+    updater: idleUpdater(async () => ({ status: 'available', available: { version: '2.0.0', force: true } })),
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+      repairCli: async () => { blockedRepairs += 1; return { status: 'registered' }; },
+    }),
+  });
+  assert.deepEqual(await blocked.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  assert.equal(blockedRepairs, 0, 'repairCli must not run when workspace is blocked by UPDATE_REQUIRED');
 });

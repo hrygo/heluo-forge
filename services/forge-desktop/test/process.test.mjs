@@ -234,3 +234,27 @@ test('what a command prints is kept up to a limit, the end first', async () => {
   assert.equal(result.stdout.endsWith('2'), true);
   assert.equal(result.stderr.length, MAX_CAPTURE);
 });
+
+test('the script executor with electronAsNode disabled uses plain node without injecting ELECTRON_RUN_AS_NODE', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-script-plain-node-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  const cli = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
+  mkdirSync(dirname(cli), { recursive: true });
+  writeFileSync(cli, 'export {};\n');
+  const { spawn, calls } = fakeSpawn((child) => prints(child, { out: 'ok', code: 0 }));
+  const exec = embeddedScriptExec({
+    command: '/apps/primary-runtime/node',
+    profileDir,
+    env: { HOME: '/profiles/someone', ELECTRON_RUN_AS_NODE: '1' },
+    electronAsNode: false,
+    spawn,
+  });
+
+  const result = await exec([cli, 'credential', 'set', '--ref', 'token'], { env: { HELUO_FORGE_STORE_DIRECTORY: '/store' } });
+  assert.deepEqual(result, { code: 0, stdout: 'ok', stderr: '' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, '/apps/primary-runtime/node');
+  assert.equal(Object.hasOwn(calls[0].options.env, 'ELECTRON_RUN_AS_NODE'), false);
+  assert.equal(calls[0].options.env.HELUO_FORGE_STORE_DIRECTORY, '/store');
+});

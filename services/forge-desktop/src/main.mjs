@@ -305,7 +305,7 @@ async function main() {
     exec,
     scriptExec: (...args) => {
       const env = requireResolvedEnv();
-      return embeddedScriptExec({ command: process.execPath, profileDir: profileDirectory(env), env })(...args);
+      return embeddedScriptExec({ command: RUNTIME_NODE, profileDir: profileDirectory(env), env, electronAsNode: false })(...args);
     },
     // The whole installer module, not just its entry: the first run reads from
     // it what the installer is able to accept before handing anything over.
