@@ -89,6 +89,14 @@ export function createWorkspaceController({ electron, options, context, log, now
     return outcome.value;
   }
 
+  /** Reuse an already-paired first-run verification result for the imminent workspace start. */
+  function seedWorkspaceVerification(value) {
+    context.workspace.workspaceVerify = {
+      controller: new AbortController(),
+      promise: Promise.resolve({ ok: true, value }),
+    };
+  }
+
   /** Wait up to `failureStopWaitMs` for a failed runtime to exit; returns true only when stopped cleanly. */
   async function stopRuntimeBounded(onTimeout) {
     const rt = context.workspace.runtime;
@@ -451,6 +459,7 @@ export function createWorkspaceController({ electron, options, context, log, now
       bridge.updatePresentation();
       bridge.schedulePeriodicUpdateCheck();
       environment.scheduleLoginEnvRefresh();
+      void bridge.reconcileDeferredToolchain?.();
       if (checked?.status === 'available') void bridge.stageDownloadedUpdate();
     });
     return launch;
@@ -554,6 +563,7 @@ export function createWorkspaceController({ electron, options, context, log, now
           bridge.updatePresentation();
           bridge.schedulePeriodicUpdateCheck();
           environment.scheduleLoginEnvRefresh();
+          void bridge.reconcileDeferredToolchain?.();
         }, () => { context.workspace.reloading = false; });
         return true;
       }
@@ -577,7 +587,7 @@ export function createWorkspaceController({ electron, options, context, log, now
   }
 
   return {
-    startWorkspace, stopRuntimeBounded, dropWorkspaceVerification, checkedProfile, releaseRuntime, handleResumeProbe,
+    startWorkspace, stopRuntimeBounded, dropWorkspaceVerification, checkedProfile, seedWorkspaceVerification, releaseRuntime, handleResumeProbe,
     reloadWorkspacePage,
   };
 }

@@ -144,6 +144,8 @@ export const CLI_TOOLCHAIN = Object.freeze([
 export const CLI_TOOLCHAIN_RECORD_FILE = '.heluo-cli-toolchain.json';
 /** 原生 CLI 的 `--version` 探测超时：只证明能启动，不做业务调用。 */
 export const CLI_PROBE_TIMEOUT_MS = 10_000;
+/** 已有 npm 全局 CLI 的版本检查超时：避免离线或慢源阻塞后台对账。 */
+const NPM_VIEW_TIMEOUT_MS = 15_000;
 
 const SHA256 = /^[0-9a-f]{64}$/u;
 
@@ -169,7 +171,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile heluo-desktop --dsh <path>',
@@ -1974,6 +1976,7 @@ async function createProfile({ exec, launch, name, lines, env }) {
     );
   }
   lines.push(`profile：已用官方宿主创建 ${name} 模板（--dump-config，未启动服务）`);
+  return result.stdout;
 }
 
 // The pinned DSH emits block-style YAML from the already composed Loader entries.
@@ -2200,7 +2203,7 @@ async function pinSuiteMembers({ packageStep, profile, lines }) {
   }
   if (!changed) return;
   writeProfileManifest(profile, { dependencies, optionalDependencies: pinned });
-  const result = await packageStep(['plugin', '--profile', profile.name, 'install', '--ignore-scripts'], 'INSTALL_FAILED');
+  const result = await packageStep(['plugin', '--profile', profile.name, 'install', '--offline', '--ignore-scripts'], 'INSTALL_FAILED');
   if (result.code !== 0) {
     throw new InitError('INSTALL_FAILED', `init: 钉定研发套件成员失败（退出码 ${result.code}）`, '确认目标 profile 未被占用后重跑；必要时 dsh plugin --profile ' + profile.name + ' install 手工重试。');
   }
@@ -2276,7 +2279,13 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
     ? `核验：L1 退出码 0；L2 --dump-config 含 ${packages.join('、')}，dependencies 与 dsh.profile.bundles 已对齐`
     : '核验：L2 底座、O3 字面停用、扩展门禁与 profile 选择均通过；这是有效配置证据，不是运行挂载证据');
   return {
-    verified: { exitCode: 0, dumpConfig: true, profileAligned: true, ...(foundation === null ? {} : { foundation: true }) },
+    verified: {
+      exitCode: 0,
+      dumpConfig: true,
+      profileAligned: true,
+      ...(foundation === null ? {} : { foundation: true }),
+      ...(runtimePatch === undefined ? {} : { webGate: true }),
+    },
     credentialStoreUsesDefaults,
   };
 }
@@ -2924,17 +2933,20 @@ async function completeDesktopXiaoyuan({ profile, plan, exec, launch, env, verif
   if (!plan.needsInstall) return { xiaoyuan: { status: 'already-installed', version: plan.bundle.version, enabled } };
 
   try {
-    const bundle = { ...plan.bundle };
-    bundle.tarballPath = stageDesktopArchive(profile.dshHome, plan.digest, 'xiaoyuan-plugin', bundle);
-    const result = await runStep(exec, launch, [
-      'plugin', '--profile', profile.name, 'add', bundle.tarballPath, '--offline', '--ignore-scripts',
-    ], INSTALL_TIMEOUT_MS, 'XIAOYUAN_INSTALL_FAILED', { env });
-    if (result.code !== 0) throw new InitError('XIAOYUAN_INSTALL_FAILED', 'init: DSH 离线安装小原AI助手失败');
-    setDesktopXiaoyuanSelection(profile, -1);
-    verifiedInstalledPackage(profile, { packageName: XIAOYUAN_PACKAGE, bundle, selected: false, needsWrite: true }, profileSelection(profile));
-    if (enabled) {
-      setDesktopXiaoyuanSelection(profile, plan.index);
-      await verify();
+    let bundle = plan.stagedBundle;
+    if (plan.preinstalled !== true) {
+      bundle = { ...plan.bundle };
+      bundle.tarballPath = stageDesktopArchive(profile.dshHome, plan.digest, 'xiaoyuan-plugin', bundle);
+      const result = await runStep(exec, launch, [
+        'plugin', '--profile', profile.name, 'add', bundle.tarballPath, '--offline', '--ignore-scripts',
+      ], INSTALL_TIMEOUT_MS, 'XIAOYUAN_INSTALL_FAILED', { env });
+      if (result.code !== 0) throw new InitError('XIAOYUAN_INSTALL_FAILED', 'init: DSH 离线安装小原AI助手失败');
+      setDesktopXiaoyuanSelection(profile, -1);
+      verifiedInstalledPackage(profile, { packageName: XIAOYUAN_PACKAGE, bundle, selected: false, needsWrite: true }, profileSelection(profile));
+      if (enabled) {
+        setDesktopXiaoyuanSelection(profile, plan.index);
+        await verify();
+      }
     }
     if (writeInstallRecord(profile, bundle, XIAOYUAN_PACKAGE, XIAOYUAN_INSTALL_RECORD) === null) {
       throw new InitError('XIAOYUAN_EVIDENCE_FAILED', 'init: 无法写入小原AI助手安装证据');
@@ -3424,9 +3436,9 @@ async function resetUnrecoverableFoundationPackages({ profile, plans, packageSte
   }
 }
 
-function restoredSelectionMatches(profile, before, current, recovery) {
+function restoredSelectionMatches(profile, before, current, recovery, extraRestores = []) {
   const dependencies = { ...before.dependencies };
-  for (const { plan, path, fromBackup } of recovery) {
+  for (const { plan, path, fromBackup } of [...recovery, ...extraRestores]) {
     if (!fromBackup) continue;
     const spec = current.dependencies[plan.packageName];
     const restored = archivePathFor(profile, spec);
@@ -3470,30 +3482,44 @@ function verifyRetainedPackage(profile, plan, selection, foundation, { requireAr
   }
 }
 
-async function installFoundation({ activePlans, recovery, extensionWrites = [], packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines }) {
+async function installFoundation({ activePlans, recovery, extensionWrites = [], xiaoyuanPlan = null, standalone = [], packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines }) {
   // 回滚要把清单还原成进入本次安装时的字节：成员 link 的重建会重排键序与缩进。
   const manifestAtEntry = readFileSync(profile.manifestPath);
   const identities = new Map();
   const published = [];
   let credentialStateUnknown = false;
+  let xiaoyuanMerged = xiaoyuanPlan?.stagedBundle !== undefined && xiaoyuanPlan.code === undefined;
   const add = ['plugin', '--profile', profile.name, 'add'];
   try {
     // Give native pnpm the complete peer set in a single package operation.
-    const installArgs = [
+    const baseInstallArgs = [
       ...add,
       ...recovery.map(({ plan }) => plan.bundle.tarballPath),
       ...extensionWrites.map((ext) => ext.path),
-      ...(extensionWrites.length > 0 ? ['--offline'] : []),
     ];
-    const install = await packageStep(installArgs, 'INSTALL_FAILED');
+    const installArgs = [
+      ...baseInstallArgs,
+      ...(xiaoyuanMerged ? [xiaoyuanPlan.stagedBundle.tarballPath] : []),
+      '--offline',
+      '--ignore-scripts',
+    ];
+    let install = await packageStep(installArgs, 'INSTALL_FAILED');
+    if (install.code !== 0 && xiaoyuanMerged) {
+      xiaoyuanMerged = false;
+      xiaoyuanPlan.preinstalled = false;
+      xiaoyuanPlan.code = 'XIAOYUAN_INSTALL_FAILED';
+      install = await packageStep([...baseInstallArgs, '--offline', '--ignore-scripts'], 'INSTALL_FAILED');
+    }
     if (install.code !== 0) {
       throw new InitError('INSTALL_FAILED', `init: dsh plugin add 失败（退出码 ${install.code}）`, '停止目标 DSH，并检查宿主包管理日志后重试。');
     }
     lines.push('安装：受管组合 dsh 退出码 0');
+    if (xiaoyuanMerged) setDesktopXiaoyuanSelection(profile, -1);
     const current = profileSelection(profile);
     const changed = new Set([
       ...recovery.map(({ plan }) => plan.packageName),
       ...extensionWrites.map((ext) => ext.manifest.name),
+      ...(xiaoyuanMerged ? [XIAOYUAN_PACKAGE] : []),
     ]);
     const newlyInstalled = new Set([
       ...recovery.filter(({ path }) => path === null).map(({ plan }) => plan.packageName),
@@ -3514,7 +3540,35 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
       if (plan.needsWrite) verifiedInstalledPackage(profile, plan, current);
       else verifyRetainedPackage(profile, plan, current, foundation, { requireArchive: true });
     }
-    const verification = await verify();
+    let xiaoyuanVerified = false;
+    if (xiaoyuanMerged) {
+      try {
+        verifiedInstalledPackage(profile, { packageName: XIAOYUAN_PACKAGE, bundle: xiaoyuanPlan.stagedBundle, selected: false, needsWrite: true }, profileSelection(profile));
+        xiaoyuanVerified = true;
+      } catch (error) {
+        if (!(error instanceof InitError) && typeof error?.code !== 'string') throw error;
+        setDesktopXiaoyuanSelection(profile, -1);
+        xiaoyuanPlan.preinstalled = false;
+        xiaoyuanPlan.code = 'XIAOYUAN_INSTALL_UNVERIFIED';
+      }
+    }
+    let verification;
+    if (xiaoyuanVerified && xiaoyuanPlan.index >= 0) {
+      setDesktopXiaoyuanSelection(profile, xiaoyuanPlan.index);
+      try {
+        verification = await verify([...standalone, XIAOYUAN_PACKAGE]);
+        xiaoyuanPlan.preinstalled = true;
+      } catch (error) {
+        if (!(error instanceof InitError) && typeof error?.code !== 'string') throw error;
+        setDesktopXiaoyuanSelection(profile, -1);
+        xiaoyuanPlan.preinstalled = false;
+        xiaoyuanPlan.code = 'XIAOYUAN_INSTALL_UNVERIFIED';
+        verification = await verify();
+      }
+    } else {
+      verification = await verify();
+      if (xiaoyuanVerified) xiaoyuanPlan.preinstalled = true;
+    }
     // Publish the base receipt last. Until then the old one either still
     // matches the old tree or fails closed against the new tree and selection.
     for (const item of recovery.toReversed()) {
@@ -3536,6 +3590,10 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
     return { verification, secret, identities };
   } catch (error) {
     let restored = true;
+    if (xiaoyuanPlan !== null) xiaoyuanPlan.preinstalled = false;
+    const xiaoyuanExtraRestore = xiaoyuanMerged && xiaoyuanPlan.rollbackSource !== undefined
+      ? [{ plan: { packageName: XIAOYUAN_PACKAGE, recordFile: XIAOYUAN_INSTALL_RECORD }, path: xiaoyuanPlan.rollbackSource.path, record: xiaoyuanPlan.rollbackSource.record, fromBackup: true }]
+      : [];
     // 升级前若已有成员 link，回滚后要按原样恢复，否则选择快照永远对不上。
     const entryDependencies = JSON.parse(manifestAtEntry);
     const wantedLinks = ENGINEERING_MEMBERS.filter((member) => entryDependencies.dependencies?.[member] === SUITE_MEMBER_LINKS[member]
@@ -3546,13 +3604,15 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
       // Remove only newly added packages, then reinstall any previous members
       // as one native operation so neither generation has mismatched peers.
       const newlyAdded = recovery.filter(({ path }) => path === null);
-      const previous = recovery.filter(({ path }) => path !== null);
+      const previous = [...recovery.filter(({ path }) => path !== null), ...xiaoyuanExtraRestore];
       const now = profileSelection(profile);
-      const remove = newlyAdded.map(({ plan }) => plan.packageName)
-        .filter((name) => Object.hasOwn(now.dependencies, name));
+      const remove = [
+        ...newlyAdded.map(({ plan }) => plan.packageName),
+        ...(xiaoyuanMerged && xiaoyuanPlan.rollbackSource === undefined ? [XIAOYUAN_PACKAGE] : []),
+      ].filter((name) => Object.hasOwn(now.dependencies, name));
       if (remove.length > 0 && (await packageStep(['plugin', '--profile', profile.name, 'remove', ...remove], 'ROLLBACK_FAILED')).code !== 0) restored = false;
       for (const { plan, path, record } of previous) archiveManifest(path, plan.packageName, record.version, record.tarballSha256);
-      if (previous.length > 0 && (await packageStep([...add, ...previous.map(({ path }) => path)], 'ROLLBACK_FAILED')).code !== 0) restored = false;
+      if (previous.length > 0 && (await packageStep([...add, ...previous.map(({ path }) => path), '--offline', '--ignore-scripts'], 'ROLLBACK_FAILED')).code !== 0) restored = false;
       // 恢复先前一代的成员固定：套件副本已回到原处，link 才能重新指向它。
       if (wantedLinks.length > 0 && Object.hasOwn(profileSelection(profile).dependencies, ENGINEERING_PACKAGE)) {
         await pinSuiteMembers({ packageStep, profile, lines: [] });
@@ -3562,6 +3622,7 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
           || installedTreeSha256(installedPackageDir(profile, plan.packageName)) !== record.installedTreeSha256) restored = false;
       }
       if (newlyAdded.some(({ plan }) => !pathAbsent(installedPackageDir(profile, plan.packageName)))) restored = false;
+      if (xiaoyuanMerged && xiaoyuanPlan.rollbackSource === undefined && !pathAbsent(installedPackageDir(profile, XIAOYUAN_PACKAGE))) restored = false;
     } catch {
       restored = false;
     }
@@ -3579,7 +3640,7 @@ async function installFoundation({ activePlans, recovery, extensionWrites = [], 
     }
     try {
       const current = profileSelection(profile);
-      if (!restoredSelectionMatches(profile, before, current, recovery) || await readDump() !== oldDump
+      if (!restoredSelectionMatches(profile, before, current, recovery, xiaoyuanExtraRestore) || await readDump() !== oldDump
         || recovery.some(({ plan, receiptBytes }) => !isDeepStrictEqual(originalReceipt(profile, plan), receiptBytes))) restored = false;
       for (const plan of activePlans) {
         if (plan.unverified === true) continue;
@@ -3789,7 +3850,7 @@ function npmInvocation(env, args) {
 async function npmLatestVersion(exec, packageName, env) {
   const invocation = npmInvocation(env, ['view', packageName, 'version', '--json']);
   try {
-    const result = await exec(invocation.bin, invocation.args, { timeout: 60_000, shell: false, env });
+    const result = await exec(invocation.bin, invocation.args, { timeout: NPM_VIEW_TIMEOUT_MS, shell: false, env });
     if (result?.code !== 0) return null;
     const parsed = JSON.parse(String(result.stdout ?? '').trim() || 'null');
     return typeof parsed === 'string' ? parsed : null;
@@ -3816,47 +3877,58 @@ async function updateNpmGlobal(exec, packageName, env) {
  * 已有入口优先复用；只有识别为 npm 全局安装且版本落后时才原地更新。
  * 上一版安装器装进 profile、如今 PATH 已能提供的副本会被移除，避免两份并存。
  */
-async function installCliToolchain({ exec, launch, env, profile, lines, warnings }) {
+async function installCliToolchain({ exec, launch, env, profile, lines, warnings, signal }) {
   const recordPath = toolchainRecordPath(profile);
   const previous = readJsonFileIfPresent(recordPath);
   const previousPackages = previous !== null && typeof previous.packages === 'object' && previous.packages !== null
     ? previous.packages
     : {};
   const packages = [];
-  const missing = [];
   const removable = [];
   let command = null;
   let failure = null;
   let updated = false;
 
-  for (const entry of CLI_TOOLCHAIN) {
-    const { packageName, tool } = entry;
+  const resolved = CLI_TOOLCHAIN.map((entry) => {
     const explicit = envEntryOf(entry, env);
-    const onPath = explicit === null ? findPathEntry(tool, env) : null;
+    const onPath = explicit === null ? findPathEntry(entry.tool, env) : null;
     const found = explicit !== null ? { entry: explicit, found: explicit } : onPath;
-    if (found === null) {
-      missing.push(entry);
-      continue;
+    return { entry, explicit, found };
+  });
+  const missing = resolved.filter((item) => item.found === null).map((item) => item.entry);
+  const present = resolved.filter((item) => item.found !== null);
+
+  const initialProbes = await Promise.all(present.map((item) => probeToolchainEntry(exec, item.found.entry, env)));
+  if (signal?.aborted) throw Object.assign(new Error('toolchain reconcile aborted'), { code: 'ABORT_ERR' });
+  const latestVersions = await Promise.all(present.map((item, index) => {
+    const source = item.explicit !== null ? 'env' : 'path';
+    if (initialProbes[index].ok === true && source === 'path' && npmGlobalOf(item.found.entry, item.entry.packageName)) {
+      return npmLatestVersion(exec, item.entry.packageName, env);
     }
-    let probe = await probeToolchainEntry(exec, found.entry, env);
+    return Promise.resolve(null);
+  }));
+  if (signal?.aborted) throw Object.assign(new Error('toolchain reconcile aborted'), { code: 'ABORT_ERR' });
+
+  for (let index = 0; index < present.length; index += 1) {
+    const { entry: { packageName, tool }, explicit, found } = present[index];
+    let probe = initialProbes[index];
     let version = versionFromOutput(probe.output);
     const source = explicit !== null ? 'env' : 'path';
-    if (probe.ok === true && source === 'path' && npmGlobalOf(found.entry, packageName)) {
-      const latest = await npmLatestVersion(exec, packageName, env);
-      if (latest !== null && newerThan(latest, version)) {
-        lines.push(`工具链：更新 PATH 中的 ${packageName}（${version ?? '未知'} → ${latest}）`);
-        if (await updateNpmGlobal(exec, packageName, env)) {
-          const refreshed = findPathEntry(tool, env);
-          if (refreshed !== null) {
-            probe = await probeToolchainEntry(exec, refreshed.entry, env);
-            version = versionFromOutput(probe.output) ?? latest;
-            found.entry = refreshed.entry;
-            updated = true;
-          }
-        } else {
-          warnings.push(`warn: ${packageName} 自动更新失败；继续使用 PATH 中的 ${version ?? '现有版本'}。`);
+    const latest = latestVersions[index];
+    if (latest !== null && newerThan(latest, version)) {
+      lines.push(`工具链：更新 PATH 中的 ${packageName}（${version ?? '未知'} → ${latest}）`);
+      if (await updateNpmGlobal(exec, packageName, env)) {
+        const refreshed = findPathEntry(tool, env);
+        if (refreshed !== null) {
+          probe = await probeToolchainEntry(exec, refreshed.entry, env);
+          version = versionFromOutput(probe.output) ?? latest;
+          found.entry = refreshed.entry;
+          updated = true;
         }
+      } else {
+        warnings.push(`warn: ${packageName} 自动更新失败；继续使用 PATH 中的 ${version ?? '现有版本'}。`);
       }
+      if (signal?.aborted) throw Object.assign(new Error('toolchain reconcile aborted'), { code: 'ABORT_ERR' });
     }
     if (probe.ok === true && previousPackages[packageName] !== undefined
         && (previousPackages[packageName].source ?? 'profile') === 'profile') {
@@ -3879,11 +3951,20 @@ async function installCliToolchain({ exec, launch, env, profile, lines, warnings
     } catch (error) {
       failure = { code: typeof error?.code === 'string' ? error.code : 'CLI_TOOLCHAIN_INSTALL_FAILED', message: error?.message ?? 'unknown' };
     }
-    for (const { packageName, tool } of missing) {
-      const found = toolchainEntryOf(profile, packageName, tool);
-      const probe = found === null
-        ? { ok: false, code: 'NOT_INSTALLED', output: '' }
-        : await probeToolchainEntry(exec, found.entry, env);
+    if (signal?.aborted) throw Object.assign(new Error('toolchain reconcile aborted'), { code: 'ABORT_ERR' });
+    const installedEntries = missing.map(({ packageName, tool }) => ({
+      packageName,
+      found: toolchainEntryOf(profile, packageName, tool),
+    }));
+    const missingProbes = await Promise.all(installedEntries.map(({ found }) => (
+      found === null
+        ? Promise.resolve({ ok: false, code: 'NOT_INSTALLED', output: '' })
+        : probeToolchainEntry(exec, found.entry, env)
+    )));
+    if (signal?.aborted) throw Object.assign(new Error('toolchain reconcile aborted'), { code: 'ABORT_ERR' });
+    for (let index = 0; index < installedEntries.length; index += 1) {
+      const { packageName, found } = installedEntries[index];
+      const probe = missingProbes[index];
       packages.push({ name: packageName, version: found?.version ?? null, probe, source: 'profile', entry: found?.entry ?? null });
       if (probe.ok !== true) {
         warnings.push(`warn: ${packageName} 未就绪（${probe.code ?? 'NOT_INSTALLED'}）；研发套件仍会安装，但 DOP/Gitee 工具在补齐前不可用。修复：dsh plugin --profile ${profile.name} add ${packageName}`);
@@ -3902,6 +3983,7 @@ async function installCliToolchain({ exec, launch, env, profile, lines, warnings
     } catch (error) {
       warnings.push(`warn: 移除 profile 副本失败（${error?.code ?? 'UNKNOWN'}）；运行期仍优先 PATH。`);
     }
+    if (signal?.aborted) throw Object.assign(new Error('toolchain reconcile aborted'), { code: 'ABORT_ERR' });
   }
 
   const allReady = failure === null && packages.every(({ probe }) => probe.ok === true);
@@ -3933,6 +4015,31 @@ async function installCliToolchain({ exec, launch, env, profile, lines, warnings
     packages: packages.map(({ name, version, probe, source, entry }) => ({ name, version, source, entry, probe })),
     ...(failure === null ? {} : { error: failure }),
   };
+}
+
+/** 桌面首启延后至工作台加载后的 CLI 工具链对账入口：仅在已选装研发套件时执行。 */
+export async function reconcileCliToolchain({ profile = DESKTOP_PROFILE, dsh, env = process.env, home = homedir(), exec = null, signal } = {}) {
+  const loaded = inspectProfile({ profile, env, home });
+  const dependencies = loaded.manifest?.dependencies ?? {};
+  const bundles = Array.isArray(loaded.manifest?.dsh?.profile?.bundles) ? loaded.manifest.dsh.profile.bundles : [];
+  if (!Object.hasOwn(dependencies, ENGINEERING_PACKAGE) || !bundles.includes(ENGINEERING_PACKAGE)) {
+    return { code: 0, lines: [], warnings: [], result: { ok: true, profile: loaded.name, toolchain: { status: 'skipped' } } };
+  }
+  const launch = typeof dsh === 'string' && dsh !== '' ? resolveCommandLaunch(resolve(dsh), process.platform) : null;
+  if (launch === null) {
+    throw new InitError('DSH_MISSING', `init: --dsh 指向的文件不可执行或无法解析（${dsh}）`);
+  }
+  let runner = exec;
+  if (runner === null) {
+    const run = defaultExec();
+    const root = dshHomeOf(env, home);
+    runner = (file, args, options) => run(file, args, { ...options, env: { ...env, ...options?.env, DSH_HOME: root } });
+  }
+  const cli = resolveExec(runner);
+  const lines = [];
+  const warnings = [];
+  const toolchain = await installCliToolchain({ exec: cli, launch, env, profile: loaded, lines, warnings, signal });
+  return { code: 0, lines, warnings, result: { ok: true, profile: loaded.name, toolchain } };
 }
 
 function employeeCliRoot() {
@@ -4015,6 +4122,7 @@ const RESERVED_NAMESPACES = ['contractVersion', 'packageName', 'version', 'profi
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
 export const NETWORK_PROBE_TIMEOUT_MS = 4000;
+export const NETWORK_PROBE_AMBIGUITY_GRACE_MS = 400;
 /** 员工包清单文件名；适用区域声明写在清单的扩展条目上（issue #776）。 */
 const EMPLOYEE_MANIFEST_FILE = 'employee-manifest.json';
 
@@ -4167,23 +4275,61 @@ function probeFailure(error) {
 /**
  * 对每个区域的 DOP 入口发一次无认证 `GET /`，返回 HTTP 200 即为可达。
  * 恰好一个区域可达时取该区域；两个都可达或都不可达时 `zone` 为 `null`，不猜。
- * 探测并行进行，总时长不超过 `timeoutMs`；任何一处出错都只记入诊断，不抛出。
+ * 探测并行进行，总时长不超过 `timeoutMs`；任一侧先返回 `http-200` 时，另一侧仅再保留
+ * `ambiguityGraceMs` 确认是否双通，避免隔离网段白等满超时。任何一处出错都只记入诊断，不抛出。
  */
-export async function probeNetworkZones(entries, { fetchImpl = fetch, timeoutMs = NETWORK_PROBE_TIMEOUT_MS } = {}) {
+export async function probeNetworkZones(entries, {
+  fetchImpl = fetch,
+  timeoutMs = NETWORK_PROBE_TIMEOUT_MS,
+  ambiguityGraceMs = NETWORK_PROBE_AMBIGUITY_GRACE_MS,
+} = {}) {
+  const controllers = new Map(NETWORK_ZONE_IDS.map((id) => [id, new AbortController()]));
+  const totalTimers = [];
+  const settled = new Set();
+  const startedAt = performance.now();
+  let graceTimer = null;
+  const abortAsTimeout = (controller) => {
+    if (!controller.signal.aborted) {
+      controller.abort(Object.assign(new Error('network probe timed out'), { name: 'TimeoutError' }));
+    }
+  };
   const probe = async (id) => {
+    const controller = controllers.get(id);
+    const totalTimer = setTimeout(() => abortAsTimeout(controller), timeoutMs);
+    totalTimers.push(totalTimer);
     try {
-      const response = await fetchImpl(`${entries[id]}/`, { method: 'GET', redirect: 'manual', credentials: 'omit', signal: AbortSignal.timeout(timeoutMs) });
+      const response = await fetchImpl(`${entries[id]}/`, { method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal });
       const status = Number(response?.status);
       await response?.body?.cancel?.().catch?.(() => {});
       if (status !== 200) return Number.isInteger(status) && status >= 100 ? `http-${status}` : 'http-invalid';
       return 'http-200';
     } catch (error) {
       return probeFailure(error);
+    } finally {
+      settled.add(id);
     }
   };
-  const probes = Object.freeze(Object.fromEntries(await Promise.all(NETWORK_ZONE_IDS.map(async (id) => [id, await probe(id)]))));
-  const alive = NETWORK_ZONE_IDS.filter((id) => probes[id] === 'http-200');
-  return Object.freeze({ zone: alive.length === 1 ? alive[0] : null, probes });
+  try {
+    const results = await Promise.all(NETWORK_ZONE_IDS.map(async (id) => {
+      const verdict = await probe(id);
+      if (verdict === 'http-200' && graceTimer === null && settled.size < NETWORK_ZONE_IDS.length) {
+        const remaining = Math.max(0, timeoutMs - (performance.now() - startedAt));
+        const grace = Math.min(ambiguityGraceMs, remaining);
+        graceTimer = setTimeout(() => {
+          for (const other of NETWORK_ZONE_IDS) {
+            if (!settled.has(other)) abortAsTimeout(controllers.get(other));
+          }
+        }, grace);
+      }
+      return [id, verdict];
+    }));
+    const probes = Object.freeze(Object.fromEntries(results));
+    const alive = NETWORK_ZONE_IDS.filter((id) => probes[id] === 'http-200');
+    return Object.freeze({ zone: alive.length === 1 ? alive[0] : null, probes });
+  } finally {
+    clearTimeout(graceTimer);
+    for (const timer of totalTimers) clearTimeout(timer);
+  }
 }
 
 function writeNetworkZoneRecord(profileDir, { zone, entries }) {
@@ -4270,8 +4416,11 @@ export async function resolveNetworkZone({
   networkZone,
   dryRun = false,
   promptNetworkZone,
+  prefetchedPlan = null,
 } = {}) {
-  const plan = await planNetworkZone({ profileDir, packageRoot, fetchImpl, timeoutMs, networkZone });
+  const plan = prefetchedPlan !== null
+    ? await prefetchedPlan
+    : await planNetworkZone({ profileDir, packageRoot, fetchImpl, timeoutMs, networkZone });
   if (plan === null || dryRun) return plan;
   if (plan.reason !== undefined) {
     const message = plan.reason === 'rules-missing'
@@ -4372,6 +4521,8 @@ export async function runInit(input = {}) {
   const { desktopArchiveDigest } = input;
   const retainSecretSource = input.retainSecretSource === true;
   const deferCli = input.deferCli === true;
+  const deferToolchain = input.deferToolchain === true;
+  const runtimePatch = input.runtimePatch;
   /**
    * 分步耗时（毫秒），调用方要求时才随结论返回：首启慢时据此分出时间花在了哪一步。
    * 同一步执行多次（回滚里的包操作）累加；失败时只有已走完的步有刻度。
@@ -4415,6 +4566,9 @@ export async function runInit(input = {}) {
     }
     if (retainSecretSource && desktopArchiveDigest === undefined) {
       throw new InitError('BAD_ARGUMENT', 'init: 仅桌面壳核验的系统安装包可保留 IAM 密钥交付文件');
+    }
+    if (runtimePatch !== undefined && (typeof runtimePatch !== 'string' || !isAbsolute(runtimePatch))) {
+      throw new InitError('BAD_ARGUMENT', 'init: runtimePatch 须为绝对路径');
     }
     if (options.help) {
       return { code: 0, lines: [USAGE], warnings, result: { ok: true, status: 'help', usage: USAGE } };
@@ -4484,6 +4638,9 @@ export async function runInit(input = {}) {
     }
     release.packageManifest = archiveManifest(release.tarballPath, ENTRY_PACKAGE, release.version, release.sha256);
     const foundation = foundationOf(release.packageManifest);
+    if (runtimePatch !== undefined && foundation === null) {
+      throw new InitError('BAD_ARGUMENT', 'init: runtimePatch 仅适用于受管企业底座');
+    }
     // 伴随包只随受管组合安装：它的回执、回滚与核验都复用底座事务。
     let companions = [];
     if (foundation !== null && engineering !== null) {
@@ -4523,7 +4680,20 @@ export async function runInit(input = {}) {
     const profileName = options.profile;
     const dshHome = dshHomeOf(env, home);
     const target = { name: profileName, dir: join(dshHome, 'profiles', profileName), dshHome };
+    const networkPlanPromise = !options.dryRun && foundation !== null
+      ? (() => {
+        const pending = planNetworkZone({
+          profileDir: target.dir,
+          packageRoot: dirname(release.dir),
+          fetchImpl,
+          networkZone: options.networkZone,
+        });
+        void pending.catch(() => {});
+        return pending;
+      })()
+      : null;
     let profile;
+    let initialProfileDump = null;
     let plannedProfileCreate = false;
     if (foundation !== null && !options.dryRun) releaseLock = acquireFoundationLock(target);
     if (profileExists(profileName, { env, home })) {
@@ -4541,7 +4711,7 @@ export async function runInit(input = {}) {
         plannedProfileCreate = true;
         profile = { ...target, manifestPath: join(target.dir, 'package.json'), manifest: {} };
       } else {
-        await createProfile({ exec: cli, launch, name: profileName, lines, env: { ...env, DSH_HOME: dshHome } });
+        initialProfileDump = await createProfile({ exec: cli, launch, name: profileName, lines, env: { ...env, DSH_HOME: dshHome } });
         profile = inspectProfile({ profile: profileName, env, home });
       }
     }
@@ -4713,6 +4883,7 @@ export async function runInit(input = {}) {
     const verify = (selected = standalone) => verifyInstall({
       exec: cli, launch, profile, lines, packages: verifiedPackages, foundation, version: release.version, standalone: selected,
       ...(foundation === null ? {} : { env }),
+      ...(runtimePatch === undefined ? {} : { runtimePatch }),
     });
     const completeXiaoyuan = () => completeDesktopXiaoyuan({
       profile, plan: xiaoyuanPlan, exec: cli, launch, env, lines, warnings,
@@ -4861,6 +5032,7 @@ export async function runInit(input = {}) {
           networkZone: options.networkZone,
           dryRun: false,
           promptNetworkZone: input.promptNetworkZone,
+          prefetchedPlan: networkPlanPromise,
         }));
     // 统一配置文件与区域记录一样，只在安装成功的路径上落进 profile。
     const networkZone = async (dryRun = false) => {
@@ -4898,11 +5070,15 @@ export async function runInit(input = {}) {
       if (xiaoyuanPlan?.suspend) setDesktopXiaoyuanSelection(profile, -1);
       prefetchDiscovery();
       if (toolchainWanted) {
-        toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
-        mark('toolchain');
+        if (deferToolchain && foundation !== null) {
+          toolchain = { status: 'deferred' };
+        } else {
+          toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
+          mark('toolchain');
+        }
       }
       if (foundation !== null && extensionWrites.length > 0) {
-        const extResult = await runStep(cli, launch, ['plugin', '--profile', profile.name, 'add', ...extensionWrites.map((ext) => ext.path), '--offline'], INSTALL_TIMEOUT_MS, 'INSTALL_FAILED', { env });
+        const extResult = await runStep(cli, launch, ['plugin', '--profile', profile.name, 'add', ...extensionWrites.map((ext) => ext.path), '--offline', '--ignore-scripts'], INSTALL_TIMEOUT_MS, 'INSTALL_FAILED', { env });
         if (extResult.code !== 0) {
           throw new InitError('INSTALL_FAILED', `init: 附带扩展安装失败（退出码 ${extResult.code}）`, '停止目标 DSH，并检查宿主包管理日志后重试。');
         }
@@ -4942,6 +5118,7 @@ export async function runInit(input = {}) {
           status: 'already-installed',
           command,
           verified: verification.verified,
+          ...(verification.credentialStoreUsesDefaults === true ? { credentialStoreUsesDefaults: true } : {}),
           ...(foundation === null ? {} : { forgeEnterprise: foundation }),
           clientSecret: secret.status,
           ...(secret.secrets === undefined ? {} : { secrets: secret.secrets }),
@@ -5042,7 +5219,11 @@ export async function runInit(input = {}) {
         if (result.code !== 0) throw verifyFailure('无法在写入前读取目标 profile 的有效配置');
         return result.stdout;
       };
-      const oldDump = xiaoyuanPlan?.suspend ? null : await readDump();
+      const reuseInitialDump = initialProfileDump !== null
+        && !xiaoyuanPlan?.suspend
+        && unrecoverable.length === 0
+        && retiredStandalone.length === 0;
+      const oldDump = xiaoyuanPlan?.suspend ? null : (reuseInitialDump ? initialProfileDump : await readDump());
       if (oldDump !== null) mark('before');
       if (options.pnpmFromHost) lines.push(PNPM_FROM_HOST_LINE);
       const storeFailure = () => new InitError('PROFILE_STORE_MISMATCH', 'init: 受管安装的目标 profile 使用另一 pnpm store；未清理 node_modules', '退出目标宿主后使用创建该 profile 的 pnpm/store，或由管理员先核验并修复 profile。');
@@ -5069,15 +5250,40 @@ export async function runInit(input = {}) {
       const rollbackSelection = xiaoyuanPlan?.suspend ? profileSelection(profile) : before;
       const rollbackDump = oldDump ?? await readDump();
       if (oldDump === null) mark('before');
+      const priorXiaoyuanSpec = rollbackSelection.dependencies[XIAOYUAN_PACKAGE];
+      const oldXiaoyuanPath = priorXiaoyuanSpec === undefined ? null : archivePathFor(profile, priorXiaoyuanSpec);
+      const oldXiaoyuanRecord = priorXiaoyuanSpec === undefined ? null : readInstallRecord(profile, XIAOYUAN_PACKAGE, XIAOYUAN_INSTALL_RECORD);
+      const canMergeXiaoyuan = xiaoyuanPlan?.needsInstall === true
+        && xiaoyuanPlan.code === undefined
+        && xiaoyuanPlan.bundle !== null
+        && (priorXiaoyuanSpec === undefined || (oldXiaoyuanRecord !== null && oldXiaoyuanPath !== null && existsSync(oldXiaoyuanPath)));
+      if (canMergeXiaoyuan) {
+        try {
+          xiaoyuanPlan.stagedBundle = {
+            ...xiaoyuanPlan.bundle,
+            tarballPath: stageDesktopArchive(profile.dshHome, xiaoyuanPlan.digest, 'xiaoyuan-plugin', xiaoyuanPlan.bundle),
+          };
+          if (priorXiaoyuanSpec !== undefined) {
+            xiaoyuanPlan.rollbackSource = { path: oldXiaoyuanPath, record: oldXiaoyuanRecord };
+          }
+        } catch (error) {
+          if (!(error instanceof InitError) && typeof error?.code !== 'string') throw error;
+          xiaoyuanPlan.code = 'XIAOYUAN_INSTALL_UNVERIFIED';
+        }
+      }
       prefetchDiscovery();
       const installed = await installFoundation({
-        activePlans, recovery, extensionWrites, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
+        activePlans, recovery, extensionWrites, xiaoyuanPlan, standalone, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
         verify: timed('verify', verify), readDump, oldDump: rollbackDump, provision: timed('provision', provision), foundation, lines,
       });
       // 工具链放在插件安装成功之后：插件失败回滚时不留工具链半成品；成功后再保证工具就绪。
       if (toolchainWanted) {
-        toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
-        mark('toolchain');
+        if (deferToolchain) {
+          toolchain = { status: 'deferred' };
+        } else {
+          toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
+          mark('toolchain');
+        }
       }
       const xiaoyuan = await completeXiaoyuan();
       const network = await networkZone();
@@ -5094,6 +5300,7 @@ export async function runInit(input = {}) {
           command,
           ...(replacing === null ? {} : { previousVersion: replacing }),
           verified: installed.verification.verified,
+          ...(installed.verification.credentialStoreUsesDefaults === true ? { credentialStoreUsesDefaults: true } : {}),
           forgeEnterprise: foundation,
           clientSecret: installed.secret.status,
           ...(installed.secret.secrets === undefined ? {} : { secrets: installed.secret.secrets }),

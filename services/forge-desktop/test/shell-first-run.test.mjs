@@ -18,7 +18,7 @@ import { verifyInstalledFoundation } from '../../../scripts/init-enterprise-plug
 import { identifyEmployeePackage, locateEnterpriseAssetsAsync, readFirstRunMarker, verifyProfileForWorkspace, writeFirstRunMarker } from '../src/first-run.mjs';
 import { probeIam } from '../src/iam-probe.mjs';
 import { guidanceFor } from '../src/shell.mjs';
-import { LAUNCH, TARBALL, SECRET, sha256Of, tick, until, temp, employeePackage, webProfile, asInstallerModule, world, assertPermission } from './helpers/fake-electron.mjs';
+import { LAUNCH, TARBALL, SECRET, sha256Of, tick, until, temp, employeePackage, webProfile, asInstallerModule, world, assertPermission, toldOf } from './helpers/fake-electron.mjs';
 
 function workspaceVerifierFixture(t, contract = 'legacy') {
   const home = temp(t);
@@ -1259,4 +1259,131 @@ test('NETWORK_ZONE_UNDETERMINED offers select-network-zone and user fallback pas
   assert.notEqual(idx, -1);
   assert.equal(seenArgv[2][idx + 1], 'office');
   assert.equal(page.loads.length, 1);
+});
+
+test('bundled-matching installer with webGate seeds workspace verification without re-running verifyWorkspace', async (t) => {
+  const seenRuntimePatches = [];
+  const createManagedInstaller = (webGate, onInit = () => {}) => ({
+    ...asInstallerModule((input) => {
+      onInit();
+      seenRuntimePatches.push(input.runtimePatch);
+      return {
+        code: 0,
+        lines: [],
+        warnings: [],
+        result: {
+          ok: true,
+          profile: 'heluo-desktop',
+          status: 'installed',
+          artifact: { identity: 'confirmed' },
+          verified: { foundation: true, dumpConfig: true, profileAligned: true, ...(webGate ? { webGate: true } : {}) },
+          credentialStoreUsesDefaults: true,
+          forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' },
+        },
+      };
+    }),
+    CAPABILITIES: ['pnpm-from-host', 'runtime-patch'],
+    FOUNDATION_CONTRACT_VERSION: 1,
+    DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+  });
+
+  // Case 1: matches bundled + webGate verified -> verifyWorkspace skipped on initial boot.
+  const seeded = workspaceVerifierFixture(t);
+  const fxSeeded = world(t, {
+    ...seeded,
+    profile: 'heluo-desktop',
+    runtimePatch: '/app/foundation-web.patch.yml',
+    installerMatchesBundled: () => true,
+    loadInstaller: () => createManagedInstaller(true, seeded.initialize),
+  });
+  assert.equal((await fxSeeded.shell.outcome).started, true);
+  assert.equal(seenRuntimePatches[0], '/app/foundation-web.patch.yml');
+  assert.equal(seeded.calls.length, 0, 'seeded workspace verification skips second verifyWorkspace call');
+
+  // Case 2: installer does not match bundled -> runtimePatch omitted and verifyWorkspace still runs once.
+  const mismatched = workspaceVerifierFixture(t);
+  const fxMismatched = world(t, {
+    ...mismatched,
+    profile: 'heluo-desktop',
+    runtimePatch: '/app/foundation-web.patch.yml',
+    installerMatchesBundled: () => false,
+    loadInstaller: () => createManagedInstaller(false, mismatched.initialize),
+  });
+  assert.equal((await fxMismatched.shell.outcome).started, true);
+  assert.equal(seenRuntimePatches[1], undefined);
+  assert.equal(mismatched.calls.length, 1, 'non-bundled installer still invokes verifyWorkspace once');
+});
+
+test('deferred toolchain reconciles after workspace loads, and aborts boundedly on quit or update apply', async (t) => {
+  const runDeferredWorld = async () => {
+    const events = [];
+    const startedReconcile = Promise.withResolvers();
+    let reconcileSignal = null;
+    const fx = world(t, {
+      profile: 'heluo-desktop',
+      verifyWorkspace: async () => ({ foundation: false }),
+      updatePage: '/brand/update.html',
+      failureStopWaitMs: 30,
+      updater: {
+        getAction: () => 'install-nsis',
+        getScopeKey: () => 'example-feed-stable',
+        getState: () => ({ currentVersion: '0.2.0' }),
+        checkForUpdates: async () => ({ status: 'available', available: { version: '0.3.0', force: false } }),
+        downloadUpdate: async () => ({ status: 'ready', available: { version: '0.3.0', force: false } }),
+        applyUpdate: async ({ stopRuntime }) => {
+          await stopRuntime();
+          return { action: 'nsis-install', path: 'setup.exe', processId: 99 };
+        },
+      },
+      spawnInstaller: async () => 99,
+      loadInstaller: () => ({
+        CAPABILITIES: ['pnpm-from-host', 'defer-toolchain'],
+        runInit: async (input) => {
+          events.push({ phase: 'init', deferToolchain: input.deferToolchain, workspaceLoadedCount: toldOf(fx, 'workspace.loaded').length });
+          return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed', toolchain: { status: 'deferred' } } };
+        },
+        reconcileCliToolchain: async ({ signal }) => {
+          reconcileSignal = signal;
+          events.push({ phase: 'reconcile-start', workspaceLoadedCount: toldOf(fx, 'workspace.loaded').length });
+          startedReconcile.resolve();
+          await new Promise((resolveWait) => {
+            if (signal.aborted) return resolveWait();
+            signal.addEventListener('abort', resolveWait, { once: true });
+          });
+          events.push({ phase: 'reconcile-aborted', aborted: signal.aborted });
+          return { code: 0, lines: [], warnings: [], result: { ok: true, toolchain: { status: 'aborted' } } };
+        },
+      }),
+    });
+    return { fx, events, startedReconcile, getSignal: () => reconcileSignal };
+  };
+
+  // Normal completion + abort on quit.
+  const quitCase = await runDeferredWorld();
+  assert.equal((await quitCase.fx.shell.outcome).started, true);
+  await quitCase.startedReconcile.promise;
+  assert.equal(quitCase.events[0].deferToolchain, true);
+  assert.equal(quitCase.events[0].workspaceLoadedCount, 0);
+  assert.equal(quitCase.events[1].workspaceLoadedCount, 1, 'reconcile starts only after workspace.loaded');
+  assert.equal(quitCase.getSignal().aborted, false);
+  quitCase.fx.trays[0].menu.find(({ label }) => label === '退出').click();
+  await tick();
+  quitCase.fx.processes[0].exit({ code: 0, signal: 'SIGTERM' });
+  await until(() => quitCase.fx.log.includes('quit'), 'shell to quit');
+  assert.equal(quitCase.getSignal().aborted, true);
+  assert.equal(quitCase.events.at(-1).phase, 'reconcile-aborted');
+
+  // Abort when applyPendingUpdate runs.
+  const updateCase = await runDeferredWorld();
+  assert.equal((await updateCase.fx.shell.outcome).started, true);
+  await updateCase.startedReconcile.promise;
+  await until(() => updateCase.fx.views[1]?.webContents?.fileLoads?.some((entry) => entry.query?.phase === 'ready'), 'update notice to load');
+  updateCase.fx.answerNext(0);
+  const noticeUrl = new URL(updateCase.fx.views[1].webContents.getURL());
+  noticeUrl.hash = '#heluo-update-primary';
+  updateCase.fx.views[1].webContents.emit('did-navigate-in-page', {}, noticeUrl.href, true);
+  await tick();
+  updateCase.fx.processes[0].exit({ code: 0, signal: 'SIGTERM' });
+  await until(() => updateCase.getSignal().aborted, 'update apply to abort toolchain reconcile');
+  assert.equal(updateCase.getSignal().aborted, true);
 });

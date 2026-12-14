@@ -19,7 +19,7 @@ import * as electron from 'electron';
 import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
-import { isManagedDebSecretSource, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
+import { isManagedDebSecretSource, installerMatchesBundled, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
@@ -68,6 +68,7 @@ const RUNTIME_PNPM = join(process.resourcesPath, ...PRIMARY_RUNTIME_PNPM_PARTS);
 const TRAY_ICON = join(process.resourcesPath, ...TRAY_ICON_PARTS);
 const RUNTIME_LOCK = join(dirname(fileURLToPath(import.meta.url)), '..', 'runtime-lock.json');
 const FOUNDATION_WEB_PATCH = fileURLToPath(new URL('./foundation-web.patch.yml', import.meta.url));
+const BUNDLED_INSTALLER = fileURLToPath(new URL('./init-enterprise-plugin.mjs', import.meta.url));
 const USER_DATA = electron.app.getPath('userData');
 /**
  * The shell's own log (`log.mjs`): a file per day under the user data, made
@@ -322,8 +323,12 @@ async function main() {
     // the installer then meets a mismatching store the reactive way.
     pnpmStore: () => {
       const env = requireResolvedEnv();
-      return resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd: profileDirectory(env), env });
+      const cwd = profileDirectory(env);
+      if (!existsSync(join(cwd, 'node_modules', '.modules.yaml'))) return null;
+      return resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd, env });
     },
+    runtimePatch: FOUNDATION_WEB_PATCH,
+    installerMatchesBundled: (path) => installerMatchesBundled(path, BUNDLED_INSTALLER),
     // The packaged shell owns revalidation. First run provides no cancellation
     // (quit waits for the transaction); its read-only commands still wait for close.
     verifyWorkspace: (signal = new AbortController().signal) => {

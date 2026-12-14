@@ -134,7 +134,7 @@ const pairedVerifier = (main) => /await import\('\.\/init-enterprise-plugin\.mjs
 test('桌面入口从 ASAR 固定相对路径延迟加载同源核验器', async () => {
   const main = await readFile(join(PKG_ROOT, 'src', 'main.mjs'), 'utf8');
   assert.equal(pairedVerifier(main), true);
-  assert.equal(pairedVerifier(main.replace("'./init-enterprise-plugin.mjs'", 'assets.installerPath')), false);
+  assert.equal(pairedVerifier(main.replaceAll("'./init-enterprise-plugin.mjs'", 'assets.installerPath')), false);
 });
 
 /** Loaded where each is first used — a sign-in asked for, a diagnosis run, an updater at hand — and never on the way to the window. */
@@ -295,7 +295,7 @@ test('profile 契约反向：共用 web、占用 desktop、不声明 profile、�
     [main.replace(port[0], ''), /must name the port it listens on/],
     [main.replace("'--host', BIND_HOST, '--port', PORT, '--no-open'", "'--host', BIND_HOST, '--no-open'"), /--host BIND_HOST, --port PORT/],
     [main.replace("['--patch', FOUNDATION_WEB_PATCH]", '[]'), /must use the same launch-only patch/u],
-    [main.replace('runtimePatch: FOUNDATION_WEB_PATCH', 'runtimePatch: undefined'), /must use the same launch-only patch/u],
+    [main.replaceAll('runtimePatch: FOUNDATION_WEB_PATCH', 'runtimePatch: undefined'), /must use the same launch-only patch/u],
     [main.replace('spawnProfile(requireResolvedEnv())(foundation)', 'spawnProfile(requireResolvedEnv())()'), /must use the same launch-only patch/u],
   ];
   for (const [variant, pattern] of variants) {
@@ -303,4 +303,10 @@ test('profile 契约反向：共用 web、占用 desktop、不声明 profile、�
     assert.ok(problems.length > 0, 'a mutated source must produce at least one problem');
     assert.match(problems.join('\n'), pattern);
   }
+});
+
+test('桌面入口在 node_modules/.modules.yaml 不存在时跳过 pnpmStore 探针并保持同源安装器对比', async () => {
+  const main = await readFile(join(PKG_ROOT, 'src', 'main.mjs'), 'utf8');
+  assert.match(main, /existsSync\(join\(cwd,\s*'node_modules',\s*'\.modules\.yaml'\)\)\)\s*return null;/u);
+  assert.match(main, /installerMatchesBundled:\s*\(path\)\s*=>\s*installerMatchesBundled\(path,\s*BUNDLED_INSTALLER\)/u);
 });

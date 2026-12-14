@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-CONTRACT-021 |
 | 文档名称 | 研发套件 CLI 工具链契约 |
-| 版本 | V1.1.0 |
+| 版本 | V1.2.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-07 |
+| 最后更新 | 2026-12-14 |
 | 门禁 | 安装器单测与 `pnpm check`；三平台实机待联调 |
 
 > 编制依据：依据[研发套件设计](../design/plugins/forge-engineering.md)、[DOP CLI 规格](dop-cli-spec.md)、[Gitee CLI 规格](gh-cli-spec.md)与员工包安装器现有安装流程编制。三个 CLI 的包内原生程序布局、真实 registry 认证与三平台实机安装待联调核验。
@@ -40,6 +40,7 @@
 
 - 安装/更新 `@heluo/forge-engineering-bundle`（含已有安装的每次重跑）时执行；
 - 仅当目标 profile 不是 Electron 独占的 `desktop`；`web`、`heluo-desktop` 与普通自管 profile 均适用；
+- 桌面首启（`heluo-desktop` 且安装器支持 `defer-toolchain` 能力）从首启安装关键路径延后：安装阶段返回 `toolchain: { status: 'deferred' }`，待工作台首个页面加载完成后再由桌面壳异步调用 `reconcileCliToolchain` 执行对账（未选装 `@heluo/forge-engineering-bundle` 时返回 `status: 'skipped'`，支持在应用退出或更新交接时通过 `AbortSignal` 以 `ABORT_ERR` 中止）；
 - `--dry-run`、`--preserve-engineering-state`、`--preserve-native-engineering` 不执行安装，只在结论里给出将执行的命令或“复用”结论。
 
 ### 2.2 决策顺序
@@ -69,7 +70,7 @@ dsh plugin --profile <profile> add \
 ### 2.3 已有 PATH 入口的复用与更新
 
 - 入口可启动：直接复用，不装 profile；
-- 入口属于 npm 全局安装的 `@cli-tools/<tool>` 且版本落后：先查 `npm view <pkg> version`，再执行 `npm install -g <pkg>@latest` 原地更新；更新失败保留原入口并告警，不制造第二份；
+- 入口属于 npm 全局安装的 `@cli-tools/<tool>` 且版本落后：各工具并发查询 `npm view <pkg> version --json`（单次超时 15 秒），再执行 `npm install -g <pkg>@latest` 原地更新；更新失败保留原入口并告警，不制造第二份；
 - 入口不能启动（壳解析失败、缺原生程序）：不再另装，按 `degraded` 告警并请用户修复或移除该入口；
 - 上一版安装器装进 profile、本次 PATH 已能提供的副本：以 `.heluo-cli-toolchain.json` 中 `source="profile"` 为凭据，执行 `dsh plugin remove` 删除，确保只剩一处。
 
@@ -79,7 +80,7 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 
 ### 2.5 核验
 
-对最终选中的入口逐包读取版本，并以 `--version` 探测（超时 10 秒、`shell:false`、不传令牌）：
+对最终选中的入口并发读取版本，并以 `--version` 探测（单工具超时 10 秒、`shell:false`、不传令牌）：
 
 - 探测成功：记 `probe.ok=true` 与首行输出；
 - 入口是 Windows 包装脚本（`.cmd`/`.ps1`/`.bat`）或找不到：记 `entry=null`、`probe.ok=false`，不把壳当可用入口。
@@ -106,7 +107,7 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 ```
 
 - `source`：`path`（复用 PATH）、`env`（显式环境变量）、`profile`（本次装入 profile）；
-- `status`：`installed`（本次有写入/更新/移除）、`unchanged`（全部复用且版本未变）、`degraded`（安装或探测失败）；
+- `status`：`installed`（本次有写入/更新/移除）、`unchanged`（全部复用且版本未变）、`degraded`（安装或探测失败）；交互式桌面首启期间另可在返回结论中返回 `deferred`（待工作台加载后后台对账再写入本记录）或 `skipped`（目标 profile 未选装研发套件）；
 - `degraded` 时附 `error: { code, message }`；记录不含令牌、不含 registry 凭据；
 - 该文件可缺失或损坏：下次安装视为无记录并重写。
 

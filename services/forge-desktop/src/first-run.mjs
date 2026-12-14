@@ -1116,6 +1116,20 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
   return installer.repairCli({ ...cli, profileDir, env });
 }
 
+export function installerMatchesBundled(installerPath, bundledPath) {
+  if (typeof installerPath !== 'string' || installerPath === '' || typeof bundledPath !== 'string' || bundledPath === '') return false;
+  try {
+    return digestOf(readFileSync(installerPath)) === digestOf(readFileSync(bundledPath));
+  } catch {
+    return false;
+  }
+}
+
+export async function reconcileProfileToolchain({ installer, env, exec, profile, dsh, signal } = {}) {
+  if (typeof installer?.reconcileCliToolchain !== 'function') return { skipped: true };
+  return installer.reconcileCliToolchain({ profile, dsh, env, exec, signal });
+}
+
 /**
  * Initialize the profile from the employee package, through the installer that
  * ships inside it. The installer owns the enterprise plugin install, the
@@ -1172,7 +1186,7 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  *   when maintaining the desktop profile.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
-export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, platform = process.platform }) {
+export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, runtimePatch = null, platform = process.platform }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
   }
@@ -1207,12 +1221,16 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const manageXiaoyuan = platform === 'win32' && profile === 'heluo-desktop'
     && typeof assets.manifestDigest === 'string' && capabilities.has('desktop-xiaoyuan') && capabilities.has('maintenance');
   const supportsExtensions = capabilities.has('extensions');
+  const passRuntimePatch = profile === 'heluo-desktop' && capabilities.has('runtime-patch')
+    && typeof runtimePatch === 'string' && isAbsolute(runtimePatch);
   const outcome = await installer.runInit({
     ...(manageXiaoyuan ? { desktopXiaoyuan: assets.xiaoyuan ?? null } : {}),
     ...(profile === 'heluo-desktop' && capabilities.has('defer-iam-discovery') ? { deferIamDiscovery: true } : {}),
     // The launcher is reconciled while the workspace starts, and the installer's
     // steps are timed: asked only of an installer that says it understands them.
     ...(capabilities.has('defer-cli') ? { deferCli: true } : {}),
+    ...(profile === 'heluo-desktop' && capabilities.has('defer-toolchain') ? { deferToolchain: true } : {}),
+    ...(passRuntimePatch ? { runtimePatch } : {}),
     ...(capabilities.has('timings') ? { timings: true } : {}),
     ...(supportsExtensions ? { extensions: assets.extensions ?? [], retireUnmatchedExtensions: true } : {}),
     argv: ['--release', assets.pluginDirectory, '--profile', profile, '--dsh', dsh, ...flags, '--json'],
@@ -1253,6 +1271,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     && (result.profile !== profile || !['installed', 'already-installed'].includes(result.status)
       || result.artifact?.identity !== 'confirmed' || result.verified?.foundation !== true
       || result.verified?.dumpConfig !== true || result.verified?.profileAligned !== true
+      || (passRuntimePatch && result.verified?.webGate !== true)
       || result.forgeEnterprise?.contractVersion !== 1 || typeof installer.DEFAULT_HOST_VERSION !== 'string'
       || result.forgeEnterprise.verifiedDsh !== installer.DEFAULT_HOST_VERSION
       || (hasEngineering && !preserved && suite?.artifact?.identity !== 'confirmed')))) {
