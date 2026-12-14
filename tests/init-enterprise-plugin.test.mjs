@@ -2356,7 +2356,7 @@ function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   ].join('\n');
 }
 
-function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {} } = {}) {
+function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, pnpmResult, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {} } = {}) {
   const root = tempRoot(t);
   const profile = writeProfile(root, { profile: profileName, ...manifestOptions });
   if (scriptExec !== undefined) {
@@ -2398,7 +2398,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
     if (bin.includes('@cli-tools') && args[0] === '--version') return { code: 0, stdout: '1.0.0\n', stderr: '' };
     if (args[0] === '--version') return { code: 0, stdout: `${hostVersion}\n`, stderr: '' };
     if (args[0] === 'plugin') {
-      if (args[3] === '--version') return { code: 0, stdout: `${pnpmVersion}\n`, stderr: '' };
+      if (args[3] === '--version') return pnpmResult ?? { code: 0, stdout: `${pnpmVersion}\n`, stderr: '' };
       if (args[3] === 'add' && args.includes('@cli-tools/iam')) {
         toolchainCalls.push(args);
         if (rejectNext.delete('toolchain')) return { code: 1, stdout: '', stderr: 'simulated toolchain refusal' };
@@ -2691,9 +2691,22 @@ test('foundation v1 refuses a different native pnpm before changing an existing 
   const before = readFileSync(fx.manifestPath);
   const outcome = await fx.run(release);
   assert.equal(outcome.result.error?.code, 'PNPM_VERSION_UNVERIFIED');
+  assert.match(outcome.result.error?.message ?? '', /实际输出：0\.0\.1/u);
   assert.deepEqual(fx.packageCalls, []);
   assert.deepEqual(readFileSync(fx.manifestPath), before);
   assert.equal(existsSync(join(fx.profileDir, '.heluo-enterprise-install.json')), false);
+});
+
+test('foundation v1 records exit code and stderr tail when native pnpm check fails', async (t) => {
+  const fx = foundationFixture(t, { pnpmResult: { code: 1, stdout: '', stderr: 'bad .npmrc option\n' } });
+  const outcome = await fx.run(writeFoundationRelease(fx.root));
+  assert.equal(outcome.result.error?.code, 'PNPM_VERSION_UNVERIFIED');
+  assert.match(outcome.result.error?.message ?? '', /退出码 1：bad \.npmrc option/u);
+
+  const emptyFx = foundationFixture(t, { pnpmResult: { code: 0, stdout: '\n', stderr: '' } });
+  const emptyOutcome = await emptyFx.run(writeFoundationRelease(emptyFx.root));
+  assert.equal(emptyOutcome.result.error?.code, 'PNPM_VERSION_UNVERIFIED');
+  assert.match(emptyOutcome.result.error?.message ?? '', /输出为空/u);
 });
 
 test('foundation v1 rejects an unverified actual Host before changing package selection', async (t) => {

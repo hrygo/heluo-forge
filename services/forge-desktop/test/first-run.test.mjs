@@ -18,6 +18,7 @@ import {
   discardRestoredDeliverySecret,
   EMPLOYEE_PACKAGE_SCHEMA,
   firstRunNeeded,
+  hasRetiredEnterpriseProfile,
   identifyEmployeePackage,
   identifyEmployeePackageAsync,
   initializeProfile,
@@ -27,6 +28,7 @@ import {
   isManagedDebSecretSource,
   locateEnterpriseAssets,
   locateEnterpriseAssetsAsync,
+  profileExistsForReset,
   pruneManagedBackups,
   readEmbeddedDshVersion,
   readDesktopIamPolicy,
@@ -1391,4 +1393,44 @@ test('writeFirstRunMarker persists toolchainReconcilePending only when pending a
   });
   assert.deepEqual(seenInit, [toolExec, 'OMITTED']);
   assert.deepEqual(seenReconcile, [toolExec]);
+});
+
+test('hasRetiredEnterpriseProfile detects pre-Foundation profiles only when the current bundle is absent', (t) => {
+  const root = temp(t);
+  assert.equal(hasRetiredEnterpriseProfile(undefined), false);
+  assert.equal(hasRetiredEnterpriseProfile(join(root, 'missing')), false);
+
+  const emptyProfile = join(root, 'empty');
+  mkdirSync(emptyProfile, { recursive: true });
+  assert.equal(hasRetiredEnterpriseProfile(emptyProfile), false);
+  assert.equal(profileExistsForReset(emptyProfile), true);
+  assert.equal(profileExistsForReset(join(root, 'missing')), false);
+
+  const corruptProfile = join(root, 'corrupt');
+  mkdirSync(corruptProfile, { recursive: true });
+  writeFileSync(join(corruptProfile, 'package.json'), '{bad json');
+  assert.equal(hasRetiredEnterpriseProfile(corruptProfile), false);
+
+  const retiredDep = join(root, 'retired-dep');
+  mkdirSync(retiredDep, { recursive: true });
+  writeFileSync(join(retiredDep, 'package.json'), JSON.stringify({
+    dependencies: { '@heluo/forge-enterprise': 'file:old.tgz' },
+  }));
+  assert.equal(hasRetiredEnterpriseProfile(retiredDep), true);
+
+  const retiredBundle = join(root, 'retired-bundle');
+  mkdirSync(retiredBundle, { recursive: true });
+  writeFileSync(join(retiredBundle, 'package.json'), JSON.stringify({
+    dependencies: {},
+    dsh: { profile: { bundles: ['@heluo/forge-enterprise'] } },
+  }));
+  assert.equal(hasRetiredEnterpriseProfile(retiredBundle), true);
+
+  const currentProfile = join(root, 'current');
+  mkdirSync(currentProfile, { recursive: true });
+  writeFileSync(join(currentProfile, 'package.json'), JSON.stringify({
+    dependencies: { '@heluo/forge-enterprise-bundle': 'file:new.tgz' },
+    dsh: { profile: { bundles: ['@heluo/forge-enterprise-bundle'] } },
+  }));
+  assert.equal(hasRetiredEnterpriseProfile(currentProfile), false);
 });
