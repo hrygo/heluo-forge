@@ -40,6 +40,46 @@ async function executionGateHarness(t, executeEgress, overrides = {}) {
   };
 }
 
+test('native turns bind only same-session task references to approval and delivery', async (t) => {
+  let sessionId = 'session-1';
+  const delivered = [];
+  const approved = [];
+  const host = await executionGateHarness(t, async (input, operation) => {
+    approved.push(input.reuseRefs);
+    return operation(() => {});
+  }, {
+    runBoundDelegation: (_, send) => send(),
+    getDelegraTask: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration: 1 }),
+    consumeSelection: () => ({ expertId: 'expert-1', delegationScope: 'project-1', sessionId }),
+    createDelegraTask: async (input) => {
+      delivered.push(input);
+      return { taskId: 'task_' + String(delivered.length).padStart(16, '0'), status: 'accepted' };
+    },
+  });
+  await host.send();
+  await host.send();
+  sessionId = 'session-2';
+  await host.send();
+  assert.deepEqual(approved, [[], ['dsh-turn:task_0000000000000001'], []]);
+  assert.deepEqual(delivered.map(x => x.reuseRefs), approved);
+  assert.equal(delivered[1].taskText, 'Approved task');
+});
+
+test('history takes six eligible turns by acceptance time even after a run of failures', async (t) => {
+  const sent = [];
+  const id = n => 'task_' + String(n).padStart(16, '0');
+  const host = await executionGateHarness(t, async (_, operation) => operation(() => {}), {
+    runBoundDelegation: (_, send) => send(),
+    createDelegraTask: async input => {
+      const n = sent.push(input);
+      return { taskId: id(n), status: 'accepted', acceptedAt: new Date(n === 1 ? 7500 : n * 1000).toISOString() };
+    },
+    getDelegraTask: async ({ taskId }) => ({ taskId, status: taskId > id(7) ? 'failed' : 'completed', runGeneration: 1 }),
+  });
+  for (let i = 0; i < 14; i++) await host.send();
+  assert.deepEqual(sent.at(-1).reuseRefs, [3, 4, 5, 6, 7, 1].map(n => 'dsh-turn:' + id(n)));
+});
+
 test('execution egress gate wraps persisted dispatch and followup and receives bound origin sessions', async (t) => {
   const actions = [];
   const host = await executionGateHarness(t, async (input, operation) => {

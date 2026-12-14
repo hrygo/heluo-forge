@@ -311,8 +311,13 @@ export function createDispatchService(ports) {
   function rememberTaskContext(scope, taskId, context) {
     if (!isNonEmptyString(taskId)) return;
     const key = deriveCorrelationKey({ ...scope, requestId: `task:${taskId.trim()}` });
-    taskContextById.delete(key);
+    const existing = taskContextById.get(key);
     taskContextById.set(key, Object.freeze({
+      taskId: taskId.trim(),
+      acceptedAt: existing?.acceptedAt ?? context.acceptedAt,
+      status: context.status ?? existing?.status,
+      runGeneration: context.runGeneration ?? existing?.runGeneration,
+      cancelRequested: context.cancelRequested ?? existing?.cancelRequested,
       originSessionRef: context.originSessionRef,
       expertId: context.expertId,
       delegationScope: context.delegationScope,
@@ -638,6 +643,32 @@ export function createDispatchService(ports) {
       reuseRefs: input.reuseRefs,
     });
 
+    // Only the host may attach prior receipts. Bind them to the outbound
+    // policy decision and digest without changing the employee's draft.
+    if (ports.runBoundDelegation && input.reuseRefs.length === 0 && binding.sessionId) {
+      const history = [...taskContextById.values()].filter((entry) =>
+        entry.originSessionRef === binding.sessionId &&
+        entry.expertId === binding.expertId &&
+        entry.delegationScope === binding.delegationScope &&
+        lookupTaskContext(scope, entry.taskId) === entry &&
+        /^task_[a-f0-9]{16}$/u.test(entry.taskId));
+      history.sort((a, b) => Date.parse(b.acceptedAt) - Date.parse(a.acceptedAt));
+      const refs = [];
+      for (const entry of history) {
+        if (refs.length === 6) break;
+        let state = entry;
+        if (!['completed', 'cancelled', 'failed'].includes(entry.status)) {
+          state = await ports.getDelegraTask({ scope, taskId: entry.taskId });
+          if (state.taskId !== entry.taskId) throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Unexpected task receipt');
+          rememberTaskContext(scope, entry.taskId, { ...entry, status: state.status,
+            runGeneration: state.runGeneration, cancelRequested: state.cancelRequested });
+        }
+        if (state.status === 'completed' && state.runGeneration === 1 && !state.cancelRequested) {
+          refs.unshift('dsh-turn:' + entry.taskId);
+        }
+      }
+      input = { ...input, reuseRefs: Object.freeze(refs) };
+    }
     const payloadDigest = computeDispatchDigest({
       expertId: binding.expertId,
       delegationScope: binding.delegationScope,
@@ -727,6 +758,9 @@ export function createDispatchService(ports) {
         });
         noteAccepted(deliveryKey);
         rememberTaskContext(scope, receipt.taskId, {
+          acceptedAt: receipt.acceptedAt ?? createdAt,
+          status: receipt.status,
+          runGeneration: receipt.runGeneration,
           originSessionRef: binding.sessionId,
           expertId: binding.expertId,
           delegationScope: binding.delegationScope,
@@ -844,6 +878,10 @@ export function createDispatchService(ports) {
         }
         if (record) {
           rememberTaskContext(scope, authoritative.taskId ?? record.taskId, {
+            acceptedAt: authoritative.acceptedAt ?? record.createdAt,
+            status: authoritative.status,
+            runGeneration: authoritative.runGeneration,
+            cancelRequested: authoritative.cancelRequested,
             originSessionRef: record.originSessionRef,
             expertId: record.expertId,
             delegationScope: record.delegationScope,
