@@ -360,6 +360,7 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 | 离线用例 `packages/forge-enterprise-bundle/test/reflow.test.mjs`（9 项） | 官方行（四个登录/模型行 + 官方明文凭据 `credentials`）全禁用 → 通过；重新启用 → 逐行报回灌并单列缺席；只有 `credentials` 重新启用也报回灌（#125 回归）；状态未知按回灌；无关行不影响；非法输入报错而非默默通过；dump 解析只认行级（2 空格缩进）的 `disabled:` 字段与 `#` 注释边界；行 `config:` 内嵌套的 `disabled: true` **不算**该行被禁用（2026-10-24 独立审查发现此处会伪造 `ok:true`，已收紧并加回归用例）。清单只维护在 `OFFICIAL_ROWS`，宿主探针、安装演练与禁用层探针都从它取值，不再各留一份副本 |
 | 宿主探针（`dsh 0.2.1-rc.2`，profile `sdk`） | 基线 dump（= 升级后未重新应用补丁的形态）：认出 3 行启用 → 报回灌；打补丁后：回灌 0 行、缺席 1 行。驱动段 `probe: 回灌检测 ok`，探针 28/28 通过、2 blocked |
 | 宿主探针（`dsh 0.3.0-rc.1`，profile `web`，2026-12-14，macOS arm64） | 运行时模型面：基线运行（不加载企业组合包）可见官方模型提供方（`official-rows-runtime-model-surface-baseline` ok）；加载组合包后运行时官方提供方为 0（`official-rows-runtime-model-surface` ok），同轮 `--dump-config` 组合层、回灌检测与行级独立性均 ok。命令见下方 |
+| 宿主探针（`dsh 0.3.0-rc.2`，profile `web`，2026-12-15，macOS arm64） | 与上一行相同的两项运行时模型面断言在 rc.2 上复跑通过（基线可见官方提供方、加载组合包后为 0）；同轮 `--dump-config` 组合层、回灌检测（应用后 0 行）与行级独立性（命中 9 行、意外改动 0）均 ok。命令同下方 |
 
 **组合层序与整体替换实测（#37 AC1，2026-10-24，远程 MacBook，公有 DSH `0.2.1-rc.2`，profile `probe-custom`）**：同一行 id 在四层写不同值时，优先级从低到高是**组合包 patch → profile 级 `cordis.patch.yml` → home 级 `$DSH_HOME/cordis.patch.yml` → 启动参数 `--patch`（多个按参数顺序）**，后层覆盖前层，dump 用 `patched by …` 注释保留来源链且无覆盖警告。`config` 是**整个对象替换、不是按字段深合并**：profile 层一旦写 `config`，组合包里该行的其余字段在最终配置中不再存在。`--dump-default-config` 与 `--patch` 互斥（`error: --dump-default-config prints the bundle layers and takes no --patch`）。
 

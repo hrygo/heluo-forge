@@ -7,7 +7,7 @@
   "homepage": "https://github.com/hrygo/heluo-forge",
   "main": "src/main.mjs",
   "engines": {
-    "dsh": ">=0.3.0-rc.1"
+    "dsh": ">=0.3.0-rc.2"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"

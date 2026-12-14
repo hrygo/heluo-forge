@@ -5,7 +5,7 @@
   "type": "module",
   "icon": "./icon.svg",
   "description": "DSH channel plugin for XiaoYuan AI Assistant",
-  "engines": { "dsh": ">=0.3.0-rc.1" },
+  "engines": { "dsh": ">=0.3.0-rc.2" },
   "scripts": { "test": "node --test" },
   "main": "./src/index.mjs",
   "exports": {
