@@ -37,6 +37,7 @@ import {
   RELEASE_DOCUMENT_KEYS,
   RELEASE_DOCUMENT_PARTS,
   RELEASE_DOCUMENT_SECTIONS,
+  RELEASE_NETWORKS,
   XIAOYUAN_CONFIG_KEYS,
   credentialRefOf,
   declarationProblems,
@@ -210,6 +211,29 @@ test('the declaration passes its own check, and the check refuses each malformat
   // A namespace says which part of the document holds its section, and names one of the two.
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, under: undefined } }, /namespace desktop: say whether its section sits under common or plugin/u);
   rejected({ ...ENTERPRISE_CONFIG, desktop: { ...ENTERPRISE_CONFIG.desktop, under: 'plugins' } }, /namespace desktop: say whether its section sits under common or plugin/u);
+  // A namespace whose values differ by network says which prefix of its fields is which network, and
+  // names only networks the installer can determine, one prefix per network.
+  const networked = (patch) => ({ ...ENTERPRISE_CONFIG, xiaoyuan: { ...ENTERPRISE_CONFIG.xiaoyuan, ...patch } });
+  rejected(networked({ networks: { dev: 'dev', lab: 'oa' } }), /namespace xiaoyuan: lab is not a network the installer can determine; the networks are dev and office/u);
+  rejected(networked({ networks: { dev: 'dev', office: 'oa.extra' } }), /namespace xiaoyuan: the environment of office is the first step of its fields, not oa\.extra/u);
+  rejected(networked({ networks: { dev: 'dev', office: '' } }), /namespace xiaoyuan: the environment of office is the first step of its fields, not /u);
+  rejected(networked({ networks: { dev: 'dev', office: 'dev' } }), /namespace xiaoyuan: dev is the environment of two networks/u);
+  rejected(networked({ networks: 'dev' }), /namespace xiaoyuan: networks maps each network to the prefix of its environment in the plugin's configuration/u);
+  rejected(networked({ networks: ['dev'] }), /namespace xiaoyuan: networks maps each network to the prefix of its environment in the plugin's configuration/u);
+  assert.deepEqual(declarationProblems(networked({ networks: undefined })), []);
+  // A value that differs by network is declared for every network: one network without it would
+  // leave the plugin without a value there, and the package would still be built.
+  const without = (key) => networked({ keys: Object.fromEntries(Object.entries(ENTERPRISE_CONFIG.xiaoyuan.keys).filter(([name]) => name !== key)) });
+  assert.deepEqual(declarationProblems(without('HELUO_XIAOYUAN_OA_PULSAR_TOKEN')),
+    ['xiaoyuan.HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: office has no key for pulsarToken; a value that differs by network is declared for every network']);
+  assert.deepEqual(declarationProblems(without('HELUO_XIAOYUAN_DEV_BROKER_URL')),
+    ['xiaoyuan.HELUO_XIAOYUAN_OA_BROKER_URL: dev has no key for brokerUrl; a value that differs by network is declared for every network']);
+  // The two are declared alike: a secret on one network and a plain value on the other would be
+  // delivered on one and written to the unified file on the other.
+  rejected(declarationWith('xiaoyuan', 'HELUO_XIAOYUAN_OA_API_BASE_URL', { sensitivity: 'secret' }),
+    /xiaoyuan\.HELUO_XIAOYUAN_OA_API_BASE_URL: sensitivity differs from HELUO_XIAOYUAN_DEV_API_BASE_URL; the networks are declared alike/u);
+  rejected(declarationWith('xiaoyuan', 'HELUO_XIAOYUAN_OA_API_BASE_URL', { ci: false }),
+    /xiaoyuan\.HELUO_XIAOYUAN_OA_API_BASE_URL: ci differs from HELUO_XIAOYUAN_DEV_API_BASE_URL; the networks are declared alike/u);
   // The build's own inputs fill no field: their place in the document is a path of their own.
   assert.equal(releaseDocumentPathOf('HELUO_PUBLIC_LICENSE'), 'common.build.publicLicense');
   assert.equal(releaseDocumentPathOf('HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES'), 'common.build.extensionZones.experts');
@@ -359,23 +383,35 @@ test('every declared key is well formed and has exactly one landing place', () =
   assert.deepEqual(Object.fromEntries(RELEASE_DOCUMENT_SECTIONS.map(({ namespace, under }) => [namespace, under])), {
     iam: 'plugin', gitee: 'plugin', xiaoyuan: 'plugin', desktop: 'common', network: 'common', nacos: 'plugin', build: 'common',
   });
-  for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
-    for (const { key, path, ci } of leaves) {
+  for (const { under, name, namespace, networks, leaves } of RELEASE_DOCUMENT_SECTIONS) {
+    for (const { key, steps, network, path, ci } of leaves) {
       assert.equal(path.startsWith(`${under}.${name}.`), true, `${key} sits under ${under}, in its section`);
       assert.equal(placed.has(path), false, `${path} is the path of ${placed.get(path)} and of ${key}`);
       placed.set(path, key);
       assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), ci, `${key} is carried by the document exactly when the declaration says so`);
+      // A key that differs by network sits under its network's name: its field starts with the
+      // prefix the section gives that network. Every other key has no network.
+      const entry = ENTERPRISE_CONFIG[namespace].keys[key];
+      const split = entry.path !== undefined || networks === undefined ? undefined : Object.entries(networks).find(([, prefix]) => entry.field.startsWith(`${prefix}.`));
+      assert.equal(network, split?.[0], `${key} names its network`);
+      if (split !== undefined) assert.equal(steps[0], split[0], `${key} sits under its network`);
     }
   }
+  // Only Xiaoyuan's values differ by network today: the document names the networks as the
+  // installer does, and maps each to the environment the plugin's configuration calls it.
+  assert.deepEqual(RELEASE_NETWORKS, ['dev', 'office']);
+  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ namespace, networks }) => [namespace, networks]), [
+    ['iam', undefined], ['gitee', undefined], ['xiaoyuan', { dev: 'dev', office: 'oa' }], ['desktop', undefined], ['network', undefined], ['nacos', undefined], ['build', undefined],
+  ]);
   for (const key of RELEASE_DOCUMENT_KEYS) assert.equal(placed.has(releaseDocumentPathOf(key)), true, `${key} has a path`);
   // A key is written where the plugin reads it: its field, grouped the way the plugin groups it.
   assert.deepEqual([
     'HELUO_IAM_AUTH_MODE', 'HELUO_IAM_MANAGED_MODELS_BASE_URL', 'HELUO_IAM_CLIENT_SECRET', 'HELUO_IAM_DISPLAY_NAME',
-    'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_BOT_NAME', 'HELUO_DESKTOP_UPDATE_URL', 'HELUO_NETWORK_ZONE_OFFICE_DOP',
+    'HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OA_API_BASE_URL', 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN', 'HELUO_XIAOYUAN_BOT_NAME', 'HELUO_DESKTOP_UPDATE_URL', 'HELUO_NETWORK_ZONE_OFFICE_DOP',
     'HELUO_PUBLIC_LICENSE', 'HELUO_DESKTOP_EXTENSIONS', 'HELUO_DESKTOP_EXTENSION_SKILLS_MANAGER_ZONES', 'HELUO_COMPANION_NPM_REGISTRY', 'HELUO_NACOS_PASSWORD',
   ].map(releaseDocumentPathOf), [
     'plugin.iam.authMode', 'plugin.iam.managedModels.baseURL', 'plugin.iam.clientSecret', 'common.desktop.iamDisplayName',
-    'plugin.xiaoyuan.dev.pulsarToken', 'plugin.xiaoyuan.botName', 'common.desktop.feedUrl', 'common.networkZones.office',
+    'plugin.xiaoyuan.dev.pulsarToken', 'plugin.xiaoyuan.office.apiBaseUrl', 'plugin.xiaoyuan.office.pulsarToken', 'plugin.xiaoyuan.botName', 'common.desktop.feedUrl', 'common.networkZones.office',
     'common.build.publicLicense', 'common.build.desktopExtensions', 'common.build.extensionZones.skills-manager', 'common.build.companionNpmRegistry', 'plugin.nacos.password',
   ]);
   assert.equal(RELEASE_CONFIG_SECRET, 'HELUO_RELEASE_CONFIG');
@@ -447,7 +483,7 @@ test('the document has two parts, common and plugin, a section per namespace und
         authMode: 'confidential', clientId: 'client-5b2e-8d7f', clientSecretRef: 'desktop-ref-4d7a', clientSecret: 'synthetic-client-secret-9e2f-7b4c',
         managedModels: { baseURL: 'https://gw-3e9b.corp.example/v1' }, issuer: '   ',
       },
-      xiaoyuan: { botName: '企业助手', dev: { apiBaseUrl: 'https://bind-dev.corp.example', pulsarToken: 'synthetic-dev-credential' } },
+      xiaoyuan: { botName: '企业助手', dev: { apiBaseUrl: 'https://bind-dev.corp.example', pulsarToken: 'synthetic-dev-credential' }, office: { apiBaseUrl: 'https://bind-oa-3f51.corp.example' } },
     },
     common: {
       desktop: { feedUrl: 'https://update-5e2b.corp.example/feed/', iamDisplayName: '集团统一认证' },
@@ -461,6 +497,7 @@ test('the document has two parts, common and plugin, a section per namespace und
     HELUO_IAM_AUTH_MODE: 'confidential', HELUO_IAM_CLIENT_SECRET_REF: 'desktop-ref-4d7a', HELUO_IAM_CLIENT_SECRET: 'synthetic-client-secret-9e2f-7b4c',
     HELUO_IAM_CLIENT_ID: 'client-5b2e-8d7f', HELUO_IAM_MANAGED_MODELS_BASE_URL: 'https://gw-3e9b.corp.example/v1',
     HELUO_XIAOYUAN_DEV_API_BASE_URL: 'https://bind-dev.corp.example', HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: 'synthetic-dev-credential', HELUO_XIAOYUAN_BOT_NAME: '企业助手',
+    HELUO_XIAOYUAN_OA_API_BASE_URL: 'https://bind-oa-3f51.corp.example',
     HELUO_DESKTOP_UPDATE_URL: 'https://update-5e2b.corp.example/feed/', HELUO_IAM_DISPLAY_NAME: '集团统一认证',
     HELUO_NETWORK_ZONE_DEV_DOP: 'http://devops-4c8e.corp.example', HELUO_NETWORK_ZONE_OFFICE_DOP: 'http://devopsbg-4c8e.corp.example',
     HELUO_PUBLIC_LICENSE: 'Apache-2.0', HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan, experts', HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES: 'office',
@@ -516,6 +553,9 @@ test('a key the document cannot carry is refused by its path, and never with a v
   // A key nobody declared, under a section: named with its section and its group.
   refused(leaf('plugin.iam.discoveryUr', 'synthetic-typo-sentinel-30bc'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.iam\.discoveryUr/u);
   refused(leaf('plugin.xiaoyuan.dev.apiBaseUrlTypo', 'https://xiaoyuan-1c4f.corp.example'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.xiaoyuan\.dev\.apiBaseUrlTypo/u);
+  // The office network is written under the installer's name for it: the plugin's own name for
+  // that environment is not a place in the document.
+  refused(leaf('plugin.xiaoyuan.oa.apiBaseUrl', 'https://xiaoyuan-2a7e.corp.example'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: plugin\.xiaoyuan\.oa \(refusing to guess where it belongs\)/u);
   refused(leaf('common.build.extensionZones.tools', 'office'), 'CONFIG_UNKNOWN_KEY', /unknown configuration key in the release configuration: common\.build\.extensionZones\.tools/u);
   // Declared, but read from somewhere else: the reason is the declaration's.
   refused(leaf('plugin.gitee.host', 'git-9d2b.corp.example'), 'CONFIG_INVALID', /plugin\.gitee\.host cannot come from the release configuration: .*历史组合包/u);
@@ -529,6 +569,7 @@ test('a key the document cannot carry is refused by its path, and never with a v
   refused(leaf('plugin.iam.scopes', 'openid\nprofile-2b7e'), 'CONFIG_INVALID', /plugin\.iam\.scopes must be a single line/u);
   // A section and a group hold keys and nothing else.
   refused(withLeaf(documentOf(), 'plugin.xiaoyuan.dev', 'oops'), 'CONFIG_INVALID', /^plugin\.xiaoyuan\.dev must be a JSON object$/u);
+  refused(withLeaf(documentOf(), 'plugin.xiaoyuan.office', 'oops'), 'CONFIG_INVALID', /^plugin\.xiaoyuan\.office must be a JSON object$/u);
   refused(leaf('common.build.extensionZones', []), 'CONFIG_INVALID', /^common\.build\.extensionZones must be a JSON object$/u);
   for (const body of [[], 'confidential', null]) refused({ ...documentOf(), plugin: { ...documentOf().plugin, iam: body } }, 'CONFIG_INVALID', /^plugin\.iam must be a JSON object$/u);
   // A part holds sections and nothing else.
@@ -638,6 +679,15 @@ test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file
   assert.deepEqual(XIAOYUAN_CONFIG_KEYS.map((key) => xiaoyuan.keys[key].field), [
     'dev.apiBaseUrl', 'dev.brokerUrl', 'dev.pulsarNamespace', 'oa.apiBaseUrl', 'oa.brokerUrl', 'oa.pulsarNamespace', 'botName',
   ]);
+  // The document names the networks as the installer does, and maps each to the environment the
+  // plugin's configuration calls it: the office network is `oa`. Both networks travel in one
+  // package, and the plugin picks its environment at run time.
+  assert.deepEqual(xiaoyuan.networks, { dev: 'dev', office: 'oa' });
+  assert.deepEqual([...XIAOYUAN_CONFIG_KEYS, ...DELIVERED_SECRET_KEYS].map(releaseDocumentPathOf), [
+    'plugin.xiaoyuan.dev.apiBaseUrl', 'plugin.xiaoyuan.dev.brokerUrl', 'plugin.xiaoyuan.dev.pulsarNamespace',
+    'plugin.xiaoyuan.office.apiBaseUrl', 'plugin.xiaoyuan.office.brokerUrl', 'plugin.xiaoyuan.office.pulsarNamespace', 'plugin.xiaoyuan.botName',
+    'plugin.xiaoyuan.dev.pulsarToken', 'plugin.xiaoyuan.office.pulsarToken',
+  ]);
   // The tokens are the secrets the employee build delivers by a reference of its own.
   assert.deepEqual(DELIVERED_SECRET_KEYS, ['HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'HELUO_XIAOYUAN_OA_PULSAR_TOKEN']);
   assert.deepEqual(DELIVERED_SECRET_KEYS.map((key) => xiaoyuan.keys[key].ref), ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_oa_pulsar_token']);
@@ -727,8 +777,10 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.deepEqual(leavesOf(skeleton).filter(([, value]) => value !== ''), [
     ['common.build.publicLicense', '<required>'], ['plugin.iam.authMode', '<required>'], ['plugin.iam.clientId', '<required>'],
   ]);
-  assert.deepEqual(Object.keys(skeleton.plugin.xiaoyuan), ['dev', 'oa', 'botName']);
+  assert.deepEqual(Object.keys(skeleton.plugin.xiaoyuan), ['dev', 'office', 'botName']);
   assert.deepEqual(Object.keys(skeleton.plugin.xiaoyuan.dev), ['apiBaseUrl', 'brokerUrl', 'pulsarNamespace', 'pulsarToken']);
+  // The office network's keys sit under the name the installer gives it, in the plugin's `oa` environment.
+  assert.deepEqual(Object.keys(skeleton.plugin.xiaoyuan.office), ['apiBaseUrl', 'brokerUrl', 'pulsarNamespace', 'pulsarToken']);
   assert.deepEqual(skeleton.common.build, {
     publicLicense: '<required>', desktopExtensions: '', extensionZones: { 'skills-manager': '', experts: '' }, companionNpmRegistry: '',
   });
@@ -781,8 +833,9 @@ test('the command judges a document with the build\'s own rules and prints no va
   refused(withLeaf(documentOf(), 'common.build.companionNpmRegistry', 'https://registry-4d1e.corp.example/'), /CONFIG_INVALID: common\.build\.companionNpmRegistry is set, but common\.build\.desktopExtensions does not list engineering/u);
   refused(withLeaf(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'skills-manager' }), 'common.build.companionNpmRegistry', 'https://registry-4d1e.corp.example/'),
     /CONFIG_INVALID: common\.build\.companionNpmRegistry is set, but common\.build\.desktopExtensions does not list engineering/u);
-  // Xiaoyuan is listed, or its keys are set: one without the other is refused, naming the paths.
-  refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan' }), /CONFIG_INVALID: common\.build\.desktopExtensions lists xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl/u);
+  // Xiaoyuan is listed, or its keys are set: one without the other is refused, naming the paths:
+  // both networks, each under the installer's name for it.
+  refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'xiaoyuan' }), /CONFIG_INVALID: common\.build\.desktopExtensions lists xiaoyuan, so its nine keys are required; not set: plugin\.xiaoyuan\.dev\.apiBaseUrl, plugin\.xiaoyuan\.dev\.brokerUrl, plugin\.xiaoyuan\.dev\.pulsarNamespace, plugin\.xiaoyuan\.dev\.pulsarToken, plugin\.xiaoyuan\.office\.apiBaseUrl, plugin\.xiaoyuan\.office\.brokerUrl, plugin\.xiaoyuan\.office\.pulsarNamespace, plugin\.xiaoyuan\.office\.pulsarToken, plugin\.xiaoyuan\.botName\n$/u);
   refused(documentOf({ HELUO_XIAOYUAN_BOT_NAME: 'corp-helper' }), /CONFIG_INVALID: plugin\.xiaoyuan\.botName is set, but common\.build\.desktopExtensions does not list xiaoyuan/u);
   refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'tools' }), /CONFIG_INVALID: common\.build\.desktopExtensions lists tools, which is not a registered desktop extension/u);
   refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'experts', HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES: 'dev' }),
@@ -899,7 +952,7 @@ test('the command runs from a path with a space and non-ASCII characters in it',
 
 test('the contract report lists every section, key and path, and no value', () => {
   const reported = contract();
-  assert.equal(reported.schema, 'heluo-release-config-contract/3');
+  assert.equal(reported.schema, 'heluo-release-config-contract/4');
   assert.equal(reported.secret, 'HELUO_RELEASE_CONFIG');
   assert.deepEqual(reported.declared.map(({ key }) => key), DECLARED_RELEASE_KEYS.map(({ key }) => key));
   assert.deepEqual(reported.legacy.map(({ key }) => key), Object.keys(LEGACY_RELEASE_KEYS));
@@ -919,6 +972,16 @@ test('the contract report lists every section, key and path, and no value', () =
       assert.equal(typeof reason, ci ? 'undefined' : 'string', `${key} says why the document cannot carry it`);
     }
   }
+  // A section whose values differ by network says which prefix of its fields is which network, and
+  // each key under a network names it; a section without it has no such key.
+  assert.deepEqual(reported.sections.map(({ networks }) => networks), [undefined, undefined, { dev: 'dev', office: 'oa' }, undefined, undefined, undefined, undefined]);
+  const byNetwork = reported.sections.flatMap(({ leaves }) => leaves.filter(({ network }) => network !== undefined).map(({ key, path, network }) => [key, path, network]));
+  assert.deepEqual(byNetwork, [
+    ['HELUO_XIAOYUAN_DEV_API_BASE_URL', 'plugin.xiaoyuan.dev.apiBaseUrl', 'dev'], ['HELUO_XIAOYUAN_DEV_BROKER_URL', 'plugin.xiaoyuan.dev.brokerUrl', 'dev'],
+    ['HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE', 'plugin.xiaoyuan.dev.pulsarNamespace', 'dev'], ['HELUO_XIAOYUAN_DEV_PULSAR_TOKEN', 'plugin.xiaoyuan.dev.pulsarToken', 'dev'],
+    ['HELUO_XIAOYUAN_OA_API_BASE_URL', 'plugin.xiaoyuan.office.apiBaseUrl', 'office'], ['HELUO_XIAOYUAN_OA_BROKER_URL', 'plugin.xiaoyuan.office.brokerUrl', 'office'],
+    ['HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE', 'plugin.xiaoyuan.office.pulsarNamespace', 'office'], ['HELUO_XIAOYUAN_OA_PULSAR_TOKEN', 'plugin.xiaoyuan.office.pulsarToken', 'office'],
+  ]);
   const text = JSON.stringify(reported);
   for (const { key } of reported.declared) assert.equal(text.includes(key), true);
   // Names, paths, kinds and routing only.

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.12 |
+| 版本 | V0.13 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -16,7 +16,7 @@
 | 最后更新 | 2026-12-14 |
 | 门禁 | 修改取值入口、发布配置文档、统一配置文件的结构、安装器的预置步骤或底座公布命名空间的方式时对照复核；各环节是否已实现以[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)为准 |
 
-> 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；文档分 `common` 与 `plugin` 两部分、每个命名空间在所属部分里有一段、段里按路径写取值，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](platform-architecture.md#14-架构决策记录)）。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
+> 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；文档分 `common` 与 `plugin` 两部分、每个命名空间在所属部分里有一段、段里按路径写取值，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；插件的取值随网络变化时不拆分文档，两个网络的取值都随包交付、由插件按安装器判定的网络选用，是项目负责人同日裁定参照小原实现的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](platform-architecture.md#14-架构决策记录)）。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
 >
 > 关联文档：[企业配置声明与读取机制](enterprise-config.md)（统一配置文件的结构、读取次序与防护范围只见该文）、[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（键名、分类与守卫）、[安装期网络区域判定与消费机制](network-zone.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[IAM 接入详细设计](../design/plugins/forge-iam.md)、[桌面壳详细设计](../design/services/desktop-shell.md)、[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)、[发布配置单一 Secret 实施方案](../plans/2026-12-13-release-config-single-secret.md)、[随包插件统一归桌面扩展实施方案](../plans/2026-12-13-desktop-extensions-single-lane.md)（步骤与验收）。
 
@@ -82,7 +82,7 @@ flowchart LR
 
 ### 4.2 填写规则
 
-- 文档是一个 JSON 对象，分 `common` 与 `plugin` 两部分。不属于任何插件的取值在 `common`：构建自己的输入、桌面壳的设置与网络判定用的两个入口各占一段，即 `build`、`desktop` 与 `networkZones`。插件自己的取值在 `plugin`，一个插件一段，段名是插件的角色名。段里的取值按路径写，小原的两个环境与 IAM 的 `managedModels` 各是一组；每个取值是字符串。全部取值都写在这一个文档里，不按类别分开保存；清单标明每个键的类别，它只决定取值能出现在哪里。
+- 文档是一个 JSON 对象，分 `common` 与 `plugin` 两部分。不属于任何插件的取值在 `common`：构建自己的输入、桌面壳的设置与网络判定用的两个入口各占一段，即 `build`、`desktop` 与 `networkZones`。插件自己的取值在 `plugin`，一个插件一段，段名是插件的角色名。段里的取值按路径写，小原的两个网络与 IAM 的 `managedModels` 各是一组；每个取值是字符串。取值随网络变化的键按网络名 `dev`、`office` 分组，与网络判定入口、扩展的区域是同一组名称；两个网络的取值都写在这一个文档里，都随包交付，插件运行时按安装器判定的网络选用。全部取值都写在这一个文档里，不按类别分开保存；清单标明每个键的类别，它只决定取值能出现在哪里。
 - 必填的键有三个：`plugin.iam.authMode`、`plugin.iam.clientId` 与 `common.build.publicLicense`。缺任何一个，构建失败并点名该路径。
 - 可选的键不写就是未配置，不需要占位取值；留空字符串与不写相同。清单上标“not in document”的键文档不携带，写进去会被拒绝并点名路径。
 - 每个键的含义与填写约束就是清单里它下面那一行，来自声明里的 `description`。
@@ -277,9 +277,9 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `common.networkZones.office` | `install.networkZones.office` | 办公网的 DOP 入口，只供安装器探测 |
 | `common.build.desktopExtensions` | `employee-manifest.json` 的 `packages[].role` | 随员工包交付的扩展；不写时员工包只带企业底座。见 §9.2 |
 | `common.build.extensionZones.<角色>` | `employee-manifest.json` 的 `packages[].networkZones` | 该扩展只适用的网络；不写为两个网络通用 |
-| `plugin.xiaoyuan.<环境>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`（6 个，环境是 `dev` 或 `oa`） | `config.xiaoyuan.<环境>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace` | 两个环境 DEV、OA 的连接信息；命名空间写出时带 `aim/` 租户前缀。见 §9.2 |
+| `plugin.xiaoyuan.<网络>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`（6 个，网络是 `dev` 或 `office`；`office` 在小原的配置里叫 `oa`） | `config.xiaoyuan.<环境>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace` | 两个环境 DEV、OA 的连接信息；命名空间写出时带 `aim/` 租户前缀。见 §9.2 |
 | `plugin.xiaoyuan.botName` | `config.xiaoyuan.botName` | 机器人名称 |
-| `plugin.xiaoyuan.<环境>.pulsarToken`（2 个） | 凭据库引用 `xiaoyuan_dev_pulsar_token`、`xiaoyuan_oa_pulsar_token` | 不进统一配置文件；随包以加密文件交付，安装时写入。列表列出小原时必须给出 |
+| `plugin.xiaoyuan.<网络>.pulsarToken`（2 个） | 凭据库引用 `xiaoyuan_dev_pulsar_token`、`xiaoyuan_oa_pulsar_token` | 不进统一配置文件；随包以加密文件交付，安装时写入。列表列出小原时必须给出 |
 | `gitee.*`（5 个） | 不进员工包 | 研发套件保持配置中性；Gitee 主机等在目标 profile 上配置。文档不携带 |
 | `nacos.*`（5 个） | 不进员工包 | 技能管理器独立包的输入，交付方式不变。文档不携带 |
 | `common.build.publicLicense`、`common.build.companionNpmRegistry` | 构建自己的输入 | 由构建从文档读取，不进任何文件，不进终端 |
@@ -288,7 +288,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 
 - **IAM 客户端密钥**：取值只在环境里的那一份文档中。出包后它是密钥清单里的一条，带 issuer、client ID 与认证方法等绑定信息，对应 `secrets/` 下一个加密文件。安装器解密后用 `client-secret set` 写入凭据库的保留记录域，再删除文件。运行时 IAM 经 `iam-client-secret-source` 端口读取，配置里只有引用名。密钥轮换后，已有会话按失效处理，员工重新登录。
 - **内网 HTTP 开关**：`plugin.iam.allowInsecureHttp` 与 `common.desktop.allowInsecureHttp` 是两个独立的开关，分别确认。前者在机密模式下同时允许客户端密钥走明文 HTTP，所以它只用于受控内网。
-- **小原**：每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<环境>`，另有机器人名称 `botName`。用哪个环境不由配置决定：两个环境都随包交付，插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。两个 Pulsar 令牌经密钥清单交付，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token`。小原是桌面扩展的一个角色：`common.build.desktopExtensions` 没有列出它时员工包不带小原插件，它的 9 个键也一个都不能写；列出时 9 个键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
+- **小原**：每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<环境>`，另有机器人名称 `botName`。用哪个环境不由配置决定：两个环境都随包交付，插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。文档里的两个网络按安装器的叫法写 `dev` 与 `office`，办公网在小原的配置里叫 `oa`；声明用 `xiaoyuan` 命名空间上的 `networks` 记下这个对应，照 `oa` 写进文档会作为未知路径被拒绝。两个 Pulsar 令牌经密钥清单交付，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token`。小原是桌面扩展的一个角色：`common.build.desktopExtensions` 没有列出它时员工包不带小原插件，它的 9 个键也一个都不能写；列出时 9 个键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
 - **网络区域**：两个入口只给安装器。底座公布的 `network` 来自安装器写下的探测记录，不是统一配置文件里的取值，机制见[安装期网络区域判定与消费机制](network-zone.md)。
 - **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）与专家（`experts`）。哪些随包由文档的 `common.build.desktopExtensions` 决定，各自适用哪个网络由 `common.build.extensionZones.<角色>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行，四个桌面目标照包原样暂存。终端资产只有企业底座，扩展不单独发布。
 
@@ -303,7 +303,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | 归属是桌面壳的 | 桌面壳不进 profile，底座在运行期不读声明，所以桌面壳读的字段单列一个命名空间 `desktop`，按读取方分子段：`update`、`presentation`、`iam` |
 | 没有归属的 | 归属是安装器或构建的取值单列没有 `owner` 的命名空间：`network` 只供安装器，写进 `install` 段；`build` 是构建自己的输入与随包扩展的清单，不进任何配置文件 |
 | 一个键只属于一个命名空间 | 键名与文档里的路径在全部声明中各不相同 |
-| 文档的部分与段 | 文档分 `common` 与 `plugin` 两部分，命名空间的 `under` 指明它的段在哪一个之下：不属于任何插件的在 `common`，属于插件的在 `plugin`。每个命名空间一段，段名由命名空间的 `section` 给出，不给时就是命名空间名；归属是插件的，段名是插件的角色名。段里的路径由键的 `path` 或 `field` 给出，规则见[规范 §4.3](../engineering/env-and-private-config-conventions.md) |
+| 文档的部分与段 | 文档分 `common` 与 `plugin` 两部分，命名空间的 `under` 指明它的段在哪一个之下：不属于任何插件的在 `common`，属于插件的在 `plugin`。每个命名空间一段，段名由命名空间的 `section` 给出，不给时就是命名空间名；归属是插件的，段名是插件的角色名。段里的路径由键的 `path` 或 `field` 给出，规则见[规范 §4.3](../engineering/env-and-private-config-conventions.md)。取值随网络变化的键，路径把 `field` 里环境的前缀换成网络名，对应关系由命名空间的 `networks` 给出 |
 | 保留名 | `contractVersion`、`packageName`、`version`、`profile`、`network` 是底座对象自己的字段，命名空间不得使用 |
 | 密钥不占字段 | 密钥的落点是凭据库里的一个引用，引用名以命名空间为前缀：`<命名空间>_<字段>` |
 
@@ -321,7 +321,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 
 表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`gitee`、`nacos` 在 `plugin` 部分，`desktop`、`network`、`build` 在 `common` 部分。
 
-新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下（`under: 'plugin'`）加键并写明路径与说明，运行 `node scripts/env-contract.mjs report` 核对，再运行 `pnpm check`。工作流不需要改动。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
+新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下（`under: 'plugin'`）加键并写明路径与说明；取值随网络变化的键，字段带环境的前缀，并在命名空间上用 `networks` 把网络名对到这个前缀，每个网络都声明一个。运行 `node scripts/env-contract.mjs report` 核对，再运行 `pnpm check`。工作流不需要改动。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
 
 ## 11. 实现状态与未验项
 

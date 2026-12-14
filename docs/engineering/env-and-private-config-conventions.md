@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-005 |
 | 文档名称 | CI 环境变量与私有配置规范 |
-| 版本 | V0.17 |
+| 版本 | V0.18 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -16,7 +16,7 @@
 | 最后更新 | 2026-12-14 |
 | 门禁 | 新增、改名或退役发布配置键，登记可随员工包交付的桌面扩展，或修改制包脚本的配置入口时对照复核；改声明后运行 `node scripts/env-contract.mjs report`，核对清单与文档骨架。各条款的实现状态见 §1.3 |
 
-> 编制依据：2026-12-09 至 2026-12-11 对 `.github/workflows/release-bundle.yml`、统一声明 `services/forge-desktop/enterprise-config.mjs`、`scripts/lib/release-config.mjs`、`scripts/lib/private-bundle.mjs`、`scripts/lib/nacos-release.mjs`、`scripts/lib/repo-rules.mjs`、`scripts/build-employee-package.mjs`、`scripts/stage-desktop-payload.mjs` 与相关用例的核验，以及随本规范落地的离线用例和对真实文件的变异记录。2026-12-10 项目负责人确认取值入口只有 GitHub CI，没有发布机。2026-12-11 在锁定的 DSH `0.2.2-rc.5` 的隔离 Host 上核对了宿主对行配置的处理（§6.1），并对照 cordis `4.1.0` 与 `dsh-app-boot` 的源码。2026-12-13 项目负责人确认取值入口是环境里的一个 Secret、一份 JSON 文档，并把桌面扩展开关并入（[#783](https://github.com/hrygo/heluo-forge/issues/783)）；同日裁定除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座，并收掉密钥的管理员手工预置入口（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)）。2026-12-14 项目负责人确认发布配置文档按插件分组、保留显式的扩展列表、文档来源的报错用文档里的路径；同日进一步确认文档提升一级，分 `common` 与 `plugin` 两部分（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。决策见 [ADR-39、ADR-40](../architecture/platform-architecture.md#14-架构决策记录)。发布工作流没有带暂存步骤与真实的 Secret 实跑；GitHub 的 Secret 只按名称核对，取值不可读。未核验项：已投放终端的现状。
+> 编制依据：2026-12-09 至 2026-12-11 对 `.github/workflows/release-bundle.yml`、统一声明 `services/forge-desktop/enterprise-config.mjs`、`scripts/lib/release-config.mjs`、`scripts/lib/private-bundle.mjs`、`scripts/lib/nacos-release.mjs`、`scripts/lib/repo-rules.mjs`、`scripts/build-employee-package.mjs`、`scripts/stage-desktop-payload.mjs` 与相关用例的核验，以及随本规范落地的离线用例和对真实文件的变异记录。2026-12-10 项目负责人确认取值入口只有 GitHub CI，没有发布机。2026-12-11 在锁定的 DSH `0.2.2-rc.5` 的隔离 Host 上核对了宿主对行配置的处理（§6.1），并对照 cordis `4.1.0` 与 `dsh-app-boot` 的源码。2026-12-13 项目负责人确认取值入口是环境里的一个 Secret、一份 JSON 文档，并把桌面扩展开关并入（[#783](https://github.com/hrygo/heluo-forge/issues/783)）；同日裁定除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座，并收掉密钥的管理员手工预置入口（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)）。2026-12-14 项目负责人确认发布配置文档按插件分组、保留显式的扩展列表、文档来源的报错用文档里的路径；同日进一步确认文档提升一级，分 `common` 与 `plugin` 两部分；随后就插件取值分网络的问题裁定参照小原实现，文档不拆分：两个网络的取值都随包交付，由插件按安装器判定的网络选用（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。决策见 [ADR-39、ADR-40](../architecture/platform-architecture.md#14-架构决策记录)。发布工作流没有带暂存步骤与真实的 Secret 实跑；GitHub 的 Secret 只按名称核对，取值不可读。未核验项：已投放终端的现状。
 >
 > 关联文档：[开发约定](development-conventions.md)、[DSH 插件高阶规范](dsh-plugin-conventions.md)、[企业配置声明与读取机制](../architecture/enterprise-config.md)、[SQLite 存储规范](sqlite-storage-conventions.md)、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)、[Nacos 技能契约](../contracts/nacos-skills.md)、[桌面打包计划](../plans/2026-11-19-desktop-bundle-packaging.md)、[安装期网络区域判定与消费机制](../architecture/network-zone.md)、[实施计划](../plans/2026-12-09-env-and-private-config-standardization.md)、[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)、[发布配置单一 Secret 实施方案](../plans/2026-12-13-release-config-single-secret.md)、[随包插件统一归桌面扩展实施方案](../plans/2026-12-13-desktop-extensions-single-lane.md)。
 
@@ -25,7 +25,7 @@
 本文规定发布配置的取值如何保存、如何声明、如何进入员工包、扩展包如何消费，以及保证它们不被绕过的检查。适用于 `release-bundle` 工作流、制包脚本和接收私有输入的扩展包。
 
 - 仓库只放声明。取值只在 GitHub 的 `release-bundle` 环境里：没有发布机，仓库里也没有取值。
-- 环境里只有一个配置 Secret：`HELUO_RELEASE_CONFIG`。它的取值是一份 JSON 文档（下称发布配置文档），分 `common` 与 `plugin` 两部分：不属于任何插件的取值在 `common`，插件自己的取值在 `plugin`，一个插件一段，段里用它自己配置里的字段名，每个取值是一个字符串。不设配置 Variable，也不逐键保存 Secret。
+- 环境里只有一个配置 Secret：`HELUO_RELEASE_CONFIG`。它的取值是一份 JSON 文档（下称发布配置文档），分 `common` 与 `plugin` 两部分：不属于任何插件的取值在 `common`，插件自己的取值在 `plugin`，一个插件一段，段里用它自己配置里的字段名，每个取值是一个字符串。取值随网络变化的键写在网络的名称 `dev` 或 `office` 之下，两个网络的取值都随包交付。不设配置 Variable，也不逐键保存 Secret。
 - 声明只有一个文件。一个键对应一个标量、一个配置字段、一处声明。除企业底座外，随员工包交付的插件都是桌面扩展，登记在同一个文件里；哪些随包、适用哪个网络，是文档 `common.build` 段里的键。
 - 扩展只走一条通道。每个桌面扩展由员工包作业构建一次，随员工包交付，不单独发布；终端资产只有企业底座。
 - 新增一个键不改工作流。管理员在这个插件的段里加一行；工作流只有一个映射行，把整份文档交给员工包作业的暂存步骤。
@@ -44,6 +44,7 @@
 | 部分 | 发布配置文档的两块之一。`common` 放不属于任何插件的取值，`plugin` 放各插件自己的取值；每个命名空间由声明的 `under` 指明在哪一个之下 |
 | 段 | 发布配置文档里属于一个命名空间的那一部分，在 `common` 或 `plugin` 之下。段名缺省同命名空间名，可以由声明改写，如两个网络区域入口所在的段叫 `networkZones` |
 | 路径 | 一个键在文档里的位置：部分、段名加它填的字段，如 `plugin.xiaoyuan.dev.apiBaseUrl`。拒绝文档、步骤摘要与骨架都以它点名 |
+| 随网络变化的键 | 取值随终端所在网络不同的键。在所属段里写在网络名 `dev` 或 `office` 之下，每个网络一套；两个网络的取值都随包交付，插件运行时按安装器判定的网络选用。文档里没有表示当前网络的键 |
 | 暂存步骤 | 员工包作业里读取 Secret、校验文档并写成文件的步骤，命令是 `node scripts/env-contract.mjs stage` |
 | 本机配置文件 | `KEY=VALUE` 文件，不是取值入口；只供本地演练使用，见 §5.3 |
 | 凭据引用 | 系统凭据库中一条记录的名字；配置里只出现引用，不出现取值 |
@@ -72,7 +73,7 @@
 | 条款 | 状态 | 依据 |
 |---|---|---|
 | §3 命名与分类 | 已实现 | 小原的键是 9 个标量键，一个键对应一个标量 |
-| §4 声明与发布配置文档 | 已实现 | 全部 59 个键登记在统一声明里（54 个声明键，5 个带旧形态标记的 Nacos 键），加载时自检；文档可携带其中 48 个，分布在两部分的 5 个段里。文档的解析、渲染、骨架、逐类拒绝与按路径报错有离线用例 |
+| §4 声明与发布配置文档 | 已实现 | 全部 59 个键登记在统一声明里（54 个声明键，5 个带旧形态标记的 Nacos 键），加载时自检；文档可携带其中 48 个，分布在两部分的 5 个段里。文档的解析、渲染、骨架、逐类拒绝与按路径报错有离线用例；随网络变化的键成套声明、按网络名书写，自检对每一项约束做过变异 |
 | §5.1 GitHub 环境 | 已实现 | 无 |
 | §5.2 工作流交接 | 已实现 | 全工作流只映射 `HELUO_RELEASE_CONFIG` 一个 Secret，不读 Variable；映射它的步骤运行暂存命令，不运行构建；构建步骤只带 `--config-json`。`check:repo` 核对工作流，用例对每一项约束做过变异 |
 | §5.3 本机配置文件 | 待退役 | 统一构建在 CI 上不读文件；解析器接受的键与声明逐个对应用例核对；独立制包器与 `HELUO_IAM_CLIENT_SECRET_FILE` 的退役见 issue #901 |
@@ -125,13 +126,15 @@
 | 部分 | 段 | 归属 | 路径 | 例 |
 |---|---|---|---|---|
 | `plugin` | `iam` | `@heluo/forge-core-iam` | 字段名；客户端密钥是 `clientSecret`，它的文件变体 `clientSecretFile` 不进文档 | `plugin.iam.authMode`、`plugin.iam.clientSecret`、`plugin.iam.managedModels.baseURL` |
-| `plugin` | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | `<环境>.<字段>`，另有 `botName` | `plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.oa.pulsarToken` |
+| `plugin` | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | `<网络>.<字段>`，另有 `botName`；两个网络各四个键 | `plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.office.pulsarToken` |
 | `common` | `desktop` | `@heluo/forge-desktop` | 字段名 | `common.desktop.feedUrl`、`common.desktop.allowInsecureHttp`、`common.desktop.iamDisplayName` |
 | `common` | `networkZones` | 没有归属，只供安装器探测 | `dev`、`office` | `common.networkZones.dev` |
 | `common` | `build` | 没有归属，统一构建自己的输入 | 各键自己的路径；区域键是 `extensionZones.<角色>` | `common.build.publicLicense`、`common.build.desktopExtensions`、`common.build.extensionZones.experts`、`common.build.companionNpmRegistry` |
 | `plugin` | `gitee`、`nacos` | `@heluo/forge-plugin-gitee`、`@heluo/forge-plugin-skills-manager` | 文档不携带 | 写入即拒绝，并说明原因 |
 
-小原是桌面扩展的一个角色。扩展列表 `common.build.desktopExtensions` 列出 `xiaoyuan` 时员工包带小原插件，它的 9 个键必须齐全，两个令牌在内；没有列出时这 9 个键一个也不能写。连接信息随统一配置文件、令牌随密钥清单进员工包，插件只在 Windows x64 的桌面载荷里保留。用哪个环境不是键：插件按安装器判定的网络区域在两个环境里选用一个。
+小原是桌面扩展的一个角色。扩展列表 `common.build.desktopExtensions` 列出 `xiaoyuan` 时员工包带小原插件，它的 9 个键必须齐全，两个令牌在内；没有列出时这 9 个键一个也不能写。连接信息随统一配置文件、令牌随密钥清单进员工包，插件只在 Windows x64 的桌面载荷里保留。用哪个环境不是键：插件按安装器判定的网络区域在两个环境里选用一个。文档里的两个网络叫 `dev` 与 `office`，与网络判定入口、扩展的区域键是同一组名称；小原的配置把办公网的环境叫 `oa`，声明用命名空间上的 `networks` 把 `office` 对到它，见 §4.1。
+
+随网络变化的取值只有小原这一组，规则对每个插件相同：键在所属段里写在网络名之下，每个网络一套、两个网络成套声明；两个网络的取值都随包交付，因为出包时不知道包会装到哪个网络；插件在运行时按安装器判定的网络选用。不拆成按网络的两份文档：那样两个网络共用的取值要写两遍，出包也要跑两次。
 
 除企业底座外，随员工包交付的插件都是桌面扩展，登记在登记表里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）与专家（`experts`）。`common.build.desktopExtensions` 是逗号分隔的角色列表，取值只能取自登记表，不写时员工包只带企业底座。列出的扩展由员工包作业各构建一次，随全部桌面安装器目标交付，不单独发布。技能管理器与专家可以限定网络，各有一个区域键 `common.build.extensionZones.<角色>`，取值是 `dev`、`office` 或两者，说明这个扩展只在哪些网络运行，不写即两个网络通用。区域键只对列表里有的角色有意义。角色与实现它的包在登记表里，不是取值。适用区域在安装期的作用见[安装期网络区域判定与消费机制](../architecture/network-zone.md)。
 
@@ -167,8 +170,9 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 - 格式为 `HELUO_<模块>_<键>`，全部大写，下划线分隔。
 - `<模块>` 取包名去掉作用域、`forge-` 前缀与 `plugin-`、`core-` 层级词后的部分，如 `@heluo/forge-plugin-gitee` 对应 `GITEE`，`@heluo/forge-plugin-devops-workbench` 对应 `DEVOPS_WORKBENCH`。层级词不进键名，现有键的模块段保持不变。
 - `<键>` 对应配置字段，字段名转为大写下划线，如 `callbackPort` 对应 `CALLBACK_PORT`。
-- 一个键只对应一个标量取值，不使用 JSON 或其他结构化取值。发布配置文档分两部分、每个命名空间一段，段里可以分组，如小原的两个环境、IAM 的 `managedModels`；分组只是位置，不把几个键并成一个值，每个键仍是一个字符串。
-- 文档里的位置由声明给出：部分是键所属命名空间的 `under`，段是键所属的命名空间，段名可由命名空间的 `section` 改写；路径是键的 `path`，没有 `path` 时是它的 `field`（§4.1）。文档来源的报错、步骤摘要与骨架都用这个位置点名；环境变量与本机 `KEY=VALUE` 文件仍用键名（§5.3）。
+- 一个键只对应一个标量取值，不使用 JSON 或其他结构化取值。发布配置文档分两部分、每个命名空间一段，段里可以分组，如小原的两个网络、IAM 的 `managedModels`；分组只是位置，不把几个键并成一个值，每个键仍是一个字符串。
+- 取值随网络变化的键，路径是 `<网络>.<字段>`，网络名只有 `dev` 与 `office`，与网络判定入口、扩展的区域键用同一组名称。这样的键在每个网络下都声明，成套出现；两个网络的取值都随包交付，由插件运行时按安装器判定的网络选用。文档里没有表示当前网络的键，也不为单个网络出包。
+- 文档里的位置由声明给出：部分是键所属命名空间的 `under`，段是键所属的命名空间，段名可由命名空间的 `section` 改写；路径是键的 `path`，没有 `path` 时是它的 `field`，随网络变化的键把字段里环境的前缀换成网络名（§4.1）。文档来源的报错、步骤摘要与骨架都用这个位置点名；环境变量与本机 `KEY=VALUE` 文件仍用键名（§5.3）。
 - 键名一经发布保持不变，文档里的路径也是。Secret 的取值读不回，改名等于让管理员在自己的文档里重写这一行后再保存一次。退役的键列入退役名单，用于对旧配置给出明确报错。
 - 同一个字段既有运行时环境变量又有发布配置键时，后缀相同、前缀不同：运行时环境变量用 `HELUO_FORGE_`，如 `HELUO_FORGE_DEVOPS_DOP_ENDPOINT`；发布配置键用 `HELUO_`。
 
@@ -191,7 +195,7 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 
 ### 4.1 声明文件
 
-全部发布配置键在一个文件里声明：`services/forge-desktop/enterprise-config.mjs`。它导出 `ENTERPRISE_CONFIG`，按命名空间组织；每个命名空间写明 `owner`（所属包的包名，没有归属时为 `null`）、`under`（它的段在发布配置文档的哪个部分）、可选的 `section`（它在发布配置文档里的段名）和它的 `keys`，键的属性名即键名。声明是键名与文档位置的唯一来源：制包脚本的键表、文档的段与路径、文档可携带的键、文档骨架与清单报告都从它派生，别处不另存一份。
+全部发布配置键在一个文件里声明：`services/forge-desktop/enterprise-config.mjs`。它导出 `ENTERPRISE_CONFIG`，按命名空间组织；每个命名空间写明 `owner`（所属包的包名，没有归属时为 `null`）、`under`（它的段在发布配置文档的哪个部分）、可选的 `section`（它在发布配置文档里的段名）、可选的 `networks`（取值随网络变化的键所在的命名空间，网络名与插件配置里环境前缀的对应）和它的 `keys`，键的属性名即键名。声明是键名与文档位置的唯一来源：制包脚本的键表、文档的段与路径、文档可携带的键、文档骨架与清单报告都从它派生，别处不另存一份。
 
 声明是纯数据模块，不导入其他包的源码。取值是否被所属插件的配置接受，由出包脚本导入该插件的校验器核对；出包工具链因此只需带上这一个文件和各校验器。现有的命名空间、键数与归属见[企业配置声明与读取机制](../architecture/enterprise-config.md) §5.1。
 
@@ -200,12 +204,13 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 | `owner` | 命名空间 | 是 | 所属包的包名；没有归属时为 `null` |
 | `under` | 命名空间 | 是 | 这个命名空间的段在发布配置文档的哪个部分：不属于任何插件的写 `common`，属于插件的写 `plugin` |
 | `section` | 命名空间 | 否 | 这个命名空间在发布配置文档里的段名，缺省同命名空间名。小写，词间用连字符，可以取角色的名字 |
+| `networks` | 命名空间 | 否 | 取值随网络变化的键所在的命名空间写它：把网络名（`dev`、`office`）对应到插件配置里环境的前缀，如小原是 `{ dev: 'dev', office: 'oa' }`。写了它的命名空间里，字段以某个前缀开头的键在文档里写在网络名之下；前缀是字段的第一段，不含点号，两个网络不共用 |
 | `keys` | 命名空间 | 是 | 该命名空间的键 |
 | `extensions` | 命名空间，只有 `build` 有 | 是 | 桌面扩展的登记表：除企业底座外每个可随员工包交付的插件。每项写 `role`（角色，小写加连字符）、`package`（实现它的包名）与 `zoneKey`（能否限定网络）。`zoneKey` 为真的角色对应 `keys` 里的一个区域键 `HELUO_DESKTOP_EXTENSION_<角色>_ZONES`，文档路径是 `extensionZones.<角色>`；为假的角色不得有区域键 |
 | `sensitivity` | 键 | 是 | `public` 为普通配置，`private` 为私有配置，`secret` 为密钥 |
 | `kind` | 键 | 是 | `url`、`host`、`path`、`integer`、`boolean`、`enum`、`list`、`mapping`、`text` 之一 |
 | `field` | 键 | 非密钥必填 | 取值的落点，支持点号：相对所属命名空间的配置字段路径。带固定引用的密钥也写它，说明这个密钥填哪个字段，这时它不写进任何文件。构建自身的输入由构建读取，没有这一项，它们在文档里的位置由 `path` 给出 |
-| `path` | 键 | 没有 `field` 时必填 | 这个键在文档的段里的路径，支持点号，缺省同 `field`。没有 `field` 的键必须写：构建自己的输入，以及引用名由别的字段给出的密钥 |
+| `path` | 键 | 没有 `field` 时必填 | 这个键在文档的段里的路径，支持点号，缺省同 `field`，随网络变化的键把 `field` 里环境的前缀换成网络名。没有 `field` 的键必须写：构建自己的输入，以及引用名由别的字段给出的密钥 |
 | `ref` 或 `refField` | 键 | 密钥必填 | 凭据引用名，或指出引用来自哪个配置字段。写 `ref` 时须同时写 `field`，引用名须等于 `<命名空间>_<字段>` |
 | `validate` | 键 | 密钥必填 | 取值校验函数；非密钥字段由插件的 `Config` 校验，不在此重复 |
 | `required` | 键 | 是 | 缺失是否导致构建失败 |
@@ -264,12 +269,32 @@ HELUO_IAM_CLIENT_SECRET: {
 },
 ```
 
+```js
+// 随网络变化的键示意：小原的两个网络，办公网在它的配置里叫 oa，文档里按安装器的叫法写 office
+xiaoyuan: {
+  owner: '@heluo/forge-plugin-xiaoyuan',
+  under: 'plugin',
+  networks: { dev: 'dev', office: 'oa' },
+  keys: {
+    HELUO_XIAOYUAN_DEV_API_BASE_URL: {
+      field: 'dev.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
+      description: '小原 DEV 环境（开发测试网）的绑定服务地址，http 或 https，可带网关前缀，不含账号、查询串或片段',
+    },
+    HELUO_XIAOYUAN_OA_API_BASE_URL: {
+      field: 'oa.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
+      description: '小原 OA 环境（办公网）的绑定服务地址，约束同 DEV',
+    },
+  },
+},
+```
+
 声明规则：
 
 - 只含名称、类型和说明，不含取值；示例一律使用 `corp.example` 等占位。
 - 键名在全部声明中唯一，一个键只属于一个命名空间。
 - 声明加载时自检，不通过即失败：键名符合 §3.2；类别与类型合法；不进文档的键写明原因；密钥有引用与校验函数，私有配置有落点；每个键有 `description`。IAM 与 Gitee 的 `field` 还须是所属插件 `Config` 接受的字段，小原的 `field` 须是它的企业命名空间接受的字段。写入其他文件的键，用例证明取值到达该落点。
 - 文档位置自检，不通过即失败：文档可携带的键都有位置，即 `path` 或 `field`；一个段里两个键不占同一路径；一个路径不同时是取值和分组；段名不重复，符合 §3.2 的写法；每个命名空间写明它的部分，且只有 `common` 与 `plugin` 两种。
+- 随网络变化的键自检，不通过即失败：`networks` 是对象，网络名只有 `dev` 与 `office`，前缀是非空的单词，两个网络不共用一个前缀；一个字段在每个网络下都有键，缺一个网络即失败；同一字段在两个网络下的键 `sensitivity` 与 `ci` 相同，否则令牌会在一个网络随密钥清单交付、在另一个网络写进统一配置文件。
 - 登记表自检：角色是小写加连字符；每个角色有实现它的包，包名以 `@heluo/forge-` 开头，一个包只实现一个角色；`zoneKey` 为真的角色在 `build` 的键里有自己的区域键，为假的没有，没有对应角色的区域键也不留。
 - 文档里取值为空白的键按未设置处理，密钥也一样：可选密钥不写即未配置，不随包交付，空白取值不触发校验（与 §3.3 一致）。`required` 为真的键缺失即构建失败；取值给了而校验不过，构建同样失败。
 - 仍按旧形态交付的键带 `legacy` 标记，登记在所属命名空间下：现在只有 Nacos 的 5 个键。它们不经字段自检，在清单报告中单列，不再增加。
@@ -281,7 +306,7 @@ HELUO_IAM_CLIENT_SECRET: {
 
 - 制包器的键表、文档的段与路径、文档与键记录互转的解析与渲染、文档可携带的键清单、未声明的键的检查与各模块的声明视图，见 `scripts/lib/release-config.mjs`。
 - Nacos 的键与字段对照表，见 `scripts/lib/nacos-release.mjs`。
-- 清单报告与文档骨架，由 `node scripts/env-contract.mjs report` 与 `template` 输出。`report` 加 `--json` 得到结构化结果，连同登记表。两者按部分与段列出每个键的路径、类别、是否必填、文档是否携带与 `description`，不含取值；`report` 另列环境变量与本机文件用的键名。管理员照它们录入。
+- 清单报告与文档骨架，由 `node scripts/env-contract.mjs report` 与 `template` 输出。`report` 加 `--json` 得到结构化结果，连同登记表。两者按部分与段列出每个键的路径、类别、是否必填、文档是否携带与 `description`，不含取值；`report` 另列环境变量与本机文件用的键名。结构化结果里，段带它的 `networks`，随网络变化的键带它的 `network`。管理员照它们录入。
 
 工作流没有由声明生成的部分：文档是一个整体，工作流不逐键引用。
 
@@ -289,7 +314,7 @@ HELUO_IAM_CLIENT_SECRET: {
 
 文档是 Secret `HELUO_RELEASE_CONFIG` 的取值，由 `scripts/lib/release-config.mjs` 的 `releaseConfigFromJsonText` 解析：
 
-- 一个 JSON 对象，分 `common` 与 `plugin` 两部分：`common` 放不属于任何插件的取值，`plugin` 放插件自己的取值。每个命名空间在所属部分里有一段，段名是声明给的，缺省同命名空间名；段里每个键在它的路径上，取值是字符串。现在有 5 个段携带取值：`common` 里的 `desktop`、`networkZones` 与 `build`，`plugin` 里的 `iam` 与 `xiaoyuan`。没有取值的部分可以不写，写了的部分必须是 JSON 对象。
+- 一个 JSON 对象，分 `common` 与 `plugin` 两部分：`common` 放不属于任何插件的取值，`plugin` 放插件自己的取值。每个命名空间在所属部分里有一段，段名是声明给的，缺省同命名空间名；段里每个键在它的路径上，取值是字符串；随网络变化的键在段里按网络再分一层，如 `plugin.xiaoyuan.office.apiBaseUrl`。现在有 5 个段携带取值：`common` 里的 `desktop`、`networkZones` 与 `build`，`plugin` 里的 `iam` 与 `xiaoyuan`。没有取值的部分可以不写，写了的部分必须是 JSON 对象。
 - 可携带的键是声明中 `ci` 为真的键，共 48 个。其余键写入即拒绝：声明里有、文档不携带的 11 个报 `CONFIG_INVALID` 并说明原因（Gitee 5 个、Nacos 5 个、`plugin.iam.clientSecretFile`），声明里没有的报 `CONFIG_UNKNOWN_KEY`。两类拒绝都不猜测键的归属。
 - 未知的部分、未知的段与未知的路径报 `CONFIG_UNKNOWN_KEY` 并点名。段写在另一个部分之下，或仍按没有部分时的写法直接写在顶层，同样算未知，报错指出它所在的部分。部分、段与分组不是 JSON 对象，或取值不是字符串、带换行与空字节，报 `CONFIG_INVALID` 并点名路径。
 - 取值为空白的键按未设置处理，不进入暂存文件。
@@ -452,7 +477,7 @@ R4 与 R7 是静态检查，运行时动态拼接的名字检不出。R1 与 R2 
 新增一个发布配置键时：
 
 1. 在插件的 `Config` 中增加字段与校验。私有配置不给代码默认值，并确定缺失时的行为。
-2. 在 `services/forge-desktop/enterprise-config.mjs` 的所属命名空间下增加一个键，写明 `description`。密钥同时给出 `ref` 或 `refField` 与 `validate`，随员工包交付的密钥写 `ref` 与它填的 `field`，引用名为 `<命名空间>_<字段>`；没有 `field` 的键写 `path`，说明它在文档的段里的位置；不进发布配置文档的键写 `ci: false` 与 `reason`。新命名空间写 `under`，指明它的段在 `common` 还是 `plugin`；段名要与命名空间不同时，在命名空间上写 `section`。
+2. 在 `services/forge-desktop/enterprise-config.mjs` 的所属命名空间下增加一个键，写明 `description`。密钥同时给出 `ref` 或 `refField` 与 `validate`，随员工包交付的密钥写 `ref` 与它填的 `field`，引用名为 `<命名空间>_<字段>`；没有 `field` 的键写 `path`，说明它在文档的段里的位置；不进发布配置文档的键写 `ci: false` 与 `reason`。新命名空间写 `under`，指明它的段在 `common` 还是 `plugin`；段名要与命名空间不同时，在命名空间上写 `section`。取值随网络变化的键，在命名空间上写 `networks`，键的 `field` 带环境的前缀，每个网络都声明一个，类别相同。
 3. 运行 `node scripts/env-contract.mjs report` 核对路径、键名与说明。工作流不需要改动。
 4. 运行时从 `forgeEnterpriseBase.<命名空间>` 读取该字段，以原始行配置为覆盖层；不读环境变量，不读统一配置文件。密钥经 `ctx.credentials` 读取，配置里只放引用名。
 5. 在包的 README 中写明字段用途，示例使用占位取值。
@@ -472,7 +497,8 @@ R4 与 R7 是静态检查，运行时动态拼接的名字检不出。R1 与 R2 
 - 文档来源的报错与步骤摘要只有路径，没有 `HELUO_` 键名；环境来源的报错仍是键名。
 - 暂存步骤的输出与步骤摘要不含任何取值；它写出的文件权限是 `0600`，已有的文件不被覆盖。
 - 同一份配置经文档、本机文件与环境出包，写出同一份统一配置文件与相同的密钥条目。
-- 声明里出现重名的键、没有引用的密钥、没有说明的键或所属插件不接受的字段时，声明加载失败并点名；文档可携带的键没有位置、两个键占同一路径、一个路径同时是取值和分组、两个命名空间共用一个段名、命名空间没有写明部分或写了别的部分时，声明同样加载失败。
+- 声明里出现重名的键、没有引用的密钥、没有说明的键或所属插件不接受的字段时，声明加载失败并点名；文档可携带的键没有位置、两个键占同一路径、一个路径同时是取值和分组、两个命名空间共用一个段名、命名空间没有写明部分或写了别的部分时，声明同样加载失败；`networks` 写的不是对象、网络名不是 `dev` 或 `office`、两个网络共用一个前缀、一个字段缺少某个网络的键，或两个网络的键类别不同时，同样加载失败并点名。
+- 小原的两个网络在文档里各写一套，按网络名 `dev` 与 `office` 写在 `plugin.xiaoyuan` 段里；照插件自己的环境名写 `plugin.xiaoyuan.oa.*` 作为未知路径拒绝。文档、骨架与结构化结果都按网络名书写，小原的配置与密钥清单里的名字不变。
 - 在文档里放入未知的部分、段或路径，或在环境里放入未声明的 `HELUO_` 键，构建报 `CONFIG_UNKNOWN_KEY` 并点名。
 - 文档的 `plugin.iam.authMode`、`plugin.iam.clientId` 或 `common.build.publicLicense` 缺失时构建失败。
 - IAM 显式端点模式的必填键可以只靠发布配置文档出包。

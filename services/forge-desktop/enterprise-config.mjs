@@ -12,6 +12,9 @@
  * 按命名空间组织，每个命名空间写明 `owner`（所属包；没有归属时为 `null`）和它的键：
  *
  * - `under`：这个命名空间的段在文档的哪一部分，必填：通用的写 `common`，属于插件的写 `plugin`。
+ * - `networks`：键的取值随网络变化时写它，可省略：把网络的名称（`dev`、`office`）映射到插件配置里环境的前缀。
+ *   这样的键在每个网络下都要声明，成套出现；文档里写在 `plugin.<命名空间>.<网络>.<字段>`。两个网络的值都
+ *   随包交付，插件按安装器判定的网络选用，参照小原。
  * - `section`：这个命名空间在文档里的段名，可省略，默认同命名空间名。
  * - `sensitivity`：`public` 为普通配置，`private` 为私有配置，`secret` 为密钥。
  * - `field`：取值写入的配置字段，支持点号。密钥不占字段：它用 `refField` 指出凭据引用名所在的
@@ -247,6 +250,9 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   xiaoyuan: {
     owner: '@heluo/forge-plugin-xiaoyuan',
     under: 'plugin',
+    // 连接信息与令牌随网络不同：文档里在 dev 与 office 之下，值都随包交付，插件按安装器判定的网络选用。
+    // `networks` 把网络的名称映射到插件配置里环境的前缀；随网络变化的键在每个网络下都要声明。
+    networks: { dev: 'dev', office: 'oa' },
     keys: {
       HELUO_XIAOYUAN_DEV_API_BASE_URL: {
         field: 'dev.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,

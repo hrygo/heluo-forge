@@ -55,7 +55,7 @@ const carried = (section) => section.leaves.filter(({ ci }) => ci);
 export function contract() {
   const withPath = ({ key, ...entry }) => ({ key, ...(releaseDocumentPathOf(key) === undefined ? {} : { path: releaseDocumentPathOf(key) }), ...entry });
   return {
-    schema: 'heluo-release-config-contract/3',
+    schema: 'heluo-release-config-contract/4',
     secret: RELEASE_CONFIG_SECRET,
     declared: DECLARED_RELEASE_KEYS.map(({ key, module, sensitivity, kind, required, ci, reason }) => withPath({
       key, module, sensitivity, kind, required, ci, ...(reason === undefined ? {} : { reason }),
@@ -63,9 +63,9 @@ export function contract() {
     legacy: Object.entries(LEGACY_RELEASE_KEYS).map(([key, { module, ci, sensitivity }]) => withPath({ key, module, ci, sensitivity })),
     document: [...RELEASE_DOCUMENT_KEYS],
     parts: [...RELEASE_DOCUMENT_PARTS],
-    sections: RELEASE_DOCUMENT_SECTIONS.map(({ under, name, namespace, owner, leaves }) => ({
-      under, name, namespace, owner,
-      leaves: leaves.map(({ key, path, ci, reason }) => ({ key, path, ci, ...(reason === undefined ? {} : { reason }) })),
+    sections: RELEASE_DOCUMENT_SECTIONS.map(({ under, name, namespace, owner, networks, leaves }) => ({
+      under, name, namespace, owner, ...(networks === undefined ? {} : { networks }),
+      leaves: leaves.map(({ key, path, network, ci, reason }) => ({ key, path, ...(network === undefined ? {} : { network }), ci, ...(reason === undefined ? {} : { reason }) })),
     })),
     desktopExtensions: DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, zoneKey }) => ({ role, package: packageName, zoneKey })),
   };
@@ -85,6 +85,7 @@ function report() {
     'release configuration contract (names only, never values)',
     `The only entry is the ${RELEASE_CONFIG_SECRET} Secret of the release-bundle environment: one JSON document in two parts, common for what belongs to no plugin and plugin with a section per plugin, each key at its path.`,
     'Parts and sections follow the declaration; a key is written at <part>.<section>.<path>.',
+    'A key under dev or office of a section differs by network: the package carries both, and the plugin uses the one for the network the installer found.',
     `declared keys: ${DECLARED_RELEASE_KEYS.length}   legacy keys: ${Object.keys(LEGACY_RELEASE_KEYS).length}   keys the document may carry: ${RELEASE_DOCUMENT_KEYS.length}`,
     'Each row is the key at its path in the document, then its sensitivity, kind, whether it is required and where it may come from;',
     'the last line of a row names the HELUO_ key the environment and the KEY=VALUE file of a local drill still use.',

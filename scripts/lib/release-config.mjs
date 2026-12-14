@@ -54,11 +54,36 @@ const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
 const SECTION_NAME = /^[a-z][A-Za-z0-9]*(?:-[a-z0-9]+)*$/u;
 /** The two parts of the document, in the order it is written: what belongs to no plugin, then the plugins. */
 export const RELEASE_DOCUMENT_PARTS = Object.freeze(['common', 'plugin']);
+/** The networks a terminal can be in, as the installer names them: a key's value may differ by network. */
+export const RELEASE_NETWORKS = Object.freeze(['dev', 'office']);
 /** One step of a key's path in a section: a field's name, or a role's. */
 const PATH_STEP = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
 
 /** The steps of a document path, or undefined when it is not one. */
 const pathSteps = (path) => (typeof path === 'string' && path.split('.').every((step) => PATH_STEP.test(step)) ? path.split('.') : undefined);
+
+/**
+ * The network a key's value differs by, with the rest of its field after the environment's prefix:
+ * in a namespace whose `networks` maps `dev` to `dev`, `dev.apiBaseUrl` is the network `dev` and
+ * `apiBaseUrl`. A shared key, or any key of a namespace without `networks`, gives undefined.
+ */
+function networkOf(networks, field) {
+  if (networks === null || typeof networks !== 'object' || Array.isArray(networks) || typeof field !== 'string') return undefined;
+  for (const [network, prefix] of Object.entries(networks)) {
+    if (typeof prefix === 'string' && prefix !== '' && field.startsWith(`${prefix}.`)) return { network, rest: field.slice(prefix.length + 1) };
+  }
+  return undefined;
+}
+
+/**
+ * The steps of a key's path in its section: its own `path`; else its field, with a key that differs
+ * by network under its network's name.
+ */
+const documentStepsOf = (networks, entry) => {
+  if (entry?.path !== undefined) return pathSteps(entry.path);
+  const split = networkOf(networks, entry?.field);
+  return pathSteps(split === undefined ? entry?.field : `${split.network}.${split.rest}`);
+};
 
 /** `dev.pulsarToken` becomes `dev_pulsar_token`: a credential reference is `<namespace>_<field>`. */
 const snakeCase = (text) => text.replaceAll('.', '_').replace(/([a-z0-9])([A-Z])/gu, '$1_$2').toLowerCase();
@@ -138,7 +163,23 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
     if (!NAMESPACE_ORDER.includes(namespace) && keys.some(([, entry]) => entry?.legacy === undefined)) {
       problems.push(`namespace ${namespace} holds declared keys but is not in the declaration order`);
     }
+    // A namespace whose values differ by network says which prefix of its fields is which network.
+    const networks = group.networks;
+    if (networks !== undefined) {
+      if (networks === null || typeof networks !== 'object' || Array.isArray(networks)) {
+        problems.push(`namespace ${namespace}: networks maps each network to the prefix of its environment in the plugin's configuration`);
+      } else {
+        const names = Object.keys(networks);
+        const prefixes = Object.values(networks);
+        for (const [network, prefix] of Object.entries(networks)) {
+          if (!RELEASE_NETWORKS.includes(network)) problems.push(`namespace ${namespace}: ${network} is not a network the installer can determine; the networks are ${RELEASE_NETWORKS.join(' and ')}`);
+          if (typeof prefix !== 'string' || prefix === '' || prefix.includes('.')) problems.push(`namespace ${namespace}: the environment of ${network} is the first step of its fields, not ${String(prefix)}`);
+          else if (prefixes.indexOf(prefix) !== names.indexOf(network)) problems.push(`namespace ${namespace}: ${prefix} is the environment of two networks`);
+        }
+      }
+    }
     const places = new Map();
+    const byNetwork = new Map();
     for (const [key, entry] of keys) {
       const at = `${namespace}.${key}`;
       if (!KEY_NAME.test(key)) problems.push(`${at}: the key name must be HELUO_<MODULE>_<KEY>, without the FORGE_ prefix`);
@@ -154,10 +195,15 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
       if (typeof entry.description !== 'string' || entry.description.trim() === '') problems.push(`${at}: description is required`);
       // Where the key sits in its section: its own path, or else the field it fills. A key
       // without either has no place in the document; one the document carries must have one.
-      const steps = entry.path === undefined ? pathSteps(entry.field) : pathSteps(entry.path);
+      const steps = documentStepsOf(networks, entry);
       if (entry.path !== undefined && steps === undefined) problems.push(`${at}: the document path is dot-separated names`);
       if (entry.legacy === undefined && entry.ci !== false && steps === undefined) problems.push(`${at}: a key the document carries names its path or its field`);
       if (steps !== undefined) places.set(key, steps);
+      const split = networkOf(networks, entry.field);
+      if (split !== undefined) {
+        if (!byNetwork.has(split.rest)) byNetwork.set(split.rest, new Map());
+        byNetwork.get(split.rest).set(split.network, { key, entry });
+      }
       // A key in a legacy shape is listed apart: its value is not a scalar yet, or its
       // delivery does not go through a credential reference.
       if (entry.legacy !== undefined) continue;
@@ -201,6 +247,19 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
         if (paths.has(path.slice(0, cut))) {
           problems.push(`${namespace}: ${section}.${path.slice(0, cut)} is a value and a group of values at once`);
           break;
+        }
+      }
+    }
+    // A value that differs by network is declared for every network the namespace names, alike in
+    // both: one network without it would leave the plugin without a value there.
+    for (const [suffix, declared] of byNetwork) {
+      const first = [...declared.values()][0];
+      for (const network of Object.keys(networks ?? {})) {
+        if (!declared.has(network)) problems.push(`${namespace}.${first.key}: ${network} has no key for ${suffix}; a value that differs by network is declared for every network`);
+      }
+      for (const { key, entry } of declared.values()) {
+        for (const attribute of ['sensitivity', 'ci']) {
+          if (entry[attribute] !== first.entry[attribute]) problems.push(`${namespace}.${key}: ${attribute} differs from ${first.key}; the networks are declared alike`);
         }
       }
     }
@@ -348,25 +407,31 @@ export function releaseEntryOf(key) {
  * The document's sections, in declaration order: the part of the document each sits under, the
  * name the namespace has there, and the keys under it, each with the path it is written at. A key
  * the document cannot carry is listed too, so that a document which names it is refused with the
- * declaration's own reason and not as unknown. A key without a path has no section.
+ * declaration's own reason and not as unknown. A key without a path has no section. A key that
+ * differs by network sits under its network's name and names it in `network`.
  */
 export const RELEASE_DOCUMENT_SECTIONS = Object.freeze(NAMESPACE_ORDER.map((namespace) => {
   const group = ENTERPRISE_CONFIG[namespace];
   const under = group.under;
   const name = group.section ?? namespace;
+  const { networks } = group;
   const leaves = Object.entries(group.keys ?? {})
     .map(([key, entry]) => ({ key, entry }))
     .filter(({ entry }) => entry !== null && typeof entry === 'object')
-    .map(({ key, entry }) => ({ key, steps: pathSteps(entry.path ?? entry.field) }))
+    .map(({ key, entry }) => {
+      const split = entry.path === undefined ? networkOf(networks, entry.field) : undefined;
+      return { key, steps: documentStepsOf(networks, entry), ...(split === undefined ? {} : { network: split.network }) };
+    })
     .filter(({ steps }) => steps !== undefined)
-    .map(({ key, steps }) => {
+    .map(({ key, steps, network }) => {
       const reason = Object.hasOwn(LEGACY_RELEASE_KEYS, key) ? 'the employee build does not read it' : releaseEntryOf(key).reason;
       return Object.freeze({
         key, steps: Object.freeze(steps), path: `${under}.${name}.${steps.join('.')}`,
+        ...(network === undefined ? {} : { network }),
         ci: reason === undefined, ...(reason === undefined ? {} : { reason }),
       });
     });
-  return Object.freeze({ under, name, namespace, owner: group.owner ?? null, leaves: Object.freeze(leaves) });
+  return Object.freeze({ under, name, namespace, owner: group.owner ?? null, ...(networks === undefined ? {} : { networks: Object.freeze({ ...networks }) }), leaves: Object.freeze(leaves) });
 }));
 
 const DOCUMENT_LEAVES = new Map(RELEASE_DOCUMENT_SECTIONS.flatMap((section) => section.leaves.map((leaf) => [leaf.key, leaf])));
@@ -531,17 +596,15 @@ export function nameReleaseDocumentPaths(message) {
   return message.replace(RELEASE_KEY_IN_TEXT, (key) => DOCUMENT_LEAVES.get(key)?.path ?? key);
 }
 
-const NETWORKS = Object.freeze(['dev', 'office']);
-
 const splitList = (text) => text.split(',').map((item) => item.trim()).filter((item) => item !== '');
 
 /** `dev, office` in the network order, or a refusal that names the key. */
 function networkZonesOf(key, raw) {
   const zones = splitList(raw);
-  if (zones.some((zone) => !NETWORKS.includes(zone)) || new Set(zones).size !== zones.length) {
+  if (zones.some((zone) => !RELEASE_NETWORKS.includes(zone)) || new Set(zones).size !== zones.length) {
     throw configInvalid(`${key} must list dev, office or both, at most once each`);
   }
-  return NETWORKS.filter((network) => zones.includes(network));
+  return RELEASE_NETWORKS.filter((network) => zones.includes(network));
 }
 
 /**
