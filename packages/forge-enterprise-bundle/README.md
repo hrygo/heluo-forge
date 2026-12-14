@@ -34,7 +34,7 @@
    - `ui-brand-official`（`@deepseek-ai/dsh-client-ui-brand-official`）：停用官方品牌占位，由 `@heluo/forge-core-brand` 经正式插槽呈现「小原 Work」。
    - `ui-account-notifications`（`@deepseek-ai/dsh-client-ui-account-notifications`）：强依赖已被禁用的官方账户行，停用以避免内置插件页长期卡在 `waiting for activation`。
 3. **内置运行时覆写（带 `name` 守卫）**：覆写 `workspace-dependencies` 与 `skill-office`，仅在桌面壳设置 `DSH_PRIMARY_RUNTIME` 时生效（Windows 原地使用，macOS/Linux 复制至 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`）；未设该变量时不影响终端 CLI 与用户自有 Python。
-4. **压缩器与预设注册延迟注入**：为 `compaction-basic` 与 `agent-preset-registry` 增加 `inject: { loader: { await: true } }`，确保 Loader 完成本轮挂载后再启动。
+4. **压缩器启动顺序**：`compaction-basic` 依赖底座服务 `forgeEnterpriseBase` 启动，保证 `heluo-compaction-defaults` 的 `internal/config` 钩子先装好；预设注册器不声明启动屏障（DSH 0.3.0 已无 `loader` `await` 屏障，继续注入会永久 pending）。
 5. **插入 4 个底座核心成员**：`heluo-credentials-keychain`（`@heluo/forge-core-credentials-keychain`）、`heluo-policy`（`@heluo/forge-core-policy`，预置 6 条受控写目录与内存审计）、`heluo-iam`（`@heluo/forge-core-iam`，提供「企业账号」`-10` 与「企业模型」`10` 设置入口）、`heluo-brand`（`@heluo/forge-core-brand`，补丁行无 `config`，公版中性默认「小原 Work」）。
 6. **插入 3 个底座自持服务**：`heluo-compaction-defaults`、`heluo-enterprise-base` 与 `heluo-enterprise-management`。
 
