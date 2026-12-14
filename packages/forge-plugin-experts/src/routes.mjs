@@ -98,6 +98,33 @@ function connectionRejection(req, getConnection) {
   if (!host || typeof host !== 'object') return 503;
   try {
     const headers = req?.headers ?? {};
+    // 新版宿主：connection.admit 同时应用 Host/Origin 来源策略与凭据校验，
+    // 回答 { peer } 或 { rejection }；仅做凭据校验的 authentication 子服务
+    // 不含来源策略，只作回退。
+    let admit = typeof host.admit === 'function' ? host.admit : undefined;
+    if (!admit) {
+      let connection;
+      try {
+        connection = host.connection;
+      } catch {
+        connection = undefined;
+      }
+      try {
+        admit = connection && typeof connection.admit === 'function' ? (request) => connection.admit(request) : undefined;
+      } catch {
+        admit = undefined;
+      }
+    }
+    if (admit) {
+      const admission = admit({ headers, method: req?.method, url: req?.url });
+      if (admission && typeof admission.then === 'function') {
+        Promise.resolve(admission).catch(() => {});
+        return 503;
+      }
+      if (!admission || typeof admission !== 'object') return 503;
+      if ('peer' in admission) return undefined;
+      return admission.rejection === 401 || admission.rejection === 403 ? admission.rejection : 503;
+    }
     // 旧版宿主：Connection 直接给出拒绝状态，undefined 即放行。
     let legacy;
     try {

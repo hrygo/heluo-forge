@@ -108,7 +108,7 @@ view 包含 `state`、`configured`、`signedIn`、`canSignIn`、`canSignOut`、`
 
 ### 同源 HTTP
 
-[管理路由](<../src/routes.mjs>)位于 `/api/forge-iam`，先经宿主 Connection 认证。0.3.0 的 `connection.authentication.authenticate` 同步回答 `{ peer }` 或 `{ rejection }`：`{ peer }` 放行，`{ rejection: 401 | 403 }` 按原状态拒绝，其余按 503 拒绝；旧版宿主回退 `connection.requestRejection`，只在同步返回 `undefined` 时放行，返回 401/403 时按原状态拒绝。Connection 或其校验器缺失、调用异常、Promise 或其他返回值均以 503 拒绝，不进入 service。自定义请求头不能替代认证。所有变更请求要求 `x-forge-iam-request: 1` 和 `content-type: application/json`；凭据保存接口读取的 JSON 正文上限为 8 KiB。
+[管理路由](<../src/routes.mjs>)位于 `/api/forge-iam`，先经宿主 Connection 认证。新版宿主的 `connection.admit` 同步回答 `{ peer }` 或 `{ rejection }`：`{ peer }` 放行，`{ rejection: 401 | 403 }` 按原状态拒绝，其余按 503 拒绝；它同时应用 Host/Origin 来源策略，内部读取 `connection.authentication`，因此两个服务在同一注入作用域声明。读不到 `admit` 时回退 `connection.authentication.authenticate`；旧版宿主回退 `connection.requestRejection`，只在同步返回 `undefined` 时放行，返回 401/403 时按原状态拒绝。Connection 或其校验器缺失、调用异常、Promise 或其他返回值均以 503 拒绝，不进入 service。自定义请求头不能替代认证。所有变更请求要求 `x-forge-iam-request: 1` 和 `content-type: application/json`；凭据保存接口读取的 JSON 正文上限为 8 KiB。
 
 | 方法与路径 | 输入 | 返回 |
 |---|---|---|

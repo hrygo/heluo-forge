@@ -192,6 +192,7 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
   let currentWebServer;
   let currentConnection;
   let currentConnectionAuthentication;
+  let currentConnectionAdmit;
   let modelServices;
   let managedRuntime;
   const loginPresentation = env.HELUO_IAM_DESKTOP === '1' ? 'desktop' : undefined;
@@ -267,6 +268,7 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
     currentConnectionAuthentication = undefined;
     if (typeof offConnectionAuthentication === 'function') offConnectionAuthentication();
     else await offConnectionAuthentication?.dispose?.();
+    currentConnectionAdmit = undefined;
     modelServices = undefined;
     agentDefaultModelService = undefined;
     if (typeof offAgentDefaultModel === 'function') offAgentDefaultModel();
@@ -486,11 +488,18 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
       });
       // 旧版宿主的 Connection 自带 requestRejection；新版宿主把它拆成
       // connection.authentication 子服务。严格注入代理不允许未声明就读取
-      // 子服务，所以单独注入，缺失时保持 undefined 交给守卫按旧形态判断。
-      offConnectionAuthentication = ctx.inject(['connection.authentication'], (host) => {
+      // 子服务，且 connection.admit 内部要读该子服务，因此在同一作用域声明
+      // 两者并绑定 admit；旧宿主没有子服务时保持 undefined 走旧守卫。
+      offConnectionAuthentication = ctx.inject(['connection', 'connection.authentication'], (host) => {
         const binding = host['connection.authentication'];
+        const connection = host.connection;
+        const admit = typeof connection?.admit === 'function' ? (request) => connection.admit(request) : undefined;
         currentConnectionAuthentication = binding;
-        return () => { if (currentConnectionAuthentication === binding) currentConnectionAuthentication = undefined; };
+        currentConnectionAdmit = admit;
+        return () => {
+          if (currentConnectionAuthentication === binding) currentConnectionAuthentication = undefined;
+          if (currentConnectionAdmit === admit) currentConnectionAdmit = undefined;
+        };
       });
       // Images are model input, not a tool: the enterprise route needs the
       // durable attachment service to project every stored image into a request.
@@ -521,7 +530,7 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
             } catch {
               // 新版宿主的严格代理拒绝读取未注入的 requestRejection。
             }
-            return { connection: currentConnection, authentication: currentConnectionAuthentication };
+            return { connection: currentConnection, authentication: currentConnectionAuthentication, admit: currentConnectionAdmit };
           },
         });
         // 当前基线的 Web 路由默认要求认证（未带凭据先被 401 拦下），而登录与回调必须匿名可达；
