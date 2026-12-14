@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-044 |
 | 文档名称 | 发布配置单一 Secret 实施方案 |
-| 版本 | V0.2 |
+| 版本 | V0.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -20,7 +20,7 @@
 
 并入同一任务分支的后续变更由[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)（CORP-DSH-PLAN-045，[ADR-40](../architecture/platform-architecture.md#14-架构决策记录)）记录：研发套件与小原并入扩展登记表，仓库变量 `HELUO_WITH_ENGINEERING` 由文档的扩展列表里的一项 `engineering` 取代；员工包不再写 `install.desktopExtensions`，列出的扩展由员工包作业各构建一次、随包交付，终端的插件资产只有企业底座。§3 第二项裁定、§4「落点」、§5.3、§5.4、§6、§7.2 第 2 步、§8.2 至 §8.3 与 §9 里涉及研发套件开关、包内扩展声明与小原键的描述是当时的记录；管理员切换以 PLAN-045 §8.2 为准。
 
-发布配置文档的形状由 §12 记录：2026-12-14 项目负责人确认文档按插件分组（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。§3 第一项裁定里的「每个键在文档里占一项」自此指每个键在它的段里占一个路径。§4「暂存」、§5.1、§5.2、§5.3、§6、§8.2、§8.4、§9 与 §10 里以 `HELUO_` 键名描述文档的句子，是文档还平铺时的记录；现状以 §12 与规范 §4.3 为准。
+发布配置文档的形状由 §12 与 §13 记录：2026-12-14 项目负责人确认文档按插件分组（[#966](https://github.com/hrygo/heluo-forge/issues/966)），同日又指示往上一级分成 `common` 与 `plugin` 两部分。§3 第一项裁定里的「每个键在文档里占一项」自此指每个键在所属部分的段里占一个路径。§4「暂存」、§5.1、§5.2、§5.3、§6、§8.2、§8.4、§9 与 §10 里以 `HELUO_` 键名描述文档的句子，是文档还平铺时的记录；现状以 §13 与规范 §4.3 为准，§12 记录的是分成两部分之前的那一步。
 
 > 编制依据：2026-12-13 在任务分支 `feat/release-config-single-json-secret`（基于 `main` 的 `f5748c8b`）上的实现与核验，核验对象是声明、文档解析、暂存命令、统一构建、桌面暂存、发布工作流与仓库守卫。§3 的三项裁定由项目负责人于 2026-12-13 作出（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](../architecture/platform-architecture.md#14-架构决策记录)）。§8 的环境现状于 2026-12-13 经 GitHub CLI 只读核对，只取名字，不读取值。发布工作流没有带暂存步骤与真实的 Secret 实跑；目标机未验证。
 >
@@ -62,6 +62,7 @@
 | 2026-12-13 | 并入文档的「是否开启 / office·dev」配置指桌面扩展开关 | 项目负责人 | 随员工包交付的桌面扩展是否启用、适用哪个网络 |
 | 2026-12-13 | 一步到位：文档与扩展开关两部分在同一个变更里实施 | 项目负责人 | 本文步骤 1 至 3 |
 | 2026-12-14 | 发布配置文档按插件分组：段名用插件的角色名，不属于插件的取值各占一段；保留显式的扩展列表；文档来源的报错用文档里的路径（[#966](https://github.com/hrygo/heluo-forge/issues/966)，§12） | 项目负责人 | 发布配置文档、读取它的命令与构建入口 |
+| 2026-12-14 | 发布配置文档再提升一个层级：通用的放在 `common` 里，其他配置放在 `plugin` 里（[#966](https://github.com/hrygo/heluo-forge/issues/966)，§13） | 项目负责人 | 发布配置文档、读取它的命令与构建入口 |
 
 裁定之内的实现选择由 Agent 作出，列出供审阅：
 
@@ -78,6 +79,8 @@
 | 段名与路径在声明里给出：命名空间可写 `section`，键可写 `path`，缺省分别是命名空间名与 `field` | 声明本来就是键的唯一来源；多数键的路径就是它填的字段，不用另写 |
 | 暂存写出的文件与 Secret 是同一种形状（2026-12-14，§12） | 全程只有一种格式；构建读回时用同一个解析器 |
 | 文档来源的报错在读取入口把键名换成路径（2026-12-14，§12） | 各读取函数是为环境入口写的，报错点键名。只在一个入口转换，环境与本机文件来源的报错不变 |
+| 部分由声明给出：命名空间写 `under`，取值 `common` 或 `plugin`；文档只有这两部分，`common` 写在前（2026-12-14，§13） | 声明本来就是文档位置的唯一来源；不按包名推断哪个命名空间属于插件 |
+| 段放在另一个部分之下，或按上一版的写法直接放在顶层，都按未知拒绝，并指出它所在的部分（2026-12-14，§13） | 上一版的文档没有保存过，不做兼容；报错指出位置，照着改一次就对 |
 
 ## 4. 目标链路
 
@@ -267,6 +270,8 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 
 ## 12. 文档按插件分组
 
+> 本节记录分成两部分之前的那一步，写于 2026-12-14。同日文档又往上一级分成 `common` 与 `plugin` 两部分，见 §13；本节写出的路径现状一律以 `plugin.` 或 `common.` 为前缀。
+
 2026-12-14 的变更，记录裁定、做法、受影响的路径、验收与证据。规范正文见规范 §2.2、§3.2、§4.1 与 §4.3。
 
 ### 12.1 起因
@@ -357,5 +362,99 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 | 工作流仍未实跑 | 暂存步骤读分组文档、构建读回同形的文件，都只有离线用例 | §7.2 第 6 步的第一次出包就是实测 |
 | 与 `main` 的合并冲突未处理 | 本分支与 `main`（#831 合入后）在 9 个文件上冲突，本次改动落在其中 4 个文件上：`scripts/build-employee-package.mjs`、ARCH-001、小原设计与 PLAN-026 | 更新基线时一并解决，由项目负责人决定由谁做 |
 | 文档的版本号 | `main` 上 ARCH-001 已是 V4.0.0、PLAN-026 已是 V0.13.2，高于本分支的 V3.16.0 与 V0.12.16 | 更新基线时取两边较高的版本号，再按改动递增 |
+
+回退：整步回退。文档还没有保存过，回退不需要迁移。
+
+## 13. 文档分 common 与 plugin 两部分
+
+2026-12-14 的变更，紧接 §12，记录裁定、做法、受影响的路径、验收与证据。规范正文见规范 §1.1、§2.2、§3.2、§4.1 与 §4.3。
+
+### 13.1 起因
+
+§12 把文档按插件分段之后，各段并排放在顶层：属于插件的（`iam`、`xiaoyuan`）与不属于任何插件的（`build`、`desktop`、`networkZones`）在同一层，哪些取值不属于插件要看说明才知道。项目负责人指示再提升一个层级：通用的放在 `common` 里，其他配置放在 `plugin` 里。
+
+### 13.2 裁定
+
+项目负责人于 2026-12-14 指示（[#966](https://github.com/hrygo/heluo-forge/issues/966)）：文档提升一个层级，通用的放在 `common` 里，其他配置放在 `plugin` 里。适用范围同 §12.2。指示没有细说的地方按原话落实，以下两处是 Agent 的理解，已在交付时向项目负责人说明：
+
+1. 「通用的」指不属于任何插件的取值：出包自己的输入 `build`、桌面壳的设置 `desktop`、两个网络判定入口 `networkZones`，与 §12.2 第 1 项一致。
+2. `common` 里保留这三段，不把它们的键直接摊开；`plugin` 里一个插件一段。
+
+### 13.3 做法
+
+文档是一个 JSON 对象，只有 `common` 与 `plugin` 两部分。`common` 在前，里面是 `build`、`desktop` 与 `networkZones` 三段；`plugin` 里是各插件的段。示意如下，取值都是占位：
+
+```json
+{
+  "common": {
+    "build": { "publicLicense": "<仓库外填写>", "desktopExtensions": "engineering, xiaoyuan" },
+    "desktop": { "feedUrl": "https://update.corp.example/feed/", "channel": "stable" },
+    "networkZones": { "dev": "http://devops.corp.example", "office": "http://devopsbg.corp.example" }
+  },
+  "plugin": {
+    "iam": { "authMode": "confidential", "clientId": "svc-ci", "discoveryUrl": "https://iam.corp.example", "clientSecret": "<仓库外填写>" },
+    "xiaoyuan": {
+      "botName": "<仓库外填写>",
+      "dev": { "apiBaseUrl": "https://dev.corp.example", "pulsarToken": "<仓库外填写>" },
+      "oa": { "apiBaseUrl": "https://oa.corp.example", "pulsarToken": "<仓库外填写>" }
+    }
+  }
+}
+```
+
+- 部分由声明给出：命名空间写 `under`，取值 `common` 或 `plugin`，加载时自检。现在 `desktop`、`network` 与 `build` 在 `common`，其余四个命名空间在 `plugin`。
+- 路径多一级：`plugin.iam.clientId`、`common.build.desktopExtensions`。解析把两部分里的段展开成 §12.3 的键记录，读取、校验与拼装不动。
+- `template`、`report` 与步骤摘要按部分再按段排列，`common` 在前；没有取值的部分不写出。`validate` 与 `stage` 按路径报错。
+- 顶层只认这两部分。未知的部分、放在另一个部分之下的段、仍按 §12 的写法直接放在顶层的段，都报 `CONFIG_UNKNOWN_KEY`，并指出该段所在的部分；不是 JSON 对象的部分报 `CONFIG_INVALID`。
+- 同 §12：Secret 尚未保存，CI 不需要迁移。
+
+### 13.4 受影响的路径
+
+| 路径 | 变化 |
+|---|---|
+| `services/forge-desktop/enterprise-config.mjs` | 每个命名空间写 `under`；说明里提到的路径加上部分 |
+| `scripts/lib/release-config.mjs` | 声明自检增加一项；段表带部分，路径带前缀；解析读两部分并拒绝放错的段；渲染先写 `common` |
+| `scripts/env-contract.mjs` | `report` 按部分与段排列；`--json` 的结构化结果增加 `parts`，每个段带 `under`，schema 升为 `heluo-release-config-contract/3` |
+| `scripts/build-employee-package.mjs` | 一条提示改用新路径 |
+| `tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/employee-skills-boundary.test.mjs` | 文档与断言改为两部分；新增放错的段、顶层的段与不是对象的部分的拒绝 |
+| 规范、ADR-40 与 ADR-40、PLAN-026 与 PLAN-045、端到端方案、机制文档、网络区域机制、研发套件与小原的设计、小原 README、插件规范、工程约定、`AGENTS.md` §3、`deploy/README.md`、CHANGELOG 与制包技能 | 路径加前缀，现状描述改为两部分 |
+| 接入技能 `add-forge-plugin` 及其例子 | 在叠放的分支上随本次改动更新 |
+
+### 13.5 验收
+
+- 手写的两部分文档解析成预期的键记录；同一记录渲染回文档时 `common` 在前，没有取值的部分不写出。
+- 放在另一个部分之下的段、直接放在顶层的段、未知的部分、不是对象的部分，都按位置拒绝并指出所在的部分，不回显取值。
+- 骨架、清单与步骤摘要按部分与段排列，路径带前缀，没有 `HELUO_` 键名。
+- 声明里命名空间没有写部分或写了别的部分时，加载失败并点名。
+
+### 13.6 证据
+
+均在仓库根目录执行，Node 版本取自 `.node-version`。
+
+| 命令 | 结果 |
+|---|---|
+| `node --test tests/env-contract.test.mjs` | 23 个用例全部通过 |
+| `node --test tests/build-employee-package.test.mjs` | 47 个用例全部通过 |
+| `node --test tests/employee-skills-boundary.test.mjs tests/check-repo.test.mjs tests/upload-draft-release.test.mjs` | 74 个用例全部通过 |
+| 变异：段放在另一个部分之下也被接受 | 失败 1 个，恢复后通过 |
+| 变异：段直接放在顶层也被接受 | 失败 1 个，恢复后通过 |
+| 变异：部分不是对象也被接受 | 失败 1 个，恢复后通过 |
+| 变异：骨架与暂存文件不分两部分 | 失败 5 个，恢复后通过 |
+| 变异：`plugin` 写在 `common` 之前 | 失败 3 个，恢复后通过 |
+| 变异：自检不要求命名空间写部分 | 失败 1 个，恢复后通过 |
+| `node scripts/check-skills.mjs`、`pnpm -s check:docs`、`pnpm -s check:repo`、`pnpm -s check:changelog`、`git diff --check` | 全部通过 |
+| `pnpm check` | 通过：静态检查全部通过；单元测试 7862 个，7818 通过，0 失败，44 个按环境跳过，约 97 秒。跑完之后只补写了本表的后两行，补写后重跑 `check:docs`、`check:repo` 与 `git diff --check` |
+
+六项变异各改坏 `scripts/lib/release-config.mjs` 的一处，跑契约用例，再原样恢复并核对文件的 SHA-256。
+
+未做的事：同 §12.6。
+
+### 13.7 风险与回退
+
+| 项 | 说明 | 应对 |
+|---|---|---|
+| 路径再长一级 | `plugin.xiaoyuan.dev.apiBaseUrl` 比上一版多 7 个字符 | 面向管理员的输出都是可以照抄的路径；`report` 按部分与段分组，不必手记 |
+| 两处按原话落实 | 部分叫 `plugin` 而不是 `plugins`，`common` 里保留三段，是 §13.2 的两处理解 | 项目负责人另有说法时，改声明里的 `under` 取值与渲染用的常量即可，没有已保存的文档要迁移 |
+| 同 §12.7 | 与 `main` 的合并冲突、文档的版本号 | 同 §12.7；本分支的版本号再各进一位 |
 
 回退：整步回退。文档还没有保存过，回退不需要迁移。

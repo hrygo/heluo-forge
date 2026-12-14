@@ -41,7 +41,7 @@ test('the release configuration document excludes every Nacos field', () => {
   // its section, it is refused by its path. A field nobody declared is refused the same way.
   const workflow = readFileSync(new URL('../.github/workflows/release-bundle.yml', import.meta.url), 'utf8');
   const refuses = (path, value, code) => {
-    const text = JSON.stringify({ iam: { clientId: VALUES.HELUO_IAM_CLIENT_ID }, nacos: { [path.slice('nacos.'.length)]: value } });
+    const text = JSON.stringify({ plugin: { iam: { clientId: VALUES.HELUO_IAM_CLIENT_ID }, nacos: { [path.slice('plugin.nacos.'.length)]: value } } });
     assert.throws(() => releaseConfigFromJsonText(text), (error) => {
       assert.equal(error.code, code);
       assert.ok(error.message.includes(path), 'the refusal names the path');
@@ -52,9 +52,9 @@ test('the release configuration document excludes every Nacos field', () => {
   for (const [key, field] of Object.entries(NACOS_ENV_MAP)) {
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), false, key);
     assert.equal(workflow.includes(key), false, key);
-    refuses(`nacos.${field}`, VALUES[key], 'CONFIG_INVALID');
+    refuses(`plugin.nacos.${field}`, VALUES[key], 'CONFIG_INVALID');
   }
-  refuses('nacos.typo', 'synthetic', 'CONFIG_UNKNOWN_KEY');
+  refuses('plugin.nacos.typo', 'synthetic', 'CONFIG_UNKNOWN_KEY');
   assert.equal(RELEASE_DOCUMENT_KEYS.includes('HELUO_IAM_CLIENT_SECRET'), true);
   // The runner token authenticates the upload; it is not configuration and has no document key.
   assert.equal(RELEASE_DOCUMENT_KEYS.includes(RELEASE_TOKEN_SECRET), false);

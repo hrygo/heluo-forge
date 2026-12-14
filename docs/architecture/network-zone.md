@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-008 |
 | 文档名称 | 安装期网络区域判定与消费机制 |
-| 版本 | V0.6.0 |
+| 版本 | V0.7.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -147,7 +147,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 | 项 | 约定 |
 |---|---|
 | 位置 | 员工包根 `enterprise-config.json` 的 `install.networkZones`；文件列入 `SHA256SUMS` |
-| 写入方 | 统一构建，取值来自发布配置文档的 `networkZones.dev` 与 `networkZones.office` |
+| 写入方 | 统一构建，取值来自发布配置文档的 `common.networkZones.dev` 与 `common.networkZones.office` |
 | 读取方 | 员工安装器 |
 | 结构 | `networkZones` 下 `dev` 与 `office` 各一个字符串，是该区域的 DOP 入口 |
 | 入口格式 | http(s) origin：绝对的 http 或 https 地址，不带账号、路径、查询串与片段；两个入口互不相同 |
@@ -168,24 +168,26 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 ### 5.2 适用区域声明
 
-适用区域不在判定规则里，与是否启用一起由发布配置文档给出。文档是 `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG`，它的形状与管理见[规范 §4.3](../engineering/env-and-private-config-conventions.md)。两个入口在文档的 `networkZones` 段，随包的扩展与各自的适用区域在 `build` 段。
+适用区域不在判定规则里，与是否启用一起由发布配置文档给出。文档是 `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG`，它的形状与管理见[规范 §4.3](../engineering/env-and-private-config-conventions.md)。文档分 `common` 与 `plugin` 两部分，两个入口与随包的扩展都在 `common` 部分：入口在 `networkZones` 段，随包的扩展与各自的适用区域在 `build` 段。
 
 | 文档里的路径 | 取值 | 含义 |
 |---|---|---|
-| `build.desktopExtensions` | 逗号分隔的角色列表，取值只能取自声明里的登记表（`build.extensions`），每个角色至多一次 | 列出的扩展随员工包交付，次序就是包里的次序；不写时员工包只带企业底座 |
-| `build.extensionZones.<角色>` | `dev`、`office`，或两者以逗号分隔，各至多一次 | 该扩展只适用的网络，不写或留空即双网通用。只对列表里有的角色有效：列表里没有这个角色时写了即构建失败 |
+| `common.build.desktopExtensions` | 逗号分隔的角色列表，取值只能取自声明里的登记表（`build.extensions`），每个角色至多一次 | 列出的扩展随员工包交付，次序就是包里的次序；不写时员工包只带企业底座 |
+| `common.build.extensionZones.<角色>` | `dev`、`office`，或两者以逗号分隔，各至多一次 | 该扩展只适用的网络，不写或留空即双网通用。只对列表里有的角色有效：列表里没有这个角色时写了即构建失败 |
 
 角色与实现它的包在登记表里，不是取值。除企业底座外，随员工包交付的插件都是桌面扩展，现在登记了研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager`（`@heluo/forge-plugin-skills-manager`）与专家 `experts`（`@heluo/forge-plugin-experts`）。研发套件与小原在两个网络都运行，没有区域键：小原两个网络的连接都在包里，按区域选用，不走安装期裁剪。
 
-发布配置文档 `build` 段里的一项。`office-tools` 与 `dev-tools` 是为说明适用区域而假设的扩展，这里假定它们已经登记：
+发布配置文档 `common.build` 段里的一项。`office-tools` 与 `dev-tools` 是为说明适用区域而假设的扩展，这里假定它们已经登记：
 
 ```json
 {
-  "build": {
-    "desktopExtensions": "skills-manager, office-tools, dev-tools",
-    "extensionZones": {
-      "office-tools": "office",
-      "dev-tools": "dev"
+  "common": {
+    "build": {
+      "desktopExtensions": "skills-manager, office-tools, dev-tools",
+      "extensionZones": {
+        "office-tools": "office",
+        "dev-tools": "dev"
+      }
     }
   }
 }

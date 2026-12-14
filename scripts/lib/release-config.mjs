@@ -12,11 +12,12 @@
  * uses. All three become the same record of keys and strings, so every rule below judges
  * them alike.
  *
- * The document alone is grouped by plugin (CORP-DSH-ENG-005 §4.3): one section per namespace,
+ * The document alone is grouped (CORP-DSH-ENG-005 §4.3): two parts, `common` for what belongs
+ * to no plugin and `plugin` for the plugins' own values, a section per namespace under its part,
  * and under it each key at the path its declaration names, the field it fills as a rule. The
  * parser lays the sections out into the record of keys; `releaseDocumentOf` lays the record
- * back into sections, which is what the skeleton and the staged file are written as. A refusal
- * of a document names the path; a refusal of the environment still names the key.
+ * back into parts and sections, which is what the skeleton and the staged file are written as.
+ * A refusal of a document names the path; a refusal of the environment still names the key.
  *
  * `HELUO_IAM_CLIENT_SECRET` never enters the patch layer: it travels beside the plugin
  * tarball for first-run provisioning. The desktop keys and the network zone keys never
@@ -51,6 +52,8 @@ const KEY_NAME = /^HELUO_(?!FORGE_)[A-Z0-9_]+$/u;
 const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
 /** A section of the document: lower case, a dash between words, the way a role is named. */
 const SECTION_NAME = /^[a-z][A-Za-z0-9]*(?:-[a-z0-9]+)*$/u;
+/** The two parts of the document, in the order it is written: what belongs to no plugin, then the plugins. */
+export const RELEASE_DOCUMENT_PARTS = Object.freeze(['common', 'plugin']);
 /** One step of a key's path in a section: a field's name, or a role's. */
 const PATH_STEP = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
 
@@ -123,7 +126,9 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
       problems.push(`namespace ${namespace} must be an object with an owner and its keys`);
       continue;
     }
-    // The document has one section per namespace, named after it unless the namespace says otherwise.
+    // The document has two parts, common and plugin, and one section per namespace under the part the
+    // namespace names, called after the namespace unless it says otherwise.
+    if (!RELEASE_DOCUMENT_PARTS.includes(group.under)) problems.push(`namespace ${namespace}: say whether its section sits under common or plugin`);
     const section = group.section ?? namespace;
     if (typeof section !== 'string' || !SECTION_NAME.test(section)) problems.push(`namespace ${namespace}: the section name is lower case, with a dash between words`);
     if (sections.has(section)) problems.push(`namespace ${namespace}: the section ${section} is already the section of ${sections.get(section)}`);
@@ -340,13 +345,14 @@ export function releaseEntryOf(key) {
 }
 
 /**
- * The document's sections, in declaration order: the name each namespace has in the document and
- * the keys under it, each with the path it is written at. A key the document cannot carry is
- * listed too, so that a document which names it is refused with the declaration's own reason
- * and not as unknown. A key without a path has no section.
+ * The document's sections, in declaration order: the part of the document each sits under, the
+ * name the namespace has there, and the keys under it, each with the path it is written at. A key
+ * the document cannot carry is listed too, so that a document which names it is refused with the
+ * declaration's own reason and not as unknown. A key without a path has no section.
  */
 export const RELEASE_DOCUMENT_SECTIONS = Object.freeze(NAMESPACE_ORDER.map((namespace) => {
   const group = ENTERPRISE_CONFIG[namespace];
+  const under = group.under;
   const name = group.section ?? namespace;
   const leaves = Object.entries(group.keys ?? {})
     .map(([key, entry]) => ({ key, entry }))
@@ -356,20 +362,21 @@ export const RELEASE_DOCUMENT_SECTIONS = Object.freeze(NAMESPACE_ORDER.map((name
     .map(({ key, steps }) => {
       const reason = Object.hasOwn(LEGACY_RELEASE_KEYS, key) ? 'the employee build does not read it' : releaseEntryOf(key).reason;
       return Object.freeze({
-        key, steps: Object.freeze(steps), path: `${name}.${steps.join('.')}`,
+        key, steps: Object.freeze(steps), path: `${under}.${name}.${steps.join('.')}`,
         ci: reason === undefined, ...(reason === undefined ? {} : { reason }),
       });
     });
-  return Object.freeze({ name, namespace, owner: group.owner ?? null, leaves: Object.freeze(leaves) });
+  return Object.freeze({ under, name, namespace, owner: group.owner ?? null, leaves: Object.freeze(leaves) });
 }));
 
 const DOCUMENT_LEAVES = new Map(RELEASE_DOCUMENT_SECTIONS.flatMap((section) => section.leaves.map((leaf) => [leaf.key, leaf])));
-const SECTION_TREES = new Map(RELEASE_DOCUMENT_SECTIONS.map((section) => [section.name, treeOf(section)]));
+const SECTION_TREES = new Map(RELEASE_DOCUMENT_PARTS.map((part) => [part,
+  new Map(RELEASE_DOCUMENT_SECTIONS.filter((section) => section.under === part).map((section) => [section.name, treeOf(section)]))]));
 
-/** Where a key sits in the document, as a refusal names it: `xiaoyuan.dev.pulsarToken`. */
+/** Where a key sits in the document, as a refusal names it: `plugin.xiaoyuan.dev.pulsarToken`. */
 export const releaseDocumentPathOf = (key) => DOCUMENT_LEAVES.get(key)?.path;
 
-/** A section's leaves as a tree of groups, one level per step of a path. */
+/** A section's leaves as a tree of groups, one level per step of a path after the section. */
 function treeOf(section) {
   const root = { leaves: new Map(), groups: new Map() };
   for (const leaf of section.leaves) {
@@ -388,24 +395,25 @@ function treeOf(section) {
 }
 
 /**
- * The document a record of keys is written as: one section per plugin, each key at its path. A
- * key the record does not hold is left out, and so is one the document cannot carry. Sections
- * and leaves follow the declaration, so the same record is always the same text.
+ * The document a record of keys is written as: two parts, common first, with a section per
+ * namespace under its part and each key at its path. A key the record does not hold is left out,
+ * and so is one the document cannot carry; a part with nothing left is left out too. Parts,
+ * sections and leaves follow the declaration, so the same record is always the same text.
  */
 export function releaseDocumentOf(record = {}) {
-  const document = {};
-  for (const { name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
+  const parts = {};
+  for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
     for (const leaf of leaves) {
       if (leaf.ci === false || !Object.hasOwn(record, leaf.key)) continue;
-      let at = document;
-      for (const step of [name, ...leaf.steps.slice(0, -1)]) {
+      let at = (parts[under] ??= {})[name] ??= {};
+      for (const step of leaf.steps.slice(0, -1)) {
         at[step] ??= {};
         at = at[step];
       }
       at[leaf.steps.at(-1)] = record[leaf.key];
     }
   }
-  return document;
+  return Object.fromEntries(RELEASE_DOCUMENT_PARTS.filter((part) => Object.hasOwn(parts, part)).map((part) => [part, parts[part]]));
 }
 
 /** The document as text, the way the skeleton and the staged file are written. */
@@ -449,9 +457,10 @@ const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Er
 /**
  * Parse the release configuration document: the value of `HELUO_RELEASE_CONFIG`.
  *
- * A JSON object with one section per plugin, each key at the path its declaration names and a
- * string for its value. A blank value is left out, as an unset variable was. Another shape, an
- * unknown section or path, a key the document cannot carry or a value that is not a string is
+ * A JSON object with two parts, `common` and `plugin`, a section per namespace under its part,
+ * each key at the path its declaration names and a string for its value. A blank value is left
+ * out, as an unset variable was. Another shape, an unknown part, section or path, a section put
+ * under the wrong part, a key the document cannot carry or a value that is not a string is
  * refused by its path. A malformed document is reported by its position alone: the parser's own
  * message quotes the text around the fault, and that text holds credentials.
  *
@@ -466,20 +475,30 @@ export function releaseConfigFromJsonText(text) {
     throw configInvalid(`the release configuration is not valid JSON${at === null ? '' : ` (line ${at[1]}, column ${at[2]})`}`);
   }
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
-    throw configInvalid('the release configuration must be a JSON object with one section per plugin, each value a string');
+    throw configInvalid('the release configuration must be a JSON object with two parts, common and plugin, each key at its path and a string for its value');
   }
   const found = new Map();
-  for (const [name, body] of Object.entries(document)) {
-    const tree = SECTION_TREES.get(name);
-    if (tree === undefined) {
-      throw configInvalid(`unknown configuration key in the release configuration: ${name} (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');
+  const sectionNamed = (name) => RELEASE_DOCUMENT_SECTIONS.find((section) => section.name === name);
+  for (const [part, body] of Object.entries(document)) {
+    if (!RELEASE_DOCUMENT_PARTS.includes(part)) {
+      const section = sectionNamed(part);
+      throw configInvalid(`unknown configuration key in the release configuration: ${part} is not one of the two parts of the document, common and plugin${section === undefined ? '' : `; the section ${part} sits under ${section.under}`} (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');
     }
-    readGroup(tree, name, body, found);
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) throw configInvalid(`${part} must be a JSON object`);
+    const trees = SECTION_TREES.get(part);
+    for (const [name, group] of Object.entries(body)) {
+      const tree = trees.get(name);
+      if (tree === undefined) {
+        const section = sectionNamed(name);
+        throw configInvalid(`unknown configuration key in the release configuration: ${part}.${name} is not a section of ${part}${section === undefined ? '' : `; it sits under ${section.under}`} (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');
+      }
+      readGroup(tree, `${part}.${name}`, group, found);
+    }
   }
   return Object.fromEntries(RELEASE_DOCUMENT_KEYS.filter((key) => found.has(key)).map((key) => [key, found.get(key)]));
 }
 
-/** Read one group of a section: every property is a key at its path, or a group of keys. */
+/** Read a section or one group of it: every property is a key at its path, or a group of keys. */
 function readGroup(tree, prefix, body, found) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw configInvalid(`${prefix} must be a JSON object`);
   for (const [step, value] of Object.entries(body)) {
@@ -505,7 +524,7 @@ const RELEASE_KEY_IN_TEXT = /\bHELUO_(?!FORGE_)[A-Z0-9_]+\b/gu;
 /**
  * The same refusal with every key named as the document names it. The readers were written for
  * the environment, where a value is `HELUO_XIAOYUAN_DEV_API_BASE_URL`; in a document the same
- * value is `xiaoyuan.dev.apiBaseUrl`, and that is what the administrator wrote.
+ * value is `plugin.xiaoyuan.dev.apiBaseUrl`, and that is what the administrator wrote.
  */
 export function nameReleaseDocumentPaths(message) {
   if (typeof message !== 'string') return message;

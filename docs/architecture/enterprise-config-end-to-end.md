@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.11 |
+| 版本 | V0.12 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -16,13 +16,13 @@
 | 最后更新 | 2026-12-14 |
 | 门禁 | 修改取值入口、发布配置文档、统一配置文件的结构、安装器的预置步骤或底座公布命名空间的方式时对照复核；各环节是否已实现以[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)为准 |
 
-> 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；文档按插件分段、段里按路径写取值，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](platform-architecture.md#14-架构决策记录)）。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
+> 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；文档分 `common` 与 `plugin` 两部分、每个命名空间在所属部分里有一段、段里按路径写取值，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](platform-architecture.md#14-架构决策记录)）。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
 >
 > 关联文档：[企业配置声明与读取机制](enterprise-config.md)（统一配置文件的结构、读取次序与防护范围只见该文）、[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（键名、分类与守卫）、[安装期网络区域判定与消费机制](network-zone.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[IAM 接入详细设计](../design/plugins/forge-iam.md)、[桌面壳详细设计](../design/services/desktop-shell.md)、[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)、[发布配置单一 Secret 实施方案](../plans/2026-12-13-release-config-single-secret.md)、[随包插件统一归桌面扩展实施方案](../plans/2026-12-13-desktop-extensions-single-lane.md)（步骤与验收）。
 
 ## 1. 结论
 
-企业配置从录入到终端只有一条路。管理员在 GitHub 的 `release-bundle` 环境里保存一份按插件分段的 JSON 文档，作为一个 Secret；发布工作流的员工包作业把它暂存成文件，交给构建；构建按类别把取值分写进两个载体，随员工包交付；安装器把非密钥的载体复制到 profile，把密钥写进系统凭据库；运行时各扩展从企业底座对象上读自己那一段，密钥按引用从凭据库取。
+企业配置从录入到终端只有一条路。管理员在 GitHub 的 `release-bundle` 环境里保存一份分 `common` 与 `plugin` 两部分的 JSON 文档，作为一个 Secret；发布工作流的员工包作业把它暂存成文件，交给构建；构建按类别把取值分写进两个载体，随员工包交付；安装器把非密钥的载体复制到 profile，把密钥写进系统凭据库；运行时各扩展从企业底座对象上读自己那一段，密钥按引用从凭据库取。
 
 - 仓库里只有一个声明文件，登记每个键的名字与它在文档里的位置，不含取值。管理员录入时对照的清单与文档的骨架由它输出。
 - 环境里只有一个配置 Secret。新增一个键不改工作流，管理员在文档里该插件那一段加一行。
@@ -34,7 +34,7 @@
 
 - 范围
   - 从管理员录入到终端读取的完整链路：配置、CI、制包、安装、运行。
-  - 现有 59 个发布配置键各自的去向，以及命名空间与文档里各段的划分规则。
+  - 现有 59 个发布配置键各自的去向，以及命名空间、文档里两部分与各段的划分规则。
 - 非目标
   - 统一配置文件的字段结构、底座的结构校验与防护范围，见[企业配置声明与读取机制](enterprise-config.md)。
   - 键名、文档形状的规则、数据分类与守卫，见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)。
@@ -55,7 +55,7 @@
 
 ```mermaid
 flowchart LR
-  A["环境管理员"] -->|保存一份按插件分段的 JSON 文档| E["release-bundle 环境<br/>Secret HELUO_RELEASE_CONFIG"]
+  A["环境管理员"] -->|保存一份分 `common` 与 `plugin` 两部分的 JSON 文档| E["release-bundle 环境<br/>Secret HELUO_RELEASE_CONFIG"]
   D["声明<br/>只有键与位置"] -->|template 骨架与 report 清单| A
   E -->|暂存步骤映射这一个 Secret| W["发布工作流"]
   W --> B["统一构建"]
@@ -73,8 +73,8 @@ flowchart LR
 
 ### 4.1 步骤
 
-1. 在仓库根目录运行 `node scripts/env-contract.mjs report`。它按插件分段列出每个键在文档里的路径与键名、类别、是否必填、文档是否携带与说明，不含取值。
-2. 运行 `node scripts/env-contract.mjs template > <仓库外的文件>`，得到按插件分段、带全部键的骨架；只要必填的三个键时加 `--required`。
+1. 在仓库根目录运行 `node scripts/env-contract.mjs report`。它按部分与段列出每个键在文档里的路径与键名、类别、是否必填、文档是否携带与说明，不含取值。
+2. 运行 `node scripts/env-contract.mjs template > <仓库外的文件>`，得到分两部分、带全部键的骨架；只要必填的三个键时加 `--required`。
 3. 对照清单填写。文件放在仓库之外，权限设为 `0600`。
 4. 运行 `node scripts/env-contract.mjs validate <文件>`。它用构建自己的规则核对文档，只输出键的数量与被拒绝的路径。
 5. 运行 `gh secret set HELUO_RELEASE_CONFIG --env release-bundle < <文件>`。
@@ -82,13 +82,13 @@ flowchart LR
 
 ### 4.2 填写规则
 
-- 文档是一个 JSON 对象，一个插件一段：段名是插件的角色名，构建自己的输入、桌面壳的设置与网络判定用的两个入口各占一段，即 `build`、`desktop` 与 `networkZones`。段里的取值按路径写，小原的两个环境与 IAM 的 `managedModels` 各是一组；每个取值是字符串。全部取值都写在这一个文档里，不按类别分开保存；清单标明每个键的类别，它只决定取值能出现在哪里。
-- 必填的键有三个：`iam.authMode`、`iam.clientId` 与 `build.publicLicense`。缺任何一个，构建失败并点名该路径。
+- 文档是一个 JSON 对象，分 `common` 与 `plugin` 两部分。不属于任何插件的取值在 `common`：构建自己的输入、桌面壳的设置与网络判定用的两个入口各占一段，即 `build`、`desktop` 与 `networkZones`。插件自己的取值在 `plugin`，一个插件一段，段名是插件的角色名。段里的取值按路径写，小原的两个环境与 IAM 的 `managedModels` 各是一组；每个取值是字符串。全部取值都写在这一个文档里，不按类别分开保存；清单标明每个键的类别，它只决定取值能出现在哪里。
+- 必填的键有三个：`plugin.iam.authMode`、`plugin.iam.clientId` 与 `common.build.publicLicense`。缺任何一个，构建失败并点名该路径。
 - 可选的键不写就是未配置，不需要占位取值；留空字符串与不写相同。清单上标“not in document”的键文档不携带，写进去会被拒绝并点名路径。
 - 每个键的含义与填写约束就是清单里它下面那一行，来自声明里的 `description`。
 - Secret 保存后读不回。在仓库之外保留文档的一份副本；改一个键时在副本上改，重新 `validate` 后再保存。录入前先确认取值的来源仍在。
-- 小原是桌面扩展的一个角色，它的 9 个键都是可选的。`build.desktopExtensions` 没有列出 `xiaoyuan` 时，这 9 个键一个也不能写，写了即被拒绝并点名；列出时 9 个键必须齐全，两个令牌在内，否则出包以 `CONFIG_INVALID` 停止并点名缺失的键。密钥只随员工包交付，没有在终端上补写的命令。
-- 桌面扩展：除企业底座外，随员工包交付的插件都是桌面扩展。`build.desktopExtensions` 写随包的扩展，逗号分隔，可填的角色见清单末尾的登记表：研发套件、小原、技能管理器与专家；不写时员工包只带企业底座。只在一个网络运行的扩展，再写它的区域 `build.extensionZones.<角色>`，取值是 `dev`、`office` 或 `dev, office`；区域只对列表里有的角色有意义。
+- 小原是桌面扩展的一个角色，它的 9 个键都是可选的。`common.build.desktopExtensions` 没有列出 `xiaoyuan` 时，这 9 个键一个也不能写，写了即被拒绝并点名；列出时 9 个键必须齐全，两个令牌在内，否则出包以 `CONFIG_INVALID` 停止并点名缺失的键。密钥只随员工包交付，没有在终端上补写的命令。
+- 桌面扩展：除企业底座外，随员工包交付的插件都是桌面扩展。`common.build.desktopExtensions` 写随包的扩展，逗号分隔，可填的角色见清单末尾的登记表：研发套件、小原、技能管理器与专家；不写时员工包只带企业底座。只在一个网络运行的扩展，再写它的区域 `common.build.extensionZones.<角色>`，取值是 `dev`、`office` 或 `dev, office`；区域只对列表里有的角色有意义。
 
 ### 4.3 什么时候生效
 
@@ -109,9 +109,9 @@ flowchart LR
 | `verify-draft` | 终检草稿上的每一项资产 | 下游 |
 
 - 八个作业都声明 `environment: release-bundle`，只有进入该环境的作业能读到环境的 Secret；工作流只在员工包作业映射它。
-- 员工包作业先暂存再构建。暂存步骤在 `env:` 下映射这一个 Secret，运行 `node scripts/env-contract.mjs stage --output "$RUNNER_TEMP/release-config.json"`：解析文档，用构建自己的规则校验，为每个取值登记遮盖，写出 `0600` 的文件，并把各段里写出的路径写进步骤摘要。构建步骤只带 `--config-json` 读这个文件，不读环境，也不读自带的文件。`check:repo` 核对这两步的形态。
+- 员工包作业先暂存再构建。暂存步骤在 `env:` 下映射这一个 Secret，运行 `node scripts/env-contract.mjs stage --output "$RUNNER_TEMP/release-config.json"`：解析文档，用构建自己的规则校验，为每个取值登记遮盖，写出 `0600` 的文件，并把各部分与段里写出的路径写进步骤摘要。构建步骤只带 `--config-json` 读这个文件，不读环境，也不读自带的文件。`check:repo` 核对这两步的形态。
 - 只有员工包作业读取配置取值。桌面作业读草稿里的员工包：员工包作业已经把列出的每个扩展各构建一次，哪些随包、各自适用哪个网络写在员工包清单的行里。桌面作业照包原样暂存，不构建。Windows 作业是否取 Pulsar SDK，由同次运行里员工包暂存步骤的输出决定。
-- 文档里出现声明不知道的段或路径，或声明里有、文档不携带的键，暂存步骤以 `CONFIG_UNKNOWN_KEY` 或 `CONFIG_INVALID` 停止并点名路径。
+- 文档里出现声明不知道的部分、段或路径，段放错了部分，或声明里有、文档不携带的键，暂存步骤以 `CONFIG_UNKNOWN_KEY` 或 `CONFIG_INVALID` 停止并点名路径。
 - 构建不在 CI 上核验 Discovery，因为 runner 访问不到企业 IAM；回执记为未核验，首次企业登录时验证。
 
 ## 6. 制包怎么处理
@@ -236,61 +236,61 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 
 | 文档里的路径 | 统一配置文件里的位置 | 必填 | 说明 |
 |---|---|---|---|
-| `iam.authMode` | `config.iam.authMode` | 必填 | 认证模式：confidential（企业目标部署必填）或 public（仅兼容无认证换票与刷新的部署） |
-| `iam.clientAuthMethod` | `config.iam.clientAuthMethod` | 可选 | 客户端认证方法，confidential 必填，须与 IAM 登记的 token_endpoint_auth_method 一致 |
-| `iam.clientSecretRef` | `config.iam.clientSecretRef` | 可选 | 客户端密钥的凭据引用名，confidential 必填；它不是密钥 |
-| `iam.clientId` | `config.iam.clientId` | 必填 | 在 IAM 管理台登记的应用 client_id |
-| `iam.discoveryUrl` | `config.iam.discoveryUrl` | 可选 | OIDC Discovery 文档地址（推荐）；设置后不得再设置 `iam.issuer` |
-| `iam.issuer` | `config.iam.issuer` | 可选 | 受信任的 issuer；仅在显式端点模式下填写 |
-| `iam.authorizationEndpoint` | `config.iam.authorizationEndpoint` | 可选 | 授权端点；显式端点模式必填 |
-| `iam.tokenEndpoint` | `config.iam.tokenEndpoint` | 可选 | 令牌端点；显式端点模式必填 |
-| `iam.jwksUri` | `config.iam.jwksUri` | 可选 | JWKS 地址；显式端点模式必填 |
-| `iam.scopes` | `config.iam.scopes` | 可选 | 授权范围，必须包含 openid；IAM 6.0.3 下填 openid profile |
-| `iam.revocationEndpoint` | `config.iam.revocationEndpoint` | 可选 | 访问令牌撤销端点 |
-| `iam.endSessionEndpoint` | `config.iam.endSessionEndpoint` | 可选 | RP 全局登出端点 |
-| `iam.userInfoEndpoint` | `config.iam.userInfoEndpoint` | 可选 | UserInfo 端点 |
-| `iam.profileFields` | `config.iam.profileFields` | 可选 | UserInfo 字段映射，如 `workNo=work_no,name=pinyin` |
-| `iam.callbackAddress` | `config.iam.callbackAddress` | 可选 | 回环监听地址，不接受 localhost |
-| `iam.callbackPort` | `config.iam.callbackPort` | 可选 | 回环监听端口，0 为系统动态分配 |
-| `iam.redirectPath` | `config.iam.redirectPath` | 可选 | 回调路径，默认 `/iam/callback` |
-| `iam.postLogoutRedirectUri` | `config.iam.postLogoutRedirectUri` | 可选 | 登出后的回跳地址 |
-| `iam.managedModels.baseURL` | `config.iam.managedModels.baseURL` | 可选 | 企业模型网关的 Base URL，通常以 `/v1` 结尾 |
-| `iam.defaultProvider` | `config.iam.defaultProvider` | 可选 | 默认模型路由的 Provider ID，配置网关时必填 |
-| `iam.defaultModel` | `config.iam.defaultModel` | 可选 | 默认模型 ID |
-| `iam.modelStreamIdleTimeoutMs` | `config.iam.modelStreamIdleTimeoutMs` | 可选 | 企业受管流的空闲超时毫秒数，缺省 630000 |
-| `iam.modelStreamMaxRetries` | `config.iam.modelStreamMaxRetries` | 可选 | 流中断的重试上限，缺省 5 |
-| `iam.gatewayConsoleUrl` | `config.iam.gatewayConsoleUrl` | 可选 | 企业网关控制台地址 |
-| `iam.gatewayResource` | `config.iam.gatewayResource` | 可选 | RFC 8707 resource 参数；IAM 6.0.3 不支持，保持不设 |
+| `plugin.iam.authMode` | `config.iam.authMode` | 必填 | 认证模式：confidential（企业目标部署必填）或 public（仅兼容无认证换票与刷新的部署） |
+| `plugin.iam.clientAuthMethod` | `config.iam.clientAuthMethod` | 可选 | 客户端认证方法，confidential 必填，须与 IAM 登记的 token_endpoint_auth_method 一致 |
+| `plugin.iam.clientSecretRef` | `config.iam.clientSecretRef` | 可选 | 客户端密钥的凭据引用名，confidential 必填；它不是密钥 |
+| `plugin.iam.clientId` | `config.iam.clientId` | 必填 | 在 IAM 管理台登记的应用 client_id |
+| `plugin.iam.discoveryUrl` | `config.iam.discoveryUrl` | 可选 | OIDC Discovery 文档地址（推荐）；设置后不得再设置 `plugin.iam.issuer` |
+| `plugin.iam.issuer` | `config.iam.issuer` | 可选 | 受信任的 issuer；仅在显式端点模式下填写 |
+| `plugin.iam.authorizationEndpoint` | `config.iam.authorizationEndpoint` | 可选 | 授权端点；显式端点模式必填 |
+| `plugin.iam.tokenEndpoint` | `config.iam.tokenEndpoint` | 可选 | 令牌端点；显式端点模式必填 |
+| `plugin.iam.jwksUri` | `config.iam.jwksUri` | 可选 | JWKS 地址；显式端点模式必填 |
+| `plugin.iam.scopes` | `config.iam.scopes` | 可选 | 授权范围，必须包含 openid；IAM 6.0.3 下填 openid profile |
+| `plugin.iam.revocationEndpoint` | `config.iam.revocationEndpoint` | 可选 | 访问令牌撤销端点 |
+| `plugin.iam.endSessionEndpoint` | `config.iam.endSessionEndpoint` | 可选 | RP 全局登出端点 |
+| `plugin.iam.userInfoEndpoint` | `config.iam.userInfoEndpoint` | 可选 | UserInfo 端点 |
+| `plugin.iam.profileFields` | `config.iam.profileFields` | 可选 | UserInfo 字段映射，如 `workNo=work_no,name=pinyin` |
+| `plugin.iam.callbackAddress` | `config.iam.callbackAddress` | 可选 | 回环监听地址，不接受 localhost |
+| `plugin.iam.callbackPort` | `config.iam.callbackPort` | 可选 | 回环监听端口，0 为系统动态分配 |
+| `plugin.iam.redirectPath` | `config.iam.redirectPath` | 可选 | 回调路径，默认 `/iam/callback` |
+| `plugin.iam.postLogoutRedirectUri` | `config.iam.postLogoutRedirectUri` | 可选 | 登出后的回跳地址 |
+| `plugin.iam.managedModels.baseURL` | `config.iam.managedModels.baseURL` | 可选 | 企业模型网关的 Base URL，通常以 `/v1` 结尾 |
+| `plugin.iam.defaultProvider` | `config.iam.defaultProvider` | 可选 | 默认模型路由的 Provider ID，配置网关时必填 |
+| `plugin.iam.defaultModel` | `config.iam.defaultModel` | 可选 | 默认模型 ID |
+| `plugin.iam.modelStreamIdleTimeoutMs` | `config.iam.modelStreamIdleTimeoutMs` | 可选 | 企业受管流的空闲超时毫秒数，缺省 630000 |
+| `plugin.iam.modelStreamMaxRetries` | `config.iam.modelStreamMaxRetries` | 可选 | 流中断的重试上限，缺省 5 |
+| `plugin.iam.gatewayConsoleUrl` | `config.iam.gatewayConsoleUrl` | 可选 | 企业网关控制台地址 |
+| `plugin.iam.gatewayResource` | `config.iam.gatewayResource` | 可选 | RFC 8707 resource 参数；IAM 6.0.3 不支持，保持不设 |
 
 其余键的去向：
 
 | 文档里的路径 | 去向 | 说明 |
 |---|---|---|
-| `iam.allowInsecureHttp` | `config.iam.allowInsecureClientAuthHttp`，另派生 `config.desktop.iam.allowedHttpOrigin` | 前者只在机密模式下为真；后者是桌面壳放行的唯一明文 HTTP 来源，只在允许且存在 HTTP 端点时出现 |
-| `iam.clientSecret` | 凭据库记录 `iam-client-secret/<clientSecretRef>` | 不进统一配置文件；随包以加密文件交付，安装时写入 |
-| `desktop.feedUrl` | `config.desktop.update.feedUrl` | 桌面更新源地址 |
-| `desktop.channel` | `config.desktop.update.channel` | 更新通道，缺省 stable |
-| `desktop.publicKey` | `config.desktop.update.publicKey` | 更新包签名的 Ed25519 公钥 |
-| `desktop.allowInsecureHttp` | `config.desktop.update.allowInsecureHttp` | 是否接受内网明文更新源；与 IAM 的同名开关相互独立 |
-| `desktop.iamDisplayName` | `config.desktop.presentation.iamDisplayName` | 登录页与工具栏上身份平台的名称 |
-| `networkZones.dev` | `install.networkZones.dev` | 开发测试网的 DOP 入口，只供安装器探测 |
-| `networkZones.office` | `install.networkZones.office` | 办公网的 DOP 入口，只供安装器探测 |
-| `build.desktopExtensions` | `employee-manifest.json` 的 `packages[].role` | 随员工包交付的扩展；不写时员工包只带企业底座。见 §9.2 |
-| `build.extensionZones.<角色>` | `employee-manifest.json` 的 `packages[].networkZones` | 该扩展只适用的网络；不写为两个网络通用 |
-| `xiaoyuan.<环境>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`（6 个，环境是 `dev` 或 `oa`） | `config.xiaoyuan.<环境>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace` | 两个环境 DEV、OA 的连接信息；命名空间写出时带 `aim/` 租户前缀。见 §9.2 |
-| `xiaoyuan.botName` | `config.xiaoyuan.botName` | 机器人名称 |
-| `xiaoyuan.<环境>.pulsarToken`（2 个） | 凭据库引用 `xiaoyuan_dev_pulsar_token`、`xiaoyuan_oa_pulsar_token` | 不进统一配置文件；随包以加密文件交付，安装时写入。列表列出小原时必须给出 |
+| `plugin.iam.allowInsecureHttp` | `config.iam.allowInsecureClientAuthHttp`，另派生 `config.desktop.iam.allowedHttpOrigin` | 前者只在机密模式下为真；后者是桌面壳放行的唯一明文 HTTP 来源，只在允许且存在 HTTP 端点时出现 |
+| `plugin.iam.clientSecret` | 凭据库记录 `iam-client-secret/<clientSecretRef>` | 不进统一配置文件；随包以加密文件交付，安装时写入 |
+| `common.desktop.feedUrl` | `config.desktop.update.feedUrl` | 桌面更新源地址 |
+| `common.desktop.channel` | `config.desktop.update.channel` | 更新通道，缺省 stable |
+| `common.desktop.publicKey` | `config.desktop.update.publicKey` | 更新包签名的 Ed25519 公钥 |
+| `common.desktop.allowInsecureHttp` | `config.desktop.update.allowInsecureHttp` | 是否接受内网明文更新源；与 IAM 的同名开关相互独立 |
+| `common.desktop.iamDisplayName` | `config.desktop.presentation.iamDisplayName` | 登录页与工具栏上身份平台的名称 |
+| `common.networkZones.dev` | `install.networkZones.dev` | 开发测试网的 DOP 入口，只供安装器探测 |
+| `common.networkZones.office` | `install.networkZones.office` | 办公网的 DOP 入口，只供安装器探测 |
+| `common.build.desktopExtensions` | `employee-manifest.json` 的 `packages[].role` | 随员工包交付的扩展；不写时员工包只带企业底座。见 §9.2 |
+| `common.build.extensionZones.<角色>` | `employee-manifest.json` 的 `packages[].networkZones` | 该扩展只适用的网络；不写为两个网络通用 |
+| `plugin.xiaoyuan.<环境>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace`（6 个，环境是 `dev` 或 `oa`） | `config.xiaoyuan.<环境>.apiBaseUrl`、`.brokerUrl`、`.pulsarNamespace` | 两个环境 DEV、OA 的连接信息；命名空间写出时带 `aim/` 租户前缀。见 §9.2 |
+| `plugin.xiaoyuan.botName` | `config.xiaoyuan.botName` | 机器人名称 |
+| `plugin.xiaoyuan.<环境>.pulsarToken`（2 个） | 凭据库引用 `xiaoyuan_dev_pulsar_token`、`xiaoyuan_oa_pulsar_token` | 不进统一配置文件；随包以加密文件交付，安装时写入。列表列出小原时必须给出 |
 | `gitee.*`（5 个） | 不进员工包 | 研发套件保持配置中性；Gitee 主机等在目标 profile 上配置。文档不携带 |
 | `nacos.*`（5 个） | 不进员工包 | 技能管理器独立包的输入，交付方式不变。文档不携带 |
-| `build.publicLicense`、`build.companionNpmRegistry` | 构建自己的输入 | 由构建从文档读取，不进任何文件，不进终端 |
+| `common.build.publicLicense`、`common.build.companionNpmRegistry` | 构建自己的输入 | 由构建从文档读取，不进任何文件，不进终端 |
 
 ### 9.2 需要单独说明的键
 
 - **IAM 客户端密钥**：取值只在环境里的那一份文档中。出包后它是密钥清单里的一条，带 issuer、client ID 与认证方法等绑定信息，对应 `secrets/` 下一个加密文件。安装器解密后用 `client-secret set` 写入凭据库的保留记录域，再删除文件。运行时 IAM 经 `iam-client-secret-source` 端口读取，配置里只有引用名。密钥轮换后，已有会话按失效处理，员工重新登录。
-- **内网 HTTP 开关**：`iam.allowInsecureHttp` 与 `desktop.allowInsecureHttp` 是两个独立的开关，分别确认。前者在机密模式下同时允许客户端密钥走明文 HTTP，所以它只用于受控内网。
-- **小原**：每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<环境>`，另有机器人名称 `botName`。用哪个环境不由配置决定：两个环境都随包交付，插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。两个 Pulsar 令牌经密钥清单交付，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token`。小原是桌面扩展的一个角色：`build.desktopExtensions` 没有列出它时员工包不带小原插件，它的 9 个键也一个都不能写；列出时 9 个键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
+- **内网 HTTP 开关**：`plugin.iam.allowInsecureHttp` 与 `common.desktop.allowInsecureHttp` 是两个独立的开关，分别确认。前者在机密模式下同时允许客户端密钥走明文 HTTP，所以它只用于受控内网。
+- **小原**：每个环境三个连接字段（`apiBaseUrl`、`brokerUrl`、`pulsarNamespace`）进 `config.xiaoyuan.<环境>`，另有机器人名称 `botName`。用哪个环境不由配置决定：两个环境都随包交付，插件按底座公布的 `network.zone` 选用一个，没有键也没有字段表示默认环境。两个 Pulsar 令牌经密钥清单交付，引用名是 `xiaoyuan_dev_pulsar_token` 与 `xiaoyuan_oa_pulsar_token`。小原是桌面扩展的一个角色：`common.build.desktopExtensions` 没有列出它时员工包不带小原插件，它的 9 个键也一个都不能写；列出时 9 个键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名。密钥只随员工包交付，没有在终端上补写的命令。插件在每次连接时按引用读取所在区域环境的令牌。
 - **网络区域**：两个入口只给安装器。底座公布的 `network` 来自安装器写下的探测记录，不是统一配置文件里的取值，机制见[安装期网络区域判定与消费机制](network-zone.md)。
-- **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）与专家（`experts`）。哪些随包由文档的 `build.desktopExtensions` 决定，各自适用哪个网络由 `build.extensionZones.<角色>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行，四个桌面目标照包原样暂存。终端资产只有企业底座，扩展不单独发布。
+- **桌面扩展**：除企业底座外，随员工包交付的插件都是桌面扩展，登记在声明里：研发套件（`engineering`）、小原（`xiaoyuan`）、技能管理器（`skills-manager`）与专家（`experts`）。哪些随包由文档的 `common.build.desktopExtensions` 决定，各自适用哪个网络由 `common.build.extensionZones.<角色>` 决定；员工包作业把每个列出的扩展各构建一次，结论写进员工包清单的行，四个桌面目标照包原样暂存。终端资产只有企业底座，扩展不单独发布。
 
 ## 10. 命名空间怎么划分
 
@@ -303,7 +303,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | 归属是桌面壳的 | 桌面壳不进 profile，底座在运行期不读声明，所以桌面壳读的字段单列一个命名空间 `desktop`，按读取方分子段：`update`、`presentation`、`iam` |
 | 没有归属的 | 归属是安装器或构建的取值单列没有 `owner` 的命名空间：`network` 只供安装器，写进 `install` 段；`build` 是构建自己的输入与随包扩展的清单，不进任何配置文件 |
 | 一个键只属于一个命名空间 | 键名与文档里的路径在全部声明中各不相同 |
-| 文档里的段 | 每个命名空间在文档里是一段，段名由命名空间的 `section` 给出，不给时就是命名空间名；归属是插件的，段名是插件的角色名。段里的路径由键的 `path` 或 `field` 给出，规则见[规范 §4.3](../engineering/env-and-private-config-conventions.md) |
+| 文档的部分与段 | 文档分 `common` 与 `plugin` 两部分，命名空间的 `under` 指明它的段在哪一个之下：不属于任何插件的在 `common`，属于插件的在 `plugin`。每个命名空间一段，段名由命名空间的 `section` 给出，不给时就是命名空间名；归属是插件的，段名是插件的角色名。段里的路径由键的 `path` 或 `field` 给出，规则见[规范 §4.3](../engineering/env-and-private-config-conventions.md) |
 | 保留名 | `contractVersion`、`packageName`、`version`、`profile`、`network` 是底座对象自己的字段，命名空间不得使用 |
 | 密钥不占字段 | 密钥的落点是凭据库里的一个引用，引用名以命名空间为前缀：`<命名空间>_<字段>` |
 
@@ -313,13 +313,15 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 |---|---|---|---|
 | `iam` | `@heluo/forge-core-iam` | 28 | 进 |
 | `desktop` | `@heluo/forge-desktop` | 5 | 进，由桌面壳读 |
-| `network` | 无 | 2 | 进，只供安装器；文档里的段名是 `networkZones` |
+| `network` | 无 | 2 | 进，只供安装器；在文档的 `common` 部分，段名是 `networkZones` |
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 可选：7 个进统一配置文件，2 个令牌进密钥清单 |
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 不进 |
 | `nacos` | `@heluo/forge-plugin-skills-manager` | 5 | 不进 |
 | `build` | 无 | 5 | 不进：构建自身的输入，以及随包扩展的清单与各自适用的网络，后者写进员工包清单的行 |
 
-新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下加键并写明路径与说明，运行 `node scripts/env-contract.mjs report` 核对，再运行 `pnpm check`。工作流不需要改动。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
+表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`gitee`、`nacos` 在 `plugin` 部分，`desktop`、`network`、`build` 在 `common` 部分。
+
+新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下（`under: 'plugin'`）加键并写明路径与说明，运行 `node scripts/env-contract.mjs report` 核对，再运行 `pnpm check`。工作流不需要改动。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
 
 ## 11. 实现状态与未验项
 

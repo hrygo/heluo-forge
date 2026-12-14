@@ -4,8 +4,9 @@
  *
  * Every release configuration key is declared once, in
  * `services/forge-desktop/enterprise-config.mjs`, and has exactly one entry: the
- * `HELUO_RELEASE_CONFIG` Secret of the GitHub `release-bundle` environment, a JSON document with
- * one section per plugin and each key at the path its declaration names. This command shows that
+ * `HELUO_RELEASE_CONFIG` Secret of the GitHub `release-bundle` environment, a JSON document in
+ * two parts, `common` and `plugin`, a section per namespace under its part and each key at the
+ * path its declaration names. This command shows that
  * contract and moves the document. It never prints a value: a declaration holds names, kinds and
  * descriptions only.
  *
@@ -25,6 +26,7 @@ import {
   LEGACY_RELEASE_KEYS,
   RELEASE_CONFIG_SECRET,
   RELEASE_DOCUMENT_KEYS,
+  RELEASE_DOCUMENT_PARTS,
   RELEASE_DOCUMENT_SECTIONS,
   releaseConfigFromJsonText,
   releaseDocumentPathOf,
@@ -33,6 +35,11 @@ import {
 
 const BUILD_TITLE = 'scripts（统一构建自身的输入）';
 const UNOWNED_TITLE = '没有归属的键：只供安装器探测，不属于任何插件';
+/** What each part of the document holds, as the report's heading says. */
+const PART_TITLES = Object.freeze({
+  common: '不属于任何插件的取值：出包自己的输入、桌面壳的设置与网络判定入口',
+  plugin: '插件自己的取值，一个插件一段',
+});
 
 /**
  * A value shorter than this is not registered as a mask: a mask of `true` or `stable` would strike
@@ -48,15 +55,16 @@ const carried = (section) => section.leaves.filter(({ ci }) => ci);
 export function contract() {
   const withPath = ({ key, ...entry }) => ({ key, ...(releaseDocumentPathOf(key) === undefined ? {} : { path: releaseDocumentPathOf(key) }), ...entry });
   return {
-    schema: 'heluo-release-config-contract/2',
+    schema: 'heluo-release-config-contract/3',
     secret: RELEASE_CONFIG_SECRET,
     declared: DECLARED_RELEASE_KEYS.map(({ key, module, sensitivity, kind, required, ci, reason }) => withPath({
       key, module, sensitivity, kind, required, ci, ...(reason === undefined ? {} : { reason }),
     })),
     legacy: Object.entries(LEGACY_RELEASE_KEYS).map(([key, { module, ci, sensitivity }]) => withPath({ key, module, ci, sensitivity })),
     document: [...RELEASE_DOCUMENT_KEYS],
-    sections: RELEASE_DOCUMENT_SECTIONS.map(({ name, namespace, owner, leaves }) => ({
-      name, namespace, owner,
+    parts: [...RELEASE_DOCUMENT_PARTS],
+    sections: RELEASE_DOCUMENT_SECTIONS.map(({ under, name, namespace, owner, leaves }) => ({
+      under, name, namespace, owner,
       leaves: leaves.map(({ key, path, ci, reason }) => ({ key, path, ci, ...(reason === undefined ? {} : { reason }) })),
     })),
     desktopExtensions: DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName, zoneKey }) => ({ role, package: packageName, zoneKey })),
@@ -75,22 +83,29 @@ export function template({ required = false } = {}) {
 function report() {
   const lines = [
     'release configuration contract (names only, never values)',
-    `The only entry is the ${RELEASE_CONFIG_SECRET} Secret of the release-bundle environment: one JSON document, one section per plugin, each key at its path.`,
+    `The only entry is the ${RELEASE_CONFIG_SECRET} Secret of the release-bundle environment: one JSON document in two parts, common for what belongs to no plugin and plugin with a section per plugin, each key at its path.`,
+    'Parts and sections follow the declaration; a key is written at <part>.<section>.<path>.',
     `declared keys: ${DECLARED_RELEASE_KEYS.length}   legacy keys: ${Object.keys(LEGACY_RELEASE_KEYS).length}   keys the document may carry: ${RELEASE_DOCUMENT_KEYS.length}`,
     'Each row is the key at its path in the document, then its sensitivity, kind, whether it is required and where it may come from;',
     'the last line of a row names the HELUO_ key the environment and the KEY=VALUE file of a local drill still use.',
   ];
-  for (const { name, namespace, owner, leaves } of RELEASE_DOCUMENT_SECTIONS) {
-    const title = namespace === 'build' ? BUILD_TITLE : owner ?? UNOWNED_TITLE;
-    lines.push('', `${name} — ${title}`);
-    if (leaves.every(({ key }) => isLegacy(key))) {
-      lines.push('  legacy keys — declared with a legacy marker: the value is not a scalar yet, or it is not delivered through a credential reference');
-    }
-    for (const { key, path, ci, reason } of leaves) {
-      const entry = declaredOrLegacy(key);
-      lines.push(`  ${path.padEnd(36)} ${entry.sensitivity.padEnd(7)} ${String(entry.kind ?? '-').padEnd(8)} ${(entry.required ? 'required' : 'optional').padEnd(8)} ${ci ? 'document' : `not in document: ${reason}`}`);
-      lines.push(`      ${entry.description}`);
-      lines.push(`      key ${key}`);
+  for (const part of RELEASE_DOCUMENT_PARTS) {
+    lines.push('', `${part} — ${PART_TITLES[part]}`);
+    let first = true;
+    for (const { under, name, namespace, owner, leaves } of RELEASE_DOCUMENT_SECTIONS) {
+      if (under !== part) continue;
+      const title = namespace === 'build' ? BUILD_TITLE : owner ?? UNOWNED_TITLE;
+      lines.push(...(first ? [] : ['']), `  ${under}.${name} — ${title}`);
+      first = false;
+      if (leaves.every(({ key }) => isLegacy(key))) {
+        lines.push('    legacy keys — declared with a legacy marker: the value is not a scalar yet, or it is not delivered through a credential reference');
+      }
+      for (const { key, path, ci, reason } of leaves) {
+        const entry = declaredOrLegacy(key);
+        lines.push(`    ${path.padEnd(44)} ${entry.sensitivity.padEnd(7)} ${String(entry.kind ?? '-').padEnd(8)} ${(entry.required ? 'required' : 'optional').padEnd(8)} ${ci ? 'document' : `not in document: ${reason}`}`);
+        lines.push(`        ${entry.description}`);
+        lines.push(`        key ${key}`);
+      }
     }
   }
   const zonePath = (role) => releaseDocumentPathOf(DESKTOP_EXTENSION_CONFIG_KEYS.find((key) => key.endsWith(`_${role.replaceAll('-', '_').toUpperCase()}_ZONES`)));
@@ -133,12 +148,12 @@ function summaryOf(values) {
     `The document gives ${Object.keys(values).length} of the ${RELEASE_DOCUMENT_KEYS.length} keys it may carry. Values are not shown.`,
     '', '| Section | Set | Not set |', '|---|---|---|',
   ];
-  for (const { name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
+  for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
     const keys = carried({ leaves });
     if (keys.length === 0) continue;
     const set = keys.filter(({ key }) => Object.hasOwn(values, key));
     const paths = (list) => (list.length === 0 ? '—' : list.map(({ path }) => path).join(', '));
-    lines.push(`| ${name} | ${paths(set)} | ${paths(keys.filter((leaf) => !set.includes(leaf)))} |`);
+    lines.push(`| ${under}.${name} | ${paths(set)} | ${paths(keys.filter((leaf) => !set.includes(leaf)))} |`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -164,7 +179,7 @@ function stage(output) {
         if (form.length >= MASK_MIN_LENGTH) process.stdout.write(`::add-mask::${form}\n`);
       }
     }
-    // The build reads the document in the shape the Secret has: one section per plugin.
+    // The build reads the document in the shape the Secret has: two parts, a section per namespace.
     writeFileSync(resolve(output), releaseDocumentText(values), { mode: 0o600, flag: 'wx' });
     if (typeof process.env.GITHUB_STEP_SUMMARY === 'string') appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryOf(values));
     console.log(`staged ${Object.keys(values).length} of ${RELEASE_DOCUMENT_KEYS.length} release configuration keys`);

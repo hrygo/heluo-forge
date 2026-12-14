@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-045 |
 | 文档名称 | 桌面扩展统一通道实施方案 |
-| 版本 | V0.2 |
+| 版本 | V0.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -18,7 +18,7 @@
 
 规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范）、[企业配置声明与读取机制](../architecture/enterprise-config.md)（下称机制文档）与[企业配置端到端方案](../architecture/enterprise-config-end-to-end.md)，本文记录裁定、做法、步骤、切换与验收。取值入口与暂存步骤见[发布配置单一 Secret 实施方案](2026-12-13-release-config-single-secret.md)（CORP-DSH-PLAN-044，下称 PLAN-044），本文沿用，不重复。
 
-> 口径变化（2026-12-14）：发布配置文档改为按插件分段，由项目负责人确认（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。本文各节写出的键名（`HELUO_DESKTOP_EXTENSIONS`、`HELUO_DESKTOP_EXTENSION_<角色>_ZONES`、`HELUO_PUBLIC_LICENSE`、`HELUO_COMPANION_NPM_REGISTRY`）是环境变量与本机 `KEY=VALUE` 文件里的名字；在发布配置文档里，它们是 `build` 段的 `desktopExtensions`、`extensionZones.<角色>`、`publicLicense` 与 `companionNpmRegistry`，报错与步骤摘要也按这些路径点名。§8.2 已按文档里的写法更新，其余各节保留 2026-12-13 的记录；做法与验收见 [PLAN-044 §12](2026-12-13-release-config-single-secret.md#12-文档按插件分组)。
+> 口径变化（2026-12-14）：发布配置文档改为分 `common` 与 `plugin` 两部分、每个命名空间一段，由项目负责人确认（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。本文各节写出的键名（`HELUO_DESKTOP_EXTENSIONS`、`HELUO_DESKTOP_EXTENSION_<角色>_ZONES`、`HELUO_PUBLIC_LICENSE`、`HELUO_COMPANION_NPM_REGISTRY`）是环境变量与本机 `KEY=VALUE` 文件里的名字；在发布配置文档里，它们是 `common.build` 段的 `desktopExtensions`、`extensionZones.<角色>`、`publicLicense` 与 `companionNpmRegistry`，报错与步骤摘要也按这些路径点名。§8.2 已按文档里的写法更新，其余各节保留 2026-12-13 的记录；做法与验收见 [PLAN-044 §12](2026-12-13-release-config-single-secret.md#12-文档按插件分组) 与 [§13](2026-12-13-release-config-single-secret.md#13-文档分-common-与-plugin-两部分)。
 
 > 编制依据：2026-12-13 在任务分支 `feat/release-config-single-json-secret`（基于 `main` 的 `f5748c8b`）上的实现与核验，核验对象是声明、出包、桌面暂存、终端资产导出、草稿上传与终检、站点包、插件 CLI 与员工安装器。§3 的四项裁定由项目负责人于 2026-12-13 作出（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](../architecture/platform-architecture.md#14-架构决策记录)）。发布工作流未实跑，发布配置文档的真实取值未读取；目标机未验证。
 >
@@ -183,12 +183,12 @@ G-C 在同一条任务分支上先行修复（提交 `38b6afb2`）：终端资�
 
 这一步在仓库外的文档副本与 GitHub 上操作，仓库里没有对应的改动。[PLAN-044 §7.2](2026-12-13-release-config-single-secret.md) 的七步照做，其中与扩展有关的取值如下：
 
-| 要随包的扩展 | `build.desktopExtensions` | 另外要写的路径 |
+| 要随包的扩展 | `common.build.desktopExtensions` | 另外要写的路径 |
 |---|---|---|
-| 重现当前的发版结果 | `engineering, skills-manager` | 照原值；研发套件的伴随包源 `build.companionNpmRegistry` 照原值写 |
+| 重现当前的发版结果 | `engineering, skills-manager` | 照原值；研发套件的伴随包源 `common.build.companionNpmRegistry` 照原值写 |
 | 只带企业底座 | 不写 | 都不写 |
 | 在上面的基础上再带小原 | 加上 `xiaoyuan` | 小原的九个键必须齐全，包括两个令牌 |
-| 再带专家智能体，且只在办公网运行 | 加上 `experts` | `build.extensionZones.experts` 写 `office` |
+| 再带专家智能体，且只在办公网运行 | 加上 `experts` | `common.build.extensionZones.experts` 写 `office` |
 
 文档里不写 `HELUO_WITH_ENGINEERING`。[PLAN-044 §8.2](2026-12-13-release-config-single-secret.md) 曾把它列为要照原值写入的键，按那一节准备过文档副本的，删去这一项，把它的现行取值换成列表里的 `engineering`。
 

@@ -9,7 +9,7 @@
 | [`registry/`](<registry/README.md>) | 企业私有 npm 的接入、公网同步、内部包发布与运维边界 | 来源已定；接入待核验 |
 | [`clients/`](<clients/README.md>) | Windows、macOS 与银河麒麟客户端分发、内网下载站配置与独立 App 集成指南 | 已有草稿资产与示例配置；目标终端待验 |
 
-企业员工包与桌面安装包的取值只在 GitHub `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG` 里，它是一份按插件分段的 JSON 文档；段、路径、键名与说明见[企业配置声明](<../services/forge-desktop/enterprise-config.mjs>)与[CI 环境变量与私有配置规范](<../docs/engineering/env-and-private-config-conventions.md>)。本目录不保存这份文档，也不保存取值。
+企业员工包与桌面安装包的取值只在 GitHub `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG` 里，它是一份分 `common` 与 `plugin` 两部分的 JSON 文档；部分、段、路径、键名与说明见[企业配置声明](<../services/forge-desktop/enterprise-config.mjs>)与[CI 环境变量与私有配置规范](<../docs/engineering/env-and-private-config-conventions.md>)。本目录不保存这份文档，也不保存取值。
 
 ## Delegra 专家运行时镜像
 

@@ -66,9 +66,9 @@ xiaoyuan_oa_pulsar_token=replace-with-office-token
 
 ### 企业打包
 
-小原的 9 个键写进发布配置文档，也就是 GitHub `release-bundle` 环境 Secret `HELUO_RELEASE_CONFIG` 的取值。它们在文档的 `xiaoyuan` 段，路径与说明以 `node scripts/env-contract.mjs report` 的清单为准：每个环境的 `dev.apiBaseUrl`、`dev.brokerUrl`、`dev.pulsarNamespace`、`dev.pulsarToken` 与 `oa` 的对应四个，另加 `botName`。员工包作业把它们随统一配置文件与密钥清单一并写入员工包：7 个非密钥取值进统一配置文件的 `xiaoyuan` 段，两个令牌进密钥清单，各占一个加密文件。
+小原的 9 个键写进发布配置文档，也就是 GitHub `release-bundle` 环境 Secret `HELUO_RELEASE_CONFIG` 的取值。它们在文档 `plugin` 部分的 `xiaoyuan` 段，路径与说明以 `node scripts/env-contract.mjs report` 的清单为准：`plugin.xiaoyuan.dev.apiBaseUrl`、`plugin.xiaoyuan.dev.brokerUrl`、`plugin.xiaoyuan.dev.pulsarNamespace`、`plugin.xiaoyuan.dev.pulsarToken` 与 `oa` 的对应四个，另加 `plugin.xiaoyuan.botName`。员工包作业把它们随统一配置文件与密钥清单一并写入员工包：7 个非密钥取值进统一配置文件的 `xiaoyuan` 段，两个令牌进密钥清单，各占一个加密文件。
 
-小原是桌面扩展的一个角色。发布配置文档 `build` 段的 `desktopExtensions` 列出 `xiaoyuan` 时员工包带小原插件，这时 9 个键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名缺失的键；没有列出时这 9 个键一个也不能写。两个令牌只随员工包交付，由安装器写入凭据库，没有供管理员预置的命令。两个令牌不进统一配置文件，`secrets/` 之外的包内文件都不含它的取值。键的说明与录入步骤见[企业配置规范](../../docs/engineering/env-and-private-config-conventions.md)。
+小原是桌面扩展的一个角色。发布配置文档 `common.build` 段的 `desktopExtensions` 列出 `xiaoyuan` 时员工包带小原插件，这时 9 个键必须齐全，否则出包以 `CONFIG_INVALID` 停止并点名缺失的键；没有列出时这 9 个键一个也不能写。两个令牌只随员工包交付，由安装器写入凭据库，没有供管理员预置的命令。两个令牌不进统一配置文件，`secrets/` 之外的包内文件都不含它的取值。键的说明与录入步骤见[企业配置规范](../../docs/engineering/env-and-private-config-conventions.md)。
 
 Windows 桌面作业不读取任何配置取值：员工包带小原插件时，它按同次运行的员工包暂存结果取 Pulsar SDK 并暂存载荷，否则只暂存。macOS 与 Linux 的桌面载荷不带小原插件，暂存时把插件、它的两个令牌和连接信息从员工包副本里拿掉。带小原令牌的员工包与 Windows 制品只随草稿 Release 交付，按敏感制品管理。 [发布工作流](../../.github/workflows/release-bundle.yml)
 
