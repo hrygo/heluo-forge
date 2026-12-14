@@ -94,7 +94,7 @@ CI      出包：地址写进员工包的配置文件，令牌加密放进密钥
 
 ### 开发者：声明要哪些键
 
-键只在 [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 声明一次，放在插件自己的命名空间下，每个键写 `description`，管理员照它录入。命名空间在发布配置文档的 `plugin` 部分里占一段，键的 `field` 就是它在段里的路径：下面这个键在文档里是 `plugin.notice.apiBaseUrl`。
+键只在 [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 声明一次，放在插件自己的命名空间下，每个键写 `description`，管理员照它录入。命名空间在发布配置文档的 `plugin` 部分里占一段，键的 `field` 就是它在段里的路径：下面这个键在文档里是 `plugin.notice.apiBaseUrl`。这一段就是插件的配置：出包时去掉密钥，原样写进员工包的统一配置文件，文档里写什么名字，插件配置里就叫什么。
 
 ```js
 notice: {
@@ -114,13 +114,13 @@ notice: {
 - `description` 里提到别的键时写它在文档里的路径，如 `common.build.desktopExtensions`。管理员在 `report` 的清单里读到的就是这一行。
 - `required: true` 只表示文档任何时候都必须带这个键，比如 IAM 的认证模式。只在列出插件时才必填的键写 `required: false`，把条件写进 `description`，由出包脚本里那段函数判定（见下一小节）。
 - 密钥声明成 `sensitivity: 'secret'` 并给出 `ref`。它随员工包的密钥清单交付，由安装器写进凭据库，出包脚本按声明通用处理，不用另写代码。仓库里没有供管理员手工预置密钥的命令。
-- 地址或令牌分网络时（两个网络都装、各有各的取值），在命名空间上写 `networks`，把网络名对应到插件配置里环境的前缀，每个网络声明一个键。写 `networks: { dev: 'dev', office: 'office' }` 时，字段 `dev.apiBaseUrl` 与 `office.apiBaseUrl` 在文档里是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`。两个网络的取值都随包交付，插件运行时按 `network.zone` 选。网络名只有 `dev` 与 `office`，同一个字段要在每个网络下都声明，类别相同。小原的声明就是这样：它把办公网的环境叫 `oa`，所以写 `networks: { dev: 'dev', office: 'oa' }`，文档里是 `plugin.xiaoyuan.dev.apiBaseUrl` 与 `plugin.xiaoyuan.office.apiBaseUrl`。
+- 地址或令牌分网络时（两个网络都装、各有各的取值），在插件自己的配置里按网络分组，键的 `field` 写成 `dev.apiBaseUrl`、`office.apiBaseUrl`：文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同，不设映射。网络名用 `dev` 与 `office`，与网络判定入口、扩展的区域同名。两个网络的取值都随包交付，插件运行时按 `network.zone` 选。小原的声明就是这样：`plugin.xiaoyuan.dev.apiBaseUrl` 与 `plugin.xiaoyuan.office.apiBaseUrl`。
 - 「列出这个扩展时某些键必须给出」的判定要自己写，目前只有[小原插件](../../../packages/forge-plugin-xiaoyuan/package.json)（`@heluo/forge-plugin-xiaoyuan`）一份可参照。
 - 改完声明运行 `node scripts/env-contract.mjs report` 核对清单。工作流与守卫不用改。
 
-### 开发者：让出包脚本把键拼成插件的那一段
+### 开发者：让出包脚本把这一段交给插件的校验器
 
-在 [build-employee-package.mjs](../../../scripts/build-employee-package.mjs) 里加一段，把键按 `field` 拼成命名空间对象，用插件自己的校验器核对，再交给 `composeEnterpriseConfig`。照同一文件里的 `xiaoyuanConfigFromEnv` 写，例子里有一份写全的；字段带路径的键要拼成嵌套对象，小原那段有现成写法。报错里照旧写键名：文档来源的构建在读取入口把键名换成文档里的路径，管理员看到的已经是 `plugin.notice.apiBaseUrl`，不用在这段里转换。
+在 [build-employee-package.mjs](../../../scripts/build-employee-package.mjs) 里加一段：用 `releaseSectionOf(inputs, 'notice')` 把这一段原样取出来（取出来的段没有密钥），交给插件自己的校验器核对，再交给 `composeEnterpriseConfig`。不按键拼装。照同一文件里的 `xiaoyuanConfigFromEnv` 写，例子里有一份写全的。报错里照旧写键名：文档来源的构建在读取入口把键名换成文档里的路径，管理员看到的已经是 `plugin.notice.apiBaseUrl`，不用在这段里转换。
 
 ### 管理员：填值并保存
 
