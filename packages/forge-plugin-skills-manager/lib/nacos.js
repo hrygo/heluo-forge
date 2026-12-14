@@ -3,6 +3,14 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "
 import { parseSkillDoc } from "./skill-document.js";
 import { readZip, ZipReadError } from "./zip.js";
 import { createPortablePathSet, isPortableFileSegment } from "./filesystem-paths.js";
+const LIST_CONCURRENCY = 6;
+const ONLINE_TTL_MS = 6e4;
+const ONLINE_CACHE_LIMIT = 200;
+const PREVIEW_LIMIT = 16 << 20;
+const MAX_FILES = 1e3;
+const MAX_FILE_BYTES = 32 << 20;
+const MAX_TOTAL_BYTES = 64 << 20;
+const MAX_DOCUMENT_BYTES = 256 << 10;
 class NacosError extends Error {
   code;
   statusCode;
@@ -51,8 +59,41 @@ function validateNacosSelection(input) {
   if (!validName(input?.skillName) || !validVersion(input?.version)) throw error("query", "\u6280\u80FD\u540D\u79F0\u6216\u7248\u672C\u65E0\u6548", 400);
   return { name: input.skillName, version: input.version };
 }
-function createNacosClient(config, fetcher = (...args) => fetch(...args)) {
+function decodeBase64(content) {
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(content)) throw error("package", "\u6280\u80FD\u5305\u65E0\u6548\u3001\u8DEF\u5F84\u4E0D\u5B89\u5168\u6216\u5927\u5C0F\u8D85\u9650");
+  return Buffer.from(content, "base64");
+}
+async function pooled(items, limit, worker, signal) {
+  const results = new Array(items.length);
+  const stop = new AbortController();
+  const workerSignal = AbortSignal.any([signal, stop.signal]);
+  let next = 0;
+  let failure;
+  const run = async () => {
+    while (failure === void 0) {
+      const index = next++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await worker(items[index], index, workerSignal);
+      } catch (caught) {
+        if (failure === void 0) {
+          failure = { error: caught };
+          stop.abort(caught);
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  if (failure) throw failure.error;
+  return results;
+}
+function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
   let token;
+  const onlineCache = /* @__PURE__ */ new Map();
+  function forgetSession() {
+    token = void 0;
+    onlineCache.clear();
+  }
   function identity(input) {
     const selected = validateNacosSelection(input);
     const cfg = settings();
@@ -83,7 +124,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args)) {
       try {
         return bundledCredentials();
       } catch (caught) {
-        token = void 0;
+        forgetSession();
         throw caught;
       }
     }
@@ -91,7 +132,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args)) {
     const username = explicit ? config?.username : process.env[cfg.usernameEnv];
     const password = explicit ? config?.password : process.env[cfg.passwordEnv];
     if (typeof username !== "string" || typeof password !== "string" || !username.trim() || !password.trim()) {
-      token = void 0;
+      forgetSession();
       throw error("config", "\u4F01\u4E1A\u6280\u80FD\u5E93\u51ED\u636E\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458", 503);
     }
     return { username, password };
@@ -123,7 +164,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args)) {
       reader.releaseLock();
     }
   }
-  async function request(path, params, signal, auth, form, limit = 2 << 20) {
+  async function send(path, params, signal, auth, form, limit, optional) {
     const cfg = settings();
     const url = new URL(cfg.base + path);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -143,13 +184,25 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args)) {
     if (!response.ok) {
       await response.body?.cancel().catch(() => void 0);
       if (response.status === 401 || response.status === 403) {
-        token = void 0;
+        forgetSession();
         throw error("auth", "\u4F01\u4E1A\u6280\u80FD\u5E93\u8BA4\u8BC1\u5931\u8D25\u6216\u53EA\u8BFB\u8D26\u53F7\u6743\u9650\u4E0D\u8DB3", 403);
       }
+      if (response.status === 404 && optional) return void 0;
       if (response.status === 404) throw error("notFound", "\u6280\u80FD\u7248\u672C\u4E0D\u5B58\u5728\uFF0C\u6216\u670D\u52A1\u672A\u63D0\u4F9B Nacos 3.2 \u6280\u80FD\u63A5\u53E3", 404);
       throw error("unavailable", "\u4F01\u4E1A\u6280\u80FD\u5E93\u6682\u65F6\u4E0D\u53EF\u7528");
     }
-    return bounded(response, limit, signal);
+    if (!optional) return bounded(response, limit, signal);
+    try {
+      return await bounded(response, limit, signal);
+    } catch (caught) {
+      if (caught instanceof NacosError && caught.code === "error.nacos.size") return void 0;
+      throw caught;
+    }
+  }
+  async function request(path, params, signal, auth, form, limit = 2 << 20) {
+    const bytes = await send(path, params, signal, auth, form, limit, false);
+    if (bytes === void 0) throw error("notFound", "\u6280\u80FD\u7248\u672C\u4E0D\u5B58\u5728\uFF0C\u6216\u670D\u52A1\u672A\u63D0\u4F9B Nacos 3.2 \u6280\u80FD\u63A5\u53E3", 404);
+    return bytes;
   }
   function json(bytes) {
     try {
@@ -173,7 +226,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args)) {
     signal.throwIfAborted();
     const credentialKey = createHash("sha256").update(JSON.stringify([resolved.username, resolved.password])).digest("hex");
     if (token && token.until > Date.now() && token.credentialKey === credentialKey) return token.value;
-    token = void 0;
+    forgetSession();
     const pending = (async () => {
       const v = json(await request("/v3/auth/user/login", {}, signal, void 0, new URLSearchParams(resolved), 64 << 10));
       if (typeof v.accessToken !== "string" || !v.accessToken || /[\r\n]/.test(v.accessToken) || v.accessToken.length > 16384 || typeof v.tokenTtl !== "number" || !Number.isFinite(v.tokenTtl) || v.tokenTtl <= 0) throw error("auth", "\u4F01\u4E1A\u6280\u80FD\u5E93\u8BA4\u8BC1\u54CD\u5E94\u65E0\u6548", 403);
@@ -194,13 +247,13 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args)) {
       throw caught;
     }
   }
-  async function online(item, name, version, signal, auth) {
+  async function onlineState(item, name, version, signal, auth) {
     const namespace = settings().namespace;
     let meta = item;
     if (!Array.isArray(meta.versions)) {
       const result = json(await request("/v3/admin/ai/skills", { namespaceId: namespace, skillName: name }, signal, auth));
       if (result.code === 401 || result.code === 403) {
-        token = void 0;
+        forgetSession();
         throw error("auth", "\u4F01\u4E1A\u6280\u80FD\u5E93\u53EA\u8BFB\u8D26\u53F7\u6743\u9650\u4E0D\u8DB3", 403);
       }
       if (result.code !== 0 || !object(result.data)) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u8BE6\u60C5\u683C\u5F0F\u4E0D\u517C\u5BB9");
@@ -208,98 +261,187 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args)) {
     }
     validateNamespace(meta, namespace);
     if (meta.name !== name) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u8BE6\u60C5\u540D\u79F0\u4E0D\u5339\u914D");
-    return meta.enable === true && object(meta.labels) && meta.labels.latest === version && Array.isArray(meta.versions) && meta.versions.some((v) => object(v) && v.version === version && v.status === "online");
+    const online = [];
+    if (Array.isArray(meta.versions)) {
+      for (const entry of meta.versions) if (object(entry) && entry.status === "online" && typeof entry.version === "string") online.push(entry.version);
+    }
+    return { ok: meta.enable === true && object(meta.labels) && meta.labels.latest === version && online.includes(version), online };
+  }
+  async function listedOnline(item, name, version, signal, auth, refresh, metrics) {
+    const key = JSON.stringify([settings().base, settings().namespace, name]);
+    const cached = onlineCache.get(key);
+    if (!refresh && cached) {
+      onlineCache.delete(key);
+      if (cached.until > Date.now() && cached.versions.includes(version)) {
+        onlineCache.set(key, cached);
+        metrics.cacheHits += 1;
+        return true;
+      }
+    }
+    metrics.upstreamCalls += 1;
+    const state = await onlineState(item, name, version, signal, auth);
+    if (state.ok) {
+      onlineCache.delete(key);
+      onlineCache.set(key, { until: Date.now() + ONLINE_TTL_MS, versions: state.online });
+      for (const oldest of onlineCache.keys()) {
+        if (onlineCache.size <= ONLINE_CACHE_LIMIT) break;
+        onlineCache.delete(oldest);
+      }
+    }
+    return state.ok;
+  }
+  async function verify(selected, combined) {
+    const cfg = settings();
+    const auth = await access(combined);
+    const metadata = json(await request("/v3/admin/ai/skills/list", { namespaceId: cfg.namespace, skillName: selected.name, search: "accurate", pageNo: "1", pageSize: "20" }, combined, auth));
+    if (metadata.code === 401 || metadata.code === 403) {
+      forgetSession();
+      throw error("auth", "\u4F01\u4E1A\u6280\u80FD\u5E93\u53EA\u8BFB\u8D26\u53F7\u6743\u9650\u4E0D\u8DB3", 403);
+    }
+    if (metadata.code !== 0 || !object(metadata.data) || !Array.isArray(metadata.data.pageItems)) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5217\u8868\u683C\u5F0F\u4E0D\u517C\u5BB9");
+    const item = metadata.data.pageItems.find((entry) => object(entry) && entry.name === selected.name);
+    if (object(item)) validateNamespace(item, cfg.namespace);
+    if (!object(item) || item.enable !== true || !object(item.labels) || item.labels.latest !== selected.version || !(await onlineState(item, selected.name, selected.version, combined, auth)).ok) throw error("notFound", "\u6280\u80FD\u7248\u672C\u5DF2\u53D8\u66F4\u3001\u4E0B\u7EBF\u6216\u672A\u53D1\u5E03\uFF0C\u8BF7\u5237\u65B0\u516C\u5171\u5E93", 404);
+    return { cfg, auth, item };
+  }
+  function catalogue(input, cfg, item, files) {
+    const selected = validateNacosSelection(input);
+    const document = parseSkillDoc(decodeUtf8(files["SKILL.md"], "package"));
+    if (document.map.name !== selected.name || typeof document.map.description !== "string" || !document.map.description.trim() || !document.body.trim()) throw error("package", "\u6280\u80FD\u5305\u540D\u79F0\u4E0E\u8BF7\u6C42\u4E0D\u4E00\u81F4\uFF0C\u6216\u7F3A\u5C11\u6709\u6548\u8BF4\u660E");
+    const names = Object.keys(files).sort();
+    const digest = createHash("sha256");
+    const entries = [];
+    for (const path of names) {
+      digest.update(JSON.stringify([path, createHash("sha256").update(files[path]).digest("hex")]));
+      entries.push({ path, data: Buffer.from(files[path]).toString("base64") });
+    }
+    const detail = {
+      name: selected.name,
+      version: selected.version,
+      namespaceId: cfg.namespace,
+      ...Number.isSafeInteger(item.downloadCount) && Number(item.downloadCount) >= 0 ? { downloadCount: Number(item.downloadCount) } : {},
+      description: document.map.description,
+      body: document.body,
+      files: names,
+      digest: digest.digest("hex")
+    };
+    return { id: identity(input), pack: { name: selected.name, entries }, detail };
+  }
+  async function download(input, selected, cfg, auth, item, combined) {
+    const bytes = await request("/v3/client/ai/skills", { namespaceId: cfg.namespace, name: selected.name, version: selected.version }, combined, auth, void 0, 10 << 20);
+    const seen = createPortablePathSet();
+    let count = 0, total = 0;
+    let files;
+    try {
+      files = await readZip(bytes, { filter(info) {
+        const path = info.name.replace(/\/$/, "");
+        const parts = path.split("/");
+        if (!path || path.length > 512 || parts.length > 64 || parts.some((p) => !isPortableFileSegment(p))) throw 0;
+        if (++count > MAX_FILES || info.originalSize > MAX_FILE_BYTES || (total += info.originalSize) > MAX_TOTAL_BYTES || !seen.add(path)) throw 0;
+        return !info.name.endsWith("/");
+      } });
+    } catch (caught) {
+      if (caught !== 0 && !(caught instanceof ZipReadError)) throw caught;
+      throw error("package", "\u6280\u80FD ZIP \u5305\u65E0\u6548\u3001\u8DEF\u5F84\u4E0D\u5B89\u5168\u6216\u5927\u5C0F\u8D85\u9650");
+    }
+    const names = Object.keys(files);
+    const prefix = names.includes("SKILL.md") ? "" : selected.name + "/";
+    if (!names.length || names.some((p) => !p.startsWith(prefix)) || !files[prefix + "SKILL.md"] || files[prefix + "SKILL.md"].length > MAX_DOCUMENT_BYTES) throw error("package", "\u6280\u80FD\u5305\u5FC5\u987B\u53EA\u5305\u542B\u6240\u9009\u6280\u80FD\u53CA\u5176\u5B8C\u6574\u8D44\u6E90");
+    return catalogue(input, cfg, item, Object.fromEntries(names.map((name) => [name.slice(prefix.length), files[name]])));
+  }
+  async function preview(selected, cfg, auth, combined) {
+    const bytes = await send("/v3/admin/ai/skills/version", { namespaceId: cfg.namespace, skillName: selected.name, version: selected.version }, combined, auth, void 0, PREVIEW_LIMIT, true);
+    if (bytes === void 0) return void 0;
+    const result = json(bytes);
+    if (result.code !== 0 || !object(result.data)) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u8BE6\u60C5\u683C\u5F0F\u4E0D\u517C\u5BB9");
+    const data = result.data;
+    validateNamespace(data, cfg.namespace);
+    if (data.name !== selected.name) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u8BE6\u60C5\u540D\u79F0\u4E0D\u5339\u914D");
+    const invalid = () => error("package", "\u6280\u80FD\u5305\u65E0\u6548\u3001\u8DEF\u5F84\u4E0D\u5B89\u5168\u6216\u5927\u5C0F\u8D85\u9650");
+    if (typeof data.skillMd !== "string" || data.skillMd.length > MAX_DOCUMENT_BYTES || data.resource != null && !object(data.resource)) throw invalid();
+    const files = { "SKILL.md": Buffer.from(data.skillMd, "utf8") };
+    const seen = createPortablePathSet();
+    seen.add("SKILL.md");
+    let total = files["SKILL.md"].byteLength;
+    for (const value of Object.values(data.resource ?? {})) {
+      if (!object(value)) throw invalid();
+      const { name, type, content, metadata } = value;
+      if (typeof name !== "string" || !name || name.length > 512 || type !== void 0 && type !== null && typeof type !== "string" || content !== void 0 && content !== null && typeof content !== "string" || metadata !== void 0 && metadata !== null && !object(metadata)) throw invalid();
+      const path = type ? `${type}/${name}` : name;
+      const parts = path.split("/");
+      if (path.length > 512 || parts.length > 64 || parts.some((p) => !isPortableFileSegment(p)) || !seen.add(path)) throw invalid();
+      const text = content ?? "";
+      const bytes2 = metadata?.encoding === "base64" ? decodeBase64(text) : Buffer.from(text, "utf8");
+      if (bytes2.byteLength > MAX_FILE_BYTES || (total += bytes2.byteLength) > MAX_TOTAL_BYTES || Object.keys(files).length >= MAX_FILES) throw invalid();
+      files[path] = bytes2;
+    }
+    return files;
   }
   async function load(input, signal) {
     const selected = validateNacosSelection(input);
     return run(signal, async (combined) => {
-      const cfg = settings();
-      const auth = await access(combined);
-      const metadata = json(await request("/v3/admin/ai/skills/list", { namespaceId: cfg.namespace, skillName: selected.name, search: "accurate", pageNo: "1", pageSize: "20" }, combined, auth));
-      if (metadata.code === 401 || metadata.code === 403) {
-        token = void 0;
-        throw error("auth", "\u4F01\u4E1A\u6280\u80FD\u5E93\u53EA\u8BFB\u8D26\u53F7\u6743\u9650\u4E0D\u8DB3", 403);
-      }
-      if (metadata.code !== 0 || !object(metadata.data) || !Array.isArray(metadata.data.pageItems)) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5217\u8868\u683C\u5F0F\u4E0D\u517C\u5BB9");
-      const item = metadata.data.pageItems.find((item2) => object(item2) && item2.name === selected.name);
-      if (object(item)) validateNamespace(item, cfg.namespace);
-      if (!object(item) || item.enable !== true || !object(item.labels) || item.labels.latest !== selected.version || !await online(item, selected.name, selected.version, combined, auth)) throw error("notFound", "\u6280\u80FD\u7248\u672C\u5DF2\u53D8\u66F4\u3001\u4E0B\u7EBF\u6216\u672A\u53D1\u5E03\uFF0C\u8BF7\u5237\u65B0\u516C\u5171\u5E93", 404);
-      const bytes = await request("/v3/client/ai/skills", { namespaceId: cfg.namespace, name: selected.name, version: selected.version }, combined, auth, void 0, 10 << 20);
-      const entries = [];
-      const seen = createPortablePathSet();
-      let count = 0, total = 0;
-      let files;
-      try {
-        files = await readZip(bytes, { filter(info) {
-          const path = info.name.replace(/\/$/, "");
-          const parts = path.split("/");
-          if (!path || path.length > 512 || parts.length > 64 || parts.some((p) => !isPortableFileSegment(p))) throw 0;
-          if (++count > 1e3 || info.originalSize > 32 << 20 || (total += info.originalSize) > 64 << 20 || !seen.add(path)) throw 0;
-          return !info.name.endsWith("/");
-        } });
-      } catch (caught) {
-        if (caught !== 0 && !(caught instanceof ZipReadError)) throw caught;
-        throw error("package", "\u6280\u80FD ZIP \u5305\u65E0\u6548\u3001\u8DEF\u5F84\u4E0D\u5B89\u5168\u6216\u5927\u5C0F\u8D85\u9650");
-      }
-      const names = Object.keys(files);
-      const prefix = names.includes("SKILL.md") ? "" : selected.name + "/";
-      if (!names.length || names.some((p) => !p.startsWith(prefix)) || !files[prefix + "SKILL.md"] || files[prefix + "SKILL.md"].length > 256 << 10) throw error("package", "\u6280\u80FD\u5305\u5FC5\u987B\u53EA\u5305\u542B\u6240\u9009\u6280\u80FD\u53CA\u5176\u5B8C\u6574\u8D44\u6E90");
-      const document = parseSkillDoc(decodeUtf8(files[prefix + "SKILL.md"], "package"));
-      if (document.map.name !== selected.name || typeof document.map.description !== "string" || !document.map.description.trim() || !document.body.trim()) throw error("package", "\u6280\u80FD\u5305\u540D\u79F0\u4E0E\u8BF7\u6C42\u4E0D\u4E00\u81F4\uFF0C\u6216\u7F3A\u5C11\u6709\u6548\u8BF4\u660E");
-      const digest = createHash("sha256");
-      for (const name of names.sort()) {
-        const path = name.slice(prefix.length);
-        digest.update(JSON.stringify([path, createHash("sha256").update(files[name]).digest("hex")]));
-        entries.push({ path, data: Buffer.from(files[name]).toString("base64") });
-      }
-      const id = identity(input);
-      const detail = {
-        ...selected,
-        namespaceId: cfg.namespace,
-        ...Number.isSafeInteger(item.downloadCount) && Number(item.downloadCount) >= 0 ? { downloadCount: Number(item.downloadCount) } : {},
-        description: document.map.description,
-        body: document.body,
-        files: entries.map((e) => e.path),
-        digest: digest.digest("hex")
-      };
-      return { id, pack: { name: selected.name, entries }, detail };
+      const { cfg, auth, item } = await verify(selected, combined);
+      return download(input, selected, cfg, auth, item, combined);
     });
   }
   return {
-    async list(query = "", page = 1, signal) {
+    async list(query = "", page = 1, signal, options = {}) {
       if (typeof query !== "string" || query.length > 100 || /[\x00-\x1f]/.test(query) || !Number.isInteger(page) || page < 1 || page > 1e4) throw error("query", "\u641C\u7D22\u6761\u4EF6\u6216\u9875\u7801\u65E0\u6548", 400);
       if (!config) return { configured: false, items: [], total: 0, page, pageSize: 20 };
+      const refresh = options?.refresh === true;
       return run(signal, async (combined) => {
+        const started = Date.now();
         const namespace = settings().namespace;
         const auth = await access(combined);
         const v = json(await request("/v3/admin/ai/skills/list", { namespaceId: namespace, skillName: query, search: "blur", orderBy: "download_count", pageNo: String(page), pageSize: "20" }, combined, auth));
         if (v.code === 401 || v.code === 403) {
-          token = void 0;
+          forgetSession();
           throw error("auth", "\u4F01\u4E1A\u6280\u80FD\u5E93\u53EA\u8BFB\u8D26\u53F7\u6743\u9650\u4E0D\u8DB3", 403);
         }
         const data = v.data;
         if (v.code !== 0 || !object(data) || !Array.isArray(data.pageItems) || data.pageItems.length > 20 || !Number.isSafeInteger(data.totalCount) || Number(data.totalCount) < 0) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5217\u8868\u683C\u5F0F\u4E0D\u517C\u5BB9");
-        const items = [];
+        const candidates = [];
         for (const item of data.pageItems) {
           if (!object(item) || !validName(item.name) || typeof item.description !== "string" || item.description.length > 16384) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u6761\u76EE\u683C\u5F0F\u4E0D\u517C\u5BB9");
           if (item.enable !== true || item.labels == null) continue;
           if (!object(item.labels)) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u6761\u76EE\u683C\u5F0F\u4E0D\u517C\u5BB9");
           if (!validVersion(item.labels.latest)) continue;
           validateNamespace(item, namespace);
-          if (!await online(item, item.name, item.labels.latest, combined, auth)) continue;
-          items.push({
-            name: item.name,
-            description: item.description,
-            version: item.labels.latest,
-            namespaceId: namespace,
-            ...Number.isSafeInteger(item.downloadCount) && Number(item.downloadCount) >= 0 ? { downloadCount: Number(item.downloadCount) } : {}
-          });
+          candidates.push({ item, name: item.name, description: item.description, version: item.labels.latest });
         }
+        const metrics = { cacheHits: 0, upstreamCalls: 0 };
+        const verified = await pooled(candidates, LIST_CONCURRENCY, async ({ item, name, version }, _index, workerSignal) => Array.isArray(item.versions) ? (await onlineState(item, name, version, workerSignal, auth)).ok : await listedOnline(item, name, version, workerSignal, auth, refresh, metrics), combined);
+        const items = verified.flatMap((ok, index) => {
+          if (!ok) return [];
+          const { name, description, version } = candidates[index];
+          return [{
+            name,
+            description,
+            version,
+            namespaceId: namespace,
+            ...Number.isSafeInteger(candidates[index].item.downloadCount) && Number(candidates[index].item.downloadCount) >= 0 ? { downloadCount: Number(candidates[index].item.downloadCount) } : {}
+          }];
+        });
+        void Promise.resolve(log?.("nacos.list.metrics", {
+          page,
+          refresh,
+          itemCount: data.pageItems.length,
+          listed: items.length,
+          cacheHits: metrics.cacheHits,
+          upstreamCalls: metrics.upstreamCalls,
+          durationMs: Date.now() - started
+        })).catch(() => void 0);
         return { configured: true, items, page, total: Number(data.totalCount), pageSize: 20 };
       });
     },
+    /** 看详情不下载安装包，避免推高下载次数；实例未提供版本详情时才回退为下载校验。 */
     async detail(input, signal) {
-      return (await load(input, signal)).detail;
+      const selected = validateNacosSelection(input);
+      return run(signal, async (combined) => {
+        const { cfg, auth, item } = await verify(selected, combined);
+        const files = await preview(selected, cfg, auth, combined);
+        return files ? catalogue(input, cfg, item, files).detail : (await download(input, selected, cfg, auth, item, combined)).detail;
+      });
     },
     identity,
     load

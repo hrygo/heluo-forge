@@ -42,7 +42,9 @@ async function harness(t) {
   process.env.DSH_HOME = join(directory, 'dsh');
   process.env.HOME = process.env.USERPROFILE = join(directory, 'user');
   const local = await import('../lib/core.js');
-  const state = { online: true, archive: goodZip(), versionsInList: false, downloads: [], details: 0, beforeDownload: null, versions: null };
+  const state = { online: true, archive: goodZip(), versionsInList: false, downloads: [], details: 0, beforeDownload: null, versions: null,
+    // 版本详情接口默认缺失（404）：这些用例因此覆盖「实例未提供不计数详情」时的下载回退路径。
+    versionDetail: null, previews: 0 };
   const meta = () => ({ name: selected.skillName, namespaceId: 'public', description: 'synthetic', enable: true,
     labels: { latest: selected.version }, versions: state.versions ?? [{ version: selected.version, status: state.online ? 'online' : 'offline' }, { version: '2.0.0', status: 'online' }] });
   const fetcher = async url => {
@@ -53,6 +55,7 @@ async function harness(t) {
       return Response.json({ code: 0, data: { totalCount: 1, pageItems: [item] } });
     }
     if (u.pathname === '/nacos/v3/admin/ai/skills') { state.details++; return Response.json({ code: 0, data: meta() }); }
+    if (u.pathname.endsWith('/ai/skills/version')) { state.previews++; return state.versionDetail ? Response.json(state.versionDetail) : new Response(null, { status: 404 }); }
     if (u.pathname === '/nacos/v3/client/ai/skills') {
       assert.equal(u.searchParams.get('name'), selected.skillName);
       assert.equal(u.searchParams.get('version'), selected.version);
@@ -77,7 +80,8 @@ async function harness(t) {
     for (const [k, value] of Object.entries(previous)) { if (value === undefined) delete process.env[k]; else process.env[k] = value; }
   });
   const request = async (path, body) => {
-    const response = await routes.get(prefix + path).fetch(new Request('http://localhost' + prefix + path, body === undefined ? {} : {
+    // 路由按不含查询串的路径登记；查询串随请求地址原样传入。
+    const response = await routes.get(prefix + path.split('?')[0]).fetch(new Request('http://localhost' + prefix + path, body === undefined ? {} : {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-skills-manager': '1' }, body: JSON.stringify(body),
     }));
     return { status: response.status, ...await response.json() };
@@ -176,4 +180,29 @@ test('both stored and deflated valid resource archives preserve binary contents'
   }
   assert.equal((await ui.request('/nacos/install', { ...selected, operationId: randomUUID() })).status, 200);
   assert.deepEqual([...await fs.readFile(join(process.env.DSH_HOME, 'skills/example-skill/resource.bin'))], [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
+test('the list route forwards refresh=1 and rejects any other refresh value', async t => {
+  const ui = await harness(t);
+  assert.equal((await ui.request('/nacos/list')).status, 200);
+  assert.equal((await ui.request('/nacos/list')).status, 200);
+  assert.equal(ui.state.details, 1, 'a repeated listing is served from the affirmative cache');
+  assert.equal((await ui.request('/nacos/list?refresh=1')).status, 200);
+  assert.equal(ui.state.details, 2, 'refresh=1 re-verifies the online state');
+  for (const query of ['refresh=0', 'refresh=true', 'refresh=1&refresh=1']) {
+    assert.equal((await ui.request(`/nacos/list?${query}`)).code, 'error.nacos.query');
+  }
+  assert.equal(ui.state.details, 2, 'rejected requests never reach the library');
+});
+
+test('detail previews through the version endpoint without downloading and keeps the installed digest', async t => {
+  const ui = await harness(t);
+  ui.state.versionDetail = { code: 0, data: { namespaceId: 'public', name: selected.skillName, description: 'synthetic', skillMd: skillDocument(selected.skillName),
+    resource: { r: { name: 'resource.bin', content: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]).toString('base64'), metadata: { encoding: 'base64' } } } } };
+  const response = await ui.request('/nacos/detail', selected);
+  assert.equal(response.status, 200, JSON.stringify(response));
+  assert.deepEqual(response.data.files, ['SKILL.md', 'resource.bin']);
+  assert.equal(response.data.digest, (await ui.nacos.load(selected)).detail.digest, 'the confirmed digest matches what the install downloads');
+  assert.deepEqual(ui.state.downloads, ['client'], 'only the install path downloads');
+  assert.equal(ui.state.previews, 1);
 });

@@ -79,21 +79,26 @@ Nacos 专项字段解析、完整性与运行文件匹配判据集中在 `script
 | `POST /v3/auth/user/login` | 表单 username/password；响应 accessToken、tokenTtl；Host 缓存令牌 |
 | `GET /v3/admin/ai/skills/list` | namespaceId、skillName、search、pageNo、pageSize；浏览列表固定 orderBy=download_count；响应 code=0、data.pageItems、totalCount |
 | `GET /v3/admin/ai/skills` | namespaceId、skillName；读取技能元数据及 versions[].version/status |
-| `GET /v3/client/ai/skills` | namespaceId、name、显式 version；仅返回 online 版本的完整 ZIP |
+| `GET /v3/admin/ai/skills/version` | namespaceId、skillName、显式 version；返回该版本的 skillMd 与 resource（文件名、目录、内容及 base64 编码标记），不发布下载事件 |
+| `GET /v3/client/ai/skills` | namespaceId、name、显式 version；仅返回 online 版本的完整 ZIP；发布下载事件，下载次数加一 |
 
-读取携带 `Authorization: Bearer`；不接受页面指定任意 API 路径或凭据，不自动跳转。条目须启用、带有效 latest 标签，且 versions 中该精确版本的 status 为 `online`；其他版本在线不构成放行依据，缺少版本或状态时不提供安装。列表未携带 versions 时，仅对本页候选补查技能元数据，不下载资源、不扫描其他页。详情和安装先用 accurate 查询复验名称、命名空间、启用状态、latest 及精确版本在线状态，再通过 Client API 显式指定版本下载；下载时下线仍由服务端拒绝，不调用可读取下线资源的 Admin 下载接口。服务端 PUBLIC 可见性和读取权限必须由部署方实际配置，不由客户端改变 scope。
+读取携带 `Authorization: Bearer`；不接受页面指定任意 API 路径或凭据，不自动跳转。条目须启用、带有效 latest 标签，且 versions 中该精确版本的 status 为 `online`；其他版本在线不构成放行依据，缺少版本或状态时不提供安装。列表未携带 versions 时，仅对本页候选补查技能元数据，最多 6 个请求并发，结果顺序与条目顺序一致，不下载资源、不扫描其他页；任一请求失败即停止补查其余条目，整次列表以该请求的错误码失败。
 
-列表向浏览器提供条目的 `namespaceId` 与可选 `downloadCount`。列表、详情和安装复验中的命名空间均须与本次查询一致，服务端省略时使用查询命名空间；不向页面开放命名空间切换。下载次数仅接受非负安全整数，缺失、null 或异常值不展示，不补零。它是 Nacos 的资源下载统计，不表示安装人数或使用次数；当前详情读取也调用完整资源下载接口。
+列表补查使用肯定式在线缓存：缓存键为服务根、命名空间与技能名，记录 60 秒内已核对为 `online` 的版本，最多 200 条，按最近使用淘汰。条目的启用状态与 latest 标签始终取自本次列表响应；只有「该版本已 online」这一结论可以复用。未命中、已过期、版本不在已肯定的在线版本内，以及任何否定结论，都重新向上游核对。`nacos/list` 带 `refresh=1` 时跳过缓存。缓存只属于当前客户端实例，凭据变化或认证失败时随令牌一起丢弃；详情与安装不复用它。
+
+详情和安装都先用 accurate 查询复验名称、命名空间、启用状态、latest 及精确版本在线状态。详情读取版本详情接口，把说明文档与资源表还原成与下载包逐字节相同的文件集，据此生成 `body`、`files` 与 `digest`，不调用 Client API，不增加下载次数。安装通过 Client API 显式指定版本下载完整 ZIP，生成与详情相同口径的 `digest`，因此用户在详情里确认的内容与随后安装的内容可以逐项比对；下载时下线仍由服务端拒绝，不调用可读取下线资源的 Admin 下载接口。服务端 PUBLIC 可见性和读取权限必须由部署方实际配置，不由客户端改变 scope。
+
+列表向浏览器提供条目的 `namespaceId` 与可选 `downloadCount`。列表、详情和安装复验中的命名空间均须与本次查询一致，服务端省略时使用查询命名空间；不向页面开放命名空间切换。下载次数仅接受非负安全整数，缺失、null 或异常值不展示，不补零。它是 Nacos 的资源下载统计，不表示安装人数或使用次数；读取详情不再调用下载接口，只有安装和下文所述的回退路径会计数。
 
 列表每页请求 20 条，Nacos 按下载次数降序后分页，插件保留服务端顺序，不在浏览器重排当前页。搜索与刷新使用相同排序。`totalCount` 包含客户端过滤的未发布或禁用项，只用于翻页，不作为可下载技能总数。Nacos 3.2.3 本机独立实例已验证 orderBy=download_count 的跨页降序；相同次数的次序由服务端决定，动态计数下分页不提供快照保证，企业部署仍须核验。
 
 ## 3. 本地边界与错误
 
-浏览器只请求 `/api/forge-skills-manager` 下的 state、nacos/list、nacos/detail、nacos/install、nacos/install-status 及本地管理端点。安装选择包含 skillName/version 和可选已登记 workspace。下载目标仅 DSH 全局或已登记项目，不写其他 Agent 目录，不覆盖已有同名副本。
+浏览器只请求 `/api/forge-skills-manager` 下的 state、nacos/list、nacos/detail、nacos/install、nacos/install-status 及本地管理端点。`nacos/list` 接受查询参数 `q`、`page` 与可选的 `refresh=1`；`refresh` 取其他值、任一参数重复出现或带未知参数时返回 `error.nacos.query`（400）。安装选择包含 skillName/version 和可选已登记 workspace。下载目标仅 DSH 全局或已登记项目，不写其他 Agent 目录，不覆盖已有同名副本。
 
 `nacos/list` 的每个条目及 `nacos/detail` 的结果包含 `installations` 数组，由 Host 安装管理器从持久记录与本地文件投影，不采用浏览器下载历史。身份沿用规范化服务根、命名空间、技能名称和版本的联合摘要；不同来源或版本、其他 Agent 的同名技能不视为该版本已下载。位置用可选 `workspace` 表示已登记项目的规范根路径，省略表示 DSH 全局。每个位置的 `state` 为 `downloaded`（已确认且完整资源摘要一致）、`modified`（已确认但本地资源已修改）、`pending`（安装意图尚未确认）或 `unavailable`（无法安全核验目标或资源）。无法读取持久记录时请求失败，不将未知状态报告为空数组。
 
-无位置的旧记录不猜测归属；回收站中的记录和已确认但技能目录已移除的副本不展示已下载。回收恢复后重新核验，普通启停不改变下载状态。列表查询不额外下载 ZIP，详情沿用现有资源读取。投影查询与安装、回收事务共用安装管理器串行队列及既有本地恢复流程；它是当前文件与来源记录的展示，不代替严格只读的操作回执，也不证明发布者或人工替换目录的身份。
+无位置的旧记录不猜测归属；回收站中的记录和已确认但技能目录已移除的副本不展示已下载。回收恢复后重新核验，普通启停不改变下载状态。列表与详情都不下载 ZIP；详情由版本详情接口还原文件清单与摘要，路径、条目数、单文件与累计体积预算与下载校验一致，超出或路径不安全时返回 `error.nacos.package`。实例未提供版本详情接口（HTTP 404），或其响应超过 16 MiB 时，详情回退为下载并校验 ZIP，此时与安装一样计入下载次数；接口返回错误码、身份不符或格式不兼容时返回 `error.nacos.response`，不回退。投影查询与安装、回收事务共用安装管理器串行队列及既有本地恢复流程；它是当前文件与来源记录的展示，不代替严格只读的操作回执，也不证明发布者或人工替换目录的身份。
 
 进入发现页、刷新、重新打开详情以及下载确认后重新读取投影。卡片展示下载状态及全局/项目范围；详情按所选目标提示。已下载或已修改的目标提供前往本地技能的入口并禁止重复下载；pending/unavailable 目标同样不开放下载，不显示成功。其他可用目标仍可下载，不提供自动覆盖或升级；市场版本变化后不把旧版本标为当前版本已下载，同名冲突仍由 Host 拒绝。
 
@@ -119,7 +124,7 @@ Nacos 专项字段解析、完整性与运行文件匹配判据集中在 `script
 
 本地上传和企业下载共用严格 ZIP 读取器，在返回文件或写入资源前完成容器解析、每项实际解压长度与目录声明长度一致性及 CRC32 校验。条目数、单项和累计输出预算在读取时执行，过滤掉的目录或条目也计入预算；不按伪造的声明长度提前分配完整输出缓冲。文件名按 UTF-8 解码后执行既有路径规则。任意损坏条目使整个包拒绝；企业读取返回 `error.nacos.package`，本地上传返回 `error.upload.zipInvalid`，大小和数量超限保留既有上传错误码。CRC32 检查数据一致性，不提供发布者认证。
 
-固定业务码以 `error.nacos.` 开头：unconfigured/config/auth/notFound/response/size/package/query/cancelled/timeout/unavailable。未知编程异常保持可辨识的 500，不伪装成网络不可达。列表未配置可返回 configured=false；其他失败不报告成功、不同步旧数据覆盖 Host。
+固定业务码以 `error.nacos.` 开头：unconfigured/config/auth/notFound/response/size/package/query/cancelled/timeout/unavailable。未知编程异常保持可辨识的 500，不伪装成网络不可达。列表未配置可返回 configured=false；其他失败不报告成功、不同步旧数据覆盖 Host。每次列表请求向 Host 诊断日志写入一条 `nacos.list.metrics`，只含页码、是否手动刷新、条目数、命中缓存的条目数、上游元数据请求次数与耗时，不含服务地址、令牌、账号或搜索词。
 
 已结束但结果待确认的运行时请求，可通过现有安装记录查询回执；只有记录已确认、目标有效且完整文件摘要一致时才能转为 succeeded。该查询不执行恢复、不修改磁盘、不重新下载。安装意图未确认或文件不匹配时继续 pending；正常本地恢复在管理视图读取前执行。核对成功只确认安装事实，不把历史默认禁用状态当作用户当前启用状态。
 

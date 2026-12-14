@@ -20,8 +20,8 @@ export const nacosLocales = {
     "nacos.noResults": "没有找到匹配的技能", "nacos.noResultsHint": "请尝试其他技能名称，或清空搜索。",
     "nacos.noDescription": "暂无用途说明", "nacos.count": "本页 {count} 项", "nacos.resultsFor": "名称包含“{query}” · 本页 {count} 项",
     "nacos.sortDownloads": "按下载次数排序", "nacos.namespace": "命名空间：{namespace}", "nacos.downloadCount": "{count} 次下载",
-    "nacos.downloadCountHint": "Nacos 资源下载统计，包含详情读取，不代表安装人数。",
-    "nacos.loading": "正在读取企业技能库…", "nacos.refreshing": "正在刷新，暂时显示上次结果…", "nacos.detailLoading": "正在读取技能说明与完整资源…",
+    "nacos.downloadCountHint": "Nacos 资源下载统计，每次下载计一次，不代表安装人数。",
+    "nacos.loading": "正在读取企业技能库…", "nacos.refreshing": "正在刷新，暂时显示上次结果…", "nacos.detailLoading": "正在读取技能说明…",
     "nacos.download": "下载到本地", "nacos.downloading": "正在下载…",
     "nacos.downloaded": "已下载", "nacos.modified": "已下载 · 本地已修改", "nacos.installPending": "下载待确认", "nacos.installUnavailable": "下载状态暂不可核验，请检查本地技能后刷新。", "nacos.projectCopies": "项目技能（{count}）",
     "nacos.checkResult": "核对下载结果", "nacos.pending": "下载结果尚待确认，请核对结果或到「全局技能」或「项目技能」页签查看，勿重复下载。",
@@ -53,8 +53,8 @@ export const nacosLocales = {
     "nacos.noResults": "No matching skills", "nacos.noResultsHint": "Try another skill name or clear your search.",
     "nacos.noDescription": "No description available", "nacos.count": "{count} on this page", "nacos.resultsFor": "Names containing “{query}” · {count} on this page",
     "nacos.sortDownloads": "Most downloaded first", "nacos.namespace": "Namespace: {namespace}", "nacos.downloadCount": "{count} downloads",
-    "nacos.downloadCountHint": "Nacos resource downloads, including detail views; not the number of people who installed this skill.",
-    "nacos.loading": "Loading enterprise skills…", "nacos.refreshing": "Refreshing; showing previous results…", "nacos.detailLoading": "Loading skill instructions and complete resources…",
+    "nacos.downloadCountHint": "Nacos resource downloads; each download counts once, not the number of people who installed this skill.",
+    "nacos.loading": "Loading enterprise skills…", "nacos.refreshing": "Refreshing; showing previous results…", "nacos.detailLoading": "Loading skill instructions…",
     "nacos.download": "Download locally", "nacos.downloading": "Downloading…",
     "nacos.downloaded": "Downloaded", "nacos.modified": "Downloaded · Modified locally", "nacos.installPending": "Download awaiting confirmation", "nacos.installUnavailable": "Download status unavailable. Check local skills and refresh.", "nacos.projectCopies": "Projects ({count})",
     "nacos.checkResult": "Check download result", "nacos.pending": "The download result is unconfirmed. Check its status or open the Global skills or Project skills tab; do not download again.",
@@ -99,7 +99,8 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
   const icon = (path: string, size = 16) => h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, h("path", { d: path }));
   return function useNacosUI({ active, t, onInstalled, onNavigate, searchRequest }: Options) {
     const [query, setQuery] = react.useState("");
-    const [requested, setRequested] = react.useState({ query: "", page: 1, revision: 0 });
+    // fresh 只在手动刷新时为真：那一次列表请求要跳过 Host 的在线缓存。
+    const [requested, setRequested] = react.useState({ query: "", page: 1, revision: 0, fresh: false });
     const [listing, setListing] = react.useState<{ data: NacosPage; query: string } | null>(null);
     const [listLoading, setListLoading] = react.useState(true);
     const [listError, setListError] = react.useState<string | null>(null);
@@ -150,7 +151,7 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
       setSelected(null); setDetail(null);
       const completed = { ...installedTarget, name: result.name };
       setNotice({ text: t(reconciled ? "nacos.confirmed" : "nacos.done", { name: result.name }), target: completed });
-      setRequested(previous => ({ ...previous, revision: previous.revision + 1 }));
+      setRequested(previous => ({ ...previous, revision: previous.revision + 1, fresh: false }));
       try { await onInstalled?.(completed); }
       catch { if (mounted.current) setNotice({ text: t(reconciled ? "nacos.confirmedRefreshWarning" : "nacos.refreshWarning"), target: completed, warning: true }); }
     }
@@ -182,7 +183,8 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
       const controller = new AbortController();
       const epoch = ++listEpoch.current;
       setListLoading(true); setListError(null);
-      api(`/nacos/list?q=${encodeURIComponent(requested.query)}&page=${requested.page}`, { signal: controller.signal }).then(data => {
+      // 手动刷新带 refresh=1；搜索、翻页与安装后的重载都可以复用 Host 的在线缓存。
+      api(`/nacos/list?q=${encodeURIComponent(requested.query)}&page=${requested.page}${requested.fresh ? "&refresh=1" : ""}`, { signal: controller.signal }).then(data => {
         if (epoch === listEpoch.current && !controller.signal.aborted) setListing({ data, query: requested.query });
       }).catch(error => {
         if (epoch === listEpoch.current && !controller.signal.aborted) setListError(translateError(t, error));
@@ -256,9 +258,9 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
     }
     function search(value = query) {
       setQuery(value);
-      setRequested(previous => ({ query: value.trim(), page: 1, revision: previous.revision + 1 }));
+      setRequested(previous => ({ query: value.trim(), page: 1, revision: previous.revision + 1, fresh: false }));
     }
-    function refresh() { setRequested(previous => ({ ...previous, revision: previous.revision + 1 })); }
+    function refresh() { setRequested(previous => ({ ...previous, revision: previous.revision + 1, fresh: true })); }
     const button = (key: string, onClick: () => void, disabled = false) => h(Button, { variant: "outline", size: "sm", onClick, disabled }, t(key));
     const state = (title: string, text: string, action?: React.ReactNode) => h("div", { className: "dssm-nacos-state", role: "status" },
       h("span", { className: "dssm-nacos-icon" }, icon("M4 5h6l2 2h8v12H4z")), h("strong", null, t(title)), h("p", null, text), action);
@@ -300,9 +302,9 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
                 icon("M12 3v12m-5-5 5 5 5-5M5 16v5h14v-5", 14), t("nacos.downloadCount", { count: item.downloadCount.toLocaleString() })) : null),
             h(Button, { variant: "outline", size: "sm", disabled: installing, onClick: () => open(item) }, t("btn.detail")))))),
         page.page > 1 || page.total > page.pageSize ? h("nav", { className: "dssm-nacos-pagination", "aria-label": t("nacos.page", { page: page.page }) },
-          button("nacos.previous", () => setRequested(previous => ({ ...previous, query: listing!.query, page: page.page - 1 })), listLoading || installing || page.page <= 1),
+          button("nacos.previous", () => setRequested(previous => ({ ...previous, query: listing!.query, page: page.page - 1, fresh: false })), listLoading || installing || page.page <= 1),
           h("span", null, t("nacos.page", { page: page.page })),
-          button("nacos.next", () => setRequested(previous => ({ ...previous, query: listing!.query, page: page.page + 1 })), listLoading || installing || page.page * page.pageSize >= page.total)) : null) : null,
+          button("nacos.next", () => setRequested(previous => ({ ...previous, query: listing!.query, page: page.page + 1, fresh: false })), listLoading || installing || page.page * page.pageSize >= page.total)) : null) : null,
       selected && active ? h(NacosDetailDialog, {
         Modal, Button, SourceSelect, t, selected, detail, loading: detailLoading, error: detailError, installing, uncertain, checking,
         target, workspaces, roots, ready: destinationReady(target, workspaces, roots) && !installation, onTarget: setTarget,

@@ -16,7 +16,7 @@ const name = "skills-manager";
 const inject = ["connection", "skills", "sessions", "tools"];
 function apply(ctx, config) {
   const log = makeLog(local.logPath());
-  const nacos = createNacosClient(config?.nacos);
+  const nacos = createNacosClient(config?.nacos, void 0, log);
   const operations = createInstallOperations();
   const gitRepos = createGitRepoClient(config?.git, { managerHomePath: local.managerHomePath, signal: operations.signal });
   const providers = installProviders(ctx, createProviderRuntime(local), notifyChatCatalog);

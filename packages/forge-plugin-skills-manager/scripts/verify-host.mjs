@@ -81,6 +81,16 @@ const nacos = createServer(async (req, res) => {
       res.end(JSON.stringify({ code: 0, data: { name, namespaceId: 'public', enable: true, labels: { latest: '1.0.0' }, versions: [{ version: '1.0.0', status: 'online' }] } }));
       return;
     }
+    // 不计数的版本详情：与客户端下载的 ZIP 逐文件对应，二进制资源以 base64 交付。
+    if (url.pathname === '/nacos/v3/admin/ai/skills/version') {
+      assert.ok(names.includes(url.searchParams.get('skillName')));
+      assert.equal(url.searchParams.get('version'), '1.0.0');
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ code: 0, data: { namespaceId: 'public', name, description: 'Synthetic probe',
+        skillMd: `---\nname: ${name}\ndescription: Synthetic probe\n---\nSynthetic instructions.\n`,
+        resource: { binary: { name: 'binary.dat', type: 'assets', content: Buffer.from([0, 255, 17]).toString('base64'), metadata: { encoding: 'base64' } } } } }));
+      return;
+    }
     if (url.pathname.endsWith('/skills/list')) {
       const selected = name ? names.filter(item => item === name) : names;
       res.setHeader('content-type', 'application/json');
@@ -188,6 +198,10 @@ try {
   assert.equal((await fetch(origin + prefix + '/state')).status, 401);
   assert.equal((await api('/nacos/list?page=1')).items.length, 2);
   record('real CLI boot and authenticated Connection routes');
+  const preview = await api('/nacos/detail', selection('receipt-skill'));
+  assert.deepEqual(preview.files, ['SKILL.md', 'assets/binary.dat']);
+  assert.equal(downloads.size, 0, 'viewing a skill neither downloads nor counts');
+  record('detail previews through the no-count version endpoint without a client download');
   for (const invalid of [{ ...selection('receipt-skill'), root: 'agents' }, { ...selection('receipt-skill'), workspace: join(directory, 'unregistered') }]) {
     const denied = await fetch(origin + prefix + '/nacos/install', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json', 'x-dsh-skills-manager': '1' }, body: JSON.stringify(invalid) });
     assert.equal((await denied.json()).ok, false);

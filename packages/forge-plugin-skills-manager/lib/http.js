@@ -281,10 +281,11 @@ function installHttp(ctx, dependencies) {
       methods: ["GET"],
       fetch: (req) => runFetch(async () => {
         const query = new URL(req.url).searchParams;
-        if ([...query.keys()].some((k) => !["q", "page"].includes(k) || query.getAll(k).length !== 1)) {
+        const refresh = query.get("refresh");
+        if ([...query.keys()].some((k) => !["q", "page", "refresh"].includes(k) || query.getAll(k).length !== 1) || query.has("refresh") && refresh !== "1") {
           throw Object.assign(new Error("\u641C\u7D22\u6761\u4EF6\u65E0\u6548"), { code: "error.nacos.query", statusCode: 400 });
         }
-        const page = await nacos.list(query.get("q") ?? "", query.has("page") ? Number(query.get("page")) : 1, requestSignal(req));
+        const page = await nacos.list(query.get("q") ?? "", query.has("page") ? Number(query.get("page")) : 1, requestSignal(req), { refresh: refresh === "1" });
         if (!page.items.length) return page;
         const ids = page.items.map((item) => nacos.identity({ skillName: item.name, version: item.version }));
         const installed = await repositories.catalogInstallations(ids);

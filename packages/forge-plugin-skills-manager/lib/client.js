@@ -17974,10 +17974,10 @@ var nacosLocales = {
     "nacos.sortDownloads": "\u6309\u4E0B\u8F7D\u6B21\u6570\u6392\u5E8F",
     "nacos.namespace": "\u547D\u540D\u7A7A\u95F4\uFF1A{namespace}",
     "nacos.downloadCount": "{count} \u6B21\u4E0B\u8F7D",
-    "nacos.downloadCountHint": "Nacos \u8D44\u6E90\u4E0B\u8F7D\u7EDF\u8BA1\uFF0C\u5305\u542B\u8BE6\u60C5\u8BFB\u53D6\uFF0C\u4E0D\u4EE3\u8868\u5B89\u88C5\u4EBA\u6570\u3002",
+    "nacos.downloadCountHint": "Nacos \u8D44\u6E90\u4E0B\u8F7D\u7EDF\u8BA1\uFF0C\u6BCF\u6B21\u4E0B\u8F7D\u8BA1\u4E00\u6B21\uFF0C\u4E0D\u4EE3\u8868\u5B89\u88C5\u4EBA\u6570\u3002",
     "nacos.loading": "\u6B63\u5728\u8BFB\u53D6\u4F01\u4E1A\u6280\u80FD\u5E93\u2026",
     "nacos.refreshing": "\u6B63\u5728\u5237\u65B0\uFF0C\u6682\u65F6\u663E\u793A\u4E0A\u6B21\u7ED3\u679C\u2026",
-    "nacos.detailLoading": "\u6B63\u5728\u8BFB\u53D6\u6280\u80FD\u8BF4\u660E\u4E0E\u5B8C\u6574\u8D44\u6E90\u2026",
+    "nacos.detailLoading": "\u6B63\u5728\u8BFB\u53D6\u6280\u80FD\u8BF4\u660E\u2026",
     "nacos.download": "\u4E0B\u8F7D\u5230\u672C\u5730",
     "nacos.downloading": "\u6B63\u5728\u4E0B\u8F7D\u2026",
     "nacos.downloaded": "\u5DF2\u4E0B\u8F7D",
@@ -18044,10 +18044,10 @@ var nacosLocales = {
     "nacos.sortDownloads": "Most downloaded first",
     "nacos.namespace": "Namespace: {namespace}",
     "nacos.downloadCount": "{count} downloads",
-    "nacos.downloadCountHint": "Nacos resource downloads, including detail views; not the number of people who installed this skill.",
+    "nacos.downloadCountHint": "Nacos resource downloads; each download counts once, not the number of people who installed this skill.",
     "nacos.loading": "Loading enterprise skills\u2026",
     "nacos.refreshing": "Refreshing; showing previous results\u2026",
-    "nacos.detailLoading": "Loading skill instructions and complete resources\u2026",
+    "nacos.detailLoading": "Loading skill instructions\u2026",
     "nacos.download": "Download locally",
     "nacos.downloading": "Downloading\u2026",
     "nacos.downloaded": "Downloaded",
@@ -18099,7 +18099,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
   const icon = (path2, size = 16) => h5("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, h5("path", { d: path2 }));
   return function useNacosUI({ active, t, onInstalled, onNavigate, searchRequest }) {
     const [query, setQuery] = react2.useState("");
-    const [requested, setRequested] = react2.useState({ query: "", page: 1, revision: 0 });
+    const [requested, setRequested] = react2.useState({ query: "", page: 1, revision: 0, fresh: false });
     const [listing, setListing] = react2.useState(null);
     const [listLoading, setListLoading] = react2.useState(true);
     const [listError, setListError] = react2.useState(null);
@@ -18145,7 +18145,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       setDetail(null);
       const completed = { ...installedTarget, name: result.name };
       setNotice({ text: t(reconciled ? "nacos.confirmed" : "nacos.done", { name: result.name }), target: completed });
-      setRequested((previous3) => ({ ...previous3, revision: previous3.revision + 1 }));
+      setRequested((previous3) => ({ ...previous3, revision: previous3.revision + 1, fresh: false }));
       try {
         await onInstalled?.(completed);
       } catch {
@@ -18182,7 +18182,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       const epoch = ++listEpoch.current;
       setListLoading(true);
       setListError(null);
-      api(`/nacos/list?q=${encodeURIComponent(requested.query)}&page=${requested.page}`, { signal: controller.signal }).then((data) => {
+      api(`/nacos/list?q=${encodeURIComponent(requested.query)}&page=${requested.page}${requested.fresh ? "&refresh=1" : ""}`, { signal: controller.signal }).then((data) => {
         if (epoch === listEpoch.current && !controller.signal.aborted) setListing({ data, query: requested.query });
       }).catch((error) => {
         if (epoch === listEpoch.current && !controller.signal.aborted) setListError(translateError2(t, error));
@@ -18290,10 +18290,10 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     }
     function search2(value = query) {
       setQuery(value);
-      setRequested((previous3) => ({ query: value.trim(), page: 1, revision: previous3.revision + 1 }));
+      setRequested((previous3) => ({ query: value.trim(), page: 1, revision: previous3.revision + 1, fresh: false }));
     }
     function refresh() {
-      setRequested((previous3) => ({ ...previous3, revision: previous3.revision + 1 }));
+      setRequested((previous3) => ({ ...previous3, revision: previous3.revision + 1, fresh: true }));
     }
     const button = (key, onClick, disabled = false) => h5(Button2, { variant: "outline", size: "sm", onClick, disabled }, t(key));
     const state = (title, text8, action) => h5(
@@ -18393,9 +18393,9 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         page.page > 1 || page.total > page.pageSize ? h5(
           "nav",
           { className: "dssm-nacos-pagination", "aria-label": t("nacos.page", { page: page.page }) },
-          button("nacos.previous", () => setRequested((previous3) => ({ ...previous3, query: listing.query, page: page.page - 1 })), listLoading || installing || page.page <= 1),
+          button("nacos.previous", () => setRequested((previous3) => ({ ...previous3, query: listing.query, page: page.page - 1, fresh: false })), listLoading || installing || page.page <= 1),
           h5("span", null, t("nacos.page", { page: page.page })),
-          button("nacos.next", () => setRequested((previous3) => ({ ...previous3, query: listing.query, page: page.page + 1 })), listLoading || installing || page.page * page.pageSize >= page.total)
+          button("nacos.next", () => setRequested((previous3) => ({ ...previous3, query: listing.query, page: page.page + 1, fresh: false })), listLoading || installing || page.page * page.pageSize >= page.total)
         ) : null
       ) : null,
       selected && active ? h5(NacosDetailDialog, {
