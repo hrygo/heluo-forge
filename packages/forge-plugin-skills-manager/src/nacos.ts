@@ -93,6 +93,7 @@ function decodeBase64(content: string): Uint8Array {
  * 被中止的任务只放弃各自的结果，调用方拿到的是首个失败的原始错误。
  */
 async function pooled<T, R>(items: T[], limit: number, worker: (item: T, index: number, signal: AbortSignal) => Promise<R>, signal: AbortSignal): Promise<R[]> {
+  signal.throwIfAborted();
   const results: R[] = new Array(items.length);
   const stop = new AbortController();
   const workerSignal = AbortSignal.any([signal, stop.signal]);
@@ -102,8 +103,10 @@ async function pooled<T, R>(items: T[], limit: number, worker: (item: T, index: 
     while (failure === undefined) {
       const index = next++;
       if (index >= items.length) return;
-      try { results[index] = await worker(items[index], index, workerSignal); }
-      catch (caught) { if (failure === undefined) { failure = { error: caught }; stop.abort(caught); } }
+      try {
+        workerSignal.throwIfAborted();
+        results[index] = await worker(items[index], index, workerSignal);
+      } catch (caught) { if (failure === undefined) { failure = { error: caught }; stop.abort(caught); } }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
@@ -116,8 +119,10 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
   let token: { value: string; until: number; credentialKey: string } | undefined;
   // 肯定式在线缓存：键为 [服务根, 命名空间, 技能名]，值是过期时间与已核对为 online 的版本。Map 的插入顺序即淘汰顺序。
   const onlineCache = new Map<string, { until: number; versions: string[] }>();
+  let sessionGeneration = 0;
+  const cacheKey = (cfg: { base: string; namespace: string }, name: string) => JSON.stringify([cfg.base, cfg.namespace, name]);
   /** 丢弃缓存的令牌与在线结论。凭据变化或认证失败后，旧会话看到的可见范围不再可信。 */
-  function forgetSession() { token = undefined; onlineCache.clear(); }
+  function forgetSession() { token = undefined; onlineCache.clear(); sessionGeneration += 1; }
   function identity(input: NacosSelection) {
     const selected = validateNacosSelection(input);
     const cfg = settings();
@@ -275,8 +280,18 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
     return { ok: meta.enable === true && object(meta.labels) && meta.labels.latest === version && online.includes(version), online };
   }
   /** 列表用的在线核对：60 秒内已核对为 online 的技能版本直接肯定，其余情况都重新向上游核对。 */
-  async function listedOnline(item: Record<string, unknown>, name: string, version: string, signal: AbortSignal, auth: string, refresh: boolean, metrics: { cacheHits: number; upstreamCalls: number }) {
-    const key = JSON.stringify([settings().base, settings().namespace, name]);
+  async function listedOnline(
+    item: Record<string, unknown>,
+    name: string,
+    version: string,
+    signal: AbortSignal,
+    auth: string,
+    refresh: boolean,
+    metrics: { cacheHits: number; upstreamCalls: number },
+    cfg: { base: string; namespace: string },
+    generation: number,
+  ) {
+    const key = cacheKey(cfg, name);
     const cached = onlineCache.get(key);
     if (!refresh && cached) {
       onlineCache.delete(key);
@@ -288,10 +303,15 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
     }
     metrics.upstreamCalls += 1;
     const state = await onlineState(item, name, version, signal, auth);
-    if (state.ok) {
-      onlineCache.delete(key);
-      onlineCache.set(key, { until: Date.now() + ONLINE_TTL_MS, versions: state.online });
-      for (const oldest of onlineCache.keys()) { if (onlineCache.size <= ONLINE_CACHE_LIMIT) break; onlineCache.delete(oldest); }
+    if (generation === sessionGeneration && !signal.aborted) {
+      if (state.ok) {
+        onlineCache.delete(key);
+        onlineCache.set(key, { until: Date.now() + ONLINE_TTL_MS, versions: state.online });
+        for (const oldest of onlineCache.keys()) { if (onlineCache.size <= ONLINE_CACHE_LIMIT) break; onlineCache.delete(oldest); }
+      } else {
+        // 手动刷新或复核观察到下线时淘汰旧条目，避免后续非刷新请求复活已下线技能。
+        onlineCache.delete(key);
+      }
     }
     return state.ok;
   }
@@ -299,17 +319,21 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
   async function verify(selected: { name: string; version: string }, combined: AbortSignal) {
     const cfg = settings();
     const auth = await access(combined);
+    const generation = sessionGeneration;
     const metadata = json(await request("/v3/admin/ai/skills/list", { namespaceId: cfg.namespace, skillName: selected.name, search: "accurate", pageNo: "1", pageSize: "20" }, combined, auth));
     if (metadata.code === 401 || metadata.code === 403) { forgetSession(); throw error("auth", "企业技能库只读账号权限不足", 403); }
     if (metadata.code !== 0 || !object(metadata.data) || !Array.isArray(metadata.data.pageItems)) throw error("response", "企业技能库列表格式不兼容");
     const item = metadata.data.pageItems.find((entry: unknown) => object(entry) && entry.name === selected.name);
     if (object(item)) validateNamespace(item, cfg.namespace);
     if (!object(item) || item.enable !== true || !object(item.labels) || item.labels.latest !== selected.version ||
-        !(await onlineState(item, selected.name, selected.version, combined, auth)).ok) throw error("notFound", "技能版本已变更、下线或未发布，请刷新公共库", 404);
+        !(await onlineState(item, selected.name, selected.version, combined, auth)).ok) {
+      if (generation === sessionGeneration) onlineCache.delete(cacheKey(cfg, selected.name));
+      throw error("notFound", "技能版本已变更、下线或未发布，请刷新公共库", 404);
+    }
     return { cfg, auth, item: item as Record<string, unknown> };
   }
-  /** 由技能文件集生成安装条目与详情。下载校验与不计数详情共用，保证两者的 files 与 digest 逐项一致。 */
-  function catalogue(input: NacosSelection, cfg: { namespace: string }, item: Record<string, unknown>, files: Record<string, Uint8Array>) {
+  /** 由技能文件集生成详情与可选的安装条目。下载校验与不计数详情共用，保证两者的 files 与 digest 逐项一致。 */
+  function catalogue(input: NacosSelection, cfg: { namespace: string }, item: Record<string, unknown>, files: Record<string, Uint8Array>, includeEntries = true) {
     const selected = validateNacosSelection(input);
     const document = parseSkillDoc(decodeUtf8(files["SKILL.md"], "package"));
     if (document.map.name !== selected.name || typeof document.map.description !== "string" || !document.map.description.trim() || !document.body.trim()) throw error("package", "技能包名称与请求不一致，或缺少有效说明");
@@ -318,7 +342,7 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
     const entries: NonNullable<UploadInput["entries"]> = [];
     for (const path of names) {
       digest.update(JSON.stringify([path, createHash("sha256").update(files[path]).digest("hex")]));
-      entries.push({ path, data: Buffer.from(files[path]).toString("base64") });
+      if (includeEntries) entries.push({ path, data: Buffer.from(files[path]).toString("base64") });
     }
     const detail: NacosDetail = {
       name: selected.name,
@@ -333,12 +357,13 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
     return { id: identity(input), pack: { name: selected.name, entries } satisfies UploadInput, detail };
   }
   /** 经 Client API 下载完整安装包。服务端在下载时再次校验该版本在线，并计入下载次数。 */
-  async function download(input: NacosSelection, selected: { name: string; version: string }, cfg: { namespace: string }, auth: string, item: Record<string, unknown>, combined: AbortSignal) {
+  async function download(input: NacosSelection, selected: { name: string; version: string }, cfg: { namespace: string }, auth: string, item: Record<string, unknown>, combined: AbortSignal, includeEntries = true) {
     const bytes = await request("/v3/client/ai/skills", { namespaceId: cfg.namespace, name: selected.name, version: selected.version }, combined, auth, undefined, 10 << 20);
     const seen = createPortablePathSet();
     let count = 0, total = 0;
     let files: Record<string, Uint8Array>;
-    try {      files = await readZip(bytes, { filter(info) {
+    try {
+      files = await readZip(bytes, { filter(info) {
         const path = info.name.replace(/\/$/, "");
         const parts = path.split("/");
         if (!path || path.length > 512 || parts.length > 64 || parts.some(p => !isPortableFileSegment(p))) throw 0;
@@ -353,7 +378,9 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
     const names = Object.keys(files);
     const prefix = names.includes("SKILL.md") ? "" : selected.name + "/";
     if (!names.length || names.some(p => !p.startsWith(prefix)) || !files[prefix + "SKILL.md"] || files[prefix + "SKILL.md"].length > MAX_DOCUMENT_BYTES) throw error("package", "技能包必须只包含所选技能及其完整资源");
-    return catalogue(input, cfg, item, Object.fromEntries(names.map(name => [name.slice(prefix.length), files[name]])));
+    const stripped: Record<string, Uint8Array> = Object.create(null);
+    for (const name of names) stripped[name.slice(prefix.length)] = files[name];
+    return catalogue(input, cfg, item, stripped, includeEntries);
   }
   /**
    * 不计数详情：读取版本的 SKILL.md 与资源表并还原文件集。Nacos 的下载包取自同一份内容，
@@ -363,18 +390,20 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
     const bytes = await send("/v3/admin/ai/skills/version", { namespaceId: cfg.namespace, skillName: selected.name, version: selected.version }, combined, auth, undefined, PREVIEW_LIMIT, true);
     if (bytes === undefined) return undefined;
     const result = json(bytes);
+    if (result.code === 401 || result.code === 403) { forgetSession(); throw error("auth", "企业技能库只读账号权限不足", 403); }
     if (result.code !== 0 || !object(result.data)) throw error("response", "企业技能库详情格式不兼容");
     const data = result.data;
     validateNamespace(data, cfg.namespace);
     if (data.name !== selected.name) throw error("response", "企业技能库详情名称不匹配");
     const invalid = () => error("package", "技能包无效、路径不安全或大小超限");
-    if (typeof data.skillMd !== "string" || data.skillMd.length > MAX_DOCUMENT_BYTES || (data.resource != null && !object(data.resource))) throw invalid();
-    const files: Record<string, Uint8Array> = { "SKILL.md": Buffer.from(data.skillMd, "utf8") };
+    if (typeof data.skillMd !== "string" || Buffer.byteLength(data.skillMd, "utf8") > MAX_DOCUMENT_BYTES || (data.resource != null && !object(data.resource))) throw invalid();
+    const files: Record<string, Uint8Array> = Object.create(null);
+    files["SKILL.md"] = Buffer.from(data.skillMd, "utf8");
     const seen = createPortablePathSet();
     seen.add("SKILL.md");
-    let total = files["SKILL.md"].byteLength;
+    let count = 1, total = files["SKILL.md"].byteLength;
     for (const value of Object.values(data.resource ?? {})) {
-      if (!object(value)) throw invalid();
+      if (++count > MAX_FILES || !object(value)) throw invalid();
       const { name, type, content, metadata } = value;
       if (typeof name !== "string" || !name || name.length > 512 ||
           (type !== undefined && type !== null && typeof type !== "string") ||
@@ -385,7 +414,7 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
       if (path.length > 512 || parts.length > 64 || parts.some(p => !isPortableFileSegment(p)) || !seen.add(path)) throw invalid();
       const text = content ?? "";
       const bytes = metadata?.encoding === "base64" ? decodeBase64(text) : Buffer.from(text, "utf8");
-      if (bytes.byteLength > MAX_FILE_BYTES || (total += bytes.byteLength) > MAX_TOTAL_BYTES || Object.keys(files).length >= MAX_FILES) throw invalid();
+      if (bytes.byteLength > MAX_FILE_BYTES || (total += bytes.byteLength) > MAX_TOTAL_BYTES) throw invalid();
       files[path] = bytes;
     }
     return files;
@@ -405,8 +434,10 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
       const refresh = options?.refresh === true;
       return run(signal, async combined => {
         const started = Date.now();
-        const namespace = settings().namespace;
+        const cfg = settings();
+        const namespace = cfg.namespace;
         const auth = await access(combined);
+        const generation = sessionGeneration;
         const v = json(await request("/v3/admin/ai/skills/list", { namespaceId: namespace, skillName: query, search: "blur", orderBy: "download_count", pageNo: String(page), pageSize: "20" }, combined, auth));
         if (v.code === 401 || v.code === 403) { forgetSession(); throw error("auth", "企业技能库只读账号权限不足", 403); }
         const data = v.data;
@@ -425,7 +456,7 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
         // 条目自带版本表时无需联网，直接判定；否则走肯定式缓存或并发补查。
         const verified = await pooled(candidates, LIST_CONCURRENCY, async ({ item, name, version }, _index, workerSignal) =>
           Array.isArray(item.versions) ? (await onlineState(item, name, version, workerSignal, auth)).ok
-            : await listedOnline(item, name, version, workerSignal, auth, refresh, metrics), combined);
+            : await listedOnline(item, name, version, workerSignal, auth, refresh, metrics, cfg, generation), combined);
         const items = verified.flatMap((ok, index) => {
           if (!ok) return [];
           const { name, description, version } = candidates[index];
@@ -433,9 +464,10 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
             ...(Number.isSafeInteger(candidates[index].item.downloadCount) && Number(candidates[index].item.downloadCount) >= 0
               ? { downloadCount: Number(candidates[index].item.downloadCount) } : {}) } satisfies NacosSkill];
         });
-        // 诊断只记录计数与耗时，不含地址、令牌和搜索词；日志失败不影响列表。
-        void Promise.resolve(log?.("nacos.list.metrics", { page, refresh, itemCount: data.pageItems.length, listed: items.length, cacheHits: metrics.cacheHits,
-          upstreamCalls: metrics.upstreamCalls, durationMs: Date.now() - started })).catch(() => undefined);
+        // 诊断只记录计数与耗时，不含地址、令牌和搜索词；日志失败（含同步抛错）不影响列表。
+        const metricsEntry = { page, refresh, itemCount: data.pageItems.length, listed: items.length, cacheHits: metrics.cacheHits,
+          upstreamCalls: metrics.upstreamCalls, durationMs: Date.now() - started };
+        try { void Promise.resolve(log?.("nacos.list.metrics", metricsEntry)).catch(() => undefined); } catch { /* 诊断日志失败不阻塞列表返回 */ }
         return { configured: true, items, page, total: Number(data.totalCount), pageSize: 20 };
       });
     },
@@ -445,7 +477,7 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
       return run(signal, async combined => {
         const { cfg, auth, item } = await verify(selected, combined);
         const files = await preview(selected, cfg, auth, combined);
-        return files ? catalogue(input, cfg, item, files).detail : (await download(input, selected, cfg, auth, item, combined)).detail;
+        return files ? catalogue(input, cfg, item, files, false).detail : (await download(input, selected, cfg, auth, item, combined, false)).detail;
       });
     },
     identity,

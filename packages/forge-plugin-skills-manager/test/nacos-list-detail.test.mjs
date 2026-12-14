@@ -55,11 +55,19 @@ test('a failing verification fails the page with its own code and stops scheduli
 });
 
 test('cancelling during concurrent verification reports cancellation', async () => {
-  const { fetcher } = library(20, (_url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })));
+  let sixInFlight;
+  const reachedPool = new Promise(resolve => { sixInFlight = resolve; });
+  const { fetcher, state } = library(20, (_url, { signal }) => {
+    if (state.inflight === 6) sixInFlight();
+    return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  });
   const controller = new AbortController();
   const pending = createNacosClient(nacosConfig, fetcher).list('', 1, controller.signal);
+  await reachedPool;
   controller.abort();
   await rejects(pending, 'cancelled');
+  assert.equal(state.metadataCalls, 6, 'cancellation happens mid-pool without scheduling the remaining pages');
+  assert.equal(state.inflight, 0, 'all in-flight metadata requests settle on abort');
 });
 
 test('list reuses affirmative online metadata for 60 seconds and a manual refresh bypasses it', async t => {
@@ -193,6 +201,14 @@ test('detail and install re-verify the online state and never trust the list cac
   const fixture = fakeNacos();
   const client = createNacosClient(nacosConfig, fixture.fetcher);
   assert.equal((await client.list()).items.length, 1);
+  // 保持 enable=true 与相同 latest，只把精确版本下线，证明详情与安装绕过 onlineCache 复验并清理旧缓存。
+  fixture.state.versionStatus = 'offline';
+  await rejects(client.detail(selected), 'notFound');
+  await rejects(client.load(selected), 'notFound');
+  assert.equal(fixture.calls.filter(call => call.url.pathname === PREVIEW || call.url.pathname === DOWNLOAD).length, 0);
+  assert.deepEqual((await client.list()).items, [], 'a version proven offline by verify is evicted from the list cache');
+  fixture.state.versionStatus = 'online';
+  assert.equal((await client.list()).items.length, 1);
   fixture.state.enable = false;
   await rejects(client.detail(selected), 'notFound');
   await rejects(client.load(selected), 'notFound');
@@ -243,4 +259,92 @@ test('list reports counts to the diagnostic log without addresses, tokens or sea
   assert.deepEqual(metrics.map(entry => entry.detail.refresh), [false, false, true]);
   assert.ok(metrics.every(entry => Number.isFinite(entry.detail.durationMs)));
   assert.doesNotMatch(JSON.stringify(events), /corp\.example|synthetic|secret-query/);
+});
+
+test('manual refresh evicts a cached skill that went offline so later listings do not resurrect it', async () => {
+  const fixture = fakeNacos();
+  const client = createNacosClient(nacosConfig, fixture.fetcher);
+  assert.equal((await client.list()).items.length, 1);
+  fixture.state.versionStatus = 'offline';
+  assert.deepEqual((await client.list('', 1, undefined, { refresh: true })).items, [], 'manual refresh observes the offline state');
+  assert.deepEqual((await client.list()).items, [], 'the next cached listing must not resurrect the offline skill');
+});
+
+test('preview rejects JSON 401/403 with auth error and resets the session without falling back', async () => {
+  for (const code of [401, 403]) {
+    const fixture = fakeNacos();
+    const client = createNacosClient(nacosConfig, fixture.fetcher);
+    assert.equal((await client.list()).items.length, 1);
+    fixture.state.versionDetail = { code, message: 'synthetic-denied' };
+    await rejects(client.detail(selected), 'auth');
+    assert.equal(fixture.calls.filter(call => call.url.pathname === DOWNLOAD).length, 0);
+    const start = fixture.calls.length;
+    await client.list();
+    assert.equal(fixture.calls.slice(start).filter(call => call.url.pathname.endsWith('/auth/user/login')).length, 1, `code ${code} clears cached token`);
+    assert.equal(fixture.calls.slice(start).filter(call => call.url.pathname === METADATA).length, 1, `code ${code} clears onlineCache`);
+  }
+});
+
+test('preview enforces the 256 KiB SKILL.md budget in UTF-8 bytes and preserves __proto__ resource names', async () => {
+  // 多字节 UTF-8 文档：字符数小于 256 KiB，但 UTF-8 字节数超过 256 KiB，应与下载路径一致拒绝。
+  const oversizedCjk = fakeNacos();
+  const cjkMd = `${skillDocument('example-skill')}${'中'.repeat(90_000)}`;
+  assert.ok(cjkMd.length < (256 << 10) && Buffer.byteLength(cjkMd, 'utf8') > (256 << 10));
+  oversizedCjk.state.versionDetail = versionDetailOf({ skillMd: cjkMd, resource: {} });
+  await rejects(createNacosClient(nacosConfig, oversizedCjk.fetcher).detail(selected), 'package');
+  assert.equal(oversizedCjk.calls.filter(call => call.url.pathname === DOWNLOAD).length, 0);
+
+  // 名为 __proto__ 的资源应作为自有文件保留，且预览摘要与下载安装包一致。
+  const protoFixture = fakeNacos();
+  protoFixture.state.versionDetail = versionDetailOf({ resource: { p: { name: '__proto__', type: '', content: 'proto-data' } } });
+  protoFixture.state.bytes = zipSync({ 'example-skill/SKILL.md': strToU8(skillDocument('example-skill')), 'example-skill/__proto__': strToU8('proto-data') });
+  const client = createNacosClient(nacosConfig, protoFixture.fetcher);
+  const detail = await client.detail(selected);
+  const pack = await client.load(selected);
+  assert.deepEqual(detail.files, ['SKILL.md', '__proto__']);
+  assert.equal(detail.digest, pack.detail.digest);
+});
+
+test('in-flight verification from a superseded session cannot poison the new session cache', async () => {
+  let markSlowEntered, releaseSlow;
+  const slowEntered = new Promise(resolve => { markSlowEntered = resolve; });
+  const slowGate = new Promise(resolve => { releaseSlow = resolve; });
+  let slowOnce = true;
+  const fetcher = async (url, options = {}) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/auth/user/login')) return Response.json({ accessToken: `tok-${new URLSearchParams(options.body).get('password')}`, tokenTtl: 18000 });
+    if (u.pathname.endsWith('/skills/list')) return Response.json({ code: 0, data: { totalCount: 1, pageItems: [{ name: 'example-skill', description: 'Example', enable: true, labels: { latest: '1.0.0' } }] } });
+    if (u.pathname === METADATA) {
+      if (slowOnce) {
+        slowOnce = false;
+        markSlowEntered();
+        await slowGate;
+        return Response.json({ code: 0, data: { name: 'example-skill', enable: true, labels: { latest: '1.0.0' }, versions: [{ version: '1.0.0', status: 'online' }] } });
+      }
+      return Response.json({ code: 0, data: { name: 'example-skill', enable: true, labels: { latest: '1.0.0' }, versions: [{ version: '1.0.0', status: 'offline' }] } });
+    }
+    throw new Error('Unexpected Nacos API ' + u.pathname);
+  };
+  const client = createNacosClient(nacosConfig, fetcher);
+  const staleRequest = client.list();
+  await slowEntered;
+  process.env.TEST_NACOS_PASSWORD = 'synthetic-rotated-password';
+  assert.deepEqual((await client.list()).items, [], 'the rotated session observes the skill offline');
+  releaseSlow();
+  await staleRequest;
+  assert.deepEqual((await client.list()).items, [], 'the completed stale request must not populate the new session cache');
+});
+
+test('aborting right before cached verification fails with cancellation and sync log failures do not break list', async () => {
+  const fixture = fakeNacos();
+  const controller = new AbortController();
+  let abortOnList = false;
+  const client = createNacosClient(nacosConfig, async (url, options) => {
+    const response = await fixture.fetcher(url, options);
+    if (abortOnList && new URL(url).pathname.endsWith('/skills/list')) controller.abort();
+    return response;
+  }, () => { throw new Error('synthetic sync log error'); });
+  assert.equal((await client.list()).items.length, 1, 'a throwing diagnostic log callback does not fail list');
+  abortOnList = true;
+  await rejects(client.list('', 1, controller.signal), 'cancelled');
 });

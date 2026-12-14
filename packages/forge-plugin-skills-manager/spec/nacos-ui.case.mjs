@@ -420,7 +420,7 @@ test('下载进行中收到对话定位搜索不打断安装，安装完成后�
   assert.equal(ui.calls.filter(call => call.path.startsWith('/nacos/list?')).length, beforeManual + 1, '安装完成后手动搜索仍正常发起请求');
 });
 
-test('手动刷新才带 refresh=1，首次加载、搜索、翻页与清空都复用 Host 的在线缓存', async t => {
+test('手动刷新才带 refresh=1，首次加载、搜索、翻页、切页重入与清空都复用 Host 的在线缓存', async t => {
   const ui = await harness(t); ui.data.total = 60;
   const lists = () => ui.calls.filter(call => call.path.startsWith('/nacos/list?')).map(call => call.path);
   assert.ok(lists().at(-1).endsWith('q=&page=1'), 'the first load reuses the cache');
@@ -430,7 +430,12 @@ test('手动刷新才带 refresh=1，首次加载、搜索、翻页与清空都�
   assert.ok(lists().at(-1).endsWith('q=report&page=2'));
   await ui.click('刷新');
   assert.ok(lists().at(-1).endsWith('q=report&page=2&refresh=1'), 'a manual refresh bypasses the cache');
+  await ui.stop();
+  await ui.start();
+  assert.ok(lists().at(-1).endsWith('q=report&page=2'), 're-entering the tab after a manual refresh reuses the cache');
+  await ui.click('刷新');
+  assert.ok(lists().at(-1).endsWith('q=report&page=2&refresh=1'), 'a second manual refresh bypasses the cache again');
   await ui.click('清空搜索');
   assert.ok(lists().at(-1).endsWith('q=&page=1'), 'clearing the search goes back to the cached path');
-  assert.equal(lists().filter(path => path.includes('refresh=1')).length, 1);
+  assert.equal(lists().filter(path => path.includes('refresh=1')).length, 2);
 });

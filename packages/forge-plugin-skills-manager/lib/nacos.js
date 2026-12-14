@@ -64,6 +64,7 @@ function decodeBase64(content) {
   return Buffer.from(content, "base64");
 }
 async function pooled(items, limit, worker, signal) {
+  signal.throwIfAborted();
   const results = new Array(items.length);
   const stop = new AbortController();
   const workerSignal = AbortSignal.any([signal, stop.signal]);
@@ -74,6 +75,7 @@ async function pooled(items, limit, worker, signal) {
       const index = next++;
       if (index >= items.length) return;
       try {
+        workerSignal.throwIfAborted();
         results[index] = await worker(items[index], index, workerSignal);
       } catch (caught) {
         if (failure === void 0) {
@@ -90,9 +92,12 @@ async function pooled(items, limit, worker, signal) {
 function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
   let token;
   const onlineCache = /* @__PURE__ */ new Map();
+  let sessionGeneration = 0;
+  const cacheKey = (cfg, name) => JSON.stringify([cfg.base, cfg.namespace, name]);
   function forgetSession() {
     token = void 0;
     onlineCache.clear();
+    sessionGeneration += 1;
   }
   function identity(input) {
     const selected = validateNacosSelection(input);
@@ -267,8 +272,8 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     }
     return { ok: meta.enable === true && object(meta.labels) && meta.labels.latest === version && online.includes(version), online };
   }
-  async function listedOnline(item, name, version, signal, auth, refresh, metrics) {
-    const key = JSON.stringify([settings().base, settings().namespace, name]);
+  async function listedOnline(item, name, version, signal, auth, refresh, metrics, cfg, generation) {
+    const key = cacheKey(cfg, name);
     const cached = onlineCache.get(key);
     if (!refresh && cached) {
       onlineCache.delete(key);
@@ -280,12 +285,16 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     }
     metrics.upstreamCalls += 1;
     const state = await onlineState(item, name, version, signal, auth);
-    if (state.ok) {
-      onlineCache.delete(key);
-      onlineCache.set(key, { until: Date.now() + ONLINE_TTL_MS, versions: state.online });
-      for (const oldest of onlineCache.keys()) {
-        if (onlineCache.size <= ONLINE_CACHE_LIMIT) break;
-        onlineCache.delete(oldest);
+    if (generation === sessionGeneration && !signal.aborted) {
+      if (state.ok) {
+        onlineCache.delete(key);
+        onlineCache.set(key, { until: Date.now() + ONLINE_TTL_MS, versions: state.online });
+        for (const oldest of onlineCache.keys()) {
+          if (onlineCache.size <= ONLINE_CACHE_LIMIT) break;
+          onlineCache.delete(oldest);
+        }
+      } else {
+        onlineCache.delete(key);
       }
     }
     return state.ok;
@@ -293,6 +302,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
   async function verify(selected, combined) {
     const cfg = settings();
     const auth = await access(combined);
+    const generation = sessionGeneration;
     const metadata = json(await request("/v3/admin/ai/skills/list", { namespaceId: cfg.namespace, skillName: selected.name, search: "accurate", pageNo: "1", pageSize: "20" }, combined, auth));
     if (metadata.code === 401 || metadata.code === 403) {
       forgetSession();
@@ -301,10 +311,13 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     if (metadata.code !== 0 || !object(metadata.data) || !Array.isArray(metadata.data.pageItems)) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u5217\u8868\u683C\u5F0F\u4E0D\u517C\u5BB9");
     const item = metadata.data.pageItems.find((entry) => object(entry) && entry.name === selected.name);
     if (object(item)) validateNamespace(item, cfg.namespace);
-    if (!object(item) || item.enable !== true || !object(item.labels) || item.labels.latest !== selected.version || !(await onlineState(item, selected.name, selected.version, combined, auth)).ok) throw error("notFound", "\u6280\u80FD\u7248\u672C\u5DF2\u53D8\u66F4\u3001\u4E0B\u7EBF\u6216\u672A\u53D1\u5E03\uFF0C\u8BF7\u5237\u65B0\u516C\u5171\u5E93", 404);
+    if (!object(item) || item.enable !== true || !object(item.labels) || item.labels.latest !== selected.version || !(await onlineState(item, selected.name, selected.version, combined, auth)).ok) {
+      if (generation === sessionGeneration) onlineCache.delete(cacheKey(cfg, selected.name));
+      throw error("notFound", "\u6280\u80FD\u7248\u672C\u5DF2\u53D8\u66F4\u3001\u4E0B\u7EBF\u6216\u672A\u53D1\u5E03\uFF0C\u8BF7\u5237\u65B0\u516C\u5171\u5E93", 404);
+    }
     return { cfg, auth, item };
   }
-  function catalogue(input, cfg, item, files) {
+  function catalogue(input, cfg, item, files, includeEntries = true) {
     const selected = validateNacosSelection(input);
     const document = parseSkillDoc(decodeUtf8(files["SKILL.md"], "package"));
     if (document.map.name !== selected.name || typeof document.map.description !== "string" || !document.map.description.trim() || !document.body.trim()) throw error("package", "\u6280\u80FD\u5305\u540D\u79F0\u4E0E\u8BF7\u6C42\u4E0D\u4E00\u81F4\uFF0C\u6216\u7F3A\u5C11\u6709\u6548\u8BF4\u660E");
@@ -313,7 +326,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     const entries = [];
     for (const path of names) {
       digest.update(JSON.stringify([path, createHash("sha256").update(files[path]).digest("hex")]));
-      entries.push({ path, data: Buffer.from(files[path]).toString("base64") });
+      if (includeEntries) entries.push({ path, data: Buffer.from(files[path]).toString("base64") });
     }
     const detail = {
       name: selected.name,
@@ -327,7 +340,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     };
     return { id: identity(input), pack: { name: selected.name, entries }, detail };
   }
-  async function download(input, selected, cfg, auth, item, combined) {
+  async function download(input, selected, cfg, auth, item, combined, includeEntries = true) {
     const bytes = await request("/v3/client/ai/skills", { namespaceId: cfg.namespace, name: selected.name, version: selected.version }, combined, auth, void 0, 10 << 20);
     const seen = createPortablePathSet();
     let count = 0, total = 0;
@@ -347,24 +360,31 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     const names = Object.keys(files);
     const prefix = names.includes("SKILL.md") ? "" : selected.name + "/";
     if (!names.length || names.some((p) => !p.startsWith(prefix)) || !files[prefix + "SKILL.md"] || files[prefix + "SKILL.md"].length > MAX_DOCUMENT_BYTES) throw error("package", "\u6280\u80FD\u5305\u5FC5\u987B\u53EA\u5305\u542B\u6240\u9009\u6280\u80FD\u53CA\u5176\u5B8C\u6574\u8D44\u6E90");
-    return catalogue(input, cfg, item, Object.fromEntries(names.map((name) => [name.slice(prefix.length), files[name]])));
+    const stripped = /* @__PURE__ */ Object.create(null);
+    for (const name of names) stripped[name.slice(prefix.length)] = files[name];
+    return catalogue(input, cfg, item, stripped, includeEntries);
   }
   async function preview(selected, cfg, auth, combined) {
     const bytes = await send("/v3/admin/ai/skills/version", { namespaceId: cfg.namespace, skillName: selected.name, version: selected.version }, combined, auth, void 0, PREVIEW_LIMIT, true);
     if (bytes === void 0) return void 0;
     const result = json(bytes);
+    if (result.code === 401 || result.code === 403) {
+      forgetSession();
+      throw error("auth", "\u4F01\u4E1A\u6280\u80FD\u5E93\u53EA\u8BFB\u8D26\u53F7\u6743\u9650\u4E0D\u8DB3", 403);
+    }
     if (result.code !== 0 || !object(result.data)) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u8BE6\u60C5\u683C\u5F0F\u4E0D\u517C\u5BB9");
     const data = result.data;
     validateNamespace(data, cfg.namespace);
     if (data.name !== selected.name) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u8BE6\u60C5\u540D\u79F0\u4E0D\u5339\u914D");
     const invalid = () => error("package", "\u6280\u80FD\u5305\u65E0\u6548\u3001\u8DEF\u5F84\u4E0D\u5B89\u5168\u6216\u5927\u5C0F\u8D85\u9650");
-    if (typeof data.skillMd !== "string" || data.skillMd.length > MAX_DOCUMENT_BYTES || data.resource != null && !object(data.resource)) throw invalid();
-    const files = { "SKILL.md": Buffer.from(data.skillMd, "utf8") };
+    if (typeof data.skillMd !== "string" || Buffer.byteLength(data.skillMd, "utf8") > MAX_DOCUMENT_BYTES || data.resource != null && !object(data.resource)) throw invalid();
+    const files = /* @__PURE__ */ Object.create(null);
+    files["SKILL.md"] = Buffer.from(data.skillMd, "utf8");
     const seen = createPortablePathSet();
     seen.add("SKILL.md");
-    let total = files["SKILL.md"].byteLength;
+    let count = 1, total = files["SKILL.md"].byteLength;
     for (const value of Object.values(data.resource ?? {})) {
-      if (!object(value)) throw invalid();
+      if (++count > MAX_FILES || !object(value)) throw invalid();
       const { name, type, content, metadata } = value;
       if (typeof name !== "string" || !name || name.length > 512 || type !== void 0 && type !== null && typeof type !== "string" || content !== void 0 && content !== null && typeof content !== "string" || metadata !== void 0 && metadata !== null && !object(metadata)) throw invalid();
       const path = type ? `${type}/${name}` : name;
@@ -372,7 +392,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
       if (path.length > 512 || parts.length > 64 || parts.some((p) => !isPortableFileSegment(p)) || !seen.add(path)) throw invalid();
       const text = content ?? "";
       const bytes2 = metadata?.encoding === "base64" ? decodeBase64(text) : Buffer.from(text, "utf8");
-      if (bytes2.byteLength > MAX_FILE_BYTES || (total += bytes2.byteLength) > MAX_TOTAL_BYTES || Object.keys(files).length >= MAX_FILES) throw invalid();
+      if (bytes2.byteLength > MAX_FILE_BYTES || (total += bytes2.byteLength) > MAX_TOTAL_BYTES) throw invalid();
       files[path] = bytes2;
     }
     return files;
@@ -391,8 +411,10 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
       const refresh = options?.refresh === true;
       return run(signal, async (combined) => {
         const started = Date.now();
-        const namespace = settings().namespace;
+        const cfg = settings();
+        const namespace = cfg.namespace;
         const auth = await access(combined);
+        const generation = sessionGeneration;
         const v = json(await request("/v3/admin/ai/skills/list", { namespaceId: namespace, skillName: query, search: "blur", orderBy: "download_count", pageNo: String(page), pageSize: "20" }, combined, auth));
         if (v.code === 401 || v.code === 403) {
           forgetSession();
@@ -410,7 +432,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
           candidates.push({ item, name: item.name, description: item.description, version: item.labels.latest });
         }
         const metrics = { cacheHits: 0, upstreamCalls: 0 };
-        const verified = await pooled(candidates, LIST_CONCURRENCY, async ({ item, name, version }, _index, workerSignal) => Array.isArray(item.versions) ? (await onlineState(item, name, version, workerSignal, auth)).ok : await listedOnline(item, name, version, workerSignal, auth, refresh, metrics), combined);
+        const verified = await pooled(candidates, LIST_CONCURRENCY, async ({ item, name, version }, _index, workerSignal) => Array.isArray(item.versions) ? (await onlineState(item, name, version, workerSignal, auth)).ok : await listedOnline(item, name, version, workerSignal, auth, refresh, metrics, cfg, generation), combined);
         const items = verified.flatMap((ok, index) => {
           if (!ok) return [];
           const { name, description, version } = candidates[index];
@@ -422,7 +444,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
             ...Number.isSafeInteger(candidates[index].item.downloadCount) && Number(candidates[index].item.downloadCount) >= 0 ? { downloadCount: Number(candidates[index].item.downloadCount) } : {}
           }];
         });
-        void Promise.resolve(log?.("nacos.list.metrics", {
+        const metricsEntry = {
           page,
           refresh,
           itemCount: data.pageItems.length,
@@ -430,7 +452,11 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
           cacheHits: metrics.cacheHits,
           upstreamCalls: metrics.upstreamCalls,
           durationMs: Date.now() - started
-        })).catch(() => void 0);
+        };
+        try {
+          void Promise.resolve(log?.("nacos.list.metrics", metricsEntry)).catch(() => void 0);
+        } catch {
+        }
         return { configured: true, items, page, total: Number(data.totalCount), pageSize: 20 };
       });
     },
@@ -440,7 +466,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
       return run(signal, async (combined) => {
         const { cfg, auth, item } = await verify(selected, combined);
         const files = await preview(selected, cfg, auth, combined);
-        return files ? catalogue(input, cfg, item, files).detail : (await download(input, selected, cfg, auth, item, combined)).detail;
+        return files ? catalogue(input, cfg, item, files, false).detail : (await download(input, selected, cfg, auth, item, combined, false)).detail;
       });
     },
     identity,

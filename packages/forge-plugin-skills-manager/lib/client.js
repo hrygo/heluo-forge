@@ -18116,6 +18116,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     const [, setOperationRevision] = react2.useState(0);
     const [checking, setChecking] = react2.useState(false);
     const listEpoch = react2.useRef(0);
+    const consumedFreshRevision = react2.useRef(0);
     const detailEpoch = react2.useRef(0);
     const operation = react2.useRef(null);
     const mounted = react2.useRef(true);
@@ -18180,9 +18181,11 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       if (pendingSearch()) return;
       const controller = new AbortController();
       const epoch = ++listEpoch.current;
+      const fresh = requested.fresh && consumedFreshRevision.current !== requested.revision;
+      if (fresh) consumedFreshRevision.current = requested.revision;
       setListLoading(true);
       setListError(null);
-      api(`/nacos/list?q=${encodeURIComponent(requested.query)}&page=${requested.page}${requested.fresh ? "&refresh=1" : ""}`, { signal: controller.signal }).then((data) => {
+      api(`/nacos/list?q=${encodeURIComponent(requested.query)}&page=${requested.page}${fresh ? "&refresh=1" : ""}`, { signal: controller.signal }).then((data) => {
         if (epoch === listEpoch.current && !controller.signal.aborted) setListing({ data, query: requested.query });
       }).catch((error) => {
         if (epoch === listEpoch.current && !controller.signal.aborted) setListError(translateError2(t, error));
