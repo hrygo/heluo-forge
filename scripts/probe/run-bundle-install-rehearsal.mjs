@@ -174,6 +174,7 @@ async function bootInstalledWebComposition(tarball) {
   const closed = new Promise((settle) => child.once('close', settle));
   child.once('error', (error) => { output += `\nspawn error: ${error.message}`; });
   const deadline = setTimeout(() => child.kill('SIGTERM'), 120_000);
+  const loginView = { status: null, state: null, anonymous: null, error: null };
   try {
     await new Promise((settle) => {
       const poll = setInterval(() => {
@@ -184,6 +185,30 @@ async function bootInstalledWebComposition(tarball) {
       }, 100);
       closed.then(() => { clearInterval(poll); settle(); });
     });
+    // 宿主升级会换掉 Connection 的鉴权接口（旧版宿主的 requestRejection → 新版宿主的
+    // connection.authentication）。守卫若仍读旧接口，登录视图会永远 503，而启动
+    // 公告与行激活都看不出异常。用真实浏览器同一路径取证：带会话 Cookie 取视图
+    // 必须 200 且返回结构化的 state，不带凭据必须 401。
+    const url = output.match(/dsh web: (http:\/\/\S+)/u)?.[1];
+    if (url) {
+      try {
+        const entry = new URL(url);
+        const index = await fetch(url, { redirect: 'manual' });
+        const cookie = index.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
+        const view = await fetch(new URL('/api/forge-iam/view', entry), {
+          headers: { cookie, origin: entry.origin },
+        });
+        const body = await view.json().catch(() => null);
+        const anonymous = await fetch(new URL('/api/forge-iam/view', entry), {
+          headers: { origin: entry.origin },
+        });
+        loginView.status = view.status;
+        loginView.state = body?.state ?? null;
+        loginView.anonymous = anonymous.status;
+      } catch (error) {
+        loginView.error = error.message;
+      }
+    }
   } finally {
     clearTimeout(deadline);
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
@@ -193,6 +218,16 @@ async function bootInstalledWebComposition(tarball) {
   record('web-composition-boots-with-every-row-active', output.includes('dsh web: ') && inactive.length === 0, {
     announcement: output.includes('dsh web: '), inactive: inactive.slice(0, 8),
   });
+  record(
+    'web-composition-serves-the-enterprise-login-view',
+    loginView.status === 200 && typeof loginView.state === 'string',
+    loginView,
+  );
+  record(
+    'web-composition-rejects-an-unauthenticated-login-view',
+    loginView.anonymous === 401,
+    loginView,
+  );
 }
 
 async function probeCompactionDefaults(host, profileRows) {

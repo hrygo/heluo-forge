@@ -191,6 +191,7 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
 
   let currentWebServer;
   let currentConnection;
+  let currentConnectionAuthentication;
   let modelServices;
   let managedRuntime;
   const loginPresentation = env.HELUO_IAM_DESKTOP === '1' ? 'desktop' : undefined;
@@ -263,6 +264,9 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
     currentConnection = undefined;
     if (typeof offConnection === 'function') offConnection();
     else await offConnection?.dispose?.();
+    currentConnectionAuthentication = undefined;
+    if (typeof offConnectionAuthentication === 'function') offConnectionAuthentication();
+    else await offConnectionAuthentication?.dispose?.();
     modelServices = undefined;
     agentDefaultModelService = undefined;
     if (typeof offAgentDefaultModel === 'function') offAgentDefaultModel();
@@ -290,6 +294,7 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
   let disposeBrokerProvide;
   let offWebServer;
   let offConnection;
+  let offConnectionAuthentication;
   let offCredentials;
   let offAtomicStore;
   let offClientSecret;
@@ -479,6 +484,14 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
         currentConnection = binding;
         return () => { if (currentConnection === binding) currentConnection = undefined; };
       });
+      // 旧版宿主的 Connection 自带 requestRejection；新版宿主把它拆成
+      // connection.authentication 子服务。严格注入代理不允许未声明就读取
+      // 子服务，所以单独注入，缺失时保持 undefined 交给守卫按旧形态判断。
+      offConnectionAuthentication = ctx.inject(['connection.authentication'], (host) => {
+        const binding = host['connection.authentication'];
+        currentConnectionAuthentication = binding;
+        return () => { if (currentConnectionAuthentication === binding) currentConnectionAuthentication = undefined; };
+      });
       // Images are model input, not a tool: the enterprise route needs the
       // durable attachment service to project every stored image into a request.
       // Bind it through injection like the other lazy dependencies and clear the
@@ -502,7 +515,14 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
           loginPresentation,
           getOrigin: () => host.webServer.getOrigin?.(),
           getBridgeSecret: () => service.bridgeCapability().catch(() => undefined),
-          getConnection: () => currentConnection,
+          getConnection: () => {
+            try {
+              if (currentConnection && typeof currentConnection.requestRejection === 'function') return currentConnection;
+            } catch {
+              // 新版宿主的严格代理拒绝读取未注入的 requestRejection。
+            }
+            return { connection: currentConnection, authentication: currentConnectionAuthentication };
+          },
         });
         // 当前基线的 Web 路由默认要求认证（未带凭据先被 401 拦下），而登录与回调必须匿名可达；
         // 鉴权由处理链自己的会话与 CSRF 校验负责，因此这里显式声明 anonymous。

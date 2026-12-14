@@ -81,7 +81,11 @@ for (const profile of profiles) {
       }
     }
     assert.match(output, /install-real-loader-instantiates-members/);
-    if (profile === 'web') assert.match(output, /^ok +web-composition-boots-with-every-row-active$/mu);
+    if (profile === 'web') {
+      assert.match(output, /^ok +web-composition-boots-with-every-row-active$/mu);
+      assert.match(output, /^ok +web-composition-serves-the-enterprise-login-view$/mu);
+      assert.match(output, /^ok +web-composition-rejects-an-unauthenticated-login-view$/mu);
+    }
     assert.match(output, /installed-skill-candidate-shape/);
     assert.match(output, /installed-skill-get-by-candidate/);
     assert.match(output, /installed-patch-independent-manager-and-policy-union/);
