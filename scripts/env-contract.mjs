@@ -12,6 +12,7 @@
  *
  *   node scripts/env-contract.mjs report [--json]        list every section and key with its description: the administrator's checklist
  *   node scripts/env-contract.mjs template [--required]  print the document's skeleton: every key with an empty value
+ *   node scripts/env-contract.mjs types                  print the document's shape as a TypeScript declaration, checked in under docs/contracts
  *   node scripts/env-contract.mjs validate <file>        judge a document with the build's own rules, before it is saved
  *   node scripts/env-contract.mjs stage --output <file>  read the Secret from the environment, judge it and write it for the build
  */
@@ -28,9 +29,11 @@ import {
   RELEASE_DOCUMENT_KEYS,
   RELEASE_DOCUMENT_PARTS,
   RELEASE_DOCUMENT_SECTIONS,
+  RELEASE_SECRETS,
   releaseConfigFromJsonText,
   releaseDocumentPathOf,
   releaseDocumentText,
+  releaseEntryOf,
 } from './lib/release-config.mjs';
 
 const BUILD_TITLE = 'scripts（统一构建自身的输入）';
@@ -40,6 +43,8 @@ const PART_TITLES = Object.freeze({
   common: '不属于任何插件的取值：出包自己的输入、桌面壳的设置与网络判定入口',
   plugin: '插件自己的取值，一个插件一段',
 });
+/** Where the type declaration is checked in, and the command that writes it. */
+export const TYPES_PATH = 'docs/contracts/release-config.d.ts';
 
 /**
  * A value shorter than this is not registered as a mask: a mask of `true` or `stable` would strike
@@ -79,6 +84,78 @@ export function template({ required = false } = {}) {
   return releaseDocumentText(Object.fromEntries(keys.map((key) => [key, requiredKey(key) ? '<required>' : ''])));
 }
 
+/** A property as TypeScript writes it: an identifier as it is, any other name in quotes. */
+const propertyName = (step) => (/^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(step) ? step : JSON.stringify(step));
+/** A one-line documentation comment: a description cannot end it early or break it. */
+const comment = (text) => `/** ${text.replaceAll('*/', '*\\/').replace(/\s*\n\s*/gu, ' ')} */`;
+const SECRETS_TITLE = '这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按引用名写入凭据库，引用名的得出见文件开头';
+
+/**
+ * The document's shape as a TypeScript declaration: every key the document may carry at its path,
+ * each with its description, a required one without a question mark. It is generated from the
+ * declaration and checked in under `docs/contracts/`, for the administrator and the developer to
+ * read; nothing is type-checked with it, since the Secret is JSON and `validate` judges a value.
+ * Only the two parts are named types: the rest is one tree, so it reads like the JSON it describes.
+ */
+export function types() {
+  const lines = [
+    '/**',
+    ' * 发布配置文档的形状（CORP-DSH-ENG-005 §4）。',
+    ' *',
+    ` * 由 \`node scripts/env-contract.mjs types\` 从声明 \`services/forge-desktop/enterprise-config.mjs\` 生成，不手改：`,
+    ` * 改声明，再运行 \`node scripts/env-contract.mjs types > ${TYPES_PATH}\`。`,
+    ' * 这里只有名称与说明，没有取值。取值是 GitHub `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG`，',
+    ' * 一份同形状的 JSON：分 `common` 与 `plugin` 两部分，每个键一个字符串，没有问号的键必填。',
+    ' * 要填写的骨架由 `node scripts/env-contract.mjs template` 给出，保存前用',
+    ' * `node scripts/env-contract.mjs validate <文件>` 核对。',
+    ' *',
+    ' * 密钥只写在所属分组的 `secrets` 里，排在各分组的最后：属于某个网络的放在那个网络里，如',
+    ' * `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。',
+    ' * 密钥不进包内的配置文件，随员工包以加密文件交付，安装时按引用名写入凭据库。引用名由路径得出：',
+    ' * 去掉 `secrets` 是它在密钥清单里的名字，前面加上命名空间并改成小写下划线，就是引用名，',
+    ' * 如 `xiaoyuan_office_pulsar_token`。',
+    ' */',
+    'export interface ReleaseConfig {',
+  ];
+  const emit = (leaves, from, depth) => {
+    const pad = '  '.repeat(depth);
+    const written = new Set();
+    for (const leaf of leaves) {
+      const step = leaf.steps[from];
+      if (written.has(step)) continue;
+      written.add(step);
+      const here = leaves.filter((candidate) => candidate.steps[from] === step);
+      const name = propertyName(step);
+      if (leaf.steps.length === from + 1) {
+        const { description, required } = releaseEntryOf(leaf.key);
+        lines.push(`${pad}${comment(`${description}${required ? '（必填）' : ''}`)}`, `${pad}${name}${required ? '' : '?'}: string;`);
+      } else {
+        // Of the groups only `secrets` says what it is: a section does, below, where it opens.
+        if (step === RELEASE_SECRETS) lines.push(`${pad}${comment(SECRETS_TITLE)}`);
+        lines.push(`${pad}${name}?: {`);
+        emit(here, from + 1, depth + 1);
+        lines.push(`${pad}};`);
+      }
+    }
+  };
+  for (const part of RELEASE_DOCUMENT_PARTS) {
+    lines.push(`  ${comment(PART_TITLES[part])}`, `  ${part}?: {`);
+    for (const { name, leaves, description, owner } of RELEASE_DOCUMENT_SECTIONS.filter((section) => section.under === part)) {
+      // A section with nothing the document may carry is not in the document, so not in its shape.
+      const carried = leaves.filter(({ ci }) => ci);
+      if (carried.length === 0) continue;
+      const title = [description, owner === null ? null : `（${owner}）`].filter(Boolean).join('');
+      if (title !== '') lines.push(`    ${comment(title)}`);
+      lines.push(`    ${propertyName(name)}?: {`);
+      emit(carried, 0, 3);
+      lines.push('    };');
+    }
+    lines.push('  };');
+  }
+  lines.push('}');
+  return `${lines.join('\n')}\n`;
+}
+
 /** The administrator's checklist: every section, every key at its path, and what it means. */
 function report() {
   const lines = [
@@ -86,7 +163,9 @@ function report() {
     `The only entry is the ${RELEASE_CONFIG_SECRET} Secret of the release-bundle environment: one JSON document in two parts, common for what belongs to no plugin and plugin with a section per plugin, each key at its path.`,
     'Parts and sections follow the declaration; a key is written at <part>.<section>.<path>.',
     'A plugin\'s section is its configuration as the plugin itself names it: the package carries it as it is written, without the secrets, which travel in the secrets manifest.',
+    'A secret sits in the secrets group of the block it belongs to, a network\'s token in that network, and nowhere else: the package delivers it under the reference that follows from its place, as dev.secrets.pulsarToken under xiaoyuan_dev_pulsar_token.',
     'A value that differs by network is written under its network, dev or office: the package carries both, and the plugin uses the one for the network the installer found.',
+    `The shape of the document with every description is ${TYPES_PATH}, printed by: node scripts/env-contract.mjs types`,
     `declared keys: ${DECLARED_RELEASE_KEYS.length}   legacy keys: ${Object.keys(LEGACY_RELEASE_KEYS).length}   keys the document may carry: ${RELEASE_DOCUMENT_KEYS.length}`,
     'Each row is the key at its path in the document, then its sensitivity, kind, whether it is required and where it may come from;',
     'the last line of a row names the HELUO_ key the environment and the KEY=VALUE file of a local drill still use.',
@@ -199,6 +278,10 @@ async function main(argv) {
     process.stdout.write(template({ required: rest.includes('--required') }));
     return;
   }
+  if (command === 'types') {
+    process.stdout.write(types());
+    return;
+  }
   if (command === 'validate') {
     const values = await validate(rest[0]);
     console.log(`release configuration: ${Object.keys(values).length} of ${RELEASE_DOCUMENT_KEYS.length} keys set, none refused`);
@@ -209,7 +292,7 @@ async function main(argv) {
     await stage(at === -1 ? undefined : rest[at + 1]);
     return;
   }
-  console.error('usage: node scripts/env-contract.mjs report [--json] | template [--required] | validate <file> | stage --output <file>');
+  console.error('usage: node scripts/env-contract.mjs report [--json] | template [--required] | types | validate <file> | stage --output <file>');
   process.exitCode = 1;
 }
 

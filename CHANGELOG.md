@@ -8,7 +8,7 @@
 
 ## [Unreleased]
 
-本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，并在 IAM 网关迁移后继续使用原有个人凭证；同时降低并发登录与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。发布配置改为环境里一份 JSON 文档，通用的取值与各插件自己的分开放，制包方新增配置项不再需要修改工作流；随员工包交付的扩展在文档里用一个列表指定，每个扩展只构建一次。
+本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，并在 IAM 网关迁移后继续使用原有个人凭证；同时降低并发登录与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。发布配置改为环境里一份 JSON 文档，通用的取值与各插件自己的分开放，密钥集中写在各自的 `secrets` 分组里，文档的形状有一份带说明的类型声明可查，制包方新增配置项不再需要修改工作流；随员工包交付的扩展在文档里用一个列表指定，每个扩展只构建一次。
 
 ### Added
 
@@ -16,6 +16,7 @@
 - `forge-plugin-skills-manager` 支持 Git 仓库技能订阅与受控对话内操作能力（#888）。
 - 建立项目 `CHANGELOG.md` 规范与 Release Notes 自动联动机制（支持 `check:changelog`、`changelog:draft`、`changelog:release`、`changelog:extract`）。
 - `node scripts/env-contract.mjs` 新增 `template`（输出发布配置文档的骨架）、`validate`（保存前用构建的规则核对文档）与 `stage`（工作流的暂存步骤）三个子命令。
+- `node scripts/env-contract.mjs` 新增 `types` 子命令，输出发布配置文档形状的 TypeScript 声明并入库为 `docs/contracts/release-config.d.ts`：每个可携带的键在它的路径上并带说明，必填的键没有问号。管理员与开发者照它读文档长什么样，取值仍由 `validate` 核对（#966）。
 
 ### Changed
 
@@ -23,7 +24,7 @@
 - `forge-plugin-experts` 完成 V1.1.0 Phase 1 架构收敛：退役 Track B `@` 语法，引入 `LOCKED_REVOKED` 锁定态与策略绑定校验（#880）。
 - `forge-plugin-devops-workbench` 重构 RMP SSO singleflight 取消解耦与缓存代次管理，避免并发请求互相取消导致登录态失效（#872）。
 - `forge-core-iam` 个人访问凭证不再按网关地址绑定（ADR-37）：企业迁移 AI 网关地址后，已保存的凭证继续用于新地址，员工升级无需重新申请或录入，已启用模型与首选模型保留；需要重录时界面说明原因并提供网关控制台入口（#910）。
-- 发布配置的取值入口改为 `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG`，取值是一份分 `common` 与 `plugin` 两部分的 JSON 文档（ADR-39）：不属于任何插件的取值在 `common`，每个插件在 `plugin` 里有一段，取值按路径写在段里，如 `plugin.iam.clientId`、`plugin.xiaoyuan.dev.apiBaseUrl`、`common.build.desktopExtensions`。插件的段就是插件的配置：出包时去掉密钥，原样写进员工包的统一配置文件，文档与插件配置之间不另设名字映射。取值随网络变化的键按网络名 `dev`、`office` 分组，两个网络的取值都随包交付，由插件按安装器判定的网络选用。工作流只映射这一个 Secret，由暂存步骤校验后交给统一构建，新增发布配置键只改声明；报错与步骤摘要按文档里的路径点名。桌面扩展是否随包、适用哪个网络并入同一份文档，由企业的配置决定；首次出包前须先保存该 Secret，文档里用 `common.build.desktopExtensions` 指定随包的扩展（#783，#966）。
+- 发布配置的取值入口改为 `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG`，取值是一份分 `common` 与 `plugin` 两部分的 JSON 文档（ADR-39）：不属于任何插件的取值在 `common`，每个插件在 `plugin` 里有一段，取值按路径写在段里，如 `plugin.iam.clientId`、`plugin.xiaoyuan.dev.apiBaseUrl`、`common.build.desktopExtensions`。插件的段就是插件的配置：出包时去掉各分组里的 `secrets`，原样写进员工包的统一配置文件，文档与插件配置之间不另设名字映射。密钥只写在所属分组的 `secrets` 里：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。引用名由路径推出，如 `xiaoyuan_office_pulsar_token`，密钥清单里的条目不变。取值随网络变化的键按网络名 `dev`、`office` 分组，两个网络的取值都随包交付，由插件按安装器判定的网络选用。工作流只映射这一个 Secret，由暂存步骤校验后交给统一构建，新增发布配置键只改声明；报错与步骤摘要按文档里的路径点名。桌面扩展是否随包、适用哪个网络并入同一份文档，由企业的配置决定；首次出包前须先保存该 Secret，文档里用 `common.build.desktopExtensions` 指定随包的扩展（#783，#966）。
 - 随员工包交付的插件除企业底座外统一归桌面扩展（ADR-40）：研发套件与小原并入扩展登记表，是否随包只看发布配置文档的 `common.build.desktopExtensions`；每个列出的扩展由员工包作业构建一次并随员工包交付，桌面作业只搬运核对。终端的插件资产只含企业底座。首次用新构建出包前须在文档里写出要随包的扩展，要带研发套件写 `engineering`（#955）。
 - `forge-plugin-xiaoyuan` 办公网环境的配置键由 `oa` 改为 `office`，与开发测试网的 `dev` 及发布配置文档里的网络名一致：企业命名空间与开发 Profile 的行配置都只认 `office`，照旧名 `oa` 写的配置在启动时被拒绝，不会被悄悄忽略。令牌的凭据引用由 `xiaoyuan_oa_pulsar_token` 改为 `xiaoyuan_office_pulsar_token`，密钥清单里的条目相应改名；开发 Profile 的行里把 `oa:` 改成 `office:` 即可，旧引用没有随已发布的版本交付过，不涉及迁移（#966）。
 

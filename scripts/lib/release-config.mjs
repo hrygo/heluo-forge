@@ -14,10 +14,12 @@
  *
  * The document alone is grouped (CORP-DSH-ENG-005 §4.3): two parts, `common` for what belongs
  * to no plugin and `plugin` for the plugins' own values, a section per namespace under its part,
- * and under it each key at the path its declaration names, the field it fills as a rule. The
- * parser lays the sections out into the record of keys; `releaseDocumentOf` lays the record
- * back into parts and sections, which is what the skeleton and the staged file are written as.
- * A refusal of a document names the path; a refusal of the environment still names the key.
+ * and under it each key at the path its declaration names, the field it fills as a rule. A secret
+ * sits in no field: it is written in the `secrets` group of the block it belongs to and delivered
+ * under a reference that follows from its place. The parser lays the sections out into the record
+ * of keys; `releaseDocumentOf` lays the record back into parts and sections, which is what the
+ * skeleton and the staged file are written as. A refusal of a document names the path; a refusal
+ * of the environment still names the key.
  *
  * `HELUO_IAM_CLIENT_SECRET` never enters the patch layer: it travels beside the plugin
  * tarball for first-run provisioning. The desktop keys and the network zone keys never
@@ -60,13 +62,24 @@ const PATH_STEP = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
 /** The steps of a document path, or undefined when it is not one. */
 const pathSteps = (path) => (typeof path === 'string' && path.split('.').every((step) => PATH_STEP.test(step)) ? path.split('.') : undefined);
 
-/** `dev.pulsarToken` becomes `dev_pulsar_token`: a credential reference is `<namespace>_<field>`. */
+/** `dev.pulsarToken` becomes `dev_pulsar_token`: a credential reference is `<namespace>_<name>`. */
 const snakeCase = (text) => text.replaceAll('.', '_').replace(/([a-z0-9])([A-Z])/gu, '$1_$2').toLowerCase();
 
-/** The reference a delivered secret is stored and read under: `<namespace>_<field>` (CORP-DSH-ARCH-009 §7.3). */
+/**
+ * The reference a delivered secret is stored and read under: `<namespace>_<name>`, the name being
+ * the secret's place in its section with `secrets` left out (CORP-DSH-ARCH-009 §7.3).
+ */
 export const credentialRefOf = (namespace, field) => `${namespace}_${snakeCase(field)}`;
 /** The file it travels in under `secrets/`: the reference with dashes. */
 export const deliveredSecretFileOf = (namespace, field) => `${credentialRefOf(namespace, field).replaceAll('_', '-')}.txt`;
+
+/**
+ * The group a block of a section keeps its secrets in, and nothing else. A secret is written
+ * nowhere else in the document: one that belongs to a network sits in that network's group, as in
+ * `dev.secrets.pulsarToken`, and one that belongs to the plugin as a whole in the `secrets` of its
+ * section. Everything around it is the plugin's configuration as it is written.
+ */
+export const RELEASE_SECRETS = 'secrets';
 
 /** The key that lists the desktop extensions an employee package carries. */
 export const DESKTOP_EXTENSIONS_KEY = 'HELUO_DESKTOP_EXTENSIONS';
@@ -129,6 +142,10 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
     // The document has two parts, common and plugin, and one section per namespace under the part the
     // namespace names, called after the namespace unless it says otherwise.
     if (!RELEASE_DOCUMENT_PARTS.includes(group.under)) problems.push(`namespace ${namespace}: say whether its section sits under common or plugin`);
+    // The type declaration shows it above a section, so it is a line of text or nothing.
+    if (group.description !== undefined && (typeof group.description !== 'string' || group.description.trim() === '')) {
+      problems.push(`namespace ${namespace}: the description of its section is a line of text`);
+    }
     const section = group.section ?? namespace;
     if (typeof section !== 'string' || !SECTION_NAME.test(section)) problems.push(`namespace ${namespace}: the section name is lower case, with a dash between words`);
     if (sections.has(section)) problems.push(`namespace ${namespace}: the section ${section} is already the section of ${sections.get(section)}`);
@@ -139,6 +156,7 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
       problems.push(`namespace ${namespace} holds declared keys but is not in the declaration order`);
     }
     const places = new Map();
+    const delivered = new Map();
     for (const [key, entry] of keys) {
       const at = `${namespace}.${key}`;
       if (!KEY_NAME.test(key)) problems.push(`${at}: the key name must be HELUO_<MODULE>_<KEY>, without the FORGE_ prefix`);
@@ -165,28 +183,39 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
       if (!KINDS.includes(entry.kind)) problems.push(`${at}: kind ${entry.kind}`);
       if (typeof entry.required !== 'boolean') problems.push(`${at}: required must be a boolean`);
       if (entry.ci === false && typeof entry.reason !== 'string') problems.push(`${at}: a key the document cannot carry says why`);
-      // Where the value lands is stated once: a configuration field; a credential reference
-      // named by a field; or a credential reference of its own, which then names the field
-      // of its owner's configuration it fills. The build's own inputs have none.
-      const stated = [entry.field, entry.ref, entry.refField].filter((value) => value !== undefined);
-      if (namespace === 'build') {
-        if (stated.length !== 0) problems.push(`${at}: the build's own inputs have no field or reference`);
-      } else if (entry.ref !== undefined) {
-        if (entry.field === undefined || entry.refField !== undefined) problems.push(`${at}: a reference names the field it fills and no refField`);
-        else if (entry.ref !== credentialRefOf(namespace, entry.field)) {
-          problems.push(`${at}: the reference must be ${credentialRefOf(namespace, entry.field)}, the namespace and the field`);
+      // Where the value lands is stated once. A key that is not a secret names the configuration
+      // field it fills; the build's own inputs name none. A secret fills no field: it sits in the
+      // `secrets` group of the block it belongs to and is delivered under the reference that
+      // follows from its place — unless the plugin's own configuration names the reference in a
+      // field, which `refField` then says. The reference itself is written nowhere.
+      const secret = entry.sensitivity === 'secret';
+      if (entry.ref !== undefined) {
+        problems.push(secret ? `${at}: a secret's reference follows from its place under secrets, or from the field refField names, so ref is not written` : `${at}: only a secret lands in a credential reference`);
+      }
+      if (secret) {
+        if (steps !== undefined && (steps.filter((step) => step === RELEASE_SECRETS).length !== 1 || steps.at(-1) === RELEASE_SECRETS)) {
+          problems.push(`${at}: a secret sits under secrets in the block it belongs to, as secrets.<name>`);
         }
-      } else if (stated.length !== 1) {
-        problems.push(`${at}: exactly one of field, ref or refField`);
-      }
-      if (entry.sensitivity === 'secret' && !((entry.ref !== undefined || entry.refField !== undefined) && typeof entry.validate === 'function')) {
-        problems.push(`${at}: a secret names its credential reference and validates its value`);
-      }
-      if (entry.sensitivity !== 'secret' && (entry.ref !== undefined || entry.refField !== undefined)) {
-        problems.push(`${at}: only a secret lands in a credential reference`);
-      }
-      if (entry.sensitivity === 'private' && namespace !== 'build' && entry.field === undefined) {
-        problems.push(`${at}: private configuration lands in a field`);
+        if (entry.field !== undefined) problems.push(`${at}: a secret fills no field`);
+        if (entry.refField !== undefined && (typeof entry.refField !== 'string' || entry.refField === '')) {
+          problems.push(`${at}: refField names the field that holds the credential reference`);
+        }
+        if (typeof entry.validate !== 'function') problems.push(`${at}: a secret validates its value`);
+        if (steps !== undefined && entry.refField === undefined) {
+          // Two secrets at places that differ only by `secrets` would be delivered under one
+          // reference, and the second would overwrite the first in the credential store.
+          const name = steps.filter((step) => step !== RELEASE_SECRETS).join('.');
+          if (delivered.has(name)) problems.push(`${at}: two secrets are delivered under ${credentialRefOf(namespace, name)}, the other is ${delivered.get(name)}`);
+          delivered.set(name, key);
+        }
+      } else {
+        if (steps?.includes(RELEASE_SECRETS)) problems.push(`${at}: only a secret sits under secrets`);
+        if (entry.refField !== undefined) problems.push(`${at}: only a secret lands in a credential reference`);
+        if (namespace === 'build') {
+          if (entry.field !== undefined) problems.push(`${at}: the build's own inputs have no field`);
+        } else if (entry.field === undefined) {
+          problems.push(`${at}: a key that is not a secret names the field it fills`);
+        }
       }
     }
     // Two keys at one path of the document would write one value twice; a path that is a value
@@ -235,7 +264,22 @@ if (loadProblems.length > 0) throw new Error(`release configuration declaration:
 
 const declared = NAMESPACE_ORDER.flatMap((namespace) => Object.entries(ENTERPRISE_CONFIG[namespace]?.keys ?? {})
   .filter(([, entry]) => entry.legacy === undefined)
-  .map(([key, entry]) => ({ key, namespace, module: MODULE_OF[namespace], ci: true, ...entry })));
+  .map(([key, entry]) => ({ key, namespace, module: MODULE_OF[namespace], ci: true, ...entry, ...deliveredAs(namespace, entry) })));
+
+/**
+ * What a secret is delivered as when the reference is its own: the name it is reported under, its
+ * place in the section with `secrets` left out, and the reference that follows from it,
+ * `<namespace>_<name>`. The declaration writes neither; the readers of the secrets manifest take
+ * both from here as they always did. A secret whose reference the plugin's own configuration
+ * names in a field is delivered under what that field holds, and has neither.
+ */
+function deliveredAs(namespace, entry) {
+  if (entry.sensitivity !== 'secret' || entry.refField !== undefined) return {};
+  const steps = pathSteps(entry.path ?? entry.field);
+  if (steps === undefined || !steps.includes(RELEASE_SECRETS)) return {};
+  const field = steps.filter((step) => step !== RELEASE_SECRETS).join('.');
+  return { field, ref: credentialRefOf(namespace, field) };
+}
 
 /** One record per declared key, in declaration order. */
 export const DECLARED_RELEASE_KEYS = Object.freeze(declared.map((entry) => Object.freeze(entry)));
@@ -308,16 +352,16 @@ export const NETWORK_ZONE_CONFIG_KEYS = keysOf(({ module }) => module === 'NETWO
 export const XIAOYUAN_CONFIG_KEYS = keysOf(({ module, sensitivity }) => module === 'XIAOYUAN' && sensitivity !== 'secret');
 
 /**
- * Keys that are secrets of an extension other than IAM, each with a fixed reference: the
- * employee package delivers them in its secrets manifest, one encrypted file each
- * (CORP-DSH-ARCH-009 §7.3).
+ * Keys that are secrets of an extension other than IAM, each delivered under the reference that
+ * follows from its place in the document: the employee package lists them in its secrets
+ * manifest, one encrypted file each (CORP-DSH-ARCH-009 §7.3).
  */
 export const DELIVERED_SECRET_KEYS = keysOf(({ ci, sensitivity, ref }) => ci && sensitivity === 'secret' && ref !== undefined);
 
 /**
  * The delivered secrets the environment gives, each as the manifest lists it: the owning
- * package, the namespace, the field it fills and the value, as written. A key that is unset
- * or blank is left out: a secret reaches a terminal only as the package delivers it.
+ * package, the namespace, the name it is reported under and the value, as written. A key that is
+ * unset or blank is left out: a secret reaches a terminal only as the package delivers it.
  */
 export function deliveredSecretsFromEnv(env = {}) {
   return DECLARED_RELEASE_KEYS
@@ -346,34 +390,67 @@ export function releaseEntryOf(key) {
 
 /**
  * The document's sections, in declaration order: the part of the document each sits under, the
- * name the namespace has there, and the keys under it, each with the path it is written at. A key
- * the document cannot carry is listed too, so that a document which names it is refused with the
- * declaration's own reason and not as unknown. A key without a path has no section.
+ * name the namespace has there, what it is, and the keys under it, each with the path it is
+ * written at. A key the document cannot carry is listed too, so that a document which names it
+ * is refused with the declaration's own reason and not as unknown. A key without a path has no
+ * section.
  */
 export const RELEASE_DOCUMENT_SECTIONS = Object.freeze(NAMESPACE_ORDER.map((namespace) => {
   const group = ENTERPRISE_CONFIG[namespace];
   const under = group.under;
   const name = group.section ?? namespace;
-  const leaves = Object.entries(group.keys ?? {})
+  const listed = Object.entries(group.keys ?? {})
     .map(([key, entry]) => ({ key, entry }))
     .filter(({ entry }) => entry !== null && typeof entry === 'object')
     .map(({ key, entry }) => ({ key, steps: pathSteps(entry.path ?? entry.field) }))
-    .filter(({ steps }) => steps !== undefined)
-    .map(({ key, steps }) => {
-      const reason = Object.hasOwn(LEGACY_RELEASE_KEYS, key) ? 'the employee build does not read it' : releaseEntryOf(key).reason;
-      return Object.freeze({
-        key, steps: Object.freeze(steps), path: `${under}.${name}.${steps.join('.')}`,
-        ci: reason === undefined, ...(reason === undefined ? {} : { reason }),
-      });
+    .filter(({ steps }) => steps !== undefined);
+  const leaves = inWritingOrder(listed).map(({ key, steps }) => {
+    const reason = Object.hasOwn(LEGACY_RELEASE_KEYS, key) ? 'the employee build does not read it' : releaseEntryOf(key).reason;
+    return Object.freeze({
+      key, steps: Object.freeze(steps), path: `${under}.${name}.${steps.join('.')}`,
+      ci: reason === undefined, ...(reason === undefined ? {} : { reason }),
     });
-  return Object.freeze({ under, name, namespace, owner: group.owner ?? null, leaves: Object.freeze(leaves) });
+  });
+  return Object.freeze({
+    under, name, namespace, owner: group.owner ?? null,
+    ...(group.description === undefined ? {} : { description: group.description }), leaves: Object.freeze(leaves),
+  });
 }));
+
+/**
+ * A section's keys in the order the document is written: each group where its first key was
+ * declared, and in every block the `secrets` group last, whatever order the keys are declared in.
+ * The skeleton, the report and the type declaration all read this way.
+ */
+function inWritingOrder(listed) {
+  const root = { entries: new Map() };
+  for (const leaf of listed) {
+    let at = root;
+    for (const step of leaf.steps) {
+      let child = at.entries.get(step);
+      if (child === undefined) at.entries.set(step, (child = { entries: new Map() }));
+      at = child;
+    }
+    at.leaf = leaf;
+  }
+  const ordered = [];
+  const walk = (node) => {
+    const names = [...node.entries.keys()];
+    for (const name of [...names.filter((each) => each !== RELEASE_SECRETS), ...names.filter((each) => each === RELEASE_SECRETS)]) {
+      const child = node.entries.get(name);
+      if (child.leaf !== undefined) ordered.push(child.leaf);
+      walk(child);
+    }
+  };
+  walk(root);
+  return ordered;
+}
 
 const DOCUMENT_LEAVES = new Map(RELEASE_DOCUMENT_SECTIONS.flatMap((section) => section.leaves.map((leaf) => [leaf.key, leaf])));
 const SECTION_TREES = new Map(RELEASE_DOCUMENT_PARTS.map((part) => [part,
   new Map(RELEASE_DOCUMENT_SECTIONS.filter((section) => section.under === part).map((section) => [section.name, treeOf(section)]))]));
 
-/** Where a key sits in the document, as a refusal names it: `plugin.xiaoyuan.dev.pulsarToken`. */
+/** Where a key sits in the document, as a refusal names it: `plugin.xiaoyuan.dev.secrets.pulsarToken`. */
 export const releaseDocumentPathOf = (key) => DOCUMENT_LEAVES.get(key)?.path;
 
 /** A section's leaves as a tree of groups, one level per step of a path after the section. */
@@ -424,9 +501,10 @@ function placeLeaf(body, steps, value) {
 /**
  * A plugin's section of the document as the package's unified configuration file carries it
  * (CORP-DSH-ARCH-009 §7.1): every key the record sets, at its path and trimmed, a blank one left
- * out, and without a secret the package delivers by a reference of its own, which travels in the
- * secrets manifest instead. The section is the plugin's namespace as the plugin's own
- * configuration names it: nothing is assembled key by key, so the two cannot disagree.
+ * out, and without the `secrets` groups, whose secrets the package delivers by a reference of
+ * their own and which travel in the secrets manifest instead. The section is the plugin's
+ * namespace as the plugin's own configuration names it: nothing is assembled key by key, so the
+ * two cannot disagree.
  *
  * @param {Record<string, string>} record the release keys that were set
  * @param {string} namespace a namespace of the declaration
@@ -438,7 +516,7 @@ export function releaseSectionOf(record = {}, namespace) {
   const body = {};
   for (const leaf of section.leaves) {
     const value = record[leaf.key];
-    if (leaf.ci === false || DELIVERED_SECRET_KEYS.includes(leaf.key) || typeof value !== 'string' || value.trim() === '') continue;
+    if (leaf.ci === false || leaf.steps.includes(RELEASE_SECRETS) || typeof value !== 'string' || value.trim() === '') continue;
     placeLeaf(body, leaf.steps, value.trim());
   }
   return Object.keys(body).length === 0 ? undefined : body;
@@ -483,11 +561,12 @@ const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Er
  * Parse the release configuration document: the value of `HELUO_RELEASE_CONFIG`.
  *
  * A JSON object with two parts, `common` and `plugin`, a section per namespace under its part,
- * each key at the path its declaration names and a string for its value. A blank value is left
- * out, as an unset variable was. Another shape, an unknown part, section or path, a section put
- * under the wrong part, a key the document cannot carry or a value that is not a string is
- * refused by its path. A malformed document is reported by its position alone: the parser's own
- * message quotes the text around the fault, and that text holds credentials.
+ * each key at the path its declaration names and a string for its value, a secret in the `secrets`
+ * group of the block it belongs to. A blank value is left out, as an unset variable was. Another
+ * shape, an unknown part, section or path, a section put under the wrong part, a key the document
+ * cannot carry or a value that is not a string is refused by its path. A malformed document is
+ * reported by its position alone: the parser's own message quotes the text around the fault, and
+ * that text holds credentials.
  *
  * @returns {Record<string, string>} the keys that are set, in declaration order.
  */

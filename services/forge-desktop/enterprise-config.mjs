@@ -1,23 +1,27 @@
 /**
  * 企业配置的声明（CORP-DSH-ENG-005 §4，CORP-DSH-ARCH-009）。
  *
- * 这是发布配置的唯一来源：键表、发布配置文档的段与路径、骨架与清单报告都从这里派生，别处不再抄一份。
+ * 这是发布配置的唯一来源：键表、发布配置文档的段与路径、骨架、类型声明与清单报告都从这里派生，别处不再抄一份。
  * 这里只写名称、类型、落点与说明，不写取值。取值只有一个入口：GitHub `release-bundle` 环境的
  * Secret `HELUO_RELEASE_CONFIG`，它是一份 JSON 文档，分 `common` 与 `plugin` 两部分：通用的取值在
  * `common`，不属于任何插件；插件自己的取值在 `plugin`，一个插件一段。两部分里都是一个命名空间一段，
- * 段里按 `field` 或 `path` 的路径放取值，每个叶子是一个字符串。管理员照 `node scripts/env-contract.mjs
- * report` 的说明，在 `template` 生成的骨架上填写；每个键的说明就是下面的 `description`，其中提到别的
- * 键时写它在文档里的路径。
+ * 段里按 `field` 或 `path` 的路径放取值，每个叶子是一个字符串。文档的形状与每个键的说明见
+ * `docs/contracts/release-config.d.ts`，由 `node scripts/env-contract.mjs types` 从这里生成，给管理员和
+ * 开发者看；管理员照同一命令 `report` 的清单，在 `template` 生成的骨架上填写。每个键的说明就是下面的
+ * `description`，其中提到别的键时写它在文档里的路径。
  *
  * 按命名空间组织，每个命名空间写明 `owner`（所属包；没有归属时为 `null`）和它的键：
  *
  * - `under`：这个命名空间的段在文档的哪一部分，必填：通用的写 `common`，属于插件的写 `plugin`。
  * - `section`：这个命名空间在文档里的段名，可省略，默认同命名空间名。
+ * - `description`：这个命名空间的段是什么，一句话，可省略；类型声明把它写在段上。
  * - `sensitivity`：`public` 为普通配置，`private` 为私有配置，`secret` 为密钥。
- * - `field`：取值写入的配置字段，支持点号。密钥不占字段：它用 `refField` 指出凭据引用名所在的
- *   字段，或用 `ref` 写明引用名本身，这时 `field` 只说明它填所属插件的哪个字段，不写入任何文件。
- * - `path`：这个键在文档的段里的路径，可省略，默认同 `field`。没有 `field` 的键必须写：出包自己的
- *   输入，以及引用名由别的字段给出的密钥。
+ * - `field`：取值写入的配置字段，支持点号。不是密钥的键必填，出包自己的输入除外；密钥不占字段。
+ * - `path`：这个键在文档的段里的路径，可省略，默认同 `field`。密钥必须写：密钥只能放在所属分组的
+ *   `secrets` 里——属于某个网络的放在那个网络里，如 `dev.secrets.pulsarToken`；属于插件整体的放在段里
+ *   的 `secrets` 下，如 `secrets.clientSecret`。引用名由此推出，不在这里写：路径去掉 `secrets` 就是它在
+ *   密钥清单里的名字，`<命名空间>_<名字>` 就是它写入凭据库的引用名。只有插件自己的配置用一个字段给出
+ *   引用名时例外，那时用 `refField` 指出那个字段，引用名取它的取值。
  * - `ci`：是否接受它从发布配置文档给出；为 `false` 时写 `reason`。
  * - `description`：这个键的含义与填写约束，必填；`report` 原样输出，没有它管理员无从录入。
  * - `legacy`：仍按旧形态交付的键，不经已声明键的字段自检，清单报告单独列出；这里写出旧形态。
@@ -57,6 +61,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   iam: {
     owner: '@heluo/forge-core-iam',
     under: 'plugin',
+    description: '企业底座 IAM：员工身份认证与模型网关',
     keys: {
       HELUO_IAM_AUTH_MODE: {
         field: 'authMode', sensitivity: 'private', kind: 'enum', required: true,
@@ -71,13 +76,13 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         description: '客户端密钥的凭据引用名，confidential 必填；它不是密钥，匹配 ^[a-z][a-z0-9-]*$，须与终端管理员预置到本机加密存储时的引用名一致；public 模式禁止设置',
       },
       HELUO_IAM_CLIENT_SECRET: {
-        path: 'clientSecret', refField: 'clientSecretRef', sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,
-        description: 'IAM 客户端密钥；不进补丁，随员工包以独立文件交付，安装时写入系统凭据库',
+        path: 'secrets.clientSecret', refField: 'clientSecretRef', sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,
+        description: 'IAM 客户端密钥；不进包内配置文件，随员工包以加密文件交付，安装时按 plugin.iam.clientSecretRef 给出的引用名写入系统凭据库',
       },
       HELUO_IAM_CLIENT_SECRET_FILE: {
-        path: 'clientSecretFile', refField: 'clientSecretRef', sensitivity: 'secret', kind: 'path', required: false, validate: nonEmptySecret,
-        ci: false, reason: '统一构建在 CI 上只读发布配置文档，密钥经 iam.clientSecret 给出；这个键读的是本机上的另一个文件，只供独立制包器使用',
-        description: '与 plugin.iam.clientSecret 是同一个密钥，取值是保存它的另一个 0600 文件的路径，两者只能设其中一个',
+        path: 'secrets.clientSecretFile', refField: 'clientSecretRef', sensitivity: 'secret', kind: 'path', required: false, validate: nonEmptySecret,
+        ci: false, reason: '统一构建在 CI 上只读发布配置文档，密钥经 plugin.iam.secrets.clientSecret 给出；这个键读的是本机上的另一个文件，只供独立制包器使用',
+        description: '与 plugin.iam.secrets.clientSecret 是同一个密钥，取值是保存它的另一个 0600 文件的路径，两者只能设其中一个',
       },
       HELUO_IAM_CLIENT_ID: {
         field: 'clientId', sensitivity: 'private', kind: 'text', required: true,
@@ -176,6 +181,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   desktop: {
     owner: '@heluo/forge-desktop',
     under: 'common',
+    description: '桌面壳的设置：更新源，以及登录页与工具栏上身份平台的名称',
     keys: {
       HELUO_DESKTOP_UPDATE_URL: {
         field: 'feedUrl', sensitivity: 'private', kind: 'url', required: false,
@@ -202,6 +208,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   network: {
     owner: null,
     under: 'common',
+    description: '网络判定入口：安装器按应答的一方判定终端所在的网络',
     // 文档里在 common.networkZones，段里直接是两个网络的入口；它们落在统一配置文件的 install.networkZones。
     section: 'networkZones',
     keys: {
@@ -244,11 +251,13 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   // 小原随包的条件只有一个：文档 build 段的 desktopExtensions 列了它。列了，九个键（两个令牌在内）就必须
   // 齐全（CORP-DSH-ARCH-010 §9.2）；没列，一个键都不能设。两个环境都随包交付，用哪个由安装器判定的
   // 网络区域决定（CORP-DSH-ARCH-008 §4.3），这里没有默认环境。令牌只能随包交付：没有管理员预置。
-  // 这一段原样进统一配置文件的 xiaoyuan 命名空间，只去掉两个令牌：段里的名字就是插件配置里的名字，
-  // 两个环境按网络叫 dev 与 office。
+  // 这一段原样进统一配置文件的 xiaoyuan 命名空间，只去掉各分组里的 `secrets`：每个令牌放在它所属网络
+  // 的 `secrets` 里，引用名由路径推出（xiaoyuan_dev_pulsar_token、xiaoyuan_office_pulsar_token）。段里其余的
+  // 名字就是插件配置里的名字，两个环境按网络叫 dev 与 office。
   xiaoyuan: {
     owner: '@heluo/forge-plugin-xiaoyuan',
     under: 'plugin',
+    description: '小原：企业即时通信里的办公助手，开发测试网与办公网各一套连接',
     keys: {
       HELUO_XIAOYUAN_DEV_API_BASE_URL: {
         field: 'dev.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
@@ -263,7 +272,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         description: '小原 DEV 环境的 Pulsar 命名空间；回包租户固定为 aim，填命名空间或 aim/命名空间',
       },
       HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: {
-        field: 'dev.pulsarToken', ref: 'xiaoyuan_dev_pulsar_token', sensitivity: 'secret', kind: 'text', required: false,
+        path: 'dev.secrets.pulsarToken', sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
         description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan 时必填',
       },
@@ -280,7 +289,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         description: '小原办公网的 Pulsar 命名空间，约束同 DEV',
       },
       HELUO_XIAOYUAN_OFFICE_PULSAR_TOKEN: {
-        field: 'office.pulsarToken', ref: 'xiaoyuan_office_pulsar_token', sensitivity: 'secret', kind: 'text', required: false,
+        path: 'office.secrets.pulsarToken', sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
         description: '小原办公网的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库；common.build.desktopExtensions 列有 xiaoyuan 时必填',
       },
@@ -323,6 +332,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   build: {
     owner: null,
     under: 'common',
+    description: '统一构建自身的输入：决定出什么包，不进任何文件',
     // 构建自身的输入：它们决定出什么包，不进任何文件，所以没有 `field`，在文档里的路径由 `path` 写明。
     // CI 从发布配置文档读取，本地演练经环境或 KEY=VALUE 文件给出同一组键。扩展登记表也在这里：
     // `desktopExtensions` 只列出角色，登记表说出每个角色是哪个包。

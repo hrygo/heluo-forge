@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-044 |
 | 文档名称 | 发布配置单一 Secret 实施方案 |
-| 版本 | V0.5 |
+| 版本 | V0.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -545,3 +545,100 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 | 同 §12.7 | 与 `main` 的合并冲突、文档的版本号 | 同 §12.7；本分支的版本号再各进一位 |
 
 回退：整步回退。文档还没有保存过，旧引用没有随已发布的版本交付过，回退不需要迁移。
+
+## 15. 密钥归入 secrets 与类型声明
+
+2026-12-14 的变更，紧接 §14，记录裁定、做法、受影响的路径、验收与证据。规范正文见规范 §2.2、§4.1 至 §4.3 与 §9。§14.3 里「带固定引用的密钥」与「令牌、令牌的引用跟着改名」两处关于密钥在文档里的位置与声明写法的描述是当时的记录，以本节为准。
+
+### 15.1 起因
+
+项目负责人指出文档要有地方放密钥，提议在插件的段里加 `secrets` 字段，并把模板改成类似 TypeScript（或 JSDoc）的声明，给用户和管理员看；随后就两点要求论证：引入 TypeScript 是否过重，`secrets` 是否应放进 `dev` 与 `office` 里。Agent 先按「段里另起一个 `secrets`、用名字的前缀区分网络」（`secrets.devPulsarToken`）开了头，只改了辅助模块的一处，没有提交；论证之后按下面的裁定撤掉重做。
+
+### 15.2 裁定
+
+项目负责人于 2026-12-14 裁定（[#966](https://github.com/hrygo/heluo-forge/issues/966)）：
+
+1. 所有密钥统一放进 `secrets`，不再与连接信息混写。`secrets` 随作用域放置：属于某个网络的放在那个网络里，属于插件整体的放在它那一段里。
+2. 模板保留 TypeScript 的形式：由声明生成一份带说明的类型声明并入库。
+
+论证的要点，已在交付时向项目负责人说明：
+
+- TypeScript 不引入工具链：根工程不加依赖，生成的只是一个文本文件，不编译，不参与运行。`.d.ts` 不能直接填写，Secret 仍是 JSON，所以骨架 `template` 保留，类型声明只用来说明文档长什么样；取值仍由 `validate` 判。
+- `secrets` 放进所属的分组：令牌离不开它那个网络的连接，写在一起，改一套网络不用跨块找密钥，也不用在前缀里再写一遍网络。取段时按路径里有没有 `secrets` 整个去掉，与只剥顶层是同一段代码。引用名「路径去掉 `secrets`」正是原来的 `xiaoyuan_dev_pulsar_token`，插件读取令牌的代码、清单条目与加密文件名都不用改。代价是 `secrets` 成了任何分组里都保留的名字，插件的配置不能有一个叫 `secrets` 的字段要从文档里取。
+
+原话没有细说的地方按下面的理解落实：
+
+- 引用名不再在声明里写：`ref` 取消，引用名由路径推出。只有插件自己的配置用一个字段给出引用名时，即 IAM 的 `clientSecretRef`，用 `refField` 指出那个字段。
+- `secrets` 只放密钥：不是密钥的键写进去，声明加载即失败；两个密钥去掉 `secrets` 后路径相同，凭据引用相撞，也失败。
+- 每个分组里 `secrets` 排在最后，与声明的先后无关。
+- 命名空间可以写一句 `description`，类型声明把它写在段上。
+
+### 15.3 做法
+
+- 声明：小原两个令牌的路径改为 `dev.secrets.pulsarToken` 与 `office.secrets.pulsarToken`，IAM 客户端密钥改为 `secrets.clientSecret`，它的文件变体改为 `secrets.clientSecretFile`；密钥不再写 `field` 与 `ref`。五个携带取值的命名空间各加一句 `description`。
+- 辅助模块 `scripts/lib/release-config.mjs`：自检改为「密钥在所属分组的 `secrets` 之下，不占字段，不写引用名，有校验函数；不是密钥的键有落点，不写在 `secrets` 之下」，并拒绝引用名相撞；聚合声明键时为引用名由路径推出的密钥补出 `field` 与 `ref`，密钥清单与出包脚本照旧读这两个属性；段表按书写次序列出键，每个分组的 `secrets` 最后；`releaseSectionOf` 按路径跳过 `secrets`。
+- 命令 `scripts/env-contract.mjs`：新增 `types`，输出一个接口 `ReleaseConfig`，是与骨架同形的一棵树，每个键带它的 `description`，必填的三个键没有问号，段上写明它是什么；入库为 `docs/contracts/release-config.d.ts`。`report` 说出它的位置与生成命令。
+- 用例：自检的每条拒绝、取段、骨架的次序、旧位置被拒；入库的类型声明与命令的输出逐字一致，键集合与说明逐个核对，并用 TypeScript 的解析器确认语法。
+- 不变：密钥清单的条目（`xiaoyuan.dev.pulsarToken`、`xiaoyuan.office.pulsarToken`、`iam.clientSecret`）、凭据引用与加密文件名，插件读取令牌的代码，安装器与交付脚本。
+
+### 15.4 受影响的路径
+
+| 路径 | 变化 |
+|---|---|
+| `services/forge-desktop/enterprise-config.mjs` | 三个密钥的路径归入 `secrets`；去掉 `ref` 与密钥的 `field`；命名空间加 `description`；头部的属性说明改写 |
+| `scripts/lib/release-config.mjs` | 自检、`deliveredAs`、`inWritingOrder`、`RELEASE_SECRETS`、段表的 `description`；取段按路径跳过 `secrets` |
+| `scripts/env-contract.mjs` | 新增 `types` 与同名子命令；清单说明补密钥的位置与类型声明的位置；用法行 |
+| `docs/contracts/release-config.d.ts` | 新增，由 `types` 生成 |
+| `tests/env-contract.test.mjs` | 自检与落点的断言重写；路径、骨架与拒绝改用新位置；新增类型声明的用例 |
+| 规范、机制文档、端到端方案、ADR-39、小原 README、CHANGELOG、制包技能、CONTRIBUTING、AGENTS.md | 写明密钥的位置、引用名的得出与类型声明 |
+| 接入技能 `add-forge-plugin` 及其例子 | 在叠放的分支上随本次改动更新 |
+
+出包、交付与安装的脚本没有改：清单条目、凭据引用与加密文件名由路径推出，与此前相同，相关的八个用例文件一行未改。
+
+### 15.5 验收
+
+- 密钥写在所属分组的 `secrets` 里。写在别处，如 `plugin.xiaoyuan.dev.pulsarToken` 或 `plugin.iam.clientSecret`，以及 `secrets` 之下没有声明的名字，作为未知路径拒绝，报错不回显取值。
+- 取段时 `secrets` 整个不进统一配置文件；密钥清单的条目、凭据引用与加密文件名不变。
+- 骨架里每个分组的 `secrets` 排在最后。入库的类型声明与 `types` 的输出逐字一致，键集合等于文档可携带的键，每个键带它的 `description`，必填的三个键没有问号，语法经 TypeScript 的解析器确认。
+
+### 15.6 证据
+
+均在仓库根目录执行，Node 版本取自 `.node-version`。
+
+| 命令 | 结果 |
+|---|---|
+| `node --test tests/env-contract.test.mjs` | 25 个用例全部通过 |
+| `node --test tests/build-employee-package.test.mjs tests/desktop-shell-contract.test.mjs tests/build-site-package.test.mjs tests/stage-desktop-payload.test.mjs tests/release-delivery.test.mjs tests/private-bundle.test.mjs tests/check-repo.test.mjs tests/init-enterprise-plugin.test.mjs` | 47、11、44、29、34、51、25、194 个用例全部通过；这八个文件没有改 |
+| 变异：取段不跳过 `secrets` | 失败 3 个，恢复后通过 |
+| 变异：引用名的推导不去掉路径里的 `secrets` | 失败 5 个，恢复后通过 |
+| 变异：不检查密钥是否在 `secrets` 之下 | 失败 1 个，恢复后通过 |
+| 变异：不检查两个密钥的引用名相撞 | 失败 1 个，恢复后通过 |
+| 变异：`secrets` 不排在分组的最后 | 失败 2 个，恢复后通过 |
+| 变异：类型声明不标必填 | 失败 1 个，恢复后通过 |
+| 变异：类型声明的 `secrets` 组不带说明 | 失败 1 个，恢复后通过 |
+| 变异：允许不是密钥的键写在 `secrets` 之下 | 失败 1 个，恢复后通过 |
+| 变异：允许密钥占着字段 | 失败 1 个，恢复后通过 |
+| 变异：允许在声明里写 `ref` | 失败 1 个，恢复后通过 |
+| 变异：引用名推错 | 失败 5 个，恢复后通过 |
+| 变异：类型声明的段不带标题 | 失败 1 个，恢复后通过 |
+| 变异：不检查 `refField` | 失败 1 个，恢复后通过 |
+| 变异：允许不是密钥的键写 `refField` | 失败 1 个，恢复后通过 |
+| 变异：不检查命名空间的 `description` | 失败 1 个，恢复后通过 |
+| 变异：去掉 `types` 子命令 | 失败 2 个，恢复后通过 |
+| `node scripts/check-skills.mjs`、`pnpm -s check:docs`、`pnpm -s check:repo`、`pnpm -s check:changelog`、`git diff --check` | 全部通过 |
+| `pnpm check` | 通过：静态检查全部通过；单元测试 7864 个，7820 通过，0 失败，44 个按环境跳过，约 93 秒。跑完之后只补写了本表的后两行，补写后重跑 `check:docs`、`check:repo` 与 `git diff --check` |
+
+十六项变异各改坏一处，跑对应的用例文件，再原样恢复并核对被改文件的 SHA-256。
+
+未做的事：同 §12.6。目标机上用新的文档走一遍安装、首启与小原连接未做；类型声明没有与真实的 IDE 核对悬停提示，只由解析器确认了语法。
+
+### 15.7 风险与回退
+
+| 项 | 说明 | 应对 |
+|---|---|---|
+| `secrets` 成了保留的名字 | 任何分组里叫 `secrets` 的对象都不进统一配置文件。现在的插件配置没有这个字段；有的话，声明自检会拒绝把非密钥写在 `secrets` 之下，问题在改声明时暴露 | 接入技能写明这一条；插件配置需要同名分组时另立任务 |
+| 类型声明可能过期 | 改了声明没有重新生成 | 用例核对入库文件与 `types` 的输出逐字一致，`pnpm check` 失败；规范、AGENTS.md 与 CONTRIBUTING 写明重新生成的命令 |
+| 解析器确认的只是语法 | Node 自带的去类型工具不检查类型是否与取值相符 | 取值由 `validate` 与暂存步骤判，类型声明只用来说明 |
+| 同 §12.7 | 与 `main` 的合并冲突、文档的版本号 | 同 §12.7；本分支的版本号再各进一位 |
+
+回退：整步回退。文档还没有保存过，清单条目与凭据引用没有变，回退不需要迁移。
