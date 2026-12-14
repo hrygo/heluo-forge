@@ -8,7 +8,7 @@ description: 通过 GitHub Actions 的 release-bundle 工作流制作或核对 H
 
 正式员工包及配套制品由 GitHub Actions 的 `release-bundle` 工作流统一生成。推送已批准的 `v*` tag 触发构建。重建时在已核对的 tag 上手动运行同一工作流。按[统一构建验收与恢复](#统一构建验收与恢复)核对构建与草稿。
 
-统一构建由 `release-preflight` 从 tag 提交提取 `CHANGELOG.md` 对应版本的正文和 SHA-256，再由 `employee` 作业组装员工 ZIP。插件、四个桌面作业及草稿终检使用同次运行的来源回执，回执保留 7 天。终端的插件资产只取员工包中的企业底座 `@heluo/forge-enterprise-bundle`，IAM 随底座交付；桌面扩展不单独发布。随包的桌面扩展由同一个 `employee` 作业各构建一次，随员工包交付，哪些随包由发布配置文档的 `HELUO_DESKTOP_EXTENSIONS` 决定。研发套件的伴随包（当前为 `dsh-plugin-teamflow`）由构建机按发布配置文档里 `HELUO_COMPANION_NPM_REGISTRY` 指向的 npm 源取包，随 `engineering-plugin/companions/` 入包：该源是内网地址，写在 `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG` 这份文档里，按 [CI 环境变量与私有配置规范](../../../docs/engineering/env-and-private-config-conventions.md)不另存 Secret；未写时构建日志给出告警且产物不含伴随包（可选包不阻断构建），研发套件声明 `required` 伴随包时构建失败。发布配置的全部取值都在这一个 Secret 里：`employee` 作业先用 `node scripts/env-contract.mjs stage` 把文档校验后写成 `0600` 文件，构建只读这个文件，工作流不逐键映射，也不读仓库变量。工作流只维护草稿 Release，正文逐字等于对应 CHANGELOG 版本正文；构建来源写入 `heluo-forge-release-manifest.json`，不进入正文。工作流没有正式发布步骤。应用内更新和当前实测版本详见[交付计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
+统一构建由 `release-preflight` 从 tag 提交提取 `CHANGELOG.md` 对应版本的正文和 SHA-256，再由 `employee` 作业组装员工 ZIP。插件、四个桌面作业及草稿终检使用同次运行的来源回执，回执保留 7 天。终端的插件资产只取员工包中的企业底座 `@heluo/forge-enterprise-bundle`，IAM 随底座交付；桌面扩展不单独发布。随包的桌面扩展由同一个 `employee` 作业各构建一次，随员工包交付，哪些随包由发布配置文档 `build` 段的 `desktopExtensions` 决定。研发套件的伴随包（当前为 `dsh-plugin-teamflow`）由构建机按发布配置文档 `build` 段里 `companionNpmRegistry` 指向的 npm 源取包，随 `engineering-plugin/companions/` 入包：该源是内网地址，写在 `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG` 这份文档里，按 [CI 环境变量与私有配置规范](../../../docs/engineering/env-and-private-config-conventions.md)不另存 Secret；未写时构建日志给出告警且产物不含伴随包（可选包不阻断构建），研发套件声明 `required` 伴随包时构建失败。发布配置的全部取值都在这一个 Secret 里：`employee` 作业先用 `node scripts/env-contract.mjs stage` 把文档校验后写成 `0600` 文件，构建只读这个文件，工作流不逐键映射，也不读仓库变量。工作流只维护草稿 Release，正文逐字等于对应 CHANGELOG 版本正文；构建来源写入 `heluo-forge-release-manifest.json`，不进入正文。工作流没有正式发布步骤。应用内更新和当前实测版本详见[交付计划](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
 
 同一 tag 重建时，工作流按资产名撤下上一轮的站点 ZIP 和回执。员工包与四个桌面作业成功后，`site` 将四端安装包、Windows 块映射和下载页组装为站点 ZIP，与回执一起挂回草稿。配置通道时还生成 Windows 的 `latest.yml`。状态 `download-site-eligible` 可进入内网部署核验。状态 `restricted-draft-only` 含随包交付的密钥（IAM 客户端密钥，或密钥清单里的其余密钥），站点包和同批资产按受限草稿交付。四份桌面回执的 `clientSecretEmbedded` 与 `secretEmbedded` 都与员工 ZIP 的清单一致；Linux DEB 的回执写出前另按成品核对密钥清单与密文文件。 [内网下载站布局和部署](../../../deploy/clients/README.md#内网下载站)
 
@@ -18,7 +18,7 @@ description: 通过 GitHub Actions 的 release-bundle 工作流制作或核对 H
 
 1. 确认仓库、发版授权与版本号。刷新远端 `main`，记录此次发版的完整提交 SHA。核对该提交的合并证据和 `repository checks` 在 `main` 上的成功运行，保留对应链接。签名校验针对引入变更的 PR 提交范围，远端 `main` 与发版目标相同时使用该提交的合并证据。
 2. 推送或重建前，从仓库的 GitHub 环境设置核对 `release-bundle` 只允许 `v*` tag，以及实际配置的部署审批。按本次发版授权判断规则是否满足要求。手动运行须选择已核对的 tag。
-3. 核对发布配置文档。环境里须有 Secret `HELUO_RELEASE_CONFIG`，只核对名字，不读取值。文档本身读不回，由管理员在仓库外的副本上运行 `node scripts/env-contract.mjs validate <文件>`，须输出 `none refused`。副本须包含本次发版要用的键：`HELUO_PUBLIC_LICENSE` 必填；`HELUO_DESKTOP_EXTENSIONS` 决定哪些桌面扩展随包，不写即不带。
+3. 核对发布配置文档。环境里须有 Secret `HELUO_RELEASE_CONFIG`，只核对名字，不读取值。文档本身读不回，由管理员在仓库外的副本上运行 `node scripts/env-contract.mjs validate <文件>`，须输出 `none refused`。副本须包含本次发版要用的路径：`build.publicLicense` 必填；`build.desktopExtensions` 决定哪些桌面扩展随包，不写即不带。
 4. 确认远端 tag 是否已存在。新 tag 指向已核对的提交，按批准的版本号打附注 tag 并推送完整 refspec。已有 tag 则核对实际提交，按批准的重建流程执行。附注 tag 取远端 `^{}` 行中的提交 SHA。
 
 ```sh
@@ -110,11 +110,11 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 ### 恢复失败运行
 
 - `repository checks` 失败时先定位具体作业与原因。可恢复的运行故障使用同一运行 ID 重跑失败作业，核对重跑仍绑定原 tag 提交并记录首次失败、重跑次数和最终结论。需要修改源码时按下文发修正版本。
-- `employee` 停在 `Stage the release configuration` 时，是发布配置文档被拒绝或没有保存。`CONFIG_UNREADABLE` 表示环境里没有 Secret `HELUO_RELEASE_CONFIG`；其余错误码点出被拒绝的键名，日志里没有取值。管理员在仓库外的文档副本上改正，用 `node scripts/env-contract.mjs validate <文件>` 核对后重新保存 Secret，再重跑失败的作业。这一步之前没有任何制品产出，草稿不受影响。`employee` 成功后，核对其步骤摘要 `Release configuration` 列出的键与文档一致。
+- `employee` 停在 `Stage the release configuration` 时，是发布配置文档被拒绝或没有保存。`CONFIG_UNREADABLE` 表示环境里没有 Secret `HELUO_RELEASE_CONFIG`；其余错误码点出被拒绝的路径，日志里没有取值。管理员在仓库外的文档副本上改正，用 `node scripts/env-contract.mjs validate <文件>` 核对后重新保存 Secret，再重跑失败的作业。这一步之前没有任何制品产出，草稿不受影响。`employee` 成功后，核对其步骤摘要 `Release configuration` 列出的路径与文档一致。
 - `employee` 已成功、同运行回执仍在 7 天保留期内且草稿仍匹配时，优先按运行 ID 重跑失败作业（`gh run rerun "$run_id" --repo "$repo" --failed`）。复用原员工 ZIP 字节、原 tag 提交、其检出声明的工具链和运行时锁，并再次完成草稿终检。部分作业补跑成功时仍按完整资产验收。获准手工补件时，只使用由原回执绑定的员工 ZIP 产生的制品和配套回执。核对草稿 ID、员工 ZIP 资产 ID 和 SHA-256 均一致，现存回执的 `employeeSource` 须指向同一份来源。Windows EXE 和 blockmap 成对核验，上传后按完整资产验收。
 - 回执过期、源 ZIP 已更换或草稿状态变化时，先停止重跑并确认当前草稿及资产。只有原回执、原始字节与草稿身份能一并核验时，才能沿用同一员工包。需重新生成员工包且字节可能变化时，在同一 tag 上以更高的 `private_build` 触发完整工作流（`gh workflow run release-bundle.yml --repo "$repo" --ref "$tag" -f private_build="$next_build"`）。按 `release-bundle` 环境的实际保护规则等待或批准运行，并核对新的同运行回执。构建号只升不降。工作流或源码需修正时，为修正提交准备新的版本 tag，由负责人批准后触发。保留失败运行证据，不移动既有 tag。
 
-配置小原AI助手时，在发布配置文档的 `HELUO_DESKTOP_EXTENSIONS` 里列出 `xiaoyuan`，并按 `node scripts/env-contract.mjs report` 的清单写 9 个 `HELUO_XIAOYUAN_*` 键：列出时 9 个键必须齐全，没有列出时这 9 个键一个也不能写。员工包作业把连接信息写进统一配置文件的 `xiaoyuan` 段、两个令牌写进密钥清单。Windows 作业不读取配置取值，只在同次运行的员工包带小原插件时取 Pulsar SDK 并暂存；macOS 与 Linux 的桌面载荷不带小原插件。环境里原来两条 JSON 形态的 Secret 与仓库级的同名 Variable（`HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG`）不再被读取。带小原令牌的员工包与 Windows 制品按带密钥的制品处理，保留在草稿 Release，终检核对两种 Windows 制品的回执与站点状态。 [小原企业打包配置](../../../packages/forge-plugin-xiaoyuan/README.md#企业打包)
+配置小原AI助手时，在发布配置文档 `build` 段的 `desktopExtensions` 里列出 `xiaoyuan`，并按 `node scripts/env-contract.mjs report` 的清单在 `xiaoyuan` 段写 9 个键：列出时 9 个键必须齐全，没有列出时这 9 个键一个也不能写。员工包作业把连接信息写进统一配置文件的 `xiaoyuan` 段、两个令牌写进密钥清单。Windows 作业不读取配置取值，只在同次运行的员工包带小原插件时取 Pulsar SDK 并暂存；macOS 与 Linux 的桌面载荷不带小原插件。环境里原来两条 JSON 形态的 Secret 与仓库级的同名 Variable（`HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG`）不再被读取。带小原令牌的员工包与 Windows 制品按带密钥的制品处理，保留在草稿 Release，终检核对两种 Windows 制品的回执与站点状态。 [小原企业打包配置](../../../packages/forge-plugin-xiaoyuan/README.md#企业打包)
 
 ## 角色
 
@@ -125,7 +125,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 ## 不可让步的边界
 
-- 统一构建只从 `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG` 取得配置输入，它是一份 JSON 文档；工作流不读仓库变量，也不逐键映射 Secret。授权的 IAM 与网关配置写进员工包的统一配置文件，交付对象可读。个人 Key、令牌、终端凭据库和 keyring 留在各自的受控环境。
+- 统一构建只从 `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG` 取得配置输入，它是一份按插件分段的 JSON 文档；工作流不读仓库变量，也不逐键映射 Secret。授权的 IAM 与网关配置写进员工包的统一配置文件，交付对象可读。个人 Key、令牌、终端凭据库和 keyring 留在各自的受控环境。
 - 日志和共享验收记录使用状态、字段名与脱敏后的受限错误码。配置通过工具声明的位置注入。
 - 随包交付的密钥只有密文。统一构建把密钥写进员工包的 `secrets/` 清单，每个密钥一个加密文件（`0600`），IAM 客户端密钥的绑定并入清单；安装器核对清单后逐条写进本机凭据库，交付目录可写时删除源文件。Linux DEB 保留密文，系统包安装因此可以随包携带密钥。解密的密钥材料随安装器分发，取得包的人可以解出密钥：含密钥制品仅经获准且按收件人授权的渠道分发，不上无认证站点。轮换后如需继续随包分发，用新密钥重新制包。不随包交付的密钥由管理员按引用预置。 [Linux DEB 密钥边界](../../../docs/design/services/desktop-shell.md#6-权限凭据与数据)
 - 下载站部署使用已核验为不随包交付任何密钥的制品。

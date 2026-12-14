@@ -6,19 +6,21 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-044 |
 | 文档名称 | 发布配置单一 Secret 实施方案 |
-| 版本 | V0.1 |
+| 版本 | V0.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 项目负责人（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-13 |
+| 最后更新 | 2026-12-14 |
 | 门禁 | 合入前：草稿 PR 的必需检查通过。首次出包前：管理员把发布配置文档保存为环境 Secret `HELUO_RELEASE_CONFIG`。首次出包后：核对步骤摘要与回执列出的键名，再删除旧的逐键 Secret 与 Variable |
 
 规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范），本文记录裁定、受影响的路径、步骤、切换与验收。配置在包与终端上的载体不变，见[企业配置声明与读取机制](../architecture/enterprise-config.md)（下称机制文档）与[企业配置单一声明与统一载体实施方案](2026-12-10-enterprise-config-single-source.md)（CORP-DSH-PLAN-043）。
 
-并入同一任务分支的后续变更由[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)（CORP-DSH-PLAN-045，[ADR-40](../architecture/platform-architecture.md#14-架构决策记录)）记录：研发套件与小原并入扩展登记表，仓库变量 `HELUO_WITH_ENGINEERING` 由文档的 `HELUO_DESKTOP_EXTENSIONS` 里的一项 `engineering` 取代；员工包不再写 `install.desktopExtensions`，列出的扩展由员工包作业各构建一次、随包交付，终端的插件资产只有企业底座。§3 第二项裁定、§4「落点」、§5.3、§5.4、§6、§7.2 第 2 步、§8.2 至 §8.3 与 §9 里涉及研发套件开关、包内扩展声明与小原键的描述是当时的记录；管理员切换以 PLAN-045 §8.2 为准。
+并入同一任务分支的后续变更由[桌面扩展统一通道实施方案](2026-12-13-desktop-extensions-single-lane.md)（CORP-DSH-PLAN-045，[ADR-40](../architecture/platform-architecture.md#14-架构决策记录)）记录：研发套件与小原并入扩展登记表，仓库变量 `HELUO_WITH_ENGINEERING` 由文档的扩展列表里的一项 `engineering` 取代；员工包不再写 `install.desktopExtensions`，列出的扩展由员工包作业各构建一次、随包交付，终端的插件资产只有企业底座。§3 第二项裁定、§4「落点」、§5.3、§5.4、§6、§7.2 第 2 步、§8.2 至 §8.3 与 §9 里涉及研发套件开关、包内扩展声明与小原键的描述是当时的记录；管理员切换以 PLAN-045 §8.2 为准。
+
+发布配置文档的形状由 §12 记录：2026-12-14 项目负责人确认文档按插件分组（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。§3 第一项裁定里的「每个键在文档里占一项」自此指每个键在它的段里占一个路径。§4「暂存」、§5.1、§5.2、§5.3、§6、§8.2、§8.4、§9 与 §10 里以 `HELUO_` 键名描述文档的句子，是文档还平铺时的记录；现状以 §12 与规范 §4.3 为准。
 
 > 编制依据：2026-12-13 在任务分支 `feat/release-config-single-json-secret`（基于 `main` 的 `f5748c8b`）上的实现与核验，核验对象是声明、文档解析、暂存命令、统一构建、桌面暂存、发布工作流与仓库守卫。§3 的三项裁定由项目负责人于 2026-12-13 作出（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](../architecture/platform-architecture.md#14-架构决策记录)）。§8 的环境现状于 2026-12-13 经 GitHub CLI 只读核对，只取名字，不读取值。发布工作流没有带暂存步骤与真实的 Secret 实跑；目标机未验证。
 >
@@ -59,6 +61,7 @@
 | 2026-12-13 | 取值入口是环境里的一个大 Secret，取值是一份 JSON 文档，每个键在文档里占一项 | 项目负责人 | `release-bundle` 工作流与统一构建的取值 |
 | 2026-12-13 | 并入文档的「是否开启 / office·dev」配置指桌面扩展开关 | 项目负责人 | 随员工包交付的桌面扩展是否启用、适用哪个网络 |
 | 2026-12-13 | 一步到位：文档与扩展开关两部分在同一个变更里实施 | 项目负责人 | 本文步骤 1 至 3 |
+| 2026-12-14 | 发布配置文档按插件分组：段名用插件的角色名，不属于插件的取值各占一段；保留显式的扩展列表；文档来源的报错用文档里的路径（[#966](https://github.com/hrygo/heluo-forge/issues/966)，§12） | 项目负责人 | 发布配置文档、读取它的命令与构建入口 |
 
 裁定之内的实现选择由 Agent 作出，列出供审阅：
 
@@ -70,6 +73,11 @@
 | 以文档为来源时，构建拒绝再收到许可、研发套件与伴随包源三个选项 | 两处都能给，就说不清哪处算数 |
 | 扩展的角色与包名作为登记表并入声明，不再留单独的文件 | 角色与包名的对应不是取值；声明本来就是键的唯一来源 |
 | 环境来源（`--config-from-env`）与本机文件（`--config`）保留 | 本地演练与既有用例在用；去留随 #901 |
+| 文档平铺，键名沿用逐键 Secret 时的 `HELUO_<模块>_<键>`（2026-12-13 的选择，2026-12-14 由下一组选择取代） | 三个入口解析成同一种键记录，后面的规则只写一遍；没有把「平铺还是按插件分组」作为选择提交裁决，是当时的遗漏 |
+| 只换文档的形状：解析把分组文档展开成原有的键记录，下游的读取、校验与拼装不动（2026-12-14，§12） | 出包脚本、独立制包器、发布终检、站点包与草稿上传都不用改；运行时的字段名与凭据引用名不变 |
+| 段名与路径在声明里给出：命名空间可写 `section`，键可写 `path`，缺省分别是命名空间名与 `field` | 声明本来就是键的唯一来源；多数键的路径就是它填的字段，不用另写 |
+| 暂存写出的文件与 Secret 是同一种形状（2026-12-14，§12） | 全程只有一种格式；构建读回时用同一个解析器 |
+| 文档来源的报错在读取入口把键名换成路径（2026-12-14，§12） | 各读取函数是为环境入口写的，报错点键名。只在一个入口转换，环境与本机文件来源的报错不变 |
 
 ## 4. 目标链路
 
@@ -181,7 +189,7 @@
 
 ### 8.2 文档至少要写的键
 
-环境里现在有 19 个环境 Secret：17 个是逐键保存的配置，2 个是旧 JSON 形态（§8.3）。逐键保存的 17 个，加上仓库 Variable 里的两个构建输入与扩展开关，是重现当前发版结果所需的键：
+环境里现在有 19 个环境 Secret：17 个是逐键保存的配置，2 个是旧 JSON 形态（§8.3）。逐键保存的 17 个，加上仓库 Variable 里的两个构建输入与扩展开关，是重现当前发版结果所需的键。下表按旧 Secret 的名字列出；写进文档时各放在自己的段与路径上，对照 `report`（§12.3）：
 
 | 来源 | 键 |
 |---|---|
@@ -256,3 +264,98 @@ Secret 的取值读不回：写入文档前，管理员要先从各自的来源�
 | GitHub 环境现状 | `gh secret list --env release-bundle`、`gh secret list`、`gh variable list` 只取名字：环境 Secret 19 个，仓库 Secret 6 个，仓库 Variable 10 个 |
 
 未做的事：没有触发发布工作流，没有写入或删除任何 Secret 与 Variable，没有读取任何取值，没有在目标机安装。
+
+## 12. 文档按插件分组
+
+2026-12-14 的变更，记录裁定、做法、受影响的路径、验收与证据。规范正文见规范 §2.2、§3.2、§4.1 与 §4.3。
+
+### 12.1 起因
+
+文档平铺是从逐键 Secret 沿用下来的：一个键一个标量，文档是这些键名的信封。声明按命名空间组织并写明所属的包，员工包里的统一配置文件也是 `config.<命名空间>`，插件读 `forgeEnterpriseBase.<命名空间>`，只有 Secret 这份文档是平铺的。一个插件的配置和别的插件混在一起，看不出谁是谁的，也不跟插件自己的字段名对应。§3 第一项裁定说到「每个键在文档里占一项」，「平铺还是按插件分组」没有作为选择提交裁决，是当时的遗漏。
+
+### 12.2 裁定
+
+项目负责人于 2026-12-14 确认（[#966](https://github.com/hrygo/heluo-forge/issues/966)），适用范围是 `HELUO_RELEASE_CONFIG` 文档与读取它的命令、构建入口：
+
+1. 段名用插件的角色名（`iam`、`xiaoyuan`、`skills-manager` 等）。不属于插件的取值各占一段：出包自己的输入 `build`、桌面壳的设置 `desktop`、两个网络判定入口 `networkZones`。
+2. 保留显式的扩展列表 `build.desktopExtensions`，不改成「写了某个插件的段就算带」。登记了却没有启用时要有提示，是 ADR-40 的裁定。
+3. 文档来源的报错与摘要用文档里的路径。`HELUO_` 键名留给环境变量与本机 `KEY=VALUE` 文件这两个本地演练入口。
+
+### 12.3 做法
+
+文档是一个 JSON 对象，一个命名空间一段，段里每个键在它的路径上，取值是字符串。示意如下，取值都是占位：
+
+```json
+{
+  "iam": { "authMode": "confidential", "clientId": "svc-ci", "discoveryUrl": "https://iam.corp.example", "clientSecret": "<仓库外填写>" },
+  "xiaoyuan": {
+    "botName": "<仓库外填写>",
+    "dev": { "apiBaseUrl": "https://dev.corp.example", "pulsarToken": "<仓库外填写>" },
+    "oa": { "apiBaseUrl": "https://oa.corp.example", "pulsarToken": "<仓库外填写>" }
+  },
+  "desktop": { "feedUrl": "https://update.corp.example/feed/", "channel": "stable" },
+  "networkZones": { "dev": "http://devops.corp.example", "office": "http://devopsbg.corp.example" },
+  "build": { "publicLicense": "<仓库外填写>", "desktopExtensions": "engineering, xiaoyuan" }
+}
+```
+
+- 位置由声明给出：命名空间可写 `section`，键可写 `path`，缺省分别是命名空间名与 `field`。现在 7 个命名空间各有一段，5 个段携带取值；`gitee` 与 `nacos` 两段文档不携带，写入即拒绝并说明原因。
+- 解析把分组文档展开成原有的键记录，按声明次序。读取、校验与拼装不变：同一组取值经文档、本机文件与环境出包，写出同一个包。
+- `template` 输出分组骨架；`report` 按段列出路径、类别、是否必填与说明，另列本地演练用的键名；`validate` 与 `stage` 按路径报错；步骤摘要按段列出路径。
+- 暂存写出的文件与 Secret 同形。构建读回时，文档来源的报错在读取入口把键名换成路径。
+- 运行时不变：插件读到的字段名与凭据引用名都不变。
+- CI 不需要迁移：`HELUO_RELEASE_CONFIG` 尚未保存，没有已录入的文档要重写。
+
+### 12.4 受影响的路径
+
+| 路径 | 变化 |
+|---|---|
+| `services/forge-desktop/enterprise-config.mjs` | 命名空间支持 `section`，键支持 `path`；网络区域入口所在的段叫 `networkZones`；出包自己的 5 个键、IAM 客户端密钥及其文件变体、两个网络判定入口写明路径；说明里提到别的键时写它的路径 |
+| `scripts/lib/release-config.mjs` | 声明自检增加文档位置的四项；新增文档的段与路径、渲染、把键名换成路径的函数；`releaseConfigFromJsonText` 改为读分组文档，按路径拒绝 |
+| `scripts/env-contract.mjs` | `report`、`template`、`validate`、`stage` 按段与路径工作；`--json` 的结构化结果增加 `sections`，每个键带 `path`，schema 升为 `heluo-release-config-contract/2` |
+| `scripts/build-employee-package.mjs` | 读取入口把文档来源的报错换成路径；两条提示改用路径或中性的说法 |
+| `tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/employee-skills-boundary.test.mjs` | 用例改用分组文档；新增形状、往返渲染、路径报错与平铺文档整体拒绝的断言 |
+| 规范、ADR-39 与 ADR-40、端到端方案、机制文档、网络区域机制、研发套件与小原的设计、小原 README、插件规范、工程约定、`AGENTS.md` §3、`deploy/README.md`、CHANGELOG 与制包技能 | 按 §12.3 改写现状描述；端到端方案与机制文档里自 #955 起过时的键数一并改正 |
+| PLAN-026、PLAN-045 | 各加一条 2026-12-14 的口径变化；PLAN-045 §8.2 的切换表按文档里的写法更新 |
+| 接入技能 `add-forge-plugin` 及其例子（[#958](https://github.com/hrygo/heluo-forge/pull/958)） | 在叠放的分支上随本次改动更新 |
+
+### 12.5 验收
+
+- 手写的分组文档解析成预期的键记录，按声明次序；空白取值不算设置；同一记录渲染回文档时与原文一致。
+- 同一组取值经文档、本机文件与环境出包，写出同一个包。
+- 未知的段、未知的路径、不能携带的键、非字符串取值、不是对象的段与分组，都按路径点名拒绝，不回显取值；平铺的旧文档作为未知段整体拒绝。
+- 文档来源的报错与步骤摘要只有路径，没有 `HELUO_` 键名。
+- 暂存写出的文件与 Secret 同形，权限 `0600`，逐个取值登记遮盖。
+- 声明里文档可携带的键没有位置、两个键占同一路径、一个路径同时是取值和分组、两个命名空间共用段名时，加载失败并点名。
+
+### 12.6 证据
+
+均在仓库根目录执行，Node 版本取自 `.node-version`。
+
+| 命令 | 结果 |
+|---|---|
+| `node --test tests/env-contract.test.mjs` | 23 个用例全部通过 |
+| `node --test tests/employee-skills-boundary.test.mjs tests/check-repo.test.mjs tests/upload-draft-release.test.mjs` | 74 个用例全部通过 |
+| 变异：旧形态的 Nacos 键在段里被标成可携带 | 契约与边界用例失败 7 个，恢复后通过 |
+| 变异：非字符串取值放行 | 失败 1 个，恢复后通过 |
+| 变异：未知的段被忽略 | 失败 2 个，恢复后通过 |
+| 变异：读取入口不把键名换成路径 | 契约与出包用例失败 4 个，恢复后通过 |
+| 变异：暂存写回平铺的键记录 | 失败 1 个，恢复后通过 |
+| 变异：骨架不分段 | 失败 1 个，恢复后通过 |
+| `node scripts/check-skills.mjs`、`pnpm -s check:docs`、`pnpm -s check:repo`、`pnpm -s check:changelog`、`git diff --check` | 全部通过 |
+| `pnpm check` | 通过：静态检查全部通过；单元测试 7862 个，7818 通过，0 失败，44 个按环境跳过，约 97 秒。跑完之后只补写了本表的后两行，补写后重跑 `check:docs`、`check:repo` 与 `git diff --check` |
+
+六项变异各改坏一处实现，跑对应用例，再原样恢复并核对文件的 SHA-256。
+
+未做的事：没有触发发布工作流，没有写入或删除任何 Secret 与 Variable，没有读取任何取值。
+
+### 12.7 风险与回退
+
+| 项 | 说明 | 应对 |
+|---|---|---|
+| 一个取值有两个名字 | 文档里是路径（`xiaoyuan.dev.apiBaseUrl`），环境变量与本机文件里是键名（`HELUO_XIAOYUAN_DEV_API_BASE_URL`） | 面向管理员的输出都用路径；`report` 另列键名，供本地演练对照。两个本地入口的去留随 #901 |
+| 工作流仍未实跑 | 暂存步骤读分组文档、构建读回同形的文件，都只有离线用例 | §7.2 第 6 步的第一次出包就是实测 |
+| 与 `main` 的合并冲突未处理 | 本分支与 `main`（#831 合入后）在 9 个文件上冲突，本次改动落在其中 4 个文件上：`scripts/build-employee-package.mjs`、ARCH-001、小原设计与 PLAN-026 | 更新基线时一并解决，由项目负责人决定由谁做 |
+| 文档的版本号 | `main` 上 ARCH-001 已是 V4.0.0、PLAN-026 已是 V0.13.2，高于本分支的 V3.16.0 与 V0.12.16 | 更新基线时取两边较高的版本号，再按改动递增 |
+
+回退：整步回退。文档还没有保存过，回退不需要迁移。

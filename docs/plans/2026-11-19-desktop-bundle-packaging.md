@@ -13,7 +13,7 @@
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-13 |
+| 最后更新 | 2026-12-14 |
 | 确认人 | 项目负责人 |
 | 确认日期 | 2026-11-23；2026-12-01；2026-12-02；2026-12-09 |
 | 确认事项 | 2026-11-23 确认本计划为实施依据；代码与脚本先于 P0 探针实施，验证后置。2026-12-01 裁决安装包减项：许可与声明文件不随包（裁决时已告知再分发许可对保留许可文本的要求因此未满足）、Office 引擎不带 `sources/` 并在包内写明源码的取得位置、载荷原地使用仅限 Windows、Windows 载荷的标准库打成归档。2026-12-09 裁决产品仅以带壳桌面应用发布（[#826](https://github.com/hrygo/heluo-forge/issues/826)）：路线 B 立即退役，三平台真实终端验收完成前没有回退形态；本机 Web 版与命令行／浏览器方式安装退出范围，Windows ARM64 不受支持 |
@@ -265,6 +265,8 @@
 **口径变化（2026-12-13）**：企业配置改为 `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG`，取值是一份 JSON 文档，由项目负责人确认（[ADR-39](../architecture/platform-architecture.md#14-架构决策记录)）。§4.0 第 4 项「配置注入」、第 9 项「公开仓写权限边界」与配置清单里关于配置如何保存与注入的描述是当时的记录，现行规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)与 [CORP-DSH-PLAN-044](2026-12-13-release-config-single-secret.md)。其中有一项与上段不同，尚待项目负责人确认：员工包作业的暂存步骤把文档在作业期间写成一个 `0600` 文件，构建只读这个文件，构建的子进程因此不再继承配置；上段的口径是配置值只存在于构建进程内存。
 
 **口径变化（2026-12-13，桌面扩展并入统一通道）**：研发套件归桌面扩展，与小原、技能管理器、专家智能体同在一张登记表里，由发布配置文档的 `HELUO_DESKTOP_EXTENSIONS` 决定是否随包；每个列出的扩展由员工包作业各构建一次，随员工包交付，终端的插件资产只有企业底座。§4.0 第 5 项与第 11 项里「按需加入企业资产的中性 tgz」「可选的中性研发扩展 tgz」、配置清单里的仓库变量 `HELUO_WITH_ENGINEERING`，以及现状里清理「只认 `heluo-forge-enterprise-*` 与 `heluo-forge-engineering-*`」的描述是当时的记录；现行规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)与 [CORP-DSH-PLAN-045](2026-12-13-desktop-extensions-single-lane.md)。
+
+**口径变化（2026-12-14）**：发布配置文档改为按插件分段，每个插件一段，取值按路径写在段里，由项目负责人确认（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。随包的扩展写在 `build` 段的 `desktopExtensions`；上两段与配置清单里的 `HELUO_` 键名是环境变量与本机 `KEY=VALUE` 文件里的名字。现行规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)与 [CORP-DSH-PLAN-044 §12](2026-12-13-release-config-single-secret.md#12-文档按插件分组)。
 
 **GB 出口判据**：`release-bundle` 统一构建通过 `pnpm check` 并完成首次推 tag 远端实测（含环境审批与 Secrets 读取） + forge-brand 双端外观覆盖实测通过（含缺失回退）+ 外层派生资产经 manifest 校验 + 安全提示 / 审批 / 审计入口未被品牌化隐藏。外层图标派生失败时仅外层材料回退中性命名，不阻塞插件级品牌化。
 

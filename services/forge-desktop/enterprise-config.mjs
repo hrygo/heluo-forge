@@ -1,17 +1,21 @@
 /**
  * 企业配置的声明（CORP-DSH-ENG-005 §4，CORP-DSH-ARCH-009）。
  *
- * 这是发布配置的唯一来源：键表、发布配置文档的模板与清单报告都从这里派生，别处不再抄一份。
+ * 这是发布配置的唯一来源：键表、发布配置文档的段与路径、骨架与清单报告都从这里派生，别处不再抄一份。
  * 这里只写名称、类型、落点与说明，不写取值。取值只有一个入口：GitHub `release-bundle` 环境的
- * Secret `HELUO_RELEASE_CONFIG`，它是一份 JSON 文档，键名就是下面声明的键名，值是字符串。管理员照
- * `node scripts/env-contract.mjs report` 的说明，在 `template` 生成的骨架上填写；每个键的说明就是
- * 下面的 `description`。
+ * Secret `HELUO_RELEASE_CONFIG`，它是一份 JSON 文档，按插件分组：一个命名空间一段，段里按 `field` 或
+ * `path` 的路径放取值，每个叶子是一个字符串。管理员照 `node scripts/env-contract.mjs report` 的说明，
+ * 在 `template` 生成的骨架上填写；每个键的说明就是下面的 `description`，其中提到别的键时写它在文档里
+ * 的路径。
  *
  * 按命名空间组织，每个命名空间写明 `owner`（所属包；没有归属时为 `null`）和它的键：
  *
+ * - `section`：这个命名空间在文档里的段名，可省略，默认同命名空间名。
  * - `sensitivity`：`public` 为普通配置，`private` 为私有配置，`secret` 为密钥。
  * - `field`：取值写入的配置字段，支持点号。密钥不占字段：它用 `refField` 指出凭据引用名所在的
  *   字段，或用 `ref` 写明引用名本身，这时 `field` 只说明它填所属插件的哪个字段，不写入任何文件。
+ * - `path`：这个键在文档的段里的路径，可省略，默认同 `field`。没有 `field` 的键必须写：出包自己的
+ *   输入，以及引用名由别的字段给出的密钥。
  * - `ci`：是否接受它从发布配置文档给出；为 `false` 时写 `reason`。
  * - `description`：这个键的含义与填写约束，必填；`report` 原样输出，没有它管理员无从录入。
  * - `legacy`：仍按旧形态交付的键，不经已声明键的字段自检，清单报告单独列出；这里写出旧形态。
@@ -29,8 +33,8 @@ const GITEE_NOT_IN_CI = '员工包里的研发套件保持配置中性，底座�
 
 /**
  * 企业底座之外随员工包交付的扩展，以及实现它的包。研发套件、小原、技能管理与专家都在这里，
- * 彼此只有一类：桌面扩展。是否启用、适用哪个网络是企业的取值，不在这里：它经
- * `HELUO_DESKTOP_EXTENSIONS` 与各扩展的区域键给出（`build` 命名空间）。
+ * 彼此只有一类：桌面扩展。是否启用、适用哪个网络是企业的取值，不在这里：它经文档 `build` 段的
+ * `desktopExtensions` 与各扩展的 `extensionZones` 给出。
  *
  * `zoneKey: false` 的扩展不按网络限区，没有区域键：研发套件在两个网络都装，小原按网络区域
  * 选环境，而不是只在一个网络里装。
@@ -64,13 +68,13 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         description: '客户端密钥的凭据引用名，confidential 必填；它不是密钥，匹配 ^[a-z][a-z0-9-]*$，须与终端管理员预置到本机加密存储时的引用名一致；public 模式禁止设置',
       },
       HELUO_IAM_CLIENT_SECRET: {
-        refField: 'clientSecretRef', sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,
+        path: 'clientSecret', refField: 'clientSecretRef', sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,
         description: 'IAM 客户端密钥；不进补丁，随员工包以独立文件交付，安装时写入系统凭据库',
       },
       HELUO_IAM_CLIENT_SECRET_FILE: {
-        refField: 'clientSecretRef', sensitivity: 'secret', kind: 'path', required: false, validate: nonEmptySecret,
-        ci: false, reason: '统一构建在 CI 上只读发布配置文档，密钥经 HELUO_IAM_CLIENT_SECRET 给出；这个键读的是本机上的另一个文件，只供独立制包器使用',
-        description: '与 HELUO_IAM_CLIENT_SECRET 是同一个密钥，取值是保存它的另一个 0600 文件的路径，两者只能设其中一个',
+        path: 'clientSecretFile', refField: 'clientSecretRef', sensitivity: 'secret', kind: 'path', required: false, validate: nonEmptySecret,
+        ci: false, reason: '统一构建在 CI 上只读发布配置文档，密钥经 iam.clientSecret 给出；这个键读的是本机上的另一个文件，只供独立制包器使用',
+        description: '与 iam.clientSecret 是同一个密钥，取值是保存它的另一个 0600 文件的路径，两者只能设其中一个',
       },
       HELUO_IAM_CLIENT_ID: {
         field: 'clientId', sensitivity: 'private', kind: 'text', required: true,
@@ -78,7 +82,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
       HELUO_IAM_DISCOVERY_URL: {
         field: 'discoveryUrl', sensitivity: 'private', kind: 'url', required: false,
-        description: 'OIDC Discovery 文档地址（推荐）；设置后不得再设置 HELUO_IAM_ISSUER，issuer 由文档提供',
+        description: 'OIDC Discovery 文档地址（推荐）；设置后不得再设置 iam.issuer，issuer 由文档提供',
       },
       HELUO_IAM_ISSUER: {
         field: 'issuer', sensitivity: 'private', kind: 'url', required: false,
@@ -171,7 +175,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
     keys: {
       HELUO_DESKTOP_UPDATE_URL: {
         field: 'feedUrl', sensitivity: 'private', kind: 'url', required: false,
-        description: '桌面更新源地址，必须是 https；内网 http 需同时设 HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true',
+        description: '桌面更新源地址，必须是 https；内网 http 需同时设 desktop.allowInsecureHttp=true',
       },
       HELUO_DESKTOP_UPDATE_CHANNEL: {
         field: 'channel', sensitivity: 'private', kind: 'enum', required: false,
@@ -193,13 +197,15 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   },
   network: {
     owner: null,
+    // 文档里叫 networkZones，段里直接是两个网络的入口；它们落在统一配置文件的 install.networkZones。
+    section: 'networkZones',
     keys: {
       HELUO_NETWORK_ZONE_DEV_DOP: {
-        field: 'networkZones.dev', sensitivity: 'private', kind: 'url', required: false,
+        field: 'networkZones.dev', path: 'dev', sensitivity: 'private', kind: 'url', required: false,
         description: '开发测试网的 DOP 入口，只接受 http(s) origin；安装器在安装时把两个入口各探测一次，按应答的一方判定所在网络',
       },
       HELUO_NETWORK_ZONE_OFFICE_DOP: {
-        field: 'networkZones.office', sensitivity: 'private', kind: 'url', required: false,
+        field: 'networkZones.office', path: 'office', sensitivity: 'private', kind: 'url', required: false,
         description: '办公网的 DOP 入口，约束同上；两个入口须同时给出且不同，都不给时包内没有判定规则，安装器不做网络判定',
       },
     },
@@ -229,7 +235,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
-  // 小原随包的条件只有一个：HELUO_DESKTOP_EXTENSIONS 列了它。列了，九个键（两个令牌在内）就必须
+  // 小原随包的条件只有一个：文档 build 段的 desktopExtensions 列了它。列了，九个键（两个令牌在内）就必须
   // 齐全（CORP-DSH-ARCH-010 §9.2）；没列，一个键都不能设。两个环境都随包交付，用哪个由安装器判定的
   // 网络区域决定（CORP-DSH-ARCH-008 §4.3），这里没有默认环境。令牌只能随包交付：没有管理员预置。
   xiaoyuan: {
@@ -250,7 +256,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: {
         field: 'dev.pulsarToken', ref: 'xiaoyuan_dev_pulsar_token', sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；HELUO_DESKTOP_EXTENSIONS 列有 xiaoyuan 时必填',
+        description: '小原 DEV 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库；build.desktopExtensions 列有 xiaoyuan 时必填',
       },
       HELUO_XIAOYUAN_OA_API_BASE_URL: {
         field: 'oa.apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
@@ -267,11 +273,11 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       HELUO_XIAOYUAN_OA_PULSAR_TOKEN: {
         field: 'oa.pulsarToken', ref: 'xiaoyuan_oa_pulsar_token', sensitivity: 'secret', kind: 'text', required: false,
         validate: nonEmptySecret,
-        description: '小原 OA 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_oa_pulsar_token 写入凭据库；HELUO_DESKTOP_EXTENSIONS 列有 xiaoyuan 时必填',
+        description: '小原 OA 环境的 Pulsar 令牌；不进统一配置文件，随员工包以加密文件交付，安装时按引用 xiaoyuan_oa_pulsar_token 写入凭据库；build.desktopExtensions 列有 xiaoyuan 时必填',
       },
       HELUO_XIAOYUAN_BOT_NAME: {
         field: 'botName', sensitivity: 'private', kind: 'text', required: false,
-        description: '此实例机器人的显示名，最长 256 个字符；HELUO_DESKTOP_EXTENSIONS 列有 xiaoyuan 时必填',
+        description: '此实例机器人的显示名，最长 256 个字符；build.desktopExtensions 列有 xiaoyuan 时必填',
       },
     },
   },
@@ -306,25 +312,26 @@ export const ENTERPRISE_CONFIG = Object.freeze({
   },
   build: {
     owner: null,
-    // 构建自身的输入：它们决定出什么包，不进任何文件。CI 从发布配置文档读取，本地演练经环境或
-    // KEY=VALUE 文件给出同一组键。扩展登记表也在这里：键只列出角色，登记表说出每个角色是哪个包。
+    // 构建自身的输入：它们决定出什么包，不进任何文件，所以没有 `field`，在文档里的路径由 `path` 写明。
+    // CI 从发布配置文档读取，本地演练经环境或 KEY=VALUE 文件给出同一组键。扩展登记表也在这里：
+    // `desktopExtensions` 只列出角色，登记表说出每个角色是哪个包。
     extensions: DESKTOP_EXTENSIONS,
     keys: {
       HELUO_PUBLIC_LICENSE: {
-        sensitivity: 'public', kind: 'text', required: true,
+        path: 'publicLicense', sensitivity: 'public', kind: 'text', required: true,
         description: '公开制品声明的许可证标识',
       },
       HELUO_DESKTOP_EXTENSIONS: {
-        sensitivity: 'private', kind: 'list', required: false,
+        path: 'desktopExtensions', sensitivity: 'private', kind: 'list', required: false,
         description: `随员工包交付的扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：${EXTENSION_ROLES}；不填时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它的九个键必须齐全`,
       },
       ...Object.fromEntries(ZONED_EXTENSIONS.map(({ role }) => [desktopExtensionZonesKey(role), {
-        sensitivity: 'private', kind: 'list', required: false,
-        description: `${role} 只适用的网络：dev、office 或两者，逗号分隔，不填即双网通用；只在 HELUO_DESKTOP_EXTENSIONS 列有 ${role} 时有效`,
+        path: `extensionZones.${role}`, sensitivity: 'private', kind: 'list', required: false,
+        description: `${role} 只适用的网络：dev、office 或两者，逗号分隔，不填即双网通用；只在 build.desktopExtensions 列有 ${role} 时有效`,
       }])),
       HELUO_COMPANION_NPM_REGISTRY: {
-        sensitivity: 'private', kind: 'url', required: false,
-        description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 HELUO_DESKTOP_EXTENSIONS 列有 engineering 时有效',
+        path: 'companionNpmRegistry', sensitivity: 'private', kind: 'url', required: false,
+        description: '研发套件伴随包的 npm 源，内网地址，构建机匿名只读取包；为空时产物不含可选的伴随包。只在 build.desktopExtensions 列有 engineering 时有效',
       },
     },
   },

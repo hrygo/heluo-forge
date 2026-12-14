@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-008 |
 | 文档名称 | 安装期网络区域判定与消费机制 |
-| 版本 | V0.5.0 |
+| 版本 | V0.6.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-13 |
+| 最后更新 | 2026-12-14 |
 | 门禁 | 进入交付前在真实办公网与开发测试网、三平台安装路径和锁定宿主上取证，判据见 §8；§9 的问题由对应责任方答复 |
 
 > 编制依据：[issue #776](<https://github.com/hrygo/heluo-forge/issues/776>) 给出的背景——同一个员工包投放到办公网与开发测试网，部分插件只在其中一个网络运行。实现依据为 2026-12-10 核对的员工安装器、统一构建、企业底座及下游插件代码；随包扩展是否启用、适用哪个网络的入口于 2026-12-13 并入发布配置文档（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；除企业底座外随包交付的插件都归桌面扩展、由员工包作业各构建一次，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)，[ADR-40](platform-architecture.md#14-架构决策记录)）。仓库锁定的宿主是 DSH `0.2.2-rc.5`，其依赖注入框架为 cordis `4.1.0`。底座对区域记录的发布已在锁定宿主的隔离 Profile 验证。底座与安装器的其他结果见[企业账号与模型组合包详细设计的验证记录](../design/plugins/forge-enterprise.md#实现与验证记录)，真实双网探测与三平台安装待验证。
@@ -147,7 +147,7 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 | 项 | 约定 |
 |---|---|
 | 位置 | 员工包根 `enterprise-config.json` 的 `install.networkZones`；文件列入 `SHA256SUMS` |
-| 写入方 | 统一构建，取值来自发布输入 `HELUO_NETWORK_ZONE_DEV_DOP` 与 `HELUO_NETWORK_ZONE_OFFICE_DOP` |
+| 写入方 | 统一构建，取值来自发布配置文档的 `networkZones.dev` 与 `networkZones.office` |
 | 读取方 | 员工安装器 |
 | 结构 | `networkZones` 下 `dev` 与 `office` 各一个字符串，是该区域的 DOP 入口 |
 | 入口格式 | http(s) origin：绝对的 http 或 https 地址，不带账号、路径、查询串与片段；两个入口互不相同 |
@@ -168,22 +168,26 @@ const entry = network?.entry ?? null; // 当前区域的 DOP 入口，已校验�
 
 ### 5.2 适用区域声明
 
-适用区域不在判定规则里，与是否启用一起由发布配置文档给出。文档是 `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG`，它的形状与管理见[规范 §4.3](../engineering/env-and-private-config-conventions.md)。
+适用区域不在判定规则里，与是否启用一起由发布配置文档给出。文档是 `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG`，它的形状与管理见[规范 §4.3](../engineering/env-and-private-config-conventions.md)。两个入口在文档的 `networkZones` 段，随包的扩展与各自的适用区域在 `build` 段。
 
-| 键 | 取值 | 含义 |
+| 文档里的路径 | 取值 | 含义 |
 |---|---|---|
-| `HELUO_DESKTOP_EXTENSIONS` | 逗号分隔的角色列表，取值只能取自声明里的登记表（`build.extensions`），每个角色至多一次 | 列出的扩展随员工包交付，次序就是包里的次序；不写时员工包只带企业底座 |
-| `HELUO_DESKTOP_EXTENSION_<角色>_ZONES` | `dev`、`office`，或两者以逗号分隔，各至多一次 | 该扩展只适用的网络，不写或留空即双网通用。只对列表里有的角色有效：列表里没有这个角色时写了即构建失败 |
+| `build.desktopExtensions` | 逗号分隔的角色列表，取值只能取自声明里的登记表（`build.extensions`），每个角色至多一次 | 列出的扩展随员工包交付，次序就是包里的次序；不写时员工包只带企业底座 |
+| `build.extensionZones.<角色>` | `dev`、`office`，或两者以逗号分隔，各至多一次 | 该扩展只适用的网络，不写或留空即双网通用。只对列表里有的角色有效：列表里没有这个角色时写了即构建失败 |
 
 角色与实现它的包在登记表里，不是取值。除企业底座外，随员工包交付的插件都是桌面扩展，现在登记了研发套件 `engineering`、小原 `xiaoyuan`、技能管理器 `skills-manager`（`@heluo/forge-plugin-skills-manager`）与专家 `experts`（`@heluo/forge-plugin-experts`）。研发套件与小原在两个网络都运行，没有区域键：小原两个网络的连接都在包里，按区域选用，不走安装期裁剪。
 
-发布配置文档里的一段。`office-tools` 与 `dev-tools` 是为说明适用区域而假设的扩展，这里假定它们已经登记：
+发布配置文档 `build` 段里的一项。`office-tools` 与 `dev-tools` 是为说明适用区域而假设的扩展，这里假定它们已经登记：
 
 ```json
 {
-  "HELUO_DESKTOP_EXTENSIONS": "skills-manager, office-tools, dev-tools",
-  "HELUO_DESKTOP_EXTENSION_OFFICE_TOOLS_ZONES": "office",
-  "HELUO_DESKTOP_EXTENSION_DEV_TOOLS_ZONES": "dev"
+  "build": {
+    "desktopExtensions": "skills-manager, office-tools, dev-tools",
+    "extensionZones": {
+      "office-tools": "office",
+      "dev-tools": "dev"
+    }
+  }
 }
 ```
 

@@ -12,6 +12,12 @@
  * uses. All three become the same record of keys and strings, so every rule below judges
  * them alike.
  *
+ * The document alone is grouped by plugin (CORP-DSH-ENG-005 §4.3): one section per namespace,
+ * and under it each key at the path its declaration names, the field it fills as a rule. The
+ * parser lays the sections out into the record of keys; `releaseDocumentOf` lays the record
+ * back into sections, which is what the skeleton and the staged file are written as. A refusal
+ * of a document names the path; a refusal of the environment still names the key.
+ *
  * `HELUO_IAM_CLIENT_SECRET` never enters the patch layer: it travels beside the plugin
  * tarball for first-run provisioning. The desktop keys and the network zone keys never
  * enter a patch layer either: the employee build writes them into the package's unified
@@ -43,6 +49,13 @@ const SENSITIVITIES = ['public', 'private', 'secret'];
 const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'mapping', 'text'];
 const KEY_NAME = /^HELUO_(?!FORGE_)[A-Z0-9_]+$/u;
 const NAMESPACE_NAME = /^[a-z][A-Za-z0-9]*$/u;
+/** A section of the document: lower case, a dash between words, the way a role is named. */
+const SECTION_NAME = /^[a-z][A-Za-z0-9]*(?:-[a-z0-9]+)*$/u;
+/** One step of a key's path in a section: a field's name, or a role's. */
+const PATH_STEP = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
+
+/** The steps of a document path, or undefined when it is not one. */
+const pathSteps = (path) => (typeof path === 'string' && path.split('.').every((step) => PATH_STEP.test(step)) ? path.split('.') : undefined);
 
 /** `dev.pulsarToken` becomes `dev_pulsar_token`: a credential reference is `<namespace>_<field>`. */
 const snakeCase = (text) => text.replaceAll('.', '_').replace(/([a-z0-9])([A-Z])/gu, '$1_$2').toLowerCase();
@@ -103,17 +116,24 @@ function extensionProblems(group) {
 export function declarationProblems(config = ENTERPRISE_CONFIG) {
   const problems = [];
   const seen = new Set();
+  const sections = new Map();
   for (const [namespace, group] of Object.entries(config)) {
     if (!NAMESPACE_NAME.test(namespace)) problems.push(`namespace ${namespace} must be lower camel case`);
     if (group === null || typeof group !== 'object') {
       problems.push(`namespace ${namespace} must be an object with an owner and its keys`);
       continue;
     }
+    // The document has one section per namespace, named after it unless the namespace says otherwise.
+    const section = group.section ?? namespace;
+    if (typeof section !== 'string' || !SECTION_NAME.test(section)) problems.push(`namespace ${namespace}: the section name is lower case, with a dash between words`);
+    if (sections.has(section)) problems.push(`namespace ${namespace}: the section ${section} is already the section of ${sections.get(section)}`);
+    sections.set(section, namespace);
     const keys = Object.entries(group.keys ?? {});
     // A namespace outside the order would drop its declared keys from every list silently.
     if (!NAMESPACE_ORDER.includes(namespace) && keys.some(([, entry]) => entry?.legacy === undefined)) {
       problems.push(`namespace ${namespace} holds declared keys but is not in the declaration order`);
     }
+    const places = new Map();
     for (const [key, entry] of keys) {
       const at = `${namespace}.${key}`;
       if (!KEY_NAME.test(key)) problems.push(`${at}: the key name must be HELUO_<MODULE>_<KEY>, without the FORGE_ prefix`);
@@ -127,6 +147,12 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
       // The report is the administrator's only guidance: every key says what it means,
       // in a legacy shape or not.
       if (typeof entry.description !== 'string' || entry.description.trim() === '') problems.push(`${at}: description is required`);
+      // Where the key sits in its section: its own path, or else the field it fills. A key
+      // without either has no place in the document; one the document carries must have one.
+      const steps = entry.path === undefined ? pathSteps(entry.field) : pathSteps(entry.path);
+      if (entry.path !== undefined && steps === undefined) problems.push(`${at}: the document path is dot-separated names`);
+      if (entry.legacy === undefined && entry.ci !== false && steps === undefined) problems.push(`${at}: a key the document carries names its path or its field`);
+      if (steps !== undefined) places.set(key, steps);
       // A key in a legacy shape is listed apart: its value is not a scalar yet, or its
       // delivery does not go through a credential reference.
       if (entry.legacy !== undefined) continue;
@@ -156,6 +182,21 @@ export function declarationProblems(config = ENTERPRISE_CONFIG) {
       }
       if (entry.sensitivity === 'private' && namespace !== 'build' && entry.field === undefined) {
         problems.push(`${at}: private configuration lands in a field`);
+      }
+    }
+    // Two keys at one path of the document would write one value twice; a path that is a value
+    // and a group of values at once could be read neither way.
+    const paths = new Set([...places.values()].map((steps) => steps.join('.')));
+    const first = new Map();
+    for (const [key, steps] of places) {
+      const path = steps.join('.');
+      if (first.has(path)) problems.push(`${namespace}.${key}: two keys sit at ${section}.${path}, the other is ${first.get(path)}`);
+      first.set(path, key);
+      for (let cut = path.lastIndexOf('.'); cut > 0; cut = path.lastIndexOf('.', cut - 1)) {
+        if (paths.has(path.slice(0, cut))) {
+          problems.push(`${namespace}: ${section}.${path.slice(0, cut)} is a value and a group of values at once`);
+          break;
+        }
       }
     }
     if (namespace === 'build') problems.push(...extensionProblems(group));
@@ -293,14 +334,82 @@ export const RELEASE_CONFIG_SECRET = 'HELUO_RELEASE_CONFIG';
  */
 export const RELEASE_DOCUMENT_KEYS = keysOf(({ ci }) => ci);
 
-const DOCUMENT_KEY_SET = new Set(RELEASE_DOCUMENT_KEYS);
-/** Why a declared key cannot come from the document, for the refusal that names it. */
-const NOT_FROM_CI = new Map(DECLARED_RELEASE_KEYS.filter(({ ci }) => !ci).map(({ key, reason }) => [key, reason]));
-
 /** The entry a key was declared with, declared or legacy. */
 export function releaseEntryOf(key) {
   return DECLARED_RELEASE_KEYS.find((entry) => entry.key === key) ?? LEGACY_RELEASE_KEYS[key];
 }
+
+/**
+ * The document's sections, in declaration order: the name each namespace has in the document and
+ * the keys under it, each with the path it is written at. A key the document cannot carry is
+ * listed too, so that a document which names it is refused with the declaration's own reason
+ * and not as unknown. A key without a path has no section.
+ */
+export const RELEASE_DOCUMENT_SECTIONS = Object.freeze(NAMESPACE_ORDER.map((namespace) => {
+  const group = ENTERPRISE_CONFIG[namespace];
+  const name = group.section ?? namespace;
+  const leaves = Object.entries(group.keys ?? {})
+    .map(([key, entry]) => ({ key, entry }))
+    .filter(({ entry }) => entry !== null && typeof entry === 'object')
+    .map(({ key, entry }) => ({ key, steps: pathSteps(entry.path ?? entry.field) }))
+    .filter(({ steps }) => steps !== undefined)
+    .map(({ key, steps }) => {
+      const reason = Object.hasOwn(LEGACY_RELEASE_KEYS, key) ? 'the employee build does not read it' : releaseEntryOf(key).reason;
+      return Object.freeze({
+        key, steps: Object.freeze(steps), path: `${name}.${steps.join('.')}`,
+        ci: reason === undefined, ...(reason === undefined ? {} : { reason }),
+      });
+    });
+  return Object.freeze({ name, namespace, owner: group.owner ?? null, leaves: Object.freeze(leaves) });
+}));
+
+const DOCUMENT_LEAVES = new Map(RELEASE_DOCUMENT_SECTIONS.flatMap((section) => section.leaves.map((leaf) => [leaf.key, leaf])));
+const SECTION_TREES = new Map(RELEASE_DOCUMENT_SECTIONS.map((section) => [section.name, treeOf(section)]));
+
+/** Where a key sits in the document, as a refusal names it: `xiaoyuan.dev.pulsarToken`. */
+export const releaseDocumentPathOf = (key) => DOCUMENT_LEAVES.get(key)?.path;
+
+/** A section's leaves as a tree of groups, one level per step of a path. */
+function treeOf(section) {
+  const root = { leaves: new Map(), groups: new Map() };
+  for (const leaf of section.leaves) {
+    let at = root;
+    for (const step of leaf.steps.slice(0, -1)) {
+      let group = at.groups.get(step);
+      if (group === undefined) {
+        group = { leaves: new Map(), groups: new Map() };
+        at.groups.set(step, group);
+      }
+      at = group;
+    }
+    at.leaves.set(leaf.steps.at(-1), leaf);
+  }
+  return root;
+}
+
+/**
+ * The document a record of keys is written as: one section per plugin, each key at its path. A
+ * key the record does not hold is left out, and so is one the document cannot carry. Sections
+ * and leaves follow the declaration, so the same record is always the same text.
+ */
+export function releaseDocumentOf(record = {}) {
+  const document = {};
+  for (const { name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
+    for (const leaf of leaves) {
+      if (leaf.ci === false || !Object.hasOwn(record, leaf.key)) continue;
+      let at = document;
+      for (const step of [name, ...leaf.steps.slice(0, -1)]) {
+        at[step] ??= {};
+        at = at[step];
+      }
+      at[leaf.steps.at(-1)] = record[leaf.key];
+    }
+  }
+  return document;
+}
+
+/** The document as text, the way the skeleton and the staged file are written. */
+export const releaseDocumentText = (record) => `${JSON.stringify(releaseDocumentOf(record), null, 2)}\n`;
 
 const declaredDeclarations = (module) => Object.freeze(Object.fromEntries(
   DECLARED_RELEASE_KEYS.filter((entry) => entry.module === module).map(({ key, ...entry }) => [key, entry]),
@@ -340,10 +449,11 @@ const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Er
 /**
  * Parse the release configuration document: the value of `HELUO_RELEASE_CONFIG`.
  *
- * A JSON object of the keys the employee build reads, each with a string value. A blank value
- * is left out, as an unset variable was. Another shape, an unknown key or a key the document
- * cannot carry is refused by name. A malformed document is reported by its position alone:
- * the parser's own message quotes the text around the fault, and that text holds credentials.
+ * A JSON object with one section per plugin, each key at the path its declaration names and a
+ * string for its value. A blank value is left out, as an unset variable was. Another shape, an
+ * unknown section or path, a key the document cannot carry or a value that is not a string is
+ * refused by its path. A malformed document is reported by its position alone: the parser's own
+ * message quotes the text around the fault, and that text holds credentials.
  *
  * @returns {Record<string, string>} the keys that are set, in declaration order.
  */
@@ -356,21 +466,50 @@ export function releaseConfigFromJsonText(text) {
     throw configInvalid(`the release configuration is not valid JSON${at === null ? '' : ` (line ${at[1]}, column ${at[2]})`}`);
   }
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
-    throw configInvalid('the release configuration must be a JSON object of keys and string values');
+    throw configInvalid('the release configuration must be a JSON object with one section per plugin, each value a string');
   }
-  for (const [key, value] of Object.entries(document)) {
-    if (RELEASE_KEY.test(key) === false || !KNOWN_RELEASE_KEYS.has(key)) {
-      throw configInvalid(`unknown configuration key in the release configuration: ${key} (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');
+  const found = new Map();
+  for (const [name, body] of Object.entries(document)) {
+    const tree = SECTION_TREES.get(name);
+    if (tree === undefined) {
+      throw configInvalid(`unknown configuration key in the release configuration: ${name} (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');
     }
-    if (!DOCUMENT_KEY_SET.has(key)) {
-      throw configInvalid(`${key} cannot come from the release configuration: ${NOT_FROM_CI.get(key) ?? 'the employee build does not read it'}`);
-    }
-    if (typeof value !== 'string') throw configInvalid(`${key} must be a string`);
-    if (/[\r\n\0]/u.test(value)) throw configInvalid(`${key} must be a single line`);
+    readGroup(tree, name, body, found);
   }
-  return Object.fromEntries(RELEASE_DOCUMENT_KEYS
-    .filter((key) => typeof document[key] === 'string' && document[key].trim() !== '')
-    .map((key) => [key, document[key]]));
+  return Object.fromEntries(RELEASE_DOCUMENT_KEYS.filter((key) => found.has(key)).map((key) => [key, found.get(key)]));
+}
+
+/** Read one group of a section: every property is a key at its path, or a group of keys. */
+function readGroup(tree, prefix, body, found) {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) throw configInvalid(`${prefix} must be a JSON object`);
+  for (const [step, value] of Object.entries(body)) {
+    const path = `${prefix}.${step}`;
+    const group = tree.groups.get(step);
+    if (group !== undefined) {
+      readGroup(group, path, value, found);
+      continue;
+    }
+    const leaf = tree.leaves.get(step);
+    if (leaf === undefined) {
+      throw configInvalid(`unknown configuration key in the release configuration: ${path} (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');
+    }
+    if (leaf.ci === false) throw configInvalid(`${path} cannot come from the release configuration: ${leaf.reason}`);
+    if (typeof value !== 'string') throw configInvalid(`${path} must be a string`);
+    if (/[\r\n\0]/u.test(value)) throw configInvalid(`${path} must be a single line`);
+    if (value.trim() !== '') found.set(leaf.key, value);
+  }
+}
+
+const RELEASE_KEY_IN_TEXT = /\bHELUO_(?!FORGE_)[A-Z0-9_]+\b/gu;
+
+/**
+ * The same refusal with every key named as the document names it. The readers were written for
+ * the environment, where a value is `HELUO_XIAOYUAN_DEV_API_BASE_URL`; in a document the same
+ * value is `xiaoyuan.dev.apiBaseUrl`, and that is what the administrator wrote.
+ */
+export function nameReleaseDocumentPaths(message) {
+  if (typeof message !== 'string') return message;
+  return message.replace(RELEASE_KEY_IN_TEXT, (key) => DOCUMENT_LEAVES.get(key)?.path ?? key);
 }
 
 const NETWORKS = Object.freeze(['dev', 'office']);

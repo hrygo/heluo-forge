@@ -40,6 +40,7 @@ import {
   RELEASE_CONFIG_KEYS,
   RELEASE_DOCUMENT_KEYS,
   releaseConfigFromJsonText,
+  releaseDocumentOf,
 } from '../scripts/lib/release-config.mjs';
 import { desktopExtensionZonesKey } from '../services/forge-desktop/enterprise-config.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
@@ -64,8 +65,11 @@ function writeDocument(t, values, { text } = {}) {
   return file;
 }
 
-/** The document an administrator saves for these values: the keys it can carry, and no other. */
-const documentOf = (values) => Object.fromEntries(Object.entries(values).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key)));
+/**
+ * The document an administrator saves for these values: one section per plugin, with the keys it
+ * can carry at their paths and no other.
+ */
+const documentOf = (values) => releaseDocumentOf(Object.fromEntries(Object.entries(values).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key))));
 
 /**
  * Every IAM value of the fixture, the client secret included. Each is unlike anything a
@@ -448,7 +452,7 @@ test('every configuration key reaches its field, from the environment and from a
   assert.deepEqual(resolveEmployeeConfig({ configPath: writeEnvFile(t, EVERY_KEY) }), explicit);
   // So do the same keys in a release configuration document, which also states the build's license.
   assert.deepEqual(
-    readReleaseConfiguration({ document: releaseConfigFromJsonText(JSON.stringify({ ...documentOf(EVERY_KEY), HELUO_PUBLIC_LICENSE: 'UNLICENSED' })) }).config,
+    readReleaseConfiguration({ document: releaseConfigFromJsonText(JSON.stringify(documentOf({ ...EVERY_KEY, HELUO_PUBLIC_LICENSE: 'UNLICENSED' }))) }).config,
     explicit,
   );
 
@@ -1468,8 +1472,9 @@ test('内网 http 更新源要有桌面更新自己的显式开关，并把这�
   // 文档只在员工包作业落地：工作流不单独命名这个键，桌面作业复用该包。
   const workflow = readFileSync(join(TOOL_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   assert.equal(workflow.includes('HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP'), false, 'the workflow names no configuration key: they travel in the document');
-  const document = JSON.stringify({ HELUO_DESKTOP_UPDATE_URL: intranet.HELUO_DESKTOP_UPDATE_URL, HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true' });
-  assert.equal(releaseConfigFromJsonText(document).HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP, 'true');
+  // The document carries it in the desktop shell's section, at the field the shell reads.
+  const document = JSON.stringify({ desktop: { feedUrl: 'http://update.corp.example/feed/', allowInsecureHttp: 'true' } });
+  assert.deepEqual(releaseConfigFromJsonText(document), { HELUO_DESKTOP_UPDATE_URL: intranet.HELUO_DESKTOP_UPDATE_URL, HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true' });
 });
 
 test('构建写出的更新配置能被壳原样读回：内网 http 源经开关放行，https 源照旧，没有开关时两侧都拒绝', async (t) => {
@@ -1729,7 +1734,7 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
   const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers };
   // The document states the license under its own key; the other two sources take it as an option.
   const sources = {
-    document: { configJson: writeDocument(t, { ...documentOf(configuration), HELUO_PUBLIC_LICENSE: 'Apache-2.0' }) },
+    document: { configJson: writeDocument(t, documentOf({ ...configuration, HELUO_PUBLIC_LICENSE: 'Apache-2.0' })) },
     file: { configPath: writeEnvFile(t, configuration), license: 'Apache-2.0' },
     environment: { env: configuration, license: 'Apache-2.0' },
   };
@@ -1771,22 +1776,24 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
 test('统一构建自身的输入也只来自文档：许可与伴随包源由文档的键给出，研发套件由扩展列表给出；再以选项给出即拒绝', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-inputs-');
-  const base = documentOf(VALUES);
+  // The values as every source carries them; the document is written from them, by section.
+  const base = Object.fromEntries(Object.entries(VALUES).filter(([key]) => RELEASE_DOCUMENT_KEYS.includes(key)));
   const stated = { ...base, HELUO_PUBLIC_LICENSE: 'Apache-2.0' };
   // The suite is a role of the extension list, like every other plugin besides the enterprise base.
   const listed = { ...stated, HELUO_DESKTOP_EXTENSIONS: 'engineering' };
   const suite = { name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true };
-  const build = (name, document, extra = {}) => {
+  const build = (name, values, extra = {}) => {
     const calls = [];
     const result = buildEmployeePackage({
-      repoRoot: root, tag: TAG, output: join(out, name), configJson: writeDocument(t, document),
+      repoRoot: root, tag: TAG, output: join(out, name), configJson: writeDocument(t, documentOf(values)),
       buildPublicReleaseImpl: builderWithCompanions({ commit, calls, companions: [suite] }),
       buildCliLaunchersImpl: fakeCliLaunchers, ...extra,
     });
     return { result, calls };
   };
-  // The license is a decision the document has to state: there is no default.
-  expectCode(() => build('no-license', base), 'CONFIG_INVALID', /HELUO_PUBLIC_LICENSE is not set/u);
+  // The license is a decision the document has to state: there is no default. The refusal names
+  // the key where the administrator wrote it, in the document's own section.
+  expectCode(() => build('no-license', base), 'CONFIG_INVALID', /^build\.publicLicense is not set/u);
   const plain = build('plain', stated);
   assert.deepEqual(plain.calls.map((call) => call.license), ['Apache-2.0'], 'the builder is asked for the stated license');
   assert.deepEqual(plain.result.packages.map(({ role }) => role), ['enterprise'], 'the engineering suite ships only when the document\'s list names it');
@@ -1806,12 +1813,14 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   ]);
   assert.deepEqual(engineering.result.companions.map(({ name, required }) => ({ name, required })), [{ name: TEAMFLOW, required: true }]);
   // Stated wrongly, each is refused by name before anything is built; the parser's own words,
-  // which quote the value, are not the message.
+  // which quote the value, are not the message. A document is refused in the terms it is written.
   for (const [document, code, pattern] of [
-    [{ ...stated, HELUO_COMPANION_NPM_REGISTRY: 'https://npm.corp.example' }, 'CONFIG_INVALID', /^HELUO_COMPANION_NPM_REGISTRY is set, but HELUO_DESKTOP_EXTENSIONS does not list engineering$/u],
-    [{ ...listed, HELUO_COMPANION_NPM_REGISTRY: 'ftp://npm-7f3a.corp.example' }, 'CONFIG_INVALID', /^HELUO_COMPANION_NPM_REGISTRY must be an http\(s\) URL$/u],
+    [documentOf({ ...stated, HELUO_COMPANION_NPM_REGISTRY: 'https://npm.corp.example' }), 'CONFIG_INVALID', /^build\.companionNpmRegistry is set, but build\.desktopExtensions does not list engineering$/u],
+    [documentOf({ ...listed, HELUO_COMPANION_NPM_REGISTRY: 'ftp://npm-7f3a.corp.example' }), 'CONFIG_INVALID', /^build\.companionNpmRegistry must be an http\(s\) URL$/u],
     // The suite's old switch is not a key any more: a document that still carries it stops here, by name.
-    [{ ...listed, HELUO_WITH_ENGINEERING: 'true' }, 'CONFIG_UNKNOWN_KEY', /^unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING/u],
+    [{ ...documentOf(listed), HELUO_WITH_ENGINEERING: 'true' }, 'CONFIG_UNKNOWN_KEY', /^unknown configuration key in the release configuration: HELUO_WITH_ENGINEERING \(refusing to guess where it belongs\)$/u],
+    // The document is grouped by plugin: the flat document that came before it is refused as a whole.
+    [stated, 'CONFIG_UNKNOWN_KEY', /^unknown configuration key in the release configuration: HELUO_IAM_AUTH_MODE \(refusing to guess where it belongs\)$/u],
   ]) {
     const calls = [];
     assert.throws(() => buildEmployeePackage({
@@ -1824,7 +1833,7 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
 
   // The document is the whole configuration: the same decisions given as options beside it
   // would be a second opinion on what the package ships.
-  const document = writeDocument(t, stated);
+  const document = writeDocument(t, documentOf(stated));
   const beside = (extra) => () => buildEmployeePackage({
     repoRoot: root, tag: TAG, output: join(out, 'beside'), configJson: document,
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers, ...extra,
@@ -1839,13 +1848,13 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   writeFileSync(join(from, companionTarballName(suite)), companionBytes());
   assert.deepEqual(build('handed-over', listed, { companionsFrom: from }).result.companions.map(({ name }) => name), [TEAMFLOW]);
   expectCode(() => build('handed-without-suite', stated, { companionsFrom: from }), 'BAD_ARGUMENT',
-    /--companions-from and --companions-npm-registry require the engineering suite \(HELUO_DESKTOP_EXTENSIONS must list engineering\)/u);
+    /--companions-from and --companions-npm-registry require the engineering suite \(the extension list of the configuration must name engineering\)/u);
 });
 
-test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏取值按键名拒绝，不回显取值，也不触发构建', (t) => {
+test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏取值按它在文档里的路径拒绝，不回显取值，也不触发构建', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-document-private-');
-  const file = writeDocument(t, { ...documentOf(VALUES), HELUO_PUBLIC_LICENSE: 'UNLICENSED' });
+  const file = writeDocument(t, documentOf({ ...VALUES, HELUO_PUBLIC_LICENSE: 'UNLICENSED' }));
   chmodSync(file, 0o644);
   expectCode(() => judgeReleaseConfiguration({ configJson: file }), 'CONFIG_PERMISSIONS', /chmod 600/u);
   chmodSync(file, 0o600);
@@ -1859,12 +1868,12 @@ test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏
   const clientId = 'client-$(whoami)-5b2e';
   assert.throws(() => buildEmployeePackage({
     repoRoot: root, tag: TAG, output: join(out, 'refused'),
-    configJson: writeDocument(t, { ...documentOf(VALUES), HELUO_PUBLIC_LICENSE: 'UNLICENSED', HELUO_IAM_CLIENT_ID: clientId }),
+    configJson: writeDocument(t, documentOf({ ...VALUES, HELUO_PUBLIC_LICENSE: 'UNLICENSED', HELUO_IAM_CLIENT_ID: clientId })),
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
   }), (error) => {
     assert.equal(error.code, 'CONFIG_INVALID');
-    assert.match(error.message, /HELUO_IAM_CLIENT_ID/u);
-    // The refusal names the key: neither the bad value nor any other value of the document is repeated.
+    assert.match(error.message, /iam\.clientId/u);
+    // The refusal names the key at its path in the document: neither the bad value nor any other value of the document is repeated.
     const said = `${error.message} ${JSON.stringify(error.details ?? null)}`;
     for (const value of [clientId, ...FREE_FORM]) assert.equal(said.includes(value), false);
     return true;

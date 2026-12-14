@@ -9,7 +9,7 @@
  *     the network zone entries the installer probes. One file for every reader
  *   - `enterprise-plugin/` — the enterprise plugin tarball, beside the installer
  *   - `engineering-plugin/` — the engineering suite when it is listed
- *     (`HELUO_DESKTOP_EXTENSIONS`), plus `companions.json` and `companions/` when
+ *     (`build.desktopExtensions` in a document), plus `companions.json` and `companions/` when
  *     the suite declares companions
  *   - `<role>-plugin/` — every other extension the list names, built here as well:
  *     an extension reaches a terminal only inside this package, built once
@@ -47,7 +47,7 @@
  * The release workflow hands the configuration over as a document (`--config-json <file>`): the
  * value of the `HELUO_RELEASE_CONFIG` Secret, which `env-contract.mjs stage` judged and wrote.
  * It is the one source that also gives the build's own inputs — the license, the extensions
- * (hence the engineering suite) and the companion registry — under their declared keys
+ * (hence the engineering suite) and the companion registry — in its `build` section
  * (`scripts/lib/release-config.mjs`). A local rehearsal passes the same keys through the
  * environment or a `KEY=VALUE` file. */
 import { execFileSync } from 'node:child_process';
@@ -112,6 +112,7 @@ import {
   desktopUpdateConfigFromEnv,
   DESKTOP_RELEASE_KEYS,
   NETWORK_ZONE_CONFIG_KEYS,
+  nameReleaseDocumentPaths,
   networkZonesConfigFromEnv,
   registeredExtension,
   releaseConfigFromJsonText,
@@ -252,7 +253,7 @@ function validateCompanionSources({ withEngineering, companionsFrom, companionsN
     }
   }
   if (withEngineering === false && (companionsFrom !== undefined || companionsNpmRegistry !== undefined)) {
-    fail('BAD_ARGUMENT', '--companions-from and --companions-npm-registry require the engineering suite (HELUO_DESKTOP_EXTENSIONS must list engineering)');
+    fail('BAD_ARGUMENT', '--companions-from and --companions-npm-registry require the engineering suite (the extension list of the configuration must name engineering)');
   }
 }
 
@@ -380,6 +381,10 @@ function packageInputsOf({ configPath, env }) {
  * gives the build its license and companion registry; they are returned under `inputs`, with
  * whether the engineering suite ships, which every source states the same way: the list names it.
  *
+ * The readers name the keys of the environment. A document is written with one section per plugin
+ * and a path for each key, so a refusal of a document names the paths instead: that is what the
+ * administrator who wrote it can find. The environment and the file keep their key names.
+ *
  * @param {{config?: object, configPath?: string, configJson?: string, env?: object,
  *   document?: Record<string, string>, secrets?: Array<object>}} [source] `secrets` are the delivered
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
@@ -388,8 +393,18 @@ function packageInputsOf({ configPath, env }) {
  *   xiaoyuan: object|null, tokens: object[], document: Record<string, string>|undefined,
  *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
  */
-export function readReleaseConfiguration({ config, configPath, configJson, env, document: parsed, secrets = [] } = {}) {
+export function readReleaseConfiguration(source = {}) {
+  const { configJson, document: parsed } = source;
   const document = configJson === undefined ? parsed : releaseConfigFromJsonText(readConfigFile(resolve(configJson)));
+  try {
+    return judgeConfiguration({ ...source, document });
+  } catch (error) {
+    if (document !== undefined && error instanceof Error) error.message = nameReleaseDocumentPaths(error.message);
+    throw error;
+  }
+}
+
+function judgeConfiguration({ config, configPath, env, document, secrets = [] }) {
   const source = document === undefined ? { config, configPath, env } : { env: document };
   const pluginConfig = resolveEmployeeConfig(source);
   const packageInputs = packageInputsOf(source);
@@ -729,8 +744,9 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  *   returns and prints names them, never their values. With a file, an environment or a
  *   document as the source, the declared secrets of the other extensions are read from it
  *   as well (the Xiaoyuan Pulsar tokens). A document also gives the license and the
- *   companion registry, under their declared keys. Which extensions ship, the engineering
- *   suite included, comes from `HELUO_DESKTOP_EXTENSIONS` whatever the source.
+ *   companion registry, at their paths in its `build` section. Which extensions ship, the
+ *   engineering suite included, comes from the extension list whatever the source: the
+ *   `desktopExtensions` key of a document, `HELUO_DESKTOP_EXTENSIONS` in the environment or a file.
  */
 export function buildEmployeePackage(input) {
   const root = resolve(input.repoRoot ?? repo);
@@ -747,7 +763,7 @@ export function buildEmployeePackage(input) {
   // A document is the whole configuration. With one as the source, the build's own inputs come
   // from it alone: the caller's would be a second opinion on what the package ships.
   if (input.configJson !== undefined && (input.license !== undefined || input.companionsNpmRegistry !== undefined)) {
-    fail('BAD_ARGUMENT', 'a release configuration document gives the license and the companion registry itself (HELUO_PUBLIC_LICENSE, HELUO_COMPANION_NPM_REGISTRY): do not pass them as options beside --config-json');
+    fail('BAD_ARGUMENT', 'a release configuration document gives the license and the companion registry itself (build.publicLicense and build.companionNpmRegistry): do not pass them as options beside --config-json');
   }
   // With the other sources the caller gives the license; there is no document to defer to.
   const license = input.license ?? inputs.license;

@@ -37,24 +37,24 @@ test('employee environment ignores unrelated Nacos fields even when incomplete o
 
 test('the release configuration document excludes every Nacos field', () => {
   // One Secret carries the whole document, so the workflow names no configuration key at all.
-  // A Nacos field is declared, but the document cannot carry it: written into the document, it
-  // is refused by name. A field nobody declared is refused the same way.
+  // A Nacos field is declared, but the document cannot carry it: written into the document, under
+  // its section, it is refused by its path. A field nobody declared is refused the same way.
   const workflow = readFileSync(new URL('../.github/workflows/release-bundle.yml', import.meta.url), 'utf8');
-  const refuses = (key, code) => {
-    const text = JSON.stringify({ HELUO_IAM_CLIENT_ID: VALUES.HELUO_IAM_CLIENT_ID, [key]: VALUES[key] ?? 'synthetic' });
+  const refuses = (path, value, code) => {
+    const text = JSON.stringify({ iam: { clientId: VALUES.HELUO_IAM_CLIENT_ID }, nacos: { [path.slice('nacos.'.length)]: value } });
     assert.throws(() => releaseConfigFromJsonText(text), (error) => {
       assert.equal(error.code, code);
-      assert.ok(error.message.includes(key), 'the refusal names the key');
-      for (const value of Object.values(VALUES)) assert.equal(error.message.includes(value), false, 'the refusal quotes no value');
+      assert.ok(error.message.includes(path), 'the refusal names the path');
+      for (const known of Object.values(VALUES)) assert.equal(error.message.includes(known), false, 'the refusal quotes no value');
       return true;
-    }, key);
+    }, path);
   };
-  for (const key of Object.keys(NACOS_ENV_MAP)) {
+  for (const [key, field] of Object.entries(NACOS_ENV_MAP)) {
     assert.equal(RELEASE_DOCUMENT_KEYS.includes(key), false, key);
     assert.equal(workflow.includes(key), false, key);
-    refuses(key, 'CONFIG_INVALID');
+    refuses(`nacos.${field}`, VALUES[key], 'CONFIG_INVALID');
   }
-  refuses('HELUO_NACOS_TYPO', 'CONFIG_UNKNOWN_KEY');
+  refuses('nacos.typo', 'synthetic', 'CONFIG_UNKNOWN_KEY');
   assert.equal(RELEASE_DOCUMENT_KEYS.includes('HELUO_IAM_CLIENT_SECRET'), true);
   // The runner token authenticates the upload; it is not configuration and has no document key.
   assert.equal(RELEASE_DOCUMENT_KEYS.includes(RELEASE_TOKEN_SECRET), false);
