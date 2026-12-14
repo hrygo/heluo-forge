@@ -1161,7 +1161,7 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  *
  * `scriptExec` is the shell's executor for the plugin's own CLI (the secret
  * provisioning commands run it directly, not through dsh); without it the
- * installer uses its terminal form.
+ * installer runs the same script with its own Node.
  *
  * @param {{assets: object, installer: object, env: object, exec: Function, scriptExec?: Function,
  *   profile: string, dsh: string, pnpmStore?: string|null, cliNode?: string, loginPathVerified?: boolean,

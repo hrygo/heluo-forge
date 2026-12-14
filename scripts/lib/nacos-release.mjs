@@ -62,11 +62,11 @@ export function checkNacosRelease(entries, config, { installed, fail, toolRoot, 
   try { expected = readFileSync(path); }
   catch (error) {
     if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'EISDIR'].includes(error.code)) throw error;
-    fail('NACOS_RUNTIME_MISMATCH', 'Nacos runtime is unavailable in this toolchain; use the toolchain paired with the public release');
+    fail('NACOS_RUNTIME_MISMATCH', 'Nacos runtime is unavailable in the build checkout');
   }
   const normalize = content => Buffer.from(content.toString('latin1').replace(/\r\n/gu, '\n'), 'latin1');
   if (!runtime?.content || !normalize(expected).equals(normalize(runtime.content))) {
-    fail('NACOS_RUNTIME_MISMATCH', 'Nacos runtime differs from the public bundle; use the toolchain paired with the public release');
+    fail('NACOS_RUNTIME_MISMATCH', 'Nacos runtime differs from the build checkout; build the artifact and the employee package from the same source commit');
   }
   return { nacosConfigured: true, embeddedSecrets: ['nacos.password'], secretEmbedded: true };
 }

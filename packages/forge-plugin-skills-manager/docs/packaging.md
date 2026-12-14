@@ -6,13 +6,13 @@
 |---|---|
 | 文档编号 | CORP-DSH-SKILLS-002 |
 | 文档名称 | 技能管理器独立制包与安装说明 |
-| 版本 | V0.3.0 |
+| 版本 | V0.3.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-09 |
 | 门禁 | 独立包闭包、profile 装载及同 Host IAM 共存验证 |
 
 本说明描述 `@heluo/forge-plugin-skills-manager` TGZ 的构建、校验与 DSH profile 安装。
@@ -108,8 +108,8 @@ Host 只读取自身包下的固定文件，不接受任意路径引用，也不
 
 员工排障只报告插件是否装载，以及 `error.nacos.config`、`error.nacos.auth` 等公开错误分类，不收集整份配置或凭据文件。独立包没有项目级安装器排障入口；企业安装器和交付器不参与此路径。最终 TGZ、合成凭据及真实 Host 的可复跑回归命令见源码仓库 `packages/forge-plugin-skills-manager/README.md` 的“自动化验证”章节。
 
-## 5. 历史制品工具兼容
+## 5. 员工包构建中的校验
 
-既有企业私版工具保留对含 `heluo-skills-manager` 挂载行制品的配置校验：`HELUO_NACOS_SERVER_URL`、`HELUO_NACOS_NAMESPACE_ID`、`HELUO_NACOS_USERNAME`、`HELUO_NACOS_PASSWORD` 为必填输入；`--dry-run` 预检，`--confirm` 确认生成。该路径仅服务已有组合制品；当前独立 TGZ 使用本文 §2–§4，不经过企业安装器或交付器。
+统一构建的企业资产包步骤对含 `heluo-skills-manager` 挂载行的制品保留同一组配置校验：`HELUO_NACOS_SERVER_URL`、`HELUO_NACOS_NAMESPACE_ID`、`HELUO_NACOS_USERNAME`、`HELUO_NACOS_PASSWORD` 为必填输入，运行文件须与构建环境一致，校验在生成资产包之前完成。当前独立 TGZ 使用本文 §2–§4，不经过员工包构建或企业安装器。
 
-历史组合工具仍可能把账号密码写入补丁；本文配置诊断无凭据的保证限定于 §2 的独立预置包及无旧明文覆盖的 profile，不追溯改变历史制品。
+含该挂载行的员工包构建会把账号密码写入补丁；本文配置诊断无凭据的保证限定于 §2 的独立预置包及无旧明文覆盖的 profile，不追溯改变既有制品。

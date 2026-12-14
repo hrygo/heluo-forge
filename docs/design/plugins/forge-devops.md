@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-009 |
 | 文档名称 | DevOps 接入详细设计 |
-| 版本 | V0.15.1 |
+| 版本 | V0.15.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -23,7 +23,7 @@
 >
 > 2026-11-03 用户确认 D 方案（typed read runner）：只读面从「按能力切 4 个工具」改为「1 个枚举动作的 runner + 上下文卡 + 产物落盘」，删除恒 `denied` 的澄清写工具；`clarify` / `plan` 产物改由纯函数机检后生成正文。[dop 1.0.4 Windows 规格](../../contracts/dop-cli-spec.md)记录清单状态参数为 `--state`；其他版本与双平台产物仍须核验。
 >
-> 2026-11-06（r15）补设置页两件事：①本包新增「企业研发」分区（`client.js`，id `devops-readiness`、order 29），汇总企业身份/公共参数/本机配置/DevOps/Gitee/业务写权限六行，只做本机可见性汇总，固定声明"不代表业务授权"；②保存回执区分"已保存；运行时已应用"与"已保存；未应用"，`saveCliConfig` 在写成功后重建读面并回 `applied`，端点原样透传。既有 `devops` 分区（id `devops`、order 60）只加页脚来源行与三行回执，字段面、请求契约与 id/order 均不变。**仍未核验**：`heluo-r15-uat` 独立 profile 的装入与回滚（计划与证据核对见 `scripts/uat-profile.mjs`）。
+> 2026-11-06（r15）补设置页两件事：①本包新增「企业研发」分区（`client.js`，id `devops-readiness`、order 29），汇总企业身份/公共参数/本机配置/DevOps/Gitee/业务写权限六行，只做本机可见性汇总，固定声明"不代表业务授权"；②保存回执区分"已保存；运行时已应用"与"已保存；未应用"，`saveCliConfig` 在写成功后重建读面并回 `applied`，端点原样透传。既有 `devops` 分区（id `devops`、order 60）只加页脚来源行与三行回执，字段面、请求契约与 id/order 均不变。**仍未核验**：`heluo-r15-uat` 独立 profile 的装入与回滚。
 >
 > 2026-11-18（r19）新增会话起始变更选择器：新会话工具栏行（`conversation.hero.options`）注册 `devops.change-picker`，打开面板时才 `GET /api/forge-devops/changes`（复用 `change.list` 的同一读链路与策略门禁），选中后按当前模板插入当前编辑器草稿位点（r20 起模板可在设置页改写，未配置时用内置默认值）。只读清单不代表业务授权；插入不自动发送。
 > 2026-11-19（r20）提示词模板改为**维护者配置**：新增补丁层配置键 `promptTemplate`（默认值为结构化编排指令），由只读端点 `GET /api/forge-devops/prompt` 下发给选择器；页面不提供编辑入口（终端用户自配容易漏掉验收与提问步骤），非法配置在装配期拒绝激活。

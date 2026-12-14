@@ -8,10 +8,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createCredentialStore, createJointStore, createKeychainProvider, namespacePrefixes } from '@heluo/forge-core-credentials-keychain';
-import { BRIDGE_REF } from '../src/bridge.mjs';
+import { BRIDGE_REF, DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
 import { apply } from '../src/index.mjs';
 import { createIamService as createService } from '../src/service.mjs';
 import { refreshBaseId } from '../src/service-helpers.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { isolateHostDiagnostics } from './support/isolated-host-diagnostics.mjs';
 
 isolateHostDiagnostics();
@@ -29,6 +30,10 @@ const grant = { kind: 'grant', payload: {
   refreshToken: 'synthetic-refresh', accessToken: 'synthetic-access', scope: 'openid',
   obtainedAt: '2026-01-01T00:00:00.000Z', accessExpiresAt: '2099-01-01T00:00:00.000Z',
 } };
+
+// The CLI serves the desktop session only. A Host paired with it runs in the
+// desktop presentation, which the desktop shell selects with this environment.
+const DESKTOP = { HELUO_IAM_DESKTOP: '1' };
 
 function ownDirectories(t, directory) {
   const cleanups = [];
@@ -94,7 +99,7 @@ async function listen(server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function fixture(t) {
+async function fixture(t, { desktop = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'forge-bridge-'));
   const directory = join(root, 'store');
   const { own } = ownDirectories(t, root);
@@ -102,8 +107,10 @@ async function fixture(t) {
   const provider = createKeychainProvider(backend);
   const adapter = createJointStore(backend, namespacePrefixes());
   own(() => provider.close());
-  await provider.modifyRecord('heluo-iam/session', () => grant);
-  return { root, directory, provider, adapter, own };
+  // Service-level capability tests below keep the Web presentation; they are Host-only.
+  const sessionKey = desktop ? DESKTOP_GRANT_KEY : 'heluo-iam/session';
+  await provider.modifyRecord(sessionKey, () => grant);
+  return { root, directory, provider, adapter, own, sessionKey };
 }
 
 function serviceFor(provider, adapter) {
@@ -115,7 +122,7 @@ function serviceFor(provider, adapter) {
   });
 }
 
-function host(provider, adapter, env = {}) {
+function host(provider, adapter, env = DESKTOP) {
   const registered = [];
   const trust = { verify: (candidate) => candidate === provider, adapter: () => adapter };
   const provided = { credentials: provider, 'iam-atomic-store': trust };
@@ -138,17 +145,17 @@ function host(provider, adapter, env = {}) {
   return { handler, dispose, service: provided.iam };
 }
 
-async function waitForCapability(provider, signal) {
+async function waitForCapability(provider, signal, ref = DESKTOP_BRIDGE_REF) {
   while (true) {
     signal.throwIfAborted();
-    const value = (await provider.resolve(BRIDGE_REF))?.value;
+    const value = (await provider.resolve(ref))?.value;
     if (value) return value;
     await delay(10, undefined, { signal });
   }
 }
 
 test('fresh Host initializes the shared capability before a real CLI bridge request', processTestOptions, async (t) => {
-  const { directory, provider, adapter, own } = await fixture(t);
+  const { directory, provider, adapter, own, sessionKey } = await fixture(t, { desktop: true });
   const app = host(provider, adapter);
   own(() => app.dispose());
   const server = createRouteServer(own, app.handler);
@@ -164,37 +171,42 @@ test('fresh Host initializes the shared capability before a real CLI bridge requ
   assert.equal(cli.stderr(), '');
 });
 
-test('a CLI pointed at the other Host mode is refused before that Host resolves a token', processTestOptions, async (t) => {
-  const { directory, provider, adapter, own } = await fixture(t);
-  await provider.modifyRecord('heluo-iam/desktop-session', () => ({
+test('a CLI pointed at a Host in the retired Web presentation is refused before that Host resolves a token', processTestOptions, async (t) => {
+  const { directory, provider, adapter, own, sessionKey } = await fixture(t, { desktop: true });
+  await provider.modifyRecord('heluo-iam/session', () => grant);
+  await provider.modifyRecord(sessionKey, () => ({
     ...grant, payload: { ...grant.payload, accessToken: 'synthetic-desktop-access' },
   }));
+  const desktop = host(provider, adapter);
+  const web = host(provider, adapter, {});
+  for (const app of [desktop, web]) own(() => app.dispose());
   const targets = [];
-  for (const [env, token] of [[{}, 'synthetic-access'], [{ HELUO_IAM_DESKTOP: '1' }, 'synthetic-desktop-access']]) {
-    const app = host(provider, adapter, env);
-    own(() => app.dispose());
+  for (const [app, token] of [[desktop, 'synthetic-desktop-access'], [web, 'synthetic-access']]) {
     const reads = t.mock.method(app.service, 'getAccessToken');
     const url = await listen(createRouteServer(own, app.handler));
     await app.service.bridgeCapability();
-    targets.push({ env, reads, token, url });
+    targets.push({ reads, token, url });
   }
+  const [desktopTarget, webTarget] = targets;
 
-  for (const [index, { env, reads, token, url }] of targets.entries()) {
-    const matching = startCli(own, directory, url, env);
-    assert.equal((await matching.closed).code, 0, matching.stderr());
-    assert.equal(matching.stdout(), `${token}\n`);
-    assert.equal(reads.mock.callCount(), 1);
+  // The desktop session is the one the CLI serves.
+  const served = startCli(own, directory, desktopTarget.url);
+  assert.equal((await served.closed).code, 0, served.stderr());
+  assert.equal(served.stdout(), `${desktopTarget.token}\n`);
+  assert.equal(desktopTarget.reads.mock.callCount(), 1);
 
-    const mismatched = startCli(own, directory, url, targets[1 - index].env);
-    assert.notEqual((await mismatched.closed).code, 0);
-    assert.equal(mismatched.stdout(), '');
-    assert.equal(reads.mock.callCount(), 1, 'mode mismatch must not try to resolve or refresh the other grant');
-    assert.match(mismatched.stderr(), /IAM_BRIDGE_UNAUTHORIZED/u);
+  // Neither an inherited selector nor a matching Web grant moves the CLI to the retired session.
+  for (const extraEnv of [{}, { HELUO_IAM_DESKTOP: '0' }]) {
+    const refused = startCli(own, directory, webTarget.url, extraEnv);
+    assert.notEqual((await refused.closed).code, 0);
+    assert.equal(refused.stdout(), '');
+    assert.equal(webTarget.reads.mock.callCount(), 0, 'the retired presentation must not resolve or refresh its grant for the CLI');
+    assert.match(refused.stderr(), /IAM_BRIDGE_UNAUTHORIZED/u);
   }
 });
 
 test('Host and CLI retain an existing SQLite session after upgrade with legacy documents present', processTestOptions, async (t) => {
-  const { directory, provider: original, own } = await fixture(t);
+  const { directory, provider: original, own, sessionKey } = await fixture(t, { desktop: true });
   await original.close();
   const keyPath = join(`${directory}.keys`, 'keyring.json');
   const keyBefore = await readFile(keyPath);
@@ -216,7 +228,7 @@ test('Host and CLI retain an existing SQLite session after upgrade with legacy d
   if (result.error) throw result.error;
   assert.equal(result.code, 0, cli.stderr());
   assert.equal(cli.stdout(), 'synthetic-access\n');
-  assert.deepEqual(await provider.readRecord('heluo-iam/session'), grant);
+  assert.deepEqual(await provider.readRecord(sessionKey), grant);
   assert.deepEqual(await readFile(keyPath), keyBefore);
   for (const name of ['credentials.json', 'credentials.key']) {
     assert.equal(await readFile(join(directory, name), 'utf8'), `synthetic-${name}`);
@@ -224,7 +236,7 @@ test('Host and CLI retain an existing SQLite session after upgrade with legacy d
 });
 
 test('Host and CLI share a custom store with a separate sibling key directory', processTestOptions, async (t) => {
-  const { root, directory, provider, adapter, own } = await fixture(t);
+  const { root, directory, provider, adapter, own } = await fixture(t, { desktop: true });
   const app = host(provider, adapter);
   own(() => app.dispose());
   const server = createRouteServer(own, app.handler);
@@ -306,7 +318,7 @@ test('Host rejects a same-kid key mismatch before writing bridge capability', as
       catch (error) { failures.push(error); throw error; }
     },
   });
-  const app = host(provider, observed);
+  const app = host(provider, observed, {});
   own(() => app.dispose());
   await assert.rejects(app.service.bridgeCapability(), (error) => {
     assert.equal(error.code, 'IAM_CREDENTIALS_UNAVAILABLE');
@@ -325,7 +337,7 @@ test('Host rejects a same-kid key mismatch before writing bridge capability', as
 });
 
 test('CLI waits through the same pending refresh and outputs only the rotated Host token', processTestOptions, async (t) => {
-  const { directory, provider, adapter, own } = await fixture(t);
+  const { directory, provider, adapter, own, sessionKey } = await fixture(t, { desktop: true });
   const app = host(provider, adapter);
   own(() => app.dispose());
   await app.service.hydrate();
@@ -337,7 +349,7 @@ test('CLI waits through the same pending refresh and outputs only the rotated Ho
   const id = Buffer.alloc(32, 2).toString('base64url');
   const operation = { version: 1, state: 'pending', id, base: refreshBaseId(initial, id) };
   const pending = { kind: 'grant', payload: { ...initial, refreshOperation: operation } };
-  await writer.modifyRecord('heluo-iam/session', () => pending);
+  await writer.modifyRecord(sessionKey, () => pending);
 
   let requested = false;
   let pendingReads = 0;
@@ -346,7 +358,7 @@ test('CLI waits through the same pending refresh and outputs only the rotated Ho
   const readRecord = provider.readRecord.bind(provider);
   provider.readRecord = async (key) => {
     const value = await readRecord(key);
-    if (requested && key === 'heluo-iam/session' && value?.payload?.refreshOperation?.state === 'pending') {
+    if (requested && key === sessionKey && value?.payload?.refreshOperation?.state === 'pending') {
       if (++pendingReads === 2) observed();
     }
     return value;
@@ -364,7 +376,7 @@ test('CLI waits through the same pending refresh and outputs only the rotated Ho
   assert.equal(cli.stdout(), '');
   assert.equal(app.service.getView().error, 'IAM_REAUTH_REQUIRED');
 
-  await writer.modifyRecord('heluo-iam/session', (current) => {
+  await writer.modifyRecord(sessionKey, (current) => {
     assert.deepEqual(current, pending);
     return { kind: 'grant', payload: { ...initial, refreshToken: 'synthetic-rotated-refresh',
       accessToken: 'synthetic-rotated-access', refreshOperation: { ...operation, state: 'complete' } } };
@@ -377,7 +389,7 @@ test('CLI waits through the same pending refresh and outputs only the rotated Ho
 });
 
 test('identified V1 pending refresh returns the rotated token through real Host and CLI', processTestOptions, async (t) => {
-  const { directory, provider, adapter, own } = await fixture(t);
+  const { directory, provider, adapter, own, sessionKey } = await fixture(t, { desktop: true });
   const app = host(provider, adapter);
   own(() => app.dispose());
   await app.service.hydrate();
@@ -389,7 +401,7 @@ test('identified V1 pending refresh returns the rotated token through real Host 
   const id = Buffer.alloc(32, 2).toString('base64url');
   const operation = { version: 1, state: 'pending', id, base: refreshBaseId(initial, id) };
   const pending = { kind: 'grant', payload: { ...initial, refreshOperation: operation } };
-  await writer.modifyRecord('heluo-iam/session', () => pending);
+  await writer.modifyRecord(sessionKey, () => pending);
 
   let requested = false;
   let pendingReads = 0;
@@ -398,7 +410,7 @@ test('identified V1 pending refresh returns the rotated token through real Host 
   const readRecord = provider.readRecord.bind(provider);
   provider.readRecord = async (key) => {
     const value = await readRecord(key);
-    if (requested && key === 'heluo-iam/session' && value?.payload?.refreshOperation?.state === 'pending') {
+    if (requested && key === sessionKey && value?.payload?.refreshOperation?.state === 'pending') {
       if (++pendingReads === 2) observed();
     }
     return value;
@@ -417,7 +429,7 @@ test('identified V1 pending refresh returns the rotated token through real Host 
   assert.equal(app.service.getView().state, 'ready', 'the verified pending operation keeps the same adopted login');
   assert.equal(app.service.getView().error, null);
 
-  await writer.modifyRecord('heluo-iam/session', (current) => {
+  await writer.modifyRecord(sessionKey, (current) => {
     assert.deepEqual(current, pending);
     return { kind: 'grant', payload: { ...initial, refreshToken: 'synthetic-rotated-refresh',
       accessToken: 'synthetic-rotated-access', refreshOperation: { ...operation, state: 'complete' } } };
@@ -425,13 +437,13 @@ test('identified V1 pending refresh returns the rotated token through real Host 
   const result = await cli.closed;
   if (result.error) throw result.error;
   assert.equal(result.code, 0, cli.stderr());
-  assert.equal(cli.stdout(), `${(await provider.readRecord('heluo-iam/session')).payload.accessToken}\n`);
+  assert.equal(cli.stdout(), `${(await provider.readRecord(sessionKey)).payload.accessToken}\n`);
   assert.equal(cli.stdout(), 'synthetic-rotated-access\n');
   assert.equal(cli.stderr(), '');
 });
 
 for (const resource of ['https://gateway.corp.example', null]) test(`identified V1 Host refresh rejects changed identity after removing resource ${String(resource)}`, processTestOptions, async (t) => {
-  const { directory, provider, adapter, own } = await fixture(t);
+  const { directory, provider, adapter, own, sessionKey } = await fixture(t, { desktop: true });
   const initial = { ...grant.payload, resource, accessExpiresAt: '2020-01-01T00:00:00.000Z' };
 
   let requests = 0;
@@ -458,11 +470,11 @@ for (const resource of ['https://gateway.corp.example', null]) test(`identified 
   const url = await listen(server);
   await app.service.hydrate();
   await waitForCapability(provider, t.signal);
-  await provider.modifyRecord('heluo-iam/session', () => ({ kind: 'grant', payload: initial }));
+  await provider.modifyRecord(sessionKey, () => ({ kind: 'grant', payload: initial }));
   const cli = startCli(own, directory, url);
   const result = await cli.closed;
   if (result.error) throw result.error;
-  const stored = await provider.readRecord('heluo-iam/session');
+  const stored = await provider.readRecord(sessionKey);
   assert.equal(posts, 1, `Host performs exactly one refresh POST; requests=${requests}, exit=${result.code}, signal=${result.signal}, stderr=${cli.stderr()}`);
   assert.equal(Object.hasOwn(stored.payload, 'resource'), false);
   assert.equal(stored.payload.refreshOperation.state, 'complete');

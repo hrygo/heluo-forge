@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { apply as applyCredentials, setIamClientSecret } from '@heluo/forge-core-credentials-keychain';
-import { BRIDGE_REF, DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
+import { DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
 import { SESSION_RECORD_KEY } from '../src/cli-session.mjs';
 import { refreshBaseId } from '../src/service-helpers.mjs';
 import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
@@ -113,11 +113,11 @@ test('confidential CLI rechecks the session after its SQLite read retries', asyn
     const { revision } = await source.read(scope);
     const payload = { ...grant.payload, version: 2,
       authContext: { mode: 'confidential', method: scope.method, secretRef: scope.ref, secretRevision: revision } };
-    await credentials.modifyRecord(SESSION_RECORD_KEY, () => ({ kind: 'grant', payload }));
+    await credentials.modifyRecord(DESKTOP_GRANT_KEY, () => ({ kind: 'grant', payload }));
 
     const env = { HELUO_FORGE_STORE_DIRECTORY: storeDirectory, NODE_NO_WARNINGS: '1' };
     if (bridge) {
-      await credentials.set(BRIDGE_REF, 'synthetic-bridge-capability');
+      await credentials.set(DESKTOP_BRIDGE_REF, 'synthetic-bridge-capability');
       const server = createServer((_req, res) => {
         res.setHeader('content-type', 'application/json');
         res.end(JSON.stringify({ token: payload.accessToken }));
@@ -156,7 +156,7 @@ StatementSync.prototype.get = function (...args) {
     try {
       const [message] = await once(child, 'message', { signal: AbortSignal.timeout(8000) });
       assert.equal(message, 'secret-read-paused');
-      await credentials.modifyRecord(SESSION_RECORD_KEY, (current) => ({ ...current, payload: { ...current.payload, ...change } }));
+      await credentials.modifyRecord(DESKTOP_GRANT_KEY, (current) => ({ ...current, payload: { ...current.payload, ...change } }));
       child.send('session-write-committed');
       const [code] = await exited;
       assert.equal(stdout, '');
@@ -335,7 +335,7 @@ test('CLI opens the shared reader with its namespace, preserves output and close
   assert.equal(calls.filter((x) => x.close).length, 2);
 });
 
-test('the product CLI reads only the IAM grant for the selected presentation', async (t) => {
+test('the product CLI reads only the desktop grant, whatever the inherited environment says', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'forge-cli-presentation-'));
   const services = new Map();
   const close = applyCredentials({
@@ -345,36 +345,35 @@ test('the product CLI reads only the IAM grant for the selected presentation', a
   }, { storeDirectory: directory });
   t.after(async () => {
     try { await close(); }
-    finally { await rm(directory, { recursive: true, force: true }); }
+    finally { await rm(directory, { recursive: true }); }
   });
   const credentials = services.get('credentials');
+  // The grant the retired Web edition left behind is never read by the CLI.
   await credentials.modifyRecord(SESSION_RECORD_KEY, () => grant);
   const invoke = (desktopEnv, ...args) => {
     const env = { HELUO_FORGE_STORE_DIRECTORY: directory, NODE_NO_WARNINGS: '1' };
     if (desktopEnv !== undefined) env.HELUO_IAM_DESKTOP = desktopEnv;
     return run(process.execPath, [bin, ...args], { env });
   };
-  const whoami = async (desktopEnv, ...selector) =>
-    JSON.parse((await invoke(desktopEnv, ...selector, 'auth', 'whoami', '--json')).stdout);
+  const whoami = async (desktopEnv) => JSON.parse((await invoke(desktopEnv, 'auth', 'whoami', '--json')).stdout);
+  const selectors = [undefined, '0', '1'];
 
-  assert.equal((await whoami('1')).signedIn, false);
-  assert.equal((await whoami(undefined, '--session', 'desktop')).status, 'signed-out');
-  await assert.rejects(invoke(undefined, '--session', 'desktop', 'auth', 'token', '--json'), (error) => {
-    assert.equal(error.code, 2);
-    assert.equal(error.stdout, '');
-    assert.equal(JSON.parse(error.stderr).error.code, 'IAM_NOT_SIGNED_IN');
-    return true;
-  });
+  for (const selector of selectors) {
+    assert.equal((await whoami(selector)).signedIn, false);
+    await assert.rejects(invoke(selector, 'auth', 'token', '--json'), (error) => {
+      assert.equal(error.code, 2);
+      assert.equal(error.stdout, '');
+      assert.equal(JSON.parse(error.stderr).error.code, 'IAM_NOT_SIGNED_IN');
+      return true;
+    });
+  }
   await credentials.modifyRecord(DESKTOP_GRANT_KEY, () => ({
     kind: 'grant', payload: { ...grant.payload, subject: 'desktop-fixture', accessToken: 'synthetic-desktop-access' },
   }));
-  assert.equal((await whoami('1')).principal.subject, 'desktop-fixture');
-  assert.equal((await whoami(undefined)).principal.subject, grant.payload.subject);
-  assert.equal((await whoami('0')).principal.subject, grant.payload.subject);
-  assert.equal((await whoami('0', '--session', 'desktop')).principal.subject, 'desktop-fixture');
-  assert.equal((await whoami('1', '--session', 'web')).principal.subject, grant.payload.subject);
-  assert.equal((await invoke('0', '--session', 'desktop', 'auth', 'token', '--json')).stdout, 'synthetic-desktop-access\n');
-  assert.equal((await invoke('1', '--session', 'web', 'auth', 'token')).stdout, 'placeholder-access\n');
+  for (const selector of selectors) {
+    assert.equal((await whoami(selector)).principal.subject, 'desktop-fixture');
+    assert.equal((await invoke(selector, 'auth', 'token', '--json')).stdout, 'synthetic-desktop-access\n');
+  }
 });
 
 test('invalid auth syntax fails with usage before opening the credential reader', async (t) => {
@@ -453,7 +452,8 @@ test('real CLI reports a conflicting key directory without exposing its path', a
   });
 });
 
-test('bridge retains Host access, uses the selected capability and closes reader', async (t) => {
+test('bridge retains Host access, uses the desktop capability and closes reader', async (t) => {
+  // The inherited selector of the retired edition is ignored: the desktop session is the only one.
   const f = await fixture(t, { TEST_RECORD: JSON.stringify(grant), HELUO_IAM_DESKTOP: '0' });
   let received;
   const server = createServer((req, res) => { received = req.headers.authorization; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ token: 'placeholder-access' })); });
@@ -461,13 +461,11 @@ test('bridge retains Host access, uses the selected capability and closes reader
   t.after(() => new Promise((resolve) => server.close(resolve)));
   f.env.HELUO_FORGE_IAM_URL = `http://127.0.0.1:${server.address().port}`;
   assert.equal((await f.cli('token')).stdout, 'placeholder-access\n');
-  assert.equal((await f.invoke('--session', 'desktop', 'auth', 'token', '--json')).stdout, 'placeholder-access\n');
   assert.equal(received, 'Bearer placeholder-capability');
   const calls = (await readFile(f.log, 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.deepEqual(calls.filter((entry) => entry.read).map((entry) => entry.read),
-    [SESSION_RECORD_KEY, SESSION_RECORD_KEY, DESKTOP_GRANT_KEY, DESKTOP_GRANT_KEY]);
-  assert.deepEqual(calls.filter((entry) => entry.resolve).map((entry) => entry.resolve), [BRIDGE_REF, DESKTOP_BRIDGE_REF]);
-  assert.equal(calls.filter((entry) => entry.close).length, 2);
+  assert.deepEqual(calls.filter((entry) => entry.read).map((entry) => entry.read), [DESKTOP_GRANT_KEY, DESKTOP_GRANT_KEY]);
+  assert.deepEqual(calls.filter((entry) => entry.resolve).map((entry) => entry.resolve), [DESKTOP_BRIDGE_REF]);
+  assert.equal(calls.filter((entry) => entry.close).length, 1);
 });
 
 test('offline signed-out and expired sessions retain CLI status and exit codes', async (t) => {

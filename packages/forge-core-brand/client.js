@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
     const HERO_TAGLINE = '你的专属智能工作台，让每一个想法快速落地';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
 
-    // 小原 Work 应用主图标：取自 sizes/app-icon-192.png（用于标签页 Favicon、Apple 主屏与 Web 清单）。
+    // 小原 Work 应用主图标：取自 sizes/app-icon-192.png（用于标签页 Favicon 与 Apple 主屏图标）。
     const PRODUCT_ICON = Object.freeze({
       type: 'image/png',
       sizes: '192x192',
@@ -702,25 +702,7 @@ window.__ModuleLoader__.load({
       }
     `;
 
-    /**
-     * 小原 Work 清单。`start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：浏览器只能按绝对地址
-     * 解析 data: 清单里的相对引用，解析成绝对地址后，从任何路由安装都从应用根启动，与宿主清单一致；
-     * 拿不到应用根时省略这两项，浏览器取当前页面。
-     */
-    function manifestDataUri(appRoot) {
-      const webApp = {
-        name: PRODUCT_NAME,
-        short_name: PRODUCT_NAME,
-        display: 'standalone',
-        background_color: '#FFFFFF',
-        theme_color: '#2563EB',
-        icons: [{ ...PRODUCT_ICON, purpose: 'any' }],
-        ...(appRoot ? { start_url: appRoot, scope: appRoot } : {}),
-      };
-      return 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(webApp));
-    }
-
-    // §2 页面身份：标题、图标链接、Web 应用清单与安装名
+    // §2 页面身份：标题、图标链接与安装名
     function ensureStyle(doc) {
       if (!doc || doc.getElementById(STYLE_ID)) return null;
       const style = doc.createElement('style');
@@ -763,49 +745,18 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 按 rel 词元判定一条链接是哪一类：图标类、manifest，或与页面身份无关。 */
-    function linkKind(rel) {
+    /**
+     * 按 rel 词元判定一条链接是不是图标类。宿主的 Web 应用清单是浏览器安装身份，桌面壳不使用：
+     * 清单链接保持宿主原样，本插件不接管。
+     */
+    const isIconLink = (rel) => {
       const tokens = String(rel ?? '')
         .toLowerCase()
         .split(/\s+/);
-      if (tokens.includes('manifest')) return 'manifest';
-      if (tokens.includes('icon') || tokens.includes('apple-touch-icon')) return 'icon';
-      return null;
-    }
+      return tokens.includes('icon') || tokens.includes('apple-touch-icon');
+    };
 
-    /** 一类链接接成什么：图标类接小原 Work 主图标，manifest 接小原 Work 清单。 */
-    function linkTakeover(kind, appRoot = null) {
-      if (kind === 'manifest') return { href: manifestDataUri(appRoot) };
-      return { href: PRODUCT_ICON.src, type: PRODUCT_ICON.type };
-    }
-
-    /** 文档 → 最近一次按宿主清单地址算出的应用根；只缓存解析成功的结果。 */
-    const appRootByDocument = new WeakMap();
-
-    /**
-     * 宿主清单链接相对文档解析后所在的目录。应用根跟着宿主清单的地址走：链接已被接管（指向小原 Work 清单的
-     * `data:` 地址）时沿用接管那一刻算出的值，链接换成别的地址时重算，地址失效时作废。
-     * 文档没有地址或链接地址无法解析时为 null。
-     */
-    function appRootOf(doc, link) {
-      const href = link?.getAttribute?.('href');
-      if (typeof href === 'string' && /^data:/iu.test(href)) return appRootByDocument.get(doc) ?? null;
-      let root = null;
-      try {
-        if (typeof href === 'string' && href !== '' && typeof doc.baseURI === 'string') {
-          root = new URL('./', new URL(href, doc.baseURI)).href;
-        }
-      } catch (error) {
-        // 只吞 URL 解析失败（`new URL` 对非法地址抛 TypeError），其余错误照常暴露。
-        if (error?.name !== 'TypeError') throw error;
-      }
-      // 宿主清单地址失效时连同先前的应用根一并作废：之后链接已是 data: 地址，不会把过期的根写回清单。
-      if (root !== null) appRootByDocument.set(doc, root);
-      else appRootByDocument.delete(doc);
-      return root;
-    }
-
-    /** 承载安装身份的 `meta`：iOS 主屏标题与应用名，接成「小原 Work」。 */
+    /** 承载安装名的 `meta`：iOS 主屏标题与应用名，接成「小原 Work」。 */
     const APP_TITLE_METAS = Object.freeze(['apple-mobile-web-app-title', 'application-name']);
     const metaTakeover = (name) => (APP_TITLE_METAS.includes(String(name ?? '').toLowerCase()) ? PRODUCT_NAME : null);
 
@@ -851,20 +802,17 @@ window.__ModuleLoader__.load({
       if (!head || typeof head.querySelectorAll !== 'function') return;
       let iconTaken = false;
       for (const link of [...head.querySelectorAll('link')]) {
-        const kind = linkKind(link.getAttribute?.('rel'));
-        if (kind === null) continue;
-        // 应用根要在改写链接之前读：改写之后链接指向的已是小原 Work 清单。
-        const takeover = linkTakeover(kind, kind === 'manifest' ? appRootOf(doc, link) : null);
-        if (kind === 'icon') iconTaken = true;
+        if (!isIconLink(link.getAttribute?.('rel'))) continue;
+        iconTaken = true;
         // 宿主动了已接管链接的任一属性（href 或图标的 type）都要重新同步。
         const unchanged =
           link.getAttribute?.(BRANDED_ATTR) === '1' &&
-          link.getAttribute?.('href') === takeover.href &&
-          (kind !== 'icon' || link.getAttribute?.('type') === takeover.type);
+          link.getAttribute?.('href') === PRODUCT_ICON.src &&
+          link.getAttribute?.('type') === PRODUCT_ICON.type;
         if (unchanged) continue;
-        preserveForRestore(link, kind === 'icon' ? { href: takeover.href, type: takeover.type } : { href: takeover.href }, restorers);
-        if (kind === 'icon') link.setAttribute?.('type', takeover.type);
-        link.setAttribute?.('href', takeover.href);
+        preserveForRestore(link, { href: PRODUCT_ICON.src, type: PRODUCT_ICON.type }, restorers);
+        link.setAttribute?.('type', PRODUCT_ICON.type);
+        link.setAttribute?.('href', PRODUCT_ICON.src);
         link.setAttribute?.(BRANDED_ATTR, '1');
       }
       for (const meta of [...head.querySelectorAll('meta')]) {
@@ -4069,7 +4017,7 @@ window.__ModuleLoader__.load({
       name: 'forge-brand',
       inject,
       apply,
-      __test__: { applyBranding, linkKind, linkTakeover, metaTakeover, manifestDataUri, swimProgression, buildDragonSpine },
+      __test__: { applyBranding, isIconLink, metaTakeover, swimProgression, buildDragonSpine },
     };
   },
 });

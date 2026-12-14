@@ -37,12 +37,12 @@ import { bundledPulsarEnvironment, childEnvironment, createLoginEnvironment } fr
 
 /**
  * The one profile the shell owns, under `$DSH_HOME/profiles/`. Not `web`: that
- * profile is the terminal CLI's, and one profile for both let either side
- * change the other's plugins, patch layer and lockfile. Not `desktop`: the dsh
+ * is the upstream default profile's name, and one profile for both let either
+ * side change the other's plugins, patch layer and lockfile. Not `desktop`: the dsh
  * command line reserves that name for the official Desktop application. The
  * name is a custom one the installer accepts and creates from the web template.
- * What the terminal shares with the shell is kept above the profiles: sessions
- * and sign-in state under `$DSH_HOME`.
+ * What is shared across profiles is kept above them: sessions and sign-in
+ * state under `$DSH_HOME`.
  */
 const PROFILE = 'heluo-desktop';
 const BIND_HOST = '127.0.0.1';
@@ -54,9 +54,9 @@ const BIND_HOST = '127.0.0.1';
  * (`0`) resets all of that on every start.
  *
  * 30810 is assigned to no one at IANA, lies below the lowest default ephemeral
- * range (Linux starts at 32768), and is not the terminal's default (3080), so a
- * terminal `dsh web` and the shell run at once. What a fixed port costs is that
- * another program on it stops the shell from starting (`PORT_CONFLICT`).
+ * range (Linux starts at 32768), and is not dsh's default (3080). What a fixed
+ * port costs is that another program on it stops the shell from starting
+ * (`PORT_CONFLICT`).
  */
 const PORT = '30810';
 // Inside the archive, where the embedded runtime travels; checked for here, started only through the entry.

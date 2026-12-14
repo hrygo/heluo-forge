@@ -8,18 +8,16 @@
 
 import { parseArgs } from 'node:util';
 import {
-  accessTokenOf, classifySessionRecord, EXIT, isBridgeReadableSession, isSameBridgeSession, sessionFromRecord, SESSION_RECORD_KEY,
+  accessTokenOf, classifySessionRecord, EXIT, isBridgeReadableSession, isSameBridgeSession, sessionFromRecord,
 } from '../src/cli-session.mjs';
-import { BRIDGE_REF, DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
+import { DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
 import { ERROR_STATUS } from '../src/error-contract.mjs';
 import { sessionView } from '../src/session-read.mjs';
 import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 
 const USAGE = `用法：
-  heluo-forge [--session web|desktop] auth whoami [--json]
-                                     输出所选会话的身份与登录状态
-  heluo-forge [--session web|desktop] auth token [--json]
-                                     输出所选会话的访问令牌（成功时始终输出原始令牌）
+  heluo-forge auth whoami [--json]      输出桌面应用当前账号的身份与登录状态
+  heluo-forge auth token [--json]      输出桌面应用当前账号的访问令牌（成功时始终输出原始令牌）
   heluo-forge client-secret set --issuer URL --client-id ID --method METHOD --ref REF [--if-unchanged]
                                      从标准输入读取密钥并写入专用凭据记录（--if-unchanged 在配置与密钥未变时保留原记录）
   heluo-forge client-secret replace --issuer URL --client-id ID --method METHOD --ref REF
@@ -29,13 +27,13 @@ const USAGE = `用法：
                                      从标准输入读取一个密钥并写入凭据库的该引用；供管理员为不内嵌密钥的
                                      安装包预置（--if-unchanged 在取值未变时不重写）
 
+  auth 只读取桌面应用的会话。本机 Web 版已退役，--session 不再是有效选项。
   client-secret 与 credential set 按原始 UTF-8 字节读取密钥，不带换行地读到底。
   请确保输入与分发的原文一致，包括换行。引用名只接受字母、数字与下划线，且不以数字开头。
 
 环境变量：
   HELUO_FORGE_IAM_URL                 运行中的 DSH 地址（如 http://127.0.0.1:49196）；设置后
                                       auth token 经回环桥向 Host 取票，由 Host 按需刷新
-  HELUO_IAM_DESKTOP=1                 未指定 --session 时选择桌面会话，否则默认 Web
   HELUO_FORGE_STORE_DIRECTORY         凭据存储目录（默认与插件一致）
   HELUO_FORGE_KEYCHAIN_SERVICE        凭据命名空间的 service，默认 heluo-forge
   HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX 凭据命名空间的 account 前缀，默认 iam
@@ -272,18 +270,15 @@ async function main(argv) {
     return managedInvocation && code === EXIT.USAGE ? MANAGED_USAGE_EXIT : code;
   }
   if (args[0] === 'credential' && args[1] === 'set') return provisionCredential(args.slice(2), managedInvocation);
-  const explicitSession = args[0] === '--session';
-  const session = explicitSession ? args[1] : undefined;
-  const authArgs = explicitSession ? args.slice(2) : args;
-  const [command, action, format] = authArgs;
-  if (managedInvocation || (explicitSession && session !== 'web' && session !== 'desktop')
-    || command !== 'auth' || (action !== 'whoami' && action !== 'token')
-    || authArgs.length > 3 || (format !== undefined && format !== '--json')) {
+  const [command, action, format] = args;
+  // auth 只读取桌面会话：`--session` 连同其他未知选项在这里按用法错误拒绝，
+  // 早于打开凭据库。
+  if (managedInvocation || command !== 'auth' || (action !== 'whoami' && action !== 'token')
+    || args.length > 3 || (format !== undefined && format !== '--json')) {
     process.stderr.write(USAGE);
     return EXIT.USAGE;
   }
   const json = format === '--json';
-  const desktop = explicitSession ? session === 'desktop' : process.env.HELUO_IAM_DESKTOP === '1';
 
   const opened = await openReader();
   if (opened.error) {
@@ -295,11 +290,10 @@ async function main(argv) {
   try {
     const hostUrl = process.env.HELUO_FORGE_IAM_URL;
     const useBridge = action === 'token' && Boolean(hostUrl);
-    const recordKey = desktop ? DESKTOP_GRANT_KEY : SESSION_RECORD_KEY;
     let stored;
     try {
-      stored = useBridge ? { record: await reader.readRecord(recordKey) }
-        : await reader.readIamSession(sessionClientSecretBinding, { desktop });
+      stored = useBridge ? { record: await reader.readRecord(DESKTOP_GRANT_KEY) }
+        : await reader.readIamSession(sessionClientSecretBinding, { desktop: true });
     } catch (error) {
       const failure = credentialError(error);
       fail(failure.code, failure.message, json);
@@ -322,11 +316,11 @@ async function main(argv) {
         fail(code, '当前没有可用的访问令牌', json);
         return code === 'IAM_NOT_SIGNED_IN' ? EXIT.NOT_SIGNED_IN : EXIT.REAUTH_REQUIRED;
       }
-      const fromHost = await tokenFromHost(reader, hostUrl, desktop ? DESKTOP_BRIDGE_REF : BRIDGE_REF);
+      const fromHost = await tokenFromHost(reader, hostUrl, DESKTOP_BRIDGE_REF);
       if (fromHost.ok) {
         let confirmed;
         try {
-          confirmed = await reader.readIamSession(sessionClientSecretBinding, { desktop });
+          confirmed = await reader.readIamSession(sessionClientSecretBinding, { desktop: true });
         } catch (error) {
           const failure = credentialError(error);
           fail(failure.code, failure.message, json);

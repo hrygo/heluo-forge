@@ -2,9 +2,10 @@
 /**
  * Public release builder (issue #222 item ③).
  *
- * Builds one cross-platform plugin tarball from a tagged clean checkout, refuses
- * to publish it unless it is configuration-neutral and license-declared, and
- * bundles the exact maker/initializer toolchain the private flow requires.
+ * Builds one cross-platform plugin tarball from a tagged clean checkout and
+ * refuses to publish it unless it is configuration-neutral and license-declared.
+ * The unified employee build derives the private artifact from this verified
+ * tarball; the directory carries no maker tools.
  *
  * The output directory is a delivery directory, never a source of truth: every
  * digest in `release-manifest.json` is recomputed from the bytes written here.
@@ -15,16 +16,14 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { buildBundle, writeBundleArtifacts } from './build-enterprise-bundle.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { ARCHIVE_LIMITS, readBundleEntries } from './lib/bundle-archive.mjs';
 import { ENTERPRISE_BASE, ENGINEERING_SUITE } from './lib/forge-dependency-rules.mjs';
-import { writeBundleTarball } from './lib/bundle-write.mjs';
-import { NACOS_RUNTIME_FILE, TOOL_NAME, TOOL_VERSION, assertIamValidatorMatches, assertNeutralPatch, patchEntriesOf, patchLayerProblems, requiredRowsForEntry, RELEASE_SUPPORT_FILES } from './lib/private-bundle.mjs';
-import { NACOS_PACKAGING_GUIDE } from './lib/nacos-release.mjs';
+import { assertIamValidatorMatches, assertNeutralPatch, patchEntriesOf, patchLayerProblems, requiredRowsForEntry } from './lib/private-bundle.mjs';
 import { baseNameOf, scanReleaseFiles, sha256, stableJson, versionFromTag } from './lib/release-support.mjs';
 
 export const PUBLIC_RELEASE_SCHEMA = 'heluo-public-release/1';
@@ -100,70 +99,6 @@ function collectLicenseInventory(entries, declared) {
   return { inventory, missing, declared };
 }
 
-function listFiles(root, relativeDirectory, filter = () => true) {
-  const base = join(root, relativeDirectory);
-  const files = [];
-  const walk = (directory) => {
-    for (const name of readdirSync(directory).sort()) {
-      const full = join(directory, name);
-      const info = statSync(full);
-      if (info.isDirectory()) walk(full);
-      else if (info.isFile()) {
-        const path = relative(root, full).split('\\').join('/');
-        if (filter(path)) files.push(path);
-      }
-    }
-  };
-  if (existsSync(base)) walk(base);
-  return files;
-}
-
-// Required release tool sources. #253 dropped the native keyring helper
-// (scripts/fetch-native-keyring.mjs) and its data file (scripts/native-keyring.json)
-// from the public toolchain, so the manifest follows the real tree: a pinned list
-// naming a removed file makes every release die with TOOLS_INCOMPLETE.
-const RELEASE_TOOL_FILES = Object.freeze([
-  '.node-version',
-  'scripts/build-enterprise-bundle.mjs',
-  'scripts/verify-enterprise-bundle.mjs',
-  'scripts/build-public-release.mjs',
-  'scripts/derive-brand-icons.mjs',
-  'scripts/make-private-bundle.mjs',
-  'scripts/init-enterprise-plugin.mjs',
-  'scripts/release-delivery.mjs',
-  NACOS_RUNTIME_FILE,
-  NACOS_PACKAGING_GUIDE,
-  'scripts/lib/nacos-release.mjs',
-]);
-const TOOL_SKILL_DIRECTORY = '.agents/skills/heluo-forge-release-bundle';
-const TOOL_SKILL_ENTRY = `${TOOL_SKILL_DIRECTORY}/SKILL.md`;
-const TOOL_SKILL_SOP = `${TOOL_SKILL_DIRECTORY}/references/sop.md`;
-// The maker runs the plugins' own config validators and reads the release configuration
-// declaration, so the released toolchain must carry the validators' complete local import
-// closure and that one file (issue #253). The list lives with the maker, next to the
-// imports it serves.
-
-/**
- * Resolve the toolchain file list, failing closed on an incomplete tool tree.
- *
- * Required scripts, the validator and declaration closure and the skill and SOP must be
- * verified *before* any walk filters absent paths: the old
- * `roots.filter(existsSync)` turned `--tool-root` pointing at an empty directory
- * into a successful build whose tool archive held only the generated README
- * (`tools.files: 0`), and a missing skill directory produced an empty
- * `listFiles()` for the same reason.
- */
-export function releaseToolFiles(root) {
-  const missing = [...RELEASE_TOOL_FILES, ...RELEASE_SUPPORT_FILES, TOOL_SKILL_ENTRY, TOOL_SKILL_SOP]
-    .filter((path) => !existsSync(join(root, path)));
-  if (missing.length > 0) {
-    fail('TOOLS_INCOMPLETE', `release toolchain is missing:\n- ${missing.join('\n- ')}`);
-  }
-  const libraries = listFiles(root, 'scripts/lib', (path) => path.endsWith('.mjs'));
-  if (libraries.length === 0) fail('TOOLS_INCOMPLETE', 'release toolchain has no scripts/lib modules');
-  return [...new Set([...RELEASE_TOOL_FILES, ...RELEASE_SUPPORT_FILES, ...libraries, ...listFiles(root, TOOL_SKILL_DIRECTORY)])].sort();
-}
-
 function sourceGate(root, tracked) {
   const problems = [];
   for (const path of tracked) {
@@ -196,11 +131,8 @@ export function createReleaseSource({ root, version, destination }) {
 /**
  * Build the public release directory.
  *
- * @param {{root?: string, toolRoot?: string, output: string, tag?: string, license?: string,
+ * @param {{root?: string, output: string, tag?: string, license?: string,
  *   allowDirty?: boolean, includeSource?: boolean, entry?: string, pairedEnterpriseVersion?: string}} input
- * `toolRoot` is where the maker/initializer toolchain is read from; it defaults to
- * the built checkout but tests (and a release captain assembling tools from a
- * separate verified tree) can point it elsewhere. It is never shipped as source.
  */
 export function buildPublicRelease(input) {
   const entry = input.entry ?? ENTERPRISE_BASE;
@@ -208,7 +140,6 @@ export function buildPublicRelease(input) {
     fail('ENTRY_UNSUPPORTED', 'the full release supports only the enterprise base and engineering suite; use build-enterprise-bundle.mjs --entry --version for separately paired extensions');
   }
   const root = resolve(input.root ?? repo);
-  const toolRoot = resolve(input.toolRoot ?? root);
   const output = resolve(input.output);
   if (!existsSync(join(root, 'package.json'))) fail('ROOT_INVALID', `${root} has no package.json`);
   if (existsSync(output) && readdirSync(output).length > 0) fail('OUTPUT_EXISTS', `output directory is not empty: ${output}`);
@@ -219,11 +150,6 @@ export function buildPublicRelease(input) {
     fail('LICENSE_MISSING', 'a public release needs an explicit license: pass --license <SPDX> or set a non-UNLICENSED "license" in package.json');
   }
   if (!/^[A-Za-z0-9.+-]+$/u.test(declaredLicense)) fail('LICENSE_INVALID', `license "${declaredLicense}" is not an SPDX-like identifier`);
-
-  // Validate the tool tree before any packing work: an incomplete toolchain is a
-  // configuration error, not something to discover after the plugin artifact and
-  // source archive have already been assembled.
-  const toolFiles = releaseToolFiles(toolRoot);
 
   const gitState = assertCleanTag(root, { tag: input.tag, allowDirty: input.allowDirty === true });
   const tracked = gitState.git ? git(root, ['ls-tree', '-r', '--name-only', 'HEAD']).split('\n').filter(Boolean) : [];
@@ -271,7 +197,7 @@ export function buildPublicRelease(input) {
     // on the set so a row that lives in an optional layer still counts.
     const neutral = assertNeutralPatch(patchEntries.map((entry) => entry.content.toString('utf8')), { required: requiredRowsForEntry(built.manifest.name) });
     if (neutral.length > 0) fail('ARTIFACT_NOT_NEUTRAL', `public tarball carries enterprise configuration:\n- ${neutral.join('\n- ')}`);
-    if (entry === ENTERPRISE_BASE) assertIamValidatorMatches(entries, { toolRoot });
+    if (entry === ENTERPRISE_BASE) assertIamValidatorMatches(entries);
     const scan = scanReleaseFiles(entries.map((entry) => ({ path: entry.path, body: entry.content })), { publicOnly: true });
     if (scan.length > 0) fail('ARTIFACT_SENSITIVE', `public tarball failed the sensitive scan:\n- ${scan.join('\n- ')}`);
 
@@ -310,44 +236,6 @@ export function buildPublicRelease(input) {
       }
       source = { name: archive.name, sha256: sha256(readFileSync(archive.path)), bytes: statSync(archive.path).size, commit: gitState.commit };
     }
-    const toolPrefix = `${TOOL_NAME}-${TOOL_VERSION}/`;
-    const toolBytes = writeBundleTarball(
-      [
-        ...toolFiles.map((path) => ({ path: `toolchain/${path}`, body: readFileSync(join(toolRoot, path)), mode: 0o644 })),
-        {
-          path: 'toolchain/README.md',
-          mode: 0o644,
-          body: Buffer.from(
-            [
-              `# ${TOOL_NAME} ${TOOL_VERSION}`,
-              '',
-              '解压后进入 `toolchain/`，使用 `.node-version` 锁定的 Node.js 版本。',
-              `按[两段式制包回退 SOP](${TOOL_SKILL_SOP})核验公版、预览和制作员工 ZIP。`,
-              '企业配置保存在仓库外权限为 `600` 的专用文件中，通过 `--config` 指定。',
-              '包含技能管理器时，同时阅读 [技能管理器打包说明](packages/forge-plugin-skills-manager/docs/packaging.md)，补齐 Nacos 四项配置后再预检。',
-              '终端凭据预置和受限交付条件见 SOP。个人 Key 和令牌由员工在目标终端使用。',
-              '',
-              `source commit: ${gitState.commit ?? 'not-a-git-checkout'}`,
-              `plugin tarball: ${tarballName}`,
-              '',
-            ].join('\n'),
-          ),
-        },
-      ],
-      { prefix: toolPrefix },
-    );
-    const toolsName = `${TOOL_NAME}-${TOOL_VERSION}.tgz`;
-    // The tool archive ships scripts and the skill to buyers, so it gets the same
-    // content gate as the plugin artifact -- judged on the parsed entries, not on
-    // the file list handed to the writer.
-    const toolEntries = readBundleEntries(toolBytes, { withContent: true, prefix: toolPrefix });
-    const toolProblems = scanReleaseFiles(
-      toolEntries.map((entry) => ({ path: entry.path, body: entry.content })),
-      { publicOnly: false },
-    );
-    if (toolProblems.length > 0) fail('TOOLS_SENSITIVE', `release toolchain failed the sensitive scan:\n- ${toolProblems.join('\n- ')}`);
-    writeFileSync(join(staging, toolsName), toolBytes);
-    const tools = { name: toolsName, sha256: sha256(toolBytes), bytes: toolBytes.length, files: toolFiles.length };
 
     const release = {
       schema: PUBLIC_RELEASE_SCHEMA,
@@ -357,7 +245,6 @@ export function buildPublicRelease(input) {
       git: gitState.git,
       license: { declared: declaredLicense, packageJson: rootManifest.license ?? null },
       toolchain: { node: process.version, npm: 'repo-scripts' },
-      tools,
       artifact: { name: tarballName, sha256: sha256(readFileSync(tarballPath)), bytes: statSync(tarballPath).size, files: entries.length },
       source,
       configNeutral: true,
@@ -374,8 +261,9 @@ export function buildPublicRelease(input) {
         `许可：${declaredLicense}`,
         `提交：${gitState.commit ?? 'not-a-git-checkout'}`,
         '',
-        '本目录只包含公版插件、制作工具与清单；不包含企业配置、密钥或个人数据。',
-        '使用 `bundle-manifest.json` 与 `SHA256SUMS` 校验下载完整性后再交付员工或制作私版。',
+        `${source === null ? '本目录只包含配置中性的公版插件与清单' : '本目录只包含配置中性的公版插件、源码归档与清单'}；不包含企业配置、密钥、个人数据或制作工具。`,
+        '使用 `bundle-manifest.json` 与 `SHA256SUMS` 校验下载完整性。',
+        '企业资产包由统一构建从 tag 对应的源提交产出，不从本目录二次制作。',
         '',
       ].join('\n'),
     );
@@ -405,7 +293,6 @@ export function buildPublicRelease(input) {
       sha256: release.artifact.sha256,
       manifest: join(output, 'release-manifest.json'),
       sums: join(output, 'SHA256SUMS'),
-      tools: join(output, toolsName),
       source: source === null ? null : join(output, source.name),
       license: declaredLicense,
       neutral: true,
@@ -424,7 +311,6 @@ function parseArguments(argv) {
     ['--tag', 'tag'],
     ['--license', 'license'],
     ['--repo-root', 'root'],
-    ['--tool-root', 'toolRoot'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];

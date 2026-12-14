@@ -12,7 +12,9 @@ import { isDeepStrictEqual } from 'node:util';
 const TARGET_FILE = '.heluo-iam-cli-target.json';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
 const ENTRY = ['node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs'];
-const PROFILE_NAMES = Object.freeze({ web: 'web', desktop: 'heluo-desktop' });
+// 本机 Web 版已退役（issue #826）：命令行登记只服务桌面会话，登记文件固定为 desktop.json。
+const SESSION = 'desktop';
+const PROFILE_NAME = 'heluo-desktop';
 const REGISTRATION_SCHEMA = 2;
 const MANAGED_CLIENT_SECRET_PROTOCOL = 1;
 const ACCOUNT_HOME_REVISION = 1;
@@ -253,8 +255,8 @@ function withLock(root, name, action, startedAt = processStartedAt) {
 }
 
 function assertSession({ session, profileDir }) {
-  if (!Object.hasOwn(PROFILE_NAMES, session) || !isAbsolute(profileDir)
-      || basename(profileDir) !== PROFILE_NAMES[session] || basename(dirname(profileDir)) !== 'profiles') {
+  if (session !== SESSION || !isAbsolute(profileDir)
+      || basename(profileDir) !== PROFILE_NAME || basename(dirname(profileDir)) !== 'profiles') {
     fail('IAM_CLI_TARGET_INCOMPATIBLE');
   }
 }
@@ -347,10 +349,8 @@ function cliAsset({ assetsRoot, expectedTarballSha256 }) {
   const manifestBytes = read(join(assetsRoot, 'employee-manifest.json'));
   const manifest = objectOf(manifestBytes);
   const sums = read(join(assetsRoot, 'SHA256SUMS'))?.toString('utf8').split(/\r?\n/u) ?? [];
-  // Windows 11 on Arm runs the employee package's x64 launcher under emulation.
-  // The staged executable is tested before publishing either registration copy.
-  const arch = process.platform === 'win32' && process.arch === 'arm64' ? 'x64' : process.arch;
-  const target = `${process.platform}-${arch}`;
+  // The launcher is native to the running Node: Windows ARM64 ships none and is refused here.
+  const target = `${process.platform}-${process.arch}`;
   const file = `installer/cli/${target}/${process.platform === 'win32' ? 'heluo-forge.exe' : 'heluo-forge'}`;
   const matches = Array.isArray(manifest?.cli?.binaries) ? manifest.cli.binaries.filter((binary) => binary?.target === target) : [];
   const [asset] = matches;
@@ -769,24 +769,26 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
   } finally { release(); }
 }
 
-/** Remove only this installation's registration and clean shared owned files after the last target. */
+/** Remove this installation's registration, then clean the shared owned files. */
 export function unregisterCli({ session, profileDir, env, home = homedir(), expectedNode, editPath = editWindowsPath, startedAt = processStartedAt }) {
   assertSession({ session, profileDir });
   const { root, bin, commandPath } = cliLayout(env, home);
   const release = acquire(root, session, startedAt);
   try {
     return withLock(root, 'launcher', () => {
+      const current = objectOf(read(registrationPath(root, session)));
       if (expectedNode !== undefined) {
-        const current = objectOf(read(registrationPath(root, session)));
         if (typeof current?.node !== 'string' || !equalPath(current.node, checkedNode(expectedNode))) return false;
         profileDir = current.profileDir;
         assertSession({ session, profileDir });
       }
-      const last = !Object.keys(PROFILE_NAMES).some((name) => name !== session && read(registrationPath(root, name)) !== null);
-      // Both copies are required to launch. Keep the last registry record as
+      // The launcher, PATH fragment and ownership record are shared by every installation.
+      // Without a desktop registration (registry record or local target) they belong to a
+      // legacy install or to nobody, so there is nothing of this app's to clean up.
+      if (current === null && read(join(registrationProfile(session, profileDir).profileDir, TARGET_FILE)) === null) return false;
+      // Both copies are required to launch. Keep the registry record as
       // proof of ownership for the same uninstaller until cleanup succeeds.
-      withLock(root, 'registry', () => withdraw(root, session, profileDir, { keepRegistryRecord: last }), startedAt);
-      if (!last) return true;
+      withLock(root, 'registry', () => withdraw(root, session, profileDir, { keepRegistryRecord: true }), startedAt);
       const ownerPath = join(root, 'launcher.json');
       const owner = objectOf(read(ownerPath));
       if (owner?.schema === 1 && SHA256.test(owner.sha256) && Array.isArray(owner.shellFiles)) {

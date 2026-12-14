@@ -1,5 +1,5 @@
 /**
- * Release-gate regression for the published source and tool archives
+ * Release-gate regression for the published source archive
  * (Greptile review 5872697951 on PR #256).
  *
  * `scanReleaseFiles()` never honors `security-scan: allow`, so a tracked file
@@ -7,21 +7,20 @@
  * kept in a test fixture) makes every release built with `--include-source`
  * fail with `SOURCE_UNSAFE` at publish time. The manifest below is the release
  * script's own: `createReleaseSource()` runs the same `git archive HEAD` and
- * prefix the builder scans, and `releaseToolFiles()` returns the same tool list
- * the tool archive ships. Both scans therefore run the exact rule set the
+ * prefix the builder scans. The scan therefore runs the exact rule set the
  * release applies (`scanReleaseFiles(..., { publicOnly: false })`).
  *
  * A finding fails this suite in CI, before a release tag is ever cut.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-import { createReleaseSource, releaseToolFiles } from '../scripts/build-public-release.mjs';
+import { createReleaseSource } from '../scripts/build-public-release.mjs';
 import { scanReleaseFiles } from '../scripts/lib/release-support.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -51,14 +50,4 @@ test('the published source archive carries no sensitive literal', { skip }, (t) 
     { publicOnly: false },
   );
   assert.deepEqual(problems, [], `the public source archive would fail SOURCE_UNSAFE:\n${problems.join('\n')}`);
-});
-
-test('the published tool archive carries no sensitive literal', { skip }, () => {
-  const files = releaseToolFiles(REPO);
-  assert.ok(files.length > 0, 'the tool manifest must not be empty');
-  const problems = scanReleaseFiles(
-    files.map((path) => ({ path: `toolchain/${path}`, body: readFileSync(join(REPO, path)) })),
-    { publicOnly: false },
-  );
-  assert.deepEqual(problems, [], `the public tool archive would fail TOOLS_SENSITIVE:\n${problems.join('\n')}`);
 });

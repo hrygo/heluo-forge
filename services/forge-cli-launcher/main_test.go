@@ -30,17 +30,20 @@ func TestNoCredentialsRequiredForVersionHelpOrUsage(t *testing.T) {
 	})
 	t.Run("help", func(t *testing.T) {
 		code, stdout, stderr := invoke("--help")
-		if code != 0 || !strings.Contains(stdout, "--session web|desktop") || stderr != "" {
+		if code != 0 || !strings.Contains(stdout, "heluo-forge auth whoami") || stderr != "" {
 			t.Fatalf("help = %d, %q, %q", code, stdout, stderr)
 		}
 	})
+	// The session option left with the retired Web edition: every value at
+	// every position is a usage error.
 	tests := []struct {
 		name string
 		args []string
 	}{
 		{"missing value", []string{"--session"}},
+		{"retired desktop value", []string{"--session", "desktop", "auth", "whoami", "--json"}},
 		{"unknown value", []string{"--session", "dev", "auth", "whoami"}},
-		{"equals syntax", []string{"--session=web", "auth", "whoami"}},
+		{"equals syntax", []string{"--session=desktop", "auth", "whoami"}},
 		{"duplicate selector", []string{"--session", "web", "--session", "desktop", "auth", "whoami"}},
 		{"selector after command", []string{"auth", "whoami", "--session", "desktop"}},
 		{"duplicate json", []string{"auth", "token", "--json", "--json"}},
@@ -58,45 +61,50 @@ func TestNoCredentialsRequiredForVersionHelpOrUsage(t *testing.T) {
 	}
 }
 
-func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
+func TestRetiredSessionOptionIsRejectedBeforeIAMIsStarted(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	web := newTarget(t, registry, "web")
-	desktop := newTarget(t, registry, "desktop")
-	t.Setenv("DSH_HOME", web.root)
-
-	tests := []struct {
-		name    string
-		ambient string
-		args    []string
-		target  targetFixture
-	}{
-		{"default desktop", "", []string{"auth", "whoami", "--json"}, desktop},
-		{"token also defaults to desktop", "", []string{"auth", "token", "--json"}, desktop},
-		{"zero uses automatic selection", "0", []string{"auth", "whoami", "--json"}, desktop},
-		{"inherited desktop", "1", []string{"auth", "whoami", "--json"}, desktop},
-		{"explicit desktop", "0", []string{"--session", "desktop", "auth", "whoami", "--json"}, desktop},
-		{"explicit web", "1", []string{"--session", "web", "auth", "whoami", "--json"}, web},
+	newTarget(t, registry)
+	started := filepath.Join(registry, "started")
+	t.Setenv("FORGE_LAUNCHER_TEST_STARTED", started)
+	for _, args := range [][]string{
+		{"--session", "desktop", "auth", "token", "--json"},
+		{"--session=desktop", "auth", "token", "--json"},
+		{"--session", "web", "auth", "whoami", "--json"},
+		{"client-secret", "set", "--session", "desktop"},
+	} {
+		code, stdout, stderr := invoke(args...)
+		if code != exitUsage || stdout != "" || !strings.Contains(stderr, "heluo-forge") {
+			t.Fatalf("usage = %d, %q, %q for %v", code, stdout, stderr, args)
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("HELUO_IAM_DESKTOP", tt.ambient)
+	if _, err := os.Stat(started); !os.IsNotExist(err) {
+		t.Fatalf("IAM was started for a retired option: %v", err)
+	}
+}
+
+func TestPinsChildArgumentsAndEnvironmentToTheDesktopTarget(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	desktop := newTarget(t, registry)
+	t.Setenv("DSH_HOME", desktop.root)
+
+	// The inherited value never selects a target: the desktop session is the
+	// only one, and the child always receives it as 1.
+	for _, ambient := range []string{"", "0", "1"} {
+		t.Run("ambient "+ambient, func(t *testing.T) {
+			t.Setenv("HELUO_IAM_DESKTOP", ambient)
 			t.Setenv("NODE_OPTIONS", "launcher-test-options")
 			t.Setenv(envManagement, "inherited management marker")
 			t.Setenv("NODE_PATH", "launcher-test-path")
 			t.Setenv("ELECTRON_RUN_AS_NODE", "launcher-test-electron")
-			t.Setenv("HELUO_FORGE_STORE_DIRECTORY", tt.target.binding.Directory)
-			code, stdout, stderr := invoke(tt.args...)
+			t.Setenv("HELUO_FORGE_STORE_DIRECTORY", desktop.binding.Directory)
+			args := []string{"auth", "whoami", "--json"}
+			code, stdout, stderr := invoke(args...)
 			value := decodeChildResponse(t, code, stdout, stderr)
-			want := append([]string{"--session", tt.target.target.Session}, tt.args[len(tt.args)-3:]...)
-			if !reflect.DeepEqual(value.Args, want) {
-				t.Errorf("child args = %v, want %v", value.Args, want)
+			if !reflect.DeepEqual(value.Args, args) {
+				t.Errorf("child args = %v, want %v without a session option", value.Args, args)
 			}
-			ambient := "0"
-			if tt.target.target.Session == "desktop" {
-				ambient = "1"
-			}
-			if value.Desktop != ambient || value.Directory != tt.target.binding.DataDirectory.Path ||
-				value.Service != tt.target.binding.Service || value.AccountPrefix != tt.target.binding.AccountPrefix ||
+			if value.Desktop != "1" || value.Directory != desktop.binding.DataDirectory.Path ||
+				value.Service != desktop.binding.Service || value.AccountPrefix != desktop.binding.AccountPrefix ||
 				value.NodeOptions != "" || value.NodePath != "" || value.ElectronRunAsNode != "" || value.Management != "" {
 				t.Errorf("unexpected child environment: %+v", value)
 			}
@@ -104,53 +112,16 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 	}
 }
 
-func TestDesktopOnlyUsesDesktopByDefault(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	desktop := newTarget(t, registry, "desktop")
-	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	if value := decodeChildResponse(t, code, stdout, stderr); value.AccountPrefix != desktop.binding.AccountPrefix {
-		t.Fatalf("selected prefix = %q, want %q", value.AccountPrefix, desktop.binding.AccountPrefix)
-	}
-	code, stdout, stderr = invoke("--session", "web", "auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
+// writeRetiredWebRegistration leaves the registry file the retired Web edition
+// used to publish. It must never be read as a target or a fallback.
+func writeRetiredWebRegistration(t *testing.T, registry string) {
+	t.Helper()
+	writeFixtureJSON(t, filepath.Join(registry, "web.json"), registration{
+		Schema: registrationSchema, Session: "web", InstallID: "test-install-web",
+	})
 }
 
-func TestAutomaticSelectionUsesWebWhenDesktopIsNotReady(t *testing.T) {
-	tests := []struct {
-		name       string
-		invalidate func(*testing.T, targetFixture)
-	}{
-		{"missing registration", func(t *testing.T, f targetFixture) { removeFixtureFile(t, f.registration) }},
-		{"stale binding receipt", func(t *testing.T, f targetFixture) {
-			writeFixtureJSON(t, f.activation, map[string]string{"bindingId": otherBindingID})
-		}},
-		{"changed IAM entry", func(t *testing.T, f targetFixture) { writeFixtureFile(t, f.entry, []byte("changed")) }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			registry := isolateLauncherEnv(t)
-			desktop := newTarget(t, registry, "desktop")
-			web := newTarget(t, registry, "web")
-			tt.invalidate(t, desktop)
-			for _, action := range []string{"whoami", "token"} {
-				code, stdout, stderr := invoke("auth", action, "--json")
-				if value := decodeChildResponse(t, code, stdout, stderr); value.AccountPrefix != web.binding.AccountPrefix {
-					t.Fatalf("selected prefix = %q, want %q", value.AccountPrefix, web.binding.AccountPrefix)
-				}
-			}
-		})
-	}
-}
-
-func TestUnreadyDesktopOnlyReportsItsBindingFailure(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	desktop := newTarget(t, registry, "desktop")
-	removeFixtureFile(t, desktop.receipt)
-	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
-}
-
-func TestExplicitWebDoesNotSwitchToDesktop(t *testing.T) {
+func TestUnreadyDesktopReportsItsOwnFailure(t *testing.T) {
 	tests := []struct {
 		name       string
 		invalidate func(*testing.T, targetFixture)
@@ -165,34 +136,22 @@ func TestExplicitWebDoesNotSwitchToDesktop(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			registry := isolateLauncherEnv(t)
-			newTarget(t, registry, "desktop")
-			web := newTarget(t, registry, "web")
-			tt.invalidate(t, web)
+			desktop := newTarget(t, registry)
+			writeRetiredWebRegistration(t, registry)
+			tt.invalidate(t, desktop)
 			for _, action := range []string{"whoami", "token"} {
-				code, stdout, stderr := invoke("--session", "web", "auth", action, "--json")
+				code, stdout, stderr := invoke("auth", action, "--json")
 				expectLauncherError(t, code, stdout, stderr, tt.diagnostic)
 			}
 		})
 	}
 }
 
-func TestPinnedDesktopRequiresItsBindingEvenWithWebAvailable(t *testing.T) {
+func TestCredentialEnvironmentConflictIsReportedForTheDesktopTarget(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	desktop := newTarget(t, registry, "desktop")
-	removeFixtureFile(t, desktop.receipt)
-	newTarget(t, registry, "web")
-	code, stdout, stderr := invoke("--session", "desktop", "auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
-	t.Setenv(envDesktop, "1")
-	code, stdout, stderr = invoke("auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
-}
-
-func TestAutomaticSelectionKeepsDesktopOnCredentialEnvironmentConflict(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	newTarget(t, registry, "desktop")
-	web := newTarget(t, registry, "web")
-	t.Setenv(envStore, web.binding.Directory)
+	newTarget(t, registry)
+	writeRetiredWebRegistration(t, registry)
+	t.Setenv(envStore, t.TempDir())
 	code, stdout, stderr := invoke("auth", "token", "--json")
 	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
 }
@@ -204,13 +163,13 @@ func TestUsesPlatformRegistrationDirectory(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", "relative-xdg-data")
 		registry = filepath.Join(os.Getenv("HOME"), ".local", "share", "heluo-forge", "cli")
 	case "windows":
-		newTarget(t, registry, "web")
+		newTarget(t, registry)
 		unsetEnv(t, "LOCALAPPDATA")
 		code, stdout, stderr := invoke("auth", "whoami", "--json")
 		expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
 		t.Setenv("LOCALAPPDATA", filepath.Dir(filepath.Dir(registry)))
 	}
-	newTarget(t, registry, "web")
+	newTarget(t, registry)
 	code, stdout, stderr := invoke("auth", "whoami", "--json")
 	decodeChildResponse(t, code, stdout, stderr)
 }
@@ -257,7 +216,7 @@ func TestPasswdHomeAcceptsOnlyTheRequestedAccount(t *testing.T) {
 
 func TestExplicitDSHHomeCanUseSymlinkToRegisteredRoot(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	target := newTarget(t, registry, "web")
+	target := newTarget(t, registry)
 	alias := filepath.Join(t.TempDir(), "DSH root alias")
 	if err := os.Symlink(target.root, alias); err != nil {
 		if runtime.GOOS == "windows" {
@@ -272,7 +231,7 @@ func TestExplicitDSHHomeCanUseSymlinkToRegisteredRoot(t *testing.T) {
 
 func TestExplicitDSHHomeCaseVariantMustNameTheRegisteredRoot(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	target := newTarget(t, registry, "web")
+	target := newTarget(t, registry)
 	alternate := filepath.Join(filepath.Dir(target.root), strings.ToLower(filepath.Base(target.root)))
 	t.Setenv("DSH_HOME", alternate)
 	if _, err := os.Stat(alternate); os.IsNotExist(err) {
@@ -292,8 +251,8 @@ func TestExplicitDSHHomeCaseVariantMustNameTheRegisteredRoot(t *testing.T) {
 
 func TestMatchingReceiptsCannotEnrollAReplacementProfileRoot(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	original := newTarget(t, registry, "web")
-	target, failure := loadTarget(registry, "web")
+	original := newTarget(t, registry)
+	target, failure := loadTarget(registry)
 	if failure != nil {
 		t.Fatalf("could not load the original profile: %v", failure)
 	}
@@ -301,7 +260,7 @@ func TestMatchingReceiptsCannotEnrollAReplacementProfileRoot(t *testing.T) {
 	if err := os.Rename(original.root, saved); err != nil {
 		t.Fatal(err)
 	}
-	newTarget(t, registry, "web")
+	newTarget(t, registry)
 	original.publishTarget(t)
 	for _, directory := range []string{original.binding.Directory, original.binding.Directory + ".keys"} {
 		if err := os.Remove(directory); err != nil {
@@ -312,27 +271,26 @@ func TestMatchingReceiptsCannotEnrollAReplacementProfileRoot(t *testing.T) {
 		}
 	}
 	writeFixtureJSON(t, original.receipt, original.binding)
-	if failure := recheckGenerations(registry, "web", target); failure != &targetIncompatible {
+	if failure := recheckGenerations(registry, target); failure != &targetIncompatible {
 		t.Fatalf("locked result check accepted a replaced profile root: %v", failure)
 	}
 	code, stdout, stderr := invoke("auth", "whoami", "--json")
 	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_INCOMPATIBLE")
 }
 
-func TestLegacyRegistrationRemainsUsableWhileAnotherTargetIsUpgraded(t *testing.T) {
+func TestLegacyRegistrationRemainsUsable(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	original := newTarget(t, registry, "web")
+	original := newTarget(t, registry)
 	original.target.Schema = 1
 	original.target.ProfileRootIdentity = ""
 	original.publishTarget(t)
-	newTarget(t, registry, "desktop")
-	code, stdout, stderr := invoke("--session", "web", "auth", "whoami", "--json")
+	code, stdout, stderr := invoke("auth", "whoami", "--json")
 	decodeChildResponse(t, code, stdout, stderr)
 }
 
 func TestRelativeDSHHomeAndCredentialDirectoryUseTheCallingDirectory(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	target := newTarget(t, registry, "web")
+	target := newTarget(t, registry)
 	parent := filepath.Dir(target.root)
 	t.Chdir(parent)
 	t.Setenv("DSH_HOME", filepath.Base(target.root))
@@ -349,7 +307,7 @@ func TestRelativeDSHHomeAndCredentialDirectoryUseTheCallingDirectory(t *testing.
 
 func TestRejectsRetargetedCredentialDirectoryBeforeStartingIAM(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	fixture := newTarget(t, registry, "web")
+	fixture := newTarget(t, registry)
 	before, after := filepath.Join(fixture.root, "volume-a"), filepath.Join(fixture.root, "volume-b")
 	for _, path := range []string{before, after} {
 		if err := os.MkdirAll(filepath.Join(path, "credentials"), 0o700); err != nil {
@@ -367,7 +325,7 @@ func TestRejectsRetargetedCredentialDirectoryBeforeStartingIAM(t *testing.T) {
 	fixture.binding.DataDirectory = newStoreDirectoryProof(t, fixture.binding.Directory)
 	fixture.binding.KeyDirectory = newStoreDirectoryProof(t, fixture.binding.Directory+".keys")
 	writeFixtureJSON(t, fixture.receipt, fixture.binding)
-	code, stdout, stderr := invoke("--session", "web", "auth", "whoami", "--json")
+	code, stdout, stderr := invoke("auth", "whoami", "--json")
 	decodeChildResponse(t, code, stdout, stderr)
 
 	removeFixtureFile(t, alias)
@@ -376,7 +334,7 @@ func TestRejectsRetargetedCredentialDirectoryBeforeStartingIAM(t *testing.T) {
 	}
 	started := filepath.Join(registry, "iam-started")
 	t.Setenv("FORGE_LAUNCHER_TEST_STARTED", started)
-	code, stdout, stderr = invoke("--session", "web", "auth", "whoami", "--json")
+	code, stdout, stderr = invoke("auth", "whoami", "--json")
 	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
 	if _, err := os.Stat(started); !os.IsNotExist(err) {
 		t.Fatalf("IAM was started with a different physical store: %v", err)
@@ -416,8 +374,8 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 			f.target.Node = filepath.Join(f.root, "missing", "node.exe")
 			f.publishTarget(t)
 		}, "IAM_CLI_TARGET_UNAVAILABLE"},
-		{"target registered under wrong session", func(t *testing.T, f targetFixture) {
-			f.target.Session = "desktop"
+		{"registration filed under the retired Web session", func(t *testing.T, f targetFixture) {
+			f.target.Session = "web"
 			f.publishTarget(t)
 		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
 		{"profile from another shape", func(t *testing.T, f targetFixture) {
@@ -500,12 +458,11 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			registry := isolateLauncherEnv(t)
-			fixture := newTarget(t, registry, "web")
-			newTarget(t, registry, "desktop")
+			fixture := newTarget(t, registry)
 			started := filepath.Join(registry, "started")
 			t.Setenv("FORGE_LAUNCHER_TEST_STARTED", started)
 			tt.invalidate(t, fixture)
-			code, stdout, stderr := invoke("--session", "web", "auth", "token", "--json")
+			code, stdout, stderr := invoke("auth", "token", "--json")
 			expectLauncherError(t, code, stdout, stderr, tt.code)
 			if _, err := os.Stat(started); !os.IsNotExist(err) {
 				t.Fatalf("a child ran for an invalid target: %v", err)
@@ -527,7 +484,7 @@ func TestMetadataFilesCannotBeSymbolicLinks(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			registry := isolateLauncherEnv(t)
-			fixture := newTarget(t, registry, "web")
+			fixture := newTarget(t, registry)
 			path := testCase.path(fixture)
 			original := path + ".saved"
 			if err := os.Rename(path, original); err != nil {
@@ -561,8 +518,7 @@ func TestDiscardsBothAuthStreamsWhenEvidenceChangesDuringCall(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			registry := isolateLauncherEnv(t)
-			newTarget(t, registry, "web")
-			fixture := newTarget(t, registry, "desktop")
+			fixture := newTarget(t, registry)
 			t.Setenv("FORGE_LAUNCHER_TEST_CHANGE", tt.path(fixture))
 			t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "streams")
 			code, stdout, stderr := invoke("auth", "token", "--json")
@@ -576,7 +532,7 @@ func TestDiscardsBothAuthStreamsWhenEvidenceChangesDuringCall(t *testing.T) {
 
 func TestDiscardsAuthResultWhileInstallerHoldsRegistry(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	newTarget(t, registry, "web")
+	newTarget(t, registry)
 	lock := filepath.Join(registry, ".registry.lock")
 	owner := filepath.Join(lock, fmt.Sprintf("%d-abcdef", os.Getpid()))
 	writeFixtureFile(t, owner, []byte{})
@@ -601,7 +557,7 @@ func TestDiscardsAuthResultWhileInstallerHoldsRegistry(t *testing.T) {
 // the classification is asserted at the source instead of through the platform.
 func TestAHeldRegistryLockIsNotADeniedWrite(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	newTarget(t, registry, "web")
+	newTarget(t, registry)
 	lock := filepath.Join(registry, ".registry.lock")
 	writeFixtureFile(t, filepath.Join(lock, fmt.Sprintf("%d-abcdef", os.Getpid())), []byte{})
 	_, err := lockRegistry(registry)
@@ -618,8 +574,7 @@ func TestServesValidatedResultWhenTheRegistryCannotBeLocked(t *testing.T) {
 		t.Skip("root bypasses the directory permission this test relies on")
 	}
 	registry := isolateLauncherEnv(t)
-	newTarget(t, registry, "web")
-	newTarget(t, registry, "desktop")
+	newTarget(t, registry)
 	// A denied write stands in for an execution environment, such as an agent
 	// sandbox, that lets the caller read the registry but not create the lock.
 	if err := os.Chmod(registry, 0o500); err != nil {
@@ -640,8 +595,7 @@ func TestDiscardsWithoutWriteAccessWhenEvidenceChangesDuringCall(t *testing.T) {
 		t.Skip("root bypasses the directory permission this test relies on")
 	}
 	registry := isolateLauncherEnv(t)
-	newTarget(t, registry, "web")
-	fixture := newTarget(t, registry, "desktop")
+	fixture := newTarget(t, registry)
 	if err := os.Chmod(registry, 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -657,8 +611,7 @@ func TestDiscardsWithoutWriteAccessWhenEvidenceChangesDuringCall(t *testing.T) {
 
 func TestPreservesExistingChildErrorAndExitCode(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	newTarget(t, registry, "web")
-	newTarget(t, registry, "desktop")
+	newTarget(t, registry)
 	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "desktop signed-out")
 	code, stdout, stderr := invoke("auth", "token", "--json")
 	if code != 2 || stdout != "" || stderr != "{\"error\":{\"code\":\"IAM_NOT_SIGNED_IN\",\"message\":\"synthetic\"}}\n" {
@@ -670,7 +623,7 @@ func TestLimitsChildOutputAndSuppressesUnexpectedNodeDiagnostics(t *testing.T) {
 	for _, response := range []string{"too much output", "node error"} {
 		t.Run(response, func(t *testing.T) {
 			registry := isolateLauncherEnv(t)
-			newTarget(t, registry, "web")
+			newTarget(t, registry)
 			t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", response)
 			code, stdout, stderr := invoke("auth", "token", "--json")
 			expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
@@ -685,48 +638,38 @@ func TestManagementPassesArgsAndStandardInputExactlyOnce(t *testing.T) {
 	args := []string{"client-secret", "replace", "--issuer=https://corp.example", "--client-id", "synthetic id", "--method", "client_secret_basic",
 		"--ref", "synthetic-ref", "--old-issuer", "https://corp.example", "--old-client-id", "old-id", "--old-method", "client_secret_post"}
 	const stdin = "\ufeffsynthetic management input\r\n"
-	for _, session := range []string{"web", "desktop"} {
-		t.Run(session, func(t *testing.T) {
-			registry := isolateLauncherEnv(t)
-			web := newTarget(t, registry, "web")
-			desktop := newTarget(t, registry, "desktop")
-			selected := web
-			if session == "desktop" {
-				t.Setenv(envDesktop, "1")
-				selected = desktop
-			}
-			file := filepath.Join(registry, "child invocation count")
-			t.Setenv("FORGE_LAUNCHER_TEST_STARTED", file)
-			t.Setenv(envManagement, "inherited management marker")
-			var stdout, stderr bytes.Buffer
-			code := run(args, strings.NewReader(stdin), &stdout, &stderr)
-			value := decodeChildResponse(t, code, stdout.String(), stderr.String())
-			if !reflect.DeepEqual(value.Args, append([]string{"--managed-client-secret"}, args...)) ||
-				value.AccountPrefix != selected.binding.AccountPrefix || value.Input != stdin {
-				t.Fatalf("management invocation = %+v", value)
-			}
-			var proof map[string]string
-			if err := json.Unmarshal([]byte(value.Management), &proof); err != nil {
-				t.Fatal(err)
-			}
-			want := map[string]string{
-				"registry": registry, "session": session, "bindingId": selected.binding.BindingID,
-				"registrationSha256": fmt.Sprintf("%x", sha256.Sum256(readFixtureFile(t, filepath.Join(registry, session+".json")))),
-				"bindingSha256":      fmt.Sprintf("%x", sha256.Sum256(readFixtureFile(t, selected.receipt))),
-			}
-			if !reflect.DeepEqual(proof, want) {
-				t.Fatalf("management proof = %+v, want %+v", proof, want)
-			}
-			if got := string(readFixtureFile(t, file)); got != "called\n" {
-				t.Fatalf("child invocation count = %q", got)
-			}
-		})
+	registry := isolateLauncherEnv(t)
+	desktop := newTarget(t, registry)
+	file := filepath.Join(registry, "child invocation count")
+	t.Setenv("FORGE_LAUNCHER_TEST_STARTED", file)
+	t.Setenv(envManagement, "inherited management marker")
+	var stdout, stderr bytes.Buffer
+	code := run(args, strings.NewReader(stdin), &stdout, &stderr)
+	value := decodeChildResponse(t, code, stdout.String(), stderr.String())
+	if !reflect.DeepEqual(value.Args, append([]string{"--managed-client-secret"}, args...)) ||
+		value.AccountPrefix != desktop.binding.AccountPrefix || value.Input != stdin || value.Desktop != "1" {
+		t.Fatalf("management invocation = %+v", value)
+	}
+	var proof map[string]string
+	if err := json.Unmarshal([]byte(value.Management), &proof); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"registry": registry, "session": desktopSession, "bindingId": desktop.binding.BindingID,
+		"registrationSha256": fmt.Sprintf("%x", sha256.Sum256(readFixtureFile(t, filepath.Join(registry, desktopSession+".json")))),
+		"bindingSha256":      fmt.Sprintf("%x", sha256.Sum256(readFixtureFile(t, desktop.receipt))),
+	}
+	if !reflect.DeepEqual(proof, want) {
+		t.Fatalf("management proof = %+v, want %+v", proof, want)
+	}
+	if got := string(readFixtureFile(t, file)); got != "called\n" {
+		t.Fatalf("child invocation count = %q", got)
 	}
 }
 
 func TestManagementDistinguishesLegacyEntryFromBadArguments(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	newTarget(t, registry, "web")
+	newTarget(t, registry)
 	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "legacy usage")
 	code, stdout, stderr := invoke("client-secret", "set", "--issuer", "https://corp.example", "--client-id", "synthetic",
 		"--method", "client_secret_post", "--ref", "synthetic-ref")
@@ -782,17 +725,13 @@ func policyPipelinePath() string {
 	return filepath.FromSlash("node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-policy/src/pipeline.mjs")
 }
 
-func newTarget(t *testing.T, registry, session string) targetFixture {
+func newTarget(t *testing.T, registry string) targetFixture {
 	t.Helper()
 	root := filepath.Join(filepath.Dir(registry), "DSH root")
-	profileName := session
-	if session == "desktop" {
-		profileName = "heluo-desktop"
-	}
-	profile := filepath.Join(root, "profiles", profileName)
+	profile := filepath.Join(root, "profiles", desktopProfile)
 	enterprise := filepath.Join(profile, "node_modules", "@heluo", "forge-enterprise-bundle")
 	fixture := targetFixture{
-		root: root, profile: profile, registration: filepath.Join(registry, session+".json"),
+		root: root, profile: profile, registration: filepath.Join(registry, desktopSession+".json"),
 		marker: filepath.Join(profile, ".heluo-iam-cli-target.json"), install: filepath.Join(profile, ".heluo-enterprise-install.json"),
 		entry:      filepath.Join(enterprise, "node_modules", "@heluo", "forge-core-iam", "bin", "heluo-forge.mjs"),
 		activation: filepath.Join(profile, bindingActivationFile), receipt: filepath.Join(profile, bindingReceiptFile(fixtureBindingID)),
@@ -804,7 +743,7 @@ func newTarget(t *testing.T, registry, session string) targetFixture {
 		t.Fatal(err)
 	}
 	fixture.target = registration{
-		Schema: registrationSchema, Session: session, InstallID: "test-install-" + session, ProfileDir: profile, Node: exec,
+		Schema: registrationSchema, Session: desktopSession, InstallID: "test-install-desktop", ProfileDir: profile, Node: exec,
 		ProfileRootIdentity: newStoreDirectoryProof(t, root).Identity,
 		EntrySHA256:         fmt.Sprintf("%x", sha256.Sum256(entryData)), InstallRecordSHA256: fmt.Sprintf("%x", sha256.Sum256(installData)),
 	}
@@ -812,8 +751,8 @@ func newTarget(t *testing.T, registry, session string) targetFixture {
 	writeFixtureFile(t, fixture.entry, entryData)
 	writeFixtureFile(t, fixture.install, installData)
 	fixture.binding = bindingReceipt{
-		Schema: 2, InstallID: fixture.target.InstallID, BindingID: fixtureBindingID, Directory: filepath.Join(root, "credentials "+session),
-		Service: "test-service-" + session, AccountPrefix: "test-prefix-" + session, Inputs: map[string]*string{},
+		Schema: 2, InstallID: fixture.target.InstallID, BindingID: fixtureBindingID, Directory: filepath.Join(root, "credentials desktop"),
+		Service: "test-service-desktop", AccountPrefix: "test-prefix-desktop", Inputs: map[string]*string{},
 	}
 	for _, path := range []string{
 		filepath.Join(profile, "cordis.patch.yml"), filepath.Join(profile, "cordis.yml"), filepath.Join(profile, "package.json"),

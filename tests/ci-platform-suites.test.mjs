@@ -8,7 +8,6 @@ import { dirname, join } from 'node:path';
 const root = new URL('../', import.meta.url);
 const runner = new URL('scripts/run-ci-platform.mjs', root);
 const credentialTest = 'packages/forge-core-credentials-keychain/test/';
-const iamTest = 'packages/forge-core-iam/test/';
 const hostDefault = 'Host and reader use the platform default with a sibling key directory';
 
 function temp(t) {
@@ -104,6 +103,13 @@ test('the platform entry rejects an incompatible OS before running cases', () =>
   assert.doesNotMatch(result.stdout, /PASS |SKIP |npm/);
 });
 
+test('the platform entry no longer offers a Windows ARM64 suite', () => {
+  const result = run(join(import.meta.dirname, '../scripts/run-ci-platform.mjs'), '--suite', 'windows-arm64');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Platform suite failed: usage: node scripts\/run-ci-platform\.mjs --suite </u);
+  assert.doesNotMatch(result.stderr, /windows-arm64/u);
+});
+
 function fixtureCheckout(t, version = process.versions.node) {
   const directory = temp(t);
   for (const path of [
@@ -126,7 +132,6 @@ function localCase() {
     'linux/arm64': ['linux-arm64', credentialTest + 'sqlite-concurrent-init.test.mjs', 'two processes safely write during the first initialization'],
     'darwin/arm64': ['macos-arm64', credentialTest + 'default-store-directory.test.mjs', hostDefault],
     'win32/x64': ['windows-x64', credentialTest + 'default-store-directory.test.mjs', hostDefault],
-    'win32/arm64': ['windows-arm64', iamTest + 'bridge-real-provider.test.mjs', 'fresh Host initializes the shared capability before a real CLI bridge request'],
   };
   return cases[`${process.platform}/${process.arch}`];
 }

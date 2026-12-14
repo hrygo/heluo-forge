@@ -284,9 +284,6 @@ function makeDocument({ title = 'DeepSeek Harness', head = upstreamHead(), baseU
   };
 }
 
-const manifestOf = (plugin, doc) =>
-  JSON.parse(decodeURIComponent(linksOf(doc.head, 'manifest')[0].getAttribute('href').slice('data:application/manifest+json,'.length)));
-
 /** 插件的 Cordis 上下文：效果登记在 `disposers`，`slots` 即挂在同一上下文上的替身。 */
 function createEffectContext(core) {
   const disposers = [];
@@ -341,7 +338,7 @@ test('插件声明 slots 服务，只向宿主要 React', () => {
 });
 
 test('单文件内的边界锚点齐全，段序单向依赖', () => {
-  const anchors = ['// §1 品牌常量', '// §2 页面身份：标题、图标链接、Web 应用清单与安装名', '// §3 品牌位占位：上游声明的三个 single 槽', '// §4 装配'];
+  const anchors = ['// §1 品牌常量', '// §2 页面身份：标题、图标链接与安装名', '// §3 品牌位占位：上游声明的三个 single 槽', '// §4 装配'];
   const positions = anchors.map((anchor) => {
     const at = source.indexOf(anchor);
     assert.ok(at >= 0, `缺少锚点 ${anchor}`);
@@ -1803,28 +1800,7 @@ test('声明稍后才到时侧栏品牌名冲突：成对的侧栏两位一起�
   assert.equal(facade.delayedFailures.length, 1);
 });
 
-test('清单链接的读取失败只有 URL 解析一种可以被吞掉，其余错误保持可见', () => {
-  const { plugin } = loadBrandClient();
-  // 解析应用根时读到的文档地址本身就出错（try 内部、`new URL` 之外）：不得伪装成“拿不到应用根”。
-  const unreadable = makeDocument();
-  Object.defineProperty(unreadable, 'baseURI', {
-    get() {
-      throw new Error('boom: baseURI unreadable');
-    },
-  });
-  assert.throws(() => plugin.__test__.applyBranding(unreadable, new Map()), /boom: baseURI unreadable/u);
-  // 清单链接上的读取失败发生在解析之外，同样照常暴露。
-  const doc = makeDocument();
-  const [manifest] = linksOf(doc.head, 'manifest');
-  const getAttribute = manifest.getAttribute;
-  manifest.getAttribute = (name) => {
-    if (name === 'href') throw new Error('boom: link unreadable');
-    return getAttribute(name);
-  };
-  assert.throws(() => plugin.__test__.applyBranding(doc, new Map()), /boom: link unreadable/u);
-});
-
-test('专区图标、浏览器图标与 Web 清单分别与登记品牌资产逐字节一致', async () => {
+test('专区图标与浏览器图标分别与登记品牌资产逐字节一致', async () => {
   const { facade, plugin } = applyWithUpstream();
   const doc = makeDocument();
   plugin.__test__.applyBranding(doc, new Map());
@@ -1833,14 +1809,9 @@ test('专区图标、浏览器图标与 Web 清单分别与登记品牌资产逐
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34 }))[0];
   const heroImg = findNodes(hero, (n) => n.type === 'img')[0];
   const iconLinks = [...linksOf(doc.head, 'icon'), ...linksOf(doc.head, 'apple-touch-icon')];
-  const webApp = manifestOf(plugin, doc);
-  const [installIcon] = webApp.icons;
-  assert.equal(installIcon.sizes, '192x192');
-  assert.equal(installIcon.type, 'image/png');
-  assert.equal(installIcon.purpose, 'any');
 
-  const headUrls = [...iconLinks.map((link) => link.getAttribute('href')), installIcon.src];
-  assert.equal(new Set(headUrls).size, 1, '页面标签、Apple 主屏与 Web 清单共用 192px 主图标');
+  const headUrls = iconLinks.map((link) => link.getAttribute('href'));
+  assert.equal(new Set(headUrls).size, 1, '页面标签与 Apple 主屏链接共用 192px 主图标');
   const productBuf = decodePng(headUrls[0]);
   assert.equal(productBuf.equals(await readFile(join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'sizes', 'app-icon-192.png'))), true);
   assert.equal(productBuf.readUInt32BE(16), 192);
@@ -1857,7 +1828,7 @@ test('专区图标、浏览器图标与 Web 清单分别与登记品牌资产逐
 
 // ── 页面身份 ──────────────────────────────────────────────────────────────────
 
-test('页面身份：标题、图标链接、Web 清单与安装名接到小原 Work，卸载时还原', () => {
+test('页面身份：标题、图标链接与安装名接到小原 Work，宿主清单不碰，卸载时还原', () => {
   const { plugin } = loadBrandClient();
   const doc = makeDocument();
   const [manifest] = linksOf(doc.head, 'manifest');
@@ -1876,18 +1847,13 @@ test('页面身份：标题、图标链接、Web 清单与安装名接到小原 
     assert.equal(link.getAttribute('data-heluo-branded'), '1');
   }
   assert.equal(dark.getAttribute('media'), '(prefers-color-scheme: dark)', '只换身份，不动宿主的深浅色选择');
-  assert.match(manifest.getAttribute('href'), /^data:application\/manifest\+json,/u);
-  const webApp = manifestOf(plugin, doc);
-  assert.equal(webApp.name, '小原 Work');
-  assert.equal(webApp.short_name, '小原 Work');
-  assert.equal(webApp.start_url, 'http://app.corp.example/', '启动入口取宿主清单所在的应用根');
-  assert.equal(webApp.scope, 'http://app.corp.example/');
-  assert.doesNotMatch(JSON.stringify(webApp), /deepseek|harness|\bdsh\b/iu, '清单里不得残留上游名称或图标');
+  assert.equal(manifest.getAttribute('href'), './manifest.webmanifest', 'Web 应用清单是浏览器安装身份，桌面壳不使用，保持宿主原样');
+  assert.equal(manifest.hasAttribute('data-heluo-branded'), false);
   assert.equal(appleTitle.getAttribute('content'), '小原 Work', 'iOS 添加到主屏时的名称');
   assert.equal(capable.getAttribute('content'), 'yes', '能力声明类 meta 不碰');
 
   plugin.__test__.applyBranding(doc, restorers);
-  assert.equal(restorers.size, 6, '重复同步不叠加还原器：标题、四条链接与一条安装名 meta');
+  assert.equal(restorers.size, 5, '重复同步不叠加还原器：标题、三条图标链接与一条安装名 meta');
 
   for (const restore of restorers.values()) restore();
   assert.equal(doc.title, 'DeepSeek Harness');
@@ -1924,23 +1890,21 @@ test('没有图标链接时补一条，并随卸载移除', () => {
   assert.equal(icons().length, 0);
 });
 
-test('链接与 meta 的分类按词元和名称：图标类、清单与安装名各自接管，其余不碰', () => {
+test('链接与 meta 的分类按词元和名称：图标类与安装名各自接管，清单等其余不碰', () => {
   const { plugin } = loadBrandClient();
-  const { linkKind, linkTakeover, metaTakeover } = plugin.__test__;
-  const kinds = Object.fromEntries(['manifest', 'icon', 'shortcut icon', 'apple-touch-icon', 'Icon', 'stylesheet', 'modulepreload', '', null].map((rel) => [String(rel), linkKind(rel)]));
+  const { isIconLink, metaTakeover } = plugin.__test__;
+  const kinds = Object.fromEntries(['manifest', 'icon', 'shortcut icon', 'apple-touch-icon', 'Icon', 'stylesheet', 'modulepreload', '', null].map((rel) => [String(rel), isIconLink(rel)]));
   assert.deepEqual(kinds, {
-    manifest: 'manifest',
-    icon: 'icon',
-    'shortcut icon': 'icon',
-    'apple-touch-icon': 'icon',
-    Icon: 'icon',
-    stylesheet: null,
-    modulepreload: null,
-    '': null,
-    null: null,
+    manifest: false,
+    icon: true,
+    'shortcut icon': true,
+    'apple-touch-icon': true,
+    Icon: true,
+    stylesheet: false,
+    modulepreload: false,
+    '': false,
+    null: false,
   });
-  assert.match(linkTakeover('icon').href, /^data:image\/png;base64,/u);
-  assert.match(linkTakeover('manifest').href, /^data:application\/manifest\+json,/u);
   // meta 按名称精确匹配：只有承载安装名的两项接成「小原 Work」，能力声明、主题色等一律不碰。
   assert.deepEqual(
     ['apple-mobile-web-app-title', 'Application-Name', 'theme-color', 'mobile-web-app-capable', '', null].map((name) =>
@@ -1948,65 +1912,6 @@ test('链接与 meta 的分类按词元和名称：图标类、清单与安装�
     ),
     ['小原 Work', '小原 Work', null, null, null, null],
   );
-});
-
-test('清单保留宿主的启动入口：start_url 与 scope 取宿主清单所在的应用根', () => {
-  const { plugin } = loadBrandClient();
-  const manifestAfter = ({ baseURI, href = './manifest.webmanifest' } = {}) => {
-    const head = upstreamHead();
-    linksOf(head, 'manifest')[0].setAttribute('href', href);
-    const doc = makeDocument({ head });
-    // baseURI 传 null 表示文档根本没有地址可用。
-    if (baseURI === null) delete doc.baseURI;
-    else doc.baseURI = baseURI;
-    plugin.__test__.applyBranding(doc, new Map());
-    return manifestOf(plugin, doc);
-  };
-  // 上游清单写的是 `./`：应用根就是清单所在目录。
-  const atRoot = manifestAfter({ baseURI: 'http://app.corp.example/' });
-  assert.equal(atRoot.start_url, 'http://app.corp.example/');
-  assert.equal(atRoot.scope, 'http://app.corp.example/');
-  // 从深层路由安装：启动地址仍是应用根，而不是安装时所在的页面。
-  const deep = manifestAfter({ baseURI: 'http://app.corp.example/session/abc?tab=chat' });
-  assert.equal(deep.start_url, 'http://app.corp.example/session/');
-  assert.equal(deep.scope, 'http://app.corp.example/session/');
-  // 宿主把清单挂在带路径的地址下：应用根跟着清单走，而不是跟着页面走。
-  const nested = manifestAfter({ baseURI: 'http://app.corp.example/', href: './assets/manifest.webmanifest' });
-  assert.equal(nested.start_url, 'http://app.corp.example/assets/');
-  // 拿不到文档地址时省略这两项，交给浏览器取当前页面；名称与图标照常接管。
-  for (const [label, baseURI] of [['没有 baseURI', null], ['空地址', ''], ['不可解析的地址', 'about:blank']]) {
-    const webApp = manifestAfter({ baseURI });
-    assert.equal(webApp.start_url, undefined, label);
-    assert.equal(webApp.scope, undefined, label);
-    assert.equal(webApp.name, '小原 Work', label);
-  }
-  // 清单链接本身不是合法地址：同样省略，而不是让页面身份接管整体失败。
-  const broken = manifestAfter({ baseURI: 'http://app.corp.example/', href: 'http://[not-a-host/' });
-  assert.equal(broken.start_url, undefined);
-  assert.equal(broken.name, '小原 Work');
-  // 清单链接先没有地址、随后宿主补上：第一次同步拿不到应用根，之后的同步补齐启动入口。
-  const head = upstreamHead();
-  const link = linksOf(head, 'manifest')[0];
-  link.removeAttribute('href');
-  const doc = makeDocument({ baseURI: 'http://app.corp.example/', head });
-  plugin.__test__.applyBranding(doc, new Map());
-  assert.equal(manifestOf(plugin, doc).start_url, undefined);
-  link.setAttribute('href', './manifest.webmanifest');
-  plugin.__test__.applyBranding(doc, new Map());
-  assert.equal(manifestOf(plugin, doc).start_url, 'http://app.corp.example/', '解析失败不缓存，链接就绪后重算');
-  // 宿主在同一文档里把清单换到另一个目录：应用根跟着新地址走，而不是沿用先前算出的值。
-  link.setAttribute('href', './ui/manifest.webmanifest');
-  plugin.__test__.applyBranding(doc, new Map());
-  assert.equal(manifestOf(plugin, doc).start_url, 'http://app.corp.example/ui/');
-  // 链接已是小原 Work 清单（data: 地址）时沿用接管那一刻算出的应用根。
-  plugin.__test__.applyBranding(doc, new Map());
-  assert.equal(manifestOf(plugin, doc).start_url, 'http://app.corp.example/ui/');
-  // 清单地址由合法变为无法解析：本轮省略启动入口，过期的应用根也不会在本插件自己触发的下一轮被写回。
-  link.setAttribute('href', 'http://[not-a-host/');
-  plugin.__test__.applyBranding(doc, new Map());
-  assert.equal(manifestOf(plugin, doc).start_url, undefined);
-  plugin.__test__.applyBranding(doc, new Map());
-  assert.equal(manifestOf(plugin, doc).start_url, undefined, '链接已是 data: 地址，不读回过期的应用根');
 });
 
 // ── 生命周期与结构守卫 ────────────────────────────────────────────────────────

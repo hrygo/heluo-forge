@@ -26,6 +26,11 @@ const maxMetadataSize = 256 << 10
 const bindingActivationFile = ".heluo-iam-cli-binding.json"
 const registrationSchema = 2
 
+// The local Web edition is retired: registration, target checks and the
+// management proof cover the desktop session only (#826).
+const desktopSession = "desktop"
+const desktopProfile = "heluo-desktop"
+
 var bindingIDPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 type registration struct {
@@ -117,9 +122,9 @@ func passwdHome(output, uid string) string {
 	return fields[5]
 }
 
-func loadTarget(directory, session string) (launchTarget, *diagnostic) {
+func loadTarget(directory string) (launchTarget, *diagnostic) {
 	var target launchTarget
-	registered, err := readMetadata(filepath.Join(directory, session+".json"))
+	registered, err := readMetadata(filepath.Join(directory, desktopSession+".json"))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return target, &targetNotRegistered
@@ -130,18 +135,14 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 		return target, &targetUnavailable
 	}
 	var record registration
-	if json.Unmarshal(registered, &record) != nil || (record.Schema != 1 && record.Schema != registrationSchema) || record.Session != session ||
+	if json.Unmarshal(registered, &record) != nil || (record.Schema != 1 && record.Schema != registrationSchema) || record.Session != desktopSession ||
 		!validValue(record.InstallID) || !filepath.IsAbs(record.ProfileDir) || !filepath.IsAbs(record.Node) ||
 		!validDigest(record.EntrySHA256) || !validDigest(record.InstallRecordSHA256) {
 		return target, &targetIncompatible
 	}
-	profileName := "web"
-	if session == "desktop" {
-		profileName = "heluo-desktop"
-	}
 	profile := filepath.Clean(record.ProfileDir)
 	root := filepath.Dir(filepath.Dir(profile))
-	expectedProfile := filepath.Join(root, "profiles", profileName)
+	expectedProfile := filepath.Join(root, "profiles", desktopProfile)
 	if pathKey(profile) != pathKey(expectedProfile) {
 		return target, &targetIncompatible
 	}
@@ -150,7 +151,7 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 		return target, &targetUnavailable
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil || pathKey(realProfile) != pathKey(filepath.Join(realRoot, "profiles", profileName)) {
+	if err != nil || pathKey(realProfile) != pathKey(filepath.Join(realRoot, "profiles", desktopProfile)) {
 		return target, &targetIncompatible
 	}
 	var rootIdentity string
@@ -205,8 +206,8 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 	}, nil
 }
 
-func commitAuthResult(directory, session string, target launchTarget) *diagnostic {
-	current, failure := loadTarget(directory, session)
+func commitAuthResult(directory string, target launchTarget) *diagnostic {
+	current, failure := loadTarget(directory)
 	if failure != nil {
 		return failure
 	}
@@ -238,9 +239,9 @@ func commitAuthResult(directory, session string, target launchTarget) *diagnosti
 		if !writeDenied(err) {
 			return &targetUnavailable
 		}
-		return recheckGenerations(directory, session, target)
+		return recheckGenerations(directory, target)
 	}
-	failure = recheckGenerations(directory, session, target)
+	failure = recheckGenerations(directory, target)
 	if err := release(); err != nil && failure == nil {
 		return &targetUnavailable
 	}
@@ -253,8 +254,8 @@ func writeDenied(err error) bool {
 	return errors.Is(err, fs.ErrPermission)
 }
 
-func recheckGenerations(directory, session string, target launchTarget) *diagnostic {
-	registered, err := readMetadata(filepath.Join(directory, session+".json"))
+func recheckGenerations(directory string, target launchTarget) *diagnostic {
+	registered, err := readMetadata(filepath.Join(directory, desktopSession+".json"))
 	if err != nil || !bytes.Equal(target.registrationBytes, registered) {
 		return &targetIncompatible
 	}

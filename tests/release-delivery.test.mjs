@@ -1,27 +1,27 @@
 /**
- * Delivery package tests (issue #222 items ③④⑤⑥).
+ * Asset package tests (issue #222 items ③④⑤⑥).
  *
- * The delivery builder is the packager-facing entry point: it turns a public
- * artifact plus a local configuration into a zip an employee can run
- * without editing files. These tests pin the package shape and the fail-closed
- * behaviour that keeps a half-built delivery from being mistaken for a release.
+ * The delivery builder is the step of the unified employee build that turns
+ * the verified public artifact plus the enterprise configuration into the
+ * package the desktop installers are built from. These tests pin the package
+ * shape and the fail-closed behaviour that keeps a half-built package from
+ * being mistaken for one.
  */
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { APP_IDENTITY, buildDelivery, parseArguments, writeBrandingAssets } from '../scripts/release-delivery.mjs';
+import { APP_IDENTITY, buildDelivery, writeBrandingAssets } from '../scripts/release-delivery.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { buildConfig, GITEE_VALIDATOR_MODULES, parseEnvConfig, PrivateBundleError } from '../scripts/lib/private-bundle.mjs';
 import { zipDirectory } from '../scripts/lib/release-support.mjs';
-import { readEmbeddedClientSecret, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
+import { readEmbeddedClientSecret } from '../scripts/init-enterprise-plugin.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 
 const TOOL_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -185,35 +185,12 @@ test('a login-only plan reports that gateway and revocation are not configured',
   assert.equal(result.plan.revocationConfigured, false);
 });
 
-function runCli(script, args, nodeArgs = []) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [...nodeArgs, join(TOOL_ROOT, 'scripts', script), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
-    child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
-    child.once('error', reject);
-    child.once('close', (code) => resolve({ code, stdout, stderr }));
-  });
-}
+// --- properties first pinned through the retired maker CLIs, now at the builder entry ---
 
-test('Nacos preflight runs before confirmation in both packaging CLIs', async t => {
+test('Nacos preflight runs before confirmation: a bad Nacos pairing is refused before the plan is confirmed', (t) => {
   const { root, publicPath, configPath } = fixture(t);
   const fullConfig = readFileSync(configPath, 'utf8');
   const sourceEntries = readBundleEntries(publicTarball(), { withContent: true });
-  // Windows cannot represent POSIX 600. Simulate only this synthetic file's mode
-  // in these child processes; this test covers preflight, not permission checks.
-  const nodeArgs = process.platform === 'win32' ? ['--import', `data:text/javascript,${encodeURIComponent(`
-    import fs from 'node:fs';
-    import { syncBuiltinESMExports } from 'node:module';
-    const original = fs.statSync;
-    fs.statSync = function(path, ...args) {
-      const stat = original.call(this, path, ...args);
-      if (String(path) === ${JSON.stringify(configPath)}) stat.mode = (stat.mode & ~0o777) | 0o600;
-      return stat;
-    };
-    syncBuiltinESMExports();
-  `)}`] : [];
   for (const scenario of ['configured', 'old-runtime', 'missing-runtime', 'missing-config', 'without-plugin']) {
     let entries = sourceEntries;
     if (scenario === 'old-runtime') entries = entries.map(entry => entry.path.endsWith('/lib/nacos.js') ? { ...entry, content: Buffer.from('// old runtime\n') } : entry);
@@ -224,29 +201,25 @@ test('Nacos preflight runs before confirmation in both packaging CLIs', async t 
     writeFileSync(publicPath, bytes);
     writeFileSync(configPath, ['missing-config', 'without-plugin'].includes(scenario)
       ? fullConfig.split('\n').filter(line => !line.startsWith('HELUO_NACOS_')).join('\n') : fullConfig);
-    for (const script of ['release-delivery.mjs', 'make-private-bundle.mjs']) {
-      const output = join(root, `${scenario}-${script}`);
-      const result = await runCli(script, ['--public', publicPath, '--public-sha256', sha256Of(bytes), '--config', configPath,
-        '--version', '0.1.0-corp.1', '--output', output, '--skip-discovery-check', ...(script === 'release-delivery.mjs' ? ['--dry-run'] : [])], nodeArgs);
-      const code = scenario.endsWith('runtime') ? 'NACOS_RUNTIME_MISMATCH' : scenario === 'missing-config' ? 'CONFIG_INVALID' : 'CONFIRM_REQUIRED';
-      assert.equal(result.code, 1, `${script} ${scenario}: ${result.stderr}`);
-      assert.ok(result.stderr.includes(code), `${script} ${scenario}: ${result.stderr}`);
-      if (code === 'CONFIRM_REQUIRED') {
-        assert.match(result.stderr, new RegExp(`"nacosConfigured": ${scenario === 'configured'}`));
-        assert.match(result.stderr, /"planDigest"/u);
-      } else assert.doesNotMatch(result.stderr, /"planDigest"/u);
-      assert.doesNotMatch(result.stdout + result.stderr, /synthetic-password|svc-ci|nacos\.corp\.example/u);
-      assert.equal(existsSync(output), false);
-      assert.equal(existsSync(`${output}.zip`), false);
+    const output = join(root, scenario);
+    const input = { publicPath, publicSha256: sha256Of(bytes), configPath, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
+    const code = scenario.endsWith('runtime') ? 'NACOS_RUNTIME_MISMATCH' : scenario === 'missing-config' ? 'CONFIG_INVALID' : 'CONFIRM_MISMATCH';
+    // Not a dry run, with a confirmation that cannot match: only the preflight can refuse first.
+    expectCode(() => buildDelivery({ ...input, confirm: 'aaaaaaaaaaaaaaaa' }), code);
+    assert.equal(existsSync(output), false);
+    assert.equal(existsSync(`${output}.zip`), false);
+    if (code === 'CONFIRM_MISMATCH') {
+      const { plan } = buildDelivery({ ...input, dryRun: true });
+      assert.equal(plan.nacosConfigured, scenario === 'configured');
     }
   }
 });
 
-test('both packaging CLIs accept a git-ignored in-repository .env', async (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
+test('a git-ignored configuration inside a checkout is accepted and never packed; the checkout stays a forbidden output', (t) => {
+  const { root, publicPath, sha256 } = fixture(t);
   const outside = temp(t);
   const ignoredConfig = join(root, '.env');
-  writeFileSync(ignoredConfig, readFileSync(configPath), { mode: 0o600 });
+  writeFileSync(ignoredConfig, readFileSync(join(root, 'enterprise.env')), { mode: 0o600 });
   writeFileSync(join(root, '.gitignore'), readFileSync(join(TOOL_ROOT, '.gitignore')));
   execFileSync('git', ['init', '-q', root]);
   execFileSync('git', ['check-ignore', '-q', '--', '.env'], { cwd: root });
@@ -255,147 +228,39 @@ test('both packaging CLIs accept a git-ignored in-repository .env', async (t) =>
     writeFileSync(join(root, 'scripts', file), readFileSync(join(TOOL_ROOT, 'scripts', file)));
   }
 
-  const common = ['--public', publicPath, '--public-sha256', sha256, '--config', ignoredConfig, '--version', '0.1.0-corp.1', '--skip-discovery-check'];
-  const commands = [
-    ['release-delivery.mjs', [...common, '--tool-root', root, '--output', join(outside, 'delivery')], ['--dry-run']],
-    ['make-private-bundle.mjs', [...common, '--repo-root', root, '--output', join(outside, 'private')], []],
-  ];
-  for (const [script, args, previewArgs] of commands) {
-    const preview = await runCli(script, [...args, ...previewArgs]);
-    assert.equal(preview.code, 1, preview.stderr);
-    assert.match(preview.stderr, /CONFIRM_REQUIRED/u);
-    const digest = /"planDigest":\s*"([a-f0-9]{64})"/u.exec(preview.stderr)?.[1];
-    assert.ok(digest);
-    const result = await runCli(script, [...args, '--confirm', digest.slice(0, 16)]);
-    assert.equal(result.code, 0, result.stderr);
-    const summary = JSON.parse(result.stdout);
-    const tarball = script === 'release-delivery.mjs' ? summary.private.tarball : summary.tarball;
-    const files = readBundleEntries(readFileSync(tarball), { withContent: true });
-    assert.equal(files.some((file) => file.path.split('/').includes('.env')), false);
-  }
-  for (const [script, rootFlag] of [['release-delivery.mjs', '--tool-root'], ['make-private-bundle.mjs', '--repo-root']]) {
-    const forbiddenOutput = join(root, 'forbidden-output');
-    const result = await runCli(script, [...common, rootFlag, root, '--output', forbiddenOutput]);
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /outside/u);
-    assert.equal(existsSync(forbiddenOutput), false);
-  }
+  const input = { publicPath, publicSha256: sha256, configPath: ignoredConfig, version: '0.1.0-corp.1', toolRoot: root };
+  const output = join(outside, 'delivery');
+  const plan = buildDelivery({ ...input, output, dryRun: true });
+  const result = buildDelivery({ ...input, output, confirm: plan.digest.slice(0, 16) });
+  assert.equal(result.written, true);
+  const files = readBundleEntries(readFileSync(result.privateTarball), { withContent: true });
+  assert.equal(files.some((file) => file.path.split('/').includes('.env')), false);
+
+  const forbiddenOutput = join(root, 'forbidden-output');
+  expectCode(() => buildDelivery({ ...input, output: forbiddenOutput, dryRun: true }), 'OUTPUT_INSIDE_REPO');
+  assert.equal(existsSync(forbiddenOutput), false);
 });
 
-test('both packaging CLIs redact discovery on success and failure', async (t) => {
+test('a configuration changed between preview and confirmation is refused', (t) => {
+  // The plan digest binds the configuration: what was previewed is the only thing a confirmation can build.
   const { root, publicPath, configPath, sha256 } = fixture(t);
-  let document;
-  const server = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify(document));
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const marker = 'private-issuer-marker';
-  const issuer = `${base}/${marker}`;
-  document = { issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks`, revocation_endpoint: `${issuer}/revoke` };
-  writeFileSync(configPath, [
-    'HELUO_IAM_AUTH_MODE=public',
-    `HELUO_IAM_DISCOVERY_URL=${base}/private-discovery-marker`,
-    'HELUO_IAM_CLIENT_ID=client-marker',
-    `HELUO_IAM_MANAGED_MODELS_BASE_URL=${base}/private-gateway-marker`,
-    'HELUO_IAM_DEFAULT_PROVIDER=route-1',
-    'HELUO_IAM_ALLOW_INSECURE_HTTP=true',
-    ...readFileSync(configPath, 'utf8').split('\n').filter(line => line.startsWith('HELUO_NACOS_')),
-    '',
-  ].join('\n'));
-  const common = ['--public', publicPath, '--public-sha256', sha256, '--config', configPath, '--version', '0.1.0-corp.1'];
-  const deliveryArgs = [...common, '--output', join(root, 'delivery')];
-  const preview = await runCli('release-delivery.mjs', [...deliveryArgs, '--dry-run']);
-  assert.equal(preview.code, 1);
-  assert.match(preview.stderr, /CONFIRM_REQUIRED/u);
-  assert.doesNotMatch(preview.stderr, /private-(issuer|discovery|gateway)-marker/u);
-  const digest = /"planDigest":\s*"([a-f0-9]{64})"/u.exec(preview.stderr)?.[1];
-  assert.ok(digest);
-  const delivery = await runCli('release-delivery.mjs', [...deliveryArgs, '--confirm', digest.slice(0, 16)]);
-  assert.equal(delivery.code, 0, delivery.stderr);
-  assert.doesNotMatch(delivery.stdout + delivery.stderr, /private-(issuer|discovery|gateway)-marker/u);
-  const summary = JSON.parse(delivery.stdout);
-  assert.equal(summary.gatewayConfigured, true);
-  assert.equal(summary.discovery.revocationEndpoint, 'discovered');
-
-  const makerArgs = [...common, '--output', join(root, 'private'), '--repo-root', TOOL_ROOT];
-  const maker = await runCli('make-private-bundle.mjs', makerArgs);
-  assert.equal(maker.code, 1);
-  assert.match(maker.stderr, /CONFIRM_REQUIRED/u);
-  assert.doesNotMatch(maker.stderr, /private-(issuer|discovery|gateway)-marker/u);
-
-  document = { ...document, jwks_uri: 'ftp://private-mismatch-marker/jwks' };
-  for (const [script, args] of [['release-delivery.mjs', [...deliveryArgs, '--dry-run']], ['make-private-bundle.mjs', makerArgs]]) {
-    const failed = await runCli(script, args);
-    assert.equal(failed.code, 1);
-    assert.match(failed.stderr, /DISCOVERY_INVALID/u);
-    assert.doesNotMatch(failed.stdout + failed.stderr, /private-(issuer|discovery|gateway|mismatch)-marker/u);
-  }
+  const output = join(root, 'delivery');
+  const input = { publicPath, publicSha256: sha256, configPath, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
+  const { digest } = buildDelivery({ ...input, dryRun: true });
+  writeFileSync(configPath, readFileSync(configPath, 'utf8').replace('HELUO_IAM_CLIENT_ID=test-client', 'HELUO_IAM_CLIENT_ID=other-client'));
+  expectCode(() => buildDelivery({ ...input, confirm: digest.slice(0, 16) }), 'CONFIRM_MISMATCH');
+  assert.equal(existsSync(output), false);
+  assert.equal(existsSync(`${output}.zip`), false);
 });
 
-for (const script of ['release-delivery.mjs', 'make-private-bundle.mjs']) {
-  test(`${script} packages the same config snapshot used for Discovery and confirmation`, async (t) => {
-    const { root, publicPath, configPath, sha256 } = fixture(t);
-    const output = join(root, 'delivery');
-    let replacement;
-    let document;
-    const server = createServer((_request, response) => {
-      if (replacement) writeFileSync(configPath, replacement);
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify(document));
-    });
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
-    const issuer = `http://127.0.0.1:${server.address().port}`;
-    const discoveryUrl = `${issuer}/.well-known/openid-configuration`;
-    document = { issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks` };
-    const initial = [
-      'HELUO_NACOS_SERVER_URL=http://nacos.corp.example/nacos',
-      'HELUO_NACOS_NAMESPACE_ID=public',
-      'HELUO_NACOS_USERNAME=svc-ci',
-      'HELUO_NACOS_PASSWORD=synthetic-password',
-      'HELUO_IAM_AUTH_MODE=confidential',
-      'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
-      'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
-      `HELUO_IAM_DISCOVERY_URL=${discoveryUrl}`,
-      'HELUO_IAM_CLIENT_ID=test-client',
-      'HELUO_IAM_ALLOW_INSECURE_HTTP=true',
-    ].join('\n');
-    writeFileSync(configPath, initial);
-    const args = ['--public', publicPath, '--public-sha256', sha256, '--config', configPath, '--version', '0.1.0-corp.1', '--output', output];
-    const isDelivery = script === 'release-delivery.mjs';
-    const preview = await runCli(script, isDelivery ? [...args, '--dry-run'] : args);
-    assert.equal(preview.code, 1);
-    assert.match(preview.stderr, /CONFIRM_REQUIRED/u);
-    const digest = /"planDigest":\s*"([a-f0-9]{64})"/u.exec(preview.stderr)?.[1];
-    assert.ok(digest);
-    replacement = initial.replace(discoveryUrl, 'https://iam.corp.example/discovery').replace('HTTP=true', 'HTTP=false');
-
-    const built = await runCli(script, [...args, '--confirm', digest]);
-    assert.equal(built.code, 0, built.stderr);
-    assert.equal(readFileSync(configPath, 'utf8'), replacement);
-    const summary = JSON.parse(built.stdout);
-    assert.equal(summary.discovery.checked, true);
-    const tarball = isDelivery ? summary.private.tarball : summary.tarball;
-    const files = readBundleEntries(readFileSync(tarball), { withContent: true });
-    const patch = files.find((file) => file.path === 'cordis.patch.yml').content.toString('utf8');
-    assert.ok(patch.includes(`discoveryUrl: "${discoveryUrl}"`));
-    assert.match(patch, /allowInsecureClientAuthHttp: true/u);
-  });
-}
-
-test('a missing configuration file does not leak its path in CLI errors', async (t) => {
+test('a missing configuration file is refused without its path in the error', (t) => {
   const { root, publicPath, sha256 } = fixture(t);
   const marker = 'sensitive-config-path-marker';
-  const args = ['--public', publicPath, '--public-sha256', sha256, '--config', join(root, marker), '--version', '0.1.0-corp.1', '--output', join(root, 'delivery')];
-  for (const script of ['release-delivery.mjs', 'make-private-bundle.mjs']) {
-    const result = await runCli(script, args);
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /CONFIG_UNREADABLE/u);
-    assert.equal((result.stdout + result.stderr).includes(marker), false);
-  }
+  assert.throws(
+    () => buildDelivery({ publicPath, publicSha256: sha256, configPath: join(root, marker), version: '0.1.0-corp.1',
+      output: join(root, 'delivery'), toolRoot: TOOL_ROOT, dryRun: true }),
+    (error) => error.code === 'CONFIG_UNREADABLE' && error.message.includes(marker) === false,
+  );
 });
 
 test('a package without complete IAM login config is refused before writing', (t) => {
@@ -427,7 +292,7 @@ test('a package without complete IAM login config is refused before writing', (t
   assert.equal(existsSync(output), false);
 });
 
-test('builder writes the employee package and a zip', (t) => {
+test('builder writes the asset package and a zip, with no employee launcher', (t) => {
   const { root, publicPath, configPath, sha256 } = fixture(t);
   const output = join(root, 'delivery');
   const plan = buildDelivery({
@@ -456,9 +321,6 @@ test('builder writes the employee package and a zip', (t) => {
     'enterprise-plugin/bundle-manifest.json',
     'installer/init-enterprise-plugin.mjs',
     'installer/cli-registration.mjs',
-    'installer/install-macos.command',
-    'installer/install-linux.sh',
-    'installer/install-windows.cmd',
     'branding/app-icon.ico',
     'branding/app-icon.icns',
     ...[16, 32, 48, 64, 128, 256, 512, 1024].map((size) => `branding/app-icon-${size}.png`),
@@ -475,31 +337,19 @@ test('builder writes the employee package and a zip', (t) => {
     assert.equal(existsSync(join(output, path)), true, `${path} is missing`);
   }
   assert.equal(existsSync(`${output}.zip`), true);
-  const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
-  assert.match(guide, /^# 小原 Work 安装说明$/mu);
-  assert.match(guide, /「小原 Work」交付包/u);
-  assert.match(guide, /install-macos\.command/u);
-  assert.match(guide, /mounted=unknown/u);
-  assert.match(guide, /--maintenance 原位替换/u, '受管异版本维护须保全旧归档后原位替换');
-  assert.doesNotMatch(guide, /dsh plugin remove 卸载旧版本/u);
-  assert.doesNotMatch(guide, /--unregister-cli/u, 'standalone delivery does not install a user CLI');
-  assert.match(guide, /内嵌了企业 IAM 客户端密钥/u);
-  assert.match(guide, /IAM_DISCOVERY_FAILED/u);
-  assert.match(guide, /HELUO_PROFILE/u, '说明要怎么写才能装到 uat 等自定义 profile');
-  assert.match(guide, /Linux[^\n]+XDG_DATA_HOME[^\n]+\.local\/share\/HeluoForge/u);
-  assert.match(guide, /\.keys\S*keyring\.json/u);
-  assert.match(guide, /HTTP[^\n]+明文[^\n]+客户端密钥/u);
-  const launcher = readFileSync(join(output, 'installer', 'install-macos.command'), 'utf8');
-  assert.match(launcher, /--release "\$ROOT\/enterprise-plugin"/u);
-  assert.match(launcher, /--profile "\$\{HELUO_PROFILE:-auto\}" --install-host/u);
-  const windows = readFileSync(join(output, 'installer', 'install-windows.cmd'), 'utf8');
-  assert.match(windows, /\r\n/u, 'Windows launcher must use CRLF line endings');
-  assert.match(windows, /^echo \[heluo\] 小原 Work 企业插件安装程序\r?$/mu);
-  assert.match(windows, /where node/u);
-  assert.match(windows, /--profile "%HELUO_PROFILE%" --install-host/u);
-  assert.match(windows, /heluo-enterprise-install\.log/u);
-  assert.match(windows, /DSH_HOME/u);
-  assert.match(guide, /解除锁定/u);
+  // The note is for administrators: employees install the desktop app and run nothing from this package.
+  const note = readFileSync(join(output, 'INSTALL.md'), 'utf8');
+  assert.match(note, /^# 小原 Work 企业资产包说明$/mu);
+  assert.match(note, /桌面安装包（Windows 安装包与解压即用包、macOS 安装包、银河麒麟 deb）的构建来源/u);
+  assert.match(note, /应用首次启动时自行完成企业插件安装/u);
+  assert.match(note, /--unregister-cli --profile heluo-desktop --json/u, '管理员撤销命令行登记的命令');
+  assert.match(note, /--prepare-desktop-rollback --profile heluo-desktop --maintenance --json/u, '替换应用前保留旧插件归档的命令');
+  assert.doesNotMatch(note, /dsh web|HELUO_PROFILE|install-[a-z]+\.(?:command|sh|cmd)/u, '资产包说明不再指导员工运行启动器或 Web 版');
+  assert.doesNotMatch(note, /内嵌的 IAM 客户端密钥/u, '未内嵌密钥的包不含密钥章节');
+  assert.match(note, /凭据存储不可用/u);
+  assert.match(note, /XDG_DATA_HOME[^\n]+\.local\/share\/HeluoForge/u);
+  assert.match(note, /\.keys\S*keyring\.json/u);
+  assert.match(note, /HTTP[^\n]+明文[^\n]+客户端密钥/u);
   const sums = readFileSync(join(output, 'SHA256SUMS'), 'utf8');
   assert.match(sums, /enterprise-plugin\/heluo-forge-enterprise-bundle-0\.1\.0-corp\.1\.tgz/u);
   const helper = 'installer/cli-registration.mjs';
@@ -508,9 +358,9 @@ test('builder writes the employee package and a zip', (t) => {
   assert.deepEqual(helperBytes, readFileSync(join(TOOL_ROOT, 'scripts', 'lib', 'cli-registration.mjs')));
   const installerMembers = [...entries.keys()].filter((path) => path.startsWith(`${basename(output)}/installer/`)
     && !path.endsWith('/')).map((path) => path.slice(basename(output).length + 1)).sort();
-  assert.deepEqual(installerMembers, [helper, 'installer/init-enterprise-plugin.mjs', 'installer/install-linux.sh',
-    'installer/install-macos.command', 'installer/install-windows.cmd']);
-  assert.equal(entries.has(`${basename(output)}/employee-manifest.json`), false, 'standalone does not opt in to CLI registration');
+  // Only what the desktop shell calls: the retired route B shipped three employee launchers beside these.
+  assert.deepEqual(installerMembers, [helper, 'installer/init-enterprise-plugin.mjs']);
+  assert.equal(entries.has(`${basename(output)}/employee-manifest.json`), false, 'the employee manifest is added by the unified build');
   assert.deepEqual(entries.get(`${basename(output)}/SHA256SUMS`), Buffer.from(sums));
   assert.ok(sums.split('\n').includes(`${sha256Of(helperBytes)}  ${helper}`));
   assert.equal(sums.includes('config.example'), false);
@@ -894,40 +744,7 @@ test(
   },
 );
 
-test('employee guide starts dsh web and Desktop is documented separately (issue #254 items 19/26)', (t) => {
-  const { root, publicPath, configPath, sha256 } = fixture(t);
-  const output = join(root, 'delivery');
-  const result = packageDelivery({ publicPath, configPath, sha256 }, output);
-  assert.equal(result.written, true);
-
-  const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
-  assert.match(guide, /在终端运行 dsh web/u, '默认安装写入 web profile，必须让员工显式启动 dsh web');
-  assert.doesNotMatch(guide, /或打开 Desktop/u, '不能用「打开 Desktop」代替启动 web profile');
-  assert.match(guide, /## Desktop 用户/u, 'Desktop 需单独说明安装与核验条件');
-  // The desktop shell owns its own profile: an employee with both the terminal and the app installs twice.
-  assert.match(guide, /桌面应用（Windows \/ macOS 安装包）使用自己的 heluo-desktop profile/u, '须说明桌面应用使用独立 profile，本启动器只装 web profile');
-  assert.match(guide, /它使用 heluo-desktop profile，\s*与 web profile 各自安装、各自升级/u, '终端与桌面应用各自安装、各自升级');
-  assert.match(guide, /PROFILE_STORE_MISMATCH：受管安装不会清空 node_modules/u);
-  assert.match(guide, /--maintenance 原位替换/u);
-  assert.match(guide, /PNPM_VERSION_UNVERIFIED：按安装器要求准备精确的 pnpm 版本/u);
-  assert.match(guide, /已安装匹配但尚未启用的研发套件，可在「设置 → 插件」启用/u);
-  assert.match(guide, /尚未安装时，请管理员提供匹配的底座与研发套件交付/u);
-  assert.doesNotMatch(guide, /先卸载旧版本|删除 .*node_modules/u);
-  assert.match(guide, /自算值\*\*（自证）/u, '自算摘要必须标成自证，而不是独立口径');
-
-  for (const name of ['install-macos.command', 'install-linux.sh']) {
-    const body = readFileSync(join(output, 'installer', name), 'utf8');
-    assert.match(body, /自算摘要/u, `${name} 必须说明 HASH 是自算值`);
-    assert.doesNotMatch(body, /独立口径/u);
-    assert.match(body, /--profile "\$\{HELUO_PROFILE:-auto\}"/u, `${name} 要允许用 HELUO_PROFILE 指定目标 profile（如 uat）`);
-  }
-  assert.match(readFileSync(join(output, 'installer', 'install-windows.cmd'), 'utf8'), /HELUO_PROFILE/u);
-  const windows = readFileSync(join(output, 'installer', 'install-windows.cmd'), 'utf8');
-  assert.match(windows, /dsh web/u);
-  assert.match(windows, /separate profile/u, 'Windows 启动器必须说明 Desktop 是另一个 profile');
-});
-
-test('--embed-client-secret 允许把客户端密钥写进交付目录，但不进插件包、不进 plan、不落 zip 之外的明文清单', (t) => {
+test('内嵌客户端密钥：写进交付目录，但不进插件包、不进 plan、不落 zip 之外的明文清单', (t) => {
   const { root, publicPath, sha256 } = fixture(t);
   const secret = 'corp-secret-value-abcdef';
   const configPath = join(root, 'confidential.env');
@@ -951,7 +768,7 @@ test('--embed-client-secret 允许把客户端密钥写进交付目录，但不�
   const output = join(root, 'delivery');
   const base = { publicPath, publicSha256: sha256, configPath: withSecret, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT };
 
-  // 默认仍然拒绝：内嵌密钥必须由出包人显式授权。
+  // 默认仍然拒绝：内嵌密钥必须由构建显式选择。
   expectCode(() => buildDelivery({ ...base, dryRun: true }), 'BUNDLE_SECRET_EMBED_UNSUPPORTED');
   assert.equal(existsSync(output), false);
 
@@ -992,39 +809,39 @@ test('--embed-client-secret 允许把客户端密钥写进交付目录，但不�
   assert.equal(JSON.stringify(sidecar).includes(secret), false);
 
   const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
-  assert.match(guide, /内嵌的 IAM 客户端密钥/u, '安装说明必须讲清密钥随包下发与自动预置');
-  assert.equal(guide.includes(secret), false, '安装说明不能出现密钥原文');
+  assert.match(guide, /关于本包内嵌的 IAM 客户端密钥/u, '包内说明必须讲清密钥随包下发与首启预置');
+  assert.match(guide, /profiles\/heluo-desktop\//u, '手工预置命令指向桌面壳独占的 profile');
+  assert.doesNotMatch(guide, /profiles\/web\//u);
+  assert.equal(guide.includes(secret), false, '包内说明不能出现密钥原文');
 
-  // The standalone maker keeps its two files beside the tarball (#901): it writes no
-  // secrets manifest, and reports only that the IAM client secret is delivered.
-  assert.equal(existsSync(join(output, SECRETS_DIRECTORY)), false);
-  assert.equal(result.clientSecretEmbedded, true);
-  assert.equal(result.secretEmbedded, true);
-  assert.deepEqual(result.deliveredSecrets, ['iam.clientSecret']);
-  // A secret of another extension travels only in the employee package's manifest.
-  expectCode(() => buildDelivery({
-    ...base, embedClientSecret: true, dryRun: true,
-    secrets: [{ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field: 'dev.pulsarToken', value: 'synthetic-pulsar-token-5c8e' }],
-  }), 'CONFIG_INVALID');
-  expectCode(() => buildDelivery({ ...base, embedClientSecret: true, dryRun: true, secretsCarrier: 'inline' }), 'CONFIG_INVALID');
+  // 手工预置命令读的是标准输入里的密钥原文。包内的 iam-client-secret.txt 是加密封装，
+  // 把它重定向给命令会写入封装文本：命令报告成功，登录却失败。
+  const command = guide.match(/```sh\n([\s\S]*?)```/u)?.[1] ?? '';
+  assert.match(command, /client-secret set/u, '说明里给出手工预置命令');
+  assert.doesNotMatch(command, /iam-client-secret\.txt/u, '手工预置命令不得把包内封装文件重定向进标准输入');
+  assert.match(command, /< "\$RAW_SECRET_FILE"/u, '密钥原文经标准输入提供');
+  assert.match(guide, /加密封装/u);
+  assert.match(guide, /应用首启页重试/u, '先引导桌面首启重试');
+  assert.ok(guide.indexOf('应用首启页重试') < guide.indexOf('```sh'), '首启重试排在手工预置之前');
+  assert.match(guide, /受管安装的 Linux DEB/u, '说明受管 DEB 的封装文件保留行为');
+  assert.match(command, /--method client_secret_post/u, '手工预置命令使用本包登记的认证方法');
+
+  // 认证方法按包写入，不写死。
+  const basicConfig = `${configPath}.basic`;
+  writeFileSync(basicConfig, readFileSync(withSecret, 'utf8')
+    .replace('HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post', 'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_basic'));
+  chmodSync(basicConfig, 0o600);
+  const basicOutput = join(root, 'delivery-basic');
+  const basicPlan = buildDelivery({ ...base, configPath: basicConfig, output: basicOutput, embedClientSecret: true, dryRun: true });
+  buildDelivery({ ...base, configPath: basicConfig, output: basicOutput, embedClientSecret: true, confirm: basicPlan.digest.slice(0, 16) });
+  const basicGuide = readFileSync(join(basicOutput, 'INSTALL.md'), 'utf8');
+  assert.match(basicGuide, /--method client_secret_basic/u);
+  assert.doesNotMatch(basicGuide, /--method client_secret_post/u);
 });
 
-test('--previous-issuer 把历史绑定写进 client-secret.json，供安装器在换环境后更正绑定', (t) => {
-  // 同一 ref 在旧交付里绑定过别的 issuer 时，目标机的 set 会被凭据库拒绝；制包人知道旧值，
-  // 就写进绑定文件，安装器据此逐个 replace。
-  const options = parseArguments([
-    '--public', '/tmp/public.tgz',
-    '--public-sha256', 'a'.repeat(64),
-    '--config', '/tmp/enterprise.env',
-    '--version', '0.1.0-corp.1',
-    '--output', '/tmp/out',
-    '--embed-client-secret',
-    '--previous-issuer', 'http://old-iam.corp.example/oidc',
-    '--previous-issuer', 'https://old.corp.example/oidc',
-  ]);
-  assert.deepEqual(options.previousIssuers, ['http://old-iam.corp.example/oidc', 'https://old.corp.example/oidc']);
-  expectCode(() => parseArguments(['--public', '/tmp/p.tgz', '--public-sha256', 'a'.repeat(64), '--config', '/tmp/e.env', '--version', 'v', '--output', '/tmp/o', '--previous-issuer', '--embed-client-secret']), 'BAD_ARGUMENT');
-
+test('历史 issuer 写进 client-secret.json，供安装器在换环境后更正绑定', (t) => {
+  // 同一 ref 在旧交付里绑定过别的 issuer 时，目标机的 set 会被凭据库拒绝；构建方知道旧值，
+  // 就以 --previous-issuer 传入，安装器据此逐个 replace。
   const { root, publicPath, sha256 } = fixture(t);
   const configPath = join(root, 'confidential.env');
   writeFileSync(configPath, [
@@ -1134,7 +951,7 @@ test('外层品牌：从登记 PNG 生成系统图标，按既有顺序交付品
   assert.equal(typeof identity.brandManifest, 'string');
 });
 
-test('外层品牌降级：工具链缺品牌套件时返回 null 不建目录（不阻塞插件级品牌化）', (t) => {
+test('外层品牌降级：源码树缺品牌套件时返回 null 不建目录（不阻塞插件级品牌化）', (t) => {
   const root = temp(t, 'forge-brand-missing-');
   mkdirSync(join(root, 'scripts'), { recursive: true });
   writeFileSync(join(root, 'scripts', 'init-enterprise-plugin.mjs'), 'void 0;\n');

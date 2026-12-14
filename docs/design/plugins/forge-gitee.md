@@ -6,20 +6,20 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-010 |
 | 文档名称 | Gitee 接入详细设计 |
-| 版本 | V0.7.0 |
+| 版本 | V0.7.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-04 |
+| 最后更新 | 2026-12-09 |
 | 门禁 | G1 |
 | 模块状态 | 可用（离线用例全绿；设置页与配置端点为 r15 新增，企业 CLI 未联调，见 §12） |
 
 > 编制依据：2026-10-20 依据两点事实——Gitee 侧已有完全兼容 `gh` 的 CLI；架构 P7 要求复用既有资产。据此以 CLI 为接入形态，并去掉原方案中 `mcp-gitee` 缺少 `linux-arm64` 资产导致的交叉编译风险。2026-10-29 按实现反写：`packages/forge-plugin-gitee` 的 14 个源模块、11 个工具与离线用例已落地，本版把命令面、配置、失败模式与共存形态改成**可执行的事实**。2026-11-03（r10）按「按平台切库」收敛：本包升为 Gitee 侧唯一实现，新增提交信息单源 `src/git-message.mjs` 与本地 git 命令面 `src/gitee-git.mjs`；devops 退回 dop 四工具并删除 gh 侧七个模块——提交信息校验与关闭就绪判定不再各写一份。2026-11-03（r12）增 `src/gitee-snapshot.mjs` 只读版本快照 `forge_gitee_delivery_snapshot`：只经 `runGit` 出口、argv 写死、不接受调用方目录，用 `contentId` 表达「验的是哪一份代码」；截断/超时/未支持形态/采样期间有写入者时一律 `unknown`。**仍未核验**：该 CLI 在银河麒麟 aarch64 上的产物、凭据注入方式、`--json` 输出稳定性、真实企业实例联调。
 >
-> 2026-11-06（r15）补设置页与配置端点：新增 `src/config-access.mjs`（本条目三层读面与保存栅栏）、`src/http.mjs`（`GET/POST /api/forge-gitee/config`）、`client.js`（设置页「企业 Gitee」分区，id `gitee`、order 50）；`src/index.mjs` 改为 faces 单点换页，保存成功后重建读面并把结果作为 `applied` 返回。**仍未核验**：设置页在真实 profile 装入后的渲染（`heluo-r15-uat` 由主 agent 执行，脚本 `scripts/uat-profile.mjs --plan` 只打印计划）。
+> 2026-11-06（r15）补设置页与配置端点：新增 `src/config-access.mjs`（本条目三层读面与保存栅栏）、`src/http.mjs`（`GET/POST /api/forge-gitee/config`）、`client.js`（设置页「企业 Gitee」分区，id `gitee`、order 50）；`src/index.mjs` 改为 faces 单点换页，保存成功后重建读面并把结果作为 `applied` 返回。**仍未核验**：设置页在真实 profile 装入后的渲染（`heluo-r15-uat` 由主 agent 执行）。
 >
 > 关联文档：[总体架构 §7.3](../../architecture/platform-architecture.md)、[实施计划](../../plans/rollout-plan.md) P1-4、[策略与审计](forge-policy.md)、[DevOps 接入详细设计](forge-devops.md)（同形不同语义的另一侧）。
 
@@ -266,7 +266,7 @@ flowchart LR
 | 安装单元 | `buildBundle` 闭包、清单白名单、入口 sha256 与工作区逐字节一致、宿主 peer 不进包 | `node --test "tests/bundle-gitee.test.mjs"` |
 | 设置页（r15） | 三层读面与 `origin` 口径、409 栅栏（editor 0 次）、422 写盘 0 次、等值跳过、`null` 删键、写后回读不一致降级；端点常量/预检头/413/`applied` 透传/409·422·503 映射；保存后读面立即生效、`?refresh=1` 是唯一重建入口；浏览器半真执行（Loader 装载、分区 id/order、三列同屏、只读值不出现在文本里） | `node --test "packages/forge-plugin-gitee/test/*.test.mjs"`、`node scripts/check-client-module.mjs packages/forge-plugin-gitee/client.js`、`node --test tests/ui-contract.test.mjs` |
 | 端到端 | 企业实机双端各完成一次仓库与 Issue 查询、一次受控写 | **NOT RUN**（见 §12） |
-| 设置页实机 | `heluo-r15-uat` 独立 profile 装入 → `--dump-config` → 启动日志核对 → 回滚 | **NOT RUN**（计划与证据核对见 `scripts/uat-profile.mjs --plan/--verify`，执行由主 agent 完成） |
+| 设置页实机 | `heluo-r15-uat` 独立 profile 装入 → `--dump-config` → 启动日志核对 → 回滚 | **NOT RUN**（执行由主 agent 完成；辅助脚本已随本机 Web 版退役） |
 
 ## 11. 打包、升级与回退
 

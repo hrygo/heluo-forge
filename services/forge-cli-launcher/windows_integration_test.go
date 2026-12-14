@@ -45,8 +45,7 @@ func TestWindowsExecFileResolvesNativeLauncherByName(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	t.Setenv("PATH", launcherDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("ComSpec", filepath.Join(executables, "shell must not run.exe"))
-	web := newTarget(t, registry, "web")
-	desktop := newTarget(t, registry, "desktop")
+	desktop := newTarget(t, registry)
 	entry := []byte(`
 import { writeFileSync } from 'node:fs';
 writeFileSync(process.argv[1] + '.ran', 'ran');
@@ -56,7 +55,8 @@ process.stdout.write(JSON.stringify({
   prefix: process.env.HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX,
 }) + '\n');
 `)
-	for _, fixture := range []targetFixture{web, desktop} {
+	fixture := desktop
+	{
 		writeFixtureFile(t, fixture.entry, entry)
 		fixture.target.Node = node
 		fixture.target.EntrySHA256 = fmt.Sprintf("%x", sha256.Sum256(entry))
@@ -108,7 +108,7 @@ process.stderr.write(stderr);
 	if err := json.Unmarshal(stdout, &response); err != nil {
 		t.Fatalf("decode child result %q: %v", stdout, err)
 	}
-	if want := []string{"--session", "desktop", "auth", "whoami", "--json"}; !slices.Equal(response.Args, want) {
+	if want := []string{"auth", "whoami", "--json"}; !slices.Equal(response.Args, want) {
 		t.Errorf("child arguments = %q, want %q", response.Args, want)
 	}
 	if !strings.EqualFold(filepath.Clean(response.Node), node) || response.Prefix != desktop.binding.AccountPrefix {
@@ -116,9 +116,6 @@ process.stderr.write(stderr);
 	}
 	if got := string(readFixtureFile(t, desktop.entry+".ran")); got != "ran" {
 		t.Errorf("desktop invocation marker = %q", got)
-	}
-	if _, err := os.Stat(web.entry + ".ran"); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("Web target must not run: %v", err)
 	}
 }
 

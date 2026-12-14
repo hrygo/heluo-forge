@@ -1,6 +1,6 @@
 # 银河麒麟 ARM Web 模式质感拉平方案与实机核验单
 
-> 状态：**方案草案 / 待实机核验**（对应 [CORP-DSH-PLAN-032](../../plans/2026-12-01-brand-influence-and-adoption-upgrade.md) W3-2）。一期试点中银河麒麟 aarch64 终端约占 50%（约 400 台）；本清单旨在确保麒麟 Web 用户获得与 Windows/macOS 桌面端一致的独立应用质感，避免产生“网页简陋版”心理落差。
+> 状态：**已废止**（2026-12-09）。产品仅以带壳桌面应用发布（[ADR-38](../../architecture/platform-architecture.md#14-架构决策记录)），银河麒麟改为同源桌面壳 deb，本机 Web 模式与启动器退出范围。本页保留为历史记录，不再作为验收依据；麒麟按 [PLAN-026](../../plans/2026-11-19-desktop-bundle-packaging.md) 验收。原状态为方案草案 / 待实机核验（对应 [CORP-DSH-PLAN-032](../../plans/2026-12-01-brand-influence-and-adoption-upgrade.md) W3-2）。一期试点中银河麒麟 aarch64 终端约占 50%（约 400 台）；本清单旨在确保麒麟 Web 用户获得与 Windows/macOS 桌面端一致的独立应用质感，避免产生“网页简陋版”心理落差。
 
 ---
 
