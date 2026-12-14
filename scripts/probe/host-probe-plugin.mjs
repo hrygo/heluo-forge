@@ -224,21 +224,46 @@ export function apply(ctx) {
         evidence: { llmPresent: false },
       });
     } else {
+      // 两段运行配对取证：基线运行（不加载企业组合包）必须看得到官方模型行，
+      // 加载企业组合包后必须一个都不剩。只看补丁运行无法区分"被禁用"与"本来就没有"。
       const baseline = process.env.DSH_HOST_PROBE_DISABLE_OFFICIAL === '0';
-      const providers = llmService.listProviders().map((entry) => entry.id);
-      const official = providers.filter((id) => /deepseek/i.test(id));
-      blocked.push({
-        id: 'official-rows-runtime-model-surface',
-        reason:
-          '本 profile 的 LLM 提供方在禁用前后都是 0 个（基线对照同样为 0），因此无法用它证明禁用行对模型面的运行时影响；' +
-          '禁用行是否落地由驱动的 --dump-config 对照证明；运行时模型面需要在接了官方模型行的 desktop/web profile 上复跑',
-        evidence: {
-          baselineRun: baseline,
-          apiKeyPresentInEnv: process.env.DEEPSEEK_API_KEY !== undefined,
-          providerIds: providers,
-          officialProviders: official,
-        },
-      });
+      const providerIds = llmService.listProviders().map((entry) => entry.id);
+      const officialProviders = providerIds.filter((id) => /deepseek/i.test(id));
+      const evidence = {
+        baselineRun: baseline,
+        apiKeyPresentInEnv: process.env.DEEPSEEK_API_KEY !== undefined,
+        providerIds,
+        officialProviders,
+      };
+      if (baseline) {
+        if (officialProviders.length === 0) {
+          blocked.push({
+            id: 'official-rows-runtime-model-surface',
+            reason:
+              '本 profile 的基线运行同样没有官方模型提供方，无法用它证明禁用行对模型面的运行时影响；' +
+              '需要在挂了官方模型行的 desktop/web profile 上复跑基线+补丁两次',
+            evidence,
+          });
+        } else {
+          checks.push({
+            id: 'official-rows-runtime-model-surface-baseline',
+            ok: true,
+            detail: { reason: '基线运行可见官方模型提供方，可与补丁运行配对对照', ...evidence },
+          });
+        }
+      } else {
+        checks.push({
+          id: 'official-rows-runtime-model-surface',
+          ok: officialProviders.length === 0,
+          detail: {
+            reason:
+              officialProviders.length === 0
+                ? '加载企业组合包后运行时不再暴露任何官方模型提供方'
+                : '加载企业组合包后官方模型提供方仍然可达',
+            ...evidence,
+          },
+        });
+      }
     }
 
     // 模型门禁：用宿主实测的默认模型选择与可用提供方喂给门禁判定，
@@ -776,25 +801,27 @@ export function apply(ctx) {
     } else {
       const agent = agentHandle.agent ?? agentHandle;
       const agentCtx = agentFacts.agentCtx;
+      // 作用域限制只接受全局工具名（实测：deny 本插件自己注册的工具会报 unknown global tool）。
+      // 不同 profile 暴露的全局工具不同（web 组合没有 bash），所以从候选里选宿主实际提供的那个。
+      const restrictionSubject = ['bash', 'read', 'grep', 'glob'].find((name) => ctx.tools.get(name) !== undefined);
       await step('agent-scoped-restriction-is-per-scope', async () => {
-        // 作用域限制只接受全局工具名（实测：deny 本插件自己注册的工具会报 unknown global tool），
-        // 因此用全局工具 bash 验证"限制只落在该 agent 视图"。
-        const globalSeesBashBefore = ctx.tools.get('bash') !== undefined;
+        const globalSeesSubjectBefore = restrictionSubject !== undefined && ctx.tools.get(restrictionSubject) !== undefined;
         // setup 回调给出的正是该 agent 的作用域上下文；restrict 必须从该作用域调用，
         // 视图查询按契约传 agent（"a restricted-away global reads as absent"）。
-        const disposeRestrict = agentCtx.tools.restrict({ deny: ['bash'] });
-        const visibleForAgent = ctx.tools.get('bash', agent) !== undefined;
-        const globalStillVisible = ctx.tools.get('bash') !== undefined;
-        disposeRestrict();
-        const visibleForAgentAfterLift = ctx.tools.get('bash', agent) !== undefined;
+        const disposeRestrict = restrictionSubject === undefined ? undefined : agentCtx.tools.restrict({ deny: [restrictionSubject] });
+        const visibleForAgent = restrictionSubject === undefined ? true : ctx.tools.get(restrictionSubject, agent) !== undefined;
+        const globalStillVisible = restrictionSubject !== undefined && ctx.tools.get(restrictionSubject) !== undefined;
+        disposeRestrict?.();
+        const visibleForAgentAfterLift = restrictionSubject !== undefined && ctx.tools.get(restrictionSubject, agent) !== undefined;
         return {
           ok:
-            globalSeesBashBefore &&
+            globalSeesSubjectBefore &&
             visibleForAgent === false &&
             globalStillVisible === true &&
             visibleForAgentAfterLift === true,
           detail: {
-            globalSeesBashBefore,
+            restrictionSubject,
+            globalSeesSubjectBefore,
             visibleForAgent,
             globalStillVisible,
             visibleForAgentAfterLift,
@@ -822,11 +849,11 @@ export function apply(ctx) {
       if (subagents !== undefined) {
         const scopeFacts = {
           parentGuardDenied: false,
-          parentBashHidden: false,
+          parentSubjectHidden: false,
           parentToolVisible: false,
           childObserved: false,
           childGuardToolRan: false,
-          childBashVisible: false,
+          childSubjectVisible: false,
           parentToolHiddenFromChild: false,
           childToolVisible: false,
           childToolHiddenFromParent: false,
@@ -847,12 +874,12 @@ export function apply(ctx) {
               return okValue(guardTool);
             })));
             cleanup.push(agentCtx.tools.guard((exec) => (exec.name === guardTool ? denyReason : undefined)));
-            cleanup.push(agentCtx.tools.restrict({ deny: ['bash'] }));
+            if (restrictionSubject !== undefined) cleanup.push(agentCtx.tools.restrict({ deny: [restrictionSubject] }));
             cleanup.push(agentCtx.tools.register(probeTool(parentTool, () => okValue(parentTool))));
 
             const denied = await dispatchTool(agentCtx, guardTool, {}, { agent, signal, callId: 'probe-parent-guard' });
             scopeFacts.parentGuardDenied = denied.isError === true && denied.text.includes(denyReason) && bodyCalls === 0;
-            scopeFacts.parentBashHidden = ctx.tools.get('bash', agent) === undefined;
+            scopeFacts.parentSubjectHidden = restrictionSubject !== undefined && ctx.tools.get(restrictionSubject, agent) === undefined;
             scopeFacts.parentToolVisible = ctx.tools.get(parentTool, agent) !== undefined;
 
             // DSH awaits this event before releasing the new agent's queued work.
@@ -860,7 +887,7 @@ export function apply(ctx) {
               if (child.id !== childId) return;
               const allowed = await dispatchTool(child.ctx, guardTool, {}, { agent: child, signal, callId: 'probe-child-guard' });
               scopeFacts.childGuardToolRan = allowed.isError === false && bodyCalls === 1;
-              scopeFacts.childBashVisible = ctx.tools.get('bash', child) !== undefined;
+              scopeFacts.childSubjectVisible = restrictionSubject !== undefined && ctx.tools.get(restrictionSubject, child) !== undefined;
               scopeFacts.parentToolHiddenFromChild = ctx.tools.get(parentTool, child) === undefined;
 
               const disposeChildTool = child.ctx.tools.register(probeTool(childTool, () => okValue(childTool)));
@@ -918,12 +945,15 @@ export function apply(ctx) {
             }
           } finally {
             for (const dispose of cleanup.reverse()) dispose();
-            scopeFacts.parentToolsRestored = ctx.tools.get('bash', agent) !== undefined && ctx.tools.get(parentTool, agent) === undefined;
+            scopeFacts.parentToolsRestored =
+              restrictionSubject !== undefined &&
+              ctx.tools.get(restrictionSubject, agent) !== undefined &&
+              ctx.tools.get(parentTool, agent) === undefined;
           }
         });
         await step('subagent-fork-tool-scopes', async () => ({
           ok: Object.values(scopeFacts).every((observed) => observed === true),
-          detail: scopeFacts,
+          detail: { restrictionSubject, ...scopeFacts },
         }));
       }
     }
