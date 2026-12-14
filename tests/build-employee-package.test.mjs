@@ -585,13 +585,14 @@ test('a bad value is refused by name, before anything is built', () => {
   const refused = [
     ['plugin.iam.authMode', 'sso-5b2e', /plugin\.iam\.authMode must be public or confidential/],
     // The issuer comes from the Discovery document.
+
     ['plugin.iam.issuer', 'https://issuer-7f3a.corp.example', /plugin\.iam\.issuer must not be set together with plugin\.iam\.discoveryUrl/],
     ['plugin.iam.authorizationEndpoint', 'ftp://idp-7f3a.corp.example/authorize', /plugin\.iam\.authorizationEndpoint must be an https URL/],
     ['plugin.iam.tokenEndpoint', 'https://idp-7f3a.corp.example/token?x=1', /plugin\.iam\.tokenEndpoint must be an https URL/],
     ['plugin.iam.jwksUri', 'not-a-url', /plugin\.iam\.jwksUri must be an https URL/],
     ['plugin.iam.userInfoEndpoint', 'not-a-url', /plugin\.iam\.userInfoEndpoint must be an https URL/],
     ['plugin.iam.endSessionEndpoint', 'not-a-url', /plugin\.iam\.endSessionEndpoint must be an https URL/],
-    ['plugin.iam.profileFields', 'dept=department', /plugin\.iam\.profileFields key dept must be workNo, name or email/],
+    ['plugin.iam.profileFields', 'dept=department', /plugin\.iam\.profileFields key dept must be one of workNo, name, email, oaAccount, department, departmentPath/],
     ['plugin.iam.redirectPath', 'iam/callback', /plugin\.iam\.redirectPath must start with \//],
     ['plugin.iam.postLogoutRedirectUri', 'not-a-url', /postLogoutRedirectUri/],
     ['plugin.iam.gatewayConsoleUrl', 'not-a-url', /plugin\.iam\.gatewayConsoleUrl must be an https URL/],
@@ -611,6 +612,7 @@ test('a bad value is refused by name, before anything is built', () => {
     ['plugin.iam.clientSecretRef', 'Bad_Ref-4d7a', /clientSecretRef/],
     // A value of the document is one line: a line break in it is refused before anyone reads the secret.
     ['plugin.iam.secrets.clientSecret', 'line-one-9e2f\nline-two-7b4c', /plugin\.iam\.secrets\.clientSecret must be a single line/],
+ (test(release): 同步员工包测试的 PROFILE_FIELDS 报错文案（#877）)
   ];
   // Gitee values are refused by the plugin's own validator, under the key's name, on the
   // maker path that reads them.
