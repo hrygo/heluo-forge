@@ -231,6 +231,10 @@ export const CODE_LITERAL_EXCEPTIONS = Object.freeze({
     versions: ['0.3.2', '0.3.3'],
     reason: 'Teamflow 宿主历史版本说明，不是 DSH 基线。',
   },
+  'pnpm-workspace.yaml': {
+    versions: ['0.3.0-rc.2'],
+    reason: 'pnpm 11 的 minimumReleaseAgeExclude 必须写字面版本，用于放行同批 0.3.0 子包在最小发布龄内解析；随基线更新。',
+  },
 });
 /** 发行默认宿主字面量的放行说明：等于基线才放行，漂移即 code-forbidden。 */
 const RELEASE_DEFAULT_REASON = '交付包默认宿主版本：由 checkReleaseDefaults 断言必须等于基线';

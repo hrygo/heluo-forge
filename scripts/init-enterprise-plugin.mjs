@@ -83,7 +83,7 @@ export const DESKTOP_PROFILE = 'heluo-desktop';
  * `.dsh-version` 的确认基线一致（`scripts/dsh-version.mjs check` 会断言，升级基线须同步）。
  * 本脚本用它核验交付声明的锁定宿主，不负责安装宿主。
  */
-export const DEFAULT_HOST_VERSION = '0.3.0-rc.1';
+export const DEFAULT_HOST_VERSION = '0.3.0-rc.2';
 
 /** 私版交付 sidecar 的 schema；与 `scripts/lib/private-bundle.mjs` 同源。 */
 export const RELEASE_SCHEMA = 'heluo-private-release/1';

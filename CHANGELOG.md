@@ -20,6 +20,7 @@
 
 ### Changed
 
+- DSH 基线升至 `0.3.0-rc.2`：同源守卫改用 `connection.admit`（来源策略与凭据一并校验），安装演练与锁定宿主用例在 rc.2 上复验（#963）。
 - Draft Release 正文改为严格取自 tag 中对应 `CHANGELOG.md` 版本正文，构建溯源移入独立清单资产；发布链路保持 Draft-only，并在终检复核正文摘要、草稿状态与 `published_at:null`。
 - `forge-plugin-experts` 完成 V1.1.0 Phase 1 架构收敛：退役 Track B `@` 语法，引入 `LOCKED_REVOKED` 锁定态与策略绑定校验（#880）。
 - `forge-plugin-devops-workbench` 重构 RMP SSO singleflight 取消解耦与缓存代次管理，避免并发请求互相取消导致登录态失效（#872）。

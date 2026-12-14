@@ -6,7 +6,7 @@
   "description": "Universal enterprise identity, AI gateway, model catalog, and encrypted keychain base bundle for DeepSeek Harness",
   "icon": "./icon.svg",
   "engines": {
-    "dsh": ">=0.3.0-rc.1"
+    "dsh": ">=0.3.0-rc.2"
   },
   "scripts": {
     "test": "node --test"
