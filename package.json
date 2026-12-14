@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "packageManager": "pnpm@11.28.5",
   "engines": {
-    "node": ">=24.0.0 <25",
+    "node": ">=24.22.3 <25",
     "pnpm": ">=11.0.0 <12"
   },
   "scripts": {

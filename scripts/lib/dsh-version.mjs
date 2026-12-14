@@ -215,8 +215,23 @@ export const TEST_FIXTURE_EXCEPTIONS = {
  * 代码里有意写死的版本字面量（交付包内置的默认值等），登记版本与原因后放行；
  * 与夹具例外一样单独列出，不静默放行，升级基线时必须同步。
  */
-/** 单文件里有意保留的版本字面量例外；目前为空，发行默认宿主改由 RELEASE_DEFAULT_HOSTS 覆盖。 */
-export const CODE_LITERAL_EXCEPTIONS = Object.freeze({});
+/** 单文件里有意保留的版本字面量例外；发行默认宿主改由 RELEASE_DEFAULT_HOSTS 覆盖。
+ * 0.3 基线与 Teamflow 插件版本同处 0.3 发布线，列表中的版本是插件/伴随安装版本，不是 DSH 基线。
+ */
+export const CODE_LITERAL_EXCEPTIONS = Object.freeze({
+  'packages/forge-engineering-bundle/client.js': {
+    versions: ['0.3.5'],
+    reason: 'Teamflow 插件版本常量与其示例文本，不是 DSH 版本。',
+  },
+  'packages/forge-engineering-bundle/package.json': {
+    versions: ['0.3.5'],
+    reason: 'Teamflow 伴随安装清单的插件版本，不是 DSH 基线。',
+  },
+  'scripts/probe/check-teamflow-journal-roots.mjs': {
+    versions: ['0.3.2', '0.3.3'],
+    reason: 'Teamflow 宿主历史版本说明，不是 DSH 基线。',
+  },
+});
 /** 发行默认宿主字面量的放行说明：等于基线才放行，漂移即 code-forbidden。 */
 const RELEASE_DEFAULT_REASON = '交付包默认宿主版本：由 checkReleaseDefaults 断言必须等于基线';
 
@@ -433,7 +448,8 @@ export function listCodeOccurrences(root = process.cwd(), baseline = readDshVers
         const releaseDefault =
           match[0] === baseline && RELEASE_DEFAULT_HOSTS.some((spot) => spot.file === rel);
         const exceptionReason = literalAllowed ? literalNote.reason : releaseDefault ? RELEASE_DEFAULT_REASON : null;
-        if (lockfileLine) {
+        if (exceptionReason !== null) kind = 'code-exception';
+        else if (lockfileLine) {
           if (match[0] !== baseline && !lockfileDshKey) continue;
           kind = match[0] === baseline ? 'code-allowed' : 'code-forbidden';
         }
@@ -441,8 +457,7 @@ export function listCodeOccurrences(root = process.cwd(), baseline = readDshVers
           const position = lineOffset + match.index;
           kind = manifestRanges.some(range => range.start <= position && position + match[0].length <= range.end)
             ? 'code-allowed' : 'code-forbidden';
-        } else if (exceptionReason !== null) kind = 'code-exception';
-        else if (allowed) kind = fixtureNote ? 'fixture-exception' : 'code-allowed';
+        } else if (allowed) kind = fixtureNote ? 'fixture-exception' : 'code-allowed';
         else kind = 'code-forbidden';
         found.push({
           file: rel,
@@ -461,13 +476,10 @@ export function listCodeOccurrences(root = process.cwd(), baseline = readDshVers
 
 /**
  * 有意与基线不同的下限（必须写明原因）：`apply --engines` 不会覆盖这些包。
- * 市场包按基础版本表达下限——预发布 `-rc.N` 在比较上小于基础版本，若写 `>=x.y.z-rc.N`
- * 会让运行在基础版本上的宿主被判为不兼容。
+ * 目前没有登记项：`forge-market` 的下限改为“不高于锁定基线的同线版本”，
+ * 由 apply 一并提升，不再作为例外跳过。
  */
-export const ENGINE_FLOOR_EXCEPTIONS = {
-  'packages/forge-plugin-market/package.json':
-    '按基础版本表达下限（-rc.N 小于基础版本），避免基础版本宿主被自判不兼容；见市场设计。',
-};
+export const ENGINE_FLOOR_EXCEPTIONS = Object.freeze({});
 
 /** 清单里的 `engines.dsh` 下限（包与服务）；改版时可选择一并提升（例外除外）。 */
 export function listEngineFloors(root = process.cwd()) {

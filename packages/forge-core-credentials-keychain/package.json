@@ -6,7 +6,7 @@
   "description": "Encrypted SQLite enterprise credentials provider for Heluo Forge",
   "icon": "./icon.svg",
   "engines": {
-    "dsh": ">=0.2.2-rc.5"
+    "dsh": ">=0.3.0-rc.1"
   },
   "scripts": {
     "test": "node --test"

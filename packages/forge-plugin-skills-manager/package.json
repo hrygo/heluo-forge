@@ -6,7 +6,7 @@
   "description": "Manage local Agent Skills, enterprise and Git skill repositories, and confirmed skill actions in chat",
   "icon": "./assets/icon.svg",
   "engines": {
-    "dsh": ">=0.2.2-rc.5"
+    "dsh": ">=0.3.0-rc.1"
   },
   "main": "./lib/index.js",
   "exports": {
@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-skill": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-skill": "0.3.0-rc.1",
     "@types/node": "22.20.4",
     "@types/react": "18.3.31",
     "@types/yauzl": "3.4.0",
