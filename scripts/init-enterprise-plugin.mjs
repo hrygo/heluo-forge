@@ -171,7 +171,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress', 'toolchain-exec']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile heluo-desktop --dsh <path>',
@@ -3755,10 +3755,10 @@ function toolchainEntryOf(profile, packageName, tool) {
 }
 
 /** 探测原生入口能启动：固定 `--version`、短超时、不经 shell；失败只记录，不抛。 */
-async function probeToolchainEntry(exec, entry, env) {
+async function probeToolchainEntry(exec, entry, env, signal) {
   if (entry === null) return { ok: false, code: 'NOT_INSTALLED', output: '' };
   try {
-    const result = await exec(entry, ['--version'], { timeout: CLI_PROBE_TIMEOUT_MS, shell: false, env });
+    const result = await exec(entry, ['--version'], { timeout: CLI_PROBE_TIMEOUT_MS, shell: false, env, ...(signal === undefined ? {} : { signal }) });
     const output = String(result?.stdout ?? '').trim().split(/\r?\n/u)[0].slice(0, 160);
     return { ok: result?.code === 0, code: typeof result?.code === 'number' ? result.code : 1, output };
   } catch (error) {
@@ -3877,10 +3877,10 @@ function npmInvocation(env, args) {
 }
 
 /** 查 npm 上最新版本；失败（离线、未配置源、无 npm）返回 null，不影响复用现有入口。 */
-async function npmLatestVersion(exec, packageName, env) {
+async function npmLatestVersion(exec, packageName, env, signal) {
   const invocation = npmInvocation(env, ['view', packageName, 'version', '--json']);
   try {
-    const result = await exec(invocation.bin, invocation.args, { timeout: NPM_VIEW_TIMEOUT_MS, shell: false, env });
+    const result = await exec(invocation.bin, invocation.args, { timeout: NPM_VIEW_TIMEOUT_MS, shell: false, env, ...(signal === undefined ? {} : { signal }) });
     if (result?.code !== 0) return null;
     const parsed = JSON.parse(String(result.stdout ?? '').trim() || 'null');
     return typeof parsed === 'string' ? parsed : null;
@@ -3890,10 +3890,10 @@ async function npmLatestVersion(exec, packageName, env) {
 }
 
 /** 只更新可识别的 npm 全局安装；失败保留原入口，不制造第二份。 */
-async function updateNpmGlobal(exec, packageName, env) {
+async function updateNpmGlobal(exec, packageName, env, signal) {
   const invocation = npmInvocation(env, ['install', '-g', `${packageName}@latest`]);
   try {
-    const result = await exec(invocation.bin, invocation.args, { timeout: 180_000, shell: false, env });
+    const result = await exec(invocation.bin, invocation.args, { timeout: 180_000, shell: false, env, ...(signal === undefined ? {} : { signal }) });
     return result?.code === 0;
   } catch {
     return false;
@@ -3907,7 +3907,7 @@ async function updateNpmGlobal(exec, packageName, env) {
  * 已有入口优先复用；只有识别为 npm 全局安装且版本落后时才原地更新。
  * 上一版安装器装进 profile、如今 PATH 已能提供的副本会被移除，避免两份并存。
  */
-async function installCliToolchain({ exec, launch, env, profile, lines, warnings, signal }) {
+async function installCliToolchain({ exec, toolExec = exec, launch, env, profile, lines, warnings, signal }) {
   const recordPath = toolchainRecordPath(profile);
   const previous = readJsonFileIfPresent(recordPath);
   const previousPackages = previous !== null && typeof previous.packages === 'object' && previous.packages !== null
@@ -3928,12 +3928,12 @@ async function installCliToolchain({ exec, launch, env, profile, lines, warnings
   const missing = resolved.filter((item) => item.found === null).map((item) => item.entry);
   const present = resolved.filter((item) => item.found !== null);
 
-  const initialProbes = await Promise.all(present.map((item) => probeToolchainEntry(exec, item.found.entry, env)));
+  const initialProbes = await Promise.all(present.map((item) => probeToolchainEntry(toolExec, item.found.entry, env, signal)));
   if (signal?.aborted) throw Object.assign(new Error('toolchain reconcile aborted'), { code: 'ABORT_ERR' });
   const latestVersions = await Promise.all(present.map((item, index) => {
     const source = item.explicit !== null ? 'env' : 'path';
     if (initialProbes[index].ok === true && source === 'path' && npmGlobalOf(item.found.entry, item.entry.packageName)) {
-      return npmLatestVersion(exec, item.entry.packageName, env);
+      return npmLatestVersion(toolExec, item.entry.packageName, env, signal);
     }
     return Promise.resolve(null);
   }));
@@ -3947,10 +3947,10 @@ async function installCliToolchain({ exec, launch, env, profile, lines, warnings
     const latest = latestVersions[index];
     if (latest !== null && newerThan(latest, version)) {
       lines.push(`工具链：更新 PATH 中的 ${packageName}（${version ?? '未知'} → ${latest}）`);
-      if (await updateNpmGlobal(exec, packageName, env)) {
+      if (await updateNpmGlobal(toolExec, packageName, env, signal)) {
         const refreshed = findPathEntry(tool, env);
         if (refreshed !== null) {
-          probe = await probeToolchainEntry(exec, refreshed.entry, env);
+          probe = await probeToolchainEntry(toolExec, refreshed.entry, env, signal);
           version = versionFromOutput(probe.output) ?? latest;
           found.entry = refreshed.entry;
           updated = true;
@@ -3989,7 +3989,7 @@ async function installCliToolchain({ exec, launch, env, profile, lines, warnings
     const missingProbes = await Promise.all(installedEntries.map(({ found }) => (
       found === null
         ? Promise.resolve({ ok: false, code: 'NOT_INSTALLED', output: '' })
-        : probeToolchainEntry(exec, found.entry, env)
+        : probeToolchainEntry(toolExec, found.entry, env, signal)
     )));
     if (signal?.aborted) throw Object.assign(new Error('toolchain reconcile aborted'), { code: 'ABORT_ERR' });
     for (let index = 0; index < installedEntries.length; index += 1) {
@@ -4047,13 +4047,15 @@ async function installCliToolchain({ exec, launch, env, profile, lines, warnings
   };
 }
 
-/** 桌面首启延后至工作台加载后的 CLI 工具链对账入口：仅在已选装研发套件时执行。 */
-export async function reconcileCliToolchain({ profile = DESKTOP_PROFILE, dsh, env = process.env, home = homedir(), exec = null, signal } = {}) {
+/** 桌面首启延后至工作台加载后的 CLI 工具链对账入口：仅在已安装研发套件时执行（与同步安装路径的保留策略一致）。 */
+export async function reconcileCliToolchain({ profile = DESKTOP_PROFILE, dsh, env = process.env, home = homedir(), exec = null, toolExec = null, signal } = {}) {
   const loaded = inspectProfile({ profile, env, home });
   const dependencies = loaded.manifest?.dependencies ?? {};
-  const bundles = Array.isArray(loaded.manifest?.dsh?.profile?.bundles) ? loaded.manifest.dsh.profile.bundles : [];
-  if (!Object.hasOwn(dependencies, ENGINEERING_PACKAGE) || !bundles.includes(ENGINEERING_PACKAGE)) {
+  if (!Object.hasOwn(dependencies, ENGINEERING_PACKAGE)) {
     return { code: 0, lines: [], warnings: [], result: { ok: true, profile: loaded.name, toolchain: { status: 'skipped' } } };
+  }
+  if (toolExec !== null && typeof toolExec !== 'function') {
+    throw new InitError('BAD_ARGUMENT', 'init: toolExec 须为 (bin, args, options) => Promise 的函数');
   }
   const launch = typeof dsh === 'string' && dsh !== '' ? resolveCommandLaunch(resolve(dsh), process.platform) : null;
   if (launch === null) {
@@ -4067,11 +4069,12 @@ export async function reconcileCliToolchain({ profile = DESKTOP_PROFILE, dsh, en
     runner = (file, args, options) => run(file, args, { ...options, env: { ...env, ...options?.env, DSH_HOME: root } });
   }
   const cli = resolveExec(runner);
+  const toolchainExec = toolExec === null ? cli : resolveExec(toolExec);
   const lines = [];
   const warnings = [];
   const releaseLock = acquireFoundationLock(loaded);
   try {
-    const toolchain = await installCliToolchain({ exec: cli, launch, env, profile: loaded, lines, warnings, signal });
+    const toolchain = await installCliToolchain({ exec: cli, toolExec: toolchainExec, launch, env, profile: loaded, lines, warnings, signal });
     return { code: 0, lines, warnings, result: { ok: true, profile: loaded.name, toolchain } };
   } finally {
     releaseLock();
@@ -4548,7 +4551,7 @@ async function settleNetworkZone(plan, { profileDir, dryRun, lines, warnings }) 
  */
 export async function runInit(input = {}) {
   const { argv = [], env = process.env, home = homedir(), fetchImpl = fetch, cli: cliSettings } = input;
-  let { exec = null, scriptExec } = input;
+  let { exec = null, scriptExec, toolExec } = input;
   const lines = [];
   const warnings = [];
   const requestedJson = argv.includes('--json');
@@ -4602,6 +4605,9 @@ export async function runInit(input = {}) {
         'init: scriptExec 须为 (args, options) => Promise 的函数',
         '命令行直接运行时不需要它；桌面壳传入运行插件 CLI 的执行器。',
       );
+    }
+    if (toolExec !== undefined && typeof toolExec !== 'function') {
+      throw new InitError('BAD_ARGUMENT', 'init: toolExec 须为 (bin, args, options) => Promise 的函数');
     }
     if (desktopArchiveDigest !== undefined && (typeof desktopArchiveDigest !== 'string' || !SHA256.test(desktopArchiveDigest))) {
       throw new InitError('BAD_ARGUMENT', 'init: desktopArchiveDigest 须为员工交付清单的 SHA-256 摘要');
@@ -5132,7 +5138,7 @@ export async function runInit(input = {}) {
         if (deferToolchain && foundation !== null) {
           toolchain = { status: 'deferred' };
         } else {
-          toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
+          toolchain = await installCliToolchain({ exec, ...(toolExec === undefined ? {} : { toolExec: resolveExec(toolExec) }), launch, env, profile, lines, warnings });
           mark('toolchain');
         }
       }
@@ -5342,7 +5348,7 @@ export async function runInit(input = {}) {
         if (deferToolchain) {
           toolchain = { status: 'deferred' };
         } else {
-          toolchain = await installCliToolchain({ exec, launch, env, profile, lines, warnings });
+          toolchain = await installCliToolchain({ exec, ...(toolExec === undefined ? {} : { toolExec: resolveExec(toolExec) }), launch, env, profile, lines, warnings });
           mark('toolchain');
         }
       }

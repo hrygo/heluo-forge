@@ -23,7 +23,7 @@ import { isManagedDebSecretSource, installerMatchesBundled, readEmbeddedDshVersi
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
-import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
+import { embeddedExec, embeddedScriptExec, embeddedToolchainExec, runCommand } from './process.mjs';
 import { createOrphanReclaimer } from './orphan-reclaim.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
@@ -304,6 +304,10 @@ async function main() {
     // provisioning commands — runs through the script executor instead: dsh would read that script's
     // path as a profile name, so nothing of dsh is put in front of it.
     exec,
+    toolExec: (...args) => {
+      const env = requireResolvedEnv();
+      return embeddedToolchainExec({ env })(...args);
+    },
     scriptExec: (...args) => {
       const env = requireResolvedEnv();
       return embeddedScriptExec({ command: RUNTIME_NODE, profileDir: profileDirectory(env), env, electronAsNode: false })(...args);

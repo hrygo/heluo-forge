@@ -78,12 +78,30 @@ export function createFirstRunController({ electron, options, context, log, now,
     }).catch(() => {});
   }
 
+  function hasPendingToolchainReconcile() {
+    return context.firstRun.deferredToolchainReconcile || readFirstRunMarker(markerPath)?.toolchainReconcilePending === true;
+  }
+
+  function clearPendingToolchainMarker() {
+    try {
+      const marker = readFirstRunMarker(markerPath);
+      if (marker?.toolchainReconcilePending !== true) return;
+      writeFirstRunMarker(markerPath, { ...marker, toolchainReconcilePending: false });
+    } catch {
+      // A subsequent launch will find the toolchain state already converged.
+    }
+  }
+
   function repairCli({ notify = false, freshEnv = notify } = {}) {
     if (context.lifecycle.quitting || context.firstRun.firstRunInstall !== null) return;
     if (context.cli.cliRepair !== null) return context.cli.cliRepair;
+    context.firstRun.deferredCliRepair = false;
     const candidate = identifyEmployeePackage({ candidates: assetsCandidates });
     if (candidate === null || !employeePackageHasCli(candidate.directory)) {
       if (notify) reportCliOutcome({ code: 'ASSETS_INVALID' }, { notify });
+      if (context.ui.workspaceLoaded && hasPendingToolchainReconcile()) {
+        void reconcileDeferredToolchain();
+      }
       return;
     }
     const repair = Promise.resolve().then(async () => {
@@ -105,7 +123,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     }).finally(() => {
       context.cli.cliRepair = null;
       bridge.refreshTray();
-      if (context.ui.workspaceLoaded && context.firstRun.deferredToolchainReconcile) {
+      if (context.ui.workspaceLoaded && hasPendingToolchainReconcile()) {
         void reconcileDeferredToolchain();
       }
     });
@@ -119,7 +137,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     if (!context.firstRun.deferredCliRepair) return null;
     context.firstRun.deferredCliRepair = false;
     const repair = repairCli();
-    if (repair === undefined && context.ui.workspaceLoaded && context.firstRun.deferredToolchainReconcile) {
+    if (repair === undefined && context.ui.workspaceLoaded && hasPendingToolchainReconcile()) {
       void reconcileDeferredToolchain();
     }
     return repair ?? null;
@@ -127,13 +145,12 @@ export function createFirstRunController({ electron, options, context, log, now,
 
   /** Reconcile the engineering CLI toolchain in the background after workspace loads and CLI repair completes. */
   function reconcileDeferredToolchain() {
-    if (!context.firstRun.deferredToolchainReconcile || context.lifecycle.quitting
+    if (!hasPendingToolchainReconcile() || context.lifecycle.quitting
       || context.firstRun.firstRunInstall !== null || context.update.updateOperation
       || context.firstRun.toolchainReconcile !== null
       || context.firstRun.deferredCliRepair || context.cli.cliRepair !== null) {
       return null;
     }
-    context.firstRun.deferredToolchainReconcile = false;
     const controller = new AbortController();
     context.firstRun.toolchainReconcileAbort = controller;
     const task = Promise.resolve().then(async () => {
@@ -147,11 +164,18 @@ export function createFirstRunController({ electron, options, context, log, now,
         installer,
         env,
         exec: (bin, args, opts) => exec(bin, args, { ...opts, signal: controller.signal }),
+        ...(typeof options.toolExec === 'function' ? {
+          toolExec: (bin, args, opts) => options.toolExec(bin, args, { ...opts, signal: controller.signal }),
+        } : {}),
         profile,
         dsh: embeddedCommand,
         signal: controller.signal,
       });
       if (controller.signal.aborted || context.lifecycle.quitting) return;
+      if (outcome?.result?.ok === true || outcome?.skipped === true) {
+        context.firstRun.deferredToolchainReconcile = false;
+        clearPendingToolchainMarker();
+      }
       log.info('toolchain.reconciled', {
         status: outcome?.result?.toolchain?.status ?? (outcome?.skipped ? 'skipped' : 'unknown'),
       });
@@ -272,7 +296,9 @@ export function createFirstRunController({ electron, options, context, log, now,
     const canReuseInitVerification = typeof options.runtimePatch === 'string' && options.runtimePatch !== ''
       && options.installerMatchesBundled?.(assets.installerPath) === true;
     const finishing = initializeProfile({
-      assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
+      assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec,
+      ...(typeof options.toolExec === 'function' ? { toolExec: options.toolExec } : {}),
+      profile, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
       loginPath: options.loginPath?.(),
       networkZone: context.firstRun.selectedNetworkZone,
@@ -306,9 +332,11 @@ export function createFirstRunController({ electron, options, context, log, now,
         await bridge.checkedProfile();
       }
       const secretDeliveryDigest = outcome.result.clientSecret === 'provisioned' ? assets.secretDeliveryDigest : null;
+      const toolchainPending = outcome.result?.toolchain?.status === 'deferred';
       if (writeFirstRunMarker(markerPath, {
         manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, secretDeliveryDigest,
         clientSecretScopeDigest: outcome.result.clientSecretScopeDigest,
+        toolchainReconcilePending: toolchainPending,
       }) === null) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }
@@ -324,7 +352,7 @@ export function createFirstRunController({ electron, options, context, log, now,
         if (outcome.result.cli?.status === 'deferred') context.firstRun.deferredCliRepair = true;
         else reportCliOutcome(outcome.result.cli);
       }
-      if (outcome.result?.toolchain?.status === 'deferred') context.firstRun.deferredToolchainReconcile = true;
+      if (toolchainPending) context.firstRun.deferredToolchainReconcile = true;
       context.firstRun.pendingNetworkZone = false;
       context.firstRun.selectedNetworkZone = null;
       return true;
@@ -448,7 +476,11 @@ export function createFirstRunController({ electron, options, context, log, now,
     try {
       await environment.ensureEnv();
       if (context.lifecycle.quitting) return;
-      await bridge.startWorkspace({ advanceStep: false });
+      const launch = await bridge.startWorkspace({ advanceStep: false });
+      if (launch !== null && launch.started !== false && !context.lifecycle.quitting) {
+        const repair = context.firstRun.deferredCliRepair ? reconcileDeferredCli() : repairCli();
+        if (repair !== null && repair !== undefined) await repair;
+      }
     } catch (error) {
       if (!context.lifecycle.quitting) await bridge.report(error);
     } finally {

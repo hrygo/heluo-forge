@@ -9,6 +9,7 @@
 
 import assert from 'node:assert/strict';
 import fs, { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 import test from 'node:test';
@@ -17,6 +18,7 @@ import { pathToFileURL } from 'node:url';
 import { verifyInstalledFoundation } from '../../../scripts/init-enterprise-plugin.mjs';
 import { identifyEmployeePackage, locateEnterpriseAssetsAsync, readFirstRunMarker, verifyProfileForWorkspace, writeFirstRunMarker } from '../src/first-run.mjs';
 import { probeIam } from '../src/iam-probe.mjs';
+import { embeddedExec, embeddedToolchainExec } from '../src/process.mjs';
 import { guidanceFor } from '../src/shell.mjs';
 import { LAUNCH, TARBALL, SECRET, sha256Of, tick, until, temp, employeePackage, webProfile, asInstallerModule, world, assertPermission, toldOf } from './helpers/fake-electron.mjs';
 
@@ -1609,4 +1611,230 @@ test('manual retry or quit cancels pending waiting-iam watch timer cleanly', asy
   assert.equal(cleared.has(timers[0]), true, 'manual retry clears pending iam watch timer');
   await timers[0].fn();
   assert.equal(probeCalls, 0, 'cancelled watch tick must not fire stray probeIam');
+});
+
+test('P1-1: deferred toolchain reconcile routes dsh through embeddedExec and probes/npm through embeddedToolchainExec', async (t) => {
+  const root = temp(t);
+  const home = join(root, 'home');
+  const dshHome = join(home, '.dsh');
+  const profileDir = join(dshHome, 'profiles', 'heluo-desktop');
+  const pkg = employeePackage(join(root, 'pkg'));
+  const binDir = join(root, 'path-bin');
+  mkdirSync(profileDir, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  const dopExe = join(binDir, process.platform === 'win32' ? 'dop.exe' : 'dop');
+  writeFileSync(dopExe, '');
+  const dshCmd = join(root, process.platform === 'win32' ? 'electron.exe' : 'electron');
+  writeFileSync(dshCmd, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+  const { runInit: realRunInit, reconcileCliToolchain: realReconcile } = await import('../../../scripts/init-enterprise-plugin.mjs');
+  const spawnCalls = [];
+  const fakeSpawn = (command, args, opts) => {
+    const child = new EventEmitter();
+    child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+    child.stderr = Object.assign(new EventEmitter(), { setEncoding() {} });
+    child.stdin = { on() {}, end() {} };
+    child.kill = () => {};
+    spawnCalls.push({ command, args, opts });
+    queueMicrotask(() => {
+      if (command === dshCmd && args.includes('--version')) {
+        child.stdout.emit('data', '0.2.2-rc.5\n');
+      } else if (command === dshCmd && args.includes('--dump-config')) {
+        child.stdout.emit('data', JSON.stringify({
+          gateway: { plugins: {} },
+          bundles: { selected: ['@heluo/forge-enterprise-bundle', '@heluo/forge-engineering-bundle'], disabled: [] },
+          plugins: {
+            '@heluo/forge-core-brand': {}, '@heluo/forge-core-gateway': {}, '@heluo/forge-core-iam': {},
+            '@heluo/forge-plugin-devops': {}, '@heluo/forge-plugin-gitee': {},
+          },
+        }));
+      } else if (command === dshCmd && args.includes('add')) {
+        for (const pkgName of args.slice(1).filter((arg) => arg.startsWith('@cli-tools/'))) {
+          const tool = pkgName.split('/')[1];
+          const toolRelBin = `bin/${process.platform === 'win32' ? `${tool}.exe` : tool}`;
+          const pkgRoot = join(profileDir, 'node_modules', '@cli-tools', tool);
+          mkdirSync(join(pkgRoot, 'bin'), { recursive: true });
+          writeFileSync(join(pkgRoot, 'package.json'), JSON.stringify({ name: pkgName, version: '1.0.0', bin: { [tool]: toolRelBin } }));
+          writeFileSync(join(pkgRoot, toolRelBin), '');
+        }
+        child.stdout.emit('data', '');
+      } else if (args.length === 1 && args[0] === '--version') {
+        child.stdout.emit('data', '1.0.0\n');
+      }
+      child.emit('close', 0);
+    });
+    return child;
+  };
+  const baseEnv = { HOME: home, DSH_HOME: dshHome, PATH: binDir };
+  const exec = embeddedExec({ command: dshCmd, entry: '/apps/embedded-cli.mjs', env: baseEnv, spawn: fakeSpawn });
+  const toolExec = embeddedToolchainExec({ env: baseEnv, platform: process.platform, spawn: fakeSpawn });
+
+  // Pre-seed profile manifest so real reconcileCliToolchain treats engineering bundle as installed.
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+    name: 'heluo-desktop',
+    dependencies: {
+      '@heluo/forge-enterprise-bundle': 'file:./enterprise.tgz',
+      '@heluo/forge-engineering-bundle': 'file:./engineering.tgz',
+    },
+    dsh: { profile: { bundles: ['@heluo/forge-enterprise-bundle', '@heluo/forge-engineering-bundle'] } },
+  }));
+
+  const fx = world(t, {
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    markerPath: join(root, 'first-run.json'),
+    profileDir,
+    resolveProfileDir: () => profileDir,
+    resolveEnv: async () => baseEnv,
+    embeddedCommand: dshCmd,
+    exec,
+    toolExec,
+    verifyWorkspace: async () => ({ foundation: false }),
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host', 'defer-toolchain', 'toolchain-exec'],
+      runInit: async () => ({
+        code: 0, lines: [], warnings: [],
+        result: {
+          ok: true, status: 'installed', toolchain: { status: 'deferred' },
+          artifact: { sha256: pkg.sha256, identity: 'confirmed' }, entry: { version: '0.2.0' },
+          verified: { foundation: true, dumpConfig: true, profileAligned: true }, forgeEnterprise: { contractVersion: 1 },
+        },
+      }),
+      reconcileCliToolchain: (input) => realReconcile(input),
+    }),
+  });
+
+  assert.equal((await fx.shell.outcome).started, true);
+  await until(() => toldOf(fx, 'toolchain.reconciled').length === 1, 'real reconcileCliToolchain completes using split executors');
+  assert.match(toldOf(fx, 'toolchain.reconciled')[0], /"status":"installed"/u);
+  assert.ok(spawnCalls.some((c) => c.command === dopExe && c.args[0] === '--version'), 'PATH CLI probed via embeddedToolchainExec');
+  assert.ok(spawnCalls.some((c) => c.command === dshCmd && c.args.includes('@cli-tools/iam')), 'missing CLIs installed via embeddedExec');
+  void realRunInit;
+});
+
+test('P1-2 & P1-3: retryWorkspaceStart recovers deferred CLI+toolchain and aborted reconcile resumes cleanly on next launch', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'pkg'), { cli: true });
+  const markerPath = join(root, 'first-run.json');
+  const profileDir = join(root, 'profile');
+  mkdirSync(profileDir, { recursive: true });
+
+  // Scenario A (P1-2): first startWorkspace fails once with PORT_CONFLICT, retryWorkspaceStart recovers deferred CLI + toolchain.
+  let failOnce = true;
+  const events = [];
+  const fxRetry = world(t, {
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    markerPath,
+    profileDir,
+    cliNode: join(root, 'app', 'resources', 'node'),
+    verifyWorkspace: async () => ({ foundation: false }),
+    makeRuntime: ({ beforeStart, spawn, onEvent }) => ({
+      start: async () => {
+        await beforeStart(new AbortController().signal);
+        if (failOnce) {
+          failOnce = false;
+          throw Object.assign(new Error('port busy'), { code: 'PORT_CONFLICT' });
+        }
+        const handle = spawn({ foundation: false });
+        return { origin: 'http://127.0.0.1:30810', href: 'http://127.0.0.1:30810/', pid: handle.pid };
+      },
+      stop: async () => { onEvent?.({ type: 'exit' }); },
+      snapshot: () => ({ phase: 'ready', origin: 'http://127.0.0.1:30810' }),
+    }),
+    loadInstaller: () => ({
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'defer-cli', 'defer-toolchain'],
+      runInit: async () => ({
+        code: 0, lines: [], warnings: [],
+        result: {
+          ok: true, status: 'installed', cli: { status: 'deferred' }, toolchain: { status: 'deferred' },
+          artifact: { sha256: pkg.sha256, identity: 'confirmed' }, entry: { version: '0.2.0' },
+          verified: { foundation: true, dumpConfig: true, profileAligned: true }, forgeEnterprise: { contractVersion: 1 },
+        },
+      }),
+      repairCli: async () => {
+        events.push('repairCli');
+        return { status: 'registered', command: 'heluo-forge', directory: '/bin' };
+      },
+      reconcileCliToolchain: async () => {
+        events.push('reconcileCliToolchain');
+        return { code: 0, lines: [], warnings: [], result: { ok: true, toolchain: { status: 'installed' } } };
+      },
+    }),
+  });
+
+  const first = await fxRetry.shell.outcome;
+  assert.deepEqual(first, { started: false, code: 'PORT_CONFLICT', retryable: true });
+  assert.deepEqual(events, []);
+  fxRetry.trays[0].menu.find((item) => item.label === '重新启动工作台').click();
+  await until(() => events.includes('reconcileCliToolchain'), 'retryWorkspaceStart drains deferred CLI then toolchain');
+  assert.deepEqual(events, ['repairCli', 'reconcileCliToolchain']);
+  assert.equal(Object.hasOwn(readFirstRunMarker(markerPath), 'toolchainReconcilePending'), false);
+
+  // Scenario B (P1-3): aborting reconcile leaves toolchainReconcilePending in marker; next daily launch compensates once and clears it.
+  const markerB = join(root, 'first-run-b.json');
+  const pkgB = employeePackage(join(root, 'pkg-b'), { cli: true });
+  const reconcileStarted = Promise.withResolvers();
+  let allowSecondFinish = false;
+  let dailyCalls = 0;
+  const installerB = () => ({
+    CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'defer-cli', 'defer-toolchain'],
+    runInit: async () => ({
+      code: 0, lines: [], warnings: [],
+      result: {
+        ok: true, status: 'installed', cli: { status: 'deferred' }, toolchain: { status: 'deferred' },
+        artifact: { sha256: pkgB.sha256, identity: 'confirmed' }, entry: { version: '0.2.0' },
+        verified: { foundation: true, dumpConfig: true, profileAligned: true }, forgeEnterprise: { contractVersion: 1 },
+      },
+    }),
+    repairCli: async () => ({ status: 'registered', command: 'heluo-forge', directory: '/bin' }),
+    reconcileCliToolchain: async ({ signal }) => {
+      dailyCalls += 1;
+      if (!allowSecondFinish) {
+        reconcileStarted.resolve();
+        await new Promise((_res, rej) => {
+          signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { code: 'ABORT_ERR' })), { once: true });
+        });
+      }
+      return { code: 0, lines: [], warnings: [], result: { ok: true, toolchain: { status: 'installed' } } };
+    },
+  });
+
+  const fxAbort = world(t, {
+    assets: pkgB.directory, profile: 'heluo-desktop', markerPath: markerB, profileDir,
+    cliNode: join(root, 'app', 'resources', 'node'), verifyWorkspace: async () => ({ foundation: false }),
+    loadInstaller: installerB,
+  });
+  await fxAbort.shell.outcome;
+  await reconcileStarted.promise;
+  assert.equal(readFirstRunMarker(markerB).toolchainReconcilePending, true);
+  fxAbort.trays[0].menu.find((item) => item.label === '退出').click();
+  await tick();
+  fxAbort.processes[0].exit({ code: 0, signal: 'SIGTERM' });
+  await until(() => fxAbort.log.includes('quit'), 'quit aborts in-flight reconcile cleanly');
+  assert.equal(readFirstRunMarker(markerB).toolchainReconcilePending, true, 'aborted reconcile keeps persistent pending flag');
+
+  allowSecondFinish = true;
+  let secondRunInit = false;
+  const fxResume = world(t, {
+    assets: pkgB.directory, profile: 'heluo-desktop', markerPath: markerB, profileDir,
+    cliNode: join(root, 'app', 'resources', 'node'), verifyWorkspace: async () => ({ foundation: false }),
+    loadInstaller: () => ({
+      ...installerB(),
+      runInit: async () => { secondRunInit = true; return { code: 0, result: { ok: true } }; },
+    }),
+  });
+  assert.equal((await fxResume.shell.outcome).started, true);
+  await until(() => Object.hasOwn(readFirstRunMarker(markerB), 'toolchainReconcilePending') === false, 'daily boot compensates and clears pending flag');
+  assert.equal(secondRunInit, false, 'daily boot does not rerun runInit');
+  assert.equal(dailyCalls, 2);
+
+  const fxSteady = world(t, {
+    assets: pkgB.directory, profile: 'heluo-desktop', markerPath: markerB, profileDir,
+    cliNode: join(root, 'app', 'resources', 'node'), verifyWorkspace: async () => ({ foundation: false }),
+    loadInstaller: installerB,
+  });
+  assert.equal((await fxSteady.shell.outcome).started, true);
+  await tick();
+  assert.equal(dailyCalls, 2, 'third launch sees cleared flag and skips reconcile');
 });

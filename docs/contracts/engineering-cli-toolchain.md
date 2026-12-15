@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-CONTRACT-021 |
 | 文档名称 | 研发套件 CLI 工具链契约 |
-| 版本 | V1.2.0 |
+| 版本 | V1.2.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-15 |
 | 门禁 | 安装器单测与 `pnpm check`；三平台实机待联调 |
 
 > 编制依据：依据[研发套件设计](../design/plugins/forge-engineering.md)、[DOP CLI 规格](dop-cli-spec.md)、[Gitee CLI 规格](gh-cli-spec.md)与员工包安装器现有安装流程编制。三个 CLI 的包内原生程序布局、真实 registry 认证与三平台实机安装待联调核验。
@@ -40,7 +40,7 @@
 
 - 安装/更新 `@heluo/forge-engineering-bundle`（含已有安装的每次重跑）时执行；
 - 仅当目标 profile 不是 Electron 独占的 `desktop`；`web`、`heluo-desktop` 与普通自管 profile 均适用；
-- 桌面首启（`heluo-desktop` 且安装器支持 `defer-toolchain` 能力）从首启安装关键路径延后：安装阶段返回 `toolchain: { status: 'deferred' }`，待工作台首个页面加载完成后再由桌面壳异步调用 `reconcileCliToolchain` 执行对账（未选装 `@heluo/forge-engineering-bundle` 时返回 `status: 'skipped'`，支持在应用退出或更新交接时通过 `AbortSignal` 以 `ABORT_ERR` 中止）；
+- 桌面首启（`heluo-desktop` 且安装器支持 `defer-toolchain` 能力）从首启安装关键路径延后：安装阶段返回 `toolchain: { status: 'deferred' }` 并持久化待对账状态至 `first-run.json`，待工作台首个页面加载完成后再由桌面壳异步调用 `reconcileCliToolchain` 执行对账（未安装 `@heluo/forge-engineering-bundle` 时返回 `status: 'skipped'`，支持在应用退出或更新交接时通过 `AbortSignal` 以 `ABORT_ERR` 中止并在未完成时保留持久化标记供下次启动补偿完成）；
 - `--dry-run`、`--preserve-engineering-state`、`--preserve-native-engineering` 不执行安装，只在结论里给出将执行的命令或“复用”结论。
 
 ### 2.2 决策顺序
@@ -107,7 +107,7 @@ Windows、macOS、Linux 同一决策与命令。原生程序由各包 `postinsta
 ```
 
 - `source`：`path`（复用 PATH）、`env`（显式环境变量）、`profile`（本次装入 profile）；
-- `status`：`installed`（本次有写入/更新/移除）、`unchanged`（全部复用且版本未变）、`degraded`（安装或探测失败）；交互式桌面首启期间另可在返回结论中返回 `deferred`（待工作台加载后后台对账再写入本记录）或 `skipped`（目标 profile 未选装研发套件）；
+- `status`：`installed`（本次有写入/更新/移除）、`unchanged`（全部复用且版本未变）、`degraded`（安装或探测失败）；交互式桌面首启期间另可在返回结论中返回 `deferred`（待工作台加载后后台对账再写入本记录）或 `skipped`（目标 profile 未安装研发套件）；
 - `degraded` 时附 `error: { code, message }`；记录不含令牌、不含 registry 凭据；
 - 该文件可缺失或损坏：下次安装视为无记录并重写。
 

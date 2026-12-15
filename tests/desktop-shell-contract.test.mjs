@@ -302,8 +302,8 @@ test('every installer capability has a matching argument or desktop entry point'
     'preserve-engineering-state': [...base, '--engineering', '/engineering', '--preserve-engineering-state'],
     'reinstall-without-rollback': [...base, '--maintenance', '--reinstall-without-rollback'],
   };
-  // Desktop entry points also cover deferred IAM, CLI registration, deferred toolchain, runtime patch, timings, optional Xiaoyuan, extensions, network zone, and setup progress.
-  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress']);
+  // Desktop entry points also cover deferred IAM, CLI registration, deferred toolchain, runtime patch, timings, optional Xiaoyuan, extensions, network zone, setup progress, and toolchain executor.
+  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress', 'toolchain-exec']);
   assert.equal(installerArgs([...base, '--network-zone', 'office']).networkZone, 'office');
   assert.equal(typeof repairCli, 'function', 'desktop CLI registration provides a repair entry point');
   for (const [capability, argv] of Object.entries(forms)) {

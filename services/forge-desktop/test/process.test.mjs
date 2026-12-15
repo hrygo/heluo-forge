@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { embeddedExec, embeddedScriptExec, MAX_CAPTURE, runCommand } from '../src/process.mjs';
+import { embeddedExec, embeddedScriptExec, embeddedToolchainExec, MAX_CAPTURE, runCommand } from '../src/process.mjs';
 
 /** A stand-in for child_process.spawn: the test decides what each child does. */
 function fakeSpawn(script = () => {}) {
@@ -257,4 +257,45 @@ test('the script executor with electronAsNode disabled uses plain node without i
   assert.equal(calls[0].command, '/apps/primary-runtime/node');
   assert.equal(Object.hasOwn(calls[0].options.env, 'ELECTRON_RUN_AS_NODE'), false);
   assert.equal(calls[0].options.env.HELUO_FORGE_STORE_DIRECTORY, '/store');
+});
+
+test('the toolchain executor allows only CLI version probes and @cli-tools npm operations without shell or electron-as-node', async () => {
+  const { spawn: posixSpawn, calls: posixCalls } = fakeSpawn((child) => prints(child, { out: '"1.2.3"\n', code: 0 }));
+  const posixExec = embeddedToolchainExec({ env: { PATH: '/usr/bin' }, platform: 'linux', spawn: posixSpawn });
+  const abort = new AbortController();
+
+  const ver = await posixExec('/usr/local/bin/dop', ['--version'], { signal: abort.signal, timeout: 10_000 });
+  assert.equal(ver.code, 0);
+  const view = await posixExec('npm', ['view', '@cli-tools/iam', 'version', '--json']);
+  assert.equal(view.code, 0);
+  const upd = await posixExec('npm', ['install', '-g', '@cli-tools/dop@latest']);
+  assert.equal(upd.code, 0);
+  assert.equal(posixCalls.length, 3);
+  for (const call of posixCalls) {
+    assert.equal(call.options.shell, false);
+    assert.equal(Object.hasOwn(call.options.env, 'ELECTRON_RUN_AS_NODE'), false);
+  }
+  assert.equal(abort.signal.aborted, false);
+  assert.equal(posixCalls[0].command, '/usr/local/bin/dop');
+  assert.deepEqual(posixCalls[0].args, ['--version']);
+
+  const { spawn: winSpawn, calls: winCalls } = fakeSpawn((child) => prints(child, { out: '"1.0.0"\n', code: 0 }));
+  const winExec = embeddedToolchainExec({ env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' }, platform: 'win32', spawn: winSpawn });
+  assert.equal((await winExec('C:\\Windows\\System32\\cmd.exe', ['/d', '/s', '/c', 'npm view @cli-tools/gh version --json'])).code, 0);
+  assert.equal(winCalls.length, 1);
+
+  for (const [execFn, bin, args] of [
+    [posixExec, 'npm', ['install', '-g', 'evil-pkg@latest']],
+    [posixExec, 'npm', ['view', '@cli-tools/iam', '--registry=https://evil.example']],
+    [posixExec, 'bash', ['-lc', 'id']],
+    [posixExec, '/usr/bin/dop', ['auth', 'status']],
+    [winExec, 'C:\\Windows\\System32\\cmd.exe', ['/d', '/s', '/c', 'npm view @cli-tools/iam version --json && whoami']],
+    [winExec, 'powershell.exe', ['-Command', 'id']],
+  ]) {
+    const refused = await execFn(bin, args);
+    assert.equal(refused.code, 1, `should refuse ${bin} ${args.join(' ')}`);
+    assert.match(refused.stderr, /permits only CLI version probes/u);
+  }
+  assert.equal(posixCalls.length, 3);
+  assert.equal(winCalls.length, 1);
 });

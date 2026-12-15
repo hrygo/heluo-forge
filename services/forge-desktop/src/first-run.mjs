@@ -829,7 +829,7 @@ export async function discardRestoredDeliverySecret({
 }
 
 /** Write the record of a completed first run and read it back; null if it did not land. */
-export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion = null, secretDeliveryDigest = null, clientSecretScopeDigest = null }) {
+export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion = null, secretDeliveryDigest = null, clientSecretScopeDigest = null, toolchainReconcilePending = false }) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const payload = {
     schema: MARKER_SCHEMA,
@@ -838,6 +838,7 @@ export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion 
     ...(SHA256.test(secretDeliveryDigest ?? '') && SHA256.test(clientSecretScopeDigest ?? '')
       ? { secretDeliveryDigest, clientSecretScopeDigest } : {}),
     ...(typeof dshVersion === 'string' && dshVersion !== '' ? { dshVersion } : {}),
+    ...(toolchainReconcilePending === true ? { toolchainReconcilePending: true } : {}),
   };
   writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
   return readFirstRunMarker(path);
@@ -1131,9 +1132,9 @@ export function installerMatchesBundled(installerPath, bundledPath) {
   }
 }
 
-export async function reconcileProfileToolchain({ installer, env, exec, profile, dsh, signal } = {}) {
+export async function reconcileProfileToolchain({ installer, env, exec, toolExec, profile, dsh, signal } = {}) {
   if (typeof installer?.reconcileCliToolchain !== 'function') return { skipped: true };
-  return installer.reconcileCliToolchain({ profile, dsh, env, exec, signal });
+  return installer.reconcileCliToolchain({ profile, dsh, env, exec, ...(typeof toolExec === 'function' ? { toolExec } : {}), signal });
 }
 
 /**
@@ -1192,7 +1193,7 @@ export async function reconcileProfileToolchain({ installer, env, exec, profile,
  *   when maintaining the desktop profile.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
-export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, runtimePatch = null, onProgress = null, platform = process.platform }) {
+export async function initializeProfile({ assets, installer, env, exec, scriptExec, toolExec = null, profile, dsh, pnpmStore, cliNode, loginPathVerified, loginPath, networkZone = null, runtimePatch = null, onProgress = null, platform = process.platform }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
   }
@@ -1237,6 +1238,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     ...(capabilities.has('defer-cli') ? { deferCli: true } : {}),
     ...(profile === 'heluo-desktop' && capabilities.has('defer-toolchain') ? { deferToolchain: true } : {}),
     ...(passRuntimePatch ? { runtimePatch } : {}),
+    ...(capabilities.has('toolchain-exec') && typeof toolExec === 'function' ? { toolExec } : {}),
     ...(capabilities.has('progress') && typeof onProgress === 'function' ? { onProgress } : {}),
     ...(capabilities.has('timings') ? { timings: true } : {}),
     ...(supportsExtensions ? { extensions: assets.extensions ?? [], retireUnmatchedExtensions: true } : {}),

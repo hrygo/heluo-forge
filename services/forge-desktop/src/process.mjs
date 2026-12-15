@@ -147,3 +147,52 @@ export function embeddedScriptExec({ command, profileDir, env = {}, electronAsNo
     });
   };
 }
+
+const TOOLCHAIN_PACKAGE_SLUG = /^[a-z0-9][a-z0-9-]*$/u;
+const WINDOWS_NPM_CMD_LINE = /^npm (?:view @cli-tools\/[a-z0-9][a-z0-9-]* version --json|install -g @cli-tools\/[a-z0-9][a-z0-9-]*@latest)$/u;
+
+function allowedToolchainCommand(bin, args, platform) {
+  if (typeof bin !== 'string' || bin.trim() === '' || !Array.isArray(args)) return false;
+  if (args.length === 1 && args[0] === '--version') return true;
+  if (platform === 'win32') {
+    return /(?:^|[\\/])cmd(?:\.exe)?$/iu.test(bin)
+      && args.length === 4
+      && args[0] === '/d' && args[1] === '/s' && args[2] === '/c'
+      && typeof args[3] === 'string' && WINDOWS_NPM_CMD_LINE.test(args[3]);
+  }
+  if (bin !== 'npm') return false;
+  if (args.length === 4 && args[0] === 'view' && args[2] === 'version' && args[3] === '--json') {
+    const match = /^@cli-tools\/([a-z0-9][a-z0-9-]*)$/u.exec(args[1] ?? '');
+    return match !== null && TOOLCHAIN_PACKAGE_SLUG.test(match[1]);
+  }
+  if (args.length === 3 && args[0] === 'install' && args[1] === '-g') {
+    const match = /^@cli-tools\/([a-z0-9][a-z0-9-]*)@latest$/u.exec(args[2] ?? '');
+    return match !== null && TOOLCHAIN_PACKAGE_SLUG.test(match[1]);
+  }
+  return false;
+}
+
+/**
+ * Controlled executor for external engineering CLI toolchain probes and
+ * npm global updates: no shell is ever opened (`shell: false`), no Electron
+ * node-mode override is injected, and only CLI `--version` probes or exact
+ * `@cli-tools/*` npm view/install operations are accepted.
+ */
+export function embeddedToolchainExec({ env = {}, platform = process.platform, spawn: spawnImpl = nodeSpawn } = {}) {
+  return (bin, args, options = {}) => {
+    if (!allowedToolchainCommand(bin, args, platform)) {
+      return Promise.resolve({
+        code: 1,
+        stdout: '',
+        stderr: 'the toolchain executor permits only CLI version probes and @cli-tools npm operations',
+      });
+    }
+    return runCommand(bin, args, {
+      timeout: options.timeout,
+      cwd: options.cwd,
+      signal: options.signal,
+      env: { ...env, ...options.env },
+      spawn: spawnImpl,
+    });
+  };
+}
