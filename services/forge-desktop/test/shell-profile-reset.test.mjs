@@ -526,3 +526,219 @@ test('recoverable FOUNDATION_TRANSACTION_LOCKED offers reset-setup and trips cir
   assert.equal(page.fileLoads.at(-1).query.action, 'retry-setup');
   assert.equal(fx.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), false);
 });
+
+test('upgrading from a retired @heluo/forge-enterprise profile without dshVersion archives the old profile automatically', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg = employeePackage(join(root, 'assets'), { version: '2.0.0' });
+  writeFirstRunMarker(markerPath, { manifestDigest: 'old-digest', profile: 'heluo-desktop' });
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+    dependencies: { '@heluo/forge-enterprise': 'file:old.tgz' },
+    dsh: { profile: { bundles: ['@heluo/forge-enterprise'] } },
+  }));
+
+  let profilePresentAtInit = null;
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.2.2-rc.5',
+    installer: async () => {
+      profilePresentAtInit = existsSync(profileDir);
+      mkdirSync(profileDir, { recursive: true });
+      return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    },
+  });
+
+  const outcome = await fx.shell.outcome;
+  assert.equal(outcome.started, true);
+  assert.equal(profilePresentAtInit, false);
+  assert.equal(readdirSync(dirname(profileDir)).filter((name) => name.startsWith('heluo-desktop.bak-')).length, 1);
+  assert.equal(readFirstRunMarker(markerPath)?.dshVersion, '0.2.2-rc.5');
+});
+
+test('PNPM_VERSION_UNVERIFIED on an existing profile offers reset-setup, recovers via reset, and trips circuit breaker after 2 resets', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ dependencies: {} }));
+
+  let mode = 'recover-on-reset';
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        if (!existsSync(profileDir)) {
+          mkdirSync(profileDir, { recursive: true });
+          if (mode === 'recover-on-reset') {
+            return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+          }
+        }
+        return {
+          code: 1,
+          lines: [],
+          warnings: [],
+          result: { ok: false, error: { code: 'PNPM_VERSION_UNVERIFIED', message: 'init: 宿主未使用锁定的 pnpm 11.28.5（退出码 1）' } },
+        };
+      },
+    }),
+  });
+
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const page = fx.views[0].webContents;
+  assert.equal(page.fileLoads.at(-1).query.action, 'reset-setup');
+  assert.equal(page.fileLoads.at(-1).query.installer, 'PNPM_VERSION_UNVERIFIED');
+  assert.equal(fx.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), true);
+
+  // Clicking status-page reset archives the broken profile and recovers into the workspace.
+  const loadsBeforeReset = page.fileLoads.length;
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-reset-retry`, true);
+  await until(() => fx.processes.length === 1 && page.fileLoads.length > loadsBeforeReset,
+    'reset-setup to rebuild profile and launch workspace');
+  assert.equal(readdirSync(dirname(profileDir)).filter((name) => name.startsWith('heluo-desktop.bak-')).length, 1);
+
+  // Persistent PNPM_VERSION_UNVERIFIED still respects the 2-reset circuit breaker.
+  mode = 'always-fail';
+  const root2 = temp(t);
+  const markerPath2 = join(root2, 'userData', 'first-run.json');
+  const profileDir2 = join(root2, '.dsh', 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir2, { recursive: true });
+  const fx2 = world(t, {
+    assets: pkg.directory,
+    markerPath: markerPath2,
+    profile: 'heluo-desktop',
+    profileDir: profileDir2,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        mkdirSync(profileDir2, { recursive: true });
+        return {
+          code: 1,
+          lines: [],
+          warnings: [],
+          result: { ok: false, error: { code: 'PNPM_VERSION_UNVERIFIED', message: 'init: 宿主未使用锁定的 pnpm 11.28.5（退出码 1）' } },
+        };
+      },
+    }),
+  });
+  assert.deepEqual(await fx2.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const page2 = fx2.views[0].webContents;
+  assert.equal(page2.fileLoads.at(-1).query.action, 'reset-setup');
+
+  for (const expectedAction of ['reset-setup', 'retry-setup']) {
+    const loads = page2.fileLoads.length;
+    fx2.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
+    await until(() => page2.fileLoads.length > loads && page2.fileLoads.at(-1).query?.action === expectedAction,
+      `reset attempt to report ${expectedAction}`);
+    assert.equal(page2.fileLoads.at(-1).query.action, expectedAction);
+  }
+  assert.equal(fx2.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), false);
+});
+
+test('PNPM_VERSION_UNVERIFIED without an existing profile directory keeps retry-setup', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => ({
+        code: 1,
+        lines: [],
+        warnings: [],
+        result: { ok: false, error: { code: 'PNPM_VERSION_UNVERIFIED', message: 'init: 宿主未使用锁定的 pnpm 11.28.5' } },
+      }),
+    }),
+  });
+
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.action, 'retry-setup');
+  assert.equal(fx.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), false);
+});
+
+test('PROFILE_INVALID on an existing profile offers reset-setup and recovers after archiving, without a profile keeps retry-setup', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), '{bad json');
+
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        if (!existsSync(profileDir)) {
+          mkdirSync(profileDir, { recursive: true });
+          return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+        }
+        return {
+          code: 1,
+          lines: [],
+          warnings: [],
+          result: { ok: false, error: { code: 'PROFILE_INVALID', message: 'init: profiles/heluo-desktop/package.json 无法解析' } },
+        };
+      },
+    }),
+  });
+
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const page = fx.views[0].webContents;
+  assert.equal(page.fileLoads.at(-1).query.action, 'reset-setup');
+  assert.equal(page.fileLoads.at(-1).query.installer, 'PROFILE_INVALID');
+  assert.equal(fx.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), true);
+
+  const loads = page.fileLoads.length;
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-reset-retry`, true);
+  await until(() => fx.processes.length === 1 && page.fileLoads.length > loads,
+    'PROFILE_INVALID reset to rebuild profile and launch workspace');
+  assert.equal(readdirSync(dirname(profileDir)).filter((name) => name.startsWith('heluo-desktop.bak-')).length, 1);
+  assert.equal(page.fileLoads.at(-1).query.action, undefined);
+
+  const root2 = temp(t);
+  const markerPath2 = join(root2, 'userData', 'first-run.json');
+  const profileDir2 = join(root2, '.dsh', 'profiles', 'heluo-desktop');
+  const fx2 = world(t, {
+    assets: pkg.directory,
+    markerPath: markerPath2,
+    profile: 'heluo-desktop',
+    profileDir: profileDir2,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => ({
+        code: 1,
+        lines: [],
+        warnings: [],
+        result: { ok: false, error: { code: 'PROFILE_INVALID', message: 'init: profiles/heluo-desktop/package.json 无法解析' } },
+      }),
+    }),
+  });
+
+  assert.deepEqual(await fx2.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  assert.equal(fx2.views[0].webContents.fileLoads.at(-1).query.action, 'retry-setup');
+  assert.equal(fx2.trays[0].menu.some((item) => item.label === '重置桌面配置并重试'), false);
+});

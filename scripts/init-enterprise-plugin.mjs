@@ -3094,7 +3094,11 @@ async function verifyFoundationHost(exec, launch, env, foundation) {
 async function verifyFoundationPnpm(exec, launch, env, profile, foundation, lines) {
   const result = await runStep(exec, launch, ['plugin', '--profile', profile.name, '--version'], VERIFY_TIMEOUT_MS, 'PNPM_VERSION_UNVERIFIED', { env });
   if (result.code !== 0 || result.stdout.trim() !== foundation.verifiedPnpm) {
-    throw new InitError('PNPM_VERSION_UNVERIFIED', `init: 宿主未使用锁定的 pnpm ${foundation.verifiedPnpm}`,
+    const detail = reasonTail(result);
+    const actual = result.code !== 0
+      ? `退出码 ${result.code}${detail === '' ? '' : `：${detail}`}`
+      : detail === '' ? '输出为空' : `实际输出：${detail}`;
+    throw new InitError('PNPM_VERSION_UNVERIFIED', `init: 宿主未使用锁定的 pnpm ${foundation.verifiedPnpm}（${actual}）`,
       `桌面端请核对随包载荷；管理员手工维护时请准备 pnpm@${foundation.verifiedPnpm} 并使当前 PATH 和后续 DSH 启动都使用此版本。安装器不补装其他版本。`);
   }
   lines.push(`工具：目标宿主报告锁定 pnpm ${foundation.verifiedPnpm}`);

@@ -12,7 +12,7 @@
 
 import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
-import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
+import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, hasRetiredEnterpriseProfile, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, profileExistsForReset, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
 import { TITLE } from './messages.mjs';
 
 const DEFAULT_IAM_WATCH_BACKOFF_MS = Object.freeze([10_000, 15_000, 20_000, 30_000]);
@@ -334,7 +334,8 @@ export function createFirstRunController({ electron, options, context, log, now,
     const profileDir = environment.resolvedProfileDir();
     const recordedDshVersion = readFirstRunMarker(markerPath)?.dshVersion;
     const canRebuild = typeof profileDir === 'string' && profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '';
-    const needsRebuild = canRebuild && typeof recordedDshVersion === 'string' && recordedDshVersion !== '' && recordedDshVersion !== options.dshVersion;
+    const dshVersionChanged = typeof recordedDshVersion === 'string' && recordedDshVersion !== '' && recordedDshVersion !== options.dshVersion;
+    const needsRebuild = canRebuild && (dshVersionChanged || hasRetiredEnterpriseProfile(profileDir));
     if (!needsRebuild) invalidatePreviousFirstRunMarker(markerPath, assets.manifestDigest);
     if (canRebuild) {
       if (needsRebuild) {
@@ -435,9 +436,16 @@ export function createFirstRunController({ electron, options, context, log, now,
     if (error?.code !== 'FIRST_RUN_FAILED') return 'retry-setup';
     const installerCode = installerVerdict(error?.details)?.code;
     if (installerCode === 'NETWORK_ZONE_UNDETERMINED') return 'select-network-zone';
-    if (installerCode !== 'FOUNDATION_TRANSACTION_LOCKED') return 'retry-setup';
     if (context.firstRun.resetRetryCount >= 2) return 'retry-setup';
-    return inspectFoundationLock(environment.resolvedProfileDir()).recoverable ? 'reset-setup' : 'retry-setup';
+    const profileDir = environment.resolvedProfileDir();
+    if (installerCode === 'FOUNDATION_TRANSACTION_LOCKED') {
+      return inspectFoundationLock(profileDir).recoverable ? 'reset-setup' : 'retry-setup';
+    }
+    if ((installerCode === 'PNPM_VERSION_UNVERIFIED' || installerCode === 'PROFILE_INVALID')
+      && profileExistsForReset(profileDir)) {
+      return 'reset-setup';
+    }
+    return 'retry-setup';
   }
 
   /** Tray-driven reset when the local profile has plugins incompatible with the embedded dsh runtime. */

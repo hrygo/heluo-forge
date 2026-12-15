@@ -42,6 +42,7 @@ const CLI_TARGETS = new Set(['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-ar
 const MARKER_SCHEMA = 'heluo-first-run/2';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
 const ENTRY_PACKAGE = '@heluo/forge-enterprise-bundle';
+const RETIRED_ENTRY_PACKAGE = '@heluo/forge-enterprise';
 const XIAOYUAN_PLATFORMS = new Set(['win32', 'darwin', 'linux']);
 const XIAOYUAN_PACKAGE = '@heluo/forge-plugin-xiaoyuan';
 const LEGACY_PACKAGE_NAMES = new Map([['enterprise', ENTRY_PACKAGE], ['engineering', '@heluo/forge-engineering-bundle']]);
@@ -762,6 +763,34 @@ export function readFirstRunMarker(path) {
     // No marker, or not a file: the first run has not happened.
   }
   return null;
+}
+
+/**
+ * Whether `profileDir` still holds the retired pre-Foundation enterprise base
+ * (`@heluo/forge-enterprise` without `@heluo/forge-enterprise-bundle`) and should
+ * be archived before initializing the current bundle.
+ */
+export function hasRetiredEnterpriseProfile(profileDir) {
+  if (typeof profileDir !== 'string' || profileDir === '') return false;
+  const manifestPath = join(profileDir, 'package.json');
+  try {
+    if (lstatSync(manifestPath, { throwIfNoEntry: false })?.isFile() !== true) return false;
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const deps = manifest?.dependencies;
+    const bundles = manifest?.dsh?.profile?.bundles;
+    const hasRetired = (deps !== null && typeof deps === 'object' && Object.hasOwn(deps, RETIRED_ENTRY_PACKAGE))
+      || (Array.isArray(bundles) && bundles.includes(RETIRED_ENTRY_PACKAGE));
+    const hasCurrent = (deps !== null && typeof deps === 'object' && Object.hasOwn(deps, ENTRY_PACKAGE))
+      || (Array.isArray(bundles) && bundles.includes(ENTRY_PACKAGE));
+    return hasRetired && !hasCurrent;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `profileDir` exists on disk and can be archived for a profile reset. */
+export function profileExistsForReset(profileDir) {
+  return typeof profileDir === 'string' && profileDir !== '' && existsSync(profileDir);
 }
 
 /**
