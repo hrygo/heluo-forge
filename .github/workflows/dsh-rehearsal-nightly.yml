@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  dsh-rehearsal-cold:
-    name: DSH cold install rehearsal (linux-x64, ubuntu-24.04)
+  rehearse-dsh-cold-install:
+    name: rehearse uncached DSH install, host probes, and Web/SDK profiles (linux-x64)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

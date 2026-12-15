@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 jobs:
-  kylin-linux-x64:
-    name: SQLite (linux-x64, openKylin)
+  check-openkylin-x64:
+    name: run openKylin x64 SQLite and installed-credential checks (openKylin)
     if: inputs.architecture == 'x64'
     runs-on: ubuntu-24.04
     container:
@@ -36,8 +36,8 @@ jobs:
       - name: Test openKylin x64 compatibility
         run: node scripts/run-ci-platform.mjs --suite openkylin-x64
 
-  kylin-linux-arm64:
-    name: SQLite (linux-arm64, openKylin)
+  check-openkylin-arm64:
+    name: run openKylin arm64 SQLite and installed-credential checks (openKylin)
     if: inputs.architecture == 'arm64'
     runs-on: ubuntu-24.04-arm
     container:

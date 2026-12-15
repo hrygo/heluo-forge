@@ -943,7 +943,7 @@ class PinnedPublisherRouting(unittest.TestCase):
 
         path = Path(__file__).resolve().parents[1] / ".github/workflows/pr-agent.yml"
         workflow = yaml.compose(path.read_text())
-        review_env = child(child(child(workflow, "jobs"), "review"), "env")
+        review_env = child(child(child(workflow, "jobs"), "run-luoshen-review"), "env")
         names = [key.value for key, _ in review_env.value]
         self.assertEqual(len(names), len(set(names)), names)
 

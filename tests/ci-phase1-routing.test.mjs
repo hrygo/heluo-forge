@@ -113,7 +113,11 @@ test('CLI writes a structured routing summary when GITHUB_STEP_SUMMARY is set', 
   assert.match(summary, /\| 跨平台矩阵 \(`run_platforms`\) \| `false` \|/u);
   assert.match(summary, /\| DSH 宿主探针 \(`run_dsh_host_probe`\) \| `skip` \|/u);
   assert.match(summary, /\| DSH 安装演练 \(`run_dsh_rehearsal`\) \| `skip` \|/u);
-  assert.match(summary, /`verify-shard-1`, `verify-shard-2`/u);
+  assert.match(summary, /`run-unit-tests-shard-1`, `run-static-and-tests-shard-2`/u);
+  assert.match(
+    summary,
+    /`verify-linux-x64-platform-and-bundle`, `verify-linux-arm64-platform-and-cli`, `test-windows-x64-credentials`, `test-windows-x64-iam`, `require-windows-x64-results`/u,
+  );
 
   const fullSummary = formatRoutingSummary({
     test_suite: 'full',
@@ -125,5 +129,5 @@ test('CLI writes a structured routing summary when GITHUB_STEP_SUMMARY is set', 
   });
   assert.match(fullSummary, /\| DSH 宿主探针 \(`run_dsh_host_probe`\) \| `run` \|/u);
   assert.match(fullSummary, /\| DSH 安装演练 \(`run_dsh_rehearsal`\) \| `skip` \|/u);
-  assert.match(fullSummary, /`verify-docs`, `DSH install rehearsal`, `Windows Git checks`/u);
+  assert.match(fullSummary, /`check-docs-and-repo`, `DSH install rehearsal`, `Windows Git checks`/u);
 });

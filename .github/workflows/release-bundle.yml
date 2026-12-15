@@ -74,8 +74,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release-preflight:
-    name: validate draft Release note (ubuntu-x64)
+  validate-release-note:
+    name: extract and validate the tagged CHANGELOG release note (ubuntu-x64)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -124,12 +124,12 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  employee:
-    name: employee package (ubuntu-x64)
+  build-employee-bundle:
+    name: build and upload employee bundle to draft Release (ubuntu-x64)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release-bundle
-    needs: release-preflight
+    needs: validate-release-note
     outputs:
       site_eligibility: ${{ steps.build.outputs.site_eligibility }}
     steps:
@@ -211,7 +211,7 @@ jobs:
             --directory "$RUNNER_TEMP/upload" \
             --repo "$GITHUB_REPOSITORY" \
             --notes "$RUNNER_TEMP/release-note/release-note.md" \
-            --expect-notes-sha256 "${{ needs.release-preflight.outputs.notes_sha256 }}" \
+            --expect-notes-sha256 "${{ needs.validate-release-note.outputs.notes_sha256 }}" \
             --prune-site-package \
             --json > "$RUNNER_TEMP/employee-upload.json"
           node --input-type=module -e '
@@ -251,9 +251,9 @@ jobs:
   # the digest the Release notes list is the digest of the attached asset. No
   # configuration secret is read here: the tarball already carries its
   # configuration, and this job only moves it.
-  plugin:
-    name: standalone plugin assets (ubuntu-x64)
-    needs: employee
+  attach-standalone-plugin-assets:
+    name: extract and upload standalone enterprise plugin assets and guide to draft Release (ubuntu-x64)
+    needs: build-employee-bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release-bundle
@@ -326,9 +326,9 @@ jobs:
   # Desktop installers embed the same employee archive attached by the employee
   # job. Fetch it from the authenticated draft, never from workflow artifacts,
   # and bind the upload to the draft and source asset used at staging time.
-  desktop-mac:
-    name: desktop installer (macos-arm64)
-    needs: employee
+  build-desktop-macos-arm64:
+    name: build and upload macOS arm64 desktop installer to draft Release (macos-15)
+    needs: build-employee-bundle
     runs-on: macos-15
     timeout-minutes: 45
     environment: release-bundle
@@ -467,9 +467,9 @@ jobs:
             --expect-source-asset-id "$SOURCE_ASSET_ID" \
             --expect-source-asset-name heluo-forge-employee-assets.zip
 
-  desktop-windows:
-    name: desktop installer (windows-x64)
-    needs: employee
+  build-desktop-windows-x64:
+    name: build and upload Windows x64 desktop installer to draft Release (windows-2025)
+    needs: build-employee-bundle
     runs-on: windows-2025
     timeout-minutes: 45
     environment: release-bundle
@@ -629,9 +629,9 @@ jobs:
             --expect-source-asset-id "$SOURCE_ASSET_ID" \
             --expect-source-asset-name heluo-forge-employee-assets.zip
 
-  desktop-linux-x64:
-    name: desktop installer (linux-x64, deb)
-    needs: employee
+  build-desktop-linux-x64-deb:
+    name: build and upload Linux x64 desktop .deb to draft Release (ubuntu-24.04)
+    needs: build-employee-bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: release-bundle
@@ -774,9 +774,9 @@ jobs:
             --expect-source-asset-id "$SOURCE_ASSET_ID" \
             --expect-source-asset-name heluo-forge-employee-assets.zip
 
-  desktop-linux-arm64:
-    name: desktop installer (linux-arm64, deb)
-    needs: employee
+  build-desktop-linux-arm64-deb:
+    name: cross-build and upload Linux arm64 desktop .deb to draft Release (ubuntu-24.04)
+    needs: build-employee-bundle
     # electron-builder bundles an x86 fpm binary for .deb packaging; cross-build arm64 on x64.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -926,9 +926,9 @@ jobs:
   # digest of the installer a terminal downloads. No configuration secret is
   # read here: the channel comes from the update configuration inside the
   # employee package, which already carries the enterprise configuration.
-  site:
-    name: download site package (ubuntu-x64)
-    needs: [employee, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]
+  build-download-site:
+    name: build and upload download site package to draft Release (ubuntu-x64)
+    needs: [build-employee-bundle, build-desktop-macos-arm64, build-desktop-windows-x64, build-desktop-linux-x64-deb, build-desktop-linux-arm64-deb]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: release-bundle
@@ -959,7 +959,7 @@ jobs:
         id: site
         env:
           GH_TOKEN: ${{ github.token }}
-          SITE_ELIGIBILITY: ${{ needs.employee.outputs.site_eligibility }}
+          SITE_ELIGIBILITY: ${{ needs.build-employee-bundle.outputs.site_eligibility }}
         run: |
           # The Release the assets were read from is handed to the upload below: a
           # draft deleted and recreated in between must not receive this package.
@@ -999,9 +999,9 @@ jobs:
             --expect-source-asset-name heluo-forge-employee-assets.zip
 
   # A successful release run proves the bound draft contains the complete set.
-  verify-draft:
-    name: verify draft asset set (ubuntu-x64)
-    needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64, site]
+  verify-draft-assets:
+    name: verify assets on the bound draft Release (ubuntu-x64)
+    needs: [build-employee-bundle, attach-standalone-plugin-assets, build-desktop-macos-arm64, build-desktop-windows-x64, build-desktop-linux-x64-deb, build-desktop-linux-arm64-deb, build-download-site]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1010,13 +1010,13 @@ jobs:
       - name: Refuse an incomplete release workflow
         if: >-
           ${{
-            needs.employee.result != 'success' ||
-            needs.plugin.result != 'success' ||
-            needs.desktop-mac.result != 'success' ||
-            needs.desktop-windows.result != 'success' ||
-            needs.desktop-linux-x64.result != 'success' ||
-            needs.desktop-linux-arm64.result != 'success' ||
-            needs.site.result != 'success'
+            needs.build-employee-bundle.result != 'success' ||
+            needs.attach-standalone-plugin-assets.result != 'success' ||
+            needs.build-desktop-macos-arm64.result != 'success' ||
+            needs.build-desktop-windows-x64.result != 'success' ||
+            needs.build-desktop-linux-x64-deb.result != 'success' ||
+            needs.build-desktop-linux-arm64-deb.result != 'success' ||
+            needs.build-download-site.result != 'success'
           }}
         run: |
           echo 'A required release job did not succeed. Review the producer jobs before distributing this draft.' >&2
@@ -1039,7 +1039,7 @@ jobs:
       - name: Verify the assets of the bound draft Release
         env:
           GH_TOKEN: ${{ github.token }}
-          SITE_RESULT: ${{ needs.site.result }}
+          SITE_RESULT: ${{ needs.build-download-site.result }}
         run: |
           node scripts/verify-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \

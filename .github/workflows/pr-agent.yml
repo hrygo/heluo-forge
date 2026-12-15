@@ -59,8 +59,8 @@ permissions:
   pull-requests: write
 
 jobs:
-  review:
-    name: 洛神评审 (ubuntu-x64)
+  run-luoshen-review:
+    name: 洛神 PR 评审与命令处理 (ubuntu-x64)
     # Only canonical pause commands from external authors share the publication queue.
     # Capture independently checks identity and the current comment before writing.
     if: >-
@@ -316,20 +316,20 @@ jobs:
           echo '::error::洛神未能确认审查意见已完整发布。'
           exit 1
 
-  approve:
-    name: 洛神批准判定 (ubuntu-x64)
-    needs: review
+  auto-approve-reviewed-pr:
+    name: 洛神评审通过后自动批准 (ubuntu-x64)
+    needs: run-luoshen-review
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && vars.PR_AGENT_APPROVAL_APP_CLIENT_ID != '' &&
       (github.event_name == 'push' || github.event_name == 'branch_protection_rule' || github.event_name == 'schedule' ||
-       (needs.review.outputs.approval_revision != '' &&
-        ((fromJSON(needs.review.outputs.approval_revision).allowApproval == false &&
-          (needs.review.result == 'success' ||
-           (needs.review.result == 'failure' && needs.review.outputs.publication_failed == 'true'))) ||
-         (needs.review.result == 'success' && needs.review.outputs.publication_failed != 'true' &&
+      (needs.run-luoshen-review.outputs.approval_revision != '' &&
+       ((fromJSON(needs.run-luoshen-review.outputs.approval_revision).allowApproval == false &&
+         (needs.run-luoshen-review.result == 'success' ||
+          (needs.run-luoshen-review.result == 'failure' && needs.run-luoshen-review.outputs.publication_failed == 'true'))) ||
+        (needs.run-luoshen-review.result == 'success' && needs.run-luoshen-review.outputs.publication_failed != 'true' &&
           vars.PR_AGENT_AUTO_APPROVE == 'true' &&
-          (fromJSON(needs.review.outputs.approval_revision).expanded != true || vars.PR_AGENT_EXPANDED_APPROVAL == 'true') &&
-          fromJSON(needs.review.outputs.approval_revision).runAttempt == github.run_attempt))))
+         (fromJSON(needs.run-luoshen-review.outputs.approval_revision).expanded != true || vars.PR_AGENT_EXPANDED_APPROVAL == 'true') &&
+         fromJSON(needs.run-luoshen-review.outputs.approval_revision).runAttempt == github.run_attempt))))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     environment: luoshen-approval
@@ -352,7 +352,7 @@ jobs:
           package-manager-cache: false
 
       - name: Mint the dedicated Luoshen approval token
-        if: ${{ needs.review.outputs.approval_revision == '' || fromJSON(needs.review.outputs.approval_revision).runAttempt == github.run_attempt }}
+        if: ${{ needs.run-luoshen-review.outputs.approval_revision == '' || fromJSON(needs.run-luoshen-review.outputs.approval_revision).runAttempt == github.run_attempt }}
         id: approval_app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -371,7 +371,7 @@ jobs:
           PR_AGENT_APPROVAL_TOKEN: ${{ steps.approval_app.outputs.token }}
           PR_AGENT_APPROVAL_APP_SLUG: ${{ steps.approval_app.outputs.app-slug }}
           PR_AGENT_APPROVAL_EXPECTED_APP_SLUG: ${{ vars.PR_AGENT_APPROVAL_EXPECTED_APP_SLUG }}
-          APPROVAL_REVISION: ${{ needs.review.outputs.approval_revision }}
+          APPROVAL_REVISION: ${{ needs.run-luoshen-review.outputs.approval_revision }}
         run: node scripts/pr-agent-workflow.mjs approve
 
       - name: Report an early approval job failure

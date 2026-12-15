@@ -919,7 +919,7 @@ function workflowProblems(workflow) {
   const stagings = (block) => [...block.matchAll(/stage-primary-runtime\.mjs[^\n]*\n(?:[^\S\n]+[^\n]*\\\n)+[^\S\n]+[^\n]*/gu)].map((match) => ({ command: match[0], at: match.index }));
   const problems = [];
   // One entry per desktop job of the workflow; a job that is not listed here is not checked.
-  for (const [name, target] of [['desktop-mac', 'mac-arm64'], ['desktop-windows', 'win-x64'], ['desktop-linux-x64', 'linux-x64'], ['desktop-linux-arm64', 'linux-arm64']]) {
+  for (const [name, target] of [['build-desktop-macos-arm64', 'mac-arm64'], ['build-desktop-windows-x64', 'win-x64'], ['build-desktop-linux-x64-deb', 'linux-x64'], ['build-desktop-linux-arm64-deb', 'linux-arm64']]) {
     const block = jobs[name];
     if (block === undefined) {
       problems.push(`${name}: no such job`);
@@ -949,9 +949,9 @@ function workflowProblems(workflow) {
     for (const flag of [`--target ${target}`, '--output "$STAGED_DIR/resources"', '--pnpm-tgz "$PNPM_TGZ"', '--dsh-modules "$STAGED_DIR/resources/dsh/node_modules"', '--version "$GITHUB_REF_NAME"']) {
       if (commands.length === 1 && !commands[0].command.includes(flag)) problems.push(`${name}: the staging must pass ${flag}`);
     }
-    // The standard library archive is packed on native runners (`desktop-mac`, `desktop-windows`, `desktop-linux-x64`),
-    // while cross-built `desktop-linux-arm64` runs on x64 and keeps loose stdlib.
-    const expectsStdlibArchive = name === 'desktop-mac' || name === 'desktop-windows' || name === 'desktop-linux-x64';
+    // The standard library archive is packed on native runners (`build-desktop-macos-arm64`, `build-desktop-windows-x64`, `build-desktop-linux-x64-deb`),
+    // while cross-built `build-desktop-linux-arm64-deb` runs on x64 and keeps loose stdlib.
+    const expectsStdlibArchive = name === 'build-desktop-macos-arm64' || name === 'build-desktop-windows-x64' || name === 'build-desktop-linux-x64-deb';
     if (commands.length === 1 && commands[0].command.includes('--stdlib-archive') !== expectsStdlibArchive) {
       problems.push(`${name}: ${expectsStdlibArchive ? 'native staging must pack the standard library with --stdlib-archive' : 'cross-built staging must not pass --stdlib-archive'}`);
     }
@@ -967,17 +967,17 @@ test('流水线契约：macOS、Windows 与两个 Linux 四个桌面任务先核
 test('反向：流水线里运行时暂缺的任何一环都被识别（变异证明）', () => {
   const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   const variants = [
-    ['the lock is not compared with upstream', workflow.replace('      - name: Verify the pinned runtime lock against upstream\n        run: node scripts/stage-primary-runtime.mjs --verify-lock\n', ''), /desktop-mac: the pinned lock must be compared with upstream/u],
-    ['the Windows job builds the wrong payload', workflow.replace(/(stage-primary-runtime\.mjs[^\n]*\n\s+)--target win-x64/u, '$1--target linux-x64'), /desktop-windows: the staging must pass --target win-x64/u],
-    ['the macOS job stages before the dsh closure', workflow.replace(/(      - name: Stage the desktop payload\n(?:        [^\n]*\n)*?)(      - name: Stage the bundled runtime\n        run: \|\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json"(?: \\\n[^\n]*--stdlib-archive)?\n)/u, '$2$1'), /desktop-mac: the bundled runtime must be staged after the dsh closure/u],
-    ['the runtime is not staged at all', workflow.replace(/      - name: Stage the bundled runtime\n        run: \|\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json"(?: \\\n[^\n]*--stdlib-archive)?\n/u, ''), /desktop-mac: exactly one staging/u],
-    ['the payload is staged outside the app directory', workflow.replaceAll('echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged"', 'echo "STAGED_DIR=$RUNNER_TEMP/staged"'), /desktop-mac: the payload must be staged inside the app directory/u],
-    ['only one Linux job stages outside the app directory', workflow.replace(/(  desktop-linux-arm64:\n(?:[^\n]*\n)*?[^\S\n]*)echo "STAGED_DIR=\$GITHUB_WORKSPACE\/services\/forge-desktop\/\.staged"/u, '$1echo "STAGED_DIR=$RUNNER_TEMP/staged"'), /desktop-linux-arm64: the payload must be staged inside the app directory/u],
-    ['the installer is built from somewhere else', workflow.replace('--resources "$STAGED_DIR/resources"', '--resources "$RUNNER_TEMP/staged/resources"'), /desktop-mac: the installer must be built from the staged payload/u],
-    ['the Windows job leaves the standard library loose', workflow.replace(/(  desktop-windows:\n[\s\S]*?primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /desktop-windows: native staging must pack the standard library with --stdlib-archive/u],
-    ['the macOS job leaves the standard library loose', workflow.replace(/(  desktop-mac:\n[\s\S]*?primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /desktop-mac: native staging must pack the standard library with --stdlib-archive/u],
-    ['the Linux x64 job leaves the standard library loose', workflow.replace(/(  desktop-linux-x64:\n[\s\S]*?primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /desktop-linux-x64: native staging must pack the standard library with --stdlib-archive/u],
-    ['the Linux arm64 cross-build job passes --stdlib-archive', workflow.replace(/(  desktop-linux-arm64:\n[\s\S]*?primary-runtime-record\.json")\n/u, '$1 \\\n            --stdlib-archive\n'), /desktop-linux-arm64: cross-built staging must not pass --stdlib-archive/u],
+    ['the lock is not compared with upstream', workflow.replace('      - name: Verify the pinned runtime lock against upstream\n        run: node scripts/stage-primary-runtime.mjs --verify-lock\n', ''), /build-desktop-macos-arm64: the pinned lock must be compared with upstream/u],
+    ['the Windows job builds the wrong payload', workflow.replace(/(stage-primary-runtime\.mjs[^\n]*\n\s+)--target win-x64/u, '$1--target linux-x64'), /build-desktop-windows-x64: the staging must pass --target win-x64/u],
+    ['the macOS job stages before the dsh closure', workflow.replace(/(      - name: Stage the desktop payload\n(?:        [^\n]*\n)*?)(      - name: Stage the bundled runtime\n        run: \|\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json"(?: \\\n[^\n]*--stdlib-archive)?\n)/u, '$2$1'), /build-desktop-macos-arm64: the bundled runtime must be staged after the dsh closure/u],
+    ['the runtime is not staged at all', workflow.replace(/      - name: Stage the bundled runtime\n        run: \|\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json"(?: \\\n[^\n]*--stdlib-archive)?\n/u, ''), /build-desktop-macos-arm64: exactly one staging/u],
+    ['the payload is staged outside the app directory', workflow.replaceAll('echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged"', 'echo "STAGED_DIR=$RUNNER_TEMP/staged"'), /build-desktop-macos-arm64: the payload must be staged inside the app directory/u],
+    ['only one Linux job stages outside the app directory', workflow.replace(/(  build-desktop-linux-arm64-deb:\n(?:[^\n]*\n)*?[^\S\n]*)echo "STAGED_DIR=\$GITHUB_WORKSPACE\/services\/forge-desktop\/\.staged"/u, '$1echo "STAGED_DIR=$RUNNER_TEMP/staged"'), /build-desktop-linux-arm64-deb: the payload must be staged inside the app directory/u],
+    ['the installer is built from somewhere else', workflow.replace('--resources "$STAGED_DIR/resources"', '--resources "$RUNNER_TEMP/staged/resources"'), /build-desktop-macos-arm64: the installer must be built from the staged payload/u],
+    ['the Windows job leaves the standard library loose', workflow.replace(/(  build-desktop-windows-x64:\n[\s\S]*?primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /build-desktop-windows-x64: native staging must pack the standard library with --stdlib-archive/u],
+    ['the macOS job leaves the standard library loose', workflow.replace(/(  build-desktop-macos-arm64:\n[\s\S]*?primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /build-desktop-macos-arm64: native staging must pack the standard library with --stdlib-archive/u],
+    ['the Linux x64 job leaves the standard library loose', workflow.replace(/(  build-desktop-linux-x64-deb:\n[\s\S]*?primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /build-desktop-linux-x64-deb: native staging must pack the standard library with --stdlib-archive/u],
+    ['the Linux arm64 cross-build job passes --stdlib-archive', workflow.replace(/(  build-desktop-linux-arm64-deb:\n[\s\S]*?primary-runtime-record\.json")\n/u, '$1 \\\n            --stdlib-archive\n'), /build-desktop-linux-arm64-deb: cross-built staging must not pass --stdlib-archive/u],
   ];
   for (const [label, variant, pattern] of variants) {
     assert.notEqual(variant, workflow, `${label}: the mutation must change the workflow`);

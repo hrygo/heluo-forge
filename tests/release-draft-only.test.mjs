@@ -10,12 +10,12 @@ test('the release workflow binds a tag to one exact CHANGELOG body and never pub
   const uploader = read('scripts/upload-draft-release.mjs');
   const verifier = read('scripts/verify-draft-release.mjs');
 
-  assert.match(workflow, /^  release-preflight:$/mu);
-  assert.match(workflow, /^    needs: release-preflight$/mu);
+  assert.match(workflow, /^  validate-release-note:$/mu);
+  assert.match(workflow, /^    needs: validate-release-note$/mu);
   assert.match(workflow, /node scripts\/changelog\.mjs extract[\s\S]+--strict[\s\S]+--output/u);
   assert.match(workflow, /--expect-notes-sha256/u);
   assert.match(workflow, /heluo-forge-release-manifest\.json/u);
-  assert.match(workflow, /name: verify draft asset set/u);
+  assert.match(workflow, /name: verify assets on the bound draft Release/u);
   assert.doesNotMatch(workflow, /draft:\s*false|publish Release|release-publish/iu);
 
   assert.match(uploader, /draft:\s*true/u);
@@ -27,7 +27,7 @@ test('the release workflow binds a tag to one exact CHANGELOG body and never pub
 
 test('the employee provenance is written before the archive leaves its build path', () => {
   const workflow = read('.github/workflows/release-bundle.yml');
-  const employee = workflow.match(/^  employee:\n([\s\S]*?)(?=^  [a-z][a-z0-9-]*:$)/mu)?.[1];
+  const employee = workflow.match(/^  build-employee-bundle:\n([\s\S]*?)(?=^  [a-z][a-z0-9-]*:$)/mu)?.[1];
   assert.ok(employee, 'employee job is present');
 
   const createUploadDir = employee.indexOf('mkdir -p "$RUNNER_TEMP/upload"');
