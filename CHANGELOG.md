@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.2.10-test.4] - 2026-12-15
+
 在企业指定的网络内，Mac 和 Linux 用户也能随桌面应用安装小原AI助手，升级时保留原有启停设置。自动电脑操作的入口与官方支持范围保持一致，只在受支持的桌面系统上显示，避免在不支持的平台上开启后无法工作。Forge 桌面工作台不再显示无法工作的「显示实时预览」开关：本期不提供 CUA 应用投屏预览，自动电脑操作的核心功能照常可用。
 
 ### Added
@@ -296,7 +298,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.3...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.4...HEAD
+[0.2.10-test.4]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.3...v0.2.10-test.4
 [0.2.10-test.3]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.2...v0.2.10-test.3
 [0.2.10-test.2]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.1...v0.2.10-test.2
 [0.2.10-test.1]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.2.10-test.1
