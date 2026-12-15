@@ -84,35 +84,54 @@ async function regularFile(path) {
 }
 
 /**
- * 建表与读写共用一把 SQLite 锁。与 session-renewal-log 相同的做法：
- * 拒绝带 journal/WAL 伴随文件的路径，超时后如实抛错，不静默降级。
+ * SQLITE_BUSY/LOCKED 锁重试：deadline 内按固定步进等待，超时如实抛错，
+ * 不静默降级。journal_mode 与 BEGIN IMMEDIATE 一样可能被跨进程连接
+ * 竞争（评审 P1），统一走这条重试路径。
+ */
+async function withBusyRetry(operation) {
+  const deadline = performance.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try { return operation(); }
+    catch (cause) {
+      const primaryCode = cause.errcode & 0xff;
+      if (primaryCode !== SQLITE_BUSY && primaryCode !== SQLITE_LOCKED) throw cause;
+      const wait = Math.min(LOCK_RETRY_MS, deadline - performance.now());
+      if (wait <= 0) throw cause;
+      await sleep(wait, undefined, { ref: false });
+      if (performance.now() >= deadline) throw cause;
+    }
+  }
+}
+
+/**
+ * 建表与读写共用一把 SQLite 锁。画像库存真实数据页（CREATE/INSERT/DELETE），
+ * 不再用 session-renewal-log 的 MEMORY 回滚日志——那对 0 字节纯锁文件无妨，
+ * 但真实数据表在断电/强杀时无法回滚；标准 DELETE 模式由 SQLite 在下次打开
+ * 时自动回滚遗留 -journal，自愈且不触碰文件头。-journal/-wal/-shm 是合法
+ * 伴随文件，不再拒绝（评审 P1）；超时后如实抛错，不静默降级。
  */
 async function withDatabase(path, write) {
   const { DatabaseSync } = await import('node:sqlite');
   await mkdir(resolve(path, '..'), { recursive: true, mode: 0o700 });
-  const [existing, ...companions] = await Promise.all(
-    ['', '-journal', '-wal', '-shm'].map((suffix) => regularFile(`${path}${suffix}`)),
-  );
-  if (companions.some(Boolean)) throw new Error('invalid profile store coordinator');
-  if (!existing) {
+  if (!(await regularFile(path))) {
     try { writeFileSync(path, '', { flag: 'wx', mode: 0o600 }); }
     catch (cause) { if (cause.code !== 'EEXIST') throw cause; }
   }
   const db = new DatabaseSync(path, { timeout: 0 });
   try {
-    db.exec('PRAGMA journal_mode = MEMORY');
-    const deadline = performance.now() + LOCK_WAIT_MS;
-    for (;;) {
-      try { db.exec('BEGIN IMMEDIATE'); break; }
-      catch (cause) {
-        const primaryCode = cause.errcode & 0xff;
-        if (primaryCode !== SQLITE_BUSY && primaryCode !== SQLITE_LOCKED) throw cause;
-        const wait = Math.min(LOCK_RETRY_MS, deadline - performance.now());
-        if (wait <= 0) throw cause;
-        await sleep(wait, undefined, { ref: false });
-        if (performance.now() >= deadline) throw cause;
+    // 版本门先于任何写动作（评审 P1）：不可识别的版本在触碰 journal、事务
+    // 或布局之前就拒绝，保证「拒绝时文件字节不变」的契约。
+    await withBusyRetry(() => {
+      const { user_version: version } = db.prepare('PRAGMA user_version').get();
+      if (version > SCHEMA_VERSION || version < 0) {
+        throw new ProfileStoreVersionError('profile store was written by a newer version', { version, supported: SCHEMA_VERSION });
       }
-    }
+      const exists = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'iam_profile'`).get();
+      if (!exists && version !== 0) {
+        throw new ProfileStoreVersionError('profile store table is missing', { version });
+      }
+    });
+    await withBusyRetry(() => db.exec('BEGIN IMMEDIATE'));
     let result;
     try {
       result = await write(db);
@@ -130,15 +149,19 @@ async function withDatabase(path, write) {
 
 function ensureSchema(db) {
   const { user_version: version } = db.prepare('PRAGMA user_version').get();
+  // 与 withDatabase 的版本门一致（评审 P1）：版本检查先于存在性检查，
+  // 「表不存在」分支绝不能新建空表并把版本戳降级覆写。
+  if (version > SCHEMA_VERSION || version < 0) {
+    throw new ProfileStoreVersionError('profile store was written by a newer version', { version, supported: SCHEMA_VERSION });
+  }
   const exists = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'iam_profile'`).get();
   if (!exists) {
+    if (version !== 0) {
+      throw new ProfileStoreVersionError('profile store table is missing', { version });
+    }
     createCurrentLayout(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return;
-  }
-  if (version > SCHEMA_VERSION) {
-    // 较新版本写出的库：停止读写，保留文件，由调用方决定如何处理。
-    throw new ProfileStoreVersionError('profile store was written by a newer version', { version, supported: SCHEMA_VERSION });
   }
   if (version === SCHEMA_VERSION) {
     // 带当前版本戳但列布局不符：同样按未知格式处理，不得改写。
@@ -269,6 +292,8 @@ export function createProfileStore({
     async load({ issuer, subject }) {
       const row = identityPart(issuer, 'issuer');
       const who = identityPart(subject, 'subject');
+      // 文件不存在时直接返回：恢复是纯读路径，不建库、不创建文件、不抢写锁（评审 P1）。
+      if (!(await regularFile(path))) return undefined;
       return withDatabase(path, (db) => {
         ensureSchema(db);
         const record = db.prepare(`SELECT ${PROFILE_COLUMNS.map((k) => `"${k}"`).join(', ')}, claims_json, updated_at

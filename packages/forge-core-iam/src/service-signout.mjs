@@ -128,8 +128,6 @@ export function createSignOut(env) {
       grants.assertGrantBinding(grant);
       if (expectedIssuer) grants.assertGrantContext(grant, expectedIssuer);
     } catch { return unknownSignOut(); }
-    // 绑定与 issuer 上下文都已核验：从这行起，unknownSignOut 才会清理落盘画像。
-    verifiedPending = grant;
     const handoff = ownedRefresh?.(targetStore, targetCredentials);
     // Waiting for our flight must not retarget logout to a concurrently
     // installed login, even when the subject is identical.
@@ -191,6 +189,11 @@ export function createSignOut(env) {
       }
     }
     try { grants.assertGrantContext(grant, expectedIssuer); } catch { return unknownSignOut(); }
+    // 至此全部守卫通过（评审 P1）：ownedRefresh 交接比对、本地会话身份比对
+    // 与 issuer 上下文校验（含 Discovery 补齐的 expectedIssuer）都已确认本次
+    // 登出确实拥有这份 grant。从这行起 unknownSignOut 才会清理落盘画像——
+    // 更早的守卫失败不会误删另一进程并发登录写入的画像行。
+    verifiedPending = grant;
     checkDisposed();
     const revocable = Boolean(grant && endpoint && (revocationMode === 'rfc7009' || (handoff?.complete ?? grant).accessToken));
     const requiresClientAuthentication = revocable && confidentialRevocation;

@@ -135,6 +135,17 @@ export function createIamService(rawConfig, options = {}) {
    * 写入可能被安排到成功发布之后（评审 P2：SQLite 锁等待不得消耗登录时限），
    * 所以写入时刻再校验一次会话仍有效——被替换的会话既不写盘也不更新缓存。
    */
+  // 画像磁盘操作的串行队列（评审 P1）：save/clear/load 各自有 await 让出点
+  // （建库、锁重试等），并发时 clear 可能先完成、在途 save 随后把已登出
+  // 账号的画像写回磁盘。所有磁盘操作进同一条队列；前序任务失败不阻断
+  // 后续任务——清理必须始终执行。
+  let profileQueue = Promise.resolve();
+  const enqueueProfileOperation = (operation) => {
+    const run = profileQueue.then(operation, operation);
+    profileQueue = run.catch(() => {});
+    return run;
+  };
+
   async function persistIdentityProfile(grant) {
     if (!grant) return;
     const identity = grantIdentity(grant);
@@ -145,23 +156,36 @@ export function createIamService(rawConfig, options = {}) {
     cachedProfileIdentity = identity;
     // 内存与磁盘已是本次会话的最新值，后续同步不必再读盘。
     hydratedIdentity = identity;
-    try {
-      await profileStore.save({
-        issuer: grant.issuer, subject: grant.subject, profile: live.profile,
-        // 登记采集时用的键→claim 映射：恢复会话按它逐键核对，claim 变更即失效。
-        claims: profileFields, now: now(),
-      });
-    } catch { /* the cached profile still serves the current session */ }
+    // 磁盘写入排队执行（评审 P1）：登出清理可能在本任务等待期间完成，
+    // 落盘前按队列时刻复检会话，已登出或被替换的会话不再写盘。
+    return enqueueProfileOperation(async () => {
+      if (ctx.disposed || !ctx.lastGrant
+        || !sameSessionIdentity(grantIdentity(ctx.lastGrant), identity)) return;
+      const current = grants.identityProfile;
+      if (!current || !sameSessionIdentity(current.identity, identity)) return;
+      try {
+        await profileStore.save({
+          issuer: grant.issuer, subject: grant.subject, profile: current.profile,
+          // 登记采集时用的键→claim 映射：恢复会话按它逐键核对，claim 变更即失效。
+          claims: profileFields, now: now(),
+        });
+      } catch { /* the cached profile still serves the current session */ }
+    });
   }
 
-  /** 登出清理：内存与磁盘都清，下一个账号读不到上一账号的任何字段。 */
+  /**
+   * 登出清理：内存立即清；磁盘清理与在途写入进同一队列严格串行（评审 P1），
+   * 保证「先落盘后清理」的顺序，已登出账号的画像不会被在途 save 复活。
+   */
   async function dropIdentityProfile(grant) {
     cachedProfile = null;
     cachedProfileIdentity = null;
     hydratedIdentity = null;
     if (!grant) return;
-    try { await profileStore.clear({ issuer: grant.issuer, subject: grant.subject }); }
-    catch { /* a stale row cannot leak: reads are bound to the live session */ }
+    return enqueueProfileOperation(async () => {
+      try { await profileStore.clear({ issuer: grant.issuer, subject: grant.subject }); }
+      catch { /* a stale row cannot leak: reads are bound to the live session */ }
+    });
   }
 
   /**
@@ -179,15 +203,21 @@ export function createIamService(rawConfig, options = {}) {
    */
   async function hydrateIdentityProfile(grant) {
     if (!grant) return false;
+    // 未配置字段映射时没有可恢复的键（评审 P1）：不读盘、不建空库。
+    if (Object.keys(profileFields).length === 0) return false;
     const identity = grantIdentity(grant);
     // 同一次会话只读一次盘；会话身份变了（重新登录、换账号）才重新读。
     if (hydratedIdentity && sameSessionIdentity(hydratedIdentity, identity)) return false;
     hydratedIdentity = identity;
     try {
-      const stored = await profileStore.load({ issuer: grant.issuer, subject: grant.subject });
+      // 读盘走同一串行队列（评审 P1）：与在途 save/clear 严格有序。
+      const stored = await enqueueProfileOperation(() =>
+        profileStore.load({ issuer: grant.issuer, subject: grant.subject }));
+      // 读盘期间实例可能已销毁、会话可能已被替换（评审 P1）：只接受仍属于
+      // 当前 grant 的结果，已销毁实例的闭包不再接收任何画像。
+      if (ctx.disposed || !ctx.lastGrant
+        || !sameSessionIdentity(grantIdentity(ctx.lastGrant), identity)) return false;
       if (!stored?.profile) return false;
-      // 读盘期间会话可能已被替换：只接受仍属于当前 grant 的结果。
-      if (!sameSessionIdentity(hydratedIdentity, identity)) return false;
       const restored = {};
       for (const [key, value] of Object.entries(stored.profile)) {
         const claim = profileFields[key];
@@ -198,7 +228,11 @@ export function createIamService(rawConfig, options = {}) {
       cachedProfile = restored;
       cachedProfileIdentity = identity;
       return true;
-    } catch { /* no cached profile: the live projection or the fallback label applies */ }
+    } catch {
+      // 读盘失败不锁死会话（评审 P1）：会话身份未变时清掉「已恢复」标记，
+      // 允许下一次恢复尝试；身份已变则由新会话自己的恢复接管。
+      if (sameSessionIdentity(hydratedIdentity, identity)) hydratedIdentity = null;
+    }
     return false;
   }
 
@@ -606,6 +640,11 @@ clearGatewayCredential: gateway.clearCredential,
       ctx.lastGrant = null;
       ctx.sessionAuthentication = null;
       grants.clearProfile();
+      // 同步清空画像缓存（评审 P1）：在途 load() 返回后的复检会看到
+      // disposed 与空 grant，不会再把 PII 写进已销毁实例的闭包。
+      cachedProfile = null;
+      cachedProfileIdentity = null;
+      hydratedIdentity = null;
       provider.gatewaySummary = null;
       ctx.state = 'signed-out';
       ctx.error = null;
