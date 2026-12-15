@@ -435,11 +435,9 @@ export function createFirstRunController({ electron, options, context, log, now,
       if (context.lifecycle.quitting) return;
       const ready = await performFirstRun();
       if (!ready || context.lifecycle.quitting) return;
-      const launch = await bridge.startWorkspace({ advanceStep: true });
-      if (launch !== null && launch.started !== false && !context.lifecycle.quitting) {
-        const repair = reconcileDeferredCli();
-        if (repair !== null && repair !== undefined) await repair;
-      }
+      const repair = reconcileDeferredCli();
+      await bridge.startWorkspace({ advanceStep: true });
+      if (repair !== null && repair !== undefined) await repair;
     } catch (error) {
       if (context.lifecycle.quitting) return;
       if (context.workspace.runtime !== null) {
@@ -476,11 +474,9 @@ export function createFirstRunController({ electron, options, context, log, now,
     try {
       await environment.ensureEnv();
       if (context.lifecycle.quitting) return;
-      const launch = await bridge.startWorkspace({ advanceStep: false });
-      if (launch !== null && launch.started !== false && !context.lifecycle.quitting) {
-        const repair = context.firstRun.deferredCliRepair ? reconcileDeferredCli() : repairCli();
-        if (repair !== null && repair !== undefined) await repair;
-      }
+      const repair = context.firstRun.deferredCliRepair ? reconcileDeferredCli() : null;
+      await bridge.startWorkspace({ advanceStep: false });
+      if (repair !== null && repair !== undefined) await repair;
     } catch (error) {
       if (!context.lifecycle.quitting) await bridge.report(error);
     } finally {

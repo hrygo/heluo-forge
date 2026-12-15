@@ -241,22 +241,23 @@ export function startShell(electron, options) {
         needed = resolvedNeeded;
         bridge.showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
+      let cliRepairPromise = null;
       if (needed) {
         const firstRunStart = performance.now();
         const ready = await bridge.performFirstRun();
         timing.stage('firstRunMs', firstRunStart);
         if (!ready && !context.lifecycle.quitting) return { started: false, code: 'IAM_DISCOVERY_PENDING', retryable: true };
+        // A launcher the first run left for later is registered while the workspace starts.
+        cliRepairPromise = bridge.reconcileDeferredCli();
+      } else {
+        // Reconcile the CLI launcher in parallel with workspace startup so daily launches do not stall on it.
+        cliRepairPromise = bridge.repairCli();
       }
       if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
       const launch = await bridge.startWorkspace({ advanceStep: needed });
+      if (cliRepairPromise !== null && cliRepairPromise !== undefined) await cliRepairPromise;
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       if (launch.started === false) return launch;
-      // Reconcile the CLI launcher after the workspace starts so daily launches and
-      // first runs do not stall window paint or workspace readiness.
-      if (!context.lifecycle.quitting) {
-        const cliRepairPromise = needed ? bridge.reconcileDeferredCli() : bridge.repairCli();
-        if (cliRepairPromise !== null && cliRepairPromise !== undefined) await cliRepairPromise;
-      }
       return { started: true, origin: launch.origin };
     } catch (error) {
       if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
