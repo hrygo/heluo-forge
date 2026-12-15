@@ -2104,7 +2104,7 @@ function verifyFailure(detail) {
   return new InitError('VERIFY_FAILED', `init: 安装后核验失败：${detail}`, '核对目标 profile 的有效配置、底座/扩展选择与旧覆盖层；安装器不会改写用户补丁。');
 }
 
-export function verifyFoundationDump(text, { version, engineering = false, standalone = [], legacy = false, webGate = false } = {}) {
+export function verifyFoundationDump(text, { version, engineering = false, standalone = [], inactiveStandalone = [], legacy = false, webGate = false } = {}) {
   const roots = dumpRows(text);
   const rows = allRows(roots);
   const assertRow = (id, name, pool = roots, validState = rowEnabled) => {
@@ -2138,9 +2138,13 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
   }
   // 成员行按包名声明；解析固定到套件副本由安装时的 link 依赖与 suiteMemberPinErrors 保证，
   // 因此这里只核对身份，不再接受指向归档副本的文件 URL（那会重新退回路径形态）。
-  const gate = (id, childId, packageName, selected) => {
+  const gate = (id, childId, packageName, selected, inactive = false) => {
     const matchesSource = (row) => rowName(row) === packageName;
     if (!selected) {
+      // An optional standalone extension whose peer no longer matches this base
+      // must not block the base workspace. Its own versioned service gate keeps
+      // it unmounted; old or absent rows are both valid in the effective config.
+      if (inactive) return;
       if (rows.some((row) => rowId(row) === id || rowId(row) === childId || matchesSource(row))) {
         throw verifyFailure(`未选中的扩展在有效配置仍有 ${id}/${childId}（可能有旧覆盖层）`);
       }
@@ -2153,8 +2157,12 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
     if (rows.some((row) => row !== child && matchesSource(row))) throw verifyFailure(`扩展 ${packageName} 重复装配`);
   };
   gate('heluo-engineering-gate', 'heluo-engineering-ui', ENGINEERING_PACKAGE, engineering);
-  gate('heluo-devops-gate', 'forge-devops', DEVOPS_PACKAGE, engineering || standalone.includes(DEVOPS_PACKAGE));
-  gate('heluo-gitee-gate', 'heluo-gitee', GITEE_PACKAGE, engineering || standalone.includes(GITEE_PACKAGE));
+  gate('heluo-devops-gate', 'forge-devops', DEVOPS_PACKAGE,
+    engineering || standalone.includes(DEVOPS_PACKAGE),
+    !engineering && inactiveStandalone.includes(DEVOPS_PACKAGE));
+  gate('heluo-gitee-gate', 'heluo-gitee', GITEE_PACKAGE,
+    engineering || standalone.includes(GITEE_PACKAGE),
+    !engineering && inactiveStandalone.includes(GITEE_PACKAGE));
   if (standalone.includes(XIAOYUAN_PACKAGE)) gate('heluo-xiaoyuan-gate', 'heluo-xiaoyuan', XIAOYUAN_PACKAGE, true);
   const credentials = roots.find((row) => rowId(row) === 'heluo-credentials-keychain');
   return { credentialStoreUsesDefaults: credentials?.hasCustomConfig === false };
@@ -2269,7 +2277,7 @@ function dropSuiteMemberLinks(profile) {
   if (changed) writeProfileManifest(profile, { dependencies, optionalDependencies });
 }
 
-async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], foundation = null, version, standalone, env, runtimePatch }) {
+async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], foundation = null, version, standalone, inactiveStandalone = [], env, runtimePatch }) {
   const args = ['--profile', profile.name, ...(runtimePatch === undefined ? [] : ['--patch', runtimePatch]), '--dump-config'];
   const result = await runStep(exec, launch, args, VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
   let credentialStoreUsesDefaults = false;
@@ -2286,7 +2294,7 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
       throw verifyFailure('旧覆盖层对研发套件 DOP/Gitee 使用了不匹配的 name 守卫；保留该覆盖，请管理员校对');
     }
     ({ credentialStoreUsesDefaults } = verifyFoundationDump(result.stdout, {
-      version, engineering, standalone, webGate: runtimePatch !== undefined,
+      version, engineering, standalone, inactiveStandalone, webGate: runtimePatch !== undefined,
     }));
   }
   for (const packageName of packages) {
@@ -2997,7 +3005,7 @@ async function completeDesktopXiaoyuan({ profile, plan, exec, launch, env, verif
   }
 }
 
-function checkFoundationSelection(profile, { version, writesBase = false, engineeringPlan = null, incomingExtensions = null, retiredOut = null } = {}) {
+function checkFoundationSelection(profile, { version, writesBase = false, engineeringPlan = null, incomingExtensions = null, retiredOut = null, tolerateUnmatched = false } = {}) {
   const { dependencies = {} } = profile.manifest;
   const selected = profile.manifest.dsh?.profile?.bundles ?? [];
   if (!Array.isArray(selected)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
@@ -3023,6 +3031,7 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
   }
   const standalone = selectedForge.filter((name) => name !== ENTRY_PACKAGE && name !== ENGINEERING_PACKAGE);
   const activeStandalone = [];
+  const inactiveStandalone = [];
   for (const name of standalone) {
     const incoming = incomingExtensions?.has(name) === true;
     const currentValid = Object.hasOwn(dependencies, name) && grantsFoundationPeer(installedManifestOf(profile, name), version);
@@ -3030,11 +3039,17 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
       activeStandalone.push(name);
     } else if (Array.isArray(retiredOut)) {
       retiredOut.push(name);
+    } else if (tolerateUnmatched) {
+      inactiveStandalone.push(name);
     } else {
       throw new InitError('EXTENSION_VERSION_MISMATCH', `init: 选中的 ${name} 不依赖此次交付的底座 ${version}`, '先由管理员关闭不匹配的扩展，或使用完整同批交付；本次不更改选择。');
     }
   }
-  return activeStandalone;
+  // Optional standalone extensions that do not match this base are not part of
+  // the startup gate: their own forgeEnterpriseBase@<version> gate keeps them
+  // unmounted while the base workspace stays available. Suite selection and
+  // all base/security invariants above remain fail-closed.
+  return { standalone: activeStandalone, inactiveStandalone };
 }
 
 async function verifyFoundationHost(exec, launch, env, foundation) {
@@ -3078,7 +3093,7 @@ export async function verifyInstalledFoundation({ profile, dsh, env = process.en
     return;
   }
   const version = root.version;
-  const standalone = checkFoundationSelection(loaded, { version });
+  const { standalone, inactiveStandalone } = checkFoundationSelection(loaded, { version, tolerateUnmatched: true });
   const packages = current.bundles.includes(ENGINEERING_PACKAGE) ? [ENTRY_PACKAGE, ENGINEERING_PACKAGE] : [ENTRY_PACKAGE];
   const record = readInstallRecord(loaded);
   if (record?.schema !== 1 || !SHA256.test(record.tarballSha256) || !SHA256.test(record.installedTreeSha256)
@@ -3092,7 +3107,7 @@ export async function verifyInstalledFoundation({ profile, dsh, env = process.en
   // 结论仍以宿主版本为先，与串行时同一个错误码。
   const [host, installed] = await Promise.allSettled([
     verifyFoundationHost(cli, launch, env, foundation),
-    verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, env, runtimePatch }),
+    verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, inactiveStandalone, env, runtimePatch }),
   ]);
   if (host.status === 'rejected') throw host.reason;
   if (installed.status === 'rejected') throw installed.reason;
@@ -3381,7 +3396,7 @@ function prepareDesktopRollback(profile) {
   if (version === null || foundationOf(installedManifestOf(profile)) === null || !selection.bundles.includes(ENTRY_PACKAGE)) {
     throw recoveryUnavailable(ENTRY_PACKAGE);
   }
-  checkFoundationSelection(profile, { version });
+  checkFoundationSelection(profile, { version, tolerateUnmatched: true });
   const packages = [[ENTRY_PACKAGE, INSTALL_RECORD_FILE], [ENGINEERING_PACKAGE, ENGINEERING_INSTALL_RECORD_FILE]];
   const plans = packages.filter(([name]) => Object.hasOwn(selection.dependencies, name)).map(([packageName, recordFile]) => ({
     packageName,
@@ -4978,13 +4993,15 @@ export async function runInit(input = {}) {
       : null;
     const incomingExtensions = foundation === null ? new Map() : readIncomingExtensions(input.extensions, release.version);
     const retiredStandalone = [];
-    const standalone = foundation === null ? [] : checkFoundationSelection(xiaoyuanPlan?.profileForBase ?? profile, {
-      version: release.version,
-      writesBase: enterprisePlan.needsWrite,
-      engineeringPlan,
-      incomingExtensions,
-      ...(input.retireUnmatchedExtensions === true ? { retiredOut: retiredStandalone } : {}),
-    });
+    const { standalone, inactiveStandalone } = foundation === null
+      ? { standalone: [], inactiveStandalone: [] }
+      : checkFoundationSelection(xiaoyuanPlan?.profileForBase ?? profile, {
+        version: release.version,
+        writesBase: enterprisePlan.needsWrite,
+        engineeringPlan,
+        incomingExtensions,
+        ...(input.retireUnmatchedExtensions === true ? { retiredOut: retiredStandalone } : {}),
+      });
     const deliveredExtensions = [...incomingExtensions.values()].filter((ext) => {
       const installed = installedVersionOf(profile, ext.manifest.name);
       const selected = (profile.manifest.dsh?.profile?.bundles ?? []).includes(ext.manifest.name);
@@ -5004,6 +5021,7 @@ export async function runInit(input = {}) {
       if (!options.dryRun) reportProgress('verify');
       return verifyInstall({
         exec: cli, launch, profile, lines, packages: verifiedPackages, foundation, version: release.version, standalone: selected,
+        inactiveStandalone,
         ...(foundation === null ? {} : { env }),
         ...(runtimePatch === undefined ? {} : { runtimePatch }),
       });
