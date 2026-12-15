@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildAppEnv,
   buildMockEnv,
+  describeMockStartupFailure,
   findAppProcessIds,
   isListeningPort,
   mergeIamConfig,
@@ -17,9 +18,17 @@ import {
   parseDiscoveryUrl,
   parseGatewayUrl,
   parseIamConfigFromDump,
+  quitOldAppProcesses,
   resolveGatewayPlan,
   waitForMockReady,
 } from '../scripts/probe/run-installed-mock-iam.mjs';
+
+function withSyntheticCredentials(rawUrl) {
+  const url = new URL(rawUrl);
+  Reflect.set(url, 'username', 'u');
+  Reflect.set(url, 'password', 'synthetic');
+  return url.href;
+}
 
 const LAUNCHER = fileURLToPath(new URL('../scripts/probe/run-installed-mock-iam.mjs', import.meta.url));
 const DUMP = [
@@ -54,6 +63,45 @@ test('启动器从 dsh --dump-config 提取 heluo-iam 的生效覆盖值', () =>
     discoveryUrl: 'http://127.0.0.1:15599/.well-known/openid-configuration',
     managedBaseUrl: 'http://127.0.0.1:8317/v1',
   });
+  const realisticDump = [
+    '# Effective config for profile: heluo-desktop',
+    '- id: heluo-credentials',
+    "  name: '@heluo/forge-core-credentials'",
+    '  config:',
+    '    clientId: unrelated-plugin-id',
+    '    discoveryUrl: https://unrelated.example/.well-known/openid-configuration',
+    "- id: 'heluo-iam' # enterprise iam",
+    "  name: '@heluo/forge-core-iam'",
+    '  config: # merged from cordis.patch.yml',
+    '    configFrom: "unified-file" # keep unified-file',
+    '    nestedOverride:',
+    '      clientId: should-not-match-nested',
+    '    discoveryUrl: http://127.0.0.1:15599/.well-known/openid-configuration # local mock',
+    '    managedModels:',
+    "      baseURL: 'http://127.0.0.1:8317/v1'",
+    '      defaultProvider: enterprise',
+    '- id: heluo-brand',
+    '  config:',
+    '    clientId: brand-client',
+  ].join('\n');
+  assert.deepEqual(parseIamConfigFromDump(realisticDump), {
+    configFrom: 'unified-file',
+    authMode: undefined,
+    clientId: undefined,
+    clientSecretRef: undefined,
+    clientAuthMethod: undefined,
+    discoveryUrl: 'http://127.0.0.1:15599/.well-known/openid-configuration',
+    managedBaseUrl: 'http://127.0.0.1:8317/v1',
+  });
+  assert.deepEqual(parseIamConfigFromDump('- id: heluo-iam\n  config: {}\n'), {
+    configFrom: undefined,
+    authMode: undefined,
+    clientId: undefined,
+    clientSecretRef: undefined,
+    clientAuthMethod: undefined,
+    discoveryUrl: undefined,
+    managedBaseUrl: undefined,
+  });
   assert.throws(() => parseIamConfigFromDump('config: {}'), /没有找到 heluo-iam/);
 });
 
@@ -69,6 +117,7 @@ test('启动器用运行期覆盖值，并用统一配置补足认证字段', ()
   });
   assert.equal(mergeIamConfig({ authMode: 'public', clientId: 'client', discoveryUrl: 'http://127.0.0.1:5599/.well-known/openid-configuration' }, undefined).authMode, 'public');
   assert.throws(() => mergeIamConfig(dump, undefined), /没有可识别的 authMode/);
+  assert.throws(() => mergeIamConfig({ ...dump, configFrom: undefined }, UNIFIED), /configFrom: unified-file/);
   assert.throws(() => mergeIamConfig({ ...dump, authMode: 'confidential', clientId: undefined }, undefined), /缺少 clientId/);
 });
 
@@ -86,10 +135,7 @@ test('Discovery 地址只接受带标准 well-known 后缀的 HTTP 回环模拟�
     'http://127.0.0.1:15599/issuer',
     'http://[::1]:15599/.well-known/openid-configuration',
   ]) assert.throws(() => parseDiscoveryUrl(bad));
-  const credentialed = new URL('http://127.0.0.1:15599/.well-known/openid-configuration');
-  credentialed.username = 'user';
-  credentialed.password = 'pass';
-  assert.throws(() => parseDiscoveryUrl(credentialed.href), /不能带凭据/);
+  assert.throws(() => parseDiscoveryUrl(withSyntheticCredentials('http://127.0.0.1:15599/.well-known/openid-configuration')), /不能带凭据/);
 });
 
 test('网关地址遵循 MOCK_GATEWAY_URL 的 URL 约束，去尾斜杠后输出', () => {
@@ -99,10 +145,7 @@ test('网关地址遵循 MOCK_GATEWAY_URL 的 URL 约束，去尾斜杠后输出
     'https://gateway.example/v1?key=1',
     'https://gateway.example/v1#frag',
   ]) assert.throws(() => parseGatewayUrl(bad));
-  const credentialed = new URL('https://gateway.example/v1');
-  credentialed.username = 'user';
-  credentialed.password = 'pass';
-  assert.throws(() => parseGatewayUrl(credentialed.href), /不能带凭据/);
+  assert.throws(() => parseGatewayUrl(withSyntheticCredentials('https://gateway.example/v1')), /不能带凭据/);
 });
 
 test('网关地址已监听时复用用户网关，空闲的 127.0.0.1 地址用内置模拟网关', async () => {
@@ -197,7 +240,7 @@ test('命令行参数有明确默认值，不把非法参数原文带入错误',
   assert.throws(() => parseCli(['--client-secret=DO_NOT_ECHO']), (error) => !error.message.includes('DO_NOT_ECHO'));
 });
 
-test('等待模拟服务需 Discovery 与 JWKS 都成功且字段完整', async () => {
+test('等待模拟服务需 Discovery 与 JWKS 都成功且字段完整，并在子进程被信号终止时立即失败', async () => {
   const calls = [];
   const fetchImpl = async (url) => {
     calls.push(String(url));
@@ -208,9 +251,45 @@ test('等待模拟服务需 Discovery 与 JWKS 都成功且字段完整', async 
   const discovery = await waitForMockReady('http://127.0.0.1:15599/.well-known/openid-configuration', { timeoutMs: 2000, fetchImpl });
   assert.equal(discovery.issuer, 'http://127.0.0.1:15599');
   assert.equal(calls.length, 3);
+  assert.match(describeMockStartupFailure({ mock: { exitCode: 1, signalCode: null } }), /退出码 1/);
+  assert.match(describeMockStartupFailure({ mock: { exitCode: null, signalCode: 'SIGKILL' } }), /被信号终止（SIGKILL）/);
+  assert.match(describeMockStartupFailure({ mock: { exitCode: null, signalCode: null }, stoppedSignal: 'SIGINT' }), /停止信号（SIGINT）/);
+  assert.equal(describeMockStartupFailure({ mock: { exitCode: null, signalCode: null } }), undefined);
   await assert.rejects(waitForMockReady('http://127.0.0.1:15599/.well-known/openid-configuration', {
-    timeoutMs: 1000, fetchImpl: async () => { throw new Error('down'); }, checkFailed: () => '子进程已退出',
-  }), /子进程已退出/);
+    timeoutMs: 1000,
+    fetchImpl: async () => { throw new Error('down'); },
+    checkFailed: () => describeMockStartupFailure({ mock: { exitCode: null, signalCode: 'SIGTERM' } }),
+  }), /被信号终止（SIGTERM）/);
+});
+
+test('--quit-old-app 只向目标旧 App 发 SIGTERM 并等待退出，不影响其他进程且超时报错', async (t) => {
+  const target = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const sibling = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => {
+    if (target.exitCode === null && target.signalCode === null) target.kill('SIGKILL');
+    if (sibling.exitCode === null && sibling.signalCode === null) sibling.kill('SIGKILL');
+  });
+  const isAlive = (child) => child.exitCode === null && child.signalCode === null;
+  await quitOldAppProcesses('/fake/app', [target.pid], {
+    timeoutMs: 3000,
+    pollMs: 30,
+    listIds: () => (isAlive(target) ? [target.pid] : []),
+  });
+  assert.equal(isAlive(target), false);
+  assert.equal(target.signalCode, 'SIGTERM');
+  assert.equal(isAlive(sibling), true);
+
+  const sent = [];
+  await assert.rejects(
+    quitOldAppProcesses('/fake/app', [4242], {
+      timeoutMs: 80,
+      pollMs: 20,
+      listIds: () => [4242],
+      killPid: (pid, signal) => { sent.push([pid, signal]); },
+    }),
+    /旧 App 未在 .*内退出（PID 4242）/
+  );
+  assert.deepEqual(sent, [[4242, 'SIGTERM']]);
 });
 
 function freePort() {

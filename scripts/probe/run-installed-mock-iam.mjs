@@ -78,40 +78,65 @@ export function parseCli(argv) {
 
 function unquoteYamlScalar(raw) {
   const value = raw.trim();
-  if (value.length >= 2 && ((value.startsWith("'") && value.endsWith("'"))
-      || (value.startsWith('"') && value.endsWith('"')))) {
-    return value.slice(1, -1);
+  if (value.startsWith("'")) {
+    const end = value.lastIndexOf("'");
+    if (end > 0) return value.slice(1, end);
   }
-  return value;
+  if (value.startsWith('"')) {
+    const end = value.lastIndexOf('"');
+    if (end > 0) return value.slice(1, end);
+  }
+  return value.replace(/\s+#.*$/u, '').trim();
 }
 
 /** 从 `dsh --profile heluo-desktop --dump-config` 的 heluo-iam 行提取生效覆盖值。 */
 export function parseIamConfigFromDump(text) {
   const lines = text.split(/\r?\n/u);
-  const start = lines.findIndex((line) => /^-\s+id:\s+heluo-iam\s*$/u.test(line));
+  const start = lines.findIndex((line) => /^(\s*)-\s+id:\s*(?:'heluo-iam'|"heluo-iam"|heluo-iam)(?:\s+#.*)?\s*$/u.test(line));
   if (start < 0) throw new Error('dsh --dump-config 中没有找到 heluo-iam 行；请确认该 profile 已安装企业插件。');
+  const itemIndent = lines[start].match(/^\s*/u)[0].length;
   let end = lines.length;
   for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^-\s/u.test(lines[index])) { end = index; break; }
+    const line = lines[index];
+    if (line.trim() === '' || line.trim().startsWith('#')) continue;
+    const lineIndent = line.match(/^\s*/u)[0].length;
+    if (lineIndent < itemIndent || (lineIndent === itemIndent && /^\s*-\s/u.test(line))) {
+      end = index;
+      break;
+    }
   }
-  const block = lines.slice(start, end);
+  const block = lines.slice(start + 1, end);
+  const configIndex = block.findIndex((line) => /^\s+config:(?:\s+#.*)?\s*$/u.test(line));
+  const configLines = [];
+  let configChildIndent = null;
+  if (configIndex >= 0) {
+    const configIndent = block[configIndex].match(/^\s*/u)[0].length;
+    for (const line of block.slice(configIndex + 1)) {
+      const trimmed = line.trim();
+      if (trimmed === '' || trimmed.startsWith('#')) continue;
+      const lineIndent = line.match(/^\s*/u)[0].length;
+      if (lineIndent <= configIndent) break;
+      if (configChildIndent === null) configChildIndent = lineIndent;
+      configLines.push({ line, indent: lineIndent });
+    }
+  }
   const scalar = (key) => {
     const pattern = new RegExp('^\\s+' + key + ':\\s*(.*?)\\s*$', 'u');
-    for (const line of block) {
-      const match = pattern.exec(line);
+    for (const entry of configLines) {
+      if (entry.indent !== configChildIndent) continue;
+      const match = pattern.exec(entry.line);
       if (match) return unquoteYamlScalar(match[1]);
     }
     return undefined;
   };
   let managedBaseUrl;
-  const managedLine = block.find((line) => /^\s+managedModels:\s*$/u.test(line));
-  if (managedLine) {
-    const indent = managedLine.match(/^\s*/u)[0].length;
-    for (const line of block.slice(block.indexOf(managedLine) + 1)) {
-      if (line.trim() === '') continue;
-      const lineIndent = line.match(/^\s*/u)[0].length;
-      if (lineIndent <= indent) break;
-      const match = /^\s+baseURL:\s*(.*?)\s*$/u.exec(line);
+  const managedIndex = configLines.findIndex((entry) => entry.indent === configChildIndent
+    && /^\s+managedModels:(?:\s+#.*)?\s*$/u.test(entry.line));
+  if (managedIndex >= 0) {
+    const managedIndent = configLines[managedIndex].indent;
+    for (const entry of configLines.slice(managedIndex + 1)) {
+      if (entry.indent <= managedIndent) break;
+      const match = /^\s+baseURL:\s*(.*?)\s*$/u.exec(entry.line);
       if (match) { managedBaseUrl = unquoteYamlScalar(match[1]); break; }
     }
   }
@@ -148,16 +173,20 @@ function readUnifiedIam(dshHome) {
 }
 
 export function mergeIamConfig(dump, unified) {
+  const effectiveUnified = dump?.configFrom === 'unified-file' ? unified : undefined;
   const pick = (key) => {
     const fromDump = dump?.[key];
     if (typeof fromDump === 'string' && fromDump.length > 0) return fromDump;
-    const fromFile = unified?.[key];
+    const fromFile = effectiveUnified?.[key];
     if (typeof fromFile === 'string' && fromFile.length > 0) return fromFile;
     return undefined;
   };
   const authMode = pick('authMode');
   if (authMode !== 'public' && authMode !== 'confidential') {
-    throw new Error('当前有效的 heluo-iam 配置没有可识别的 authMode；请先确认 profile 的 IAM 配置有效。');
+    const hint = dump?.configFrom === 'unified-file'
+      ? '请先确认 profile 的统一企业配置 .heluo-enterprise-config.json 有效。'
+      : '请先确认 profile 的 IAM 配置有效（统一配置包的运行期补丁必须保留 configFrom: unified-file）。';
+    throw new Error('当前有效的 heluo-iam 配置没有可识别的 authMode；' + hint);
   }
   const clientId = pick('clientId');
   if (!clientId) throw new Error('当前有效的 heluo-iam 配置缺少 clientId。');
@@ -191,7 +220,7 @@ function runDumpConfig(env) {
 export async function loadEffectiveIam({ env = process.env } = {}) {
   const dshHome = env.DSH_HOME || path.join(os.homedir(), '.dsh');
   const dump = parseIamConfigFromDump(runDumpConfig(env));
-  const unified = readUnifiedIam(dshHome);
+  const unified = dump.configFrom === 'unified-file' ? readUnifiedIam(dshHome) : undefined;
   return mergeIamConfig(dump, unified);
 }
 
@@ -327,9 +356,42 @@ export function resolveAppExecutable(appPath) {
 }
 
 function listRunningAppIds(executable) {
-  const result = spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  // macOS BSD ps 输出到管道时默认按 80 列截断，必须加 -ww 避免长 .app 路径被截断。
+  const result = spawnSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   if (result.error || result.status !== 0) throw new Error('无法查询当前 App 进程；未启动任何服务。');
   return findAppProcessIds(result.stdout, executable);
+}
+
+export async function quitOldAppProcesses(executable, existingIds, {
+  timeoutMs = 5000,
+  pollMs = 100,
+  listIds = listRunningAppIds,
+  killPid = process.kill,
+} = {}) {
+  for (const pid of existingIds) {
+    try { killPid(pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+  }
+  let remaining = existingIds;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    remaining = listIds(executable);
+    if (remaining.length === 0) return;
+  }
+  const waitLabel = timeoutMs >= 1000 ? Math.round(timeoutMs / 1000) + ' 秒' : timeoutMs + 'ms';
+  throw new Error('旧 App 未在 ' + waitLabel + '内退出（PID ' + remaining.join(', ') + '）；请手动 ⌘Q 后重试。未启动 mock。');
+}
+
+export function describeMockStartupFailure({ mock, mockError, stoppedSignal }) {
+  if (stoppedSignal) return '已收到停止信号（' + stoppedSignal + '）。';
+  if (mockError) return '无法启动模拟 IAM：' + (mockError.code ?? '未知错误');
+  if (mock?.exitCode !== null && mock?.exitCode !== undefined) {
+    return '模拟 IAM 启动后退出（退出码 ' + mock.exitCode + '）。';
+  }
+  if (mock?.signalCode !== null && mock?.signalCode !== undefined) {
+    return '模拟 IAM 启动后被信号终止（' + mock.signalCode + '）。';
+  }
+  return undefined;
 }
 
 export async function waitForMockReady(discoveryUrl, { timeoutMs = 15_000, checkFailed = () => undefined, fetchImpl = fetch } = {}) {
@@ -446,16 +508,7 @@ export async function main(argv) {
     throw new Error('检测到旧 App 进程仍在运行（PID ' + existingIds.join(', ') + '）。关闭窗口只会隐藏进程；请先按 ⌘Q 完全退出后重跑，或加 --quit-old-app。未启动 mock。');
   }
   if (existingIds.length > 0) {
-    for (const pid of existingIds) {
-      try { process.kill(pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
-    }
-    const deadline = Date.now() + 5000;
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      existingIds = listRunningAppIds(executable);
-      if (existingIds.length === 0) break;
-    }
-    if (existingIds.length > 0) throw new Error('旧 App 未在 5 秒内退出（PID ' + existingIds.join(', ') + '）；请手动 ⌘Q 后重试。未启动 mock。');
+    await quitOldAppProcesses(executable, existingIds);
   }
 
   printPlan(plan, []);
@@ -466,8 +519,8 @@ export async function main(argv) {
   const onSignal = (signal) => {
     if (stoppedSignal) return;
     stoppedSignal = signal;
-    if (app && app.exitCode === null) app.kill('SIGTERM');
-    if (mock && mock.exitCode === null) mock.kill('SIGTERM');
+    if (app && app.exitCode === null && app.signalCode === null) app.kill('SIGTERM');
+    if (mock && mock.exitCode === null && mock.signalCode === null) mock.kill('SIGTERM');
   };
   const onInterrupt = () => onSignal('SIGINT');
   const onTerminate = () => onSignal('SIGTERM');
@@ -479,8 +532,7 @@ export async function main(argv) {
     mock.on('error', (error) => { mockError = error; });
     try {
       await waitForMockReady(plan.discovery.url, {
-        checkFailed: () => mockError ? '无法启动模拟 IAM：' + (mockError.code ?? '未知错误')
-          : mock.exitCode !== null ? '模拟 IAM 启动后退出（退出码 ' + mock.exitCode + '）。' : undefined,
+        checkFailed: () => describeMockStartupFailure({ mock, mockError, stoppedSignal }),
       });
     } catch (error) {
       if (stoppedSignal) return 130;
