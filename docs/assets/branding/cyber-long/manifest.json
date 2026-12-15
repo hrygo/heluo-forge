@@ -369,6 +369,16 @@
       "sha256": "347aee990cb04993a7d21baf97cfc569d3969fa0f7b89895330de88ae4f82173"
     },
     {
+      "path": "components/forge-egm-symbol.png",
+      "bytes": 13264,
+      "sha256": "ac92b3a769ba1754941d93b3cbe6456714f04a5bc123f4e36a7e2ff3e4bc8fbd"
+    },
+    {
+      "path": "components/forge-egm-symbol.svg",
+      "bytes": 1003,
+      "sha256": "224dfd77640ed4a3e85ff1d5f2378f13556407625456ceda625646fcaa765f24"
+    },
+    {
       "path": "components/forge-engineering-app-icon.png",
       "bytes": 19136,
       "sha256": "1113125dc4f0f4abaa47629f5ec81fcf28ea851042950a3ffa9984cccdbe53b9"
