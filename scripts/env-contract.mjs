@@ -121,14 +121,20 @@ export function schema({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
       const here = leaves.filter((candidate) => candidate.steps[from] === step);
       if (leaf.steps.length === from + 1) {
         const { description, required: mandatory } = releaseEntryOf(leaf.path);
-        properties[step] = { type: 'string', description };
+        properties[step] = {
+          type: 'string',
+          ...(mandatory ? { minLength: 1, pattern: '\\S' } : {}),
+          description,
+        };
         if (mandatory) required.push(step);
       } else {
         // Of the groups only `secrets` says what it is: a section does, in its own definition.
         const said = step === RELEASE_SECRETS
           ? { description: `这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，${deliveredBy(section, here)}` }
           : {};
-        properties[step] = { type: 'object', ...said, ...objectOf(section, here, from + 1) };
+        const child = objectOf(section, here, from + 1);
+        properties[step] = { type: 'object', ...said, ...child };
+        if (child.required !== undefined) required.push(step);
       }
     }
     return { properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false };
@@ -137,17 +143,27 @@ export function schema({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
   const definitions = Object.fromEntries(RELEASE_DOCUMENT_PARTS.map((part) => [part, null]));
   for (const part of RELEASE_DOCUMENT_PARTS) {
     const properties = {};
+    const partRequired = [];
     for (const section of sections.filter((candidate) => candidate.under === part)) {
       // A section with nothing the document may carry is not in the document, so not in its shape.
       const carried = section.leaves.filter(({ ci }) => ci);
       if (carried.length === 0) continue;
       const { name, description, owner } = section;
       const title = description === undefined ? owner ?? '' : `${description}${owner === null ? '' : `（${owner}）`}`;
-      definitions[name] = { type: 'object', ...(title === '' ? {} : { description: title }), ...objectOf(section, carried, 0) };
+      const shape = objectOf(section, carried, 0);
+      definitions[name] = { type: 'object', ...(title === '' ? {} : { description: title }), ...shape };
       properties[name] = { $ref: `#/$defs/${name}` };
+      if (shape.required !== undefined) partRequired.push(name);
     }
-    definitions[part] = { type: 'object', description: PART_TITLES[part], properties, additionalProperties: false };
+    definitions[part] = {
+      type: 'object',
+      description: PART_TITLES[part],
+      properties,
+      ...(partRequired.length === 0 ? {} : { required: partRequired }),
+      additionalProperties: false,
+    };
   }
+  const rootRequired = RELEASE_DOCUMENT_PARTS.filter((part) => definitions[part].required !== undefined);
   return {
     $schema: SCHEMA_DIALECT,
     title: 'Heluo Forge 发布配置文档',
@@ -166,6 +182,7 @@ export function schema({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
       },
       ...Object.fromEntries(RELEASE_DOCUMENT_PARTS.map((part) => [part, { $ref: `#/$defs/${part}` }])),
     },
+    ...(rootRequired.length === 0 ? {} : { required: rootRequired }),
     additionalProperties: false,
     $defs: definitions,
   };
@@ -271,10 +288,15 @@ function stage(output) {
   }
   return judge(text).then((values) => {
     // The runner masks the Secret as one whole string. A value that reached a log line on its own
-    // would show, so each one is registered as a mask of its own.
-    for (const value of Object.values(values)) {
+    // would show, so each sensitive value is registered as a mask of its own: every secret
+    // regardless of length, and any private value long enough not to strike common words. Public
+    // values (such as the license identifier) are never masked.
+    for (const [path, value] of Object.entries(values)) {
+      const sensitivity = releaseEntryOf(path)?.sensitivity;
+      if (sensitivity === 'public') continue;
+      const minLength = sensitivity === 'secret' ? 1 : MASK_MIN_LENGTH;
       for (const form of new Set([value, value.trim()])) {
-        if (form.length >= MASK_MIN_LENGTH) process.stdout.write(`::add-mask::${form}\n`);
+        if (form.length >= minLength) process.stdout.write(`::add-mask::${form}\n`);
       }
     }
     // The build reads the document in the shape the Secret has: two parts, a section per namespace.

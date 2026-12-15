@@ -421,10 +421,48 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     // Only the staging command may hold the Secret: any other command would be a second way for the document to travel.
     rejected(RELEASE_BUNDLE.replace(STAGE_COMMAND, 'cat > "$RUNNER_TEMP/release-config.json" <<<"$HELUO_RELEASE_CONFIG"'), /the step that maps HELUO_RELEASE_CONFIG must run scripts\/env-contract\.mjs stage/);
     rejected(RELEASE_BUNDLE.replace(STAGE_COMMAND, `${STAGE_COMMAND} && node scripts/build-employee-package.mjs --config-json "$RUNNER_TEMP/release-config.json"`), /the build must not run in the step that maps HELUO_RELEASE_CONFIG/);
-    // The build reads the staged document: not the environment, not a file of its own, and not nothing.
+    // The build reads the staged document: not the environment, not a file of its own, not a
+    // different path than stage wrote, and not nothing; the whole build step is checked beyond 8 lines.
     rejected(RELEASE_BUNDLE.replace('--config-json "$RUNNER_TEMP/release-config.json"', '--config-from-env'), /must read the staged document with --config-json, not the environment or a file of its own/);
     rejected(RELEASE_BUNDLE.replace('--config-json "$RUNNER_TEMP/release-config.json"', '--config "$RUNNER_TEMP/release-config.json"'), /must read the staged document with --config-json, not the environment or a file of its own/);
     rejected(RELEASE_BUNDLE.replace('            --config-json "$RUNNER_TEMP/release-config.json" \\\n', ''), /must read the staged document with --config-json/);
+    rejected(RELEASE_BUNDLE.replace(
+      '            --config-json "$RUNNER_TEMP/release-config.json" \\',
+      '            --config-json "$RUNNER_TEMP/other-config.json" \\',
+    ), /must read the same staged document \(\$RUNNER_TEMP\/release-config\.json\) that stage wrote, not \$RUNNER_TEMP\/other-config\.json/);
+    const extraFlags = Array.from({ length: 10 }, (_, i) => `            --previous-issuer "https://old-${i}.corp.example" \\`).join('\n');
+    write(root, path, RELEASE_BUNDLE.replace(
+      '            --tag "$GITHUB_REF_NAME" \\\n',
+      `            --tag "$GITHUB_REF_NAME" \\\n${extraFlags}\n`,
+    ));
+    assert.deepEqual(checkRepo(root).errors, [], '--config-json after more than 8 lines of flags is still accepted');
+    rejected(RELEASE_BUNDLE.replace(
+      '            --remove-config-json',
+      `${extraFlags}\n            --config-from-env \\\n            --remove-config-json`,
+    ), /must read the staged document with --config-json, not the environment or a file of its own/);
+    // The staging step must run in the build job before the build step.
+    const stageStep = [
+      '      - name: Stage the release configuration',
+      '        env:',
+      `          ${STAGED}`,
+      '        run: |',
+      `          ${STAGE_COMMAND}`,
+      '',
+    ].join('\n');
+    rejected(
+      RELEASE_BUNDLE.replace(stageStep, '').replace(
+        '      - name: Attach to the draft Release',
+        `${stageStep}      - name: Attach to the draft Release`,
+      ),
+      /the staging step must come before scripts\/build-employee-package\.mjs/,
+    );
+    rejected(
+      RELEASE_BUNDLE.replace(stageStep, '').replace(
+        '      - name: Stage the desktop payload',
+        `${stageStep}      - name: Stage the desktop payload`,
+      ),
+      /the staging step must run in the same job as scripts\/build-employee-package\.mjs/,
+    );
     // The staged file holds every value of the configuration: the build removes it the moment
     // it has read it, and the job removes it again after the build whatever the outcome, for a
     // run that stopped before the build got that far.

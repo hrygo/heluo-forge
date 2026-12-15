@@ -396,7 +396,7 @@ function canExecute(path) {
 function verifyLauncher(path) {
   if (process.platform !== 'win32' && !canExecute(path)) chmodSync(path, 0o755);
   try {
-    const version = execFileSync(path, ['--version'], { windowsHide: true, timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    const version = execFileSync(path, ['--version'], { windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] });
     if (version.equals(Buffer.from('heluo-forge cli/1\n'))) return;
   } catch {
     // A staged file that cannot run must stay out of the shared command path.

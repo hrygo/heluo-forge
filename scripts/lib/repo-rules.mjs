@@ -333,6 +333,7 @@ export function checkReleaseBundleWorkflow(lines) {
   const stageCommand = `scripts/env-contract.mjs stage`;
   const buildCommand = 'scripts/build-employee-package.mjs';
   let staged = 0;
+  let stageLine = -1;
   let stagedFile;
   for (const [index, line] of lines.entries()) {
     // A comment is documentation: it may quote a mapping or an expression without
@@ -360,6 +361,7 @@ export function checkReleaseBundleWorkflow(lines) {
       continue;
     }
     staged += 1;
+    stageLine = index;
     const ancestors = ancestorsOf(lines, index);
     if (ancestors[0] !== 'env' || ancestors.includes('run') || ancestors.includes('with')) {
       problems.push(`${label} line ${index + 1} must map the secret through an env: block`);
@@ -382,28 +384,38 @@ export function checkReleaseBundleWorkflow(lines) {
   if (build === -1) {
     problems.push(`${label} does not run ${buildCommand}`);
   } else {
-    const flags = lines.slice(build, build + 8).filter((text) => /^\s*-{1,2}[A-Za-z]/u.test(text));
-    if (flags.some((text) => /^\s*--config(?:-from-env)?(?:\s|$)/u.test(text))) {
+    const step = stepLines(lines, build).filter((text) => !isComment(text)).join('\n');
+    const jobOf = (index) => {
+      const ancestors = ancestorsOf(lines, index);
+      const at = ancestors.indexOf('steps');
+      return at === -1 ? undefined : ancestors[at + 1];
+    };
+    const buildJob = jobOf(build);
+    const inTheBuildJob = (index) => buildJob !== undefined && jobOf(index) === buildJob;
+    if (stageLine !== -1) {
+      if (!inTheBuildJob(stageLine)) {
+        problems.push(`${label} line ${stageLine + 1}: the staging step must run in the same job as ${buildCommand}`);
+      } else if (stageLine > build) {
+        problems.push(`${label} line ${stageLine + 1}: the staging step must come before ${buildCommand}`);
+      }
+    }
+    if (/(?:^|\s)--config(?:-from-env)?(?=\s|=|$|\\)/mu.test(step)) {
       problems.push(`${label} line ${build + 1}: the build must read the staged document with --config-json, not the environment or a file of its own`);
     }
-    if (!flags.some((text) => /^\s*--config-json\s/u.test(text))) {
+    const buildConfig = /(?:^|\s)--config-json(?:\s+("?)([^"\s\\]+)\1)?/u.exec(step);
+    if (buildConfig === null || buildConfig[2] === undefined) {
       problems.push(`${label} line ${build + 1}: the build must read the staged document with --config-json`);
+    } else if (stagedFile !== undefined && buildConfig[2] !== stagedFile) {
+      problems.push(`${label} line ${build + 1}: the build must read the same staged document (${stagedFile}) that stage wrote, not ${buildConfig[2]}`);
     }
     // The staged file holds every value of the configuration, so it does not outlive its read:
     // the build removes it the moment it has read it, and the job removes it once more after
     // the build, whatever the outcome, for a run that stopped before the build got that far.
     // The step is looked for in the build's job alone: another job runs on another runner.
-    const step = stepLines(lines, build).filter((text) => !isComment(text)).join('\n');
     // A flag of its own, with nothing after it but the end of the line or a continuation.
     if (!/^\s*--remove-config-json\s*\\?$/mu.test(step)) {
       problems.push(`${label} line ${build + 1}: the build must remove the staged document once it has read it, with --remove-config-json`);
     }
-    const job = ancestorsOf(lines, build);
-    const inTheBuildJob = (index) => {
-      const ancestors = ancestorsOf(lines, index);
-      const at = ancestors.indexOf('steps');
-      return at !== -1 && ancestors[at + 1] === job[job.indexOf('steps') + 1];
-    };
     const removesStaged = stagedFile === undefined ? /^$/u
       : new RegExp(`\\brm\\s+(?:-[A-Za-z]+\\s+)*["']?${stagedFile.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?![\\w.-])`, 'u');
     const cleanup = lines.findIndex((line, index) => inTheBuildJob(index)

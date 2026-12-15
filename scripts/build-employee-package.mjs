@@ -52,7 +52,7 @@
  * the document
  * (`scripts/lib/release-config.mjs`). A local rehearsal passes the same document through the
  * environment (`--config-from-env` reads the `HELUO_RELEASE_CONFIG` variable, as the staging step
- * does) or writes the same keys as `path=value` lines in a file (`--config <file>`), and gives
+ * does), or writes the same keys as `path=value` lines in a file (`--config <file>`) and gives
  * the license and the companion registry as options.
  *
  * `--remove-config-json` goes with a document the workflow staged: the file holds every value
@@ -407,8 +407,12 @@ function recordOfEntries(entries) {
  *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
  */
 export function readReleaseConfiguration(source = {}) {
-  const { configJson, document: parsed, removeConfigJson = false } = source;
-  const document = configJson === undefined ? parsed : releaseConfigFromJsonText(stagedDocument(configJson, removeConfigJson));
+  const { config, configJson, env, document: parsed, removeConfigJson = false } = source;
+  const document = config !== undefined ? undefined
+    : configJson !== undefined ? releaseConfigFromJsonText(stagedDocument(configJson, removeConfigJson))
+    : parsed !== undefined ? parsed
+    : env !== undefined ? recordOf({ env })
+    : undefined;
   return judgeConfiguration({ ...source, document });
 }
 
@@ -775,6 +779,11 @@ export function buildEmployeePackage(input) {
   const output = resolve(input.output);
   const archive = `${output}.zip`;
   const { packageVersion, pluginVersion } = employeeVersionOf(input.tag, input.privateBuild ?? 1);
+  // A document is the whole configuration. With one as the source, the build's own inputs come
+  // from it alone: the caller's would be a second opinion on what the package ships.
+  if ((input.configJson !== undefined || input.env !== undefined) && (input.license !== undefined || input.companionsNpmRegistry !== undefined)) {
+    fail('BAD_ARGUMENT', 'a release configuration document gives the license and the companion registry itself (common.build.publicLicense and common.build.companionNpmRegistry): do not pass them as options beside --config-json or --config-from-env');
+  }
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
@@ -783,11 +792,6 @@ export function buildEmployeePackage(input) {
     config: input.config, configPath: input.configPath, configJson: input.configJson, removeConfigJson: input.removeConfigJson === true,
     env: input.env, secrets: input.secrets,
   });
-  // A document is the whole configuration. With one as the source, the build's own inputs come
-  // from it alone: the caller's would be a second opinion on what the package ships.
-  if (input.configJson !== undefined && (input.license !== undefined || input.companionsNpmRegistry !== undefined)) {
-    fail('BAD_ARGUMENT', 'a release configuration document gives the license and the companion registry itself (common.build.publicLicense and common.build.companionNpmRegistry): do not pass them as options beside --config-json');
-  }
   // With the other sources the caller gives the license; there is no document to defer to.
   const license = input.license ?? inputs.license;
   // The engineering suite is an extension like the others: it ships when the list names it.

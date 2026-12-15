@@ -187,7 +187,7 @@ Gitee 的令牌不进出包：5 个键都是连接参数，令牌在运行时取
 
 - 文档在 GitHub 之外只以 `0600` 文件存在，放在仓库之外。保存为 Secret 之后用完即删；要改一个键时在原文档上改，或重新用 `template` 生成骨架再填。
 - 可选键不写就是未配置，不需要占位取值；空白字符串与未写相同。
-- runner 在日志里只遮盖 Secret 的整串取值。单独印出的一个键的取值不是整串，不会被遮盖，所以暂存步骤为每个不短于 8 个字符的取值另行登记遮盖（§5.2）。更短的取值不登记：把 `true` 这样的词登记为遮盖，会让之后的每一行日志都被划掉这个词。
+- runner 在日志里只遮盖 Secret 的整串取值。单独印出的一个键的取值不是整串，不会被遮盖，所以暂存步骤按声明的 `sensitivity` 另行登记遮盖（§5.2）：`secret` 只要非空即登记，`private` 仅在长度不短于 8 个字符时登记（避免把 `true` 这类短词从后续日志划掉），`public` 不登记。
 - 工作流、制包脚本与错误信息都不输出取值；报错只点名键的路径，三种来源都一样（§5.4）。
 
 ### 3.4 与运行时环境变量的边界
@@ -300,7 +300,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
 
 - 读取方的键表、文档的段与路径、文档与键记录互转的解析与渲染、文档可携带的键清单与未声明的键的检查，见 `scripts/lib/release-config.mjs`。
 - Nacos 的键与字段对照表，见 `scripts/lib/nacos-release.mjs`。
-- 文档形状的 JSON Schema `docs/contracts/release-config.schema.json`，由 `node scripts/env-contract.mjs schema` 输出并入库，用 2020-12 方言：两部分、各段与各分组都是封闭的对象，每个键是它路径上的一个字符串属性，带它的 `description`，必填的键列在所在对象的 `required` 里，段上写明它是什么，每个 `secrets` 分组写明其中的密钥按哪个引用写入凭据库。用例核对入库文件与命令的输出逐字一致，并按生成器用到的关键字核对：骨架通过核对，写错的键、多出来的键、不是字符串的取值与缺失的必填键被标出；改声明后重新生成。管理员在文档顶层写 `$schema` 指向它的一份副本，编辑器即补全键名并做同样的标注。它不判定取值，也不写取决于别的键的规则：这两样由 `validate` 判。
+- 文档形状的 JSON Schema `docs/contracts/release-config.schema.json`，由 `node scripts/env-contract.mjs schema` 输出并入库，用 2020-12 方言：两部分、各段与各分组都是封闭的对象，每个键是它路径上的一个字符串属性，带它的 `description`，必填的键带非空与非空白约束（`minLength: 1`、`pattern: "\\S"`）并列在所在对象的 `required` 里，且 `required` 沿对象树向上汇总到各段所属部分与根对象，段上写明它是什么，每个 `secrets` 分组写明其中的密钥按哪个引用写入凭据库。用例核对入库文件与命令的输出逐字一致，并按生成器用到的关键字核对：骨架通过核对，写错的键、多出来的键、不是字符串的取值、空文档、缺必填段与空白必填键被标出；改声明后重新生成。管理员在文档顶层写 `$schema` 指向它的一份副本，编辑器即补全键名并做同样的标注。它不判定取值，也不写取决于别的键的规则：这两样由 `validate` 判。
 - 清单报告与文档骨架，由 `node scripts/env-contract.mjs report` 与 `template` 输出。`report` 加 `--json` 得到结构化结果，连同登记表。两者按部分与段列出每个键的路径、类别、是否必填、文档是否携带与 `description`，不含取值。管理员照它们录入。
 
 工作流没有由声明生成的部分：文档是一个整体，工作流不逐键引用。
@@ -460,8 +460,8 @@ IAM 客户端密钥的现有流程并入同一清单，绑定信息保留；旧�
 | 编号 | 规则 | 判据 |
 |---|---|---|
 | R1 | 配置只有一个入口 | `check:repo`：工作流不读取任何 Variable；除 runner 令牌外只映射 `HELUO_RELEASE_CONFIG` 这一个 Secret，映射行与 Secret 同名，经 `env:` 块给出，全工作流恰好一次；注释行不计 |
-| R2 | 取值只经暂存文件进入构建，暂存文件读完即删 | `check:repo`：映射该 Secret 的步骤必须运行 `scripts/env-contract.mjs stage`，不得运行构建；构建步骤必须带 `--config-json` 与 `--remove-config-json`，不得带 `--config` 与 `--config-from-env`；构建所在的作业在构建之后必须有一步 `if: always()` 删除暂存文件。用例：带标志的构建读完暂存文件后文件不在了，文档被拒时同样如此 |
-| R3 | 清单报告、文档骨架与 JSON Schema 同声明一致 | 用例：`report` 按部分与段列出每个键的路径与它的 `description`，不列声明之外的键，不含取值；`template` 是分两部分的骨架，键集合等于文档可携带的键集合，必填的三个有标记，每个分组的 `secrets` 排在最后；入库的 `docs/contracts/release-config.schema.json` 与 `schema` 的输出逐字一致，每个可携带的键在它的路径上并带它的 `description`，必填的键在 `required` 里，每个对象封闭；按生成器用到的关键字核对，骨架通过，写错的键、多出来的键、不是字符串的取值与缺失的必填键被标出 |
+| R2 | 取值只经暂存文件进入构建，暂存文件读完即删 | `check:repo`：映射该 Secret 的步骤必须运行 `scripts/env-contract.mjs stage`，不得运行构建，且须位于同一作业的构建步骤之前；整个构建步骤须带与 `stage --output` 相同路径的 `--config-json` 与 `--remove-config-json`，不得带 `--config` 与 `--config-from-env`；同一作业在构建之后必须有一步 `if: always()` 删除该暂存文件。用例：带标志的构建读完暂存文件后文件不在了，文档被拒时同样如此 |
+| R3 | 清单报告、文档骨架与 JSON Schema 同声明一致 | 用例：`report` 按部分与段列出每个键的路径与它的 `description`，不列声明之外的键，不含取值；`template` 是分两部分的骨架，键集合等于文档可携带的键集合，必填的三个有标记，每个分组的 `secrets` 排在最后；入库的 `docs/contracts/release-config.schema.json` 与 `schema` 的输出逐字一致，每个可携带的键在它的路径上并带它的 `description`，必填的键带 `minLength: 1` 与 `pattern: "\\S"` 且 `required` 沿对象树向上汇总，每个对象封闭；按生成器用到的关键字核对，骨架通过，写错的键、多出来的键、不是字符串的取值、空文档、缺必填段与空白必填键被标出 |
 | R4 | 声明的每个键都有读取点 | 声明加载时自检；用例证明每个键到达它的字段 |
 | R5 | 密钥不出现在补丁与插件包 | 用例证明密钥不进补丁与回执。统一构建在打包前自检：每个密钥取值的字节不在 `secrets/` 之外的包内文件与任何 tarball 里，出现即以 `SECRET_EXPOSED` 停止 |
 | R6 | 公版制品配置中性 | `assertNeutralPatch` |

@@ -141,7 +141,7 @@ Nacos 的键与字段对照表由声明派生。
 |---|---|---|
 | 文档可携带的键 | 声明里 `ci` 为真的键，共 48 个 | `scripts/lib/release-config.mjs` 派生；文档里出现别的部分、段或路径即拒绝 |
 | 文档骨架 | `node scripts/env-contract.mjs template` | 按部分与段分组，每个可携带的键在自己的路径上，必填的三个键标 `<required>`，其余留空；加 `--required` 只列必填的键 |
-| JSON Schema | `node scripts/env-contract.mjs schema` | 入库为 `docs/contracts/release-config.schema.json`：两部分、各段与各分组都是封闭的对象，每个可携带的键在自己的路径上并带它的说明，必填的三个键在 `required` 里；用例核对它与命令的输出逐字一致，并核对骨架通过、误写被标出 |
+| JSON Schema | `node scripts/env-contract.mjs schema` | 入库为 `docs/contracts/release-config.schema.json`：两部分、各段与各分组都是封闭的对象，每个可携带的键在自己的路径上并带它的说明，必填的三个键带非空约束（`minLength: 1`、`pattern: "\\S"`）并沿对象树向上汇总到各段所属部分与根对象的 `required`；用例核对它与命令的输出逐字一致，并核对骨架通过、误写与空文档/缺段/空白必填键被标出 |
 | 清单报告 | `node scripts/env-contract.mjs report` | 按部分与段分组，每个键的路径、类别、是否必填、文档是否携带与说明，末尾是扩展登记表；不含取值 |
 | 暂存文件 | `node scripts/env-contract.mjs stage --output <file>` | 与文档同形的两部分 JSON，只含写了取值的键，权限 `0600`；构建以 `--config-json <file>` 读它，带 `--remove-config-json` 时读完即删 |
 
@@ -158,7 +158,7 @@ Nacos 的键与字段对照表由声明派生。
 | 工作流不读取任何 Variable | 点名被读取的 Variable |
 | 除 runner 令牌外只映射 `HELUO_RELEASE_CONFIG`，映射行与 Secret 同名，经 `env:` 块给出，全工作流恰好一次 | 点名多出的 Secret、改名的那一行，或映射次数 |
 | 映射该 Secret 的步骤运行 `env-contract.mjs stage`，不运行构建 | 指出文件与行 |
-| 构建步骤带 `--config-json`，不带 `--config` 与 `--config-from-env` | 指出文件与行 |
+| 构建步骤在暂存步骤之后以与 `stage --output` 相同的路径带 `--config-json`，不带 `--config` 与 `--config-from-env` | 指出文件与行 |
 | 构建步骤带 `--remove-config-json`；同一作业在构建之后有一步以 `if: always()` 运行，脚本里删除暂存步骤写出的那个文件 | 指出文件与行，或说明缺这一步 |
 
 注释行不计：注释可以引用映射行与表达式。暂存命令与构建命令各自的拒绝不回显取值，这一项由用例断言。
@@ -299,7 +299,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 威胁 | 是否防护 | 依靠什么 |
 |---|---|---|
 | 取值进入公开仓库或公版制品 | 是 | 仓库只有声明；文档骨架与 JSON Schema 只有部分、段、路径与说明；公版制品配置中性，由 `assertNeutralPatch` 校验 |
-| 取值出现在 CI 日志 | 是 | 全部取值经一个 Secret 传入，runner 遮盖它的整串；暂存步骤为每个不短于 8 个字符的取值另行登记遮盖。文档不进脚本文本、命令行参数与错误信息：报错只点名键的路径，文档不成形时只报位置 |
+| 取值出现在 CI 日志 | 是 | 全部取值经一个 Secret 传入，runner 遮盖它的整串；暂存步骤按声明的 `sensitivity` 另行登记遮盖：`secret` 非空即登记，`private` 在长度不短于 8 个字符时登记，`public` 不登记。文档不进脚本文本、命令行参数与错误信息：报错只点名键的路径，文档不成形时只报位置 |
 | 配置取值被构建的子进程继承 | 是 | 配置只出现在暂存步骤的环境里。构建步骤及其子进程的环境里没有任何配置取值，构建只读暂存文件 |
 | 配置取值留在 runner 的磁盘上 | 限于读完之前 | 暂存步骤写出权限 `0600` 的文件，构建读完即删，文档被拒时同样已删；作业末尾无论成败再删一次，覆盖没走到构建的运行。文件在 runner 的临时目录，不进制品与 artifact。这是项目负责人 2026-12-15 确认的口径，取代「配置值只存在于构建进程内存」：构建步骤及其子进程的环境里因此可以没有任何配置取值，取舍见 [CORP-DSH-PLAN-046](../plans/2026-12-13-release-config-single-secret.md) §10 |
 | 员工包被解包或转发后直接读出密钥 | 是 | 包内只有密文 |
@@ -346,7 +346,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | 环节 | 状态 | 依据 |
 |---|---|---|
 | 声明、自检与派生表 | 已实现，离线验证 | 三个包内的声明与工具侧的三张表并入一个文件；加载自检有用例，扩展登记表的自检在内；密钥只在所属分组的 `secrets` 之下、引用名由路径推出、两个密钥的引用不相撞，各有用例与变异记录 |
-| 发布配置文档与暂存 | 已实现，离线验证 | CORP-DSH-PLAN-046。取值入口是环境里的一个 Secret、一份分 `common` 与 `plugin` 两部分的 JSON 文档；暂存命令解析文档、用构建的规则校验、为每个取值登记遮盖并写出 `0600` 文件；工作流只映射这一个 Secret，构建带 `--config-json` 与 `--remove-config-json`，读完即删，作业末尾无论成败再删一次。密钥写在 `secrets` 之外作为未知路径拒绝；`schema` 的输出入库为 `docs/contracts/release-config.schema.json`，用例核对它与命令的输出逐字一致，并核对骨架通过、误写被标出；键只以路径为名，文档、环境与本机文件三个来源出同一份配置，带小原键的本机文件与文档出同一个包，有用例。`tests/env-contract.test.mjs` 核对文档的每一类拒绝都不回显取值、遮盖与文件权限、步骤摘要只有部分、段与路径；`tests/check-repo.test.mjs` 对真实工作流的每一种偏离做过变异记录。发布工作流没有带暂存步骤与真实的 Secret 实跑 |
+| 发布配置文档与暂存 | 已实现，离线验证 | CORP-DSH-PLAN-046。取值入口是环境里的一个 Secret、一份分 `common` 与 `plugin` 两部分的 JSON 文档；暂存命令解析文档、用构建的规则校验、按 `sensitivity` 登记遮盖并写出 `0600` 文件；工作流只映射这一个 Secret，构建在暂存之后带同一路径的 `--config-json` 与 `--remove-config-json`，读完即删，作业末尾无论成败再删一次。密钥写在 `secrets` 之外作为未知路径拒绝；`schema` 的输出入库为 `docs/contracts/release-config.schema.json`，用例核对它与命令的输出逐字一致，并核对骨架通过、误写与空文档/缺段/空白必填键被标出；键只以路径为名，文档、环境与本机文件三个来源出同一份配置，带小原键的本机文件与文档出同一个包，有用例。`tests/env-contract.test.mjs` 核对文档的每一类拒绝都不回显取值、按 `sensitivity` 遮盖与文件权限、步骤摘要只有部分、段与路径；`tests/check-repo.test.mjs` 对真实工作流的每一种偏离做过变异记录。发布工作流没有带暂存步骤与真实的 Secret 实跑 |
 | 统一配置文件贯通出包、安装器与桌面壳 | 已实现，离线验证 | 步骤 2。统一构建在员工包根写 `enterprise-config.json`，不再写四个按文件分开的配置文件；安装器核对摘要后复制到 profile 根；桌面壳与站点包构建读其中的桌面段。IAM 的 CI 取值已不再写进补丁行，小原的取值也不写；真实员工包与三平台安装未实测 |
 | IAM 与底座改读统一配置文件 | 已实现，离线与锁定宿主验证 | 步骤 3。IAM 持有运行期唯一的读取入口，员工包的 IAM 行只写 `configFrom: "unified-file"`；底座在对象上公布文件里的每个命名空间并深冻结。`tests/forge-enterprise-host.test.mjs` 在锁定的 DSH `0.2.2-rc.5` 上核对：文件就位时 IAM 按文件运行、回调路由在文件写的路径上；文件缺失、不可信或那一段不合法时 IAM 拒绝加载、底座不公布；profile 级行整段替换。真实企业 IAM 未联调 |
 | 小原读自己的命名空间，令牌按引用读取 | 已实现，离线与锁定宿主验证 | 步骤 5。小原按底座公布的网络区域选用环境，把底座公布的 `xiaoyuan` 与原始行配置合并后交给自己的校验器；两个令牌在每次连接时经 `ctx.credentials` 按引用读取，启动时不读写凭据库；插件包内不再有 `private-environments.json`。`tests/forge-enterprise-host.test.mjs` 在锁定的 DSH `0.2.2-rc.5` 上核对：只写 `enabled: true` 的行通过宿主的 schema 校验；文件没有 `xiaoyuan` 段时装配以 `CONFIG_INVALID` 失败，有则原样公布、插件注册管理入口；profile 级行整段替换；没有区域记录时装配照常成立，写入记录后区域与 `xiaoyuan` 段出现在同一个底座对象上；带 `defaultEnvironment` 的旧行照常装配；开发 Profile 在行里写连接信息同样装配；装有底座的 Profile 只从凭据库读到令牌，不读 `$DSH_HOME/.env`。真实企业服务与目标机未联调 |

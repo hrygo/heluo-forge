@@ -1046,13 +1046,26 @@ test('staging reads the Secret, masks each value and writes the document for the
   const printed = staged.stdout.split('\n').filter((line) => line !== '');
   // The only lines are the masks and the count: no value is echoed as text.
   assert.match(printed.at(-1), /^staged \d+ of \d+ release configuration keys$/u);
-  // The runner masks the Secret as one whole string, so every value long enough to be worth
-  // a mask is registered as a mask of its own; a short one would strike a common word.
+  // The runner masks the Secret as one whole string, so every sensitive value is registered as a
+  // mask of its own by sensitivity: secrets regardless of length, private values at or above the
+  // length threshold, and public values never.
   const masks = printed.slice(0, -1);
   for (const [path, value] of leavesOf(source)) {
-    assert.equal(masks.includes(`::add-mask::${value}`), value.length >= 8, path);
+    const sensitivity = releaseEntryOf(path).sensitivity;
+    const expected = sensitivity === 'secret' || (sensitivity === 'private' && value.length >= 8);
+    assert.equal(masks.includes(`::add-mask::${value}`), expected, path);
   }
+  assert.equal(masks.includes(`::add-mask::${source.common.build.publicLicense}`), false, 'public values are never masked');
   assert.equal(masks.some((line) => /^(?!::add-mask::)/u.test(line)), false);
+  // A short secret (< 8 characters) is still masked so it cannot leak in job logs.
+  const shortOutput = join(root, 'staged', 'short-secret.json');
+  const shortSecret = 'sec-5';
+  const shortStaged = spawnSync(process.execPath, [COMMAND, 'stage', '--output', shortOutput], {
+    cwd: REPO, encoding: 'utf8',
+    env: { ...process.env, [RELEASE_CONFIG_SECRET]: JSON.stringify(withLeaf(source, 'plugin.iam.secrets.clientSecret', shortSecret)) },
+  });
+  assert.equal(shortStaged.status, 0, shortStaged.stderr);
+  assert.equal(shortStaged.stdout.split('\n').includes(`::add-mask::${shortSecret}`), true);
   // The build gets the document in the shape it reads it, in its two parts, in a file only its
   // owner may read: the sections the document gave, and under them only the keys that are set.
   assert.equal(statSync(output).mode & 0o077, 0);
@@ -1153,7 +1166,8 @@ function walkSchema(definition) {
 
 /**
  * What an editor marks in a document, judged by the keywords the generated schema uses: `type`,
- * `properties`, `required`, `additionalProperties` and a `$ref` to a definition of the same schema.
+ * `properties`, `required`, `additionalProperties`, `minLength`, `pattern` and a `$ref` to a
+ * definition of the same schema.
  */
 function markedBy(definition, document) {
   const problems = [];
@@ -1167,8 +1181,10 @@ function markedBy(definition, document) {
         if (stated === undefined) problems.push(`${at}: ${name} is not a key of the document`);
         else visit(stated, property, `${at}/${name}`);
       }
-    } else if (node.type === 'string' && typeof value !== 'string') {
-      problems.push(`${at}: must be a string`);
+    } else if (node.type === 'string') {
+      if (typeof value !== 'string') problems.push(`${at}: must be a string`);
+      else if (node.minLength !== undefined && value.length < node.minLength) problems.push(`${at}: must not be empty`);
+      else if (node.pattern !== undefined && !new RegExp(node.pattern, 'u').test(value)) problems.push(`${at}: must not be blank`);
     }
   };
   visit(definition, document, '');
@@ -1202,17 +1218,31 @@ test('the shape of the document is one JSON Schema, generated from the declarati
   assert.deepEqual(leaves.map(([path]) => path).sort(), ['$schema', ...RELEASE_DOCUMENT_KEYS].sort());
   for (const [path, property] of leaves) {
     assert.equal(property.type, 'string', path);
-    if (path !== '$schema') assert.equal(property.description, releaseEntryOf(path).description, path);
+    if (path !== '$schema') {
+      assert.equal(property.description, releaseEntryOf(path).description, path);
+      if (releaseEntryOf(path).required) {
+        assert.equal(property.minLength, 1, path);
+        assert.equal(property.pattern, '\\S', path);
+      } else {
+        assert.equal(property.minLength, undefined, path);
+        assert.equal(property.pattern, undefined, path);
+      }
+    }
   }
-  // Every object is closed: a key nobody declared is marked wherever it is written. A key declared
-  // required is in `required` of the object it sits in, and no optional key is.
+  // Every object is closed: a key nobody declared is marked wherever it is written. Every
+  // required leaf requires every ancestor object up to the document root, and no optional key or
+  // section without required keys is in `required`.
+  const requiredPaths = new Set(leaves.filter(([leafPath]) => leafPath !== '$schema' && releaseEntryOf(leafPath).required).map(([leafPath]) => leafPath));
+  const hasRequired = (prefix) => [...requiredPaths].some((leafPath) => leafPath === prefix || leafPath.startsWith(`${prefix}.`));
   for (const [path, node] of objects) {
     assert.equal(node.additionalProperties, false, path);
-    const mandatory = leaves
-      .filter(([leafPath, , owner]) => owner === path && leafPath !== '$schema' && releaseEntryOf(leafPath).required)
-      .map(([leafPath]) => leafPath.split('.').at(-1));
+    const mandatory = Object.keys(node.properties ?? {})
+      .filter((name) => hasRequired(path === '' ? name : `${path}.${name}`));
     assert.deepEqual(node.required ?? [], mandatory, path);
   }
+  assert.deepEqual(generated.required, ['common', 'plugin']);
+  assert.deepEqual(generated.$defs.common.required, ['build']);
+  assert.deepEqual(generated.$defs.plugin.required, ['iam']);
   // The tree is the skeleton's: in every block the `secrets` group is written last, and each group
   // of secrets says how what is written in it reaches the credential store.
   const order = leaves.map(([path]) => path);
@@ -1253,6 +1283,18 @@ test('the shape of the document is one JSON Schema, generated from the declarati
   assert.deepEqual(markedBy(generated, []), [': must be an object']);
   assert.deepEqual(markedBy(generated, { ...skeleton, common: { ...skeleton.common, build: { ...skeleton.common.build, desktopExtensions: ['xiaoyuan'] } } }),
     ['/common/build/desktopExtensions: must be a string']);
+  // An empty document, missing required sections and empty/blank required values are all marked.
+  assert.deepEqual(markedBy(generated, {}), [': common is required', ': plugin is required']);
+  assert.deepEqual(markedBy(generated, { common: {} }), [': plugin is required', '/common: build is required']);
+  assert.deepEqual(markedBy(generated, { common: { desktop: {} }, plugin: { xiaoyuan: {} } }), [
+    '/common: build is required', '/plugin: iam is required',
+  ]);
+  assert.deepEqual(markedBy(generated, { common: { build: { publicLicense: '' } }, plugin: { iam: { authMode: '', clientId: '' } } }), [
+    '/common/build/publicLicense: must not be empty', '/plugin/iam/authMode: must not be empty', '/plugin/iam/clientId: must not be empty',
+  ]);
+  assert.deepEqual(markedBy(generated, { common: { build: { publicLicense: '   ' } }, plugin: { iam: { authMode: '  ', clientId: '\t' } } }), [
+    '/common/build/publicLicense: must not be blank', '/plugin/iam/authMode: must not be blank', '/plugin/iam/clientId: must not be blank',
+  ]);
   // What the schema leaves to `validate`: a value, and a rule that depends on another key. The
   // skeleton lists nothing, so it leaves Xiaoyuan's keys blank; with the list naming Xiaoyuan the
   // shape is the same, and only the build's own rules refuse it (the test of `validate` below).

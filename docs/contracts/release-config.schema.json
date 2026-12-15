@@ -15,6 +15,10 @@
       "$ref": "#/$defs/plugin"
     }
   },
+  "required": [
+    "common",
+    "plugin"
+  ],
   "additionalProperties": false,
   "$defs": {
     "common": {
@@ -31,6 +35,9 @@
           "$ref": "#/$defs/build"
         }
       },
+      "required": [
+        "build"
+      ],
       "additionalProperties": false
     },
     "plugin": {
@@ -44,6 +51,9 @@
           "$ref": "#/$defs/xiaoyuan"
         }
       },
+      "required": [
+        "iam"
+      ],
       "additionalProperties": false
     },
     "desktop": {
@@ -94,6 +104,8 @@
       "properties": {
         "publicLicense": {
           "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
           "description": "公开制品声明的许可证标识"
         },
         "desktopExtensions": {
@@ -130,6 +142,8 @@
       "properties": {
         "authMode": {
           "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
           "description": "认证模式：confidential（企业目标部署必填）或 public（仅兼容无认证换票与刷新的部署）"
         },
         "clientAuthMethod": {
@@ -142,6 +156,8 @@
         },
         "clientId": {
           "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
           "description": "在 IAM 管理台登记的应用 client_id"
         },
         "discoveryUrl": {

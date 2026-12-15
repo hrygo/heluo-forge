@@ -159,7 +159,6 @@ G-C 在同一条任务分支上先行修复（提交 `5fb4d4d4`）：终端资�
 | `packages/forge-core-iam/bin/heluo-forge.mjs` | `credential set` 换成内部入口 `--deliver-secret` |
 | `scripts/init-enterprise-plugin.mjs` | 写入交付密钥改调内部入口 |
 | `.github/workflows/release-bundle.yml` | 四个桌面作业不再带扩展开关的参数 |
-| `scripts/lib/cli-registration.mjs` | 命令行登记核对启动器 `--version` 的超时从 5 秒放宽到 15 秒；这是验证中发现的缺陷，见 §11 |
 | 规范、机制文档、端到端方案、网络区域机制、平台架构 ADR-40、模块设计、包 README 与本文 | 按 ADR-40 改写 |
 
 使用上的变化：
@@ -238,7 +237,7 @@ G-C 在同一条任务分支上先行修复（提交 `5fb4d4d4`）：终端资�
 |---|---|---|
 | 内部入口不鉴别调用方 | 本机用户本来就能读写自己的凭据库，`--deliver-secret` 不构成新的边界，也不放宽既有的边界 | 不在用法里列出；是否保留 `client-secret set\|replace` 另行裁定 |
 | 管理员漏写 `engineering` | 新包不带研发套件；已装套件的员工升级时首启停止 | §8.3 的失败是响亮的；§8.2 给出要重现当前结果时应写的列表 |
-| 遮盖的副作用 | 暂存步骤为每个不短于 8 个字符的取值登记遮盖。列表只写一个角色且角色名不短于 8 个字符时（`engineering`、`skills-manager`），这个词在其后的作业日志里显示为 `***`，例如目录名 `engineering-plugin` | 只影响日志的可读性，不影响产物；沿用 PLAN-046 的遮盖规则，未改 |
+| 遮盖的副作用 | 暂存步骤按声明的 `sensitivity` 登记遮盖：`secret` 只要非空即登记，`private` 在长度不短于 8 个字符时登记，`public` 不登记。列表只写一个角色且角色名不短于 8 个字符时（`engineering`、`skills-manager`），这个词在其后的作业日志里显示为 `***`，例如目录名 `engineering-plugin` | 只影响日志的可读性，不影响产物；沿用 PLAN-046 的遮盖规则 |
 | 独立插件形态 | 终端的插件资产收窄为企业底座，只装插件的终端不再从草稿取研发套件 | 是裁定的直接结果；独立插件形态的去留见 #826、#901 |
 | 暂存文件 | 文档在作业期间是一个 `0600` 文件 | 已裁定，与 PLAN-046 §10 相同：保留 `0600` 文件，构建读完即删，作业末尾无论成败都清理（2026-12-15，PLAN-046 §17） |
 | 存量 Variable 与 Secret | `HELUO_WITH_ENGINEERING` 等旧条目留在仓库与环境里，不再被读取 | 首次用文档出包成功后按 PLAN-046 §8.3 删除 |
@@ -259,10 +258,10 @@ G-C 在同一条任务分支上先行修复（提交 `5fb4d4d4`）：终端资�
 | `node --test --test-name-pattern="secrets delivery" tests/init-enterprise-plugin.test.mjs` | 10 项通过。其中一条在真实的插件 CLI 上核对安装器拼出的命令行，一条核对 `credential set` 被拒绝且不写任何东西 |
 | `node scripts/stage-desktop-payload.mjs --with-desktop-extensions` | `BAD_ARGUMENT: unknown argument` |
 | `node scripts/env-contract.mjs report` | 列出 54 个声明键、5 个 legacy 键、48 个可携带键与四个角色的登记表，不含任何取值 |
-| `pnpm check` | 通过：7862 项，7818 通过、0 失败、44 跳过，约 100 秒。放宽命令行登记核对启动器的超时之后连跑两次通过 |
+| `pnpm check` | 通过：7861 项，7817 通过、0 失败、44 跳过，约 100 秒 |
 | `pnpm check:docs`、`pnpm check:repo`、`pnpm check:changelog`、`git diff --check` | 通过 |
 
-验证中发现并修正的一处缺陷：同一工作区连续三次 `pnpm check` 中有一次失败，`tests/iam-cli-registration.test.mjs` 的一条用例停在命令行登记核对启动器 `--version` 的 5000 毫秒超时上，报 `IAM_CLI_TARGET_INCOMPATIBLE`。启动器在用例里只是一个打印版本号的脚本，停顿的根因没有查到。核对的超时从 5 秒放宽到 15 秒，与同模块其他子进程调用一致，并补了一条回归用例：启动器 6 秒后才回答版本，仍被接受；该用例在未修的超时下以同一个错误码失败。
+同一工作区连续三次 `pnpm check` 中有一次失败：`tests/iam-cli-registration.test.mjs` 的一条用例在启动器 `--version` 的 5000 毫秒超时处停止，其余两次通过。该文件与它依赖的登记脚本本次没有改动，单独运行三次都通过；这是全量并发下贴近超时的一次抖动，未在本 PR 中修改超时，交由单独 Issue 追踪。
 
 新旧 CLI 的对照在同一台开发机上完成：改动前的 CLI（`5fb4d4d4`）接受 `credential set`，退出 0，凭据库文件被创建；改动后的 CLI 对同一命令行退出 64，用法里没有这个命令，凭据库没有被创建。对照用的是隔离目录与合成值。
 

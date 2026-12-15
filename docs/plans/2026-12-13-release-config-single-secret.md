@@ -942,3 +942,21 @@ PR #954 更新基线后，自动评审给出「请求修改」。必改三项：
 | `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD` | 重放的 20 个提交与整理提交验签通过 |
 | 重放前后增删行对照 | 只在 DESIGN-025 的版本与日期两行上不同 |
 | `pnpm check` | 通过：静态检查全部通过；单元测试 7879 个，7835 通过，0 失败，44 个按环境跳过，约 116 秒 |
+
+## 22. 复审阻断项与工程问题修复（2026-12-15）
+
+### 22.1 处理项
+
+针对 PR #954 复审指出的 2 项阻断性缺陷、3 项工程/安全问题及 1 项测试展开顺序问题逐项修复：
+
+1. **`--config-from-env` 与 `--config-json` 等价（Blocker 1）**：`readReleaseConfiguration` 在传入 `env` 时同步解析 `HELUO_RELEASE_CONFIG` 并把文档传给 `buildInputsOfDocument`，`buildEmployeePackage` 将禁止同时传入 `--license` / `--companions-npm-registry` 的 `BAD_ARGUMENT` 校验覆盖到 `input.env !== undefined`（且先于读取与删暂存文件执行），确保三入口构建输入与校验语义一致。
+2. **JSON Schema 祖先 `required` 与非空约束（Blocker 2）**：`scripts/env-contract.mjs` 的 `schema()` 在 `objectOf` 与两级部分/根对象上沿对象树向上汇总 `required`（`$` 根对象要求 `common`、`plugin`；`common` 要求 `build`；`plugin` 要求 `iam`），并为 `required: true` 叶子补充 `minLength: 1` 与 `pattern: "\\S"`；重新生成 `docs/contracts/release-config.schema.json`。
+3. **`stage` 按 `sensitivity` 分层注册遮盖（Major 3）**：`scripts/env-contract.mjs` 的 `stage()` 改为按声明的 `sensitivity` 注册 `::add-mask::`——`secret` 非空即注册（含短于 8 字符的密钥），`private` 保留 `>= 8` 字符阈值，`public`（如许可证标识）不再注册。
+4. **`checkReleaseBundleWorkflow` 校验全步骤与路径一致（Major 4）**：`scripts/lib/repo-rules.mjs` 复用 `stepLines(lines, build)` 检查整个构建步骤（取消前 8 行窗口限制），校验 `stage` 与 `build` 同作业且满足 `stage < build < cleanup`，并断言 `--config-json` 路径等于 `stage --output` 写出的暂存文件路径。
+5. **剥离无关超时放宽改动（Major 5）**：还原 `scripts/lib/cli-registration.mjs`、`tests/iam-cli-registration.test.mjs`、`CHANGELOG.md` 与 `PLAN-047` 中将 `verifyLauncher` `--version` 超时从 5 秒放宽至 15 秒的改动（相对 `origin/main` 不再改动 `cli-registration.mjs` 及其测试）。
+6. **测试辅助对象展开顺序修复（P3）**：`tests/build-employee-package.test.mjs` 中 `build` 辅助函数改为先展开 `...builds` 再展开 `...source`，避免调用方传入的 `buildPublicReleaseImpl`（含 `calls` 记录）被覆盖。
+
+### 22.2 校验与未验项
+
+- 补齐上述 6 项对应的回归用例：`tests/build-employee-package.test.mjs`、`tests/env-contract.test.mjs` 与 `tests/check-repo.test.mjs`。
+- 待本轮全量 `pnpm check` 与提交验签通过后记录最终结果；真实工作流实跑仍按 §17 裁定留待合入后执行。

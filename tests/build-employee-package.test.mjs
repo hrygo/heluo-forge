@@ -340,7 +340,7 @@ test('Xiaoyuan keys in a KEY=VALUE file build the package a document builds', (t
   const out = temp(t, 'forge-private-xiaoyuan-file-');
   const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers };
   const values = { ...VALUES, 'common.build.desktopExtensions': 'xiaoyuan', ...XIAOYUAN };
-  const build = (name, source) => buildEmployeePackage({ repoRoot: root, tag: 'v1.2.3', output: join(out, name), ...source, ...builds });
+  const build = (name, source) => buildEmployeePackage({ repoRoot: root, tag: 'v1.2.3', output: join(out, name), ...builds, ...source });
   const fromFile = build('file', { configPath: writeEnvFile(t, values), license: 'Apache-2.0' });
   const fromDocument = build('document', { env: documentEnv(values) });
   // The same rows, the same connection, the same tokens: the source changes nothing but where the license is stated.
@@ -1812,7 +1812,8 @@ test('--companions-npm-registry 只经注入的 pack 命令取包，命令形如
     repoRoot: root,
     tag: TAG,
     output,
-    env: documentEnv({ ...VALUES, 'common.build.desktopExtensions': 'engineering' }),
+    configPath: writeEnvFile(t, { ...VALUES, 'common.build.desktopExtensions': 'engineering' }),
+    license: 'Apache-2.0',
     companionsNpmRegistry: 'https://npm.corp.example/repository/npm',
     buildPublicReleaseImpl: builderWithCompanions({ commit, companions: [{ name: TEAMFLOW, version: TEAMFLOW_VERSION, required: true }] }),
     buildCliLaunchersImpl: fakeCliLaunchers,
@@ -1863,15 +1864,16 @@ test('发布配置文档是第三个入口：同一份配置经文档、KEY=VALU
   };
   const calls = [];
   const builds = { buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers };
-  // The document states the license under its own key; the other two sources take it as an option.
+  // Both document entries (`--config-json` and `--config-from-env`) carry the license under their
+  // own key; the `KEY=VALUE` file alone takes it as an option.
   const sources = {
     document: { configJson: writeDocument(t, documentOf({ ...configuration, 'common.build.publicLicense': 'Apache-2.0' })) },
     file: { configPath: writeEnvFile(t, configuration), license: 'Apache-2.0' },
-    environment: { env: documentEnv(configuration), license: 'Apache-2.0' },
+    environment: { env: documentEnv(configuration) },
   };
   const built = {};
   for (const [name, source] of Object.entries(sources)) {
-    built[name] = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, name), ...source, ...builds });
+    built[name] = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, name), ...builds, ...source });
     assert.equal(inspectEmployeePackage(built[name].output).ok, true, name);
   }
   assert.deepEqual(calls.map((call) => call.license), ['Apache-2.0', 'Apache-2.0', 'Apache-2.0']);
@@ -1962,17 +1964,53 @@ test('统一构建自身的输入也只来自文档：许可与伴随包源由�
   }
   assert.deepEqual(readdirSync(out).sort(), ['engineering', 'engineering.zip', 'plain', 'plain.zip'], 'a refused build leaves nothing behind');
 
-  // The document is the whole configuration: the same decisions given as options beside it
-  // would be a second opinion on what the package ships.
+  // The document is the whole configuration: whether passed by `--config-json` or by
+  // `--config-from-env`, the same decisions given as options beside it would be a second opinion.
   const document = writeDocument(t, documentOf(stated));
-  const beside = (extra) => () => buildEmployeePackage({
-    repoRoot: root, tag: TAG, output: join(out, 'beside'), configJson: document,
+  const envStated = envOf(JSON.stringify(documentOf(stated)));
+  const beside = (source, extra) => () => buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'beside'), ...source,
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers, ...extra,
   });
-  for (const extra of [{ license: 'MIT' }, { companionsNpmRegistry: 'https://npm.corp.example' }]) {
-    expectCode(beside(extra), 'BAD_ARGUMENT', /do not pass them as options beside --config-json/u);
+  for (const source of [{ configJson: document }, { env: envStated }]) {
+    for (const extra of [{ license: 'MIT' }, { companionsNpmRegistry: 'https://npm.corp.example' }]) {
+      expectCode(beside(source, extra), 'BAD_ARGUMENT', /do not pass them as options beside --config-json or --config-from-env/u);
+    }
   }
   assert.equal(existsSync(join(out, 'beside')), false);
+
+  // `--config-from-env` reads the same document and applies the same `common.build.*` inputs and
+  // refusals as `--config-json`: missing license, invalid companion registry, unlisted engineering,
+  // and passing the license and companion registry through to the builders.
+  for (const [values, code, pattern] of [
+    [base, 'CONFIG_INVALID', /^common\.build\.publicLicense is not set/u],
+    [{ ...stated, 'common.build.companionNpmRegistry': 'https://npm.corp.example' }, 'CONFIG_INVALID', /^common\.build\.companionNpmRegistry is set, but common\.build\.desktopExtensions does not list engineering$/u],
+    [{ ...listed, 'common.build.companionNpmRegistry': 'ftp://npm-7f3a.corp.example' }, 'CONFIG_INVALID', /^common\.build\.companionNpmRegistry must be an http\(s\) URL$/u],
+  ]) {
+    const calls = [];
+    assert.throws(() => buildEmployeePackage({
+      repoRoot: root, tag: TAG, output: join(out, 'refused-env'), env: envOf(JSON.stringify(documentOf(values))),
+      buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }), buildCliLaunchersImpl: fakeCliLaunchers,
+    }), (error) => error.code === code && pattern.test(error.message), pattern.source);
+    assert.deepEqual(calls, []);
+  }
+  const envCalls = [];
+  const envPacked = [];
+  const envEngineering = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'env-engineering'),
+    env: envOf(JSON.stringify(documentOf({ ...listed, 'common.build.companionNpmRegistry': 'https://npm.corp.example/repository/npm' }))),
+    buildPublicReleaseImpl: builderWithCompanions({ commit, calls: envCalls, companions: [suite] }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+    packCompanionImpl: (declaration, { registry, destination }) => {
+      envPacked.push({ declaration, registry });
+      writeFileSync(join(destination, companionTarballName(declaration)), companionBytes(declaration));
+    },
+  });
+  assert.deepEqual(envCalls.map((call) => [call.license, call.entry ?? ENTRY]), [['Apache-2.0', ENTRY], ['Apache-2.0', ENGINEERING]]);
+  assert.deepEqual(envPacked.map(({ declaration: { name, version, required }, registry }) => ({ name, version, required, registry })), [
+    { ...suite, registry: 'https://npm.corp.example/repository/npm' },
+  ]);
+  assert.deepEqual(envEngineering.companions, engineering.result.companions);
   // A directory of companion tarballs is a handover path, not a value: it stays, and it needs
   // the suite in the document's list.
   const from = temp(t, 'forge-companions-from-');
