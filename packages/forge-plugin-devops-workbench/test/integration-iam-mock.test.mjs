@@ -83,7 +83,7 @@ test('end-to-end Host plugin + webServer HTTP loop against external mock-dop-ser
   const disposers = [];
   const fakeCtx = {
     iam: mockIam,
-    connection: { requestRejection: () => undefined },
+    connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) },
     devops: { available: true },
     gitee: { available: true },
     webServer: {
@@ -97,8 +97,12 @@ test('end-to-end Host plugin + webServer HTTP loop against external mock-dop-ser
       },
     },
     provide() {},
-    inject() {
-      return () => {};
+    inject(names, callback) {
+      if (!names.includes('connection')) return () => {};
+      return callback({
+        connection: fakeCtx.connection,
+        'connection.authentication': { authenticate: () => undefined },
+      }) ?? (() => {});
     },
     effect(fn) {
       const d = fn();

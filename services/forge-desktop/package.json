@@ -17,7 +17,7 @@
     "README.md"
   ],
   "devDependencies": {
-    "electron": "44.7.0",
+    "electron": "44.12.2",
     "electron-builder": "26.0.12"
   }
 }

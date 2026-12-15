@@ -917,30 +917,33 @@ export function apply(ctx) {
                 yield { type: 'finish', reason: { kind: 'stop' } };
               },
             });
-            const activation = await subagents.startActivation({
-              provider: 'fork',
-              label: 'probe-fork-child',
-              parent: agent,
-              childId,
-              agentOptions: { provider: 'probe-host', model: 'probe-model' },
-              prompt: [{ type: 'text', text: 'probe: 只验证委派路径，不要求模型执行' }],
-              cwd: dir,
-              signal: AbortSignal.timeout(20_000),
-              delivery: 'caller',
-            });
             try {
-              const outcome = await Promise.race([activation.result, sleep(15_000).then(() => undefined)]);
-              const acceptedChild = activation.childId === childId;
-              const acceptedMessage = typeof activation.messageId === 'string' && activation.messageId.length > 0;
-              const modelUnavailable = (llmService?.listProviders().length ?? 0) === 0;
-              const stopReason = outcome?.stopReason;
-              const settled = modelUnavailable ? stopReason === 'error' : typeof stopReason === 'string' && stopReason.length > 0;
-              return {
-                ok: acceptedChild && acceptedMessage && settled,
-                detail: { acceptedChild, acceptedMessage, stopReason, modelUnavailable, timedOut: outcome === undefined },
-              };
+              const activation = await subagents.startActivation({
+                provider: 'fork',
+                label: 'probe-fork-child',
+                parent: agent,
+                childId,
+                agentOptions: { provider: 'probe-host', model: 'probe-model' },
+                prompt: [{ type: 'text', text: 'probe: 只验证委派路径，不要求模型执行' }],
+                cwd: dir,
+                signal: AbortSignal.timeout(20_000),
+                delivery: 'caller',
+              });
+              try {
+                const outcome = await Promise.race([activation.result, sleep(15_000).then(() => undefined)]);
+                const acceptedChild = activation.childId === childId;
+                const acceptedMessage = typeof activation.messageId === 'string' && activation.messageId.length > 0;
+                const modelUnavailable = (llmService?.listProviders().length ?? 0) === 0;
+                const stopReason = outcome?.stopReason;
+                const settled = modelUnavailable ? stopReason === 'error' : typeof stopReason === 'string' && stopReason.length > 0;
+                return {
+                  ok: acceptedChild && acceptedMessage && settled,
+                  detail: { acceptedChild, acceptedMessage, stopReason, modelUnavailable, timedOut: outcome === undefined },
+                };
+              } finally {
+                await activation.dispose();
+              }
             } finally {
-              await activation.dispose();
               probeAdapter?.();
             }
           } finally {

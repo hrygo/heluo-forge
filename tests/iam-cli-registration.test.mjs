@@ -789,7 +789,7 @@ for (const repair of [false, true]) {
     });
     syncBuiltinESMExports();
     try {
-      assert.equal(prepareCliBinding({ name: 'heluo-desktop', dir: issued.profileDir }, { desktop: true }), null);
+      assert.equal(prepareCliBinding({ name: 'heluo-desktop', dir: issued.profileDir, overlayPaths: [] }, { desktop: true }), null);
     } finally {
       interrupt.mock.restore();
       syncBuiltinESMExports();

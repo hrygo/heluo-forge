@@ -8,6 +8,7 @@
  *   3. 卸载（effect disposer）时中断全部在途 HTTP 请求并清空 RMP `_tk` 与 profile 缓存。
  */
 import { Config, resolveEnvConfig, validateConfig } from './shared/config.mjs';
+import { bindConnectionAdmission } from '@heluo/forge-enterprise-bundle/connection-admission';
 import { createWorkbenchHttpApi, toNodeRoute, WORKBENCH_API_PREFIX } from './http.mjs';
 import { createPreferencesStore } from './shared/preferences.mjs';
 import { createRuntimeConfigStore } from './shared/runtime-config.mjs';
@@ -75,29 +76,10 @@ export function apply(ctx, rawConfig = {}) {
   let iamRef = pickService(ctx, 'iam', warnEvent);
   let devopsRef = pickService(ctx, 'devops', warnEvent);
   let giteeRef = pickService(ctx, 'gitee', warnEvent);
-  let connectionRef = pickService(ctx, 'connection', warnEvent);
   let networkRef = pickService(ctx, BASE_SERVICE, warnEvent)?.network ?? null;
-  // 新版宿主把来源策略与凭据校验收进 connection.admit，内部读取
-  // connection.authentication 子服务；严格注入代理要求同一作用域声明两者。
-  // 旧版宿主没有该子服务时保持 null 走旧守卫。
-  let authenticationRef = null;
-  let admitRef = null;
-  if (typeof ctx?.inject === 'function') {
-    try {
-      ctx.inject(['connection', 'connection.authentication'], (host) => {
-        authenticationRef = host['connection.authentication'];
-        const connection = host.connection;
-        admitRef = typeof connection?.admit === 'function' ? (request) => connection.admit(request) : null;
-        return () => {
-          authenticationRef = null;
-          admitRef = null;
-        };
-      });
-    } catch {
-      authenticationRef = null;
-      admitRef = null;
-    }
-  }
+  // 当前基线起唯一准入接缝是 connection.admit；共享绑定同时声明
+  // connection.authentication，严格注入代理才允许 admit 读取它的子服务。
+  const connectionAdmission = bindConnectionAdmission(ctx);
 
   const preferencesStore = createPreferencesStore();
   const runtimeConfigStore = createRuntimeConfigStore();
@@ -120,15 +102,7 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   const httpApi = createWorkbenchHttpApi(service, {
-    getConnection: () => {
-      const connection = connectionRef ?? pickService(ctx, 'connection');
-      try {
-        if (connection && typeof connection.requestRejection === 'function') return connection;
-      } catch {
-        // 新版宿主的严格代理拒绝读取未注入的 requestRejection。
-      }
-      return { connection, authentication: authenticationRef, admit: admitRef };
-    },
+    getConnection: connectionAdmission.getConnection,
   });
   const routeHandler = toNodeRoute(httpApi);
   let mountedWebServer = null;
@@ -219,12 +193,6 @@ export function apply(ctx, rawConfig = {}) {
         if (giteeRef === scope.gitee) giteeRef = null;
       };
     });
-    ctx.inject(['connection'], (scope) => {
-      connectionRef = scope.connection;
-      return () => {
-        if (connectionRef === scope.connection) connectionRef = null;
-      };
-    });
     // 底座晚于工作台就绪（或被撤回）时，用它公布的那一刻重算生效地址；区域入口没变则不动。
     ctx.inject([BASE_SERVICE], (scope) => {
       const next = scope.forgeEnterpriseBase?.network ?? null;
@@ -273,9 +241,10 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   if (typeof ctx?.effect === 'function') {
-    ctx.effect(() => () => {
+    ctx.effect(() => async () => {
       service.dispose();
       mountedWebServer = null;
+      await connectionAdmission.dispose();
     });
   }
 

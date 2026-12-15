@@ -587,6 +587,8 @@ test('managed Desktop accepts only the fixed parsed readiness overlay', (t) => {
     { id: 'web-runtime', name: '@deepseek-ai/dsh-web-app', inject: ['webStartup', 'forgeEnterpriseBase'] },
   ];
   const prepare = (rows) => prepareCliBinding({ ...f.profile, overlayPaths: [f.writeOverlays(rows)] }, { ...f.options, desktop: true });
+  assert.equal(prepareCliBinding({ ...f.profile, overlayPaths: undefined }, { ...f.options, desktop: true }), null,
+    'a missing overlay list is unreadable, not an empty readiness overlay');
   const publish = prepare(overlays);
   assert.equal(typeof publish, 'function');
   assert.equal(publish(f.binding), true);

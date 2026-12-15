@@ -20,7 +20,8 @@
 
 ### Changed
 
-- DSH 基线升至 `0.3.0-rc.2`：同源守卫改用 `connection.admit`（来源策略与凭据一并校验），安装演练与锁定宿主用例在 rc.2 上复验（#963）。
+- DSH 基线升至 `0.3.0-rc.2`：同源守卫改用唯一的 owner `connection.admit`（来源策略与凭据一并校验），压缩默认值钩子在 Loader 兄弟行就绪后才公布底座服务，安装演练与锁定宿主用例在 rc.2 上复验（#963）。
+- 桌面壳 Electron 升至 `44.12.2`：内置 Node 24.23.0 满足根工程 `>=24.22.3` 的运行时下限，桌面钉版测试与锁文件同步更新。市场插件的 `engines.dsh` 下限在非零补丁基线上保持同线基础版本，`apply --engines` 与 `check` 使用同一公式。
 - Draft Release 正文改为严格取自 tag 中对应 `CHANGELOG.md` 版本正文，构建溯源移入独立清单资产；发布链路保持 Draft-only，并在终检复核正文摘要、草稿状态与 `published_at:null`。
 - `forge-plugin-experts` 完成 V1.1.0 Phase 1 架构收敛：退役 Track B `@` 语法，引入 `LOCKED_REVOKED` 锁定态与策略绑定校验（#880）。
 - `forge-plugin-devops-workbench` 重构 RMP SSO singleflight 取消解耦与缓存代次管理，避免并发请求互相取消导致登录态失效（#872）。
@@ -42,6 +43,9 @@
 - 删除管理员命令 `heluo-forge credential set`：不是 IAM 客户端密钥的密钥只随员工包交付，由安装器写入；小原随包时两个令牌必须随包给出，不再支持留空后由管理员在各终端预置。`heluo-forge client-secret set|replace` 不变（#956）。
 
 ### Fixed
+
+- 宿主探针在 `DSH_HOST_PROBE_ONLY` 指定未知检查或没有任何选中项时不再以 `0/0` 退出 0；子代理启动失败时探针模型适配器也会注销。
+- 凭据 CLI 绑定把缺失的 `overlayPaths` 视为不可读并撤销离线授权，不再跳过桌面就绪 overlay 检查；`fail-loud` 只走一个致命通道。
 - 修复 CI 环境下 git 启动竞态条件与 IAM 日志轮转偶发失败问题（#897）。
 - `@heluo/forge-plugin-devops-workbench` 本地文档澄清超 32 KiB 时改为按字节边界截断并在警告中说明，不再直接拒绝（#751）。
 - `@heluo/forge-plugin-devops` 补齐告警框内边距度量常量，生成 CSS 不再出现 `undefinedpx`（#749）。

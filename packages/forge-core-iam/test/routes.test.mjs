@@ -52,7 +52,8 @@ async function call(handler, method, url, headers = {}, body, remoteAddress) {
 }
 
 // DSH Connection admits the request unless a test overrides it.
-const ADMITTED = { requestRejection: () => undefined };
+const OWNER_PEER = { principal: { kind: 'owner' } };
+const ADMITTED = { admit: () => ({ peer: OWNER_PEER }) };
 
 function routes(service, options = {}) {
   return createIamRoutes(service, { getConnection: () => ADMITTED, ...options });
@@ -167,9 +168,9 @@ test('the API defers Host and Origin policy to DSH Connection', async () => {
   let seen = 0;
   const handler = routes(service(), {
     getConnection: () => ({
-      requestRejection({ headers }) {
+      admit({ headers }) {
         seen += 1;
-        return headers.host === 'evil.example:4567' ? 403 : undefined;
+        return headers.host === 'evil.example:4567' ? { rejection: 403 } : { peer: OWNER_PEER };
       },
     }),
   });
@@ -195,7 +196,7 @@ test('a rejected API request never reads the shared session', async () => {
   const handler = routes(service({
     syncFromStore: async () => { reads += 1; },
     getView: () => { reads += 1; return { ...view, principal: 'E1001' }; },
-  }), { getConnection: () => ({ requestRejection: () => 403 }) });
+  }), { getConnection: () => ({ admit: () => ({ rejection: 403 }) }) });
   const res = await call(handler, 'GET', '/api/forge-iam/view', { host: 'evil.example:4567' });
   assert.equal(res.statusCode, 403);
   assert.doesNotMatch(res.text(), /E1001/);
@@ -448,7 +449,7 @@ test('the management API requires DSH Connection authentication', async () => {
   const handler = routes(service({
     getView: () => { reads += 1; return view; },
     signOut: async () => { mutations += 1; return { view }; },
-  }), { getConnection: () => ({ requestRejection: () => 401 }) });
+  }), { getConnection: () => ({ admit: () => ({ rejection: 401 }) }) });
   const read = await call(handler, 'GET', '/api/forge-iam/view', { host: '127.0.0.1:4567' });
   assert.equal(read.statusCode, 401);
   assert.equal(read.json().error.code, 'IAM_UNAUTHENTICATED');
@@ -471,40 +472,37 @@ test('the management API fails closed when Connection is unavailable', async () 
   assert.equal(reads, 0);
 });
 
-test('the management API admits a request the 0.3.0 Connection verifier accepts', async () => {
+test('the management API admits a request the 0.3.0 Connection seam accepts for the owner', async () => {
   let reads = 0;
   const handler = routes(service({ getView: () => { reads += 1; return view; } }), {
-    getConnection: () => ({
-      connection: undefined,
-      authentication: { authenticate: () => ({ peer: { id: 'synthetic' } }) },
-    }),
+    getConnection: () => ({ admit: () => ({ peer: OWNER_PEER }) }),
   });
   const res = await call(handler, 'GET', '/api/forge-iam/view', { host: '127.0.0.1:4567' });
   assert.equal(res.statusCode, 200);
   assert.equal(reads, 1);
 });
 
-test('the 0.3.0 Connection verifier rejection is passed through', async () => {
+test('the 0.3.0 Connection rejection is passed through', async () => {
   const handler = routes(service(), {
-    getConnection: () => ({ authentication: { authenticate: () => ({ rejection: 401 }) } }),
+    getConnection: () => ({ admit: () => ({ rejection: 401 }) }),
   });
   const res = await call(handler, 'GET', '/api/forge-iam/view');
   assert.equal(res.statusCode, 401);
   assert.equal(res.json().error.code, 'IAM_UNAUTHENTICATED');
 });
 
-test('a failing or missing 0.3.0 Connection verifier fails closed', async () => {
+test('a missing 0.3.0 Connection seam fails closed without a credential-only fallback', async () => {
   const rejecting = routes(service(), {
-    getConnection: () => ({ authentication: { authenticate: () => ({ rejection: 503 }) } }),
+    getConnection: () => ({ admit: () => ({ rejection: 503 }) }),
   });
   const unavailable = await call(rejecting, 'GET', '/api/forge-iam/view');
   assert.equal(unavailable.statusCode, 503);
   assert.equal(unavailable.json().error.code, 'IAM_CONNECTION_UNAVAILABLE');
-  const bare = routes(service(), { getConnection: () => ({ authentication: {} }) });
+  const bare = routes(service(), { getConnection: () => ({ authentication: { authenticate: () => ({ peer: OWNER_PEER }) } }) });
   const missing = await call(bare, 'GET', '/api/forge-iam/view');
   assert.equal(missing.statusCode, 503);
   const asynchronous = routes(service(), {
-    getConnection: () => ({ authentication: { authenticate: () => Promise.resolve({ peer: { id: 'x' } }) } }),
+    getConnection: () => ({ admit: () => Promise.resolve({ peer: OWNER_PEER }) }),
   });
   const asyncRes = await call(asynchronous, 'GET', '/api/forge-iam/view');
   assert.equal(asyncRes.statusCode, 503);
@@ -512,7 +510,7 @@ test('a failing or missing 0.3.0 Connection verifier fails closed', async () => 
 
 test('a throwing Connection check fails closed', async () => {
   const handler = routes(service(), {
-    getConnection: () => ({ requestRejection() { throw new Error('boom'); } }),
+    getConnection: () => ({ admit() { throw new Error('boom'); } }),
   });
   const res = await call(handler, 'GET', '/api/forge-iam/view', { host: '127.0.0.1:4567' });
   assert.equal(res.statusCode, 503);
@@ -524,10 +522,10 @@ test('the management API prefers the 0.3.0 Connection admission', async () => {
     getConnection: () => ({
       admit(request) {
         seen = request;
-        return { peer: { id: 'synthetic' } };
+        return { peer: OWNER_PEER };
       },
-      connection: { admit() { throw new Error('raw connection must not run when the bound admit answers'); } },
-      authentication: { authenticate: () => { throw new Error('authentication must not run'); } },
+      connection: { admit() { throw new Error('nested connection must not run when the bound admit answers'); } },
+      authentication: { authenticate: () => { throw new Error('credential-only authentication must not run'); } },
     }),
   });
   const res = await call(handler, 'GET', '/api/forge-iam/view', { host: '127.0.0.1:4567' });
@@ -537,7 +535,7 @@ test('the management API prefers the 0.3.0 Connection admission', async () => {
 
 test('the 0.3.0 Connection admission rejection is passed through', async () => {
   const handler = routes(service(), {
-    getConnection: () => ({ connection: { admit: () => ({ rejection: 403 }) } }),
+    getConnection: () => ({ admit: () => ({ rejection: 403 }) }),
   });
   const res = await call(handler, 'GET', '/api/forge-iam/view');
   assert.equal(res.statusCode, 403);
@@ -546,12 +544,12 @@ test('the 0.3.0 Connection admission rejection is passed through', async () => {
 
 test('an unavailable 0.3.0 Connection admission fails closed', async () => {
   const throwing = routes(service(), {
-    getConnection: () => ({ connection: { admit() { throw new Error('boom'); } } }),
+    getConnection: () => ({ admit() { throw new Error('boom'); } }),
   });
   const thrown = await call(throwing, 'GET', '/api/forge-iam/view');
   assert.equal(thrown.statusCode, 503);
   const asynchronous = routes(service(), {
-    getConnection: () => ({ connection: { admit: () => Promise.resolve({ peer: { id: 'async' } }) } }),
+    getConnection: () => ({ admit: () => Promise.resolve({ peer: OWNER_PEER }) }),
   });
   const asyncRes = await call(asynchronous, 'GET', '/api/forge-iam/view');
   assert.equal(asyncRes.statusCode, 503);
@@ -560,7 +558,7 @@ test('an unavailable 0.3.0 Connection admission fails closed', async () => {
 
 test('a throwing Connection method getter is unavailable before any IAM operation', async () => {
   let operations = 0;
-  const connection = Object.defineProperty({}, 'requestRejection', {
+  const connection = Object.defineProperty({}, 'admit', {
     get() { throw new Error('synthetic method lookup failure'); },
   });
   const handler = routes(service({ getView: () => { operations++; return view; } }), { getConnection: () => connection });
@@ -584,7 +582,7 @@ for (const [label, result] of [
       getView: count, syncFromStore: async () => count(), loadGatewayCredential: async () => count(),
       startSignIn: async () => count(), signOut: async () => count(), cancelSignIn: async () => count(),
       saveGatewayCredential: async () => count(), clearGatewayCredential: async () => count(),
-    }), { getConnection: () => ({ requestRejection: result }) });
+    }), { getConnection: () => ({ admit: result }) });
     for (const [method, path] of [
       ['GET', '/view'], ['POST', '/sign-in'], ['POST', '/sign-out'], ['POST', '/cancel'],
       ['GET', '/credential'], ['PUT', '/credential'], ['DELETE', '/credential'],
@@ -602,7 +600,7 @@ for (const [label, result] of [
 }
 
 test('the OIDC callback does not require a DSH browser session', async () => {
-  const handler = routes(service(), { getConnection: () => ({ requestRejection: () => 401 }) });
+  const handler = routes(service(), { getConnection: () => ({ admit: () => ({ rejection: 401 }) }) });
   const res = await call(handler, 'GET', '/iam/callback?code=c&state=s', { host: '127.0.0.1:4567' });
   assert.equal(res.statusCode, 200);
   assert.match(res.text(), /登录完成/);
@@ -893,7 +891,7 @@ test('model settings only dispatch validated requests without eager session I/O'
     updateManualModel: async () => { calls.push('manual'); return {}; },
   });
   const handler = routes(settings);
-  const rejected = routes(settings, { getConnection: () => ({ requestRejection: () => 401 }) });
+  const rejected = routes(settings, { getConnection: () => ({ admit: () => ({ rejection: 401 }) }) });
   const path = '/api/forge-iam/models';
   const headers = { 'content-type': 'application/json', 'x-forge-iam-request': '1' };
   assert.equal((await call(rejected, 'GET', path)).statusCode, 401);
@@ -1409,7 +1407,7 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
     assert.equal(unreadable.json().error.code, 'IAM_MODEL_SELECTION_UNREADABLE');
     assert.equal(Object.hasOwn(unreadable.json(), 'persistedDefaultModelId'), false);
     assert.equal((await call(handler, 'PUT', path, headers, {})).statusCode, 405);
-    assert.equal((await call(routes(iam, { getConnection: () => ({ requestRejection: () => 401 }) }), 'GET', path)).statusCode, 401);
+    assert.equal((await call(routes(iam, { getConnection: () => ({ admit: () => ({ rejection: 401 }) }) }), 'GET', path)).statusCode, 401);
 
     credentials.readRecord = readRecord;
     seedGateway(credentials, {
@@ -1446,11 +1444,7 @@ test('callback and bridge admit the same loopback peers with the bridge capabili
 test('a malformed 0.3.0 Connection peer fails closed before any IAM operation', async () => {
   let operations = 0;
   for (const peer of [null, undefined, false, 0, '', 'synthetic', [], true]) {
-    for (const getConnection of [
-      () => ({ admit: () => ({ peer }) }),
-      () => ({ authentication: { authenticate: () => ({ peer }) } }),
-      () => ({ connection: { admit: () => ({ peer }) } }),
-    ]) {
+    for (const getConnection of [() => ({ admit: () => ({ peer }) })]) {
       const handler = routes(service({ getView: () => { operations += 1; return view; } }), { getConnection });
       const res = await call(handler, 'GET', '/api/forge-iam/view', { host: '127.0.0.1:4567' });
       assert.equal(res.statusCode, 503, `peer ${String(peer)}`);

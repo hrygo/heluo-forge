@@ -63,10 +63,15 @@ export function apply(ctx) {
         // answer for it.
         const origin = root.get('webServer').getOrigin();
         result.routes = [];
-        for (const path of input.probePaths) {
-          const response = await fetch(`${origin}${path}`);
+        for (const probe of input.probePaths) {
+          const spec = typeof probe === 'string' ? { path: probe } : probe;
+          const response = await fetch(`${origin}${spec.path}`, spec.headers === undefined ? undefined : { headers: spec.headers });
           await response.arrayBuffer();
-          result.routes.push({ path, status: response.status });
+          result.routes.push({
+            path: spec.path,
+            status: response.status,
+            ...(spec.label === undefined ? {} : { label: spec.label }),
+          });
         }
       }
       if (input.moveStoreAlias) {

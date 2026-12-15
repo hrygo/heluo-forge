@@ -69,7 +69,7 @@ async function fixture(t, transform = (record) => record) {
   await service.syncFromStore();
   const handler = createIamRoutes(service, {
     getConnection: () => ({
-      requestRejection: ({ headers }) => headers['x-fixture-auth'] === 'allowed' ? undefined : 401,
+      admit: ({ headers }) => headers['x-fixture-auth'] === 'allowed' ? { peer: { principal: { kind: 'owner' } } } : { rejection: 401 },
     }),
     getBridgeSecret: () => capability,
   });

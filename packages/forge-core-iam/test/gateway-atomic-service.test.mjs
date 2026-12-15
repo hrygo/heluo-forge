@@ -194,7 +194,7 @@ for (const [code, status] of Object.entries(errorStatus)) {
   test(`credential routes map ${code} to ${status} without private failure details`, async () => {
     const handler = createIamRoutes({ clearGatewayCredential: async () => {
       throw new IamError(code, 'safe gateway failure', { value: input.key });
-    } }, { getConnection: () => ({ requestRejection: () => undefined }) });
+    } }, { getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }) });
     const request = new EventEmitter();
     Object.assign(request, { method: 'DELETE', url: '/api/forge-iam/credential', headers: {
       'x-forge-iam-request': '1', 'content-type': 'application/json',

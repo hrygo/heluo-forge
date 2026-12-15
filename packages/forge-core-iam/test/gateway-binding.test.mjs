@@ -191,7 +191,7 @@ test('a matching save records the authoritative address and issuer (issue #226)'
 
 test('credential PUT rejects a draft from another account before changing the stored key', async (t) => {
   const f = await serviceWith(t);
-  const handler = createIamRoutes(f.service, { getConnection: () => ({ requestRejection() {} }) });
+  const handler = createIamRoutes(f.service, { getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }) });
   const server = createServer(handler);
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));

@@ -282,7 +282,7 @@ export function createWorkbenchHttpApi(service, options = {}) {
   const dynamicRoutes = routes.filter((r) => r.path.includes(':')).map(compileDynamicRoute);
   const routeTable = new Map(staticRoutes.map((route) => [route.path, route]));
 
-  async function dispatch({ method = 'GET', pathname, params, headers = {}, rawBody = '' }) {
+  async function dispatch({ method = 'GET', pathname, params, headers = {}, rawBody = '', signal, socket }) {
     const endpointKind = getEndpointKind();
     const subPath = pathname.startsWith(WORKBENCH_API_PREFIX)
       ? pathname.slice(WORKBENCH_API_PREFIX.length) || '/'
@@ -290,7 +290,8 @@ export function createWorkbenchHttpApi(service, options = {}) {
     const normSub = normalizePath(subPath);
 
     try {
-      const connRejected = connectionRejection({ headers, method }, getConnection);
+      // DSH rc.2 的 admit 会读 signal/socket 拒绝已断开或取消的请求；不要把这两个事实丢掉。
+      const connRejected = connectionRejection({ headers, method, signal, socket }, getConnection);
       if (connRejected === 401) {
         return failFromError(
           new WorkbenchError(ERROR_CODES.UNAUTHORIZED, '未通过宿主同源会话鉴权', {
@@ -396,6 +397,10 @@ export function toNodeRoute(api) {
         params,
         headers: isPlainObject(req?.headers) ? req.headers : {},
         rawBody,
+        signal: req?.signal,
+        socket: req?.socket !== null && typeof req?.socket === 'object'
+          ? { destroyed: req.socket.destroyed === true }
+          : undefined,
       });
     } catch {
       result = failFromError(new WorkbenchError(ERROR_CODES.INTERNAL_ERROR));

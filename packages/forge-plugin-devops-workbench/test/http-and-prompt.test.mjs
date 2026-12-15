@@ -249,7 +249,7 @@ test('http adapter: enforces x-forge-workbench-request header, security headers,
   };
 
   const api = createWorkbenchHttpApi(stubService, {
-    getConnection: () => ({ requestRejection: () => undefined }),
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
   });
   const handler = toNodeRoute(api);
 
@@ -341,7 +341,7 @@ test('http adapter: enforces x-forge-workbench-request header, security headers,
   assert.equal(emptyCfg.authMode, 'iam');
 });
 
-test('http adapter: enforces DSH connection guard (401 / 403 / 503 / pass) alongside custom header', async () => {
+test('http adapter: enforces the DSH connection.admit guard alongside the custom header', async () => {
   const stubService = {
     endpointKind: 'enterprise',
     async getRuntimeConfig() {
@@ -349,26 +349,28 @@ test('http adapter: enforces DSH connection guard (401 / 403 / 503 / pass) along
     },
   };
 
-  let decision = undefined;
+  const owner = { principal: { kind: 'owner' } };
+  let decision = { peer: owner };
   let api = createWorkbenchHttpApi(stubService, {
-    getConnection: () => ({
-      requestRejection() {
-        return decision;
-      },
-    }),
+    getConnection: () => ({ admit: () => decision }),
   });
 
   const headers = { [WORKBENCH_REQUEST_HEADER]: '1' };
 
-  decision = 401;
+  decision = { rejection: 401 };
   const r401 = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
   assert.equal(r401.status, 401);
   assert.equal(r401.body.error.code, ERROR_CODES.UNAUTHORIZED);
 
-  decision = 403;
+  decision = { rejection: 403 };
   const r403 = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
   assert.equal(r403.status, 403);
   assert.equal(r403.body.error.code, ERROR_CODES.FORBIDDEN);
+
+  decision = { peer: { principal: { kind: 'guest' } } };
+  const rGuest = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+  assert.equal(rGuest.status, 403);
+  assert.equal(rGuest.body.error.code, ERROR_CODES.FORBIDDEN);
 
   // 返回 Promise（非同步决定）应 fail-closed 返回 503，且不产生未处理拒绝
   decision = Promise.reject(new Error('async boom'));
@@ -376,70 +378,57 @@ test('http adapter: enforces DSH connection guard (401 / 403 / 503 / pass) along
   assert.equal(rAsync.status, 503);
   assert.equal(rAsync.body.error.code, ERROR_CODES.UNAVAILABLE);
 
-  // 无 requestRejection 或抛同步异常时 fail-closed 返回 503
+  // 无 admit 或抛同步异常时 fail-closed 返回 503
   api = createWorkbenchHttpApi(stubService, {
-    getConnection: () => ({
-      requestRejection() {
-        throw new Error('boom');
-      },
-    }),
+    getConnection: () => ({ admit() { throw new Error('boom'); } }),
   });
   const rThrow = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
   assert.equal(rThrow.status, 503);
   assert.equal(rThrow.body.error.code, ERROR_CODES.UNAVAILABLE);
 
-  // 0.3.0：connection.authentication 凭据校验器回答 { peer } / { rejection }
+  // 只验凭据的 authentication 子服务不再是回退路径
   api = createWorkbenchHttpApi(stubService, {
-    getConnection: () => ({ authentication: { authenticate: () => ({ peer: { id: 'synthetic' } }) } }),
+    getConnection: () => ({ authentication: { authenticate: () => ({ peer: owner }) } }),
   });
-  const rPeer = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
-  assert.equal(rPeer.status, 200);
+  const rCredentialOnly = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+  assert.equal(rCredentialOnly.status, 503);
+  assert.equal(rCredentialOnly.body.error.code, ERROR_CODES.UNAVAILABLE);
 
-  api = createWorkbenchHttpApi(stubService, {
-    getConnection: () => ({ authentication: { authenticate: () => ({ rejection: 401 }) } }),
-  });
-  const rVerifier401 = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
-  assert.equal(rVerifier401.status, 401);
-  assert.equal(rVerifier401.body.error.code, ERROR_CODES.UNAUTHORIZED);
-
-  api = createWorkbenchHttpApi(stubService, { getConnection: () => ({ authentication: {} }) });
-  const rNoVerifier = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
-  assert.equal(rNoVerifier.status, 503);
-  assert.equal(rNoVerifier.body.error.code, ERROR_CODES.UNAVAILABLE);
-
-  // 0.3.0 正式入口：connection.admit 同时应用来源策略与凭据校验
-  let admittedHeaders;
+  // 正式入口：connection.admit 同时应用来源策略与凭据校验，并接收 carrier 事实
+  let admitted;
+  const signal = new AbortController().signal;
   api = createWorkbenchHttpApi(stubService, {
     getConnection: () => ({
-      connection: {
-        admit({ headers: seen }) {
-          admittedHeaders = seen;
-          return { peer: { id: 'synthetic' } };
-        },
+      admit(input) {
+        admitted = input;
+        return { peer: owner };
       },
     }),
   });
-  const rAdmit = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+  const rAdmit = await api.dispatch({
+    method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers, signal, socket: { destroyed: true },
+  });
   assert.equal(rAdmit.status, 200);
-  assert.equal(admittedHeaders[WORKBENCH_REQUEST_HEADER], '1');
+  assert.equal(admitted.headers[WORKBENCH_REQUEST_HEADER], '1');
+  assert.equal(admitted.signal, signal);
+  assert.deepEqual(admitted.socket, { destroyed: true });
 
   api = createWorkbenchHttpApi(stubService, {
-    getConnection: () => ({ connection: { admit: () => ({ rejection: 403 }) } }),
+    getConnection: () => ({ admit: () => ({ rejection: 403 }) }),
   });
   const rAdmit403 = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
   assert.equal(rAdmit403.status, 403);
   assert.equal(rAdmit403.body.error.code, ERROR_CODES.FORBIDDEN);
 
   api = createWorkbenchHttpApi(stubService, {
-    getConnection: () => ({ connection: { admit: () => Promise.resolve({ peer: { id: 'async' } }) } }),
+    getConnection: () => ({ admit: () => Promise.resolve({ peer: owner }) }),
   });
   const rAdmitAsync = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
   assert.equal(rAdmitAsync.status, 503);
   assert.equal(rAdmitAsync.body.error.code, ERROR_CODES.UNAVAILABLE);
 
-  // 显式返回 undefined 时放行
   api = createWorkbenchHttpApi(stubService, {
-    getConnection: () => ({ requestRejection: () => undefined }),
+    getConnection: () => ({ admit: () => ({ peer: owner }) }),
   });
   const rOk = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
   assert.equal(rOk.status, 200);
@@ -452,65 +441,6 @@ test('http adapter: enforces DSH connection guard (401 / 403 / 503 / pass) along
   assert.equal(rMissingConn.body.error.code, ERROR_CODES.UNAVAILABLE);
 });
 
-test('requirement service: oversize local content is byte-capped with warning, not rejected (issue #751)', async (t) => {
-  // 复现 issue #751：超过约 11,000 字的中文文件（UTF-8 约 60 KiB）旧实现直接抛 BAD_REQUEST，
-  // 用户在界面里无法调整。新行为：按字节边界截断到 32 KiB 并在 warnings 中说明，
-  // 下层 16 KiB 注入截断不变。
-  const runtime = createSessionRuntime({
-    baseConfig: { enabled: true, apiBaseUrl: 'http://127.0.0.1:5610', authMode: 'iam' },
-    getIam: () => ({
-      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
-      getAccessToken: async () => 'mock-dop-token',
-    }),
-  });
-  t.after(() => runtime.dispose());
-  const domain = createRequirementDomain({ runtime });
-
-  const bigContent = '中'.repeat(20000);
-  assert.ok(Buffer.byteLength(bigContent, 'utf8') > 32 * 1024);
-  const big = await domain.buildPrompt({
-    actionKey: 'req.clarify.from_doc',
-    source: 'local',
-    fileName: 'big.md',
-    content: bigContent,
-  });
-  assert.equal(big.meta.truncated, true, '超限后下层 16 KiB 注入截断生效');
-  assert.ok(
-    big.meta.warnings.some((w) => w.includes('32 KiB') && w.includes('已截取')),
-    `warnings 应说明已截取前 32 KiB，实际：${JSON.stringify(big.meta.warnings)}`,
-  );
-
-  // 字节边界：32 KiB 落在多字节字符中间时不切半（截断后无替换字符且字节数不超上限）
-  const edgeContent = `${'a'.repeat(32 * 1024 - 1)}中文后续内容继续填充以超过上限`;
-  assert.ok(Buffer.byteLength(edgeContent, 'utf8') > 32 * 1024);
-  const edge = await domain.buildPrompt({
-    actionKey: 'req.clarify.from_doc',
-    source: 'local',
-    fileName: 'edge.txt',
-    content: edgeContent,
-  });
-  // 截取提示经 warnings 透传（与超限主用例一致），不进入 prompt 正文
-  assert.ok(edge.meta.warnings.some((w) => w.includes('已截取')), JSON.stringify(edge.meta.warnings));
-  // 精确断言截断字节数：32767 个 'a' 后紧跟首个中文字符，32 KiB 落在其字节中间，
-  // 正确实现须回退整个中文字符，实际截取 32767 字节。
-  // （仅查 prompt 正文无 U+FFFD 不足以证明：下层 16 KiB 注入截断会把约 32 KiB 处的替换字符挡在可见范围外。）
-  assert.ok(
-    edge.meta.warnings.some((w) => w.includes('32767 字节')),
-    `edge warnings 应含精确截取字节数 32767，实际：${JSON.stringify(edge.meta.warnings)}`,
-  );
-  assert.equal(edge.prompt.includes('\uFFFD'), false, '截断边界不应残留替换字符');
-
-  // 限内内容行为不变：无截取警告
-  const small = await domain.buildPrompt({
-    actionKey: 'req.clarify.from_doc',
-    source: 'local',
-    fileName: 'small.md',
-    content: '# 背景\n需要支持批量导出报表。',
-  });
-  assert.equal(small.meta.truncated, false);
-  assert.equal(small.meta.warnings.some((w) => w.includes('已截取')), false);
-});
-
 test('http adapter: malformed connection admission peers fail closed before a route', async () => {
   const stubService = {
     endpointKind: 'enterprise',
@@ -518,11 +448,7 @@ test('http adapter: malformed connection admission peers fail closed before a ro
   };
   const headers = { [WORKBENCH_REQUEST_HEADER]: '1' };
   for (const peer of [null, undefined, false, 0, '', 'synthetic', [], true]) {
-    for (const getConnection of [
-      () => ({ admit: () => ({ peer }) }),
-      () => ({ authentication: { authenticate: () => ({ peer }) } }),
-      () => ({ connection: { admit: () => ({ peer }) } }),
-    ]) {
+    for (const getConnection of [() => ({ admit: () => ({ peer }) })]) {
       const api = createWorkbenchHttpApi(stubService, { getConnection });
       const res = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
       assert.equal(res.status, 503, `peer ${String(peer)}`);

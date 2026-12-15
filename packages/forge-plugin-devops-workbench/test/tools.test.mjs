@@ -556,7 +556,7 @@ test('apply survives strict Cordis proxy throwing on uninjected properties and b
     } else if (deps.includes('connection')) {
       injectDisposers.push(cb({
         connection: {
-          requestRejection: () => undefined,
+          admit: () => ({ peer: { principal: { kind: 'owner' } } }),
         },
       }));
     } else if (deps.includes('tools')) {

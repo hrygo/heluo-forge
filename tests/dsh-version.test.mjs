@@ -173,6 +173,17 @@ test('pnpm-workspace 版本字面量只放行等于基线的版本，不写死�
     rows = listCodeOccurrences(root, BASELINE).filter((row) => row.file === 'pnpm-workspace.yaml');
     assert.ok(rows.length > 0);
     assert.ok(rows.every((row) => row.kind === 'code-forbidden'), JSON.stringify(rows));
+    // The file-level declaration is not a blanket exception: a baseline literal elsewhere in
+    // the same file is still a forbidden code occurrence.
+    writeFileSync(file, [
+      `# 注释里的基线 ${BASELINE} 不能借 minimumReleaseAgeExclude 豁免`,
+      'minimumReleaseAgeExclude:',
+      `  - '@deepseek-ai/dsh-brand@${BASELINE}'`,
+      '',
+    ].join('\n'));
+    rows = listCodeOccurrences(root, BASELINE).filter((row) => row.file === 'pnpm-workspace.yaml');
+    assert.ok(rows.some((row) => row.kind === 'code-exception'), JSON.stringify(rows));
+    assert.ok(rows.some((row) => row.kind === 'code-forbidden'), JSON.stringify(rows));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -603,6 +614,25 @@ test('CLI apply：任意预发布后缀都能改完再通过 check，非法形�
     const rejected = runCli(root, ['apply', 'not-a-version', '--write']);
     assert.equal(rejected.status, 2);
     assert.equal(readFileSync(join(root, DSH_VERSION_FILE), 'utf8').trim(), BASELINE);
+  });
+});
+
+test('CLI apply --engines：市场包在非零补丁基线上写同线基础版本', () => {
+  withCorpus({
+    files: {
+      'packages/forge-plugin-market/package.json': `${JSON.stringify({ name: 'fixture-market', engines: { dsh: `>=${BASELINE}` } })}\n`,
+    },
+  }, (root) => {
+    const [major, minor, patch] = BASELINE.replace(/^v/i, '').split('-')[0].split('.').map((part) => Number(part));
+    const target = `${major}.${minor}.${patch + 1}-rc.1`;
+    const applied = runCli(root, ['apply', target, '--write', '--engines']);
+    assert.equal(applied.status, 0, applied.stderr);
+    assert.equal(
+      JSON.parse(readFileSync(join(root, 'packages/forge-plugin-market/package.json'), 'utf8')).engines.dsh,
+      `>=${major}.${minor}.0`,
+      'a non-zero patch baseline must leave the market floor at its base x.y.0',
+    );
+    assert.equal(runCli(root, ['check']).status, 0, 'the market floor must remain check-clean');
   });
 });
 

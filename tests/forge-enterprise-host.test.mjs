@@ -395,12 +395,21 @@ test('native Host: the Xiaoyuan plugin runs on a row that only says it is on, ov
   const fx = setup(t, { installed: [xiaoyuan], selected: [xiaoyuan], xiaoyuanOn: true });
   const file = join(fx.dir, profileEnterpriseConfig);
   const look = () => {
-    const { before, routes } = fx.boot({ probePaths: [xiaoyuanApi, control] });
-    const status = Object.fromEntries(routes.map(({ path, status }) => [path, status]));
+    const { before, routes } = fx.boot({ probePaths: [xiaoyuanApi, control, {
+      path: xiaoyuanApi,
+      label: 'intent-without-credentials',
+      headers: { 'x-forge-xiaoyuan-request': '1' },
+    }] });
+    const status = Object.fromEntries(routes.filter(({ label }) => label === undefined).map(({ path, status }) => [path, status]));
     // The plugin's route refuses a bare GET with 403; a path nobody registered gets the Host's own answer.
     // 插件路由按 0.3.0 语义显式匿名注册，因此未授权请求仍到达处理器并得到它自己的 403。
     assert.notEqual(status[control], 403);
-    return { ...before, registered: status[xiaoyuanApi] === 403 };
+    return {
+      ...before,
+      registered: status[xiaoyuanApi] === 403,
+      // 意图头之后才进入 connection.admit；真实宿主在 rc.2 上无凭据回答 401。
+      intentStatus: routes.find(({ label }) => label === 'intent-without-credentials')?.status,
+    };
   };
   // What the Host reports of the plugin's own activation, one line per failure.
   const failures = () => fx.output.stderr.split('\n').filter((line) => /^heluo-xiaoyuan \(/u.test(line)).join('\n');
@@ -423,6 +432,7 @@ test('native Host: the Xiaoyuan plugin runs on a row that only says it is on, ov
   assert.equal(loaded.base.network.zone, null);
   assert.deepEqual(loaded.xiaoyuanRow, { enabled: true });
   assert.equal(loaded.registered, true);
+  assert.equal(loaded.intentStatus, 401, 'the intent header reaches connection.admit and is refused without credentials');
   assert.equal(failures(), '', 'no zone record yet is not a failure to activate: the plugin waits for it');
   // The installer's zone record rides on the same object as the namespace. The plugin has both
   // connections there and uses the one of the zone the installer determined.

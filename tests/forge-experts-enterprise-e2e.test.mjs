@@ -55,7 +55,7 @@ function createSyntheticCordisHost({ storage, iam }) {
   const effects = [];
 
   if (iam) services.set('iam', iam);
-  services.set('connection', { requestRejection: () => undefined });
+  services.set('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) });
   services.set('storageDomain', { open: (spec) => storage.open(spec) });
   services.set('webServer', {
     register(route) {
@@ -113,6 +113,10 @@ function createSyntheticCordisHost({ storage, iam }) {
     effect(register) {
       const dispose = register();
       if (typeof dispose === 'function') effects.push(dispose);
+    },
+    inject(names, callback) {
+      if (!names.includes('connection')) return () => {};
+      return callback({ connection: services.get('connection'), 'connection.authentication': {} }) ?? (() => {});
     },
     logger: { warn() {} },
   };

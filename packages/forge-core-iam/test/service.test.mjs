@@ -685,7 +685,7 @@ test('management routes use scoped connection and callback origin from injected 
   const ctx = fakeContext();
   const registered = new Map();
   let checked = 0;
-  const connection = { requestRejection() { checked++; return undefined; } };
+  const connection = { admit() { checked++; return { peer: { principal: { kind: 'owner' } } }; } };
   const webServer = { getOrigin: () => 'http://127.0.0.1:23456', register(route) { registered.set(route.path, route.handler); return () => registered.delete(route.path); } };
   ctx.inject = (deps, callback) => {
     if (deps.includes('webServer')) return callback({ webServer, connection, inject(names, handler) { return names.includes('connection') ? handler({ connection }) : () => {}; } });
