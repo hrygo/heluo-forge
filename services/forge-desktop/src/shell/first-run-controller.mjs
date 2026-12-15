@@ -15,8 +15,16 @@ import { fail } from '../errors.mjs';
 import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
 import { TITLE } from './messages.mjs';
 
-export function createFirstRunController({ electron, options, context, log, now, record, environment, verifiedAssets, bridge }) {
+const DEFAULT_IAM_WATCH_BACKOFF_MS = Object.freeze([10_000, 15_000, 20_000, 30_000]);
+
+export function createFirstRunController({ electron, options, context, log, now, record, environment, verifiedAssets, probeIam, bridge }) {
   const { platform, assetsCandidates, markerPath, profile, embeddedCommand, exec, loadInstaller } = options;
+  const setTimer = options.setTimer ?? setTimeout;
+  const clearTimer = options.clearTimer ?? clearTimeout;
+  const iamWatchBackoffMs = Array.isArray(options.iamWatchBackoffMs) && options.iamWatchBackoffMs.length > 0
+    ? options.iamWatchBackoffMs
+    : DEFAULT_IAM_WATCH_BACKOFF_MS;
+  const resolveProbeIam = probeIam ?? options.probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
 
   function requiresFirstRun() {
     return firstRunNeeded({
@@ -165,17 +173,78 @@ export function createFirstRunController({ electron, options, context, log, now,
     return context.firstRun.toolchainReconcile;
   }
 
+  function stopIamWatch() {
+    if (context.firstRun.iamWatchTimer !== null) {
+      clearTimer(context.firstRun.iamWatchTimer);
+      context.firstRun.iamWatchTimer = null;
+    }
+    context.firstRun.iamWatchAttempt = 0;
+  }
+
+  function startIamWatch(target) {
+    stopIamWatch();
+    const targetUrl = typeof target?.url === 'string' && target.url !== '' ? target.url : null;
+    if (targetUrl === null || context.lifecycle.quitting) return;
+
+    const stillWatching = () => !context.lifecycle.quitting
+      && context.firstRun.pendingRetry
+      && !context.firstRun.retrying
+      && context.workspace.runtime === null
+      && context.ui.statusQuery?.state === 'waiting-iam'
+      && context.ui.diagnosisTarget?.url === targetUrl;
+
+    const scheduleNext = () => {
+      if (!stillWatching() || context.firstRun.iamWatchTimer !== null) return;
+      const idx = Math.min(context.firstRun.iamWatchAttempt, iamWatchBackoffMs.length - 1);
+      const delayMs = iamWatchBackoffMs[idx];
+      const timer = setTimer(() => { void tick(); }, delayMs);
+      timer?.unref?.();
+      context.firstRun.iamWatchTimer = timer;
+    };
+
+    const tick = async () => {
+      context.firstRun.iamWatchTimer = null;
+      if (!stillWatching()) return;
+      if (context.firstRun.iamWatchInFlight || context.ui.diagnosingLoad !== null) {
+        scheduleNext();
+        return;
+      }
+      context.firstRun.iamWatchInFlight = true;
+      let result = null;
+      try {
+        result = await resolveProbeIam(targetUrl);
+      } catch {
+        result = null;
+      } finally {
+        context.firstRun.iamWatchInFlight = false;
+      }
+      if (!stillWatching()) return;
+      if (result?.verdict === 'ok') {
+        stopIamWatch();
+        log.info('first-run.iam-recovered');
+        void retryFirstRun();
+        return;
+      }
+      context.firstRun.iamWatchAttempt += 1;
+      scheduleNext();
+    };
+
+    scheduleNext();
+  }
+
   /** The installer-driven part: verify the package, install, record the run. */
   async function performFirstRun() {
     const resolvedEnv = await environment.ensureEnv();
     if (context.lifecycle.quitting) return false;
     bridge.updateStatusStep(1);
+    bridge.updateStatusStage?.('verify-assets');
     if (!requiresFirstRun()) return true;
     context.firstRun.deferredToolchainReconcile = false;
     const assets = await verifiedAssets.verify();
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(verifiedAssets.settings(assets).allowedHttpOrigin);
     bridge.updateStatusStep(2);
+    bridge.updateStatusStage?.('host');
     // main.mjs resolves the installer module through a dynamic import: await
     // it, or the profile initializer receives a Promise instead of a module.
     const installer = await loadInstaller(assets.installerPath);
@@ -208,6 +277,9 @@ export function createFirstRunController({ electron, options, context, log, now,
       loginPath: options.loginPath?.(),
       networkZone: context.firstRun.selectedNetworkZone,
       ...(canReuseInitVerification ? { runtimePatch: options.runtimePatch } : {}),
+      onProgress: (stage) => {
+        if (!context.lifecycle.quitting) bridge.updateStatusStage?.(stage);
+      },
     }).then(async (outcome) => {
       if (outcome.result.clientSecret === 'pending-discovery') {
         bridge.clearUpdatePrefetch?.();
@@ -218,7 +290,9 @@ export function createFirstRunController({ electron, options, context, log, now,
         log.info('first-run.waiting-iam', { code: verdict.code });
         bridge.refreshTray();
         const query = statusQuery({ state: 'waiting-iam', code: verdict.code, verdict, log: options.diagnosticLog, action: 'retry-setup' });
-        bridge.showStatus(query, readDiagnosisTarget({ reason: verdict.reason }));
+        const diagnosisTarget = readDiagnosisTarget({ reason: verdict.reason });
+        bridge.showStatus(query, diagnosisTarget);
+        startIamWatch(diagnosisTarget);
         return false;
       }
       // Recheck the installed profile before recording setup, unless the bundled
@@ -288,6 +362,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   /** Tray-driven reset when the local profile has plugins incompatible with the embedded dsh runtime. */
   async function resetAndRetryProfile() {
     if (!context.firstRun.pendingProfileReset || context.firstRun.retrying || context.lifecycle.quitting || context.workspace.runtime !== null) return;
+    stopIamWatch();
     bridge.clearUpdatePrefetch?.();
     context.firstRun.pendingProfileReset = false;
     context.firstRun.resetRetryCount += 1;
@@ -316,6 +391,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   /** Tray or in-page retry: the same idempotent first run, then the normal start. */
   async function retryFirstRun({ keepNetworkZone = false } = {}) {
     if (context.firstRun.retrying || context.workspace.runtime !== null || context.lifecycle.quitting) return;
+    stopIamWatch();
     bridge.clearUpdatePrefetch?.();
     context.firstRun.retrying = true;
     context.firstRun.pendingRetry = false;
@@ -355,6 +431,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   async function selectNetworkZoneAndRetry(zone) {
     if (zone !== 'dev' && zone !== 'office') return;
     if (context.firstRun.retrying || context.workspace.runtime !== null || context.lifecycle.quitting) return;
+    stopIamWatch();
     bridge.clearUpdatePrefetch?.();
     context.firstRun.selectedNetworkZone = zone;
     await retryFirstRun({ keepNetworkZone: true });
@@ -400,7 +477,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   }
 
   return {
-    requiresFirstRun, performFirstRun, repairCli, reconcileDeferredCli, reconcileDeferredToolchain, abortToolchainReconcile, confirmProfileStart,
+    requiresFirstRun, performFirstRun, repairCli, reconcileDeferredCli, reconcileDeferredToolchain, abortToolchainReconcile, stopIamWatch, confirmProfileStart,
     firstRunFailureAction, retryFirstRun, selectNetworkZoneAndRetry, retryWorkspaceStart, resetAndRetryProfile, offerSetupRecovery,
     offerWorkspaceRecovery, withdrawWorkspaceRecovery,
   };

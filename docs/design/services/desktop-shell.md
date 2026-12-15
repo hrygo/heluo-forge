@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.7.4 |
+| 版本 | V0.7.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -151,16 +151,16 @@ inspectEmployeePackageAsync(directory, { allowUnavailableXiaoyuan, concurrency =
                                                  // 与同步版本相同的结论与问题列表，供启动装配复用
 firstRunNeeded({ markerPath, manifestDigest })    // 已完成且员工包未变时为 false
 installerCapabilities(installer)                  // 安装器模块声明的能力（CAPABILITIES，旧版回退到回显行常量）
-initializeProfile({ assets, installer, env, exec, pnpmStore, runtimePatch }) // 按能力传参（--pnpm-from-host 为硬前提；同源安装器传 runtimePatch、heluo-desktop 声明 defer-toolchain）；非零结论抛 FIRST_RUN_FAILED
+initializeProfile({ assets, installer, env, exec, pnpmStore, runtimePatch, onProgress }) // 按能力传参（--pnpm-from-host 为硬前提；支持 progress 时实时回传阶段名；同源安装器传 runtimePatch、heluo-desktop 声明 defer-toolchain）；非零结论抛 FIRST_RUN_FAILED
 ```
 
-**首启未完成时的窗口语义（2026-11-25）**：需要首启或首启失败时，窗口先于运行时打开并加载壳自带的本地品牌引导页（`brand/status.html`，无 preload、无外链，页面文件不承载企业配置值；状态、错误码与安装器结论经查询串注入，页面只以文本显示）。首启失败不退出应用：托盘菜单提供「重试企业配置」，重试复用同一安装器幂等续跑；成功后写入首启标记并转入正常启动（窗口改载 launch URL）。禁止以未打补丁的默认 profile 提前提供界面：官方登录旁路（O3）只有在企业补丁装载后才算关闭。
+**首启未完成时的窗口语义（2026-11-25）**：需要首启或首启失败时，窗口先于运行时打开并加载壳自带的本地品牌引导页（`brand/status.html`，无 preload、无外链，页面文件不承载企业配置值；状态、错误码与安装器结论经查询串注入，页面只以文本显示）。`initializing` 状态同时显示流光进度指示、首次预期提示（超过 20 秒切换为耗时安抚提示）以及经 `window.__heluoSetSetupStage` 实时刷新的阶段文案（由壳的资产校验、安装器 `progress` 能力回调与工作台启动阶段依次驱动，严格限制为闭合枚举文案）。首启失败不退出应用：托盘菜单提供「重试企业配置」，重试复用同一安装器幂等续跑；成功后写入首启标记并转入正常启动（窗口改载 launch URL）。禁止以未打补丁的默认 profile 提前提供界面：官方登录旁路（O3）只有在企业补丁装载后才算关闭。
 
 **小原AI助手装配**。Windows 首启当回滚证据完备且版本/摘要可并批时，小原AI助手归档与企业底座、研发套件、伴随包合并进同一轮离线 `dsh plugin add --offline --ignore-scripts` 安装并按门禁核验；并批失败时自动回退为先装企业底座再隔离重试小原AI助手。版本和摘要与已装制品一致时直接复用。首次安装和 Profile 重建保持关闭。同一 Profile 内的同名升级恢复原选择及其顺序，绑定和业务数据沿用现有目录。用户在 DSH「插件」页启停。
 
 安装器在暂停插件或运行原生安装前把开关和顺序保存在 Profile 中。原插件仍登记在该 Profile 时，同包重试和换包重试均沿用保存的选择，装好且核验通过后恢复并清除记录。卸载后的安装采用首次安装的默认状态。当前插件开启且选择写入失败时，本次更新以 `XIAOYUAN_SELECTION_WRITE_FAILED` 停止，保留原选择。归档不可用或小原安装失败时，首启日志记录原因，暂停与目标底座版本不匹配的插件。工作台所需配置完成后照常写入首启标记，换用有效员工包时再次装配。
 
-**等待 IAM**。受管底座与选定的套件通过本机核验后，如内嵌密钥预置前遇到 Discovery DNS、连接、超时、HTTP 429 或 5xx，安装器保留已核验的插件和回执，返回 `clientSecret: pending-discovery` 及诊断信息。桌面显示「安装完成，等待企业网络」，提供重试和一键诊断。重试复用同一 profile 的安装证据并续跑密钥预置。替换交付前撤销上一交付的首启完成标记。预置完成前保持新标记待写，不发布 CLI 登记或启动工作台。证书、配置、交付完整性与凭据写入失败仍按原门禁处理。
+**等待 IAM**。受管底座与选定的套件通过本机核验后，如内嵌密钥预置前遇到 Discovery DNS、连接、超时、HTTP 429 或 5xx，安装器保留已核验的插件和回执，返回 `clientSecret: pending-discovery` 及诊断信息。桌面显示「安装完成，等待企业网络」，提供重试和一键诊断，并在后台按阶梯退避（10s / 15s / 20s / 30s）静默调用 `probeIam` 探活（不写失败诊断日志，不抢占用户手动诊断、重试或退出流程）；当网络/VPN 恢复且 Discovery 返回 `verdict === 'ok'` 时，自动停止轮询、记录 `first-run.iam-recovered` 并幂等续跑首启预置。重试复用同一 profile 的安装证据并续跑密钥预置。替换交付前撤销上一交付的首启完成标记。预置完成前保持新标记待写，不发布 CLI 登记或启动工作台。证书、配置、交付完整性与凭据写入失败仍按原门禁处理。
 
 **首启失败时显示的明细**：卡住时在原窗口用简短中文说明原因和可执行的下一步。安装文件缺失或不匹配时，提示补齐或替换安装文件后在原窗口重试。登录服务暂不可用时提示连上公司网络或 VPN 后重试，其他登录服务错误可把诊断信息交给管理员。错误码、安装器原因与建议、日志路径收在「查看详细信息」，可按需复制给管理员。原因限 600 字，处理建议限 400 字。运行时输出与完整安装器结论保留在日志中（§6「日志」）。
 

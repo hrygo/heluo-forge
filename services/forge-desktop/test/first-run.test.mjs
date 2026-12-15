@@ -1289,3 +1289,29 @@ test('initializeProfile forwards deferToolchain and runtimePatch for heluo-deskt
     (error) => error instanceof ShellError && error.code === 'FIRST_RUN_FOUNDATION_UNVERIFIED',
   );
 });
+
+test('initializeProfile forwards onProgress only when installer advertises progress capability', async (t) => {
+  const assets = inspectEmployeePackage(employeePackage(t));
+  const seen = [];
+  const cb = () => {};
+  const invoke = (capabilities, onProgress) => initializeProfile({
+    assets,
+    installer: {
+      CAPABILITIES: ['pnpm-from-host', ...capabilities],
+      runInit: async (input) => {
+        seen.push(Object.hasOwn(input, 'onProgress') ? input.onProgress : 'OMITTED');
+        return { code: 0, lines: [], warnings: [], result: { ok: true } };
+      },
+    },
+    env: {},
+    exec: () => {},
+    profile: 'heluo-desktop',
+    dsh: '/apps/electron',
+    ...(onProgress === undefined ? {} : { onProgress }),
+  });
+
+  await invoke(['progress'], cb);
+  await invoke([], cb);
+  await invoke(['progress'], undefined);
+  assert.deepEqual(seen, [cb, 'OMITTED', 'OMITTED']);
+});

@@ -30,10 +30,9 @@ const originOf = (target) => {
   }
 };
 
-export function createWindowController({ electron, options, context, log, now, record, iamLogin, timing, bridge }) {
+export function createWindowController({ electron, options, context, log, now, record, iamLogin, probeIam, timing, bridge }) {
   const { platform } = options;
-  // The IAM connectivity probe is loaded when a diagnosis is first run.
-  const probeIam = options.probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
+  const probe = probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
   let appDarkTheme = null;
 
   function syncNativeThemeSource(source) {
@@ -98,6 +97,19 @@ export function createWindowController({ electron, options, context, log, now, r
     replayStatusStep();
   }
 
+  function replayStatusStage() {
+    if (!context.ui.onStatusPage || context.ui.statusDetail === null || context.lifecycle.quitting) return;
+    void Promise.resolve(
+      context.ui.content?.webContents.executeJavaScript?.(`window.__heluoSetSetupStage?.(${JSON.stringify(context.ui.statusDetail)})`),
+    ).catch(() => {});
+  }
+
+  function updateStatusStage(stage) {
+    if (typeof stage !== 'string' || !/^[a-z0-9-]{1,32}$/u.test(stage)) return;
+    context.ui.statusDetail = stage;
+    replayStatusStage();
+  }
+
   /** Keep hidden, minimized and background windows in place when a page loads. */
   function present({ requested = false } = {}) {
     const { window } = context.ui;
@@ -135,11 +147,13 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.statusQuery = query ?? null;
     context.ui.diagnosisTarget = diagnosisTarget;
     if (typeof options.statusPage !== 'string' || context.ui.window === null) return;
+    if (query?.state !== 'waiting-iam') bridge.stopIamWatch?.();
     context.ui.trustedOrigin = null;
     context.ui.onStatusPage = true;
     appDarkTheme = null;
     syncNativeThemeSource('system');
     context.ui.statusStep = query?.state === 'initializing' ? Number(query.step ?? 1) : null;
+    context.ui.statusDetail = null;
     applyWindowTheme();
     const nextQuery = {
       platform, ...query,
@@ -153,6 +167,7 @@ export function createWindowController({ electron, options, context, log, now, r
       () => {
         if (context.ui.statusLoad !== load) return;
         replayStatusStep();
+        replayStatusStage();
         bridge.pushUpdateProgress();
         present();
       },
@@ -213,7 +228,7 @@ export function createWindowController({ electron, options, context, log, now, r
     if (load === null || context.ui.diagnosingLoad === load) return;
     context.ui.diagnosingLoad = load;
     try {
-      const result = await probeIam(target.url);
+      const result = await probe(target.url);
       record(diagnosisRecord({ at: now(), result }));
       log.info('iam.diagnosis', { verdict: result?.verdict ?? null });
       if (context.ui.statusLoad === load && context.ui.onStatusPage && !context.lifecycle.quitting) {
@@ -791,11 +806,13 @@ export function createWindowController({ electron, options, context, log, now, r
   function enterWorkspace(origin) {
     // A healthy entry supersedes any prompt a previous page left pending.
     clearPendingRecovery(true);
+    bridge.stopIamWatch?.();
     context.ui.trustedOrigin = origin;
     context.ui.onStatusPage = false;
     context.ui.statusAction = null;
     context.ui.statusLoad = null;
     context.ui.statusStep = null;
+    context.ui.statusDetail = null;
     context.ui.statusQuery = null;
     context.ui.recoveryUrl = null;
     context.ui.recoveryPending = false;
@@ -829,7 +846,7 @@ export function createWindowController({ electron, options, context, log, now, r
   }
 
   return {
-    openWindow, present, reveal, showStatus, showFailure, updateStatusStep, setIamDisplayName,
+    openWindow, present, reveal, showStatus, showFailure, updateStatusStep, updateStatusStage, setIamDisplayName,
     allowHttpOrigin, enterWorkspace, workspacePageLoaded, workspaceLeft, resumeRendererRecovery,
   };
 }
