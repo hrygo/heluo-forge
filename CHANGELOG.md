@@ -8,42 +8,12 @@
 
 ## [Unreleased]
 
-## [0.2.10-test.4] - 2026-12-15
-
-在企业指定的网络内，Mac 和 Linux 用户也能随桌面应用安装小原AI助手，升级时保留原有启停设置。自动电脑操作的入口与官方支持范围保持一致，只在受支持的桌面系统上显示，避免在不支持的平台上开启后无法工作。Forge 桌面工作台不再显示无法工作的「显示实时预览」开关：本期不提供 CUA 应用投屏预览，自动电脑操作的核心功能照常可用。
+本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，在企业指定网络内为 macOS、Linux 与 Windows 桌面端交付小原 AI 助手并保留原有启停设置，并在 IAM 网关迁移后继续使用原有个人凭证；同时按官方支持范围收敛自动电脑操作入口并移除不可用的实时预览开关，降低并发登录、桌面打包与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。发布配置改为环境里一份 JSON 文档，通用的取值与各插件自己的分开放，密钥集中写在各自的 `secrets` 分组里，每个配置项只有一个名字，就是它在文档里的路径，文档的形状有一份带说明的 JSON Schema 可查，制包方新增配置项不再需要修改工作流；随员工包交付的扩展在文档里用一个列表指定，每个扩展只构建一次，并可以指定各在哪个网络生效；DOP 工作台与 EGM 随员工包交付。
 
 ### Added
 
 - 企业包可选启用桌面数据采集，记录应用运行、对话计数、任务时长、模型结果及插件与技能使用情况。断网时在本地限量暂存，恢复后按安装网络区域写入 ES 7.x 月索引。采集内容不含对话正文、业务文件或明文账号（#949）。
 - 小原AI助手支持随 macOS ARM64、Linux ARM64 和 Linux x86_64 桌面应用交付。与 Windows x64 一样，首次安装默认关闭，升级保留启停状态。绑定后在支持的平台上请求防止系统空闲休眠（#240）。
-
-### Fixed
-
-- 「自动电脑操作」按官方支持范围提供入口：只有 macOS 14 及以上版本和 Windows 11 x64 可开启；macOS 13、Windows 10、Windows ARM64、银河麒麟等 Linux 终端与 WSL 不再显示一个开启后无法工作的开关，核心桌面功能不受影响（#980）。
-- 停用依赖官方 Desktop 共享纹理链路的 `app-cast` 预览入口（带 `name` 守卫）；Computer use 权限页不再显示「显示实时预览」开关。核心 CUA 的权限、观察、截图与输入不受影响，`ui-cua` 用户配置与共享 `frame-forwarding` 行不改动（#979）。
-
-## [0.2.10-test.3] - 2026-12-15
-
-修复 Linux 桌面安装包在暂存阶段识别 `libreoffice-kit` 原生引擎包的名称匹配规则，兼容 glibc 后缀的 Linux 引擎包，确保 Linux x64/arm64 DEB 安装包正常构建。
-
-### Fixed
-
-- 修复 `scripts/stage-desktop-payload.mjs` 的 `pruneRedundantOfficeEngine` 未识别 `@deepseek-ai/libreoffice-kit-linux-*-glibc` 导致 Linux DEB 暂存报错 `STAGE_LAYOUT_INVALID` 的问题，并补充正反向回归测试。
-
-## [0.2.10-test.2] - 2026-12-15
-
-修复统一构建流程在导出员工包凭证状态时的脚本引号截断问题，确保发版流水线正常产出草稿制品。
-
-### Fixed
-
-- 修复 `release-bundle.yml` 中 `employee` 作业内联 `node -e` 脚本因注释单引号提前闭合导致的 `ENOENT: open 'flag'` 失败，并补充工作流引号与语法回归测试。
-
-## [0.2.10-test.1] - 2026-12-15
-
-本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，并在 IAM 网关迁移后继续使用原有个人凭证；同时降低并发登录与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。发布配置改为环境里一份 JSON 文档，通用的取值与各插件自己的分开放，密钥集中写在各自的 `secrets` 分组里，每个配置项只有一个名字，就是它在文档里的路径，文档的形状有一份带说明的 JSON Schema 可查，制包方新增配置项不再需要修改工作流；随员工包交付的扩展在文档里用一个列表指定，每个扩展只构建一次，并可以指定各在哪个网络生效；DOP 工作台随员工包交付。
-
-### Added
-
 - 内网下载页增加 macOS arm64 DMG 与 Linux x64、arm64 DEB，四端安装包随站点 ZIP 交付。下载和校验清单链接统一使用 `/heluo-forge/` 前缀（#921）。
 - `forge-plugin-skills-manager` 支持 Git 仓库技能订阅与受控对话内操作能力（#888）。
 - 建立项目 `CHANGELOG.md` 规范与 Release Notes 自动联动机制（支持 `check:changelog`、`changelog:draft`、`changelog:release`、`changelog:extract`）。
@@ -79,6 +49,10 @@
 
 ### Fixed
 
+- 「自动电脑操作」按官方支持范围提供入口：只有 macOS 14 及以上版本和 Windows 11 x64 可开启；macOS 13、Windows 10、Windows ARM64、银河麒麟等 Linux 终端与 WSL 不再显示一个开启后无法工作的开关，核心桌面功能不受影响（#980）。
+- 停用依赖官方 Desktop 共享纹理链路的 `app-cast` 预览入口（带 `name` 守卫）；Computer use 权限页不再显示「显示实时预览」开关。核心 CUA 的权限、观察、截图与输入不受影响，`ui-cua` 用户配置与共享 `frame-forwarding` 行不改动（#979）。
+- 修复 `scripts/stage-desktop-payload.mjs` 的 `pruneRedundantOfficeEngine` 未识别 `@deepseek-ai/libreoffice-kit-linux-*-glibc` 导致 Linux DEB 暂存报错 `STAGE_LAYOUT_INVALID` 的问题，并补充正反向回归测试。
+- 修复 `release-bundle.yml` 中 `employee` 作业内联 `node -e` 脚本因注释单引号提前闭合导致的 `ENOENT: open 'flag'` 失败，并补充工作流引号与语法回归测试。
 - 修复桌面安装包启用「自动电脑操作」后 Computer Use 助手因原生包解包规则不匹配而无法准备的问题：macOS arm64 安装包现按实际 CUA 包名解包原生树，助手可正常启动并对前台应用完成观察与文本操作；同时补齐暂存树缺失时的容错与相应打包回归（#978）。
 - 宿主探针在 `DSH_HOST_PROBE_ONLY` 指定未知检查或没有任何选中项时不再以 `0/0` 退出 0；子代理启动失败时探针模型适配器也会注销。
 - 凭据 CLI 绑定把缺失的 `overlayPaths` 视为不可读并撤销离线授权，不再跳过桌面就绪 overlay 检查；`fail-loud` 只走一个致命通道。
@@ -298,11 +272,7 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.4...HEAD
-[0.2.10-test.4]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.3...v0.2.10-test.4
-[0.2.10-test.3]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.2...v0.2.10-test.3
-[0.2.10-test.2]: https://github.com/hrygo/heluo-forge/compare/v0.2.10-test.1...v0.2.10-test.2
-[0.2.10-test.1]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...v0.2.10-test.1
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.2.7...HEAD
 [0.2.7]: https://github.com/hrygo/heluo-forge/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/hrygo/heluo-forge/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/hrygo/heluo-forge/compare/v0.2.4...v0.2.5
