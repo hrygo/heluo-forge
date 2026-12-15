@@ -1,0 +1,39 @@
+---
+name: changelog-release
+description: 在发版切 tag 前聚合 changelog.d/ 全部碎片到 CHANGELOG.md，撰写面向用户的版本价值摘要并核验 Release Notes 提取结果；不用于日常功能或修复 PR。
+---
+
+# Heluo Forge 发版日志聚合与验收
+
+## 前置条件
+
+- 仅在发版专用分支（`release/<版本号>` 或 `chore/release-*`）或带有 `release` 标签的发版 PR 中修改 [CHANGELOG.md](../../../CHANGELOG.md)。
+- 确认当前分支已同步目标基线，且无未决的发版前合并项。
+
+## 1. 盘点待发版碎片
+
+1. 运行 `pnpm check:changelog`，确认 `changelog.d/` 内所有碎片与现有 `CHANGELOG.md` 均校验通过。
+2. 审阅 `changelog.d/` 中的全部碎片（及 `## [Unreleased]` 残留条目，如有），核对有无重复条目、遗漏的 Issue/PR 编号或需特别强调的破坏性迁移说明。
+
+## 2. 撰写版本价值摘要并执行晋升
+
+基于全部待发版条目，撰写**一段**面向用户的连续中文摘要（不能是列表、引用或标题，不少于 12 个可见字符），清晰说明本版为用户带来了什么可感知能力、改善了哪些日常交互、消除了哪些运维或使用风险。
+
+先用 `--dry-run` 预览，再正式执行晋升（自动聚合碎片、写入新版本章节、更新底部 Compare 链接并删除已消费碎片）：
+
+```sh
+pnpm changelog:release -- --tag vX.Y.Z --summary "<面向用户的单段中文价值摘要>" --dry-run
+pnpm changelog:release -- --tag vX.Y.Z --summary "<面向用户的单段中文价值摘要>"
+```
+
+## 3. 终检闭环
+
+1. 运行 `pnpm check:changelog`，确认 `CHANGELOG.md` 与剩余目录状态全部通过。
+2. 运行与 [release-bundle.yml](../../../.github/workflows/release-bundle.yml) 一致的严格提取校验：
+
+```sh
+node scripts/changelog.mjs extract --tag vX.Y.Z --strict --json
+```
+
+3. 核对 `git status --short`：已消费的 `changelog.d/*.md` 碎片已删除，`changelog.d/README.md` 保留，`## [Unreleased]` 已清空。
+4. 按 [CHANGELOG 与 Release Notes 联动](../../../CONTRIBUTING.md#41-changelog-与-release-notes-联动) 与 [统一构建技能](../heluo-forge-release-bundle/SKILL.md) 完成后续提交与发版流程。
