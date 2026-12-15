@@ -32,6 +32,8 @@
  * the only build that reads them (`scripts/build-employee-package.mjs`), so this module
  * and the standalone toolchain that carries it do not load that plugin.
  */
+import { createPublicKey } from 'node:crypto';
+
 import { CONFIG_FIELDS } from '../../packages/forge-core-iam/src/config.mjs';
 import { CONFIG_KEYS as GITEE_CONFIG_KEYS } from '../../packages/forge-plugin-gitee/src/runtime-config.mjs';
 import { desktopExtensionZonesKey, ENTERPRISE_CONFIG } from '../../services/forge-desktop/enterprise-config.mjs';
@@ -747,6 +749,27 @@ export function networkZonesConfigFromEnv(env = {}) {
 }
 
 /**
+ * The update public key the way the shell verifies with it: an Ed25519 key in a standard SPKI
+ * PEM. A value of the document is one line, so the key is written there without its line breaks,
+ * with or without the BEGIN and END lines; the environment may hold the PEM as it is. Whatever
+ * comes in is read as a key and written back in the standard form: what is not an Ed25519 public
+ * key is refused here, by name, and not by the first update check on a terminal.
+ */
+export function updatePublicKeyPem(text) {
+  const refused = (message) => configInvalid(`HELUO_DESKTOP_UPDATE_PUBLIC_KEY ${message}`);
+  const body = text.replace(/-----[A-Z ]+-----/gu, '').replace(/\s+/gu, '');
+  let key;
+  try {
+    if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(body) || body.length % 4 !== 0) throw new Error('not base64');
+    key = createPublicKey({ key: Buffer.from(body, 'base64'), format: 'der', type: 'spki' });
+  } catch {
+    throw refused('must be the Ed25519 public key of the update signature, written on one line as SPKI PEM without its line breaks (the BEGIN and END lines may be left out)');
+  }
+  if (key.asymmetricKeyType !== 'ed25519') throw refused('must be an Ed25519 public key');
+  return key.export({ type: 'spki', format: 'pem' });
+}
+
+/**
  * Extract validated desktop update configuration from environment variables.
  * Returns null when `HELUO_DESKTOP_UPDATE_URL` is unset or empty.
  *
@@ -793,7 +816,7 @@ export function desktopUpdateConfigFromEnv(env = {}) {
     throw error;
   }
   const rawPublicKey = env.HELUO_DESKTOP_UPDATE_PUBLIC_KEY;
-  const publicKey = typeof rawPublicKey === 'string' && rawPublicKey.trim() !== '' ? rawPublicKey.trim() : undefined;
+  const publicKey = typeof rawPublicKey === 'string' && rawPublicKey.trim() !== '' ? updatePublicKeyPem(rawPublicKey) : undefined;
   return {
     feedUrl: parsed.href.replace(/\/+$/u, ''),
     channel,

@@ -8,6 +8,7 @@
  * patch layer for non-secret settings, a 0600 file for the client secret).
  */
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign, verify } from 'node:crypto';
 import { readNetworkZoneRules, readSecretsDelivery, SECRETS_DELIVERY_FILE, SECRETS_DIRECTORY } from '../scripts/init-enterprise-plugin.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { COMPANION_DIRECTORY, COMPANION_MANIFEST_FILE, companionTarballName, parseCompanionManifest } from '../scripts/lib/companion-manifest.mjs';import test from 'node:test';
@@ -1368,24 +1369,46 @@ test('桌面更新与登录页名称也能从配置文件出包，两个入口�
     HELUO_DESKTOP_UPDATE_CHANNEL: 'canary',
     HELUO_IAM_DISPLAY_NAME: '集团统一认证',
   };
+  // 更新公钥在环境变量里是标准 PEM，在文档与 KEY=VALUE 文件里写成一行：三个来源写出同一份文件，
+  // 壳拿到的都是能验签的标准 PEM。
+  const signing = generateKeyPairSync('ed25519');
+  const pem = signing.publicKey.export({ type: 'spki', format: 'pem' });
+  const onLine = pem.replace(/[\r\n]+/gu, '');
   const builds = {
     buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
   };
-  const fromFile = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'file'), configPath: writeEnvFile(t, { ...VALUES, ...desktop }), ...builds });
-  const fromEnvironment = buildEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'env'), env: { ...VALUES, ...desktop }, ...builds });
-  assert.equal(
-    readFileSync(join(fromFile.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
-    readFileSync(join(fromEnvironment.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
-  );
+  const fromFile = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'file'),
+    configPath: writeEnvFile(t, { ...VALUES, ...desktop, HELUO_DESKTOP_UPDATE_PUBLIC_KEY: onLine }), ...builds,
+  });
+  const fromEnvironment = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'env'), env: { ...VALUES, ...desktop, HELUO_DESKTOP_UPDATE_PUBLIC_KEY: pem }, ...builds,
+  });
+  const fromDocument = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'document'),
+    configJson: writeDocument(t, documentOf({ ...VALUES, ...desktop, HELUO_PUBLIC_LICENSE: 'UNLICENSED', HELUO_DESKTOP_UPDATE_PUBLIC_KEY: onLine })), ...builds,
+  });
+  for (const result of [fromEnvironment, fromDocument]) {
+    assert.equal(
+      readFileSync(join(fromFile.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
+      readFileSync(join(result.output, ENTERPRISE_CONFIG_FILE), 'utf8'),
+    );
+  }
   // The shell's two sections sit under the desktop namespace, in the run-time shape each reader validates.
   assert.deepEqual(enterpriseConfigOf(fromFile.output).config.desktop, {
-    update: { feedUrl: 'https://update-5e2b.corp.example/feed', channel: 'canary' },
+    update: { feedUrl: 'https://update-5e2b.corp.example/feed', channel: 'canary', publicKey: pem },
     presentation: { iamDisplayName: '集团统一认证' },
   });
-  assert.deepEqual(await readUpdateConfig(fromFile.output), { schema: 'heluo-desktop-update/1', feedUrl: 'https://update-5e2b.corp.example/feed', channel: 'canary' });
+  // 壳读取时去掉首尾空白，其余与文件里的一样。
+  const update = await readUpdateConfig(fromFile.output);
+  assert.deepEqual(update, {
+    schema: 'heluo-desktop-update/1', feedUrl: 'https://update-5e2b.corp.example/feed', channel: 'canary', publicKey: pem.trim(),
+  });
+  const payload = Buffer.from('latest.yml');
+  assert.equal(verify(null, payload, update.publicKey, sign(null, payload, signing.privateKey)), true);
   assert.deepEqual(readDesktopPresentation(fromFile.output), { iamDisplayName: '集团统一认证' });
   // The desktop keys are shell configuration: none of them reaches the plugin's key list.
-  for (const result of [fromFile, fromEnvironment]) {
+  for (const result of [fromFile, fromEnvironment, fromDocument]) {
     assert.deepEqual(result.configKeys.filter((key) => key.startsWith('desktop')), ['desktopUpdate']);
     assert.equal(result.configKeys.some((key) => key.startsWith('iam.iamDisplayName')), false);
   }

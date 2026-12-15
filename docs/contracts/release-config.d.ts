@@ -23,7 +23,7 @@ export interface ReleaseConfig {
       feedUrl?: string;
       /** 更新通道，缺省 stable，匹配 ^[a-z0-9][a-z0-9-]*$ */
       channel?: string;
-      /** 更新包签名的 Ed25519 公钥（SPKI PEM），可选 */
+      /** 更新包签名的 Ed25519 公钥，SPKI PEM；文档里写成一行，去掉换行，可省去 BEGIN 与 END 两行，出包时还原为标准 PEM；可选 */
       publicKey?: string;
       /** 是否接受内网明文 http 更新源，缺省不接受；与 IAM 的同名开关相互独立，分别确认 */
       allowInsecureHttp?: string;

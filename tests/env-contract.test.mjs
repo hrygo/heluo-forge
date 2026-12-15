@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync, sign, verify } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
@@ -73,6 +74,16 @@ const KINDS = ['url', 'host', 'path', 'integer', 'boolean', 'enum', 'list', 'map
 const REQUIRED_PATHS = ['plugin.iam.authMode', 'plugin.iam.clientId', 'common.build.publicLicense'];
 const ROLES = new Set(DESKTOP_EXTENSION_REGISTRY.map(({ role }) => role));
 const NACOS_KEYS = Object.keys(NACOS_ENV_MAP);
+/** An update signing key made for the tests: the public key as a PEM, as the document carries it (one line), and without its BEGIN and END lines. */
+const UPDATE_KEY = (() => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const pem = publicKey.export({ type: 'spki', format: 'pem' });
+  return {
+    privateKey, pem,
+    oneLine: pem.replace(/[\r\n]+/gu, ''),
+    body: pem.replace(/-----(?:BEGIN|END) PUBLIC KEY-----|[\r\n]+/gu, ''),
+  };
+})();
 
 /** The fixture's values as every source carries them, without the Nacos keys a document cannot carry. */
 const flatOf = (extra = {}) => ({ ...Object.fromEntries(Object.entries(VALUES).filter(([key]) => !NACOS_KEYS.includes(key))), HELUO_PUBLIC_LICENSE: 'UNLICENSED', ...extra });
@@ -644,7 +655,7 @@ test('desktop declarations name the fields of the sections the shell reads', () 
     HELUO_DESKTOP_UPDATE_URL: 'http://update-5e2b.corp.example/feed/',
     HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true',
     HELUO_DESKTOP_UPDATE_CHANNEL: 'canary',
-    HELUO_DESKTOP_UPDATE_PUBLIC_KEY: 'synthetic-public-key-5e2b',
+    HELUO_DESKTOP_UPDATE_PUBLIC_KEY: UPDATE_KEY.oneLine,
   });
   const presentation = desktopPresentationConfigFromEnv({ HELUO_IAM_DISPLAY_NAME: '集团统一认证' });
   // The shell's own settings land in the desktop section of the same file.
@@ -652,6 +663,32 @@ test('desktop declarations name the fields of the sections the shell reads', () 
   for (const [key, entry] of Object.entries(DESKTOP_DECLARATIONS)) {
     assert.equal(sectionFields.has(entry.field), true, `${key} names a field no desktop section carries`);
   }
+});
+
+test('the update public key is written on one line and reaches the shell as the PEM it verifies with', () => {
+  const payload = Buffer.from('latest.yml');
+  const signature = sign(null, payload, UPDATE_KEY.privateKey);
+  const ofFeed = (publicKey) => desktopUpdateConfigFromEnv({
+    HELUO_DESKTOP_UPDATE_URL: 'https://update-5e2b.corp.example/feed/', HELUO_DESKTOP_UPDATE_PUBLIC_KEY: publicKey,
+  });
+  // Without its line breaks, with or without the BEGIN and END lines, or held in the environment as a PEM:
+  // the shell always gets the key in its standard form, and it verifies with it.
+  for (const form of [UPDATE_KEY.oneLine, UPDATE_KEY.body, UPDATE_KEY.pem]) {
+    const { publicKey } = ofFeed(form);
+    assert.equal(publicKey, UPDATE_KEY.pem);
+    assert.equal(verify(null, payload, publicKey, signature), true);
+  }
+  // A PEM with its line breaks cannot be written in the document: a value there is one line. The same key
+  // without them is what the document asks for, and it is refused nowhere else.
+  const document = withLeaf(documentOf(), 'common.desktop.publicKey', UPDATE_KEY.pem);
+  assert.equal(refusalOf(document).message, 'common.desktop.publicKey must be a single line');
+  // What is not an Ed25519 public key is refused by name, before any terminal looks at it.
+  assert.throws(() => ofFeed(UPDATE_KEY.body.slice(0, 40)), { code: 'CONFIG_INVALID', message: /^HELUO_DESKTOP_UPDATE_PUBLIC_KEY must be/u });
+  const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey;
+  assert.throws(() => ofFeed(rsa.export({ type: 'spki', format: 'pem' })),
+    { code: 'CONFIG_INVALID', message: /^HELUO_DESKTOP_UPDATE_PUBLIC_KEY must be an Ed25519 public key$/u });
+  // Unset, the key is simply not configured.
+  assert.equal(Object.hasOwn(desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update-5e2b.corp.example/feed/' }), 'publicKey'), false);
 });
 
 test('network zone declarations name the entries of the packaged rules', () => {
@@ -910,6 +947,12 @@ test('the command judges a document with the build\'s own rules and prints no va
   refused(documentOf({ HELUO_DESKTOP_EXTENSIONS: 'experts', HELUO_DESKTOP_EXTENSION_EXPERTS_ZONES: 'dev' }),
     /DESKTOP_CONFIG_INVALID: common\.build\.extensionZones\.experts limits experts to networks, but the configuration gives no network zone entries/u);
   refused(documentOf({ HELUO_DESKTOP_UPDATE_URL: 'ftp://update-7c2a.corp.example/feed' }), /CONFIG_INVALID: common\.desktop\.feedUrl must use https/u);
+  // The update public key is written on one line and judged as a key; the refusal names the path and keeps the value out.
+  const feed = withLeaf(documentOf(), 'common.desktop.feedUrl', 'https://update-7c2a.corp.example/feed');
+  write(withLeaf(feed, 'common.desktop.publicKey', UPDATE_KEY.body));
+  const keyed = run('validate', document);
+  assert.equal(keyed.status, 0, keyed.stderr);
+  refused(withLeaf(feed, 'common.desktop.publicKey', 'c3ludGhldGljLW5vdC1hLWtleQ'), /CONFIG_INVALID: common\.desktop\.publicKey must be/u);
   // A value the plugin's own validator refuses is named the same way.
   refused(withLeaf(documentOf(), 'plugin.iam.callbackPort', 'abc'), /CONFIG_INVALID: configuration is invalid:\n- plugin\.iam\.callbackPort must be a non-negative integer/u);
   // A document that is not JSON is reported by its position.

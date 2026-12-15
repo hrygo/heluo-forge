@@ -193,7 +193,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
       HELUO_DESKTOP_UPDATE_PUBLIC_KEY: {
         field: 'publicKey', sensitivity: 'private', kind: 'text', required: false,
-        description: '更新包签名的 Ed25519 公钥（SPKI PEM），可选',
+        description: '更新包签名的 Ed25519 公钥，SPKI PEM；文档里写成一行，去掉换行，可省去 BEGIN 与 END 两行，出包时还原为标准 PEM；可选',
       },
       HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: {
         field: 'allowInsecureHttp', sensitivity: 'private', kind: 'boolean', required: false,
