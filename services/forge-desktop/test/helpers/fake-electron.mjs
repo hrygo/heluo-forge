@@ -98,7 +98,7 @@ export function employeePackage(directory, { version = '1.2.3', cli = false, cli
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate } = {}) {
+function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, displays, foreground = true, iamFetch, answers: dialogAnswers = [], dialogGate, userDataDir } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
@@ -207,7 +207,13 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.contentView = { children: [], addChildView: (view) => this.contentView.children.push(view) };
     }
     on(event, handler) {
-      this.own[event] = handler;
+      // Every handler for an event runs, as in Electron: a test that triggers
+      // an event through `own` reaches all of them, in registration order.
+      const handlers = (this.own[`${event}Handlers`] ??= []);
+      handlers.push(handler);
+      this.own[event] = (...args) => {
+        for (const registered of handlers) registered(...args);
+      };
     }
     loadFile(path, { query } = {}) {
       return this.webContents.loadFile(path, { query });
@@ -215,6 +221,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     show() {
       this.visible = true;
       this.shows = (this.shows ?? 0) + 1;
+      (this.calls ??= []).push('show');
     }
     destroy() {
       this.visible = false;
@@ -224,6 +231,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     hide() {
       this.visible = false;
       this.hidden += 1;
+      this.own.hide?.();
     }
     focus() {
       this.focused = true;
@@ -252,7 +260,13 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       return this.size;
     }
     getBounds() {
-      return { x: this.options.x ?? 0, y: this.options.y ?? 0, width: this.size[0], height: this.size[1] };
+      return { x: this.position?.x ?? this.options.x ?? 0, y: this.position?.y ?? this.options.y ?? 0, width: this.size[0], height: this.size[1] };
+    }
+    setBounds(bounds) {
+      this.position = { x: bounds.x, y: bounds.y };
+      this.size = [bounds.width, bounds.height];
+      this.setBoundsCalls ??= [];
+      this.setBoundsCalls.push(bounds);
     }
     getSize() {
       return this.size;
@@ -282,6 +296,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     maximize() {
       this.maximized = true;
+      (this.calls ??= []).push('maximize');
     }
     unmaximize() {
       this.maximized = false;
@@ -370,13 +385,27 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       if (index >= 0) nativeThemeListeners.splice(index, 1);
     },
   };
+  const screenListeners = {};
+  let currentDisplays = displays ?? null;
+  const primaryArea = () => currentDisplays?.[0]?.workArea ?? workAreaSize ?? { width: 1920, height: 1080 };
+  const screen = {
+    getPrimaryDisplay: () => ({ workAreaSize: primaryArea(), workArea: primaryArea() }),
+    getAllDisplays: () => (currentDisplays ?? [{ workArea: primaryArea() }]).map((display) => ({ workArea: display.workArea })),
+    getDisplayMatching: () => ({ workArea: primaryArea() }),
+    on: (event, handler) => {
+      (screenListeners[event] ??= []).push(handler);
+    },
+    removeListener: (event, handler) => {
+      const handlers = screenListeners[event] ?? [];
+      const index = handlers.indexOf(handler);
+      if (index >= 0) handlers.splice(index, 1);
+    },
+  };
   const electron = {
     nativeTheme,
-    screen: {
-      getPrimaryDisplay: () => ({ workAreaSize, workArea: workAreaSize ?? { width: 1920, height: 1080 } }),
-      getDisplayMatching: () => ({ workArea: workAreaSize ?? { width: 1920, height: 1080 } }),
-    },
+    screen,
     app: {
+      getPath: (name) => (name === 'userData' ? (userDataDir ?? '') : ''),
       requestSingleInstanceLock: () => lock,
       whenReady: () => {
         log.push('ready');
@@ -450,6 +479,11 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       for (const listener of nativeThemeListeners) listener();
     },
     themeListenerCount: () => nativeThemeListeners.length,
+    // Replace the connected displays and notify the shell's screen listeners.
+    setDisplays: (next, event = 'display-removed') => {
+      currentDisplays = next;
+      for (const handler of screenListeners[event] ?? []) handler();
+    },
     answerNext: (...values) => { answers = values; },
   };
 }
@@ -562,7 +596,7 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer } = {}) {
+export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, windowStatePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer } = {}) {
   const fx = fakeElectron({
     ...electron,
     ...(answers === undefined ? {} : { answers }),
@@ -586,6 +620,7 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
     assetsCandidates: candidates ?? [pkg.directory],
     markerPath: markerPath ?? join(root, 'userData', 'first-run.json'),
     iamWindowSizePath,
+    windowStatePath,
     profile,
     ...(profileDir === undefined ? {} : { profileDir }),
     ...(resolveProfileDir === undefined ? {} : { resolveProfileDir }),

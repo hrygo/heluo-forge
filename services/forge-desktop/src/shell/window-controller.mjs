@@ -10,7 +10,7 @@
  * writes only the `ui` group of the state.
  */
 
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { diagnosisRecord, externalOpenFailed, failureRecord, firstRunStopped, installerVerdict, readDiagnosisTarget, rendererCrashRecord, statusQuery } from '../diagnostic.mjs';
@@ -18,6 +18,7 @@ import { closeAction } from '../lifecycle.mjs';
 import { consoleLevel } from '../log.mjs';
 import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
 import { createRendererHealth } from '../renderer-health.mjs';
+import { WINDOW_STATE_DEFAULT, createWindowStateStore, isWindowVisible, resolveInitialBounds } from '../window-state.mjs';
 import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions, workspaceThemeSyncScript } from '../window-chrome.mjs';
 import { TITLE, guidanceFor } from './messages.mjs';
 
@@ -30,9 +31,32 @@ const originOf = (target) => {
   }
 };
 
+/** How long a burst of move/resize events waits before the geometry is written. */
+const WINDOW_STATE_DEBOUNCE_MS = 300;
+
 export function createWindowController({ electron, options, context, log, now, record, iamLogin, probeIam, timing, bridge }) {
   const { platform } = options;
   const probe = probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
+  // The main window's geometry is remembered across restarts in the user data
+  // directory beside the other shell records; a missing or unreadable record
+  // is no memory, and a write that fails changes nothing about the window.
+  const userDataPath = typeof electron.app?.getPath === 'function' ? electron.app.getPath('userData') : '';
+  const windowStateStore = createWindowStateStore({
+    path: options.windowStatePath ?? (typeof userDataPath === 'string' && userDataPath !== ''
+      ? join(userDataPath, 'window-state.json')
+      : ''),
+    onError: (code) => log.warn('window.state-error', { code }),
+  });
+  // The normal geometry to persist. It starts from the saved record when one
+  // exists, so a start-up fallback or clamp is not written over the user's
+  // preference until they really move or resize the window.
+  let lastNormalBounds = null;
+  // Whether the geometry changed since the last write.
+  let windowStateDirty = false;
+  // The maximized flag last written (or loaded), so a start-up restore is not
+  // mistaken for a user toggle.
+  let persistedMaximized = false;
+  let windowStateTimer = null;
   let appDarkTheme = null;
 
   function syncNativeThemeSource(source) {
@@ -253,14 +277,43 @@ export function createWindowController({ electron, options, context, log, now, r
     context.update.updateNotice?.resize();
   }
 
+  /** The connected displays' work areas, and the primary's. */
+  function displayWorkAreas() {
+    const screen = electron.screen;
+    if (!screen || typeof screen.getPrimaryDisplay !== 'function') return { areas: [], primary: null };
+    let primaryDisplay = null;
+    let displays = [];
+    try {
+      primaryDisplay = screen.getPrimaryDisplay();
+      displays = typeof screen.getAllDisplays === 'function' ? screen.getAllDisplays() : [primaryDisplay];
+    } catch {
+      return { areas: [], primary: null };
+    }
+    const areas = (Array.isArray(displays) ? displays : []).map((display) => display?.workArea).filter((area) => area !== undefined && area !== null);
+    return { areas, primary: primaryDisplay?.workArea ?? null };
+  }
+
   function openWindow() {
     if (context.ui.window !== null) return;
     const chrome = context.ui.chrome;
-    const workArea = electron.screen?.getPrimaryDisplay().workAreaSize;
-    const width = Math.min(1280, workArea?.width ?? 1280);
-    const height = Math.min(800, workArea?.height ?? 800);
+    // What the window was last left as, placed on the displays that are
+    // connected now; off-screen it falls back to the primary work area.
+    const { areas, primary } = displayWorkAreas();
+    // The store reads a missing or malformed record as no memory and never
+    // throws, so a bad geometry file can never block the boot.
+    const saved = windowStateStore.load();
+    // On Linux the window manager owns placement (Wayland included): the
+    // size and the maximized flag are restored, the position is not.
+    const { width, height, x, y, maximized } = resolveInitialBounds({
+      saved,
+      displays: areas,
+      primaryDisplay: primary,
+      minWidth: chrome.window.minWidth,
+      minHeight: chrome.window.minHeight,
+    }) ?? { width: WINDOW_STATE_DEFAULT.width, height: WINDOW_STATE_DEFAULT.height, x: undefined, y: undefined, maximized: false };
     const window = new electron.BrowserWindow({
       ...chrome.window,
+      ...(platform === 'linux' ? {} : { x, y }),
       width,
       height,
       minWidth: Math.min(chrome.window.minWidth, width),
@@ -735,7 +788,120 @@ export function createWindowController({ electron, options, context, log, now, r
       if (action === 'quit' && !context.lifecycle.quitting) void bridge.quit({ reason: 'close' });
       else window.hide();
     });
-    window.on('resize', layoutContent);
+    // The normal geometry is the only thing ever remembered: what the window
+    // covers while maximized, minimized or fullscreen is the display's, not
+    // the user's, and must not overwrite it. A start-up fallback or clamp is
+    // also not the user's choice: keep the saved record until a real move or
+    // resize, and let a maximize toggle change only the flag. On Linux x/y are
+    // the resolution centre, not a user choice, but they still stand in for
+    // the normal bounds until the first real move or resize: they are what lets
+    // a maximize before any move persist its flag, and Linux ignores them on
+    // the next boot anyway.
+    lastNormalBounds = saved !== null
+      ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
+      : { x, y, width, height };
+    persistedMaximized = maximized;
+    // Track the normal geometry as it changes, not only when it is written:
+    // a maximize straight after a drag must keep the dragged bounds.
+    function rememberNormalBounds() {
+      if (window.isDestroyed()) return false;
+      if (window.isMaximized?.() || window.isMinimized?.() || window.isFullScreen?.()) return false;
+      const bounds = window.getBounds?.();
+      if (bounds === undefined || bounds === null) return false;
+      const changed = lastNormalBounds === null
+        || lastNormalBounds.x !== bounds.x
+        || lastNormalBounds.y !== bounds.y
+        || lastNormalBounds.width !== bounds.width
+        || lastNormalBounds.height !== bounds.height;
+      if (!changed) return false;
+      lastNormalBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+      return true;
+    }
+    function persistWindowState() {
+      if (lastNormalBounds === null || lastNormalBounds.x === undefined || lastNormalBounds.y === undefined) return;
+      const maximizedNow = window.isMaximized?.() ?? false;
+      if (!windowStateDirty && maximizedNow === persistedMaximized) return;
+      windowStateStore.save({ ...lastNormalBounds, maximized: maximizedNow });
+      windowStateDirty = false;
+      persistedMaximized = maximizedNow;
+    }
+    function scheduleWindowStateSave() {
+      if (windowStateTimer !== null) clearTimeout(windowStateTimer);
+      windowStateTimer = setTimeout(() => {
+        windowStateTimer = null;
+        persistWindowState();
+      }, WINDOW_STATE_DEBOUNCE_MS);
+      windowStateTimer.unref?.();
+    }
+    function flushWindowState() {
+      if (windowStateTimer !== null) {
+        clearTimeout(windowStateTimer);
+        windowStateTimer = null;
+      }
+      persistWindowState();
+    }
+    window.on('resize', () => {
+      layoutContent();
+      // A live resize of a maximized, minimized or fullscreen window is the
+      // display's doing, not the user's choice of normal bounds.
+      if (!window.isMaximized?.() && !window.isMinimized?.() && !window.isFullScreen?.() && rememberNormalBounds()) {
+        windowStateDirty = true;
+        scheduleWindowStateSave();
+      }
+    });
+    window.on('move', () => {
+      if (!window.isMaximized?.() && !window.isMinimized?.() && !window.isFullScreen?.() && rememberNormalBounds()) {
+        windowStateDirty = true;
+        scheduleWindowStateSave();
+      }
+    });
+    window.on('close', flushWindowState);
+    window.on('hide', flushWindowState);
+    window.on('closed', () => {
+      if (windowStateTimer !== null) {
+        clearTimeout(windowStateTimer);
+        windowStateTimer = null;
+      }
+    });
+    // A display going away, or a resolution change, that leaves the window
+    // with no usable overlap or no grabbable top edge brings it back to the
+    // primary work area (centered), the same test as at start-up. Minimized
+    // windows are left alone: Windows reports their icon as an off-screen
+    // placeholder rectangle, which is not window geometry.
+    const relocateIfOffScreen = () => {
+      if (window.isDestroyed() || window.isMaximized?.() || window.isMinimized?.() || window.isFullScreen?.()) return;
+      const displays = displayWorkAreas();
+      if (displays.areas.length === 0 || displays.primary === null) return;
+      const bounds = window.getBounds?.();
+      if (bounds === undefined || bounds === null) return;
+      if (isWindowVisible(bounds, displays.areas)) return;
+      if (typeof window.setBounds !== 'function') return;
+      const primary = displays.primary;
+      const minWidth = Math.min(chrome.window.minWidth, primary.width);
+      const minHeight = Math.min(chrome.window.minHeight, primary.height);
+      const width = Math.min(Math.max(bounds.width, minWidth), primary.width);
+      const height = Math.min(Math.max(bounds.height, minHeight), primary.height);
+      const relocated = {
+        x: primary.x + Math.floor((primary.width - width) / 2),
+        y: primary.y + Math.floor((primary.height - height) / 2),
+        width,
+        height,
+      };
+      window.setBounds(relocated);
+      lastNormalBounds = relocated;
+      windowStateDirty = true;
+      scheduleWindowStateSave();
+    };
+    if (typeof electron.screen?.on === 'function') {
+      electron.screen.on('display-removed', relocateIfOffScreen);
+      electron.screen.on('display-metrics-changed', relocateIfOffScreen);
+      window.on('closed', () => {
+        electron.screen.removeListener?.('display-removed', relocateIfOffScreen);
+        electron.screen.removeListener?.('display-metrics-changed', relocateIfOffScreen);
+      });
+    }
+    // Restored maximized over its normal geometry, before it is first shown.
+    if (maximized) window.maximize?.();
     window.on('focus', () => {
       syncWindowsChromeState({ focused: true });
       content.webContents.focus();
@@ -778,8 +944,16 @@ export function createWindowController({ electron, options, context, log, now, r
     };
     window.on('enter-full-screen', fullScreenChanged);
     window.on('leave-full-screen', fullScreenChanged);
-    window.on('maximize', () => syncWindowsChromeState({ maximized: true }));
-    window.on('unmaximize', () => syncWindowsChromeState({ maximized: false }));
+    window.on('maximize', () => {
+      syncWindowsChromeState({ maximized: true });
+      flushWindowState();
+    });
+    window.on('unmaximize', () => {
+      syncWindowsChromeState({ maximized: false });
+      // Only the flag changed: keep the remembered normal bounds even when the
+      // window was opened with a start-up fallback.
+      flushWindowState();
+    });
     return window;
   }
 

@@ -272,6 +272,8 @@ async function main() {
     markerPath: join(USER_DATA, 'first-run.json'),
     // Where the authentication window's last user-chosen size is remembered.
     iamWindowSizePath: join(USER_DATA, 'iam-window-size.json'),
+    // Where the main window's last geometry is remembered.
+    windowStatePath: join(USER_DATA, 'window-state.json'),
     // The first run and every reported failure are written here; the status page names the file.
     diagnosticLog: diagnosticLogPath(USER_DATA),
     // What the shell did and when, beside that file.
