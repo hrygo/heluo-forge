@@ -6,17 +6,17 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.15 |
+| 版本 | V0.16 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-14 |
+| 最后更新 | 2026-12-15 |
 | 门禁 | 修改取值入口、发布配置文档、统一配置文件的结构、安装器的预置步骤或底座公布命名空间的方式时对照复核；各环节是否已实现以[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)为准 |
 
-> 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；文档分 `common` 与 `plugin` 两部分、每个命名空间在所属部分里有一段、段里按路径写取值，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；插件的段直接用这份 JSON 传递、去掉各分组里的 `secrets` 后原样进统一配置文件，是项目负责人同日裁定的；密钥只写在所属分组的 `secrets` 里、引用名由路径推出、文档的形状另以入库的类型声明给出，是同日裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](platform-architecture.md#14-架构决策记录)）。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
+> 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；文档分 `common` 与 `plugin` 两部分、每个命名空间在所属部分里有一段、段里按路径写取值，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；插件的段直接用这份 JSON 传递、去掉各分组里的 `secrets` 后原样进统一配置文件，是项目负责人同日裁定的；密钥只写在所属分组的 `secrets` 里、引用名由路径推出，是同日裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；发布配置键只以它在文档里的路径为名、没有 `HELUO_` 键名，文档的形状由入库的 JSON Schema 给出，是项目负责人 2026-12-15 裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](platform-architecture.md#14-架构决策记录)）。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
 >
 > 关联文档：[企业配置声明与读取机制](enterprise-config.md)（统一配置文件的结构、读取次序与防护范围只见该文）、[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（键名、分类与守卫）、[安装期网络区域判定与消费机制](network-zone.md)、[企业账号与模型组合包详细设计](../design/plugins/forge-enterprise.md)、[IAM 接入详细设计](../design/plugins/forge-iam.md)、[桌面壳详细设计](../design/services/desktop-shell.md)、[企业配置单一声明与统一载体实施方案](../plans/2026-12-10-enterprise-config-single-source.md)、[发布配置单一 Secret 实施方案](../plans/2026-12-13-release-config-single-secret.md)、[随包插件统一归桌面扩展实施方案](../plans/2026-12-13-desktop-extensions-single-lane.md)（步骤与验收）。
 
@@ -24,7 +24,7 @@
 
 企业配置从录入到终端只有一条路。管理员在 GitHub 的 `release-bundle` 环境里保存一份分 `common` 与 `plugin` 两部分的 JSON 文档，作为一个 Secret；发布工作流的员工包作业把它暂存成文件，交给构建；构建按类别把取值分写进两个载体，随员工包交付；安装器把非密钥的载体复制到 profile，把密钥写进系统凭据库；运行时各扩展从企业底座对象上读自己那一段，密钥按引用从凭据库取。
 
-- 仓库里只有一个声明文件，登记每个键的名字与它在文档里的位置，不含取值。管理员录入时对照的清单、文档的骨架与说明文档形状的类型声明由它输出。
+- 仓库里只有一个声明文件，登记每个键，键的名字就是它在文档里的路径，不含取值。管理员录入时对照的清单、文档的骨架与说明文档形状的 JSON Schema 由它输出。
 - 环境里只有一个配置 Secret。新增一个键不改工作流，管理员在文档里该插件那一段加一行。
 - 非密钥配置只有一个载体，终端上只有一个读取入口：`forgeEnterpriseBase.<命名空间>`。
 - 密钥不进任何随包分发的明文文件，只存在于系统凭据库。
@@ -56,7 +56,7 @@
 ```mermaid
 flowchart LR
   A["环境管理员"] -->|保存一份分 `common` 与 `plugin` 两部分的 JSON 文档| E["release-bundle 环境<br/>Secret HELUO_RELEASE_CONFIG"]
-  D["声明<br/>只有键与位置"] -->|template 骨架、types 类型声明与 report 清单| A
+  D["声明<br/>只有键与位置"] -->|template 骨架、schema JSON Schema 与 report 清单| A
   E -->|暂存步骤映射这一个 Secret| W["发布工作流"]
   W --> B["统一构建"]
   B --> C["enterprise-config.json"]
@@ -73,9 +73,9 @@ flowchart LR
 
 ### 4.1 步骤
 
-1. 在仓库根目录运行 `node scripts/env-contract.mjs report`。它按部分与段列出每个键在文档里的路径与键名、类别、是否必填、文档是否携带与说明，不含取值。整份文档的形状另见入库的类型声明 `docs/contracts/release-config.d.ts`，由 `node scripts/env-contract.mjs types` 生成。
+1. 在仓库根目录运行 `node scripts/env-contract.mjs report`。它按部分与段列出每个键在文档里的路径、类别、是否必填、文档是否携带与说明，不含取值。整份文档的形状另见入库的 JSON Schema `docs/contracts/release-config.schema.json`，由 `node scripts/env-contract.mjs schema` 生成。
 2. 运行 `node scripts/env-contract.mjs template > <仓库外的文件>`，得到分两部分、带全部键的骨架；只要必填的三个键时加 `--required`。
-3. 对照清单填写。文件放在仓库之外，权限设为 `0600`。
+3. 用 `node scripts/env-contract.mjs schema > release-config.schema.json` 把 JSON Schema 写到文档旁边，在文档第一行写 `"$schema": "./release-config.schema.json"`：编辑器由此补全键名，并标出写错的键、多出来的键、不是字符串的取值与缺失的必填键。对照清单填写。文件放在仓库之外，权限设为 `0600`。`$schema` 只给编辑器用，构建不读它，保存为 Secret 时可以留着。
 4. 运行 `node scripts/env-contract.mjs validate <文件>`。它用构建自己的规则核对文档，只输出键的数量与被拒绝的路径。
 5. 运行 `gh secret set HELUO_RELEASE_CONFIG --env release-bundle < <文件>`。
 6. 在仓库的 Settings → Environments → `release-bundle` 里配置保护规则：必需的审批人，以及允许部署的分支与标签（`v*`）。
@@ -230,7 +230,7 @@ export async function apply(ctx, config = {}) {
 
 ### 9.1 对照表
 
-两张表的第一列是键在发布配置文档里的路径。同一个键在环境变量与本机文件里用键名，对照见 `node scripts/env-contract.mjs report`。
+两张表的第一列是键在发布配置文档里的路径，也是它唯一的名字：本地演练的 `路径=取值` 文件、读取方与报错用的同一路径。对照见 `node scripts/env-contract.mjs report`。
 
 IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段相同。
 
@@ -302,8 +302,8 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | 归属是插件的 | 命名空间名取包名去掉作用域与 `forge-`、`plugin-`、`core-` 前缀后的部分：`@heluo/forge-core-iam` 对应 `iam`，`@heluo/forge-plugin-xiaoyuan` 对应 `xiaoyuan` |
 | 归属是桌面壳的 | 桌面壳不进 profile，底座在运行期不读声明，所以桌面壳读的字段单列一个命名空间 `desktop`，按读取方分子段：`update`、`presentation`、`iam` |
 | 没有归属的 | 归属是安装器或构建的取值单列没有 `owner` 的命名空间：`network` 只供安装器，写进 `install` 段；`build` 是构建自己的输入与随包扩展的清单，不进任何配置文件 |
-| 一个键只属于一个命名空间 | 键名与文档里的路径在全部声明中各不相同 |
-| 文档的部分与段 | 文档分 `common` 与 `plugin` 两部分，命名空间的 `under` 指明它的段在哪一个之下：不属于任何插件的在 `common`，属于插件的在 `plugin`。每个命名空间一段，段名由命名空间的 `section` 给出，不给时就是命名空间名；归属是插件的，段名是插件的角色名。段里的路径由键的 `path` 或 `field` 给出，规则见[规范 §4.3](../engineering/env-and-private-config-conventions.md)。插件的段去掉各分组里的 `secrets` 后原样是统一配置文件里的 `config.<命名空间>`，段里的名字就是插件配置里的名字 |
+| 一个键只属于一个命名空间 | 键在它所在的命名空间里只有一个路径，一个路径也只属于一个键 |
+| 文档的部分与段 | 文档分 `common` 与 `plugin` 两部分，命名空间的 `under` 指明它的段在哪一个之下：不属于任何插件的在 `common`，属于插件的在 `plugin`。每个命名空间一段，段名由命名空间的 `section` 给出，不给时就是命名空间名；归属是插件的，段名是插件的角色名。段里的路径就是键在声明里的属性名，规则见[规范 §4.3](../engineering/env-and-private-config-conventions.md)。插件的段去掉各分组里的 `secrets` 后原样是统一配置文件里的 `config.<命名空间>`，段里的名字就是插件配置里的名字 |
 | 保留名 | `contractVersion`、`packageName`、`version`、`profile`、`network` 是底座对象自己的字段，命名空间不得使用 |
 | 密钥不占字段 | 密钥只写在所属分组的 `secrets` 里，落点是凭据库里的一个引用。引用名由路径推出：去掉 `secrets` 是清单里的名字，前面加命名空间并转为小写下划线是引用名，如 `xiaoyuan_office_pulsar_token` |
 
@@ -321,7 +321,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 
 表里的命名空间在文档里的位置：`iam`、`xiaoyuan`、`gitee`、`nacos` 在 `plugin` 部分，`desktop`、`network`、`build` 在 `common` 部分。
 
-新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下（`under: 'plugin'`）加键并写明路径与说明。段里的名字就是插件配置里的名字：文档的段去掉各分组里的 `secrets` 后原样进统一配置文件的 `config.<命名空间>`，取值按网络分组时，插件配置里就用 `dev`、`office`。密钥不占字段，写在所属分组的 `secrets` 之下：属于某个网络的放 `<网络>.secrets.<名字>`，属于插件整体的放 `secrets.<名字>`，引用名由路径推出。运行 `node scripts/env-contract.mjs report` 核对，再运行 `node scripts/env-contract.mjs types > docs/contracts/release-config.d.ts` 重新生成类型声明，然后运行 `pnpm check`。工作流不需要改动。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
+新增一个扩展的企业配置时：在插件的 `Config` 里加字段，在声明的该扩展命名空间下（`under: 'plugin'`）加键并写明路径与说明。段里的名字就是插件配置里的名字：文档的段去掉各分组里的 `secrets` 后原样进统一配置文件的 `config.<命名空间>`，取值按网络分组时，插件配置里就用 `dev`、`office`。密钥不占字段，写在所属分组的 `secrets` 之下：属于某个网络的放 `<网络>.secrets.<名字>`，属于插件整体的放 `secrets.<名字>`，引用名由路径推出。运行 `node scripts/env-contract.mjs report` 核对，再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json` 重新生成 JSON Schema，然后运行 `pnpm check`。工作流不需要改动。扩展代码里读 `forgeEnterpriseBase.<命名空间>`，不需要改底座。
 
 ## 11. 实现状态与未验项
 
@@ -330,7 +330,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 与整条链路有关的验证边界：
 
 - 已有的证据都是仓库内可复跑的离线用例，以及 CI 在锁定的 DSH 上运行的宿主装配用例，不表示已与企业环境联调或可在生产使用。
-- 发布工作流没有带这些改动实跑，也没有带真实的 Secret `HELUO_RELEASE_CONFIG` 跑过暂存步骤。首次出包时核对步骤摘要与回执列出的路径和键名。
+- 发布工作流没有带这些改动实跑，也没有带真实的 Secret `HELUO_RELEASE_CONFIG` 跑过暂存步骤。首次出包时核对步骤摘要与回执列出的路径。
 - 目标机的安装、首启与首次企业登录未测，按 `verify-app-regressions` 技能在三个平台取证。
 - 小原读命名空间、按底座公布的网络区域选用环境并按引用读令牌的做法在锁定的 DSH `0.2.2-rc.5` 上核对过；三个平台的桌面安装包、真实企业服务与两个环境的真实连接未测。
 

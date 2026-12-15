@@ -139,9 +139,9 @@ pnpm check
 | `node scripts/run-ci-platform.mjs --suite macos-arm64` | 在 Apple Silicon（macOS）开发机上按锁定 Node 版本验证凭据、IAM 回调与离线安装 |
 | `node scripts/sensitive-scan/verify.mjs --base <rev> --head <rev>` | 使用团队公钥验证敏感扫描 attestation（私钥与真实规则不上远端） |
 | `node scripts/env-contract.mjs report` | 列出声明的发布配置键、类别、是否必填、发布配置文档是否携带与每个键的说明，末尾是桌面扩展登记表（只列名称）；管理员录入与改声明时对照它 |
-| `node scripts/env-contract.mjs template [--required]` | 输出发布配置文档的骨架：每个可携带的键一行，必填的三个键标 `<required>`；只有键名，不含取值 |
-| `node scripts/env-contract.mjs types` | 输出发布配置文档形状的 TypeScript 声明，入库为 `docs/contracts/release-config.d.ts`：每个可携带的键在它的路径上并带说明，必填的键没有问号。改声明后用 `> docs/contracts/release-config.d.ts` 重新生成，用例核对入库文件与输出一致 |
-| `node scripts/env-contract.mjs validate <file>` | 用构建自己的规则核对一份发布配置文档，只输出键的数量与被拒绝的键名；保存为 Secret 之前运行 |
+| `node scripts/env-contract.mjs template [--required]` | 输出发布配置文档的骨架：每个可携带的键一行，必填的三个键标 `<required>`；只有路径，不含取值 |
+| `node scripts/env-contract.mjs schema` | 输出发布配置文档形状的 JSON Schema，入库为 `docs/contracts/release-config.schema.json`：每个可携带的键在它的路径上并带说明，必填的键在 `required` 里。改声明后用 `> docs/contracts/release-config.schema.json` 重新生成，用例核对入库文件与输出一致；管理员在文档里写 `$schema` 指向它的一份副本，编辑器即补全键名并标出不合形状的写法 |
+| `node scripts/env-contract.mjs validate <file>` | 用构建自己的规则核对一份发布配置文档，只输出键的数量与被拒绝的路径；保存为 Secret 之前运行 |
 | `node scripts/env-contract.mjs stage --output <file>` | 供 `release-bundle` 工作流的暂存步骤使用：读 Secret、校验、登记遮盖并写出 `0600` 文件；规则见[CI 环境变量规范](docs/engineering/env-and-private-config-conventions.md) |
 
 > [!TIP]

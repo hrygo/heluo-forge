@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.13.3 |
+| 版本 | V0.13.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -266,7 +266,9 @@
 
 **口径变化（2026-12-13，桌面扩展并入统一通道）**：研发套件归桌面扩展，与小原、技能管理器、专家智能体同在一张登记表里，由发布配置文档的 `HELUO_DESKTOP_EXTENSIONS` 决定是否随包；每个列出的扩展由员工包作业各构建一次，随员工包交付，终端的插件资产只有企业底座。§4.0 第 5 项与第 11 项里「按需加入企业资产的中性 tgz」「可选的中性研发扩展 tgz」、配置清单里的仓库变量 `HELUO_WITH_ENGINEERING`，以及现状里清理「只认 `heluo-forge-enterprise-*` 与 `heluo-forge-engineering-*`」的描述是当时的记录；现行规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)与 [CORP-DSH-PLAN-045](2026-12-13-desktop-extensions-single-lane.md)。
 
-**口径变化（2026-12-14）**：发布配置文档分 `common` 与 `plugin` 两部分，每个命名空间在所属部分里有一段，取值按路径写在段里，由项目负责人确认（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。随包的扩展写在 `common.build` 段的 `desktopExtensions`；上两段与配置清单里的 `HELUO_` 键名是环境变量与本机 `KEY=VALUE` 文件里的名字。现行规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)与 [CORP-DSH-PLAN-044 §12](2026-12-13-release-config-single-secret.md#12-文档按插件分组)、[§13](2026-12-13-release-config-single-secret.md#13-文档分-common-与-plugin-两部分)。
+**口径变化（2026-12-14）**：发布配置文档分 `common` 与 `plugin` 两部分，每个命名空间在所属部分里有一段，取值按路径写在段里，由项目负责人确认（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。随包的扩展写在 `common.build` 段的 `desktopExtensions`；上两段与配置清单里的 `HELUO_` 键名是当时环境变量与本机文件里的名字。现行规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)与 [CORP-DSH-PLAN-044 §12](2026-12-13-release-config-single-secret.md#12-文档按插件分组)、[§13](2026-12-13-release-config-single-secret.md#13-文档分-common-与-plugin-两部分)。
+
+**口径变化（2026-12-15）**：发布配置键只以它在文档里的路径为名，`HELUO_` 键名不再存在，本地演练的本机文件也用路径；文档的形状由入库的 JSON Schema 给出，取代类型声明。本文各节与配置清单里的 `HELUO_DESKTOP_UPDATE_URL`、`HELUO_IAM_AUTH_MODE` 等写法是当时的记录，现在是 `common.desktop.feedUrl`、`plugin.iam.authMode` 等路径。现行规则见[CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)与 [CORP-DSH-PLAN-044 §18](2026-12-13-release-config-single-secret.md#18-键只以文档路径为名)、[§19](2026-12-13-release-config-single-secret.md#19-文档形状改为-json-schema)。
 
 **GB 出口判据**：`release-bundle` 统一构建通过 `pnpm check` 并完成首次推 tag 远端实测（含环境审批与 Secrets 读取） + forge-brand 双端外观覆盖实测通过（含缺失回退）+ 外层派生资产经 manifest 校验 + 安全提示 / 审批 / 审计入口未被品牌化隐藏。外层图标派生失败时仅外层材料回退中性命名，不阻塞插件级品牌化。
 

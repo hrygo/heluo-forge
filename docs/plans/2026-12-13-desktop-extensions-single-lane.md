@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-045 |
 | 文档名称 | 桌面扩展统一通道实施方案 |
-| 版本 | V0.4 |
+| 版本 | V0.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -19,6 +19,8 @@
 规范正文见 [CI 环境变量与私有配置规范](../engineering/env-and-private-config-conventions.md)（下称规范）、[企业配置声明与读取机制](../architecture/enterprise-config.md)（下称机制文档）与[企业配置端到端方案](../architecture/enterprise-config-end-to-end.md)，本文记录裁定、做法、步骤、切换与验收。取值入口与暂存步骤见[发布配置单一 Secret 实施方案](2026-12-13-release-config-single-secret.md)（CORP-DSH-PLAN-044，下称 PLAN-044），本文沿用，不重复。
 
 > 口径变化（2026-12-14）：发布配置文档改为分 `common` 与 `plugin` 两部分、每个命名空间一段，由项目负责人确认（[#966](https://github.com/hrygo/heluo-forge/issues/966)）。本文各节写出的键名（`HELUO_DESKTOP_EXTENSIONS`、`HELUO_DESKTOP_EXTENSION_<角色>_ZONES`、`HELUO_PUBLIC_LICENSE`、`HELUO_COMPANION_NPM_REGISTRY`）是环境变量与本机 `KEY=VALUE` 文件里的名字；在发布配置文档里，它们是 `common.build` 段的 `desktopExtensions`、`extensionZones.<角色>`、`publicLicense` 与 `companionNpmRegistry`，报错与步骤摘要也按这些路径点名。§8.2 已按文档里的写法更新，其余各节保留 2026-12-13 的记录；做法与验收见 [PLAN-044 §12](2026-12-13-release-config-single-secret.md#12-文档按插件分组) 与 [§13](2026-12-13-release-config-single-secret.md#13-文档分-common-与-plugin-两部分)。
+
+> 口径变化（2026-12-15）：发布配置键只以它在文档里的路径为名，本文各节写出的 `HELUO_*` 键名不再存在，本地演练的本机文件也用同样的路径；§8.2 已按文档里的写法给出，其余各节保留当时的记录。做法与验收见 [PLAN-044 §18](2026-12-13-release-config-single-secret.md#18-键只以文档路径为名)。
 
 > 编制依据：2026-12-13 在任务分支 `feat/release-config-single-json-secret`（基于 `main` 的 `f5748c8b`）上的实现与核验，核验对象是声明、出包、桌面暂存、终端资产导出、草稿上传与终检、站点包、插件 CLI 与员工安装器。§3 的四项裁定由项目负责人于 2026-12-13 作出（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](../architecture/platform-architecture.md#14-架构决策记录)）。发布工作流未实跑，发布配置文档的真实取值未读取；目标机未验证。
 >

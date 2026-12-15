@@ -114,7 +114,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 - `employee` 已成功、同运行回执仍在 7 天保留期内且草稿仍匹配时，优先按运行 ID 重跑失败作业（`gh run rerun "$run_id" --repo "$repo" --failed`）。复用原员工 ZIP 字节、原 tag 提交、其检出声明的工具链和运行时锁，并再次完成草稿终检。部分作业补跑成功时仍按完整资产验收。获准手工补件时，只使用由原回执绑定的员工 ZIP 产生的制品和配套回执。核对草稿 ID、员工 ZIP 资产 ID 和 SHA-256 均一致，现存回执的 `employeeSource` 须指向同一份来源。Windows EXE 和 blockmap 成对核验，上传后按完整资产验收。
 - 回执过期、源 ZIP 已更换或草稿状态变化时，先停止重跑并确认当前草稿及资产。只有原回执、原始字节与草稿身份能一并核验时，才能沿用同一员工包。需重新生成员工包且字节可能变化时，在同一 tag 上以更高的 `private_build` 触发完整工作流（`gh workflow run release-bundle.yml --repo "$repo" --ref "$tag" -f private_build="$next_build"`）。按 `release-bundle` 环境的实际保护规则等待或批准运行，并核对新的同运行回执。构建号只升不降。工作流或源码需修正时，为修正提交准备新的版本 tag，由负责人批准后触发。保留失败运行证据，不移动既有 tag。
 
-配置小原AI助手时，在发布配置文档 `common.build` 段的 `desktopExtensions` 里列出 `xiaoyuan`，并按 `node scripts/env-contract.mjs report` 的清单在 `plugin.xiaoyuan` 段写 9 个键：两个网络的取值都写，`dev` 与 `office` 各三个连接键，令牌在各自网络的 `secrets` 里（`plugin.xiaoyuan.dev.secrets.pulsarToken`、`plugin.xiaoyuan.office.secrets.pulsarToken`），`office` 是小原的 OA 环境；整份文档的形状见入库的类型声明 `docs/contracts/release-config.d.ts`；列出时 9 个键必须齐全，没有列出时这 9 个键一个也不能写。员工包作业把连接信息写进统一配置文件的 `xiaoyuan` 段、两个令牌写进密钥清单。Windows 作业不读取配置取值，只在同次运行的员工包带小原插件时取 Pulsar SDK 并暂存；macOS 与 Linux 的桌面载荷不带小原插件。环境里原来两条 JSON 形态的 Secret 与仓库级的同名 Variable（`HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG`）不再被读取。带小原令牌的员工包与 Windows 制品按带密钥的制品处理，保留在草稿 Release，终检核对两种 Windows 制品的回执与站点状态。 [小原企业打包配置](../../../packages/forge-plugin-xiaoyuan/README.md#企业打包)
+配置小原AI助手时，在发布配置文档 `common.build` 段的 `desktopExtensions` 里列出 `xiaoyuan`，并按 `node scripts/env-contract.mjs report` 的清单在 `plugin.xiaoyuan` 段写 9 个键：两个网络的取值都写，`dev` 与 `office` 各三个连接键，令牌在各自网络的 `secrets` 里（`plugin.xiaoyuan.dev.secrets.pulsarToken`、`plugin.xiaoyuan.office.secrets.pulsarToken`），`office` 是小原的 OA 环境；整份文档的形状见入库的 JSON Schema `docs/contracts/release-config.schema.json`，在文档里写 `$schema` 指向它的一份副本，编辑器即补全键名并标出不合形状的写法；列出时 9 个键必须齐全，没有列出时这 9 个键一个也不能写。员工包作业把连接信息写进统一配置文件的 `xiaoyuan` 段、两个令牌写进密钥清单。Windows 作业不读取配置取值，只在同次运行的员工包带小原插件时取 Pulsar SDK 并暂存；macOS 与 Linux 的桌面载荷不带小原插件。环境里原来两条 JSON 形态的 Secret 与仓库级的同名 Variable（`HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG`）不再被读取。带小原令牌的员工包与 Windows 制品按带密钥的制品处理，保留在草稿 Release，终检核对两种 Windows 制品的回执与站点状态。 [小原企业打包配置](../../../packages/forge-plugin-xiaoyuan/README.md#企业打包)
 
 ## 角色
 
@@ -130,8 +130,8 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 - 随包交付的密钥只有密文。统一构建把密钥写进员工包的 `secrets/` 清单，每个密钥一个加密文件（`0600`），IAM 客户端密钥的绑定并入清单；安装器核对清单后逐条写进本机凭据库，交付目录可写时删除源文件。Linux DEB 保留密文，系统包安装因此可以随包携带密钥。解密的密钥材料随安装器分发，取得包的人可以解出密钥：含密钥制品仅经获准且按收件人授权的渠道分发，不上无认证站点。轮换后如需继续随包分发，用新密钥重新制包。不随包交付的密钥由管理员按引用预置。 [Linux DEB 密钥边界](../../../docs/design/services/desktop-shell.md#6-权限凭据与数据)
 - 下载站部署使用已核验为不随包交付任何密钥的制品。
 - 官方 DSH 宿主原样使用：交付包不重签、不公证、不修改官方载荷，只安装企业插件。
-- 企业地址默认只接受 HTTPS。确需内网 HTTP 时，先说明客户端密钥、令牌与个人 Key 的明文传输风险，取得打包人员明确确认后才写 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。
-- 桌面更新源默认也只接受 HTTPS，且与 IAM 的开关相互独立：内网 `http://` 更新源要先说明安装包明文传输且没有来源证明的风险（能改写更新站或同网段流量的人可向全员推送任意安装包），取得明确确认后才写 `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true`（只有字面量 `true` 算开启）；不验签时 `HELUO_DESKTOP_UPDATE_PUBLIC_KEY` 留空。2026-12-02 负责人已裁决企业内网采用 `http://` 且不验签，适用范围仅为企业内网更新源。
+- 企业地址默认只接受 HTTPS。确需内网 HTTP 时，先说明客户端密钥、令牌与个人 Key 的明文传输风险，取得打包人员明确确认后才写 `plugin.iam.allowInsecureHttp=true`。
+- 桌面更新源默认也只接受 HTTPS，且与 IAM 的开关相互独立：内网 `http://` 更新源要先说明安装包明文传输且没有来源证明的风险（能改写更新站或同网段流量的人可向全员推送任意安装包），取得明确确认后才写 `common.desktop.allowInsecureHttp=true`（只有字面量 `true` 算开启）；不验签时 `common.desktop.publicKey` 留空。2026-12-02 负责人已裁决企业内网采用 `http://` 且不验签，适用范围仅为企业内网更新源。
 - 运行期挂载只能在宿主「设置 → 插件」确认；工具输出 `mounted=unknown` 是正常的，不得写成挂载证据。
 
 ## 按需材料

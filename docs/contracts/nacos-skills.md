@@ -6,13 +6,13 @@
 |---|---|
 | 文档编号 | CORP-DSH-SKILLS-001 |
 | 文档名称 | Nacos 公共技能库契约 |
-| 版本 | V1.3.5 |
+| 版本 | V1.3.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-10 |
+| 最后更新 | 2026-12-15 |
 | 门禁 | 本地合成与独立实例验证；企业环境未验 |
 
 > 编制依据：本仓库的只读 Nacos 客户端、合成用例与本机历史实验；企业部署尚未联调。
@@ -40,17 +40,17 @@ Skill Manager 正式交付由包内 `scripts/package.mjs` 读取下列配置。�
 
 统一构建经 `scripts/release-delivery.mjs` 的资产包构建，对装配 `heluo-skills-manager` 的企业公版要求下列四项配置；测试环境私版与正式环境私版采用同一判据。未装配技能管理器的企业包无需提供 Nacos 字段，回执不声明内嵌 Nacos 密码；向该类包提供 Nacos 字段时拒绝，不静默丢弃。中性企业公版的源码构建不要求部署值。
 
-下列 5 个键名登记在仓库的统一声明 `services/forge-desktop/enterprise-config.mjs` 的 `nacos` 命名空间下，出包工具链从那里读取键名与字段的对照，不映射进发布工作流。键的校验与交付方式以本节为准。
+下列 5 个键登记在仓库的统一声明 `services/forge-desktop/enterprise-config.mjs` 的 `nacos` 命名空间下，出包工具链从那里读取路径与字段的对照，不映射进发布工作流。键的校验与交付方式以本节为准。
 
 | 专用配置文件字段 | 写入运行字段 | 校验与默认 |
 |---|---|---|
-| `HELUO_NACOS_SERVER_URL` | `nacos.serverUrl` | 必填；HTTP/HTTPS 绝对 URL，不含 userinfo、query、fragment；不设置 HTTP 开关 |
-| `HELUO_NACOS_NAMESPACE_ID` | `nacos.namespaceId` | 必填；1–128 位字母数字、点、下划线或连字符，首位为字母数字；不默认补 `public` |
-| `HELUO_NACOS_USERNAME` | 独立包凭据文件的 `username` | 必填；非空且非全空白的专用只读账号；历史组合工具仍写 `nacos.username` |
-| `HELUO_NACOS_PASSWORD` | 独立包凭据文件的 `password` | 必填；非空且非全空白，带首尾空格时用引号保留；历史组合工具仍写 `nacos.password` |
-| `HELUO_NACOS_TIMEOUT_MS` | `nacos.timeoutMs` | 可选；100–120000 的整数，单位毫秒；未填时运行默认 15000 |
+| `plugin.nacos.serverUrl` | `nacos.serverUrl` | 必填；HTTP/HTTPS 绝对 URL，不含 userinfo、query、fragment；不设置 HTTP 开关 |
+| `plugin.nacos.namespaceId` | `nacos.namespaceId` | 必填；1–128 位字母数字、点、下划线或连字符，首位为字母数字；不默认补 `public` |
+| `plugin.nacos.username` | 独立包凭据文件的 `username` | 必填；非空且非全空白的专用只读账号；历史组合工具仍写 `nacos.username` |
+| `plugin.nacos.password` | 独立包凭据文件的 `password` | 必填；非空且非全空白，带首尾空格时用引号保留；历史组合工具仍写 `nacos.password` |
+| `plugin.nacos.timeoutMs` | `nacos.timeoutMs` | 可选；100–120000 的整数，单位毫秒；未填时运行默认 15000 |
 
-专用文件按 `KEY=VALUE` 数据解析，不接受 `export`、重复键、未知键及命令/展开语法；引号仅用于包裹值，不执行 shell 或转义求值。旧制包字段 `HELUO_NACOS_USERNAME_ENV`、`HELUO_NACOS_PASSWORD_ENV`、`HELUO_NACOS_ALLOW_INSECURE_HTTP` 不在白名单中，报 `CONFIG_UNKNOWN_KEY`。缺少四项必填值或校验失败报 `CONFIG_INVALID`，不回显原值。
+专用文件每行是 `路径=取值`，按数据解析，不接受 `export`、重复键、白名单之外的路径及命令/展开语法；引号仅用于包裹值，不执行 shell 或转义求值。旧制包字段的写法（`HELUO_NACOS_USERNAME_ENV`、`HELUO_NACOS_PASSWORD_ENV`、`HELUO_NACOS_ALLOW_INSECURE_HTTP`）不是路径，报 `CONFIG_INVALID`；白名单之外的路径报 `CONFIG_UNKNOWN_KEY`。缺少四项必填值或校验失败报 `CONFIG_INVALID`，不回显原值。
 
 正式制包从未跟踪、受 Git 忽略的专用配置读取上述字段；独立包分别写入有效补丁和凭据文件，完整输入文件不进入交付物。凭据 JSON 只含 `username`、`password` 两个字符串，采用 UTF-8，最大 16 KiB，归档模式为 0600；私版清单声明并校验该文件。代码及中性公版不包含部署值。员工无需注入环境变量；预检和回执只列字段名，明确标记已内嵌 Nacos 密码。
 

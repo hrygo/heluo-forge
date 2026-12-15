@@ -95,7 +95,7 @@ HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
 | `MOCK_GATEWAY_PORT` | `5600` | 模拟网关端口，默认 base URL 为 `http://127.0.0.1:5600/v1` |
 | `MOCK_GATEWAY_HOSTNAME` | `127.0.0.1` | 发布给交付包的网关主机名；监听仍在回环地址，需要域名时配套静态 hosts |
 | `MOCK_GATEWAY_PREFIX` | `/v1` | 网关模型目录与对话的路径前缀，例如 `/gateway/v1` |
-| `MOCK_GATEWAY_MODELS` | `mock-chat-1` | 逗号分隔的模拟模型清单，首个作为 `HELUO_IAM_DEFAULT_MODEL` |
+| `MOCK_GATEWAY_MODELS` | `mock-chat-1` | 逗号分隔的模拟模型清单，首个作为 `plugin.iam.defaultModel` |
 | `MOCK_CLIENT_ID` | `heluo-local-uat` | 测试客户端 ID |
 | `MOCK_SUBJECT` | `E1001` | 模拟用户主体 |
 | `MOCK_IAM_INTERACTIVE` | 未设置 | 设为 `1` 时启用登录和 MFA 表单及独立业务浏览器入口 |
@@ -114,7 +114,7 @@ node scripts/probe/mock-iam-gateway.mjs --print-config
 
 ### 配置来源与运行期覆盖
 
-`HELUO_IAM_*` 是**制作期**输入：私有包制作脚本把它们烘焙进交付包的 `cordis.patch.yml`。已打包交付包中这些显式值优先于运行期环境变量，只改进程环境（例如 Windows 的 `setx` 或当前 PowerShell 会话）不会让应用改指向模拟服务，登录会直接以 `IAM_UNREACHABLE` 失败。
+`plugin.iam.*` 这些发布配置键是**制作期**输入：员工包构建把它们写进交付包的统一配置文件 `enterprise-config.json`，安装时复制到 profile；键只有这一个名字，没有 `HELUO_IAM_*` 环境变量。已打包交付包中这些取值优先于运行期环境变量，只改进程环境（例如 Windows 的 `setx` 或当前 PowerShell 会话）不会让应用改指向模拟服务，登录会直接以 `IAM_UNREACHABLE` 失败。
 
 让已打包交付包指向模拟服务有两种做法。
 
@@ -158,13 +158,13 @@ curl --fail --include http://iam.forge.test:5599/jwks
 下面是制作期配置块，各键的含义见[企业配置声明](../../../services/forge-desktop/enterprise-config.mjs)中对应键的 `description`（仓库根目录运行 `node scripts/env-contract.mjs report` 可列出全部键）；也可由 `--print-config` 按当前端口生成。Discovery 提供 issuer 和 IAM 端点，`public` 模式使用无密钥换票。默认回环模式或改用其他端口时，同步修改 Discovery URL 与网关地址。
 
 ```dotenv
-HELUO_IAM_AUTH_MODE=public
-HELUO_IAM_CLIENT_ID=heluo-local-uat
-HELUO_IAM_DISCOVERY_URL=http://iam.forge.test:5599/.well-known/openid-configuration
-HELUO_IAM_ALLOW_INSECURE_HTTP=true
+plugin.iam.authMode=public
+plugin.iam.clientId=heluo-local-uat
+plugin.iam.discoveryUrl=http://iam.forge.test:5599/.well-known/openid-configuration
+plugin.iam.allowInsecureHttp=true
 ```
 
-如果测试包需要预置模拟网关，设置 `HELUO_IAM_MANAGED_MODELS_BASE_URL`、`HELUO_IAM_DEFAULT_PROVIDER=enterprise` 和 `HELUO_IAM_DEFAULT_MODEL`。网关的发布地址由 `MOCK_GATEWAY_HOSTNAME`、`MOCK_GATEWAY_PORT` 和 `MOCK_GATEWAY_PREFIX` 决定，`--print-config` 输出的 base URL 已包含三者；使用主机名时按上一节加入静态 hosts 映射，监听仍在回环地址。模型清单由 `MOCK_GATEWAY_MODELS` 提供，`/models` 返回全部条目，对话请求的 `model` 原样回显，默认模型取清单首项。
+如果测试包需要预置模拟网关，设置 `plugin.iam.managedModels.baseURL`、`plugin.iam.defaultProvider=enterprise` 和 `plugin.iam.defaultModel`。网关的发布地址由 `MOCK_GATEWAY_HOSTNAME`、`MOCK_GATEWAY_PORT` 和 `MOCK_GATEWAY_PREFIX` 决定，`--print-config` 输出的 base URL 已包含三者；使用主机名时按上一节加入静态 hosts 映射，监听仍在回环地址。模型清单由 `MOCK_GATEWAY_MODELS` 提供，`/models` 返回全部条目，对话请求的 `model` 原样回显，默认模型取清单首项。
 
 测试交付包是桌面包：安装后首次启动时应用自行装入企业插件，登录在应用内完成，步骤见[桌面内登录与业务浏览器会话](#桌面内登录与业务浏览器会话)。回调端口为 `0` 时由系统分配。如需验证模拟网关，录入非空测试 Key；模型列表应出现 `mock-chat-1`，发送消息应收到模拟回复。
 
