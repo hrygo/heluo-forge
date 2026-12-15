@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.17.0 |
+| 版本 | V1.17.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -247,6 +247,10 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 运行期只有 IAM 读取这份文件，底座从 `@heluo/forge-core-iam/enterprise-config` 导入读取与解析，不另行声明文件的结构：底座在 IAM 就绪后才装配。`iam` 命名空间与其他命名空间一样公布，供别的扩展读取；IAM 自己直接读文件，规则见 [IAM 接入 §5.1](forge-iam.md#51-配置项规范)。扩展读取命名空间时以原始行配置为覆盖层，宿主对行配置的替换语义见 §8。
 
 文件的结构、读取次序与合并规则只见[企业配置声明与读取机制 §7.2](../../architecture/enterprise-config.md#72-底座对象与读取次序)。
+
+### 5.1.10 自动电脑操作的平台准入
+
+官方 Computer Use 只支持 macOS 14+ 与 Windows 11 x64，不支持 WSL。企业底座 `cordis.patch.yml` 对上游 `ui-cua` 行加 `name: '@deepseek-ai/dsh-cua'` 守卫，并把 `disabled` 设为平台准入：macOS 的 Darwin 主版本 < 23、Windows 非 x64 或 NT build < 22000、其他平台为真；macOS 14+（arm64、x64）与 Windows 11 x64 仍由用户自己的开关决定。这里只停用入口与工具加载，不覆盖用户的 `enabled` 等设置，也不补 provider。支持矩阵、求值判据与未实机验收项见[桌面壳详细设计 §3.1](../services/desktop-shell.md#31-自动电脑操作平台准入)。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 

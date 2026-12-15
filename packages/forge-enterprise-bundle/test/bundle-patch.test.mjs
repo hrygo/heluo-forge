@@ -102,6 +102,19 @@ const ACCOUNT_NOTIFICATIONS_ROW_TEXT = Object.freeze([
   'disabled: true',
 ]);
 
+/** 在 Loader 求值该行时可能看到的 process 面只有平台、架构与同步内置模块入口。 */
+function evaluateCuaGate(expression, platform, arch, release) {
+  const fakeProcess = {
+    platform,
+    arch,
+    getBuiltinModule(id) {
+      assert.equal(id, 'node:os');
+      return { release: () => release };
+    },
+  };
+  return new Function('process', `return Boolean(${expression});`)(fakeProcess);
+}
+
 /** 官方品牌占位行为什么不是停用形态；空列表表示逐行一致。保持纯函数，以便对变体复用。 */
 const brandRowProblems = (rows) => guardedDisabledRowProblems(rows, 'ui-brand-official', BRAND_ROW_TEXT);
 
@@ -139,7 +152,7 @@ test('the base patch disables official access, generic model configuration and l
   // A disabled row carries nothing else: there is no config left to run it with.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    ['compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-account-notifications', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
+    ['compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-account-notifications', 'ui-brand-official', 'ui-cua', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
     '顶层行只覆盖声明的官方停用项、内置运行时与压缩预算的启动依赖',
   );
 });
@@ -195,6 +208,51 @@ test('反向：官方品牌占位行的任何一处改动都被识别，并说�
   // 即便这一行没停用也是遮蔽而不是冲突（遮蔽语义见 packages/forge-core-brand/test/client.test.mjs）。
   assert.ok(rows.has('heluo-brand') === false, 'forge-brand 以 insert 行挂载，不在这张顶层覆盖表里');
   assert.match(await read(BASE_PATCH), /^ {4}- id: heluo-brand\n {6}name: '@heluo\/forge-core-brand'$/mu);
+});
+
+test('官方 Computer Use 入口按 macOS 14+ 与 Windows 11 x64 的版本和架构准入', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  const row = rows.get('ui-cua') ?? [];
+  assert.equal(row[0], "name: '@deepseek-ai/dsh-cua'", '按 name 守卫，只命中官方 CUA 插件');
+  assert.equal(row.length, 2, '只停用该行，不覆盖用户保存的 enabled / blockPreview 配置');
+  const expression = expressionOf(rows, 'ui-cua', 'disabled');
+  const gate = (platform, arch, release) => evaluateCuaGate(expression, platform, arch, release);
+  const cases = [
+    ['macOS 14 起点 Darwin 23.0.0', false, 'darwin', 'arm64', '23.0.0'],
+    ['macOS 14 Intel', false, 'darwin', 'x64', '23.6.0'],
+    ['macOS 13 Darwin 22.6.0', true, 'darwin', 'arm64', '22.6.0'],
+    ['Windows 11 21H2 build 22000', false, 'win32', 'x64', '10.0.22000'],
+    ['Windows 11 23H2', false, 'win32', 'x64', '10.0.22631'],
+    ['Windows 10 22H2', true, 'win32', 'x64', '10.0.19045'],
+    ['Windows 11 ARM64', true, 'win32', 'arm64', '10.0.22631'],
+    ['银河麒麟 / Linux', true, 'linux', 'arm64', '6.6.0'],
+  ];
+  for (const [label, expected, platform, arch, release] of cases) {
+    assert.equal(gate(platform, arch, release), expected, label);
+  }
+});
+
+test('反向：CUA 准入去掉版本、架构或平台兜底时，会误开对应环境（变异证明）', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  const expression = expressionOf(rows, 'ui-cua', 'disabled');
+  const enabled = (expr, platform, arch, release) => !evaluateCuaGate(expr, platform, arch, release);
+  const mistakes = (expr) => ({
+    'macOS 13': enabled(expr, 'darwin', 'arm64', '22.6.0'),
+    'Windows 10': enabled(expr, 'win32', 'x64', '10.0.19045'),
+    'Windows ARM64': enabled(expr, 'win32', 'arm64', '10.0.22631'),
+    'Linux': enabled(expr, 'linux', 'arm64', '6.6.0'),
+  });
+  assert.deepEqual(mistakes(expression), { 'macOS 13': false, 'Windows 10': false, 'Windows ARM64': false, 'Linux': false });
+  const variants = [
+    ['去掉 macOS 14 的版本判断', expression.replace('major < 23', 'false')],
+    ['去掉 Windows 11 的版本判断', expression.replace('build < 22000', 'false')],
+    ['去掉 Windows x64 架构判断', expression.replace("process.arch !== 'x64' || ", '')],
+    ['去掉非桌面平台的停用兜底', expression.replace(': true;', ': false;')],
+  ];
+  for (const [label, mutated] of variants) {
+    assert.notEqual(mutated, expression, label);
+    assert.ok(Object.values(mistakes(mutated)).some(Boolean), label);
+  }
 });
 
 test('the local credentials row is disabled rather than removed or re-enabled', async () => {

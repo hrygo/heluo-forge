@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.7.10 |
+| 版本 | V0.7.11 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -71,6 +71,22 @@
 | 安装器 `scripts/init-enterprise-plugin.mjs` | 随包脚本 | 员工包 `installer/` 内的那一份，经摘要清单校验；须声明壳探测的能力（`CAPABILITIES` 导出，或旧版安装器的回显行常量） | 首启失败（`INSTALLER_CAPABILITY_MISSING`） |
 | 内置运行时 | 随包载荷 | 上游为同一 dsh 版本锁定的 primary runtime，钉在 `primary-runtime-lock.json`：Node.js 与 `.node-version` 同版（现 `24.22.3`）、CPython 3.12.14、pnpm 与 `runtime-lock.json` 的同一制品，每个归档核对 SHA-256；Windows 目标不带解释器的 Tcl/Tk、tkinter、IDLE、turtle 演示、lib2to3、头文件与导入库 | 缺失、清单不可读或不是为本机构建时壳拒绝启动 |
 | 企业 npm 源 / 索引 preset、profile 级补丁层 | 企业资产 | 尚未定义 | 不写入；见 §12 |
+
+### 3.1 自动电脑操作平台准入
+
+官方《自动电脑操作》只支持 macOS 14 及以上版本与 Windows 11 x64，不支持 WSL。Forge 不自建 CUA provider；企业底座在 [cordis.patch.yml](../../../packages/forge-enterprise-bundle/cordis.patch.yml) 的 `ui-cua` 行按以下矩阵停用入口，未列出的环境不显示「自动电脑操作」开关，也不加载 CUA 工具，其他桌面能力不变。
+
+| 环境 | CUA | 企业底座的入口 |
+|---|---|---|
+| macOS 14+（arm64、x64） | 支持 | 保留开关 |
+| Windows 11 x64 | 支持 | 保留开关 |
+| macOS 13 及以下 | 不支持 | `ui-cua` 行停用，入口隐藏 |
+| Windows 10、Windows ARM64 | 不支持 | `ui-cua` 行停用，入口隐藏 |
+| 银河麒麟等 Linux 终端、WSL | 不支持 | `ui-cua` 行停用，入口隐藏 |
+
+判据在 Loader 挂载该行时求值：`process.platform` 为 `darwin` 时 Darwin 主版本 ≥ 23（macOS 14 起）；为 `win32` 时 `process.arch === 'x64'` 且 NT build ≥ 22000（Windows 11 起）；其他平台停用。`ui-cua` 的 `name` 守卫限定为 `@deepseek-ai/dsh-cua`，不覆盖用户配置；`cua.patch.yml` 原有的按平台停用 provider 行保留。
+
+验收状态见 §10：macOS arm64 已完成核心 CUA 实机；Windows 11 x64、macOS 13、Windows 10、Windows ARM64 与银河麒麟的界面表现未实机验收，当前证据限于配置求值与单测。
 
 ## 4. 扩展形态与边界
 
@@ -404,6 +420,7 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | macOS 菜单栏图标 | `mac-arm64` 与 `mac-x64` 暂存 16×16 和 32×32 px 切图。Retina 切图尺寸不符时中止暂存并保留已有输出 | `node --test tests/stage-desktop-payload.test.mjs`。2026-12-02 在本机 macOS arm64 以合成载荷构建 `.app`。包内桌面壳在 Electron 44.7.0 与 2× 显示器上创建菜单栏项，加载两档切图，含系统留白宽 32 pt |
 | 窗口、退出与日志（实机） | `scripts/probe/run-desktop-shell-chrome-probe.mjs` 使用真实 Electron 窗口、合成员工包与回环工作台，检查首启准备页、后台完成、原生窗口控制按钮、拖动区域、托盘恢复、日志和退出；macOS 上进程获辅助功能信任时，另以系统鼠标事件双击窗口顶边拖拽带、侧栏避让区与拖拽带下方的页面，并单击两条拖拽带里的按钮 | 2026-12-10，macOS arm64、Electron 44.7.0 通过 35 项（含 2026-12-05 的 27 项）：隐藏准备页后，工作台加载成功且窗口仍收起，托盘可唤回；避让区拖拽带与侧栏同宽，侧栏没有盒子时宽度为 0；顶边拖拽带与侧栏避让区双击后窗口缩放，再次双击回到原尺寸，拖拽带以下的双击到达页面、窗口不变，两条拖拽带里的按钮单击仍到达页面。同一探针在未含两条拖拽带的基线上为 30/35，失败的是 4 项缩放与还原和拖拽带宽度；进程未获信任时 7 项鼠标事实标为未询问，其余 28 项通过。同日在隔离的 DSH Web 0.2.1-rc.3 页面（未装企业插件，版本早于锁定的 0.2.2-rc.5）上，注入前双击只在主区域 `header` 缩放，侧栏上方 280 像素双击无动作，「自动化任务」页的整条顶部没有拖拽区；注入后首页三处、「自动化任务」页两处与侧栏折叠后的避让区，双击均缩放并还原，页面各元素位置逐行不变，侧栏折叠后避让区拖拽带随之为 56 像素宽。Windows 与 Linux 的真实窗口、成品包以及实际工作台页面上的窗口控件避让与顶边双击待验证 |
 | Computer Use 助手（实机） | 2026-12-15，macOS arm64、Electron 44.11.5、DSH 0.3.0-rc.2 的 `--dir` 构建（未签名）：启用自动电脑操作后，助手从 `app.asar.unpacked` 的 `dsh-cua-macos/native/bin/<hash>` 准备并启动，辅助功能与屏幕录制权限均显示已允许；经打包运行时调用 `cua_run_code`，对 TextEdit 完成应用级辅助功能树读取、全选替换文本并保存，操作后的树仍读到目标文本，保存后「已编辑」标记消失 | 通过同一打包应用执行真实窗口观察与操作。应用授权与工具结果记录见 [issue #978](https://github.com/hrygo/heluo-forge/issues/978)。Windows 与 Linux 的 Computer Use 实机未验 |
+| Computer Use 平台准入 | 企业底座 `ui-cua` 行以 `name: '@deepseek-ai/dsh-cua'` 守卫，按 Darwin 主版本 23（macOS 14）与 Windows 11 x64（NT build 22000）求值 `disabled`；边界与变异用例证明去掉版本、架构或非桌面兜底会误开 macOS 13、Windows 10、Windows ARM64 与 Linux | `node --test packages/forge-enterprise-bundle/test/bundle-patch.test.mjs`。未在 macOS 13、Windows 10、Windows ARM64 与银河麒麟的真实界面复测；Windows 11 x64 的 CUA 成品包实机验收仍待目标机 |
 | openKylin 兼容性 | 2026-12-04，源码 `a3be4c38` 在 openKylin 镜像通过 x64、arm64 的 SQLite 兼容检查 | [x64 运行](https://github.com/hrygo/heluo-forge/actions/runs/47228670912) · [arm64 运行](https://github.com/hrygo/heluo-forge/actions/runs/47228670537) |
 | 员工包端到端 | 三平台成品安装、企业首启、托盘与退出 | 待执行（计划 G2、G3、G4）。企业更新源见 §11.1 |
 
