@@ -6,7 +6,7 @@ This extension bundles upstream [google/elephant-goldfish-model](https://github.
 
 | Skill | User `/...` | Model Auto-Load | Role |
 |---|---|---|---|
-| `egm` | Yes | Yes | Primary router (natural language or `/egm`) |
+| `egm` | Yes | No | Primary router (`/egm` only) |
 | `egm-brainstorm` | Yes | No | Interactive ideation and RFC framing |
 | `egm-draft` | Yes | No | Guided design document drafting |
 | `egm-review` | Yes | No | Five-stage Goldfish design review |
@@ -16,12 +16,12 @@ This extension bundles upstream [google/elephant-goldfish-model](https://github.
 | `egm-bootstrap` | Yes | No | Directory `README.md` documentation bootstrap |
 | `egm-drift-report` | Yes | No | Code-vs-documentation drift audit |
 
-- The router is model-invocable (`modelInvocable: true`), so a natural-language request can load EGM through the `skill` tool. It is the sole automatic entry. The eight specialists are user-invocable only (`modelInvocable: false`), matching upstream `disable-model-invocation: true`, and are invoked explicitly as `/egm-*`.
+- All nine skills are user-invocable only (`modelInvocable: false`), matching upstream `disable-model-invocation: true`: `/egm` is the explicit router entry and each specialist is invoked as `/egm-*`. The router is not added to the ambient model catalog.
 - Project skills (`.dsh/skills`, `.agents/skills`) and personal user skills (`~/.dsh/skills`, `~/.agents/skills`) rank ahead of this bundled provider (`rank: 600`) and override same-named entries.
 
 ## 2. XiaoYuan Work Default Workflow
 
-When the user asks for EGM naturally or invokes `/egm` without naming a specialist, without an explicit action argument, and with no EGM workflow active, the runtime adapter notice directs the model to use `egm-lite`: read `../egm-lite/SKILL.md` relative to this skill's base directory and follow that workflow. An explicitly named workflow, an active workflow's next trigger, or an action argument takes precedence; task size alone does not select a heavier route. The upstream router body remains verbatim, and the router-scoped notice is injected only for `/egm`.
+When the user invokes `/egm` without naming a specialist, without an explicit action argument, and with no EGM workflow active, the runtime adapter notice directs the model to use `egm-lite`: read `../egm-lite/SKILL.md` relative to this skill's base directory and follow that workflow. An explicitly named workflow, an active workflow's next trigger, or an action argument takes precedence; task size alone does not select a heavier route. The upstream router body remains verbatim, and the router-scoped notice is injected only for `/egm`.
 
 ## 3. DSH Runtime Mapping
 
