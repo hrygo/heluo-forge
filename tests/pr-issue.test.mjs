@@ -21,7 +21,7 @@ test('rejects missing, placeholder, commented, code and unrelated references', a
 test('repository checks retain edited events for base changes and use read-only checkout permissions', async () => {
   const { readFile } = await import('node:fs/promises');
   const workflow = await readFile(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8');
-  assert.match(workflow, /pull_request:\n\s+types: \[opened, synchronize, reopened, edited\]/u);
+  assert.match(workflow, /pull_request:\n\s+types: \[opened, synchronize, reopened, edited, labeled, unlabeled\]/u);
   assert.match(workflow, /^permissions:\n  contents: read\n\n/mu);
   assert.match(workflow, /merge_group:\n\s+types: \[checks_requested\]/u);
   assert.doesNotMatch(workflow, /node scripts\/check-pr-issue\.mjs/u);
