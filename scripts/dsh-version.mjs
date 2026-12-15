@@ -20,6 +20,7 @@ import {
   checkEngineFloors,
   checkReleaseDefaults,
   checkTargetDeclarations,
+  engineFloorFor,
   listCodeOccurrences,
   listDocOccurrences,
   listEngineFloors,
@@ -198,9 +199,10 @@ function apply(target) {
         continue;
       }
       const abs = join(root, floor.file);
-      const { text, replaced } = rewriteEngineFloors(readFileSync(abs, 'utf8'), target);
+      const floorTarget = engineFloorFor(floor.file, target);
+      const { text, replaced } = rewriteEngineFloors(readFileSync(abs, 'utf8'), floorTarget);
       if (replaced) {
-        changes.push({ file: `${floor.file}（engines.dsh）`, from: floor.floor, to: target });
+        changes.push({ file: `${floor.file}（engines.dsh）`, from: floor.floor, to: floorTarget });
         if (write) writeFileSync(abs, text);
       }
     }

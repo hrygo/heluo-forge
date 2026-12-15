@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.16.1 |
+| 版本 | V1.16.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-11 |
+| 最后更新 | 2026-12-15 |
 | 门禁 | G2 |
 | 模块状态 | 可用（唯一企业底座；提供共享内件、版本化装配门和受管保护。已在锁定 DSH 隔离 Host 验证挂载和原生管理；真实企业系统与目标终端待验） |
 
@@ -87,7 +87,7 @@ Teamflow 唯一执行，Skill 只提供企业语义。充分 Issue 不另写规�
 |---|---|
 | 形态 | 配置 bundle：`cordis.patch.yml` + 若干 preset |
 | 运行位置 | 本机 Host（与profile 组合层同处） |
-| 目标 DSH 与 SDK | 见仓库根 `.dsh-version`（组合语义核验版本 `0.2.1-rc.2`，见上文核验项） |
+| 目标 DSH 与 SDK | 见仓库根 `.dsh-version`（本轮组合语义核验见下文验证记录，2026-12-15） |
 | 使用的 seam 或服务 | 补丁层、`cordis:group`、`cordis:include`、`disabled`、`isolate`、`inject`、`internal/config` |
 | 不修改的核心 | 组合层实现、成员包的内部逻辑 |
 
@@ -220,11 +220,13 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 
 `heluo-compaction-defaults` 为 DSH 的 `@deepseek-ai/dsh-compaction-basic` 提供 `headroomTokens: 32000` 与 `maxTokens: 12000`。前者用于计算压缩触发阈值，后者限制摘要调用的输出。普通对话的模型容量按 IAM 接入详细设计 §13.1 解析。 [IAM 接入详细设计](forge-iam.md)
 
-Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注册器不声明启动屏障；独立 profile 的根压缩器依赖底座服务 `forgeEnterpriseBase` 启动，底座在 `heluo-compaction-defaults` 装好 `internal/config` 钩子之后提供该服务，引擎因此读到合并后的预算。DSH 0.3.0 不再提供 0.2.x 的 `loader` `await` 屏障，继续注入会让该行永久 pending。默认值插件通过 Cordis 的 `internal/config` 填充已求值配置的空缺字段，保留显式预算、`modelPolicies` 与其余压缩配置。管理员可在 `heluo-compaction-defaults` 行配置单个默认值。该行设为 `disabled: true` 或 `config: {}` 时，压缩器和 Agent 预设按 DSH 自带预算启动。生效配置在挂载时生成，profile 和预设定义由宿主管理。
+Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注册器不声明启动屏障；独立 profile 的根压缩器依赖底座服务 `forgeEnterpriseBase` 启动。底座 `apply` 通过 `ctx.loader` 找到 `heluo-compaction-defaults` 行并等待其 `init` 与 `fiber` 完成后才提供该服务；若该行已停用或激活失败则直接发布，让引擎回落到宿主预算。这样不依赖 Loader 并发创建兄弟行的数组顺序，也不恢复 DSH 0.3.0 已移除的 `loader await` 注入屏障。默认值插件通过 Cordis 的 `internal/config` 填充已求值配置的空缺字段，保留显式预算、`modelPolicies` 与其余压缩配置。管理员可在 `heluo-compaction-defaults` 行配置单个默认值。该行设为 `disabled: true` 或 `config: {}` 时，压缩器和 Agent 预设按 DSH 自带预算启动。生效配置在挂载时生成，profile 和预设定义由宿主管理。
 
 默认值插件在注册钩子前校验配置。`headroomTokens` 须为非负整数，`maxTokens` 须为正整数。字段不合法时，Loader 报告配置错误，压缩器仍按宿主预算启动。零余量默认值仅在压缩器有摘要上限时生效，其余压缩器保留宿主预算。
 
-本机实测（DSH `0.2.2-rc.5`，2026-12-02，隔离的 `DSH_HOME`）：通过 `dsh plugin add` 安装企业包后，Web 模板引导的 `heluo-desktop` 内四种会话预设 `standard`、`ptc`、`minimal`、`cordis` 与 `sdk` 的根压缩器均使用企业预算。自定义预设的显式余量与按模型摘要上限保留。安装演练从实际 profile 的 `--dump-config` 读取压缩装配，通过真实 Loader 逐一验证 SDK 根压缩器和 Web 的四种预设在预算插件启用、停用与误配时的预算，并在隔离 profile 中真实启动 Web 组合，断言启动公告行出现且没有未激活行。真实企业网关的摘要请求待联调。
+历史实测（DSH `0.2.2-rc.5`，2026-12-02，隔离的 `DSH_HOME`）：通过 `dsh plugin add` 安装企业包后，Web 模板引导的 `heluo-desktop` 内四种会话预设 `standard`、`ptc`、`minimal`、`cordis` 与 `sdk` 的根压缩器均使用企业预算。自定义预设的显式余量与按模型摘要上限保留。
+
+本机实测（DSH `0.3.0-rc.2`，2026-12-15，隔离的 `DSH_HOME`）：安装演练从实际 profile 的 `--dump-config` 读取压缩装配，通过真实 Loader 与真实 preset 注册表挂载验证 SDK 根压缩器和 Web 的四种预设在预算插件启用、停用与误配时的预算，并在隔离 profile 中真实启动 Web 组合，断言启动公告行出现、没有未激活行，且登录视图带会话时返回 200、匿名请求返回 401。真实企业网关的摘要请求待联调。
 
 #### 5.1.7 上游官方账户通知停用
 

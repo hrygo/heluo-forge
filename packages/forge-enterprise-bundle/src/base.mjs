@@ -8,6 +8,7 @@ import { readNetworkZone } from './network.mjs';
 
 export const BASE_PACKAGE = '@heluo/forge-enterprise-bundle';
 export const BASE_SERVICE = 'forgeEnterpriseBase';
+const COMPACTION_DEFAULTS_ROW = 'heluo-compaction-defaults';
 export const PRIVATE_MEMBERS = Object.freeze(['@heluo/forge-core-iam', '@heluo/forge-core-policy', '@heluo/forge-core-credentials-keychain', '@heluo/forge-core-brand']);
 const manifestPath = fileURLToPath(new URL('../package.json', import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
@@ -39,6 +40,39 @@ export const hasUnpinnedSuiteMembers = (profile) => {
     return true;
   }
 };
+
+/**
+ * Wait until the sibling compaction-defaults row has registered its `internal/config` hook.
+ * The Loader creates sibling entries concurrently, so array order alone cannot make the hook
+ * ready before this service is published; the root compactor waits for the service, and preset
+ * mounts install their compaction rows only after the base is ready. A disabled or failed row
+ * falls back to the Host budget, matching the documented behavior. This function never fails
+ * the base: an invalid defaults row is reported by the Loader and the engine still starts.
+ */
+export async function waitForCompactionDefaults(ctx) {
+  let loader;
+  try {
+    loader = ctx?.loader ?? (typeof ctx?.get === 'function' ? ctx.get('loader') : undefined);
+  } catch {
+    return;
+  }
+  if (!loader || typeof loader.entries !== 'function') return;
+  let entry;
+  try {
+    entry = [...loader.entries()].find(({ options }) => options?.id === COMPACTION_DEFAULTS_ROW);
+  } catch {
+    return;
+  }
+  if (!entry || entry.disabled) return;
+  try {
+    // The sibling may not have imported its module yet. init() shares the Loader's own
+    // activation task, then fiber.await() observes a failed config without propagating it.
+    await entry.init?.();
+    await entry.fiber?.await();
+  } catch {
+    // The Loader already reports the invalid row; the engine falls back to host defaults.
+  }
+}
 
 
 /** Validate the active profile's own package and selection, not the boot-time bundle snapshot. */

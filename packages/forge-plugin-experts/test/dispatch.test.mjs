@@ -119,7 +119,7 @@ function makeHarness({
     config: { managementEnabled: true, dispatchEnabled },
     ...(maxActiveTurns === undefined ? {} : { maxActiveTurns }),
     getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: iamOrgId }),
-    getConnection: () => ({ requestRejection: () => undefined }),
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
     openStorageDomain: (spec) => storage.open(spec),
     resolveDelegraScope: async () => scope,
     fetchDelegraCatalog: async () => ({
@@ -1178,7 +1178,7 @@ test('interleaved reconnect reconcile during in-flight dispatch does not drop pe
   const h1 = createExpertsHost({
     config: { managementEnabled: true, dispatchEnabled: true },
     getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: scope.orgId }),
-    getConnection: () => ({ requestRejection: () => undefined }),
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
     openStorageDomain: (spec) => sharedStorage.open(spec),
     resolveDelegraScope: async () => scope,
     fetchDelegraCatalog: async () => ({
@@ -2302,7 +2302,7 @@ test('reconcilePendingRequests pins scope and drops stale lookup results without
 
     const routes = createExpertsRoutes({
       isManagementEnabled: () => true,
-      getConnection: () => ({ requestRejection: () => undefined }),
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
       reconcilePendingTasks: () => dispatch.reconcilePendingRequests(),
     });
     const passPromise = invokeRoute({ handleRequest: routes.handle }, {

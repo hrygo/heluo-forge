@@ -604,7 +604,7 @@ test('http: supports /templates, /requirements/:id/attachments, and /deliverable
       return deliverables.readDeliveryBinary(id);
     },
   }, {
-    getConnection: () => ({ requestRejection: () => undefined }),
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
   });
 
   const handler = toNodeRoute(api);

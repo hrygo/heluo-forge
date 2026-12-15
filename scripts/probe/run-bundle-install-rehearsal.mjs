@@ -287,27 +287,16 @@ async function probeCompactionDefaults(host, profileRows) {
       if (!registry) return budgets;
       const presets = ctx.get('agentPresets');
       if (!presets) throw new Error(`installed ${profile} preset registry did not start`);
-      // 预设组在独立作用域里装配，最小夹具缺少宿主为组内行提供的完整服务图，直接经注册表
-      // 读不到组内 compaction 实现。改为在等价作用域里用同一份已安装配置挂载同一个引擎：
-      // 有效配置 → 预算随配置；配置非法（行激活失败）→ 宿主回落到默认预算。
-      const { default: Engine } = await load(compactionName);
-      const mountEngine = async (config) => {
-        const scope = createScope(ctx, {});
-        await scope.ctx.plugin(Engine, config).await();
-        return scope;
-      };
+      // 由真实注册表挂载预设组（不再自行实例化压缩引擎），这样读到的是预设中实际生效的
+      // compaction 服务：有效配置 → 预算随配置；配置非法（行激活失败）→ 宿主回落到默认预算。
       for (const { config: { id } } of compactionPresets) {
-        const effective = overrides.disabled ? {} : (overrides.config ?? budgetRow.config);
         let scope;
         try {
-          scope = await mountEngine(effective);
-        } catch {
-          scope = await mountEngine({});
-        }
-        try {
-          budgets.set(`preset/${id}`, read(scope.ctx.get('compaction')));
+          scope = createScope(ctx, {});
+          await presets.mount(scope.ctx, id);
+          budgets.set(`preset/${id}`, read(presets.serviceFor({ ctx: scope.ctx }, 'compaction')));
         } finally {
-          await scope.dispose();
+          await scope?.dispose();
         }
       }
       return budgets;

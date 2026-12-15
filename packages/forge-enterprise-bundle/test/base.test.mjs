@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { mountEnterpriseBase } from '../src/base.mjs';
+import { mountEnterpriseBase, waitForCompactionDefaults } from '../src/base.mjs';
 import { readEnterpriseNamespaces } from '../src/namespaces.mjs';
 import { PROFILE_ENTERPRISE_CONFIG_FILE } from '@heluo/forge-core-iam/enterprise-config';
 import { NETWORK_ZONE_RECORD_FILE } from '../src/network.mjs';
@@ -159,4 +159,29 @@ test('base admission: when the gate refuses, nothing is published', (t) => {
   const refused = selectedProfile(t, { record: RECORD, admitted: false });
   mountEnterpriseBase(refused.ctx);
   assert.equal(refused.provided.size, 0);
+});
+
+test('base readiness waits for the sibling compaction defaults hook', async () => {
+  const order = [];
+  const entry = {
+    options: { id: 'heluo-compaction-defaults' },
+    disabled: false,
+    async init() { order.push('init'); },
+    fiber: { async await() { order.push('await'); } },
+  };
+  await waitForCompactionDefaults({ loader: { entries: () => [entry] } });
+  assert.deepEqual(order, ['init', 'await']);
+
+  // Disabled defaults leave the host budget: the base must not wait for a hook that will not register.
+  const disabled = { ...entry, disabled: true, async init() { order.push('disabled-init'); } };
+  await waitForCompactionDefaults({ loader: { entries: () => [disabled] } });
+  assert.deepEqual(order, ['init', 'await'], 'a disabled row is skipped');
+
+  // An invalid row fails activation after the Loader reports it; the base still publishes and the engine falls back.
+  const invalid = { ...entry, fiber: { async await() { throw new Error('invalid budget'); } } };
+  await waitForCompactionDefaults({ loader: { entries: () => [invalid] } });
+
+  // A different loader/profile without the row is not an error.
+  await waitForCompactionDefaults({ loader: { entries: () => [] } });
+  await waitForCompactionDefaults({});
 });

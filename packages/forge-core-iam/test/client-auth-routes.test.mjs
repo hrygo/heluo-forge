@@ -23,7 +23,7 @@ for (const [code, status] of [['IAM_CLIENT_AUTH_UNVERIFIED', 503], ['IAM_CLIENT_
     const h = await confidentialHarness(t);
     let seen = 0;
     const handler = createIamRoutes(h.service, { getOrigin: () => 'http://127.0.0.1:4567', getConnection: () => ({
-      requestRejection({ headers }) { seen++; assert.equal(headers['x-forge-iam-request'], '1'); return undefined; },
+      admit({ headers }) { seen++; assert.equal(headers['x-forge-iam-request'], '1'); return { peer: { principal: { kind: 'owner' } } }; },
     }) });
     if (code === 'IAM_CLIENT_AUTH_UNVERIFIED') h.options.verifyClientSecretSource = () => false;
     else {

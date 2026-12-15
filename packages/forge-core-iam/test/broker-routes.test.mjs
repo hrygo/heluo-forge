@@ -59,7 +59,7 @@ test('POST /api/forge-iam/models/manual 鉴权头、成功透传与错误码映�
     },
     {
       getOrigin: () => 'http://localhost',
-      getConnection: () => ({ requestRejection: () => undefined }),
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
     },
   );
 
@@ -115,7 +115,7 @@ test('/api/forge-iam/ext-credentials GET/PUT/DELETE 不回显明文且强制预�
     },
     {
       getOrigin: () => 'http://localhost',
-      getConnection: () => ({ requestRejection: () => undefined }),
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
     },
   );
 
@@ -168,7 +168,7 @@ test('扩展凭据路由保留错误契约：空令牌 400、存储不可用 503
     },
     {
       getOrigin: () => 'http://localhost',
-      getConnection: () => ({ requestRejection: () => undefined }),
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
     },
   );
 

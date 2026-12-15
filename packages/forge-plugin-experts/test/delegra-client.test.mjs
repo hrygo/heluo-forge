@@ -569,7 +569,7 @@ test('apply() wires iam.exchangeAudienceCredential through createDelegraClient i
         };
       }
       if (serviceName === 'connection') {
-        return { requestRejection: ({ headers }) => (headers?.['x-dsh-auth'] === 'ok' ? undefined : 401) };
+        return { admit: ({ headers }) => (headers?.['x-dsh-auth'] === 'ok' ? { peer: { principal: { kind: 'owner' } } } : { rejection: 401 }) };
       }
       if (serviceName === 'storageDomain') {
         return createMemoryStorageDomain();
@@ -586,6 +586,10 @@ test('apply() wires iam.exchangeAudienceCredential through createDelegraClient i
     },
     provide(name, value) {
       if (name === 'forgeExperts') providedHost = value;
+    },
+    inject(names, callback) {
+      if (!names.includes('connection')) return () => {};
+      return callback({ connection: ctx.get('connection'), 'connection.authentication': {} }) ?? (() => {});
     },
     effect(fn) {
       cleanups.push(fn());

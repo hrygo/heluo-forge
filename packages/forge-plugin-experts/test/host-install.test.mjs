@@ -142,7 +142,7 @@ test('tarball with a separately installed base installs offline, passes closure 
     const host1 = installedMod.createExpertsHost({
       config: { managementEnabled: true, dispatchEnabled: false },
       getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: scope.orgId }),
-      getConnection: () => ({ requestRejection: () => undefined }),
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
       openStorageDomain: (spec) => diskStorage.open(spec),
       resolveDelegraScope: async () => scope,
       fetchDelegraCatalog: async () => ({
@@ -207,7 +207,7 @@ test('tarball with a separately installed base installs offline, passes closure 
     const host2 = reinstalledMod.createExpertsHost({
       config: { managementEnabled: true, dispatchEnabled: false },
       getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: scope.orgId }),
-      getConnection: () => ({ requestRejection: () => undefined }),
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
       openStorageDomain: (spec) => diskStorage.open(spec),
       resolveDelegraScope: async () => scope,
       fetchDelegraCatalog: async () => ({ scope, items: [], page: { nextCursor: null, hasMore: false } }),
@@ -249,7 +249,7 @@ test('tarball with a separately installed base installs offline, passes closure 
     const host3 = reinstalledMod.createExpertsHost({
       config: { managementEnabled: true, dispatchEnabled: false },
       getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: scope.orgId }),
-      getConnection: () => ({ requestRejection: () => undefined }),
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
       openStorageDomain: (spec) => unknownStorage.open(spec),
       resolveDelegraScope: async () => scope,
       fetchDelegraCatalog: async () => ({ scope, items: [], page: { nextCursor: null, hasMore: false } }),
@@ -392,7 +392,7 @@ test('tarball with a separately installed base installs offline, passes closure 
     const hostDispatchOff = reinstalledMod.createExpertsHost({
       config: { managementEnabled: true, dispatchEnabled: false },
       getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: scope.orgId }),
-      getConnection: () => ({ requestRejection: () => undefined }),
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
       openStorageDomain: (spec) => diskStorage.open(spec),
       resolveDelegraScope: async () => scope,
       fetchDelegraCatalog: async () => ({ scope, items: [], page: { nextCursor: null, hasMore: false } }),
@@ -423,7 +423,7 @@ test('tarball with a separately installed base installs offline, passes closure 
     const hostMgmtOff = reinstalledMod.createExpertsHost({
       config: { managementEnabled: false, dispatchEnabled: false },
       getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: scope.orgId }),
-      getConnection: () => ({ requestRejection: () => undefined }),
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
       openStorageDomain: (spec) => diskStorage.open(spec),
       resolveDelegraScope: async () => scope,
       fetchDelegraCatalog: async () => ({ scope, items: [], page: { nextCursor: null, hasMore: false } }),
@@ -450,7 +450,7 @@ test('tarball with a separately installed base installs offline, passes closure 
     const hostReenabled = reinstalledMod.createExpertsHost({
       config: { managementEnabled: true, dispatchEnabled: false },
       getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: scope.orgId }),
-      getConnection: () => ({ requestRejection: () => undefined }),
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
       openStorageDomain: (spec) => diskStorage.open(spec),
       resolveDelegraScope: async () => scope,
       fetchDelegraCatalog: async () => ({ scope, items: [], page: { nextCursor: null, hasMore: false } }),

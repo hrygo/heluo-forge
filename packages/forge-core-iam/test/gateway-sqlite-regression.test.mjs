@@ -67,7 +67,7 @@ test('SQLite save does not wait for or publish a pre-commit gateway read', async
   const oldRead = service.loadGatewayCredential({ force: true });
   await entered.promise;
 
-  const handler = createIamRoutes(service, { getConnection: () => ({ requestRejection: () => undefined }) });
+  const handler = createIamRoutes(service, { getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }) });
   server = createServer((req, res) => { handler(req, res).catch(() => res.destroy()); });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/forge-iam/credential`, {
@@ -192,7 +192,7 @@ async function verifyColdModelCatalogue(t, { observesPending = false, replacesPe
   assert.equal(service.getView().state, 'signed-out');
   assert.equal(catalogueReads, 0);
 
-  const handler = createIamRoutes(service, { getConnection: () => ({ requestRejection: () => undefined }) });
+  const handler = createIamRoutes(service, { getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }) });
   server = createServer((req, res) => { handler(req, res).catch(() => res.destroy()); });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const request = fetch(`http://127.0.0.1:${server.address().port}/api/forge-iam/models`, {

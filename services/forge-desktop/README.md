@@ -14,7 +14,7 @@
 
 | 文件 | 作用与约束 |
 |---|---|
-| `package.json` | `devDependencies` 精确钉死 `electron@44.7.0` 与 `electron-builder@26.0.12`（`package-shape.test.mjs` 拒绝浮动版本；DSH 原生加载器校验 Electron 指纹白名单）；`engines.dsh` 与锁定运行时一致，仓库离线单测无需安装 `electron` |
+| `package.json` | `devDependencies` 精确钉死 `electron@44.12.2` 与 `electron-builder@26.0.12`（`package-shape.test.mjs` 拒绝浮动版本；该版内置 Node 24.23.0，满足仓库 `>=24.22.3` 下限）；`engines.dsh` 与锁定运行时一致，仓库离线单测无需安装 `electron` |
 | `runtime-lock.json` | 锁定 `@deepseek-ai/dsh` 与 `pnpm`（与根 `packageManager` 同版）制品的字节数与 SHA-256；`pnpm` 由内置运行时暂存器统一解包，应用内仅保留一份 |
 | `primary-runtime-lock.json` | 逐字节钉住上游同版本内置运行时载荷（Node.js 与根 `.node-version` 同版、CPython 及 Office Python wheel） |
 | `resources/status.html` / `resources/update.html` | 壳自带零 preload、零外链的本地品牌引导/失败诊断页与更新提示浮层页 |

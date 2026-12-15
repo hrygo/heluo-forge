@@ -4,6 +4,7 @@
  * mentions, selection, dispatch, prestep, tool, delegra-client, and routes via explicit ports.
  */
 import { createScopeManager } from './scope.mjs';
+import { bindConnectionAdmission } from '@heluo/forge-enterprise-bundle/connection-admission';
 import { createCatalogService } from './catalog.mjs';
 import { createPreferencesStore, PreferencePutBodySchema } from './preferences.mjs';
 import { createMentionsService } from './mentions.mjs';
@@ -284,22 +285,9 @@ export async function apply(ctx, config = {}) {
     }
     return null;
   };
-  // 新版宿主把来源策略与凭据校验收进 connection.admit，内部读取
-  // connection.authentication 子服务；严格注入代理要求同一作用域声明两者。
-  // 旧版宿主没有该子服务时保持 undefined 走旧守卫。
-  let connectionAuthentication;
-  let connectionAdmit;
-  if (typeof ctx?.inject === 'function') {
-    ctx.inject(['connection', 'connection.authentication'], (host) => {
-      connectionAuthentication = host['connection.authentication'];
-      const connection = host.connection;
-      connectionAdmit = typeof connection?.admit === 'function' ? (request) => connection.admit(request) : undefined;
-      return () => {
-        connectionAuthentication = undefined;
-        connectionAdmit = undefined;
-      };
-    });
-  }
+  // 当前基线起唯一准入接缝是 connection.admit；共享绑定同时声明
+  // connection.authentication，严格注入代理才允许 admit 读取它的子服务。
+  const connectionAdmission = bindConnectionAdmission(ctx);
   const delegraTarget = typeof config?.delegraTarget === 'string' ? config.delegraTarget.trim() : '';
   const delegraBaseUrl = typeof config?.delegraBaseUrl === 'string' ? config.delegraBaseUrl.trim() : '';
   const delegraOrgId = typeof config?.delegraOrgId === 'string' ? config.delegraOrgId.trim() : '';
@@ -354,15 +342,7 @@ export async function apply(ctx, config = {}) {
       }
       return iam.getSession();
     },
-    getConnection: () => {
-      const connection = readService(ctx, 'connection');
-      try {
-        if (connection && typeof connection.requestRejection === 'function') return connection;
-      } catch {
-        // 新版宿主的严格代理拒绝读取未注入的 requestRejection。
-      }
-      return { connection, authentication: connectionAuthentication, admit: connectionAdmit };
-    },
+    getConnection: connectionAdmission.getConnection,
     openStorageDomain: (spec) => {
       const storage = readService(ctx, 'storageDomain');
       if (!storage || typeof storage.open !== 'function') {
@@ -492,6 +472,7 @@ export async function apply(ctx, config = {}) {
     if (typeof unregisterPreStep === 'function') unregisterPreStep();
     for (const dispose of unregisterTools) dispose();
     if (typeof unregisterRoute === 'function') unregisterRoute();
+    await connectionAdmission.dispose();
     await host.close();
   });
 }

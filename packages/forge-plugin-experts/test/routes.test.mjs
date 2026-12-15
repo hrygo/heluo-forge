@@ -62,8 +62,8 @@ function makeHost({
     config: { managementEnabled, isolatedMentionsPreviewEnabled, dispatchEnabled },
     getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: readIamOrg?.() }),
     getConnection: getConnection ?? (() => ({
-      requestRejection({ headers }) {
-        return headers?.['x-dsh-auth'] === 'ok' ? undefined : 401;
+      admit({ headers }) {
+        return headers?.['x-dsh-auth'] === 'ok' ? { peer: { principal: { kind: 'owner' } } } : { rejection: 401 };
       },
     })),
     // Mirrors `storageDomain.open(spec) -> Domain` with `domain.table(name) -> KvTable`
@@ -311,38 +311,16 @@ test('management disabled by default returns 503 EXPERT_MANAGEMENT_DISABLED', as
   assert.equal(JSON.parse(res.body).error.code, 'EXPERT_MANAGEMENT_DISABLED');
 });
 
-test('0.3.0 的 connection.authentication 校验器放行 peer 并传递 rejection', async () => {
-  const host = makeHost({
-    managementEnabled: true,
-    getConnection: () => ({
-      authentication: {
-        authenticate: ({ headers }) => (headers?.['x-dsh-auth'] === 'ok'
-          ? { peer: { id: 'synthetic' } }
-          : { rejection: 401 }),
-      },
-    }),
-  });
-  await host.open();
-  const denied = await mockHttp(host.handleRequest, { method: 'GET', url: '/api/forge-experts/catalog?view=directory' });
-  assert.equal(denied.statusCode, 401);
-  const admitted = await mockHttp(host.handleRequest, {
-    method: 'GET',
-    url: '/api/forge-experts/catalog?view=directory',
-    headers: { 'x-dsh-auth': 'ok' },
-  });
-  assert.equal(admitted.statusCode, 200);
-});
-
-test('0.3.0 的 connection.admit 同时应用来源策略与凭据校验', async () => {
+test('0.3.0 的 connection.admit 是唯一准入接缝，放行 owner 并传递 rejection', async () => {
   let admittedHeaders;
   const host = makeHost({
     managementEnabled: true,
     getConnection: () => ({
-      connection: {
-        admit({ headers }) {
-          admittedHeaders = headers;
-          return headers?.['x-dsh-auth'] === 'ok' ? { peer: { id: 'synthetic' } } : { rejection: 401 };
-        },
+      admit({ headers }) {
+        admittedHeaders = headers;
+        return headers?.['x-dsh-auth'] === 'ok'
+          ? { peer: { principal: { kind: 'owner' } } }
+          : { rejection: 401 };
       },
     }),
   });
@@ -358,10 +336,25 @@ test('0.3.0 的 connection.admit 同时应用来源策略与凭据校验', async
   assert.equal(admittedHeaders['x-dsh-auth'], 'ok');
 });
 
+test('0.3.0 仅凭据校验的 connection.authentication 不再放行管理接口', async () => {
+  const host = makeHost({
+    managementEnabled: true,
+    getConnection: () => ({
+      authentication: { authenticate: () => ({ peer: { principal: { kind: 'owner' } } }) },
+    }),
+  });
+  await host.open();
+  const res = await mockHttp(host.handleRequest, {
+    method: 'GET',
+    url: '/api/forge-experts/catalog?view=directory',
+    headers: { 'x-dsh-auth': 'ok' },
+  });
+  assert.equal(res.statusCode, 503);
+});
 test('0.3.0 的 connection.admit 异步或抛错时 fail-closed', async () => {
   const asynchronous = makeHost({
     managementEnabled: true,
-    getConnection: () => ({ connection: { admit: () => Promise.resolve({ peer: { id: 'async' } }) } }),
+    getConnection: () => ({ admit: () => Promise.resolve({ peer: { principal: { kind: 'owner' } } }) }),
   });
   await asynchronous.open();
   const asyncRes = await mockHttp(asynchronous.handleRequest, {
@@ -370,7 +363,7 @@ test('0.3.0 的 connection.admit 异步或抛错时 fail-closed', async () => {
   assert.equal(asyncRes.statusCode, 503);
   const throwing = makeHost({
     managementEnabled: true,
-    getConnection: () => ({ connection: { admit() { throw new Error('boom'); } } }),
+    getConnection: () => ({ admit() { throw new Error('boom'); } }),
   });
   await throwing.open();
   const throwRes = await mockHttp(throwing.handleRequest, {
@@ -664,7 +657,7 @@ test('/session-candidates mirrors /mentions, /catalog?domain= filters, PUT /pref
   const storage = new Map();
   const host = createExpertsHost({
     config: { managementEnabled: true, dispatchEnabled: true },
-    getConnection: () => ({ requestRejection: () => undefined }),
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
     getIamSession: async () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject }),
     resolveDelegraScope: async () => scope,
     openStorageDomain: () => ({ table: () => ({ get: (k) => storage.get(k), put: (k, v) => storage.set(k, v) }) }),

@@ -19,6 +19,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { selectProbeChecks } from '../lib/host-probe-selection.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const plugin = resolve(here, 'host-probe-plugin.mjs');
@@ -228,12 +229,12 @@ console.log(
     : `probe: ctx.tools.execute shape kind=${shape.kind} keys=[${(shape.keys ?? []).join(',')}] resultsLength=${shape.resultsLength ?? 'n/a'}${shape.threw ? ` threw=${shape.threw}` : ''}`,
 );
 // profile 适配运行：desktop/web 组合与 sdk 的装配不同，同一份检查不能整体套用；
-const only = (process.env.DSH_HOST_PROBE_ONLY ?? '')
-  .split(',')
-  .map((id) => id.trim())
-  .filter((id) => id !== '');
-const selectedChecks = only.length === 0 ? (report.checks ?? []) : (report.checks ?? []).filter((check) => only.includes(check.id));
-if (only.length > 0) console.log(`probe: 只核对 ${only.join(', ')}（其余检查仍写入 evidence）`);
+const selection = selectProbeChecks(report.checks, process.env.DSH_HOST_PROBE_ONLY);
+const selectedChecks = selection.selected;
+if (selection.missing.length > 0) {
+  console.error(`probe: 未找到检查 ${selection.missing.join(', ')}（可用：${(report.checks ?? []).map((check) => check.id).join(', ') || '无'}）`);
+}
+if (selection.ids.length > 0) console.log(`probe: 只核对 ${selection.ids.join(', ')}（其余检查仍写入 evidence）`);
 for (const check of selectedChecks) {
   console.log(`${check.ok ? 'ok  ' : 'FAIL'} ${check.id}`);
   if (!check.ok) console.log(`     ${JSON.stringify(check.detail)}`);
@@ -276,5 +277,9 @@ const selectedFailed = selectedChecks.filter((check) => !check.ok).length;
 console.log(
   `probe: ${selectedChecks.length - selectedFailed}/${selectedChecks.length} checks passed, ${report.blocked?.length ?? 0} blocked${report.crashed ? ` (crashed: ${report.crashed})` : ''}`,
 );
+if (selection.empty) console.error('probe: 没有可核对的检查；空选择不能视为通过');
 console.log(`probe: evidence kept at ${out}`);
-process.exit(selectedFailed === 0 && report.crashed === undefined && compositionOk && independenceOk && reflowOk ? 0 : 1);
+process.exit(
+  selection.missing.length === 0 && !selection.empty && selectedFailed === 0
+    && report.crashed === undefined && compositionOk && independenceOk && reflowOk ? 0 : 1,
+);

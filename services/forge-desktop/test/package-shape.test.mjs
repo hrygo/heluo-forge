@@ -4,7 +4,7 @@
  * The shell is not an npm artifact: its deliverable is the packaged app, and
  * the two Electron toolchain dependencies are build-time only. That is why
  * they live in devDependencies and why their versions are pinned exactly:
- * the fingerprint allowlist (`{43.0.0,44.0.0,44.7.0,45.0.0-alpha.6}`) makes a
+ * the verified shell pin below makes a
  * floating Electron a different, unverified runtime (plan §4.5-2).
  */
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = join(here, '..');
 
 /** The only Electron builds the dsh fingerprint allowlist accepts for this shell. */
-export const ELECTRON_PIN = '44.7.0';
+export const ELECTRON_PIN = '44.12.2';
 export const ELECTRON_BUILDER_PIN = '26.0.12';
 
 /** Rule kept pure so the mutation cases below prove it fails. */
@@ -52,10 +52,10 @@ test('清单形态：钉版 devDependencies、零运行时依赖、files 闭包�
 test('钉版反向：浮动范围、未知版本与运行时依赖各自被拒（变异证明）', async () => {
   const manifest = JSON.parse(await readFile(join(PKG_ROOT, 'package.json'), 'utf8'));
   const variants = [
-    [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '^44.7.0' } }, /electron.*exactly/],
-    [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '44.7.0' , 'electron-builder': '~26.0.12' } }, /electron-builder.*exactly/],
+    [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '^44.12.2' } }, /electron.*exactly/],
+    [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '44.12.2' , 'electron-builder': '~26.0.12' } }, /electron-builder.*exactly/],
     [{ ...manifest, devDependencies: { ...manifest.devDependencies, electron: '44.11.5' } }, /exactly/],
-    [{ ...manifest, dependencies: { electron: '44.7.0' } }, /no runtime dependencies/],
+    [{ ...manifest, dependencies: { electron: '44.12.2' } }, /no runtime dependencies/],
     [{ ...manifest, devDependencies: { ...manifest.devDependencies, foo: '^1.0.0' } }, /floating range/],
   ];
   for (const [variant, pattern] of variants) {

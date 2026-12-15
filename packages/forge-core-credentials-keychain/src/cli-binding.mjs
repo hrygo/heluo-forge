@@ -487,7 +487,9 @@ export function cliSessionForProfile(profile) {
  */
 function overlayRows(profile, resolution, bootTime) {
   const paths = profile.overlayPaths;
-  if (paths === undefined) return [];
+  // rc.2 always publishes this field. A missing value is not an empty overlay set:
+  // treating it as empty would skip the Desktop readiness overlay check.
+  if (paths === undefined) return null;
   if (!Array.isArray(paths) || !paths.every((path) => typeof path === 'string' && isAbsolute(path))) return null;
   if (paths.length === 0) return [];
   const host = hostResolution(profile, resolution);

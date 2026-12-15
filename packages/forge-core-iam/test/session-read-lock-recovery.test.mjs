@@ -96,7 +96,7 @@ async function startHost(t, initial = original, {
   await store.write(initial);
   assert.equal((await service.hydrate()).state, hydratedState);
   blocker = new DatabaseSync(join(directory, 'credentials.sqlite'));
-  const handler = createIamRoutes(service, { getConnection: () => ({ requestRejection: () => undefined }) });
+  const handler = createIamRoutes(service, { getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }) });
   function openPeerStore() {
     peer = createCredentialStore({ directory, lockTimeoutMs: 0 });
     return createGrantStore(createKeychainProvider(peer));

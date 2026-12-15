@@ -240,8 +240,23 @@ export const CODE_LITERAL_EXCEPTIONS = Object.freeze({
  * minimumReleaseAgeExclude 只能写具体版本号，不能写范围）。
  */
 export const BASELINE_LITERAL_FILES = Object.freeze({
-  'pnpm-workspace.yaml': 'pnpm 11 的 minimumReleaseAgeExclude 必须写字面版本，用于放行同批 DSH 子包在最小发布龄内解析；只放行等于 .dsh-version 的版本。',
+  'pnpm-workspace.yaml': 'pnpm 11 的 minimumReleaseAgeExclude 必须写字面版本，用于放行同批 DSH 子包在最小发布龄内解析；只放行该区块内等于 .dsh-version 的版本。',
 });
+
+/** Whether `lines[index]` is an entry of the top-level `minimumReleaseAgeExclude` block. */
+function minimumReleaseAgeExcludeEntry(rel, lines, index) {
+  if (rel !== 'pnpm-workspace.yaml') return false;
+  let inside = false;
+  for (let i = 0; i <= index; i++) {
+    const candidate = lines[i];
+    if (/^minimumReleaseAgeExclude:\s*(?:#.*)?$/.test(candidate)) {
+      inside = true;
+    } else if (/^[A-Za-z0-9_.-]+\s*:/.test(candidate)) {
+      inside = false;
+    }
+  }
+  return inside;
+}
 /** 发行默认宿主字面量的放行说明：等于基线才放行，漂移即 code-forbidden。 */
 const RELEASE_DEFAULT_REASON = '交付包默认宿主版本：由 checkReleaseDefaults 断言必须等于基线';
 
@@ -457,7 +472,9 @@ export function listCodeOccurrences(root = process.cwd(), baseline = readDshVers
         // 发行默认宿主的字面量只认基线本身：等于基线放行，漂移则落到 code-forbidden 被 check 拦下。
         const releaseDefault =
           match[0] === baseline && RELEASE_DEFAULT_HOSTS.some((spot) => spot.file === rel);
-        const baselineLiteral = match[0] === baseline && Object.hasOwn(BASELINE_LITERAL_FILES, rel);
+        const baselineLiteral = match[0] === baseline
+          && Object.hasOwn(BASELINE_LITERAL_FILES, rel)
+          && minimumReleaseAgeExcludeEntry(rel, lines, index);
         const exceptionReason = literalAllowed ? literalNote.reason
           : releaseDefault ? RELEASE_DEFAULT_REASON
             : baselineLiteral ? BASELINE_LITERAL_FILES[rel] : null;
@@ -493,6 +510,20 @@ export function listCodeOccurrences(root = process.cwd(), baseline = readDshVers
  * 由 apply 一并提升，不再作为例外跳过。
  */
 export const ENGINE_FLOOR_EXCEPTIONS = Object.freeze({});
+
+/** 市场插件按“不高于锁定基线的同线版本”表达下限。 */
+export const MARKET_FLOOR_FILE = 'packages/forge-plugin-market/package.json';
+
+/** The `engines.dsh` value to write for one manifest at a target baseline. */
+export function engineFloorFor(rel, target) {
+  const version = String(target).replace(/^v/i, '');
+  if (rel !== MARKET_FLOOR_FILE) return version;
+  const [base, prerelease] = version.split('-');
+  const [major, minor, patch] = base.split('.').map((part) => Number(part));
+  // A non-zero patch baseline has a lower base x.y.0 the locked Host still satisfies.
+  // For x.y.0 itself, a prerelease floor is the only expression that admits the locked Host.
+  return Number(patch) > 0 ? `${major}.${minor}.0` : version;
+}
 
 /** 清单里的 `engines.dsh` 下限（包与服务）；改版时可选择一并提升（例外除外）。 */
 export function listEngineFloors(root = process.cwd()) {
@@ -541,15 +572,20 @@ export function checkEngineFloors(root = process.cwd(), baseline = readDshVersio
       problems.push(`${floor.file}：engines.dsh ${floor.floor} 高于基线 ${baseline}，基线宿主也满足不了该下限`);
       continue;
     }
-    // 基线本身是预发布（如 0.2.1-rc.3）时，"低于基础版本"不是问题：预发布在比较上本就更低。
+    const expected = engineFloorFor(floor.file, baseline);
     const floorBase = floor.floor.split('-')[0];
-    if (floorBase !== baseVersion && !floor.exception) {
+    const wrongBase = floor.file === MARKET_FLOOR_FILE
+      ? floor.floor !== expected
+      : floorBase !== baseVersion;
+    if (wrongBase && !floor.exception) {
       problems.push(
-        `${floor.file}：engines.dsh ${floor.floor} 与该发布线基础版本 ${baseVersion} 不同且未登记例外（ENGINE_FLOOR_EXCEPTIONS）`,
+        floor.file === MARKET_FLOOR_FILE
+          ? `${floor.file}：engines.dsh ${floor.floor} 与本发布线应写的 ${expected} 不同且未登记例外（ENGINE_FLOOR_EXCEPTIONS）`
+          : `${floor.file}：engines.dsh ${floor.floor} 与该发布线基础版本 ${baseVersion} 不同且未登记例外（ENGINE_FLOOR_EXCEPTIONS）`,
       );
       continue;
     }
-    if (floor.floor !== baseline && !floor.exception) {
+    if (floor.floor !== baseline && floor.file !== MARKET_FLOOR_FILE && !floor.exception) {
       warnings.push(`${floor.file}：engines.dsh ${floor.floor} 低于基线 ${baseline}（保留已核验候选版，理由见开发约定 §7.1）`);
     }
   }
