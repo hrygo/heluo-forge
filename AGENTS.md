@@ -61,7 +61,8 @@
 | 当前任务 | 项目技能 |
 |---|---|
 | 界定需求、新建/补全 Issue、架构或契约变更 | [plan-forge-change](.agents/skills/plan-forge-change/SKILL.md) |
-| 新增扩展包、修改现有插件或桌面宿主集成 | [implement-forge-integration](.agents/skills/implement-forge-integration/SKILL.md) |
+| 从零接入一个随员工包交付的插件 | [add-forge-plugin](.agents/skills/add-forge-plugin/SKILL.md) |
+| 修改现有插件或桌面宿主集成 | [implement-forge-integration](.agents/skills/implement-forge-integration/SKILL.md) |
 | 复测缺陷、员工包首启或交付场景 | [verify-app-regressions](.agents/skills/verify-app-regressions/SKILL.md) |
 | 提交、验签、PR 与必需检查 | [prepare-forge-pr](.agents/skills/prepare-forge-pr/SKILL.md) |
 | 制作员工包、核对草稿与产物来源 | [heluo-forge-release-bundle](.agents/skills/heluo-forge-release-bundle/SKILL.md) |
