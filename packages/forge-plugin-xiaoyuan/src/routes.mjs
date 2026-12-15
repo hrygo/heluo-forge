@@ -1,6 +1,7 @@
 import { ENVIRONMENTS } from './config.mjs';
 import { ChannelError, publicError } from './errors.mjs';
 import { populated } from './protocol.mjs';
+import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 
 export const API_PATH = '/api/forge-xiaoyuan';
 const INTENT = 'x-forge-xiaoyuan-request';
@@ -14,10 +15,10 @@ const HTTP_STATUS = Object.freeze({
 
 function authorize(request, connection) {
   if (request.headers[INTENT] !== '1') throw new ChannelError('FORBIDDEN');
-  if (typeof connection?.admit !== 'function') throw new ChannelError('HOST_UNAVAILABLE');
-  const admitted = connection.admit({ headers: request.headers });
-  if (admitted?.rejection === 401) throw new ChannelError('AUTH_REQUIRED');
-  if (admitted?.peer?.principal?.kind !== 'owner') throw new ChannelError('FORBIDDEN');
+  const rejection = connectionRejection(request, () => connection);
+  if (rejection === 401) throw new ChannelError('AUTH_REQUIRED');
+  if (rejection === 503) throw new ChannelError('HOST_UNAVAILABLE');
+  if (rejection === 403) throw new ChannelError('FORBIDDEN');
 }
 
 async function readJson(request) {
