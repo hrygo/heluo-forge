@@ -194,14 +194,22 @@ const VERSIONED_SHARED_OBJECT = /\/[^/]*\.so\.\d[^/]*$/u;
 const EXTENSIONLESS_PROGRAM = /(?:^|\/)(?:spawn-helper|@vscode\/ripgrep[^/]*\/bin\/rg|@deepseek-ai\/node-addon-system[^/]*\/bin\/landlock-run|open\/xdg-open)$/u;
 /**
  * Trees a native process reads by their path, each inside a package under
- * `@deepseek-ai/`: the Office engine of the target, and the Computer Use helper
- * bundles that LaunchServices opens as applications. `name` recognises the
- * package on disk and `glob` names it for electron-builder; `tail` is the
- * directory inside the package, the whole package when empty.
+ * `@deepseek-ai/`: the Office engine of the target, and the Computer Use native
+ * helpers of the locked DSH: `dsh-cua-macos` (the signed application bundle
+ * LaunchServices opens, with `current.json` beside it), its companion
+ * `dsh-cua-animations` (the animator and its build record), and
+ * `dsh-cua-windows` (the executable with its DLLs and configuration). Their
+ * native processes read files without a native suffix beside the executable,
+ * such as `current.json`, `.metal` shader sources and `cua-helper.json`, so the
+ * whole `native/bin` tree is unpacked. `name` recognises the package on disk
+ * and `glob` names it for electron-builder; `tail` is the directory inside the
+ * package, the whole package when empty.
  */
 const UNPACKED_TREES = Object.freeze([
   { name: /^libreoffice-kit-(?:darwin|win32|linux)-[^/]+$/u, glob: 'libreoffice-kit-{darwin,win32,linux}-*', tail: '' },
-  { name: /^dsh-experimental-cua-macos$/u, glob: 'dsh-experimental-cua-macos', tail: 'native/bin' },
+  { name: /^dsh-cua-macos$/u, glob: 'dsh-cua-macos', tail: 'native/bin' },
+  { name: /^dsh-cua-animations$/u, glob: 'dsh-cua-animations', tail: 'native/bin' },
+  { name: /^dsh-cua-windows$/u, glob: 'dsh-cua-windows', tail: 'native/bin' },
 ]);
 const UNPACKED_TREE_GLOBS = UNPACKED_TREES.map((tree) => `${tree.glob}${tree.tail === '' ? '' : `/${tree.tail}`}`);
 
@@ -328,7 +336,18 @@ export function unpackedTrees(resourcesDir) {
   for (const tree of UNPACKED_TREES) {
     for (const name of packages.filter((candidate) => tree.name.test(candidate)).sort()) {
       const path = `${DEEPSEEK_SCOPE}/${name}${tree.tail === '' ? '' : `/${tree.tail}`}`;
-      if (statSync(join(root, path)).isDirectory()) trees.push({ from: join(root, path), to: path });
+      const from = join(root, path);
+      let stat;
+      try {
+        stat = statSync(from);
+      } catch (error) {
+        // A package can be staged without a generated native tree (the animator
+        // is built by the official desktop package, not shipped in the npm
+        // tarball). Its rule still applies when the tree is there.
+        if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') continue;
+        throw error;
+      }
+      if (stat.isDirectory()) trees.push({ from, to: path });
     }
   }
   return trees;
