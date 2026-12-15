@@ -49,17 +49,17 @@ export const EGM_LITE_DEFAULT_NOTICE = [
 /**
  * Concise DSH runtime adapter notice prepended before the verbatim upstream skill body.
  *
- * @param {{adapterDocPath: string, source?: {commit?: string, version?: string} | null}} input
+ * @param {{source?: {commit?: string, version?: string} | null}} input
  * @returns {string}
  */
-export function buildAdapterNotice({ adapterDocPath, source }) {
+export function buildAdapterNotice({ source }) {
   const provenance = source?.commit
     ? `Bundled upstream EGM (${source.version ?? 'unknown'}, commit ${source.commit.slice(0, 12)}, Apache-2.0; not an official Google product).`
     : 'Bundled upstream EGM (Apache-2.0; not an official Google product).';
   return [
     '> **DSH Runtime Adapter Notice**',
     `> ${provenance}`,
-    `> Follow the DSH runtime mapping in \`${adapterDocPath}\`:`,
+    '> Follow the DSH runtime mapping in package doc `docs/dsh-adapter.md` (`../../../docs/dsh-adapter.md` relative to skill `Base directory`):',
     '> - Ignore Codex/ChatGPT/Claude preflight branches (`../../docs/codex.md`, `${CLAUDE_PLUGIN_ROOT}/docs/claude.md`).',
     '> - Resolve relative paths (`../../resources/...`, `../../agents/...`, `../../docs/...`) against this skill\'s `Base directory for this skill:`.',
     '> - Use fresh-context `subagent` for Goldfish reviewers (never `subagent_fork`); if nested dispatch is unavailable, spawn reviewers directly in parallel.',
@@ -106,7 +106,7 @@ export function createEgmSkillProvider({
       `DSH adapter guide is missing: ${resolvedAdapterDoc}`,
     );
   }
-  const notice = buildAdapterNotice({ adapterDocPath: resolvedAdapterDoc, source: snapshot.source });
+  const notice = buildAdapterNotice({ source: snapshot.source });
   const byName = new Map(snapshot.skills.map((skill) => [skill.name, skill]));
 
   return Object.freeze({

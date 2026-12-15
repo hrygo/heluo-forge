@@ -55,7 +55,8 @@ test('provider.get prepends DSH adapter notice and preserves upstream body verba
 
   const loadedByCandidate = await provider.get(egmCandidate);
   assert.ok(loadedByCandidate.content.includes('DSH Runtime Adapter Notice'));
-  assert.ok(loadedByCandidate.content.includes(DEFAULT_ADAPTER_DOC));
+  assert.ok(loadedByCandidate.content.includes('docs/dsh-adapter.md'));
+  assert.equal(loadedByCandidate.content.includes(DEFAULT_ADAPTER_DOC), false, 'adapter notice must not leak host-local absolute paths');
   assert.ok(loadedByCandidate.content.includes(SAMPLE_COMMIT.slice(0, 12)));
   assert.ok(loadedByCandidate.content.includes('Verbatim marker for egm.'));
   assert.ok(loadedByCandidate.content.endsWith('Verbatim marker for egm.\n'));

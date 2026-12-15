@@ -5038,7 +5038,7 @@ export async function runInit(input = {}) {
         writesBase: enterprisePlan.needsWrite,
         engineeringPlan,
         incomingExtensions,
-        ...(input.retireUnmatchedExtensions === true ? { retiredOut: retiredStandalone } : {}),
+        ...(input.retireUnmatchedExtensions === true && Array.isArray(input.extensions) ? { retiredOut: retiredStandalone } : {}),
       });
     const deliveredExtensions = [...incomingExtensions.values()].filter((ext) => {
       const installed = installedVersionOf(profile, ext.manifest.name);

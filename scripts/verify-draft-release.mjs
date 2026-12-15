@@ -203,7 +203,7 @@ export function sameUpstreamProvenance(actual, expected) {
     || Array.isArray(actual) || Array.isArray(expected)) return false;
   const actualKeys = Object.keys(actual).sort();
   const expectedKeys = Object.keys(expected).sort();
-  if (actualKeys.length !== expectedKeys.length
+  if (actualKeys.length !== UPSTREAM_PROVENANCE_FIELDS.length || expectedKeys.length !== UPSTREAM_PROVENANCE_FIELDS.length
     || actualKeys.some((key, index) => key !== expectedKeys[index] || !UPSTREAM_PROVENANCE_FIELDS.includes(key))) return false;
   return UPSTREAM_PROVENANCE_FIELDS.every((field) => actual[field] === expected[field]);
 }
