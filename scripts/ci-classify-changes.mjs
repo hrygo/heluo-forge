@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const full = (reason) => ({ test_suite: 'full', run_platforms: true, run_dsh_host_probe: true, run_windows_git: true, reason });
+const full = (reason) => ({ test_suite: 'full', run_platforms: true, run_dsh_host_probe: true, run_dsh_rehearsal: true, run_windows_git: true, reason });
 const isObjectId = (value) => typeof value === 'string'
   && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value)
   && !/^0+$/u.test(value);
@@ -205,6 +205,8 @@ const HOST_PROBE_INPUTS = new Set([
   'scripts/lib/forge-dependency-rules.mjs',
   'scripts/lib/forge-gate-rules.mjs',
   'scripts/lib/native-resources.mjs',
+  'scripts/probe/host-probe-plugin.mjs',
+  'scripts/probe/run-host-probe.mjs',
   'services/forge-desktop/src/foundation-web.patch.yml',
   'services/forge-desktop/src/runtime.mjs',
   'tests/forge-enterprise-host.test.mjs',
@@ -228,6 +230,43 @@ const HOST_PROBE_PACKAGES = new Set([
   'forge-core-policy',
   'forge-plugin-skills-manager',
 ]);
+
+const DSH_REHEARSAL_INPUTS = new Set([
+  '.dsh-version',
+  '.node-version',
+  '.github/workflows/check.yml',
+  'package.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'scripts/ci-classify-changes.mjs',
+  'scripts/build-enterprise-bundle.mjs',
+  'scripts/init-enterprise-plugin.mjs',
+  'scripts/link-workspace.mjs',
+  'scripts/lib/bundle-archive.mjs',
+  'scripts/lib/bundle-manifest.mjs',
+  'scripts/lib/bundle-rules.mjs',
+  'scripts/lib/bundle-write.mjs',
+  'scripts/lib/dsh-version.mjs',
+  'scripts/lib/forge-dependency-rules.mjs',
+  'scripts/lib/forge-gate-rules.mjs',
+  'scripts/lib/host-probe-gate.mjs',
+  'scripts/lib/native-resources.mjs',
+  'services/forge-desktop/runtime-lock.json',
+  'services/forge-desktop/src/foundation-web.patch.yml',
+  'services/forge-desktop/src/runtime.mjs',
+  'tests/bundle-install-rehearsal.test.mjs',
+]);
+
+function isDshRehearsalInput(path) {
+  if (DSH_REHEARSAL_INPUTS.has(path)) return true;
+  const [scope, , file] = path.split('/', 3);
+  return scope === 'packages' && file === 'cordis.patch.yml';
+}
+
+function hasFullDshLabel(event) {
+  const labels = event?.pull_request?.labels;
+  return Array.isArray(labels) && labels.some((label) => label?.name === 'ci:full-dsh');
+}
 
 function isHostProbeInput(path) {
   if (HOST_PROBE_INPUTS.has(path)) return true;
@@ -334,7 +373,8 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
     ], cwd);
     const changes = parseRawDiff(output);
     if (changes.length === 0) return full('empty diff');
-    const docsCandidate = changes.every(isDocsLaneEdit);
+    const fullDshRequested = hasFullDshLabel(event);
+    const docsCandidate = !fullDshRequested && changes.every(isDocsLaneEdit);
     const tree = (docsCandidate || changes.some(({ status }) => status === 'A'))
       ? createTreeIndex(nulFields(gitRunner(['ls-tree', '-r', '-z', '--name-only', '--full-tree', checkout], cwd)))
       : null;
@@ -344,15 +384,19 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
     if (docsCandidate && changes.some(({ path }) => collidesWithTree(tree, path))) {
       return full('documentation path collides in the checkout');
     }
-    const runDshHostProbe = changes.some(({ path }) => isHostProbeInput(path));
+    const runDshRehearsal = fullDshRequested || changes.some(({ path }) => isDshRehearsalInput(path));
+    const runDshHostProbe = runDshRehearsal || changes.some(({ path }) => isHostProbeInput(path));
     const runPlatforms = runDshHostProbe || changes.some(({ path }) => !isIsolatedNonPlatformPath(path));
     return {
       test_suite: docsCandidate ? 'docs' : 'full',
       run_platforms: runPlatforms,
       run_dsh_host_probe: runDshHostProbe,
+      run_dsh_rehearsal: runDshRehearsal,
       run_windows_git: runPlatforms && changes.some(({ path }) => isWindowsGitInput(path)),
-      reason: runPlatforms ? 'platform-relevant changes' : changes.every(({ path }) => isApprovedDocPath(path))
-        ? 'documentation-only changes' : 'isolated non-platform changes',
+      reason: fullDshRequested
+        ? 'ci:full-dsh label requested full DSH rehearsal'
+        : runPlatforms ? 'platform-relevant changes' : changes.every(({ path }) => isApprovedDocPath(path))
+          ? 'documentation-only changes' : 'isolated non-platform changes',
     };
   } catch {
     return full('Git comparison unavailable or invalid');
@@ -377,6 +421,7 @@ function main() {
       `test_suite=${result.test_suite}`,
       `run_platforms=${result.run_platforms}`,
       `run_dsh_host_probe=${result.run_dsh_host_probe}`,
+      `run_dsh_rehearsal=${result.run_dsh_rehearsal}`,
       `run_windows_git=${result.run_windows_git}`,
       '',
     ].join('\n'), 'utf8');
@@ -388,6 +433,7 @@ function main() {
   console.log(`Ubuntu verification: ${result.test_suite} (${result.reason})`);
   console.log(`platform checks: ${result.run_platforms ? 'run' : 'skip'}`);
   console.log(`DSH host probe: ${result.run_dsh_host_probe ? 'run' : 'skip'}`);
+  console.log(`DSH install rehearsal: ${result.run_dsh_rehearsal ? 'run' : 'skip'}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     try {
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatRoutingSummary(result), 'utf8');
@@ -405,10 +451,16 @@ export function formatRoutingSummary(result) {
   if (!result.run_platforms) {
     skipped.push('native-linux-x64', 'native-linux-arm64', 'native-win32-x64');
   } else {
-    if (!result.run_dsh_host_probe) skipped.push('DSH host probe');
+    if (!result.run_dsh_host_probe) {
+      skipped.push('DSH host probe');
+      skipped.push('DSH install rehearsal');
+    } else if (!result.run_dsh_rehearsal) {
+      skipped.push('DSH install rehearsal');
+    }
     if (!result.run_windows_git) skipped.push('Windows Git checks');
   }
-  const dshMode = !result.run_platforms || !result.run_dsh_host_probe ? 'skip' : 'run';
+  const dshProbeMode = !result.run_platforms || !result.run_dsh_host_probe ? 'skip' : 'run';
+  const dshRehearsalMode = !result.run_platforms || !result.run_dsh_rehearsal ? 'skip' : 'run';
   return [
     '### CI 变更分类与路由摘要',
     '',
@@ -416,7 +468,8 @@ export function formatRoutingSummary(result) {
     '| --- | --- |',
     `| Ubuntu 校验通道 (\`test_suite\`) | \`${result.test_suite}\` |`,
     `| 跨平台矩阵 (\`run_platforms\`) | \`${result.run_platforms}\` |`,
-    `| DSH 宿主探针 (\`run_dsh_host_probe\`) | \`${dshMode}\` |`,
+    `| DSH 宿主探针 (\`run_dsh_host_probe\`) | \`${dshProbeMode}\` |`,
+    `| DSH 安装演练 (\`run_dsh_rehearsal\`) | \`${dshRehearsalMode}\` |`,
     `| Windows Git 检查 (\`run_windows_git\`) | \`${result.run_windows_git}\` |`,
     `| 分类原因 | ${result.reason} |`,
     `| 跳过项 | ${skipped.length > 0 ? skipped.map((item) => `\`${item}\``).join(', ') : '无'} |`,

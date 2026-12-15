@@ -30,6 +30,7 @@ jobs:
       test_suite: ${{ steps.classify.outputs.test_suite || steps.full.outputs.test_suite }}
       run_platforms: ${{ steps.classify.outputs.run_platforms || steps.full.outputs.run_platforms }}
       run_dsh_host_probe: ${{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}
+      run_dsh_rehearsal: ${{ steps.classify.outputs.run_dsh_rehearsal || steps.full.outputs.run_dsh_rehearsal }}
       run_windows_git: ${{ steps.classify.outputs.run_windows_git || steps.full.outputs.run_windows_git }}
       changelog_policy_ok: ${{ steps.changelog_policy.outputs.ok || steps.full.outputs.changelog_policy_ok }}
     steps:
@@ -57,6 +58,7 @@ jobs:
           echo 'run_windows_git=true' >> "$GITHUB_OUTPUT"
           echo 'run_platforms=true' >> "$GITHUB_OUTPUT"
           echo 'run_dsh_host_probe=true' >> "$GITHUB_OUTPUT"
+          echo 'run_dsh_rehearsal=true' >> "$GITHUB_OUTPUT"
           echo 'changelog_policy_ok=true' >> "$GITHUB_OUTPUT"
       - name: Checkout complete history for the change comparison
         if: github.event_name == 'pull_request'
@@ -94,11 +96,12 @@ jobs:
           TEST_SUITE: ${{ steps.classify.outputs.test_suite || steps.full.outputs.test_suite }}
           RUN_PLATFORMS: ${{ steps.classify.outputs.run_platforms || steps.full.outputs.run_platforms }}
           RUN_DSH_HOST_PROBE: ${{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}
+          RUN_DSH_REHEARSAL: ${{ steps.classify.outputs.run_dsh_rehearsal || steps.full.outputs.run_dsh_rehearsal }}
           RUN_WINDOWS_GIT: ${{ steps.classify.outputs.run_windows_git || steps.full.outputs.run_windows_git }}
           CHANGELOG_POLICY_OK: ${{ steps.changelog_policy.outputs.ok || steps.full.outputs.changelog_policy_ok }}
         run: |
-          case "$TEST_SUITE:$RUN_PLATFORMS:$RUN_DSH_HOST_PROBE:$RUN_WINDOWS_GIT:$CHANGELOG_POLICY_OK" in
-            docs:false:false:false:true|docs:false:false:false:false|full:false:false:false:true|full:false:false:false:false|full:true:true:true:true|full:true:true:true:false|full:true:true:false:true|full:true:true:false:false|full:true:false:true:true|full:true:false:true:false|full:true:false:false:true|full:true:false:false:false) ;;
+          case "$TEST_SUITE:$RUN_PLATFORMS:$RUN_DSH_HOST_PROBE:$RUN_DSH_REHEARSAL:$RUN_WINDOWS_GIT:$CHANGELOG_POLICY_OK" in
+            docs:false:false:false:false:true|docs:false:false:false:false:false|full:false:false:false:false:true|full:false:false:false:false:false|full:true:true:true:true:true|full:true:true:true:true:false|full:true:true:true:false:true|full:true:true:true:false:false|full:true:true:false:true:true|full:true:true:false:true:false|full:true:true:false:false:true|full:true:true:false:false:false|full:true:false:false:true:true|full:true:false:false:true:false|full:true:false:false:false:true|full:true:false:false:false:false) ;;
             *) echo 'Invalid verification routing decisions.' >&2; exit 1 ;;
           esac
 
@@ -235,14 +238,25 @@ jobs:
           mkdir -p node_modules/.forge-ci/install
           node --input-type=module -e "import { execNpm } from './scripts/lib/bundle-rules.mjs'; execNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', 'node_modules/.forge-ci/install', ...process.argv.slice(1)], { stdio: 'inherit' });" node_modules/.forge-ci/bundle/*.tgz
           node scripts/probe/installed-credential-smoke.mjs node_modules/.forge-ci/install/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-credentials-keychain
+      - name: Cache locked DSH and pnpm packages
+        if: needs.changes.result != 'success' || needs.changes.outputs.run_dsh_host_probe != 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/dsh-npm-cache
+          key: dsh-probe-npm-${{ runner.os }}-${{ hashFiles('.dsh-version', 'services/forge-desktop/runtime-lock.json') }}
       - name: Run the locked DSH host probe
         if: needs.changes.result != 'success' || needs.changes.outputs.run_dsh_host_probe != 'false'
+        env:
+          RUN_DSH_REHEARSAL: ${{ needs.changes.result != 'success' || needs.changes.outputs.run_dsh_rehearsal != 'false' }}
         run: |
           set -euo pipefail
           dsh_version=$(node --input-type=module -e 'import { readDshVersion } from "./scripts/lib/dsh-version.mjs"; console.log(readDshVersion())')
           pnpm_spec=$(node -p '"pnpm@" + require("./services/forge-desktop/runtime-lock.json").pnpm.version')
           probe_dir=$(mktemp -d "$RUNNER_TEMP/dsh-host-probe.XXXXXX")
-          npm install --prefix "$probe_dir" --registry=https://registry.npmjs.org --no-package-lock --ignore-scripts --no-audit --no-fund "@deepseek-ai/dsh@$dsh_version" "$pnpm_spec"
+          npm_cache="$RUNNER_TEMP/dsh-npm-cache"
+          mkdir -p "$npm_cache"
+          t0=$SECONDS
+          npm install --prefix "$probe_dir" --cache "$npm_cache" --prefer-offline --registry=https://registry.npmjs.org --no-package-lock --ignore-scripts --no-audit --no-fund "@deepseek-ai/dsh@$dsh_version" "$pnpm_spec"
           dsh_bin="$probe_dir/node_modules/.bin/dsh"
           mkdir "$probe_dir/home"
           probe_env=(env -i "PATH=$probe_dir/node_modules/.bin:$PATH" "HOME=$probe_dir/home" DSH_TELEMETRY_MODE=DISABLED)
@@ -256,9 +270,20 @@ jobs:
             printf 'Expected DSH %s but found %s\n' "$dsh_version" "$actual_version" >&2
             exit 1
           fi
+          printf '[dsh-probe timing] install+verify: %ss\n' "$((SECONDS - t0))"
+          t1=$SECONDS
           "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_HOST_PROBE_REQUIRED=1 node --test tests/host-probe.test.mjs tests/forge-enterprise-host.test.mjs tests/forge-egm-host.test.mjs
-          "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_INSTALL_REHEARSAL=1 DSH_HOST_PROBE_PROFILE=web node --test tests/bundle-install-rehearsal.test.mjs
-          "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_INSTALL_REHEARSAL=1 DSH_HOST_PROBE_PROFILE=sdk node --test tests/bundle-install-rehearsal.test.mjs
+          printf '[dsh-probe timing] L1 contract probes: %ss\n' "$((SECONDS - t1))"
+          if [ "${RUN_DSH_REHEARSAL:-true}" = "true" ]; then
+            t2=$SECONDS
+            "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_INSTALL_REHEARSAL=1 DSH_HOST_PROBE_PROFILE=web node --test tests/bundle-install-rehearsal.test.mjs
+            printf '[dsh-probe timing] L2 web rehearsal: %ss\n' "$((SECONDS - t2))"
+            t3=$SECONDS
+            "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_INSTALL_REHEARSAL=1 DSH_HOST_PROBE_PROFILE=sdk node --test tests/bundle-install-rehearsal.test.mjs
+            printf '[dsh-probe timing] L2 sdk rehearsal: %ss\n' "$((SECONDS - t3))"
+          else
+            echo '[dsh-probe timing] L2 install rehearsal skipped (L1-only PR; add ci:full-dsh label to force L2)'
+          fi
 
   native-linux-arm64:
     name: SQLite and IAM (linux-arm64, ubuntu-24.04-arm)
