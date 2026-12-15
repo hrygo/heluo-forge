@@ -52,6 +52,16 @@
   name: '@deepseek-ai/dsh-client-ui-account-notifications'
   disabled: true
 
+# 官方 Computer Use 只支持 macOS 14 及以上版本与 Windows 11 x64，且上游只在 darwin/win32 打开开关；
+# Forge 不另造 provider。这里补上系统版本与架构准入，避免 macOS 13、Windows 10 或 Windows ARM64
+# 出现能开启却无法工作的「自动电脑操作」入口：macOS 14 起 Darwin 主版本为 23，Windows 11 起
+# NT build 为 22000；Linux 与 WSL 保持停用。disabled 由 Loader 在挂载时求值，带 name 守卫，
+# 不改写 ui-cua 的用户配置，也不依赖桌面壳是否存在。
+# 规则、验收状态与其他平台的降级边界见 docs/design/services/desktop-shell.md §3.1。
+- id: ui-cua
+  name: '@deepseek-ai/dsh-cua'
+  disabled: !!js "(() => { const [major, , build] = process.getBuiltinModule('node:os').release().split('.').map(Number); return process.platform === 'darwin' ? major < 23 : process.platform === 'win32' ? process.arch !== 'x64' || build < 22000 : true; })()"
+
 # 内置运行时（CORP-DSH-DESIGN-025）：桌面壳随包携带上游的 primary runtime，并以 DSH_PRIMARY_RUNTIME
 # 交出它的位置。上游自己把这两行只对名为 desktop 的 profile 打开；这里只去掉 profile 名这一条限制，
 # 其余语义与上游一致——没有该变量时工具行保持停用、Office 技能照旧指向用户自己的 Python，
