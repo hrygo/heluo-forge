@@ -2538,6 +2538,66 @@ test('foundation v1 verifies effective rows and actual Host before attesting; in
   assert.equal(JSON.parse(readFileSync(receiptPath, 'utf8')).forgeEnterprise, undefined);
 });
 
+test('foundation v1 does not block the workspace on an optional standalone extension built for an older base', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  assert.equal((await fx.run(release)).code, 0);
+
+  const name = '@heluo/forge-plugin-devops-workbench';
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  manifest.dependencies[name] = 'file:old-workbench.tgz';
+  manifest.dsh.profile.bundles.push(name);
+  writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+  const directory = join(fx.profileDir, 'node_modules', ...name.split('/'));
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({
+    name, version: '0.1.9', peerDependencies: { [ENTRY_PACKAGE]: '0.1.9' },
+    dsh: { bundle: { patch: './cordis.patch.yml' } },
+  }));
+
+  const verified = await fx.verify();
+  assert.equal(verified.verified.foundation, true);
+});
+
+test('foundation v1 ignores an incompatible standalone DOP/Gitee gate but still checks a compatible one', async (t) => {
+  const standaloneGate = (version) => [
+    '- id: heluo-devops-gate',
+    '  name: cordis:group',
+    '  group: true',
+    '  inject:',
+    '    forgeEnterpriseBase: true',
+    `    forgeEnterpriseBase@${version}: true`,
+    '  config:',
+    '    - id: forge-devops',
+    "      name: '@heluo/forge-plugin-devops'",
+    '',
+  ].join('\n');
+  const oldDump = `${foundationDump()}\n${standaloneGate('0.1.9')}`;
+  assert.doesNotThrow(() => verifyFoundationDump(oldDump, {
+    version: '0.2.0', standalone: [], inactiveStandalone: ['@heluo/forge-plugin-devops'],
+  }));
+  assert.throws(() => verifyFoundationDump(oldDump, {
+    version: '0.2.0', standalone: ['@heluo/forge-plugin-devops'],
+  }), { code: 'VERIFY_FAILED' });
+
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  assert.equal((await fx.run(release)).code, 0);
+  fx.dump(oldDump);
+  const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  const name = '@heluo/forge-plugin-devops';
+  manifest.dependencies[name] = 'file:old-devops.tgz';
+  manifest.dsh.profile.bundles.push(name);
+  writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+  const directory = join(fx.profileDir, 'node_modules', ...name.split('/'));
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({
+    name, version: '0.1.9', peerDependencies: { [ENTRY_PACKAGE]: '0.1.9' },
+  }));
+  const verified = await fx.verify();
+  assert.equal(verified.verified.foundation, true);
+});
+
 test('foundation v1 refuses a different native pnpm before changing an existing profile', async (t) => {
   const fx = foundationFixture(t, { pnpmVersion: '0.0.1' });
   const release = writeFoundationRelease(fx.root);
