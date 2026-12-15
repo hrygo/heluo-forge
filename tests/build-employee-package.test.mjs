@@ -425,6 +425,21 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   expectCode(() => build('refused-both', { ...LISTED, [zones]: 'dev, office', ...XIAOYUAN, 'plugin.xiaoyuan.office.secrets.pulsarToken': '' }), 'CONFIG_INVALID',
     /nine keys are required; not set: plugin\.xiaoyuan\.office\.secrets\.pulsarToken$/u);
 
+  // The production package the decision of #993 describes: every role of the registry listed,
+  // Xiaoyuan limited to the office network and the experts to the dev network. The manifest
+  // carries five extension rows in the order of the list, the two limited ones with their networks.
+  const production = build('production', {
+    'common.build.desktopExtensions': 'engineering, skills-manager, devops-workbench, xiaoyuan, experts',
+    [desktopExtensionZonesPath('experts')]: 'dev', [zones]: 'office', ...rules, ...OFFICE,
+  });
+  assert.deepEqual(production.packages.map(({ role, networkZones }) => [role, networkZones]), [
+    ['enterprise', undefined], ['engineering', undefined], ['skills-manager', undefined], ['devops-workbench', undefined],
+    ['xiaoyuan', ['office']], ['experts', ['dev']],
+  ]);
+  assert.deepEqual(enterpriseConfigOf(production.output).config.xiaoyuan, enterpriseConfigOf(office.output).config.xiaoyuan);
+  assert.deepEqual(production.deliveredSecrets.filter((name) => name.startsWith('xiaoyuan.')), ['xiaoyuan.office.pulsarToken']);
+  assert.equal(inspectEmployeePackage(production.output).ok, true);
+
   // The zone key is under the list's rules like every other one: it counts only for an extension
   // the list names, and a limited extension needs the zone entries to be judged at all.
   for (const [env, code, pattern] of [
