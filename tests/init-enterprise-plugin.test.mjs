@@ -927,7 +927,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
   // 桌面专用项不是命令行参数：CLI 登记、登录 PATH 判定、等待 IAM 的首启、延后登记与分步计时。
-  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'progress']);
+  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'progress', 'toolchain-exec']);
   const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
   assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'network-zone']);
@@ -5994,12 +5994,111 @@ test('toolchain: deferToolchain 延后到工作台加载后对账，支持未选
     (error) => error?.code === 'ABORT_ERR',
   );
 
-  // 未选装研发套件时跳过对账。
+  // 仅从 dependencies 移除研发套件时才跳过对账；保留 installed 但未选中 bundles 时仍沿用 runInit 的一致口径。
   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((name) => name !== ENGINEERING_PACKAGE);
   writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+  const disabledBundleStillReconciles = await reconcileCliToolchain({ profile: 'heluo-desktop', dsh: dshPath, env: fx.env, home: fx.home, exec });
+  assert.equal(disabledBundleStillReconciles.result.toolchain.status, 'unchanged');
+
+  delete manifest.dependencies[ENGINEERING_PACKAGE];
+  writeFileSync(fx.manifestPath, JSON.stringify(manifest));
   const skipped = await reconcileCliToolchain({ profile: 'heluo-desktop', dsh: dshPath, env: fx.env, home: fx.home, exec });
   assert.equal(skipped.result.toolchain.status, 'skipped');
+});
+
+test('reconcileCliToolchain 将 dsh 交给 exec、将外部 CLI --version 与 npm 交给 toolExec', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'split-exec-suite'));
+  fx.dump(suiteFoundationDump('0.2.0'));
+  fx.env.PATH = writePathToolchain(fx.root);
+  const dshPath = join(fx.root, process.platform === 'win32' ? 'dsh-split.cmd' : 'dsh-split');
+  writeFileSync(dshPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fx.deliveries.set(release.tarballPath, release);
+
+  const strictToolBins = [];
+  const strictToolExec = async (bin, args, opts) => {
+    strictToolBins.push({ bin, args, opts });
+    if (bin === 'npm' || /(?:^|[\\/])cmd(?:\.exe)?$/iu.test(bin)) {
+      return { code: 0, stdout: '"1.0.0"\n', stderr: '' };
+    }
+    assert.deepEqual(args, ['--version']);
+    return { code: 0, stdout: '1.0.0\n', stderr: '' };
+  };
+  const seededExec = async (bin, args) => {
+    if (bin !== dshPath) return { code: 1, stdout: '', stderr: 'bad bin' };
+    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
+    if (args[0] === 'plugin' && args[3] === '--version') return { code: 0, stdout: '11.28.5\n', stderr: '' };
+    if (args[0] === 'plugin' && args[3] === 'add' && args.includes('@cli-tools/iam')) {
+      writeToolchain(fx.profileDir);
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'add') {
+      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+      for (const p of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
+        const delivery = fx.deliveries.get(p);
+        assert.ok(delivery);
+        if (!Object.hasOwn(manifest.dependencies, delivery.manifest.name)) manifest.dsh.profile.bundles.push(delivery.manifest.name);
+        manifest.dependencies[delivery.manifest.name] = `file:${p}`;
+        const installed = join(fx.profileDir, 'node_modules', ...delivery.manifest.name.split('/'));
+        mkdirSync(installed, { recursive: true });
+        writeFileSync(join(installed, 'package.json'), JSON.stringify(delivery.manifest));
+        for (const member of delivery.members ?? []) {
+          const copy = join(installed, 'node_modules', '@heluo', `forge-plugin-${member}`);
+          mkdirSync(join(copy, 'src'), { recursive: true });
+          writeFileSync(join(copy, 'src', 'index.mjs'), 'export function apply() {}');
+          writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: `@heluo/forge-plugin-${member}`, version: delivery.manifest.version }));
+        }
+      }
+      writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'install') {
+      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+      const pinned = { ...manifest.optionalDependencies, ...manifest.dependencies };
+      for (const [name, spec] of Object.entries(pinned)) {
+        const linked = /^link:\.\/node_modules\/@heluo\/forge-engineering-bundle\/node_modules\/(@heluo\/[^/]+)$/u.exec(spec);
+        if (linked === null) continue;
+        const suiteDir = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+        const target = join(suiteDir, 'node_modules', ...linked[1].split('/'));
+        const link = join(fx.profileDir, 'node_modules', ...name.split('/'));
+        mkdirSync(dirname(link), { recursive: true });
+        rmSync(link, { recursive: true, force: true });
+        symlinkSync(target, link, 'dir');
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    return { code: 0, stdout: suiteFoundationDump('0.2.0'), stderr: '' };
+  };
+  const seededInit = await runInit({
+    deferToolchain: true,
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--engineering', suite.dir, '--json'],
+    env: fx.env,
+    home: fx.home,
+    exec: seededExec,
+  });
+  assert.equal(seededInit.code, 0, JSON.stringify(seededInit.result));
+
+  const strictExecBins = [];
+  const strictExec = async (bin, args) => {
+    if (bin !== dshPath) {
+      return { code: 1, stdout: '', stderr: 'the embedded runtime runs only from the shell' };
+    }
+    strictExecBins.push({ bin, args });
+    return seededExec(bin, args);
+  };
+
+  const reconciled = await reconcileCliToolchain({
+    profile: 'heluo-desktop',
+    dsh: dshPath,
+    env: fx.env,
+    home: fx.home,
+    exec: strictExec,
+    toolExec: strictToolExec,
+  });
+  assert.equal(reconciled.result.toolchain.status, 'unchanged');
+  assert.ok(strictToolBins.length > 0 && strictToolBins.every((entry) => entry.opts?.shell === false));
 });
 
 test('toolchain: --version 与 npm view 并发执行且 npm view 使用 15s 超时', async (t) => {

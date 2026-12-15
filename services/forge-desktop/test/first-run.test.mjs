@@ -1315,3 +1315,59 @@ test('initializeProfile forwards onProgress only when installer advertises progr
   await invoke(['progress'], undefined);
   assert.deepEqual(seen, [cb, 'OMITTED', 'OMITTED']);
 });
+
+test('writeFirstRunMarker persists toolchainReconcilePending only when pending and forwards toolExec by capability', async (t) => {
+  const dir = temp(t);
+  const pendingPath = join(dir, 'pending.json');
+  const settledPath = join(dir, 'settled.json');
+  const digest = 'b'.repeat(64);
+  writeFirstRunMarker(pendingPath, { manifestDigest: digest, profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5', toolchainReconcilePending: true });
+  writeFirstRunMarker(settledPath, { manifestDigest: digest, profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5', toolchainReconcilePending: false });
+  assert.equal(readFirstRunMarker(pendingPath).toolchainReconcilePending, true);
+  assert.equal(Object.hasOwn(readFirstRunMarker(settledPath), 'toolchainReconcilePending'), false);
+
+  const assets = inspectEmployeePackage(employeePackage(t));
+  const seenInit = [];
+  const seenReconcile = [];
+  const toolExec = () => {};
+  await initializeProfile({
+    assets,
+    installer: {
+      CAPABILITIES: ['pnpm-from-host', 'toolchain-exec'],
+      runInit: async (input) => {
+        seenInit.push(input.toolExec);
+        return { code: 0, lines: [], warnings: [], result: { ok: true } };
+      },
+    },
+    env: {},
+    exec: () => {},
+    toolExec,
+    profile: 'heluo-desktop',
+    dsh: '/apps/electron',
+  });
+  await initializeProfile({
+    assets,
+    installer: {
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async (input) => {
+        seenInit.push(Object.hasOwn(input, 'toolExec') ? input.toolExec : 'OMITTED');
+        return { code: 0, lines: [], warnings: [], result: { ok: true } };
+      },
+    },
+    env: {},
+    exec: () => {},
+    toolExec,
+    profile: 'heluo-desktop',
+    dsh: '/apps/electron',
+  });
+  await reconcileProfileToolchain({
+    installer: { reconcileCliToolchain: async (input) => { seenReconcile.push(input.toolExec); return { code: 0 }; } },
+    env: {},
+    exec: () => {},
+    toolExec,
+    profile: 'heluo-desktop',
+    dsh: '/apps/electron',
+  });
+  assert.deepEqual(seenInit, [toolExec, 'OMITTED']);
+  assert.deepEqual(seenReconcile, [toolExec]);
+});

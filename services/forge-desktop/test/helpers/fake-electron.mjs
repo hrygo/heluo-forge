@@ -562,7 +562,7 @@ export function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer } = {}) {
+export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimePatch, installerMatchesBundled, runtimeOptions, updater, resolveUpdater, spawnInstaller, prepareDesktopRollback, updateCheckIntervalMs, probeLocalService, powerProbeDelayMs, powerUpdateDelayMs, powerNow, resolveEnv, envSource, refreshEnv, envRefreshDelayMs, resolveProfileDir, embeddedCommand = '/apps/electron', exec: customExec, toolExec, scriptExec, probeIam, iamWatchBackoffMs, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, iamWindowSizePath, iamDisplayName, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, loginPath, port, runtimePidStore, orphanReclaim, locateEnterpriseAssetsAsync, makeRuntime = createRuntime, answers, dialogGate, rendererMaxAutoReloads, rendererWindowMs, rendererBackoffMs, rendererUnresponsiveGraceMs, rendererStatusReloadDelayMs, rendererNow, rendererForcedCrashWaitMs, setTimer, clearTimer } = {}) {
   const fx = fakeElectron({
     ...electron,
     ...(answers === undefined ? {} : { answers }),
@@ -580,7 +580,7 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
   }
   const processes = [];
   const installs = [];
-  const exec = () => {};
+  const exec = customExec ?? (() => {});
   const shell = startShell(fx.electron, {
     platform: electron.platform ?? 'linux',
     assetsCandidates: candidates ?? [pkg.directory],
@@ -591,7 +591,7 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
     ...(resolveProfileDir === undefined ? {} : { resolveProfileDir }),
     ...(dshVersion === undefined ? {} : { dshVersion }),
     bindHost,
-    embeddedCommand: '/apps/electron',
+    embeddedCommand,
     cliNode,
     loginPathVerified,
     loginPath,
@@ -600,6 +600,7 @@ export function world(t, { electron = {}, installer, bindHost = '127.0.0.1', mar
     ...(refreshEnv === undefined ? {} : { refreshEnv }),
     ...(envRefreshDelayMs === undefined ? {} : { envRefreshDelayMs }),
     exec,
+    ...(toolExec === undefined ? {} : { toolExec }),
     scriptExec,
     loadInstaller: loadInstaller ?? (() => asInstallerModule(installer ?? (async (input) => {
       installs.push(input);
