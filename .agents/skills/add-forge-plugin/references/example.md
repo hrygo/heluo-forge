@@ -150,7 +150,7 @@ Object.freeze({ role: 'notice', package: '@heluo/forge-plugin-notice', zoneKey: 
 
 ### 开发者：声明两个键
 
-在 `services/forge-desktop/enterprise-config.mjs` 里加命名空间 `notice`，写 `under: 'plugin'`。它在发布配置文档的 `plugin` 部分里占一段，键的 `field` 就是它在段里的路径（`plugin.notice.apiBaseUrl`）。令牌是密钥，不占字段：写 `path` 放进段里的 `secrets`，文档里是 `plugin.notice.secrets.apiToken`。地址是普通配置，令牌是密钥：
+在 `services/forge-desktop/enterprise-config.mjs` 里加命名空间 `notice`，写 `under: 'plugin'`。它在发布配置文档的 `plugin` 部分里占一段，键在 `keys` 里的名字就是它在段里的路径（`plugin.notice.apiBaseUrl`），没有别的名字。令牌是密钥，不占字段：键名放进段里的 `secrets`，文档里是 `plugin.notice.secrets.apiToken`。地址是普通配置，令牌是密钥：
 
 ```js
 notice: {
@@ -158,12 +158,12 @@ notice: {
   under: 'plugin',
   description: '服务公告：在设置页查看企业发布的当前公告',
   keys: {
-    HELUO_NOTICE_API_BASE_URL: {
-      field: 'apiBaseUrl', sensitivity: 'private', kind: 'url', required: false,
+    apiBaseUrl: {
+      sensitivity: 'private', kind: 'url', required: false,
       description: '公告服务的根地址，如 https://notice.corp.example；common.build.desktopExtensions 列有 notice 时必填',
     },
-    HELUO_NOTICE_API_TOKEN: {
-      path: 'secrets.apiToken', sensitivity: 'secret', kind: 'text', required: false,
+    'secrets.apiToken': {
+      sensitivity: 'secret', kind: 'text', required: false,
       validate: nonEmptySecret,
       description: '公告服务的访问令牌；随员工包以加密文件交付，安装时按引用 notice_api_token 写入凭据库；common.build.desktopExtensions 列有 notice 时必填',
     },
@@ -171,48 +171,48 @@ notice: {
 },
 ```
 
-同时在 `scripts/lib/release-config.mjs` 的 `NAMESPACE_ORDER` 里加上 `notice`，在 `MODULE_OF` 里加上 `notice: 'NOTICE'`。
+同时在 `scripts/lib/release-config.mjs` 的 `NAMESPACE_ORDER` 里加上 `notice`。
 
 两个键都写 `required: false`。`required: true` 的意思是文档任何时候都必须带这个键；这两个只在列出 `notice` 时才必填，条件写在说明里，由下一小节的函数判定。
 
-令牌不用再写出包代码：密钥由 `deliveredSecretsFromEnv` 按声明通用处理，密钥清单里的条目是 `notice.apiToken`，引用名 `notice_api_token` 由路径推出，不用写。这一段去掉 `secrets` 后原样进统一配置文件，进之前先过插件自己的校验器，见下一小节。改完运行 `node scripts/env-contract.mjs report`，清单里应当出现 `plugin.notice` 段的 `plugin.notice.apiBaseUrl` 与 `plugin.notice.secrets.apiToken`，以及 `common.build` 段的 `common.build.extensionZones.notice`。再运行 `node scripts/env-contract.mjs types > docs/contracts/release-config.d.ts`，入库的类型声明里就多出 `notice` 一段。
+令牌不用再写出包代码：密钥由 `deliveredSecretsOf` 按声明通用处理，密钥清单里的条目是 `notice.apiToken`，引用名 `notice_api_token` 由路径推出，不用写。这一段去掉 `secrets` 后原样进统一配置文件，进之前先过插件自己的校验器，见下一小节。改完运行 `node scripts/env-contract.mjs report`，清单里应当出现 `plugin.notice` 段的 `plugin.notice.apiBaseUrl` 与 `plugin.notice.secrets.apiToken`，以及 `common.build` 段的 `common.build.extensionZones.notice`。再运行 `node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json`，入库的 JSON Schema 里就多出 `notice` 一段。
 
 ### 开发者：让出包脚本把这一段交给插件的校验器
 
-在 `scripts/build-employee-package.mjs` 里加一段。文档里 `plugin.notice` 这一段就是插件的配置：出包脚本用 `releaseSectionOf` 原样把它取出来，不按键拼，取出来的段没有令牌（令牌由密钥清单交付）。这一段只做两件事：判定「列出即必填」，把段交给插件自己的校验器。下面按同一文件里 `xiaoyuanConfigFromEnv` 的形状写全。`lists`、`packageInputs`、`secrets`、`fail` 是出包脚本里已有的名字；`NOTICE_KEYS` 是脚本里照小原的 `XIAOYUAN_KEYS` 列出的键表；`validateNoticeEnterprise` 来自插件自己的配置模块，小原的是 `validateEnterpriseConfig`：
+在 `scripts/build-employee-package.mjs` 里加一段。文档里 `plugin.notice` 这一段就是插件的配置：出包脚本用 `releaseSectionOf` 原样把它取出来，不按键拼，取出来的段没有令牌（令牌由密钥清单交付）。这一段只做两件事：判定「列出即必填」，把段交给插件自己的校验器。下面按同一文件里 `xiaoyuanConfigOf` 的形状写全。`lists`、`record`、`secrets`、`fail` 是出包脚本里已有的名字：`record` 是键记录，每个键在它的路径上。`NOTICE_KEYS` 是脚本里照小原的 `XIAOYUAN_KEYS` 列出的键表，写法是 `DECLARED_RELEASE_KEYS.filter(({ namespace }) => namespace === 'notice')`；`validateNoticeEnterprise` 来自插件自己的配置模块，小原的是 `validateEnterpriseConfig`，出包脚本以 `validateXiaoyuanEnterprise` 的名字引入它：
 
 ```js
-export function noticeConfigFromEnv(inputs = {}, { listed = false, secrets = [] } = {}) {
+export function noticeConfigOf(record = {}, { listed = false, secrets = [] } = {}) {
   const handed = Array.isArray(secrets) ? secrets : [];
   // 键是否给出：地址看键的取值，令牌看密钥清单里有没有交给它的那一条。
-  const given = ({ key, field }) => (typeof inputs[key] === 'string' && inputs[key].trim() !== '')
+  const given = ({ path, field }) => (typeof record[path] === 'string' && record[path].trim() !== '')
     || handed.some((secret) => secret?.namespace === 'notice' && secret?.field === field);
   if (!listed) {
     // 没列出 notice：它的键一个也不能写。
     const stray = NOTICE_KEYS.find(given);
-    if (stray !== undefined) fail('CONFIG_INVALID', `${stray.key} is set, but HELUO_DESKTOP_EXTENSIONS does not list notice`);
+    if (stray !== undefined) fail('CONFIG_INVALID', `${stray.path} is set, but ${DESKTOP_EXTENSIONS_PATH} does not list notice`);
     return null;
   }
   // 列出了 notice：两个键必须齐全，缺哪个点哪个。
-  const missing = NOTICE_KEYS.filter((entry) => !given(entry)).map(({ key }) => key);
+  const missing = NOTICE_KEYS.filter((entry) => !given(entry)).map(({ path }) => path);
   if (missing.length > 0) {
-    fail('CONFIG_INVALID', `HELUO_DESKTOP_EXTENSIONS lists notice, so its two keys are required; not set: ${missing.join(', ')}`);
+    fail('CONFIG_INVALID', `${DESKTOP_EXTENSIONS_PATH} lists notice, so its two keys are required; not set: ${missing.join(', ')}`);
   }
   // 这一段原样取出来：地址在，令牌不在；交给插件自己的校验器。
-  const section = releaseSectionOf(inputs, 'notice');
+  const section = releaseSectionOf(record, 'notice');
   const checked = validateNoticeEnterprise(section);
   if (checked.issues) fail('CONFIG_INVALID', `invalid Notice configuration: ${checked.issues.map(({ path }) => path.join('.')).join(', ')}`);
   return checked.value;
 }
 ```
 
-调用处与 `xiaoyuanConfigFromEnv` 相邻，形如 `noticeConfigFromEnv(packageInputs, { listed: lists('notice'), secrets })`。最后在 `composeEnterpriseConfig` 的 `config` 里加上 `notice` 一段。
+调用处与 `xiaoyuanConfigOf` 相邻，形如 `noticeConfigOf(record, { listed: lists('notice'), secrets })`；`DESKTOP_EXTENSIONS_PATH` 是脚本里已有的常量，值是 `common.build.desktopExtensions`。最后在 `composeEnterpriseConfig` 的 `config` 里加上 `notice` 一段。
 
-上面报错里写的是键名，不用改成路径：管理员经发布配置文档出包时，读取入口把键名换成文档里的路径，看到的是 `plugin.notice.apiBaseUrl is set, but common.build.desktopExtensions does not list notice`。本地演练走环境变量或 `KEY=VALUE` 文件，看到的仍是键名。
+键只有一个名字：出包脚本收到的键记录、管理员写的文档与本地演练的文件用的都是文档里的路径，所以这段的报错不用转换，管理员看到的就是 `plugin.notice.apiBaseUrl is set, but common.build.desktopExtensions does not list notice`。本地演练在开发机上跑同一个脚本，用 `--config <文件>` 读每行 `路径=取值` 的文件，或以 `--config-json <文件>`、`--config-from-env` 读一份文档，报错相同，见[配置规范 §5.3](../../../../docs/engineering/env-and-private-config-conventions.md#53-本机配置文件)。
 
 ### 管理员：填值并保存
 
-1. 没有现成的文档时，`node scripts/env-contract.mjs template > <仓库外的文件>` 得到分两部分的骨架；已经有文档，就在仓库外的那份副本上改。文件权限设为 `0600`。
+1. 没有现成的文档时，`node scripts/env-contract.mjs template > <仓库外的文件>` 得到分两部分的骨架；已经有文档，就在仓库外的那份副本上改。文件权限设为 `0600`。用 `node scripts/env-contract.mjs schema > release-config.schema.json` 把 JSON Schema 写到文档旁边，在文档第一行写 `"$schema": "./release-config.schema.json"`：编辑器由此补全键名，并标出写错的键。
 2. 把 `notice` 写进 `common.build` 段的 `desktopExtensions`，在 `plugin.notice` 段填上它的两个键。文档里原有的其他部分与段照旧，这里只列这个例子用到的：
 
    ```json
@@ -263,7 +263,7 @@ export async function apply(ctx, hostConfig = {}) {
 
 `mergeConfig` 与 `validateConfig` 是插件自己配置模块里的函数；`hostConfig` 是宿主调 `apply` 时传入的这一行配置。
 
-这个插件只在办公网装，不用按网络选地址。地址分网络时（两个网络都装、各有各的地址），在插件自己的配置里按网络分组，键的 `field` 写成 `dev.apiBaseUrl`、`office.apiBaseUrl`，文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同。分网络的令牌各放在那个网络的 `secrets` 里，声明写 `dev.secrets.apiToken` 与 `office.secrets.apiToken`，文档里是 `plugin.notice.dev.secrets.apiToken` 与 `plugin.notice.office.secrets.apiToken`，引用名是 `notice_dev_api_token` 与 `notice_office_api_token`。两个网络的取值都随包交付，运行时用 `ctx.get('forgeEnterpriseBase')?.network?.zone` 选，说明见 [SKILL.md](../SKILL.md)「怎么取」，现成的例子是小原插件 `packages/forge-plugin-xiaoyuan`。
+这个插件只在办公网装，不用按网络选地址。地址分网络时（两个网络都装、各有各的地址），在插件自己的配置里按网络分组，键写成 `dev.apiBaseUrl`、`office.apiBaseUrl`，文档里就是 `plugin.notice.dev.apiBaseUrl` 与 `plugin.notice.office.apiBaseUrl`，两边名字相同。分网络的令牌各放在那个网络的 `secrets` 里，声明写 `dev.secrets.apiToken` 与 `office.secrets.apiToken`，文档里是 `plugin.notice.dev.secrets.apiToken` 与 `plugin.notice.office.secrets.apiToken`，引用名是 `notice_dev_api_token` 与 `notice_office_api_token`。两个网络的取值都随包交付，运行时用 `ctx.get('forgeEnterpriseBase')?.network?.zone` 选，说明见 [SKILL.md](../SKILL.md)「怎么取」，现成的例子是小原插件 `packages/forge-plugin-xiaoyuan`。
 
 ### 取令牌
 
@@ -301,7 +301,7 @@ if (typeof token !== 'string' || token.trim() === '') throw new NoticeError('NOT
 ```sh
 pnpm --filter @heluo/forge-plugin-notice test
 node scripts/env-contract.mjs report
-node scripts/env-contract.mjs types > docs/contracts/release-config.d.ts
+node scripts/env-contract.mjs schema > docs/contracts/release-config.schema.json
 node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs
 pnpm check
 ```
