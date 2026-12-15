@@ -308,8 +308,9 @@ test('workflow without read-only permissions is rejected', () => {
 
 // The unified build is the one workflow that may write to the repository. The fixture is
 // its admitted shape; every case below changes exactly one thing. The configuration is
-// one Secret, the release configuration document, which the staging step maps and the
-// build reads from the file that step wrote.
+// one Secret, the release configuration document, which the staging step maps, the build
+// reads from the file that step wrote and removes once read, and the job removes again
+// at its end whatever the outcome.
 const releaseBundleWorkflow = () => `name: release-bundle
 on:
   push:
@@ -336,11 +337,15 @@ jobs:
           PRIVATE_BUILD: \${{ inputs.private_build || '1' }}
         run: |
           node scripts/build-employee-package.mjs \\
-            --config-json "$RUNNER_TEMP/release-config.json"
+            --config-json "$RUNNER_TEMP/release-config.json" \\
+            --remove-config-json
       - name: Attach to the draft Release
         env:
           GH_TOKEN: \${{ github.token }}
         run: node scripts/upload-draft-release.mjs
+      - name: Remove the staged configuration
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-config.json"
   desktop-windows:
     runs-on: windows-2025
     steps:
@@ -350,6 +355,8 @@ jobs:
 const RELEASE_BUNDLE = releaseBundleWorkflow();
 const STAGED = 'HELUO_RELEASE_CONFIG: ${{ secrets.HELUO_RELEASE_CONFIG }}';
 const STAGE_COMMAND = 'node scripts/env-contract.mjs stage --output "$RUNNER_TEMP/release-config.json"';
+const REMOVE_FLAG = ' \\\n            --remove-config-json';
+const CLEANUP = '      - name: Remove the staged configuration\n        if: always()\n        run: rm -f "$RUNNER_TEMP/release-config.json"\n';
 
 test('release-bundle is admitted under its narrow conditions and nothing else', () => {
   const root = fixture();
@@ -416,7 +423,22 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     // The build reads the staged document: not the environment, not a file of its own, and not nothing.
     rejected(RELEASE_BUNDLE.replace('--config-json "$RUNNER_TEMP/release-config.json"', '--config-from-env'), /must read the staged document with --config-json, not the environment or a file of its own/);
     rejected(RELEASE_BUNDLE.replace('--config-json "$RUNNER_TEMP/release-config.json"', '--config "$RUNNER_TEMP/release-config.json"'), /must read the staged document with --config-json, not the environment or a file of its own/);
-    rejected(RELEASE_BUNDLE.replace('            --config-json "$RUNNER_TEMP/release-config.json"\n', ''), /must read the staged document with --config-json/);
+    rejected(RELEASE_BUNDLE.replace('            --config-json "$RUNNER_TEMP/release-config.json" \\\n', ''), /must read the staged document with --config-json/);
+    // The staged file holds every value of the configuration: the build removes it the moment
+    // it has read it, and the job removes it again after the build whatever the outcome, for a
+    // run that stopped before the build got that far.
+    rejected(RELEASE_BUNDLE.replace(REMOVE_FLAG, ''), /the build must remove the staged document once it has read it, with --remove-config-json/);
+    const AGAIN = /must remove the staged document again after the build, in a step that runs whatever the outcome: if: always\(\) and rm -f of the staged file/u;
+    rejected(RELEASE_BUNDLE.replace(CLEANUP, ''), AGAIN);
+    // A step that only runs on success leaves the file behind on every failed run.
+    rejected(RELEASE_BUNDLE.replace(CLEANUP, CLEANUP.replace('        if: always()\n', '')), AGAIN);
+    // It is the staged file the step removes, not a path of its own.
+    rejected(RELEASE_BUNDLE.replace(CLEANUP, CLEANUP.replace('release-config.json', 'other.json')), AGAIN);
+    // Another job runs on another runner: its step removes nothing of this one.
+    rejected(RELEASE_BUNDLE.replace(CLEANUP, '').replace('      - name: Stage the desktop payload\n', `${CLEANUP}      - name: Stage the desktop payload\n`), AGAIN);
+    // Before the build it would delete the document the build is about to read.
+    rejected(RELEASE_BUNDLE.replace(CLEANUP, '').replace('      - name: Build the employee package\n', `${CLEANUP}      - name: Build the employee package\n`),
+      /the step that removes the staged document again comes after the build/);
     rejected(RELEASE_BUNDLE.replace('node scripts/build-employee-package.mjs', 'node scripts/make-private-bundle.mjs'), /does not run scripts\/build-employee-package\.mjs/);
     // No variable carries configuration: a variable is plain text, in the settings and in the log.
     rejected(RELEASE_BUNDLE.replace("PRIVATE_BUILD: ${{ inputs.private_build || '1' }}", 'PRIVATE_BUILD: ${{ vars.HELUO_WITH_ENGINEERING }}'), /reads the variable HELUO_WITH_ENGINEERING; configuration comes from the HELUO_RELEASE_CONFIG Secret alone/);

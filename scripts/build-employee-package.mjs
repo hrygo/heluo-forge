@@ -39,7 +39,8 @@
  *
  * 用法：
  *   node scripts/build-employee-package.mjs --tag <v-semver> --output <dir> \
- *     (--config <file> | --config-from-env | --config-json <file>) [--repo-root <dir>] [--license <SPDX>] \
+ *     (--config <file> | --config-from-env | --config-json <file> [--remove-config-json]) [--repo-root <dir>] \
+ *     [--license <SPDX>] \
  *     [--companions-from <dir> | --companions-npm-registry <url>] \
  *     [--previous-issuer <issuer>]... \
  *     [--allow-dirty] [--json]
@@ -50,7 +51,12 @@
  * (hence the engineering suite) and the companion registry — in the `common.build` section of
  * the document
  * (`scripts/lib/release-config.mjs`). A local rehearsal passes the same keys through the
- * environment or a `KEY=VALUE` file. */
+ * environment or a `KEY=VALUE` file.
+ *
+ * `--remove-config-json` goes with a document the workflow staged: the file holds every value
+ * of the configuration, so the build deletes it the moment it has read it, before the document
+ * is judged. The workflow's job removes it once more at its end whatever the outcome, for a run
+ * that stopped before the build got that far. A rehearsal leaves the flag out and keeps its own file. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -162,6 +168,7 @@ export function parseArguments(argv) {
     output: undefined,
     config: undefined,
     configJson: undefined,
+    removeConfigJson: false,
     configFromEnv: false,
     repoRoot: undefined,
     license: undefined,
@@ -184,6 +191,7 @@ export function parseArguments(argv) {
     ['--companions-npm-registry', 'companionsNpmRegistry'],
   ]);
   const FLAGS = {
+    '--remove-config-json': 'removeConfigJson',
     '--config-from-env': 'configFromEnv',
     '--allow-dirty': 'allowDirty',
     '--json': 'json',
@@ -225,6 +233,10 @@ export function parseArguments(argv) {
   const sources = [options.config, options.configJson, options.configFromEnv].filter((given) => given !== undefined && given !== false);
   if (sources.length !== 1) {
     fail('BAD_ARGUMENT', 'give exactly one of --config <file>, --config-from-env and --config-json <file>');
+  }
+  // Only a staged document is removed once read: the other sources have no file of the build's to delete.
+  if (options.removeConfigJson && options.configJson === undefined) {
+    fail('BAD_ARGUMENT', '--remove-config-json goes with --config-json <file>');
   }
   validateCompanionSources({ companionsFrom: options.companionsFrom, companionsNpmRegistry: options.companionsNpmRegistry });
   return options;
@@ -384,7 +396,11 @@ function packageInputsOf({ configPath, env }) {
  * plugin, with a section per namespace and a path for each key, so a refusal of a document names the paths instead: that is what the
  * administrator who wrote it can find. The environment and the file keep their key names.
  *
- * @param {{config?: object, configPath?: string, configJson?: string, env?: object,
+ * A staged document is removed the moment it has been read when `removeConfigJson` is set:
+ * the file holds every value of the configuration, so it is gone before the document is judged,
+ * refused or not. A file that could not be read is never touched.
+ *
+ * @param {{config?: object, configPath?: string, configJson?: string, removeConfigJson?: boolean, env?: object,
  *   document?: Record<string, string>, secrets?: Array<object>}} [source] `secrets` are the delivered
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null,
@@ -393,14 +409,22 @@ function packageInputsOf({ configPath, env }) {
  *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
  */
 export function readReleaseConfiguration(source = {}) {
-  const { configJson, document: parsed } = source;
-  const document = configJson === undefined ? parsed : releaseConfigFromJsonText(readConfigFile(resolve(configJson)));
+  const { configJson, document: parsed, removeConfigJson = false } = source;
+  const document = configJson === undefined ? parsed : releaseConfigFromJsonText(stagedDocument(configJson, removeConfigJson));
   try {
     return judgeConfiguration({ ...source, document });
   } catch (error) {
     if (document !== undefined && error instanceof Error) error.message = nameReleaseDocumentPaths(error.message);
     throw error;
   }
+}
+
+/** The text of the document a file holds, the file removed once read when the caller staged it. */
+function stagedDocument(file, remove) {
+  const path = resolve(file);
+  const text = readConfigFile(path);
+  if (remove) rmSync(path);
+  return text;
 }
 
 function judgeConfiguration({ config, configPath, env, document, secrets = [] }) {
@@ -729,7 +753,8 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
 /**
  * Build the employee package of a tag.
  *
- * @param {{tag: string, output: string, config?: object, configPath?: string, configJson?: string, env?: object,
+ * @param {{tag: string, output: string, config?: object, configPath?: string, configJson?: string,
+ *   removeConfigJson?: boolean, env?: object,
  *   repoRoot?: string, license?: string, previousIssuers?: string[],
  *   allowDirty?: boolean, zipCommand?: string,
  *   companionsFrom?: string, companionsNpmRegistry?: string,
@@ -746,6 +771,8 @@ function packCompanions({ engineeringTarball, staging, content, from, registry, 
  *   companion registry, at their paths in the document's `common.build` section. Which extensions ship, the
  *   engineering suite included, comes from the extension list whatever the source: the
  *   `desktopExtensions` key of a document, `HELUO_DESKTOP_EXTENSIONS` in the environment or a file.
+ *   `removeConfigJson` deletes the document's file the moment it has been read: the workflow
+ *   stages the Secret as that file, and no value of it is to stay on the runner's disk.
  */
 export function buildEmployeePackage(input) {
   const root = resolve(input.repoRoot ?? repo);
@@ -758,7 +785,10 @@ export function buildEmployeePackage(input) {
   // judges the workflow's document with the same function, before the build starts.
   const {
     config, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, tokens, inputs,
-  } = readReleaseConfiguration({ config: input.config, configPath: input.configPath, configJson: input.configJson, env: input.env, secrets: input.secrets });
+  } = readReleaseConfiguration({
+    config: input.config, configPath: input.configPath, configJson: input.configJson, removeConfigJson: input.removeConfigJson === true,
+    env: input.env, secrets: input.secrets,
+  });
   // A document is the whole configuration. With one as the source, the build's own inputs come
   // from it alone: the caller's would be a second opinion on what the package ships.
   if (input.configJson !== undefined && (input.license !== undefined || input.companionsNpmRegistry !== undefined)) {
@@ -985,6 +1015,7 @@ function main() {
     output: options.output,
     configPath: options.config,
     configJson: options.configJson,
+    removeConfigJson: options.removeConfigJson,
     env: options.configFromEnv ? process.env : undefined,
     // A document gives the license under its own key; the other sources leave it to the option or the environment.
     license: options.license ?? (options.configJson === undefined ? process.env.HELUO_PUBLIC_LICENSE : undefined),

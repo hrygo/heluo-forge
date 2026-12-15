@@ -1918,3 +1918,36 @@ test('文档与 KEY=VALUE 文件一样只在对打包者私有时才读取；坏
   assert.deepEqual(calls, []);
   assert.deepEqual(readdirSync(out), []);
 });
+
+test('暂存文件构建读完即删：带 --remove-config-json 时读完就删，文档被拒时同样已删；不带时原样保留', (t) => {
+  // 带标志：文档读完、判定之前文件就不在了，磁盘上不留整份配置。
+  let file = writeDocument(t, documentOf({ ...VALUES, HELUO_PUBLIC_LICENSE: 'UNLICENSED' }));
+  judgeReleaseConfiguration({ configJson: file, removeConfigJson: true });
+  assert.equal(existsSync(file), false);
+  // 文档被拒：文件同样已删，被拒的文档不留在磁盘上。
+  file = writeDocument(t, documentOf({ ...VALUES, HELUO_PUBLIC_LICENSE: 'UNLICENSED', HELUO_IAM_CLIENT_ID: 'client-$(whoami)-5b2e' }));
+  expectCode(() => judgeReleaseConfiguration({ configJson: file, removeConfigJson: true }), 'CONFIG_INVALID', /plugin\.iam\.clientId/u);
+  assert.equal(existsSync(file), false);
+  // 读不到就不删：没有东西被读过，文件本来也不在那里。
+  const absent = join(temp(t, 'forge-employee-document-absent-'), 'absent.json');
+  expectCode(() => judgeReleaseConfiguration({ configJson: absent, removeConfigJson: true }), 'CONFIG_UNREADABLE', /cannot read configuration file/u);
+  // 不带标志：本地演练自带的文档是打包者自己的文件，原样保留。
+  file = writeDocument(t, documentOf({ ...VALUES, HELUO_PUBLIC_LICENSE: 'UNLICENSED' }));
+  judgeReleaseConfiguration({ configJson: file });
+  assert.equal(existsSync(file), true);
+  // 标志只跟 --config-json 一起给：别的来源没有暂存文件可删。
+  const parsed = parseArguments(['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json', '--remove-config-json']);
+  assert.equal(parsed.removeConfigJson, true);
+  assert.equal(parseArguments(['--tag', TAG, '--output', 'out', '--config-json', 'release-config.json']).removeConfigJson, false);
+  expectCode(() => parseArguments(['--tag', TAG, '--output', 'out', '--config-from-env', '--remove-config-json']), 'BAD_ARGUMENT', /--remove-config-json goes with --config-json/u);
+  // 整个构建跑完：文件不在了，包照常产出。
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-document-removed-');
+  const staged = writeDocument(t, documentOf({ ...VALUES, HELUO_PUBLIC_LICENSE: 'UNLICENSED' }));
+  const result = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'package'), configJson: staged, removeConfigJson: true,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  assert.equal(existsSync(staged), false);
+  assert.ok(existsSync(result.archive), 'the package is still built');
+});

@@ -330,6 +330,7 @@ export function checkReleaseBundleWorkflow(lines) {
   const stageCommand = `scripts/env-contract.mjs stage`;
   const buildCommand = 'scripts/build-employee-package.mjs';
   let staged = 0;
+  let stagedFile;
   for (const [index, line] of lines.entries()) {
     // A comment is documentation: it may quote a mapping or an expression without
     // mapping or reading anything.
@@ -368,6 +369,8 @@ export function checkReleaseBundleWorkflow(lines) {
     if (step.includes(buildCommand)) {
       problems.push(`${label} line ${index + 1}: the build must not run in the step that maps ${RELEASE_CONFIG_SECRET}`);
     }
+    // The file the staging step writes, as its own command names it.
+    stagedFile = /--output\s+("?)([^"\s]+)\1/u.exec(step)?.[2];
   }
   if (staged !== 1) problems.push(`${label} must map the ${RELEASE_CONFIG_SECRET} Secret exactly once`);
   // The build reads the staged document and maps no key of its own: an environment or a
@@ -382,6 +385,31 @@ export function checkReleaseBundleWorkflow(lines) {
     }
     if (!flags.some((text) => /^\s*--config-json\s/u.test(text))) {
       problems.push(`${label} line ${build + 1}: the build must read the staged document with --config-json`);
+    }
+    // The staged file holds every value of the configuration, so it does not outlive its read:
+    // the build removes it the moment it has read it, and the job removes it once more after
+    // the build, whatever the outcome, for a run that stopped before the build got that far.
+    // The step is looked for in the build's job alone: another job runs on another runner.
+    const step = stepLines(lines, build).filter((text) => !isComment(text)).join('\n');
+    // A flag of its own, with nothing after it but the end of the line or a continuation.
+    if (!/^\s*--remove-config-json\s*\\?$/mu.test(step)) {
+      problems.push(`${label} line ${build + 1}: the build must remove the staged document once it has read it, with --remove-config-json`);
+    }
+    const job = ancestorsOf(lines, build);
+    const inTheBuildJob = (index) => {
+      const ancestors = ancestorsOf(lines, index);
+      const at = ancestors.indexOf('steps');
+      return at !== -1 && ancestors[at + 1] === job[job.indexOf('steps') + 1];
+    };
+    const removesStaged = stagedFile === undefined ? /^$/u
+      : new RegExp(`\\brm\\s+(?:-[A-Za-z]+\\s+)*["']?${stagedFile.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?![\\w.-])`, 'u');
+    const cleanup = lines.findIndex((line, index) => inTheBuildJob(index)
+      && /^\s*if:\s*always\(\)\s*$/u.test(line)
+      && removesStaged.test(stepLines(lines, index).filter((text) => !isComment(text)).join('\n')));
+    if (cleanup === -1) {
+      problems.push(`${label} must remove the staged document again after the build, in a step that runs whatever the outcome: if: always() and rm -f of the staged file`);
+    } else if (cleanup < build) {
+      problems.push(`${label} line ${cleanup + 1}: the step that removes the staged document again comes after the build`);
     }
   }
   return problems;

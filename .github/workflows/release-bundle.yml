@@ -19,8 +19,9 @@ name: release-bundle
 #   - checkout keeps no credential; GH_TOKEN goes to the steps that read the
 #     draft or attach its assets;
 #   - the employee job alone maps the configuration secret, and only its
-#     staging step does; the build reads the file that step wrote. Downstream
-#     jobs read the authenticated draft's assets.
+#     staging step does; the build reads the file that step wrote and removes
+#     it once read, and the job removes it again at its end whatever the
+#     outcome. Downstream jobs read the authenticated draft's assets.
 #
 # The configuration is one Environment secret of the `release-bundle`
 # environment, `HELUO_RELEASE_CONFIG`: a JSON document that carries every
@@ -29,12 +30,15 @@ name: release-bundle
 # The keys are declared once, in `services/forge-desktop/enterprise-config.mjs`:
 # `node scripts/env-contract.mjs report` lists each with its description, and
 # `template` prints the document's skeleton. The staging step reads the Secret,
-# judges the document with the build's own rules and writes it to a file. The
-# build step reads that file alone (`--config-json`) and maps no key itself, so
-# no value reaches a child process through the environment. An optional key the
-# document leaves out is simply not configured. The environment is the only
-# place a value comes from: there is no release machine and no configuration
-# file in the repository. Repository settings:
+# judges the document with the build's own rules and writes it to a `0600`
+# file. The build step reads that file alone (`--config-json`), deletes it the
+# moment it has read it (`--remove-config-json`) and maps no key itself, so no
+# value reaches a child process through the environment, and none stays on the
+# runner's disk once the build has read it. The job's last step removes the
+# file again whatever the outcome, for a run that stopped before the build got
+# that far. An optional key the document leaves out is simply not configured.
+# The environment is the only place a value comes from: there is no release
+# machine and no configuration file in the repository. Repository settings:
 #   - its deployment branches and tags: restrict to the tag pattern `v*`;
 #   - environment secret: `HELUO_RELEASE_CONFIG`, a JSON document, among whose
 #     paths are `common.build.publicLicense` (the declared license of the
@@ -171,6 +175,7 @@ jobs:
           node scripts/build-employee-package.mjs \
             --tag "$GITHUB_REF_NAME" \
             --config-json "$RUNNER_TEMP/release-config.json" \
+            --remove-config-json \
             --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
             --json \
             "${options[@]}" > "$RUNNER_TEMP/employee-package.json"
@@ -231,6 +236,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
+      # The build removes the staged document the moment it has read it. This step
+      # is for a run that stopped before that: the staging step wrote the file and
+      # a later step failed, or the build failed on its way. It runs whatever the
+      # outcome of the steps above, and removes the file if it is still there.
+      - name: Remove the staged configuration
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-config.json"
 
   # The install unit gets an asset of its own: a terminal that only needs the
   # enterprise plugin must not download and unpack the whole employee package.
