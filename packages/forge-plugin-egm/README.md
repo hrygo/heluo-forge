@@ -10,7 +10,7 @@
 
 - **只读包内快照**：运行时不联网、不执行 `git clone`、不读取 `~/.dsh/egm`，也不向 `~/.dsh/skills` 复制文件。
 - **双网通用且无独立配置**：不声明企业配置键或密钥，不依赖企业网关或 Nacos 服务。
-- **优先级与调用策略**：provider `rank` 为 `600`，项目技能（`100/200`）与用户个人技能（`400/500`）优先覆盖同名条目；9 项技能均为仅用户显式调用（`modelInvocable: false`），与上游策略一致，`/egm` 是路由器入口，专项技能用 `/egm-*`。只输入 `/egm` 且未指定流程、action argument 或活动工作流时，router-only 默认提示使用 `egm-lite`。
+- **优先级与调用策略**：provider `rank` 为 `600`，项目技能（`100/200`）与用户个人技能（`400/500`）优先覆盖同名条目；只有 `/egm` 路由器可被模型自动加载（`modelInvocable: true`），自然语言请求可触发 EGM，8 个专项仍保持上游仅用户显式 `/egm-*` 调用（`modelInvocable: false`）。只输入 `/egm` 或自然语言请求 EGM 且未指定流程、action argument、活动工作流时，router-only 默认提示使用 `egm-lite`。
 - **准入失败即拒绝（fail-closed）**：若包内 `upstream/` 快照缺失、结构不完整或校验失败，插件抛出 `EgmSnapshotError` 并拒绝注册。
 
 ## 目录结构

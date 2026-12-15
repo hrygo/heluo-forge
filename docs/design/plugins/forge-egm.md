@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-033 |
 | 文档名称 | Forge EGM 随包技能插件详细设计 |
-| 版本 | V0.2 |
+| 版本 | V0.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -25,7 +25,7 @@
 
 小原 Work 已经通过桌面扩展单一通道交付 Forge 扩展。用户希望直接使用 EGM（Elephant-Goldfish Model）的完整方法：`/egm` 路由器与 8 个专项技能的正文、agents、resources 和 harness 文档。如果要求每位用户自行克隆上游、逐台安装 skill，就无法保证版本一致、升级可控和停用可回收。
 
-本设计随小原 Work 员工包交付一个 Skill Provider 扩展 `@heluo/forge-plugin-egm`。构建期按仓库审查通过的 lock 下载不可变 commit 归档，校验摘要并裁剪为专属快照；运行时通过 DSH `skills.registerProvider('egm')` 注册 9 个技能和各自的 `resourceBase`，不修改 DSH 本体，不向仓库提交上游源码，也不写 `~/.dsh/skills`。设计还明确：小原 Work 中用户只发 `/egm`、没有指定流程时默认使用 `egm-lite`，不因任务看起来较重而擅自升级流程；调用策略恢复上游的“仅用户显式调用”，不把路由器自动放入模型技能目录。
+本设计随小原 Work 员工包交付一个 Skill Provider 扩展 `@heluo/forge-plugin-egm`。构建期按仓库审查通过的 lock 下载不可变 commit 归档，校验摘要并裁剪为专属快照；运行时通过 DSH `skills.registerProvider('egm')` 注册 9 个技能和各自的 `resourceBase`，不修改 DSH 本体，不向仓库提交上游源码，也不写 `~/.dsh/skills`。设计还明确：路由器 `egm` 是唯一允许模型自动加载的入口，用户可以用自然语言触发 EGM；小原 Work 中用户只发 `/egm` 或自然语言请求 EGM，没有指定流程时默认使用 `egm-lite`，不因任务看起来较重而擅自升级流程；8 个专项维持上游“仅用户显式调用”约束。
 
 ## 2. 目标用户、场景与验收指标
 
@@ -65,7 +65,7 @@
 | 上游其余 harness 指令 | **正文 verbatim + DSH 适配提示 + router-only 默认流程提示** | 选择。不维护上游正文 fork，只给明确的 DSH 映射与默认值。 |
 | `/egm` 默认流程 | 根据任务大小自动选 `review` 等较复杂流程 | 不选。不可预测且会把简单诉求升级成高成本流程。 |
 | `/egm` 默认流程 | **仅在用户未指定且无活动流程/显式 action 时默认 `egm-lite`** | 选择。显式名称、活动流程与 action argument 优先；任务外观不是升级依据。 |
-| `/egm` 模型自动加载 | 给路由器开启 modelInvocable 以便自然语言进入 | 不选为依据：上游 9 个技能都声明禁用模型自动调用；偏离必须由负责人明确批准。所有技能由用户显式 `/...` 调用。 |
+| `/egm` 模型自动加载 | **仅路由器 `modelInvocable: true`，8 个专项保持 `false`** | 选择。自然语言可以经模型工具加载路由器；专项保持上游 `disable-model-invocation: true`，不被模型猜测自动调用。 |
 
 ## 4. 架构、接口与扩展边界
 
@@ -90,8 +90,8 @@
 
 - `src/snapshot.mjs`：fail-closed 校验并加载快照；解析单行与 `>`/`|-` 等 frontmatter 标量，验证 9 个顶层技能、必含路由器、许可、无符号链接、9 个技能正文中的相对 Markdown 链接，以及 source 与 plugin/skill 的交叉一致。
 - `src/provider.mjs`：注册 provider `egm`，为每个技能生成候选；`get()` 在正文前插入 DSH 适配提示并保留上游正文原文。仅在 `egm` 路由器候选上另插 `XiaoYuan Work default route` 提示。
-- **调用策略**：9 个技能都是 `{ userInvocable: true, modelInvocable: false }`，与上游 `disable-model-invocation: true` 一致。`/egm` 和 `/egm-*` 都是用户显式入口；没有自动模型调用。以后若要开启自动调用，必须由负责人另行批准并重新评估信任边界。
-- **router-only 默认提示**：当用户输入 `/egm` 且未点名专项流程、没有显式 action argument、没有活动工作流时，读本 skill 基目录下的 `../egm-lite/SKILL.md` 并按 `egm-lite` 进行；显式名称、活动流程的下一触发和 action argument 优先，任务大小本身不是升级依据。该提示只插入路由器内容，不修改上游正文。
+- **调用策略**：路由器 `egm` 为 `{ userInvocable: true, modelInvocable: true }`，允许模型在自然语言请求时通过 `skill` 工具加载；8 个专项为 `{ userInvocable: true, modelInvocable: false }`，维持上游 `disable-model-invocation: true`，只接受用户显式 `/egm-*`。模型自动调用只有路由器一个入口，其他 8 个模型工具调用仍由 DSH 拒绝 `SKILL_NOT_MODEL_INVOCABLE`。
+- **router-only 默认提示**：当用户以自然语言请求 EGM 或输入 `/egm` 且未点名专项流程、没有显式 action argument、没有活动工作流时，读本 skill 基目录下的 `../egm-lite/SKILL.md` 并按 `egm-lite` 进行；显式名称、活动流程的下一触发和 action argument 优先，任务大小本身不是升级依据。该提示只插入路由器内容，不修改上游正文。
 - **DSH 适配提示**：指出忽略 Codex/Claude 前置分支；按该技能的 `Base directory` 解析相对资源；Goldfish 评审用全新上下文 `subagent`（不能用共享上下文的 `subagent_fork`）；单选用 `ask_user_question` 的字段是 `multi_select: false`，每轮只问一个问题且该调用是该轮唯一工具调用。提示并与 `docs/dsh-adapter.md` 保持同源审查。
 - 包导出：`.` → `src/index.mjs`，`./snapshot`，`./provider`，`./locale/*.json`，`./icon`，`./package.json`。`cordis.patch.yml` 以 `heluo-egm-gate` 的 `cordis:group` 与 `heluo-egm-skills` 子行引用该包，并依赖 `forgeEnterpriseBase` 与底座版本。
 
@@ -126,8 +126,8 @@ flowchart TD
 ### 5.3 运行时装配与流程
 
 1. `apply(ctx)` 在确有 `ctx.skills.registerProvider` 时调用并检查；同一 `ctx` 用 `WeakMap` 幂等注册 provider。注册的清理函数返回给 `ctx.effect`，扩展停用/卸载时 9 个技能全部从目录消失。
-2. 用户显式 `/egm`：`get()` 收到 `egm` 候选，正文前依次是 DSH 运行时适配提示、通用注释和 `XiaoYuan Work default route` 提示；模型据此在未指定时读 `egm-lite` SKILL.md 并遵循。用户显式给出 `/egm-review`、action argument 或已有活动工作流时按该流程继续。
-3. 用户显式 `/egm-lite` 等专项：直接加载对应技能，其 content 不含 router-only 默认提示。
+2. 用户自然语言请求 EGM，或显式 `/egm`：模型通过 `skill` 工具自动加载路由器，或由用户斜杠入口直接加载；`get()` 收到 `egm` 候选，正文前依次是 DSH 运行时适配提示、通用注释和 `XiaoYuan Work default route` 提示；模型据此在未指定时读 `egm-lite` SKILL.md 并遵循。用户显式给出 `/egm-review`、action argument 或已有活动工作流时按该流程继续。
+3. 用户显式 `/egm-lite` 等专项：直接加载对应技能，其 content 不含 router-only 默认提示；这些专项的 `modelInvocable` 为 `false`，不接受模型自动加载。
 4. 上游 9 个技能的普通相对链接使用各自 `resourceBase`；DSH 不支持的 Codex/Claude 前提被忽略，Goldfish 评审在真正的新上下文 `subagent` 中发起，不能退回 `subagent_fork`。
 
 ### 5.4 数据、凭据与可观测性
@@ -151,7 +151,7 @@ flowchart TD
 | 恶意 tar 的大小/链接/路径导致截断或越界 | PAX size=header size 强校验；body 与 padding 边界；白名单相对路径；拒链接与重复路径；尺寸限额 | 大 archive gunzip 的内存占用按 128 MiB 上限封闭；不是 fuzz 证明 |
 | 上游变更让好用的默认流程变重 | router-only 默认提示明确 `egm-lite` 优先且只改提示；规则测试覆盖路由题 | 模型仍可能不遵守提示；可用用户显式流程纠正 |
 | 首次携带 EGM 的升级或配置移除留下半态 | `installFoundation` 把 extensionWrites 纳入事务；失败 remove 新增 EGM 并恢复原清单/证据；安装后核验包含 EGM gate；同版重出由完整交付清单退役 | 真实目标机仍需验收 |
-| 自动模型调用绕过用户意图 | 恢复上游 `modelInvocable:false`，9 技能仅显式调用；无批准不偏离 | 未来如要自动路由须另评 |
+| 自动模型调用绕过用户意图 | 只开放路由器自动加载，8 个专项仍为 `modelInvocable:false`，且未指定流程时默认轻量 `egm-lite` | 模型仍可能对一般任务误加载路由器；用户可用显式流程纠正 |
 
 ## 7. 失败模式与可重试性
 
@@ -194,13 +194,13 @@ flowchart TD
 |---|---|---|---|
 | 在 `HELUO_RELEASE_CONFIG` 的 `common.build.desktopExtensions` 正式启用 egm | 发布管理员 | 下一次 `v*` tag 产物是否含 EGM 包 | 下一次发布 tag 构建前 |
 | 四端真实员工包首启/跨版本升级/停用 — 尤其升级失败回滚与同版退役 | 发布验收负责人 | 能否宣称已上线可用 | 正式上线验收前；离线通过不等于实机通过 |
-| `modelInvocable:true` 的自然语言入口是否要作为未来变更 | 项目负责人 | 风险边界与可用性取舍 | 合入任何启用自动调用的 PR 前；当前默认 `false` |
+| 是否把 8 个专项也开启 `modelInvocable` | 项目负责人 | 自动误触发的边界与成本 | 提出扩大自动入口前评审；当前仅路由器 `true` |
 | 上游升级后重新确认快照白名单、链接、许可和 lock 摘要 | 维护者（lock 代码负责人） | 下次上游更新 | 每次修改 egm lock 的 PR 合入前 |
 
 ## 实现与验证记录
 
 离线证据以命令退出状态与测试计数为准，覆盖范围见 [逐模块设计索引 §2.2](../README.md#22-实现与验证入口)：
 
-- 锁定 DSH 的隔离 Host 探针：`tests/forge-egm-host.test.mjs` 4/4 通过，覆盖 9 个仅用户显式技能、模型工具调用被拒绝、默认提示、资源读取、用户同名覆盖、停用/重启用及同版就地升级。
+- 锁定 DSH 的隔离 Host 探针：`tests/forge-egm-host.test.mjs` 4/4 通过，覆盖路由器模型自动调用、8 个专项模型调用被拒绝、自然语言默认提示、资源读取、用户同名覆盖、停用/重启用及同版就地升级。
 - 安装器全量在本机仍有 1 个与本设计无关的既有 CLI 租约清理失败（`首启取 CLI 租约时回收进程号已被复用的残留锁`，实际 `.lock` 文件仍存在），须由 CI/目标环境复核，不能写成全量通过。
 - lock 锁定 commit `2718d152...d09`、version 0.2.0、归档摘要 `c278714f...71796d`（2026-12-15 真实 codeload 下载校验记录）；四端实机安装与升级尚未验收。

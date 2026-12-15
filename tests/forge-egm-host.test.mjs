@@ -218,12 +218,13 @@ test('DSH 0.3.0-rc.2 clean install mounts 9 /egm* skills, enforces model vs user
   assert.equal(data.egmRowPresent, true);
   assert.deepEqual(data.before.egmNames, EGM_NAMES);
 
-  // Upstream policy is preserved: all 9 skills are user-invocable only; no model tool call may enter EGM.
+  // Natural language enters EGM through the model-invocable router; the 8 specialists
+  // keep upstream's user-invocable-only policy and reject model tool calls.
   for (const entry of data.before.egmEntries) {
     assert.equal(entry.provider, 'egm');
     assert.equal(entry.source, 'egm');
     assert.equal(entry.invocation.userInvocable, true);
-    assert.equal(entry.invocation.modelInvocable, false);
+    assert.equal(entry.invocation.modelInvocable, entry.name === 'egm');
   }
   assert.equal(data.execution.routerLoad.name, 'egm');
   assert.equal(data.execution.routerLoad.provider, 'egm');
