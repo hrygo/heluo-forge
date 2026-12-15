@@ -32,9 +32,11 @@
  * the extracted assets would then sit beside a different package.
  * `--expect-source-asset-name` adds the name: the same asset id must still be
  * the one that name points at, so a renamed leftover is not mistaken for it.
- * `--prune-tarballs` removes `.tgz` assets that this run did not upload: the
- * plugin assets are the only `.tgz` files a draft carries, and one dropped from
- * the build (an engineering extension switched off) must not linger.
+ * `--prune-tarballs` removes the plugin tarballs this run did not upload: the
+ * install unit is the only `.tgz` a draft is meant to carry, and one left by an
+ * earlier build must not linger. The extensions (the engineering suite,
+ * Xiaoyuan, the skill manager and the experts) are never assets; a tarball of
+ * theirs is pruned the same way.
  * `--prune-site-package` is for an employee ZIP and its optional provenance
  * manifest. A verified rebuild invalidates the old site ZIP and receipt for
  * that same tag.
@@ -46,16 +48,23 @@ import { fileURLToPath } from 'node:url';
 import { canonicalizeReleaseBody, releaseBodySha256 } from './lib/changelog.mjs';
 import { EMPLOYEE_PACKAGE_ZIP, siteArchiveName, versionOfTag } from './lib/desktop-update-feed.mjs';
 import { RELEASE_MANIFEST_FILE } from './lib/release-manifest.mjs';
+import { DESKTOP_EXTENSION_REGISTRY } from './lib/release-config.mjs';
 
 export const GITHUB_API = 'https://api.github.com';
 /** Release assets are a flat list shown by name: ASCII letters, digits, dot, dash and underscore survive unchanged. */
 export const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+/** The part of a package name an asset name carries: `@heluo/forge-plugin-xiaoyuan` gives `plugin-xiaoyuan`. */
+const assetSlugOf = (packageName) => String(packageName).replace(/^@heluo\/forge-/u, '');
 /**
- * The tarballs this job owns: they are named after the package they install.
- * Pruning never claims a `.tgz` outside this shape, so a tarball someone else
- * attached to the draft stays.
+ * The tarballs named after the packages an employee package can carry: the install unit and
+ * every extension of the registry, the engineering suite and Xiaoyuan included. Only the
+ * install unit is ever attached, since an extension reaches a terminal inside the package
+ * alone; the others are matched so that a stray one is pruned and refused. The list is the
+ * registry's own, so a role added there is recognised here without a second edit. Pruning
+ * never claims a `.tgz` outside this shape, so a tarball someone else attached to the draft stays.
  */
-export const MANAGED_TARBALL = /^heluo-forge-(?:enterprise|engineering)-[^/]+\.tgz$/u;
+export const MANAGED_TARBALL = new RegExp(`^heluo-forge-(?:${['@heluo/forge-enterprise-bundle', ...DESKTOP_EXTENSION_REGISTRY.map(({ package: packageName }) => packageName)]
+  .map((packageName) => assetSlugOf(packageName).replaceAll(/[$()*+.?[\\\]^{|}]/gu, '\\$&')).join('|')})-[^/]+\\.tgz$`, 'u');
 
 /**
  * The asset name of a package tarball: the name the build gives it, and the only
@@ -63,7 +72,7 @@ export const MANAGED_TARBALL = /^heluo-forge-(?:enterprise|engineering)-[^/]+\.t
  * recognises.
  */
 export function managedTarballName(packageName, version) {
-  return `heluo-forge-${String(packageName).replace(/^@heluo\/forge-/u, '')}-${version}.tgz`;
+  return `heluo-forge-${assetSlugOf(packageName)}-${version}.tgz`;
 }
 const TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u;

@@ -18,34 +18,44 @@ name: release-bundle
 #     the draft and uploading assets need;
 #   - checkout keeps no credential; GH_TOKEN goes to the steps that read the
 #     draft or attach its assets;
-#   - the employee build alone receives enterprise configuration in its
-#     environment. Downstream jobs read the authenticated draft's assets.
+#   - the employee job alone maps the configuration secret, and only its
+#     staging step does; the build reads the file that step wrote and removes
+#     it once read, and the job removes it again at its end whatever the
+#     outcome. Downstream jobs read the authenticated draft's assets.
 #
-# The configuration lives in Environment secrets of the `release-bundle`
-# environment rather than in repository secrets: only the job that receives
-# the mapped inputs can read them. GitHub waits for deployment approval when
-# required reviewers are configured. The mapped blocks are generated from the
-# one declaration, `services/forge-desktop/enterprise-config.mjs`: `node
-# scripts/env-contract.mjs write` writes them and `check:repo` refuses a
-# difference in either direction. An optional secret that is not set arrives
-# empty and is skipped. The environment is the only place a value comes from:
-# there is no release machine and no configuration file in the repository, and
-# the build step reads the mapped environment alone (`--config-from-env`).
-# `node scripts/env-contract.mjs report` lists every key with its description:
-# it is the checklist an administrator saves the keys against. Repository
-# settings:
+# The configuration is one Environment secret of the `release-bundle`
+# environment, `HELUO_RELEASE_CONFIG`: a JSON document that carries every
+# declared key at its path. Only the job that maps it can read it, and
+# GitHub waits for deployment approval when required reviewers are configured.
+# The keys are declared once, in `services/forge-desktop/enterprise-config.mjs`:
+# `node scripts/env-contract.mjs report` lists each with its description, and
+# `template` prints the document's skeleton. The staging step reads the Secret,
+# judges the document with the build's own rules and writes it to a `0600`
+# file. The build step reads that file alone (`--config-json`), deletes it the
+# moment it has read it (`--remove-config-json`) and maps no key itself, so no
+# value reaches a child process through the environment, and none stays on the
+# runner's disk once the build has read it. The job's last step removes the
+# file again whatever the outcome, for a run that stopped before the build got
+# that far. An optional key the document leaves out is simply not configured.
+# The environment is the only place a value comes from: there is no release
+# machine and no configuration file in the repository. Repository settings:
 #   - its deployment branches and tags: restrict to the tag pattern `v*`;
-#   - variables: `HELUO_PUBLIC_LICENSE` (the declared license of the build) and
-#     `HELUO_WITH_ENGINEERING` (`true` to add the engineering extension);
-#   - environment secrets: the declared configuration keys, among them
-#     `HELUO_COMPANION_NPM_REGISTRY` (the internal registry the engineering
-#     suite's companion packages are packed from; empty means the build leaves
-#     the optional companions out instead of reaching for a public registry).
-#     An intranet address is private configuration, so it is a secret like the
-#     others and the runner masks it in the log.
+#   - environment secret: `HELUO_RELEASE_CONFIG`, a JSON document, among whose
+#     paths are `common.build.publicLicense` (the declared license of the
+#     build), `common.build.desktopExtensions` (the extensions the package
+#     carries besides the enterprise base: `engineering` adds the engineering
+#     suite, `xiaoyuan` the Xiaoyuan plugin, `skills-manager` and `experts`
+#     their plugins) and `common.build.companionNpmRegistry` (the internal
+#     registry the engineering suite's companion packages are packed from;
+#     empty means the build leaves the optional companions out instead of
+#     reaching for a public registry).
 #   Companion tarballs are fetched from that registry at build time and shipped
 #   inside the package: the repository never carries them, and no employee
 #   machine is asked to reach a registry.
+#
+# The install unit alone becomes an asset of its own. An extension, the
+# engineering suite included, travels only inside the employee package and the
+# desktop installers made from it; the desktop jobs copy it and build nothing.
 on:
   push:
     tags: ['v*']
@@ -150,81 +160,22 @@ jobs:
         with:
           name: release-note
           path: ${{ runner.temp }}/release-note
+      - name: Stage the release configuration
+        env:
+          HELUO_RELEASE_CONFIG: ${{ secrets.HELUO_RELEASE_CONFIG }}
+        run: |
+          node scripts/env-contract.mjs stage --output "$RUNNER_TEMP/release-config.json"
       - name: Build the employee package
         id: build
         env:
-          HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
-          WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
           PRIVATE_BUILD: ${{ inputs.private_build || '1' }}
-          # >>> release-config:employee
-          # Generated from services/forge-desktop/enterprise-config.mjs by `node scripts/env-contract.mjs write`.
-          # Do not edit by hand: declare a key instead. check:repo compares this block with the declaration.
-          HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
-          HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
-          HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
-          HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
-          HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_CLIENT_ID }}
-          HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
-          HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
-          HELUO_IAM_AUTHORIZATION_ENDPOINT: ${{ secrets.HELUO_IAM_AUTHORIZATION_ENDPOINT }}
-          HELUO_IAM_TOKEN_ENDPOINT: ${{ secrets.HELUO_IAM_TOKEN_ENDPOINT }}
-          HELUO_IAM_JWKS_URI: ${{ secrets.HELUO_IAM_JWKS_URI }}
-          HELUO_IAM_SCOPES: ${{ secrets.HELUO_IAM_SCOPES }}
-          HELUO_IAM_REVOCATION_ENDPOINT: ${{ secrets.HELUO_IAM_REVOCATION_ENDPOINT }}
-          HELUO_IAM_END_SESSION_ENDPOINT: ${{ secrets.HELUO_IAM_END_SESSION_ENDPOINT }}
-          HELUO_IAM_USERINFO_ENDPOINT: ${{ secrets.HELUO_IAM_USERINFO_ENDPOINT }}
-          HELUO_IAM_PROFILE_FIELDS: ${{ secrets.HELUO_IAM_PROFILE_FIELDS }}
-          HELUO_IAM_CALLBACK_ADDRESS: ${{ secrets.HELUO_IAM_CALLBACK_ADDRESS }}
-          HELUO_IAM_CALLBACK_PORT: ${{ secrets.HELUO_IAM_CALLBACK_PORT }}
-          HELUO_IAM_REDIRECT_PATH: ${{ secrets.HELUO_IAM_REDIRECT_PATH }}
-          HELUO_IAM_POST_LOGOUT_REDIRECT_URI: ${{ secrets.HELUO_IAM_POST_LOGOUT_REDIRECT_URI }}
-          HELUO_IAM_MANAGED_MODELS_BASE_URL: ${{ secrets.HELUO_IAM_MANAGED_MODELS_BASE_URL }}
-          HELUO_IAM_DEFAULT_PROVIDER: ${{ secrets.HELUO_IAM_DEFAULT_PROVIDER }}
-          HELUO_IAM_DEFAULT_MODEL: ${{ secrets.HELUO_IAM_DEFAULT_MODEL }}
-          HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS: ${{ secrets.HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS }}
-          HELUO_IAM_MODEL_STREAM_MAX_RETRIES: ${{ secrets.HELUO_IAM_MODEL_STREAM_MAX_RETRIES }}
-          HELUO_IAM_GATEWAY_CONSOLE_URL: ${{ secrets.HELUO_IAM_GATEWAY_CONSOLE_URL }}
-          HELUO_IAM_GATEWAY_RESOURCE: ${{ secrets.HELUO_IAM_GATEWAY_RESOURCE }}
-          HELUO_IAM_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_IAM_ALLOW_INSECURE_HTTP }}
-          HELUO_XIAOYUAN_DEV_API_BASE_URL: ${{ secrets.HELUO_XIAOYUAN_DEV_API_BASE_URL }}
-          HELUO_XIAOYUAN_DEV_BROKER_URL: ${{ secrets.HELUO_XIAOYUAN_DEV_BROKER_URL }}
-          HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE: ${{ secrets.HELUO_XIAOYUAN_DEV_PULSAR_NAMESPACE }}
-          HELUO_XIAOYUAN_DEV_PULSAR_TOKEN: ${{ secrets.HELUO_XIAOYUAN_DEV_PULSAR_TOKEN }}
-          HELUO_XIAOYUAN_OA_API_BASE_URL: ${{ secrets.HELUO_XIAOYUAN_OA_API_BASE_URL }}
-          HELUO_XIAOYUAN_OA_BROKER_URL: ${{ secrets.HELUO_XIAOYUAN_OA_BROKER_URL }}
-          HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE: ${{ secrets.HELUO_XIAOYUAN_OA_PULSAR_NAMESPACE }}
-          HELUO_XIAOYUAN_OA_PULSAR_TOKEN: ${{ secrets.HELUO_XIAOYUAN_OA_PULSAR_TOKEN }}
-          HELUO_XIAOYUAN_BOT_NAME: ${{ secrets.HELUO_XIAOYUAN_BOT_NAME }}
-          HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
-          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
-          HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
-          HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP }}
-          HELUO_IAM_DISPLAY_NAME: ${{ secrets.HELUO_IAM_DISPLAY_NAME }}
-          HELUO_NETWORK_ZONE_DEV_DOP: ${{ secrets.HELUO_NETWORK_ZONE_DEV_DOP }}
-          HELUO_NETWORK_ZONE_OFFICE_DOP: ${{ secrets.HELUO_NETWORK_ZONE_OFFICE_DOP }}
-          HELUO_COMPANION_NPM_REGISTRY: ${{ secrets.HELUO_COMPANION_NPM_REGISTRY }}
-          # <<< release-config:employee
         run: |
-          if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
-            echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
-            exit 1
-          fi
           options=()
-          if [[ "$WITH_ENGINEERING" == 'true' ]]; then
-            options+=(--with-engineering)
-            if [[ -n "$HELUO_COMPANION_NPM_REGISTRY" ]]; then
-              options+=(--companions-npm-registry "$HELUO_COMPANION_NPM_REGISTRY")
-            else
-              echo '::warning::HELUO_COMPANION_NPM_REGISTRY is empty; optional companions (Teamflow) are left out of the package.'
-            fi
-          elif [[ -n "$HELUO_COMPANION_NPM_REGISTRY" ]]; then
-            echo '::warning::HELUO_COMPANION_NPM_REGISTRY is set but HELUO_WITH_ENGINEERING is not true; ignoring it.'
-          fi
           if [[ -n "$PRIVATE_BUILD" ]]; then options+=(--corp "$PRIVATE_BUILD"); fi
           node scripts/build-employee-package.mjs \
             --tag "$GITHUB_REF_NAME" \
-            --config-from-env \
-            --license "$HELUO_PUBLIC_LICENSE" \
+            --config-json "$RUNNER_TEMP/release-config.json" \
+            --remove-config-json \
             --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
             --json \
             "${options[@]}" > "$RUNNER_TEMP/employee-package.json"
@@ -235,7 +186,7 @@ jobs:
             if (typeof clientSecretEmbedded !== "boolean" || (secretEmbedded !== undefined && typeof secretEmbedded !== "boolean")) throw new Error("Invalid employee credential status");
             // secretEmbedded covers every delivered secret; a build that states only the IAM client secret's flag is judged by it.
             const embedsSecret = secretEmbedded ?? clientSecretEmbedded;
-            // Raw booleans can match a masked configuration Secret.
+            // The site job reads a named eligibility, never a raw flag.
             const siteEligibility = embedsSecret ? "restricted-draft-only" : "download-site-eligible";
             appendFileSync(process.env.GITHUB_OUTPUT, "site_eligibility=" + siteEligibility + "\n");
             if (embedsSecret) {
@@ -285,6 +236,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
+      # The build removes the staged document the moment it has read it. This step
+      # is for a run that stopped before that: the staging step wrote the file and
+      # a later step failed, or the build failed on its way. It runs whatever the
+      # outcome of the steps above, and removes the file if it is still there.
+      - name: Remove the staged configuration
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-config.json"
 
   # The install unit gets an asset of its own: a terminal that only needs the
   # enterprise plugin must not download and unpack the whole employee package.
@@ -436,8 +394,7 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target mac-arm64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --with-desktop-extensions
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
@@ -572,7 +529,6 @@ jobs:
             --dsh-tgz "$DSH_TGZ" \
             --target win-x64 \
             --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --with-desktop-extensions \
             "${options[@]}"
       - name: Stage the bundled runtime
         shell: bash
@@ -690,8 +646,7 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target linux-x64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --with-desktop-extensions
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
@@ -807,8 +762,7 @@ jobs:
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target linux-arm64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --with-desktop-extensions
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.

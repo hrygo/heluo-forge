@@ -445,7 +445,9 @@ test('the install unit is republished byte for byte, as the manifest declares it
   assert.equal(github.calls.every((call) => call.authorization === `Bearer ${TOKEN}`), true);
 });
 
-test('the neutral engineering extension is published when the package carries it', async (t) => {
+test('the engineering suite stays inside the package when it carries it: the install unit alone is a standalone asset', async (t) => {
+  // An extension reaches a terminal only inside the employee package, paired with the base it
+  // was built for. The terminal asset is the enterprise base and nothing beside it.
   const engineeringBytes = tarballOf(ENGINEERING_ENTRY, '0.1.0');
   const engineering = {
     role: 'engineering',
@@ -457,9 +459,34 @@ test('the neutral engineering extension is published when the package carries it
   const root = directory(t);
   const { bytes } = employeePackage(t, { packages: packagesOf({ engineering }), bytes: { [ENGINEERING_TARBALL]: engineeringBytes } });
   const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
 
-  const result = await extract({ output: join(root, 'upload'), fetchImpl: github.fetchImpl });
-  assert.deepEqual(result.assets.map((asset) => asset.name).sort(), [ENGINEERING_TARBALL, ENTERPRISE_TARBALL].sort());
+  const result = await extract({ output, fetchImpl: github.fetchImpl });
+  assert.deepEqual(result.assets.map((asset) => asset.name), [ENTERPRISE_TARBALL]);
+  assert.deepEqual(readdirSync(output), [ENTERPRISE_TARBALL]);
+});
+
+test('a package that carries the Xiaoyuan plugin still publishes the standalone assets', async (t) => {
+  // The Xiaoyuan plugin is in the employee package when the enterprise configured it
+  // (CORP-DSH-ARCH-010 §6.3). It never becomes a standalone asset, and its row must not
+  // stop the install unit from being published.
+  const xiaoyuanTarball = 'heluo-forge-plugin-xiaoyuan-1.2.3.tgz';
+  const xiaoyuanBytes = tarballOf('@heluo/forge-plugin-xiaoyuan', '1.2.3');
+  const xiaoyuan = {
+    role: 'xiaoyuan',
+    name: '@heluo/forge-plugin-xiaoyuan',
+    version: '1.2.3',
+    file: `xiaoyuan-plugin/${xiaoyuanTarball}`,
+    sha256: sha256(xiaoyuanBytes),
+  };
+  const root = directory(t);
+  const { bytes } = employeePackage(t, { packages: [...packagesOf(), xiaoyuan], bytes: { [xiaoyuanTarball]: xiaoyuanBytes } });
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+
+  const result = await extract({ output, fetchImpl: github.fetchImpl });
+  assert.deepEqual(result.assets.map((asset) => asset.name), [ENTERPRISE_TARBALL]);
+  assert.deepEqual(readdirSync(output), [ENTERPRISE_TARBALL]);
 });
 
 test('a tarball whose own package.json disagrees with the manifest is refused', async (t) => {
@@ -652,23 +679,23 @@ test('bytes that disagree with the manifest publish nothing', async (t) => {
 });
 
 test('a tarball published under a name the uploader would not recognise is refused', async (t) => {
-  // Extraction and pruning must name the same set: a renamed engineering tarball
-  // would be attached and then never be cleaned up.
-  const engineeringBytes = tarballOf(ENGINEERING_ENTRY, '0.1.0');
-  const renamed = 'engineering-bundle.tgz';
-  const engineering = {
-    role: 'engineering',
-    name: '@heluo/forge-engineering-bundle',
-    version: '0.1.0',
-    file: `engineering-plugin/${renamed}`,
-    sha256: sha256(engineeringBytes),
+  // Extraction and pruning must name the same set: the asset's name is derived from
+  // its package, so a hand-built package cannot publish one pruning would leave behind.
+  const renamed = 'enterprise-bundle.tgz';
+  const enterprise = {
+    role: 'enterprise',
+    name: ENTERPRISE_ENTRY,
+    version: '1.2.3-corp.1',
+    file: `enterprise-plugin/${renamed}`,
+    sha256: sha256(ENTERPRISE_BYTES),
   };
   const root = directory(t);
-  const { bytes } = employeePackage(t, { packages: packagesOf({ engineering }), bytes: { [renamed]: engineeringBytes } });
+  const { bytes } = employeePackage(t, { packages: packagesOf({ enterprise }), bytes: { [renamed]: ENTERPRISE_BYTES } });
   const github = fakeGitHub({ releases: [draftWith(bytes)] });
   const output = join(root, 'upload');
 
-  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'ASSET_NAME_INVALID', /is not the name this package publishes under \(heluo-forge-engineering-bundle-0\.1\.0\.tgz\)/u);
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'ASSET_NAME_INVALID',
+    /enterprise-bundle\.tgz is not the name this package publishes under \(heluo-forge-enterprise-bundle-1\.2\.3-corp\.1\.tgz\)/u);
   assert.equal(publishesNothing(output), true);
 });
 

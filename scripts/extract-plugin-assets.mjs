@@ -4,9 +4,11 @@
  *
  * The employee package carries the plugin tarballs inside its archive. This
  * step publishes the install unit as an asset of its own, so a terminal can be
- * served the plugin without downloading and unpacking the whole package. The
- * neutral engineering extension is republished the same way when the employee
- * package contains it.
+ * served the enterprise plugin without downloading and unpacking the whole
+ * package. Every extension travels only inside the package: the engineering
+ * suite, Xiaoyuan, the skill manager and the experts are desktop extensions,
+ * listed by the enterprise and built into the package once. None of them is an
+ * asset of the Release, and a tarball of theirs found on the draft is refused.
  *
  * The bytes are never rebuilt here: they are the bytes the employee package
  * carries, so the digest the Release notes list is the digest of the attached
@@ -21,9 +23,10 @@
  *   - The employee package is named on the command line (`--source-asset`) and
  *     must exist on that draft (`SOURCE_ASSET_INVALID`). Matching by extension
  *     would silently pick another lane's archive the day one ships a `.zip`.
- *   - Only the install unit and the optional engineering extension are exported
- *     (`PACKAGE_UNEXPECTED`): the distribution boundary is a contract, and a
- *     manifest row the plan does not cover must not become a public asset.
+ *   - Only the install unit is exported (`PACKAGE_UNEXPECTED`): the
+ *     distribution boundary is a contract, and a manifest row the registry does
+ *     not cover must not become a public asset. A registered extension may be a
+ *     row of the package; it is then no asset at all.
  *   - Every published tarball must be declared by the employee manifest that
  *     travels inside the same package, and its bytes must match that manifest's
  *     SHA-256 (`PACKAGE_INCOMPLETE`, `ASSET_DIGEST_MISMATCH`). A truncated or
@@ -48,14 +51,19 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
+import { DESKTOP_EXTENSION_REGISTRY } from './lib/release-config.mjs';
 import { sha256 } from './lib/release-support.mjs';
 import { ZIP_LIMITS, readZipEntries } from './lib/zip-archive.mjs';
 import { ASSET_NAME, GITHUB_API, managedTarballName } from './upload-draft-release.mjs';
 
 export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise-bundle';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
-/** What may become a standalone asset. Anything else stays inside the package. */
-export const EXPORTABLE_ENTRIES = Object.freeze([ENTERPRISE_ENTRY, ENGINEERING_ENTRY]);
+/** What may become a standalone asset of the draft Release: the install unit alone. */
+export const EXPORTABLE_ENTRIES = Object.freeze([ENTERPRISE_ENTRY]);
+/** What the employee package carries without its tarball ever becoming an asset: every registered extension. */
+export const IN_PACKAGE_ENTRIES = Object.freeze(DESKTOP_EXTENSION_REGISTRY.map(({ package: packageName }) => packageName));
+/** The declared rows that are standalone assets; the other rows stay inside the package. */
+export const standalonePluginTarballs = (declared) => declared.filter(({ package: packageName }) => EXPORTABLE_ENTRIES.includes(packageName));
 /** `<role>-plugin/<tarball>.tgz`: the layout the employee package builds. */
 export const PLUGIN_DIRECTORY = /^[a-z][a-z0-9-]*-plugin$/u;
 const TARBALL = /^[A-Za-z0-9][A-Za-z0-9._-]*\.tgz$/u;
@@ -278,8 +286,8 @@ export function declaredPluginTarballs(manifest) {
     fail('PACKAGE_INCOMPLETE', `the employee package carries no ${ENTERPRISE_ENTRY} install unit`);
   }
   for (const entry of declared) {
-    if (!EXPORTABLE_ENTRIES.includes(entry.package)) {
-      fail('PACKAGE_UNEXPECTED', `${entry.package} is not a standalone asset of this release; expected ${EXPORTABLE_ENTRIES.join(' and ')}`);
+    if (!EXPORTABLE_ENTRIES.includes(entry.package) && !IN_PACKAGE_ENTRIES.includes(entry.package)) {
+      fail('PACKAGE_UNEXPECTED', `${entry.package} is not a standalone asset of this release, nor a registered desktop extension of the employee package`);
     }
   }
   return declared;
@@ -396,7 +404,7 @@ export function readEmployeeZip(archive) {
   }
 }
 
-/** Publish the plugin tarballs of the draft's employee package into `output`. */
+/** Publish the plugin tarballs of the draft's employee package that are standalone assets into `output`. */
 export async function extractPluginAssets(input) {
   const output = resolve(input.output);
   checkOutput(output);
@@ -421,7 +429,8 @@ export async function extractPluginAssets(input) {
     // digests match its own manifest — and would otherwise ship the wrong version.
     fail('PACKAGE_TAG_MISMATCH', `the employee package belongs to tag ${String(manifest?.tag ?? '(none)')}, not ${input.tag}`);
   }
-  const declared = declaredPluginTarballs(manifest);
+  // Every row is judged above; only a standalone asset is published.
+  const declared = standalonePluginTarballs(declaredPluginTarballs(manifest));
 
   const byPath = new Map(entries.map((entry) => [entry.path, entry]));
   const assets = [];

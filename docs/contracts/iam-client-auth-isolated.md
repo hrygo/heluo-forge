@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-IAM-002 |
 | 文档名称 | IAM 客户端认证契约 |
-| 版本 | V1.1.2 |
+| 版本 | V1.1.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-20 |
+| 最后更新 | 2026-12-15 |
 | 确认人 | 项目负责人 |
 | 确认日期 | 2026-11-02 |
 | 确认事项 | 批准 IAM-002 与 DESIGN-016 进入 source/mock 实施 |
@@ -37,7 +37,7 @@
 
 公共配置出现任何 clientSecretRef（包括空、null 或显式 undefined）均拒绝；正常 public 归一化结果不产生此键。未知 mode/method、部分机密配置、原始 clientSecret/client_secret、自定义 Authorization 或认证 body 覆盖均拒绝。缺少来源、凭据或精确认可时拒绝机密登录和刷新。Discovery、401 和其他响应均不触发认证方式切换。
 
-所有模式要求 PKCE S256、state、nonce 和 code_verifier。私版注入模式、方法及非秘密引用。使用 HTTP 的企业 IAM 沿用制包项 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。机密模式的私版据此自动注入 `allowInsecureClientAuthHttp: true`，适用于 HTTP Discovery 和它选出的 HTTP 端点。密钥预置和轮换走凭据存储的独立运维入口。
+所有模式要求 PKCE S256、state、nonce 和 code_verifier。私版注入模式、方法及非秘密引用。使用 HTTP 的企业 IAM 沿用发布配置文档的 `plugin.iam.allowInsecureHttp=true`。机密模式的私版据此自动注入 `allowInsecureClientAuthHttp: true`，适用于 HTTP Discovery 和它选出的 HTTP 端点。密钥预置和轮换走凭据存储的独立运维入口。
 
 **轮换**：认证上下文（method/ref/revision）变化后需新登录。Host 拒绝采用旧 AT/RT，禁止用新 secret 重放旧 RT。IAM 书面答复称 secret 由管理员轮换，后台更新最迟两分钟经缓存生效，既发 AT 自然过期。实际生效窗口与目标端点行为须联调核验。见[接入确认函 §5](<../collaboration/iam-access-confirmation.md#5-客户端注册与-secret-管理>)。
 

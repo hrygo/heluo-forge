@@ -35,7 +35,7 @@
   - macOS：`~/Library/Application Support/HeluoForge`
   - Windows：`%LOCALAPPDATA%/HeluoForge`（`LOCALAPPDATA` 缺失或非绝对路径时退至用户目录 `AppData/Local/HeluoForge`）
   - Linux：`$XDG_DATA_HOME/HeluoForge`（无效时 `~/.local/share/HeluoForge`，不自动迁移旧默认目录）
-- **CLI 与只读接口**：CLI 与 Host 必须共用同一目录与命名空间；CLI 支持 `HELUO_FORGE_STORE_DIRECTORY`。`openCredentialReader` 提供只读记录/引用读取；`setCredential` 写入一个通用引用，供管理员命令 `credential set` 与员工安装器使用，见[预置任一凭据引用](../forge-core-iam/docs/credential-access.md#预置任一凭据引用)。Host 桥接鉴权规则见[凭据访问说明](../forge-core-iam/docs/credential-access.md)。
+- **CLI 与只读接口**：CLI 与 Host 必须共用同一目录与命名空间；CLI 支持 `HELUO_FORGE_STORE_DIRECTORY`。`openCredentialReader` 提供只读记录/引用读取；`setCredential` 写入一个通用引用，供员工安装器经插件 CLI 的内部入口写入员工包交付的密钥，见[员工包交付的其余密钥](../forge-core-iam/docs/credential-access.md#员工包交付的其余密钥)；没有供管理员预置通用引用的命令。Host 桥接鉴权规则见[凭据访问说明](../forge-core-iam/docs/credential-access.md)。
 - **测试内存后端**：注入内存后端须显式 `allowEphemeral: true`，不获得 IAM 可信声明，也不作为生产后备；无明文文件或系统钥匙串回退。
 
 ### 用户级 CLI 回执

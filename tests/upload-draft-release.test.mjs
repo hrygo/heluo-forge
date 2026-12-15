@@ -15,8 +15,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { releaseBodySha256 } from '../scripts/lib/changelog.mjs';
+import { DESKTOP_EXTENSION_REGISTRY } from '../scripts/lib/release-config.mjs';
 import { RELEASE_MANIFEST_FILE } from '../scripts/lib/release-manifest.mjs';
-import { listAssets, parseArguments, ReleaseUploadError, uploadDraftRelease } from '../scripts/upload-draft-release.mjs';
+import { listAssets, MANAGED_TARBALL, managedTarballName, parseArguments, ReleaseUploadError, uploadDraftRelease } from '../scripts/upload-draft-release.mjs';
 
 // Assembled at runtime and deliberately unlike a real token format: the public
 // source archive is scanned without the test-line exemption.
@@ -516,7 +517,9 @@ test('a stale plugin tarball is pruned after the uploads, and only when asked', 
     draft: true,
     upload_url: uploadUrlOf(7),
     assets: [
+      // Left by an earlier build, when an extension was still attached beside the install unit.
       { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 },
+      { id: 16, name: 'heluo-forge-plugin-skills-manager-1.2.3.tgz', size: 9 },
       { id: 12, name: 'heluo-forge-employee-assets.zip', size: 9 },
       { id: 13, name: 'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg', size: 9 },
       // Someone else's tarball: not named after a package this job installs.
@@ -528,11 +531,9 @@ test('a stale plugin tarball is pruned after the uploads, and only when asked', 
 
   const pruned = fakeGitHub({ releases: [structuredClone(draft)] });
   await run(pruned, dir, { pruneTarballs: true });
-  assert.deepEqual(
-    pruned.of('DELETE', /\/releases\/assets\/11$/u).length,
-    1,
-    'the dropped engineering tarball must be removed',
-  );
+  for (const id of [11, 16]) {
+    assert.deepEqual(pruned.of('DELETE', new RegExp(`/releases/assets/${id}$`, 'u')).length, 1, `asset ${id} is removed`);
+  }
   assert.deepEqual(pruned.state.releases[0].assets.map((asset) => asset.name), [
     'heluo-forge-employee-assets.zip',
     'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg',
@@ -544,7 +545,32 @@ test('a stale plugin tarball is pruned after the uploads, and only when asked', 
   const plain = fakeGitHub({ releases: [structuredClone(draft)] });
   await run(plain, dir);
   assert.equal(plain.of('DELETE', /\/assets\/11$/u).length, 0);
-  assert.equal(plain.state.releases[0].assets.length, 5);
+  assert.equal(plain.state.releases[0].assets.length, 6);
+});
+
+test('the tarballs pruning recognises are the ones the build can name: the install unit and every extension of the registry', () => {
+  // The list is read from the registry, so there is no second one to keep equal; this pins
+  // that a role added to the registry is recognised, and that nothing else is claimed.
+  const packages = ['@heluo/forge-enterprise-bundle', ...DESKTOP_EXTENSION_REGISTRY.map(({ package: name }) => name)];
+  assert.deepEqual(packages.map((name) => managedTarballName(name, '1.2.3')), [
+    'heluo-forge-enterprise-bundle-1.2.3.tgz',
+    'heluo-forge-engineering-bundle-1.2.3.tgz',
+    'heluo-forge-plugin-xiaoyuan-1.2.3.tgz',
+    'heluo-forge-plugin-skills-manager-1.2.3.tgz',
+    'heluo-forge-plugin-experts-1.2.3.tgz',
+  ]);
+  for (const packageName of packages) {
+    assert.equal(MANAGED_TARBALL.test(managedTarballName(packageName, '1.2.3-corp.1')), true, packageName);
+  }
+  // Nothing else: another publisher's tarball, the employee package, an installer, a name that
+  // only starts like one, or one reached through a directory.
+  for (const name of [
+    'dsh-plugin-teamflow-0.3.5.tgz', 'release-tools-1.0.0.tgz', 'heluo-forge-employee-assets.zip',
+    'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg', 'heluo-forge-plugin-other-1.2.3.tgz', 'heluo-forge-enterprise-1.2.3.tgz',
+    'x/heluo-forge-plugin-xiaoyuan-1.2.3.tgz',
+  ]) {
+    assert.equal(MANAGED_TARBALL.test(name), false, name);
+  }
 });
 
 test('a package swapped while the assets upload is detected and rolled back', async (t) => {

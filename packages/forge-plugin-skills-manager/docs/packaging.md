@@ -6,13 +6,13 @@
 |---|---|
 | 文档编号 | CORP-DSH-SKILLS-002 |
 | 文档名称 | 技能管理器独立制包与安装说明 |
-| 版本 | V0.3.1 |
+| 版本 | V0.3.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-09 |
+| 最后更新 | 2026-12-15 |
 | 门禁 | 独立包闭包、profile 装载及同 Host IAM 共存验证 |
 
 本说明描述 `@heluo/forge-plugin-skills-manager` TGZ 的构建、校验与 DSH profile 安装。
@@ -44,13 +44,13 @@ node packages/forge-plugin-skills-manager/scripts/package.mjs --config <private-
 node scripts/verify-enterprise-bundle.mjs <private-tarball.tgz> --manifest <new-output-dir>/bundle-manifest.json --json
 ```
 
-专用配置文件只接受以下 Nacos 字段，按数据读取，不执行 shell。四项必填，`HELUO_NACOS_TIMEOUT_MS` 可选：
+专用配置文件每行是键在发布配置里的路径与取值，只接受以下 Nacos 键，按数据读取，不执行 shell。四项必填，`plugin.nacos.timeoutMs` 可选：
 
 ```dotenv
-HELUO_NACOS_SERVER_URL=http://nacos.corp.example/nacos
-HELUO_NACOS_NAMESPACE_ID=public
-HELUO_NACOS_USERNAME=svc-ci
-HELUO_NACOS_PASSWORD='<只读账号密码>'
+plugin.nacos.serverUrl=http://nacos.corp.example/nacos
+plugin.nacos.namespaceId=public
+plugin.nacos.username=svc-ci
+plugin.nacos.password='<只读账号密码>'
 ```
 
 配置输入必须未跟踪且受 Git 忽略，或保存在源码仓库外。输入文件的 POSIX 权限设置为 0600；Windows ACL 禁用继承，仅允许当前用户、SYSTEM 和 Administrators。完整输入文件不进入 TGZ。制包器生成仅含 `username`、`password` 的 UTF-8 JSON，大小不超过 16 KiB，归档权限为 0600，并将固定文件路径加入私版包的 `files` 清单。npm 解包权限受目标系统和安装方式影响；归档模式不保证 Windows ACL 或所有 POSIX 安装后的权限，交付验收须核验实际文件权限。持有交付包或同账户权限的人仍可读取凭据；这不提供加密或进程隔离。含凭据制品不得提交源码仓库或公开发布，凭据轮换需用新版本重新制包。
@@ -110,6 +110,6 @@ Host 只读取自身包下的固定文件，不接受任意路径引用，也不
 
 ## 5. 员工包构建中的校验
 
-统一构建的企业资产包步骤对含 `heluo-skills-manager` 挂载行的制品保留同一组配置校验：`HELUO_NACOS_SERVER_URL`、`HELUO_NACOS_NAMESPACE_ID`、`HELUO_NACOS_USERNAME`、`HELUO_NACOS_PASSWORD` 为必填输入，运行文件须与构建环境一致，校验在生成资产包之前完成。当前独立 TGZ 使用本文 §2–§4，不经过员工包构建或企业安装器。
+统一构建的企业资产包步骤对含 `heluo-skills-manager` 挂载行的制品保留同一组配置校验：`plugin.nacos.serverUrl`、`plugin.nacos.namespaceId`、`plugin.nacos.username`、`plugin.nacos.password` 为必填输入，运行文件须与构建环境一致，校验在生成资产包之前完成。当前独立 TGZ 使用本文 §2–§4，不经过员工包构建或企业安装器。
 
 含该挂载行的员工包构建会把账号密码写入补丁；本文配置诊断无凭据的保证限定于 §2 的独立预置包及无旧明文覆盖的 profile，不追溯改变既有制品。

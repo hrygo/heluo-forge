@@ -1,6 +1,6 @@
 ---
 name: implement-forge-integration
-description: 实现 Heluo Forge 的 DSH 插件或桌面宿主集成。用于变更扩展包、企业底座装配、员工身份门禁或随包运行时；不用于缺陷回归取证、制包与发版。
+description: 实现 Heluo Forge 的 DSH 插件或桌面宿主集成。用于变更既有扩展包、企业底座装配、员工身份门禁或随包运行时；从零接入一个插件用 add-forge-plugin；不用于缺陷回归取证、制包与发版。
 ---
 
 # Heluo Forge 插件与宿主实施

@@ -7,8 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildBundle, writeBundleArtifacts } from '../../../scripts/build-enterprise-bundle.mjs';
 import { readBundleEntries } from '../../../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../../../scripts/lib/bundle-write.mjs';
-import { NACOS_ENV_MAP, parseNacosConfig, assertNacosReleaseConfig, checkNacosRelease } from '../../../scripts/lib/nacos-release.mjs';
-import { injectPatchConfig, parseEnvConfig, skillsPatchEntry } from '../../../scripts/lib/private-bundle.mjs';
+import { NACOS_KEYS, parseNacosConfig, assertNacosReleaseConfig, checkNacosRelease } from '../../../scripts/lib/nacos-release.mjs';
+import { injectPatchConfig, parseEnvConfig, recordOf, skillsPatchEntry } from '../../../scripts/lib/private-bundle.mjs';
 import { assertOutsideDirectory, scanReleaseFiles, sha256, stableJson } from '../../../scripts/lib/release-support.mjs';
 import { verifyBundle } from '../../../scripts/verify-enterprise-bundle.mjs';
 
@@ -16,14 +16,14 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const ENTRY = '@heluo/forge-plugin-skills-manager';
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
 
-/** Values are parsed as data; IAM and unrelated deployment keys are rejected. */
+/** Values are parsed as data, each under its path; IAM and unrelated deployment keys are rejected. */
 export function parsePackageConfig(text) {
   const entries = parseEnvConfig(text);
   for (const { key } of entries) {
-    if (!Object.hasOwn(NACOS_ENV_MAP, key)) fail('CONFIG_UNKNOWN_KEY', `standalone package does not accept ${key}`);
+    if (!Object.hasOwn(NACOS_KEYS, key)) fail('CONFIG_UNKNOWN_KEY', `standalone package does not accept ${key}`);
   }
   const problems = [];
-  const nacos = parseNacosConfig(new Map(entries.map(({ key, value }) => [key, value])), problems);
+  const nacos = parseNacosConfig(recordOf(entries), problems);
   assertNacosReleaseConfig({ nacos }, fail);
   if (problems.length) fail('CONFIG_INVALID', problems.join('; '));
   return { nacos };

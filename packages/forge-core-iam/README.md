@@ -14,7 +14,7 @@
 | 使用模拟 IAM 完成本地验证 | [本地模拟验收指南](docs/local-mock-testing.md) |
 | 查询服务、路由、状态机与配置 | [IAM 开发指南](docs/developer-guide.md) |
 | 预置和轮换企业 IAM 客户端密钥 | [管理员预置与轮换](docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥) |
-| 预置一个不随包内嵌的密钥引用 | [预置任一凭据引用](docs/credential-access.md#预置任一凭据引用) |
+| 了解员工包交付的其余密钥怎样写入凭据库 | [员工包交付的其余密钥](docs/credential-access.md#员工包交付的其余密钥) |
 | 从常驻入口查找接入示例 | [issue #260](https://github.com/hrygo/heluo-forge/issues/260) |
 
 ## 当前实现
@@ -62,7 +62,7 @@
 
 ### CLI 入口（`bin/heluo-forge.mjs`）
 
-包清单在 `bin.heluo-forge` 导出 `bin/heluo-forge.mjs`，提供只读身份查询（`auth whoami`）、令牌读取/回环桥请求（`auth token`）、管理员客户端密钥预置（`client-secret set|replace`）与通用引用预置（`credential set`）。终端默认经 `services/forge-cli-launcher` 解析选定安装后调用，用法见[凭据接入指南](docs/credential-access.md)。
+包清单在 `bin.heluo-forge` 导出 `bin/heluo-forge.mjs`，提供只读身份查询（`auth whoami`）、令牌读取/回环桥请求（`auth token`）与管理员客户端密钥预置（`client-secret set|replace`）。员工包交付的其余密钥由安装器经这个 CLI 的内部入口写入，没有供人预置通用引用的命令。终端默认经 `services/forge-cli-launcher` 解析选定安装后调用，用法见[凭据接入指南](docs/credential-access.md)。
 
 各轴的修改落在所属模块；`service.mjs` 负责装配，不持有其他模块的业务状态。
 
@@ -109,7 +109,7 @@
 - token 交换与刷新只由 Host 发起。账户页和引导使用授权 URL 与非敏感 `IamView`；已通过 Connection 鉴权的同源页面可按需调用令牌接口，见[凭据接入指南](docs/credential-access.md)。
 - 回调路径默认 `/iam/callback`，由 `redirectPath` 注册；不得为站点根或以 `/` 结尾（DSH 路由是不带尾斜杠的绝对路径）。显式 `redirectUri` 必须为 HTTP(S) 地址，其 path 与 `redirectPath` 一致且不含 query/fragment；运行时还须与实时回调 Origin 同源，否则以 `IAM_CONFIG_INVALID` 拒绝。生产值须符合 IAM 的登记规则。
 - 生产形态配置 `callbackPort: 0`：插件自建回环监听，端口由系统分配，回调地址在登录发起时才确定，监听也只在这次尝试期间存在（RFC 8252 §8.3）。需要固定端口时填 1024–65535；绑定失败直接拒登录并报 `IAM_CALLBACK_PORT_UNAVAILABLE`。省略 `callbackPort` 时仅使用宿主实时 Origin，供开发与兼容；配置后仅使用已绑定回环监听的实时 Origin，两者不互相回落。Origin 缺失、获取异常或不是有效 HTTP(S) 地址时，以 `IAM_CALLBACK_UNAVAILABLE` 拒绝登录，不生成授权链接。`callbackAddress` 默认 `auto`，始终先试 `127.0.0.1`，只在该地址族不可用时退到 `::1`；IPv6 需另行登记前缀 `http://[::1]`。
-- 内网 HTTP IAM 通过私版制包项 `HELUO_IAM_ALLOW_INSECURE_HTTP=true` 启用。机密模式下，该项自动带入 Host 的 `allowInsecureClientAuthHttp: true`，同时许可 HTTP Discovery 和 HTTP 客户端认证 POST。公共客户端和网关支持 HTTP(S)，旧 Host 配置项 `allowInsecureHttp` 按未知键忽略。HTTP 会以明文传输凭据和请求内容。
+- 内网 HTTP IAM 通过发布配置文档的 `plugin.iam.allowInsecureHttp=true` 启用。机密模式下，该项自动带入 Host 的 `allowInsecureClientAuthHttp: true`，同时许可 HTTP Discovery 和 HTTP 客户端认证 POST。公共客户端和网关支持 HTTP(S)，旧 Host 配置项 `allowInsecureHttp` 按未知键忽略。HTTP 会以明文传输凭据和请求内容。
 - 显式端点齐全时不强制拉取 `discoveryUrl`；issuer/authorize/token/JWKS 缺项时使用 discovery 补齐。
 
 ### 凭据与网关

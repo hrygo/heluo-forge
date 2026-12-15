@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.17.2 |
+| 版本 | V3.18.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-11 |
+| 最后更新 | 2026-12-15 |
 | 门禁 | G0 认领；G1 接入与生命周期契约；G2 双端联调准入；改配置来源、合并次序或 `configFrom` 时对照 §5.1 |
 | 模块状态 | 可用（设计阶段；实现与验证见设计索引 §2.2） |
 
@@ -505,7 +505,7 @@ export interface IamView {
 - **会话范围**。`heluo-forge auth whoami|token [--json]` 只读取桌面会话，没有会话选项：本机 Web 版已退役，带 `--session` 的调用与其他非法选项一样在打开凭据库前返回 64，继承的 `HELUO_IAM_DESKTOP` 不参与选择。账号状态、令牌与错误只来自桌面 Host；登记、绑定或调用环境不可用时直接报告，没有可切换的另一端。`whoami` 始终读取本地记录，取票可按配置使用桌面 Host 桥接。
 - **用户级安装**。命令调用桌面应用登记的 Node 和 IAM 脚本。Host 按物理 profile 核对登记，激活时先使旧代号失效。同一 profile 的企业底座和 IAM 就绪且生效策略通过核验后发布回执。Host 正常退出后，有效回执仍可供离线读取。启动器核对安装、配置、策略和数据及密钥目录的物理标识，向子进程传递规范凭据路径。登记不可用或绑定与调用环境冲突时退出 4，stdout 为空。读取完成后再次校验，采用结果前在登记锁内复核安装、绑定代号和物理目录；执行环境禁止写登记目录时改为不持锁的同等复核。[分发方案](../../plans/2026-12-04-iam-cli-distribution.md)
 - **管理写入**。用户级 `client-secret set/replace` 在读取 stdin 前确认当前凭据包提供受管写入接口。读取后持桌面安装的维护锁及 Host 绑定锁，并在写事务内复核安装回执、IAM 入口、当前绑定与物理目录。入口不兼容、接口缺失、提交证据变化或维护锁忙时退出 4，原记录保留。受管入口识别后的语法错误退出 64。
-- **通用引用预置**。`credential set --ref <引用> [--if-unchanged]` 把标准输入的一个密钥写入内置凭据组合的一个引用：管理员用它预置包内不内嵌的密钥，员工安装器用它写入密钥清单里不属于 IAM 客户端密钥的各条。它不使用员工身份，不走受管写入接口，也写不到客户端密钥的记录域；取值为空或标准输入是终端时拒绝，引用名不合规退出 64。`--if-unchanged` 在取值未变时不重写。命令细节见[凭据接入指南 §9](../../../packages/forge-core-iam/docs/credential-access.md#预置任一凭据引用)。
+- **交付密钥的写入**。员工安装器写入密钥清单里不属于 IAM 客户端密钥的各条时，经已安装插件 CLI 的内部入口 `--deliver-secret --ref <引用> [--if-unchanged]`，把标准输入的一个密钥写入内置凭据组合的一个引用。这个入口只供安装器使用：不在用法里列出，没有供管理员预置通用引用的命令，这类密钥只随员工包交付。它不使用员工身份，不走受管写入接口，也写不到客户端密钥的记录域；取值为空或标准输入是终端时拒绝，引用名不合规退出 64。`--if-unchanged` 在取值未变时不重写。原先供管理员使用的 `credential set` 按未知命令拒绝。命令细节见[凭据接入指南 §9](../../../packages/forge-core-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。
 - **绑定代号更新失败**。无旧代号或能证明旧绑定已不可用时，Host 凭据服务继续挂载，存档守卫继续保护实际数据与密钥目录。旧绑定仍可被采纳时，须持绑定锁撤销由安装器写入的 profile 登记。无法证明旧绑定已停用时，凭据插件以 `KEYCHAIN_CLI_BINDING_REVOKE_FAILED` 中断挂载。受影响的 CLI 退出 4，恢复时修复所选端的登记并重启 Host。修复撤销或不完整的登记时分配新的安装代号，旧回执不再可用。[模块验证](../verification/forge-iam.md) · [凭据插件实现](../../../packages/forge-core-credentials-keychain/src/cli-binding.mjs)
 - **Host 桥接通道**：设置 `HELUO_FORGE_IAM_URL` 后，读取凭据库中的 `HELUO_IAM_BRIDGE_TOKEN` 能力值向 Host 请求令牌，共享 Host 刷新结果。Host 核验 issuer 信任上下文；CLI 回读会话并核对当前令牌与 Host 响应。缺少 `sessionInstanceId` 的会话不被采用；退出 pending、结果未确认或回读不匹配时拒绝返回令牌，Host 不可达不自动改走离线直读；
 - **能力值初始化**：Host 使用受信联合存储在同一条件提交中初始化能力引用和加密内部记录 `heluo-iam/bridge-capability`；并发冲突只允许读取已完成的结果。两者不一致、提交结果未知或凭据绑定失效时拒绝，未知提交不自动重发；
@@ -1215,7 +1215,7 @@ flowchart TD
 | 16 | PKCE 参数细节：2026-11-23 答复为 S256 可正常发码、`plain` 与 `S256` 均可用且不强制、省略参数按 `plain`、未登记参数静默忽略；厂商回函所称“不支持 PKCE”与实测不符 | IAM 团队 + 平台组 | 2026-11-23 答复：S256 可正常发码，省略 `code_challenge_method` 按 `plain`。参数显式携带、不降级；仍待我方一次真实往返留证 |
 | 17 | 网关身份头名与 consumer 类型的配置化，以及切换为 `Authorization: Bearer` 的适配边界 | 平台组 | 已实现：`iamTokenHeader`/`consumerTypeHeader`/`consumerType` 三键配置化，默认值保持现值；改为 `Authorization: Bearer` 的适配随 AIGS 立项 |
 | 18 | 官方旁路环境变量（如 `DEEPSEEK_API_KEY`）的运行期检测与处置口径 | 平台组 | 已实现检测与告警（`detectEnvBypass`、`formatEnvBypassWarning`）；阻断未实现，须用户裁决，不能以关闭检测换取可用性 |
-| 19 | UserInfo 工号姓名字段映射的配置化落点 | 平台组 | 已实现：插件配置 `profileFields` 与私版 `HELUO_IAM_PROFILE_FIELDS` 均落为同一映射，仅接受 `workNo`/`name`；未配置时不读取 UserInfo。字段名仍等第 14 项答复 |
+| 19 | UserInfo 工号姓名字段映射的配置化落点 | 平台组 | 已实现：插件配置 `profileFields` 与发布配置文档的 `plugin.iam.profileFields` 均落为同一映射，仅接受 `workNo`/`name`；未配置时不读取 UserInfo。字段名仍等第 14 项答复 |
 | 20 | 运行期独占断言的覆盖面扩展：从单一 `deepseekAccount` 服务到装配可见的官方行结论 | 平台组 | 已实现：`exclusiveServices` 列表化（默认 `['deepseekAccount']`），企业可把官方行对应服务登记进去；未登记的行仍由装配期断言覆盖 |
 
 ### 12.2 已审定不采用的设计选项

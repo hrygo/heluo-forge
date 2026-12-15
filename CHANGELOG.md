@@ -8,13 +8,15 @@
 
 ## [Unreleased]
 
-本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，并在 IAM 网关迁移后继续使用原有个人凭证；同时降低并发登录与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。
+本版让企业用户可以在更完整的四端下载入口完成安装，直接在受控对话中订阅 Git 技能仓库，并在 IAM 网关迁移后继续使用原有个人凭证；同时降低并发登录与 CI 波动对日常使用的影响。产品改为仅以带壳桌面应用发布：本机 Web 版与员工包启动器自装方式退役，Windows 只支持 x64。发布配置改为环境里一份 JSON 文档，通用的取值与各插件自己的分开放，密钥集中写在各自的 `secrets` 分组里，每个配置项只有一个名字，就是它在文档里的路径，文档的形状有一份带说明的 JSON Schema 可查，制包方新增配置项不再需要修改工作流；随员工包交付的扩展在文档里用一个列表指定，每个扩展只构建一次。
 
 ### Added
 
 - 内网下载页增加 macOS arm64 DMG 与 Linux x64、arm64 DEB，四端安装包随站点 ZIP 交付。下载和校验清单链接统一使用 `/heluo-forge/` 前缀（#921）。
 - `forge-plugin-skills-manager` 支持 Git 仓库技能订阅与受控对话内操作能力（#888）。
 - 建立项目 `CHANGELOG.md` 规范与 Release Notes 自动联动机制（支持 `check:changelog`、`changelog:draft`、`changelog:release`、`changelog:extract`）。
+- `node scripts/env-contract.mjs` 新增 `template`（输出发布配置文档的骨架）、`validate`（保存前用构建的规则核对文档）与 `stage`（工作流的暂存步骤）三个子命令。
+- `node scripts/env-contract.mjs` 新增 `schema` 子命令，输出发布配置文档形状的 JSON Schema 并入库为 `docs/contracts/release-config.schema.json`：每个可携带的键在它的路径上并带说明，必填的键在 `required` 里。管理员在文档里写 `$schema` 指向它的一份副本，编辑器即补全键名并标出写错的键；取值仍由 `validate` 核对（#966）。
 
 ### Changed
 
@@ -22,19 +24,29 @@
 - `forge-plugin-experts` 完成 V1.1.0 Phase 1 架构收敛：退役 Track B `@` 语法，引入 `LOCKED_REVOKED` 锁定态与策略绑定校验（#880）。
 - `forge-plugin-devops-workbench` 重构 RMP SSO singleflight 取消解耦与缓存代次管理，避免并发请求互相取消导致登录态失效（#872）。
 - `forge-core-iam` 个人访问凭证不再按网关地址绑定（ADR-37）：企业迁移 AI 网关地址后，已保存的凭证继续用于新地址，员工升级无需重新申请或录入，已启用模型与首选模型保留；需要重录时界面说明原因并提供网关控制台入口（#910）。
+- 发布配置的取值入口改为 `release-bundle` 环境的一个 Secret `HELUO_RELEASE_CONFIG`，取值是一份分 `common` 与 `plugin` 两部分的 JSON 文档（ADR-39）：不属于任何插件的取值在 `common`，每个插件在 `plugin` 里有一段，取值按路径写在段里，如 `plugin.iam.clientId`、`plugin.xiaoyuan.dev.apiBaseUrl`、`common.build.desktopExtensions`。插件的段就是插件的配置：出包时去掉各分组里的 `secrets`，原样写进员工包的统一配置文件，文档与插件配置之间不另设名字映射。密钥只写在所属分组的 `secrets` 里：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。引用名由路径推出，如 `xiaoyuan_office_pulsar_token`，密钥清单里的条目不变。取值随网络变化的键按网络名 `dev`、`office` 分组，两个网络的取值都随包交付，由插件按安装器判定的网络选用。工作流只映射这一个 Secret，由暂存步骤校验后交给统一构建，新增发布配置键只改声明；报错与步骤摘要按文档里的路径点名。桌面扩展是否随包、适用哪个网络并入同一份文档，由企业的配置决定；首次出包前须先保存该 Secret，文档里用 `common.build.desktopExtensions` 指定随包的扩展（#783，#966）。
+- 发布配置键只以它在文档里的路径为名，如 `plugin.iam.clientId`、`plugin.nacos.serverUrl`：声明、发布配置文档、本地演练的配置文件、报错与清单都认这一个名字，不再有 `HELUO_<模块>_<键>` 形式的键名，也不从环境逐键读取。本地演练的配置文件改为每行 `路径=取值`，`--config-from-env` 读 `HELUO_RELEASE_CONFIG` 变量里的整份文档；技能管理器独立制包的专用配置文件同样改用 `plugin.nacos.*` 路径，照旧写法 `HELUO_NACOS_*` 报 `CONFIG_INVALID`。运行时源码读取 `HELUO_RELEASE_CONFIG` 由 `check:repo` 报出（#783，#966）。
+- 暂存文件读完即删：统一构建带 `--remove-config-json`，读完暂存文件就删除它，文档被拒时同样已删；员工包作业末尾无论成败都清理暂存文件。构建步骤及其子进程的环境里没有任何配置取值（#783）。
+- 更新公钥 `common.desktop.publicKey` 在发布配置文档里写成一行：去掉 PEM 的换行，可省去 BEGIN 与 END 两行，出包时还原为标准 PEM（#966）。
+- 随员工包交付的插件除企业底座外统一归桌面扩展（ADR-40）：研发套件与小原并入扩展登记表，是否随包只看发布配置文档的 `common.build.desktopExtensions`；每个列出的扩展由员工包作业构建一次并随员工包交付，桌面作业只搬运核对。终端的插件资产只含企业底座。首次用新构建出包前须在文档里写出要随包的扩展，要带研发套件写 `engineering`（#955）。
+- `forge-plugin-xiaoyuan` 办公网环境的配置键由 `oa` 改为 `office`，与开发测试网的 `dev` 及发布配置文档里的网络名一致：企业命名空间与开发 Profile 的行配置都只认 `office`，照旧名 `oa` 写的配置在启动时被拒绝，不会被悄悄忽略。令牌的凭据引用由 `xiaoyuan_oa_pulsar_token` 改为 `xiaoyuan_office_pulsar_token`，密钥清单里的条目相应改名；开发 Profile 的行里把 `oa:` 改成 `office:` 即可，旧引用没有随已发布的版本交付过，不涉及迁移（#966）。
 
 ### Removed
 
 - 移除本机 Web 版本适配，产品仅以带壳桌面应用发布（ADR-38）：员工包 zip 加启动器的自装方式与两段式制作流程退役，三平台终端验收完成前没有回退形态；品牌包不再接管 Web 应用清单（#826）。
 - `heluo-forge` 命令行入口删除 `--session` 选项，只读取桌面会话，带该选项的调用退出码为 64；安装器 `init-enterprise-plugin.mjs` 只接受 `heluo-desktop` profile，删除 `--install-host` 与 `--host-version`，命令行登记只保留桌面会话（#826）。
 - 删除 Windows ARM64 支持：兼容检查工作流与 `windows-arm64` 套件移除，Windows 只在 x64 取证（#826）。
+- 删除工作流里逐键映射的配置块及其生成与同步检查（`node scripts/env-contract.mjs write`、`check-sync`），以及仓库内的桌面扩展开关文件 `services/forge-desktop/desktop-extensions.json`（#783）。
+- 删除仓库变量 `HELUO_WITH_ENGINEERING` 及出包参数 `--with-engineering`、桌面暂存参数 `--with-desktop-extensions`；员工包统一配置文件不再写 `install.desktopExtensions`，扩展与适用网络只在员工包清单的行上（#955）。
+- 删除管理员命令 `heluo-forge credential set`：不是 IAM 客户端密钥的密钥只随员工包交付，由安装器写入；小原随包时两个令牌必须随包给出，不再支持留空后由管理员在各终端预置。`heluo-forge client-secret set|replace` 不变（#956）。
 
 ### Fixed
-
 - 修复 CI 环境下 git 启动竞态条件与 IAM 日志轮转偶发失败问题（#897）。
 - `@heluo/forge-plugin-devops-workbench` 本地文档澄清超 32 KiB 时改为按字节边界截断并在警告中说明，不再直接拒绝（#751）。
 - `@heluo/forge-plugin-devops` 补齐告警框内边距度量常量，生成 CSS 不再出现 `undefinedpx`（#749）。
 - 品牌包与研发套件的详情页不再把 Web 应用清单、主屏安装名和「Web 与企业桌面」写成受支持内容，与产品仅以带壳桌面应用发布一致（#826）。
+- 员工包带小原插件时，统一构建的终端插件资产导出与草稿核对不再以 `PACKAGE_UNEXPECTED` 中止；站点包在受限渠道下照常组装，无认证站点仍拒绝带小原私有配置的包。
+- 本地演练用配置文件且带小原的键时，统一构建以「不是这一步写入的键」拒绝出包；现在只把 IAM 的键交给制包器判定，小原、桌面壳、网络区域与扩展列表的键各走自己的读取函数，带小原键的配置文件与文档出同一个包（#783）。
 
 ## [0.2.7] - 2026-12-10
 

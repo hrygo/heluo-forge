@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { isTopic, populated } from './protocol.mjs';
 
 const CREDENTIAL_REF = /^[A-Za-z_][A-Za-z_0-9]*$/u;
-// `dev` and `oa` are the environments of the enterprise namespace, as the base publishes
-// it (CORP-DSH-ARCH-009 §7.2). The other keys are the row's own settings.
-const ENVIRONMENT_KEYS = Object.freeze(['dev', 'oa']);
+// `dev` and `office` are the environments of the enterprise namespace, as the base publishes
+// it (CORP-DSH-ARCH-009 §7.2), named after the network each serves: the section of the release
+// configuration document is that namespace as it is written. The other keys are the row's own settings.
+const ENVIRONMENT_KEYS = Object.freeze(['dev', 'office']);
 const KEYS = new Set([
   'enabled', 'botName', 'channel', 'description', 'agent',
   'apiBaseUrl', 'brokerUrl', 'responseTopic', 'sdkDirectory', 'stateDirectory',
@@ -21,16 +22,17 @@ const SINGLE_CONNECTION_KEYS = Object.freeze(['apiBaseUrl', 'brokerUrl', 'respon
 const NAMESPACE = /^[A-Za-z0-9_.-]+$/u;
 
 export const ENVIRONMENTS = Object.freeze(['DEV', 'OA']);
-export const ENVIRONMENT_CONFIG_KEYS = Object.freeze({ DEV: 'dev', OA: 'oa' });
+/** The key of each environment in the configuration: the network it serves, as the installer names it. */
+export const ENVIRONMENT_CONFIG_KEYS = Object.freeze({ DEV: 'dev', OA: 'office' });
 /**
  * Where each environment's Pulsar token is read: a credential reference, `<namespace>_<field>`
  * (CORP-DSH-ARCH-009 §7.3). A token is never configuration. The employee package delivers it
- * in its secrets manifest, or an administrator provisions the reference, and the plugin only
- * reads it here.
+ * in its secrets manifest — the only way it reaches a terminal — and its installer writes the
+ * reference; the plugin only reads it here.
  */
 export const ENVIRONMENT_TOKEN_REFS = Object.freeze({
   DEV: 'xiaoyuan_dev_pulsar_token',
-  OA: 'xiaoyuan_oa_pulsar_token',
+  OA: 'xiaoyuan_office_pulsar_token',
 });
 /** The keys of the `xiaoyuan` namespace as the base publishes it: two environments and the bot's name. */
 export const ENTERPRISE_FIELDS = Object.freeze([...ENVIRONMENT_KEYS, 'botName']);
@@ -112,9 +114,10 @@ export function parseEnvironmentConnection(input) {
 
 /**
  * The enterprise namespace, `forgeEnterpriseBase.xiaoyuan`: each environment's connection
- * and the bot's name (CORP-DSH-ARCH-010 §9.2). Which environment is in use is not stated
- * here: the plugin takes it from the network zone the base publishes. Tokens are not among
- * these fields either. A section that states nothing is not configured.
+ * and the bot's name (CORP-DSH-ARCH-010 §9.2), under the keys of the networks `dev` and
+ * `office`. Which environment is in use is not stated here: the plugin takes it from the
+ * network zone the base publishes. Tokens are not among these fields either. A section that
+ * states nothing is not configured.
  */
 export function validateEnterpriseConfig(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {

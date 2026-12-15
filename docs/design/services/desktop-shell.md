@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.7.6 |
+| 版本 | V0.7.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -193,7 +193,7 @@ primaryRuntimeVariable(resources)   // { DSH_PRIMARY_RUNTIME: <resources>/primar
 
 上游工具的 `root` 配置按平台取值（`packages/forge-enterprise-bundle/cordis.patch.yml`）：Windows 不设，首次被调用时在壳交出的位置上原地使用载荷，不复制——按用户安装的目录用户可写，首次调用也就不必把整个载荷再写一遍；macOS 与 Linux 设为 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`，首次被调用时复制过去并复用到 `runtime.json` 变化，因为 `.app` 包与 deb 的安装目录不该被运行中的解释器写入。这一行由企业补丁层交付，壳不参与。载荷的 pnpm 只解包这一份：agent 的工具行与 dsh 的每次包操作运行的都是它，壳不再另带一份。
 
-插件自带的 CLI 不经这个入口：安装器预置密钥（set、replace、空目录诊断三处）直接运行已安装插件的 `@heluo/forge-core-iam/bin/heluo-forge.mjs`。壳为此另给安装器一个脚本执行器（`embeddedScriptExec`）：以同一应用二进制为 Node 运行该脚本，前面什么都不加——dsh 的入口会把这个脚本的路径读成 profile 名。执行器只放行 profile 目录内路径归一的普通文件，profile 之外、目录与链接一律拒绝；安装器只由桌面壳调用；未传入该执行器时，它以当前 Node 运行同一脚本。
+插件自带的 CLI 不经这个入口：安装器写入密钥（IAM 客户端密钥的 set、replace、空目录诊断，以及员工包交付的其余密钥经内部入口 `--deliver-secret`）直接运行已安装插件的 `@heluo/forge-core-iam/bin/heluo-forge.mjs`。壳为此另给安装器一个脚本执行器（`embeddedScriptExec`）：以同一应用二进制为 Node 运行该脚本，前面什么都不加——dsh 的入口会把这个脚本的路径读成 profile 名。执行器只放行 profile 目录内路径归一的普通文件，profile 之外、目录与链接一律拒绝；安装器只由桌面壳调用；未传入该执行器时，它以当前 Node 运行同一脚本。
 
 ```js title="navigation：窗口边界"
 classifyTarget(url, { origin })  // 'load'（本机服务同源）| 'external'（http/https，交系统浏览器）| 'block'
@@ -222,7 +222,7 @@ childEnvironment(guiEnv, loginEnv, { prepend })   // 子进程环境：图形进
 
 工具栏由壳自绘，占 52 DIP，保持 100% 缩放。认证视图采用响应式布局，视口宽度随客户区变化，超过 1440 DIP 时以 1440 DIP 居中。客户区宽度达到 1024 DIP 时按 100% 显示，更窄时等比缩小，倍率下限为 0.8。窗口尺寸变化、主框架导航提交及加载完成后应用倍率。缩小时先应用倍率再更新视图边界，放大时先更新边界再应用倍率，以免两项更新分帧生效时视口掉到桌面断点以下。目标 IAM 的可读宽度、表单与二维码验收按 [PLAN-037](../../plans/2026-12-05-desktop-iam-presentation.md#42-实施与验证出口) 执行。
 
-工具栏按阶段显示「正在准备企业登录」、平台名和校验后的授权站点 `origin`，或「本机回调」。例如「统一身份认证平台 · https://iam.corp.example」。站点信息含协议、主机与可选端口，排除路径、查询串和片段。HTTPS 显示锁图标，HTTP 标注「未加密」。平台名默认「统一身份认证平台」，随包统一配置文件 `enterprise-config.json` 的 `config.desktop.presentation.iamDisplayName` 可覆盖该名称。构建期使用 `HELUO_IAM_DISPLAY_NAME` 设置，该段缺失或值不合规时使用默认名。工作台启动时，平台名、HTTP 策略、可用的更新配置与命令行修复共用一次员工包完整性校验。校验异步执行、摘要按流读取并有界并发，主进程在哈希期间仍可绘制窗口与状态页。同一启动内按包目录与清单摘要单飞复用；重试首启、重置桌面配置与用户主动发起的命令行修复丢弃已有答案后重新校验。校验失败仍以 `ASSETS_INVALID` 拒绝，候选目录不存在仍为 `ASSETS_NOT_FOUND`，安全边界不变。
+工具栏按阶段显示「正在准备企业登录」、平台名和校验后的授权站点 `origin`，或「本机回调」。例如「统一身份认证平台 · https://iam.corp.example」。站点信息含协议、主机与可选端口，排除路径、查询串和片段。HTTPS 显示锁图标，HTTP 标注「未加密」。平台名默认「统一身份认证平台」，随包统一配置文件 `enterprise-config.json` 的 `config.desktop.presentation.iamDisplayName` 可覆盖该名称。构建期由发布配置文档的 `common.desktop.iamDisplayName` 设置，该段缺失或值不合规时使用默认名。工作台启动时，平台名、HTTP 策略、可用的更新配置与命令行修复共用一次员工包完整性校验。校验异步执行、摘要按流读取并有界并发，主进程在哈希期间仍可绘制窗口与状态页。同一启动内按包目录与清单摘要单飞复用；重试首启、重置桌面配置与用户主动发起的命令行修复丢弃已有答案后重新校验。校验失败仍以 `ASSETS_INVALID` 拒绝，候选目录不存在仍为 `ASSETS_NOT_FOUND`，安全边界不变。
 
 主进程在工具栏加载后写入状态，保留其内容安全策略与取消动作校验。认证页面保持 IAM 提供的内容。状态写入成功且尝试仍活跃后加载授权页，窗口关闭或过期后到达的结果丢弃。目标就绪日志仅记录授权站点 `origin`，尝试结束日志记录终态。
 

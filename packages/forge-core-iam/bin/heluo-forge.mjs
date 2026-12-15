@@ -23,13 +23,11 @@ const USAGE = `用法：
   heluo-forge client-secret replace --issuer URL --client-id ID --method METHOD --ref REF
                                      --old-issuer URL --old-client-id ID --old-method METHOD
                                      从标准输入读取密钥，按旧绑定更正同一引用
-  heluo-forge credential set --ref REF [--if-unchanged]
-                                     从标准输入读取一个密钥并写入凭据库的该引用；供管理员为不内嵌密钥的
-                                     安装包预置（--if-unchanged 在取值未变时不重写）
 
   auth 只读取桌面应用的会话。本机 Web 版已退役，--session 不再是有效选项。
-  client-secret 与 credential set 按原始 UTF-8 字节读取密钥，不带换行地读到底。
-  请确保输入与分发的原文一致，包括换行。引用名只接受字母、数字与下划线，且不以数字开头。
+  client-secret 按原始 UTF-8 字节读取密钥，不带换行地读到底。请确保输入与分发的原文一致，
+  包括换行。引用名只接受字母、数字与下划线，且不以数字开头。
+  员工包交付的其余密钥没有供人调用的命令：它们只随员工包交付，由安装脚本写入。
 
 环境变量：
   HELUO_FORGE_IAM_URL                 运行中的 DSH 地址（如 http://127.0.0.1:49196）；设置后
@@ -41,6 +39,13 @@ const USAGE = `用法：
 
 const CLIENT_SECRET_CHANGED_MESSAGE = 'IAM 客户端密钥缺失或已变化，请核对本机预置后回到 DSH 重新登录';
 const MANAGED_SECRET_ARG = '--managed-client-secret';
+/**
+ * The installer's own entry, like `--verify-delivery-client-secret` below it: it writes a secret
+ * the employee package delivers under its reference, and is not listed in the usage. A secret that
+ * is not the IAM client's reaches a terminal only as the package delivers it; there is no command
+ * for an administrator to supply one (CORP-DSH-ARCH-009 §7.3).
+ */
+const DELIVER_SECRET_ARG = '--deliver-secret';
 const MANAGED_USAGE_EXIT = 65; // The launcher reserves 64 for unrecognized child entry points.
 
 function safeUnderlyingCode(error) {
@@ -158,12 +163,13 @@ async function provisionClientSecret(operation, args, managedInvocation) {
 }
 
 /**
- * `credential set`: write one reference of the built-in store. It is the administrator's
- * command for a secret a package lists but does not embed, and the installer's step for a
- * delivered secret that is not the IAM client's. No employee identity is involved; a plugin
- * still reads the reference through `ctx.credentials`.
+ * `--deliver-secret`: write one reference of the built-in store. It is the installer's step for
+ * a secret the package delivers that is not the IAM client's, and the only way such a reference
+ * is written. No employee identity is involved; a plugin still reads the reference through
+ * `ctx.credentials`. The command that used to do this by hand, `credential set`, is gone: it is
+ * refused like any unknown command, and the store is left as it was.
  */
-async function provisionCredential(args, managedInvocation) {
+async function deliverSecret(args, managedInvocation) {
   let ref;
   let preserveIfUnchanged = false;
   try {
@@ -205,7 +211,7 @@ async function provisionCredential(args, managedInvocation) {
     fail('IAM_CREDENTIAL_PROVISION_FAILED', detail ? `无法预置凭据，请核对输入与凭据存储（${detail}）` : '无法预置凭据，请核对输入与凭据存储', false);
     return EXIT.UNAVAILABLE;
   }
-  process.stdout.write(preserveIfUnchanged && changed === false ? `凭据未变化，未重写（引用 ${ref}）。\n` : `已预置凭据（引用 ${ref}）。\n`);
+  process.stdout.write(preserveIfUnchanged && changed === false ? `凭据未变化，未重写（引用 ${ref}）。\n` : `已写入凭据（引用 ${ref}）。\n`);
   return EXIT.OK;
 }
 
@@ -269,7 +275,7 @@ async function main(argv) {
     const code = await provisionClientSecret(args[1], args.slice(2), managedInvocation);
     return managedInvocation && code === EXIT.USAGE ? MANAGED_USAGE_EXIT : code;
   }
-  if (args[0] === 'credential' && args[1] === 'set') return provisionCredential(args.slice(2), managedInvocation);
+  if (args[0] === DELIVER_SECRET_ARG) return deliverSecret(args.slice(1), managedInvocation);
   const [command, action, format] = args;
   // auth 只读取桌面会话：`--session` 连同其他未知选项在这里按用法错误拒绝，
   // 早于打开凭据库。

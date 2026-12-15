@@ -235,7 +235,7 @@ test('an ignored in-repository .env is absent from public release archives', (t)
   commitAll(tree.root, 'fixture release tree with ignore rules');
   git(tree.root, ['tag', `v${VERSION}`]);
   const marker = 'synthetic-private-configuration-marker';
-  writeFileSync(join(tree.root, '.env'), `HELUO_IAM_CLIENT_ID=${marker}\n`, { mode: 0o600 });
+  writeFileSync(join(tree.root, '.env'), `plugin.iam.clientId=${marker}\n`, { mode: 0o600 });
   git(tree.root, ['check-ignore', '-q', '--', '.env']);
   const release = buildPublicRelease({ root: tree.root, output: output(t), tag: `v${VERSION}`, license: 'Apache-2.0' });
   for (const [path, prefix] of [
@@ -406,7 +406,7 @@ test('reads a source archive that exceeds the package archive budget', (t) => {
 
 test('refuses credential-like files in the published source archive', (t) => {
   const tree = taggedTree(t);
-  writeFileSync(join(tree.root, '.env'), 'HELUO_IAM_CLIENT_SECRET=redacted\n');
+  writeFileSync(join(tree.root, '.env'), 'plugin.iam.secrets.clientSecret=redacted\n');
   commitAll(tree.root, 'add a credential file');
   git(tree.root, ['tag', '-f', `v${VERSION}`]);
   expectCode(

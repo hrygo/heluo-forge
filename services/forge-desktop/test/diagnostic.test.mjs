@@ -193,9 +193,9 @@ test('the first-run log says how long the installer\'s finished steps took, on s
 });
 
 test('反向：只有安装器说过的话进日志；结论之外的任何字段都不被重复', () => {
-  const verdict = installerVerdict({ ...DETAILS, env: { HELUO_IAM_CLIENT_SECRET: 'synthetic-secret-value' }, secret: 'synthetic-secret-value', token: 'synthetic-token-value' });
+  const verdict = installerVerdict({ ...DETAILS, env: { HELUO_RELEASE_CONFIG: 'synthetic-secret-value' }, secret: 'synthetic-secret-value', token: 'synthetic-token-value' });
   const text = [firstRunStopped({ at: AT, code: 'FIRST_RUN_FAILED', verdict }), firstRunDone({ at: AT, outcome: { ...verdict, result: { status: 'installed', secret: 'synthetic-secret-value' } } })].join('\n');
-  for (const value of ['synthetic-secret-value', 'synthetic-token-value', 'HELUO_IAM_CLIENT_SECRET', '[object Object]']) {
+  for (const value of ['synthetic-secret-value', 'synthetic-token-value', 'HELUO_RELEASE_CONFIG', '[object Object]']) {
     assert.equal(text.includes(value), false, `${value} must not reach the log`);
   }
 });

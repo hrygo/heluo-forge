@@ -35,24 +35,39 @@ import {
 } from '../services/forge-desktop/src/first-run.mjs';
 import { readDiagnosisTarget } from '../services/forge-desktop/src/diagnostic.mjs';
 import { embeddedExec, embeddedScriptExec } from '../services/forge-desktop/src/process.mjs';
-import { fakeCliLaunchers, fakePublicBuilder, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, documentEnv, fakeCliLaunchers, fakePublicBuilder, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
 
 const TAG = 'v1.2.3';
 const IAM_SECRET_PLUGIN = '@heluo/forge-core-iam';
-/** A secret of an extension other than IAM, as the build receives it. */
-const PULSAR_SECRET = Object.freeze({ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field: 'dev.pulsarToken', value: 'synthetic-pulsar-token-5c8e-2d1f' });
+/** A secret of Xiaoyuan, as the build receives it: by owning plugin, namespace and field. */
+const pulsarSecretOf = (field, value) => Object.freeze({ plugin: '@heluo/forge-plugin-xiaoyuan', namespace: 'xiaoyuan', field, value });
+/** The two tokens of Xiaoyuan: the extension is delivered whole, both tokens or none. */
+const PULSAR_SECRETS = Object.freeze([
+  pulsarSecretOf('dev.pulsarToken', 'synthetic-pulsar-token-5c8e-2d1f'),
+  pulsarSecretOf('office.pulsarToken', 'synthetic-oa-pulsar-token-7b3e-9a51'),
+]);
 
-/** An employee package exactly as the unified build writes it. */
-function builtPackage(t, { withEngineering = false, secrets = [] } = {}) {
+/**
+ * An employee package exactly as the unified build writes it. `extensions` are the roles of
+ * the extension list it carries; with Xiaoyuan among them, its two tokens are handed over as
+ * the build receives a delivered secret.
+ */
+function builtPackage(t, { extensions = [] } = {}) {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-contract-out-');
+  const xiaoyuan = extensions.includes('xiaoyuan');
+  if (xiaoyuan) copyExtensionSources(root);
   return buildEmployeePackage({
     repoRoot: root,
     tag: TAG,
     output: join(out, 'heluo-forge-employee-1.2.3-assets'),
-    env: VALUES,
-    withEngineering,
-    secrets,
+    // The document through the environment, the way the staging step hands it to the build.
+    env: documentEnv({
+      ...VALUES,
+      ...(extensions.length === 0 ? {} : { 'common.build.desktopExtensions': extensions.join(', ') }),
+      ...(xiaoyuan ? XIAOYUAN_LISTED : {}),
+    }),
+    ...(xiaoyuan ? { secrets: [...PULSAR_SECRETS] } : {}),
     buildPublicReleaseImpl: fakePublicBuilder({ commit }),
     buildCliLaunchersImpl: fakeCliLaunchers,
   });
@@ -98,8 +113,9 @@ test('the shell names the package\'s secrets manifest, its directory and its sch
 });
 
 test('the shell accepts the finished employee package and matches its first-run marker', (t) => {
-  for (const withEngineering of [false, true]) {
-    const built = builtPackage(t, { withEngineering });
+  // With and without the engineering suite: a role of the extension list, like any other.
+  for (const extensions of [[], ['engineering']]) {
+    const built = builtPackage(t, { extensions });
     const inspected = inspectEmployeePackage(built.output);
     assert.equal(inspected.ok, true, inspected.problems?.join('\n'));
     assert.equal(inspected.manifestDigest, sha256Of(readFileSync(join(built.output, EMPLOYEE_MANIFEST_FILE))));
@@ -113,7 +129,7 @@ test('the shell accepts the finished employee package and matches its first-run 
     // file, and the shell has verified the manifest against the digest list.
     const [iam] = deliveredSecretFiles(built.output);
     assert.equal(iam.plugin, IAM_SECRET_PLUGIN);
-    assert.equal(iam.ref, VALUES.HELUO_IAM_CLIENT_SECRET_REF);
+    assert.equal(iam.ref, VALUES['plugin.iam.clientSecretRef']);
     assert.equal(iam.path, join(built.output, SHELL_SECRETS_DIRECTORY, 'iam-client-secret.txt'));
     assert.deepEqual(inspected.secretFiles, [`${SHELL_SECRETS_DIRECTORY}/iam-client-secret.txt`]);
     assert.equal(typeof inspected.secretDeliveryDigest, 'string');
@@ -444,14 +460,18 @@ test('the provisioning command the shell hands the plugin CLI is that CLI itself
 });
 
 test('a secret of another extension reaches the plugin CLI by its reference, after the IAM client secret, through the same executor', async (t) => {
-  const built = builtPackage(t, { secrets: [PULSAR_SECRET] });
+  const built = builtPackage(t, { extensions: ['xiaoyuan'] });
   const inspected = inspectEmployeePackage(built.output);
   assert.equal(inspected.ok, true, inspected.problems?.join('\n'));
-  assert.deepEqual(inspected.secretFiles, [`${SHELL_SECRETS_DIRECTORY}/iam-client-secret.txt`, `${SHELL_SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`]);
-  assert.deepEqual(inspected.manifest.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken']);
+  assert.deepEqual(inspected.secretFiles, [
+    `${SHELL_SECRETS_DIRECTORY}/iam-client-secret.txt`,
+    `${SHELL_SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`,
+    `${SHELL_SECRETS_DIRECTORY}/xiaoyuan-office-pulsar-token.txt`,
+  ]);
+  assert.deepEqual(inspected.manifest.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);
   const release = readPrivateRelease(inspected.pluginDirectory);
   assert.notEqual(release.secret, null);
-  assert.deepEqual(release.credentials.map(({ ref }) => ref), ['xiaoyuan_dev_pulsar_token']);
+  assert.deepEqual(release.credentials.map(({ ref }) => ref), ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_office_pulsar_token']);
   const files = [...deliveredSecretFiles(built.output).map(({ path }) => path)];
 
   const home = mkdtempSync(join(tmpdir(), 'forge-contract-secrets-'));
@@ -475,31 +495,35 @@ test('a secret of another extension reaches the plugin CLI by its reference, aft
   assert.deepEqual(status.secrets, [
     { ref: release.secret.binding.clientSecretRef, status: 'provisioned' },
     { ref: 'xiaoyuan_dev_pulsar_token', status: 'provisioned' },
+    { ref: 'xiaoyuan_office_pulsar_token', status: 'provisioned' },
   ]);
-  // Two commands through the one executor, in the one order: the IAM client
-  // secret first, then every other secret by its reference.
+  // One command per secret through the one executor, in the one order: the IAM client
+  // secret first, then every other secret through the CLI's installer entry, by its reference.
   const witnesses = readFileSync(witnessed, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(witnesses.map(({ argv }) => [argv[0], ...argv.slice(1, 3), argv[argv.indexOf('--ref') + 1]]), [
     [cli, 'client-secret', 'set', release.secret.binding.clientSecretRef],
-    [cli, 'credential', 'set', 'xiaoyuan_dev_pulsar_token'],
+    [cli, '--deliver-secret', '--ref', 'xiaoyuan_dev_pulsar_token'],
+    [cli, '--deliver-secret', '--ref', 'xiaoyuan_office_pulsar_token'],
   ]);
-  assert.ok(witnesses[1].argv.includes('--if-unchanged'));
-  assert.deepEqual(witnesses.map(({ stdin }) => stdin), [VALUES.HELUO_IAM_CLIENT_SECRET, PULSAR_SECRET.value]);
-  // One credential store for both, the one the caller named.
+  for (const witness of witnesses.slice(1)) assert.ok(witness.argv.includes('--if-unchanged'));
+  assert.deepEqual(witnesses.map(({ stdin }) => stdin), [VALUES['plugin.iam.secrets.clientSecret'], ...PULSAR_SECRETS.map(({ value }) => value)]);
+  // One credential store for all of them, the one the caller named.
   assert.deepEqual([...new Set(witnesses.map(({ store: at }) => at))], [store]);
   assert.equal(files.some(existsSync), false, 'the file of every stored secret is removed');
-  assert.ok(lines.includes(`密钥「xiaoyuan_dev_pulsar_token」：已写入本机凭据库，交付目录内密钥文件已删除`), lines.join('\n'));
+  for (const ref of ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_office_pulsar_token']) {
+    assert.ok(lines.includes(`密钥「${ref}」：已写入本机凭据库，交付目录内密钥文件已删除`), lines.join('\n'));
+  }
 
-  // The shell lets the consumed files go and still identifies the delivery; the installer's reader reports both as consumed.
+  // The shell lets the consumed files go and still identifies the delivery; the installer's reader reports each as consumed.
   const consumed = inspectEmployeePackage(built.output);
   assert.equal(consumed.ok, true, consumed.problems?.join('\n'));
   assert.equal(consumed.secretDeliveryDigest, inspected.secretDeliveryDigest);
-  assert.deepEqual(readSecretsDelivery(built.output).entries.map(({ path }) => path), [null, null]);
+  assert.deepEqual(readSecretsDelivery(built.output).entries.map(({ path }) => path), [null, null, null]);
 });
 
 test('the shell refuses a secrets directory that is not what its manifest says', (t) => {
   const problemOf = (mutate) => {
-    const built = builtPackage(t, { secrets: [PULSAR_SECRET] });
+    const built = builtPackage(t, { extensions: ['xiaoyuan'] });
     mutate(built.output);
     const inspected = inspectEmployeePackage(built.output);
     assert.equal(inspected.ok, false, 'the package was accepted');
@@ -512,12 +536,12 @@ test('the shell refuses a secrets directory that is not what its manifest says',
   // The manifest itself altered.
   assert.match(problemOf((output) => writeFileSync(join(output, SHELL_SECRETS_DIRECTORY, SHELL_DELIVERY_FILE), '{}\n')), /secrets\/secrets-delivery\.json does not match its digest/u);
   // The manifest not covered by the digest list.
-  const uncovered = builtPackage(t, { secrets: [PULSAR_SECRET] });
+  const uncovered = builtPackage(t, { extensions: ['xiaoyuan'] });
   const sums = join(uncovered.output, 'SHA256SUMS');
   writeFileSync(sums, `${readFileSync(sums, 'utf8').trimEnd().split('\n').filter((line) => !line.endsWith(`  ${SHELL_SECRETS_DIRECTORY}/${SHELL_DELIVERY_FILE}`)).join('\n')}\n`);
   assert.match(inspectEmployeePackage(uncovered.output).problems.join('\n'), /secrets\/secrets-delivery\.json is not covered by SHA256SUMS/u);
   // A secret file named by the manifest but missing from the digest list.
-  const unlisted = builtPackage(t, { secrets: [PULSAR_SECRET] });
+  const unlisted = builtPackage(t, { extensions: ['xiaoyuan'] });
   const unlistedSums = join(unlisted.output, 'SHA256SUMS');
   writeFileSync(unlistedSums, `${readFileSync(unlistedSums, 'utf8').trimEnd().split('\n').filter((line) => !line.endsWith(`  ${SHELL_SECRETS_DIRECTORY}/xiaoyuan-dev-pulsar-token.txt`)).join('\n')}\n`);
   assert.match(inspectEmployeePackage(unlisted.output).problems.join('\n'), /secrets\/xiaoyuan-dev-pulsar-token\.txt is not covered by SHA256SUMS/u);

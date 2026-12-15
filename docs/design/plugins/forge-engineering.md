@@ -6,11 +6,11 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-019 |
 | 文档名称 | 企业研发工具套件详细设计 |
-| 版本 | V1.3.1 |
+| 版本 | V1.6.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
-| 负责 | 平台组（代拟） |
+| 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-14 |
@@ -67,7 +67,7 @@
 
 只允许上述三个键，未知字段、重复包名、非法包名或版本都按声明错误失败。声明校验在 `scripts/lib/companion-manifest.mjs` 的 `readCompanionDeclarations(manifest, where)`，是纯函数、不碰文件系统；安装器是单文件自包含脚本，内置同源校验（`scripts/init-enterprise-plugin.mjs` 的 `companionDeclarationsOf`），两处必须同步修改。
 
-**交付目录结构**。`--with-engineering` 构建时，研发套件目录除 `bundle-manifest.json` 与套件 tgz 外携带伴随清单与扁平命名的伴随 tgz：
+**交付目录结构**。发布配置文档 `common.build` 段的扩展列表（`desktopExtensions`）列出 `engineering` 时，员工包作业构建研发套件，套件目录除 `bundle-manifest.json` 与套件 tgz 外携带伴随清单与扁平命名的伴随 tgz。套件只随员工包交付，不作为独立的插件资产发布：
 
 ```
 engineering-plugin/
@@ -79,12 +79,12 @@ engineering-plugin/
 
 伴随 tgz 文件名固定为 `<basename>-<version>.tgz`（作用域包取 `basename`，如 `@a/b@1.0.0` → `b-1.0.0.tgz`）。`companions.json` 是 `formatVersion: 1` 的清单，每个伴随包记录 `name`、`version`、`required` 与 `tarball: { name, sha256, bytes }`，键序固定并以换行结尾；未知 `formatVersion` 在读取侧 fail-closed。
 
-来源二选一，只在 `--with-engineering` 时有效且互斥：
+来源二选一，只在扩展列表列出 `engineering` 时有效且互斥：
 
 - `--companions-from <dir>`：目录里已有 `<basename>-<version>.tgz`；
 - `--companions-npm-registry <url>`：构建机执行 `npm pack <name>@<version> --registry <url> --pack-destination <tmp>`。
 
-两者都不给时，套件声明了 `required: true` 的伴随包即失败 `COMPANION_SOURCE_MISSING`；只声明可选伴随包则跳过并在结果里标记 `companionsSkipped`，输出一行「未提供伴随包来源，产物不含伴随包」。`--companions-npm-registry` 要求该源对构建机匿名只读可达：本安装器不配置 npm 凭据，需要认证时先走凭据注入方案再启用该参数。发布侧的 `HELUO_COMPANION_NPM_REGISTRY` 只在 `HELUO_WITH_ENGINEERING=true` 时传入构建器，避免「给了来源却没开研发套件」触发参数错误。构建器另有兜底：伴随包非空但未开 `--with-engineering` 时直接 `BAD_ARGUMENT`，不产出「有 `companions.json`、没有套件」的资产。打包后按 tgz 内 `package/package.json` 复核 `name`/`version` 与声明一致，否则 `COMPANION_MISMATCH`。仓库与产物目录都不出现 Teamflow 的二进制或源码：伴随包由构建机从内网源取得，只有 tgz 进入交付包。`companions.json` 与伴随 tgz 都进 `SHA256SUMS`，失败清理与 `--allow-dirty`、私有构建号等既有路径一致；构建结果 JSON 的 `companions` 数组为 `[{ name, version, required, sha256, bytes }]`，空数组表示未打包。
+两者都不给时，套件声明了 `required: true` 的伴随包即失败 `COMPANION_SOURCE_MISSING`；只声明可选伴随包则跳过并在结果里标记 `companionsSkipped`，输出一行「未提供伴随包来源，产物不含伴随包」。`--companions-npm-registry` 要求该源对构建机匿名只读可达：本安装器不配置 npm 凭据，需要认证时先走凭据注入方案再启用该参数。发布侧的 `common.build.companionNpmRegistry` 只在列表列出 `engineering` 时有效：文档给了它而列表没有列出研发套件时，构建以 `CONFIG_INVALID` 停止并点名这个路径，避免「给了来源却没带研发套件」。本地演练经命令行给出伴随包来源、而配置里没有列出研发套件时，构建以 `BAD_ARGUMENT` 拒绝，不产出「有 `companions.json`、没有套件」的资产。打包后按 tgz 内 `package/package.json` 复核 `name`/`version` 与声明一致，否则 `COMPANION_MISMATCH`。仓库与产物目录都不出现 Teamflow 的二进制或源码：伴随包由构建机从内网源取得，只有 tgz 进入交付包。`companions.json` 与伴随 tgz 都进 `SHA256SUMS`，失败清理与 `--allow-dirty`、私有构建号等既有路径一致；构建结果 JSON 的 `companions` 数组为 `[{ name, version, required, sha256, bytes }]`，空数组表示未打包。
 
 **同事务安装与回执**。安装器在 dry-run 或任何写入之前完成伴随包读取：`companions.json` 与 `bundle-manifest.json` 同级，逐个复核 tgz 的字节数、sha256、归档内 `package/package.json` 的 `name`/`version`，以及与套件声明的版本与 `required` 一致；任何不符都在改 profile 之前失败。
 

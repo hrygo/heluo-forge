@@ -61,8 +61,10 @@ async function rejects(promise, code, pattern) {
 /**
  * The assets of one release as the lanes leave them: the employee package as a
  * real zip of one directory, the installers as bytes of a recognisable size.
+ * `engineering` and `inPackage` add extensions that stay inside the package: a
+ * row of its manifest and the tarball beside it, and no asset of their own.
  */
-function fakeRelease(t, { update = true, channel = 'stable', engineering = true, manifest, packageCopy, digest, extraEnterpriseFiles = {}, extraPackageFiles = {}, configText } = {}) {
+function fakeRelease(t, { update = true, channel = 'stable', engineering = true, manifest, packageCopy, digest, extraEnterpriseFiles = {}, extraPackageFiles = {}, configText, inPackage = [] } = {}) {
   const root = directory(t);
   const name = (kind) => installerName(kind, { version: VERSION });
   const enterprise = `heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`;
@@ -77,6 +79,9 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
   // `packageCopy` puts other bytes inside the package; `digest` has the manifest declare another digest.
   const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${VERSION}-corp.1`, file: `enterprise-plugin/${enterprise}`, sha256: digest ?? sha256(enterpriseBytes) }];
   if (engineering) packages.push({ role: 'engineering', name: '@heluo/forge-engineering-bundle', version: VERSION, file: `engineering-plugin/${engineeringName}`, sha256: sha256(engineeringBytes) });
+  for (const { role, name: packageName, version, fileName, bytes } of inPackage) {
+    packages.push({ role, name: packageName, version, file: `${role}-plugin/${fileName}`, sha256: sha256(bytes) });
+  }
   writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), `${JSON.stringify(manifest ?? { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, clientSecretEmbedded: false, packages }, null, 2)}\n`);
   writeFileSync(join(content, 'enterprise-plugin', enterprise), packageCopy ?? enterpriseBytes);
   for (const [name, body] of Object.entries(extraEnterpriseFiles)) {
@@ -90,6 +95,10 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
   if (engineering) {
     mkdirSync(join(content, 'engineering-plugin'), { recursive: true });
     writeFileSync(join(content, 'engineering-plugin', engineeringName), engineeringBytes);
+  }
+  for (const { role, fileName, bytes } of inPackage) {
+    mkdirSync(join(content, `${role}-plugin`), { recursive: true });
+    writeFileSync(join(content, `${role}-plugin`, fileName), bytes);
   }
   // `update` true: the update section of a package that has a feed, in `channel`;
   // an object: that section as written, for the cases the build would refuse.
@@ -119,7 +128,6 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
     [name('deb-amd64')]: Buffer.alloc(2000, 'A'),
     [name('deb-arm64')]: Buffer.alloc(2500, 'R'),
   };
-  if (engineering) files[engineeringName] = engineeringBytes;
   for (const kind of INSTALLER_ROLES.filter((role) => role !== 'blockmap')) {
     const fileName = name(kind);
     const bytes = files[fileName];
@@ -328,6 +336,25 @@ test('站点无需独立插件包和 Windows ZIP，任一安装包、块映射�
   }
 });
 
+test('带小原的员工包在受限渠道下照常组装站点包，无认证站点仍然拒绝', async (t) => {
+  // 小原随员工包交付时是清单里的一行（CORP-DSH-ARCH-010 §6.3），不是独立资产。它的连接配置是私有的：
+  // 无认证站点不放；受限渠道与内嵌密钥共用同一个开关。
+  const inPackage = [{ role: 'xiaoyuan', name: '@heluo/forge-plugin-xiaoyuan', version: VERSION, fileName: 'heluo-forge-plugin-xiaoyuan-1.2.3.tgz', bytes: Buffer.from('xiaoyuan tarball bytes') }];
+  const restricted = fakeRelease(t, { inPackage });
+  const receipt = await buildSitePackage({
+    tag: TAG, assetsDir: restricted.dir, output: join(restricted.root, 'site'), releaseDate: RELEASE_DATE, allowEmbeddedClientSecret: true,
+  });
+  assert.equal(receipt.tag, TAG);
+
+  const open = fakeRelease(t, { inPackage });
+  await rejects(
+    buildSitePackage({ tag: TAG, assetsDir: open.dir, output: join(open.root, 'site'), releaseDate: RELEASE_DATE }),
+    'PRIVATE_XIAOYUAN_CONFIG_EMBEDDED',
+    /draft-only/u,
+  );
+  assert.equal(existsSync(join(open.root, 'site')), false);
+});
+
 test('离线组装的失败关闭：输出已存在、包不对版、包不可读，都不写出任何东西', async (t) => {
   // An output that already exists is never written into.
   const exists = fakeRelease(t);
@@ -520,10 +547,18 @@ test('离线组装的失败关闭：输出已存在、包不对版、包不可�
   writeFileSync(join(broken.dir, EMPLOYEE_PACKAGE_ZIP), 'not a zip');
   await rejects(buildSitePackage({ tag: TAG, assetsDir: broken.dir, output: join(broken.root, 'site'), releaseDate: RELEASE_DATE }), 'ARCHIVE_INVALID', /zip/u);
 
-  // A plugin tarball nobody declared must not slip in if already present on the release.
+  // A tarball of an extension on the release is refused, whether or not the package carries that
+  // extension: an extension reaches a terminal only inside the package.
+  const carried = fakeRelease(t);
+  writeFileSync(join(carried.dir, carried.engineeringName), 'engineering tarball bytes');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: carried.dir, output: join(carried.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_UNEXPECTED', /engineering/u);
   const undeclared = fakeRelease(t, { engineering: false });
   writeFileSync(join(undeclared.dir, undeclared.engineeringName), 'engineering tarball bytes');
   await rejects(buildSitePackage({ tag: TAG, assetsDir: undeclared.dir, output: join(undeclared.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_UNEXPECTED', /engineering/u);
+  const otherExtension = fakeRelease(t);
+  const skillsManager = 'heluo-forge-plugin-skills-manager-1.2.3.tgz';
+  writeFileSync(join(otherExtension.dir, skillsManager), 'skill manager tarball bytes');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: otherExtension.dir, output: join(otherExtension.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_UNEXPECTED', /skills-manager/u);
 
   // A package that disagrees with itself: the copy inside is not what its manifest's digest describes.
   const tampered = fakeRelease(t, { packageCopy: Buffer.from('another build of the enterprise tarball') });
@@ -904,6 +939,7 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
     writeFileSync(output, '');
     writeFileSync(summary, '');
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', program, manifest], {
+      // A variable set to the value a mask would strike: the runner drops an output that would change when masked.
       env: { GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: maskedValue },
       encoding: 'utf8',
     });

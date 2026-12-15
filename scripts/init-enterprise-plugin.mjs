@@ -112,6 +112,12 @@ export const SECRETS_DELIVERY_FILE = 'secrets-delivery.json';
 export const SECRETS_DELIVERY_SCHEMA = 'heluo-secrets-delivery/1';
 /** 清单里哪一条是 IAM 客户端密钥：按所属扩展包识别。 */
 export const IAM_SECRET_PLUGIN = '@heluo/forge-core-iam';
+/**
+ * 已安装插件 CLI 写入交付密钥的内部入口，与该 CLI 自己声明的 `DELIVER_SECRET_ARG` 是同一个参数
+ * （`packages/forge-core-iam/bin/heluo-forge.mjs`）。安装器随包单独分发，引不到那个模块，
+ * 所以在契约用例里与真实的 CLI 对上。
+ */
+const DELIVER_SECRET_ARG = '--deliver-secret';
 const DELIVERY_SECRET_FILE = /^[a-z0-9][a-z0-9.-]*\.txt$/u;
 const DELIVERY_SECRET_REF = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const DELIVERY_SECRET_PLUGIN = /^@heluo\/forge-[a-z][a-z0-9-]*$/u;
@@ -1621,9 +1627,10 @@ async function provisionIamClientSecret({ scriptExec, exec, profile, release, li
 }
 
 /**
- * 把密钥清单里不属于 IAM 客户端密钥的各条写入本机凭据库：每条以 `credential set --ref`
- * 经标准输入送进已安装插件的 CLI。成功后删除交付目录里的密钥文件；任何一条失败都保留
- * 它及后面的文件并以错误码中止，不留下半完成的状态。
+ * 把密钥清单里不属于 IAM 客户端密钥的各条写入本机凭据库：每条经已安装插件 CLI 的内部入口
+ * （`--deliver-secret --ref`）由标准输入送入。这是此类引用唯一的写入途径——员工包交付的密钥
+ * 没有供管理员手工预置的命令。成功后删除交付目录里的密钥文件；任何一条失败都保留它及后面
+ * 的文件并以错误码中止，不留下半完成的状态。
  *
  * @returns {Promise<Array<{ref: string, status: 'provisioned'|'already-removed'}>>}
  */
@@ -1644,7 +1651,7 @@ async function provisionDeliveredCredentials({ scriptExec, exec, profile, releas
     // 在写入状态不明时保留维护锁。这里每一条都是单条事务、可以重跑的写入，失败时状态
     // 是明确的——没写进去，文件还在——按普通的预置失败处理。
     try {
-      result = await target.runScript([target.cli, 'credential', 'set', '--ref', entry.ref, '--if-unchanged'], {
+      result = await target.runScript([target.cli, DELIVER_SECRET_ARG, '--ref', entry.ref, '--if-unchanged'], {
         timeout: PROVISION_TIMEOUT_MS,
         shell: false,
         input: entry.bytes,
