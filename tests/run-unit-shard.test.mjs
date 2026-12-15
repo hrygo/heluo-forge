@@ -61,3 +61,40 @@ test('CLI --verify-partition succeeds on the live repository', () => {
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /unit-shard partition ok:/u);
 });
+
+test('verifyPartition and partitionTestFiles reject invalid inputs and honor custom weights', () => {
+  assert.throws(() => partitionTestFiles(['a.test.mjs'], 0), /Invalid total shard count/u);
+  assert.throws(() => partitionTestFiles(['a.test.mjs'], 2, { baseWeights: [0] }), /baseWeights length/u);
+
+  const custom = partitionTestFiles(['a.test.mjs', 'b.test.mjs', 'c.test.mjs'], 2, {
+    weights: { 'a.test.mjs': 10, 'b.test.mjs': 4 },
+    baseWeights: [0, 5],
+  });
+  verifyPartition(['a.test.mjs', 'b.test.mjs', 'c.test.mjs'], custom);
+  assert.deepEqual(custom[0].files, ['a.test.mjs']);
+  assert.deepEqual(custom[1].files, ['b.test.mjs', 'c.test.mjs']);
+
+  assert.throws(() => verifyPartition(['a.test.mjs'], [{ files: ['a.test.mjs'] }, { files: ['a.test.mjs'] }]), /Duplicate test file/u);
+  assert.throws(() => verifyPartition(['a.test.mjs', 'b.test.mjs'], [{ files: ['a.test.mjs'] }, { files: [] }]), /Partition size mismatch/u);
+});
+
+test('CLI validates flags and skips empty shards safely', () => {
+  for (const args of [
+    ['--unknown'],
+    ['--test-timeout='],
+    ['--test-timeout=abc'],
+    ['--shards=0', '--verify-partition'],
+    ['--shard=1/2', '--verify-partition'],
+    ['--shards=2'],
+  ]) {
+    const bad = spawnSync(process.execPath, [scriptPath, ...args], { cwd: repoRoot, encoding: 'utf8' });
+    assert.equal(bad.status, 2, args.join(' '));
+  }
+
+  const emptyShard = spawnSync(process.execPath, [scriptPath, '--shard=999/999'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(emptyShard.status, 0, emptyShard.stderr);
+  assert.match(emptyShard.stdout, /has no test files; skipping node --test/u);
+});
