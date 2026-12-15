@@ -12,7 +12,7 @@
  *
  *   node scripts/env-contract.mjs report [--json]        list every section and key with its description: the administrator's checklist
  *   node scripts/env-contract.mjs template [--required]  print the document's skeleton: every key with an empty value
- *   node scripts/env-contract.mjs types                  print the document's shape as a TypeScript declaration, checked in under docs/contracts
+ *   node scripts/env-contract.mjs schema                 print the document's shape as a JSON Schema, checked in under docs/contracts
  *   node scripts/env-contract.mjs validate <file>        judge a document with the build's own rules, before it is saved
  *   node scripts/env-contract.mjs stage --output <file>  read the Secret from the environment, judge it and write it for the build
  */
@@ -34,6 +34,7 @@ import {
   releaseConfigFromJsonText,
   releaseDocumentText,
   releaseEntryOf,
+  releaseSectionPath,
 } from './lib/release-config.mjs';
 
 const BUILD_TITLE = 'scripts（统一构建自身的输入）';
@@ -43,8 +44,10 @@ const PART_TITLES = Object.freeze({
   common: '不属于任何插件的取值：出包自己的输入、桌面壳的设置与网络判定入口',
   plugin: '插件自己的取值，一个插件一段',
 });
-/** Where the type declaration is checked in, and the command that writes it. */
-export const TYPES_PATH = 'docs/contracts/release-config.d.ts';
+/** Where the document's JSON Schema is checked in, and the command that writes it. */
+export const SCHEMA_PATH = 'docs/contracts/release-config.schema.json';
+/** The dialect the schema is written in: the current JSON Schema, which an editor completes and checks a document with. */
+export const SCHEMA_DIALECT = 'https://json-schema.org/draft/2020-12/schema';
 
 /**
  * A value shorter than this is not registered as a mask: a mask of `true` or `stable` would strike
@@ -83,81 +86,93 @@ export function template({ required = false } = {}) {
   return releaseDocumentText(Object.fromEntries(keys.map((path) => [path, requiredKey(path) ? '<required>' : ''])));
 }
 
-/** A property as TypeScript writes it: an identifier as it is, any other name in quotes. */
-const propertyName = (step) => (/^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(step) ? step : JSON.stringify(step));
-/** A one-line documentation comment: a description cannot end it early or break it. */
-const comment = (text) => `/** ${text.replaceAll('*/', '*\\/').replace(/\s*\n\s*/gu, ' ')} */`;
-const SECRETS_TITLE = '这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按引用名写入凭据库，引用名的得出见文件开头';
-
 /**
- * The document's shape as a TypeScript declaration: every key the document may carry at its path,
- * each with its description, a required one without a question mark. It is generated from the
- * declaration and checked in under `docs/contracts/`, for the administrator and the developer to
- * read; nothing is type-checked with it, since the Secret is JSON and `validate` judges a value.
- * Only the two parts are named types: the rest is one tree, so it reads like the JSON it describes.
- * A section is titled by what the declaration says it is, then by what owns it; a namespace that
- * says nothing is titled by its owner alone.
+ * The document's shape as a JSON Schema: every key the document may carry at its path, a string
+ * with its description, and a required one in `required`. Nothing else may be written anywhere:
+ * a typo, a key the document cannot carry and a value that is not a string are each marked. It is
+ * generated from the declaration and checked in under `docs/contracts/`, for the administrator:
+ * with `"$schema"` pointing at a copy of it, the editor completes the key names and checks the
+ * document as it is written. It states the shape and the descriptions, no more. A value is judged
+ * by `validate` with the build's own rules, and so is everything that depends on another key, as
+ * the nine keys Xiaoyuan needs once the extension list names it.
  *
- * @param {{sections?: typeof RELEASE_DOCUMENT_SECTIONS}} [options] the sections to declare; a test hands in others
+ * Only the two parts and the sections are definitions; the groups inside a section are written
+ * where they sit, so a section reads like the JSON it describes. A section says what it is, then
+ * what owns it; a namespace that says nothing is titled by its owner alone.
+ *
+ * @param {{sections?: typeof RELEASE_DOCUMENT_SECTIONS}} [options] the sections to describe; a test hands in others
  */
-export function types({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
-  const lines = [
-    '/**',
-    ' * 发布配置文档的形状（CORP-DSH-ENG-005 §4）。',
-    ' *',
-    ` * 由 \`node scripts/env-contract.mjs types\` 从声明 \`services/forge-desktop/enterprise-config.mjs\` 生成，不手改：`,
-    ` * 改声明，再运行 \`node scripts/env-contract.mjs types > ${TYPES_PATH}\`。`,
-    ' * 这里只有名称与说明，没有取值。取值是 GitHub `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG`，',
-    ' * 一份同形状的 JSON：分 `common` 与 `plugin` 两部分，每个键一个字符串，没有问号的键必填。',
-    ' * 要填写的骨架由 `node scripts/env-contract.mjs template` 给出，保存前用',
-    ' * `node scripts/env-contract.mjs validate <文件>` 核对。',
-    ' *',
-    ' * 密钥只写在所属分组的 `secrets` 里，排在各分组的最后：属于某个网络的放在那个网络里，如',
-    ' * `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。',
-    ' * 密钥不进包内的配置文件，随员工包以加密文件交付，安装时按引用名写入凭据库。引用名由路径得出：',
-    ' * 去掉 `secrets` 是它在密钥清单里的名字，前面加上命名空间并改成小写下划线，就是引用名，',
-    ' * 如 `xiaoyuan_office_pulsar_token`。',
-    ' */',
-    'export interface ReleaseConfig {',
-  ];
-  const emit = (leaves, from, depth) => {
-    const pad = '  '.repeat(depth);
+export function schema({ sections = RELEASE_DOCUMENT_SECTIONS } = {}) {
+  const sectionOf = (name) => sections.find((section) => section.name === name);
+  /** How the secrets of a group reach the credential store: each under the reference that follows from its place, or the one a field of its owner's configuration names. */
+  const deliveredBy = (section, leaves) => leaves.map(({ path }) => {
+    const { ref, refField } = releaseEntryOf(path);
+    return ref === undefined ? `安装时按 ${releaseSectionPath(section.namespace)}.${refField} 给出的引用名写入凭据库` : `安装时按引用 ${ref} 写入凭据库`;
+  }).join('、');
+  /** One object of the document: its leaves as string properties, its groups as objects, `secrets` last in every block. */
+  const objectOf = (section, leaves, from) => {
+    const properties = {};
+    const required = [];
     const written = new Set();
     for (const leaf of leaves) {
       const step = leaf.steps[from];
       if (written.has(step)) continue;
       written.add(step);
       const here = leaves.filter((candidate) => candidate.steps[from] === step);
-      const name = propertyName(step);
       if (leaf.steps.length === from + 1) {
-        const { description, required } = releaseEntryOf(leaf.path);
-        lines.push(`${pad}${comment(`${description}${required ? '（必填）' : ''}`)}`, `${pad}${name}${required ? '' : '?'}: string;`);
+        const { description, required: mandatory } = releaseEntryOf(leaf.path);
+        properties[step] = { type: 'string', description };
+        if (mandatory) required.push(step);
       } else {
-        // Of the groups only `secrets` says what it is: a section does, below, where it opens.
-        if (step === RELEASE_SECRETS) lines.push(`${pad}${comment(SECRETS_TITLE)}`);
-        lines.push(`${pad}${name}?: {`);
-        emit(here, from + 1, depth + 1);
-        lines.push(`${pad}};`);
+        // Of the groups only `secrets` says what it is: a section does, in its own definition.
+        const said = step === RELEASE_SECRETS
+          ? { description: `这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，${deliveredBy(section, here)}` }
+          : {};
+        properties[step] = { type: 'object', ...said, ...objectOf(section, here, from + 1) };
       }
     }
+    return { properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false };
   };
+  // The parts come first among the definitions, then each section in the order it is written.
+  const definitions = Object.fromEntries(RELEASE_DOCUMENT_PARTS.map((part) => [part, null]));
   for (const part of RELEASE_DOCUMENT_PARTS) {
-    lines.push(`  ${comment(PART_TITLES[part])}`, `  ${part}?: {`);
-    for (const { name, leaves, description, owner } of sections.filter((section) => section.under === part)) {
+    const properties = {};
+    for (const section of sections.filter((candidate) => candidate.under === part)) {
       // A section with nothing the document may carry is not in the document, so not in its shape.
-      const carried = leaves.filter(({ ci }) => ci);
+      const carried = section.leaves.filter(({ ci }) => ci);
       if (carried.length === 0) continue;
+      const { name, description, owner } = section;
       const title = description === undefined ? owner ?? '' : `${description}${owner === null ? '' : `（${owner}）`}`;
-      if (title !== '') lines.push(`    ${comment(title)}`);
-      lines.push(`    ${propertyName(name)}?: {`);
-      emit(carried, 0, 3);
-      lines.push('    };');
+      definitions[name] = { type: 'object', ...(title === '' ? {} : { description: title }), ...objectOf(section, carried, 0) };
+      properties[name] = { $ref: `#/$defs/${name}` };
     }
-    lines.push('  };');
+    definitions[part] = { type: 'object', description: PART_TITLES[part], properties, additionalProperties: false };
   }
-  lines.push('}');
-  return `${lines.join('\n')}\n`;
+  return {
+    $schema: SCHEMA_DIALECT,
+    title: 'Heluo Forge 发布配置文档',
+    description: [
+      'GitHub `release-bundle` 环境的 Secret `HELUO_RELEASE_CONFIG` 的取值，这里只有名称与说明，没有取值。',
+      '分 `common` 与 `plugin` 两部分，一个命名空间一段，每个键一个字符串，写在 `required` 里的键必填；可选键不写即未配置，空白字符串与未写相同。',
+      `由 \`node scripts/env-contract.mjs schema\` 从声明 \`services/forge-desktop/enterprise-config.mjs\` 生成，不手改：改声明，再运行 \`node scripts/env-contract.mjs schema > ${SCHEMA_PATH}\`。`,
+      '要填写的骨架由 `node scripts/env-contract.mjs template` 给出。这里只有形状与说明：取值是否被接受由 `node scripts/env-contract.mjs validate <文件>` 按出包自己的规则判定，取决于别的键的规则也只在那里，如 `common.build.desktopExtensions` 列出 `xiaoyuan` 时小原的九个键必须齐全。',
+      '密钥只写在所属分组的 `secrets` 里，排在各分组的最后：属于某个网络的放在那个网络里，如 `plugin.xiaoyuan.office.secrets.pulsarToken`；属于插件整体的放在它那一段里，如 `plugin.iam.secrets.clientSecret`。',
+    ].join('\n\n'),
+    type: 'object',
+    properties: {
+      $schema: {
+        type: 'string',
+        description: '这份文档自己形状的 JSON Schema 的地址，只给编辑器用：有了它，编辑器补全键名并标出写错的键与多出来的键。构建不读它，保存为 Secret 时可以留着。',
+      },
+      ...Object.fromEntries(RELEASE_DOCUMENT_PARTS.map((part) => [part, { $ref: `#/$defs/${part}` }])),
+    },
+    additionalProperties: false,
+    $defs: definitions,
+  };
 }
+
+/** The schema as the command prints it and the repository keeps it. */
+const schemaText = () => `${JSON.stringify(schema(), null, 2)}\n`;
 
 /** The administrator's checklist: every section, every key at its path, and what it means. */
 function report() {
@@ -168,7 +183,8 @@ function report() {
     'A plugin\'s section is its configuration as the plugin itself names it: the package carries it as it is written, without the secrets, which travel in the secrets manifest.',
     'A secret sits in the secrets group of the block it belongs to, a network\'s token in that network, and nowhere else: the package delivers it under the reference that follows from its place, as dev.secrets.pulsarToken under xiaoyuan_dev_pulsar_token.',
     'A value that differs by network is written under its network, dev or office: the package carries both, and the plugin uses the one for the network the installer found.',
-    `The shape of the document with every description is ${TYPES_PATH}, printed by: node scripts/env-contract.mjs types`,
+    `The shape of the document with every description is ${SCHEMA_PATH}, printed by: node scripts/env-contract.mjs schema`,
+    'Write "$schema" at the top of the document, pointing at a copy of that file, and an editor completes the key names and marks what is out of shape.',
     `declared keys: ${DECLARED_RELEASE_KEYS.length}   legacy keys: ${Object.keys(LEGACY_RELEASE_KEYS).length}   keys the document may carry: ${RELEASE_DOCUMENT_KEYS.length}`,
     'Each row is the key at its path in the document, then its sensitivity, kind, whether it is required and where it may come from.',
     'A key has this one name: the document, a KEY=VALUE file of a local drill and every refusal name it by the same path.',
@@ -279,8 +295,8 @@ async function main(argv) {
     process.stdout.write(template({ required: rest.includes('--required') }));
     return;
   }
-  if (command === 'types') {
-    process.stdout.write(types());
+  if (command === 'schema') {
+    process.stdout.write(schemaText());
     return;
   }
   if (command === 'validate') {
@@ -293,7 +309,7 @@ async function main(argv) {
     await stage(at === -1 ? undefined : rest[at + 1]);
     return;
   }
-  console.error('usage: node scripts/env-contract.mjs report [--json] | template [--required] | types | validate <file> | stage --output <file>');
+  console.error('usage: node scripts/env-contract.mjs report [--json] | template [--required] | schema | validate <file> | stage --output <file>');
   process.exitCode = 1;
 }
 

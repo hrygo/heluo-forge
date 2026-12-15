@@ -62,7 +62,7 @@ import {
 import { NACOS_KEYS as DECLARED_NACOS_KEYS } from '../scripts/lib/nacos-release.mjs';
 import { GITEE_VALIDATOR_MODULES, IAM_VALIDATOR_MODULES, RELEASE_SUPPORT_FILES, parseEnvConfig } from '../scripts/lib/private-bundle.mjs';
 import { RELEASE_CONFIG_READ } from '../scripts/lib/repo-rules.mjs';
-import { TYPES_PATH, contract, template, types } from '../scripts/env-contract.mjs';
+import { SCHEMA_DIALECT, SCHEMA_PATH, contract, schema, template } from '../scripts/env-contract.mjs';
 import { ENVIRONMENT_TOKEN_REFS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 import { CONFIG_FIELDS } from '../packages/forge-core-iam/src/config.mjs';
 import { VALUES, XIAOYUAN, XIAOYUAN_LISTED } from './support/employee-package-fixture.mjs';
@@ -559,6 +559,13 @@ test('the document has two parts, common and plugin, a section per namespace und
     },
   };
   const values = releaseConfigFromJsonText(JSON.stringify(source));
+  // `$schema` points an editor at the document's shape. Nothing is read from it, and the record never carries it.
+  assert.deepEqual(releaseConfigFromJsonText(JSON.stringify({ $schema: './release-config.schema.json', ...source })), values);
+  assert.equal(Object.hasOwn(values, '$schema'), false);
+  assert.equal(
+    refusalOf({ ...documentOf(), $schema: 7 }).message,
+    '$schema must be a string: the address of the JSON Schema an editor completes and checks the document with',
+  );
   // The record of keys the readers know, and no key whose value is blank: the readers never see one.
   assert.deepEqual(values, {
     'plugin.iam.authMode': 'confidential', 'plugin.iam.clientSecretRef': 'desktop-ref-4d7a', 'plugin.iam.secrets.clientSecret': 'synthetic-client-secret-9e2f-7b4c',
@@ -871,7 +878,8 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.match(report.stdout, /plugin\.xiaoyuan\.dev\.secrets\.pulsarToken\s+secret\s+text\s+optional\s+document/u);
   assert.match(report.stdout, /plugin\.iam\.secrets\.clientSecret\s+secret\s+text\s+optional\s+document/u);
   // Where the shape of the document is written out is said once, with the command that prints it.
-  assert.match(report.stdout, new RegExp(`The shape of the document with every description is ${TYPES_PATH.replaceAll('.', '\\.')}, printed by: node scripts/env-contract\\.mjs types`, 'u'));
+  assert.match(report.stdout, new RegExp(`The shape of the document with every description is ${SCHEMA_PATH.replaceAll('.', '\\.')}, printed by: node scripts/env-contract\\.mjs schema`, 'u'));
+  assert.match(report.stdout, /Write "\$schema" at the top of the document, pointing at a copy of that file/u);
   assert.match(report.stdout, /plugin\.nacos\.password\s+secret\s+-\s+optional\s+not in document: the employee build does not read it/u);
   // The roles the extension list may name, with the package each one is and where its zones are written.
   for (const { role, package: packageName, zoneKey } of DESKTOP_EXTENSION_REGISTRY) {
@@ -994,7 +1002,9 @@ test('the command judges a document with the build\'s own rules and prints no va
   for (const [args, expected] of [
     [['validate'], /BAD_ARGUMENT: validate needs the path of a release configuration document/u],
     [['stage'], /BAD_ARGUMENT: stage needs --output <file>/u],
-    [['write'], /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| types \| validate <file> \| stage --output <file>/u],
+    [['write'], /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| schema \| validate <file> \| stage --output <file>/u],
+    // The command that printed the type declaration is gone with it.
+    [['types'], /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| schema \| validate <file> \| stage --output <file>/u],
     [['check-sync'], /^usage: node scripts\/env-contract\.mjs report/u],
     [['check-template'], /^usage: node scripts\/env-contract\.mjs report/u],
   ]) {
@@ -1030,7 +1040,8 @@ test('staging reads the Secret, masks each value and writes the document for the
   assert.equal((malformed.stdout + malformed.stderr).includes('synthetic-stage'), false);
   assert.equal(malformed.stdout, '');
 
-  const staged = run(JSON.stringify(source), { GITHUB_STEP_SUMMARY: summary });
+  // The administrator's copy may carry `$schema` for the editor; the staged file is the document without it.
+  const staged = run(JSON.stringify({ $schema: './release-config.schema.json', ...source }), { GITHUB_STEP_SUMMARY: summary });
   assert.equal(staged.status, 0, staged.stderr);
   const printed = staged.stdout.split('\n').filter((line) => line !== '');
   // The only lines are the masks and the count: no value is echoed as text.
@@ -1083,10 +1094,12 @@ test('the command runs from a path with a space and non-ASCII characters in it',
   assert.equal(report.status, 0, report.stderr);
   assert.match(report.stdout, /^release configuration contract \(names only, never values\)/u);
   assert.equal(run('template').status, 0);
-  assert.equal(run('types').status, 0);
+  const printed = run('schema');
+  assert.equal(printed.status, 0, printed.stderr);
+  assert.equal(printed.stdout, readFileSync(join(REPO, SCHEMA_PATH), 'utf8'));
   const usage = run('check-template');
   assert.equal(usage.status, 1);
-  assert.match(usage.stderr, /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| types \| validate <file> \| stage --output <file>/u);
+  assert.match(usage.stderr, /^usage: node scripts\/env-contract\.mjs report \[--json\] \| template \[--required\] \| schema \| validate <file> \| stage --output <file>/u);
 });
 
 
@@ -1117,79 +1130,132 @@ test('the contract report lists every section, key and path, and no value', () =
   assert.doesNotMatch(text, /corp\.example|synthetic-|password=|secret=|HEL[A-Z]_[A-Z0-9_]+/u);
 });
 
-/** Every leaf a type declaration states, with its path and the comment above it, read back from the text. */
-function leavesOfTypes(text) {
-  const stack = [];
+/**
+ * A schema as the test reads it: every object of it, closed or not, with its path from the
+ * document's root, and every property that is a leaf, with its path, the property and the path of
+ * the object it sits in. A definition is walked where it is referenced, under that path.
+ */
+function walkSchema(definition) {
+  const objects = [];
   const leaves = [];
-  let comment = null;
-  const unquote = (name) => (name.startsWith('"') ? JSON.parse(name) : name);
-  for (const line of text.split('\n')) {
-    const noted = /^ {2,}\/\*\* (.*) \*\/$/u.exec(line);
-    if (noted) {
-      comment = noted[1];
-      continue;
+  const visit = (node, path) => {
+    if (node.$ref !== undefined) return visit(definition.$defs[node.$ref.slice('#/$defs/'.length)], path);
+    objects.push([path, node]);
+    for (const [name, property] of Object.entries(node.properties ?? {})) {
+      const at = path === '' ? name : `${path}.${name}`;
+      if (property.type === 'object' || property.$ref !== undefined) visit(property, at);
+      else leaves.push([at, property, path]);
     }
-    const group = /^ {2,}([^\s:]+)\?: \{$/u.exec(line);
-    if (group) {
-      stack.push(unquote(group[1]));
-      comment = null;
-      continue;
-    }
-    if (/^ {2,}\};$/u.test(line)) stack.pop();
-    const leaf = /^ {2,}([^\s?]+)(\??): string;$/u.exec(line);
-    if (leaf) leaves.push({ path: [...stack, unquote(leaf[1])].join('.'), optional: leaf[2] === '?', comment });
-  }
-  return leaves;
+  };
+  visit(definition, '');
+  return { objects, leaves };
 }
 
-test('the shape of the document is one TypeScript declaration, generated from the declaration and checked in as generated', () => {
-  const text = types();
+/**
+ * What an editor marks in a document, judged by the keywords the generated schema uses: `type`,
+ * `properties`, `required`, `additionalProperties` and a `$ref` to a definition of the same schema.
+ */
+function markedBy(definition, document) {
+  const problems = [];
+  const visit = (node, value, at) => {
+    if (node.$ref !== undefined) return visit(definition.$defs[node.$ref.slice('#/$defs/'.length)], value, at);
+    if (node.type === 'object') {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return problems.push(`${at}: must be an object`);
+      for (const name of node.required ?? []) if (!Object.hasOwn(value, name)) problems.push(`${at}: ${name} is required`);
+      for (const [name, property] of Object.entries(value)) {
+        const stated = node.properties?.[name];
+        if (stated === undefined) problems.push(`${at}: ${name} is not a key of the document`);
+        else visit(stated, property, `${at}/${name}`);
+      }
+    } else if (node.type === 'string' && typeof value !== 'string') {
+      problems.push(`${at}: must be a string`);
+    }
+  };
+  visit(definition, document, '');
+  return problems;
+}
+
+test('the shape of the document is one JSON Schema, generated from the declaration and checked in as generated', () => {
+  const generated = schema();
+  const text = `${JSON.stringify(generated, null, 2)}\n`;
   const run = (...args) => spawnSync(process.execPath, [COMMAND, ...args], { cwd: REPO, encoding: 'utf8' });
   // The checked-in file is what the command prints: a declaration changed without the command run
-  // again is caught here, and not by an administrator who reads a stale shape.
-  const checkedIn = readFileSync(join(REPO, TYPES_PATH), 'utf8');
-  assert.equal(checkedIn, text, `${TYPES_PATH} is not what \`node scripts/env-contract.mjs types > ${TYPES_PATH}\` prints`);
-  const printed = run('types');
+  // again is caught here, and not by an administrator whose editor completes from a stale shape.
+  const checkedIn = readFileSync(join(REPO, SCHEMA_PATH), 'utf8');
+  assert.equal(checkedIn, text, `${SCHEMA_PATH} is not what \`node scripts/env-contract.mjs schema > ${SCHEMA_PATH}\` prints`);
+  const printed = run('schema');
   assert.equal(printed.status, 0, printed.stderr);
   assert.equal(printed.stdout, text);
-  // It is TypeScript: a parser of the language accepts the file as it lies in the repository.
-  const parse = (source) => spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e',
-    "import { stripTypeScriptTypes } from 'node:module'; stripTypeScriptTypes(process.argv[1]);", '--', source], { encoding: 'utf8' });
-  assert.equal(parse(checkedIn).status, 0);
-  // The parser refuses a declaration that is not well formed, so the line above proves something.
-  assert.notEqual(parse('export interface ReleaseConfig { common?: { feedUrl?: } }').status, 0);
-  // Every key the document may carry is a leaf at its path, and nothing else is: what the
-  // document cannot carry is not in its shape. A required key has no question mark, and the
-  // comment above each is the description the report prints, which is all the guidance there is.
-  const leaves = leavesOfTypes(text);
-  assert.deepEqual(leaves.map(({ path }) => path).sort(), [...RELEASE_DOCUMENT_KEYS].sort());
-  for (const { path, optional, comment } of leaves) {
-    const entry = releaseEntryOf(path);
-    assert.equal(optional, !entry.required, `${path} is required as declared`);
-    assert.equal(comment, `${entry.description}${entry.required ? '（必填）' : ''}`);
+  assert.deepEqual(schema(), generated, 'the same declaration is always the same schema');
+  // The type declaration is gone with the command that printed it: what is checked is a JSON file, and an editor checks it with a schema.
+  assert.equal(existsSync(join(REPO, 'docs/contracts/release-config.d.ts')), false);
+  // The dialect is the current JSON Schema. At the top sit the two parts and the editor's own pointer, and nothing else.
+  assert.equal(generated.$schema, SCHEMA_DIALECT);
+  assert.equal(generated.type, 'object');
+  assert.deepEqual(Object.keys(generated.properties), ['$schema', 'common', 'plugin']);
+  assert.equal(generated.additionalProperties, false);
+  assert.deepEqual(Object.keys(generated.$defs).slice(0, 2), ['common', 'plugin']);
+  const { objects, leaves } = walkSchema(generated);
+  // Every key the document may carry is a string property at its path with the description the
+  // report prints, which is all the guidance there is; nothing else is in the shape, so what the
+  // document cannot carry is not.
+  assert.deepEqual(leaves.map(([path]) => path).sort(), ['$schema', ...RELEASE_DOCUMENT_KEYS].sort());
+  for (const [path, property] of leaves) {
+    assert.equal(property.type, 'string', path);
+    if (path !== '$schema') assert.equal(property.description, releaseEntryOf(path).description, path);
+  }
+  // Every object is closed: a key nobody declared is marked wherever it is written. A key declared
+  // required is in `required` of the object it sits in, and no optional key is.
+  for (const [path, node] of objects) {
+    assert.equal(node.additionalProperties, false, path);
+    const mandatory = leaves
+      .filter(([leafPath, , owner]) => owner === path && leafPath !== '$schema' && releaseEntryOf(leafPath).required)
+      .map(([leafPath]) => leafPath.split('.').at(-1));
+    assert.deepEqual(node.required ?? [], mandatory, path);
   }
   // The tree is the skeleton's: in every block the `secrets` group is written last, and each group
-  // of secrets says what becomes of what is written in it.
-  const order = leaves.map(({ path }) => path);
+  // of secrets says how what is written in it reaches the credential store.
+  const order = leaves.map(([path]) => path);
   assert.deepEqual(order.filter((path) => path.startsWith('plugin.xiaoyuan.dev.')), [
     'plugin.xiaoyuan.dev.apiBaseUrl', 'plugin.xiaoyuan.dev.brokerUrl', 'plugin.xiaoyuan.dev.pulsarNamespace', 'plugin.xiaoyuan.dev.secrets.pulsarToken',
   ]);
   assert.equal(order.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.clientSecret');
-  const lines = text.split('\n');
-  const secretGroups = lines.flatMap((line, index) => (line.endsWith('secrets?: {') ? [lines[index - 1]] : []));
-  assert.equal(secretGroups.length, 3);
-  for (const group of secretGroups) assert.match(group, /^ +\/\*\* 这个分组的密钥：.*凭据库.*\*\/$/u);
-  // A section says what it is where it opens, and the file says what generates it.
+  const secretGroups = objects.filter(([path]) => path.endsWith('.secrets'));
+  assert.deepEqual(secretGroups.map(([path]) => path), ['plugin.iam.secrets', 'plugin.xiaoyuan.dev.secrets', 'plugin.xiaoyuan.office.secrets']);
+  for (const [, group] of secretGroups) assert.match(group.description, /^这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时.*写入凭据库$/u);
+  assert.match(objects.find(([path]) => path === 'plugin.iam.secrets')[1].description, /安装时按 plugin\.iam\.clientSecretRef 给出的引用名写入凭据库/u);
+  assert.match(objects.find(([path]) => path === 'plugin.xiaoyuan.dev.secrets')[1].description, /安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库/u);
+  assert.match(objects.find(([path]) => path === 'plugin.xiaoyuan.office.secrets')[1].description, /安装时按引用 xiaoyuan_office_pulsar_token 写入凭据库/u);
+  // A section says what it is where it is defined, then what owns it; a namespace that says nothing
+  // is titled by its owner alone, and one that owns nothing by no line.
   for (const { name, description, owner, leaves: sectionLeaves } of RELEASE_DOCUMENT_SECTIONS.filter((section) => section.leaves.some(({ ci }) => ci))) {
-    const opening = lines.findIndex((line) => line === `    ${name}?: {`);
-    assert.equal(lines[opening - 1], `    /** ${description}${owner === null ? '' : `（${owner}）`} */`);
+    assert.equal(generated.$defs[name].description, `${description}${owner === null ? '' : `（${owner}）`}`);
     assert.equal(sectionLeaves.some(({ ci }) => ci), true);
   }
-  // A namespace that says nothing is titled by its owner alone, and one that owns nothing by no line.
-  const untitled = types({ sections: RELEASE_DOCUMENT_SECTIONS.map((section) => ({ ...section, description: undefined })) }).split('\n');
+  const untitled = schema({ sections: RELEASE_DOCUMENT_SECTIONS.map((section) => ({ ...section, description: undefined })) });
   const bare = RELEASE_DOCUMENT_SECTIONS.find((section) => section.namespace === 'desktop').owner;
-  assert.equal(untitled[untitled.indexOf('    desktop?: {') - 1], `    /** ${bare} */`);
-  assert.equal(untitled[untitled.indexOf('    networkZones?: {') - 1], '    };');
-  assert.match(text, new RegExp(`^ \\* 由 \`node scripts/env-contract\\.mjs types\` 从声明 \`services/forge-desktop/enterprise-config\\.mjs\` 生成，不手改：$`, 'mu'));
-  assert.ok(text.includes(TYPES_PATH));
+  assert.equal(untitled.$defs.desktop.description, bare);
+  assert.equal(Object.hasOwn(untitled.$defs.networkZones, 'description'), false);
+  // What an editor does with it, judged by the keywords the schema uses. The skeleton is in shape,
+  // the editor's pointer with it; a typo, a key the document cannot carry, a value that is not a
+  // string and a required key left out are each marked, by where they are written.
+  const skeleton = JSON.parse(template());
+  assert.deepEqual(markedBy(generated, { $schema: './release-config.schema.json', ...skeleton }), []);
+  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'plugin.iam.discoveryUr', 'x')), ['/plugin/iam: discoveryUr is not a key of the document']);
+  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'plugin.iam.callbackPort', 17321)), ['/plugin/iam/callbackPort: must be a string']);
+  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'plugin.gitee.host', 'git-9d2b.corp.example')), ['/plugin: gitee is not a key of the document']);
+  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'plugin.xiaoyuan.dev.pulsarToken', 'x')), ['/plugin/xiaoyuan/dev: pulsarToken is not a key of the document']);
+  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'common.build.extensionZones.engineering', 'dev')), ['/common/build/extensionZones: engineering is not a key of the document']);
+  assert.deepEqual(markedBy(generated, { ...skeleton, HELUO_IAM_AUTH_MODE: 'confidential' }), [': HELUO_IAM_AUTH_MODE is not a key of the document']);
+  const withoutMode = { ...skeleton, plugin: { ...skeleton.plugin, iam: { ...skeleton.plugin.iam } } };
+  delete withoutMode.plugin.iam.authMode;
+  assert.deepEqual(markedBy(generated, withoutMode), ['/plugin/iam: authMode is required']);
+  assert.deepEqual(markedBy(generated, []), [': must be an object']);
+  assert.deepEqual(markedBy(generated, { ...skeleton, common: { ...skeleton.common, build: { ...skeleton.common.build, desktopExtensions: ['xiaoyuan'] } } }),
+    ['/common/build/desktopExtensions: must be a string']);
+  // What the schema leaves to `validate`: a value, and a rule that depends on another key. The
+  // skeleton lists nothing, so it leaves Xiaoyuan's keys blank; with the list naming Xiaoyuan the
+  // shape is the same, and only the build's own rules refuse it (the test of `validate` below).
+  assert.deepEqual(markedBy(generated, withLeaf(skeleton, 'common.build.desktopExtensions', 'xiaoyuan')), []);
+  assert.equal(markedBy(generated, withLeaf(skeleton, 'plugin.iam.authMode', 'neither')).length, 0);
 });

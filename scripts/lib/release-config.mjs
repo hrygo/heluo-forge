@@ -569,6 +569,10 @@ const configInvalid = (message, code = 'CONFIG_INVALID') => Object.assign(new Er
  * that is not a string is refused by its path. A malformed document is reported by its position
  * alone: the parser's own message quotes the text around the fault, and that text holds credentials.
  *
+ * `$schema` is the one property beside the two parts: the address of the JSON Schema an editor
+ * completes and checks the document with. Nothing is read from it. It is the administrator's, so the
+ * document they save may carry it; the record, and so the staged file, never does.
+ *
  * @returns {Record<string, string>} the keys that are set, each under its path, in declaration order.
  */
 export function releaseConfigFromJsonText(text) {
@@ -585,6 +589,10 @@ export function releaseConfigFromJsonText(text) {
   const found = new Map();
   const sectionNamed = (name) => RELEASE_DOCUMENT_SECTIONS.find((section) => section.name === name);
   for (const [part, body] of Object.entries(document)) {
+    if (part === '$schema') {
+      if (typeof body !== 'string') throw configInvalid('$schema must be a string: the address of the JSON Schema an editor completes and checks the document with');
+      continue;
+    }
     if (!RELEASE_DOCUMENT_PARTS.includes(part)) {
       const section = sectionNamed(part);
       throw configInvalid(`unknown configuration key in the release configuration: ${part} is not one of the two parts of the document, common and plugin${section === undefined ? '' : `; the section ${part} sits under ${section.under}`} (refusing to guess where it belongs)`, 'CONFIG_UNKNOWN_KEY');

@@ -1,14 +1,14 @@
 /**
  * 企业配置的声明（CORP-DSH-ENG-005 §4，CORP-DSH-ARCH-009）。
  *
- * 这是发布配置的唯一来源：键表、发布配置文档的段与路径、骨架、类型声明与清单报告都从这里派生，别处不再抄一份。
+ * 这是发布配置的唯一来源：键表、发布配置文档的段与路径、骨架、JSON Schema 与清单报告都从这里派生，别处不再抄一份。
  * 这里只写名称、类型、落点与说明，不写取值。取值只有一个入口：GitHub `release-bundle` 环境的
  * Secret `HELUO_RELEASE_CONFIG`，它是一份 JSON 文档，分 `common` 与 `plugin` 两部分：通用的取值在
  * `common`，不属于任何插件；插件自己的取值在 `plugin`，一个插件一段。两部分里都是一个命名空间一段，
  * 段里每个键在它的路径上，每个叶子是一个字符串。文档的形状与每个键的说明见
- * `docs/contracts/release-config.d.ts`，由 `node scripts/env-contract.mjs types` 从这里生成，给管理员和
- * 开发者看；管理员照同一命令 `report` 的清单，在 `template` 生成的骨架上填写。每个键的说明就是下面的
- * `description`，其中提到别的键时写它在文档里的路径。
+ * `docs/contracts/release-config.schema.json`，由 `node scripts/env-contract.mjs schema` 从这里生成的 JSON Schema：
+ * 管理员在文档里写 `$schema` 指向它，编辑器即补全键名并标出不合形状的写法；管理员照同一命令 `report` 的清单，
+ * 在 `template` 生成的骨架上填写。每个键的说明就是下面的 `description`，其中提到别的键时写它在文档里的路径。
  *
  * 按命名空间组织，每个命名空间写明 `owner`（所属包；没有归属时为 `null`）和它的键。键没有别的名字：
  * `keys` 的属性名就是它在文档的段里的路径，支持点号，如 `dev.apiBaseUrl`、`secrets.clientSecret`；前面
@@ -17,7 +17,7 @@
  *
  * - `under`：这个命名空间的段在文档的哪一部分，必填：通用的写 `common`，属于插件的写 `plugin`。
  * - `section`：这个命名空间在文档里的段名，可省略，默认同命名空间名。
- * - `description`：这个命名空间的段是什么，一句话，可省略；类型声明把它写在段上。
+ * - `description`：这个命名空间的段是什么，一句话，可省略；JSON Schema 把它写在段上。
  * - `sensitivity`：`public` 为普通配置，`private` 为私有配置，`secret` 为密钥。
  * - `field`：取值写入的配置字段，只在它不是键自己的路径时写，如网络区域的入口落在统一配置文件的
  *   `install.networkZones` 下。不写时取值落在同名的配置字段上，所以段里的名字就是插件配置里的名字。
