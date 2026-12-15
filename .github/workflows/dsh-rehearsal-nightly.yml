@@ -1,0 +1,65 @@
+name: nightly DSH cold install rehearsal
+
+on:
+  schedule:
+    # Daily 04:00 CST (20:00 UTC) cold uncached rehearsal on main.
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dsh-rehearsal-cold:
+    name: DSH cold install rehearsal (linux-x64, ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          show-progress: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Link workspace packages
+        run: node scripts/link-workspace.mjs
+      - name: Run uncached cold DSH host probe and web+sdk rehearsals
+        run: |
+          set -euo pipefail
+          dsh_version=$(node --input-type=module -e 'import { readDshVersion } from "./scripts/lib/dsh-version.mjs"; console.log(readDshVersion())')
+          pnpm_spec=$(node -p '"pnpm@" + require("./services/forge-desktop/runtime-lock.json").pnpm.version')
+          probe_dir=$(mktemp -d "$RUNNER_TEMP/dsh-nightly-probe.XXXXXX")
+          t0=$SECONDS
+          npm install --prefix "$probe_dir" --registry=https://registry.npmjs.org --no-package-lock --ignore-scripts --no-audit --no-fund "@deepseek-ai/dsh@$dsh_version" "$pnpm_spec"
+          dsh_bin="$probe_dir/node_modules/.bin/dsh"
+          mkdir "$probe_dir/home"
+          probe_env=(env -i "PATH=$probe_dir/node_modules/.bin:$PATH" "HOME=$probe_dir/home" DSH_TELEMETRY_MODE=DISABLED)
+          actual_pnpm=$("${probe_env[@]}" pnpm --version)
+          if [ "pnpm@$actual_pnpm" != "$pnpm_spec" ]; then
+            printf 'Expected %s but found pnpm@%s\n' "$pnpm_spec" "$actual_pnpm" >&2
+            exit 1
+          fi
+          actual_version=$("${probe_env[@]}" "$dsh_bin" --version)
+          if [ "$actual_version" != "$dsh_version" ]; then
+            printf 'Expected DSH %s but found %s\n' "$dsh_version" "$actual_version" >&2
+            exit 1
+          fi
+          printf '[dsh-nightly timing] cold install+verify: %ss\n' "$((SECONDS - t0))"
+          t1=$SECONDS
+          "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_HOST_PROBE_REQUIRED=1 node --test tests/host-probe.test.mjs tests/forge-enterprise-host.test.mjs tests/forge-egm-host.test.mjs
+          printf '[dsh-nightly timing] L1 contract probes: %ss\n' "$((SECONDS - t1))"
+          t2=$SECONDS
+          "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_INSTALL_REHEARSAL=1 DSH_HOST_PROBE_PROFILE=web node --test tests/bundle-install-rehearsal.test.mjs
+          printf '[dsh-nightly timing] L2 web rehearsal: %ss\n' "$((SECONDS - t2))"
+          t3=$SECONDS
+          "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_INSTALL_REHEARSAL=1 DSH_HOST_PROBE_PROFILE=sdk node --test tests/bundle-install-rehearsal.test.mjs
+          printf '[dsh-nightly timing] L2 sdk rehearsal: %ss\n' "$((SECONDS - t3))"

@@ -777,7 +777,7 @@ test('CLI appends its boolean output and reports a reason', (t) => {
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(outputPath, 'utf8'), 'already=present\ntest_suite=full\nrun_platforms=false\nrun_dsh_host_probe=false\nrun_windows_git=false\n');
+  assert.equal(readFileSync(outputPath, 'utf8'), 'already=present\ntest_suite=full\nrun_platforms=false\nrun_dsh_host_probe=false\nrun_dsh_rehearsal=false\nrun_windows_git=false\n');
   assert.match(result.stdout, /documentation-only changes/u);
 });
 
@@ -795,7 +795,7 @@ test('CLI runs all platforms when GITHUB_SHA is missing or mismatched', async (t
       else env.GITHUB_SHA = githubSha;
       const result = spawnSync(process.execPath, [script], { cwd: repo.root, env, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_windows_git=true\n');
+      assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_dsh_rehearsal=true\nrun_windows_git=true\n');
     });
   }
 });
@@ -807,7 +807,7 @@ test('CLI runs all platforms for push without requiring an event payload', (t) =
   delete env.GITHUB_EVENT_PATH;
   const result = spawnSync(process.execPath, [script], { cwd: repo.root, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_windows_git=true\n');
+  assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_dsh_rehearsal=true\nrun_windows_git=true\n');
   assert.match(result.stdout, /full platform checks/u);
 });
 
@@ -824,7 +824,7 @@ test('CLI falls back to full checks for missing or invalid event JSON', async (t
         encoding: 'utf8',
       });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_windows_git=true\n');
+      assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_dsh_rehearsal=true\nrun_windows_git=true\n');
     });
   }
 });

@@ -106,21 +106,24 @@ test('CLI writes a structured routing summary when GITHUB_STEP_SUMMARY is set', 
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=docs\nrun_platforms=false\nrun_dsh_host_probe=false\nrun_windows_git=false\n');
+  assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=docs\nrun_platforms=false\nrun_dsh_host_probe=false\nrun_dsh_rehearsal=false\nrun_windows_git=false\n');
   const summary = readFileSync(summaryPath, 'utf8');
   assert.match(summary, /### CI 变更分类与路由摘要/u);
   assert.match(summary, /\| Ubuntu 校验通道 \(`test_suite`\) \| `docs` \|/u);
   assert.match(summary, /\| 跨平台矩阵 \(`run_platforms`\) \| `false` \|/u);
   assert.match(summary, /\| DSH 宿主探针 \(`run_dsh_host_probe`\) \| `skip` \|/u);
+  assert.match(summary, /\| DSH 安装演练 \(`run_dsh_rehearsal`\) \| `skip` \|/u);
   assert.match(summary, /`verify-shard-1`, `verify-shard-2`/u);
 
   const fullSummary = formatRoutingSummary({
     test_suite: 'full',
     run_platforms: true,
     run_dsh_host_probe: true,
+    run_dsh_rehearsal: false,
     run_windows_git: false,
     reason: 'platform-relevant changes',
   });
   assert.match(fullSummary, /\| DSH 宿主探针 \(`run_dsh_host_probe`\) \| `run` \|/u);
-  assert.match(fullSummary, /`verify-docs`, `Windows Git checks`/u);
+  assert.match(fullSummary, /\| DSH 安装演练 \(`run_dsh_rehearsal`\) \| `skip` \|/u);
+  assert.match(fullSummary, /`verify-docs`, `DSH install rehearsal`, `Windows Git checks`/u);
 });
