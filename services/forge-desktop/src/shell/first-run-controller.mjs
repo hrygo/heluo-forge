@@ -12,7 +12,7 @@
 
 import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
-import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
+import { archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
 import { TITLE } from './messages.mjs';
 
 const DEFAULT_IAM_WATCH_BACKOFF_MS = Object.freeze([10_000, 15_000, 20_000, 30_000]);
@@ -92,6 +92,21 @@ export function createFirstRunController({ electron, options, context, log, now,
     }
   }
 
+  async function cliRepairContext(candidate, { notify = false, freshEnv = notify } = {}) {
+    const env = freshEnv ? ((await environment.refreshEnv()) ?? await environment.ensureEnv()) : await environment.ensureEnv();
+    const profileDir = environment.resolvedProfileDir();
+    const assets = await verifiedAssets.verify({ candidates: [candidate.directory], fresh: notify });
+    if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
+      fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
+    }
+    const installer = await loadInstaller(assets.installerPath);
+    if (context.lifecycle.quitting) return null;
+    return {
+      assets, installer, env, profileDir, cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
+      loginPath: options.loginPath?.(),
+    };
+  }
+
   function repairCli({ notify = false, freshEnv = notify } = {}) {
     if (context.lifecycle.quitting || context.firstRun.firstRunInstall !== null) return;
     if (context.cli.cliRepair !== null) return context.cli.cliRepair;
@@ -105,18 +120,9 @@ export function createFirstRunController({ electron, options, context, log, now,
       return;
     }
     const repair = Promise.resolve().then(async () => {
-      const env = freshEnv ? ((await environment.refreshEnv()) ?? await environment.ensureEnv()) : await environment.ensureEnv();
-      const profileDir = environment.resolvedProfileDir();
-      const assets = await verifiedAssets.verify({ candidates: [candidate.directory], fresh: notify });
-      if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
-        fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
-      }
-      const installer = await loadInstaller(assets.installerPath);
-      if (context.lifecycle.quitting) return;
-      const outcome = await repairProfileCli({
-        assets, installer, env, profileDir, cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
-        loginPath: options.loginPath?.(),
-      });
+      const input = await cliRepairContext(candidate, { notify, freshEnv });
+      if (input === null) return;
+      const outcome = await repairProfileCli(input);
       reportCliOutcome(outcome, { notify });
     }).catch((error) => {
       reportCliOutcome({ code: error?.code }, { notify, note: typeof error?.details?.note === 'string' ? error.details.note : '' });
@@ -132,15 +138,62 @@ export function createFirstRunController({ electron, options, context, log, now,
     return repair;
   }
 
-  /** Register the launcher a first run left for later, beside the workspace that follows it. */
+  /**
+   * Startup CLI reconciliation. The published registration must be in place
+   * before the Host starts; PATH exposure may continue beside the workspace.
+   * Returns the publish gate and the whole pass when there is work to do.
+   */
+  function beginCliStartup() {
+    if (context.lifecycle.quitting || context.firstRun.firstRunInstall !== null) return null;
+    if (context.cli.cliRepair !== null) {
+      const running = context.cli.cliRepair;
+      return { ready: running.then(() => {}), finish: running };
+    }
+    const candidate = identifyEmployeePackage({ candidates: assetsCandidates });
+    if (candidate === null || !employeePackageHasCli(candidate.directory)) return null;
+    const readyGate = Promise.withResolvers();
+    const work = (async () => {
+      try {
+        const input = await cliRepairContext(candidate, { notify: false, freshEnv: false });
+        if (input === null) return;
+        if (await profileCliRegistrationCurrent(input)) {
+          // Registration and launcher already match this installation: only expose
+          // PATH beside the workspace without rewriting or reverifying the target.
+          readyGate.resolve();
+          const outcome = await exposeProfileCli(input);
+          reportCliOutcome(outcome, { notify: false });
+          return;
+        }
+        // Missing, withdrawn, stale or legacy installers: publish completely
+        // before the Host can mount and read the registration.
+        const outcome = await repairProfileCli(input);
+        reportCliOutcome(outcome, { notify: false });
+      } catch (error) {
+        reportCliOutcome({ code: error?.code }, { notify: false, note: typeof error?.details?.note === 'string' ? error.details.note : '' });
+      } finally {
+        readyGate.resolve();
+      }
+    })().finally(() => {
+      context.cli.cliRepair = null;
+      bridge.refreshTray();
+      if (context.ui.workspaceLoaded && hasPendingToolchainReconcile()) {
+        void reconcileDeferredToolchain();
+      }
+    });
+    context.cli.cliRepair = work;
+    bridge.refreshTray();
+    return { ready: readyGate.promise, finish: work };
+  }
+
+  /** Register the PATH work a first run left for later, after publishing registration. */
   function reconcileDeferredCli() {
     if (!context.firstRun.deferredCliRepair) return null;
     context.firstRun.deferredCliRepair = false;
-    const repair = repairCli();
-    if (repair === undefined && context.ui.workspaceLoaded && hasPendingToolchainReconcile()) {
+    const cli = beginCliStartup();
+    if (cli === null && context.ui.workspaceLoaded && hasPendingToolchainReconcile()) {
       void reconcileDeferredToolchain();
     }
-    return repair ?? null;
+    return cli;
   }
 
   /** Reconcile the engineering CLI toolchain in the background after workspace loads and CLI repair completes. */
@@ -435,9 +488,15 @@ export function createFirstRunController({ electron, options, context, log, now,
       if (context.lifecycle.quitting) return;
       const ready = await performFirstRun();
       if (!ready || context.lifecycle.quitting) return;
-      const repair = reconcileDeferredCli();
+      // A registration left for later is published before the workspace starts; PATH exposure follows beside it.
+      const cli = reconcileDeferredCli();
+      if (cli !== null) await cli.ready;
+      if (context.lifecycle.quitting) {
+        if (cli !== null) await cli.finish;
+        return;
+      }
       await bridge.startWorkspace({ advanceStep: true });
-      if (repair !== null && repair !== undefined) await repair;
+      if (cli !== null) await cli.finish;
     } catch (error) {
       if (context.lifecycle.quitting) return;
       if (context.workspace.runtime !== null) {
@@ -474,9 +533,18 @@ export function createFirstRunController({ electron, options, context, log, now,
     try {
       await environment.ensureEnv();
       if (context.lifecycle.quitting) return;
-      const repair = context.firstRun.deferredCliRepair ? reconcileDeferredCli() : null;
+      const cli = context.firstRun.deferredCliRepair
+        ? reconcileDeferredCli()
+        : context.cli.cliRepair !== null
+          ? { ready: context.cli.cliRepair.then(() => {}), finish: context.cli.cliRepair }
+          : null;
+      if (cli !== null) await cli.ready;
+      if (context.lifecycle.quitting) {
+        if (cli !== null) await cli.finish;
+        return;
+      }
       await bridge.startWorkspace({ advanceStep: false });
-      if (repair !== null && repair !== undefined) await repair;
+      if (cli !== null) await cli.finish;
     } catch (error) {
       if (!context.lifecycle.quitting) await bridge.report(error);
     } finally {
@@ -505,7 +573,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   }
 
   return {
-    requiresFirstRun, performFirstRun, repairCli, reconcileDeferredCli, reconcileDeferredToolchain, abortToolchainReconcile, stopIamWatch, confirmProfileStart,
+    requiresFirstRun, performFirstRun, repairCli, beginCliStartup, reconcileDeferredCli, reconcileDeferredToolchain, abortToolchainReconcile, stopIamWatch, confirmProfileStart,
     firstRunFailureAction, retryFirstRun, selectNetworkZoneAndRetry, retryWorkspaceStart, resetAndRetryProfile, offerSetupRecovery,
     offerWorkspaceRecovery, withdrawWorkspaceRecovery,
   };

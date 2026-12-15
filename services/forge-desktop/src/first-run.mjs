@@ -1109,17 +1109,21 @@ function desktopCliOptions({ assets, installer, cliNode, loginPathVerified, logi
   };
 }
 
+function enterpriseTarballDigest(assets) {
+  const enterprise = assets?.manifest?.packages?.find((entry) => entry?.role === 'enterprise');
+  return typeof enterprise?.sha256 === 'string' ? { expectedTarballSha256: enterprise.sha256 } : {};
+}
+
 export async function repairProfileCli({ assets, installer, env, cliNode, profileDir, loginPathVerified, loginPath }) {
   const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
   if (cli === null || typeof installer.repairCli !== 'function') {
     fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the employee package cannot repair its desktop CLI registration');
   }
-  const enterprise = assets?.manifest?.packages?.find((entry) => entry?.role === 'enterprise');
   return installer.repairCli({
     ...cli,
     profileDir,
     env,
-    ...(typeof enterprise?.sha256 === 'string' ? { expectedTarballSha256: enterprise.sha256 } : {}),
+    ...enterpriseTarballDigest(assets),
   });
 }
 
@@ -1135,6 +1139,41 @@ export function installerMatchesBundled(installerPath, bundledPath) {
 export async function reconcileProfileToolchain({ installer, env, exec, toolExec, profile, dsh, signal } = {}) {
   if (typeof installer?.reconcileCliToolchain !== 'function') return { skipped: true };
   return installer.reconcileCliToolchain({ profile, dsh, env, exec, ...(typeof toolExec === 'function' ? { toolExec } : {}), signal });
+}
+
+/**
+ * Expose PATH for a registration already confirmed current by
+ * `profileCliRegistrationCurrent`, falling back to `repairCli` when an
+ * installer only exports the combined repair entry point.
+ */
+export async function exposeProfileCli({ assets, installer, env, cliNode, profileDir, loginPathVerified, loginPath }) {
+  const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
+  if (cli === null) {
+    fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the employee package cannot repair its desktop CLI registration');
+  }
+  if (installerCapabilities(installer).has('split-cli-registration') && typeof installer.exposeCli === 'function') {
+    return installer.exposeCli({ ...cli, profileDir, env, ...enterpriseTarballDigest(assets) });
+  }
+  if (typeof installer.repairCli !== 'function') {
+    fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the employee package cannot repair its desktop CLI registration');
+  }
+  return installer.repairCli({ ...cli, profileDir, env, ...enterpriseTarballDigest(assets) });
+}
+
+/**
+ * Whether the installer can prove that its published CLI registration already
+ * matches this installation, so PATH work may wait until after the workspace
+ * starts without rewriting the registration files.
+ */
+export async function profileCliRegistrationCurrent({ assets, installer, env, cliNode, profileDir, loginPathVerified, loginPath }) {
+  const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
+  if (cli === null || !installerCapabilities(installer).has('split-cli-registration')
+    || typeof installer.cliRegistrationCurrent !== 'function') return false;
+  try {
+    return (await installer.cliRegistrationCurrent({ ...cli, profileDir, env, ...enterpriseTarballDigest(assets) })) === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1170,10 +1209,12 @@ export async function reconcileProfileToolchain({ installer, env, exec, toolExec
  * The release and engineering arguments point to the original delivery.
  * Older installers ignore this optional runInit field.
  *
- * `deferCli`, asked of an installer that lists `defer-cli`, leaves the launcher
- * for the shell to reconcile while the workspace starts; the conclusion then
- * says `deferred` in place of the launcher's own result. `timings`, likewise,
- * makes the conclusion say how long each finished step took.
+ * `deferCli`, asked of an installer that lists `defer-cli`, leaves PATH
+ * exposure for the shell to reconcile while the workspace starts; an installer
+ * that also lists `split-cli-registration` publishes the registration files
+ * first, and the conclusion says `deferred` in place of the launcher's own
+ * result. `timings`, likewise, makes the conclusion say how long each finished
+ * step took.
  *
  * The installer's whole account travels with a failure (`details`: its code,
  * its reason and remedy, what it printed, and the step timings it has), so the

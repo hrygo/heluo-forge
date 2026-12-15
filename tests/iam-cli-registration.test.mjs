@@ -9,7 +9,7 @@ import os, { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareCliBinding } from '../packages/forge-core-credentials-keychain/src/cli-binding.mjs';
-import { beginCliUpdate, cliLayout, epochMsOfTicks, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
+import { beginCliUpdate, cliLayout, cliRegistrationCurrent, epochMsOfTicks, exposeCliRegistration, prepareCliRegistration, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
 import { parseArgs, runInit } from '../scripts/init-enterprise-plugin.mjs';
 
 const posix = ['darwin', 'linux'].includes(process.platform);
@@ -92,6 +92,45 @@ test('the managed command registers, repairs, withdraws and unregisters the desk
   assert.equal(existsSync(join(desktop.profileDir, '.heluo-iam-cli-target.json')), false);
   assert.equal(existsSync(command.commandPath), false, 'uninstalling the desktop app removes the launcher it owns');
   assert.equal(read(rc), '# user config\n');
+});
+
+test('registration can be published before PATH exposure without rewriting the target afterwards', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop');
+  const rc = join(f.home, '.bashrc');
+  writeFileSync(rc, '# user config\n');
+  const prepared = prepareCliRegistration(desktop);
+  assert.equal(prepared.status, 'prepared');
+  assert.equal(read(rc), '# user config\n', 'publishing registration does not edit startup files');
+  const recordPath = join(f.registry, 'desktop.json');
+  const targetPath = join(desktop.profileDir, '.heluo-iam-cli-target.json');
+  const published = read(recordPath);
+  assert.equal(read(targetPath), published);
+  assert.equal(cliRegistrationCurrent(desktop), true);
+
+  const exposed = exposeCliRegistration(desktop);
+  assert.equal(exposed.status, 'registered');
+  assert.equal(read(recordPath), published, 'PATH exposure leaves the registration copy untouched');
+  assert.equal(read(targetPath), published, 'PATH exposure leaves the local target untouched');
+  assert.match(read(rc), /Heluo Forge CLI/u);
+  assert.equal(cliRegistrationCurrent(desktop), true);
+
+  rmSync(exposed.commandPath);
+  assert.equal(cliRegistrationCurrent(desktop), false, 'a missing launcher binary is not current');
+  registerCli(desktop);
+  assert.equal(cliRegistrationCurrent(desktop), true);
+
+  const ownerPath = join(f.registry, 'launcher.json');
+  rmSync(ownerPath);
+  assert.equal(cliRegistrationCurrent(desktop), false, 'a missing launcher ownership record is not current');
+  registerCli(desktop);
+
+  rmSync(targetPath);
+  assert.equal(cliRegistrationCurrent(desktop), false, 'a missing local target is not current');
+  registerCli(desktop);
+  writeFileSync(recordPath, published.replace(/"installId":"[^"]+"/u, '"installId":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"'));
+  assert.equal(cliRegistrationCurrent(desktop), false, 'different registration copies are not current');
+  unregisterCli(desktop);
 });
 
 test('a login shell that already exports the command directory registers without editing startup files', { skip: !posix }, (t) => {

@@ -177,7 +177,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress', 'toolchain-exec']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress', 'toolchain-exec']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile heluo-desktop --dsh <path>',
@@ -4132,18 +4132,46 @@ function cliLockNote(error) {
   return typeof error?.details?.note === 'string' ? error.details.note : '';
 }
 
-/** Reconcile the launcher without installing packages, using the same artifact evidence as init. */
-export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, expectedTarballSha256 = null }) {
+function readVerifiedCliRelease(assetsRoot, profileDir, expectedTarballSha256 = null) {
   const trustExpectedDigest = typeof expectedTarballSha256 === 'string' && SHA256.test(expectedTarballSha256);
   const release = trustExpectedDigest
     ? readPrivateRelease(join(assetsRoot, 'enterprise-plugin'), { verifyTarball: false, readSecrets: false })
     : readPrivateRelease(join(assetsRoot, 'enterprise-plugin'));
   if ((trustExpectedDigest && release.sha256 !== expectedTarballSha256)
       || artifactIdentityOf({ dir: profileDir }, release).identity !== 'confirmed') {
+    return null;
+  }
+  return release;
+}
+
+async function runCliTool(assetsRoot, profileDir, expectedTarballSha256, selectTool) {
+  const release = readVerifiedCliRelease(assetsRoot, profileDir, expectedTarballSha256);
+  if (release === null) {
     throw Object.assign(new Error('installed artifact does not match the employee package'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
   }
-  const { registerCli } = await loadCliTools(assetsRoot);
-  return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, loginPathVerified, loginPath, expectedTarballSha256: release.sha256 });
+  const tools = await loadCliTools(assetsRoot);
+  return { tool: selectTool(tools), expectedTarballSha256: release.sha256 };
+}
+
+/** Reconcile the launcher without installing packages, using the same artifact evidence as init. */
+export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, expectedTarballSha256 = null }) {
+  const { tool: registerCli, expectedTarballSha256: sha256 } = await runCliTool(assetsRoot, profileDir, expectedTarballSha256, (tools) => tools.registerCli);
+  return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, loginPathVerified, loginPath, expectedTarballSha256: sha256 });
+}
+
+/** Expose PATH for an already published and current registration without rewriting registration copies or reverifying the launcher. */
+export async function exposeCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false, loginPathVerified = true, loginPath = null, expectedTarballSha256 = null }) {
+  const { tool, expectedTarballSha256: sha256 } = await runCliTool(assetsRoot, profileDir, expectedTarballSha256, (tools) => tools.exposeCliRegistration ?? tools.registerCli);
+  return tool({ assetsRoot, node, session, profileDir, env, home, leaseHeld, loginPathVerified, loginPath, expectedTarballSha256: sha256 });
+}
+
+/** Read-only proof that the published registration already matches this installation. */
+export async function cliRegistrationCurrent({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), expectedTarballSha256 = null }) {
+  const release = readVerifiedCliRelease(assetsRoot, profileDir, expectedTarballSha256);
+  if (release === null) return false;
+  const { cliRegistrationCurrent: current } = await loadCliTools(assetsRoot);
+  if (typeof current !== 'function') return false;
+  return current({ assetsRoot, node, session, profileDir, env, home, expectedTarballSha256: release.sha256 }) === true;
 }
 
 // ── 网络区域（issue #776）──────────────────────────────────────────────────────
@@ -4553,8 +4581,9 @@ async function settleNetworkZone(plan, { profileDir, dryRun, lines, warnings }) 
  * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function, cli?: object, deferCli?: boolean, timings?: boolean}} [input]
  *   `scriptExec` 是运行已安装插件自带 CLI 的执行器（`args[0]` 为脚本路径）：桌面壳传入
  *   （应用二进制以 Node 运行该脚本），未传入时缺省等价于用 `exec` 运行 `process.execPath`。
- *   `deferCli`（桌面壳）让命令行登记不占这次初始化的关键路径：结论里只留「延后」，
- *   由调用方在工作台启动的同时补做。`timings` 让结论带上各步耗时（毫秒）。
+ *   `deferCli`（桌面壳）把 PATH 暴露留给调用方在工作台启动时补做；同时声明
+ *   `split-cli-registration` 时先在返回前发布登记文件，结论里仍只留「延后」。
+ *   `timings` 让结论带上各步耗时（毫秒）。
  */
 export async function runInit(input = {}) {
   const { argv = [], env = process.env, home = homedir(), fetchImpl = fetch, cli: cliSettings } = input;
@@ -5063,8 +5092,23 @@ export async function runInit(input = {}) {
     };
     const completeCli = async () => {
       if (cliOptions === undefined) return {};
-      // 延后登记（桌面壳）：由调用方在工作台启动的同时补做，那里会给出登记的真实结论。
-      if (deferCli) return { cli: { status: 'deferred' } };
+      // 延后登记（桌面壳）：先发布登记文件，PATH 暴露留给壳在工作台启动时补做。
+      if (deferCli) {
+        if (cliFailure === undefined) {
+          try {
+            const { prepareCliRegistration } = await loadCliTools(cliOptions.assetsRoot);
+            if (typeof prepareCliRegistration === 'function') {
+              await timed('cliprepare', () => prepareCliRegistration({
+                ...cliOptions, profileDir: profile.dir, env, home, leaseHeld: releaseCliLease !== undefined,
+                expectedTarballSha256: release.sha256,
+              }))();
+            }
+          } catch {
+            // 预发布失败不阻断延后标记，交由桌面壳 beginCliStartup() 在工作台启动前兜底重试并记录最终结论。
+          }
+        }
+        return { cli: { status: 'deferred' } };
+      }
       if (cliFailure !== undefined) return { cli: cliFailure };
       try {
         const registered = await repairCli({ ...cliOptions, profileDir: profile.dir, env, home, leaseHeld: releaseCliLease !== undefined, expectedTarballSha256: release.sha256 });

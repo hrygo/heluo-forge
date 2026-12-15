@@ -181,6 +181,65 @@ test('managed client secret rechecks bound inputs after SQLite write lock conten
   }
 });
 
+test('a missing, invalid, or concurrently changed desktop registration reports its unavailable reason', async (t) => {
+  const f = fixture(t, 'heluo-desktop');
+  const options = { ...f.options, desktop: true };
+  const previousDesktop = process.env.HELUO_IAM_DESKTOP;
+  process.env.HELUO_IAM_DESKTOP = '1';
+  t.after(() => {
+    if (previousDesktop === undefined) delete process.env.HELUO_IAM_DESKTOP;
+    else process.env.HELUO_IAM_DESKTOP = previousDesktop;
+  });
+  rmSync(f.target);
+  const missing = [];
+  assert.equal(prepareCliBinding(f.profile, { ...options, onUnavailable: (reason) => missing.push(reason) }), null);
+  assert.deepEqual(missing, ['target-missing']);
+  {
+    const { ctx, services, warnings } = hostContext(f.profile);
+    const close = apply(ctx, memoryConfig());
+    try {
+      assert.ok(services.has('credentials'));
+      assert.ok(warnings.some((message) => message.includes('CLI 绑定未启用（target-missing）') && message.includes('修复命令行工具')));
+    } finally {
+      await close();
+    }
+  }
+
+  writeFileSync(f.target, '{not json');
+  const invalid = [];
+  assert.equal(prepareCliBinding(f.profile, { ...options, onUnavailable: (reason) => invalid.push(reason) }), null);
+  assert.deepEqual(invalid, ['target-invalid']);
+  {
+    const { ctx, services, warnings } = hostContext(f.profile);
+    const close = apply(ctx, memoryConfig());
+    try {
+      assert.ok(services.has('credentials'));
+      assert.ok(warnings.some((message) => message.includes('CLI 绑定未启用（target-invalid）') && message.includes('无效')));
+    } finally {
+      await close();
+    }
+  }
+
+  writeFileSync(f.target, JSON.stringify(f.registration));
+  const lockPath = join(f.profile.dir, '.heluo-iam-cli-write.lock');
+  const originalRename = fs.renameSync;
+  let mutated = false;
+  t.mock.method(fs, 'renameSync', (source, destination) => {
+    originalRename(source, destination);
+    if (!mutated && destination === lockPath) {
+      mutated = true;
+      writeFileSync(f.target, JSON.stringify({ ...f.registration, installId: 'concurrent-install' }));
+    }
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const changed = [];
+  assert.equal(prepareCliBinding(f.profile, { ...options, onUnavailable: (reason) => changed.push(reason) }), null);
+  assert.equal(mutated, true);
+  assert.deepEqual(changed, ['target-changed']);
+  assert.equal(f.hasReceipt(), false);
+});
+
 test('overlays and stale files revoke the offline binding without selecting a different store', (t) => {
   const f = fixture(t);
   const { options } = f;

@@ -1406,7 +1406,7 @@ test('deferred toolchain reconcile waits for in-flight deferred CLI repair and s
     cliNode: join(root, 'app', 'resources', 'node'),
     verifyWorkspace: async () => ({ foundation: false }),
     loadInstaller: () => ({
-      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'defer-cli', 'defer-toolchain'],
+      CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration', 'defer-cli', 'split-cli-registration', 'defer-toolchain'],
       runInit: async () => ({
         code: 0,
         lines: [],
@@ -1422,12 +1422,14 @@ test('deferred toolchain reconcile waits for in-flight deferred CLI repair and s
           forgeEnterprise: { contractVersion: 1 },
         },
       }),
-      repairCli: async () => {
+      cliRegistrationCurrent: async () => true,
+      exposeCli: async () => {
         events.push({ phase: 'repair-start' });
         await repairGate.promise;
         events.push({ phase: 'repair-end' });
         return { status: 'registered', command: 'heluo-forge', directory: '/bin' };
       },
+      repairCli: async () => assert.fail('a current split registration exposes PATH without full repair'),
       reconcileCliToolchain: async () => {
         events.push({ phase: 'toolchain-reconcile', afterRepairEnded: events.some((e) => e.phase === 'repair-end') });
         return { code: 0, lines: [], warnings: [], result: { ok: true, toolchain: { status: 'unchanged' } } };

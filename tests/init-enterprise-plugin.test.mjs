@@ -929,7 +929,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
   // 桌面专用项不是命令行参数：CLI 登记、登录 PATH 判定、等待 IAM 的首启、延后登记与分步计时。
-  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'progress', 'toolchain-exec']);
+  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'progress', 'toolchain-exec']);
   const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
   assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'network-zone']);
@@ -2710,11 +2710,19 @@ test('a CLI registration the first run defers is completed by the repair as if t
   const deferred = await fx.run(release);
   assert.equal(deferred.code, 0, JSON.stringify(deferred.result));
   assert.deepEqual(deferred.result.cli, { status: 'deferred' });
-  assert.deepEqual(fx.cliRecords.map(existsSync), [false, false], 'the installer itself registered nothing');
-  // What the shell does while the workspace starts: the installer's own repair, on the evidence the run left.
-  const registered = await installer.repairCli({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home });
-  assert.equal(registered.status, 'registered');
+  assert.deepEqual(fx.cliRecords.map(existsSync), [true, true], 'the installer publishes registration before returning deferred');
   assert.deepEqual(readFileSync(fx.cliRecords[0]), readFileSync(fx.cliRecords[1]));
+  const published = readFileSync(fx.cliRecords[0]);
+  assert.equal(await installer.cliRegistrationCurrent({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home }), true);
+  // What the shell does while the workspace starts: expose PATH without rewriting the published registration.
+  const registered = await installer.exposeCli({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home });
+  assert.equal(registered.status, 'registered');
+  assert.deepEqual(readFileSync(fx.cliRecords[0]), published, 'exposeCli leaves the published registration untouched');
+  assert.deepEqual(readFileSync(fx.cliRecords[1]), published);
+  const repaired = await installer.repairCli({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home });
+  assert.equal(repaired.status, 'registered');
+  assert.deepEqual(readFileSync(fx.cliRecords[0]), published, 'repairCli also leaves the published registration untouched');
+  assert.deepEqual(readFileSync(fx.cliRecords[1]), published);
   const record = JSON.parse(readFileSync(fx.cliRecords[0], 'utf8'));
   const { dev, ino } = lstatSync(dirname(dirname(fx.profileDir)), { bigint: true });
   assert.equal(record.schema, 2);
@@ -4726,19 +4734,38 @@ test('foundation lock reclaims stale crashed owner but preserves unconfirmed rec
   assert.equal((await failingFx.run(failingRelease)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
 });
 
-test('deferCli: 桌面首启声明延后时跳过登记并回 deferred，未声明时仍正常登记', async (t) => {
+test('deferCli: 桌面首启声明延后时先发布登记文件并回 deferred，PATH 暴露留给壳', { skip: process.platform === 'win32' }, async (t) => {
   const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
   const assetsRoot = join(fx.root, 'employee-assets');
-  const release = writeFoundationRelease(assetsRoot, { directory: 'enterprise-plugin' });
+  const cliEntry = '// synthetic IAM entry\n';
+  const release = writeFoundationRelease(assetsRoot, { cliEntry, directory: 'enterprise-plugin' });
+  const target = `${process.platform}-${process.arch}`;
+  const launcherFile = `installer/cli/${target}/heluo-forge`;
+  const launcher = join(assetsRoot, launcherFile);
+  const manifestPath = join(assetsRoot, 'employee-manifest.json');
+  const sumsPath = join(assetsRoot, 'SHA256SUMS');
+  mkdirSync(dirname(launcher), { recursive: true });
+  writeFileSync(launcher, '#!/bin/sh\nprintf "heluo-forge cli/1\\n"\n');
+  writeFileSync(manifestPath, JSON.stringify({ schema: 'heluo-employee-package/1', version: '0.2.0',
+    packages: [{ role: 'enterprise', sha256: release.metadata.tarball.sha256 }], cli: {
+      protocol: 1, entrySha256: createHash('sha256').update(cliEntry).digest('hex'),
+      binaries: [{ target, file: launcherFile, sha256: sha256File(launcher) }],
+    } }));
+  writeFileSync(sumsPath, `${sha256File(manifestPath)}  employee-manifest.json\n${sha256File(launcher)}  ${launcherFile}\n`);
   fx.useInstaller((input) => runInit({
     ...input,
     cli: { assetsRoot, session: 'desktop', node: process.execPath },
     deferCli: true,
+    timings: true,
   }));
   const deferred = await fx.run(release);
   assert.equal(deferred.code, 0, JSON.stringify(deferred.result));
   assert.deepEqual(deferred.result.cli, { status: 'deferred' });
-  assert.deepEqual(fx.cliRecords.map(existsSync), [false, false], '延后登记时不写入任何 CLI 登记文件');
+  assert.equal(Number.isInteger(deferred.result.timings?.cliprepare), true, '先发布登记文件时记录 cliprepare 耗时');
+  assert.equal(deferred.result.timings?.cli, undefined, '延后 PATH 暴露时不记录完整 cli 耗时');
+  assert.deepEqual(fx.cliRecords.map(existsSync), [true, true], '延后登记先发布两份登记文件');
+  assert.deepEqual(readFileSync(fx.cliRecords[0]), readFileSync(fx.cliRecords[1]));
+  assert.equal(existsSync(join(fx.home, '.bashrc')), false, 'PATH 暴露留给壳在工作台启动后完成');
 });
 
 /** The desktop first run as the shell asks for it: the launcher is registered after the install. */
