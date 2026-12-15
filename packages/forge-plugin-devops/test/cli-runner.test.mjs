@@ -410,6 +410,26 @@ test('resolveChildEnv 抛错携带新解析凭据时同样脱敏（含错误对�
   assert.equal(result.stderr.includes(causeToken), false);
 });
 
+test('resolveChildEnv 抛错对象带抛错 getter 时仍返回失败结果并脱敏已知凭据', async () => {
+  const token = 'synthetic-devops-token-xi-0013';
+  const runner = createCliRunner({
+    execFile: () => { throw new Error('不应启动子进程'); },
+    processEnv: { PATH: '/usr/bin', DEVOPS_API_KEY: token },
+    resolveChildEnv: async () => {
+      const err = new Error(`托管解析失败 key=${token}`);
+      Object.defineProperty(err, 'headers', {
+        enumerable: true,
+        get() { throw new Error('getter exploded'); },
+      });
+      throw err;
+    },
+  });
+  const result = await runner.run({ bin: DOP_BIN, args: [] });
+  assert.equal(result.exitCode, null);
+  assert.equal(result.stderr, '托管解析失败 key=***');
+  assert.equal(result.stderr.includes(token), false);
+});
+
 test('resolveChildEnv 返回 ok:false 且原因含凭据时 stderr 同样脱敏', async () => {
   const token = 'synthetic-devops-token-zeta-0006';
   const managedToken = 'synthetic-managed-token-eta-0007';

@@ -26,6 +26,7 @@
 
 import { execFile as nodeExecFile } from 'node:child_process';
 
+import { DEVOPS_CREDENTIAL_DESCRIPTOR } from './credential-descriptor.mjs';
 import { DEFAULT_TIMEOUT_MS } from './runtime-config.mjs';
 
 /** 单流默认上限 1 MiB：足够装下 `gh`/`dop` 的列表输出，又不至于把上下文塞满。 */
@@ -106,11 +107,10 @@ const redactProxyCredentials = (text) =>
 const REDACTED = '***';
 
 /**
- * 凭据变量名（issue #747）：子进程环境里只有这一个键是 DevOps 自身凭据。
- * 描述符 `allowlistedEnvNames` 同步收口于 credential-descriptor.mjs；出口脱敏按最终
- * 注入来源收集这一个键的值，不按值形状猜。
+ * 凭据变量名（issue #747）：直接取凭证描述符声明的 `allowlistedEnvNames`，避免两处声明漂移。
+ * 出口脱敏按最终注入来源收集这些键的值，不按值形状猜。
  */
-const CREDENTIAL_ENV_NAMES = Object.freeze(['DEVOPS_API_KEY']);
+const CREDENTIAL_ENV_NAMES = DEVOPS_CREDENTIAL_DESCRIPTOR.allowlistedEnvNames;
 
 /** 形状兜底：即使某个来源漏点名，形似令牌串被 CLI 打进错误信息时也要抹掉（与 Gitee 同口径）。 */
 const SECRET_SHAPE = /\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|gitee_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,})\b/g;
@@ -141,7 +141,8 @@ function collectCredentialValues(...sources) {
 /**
  * 抛错路径专用收集：托管解析器可能先取到新凭据再抛错，并把值写进错误对象字段
  * 或 `cause` 链。只按凭据键名递归收集字符串值（含 Bearer 前缀剥离），不按值形状猜；
- * 深度与总量设界，防止恶意错误对象让收集本身失控。
+ * 深度与总量设界，防止恶意错误对象让收集本身失控。不解析 message 自由文本：新解析
+ * 凭据的值此处无从得知，契约上要求解析器错误信息不得嵌入凭据值。
  */
 function collectErrorCredentialValues(err) {
   const values = [];
@@ -181,7 +182,11 @@ function collectErrorCredentialValues(err) {
     const cause = node.cause;
     if (cause !== null && typeof cause === 'object') visit(cause, depth + 1);
   }
-  visit(err, 0);
+  try {
+    visit(err, 0);
+  } catch {
+    // 错误对象带抛错 getter 或 Proxy 时不能反过来中断失败结果：已收集的凭据照常用于脱敏。
+  }
   return values;
 }
 
@@ -466,10 +471,8 @@ export function createCliRunner({
     const outcome = await invoke(execFile, bin, args, options);
     const durationMs = Date.now() - startedAt;
 
-    const exitTokens = credentialValues.length > 0 ? credentialValues : [];
-
     if (outcome.promiseResult !== undefined) {
-      const promised = fromPromiseResult(outcome.promiseResult, maxOutputBytes, exitTokens);
+      const promised = fromPromiseResult(outcome.promiseResult, maxOutputBytes, credentialValues);
       return {
         ...promised,
         durationMs,
@@ -478,8 +481,8 @@ export function createCliRunner({
 
     const { error, stdout, stderr } = outcome;
     if (error === null || error === undefined) {
-      const out = sealOutput(stdout, maxOutputBytes, exitTokens);
-      const err = sealOutput(stderr, maxOutputBytes, exitTokens);
+      const out = sealOutput(stdout, maxOutputBytes, credentialValues);
+      const err = sealOutput(stderr, maxOutputBytes, credentialValues);
       return {
         exitCode: 0,
         stdout: out.text,
@@ -490,13 +493,13 @@ export function createCliRunner({
       };
     }
 
-    const out = sealOutput(stdout, maxOutputBytes, exitTokens);
-    const err = sealOutput(stderr, maxOutputBytes, exitTokens);
+    const out = sealOutput(stdout, maxOutputBytes, credentialValues);
+    const err = sealOutput(stderr, maxOutputBytes, credentialValues);
     const message = typeof error.message === 'string' ? error.message : '';
     return {
       exitCode: exitCodeOf(error),
       stdout: out.text,
-      stderr: err.text.length > 0 ? err.text : scrubSecrets(message, exitTokens),
+      stderr: err.text.length > 0 ? err.text : scrubSecrets(message, credentialValues),
       durationMs,
       timedOut: isTimedOut(error),
       truncated: out.truncated || err.truncated,
