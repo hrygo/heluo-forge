@@ -19,7 +19,7 @@ import { SITE_PACKAGE_SCHEMA } from './build-site-package.mjs';
 import { declaredPluginTarballs, downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, readEmployeeZip, standalonePluginTarballs } from './extract-plugin-assets.mjs';
 import {
   CHANNEL_RE, DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, SITE_INSTALLER_ROLES,
-  desktopArtifactEmbedsClientSecret, desktopReceiptName, embedsSecret, installerName, planSite, siteArchiveName, versionOfTag,
+  desktopArtifactEmbedsClientSecret, desktopReceiptName, embedsSecret, installerName, matchesXiaoyuanDelivery, planSite, siteArchiveName, versionOfTag,
 } from './lib/desktop-update-feed.mjs';
 import { canonicalizeReleaseBody, releaseBodySha256, releaseNoteForTag } from './lib/changelog.mjs';
 import { RELEASE_MANIFEST_FILE, RELEASE_MANIFEST_SCHEMA } from './lib/release-manifest.mjs';
@@ -323,9 +323,7 @@ export async function verifyDraftRelease(input) {
       || !matchesMetadata(file, receipt.fileName, receipt.bytes, receipt.sha256)) {
       fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the installer and employee source`);
     }
-    const windows = role === 'exe';
-    const xiaoyuanConfigEmbedded = receipt.xiaoyuanConfigEmbedded;
-    if (xiaoyuanConfigEmbedded !== undefined && (!windows || typeof xiaoyuanConfigEmbedded !== 'boolean')) {
+    if (!matchesXiaoyuanDelivery(manifest, receipt)) {
       fail('ASSET_MISMATCH', `${receiptAsset.name} has invalid Xiaoyuan delivery metadata`);
     }
     if (role === 'exe') {

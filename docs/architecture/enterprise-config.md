@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-009 |
 | 文档名称 | 企业配置声明与读取机制 |
-| 版本 | V0.18 |
+| 版本 | V0.19 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -351,7 +351,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 | IAM 与底座改读统一配置文件 | 已实现，离线与锁定宿主验证 | 步骤 3。IAM 持有运行期唯一的读取入口，员工包的 IAM 行只写 `configFrom: "unified-file"`；底座在对象上公布文件里的每个命名空间并深冻结。`tests/forge-enterprise-host.test.mjs` 在锁定的 DSH `0.2.2-rc.5` 上核对：文件就位时 IAM 按文件运行、回调路由在文件写的路径上；文件缺失、不可信或那一段不合法时 IAM 拒绝加载、底座不公布；profile 级行整段替换。真实企业 IAM 未联调 |
 | 小原读自己的命名空间，令牌按引用读取 | 已实现，离线与锁定宿主验证 | 步骤 5。小原按底座公布的网络区域选用环境，把底座公布的 `xiaoyuan` 与原始行配置合并后交给自己的校验器；两个令牌在每次连接时经 `ctx.credentials` 按引用读取，启动时不读写凭据库；插件包内不再有 `private-environments.json`。`tests/forge-enterprise-host.test.mjs` 在锁定的 DSH `0.2.2-rc.5` 上核对：只写 `enabled: true` 的行通过宿主的 schema 校验；文件没有 `xiaoyuan` 段时装配以 `CONFIG_INVALID` 失败，有则原样公布、插件注册管理入口；profile 级行整段替换；没有区域记录时装配照常成立，写入记录后区域与 `xiaoyuan` 段出现在同一个底座对象上；带 `defaultEnvironment` 的旧行照常装配；开发 Profile 在行里写连接信息同样装配；装有底座的 Profile 只从凭据库读到令牌，不读 `$DSH_HOME/.env`。真实企业服务与目标机未联调 |
 | 密钥清单与写入入口 | 已实现，离线验证 | 步骤 4。员工包以 `secrets/` 清单交付密钥，IAM 客户端密钥的绑定并入清单；安装器核对清单、逐条解密写入并删除，旧包按原流程；安装器经已安装插件 CLI 的内部入口 `--deliver-secret` 写入一个引用，没有供管理员预置这类引用的命令。出包自检、桌面壳、Linux 暂存与制包、桌面回执、站点资格、草稿终检与工作流按清单判断。独立制包器仍用 tarball 旁的两个文件（#901）。deb 成品的回执检查用替身在本地验证，真实 `dpkg-deb` 由 CI 的 Linux 作业运行；目标机未实测 |
-| 小原的键展平与桌面暂存 | 已实现，离线验证 | 步骤 5。`xiaoyuan` 命名空间是 9 个标量键，全部由发布配置文档给出：统一构建把文档的段去掉各分组里的 `secrets` 后原样写进 `config.xiaoyuan`（令牌写在 `dev.secrets.pulsarToken` 与 `office.secrets.pulsarToken`）（办公网的键是 `office`，与插件配置同名），两个令牌写进密钥清单，缺键以 `CONFIG_INVALID` 在第一次构建之前停止。小原可以限定网络（`common.build.extensionZones.xiaoyuan`，#993）：限定了就只有那些网络的键必填并进包，别的网络的键被拒；安装器按清单行的区域裁剪，不在那些网络的终端不装。桌面作业不读取任何配置取值，员工包带小原插件时才取 Pulsar SDK；Windows x64 的桌面载荷保留插件并要求原生库，macOS 与 Linux 的暂存副本不含插件、令牌与连接信息。发布工作流未实跑，三种桌面安装包未实测 |
+| 小原的键展平与桌面暂存 | 已实现，离线验证 | 步骤 5。双网交付时，`xiaoyuan` 命名空间有 9 个标量键，全部由发布配置文档给出：统一构建把文档的段去掉各分组里的 `secrets` 后原样写进 `config.xiaoyuan`（令牌写在 `dev.secrets.pulsarToken` 与 `office.secrets.pulsarToken`）（办公网的键是 `office`，与插件配置同名），两个令牌写进密钥清单，缺键以 `CONFIG_INVALID` 在第一次构建之前停止。小原可以限定网络（`common.build.extensionZones.xiaoyuan`，#993）：限定了就只有那些网络的键必填并进包，别的网络的键被拒；安装器按清单行的区域裁剪，不在那些网络的终端不装。桌面作业不读取任何配置取值，员工包带小原插件时才取 Pulsar SDK；四端保留插件、适用网络的加密令牌与连接信息，并校验目标架构的原生库。发布工作流与目标端安装待验 |
 | DOP 工作台登记为桌面扩展 | 已实现，离线验证 | [#993](https://github.com/hrygo/heluo-forge/issues/993)。登记表多一行 `devops-workbench`（`@heluo/forge-plugin-devops-workbench`），不限区，没有自己的配置键：地址取安装期判定的网络区域入口，或工作台自己的四层配置。员工包作业用同一个出包器构建它，桌面作业照包原样暂存，终端资产导出与草稿终检按登记表认它。`tests/build-employee-package.test.mjs`、`tests/stage-desktop-payload.test.mjs` 与 `tests/upload-draft-release.test.mjs` 核对；真实包经 `buildBundle` 出包并通过核验，真实 tag 构建与目标机安装未实测 |
 | 随包插件统一归桌面扩展 | 已实现，离线验证 | CORP-DSH-PLAN-046、CORP-DSH-PLAN-047。哪些扩展随包、各自适用哪个网络由文档的键给出，研发套件与小原是登记表里的角色；统一构建把每个列出的扩展各构建一次，写进员工包清单的行，终端资产只有企业底座，桌面作业照包原样暂存。`tests/build-employee-package.test.mjs` 核对登记表、列表、区域与每一类坏取值在第一次构建之前被拒绝；`tests/stage-desktop-payload.test.mjs` 核对四个目标照包暂存、自己不构建；`tests/extract-plugin-assets.test.mjs` 与 `tests/verify-draft-release.test.mjs` 核对扩展不作为资产发布、草稿上残留的扩展 tarball 被拒绝。发布工作流未实跑 |
 | 目标机的安装、首启与首次企业登录 | 待验证 | 步骤 2 起按 `verify-app-regressions` 技能在三个平台取证 |
@@ -362,7 +362,7 @@ Linux 的 deb 保留加密的密钥文件（[#833](https://github.com/hrygo/helu
 
 运行期读取在锁定宿主上的判据由 `tests/forge-enterprise-host.test.mjs` 覆盖，CI 安装同一版本的 DSH 后以必需检查运行：IAM 的行指明文件为载体时，没有文件则底座不公布任何内容，有文件则 IAM 的回调路由在文件写的路径上而不是 schema 的默认路径上；profile 级补丁重写标记后逐字段覆盖，漏写标记则整行回到行配置；文件不可信时底座只公布身份字段与 `network`。IAM 的合并次序另见 `packages/forge-core-iam/test/enterprise-config.test.mjs`，它按宿主的做法挂载插件：行经 schema 归一化后交给 `apply`，原始行挂在 fiber 上。
 
-小原在锁定宿主上的判据同在 `tests/forge-enterprise-host.test.mjs`：只写 `enabled: true` 的行通过宿主的 schema 校验；统一配置文件没有 `xiaoyuan` 段时装配以 `CONFIG_INVALID` 失败、底座不公布该段，有则原样公布、插件注册管理入口；profile 级行整段替换，漏写 `enabled` 即关闭，带 `defaultEnvironment` 的旧行照常装配；区域记录与 `xiaoyuan` 段出现在同一个底座对象上；不装企业底座的 Profile 由宿主默认本地凭据服务从 `$DSH_HOME/.env` 解析两个令牌引用。出包与暂存的判据是离线用例：`tests/build-employee-package.test.mjs` 核对 7 个非密钥键写进 `config.xiaoyuan`、两个令牌进密钥清单、插件的行只写 `enabled: true`、包内其余文件不含令牌取值、缺键时在第一次构建之前停止；`tests/stage-desktop-payload.test.mjs` 核对 Windows x64 保留插件并要求原生库、其余目标把插件连同令牌与连接信息拿掉后包仍可核对，以及工作流里没有任何桌面作业映射配置；`tests/env-contract.test.mjs` 核对 9 个键的落点与两个令牌的引用名。
+小原在锁定宿主上的判据同在 `tests/forge-enterprise-host.test.mjs`：只写 `enabled: true` 的行通过宿主的 schema 校验；统一配置文件没有 `xiaoyuan` 段时装配以 `CONFIG_INVALID` 失败、底座不公布该段，有则原样公布、插件注册管理入口；profile 级行整段替换，漏写 `enabled` 即关闭，带 `defaultEnvironment` 的旧行照常装配；区域记录与 `xiaoyuan` 段出现在同一个底座对象上；不装企业底座的 Profile 由宿主默认本地凭据服务从 `$DSH_HOME/.env` 解析两个令牌引用。出包与暂存的判据是离线用例：`tests/build-employee-package.test.mjs` 核对 7 个非密钥键写进 `config.xiaoyuan`、两个令牌进密钥清单、插件的行只写 `enabled: true`、包内其余文件不含令牌取值、缺键时在第一次构建之前停止；`tests/stage-desktop-payload.test.mjs` 核对 四端保留插件、加密令牌和连接信息并要求匹配原生库，以及工作流里没有任何桌面作业映射配置；`tests/env-contract.test.mjs` 核对 9 个键的落点与两个令牌的引用名。
 
 与统一配置文件在包内这一段有关的判据同样只有离线用例：`tests/enterprise-config-file.test.mjs` 核对构建脚本、桌面壳与安装器对同一个文件的接受范围一致；`tests/build-employee-package.test.mjs` 核对出包写出的内容不含密钥取值、两个取值入口写出同一份文件、包内不再有按文件分开的配置；`tests/init-enterprise-plugin.test.mjs` 核对文件不可信时在写任何东西之前停止、安装成功后原样复制；`services/forge-desktop/test/first-run.test.mjs` 与 `updater.test.mjs` 核对桌面壳的读取与拒绝。
 

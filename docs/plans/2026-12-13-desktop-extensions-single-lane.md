@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-047 |
 | 文档名称 | 桌面扩展统一通道实施方案 |
-| 版本 | V0.8 |
+| 版本 | V0.9 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -141,7 +141,7 @@ G-C 在同一条任务分支上先行修复（提交 `5fb4d4d4`）：终端资�
 1. **登记表加一行**：在 `services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS` 里写 `{ role, package, zoneKey }`。`zoneKey: true` 时声明自动多出一个区域键，不用另行登记。
 2. **配置键**：扩展的企业配置键登记在声明里它自己的命名空间下；随包时必须给出的键，在 `description` 里写明「`HELUO_DESKTOP_EXTENSIONS` 列有 <角色> 时必填」。键是否齐全的判定写在 `scripts/build-employee-package.mjs`，小原的 `xiaoyuanConfigFromEnv` 是参照；判定随包时键齐不齐的逻辑目前只有这一份，第三个扩展需要时再抽成公共的。
 3. **出包**：能用 `buildBundle` 按包名出包的插件经 `buildDesktopExtension` 出包，不需要改脚本。确有特殊处理（行里只写开关、伴随包、绑定企业底座的精确版本）时在出包脚本的扩展循环里加分支，并在 PR 里说明为什么不能靠扩展点。
-4. **桌面目标**：扩展带只在某个平台可用的原生库时，在 `scripts/stage-desktop-payload.mjs` 写明哪些桌面载荷保留它；小原因 Pulsar 原生库只随 Windows x64 是参照。
+4. **桌面目标**：有原生依赖的扩展须在 `scripts/stage-desktop-payload.mjs` 中按目标架构校验。小原的 Pulsar 原生库按 Windows x64、macOS ARM64、Linux x86_64 和 Linux ARM64 分别装配。
 5. **用例**：`tests/build-employee-package.test.mjs` 的第一条用例断言登记表的全部内容，改表即失败。按受影响的脚本更新 `tests/stage-desktop-payload.test.mjs`、`tests/extract-plugin-assets.test.mjs`、`tests/upload-draft-release.test.mjs` 与 `tests/verify-draft-release.test.mjs` 的夹具，终端资产导出、草稿清理与终检按登记表认包，脚本本身不用改。
 6. **文档**：规范的键表、端到端方案的包内布局、设计索引与该模块的验证记录。
 7. **启用**：管理员把角色写进文档的 `HELUO_DESKTOP_EXTENSIONS`，并重新保存 Secret。没有写就不会随包。

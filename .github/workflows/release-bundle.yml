@@ -367,8 +367,8 @@ jobs:
             --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+            const { releaseId, sourceAssetId, xiaoyuan } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\nxiaoyuan=" + xiaoyuan + "\n");
           ' "$RUNNER_TEMP/employee-source.json"
       - name: Install the pinned build toolchain
         run: |
@@ -389,12 +389,22 @@ jobs:
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
+        shell: bash
+        env:
+          XIAOYUAN: ${{ steps.employee-package.outputs.xiaoyuan }}
         run: |
+          options=()
+          if [[ "$XIAOYUAN" == 'true' ]]; then
+            sdk="$RUNNER_TEMP/xiaoyuan-pulsar-sdk"
+            node scripts/prepare-pulsar-sdk.mjs mac-arm64 "$sdk"
+            options+=(--pulsar-sdk "$sdk")
+          fi
           node scripts/stage-desktop-payload.mjs \
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target mac-arm64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            "${options[@]}"
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
@@ -502,26 +512,14 @@ jobs:
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
-        id: stage
         shell: bash
         env:
           XIAOYUAN: ${{ steps.employee-package.outputs.xiaoyuan }}
         run: |
           options=()
-          # The Xiaoyuan plugin is bound to Windows x64 by its Pulsar SDK. The employee package
-          # says whether the enterprise configured it, so the SDK is fetched only then. This job
-          # maps no configuration value: the plugin, its connection and its tokens are already
-          # in the employee package the employee job built.
           if [[ "$XIAOYUAN" == 'true' ]]; then
             sdk="$RUNNER_TEMP/xiaoyuan-pulsar-sdk"
-            mkdir -p "$sdk"
-            cp services/forge-desktop/pulsar-sdk/{package.json,package-lock.json} "$sdk/"
-            (cd "$sdk" && npm ci --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund)
-            archive="$RUNNER_TEMP/pulsar-win-x64.tgz"
-            url="$(node -p 'require("./services/forge-desktop/runtime-lock.json").pulsar.winX64.archiveUrl')"
-            curl --fail --silent --show-error --retry 2 --max-time 180 "$url" -o "$archive"
-            node scripts/prepare-windows-pulsar-sdk.mjs "$sdk" "$archive"
-            (cd "$sdk/node_modules/pulsar-client" && node GenCertFile.js)
+            node scripts/prepare-pulsar-sdk.mjs win-x64 "$sdk"
             options+=(--pulsar-sdk "$sdk")
           fi
           node scripts/stage-desktop-payload.mjs \
@@ -621,8 +619,8 @@ jobs:
             --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+            const { releaseId, sourceAssetId, xiaoyuan } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\nxiaoyuan=" + xiaoyuan + "\n");
           ' "$RUNNER_TEMP/employee-source.json"
       - name: Install the pinned build toolchain
         run: |
@@ -641,12 +639,22 @@ jobs:
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
+        shell: bash
+        env:
+          XIAOYUAN: ${{ steps.employee-package.outputs.xiaoyuan }}
         run: |
+          options=()
+          if [[ "$XIAOYUAN" == 'true' ]]; then
+            sdk="$RUNNER_TEMP/xiaoyuan-pulsar-sdk"
+            node scripts/prepare-pulsar-sdk.mjs linux-x64 "$sdk"
+            options+=(--pulsar-sdk "$sdk")
+          fi
           node scripts/stage-desktop-payload.mjs \
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target linux-x64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            "${options[@]}"
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
@@ -737,8 +745,8 @@ jobs:
             --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+            const { releaseId, sourceAssetId, xiaoyuan } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\nxiaoyuan=" + xiaoyuan + "\n");
           ' "$RUNNER_TEMP/employee-source.json"
       - name: Install the pinned build toolchain
         run: |
@@ -757,12 +765,22 @@ jobs:
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
       - name: Stage the desktop payload
+        shell: bash
+        env:
+          XIAOYUAN: ${{ steps.employee-package.outputs.xiaoyuan }}
         run: |
+          options=()
+          if [[ "$XIAOYUAN" == 'true' ]]; then
+            sdk="$RUNNER_TEMP/xiaoyuan-pulsar-sdk"
+            node scripts/prepare-pulsar-sdk.mjs linux-arm64 "$sdk"
+            options+=(--pulsar-sdk "$sdk")
+          fi
           node scripts/stage-desktop-payload.mjs \
             --output "$STAGED_DIR" \
             --dsh-tgz "$DSH_TGZ" \
             --target linux-arm64 \
-            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets"
+            --employee-assets "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
+            "${options[@]}"
       - name: Stage the bundled runtime
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.

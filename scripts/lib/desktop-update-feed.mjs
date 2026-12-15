@@ -49,6 +49,15 @@ export function embedsSecret({ secretEmbedded, clientSecretEmbedded } = {}) {
   return secretEmbedded ?? clientSecretEmbedded;
 }
 
+export function carriesXiaoyuan(manifest) {
+  return Array.isArray(manifest?.packages) && manifest.packages.some((pkg) => pkg?.name === '@heluo/forge-plugin-xiaoyuan');
+}
+
+/** Older receipts omit the flag when the plugin is absent. Every target must agree with its source. */
+export function matchesXiaoyuanDelivery(manifest, { xiaoyuanConfigEmbedded = false }) {
+  return xiaoyuanConfigEmbedded === carriesXiaoyuan(manifest);
+}
+
 /** Desktop installers (including the Linux DEB, which keeps the encrypted files) carry the same secrets as the employee ZIP. */
 export function desktopArtifactEmbedsClientSecret(_fileName, employeeSecretEmbedded) {
   return Boolean(employeeSecretEmbedded);

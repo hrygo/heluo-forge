@@ -137,6 +137,7 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
       sha256: sha256(bytes),
       bytes: bytes.length,
       clientSecretEmbedded: false,
+      ...(inPackage.some(({ role }) => role === 'xiaoyuan') && { xiaoyuanConfigEmbedded: true }),
     }, null, 2)}\n`);
   }
   const dir = join(root, 'assets');
@@ -531,12 +532,10 @@ test('离线组装的失败关闭：输出已存在、包不对版、包不可�
   const privateReceiptPath = join(privateWindows.dir, desktopReceiptName(privateWindows.name('exe')));
   const privateReceipt = JSON.parse(readFileSync(privateReceiptPath, 'utf8'));
   writeFileSync(privateReceiptPath, JSON.stringify({ ...privateReceipt, xiaoyuanConfigEmbedded: true }));
-  const privateSiteReceipt = await buildSitePackage({
+  await rejects(buildSitePackage({
     tag: TAG, assetsDir: privateWindows.dir, output: join(privateWindows.root, 'site'), releaseDate: RELEASE_DATE,
     allowEmbeddedClientSecret: true,
-  });
-  assert.equal(privateSiteReceipt.archive.name, `heluo-forge-site-${TAG}.zip`);
-  assert.equal(existsSync(join(privateWindows.root, 'site', `heluo-forge-site-${TAG}.zip`)), true);
+  }), 'PACKAGE_INCOMPLETE', /Xiaoyuan delivery/u);
 
   // A package that declares no install unit names nothing this package can publish.
   const bare = fakeRelease(t, { manifest: { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, clientSecretEmbedded: false, packages: [] } });
@@ -878,12 +877,12 @@ function siteJobProblems(workflow) {
   const windows = jobBlock(workflow, 'desktop-windows');
   const blockmapMove = /mv "\$RUNNER_TEMP\/dist\/"heluo-forge-enterprise-\*-setup-\*\.exe\.blockmap "\$RUNNER_TEMP\/upload\/"/u;
   if (!blockmapMove.test(windows)) problems.push('desktop-windows must move the installer blockmap to the upload directory beside the installer');
-  const windowsReceipt = windows.split('node scripts/write-desktop-receipt.mjs ')[1]?.split('      - name:')[0];
-  if (!windowsReceipt?.includes('--employee-manifest "$STAGED_DIR/resources/enterprise-assets/employee-manifest.json"')) {
-    problems.push('Windows receipts must read the staged manifest with Xiaoyuan delivery');
-  }
   for (const lane of DESKTOP_LANES) {
     const block = jobBlock(workflow, lane);
+    const receipt = block.split('node scripts/write-desktop-receipt.mjs ')[1]?.split('      - name:')[0];
+    if (!receipt?.includes('--employee-manifest "$STAGED_DIR/resources/enterprise-assets/employee-manifest.json"')) {
+      problems.push(`${lane} receipts must read the staged manifest with Xiaoyuan delivery`);
+    }
     const write = /node scripts\/write-desktop-receipt\.mjs \\\n {12}--source-receipt "\$RUNNER_TEMP\/employee-handoff\/employee-source-receipt\.json"/u;
     if (!write.test(block) || block.search(write) > block.indexOf('node scripts/upload-draft-release.mjs')) {
       problems.push(`${lane} must write per-artifact receipts bound to the employee source before uploading`);
@@ -980,7 +979,7 @@ test('流水线契约：站点等待员工包与四端作业，按来源回执�
   const mutateSite = (from, to = '') => workflow.replace(site, site.replace(from, to));
   const mutations = [
     ['重建仍保留旧站点', workflow.replace('--prune-site-package', ''), /invalidate the previous site/u],
-    ['Windows 回执读取装配前清单', workflow.replace(/(\n  desktop-windows:\n[\s\S]*?)--employee-manifest "\$STAGED_DIR\/resources\/enterprise-assets\/employee-manifest\.json"/u, '$1--employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json"'), /Windows receipts must read the staged manifest/u],
+    ['Windows 回执读取装配前清单', workflow.replace(/(\n  desktop-windows:\n[\s\S]*?)--employee-manifest "\$STAGED_DIR\/resources\/enterprise-assets\/employee-manifest\.json"/u, '$1--employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json"'), /desktop-windows receipts must read the staged manifest/u],
     ['Windows 不传 blockmap', workflow.replace('.exe.blockmap "$RUNNER_TEMP/upload/"', '.exe.unneeded "$RUNNER_TEMP/upload/"'), /blockmap/u],
     ['桌面回执缺少员工来源', workflow.replace(/(node scripts\/write-desktop-receipt\.mjs \\\n) {12}--source-receipt [^\n]+\n/u, '$1'), /receipts bound to the employee source/u],
     ...SITE_NEEDS.map((job) => [
@@ -1108,11 +1107,9 @@ test('writeDesktopReceipts binds installer digests, the employee source and the 
   assert.equal(boundDmg.blockmap, undefined);
 
   writeFileSync(manifestPath, JSON.stringify({ clientSecretEmbedded: false, packages: [{ name: '@heluo/forge-plugin-xiaoyuan' }] }));
-  assert.throws(() => writeDesktopReceipts({ employeeManifest: manifestPath, uploadDir: boundUploadDir, employeeSource }),
-    { code: 'PACKAGE_INCOMPLETE' });
-  rmSync(join(boundUploadDir, dmgName));
-  assert.equal(writeDesktopReceipts({ employeeManifest: manifestPath, uploadDir: boundUploadDir, employeeSource })[0]
-    .xiaoyuanConfigEmbedded, true);
+  const withXiaoyuan = writeDesktopReceipts({ employeeManifest: manifestPath, uploadDir: boundUploadDir, employeeSource });
+  assert.equal(withXiaoyuan.length, 2);
+  for (const receipt of withXiaoyuan) assert.equal(receipt.xiaoyuanConfigEmbedded, true);
 });
 
 test('DEB 回执检查两种架构的成品目录，拒绝 IAM 源文件及绑定', { skip: process.platform !== 'linux' }, (t) => {

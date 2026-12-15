@@ -190,7 +190,7 @@ test('desktop staging reads the exact current employee asset and expands it bene
 });
 
 test('desktop staging says whether the employee package carries the Xiaoyuan plugin, from its manifest', async (t) => {
-  // The Windows lane fetches the Pulsar SDK only when this is true; the manifest says it by name.
+  // Each desktop lane fetches its Pulsar SDK only when this is true; the manifest says it by name.
   const tarball = 'forge-xiaoyuan-1.2.3-corp.1.tgz';
   const bytes = Buffer.from('xiaoyuan plugin tarball\n');
   const { bytes: archive } = employeePackage(t, {

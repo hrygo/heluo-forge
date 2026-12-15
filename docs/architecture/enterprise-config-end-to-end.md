@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-010 |
 | 文档名称 | 企业配置端到端方案 |
-| 版本 | V0.18 |
+| 版本 | V0.19 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -103,14 +103,13 @@ flowchart LR
 |---|---|---|
 | `employee` | 暂存发布配置文档，运行统一构建：产出员工包，列出的每个扩展各构建一次，与归档摘要 | 一个 Secret `HELUO_RELEASE_CONFIG`，整份文档 |
 | `plugin` | 从员工包取出企业底座，作为唯一独立的插件资产挂回草稿；其余扩展只随员工包交付 | 下游，读草稿里的员工包 |
-| `desktop-windows` | 暂存 Windows 桌面载荷，扩展照包原样带上；员工包带小原插件时取 Pulsar SDK | 下游，读草稿里的员工包 |
-| `desktop-mac`、`desktop-linux-x64`、`desktop-linux-arm64` | 构建桌面安装包 | 下游 |
+| `desktop-windows`、`desktop-mac`、`desktop-linux-x64`、`desktop-linux-arm64` | 逐端构建桌面安装包，员工包带小原插件时取对应目标的 Pulsar SDK | 下游，读草稿里的员工包 |
 | `site` | 构建内网下载站包 | 下游 |
 | `verify-draft` | 终检草稿上的每一项资产 | 下游 |
 
 - 八个作业都声明 `environment: release-bundle`，只有进入该环境的作业能读到环境的 Secret；工作流只在员工包作业映射它。
 - 员工包作业先暂存再构建。暂存步骤在 `env:` 下映射这一个 Secret，运行 `node scripts/env-contract.mjs stage --output "$RUNNER_TEMP/release-config.json"`：解析文档，用构建自己的规则校验，为每个取值登记遮盖，写出 `0600` 的文件，并把各部分与段里写出的路径写进步骤摘要。构建步骤带 `--config-json` 与 `--remove-config-json` 读这个文件，读完即删，不读环境，也不读自带的文件；作业的最后一步无论成败都再删一次，覆盖没走到构建的运行。`check:repo` 核对这几步的形态。
-- 只有员工包作业读取配置取值。桌面作业读草稿里的员工包：员工包作业已经把列出的每个扩展各构建一次，哪些随包、各自适用哪个网络写在员工包清单的行里。桌面作业照包原样暂存，不构建。Windows 作业是否取 Pulsar SDK，由同次运行里员工包暂存步骤的输出决定。
+- 只有员工包作业读取配置取值。桌面作业读草稿里的员工包：员工包作业已经把列出的每个扩展各构建一次，哪些随包、各自适用哪个网络写在员工包清单的行里。桌面作业照包原样暂存，不构建。各桌面作业是否取 Pulsar SDK，由同次运行里员工包暂存步骤的输出决定。
 - 文档里出现声明不知道的部分、段或路径，段放错了部分，或声明里有、文档不携带的键，暂存步骤以 `CONFIG_UNKNOWN_KEY` 或 `CONFIG_INVALID` 停止并点名路径。
 - 构建不在 CI 上核验 Discovery，因为 runner 访问不到企业 IAM；回执记为未核验，首次企业登录时验证。
 
@@ -159,7 +158,7 @@ flowchart LR
 - 公版制品保持配置中性，由 `assertNeutralPatch` 校验。
 - `xiaoyuan-plugin/` 里插件的补丁行只写 `enabled: true`，连接信息与令牌都不在插件包内。
 - 除企业底座外的每个随包插件都在员工包里，由员工包作业各构建一次。`employee-manifest.json` 的 `packages` 除企业底座外一行一个扩展，带角色与可选的适用网络；桌面作业照包原样暂存，不构建。
-- 带小原插件的员工包只有 Windows x64 的桌面载荷保留它，Pulsar 原生库只有这一个构建随桌面安装包交付。macOS 与 Linux 的桌面作业暂存时，把 `xiaoyuan-plugin/`、它的两个令牌文件与清单条目、统一配置文件的 `xiaoyuan` 段从员工包副本里拿掉，`employee-manifest.json` 与 `SHA256SUMS` 同步改写。
+- 员工包带小原插件时，四个桌面作业均保留插件归档、统一配置文件的 `xiaoyuan` 段及密钥清单中的加密令牌，并按制品的操作系统和 CPU 架构装配 Pulsar SDK。归档摘要、原生库架构或原生库摘要不匹配时停止构建。桌面回执中的 `xiaoyuanConfigEmbedded` 必须与同次员工包一致。
 
 ## 7. 安装与首启
 
@@ -339,7 +338,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | 问题 | 需要谁回答 | 截止 |
 |---|---|---|
 | 小原的 9 个键由谁在何时写进发布配置文档 | 项目负责人 | 首次制包前。文档里不写，出包就不带小原插件 |
-| 小原的取值在员工包作业里随统一配置文件与清单一并写出，Windows 桌面作业只取 Pulsar SDK 与暂存 | 项目负责人 | 已按[实施方案 §10](../plans/2026-12-10-enterprise-config-single-source.md#10-开工前须裁定的选择)的建议实施，待确认 |
-| macOS 与 Linux 的桌面载荷不带小原插件 | 项目负责人 | 已按实施方案 §10 的建议实施，待确认 |
+| 小原的取值在员工包作业里随统一配置文件与清单一并写出，各桌面作业只取 Pulsar SDK 与暂存 | 项目负责人 | 已按[实施方案 §10](../plans/2026-12-10-enterprise-config-single-source.md#10-开工前须裁定的选择)的建议实施，待确认 |
+| Windows x64、macOS ARM64 和 Linux 双架构按同一扩展清单随包交付小原插件 | 项目负责人 | 2026-12-15 确认平台范围。原生依赖与目标端验证见[小原插件设计](../design/plugins/forge-xiaoyuan.md#2026-12-15-四端桌面装配验证) |
 | 环境里逐键保存的 Secret、两个 Variable（`HELUO_PUBLIC_LICENSE`、`HELUO_WITH_ENGINEERING`），以及两条旧 JSON 形态的 Secret 与仓库级的同名 Variable（`HELUO_XIAOYUAN_DEV_CONFIG`、`HELUO_XIAOYUAN_OA_CONFIG`）何时删除 | 项目负责人 | 首次用文档出包成功之后。它们不再被读取，留着也不生效。并入时把 `HELUO_WITH_ENGINEERING` 的现行取值换成文档 `build` 段里 `desktopExtensions` 的一项 `engineering`；文档里留着 `HELUO_WITH_ENGINEERING` 这个键会被拒绝 |
 | 独立制包器与本机文件入口的退役时点（#901） | 项目负责人 | 另行裁定 |
