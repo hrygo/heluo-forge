@@ -1079,6 +1079,76 @@
       "sha256": "80408206cd207ff0b5a2d03718e1716c5d410839b53d24dd6e58a0cd08eddabf"
     },
     {
+      "path": "components/forge-xiaoyuan-app-icon.png",
+      "bytes": 35558,
+      "sha256": "b1facd4c4fd24e194dbd3eb46d2f1271427f140aa8fd18e6269c79a7dfc2f357"
+    },
+    {
+      "path": "components/forge-xiaoyuan-app-icon.svg",
+      "bytes": 2692,
+      "sha256": "051deb9adc554722464e1190749cd981e083c7e2cdb938e7e140e8891a204156"
+    },
+    {
+      "path": "components/forge-xiaoyuan-lockup.png",
+      "bytes": 77142,
+      "sha256": "921beb844024805255a51932d4afb1a9ef68b81478c88abd675c3ea99fab0487"
+    },
+    {
+      "path": "components/forge-xiaoyuan-lockup.svg",
+      "bytes": 3922,
+      "sha256": "4f5ed2933d1eccbf70444c5e4752d138d59808d2aedee548135a74b7e23c3dec"
+    },
+    {
+      "path": "components/forge-xiaoyuan-symbol-mono-dark.png",
+      "bytes": 18098,
+      "sha256": "b53a349179ace51f347223146b5d1f7a5c373f5e16a3b3e4dd8e300f072a0aee"
+    },
+    {
+      "path": "components/forge-xiaoyuan-symbol-mono-dark.svg",
+      "bytes": 2610,
+      "sha256": "22431f98288a3724af9ec1dcf161acbff3924e86f7bbfa35a5da11b9b89cc8ff"
+    },
+    {
+      "path": "components/forge-xiaoyuan-symbol-mono-light.png",
+      "bytes": 14276,
+      "sha256": "9ba86717a703f5741a518fce18fbe613cd91972a4a07c80002c7191e313aa72d"
+    },
+    {
+      "path": "components/forge-xiaoyuan-symbol-mono-light.svg",
+      "bytes": 2610,
+      "sha256": "496ea8b371692778a7c2eab992693af66871469cc4e857f913f62f64dc7c89d4"
+    },
+    {
+      "path": "components/forge-xiaoyuan-symbol-on-light.png",
+      "bytes": 28957,
+      "sha256": "74b4f61cda3d21a98d4160e949131b3ccda85b194e90155e2425f6166972f73f"
+    },
+    {
+      "path": "components/forge-xiaoyuan-symbol-on-light.svg",
+      "bytes": 2555,
+      "sha256": "01a2c68977c44c0a6ac67a22829ca15fea8bc2bc20095e983b2e7b43f61a110e"
+    },
+    {
+      "path": "components/forge-xiaoyuan-symbol-outline.png",
+      "bytes": 26568,
+      "sha256": "d6d4c894ce74432e2ffa7608b987dd4f2d6bbe6e6d6802a5b8e7236682a2e905"
+    },
+    {
+      "path": "components/forge-xiaoyuan-symbol-outline.svg",
+      "bytes": 2723,
+      "sha256": "5afb6eb9961dbb82472a2179d799fb86157a6f9197224f3095d9c10fa2785a6c"
+    },
+    {
+      "path": "components/forge-xiaoyuan-symbol.png",
+      "bytes": 27171,
+      "sha256": "40ad65d7bf921bbe8401ba09054ddb214bf2088eb7e36116a3b9e340b3b3e1db"
+    },
+    {
+      "path": "components/forge-xiaoyuan-symbol.svg",
+      "bytes": 2555,
+      "sha256": "e8ec74a99bfb094540eb2f4ce2d6d3ac82ed48b06f974ea84408a8498caaf63a"
+    },
+    {
       "path": "components/market-index-app-icon.png",
       "bytes": 38050,
       "sha256": "b01ccf419cc96b3539e2e00a3b233c8b4793cb3ce3dc78620444579e5a33010f"
@@ -1160,8 +1230,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 51825,
-      "sha256": "47dd66f0853b3cdcf21d2ad86f58d0c1a1bb791b99021c73cd7e21d3e06c11a3"
+      "bytes": 52521,
+      "sha256": "d700fc33d1e6c41fe25f4d7795b087a5b0c4845b188f7a9a35615967ca70a4e0"
     },
     {
       "path": "primary/app-icon-white.png",
@@ -1974,6 +2044,41 @@
       "sha256": "b5e52a8719675b8f7234873cf911174dadd2999d654d0f72d7687676ac082711"
     },
     {
+      "path": "sizes/forge-xiaoyuan-1024.png",
+      "bytes": 64741,
+      "sha256": "2dd4538b5414080c44e922cf3b5b7dea6146dcfb9a47c013cc22b7aa0109ba25"
+    },
+    {
+      "path": "sizes/forge-xiaoyuan-128.png",
+      "bytes": 4993,
+      "sha256": "83e0caf622b9ee341bad3854eb03017be5131d80a84b8ba0a434e008d7fdd2e9"
+    },
+    {
+      "path": "sizes/forge-xiaoyuan-16.png",
+      "bytes": 495,
+      "sha256": "559d6b8d42244e5853cea6f32d15d80d274bc3e562fd9672371f0078b0ffe65f"
+    },
+    {
+      "path": "sizes/forge-xiaoyuan-256.png",
+      "bytes": 11682,
+      "sha256": "e42e8bd5d5d0624f777afd13c034a5110af9b89d108f52e21ca6afefbcacfa45"
+    },
+    {
+      "path": "sizes/forge-xiaoyuan-32.png",
+      "bytes": 1059,
+      "sha256": "fdee144db00600729376e4fcd0fe2dfb15c85de2b283e026ebbd8e2e23e108b9"
+    },
+    {
+      "path": "sizes/forge-xiaoyuan-512.png",
+      "bytes": 27171,
+      "sha256": "40ad65d7bf921bbe8401ba09054ddb214bf2088eb7e36116a3b9e340b3b3e1db"
+    },
+    {
+      "path": "sizes/forge-xiaoyuan-64.png",
+      "bytes": 2318,
+      "sha256": "833eadc20690320dd79401842fbf1e049e9677d98d1bd4f09fe2b7810c1d45ca"
+    },
+    {
       "path": "sizes/market-index-1024.png",
       "bytes": 77225,
       "sha256": "f765b6b987bf12fe156d812114d5d11944625a5bd2eb31c88f4856461764f259"
@@ -2676,6 +2781,9 @@
     "forge-credentials-keychain": {
       "design": "精炼盘龙钥盾：环形螭龙首尾相衔护一枚锁孔，单一连续笔画、开阔中心留白",
       "reference": "reference/concept-12-credentials-keychain.png"
+    },
+    "forge-xiaoyuan": {
+      "design": "灵犀传讯：苍螭环抱圆角对话气泡与四芒星 AI 镂空，象征手机端小原 AI 助手与桌面端双向通道"
     }
   },
   "productIcon": {
