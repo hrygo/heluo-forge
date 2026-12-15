@@ -171,7 +171,7 @@ jobs:
       - name: Link workspace packages
         run: node scripts/link-workspace.mjs
       - name: Run unit and integration tests (1/2)
-        run: node --run test:unit -- --test-shard=1/2
+        run: node scripts/run-unit-shard.mjs --shard=1/2
 
   verify-shard-2:
     name: verify workload (ubuntu-x64, shard 2/2)
@@ -189,7 +189,7 @@ jobs:
       - name: Verify PR-Agent coverage adapter
         run: python3 -B tests/pr-agent-coverage.test.py
       - name: Run unit and integration tests (2/2)
-        run: node --run test:unit -- --test-shard=2/2
+        run: node scripts/run-unit-shard.mjs --shard=2/2
 
   # Keep the required platform contexts stable even when their jobs skip.
   native-linux-x64:
