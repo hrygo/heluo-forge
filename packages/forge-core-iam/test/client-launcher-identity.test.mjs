@@ -186,6 +186,31 @@ test('排障诊断快照不含任何画像字段', async () => {
     '诊断快照只允许状态与错误码，不得带上身份或画像字段');
 });
 
+test('会话过期后收起态 tooltip 不再携带旧画像明细', async (t) => {
+  const view = baseView({
+    state: 'expired', signedIn: false, canSignOut: false, canSignIn: true, renewal: 'unavailable',
+    principal: 'E90210', identity: { ...fullIdentity },
+  });
+  // 过期会话：tooltip 只有状态提示，旧画像一个字都不出现。
+  const rail = await launcher(t, view, { wide: false });
+  const button = launcherButton(rail.render());
+  assert.doesNotMatch(button.props.title, /张三|A0001|审计部/);
+  // 对照：就绪会话仍按收起态约定把明细放进 tooltip。
+  const readyRail = await launcher(t, baseView({ identity: { ...fullIdentity } }), { wide: false });
+  assert.match(launcherButton(readyRail.render()).props.title, /姓名 张三/);
+});
+
+test('只有工号没有姓名时，主标题与副标题不重复展示同一工号', async (t) => {
+  const panel = await launcher(t, baseView({ identity: { workNo: 'A0001', department: '审计部' } }));
+  const tree = panel.render();
+  const title = find(tree, (node) => node.props?.className === 'fiam-launcher-title');
+  assert.equal(panel.text(title), 'A0001');
+  const subtitle = find(tree, (node) => node.props?.className === 'fiam-launcher-subtitle');
+  // 工号已在主标题：副标题只补部门，不再重复拼同一工号。
+  assert.equal(panel.text(subtitle), '审计部');
+  assert.equal(subtitle.props.title, '审计部');
+});
+
 test('长文本走省略排版且不撑破布局', async (t) => {
   const longPath = `${'示例集团/'.repeat(40)}审计部`;
   const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: 'A0001', department: '审计部', departmentPath: longPath } }));
