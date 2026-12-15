@@ -213,6 +213,13 @@ function verifyReleaseManifest(releaseManifest, { expectedNote, input, source, e
   if (!sameEntryList(releaseManifest.packages, expectedPackages, ['name', 'version', 'sha256'])) {
     fail('RELEASE_MANIFEST_MISMATCH', 'the draft Release manifest package list does not match the employee manifest');
   }
+  const actualByName = new Map(releaseManifest.packages.map((entry) => [entry.name, entry]));
+  for (const pkg of employeeManifest.packages) {
+    if (pkg.upstream === undefined) continue;
+    if (JSON.stringify(actualByName.get(pkg.name)?.upstream) !== JSON.stringify(pkg.upstream)) {
+      fail('RELEASE_MANIFEST_MISMATCH', `the draft Release manifest upstream provenance for ${pkg.name} does not match the employee manifest`);
+    }
+  }
   const expectedCompanions = (employeeManifest.companions ?? []).map(({ name, version, required, bytes, sha256 }) => ({
     name, version, required, bytes, sha256,
   }));

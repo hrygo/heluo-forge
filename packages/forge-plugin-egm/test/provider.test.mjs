@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+
+import { apply } from '../src/index.mjs';
+import {
+  BUNDLED_SKILL_RANK,
+  createEgmSkillProvider,
+  DEFAULT_ADAPTER_DOC,
+  invocationPolicyFor,
+  PROVIDER_NAME,
+  SOURCE_NAME,
+} from '../src/provider.mjs';
+import { EGM_ERROR_CODES, EgmSnapshotError } from '../src/snapshot.mjs';
+import { createTempDir, EGM_SKILL_NAMES, SAMPLE_COMMIT, writeSyntheticEgmSnapshot } from './helpers/egm-fixture.mjs';
+
+test('provider exposes all 9 skills with rank 600, router-only model invocation, and per-skill resourceBase', async (t) => {
+  const snapshotDir = writeSyntheticEgmSnapshot(createTempDir(t));
+  const provider = createEgmSkillProvider({ snapshotDir });
+
+  assert.equal(provider.name, PROVIDER_NAME);
+  const candidates = await provider.list();
+  assert.equal(candidates.length, 9);
+  assert.deepEqual(candidates.map((c) => c.name).sort(), [...EGM_SKILL_NAMES].sort());
+
+  for (const candidate of candidates) {
+    assert.equal(candidate.provider, PROVIDER_NAME);
+    assert.equal(candidate.source, SOURCE_NAME);
+    assert.equal(candidate.rank, BUNDLED_SKILL_RANK);
+    assert.equal(candidate.rank, 600);
+    assert.equal(candidate.invocation.userInvocable, true);
+    assert.equal(candidate.invocation.modelInvocable, candidate.name === 'egm');
+    assert.deepEqual(candidate.invocation, invocationPolicyFor(candidate.name));
+    assert.equal(candidate.resourceBase.kind, 'directory');
+    assert.equal(candidate.resourceBase.path, join(snapshotDir, 'skills', candidate.name));
+
+    // Relative links in upstream SKILL.md resolve against the skill's own resourceBase.
+    assert.equal(existsSync(resolve(candidate.resourceBase.path, '../../resources/execution_instructions.md')), true);
+    assert.equal(existsSync(resolve(candidate.resourceBase.path, '../../agents/zoom_out.md')), true);
+    assert.equal(existsSync(resolve(candidate.resourceBase.path, '../../docs/harnesses.md')), true);
+  }
+});
+
+test('provider.get prepends DSH adapter notice and preserves upstream body verbatim', async (t) => {
+  const snapshotDir = writeSyntheticEgmSnapshot(createTempDir(t));
+  const provider = createEgmSkillProvider({ snapshotDir });
+  const candidates = await provider.list();
+  const egmCandidate = candidates.find((c) => c.name === 'egm');
+
+  const loadedByCandidate = await provider.get(egmCandidate);
+  assert.ok(loadedByCandidate.content.includes('DSH Runtime Adapter Notice'));
+  assert.ok(loadedByCandidate.content.includes(DEFAULT_ADAPTER_DOC));
+  assert.ok(loadedByCandidate.content.includes(SAMPLE_COMMIT.slice(0, 12)));
+  assert.ok(loadedByCandidate.content.includes('Verbatim marker for egm.'));
+  assert.ok(loadedByCandidate.content.endsWith('Verbatim marker for egm.\n'));
+
+  const loadedByName = await provider.get('egm-review');
+  assert.equal(loadedByName.name, 'egm-review');
+  assert.equal(loadedByName.invocation.modelInvocable, false);
+  assert.ok(loadedByName.content.includes('Verbatim marker for egm-review.'));
+
+  assert.equal(await provider.get('non-existent'), undefined);
+  assert.equal(await provider.get({ name: '' }), undefined);
+
+  const adapterText = readFileSync(DEFAULT_ADAPTER_DOC, 'utf8');
+  assert.match(adapterText, /subagent/u);
+  assert.match(adapterText, /subagent_fork/u);
+  assert.match(adapterText, /ask_user_question/u);
+  assert.match(adapterText, /awk 'END\{print NR\}'/u);
+});
+
+test('apply registers idempotently per context, cleans up via ctx.effect, and fails closed without snapshot', (t) => {
+  const snapshotDir = writeSyntheticEgmSnapshot(createTempDir(t));
+  const registered = [];
+  const cleanups = [];
+  let active = true;
+
+  const ctx = {
+    skills: {
+      registerProvider(factory) {
+        const provider = factory();
+        registered.push(provider);
+        return () => {
+          active = false;
+        };
+      },
+    },
+    effect(fn) {
+      cleanups.push(fn());
+    },
+  };
+
+  const first = apply(ctx, { snapshotDir });
+  const second = apply(ctx, { snapshotDir });
+  assert.equal(first, second);
+  assert.equal(registered.length, 1);
+  assert.equal(active, true);
+
+  cleanups[0]();
+  assert.equal(active, false);
+
+  // After disposal, the same ctx can register cleanly again if re-enabled.
+  active = true;
+  const third = apply(ctx, { snapshotDir });
+  assert.notEqual(third, first);
+  assert.equal(registered.length, 2);
+
+  // Missing snapshot fails closed instead of registering an empty provider.
+  assert.throws(
+    () => apply({ skills: { registerProvider() {} } }, { snapshotDir: join(createTempDir(t), 'missing') }),
+    (error) => error instanceof EgmSnapshotError && error.code === EGM_ERROR_CODES.SNAPSHOT_MISSING,
+  );
+  assert.equal(apply({}), undefined);
+});

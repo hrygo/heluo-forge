@@ -50,7 +50,7 @@ import {
 import { NACOS_KEYS } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
-import { copyExtensionSources, documentEnv, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
+import { copyExtensionSources, documentEnv, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, writeSyntheticEgmArchive, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 import { inspectEmployeePackage, readDesktopIamPolicy, readDesktopPresentation } from '../services/forge-desktop/src/first-run.mjs';
 import { ENTERPRISE_FIELDS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
@@ -166,6 +166,7 @@ test('every extension besides the enterprise base is one role of the list: the e
     { role: 'skills-manager', package: '@heluo/forge-plugin-skills-manager', zoneKey: true },
     { role: 'experts', package: '@heluo/forge-plugin-experts', zoneKey: true },
     { role: 'devops-workbench', package: '@heluo/forge-plugin-devops-workbench', zoneKey: false },
+    { role: 'egm', package: '@heluo/forge-plugin-egm', zoneKey: false },
   ]);
   const standard = build('standard', { 'common.build.desktopExtensions': 'skills-manager' });
   assert.deepEqual(enterpriseConfigOf(standard.output).install, {});
@@ -2240,4 +2241,69 @@ test('暂存文件构建读完即删：带 --remove-config-json 时读完就删�
   });
   assert.equal(existsSync(staged), false);
   assert.ok(existsSync(result.archive), 'the package is still built');
+});
+
+test('随包交付 EGM：解析上游并记录 commit/version/SHA-256，同 commit 产物字节一致，校验失败阻断构建', (t) => {
+  const { root, commit } = sourceRepo(t);
+  copyExtensionSources(root);
+  const out = temp(t, 'forge-employee-egm-');
+  const egmCommit = 'c'.repeat(40);
+  const validArchive = writeSyntheticEgmArchive(t, { commit: egmCommit, version: '0.2.0', includeTestLeak: true });
+
+  const buildWithEgm = (name, egmOptions) => buildEmployeePackage({
+    repoRoot: root,
+    tag: TAG,
+    output: join(out, name),
+    env: documentEnv({ ...VALUES, 'common.build.desktopExtensions': 'egm' }),
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
+    ...egmOptions,
+  });
+
+  const first = buildWithEgm('first', { egmUpstreamCommit: egmCommit, egmUpstreamFrom: validArchive.archivePath });
+  const second = buildWithEgm('second', { egmUpstreamCommit: egmCommit, egmUpstreamFrom: validArchive.archivePath });
+
+  const egmRow = first.packages.find((pkg) => pkg.role === 'egm');
+  assert.ok(egmRow);
+  assert.equal(egmRow.name, '@heluo/forge-plugin-egm');
+  assert.deepEqual(egmRow.upstream, {
+    repository: 'google/elephant-goldfish-model',
+    ref: 'main',
+    commit: egmCommit,
+    version: '0.2.0',
+    archiveSha256: validArchive.sha256,
+    license: 'Apache-2.0',
+  });
+
+  const secondRow = second.packages.find((pkg) => pkg.role === 'egm');
+  assert.equal(egmRow.sha256, secondRow.sha256, 'same upstream commit produces byte-identical extension tarball');
+  assert.equal(
+    Buffer.compare(readFileSync(join(first.output, egmRow.file)), readFileSync(join(second.output, secondRow.file))),
+    0,
+  );
+
+  const tarballEntries = readBundleEntries(join(first.output, egmRow.file), { withContent: true });
+  const paths = new Set(tarballEntries.map((entry) => entry.path));
+  assert.ok(paths.has('upstream/source.json'));
+  assert.ok(paths.has('upstream/skills/egm/SKILL.md'));
+  assert.ok(paths.has('upstream/agents/zoom_out.md'));
+  assert.ok(paths.has('upstream/resources/execution_instructions.md'));
+  assert.ok(paths.has('upstream/docs/codex.md'));
+  assert.ok(paths.has('upstream/LICENSE'));
+  assert.ok(paths.has('upstream/plugin.json'));
+  assert.equal([...paths].some((path) => path.includes('unit.test.mjs') || path.includes('tests/')), false);
+
+  const releaseManifest = releaseManifestOf(first, { bodySha256: 'e'.repeat(64) });
+  const manifestPkg = releaseManifest.packages.find((pkg) => pkg.name === '@heluo/forge-plugin-egm');
+  assert.deepEqual(manifestPkg.upstream, egmRow.upstream);
+  assert.equal(releaseManifest.privateBuild, undefined);
+  assert.equal(inspectEmployeePackage(first.output).ok, true);
+
+  // Broken upstream link fails closed and leaves no output behind.
+  const brokenArchive = writeSyntheticEgmArchive(t, { commit: 'd'.repeat(40), brokenLink: true });
+  assert.throws(
+    () => buildWithEgm('broken', { egmUpstreamCommit: 'd'.repeat(40), egmUpstreamFrom: brokenArchive.archivePath }),
+    (error) => error.code === 'EGM_UPSTREAM_FAILED' && /missing relative target/u.test(error.message),
+  );
+  assert.equal(existsSync(join(out, 'broken')), false);
 });

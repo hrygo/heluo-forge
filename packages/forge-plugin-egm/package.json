@@ -1,0 +1,41 @@
+{
+  "name": "@heluo/forge-plugin-egm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "icon": "./icon.svg",
+  "description": "Bundled Elephant-Goldfish Model (EGM) skills provider for Heluo Forge",
+  "license": "Apache-2.0",
+  "engines": {
+    "dsh": ">=0.3.0-rc.2"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./package.json": "./package.json",
+    "./snapshot": "./src/snapshot.mjs",
+    "./provider": "./src/provider.mjs",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "src",
+    "docs",
+    "locale",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "@heluo/forge-enterprise-bundle": "workspace:*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

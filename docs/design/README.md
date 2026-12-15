@@ -40,6 +40,7 @@
 | `@heluo/forge-plugin-devops-workbench` | Host + Client 插件 | [plugins/forge-devops-workbench.md](plugins/forge-devops-workbench.md) · [需求澄清与文档交付详设](plugins/forge-devops-workbench-req-clarify.md) · [多人并行开发规约](plugins/forge-devops-workbench-dev-guide.md) |
 | `@heluo/forge-plugin-gitee` | CLI 接入（工具面 + 设置页） | [plugins/forge-gitee.md](plugins/forge-gitee.md) |
 | `@heluo/forge-plugin-experts` | Host + Client 插件 | [专家智能体管理插件详细设计](plugins/forge-experts.md) |
+| `@heluo/forge-plugin-egm` | Host 插件（EGM 技能集随包交付） | [plugins/forge-egm.md](plugins/forge-egm.md) |
 | `@heluo/forge-sdd` | 已退役（包与 CLI 已删除；非 Host） | [plugins/forge-sdd.md](plugins/forge-sdd.md) |
 | 原生插件市场 | DSH 内置 + AIHUB 索引 | [plugins/forge-market.md](plugins/forge-market.md) |
 
@@ -81,6 +82,7 @@ Delegra 侧的专家执行面横跨运行时镜像与 Kubernetes 沙箱，同属
 | `forge-credentials-keychain` | [凭据存储实测边界](verification/forge-credentials-keychain.md) |
 | `forge-policy` | [策略与审计实测边界](verification/forge-policy.md) |
 | `forge-experts` | [专家智能体实现与验证记录](verification/forge-experts.md) |
+| `forge-egm` | [EGM 随包技能插件](plugins/forge-egm.md#实现与验证记录) |
 | `forge-enterprise` | [企业账号与模型组合](plugins/forge-enterprise.md#实现与验证记录) |
 | `forge-brand` | [品牌与外观实现与验证记录](plugins/forge-brand.md#实现与验证记录) |
 | `forge-engineering` | [研发工具组合](plugins/forge-engineering.md#实现与验证记录) |

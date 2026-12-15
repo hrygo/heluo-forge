@@ -6,7 +6,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
 import { GITEE_VALIDATOR_MODULES } from '../../scripts/lib/private-bundle.mjs';
 import { RELEASE_CONFIG_SECRET, releaseDocumentText } from '../../scripts/lib/release-config.mjs';
+import { EGM_SKILL_NAMES, writeSyntheticEgmSnapshot } from '../../packages/forge-plugin-egm/test/helpers/egm-fixture.mjs';
 
 export const TOOL_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -94,7 +95,7 @@ export function copyExtensionSources(root) {
   mkdirSync(join(root, 'packages', 'forge-enterprise-bundle'), { recursive: true });
   cpSync(join(TOOL_ROOT, 'packages', 'forge-enterprise-bundle', 'package.json'),
     join(root, 'packages', 'forge-enterprise-bundle', 'package.json'));
-  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan', 'forge-plugin-devops-workbench']) {
+  for (const slug of ['forge-plugin-skills-manager', 'forge-plugin-experts', 'forge-plugin-xiaoyuan', 'forge-plugin-devops-workbench', 'forge-plugin-egm']) {
     const source = join(TOOL_ROOT, 'packages', slug);
     const destination = join(root, 'packages', slug);
     const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
@@ -109,6 +110,52 @@ export function temp(t, prefix) {
   const root = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
+}
+
+/**
+ * Create a deterministic synthetic upstream EGM `.tar.gz` archive structured
+ * like a GitHub codeload tarball (`elephant-goldfish-model-<commit>/...`).
+ */
+export function writeSyntheticEgmArchive(t, {
+  commit = 'a'.repeat(40),
+  version = '0.2.0',
+  license = 'Apache-2.0',
+  skillNames = EGM_SKILL_NAMES,
+  brokenLink = false,
+  includeTestLeak = true,
+} = {}) {
+  const work = temp(t, 'forge-egm-archive-');
+  const dir = writeSyntheticEgmSnapshot(join(work, 'tree'), {
+    commit,
+    version,
+    license,
+    skillNames,
+    includeSourceJson: false,
+  });
+  if (brokenLink) {
+    writeFileSync(
+      join(dir, 'skills', 'egm', 'SKILL.md'),
+      '---\nname: egm\ndescription: broken\n---\n[broken](../../resources/missing.md)\n',
+    );
+  }
+  const files = [];
+  const walk = (current, relPrefix = '') => {
+    for (const name of readdirSync(current).sort()) {
+      const full = join(current, name);
+      const rel = relPrefix ? `${relPrefix}/${name}` : name;
+      if (statSync(full).isDirectory()) walk(full, rel);
+      else files.push({ path: rel, body: readFileSync(full), mode: 0o644 });
+    }
+  };
+  walk(dir);
+  if (includeTestLeak) {
+    files.push({ path: 'tests/unit/test_ignore.py', body: 'assert True\n', mode: 0o644 });
+    files.push({ path: 'skills/egm/unit.test.mjs', body: 'export const x = 1;\n', mode: 0o644 });
+  }
+  const archivePath = join(work, `egm-${commit.slice(0, 8)}.tar.gz`);
+  const bytes = writeBundleTarball(files, { prefix: `elephant-goldfish-model-${commit}/` });
+  writeFileSync(archivePath, bytes);
+  return { archivePath, bytes, sha256: sha256Of(bytes), commit, version };
 }
 
 /** A committed Git checkout with a pinned host version: what a tag is built from. */

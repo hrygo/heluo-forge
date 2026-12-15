@@ -290,6 +290,7 @@ test('the desktop extension registry is well formed: every plugin besides the en
     ['skills-manager', '@heluo/forge-plugin-skills-manager', true],
     ['experts', '@heluo/forge-plugin-experts', true],
     ['devops-workbench', '@heluo/forge-plugin-devops-workbench', false],
+    ['egm', '@heluo/forge-plugin-egm', false],
   ]);
   assert.deepEqual(DESKTOP_EXTENSION_CONFIG_PATHS, ['common.build.desktopExtensions', ...registered.filter(({ zoneKey }) => zoneKey).map(({ role }) => desktopExtensionZonesPath(role))]);
   for (const { role, package: packageName } of registered) {
@@ -754,7 +755,7 @@ test('which desktop extensions ship, and in which networks, is the enterprise\'s
   assert.deepEqual(desktopExtensionsOf({ [list]: 'experts, skills-manager', [skills]: 'office, dev', [experts]: 'office' }),
     [{ role: 'experts', networkZones: ['office'] }, { role: 'skills-manager', networkZones: ['dev', 'office'] }]);
   const refused = (source, expected) => assert.throws(() => desktopExtensionsOf(source), (caught) => caught.code === 'CONFIG_INVALID' && expected.test(caught.message));
-  refused({ [list]: 'skills-manager, tools' }, /common\.build\.desktopExtensions lists tools, which is not a registered desktop extension \(registered: engineering, xiaoyuan, skills-manager, experts, devops-workbench\)/u);
+  refused({ [list]: 'skills-manager, tools' }, /common\.build\.desktopExtensions lists tools, which is not a registered desktop extension \(registered: engineering, xiaoyuan, skills-manager, experts, devops-workbench, egm\)/u);
   refused({ [list]: 'skills-manager,skills-manager' }, /common\.build\.desktopExtensions lists skills-manager twice/u);
   // A zone key counts only for an extension the list names.
   refused({ [list]: 'skills-manager', [experts]: 'dev' }, /common\.build\.extensionZones\.experts is set, but common\.build\.desktopExtensions does not list experts/u);

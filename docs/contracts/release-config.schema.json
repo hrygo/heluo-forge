@@ -113,7 +113,7 @@
         },
         "desktopExtensions": {
           "type": "string",
-          "description": "随员工包交付的扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：engineering、xiaoyuan、skills-manager、experts、devops-workbench；不填时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它的键必须齐全，几个键看 extensionZones.xiaoyuan：不填即两个网络、九个键都必填，限了网络则只有那些网络的键必填"
+          "description": "随员工包交付的扩展，逗号分隔的角色列表，可填的角色以 report 末尾的登记表为准：engineering、xiaoyuan、skills-manager、experts、devops-workbench、egm；不填时员工包只带企业底座。列了 engineering 时研发套件随包；列了 xiaoyuan 时它的键必须齐全，几个键看 extensionZones.xiaoyuan：不填即两个网络、九个键都必填，限了网络则只有那些网络的键必填"
         },
         "extensionZones": {
           "type": "object",
