@@ -14,7 +14,7 @@ function openSettingsInWorkspace(context, bridge) {
   if (typeof webContents?.executeJavaScript !== 'function') return;
   const script = [
     '(() => {',
-    '  const target = document.querySelector(\'[data-testid="settings-button"], [aria-label*="设置"], [aria-label*="Settings"], [title*="设置"], [title*="Settings"], a[href*="/settings"]\');',
+    '  const target = document.querySelector(\'[data-testid="settings-button"], [data-testid*="settings" i], [aria-label*="设置"], [aria-label*="Settings" i], [title*="设置"], [title*="Settings" i], a[href*="/settings"]\');',
     '  if (target && typeof target.click === "function") { target.click(); return true; }',
     '  return false;',
     '})()',
@@ -134,7 +134,9 @@ export function createDarwinMenuSync({ electron, options, context, bridge, hasLo
       message: TITLE,
       ...(versionDetails.length > 0 ? { detail: versionDetails.join('\n') } : {}),
     };
-    const owner = context.ui.window && !context.ui.window.isDestroyed?.() ? context.ui.window : null;
+    const owner = context.ui.window && !context.ui.window.isDestroyed?.() && context.ui.window.isVisible?.()
+      ? context.ui.window
+      : null;
     if (owner) await electron.dialog.showMessageBox(owner, dialogOptions);
     else await electron.dialog.showMessageBox(dialogOptions);
   }

@@ -71,6 +71,26 @@ test('on darwin the native application menu uses 小原 Work in Chinese, exposes
   assert.equal(fx.views[0].webContents.probes?.some((script) => String(script).includes('settings-button')), true);
 });
 
+test('on darwin with a tray icon, the Chinese application menu is still set and About works even when the window is hidden', async (t) => {
+  const fx = world(t, {
+    electron: { platform: 'darwin', tray: true },
+    appVersion: '0.2.10',
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(fx.trays.length, 1);
+  const menu = fx.applicationMenus.at(-1);
+  assert.ok(Array.isArray(menu));
+  assert.equal(menu[0].label, '小原 Work');
+
+  // Hide window via close; About dialog must still open without attaching a sheet to a hidden window.
+  fx.windows[0].close();
+  assert.equal(fx.windows[0].visible, false);
+  menu[0].submenu[0].click();
+  await tick();
+  assert.equal(fx.messages.at(-1).title, '小原 Work');
+  assert.match(fx.messages.at(-1).detail, /桌面端版本：v0\.2\.10/u);
+});
+
 test('the macOS Dock and the tray bring back a closed or minimized workspace without restarting its task', async (t) => {
   const fx = world(t, { electron: { platform: 'darwin' } });
   await fx.shell.outcome;
