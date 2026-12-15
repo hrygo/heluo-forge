@@ -1,0 +1,16 @@
+# Isolated ES 7 probe only. The caller supplies a fresh throwaway password in memory.
+services:
+  es:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.29
+    environment:
+      discovery.type: single-node
+      cluster.name: heluo-telemetry-test
+      xpack.security.enabled: "true"
+      xpack.ml.enabled: "false"
+      ingest.geoip.downloader.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?temporary password required}
+    mem_limit: 2g
+    ports:
+      - "127.0.0.1:19200:9200"
+      - "127.0.0.1:19201:9200"

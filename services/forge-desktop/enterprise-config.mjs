@@ -185,6 +185,33 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
     },
   },
+  telemetry: {
+    owner: '@heluo/forge-enterprise-bundle',
+    under: 'plugin',
+    description: '桌面事件直写 Elasticsearch。五项一起填写或全部留空，启用时须配置安装期网络区域。',
+    keys: {
+      clusterName: {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: '两网共用的 ES 集群名称，供部署核对',
+      },
+      'dev.clusterNodes': {
+        sensitivity: 'private', kind: 'list', required: false,
+        description: '开发测试网 ES HTTPS REST 地址，多个以英文逗号分隔，不带账号、查询串和片段',
+      },
+      'office.clusterNodes': {
+        sensitivity: 'private', kind: 'list', required: false,
+        description: '办公网 ES HTTPS REST 地址，多个以英文逗号分隔，与开发测试网分开',
+      },
+      'secrets.username': {
+        sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,
+        description: '共用的 ES 专用写入账号，仅授予遥测索引新增文档权限',
+      },
+      'secrets.password': {
+        sensitivity: 'secret', kind: 'text', required: false, validate: nonEmptySecret,
+        description: 'ES 写入密码，随密钥清单交付到凭据库',
+      },
+    },
+  },
   desktop: {
     owner: '@heluo/forge-desktop',
     under: 'common',

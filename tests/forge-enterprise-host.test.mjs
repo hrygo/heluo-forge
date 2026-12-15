@@ -655,6 +655,50 @@ for (const disabledIam of [false, true]) {
 // profile to it must use the one profile it accepts.
 const heluoDesktop = 'heluo-desktop';
 
+test('telemetry: real desktop Host binds IPC to the installed zone without login', options, async t => {
+  const fx = setup(t, { installed: [], profile: heluoDesktop, hostProbe: false });
+  const telemetry = {
+    clusterName: 'probe', dev: { clusterNodes: 'https://dev.corp.example' }, office: { clusterNodes: 'https://office.corp.example' },
+  };
+  writeFileSync(join(fx.dir, profileEnterpriseConfig), unifiedFile({ telemetry }));
+  writeFileSync(join(fx.dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({
+    schema: 1, zone: 'office', entries: { dev: 'http://devops.corp.example', office: 'http://office.corp.example' },
+    detectedAt: '2026-12-08T00:00:00.000Z',
+  }));
+  const state = Promise.withResolvers();
+  let child;
+  const runtime = createRuntime({
+    spawn() {
+      child = spawn(dsh, ['--profile', fx.profile, '--patch', runtimePatch, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
+        env: { ...fx.env, HELUO_IAM_DESKTOP: '1' }, cwd: fx.root, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      });
+      child.on('message', msg => {
+        if (msg.channel !== 'heluo-telemetry/1') return;
+        if (msg.type === 'hello') child.send({ channel: msg.channel, type: 'start', config: telemetry, key: 'a'.repeat(64) });
+        if (msg.type === 'state') state.resolve(msg);
+      });
+      return {
+        kill: signal => child.kill(signal),
+        exited: new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal }))),
+        output: child.stdout, errors: child.stderr,
+      };
+    },
+  });
+  let timeout;
+  try {
+    await runtime.start();
+    const event = await Promise.race([state.promise, new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('missing telemetry IPC response')), 5000);
+    })]);
+    assert.equal(event.zone, 'office');
+    assert.equal(event.owner, null);
+  } finally {
+    clearTimeout(timeout);
+    await runtime.stop();
+  }
+});
+
+
 function materializeDelivery(fixture, name, suite = false, destination) {
   const { tarball, manifest } = fixture.bundles[name];
   const directory = destination ?? dirname(tarball);

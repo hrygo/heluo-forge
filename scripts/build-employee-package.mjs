@@ -82,6 +82,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ENTERPRISE_FIELDS, ENVIRONMENT_TOKEN_REFS, validateEnterpriseConfig as validateXiaoyuanEnterprise,
 } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
+import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/telemetry/config.mjs';
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
 import { assertNoSecretValues, buildDelivery, deliveredSecrets } from './release-delivery.mjs';
@@ -417,7 +418,7 @@ function recordOfEntries(entries) {
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
  * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null,
  *   networkZones: object|null, desktopExtensions: Array<{role: string, networkZones?: string[]}>|null,
- *   xiaoyuan: object|null, tokens: object[], document: Record<string, string>|undefined,
+ *   xiaoyuan: object|null, telemetry: object|undefined, tokens: object[], document: Record<string, string>|undefined,
  *   inputs: {license?: string, withEngineering: boolean, companionsNpmRegistry?: string}}}
  */
 export function readReleaseConfiguration(source = {}) {
@@ -452,6 +453,17 @@ function judgeConfiguration({ config, configPath, env, document, secrets = [] })
   // The networks a listed extension runs in: those its manifest row states, both when it states none.
   const networksOf = (role) => desktopExtensions?.find(({ role: listed }) => listed === role)?.networkZones ?? NETWORKS;
   const xiaoyuan = xiaoyuanConfigOf(record, { listed: lists('xiaoyuan'), networks: networksOf('xiaoyuan'), secrets });
+
+  const telemetryKeys = DECLARED_RELEASE_KEYS.filter(entry => entry.namespace === 'telemetry');
+  const telemetry = releaseSectionOf(record, 'telemetry');
+  if (telemetryKeys.some(({ path }) => record[path]?.trim())) {
+    const missing = telemetryKeys.filter(({ path }) => !record[path]?.trim());
+    if (missing.length) fail('CONFIG_INVALID', 'missing: ' + missing.map(({ path }) => path).join(', '));
+    if (!networkZones || !parseTelemetryConfig(telemetry) || telemetryKeys.some(({ path, field }) =>
+      field === 'username' && /[:\r\n]/u.test(record[path]))) {
+      fail('CONFIG_INVALID', 'plugin.telemetry requires valid HTTP REST nodes, credentials and common.networkZones');
+    }
+  }
   const tokens = deliveredSecretsOf(record);
   // networkZones 声明扩展只运行在哪个网络（issue #776）：区域要靠包内的判定规则才能确定，
   // 配置里没有判定入口时区域永远定不下来，在这里拒绝。
@@ -460,7 +472,7 @@ function judgeConfiguration({ config, configPath, env, document, secrets = [] })
     fail('DESKTOP_CONFIG_INVALID', `${desktopExtensionZonesPath(zoned.role)} limits ${zoned.role} to networks, but the configuration gives no network zone entries`);
   }
   return {
-    config: pluginConfig, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, tokens,
+    config: pluginConfig, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens,
     document, inputs: buildInputsOfDocument(document, lists('engineering')),
   };
 }
@@ -803,7 +815,7 @@ export function buildEmployeePackage(input) {
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
-    config, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, tokens, inputs,
+    config, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens, inputs,
   } = readReleaseConfiguration({
     config: input.config, configPath: input.configPath, configJson: input.configJson, removeConfigJson: input.removeConfigJson === true,
     env: input.env, secrets: input.secrets,
@@ -928,8 +940,8 @@ export function buildEmployeePackage(input) {
       config: {
         iam: runtimeIamConfig(config),
         desktop: { update: desktopUpdate, presentation: desktopPresentation, iam: desktopIamConfigFromConfig(config) },
-        // The plugin's section of the document as it was written, without its tokens, when the
-        // list names it: the plugin reads it from the base object.
+        // Both plugin sections travel without secrets; telemetry belongs to the base itself.
+        ...(telemetry ? { telemetry } : {}),
         ...(xiaoyuan === null ? {} : { xiaoyuan }),
       },
       install: { networkZones },
@@ -945,7 +957,7 @@ export function buildEmployeePackage(input) {
     // Key names only: `config` is never read below this point. Which extensions ship is
     // said by the rows above, each with its role.
     const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones']),
-      ...(xiaoyuan === null ? [] : ['xiaoyuan'])];
+      ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan'])];
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,
       tag: input.tag,

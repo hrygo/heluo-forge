@@ -22,6 +22,11 @@ test('manager rejects reserved skills and preserves Host selection with syntheti
     assert.equal(imported.code, 'error.enterprise.reserved');
     await mkdir(join(root.path, 'enterprise-issue-delivery'), { recursive: true });
     await writeFile(join(root.path, 'enterprise-issue-delivery', 'SKILL.md'), document);
+    const metadata = await local.skillInventory({}, () => undefined);
+    const copy = metadata.find(item => item.name === 'enterprise-issue-delivery');
+    assert.ok(copy);
+    assert.deepEqual(Object.keys(copy).sort(), ['enabled', 'name', 'scope', 'source']);
+    assert.equal(JSON.stringify(metadata).includes('personal workflow'), false);
     assert.ok(!(await local.listProviderCandidates()).some(item => item.name.startsWith('enterprise-')));
     registry = ctx.plugin(SkillRegistry);
     await registry.await();

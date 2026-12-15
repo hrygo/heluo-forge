@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-009 |
 | 文档名称 | 企业配置声明与读取机制 |
-| 版本 | V0.19 |
+| 版本 | V0.20 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -78,9 +78,10 @@
 | `desktop` | `@heluo/forge-desktop` | 5 | 桌面更新源的 4 个键，加登录页显示名 `common.desktop.iamDisplayName` |
 | `network` | 无 | 2 | 开发测试网与办公网的 DOP 入口 |
 | `gitee` | `@heluo/forge-plugin-gitee` | 5 | 连接参数，不进发布配置文档 |
+| `telemetry` | `@heluo/forge-enterprise-bundle` | 5 | 可选，集群名与双网地址进统一配置文件，账号与密码进密钥清单 |
 | `xiaoyuan` | `@heluo/forge-plugin-xiaoyuan` | 9 | 两个环境各 3 个连接键，加机器人名称；另有两个 Pulsar 令牌，经密钥清单交付 |
 | `nacos` | `@heluo/forge-plugin-skills-manager` | 5 | 技能管理器独立包的输入，带旧形态标记，不进发布配置文档 |
-| `build` | 无 | 5 | 构建自身的两个输入，加扩展列表与两个区域键；另有扩展登记表。都由构建从发布配置文档读取 |
+| `build` | 无 | 6 | 构建自身的两个输入，加扩展列表与三个区域键；另有扩展登记表。都由构建从发布配置文档读取 |
 
 声明里键的属性名是它在文档的段里的路径，前面加上部分与段名是它在文档里的完整路径，如 `authMode` 是 `plugin.iam.authMode`、`extensionZones.experts` 是 `common.build.extensionZones.experts`。这是键唯一的名字：读取方、本地演练的 `路径=取值` 文件、报错与清单都认它。
 
@@ -139,7 +140,7 @@ Nacos 的键与字段对照表由声明派生。
 
 | 产物 | 由谁给出 | 内容 |
 |---|---|---|
-| 文档可携带的键 | 声明里 `ci` 为真的键，共 48 个 | `scripts/lib/release-config.mjs` 派生；文档里出现别的部分、段或路径即拒绝 |
+| 文档可携带的键 | 声明里 `ci` 为真的键，共 54 个 | `scripts/lib/release-config.mjs` 派生；文档里出现别的部分、段或路径即拒绝 |
 | 文档骨架 | `node scripts/env-contract.mjs template` | 按部分与段分组，每个可携带的键在自己的路径上，必填的三个键标 `<required>`，其余留空；加 `--required` 只列必填的键 |
 | JSON Schema | `node scripts/env-contract.mjs schema` | 入库为 `docs/contracts/release-config.schema.json`：两部分、各段与各分组都是封闭的对象，每个可携带的键在自己的路径上并带它的说明，必填的三个键带非空约束（`minLength: 1`、`pattern: "\\S"`）并沿对象树向上汇总到各段所属部分与根对象的 `required`；用例核对它与命令的输出逐字一致，并核对骨架通过、误写与空文档/缺段/空白必填键被标出 |
 | 清单报告 | `node scripts/env-contract.mjs report` | 按部分与段分组，每个键的路径、类别、是否必填、文档是否携带与说明，末尾是扩展登记表；不含取值 |
@@ -199,6 +200,7 @@ Nacos 的键与字段对照表由声明派生。
 
 - `config` 下的每个命名空间，是所属插件过去在补丁行里收到的那个对象，字段名与形态不变。小原的命名空间就是发布配置文档里 `plugin.xiaoyuan` 段去掉各分组里的 `secrets` 后的样子，逐组同名。`config.iam` 是做过 `allowInsecureHttp` 改写之后的运行形态。`config.desktop` 下分 `update`、`presentation`、`iam` 三段，分别是更新源、登录页显示名和桌面壳放行的明文 HTTP 来源；最后一段只在允许内网 HTTP 且有 HTTP 端点时出现。
 - 没有取值的命名空间与子项不写。密钥的取值不进这个文件，出包时自检每个密钥取值的字节都不在其中。
+- `config.telemetry` 由企业底座内件读取，按安装网络区域选择 ES 地址。账号和密码分别通过 `telemetry_username` 与 `telemetry_password` 引用取得。见[桌面数据采集与存储](../design/client-data-collection.md)。
 - `config.xiaoyuan` 是小原的命名空间：随包的网络各自的连接信息，加机器人名称。不限定时两个环境都有，用哪个由底座公布的网络区域决定；`common.build.extensionZones.xiaoyuan` 限定了网络，就只有那些网络的。扩展列表没有列出小原时没有这一段，员工包也不带小原插件。两个 Pulsar 令牌不在其中，它们是密钥清单里的 `xiaoyuan.dev.pulsarToken` 与 `xiaoyuan.office.pulsarToken`。
 - `install` 段只给安装器，运行期没有读取方。网络区域的两个入口写在这里，安装器据此探测并写区域记录，探测算法见[安装期网络区域判定与消费机制](network-zone.md)。哪些扩展随包、各自适用哪个网络不在这里：它们是员工包清单 `packages` 的行，一项一个扩展，带 `role` 与可选的 `networkZones`，次序是文档里 `common.build.desktopExtensions` 的次序；包名不写，按登记表取。
 - 包内那份与其余包内文件权限相同，并列入 `SHA256SUMS`：Linux 的 deb 以 root 安装它，运行桌面壳的账号要读得到。profile 里那份权限 `0600`。

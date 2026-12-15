@@ -432,13 +432,13 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   }
   // The document has one section per namespace, and every key sits at exactly one path of its
   // section: carried by the document exactly when the declaration says it may be.
-  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'gitee', 'xiaoyuan', 'desktop', 'networkZones', 'nacos', 'build']);
+  assert.deepEqual(RELEASE_DOCUMENT_SECTIONS.map(({ name }) => name), ['iam', 'gitee', 'xiaoyuan', 'telemetry', 'desktop', 'networkZones', 'nacos', 'build']);
   const placed = new Set();
   // Each namespace says which part of the document holds its section: the plugins' own values
   // under `plugin`, what belongs to no plugin under `common`, which is written first.
   assert.deepEqual(RELEASE_DOCUMENT_PARTS, ['common', 'plugin']);
   assert.deepEqual(Object.fromEntries(RELEASE_DOCUMENT_SECTIONS.map(({ namespace, under }) => [namespace, under])), {
-    iam: 'plugin', gitee: 'plugin', xiaoyuan: 'plugin', desktop: 'common', network: 'common', nacos: 'plugin', build: 'common',
+    iam: 'plugin', gitee: 'plugin', xiaoyuan: 'plugin', telemetry: 'plugin', desktop: 'common', network: 'common', nacos: 'plugin', build: 'common',
   });
   for (const { under, name, leaves } of RELEASE_DOCUMENT_SECTIONS) {
     for (const { path, steps, ci } of leaves) {
@@ -524,7 +524,7 @@ test('a plugin\'s section of the document is handed on as it was written, withou
     }
   }
   // A token is not in it: it travels in the secrets manifest, by its reference.
-  for (const key of DELIVERED_SECRET_KEYS) {
+  for (const key of DELIVERED_SECRET_KEYS.filter(path => path.startsWith('plugin.xiaoyuan.'))) {
     assert.equal(JSON.stringify(section).includes(values[key]), false, key);
     assert.equal(releaseSectionOf({ [key]: values[key] }, 'xiaoyuan'), undefined, `${key} alone makes no section`);
   }
@@ -795,13 +795,15 @@ test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file
   // two cannot disagree. Both networks travel in one package, and the plugin picks its
   // environment at run time. A token sits in the `secrets` group of its own network: the block
   // it belongs to is that network's connection, and nowhere else is it written.
-  assert.deepEqual([...XIAOYUAN_CONFIG_KEYS, ...DELIVERED_SECRET_KEYS].sort(), Object.values(XIAOYUAN_PATHS).sort());
+  const channelSecrets = DELIVERED_SECRET_KEYS.filter(path => path.startsWith('plugin.xiaoyuan.'));
+  assert.deepEqual(DELIVERED_SECRET_KEYS.slice(2), ['plugin.telemetry.secrets.username', 'plugin.telemetry.secrets.password']);
+  assert.deepEqual([...XIAOYUAN_CONFIG_KEYS, ...channelSecrets].sort(), Object.values(XIAOYUAN_PATHS).sort());
   // The tokens are the secrets the employee build delivers by a reference of its own. The
   // declaration writes neither a field nor a reference for them: both follow from the place under
   // `secrets`, and are what the secrets manifest has always listed them under.
-  assert.deepEqual(DELIVERED_SECRET_KEYS, ['plugin.xiaoyuan.dev.secrets.pulsarToken', 'plugin.xiaoyuan.office.secrets.pulsarToken']);
-  const delivered = DELIVERED_SECRET_KEYS.map((path) => releaseEntryOf(path));
-  assert.deepEqual(DELIVERED_SECRET_KEYS.map((path) => xiaoyuan.keys[path.slice('plugin.xiaoyuan.'.length)].ref), [undefined, undefined]);
+  assert.deepEqual(channelSecrets, ['plugin.xiaoyuan.dev.secrets.pulsarToken', 'plugin.xiaoyuan.office.secrets.pulsarToken']);
+  const delivered = channelSecrets.map((path) => releaseEntryOf(path));
+  assert.deepEqual(channelSecrets.map((path) => xiaoyuan.keys[path.slice('plugin.xiaoyuan.'.length)].ref), [undefined, undefined]);
   assert.deepEqual(delivered.map(({ field }) => field), ['dev.pulsarToken', 'office.pulsarToken']);
   assert.deepEqual(delivered.map(({ ref }) => ref), ['xiaoyuan_dev_pulsar_token', 'xiaoyuan_office_pulsar_token']);
   assert.deepEqual(delivered.map(({ ref }) => ref), Object.values(ENVIRONMENT_TOKEN_REFS));
@@ -893,7 +895,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   const skeleton = JSON.parse(run('template').stdout);
   assert.deepEqual(Object.keys(skeleton), ['common', 'plugin']);
   assert.deepEqual(Object.keys(skeleton.common), ['desktop', 'networkZones', 'build']);
-  assert.deepEqual(Object.keys(skeleton.plugin), ['iam', 'xiaoyuan']);
+  assert.deepEqual(Object.keys(skeleton.plugin), ['iam', 'xiaoyuan', 'telemetry']);
   assert.equal(leavesOf(skeleton).length, RELEASE_DOCUMENT_KEYS.length);
   // The order is the document's: common before plugin, and under a part the declaration's order.
   const documentOrder = RELEASE_DOCUMENT_PARTS.flatMap((part) => RELEASE_DOCUMENT_SECTIONS.filter((section) => section.under === part)
@@ -905,7 +907,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   assert.deepEqual(documentOrder.filter((path) => path.startsWith('plugin.xiaoyuan.dev.')), [
     'plugin.xiaoyuan.dev.apiBaseUrl', 'plugin.xiaoyuan.dev.brokerUrl', 'plugin.xiaoyuan.dev.pulsarNamespace', 'plugin.xiaoyuan.dev.secrets.pulsarToken',
   ]);
-  assert.equal(documentOrder.at(-1), 'plugin.xiaoyuan.botName');
+  assert.equal(documentOrder.at(-1), 'plugin.telemetry.secrets.password');
   assert.equal(documentOrder.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.clientSecret');
   assert.deepEqual(leavesOf(skeleton).filter(([, value]) => value !== ''), [
     ['common.build.publicLicense', '<required>'], ['plugin.iam.authMode', '<required>'], ['plugin.iam.clientId', '<required>'],
@@ -1131,6 +1133,7 @@ test('the contract report lists every section, key and path, and no value', () =
   // Every section with what owns it, and every key the document carries listed in its section.
   assert.deepEqual(reported.sections.map(({ under, name, namespace, owner }) => [under, name, namespace, owner]), [
     ['plugin', 'iam', 'iam', '@heluo/forge-core-iam'], ['plugin', 'gitee', 'gitee', '@heluo/forge-plugin-gitee'], ['plugin', 'xiaoyuan', 'xiaoyuan', '@heluo/forge-plugin-xiaoyuan'],
+    ['plugin', 'telemetry', 'telemetry', '@heluo/forge-enterprise-bundle'],
     ['common', 'desktop', 'desktop', '@heluo/forge-desktop'], ['common', 'networkZones', 'network', null], ['plugin', 'nacos', 'nacos', '@heluo/forge-plugin-skills-manager'], ['common', 'build', 'build', null],
   ]);
   assert.deepEqual(reported.sections.flatMap(({ leaves }) => leaves.filter(({ ci }) => ci).map(({ path }) => path)).sort(), [...RELEASE_DOCUMENT_KEYS].sort());
@@ -1254,7 +1257,7 @@ test('the shape of the document is one JSON Schema, generated from the declarati
   ]);
   assert.equal(order.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.clientSecret');
   const secretGroups = objects.filter(([path]) => path.endsWith('.secrets'));
-  assert.deepEqual(secretGroups.map(([path]) => path), ['plugin.iam.secrets', 'plugin.xiaoyuan.dev.secrets', 'plugin.xiaoyuan.office.secrets']);
+  assert.deepEqual(secretGroups.map(([path]) => path), ['plugin.iam.secrets', 'plugin.xiaoyuan.dev.secrets', 'plugin.xiaoyuan.office.secrets', 'plugin.telemetry.secrets']);
   for (const [, group] of secretGroups) assert.match(group.description, /^这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时.*写入凭据库$/u);
   assert.match(objects.find(([path]) => path === 'plugin.iam.secrets')[1].description, /安装时按 plugin\.iam\.clientSecretRef 给出的引用名写入凭据库/u);
   assert.match(objects.find(([path]) => path === 'plugin.xiaoyuan.dev.secrets')[1].description, /安装时按引用 xiaoyuan_dev_pulsar_token 写入凭据库/u);

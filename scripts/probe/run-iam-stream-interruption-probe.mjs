@@ -7,6 +7,7 @@ import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { collect } from '../../packages/forge-enterprise-bundle/src/telemetry/collector.mjs';
 import { createManagedModelRuntime } from '../../packages/forge-core-iam/src/managed-models.mjs';
 import { resolveDshProbeHost } from '../lib/dsh-probe-runtime.mjs';
 
@@ -120,6 +121,15 @@ test('managed stream interruption through the installed DSH adapter', async t =>
       config: { defaultProvider: provider, managedModels: { baseURL }, modelStreamIdleTimeoutMs: 2_000 },
       recoveryTimeoutMs: 1_000,
       requestHeaders: async () => ({}),
+      beginModelObservation: () => {
+        const call = active;
+        let notify;
+        owned.emit('forge-iam/model-start', fn => { notify = fn; });
+        return row => {
+          if (call) (call.measurements ??= []).push(row);
+          notify?.(row);
+        };
+      },
       diagnoseFailure: event => active?.diagnostics.push(event),
     });
     owned.effect(() => () => runtime.dispose());
@@ -188,6 +198,12 @@ test('managed stream interruption through the installed DSH adapter', async t =>
         assert.equal(second.at(-1).reason.kind, 'stop');
         assert.equal(second.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), 'replacement');
         assert.equal(active.posts, 2);
+        assert.equal(active.measurements.length, 1, 'one logical model event for both attempts');
+        assert.equal(active.measurements[0].retry_count, 1);
+        assert.equal(active.measurements[0].first_error_code, 'stream');
+        assert.equal(active.measurements[0].outcome, 'success');
+        assert.equal(active.measurements[0].http_status, 200);
+        assert.ok(active.measurements[0].first_response_ms >= 0);
       } finally {
         active.response?.destroy();
         active = undefined;
@@ -196,8 +212,8 @@ test('managed stream interruption through the installed DSH adapter', async t =>
   }
 
   await t.test('the installed agent loop retries within a step and executes only committed tools', async () => {
-    for (const module of ['dsh-session', 'dsh-session-projection', 'dsh-agent', 'dsh-system-prompt',
-      'dsh-tools', 'dsh-tool-executor-native', 'dsh-agent-loop']) {
+    for (const module of ['dsh-session-store', 'dsh-session-data-persisted', 'dsh-session-projection', 'dsh-agent', 'dsh-system-prompt',
+      'dsh-tools', 'dsh-tool-registry-native', 'dsh-agent-loop']) {
       const exports = await load(`@deepseek-ai/${module}`);
       const fiber = ctx.plugin(exports.default ?? exports);
       t.after(() => fiber.dispose());
@@ -205,6 +221,8 @@ test('managed stream interruption through the installed DSH adapter', async t =>
     }
     const end = Promise.withResolvers();
     const events = [];
+    const observed = [];
+    let collector;
     let toolCalls = 0;
     const toolDelta = (id, args, finish = null) => `data: ${JSON.stringify({
       id: 'synthetic-stream', object: 'chat.completion.chunk', model,
@@ -212,6 +230,10 @@ test('managed stream interruption through the installed DSH adapter', async t =>
         function: { name: 'probe_count', arguments: args } }] }, finish_reason: finish }],
     })}\n\n`;
     const owner = ctx.plugin({ name: 'stream-retry-agent-probe', inject: ['agents', 'tools'], async apply(scope) {
+      collector = collect(scope, {
+        currentUser: () => 'a'.repeat(64), key: 'synthetic', refresh() {},
+        submit: rows => observed.push(...rows),
+      });
       scope.on('session/event', (session, event) => {
         if (session.id !== 'stream-retry-agent-probe') return;
         events.push(event);
@@ -238,6 +260,12 @@ test('managed stream interruption through the installed DSH adapter', async t =>
       assert.equal(result.data.reason.kind, 'completed', JSON.stringify(result.data.reason));
       assert.equal(active.posts, 3);
       assert.equal(toolCalls, 1);
+      collector.flush();
+      const ofType = type => observed.filter(row => row.event_type === type).map(row => row.data);
+      assert.deepEqual(ofType('model').map(row => row.retry_count), [0, 1]);
+      assert.deepEqual(ofType('task').map(row => [row.step_count, row.tool_call_count, row.outcome]), [[2, 1, 'completed']]);
+      assert.deepEqual(ofType('usage').map(row => row.count), [1]);
+      assert.ok(ofType('conversation').some(row => row.user_message_count === 1 && row.assistant_reply_count === 1));
       const abandoned = events.filter(event => event.type === 'assistant/attempt');
       const committed = events.filter(event => event.type === 'assistant/message');
       assert.equal(abandoned.length, 1);

@@ -91,6 +91,9 @@ function createProviderRuntime(local) {
   }
   return { getPresetRootsCached, getPresetRootsOnMiss, invalidatePresetRootsCache, externalSkillProvider, registerAgentSkillProviders };
 }
+function installSkillInventory(ctx, read) {
+  ctx.inject?.(["forgeEnterpriseBase"], (scope) => scope.forgeEnterpriseBase.registerSkillInventory?.(read));
+}
 function installProviders(ctx, runtime, notify) {
   const invalidators = /* @__PURE__ */ new Set();
   const invalidate = () => {
@@ -104,5 +107,6 @@ function installProviders(ctx, runtime, notify) {
 }
 export {
   createProviderRuntime,
-  installProviders
+  installProviders,
+  installSkillInventory
 };

@@ -103,6 +103,14 @@ const IAM_VALUES = [
 /** The four files the unified configuration file replaces: a package never carries one again. */
 const RETIRED_SIDECARS = ['desktop-update.json', 'desktop-iam.json', 'desktop-presentation.json', 'network-zones.json'];
 
+const TELEMETRY = {
+  'plugin.telemetry.clusterName': 'forge-test',
+  'plugin.telemetry.dev.clusterNodes': 'https://es-dev.corp.example',
+  'plugin.telemetry.office.clusterNodes': 'https://es-office.corp.example',
+  'plugin.telemetry.secrets.username': 'synthetic-es-writer',
+  'plugin.telemetry.secrets.password': 'synthetic-es-credential',
+};
+
 test('every extension besides the enterprise base is one role of the list: the employee package builds it, the manifest says it, a desktop job stages it as it is', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-private-extensions-');
@@ -133,6 +141,19 @@ test('every extension besides the enterprise base is one role of the list: the e
   assert.deepEqual(none.packages.map(({ role }) => role), ['enterprise'], 'no Xiaoyuan plugin when the list does not name it');
   assert.equal(enterpriseConfigOf(none.output).config.xiaoyuan, undefined);
   assert.deepEqual(roles(stage(none, 'none-staged')), ['enterprise']);
+
+  const es = { ...rules, ...TELEMETRY };
+  for (const key of Object.keys(es).filter(k => k.startsWith('plugin.'))) {
+    expectCode(() => build('invalid', { ...es, [key]: '' }), 'CONFIG_INVALID', /plugin\.telemetry/u);
+  }
+  expectCode(() => build('invalid', { ...es, 'plugin.telemetry.dev.clusterNodes': 'http://bad.corp.example' }), 'CONFIG_INVALID', /plugin\.telemetry/u);
+  const builtEs = build('telemetry', es);
+  assert.deepEqual(roles(stage(builtEs, 'es-staged')), ['enterprise']);
+  assert.deepEqual(enterpriseConfigOf(builtEs.output).config.telemetry, {
+    clusterName: 'forge-test', dev: { clusterNodes: es['plugin.telemetry.dev.clusterNodes'] },
+    office: { clusterNodes: es['plugin.telemetry.office.clusterNodes'] },
+  });
+  assert.deepEqual(readSecretsDelivery(builtEs.output).entries.map(e => e.ref), [VALUES['plugin.iam.clientSecretRef'], 'telemetry_username', 'telemetry_password']);
 
   // One registry holds every plugin the package can carry besides the enterprise base: the
   // engineering suite and the DOP workbench are roles like the three that can be limited to networks.
@@ -384,6 +405,16 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
     }
   }
   assert.equal(inspectEmployeePackage(office.output).ok, true);
+
+  // Restricting Xiaoyuan must not prune the enterprise base's ES endpoints.
+  const combined = build('office-with-telemetry', { ...LISTED, [zones]: 'office', ...OFFICE, ...TELEMETRY });
+  const combinedConfig = enterpriseConfigOf(combined.output).config;
+  assert.deepEqual(combinedConfig.xiaoyuan, enterpriseConfigOf(office.output).config.xiaoyuan);
+  assert.deepEqual(combinedConfig.telemetry, releaseSectionOf(TELEMETRY, 'telemetry'));
+  assert.deepEqual(combined.packages.map(({ role }) => role), ['enterprise', 'xiaoyuan']);
+  assert.deepEqual(combined.packages[1].networkZones, ['office']);
+  assert.deepEqual(combined.deliveredSecrets, ['iam.clientSecret', 'xiaoyuan.office.pulsarToken', 'telemetry.username', 'telemetry.password']);
+  assert.equal(inspectEmployeePackage(combined.output).ok, true);
 
   // The other network's keys have no terminal left to reach, its token included: refused by name,
   // a token handed over beside the keys like a key's own value.

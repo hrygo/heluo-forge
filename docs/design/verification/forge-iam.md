@@ -2,6 +2,8 @@
 
 本页区分仓库离线用例、本机探针、历史实机记录和待企业联调事项。设计约束见[IAM 接入详细设计](../plugins/forge-iam.md)，模块准入见[设计索引](../README.md#22-实现与验证入口)。
 
+**模型事件投影**（2026-12-15，macOS arm64，Node 24.22.3，锁定版 DSH 0.3.0-rc.2）。[本机断流探针](../../../scripts/probe/run-iam-stream-interruption-probe.mjs)使用回环 SSE。空流及部分输出的替换尝试各只有一条成功事件，重试数为一。真实 AgentLoop 的三次请求产生两次逻辑模型调用、一个完成轮次、一次工具执行和一条最终回复。未连接企业 IAM 或网关，说明见[桌面数据采集](../client-data-collection.md)。
+
 **实现边界**：Host + Client 开发骨架；内置 SQLite 组合绑定单记录信任与网关联合 adapter，刷新和退出以 pending 状态及条件提交处理；旧网关 V1 不被采用，凭据保留且不覆盖，异常记录不自动修复。
 
 **验证结果与限制**：本机合成测试不证明目标平台耐久提交、企业 IAM/UAG、真实授权或工具入口；未知 provider 不获写入信任，退出及远端撤销未知不报告成功。墓碑不等于物理删除；Client 走 interim route。

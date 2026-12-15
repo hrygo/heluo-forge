@@ -547,6 +547,7 @@ test('打包配置：内嵌运行时整棵进归档，其余资源原样随包�
   assert.deepEqual(config.files.slice(0, -1), [
     'src/**/*', 'package.json', 'runtime-lock.json',
     { from: resolve(REPO_ROOT, 'scripts'), to: 'src', filter: ['init-enterprise-plugin.mjs'] },
+    { from: resolve(REPO_ROOT, 'packages/forge-enterprise-bundle/src/telemetry'), to: 'src/telemetry', filter: ['schema.mjs'] },
   ]);
   assert.deepEqual(config.files.at(-1), { from: resolve(resourcesDir), to: '.', filter: payloadFilter() });
   // 顺序就是规则：第三方开发用件先排除，许可证重新纳入，运行时不读的类型与映射图随后排除，制品目录原样保留，整棵解包的目录最后让出。
@@ -617,6 +618,7 @@ function packedApp(t, electronPlatformName, { displayName = APP_IDENTITY.display
   const archivePath = join(resources, 'app.asar');
   const entries = [
     { path: 'src/main.mjs', content: 'the shell' },
+    { path: 'src/telemetry/schema.mjs', content: readFileSync(join(REPO_ROOT, 'packages/forge-enterprise-bundle/src/telemetry/schema.mjs')) },
     { path: 'src/foundation-web.patch.yml', content: readFileSync(join(REPO_ROOT, 'services', 'forge-desktop', 'src', 'foundation-web.patch.yml')) },
     { path: 'src/init-enterprise-plugin.mjs', content: readFileSync(join(REPO_ROOT, 'scripts', 'init-enterprise-plugin.mjs')) },
     { path: MODULE, content: 'entry' },
@@ -664,7 +666,7 @@ test('afterPack checks the staged Pulsar client outside the Electron archive on 
 test('afterPack：每个平台先核对归档里的运行时与暂存逐字节一致，再清掉归档之外 Electron 自己的许可文件；macOS 另清理 Electron Framework 内多余 .lproj', async (t) => {
   const windows = packedApp(t, 'win32');
   for (const name of ELECTRON_LICENCES) writeFileSync(join(windows.appOutDir, name), `${name}\n`);
-  const archive = { files: 2, packed: 1, unpacked: 1, links: 0, trimmedManifests: 0, bytes: 'entry'.length, archiveBytes: statSync(windows.archivePath).size, foundationFiles: 2 };
+  const archive = { files: 2, packed: 1, unpacked: 1, links: 0, trimmedManifests: 0, bytes: 'entry'.length, archiveBytes: statSync(windows.archivePath).size, foundationFiles: 3 };
   assert.deepEqual(
     await afterPack(windows.context),
     { archive, licences: { removed: 2, bytes: ELECTRON_LICENCES.reduce((sum, name) => sum + name.length + 1, 0) } },

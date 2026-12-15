@@ -21,7 +21,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { DSH_DIR, isPackaged, isUnpacked, stagedRuntime } from './desktop-payload.mjs';
 
 export const FOUNDATION_VERIFIER_SOURCE = fileURLToPath(new URL('../init-enterprise-plugin.mjs', import.meta.url));
+export const TELEMETRY_SCHEMA_SOURCE = fileURLToPath(new URL('../../packages/forge-enterprise-bundle/src/telemetry/schema.mjs', import.meta.url));
 const FOUNDATION_SHELL_FILES = new Map([
+  ['src/telemetry/schema.mjs', TELEMETRY_SCHEMA_SOURCE],
   ['src/foundation-web.patch.yml', new URL('../../services/forge-desktop/src/foundation-web.patch.yml', import.meta.url)],
   [`src/${basename(FOUNDATION_VERIFIER_SOURCE)}`, FOUNDATION_VERIFIER_SOURCE],
 ]);

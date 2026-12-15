@@ -266,6 +266,7 @@ export function modelFetchOptions(options, baseURL, resolveIamToken, identity = 
         try {
           const response = await fetcher(input, request);
           attempt.status = response.status;
+          attempt.onStatus?.(response.status);
           attempt.retryAfterMs = retryAfterMillis(response.headers.get('retry-after'));
           if (response.ok) {
             attempt.acceptedTick ??= performance.now();

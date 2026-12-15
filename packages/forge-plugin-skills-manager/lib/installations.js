@@ -826,6 +826,21 @@ function createInstallationManager({ local, log, registeredWorkspaces, onWorkspa
   return {
     managerPath,
     sources,
+    async inventorySources() {
+      const data = await read();
+      const origins = /* @__PURE__ */ new Map();
+      for (const item of data.installs) {
+        if (item.complete && !item.trashId) origins.set(locationKey({ ...item, root: item.root ?? "dsh" }), "git");
+      }
+      for (const item of catalogRecords(data)) {
+        if (item.root && item.complete && !item.trashId) origins.set(locationKey(item), "nacos");
+      }
+      return (root, name) => origins.get(locationKey({
+        root: root.projectRoot ? "dsh" : root.key,
+        workspace: root.projectRoot,
+        name
+      }));
+    },
     prepareTrashInspection: (root, name) => serialize(async () => {
       if (!root) return void 0;
       const dataBefore = await read();

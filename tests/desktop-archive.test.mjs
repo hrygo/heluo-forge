@@ -147,6 +147,7 @@ test('受管首启归档必须包含与源码字节一致的工作台补丁和�
   const patch = 'src/foundation-web.patch.yml';
   const verifier = 'src/init-enterprise-plugin.mjs';
   const expected = [
+    { path: 'src/telemetry/schema.mjs', content: readFileSync(join(REPO_ROOT, 'packages/forge-enterprise-bundle/src/telemetry/schema.mjs')) },
     { path: patch, content: readFileSync(join(REPO_ROOT, 'services', 'forge-desktop', patch)) },
     { path: verifier, content: readFileSync(join(REPO_ROOT, 'scripts', 'init-enterprise-plugin.mjs')) },
   ];

@@ -21,6 +21,7 @@ const factories = {
   createGitRepoClient: ['git-repos.ts', 'index.ts'],
   createProviderRuntime: ['providers.ts', 'index.ts'],
   installProviders: ['providers.ts', 'index.ts'],
+  installSkillInventory: ['providers.ts', 'index.ts'],
   installHttp: ['http.ts', 'index.ts'],
   installQueryTools: ['query-tools.ts', 'index.ts'],
   installActionTools: ['action-tools.ts', 'index.ts'],
@@ -28,7 +29,7 @@ const factories = {
   createManagerNavigation: ['manager-navigation.ts', 'client.ts'],
 };
 /** The only calls the assembly may make as statements, in the order a real host proves them: a live manager route implies the chat tools registered. */
-const installers = ['installHttp', 'installQueryTools', 'installActionTools'];
+const installers = ['installSkillInventory', 'installHttp', 'installQueryTools', 'installActionTools'];
 const moduleSections = { 'api-errors.ts': '1', 'api-base.ts': '1', 'client-operations.ts': '3', 'manager-navigation.ts': '3', 'nacos-ui.ts': '4', 'nacos-detail.ts': '4', 'git-repos-ui.ts': '4', 'git-repos-styles.ts': '4', 'query-tool-rows.ts': '4' };
 
 const runtimeImport = statement => !statement.importClause?.isTypeOnly &&

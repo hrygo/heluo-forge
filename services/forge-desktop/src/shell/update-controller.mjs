@@ -690,6 +690,7 @@ export function createUpdateController({ electron, options, context, log, now, r
       bridge.leaveForUpdate(version);
     } catch (error) {
       if (!confirmed || context.lifecycle.quitting) return;
+      options.telemetry?.record({ action: 'upgrade', outcome: 'failed' });
       log.warn('update.apply-failed', { code: error?.code ?? 'UPDATE_APPLY_FAILED' });
       if (began) updatePreference((preferences) => preferences.failInstall());
       context.update.updateStopPending = lateStop !== null;
