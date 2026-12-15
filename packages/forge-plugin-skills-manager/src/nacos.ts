@@ -12,6 +12,13 @@ const ONLINE_TTL_MS = 60_000;
 const ONLINE_CACHE_LIMIT = 200;
 /** 不计数详情的响应上限。超过时改走下载校验，由 ZIP 规则给出最终结论。 */
 const PREVIEW_LIMIT = 16 << 20;
+/** 预览的时限占配置超时的这一分之一。到期即回退，回退的下载重新计时。 */
+const PREVIEW_DEADLINE_DIVISOR = 3;
+/**
+ * 「实例未提供版本详情接口」这一结论的存活时间。HTTP 404 也可能来自资源恰好被删或网关误路由，
+ * 所以只保留一段时间，到期后重新探测，避免一次误判让不计数详情在进程内永久停用。
+ */
+const MISSING_ENDPOINT_TTL_MS = 60_000;
 /** 下载包与不计数详情共用的资源预算，口径与 ZIP 读取器一致。 */
 const MAX_FILES = 1000;
 const MAX_FILE_BYTES = 32 << 20;
@@ -34,6 +41,8 @@ export interface NacosDetail extends NacosSkill { body: string; files: string[];
 export type NacosSelection = { skillName?: unknown; version?: unknown };
 /** 列表选项：refresh 为真时跳过在线缓存，向上游重新核对。 */
 export interface NacosListOptions { refresh?: boolean }
+/** 可选接口不可用的原因：调用方据此决定回退，并把「实例未提供」记在客户端实例内。 */
+type Unavailable = "missing" | "denied" | "oversize";
 class NacosError extends Error {
   readonly code: string;
   readonly statusCode: number;
@@ -82,9 +91,15 @@ export function validateNacosSelection(input: NacosSelection) {
   if (!validName(input?.skillName) || !validVersion(input?.version)) throw error("query", "技能名称或版本无效", 400);
   return { name: input.skillName, version: input.version };
 }
-/** Nacos 对二进制资源做标准 base64。这里严格解码：宽松解码会让预览摘要与安装包不一致。 */
+/**
+ * Nacos 以标准 base64 存二进制资源，导出时交给 Java 的严格解码器。这里按同一接受集合校验：
+ * 只放宽它同样接受的省略填充，其余非法输入一律拒绝，避免预览摘要与安装包不一致。
+ * 校验是一次线性扫描：逐段回溯的正则在数 MiB 内容上会耗尽 V8 的回溯栈。
+ */
 function decodeBase64(content: string): Uint8Array {
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(content)) throw error("package", "技能包无效、路径不安全或大小超限");
+  const pad = content.endsWith("==") ? 2 : content.endsWith("=") ? 1 : 0;
+  const body = content.length - pad;
+  if (body % 4 === 1 || (pad !== 0 && pad !== (4 - body % 4) % 4) || /[^A-Za-z0-9+/]/.test(content.slice(0, body))) throw error("package", "技能包无效、路径不安全或大小超限");
   return Buffer.from(content, "base64");
 }
 
@@ -120,6 +135,8 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
   // 肯定式在线缓存：键为 [服务根, 命名空间, 技能名]，值是过期时间与已核对为 online 的版本。Map 的插入顺序即淘汰顺序。
   const onlineCache = new Map<string, { until: number; versions: string[] }>();
   let sessionGeneration = 0;
+  /** 最近一次判定为「未提供版本详情接口」（HTTP 404）的服务根及其到期时间；到期后该服务根重新探测。 */
+  let previewMissing: { base: string; until: number } | undefined;
   const cacheKey = (cfg: { base: string; namespace: string }, name: string) => JSON.stringify([cfg.base, cfg.namespace, name]);
   /** 丢弃缓存的令牌与在线结论。凭据变化或认证失败后，旧会话看到的可见范围不再可信。 */
   function forgetSession() { token = undefined; onlineCache.clear(); sessionGeneration += 1; }
@@ -189,8 +206,11 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
       throw caught;
     } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
   }
-  /** 单一请求出口。optional 只用于版本详情：接口缺失（404）或响应超出预览上限时返回 undefined，由调用方决定是否改走下载。 */
-  async function send(path: string, params: Record<string, string>, signal: AbortSignal, auth: string | undefined, form: URLSearchParams | undefined, limit: number, optional: boolean): Promise<Uint8Array | undefined> {
+  /**
+   * 单一请求出口。optional 只用于版本详情：接口缺失（404）、只读账号无权（403）或响应超出预览上限时
+   * 返回不可用的原因，由调用方决定是否改走下载；其余接口与失败照常抛出。
+   */
+  async function send(path: string, params: Record<string, string>, signal: AbortSignal, auth: string | undefined, form: URLSearchParams | undefined, limit: number, optional: boolean): Promise<Uint8Array | Unavailable> {
     const cfg = settings();
     const url = new URL(cfg.base + path);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -207,9 +227,10 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
-      if (response.status === 401 || response.status === 403) { forgetSession(); throw error("auth", "企业技能库认证失败或只读账号权限不足", 403); }
-      // 只有可选接口把 404 当作「实例未提供」；其余接口的 404 一律是未找到。
-      if (response.status === 404 && optional) return undefined;
+      if (response.status === 401 || (response.status === 403 && !optional)) { forgetSession(); throw error("auth", "企业技能库认证失败或只读账号权限不足", 403); }
+      // 只有可选接口把 404 与 403 当作「不计数详情不可用」：不重置会话，令牌是否真失效留给必需的下载接口判定。
+      if (optional && response.status === 404) return "missing";
+      if (optional && response.status === 403) return "denied";
       if (response.status === 404) throw error("notFound", "技能版本不存在，或服务未提供 Nacos 3.2 技能接口", 404);
       throw error("unavailable", "企业技能库暂时不可用");
     }
@@ -217,14 +238,14 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
     try { return await bounded(response, limit, signal); }
     catch (caught) {
       // 只接管超出预览上限这一种失败；取消、中断与编程缺陷保持原样。
-      if (caught instanceof NacosError && caught.code === "error.nacos.size") return undefined;
+      if (caught instanceof NacosError && caught.code === "error.nacos.size") return "oversize";
       throw caught;
     }
   }
   async function request(path: string, params: Record<string, string>, signal: AbortSignal, auth?: string, form?: URLSearchParams, limit = 2 << 20): Promise<Uint8Array> {
     const bytes = await send(path, params, signal, auth, form, limit, false);
-    // 非可选接口的 404 已由 send 抛出 notFound；这里只为收窄类型。
-    if (bytes === undefined) throw error("notFound", "技能版本不存在，或服务未提供 Nacos 3.2 技能接口", 404);
+    // 非可选接口的 404 已由 send 抛出 notFound，不会走到这里；只为收窄类型。
+    if (typeof bytes === "string") throw error("notFound", "技能版本不存在，或服务未提供 Nacos 3.2 技能接口", 404);
     return bytes;
   }
   function json(bytes: Uint8Array): Record<string, unknown> {
@@ -332,6 +353,8 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
     }
     return { cfg, auth, item: item as Record<string, unknown> };
   }
+  /** 复核结论：回退的下载沿用的连接配置、令牌与条目。 */
+  type Verified = Awaited<ReturnType<typeof verify>>;
   /** 由技能文件集生成详情与可选的安装条目。下载校验与不计数详情共用，保证两者的 files 与 digest 逐项一致。 */
   function catalogue(input: NacosSelection, cfg: { namespace: string }, item: Record<string, unknown>, files: Record<string, Uint8Array>, includeEntries = true) {
     const selected = validateNacosSelection(input);
@@ -384,13 +407,26 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
   }
   /**
    * 不计数详情：读取版本的 SKILL.md 与资源表并还原文件集。Nacos 的下载包取自同一份内容，
-   * 所以还原结果与安装包逐字节相同。实例未提供该接口或内容超出预览上限时返回 undefined。
+   * 所以还原结果与安装包逐字节相同。返回 undefined 表示不计数详情不可用、调用方回退为下载：
+   * 实例未提供该接口（客户端实例内记住一段时间）、只读账号无权访问、响应超出预览上限，或未在预览时限内完成。
    */
-  async function preview(selected: { name: string; version: string }, cfg: { namespace: string }, auth: string, combined: AbortSignal) {
-    const bytes = await send("/v3/admin/ai/skills/version", { namespaceId: cfg.namespace, skillName: selected.name, version: selected.version }, combined, auth, undefined, PREVIEW_LIMIT, true);
-    if (bytes === undefined) return undefined;
-    const result = json(bytes);
-    if (result.code === 401 || result.code === 403) { forgetSession(); throw error("auth", "企业技能库只读账号权限不足", 403); }
+  async function preview(selected: { name: string; version: string }, cfg: { base: string; namespace: string }, auth: string, combined: AbortSignal) {
+    if (previewMissing?.base === cfg.base && previewMissing.until > Date.now()) return undefined;
+    // 预览只占配置超时的一部分：被放弃的预览不挤占回退下载的时间。
+    const deadline = AbortSignal.any([combined, AbortSignal.timeout(Math.floor(settings().timeout / PREVIEW_DEADLINE_DIVISOR))]);
+    let outcome: Uint8Array | Unavailable;
+    try { outcome = await send("/v3/admin/ai/skills/version", { namespaceId: cfg.namespace, skillName: selected.name, version: selected.version }, deadline, auth, undefined, PREVIEW_LIMIT, true); }
+    catch (caught) {
+      // 只接管预览自身时限到期这一种失败；调用方取消、总超时与编程缺陷保持原样。
+      if (combined.aborted || !deadline.aborted) throw caught;
+      return undefined;
+    }
+    if (outcome === "missing") previewMissing = { base: cfg.base, until: Date.now() + MISSING_ENDPOINT_TTL_MS };
+    if (typeof outcome === "string") return undefined;
+    const result = json(outcome);
+    if (result.code === 401) { forgetSession(); throw error("auth", "企业技能库只读账号权限不足", 403); }
+    // 响应体的 403 与 HTTP 403 同义：只读账号无权读取版本详情，不重置会话，回退为下载。
+    if (result.code === 403) return undefined;
     if (result.code !== 0 || !object(result.data)) throw error("response", "企业技能库详情格式不兼容");
     const data = result.data;
     validateNamespace(data, cfg.namespace);
@@ -471,14 +507,18 @@ export function createNacosClient(config?: NacosConfig, fetcher: typeof fetch = 
         return { configured: true, items, page, total: Number(data.totalCount), pageSize: 20 };
       });
     },
-    /** 看详情不下载安装包，避免推高下载次数；实例未提供版本详情时才回退为下载校验。 */
+    /** 看详情不下载安装包，避免推高下载次数；不计数详情不可用时才回退为下载校验。 */
     async detail(input: NacosSelection, signal?: AbortSignal): Promise<NacosDetail> {
       const selected = validateNacosSelection(input);
-      return run(signal, async combined => {
+      const attempt = await run(signal, async (combined): Promise<{ detail: NacosDetail } | { session: Verified }> => {
         const { cfg, auth, item } = await verify(selected, combined);
         const files = await preview(selected, cfg, auth, combined);
-        return files ? catalogue(input, cfg, item, files, false).detail : (await download(input, selected, cfg, auth, item, combined, false)).detail;
+        return files ? { detail: catalogue(input, cfg, item, files, false).detail } : { session: { cfg, auth, item } };
       });
+      if ("detail" in attempt) return attempt.detail;
+      // 回退的下载单独计时、单独归类：预览已用掉的时间与状态都不影响它。
+      const { cfg, auth, item } = attempt.session;
+      return (await run(signal, combined => download(input, selected, cfg, auth, item, combined, false))).detail;
     },
     identity,
     load,

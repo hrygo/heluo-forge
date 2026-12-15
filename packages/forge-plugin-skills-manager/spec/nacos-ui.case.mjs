@@ -439,3 +439,23 @@ test('手动刷新才带 refresh=1，首次加载、搜索、翻页、切页重�
   assert.ok(lists().at(-1).endsWith('q=&page=1'), 'clearing the search goes back to the cached path');
   assert.equal(lists().filter(path => path.includes('refresh=1')).length, 2);
 });
+
+test('刷新在途时切走页签不丢掉这次手动刷新：重入后仍带 refresh=1，拿到结果后的重入才复用缓存', async t => {
+  const ui = await harness(t);
+  const lists = () => ui.calls.filter(call => call.path.startsWith('/nacos/list?')).map(call => call.path);
+  ui.options.holdList = true;
+  await ui.click('刷新');
+  assert.ok(lists().at(-1).endsWith('q=&page=1&refresh=1'));
+  await ui.stop(); // 在途的刷新请求被中止
+  assert.equal(ui.lists.length, 1, 'leaving the tab does not dispatch another request');
+  await ui.start();
+  assert.ok(lists().at(-1).endsWith('q=&page=1&refresh=1'), 'the interrupted manual refresh is re-issued on re-entry');
+  assert.equal(ui.lists.length, 2);
+  ui.options.holdList = false;
+  ui.lists[1].resolve({ ...structuredClone(ui.data) });
+  await ui.flush();
+  await ui.stop();
+  await ui.start();
+  assert.ok(lists().at(-1).endsWith('q=&page=1'), 're-entering after the refresh completed reuses the cache');
+  assert.equal(lists().filter(path => path.includes('refresh=1')).length, 2);
+});

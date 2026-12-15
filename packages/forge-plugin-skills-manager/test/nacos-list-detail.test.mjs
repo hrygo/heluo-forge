@@ -1,5 +1,6 @@
 // 发现页的性能与计数：列表有界并发核对、肯定式元数据缓存、不计数详情与安装包摘要一致。
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 import { beforeEach, test } from 'node:test';
 import { zipSync, strToU8 } from 'fflate';
 import { createNacosClient } from '../lib/nacos.js';
@@ -171,7 +172,7 @@ test('preview reconstructs nested text and base64 resources exactly as the downl
   assert.equal(detail.digest, pack.detail.digest);
 });
 
-test('detail falls back to the counted download only when the instance lacks the version endpoint or its detail is too large', async () => {
+test('detail falls back to the counted download when the instance lacks the version endpoint or its detail is too large', async () => {
   const expected = await createNacosClient(nacosConfig, fakeNacos().fetcher).load(selected);
   for (const arrange of [
     fixture => { fixture.state.preview = false; },
@@ -270,18 +271,37 @@ test('manual refresh evicts a cached skill that went offline so later listings d
   assert.deepEqual((await client.list()).items, [], 'the next cached listing must not resurrect the offline skill');
 });
 
-test('preview rejects JSON 401/403 with auth error and resets the session without falling back', async () => {
-  for (const code of [401, 403]) {
+test('an unauthenticated version endpoint (HTTP or JSON 401) still fails with auth, resets the session and never falls back', async () => {
+  for (const arrange of [
+    fixture => async (url, options) => new URL(url).pathname === PREVIEW ? new Response('synthetic-unauthenticated', { status: 401 }) : fixture.fetcher(url, options),
+    fixture => { fixture.state.versionDetail = { code: 401, message: 'synthetic-unauthenticated' }; return fixture.fetcher; },
+  ]) {
     const fixture = fakeNacos();
-    const client = createNacosClient(nacosConfig, fixture.fetcher);
+    const client = createNacosClient(nacosConfig, arrange(fixture));
     assert.equal((await client.list()).items.length, 1);
-    fixture.state.versionDetail = { code, message: 'synthetic-denied' };
     await rejects(client.detail(selected), 'auth');
     assert.equal(fixture.calls.filter(call => call.url.pathname === DOWNLOAD).length, 0);
     const start = fixture.calls.length;
     await client.list();
-    assert.equal(fixture.calls.slice(start).filter(call => call.url.pathname.endsWith('/auth/user/login')).length, 1, `code ${code} clears cached token`);
-    assert.equal(fixture.calls.slice(start).filter(call => call.url.pathname === METADATA).length, 1, `code ${code} clears onlineCache`);
+    assert.equal(fixture.calls.slice(start).filter(call => call.url.pathname.endsWith('/auth/user/login')).length, 1, 'clears the cached token');
+    assert.equal(fixture.calls.slice(start).filter(call => call.url.pathname === METADATA).length, 1, 'clears onlineCache');
+  }
+});
+
+test('a forbidden version endpoint (HTTP or JSON 403) falls back to the counted download without resetting the session', async () => {
+  for (const arrange of [
+    fixture => async (url, options) => new URL(url).pathname === PREVIEW ? new Response('synthetic-denied', { status: 403 }) : fixture.fetcher(url, options),
+    fixture => { fixture.state.versionDetail = { code: 403, message: 'synthetic-denied' }; return fixture.fetcher; },
+  ]) {
+    const fixture = fakeNacos();
+    const client = createNacosClient(nacosConfig, arrange(fixture));
+    assert.equal((await client.list()).items.length, 1);
+    const start = fixture.calls.length;
+    assert.equal((await client.detail(selected)).digest, (await createNacosClient(nacosConfig, fakeNacos().fetcher).load(selected)).detail.digest, 'the fallback returns the downloaded content');
+    assert.equal(fixture.calls.slice(start).filter(call => call.url.pathname === DOWNLOAD).length, 1, 'the fallback downloads exactly once');
+    await client.list();
+    assert.equal(fixture.calls.slice(start).filter(call => call.url.pathname.endsWith('/auth/user/login')).length, 0, 'a forbidden optional endpoint keeps the token');
+    assert.equal(fixture.calls.slice(start).filter(call => call.url.pathname === METADATA).length, 1, 'only the install-time re-verification reaches upstream; the list cache survives');
   }
 });
 
@@ -347,4 +367,123 @@ test('aborting right before cached verification fails with cancellation and sync
   assert.equal((await client.list()).items.length, 1, 'a throwing diagnostic log callback does not fail list');
   abortOnList = true;
   await rejects(client.list('', 1, controller.signal), 'cancelled');
+});
+
+test('preview decodes a multi-MiB base64 resource and matches the installed digest', async () => {
+  // 4 MiB：base64 约 559 万字符，超过逐段回溯正则在 V8 上的回溯栈上限，仍在 16 MiB 预览上限内。
+  const binary = Buffer.alloc(4 << 20);
+  for (let offset = 0; offset < binary.length; offset += 4) binary.writeUInt32LE(offset, offset);
+  const fixture = fakeNacos();
+  fixture.state.versionDetail = versionDetailOf({ resource: { logo: { name: 'logo.png', type: 'assets', content: binary.toString('base64'), metadata: { encoding: 'base64' } } } });
+  fixture.state.bytes = zipSync({ 'example-skill/SKILL.md': strToU8(skillDocument('example-skill')), 'example-skill/assets/logo.png': binary });
+  const client = createNacosClient(nacosConfig, fixture.fetcher);
+  const detail = await client.detail(selected);
+  assert.deepEqual(detail.files, ['SKILL.md', 'assets/logo.png']);
+  assert.equal(detail.digest, (await client.load(selected)).detail.digest);
+});
+
+test('preview accepts the omitted base64 padding the Nacos export accepts, and still refuses what its decoder refuses', async () => {
+  const archive = bytes => zipSync({ 'example-skill/SKILL.md': strToU8(skillDocument('example-skill')), 'example-skill/assets/blob.bin': Uint8Array.from(bytes) });
+  const version = content => versionDetailOf({ resource: { blob: { name: 'blob.bin', type: 'assets', content, metadata: { encoding: 'base64' } } } });
+  // 省略填充：Java 的 Base64.getDecoder() 与 Node 的解码结果一致，预览摘要因此仍等于安装包摘要。
+  for (const bytes of [[65], [65, 66]]) {
+    const fixture = fakeNacos();
+    fixture.state.versionDetail = version(Buffer.from(bytes).toString('base64').replace(/=+$/, ''));
+    fixture.state.bytes = archive(bytes);
+    const client = createNacosClient(nacosConfig, fixture.fetcher);
+    assert.equal((await client.detail(selected)).digest, (await client.load(selected)).detail.digest);
+  }
+  // 与 Nacos 导出一致地拒绝：长度余 1、填充与末组不符、空白、URL 安全字母表、填充后还有数据。
+  for (const content of ['Q', 'QQ=', 'QUJD=', 'QUJD==', 'QUJD\nQUJD', 'QU JD', '-_', 'QQ==QUJD']) {
+    const fixture = fakeNacos();
+    fixture.state.versionDetail = version(content);
+    await rejects(createNacosClient(nacosConfig, fixture.fetcher).detail(selected), 'package');
+    assert.equal(fixture.calls.filter(call => call.url.pathname === DOWNLOAD).length, 0, JSON.stringify(content));
+  }
+});
+
+/** 挂起到信号中止：把版本详情或下载固定到时限到期。 */
+const untilAborted = signal => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+
+test('a preview that misses its own deadline falls back, and the fallback download keeps a full budget', async () => {
+  const config = { ...nacosConfig, timeoutMs: 900 }; // 预览时限 300 ms，总时限 900 ms
+  const fixture = fakeNacos();
+  let enterDownload, releaseDownload;
+  const downloadStarted = new Promise(resolve => { enterDownload = resolve; });
+  const released = new Promise(resolve => { releaseDownload = resolve; });
+  const client = createNacosClient(config, async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === PREVIEW) return untilAborted(options.signal);
+    if (path === DOWNLOAD) { enterDownload(); await released; }
+    return fixture.fetcher(url, options);
+  });
+  const started = Date.now();
+  const pending = client.detail(selected);
+  await downloadStarted; // 预览已在自身时限到期后放弃
+  // 等总时限确实过去：与预览共用预算的下载会在这里超时。
+  await delay(Math.max(0, started + config.timeoutMs + 50 - Date.now()));
+  releaseDownload();
+  assert.match((await pending).body, /Test instructions\./);
+});
+
+test('an overall timeout reached during the preview stays a timeout and never falls back', async () => {
+  const config = { ...nacosConfig, timeoutMs: 900 }; // 预览时限 300 ms，总时限 900 ms
+  const fixture = fakeNacos();
+  const client = createNacosClient(config, async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === METADATA) await delay(700); // 复核先耗掉大半总时限，轮到预览时剩余不足它自己的时限
+    if (path === PREVIEW) return untilAborted(options.signal);
+    return fixture.fetcher(url, options);
+  });
+  await rejects(client.detail(selected), 'timeout');
+  assert.equal(fixture.calls.filter(call => call.url.pathname === DOWNLOAD).length, 0);
+});
+
+test('an instance without the version endpoint is probed once a minute per server root instead of on every detail view', async t => {
+  const fixture = fakeNacos();
+  fixture.state.preview = false;
+  const config = { ...nacosConfig };
+  // 另一个服务根指向同一合成库：更换服务地址后应当重新探测。
+  const client = createNacosClient(config, async (url, options) => fixture.fetcher(url.replace('https://relay.corp.example/', 'https://nacos.corp.example/'), options));
+  const count = path => fixture.calls.filter(call => call.url.pathname === path).length;
+  await client.detail(selected); await client.detail(selected);
+  assert.equal(count(PREVIEW), 1, 'the second detail view skips the endpoint known to be missing');
+  assert.equal(count(DOWNLOAD), 2, 'each fallback still downloads exactly once');
+  // 结论只保留一分钟：HTTP 404 也可能来自资源恰好被删或网关误路由，到期后必须重新探测。
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.timers.tick(59_000);
+  await client.detail(selected);
+  assert.equal(count(PREVIEW), 1, 'still inside the TTL');
+  t.mock.timers.tick(2_000);
+  await client.detail(selected);
+  assert.equal(count(PREVIEW), 2, 'the expired conclusion is probed again');
+  config.serverUrl = 'https://relay.corp.example/nacos';
+  await client.detail(selected);
+  assert.equal(count(PREVIEW), 3, 'a new server root is probed right away');
+  assert.equal(count(DOWNLOAD), 5);
+});
+
+test('after the overall deadline has passed, a failing fallback download keeps its own error code', async () => {
+  const config = { ...nacosConfig, timeoutMs: 900 }; // 预览时限 300 ms，总时限 900 ms
+  for (const [respond, code] of [
+    [() => new Response('synthetic-gone', { status: 404 }), 'notFound'],
+    [() => new Response('not a zip', { headers: { 'content-type': 'application/zip' } }), 'package'],
+  ]) {
+    const fixture = fakeNacos();
+    let enterDownload, releaseDownload;
+    const downloadStarted = new Promise(resolve => { enterDownload = resolve; });
+    const released = new Promise(resolve => { releaseDownload = resolve; });
+    const client = createNacosClient(config, async (url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path === PREVIEW) return untilAborted(options.signal);
+      if (path === DOWNLOAD) { enterDownload(); await released; return respond(); }
+      return fixture.fetcher(url, options);
+    });
+    const started = Date.now();
+    const pending = client.detail(selected);
+    await downloadStarted; // 预览已在自身时限到期后放弃
+    await delay(Math.max(0, started + config.timeoutMs + 50 - Date.now())); // 预览那一段的总时限已经过去
+    releaseDownload();
+    await rejects(pending, code);
+  }
 });

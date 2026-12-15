@@ -7,6 +7,8 @@ const LIST_CONCURRENCY = 6;
 const ONLINE_TTL_MS = 6e4;
 const ONLINE_CACHE_LIMIT = 200;
 const PREVIEW_LIMIT = 16 << 20;
+const PREVIEW_DEADLINE_DIVISOR = 3;
+const MISSING_ENDPOINT_TTL_MS = 6e4;
 const MAX_FILES = 1e3;
 const MAX_FILE_BYTES = 32 << 20;
 const MAX_TOTAL_BYTES = 64 << 20;
@@ -60,7 +62,9 @@ function validateNacosSelection(input) {
   return { name: input.skillName, version: input.version };
 }
 function decodeBase64(content) {
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(content)) throw error("package", "\u6280\u80FD\u5305\u65E0\u6548\u3001\u8DEF\u5F84\u4E0D\u5B89\u5168\u6216\u5927\u5C0F\u8D85\u9650");
+  const pad = content.endsWith("==") ? 2 : content.endsWith("=") ? 1 : 0;
+  const body = content.length - pad;
+  if (body % 4 === 1 || pad !== 0 && pad !== (4 - body % 4) % 4 || /[^A-Za-z0-9+/]/.test(content.slice(0, body))) throw error("package", "\u6280\u80FD\u5305\u65E0\u6548\u3001\u8DEF\u5F84\u4E0D\u5B89\u5168\u6216\u5927\u5C0F\u8D85\u9650");
   return Buffer.from(content, "base64");
 }
 async function pooled(items, limit, worker, signal) {
@@ -93,6 +97,7 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
   let token;
   const onlineCache = /* @__PURE__ */ new Map();
   let sessionGeneration = 0;
+  let previewMissing;
   const cacheKey = (cfg, name) => JSON.stringify([cfg.base, cfg.namespace, name]);
   function forgetSession() {
     token = void 0;
@@ -188,11 +193,12 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => void 0);
-      if (response.status === 401 || response.status === 403) {
+      if (response.status === 401 || response.status === 403 && !optional) {
         forgetSession();
         throw error("auth", "\u4F01\u4E1A\u6280\u80FD\u5E93\u8BA4\u8BC1\u5931\u8D25\u6216\u53EA\u8BFB\u8D26\u53F7\u6743\u9650\u4E0D\u8DB3", 403);
       }
-      if (response.status === 404 && optional) return void 0;
+      if (optional && response.status === 404) return "missing";
+      if (optional && response.status === 403) return "denied";
       if (response.status === 404) throw error("notFound", "\u6280\u80FD\u7248\u672C\u4E0D\u5B58\u5728\uFF0C\u6216\u670D\u52A1\u672A\u63D0\u4F9B Nacos 3.2 \u6280\u80FD\u63A5\u53E3", 404);
       throw error("unavailable", "\u4F01\u4E1A\u6280\u80FD\u5E93\u6682\u65F6\u4E0D\u53EF\u7528");
     }
@@ -200,13 +206,13 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     try {
       return await bounded(response, limit, signal);
     } catch (caught) {
-      if (caught instanceof NacosError && caught.code === "error.nacos.size") return void 0;
+      if (caught instanceof NacosError && caught.code === "error.nacos.size") return "oversize";
       throw caught;
     }
   }
   async function request(path, params, signal, auth, form, limit = 2 << 20) {
     const bytes = await send(path, params, signal, auth, form, limit, false);
-    if (bytes === void 0) throw error("notFound", "\u6280\u80FD\u7248\u672C\u4E0D\u5B58\u5728\uFF0C\u6216\u670D\u52A1\u672A\u63D0\u4F9B Nacos 3.2 \u6280\u80FD\u63A5\u53E3", 404);
+    if (typeof bytes === "string") throw error("notFound", "\u6280\u80FD\u7248\u672C\u4E0D\u5B58\u5728\uFF0C\u6216\u670D\u52A1\u672A\u63D0\u4F9B Nacos 3.2 \u6280\u80FD\u63A5\u53E3", 404);
     return bytes;
   }
   function json(bytes) {
@@ -365,13 +371,23 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
     return catalogue(input, cfg, item, stripped, includeEntries);
   }
   async function preview(selected, cfg, auth, combined) {
-    const bytes = await send("/v3/admin/ai/skills/version", { namespaceId: cfg.namespace, skillName: selected.name, version: selected.version }, combined, auth, void 0, PREVIEW_LIMIT, true);
-    if (bytes === void 0) return void 0;
-    const result = json(bytes);
-    if (result.code === 401 || result.code === 403) {
+    if (previewMissing?.base === cfg.base && previewMissing.until > Date.now()) return void 0;
+    const deadline = AbortSignal.any([combined, AbortSignal.timeout(Math.floor(settings().timeout / PREVIEW_DEADLINE_DIVISOR))]);
+    let outcome;
+    try {
+      outcome = await send("/v3/admin/ai/skills/version", { namespaceId: cfg.namespace, skillName: selected.name, version: selected.version }, deadline, auth, void 0, PREVIEW_LIMIT, true);
+    } catch (caught) {
+      if (combined.aborted || !deadline.aborted) throw caught;
+      return void 0;
+    }
+    if (outcome === "missing") previewMissing = { base: cfg.base, until: Date.now() + MISSING_ENDPOINT_TTL_MS };
+    if (typeof outcome === "string") return void 0;
+    const result = json(outcome);
+    if (result.code === 401) {
       forgetSession();
       throw error("auth", "\u4F01\u4E1A\u6280\u80FD\u5E93\u53EA\u8BFB\u8D26\u53F7\u6743\u9650\u4E0D\u8DB3", 403);
     }
+    if (result.code === 403) return void 0;
     if (result.code !== 0 || !object(result.data)) throw error("response", "\u4F01\u4E1A\u6280\u80FD\u5E93\u8BE6\u60C5\u683C\u5F0F\u4E0D\u517C\u5BB9");
     const data = result.data;
     validateNamespace(data, cfg.namespace);
@@ -391,9 +407,9 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
       const parts = path.split("/");
       if (path.length > 512 || parts.length > 64 || parts.some((p) => !isPortableFileSegment(p)) || !seen.add(path)) throw invalid();
       const text = content ?? "";
-      const bytes2 = metadata?.encoding === "base64" ? decodeBase64(text) : Buffer.from(text, "utf8");
-      if (bytes2.byteLength > MAX_FILE_BYTES || (total += bytes2.byteLength) > MAX_TOTAL_BYTES) throw invalid();
-      files[path] = bytes2;
+      const bytes = metadata?.encoding === "base64" ? decodeBase64(text) : Buffer.from(text, "utf8");
+      if (bytes.byteLength > MAX_FILE_BYTES || (total += bytes.byteLength) > MAX_TOTAL_BYTES) throw invalid();
+      files[path] = bytes;
     }
     return files;
   }
@@ -460,14 +476,17 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args), log) {
         return { configured: true, items, page, total: Number(data.totalCount), pageSize: 20 };
       });
     },
-    /** 看详情不下载安装包，避免推高下载次数；实例未提供版本详情时才回退为下载校验。 */
+    /** 看详情不下载安装包，避免推高下载次数；不计数详情不可用时才回退为下载校验。 */
     async detail(input, signal) {
       const selected = validateNacosSelection(input);
-      return run(signal, async (combined) => {
-        const { cfg, auth, item } = await verify(selected, combined);
-        const files = await preview(selected, cfg, auth, combined);
-        return files ? catalogue(input, cfg, item, files, false).detail : (await download(input, selected, cfg, auth, item, combined, false)).detail;
+      const attempt = await run(signal, async (combined) => {
+        const { cfg: cfg2, auth: auth2, item: item2 } = await verify(selected, combined);
+        const files = await preview(selected, cfg2, auth2, combined);
+        return files ? { detail: catalogue(input, cfg2, item2, files, false).detail } : { session: { cfg: cfg2, auth: auth2, item: item2 } };
       });
+      if ("detail" in attempt) return attempt.detail;
+      const { cfg, auth, item } = attempt.session;
+      return (await run(signal, (combined) => download(input, selected, cfg, auth, item, combined, false))).detail;
     },
     identity,
     load

@@ -58,6 +58,8 @@ const runNpm = args => execNpm([...args, '--offline', '--ignore-scripts', '--no-
 const prefix = '/api/forge-skills-manager';
 const names = ['receipt-skill', 'pending-skill'];
 const downloads = new Map();
+// 只读账号对版本详情接口的权限开关；登录与元数据请求计数用来断言「无权访问不重置会话」。
+let denyVersion = false, logins = 0, metadataReads = 0;
 let releaseDownload, enteredDownload, child, origin, cookie;
 const pendingEntered = new Promise(accept => { enteredDownload = accept; });
 const pendingRelease = new Promise(accept => { releaseDownload = accept; });
@@ -70,6 +72,7 @@ const nacos = createServer(async (req, res) => {
       const form = new URLSearchParams(body);
       assert.equal(form.get('username'), 'svc-ci');
       assert.equal(form.get('password'), 'synthetic-password');
+      logins += 1;
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ accessToken: 'synthetic-read-token', tokenTtl: 18000 }));
       return;
@@ -77,6 +80,7 @@ const nacos = createServer(async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer synthetic-read-token');
     const name = url.searchParams.get('skillName') ?? url.searchParams.get('name');
     if (url.pathname === '/nacos/v3/admin/ai/skills') {
+      metadataReads += 1;
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ code: 0, data: { name, namespaceId: 'public', enable: true, labels: { latest: '1.0.0' }, versions: [{ version: '1.0.0', status: 'online' }] } }));
       return;
@@ -85,6 +89,7 @@ const nacos = createServer(async (req, res) => {
     if (url.pathname === '/nacos/v3/admin/ai/skills/version') {
       assert.ok(names.includes(url.searchParams.get('skillName')));
       assert.equal(url.searchParams.get('version'), '1.0.0');
+      if (denyVersion) { res.writeHead(403).end('synthetic forbidden'); return; }
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ code: 0, data: { namespaceId: 'public', name, description: 'Synthetic probe',
         skillMd: `---\nname: ${name}\ndescription: Synthetic probe\n---\nSynthetic instructions.\n`,
@@ -202,10 +207,22 @@ try {
   assert.deepEqual(preview.files, ['SKILL.md', 'assets/binary.dat']);
   assert.equal(downloads.size, 0, 'viewing a skill neither downloads nor counts');
   record('detail previews through the no-count version endpoint without a client download');
+  // 只读账号无权读取版本详情（HTTP 403）：不重置会话，详情回退为恰好一次计数下载。
+  denyVersion = true;
+  const fallback = await api('/nacos/detail', selection('receipt-skill'));
+  assert.deepEqual(fallback.files, preview.files);
+  assert.equal(fallback.digest, preview.digest, 'the fallback returns the content the preview would have shown');
+  assert.equal(downloads.get('receipt-skill'), 1, 'a forbidden version endpoint falls back to one counted download');
+  const verified = metadataReads;
+  assert.equal((await api('/nacos/list?page=1')).items.length, 2);
+  assert.equal(logins, 1, 'a forbidden optional endpoint keeps the token');
+  assert.equal(metadataReads, verified, 'and keeps the list cache');
+  denyVersion = false;
+  record('a forbidden version endpoint falls back to the counted download without resetting the session');
   for (const invalid of [{ ...selection('receipt-skill'), root: 'agents' }, { ...selection('receipt-skill'), workspace: join(directory, 'unregistered') }]) {
     const denied = await fetch(origin + prefix + '/nacos/install', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json', 'x-dsh-skills-manager': '1' }, body: JSON.stringify(invalid) });
     assert.equal((await denied.json()).ok, false);
-    assert.equal(downloads.size, 0);
+    assert.equal(downloads.get('receipt-skill'), 1, 'a rejected destination adds no download');
   }
   const reserved = await fetch(origin + prefix + '/create', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json', 'x-dsh-skills-manager': '1' },
     body: JSON.stringify({ name: 'enterprise-issue-delivery', description: 'Synthetic rejected override', body: 'Synthetic rejected override' }) });
@@ -225,7 +242,7 @@ try {
   });
   assert.equal((await status(lostId)).state, 'succeeded');
   await api('/nacos/install', { ...selection('receipt-skill'), operationId: lostId });
-  assert.equal(downloads.get('receipt-skill'), 1);
+  assert.equal(downloads.get('receipt-skill'), 2, 'one counted fallback plus exactly one install download');
   assert.equal((await snapshot()).roots.find(root => root.key === 'dsh').skills.find(skill => skill.name === 'receipt-skill').enabled, false);
   assert.deepEqual([...await fs.readFile(join(home, 'skills', 'receipt-skill', 'assets', 'binary.dat'))], [0, 255, 17]);
   record('discarded install response reconciles without another download; resources retained and default disabled');

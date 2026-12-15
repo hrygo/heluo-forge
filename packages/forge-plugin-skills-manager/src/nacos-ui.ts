@@ -183,13 +183,15 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
       if (pendingSearch()) return;
       const controller = new AbortController();
       const epoch = ++listEpoch.current;
-      // 手动刷新带 refresh=1，且只消费该次 revision，避免切页签重入时重复跳过缓存。
+      // 手动刷新带 refresh=1。该次请求拿到结果才算消费：在途时被切页中止的刷新，重入后仍会重新核对。
       const fresh = requested.fresh && consumedFreshRevision.current !== requested.revision;
-      if (fresh) consumedFreshRevision.current = requested.revision;
+      const consumed = () => { if (fresh && !controller.signal.aborted) consumedFreshRevision.current = requested.revision; };
       setListLoading(true); setListError(null);
       api(`/nacos/list?q=${encodeURIComponent(requested.query)}&page=${requested.page}${fresh ? "&refresh=1" : ""}`, { signal: controller.signal }).then(data => {
+        consumed();
         if (epoch === listEpoch.current && !controller.signal.aborted) setListing({ data, query: requested.query });
       }).catch(error => {
+        consumed();
         if (epoch === listEpoch.current && !controller.signal.aborted) setListError(translateError(t, error));
       }).finally(() => { if (epoch === listEpoch.current && !controller.signal.aborted) setListLoading(false); });
       return () => { listEpoch.current++; controller.abort(); };

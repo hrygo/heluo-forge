@@ -18182,12 +18182,16 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       const controller = new AbortController();
       const epoch = ++listEpoch.current;
       const fresh = requested.fresh && consumedFreshRevision.current !== requested.revision;
-      if (fresh) consumedFreshRevision.current = requested.revision;
+      const consumed = () => {
+        if (fresh && !controller.signal.aborted) consumedFreshRevision.current = requested.revision;
+      };
       setListLoading(true);
       setListError(null);
       api(`/nacos/list?q=${encodeURIComponent(requested.query)}&page=${requested.page}${fresh ? "&refresh=1" : ""}`, { signal: controller.signal }).then((data) => {
+        consumed();
         if (epoch === listEpoch.current && !controller.signal.aborted) setListing({ data, query: requested.query });
       }).catch((error) => {
+        consumed();
         if (epoch === listEpoch.current && !controller.signal.aborted) setListError(translateError2(t, error));
       }).finally(() => {
         if (epoch === listEpoch.current && !controller.signal.aborted) setListLoading(false);
