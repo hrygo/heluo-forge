@@ -135,18 +135,45 @@ function main(argv = process.argv.slice(2)) {
   let shardSpec = null;
   let verifyOnly = false;
   let totalForVerify = 2;
+  let shardsExplicit = false;
   let timeoutMs = '120000';
 
   for (const arg of argv) {
     if (arg.startsWith('--shard=')) shardSpec = arg.slice('--shard='.length);
     else if (arg === '--verify-partition') verifyOnly = true;
-    else if (arg.startsWith('--shards=')) totalForVerify = Number(arg.slice('--shards='.length));
-    else if (arg.startsWith('--test-timeout=')) timeoutMs = arg.slice('--test-timeout='.length);
-    else {
+    else if (arg.startsWith('--shards=')) {
+      const rawShards = arg.slice('--shards='.length);
+      if (!/^[1-9]\d*$/u.test(rawShards)) {
+        console.error(`Invalid --shards value "${rawShards}"; expected a positive integer.`);
+        process.exitCode = 2;
+        return;
+      }
+      totalForVerify = Number(rawShards);
+      shardsExplicit = true;
+    } else if (arg.startsWith('--test-timeout=')) {
+      const rawTimeout = arg.slice('--test-timeout='.length);
+      if (!/^[1-9]\d*$/u.test(rawTimeout)) {
+        console.error(`Invalid --test-timeout value "${rawTimeout}"; expected a positive integer.`);
+        process.exitCode = 2;
+        return;
+      }
+      timeoutMs = rawTimeout;
+    } else {
       console.error(`Unknown argument: ${arg}`);
       process.exitCode = 2;
       return;
     }
+  }
+
+  if (verifyOnly && shardSpec) {
+    console.error('Cannot combine --verify-partition with --shard=.');
+    process.exitCode = 2;
+    return;
+  }
+  if (!verifyOnly && shardsExplicit) {
+    console.error('--shards= is only valid with --verify-partition.');
+    process.exitCode = 2;
+    return;
   }
 
   const allFiles = discoverUnitTestFiles(process.cwd());
@@ -169,6 +196,10 @@ function main(argv = process.argv.slice(2)) {
   verifyPartition(allFiles, shards);
   const selected = shards[index - 1];
   console.log(`Running unit shard ${index}/${total}: ${selected.files.length} files (estimated weight ${selected.weight})`);
+  if (selected.files.length === 0) {
+    console.log(`Unit shard ${index}/${total} has no test files; skipping node --test.`);
+    return;
+  }
 
   const result = spawnSync(process.execPath, ['--test', `--test-timeout=${timeoutMs}`, ...selected.files], {
     stdio: 'inherit',
