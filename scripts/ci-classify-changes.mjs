@@ -229,6 +229,7 @@ function isApprovedDocPath(path) {
 }
 
 function isDocsLaneEdit({ path, status }) {
+  if (path.startsWith('changelog.d/') && path.endsWith('.md')) return true;
   return status === 'M' && (path === 'README.md'
     || (path.endsWith('.md') && DOCS_LANE_PREFIXES.some((prefix) => path.startsWith(prefix))));
 }

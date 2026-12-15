@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -29,6 +29,7 @@ jobs:
       run_platforms: ${{ steps.classify.outputs.run_platforms || steps.full.outputs.run_platforms }}
       run_dsh_host_probe: ${{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}
       run_windows_git: ${{ steps.classify.outputs.run_windows_git || steps.full.outputs.run_windows_git }}
+      changelog_policy_ok: ${{ steps.changelog_policy.outputs.ok || steps.full.outputs.changelog_policy_ok }}
     steps:
       # Pull requests are reviewed, re-signed and force-replayed on branches inside
       # this repository: branch protection, the signing hooks and the repair steps in
@@ -54,6 +55,7 @@ jobs:
           echo 'run_windows_git=true' >> "$GITHUB_OUTPUT"
           echo 'run_platforms=true' >> "$GITHUB_OUTPUT"
           echo 'run_dsh_host_probe=true' >> "$GITHUB_OUTPUT"
+          echo 'changelog_policy_ok=true' >> "$GITHUB_OUTPUT"
       - name: Checkout complete history for the change comparison
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,27 +69,34 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Classify changed paths
+        id: classify
+        if: github.event_name == 'pull_request'
+        run: node scripts/ci-classify-changes.mjs
       - name: Enforce changelog fragment policy on PRs
+        id: changelog_policy
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           HEAD_REF: ${{ github.head_ref }}
-        run: node scripts/changelog.mjs check-pr --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$PR_LABELS" --branch "$HEAD_REF"
-      - name: Classify changed paths
-        id: classify
-        if: github.event_name == 'pull_request'
-        run: node scripts/ci-classify-changes.mjs
+        run: |
+          if node scripts/changelog.mjs check-pr --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$PR_LABELS" --branch "$HEAD_REF"; then
+            echo 'ok=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ok=false' >> "$GITHUB_OUTPUT"
+          fi
       - name: Validate routing decisions
         env:
           TEST_SUITE: ${{ steps.classify.outputs.test_suite || steps.full.outputs.test_suite }}
           RUN_PLATFORMS: ${{ steps.classify.outputs.run_platforms || steps.full.outputs.run_platforms }}
           RUN_DSH_HOST_PROBE: ${{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}
           RUN_WINDOWS_GIT: ${{ steps.classify.outputs.run_windows_git || steps.full.outputs.run_windows_git }}
+          CHANGELOG_POLICY_OK: ${{ steps.changelog_policy.outputs.ok || steps.full.outputs.changelog_policy_ok }}
         run: |
-          case "$TEST_SUITE:$RUN_PLATFORMS:$RUN_DSH_HOST_PROBE:$RUN_WINDOWS_GIT" in
-            docs:false:false:false|full:false:false:false|full:true:true:true|full:true:true:false|full:true:false:true|full:true:false:false) ;;
+          case "$TEST_SUITE:$RUN_PLATFORMS:$RUN_DSH_HOST_PROBE:$RUN_WINDOWS_GIT:$CHANGELOG_POLICY_OK" in
+            docs:false:false:false:true|docs:false:false:false:false|full:false:false:false:true|full:false:false:false:false|full:true:true:true:true|full:true:true:true:false|full:true:true:false:true|full:true:true:false:false|full:true:false:true:true|full:true:false:true:false|full:true:false:false:true|full:true:false:false:false) ;;
             *) echo 'Invalid verification routing decisions.' >&2; exit 1 ;;
           esac
 
@@ -102,11 +111,16 @@ jobs:
       - name: Require the selected verification lane
         env:
           CLASSIFICATION_RESULT: ${{ needs.changes.result }}
+          CHANGELOG_POLICY_OK: ${{ needs.changes.outputs.changelog_policy_ok }}
           TEST_SUITE: ${{ needs.changes.outputs.test_suite }}
           DOCS_RESULT: ${{ needs.verify-docs.result }}
           SHARD_1_RESULT: ${{ needs.verify-shard-1.result }}
           SHARD_2_RESULT: ${{ needs.verify-shard-2.result }}
         run: |
+          if [ "$CHANGELOG_POLICY_OK" != "true" ]; then
+            printf 'PR changelog policy check failed (changelog_policy_ok=%s). See the changes job log for details.\n' "$CHANGELOG_POLICY_OK" >&2
+            exit 1
+          fi
           case "$CLASSIFICATION_RESULT:$TEST_SUITE:$DOCS_RESULT:$SHARD_1_RESULT:$SHARD_2_RESULT" in
             success:docs:success:skipped:skipped|success:full:skipped:success:success) ;;
             *) printf 'Verification did not complete as required (classification=%s, lane=%s, docs=%s, shards=%s/%s).\n' "$CLASSIFICATION_RESULT" "$TEST_SUITE" "$DOCS_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" >&2; exit 1 ;;
@@ -115,7 +129,7 @@ jobs:
   verify-docs:
     name: verify documentation (ubuntu-x64)
     needs: changes
-    if: needs.changes.outputs.test_suite == 'docs'
+    if: needs.changes.outputs.changelog_policy_ok != 'false' && needs.changes.outputs.test_suite == 'docs'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -144,7 +158,7 @@ jobs:
   verify-shard-1:
     name: verify workload (ubuntu-x64, shard 1/2)
     needs: changes
-    if: &run_full needs.changes.outputs.test_suite == 'full'
+    if: &run_full needs.changes.outputs.changelog_policy_ok != 'false' && needs.changes.outputs.test_suite == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -181,7 +195,7 @@ jobs:
   native-linux-x64:
     name: SQLite and IAM (linux-x64, ubuntu-24.04)
     needs: changes
-    if: &run_platforms ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || needs.changes.outputs.run_platforms != 'false') }}
+    if: &run_platforms ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || (needs.changes.outputs.changelog_policy_ok != 'false' && needs.changes.outputs.run_platforms != 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

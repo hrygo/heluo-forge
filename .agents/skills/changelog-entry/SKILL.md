@@ -17,10 +17,10 @@ description: 在日常 PR 中记录面向用户或运维可见的变更，向 ch
 
 ## 2. 用确定性脚本生成碎片
 
-使用 `pnpm changelog:add` 生成规范文件名与条目，避免手拼文件名或分类出错：
+直接运行脚本生成规范文件名与条目，避免手拼文件名或分类出错（若当前分支名已含编号，如 `feat/1009-xxx`，可省略 `--id`）：
 
 ```sh
-pnpm changelog:add -- \
+node scripts/changelog.mjs add \
   --id <issue或pr编号> \
   --slug <简短英文kebab-case> \
   --type <added|changed|deprecated|removed|fixed|security> \
@@ -35,5 +35,5 @@ pnpm changelog:add -- \
 
 提交前必须全部通过：
 
-1. 运行 `pnpm check:changelog`，确认新碎片通过命名、分类与正文校验。
+1. 运行 `node --run check:changelog`，确认新碎片通过命名、分类与正文校验。
 2. 运行 `git status --short` 或 `git diff --name-only origin/main`，确认**未修改 `CHANGELOG.md`**。
