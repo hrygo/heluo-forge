@@ -185,24 +185,37 @@ export function createShellLog({
    * application: the line is written to the file as it is.
    */
   function rotate(at) {
-    try {
-      const rotated = (index) => join(directory, shellLogRotatedFileName(at, index));
-      if (rotations === 0) {
+    const rotated = (index) => join(directory, shellLogRotatedFileName(at, index));
+    if (rotations === 0) {
+      try {
         unlinkSync(file);
-      } else {
-        for (let index = rotations; index >= 1; index -= 1) {
-          const from = index === 1 ? file : rotated(index - 1);
-          try {
-            renameSync(from, rotated(index));
-          } catch {
-            // Nothing to move on: the copy is not there yet.
-          }
+      } catch (error) {
+        // The file may already be gone: there is nothing left to rotate then.
+        if (error?.code !== 'ENOENT') {
+          size = null;
+          return false;
         }
       }
       size = 0;
-    } catch {
-      size = null;
+      return true;
     }
+    let moved = true;
+    try {
+      for (let index = rotations; index >= 1; index -= 1) {
+        const from = index === 1 ? file : rotated(index - 1);
+        try {
+          renameSync(from, rotated(index));
+        } catch (error) {
+          // An older copy may not be there yet; failing to move the day's own
+          // file is a failed rotation, and the size stays unknown until re-read.
+          if (index === 1 && error?.code !== 'ENOENT') moved = false;
+        }
+      }
+    } catch {
+      moved = false;
+    }
+    size = moved ? 0 : null;
+    return moved;
   }
 
   function write(name, event, fields) {
@@ -227,7 +240,7 @@ export function createShellLog({
           const bytes = Buffer.byteLength(entry);
           if (currentSize() + bytes > sizeLimit) rotate(at);
           appendFileSync(path, entry, { mode: 0o600 });
-          size = (size ?? 0) + bytes;
+          if (size !== null) size += bytes;
           kept = true;
         } catch {
           directoryReady = false;

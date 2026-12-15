@@ -154,6 +154,7 @@ test('quitting is not asked about: the web profile is stopped at once, and the a
   await tick();
   await tick();
   assert.equal(asked.prevented, true, 'the app stays until the web profile has left');
+  assert.deepEqual(fx.trays[0].menu[0], { label: '小原 Work · 正在退出', enabled: false });
   assert.equal(fx.messages.length, 0, 'nobody is asked to confirm');
   assert.deepEqual(fx.processes[0].kills, ['SIGTERM']);
   assert.equal(fx.log.includes('quit'), false);

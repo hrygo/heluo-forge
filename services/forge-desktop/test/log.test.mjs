@@ -397,6 +397,25 @@ test('a day\'s file is rotated once it would pass maxFileBytes, keeping maxRotat
   assert.ok(statSync(join(truncated, 'shell-2026-12-04.log')).size <= 200);
 });
 
+test('反向：轮转做不成时行照写，不把失败当成功，障碍解除后下一次写入立即轮转', (t) => {
+  const directory = join(temp(t), 'logs');
+  mkdirSync(directory);
+  const blocked = join(directory, 'shell-2026-12-04.1.log');
+  mkdirSync(blocked);
+  const time = at('2026-12-04-10-00-00-000');
+  const log = createShellLog({ directory, now: () => time, maxFileBytes: 200, maxRotations: 1 });
+  for (let index = 0; index < 20; index += 1) assert.equal(log.info('event', { index }), true);
+  const main = join(directory, 'shell-2026-12-04.log');
+  assert.match(readFileSync(main, 'utf8'), /index=19\n$/u, 'every line still reaches the day\'s file');
+  assert.ok(statSync(main).size > 200, 'the limit cannot be kept while the rotation target is blocked');
+  rmSync(blocked, { recursive: true, force: true });
+  assert.equal(log.info('event', { index: 20 }), true);
+  const rotated = join(directory, 'shell-2026-12-04.1.log');
+  assert.match(readFileSync(rotated, 'utf8'), /index=19\n$/u, 'the failed rotation was not counted as success');
+  assert.match(readFileSync(main, 'utf8'), /index=20\n$/u);
+  assert.ok(statSync(main).size <= 200);
+});
+
 test('the expired days take their rotated copies with them, and only this log\'s own names are removed', (t) => {
   const directory = join(temp(t), 'logs');
   mkdirSync(directory);
