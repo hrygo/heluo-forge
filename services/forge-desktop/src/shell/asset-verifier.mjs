@@ -20,6 +20,7 @@ import {
   locateEnterpriseAssetsAsync,
   readDesktopIamPolicy,
   readDesktopPresentation,
+  readTrustedOpenPolicy,
 } from '../first-run.mjs';
 
 const keyOf = (directory, manifestDigest) => `${directory}\0${manifestDigest}`;
@@ -77,12 +78,14 @@ export function createAssetVerifier({
       cached.settings ??= Object.freeze({
         iamDisplayName: readDesktopPresentation(assets.directory).iamDisplayName,
         allowedHttpOrigin: readDesktopIamPolicy(assets.directory).allowedHttpOrigin,
+        trustedOpen: readTrustedOpenPolicy(assets.directory),
       });
       return cached.settings;
     }
     return Object.freeze({
       iamDisplayName: readDesktopPresentation(assets.directory).iamDisplayName,
       allowedHttpOrigin: readDesktopIamPolicy(assets.directory).allowedHttpOrigin,
+      trustedOpen: readTrustedOpenPolicy(assets.directory),
     });
   }
 

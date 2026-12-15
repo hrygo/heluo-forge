@@ -67,8 +67,14 @@
 | 首启、认证与诊断 | `src/first-run.mjs` | 企业资产发现与完整性校验、首启标记与委托安装器（`init-enterprise-plugin.mjs`）初始化 profile |
 | | `src/diagnostic.mjs` | 失败诊断汇总：安装器结论提取（含 `IAM_DISCOVERY_FAILED` 原因里的诊断目标）、退出码/信号与标准流尾部截断脱敏、`status.html` 参数拼装 |
 | | `src/iam-probe.mjs` | 对安装器报告的 IAM Discovery 地址依次执行 DNS、端口与 HTTP 连通性诊断；首次运行诊断时加载 |
-| | `src/iam-login.mjs` | 企业账号独立认证窗口与隔离视图管理（响应视口与重定向边界）；工作区首次请求登录时加载 |
-| | `src/iam-window-size.mjs` | 认证窗口上次用户尺寸的持久化与工作区边距约束；随 `iam-login.mjs` 加载 |
+| | `src/iam-login.mjs` | 企业账号独立认证窗口与视图的导航边界（响应视口与重定向边界）；每次尝试用独立分区，员工包开启会话保留时改用进程内保留的会话；工作区首次请求登录时加载 |
+| | `src/auth-frame.mjs` | 认证窗口与受信窗口共用的自绘工具栏与沙箱视图布局（显示平台名、当前页面的 origin 与传输是否加密）；随 `iam-login.mjs` 或 `trusted-open.mjs` 加载 |
+| | `src/iam-window-size.mjs` | 认证窗口与受信窗口上次用户尺寸的持久化与工作区边距约束；随 `iam-login.mjs` 或 `trusted-open.mjs` 加载 |
+| | `src/iam-session.mjs` | 展示身份页面的 Electron 会话：登录尝试的独立分区，或员工包开启会话保留时进程内固定复用的内存分区；会话级处理器只注册一次并按 web contents 分派到各窗口的守卫，按宿主状态流的报告释放 |
+| | `src/iam-events.mjs` | 宿主员工会话状态推送流（`GET /api/forge-iam/events`）的解析、断开后重开与停止，以及「一次状态变化是否结束保留的会话」的判定 |
+| | `src/trusted-open-codes.mjs` | 受信打开拒绝码在壳侧的声明；与底座侧的声明由仓库契约用例核对一致 |
+| | `src/trusted-open.mjs` | 插件授权页的受信打开：开窗前依次判定开关、请求、插件登记、地址、origin 与会话；独立窗口的导航约束、命中回调自动关窗与审计事件；宿主首次经通道请求时加载 |
+| | `src/iam-channel.mjs` | 运行时子进程 IPC 句柄上受信打开通道（`heluo-desktop-iam/1`）在壳侧的一端：核对请求形状、转交开窗、以固定码答复 |
 | 窗口、导航与更新 | `src/launch-url.mjs` | 解析 `dsh web: <url>` 行、识别端口冲突；`repeatable` 剥离查询串、片段与 `token=` 值 |
 | | `src/loopback.mjs` | 唯一回环地址判定（仅允许 `http://127.0.0.1:<port>`） |
 | | `src/navigation.mjs` | 导航与新窗口处置（外部 `http(s)` 交系统浏览器，其余与权限请求一律拒绝） |

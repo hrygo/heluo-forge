@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.18.5 |
+| 版本 | V3.18.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -386,6 +386,7 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 | `saveGatewayCredential(input)` | `{ key, deviceLabel?, baseURL?, expectedPrincipal? }` | 基于条件比对（CAS）原子写入网关 Key 与元数据 |
 | `clearGatewayCredential()` | 无 | 原子清除网关凭证并写入墓碑记录 |
 | `reconcileDefaultModel()` | 无 | 宿主默认模型状态只读采样，不修改选择 |
+| `openTrusted(input)` | `{ pluginId, url, reason? }` | 请求桌面壳在保留的登录会话中打开插件自己的授权页，见 §5.8。答复 `{ opened: true, origin }`，或抛出固定错误码；不返回任何凭据 |
 
 #### 5.2.2 同源 HTTP 路由（`/api/forge-iam/*`）
 
@@ -539,6 +540,25 @@ export interface IamView {
 - 远端撤销报告 `ok`、`failed` 或 `unknown`。企业默认按 D1 撤销访问令牌，刷新令牌依赖服务端自然过期。配置 `rfc7009` 时优先撤销刷新令牌，接受 HTTP 200 回执。撤销失败或未知时，其他进程持有的旧访问令牌可能持续有效至 `accessExpiresAt`。下游缓存的失效时机由相应服务决定。
 - **未受信凭据来源不写墓碑**：provider 非受信时不写持久墓碑、不发起远端撤销，只清理运行时状态，并如实报告 `IAM_CREDENTIALS_CLEAR_FAILED` 或撤销状态 `unknown`。
 - **视图不是撤权屏障**：`getView()`／`getPrincipal()` 只读缓存快照，不构成即时撤权保证，安全判据不得以其作为「已阻断」的证据。
+
+### 5.8 壳内登录会话的受信打开
+
+桌面壳可按员工包的配置在进程内保留壳内登录的浏览会话，设计见[桌面壳详细设计「壳内企业认证」](../services/desktop-shell.md#壳内企业认证)。底座在 `ctx.iam` 上提供 `openTrusted({ pluginId, url, reason })`：插件自己的授权页需要企业统一登录时调用，壳在保留的会话中打开该地址的窗口，用户不必再次输入企业账号。调用与答复经运行时子进程的 IPC 句柄上的通道 `heluo-desktop-iam/1` 往来：本模块的一端是 `src/desktop-channel.mjs`，壳的一端是 `services/forge-desktop/src/iam-channel.mjs`，仓库测试 `tests/trusted-open-channel.test.mjs` 把两端连通核对。答复为 `{ opened: true, origin }`，或抛出固定错误码的 `IamError`：
+
+| 错误码 | 含义 | 调用方的处理 |
+|---|---|---|
+| `IAM_TRUSTED_OPEN_UNAVAILABLE` | 不在桌面壳内、没有通道，或壳未开启会话保留、在本进程内没有可借用的会话 | 按没有该能力处理，走插件自己的既有路径 |
+| `IAM_NOT_SIGNED_IN` | 员工会话未能由 `getPrincipal()` 当场确认；不发送 | 要求员工先登录 |
+| `IAM_TRUSTED_OPEN_INVALID` | 请求不良构（`pluginId` 或 `url` 缺失、超长，`reason` 不是字符串或超过 64 字符），或地址不是不含凭据的绝对 http(s) 地址 | 修正调用 |
+| `IAM_TRUSTED_OPEN_PLUGIN_UNKNOWN` | 员工包没有为该插件登记受信打开 | 由员工包负责人登记 |
+| `IAM_TRUSTED_OPEN_NOT_ALLOWED` | 地址的 origin 不在该插件的登记内 | 修正地址，或由员工包负责人补充登记 |
+| `IAM_TRUSTED_OPEN_TIMEOUT` | 壳在 30 秒内没有答复 | 可重试，或走既有路径 |
+| `IAM_TRUSTED_OPEN_FAILED` | 壳无法打开窗口，或它的答复不是可识别的拒绝 | 可重试，或走既有路径 |
+
+- **发送前的判定**（`trustedOpenRefusal`，纯函数，按序）：能力（桌面形态且有通道）、员工（每次调用时读取 `getPrincipal()`，会话未确认即拒绝，不发送）、请求形状。插件与 origin 的登记、是否有可借用的会话，以及是否开窗，由壳判定（`services/forge-desktop/src/trusted-open.mjs`）。
+- **只借窗口，不借凭据**：通道上只有调用方的 `pluginId`、`url` 与 `reason`，以及壳答复的 `opened` 与 `origin`。身份平台的 Cookie 留在壳的分区里，IAM 令牌留在本模块，授权码由插件自己的回调直接接收，都不经过这里。
+- **`pluginId` 是调用方自报**：同一 Host 内的插件同权，任何插件都可以报别的名字。壳对它的核对是审计归属与防止笔误，不是准入证明（[DSH 插件高阶规范 P4](../../engineering/dsh-plugin-conventions.md#34-p4-自证不是证据同权不是边界)）。
+- **生命周期**：监听随插件的生命周期注册与注销。通道断开（`disconnect`）或插件卸载时，尚未答复的请求以 `IAM_TRUSTED_OPEN_UNAVAILABLE` 结束，之后到达的答复不再生效。IPC 通道不保持 Host 存活。
 
 ---
 
@@ -1121,6 +1141,7 @@ flowchart TD
 | **集成测试** | 令牌轮换、网络抖动、5xx/429、写盘故障、撤销失败、双进程并发、存储不可用时 Fail-Closed、网关凭据录入/清除 | 本地 Mock OIDC + 双进程夹具 |
 | **负向测试** | 非法 `state`/`nonce`/`aud`/`iss`、`alg=none`、过期 ID Token、授权码重放、PKCE 降级；粘贴非法网关 Key | 脚本注入与异常断言 |
 | **端到端测试** | Windows、UOS、麒麟平台完成登录、刷新、退出、网关凭据配置与调用；首启 3 步完成/跳过；官方入口隐藏验证 | 双端桌面环境手工 + 自动化探针 |
+| **受信打开通道** | 发送前的三道判定与不发送、请求只携带三个字段、壳的每个拒绝码到本地错误码的映射、不可识别的答复、超时与发送失败各只结束一次、断连与卸载时在途请求的结束、通道不保持 Host 存活、每个错误码都有固定消息与用户码；两端经替身 IPC 句柄连通的往返，以及通道名与拒绝码清单的两处声明一致 | `node --test packages/forge-core-iam/test/desktop-channel.test.mjs tests/trusted-open-channel.test.mjs` |
 | **组合测试** | 官方行禁用后 Shell/设置/引导可用性（当前为六个官方行加明文凭据行，见[企业组合包设计 §5.1](forge-enterprise.md#51-官方行默认禁用)）；环境变量 `DEEPSEEK_API_KEY` 旁路阻断实测 | 真实 DSH Profile 挂载夹具 |
 
 ### 10.2 自动化回归验证边界
@@ -1217,6 +1238,7 @@ flowchart TD
 | 18 | 官方旁路环境变量（如 `DEEPSEEK_API_KEY`）的运行期检测与处置口径 | 平台组 | 已实现检测与告警（`detectEnvBypass`、`formatEnvBypassWarning`）；阻断未实现，须用户裁决，不能以关闭检测换取可用性 |
 | 19 | UserInfo 字段映射的配置化落点 | 平台组 | 发布配置文档的 `plugin.iam.profileFields` 生成插件配置 `profileFields`。支持的字段见本页配置表，企业声明名以目标环境核验为准 |
 | 20 | 运行期独占断言的覆盖面扩展：从单一 `deepseekAccount` 服务到装配可见的官方行结论 | 平台组 | 已实现：`exclusiveServices` 列表化（默认 `['deepseekAccount']`），企业可把官方行对应服务登记进去；未登记的行仍由装配期断言覆盖 |
+| 21 | 壳内登录会话的受信打开（[issue #907](https://github.com/hrygo/heluo-forge/issues/907)）：是否接受「进程内保留登录会话」的安全代价；目标机上的免二次输入、命中回调自动关窗、登出与切换账号后清空、票据到期后重输；云文档接入方支持 `token_exchange` 后，该插件改走受众换票的不透明句柄，受信打开对它退场 | 项目负责人、安全评审、平台组（内网取证）、云文档厂商 | 底座侧（§5.8）与壳侧均已实现并有离线用例；员工包开关 `common.desktop.iam.sessionReuse` 缺省关闭，裁决与目标机验收之前不开启 |
 
 ### 12.2 已审定不采用的设计选项
 

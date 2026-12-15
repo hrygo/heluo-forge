@@ -28,6 +28,7 @@ import { createOrphanReclaimer } from './orphan-reclaim.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { createRuntimePidStore } from './runtime-pid.mjs';
+import { createIamChannel } from './iam-channel.mjs';
 import { desktopTelemetry } from './telemetry/index.mjs';
 import { startShell } from './shell.mjs';
 import { bundledPulsarEnvironment, childEnvironment, createLoginEnvironment } from './shell-env.mjs';
@@ -130,6 +131,7 @@ function profileDirectory(env) {
 }
 
 let telemetry;
+let iamChannel;
 /**
  * The shell's profile process: this app's binary as Node, running the embedded
  * dsh through the shell's entry. It listens on the shell's own fixed port, so a
@@ -140,10 +142,13 @@ function spawnProfile(env) {
     const guard = foundation ? ['--patch', FOUNDATION_WEB_PATCH] : [];
     const child = spawn(process.execPath, [EMBEDDED_ENTRY, '--profile', PROFILE, ...guard, '--host', BIND_HOST, '--port', PORT, '--no-open'], {
       env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1' },
-      stdio: telemetry && !env.DSH_TELEMETRY_DISABLED ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
+      // The IPC handle carries the channels the shell and the Host's base speak on: telemetry's
+      // and the sign-in session's. Each decides for itself, from the verified package, whether it is in use.
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
     telemetry?.attach(child);
+    iamChannel?.attach(child);
     return {
       pid: child.pid,
       kill: (signal) => child.kill(signal),
@@ -276,8 +281,10 @@ async function main() {
     onError: code => SHELL_LOG.warn('telemetry.unavailable', { code }),
   });
   electron.app.on('will-quit', () => telemetry?.stop());
+  iamChannel = createIamChannel({ onEvent: ({ code }) => SHELL_LOG.warn('iam.channel', { code }) });
   await startShell(electron, {
     telemetry,
+    iamChannel,
     platform: process.platform,
     assetsCandidates,
     markerPath: join(USER_DATA, 'first-run.json'),

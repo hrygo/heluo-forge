@@ -24,6 +24,8 @@ export function createShellContext({ platform, dark, allowedHttpOrigin, updater 
       chrome: windowChrome({ platform, dark }),
       trustedOrigin: null,
       allowedHttpOrigin,
+      // The sign-in session's policy and the trusted open registration of the package; null until it is read.
+      trustedOpen: null,
       // The sign-in toolbar's platform name; null means the product default.
       iamDisplayName: null,
       onStatusPage: false,

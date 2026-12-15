@@ -1,19 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
-
-import { windowBounds } from './iam-window-size.mjs';
-import { isLegacyIamAuthorization, isLoopbackLiteral, parseWebTarget, permissionAllowed } from './navigation.mjs';
+import { createAuthLayout, toolbarStatus, TOOLBAR_URL, WEB_PREFERENCES } from './auth-frame.mjs';
+import { createIsolatedIamSession } from './iam-session.mjs';
+import { clientAreaOf, ownerWorkArea, windowBounds } from './iam-window-size.mjs';
+import { isLegacyIamAuthorization, isLoopbackLiteral, parseWebTarget } from './navigation.mjs';
 import { rendererGoneCode } from './renderer-health.mjs';
 import { DARK_BACKGROUND, LIGHT_BACKGROUND, themeBackgroundColor } from './window-chrome.mjs';
 
 const TITLE = '企业账号登录';
-const TOOLBAR_HEIGHT = 52;
-// The sign-in page keeps its own responsive layout: the viewport follows the
-// window up to this width, is centred beyond it, and only shrinks (with a
-// proportional zoom) below the floor. Both numbers are P0 candidates
-// (PLAN-037 §3.3) and change only with that evidence.
-const VIEWPORT_MAX_WIDTH = 1440;
-const VIEWPORT_FLOOR_WIDTH = 1024;
-const MIN_ZOOM = 0.8;
 // What the toolbar calls the identity platform when the package names no other.
 const DEFAULT_DISPLAY_NAME = '统一身份认证平台';
 const HOST_TIMEOUT_MS = 30_000;
@@ -24,6 +16,7 @@ const REASONS = {
   blocked: '认证页面请求了当前应用未允许的地址或窗口。请重试，如仍失败请联系管理员。',
   failed: '企业账号登录未完成。请重试，如仍失败请联系管理员。',
   cancelUnconfirmed: '暂时无法确认上次登录已取消。请重试，如仍失败请重新打开小原 Work。',
+  released: '企业账号已退出登录或切换了账号，请重新登录。',
 };
 const CLOCK_NOTICE = '身份令牌的时间校验未通过。请先校准系统时间与时区，再重新登录。';
 const HOST_LOGIN_NOTICES = new Map([
@@ -45,202 +38,9 @@ const HOST_LOGIN_NOTICES = new Map([
   ['IAM_ID_TOKEN_NOT_BEFORE', CLOCK_NOTICE],
 ]);
 const SETTLED_HOST_STATES = new Set(['unconfigured', 'signed-out', 'ready', 'expired', 'unreachable', 'error']);
-const WEB_PREFERENCES = Object.freeze({
-  contextIsolation: true,
-  sandbox: true,
-  nodeIntegration: false,
-  webSecurity: true,
-  devTools: false,
-});
 
 // Chromium blocks anchor navigation from a data document. The app-owned
 // toolbar sends its one action as a same-document history event.
-const CANCEL_SCRIPT = "const c=()=>history.pushState(null,'','#cancel');document.getElementById('cancel').onclick=c;";
-const CANCEL_SCRIPT_HASH = createHash('sha256').update(CANCEL_SCRIPT).digest('base64');
-const TOOLBAR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html>
-<html lang="zh-CN">
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${CANCEL_SCRIPT_HASH}'">
-<title>${TITLE}</title>
-<style>
-:root {
-  color-scheme: light dark;
-  --bg: ${LIGHT_BACKGROUND};
-  --ink: #0E2A52;
-  --muted: #48607E;
-  --border: #D7E3F0;
-  --pill-bg: #EFF5FB;
-  --pill-border: #C0D6EC;
-  --btn-bg: #F8FAFC;
-  --btn-hover: #EEF4FA;
-  --btn-active: #E2ECF6;
-  --accent: #2563EB;
-  --cyan: #00D2FE;
-  --warn: #92400E;
-  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: ${DARK_BACKGROUND};
-    --ink: #F1F5F9;
-    --muted: #94A3B8;
-    --border: rgba(148, 163, 184, 0.18);
-    --pill-bg: rgba(37, 99, 235, 0.14);
-    --pill-border: rgba(56, 189, 248, 0.28);
-    --btn-bg: rgba(30, 41, 59, 0.72);
-    --btn-hover: rgba(51, 65, 85, 0.85);
-    --btn-active: rgba(51, 65, 85, 1);
-    --accent: #2563EB;
-    --cyan: #38BDF8;
-    --warn: #FBBF24;
-  }
-}
-body {
-  position: relative;
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  height: ${TOOLBAR_HEIGHT}px;
-  background: var(--bg);
-  color: var(--ink);
-  border-bottom: 1px solid var(--border);
-  user-select: none;
-}
-.status {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow: hidden;
-}
-.indicator {
-  flex-shrink: 0;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  color: var(--accent);
-}
-body[data-state="preparing"] .indicator,
-body[data-state="https"] .indicator { display: inline-flex; }
-body:not([data-state="https"]) .lock-icon { display: none; }
-body:not([data-state="preparing"]) .pulse-dot,
-body:not([data-state="preparing"]) .shimmer-track { display: none; }
-.transport {
-  display: none;
-  flex-shrink: 0;
-  color: var(--warn);
-  font-weight: 500;
-}
-body[data-state="http"] .transport { display: inline; }
-.pulse-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: pulse 1.4s ease-in-out infinite;
-}
-@keyframes pulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.9); }
-  50% { opacity: 1; transform: scale(1.1); }
-}
-.label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.site {
-  min-width: 0;
-  font-size: 12px;
-  line-height: 1.3;
-  color: var(--muted);
-  background: var(--pill-bg);
-  border: 1px solid var(--pill-border);
-  border-radius: 999px;
-  padding: 2px 9px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.site:empty { display: none; }
-button {
-  flex-shrink: 0;
-  white-space: nowrap;
-  font: inherit;
-  font-weight: 500;
-  color: var(--ink);
-  background: var(--btn-bg);
-  padding: 5px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-button:hover { background: var(--btn-hover); }
-button:active { background: var(--btn-active); }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.shimmer-track {
-  position: absolute;
-  inset: auto 0 0;
-  height: 2px;
-  overflow: hidden;
-}
-.shimmer-bar {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 36%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, var(--accent), var(--cyan), transparent);
-  animation: heluoShimmer 1.5s ease-in-out infinite;
-}
-@keyframes heluoShimmer {
-  0% { transform: translateX(-110%); }
-  100% { transform: translateX(380%); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pulse-dot, .shimmer-bar { animation: none; }
-}
-</style>
-<body data-state="preparing">
-  <div class="status" role="status" aria-live="polite">
-    <span class="indicator" aria-hidden="true">
-      <span class="pulse-dot"></span>
-      <svg class="lock-icon" width="14" height="14" viewBox="0 0 16 16" fill="none">
-        <path d="M4.5 7V5a3.5 3.5 0 1 1 7 0v2M3.5 7h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-      </svg>
-    </span>
-    <span class="transport">未加密</span>
-    <span class="label" id="label">正在准备企业登录</span>
-    <span class="site" id="site"></span>
-  </div>
-  <button id="cancel" type="button" aria-keyshortcuts="Escape">取消登录</button>
-  <div class="shimmer-track" aria-hidden="true"><div class="shimmer-bar"></div></div>
-  <script>${CANCEL_SCRIPT}</script>
-</body>
-</html>`);
-
-/** Writes the toolbar's read-only status slots; everything else in that page stays as loaded. */
-function statusScript(label, site, { state, cancelText = null }) {
-  return `(() => {
-  const label = document.getElementById('label');
-  const site = document.getElementById('site');
-  if (label === null || site === null) return false;
-  label.textContent = ${JSON.stringify(label)};
-  site.textContent = ${JSON.stringify(site)};
-  site.title = ${JSON.stringify(site)};
-  if (document.body) document.body.dataset.state = ${JSON.stringify(state)};
-  ${cancelText === null ? '' : `const cancel = document.getElementById('cancel'); if (cancel) cancel.textContent = ${JSON.stringify(cancelText)};`}
-  return true;
-})();`;
-}
 
 function oneParameter(url, name) {
   const values = url.searchParams.getAll(name);
@@ -333,8 +133,17 @@ async function cancelHost({ session, origin }) {
  * user is told. The authorization address, its query and a state never reach
  * it. `windowSize` is `{ load(), save({ width, height }) }` or null; a failed
  * save there never changes the attempt.
+ *
+ * `getKeptSession` gives the session the process keeps (`iam-session.mjs`) for
+ * the attempt at hand, or null when none is kept. With one, the attempt is shown in it and nothing of it is
+ * cleaned up at the end: the identity platform's cookie stays for the next
+ * window, a later sign-in or a plugin's authorization page. The `finish` event
+ * then says `kept`, and how many pages of the identity platform the view
+ * committed (`iamPages`): none means the session was reused without a prompt.
+ * When the kept session is dropped while the window is open, the attempt ends
+ * as cancelled.
  */
-export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, onEvent = () => {}, onDiagnostic = null, platform = process.platform, windowSize = null } = {}) {
+export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, getKeptSession = null, onEvent = () => {}, onDiagnostic = null, platform = process.platform, windowSize = null } = {}) {
   let active = null;
   let unconfirmedCancellation = null;
 
@@ -347,10 +156,15 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
 
     const finished = Promise.withResolvers();
     const attempt = { modal: null, done: null, finish };
+    const keptSession = typeof getKeptSession === 'function' ? getKeptSession() : null;
     const startedAt = Date.now();
     let authSession;
+    // The partition of the attempt's own, dropped when the attempt ends, and its guard's place in whichever session.
+    let own = null;
+    let lease = null;
     let contents;
     let timer;
+    let iamPages = 0;
     let target;
     let reason;
     let notice;
@@ -361,19 +175,6 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
     let detachTheme = null;
     const platformName = typeof displayName === 'string' && displayName.trim() !== '' ? displayName.trim() : DEFAULT_DISPLAY_NAME;
     const workspaceSession = workspace.session;
-
-    /** The display the owner is on, or the primary one where the platform keeps windows there. */
-    function workAreaFor(owner) {
-      try {
-        if (platform !== 'linux' && typeof electron.screen?.getDisplayMatching === 'function') {
-          const display = electron.screen.getDisplayMatching(owner.getBounds?.() ?? {});
-          if (display?.workArea) return display.workArea;
-        }
-        return electron.screen?.getPrimaryDisplay?.().workArea ?? null;
-      } catch {
-        return null;
-      }
-    }
 
     function rememberedSize() {
       try {
@@ -409,10 +210,9 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       await toolbarReady;
       const modal = attempt.modal;
       if (!modal || modal.isDestroyed()) throw new Error('WINDOW_GONE');
-      const updated = await modal.webContents.executeJavaScript(statusScript(label, site, options));
       // The loaded toolbar always has both slots; a missing one means the page
       // is not the toolbar and the attempt cannot present itself truthfully.
-      if (updated === false) throw new Error('TOOLBAR_SLOTS_MISSING');
+      await toolbarStatus(modal.webContents, label, site, options);
     }
 
     function finish(outcome, message = REASONS[outcome], diagnostic = null) {
@@ -426,7 +226,12 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         }
         detachTheme = null;
       }
-      onEvent({ type: 'finish', reason: outcome });
+      // The window's guard goes first: nothing of what is still in flight may load.
+      lease?.detach();
+      if (outcome === 'success' && target && keptSession !== null) {
+        keptSession.signedIn({ iamOrigin: target.authorization.origin, workspaceSession, origin });
+      }
+      onEvent(keptSession === null ? { type: 'finish', reason: outcome } : { type: 'finish', reason: outcome, kept: true, iamPages });
       notice = message;
       persistSize();
       clearTimeout(timer);
@@ -464,37 +269,23 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'NAVIGATION_BLOCKED' });
     }
 
-    function denyDownload(event) {
-      event.preventDefault();
-      finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'DOWNLOAD_BLOCKED' });
-    }
-
     function createModal() {
-      authSession = electron.session.fromPartition(`forge-iam-${randomUUID()}`, { cache: false });
-      authSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permissionAllowed(permission)));
-      authSession.setPermissionCheckHandler(() => permissionAllowed());
-      authSession.setDevicePermissionHandler(() => false);
-      authSession.on('will-download', denyDownload);
-      authSession.webRequest.onBeforeRequest(({ url, method, resourceType }, reply) => {
-        const mainFrame = resourceType === 'mainFrame';
-        const subFrame = resourceType === 'subFrame';
-        if (mainFrame || subFrame) {
-          const allowed = allowNavigation(url, mainFrame, method);
-          reply({ cancel: !allowed });
-          if (!allowed) finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'REQUEST_BLOCKED' });
-          return;
-        }
-        const webUrl = parseWebTarget(url);
-        // The IdP may serve its own media or CDN assets. Keep its renderer from
-        // using a subresource or background request to reach local services.
-        const local = webUrl && (isLoopbackLiteral(webUrl) || webUrl.hostname === 'localhost');
-        reply({ cancel: Boolean(local && webUrl.origin !== target?.authorization.origin) });
-      });
+      // What the session's guards ask this window (iam-session.mjs).
+      const guard = {
+        allowNavigation,
+        blocked: (code) => finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code }),
+        released: () => finish('cancelled', REASONS.released),
+        loadOrigins: () => (target ? [target.authorization.origin] : []),
+      };
+      // Shown in the session the process keeps when there is one, else in a partition of the attempt's own.
+      if (keptSession !== null) authSession = keptSession.session;
+      else {
+        own = createIsolatedIamSession(electron);
+        authSession = own.session;
+        lease = own.attach(guard);
+      }
 
-      const area = workAreaFor(owner) ?? (() => {
-        const [width, height] = owner.getContentSize();
-        return { x: 0, y: 0, width: Math.max(width, 640), height: Math.max(height, 480) };
-      })();
+      const area = ownerWorkArea(electron, owner, platform) ?? clientAreaOf(owner);
       const bounds = windowBounds({ workArea: area, saved: rememberedSize() });
       const backgroundColor = themeBackgroundColor({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) });
       const modal = new electron.BrowserWindow({
@@ -531,25 +322,8 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       contents = view.webContents;
       contents.on('before-input-event', cancelOnEscape);
       modal.contentView.addChildView(view);
-      contents.setZoomMode?.('isolated');
-      let lastZoom = null;
-      const layout = () => {
-        if (!modal || modal.isDestroyed()) return;
-        const [width, height] = modal.getContentSize();
-        if (!(width > 0) || !(height > 0)) return;
-        const viewWidth = Math.min(width, VIEWPORT_MAX_WIDTH);
-        const viewHeight = Math.max(0, height - TOOLBAR_HEIGHT);
-        const bounds = { x: Math.floor((width - viewWidth) / 2), y: TOOLBAR_HEIGHT, width: viewWidth, height: viewHeight };
-        const targetZoom = Math.min(1, Math.max(MIN_ZOOM, viewWidth / VIEWPORT_FLOOR_WIDTH));
-        const needsZoom = viewHeight > 0 && (lastZoom === null || Math.abs(targetZoom - lastZoom) > 1e-6);
-        const zoomOut = targetZoom < (lastZoom ?? contents.getZoomFactor?.() ?? 1);
-        // Bounds and zoom can reach different frames. Keep the intermediate
-        // viewport wide enough by zooming out first and zooming in last.
-        if (needsZoom && zoomOut) contents.setZoomFactor?.(targetZoom);
-        view.setBounds(bounds);
-        if (needsZoom && !zoomOut) contents.setZoomFactor?.(targetZoom);
-        if (needsZoom) lastZoom = targetZoom;
-      };
+      lease ??= keptSession.attach(contents, guard);
+      const layout = createAuthLayout({ modal, view, contents });
       modal.on('resize', () => {
         rememberSize();
         layout();
@@ -578,10 +352,11 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
       });
       contents.on('did-navigate', (_event, url, status) => {
         // The committed page may have reset the view's zoom; lay it out again.
-        lastZoom = null;
+        layout.reset();
         layout();
         // IAM can use HTTP errors to render retryable login and MFA forms.
         const loaded = parseWebTarget(url);
+        if (loaded?.origin === target?.authorization.origin) iamPages += 1;
         if (!target || !loaded || !callbackMatches(loaded, target)) return;
         if (status === 200) {
           finish('success');
@@ -604,7 +379,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
         return { action: 'deny' };
       });
       contents.on('did-finish-load', () => {
-        lastZoom = null;
+        layout.reset();
         layout();
         if (reason === undefined && target) contents.focus?.();
       });
@@ -730,12 +505,9 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, allowedH
             notice = HOST_LOGIN_NOTICES.get(view.error) ?? REASONS.failed;
           }
         }
-        if (authSession) {
-          await authSession.closeAllConnections().catch(() => {});
-          await Promise.allSettled([authSession.clearStorageData(), authSession.clearCache()]);
-          authSession.webRequest.onBeforeRequest(null);
-          authSession.removeListener('will-download', denyDownload);
-        }
+        lease?.detach();
+        // A kept session is left as it is; the attempt's own is dropped with its browsing data.
+        if (own !== null) await own.release();
         active = null;
         const message = unconfirmedCancellation ? REASONS.cancelUnconfirmed : notice;
         if (message && !owner.isDestroyed()) {

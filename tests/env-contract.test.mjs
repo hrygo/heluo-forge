@@ -50,6 +50,7 @@ import {
   buildConfigFromJsonText,
   desktopExtensionsOf,
   desktopPresentationOf,
+  desktopTrustedOpenOf,
   desktopUpdateOf,
   extensionDelivers,
   fieldProblems,
@@ -483,6 +484,8 @@ test('every declared key is well formed, is a path, and lands in exactly one pla
   assert.deepEqual(DESKTOP_PATHS, {
     feedUrl: 'common.desktop.feedUrl', channel: 'common.desktop.channel', publicKey: 'common.desktop.publicKey',
     allowInsecureHttp: 'common.desktop.allowInsecureHttp', iamDisplayName: 'common.desktop.iamDisplayName',
+    'iam.sessionReuse': 'common.desktop.iam.sessionReuse',
+    'iam.trustedOpenOrigins': 'common.desktop.iam.trustedOpenOrigins', 'iam.trustedOpenCallbacks': 'common.desktop.iam.trustedOpenCallbacks',
   });
   assert.deepEqual(NETWORK_ZONE_PATHS, { dev: 'common.networkZones.dev', office: 'common.networkZones.office' });
   for (const { path, field } of DECLARED_RELEASE_KEYS.filter(({ namespace, sensitivity }) => !['network', 'build'].includes(namespace) && sensitivity !== 'secret')) {
@@ -737,12 +740,77 @@ test('the desktop keys name the fields of the sections the shell reads', () => {
     'common.desktop.publicKey': UPDATE_KEY.oneLine,
   });
   const presentation = desktopPresentationOf({ 'common.desktop.iamDisplayName': '集团统一认证' });
+  const trustedOpen = desktopTrustedOpenOf({
+    'common.desktop.iam.sessionReuse': 'true',
+    'common.desktop.iam.trustedOpenOrigins': '@heluo/forge-docs=https://docs.corp.example',
+    'common.desktop.iam.trustedOpenCallbacks': '@heluo/forge-docs=http://127.0.0.1:53682/callback',
+  });
   // The shell's own settings land in the desktop section of the same file, each in the field its
-  // path names.
-  const sectionFields = new Set([...Object.keys(update), ...Object.keys(presentation)]);
+  // path names; a path with a dot names a field of one of the section's groups, as the build
+  // writes them: the update feed, the presentation and the sign-in session's policy.
+  const desktop = { ...update, ...presentation, iam: trustedOpen };
   for (const [field, path] of Object.entries(DESKTOP_PATHS)) {
-    assert.equal(sectionFields.has(field), true, `${path} names a field no desktop section carries`);
+    const carried = field.split('.').reduce((value, step) => value?.[step], desktop);
+    assert.notEqual(carried, undefined, `${path} names a field no desktop section carries`);
   }
+});
+
+test('the trusted open lists are judged by the shell\'s reader, item by item, before a package carries them', () => {
+  const { 'iam.sessionReuse': reuse, 'iam.trustedOpenOrigins': origins, 'iam.trustedOpenCallbacks': callbacks } = DESKTOP_PATHS;
+  const refusal = (record) => {
+    try {
+      desktopTrustedOpenOf(record);
+    } catch (error) {
+      return error;
+    }
+    return null;
+  };
+  // Unset is off, with nothing registered; the switch alone is carried by itself.
+  assert.equal(desktopTrustedOpenOf({}), null);
+  assert.deepEqual(desktopTrustedOpenOf({ [reuse]: 'false' }), null);
+  assert.deepEqual(desktopTrustedOpenOf({ [reuse]: 'true' }), { sessionReuse: true });
+  // Both lists become the plugin's own entry, in the order written, several items per plugin allowed.
+  assert.deepEqual(desktopTrustedOpenOf({
+    [reuse]: 'true',
+    [origins]: '@heluo/forge-docs=https://docs.corp.example, forge-partner=https://partner.corp.example, @heluo/forge-docs=http://docs-intranet.corp.example:8080',
+    [callbacks]: '@heluo/forge-docs=http://127.0.0.1:53682/callback, @heluo/forge-docs=http://[::1]:53682/callback',
+  }), {
+    sessionReuse: true,
+    trustedOpenOrigins: {
+      '@heluo/forge-docs': ['https://docs.corp.example', 'http://docs-intranet.corp.example:8080'],
+      'forge-partner': ['https://partner.corp.example'],
+    },
+    trustedOpenCallbacks: { '@heluo/forge-docs': ['http://127.0.0.1:53682/callback', 'http://[::1]:53682/callback'] },
+  });
+  // A registration the shell would leave unconfigured is refused by name, here and not on a terminal.
+  const perPlugin = `${origins} and ${callbacks} must list, per plugin, exact http(s) origins and loopback callbacks with a fixed port and a path, each plugin with a callback named under the origins too`;
+  const itemOf = (path) => `${path} must list <plugin>=<address> items, as ${path === origins ? '@heluo/forge-docs=https://docs.corp.example' : '@heluo/forge-docs=http://127.0.0.1:53682/callback'}`;
+  const item = itemOf(origins);
+  const registrations = [
+    [item, { [origins]: 'https://docs.corp.example' }],
+    [item, { [origins]: 'docs=https://docs.corp.example=https://other.corp.example' }],
+    [item, { [origins]: 'Docs=https://docs.corp.example' }],
+    [itemOf(callbacks), { [callbacks]: '@heluo/forge-docs' }],
+    [perPlugin, { [origins]: '@heluo/forge-docs=https://*.corp.example' }],
+    [perPlugin, { [origins]: '@heluo/forge-docs=https://docs.corp.example/path' }],
+    [perPlugin, { [origins]: '@heluo/forge-docs=https://docs.corp.example, @heluo/forge-docs=https://docs.corp.example' }],
+    [perPlugin, { [origins]: '@heluo/forge-docs=https://docs.corp.example', [callbacks]: 'forge-partner=http://127.0.0.1:53682/callback' }],
+    [perPlugin, { [callbacks]: '@heluo/forge-docs=https://127.0.0.1:53682/callback' }],
+    [perPlugin, { [callbacks]: '@heluo/forge-docs=http://localhost:53682/callback' }],
+    // One equals sign separates the plugin from its address: a query is not part of a registered callback.
+    [itemOf(callbacks), { [callbacks]: '@heluo/forge-docs=http://127.0.0.1:53682/callback?code=x' }],
+  ];
+  for (const [message, record] of registrations) {
+    const error = refusal({ [reuse]: 'true', ...record });
+    assert.ok(error instanceof Error, JSON.stringify(record));
+    assert.equal(error.code, 'CONFIG_INVALID');
+    assert.equal(error.message, message);
+  }
+  // A callback without its own origin is not a flow; lists beside a switch that is not on, and a
+  // switch that is not true or false, are refused as well.
+  assert.equal(refusal({ [origins]: '@heluo/forge-docs=https://docs.corp.example' })?.message, `${origins} and ${callbacks} need ${reuse}=true`);
+  assert.equal(refusal({ [callbacks]: '@heluo/forge-docs=http://127.0.0.1:53682/callback' })?.message, `${origins} and ${callbacks} need ${reuse}=true`);
+  assert.equal(refusal({ [reuse]: 'yes' })?.message, `${reuse} must be true or false`);
 });
 
 test('the update public key is written on one line and reaches the shell as the PEM it verifies with', () => {

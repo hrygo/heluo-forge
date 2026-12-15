@@ -54,7 +54,7 @@ import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
 import { copyExtensionSources, documentEnv, documentTextOf, fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, selectionOf, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES, setSyntheticEgmLock, stageSyntheticEgmArchive, writeSyntheticEgmArchive, XIAOYUAN, XIAOYUAN_LISTED, XIAOYUAN_TOKENS } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
-import { inspectEmployeePackage, readDesktopIamPolicy, readDesktopPresentation } from '../services/forge-desktop/src/first-run.mjs';
+import { inspectEmployeePackage, readDesktopIamPolicy, readDesktopPresentation, readTrustedOpenPolicy } from '../services/forge-desktop/src/first-run.mjs';
 import { ENTERPRISE_FIELDS } from '../packages/forge-plugin-xiaoyuan/src/config.mjs';
 
 /** The unified configuration file of a built package, parsed. */
@@ -1657,9 +1657,51 @@ test('平台名写进员工包的统一配置文件，并且不改动 IAM 插件
   // The IAM patch layer is not the carrier: no IAM setting for the shell was given, none is in the file.
   assert.equal(existsSync(join(result.output, 'desktop-iam.json')), false);
   assert.deepEqual(readDesktopIamPolicy(result.output), { allowedHttpOrigin: null });
+  // 没给登录会话的键，壳读到的是缺省：不保留会话，也没有受信打开登记。
+  assert.deepEqual(readTrustedOpenPolicy(result.output), { sessionReuse: false, trustedOpen: null });
+  assert.equal(result.configKeys.includes('desktopIam'), false);
   // 没给网络区域键的包不带安装段，安装器因此不做网络判定。
   assert.deepEqual(enterpriseConfigOf(result.output).install, {});
   assert.equal(result.configKeys.includes('networkZones'), false);
+});
+
+test('壳内登录会话的保留与受信打开登记写进员工包的统一配置文件，壳读回的是同一份登记', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-out-');
+  const result = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'package'),
+    env: documentEnv({
+      ...VALUES,
+      'common.desktop.iam.sessionReuse': 'true',
+      'common.desktop.iam.trustedOpenOrigins': '@heluo/forge-docs=https://docs.corp.example, @heluo/forge-docs=http://docs-intranet.corp.example:8080',
+      'common.desktop.iam.trustedOpenCallbacks': '@heluo/forge-docs=http://127.0.0.1:53682/callback',
+    }),
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+  });
+  // The two lists become the plugin's own entry; the identity platform's origin is not here to write.
+  assert.deepEqual(enterpriseConfigOf(result.output).config.desktop, {
+    iam: {
+      sessionReuse: true,
+      trustedOpenOrigins: { '@heluo/forge-docs': ['https://docs.corp.example', 'http://docs-intranet.corp.example:8080'] },
+      trustedOpenCallbacks: { '@heluo/forge-docs': ['http://127.0.0.1:53682/callback'] },
+    },
+  });
+  // The shell reads back what the administrator wrote, and the file is in the package's sums.
+  assert.deepEqual(readTrustedOpenPolicy(result.output), {
+    sessionReuse: true,
+    trustedOpen: {
+      '@heluo/forge-docs': { origins: ['https://docs.corp.example', 'http://docs-intranet.corp.example:8080'], callbacks: ['http://127.0.0.1:53682/callback'] },
+    },
+  });
+  assert.deepEqual(readDesktopIamPolicy(result.output), { allowedHttpOrigin: null });
+  assert.ok(readFileSync(join(result.output, 'SHA256SUMS'), 'utf8').includes(`  ${ENTERPRISE_CONFIG_FILE}`));
+  assert.equal(result.configKeys.includes('desktopIam'), true);
+  // A list beside a switch that is not on is refused before anything is built.
+  const refusal = refusalOf(() => readReleaseConfiguration({
+    env: documentEnv({ ...VALUES, 'common.desktop.iam.trustedOpenOrigins': '@heluo/forge-docs=https://docs.corp.example' }),
+  }));
+  assert.equal(refusal.code, 'CONFIG_INVALID');
+  assert.match(refusal.message, /need common\.desktop\.iam\.sessionReuse=true/u);
 });
 
 test('网络区域规则：两个入口同时给出才生效，只接受 origin，写进员工包后能被安装器核对使用', (t) => {

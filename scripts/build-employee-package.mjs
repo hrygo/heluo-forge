@@ -123,6 +123,7 @@ import {
   deliveredSecretsOf,
   desktopExtensionsOf,
   desktopPresentationOf,
+  desktopTrustedOpenOf,
   desktopUpdateOf,
   extensionDelivers,
   extensionDirectoryOf,
@@ -430,7 +431,7 @@ function recordOfEntries(entries) {
  * @param {{config?: object, configPath?: string, configJson?: string, removeConfigJson?: boolean, env?: object,
  *   document?: Record<string, string>, buildConfig?: Record<string, string>, repoRoot?: string, secrets?: Array<object>}} [source] `secrets` are the delivered
  *   secrets a caller hands over beside the configuration; a Xiaoyuan token among them counts as given.
- * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null,
+ * @returns {{config: object, desktopUpdate: object|null, desktopPresentation: object|null, desktopTrustedOpen: object|null,
  *   networkZones: object|null, desktopExtensions: Array<{role: string, package: string, directory: string, networkZones?: string[]}>|null,
  *   xiaoyuan: object|null, telemetry: object|undefined, tokens: object[], secrets: Array<object>|null|undefined,
  *   undelivered: string[], document: Record<string, string>|undefined,
@@ -478,6 +479,7 @@ function judgeConfiguration({ config, configPath, env, document, buildConfig, se
   const pluginConfig = resolveEmployeeConfig(config !== undefined ? { config } : { record });
   const desktopUpdate = desktopUpdateOf(record);
   const desktopPresentation = desktopPresentationOf(record);
+  const desktopTrustedOpen = desktopTrustedOpenOf(record);
   const networkZones = networkZonesOf(record);
   const desktopExtensions = desktopExtensionsOf(record);
   // An extension is told by its package here; the build configuration names it by its directory.
@@ -506,7 +508,7 @@ function judgeConfiguration({ config, configPath, env, document, buildConfig, se
   }
   const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY));
   return {
-    config: pluginConfig, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens,
+    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
   };
 }
@@ -549,7 +551,7 @@ function buildInputsOfDocument(document, withEngineering) {
   };
 }
 
-function desktopIamConfigFromConfig(config) {
+function desktopAllowedHttpOrigin(config) {
   if (config?.iam?.allowInsecureHttp !== true) return null;
   for (const candidate of [config.iam.authorizationEndpoint, config.iam.issuer, config.iam.discoveryUrl]) {
     if (typeof candidate !== 'string' || candidate.trim() === '') continue;
@@ -563,6 +565,16 @@ function desktopIamConfigFromConfig(config) {
     }
   }
   return null;
+}
+
+/**
+ * `config.desktop.iam`: the one HTTP origin IAM may be reached over, the sign-in session's
+ * policy and the trusted open registration. Null when the package sets none of them.
+ */
+function desktopIamConfig(config, trustedOpen) {
+  const allowedHttpOrigin = desktopAllowedHttpOrigin(config);
+  if (allowedHttpOrigin === null && trustedOpen === null) return null;
+  return { ...(allowedHttpOrigin ?? {}), ...(trustedOpen ?? {}) };
 }
 
 function defaultEgmUpstream({ destination, lockPath }) {
@@ -932,7 +944,7 @@ export function buildEmployeePackage(input) {
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
-    config, desktopUpdate, desktopPresentation, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens, secrets: handed, inputs,
+    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, desktopExtensions, xiaoyuan, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
     config: input.config, configPath: input.configPath, configJson: input.configJson, removeConfigJson: input.removeConfigJson === true,
     env: input.env, secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
@@ -1064,7 +1076,7 @@ export function buildEmployeePackage(input) {
     const enterpriseConfig = composeEnterpriseConfig({
       config: {
         iam: runtimeIamConfig(config),
-        desktop: { update: desktopUpdate, presentation: desktopPresentation, iam: desktopIamConfigFromConfig(config) },
+        desktop: { update: desktopUpdate, presentation: desktopPresentation, iam: desktopIamConfig(config, desktopTrustedOpen) },
         // Both plugin sections travel without secrets; telemetry belongs to the base itself.
         ...(telemetry ? { telemetry } : {}),
         ...(xiaoyuan === null ? {} : { xiaoyuan }),
@@ -1082,6 +1094,7 @@ export function buildEmployeePackage(input) {
     // Key names only: `config` is never read below this point. Which extensions ship is
     // said by the rows above, each with its role.
     const configKeys = [...delivery.configKeys, ...(desktopUpdate === null ? [] : ['desktopUpdate']), ...(networkZones === null ? [] : ['networkZones']),
+      ...(desktopTrustedOpen === null ? [] : ['desktopIam']),
       ...(telemetry ? ['telemetry'] : []), ...(xiaoyuan === null ? [] : ['xiaoyuan'])];
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,

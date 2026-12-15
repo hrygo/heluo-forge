@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.7.13 |
+| 版本 | V0.7.14 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-15 |
+| 最后更新 | 2026-12-16 |
 | 门禁 | G2 |
 | 模块状态 | 可用（设计阶段；实现与验证见设计索引 §2.2） |
 
@@ -96,12 +96,12 @@
 | 形态 | 独立 Electron 应用，代码位置 `services/forge-desktop/` |
 | 运行位置 | 用户本机；子进程为本机 `dsh --profile heluo-desktop` |
 | 目标运行时 | Electron 44.11.5（自承载 Node 24.22.3）+ 锁定版 dsh + 随包 pnpm，dsh 自应用归档 `app.asar` 加载；另随包携带供 agent 使用的内置运行时，它不参与壳自身的运行 |
-| 使用的 seam | dsh 命令行与 stdout 的 launch URL 行；dsh 公开导出的 `runCli({ packageManager })`，包操作所用的 pnpm 由壳指定为载荷的 Node 运行载荷的 `bin/pnpm.mjs`；安装器模块（`runInit` 入口与 `CAPABILITIES` 能力清单，壳带 `--pnpm-from-host`、`--reinstall-on-store-mismatch` 与 `--pnpm-store` 调用）与 `scriptExec`（壳以应用二进制为 Node 运行插件自带的 CLI）；环境变量 `DSH_PRIMARY_RUNTIME`，上游的工具行按它读取内置运行时的位置 |
+| 使用的 seam | dsh 命令行与 stdout 的 launch URL 行；dsh 公开导出的 `runCli({ packageManager })`，包操作所用的 pnpm 由壳指定为载荷的 Node 运行载荷的 `bin/pnpm.mjs`；安装器模块（`runInit` 入口与 `CAPABILITIES` 能力清单，壳带 `--pnpm-from-host`、`--reinstall-on-store-mismatch` 与 `--pnpm-store` 调用）与 `scriptExec`（壳以应用二进制为 Node 运行插件自带的 CLI）；环境变量 `DSH_PRIMARY_RUNTIME`，上游的工具行按它读取内置运行时的位置；运行时子进程的 IPC 句柄，遥测与底座的受信打开共用它并按消息的通道标签区分（见「壳内企业认证」） |
 | 不修改的核心 | DSH 运行时、`heluo-desktop` 之外的一切 profile（含上游预设的 `web`）、上游 `apps/desktop` |
 
 每个模块是一份状态的唯一可写所有者，模块之间不互相 import；装配层只装配，跨模块只经参数与回调传递。装配层指 `src/shell.mjs` 与 `src/shell/` 下的控制器：壳内的状态集中在 `context.mjs`，按唯一写入者分组，控制器可以读任何一组，但只写自己的一组，要改另一组的值时经 `bridge` 请所有者动手。控制器只接收注入的 Electron 接口与共享依赖，不引入 `electron`，离线以替身驱动。
 
-**按需加载的模块**。企业登录（`src/iam-login.mjs`、`src/iam-window-size.mjs`）、IAM 连通性诊断（`src/iam-probe.mjs`）与升级（`src/updater.mjs`、`src/update-notice-state.mjs`）在首次用到时才加载：工作区请求登录、用户运行诊断、启动读取员工包的更新设置。开窗之前解析的只有入口及其静态导入的模块，日常启动既不登录也不诊断时，这些模块始终不解析。企业登录模块加载期间到达的请求共用同一次加载，只开一个认证窗口；加载失败只记一行 `iam.login-load-failed`，工作台不受影响，下一次请求重新加载。
+**按需加载的模块**。企业登录（`src/iam-login.mjs`、共用的窗口框架 `src/auth-frame.mjs` 与 `src/iam-window-size.mjs`）、受信打开（`src/trusted-open.mjs`）、IAM 连通性诊断（`src/iam-probe.mjs`）与升级（`src/updater.mjs`、`src/update-notice-state.mjs`）在首次用到时才加载：工作区请求登录、宿主经通道请求受信打开、用户运行诊断、启动读取员工包的更新设置。开窗之前解析的只有入口及其静态导入的模块，日常启动既不登录也不诊断时，这些模块始终不解析。登录会话池（`src/iam-session.mjs`）、宿主状态推送流（`src/iam-events.mjs`）、通道在壳侧的一端（`src/iam-channel.mjs`）与拒绝码声明（`src/trusted-open-codes.mjs`）属于开窗之前解析的那些：它们不开窗口，会话池在员工包开启会话保留时才建立，推送流在壳内登录成功后才订阅。企业登录模块加载期间到达的请求共用同一次加载，只开一个认证窗口；加载失败只记一行 `iam.login-load-failed`，工作台不受影响，下一次请求重新加载。
 
 | 模块 | 职责 | 不负责 |
 |---|---|---|
@@ -125,7 +125,7 @@
 | `src/updater.mjs` | 内网应用升级的状态机、更新源 URL 校验（默认 `https://`；包内配置 `allowInsecureHttp: true` 时另接受 `http://`，只认布尔 `true`）、清单解析（`latest*.yml`；`latest-linux.json` 按本机架构选取条目，缺本机架构的条目即判清单无效，不回落到另一种架构）与可选的 Ed25519 清单验签、块级差分（`.blockmap`）的区间合并、并发取块与回退整包判定、整包下载的断点续传判定（`.part`）、节流的下载进度报告与取消、SHA-512 校验判定，以及清单可选字段 `releaseNotes` 的纯文本整理 | 网络请求与文件落盘（由注入执行器执行）、直接触发进程退出 |
 | `src/update-notice-state.mjs` | 更新提示、延后时间与安装目标的本地记录，核对运行版本与已知安装进程状态 | 更新策略、制品校验与操作执行 |
 | `src/update-notice-view.mjs`、`resources/update.html` | 右上角本地浮层、独立沙箱、固定操作信号与焦点处理；下载进度的原位告知（只传数字）与更新摘要的纯文本列表 | 下载、停止工作台与安装权限 |
-| `src/shell.mjs` | 装配根：单实例锁、应用事件的接线与启动编排；把共享依赖（Electron 接口、状态、日志、登录服务、环境、耗时记录、员工包校验器）交给 `src/shell/` 下的控制器，并让它们经 `bridge` 彼此可达 | 持有或写入状态、业务判断 |
+| `src/shell.mjs` | 装配根：单实例锁、应用事件的接线与启动编排；企业登录与受信打开按需加载并各共用一个实例，登录会话池按员工包设置建立；把共享依赖（Electron 接口、状态、日志、登录服务、环境、耗时记录、员工包校验器）交给 `src/shell/` 下的控制器，并让它们经 `bridge` 彼此可达 | 写入状态、业务判断；会话池本身的建立与释放（`iam-session.mjs`） |
 | `src/shell/asset-verifier.mjs` | 一次启动的员工包校验：按清单摘要识别当前包，单飞复用同一次异步校验，缓存其可选展示与传输策略设置；重置或强制刷新时丢弃已有答案 | 完整性判定（`first-run.mjs`）；安装与首启 |
 | `src/shell/context.mjs` | 壳的状态容器：按唯一写入者分组的初始值 | 任何判定；状态的改写（各控制器只写自己的一组） |
 | `src/shell/lifecycle-controller.mjs` | 退出与致命失败：`quit`（先等首启安装、没人读的 profile 核对与命令行修复，中止并有界等待后台工具链对账，最后停 `heluo-desktop` 的本机服务）、`report`、更新交接后的退出；`quitting` 的唯一写入者 | 状态页内的失败呈现、更新策略 |
@@ -246,9 +246,21 @@ childEnvironment(guiEnv, loginEnv, { prepend })   // 子进程环境：图形进
 
 主进程在工具栏加载后写入状态，保留其内容安全策略与取消动作校验。认证页面保持 IAM 提供的内容。状态写入成功且尝试仍活跃后加载授权页，窗口关闭或过期后到达的结果丢弃。目标就绪日志仅记录授权站点 `origin`，尝试结束日志记录终态。
 
-同源 IAM 页面显示密码和 MFA 校验结果，用户可在原窗口重试。认证窗口使用 Host 返回的授权截止时间。Host 完成校验并提交授权后，认证窗口关闭并清理其浏览数据。Host 回调错误页在认证窗口中显示处理指引。认证视图或工具栏聚焦时，可单独按 Escape 关闭；工具栏的取消按钮和窗口关闭共用这一处理。关闭、超时或拒绝导航时，壳通过 Host 取消本次授权并释放视图。主窗口聚焦时由工作台接收焦点并处理更新提示，重复点击受信登录入口时聚焦现有认证窗口。回调已由 Host 处理时，壳根据 Host 返回的终态决定提示。安装更新和等待 Host 停机期间，壳拒绝新的认证请求。桌面授权单独存放在本机凭据库，首次进入壳内认证版本时重新登录。认证窗口所有权和 Chromium 分区约束适用于应用交互，运行于主进程的同权代码仍具有宿主权限。
+同源 IAM 页面显示密码和 MFA 校验结果，用户可在原窗口重试。认证窗口使用 Host 返回的授权截止时间。Host 完成校验并提交授权后，认证窗口关闭；未保留登录会话时一并清理其浏览数据。Host 回调错误页在认证窗口中显示处理指引。认证视图或工具栏聚焦时，可单独按 Escape 关闭；工具栏的取消按钮和窗口关闭共用这一处理。关闭、超时或拒绝导航时，壳通过 Host 取消本次授权并释放视图。主窗口聚焦时由工作台接收焦点并处理更新提示，重复点击受信登录入口时聚焦现有认证窗口。回调已由 Host 处理时，壳根据 Host 返回的终态决定提示。安装更新和等待 Host 停机期间，壳拒绝新的认证请求。桌面授权单独存放在本机凭据库，首次进入壳内认证版本时重新登录。认证窗口所有权和 Chromium 分区约束适用于应用交互，运行于主进程的同权代码仍具有宿主权限。
 
 企业环境启用以现有 IAM 页面、MFA 终点及会话注销边界的实机结果为准。应用使用独立的本地 Cookie 和凭据记录，IAM 决定服务端会话的建立、续期和撤销。原生 OAuth 的嵌入式授权限制见 [RFC 8252 §8.12](https://www.rfc-editor.org/rfc/rfc8252.html#section-8.12)。
+
+员工包开启会话保留（随包统一配置文件 `enterprise-config.json` 的 `config.desktop.iam.sessionReuse` 为 `true`，构建期由发布配置文档的 `common.desktop.iam.sessionReuse` 设置）时，认证窗口改用进程内固定的内存分区 `forge-iam-session`：同一进程内的认证窗口与受信窗口共用这一个 `Session`，身份平台在其中写下的 Cookie 对下一个窗口可见。分区不带 `persist:`、不写盘，进程退出即失效；认证尝试结束（成功、取消、失败或超时）不再清理分区。分区的处理器只注册一次，按请求所属的 web contents 分发到各窗口自己的守卫，追溯不到守卫的请求一律拒绝。未开启时每次尝试使用独立分区并在结束时清理，行为不变。
+
+保留的会话只在宿主报告下列情形时释放，壳不另设计时器：宿主的状态推送流（`GET /api/forge-iam/events`，壳以工作区会话订阅）报告员工已登出或无配置、`IAM_CLIENT_AUTH_CHANGED`，或所报主体与登录时不一致。释放时先记事件，再结束展示在该会话里的全部窗口、清空分区的存储与缓存、断开连接并停止订阅；下一次壳内登录成功后重新保留。令牌过期与宿主不可达不释放：宿主仍持有该员工的会话，Cookie 的有效期由身份平台决定。免密窗口因此是进程存活与服务端票据有效期的交集；共享终端的暴露由操作系统锁屏策略与 IAM 侧有效期约束，壳不设空闲超时、定时清理或绝对上限。
+
+受信打开是底座在宿主内向插件提供的能力 `ctx.iam.openTrusted({ pluginId, url, reason })`：插件自己的授权页需要企业统一登录时调用，壳在保留的会话中打开该地址的窗口，用户不必再次输入企业账号。调用经子进程 IPC 句柄上的通道 `heluo-desktop-iam/1` 到达壳：请求为 `{ type: 'open-trusted', id, pluginId, url, reason }`，答复为 `{ type: 'open-trusted-result', id, opened, origin | code }`。壳在开窗之前依次判定，任一不成立即拒绝，不开窗口，也不交给系统浏览器：会话保留未开启（`TRUSTED_OPEN_UNAVAILABLE`）、请求不良构（`TRUSTED_REQUEST_INVALID`）、员工包没有为该插件登记（`TRUSTED_PLUGIN_UNKNOWN`）、地址不是不含凭据的绝对 http(s) 地址或超过 8 KiB（`TRUSTED_URL_INVALID`）、地址的 origin 不在该插件的登记内（`TRUSTED_ORIGIN_NOT_ALLOWED`）、壳在本进程内尚未成功登录而不认识身份平台（`TRUSTED_SESSION_UNAVAILABLE`）。窗口无法就绪时答复 `TRUSTED_WINDOW_FAILED`，具体原因只进事件日志。底座在发送之前另做判定：只在桌面形态且有通道时发送，员工会话经 `getPrincipal()` 当场确认否则以 `IAM_NOT_SIGNED_IN` 拒绝，请求形状不合以 `IAM_TRUSTED_OPEN_INVALID` 拒绝；壳的拒绝码映射为 `IAM_TRUSTED_OPEN_*` 错误码抛出，其中「未开启」与「无会话」对插件同为 `IAM_TRUSTED_OPEN_UNAVAILABLE`，插件按没有该能力处理并走自己的既有路径。
+
+受信来源只有三类：员工包为该插件登记的伙伴 origin、壳自己上次成功登录时观测到的身份平台 origin、员工包为该插件登记的回调地址。前两类按精确 origin 匹配，不做通配与子域匹配；回调地址按 origin 加路径匹配，查询串归协议（授权码与 state 不参与匹配），不允许片段。身份平台的 origin 只取壳自身登录的观测值，不由插件给出。登记写在随包统一配置文件的 `config.desktop.iam`（`trustedOpenOrigins` 与 `trustedOpenCallbacks`，每个插件一组），构建期由发布配置文档的同名键以 `插件包名=地址` 的列表给出，与员工包摘要清单同信任链；壳不读运行时可在本机修改的 profile 配置。两项登记作为一个整体判定，任一项不合形状即整体按未登记处理；`allowedHttpOrigin` 与 `sessionReuse` 各自独立判定，登记无效不放宽它们，也不影响它们。回调地址须为回环字面量（`127.0.0.1` 或 `[::1]`）、固定端口与非根路径，不带查询串与片段，使用受信打开的插件因此须使用固定回调端口。老壳读到新键会忽略，插件得到「无可借用」后退回自己的既有路径。
+
+受信窗口是独立窗口，复用认证窗口的壳自绘工具栏与沙箱视图。工具栏显示当前提交页面的 origin 与传输是否加密：身份平台的页面显示平台名，其余页面显示「企业账号授权」。视图只允许导航到该插件的登记 origin、身份平台 origin 与回调地址，子框架只允许登记 origin；额外窗口、下载、设备权限与越界请求一律拒绝并结束窗口（`blocked`）。视图提交到回调地址即自动关闭（`callback`）；取消按钮、Escape 与关窗为 `cancelled`，会话被释放时为 `released`。壳不理解插件的协议，不读取授权码；插件只得到「窗口已打开」与 origin，得不到 Cookie、令牌或分区句柄。
+
+`pluginId` 是调用方对自己的称谓。同一进程内同权代码可以报任何名字：壳对它的核对服务于审计归属与防止笔误，并让「某插件在某时刻打开了某 origin」这条记录有所指，不构成准入证明。这些检查守住的是窗口去的地址，守不住的是谁报了插件名。
 
 ```js title="window-chrome：窗口外观与内嵌控制区"
 windowChrome({ platform, dark })                        // { frameless, barHeight, controls, hideSystemButtons, window }；无边框平台的 barHeight 为 0
@@ -291,6 +303,7 @@ createWindowStateStore({ path, onError })                 // load() → 记录�
 | 主窗口几何 | 应用数据目录下的 `window-state.json`（schema 1，临时文件原子替换，0600），保存正常态位置、尺寸与最大化标记，不保存最小化与全屏；可用 `windowStatePath` 指向其他路径 | 跨启动保留，直到用户真实移动、缩放或切换最大化；启动回退与裁剪不覆盖已保存记录 | 记录缺失按无偏好；读取失败记 `WINDOW_STATE_UNREADABLE`、内容损坏记 `WINDOW_STATE_INVALID`、写入失败记 `WINDOW_STATE_UNWRITABLE`，均记 `window.state-error` 且不阻塞启动 |
 | 日志 | 应用数据目录的 `logs/` 下有两份，都只对其所有者可读写（0600），写不进时照常运行，磁盘占用有界。**首启日志 `first-run.log`**：每次首启尝试的安装器结论（错误码、原因、处理、回显与警告）；本机服务启动失败、或运行中的服务导致应用退出的每一次失败，记错误码、说明、进程的退出码或信号（没有观察到退出时不记），以及该进程标准错误与标准输出各自的尾部——每路至多 60 行、8 KiB，单行至多 600 字，空行不留，有省略时首行注明。这段输出只在日志里，状态页给出错误码、指引与日志位置。进日志的输出里任何地址都不带查询串与片段、任何 `token=` 都不带值，运行时快照与日志写入处各抹一次。不记环境变量、客户端密钥。没有地址、也没有 `token=` 在前的值不被识别，本机服务自己打印的其他内容按该服务自身的信任处理。体积超过 2 MiB 时轮转为 `first-run.1.log`，保留最新 2 份；轮转做不成时条目照写，不构成应用失败。**事件日志 `shell-YYYY-MM-DD.log`**（`log.mjs`）：一行一条，依次是本地时间（带时区偏移）、级别、事件与 `键=值` 字段；按天分文件，日志创建时删除早于最近 7 天的旧文件，并在跨天写入新文件时再删一次（长期不重启的壳也守保留期），只删自己命名的文件；单日文件超过 10 MiB 时轮转为 `shell-YYYY-MM-DD.1.log` 并保留 3 份轮转副本，过期日期连带删除其轮转副本。记什么见 §9。每一行都经同一道清洗：地址去查询串与片段、`token=` 去值、折成一行并限长 2000 字；名字含 secret、password、token、cookie、authorization、credential 或 api key 的字段只留名字。`HELUO_DESKTOP_LOG_LEVEL` 取 `debug`、`info`（默认）、`warn` 或 `error`，为 `debug` 时每行同时回显到标准错误。托盘的「打开日志文件夹」打开 `logs/` | 随应用数据 | 写不进时照常运行，不构成启动失败 |
 | 渲染进程权限 | Electron 的权限检查和请求使用同一默认拒绝规则。仅应用内容视图的主框架可申请 `clipboard-sanitized-write`，页面须为已完成加载的同源回环工作台或当前壳自带的状态页文件。读取剪贴板、子框架、其他视图与企业认证会话的权限请求均拒绝。引导页、工作台与更新浮层均不配置 preload | 随窗口 | 写入被拒绝时由当前复制入口处理。诊断页选中文本供手动复制 |
+| 壳内登录会话的保留 | 员工包开启后，认证窗口与受信窗口共用进程内的一个内存分区（`forge-iam-session`，不带 `persist:`），身份平台的 Cookie 在其间可见；不写盘。释放只由宿主的状态推送流触发：员工登出、客户端认证变化或主体变化。壳不设本地过期 | 进程存活；登出、切换账号或客户端认证变化时清空 | 保留未开启时每次尝试独立分区并在结束时清理；推送流断开后隔 2 秒重开，宿主重启后按其当前状态重新判定 |
 | 员工包的信任模型 | 摘要校验证明包与其写出时一致，不证明来源：清单文件与摘要清单不带签名，能改写包的人同样能改写它们。壳自身的代码与包在同一安装目录、受同一保护，所以完整性由分发渠道与安装位置守护。不做签名验签：验签公钥若随包或随壳交付，不构成外部信任锚；安装包签名与公证是本计划的非目标 | — | 见 §8 |
 | 内网更新源的信任模型 | HTTPS 与清单验签都是可选项：验签公钥未配置时不验签，清单只提供 SHA-512，它与安装包同源，只防损坏、不防冒充；内网 `http://` 由打包人员显式开启并随包记录。两项都不启用时，更新来源的真实性由内网更新站的写权限与网段安全守护——能改写更新站或同网段流量的人，可以向所有检查更新的员工电脑推送任意安装包 | — | 2026-12-02 负责人裁决企业内网采用 `http://` 且不验签，上述风险已知悉；见 [CORP-DSH-PLAN-026 §4.2](<../../plans/2026-11-19-desktop-bundle-packaging.md>) |
 | 企业资产的路径 | 摘要清单列出的每个路径都必须是包内的普通文件；任一级是符号链接即拒绝，否则校验会落到包外的文件上，该文件随后还会以包内身份被使用 | — | `ASSETS_INVALID` |
@@ -387,7 +400,8 @@ stateDiagram-v2
 | 页面报错 | 哪个页面（状态页或工作区）、级别与文本——警告与错误默认记，页面的普通输出只在 `debug` 级；渲染进程消失的原因与退出码 | 事件日志 | 同上 |
 | 渲染进程恢复 | 渲染进程结束的页面与原因；自动重载的代码、尝试次数与退避、熔断（`renderer.crash-loop`）、状态页重载与状态页熔断、无响应（`renderer.unresponsive`）、超时（`renderer.unresponsive-timeout`）、后台保留（`renderer.unresponsive-pending`）、提示期间恢复（`renderer.unresponsive-recovered`）、恢复响应（`renderer.responsive`）、继续等待与用户重载；更新期间推迟后恢复（`renderer.recovery-resumed`）；工作台重载（`workspace.reload`）只记 origin 与是否用户发起，服务已退出而重启记 `workspace.reload-restart`；熔断的完整记载（错误码、原因、退出码与 workbench origin）写入首启日志 | 事件日志；首启日志 | 同上 |
 | 更新 | 检查结果（状态、版本、是否强制、错误码）、下载结果（含被取消）、浮层与托盘上执行的更新动作（含取消下载）、执行的交接动作、安装失败码 | 事件日志 | 同上 |
-| 企业登录 | 打开、Host 拒绝时的错误码、结束原因；按需诊断的结论；登录模块加载失败（`iam.login-load-failed`，只记错误码，下一次请求重新加载） | 事件日志 | 同上 |
+| 企业登录 | 打开、Host 拒绝时的错误码、结束原因；按需诊断的结论；登录模块加载失败（`iam.login-load-failed`，只记错误码，下一次请求重新加载）；会话保留开启时结束事件另带 `kept` 与 `iamPages`（认证视图提交的身份平台页面数，为零即本次登录没有出现身份平台页面） | 事件日志 | 同上 |
+| 受信打开与会话保留 | `iam.trusted-open`：每次请求的插件、地址的 origin、时刻与结果（`opened` 或拒绝码）；`iam.trusted-open-finish`：窗口结束的结果（`callback`、`cancelled`、`blocked`、`released`、`failed`）与身份平台页面数，失败另带受控错误码；`iam.session`：保留会话的释放与原因；`iam.channel`：答复发不出去或开窗抛出时的受控错误码。不记地址的路径与查询串 | 事件日志 | 同上 |
 | 外部链接 | 交给系统浏览器的地址的 origin；打不开时的错误码 | 事件日志；失败另记入首启日志 | 同上 |
 | 主窗口几何记录 | `window.state-error` 的受控错误码：读取失败（`WINDOW_STATE_UNREADABLE`）、内容损坏（`WINDOW_STATE_INVALID`）、写入失败（`WINDOW_STATE_UNWRITABLE`） | 事件日志 | 同上 |
 | 失败与退出 | 错误码、所处阶段（首启或工作台）、说明；退出的入口（托盘、系统、关窗、更新）与当时是否有首启或本机服务在运行 | 事件日志；完整记载在首启日志 | 同上 |
@@ -416,6 +430,7 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | 契约 | 壳的 profile 名是安装器接受的自定义名；profile 缺失时安装器经壳的入口从 web 模板创建它；壳传的参数即安装器声明的能力、安装器解析的参数（随包 pnpm、profile 所有权、store 声明）；受管契约 v1 在首个包操作前核验工具链及已知 store，不一致不清空；历史兼容路径才允许显式授权后的清理重试 | `node --test tests/desktop-shell-contract.test.mjs` |
 | 状态页原地重试与复制 | 2026-12-02 本机隔离 Electron 44.7.0，macOS 主框架连续两次点击工作台重试，第二次进入合成工作台。浏览器拒绝剪贴板写入时，完整诊断摘要被选中且获得焦点。另在工作台导航早于、晚于状态页完成的两种时序中，真实回环拒绝连接均只触发一次停机，点击重试后在原窗口打开合成工作台 | 此项只验证本地状态页与壳的交互。成品包、实际工作台冷启动和目标平台验收见 [PLAN-033 §7](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#7-phase-3-演进与双端真机验收计划issue-585) |
 | 剪贴板权限 | 2026-12-05 在 macOS arm64 隔离 Electron 44.7.0 复现写入被拒。Linux arm64 隔离 X11 环境中，用同版本 Electron、合成工作台及 DSH 0.2.2-rc.5 的剪贴板函数复测，修复后外部进程可粘贴版本号、消息和实际状态页的诊断文本。同源子框架写入及工作台读取均被拒绝。装配用例还覆盖其他视图、非信任来源、加载前、退出中及独立企业登录会话 | `node --test services/forge-desktop/test/shell*.test.mjs services/forge-desktop/test/policy.test.mjs`。正式员工包按 [issue #693](https://github.com/hrygo/heluo-forge/issues/693) 验收 |
+| 壳内登录会话保留与受信打开 | 回归用例覆盖：导航判定（精确 origin、回调的 origin 加路径、无通配、片段规则）；策略读取（开关只认字面 `true`、两项登记整体判定、通配主机名拒绝、与 HTTP 策略互不影响）；分区的会话级守卫按 web contents 分派、无守卫的请求拒绝、下载与本地子资源拒绝；宿主状态推送流的解析、重开与停止，以及登出、主体变化、客户端认证变化触发释放而令牌过期不触发；受信打开的判定顺序、受信窗口的工具栏与导航约束、命中回调自动关窗、会话释放时全部窗口结束；底座的发送前判定、拒绝码映射、超时与断连；两端经替身 IPC 句柄连通的往返，以及通道名与拒绝码清单的两处声明一致。目标机验收见 [issue #907](https://github.com/hrygo/heluo-forge/issues/907) | `node --test services/forge-desktop/test/trusted-open.test.mjs services/forge-desktop/test/shell-trusted-open.test.mjs packages/forge-core-iam/test/desktop-channel.test.mjs tests/trusted-open-channel.test.mjs` |
 | 启动进度与命令行工具 | 回归用例覆盖首次和日常启动静默登记、连接公司登录服务失败、安装包不完整、主动修复的结果与三平台复制命令、登记锁被占用时首启继续并在首启日志留下锁与属主，以及首启完成或失败时维持窗口的隐藏、最小化或后台状态 | `node --test services/forge-desktop/test/shell*.test.mjs services/forge-desktop/test/diagnostic.test.mjs`。成品安装包按 [PLAN-036 §7](../../plans/2026-12-04-iam-cli-distribution.md#7-产品验收) 验收 |
 | 启动链路并行与耗时 | 回归用例覆盖：开窗时发起的更新检查与 profile 核对并行，30 秒内的开窗答案就是启动的那一次、更旧的不作数；首启后只核对一次并保留到工作台门禁，启动以任何方式停下都结束没取走的核对；缺失或陈旧命令行登记先于工作台发布，已一致登记只并行暴露 PATH 且不改写登记文件，首启 `deferCli` 在返回前发布登记、PATH 暴露与工作台并行，`retryFirstRun` 同样先发布；登录 shell 只按交互式登录读取、每次尝试有上限；安装器 Discovery 预取（写包期间发出、演练与预检拒绝不访问网络、失败同口径）、宿主版本与有效配置两条核验并行，以及分步耗时在成功与失败两条首启日志和 `startup.timing` 一行中的形状与位置；员工包异步校验与同步校验对完好、缺件、改字节、符号链接、已消费密钥与小原归档各情形的结论和问题列表一致，日常启动只校验一次并记录 `assetsVerifyMs`，并发、重复、重置与强制刷新各自复用或重新校验，重试首启与主动命令行修复会重新校验。去掉答案时效与启动自行结束核对两处，各有用例失败 | `node --test services/forge-desktop/test/asset-verifier.test.mjs services/forge-desktop/test/shell*.test.mjs services/forge-desktop/test/diagnostic.test.mjs services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/policy.test.mjs tests/init-enterprise-plugin.test.mjs tests/desktop-shell-contract.test.mjs`。目标终端上的实际耗时尚无前后对照，见 §12 |
 | 登录 shell 环境缓存与按需加载 | 回归用例覆盖：差量只含登录 shell 新增或改写的变量，上一次启动带进 GUI 环境的值不被回放；首次询问并留存，再次命中且不询问，子进程环境与实时询问一致；留存文件带标记且不含任何明文，缓存与密钥仅所有者可读写；启动文件被写、被 touch 或新出现即失效，同名不同路径的 shell、另一主目录、`ZDOTDIR` 另指也失效；超过一天或时钟倒退即失效；截短、改一字节、换文件、密钥丢失、不整或不配均不采用；强制询问的答案照旧留存；重新询问没有结果、被取消或跨启动文件变更时留存答案不动；其他 shell 每次询问且不留存；缓存目录不可写时照常获得环境；Windows 不询问不留存。开窗前解析的模块不含按需加载的五个模块，任一改回静态导入即被拒（变异证明）。`envSource` 与 `windowReadyMs` 进入 `startup.timing`；用了留存答案的启动在工作台加载后延迟询问一次，本次问过的不再问，离开时丢弃；重新询问单飞；托盘修复重新询问并用其答案，启动时的例行登记不动；登录模块首次被请求时才加载，加载期间两次请求只开一个窗口，加载期间取消则不开，加载失败只记一行且下一次请求重新加载。逐条改坏上述 22 处规则，各有用例失败 | `node --test services/forge-desktop/test`。2026-12-09 本机探针（macOS arm64，Node 24.21.0 与 Electron 44.7.0，未打包运行）：合成主目录下命中路径约 0.08ms；开窗前的静态导入整图由约 6.5ms 降到约 3.3ms（暖盘缓存）。这不是目标终端上成品包的对照，见 §12 |
@@ -496,6 +511,8 @@ Windows 安装器把应用包直接解到安装目录，每个文件只写一次
 | 启动链路并行化之后，首启与日常启动在目标终端的实际耗时（成品包、三平台、企业内网更新源与 IAM） | 平台组（内网取证） | 目前只有离线用例，没有改动前后的真机对照；`startup.timing` 与首启日志的分步耗时已具备，判据是同一台机器、同一份包在改动前后的两份日志 |
 | 登录 shell 环境缓存与按需加载在目标终端的表现：装有 nvm、conda、oh-my-zsh 的机器上命中缓存时 `envMs` 的前后对照；启动文件之外的变化（被 source 的文件、`/etc/paths.d`、VPN 切换后的动态代理变量）滞后一次启动是否可接受；托盘修复重新询问的等待；Windows 冷盘与 Defender 扫描下开窗前解析量变化的幅度；麒麟等 Linux 桌面上 zsh/bash 启动文件清单是否贴合实际 | 平台组（内网取证） | 目前只有离线用例与本机探针（§10），没有真机对照。判据是同一台机器连续两次启动的 `startup.timing`（`envMs`、`envSource`、`windowReadyMs`）。滞后一次启动是留存方案的固有代价，体感不可接受时需另行裁决是否改为命中后重启工作台 |
 | 目标内网更新源是否对安装包返回 `Accept-Ranges: bytes` 与 `ETag`（断点续传以此为前提），以及差分取块、进度与取消在目标网络与终端上的实际表现 | 平台组（内网取证） | 更新源不支持时不请求续传，每次从头取完整包；目前只有离线用例。示例 nginx 配置的静态文件默认返回这两项响应头，未在目标 nginx 上验证 |
+| 壳内登录会话保留与受信打开在目标机的表现：壳内登录后发起插件授权不出现账号密码输入并回到插件回调，自动关窗、取消后与登录 8 小时后再发起仍不重输，冷启动与壳内登出后必须重输，切换账号后不得以上一个账号的身份进入；服务端票据到期后重输（需在缩短有效期的测试环境验证）；真实 IPC 句柄上的往返与 `sse` 推送流在真实宿主上的释放 | 平台组（内网取证）、安全评审 | 目前只有离线用例与替身句柄的往返；是否接受「进程内保留会话」的安全代价由项目负责人裁决，裁决前开关保持缺省关闭 |
+| 云文档接入方何时支持 `token_exchange` | 云文档厂商 | 支持后把端点登记进 `tokenExchangeTargets`，插件改经 `exchangeAudienceCredential` 取不透明句柄，受信打开对该插件退场 |
 | 发布脚本是否在更新清单里写入 `releaseNotes`；该字段不参与签名，被篡改的摘要只会被显示 | 项目负责人 | 不写入时浮层不显示摘要；摘要只用于显示，不作为安装依据 |
 | electron-builder 26 把每个解包文件列入一条通配串（minimatch 3 的 64 KiB 上限）；26.17 起改为逐文件标记，届时 `unpackedTrees` 的整目录文件集可退场 | 平台组 | 升级 electron-builder 钉版时同步简化 |
 | 无边框窗口在 Windows 上的实机表现：叠在右上角的最小化、最大化、关闭按钮与工作台顶栏是否重叠（顶栏留空取按钮的实际起点，并以 144 像素为下限）、拖动、贴靠、最大化边距、Alt+Space 系统菜单、Win10 与 Win11 样式差异，以及顶边双击的最大化与还原（按 Electron 44.7.0 与 Chromium 152 的源码，拖拽区按标题栏命中交给系统处理；壳未在 Windows 上另加拖拽带）。2026-12-04 只有合成页面上的离线用例与 macOS 实机探针，真实工作台页面在 Windows 上未验 | 项目负责人（Win10 x64 VM，计划 G2） | 留空的下限与顶栏的选择器是否需要调整；按钮的配色与高度 |

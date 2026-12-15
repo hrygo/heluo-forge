@@ -320,6 +320,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     const assets = await verifiedAssets.verify();
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.ui.allowedHttpOrigin === null) bridge.allowHttpOrigin(verifiedAssets.settings(assets).allowedHttpOrigin);
+    if (context.ui.trustedOpen === null) bridge.setTrustedOpenPolicy(verifiedAssets.settings(assets).trustedOpen);
     bridge.updateStatusStep(2);
     bridge.updateStatusStage?.('host');
     // main.mjs resolves the installer module through a dynamic import: await

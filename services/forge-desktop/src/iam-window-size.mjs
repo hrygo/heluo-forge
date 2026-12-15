@@ -31,6 +31,28 @@ export function parseWindowSize(text) {
   return width === null || height === null ? null : { width, height };
 }
 
+/**
+ * The display the owner window is on, or the primary one where the platform
+ * keeps windows there; null when Electron names none.
+ */
+export function ownerWorkArea(electron, owner, platform = process.platform) {
+  try {
+    if (platform !== 'linux' && typeof electron.screen?.getDisplayMatching === 'function') {
+      const display = electron.screen.getDisplayMatching(owner.getBounds?.() ?? {});
+      if (display?.workArea) return display.workArea;
+    }
+    return electron.screen?.getPrimaryDisplay?.().workArea ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The owner's own client area, for a window that has to be placed where no display names a work area. */
+export function clientAreaOf(owner) {
+  const [width, height] = owner.getContentSize();
+  return { x: 0, y: 0, width: Math.max(width, 640), height: Math.max(height, 480) };
+}
+
 function clamp(value, lowest, highest) {
   return Math.min(Math.max(value, lowest), highest);
 }

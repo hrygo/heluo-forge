@@ -7,6 +7,7 @@ import { IamError } from './errors.mjs';
 import { checkExclusive, detectEnvBypass, formatEnvBypassWarning } from './exclusive.mjs';
 import { readEnterpriseConfig, unifiedIamConfig } from './enterprise-config-file.mjs';
 import { bindConnectionAdmission } from '@heluo/forge-core-policy/connection-admission';
+import { mountDesktopChannel } from './desktop-channel.mjs';
 import { createIamRoutes } from './routes.mjs';
 import { createIamService } from './service.mjs';
 
@@ -65,10 +66,11 @@ function enterpriseConfig(ctx, rawConfig) {
 /**
  * @param {import('@deepseek-ai/cordis').Context} ctx
  * @param {unknown} rawConfig
- * @param {{ env?: Record<string, string | undefined> }} [runtime] test seam; the
- *   Host passes exactly two arguments, so `env` defaults to `process.env`
+ * @param {{ env?: Record<string, string | undefined>, ipc?: object }} [runtime] test seam; the
+ *   Host passes exactly two arguments, so `env` defaults to `process.env` and
+ *   `ipc` to `process`, whose channel to the shell is there under the desktop shell
  */
-export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
+export function apply(ctx, rawConfig = {}, { env = process.env, ipc = process } = {}) {
   const resolved = enterpriseConfig(ctx, rawConfig);
   const result = 'issues' in resolved ? resolved : validateConfig(resolved.config);
   if ('issues' in result) {
@@ -195,8 +197,12 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
   let modelServices;
   let managedRuntime;
   const loginPresentation = env.HELUO_IAM_DESKTOP === '1' ? 'desktop' : undefined;
+  // Under the desktop shell the base owns the channel to it: a plugin asks `ctx.iam.openTrusted`,
+  // and nothing is sent unless the employee's own session is confirmed by the service first.
+  const desktopChannel = mountDesktopChannel(ctx, { desktop: loginPresentation === 'desktop', ipc, getPrincipal: () => service.getPrincipal() });
   const service = createIamService(result.value, {
     loginPresentation,
+    openTrusted: desktopChannel.openTrusted,
     exclusive,
     recheckExclusive: () => checkExclusive(ctx, result.value),
     getCredentials: () => readCredentials(),

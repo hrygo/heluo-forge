@@ -273,6 +273,9 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `common.desktop.publicKey` | `config.desktop.update.publicKey` | 更新包签名的 Ed25519 公钥 |
 | `common.desktop.allowInsecureHttp` | `config.desktop.update.allowInsecureHttp` | 是否接受内网明文更新源；与 IAM 的同名开关相互独立 |
 | `common.desktop.iamDisplayName` | `config.desktop.presentation.iamDisplayName` | 登录页与工具栏上身份平台的名称 |
+| `common.desktop.iam.sessionReuse` | `config.desktop.iam.sessionReuse` | 壳内登录会话是否在进程内保留，供插件的授权页复用统一登录；只写 `true` 或 `false`，缺省关闭 |
+| `common.desktop.iam.trustedOpenOrigins` | `config.desktop.iam.trustedOpenOrigins`，每个插件一组 | 可在保留的会话中打开授权页的插件及其伙伴站点的精确 origin；每项为 `插件包名=origin`。只在 `sessionReuse` 为 `true` 时接受，身份平台的 origin 不在这里登记 |
+| `common.desktop.iam.trustedOpenCallbacks` | `config.desktop.iam.trustedOpenCallbacks`，每个插件一组 | 这些插件自己的授权回调地址；每项为 `插件包名=http://127.0.0.1:端口/路径`（或 `http://[::1]:端口/路径`），回环字面量、固定端口与非根路径。插件须在 `trustedOpenOrigins` 登记过 origin |
 | `common.networkZones.dev` | `install.networkZones.dev` | 开发测试网的 DOP 入口，只供安装器探测 |
 | `common.networkZones.office` | `install.networkZones.office` | 办公网的 DOP 入口，只供安装器探测 |
 | `deploy/build.json` 的 `build.desktopExtensions`（不在文档里） | `employee-manifest.json` 的 `packages[].role` | 随员工包交付的扩展；不写时员工包只带企业底座。见 §9.2 |

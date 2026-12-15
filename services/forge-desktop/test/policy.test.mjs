@@ -9,7 +9,7 @@ import { ShellError } from '../src/errors.mjs';
 import { addressInUse, findLaunchUrl } from '../src/launch-url.mjs';
 import { closeAction } from '../src/lifecycle.mjs';
 import { LOOPBACK_HOST, loopbackUrl } from '../src/loopback.mjs';
-import { classifyTarget, permissionAllowed } from '../src/navigation.mjs';
+import { classifyTarget, isTrustedNavigation, permissionAllowed } from '../src/navigation.mjs';
 import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv, readLoginEnvironment } from '../src/shell-env.mjs';
 
 // A process token in an announcement. Its absence from every refusal is asserted.
@@ -86,6 +86,40 @@ test('the default policy denies every permission without a trusted page', () => 
   for (const kind of ['media', 'geolocation', 'notifications', 'fullscreen', 'clipboard-read', 'clipboard-sanitized-write', 'pointerLock', 'openExternal', 'unknown']) {
     assert.equal(permissionAllowed(kind), false);
   }
+});
+
+test('a trusted open window loads only its registered origins and its own registered callback, by origin and path', () => {
+  const policy = {
+    origins: ['https://docs.corp.example', 'https://iam.corp.example'],
+    callbacks: ['http://127.0.0.1:53682/callback', 'http://[::1]:53682/callback'],
+  };
+  assert.equal(isTrustedNavigation('https://docs.corp.example/openapi/oauth2/auth?client_id=x', policy), 'origin');
+  assert.equal(isTrustedNavigation('https://iam.corp.example/login', policy), 'origin');
+  // A registered site's own routing is its own: the path and the fragment are not judged.
+  assert.equal(isTrustedNavigation('https://iam.corp.example/#/login?redirect=1', policy), 'origin');
+  assert.equal(isTrustedNavigation('http://docs.corp.example/', policy), null, 'the scheme is part of an origin');
+  // The callback's query is the protocol's: the one-time code and the state are not looked at.
+  assert.equal(isTrustedNavigation('http://127.0.0.1:53682/callback?code=opaque&state=s', policy), 'callback');
+  assert.equal(isTrustedNavigation('http://[::1]:53682/callback?code=opaque', policy), 'callback');
+  for (const [target, why] of [
+    ['https://a.docs.corp.example/', 'a subdomain is another origin'],
+    ['https://docs.corp.example:8443/', 'a port is part of an origin'],
+    ['http://127.0.0.1:53682/', 'the callback is one path'],
+    ['http://127.0.0.1:53682/callback/other', 'not a prefix'],
+    ['http://127.0.0.1:53683/callback', 'another port is another address'],
+    ['http://localhost:53682/callback', 'a name is not the literal'],
+    ['http://127.0.0.1:53682/callback#frag', 'a fragment is not the protocol'],
+    ['file:///etc/passwd', 'not a web address'],
+    'javascript:alert(1)',
+    WITH_CREDENTIALS + 'docs.corp.example/',
+    'not a url',
+  ]) {
+    assert.equal(isTrustedNavigation(target, policy), null, `${target}: ${why}`);
+  }
+  // Without a policy nothing is trusted, and nothing is trusted by default.
+  assert.equal(isTrustedNavigation('https://docs.corp.example/', { origins: [], callbacks: [] }), null);
+  assert.equal(isTrustedNavigation('https://docs.corp.example/'), null);
+  assert.equal(isTrustedNavigation('https://docs.corp.example/', null), null);
 });
 
 // In the line form a multi-line value cannot be told apart from what follows it. A line that is

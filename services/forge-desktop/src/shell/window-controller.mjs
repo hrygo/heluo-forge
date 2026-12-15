@@ -978,6 +978,11 @@ export function createWindowController({ electron, options, context, log, now, r
     context.ui.allowedHttpOrigin ??= origin;
   }
 
+  /** The package's policy for the sign-in session and the trusted open; a policy already known is kept. */
+  function setTrustedOpenPolicy(policy) {
+    context.ui.trustedOpen ??= policy;
+  }
+
   /** The workspace is served: the view trusts its origin and is no longer on the status page. */
   function enterWorkspace(origin) {
     // A healthy entry supersedes any prompt a previous page left pending.
@@ -1023,6 +1028,6 @@ export function createWindowController({ electron, options, context, log, now, r
 
   return {
     openWindow, present, reveal, showStatus, showFailure, updateStatusStep, updateStatusStage, setIamDisplayName,
-    allowHttpOrigin, enterWorkspace, workspacePageLoaded, workspaceLeft, resumeRendererRecovery,
+    allowHttpOrigin, setTrustedOpenPolicy, enterWorkspace, workspacePageLoaded, workspaceLeft, resumeRendererRecovery,
   };
 }

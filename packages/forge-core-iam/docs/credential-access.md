@@ -204,6 +204,8 @@ export async function readCaller(ctx) {
 
 `getSession()` 是当前 Host 快照，两次调用不构成身份与令牌的原子绑定。需要严格绑定调用身份时，按业务自身的授权与上下文要求校验。
 
+插件自己的授权页需要企业统一登录、且运行在桌面壳内时，不去取身份平台的 Cookie（插件也取不到）：调用 `ctx.iam.openTrusted({ pluginId, url, reason })`，由壳在保留的登录会话中打开该页面。它只答复窗口是否已打开与页面 origin，不返回任何凭据；不在桌面壳内或员工包未开启会话保留时以 `IAM_TRUSTED_OPEN_UNAVAILABLE` 拒绝，员工包未为该插件登记时以 `IAM_TRUSTED_OPEN_PLUGIN_UNKNOWN` 拒绝，调用方回到自己的既有登录路径。登记方式与错误码见仓库设计文档 `docs/design/plugins/forge-iam.md` §5.8。
+
 ### 3.4 保存业务插件自己的凭据
 
 业务插件需要保存独立的 API Key 或服务令牌时，可使用宿主 `credentials` 服务的单引用接口。引用名在共享命名空间中须与其他插件区分，格式为字母或下划线开头的字母、数字和下划线；值须为非空字符串。
