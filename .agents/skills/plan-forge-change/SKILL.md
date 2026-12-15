@@ -1,14 +1,24 @@
 ---
 name: plan-forge-change
-description: 将 Heluo Forge 仓库需求、设计变更或待界定的 Issue 整理成可实施任务。用于明确范围、方案和验收条件；不用于执行实施、提交 PR 或运行取证。
+description: 将 Heluo Forge 仓库需求、设计变更或待界定的 Issue 整理成可实施任务，并规范新建或补全 Issue 前对已有 Issue 与 PR 的强制审查。用于明确范围、方案和验收条件；不用于执行实施、提交 PR 或运行取证。
 ---
 
 # Heluo Forge 需求与设计
 
 ## 界定工作项
 
-- 先找同一用户问题的既有 Issue 和当前实现证据，确认操作者、触发场景、影响和预期结果。
-- 信息充分时沿用已有 Issue。只读评估交付建议或草稿，在授权范围内补全 Issue 或按模板新建。 [缺陷模板](../../../.github/ISSUE_TEMPLATE/defect.md) · [任务模板](../../../.github/ISSUE_TEMPLATE/task.md) · [设计变更模板](../../../.github/ISSUE_TEMPLATE/design-change.md)
+### 创建 Issue 前审查已有 Issue 与 PR
+
+- **强制前置检索**：新建任何 Issue 前，必须先检索并审查仓库当前已有的 **Issue（open 及近期 closed）** 与 **PR（open、draft 及近期 merged/closed）**，并对照当前实现与文档证据，核实是否存在同源问题、在途修复、关联拆分或历史决策（例如用 `gh issue list --state all` 与 `gh pr list --state all` 按关键词、模块名、错误码或标签排查，并阅读命中的 Issue/PR 正文与关键评论）。
+- **分流处置**：
+  - 存在未关闭的同源 Issue 或在途 PR（open / draft）：优先沿用已有 Issue 或关联在途 PR，补充复现证据、影响范围或上下文，**禁止重复新建 Issue**；
+  - 存在近期关闭的 Issue 或已合并/关闭的 PR：先核对当前问题属于回归、遗漏场景还是新需求，在正文引用原 Issue/PR 编号并写明差异后，再决定重开或新建；
+  - 确认无重复且确需新建：只读评估交付建议或草稿，在授权范围内按模板新建，并在「参考资料」中写明本次审查过的相关 Issue/PR 编号及边界区分（未命中相关项时显式注明「已检索当前 Issue 与 PR，未发现同源项」）。 [缺陷模板](../../../.github/ISSUE_TEMPLATE/defect.md) · [任务模板](../../../.github/ISSUE_TEMPLATE/task.md) · [设计变更模板](../../../.github/ISSUE_TEMPLATE/design-change.md)
+- **无法检索时不得直建**：若因离线或权限限制无法检索远端 Issue 与 PR，仅交付只读 Issue 草稿并标注「待核查当前已有 Issue 与 PR 后创建」，不得跳过审查直接新建。
+
+### 确认范围与冲突
+
+- 确认操作者、触发场景、影响和预期结果。
 - 以需求基线判断范围，以当前模块记录核对能力已验证到哪一层。 [范围基线](../../../docs/requirements/requirements-baseline.md#2-范围边界唯一真源) · [模块实测入口](../../../docs/design/README.md#22-实现与验证入口)
 - 遇到范围、契约或接口冲突，记录各自依据、适用版本和影响，提出需要裁定的选择。
 

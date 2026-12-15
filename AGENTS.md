@@ -1,6 +1,6 @@
 # AGENTS.md — Heluo Forge agent 工作约定
 
-> 适用范围：仓库根目录及全部子目录。版本：V1.40。最后更新：2026-12-12。
+> 适用范围：仓库根目录及全部子目录。版本：V1.41。最后更新：2026-12-15。
 >
 > 职责：面向智能编程代理（AI Agent）的任务路由、授权边界、技术纪律、修改约束与验收交付规范（职责边界见[文档总览 §2.1](docs/README.md#21-仓库入口职责)）。项目状态、契约字段、文档元数据规范与命令细节留在各自正文，本文件只保留约束 Agent 行为的核心准则与入口。系统、开发者与当前用户指令优先；与公共约定重叠处从其规定，本文件只写差异。
 
@@ -60,7 +60,7 @@
 
 | 当前任务 | 项目技能 |
 |---|---|
-| 界定需求、Issue、架构或契约变更 | [plan-forge-change](.agents/skills/plan-forge-change/SKILL.md) |
+| 界定需求、新建/补全 Issue、架构或契约变更 | [plan-forge-change](.agents/skills/plan-forge-change/SKILL.md) |
 | 新增扩展包、修改现有插件或桌面宿主集成 | [implement-forge-integration](.agents/skills/implement-forge-integration/SKILL.md) |
 | 复测缺陷、员工包首启或交付场景 | [verify-app-regressions](.agents/skills/verify-app-regressions/SKILL.md) |
 | 提交、验签、PR 与必需检查 | [prepare-forge-pr](.agents/skills/prepare-forge-pr/SKILL.md) |
@@ -122,6 +122,7 @@
 
 ## 6. 敏感扫描与 Git 提交纪律
 
+- **创建 Issue 前必查已有 Issue 与 PR**。新建任何 Issue 前，必须先检索并审查仓库当前已有的 Issue（含 open 与近期 closed）和 PR（含 open、draft 与近期 merged/closed），核对是否存在同源问题、在途修复、关联拆分或历史决策；已有未关闭的同源 Issue 或在途 PR 时优先沿用并补充上下文，禁止重复新建。检索步骤、分流判据与离线降级按 [plan-forge-change](.agents/skills/plan-forge-change/SKILL.md#创建-issue-前审查已有-issue-与-pr) 执行。
 - **同仓 PR 与 Issue**。从 `origin` 的任务分支发起 PR，按受保护 `main` 的规则合入。PR 正文独立一行用 `Closes #编号` 或 `Part of #编号` 关联本仓库已有 Issue。迁移 fork PR 时保留该关联，关闭原 PR 或发评论按 [§2.3](#23-决策授权与审批边界) 执行。
 - **提交信息**。引用 Issue 时使用内联写法，例如 `关联 issue #12`。钩子使用 `git stripspace --strip-comments`，会去除以 `#` 开头的行。
 - **验签与更新基线**。签名绑定提交说明、树及父树。推送前按 [§7.1](#71-阶梯式验证流程) 验签。更新基线或修复签名时核实分支归属及并发情况，按本地重放、钩子重签和复验流程执行。网页更新基线会破坏签名。服务端 squash 或 merge 的树应与已验签的 PR head 一致。 [验签与分支重签 SOP](scripts/sensitive-scan/README.md#updating-a-pull-request-branch)
