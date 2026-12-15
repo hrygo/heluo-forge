@@ -1,6 +1,48 @@
-import { isAbsolute } from 'node:path';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 
 import { runCommand } from './process.mjs';
+
+const PRESERVED_PM_CONFIG_KEYS = new Set([
+  'pnpm_config_store_dir',
+  'pnpm_config_cache_dir',
+  'pnpm_config_global_pnpmfile',
+]);
+
+/**
+ * Isolate user/global `.npmrc` and conflicting `npm_config_*`/`pnpm_config_*`
+ * overrides while keeping store/cache overrides aligned with the installer.
+ *
+ * @template T
+ * @param {Record<string, string|undefined>} env
+ * @param {(isolatedEnv: Record<string, string>) => Promise<T>|T} run
+ * @returns {Promise<T>}
+ */
+export async function withIsolatedNpmConfig(env, run) {
+  const scratch = mkdtempSync(join(tmpdir(), 'heluo-npmrc-'));
+  const emptyConfig = join(scratch, 'empty-npmrc');
+  writeFileSync(emptyConfig, '', { mode: 0o600 });
+  const isolated = {};
+  for (const [key, value] of Object.entries(env ?? {})) {
+    if (value === undefined) continue;
+    if (/^(?:npm|pnpm)_config_/iu.test(key) && !PRESERVED_PM_CONFIG_KEYS.has(key.toLowerCase())) continue;
+    isolated[key] = value;
+  }
+  isolated.npm_config_userconfig = emptyConfig;
+  isolated.pnpm_config_userconfig = emptyConfig;
+  isolated.npm_config_globalconfig = emptyConfig;
+  isolated.pnpm_config_globalconfig = emptyConfig;
+  isolated.npm_config_offline = 'true';
+  isolated.pnpm_config_offline = 'true';
+  isolated.npm_config_registry = 'http://127.0.0.1:9';
+  isolated.pnpm_config_registry = 'http://127.0.0.1:9';
+  try {
+    return await run(isolated);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
 
 /**
  * The store the bundled pnpm will use for the shell's profile (CORP-DSH-DESIGN-025).
@@ -26,15 +68,18 @@ export const STORE_PROBE_TIMEOUT_MS = 30_000;
  * it) makes the probe fail, which is the right answer — there is no recorded
  * store to compare against on a fresh profile.
  *
- * @param {{nodeEntry: string, pnpmEntry: string, cwd?: string, env?: object, run?: Function}} input
+ * @param {{nodeEntry: string, pnpmEntry: string, cwd?: string, env?: object, isolateUserConfig?: boolean, run?: Function}} input
  *   `run` is an injection point for tests.
  * @returns {Promise<string|null>} the store directory, absolute, as pnpm printed it
  */
-export async function resolvePnpmStore({ nodeEntry, pnpmEntry, cwd, env, run = runCommand }) {
+export async function resolvePnpmStore({ nodeEntry, pnpmEntry, cwd, env, isolateUserConfig = false, run = runCommand }) {
   if (typeof nodeEntry !== 'string' || nodeEntry === '' || typeof pnpmEntry !== 'string' || pnpmEntry === '') return null;
   let result;
   try {
-    result = await run(nodeEntry, [pnpmEntry, 'store', 'path'], { cwd, env, timeout: STORE_PROBE_TIMEOUT_MS });
+    const probe = (probeEnv) => run(nodeEntry, [pnpmEntry, 'store', 'path'], { cwd, env: probeEnv, timeout: STORE_PROBE_TIMEOUT_MS });
+    result = isolateUserConfig
+      ? await withIsolatedNpmConfig(env ?? process.env, probe)
+      : await probe(env);
   } catch {
     // The one-shot runner settles instead of throwing; a throw is still only a probe that failed.
     return null;

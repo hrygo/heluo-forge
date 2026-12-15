@@ -1999,6 +1999,52 @@ export function reasonTail(result) {
     .join(' / ');
 }
 
+function formatPackageFailure(action, result) {
+  const reason = reasonTail(result);
+  const code = pnpmErrorCode(result);
+  return `init: ${action}（退出码 ${result.code}）${code === null ? '' : `：${code}`}${reason === '' ? '' : `：${reason}`}`;
+}
+
+const PRESERVED_PM_CONFIG_KEYS = new Set([
+  'pnpm_config_store_dir',
+  'pnpm_config_cache_dir',
+  'pnpm_config_global_pnpmfile',
+]);
+
+/**
+ * 为桌面/受管本地包操作隔离用户 `.npmrc` 与冲突的 `npm_config_*`/`pnpm_config_*` 环境变量。
+ * 只用于离线安装、成员钉定、回滚与版本查询，不影响工具链源配置与用户日常终端环境。
+ *
+ * @template T
+ * @param {Record<string, string|undefined>} env
+ * @param {(isolatedEnv: Record<string, string>) => Promise<T>|T} run
+ * @returns {Promise<T>}
+ */
+export async function withIsolatedPackageManagerEnv(env, run) {
+  const scratch = mkdtempSync(join(tmpdir(), 'heluo-npmrc-'));
+  const emptyConfig = join(scratch, 'empty-npmrc');
+  writeFileSync(emptyConfig, '', { mode: 0o600 });
+  const isolated = {};
+  for (const [key, value] of Object.entries(env ?? {})) {
+    if (value === undefined) continue;
+    if (/^(?:npm|pnpm)_config_/iu.test(key) && !PRESERVED_PM_CONFIG_KEYS.has(key.toLowerCase())) continue;
+    isolated[key] = value;
+  }
+  isolated.npm_config_userconfig = emptyConfig;
+  isolated.pnpm_config_userconfig = emptyConfig;
+  isolated.npm_config_globalconfig = emptyConfig;
+  isolated.pnpm_config_globalconfig = emptyConfig;
+  isolated.npm_config_offline = 'true';
+  isolated.pnpm_config_offline = 'true';
+  isolated.npm_config_registry = 'http://127.0.0.1:9';
+  isolated.pnpm_config_registry = 'http://127.0.0.1:9';
+  try {
+    return await run(isolated);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 /**
  * 用官方宿主的 `--dump-config` 创建 profile 模板；不启动服务。
  *
@@ -2272,7 +2318,7 @@ async function pinSuiteMembers({ packageStep, profile, lines }) {
   writeProfileManifest(profile, { dependencies, optionalDependencies: pinned });
   const result = await packageStep(['plugin', '--profile', profile.name, 'install', '--offline', '--ignore-scripts'], 'INSTALL_FAILED');
   if (result.code !== 0) {
-    throw new InitError('INSTALL_FAILED', `init: 钉定研发套件成员失败（退出码 ${result.code}）`, '确认目标 profile 未被占用后重跑；必要时 dsh plugin --profile ' + profile.name + ' install 手工重试。');
+    throw new InitError('INSTALL_FAILED', formatPackageFailure('钉定研发套件成员失败', result), '确认目标 profile 未被占用后重跑；必要时 dsh plugin --profile ' + profile.name + ' install --offline 手工重试。');
   }
   lines.push('安装：研发套件成员已链接到套件自带副本（optionalDependencies 的 link，不作为独立插件列出）');
 }
@@ -3096,7 +3142,8 @@ async function verifyFoundationHost(exec, launch, env, foundation) {
 // command would otherwise create a profile itself. This is the same launcher
 // (including the app's embedded pnpm) and profile used for the ensuing add.
 async function verifyFoundationPnpm(exec, launch, env, profile, foundation, lines) {
-  const result = await runStep(exec, launch, ['plugin', '--profile', profile.name, '--version'], VERIFY_TIMEOUT_MS, 'PNPM_VERSION_UNVERIFIED', { env });
+  const result = await withIsolatedPackageManagerEnv(env, (isolatedEnv) =>
+    runStep(exec, launch, ['plugin', '--profile', profile.name, '--version'], VERIFY_TIMEOUT_MS, 'PNPM_VERSION_UNVERIFIED', { env: isolatedEnv }));
   if (result.code !== 0 || result.stdout.trim() !== foundation.verifiedPnpm) {
     const detail = reasonTail(result);
     const actual = result.code !== 0
@@ -3728,7 +3775,7 @@ async function installFoundation({
     }
     initialAddSucceeded = install.code === 0;
     if (install.code !== 0) {
-      throw new InitError('INSTALL_FAILED', `init: dsh plugin add 失败（退出码 ${install.code}）`, '停止目标 DSH，并检查宿主包管理日志后重试。');
+      throw new InitError('INSTALL_FAILED', formatPackageFailure('dsh plugin add 失败', install), '停止目标 DSH，并检查宿主包管理日志后重试。');
     }
     lines.push('安装：受管组合 dsh 退出码 0');
     if (xiaoyuanMerged) setDesktopXiaoyuanSelection(profile, -1);
@@ -3853,9 +3900,21 @@ async function installFoundation({
         ...newlyAdded.map(({ plan }) => plan.packageName),
         ...(xiaoyuanMerged && xiaoyuanPlan.rollbackSource === undefined ? [XIAOYUAN_PACKAGE] : []),
       ].filter((name) => Object.hasOwn(now.dependencies, name));
-      if (remove.length > 0 && (await packageStep(['plugin', '--profile', profile.name, 'remove', ...remove], 'ROLLBACK_FAILED')).code !== 0) restored = false;
+      if (remove.length > 0) {
+        const removed = await packageStep(['plugin', '--profile', profile.name, 'remove', ...remove], 'ROLLBACK_FAILED');
+        if (removed.code !== 0) {
+          restored = false;
+          lines.push(formatPackageFailure('回滚移除新包失败', removed));
+        }
+      }
       for (const { plan, path, record } of previous) archiveManifest(path, plan.packageName, record.version, record.tarballSha256);
-      if (previous.length > 0 && (await packageStep([...add, ...previous.map(({ path }) => path), '--offline', '--ignore-scripts'], 'ROLLBACK_FAILED')).code !== 0) restored = false;
+      if (previous.length > 0) {
+        const readded = await packageStep([...add, ...previous.map(({ path }) => path), '--offline', '--ignore-scripts'], 'ROLLBACK_FAILED');
+        if (readded.code !== 0) {
+          restored = false;
+          lines.push(formatPackageFailure('回滚恢复旧包失败', readded));
+        }
+      }
       // 恢复先前一代的成员固定：套件副本已回到原处，link 才能重新指向它。
       if (wantedLinks.length > 0 && Object.hasOwn(profileSelection(profile).dependencies, ENGINEERING_PACKAGE)) {
         await pinSuiteMembers({ packageStep, profile, lines: [] });
@@ -3866,8 +3925,9 @@ async function installFoundation({
       }
       if (newlyAdded.some(({ plan }) => !pathAbsent(installedPackageDir(profile, plan.packageName)))) restored = false;
       if (xiaoyuanMerged && xiaoyuanPlan.rollbackSource === undefined && !pathAbsent(installedPackageDir(profile, XIAOYUAN_PACKAGE))) restored = false;
-    } catch {
+    } catch (rollbackError) {
       restored = false;
+      if (rollbackError?.message) lines.push(`回滚异常：${rollbackError.message}`);
     }
     for (const { plan, receiptBytes } of published) {
       try {
@@ -5642,16 +5702,18 @@ export async function runInit(input = {}) {
       prefetchDiscovery();
       if (foundation !== null && extensionWrites.length > 0) {
         reportProgress('install');
-        const extResult = await runStep(cli, launch, ['plugin', '--profile', profile.name, 'add', ...extensionWrites.map((ext) => ext.path), '--offline', '--ignore-scripts'], INSTALL_TIMEOUT_MS, 'INSTALL_FAILED', { env });
+        const extResult = await withIsolatedPackageManagerEnv(env, (isolatedEnv) =>
+          runStep(cli, launch, ['plugin', '--profile', profile.name, 'add', ...extensionWrites.map((ext) => ext.path), '--offline', '--ignore-scripts'], INSTALL_TIMEOUT_MS, 'INSTALL_FAILED', { env: isolatedEnv }));
         if (extResult.code !== 0) {
-          throw new InitError('INSTALL_FAILED', `init: 附带扩展安装失败（退出码 ${extResult.code}）`, '停止目标 DSH，并检查宿主包管理日志后重试。');
+          throw new InitError('INSTALL_FAILED', formatPackageFailure('附带扩展安装失败', extResult), '停止目标 DSH，并检查宿主包管理日志后重试。');
         }
         lines.push(`扩展：已同批安装 ${extensionWrites.length} 个附带扩展`);
       }
       if (foundation !== null && verifiedPackages.includes(ENGINEERING_PACKAGE)) {
         // 套件可能是此前用 dsh plugin add 原生装入的，没有成员链接；不补钉定，
         // 下面的核验会按设计拒绝就绪。这里只补链接，不补回执。
-        const pinStep = async (args, failureCode) => runStep(cli, launch, args, INSTALL_TIMEOUT_MS, failureCode, { env });
+        const pinStep = async (args, failureCode) => withIsolatedPackageManagerEnv(env, (isolatedEnv) =>
+          runStep(cli, launch, args, INSTALL_TIMEOUT_MS, failureCode, { env: isolatedEnv }));
         await pinSuiteMembers({ packageStep: pinStep, profile, lines });
       }
       const verification = await timed('verify', verify)();
@@ -5803,7 +5865,8 @@ export async function runInit(input = {}) {
       const storeFailure = () => new InitError('PROFILE_STORE_MISMATCH', 'init: 受管安装的目标 profile 使用另一 pnpm store；未清理 node_modules', '退出目标宿主后使用创建该 profile 的 pnpm/store，或由管理员先核验并修复 profile。');
       if (preflight?.verdict === 'mismatch') throw storeFailure();
       const packageStep = async (args, failureCode) => {
-        const result = await runStep(cli, launch, args, INSTALL_TIMEOUT_MS, failureCode, { env });
+        const result = await withIsolatedPackageManagerEnv(env, (isolatedEnv) =>
+          runStep(cli, launch, args, INSTALL_TIMEOUT_MS, failureCode, { env: isolatedEnv }));
         if (result.code !== 0 && pnpmErrorCode(result) === STORE_MISMATCH_CODE) throw storeFailure();
         return result;
       };

@@ -438,7 +438,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     if (installerCode === 'NETWORK_ZONE_UNDETERMINED') return 'select-network-zone';
     if (context.firstRun.resetRetryCount >= 2) return 'retry-setup';
     const profileDir = environment.resolvedProfileDir();
-    if (installerCode === 'FOUNDATION_TRANSACTION_LOCKED') {
+    if (installerCode === 'FOUNDATION_TRANSACTION_LOCKED' || installerCode === 'INSTALL_FAILED') {
       return inspectFoundationLock(profileDir).recoverable ? 'reset-setup' : 'retry-setup';
     }
     if ((installerCode === 'PNPM_VERSION_UNVERIFIED' || installerCode === 'PROFILE_INVALID')

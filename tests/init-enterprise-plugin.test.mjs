@@ -77,6 +77,7 @@ import {
   shimEntryOf,
   storePreflight,
   SUITE_MEMBER_LINKS,
+  withIsolatedPackageManagerEnv,
 } from '../scripts/init-enterprise-plugin.mjs';
 import { readDshVersion } from '../scripts/lib/dsh-version.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
@@ -7300,4 +7301,111 @@ test('issue #671 item 4: ERR_PNPM_UNEXPECTED_STORE on first write verifies uncha
   assert.equal(unclearFailed.code, 1);
   assert.equal(unclearFailed.result.rollback?.status, 'unconfirmed');
   assert.equal(existsSync(lockPathU), true, 'unclear state after ERR_PNPM_UNEXPECTED_STORE must retain maintenance lock');
+});
+
+test('钉定研发套件成员强制使用 --offline，失败及回滚失败均保留 pnpmErrorCode 与 reasonTail', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, fx.root);
+  fx.deliveries.set(release.tarballPath, release);
+  fx.deliveries.set(suite.tarballPath, suite);
+  fx.dump(suiteFoundationDump());
+
+  const dshPath = writeDsh(fx.root);
+  const seenEnvs = [];
+  let pinCalled = false;
+  const userNpmrc = join(fx.root, '.npmrc');
+  writeFileSync(userNpmrc, 'registry=https://private-unregistered.corp.example/\n');
+  const env = {
+    ...fx.env,
+    npm_config_userconfig: userNpmrc,
+    NPM_CONFIG_REGISTRY: 'https://private-unregistered.corp.example/',
+    pnpm_config_offline: 'false',
+    pnpm_config_strict_peer_dependencies: 'true',
+    pnpm_config_store_dir: join(fx.root, 'preserved-store'),
+  };
+
+  const exec = async (bin, args, options) => {
+    if (args[0] === '--version') return { code: 0, stdout: `${DEFAULT_HOST_VERSION}\n`, stderr: '' };
+    if (args[0] === 'plugin' && args[3] === '--version') {
+      seenEnvs.push({ step: 'pnpm-version', env: { ...options?.env } });
+      return { code: 0, stdout: '11.28.5\n', stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'add') {
+      seenEnvs.push({ step: 'add', env: { ...options?.env } });
+      // Delegate normal add side-effects to fixture via symlink/manifest setup.
+      const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+      for (const path of args.slice(4).filter((arg) => !arg.startsWith('--'))) {
+        const delivery = fx.deliveries.get(path);
+        if (!Object.hasOwn(manifest.dependencies, delivery.manifest.name)) manifest.dsh.profile.bundles.push(delivery.manifest.name);
+        manifest.dependencies[delivery.manifest.name] = `file:${path}`;
+        const installed = join(fx.profileDir, 'node_modules', ...delivery.manifest.name.split('/'));
+        mkdirSync(installed, { recursive: true });
+        writeFileSync(join(installed, 'package.json'), JSON.stringify(delivery.manifest));
+      }
+      writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'install') {
+      pinCalled = true;
+      seenEnvs.push({ step: 'pin-install', args: [...args], env: { ...options?.env } });
+      assert.equal(args.includes('--offline'), true, 'pinSuiteMembers must pass --offline');
+      assert.equal(args.includes('--ignore-scripts'), true);
+      return { code: 1, stdout: '', stderr: 'ERR_PNPM_NO_OFFLINE_META\nFailed to resolve dependency offline\n' };
+    }
+    if (args[0] === 'plugin' && args[3] === 'remove') {
+      seenEnvs.push({ step: 'rollback-remove', env: { ...options?.env } });
+      return { code: 1, stdout: '', stderr: 'EBUSY: resource busy or locked\n' };
+    }
+    return { code: 0, stdout: suiteFoundationDump(), stderr: '' };
+  };
+
+  const outcome = await runInit({
+    argv: ['--release', release.dir, '--engineering', suite.dir, '--profile', 'heluo-desktop', '--dsh', dshPath, '--pnpm-from-host', '--json'],
+    env,
+    home: fx.home,
+    exec,
+  });
+
+  assert.equal(pinCalled, true);
+  assert.equal(outcome.code, 1);
+  assert.equal(outcome.result.error?.code, 'INSTALL_FAILED');
+  assert.equal(outcome.result.rollback?.status, 'unconfirmed');
+  assert.match(outcome.result.error.message, /钉定研发套件成员失败（退出码 1）/u);
+  assert.match(outcome.result.error.message, /ERR_PNPM_NO_OFFLINE_META/u);
+  assert.match(outcome.result.error.message, /Failed to resolve dependency offline/u);
+  assert.equal(outcome.progress.some((line) => /回滚移除新包失败（退出码 1）.*EBUSY: resource busy or locked/u.test(line)), true);
+
+  for (const entry of seenEnvs) {
+    assert.notEqual(entry.env.npm_config_userconfig, userNpmrc);
+    assert.notEqual(entry.env.pnpm_config_userconfig, userNpmrc);
+    assert.equal(entry.env.npm_config_userconfig, entry.env.pnpm_config_userconfig);
+    assert.equal(entry.env.npm_config_offline, 'true');
+    assert.equal(entry.env.pnpm_config_offline, 'true');
+    assert.equal(entry.env.npm_config_registry, 'http://127.0.0.1:9');
+    assert.equal(entry.env.pnpm_config_registry, 'http://127.0.0.1:9');
+    assert.equal(entry.env.NPM_CONFIG_REGISTRY, undefined);
+    assert.equal(entry.env.pnpm_config_strict_peer_dependencies, undefined);
+    assert.equal(entry.env.pnpm_config_store_dir, join(fx.root, 'preserved-store'));
+    assert.equal(existsSync(entry.env.npm_config_userconfig), false, 'temporary empty npmrc must be cleaned up');
+  }
+});
+
+test('withIsolatedPackageManagerEnv 在调用期间提供空 npmrc 并在结束后自动清理', async () => {
+  let capturedPath;
+  await withIsolatedPackageManagerEnv({
+    PATH: '/usr/bin',
+    npm_config_userconfig: '/fixture/.npmrc',
+    NPM_CONFIG_USERCONFIG: 'C:\\fixture\\.npmrc',
+    pnpm_config_registry: 'https://corp.example/npm',
+    pnpm_config_store_dir: '/store/v11',
+  }, (isolated) => {
+    capturedPath = isolated.npm_config_userconfig;
+    assert.equal(existsSync(capturedPath), true);
+    assert.equal(readFileSync(capturedPath, 'utf8'), '');
+    assert.equal(isolated.NPM_CONFIG_USERCONFIG, undefined);
+    assert.equal(isolated.pnpm_config_store_dir, '/store/v11');
+    assert.equal(isolated.pnpm_config_registry, 'http://127.0.0.1:9');
+  });
+  assert.equal(existsSync(capturedPath), false);
 });
