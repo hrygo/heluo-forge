@@ -718,7 +718,14 @@ export async function verifyProfileForWorkspace({ profileDir, verifyInstalled, p
     }
     const allowLegacy = !Object.hasOwn(root, 'forgeEnterprise') && receipt?.forgeEnterprise === undefined;
     const verified = await verifyInstalled({ profile, dsh, env, exec, allowLegacy, ...(allowLegacy ? {} : { runtimePatch }) });
-    return { foundation: !allowLegacy, ...(verified?.credentialStoreUsesDefaults === true ? { credentialStoreUsesDefaults: true } : {}) };
+    const inactiveStandalone = Array.isArray(verified?.inactiveStandalone)
+      ? verified.inactiveStandalone.filter((name) => typeof name === 'string' && name.startsWith('@heluo/forge-'))
+      : [];
+    return {
+      foundation: !allowLegacy,
+      ...(verified?.credentialStoreUsesDefaults === true ? { credentialStoreUsesDefaults: true } : {}),
+      ...(inactiveStandalone.length === 0 ? {} : { inactiveStandalone }),
+    };
   } catch {
     // Do not send raw dump/config/error details into the desktop logs.
     fail('WORKSPACE_FOUNDATION_UNVERIFIED', 'the installed enterprise profile did not pass the pinned Foundation check; verify the selected packages, installation evidence, and effective configuration');

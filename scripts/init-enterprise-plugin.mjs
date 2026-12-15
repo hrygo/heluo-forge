@@ -2164,6 +2164,22 @@ export function verifyFoundationDump(text, { version, engineering = false, stand
     engineering || standalone.includes(GITEE_PACKAGE),
     !engineering && inactiveStandalone.includes(GITEE_PACKAGE));
   if (standalone.includes(XIAOYUAN_PACKAGE)) gate('heluo-xiaoyuan-gate', 'heluo-xiaoyuan', XIAOYUAN_PACKAGE, true);
+  // 不匹配的扩展不是不检查就放行：有效配置里凡是有它的行，都必须在某个
+  // 只认旧版本底座别名的装配门之下（或已按字面量停用）。否则，一个没有
+  // 版本化门的自定义扩展会被这里放行后在底座上真正挂载。
+  const hasOldBaseGate = (lineage) => lineage.some((ancestor) => ancestor.required.some((name) =>
+    typeof name === 'string' && name.startsWith('forgeEnterpriseBase@') && name !== `forgeEnterpriseBase@${version}`));
+  const literallyDisabled = (row) => !row.ambiguous && row.fields.get('disabled') === true;
+  const verifyInactive = (list, lineage) => {
+    for (const row of list) {
+      if (inactiveStandalone.includes(rowName(row))
+        && !hasOldBaseGate(lineage) && !literallyDisabled(row) && !lineage.some(literallyDisabled)) {
+        throw verifyFailure(`未启用的扩展 ${rowName(row)} 在有效配置中仍有活动行`);
+      }
+      verifyInactive(row.children, [...lineage, row]);
+    }
+  };
+  verifyInactive(roots, []);
   const credentials = roots.find((row) => rowId(row) === 'heluo-credentials-keychain');
   return { credentialStoreUsesDefaults: credentials?.hasCustomConfig === false };
 }
@@ -2328,6 +2344,7 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
       profileAligned: true,
       ...(foundation === null ? {} : { foundation: true }),
       ...(runtimePatch === undefined ? {} : { webGate: true }),
+      ...(inactiveStandalone.length === 0 ? {} : { inactiveStandalone: [...inactiveStandalone] }),
     },
     credentialStoreUsesDefaults,
   };
@@ -3034,21 +3051,24 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
   const inactiveStandalone = [];
   for (const name of standalone) {
     const incoming = incomingExtensions?.has(name) === true;
-    const currentValid = Object.hasOwn(dependencies, name) && grantsFoundationPeer(installedManifestOf(profile, name), version);
+    const installed = installedManifestOf(profile, name);
+    const declared = Object.hasOwn(dependencies, name);
+    const currentValid = declared && grantsFoundationPeer(installed, version);
     if (incoming || currentValid) {
       activeStandalone.push(name);
     } else if (Array.isArray(retiredOut)) {
       retiredOut.push(name);
-    } else if (tolerateUnmatched) {
+    } else if (tolerateUnmatched && declared && installed !== null) {
       inactiveStandalone.push(name);
     } else {
       throw new InitError('EXTENSION_VERSION_MISMATCH', `init: 选中的 ${name} 不依赖此次交付的底座 ${version}`, '先由管理员关闭不匹配的扩展，或使用完整同批交付；本次不更改选择。');
     }
   }
-  // Optional standalone extensions that do not match this base are not part of
-  // the startup gate: their own forgeEnterpriseBase@<version> gate keeps them
-  // unmounted while the base workspace stays available. Suite selection and
-  // all base/security invariants above remain fail-closed.
+  // A declared, installed optional standalone extension that does not match this
+  // base is not part of the startup gate only when the effective-config check
+  // proves its versioned gate keeps it unmounted; a missing declaration or
+  // manifest still fails closed. Suite selection and all base/security
+  // invariants above remain fail-closed.
   return { standalone: activeStandalone, inactiveStandalone };
 }
 

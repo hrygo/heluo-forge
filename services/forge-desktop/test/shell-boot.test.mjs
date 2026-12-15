@@ -187,6 +187,22 @@ test('a daily launch begins the update check with the window, checks the profile
   assert.equal(timing.firstRunMs, undefined, 'no first run ran');
 });
 
+ test('a daily launch logs the inactive optional extensions that a base mismatch left unmounted', async (t) => {
+   const setup = await initializedDesktop(t);
+   const diagnosticLog = join(setup.root, 'inactive-extension.log');
+   const daily = world(t, {
+     assets: setup.pkg.directory, profile: setup.profile, profileDir: setup.profileDir, markerPath: setup.markerPath, cliNode: setup.cliNode,
+     updater: idleUpdater(),
+     diagnosticLog,
+     verifyWorkspace: async () => ({ foundation: true, inactiveStandalone: ['@heluo/forge-plugin-doc'] }),
+   });
+   assert.equal((await daily.shell.outcome).started, true);
+   assert.deepEqual(toldOf(daily, 'workspace.standalone-inactive'), [
+     'warn workspace.standalone-inactive {"extensions":["@heluo/forge-plugin-doc"]}',
+   ]);
+  assert.match(readFileSync(diagnosticLog, 'utf8'), /本次未启用：@heluo\/forge-plugin-doc/u);
+ });
+
 test('a daily launch verifies the employee package once and says how long that took', async (t) => {
   const setup = await initializedDesktop(t);
   let verifications = 0;

@@ -998,6 +998,22 @@ test('workspace boot rechecks managed configuration without employee assets', as
   assert.deepEqual(observed, Array.from({ length: 3 }, () => ['heluo-desktop', false, '/apps/guard.yml']));
 });
 
+ test('workspace boot passes only the inactive standalone names from verification to the shell', async (t) => {
+   const profileDir = temp(t);
+   const entry = '@heluo/forge-enterprise-bundle';
+   const packageDir = join(profileDir, 'node_modules', ...entry.split('/'));
+   mkdirSync(packageDir, { recursive: true });
+   writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: entry, forgeEnterprise: { contractVersion: 1 } }));
+   writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+     dependencies: { [entry]: 'file:archive.tgz' }, dsh: { profile: { bundles: [entry] } },
+   }));
+   const checked = await verifyProfileForWorkspace({
+     profileDir, profile: 'heluo-desktop', dsh: '/apps/electron', env: {}, runtimePatch: '/apps/guard.yml',
+     verifyInstalled: async () => ({ foundation: true, inactiveStandalone: ['@heluo/forge-plugin-doc', 42, 'other'] }),
+   });
+   assert.deepEqual(checked, { foundation: true, inactiveStandalone: ['@heluo/forge-plugin-doc'] });
+ });
+
 test('desktop accepts preserved Engineering states only with a matching managed outcome and negotiated capability', async (t) => {
   const assets = inspectEmployeePackage(employeePackage(t, { engineering: true }));
   const run = (engineering, { supported = true, withEngineering = true, legacy = false, status = 'already-installed' } = {}) => {

@@ -2598,6 +2598,93 @@ test('foundation v1 ignores an incompatible standalone DOP/Gitee gate but still 
   assert.equal(verified.verified.foundation, true);
 });
 
+
+ test('foundation v1 requires an inactive standalone extension to be behind an old versioned gate', async (t) => {
+   const name = '@heluo/forge-plugin-experts';
+   const gate = (injectLines) => [
+     '- id: heluo-experts-gate',
+     '  name: cordis:group',
+     '  group: true',
+     ...(injectLines.length === 0 ? [] : ['  inject:', ...injectLines.map((line) => `    ${line}`)]),
+     '  config:',
+     '    - id: forge-experts',
+     `      name: '${name}'`,
+     '',
+   ].join('\n');
+   const noGate = gate([]);
+   const unversioned = gate(['forgeEnterpriseBase: true']);
+   const old = gate(['forgeEnterpriseBase: true', 'forgeEnterpriseBase@0.1.9: true']);
+   const current = gate(['forgeEnterpriseBase: true', 'forgeEnterpriseBase@0.2.0: true']);
+
+   for (const [dump, label] of [[noGate, 'no gate'], [unversioned, 'unversioned gate'], [current, 'current-version gate']]) {
+     assert.throws(() => verifyFoundationDump(`${foundationDump()}\n${dump}`, {
+       version: '0.2.0', inactiveStandalone: [name],
+     }), { code: 'VERIFY_FAILED' }, label);
+   }
+   assert.doesNotThrow(() => verifyFoundationDump(`${foundationDump()}\n${old}`, {
+     version: '0.2.0', inactiveStandalone: [name],
+   }));
+
+   const fx = foundationFixture(t);
+   const release = writeFoundationRelease(fx.root);
+   assert.equal((await fx.run(release)).code, 0);
+   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+   manifest.dependencies[name] = 'file:old-experts.tgz';
+   manifest.dsh.profile.bundles.push(name);
+   writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+   const directory = join(fx.profileDir, 'node_modules', ...name.split('/'));
+   mkdirSync(directory, { recursive: true });
+   writeFileSync(join(directory, 'package.json'), JSON.stringify({
+     name, version: '0.1.9', peerDependencies: { [ENTRY_PACKAGE]: '0.1.9' },
+   }));
+   fx.dump(`${foundationDump()}\n${unversioned}`);
+   await assert.rejects(fx.verify(), { code: 'VERIFY_FAILED' });
+   fx.dump(`${foundationDump()}\n${old}`);
+   const verified = await fx.verify();
+   assert.equal(verified.verified.foundation, true);
+   assert.deepEqual(verified.verified.inactiveStandalone, [name]);
+ });
+
+ test('foundation v1 only tolerates a mismatch when the selected standalone extension is installed and declared', async (t) => {
+   const name = '@heluo/forge-plugin-experts';
+   const fx = foundationFixture(t);
+   const release = writeFoundationRelease(fx.root);
+   assert.equal((await fx.run(release)).code, 0);
+   const manifest = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+   manifest.dependencies[name] = 'file:old-experts.tgz';
+   manifest.dsh.profile.bundles.push(name);
+   writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+   const directory = join(fx.profileDir, 'node_modules', ...name.split('/'));
+   mkdirSync(directory, { recursive: true });
+   writeFileSync(join(directory, 'package.json'), JSON.stringify({
+     name, version: '0.1.9', peerDependencies: { [ENTRY_PACKAGE]: '0.1.9' },
+   }));
+   fx.dump([
+     foundationDump(),
+     '- id: heluo-experts-gate',
+     '  name: cordis:group',
+     '  group: true',
+     '  inject:',
+     '    forgeEnterpriseBase: true',
+     '    forgeEnterpriseBase@0.1.9: true',
+     '  config:',
+     '    - id: forge-experts',
+     `      name: '${name}'`,
+     '',
+   ].join('\n'));
+   assert.equal((await fx.verify()).verified.foundation, true);
+
+   const undeclared = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+   delete undeclared.dependencies[name];
+   writeFileSync(fx.manifestPath, JSON.stringify(undeclared));
+   await assert.rejects(fx.verify(), { code: 'EXTENSION_VERSION_MISMATCH' });
+
+   undeclared.dependencies[name] = 'file:old-experts.tgz';
+   writeFileSync(fx.manifestPath, JSON.stringify(undeclared));
+   rmSync(directory, { recursive: true, force: true });
+   await assert.rejects(fx.verify(), { code: 'EXTENSION_VERSION_MISMATCH' });
+ });
+
 test('foundation v1 refuses a different native pnpm before changing an existing profile', async (t) => {
   const fx = foundationFixture(t, { pnpmVersion: '0.0.1' });
   const release = writeFoundationRelease(fx.root);
