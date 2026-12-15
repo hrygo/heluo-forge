@@ -1390,6 +1390,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       const desktopReceipts = commands(block, 'write-desktop-receipt');
       assert.equal(desktopReceipts.length, 1, job.id);
       assert.ok(desktopReceipts[0].includes(receiptPath), `${job.id} records the verified employee source`);
+      assert.ok(desktopReceipts[0].includes('--employee-manifest "$STAGED_DIR/resources/enterprise-assets/employee-manifest.json"'), `${job.id} receipt reads the staged manifest, not the un-staged package`);
       const [installer] = jobInstallers;
       assert.match(installer, new RegExp(`--target ${job.installerTarget}\\b`, 'u'), `${job.id} installer target`);
       if (job.installerArch !== null) {
@@ -1397,9 +1398,6 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       }
       if (job.debArch !== null) {
         assert.match(block, new RegExp(`dpkg-deb -f "\\$DEB_FILE" Architecture[\\s\\S]*\\$ARCH" != '${job.debArch}'`, 'u'), `${job.id} deb Architecture check`);
-        const receipts = commands(block, 'write-desktop-receipt');
-        assert.equal(receipts.length, 1, `${job.id} must verify and write the DEB receipt`);
-        assert.ok(receipts[0].includes('--employee-manifest "$STAGED_DIR/resources/enterprise-assets/employee-manifest.json"'), job.id);
       }
       assert.match(block, job.artifactPattern, `${job.id} artifact glob`);
       const uploads = commands(block, 'upload-draft-release');

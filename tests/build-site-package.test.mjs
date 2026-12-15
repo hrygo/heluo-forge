@@ -980,7 +980,7 @@ test('流水线契约：站点等待员工包与四端作业，按来源回执�
   const mutateSite = (from, to = '') => workflow.replace(site, site.replace(from, to));
   const mutations = [
     ['重建仍保留旧站点', workflow.replace('--prune-site-package', ''), /invalidate the previous site/u],
-    ['Windows 回执读取装配前清单', workflow.replace('--employee-manifest "$STAGED_DIR/resources/enterprise-assets/employee-manifest.json"', '--employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json"'), /Windows receipts must read the staged manifest/u],
+    ['Windows 回执读取装配前清单', workflow.replace(/(\n  desktop-windows:\n[\s\S]*?)--employee-manifest "\$STAGED_DIR\/resources\/enterprise-assets\/employee-manifest\.json"/u, '$1--employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json"'), /Windows receipts must read the staged manifest/u],
     ['Windows 不传 blockmap', workflow.replace('.exe.blockmap "$RUNNER_TEMP/upload/"', '.exe.unneeded "$RUNNER_TEMP/upload/"'), /blockmap/u],
     ['桌面回执缺少员工来源', workflow.replace(/(node scripts\/write-desktop-receipt\.mjs \\\n) {12}--source-receipt [^\n]+\n/u, '$1'), /receipts bound to the employee source/u],
     ...SITE_NEEDS.map((job) => [
